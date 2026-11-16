@@ -13,14 +13,17 @@ use sim::{EntityId, World as SimWorld};
 
 use super::style::*;
 use crate::camera::FollowCamera;
-use crate::geom::to_bevy;
+use crate::geom::{rgb, to_bevy, Geo};
 use crate::session::Session;
+
+/// People and pets farther than this from the camera are not drawn (the night fog hides them anyway).
+const DRAW_RANGE: f32 = 90.0;
 
 pub struct HumansPlugin;
 
 impl Plugin for HumansPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_figures).add_systems(Update, (sync_figures, update_tells).chain());
+        app.init_resource::<StagedTells>().add_systems(Startup, spawn_figures).add_systems(Update, (sync_figures, update_tells).chain());
     }
 }
 
@@ -78,6 +81,25 @@ pub fn figures(world: &SimWorld) -> Vec<FigureView> {
     out
 }
 
+/// Documentation staging (`--screenshot` on a real map): puts the first human and dog in front of the
+/// camera with an alert tell showing, so the tells can be photographed without waiting for a chase.
+/// `None` in play; the sim is never touched.
+#[derive(Resource, Default)]
+pub struct StagedTells(pub Option<Vec<FigureView>>);
+
+/// The figures as drawn: the sim's, unless a stage overrides some of them.
+fn drawn(session: &Session, stage: &StagedTells) -> Vec<FigureView> {
+    let mut views = figures(session.sim().world());
+    if let Some(staged) = &stage.0 {
+        for s in staged {
+            if let Some(v) = views.iter_mut().find(|v| v.id == s.id) {
+                *v = s.clone();
+            }
+        }
+    }
+    views
+}
+
 #[derive(Component)]
 struct Figure {
     id: EntityId,
@@ -91,7 +113,7 @@ struct Figure {
 struct TellMarker(EntityId);
 
 #[derive(Component)]
-struct TellLabel(EntityId);
+pub struct TellLabel(EntityId);
 
 #[derive(Resource)]
 struct TellMaterials {
@@ -110,6 +132,78 @@ fn pick(id: EntityId, salt: u32, n: usize) -> usize {
     (h.wrapping_mul(0xC2B2_AE35) >> 8) as usize % n
 }
 
+type Col = (u8, u8, u8);
+
+fn dim(c: Col, k: f32) -> Col {
+    ((c.0 as f32 * k) as u8, (c.1 as f32 * k) as u8, (c.2 as f32 * k) as u8)
+}
+
+/// A person, chunky and readable at a distance. -Z is forward.
+fn human_geo(g: &mut Geo, skin: Col, shirt: Col, long_hair: bool) {
+    let c = |g: &mut Geo, k: Col| {
+        g.colour(rgb(k.0, k.1, k.2));
+    };
+    c(g, (54, 58, 78));
+    for x in [-0.1, 0.1] {
+        g.cuboid(Vec3::new(x, 0.4, 0.0), Vec3::new(0.17, 0.8, 0.2), 0.0);
+    }
+    c(g, (30, 28, 30));
+    for x in [-0.1, 0.1] {
+        g.cuboid(Vec3::new(x, 0.05, -0.04), Vec3::new(0.18, 0.1, 0.32), 0.0);
+    }
+    c(g, shirt);
+    g.cuboid(Vec3::new(0.0, 1.1, 0.0), Vec3::new(0.46, 0.62, 0.28), 0.0);
+    for x in [-0.3, 0.3] {
+        g.cuboid(Vec3::new(x, 1.08, 0.0), Vec3::new(0.12, 0.6, 0.14), 0.0);
+    }
+    c(g, skin);
+    for x in [-0.3, 0.3] {
+        g.cuboid(Vec3::new(x, 0.74, 0.0), Vec3::new(0.11, 0.12, 0.12), 0.0);
+    }
+    g.blob(Vec3::new(0.0, 1.56, 0.0), Vec3::splat(0.14), 7);
+    g.cuboid(Vec3::new(0.0, 1.53, -0.15), Vec3::new(0.06, 0.06, 0.08), 0.0);
+    c(g, if long_hair { (70, 44, 30) } else { (40, 34, 30) });
+    g.blob(Vec3::new(0.0, 1.62, 0.02), Vec3::new(0.15, 0.1, 0.15), 7);
+    if long_hair {
+        g.cuboid(Vec3::new(0.0, 1.45, 0.1), Vec3::new(0.27, 0.3, 0.1), 0.0);
+    }
+}
+
+/// A medium dog: ears and tail make the silhouette, so the tell reads even in the dark.
+fn dog_geo(g: &mut Geo, coat: Col) {
+    g.colour(rgb(coat.0, coat.1, coat.2));
+    g.cuboid(Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.28, 0.3, 0.7), 0.0);
+    g.cuboid(Vec3::new(0.0, 0.7, -0.45), Vec3::new(0.22, 0.22, 0.26), 0.0);
+    g.cuboid(Vec3::new(0.0, 0.68, 0.5), Vec3::new(0.07, 0.07, 0.34), 0.0);
+    for x in [-0.08, 0.08] {
+        g.cuboid(Vec3::new(x, 0.86, -0.42), Vec3::new(0.07, 0.16, 0.07), 0.0);
+    }
+    for (x, z) in [(-0.1, -0.25), (0.1, -0.25), (-0.1, 0.25), (0.1, 0.25)] {
+        g.cuboid(Vec3::new(x, 0.18, z), Vec3::new(0.07, 0.35, 0.07), 0.0);
+    }
+    g.colour(rgb(dim(coat, 0.4).0, dim(coat, 0.4).1, dim(coat, 0.4).2));
+    g.cuboid(Vec3::new(0.0, 0.64, -0.62), Vec3::new(0.12, 0.1, 0.14), 0.0);
+    g.colour(rgb(190, 50, 50));
+    g.cuboid(Vec3::new(0.0, 0.62, -0.33), Vec3::new(0.24, 0.05, 0.06), 0.0);
+}
+
+fn cat_geo(g: &mut Geo, coat: Col) {
+    g.colour(rgb(coat.0, coat.1, coat.2));
+    g.cuboid(Vec3::new(0.0, 0.3, 0.0), Vec3::new(0.18, 0.2, 0.46), 0.0);
+    g.cuboid(Vec3::new(0.0, 0.42, -0.3), Vec3::new(0.16, 0.16, 0.16), 0.0);
+    for x in [-0.05, 0.05] {
+        g.cuboid(Vec3::new(x, 0.54, -0.3), Vec3::new(0.05, 0.1, 0.05), 0.0);
+    }
+    g.cuboid(Vec3::new(0.0, 0.42, 0.4), Vec3::new(0.05, 0.05, 0.4), 0.0);
+    for (x, z) in [(-0.06, -0.15), (0.06, -0.15), (-0.06, 0.15), (0.06, 0.15)] {
+        g.cuboid(Vec3::new(x, 0.1, z), Vec3::new(0.05, 0.2, 0.05), 0.0);
+    }
+    g.colour(rgb(240, 220, 120));
+    for x in [-0.04, 0.04] {
+        g.cuboid(Vec3::new(x, 0.44, -0.385), Vec3::new(0.03, 0.03, 0.01), 0.0);
+    }
+}
+
 fn spawn_figures(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -122,65 +216,39 @@ fn spawn_figures(
         chasing: glow(&mut mats, Color::srgb(1.0, 0.2, 0.15), LinearRgba::rgb(5.0, 0.5, 0.3)),
     };
     let marker_mesh = meshes.add(Cuboid::new(0.16, 0.16, 0.16));
-    let skin = mats.add(StandardMaterial { base_color: Color::srgb_u8(224, 180, 140), perceptual_roughness: 0.9, ..default() });
-    let shirts: Vec<_> = [(190, 70, 60), (70, 110, 170), (90, 150, 90), (200, 170, 70), (150, 90, 160)]
-        .into_iter()
-        .map(|(r, g, b)| mats.add(StandardMaterial { base_color: Color::srgb_u8(r, g, b), perceptual_roughness: 0.95, ..default() }))
-        .collect();
-    let trousers = mats.add(StandardMaterial { base_color: Color::srgb_u8(54, 58, 78), perceptual_roughness: 0.95, ..default() });
-    let coats: Vec<_> = [(150, 100, 60), (60, 56, 54), (200, 190, 170), (170, 90, 40)]
-        .into_iter()
-        .map(|(r, g, b)| mats.add(StandardMaterial { base_color: Color::srgb_u8(r, g, b), perceptual_roughness: 0.95, ..default() }))
-        .collect();
+    // One shared lit material; each figure is a single vertex-coloured mesh (one draw call).
+    let body_mat = mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.95, ..default() });
+    let skins = [(224, 180, 140), (196, 140, 104), (141, 98, 72), (238, 200, 168)];
+    let shirts = [(190, 70, 60), (70, 110, 170), (90, 150, 90), (200, 170, 70), (150, 90, 160)];
+    let coats = [(150, 100, 60), (60, 56, 54), (200, 190, 170), (170, 90, 40)];
 
     for f in figures(session.sim().world()) {
         let start = to_bevy(f.pos, 0.0);
-        let head;
+        let mut g = Geo::default();
+        let head = match f.kind {
+            FigureKind::Human => {
+                let (sk, sh) = (skins[pick(f.id, 4, skins.len())], shirts[pick(f.id, 1, shirts.len())]);
+                human_geo(&mut g, sk, sh, pick(f.id, 5, 2) == 0);
+                1.75
+            }
+            FigureKind::Dog => {
+                dog_geo(&mut g, coats[pick(f.id, 2, coats.len())]);
+                0.95
+            }
+            FigureKind::Cat => {
+                cat_geo(&mut g, coats[pick(f.id, 3, coats.len())]);
+                0.65
+            }
+        };
         let root = commands
             .spawn((
+                Mesh3d(meshes.add(g.into_mesh())),
+                MeshMaterial3d(body_mat.clone()),
                 Transform::from_translation(start),
                 Visibility::Hidden,
                 Name::new(format!("{:?} {}", f.kind, f.id.0)),
             ))
             .id();
-        let part = |commands: &mut Commands, mesh: Handle<Mesh>, mat: &Handle<StandardMaterial>, at: Vec3| {
-            let e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat.clone()), Transform::from_translation(at))).id();
-            commands.entity(root).add_child(e);
-        };
-        match f.kind {
-            FigureKind::Human => {
-                head = 1.75;
-                let shirt = shirts[pick(f.id, 1, shirts.len())].clone();
-                part(&mut commands, meshes.add(Cuboid::new(0.2, 0.8, 0.2)), &trousers, Vec3::new(0.0, 0.4, 0.0));
-                part(&mut commands, meshes.add(Cuboid::new(0.46, 0.62, 0.28)), &shirt, Vec3::new(0.0, 1.1, 0.0));
-                part(&mut commands, meshes.add(Sphere::new(0.14)), &skin, Vec3::new(0.0, 1.55, 0.0));
-                // Nose block so the facing direction reads (-Z is forward).
-                part(&mut commands, meshes.add(Cuboid::new(0.06, 0.06, 0.08)), &skin, Vec3::new(0.0, 1.53, -0.15));
-            }
-            FigureKind::Dog => {
-                head = 0.95;
-                let coat = coats[pick(f.id, 2, coats.len())].clone();
-                part(&mut commands, meshes.add(Cuboid::new(0.28, 0.3, 0.7)), &coat, Vec3::new(0.0, 0.5, 0.0));
-                part(&mut commands, meshes.add(Cuboid::new(0.22, 0.22, 0.26)), &coat, Vec3::new(0.0, 0.7, -0.45));
-                part(&mut commands, meshes.add(Cuboid::new(0.12, 0.1, 0.14)), &trousers, Vec3::new(0.0, 0.64, -0.62));
-                part(&mut commands, meshes.add(Cuboid::new(0.07, 0.07, 0.34)), &coat, Vec3::new(0.0, 0.68, 0.45));
-                for (x, z) in [(-0.1, -0.25), (0.1, -0.25), (-0.1, 0.25), (0.1, 0.25)] {
-                    part(&mut commands, meshes.add(Cuboid::new(0.07, 0.35, 0.07)), &coat, Vec3::new(x, 0.18, z));
-                }
-            }
-            FigureKind::Cat => {
-                head = 0.65;
-                let coat = coats[pick(f.id, 3, coats.len())].clone();
-                part(&mut commands, meshes.add(Cuboid::new(0.18, 0.2, 0.46)), &coat, Vec3::new(0.0, 0.3, 0.0));
-                part(&mut commands, meshes.add(Cuboid::new(0.16, 0.16, 0.16)), &coat, Vec3::new(0.0, 0.42, -0.3));
-                part(&mut commands, meshes.add(Cuboid::new(0.05, 0.1, 0.05)), &coat, Vec3::new(-0.05, 0.54, -0.3));
-                part(&mut commands, meshes.add(Cuboid::new(0.05, 0.1, 0.05)), &coat, Vec3::new(0.05, 0.54, -0.3));
-                part(&mut commands, meshes.add(Cuboid::new(0.05, 0.05, 0.4)), &coat, Vec3::new(0.0, 0.42, 0.4));
-                for (x, z) in [(-0.06, -0.15), (0.06, -0.15), (-0.06, 0.15), (0.06, 0.15)] {
-                    part(&mut commands, meshes.add(Cuboid::new(0.05, 0.2, 0.05)), &coat, Vec3::new(x, 0.1, z));
-                }
-            }
-        }
         commands.entity(root).insert(Figure { id: f.id, kind: f.kind, head, placed: false });
 
         // The floating marker lives in world space, above the figure, so it never inherits its yaw.
@@ -206,10 +274,13 @@ fn spawn_figures(
 
 fn sync_figures(
     session: Res<Session>,
+    stage: Res<StagedTells>,
     time: Res<Time>,
     mut q: Query<(&mut Transform, &mut Visibility, &mut Figure)>,
+    camera: Query<&Transform, (With<FollowCamera>, Without<Figure>)>,
 ) {
-    let views = figures(session.sim().world());
+    let views = drawn(&session, &stage);
+    let cam = camera.single().ok().map(|c| c.translation);
     let dt = time.delta_secs();
     for (mut t, mut vis, mut fig) in &mut q {
         let Some(v) = views.iter().find(|v| v.id == fig.id) else { continue };
@@ -228,13 +299,16 @@ fn sync_figures(
             _ => 0.0,
         };
         t.translation.y = bounce;
-        *vis = if v.visible { Visibility::Inherited } else { Visibility::Hidden };
+        // Beyond the fog nobody can be seen anyway: skip the draw (keeps big, crowded maps cheap).
+        let in_range = cam.is_none_or(|c| c.distance_squared(t.translation) < DRAW_RANGE * DRAW_RANGE);
+        *vis = if v.visible && in_range { Visibility::Inherited } else { Visibility::Hidden };
         let _ = fig.kind;
     }
 }
 
 fn update_tells(
     session: Res<Session>,
+    stage: Res<StagedTells>,
     time: Res<Time>,
     mats: Option<Res<TellMaterials>>,
     figs: Query<(&Transform, &Figure), (Without<TellMarker>, Without<TellLabel>)>,
@@ -247,8 +321,9 @@ fn update_tells(
     camera: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
 ) {
     let Some(mats) = mats else { return };
-    let views = figures(session.sim().world());
+    let views = drawn(&session, &stage);
     let t = time.elapsed_secs();
+    let cam_pos = camera.single().ok().map(|(_, g)| g.translation());
     for (mut tf, mut vis, mut mat, m) in &mut markers {
         let Some(v) = views.iter().find(|v| v.id == m.0) else { continue };
         let Some((ft, fig)) = figs.iter().find(|(_, f)| f.id == m.0) else { continue };
@@ -265,8 +340,10 @@ fn update_tells(
         mat.0 = handle.clone();
         tf.translation = ft.translation + Vec3::Y * (fig.head + 0.45 + (t * speed).sin() * 0.06);
         tf.rotation = Quat::from_rotation_y(t * speed * 0.5) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_4);
+        // Grows with distance so a tell across the yard still reads.
+        let far = cam_pos.map_or(1.0, |c| (c.distance(ft.translation) / 6.0).clamp(1.0, 4.0));
         let s = if v.alert == Alert::Chasing { 1.5 } else { 1.0 };
-        tf.scale = Vec3::splat(s);
+        tf.scale = Vec3::splat(s * far);
     }
     let cam = camera.single().ok();
     for (mut node, mut vis, children, l) in &mut labels {

@@ -72,11 +72,11 @@ pub fn sky(hour: f32) -> Sky {
         sun_dir: sun.normalize(),
         moon_dir: moon.normalize(),
         light_colour: mix(Color::srgb(0.62, 0.72, 1.0), sun_colour, d),
-        illuminance: 4300.0 + (1500.0 + 12500.0 * height - 4300.0) * d,
+        illuminance: 6400.0 + (1500.0 + 12500.0 * height - 6400.0) * d,
         ambient_colour: mix(Color::srgb(0.50, 0.62, 1.0), Color::srgb(0.78, 0.88, 1.0), d),
-        ambient: 330.0 + (1100.0 - 330.0) * d,
+        ambient: 250.0 + (1100.0 - 250.0) * d,
         clear: mix(Color::srgb(0.030, 0.040, 0.095), day_sky, d),
-        fog_visibility: 260.0 + 340.0 * d,
+        fog_visibility: 200.0 + 400.0 * d,
         window_glow: 0.3 + (2.4 - 0.3) * (1.0 - d),
         lamp_glow: 0.35 + (3.2 - 0.35) * (1.0 - d),
         lamp_intensity: 950_000.0 * smooth(0.0, 0.7, 1.0 - d),
@@ -276,6 +276,10 @@ fn apply_sky(
     if let Some(m) = mats {
         if let Some(mut mat) = assets.get_mut(&m.lit) {
             mat.base_color = Color::linear_rgb(s.window_glow, s.window_glow, s.window_glow);
+        }
+        if let Some(mut mat) = assets.get_mut(&m.pools) {
+            let k = (1.0 - s.daylight * 1.4).clamp(0.0, 1.0);
+            mat.base_color = Color::linear_rgba(1.0, 1.0, 1.0, k);
         }
         if let Some(mut mat) = assets.get_mut(&m.glow) {
             mat.base_color = Color::linear_rgb(s.lamp_glow, s.lamp_glow, s.lamp_glow);

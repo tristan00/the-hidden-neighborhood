@@ -13,6 +13,8 @@ use crate::world_mesh;
 pub struct SceneMats {
     pub lit: Handle<StandardMaterial>,
     pub glow: Handle<StandardMaterial>,
+    /// Additive light pools on the ground; their strength follows the dark.
+    pub pools: Handle<StandardMaterial>,
 }
 
 /// Streetlamp bulb positions, for the lamp light pool.
@@ -30,7 +32,7 @@ pub struct ScenePlugin;
 
 impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, build_scene);
+        app.add_systems(Startup, build_scene).add_systems(Update, report_budget);
     }
 }
 
@@ -65,6 +67,17 @@ fn build_scene(
         ..default()
     });
 
+    let pools = mats.add(StandardMaterial {
+        base_color: Color::linear_rgba(1.0, 1.0, 1.0, 0.0),
+        unlit: true,
+        alpha_mode: AlphaMode::Add,
+        fog_enabled: true,
+        cull_mode: None,
+        ..default()
+    });
+    if !world.pools.is_empty() {
+        commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(world.pools.into_mesh())), MeshMaterial3d(pools.clone())));
+    }
     commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(world.ground.into_mesh())), MeshMaterial3d(solid.clone())));
     for layers in world.chunks.into_values() {
         // Flat ground, lit windows, bulbs and water cast no shadows: it saves shadow-pass work and
@@ -85,8 +98,34 @@ fn build_scene(
             }
         }
     }
-    commands.insert_resource(SceneMats { lit, glow });
+    commands.insert_resource(SceneMats { lit, glow, pools });
     commands.insert_resource(Lamps(world.lamps));
     println!("scene: {} draw calls (static meshes), {} triangles", stats.draw_calls, stats.triangles);
     commands.insert_resource(stats);
 }
+
+/// One line, a few seconds in: how many mesh entities (one draw call each) are in view, static and
+/// dynamic (player, crew, people, pets, tell markers), against the 500 budget; and how many exist in all.
+fn report_budget(
+    time: Res<Time>,
+    stats: Option<Res<SceneStats>>,
+    all: Query<(Has<StaticMap>, &ViewVisibility), With<Mesh3d>>,
+    mut done: Local<bool>,
+) {
+    if *done || time.elapsed_secs() < 4.0 {
+        return;
+    }
+    let Some(stats) = stats else { return };
+    *done = true;
+    let seen = |want_static: bool| all.iter().filter(|(s, v)| *s == want_static && v.get()).count();
+    let dynamic_all = all.iter().filter(|(s, _)| !*s).count();
+    let (vs, vd) = (seen(true), seen(false));
+    println!(
+        "draw calls in view: {vs} static + {vd} dynamic = {} (budget {DRAW_CALL_BUDGET}); {} static and {dynamic_all} dynamic meshes exist",
+        vs + vd,
+        stats.draw_calls
+    );
+}
+
+/// The most mesh entities (one draw call each) a scene may use.
+pub const DRAW_CALL_BUDGET: usize = 500;

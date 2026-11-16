@@ -29,6 +29,8 @@ impl Plugin for SurvivalUiPlugin {
 
 /// How far (metres) a glint is shown.
 const GLINT_RANGE: f32 = 38.0;
+/// At most this many glints are drawn at once.
+const MAX_GLINTS: usize = 24;
 
 // ---------------------------------------------------------------------------------------------
 // View model (pure functions of the sim world: unit-tested below)
@@ -409,15 +411,23 @@ fn update_markers(session: Res<Session>, time: Res<Time>, mut q: Query<(&mut Tra
     let s = &w.modules.survival;
     let me = w.shared.bodies[&w.shared.player].pos;
     let t = time.elapsed_secs();
-    for (mut tf, mut vis, g) in &mut q {
-        let (shown, pos, dist) = if g.food {
+    let probe = |g: &Glint| {
+        if g.food {
             let f = &s.food[g.index];
             (f.stock > 0 && rules.can_eat(f.kind), f.pos, f.reach_distance(me))
         } else {
             let wt = &s.water[g.index];
             (wt.stock > 0, wt.pos, wt.reach_distance(map, me))
-        };
-        *vis = if shown && dist <= GLINT_RANGE { Visibility::Inherited } else { Visibility::Hidden };
+        }
+    };
+    // A bin-lined street has hundreds of sources in range; only the nearest few glint, which keeps
+    // the draw calls down and the glow meaningful ("what can I reach next").
+    let mut near: Vec<f32> = q.iter().map(|(_, _, g)| probe(g)).filter(|(shown, _, d)| *shown && *d <= GLINT_RANGE).map(|(_, _, d)| d).collect();
+    near.sort_by(f32::total_cmp);
+    let cutoff = near.get(MAX_GLINTS - 1).copied().unwrap_or(GLINT_RANGE);
+    for (mut tf, mut vis, g) in &mut q {
+        let (shown, pos, dist) = probe(g);
+        *vis = if shown && dist <= GLINT_RANGE && dist <= cutoff { Visibility::Inherited } else { Visibility::Hidden };
         if shown {
             let base = to_bevy(pos, 1.4);
             tf.translation = base + Vec3::Y * ((t * 2.0 + g.index as f32).sin() * 0.1);

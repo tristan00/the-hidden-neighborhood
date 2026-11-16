@@ -3,7 +3,6 @@
 //! y = 0, authored at "one unit long" (animals) or in metres (people) and scaled to the real
 //! size from the data. `Rig` and `Locomotion` drive the walk cycle, tail sway and wing beat.
 
-use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::f32::consts::{FRAC_PI_2, PI};
 
@@ -576,64 +575,69 @@ enum Shape {
     Spike { len: f32, r0: f32 },
 }
 
+/// Builds a creature. Every part is merged into one vertex-coloured mesh per pivot, so a whole
+/// raccoon is about eight draw calls and not thirty (the neighbourhood is full of animals).
 struct Builder<'a, 'w, 's> {
     cmd: &'a mut Commands<'w, 's>,
     meshes: &'a mut Assets<Mesh>,
     mats: &'a mut Assets<StandardMaterial>,
-    cache: HashMap<Rgb, Handle<StandardMaterial>>,
-    eye: Option<Handle<StandardMaterial>>,
+    /// Parts gathered per parent pivot, spawned together by `finish`.
+    parts: Vec<(Entity, Geo)>,
+    eyes: Vec<(Entity, Geo)>,
 }
 
 impl Builder<'_, '_, '_> {
-    fn mat(&mut self, c: Rgb) -> Handle<StandardMaterial> {
-        let mats = &mut *self.mats;
-        self.cache
-            .entry(c)
-            .or_insert_with(|| {
-                mats.add(StandardMaterial { base_color: rgb(c.0, c.1, c.2), perceptual_roughness: 0.95, ..default() })
-            })
-            .clone()
-    }
-
-    fn eye_mat(&mut self) -> Handle<StandardMaterial> {
-        let mats = &mut *self.mats;
-        self.eye
-            .get_or_insert_with(|| {
-                mats.add(StandardMaterial {
-                    base_color: Color::srgb(1.0, 0.96, 0.8),
-                    emissive: LinearRgba::rgb(2.6, 2.4, 1.6),
-                    ..default()
-                })
-            })
-            .clone()
-    }
-
-    fn mesh(&mut self, s: Shape) -> Handle<Mesh> {
+    fn shape(s: Shape, col: Rgb) -> Geo {
         let mut g = Geo::default();
+        g.colour(rgb(col.0, col.1, col.2));
         match s {
             Shape::Cube(d) => g.cuboid(Vec3::ZERO, d, 0.0),
             Shape::Blob(r) => g.blob(Vec3::ZERO, r, 7),
             Shape::Taper { len, r0, r1 } => g.taper(Vec3::ZERO, Vec3::NEG_Z, len, r0, r1, 6),
             Shape::Spike { len, r0 } => g.taper(Vec3::ZERO, Vec3::Y, len, r0, 0.0, 5),
         }
-        self.meshes.add(g.into_mesh())
+        g
     }
 
-    fn part_rot(&mut self, parent: Entity, s: Shape, col: Rgb, at: Vec3, rot: Quat) -> Entity {
-        let (mesh, mat) = (self.mesh(s), self.mat(col));
-        let e = self.cmd.spawn((Mesh3d(mesh), MeshMaterial3d(mat), Transform::from_translation(at).with_rotation(rot))).id();
-        self.cmd.entity(parent).add_child(e);
-        e
+    fn gather(list: &mut Vec<(Entity, Geo)>, parent: Entity, g: &Geo, t: &Transform) {
+        let i = match list.iter().position(|(e, _)| *e == parent) {
+            Some(i) => i,
+            None => {
+                list.push((parent, Geo::default()));
+                list.len() - 1
+            }
+        };
+        list[i].1.append_transformed(g, t);
     }
 
-    fn part(&mut self, parent: Entity, s: Shape, col: Rgb, at: Vec3) -> Entity {
-        self.part_rot(parent, s, col, at, Quat::IDENTITY)
+    fn part_rot(&mut self, parent: Entity, s: Shape, col: Rgb, at: Vec3, rot: Quat) {
+        let g = Self::shape(s, col);
+        Self::gather(&mut self.parts, parent, &g, &Transform::from_translation(at).with_rotation(rot));
+    }
+
+    fn part(&mut self, parent: Entity, s: Shape, col: Rgb, at: Vec3) {
+        self.part_rot(parent, s, col, at, Quat::IDENTITY);
     }
 
     fn eye(&mut self, parent: Entity, r: f32, at: Vec3) {
-        let (mesh, mat) = (self.mesh(Shape::Blob(Vec3::splat(r))), self.eye_mat());
-        let e = self.cmd.spawn((Mesh3d(mesh), MeshMaterial3d(mat), Transform::from_translation(at))).id();
-        self.cmd.entity(parent).add_child(e);
+        let g = Self::shape(Shape::Blob(Vec3::splat(r)), (255, 255, 255));
+        Self::gather(&mut self.eyes, parent, &g, &Transform::from_translation(at));
+    }
+
+    /// Spawn the merged meshes: one lit mesh (and at most one glowing-eye mesh) per pivot.
+    fn finish(&mut self) {
+        let body = self.mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.95, ..default() });
+        let eye = self.mats.add(StandardMaterial {
+            base_color: Color::srgb(1.0, 0.96, 0.8),
+            emissive: LinearRgba::rgb(2.6, 2.4, 1.6),
+            ..default()
+        });
+        for (list, mat) in [(std::mem::take(&mut self.parts), body), (std::mem::take(&mut self.eyes), eye)] {
+            for (parent, geo) in list {
+                let e = self.cmd.spawn((Mesh3d(self.meshes.add(geo.into_mesh())), MeshMaterial3d(mat.clone()), Transform::default())).id();
+                self.cmd.entity(parent).add_child(e);
+            }
+        }
     }
 
     fn pivot(&mut self, parent: Entity, at: Vec3) -> Entity {
@@ -996,12 +1000,13 @@ pub fn spawn_model(
     let root = commands
         .spawn((Name::new(name.to_string()), at.with_scale(Vec3::splat(scale)), Visibility::default(), Locomotion::default()))
         .id();
-    let mut b = Builder { cmd: commands, meshes, mats, cache: HashMap::new(), eye: None };
+    let mut b = Builder { cmd: commands, meshes, mats, parts: Vec::new(), eyes: Vec::new() };
     let rig = match &spec {
         Spec::Quad(q) => build_quad(&mut b, root, q),
         Spec::Bird(s) => build_bird(&mut b, root, s),
         Spec::Person(p) => build_person(&mut b, root, p),
     };
+    b.finish();
     commands.entity(root).insert(rig);
     Some(root)
 }
