@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use sim::calls::VOICE_M;
-use sim::dens::site_at;
+use sim::dens::{candidates_area, candidates_building, candidates_prop, site_at, DenState, SiteKey, SiteKind};
 use sim::humans::nav::find_path;
 use sim::humans::{Alert, Presence};
 use sim::map::{MapData, Vec2};
@@ -97,7 +97,6 @@ impl SoakReport {
 enum Goal {
     Water(usize),
     Food(usize),
-    Den(Vec2),
     Home(sim::dens::SiteKey, Vec2),
     Crew(usize),
     Cache(Vec2),
@@ -125,6 +124,8 @@ struct Bot {
     takeover_tried: bool,
     /// Goals nobody could find a way to, and the tick until which they are left alone.
     unreachable: Vec<((u8, i64), u64)>,
+    sites: Vec<SiteCand>,
+    home_cache: BTreeMap<SiteKey, Option<Vec2>>,
     report: SoakReport,
 }
 
@@ -139,12 +140,15 @@ impl Bot {
     }
 }
 
+fn site_num(k: SiteKey) -> i64 {
+    k.kind as i64 * 1_000_000 + k.index as i64
+}
+
 fn goal_key(g: &Goal) -> (u8, i64) {
     match *g {
         Goal::Water(i) => (0, i as i64),
         Goal::Food(i) => (1, i as i64),
-        Goal::Den(p) => (2, p.x as i64 * 10_000 + p.y as i64),
-        Goal::Home(k, _) => (3, k.index as i64),
+        Goal::Home(k, _) => (3, site_num(k)),
         Goal::Crew(i) => (4, i as i64),
         Goal::Cache(p) => (5, p.x as i64 * 10_000 + p.y as i64),
         Goal::Household(i) => (6, i as i64),
@@ -254,25 +258,84 @@ fn home_point(map: &MapData, rules: &sim::Rules, site: sim::dens::SiteKey, near:
     near
 }
 
-/// Walkable positions around the player where this species could den, nearest first.
-fn den_candidates(map: &MapData, rules: &sim::Rules, from: Vec2) -> Option<Vec2> {
-    let mut best: Option<(f32, Vec2)> = None;
-    let mut consider = |p: Vec2| {
-        let d = dist(p, from);
-        if best.map_or(true, |(bd, _)| d < bd) && !map.is_blocked(p) && site_at(map, p, rules).is_some() {
-            best = Some((d, p));
+/// A map feature this species could den in, found once per run.
+struct SiteCand {
+    key: SiteKey,
+    /// A point on or beside the feature (not necessarily walkable).
+    pos: Vec2,
+    /// A household lives close enough to find a den here.
+    near_home: bool,
+}
+
+/// Every feature the species' shelter types fit (see `sim::dens`), with whether a household is near it.
+fn site_candidates(map: &MapData, rules: &sim::Rules, households: &[Vec2]) -> Vec<SiteCand> {
+    let fits = |c: &[sim::species::Shelter]| c.iter().any(|s| rules.shelters.contains(s));
+    let near = |p: Vec2| households.iter().any(|h| dist(*h, p) <= sim::dens::HOUSEHOLD_REACH + 3.0);
+    let mut out = Vec::new();
+    let mut push = |kind: SiteKind, index: usize, pos: Vec2| out.push(SiteCand { key: SiteKey { kind, index: index as u32 }, pos, near_home: near(pos) });
+    for (i, b) in map.buildings.iter().enumerate() {
+        if fits(candidates_building(b.kind)) && !b.footprint.is_empty() {
+            let n = b.footprint.len() as f32;
+            push(SiteKind::Building, i, Vec2::new(b.footprint.iter().map(|p| p.x).sum::<f32>() / n, b.footprint.iter().map(|p| p.y).sum::<f32>() / n));
+        }
+    }
+    for (i, p) in map.props.iter().enumerate() {
+        if fits(candidates_prop(p.kind)) {
+            push(SiteKind::Prop, i, p.pos);
+        }
+    }
+    for (i, a) in map.areas.iter().enumerate() {
+        if fits(candidates_area(a.kind)) && !a.polygon.is_empty() {
+            push(SiteKind::Area, i, a.polygon[0]);
+        }
+    }
+    out
+}
+
+/// Where to sleep: a den we hold (cheaper the fewer traces humans have found, never one about to be cleared),
+/// or a fresh site far from any household (nobody can find a den there). Returns the site and a walkable spot
+/// from which it counts as reached. `None` when nothing is left.
+fn pick_den(bot: &mut Bot, w: &sim::World, map: &MapData, rules: &sim::Rules, me: Vec2, tick: u64) -> Option<(SiteKey, Vec2)> {
+    let dens = &w.modules.dens;
+    let mut best: Option<(f32, SiteKey, Vec2)> = None;
+    for d in dens.dens.iter().filter(|d| d.is_usable()) {
+        if bot.is_unreachable(&Goal::Home(d.site, d.pos), tick) {
+            continue;
+        }
+        let score = dist(d.pos, me) + d.evidence as f32 * 10.0 + if d.state == DenState::Discovered { 800.0 } else { 0.0 };
+        if best.map_or(true, |b| score < b.0) {
+            best = Some((score, d.site, d.pos));
+        }
+    }
+    // Fresh sites: only the few nearest are worth a look.
+    for c in &bot.sites {
+        if dens.den_at_site(c.key).is_some() || bot.is_unreachable(&Goal::Home(c.key, c.pos), tick) {
+            continue;
+        }
+        let score = dist(c.pos, me) + if c.near_home { 250.0 } else { 0.0 } + 40.0;
+        if best.map_or(true, |b| score < b.0) {
+            best = Some((score, c.key, c.pos));
+        }
+    }
+    let (_, key, pos) = best?;
+    let at = match bot.home_cache.get(&key) {
+        Some(p) => *p,
+        None => {
+            let p = home_point(map, rules, key, pos);
+            let ok = !map.is_blocked(p) && site_at(map, p, rules).is_some_and(|s| s.key == key);
+            let p = ok.then_some(p);
+            bot.home_cache.insert(key, p);
+            p
         }
     };
-    for p in &map.props {
-        consider(p.pos);
+    match at {
+        Some(p) => Some((key, p)),
+        None => {
+            // No standable spot beside it: never pick it again.
+            bot.unreachable.push(((3, site_num(key)), u64::MAX));
+            None
+        }
     }
-    for b in &map.buildings {
-        let n = b.footprint.len().max(1) as f32;
-        let c = Vec2::new(b.footprint.iter().map(|p| p.x).sum::<f32>() / n, b.footprint.iter().map(|p| p.y).sum::<f32>() / n);
-        let ymin = b.footprint.iter().map(|p| p.y).fold(f32::MAX, f32::min);
-        consider(Vec2::new(c.x, ymin - 0.8));
-    }
-    best.map(|(_, p)| p)
 }
 
 /// Run the bot. Panics only if the sim does (that is what the soak is for); every sim error is recorded.
@@ -283,6 +346,8 @@ pub fn play(cfg: &SoakConfig) -> (SoakReport, ActionLog) {
     let explore = explore_points(&map);
     let sim = Sim::new(SimConfig { seed: cfg.seed, species: cfg.species }, map.clone()).expect("bundled preset builds a sim");
     let mut rec = Recorder::new(sim).expect("fresh sim records");
+    let hh_centres: Vec<Vec2> = rec.sim().world().modules.humans.households.iter().map(|h| h.center).collect();
+    let sim_rules = rec.sim().rules().clone();
     let mut bot = Bot {
         route: Vec::new(),
         goal: None,
@@ -300,6 +365,8 @@ pub fn play(cfg: &SoakConfig) -> (SoakReport, ActionLog) {
         split_cache: None,
         takeover_tried: false,
         unreachable: Vec::new(),
+        sites: site_candidates(&map, &sim_rules, &hh_centres),
+        home_cache: BTreeMap::new(),
         report: SoakReport {
             preset: cfg.preset.clone(),
             species: cfg.species.name().to_string(),
@@ -463,11 +530,10 @@ fn decide(bot: &mut Bot, sim: &Sim, map: &MapData, explore: &[Vec2]) -> Vec<Comm
     if !active {
         // Inactive hours: sleep, in the den if there is one close enough to reach quickly.
         bot.inactive_ticks += 1;
-        let go_home = have_den && !on_den && bot.inactive_ticks < 2400;
-        if go_home {
-            let d = w.modules.dens.dens.iter().filter(|d| d.is_usable()).min_by(|a, b| dist(a.pos, me).total_cmp(&dist(b.pos, me))).unwrap();
-            let at = home_point(map, rules, d.site, d.pos);
-            bot.goal = Some(Goal::Home(d.site, at));
+        // Sleeping in the open costs rest, warmth and a 4%-an-hour chance of being found: only as a last resort.
+        let home = if on_den || bot.inactive_ticks >= 2400 { None } else { pick_den(bot, w, map, rules, me, tick) };
+        if let Some((site, at)) = home {
+            bot.goal = Some(Goal::Home(site, at));
         } else {
             cmds.push(Command::SkipToActive);
             bot.goal = None;
@@ -490,8 +556,14 @@ fn decide(bot: &mut Bot, sim: &Sim, map: &MapData, explore: &[Vec2]) -> Vec<Comm
         let sab = &w.modules.sabotage;
         let residents = sab.residents();
         let repick = bot.goal.is_none() || tick % 30 == 0 || matches!(bot.goal, Some(Goal::Home(..)));
+        let hour_f = sh.clock.hour_f32();
+        let hours_left = (hours.end_hour() as f32 + 24.0 - hour_f) % 24.0;
+        let den_pick = if repick { pick_den(bot, w, map, rules, me, tick) } else { None };
+        // Bedtime comes earlier the further the den is (a game hour is about 90 m at a run).
+        let bedtime = den_pick.is_some_and(|(_, at)| hours_left <= 0.7 + 1.4 * dist(at, me) / 80.0);
+        let pre_bed = hours_left <= 4.5;
         let new_goal = if !repick { bot.goal } else { (|| {
-            if sv.thirst >= 0.5 {
+            if sv.thirst >= 0.5 || (pre_bed && sv.thirst >= 0.25) {
                 let cost = |s: &sim::survival::WaterSource| {
                     s.reach_distance(map, me) + if s.kind == sim::survival::WaterKind::PetBowl { 150.0 } else { 0.0 } + home_risk(w, s.pos)
                 };
@@ -499,7 +571,7 @@ fn decide(bot: &mut Bot, sim: &Sim, map: &MapData, explore: &[Vec2]) -> Vec<Comm
                     return Some(Goal::Water(i));
                 }
             }
-            if sv.hunger >= hunger_at {
+            if sv.hunger >= hunger_at || (pre_bed && sv.hunger >= 0.3) {
                 let cost = |s: &sim::survival::FoodSource| {
                     dist(s.pos, me) + if matches!(s.kind, sim::survival::FoodKind::PetBowl | sim::survival::FoodKind::Garden) { 150.0 } else { 0.0 } + home_risk(w, s.pos)
                 };
@@ -507,18 +579,19 @@ fn decide(bot: &mut Bot, sim: &Sim, map: &MapData, explore: &[Vec2]) -> Vec<Comm
                     return Some(Goal::Food(i));
                 }
             }
+            // Bedtime, or no den yet: go and sleep somewhere safe (sleeping in the open is how most runs ended).
+            if bedtime || !have_den {
+                if let Some((site, at)) = den_pick {
+                    return Some(Goal::Home(site, at));
+                }
+            }
             // Badly hurt, or the evening rush (most people and pets are out in the first hours of the night):
             // lie low at the den unless a need is pressing. Resting heals, and a second capture while hurt is fatal.
             let since_dusk = (hour + 24 - hours.start_hour()) % 24;
             let hurt = sv.is_badly_hurt(rules);
             if have_den && (hurt || since_dusk < 3) && sv.thirst < 0.75 && sv.hunger < 0.75 {
-                let d = w.modules.dens.dens.iter().filter(|d| d.is_usable()).min_by(|a, b| dist(a.pos, me).total_cmp(&dist(b.pos, me)))?;
-                return Some(Goal::Home(d.site, home_point(map, rules, d.site, d.pos)));
-            }
-            let hours_left = (hours.end_hour() + 24 - hour) % 24;
-            if !have_den && (day >= 3 || hours_left <= 2) {
-                if let Some(p) = den_candidates(map, rules, me) {
-                    return Some(Goal::Den(p));
+                if let Some((site, at)) = den_pick {
+                    return Some(Goal::Home(site, at));
                 }
             }
             // Take the loot to the cache and split it.
@@ -615,19 +688,31 @@ fn decide(bot: &mut Bot, sim: &Sim, map: &MapData, explore: &[Vec2]) -> Vec<Comm
     let arrived = match goal {
         Goal::Water(i) => sv.water.get(i).is_some_and(|s| s.reach_distance(map, me) <= rules.tuning.sources.reach_m * 0.8),
         Goal::Food(i) => sv.food.get(i).is_some_and(|s| s.reach_distance(me) <= rules.tuning.sources.reach_m * 0.8),
-        Goal::Den(_) => site_at(map, me, rules).is_some(),
         Goal::Home(key, _) => site_at(map, me, rules).is_some_and(|s| s.key == key),
         Goal::Crew(i) => w.modules.crew.animals.get(i).and_then(|a| sh.bodies.get(&a.id)).is_some_and(|b| dist(b.pos, me) < sim::crew::SHARE_REACH_M - 0.8),
         Goal::Cache(p) => dist(p, me) < 3.0,
         Goal::Household(h) => w.modules.humans.households.get(h).is_some_and(|hh| dist(hh.center, me) < REACH - 4.0),
         Goal::Explore(_) => false,
     };
+    let brave = tick < bot.brave_until;
+    let rep = repulsion(w, map, me);
+    let flee = !brave && (rep.0 * rep.0 + rep.1 * rep.1).sqrt() > 0.05;
+    let unit = |x: f32, y: f32| {
+        let len = (x * x + y * y).sqrt().max(1e-3);
+        (x / len, y / len)
+    };
+    let mv = |(x, y): (f32, f32), gait: Gait| Command::Move { x: (x * 1000.0) as i16, y: (y * 1000.0) as i16, gait };
+    let flee_gait = if sv.stamina > 0.3 { Gait::Run } else { Gait::Walk };
     if arrived {
         bot.route.clear();
         if matches!(goal, Goal::Water(_) | Goal::Food(_)) {
             cmds.push(Command::Interact);
         }
-        // Waiting at a crew animal, a den or a home: stand still (a den claims itself; schemes run).
+        // Waiting at a crew animal, a den or a home: stand still (a den claims itself; schemes run), unless
+        // someone who can see us is coming.
+        if flee {
+            cmds.push(mv(unit(rep.0, rep.1), flee_gait));
+        }
         return cmds;
     }
 
@@ -672,20 +757,17 @@ fn decide(bot: &mut Bot, sim: &Sim, map: &MapData, explore: &[Vec2]) -> Vec<Comm
             break;
         }
     }
-    let away = |t: Vec2, gait: Gait| {
-        let (dx, dy) = (me.x - t.x, me.y - t.y);
-        let len = (dx * dx + dy * dy).sqrt().max(1e-3);
-        Command::Move { x: (dx / len * 1000.0) as i16, y: (dy / len * 1000.0) as i16, gait }
-    };
-    let brave = tick < bot.brave_until;
-    if let Some(t) = nearest(&alerted).filter(|_| !brave) {
-        cmds.push(away(t, Gait::Run));
-        bot.route.clear();
-    } else if let Some(t) = nearest(&wide).filter(|t| !brave && dist(*t, me) < 16.0).or(nearest_threat.filter(|t| !brave && dist(*t, me) < AVOID_M * 0.8)) {
-        cmds.push(away(t, Gait::Walk));
-    } else if let Some(next) = bot.route.last() {
-        let (dx, dy) = (next.x - me.x, next.y - me.y);
-        let len = (dx * dx + dy * dy).sqrt().max(1e-3);
+    let route_dir = bot.route.last().map(|n| unit(n.x - me.x, n.y - me.y));
+    if flee {
+        // Steer away from whoever could see us, bending toward the route when they are far.
+        let s = (rep.0 * rep.0 + rep.1 * rep.1).sqrt().min(1.0);
+        let (rx, ry) = unit(rep.0, rep.1);
+        let d = match route_dir {
+            Some((ux, uy)) => unit(rx * s * 2.0 + ux * (1.0 - s), ry * s * 2.0 + uy * (1.0 - s)),
+            None => (rx, ry),
+        };
+        cmds.push(mv(d, flee_gait));
+    } else if let Some(d) = route_dir {
         let gait = if nearest_threat.is_some_and(|t| dist(t, me) < 25.0) {
             Gait::Sneak
         } else if sv.stamina > 0.3 {
@@ -693,7 +775,7 @@ fn decide(bot: &mut Bot, sim: &Sim, map: &MapData, explore: &[Vec2]) -> Vec<Comm
         } else {
             Gait::Walk
         };
-        cmds.push(Command::Move { x: (dx / len * 1000.0) as i16, y: (dy / len * 1000.0) as i16, gait });
+        cmds.push(mv(d, gait));
     }
     cmds
 }
@@ -716,7 +798,7 @@ fn goal_pos(goal: &Goal, w: &sim::World, map: &MapData, explore: &[Vec2], me: Ve
     let target = match *goal {
         Goal::Water(i) => sv.water.get(i).map(|s| walkable_near(map, s.pos)),
         Goal::Food(i) => sv.food.get(i).map(|s| s.pos),
-        Goal::Den(p) | Goal::Home(_, p) | Goal::Cache(p) => Some(p),
+        Goal::Home(_, p) | Goal::Cache(p) => Some(p),
         Goal::Crew(i) => w.modules.crew.animals.get(i).and_then(|a| w.shared.bodies.get(&a.id)).map(|b| b.pos),
         Goal::Household(h) => w.modules.humans.households.get(h).map(|hh| hh.door),
         Goal::Explore(i) => Some(explore[i % explore.len()]),
@@ -777,4 +859,43 @@ fn plan_pitch(bot: &Bot, w: &sim::World, map: &MapData, me: Vec2) -> Option<Comm
 pub fn verify(preset: &str, log: &ActionLog) -> Result<crate::ReplayReport, crate::ReplayError> {
     let map = mapgen::load_bundled(preset).map_err(|e| crate::ReplayError::Io(e.to_string()))?;
     crate::replay(log, map)
+}
+
+/// Push away from everyone who could see, hear or smell us: a vector whose length grows from 0 (nobody near) past 1
+/// (someone close or already alerted). People see 20 m with a clear line (buildings block it), dogs smell 14 m
+/// through walls, cats are sharp-eyed up close. Keeping outside these rings is what keeps the bot uncaught.
+fn repulsion(w: &sim::World, map: &MapData, me: Vec2) -> (f32, f32) {
+    let sh = &w.shared;
+    let (mut rx, mut ry) = (0.0f32, 0.0f32);
+    let mut add = |p: Vec2, ring: f32, alerted: bool, sees_through_walls: f32| {
+        let d = dist(p, me);
+        let ring = if alerted { ring + 8.0 } else { ring };
+        if d >= ring {
+            return;
+        }
+        if d > sees_through_walls && sim::humans::nav::sight_blocked(map, p, me) {
+            return;
+        }
+        let k = (ring - d) / ring + if alerted { 0.6 } else { 0.0 };
+        let (dx, dy) = (me.x - p.x, me.y - p.y);
+        let len = d.max(0.3);
+        rx += dx / len * k;
+        ry += dy / len * k;
+    };
+    for h in &w.modules.humans.humans {
+        if h.presence == Presence::Outside {
+            if let Some(b) = sh.bodies.get(&h.id) {
+                add(b.pos, 23.0, h.mind.alert != Alert::Unaware, 6.0);
+            }
+        }
+    }
+    for p in &w.modules.humans.pets {
+        if p.presence == Presence::Outside {
+            if let Some(b) = sh.bodies.get(&p.id) {
+                let ring = if p.kind == sim::humans::PetKind::Dog { 19.0 } else { 15.0 };
+                add(b.pos, ring, p.mind.alert != Alert::Unaware, 14.0);
+            }
+        }
+    }
+    (rx, ry)
 }
