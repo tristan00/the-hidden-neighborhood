@@ -60,7 +60,12 @@ sim.world().shared / .modules                                // read-only state 
 ## Client (Bevy) and the plugin pattern
 
 Run: `cargo run -p pest_heist` (flags: `--species NAME --seed N --log PATH --demo --quit-after SECS
---screenshot PATH --screenshot-at SECS --cam-distance M --headless --ticks N`).
+--hour H --gallery --screenshot DIR|FILE.png --screenshot-at SECS --cam-distance M --headless --ticks N`).
+`--hour H` pins the time of day (game hours) instead of following the sim clock. `--screenshot DIR` renders the
+tour to DIR and quits: street day/dusk/night, the gameplay camera by day and night, and the whole cast (every
+species in `species.ron`, people, pets) with name cards; the committed set is `docs/screens/`.
+`--screenshot FILE.png` takes one picture of the current view. `--gallery` shows the creature stage
+(keys 1-5 pick a row, N toggles day/night). `--quit-after` also prints avg/p99/max frame time on exit.
 Controls: WASD/arrows move (camera-relative), Shift run, Ctrl/C sneak, Q/E or right-drag orbit, wheel zoom,
 Enter sleeps until dusk outside active hours, Esc or closing the window quits.
 
@@ -78,8 +83,13 @@ Every client feature is a Bevy `Plugin` in its own file, registered in `main.rs`
 | `session.rs` | `SessionPlugin` | builds the sim from `Settings`, fixed step, log on exit |
 | `input.rs` | `InputPlugin` | keys -> `PlayerIntent` |
 | `camera.rs` | `CameraPlugin` | follow/orbit camera, keeps buildings out of the view |
-| `scene.rs` | `ScenePlugin` | builds map meshes, lights, props once at startup |
-| `animal.rs` | `AnimalPlugin` | player model + animation from sim state |
+| `scene.rs` | `ScenePlugin` | spawns the static map: the merged meshes from `world_mesh.rs`, 4-5 shared materials |
+| `world_mesh.rs` | (pure functions) | `MapData` -> merged vertex-coloured geometry per 100 m chunk and layer (solid / flat / lit windows / lamp bulbs / water); extruded buildings with pitched roofs, doors, lit windows, roads + kerbs + pavement, yards, fences, trees, bins, lamps. A 600 m map is ~100 draw calls (unit test asserts < 500) |
+| `lighting.rs` | `LightingPlugin` | day/night: sun and moon (one shadowed directional light), sky dome, stars, fog, ambient, lit windows, a pool of 12 point lights on the lamps nearest the camera. `sky(hour)` is pure and tested |
+| `models.rs` | (`animate_creatures` system) | procedural low-poly model for every species id in the data, plus `Human` and `Pet`; `Rig` + `Locomotion` drive legs, wings, tail, head |
+| `animal.rs` | `AnimalPlugin` | player model (its species' own, at real size) + animation from sim speed |
+| `gallery.rs` | `GalleryPlugin` | creature stage with name cards (`--gallery`, screenshot tour) |
+| `shots.rs` | `ShotsPlugin` | `--screenshot` tour / single picture |
 | `ui/mod.rs` | `UiPlugin` | registers one plugin per UI feature (`ui/hud.rs` is the first) |
 
 **Adding client UI for a feature (e.g. `dens`)**
@@ -91,4 +101,6 @@ Every client feature is a Bevy `Plugin` in its own file, registered in `main.rs`
 3. Use `ui/style.rs` (`panel()`, `panel_border()`, `text()`, `PANEL_BG`, `INK`...) so panels share the look.
 4. To send something to the sim, add a field to `PlayerIntent` (or send your own `Command` through `Session`)
    and handle it in `session.rs::tick_once`; never mutate sim state directly.
-5. Non-UI client features (audio, new render layers) follow the same shape: own file, own plugin, one line in `main.rs`.
+5. New species need a model: add an arm in `models.rs::spec_for_species`; `every_species_in_the_data_has_a_model`
+   fails until you do. New static map things go in `world_mesh.rs` (merged geometry, never one entity per object).
+6. Non-UI client features (audio, new render layers) follow the same shape: own file, own plugin, one line in `main.rs`.

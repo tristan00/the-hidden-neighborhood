@@ -3,17 +3,23 @@
 //! See ARCHITECTURE.md ("Client plugin pattern").
 //!
 //! Usage: pest_heist [--seed N] [--species NAME] [--map NAME] [--log PATH]
-//!                   [--demo] [--quit-after SECS] [--screenshot PATH] [--headless --ticks N]
+//!                   [--demo] [--quit-after SECS] [--hour H] [--gallery]
+//!                   [--screenshot DIR|FILE.png] [--headless --ticks N]
 
 mod animal;
 mod camera;
 mod demo;
+mod gallery;
 mod geom;
 mod headless;
 mod input;
+mod lighting;
+mod models;
 mod scene;
 mod session;
+mod shots;
 mod ui;
+mod world_mesh;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -37,11 +43,16 @@ pub struct Settings {
     /// No window: run the scripted walk for `ticks` ticks.
     pub headless: bool,
     pub ticks: u64,
-    /// Save a screenshot of the window after `screenshot_at` seconds (smoke tests).
+    /// `--screenshot DIR` renders day, dusk, night and the whole cast of creatures to PNGs in DIR
+    /// and quits; `--screenshot FILE.png` saves one picture after `screenshot_at` seconds.
     pub screenshot: Option<PathBuf>,
     pub screenshot_at: f32,
-    /// Starting camera distance in metres.
-    pub cam_distance: f32,
+    /// Starting camera distance in metres (default: scaled to the animal).
+    pub cam_distance: Option<f32>,
+    /// Pin the time of day (game hours) instead of following the sim clock.
+    pub hour: Option<f32>,
+    /// Show the creature gallery stage instead of the street.
+    pub gallery: bool,
 }
 
 fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Settings, String> {
@@ -57,7 +68,9 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Settings, String> 
         ticks: 400,
         screenshot: None,
         screenshot_at: 5.0,
-        cam_distance: 8.0,
+        cam_distance: None,
+        hour: None,
+        gallery: false,
     };
     while let Some(flag) = it.next() {
         let mut val = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -78,8 +91,16 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Settings, String> 
                 s.screenshot_at = val("--screenshot-at")?.parse().map_err(|_| "bad --screenshot-at")?
             }
             "--cam-distance" => {
-                s.cam_distance = val("--cam-distance")?.parse().map_err(|_| "bad --cam-distance")?
+                s.cam_distance = Some(val("--cam-distance")?.parse().map_err(|_| "bad --cam-distance")?)
             }
+            "--hour" => {
+                let h: f32 = val("--hour")?.parse().map_err(|_| "bad --hour")?;
+                if !(0.0..24.0).contains(&h) {
+                    return Err("--hour must be in 0..24".into());
+                }
+                s.hour = Some(h);
+            }
+            "--gallery" => s.gallery = true,
             "--demo" => s.demo = true,
             "--headless" => s.headless = true,
             other => return Err(format!("unknown argument '{other}'")),
@@ -96,20 +117,32 @@ fn quit_after_timer(settings: Res<Settings>, time: Res<Time>, mut exit: MessageW
     }
 }
 
-fn screenshot_timer(
-    settings: Res<Settings>,
-    time: Res<Time>,
-    mut commands: Commands,
-    mut done: Local<bool>,
-) {
-    if let (Some(path), false) = (&settings.screenshot, *done) {
-        if time.elapsed_secs() >= settings.screenshot_at {
-            *done = true;
-            commands
-                .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
-                .observe(bevy::render::view::screenshot::save_to_disk(path.clone()));
-        }
+/// Frame times for the `--quit-after` smoke run: printed on exit so a slow scene is noticed.
+#[derive(Resource, Default)]
+struct FrameStats {
+    ms: Vec<f32>,
+}
+
+fn record_frame_time(time: Res<Time<Real>>, mut stats: ResMut<FrameStats>) {
+    // Skip start-up frames, where pipelines are still compiling.
+    if time.elapsed_secs() > 2.0 {
+        stats.ms.push(time.delta_secs() * 1000.0);
     }
+}
+
+fn report_frame_times(mut exits: MessageReader<AppExit>, stats: Res<FrameStats>) {
+    if exits.read().next().is_none() || stats.ms.is_empty() {
+        return;
+    }
+    let mut v = stats.ms.clone();
+    v.sort_by(f32::total_cmp);
+    let avg = v.iter().sum::<f32>() / v.len() as f32;
+    println!(
+        "frame time over {} frames: avg {avg:.2} ms, p99 {:.2} ms, max {:.2} ms",
+        v.len(),
+        v[(v.len() * 99 / 100).min(v.len() - 1)],
+        v[v.len() - 1]
+    );
 }
 
 fn main() -> ExitCode {
@@ -129,9 +162,15 @@ fn main() -> ExitCode {
             }
         };
     }
+    // The screenshot tour renders at a fixed size so the committed pictures are comparable.
+    let resolution = if settings.screenshot_dir().is_some() {
+        bevy::window::WindowResolution::new(1600, 900).with_scale_factor_override(1.0)
+    } else {
+        default()
+    };
     let exit = App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window { title: "Pest Heist".into(), ..default() }),
+            primary_window: Some(Window { title: "Pest Heist".into(), resolution, ..default() }),
             ..default()
         }))
         .insert_resource(settings)
@@ -139,11 +178,16 @@ fn main() -> ExitCode {
             session::SessionPlugin,
             camera::CameraPlugin,
             input::InputPlugin,
+            lighting::LightingPlugin,
             scene::ScenePlugin,
             animal::AnimalPlugin,
+            gallery::GalleryPlugin,
+            shots::ShotsPlugin,
             ui::UiPlugin,
         ))
-        .add_systems(Update, (quit_after_timer, screenshot_timer))
+        .init_resource::<FrameStats>()
+        .add_systems(Update, (quit_after_timer, record_frame_time))
+        .add_systems(Last, report_frame_times)
         .run();
     match exit {
         AppExit::Success => ExitCode::SUCCESS,

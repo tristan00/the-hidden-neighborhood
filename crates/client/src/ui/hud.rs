@@ -4,6 +4,7 @@ use bevy::prelude::*;
 use sim::{EventKind, Gait};
 
 use super::style::*;
+use crate::lighting::{sky, TimeOfDay};
 use crate::session::Session;
 
 pub struct HudPlugin;
@@ -72,6 +73,7 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
 
 fn update_hud(
     session: Res<Session>,
+    tod: Res<TimeOfDay>,
     time: Res<Time>,
     mut clock: Query<&mut Text, (With<ClockText>, Without<GaitText>, Without<NoticeText>)>,
     mut gait: Query<&mut Text, (With<GaitText>, Without<ClockText>, Without<NoticeText>)>,
@@ -82,9 +84,10 @@ fn update_hud(
 ) {
     let w = session.sim().world();
     let c = &w.shared.clock;
-    let minutes = (c.tick_of_day % 360) / 6;
+    let (hour, minutes) = (tod.hour.floor() as u32, (tod.hour.fract() * 60.0) as u32);
     if let Ok(mut t) = clock.single_mut() {
-        **t = format!("Night {} - {:02}:{:02}", c.day, c.hour(), minutes);
+        let label = if sky(tod.hour).daylight > 0.5 { "Day" } else { "Night" };
+        **t = format!("{label} {} - {hour:02}:{minutes:02}", c.day);
     }
     if let Ok(mut t) = gait.single_mut() {
         **t = match session.gait {

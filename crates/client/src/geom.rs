@@ -11,16 +11,145 @@ pub fn to_bevy(p: MapVec2, y: f32) -> Vec3 {
     Vec3::new(p.x, y, -p.y)
 }
 
-#[derive(Default)]
+/// Colour from 0-255 sRGB bytes.
+pub fn rgb(r: u8, g: u8, b: u8) -> Color {
+    Color::srgb_u8(r, g, b)
+}
+
+/// Flat-shaded triangle soup with a per-vertex colour. Everything static in the world is
+/// built into a few of these and merged, so one material draws thousands of objects.
 pub struct Geo {
     pos: Vec<[f32; 3]>,
     norm: Vec<[f32; 3]>,
+    col: Vec<[f32; 4]>,
     idx: Vec<u32>,
+    cur: [f32; 4],
+}
+
+impl Default for Geo {
+    fn default() -> Self {
+        Geo { pos: vec![], norm: vec![], col: vec![], idx: vec![], cur: [1.0; 4] }
+    }
 }
 
 impl Geo {
     pub fn is_empty(&self) -> bool {
         self.idx.is_empty()
+    }
+
+    /// Axis-aligned bounds of every vertex, or `None` when empty.
+    #[cfg(test)]
+    pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
+        let mut it = self.pos.iter().map(|p| Vec3::from(*p));
+        let first = it.next()?;
+        Some(it.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p))))
+    }
+
+    pub fn triangles(&self) -> usize {
+        self.idx.len() / 3
+    }
+
+    /// Colour for everything added from now on.
+    pub fn colour(&mut self, c: Color) -> &mut Self {
+        self.cur = c.to_linear().to_f32_array();
+        self
+    }
+
+    /// An oriented box: `size.x` runs along the direction `yaw` (about +Y, as `Quat::from_rotation_y`).
+    pub fn cuboid(&mut self, centre: Vec3, size: Vec3, yaw: f32) {
+        let rot = Quat::from_rotation_y(yaw);
+        let h = size * 0.5;
+        let p = |sx: f32, sy: f32, sz: f32| centre + rot * Vec3::new(h.x * sx, h.y * sy, h.z * sz);
+        let faces: [([f32; 3], [f32; 3], [f32; 3], [f32; 3]); 6] = [
+            ([-1., -1., 1.], [1., -1., 1.], [1., 1., 1.], [-1., 1., 1.]),
+            ([1., -1., -1.], [-1., -1., -1.], [-1., 1., -1.], [1., 1., -1.]),
+            ([1., -1., 1.], [1., -1., -1.], [1., 1., -1.], [1., 1., 1.]),
+            ([-1., -1., -1.], [-1., -1., 1.], [-1., 1., 1.], [-1., 1., -1.]),
+            ([-1., 1., 1.], [1., 1., 1.], [1., 1., -1.], [-1., 1., -1.]),
+            ([-1., -1., -1.], [1., -1., -1.], [1., -1., 1.], [-1., -1., 1.]),
+        ];
+        for (a, b, c, d) in faces {
+            let (a, b, c, d) = (p(a[0], a[1], a[2]), p(b[0], b[1], b[2]), p(c[0], c[1], c[2]), p(d[0], d[1], d[2]));
+            let mid = (a + b + c + d) * 0.25;
+            self.quad(a, b, c, d, mid - centre);
+        }
+    }
+
+    /// A solid of revolution about +Y: `rings` are `(radius, y)` from the bottom up. A ring of
+    /// radius 0 closes the end to a point; the open ends are capped flat.
+    pub fn lathe(&mut self, base: Vec3, rings: &[(f32, f32)], sides: usize) {
+        let ring = |r: f32, y: f32, i: usize| {
+            let a = i as f32 / sides as f32 * std::f32::consts::TAU;
+            base + Vec3::new(a.cos() * r, y, a.sin() * r)
+        };
+        for w in rings.windows(2) {
+            let ((r0, y0), (r1, y1)) = (w[0], w[1]);
+            for i in 0..sides {
+                let (a0, a1) = (ring(r0, y0, i), ring(r0, y0, i + 1));
+                let (b0, b1) = (ring(r1, y1, i), ring(r1, y1, i + 1));
+                let out = (a0 + a1 + b0 + b1) * 0.25 - (base + Vec3::new(0.0, (y0 + y1) * 0.5, 0.0));
+                if r1 <= 1e-5 {
+                    self.tri(a0, a1, b0, out);
+                } else if r0 <= 1e-5 {
+                    self.tri(a0, b0, b1, out);
+                } else {
+                    self.quad(a0, a1, b1, b0, out);
+                }
+            }
+        }
+        for (end, dir) in [(rings.first(), -Vec3::Y), (rings.last(), Vec3::Y)] {
+            if let Some(&(r, y)) = end {
+                if r > 1e-5 {
+                    for i in 0..sides {
+                        self.tri(base + Vec3::Y * y, ring(r, y, i), ring(r, y, i + 1), dir);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A chunky low-poly ellipsoid.
+    pub fn blob(&mut self, centre: Vec3, radii: Vec3, sides: usize) {
+        let rings = [(0.0, -1.0), (0.72, -0.7), (1.0, 0.0), (0.72, 0.7), (0.0, 1.0)];
+        let mut g = Geo { cur: self.cur, ..default() };
+        let rr: Vec<(f32, f32)> = rings.iter().map(|&(r, y)| (r, y)).collect();
+        g.lathe(Vec3::ZERO, &rr, sides);
+        // Squash the unit sphere into the ellipsoid (radii.x for x, radii.z for z); normals are
+        // recomputed per face, so flat shading stays correct.
+        for tri in g.idx.chunks(3) {
+            let v = |i: u32| {
+                let q = Vec3::from(g.pos[i as usize]);
+                centre + Vec3::new(q.x * radii.x, q.y * radii.y, q.z * radii.z)
+            };
+            let (a, b, c) = (v(tri[0]), v(tri[1]), v(tri[2]));
+            let out = (a + b + c) / 3.0 - centre;
+            self.tri(a, b, c, out);
+        }
+    }
+
+    /// A cone/frustum along local `-Z` (tip forward) used for snouts, beaks and ears:
+    /// base radius `r0` at `from`, tip radius `r1` at `from + dir * len`.
+    pub fn taper(&mut self, from: Vec3, dir: Vec3, len: f32, r0: f32, r1: f32, sides: usize) {
+        let dir = dir.normalize_or_zero();
+        let up = if dir.y.abs() > 0.95 { Vec3::X } else { Vec3::Y };
+        let (u, v) = (dir.cross(up).normalize(), dir.cross(dir.cross(up)).normalize());
+        let ring = |r: f32, d: f32, i: usize| {
+            let a = i as f32 / sides as f32 * std::f32::consts::TAU;
+            from + dir * d + (u * a.cos() + v * a.sin()) * r
+        };
+        for i in 0..sides {
+            let (a0, a1, b0, b1) = (ring(r0, 0.0, i), ring(r0, 0.0, i + 1), ring(r1, len, i), ring(r1, len, i + 1));
+            let out = (a0 + a1 + b0 + b1) * 0.25 - (from + dir * len * 0.5);
+            if r1 <= 1e-5 {
+                self.tri(a0, a1, b0, out);
+            } else {
+                self.quad(a0, a1, b1, b0, out);
+            }
+            self.tri(from, a0, a1, -dir);
+            if r1 > 1e-5 {
+                self.tri(from + dir * len, b0, b1, dir);
+            }
+        }
     }
 
     /// Triangle wound so that it faces `facing` (any vector on the visible side).
@@ -37,6 +166,7 @@ impl Geo {
         for v in [a, b, c] {
             self.pos.push(v.to_array());
             self.norm.push(n.to_array());
+            self.col.push(self.cur);
         }
         self.idx.extend([base, base + 1, base + 2]);
     }
@@ -54,8 +184,14 @@ impl Geo {
     }
 
     /// Walls from `y0` up to a flat roof at `y1`.
+    #[allow(dead_code)]
     pub fn prism(&mut self, poly: &[MapVec2], y0: f32, y1: f32) {
         self.polygon(poly, y1);
+        self.walls(poly, y0, y1);
+    }
+
+    /// Outward-facing wall quads only (no roof).
+    pub fn walls(&mut self, poly: &[MapVec2], y0: f32, y1: f32) {
         let s = if signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
         for i in 0..poly.len() {
             let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
@@ -83,16 +219,22 @@ impl Geo {
         }
         // A small square at each interior vertex hides gaps at bends.
         for q in pts.iter().skip(1).take(pts.len().saturating_sub(2)) {
-            let c = to_bevy(*q, y);
-            let (x, z) = (Vec3::X * h, Vec3::Z * h);
-            self.quad(c - x - z, c + x - z, c + x + z, c - x + z, Vec3::Y);
+            self.joint(*q, width, y);
         }
+    }
+
+    /// A square of side `width` centred on `q`, to hide the gap where two strips meet at a bend.
+    pub fn joint(&mut self, q: MapVec2, width: f32, y: f32) {
+        let c = to_bevy(q, y);
+        let (x, z) = (Vec3::X * width * 0.5, Vec3::Z * width * 0.5);
+        self.quad(c - x - z, c + x - z, c + x + z, c - x + z, Vec3::Y);
     }
 
     pub fn into_mesh(self) -> Mesh {
         Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.norm)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.col)
             .with_inserted_indices(Indices::U32(self.idx))
     }
 }

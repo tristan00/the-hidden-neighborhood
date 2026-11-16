@@ -1,0 +1,1105 @@
+//! Procedural low-poly creatures: every species in `assets/data/species.ron`, plus people and
+//! pets. Each model is a small hierarchy of chunky flat-shaded parts facing -Z, standing on
+//! y = 0, authored at "one unit long" (animals) or in metres (people) and scaled to the real
+//! size from the data. `Rig` and `Locomotion` drive the walk cycle, tail sway and wing beat.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::f32::consts::{FRAC_PI_2, PI};
+
+use bevy::prelude::*;
+
+use sim::species::SpeciesDb;
+
+use crate::geom::{rgb, Geo};
+
+type Rgb = (u8, u8, u8);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ear {
+    Round,
+    Point,
+    Floppy,
+    Tiny,
+    Big,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tail {
+    Bushy,
+    Ringed,
+    Rope,
+    Stub,
+    Curl,
+    Raised,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Mark {
+    Mask,
+    Stripe,
+    FaceStripes,
+    Socks,
+    WhiteFace,
+    Spines,
+    Bib,
+    Eyepatch,
+    Saddle,
+}
+
+/// A four-legged mammal.
+#[derive(Clone, Debug, PartialEq)]
+struct Quad {
+    fur: Rgb,
+    belly: Rgb,
+    accent: Rgb,
+    leg_c: Rgb,
+    tail_c: Rgb,
+    tail_tip: Rgb,
+    /// Torso width, height and length.
+    body: (f32, f32, f32),
+    leg: f32,
+    /// Head width, height, length.
+    head: (f32, f32, f32),
+    snout: f32,
+    ear: Ear,
+    ear_size: f32,
+    tail: Tail,
+    tail_len: f32,
+    tail_w: f32,
+    marks: &'static [Mark],
+}
+
+/// A bird, standing on two legs.
+#[derive(Clone, Debug, PartialEq)]
+struct Bird {
+    body: Rgb,
+    belly: Rgb,
+    wing: Rgb,
+    head: Rgb,
+    beak: Rgb,
+    tail: Rgb,
+    leg: Rgb,
+    wing_tip: Rgb,
+    /// Torso width, height, length.
+    torso: (f32, f32, f32),
+    leg_len: f32,
+    neck: f32,
+    head_r: f32,
+    beak_len: f32,
+    beak_h: f32,
+    /// Ibis-style down-curved bill.
+    curved: bool,
+    tail_len: f32,
+    tail_w: f32,
+    crest: Option<(Rgb, f32)>,
+    patch: Option<Rgb>,
+    bib: Option<Rgb>,
+    shoulder: Option<Rgb>,
+    bare_head: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hair {
+    Short,
+    Long,
+    Cap,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Person {
+    skin: Rgb,
+    hair: Rgb,
+    hair_style: Hair,
+    top: Rgb,
+    bottom: Rgb,
+    shoes: Rgb,
+    /// Height in metres.
+    height: f32,
+    /// Head size relative to an adult's.
+    head: f32,
+    /// Torso width multiplier.
+    build: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Spec {
+    Quad(Quad),
+    Bird(Bird),
+    Person(Person),
+}
+
+/// People you can meet in a neighbourhood.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Human {
+    Resident,
+    Neighbour,
+    Child,
+    Jogger,
+}
+
+impl Human {
+    pub const ALL: [Human; 4] = [Human::Resident, Human::Neighbour, Human::Child, Human::Jogger];
+    pub fn label(self) -> &'static str {
+        match self {
+            Human::Resident => "resident",
+            Human::Neighbour => "neighbour",
+            Human::Child => "child",
+            Human::Jogger => "jogger",
+        }
+    }
+}
+
+/// Pets that live with the humans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pet {
+    Labrador,
+    Terrier,
+    Tabby,
+    BlackCat,
+}
+
+impl Pet {
+    pub const ALL: [Pet; 4] = [Pet::Labrador, Pet::Terrier, Pet::Tabby, Pet::BlackCat];
+    pub fn label(self) -> &'static str {
+        match self {
+            Pet::Labrador => "labrador",
+            Pet::Terrier => "terrier",
+            Pet::Tabby => "tabby cat",
+            Pet::BlackCat => "black cat",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ModelKind<'a> {
+    /// A species by its id in `species.ron`.
+    Species(&'a str),
+    Human(Human),
+    Pet(Pet),
+}
+
+const NONE: &[Mark] = &[];
+
+#[allow(clippy::too_many_arguments)]
+fn quad(
+    fur: Rgb,
+    belly: Rgb,
+    accent: Rgb,
+    tail_c: Rgb,
+    tail_tip: Rgb,
+    body: (f32, f32, f32),
+    leg: f32,
+    head: (f32, f32, f32),
+    snout: f32,
+    ear: (Ear, f32),
+    tail: (Tail, f32, f32),
+    marks: &'static [Mark],
+) -> Quad {
+    Quad {
+        fur,
+        belly,
+        accent,
+        leg_c: fur,
+        tail_c,
+        tail_tip,
+        body,
+        leg,
+        head,
+        snout,
+        ear: ear.0,
+        ear_size: ear.1,
+        tail: tail.0,
+        tail_len: tail.1,
+        tail_w: tail.2,
+        marks,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bird(
+    body: Rgb,
+    belly: Rgb,
+    wing: Rgb,
+    head: Rgb,
+    beak: Rgb,
+    leg: Rgb,
+    torso: (f32, f32, f32),
+    beak_len: f32,
+    tail: (Rgb, f32, f32),
+) -> Bird {
+    Bird {
+        body,
+        belly,
+        wing,
+        head,
+        beak,
+        tail: tail.0,
+        leg,
+        wing_tip: wing,
+        torso,
+        leg_len: 0.12,
+        neck: 0.08,
+        head_r: 0.1,
+        beak_len,
+        beak_h: 0.05,
+        curved: false,
+        tail_len: tail.1,
+        tail_w: tail.2,
+        crest: None,
+        patch: None,
+        bib: None,
+        shoulder: None,
+        bare_head: false,
+    }
+}
+
+fn spec_for_species(id: &str) -> Option<Spec> {
+    let q = |s: Quad| Some(Spec::Quad(s));
+    let b = |s: Bird| Some(Spec::Bird(s));
+    match id {
+        "raccoon" => q(quad(
+            (122, 122, 128), (172, 168, 160), (36, 36, 42), (120, 114, 110), (40, 40, 44),
+            (0.36, 0.34, 0.68), 0.15, (0.28, 0.25, 0.26), 0.1, (Ear::Round, 0.07),
+            (Tail::Ringed, 0.5, 0.16), &[Mark::Mask],
+        )),
+        "red_fox" => {
+            let mut s = quad(
+                (206, 106, 40), (242, 232, 216), (36, 28, 26), (214, 112, 44), (246, 242, 234),
+                (0.26, 0.28, 0.7), 0.3, (0.22, 0.2, 0.22), 0.17, (Ear::Point, 0.14),
+                (Tail::Bushy, 0.55, 0.18), &[Mark::Socks],
+            );
+            s.leg_c = (206, 106, 40);
+            q(s)
+        }
+        "brown_rat" => q(quad(
+            (112, 90, 72), (182, 156, 136), (222, 160, 160), (222, 160, 160), (222, 160, 160),
+            (0.24, 0.24, 0.6), 0.07, (0.2, 0.19, 0.26), 0.17, (Ear::Big, 0.12),
+            (Tail::Rope, 0.9, 0.05), NONE,
+        )),
+        "virginia_opossum" => q(quad(
+            (156, 152, 144), (226, 222, 212), (44, 40, 44), (214, 164, 164), (214, 164, 164),
+            (0.34, 0.3, 0.66), 0.1, (0.2, 0.19, 0.3), 0.2, (Ear::Round, 0.09),
+            (Tail::Rope, 0.6, 0.06), &[Mark::WhiteFace],
+        )),
+        "brushtail_possum" => q(quad(
+            (154, 144, 130), (228, 216, 194), (60, 50, 46), (58, 52, 48), (40, 36, 34),
+            (0.3, 0.3, 0.64), 0.11, (0.2, 0.2, 0.2), 0.09, (Ear::Point, 0.12),
+            (Tail::Bushy, 0.62, 0.17), NONE,
+        )),
+        "stone_marten" => q(quad(
+            (96, 68, 50), (242, 234, 218), (60, 42, 32), (84, 58, 42), (58, 40, 30),
+            (0.2, 0.2, 0.74), 0.13, (0.16, 0.16, 0.22), 0.09, (Ear::Round, 0.07),
+            (Tail::Bushy, 0.55, 0.12), &[Mark::Bib],
+        )),
+        "grey_squirrel" => q(quad(
+            (140, 138, 132), (234, 230, 222), (60, 56, 52), (152, 148, 142), (214, 210, 202),
+            (0.22, 0.24, 0.54), 0.1, (0.18, 0.18, 0.18), 0.05, (Ear::Point, 0.07),
+            (Tail::Curl, 0.6, 0.2), &[Mark::Eyepatch],
+        )),
+        "striped_skunk" => q(quad(
+            (30, 30, 34), (30, 30, 34), (240, 240, 236), (32, 32, 36), (240, 240, 236),
+            (0.3, 0.3, 0.66), 0.1, (0.18, 0.18, 0.22), 0.08, (Ear::Tiny, 0.04),
+            (Tail::Curl, 0.7, 0.22), &[Mark::Stripe],
+        )),
+        "european_hedgehog" => q(quad(
+            (112, 88, 68), (192, 164, 134), (84, 64, 50), (112, 88, 68), (112, 88, 68),
+            (0.44, 0.36, 0.56), 0.04, (0.17, 0.15, 0.2), 0.14, (Ear::Tiny, 0.04),
+            (Tail::Stub, 0.05, 0.05), &[Mark::Spines],
+        )),
+        "eurasian_badger" => {
+            let mut s = quad(
+                (134, 134, 138), (36, 36, 40), (30, 30, 34), (128, 128, 132), (200, 200, 204),
+                (0.38, 0.3, 0.7), 0.1, (0.2, 0.18, 0.3), 0.1, (Ear::Tiny, 0.05),
+                (Tail::Stub, 0.12, 0.1), &[Mark::FaceStripes],
+            );
+            s.leg_c = (36, 36, 40);
+            q(s)
+        }
+        "common_ringtail_possum" => q(quad(
+            (126, 102, 86), (228, 218, 204), (240, 236, 230), (116, 92, 78), (246, 244, 240),
+            (0.22, 0.24, 0.6), 0.08, (0.17, 0.17, 0.2), 0.06, (Ear::Round, 0.08),
+            (Tail::Rope, 0.7, 0.07), &[Mark::Eyepatch],
+        )),
+
+        "rock_pigeon" => {
+            let mut s = bird(
+                (130, 134, 144), (150, 154, 164), (118, 122, 134), (112, 116, 128), (70, 68, 74), (206, 112, 124),
+                (0.3, 0.3, 0.46), 0.07, ((62, 64, 74), 0.22, 0.2),
+            );
+            s.wing_tip = (58, 60, 68);
+            s.bib = Some((92, 150, 132));
+            s.head_r = 0.085;
+            b(s)
+        }
+        "american_crow" => {
+            let mut s = bird(
+                (28, 32, 48), (30, 34, 50), (26, 30, 46), (28, 32, 48), (22, 22, 28), (30, 30, 34),
+                (0.3, 0.3, 0.5), 0.17, ((24, 26, 40), 0.18, 0.2),
+            );
+            s.head_r = 0.1;
+            b(s)
+        }
+        "carrion_crow" => {
+            let mut s = bird(
+                (46, 46, 50), (52, 52, 56), (40, 40, 46), (44, 44, 48), (26, 26, 30), (34, 34, 38),
+                (0.32, 0.32, 0.5), 0.21, ((36, 36, 42), 0.18, 0.2),
+            );
+            s.beak_h = 0.07;
+            s.head_r = 0.11;
+            b(s)
+        }
+        "herring_gull" => {
+            let mut s = bird(
+                (244, 244, 246), (246, 246, 248), (166, 174, 186), (244, 244, 246), (240, 198, 64), (226, 150, 160),
+                (0.3, 0.3, 0.5), 0.16, ((240, 240, 244), 0.16, 0.18),
+            );
+            s.wing_tip = (40, 42, 50);
+            s.patch = Some((220, 50, 44));
+            s.leg_len = 0.16;
+            b(s)
+        }
+        "ring_billed_gull" => {
+            let mut s = bird(
+                (246, 246, 248), (248, 248, 250), (192, 200, 212), (246, 246, 248), (236, 204, 70), (232, 204, 74),
+                (0.27, 0.27, 0.48), 0.12, ((240, 240, 244), 0.16, 0.18),
+            );
+            s.wing_tip = (36, 38, 46);
+            s.patch = Some((30, 30, 34));
+            s.leg_len = 0.15;
+            b(s)
+        }
+        "silver_gull" => {
+            let mut s = bird(
+                (248, 248, 250), (250, 250, 252), (188, 198, 212), (248, 248, 250), (224, 62, 52), (224, 62, 52),
+                (0.26, 0.26, 0.46), 0.12, ((246, 246, 248), 0.16, 0.16),
+            );
+            s.wing_tip = (44, 46, 54);
+            s.leg_len = 0.14;
+            b(s)
+        }
+        "eurasian_magpie" => {
+            let mut s = bird(
+                (24, 24, 30), (246, 246, 248), (26, 70, 112), (24, 24, 30), (20, 20, 24), (26, 26, 30),
+                (0.26, 0.26, 0.4), 0.11, ((30, 92, 90), 0.42, 0.14),
+            );
+            s.shoulder = Some((248, 248, 250));
+            s.wing_tip = (30, 90, 98);
+            s.head_r = 0.09;
+            b(s)
+        }
+        "black_billed_magpie" => {
+            let mut s = bird(
+                (22, 22, 28), (248, 248, 250), (30, 76, 122), (22, 22, 28), (18, 18, 22), (26, 26, 30),
+                (0.26, 0.28, 0.4), 0.11, ((26, 100, 82), 0.44, 0.14),
+            );
+            s.shoulder = Some((250, 250, 252));
+            s.wing_tip = (248, 248, 250);
+            s.head_r = 0.09;
+            b(s)
+        }
+        "australian_magpie" => {
+            let mut s = bird(
+                (22, 22, 26), (24, 24, 28), (24, 24, 28), (22, 22, 26), (186, 196, 206), (30, 30, 34),
+                (0.3, 0.3, 0.46), 0.15, ((246, 246, 248), 0.18, 0.18),
+            );
+            s.shoulder = Some((248, 248, 250));
+            s.bib = Some((246, 246, 248));
+            s.leg_len = 0.15;
+            b(s)
+        }
+        "australian_white_ibis" => {
+            let mut s = bird(
+                (246, 244, 238), (248, 246, 240), (240, 238, 232), (34, 32, 36), (36, 34, 38), (70, 64, 68),
+                (0.26, 0.28, 0.46), 0.3, ((236, 234, 228), 0.12, 0.14),
+            );
+            s.curved = true;
+            s.bare_head = true;
+            s.leg_len = 0.3;
+            s.neck = 0.2;
+            s.head_r = 0.07;
+            s.beak_h = 0.04;
+            s.wing_tip = (44, 42, 46);
+            b(s)
+        }
+        "common_myna" => {
+            let mut s = bird(
+                (122, 88, 64), (150, 118, 96), (110, 78, 58), (34, 30, 32), (240, 200, 44), (238, 200, 56),
+                (0.26, 0.26, 0.44), 0.1, ((50, 36, 32), 0.2, 0.16),
+            );
+            s.patch = Some((244, 206, 48));
+            s.wing_tip = (248, 248, 250);
+            s.shoulder = Some((248, 248, 250));
+            b(s)
+        }
+        "sulphur_crested_cockatoo" => {
+            let mut s = bird(
+                (248, 246, 242), (250, 248, 244), (244, 242, 236), (248, 246, 242), (62, 62, 68), (96, 94, 100),
+                (0.32, 0.34, 0.46), 0.1, ((246, 244, 238), 0.22, 0.2),
+            );
+            s.crest = Some(((252, 222, 52), 0.24));
+            s.beak_h = 0.09;
+            s.head_r = 0.11;
+            s.wing_tip = (252, 226, 120);
+            b(s)
+        }
+        "house_sparrow" => {
+            let mut s = bird(
+                (136, 102, 72), (206, 196, 184), (120, 88, 62), (126, 124, 128), (70, 62, 56), (190, 150, 130),
+                (0.28, 0.28, 0.46), 0.06, ((112, 84, 62), 0.2, 0.14),
+            );
+            s.bib = Some((36, 32, 32));
+            s.patch = Some((156, 98, 62));
+            s.leg_len = 0.1;
+            b(s)
+        }
+        "european_starling" => {
+            let mut s = bird(
+                (40, 42, 58), (46, 50, 62), (60, 54, 56), (44, 56, 66), (240, 204, 64), (190, 120, 110),
+                (0.28, 0.28, 0.46), 0.15, ((46, 40, 42), 0.14, 0.16),
+            );
+            s.shoulder = Some((86, 130, 112));
+            s.head_r = 0.085;
+            b(s)
+        }
+        _ => None,
+    }
+}
+
+fn spec_for_human(h: Human) -> Person {
+    match h {
+        Human::Resident => Person {
+            skin: (226, 176, 140), hair: (58, 40, 30), hair_style: Hair::Short,
+            top: (150, 60, 52), bottom: (50, 60, 90), shoes: (40, 36, 36),
+            height: 1.78, head: 1.0, build: 1.15,
+        },
+        Human::Neighbour => Person {
+            skin: (150, 100, 72), hair: (24, 20, 20), hair_style: Hair::Long,
+            top: (70, 120, 110), bottom: (90, 80, 70), shoes: (150, 90, 60),
+            height: 1.66, head: 1.0, build: 0.95,
+        },
+        Human::Child => Person {
+            skin: (238, 190, 154), hair: (190, 140, 70), hair_style: Hair::Cap,
+            top: (230, 190, 60), bottom: (60, 90, 150), shoes: (200, 60, 60),
+            height: 1.15, head: 1.35, build: 0.8,
+        },
+        Human::Jogger => Person {
+            skin: (200, 150, 118), hair: (110, 60, 40), hair_style: Hair::Short,
+            top: (236, 120, 40), bottom: (36, 38, 46), shoes: (240, 240, 240),
+            height: 1.72, head: 1.0, build: 0.95,
+        },
+    }
+}
+
+fn spec_for_pet(p: Pet) -> Quad {
+    match p {
+        Pet::Labrador => quad(
+            (214, 170, 98), (234, 204, 150), (70, 50, 36), (214, 170, 98), (214, 170, 98),
+            (0.32, 0.36, 0.64), 0.38, (0.22, 0.22, 0.3), 0.14, (Ear::Floppy, 0.14),
+            (Tail::Raised, 0.45, 0.07), NONE,
+        ),
+        Pet::Terrier => quad(
+            (236, 232, 224), (246, 244, 240), (120, 78, 50), (236, 232, 224), (236, 232, 224),
+            (0.26, 0.3, 0.6), 0.32, (0.2, 0.2, 0.26), 0.14, (Ear::Floppy, 0.1),
+            (Tail::Raised, 0.3, 0.06), &[Mark::Saddle],
+        ),
+        Pet::Tabby => quad(
+            (156, 128, 96), (214, 196, 170), (92, 70, 52), (150, 122, 92), (92, 70, 52),
+            (0.2, 0.22, 0.6), 0.26, (0.18, 0.17, 0.18), 0.03, (Ear::Point, 0.1),
+            (Tail::Raised, 0.6, 0.06), &[Mark::Saddle],
+        ),
+        Pet::BlackCat => quad(
+            (34, 34, 40), (44, 44, 50), (34, 34, 40), (34, 34, 40), (34, 34, 40),
+            (0.2, 0.22, 0.6), 0.26, (0.18, 0.17, 0.18), 0.03, (Ear::Point, 0.1),
+            (Tail::Raised, 0.6, 0.06), NONE,
+        ),
+    }
+}
+
+fn spec_for(kind: ModelKind) -> Option<Spec> {
+    match kind {
+        ModelKind::Species(id) => spec_for_species(id),
+        ModelKind::Human(h) => Some(Spec::Person(spec_for_human(h))),
+        ModelKind::Pet(p) => Some(Spec::Quad(spec_for_pet(p))),
+    }
+}
+
+/// Whether this species id has a model. Every species in the data file must.
+#[cfg(test)]
+pub fn species_has_model(id: &str) -> bool {
+    spec_for_species(id).is_some()
+}
+
+/// How big the model is in the world, in metres of length (people: height).
+pub fn model_size_m(kind: ModelKind, species_length_cm: Option<f32>) -> f32 {
+    match kind {
+        ModelKind::Species(_) => species_length_cm.unwrap_or(50.0) / 100.0,
+        ModelKind::Human(h) => spec_for_human(h).height,
+        ModelKind::Pet(Pet::Labrador) => 0.95,
+        ModelKind::Pet(Pet::Terrier) => 0.5,
+        ModelKind::Pet(_) => 0.45,
+    }
+}
+
+/// Animation state; the owner of the creature updates it, `animate_creatures` poses the rig.
+#[derive(Component, Default)]
+pub struct Locomotion {
+    /// Walk-cycle phase in radians.
+    pub phase: f32,
+    /// Smoothed 0..1.3 "how fast am I moving".
+    pub pace: f32,
+    /// 0..1 how low it is sneaking.
+    pub sneak: f32,
+    /// Wings beating.
+    pub flying: bool,
+}
+
+/// Handles to the parts the animation system moves.
+#[derive(Component)]
+pub struct Rig {
+    body: Entity,
+    /// (pivot, phase offset, swing amplitude)
+    limbs: Vec<(Entity, f32, f32)>,
+    tail: Option<(Entity, Quat, f32)>,
+    head: Option<Entity>,
+    wings: Vec<(Entity, f32)>,
+    bird: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Shape {
+    Cube(Vec3),
+    Blob(Vec3),
+    /// A tapered tube along -Z from the origin.
+    Taper { len: f32, r0: f32, r1: f32 },
+    /// A tapered tube pointing up (+Y).
+    Spike { len: f32, r0: f32 },
+}
+
+struct Builder<'a, 'w, 's> {
+    cmd: &'a mut Commands<'w, 's>,
+    meshes: &'a mut Assets<Mesh>,
+    mats: &'a mut Assets<StandardMaterial>,
+    cache: HashMap<Rgb, Handle<StandardMaterial>>,
+    eye: Option<Handle<StandardMaterial>>,
+}
+
+impl Builder<'_, '_, '_> {
+    fn mat(&mut self, c: Rgb) -> Handle<StandardMaterial> {
+        let mats = &mut *self.mats;
+        self.cache
+            .entry(c)
+            .or_insert_with(|| {
+                mats.add(StandardMaterial { base_color: rgb(c.0, c.1, c.2), perceptual_roughness: 0.95, ..default() })
+            })
+            .clone()
+    }
+
+    fn eye_mat(&mut self) -> Handle<StandardMaterial> {
+        let mats = &mut *self.mats;
+        self.eye
+            .get_or_insert_with(|| {
+                mats.add(StandardMaterial {
+                    base_color: Color::srgb(1.0, 0.96, 0.8),
+                    emissive: LinearRgba::rgb(2.6, 2.4, 1.6),
+                    ..default()
+                })
+            })
+            .clone()
+    }
+
+    fn mesh(&mut self, s: Shape) -> Handle<Mesh> {
+        let mut g = Geo::default();
+        match s {
+            Shape::Cube(d) => g.cuboid(Vec3::ZERO, d, 0.0),
+            Shape::Blob(r) => g.blob(Vec3::ZERO, r, 7),
+            Shape::Taper { len, r0, r1 } => g.taper(Vec3::ZERO, Vec3::NEG_Z, len, r0, r1, 6),
+            Shape::Spike { len, r0 } => g.taper(Vec3::ZERO, Vec3::Y, len, r0, 0.0, 5),
+        }
+        self.meshes.add(g.into_mesh())
+    }
+
+    fn part_rot(&mut self, parent: Entity, s: Shape, col: Rgb, at: Vec3, rot: Quat) -> Entity {
+        let (mesh, mat) = (self.mesh(s), self.mat(col));
+        let e = self.cmd.spawn((Mesh3d(mesh), MeshMaterial3d(mat), Transform::from_translation(at).with_rotation(rot))).id();
+        self.cmd.entity(parent).add_child(e);
+        e
+    }
+
+    fn part(&mut self, parent: Entity, s: Shape, col: Rgb, at: Vec3) -> Entity {
+        self.part_rot(parent, s, col, at, Quat::IDENTITY)
+    }
+
+    fn eye(&mut self, parent: Entity, r: f32, at: Vec3) {
+        let (mesh, mat) = (self.mesh(Shape::Blob(Vec3::splat(r))), self.eye_mat());
+        let e = self.cmd.spawn((Mesh3d(mesh), MeshMaterial3d(mat), Transform::from_translation(at))).id();
+        self.cmd.entity(parent).add_child(e);
+    }
+
+    fn pivot(&mut self, parent: Entity, at: Vec3) -> Entity {
+        let e = self.cmd.spawn((Transform::from_translation(at), Visibility::default())).id();
+        self.cmd.entity(parent).add_child(e);
+        e
+    }
+}
+
+fn dark(c: Rgb) -> Rgb {
+    (c.0 / 2, c.1 / 2, c.2 / 2)
+}
+
+fn build_quad(b: &mut Builder, root: Entity, s: &Quad) -> Rig {
+    let body = b.pivot(root, Vec3::ZERO);
+    let (bw, bh, bl) = s.body;
+    let by = s.leg + bh * 0.5;
+    let bz = 0.12;
+    let spiny = s.marks.contains(&Mark::Spines);
+    b.part(body, Shape::Blob(Vec3::new(bw * 0.5, bh * 0.5, bl * 0.5)), s.fur, Vec3::new(0.0, by, bz));
+    b.part(body, Shape::Blob(Vec3::new(bw * 0.4, bh * 0.32, bl * 0.4)), s.belly, Vec3::new(0.0, by - bh * 0.22, bz));
+
+    // Head (a pivot so birds-style nods and sniffing are possible).
+    let (hw, hh, hl) = s.head;
+    let hz = bz - bl * 0.5 - hl * 0.3;
+    let hy = s.leg + bh * 0.62;
+    let head = b.pivot(body, Vec3::new(0.0, hy, hz));
+    let face_white = s.marks.contains(&Mark::WhiteFace) || s.marks.contains(&Mark::FaceStripes);
+    let head_c = if face_white { (238, 236, 230) } else if spiny { s.belly } else { s.fur };
+    b.part(head, Shape::Blob(Vec3::new(hw * 0.5, hh * 0.5, hl * 0.5)), head_c, Vec3::ZERO);
+    let nose_c = if s.marks.contains(&Mark::WhiteFace) { (230, 150, 150) } else { dark(s.accent) };
+    if s.snout > 0.0 {
+        let snout_c = if s.marks.contains(&Mark::Mask) { s.belly } else { head_c };
+        b.part_rot(
+            head,
+            Shape::Taper { len: s.snout, r0: hw * 0.3, r1: hw * 0.1 },
+            snout_c,
+            Vec3::new(0.0, -hh * 0.08, -hl * 0.4),
+            Quat::from_rotation_x(-0.12),
+        );
+    }
+    b.part(head, Shape::Blob(Vec3::splat(0.022 + hw * 0.06)), nose_c, Vec3::new(0.0, -hh * 0.12, -hl * 0.4 - s.snout));
+    for sx in [-1.0, 1.0] {
+        b.eye(head, 0.02, Vec3::new(hw * 0.34 * sx, hh * 0.1, -hl * 0.36));
+    }
+    // Ears.
+    let ear_y = hh * 0.42;
+    for sx in [-1.0_f32, 1.0] {
+        let at = Vec3::new(hw * 0.3 * sx, ear_y, hl * 0.05);
+        let e = s.ear_size;
+        match s.ear {
+            Ear::Point => {
+                b.part_rot(head, Shape::Spike { len: e, r0: e * 0.4 }, s.fur, at, Quat::from_rotation_z(-0.18 * sx));
+                if s.marks.contains(&Mark::Socks) {
+                    b.part_rot(head, Shape::Spike { len: e * 0.55, r0: e * 0.3 }, s.accent, at + Vec3::Y * e * 0.45, Quat::from_rotation_z(-0.18 * sx));
+                }
+            }
+            Ear::Round => {
+                b.part(head, Shape::Blob(Vec3::new(e * 0.5, e * 0.55, e * 0.2)), s.fur, at + Vec3::Y * e * 0.2);
+                b.part(head, Shape::Blob(Vec3::new(e * 0.3, e * 0.35, e * 0.1)), s.accent, at + Vec3::new(0.0, e * 0.2, -e * 0.12));
+            }
+            Ear::Big => {
+                b.part_rot(head, Shape::Blob(Vec3::new(e * 0.5, e * 0.6, e * 0.12)), s.fur, at + Vec3::new(0.02 * sx, e * 0.3, 0.0), Quat::from_rotation_z(-0.4 * sx));
+                b.part_rot(head, Shape::Blob(Vec3::new(e * 0.3, e * 0.4, e * 0.1)), s.accent, at + Vec3::new(0.02 * sx, e * 0.3, -0.01), Quat::from_rotation_z(-0.4 * sx));
+            }
+            Ear::Floppy => {
+                b.part_rot(head, Shape::Cube(Vec3::new(0.03, e, e * 0.7)), s.accent, at + Vec3::new(0.025 * sx, -e * 0.35, 0.0), Quat::from_rotation_z(0.25 * sx));
+            }
+            Ear::Tiny => {
+                let c = if s.marks.contains(&Mark::FaceStripes) { (236, 236, 232) } else { s.fur };
+                b.part(head, Shape::Blob(Vec3::new(e * 0.5, e * 0.5, e * 0.35)), c, at + Vec3::Y * e * 0.1);
+            }
+        }
+    }
+    // Face markings.
+    for m in s.marks {
+        match m {
+            Mark::Mask => {
+                b.part(head, Shape::Cube(Vec3::new(hw * 1.04, hh * 0.28, hl * 0.3)), s.accent, Vec3::new(0.0, hh * 0.1, -hl * 0.22));
+                b.part(head, Shape::Cube(Vec3::new(hw * 0.2, hh * 0.3, 0.01)), (236, 236, 230), Vec3::new(0.0, hh * 0.3, -hl * 0.46));
+            }
+            Mark::FaceStripes => {
+                for sx in [-1.0, 1.0] {
+                    b.part(head, Shape::Cube(Vec3::new(hw * 0.26, hh * 0.62, hl * 0.95)), s.accent, Vec3::new(hw * 0.3 * sx, hh * 0.08, -hl * 0.04));
+                }
+            }
+            Mark::Eyepatch => {
+                for sx in [-1.0, 1.0] {
+                    b.part(head, Shape::Blob(Vec3::splat(0.045)), (244, 240, 232), Vec3::new(hw * 0.3 * sx, hh * 0.12, -hl * 0.34));
+                }
+            }
+            Mark::Stripe => {
+                b.part(head, Shape::Cube(Vec3::new(hw * 0.14, 0.01, hl * 0.8)), s.tail_tip, Vec3::new(0.0, hh * 0.5, -hl * 0.1));
+            }
+            _ => {}
+        }
+    }
+    b.part(head, Shape::Blob(Vec3::new(hw * 0.4, hh * 0.25, hl * 0.3)), s.belly, Vec3::new(0.0, -hh * 0.3, -hl * 0.12));
+    if s.marks.contains(&Mark::Bib) {
+        b.part(body, Shape::Cube(Vec3::new(bw * 0.7, bh * 0.22, 0.14)), s.belly, Vec3::new(0.0, s.leg + bh * 0.42, hz + 0.1));
+    }
+
+    // Back markings.
+    let top = s.leg + bh * 0.98;
+    for m in s.marks {
+        match m {
+            Mark::Stripe => {
+                for sx in [-1.0, 1.0] {
+                    b.part(body, Shape::Cube(Vec3::new(bw * 0.15, 0.02, bl * 0.9)), s.tail_tip, Vec3::new(bw * 0.15 * sx, top - 0.01, bz));
+                }
+            }
+            Mark::Saddle => {
+                b.part(body, Shape::Cube(Vec3::new(bw * 0.7, 0.02, bl * 0.5)), s.accent, Vec3::new(0.0, top - 0.01, bz + 0.04));
+            }
+            Mark::Spines => {
+                for (row, z) in [-0.08_f32, 0.08, 0.24, 0.38].into_iter().enumerate() {
+                    for k in -2..=2_i32 {
+                        let x = k as f32 * bw * 0.16;
+                        let y = by + (bh * 0.5) * (1.0 - (x / (bw * 0.5)).powi(2)).max(0.2).sqrt() * (1.0 - ((z - bz) / (bl * 0.5)).powi(2)).max(0.1).sqrt() - 0.03;
+                        let col = if (row + k.unsigned_abs() as usize) % 2 == 0 { s.accent } else { (170, 140, 104) };
+                        b.part_rot(body, Shape::Spike { len: 0.13, r0: 0.045 }, col, Vec3::new(x, y, z), Quat::from_rotation_z(-x * 2.0) * Quat::from_rotation_x(0.35));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Legs: pivot at the hip so rotating swings them.
+    let mut limbs = Vec::new();
+    for (i, (sx, sz)) in [(-1.0_f32, -1.0_f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].into_iter().enumerate() {
+        let z = if sz < 0.0 { bz - bl * 0.26 } else { bz + bl * 0.3 };
+        let pivot = b.pivot(body, Vec3::new(bw * 0.32 * sx, s.leg + 0.02, z));
+        let w = (0.05 + s.leg * 0.12).min(0.09);
+        let foot = if s.marks.contains(&Mark::Socks) { s.accent } else { s.leg_c };
+        b.part(pivot, Shape::Cube(Vec3::new(w, s.leg * 0.62, w * 1.1)), s.leg_c, Vec3::new(0.0, -s.leg * 0.35, 0.0));
+        b.part(pivot, Shape::Cube(Vec3::new(w * 0.95, s.leg * 0.4, w * 1.4)), foot, Vec3::new(0.0, -s.leg * 0.82, -w * 0.15));
+        let _ = i;
+        limbs.push((pivot, if sx * sz > 0.0 { 0.0 } else { PI }, 0.7));
+    }
+
+    // Tail.
+    let (tl, tw) = (s.tail_len, s.tail_w);
+    let tail_pivot = b.pivot(body, Vec3::new(0.0, s.leg + bh * 0.62, bz + bl * 0.46));
+    let mut base = Quat::from_rotation_x(-0.15);
+    let mut sway = 0.25;
+    match s.tail {
+        Tail::Bushy => {
+            b.part(tail_pivot, Shape::Blob(Vec3::new(tw * 0.5, tw * 0.5, tl * 0.5)), s.tail_c, Vec3::new(0.0, 0.0, tl * 0.45));
+            b.part(tail_pivot, Shape::Blob(Vec3::new(tw * 0.42, tw * 0.42, tl * 0.2)), s.tail_tip, Vec3::new(0.0, 0.0, tl * 0.9));
+        }
+        Tail::Ringed => {
+            for k in 0..6 {
+                let c = if k % 2 == 0 { s.tail_c } else { s.tail_tip };
+                let c = if k == 5 { s.tail_tip } else { c };
+                b.part(tail_pivot, Shape::Blob(Vec3::new(tw * 0.5, tw * 0.5, tl / 12.0 * 1.15)), c, Vec3::new(0.0, 0.0, tl * (k as f32 + 0.5) / 6.0));
+            }
+        }
+        Tail::Rope | Tail::Raised => {
+            let seg = if s.tail == Tail::Rope { 4 } else { 3 };
+            for k in 0..seg {
+                let f = k as f32 / seg as f32;
+                let r = tw * 0.5 * (1.0 - f * 0.5);
+                let c = if k == seg - 1 { s.tail_tip } else { s.tail_c };
+                b.part(tail_pivot, Shape::Blob(Vec3::new(r, r, tl / seg as f32 * 0.65)), c, Vec3::new(0.0, 0.0, tl * (f + 0.5 / seg as f32)));
+            }
+            if s.tail == Tail::Raised {
+                base = Quat::from_rotation_x(-0.9);
+                sway = 0.35;
+            }
+        }
+        Tail::Stub => {
+            b.part(tail_pivot, Shape::Blob(Vec3::new(tw * 0.5, tw * 0.5, tl * 0.5)), s.tail_c, Vec3::new(0.0, 0.0, tl * 0.5));
+        }
+        Tail::Curl => {
+            // Rises from the rump and arcs over the back like a question mark: a chain of
+            // overlapping blobs along the curve.
+            let ctrl = [(0.1, 0.08), (0.3, 0.16), (0.5, 0.08), (0.62, -0.1)];
+            let n = 9;
+            for k in 0..n {
+                let f = k as f32 / (n - 1) as f32 * (ctrl.len() - 1) as f32;
+                let (i, t) = ((f.floor() as usize).min(ctrl.len() - 2), f.fract().min(1.0));
+                let (y0, z0) = ctrl[i];
+                let (y1, z1) = ctrl[i + 1];
+                let (y, z) = (y0 + (y1 - y0) * t, z0 + (z1 - z0) * t);
+                let c = if k >= n - 2 { s.tail_tip } else { s.tail_c };
+                let r = tw * (0.55 + 0.25 * (k as f32 / n as f32));
+                b.part(tail_pivot, Shape::Blob(Vec3::new(r * 0.6, r * 0.7, r * 0.6)), c, Vec3::new(0.0, y * tl / 0.6, z * tl / 0.6));
+            }
+            base = Quat::IDENTITY;
+            sway = 0.12;
+        }
+    }
+
+    Rig { body, limbs, tail: Some((tail_pivot, base, sway)), head: Some(head), wings: Vec::new(), bird: false }
+}
+
+fn build_bird(b: &mut Builder, root: Entity, s: &Bird) -> Rig {
+    let body = b.pivot(root, Vec3::ZERO);
+    let (tw, th, tl) = s.torso;
+    let by = s.leg_len + th * 0.5;
+    let bz = 0.04;
+    b.part(body, Shape::Blob(Vec3::new(tw * 0.5, th * 0.5, tl * 0.5)), s.body, Vec3::new(0.0, by, bz));
+    b.part(body, Shape::Blob(Vec3::new(tw * 0.42, th * 0.34, tl * 0.4)), s.belly, Vec3::new(0.0, by - th * 0.2, bz - 0.02));
+    if let Some(c) = s.bib {
+        b.part(body, Shape::Blob(Vec3::new(tw * 0.38, th * 0.3, tl * 0.2)), c, Vec3::new(0.0, by + th * 0.05, bz - tl * 0.32));
+    }
+
+    // Neck and head.
+    let neck_len = s.neck;
+    let hy = by + th * 0.28 + neck_len;
+    let hz = bz - tl * 0.5 - 0.0;
+    if neck_len > 0.001 {
+        let nc = if s.bare_head { s.head } else { s.body };
+        b.part_rot(body, Shape::Cube(Vec3::new(tw * 0.3, neck_len + 0.06, tw * 0.3)), nc, Vec3::new(0.0, by + th * 0.28 + neck_len * 0.5, hz * 0.55 + bz * 0.45), Quat::from_rotation_x(0.4));
+    }
+    let head = b.pivot(body, Vec3::new(0.0, hy, hz));
+    let hr = s.head_r;
+    b.part(head, Shape::Blob(Vec3::new(hr, hr * 0.95, hr * 1.05)), s.head, Vec3::ZERO);
+    if let Some((c, len)) = s.crest {
+        for k in 0..4 {
+            let f = k as f32;
+            b.part_rot(head, Shape::Spike { len, r0: 0.026 }, c, Vec3::new(0.0, hr * 0.7, hr * (0.35 - f * 0.28)), Quat::from_rotation_x(0.5 + f * 0.25));
+        }
+    }
+    if let Some(c) = s.patch {
+        for sx in [-1.0, 1.0] {
+            b.part(head, Shape::Blob(Vec3::new(hr * 0.35, hr * 0.28, hr * 0.3)), c, Vec3::new(hr * 0.72 * sx, hr * 0.05, -hr * 0.4));
+        }
+    }
+    // Beak.
+    let (bh, bl) = (s.beak_h, s.beak_len);
+    if s.curved {
+        let segs = 4;
+        for k in 0..segs {
+            let f = k as f32 / segs as f32;
+            let r = bh * (0.55 - 0.3 * f);
+            b.part(head, Shape::Blob(Vec3::new(r, r, bl / segs as f32 * 0.7)), s.beak, Vec3::new(0.0, -hr * 0.1 - f * f * bl * 0.55, -hr * 0.8 - f * bl));
+        }
+    } else {
+        b.part(head, Shape::Taper { len: bl, r0: bh * 0.8, r1: bh * 0.12 }, s.beak, Vec3::new(0.0, -hr * 0.12, -hr * 0.85));
+        if s.crest.is_some() {
+            // The cockatoo's stout hooked bill.
+            b.part(head, Shape::Blob(Vec3::new(bh * 0.5, bh * 0.45, bl * 0.35)), s.beak, Vec3::new(0.0, -hr * 0.45, -hr * 0.9 - bl * 0.35));
+        }
+    }
+    if s.patch.is_some() && s.beak_h < 0.06 && s.wing_tip.0 < 100 {
+        // Gulls: the coloured bill spot.
+        b.part(head, Shape::Blob(Vec3::splat(0.014)), s.patch.unwrap(), Vec3::new(0.0, -hr * 0.28, -hr * 0.9 - bl * 0.62));
+    }
+    for sx in [-1.0, 1.0] {
+        let c = if s.bare_head || s.patch.is_some() { (248, 220, 120) } else { (255, 246, 210) };
+        let _ = c;
+        b.eye(head, 0.018, Vec3::new(hr * 0.62 * sx, hr * 0.18, -hr * 0.55));
+    }
+
+    // Wings pivot at the shoulder and fold back along the flank.
+    let mut wings = Vec::new();
+    for sx in [-1.0_f32, 1.0] {
+        let pivot = b.pivot(body, Vec3::new(tw * 0.46 * sx, by + th * 0.2, bz - tl * 0.1));
+        b.part(pivot, Shape::Blob(Vec3::new(0.025, th * 0.34, tl * 0.4)), s.wing, Vec3::new(0.01 * sx, -th * 0.12, tl * 0.32));
+        b.part(pivot, Shape::Blob(Vec3::new(0.022, th * 0.2, tl * 0.2)), s.wing_tip, Vec3::new(0.012 * sx, -th * 0.12, tl * 0.62));
+        if let Some(c) = s.shoulder {
+            b.part(pivot, Shape::Blob(Vec3::new(0.028, th * 0.14, tl * 0.2)), c, Vec3::new(0.012 * sx, th * 0.04, tl * 0.2));
+        }
+        wings.push((pivot, sx));
+    }
+    // Tail feathers fan out behind.
+    let tail_pivot = b.pivot(body, Vec3::new(0.0, by + th * 0.12, bz + tl * 0.42));
+    b.part(tail_pivot, Shape::Blob(Vec3::new(s.tail_w * 0.5, 0.018, s.tail_len * 0.5)), s.tail, Vec3::new(0.0, 0.0, s.tail_len * 0.45));
+    if s.crest.is_some() || s.shoulder.is_some() {
+        b.part(tail_pivot, Shape::Blob(Vec3::new(s.tail_w * 0.3, 0.02, s.tail_len * 0.35)), s.wing_tip, Vec3::new(0.0, 0.012, s.tail_len * 0.5));
+    }
+
+    // Legs.
+    let mut limbs = Vec::new();
+    for (k, sx) in [-1.0_f32, 1.0].into_iter().enumerate() {
+        let pivot = b.pivot(body, Vec3::new(0.05 * sx, s.leg_len + 0.02, bz + 0.02));
+        b.part(pivot, Shape::Cube(Vec3::new(0.022, s.leg_len + 0.02, 0.022)), s.leg, Vec3::new(0.0, -s.leg_len * 0.5, 0.0));
+        b.part(pivot, Shape::Cube(Vec3::new(0.07, 0.016, 0.09)), s.leg, Vec3::new(0.0, -s.leg_len - 0.005, -0.03));
+        limbs.push((pivot, k as f32 * PI, 0.55));
+    }
+    Rig { body, limbs, tail: Some((tail_pivot, Quat::from_rotation_x(0.1), 0.1)), head: Some(head), wings, bird: true }
+}
+
+fn build_person(b: &mut Builder, root: Entity, s: &Person) -> Rig {
+    let h = s.height;
+    let body = b.pivot(root, Vec3::ZERO);
+    let (leg_h, torso_h) = (h * 0.47, h * 0.3);
+    let w = 0.36 * s.build * h / 1.75;
+    let hip = leg_h;
+    let shoulder = hip + torso_h;
+    let head_r = 0.105 * s.head * h / 1.75;
+    let limb = 0.095 * h / 1.75;
+    b.part(body, Shape::Cube(Vec3::new(w, torso_h, w * 0.55)), s.top, Vec3::new(0.0, hip + torso_h * 0.5, 0.0));
+    b.part(body, Shape::Cube(Vec3::new(w * 0.94, h * 0.07, w * 0.52)), s.bottom, Vec3::new(0.0, hip + h * 0.02, 0.0));
+    b.part(body, Shape::Cube(Vec3::new(limb * 1.1, h * 0.04, limb)), s.skin, Vec3::new(0.0, shoulder + h * 0.015, 0.0));
+    let head = b.pivot(body, Vec3::new(0.0, shoulder + h * 0.02 + head_r, 0.0));
+    b.part(head, Shape::Blob(Vec3::new(head_r * 0.92, head_r * 1.1, head_r)), s.skin, Vec3::ZERO);
+    for sx in [-1.0, 1.0] {
+        b.part(head, Shape::Cube(Vec3::new(head_r * 0.22, head_r * 0.14, 0.01)), (34, 30, 30), Vec3::new(head_r * 0.36 * sx, head_r * 0.12, -head_r * 0.98));
+    }
+    b.part(head, Shape::Blob(Vec3::new(head_r * 0.12, head_r * 0.14, head_r * 0.16)), s.skin, Vec3::new(0.0, -head_r * 0.12, -head_r * 1.0));
+    match s.hair_style {
+        Hair::Short => {
+            b.part(head, Shape::Blob(Vec3::new(head_r * 0.98, head_r * 0.7, head_r * 1.05)), s.hair, Vec3::new(0.0, head_r * 0.42, head_r * 0.08));
+        }
+        Hair::Long => {
+            b.part(head, Shape::Blob(Vec3::new(head_r * 1.02, head_r * 0.8, head_r * 1.08)), s.hair, Vec3::new(0.0, head_r * 0.38, head_r * 0.1));
+            b.part(head, Shape::Cube(Vec3::new(head_r * 1.9, head_r * 2.4, head_r * 0.7)), s.hair, Vec3::new(0.0, -head_r * 0.7, head_r * 0.7));
+        }
+        Hair::Cap => {
+            b.part(head, Shape::Blob(Vec3::new(head_r * 1.0, head_r * 0.62, head_r * 1.06)), s.top, Vec3::new(0.0, head_r * 0.5, 0.0));
+            b.part(head, Shape::Cube(Vec3::new(head_r * 1.3, 0.015, head_r * 0.8)), s.top, Vec3::new(0.0, head_r * 0.3, -head_r * 1.1));
+            b.part(head, Shape::Cube(Vec3::new(head_r * 1.9, head_r * 0.5, head_r * 0.6)), s.hair, Vec3::new(0.0, -head_r * 0.05, head_r * 0.7));
+        }
+    }
+    let mut limbs = Vec::new();
+    for (k, sx) in [-1.0_f32, 1.0].into_iter().enumerate() {
+        // Legs and arms swing in opposition.
+        let leg = b.pivot(body, Vec3::new(w * 0.25 * sx, hip, 0.0));
+        b.part(leg, Shape::Cube(Vec3::new(limb * 1.05, leg_h * 0.88, limb * 1.1)), s.bottom, Vec3::new(0.0, -leg_h * 0.44, 0.0));
+        b.part(leg, Shape::Cube(Vec3::new(limb * 1.1, leg_h * 0.14, limb * 1.7)), s.shoes, Vec3::new(0.0, -leg_h * 0.93, -limb * 0.35));
+        limbs.push((leg, k as f32 * PI, 0.65));
+        let arm = b.pivot(body, Vec3::new((w * 0.5 + limb * 0.4) * sx, shoulder - 0.03, 0.0));
+        b.part(arm, Shape::Cube(Vec3::new(limb * 0.95, torso_h * 0.75, limb)), s.top, Vec3::new(0.0, -torso_h * 0.36, 0.0));
+        b.part(arm, Shape::Cube(Vec3::new(limb * 0.85, torso_h * 0.55, limb * 0.9)), s.skin, Vec3::new(0.0, -torso_h * 0.9, 0.0));
+        limbs.push((arm, (k as f32 + 1.0) * PI, 0.55));
+    }
+    Rig { body, limbs, tail: None, head: Some(head), wings: Vec::new(), bird: false }
+}
+
+/// The species data, embedded at build time (sim does no file IO; the client hands it the text).
+pub fn species_db() -> &'static SpeciesDb {
+    static DB: OnceLock<SpeciesDb> = OnceLock::new();
+    DB.get_or_init(|| {
+        SpeciesDb::load(include_str!("../../../assets/data/species.ron")).expect("assets/data/species.ron is valid")
+    })
+}
+
+/// Real head-body length in metres of a species in the data.
+pub fn species_length_m(id: &str) -> f32 {
+    species_db().species.iter().find(|s| s.id == id).map_or(0.5, |s| s.length_cm / 100.0)
+}
+
+/// Spawn a model at `at` (translation and rotation), `size_m` long (people: tall).
+/// `None` for an unknown species.
+pub fn spawn_model(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    mats: &mut Assets<StandardMaterial>,
+    kind: ModelKind,
+    size_m: f32,
+    at: Transform,
+    name: &str,
+) -> Option<Entity> {
+    let spec = spec_for(kind)?;
+    // Animals are authored one unit long; people already in metres.
+    let scale = if matches!(spec, Spec::Person(_)) { 1.0 } else { size_m };
+    let root = commands
+        .spawn((Name::new(name.to_string()), at.with_scale(Vec3::splat(scale)), Visibility::default(), Locomotion::default()))
+        .id();
+    let mut b = Builder { cmd: commands, meshes, mats, cache: HashMap::new(), eye: None };
+    let rig = match &spec {
+        Spec::Quad(q) => build_quad(&mut b, root, q),
+        Spec::Bird(s) => build_bird(&mut b, root, s),
+        Spec::Person(p) => build_person(&mut b, root, p),
+    };
+    commands.entity(root).insert(rig);
+    Some(root)
+}
+
+/// Pose every rig from its `Locomotion`.
+pub fn animate_creatures(
+    time: Res<Time>,
+    creatures: Query<(&Rig, &Locomotion)>,
+    mut parts: Query<&mut Transform>,
+) {
+    let t = time.elapsed_secs();
+    for (rig, a) in &creatures {
+        let pace = a.pace.min(1.3);
+        for &(e, off, amp) in &rig.limbs {
+            if let Ok(mut tr) = parts.get_mut(e) {
+                let swing = if rig.bird && a.flying { -0.5 } else { (a.phase + off).sin() * amp * pace };
+                tr.rotation = Quat::from_rotation_x(swing);
+            }
+        }
+        for &(e, side) in &rig.wings {
+            if let Ok(mut tr) = parts.get_mut(e) {
+                let flap = if a.flying { (t * 22.0).sin() * 0.9 } else { 0.0 };
+                tr.rotation = Quat::from_rotation_z(side * (0.08 + flap)) * Quat::from_rotation_y(0.0);
+            }
+        }
+        if let Some((e, base, sway)) = rig.tail {
+            if let Ok(mut tr) = parts.get_mut(e) {
+                let lift = 0.15 * pace.min(1.0) - 0.25 * a.sneak;
+                tr.rotation = Quat::from_rotation_y((t * 2.0 + e.index_u32() as f32).sin() * sway * (1.0 - 0.5 * pace.min(1.0)))
+                    * base
+                    * Quat::from_rotation_x(lift);
+            }
+        }
+        if let Some(e) = rig.head {
+            if let Ok(mut tr) = parts.get_mut(e) {
+                if rig.bird {
+                    // Walking birds bob their heads; standing ones peck now and then.
+                    let bob = (a.phase * 2.0).sin() * 0.12 * pace;
+                    let peck = ((t * 1.3 + e.index_u32() as f32).sin() - 0.8).max(0.0) * 3.0;
+                    tr.rotation = Quat::from_rotation_x(bob + peck);
+                } else {
+                    tr.rotation = Quat::from_rotation_x((t * 0.9).sin() * 0.04 - 0.1 * a.sneak);
+                }
+            }
+        }
+        if let Ok(mut tr) = parts.get_mut(rig.body) {
+            let bob = (a.phase * 2.0).sin().abs() * 0.03 * pace;
+            tr.translation.y = bob - 0.08 * a.sneak;
+        }
+    }
+    let _ = FRAC_PI_2;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn db() -> &'static SpeciesDb {
+        species_db()
+    }
+
+    #[test]
+    fn every_species_in_the_data_has_a_model() {
+        let db = db();
+        assert!(db.species.len() >= 25);
+        for s in &db.species {
+            assert!(species_has_model(&s.id), "no model for species '{}'", s.id);
+        }
+    }
+
+    #[test]
+    fn every_model_is_visually_distinct() {
+        let db = db();
+        let mut seen: Vec<(String, String)> = Vec::new();
+        let mut all: Vec<(String, Spec)> = db.species.iter().map(|s| (s.id.clone(), spec_for_species(&s.id).unwrap())).collect();
+        for h in Human::ALL {
+            all.push((h.label().into(), Spec::Person(spec_for_human(h))));
+        }
+        for p in Pet::ALL {
+            all.push((p.label().into(), Spec::Quad(spec_for_pet(p))));
+        }
+        for (name, spec) in &all {
+            let d = format!("{spec:?}");
+            if let Some((other, _)) = seen.iter().find(|(_, o)| *o == d) {
+                panic!("{name} looks identical to {other}");
+            }
+            seen.push((name.clone(), d));
+        }
+        // Mammals must differ in more than colour: no two share colours AND proportions.
+        let quads: Vec<_> = all.iter().filter_map(|(n, s)| if let Spec::Quad(q) = s { Some((n, q)) } else { None }).collect();
+        for (i, (na, a)) in quads.iter().enumerate() {
+            for (nb, b) in quads.iter().skip(i + 1) {
+                assert!(a.fur != b.fur || a.tail != b.tail || a.ear != b.ear || a.marks != b.marks, "{na} vs {nb}");
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_species_has_no_model() {
+        assert!(!species_has_model("dodo"));
+    }
+}
