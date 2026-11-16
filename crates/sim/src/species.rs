@@ -14,11 +14,28 @@ pub enum Species {
     Possum,
     Rat,
     Marten,
+    Opossum,
+    Squirrel,
+    Skunk,
+    Hedgehog,
+    Badger,
+    Ringtail,
 }
 
 impl Species {
-    pub const ALL: [Species; 5] =
-        [Species::Raccoon, Species::Fox, Species::Possum, Species::Rat, Species::Marten];
+    pub const ALL: [Species; 11] = [
+        Species::Raccoon,
+        Species::Fox,
+        Species::Possum,
+        Species::Rat,
+        Species::Marten,
+        Species::Opossum,
+        Species::Squirrel,
+        Species::Skunk,
+        Species::Hedgehog,
+        Species::Badger,
+        Species::Ringtail,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -27,6 +44,12 @@ impl Species {
             Species::Possum => "possum",
             Species::Rat => "rat",
             Species::Marten => "marten",
+            Species::Opossum => "opossum",
+            Species::Squirrel => "squirrel",
+            Species::Skunk => "skunk",
+            Species::Hedgehog => "hedgehog",
+            Species::Badger => "badger",
+            Species::Ringtail => "ringtail",
         }
     }
 
@@ -42,6 +65,12 @@ impl Species {
             Species::Possum => "brushtail_possum",
             Species::Rat => "brown_rat",
             Species::Marten => "stone_marten",
+            Species::Opossum => "virginia_opossum",
+            Species::Squirrel => "grey_squirrel",
+            Species::Skunk => "striped_skunk",
+            Species::Hedgehog => "european_hedgehog",
+            Species::Badger => "eurasian_badger",
+            Species::Ringtail => "common_ringtail_possum",
         }
     }
 
@@ -57,6 +86,12 @@ impl Species {
             Species::Possum => (20, 5),
             Species::Rat => (21, 6),
             Species::Marten => (21, 5),
+            Species::Opossum => (20, 5),
+            Species::Squirrel => (7, 18),
+            Species::Skunk => (20, 5),
+            Species::Hedgehog => (21, 5),
+            Species::Badger => (20, 5),
+            Species::Ringtail => (20, 5),
         };
         ActiveHours::new(s, e).expect("static active hours are valid")
     }
@@ -74,6 +109,12 @@ impl Species {
             Species::Possum => 0.8,
             Species::Rat => 0.7,
             Species::Marten => 1.1,
+            Species::Opossum => 0.5,
+            Species::Squirrel => 1.1,
+            Species::Skunk => 0.7,
+            Species::Hedgehog => 0.5,
+            Species::Badger => 1.0,
+            Species::Ringtail => 0.8,
         }
     }
 }

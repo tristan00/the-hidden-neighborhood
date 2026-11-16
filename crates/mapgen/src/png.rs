@@ -293,6 +293,17 @@ pub fn encode_png(w: usize, h: usize, px: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Render the map top-down as RGBA8 `(width, height, bytes)`, for showing in a UI.
+pub fn render_rgba(m: &MapData) -> (usize, usize, Vec<u8>) {
+    let (w, h, px) = render(m);
+    let mut out = Vec::with_capacity(w * h * 4);
+    for &i in &px {
+        let c = PALETTE[(i as usize).min(PALETTE.len() - 1)];
+        out.extend_from_slice(&[c[0], c[1], c[2], 255]);
+    }
+    (w, h, out)
+}
+
 /// Render a map preview PNG.
 pub fn preview_png(m: &MapData) -> Vec<u8> {
     let (w, h, px) = render(m);

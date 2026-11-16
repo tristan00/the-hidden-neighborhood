@@ -47,6 +47,11 @@ mod tests {
             hour: None,
             gallery: false,
             overhead: false,
+            place: None,
+            cache_dir: PathBuf::from("cache"),
+            replay: None,
+            ready_file: None,
+            menu: false,
         };
         run(&s).unwrap();
         let log = replay::load_log(path.to_str().unwrap()).unwrap();
