@@ -12,7 +12,6 @@ use std::time::Instant;
 
 use sim::calls::VOICE_M;
 use sim::dens::{candidates_area, candidates_building, candidates_prop, site_at, DenState, SiteKey, SiteKind};
-use sim::humans::nav::find_path;
 use sim::humans::{Alert, Presence};
 use sim::map::{MapData, Vec2};
 use sim::sabotage::{SabotageKind, Takeover, HOLDOUTS, REACH, TAKEOVER_RADIUS};
@@ -22,8 +21,6 @@ use sim::{ActionLog, Command, EventKind, Gait, Recorder, Sim, SimConfig};
 
 /// The bot keeps this far (metres) from any person or pet that is out and about.
 const AVOID_M: f32 = 12.0;
-/// Longest leg planned in one go (metres); longer trips are walked leg by leg.
-const LEG_M: f32 = 45.0;
 
 fn dist(a: Vec2, b: Vec2) -> f32 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
@@ -125,8 +122,12 @@ struct Bot {
     /// Goals nobody could find a way to, and the tick until which they are left alone.
     unreachable: Vec<((u8, i64), u64)>,
     sites: Vec<SiteCand>,
-    home_cache: BTreeMap<SiteKey, Option<Vec2>>,
+    home_cache: BTreeMap<SiteKey, Vec<(u32, Vec2)>>,
+    terrain: Terrain,
+    water_spots: BTreeMap<usize, Vec<(u32, Vec2)>>,
+    food_spots: BTreeMap<usize, Vec<(u32, Vec2)>>,
     report: SoakReport,
+    trace_ring: std::collections::VecDeque<String>,
 }
 
 impl Bot {
@@ -156,67 +157,6 @@ fn goal_key(g: &Goal) -> (u8, i64) {
     }
 }
 
-/// Breadth-first route over 2 m cells for when the local visibility-graph search finds nothing (the real way
-/// round a long block is more than 20 m off the straight line). Returns waypoints for the first stretch of the
-/// way (at most `max_m` metres), or `None` when the target cannot be reached at all.
-fn grid_path(map: &MapData, from: Vec2, to: Vec2, max_m: f32) -> Option<Vec<Vec2>> {
-    const CELL: f32 = 2.0;
-    let (w, h) = ((map.width / CELL).ceil() as i32, (map.height / CELL).ceil() as i32);
-    let cell = |p: Vec2| (((p.x / CELL) as i32).clamp(0, w - 1), ((p.y / CELL) as i32).clamp(0, h - 1));
-    let centre = |c: (i32, i32)| Vec2::new((c.0 as f32 + 0.5) * CELL, (c.1 as f32 + 0.5) * CELL);
-    let idx = |c: (i32, i32)| (c.1 * w + c.0) as usize;
-    let (start, goal) = (cell(from), cell(to));
-    let mut prev = vec![u32::MAX; (w * h) as usize];
-    let mut seen = vec![false; (w * h) as usize];
-    let mut q = std::collections::VecDeque::new();
-    seen[idx(start)] = true;
-    q.push_back(start);
-    let mut found = false;
-    while let Some(c) = q.pop_front() {
-        if c == goal {
-            found = true;
-            break;
-        }
-        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-            let n = (c.0 + dx, c.1 + dy);
-            if n.0 < 0 || n.1 < 0 || n.0 >= w || n.1 >= h || seen[idx(n)] {
-                continue;
-            }
-            // Free if the cell centre and its corners-on-the-axes are open (keeps clear of walls).
-            let p = centre(n);
-            if map.is_blocked(p) && n != goal {
-                continue;
-            }
-            seen[idx(n)] = true;
-            prev[idx(n)] = idx(c) as u32;
-            q.push_back(n);
-        }
-    }
-    if !found {
-        return None;
-    }
-    let mut cells = Vec::new();
-    let mut cur = idx(goal);
-    while cur != idx(start) {
-        cells.push(((cur as i32 % w), (cur as i32 / w)));
-        cur = prev[cur] as usize;
-    }
-    cells.reverse();
-    let mut out = Vec::new();
-    for (i, c) in cells.iter().enumerate() {
-        if (i + 1) as f32 * CELL > max_m {
-            break;
-        }
-        if i % 2 == 1 || i + 1 == cells.len() {
-            out.push(centre(*c));
-        }
-    }
-    if out.is_empty() {
-        out.push(to);
-    }
-    Some(out)
-}
-
 fn explore_points(map: &MapData) -> Vec<Vec2> {
     let (w, h) = (map.width, map.height);
     let mut pts = Vec::new();
@@ -241,21 +181,6 @@ fn walkable_near(map: &MapData, p: Vec2) -> Vec2 {
         }
     }
     p
-}
-
-/// A walkable point from which the den at `site` counts as reached.
-fn home_point(map: &MapData, rules: &sim::Rules, site: sim::dens::SiteKey, near: Vec2) -> Vec2 {
-    for step in 0..120 {
-        let r = step as f32 * 0.5;
-        for k in 0..24 {
-            let a = k as f32 / 24.0 * std::f32::consts::TAU;
-            let q = Vec2::new(near.x + a.cos() * r, near.y + a.sin() * r);
-            if !map.is_blocked(q) && site_at(map, q, rules).is_some_and(|s| s.key == site) {
-                return q;
-            }
-        }
-    }
-    near
 }
 
 /// A map feature this species could den in, found once per run.
@@ -294,48 +219,43 @@ fn site_candidates(map: &MapData, rules: &sim::Rules, households: &[Vec2]) -> Ve
 
 /// Where to sleep: a den we hold (cheaper the fewer traces humans have found, never one about to be cleared),
 /// or a fresh site far from any household (nobody can find a den there). Returns the site and a walkable spot
-/// from which it counts as reached. `None` when nothing is left.
+/// from which it counts as reached, on ground we can walk to. `None` when nothing is left.
 fn pick_den(bot: &mut Bot, w: &sim::World, map: &MapData, rules: &sim::Rules, me: Vec2, tick: u64) -> Option<(SiteKey, Vec2)> {
     let dens = &w.modules.dens;
-    let mut best: Option<(f32, SiteKey, Vec2)> = None;
-    for d in dens.dens.iter().filter(|d| d.is_usable()) {
-        if bot.is_unreachable(&Goal::Home(d.site, d.pos), tick) {
-            continue;
+    let mine = bot.terrain.near(me);
+    let mut skip: Vec<SiteKey> = Vec::new();
+    for _ in 0..10 {
+        let mut best: Option<(f32, SiteKey, Vec2)> = None;
+        for d in dens.dens.iter().filter(|d| d.is_usable()) {
+            if skip.contains(&d.site) || bot.is_unreachable(&Goal::Home(d.site, d.pos), tick) {
+                continue;
+            }
+            let score = dist(d.pos, me) + d.evidence as f32 * 10.0 + if d.state == DenState::Discovered { 800.0 } else { 0.0 };
+            if best.map_or(true, |b| score < b.0) {
+                best = Some((score, d.site, d.pos));
+            }
         }
-        let score = dist(d.pos, me) + d.evidence as f32 * 10.0 + if d.state == DenState::Discovered { 800.0 } else { 0.0 };
-        if best.map_or(true, |b| score < b.0) {
-            best = Some((score, d.site, d.pos));
+        // Fresh sites: only the few nearest are worth a look.
+        for c in &bot.sites {
+            if dens.den_at_site(c.key).is_some() || skip.contains(&c.key) || bot.is_unreachable(&Goal::Home(c.key, c.pos), tick) {
+                continue;
+            }
+            let score = dist(c.pos, me) + if c.near_home { 250.0 } else { 0.0 } + 40.0;
+            if best.map_or(true, |b| score < b.0) {
+                best = Some((score, c.key, c.pos));
+            }
         }
-    }
-    // Fresh sites: only the few nearest are worth a look.
-    for c in &bot.sites {
-        if dens.den_at_site(c.key).is_some() || bot.is_unreachable(&Goal::Home(c.key, c.pos), tick) {
-            continue;
+        let (_, key, pos) = best?;
+        if !bot.home_cache.contains_key(&key) {
+            let v = site_spots(map, &bot.terrain, rules, key, pos);
+            bot.home_cache.insert(key, v);
         }
-        let score = dist(c.pos, me) + if c.near_home { 250.0 } else { 0.0 } + 40.0;
-        if best.map_or(true, |b| score < b.0) {
-            best = Some((score, c.key, c.pos));
-        }
-    }
-    let (_, key, pos) = best?;
-    let at = match bot.home_cache.get(&key) {
-        Some(p) => *p,
-        None => {
-            let p = home_point(map, rules, key, pos);
-            let ok = !map.is_blocked(p) && site_at(map, p, rules).is_some_and(|s| s.key == key);
-            let p = ok.then_some(p);
-            bot.home_cache.insert(key, p);
-            p
-        }
-    };
-    match at {
-        Some(p) => Some((key, p)),
-        None => {
-            // No standable spot beside it: never pick it again.
-            bot.unreachable.push(((3, site_num(key)), u64::MAX));
-            None
+        match nearest_spot(&bot.home_cache[&key], mine, me) {
+            Some(p) => return Some((key, p)),
+            None => skip.push(key),
         }
     }
+    None
 }
 
 /// Run the bot. Panics only if the sim does (that is what the soak is for); every sim error is recorded.
@@ -343,11 +263,20 @@ pub fn play(cfg: &SoakConfig) -> (SoakReport, ActionLog) {
     let started = Instant::now();
     let mut map = mapgen::load_bundled(&cfg.preset).unwrap_or_else(|e| panic!("preset {}: {e}", cfg.preset));
     map.build_index(); // the bot tests thousands of points per plan
-    let explore = explore_points(&map);
+    let terrain = Terrain::build(&map);
+    let home_patch = terrain.near(map.spawn);
+    let explore: Vec<Vec2> = {
+        let pts: Vec<Vec2> = explore_points(&map)
+            .into_iter()
+            .filter_map(|p| spots_by_patch(&map, &terrain, p, 60.0, &|_| true).into_iter().find(|(c, _)| *c == home_patch).map(|(_, q)| q))
+            .collect();
+        if pts.is_empty() { vec![map.spawn] } else { pts }
+    };
     let sim = Sim::new(SimConfig { seed: cfg.seed, species: cfg.species }, map.clone()).expect("bundled preset builds a sim");
     let mut rec = Recorder::new(sim).expect("fresh sim records");
     let hh_centres: Vec<Vec2> = rec.sim().world().modules.humans.households.iter().map(|h| h.center).collect();
     let sim_rules = rec.sim().rules().clone();
+
     let mut bot = Bot {
         route: Vec::new(),
         goal: None,
@@ -367,6 +296,10 @@ pub fn play(cfg: &SoakConfig) -> (SoakReport, ActionLog) {
         unreachable: Vec::new(),
         sites: site_candidates(&map, &sim_rules, &hh_centres),
         home_cache: BTreeMap::new(),
+        terrain,
+        water_spots: BTreeMap::new(),
+        food_spots: BTreeMap::new(),
+        trace_ring: Default::default(),
         report: SoakReport {
             preset: cfg.preset.clone(),
             species: cfg.species.name().to_string(),
@@ -386,6 +319,13 @@ pub fn play(cfg: &SoakConfig) -> (SoakReport, ActionLog) {
             break;
         }
         let cmds = decide(&mut bot, sim, &map, &explore);
+        if let Ok(r) = std::env::var("SOAK_DBG") {
+            let (a, b) = r.split_once('-').map(|(a, b)| (a.parse::<u64>().unwrap_or(0), b.parse::<u64>().unwrap_or(0))).unwrap_or((0, 0));
+            if sim.tick() >= a && sim.tick() <= b {
+                let me = sim.world().shared.bodies[&sim.world().shared.player].pos;
+                eprintln!("D t{} me({:.2},{:.2}) goal {:?} route {:?} rep {:?} cmds {:?}", sim.tick(), me.x, me.y, bot.goal, bot.route.iter().rev().take(2).collect::<Vec<_>>(), repulsion(sim.world(), &map, me), cmds);
+            }
+        }
         if let Err(e) = rec.step(&cmds) {
             // The sim refused something: record it, and carry on with the move alone.
             bot.report.rejected_commands.push(format!("tick {}: {:?} -> {e}", rec.sim().tick(), cmds));
@@ -447,6 +387,7 @@ fn decide(bot: &mut Bot, sim: &Sim, map: &MapData, explore: &[Vec2]) -> Vec<Comm
                 if std::env::var("SOAK_TRACE").is_ok() {
                     let near: Vec<String> = w.modules.humans.humans.iter().map(|h| (h.id, h.presence, format!("{:?}", h.mind.alert))).filter(|(id, p, _)| *p == Presence::Outside && sh.bodies.get(id).is_some_and(|b| dist(b.pos, sh.bodies[&sh.player].pos) < 40.0)).map(|(id, _, a)| format!("human {} {a} at {:.0}m", id.0, dist(sh.bodies[&id].pos, sh.bodies[&sh.player].pos))).collect();
                     eprintln!("[{}] tick {} day {day} h{} captured ({cause:?}) goal {:?} near {near:?}", bot.report.preset, e.tick, sh.clock.hour(), bot.goal);
+                    for l in bot.trace_ring.iter().step_by(6) { eprintln!("   {l}"); }
                 }
             }
             EventKind::RouteFailed { .. } => bot.report.route_failed_events += 1,
@@ -507,6 +448,27 @@ fn decide(bot: &mut Bot, sim: &Sim, map: &MapData, explore: &[Vec2]) -> Vec<Comm
     }
     let nearest = |v: &[Vec2]| v.iter().copied().min_by(|a, b| dist(*a, me).total_cmp(&dist(*b, me)));
     let nearest_threat = nearest(&threats);
+    if std::env::var("SOAK_TRACE").is_ok() {
+        let mut v: Vec<String> = Vec::new();
+        for h in &w.modules.humans.humans {
+            if let Some(b) = sh.bodies.get(&h.id) {
+                if h.presence == Presence::Outside && dist(b.pos, me) < 30.0 {
+                    v.push(format!("H{:.0}m {:?} sight{}", dist(b.pos, me), h.mind.alert, !sim::humans::nav::sight_blocked(map, b.pos, me)));
+                }
+            }
+        }
+        for p in &w.modules.humans.pets {
+            if let Some(b) = sh.bodies.get(&p.id) {
+                if p.presence == Presence::Outside && dist(b.pos, me) < 25.0 {
+                    v.push(format!("P{:?}{:.0}m {:?}", p.kind, dist(b.pos, me), p.mind.alert));
+                }
+            }
+        }
+        bot.trace_ring.push_back(format!("t{tick} h{:.1} light {:.2} me({:.0},{:.0}) goal {:?} sta {:.2} {v:?}", sh.clock.hour_f32(), sim::humans::perception::light_at(map, &sh.clock, &[], me), me.x, me.y, bot.goal.map(|g| goal_key(&g)), sv.stamina));
+        if bot.trace_ring.len() > 60 {
+            bot.trace_ring.pop_front();
+        }
+    }
     if std::env::var("SOAK_TRACE").is_ok() && tick % 10 == 0 {
         let st: Vec<String> = w.modules.humans.humans.iter().filter(|h| h.presence == Presence::Outside).filter_map(|h| sh.bodies.get(&h.id).map(|b| (dist(b.pos, me), format!("{:?}", h.mind.alert)))).filter(|(d, _)| *d < 35.0).map(|(d, a)| format!("{d:.0}m {a}")).collect();
         let sp: Vec<String> = w.modules.humans.pets.iter().filter(|h| h.presence == Presence::Outside).filter_map(|h| sh.bodies.get(&h.id).map(|b| (dist(b.pos, me), format!("{:?}", h.mind.alert)))).filter(|(d, _)| *d < 35.0).map(|(d, a)| format!("pet {d:.0}m {a}")).collect();
@@ -562,22 +524,14 @@ fn decide(bot: &mut Bot, sim: &Sim, map: &MapData, explore: &[Vec2]) -> Vec<Comm
         // Bedtime comes earlier the further the den is (a game hour is about 90 m at a run).
         let bedtime = den_pick.is_some_and(|(_, at)| hours_left <= 0.7 + 1.4 * dist(at, me) / 80.0);
         let pre_bed = hours_left <= 4.5;
+        let water_pick = if repick && (sv.thirst >= 0.5 || (pre_bed && sv.thirst >= 0.25)) { pick_water(bot, w, map, rules, me, tick) } else { None };
+        let food_pick = if repick && (sv.hunger >= hunger_at || (pre_bed && sv.hunger >= 0.3)) { pick_food(bot, w, map, rules, me, tick) } else { None };
         let new_goal = if !repick { bot.goal } else { (|| {
-            if sv.thirst >= 0.5 || (pre_bed && sv.thirst >= 0.25) {
-                let cost = |s: &sim::survival::WaterSource| {
-                    s.reach_distance(map, me) + if s.kind == sim::survival::WaterKind::PetBowl { 150.0 } else { 0.0 } + home_risk(w, s.pos)
-                };
-                if let Some(i) = sv.water.iter().enumerate().filter(|(i, s)| s.stock > 0 && !bot.is_unreachable(&Goal::Water(*i), tick)).min_by(|a, b| cost(a.1).total_cmp(&cost(b.1))).map(|(i, _)| i) {
-                    return Some(Goal::Water(i));
-                }
+            if let Some((i, _)) = water_pick {
+                return Some(Goal::Water(i));
             }
-            if sv.hunger >= hunger_at || (pre_bed && sv.hunger >= 0.3) {
-                let cost = |s: &sim::survival::FoodSource| {
-                    dist(s.pos, me) + if matches!(s.kind, sim::survival::FoodKind::PetBowl | sim::survival::FoodKind::Garden) { 150.0 } else { 0.0 } + home_risk(w, s.pos)
-                };
-                if let Some(i) = sv.food.iter().enumerate().filter(|(i, s)| s.stock > 0 && rules.can_eat(s.kind) && !bot.is_unreachable(&Goal::Food(*i), tick)).min_by(|a, b| cost(a.1).total_cmp(&cost(b.1))).map(|(i, _)| i) {
-                    return Some(Goal::Food(i));
-                }
+            if let Some((i, _)) = food_pick {
+                return Some(Goal::Food(i));
             }
             // Bedtime, or no den yet: go and sleep somewhere safe (sleeping in the open is how most runs ended).
             if bedtime || !have_den {
@@ -624,7 +578,8 @@ fn decide(bot: &mut Bot, sim: &Sim, map: &MapData, explore: &[Vec2]) -> Vec<Comm
             if let Some(i) = met_awake.iter().copied().min_by(|a, b| dist(sh.bodies[&crew.animals[*a].id].pos, me).total_cmp(&dist(sh.bodies[&crew.animals[*b].id].pos, me))) {
                 return Some(Goal::Crew(i));
             }
-            None
+            // Nothing to do: wait at the den (the quietest place there is) rather than wander and be seen.
+            den_pick.map(|(site, at)| Goal::Home(site, at))
         })() };
         let new_goal = new_goal.unwrap_or_else(|| match bot.goal {
             Some(Goal::Explore(i)) if dist(me, explore[i % explore.len()]) > 4.0 => Goal::Explore(i),
@@ -716,39 +671,42 @@ fn decide(bot: &mut Bot, sim: &Sim, map: &MapData, explore: &[Vec2]) -> Vec<Comm
         return cmds;
     }
 
-    // Plan a route to the next leg of the goal now and then.
-    if bot.route.is_empty() || tick >= bot.last_plan + 60 || bot.stuck_ticks > 40 {
+    // Pinned for ten seconds although no one is near: this goal cannot be reached from here; try another for a while.
+    if bot.stuck_ticks >= 200 && !flee {
+        bot.unreachable.retain(|(_, until)| *until > tick);
+        bot.unreachable.push((goal_key(&goal), tick + 1500));
+        bot.report.unreachable_goals += 1;
+        bot.goal = None;
+        bot.route.clear();
+        bot.stuck_ticks = 0;
+        return cmds;
+    }
+    // Plan the whole way to the goal (A* over 1 m cells, then straightened); again if we were blown off the route,
+    // got pinned, or a long time has passed.
+    let off_route = bot.route.last().is_some_and(|n| dist(me, *n) > 8.0);
+    if bot.route.is_empty() || tick >= bot.last_plan + 600 || bot.stuck_ticks > 40 || off_route {
         bot.last_plan = tick;
-        let target = goal_pos(&goal, w, map, explore, me);
-        let leg = if dist(me, target) > LEG_M {
-            let k = LEG_M / dist(me, target);
-            walkable_near(map, Vec2::new(me.x + (target.x - me.x) * k, me.y + (target.y - me.y) * k))
-        } else {
-            target
-        };
-        let mut route = find_path(map, me, leg).unwrap_or_default();
-        if route.is_empty() {
-            match grid_path(map, me, target, LEG_M) {
-                Some(r) => route = r,
-                None => {
-                    // Genuinely walled off from here: leave this goal alone for a while and pick another.
-                    bot.unreachable.retain(|(_, until)| *until > tick);
-                    bot.unreachable.push((goal_key(&goal), tick + 6000));
-                    if let Goal::Explore(_) = goal {
-                        bot.explored += 1;
-                    }
-                    bot.goal = None;
-                    bot.report.unreachable_goals += 1;
+        let target = goal_pos(&goal, bot, w, map, explore, me);
+        match astar_path(map, me, target) {
+            Some(mut r) => {
+                r.reverse();
+                bot.route = r;
+            }
+            None => {
+                if std::env::var("SOAK_DBG").is_ok() {
+                    eprintln!("NOPATH t{tick} {:?} me {me:?} target {target:?} comps {} {}", goal, bot.terrain.at(me), bot.terrain.at(target));
                 }
+                // Genuinely walled off from here: leave this goal alone for a while and pick another.
+                bot.unreachable.retain(|(_, until)| *until > tick);
+                bot.unreachable.push((goal_key(&goal), tick + 6000));
+                if let Goal::Explore(_) = goal {
+                    bot.explored += 1;
+                }
+                bot.goal = None;
+                bot.report.unreachable_goals += 1;
+                bot.route.clear();
             }
         }
-        if route.is_empty() && bot.stuck_ticks > 40 {
-            // No route: wriggle off in a direction that changes with the clock.
-            let a = (tick / 60) as f32 * 0.9;
-            route = vec![Vec2::new(me.x + a.cos() * 6.0, me.y + a.sin() * 6.0)];
-        }
-        route.reverse();
-        bot.route = route;
     }
     while let Some(next) = bot.route.last() {
         if dist(me, *next) < 0.6 {
@@ -793,11 +751,11 @@ fn is_human(w: &sim::World, id: sim::EntityId) -> bool {
     w.modules.humans.humans.iter().any(|h| h.id == id)
 }
 
-fn goal_pos(goal: &Goal, w: &sim::World, map: &MapData, explore: &[Vec2], me: Vec2) -> Vec2 {
+fn goal_pos(goal: &Goal, bot: &Bot, w: &sim::World, map: &MapData, explore: &[Vec2], me: Vec2) -> Vec2 {
     let sv = &w.modules.survival;
     let target = match *goal {
-        Goal::Water(i) => sv.water.get(i).map(|s| walkable_near(map, s.pos)),
-        Goal::Food(i) => sv.food.get(i).map(|s| s.pos),
+        Goal::Water(i) => sv.water.get(i).and_then(|s| bot.water_spots.get(&i).and_then(|v| nearest_spot(v, bot.terrain.near(me), me)).or_else(|| Some(walkable_near(map, s.pos)))),
+        Goal::Food(i) => sv.food.get(i).and_then(|s| bot.food_spots.get(&i).and_then(|v| nearest_spot(v, bot.terrain.near(me), me)).or(Some(s.pos))),
         Goal::Home(_, p) | Goal::Cache(p) => Some(p),
         Goal::Crew(i) => w.modules.crew.animals.get(i).and_then(|a| w.shared.bodies.get(&a.id)).map(|b| b.pos),
         Goal::Household(h) => w.modules.humans.households.get(h).map(|hh| hh.door),
@@ -918,4 +876,316 @@ fn repulsion(w: &sim::World, map: &MapData, me: Vec2) -> (f32, f32) {
         }
     }
     (rx, ry)
+}
+
+/// Which stretches of ground connect (1 m cells, 4-neighbour). Sealed courtyards and canal islands are patches of
+/// their own: a bin or a pond in one is decoration, however near it is on the map. Label 0 is blocked ground.
+struct Terrain {
+    w: i32,
+    h: i32,
+    comp: Vec<u32>,
+}
+
+impl Terrain {
+    fn build(map: &MapData) -> Terrain {
+        let (w, h) = (map.width.ceil() as i32, map.height.ceil() as i32);
+        let mut comp = vec![0u32; (w * h) as usize];
+        let free = |x: i32, y: i32| !map.is_blocked(Vec2::new(x as f32 + 0.5, y as f32 + 0.5));
+        let mut next = 1u32;
+        let mut stack = Vec::new();
+        for sy in 0..h {
+            for sx in 0..w {
+                if comp[(sy * w + sx) as usize] != 0 || !free(sx, sy) {
+                    continue;
+                }
+                comp[(sy * w + sx) as usize] = next;
+                stack.push((sx, sy));
+                while let Some((x, y)) = stack.pop() {
+                    for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        let (nx, ny) = (x + dx, y + dy);
+                        if nx < 0 || ny < 0 || nx >= w || ny >= h || comp[(ny * w + nx) as usize] != 0 || !free(nx, ny) || !edge_free(map, Vec2::new(x as f32 + 0.5, y as f32 + 0.5), Vec2::new(nx as f32 + 0.5, ny as f32 + 0.5)) {
+                            continue;
+                        }
+                        comp[(ny * w + nx) as usize] = next;
+                        stack.push((nx, ny));
+                    }
+                }
+                next += 1;
+            }
+        }
+        Terrain { w, h, comp }
+    }
+
+    /// Like `at`, but a spot whose own cell centre is walled off (we can stand on slivers) takes the label of the
+    /// nearest walkable cell around it.
+    fn near(&self, p: Vec2) -> u32 {
+        let c = self.at(p);
+        if c != 0 {
+            return c;
+        }
+        let mut best = (f32::MAX, 0u32);
+        for dy in -2..=2 {
+            for dx in -2..=2 {
+                let q = Vec2::new(p.x + dx as f32, p.y + dy as f32);
+                let l = self.at(q);
+                let d = (dx * dx + dy * dy) as f32;
+                if l != 0 && d < best.0 {
+                    best = (d, l);
+                }
+            }
+        }
+        best.1
+    }
+
+    /// Patch label of the ground at `p` (0 = blocked or off the map).
+    fn at(&self, p: Vec2) -> u32 {
+        let (x, y) = (p.x.floor() as i32, p.y.floor() as i32);
+        if x < 0 || y < 0 || x >= self.w || y >= self.h {
+            0
+        } else {
+            self.comp[(y * self.w + x) as usize]
+        }
+    }
+}
+
+/// One walkable spot per patch of ground from which `ok` holds, nearest to `centre` first (a spiral out to `max_r`).
+fn spots_by_patch(map: &MapData, t: &Terrain, centre: Vec2, max_r: f32, ok: &dyn Fn(Vec2) -> bool) -> Vec<(u32, Vec2)> {
+    let mut out: Vec<(u32, Vec2)> = Vec::new();
+    let steps = max_r.ceil() as i32 * 2;
+    for s in 0..=steps {
+        let r = s as f32 * 0.5;
+        let n = if s == 0 { 1 } else { 24 };
+        for k in 0..n {
+            let a = k as f32 / n as f32 * std::f32::consts::TAU;
+            let q = Vec2::new(centre.x + a.cos() * r, centre.y + a.sin() * r);
+            let c = t.at(q);
+            if c == 0 || out.iter().any(|(oc, _)| *oc == c) || map.is_blocked(q) || !ok(q) {
+                continue;
+            }
+            out.push((c, q));
+        }
+    }
+    out
+}
+
+/// Spots from which `Interact` reaches this water (one per patch of ground).
+fn water_spots(map: &MapData, t: &Terrain, rules: &sim::Rules, s: &sim::survival::WaterSource) -> Vec<(u32, Vec2)> {
+    let reach = rules.tuning.sources.reach_m * 0.8;
+    match s.area.and_then(|i| map.areas.get(i)) {
+        Some(a) => ring_spots(map, t, &a.polygon, &|q| s.reach_distance(map, q) <= reach),
+        None => spots_by_patch(map, t, s.pos, 4.0, &|q| s.reach_distance(map, q) <= reach),
+    }
+}
+
+/// Spots from which `Interact` reaches this food (one per patch of ground).
+fn food_spots(map: &MapData, t: &Terrain, rules: &sim::Rules, s: &sim::survival::FoodSource) -> Vec<(u32, Vec2)> {
+    let reach = rules.tuning.sources.reach_m * 0.8;
+    spots_by_patch(map, t, s.pos, s.radius + reach + 1.0, &|q| s.reach_distance(q) <= reach)
+}
+
+/// The nearest usable water source we can walk to, and the spot to stand on.
+fn pick_water(bot: &mut Bot, w: &sim::World, map: &MapData, rules: &sim::Rules, me: Vec2, tick: u64) -> Option<(usize, Vec2)> {
+    let sv = &w.modules.survival;
+    let mine = bot.terrain.near(me);
+    let mut skip: Vec<usize> = Vec::new();
+    for _ in 0..8 {
+        let cost = |s: &sim::survival::WaterSource| dist(s.pos, me) + if s.kind == sim::survival::WaterKind::PetBowl { 150.0 } else { 0.0 } + home_risk(w, s.pos);
+        let i = sv
+            .water
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| s.stock > 0 && !skip.contains(i) && !bot.is_unreachable(&Goal::Water(*i), tick))
+            .min_by(|a, b| cost(a.1).total_cmp(&cost(b.1)))
+            .map(|(i, _)| i)?;
+        if !bot.water_spots.contains_key(&i) {
+            let v = water_spots(map, &bot.terrain, rules, &sv.water[i]);
+            bot.water_spots.insert(i, v);
+        }
+        if let Some(p) = nearest_spot(&bot.water_spots[&i], mine, me) {
+            return Some((i, p));
+        }
+        skip.push(i);
+    }
+    None
+}
+
+/// The nearest edible food we can walk to, and the spot to stand on.
+fn pick_food(bot: &mut Bot, w: &sim::World, map: &MapData, rules: &sim::Rules, me: Vec2, tick: u64) -> Option<(usize, Vec2)> {
+    let sv = &w.modules.survival;
+    let mine = bot.terrain.near(me);
+    let mut skip: Vec<usize> = Vec::new();
+    for _ in 0..8 {
+        let cost = |s: &sim::survival::FoodSource| {
+            dist(s.pos, me) + if matches!(s.kind, sim::survival::FoodKind::PetBowl | sim::survival::FoodKind::Garden) { 150.0 } else { 0.0 } + home_risk(w, s.pos)
+        };
+        let i = sv
+            .food
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| s.stock > 0 && rules.can_eat(s.kind) && !skip.contains(i) && !bot.is_unreachable(&Goal::Food(*i), tick))
+            .min_by(|a, b| cost(a.1).total_cmp(&cost(b.1)))
+            .map(|(i, _)| i)?;
+        if !bot.food_spots.contains_key(&i) {
+            let v = food_spots(map, &bot.terrain, rules, &sv.food[i]);
+            bot.food_spots.insert(i, v);
+        }
+        if let Some(p) = nearest_spot(&bot.food_spots[&i], mine, me) {
+            return Some((i, p));
+        }
+        skip.push(i);
+    }
+    None
+}
+
+/// Whether the short straight step between two neighbouring cell centres is clear (thin walls between two free
+/// centres would otherwise count as a way through).
+fn edge_free(map: &MapData, a: Vec2, b: Vec2) -> bool {
+    [0.25f32, 0.5, 0.75].iter().all(|t| !map.is_blocked(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)))
+}
+
+/// Shortest walkable route from `from` to `to` over 1 m cells (4-neighbour, every step checked for thin walls),
+/// straightened wherever the way is clear. Waypoints exclude `from` and end at `to`. `None` when walled off.
+fn astar_path(map: &MapData, from: Vec2, to: Vec2) -> Option<Vec<Vec2>> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    let (w, h) = (map.width.ceil() as i32, map.height.ceil() as i32);
+    let cell = |p: Vec2| ((p.x.floor() as i32).clamp(0, w - 1), (p.y.floor() as i32).clamp(0, h - 1));
+    let centre = |c: (i32, i32)| Vec2::new(c.0 as f32 + 0.5, c.1 as f32 + 0.5);
+    let idx = |c: (i32, i32)| (c.1 * w + c.0) as usize;
+    let clear = |a: Vec2, b: Vec2| {
+        let len = dist(a, b);
+        let steps = (len / 0.4).ceil().max(1.0) as i32;
+        (1..steps).all(|i| {
+            let t = i as f32 / steps as f32;
+            !map.is_blocked(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t))
+        })
+    };
+    // We may be standing in a cell whose centre is walled off (a sliver of ground): start from the nearest clear
+    // cell centre in sight instead.
+    let here_cell = cell(from);
+    let start = {
+        let mut best: Option<(f32, (i32, i32))> = None;
+        for dy in -3..=3 {
+            for dx in -3..=3 {
+                let c = (here_cell.0 + dx, here_cell.1 + dy);
+                if c.0 < 0 || c.1 < 0 || c.0 >= w || c.1 >= h || map.is_blocked(centre(c)) {
+                    continue;
+                }
+                let d = dist(from, centre(c));
+                if best.map_or(true, |(bd, _)| d < bd) && clear(from, centre(c)) {
+                    best = Some((d, c));
+                }
+            }
+        }
+        best.map_or(here_cell, |(_, c)| c)
+    };
+    let goal = cell(to);
+    if start == goal {
+        return Some(vec![to]);
+    }
+    let n = (w * h) as usize;
+    let mut g = vec![f32::INFINITY; n];
+    let mut prev = vec![u32::MAX; n];
+    let mut open = BinaryHeap::new();
+    let hcost = |c: (i32, i32)| (((c.0 - goal.0).pow(2) + (c.1 - goal.1).pow(2)) as f32).sqrt();
+    g[idx(start)] = 0.0;
+    open.push(Reverse(((hcost(start) * 16.0) as u32, start.0, start.1)));
+    let mut found = false;
+    while let Some(Reverse((_, x, y))) = open.pop() {
+        let c = (x, y);
+        if c == goal {
+            found = true;
+            break;
+        }
+        let gc = g[idx(c)];
+        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let nb = (x + dx, y + dy);
+            if nb.0 < 0 || nb.1 < 0 || nb.0 >= w || nb.1 >= h {
+                continue;
+            }
+            let gn = gc + 1.0;
+            if gn >= g[idx(nb)] {
+                continue;
+            }
+            if nb != goal && (map.is_blocked(centre(nb)) || !edge_free(map, centre(c), centre(nb))) {
+                continue;
+            }
+            g[idx(nb)] = gn;
+            prev[idx(nb)] = idx(c) as u32;
+            open.push(Reverse((((gn + hcost(nb)) * 16.0) as u32, nb.0, nb.1)));
+        }
+    }
+    if !found {
+        return None;
+    }
+    let mut cells = vec![goal];
+    let mut cur = idx(goal);
+    while cur != idx(start) {
+        cur = prev[cur] as usize;
+        cells.push(((cur as i32 % w), (cur as i32 / w)));
+    }
+    cells.reverse(); // start .. goal
+    let pts: Vec<Vec2> = cells.iter().map(|c| centre(*c)).collect();
+    // Straighten: from each kept point jump to the furthest of the next 40 that is in clear sight.
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    let mut here = from;
+    while i + 1 < pts.len() {
+        let mut j = (i + 40).min(pts.len() - 1);
+        while j > i + 1 && !clear(here, pts[j]) {
+            j -= 1;
+        }
+        out.push(pts[j]);
+        here = pts[j];
+        i = j;
+    }
+    // The last cell centre is not quite the goal: step onto the goal itself when it is free.
+    if let Some(last) = out.last_mut() {
+        if !map.is_blocked(to) {
+            *last = to;
+        }
+    }
+    Some(out)
+}
+
+/// Walkable spots just outside (or inside) the edges of a polygon, every 1.5 m, where `ok` holds.
+fn ring_spots(map: &MapData, t: &Terrain, poly: &[Vec2], ok: &dyn Fn(Vec2) -> bool) -> Vec<(u32, Vec2)> {
+    let mut out = Vec::new();
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+        let len = dist(a, b);
+        if len < 1e-3 {
+            continue;
+        }
+        let (nx, ny) = (-(b.y - a.y) / len, (b.x - a.x) / len);
+        let steps = (len / 1.5).ceil().max(1.0) as i32;
+        for s in 0..=steps {
+            let f = s as f32 / steps as f32;
+            let (px, py) = (a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f);
+            for off in [0.8f32, -0.8, 1.3, -1.3] {
+                let q = Vec2::new(px + nx * off, py + ny * off);
+                let c = t.at(q);
+                if c != 0 && ok(q) && !map.is_blocked(q) {
+                    out.push((c, q));
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Where to stand to use a den site, per patch of ground.
+fn site_spots(map: &MapData, t: &Terrain, rules: &sim::Rules, key: SiteKey, pos: Vec2) -> Vec<(u32, Vec2)> {
+    let ok = |q: Vec2| site_at(map, q, rules).is_some_and(|s| s.key == key);
+    match key.kind {
+        SiteKind::Building => map.buildings.get(key.index as usize).map(|b| ring_spots(map, t, &b.footprint, &ok)).unwrap_or_default(),
+        SiteKind::Area => map.areas.get(key.index as usize).map(|a| ring_spots(map, t, &a.polygon, &ok)).unwrap_or_default(),
+        SiteKind::Prop => spots_by_patch(map, t, pos, 2.2, &ok),
+    }
+}
+
+/// The nearest of `spots` to `me` on the patch of ground `mine`.
+fn nearest_spot(spots: &[(u32, Vec2)], mine: u32, me: Vec2) -> Option<Vec2> {
+    spots.iter().filter(|(c, _)| *c == mine).map(|(_, p)| *p).min_by(|a, b| dist(*a, me).total_cmp(&dist(*b, me)))
 }
