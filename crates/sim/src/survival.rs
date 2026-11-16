@@ -290,6 +290,37 @@ pub struct AilmentState {
     pub hours_left: f32,
 }
 
+/// How far exposure has got; each stage is announced once as warmth falls through its level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExposureStage {
+    /// Warmth at 35%: getting cold, find a den.
+    Chilled,
+    /// Warmth at 15%: shivering, health is next.
+    Freezing,
+    /// Warmth gone: the cold is hurting now.
+    Exposed,
+}
+
+impl ExposureStage {
+    pub const ALL: [ExposureStage; 3] = [ExposureStage::Chilled, ExposureStage::Freezing, ExposureStage::Exposed];
+    /// Warmth at or below which the stage is announced.
+    pub fn below(self) -> f32 {
+        match self {
+            ExposureStage::Chilled => 0.35,
+            ExposureStage::Freezing => 0.15,
+            ExposureStage::Exposed => 0.0,
+        }
+    }
+    /// The warning shown to the player.
+    pub fn note(self) -> &'static str {
+        match self {
+            ExposureStage::Chilled => "You are getting cold. Find a den to warm up.",
+            ExposureStage::Freezing => "You are freezing! Get to a den soon or the cold will start to hurt.",
+            ExposureStage::Exposed => "You are frozen through and losing health. Reach shelter now!",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FoodSource {
     pub kind: FoodKind,
@@ -570,11 +601,19 @@ impl SurvivalState {
         };
         self.fatigue = (self.fatigue + fatigue_delta).clamp(0.0, 1.0);
 
+        let warmth_before = self.warmth;
         if in_den_rest {
             self.warmth = (self.warmth + n.den_warmth_per_hour * hours).min(1.0);
         } else {
             let mange = if self.has(Ailment::Mange) { h.mange_warmth_factor } else { 1.0 };
             self.warmth = (self.warmth - n.warmth_per_hour * rates.warmth * mange * hours).max(0.0);
+        }
+
+        // Warn on the way down, once per threshold, before the cold starts to hurt.
+        for stage in ExposureStage::ALL {
+            if warmth_before > stage.below() && self.warmth <= stage.below() {
+                ev.push(EventKind::ExposureWarning { stage });
+            }
         }
 
         let mut dmg = 0.0;

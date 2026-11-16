@@ -728,3 +728,41 @@ fn eating_and_sleeping_by_hunger_pace_is_survivable_for_every_species() {
         assert!(rules.tuning.sources.meal * 3.0 > hungry, "{}: three meals cover a night's hunger", sp.name());
     }
 }
+
+#[test]
+fn the_player_is_warned_at_each_step_as_warmth_falls_before_the_cold_hurts() {
+    let mut sim = quiet(Species::Raccoon, 5);
+    teleport(&mut sim, SPAWN);
+    let stages = |sim: &Sim| -> Vec<ExposureStage> {
+        events(sim).into_iter().filter_map(|k| if let EventKind::ExposureWarning { stage } = k { Some(stage) } else { None }).collect()
+    };
+    // Warm: no warning however long they stand out.
+    for _ in 0..200 {
+        sim.step(&[]).unwrap();
+    }
+    assert!(stages(&sim).is_empty());
+    // Each level is announced once, in order, while health is still untouched until the last.
+    for (start, expect) in [
+        (0.352, vec![ExposureStage::Chilled]),
+        (0.152, vec![ExposureStage::Chilled, ExposureStage::Freezing]),
+    ] {
+        sim.world_mut().modules.survival.warmth = start;
+        for _ in 0..400 {
+            let s = &mut sim.world_mut().modules.survival;
+            s.hunger = 0.0;
+            s.thirst = 0.0;
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(stages(&sim), expect);
+        assert!(st(&sim).health > 0.99, "no damage before the cold is total");
+    }
+    sim.world_mut().modules.survival.warmth = 0.002;
+    for _ in 0..400 {
+        let s = &mut sim.world_mut().modules.survival;
+        s.hunger = 0.0;
+        s.thirst = 0.0;
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(stages(&sim), vec![ExposureStage::Chilled, ExposureStage::Freezing, ExposureStage::Exposed]);
+    assert!(ExposureStage::ALL.iter().all(|s| !s.note().is_empty()));
+}

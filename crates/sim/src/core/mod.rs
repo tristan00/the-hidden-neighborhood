@@ -47,6 +47,8 @@ pub enum EventKind {
     Drank { kind: crate::survival::WaterKind },
     /// `Interact` did nothing, and why.
     UseFailed { why: crate::survival::UseFailure },
+    /// Warmth fell through a warning level: the player should look for a den.
+    ExposureWarning { stage: crate::survival::ExposureStage },
     AilmentGained { ailment: crate::survival::Ailment },
     AilmentCleared { ailment: crate::survival::Ailment },
     /// The den summary card after sleeping through the inactive hours.

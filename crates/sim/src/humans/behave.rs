@@ -22,7 +22,14 @@ const MAX_AWARE: f32 = 1.5;
 const DECAY_AFTER: u32 = 20;
 const CURIOUS_LOSE: u32 = 60;
 const CHASE_LOSE: u32 = 100;
-const SEARCH_TICKS: u32 = 200;
+/// A chase that has not ended in a capture after this many ticks (30 s) is called off, even if the
+/// player is still in sight (pinned against a wall, out of reach, ...).
+pub const CHASE_MAX: u32 = 600;
+/// After giving up, the chaser cannot be provoked into chasing again for this many ticks (30 s).
+pub(super) const CHASE_CALM: u32 = 600;
+pub(super) const SEARCH_TICKS: u32 = 200;
+/// Ticks (5 s) a walker whose search failed waits before searching again for a moved goal.
+const RETRY_TICKS: u32 = 100;
 const CATCH_COOLDOWN: u32 = 200;
 const CATCH_RANGE: f32 = 1.4;
 
@@ -55,6 +62,7 @@ struct Ctx<'a> {
     dow: u32,
     minute: u32,
     vigilance: f32,
+    unreachable: &'a mut Unreachable,
 }
 
 #[derive(Default)]
@@ -108,6 +116,10 @@ impl Mind {
                 self.lost = 0;
             }
         }
+        if self.calm > 0 {
+            self.calm -= 1;
+            self.awareness = self.awareness.min(CHASE_AT - 0.05);
+        }
         let fresh = self.lost == 0;
         match self.alert {
             Alert::Unaware => {
@@ -142,12 +154,21 @@ impl Mind {
                 }
             }
             Alert::Chasing => {
-                if self.lost >= CHASE_LOSE {
+                self.chase = self.chase.saturating_add(1);
+                if self.chase >= CHASE_MAX {
+                    self.calm = CHASE_CALM;
+                    self.awareness = self.awareness.min(0.6);
+                    self.alert = Alert::Searching;
+                    self.timer = SEARCH_TICKS;
+                } else if self.lost >= CHASE_LOSE {
                     self.alert = Alert::Searching;
                     self.timer = SEARCH_TICKS;
                     self.awareness = self.awareness.min(0.6);
                 }
             }
+        }
+        if self.alert != Alert::Chasing {
+            self.chase = 0;
         }
         (self.alert != before).then_some(self.alert)
     }
@@ -166,20 +187,34 @@ enum Walk {
 
 impl Walker {
     /// Walk `speed` m/s toward `goal`, re-routing when the goal moved more than `tol` metres.
-    fn go(&mut self, map: &MapData, pos: &mut Vec2, goal: Vec2, speed: f32, tol: f32, arrive: f32) -> Walk {
+    fn go(&mut self, un: &mut Unreachable, map: &MapData, pos: &mut Vec2, goal: Vec2, speed: f32, tol: f32, arrive: f32) -> Walk {
         if dist(*pos, goal) <= arrive {
             self.path.clear();
             return Walk::Arrived;
         }
+        self.retry = self.retry.saturating_sub(1);
         let stale = self.goal.map_or(true, |g| dist(g, goal) > tol);
+        if stale && self.failed && self.retry > 0 {
+            // The last search failed moments ago: a goal that drifted a little is no likelier to be reachable.
+            return Walk::Stuck;
+        }
         if stale || (self.path.is_empty() && !self.failed) {
             self.goal = Some(goal);
             self.failed = false;
+            if un.contains(map, *pos, goal) {
+                self.path.clear();
+                self.failed = true;
+                return Walk::Stuck;
+            }
             match find_path(map, *pos, goal) {
                 Some(p) => self.path = p,
                 None => {
                     self.path.clear();
                     self.failed = true;
+                    self.retry = RETRY_TICKS;
+                    if !map.is_blocked(*pos) && !map.is_blocked(goal) {
+                        un.insert(map, *pos, goal);
+                    }
                     return Walk::Failed;
                 }
             }
@@ -300,7 +335,7 @@ fn step_human(h: &mut Human, hh: &mut Household, c: &mut Ctx) {
             }
             Alert::Searching => {
                 let at = h.mind.last_known.unwrap_or(pos);
-                match h.walker.go(c.scene.map, &mut pos, at, SEARCH_SPEED, 0.5, 1.0) {
+                match h.walker.go(c.unreachable, c.scene.map, &mut pos, at, SEARCH_SPEED, 0.5, 1.0) {
                     Walk::Failed => journal_route_failed(c, h.id),
                     Walk::Arrived => {
                         // Sweep the torch left and right.
@@ -328,10 +363,13 @@ fn step_human(h: &mut Human, hh: &mut Household, c: &mut Ctx) {
                         });
                     }
                     heading = face(pos, target, heading);
-                } else if h.walker.go(c.scene.map, &mut pos, target, HUMAN_CHASE_SPEED, 2.0, CATCH_RANGE * 0.8)
+                } else if h.walker.go(c.unreachable, c.scene.map, &mut pos, target, HUMAN_CHASE_SPEED, 2.0, CATCH_RANGE * 0.8)
                     == Walk::Failed
                 {
+                    // No way to the player (walled off, or round a block too long to chase): call it off.
                     journal_route_failed(c, h.id);
+                    h.mind.give_up();
+                    c.journal.push(Event { tick: c.tick, kind: EventKind::AlertChanged { who: h.id, to: Alert::Searching } });
                 }
             }
             Alert::Unaware => {}
@@ -403,7 +441,7 @@ fn routine(h: &mut Human, hh: &mut Household, c: &mut Ctx, pos: &mut Vec2, headi
     if eff == Activity::DogWalk {
         h.walking_dog = true;
     }
-    match h.walker.go(c.scene.map, pos, goal, ROUTINE_SPEED, 0.5, 0.5) {
+    match h.walker.go(c.unreachable, c.scene.map, pos, goal, ROUTINE_SPEED, 0.5, 0.5) {
         Walk::Failed => journal_route_failed(c, h.id),
         Walk::Arrived => match eff {
             Activity::Home | Activity::Sleep => h.presence = Presence::Indoors,
@@ -470,7 +508,7 @@ fn step_pet(p: &mut Pet, hh: &Household, humans: &[Human], leaders: &[Option<usi
                 at = p.territory_center;
             }
             let speed = if p.kind == PetKind::Dog { DOG_ROAM_SPEED } else { CAT_ROAM_SPEED } * 1.3;
-            if p.walker.go(c.scene.map, &mut pos, at, speed, 0.5, 1.0) == Walk::Failed {
+            if p.walker.go(c.unreachable, c.scene.map, &mut pos, at, speed, 0.5, 1.0) == Walk::Failed {
                 journal_route_failed(c, p.id);
             }
         }
@@ -482,8 +520,10 @@ fn step_pet(p: &mut Pet, hh: &Household, humans: &[Human], leaders: &[Option<usi
                 c.journal.push(Event { tick: c.tick, kind: EventKind::AlertChanged { who: p.id, to: Alert::Searching } });
             } else if dist(pos, c.player) > 2.0 {
                 let speed = if p.kind == PetKind::Dog { DOG_CHASE_SPEED } else { CAT_CHASE_SPEED };
-                if p.walker.go(c.scene.map, &mut pos, c.player, speed, 1.5, 1.8) == Walk::Failed {
+                if p.walker.go(c.unreachable, c.scene.map, &mut pos, c.player, speed, 1.5, 1.8) == Walk::Failed {
                     journal_route_failed(c, p.id);
+                    p.mind.give_up();
+                    c.journal.push(Event { tick: c.tick, kind: EventKind::AlertChanged { who: p.id, to: Alert::Searching } });
                 }
             } else {
                 heading = face(pos, c.player, heading);
@@ -498,12 +538,12 @@ fn step_pet(p: &mut Pet, hh: &Household, humans: &[Human], leaders: &[Option<usi
         Alert::Unaware => {
             let leader = leaders[p.household].filter(|_| wants_out && p.kind == PetKind::Dog).map(|i| &humans[i]);
             if !wants_out {
-                if p.walker.go(c.scene.map, &mut pos, hh.door, FOLLOW_SPEED, 0.5, 0.5) == Walk::Arrived {
+                if p.walker.go(c.unreachable, c.scene.map, &mut pos, hh.door, FOLLOW_SPEED, 0.5, 0.5) == Walk::Arrived {
                     p.presence = Presence::Indoors;
                 }
             } else if let (PetKind::Dog, Some(l)) = (p.kind, leader) {
                 let lp = c.bodies.get(&l.id).map_or(pos, |b| b.pos);
-                if p.walker.go(c.scene.map, &mut pos, lp, FOLLOW_SPEED, 2.0, FOLLOW_GAP) == Walk::Failed {
+                if p.walker.go(c.unreachable, c.scene.map, &mut pos, lp, FOLLOW_SPEED, 2.0, FOLLOW_GAP) == Walk::Failed {
                     journal_route_failed(c, p.id);
                 }
                 p.roam_goal = None;
@@ -540,7 +580,7 @@ fn roam(p: &mut Pet, pos: &mut Vec2, c: &mut Ctx) {
     }
     let goal = p.roam_goal.expect("set above");
     let speed = if p.kind == PetKind::Dog { DOG_ROAM_SPEED } else { CAT_ROAM_SPEED };
-    match p.walker.go(c.scene.map, pos, goal, speed, 0.5, 0.5) {
+    match p.walker.go(c.unreachable, c.scene.map, pos, goal, speed, 0.5, 0.5) {
         Walk::Arrived => {
             p.roam_goal = None;
             p.pause = 40 + c.rng.below(160);
@@ -608,6 +648,7 @@ pub fn step_humans(state: &mut HumansState, shared: &mut Shared, map: &MapData) 
         dow: day_of_week(clock.day),
         minute: clock.tick_of_day / 6,
         vigilance: state.vigilance,
+        unreachable: &mut state.unreachable,
     };
 
     let HumansState { households, humans, pets, .. } = state;
@@ -641,4 +682,52 @@ pub fn step_humans(state: &mut HumansState, shared: &mut Shared, map: &MapData) 
         hh.lights_on = on;
     }
     state.noises = c.new_noises;
+}
+
+#[cfg(test)]
+mod chase_tests {
+    use super::*;
+
+    fn seen() -> Sensed {
+        Sensed { direct: 1.0, heard: None }
+    }
+
+    /// A chaser that keeps the player in sight but cannot reach them (pinned against a wall, behind a fence,
+    /// a dog at 2 m from a motionless player) is called off after a bounded time, not after thousands of ticks.
+    #[test]
+    fn a_chase_that_never_catches_ends_after_a_bounded_time_and_does_not_restart_at_once() {
+        let player = Vec2::new(10.0, 10.0);
+        let mut m = Mind::new();
+        let mut chase_started = None;
+        let mut ended = None;
+        for t in 0..(CHASE_MAX + CHASE_CALM + 200) {
+            let changed = m.update(&seen(), player);
+            if changed == Some(Alert::Chasing) && chase_started.is_none() {
+                chase_started = Some(t);
+            }
+            if chase_started.is_some() && ended.is_none() && m.alert != Alert::Chasing {
+                ended = Some(t);
+            }
+            if let (Some(s), Some(e)) = (chase_started, ended) {
+                // Not before the chase had its full time, not long after it.
+                assert!(e - s <= CHASE_MAX + 1, "chase lasted {} ticks", e - s);
+                // While calm the player in plain sight does not restart it.
+                if t < e + CHASE_CALM - 2 {
+                    assert_ne!(m.alert, Alert::Chasing, "restarted at tick {t}, calm until {}", e + CHASE_CALM);
+                }
+            }
+        }
+        assert!(chase_started.is_some() && ended.is_some());
+    }
+
+    #[test]
+    fn a_short_chase_is_not_cut_short() {
+        let mut m = Mind::new();
+        m.awareness = 1.2;
+        m.alert = Alert::Chasing;
+        for _ in 0..(CHASE_MAX - 5) {
+            m.update(&seen(), Vec2::new(0.0, 0.0));
+        }
+        assert_eq!(m.alert, Alert::Chasing);
+    }
 }
