@@ -9,6 +9,7 @@ pub mod dens;
 pub mod humans;
 pub mod loot;
 pub mod map;
+pub mod pacing;
 pub mod ron;
 pub mod sabotage;
 pub mod schemes;
