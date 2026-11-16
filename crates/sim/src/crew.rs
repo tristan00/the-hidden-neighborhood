@@ -115,6 +115,10 @@ pub enum CrewCause {
     /// Took far more than a fair share of the loot.
     BadSplit,
     FairSplit,
+    /// A scheme it took part in came off.
+    SchemeDone,
+    /// A scheme it took part in was blown.
+    SchemeBlown,
 }
 
 impl CrewCause {
@@ -128,6 +132,8 @@ impl CrewCause {
             CrewCause::Caught => "got caught",
             CrewCause::BadSplit => "unfair split",
             CrewCause::FairSplit => "fair split",
+            CrewCause::SchemeDone => "pulled off a scheme together",
+            CrewCause::SchemeBlown => "a scheme went wrong",
         }
     }
 }
@@ -807,6 +813,20 @@ impl CrewState {
         a.last_contact_day = day;
         Self::change_trust(shared, a, HELP_TRUST * magnitude * (1.0 - 0.5 * a.trust), CrewCause::Helped);
         Self::change_cred(shared, &mut self.cred, HELP_CRED * magnitude, CrewCause::Helped);
+        Ok(())
+    }
+
+    /// Schemes: move an animal's trust and the neighbourhood cred by the outcome of a scheme. Errors if the
+    /// animal is unknown or the numbers are not finite.
+    pub fn scheme_result(&mut self, shared: &mut Shared, who: EntityId, trust: f32, cred: f32, cause: CrewCause) -> Result<(), CrewError> {
+        if !(trust.is_finite() && cred.is_finite()) {
+            return Err(CrewError::InvalidSplit("scheme result must be finite".to_string()));
+        }
+        let i = self.animals.iter().position(|a| a.id == who).ok_or(CrewError::UnknownAnimal(who))?;
+        Self::change_trust(shared, &mut self.animals[i], trust, cause);
+        if cred != 0.0 {
+            Self::change_cred(shared, &mut self.cred, cred, cause);
+        }
         Ok(())
     }
 
