@@ -124,7 +124,7 @@ impl Sim {
                 kind: EventKind::DaySkipped { from_day, to_day: shared.clock.day, ticks: n },
             });
             // Sleep: heals in a den, risky outside one; may end in capture or death (journaled).
-            modules.survival.sleep(shared, map, rules, &mut modules.humans, n, from_day);
+            modules.survival.sleep(shared, map, rules, &mut modules.humans, &modules.dens, n, from_day);
         }
         let gait_used = mv.map(|(x, y, g)| {
             let g = modules.survival.effective_gait(g, rules);
@@ -144,10 +144,10 @@ impl Sim {
         if let Some((kind, who, x_dm, y_dm, relay)) = call {
             modules.calls.call(shared, map, &modules.crew, kind, who, (x_dm, y_dm), relay);
         }
-        step_survival(&mut modules.survival, shared, map, rules, gait_used);
+        step_survival(&mut modules.survival, shared, map, rules, &modules.dens, gait_used);
         step_humans(&mut modules.humans, shared, map);
         resolve_captures(&mut modules.survival, shared, map, rules, &mut modules.humans);
-        step_dens(&mut modules.dens, shared, map);
+        step_dens(&mut modules.dens, shared, map, rules, &mut modules.humans);
         step_crew(&mut modules.crew, shared, map, &modules.humans, &modules.calls);
         step_calls(&mut modules.calls, shared, map, &mut modules.crew, &modules.humans);
         step_schemes(&mut modules.schemes, shared, map);
