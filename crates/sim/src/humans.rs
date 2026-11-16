@@ -197,6 +197,121 @@ pub struct Walker {
     pub path: Vec<Vec2>,
     pub goal: Option<Vec2>,
     pub failed: bool,
+    /// Ticks left before a failed walker may search again for a goal that has moved.
+    pub retry: u32,
+}
+
+/// Cell size (metres) of the fallback key for ends that stand on walled-off slivers.
+const UNREACH_CELL: f32 = 2.0;
+
+/// Cache of route searches known to fail. The map never changes while a world runs, so a failure is
+/// permanent. Ground is labelled once into connected regions (1 m cells); when a search fails between two
+/// different regions, that (region, region) pair is remembered and every later walker between them skips the
+/// (slowest, exhaustive) search and the `RouteFailed` event. Ends with no region (a sliver of ground) fall
+/// back to 2 m cells. A search that *succeeds* across two labels is never cached, so the cache can only
+/// replace a search that would have failed. Derived data: not hashed.
+#[derive(Clone, Default)]
+pub struct Unreachable {
+    regions: Option<Regions>,
+    pairs: std::collections::BTreeSet<(i64, i64, i64, i64)>,
+}
+
+#[derive(Clone)]
+struct Regions {
+    w: i32,
+    h: i32,
+    label: Vec<u32>,
+}
+
+impl Regions {
+    fn build(map: &MapData) -> Regions {
+        let (w, h) = (map.width.ceil().max(1.0) as i32, map.height.ceil().max(1.0) as i32);
+        let mut label = vec![0u32; (w * h) as usize];
+        let c = |x: i32, y: i32| Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+        let free = |a: Vec2, b: Vec2| [0.25f32, 0.5, 0.75].iter().all(|t| !map.is_blocked(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)));
+        let mut next = 1u32;
+        let mut stack = Vec::new();
+        for sy in 0..h {
+            for sx in 0..w {
+                if label[(sy * w + sx) as usize] != 0 || map.is_blocked(c(sx, sy)) {
+                    continue;
+                }
+                label[(sy * w + sx) as usize] = next;
+                stack.push((sx, sy));
+                while let Some((x, y)) = stack.pop() {
+                    for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        let (nx, ny) = (x + dx, y + dy);
+                        if nx < 0 || ny < 0 || nx >= w || ny >= h || label[(ny * w + nx) as usize] != 0 {
+                            continue;
+                        }
+                        if map.is_blocked(c(nx, ny)) || !free(c(x, y), c(nx, ny)) {
+                            continue;
+                        }
+                        label[(ny * w + nx) as usize] = next;
+                        stack.push((nx, ny));
+                    }
+                }
+                next += 1;
+            }
+        }
+        Regions { w, h, label }
+    }
+
+    /// Region of the ground at `p` (the nearest labelled cell within a metre); 0 when walled in.
+    fn at(&self, p: Vec2) -> u32 {
+        let (cx, cy) = (p.x.floor() as i32, p.y.floor() as i32);
+        let mut best = (i32::MAX, 0u32);
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let (x, y) = (cx + dx, cy + dy);
+                if x < 0 || y < 0 || x >= self.w || y >= self.h {
+                    continue;
+                }
+                let l = self.label[(y * self.w + x) as usize];
+                let d = dx * dx + dy * dy;
+                if l != 0 && d < best.0 {
+                    best = (d, l);
+                }
+            }
+        }
+        best.1
+    }
+}
+
+impl std::fmt::Debug for Unreachable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Unreachable({} pairs)", self.pairs.len())
+    }
+}
+
+impl Unreachable {
+    /// Region pair when the ends are in different regions, else the 2 m cells of both (the search has already
+    /// widened to its largest box before a failure is recorded).
+    fn key(&mut self, map: &MapData, a: Vec2, b: Vec2) -> Option<(i64, i64, i64, i64)> {
+        let r = self.regions.get_or_insert_with(|| Regions::build(map));
+        let (la, lb) = (r.at(a), r.at(b));
+        if la != 0 && lb != 0 && la != lb {
+            return Some((-1, la as i64, lb as i64, 0));
+        }
+        let q = |v: f32| (v / UNREACH_CELL).floor() as i64;
+        Some((q(a.x), q(a.y), q(b.x), q(b.y)))
+    }
+    /// Whether a search from `a` to `b` is known to fail.
+    pub fn contains(&mut self, map: &MapData, a: Vec2, b: Vec2) -> bool {
+        self.key(map, a, b).is_some_and(|k| self.pairs.contains(&k))
+    }
+    /// Remember that a search from `a` to `b` failed.
+    pub fn insert(&mut self, map: &MapData, a: Vec2, b: Vec2) {
+        if let Some(k) = self.key(map, a, b) {
+            self.pairs.insert(k);
+        }
+    }
+    pub fn len(&self) -> usize {
+        self.pairs.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.pairs.is_empty()
+    }
 }
 
 impl Walker {
@@ -204,6 +319,7 @@ impl Walker {
         self.path.clear();
         self.goal = None;
         self.failed = false;
+        self.retry = 0;
     }
 }
 
@@ -218,11 +334,23 @@ pub struct Mind {
     pub lost: u32,
     /// Countdown used by Searching.
     pub timer: u32,
+    /// Ticks spent in the current chase (zero when not chasing).
+    pub chase: u32,
+    /// Ticks left in which a called-off chaser cannot be provoked into chasing again.
+    pub calm: u32,
 }
 
 impl Mind {
     pub fn new() -> Mind {
-        Mind { alert: Alert::Unaware, awareness: 0.0, last_known: None, lost: 0, timer: 0 }
+        Mind { alert: Alert::Unaware, awareness: 0.0, last_known: None, lost: 0, timer: 0, chase: 0, calm: 0 }
+    }
+    /// Call off a chase that cannot succeed: search around, and stay calm for `CHASE_CALM` ticks.
+    pub(crate) fn give_up(&mut self) {
+        self.alert = Alert::Searching;
+        self.timer = behave::SEARCH_TICKS;
+        self.awareness = self.awareness.min(0.6);
+        self.calm = behave::CHASE_CALM;
+        self.chase = 0;
     }
     pub fn reset(&mut self) {
         *self = Mind::new();
@@ -400,6 +528,8 @@ pub struct HumansState {
     pub memory: defence::Memory,
     /// Defences households have built.
     pub defences: defence::Defences,
+    /// Route searches known to fail (see [`Unreachable`]).
+    pub unreachable: Unreachable,
 }
 
 fn hash_v(h: &mut Hasher, v: Vec2) {
@@ -420,6 +550,7 @@ fn hash_walker(h: &mut Hasher, w: &Walker) {
     w.path.iter().for_each(|p| hash_v(h, *p));
     hash_ov(h, w.goal);
     h.write_u8(w.failed as u8);
+    h.write_u32(w.retry);
 }
 fn hash_mind(h: &mut Hasher, m: &Mind) {
     h.write_u8(m.alert as u8);
@@ -427,6 +558,8 @@ fn hash_mind(h: &mut Hasher, m: &Mind) {
     hash_ov(h, m.last_known);
     h.write_u32(m.lost);
     h.write_u32(m.timer);
+    h.write_u32(m.chase);
+    h.write_u32(m.calm);
 }
 fn hash_key(h: &mut Hasher, k: Option<(u32, u8)>) {
     match k {

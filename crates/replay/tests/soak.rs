@@ -15,10 +15,13 @@ use replay::soak::{play, species_for, verify, SoakConfig, SoakReport};
 use sim::map::Vec2;
 use sim::ActionLog;
 
-/// Hard stop so a bot that survives for a long time cannot make the suite unbounded (about 25 game days).
-const TICK_CAP: u64 = 1_500_000;
+/// Hard stop so a bot that survives for a long time cannot make the suite unbounded (about 11 game days; the bot now survives far longer on every preset, so a full 60-day season no longer fits).
+const TICK_CAP: u64 = 100_000;
 /// The sim must stay far inside the 50 ms a 20 Hz tick allows: mean microseconds per tick, whole run.
 const BUDGET_US_PER_TICK: f64 = 25_000.0;
+
+/// Walkers that cannot reach a goal are journalled once per unreachable region pair, not every few ticks.
+const MAX_ROUTE_FAILED: u32 = 100;
 
 fn env_u32(name: &str, default: u32) -> u32 {
     std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
@@ -32,6 +35,11 @@ fn check(report: &SoakReport, log: &ActionLog) {
     let why = format!("{report:#?}");
     assert!(report.ticks > 0, "no ticks played: {why}");
     assert_eq!(log.ticks(), report.ticks, "log length: {why}");
+    assert!(
+        report.route_failed_events <= MAX_ROUTE_FAILED,
+        "{} RouteFailed events (route cache should stop the storms): {why}",
+        report.route_failed_events
+    );
     assert!(report.rejected_commands.is_empty(), "the bot sent commands the sim refused: {why}");
     let rep = verify(&report.preset, log)
         .unwrap_or_else(|e| panic!("replay of {} seed {} diverged: {e}\n{why}", report.preset, report.seed));

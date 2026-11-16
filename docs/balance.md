@@ -87,22 +87,25 @@ Before day 6 the early beats of `docs/pacing.md` do hold on the real maps: first
 
 Bugs:
 
-* **Route failures storm.** New York logged up to 15,651 `RouteFailed` events in one run (median 1, but 3 of 12
-  runs above 4,000), London up to 684, Melbourne 305, Amsterdam 856, Toronto at most 1. Walkers whose door, kerb
-  or yard sits in a pocket (Berlin-style sealed courtyards, canal islands) retry every few ticks and each failed
-  search is the slowest search (it visits every node). Cache unreachable (start region, goal region) pairs.
-* **Sealed courtyards.** From the spawn's open ground, 66% of Berlin's food sources and 85% of Amsterdam's are
-  unreachable (706 of 1065, 2311 of 2735); New York 64 of 2418, Melbourne 24 of 1535. Perimeter-block courtyards
-  have no gate or passage, so bins and trees inside are decoration. Mapgen should cut passages or place props
-  outside sealed courtyards.
-* **A chasing dog never gives up.** In Toronto a dog stayed "Chasing" at 2 m from a motionless player for
-  thousands of ticks without catching or losing interest (the player was pinned against a wall by the bot's own
-  avoidance). A chase needs a timeout or a handler.
+* ~~**Route failures storm.**~~ Fixed (R7-29). The cause was twofold: `find_path` only looked 20 m beyond the box
+  spanned by its two ends, so any detour round a long block "failed", and each failed search is the slowest
+  search. Routes that leave that box are now planned on a 1 m grid (150 m margin), walkers wait 5 s before
+  searching again for a goal that moved after a failure, a chase with no route is called off, and a failure between two walled-off regions
+  is cached as a (region, region) pair (`humans::Unreachable`), so later walkers skip the search and the event.
+  The soak asserts at most 100 `RouteFailed` events per run on every preset (New York seed 1: 17).
+* ~~**Sealed courtyards.**~~ Fixed (R7-29). `mapgen::passages::open_passages` runs after the fill: every walled-off
+  patch with food in reach or 20 m2 of ground gets a 2.6 m gate cut through the building ring (with a footpath
+  through it), or a footbridge over canals, until it joins the largest patch (the spawn's). Tests bound the
+  unreachable food at 10% on every preset (it is 0 on all six). Buildings are cut, not deleted: the largest
+  piece keeps the house, the rest become `Other` outbuildings.
+* ~~**A chasing dog never gives up.**~~ Fixed (R7-29). A chase now ends after `CHASE_MAX` (30 s) even with the
+  player in sight, the chaser searches, and cannot be provoked into chasing again for `CHASE_CALM` (30 s).
 * **Capture rule is lethal on dense maps.** A second capture while badly hurt kills, and the player wakes in a
   bin near the same crowd, often within a minute of game time: 56 of 72 preset deaths are captures (the rest
   are exposure 9, thirst 6, illness 1). On the test map (6 households) 4 of 12 seeds still die captured. Same lever as `docs/pacing.md`:
   `capture.health_after`, or wake away from people and reset nearby minds.
-* **Exposure deaths in Berlin (9 of 12)** and thirst deaths in Amsterdam (6 of 12): in both the bot could not
+* **Exposure deaths in Berlin (9 of 12)** (the player now gets `ExposureWarning` toasts at 35%, 15% and 0% warmth;
+  the reachability fixes above target the cause) and thirst deaths in Amsterdam (6 of 12): in both the bot could not
   reach a den or water (its trace shows route after route abandoned as walled off). The cause was not
   diagnosed further; start with the reachability numbers above.
 

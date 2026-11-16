@@ -149,11 +149,118 @@ fn clear_between_free(local: &[Obstacle], a: Vec2, b: Vec2) -> bool {
 /// Shortest walkable route from `a` to `b` as waypoints (excluding `a`, including `b`).
 /// `None` if no route exists or an end is blocked. A single waypoint when the line is clear.
 ///
-/// Only obstacles within 20 m of the box spanned by `a` and `b` are considered (as before), and they are
-/// gathered once, so the cost does not grow with the size of the map.
+/// Short routes are searched exactly among the obstacles within 20 m of the box spanned by `a` and `b`; a route
+/// that leaves that box is planned on a 1 m grid over a 150 m margin. Either way the cost does not grow with the
+/// size of the map.
 pub fn find_path(map: &MapData, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
-    let (minx, maxx) = (a.x.min(b.x) - 20.0, a.x.max(b.x) + 20.0);
-    let (miny, maxy) = (a.y.min(b.y) - 20.0, a.y.max(b.y) + 20.0);
+    // The visibility search is exact and cheap for the usual short routes. A route that has to leave its small
+    // box (round a long block) is found by a grid search over a wider box instead, which costs the same
+    // wherever the walls are.
+    find_path_within(map, a, b, 20.0).or_else(|| grid_path(map, a, b, GRID_MARGIN_M))
+}
+
+/// Margin (metres around the box spanned by both ends) of the grid search behind [`find_path`].
+const GRID_MARGIN_M: f32 = 150.0;
+
+/// Shortest route over 1 m cells (4-neighbour; each step is checked for thin walls), straightened wherever the
+/// way is clear. Waypoints exclude `a` and end at `b`. `None` when walled off within the box. Deterministic:
+/// integer costs, ties broken by cell index.
+fn grid_path(map: &MapData, a: Vec2, b: Vec2, margin: f32) -> Option<Vec<Vec2>> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    if map.is_blocked(a) || map.is_blocked(b) {
+        return None;
+    }
+    let x0 = ((a.x.min(b.x) - margin).floor() as i32).max(0);
+    let y0 = ((a.y.min(b.y) - margin).floor() as i32).max(0);
+    let x1 = ((a.x.max(b.x) + margin).ceil() as i32).min(map.width.ceil() as i32 - 1);
+    let y1 = ((a.y.max(b.y) + margin).ceil() as i32).min(map.height.ceil() as i32 - 1);
+    let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let local = obstacles_in(map, x0 as f32, (x1 + 1) as f32, y0 as f32, (y1 + 1) as f32);
+    let centre = |c: (i32, i32)| Vec2::new(c.0 as f32 + 0.5, c.1 as f32 + 0.5);
+    let cell_of = |p: Vec2| ((p.x.floor() as i32).clamp(x0, x1), (p.y.floor() as i32).clamp(y0, y1));
+    let idx = |c: (i32, i32)| ((c.1 - y0) * w + (c.0 - x0)) as usize;
+    // A cell centre that is itself blocked (an end standing on a sliver) cannot start or finish the grid walk:
+    // use the nearest free centre in sight instead.
+    let free_near = |p: Vec2| -> Option<(i32, i32)> {
+        let c = cell_of(p);
+        let mut best: Option<(f32, (i32, i32))> = None;
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let n = (c.0 + dx, c.1 + dy);
+                if n.0 < x0 || n.0 > x1 || n.1 < y0 || n.1 > y1 || map.is_blocked(centre(n)) || !clear_between_free(&local, p, centre(n)) {
+                    continue;
+                }
+                let d = dist(p, centre(n));
+                if best.map_or(true, |(bd, _)| d < bd) {
+                    best = Some((d, n));
+                }
+            }
+        }
+        best.map(|(_, n)| n)
+    };
+    let (start, goal) = (free_near(a)?, free_near(b)?);
+    let mut g = vec![u32::MAX; (w * h) as usize];
+    let mut prev = vec![u32::MAX; (w * h) as usize];
+    let mut heap = BinaryHeap::new();
+    let hcost = |c: (i32, i32)| ((c.0 - goal.0).abs() + (c.1 - goal.1).abs()) as u32 * 100;
+    g[idx(start)] = 0;
+    heap.push(Reverse((hcost(start), idx(start) as u32, start)));
+    let mut found = false;
+    while let Some(Reverse((_, _, c))) = heap.pop() {
+        if c == goal {
+            found = true;
+            break;
+        }
+        let gc = g[idx(c)];
+        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let n = (c.0 + dx, c.1 + dy);
+            if n.0 < x0 || n.0 > x1 || n.1 < y0 || n.1 > y1 || g[idx(n)] <= gc + 100 {
+                continue;
+            }
+            if map.is_blocked(centre(n)) || !clear_between_free(&local, centre(c), centre(n)) {
+                continue;
+            }
+            g[idx(n)] = gc + 100;
+            prev[idx(n)] = idx(c) as u32;
+            heap.push(Reverse((gc + 100 + hcost(n), idx(n) as u32, n)));
+        }
+    }
+    if !found {
+        return None;
+    }
+    let mut cells = vec![goal];
+    let mut cur = idx(goal);
+    while prev[cur] != u32::MAX {
+        cur = prev[cur] as usize;
+        cells.push(((cur as i32) % w + x0, (cur as i32) / w + y0));
+    }
+    cells.reverse();
+    // Straighten: from each waypoint jump to the furthest later one that is in clear sight (exact edge tests: a
+    // sampled test misses slivers of wall thinner than its step and would wedge the walker against them).
+
+    let mut pts = vec![a];
+    pts.extend(cells.iter().map(|&c| centre(c)));
+    pts.push(b);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < pts.len() - 1 {
+        let mut j = pts.len() - 1;
+        while j > i + 1 && !clear_between_free(&local, pts[i], pts[j]) {
+            j -= 1;
+        }
+        out.push(pts[j]);
+        i = j;
+    }
+    Some(out)
+}
+
+fn find_path_within(map: &MapData, a: Vec2, b: Vec2, margin: f32) -> Option<Vec<Vec2>> {
+    let (minx, maxx) = (a.x.min(b.x) - margin, a.x.max(b.x) + margin);
+    let (miny, maxy) = (a.y.min(b.y) - margin, a.y.max(b.y) + margin);
     let local = obstacles_in(map, minx, maxx, miny, maxy);
     if blocked_local(map, &local, a) || blocked_local(map, &local, b) {
         return None;
@@ -351,3 +458,4 @@ mod tests {
         assert!(routed > 200, "too few real routes tested: {routed}");
     }
 }
+

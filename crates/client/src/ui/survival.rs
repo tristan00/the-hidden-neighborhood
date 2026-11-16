@@ -458,6 +458,7 @@ fn update_cards(
             EventKind::Ate { kind } => cards.toast = Some((format!("You ate at the {}.", kind.name()), now + 4.0)),
             EventKind::Drank { kind } => cards.toast = Some((format!("You drank from the {}.", kind.name()), now + 4.0)),
             EventKind::UseFailed { why } => cards.toast = Some((why.note(), now + 4.0)),
+            EventKind::ExposureWarning { stage } => cards.toast = Some((stage.note().to_string(), now + 7.0)),
             EventKind::AilmentGained { ailment } => {
                 cards.toast = Some((format!("You have {}: {}.", ailment.name(), ailment.note()), now + 6.0))
             }

@@ -10,6 +10,7 @@
 
 pub mod build;
 pub mod fill;
+pub mod passages;
 pub mod fetch;
 pub mod geocode;
 pub mod json;
@@ -82,6 +83,7 @@ pub fn build_from_overpass_json_seeded(
     let proj = build::Projection::new(lat, lon);
     let (mut map, report) = build::build_map(name, &osm, &proj, region::region_code(lat, lon), OSM_ATTRIBUTION);
     let filled = fill::fill(&mut map, seed);
+    passages::open_passages(&mut map);
     map.spawn = open_ground_spawn(&map);
     map.validate().map_err(|e| MapgenError::Invalid(format!("{e:?}")))?;
     Ok((map, report, filled))
