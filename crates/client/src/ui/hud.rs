@@ -47,6 +47,7 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
             for line in [
                 "WASD / arrows  move      Shift  run      Ctrl / C  sneak",
                 "F  eat or drink at a glowing spot      Enter  sleep (outside active hours)",
+                "G  share food with a nearby animal      P  promise to bring it food",
                 "Q / E  turn camera       right-drag  orbit      wheel  zoom",
                 "Esc  quit (saves the action log)",
             ] {
