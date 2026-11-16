@@ -11,9 +11,11 @@
 pub mod build;
 pub mod fill;
 pub mod fetch;
+pub mod geocode;
 pub mod json;
 pub mod osm;
 pub mod osmxml;
+pub mod place;
 pub mod png;
 pub mod presets;
 pub mod region;
