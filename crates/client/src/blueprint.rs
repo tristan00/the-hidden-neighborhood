@@ -4,6 +4,7 @@
 //! Only remembered things are drawn: ground the animal has seen (the rest is fogged and
 //! cross-hatched), last-seen markers, and learned places. Live positions never reach this module.
 
+use sim::dens::{TerritoryCell, CELL_M};
 use sim::humans::Alert;
 use sim::map::{AreaKind, MapData, PropKind, Vec2 as MapVec2, Way};
 
@@ -232,7 +233,8 @@ fn known_at(k: &Knowledge, p: MapVec2, px: i32, py: i32) -> f32 {
     smooth(0.42, 0.58, t + rag * 0.35)
 }
 
-pub fn draw(map: &MapData, k: &Knowledge, v: &View, now: u64) -> Vec<u8> {
+/// `territory` is the ground the player's dens claim (their own knowledge), washed in green under the fog.
+pub fn draw(map: &MapData, k: &Knowledge, v: &View, now: u64, territory: &[TerritoryCell]) -> Vec<u8> {
     let mut c = Canvas::new(v.w, v.h, VOID);
     let (a, b) = (v.px(MapVec2::new(0.0, 0.0)), v.px(MapVec2::new(map.width, map.height)));
     let sheet = [(a.0, a.1), (b.0, a.1), (b.0, b.1), (a.0, b.1)];
@@ -316,6 +318,13 @@ pub fn draw(map: &MapData, k: &Knowledge, v: &View, now: u64) -> Vec<u8> {
             PropKind::Deck => stroke(&mut c, &[(x - 4.0, y - 3.0), (x + 4.0, y - 3.0), (x + 4.0, y + 3.0), (x - 4.0, y + 3.0), (x - 4.0, y - 3.0)], 1.0, INK_DIM, 0.8),
             PropKind::Hedge => c.line((x - 3.0, y), (x + 3.0, y), 1.5, INK_DIM, 0.8),
         }
+    }
+
+    for t in territory {
+        let (x0, y0) = (t.cx as f32 * CELL_M, t.cy as f32 * CELL_M);
+        let corners = [(x0, y0), (x0 + CELL_M, y0), (x0 + CELL_M, y0 + CELL_M), (x0, y0 + CELL_M)].map(|(x, y)| v.px(MapVec2::new(x.min(map.width), y.min(map.height))));
+        let a = 0.12 + 0.28 * t.strength as f32 / 255.0;
+        c.fill(&corners, |x, y| Some((DEN, if (x + y) % 8 == 0 { a + 0.2 } else { a })));
     }
 
     fog(&mut c, map, k, v);
@@ -463,13 +472,26 @@ mod tests {
         let v = View::fit(&map, 800, 600);
         let mut k = Knowledge::new(&map);
         k.observe(&map, MapVec2::new(100.0, 60.0), &[], 0);
-        let img = draw(&map, &k, &v, 0);
+        let img = draw(&map, &k, &v, 0, &[]);
         // The house at (130..144, 70..84) is 30+ m from the player and unseen: fog, no ink.
         let fogged = pixel(&img, &v, MapVec2::new(137.0, 77.0));
         assert!(fogged[0] < 40 && fogged[2] < 90, "unknown house should not be drawn: {fogged:?}");
         // The park pond right beside the player's start is known and drawn lighter.
         let known = pixel(&img, &v, MapVec2::new(100.0, 70.0));
         assert!(known[2] > 90, "known ground is drawn: {known:?}");
+    }
+
+    #[test]
+    fn territory_is_washed_in_den_green() {
+        let map = test_map();
+        let v = View::fit(&map, 800, 600);
+        let mut k = Knowledge::new(&map);
+        k.observe(&map, MapVec2::new(100.0, 60.0), &[], 0);
+        let at = MapVec2::new(108.0, 56.0);
+        let plain = pixel(&draw(&map, &k, &v, 0, &[]), &v, at);
+        let cell = TerritoryCell { cx: (at.x / CELL_M) as i32, cy: (at.y / CELL_M) as i32, strength: 255 };
+        let washed = pixel(&draw(&map, &k, &v, 0, &[cell]), &v, at);
+        assert!(washed[1] > plain[1] + 15, "territory shows on the map: {plain:?} -> {washed:?}");
     }
 
     #[test]
@@ -487,7 +509,7 @@ mod tests {
             visible: true,
         };
         k.observe(&map, MapVec2::new(100.0, 60.0), &[f], 0);
-        let img = draw(&map, &k, &v, 0);
+        let img = draw(&map, &k, &v, 0, &[]);
         let at = pixel(&img, &v, MapVec2::new(106.0, 62.0));
         assert!(at[0] > 200 && at[2] < 160, "amber marker centre: {at:?}");
     }

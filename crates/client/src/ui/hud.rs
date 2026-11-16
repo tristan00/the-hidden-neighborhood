@@ -117,6 +117,7 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
             let play: &[&str] = &[
                 "WASD / arrows  move      Shift  run      Ctrl / C  sneak",
                 "F  eat or drink at a glowing spot      Enter  sleep (outside active hours)",
+                "G  share food with a nearby animal      P  promise to bring it food",
                 "Q / E  turn camera       right-drag  orbit      wheel  zoom",
                 "Tab / M  overhead blueprint of what you know",
                 "Esc  quit (saves the action log)",

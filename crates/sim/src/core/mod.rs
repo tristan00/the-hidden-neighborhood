@@ -37,6 +37,8 @@ pub enum EventKind {
         place: crate::humans::defence::Place,
         defence: crate::humans::defence::Defence,
     },
+    /// A den was claimed, improved, found or cleared, or territory grew.
+    Den(crate::dens::DenEvent),
     /// No walkable route to a goal; the walker stands still.
     RouteFailed { who: crate::EntityId },
     /// The player ate at a food source.
@@ -51,6 +53,16 @@ pub enum EventKind {
     Rested(crate::survival::RestSummary),
     /// Captured: the animal woke `days` later in a bin or dumpster at `woke_at`, badly hurt.
     Captured { cause: crate::survival::CaptureCause, days: u32, woke_at: crate::map::Vec2 },
+    /// The player came within meeting distance of a crew animal for the first time.
+    CrewMet { who: crate::EntityId },
+    /// A crew animal's trust in the player changed.
+    TrustChanged { who: crate::EntityId, delta: f32, now: f32, cause: crate::crew::CrewCause },
+    /// Neighbourhood cred changed.
+    CredChanged { delta: f32, now: f32, cause: crate::crew::CrewCause },
+    /// `Share` or `Promise` did nothing, and why.
+    ShareFailed { why: crate::crew::ShareFailure },
+    /// The player promised a crew animal to bring food back by `due_day`.
+    PromiseMade { who: crate::EntityId, due_day: u32 },
     /// The run is over (death or the end of the season), with its summary.
     RunEnded(crate::survival::RunSummary),
 }

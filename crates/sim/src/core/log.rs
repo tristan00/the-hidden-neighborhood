@@ -92,6 +92,8 @@ impl ActionLog {
                 }
                 Command::SkipToActive => s.push_str(&format!("c {t} skip\n")),
                 Command::Interact => s.push_str(&format!("c {t} use\n")),
+                Command::Share => s.push_str(&format!("c {t} share\n")),
+                Command::Promise => s.push_str(&format!("c {t} promise\n")),
             }
         }
         for h in &self.hashes {
@@ -152,6 +154,13 @@ impl ActionLog {
                     }
                     let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
                     commands.push((t, Command::Interact));
+                }
+                ["c", t, word @ ("share" | "promise")] => {
+                    if !hashes.is_empty() {
+                        return Err(err(ln, "command after hash lines"));
+                    }
+                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
+                    commands.push((t, if *word == "share" { Command::Share } else { Command::Promise }));
                 }
                 ["h", h] => {
                     hashes.push(u64::from_str_radix(h, 16).map_err(|_| err(ln, "bad hash"))?)

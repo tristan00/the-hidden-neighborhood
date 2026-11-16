@@ -45,6 +45,7 @@ impl Sim {
         let map_hash = map.content_hash();
         let mut world = World::new(config.seed, config.species, map.spawn);
         world.modules.humans = crate::humans::HumansState::populate(&map, &mut world.shared);
+        world.modules.crew = crate::crew::CrewState::populate(&map, config.seed, &mut world.shared);
         world.modules.survival = SurvivalState::with_sources(
             &map,
             &world.modules.humans,
@@ -92,12 +93,12 @@ impl Sim {
 
     /// Advance exactly one tick (1/20 s) applying this tick's commands.
     ///
-    /// Rules: at most one each of `Move`, `SkipToActive` and `Interact` per tick; all commands are validated
+    /// Rules: at most one each of `Move`, `SkipToActive`, `Interact`, `Share` and `Promise` per tick; all commands are validated
     /// before anything changes, so on `Err` the sim is untouched. `SkipToActive` is applied
     /// first, then movement, then `Interact`. Errors with `RunOver` once the run has ended. Returns the state
     /// hash after the tick.
     pub fn step(&mut self, commands: &[Command]) -> Result<u64, SimError> {
-        let (mv, skip, interact) = self.validate_commands(commands)?;
+        let (mv, skip, interact, share, promise) = self.validate_commands(commands)?;
         let Sim { world, map, rules, .. } = self;
         let World { shared, modules } = world;
 
@@ -113,7 +114,7 @@ impl Sim {
                 kind: EventKind::DaySkipped { from_day, to_day: shared.clock.day, ticks: n },
             });
             // Sleep: heals in a den, risky outside one; may end in capture or death (journaled).
-            modules.survival.sleep(shared, map, rules, &mut modules.humans, n, from_day);
+            modules.survival.sleep(shared, map, rules, &mut modules.humans, &modules.dens, n, from_day);
         }
         let gait_used = mv.map(|(x, y, g)| {
             let g = modules.survival.effective_gait(g, rules);
@@ -124,11 +125,17 @@ impl Sim {
         if interact {
             modules.survival.interact(shared, map, rules, &mut modules.humans);
         }
-        step_survival(&mut modules.survival, shared, map, rules, gait_used);
+        if share {
+            modules.crew.share(shared);
+        }
+        if promise {
+            modules.crew.promise(shared);
+        }
+        step_survival(&mut modules.survival, shared, map, rules, &modules.dens, gait_used);
         step_humans(&mut modules.humans, shared, map);
         resolve_captures(&mut modules.survival, shared, map, rules, &mut modules.humans);
-        step_dens(&mut modules.dens, shared, map);
-        step_crew(&mut modules.crew, shared, map);
+        step_dens(&mut modules.dens, shared, map, rules, &mut modules.humans);
+        step_crew(&mut modules.crew, shared, map, &modules.humans);
         step_calls(&mut modules.calls, shared, map);
         step_schemes(&mut modules.schemes, shared, map);
         step_loot(&mut modules.loot, shared, map);
@@ -144,13 +151,15 @@ impl Sim {
     fn validate_commands(
         &self,
         commands: &[Command],
-    ) -> Result<(Option<(i16, i16, Gait)>, bool, bool), SimError> {
+    ) -> Result<(Option<(i16, i16, Gait)>, bool, bool, bool, bool), SimError> {
         if self.world.modules.survival.ended.is_some() {
             return Err(SimError::RunOver);
         }
         let mut mv = None;
         let mut skip = false;
         let mut interact = false;
+        let mut share = false;
+        let mut promise = false;
         for c in commands {
             c.validate()?;
             match *c {
@@ -177,9 +186,21 @@ impl Sim {
                     }
                     interact = true;
                 }
+                Command::Share => {
+                    if share {
+                        return Err(SimError::InvalidCommand("more than one Share in a tick".into()));
+                    }
+                    share = true;
+                }
+                Command::Promise => {
+                    if promise {
+                        return Err(SimError::InvalidCommand("more than one Promise in a tick".into()));
+                    }
+                    promise = true;
+                }
             }
         }
-        Ok((mv, skip, interact))
+        Ok((mv, skip, interact, share, promise))
     }
 }
 
