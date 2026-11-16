@@ -12,6 +12,7 @@ path = "src/main.rs"
 sim = { path = "../sim" }
 mapgen = { path = "../mapgen" }
 bevy = "0.20.1"
+rodio = { version = "0.22", default-features = false }
 
 [dev-dependencies]
 replay = { path = "../replay" }
