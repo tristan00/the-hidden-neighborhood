@@ -62,6 +62,10 @@ pub enum Command {
     Pitch { template: u8, target_x_dm: i32, target_y_dm: i32, escape_x_dm: i32, escape_y_dm: i32, signal: crate::schemes::Signal },
     /// Split the cached loot beside you among those who helped.
     SplitLoot { mode: crate::loot::SplitMode },
+    /// Do a sabotage scheme at household `household` (index into the humans' households). Harmless to people and pets.
+    Sabotage { kind: crate::sabotage::SabotageKind, household: u32 },
+    /// Launch the final takeover of the last holdouts (see `sabotage`).
+    Takeover,
 }
 
 impl Command {
@@ -101,7 +105,7 @@ impl Command {
                 }
                 Ok(())
             }
-            Command::SkipToActive | Command::Interact | Command::Share | Command::Promise | Command::AssignRole { .. } | Command::SplitLoot { .. } => Ok(()),
+            Command::SkipToActive | Command::Interact | Command::Share | Command::Promise | Command::AssignRole { .. } | Command::SplitLoot { .. } | Command::Sabotage { .. } | Command::Takeover => Ok(()),
         }
     }
 }

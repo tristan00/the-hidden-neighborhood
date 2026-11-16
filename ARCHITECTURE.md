@@ -184,3 +184,16 @@ A map is a function of (place, seed) (`mapgen::place::PlaceSpec::build`); the ru
 the sim is fed the logged commands and every state hash is checked; `+`/`-` change speed, Space pauses (`ui/replay.rs`).
 `--menu --screenshot DIR` saves a picture of each menu screen (committed in `docs/screens/menu-*.png`).
 `sim::Species` now has all 11 playable mammals of `species.ron` (tuning rates added in `tuning.ron`).
+
+## Sabotage (`sim::sabotage`, `client/ui/sabotage.rs`)
+
+Spec: `docs/tasks/sabotage.md`. Nothing here ever harms a person or pet (a test scans the module text and code for harm words and checks the journal).
+
+* Commands: `Sabotage{kind, household}` (log `sabotage <word> <household>`; words `lights wiring nest fence drain delivery noise lawn`) and `Takeover` (log `takeover`).
+  A scheme needs the player within `REACH` of the home, a per-(household, kind) cooldown, and darkness for night noise. Errors are explicit `InvalidCommand`s and leave the sim untouched.
+* `SabotageState.homes[i]` is household `i`'s `tolerance` (patience), `watch`, nests, incidents. Tolerance 0 -> `MovedOut`: its people and pets leave the map (unharmed) and the home becomes a den
+  (`DensState::adopt_vacant`, no household so it is never discovered or cleared) whose territory spreads each night; `is_overgrown` after `OVERGROWN_AFTER_DAYS`.
+* Counter-escalation at each day change: pest-control sweep (3 incidents at a home: nests cleared, patience restored, `watch` up so damage shrinks) and the neighbourhood meeting
+  (6 street incidents, at most every `MEETING_GAP_DAYS`: everyone restored, `watch` up). Quiet days restore a little patience.
+* Takeover: with <= `HOLDOUTS` households left, `Takeover` runs for `TAKEOVER_TICKS` (each met crew animal adds progress) while the player stays within `TAKEOVER_RADIUS`; winning moves out the rest and ends the run with `RunOutcome::Takeover`.
+* Client: `Z` picks a scheme, `B` does it at the nearest home, `U` launches the takeover; a panel shows patience, notes and the epilogue text. There is no animated flyover camera yet.

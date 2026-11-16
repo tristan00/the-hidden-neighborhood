@@ -105,6 +105,10 @@ impl ActionLog {
                 )),
                 Command::SplitLoot { mode } => s.push_str(&format!("c {t} split {}
 ", mode.word())),
+                Command::Sabotage { kind, household } => s.push_str(&format!("c {t} sabotage {} {household}
+", kind.word())),
+                Command::Takeover => s.push_str(&format!("c {t} takeover
+")),
                 Command::Call { kind, who, x_dm, y_dm, relay } => {
                     let who = who.map_or("-".to_string(), |w| w.0.to_string());
                     s.push_str(&format!("c {t} call {} {who} {x_dm} {y_dm} {}\n", kind.word(), *relay as u8))
@@ -228,6 +232,22 @@ impl ActionLog {
                     let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
                     let mode = crate::loot::SplitMode::parse(mode).ok_or_else(|| err(ln, "bad split mode"))?;
                     commands.push((t, Command::SplitLoot { mode }));
+                }
+                ["c", t, "sabotage", kind, hh] => {
+                    if !hashes.is_empty() {
+                        return Err(err(ln, "command after hash lines"));
+                    }
+                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
+                    let kind = crate::sabotage::SabotageKind::parse(kind).ok_or_else(|| err(ln, "bad sabotage kind"))?;
+                    let household = hh.parse::<u32>().map_err(|_| err(ln, "bad household"))?;
+                    commands.push((t, Command::Sabotage { kind, household }));
+                }
+                ["c", t, "takeover"] => {
+                    if !hashes.is_empty() {
+                        return Err(err(ln, "command after hash lines"));
+                    }
+                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
+                    commands.push((t, Command::Takeover));
                 }
                 ["h", h] => {
                     hashes.push(u64::from_str_radix(h, 16).map_err(|_| err(ln, "bad hash"))?)

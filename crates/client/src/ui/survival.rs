@@ -197,6 +197,7 @@ pub fn capture_card(cause: CaptureCause, days: u32) -> String {
 
 pub fn end_card(s: &sim::survival::RunSummary, rules: &Rules) -> String {
     let head = match s.outcome {
+        RunOutcome::Takeover => "The street is yours. The last holdouts have gone and the neighbourhood is going back to nature.".to_string(),
         RunOutcome::SeasonComplete => format!("The season is over. You lived through all {} nights.", rules.tuning.season_days),
         RunOutcome::Died(c) => format!("The run is over. You {} on night {}.", c.note(), s.day),
     };

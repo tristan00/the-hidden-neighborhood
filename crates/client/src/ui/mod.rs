@@ -12,6 +12,7 @@ pub mod humans;
 pub mod overhead;
 pub mod schemes;
 pub mod replay;
+pub mod sabotage;
 pub mod style;
 pub mod survival;
 
@@ -30,6 +31,7 @@ impl Plugin for UiPlugin {
             crew::CrewUiPlugin,
             calls::CallsUiPlugin,
             schemes::SchemesUiPlugin,
+            sabotage::SabotageUiPlugin,
         ));
     }
 }
