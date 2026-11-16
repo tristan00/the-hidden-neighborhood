@@ -312,6 +312,9 @@ pub fn draw(map: &MapData, k: &Knowledge, v: &View, now: u64) -> Vec<u8> {
                 c.line((x - 2.0, y - 2.0), (x + 2.0, y + 2.0), 1.0, INK_DIM, 0.9);
                 c.line((x - 2.0, y + 2.0), (x + 2.0, y - 2.0), 1.0, INK_DIM, 0.9);
             }
+            PropKind::Compost => c.disc(x, y, 1.8, INK_DIM, 0.9),
+            PropKind::Deck => stroke(&mut c, &[(x - 4.0, y - 3.0), (x + 4.0, y - 3.0), (x + 4.0, y + 3.0), (x - 4.0, y + 3.0), (x - 4.0, y - 3.0)], 1.0, INK_DIM, 0.8),
+            PropKind::Hedge => c.line((x - 3.0, y), (x + 3.0, y), 1.5, INK_DIM, 0.8),
         }
     }
 
