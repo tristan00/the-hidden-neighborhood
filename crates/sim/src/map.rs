@@ -109,6 +109,86 @@ pub struct MapData {
     pub areas: Vec<Area>,
     pub fences: Vec<Fence>,
     pub props: Vec<Prop>,
+    /// Optional acceleration structure for `is_blocked`; see [`MapData::build_index`]. Ignored by `==`.
+    pub index: ObstacleIndex,
+}
+
+/// Cell size of the obstacle grid in metres.
+const GRID_CELL_M: f32 = 8.0;
+
+/// Buildings and lakes bucketed by grid cell, so a point test only meets the few polygons near it.
+#[derive(Debug)]
+pub struct ObstacleGrid {
+    w: usize,
+    h: usize,
+    /// Per cell: building index, or `LAKE_BIT | area index`.
+    cells: Vec<Vec<u32>>,
+    buildings: usize,
+    areas: usize,
+}
+
+const LAKE_BIT: u32 = 1 << 31;
+
+impl ObstacleGrid {
+    fn build(map: &MapData) -> ObstacleGrid {
+        let w = (map.width / GRID_CELL_M).ceil().max(1.0) as usize + 1;
+        let h = (map.height / GRID_CELL_M).ceil().max(1.0) as usize + 1;
+        let mut cells = vec![Vec::new(); w * h];
+        let mut add = |id: u32, poly: &[Vec2]| {
+            if poly.is_empty() {
+                return;
+            }
+            let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+            for p in poly {
+                x0 = x0.min(p.x);
+                y0 = y0.min(p.y);
+                x1 = x1.max(p.x);
+                y1 = y1.max(p.y);
+            }
+            let clamp = |v: f32, n: usize| ((v / GRID_CELL_M).floor().max(0.0) as usize).min(n - 1);
+            for cy in clamp(y0, h)..=clamp(y1, h) {
+                for cx in clamp(x0, w)..=clamp(x1, w) {
+                    cells[cy * w + cx].push(id);
+                }
+            }
+        };
+        for (i, b) in map.buildings.iter().enumerate() {
+            add(i as u32, &b.footprint);
+        }
+        for (i, a) in map.areas.iter().enumerate() {
+            if a.kind == AreaKind::Water {
+                add(LAKE_BIT | i as u32, &a.polygon);
+            }
+        }
+        ObstacleGrid { w, h, cells, buildings: map.buildings.len(), areas: map.areas.len() }
+    }
+
+    /// Whether the index was built for a map of this shape.
+    fn matches(&self, map: &MapData) -> bool {
+        self.buildings == map.buildings.len() && self.areas == map.areas.len()
+    }
+
+    fn blocked(&self, map: &MapData, p: Vec2) -> bool {
+        let cx = ((p.x / GRID_CELL_M).floor().max(0.0) as usize).min(self.w - 1);
+        let cy = ((p.y / GRID_CELL_M).floor().max(0.0) as usize).min(self.h - 1);
+        self.cells[cy * self.w + cx].iter().any(|&id| {
+            if id & LAKE_BIT != 0 {
+                point_in_polygon(p, &map.areas[(id & !LAKE_BIT) as usize].polygon)
+            } else {
+                point_in_polygon(p, &map.buildings[id as usize].footprint)
+            }
+        })
+    }
+}
+
+/// Holder for the optional [`ObstacleGrid`]: cloned with the map, never compared.
+#[derive(Clone, Debug, Default)]
+pub struct ObstacleIndex(Option<std::sync::Arc<ObstacleGrid>>);
+
+impl PartialEq for ObstacleIndex {
+    fn eq(&self, _: &ObstacleIndex) -> bool {
+        true
+    }
 }
 
 pub(crate) fn point_in_polygon(p: Vec2, poly: &[Vec2]) -> bool {
@@ -135,11 +215,24 @@ impl MapData {
         if !self.in_bounds(p) {
             return true;
         }
-        self.buildings.iter().any(|b| point_in_polygon(p, &b.footprint))
-            || self
-                .areas
-                .iter()
-                .any(|a| a.kind == AreaKind::Water && point_in_polygon(p, &a.polygon))
+        if let Some(grid) = self.index.0.as_ref().filter(|g| g.matches(self)) {
+            return grid.blocked(self, p);
+        }
+        self.is_blocked_scan(p)
+    }
+
+    /// `is_blocked` by testing every building and lake: the reference the index must agree with.
+    pub fn is_blocked_scan(&self, p: Vec2) -> bool {
+        !self.in_bounds(p)
+            || self.buildings.iter().any(|b| point_in_polygon(p, &b.footprint))
+            || self.areas.iter().any(|a| a.kind == AreaKind::Water && point_in_polygon(p, &a.polygon))
+    }
+
+    /// Build the grid that makes `is_blocked` independent of how many buildings the map has. Call it once
+    /// the map is final (`Sim::new` does); if buildings or areas are added or removed afterwards the index
+    /// notices and `is_blocked` falls back to the slow scan, but moving a vertex in place is not detected.
+    pub fn build_index(&mut self) {
+        self.index = ObstacleIndex(Some(std::sync::Arc::new(ObstacleGrid::build(self))));
     }
 
     /// Check structural validity. Called by `Sim::new`; mapgen should call it too.
@@ -319,6 +412,7 @@ pub fn test_map() -> MapData {
             Fence { points: vec![Vec2::new(16.0, 40.0), Vec2::new(62.0, 40.0), Vec2::new(62.0, 68.0)], height: 1.8 },
             Fence { points: vec![Vec2::new(126.0, 40.0), Vec2::new(148.0, 40.0), Vec2::new(148.0, 68.0)], height: 1.2 },
         ],
+        index: Default::default(),
         props: vec![
             bin(36.0, 72.0),
             bin(60.0, 72.0),

@@ -437,7 +437,7 @@ fn routine(h: &mut Human, hh: &mut Household, c: &mut Ctx, pos: &mut Vec2, headi
     *heading = heading_from(old, *pos, *heading);
 }
 
-fn step_pet(p: &mut Pet, hh: &Household, humans: &[Human], c: &mut Ctx) {
+fn step_pet(p: &mut Pet, hh: &Household, humans: &[Human], leaders: &[Option<usize>], c: &mut Ctx) {
     let body = c.bodies.get(&p.id).cloned().expect("pet body exists");
     let (mut pos, mut heading) = (body.pos, body.heading);
     let wants_out = p.wants_out(c.minute);
@@ -496,7 +496,7 @@ fn step_pet(p: &mut Pet, hh: &Household, humans: &[Human], c: &mut Ctx) {
             }
         }
         Alert::Unaware => {
-            let leader = humans.iter().find(|h| h.household == p.household && h.walking_dog && h.presence == Presence::Outside);
+            let leader = leaders[p.household].filter(|_| wants_out && p.kind == PetKind::Dog).map(|i| &humans[i]);
             if !wants_out {
                 if p.walker.go(c.scene.map, &mut pos, hh.door, FOLLOW_SPEED, 0.5, 0.5) == Walk::Arrived {
                     p.presence = Presence::Indoors;
@@ -615,14 +615,30 @@ pub fn step_humans(state: &mut HumansState, shared: &mut Shared, map: &MapData) 
         let hh = &mut households[h.household];
         step_human(h, hh, &mut c);
     }
+    // The first person out walking the dog in each household (found once, not once per dog).
+    let mut leaders: Vec<Option<usize>> = vec![None; households.len()];
+    for (i, h) in humans.iter().enumerate() {
+        if h.walking_dog && h.presence == Presence::Outside && leaders[h.household].is_none() {
+            leaders[h.household] = Some(i);
+        }
+    }
     for p in pets.iter_mut() {
-        step_pet(p, &households[p.household], humans.as_slice(), &mut c);
+        step_pet(p, &households[p.household], humans.as_slice(), &leaders, &mut c);
     }
 
     let amb = perception::ambient(&clock);
     let dim = amb < NIGHT_AMBIENT + 0.5 * (1.0 - NIGHT_AMBIENT);
-    for (i, hh) in households.iter_mut().enumerate() {
-        hh.lights_on = dim && humans.iter().any(|h| h.household == i && h.presence == Presence::Indoors && h.activity != Activity::Sleep);
+    // One pass over the people rather than one per household (that was quadratic on big maps).
+    let mut awake_in = vec![false; households.len()];
+    if dim {
+        for h in humans.iter() {
+            if h.presence == Presence::Indoors && h.activity != Activity::Sleep {
+                awake_in[h.household] = true;
+            }
+        }
+    }
+    for (hh, on) in households.iter_mut().zip(awake_in) {
+        hh.lights_on = on;
     }
     state.noises = c.new_noises;
 }

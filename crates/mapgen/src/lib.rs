@@ -82,8 +82,73 @@ pub fn build_from_overpass_json_seeded(
     let proj = build::Projection::new(lat, lon);
     let (mut map, report) = build::build_map(name, &osm, &proj, region::region_code(lat, lon), OSM_ATTRIBUTION);
     let filled = fill::fill(&mut map, seed);
+    map.spawn = open_ground_spawn(&map);
     map.validate().map_err(|e| MapgenError::Invalid(format!("{e:?}")))?;
     Ok((map, report, filled))
+}
+
+/// Where a new animal starts: the walkable spot nearest the centre of the map that lies in the largest
+/// connected stretch of open ground. The centre itself can be a walled-in courtyard (the Berlin extract's was:
+/// 344 free square metres, no water or food within reach, so every run died of thirst), or a pocket cut off
+/// from most of the neighbourhood by buildings and water.
+pub fn open_ground_spawn(map: &MapData) -> sim::map::Vec2 {
+    use sim::map::Vec2;
+    let mut m = map.clone();
+    m.build_index();
+    let (w, h) = (m.width.floor() as i32, m.height.floor() as i32);
+    if w <= 0 || h <= 0 {
+        return map.spawn;
+    }
+    let centre = |x: i32, y: i32| Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+    let idx = |x: i32, y: i32| (y * w + x) as usize;
+    let mut label = vec![u32::MAX; (w * h) as usize];
+    let mut sizes: Vec<u32> = Vec::new();
+    let mut stack: Vec<(i32, i32)> = Vec::new();
+    for sy in 0..h {
+        for sx in 0..w {
+            if label[idx(sx, sy)] != u32::MAX || m.is_blocked(centre(sx, sy)) {
+                continue;
+            }
+            let id = sizes.len() as u32;
+            let mut n = 0u32;
+            label[idx(sx, sy)] = id;
+            stack.push((sx, sy));
+            while let Some((x, y)) = stack.pop() {
+                n += 1;
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let (nx, ny) = (x + dx, y + dy);
+                    if nx < 0 || ny < 0 || nx >= w || ny >= h || label[idx(nx, ny)] != u32::MAX || m.is_blocked(centre(nx, ny)) {
+                        continue;
+                    }
+                    label[idx(nx, ny)] = id;
+                    stack.push((nx, ny));
+                }
+            }
+            sizes.push(n);
+        }
+    }
+    let Some(big) = sizes.iter().enumerate().max_by_key(|(i, n)| (**n, std::cmp::Reverse(*i))).map(|(i, _)| i as u32) else {
+        return map.spawn;
+    };
+    // Keep the original spawn if it is already in the big stretch.
+    let (ox, oy) = (map.spawn.x.floor() as i32, map.spawn.y.floor() as i32);
+    if ox >= 0 && oy >= 0 && ox < w && oy < h && label[idx(ox, oy)] == big && !m.is_blocked(map.spawn) {
+        return map.spawn;
+    }
+    let (cx, cy) = (m.width / 2.0, m.height / 2.0);
+    let mut best: Option<(f32, Vec2)> = None;
+    for y in 0..h {
+        for x in 0..w {
+            if label[idx(x, y)] == big {
+                let p = centre(x, y);
+                let d = (p.x - cx).powi(2) + (p.y - cy).powi(2);
+                if best.map_or(true, |(bd, _)| d < bd) {
+                    best = Some((d, p));
+                }
+            }
+        }
+    }
+    best.map_or(map.spawn, |(_, p)| p)
 }
 
 /// Load a bundled map by name: `test-map` or one of [`presets::PRESETS`]. Works offline.
