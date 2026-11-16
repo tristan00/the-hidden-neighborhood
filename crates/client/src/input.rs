@@ -1,5 +1,5 @@
 //! Keyboard input -> `PlayerIntent`. Movement is camera-relative.
-//! WASD / arrows move, Shift runs, Ctrl or C sneaks, F eats or drinks at a source in reach,
+//! WASD / arrows move, Shift runs, Ctrl or C sneaks, F eats or drinks at a source in reach, G shares food with a nearby animal, P promises it more,
 //! Enter sleeps until dusk when inactive.
 
 use bevy::prelude::*;
@@ -63,5 +63,11 @@ fn read_input(
     }
     if keys.just_pressed(KeyCode::KeyF) {
         intent.interact = true;
+    }
+    if keys.just_pressed(KeyCode::KeyG) {
+        intent.share = true;
+    }
+    if keys.just_pressed(KeyCode::KeyP) {
+        intent.promise = true;
     }
 }

@@ -40,6 +40,11 @@ pub enum Command {
     SkipToActive,
     /// Eat or drink at the best source within reach (the sim journals `Ate`, `Drank` or `UseFailed`).
     Interact,
+    /// Share a portion of the food you last ate with the nearest crew animal in reach (journals trust changes
+    /// or `ShareFailed`).
+    Share,
+    /// Promise the nearest crew animal in reach to come back with food within a couple of days.
+    Promise,
 }
 
 impl Command {
@@ -54,7 +59,7 @@ impl Command {
                     Ok(())
                 }
             }
-            Command::SkipToActive | Command::Interact => Ok(()),
+            Command::SkipToActive | Command::Interact | Command::Share | Command::Promise => Ok(()),
         }
     }
 }
