@@ -73,6 +73,12 @@ pub enum PropKind {
     Tree,
     Streetlamp,
     Drain,
+    /// Garden compost heap / bin.
+    Compost,
+    /// Timber deck behind a house (also somewhere to hide underneath).
+    Deck,
+    /// One clipped hedge section (about 2 m long).
+    Hedge,
 }
 
 #[derive(Clone, Debug, PartialEq)]

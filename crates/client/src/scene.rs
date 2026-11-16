@@ -285,5 +285,17 @@ fn spawn_prop(
             let m = mat(mats, 20, 22, 28);
             commands.spawn((Mesh3d(meshes.add(Cuboid::new(0.8, 0.02, 0.5))), MeshMaterial3d(m), at(0.05)));
         }
+        PropKind::Compost => {
+            let m = mat(mats, 70, 50, 34);
+            commands.spawn((Mesh3d(meshes.add(Cuboid::new(1.0, 0.8, 1.0))), MeshMaterial3d(m), at(0.4)));
+        }
+        PropKind::Deck => {
+            let m = mat(mats, 134, 100, 66);
+            commands.spawn((Mesh3d(meshes.add(Cuboid::new(3.5, 0.3, 3.0))), MeshMaterial3d(m), at(0.15)));
+        }
+        PropKind::Hedge => {
+            let m = mat(mats, 38, 84, 48);
+            commands.spawn((Mesh3d(meshes.add(Cuboid::new(2.0, 1.4, 0.8))), MeshMaterial3d(m), at(0.7)));
+        }
     }
 }

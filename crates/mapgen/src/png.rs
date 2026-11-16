@@ -27,6 +27,11 @@ const PALETTE: &[[u8; 3]] = &[
     [255, 255, 160], // 17 lamp
     [30, 90, 40],    // 18 tree
     [255, 0, 255],   // 19 spawn
+    [150, 112, 70],  // 20 deck
+    [110, 80, 50],   // 21 compost
+    [14, 14, 20],    // 22 drain
+    [30, 70, 130],   // 23 dumpster
+    [200, 150, 90],  // 24 bench
 ];
 
 struct Canvas {
@@ -139,6 +144,12 @@ pub fn render(m: &MapData) -> (usize, usize, Vec<u8>) {
         let (col, r) = match p.kind {
             PropKind::Tree => (18, 3.0),
             PropKind::Streetlamp => (17, 1.5),
+            PropKind::Hedge => (18, 1.2),
+            PropKind::Deck => (20, 2.5),
+            PropKind::Compost => (21, 1.2),
+            PropKind::Drain => (22, 0.8),
+            PropKind::Dumpster => (23, 2.6),
+            PropKind::Bench => (24, 1.4),
             _ => (16, 2.0),
         };
         c.dot(Vec2::new(p.pos.x, p.pos.y), r, col);
