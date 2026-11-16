@@ -1,0 +1,17 @@
+[package]
+name = "replay"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "replay"
+path = "src/lib.rs"
+
+[[bin]]
+name = "replay"
+path = "src/main.rs"
+
+[dependencies]
+sim = { path = "../sim" }
+mapgen = { path = "../mapgen" }
