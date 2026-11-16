@@ -31,6 +31,12 @@ pub enum EventKind {
     AlertChanged { who: crate::EntityId, to: crate::humans::Alert },
     /// A human reached the player while chasing. Consequences belong to other modules.
     PlayerCaught { by: crate::EntityId },
+    /// A household built a defence after remembering incidents (the UI announces it).
+    DefenceAdded {
+        household: usize,
+        place: crate::humans::defence::Place,
+        defence: crate::humans::defence::Defence,
+    },
     /// No walkable route to a goal; the walker stands still.
     RouteFailed { who: crate::EntityId },
     /// The player ate at a food source.

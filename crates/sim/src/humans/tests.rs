@@ -491,3 +491,133 @@ fn sim_skip_settles_households_and_bins() {
         }
     }
 }
+
+// ---- memory and defences ----
+
+use super::defence::{resolve_for, Defence, Place};
+
+/// Households that own a bin, as (index, bin position).
+fn bin_houses(w: &World) -> Vec<(usize, Vec2)> {
+    w.modules.humans.households.iter().enumerate().filter_map(|(i, h)| h.bin_pos().map(|p| (i, p))).collect()
+}
+
+fn raid(w: &mut World, at: Vec2, sp: Species) -> Result<usize, SimError> {
+    let World { shared, modules } = w;
+    modules.humans.report_bin_raid(&mut shared.journal, shared.tick, at, sp)
+}
+
+#[test]
+fn raided_bin_leads_to_a_defence_on_that_bin() {
+    let map = test_map();
+    let mut w = world_with(3, &map, 0);
+    let houses = bin_houses(&w);
+    assert!(!houses.is_empty());
+    for (hi, bin) in houses {
+        let resolve = resolve_for(w.modules.humans.households[hi].building);
+        assert!(!w.modules.humans.defences.has(hi, Defence::BinBungee));
+        let n_events = w.shared.journal.len();
+        assert_eq!(raid(&mut w, bin, Species::Raccoon).unwrap(), hi);
+        let d = &w.modules.humans.defences;
+        assert!(d.has(hi, Defence::BinBungee), "first raid -> bungee");
+        assert!(!d.has(hi, Defence::BinBrick));
+        assert!(matches!(
+            w.shared.journal[n_events].kind,
+            EventKind::DefenceAdded { household, place: Place::Bin, defence: Defence::BinBungee } if household == hi
+        ));
+        // Keep raiding: the brick arrives after exactly `resolve` more raids, never earlier.
+        for k in 1..=resolve {
+            assert!(!w.modules.humans.defences.has(hi, Defence::BinBrick), "raid {k} too early");
+            raid(&mut w, bin, Species::Fox).unwrap();
+        }
+        assert!(w.modules.humans.defences.has(hi, Defence::BinBrick));
+        assert_eq!(w.modules.humans.memory.count(hi, Place::Bin, Species::Raccoon), 1);
+        assert_eq!(w.modules.humans.memory.count(hi, Place::Bin, Species::Fox), resolve);
+        // The ladder is exhausted: more raids add no events.
+        let n = w.shared.journal.len();
+        raid(&mut w, bin, Species::Fox).unwrap();
+        assert_eq!(w.shared.journal.len(), n);
+    }
+}
+
+#[test]
+fn each_household_always_reacts_the_same_way() {
+    let map = test_map();
+    let run = || {
+        let mut w = world_with(3, &map, 0);
+        let (hi, _) = bin_houses(&w)[0];
+        let mut seq = Vec::new();
+        for _ in 0..6 {
+            let _ = w.modules.humans.report_incident(&mut w.shared.journal, w.shared.tick, hi, Place::Garden, Species::Rat);
+            seq.push(w.modules.humans.defences.of(hi).count());
+        }
+        (seq, w.state_hash())
+    };
+    assert_eq!(run(), run());
+    // Steps arrive on a fixed schedule: 1 incident, then every `resolve` more.
+    let (seq, _) = run();
+    assert_eq!(seq[0], 1);
+    assert!(seq.windows(2).all(|p| p[1] >= p[0] && p[1] - p[0] <= 1));
+}
+
+#[test]
+fn all_places_have_a_consistent_ladder() {
+    let map = test_map();
+    let mut w = world_with(3, &map, 0);
+    let (hi, _) = bin_houses(&w)[0];
+    for place in [Place::Garden, Place::PetDoor, Place::Den, Place::Bin] {
+        for _ in 0..10 {
+            w.modules.humans.report_incident(&mut w.shared.journal, 0, hi, place, Species::Possum).unwrap();
+        }
+        for d in place.ladder() {
+            assert!(w.modules.humans.defences.has(hi, *d), "{d:?}");
+        }
+    }
+    assert_eq!(w.modules.humans.defences.len(), 8);
+}
+
+#[test]
+fn memories_and_defences_persist_across_days_and_are_hashed() {
+    let map = test_map();
+    let mut w = world_with(3, &map, 0);
+    let (hi, bin) = bin_houses(&w)[0];
+    let h0 = w.state_hash();
+    raid(&mut w, bin, Species::Raccoon).unwrap();
+    let h1 = w.state_hash();
+    assert_ne!(h0, h1, "defence and memory change the hash");
+    // Memory alone is hashed: same defences, one more remembered incident (other species).
+    let mut a = w.clone();
+    let mut b = w.clone();
+    raid(&mut a, bin, Species::Fox).unwrap();
+    raid(&mut b, bin, Species::Rat).unwrap();
+    // Journals differ only if a new defence appeared; compare the module hashes directly.
+    let mh = |x: &World| {
+        let mut h = crate::Hasher::new();
+        crate::StateHash::hash_into(&x.modules.humans, &mut h);
+        h.finish()
+    };
+    assert_ne!(mh(&a), mh(&b), "per-species memory is hashed");
+    // Three days on, including a day skip, nothing is forgotten.
+    run_to(&mut w, &map, 4, 12, 0);
+    let before = w.shared.clock.clone();
+    let clock = w.shared.clock.clone();
+    let World { shared, modules } = &mut w;
+    modules.humans.settle(shared, &clock, Some((&before, 0)));
+    assert!(w.modules.humans.defences.has(hi, Defence::BinBungee));
+    assert_eq!(w.modules.humans.memory.count(hi, Place::Bin, Species::Raccoon), 1);
+}
+
+#[test]
+fn bad_incidents_are_rejected_without_side_effects() {
+    let map = test_map();
+    let mut w = world_with(3, &map, 0);
+    let h = w.state_hash();
+    assert!(raid(&mut w, Vec2::new(f32::NAN, 0.0), Species::Fox).is_err());
+    assert!(raid(&mut w, Vec2::new(-500.0, -500.0), Species::Fox).is_err(), "no bin there");
+    let r = w.modules.humans.report_incident(&mut w.shared.journal, 0, 9999, Place::Garden, Species::Fox);
+    assert!(matches!(r, Err(SimError::InvalidCommand(_))));
+    let nobin = w.modules.humans.households.iter().position(|h| h.bin_home.is_none());
+    if let Some(i) = nobin {
+        assert!(w.modules.humans.report_incident(&mut w.shared.journal, 0, i, Place::Bin, Species::Fox).is_err());
+    }
+    assert_eq!(h, w.state_hash());
+}

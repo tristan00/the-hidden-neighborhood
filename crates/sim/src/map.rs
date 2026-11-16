@@ -19,8 +19,10 @@ impl Vec2 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuildingKind {
     House,
+    Terrace,
     Apartments,
     Shop,
+    School,
     Restaurant,
     Shed,
     Garage,
@@ -71,6 +73,12 @@ pub enum PropKind {
     Tree,
     Streetlamp,
     Drain,
+    /// Garden compost heap / bin.
+    Compost,
+    /// Timber deck behind a house (also somewhere to hide underneath).
+    Deck,
+    /// One clipped hedge section (about 2 m long).
+    Hedge,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,6 +97,14 @@ pub struct MapData {
     pub buildings: Vec<Building>,
     pub roads: Vec<Way>,
     pub paths: Vec<Way>,
+    /// Service lanes / back alleys.
+    pub alleys: Vec<Way>,
+    /// Railway lines.
+    pub railways: Vec<Way>,
+    /// Region code (e.g. CA-ON, GB-LND) used for species eligibility; empty if unknown.
+    pub region: String,
+    /// Data attribution string (OSM/ODbL for imported maps).
+    pub attribution: String,
     /// Yards, parks and water.
     pub areas: Vec<Area>,
     pub fences: Vec<Fence>,
@@ -146,7 +162,7 @@ impl MapData {
                 return bad(format!("building {i}: height must be positive"));
             }
         }
-        for (what, ways) in [("road", &self.roads), ("path", &self.paths)] {
+        for (what, ways) in [("road", &self.roads), ("path", &self.paths), ("alley", &self.alleys), ("railway", &self.railways)] {
             for (i, w) in ways.iter().enumerate() {
                 if w.points.len() < 2 || !w.points.iter().all(ok_pt) {
                     return bad(format!("{what} {i}: needs >= 2 in-bounds points"));
@@ -189,6 +205,10 @@ impl MapData {
         };
         h.write_bytes(self.name.as_bytes());
         h.write_u8(0);
+        h.write_bytes(self.region.as_bytes());
+        h.write_u8(0);
+        h.write_bytes(self.attribution.as_bytes());
+        h.write_u8(0);
         h.write_f32(self.width);
         h.write_f32(self.height);
         pt(&mut h, &self.spawn);
@@ -199,7 +219,7 @@ impl MapData {
             h.write_u64(b.footprint.len() as u64);
             b.footprint.iter().for_each(|p| pt(&mut h, p));
         }
-        for ways in [&self.roads, &self.paths] {
+        for ways in [&self.roads, &self.paths, &self.alleys, &self.railways] {
             h.write_u64(ways.len() as u64);
             for w in ways {
                 h.write_f32(w.width);
@@ -275,6 +295,10 @@ pub fn test_map() -> MapData {
             points: vec![Vec2::new(100.0, 96.0), Vec2::new(100.0, 40.0), Vec2::new(70.0, 20.0)],
             width: 1.5,
         }],
+        alleys: Vec::new(),
+        railways: Vec::new(),
+        region: String::new(),
+        attribution: String::new(),
         areas: vec![
             yard(16.0, 40.0, 62.0, 68.0),
             yard(126.0, 40.0, 148.0, 68.0),

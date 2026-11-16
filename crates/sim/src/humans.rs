@@ -10,8 +10,8 @@
 //! no randomness, so the same human always reacts the same way; the RNG is only used when
 //! households are created and when pets pick wander targets.
 //!
-//! Memory of incidents and adaptive defences are not part of this module yet; `bin_pos` and the
-//! public state are the hooks for them.
+//! Memory of incidents and escalating defences live in `defence`; they persist across days and
+//! are part of the state hash.
 
 use crate::clock::Clock;
 use crate::core::hash::{Hasher, StateHash};
@@ -20,6 +20,7 @@ use crate::map::{AreaKind, BuildingKind, MapData, PropKind, Vec2};
 use crate::world::{Body, Shared};
 
 mod behave;
+pub mod defence;
 pub mod nav;
 pub mod perception;
 #[cfg(test)]
@@ -395,6 +396,10 @@ pub struct HumansState {
     /// How alert the neighbourhood is, `0.0` = normal. Raised by survival after each capture: humans gain
     /// awareness of the player faster and react more to noise by a factor of `1 + vigilance`.
     pub vigilance: f32,
+    /// What each household remembers, per place and species.
+    pub memory: defence::Memory,
+    /// Defences households have built.
+    pub defences: defence::Defences,
 }
 
 fn hash_v(h: &mut Hasher, v: Vec2) {
@@ -495,6 +500,7 @@ impl StateHash for HumansState {
         }
         h.write_u32(self.skipped_homes);
         hash_ov(h, self.prev_player);
+        defence::hash_into(self, h);
     }
 }
 

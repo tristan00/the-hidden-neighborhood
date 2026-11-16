@@ -43,7 +43,9 @@ mod tests {
             ticks: 800,
             screenshot: None,
             screenshot_at: 5.0,
-            cam_distance: 8.0,
+            cam_distance: Some(8.0),
+            hour: None,
+            gallery: false,
         };
         run(&s).unwrap();
         let log = replay::load_log(path.to_str().unwrap()).unwrap();
