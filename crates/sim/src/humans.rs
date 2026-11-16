@@ -393,6 +393,9 @@ pub struct HumansState {
     pub skipped_homes: u32,
     /// Player position last tick, to tell how fast they move.
     pub prev_player: Option<Vec2>,
+    /// How alert the neighbourhood is, `0.0` = normal. Raised by survival after each capture: humans gain
+    /// awareness of the player faster and react more to noise by a factor of `1 + vigilance`.
+    pub vigilance: f32,
     /// What each household remembers, per place and species.
     pub memory: defence::Memory,
     /// Defences households have built.
@@ -438,6 +441,7 @@ fn hash_key(h: &mut Hasher, k: Option<(u32, u8)>) {
 
 impl StateHash for HumansState {
     fn hash_into(&self, h: &mut Hasher) {
+        h.write_f32(self.vigilance);
         h.write_u64(self.households.len() as u64);
         for hh in &self.households {
             h.write_u64(hh.building as u64);

@@ -16,6 +16,18 @@ fn scripted(t: u64) -> Vec<Command> {
     }
 }
 
+/// Keeps the scripted bot in the open park (away from the houses) so it does not get itself killed:
+/// a run that ends stops accepting commands, and these tests want ~1.2 full game days.
+fn confined(t: u64, pos: sim::map::Vec2) -> Vec<Command> {
+    let (tx, ty) = (80.0, 28.0);
+    if pos.x < 62.0 || pos.x > 128.0 || pos.y > 42.0 || pos.y < 6.0 {
+        let (dx, dy) = (tx - pos.x, ty - pos.y);
+        let n = (dx * dx + dy * dy).sqrt().max(1e-3);
+        return vec![Command::Move { x: (dx / n * 1000.0) as i16, y: (dy / n * 1000.0) as i16, gait: Gait::Walk }];
+    }
+    scripted(t)
+}
+
 /// Records ~1.2 game days: crosses the active window end, skips, plays on.
 fn record_session(seed: u64) -> ActionLog {
     let sim = Sim::new(SimConfig { seed, species: Species::Raccoon }, test_map()).unwrap();
@@ -24,7 +36,7 @@ fn record_session(seed: u64) -> ActionLog {
     for t in 0..6000u64 {
         let w = rec.sim().world().shared.clone();
         let inactive = !w.clock.is_active(w.species.active_hours());
-        let mut cmds = scripted(t);
+        let mut cmds = confined(t, w.bodies[&w.player].pos);
         if inactive && !skipped {
             cmds.push(Command::SkipToActive);
             skipped = true;
@@ -114,4 +126,38 @@ fn player_cannot_walk_through_a_house_or_off_the_map() {
     let p = sim.world().shared.bodies[&sim.world().shared.player].pos;
     assert!(!sim.map().is_blocked(p));
     assert!(p.x >= 0.0);
+}
+
+/// A long run that eats, drinks, sleeps and keeps going until the run ends (starvation, capture or the
+/// step limit): the `Interact` command round-trips through the log text and replays hash for hash.
+#[test]
+fn survival_commands_and_the_end_of_a_run_replay_identically() {
+    let sim = Sim::new(SimConfig { seed: 5, species: Species::Fox }, test_map()).unwrap();
+    let mut rec = Recorder::new(sim).unwrap();
+    let mut used = 0;
+    for t in 0..40_000u64 {
+        if rec.sim().is_over() {
+            break;
+        }
+        let w = rec.sim().world().shared.clone();
+        let mut cmds = scripted(t);
+        if t % 97 == 0 {
+            cmds.push(Command::Interact);
+            used += 1;
+        }
+        if !w.clock.is_active(w.species.active_hours()) {
+            cmds.push(Command::SkipToActive);
+        }
+        rec.step(&cmds).unwrap();
+    }
+    assert!(used >= 5, "only {used} interacts before the run ended at tick {}", rec.sim().tick());
+    assert!(rec.sim().is_over(), "this reckless bot is expected to end its run (second capture)");
+    let log = rec.finish().1;
+    assert!(log.commands.iter().any(|(_, c)| *c == Command::Interact));
+    let text = log.to_text();
+    assert!(text.contains(" use\n"));
+    let parsed = ActionLog::parse(&text).unwrap();
+    assert_eq!(parsed, log);
+    let report = replay(&parsed, test_map()).unwrap();
+    assert_eq!(report.ticks, log.ticks());
 }

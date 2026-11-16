@@ -38,6 +38,8 @@ pub enum Command {
     /// Skip the inactive hours straight to the species' next active-hours start.
     /// Errors with `NotInactive` during active hours.
     SkipToActive,
+    /// Eat or drink at the best source within reach (the sim journals `Ate`, `Drank` or `UseFailed`).
+    Interact,
 }
 
 impl Command {
@@ -52,7 +54,7 @@ impl Command {
                     Ok(())
                 }
             }
-            Command::SkipToActive => Ok(()),
+            Command::SkipToActive | Command::Interact => Ok(()),
         }
     }
 }

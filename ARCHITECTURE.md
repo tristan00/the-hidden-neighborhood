@@ -130,3 +130,21 @@ Every client feature is a Bevy `Plugin` in its own file, registered in `main.rs`
 * **Client**: `ui/humans.rs` draws every human/pet (hidden while indoors/away), a bobbing glowing marker (yellow curious,
   orange searching, red chasing) and a hand-written note beside them. `figures(&World)` is the testable view.
 * Not here yet: incident memory per location/species and adaptive defences (bin bungee, motion lights, ...).
+
+## Survival (`sim::survival`, `sim::tuning`, `client/ui/survival.rs`)
+
+Full design notes and the tuning table: `docs/survival.md`.
+
+* **Tuning** lives in `assets/data/tuning.ron` (season length, drain rates, per-species multipliers, meals, damage,
+  capture). `Tuning::load(text)` validates it (every error names the field); `Sim::new` uses the bundled copy,
+  `Sim::with_tuning` takes another (balance tests; such runs do not replay). `Sim::rules()` exposes it to the UI.
+* **Commands:** `Command::Interact` (log text `c <tick> use`) eats or drinks at the best source in reach and journals
+  `Ate` / `Drank` / `UseFailed{why}`. Sleeping is the existing `SkipToActive`. After the run ends `step` returns
+  `SimError::RunOver` (check `Sim::is_over()`).
+* **State** (`SurvivalState`, in the hash): hunger, thirst, fatigue, warmth, health, stamina, ailments, food/water
+  sources with stock, captures, `crew_trust` (crew module: read it), `ended: Option<RunSummary>`.
+  `HumansState::vigilance` (set by capture) multiplies how fast humans notice you.
+* **Other modules** call `survival::capture_player(.., CaptureCause::PestControl)` to capture the player; use
+  `survival::den_at` until the dens module provides claimed dens.
+* **Journal:** `Ate`, `Drank`, `UseFailed`, `AilmentGained/Cleared`, `Rested(RestSummary)` (the den card), `Captured`,
+  `RunEnded(RunSummary)`.
