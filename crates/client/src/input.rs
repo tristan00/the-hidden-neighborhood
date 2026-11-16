@@ -6,6 +6,7 @@ use sim::Gait;
 
 use crate::camera::CameraRig;
 use crate::session::PlayerIntent;
+use crate::ui::overhead::Overhead;
 use crate::Settings;
 
 pub struct InputPlugin;
@@ -21,8 +22,15 @@ fn read_input(
     rig: Res<CameraRig>,
     settings: Res<Settings>,
     time: Res<Time>,
+    overhead: Res<Overhead>,
     mut intent: ResMut<PlayerIntent>,
 ) {
+    // The overhead view is for planning only: no direct control while it is open.
+    if overhead.on {
+        intent.movement = None;
+        intent.skip = false;
+        return;
+    }
     if settings.demo {
         intent.movement = crate::demo::script(time.elapsed_secs());
         return;

@@ -9,6 +9,7 @@ use bevy::prelude::*;
 
 use crate::animal::PlayerAnimal;
 use crate::session::Session;
+use crate::ui::overhead::Overhead;
 use crate::Settings;
 
 #[derive(Resource)]
@@ -74,8 +75,12 @@ fn control_camera(
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
     time: Res<Time>,
+    overhead: Res<Overhead>,
     mut rig: ResMut<CameraRig>,
 ) {
+    if overhead.on {
+        return; // the wheel and drag belong to the blueprint
+    }
     let dt = time.delta_secs();
     let turn = keys.pressed(KeyCode::KeyE) as i32 - keys.pressed(KeyCode::KeyQ) as i32;
     rig.yaw += turn as f32 * 1.8 * dt;
