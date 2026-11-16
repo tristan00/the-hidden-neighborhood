@@ -206,7 +206,7 @@ fn seg_dist(p: sim::map::Vec2, a: sim::map::Vec2, b: sim::map::Vec2) -> f32 {
 }
 
 /// Where staged figures stand: a dog close on one side, a person farther on the other.
-fn stage_views(eye: Vec3, look: Vec3, figs: &[FigureView]) -> Vec<FigureView> {
+fn stage_views(map: &MapData, eye: Vec3, look: Vec3, figs: &[FigureView]) -> Vec<FigureView> {
     let fwd = Vec3::new(look.x - eye.x, 0.0, look.z - eye.z).normalize();
     let right = fwd.cross(Vec3::Y);
     let at = |ahead: f32, side: f32| {
@@ -214,13 +214,29 @@ fn stage_views(eye: Vec3, look: Vec3, figs: &[FigureView]) -> Vec<FigureView> {
         sim::map::Vec2::new(p.x, -p.z)
     };
     let toward = sim::map::Vec2::new(-fwd.x, fwd.z); // facing the camera
+    // Open ground only: a stand-in must not end up inside a house or behind a wall.
+    let clear = |p: sim::map::Vec2| {
+        (0..8).all(|j| {
+            let a = j as f32 * std::f32::consts::FRAC_PI_4;
+            !map.is_blocked(sim::map::Vec2::new(p.x + a.cos() * 0.9, p.y + a.sin() * 0.9))
+        }) && !map.is_blocked(p)
+    };
+    let spot = |ahead: &[f32], side: &[f32], default: (f32, f32)| {
+        ahead
+            .iter()
+            .flat_map(|&a| side.iter().map(move |&s| (a, s)))
+            .find(|&(a, s)| clear(at(a, s)))
+            .unwrap_or(default)
+    };
+    let h = spot(&[5.8, 5.0, 6.6, 4.4, 7.4, 8.4], &[2.0, 1.2, 2.8, 0.4, 3.6], (5.8, 2.0));
+    let d = spot(&[3.4, 2.8, 4.0, 2.4, 4.6], &[-1.5, -0.8, -2.2, -3.0], (3.4, -1.5));
     // Dedicated stand-ins, so a map with no human or no dog in its sim still shows both.
     let _ = figs;
     vec![
         FigureView {
             id: STAGE_HUMAN,
             kind: FigureKind::Human,
-            pos: at(5.8, 2.0),
+            pos: at(h.0, h.1),
             heading: toward,
             tell: Tell::Looking,
             alert: Alert::Searching,
@@ -229,7 +245,7 @@ fn stage_views(eye: Vec3, look: Vec3, figs: &[FigureView]) -> Vec<FigureView> {
         FigureView {
             id: STAGE_DOG,
             kind: FigureKind::Dog,
-            pos: at(3.4, -1.5),
+            pos: at(d.0, d.1),
             heading: toward,
             tell: Tell::Barking,
             alert: Alert::Chasing,
@@ -325,7 +341,7 @@ fn tour(
         run.started = time.elapsed_secs();
         hour.0 = Some(shot.hour);
         stage.0 = match (shot.stage, shot.view) {
-            (true, View::Fixed(eye, look)) => Some(stage_views(eye, look, &figures(session.sim().world()))),
+            (true, View::Fixed(eye, look)) => Some(stage_views(session.sim().map(), eye, look, &figures(session.sim().world()))),
             _ => None,
         };
         forced.0 = match shot.view {
@@ -375,7 +391,7 @@ mod tests {
     /// Even a map whose sim has no human or no dog gets both in the staged shot, with tells showing.
     #[test]
     fn staged_tells_always_include_a_human_and_a_dog() {
-        let views = stage_views(Vec3::new(10.0, 0.5, -10.0), Vec3::new(40.0, 0.6, -10.0), &[]);
+        let views = stage_views(&sim::map::test_map(), Vec3::new(10.0, 0.5, -10.0), Vec3::new(40.0, 0.6, -10.0), &[]);
         let human = views.iter().find(|v| v.kind == FigureKind::Human).expect("human");
         let dog = views.iter().find(|v| v.kind == FigureKind::Dog).expect("dog");
         assert!(human.visible && dog.visible && human.tell != Tell::None && dog.tell != Tell::None);
