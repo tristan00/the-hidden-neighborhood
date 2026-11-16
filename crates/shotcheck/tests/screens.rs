@@ -7,10 +7,20 @@ fn root() -> PathBuf {
 }
 
 #[test]
-fn sparse_london_hackney_night_fails() {
-    let s = score_file(&root().join("real/london-hackney-night.png")).unwrap();
-    assert!(s.dark_share > MAX_DARK_SHARE, "{s:?}");
-    assert!(!s.passes());
+fn london_hackney_night_foreground_passes() {
+    for f in ["night", "tells-night"] {
+        let s = score_file(&root().join(format!("real/london-hackney-{f}.png"))).unwrap();
+        assert!(s.passes(), "{f}: {s:?}");
+    }
+}
+
+#[test]
+fn sparse_foreground_fails() {
+    // A black foreground with a lit top (what the old hackney night shot looked like).
+    let (w, h) = (20, 10);
+    let v = luma_img(w, h, |x, y| if y < 6 { 100.0 + (x % 3) as f64 * 20.0 } else { 2.0 });
+    let s = score_luma(&v, w, h).unwrap();
+    assert!(s.dark_share > MAX_DARK_SHARE && !s.passes());
 }
 
 #[test]
