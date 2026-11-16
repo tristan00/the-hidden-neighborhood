@@ -20,6 +20,10 @@ pub struct PlayerIntent {
     pub skip: bool,
     /// One-shot: eat or drink at the source in reach.
     pub interact: bool,
+    /// One-shot: share food with the nearest animal in reach.
+    pub share: bool,
+    /// One-shot: promise the nearest animal in reach to bring it food.
+    pub promise: bool,
 }
 
 #[derive(Resource)]
@@ -59,7 +63,7 @@ impl Session {
             self.gait = None;
             return;
         }
-        let mut cmds = Vec::with_capacity(3);
+        let mut cmds = Vec::with_capacity(5);
         let active = self.is_active_hours();
         if intent.skip && !active {
             cmds.push(Command::SkipToActive);
@@ -67,8 +71,16 @@ impl Session {
         if intent.interact {
             cmds.push(Command::Interact);
         }
+        if intent.share {
+            cmds.push(Command::Share);
+        }
+        if intent.promise {
+            cmds.push(Command::Promise);
+        }
         intent.skip = false;
         intent.interact = false;
+        intent.share = false;
+        intent.promise = false;
         self.gait = None;
         if active {
             if let Some((x, y, g)) = intent.movement {
