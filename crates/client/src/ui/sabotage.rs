@@ -9,7 +9,10 @@ use sim::sabotage::{SabotageEvent, SabotageKind, Status, Takeover, HOLDOUTS, REA
 use sim::survival::RunOutcome;
 use sim::{Command, EventKind, Sim};
 
+use sim::sabotage::epilogue::{self, FLYOVER_SECONDS};
+
 use super::style::*;
+use crate::camera::CameraOverride;
 use crate::session::{PlayerIntent, Session};
 
 pub struct SabotageUiPlugin;
@@ -19,7 +22,7 @@ impl Plugin for SabotageUiPlugin {
         app.init_resource::<Choice>()
             .init_resource::<Seen>()
             .add_systems(Startup, spawn_panel)
-            .add_systems(Update, (keys, update_panel).chain());
+            .add_systems(Update, (keys, update_panel, flyover).chain());
     }
 }
 
@@ -92,6 +95,49 @@ pub fn epilogue(sim: &Sim) -> Option<String> {
     Some(format!(
         "EPILOGUE\n{left} homes stand empty and green. {cells} squares of the neighbourhood are now yours.\nThe street lamps flicker over ivy, burrows and bird song. Everyone got out safe."
     ))
+}
+
+/// The epilogue flyover: once the takeover is won, green patches cover the territory and the empty homes, and the
+/// camera circles the rewilded neighbourhood from rising height; afterwards it holds the last pose.
+#[derive(Default)]
+struct FlyoverState {
+    started: Option<f32>,
+}
+
+fn flyover(
+    mut commands: Commands,
+    session: Res<Session>,
+    time: Res<Time>,
+    mut state: Local<FlyoverState>,
+    mut forced: ResMut<CameraOverride>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let sim = session.sim();
+    let Some(r) = epilogue::rewilded(sim) else { return };
+    let now = time.elapsed_secs();
+    let t0 = *state.started.get_or_insert_with(|| {
+        let green = materials.add(StandardMaterial {
+            base_color: Color::srgba(0.18, 0.5, 0.2, 0.55),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            ..default()
+        });
+        let cell = meshes.add(Cuboid::new(sim::dens::CELL_M, 0.2, sim::dens::CELL_M));
+        for c in &r.cells {
+            let (x, y) = ((c.cx as f32 + 0.5) * sim::dens::CELL_M, (c.cy as f32 + 0.5) * sim::dens::CELL_M);
+            commands.spawn((Mesh3d(cell.clone()), MeshMaterial3d(green.clone()), Transform::from_xyz(x, 0.4, -y)));
+        }
+        let ivy = materials.add(StandardMaterial { base_color: Color::srgb(0.1, 0.38, 0.12), ..default() });
+        let bush = meshes.add(Sphere::new(5.0));
+        for h in &r.homes {
+            commands.spawn((Mesh3d(bush.clone()), MeshMaterial3d(ivy.clone()), Transform::from_xyz(h.x, 3.0, -h.y)));
+        }
+        now
+    });
+    let p = epilogue::flyover(sim.map(), (now - t0).min(FLYOVER_SECONDS));
+    let (e, l) = (p.eye, p.look);
+    forced.0 = Some(Transform::from_xyz(e.0, e.2, -e.1).looking_at(Vec3::new(l.0, l.2, -l.1), Vec3::Y));
 }
 
 fn spawn_panel(mut commands: Commands) {
