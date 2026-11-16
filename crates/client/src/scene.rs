@@ -33,6 +33,8 @@ fn mat(mats: &mut Assets<StandardMaterial>, r: u8, g: u8, b: u8) -> Handle<Stand
 fn building_colour(kind: BuildingKind) -> (u8, u8, u8) {
     match kind {
         BuildingKind::House => (150, 112, 96),
+        BuildingKind::Terrace => (146, 104, 90),
+        BuildingKind::School => (160, 130, 110),
         BuildingKind::Apartments => (132, 120, 128),
         BuildingKind::Shop => (176, 140, 92),
         BuildingKind::Restaurant => (170, 100, 90),
