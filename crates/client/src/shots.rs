@@ -11,7 +11,7 @@ use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use crate::camera::CameraOverride;
 use crate::geom::to_bevy;
 use crate::session::Session;
-use crate::ui::humans::{figures, FigureKind, FigureView, StagedTells, TellLabel};
+use crate::ui::humans::{figures, FigureKind, FigureView, StagedTells, TellLabel, STAGE_DOG, STAGE_HUMAN};
 use sim::humans::{Alert, Tell};
 use sim::map::{MapData, PropKind};
 use crate::gallery;
@@ -214,28 +214,28 @@ fn stage_views(eye: Vec3, look: Vec3, figs: &[FigureView]) -> Vec<FigureView> {
         sim::map::Vec2::new(p.x, -p.z)
     };
     let toward = sim::map::Vec2::new(-fwd.x, fwd.z); // facing the camera
-    let mut out = Vec::new();
-    if let Some(h) = figs.iter().find(|f| f.kind == FigureKind::Human) {
-        out.push(FigureView {
+    // Dedicated stand-ins, so a map with no human or no dog in its sim still shows both.
+    let _ = figs;
+    vec![
+        FigureView {
+            id: STAGE_HUMAN,
+            kind: FigureKind::Human,
             pos: at(5.8, 2.0),
             heading: toward,
             tell: Tell::Looking,
             alert: Alert::Searching,
             visible: true,
-            ..h.clone()
-        });
-    }
-    if let Some(d) = figs.iter().find(|f| f.kind == FigureKind::Dog) {
-        out.push(FigureView {
+        },
+        FigureView {
+            id: STAGE_DOG,
+            kind: FigureKind::Dog,
             pos: at(3.4, -1.5),
             heading: toward,
             tell: Tell::Barking,
             alert: Alert::Chasing,
             visible: true,
-            ..d.clone()
-        });
-    }
-    out
+        },
+    ]
 }
 
 /// Frames and seconds to let lighting, shadows and fog settle before a picture. Render pipelines
@@ -370,6 +370,16 @@ mod tests {
         let p = sim::map::Vec2::new(eye.x, -eye.z);
         assert!(p.x > 0.0 && p.x < map.width && p.y > 0.0 && p.y < map.height);
         assert!(!map.is_blocked(p), "camera is inside a building");
+    }
+
+    /// Even a map whose sim has no human or no dog gets both in the staged shot, with tells showing.
+    #[test]
+    fn staged_tells_always_include_a_human_and_a_dog() {
+        let views = stage_views(Vec3::new(10.0, 0.5, -10.0), Vec3::new(40.0, 0.6, -10.0), &[]);
+        let human = views.iter().find(|v| v.kind == FigureKind::Human).expect("human");
+        let dog = views.iter().find(|v| v.kind == FigureKind::Dog).expect("dog");
+        assert!(human.visible && dog.visible && human.tell != Tell::None && dog.tell != Tell::None);
+        assert!(StagedTells::default().0.is_none(), "play never stages tells");
     }
 
     #[test]
