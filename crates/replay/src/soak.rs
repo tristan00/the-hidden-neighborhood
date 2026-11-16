@@ -861,39 +861,59 @@ pub fn verify(preset: &str, log: &ActionLog) -> Result<crate::ReplayReport, crat
     crate::replay(log, map)
 }
 
+/// Furthest an observer can still make us out: sight range scaled by how well lit we are (the sim's own rule:
+/// light x motion x (1 - d / range) must clear the vision floor), or its sense of smell, whichever is longer.
+fn notice_ring(range: f32, light: f32, smell: f32) -> f32 {
+    let vis = (light * 1.25).min(1.25);
+    let sight = if vis <= sim::humans::perception::VISION_FLOOR { 0.0 } else { range * (1.0 - sim::humans::perception::VISION_FLOOR / vis) };
+    sight.max(smell) + 2.0
+}
+
 /// Push away from everyone who could see, hear or smell us: a vector whose length grows from 0 (nobody near) past 1
-/// (someone close or already alerted). People see 20 m with a clear line (buildings block it), dogs smell 14 m
-/// through walls, cats are sharp-eyed up close. Keeping outside these rings is what keeps the bot uncaught.
+/// (someone close or already alerted). Rings follow the sim's senses (see `notice_ring`): by day or under a lamp
+/// people see us from nearly 20 m with a clear line (buildings block it), in the dark only from a few metres; dogs
+/// smell 14 m through walls. A pet already chasing us cannot be outrun, so we head out of its territory instead
+/// (it gives up at the edge).
 fn repulsion(w: &sim::World, map: &MapData, me: Vec2) -> (f32, f32) {
+    use sim::humans::perception::{light_at, Senses};
     let sh = &w.shared;
+    let light = light_at(map, &sh.clock, &[], me);
     let (mut rx, mut ry) = (0.0f32, 0.0f32);
-    let mut add = |p: Vec2, ring: f32, alerted: bool, sees_through_walls: f32| {
+    let mut add = |p: Vec2, ring: f32, alerted: bool, through_walls: f32, from: Option<Vec2>| {
         let d = dist(p, me);
-        let ring = if alerted { ring + 8.0 } else { ring };
+        let ring = if alerted { ring + 6.0 } else { ring };
         if d >= ring {
             return;
         }
-        if d > sees_through_walls && sim::humans::nav::sight_blocked(map, p, me) {
+        if d > through_walls && sim::humans::nav::sight_blocked(map, p, me) {
             return;
         }
         let k = (ring - d) / ring + if alerted { 0.6 } else { 0.0 };
-        let (dx, dy) = (me.x - p.x, me.y - p.y);
-        let len = d.max(0.3);
+        let src = from.unwrap_or(p);
+        let (dx, dy) = (me.x - src.x, me.y - src.y);
+        let len = dist(src, me).max(0.3);
         rx += dx / len * k;
         ry += dy / len * k;
     };
+    let human = notice_ring(Senses::HUMAN.vision_range, light, 0.0);
+    let dog = notice_ring(Senses::DOG.vision_range, (light * Senses::DOG.night_gain).min(1.0), Senses::DOG.smell_range - 2.0);
+    let cat = notice_ring(Senses::CAT.vision_range, (light * Senses::CAT.night_gain).min(1.0), Senses::CAT.smell_range);
     for h in &w.modules.humans.humans {
         if h.presence == Presence::Outside {
             if let Some(b) = sh.bodies.get(&h.id) {
-                add(b.pos, 23.0, h.mind.alert != Alert::Unaware, 6.0);
+                add(b.pos, human, h.mind.alert != Alert::Unaware, 4.0, None);
             }
         }
     }
     for p in &w.modules.humans.pets {
         if p.presence == Presence::Outside {
             if let Some(b) = sh.bodies.get(&p.id) {
-                let ring = if p.kind == sim::humans::PetKind::Dog { 19.0 } else { 15.0 };
-                add(b.pos, ring, p.mind.alert != Alert::Unaware, 14.0);
+                let dog_like = p.kind == sim::humans::PetKind::Dog;
+                if p.mind.alert == Alert::Chasing && dist(b.pos, me) < 6.0 {
+                    add(b.pos, 6.5, false, 100.0, Some(p.territory_center));
+                } else {
+                    add(b.pos, if dog_like { dog } else { cat }, p.mind.alert != Alert::Unaware, 14.0, None);
+                }
             }
         }
     }
