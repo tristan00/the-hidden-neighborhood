@@ -12,6 +12,7 @@ pub mod humans;
 pub mod overhead;
 pub mod style;
 pub mod survival;
+pub mod tricks;
 
 pub struct UiPlugin;
 
@@ -26,6 +27,7 @@ impl Plugin for UiPlugin {
             survival::SurvivalUiPlugin,
             crew::CrewUiPlugin,
             calls::CallsUiPlugin,
+            tricks::TricksUiPlugin,
         ));
     }
 }
