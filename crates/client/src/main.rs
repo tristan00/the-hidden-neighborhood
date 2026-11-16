@@ -1,76 +1,152 @@
-//! `pest_heist` client. Stub: no engine yet. Runs the sim headless with a scripted walk,
-//! prints a summary and optionally saves the action log.
+//! `pest_heist`: the Bevy client. Drives the deterministic sim at a fixed 20 Hz, renders its
+//! state, sends player `Command`s and records the action log (written on quit).
+//! See ARCHITECTURE.md ("Client plugin pattern").
 //!
-//! Usage: pest_heist [--seed N] [--species NAME] [--ticks N] [--save-log PATH]
+//! Usage: pest_heist [--seed N] [--species NAME] [--map NAME] [--log PATH]
+//!                   [--demo] [--quit-after SECS] [--screenshot PATH] [--headless --ticks N]
 
+mod animal;
+mod camera;
+mod demo;
+mod geom;
+mod headless;
+mod input;
+mod scene;
+mod session;
+mod ui;
+
+use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use bevy::app::AppExit;
+use bevy::prelude::*;
 use sim::species::Species;
-use sim::{Command, Gait, Recorder, Sim, SimConfig};
 
-struct Args {
-    seed: u64,
-    species: Species,
-    ticks: u64,
-    save_log: Option<String>,
+/// Command-line settings, available to every plugin as a resource.
+#[derive(Resource, Clone, Debug)]
+pub struct Settings {
+    pub seed: u64,
+    pub species: Species,
+    pub map: String,
+    pub log_path: PathBuf,
+    /// Scripted walk instead of keyboard input.
+    pub demo: bool,
+    /// Quit automatically after this many seconds.
+    pub quit_after: Option<f32>,
+    /// No window: run the scripted walk for `ticks` ticks.
+    pub headless: bool,
+    pub ticks: u64,
+    /// Save a screenshot of the window after `screenshot_at` seconds (smoke tests).
+    pub screenshot: Option<PathBuf>,
+    pub screenshot_at: f32,
+    /// Starting camera distance in metres.
+    pub cam_distance: f32,
 }
 
-fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
-    let mut a = Args { seed: 1, species: Species::Raccoon, ticks: 400, save_log: None };
+fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Settings, String> {
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let mut s = Settings {
+        seed: 1,
+        species: Species::Raccoon,
+        map: mapgen::TEST_MAP_NAME.to_string(),
+        log_path: PathBuf::from(format!("logs/session-{secs}.log")),
+        demo: false,
+        quit_after: None,
+        headless: false,
+        ticks: 400,
+        screenshot: None,
+        screenshot_at: 5.0,
+        cam_distance: 8.0,
+    };
     while let Some(flag) = it.next() {
         let mut val = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
         match flag.as_str() {
-            "--seed" => a.seed = val("--seed")?.parse().map_err(|_| "bad --seed")?,
-            "--ticks" => a.ticks = val("--ticks")?.parse().map_err(|_| "bad --ticks")?,
+            "--seed" => s.seed = val("--seed")?.parse().map_err(|_| "bad --seed")?,
+            "--ticks" => s.ticks = val("--ticks")?.parse().map_err(|_| "bad --ticks")?,
+            "--map" => s.map = val("--map")?,
+            "--log" | "--save-log" => s.log_path = PathBuf::from(val("--log")?),
+            "--quit-after" => {
+                s.quit_after = Some(val("--quit-after")?.parse().map_err(|_| "bad --quit-after")?)
+            }
             "--species" => {
                 let v = val("--species")?;
-                a.species = Species::parse(&v).ok_or(format!("unknown species '{v}'"))?;
+                s.species = Species::parse(&v).ok_or(format!("unknown species '{v}'"))?;
             }
-            "--save-log" => a.save_log = Some(val("--save-log")?),
+            "--screenshot" => s.screenshot = Some(PathBuf::from(val("--screenshot")?)),
+            "--screenshot-at" => {
+                s.screenshot_at = val("--screenshot-at")?.parse().map_err(|_| "bad --screenshot-at")?
+            }
+            "--cam-distance" => {
+                s.cam_distance = val("--cam-distance")?.parse().map_err(|_| "bad --cam-distance")?
+            }
+            "--demo" => s.demo = true,
+            "--headless" => s.headless = true,
             other => return Err(format!("unknown argument '{other}'")),
         }
     }
-    Ok(a)
+    Ok(s)
 }
 
-fn run(args: Args) -> Result<(), String> {
-    let map = mapgen::load_bundled(mapgen::TEST_MAP_NAME).map_err(|e| e.to_string())?;
-    let sim = Sim::new(SimConfig { seed: args.seed, species: args.species }, map)
-        .map_err(|e| e.to_string())?;
-    let mut rec = Recorder::new(sim).map_err(|e| e.to_string())?;
-    for t in 0..args.ticks {
-        // Scripted walk: east for 100 ticks, north for 100, repeat.
-        let cmd = if (t / 100) % 2 == 0 {
-            Command::Move { x: 1000, y: 0, gait: Gait::Walk }
-        } else {
-            Command::Move { x: 0, y: 1000, gait: Gait::Run }
-        };
-        rec.step(&[cmd]).map_err(|e| format!("tick {t}: {e}"))?;
+fn quit_after_timer(settings: Res<Settings>, time: Res<Time>, mut exit: MessageWriter<AppExit>) {
+    if let Some(t) = settings.quit_after {
+        if time.elapsed_secs() >= t {
+            exit.write(AppExit::Success);
+        }
     }
-    let w = rec.sim().world();
-    let p = &w.shared.bodies[&w.shared.player];
-    println!(
-        "{} ticks, day {} hour {}, player at ({:.1}, {:.1}), hash {:016x}",
-        rec.sim().tick(),
-        w.shared.clock.day,
-        w.shared.clock.hour(),
-        p.pos.x,
-        p.pos.y,
-        rec.sim().state_hash()
-    );
-    if let Some(path) = args.save_log {
-        std::fs::write(&path, rec.log().to_text()).map_err(|e| format!("writing {path}: {e}"))?;
-        println!("log saved to {path}");
+}
+
+fn screenshot_timer(
+    settings: Res<Settings>,
+    time: Res<Time>,
+    mut commands: Commands,
+    mut done: Local<bool>,
+) {
+    if let (Some(path), false) = (&settings.screenshot, *done) {
+        if time.elapsed_secs() >= settings.screenshot_at {
+            *done = true;
+            commands
+                .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
+                .observe(bevy::render::view::screenshot::save_to_disk(path.clone()));
+        }
     }
-    Ok(())
 }
 
 fn main() -> ExitCode {
-    match parse_args(std::env::args().skip(1)).and_then(run) {
-        Ok(()) => ExitCode::SUCCESS,
+    let settings = match parse_args(std::env::args().skip(1)) {
+        Ok(s) => s,
         Err(e) => {
             eprintln!("pest_heist: {e}");
-            ExitCode::FAILURE
+            return ExitCode::FAILURE;
         }
+    };
+    if settings.headless {
+        return match headless::run(&settings) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("pest_heist: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let exit = App::new()
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window { title: "Pest Heist".into(), ..default() }),
+            ..default()
+        }))
+        .insert_resource(settings)
+        .add_plugins((
+            session::SessionPlugin,
+            camera::CameraPlugin,
+            input::InputPlugin,
+            scene::ScenePlugin,
+            animal::AnimalPlugin,
+            ui::UiPlugin,
+        ))
+        .add_systems(Update, (quit_after_timer, screenshot_timer))
+        .run();
+    match exit {
+        AppExit::Success => ExitCode::SUCCESS,
+        AppExit::Error(_) => ExitCode::FAILURE,
     }
 }

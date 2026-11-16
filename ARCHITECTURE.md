@@ -8,7 +8,7 @@ Read `docs/VISION.md` first. This file documents the APIs that exist now and how
 |---|---|
 | `crates/sim` | Deterministic sim. **Zero dependencies** (enforced by `crates/sim/tests/purity.rs`): no engine, wall clock, OS randomness, file IO or `HashMap`. |
 | `crates/mapgen` | Produces `sim::map::MapData` from OSM: `load_bundled(name)` (offline, 6 bundled presets + `test-map`), `map_for_latlon(lat, lon, cache_dir)` (Overpass, cached). CLI `mapgen preview <name> out.png`. See `docs/maps/PROVENANCE.md`. No procedural fill yet. |
-| `crates/client` | Binary `pest_heist`. Stub (no engine yet): headless scripted walk, `--save-log PATH`. |
+| `crates/client` | Package and binary `pest_heist` (Bevy 0.20). Windowed game; `--headless` runs the scripted walk with no window. |
 | `crates/replay` | Library + CLI `replay <log> [--map NAME]`; verifies every per-tick hash. |
 
 ## Sim API
@@ -57,4 +57,38 @@ sim.world().shared / .modules                                // read-only state 
 6. Rules: iterate in `EntityId`/`Vec`/`BTreeMap` order only; no wall clock, OS randomness, `HashMap`, threads or file IO;
    report failures as `SimError`, never silently ignore a bad input. Add a replay test if you add commands.
 
-Client UI per feature goes in `crates/client/src/ui/<feature>.rs` as its own plugin once the engine lands.
+## Client (Bevy) and the plugin pattern
+
+Run: `cargo run -p pest_heist` (flags: `--species NAME --seed N --log PATH --demo --quit-after SECS
+--screenshot PATH --screenshot-at SECS --cam-distance M --headless --ticks N`).
+Controls: WASD/arrows move (camera-relative), Shift run, Ctrl/C sneak, Q/E or right-drag orbit, wheel zoom,
+Enter sleeps until dusk outside active hours, Esc or closing the window quits.
+
+**The client never owns game state.** The `Session` resource wraps `sim::Recorder`. Every frame, input writes a
+`PlayerIntent`; the `FixedUpdate` schedule (20 Hz, same as the sim) turns it into `Command`s and calls
+`Recorder::step`. Rendering and UI only *read* `Session::sim().world()`; the animal is interpolated between
+`Session::prev` and `cur` using `Time<Fixed>::overstep_fraction()`. On quit (any `AppExit`) the
+`OnAppExitSystems` system writes the log (`logs/session-<unix secs>.log`, or `--log`); `replay <log>` verifies it.
+Coordinates: sim (x east, y north) -> Bevy `(x, height, -y)` via `geom::to_bevy`.
+
+Every client feature is a Bevy `Plugin` in its own file, registered in `main.rs`:
+
+| file | plugin | job |
+|---|---|---|
+| `session.rs` | `SessionPlugin` | builds the sim from `Settings`, fixed step, log on exit |
+| `input.rs` | `InputPlugin` | keys -> `PlayerIntent` |
+| `camera.rs` | `CameraPlugin` | follow/orbit camera, keeps buildings out of the view |
+| `scene.rs` | `ScenePlugin` | builds map meshes, lights, props once at startup |
+| `animal.rs` | `AnimalPlugin` | player model + animation from sim state |
+| `ui/mod.rs` | `UiPlugin` | registers one plugin per UI feature (`ui/hud.rs` is the first) |
+
+**Adding client UI for a feature (e.g. `dens`)**
+
+1. Create `crates/client/src/ui/dens.rs` with `pub struct DensUiPlugin; impl Plugin for DensUiPlugin { .. }`.
+   Spawn nodes in `Startup`, update them in `Update` from `Res<Session>` (read-only).
+2. In `ui/mod.rs` add `pub mod dens;` and one line `app.add_plugins(dens::DensUiPlugin);`. That is the only
+   shared edit; do not touch other features' files.
+3. Use `ui/style.rs` (`panel()`, `panel_border()`, `text()`, `PANEL_BG`, `INK`...) so panels share the look.
+4. To send something to the sim, add a field to `PlayerIntent` (or send your own `Command` through `Session`)
+   and handle it in `session.rs::tick_once`; never mutate sim state directly.
+5. Non-UI client features (audio, new render layers) follow the same shape: own file, own plugin, one line in `main.rs`.

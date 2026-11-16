@@ -1,5 +1,5 @@
 [package]
-name = "client"
+name = "pest_heist"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -11,3 +11,7 @@ path = "src/main.rs"
 [dependencies]
 sim = { path = "../sim" }
 mapgen = { path = "../mapgen" }
+bevy = "0.20.1"
+
+[dev-dependencies]
+replay = { path = "../replay" }
