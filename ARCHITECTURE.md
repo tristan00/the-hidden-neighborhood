@@ -7,7 +7,7 @@ Read `docs/VISION.md` first. This file documents the APIs that exist now and how
 | crate | role |
 |---|---|
 | `crates/sim` | Deterministic sim. **Zero dependencies** (enforced by `crates/sim/tests/purity.rs`): no engine, wall clock, OS randomness, file IO or `HashMap`. |
-| `crates/mapgen` | Produces `sim::map::MapData`. Stub: `load_bundled("test-map")`. |
+| `crates/mapgen` | Produces `sim::map::MapData` from OSM: `load_bundled(name)` (offline, 6 bundled presets + `test-map`), `map_for_latlon(lat, lon, cache_dir)` (Overpass, cached). CLI `mapgen preview <name> out.png`. See `docs/maps/PROVENANCE.md`. No procedural fill yet. |
 | `crates/client` | Binary `pest_heist`. Stub (no engine yet): headless scripted walk, `--save-log PATH`. |
 | `crates/replay` | Library + CLI `replay <log> [--map NAME]`; verifies every per-tick hash. |
 
