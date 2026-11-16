@@ -199,6 +199,10 @@ with `--place preset:NAME`. Render notes (VISION pillar 6: a night diorama at an
   (`every_preset_is_within_the_draw_call_budget`). Dynamic ones are kept small: a creature is one merged mesh per pivot
   (`models::Builder`), a human/pet is a single mesh (`ui/humans.rs`), people, pets and crew are not drawn beyond 90 m, and at most 24
   food/water glints glint at once. The game prints `draw calls in view: S static + D dynamic = T` a few seconds after start.
+* **Eye-level foreground** (`world_mesh::foreground`). Open lawn gets moonlit pale patches and faint cool glow, road verges and
+  pavements get litter, stones, leaf drifts, kerb drains and weeds, roads get puddles (water layer), sheen and manholes, and each
+  streetlamp a hot inner pool. Positions come from map coordinates only (deterministic) and go into existing merged layers;
+  `foreground_is_deterministic_and_cheap` checks it adds <= 40 draw calls on every preset and the total stays <= 500.
 * **Night.** The moon is the contrast (cool, shadow-casting, 1700 lux), ambient is very low, fog is thick (about 95 m visibility) and a little lighter than the sky so distance reads as mist; open ground gets a grass grid and fine lawn mottling so lawns are never flat, so shadow and lamp pools read
   as safe/unsafe ground.
 * **Pictures.** `--screenshot DIR --map NAME` on a real map saves `NAME-night.png`, `NAME-day.png` and `NAME-tells-night.png`

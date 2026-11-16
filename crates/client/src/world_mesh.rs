@@ -805,7 +805,247 @@ fn foundation_planting(c: &mut Chunks, map: &MapData) {
 }
 
 /// Build every static thing in the map into merged geometry.
+/// A small additive disc (cheaper than `pool_disc`): a patch of light on the ground.
+fn glow_disc(g: &mut Geo, c: Vec3, r: f32, col: (u8, u8, u8), alpha: f32) {
+    let (rr, gg, bb) = (col.0 as f32 / 255.0, col.1 as f32 / 255.0, col.2 as f32 / 255.0);
+    let mid = Color::srgba(rr, gg, bb, alpha);
+    let rim = Color::srgba(rr, gg, bb, 0.0);
+    const N: usize = 8;
+    let at = |k: usize| c + Vec3::new((k as f32 / N as f32 * std::f32::consts::TAU).cos(), 0.0, (k as f32 / N as f32 * std::f32::consts::TAU).sin()) * r;
+    for k in 0..N {
+        g.tri_graded([(c, mid), (at(k), rim), (at(k + 1), rim)]);
+    }
+}
+
+/// The ground close to the eye: what an animal actually stands on. Open lawn gets moonlit patches
+/// (a paler, bluer grass and a faint cool sheen), road verges and pavements get litter, stones,
+/// leaf drifts and kerb drains, wet patches catch the moon as puddles, and every streetlamp
+/// gets a bright inner pool on the kerb as well as its wide one. All of it goes into layers that
+/// already exist (solid, flat, water, pools), so it costs at most one extra mesh per chunk that
+/// had no puddle yet. Deterministic from positions only; never blocks movement.
+fn foreground(c: &mut Chunks, pools: &mut Geo, map: &MapData, lamps: &[Vec3]) {
+    let ways: Vec<&Way> = map.roads.iter().chain(&map.alleys).chain(&map.paths).collect();
+    let open = |p: MapVec2| {
+        p.x > 0.5
+            && p.y > 0.5
+            && p.x < map.width - 0.5
+            && p.y < map.height - 0.5
+            && !map.is_blocked(p)
+            && !map.areas.iter().any(|a| a.kind == AreaKind::Water && inside_poly(p, &a.polygon))
+    };
+
+    // Moonlit lawn: pale patches and a cool sheen on open grass, away from roads and paving.
+    let cell = 3.0;
+    let (nx, ny) = ((map.width / cell) as i32, (map.height / cell) as i32);
+    for gx in 0..nx {
+        for gy in 0..ny {
+            let h = vary(gx as f32 * 3.0, gy as f32 * 3.0, 1301);
+            let p = MapVec2::new((gx as f32 + unit(h) * 0.8 + 0.1) * cell, (gy as f32 + unit(h >> 8) * 0.8 + 0.1) * cell);
+            if !open(p) || ways.iter().any(|w| dist_to_way(p, w) < w.width * 0.5 + 1.0) {
+                continue;
+            }
+            let r = 1.2 + unit(h >> 4) * 1.6;
+            if h >> 3 & 3 != 0 {
+                let col = match h >> 12 & 3 {
+                    0 => rgb(104, 150, 104),
+                    1 => rgb(92, 140, 120),
+                    _ => rgb(112, 156, 92),
+                };
+                let g = &mut c.at(p).flat;
+                g.colour(col);
+                let pts: Vec<MapVec2> = (0..6)
+                    .map(|k| {
+                        let a = k as f32 / 6.0 * std::f32::consts::TAU + unit(h >> 6) * 6.0;
+                        let rr = r * (0.7 + unit(vary(p.x, p.y, 1400 + k)) * 0.6);
+                        MapVec2::new(p.x + a.cos() * rr, p.y + a.sin() * rr)
+                    })
+                    .collect();
+                g.polygon(&pts, 0.025);
+            }
+            // Clutter on the grass: a fallen branch, stones, a dropped glove or a wet patch.
+            let yaw = unit(h >> 2) * 6.28;
+            match h >> 24 & 15 {
+                0 | 1 => {
+                    let l = &mut c.at(p).solid;
+                    l.colour(rgb(88, 66, 46));
+                    l.taper(to_bevy(p, 0.05), Vec3::new(yaw.cos(), 0.08, yaw.sin()), 0.9 + unit(h >> 9) * 0.8, 0.045, 0.02, 4);
+                }
+                2 | 3 => {
+                    let l = &mut c.at(p).solid;
+                    l.colour(rgb(124, 120, 112));
+                    for j in 0..3 {
+                        let (dx, dz) = (unit(vary(p.x, p.y, 1800 + j)) * 0.5 - 0.25, unit(vary(p.x, p.y, 1810 + j)) * 0.5 - 0.25);
+                        l.blob(to_bevy(p, 0.0) + Vec3::new(dx, 0.06, dz), Vec3::new(0.14, 0.09, 0.11), 5);
+                    }
+                }
+                4 => {
+                    let col = pick(&[(180, 40, 48), (220, 220, 230), (60, 110, 170), (230, 180, 50)], h >> 14);
+                    let l = &mut c.at(p).solid;
+                    l.colour(rgb(col.0, col.1, col.2));
+                    l.cuboid(to_bevy(p, 0.04), Vec3::new(0.2, 0.05, 0.12), yaw);
+                }
+                5 => {
+                    let pr = 0.6 + unit(h >> 9) * 0.9;
+                    let pts: Vec<MapVec2> = (0..8)
+                        .map(|j| {
+                            let t = j as f32 / 8.0 * std::f32::consts::TAU;
+                            let rr = pr * (0.7 + unit(vary(p.x, p.y, 1900 + j)) * 0.5);
+                            MapVec2::new(p.x + t.cos() * rr * 1.4, p.y + t.sin() * rr)
+                        })
+                        .collect();
+                    let lw = &mut c.at(p).water;
+                    lw.colour(rgb(70, 96, 140));
+                    lw.polygon(&pts, 0.05);
+                }
+                _ => {}
+            }
+            if h >> 16 & 1 == 0 {
+                glow_disc(pools, to_bevy(p, 0.06), r * 1.0, (120, 160, 200), 0.10 + unit(h >> 20) * 0.12);
+            }
+        }
+    }
+
+    // Verges, kerbs and pavements along every road.
+    for (wi, w) in map.roads.iter().chain(&map.alleys).enumerate() {
+        let edge = w.width * 0.5;
+        for seg in w.points.windows(2) {
+            let (a, b) = (seg[0], seg[1]);
+            let len = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
+            if len < 1.0 {
+                continue;
+            }
+            let (ux, uy) = ((b.x - a.x) / len, (b.y - a.y) / len);
+            let n = (len / 2.5).floor() as i32;
+            for k in 0..n {
+                let h = vary(a.x + k as f32 * 2.5, a.y + wi as f32, 1501 + k as u32);
+                let along = (k as f32 + unit(h)) * len / n.max(1) as f32;
+                let side = if h >> 5 & 1 == 0 { 1.0 } else { -1.0 };
+                // Pavement band, then verge beyond it.
+                let off = edge + 0.4 + unit(h >> 8) * 3.4;
+                let at = |o: f32| MapVec2::new(a.x + ux * along - uy * o * side, a.y + uy * along + ux * o * side);
+                let p = at(off);
+                if !open(p) {
+                    continue;
+                }
+                let on_pavement = off < edge + 3.4;
+                let pb = to_bevy(p, 0.0);
+                let yaw = unit(h >> 2) * 6.28;
+                match h >> 12 & 15 {
+                    0 | 1 => {
+                        // Puddle on the tarmac edge or paving: glossy, catches the moon.
+                        let pr = 0.7 + unit(h >> 16) * 1.3;
+                        let q = if h >> 21 & 1 == 0 { at(edge - 0.9) } else { p };
+                        let pts: Vec<MapVec2> = (0..8)
+                            .map(|j| {
+                                let t = j as f32 / 8.0 * std::f32::consts::TAU;
+                                let rr = pr * (0.7 + unit(vary(q.x, q.y, 1600 + j)) * 0.5);
+                                MapVec2::new(q.x + t.cos() * rr * 1.4, q.y + t.sin() * rr * 0.8)
+                            })
+                            .collect();
+                        let lw = &mut c.at(q).water;
+                        lw.colour(rgb(70, 96, 140));
+                        lw.polygon(&pts, 0.055);
+                    }
+                    2 | 3 if on_pavement => {
+                        // Drink can or crisp packet.
+                        let col = pick(&[(180, 40, 48), (200, 200, 210), (60, 110, 170), (210, 170, 50)], h >> 14);
+                        let l = c.at(p);
+                        l.solid.colour(rgb(col.0, col.1, col.2));
+                        if h >> 18 & 1 == 0 {
+                            l.solid.cuboid(to_bevy(p, 0.06), Vec3::new(0.07, 0.12, 0.07), yaw);
+                        } else {
+                            l.solid.cuboid(to_bevy(p, 0.015), Vec3::new(0.16, 0.02, 0.1), yaw);
+                        }
+                    }
+                    4 | 5 => {
+                        // Stones and a leaf drift against the kerb.
+                        let l = c.at(p);
+                        l.solid.colour(rgb(118, 114, 106));
+                        for j in 0..3 {
+                            let (dx, dz) = (unit(vary(p.x, p.y, 1700 + j)) * 0.4 - 0.2, unit(vary(p.x, p.y, 1710 + j)) * 0.4 - 0.2);
+                            l.solid.blob(pb + Vec3::new(dx, 0.05, dz), Vec3::new(0.1, 0.06, 0.08), 5);
+                        }
+                        l.solid.colour(rgb(150 + (h >> 9) as u8 % 50, 104, 50));
+                        for j in 0..4 {
+                            let (dx, dz) = (unit(vary(p.x, p.y, 1720 + j)) * 0.7 - 0.35, unit(vary(p.x, p.y, 1730 + j)) * 0.7 - 0.35);
+                            l.solid.cuboid(pb + Vec3::new(dx, 0.02, dz), Vec3::new(0.2, 0.03, 0.14), yaw + j as f32);
+                        }
+                    }
+                    6 if on_pavement => {
+                        // Kerb drain grating.
+                        let l = c.at(p);
+                        l.solid.colour(rgb(40, 40, 46));
+                        l.solid.cuboid(to_bevy(p, 0.025), Vec3::new(0.5, 0.04, 0.3), uy.atan2(ux));
+                    }
+                    7..=9 => {
+                        // Weeds pushing up through the pavement edge.
+                        tuft(&mut c.at(p).solid, p, h, 1.6);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    // The carriageway itself: wet patches, a cool sheen where the moon hits the tarmac, manhole
+    // covers and the odd bit of litter, so a road is never one flat dark ribbon.
+    for (wi, w) in map.roads.iter().chain(&map.alleys).enumerate() {
+        for seg in w.points.windows(2) {
+            let (a, b) = (seg[0], seg[1]);
+            let len = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
+            if len < 1.0 {
+                continue;
+            }
+            let (ux, uy) = ((b.x - a.x) / len, (b.y - a.y) / len);
+            let n = (len / 3.0).floor() as i32;
+            for k in 0..n {
+                let h = vary(a.x + k as f32 * 3.0, a.y + wi as f32, 2001 + k as u32);
+                let along = (k as f32 + unit(h)) * len / n.max(1) as f32;
+                let across = (unit(h >> 8) - 0.5) * (w.width - 0.8);
+                let p = MapVec2::new(a.x + ux * along - uy * across, a.y + uy * along + ux * across);
+                if map.areas.iter().any(|ar| ar.kind == AreaKind::Water && inside_poly(p, &ar.polygon)) {
+                    continue;
+                }
+                match h >> 16 & 7 {
+                    0 | 1 => {
+                        let pr = 0.8 + unit(h >> 4) * 1.4;
+                        let yaw = uy.atan2(ux);
+                        let pts: Vec<MapVec2> = (0..8)
+                            .map(|j| {
+                                let t = j as f32 / 8.0 * std::f32::consts::TAU;
+                                let rr = pr * (0.7 + unit(vary(p.x, p.y, 2100 + j)) * 0.5);
+                                let (lx, ly) = (t.cos() * rr * 1.6, t.sin() * rr);
+                                MapVec2::new(p.x + lx * yaw.cos() - ly * yaw.sin(), p.y + lx * yaw.sin() + ly * yaw.cos())
+                            })
+                            .collect();
+                        let lw = &mut c.at(p).water;
+                        lw.colour(rgb(70, 96, 140));
+                        lw.polygon(&pts, 0.06);
+                    }
+                    2 => glow_disc(pools, to_bevy(p, 0.07), 1.8 + unit(h >> 4) * 1.6, (120, 150, 215), 0.07),
+                    3 => {
+                        let l = &mut c.at(p).solid;
+                        l.colour(rgb(60, 60, 66));
+                        l.cuboid(to_bevy(p, 0.055), Vec3::new(0.7, 0.02, 0.7), unit(h >> 2) * 6.28);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    // Each lamp: a hot inner pool over the pavement under it, on top of its wide soft one.
+    for &bulb in lamps {
+        glow_disc(pools, Vec3::new(bulb.x, 0.075, bulb.z), 3.2, (255, 190, 110), 0.35);
+    }
+}
+
 pub fn build(map: &MapData) -> StaticWorld {
+    build_with(map, true)
+}
+
+/// `build`, optionally without the eye-level foreground pass (to measure what it costs).
+pub fn build_with(map: &MapData, with_foreground: bool) -> StaticWorld {
     let mut chunks = Chunks(BTreeMap::new());
     let mut ground = Geo::default();
     let mut lamps = Vec::new();
@@ -888,6 +1128,9 @@ pub fn build(map: &MapData) -> StaticWorld {
     }
     for &bulb in &lamps {
         pool_disc(&mut pools, Vec3::new(bulb.x, 0.07, bulb.z), 7.5, (255, 168, 80), 0.55);
+    }
+    if with_foreground {
+        foreground(&mut chunks, &mut pools, map, &lamps);
     }
     StaticWorld { ground, chunks: chunks.0, lamps, pools }
 }
@@ -979,6 +1222,25 @@ mod tests {
             assert!(w.mesh_count() + 150 <= crate::scene::DRAW_CALL_BUDGET, "{}: {} static meshes", p.name, w.mesh_count());
         }
         assert!(worst > 50, "presets should be real maps");
+    }
+
+    /// The foreground pass is placed from positions only (same map, same geometry), and adds at most 40
+    /// draw calls on any preset; the largest preset stays at 500 or fewer in total.
+    #[test]
+    fn foreground_is_deterministic_and_cheap() {
+        let mut worst = 0;
+        for p in mapgen::presets::PRESETS {
+            let map = mapgen::load_bundled(p.name).unwrap();
+            let (a, b, base) = (build(&map), build(&map), build_with(&map, false));
+            assert_eq!(a.triangles(), b.triangles(), "{}", p.name);
+            assert_eq!(a.mesh_count(), b.mesh_count());
+            assert!(a.pools.triangles() > base.pools.triangles() && a.triangles() > base.triangles(), "{}: nothing placed", p.name);
+            let extra = a.mesh_count() - base.mesh_count();
+            println!("{}: foreground adds {extra} draw calls", p.name);
+            assert!(extra <= 40, "{}: +{extra} draw calls", p.name);
+            worst = worst.max(a.mesh_count());
+        }
+        assert!(worst <= 500, "{worst}");
     }
 
     #[test]
