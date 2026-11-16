@@ -2,9 +2,11 @@
 //!
 //! * Every human, dog and cat is a chunky low-poly figure that follows its sim body (hidden while
 //!   indoors or away at work).
-//! * A glowing marker floats over anyone who has noticed something: yellow = curious,
-//!   orange = searching, red = chasing, bobbing faster the more alarmed they are.
-//! * A hand-written note ("what was that?", "barking") appears beside them.
+//! * A marker chip hangs over anyone who has noticed something: yellow = curious, orange = searching,
+//!   red = chasing, bobbing faster the more alarmed they are. It is drawn in screen space, on top of
+//!   the scene, so it can never sit inside a tree or behind a wall; chips are nudged apart and kept on screen.
+//! * A hand-written note beside it says it in that person's own words (`tells.rs`: every person reacts
+//!   the same way every time, in words and in body language).
 
 use bevy::prelude::*;
 use sim::humans::{Alert, PetKind, Presence, Tell};
@@ -12,12 +14,15 @@ use sim::map::Vec2 as MapVec2;
 use sim::{EntityId, World as SimWorld};
 
 use super::style::*;
+use super::tells;
 use crate::camera::FollowCamera;
 use crate::geom::{rgb, to_bevy, Geo};
 use crate::session::Session;
 
 /// People and pets farther than this from the camera are not drawn (the night fog hides them anyway).
 const DRAW_RANGE: f32 = 90.0;
+/// Tell chips sit above the 3D scene but under the overhead view and the HUD panels.
+const TELL_Z: i32 = 1;
 
 pub struct HumansPlugin;
 
@@ -129,20 +134,21 @@ struct Figure {
 }
 
 #[derive(Component)]
-struct TellMarker(EntityId);
-
-#[derive(Component)]
 pub struct TellLabel(EntityId);
 
-#[derive(Resource)]
-struct TellMaterials {
-    curious: Handle<StandardMaterial>,
-    searching: Handle<StandardMaterial>,
-    chasing: Handle<StandardMaterial>,
-}
+/// The coloured alert chip ("?", "??", "!") and the paper note of a label.
+#[derive(Component)]
+struct GlyphPart;
+#[derive(Component)]
+struct NotePart;
 
-fn glow(mats: &mut Assets<StandardMaterial>, c: Color, e: LinearRgba) -> Handle<StandardMaterial> {
-    mats.add(StandardMaterial { base_color: c, emissive: e, unlit: true, ..default() })
+/// Chip colour for an alert level: yellow curious, orange searching, red chasing.
+fn alert_colour(a: Alert) -> Color {
+    match a {
+        Alert::Curious => Color::srgb(0.98, 0.84, 0.30),
+        Alert::Searching => Color::srgb(0.98, 0.58, 0.22),
+        _ => Color::srgb(0.92, 0.22, 0.16),
+    }
 }
 
 /// Cheap stable variety for clothes and coats, from the entity id only.
@@ -229,12 +235,6 @@ fn spawn_figures(
     mut mats: ResMut<Assets<StandardMaterial>>,
     session: Res<Session>,
 ) {
-    let tm = TellMaterials {
-        curious: glow(&mut mats, Color::srgb(1.0, 0.86, 0.3), LinearRgba::rgb(4.0, 3.2, 0.6)),
-        searching: glow(&mut mats, Color::srgb(1.0, 0.55, 0.2), LinearRgba::rgb(4.0, 1.8, 0.4)),
-        chasing: glow(&mut mats, Color::srgb(1.0, 0.2, 0.15), LinearRgba::rgb(5.0, 0.5, 0.3)),
-    };
-    let marker_mesh = meshes.add(Cuboid::new(0.16, 0.16, 0.16));
     // One shared lit material; each figure is a single vertex-coloured mesh (one draw call).
     let body_mat = mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.95, ..default() });
     let skins = [(224, 180, 140), (196, 140, 104), (141, 98, 72), (238, 200, 168)];
@@ -273,25 +273,32 @@ fn spawn_figures(
             .id();
         commands.entity(root).insert(Figure { id: f.id, kind: f.kind, head, placed: false });
 
-        // The floating marker lives in world space, above the figure, so it never inherits its yaw.
-        commands.spawn((
-            Mesh3d(marker_mesh.clone()),
-            MeshMaterial3d(tm.curious.clone()),
-            Transform::from_translation(start + Vec3::Y * (head + 0.5)),
-            Visibility::Hidden,
-            TellMarker(f.id),
-        ));
+        // The label is screen-space UI: always above the scene, never inside scenery.
         commands
             .spawn((
-                Node { position_type: PositionType::Absolute, ..default() },
+                Node { position_type: PositionType::Absolute, align_items: AlignItems::Center, column_gap: Val::Px(4.0), ..default() },
+                GlobalZIndex(TELL_Z),
                 Visibility::Hidden,
                 TellLabel(f.id),
             ))
             .with_children(|p| {
-                p.spawn((Text::new(""), text(SMALL_SIZE, INK)));
+                p.spawn((
+                    Text::new(""),
+                    text(TEXT_SIZE, Color::srgb(0.1, 0.06, 0.04)),
+                    Node { padding: UiRect::axes(Val::Px(7.0), Val::Px(1.0)), min_width: Val::Px(26.0), justify_content: JustifyContent::Center, ..default() },
+                    BackgroundColor(alert_colour(Alert::Curious)),
+                    GlyphPart,
+                ));
+                p.spawn((
+                    Text::new(""),
+                    text(SMALL_SIZE, INK),
+                    Node { padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)), border: UiRect::left(Val::Px(3.0)), ..default() },
+                    BackgroundColor(Color::srgba(0.10, 0.07, 0.05, 0.88)),
+                    panel_border(),
+                    NotePart,
+                ));
             });
     }
-    commands.insert_resource(tm);
 }
 
 fn sync_figures(
@@ -314,13 +321,18 @@ fn sync_figures(
             t.translation = t.translation.lerp(target, 1.0 - (-18.0 * dt).exp());
         }
         let want = Quat::from_rotation_y((-v.heading.x).atan2(v.heading.y));
-        t.rotation = t.rotation.slerp(want, 1.0 - (-10.0 * dt).exp());
-        // Small bounce while barking or shouting.
-        let bounce = match v.tell {
-            Tell::Barking | Tell::Shouting => (time.elapsed_secs() * 18.0).sin().abs() * 0.06,
-            _ => 0.0,
+        let secs = time.elapsed_secs();
+        // Body language: pets bounce while barking; people move in their own habitual way (tells.rs).
+        let (hop, roll, wobble) = match v.kind {
+            FigureKind::Human => tells::body_motion(v.id, v.tell, secs),
+            _ => match v.tell {
+                Tell::Barking | Tell::Shouting => ((secs * 18.0).sin().abs() * 0.06, 0.0, 0.0),
+                _ => (0.0, 0.0, 0.0),
+            },
         };
-        t.translation.y = bounce;
+        t.rotation = t.rotation.slerp(want, 1.0 - (-10.0 * dt).exp());
+        t.rotation = Quat::from_rotation_y(wobble) * t.rotation * Quat::from_rotation_z(roll);
+        t.translation.y = hop;
         // Beyond the fog nobody can be seen anyway: skip the draw (keeps big, crowded maps cheap).
         let in_range = cam.is_none_or(|c| c.distance_squared(t.translation) < DRAW_RANGE * DRAW_RANGE);
         *vis = if v.visible && in_range { Visibility::Inherited } else { Visibility::Hidden };
@@ -328,69 +340,68 @@ fn sync_figures(
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn update_tells(
     session: Res<Session>,
     stage: Res<StagedTells>,
     time: Res<Time>,
-    mats: Option<Res<TellMaterials>>,
-    figs: Query<(&Transform, &Figure), (Without<TellMarker>, Without<TellLabel>)>,
-    mut markers: Query<
-        (&mut Transform, &mut Visibility, &mut MeshMaterial3d<StandardMaterial>, &TellMarker),
-        (Without<Figure>, Without<TellLabel>),
-    >,
-    mut labels: Query<(&mut Node, &mut Visibility, &Children, &TellLabel), (Without<Figure>, Without<TellMarker>)>,
-    mut texts: Query<(&mut Text, &mut TextColor)>,
+    figs: Query<(&Transform, &Figure)>,
+    mut labels: Query<(Entity, &mut Node, &mut Visibility, &Children, &TellLabel), (Without<GlyphPart>, Without<NotePart>)>,
+    mut glyphs: Query<(&mut Text, &mut BackgroundColor, &mut TextFont), (With<GlyphPart>, Without<NotePart>)>,
+    mut notes: Query<(&mut Text, &mut TextColor), (With<NotePart>, Without<GlyphPart>)>,
     camera: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
 ) {
-    let Some(mats) = mats else { return };
     let views = drawn(&session, &stage);
     let t = time.elapsed_secs();
-    let cam_pos = camera.single().ok().map(|(_, g)| g.translation());
-    for (mut tf, mut vis, mut mat, m) in &mut markers {
-        let Some(v) = views.iter().find(|v| v.id == m.0) else { continue };
-        let Some((ft, fig)) = figs.iter().find(|(_, f)| f.id == m.0) else { continue };
-        let shown = v.visible && v.tell != Tell::None;
-        *vis = if shown { Visibility::Inherited } else { Visibility::Hidden };
-        if !shown {
-            continue;
-        }
-        let (handle, speed) = match v.alert {
-            Alert::Curious => (&mats.curious, 4.0),
-            Alert::Searching => (&mats.searching, 7.0),
-            _ => (&mats.chasing, 14.0),
-        };
-        mat.0 = handle.clone();
-        tf.translation = ft.translation + Vec3::Y * (fig.head + 0.45 + (t * speed).sin() * 0.06);
-        tf.rotation = Quat::from_rotation_y(t * speed * 0.5) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_4);
-        // Grows with distance so a tell across the yard still reads.
-        let far = cam_pos.map_or(1.0, |c| (c.distance(ft.translation) / 6.0).clamp(1.0, 4.0));
-        let s = if v.alert == Alert::Chasing { 1.5 } else { 1.0 };
-        tf.scale = Vec3::splat(s * far);
-    }
-    let cam = camera.single().ok();
-    for (mut node, mut vis, children, l) in &mut labels {
+    let Ok((cam, cam_tf)) = camera.single() else { return };
+    let cam_pos = cam_tf.translation();
+    let screen = cam.logical_viewport_size().unwrap_or(Vec2::new(1280.0, 720.0));
+
+    // Pass 1: who shows a tell, and where on screen their chip wants to be.
+    let mut want: Vec<(Entity, Vec2)> = Vec::new();
+    for (entity, _, mut vis, children, l) in &mut labels {
+        *vis = Visibility::Hidden;
         let Some(v) = views.iter().find(|v| v.id == l.0) else { continue };
         let Some((ft, fig)) = figs.iter().find(|(_, f)| f.id == l.0) else { continue };
-        let screen = cam.and_then(|(c, g)| c.world_to_viewport(g, ft.translation + Vec3::Y * (fig.head + 0.9)).ok());
-        match (v.visible && v.tell != Tell::None, screen) {
-            (true, Some(p)) => {
-                *vis = Visibility::Inherited;
-                node.left = Val::Px(p.x + 10.0);
-                node.top = Val::Px(p.y - 12.0);
-                for child in children.iter() {
-                    if let Ok((mut tx, mut col)) = texts.get_mut(child) {
-                        **tx = format!("{} {}", v.tell.glyph(), v.tell.note());
-                        col.0 = match v.alert {
-                            Alert::Chasing => WARN,
-                            _ => INK,
-                        };
-                    }
-                }
+        if !v.visible || v.tell == Tell::None || cam_pos.distance(ft.translation) > DRAW_RANGE {
+            continue;
+        }
+        let bob = (t * match v.alert { Alert::Curious => 4.0, Alert::Searching => 7.0, _ => 14.0 }).sin() * 3.0;
+        let Ok(p) = cam.world_to_viewport(cam_tf, ft.translation + Vec3::Y * (fig.head + 0.35)) else { continue };
+        want.push((entity, Vec2::new(p.x - 16.0, p.y - 30.0 + bob)));
+        for child in children.iter() {
+            if let Ok((mut tx, mut bg, mut font)) = glyphs.get_mut(child) {
+                **tx = v.tell.glyph().to_string();
+                bg.0 = alert_colour(v.alert);
+                font.font_size = FontSize::Px(if v.alert == Alert::Chasing { 24.0 } else { TEXT_SIZE });
             }
-            _ => *vis = Visibility::Hidden,
+            if let Ok((mut tx, mut col)) = notes.get_mut(child) {
+                **tx = tells::note(v.id, v.kind, v.tell);
+                col.0 = if v.alert == Alert::Chasing { WARN } else { INK };
+            }
+        }
+    }
+    // Pass 2: keep chips on screen and stop two people's notes lying on top of each other.
+    want.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+    let mut placed: Vec<Vec2> = Vec::new();
+    for (entity, mut pos) in want {
+        pos.x = pos.x.clamp(6.0, (screen.x - NOTE_W).max(6.0));
+        pos.y = pos.y.clamp(6.0, (screen.y - 40.0).max(6.0));
+        while placed.iter().any(|q| (q.y - pos.y).abs() < NOTE_H && (q.x - pos.x).abs() < NOTE_W) && pos.y < screen.y - 40.0 {
+            pos.y += NOTE_H;
+        }
+        placed.push(pos);
+        if let Ok((_, mut node, mut vis, _, _)) = labels.get_mut(entity) {
+            node.left = Val::Px(pos.x);
+            node.top = Val::Px(pos.y);
+            *vis = Visibility::Inherited;
         }
     }
 }
+
+/// Room one chip needs on screen (glyph + the longest note), used to keep them apart.
+const NOTE_W: f32 = 330.0;
+const NOTE_H: f32 = 28.0;
 
 #[cfg(test)]
 mod tests {

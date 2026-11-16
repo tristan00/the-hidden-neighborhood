@@ -184,7 +184,7 @@ fn update_hud(
     for e in w.shared.journal.iter().skip(*seen) {
         if let EventKind::DefenceAdded { household, place, defence } = &e.kind {
             *toast = Some((
-                format!("House {household} remembers the {}: they put up {}.", place.label(), defence.label()),
+                format!("{} remembers the {}: they put up {}.", super::changes::household_name(*household), place.label(), defence.label()),
                 time.elapsed_secs() + 5.0,
             ));
             continue;

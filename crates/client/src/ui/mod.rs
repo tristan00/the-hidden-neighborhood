@@ -5,6 +5,7 @@
 use bevy::prelude::*;
 
 pub mod calls;
+pub mod changes;
 pub mod crew;
 pub mod dens;
 pub mod hud;
@@ -15,6 +16,7 @@ pub mod replay;
 pub mod sabotage;
 pub mod style;
 pub mod survival;
+pub mod tells;
 pub mod tricks;
 
 pub struct UiPlugin;

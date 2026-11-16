@@ -227,3 +227,30 @@ Spec: `docs/tasks/sabotage.md`. Nothing here ever harms a person or pet (a test 
   (6 street incidents, at most every `MEETING_GAP_DAYS`: everyone restored, `watch` up). Quiet days restore a little patience.
 * Takeover: with <= `HOLDOUTS` households left, `Takeover` runs for `TAKEOVER_TICKS` (each met crew animal adds progress) while the player stays within `TAKEOVER_RADIUS`; winning moves out the rest and ends the run with `RunOutcome::Takeover`.
 * Client: `Z` picks a scheme, `B` does it at the nearest home, `U` launches the takeover; a panel shows patience, notes and the epilogue text. There is no animated flyover camera yet.
+
+## Heist feel: tension, tells, audio, cards (`feel.rs`, `audio.rs`, `synth.rs`, `ui/tells.rs`, `ui/changes.rs`)
+
+Spec: `docs/tasks/feel.md`. The client only reads the sim; slow-mo merely changes how fast the fixed step is fed.
+
+* **Tension** (`feel::Tension`): the live scheme's heat (`0.12 + 0.88 * heat`) or the danger from people and dogs that have noticed
+  the player (chasing within 30 m, searching within 15 m, curious within 8 m), smoothed (rises in ~0.5 s, falls over seconds).
+  Music and visuals both follow it. `PEST_HEIST_TENSION=0.8` pins it so a hot scheme can be looked at without playing one
+  (also lets `--screenshot` show it).
+* **Visuals as it climbs:** the field of view closes in, an eight-ring tunnel vignette and a red tint grow from the edges, the picture
+  throbs with a heartbeat that quickens from 60 to 130 bpm and the camera gets a faint tremor.
+* **Camera beats:** when somebody notices the player (curious or chasing, within range) the camera punches in, jolts and glances at them
+  for about a second. **Near miss:** somebody who was onto the player loses them within 10 m (`feel::is_near_miss`): time slows to 0.3x for
+  1.5 s, a handwritten "Phew. That was close." appears and a heartbeat sound plays. Off in replays and screenshots.
+* **Music** (`audio.rs`, `synth.rs`): four 8 s seamless loops - night bed (always), tension drone, heartbeat pulse, chase hats and stabs -
+  whose gains come from `layer_gains(level)`. **Effects:** bin lids (scheme work, bins going to the kerb), dog barks and cat hisses,
+  a person's shout in their own voice, screen doors (people stepping in/out), sprinklers on a timer, porch-light click, stingers,
+  success and caught. All procedural; `--dump-audio DIR` writes WAVs. F9 mutes; `PEST_HEIST_MUTE=1` starts muted; no audio device just means silence.
+* **Per-person tells** (`ui/tells.rs`): a `Persona` (grump, polite, dramatic, deadpan, nervous, sleepy) is a pure function of the entity id: the
+  words of their handwritten notes for each tell, their body habit (stomp, freeze, hop, tremble, sway, torch sweep) and their shout voice.
+  Dogs have a temperament (calm, yappy, grumbly). The same person always reacts the same way.
+* **Readable markers:** the alert chip (`?`, `??`, `!`, colour = yellow/orange/red) and the note beside it are screen-space UI with a dark
+  backing, so they are always on top of the scene (never inside a tree or behind a wall), stay on screen and are pushed apart when
+  two people's notes would overlap. The staged pictures in `docs/screens/real/*-tells-night.png` show them.
+* **Den summary card** (`ui/changes.rs`): the card after sleeping lists what the humans changed since the last one - defences ("the Hendersons
+  put up a brick on the bin lid at the bin"), found/cleared dens, pest control, meetings, moving out.
+* Licensing: see `ATTRIBUTION.md` (everything is self-made; no third-party assets).

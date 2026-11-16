@@ -246,6 +246,8 @@ struct ToastPanel;
 #[derive(Resource, Default)]
 struct Cards {
     seen: usize,
+    /// Journal index just after the last den card: what the humans changed is listed from here.
+    since: usize,
     card: Option<(String, f32)>,
     /// The final card never expires.
     final_card: Option<String>,
@@ -451,7 +453,7 @@ fn update_cards(
     let rules = sim.rules();
     let now = time.elapsed_secs();
     let start = cards.seen.min(w.shared.journal.len());
-    for e in &w.shared.journal[start..] {
+    for (i, e) in w.shared.journal.iter().enumerate().skip(start) {
         match &e.kind {
             EventKind::Ate { kind } => cards.toast = Some((format!("You ate at the {}.", kind.name()), now + 4.0)),
             EventKind::Drank { kind } => cards.toast = Some((format!("You drank from the {}.", kind.name()), now + 4.0)),
@@ -460,7 +462,14 @@ fn update_cards(
                 cards.toast = Some((format!("You have {}: {}.", ailment.name(), ailment.note()), now + 6.0))
             }
             EventKind::AilmentCleared { ailment } => cards.toast = Some((format!("The {} has passed.", ailment.name()), now + 5.0)),
-            EventKind::Rested(r) => cards.card = Some((rest_card(r), now + 16.0)),
+            EventKind::Rested(r) => {
+                let mut card = rest_card(r);
+                card += &format!("
+
+{}", super::changes::changes_text(&w.shared.journal[cards.since.min(i)..i]));
+                cards.card = Some((card, now + 20.0));
+                cards.since = i + 1;
+            }
             EventKind::Captured { cause, days, .. } => cards.card = Some((capture_card(*cause, *days), now + 20.0)),
             EventKind::RunEnded(summary) => {
                 let mut card = end_card(summary, rules);

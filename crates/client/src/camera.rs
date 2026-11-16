@@ -121,7 +121,7 @@ fn inside(p: sim::map::Vec2, poly: &[sim::map::Vec2]) -> bool {
     in_
 }
 
-fn follow_player(
+pub(crate) fn follow_player(
     session: Res<Session>,
     rig: Res<CameraRig>,
     forced: Res<CameraOverride>,

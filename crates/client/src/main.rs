@@ -8,9 +8,11 @@
 //!                   [--screenshot DIR|FILE.png] [--headless --ticks N]
 
 mod animal;
+mod audio;
 mod blueprint;
 mod camera;
 mod demo;
+mod feel;
 mod gallery;
 mod geom;
 mod headless;
@@ -22,6 +24,7 @@ mod models;
 mod scene;
 mod session;
 mod shots;
+mod synth;
 mod ui;
 mod world_mesh;
 
@@ -194,6 +197,13 @@ fn report_frame_times(mut exits: MessageReader<AppExit>, stats: Res<FrameStats>)
 }
 
 fn main() -> ExitCode {
+    // `--dump-audio DIR` writes every music layer and sound effect as a WAV file and exits (to listen to them).
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, dir] = args.as_slice() {
+        if flag == "--dump-audio" {
+            return synth::dump(std::path::Path::new(dir));
+        }
+    }
     let settings = match parse_args(std::env::args().skip(1)) {
         Ok(s) => s,
         Err(e) => {
@@ -236,6 +246,8 @@ fn main() -> ExitCode {
             gallery::GalleryPlugin,
             shots::ShotsPlugin,
             ui::UiPlugin,
+            feel::FeelPlugin,
+            audio::AudioFeelPlugin,
         ))
         .init_resource::<FrameStats>()
         .add_systems(Update, (quit_after_timer, record_frame_time, signal_ready))
