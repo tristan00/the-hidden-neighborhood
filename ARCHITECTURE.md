@@ -1,0 +1,60 @@
+# Architecture
+
+Read `docs/VISION.md` first. This file documents the APIs that exist now and how modules plug in.
+
+## Crates
+
+| crate | role |
+|---|---|
+| `crates/sim` | Deterministic sim. **Zero dependencies** (enforced by `crates/sim/tests/purity.rs`): no engine, wall clock, OS randomness, file IO or `HashMap`. |
+| `crates/mapgen` | Produces `sim::map::MapData`. Stub: `load_bundled("test-map")`. |
+| `crates/client` | Binary `pest_heist`. Stub (no engine yet): headless scripted walk, `--save-log PATH`. |
+| `crates/replay` | Library + CLI `replay <log> [--map NAME]`; verifies every per-tick hash. |
+
+## Sim API
+
+```rust
+let mut sim = Sim::new(SimConfig { seed, species }, map)?;   // validates the map
+let hash = sim.step(&[Command::Move { x: 1000, y: 0, gait: Gait::Run }])?;
+sim.world().shared / .modules                                // read-only state for the client
+```
+
+* **Tick:** exactly one `step` = 1/20 s (`TICKS_PER_SECOND`, `DT`). All state changes happen in `step`.
+* **Commands** (`core/command.rs`): integer-only, logged with their tick. `Move{x,y,gait}` (permille axes,
+  at most one per tick), `SkipToActive` (only outside the species' active hours, else `SimError::NotInactive`).
+  Commands are validated before anything mutates; an `Err` leaves the sim untouched.
+* **Clock** (`clock.rs`): 360 ticks per game hour, 8640 per day. `ActiveHours` per species
+  (`Species::active_hours`). `SkipToActive` jumps to the next window start, adds hunger for the skipped time
+  and journals `DaySkipped` (use it for the den summary).
+* **Rng** (`core/rng.rs`): one PCG stream in `shared.rng`; draw from it only inside `step_*` functions, in a fixed order.
+* **Hash:** `World::state_hash()` (FNV-1a over all state; floats by bit pattern) is returned by every `step`.
+* **Map** (`map.rs`): `MapData` = buildings (kind, footprint, height), roads, paths, areas (yard/park/water),
+  fences, props (bins etc.), spawn. `validate()` and `content_hash()`; `test_map()` is the hand-made test map.
+  Coordinates: metres, origin SW, +x east, +y north. Buildings and water block walking (`is_blocked`).
+* **Journal:** `shared.journal` holds sim-internal events (`Event{tick, kind}`); not part of the log, reproduced by replay.
+
+## Action log and replay
+
+`Recorder::new(sim)` wraps a fresh sim; `step` records commands and the hash after each tick.
+`ActionLog::to_text()/parse()` give a plain text file: seed, species, map hash, `c <tick> ...` command lines and one
+`h <hash>` per tick. The sim does no file IO; callers write the text (`replay::save_log/load_log`).
+`replay::replay(&log, map)` rebuilds the sim, checks the map hash, re-steps, and returns the first
+`HashMismatch { tick, expected, actual }` (or `MapMismatch`, `CommandFailed`, log parse errors).
+`crates/replay/tests/session.rs` proves record -> replay gives identical per-tick hashes.
+
+## Adding a module (e.g. `foo`)
+
+1. Create `crates/sim/src/foo.rs` (copy any stub, e.g. `dens.rs`): a `FooState` implementing `StateHash`
+   (hash **every** field that affects behaviour) and `pub fn step_foo(&mut FooState, &mut Shared, &MapData)`.
+2. Declare `pub mod foo;` in `lib.rs`.
+3. Add `pub foo: FooState` to `Modules` and its initialiser in `World::new` (`world.rs`), and add
+   `m.foo.hash_into(&mut h)` in `World::state_hash`. Forgetting the hash makes replay blind to your state.
+4. Call `step_foo(...)` in `Sim::step` (`step.rs`) at the right place in the fixed order
+   (skip -> player move -> survival -> humans -> dens -> crew -> calls -> schemes -> loot -> sabotage -> tricks -> clock).
+5. Talk to other modules only via their public functions/state. New player inputs become new `Command`
+   variants: add them to `command.rs` (`validate`), the log text format in `core/log.rs` (print and parse),
+   and handle them in `Sim::step`.
+6. Rules: iterate in `EntityId`/`Vec`/`BTreeMap` order only; no wall clock, OS randomness, `HashMap`, threads or file IO;
+   report failures as `SimError`, never silently ignore a bad input. Add a replay test if you add commands.
+
+Client UI per feature goes in `crates/client/src/ui/<feature>.rs` as its own plugin once the engine lands.

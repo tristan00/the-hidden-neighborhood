@@ -1,0 +1,8 @@
+[package]
+name = "sim"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Deliberately no dependencies: no engine, no wall clock, no OS randomness.
+[dependencies]

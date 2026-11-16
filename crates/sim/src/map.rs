@@ -1,0 +1,351 @@
+//! Map types: what mapgen produces and sim consumes. Coordinates are metres in a local
+//! plane, origin at the south-west corner, +x east, +y north.
+
+use crate::core::hash::Hasher;
+use crate::core::SimError;
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Vec2 {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Vec2 {
+    pub const fn new(x: f32, y: f32) -> Vec2 {
+        Vec2 { x, y }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildingKind {
+    House,
+    Apartments,
+    Shop,
+    Restaurant,
+    Shed,
+    Garage,
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Building {
+    pub kind: BuildingKind,
+    /// Closed footprint polygon (at least 3 points, last not repeated).
+    pub footprint: Vec<Vec2>,
+    /// Roof height in metres.
+    pub height: f32,
+}
+
+/// A road or path: a polyline with a width. Roads carry traffic, paths are footpaths.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Way {
+    pub points: Vec<Vec2>,
+    pub width: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AreaKind {
+    Yard,
+    Park,
+    Water,
+}
+
+/// A polygonal area. `Water` areas block walking.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Area {
+    pub kind: AreaKind,
+    pub polygon: Vec<Vec2>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fence {
+    pub points: Vec<Vec2>,
+    pub height: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PropKind {
+    Bin,
+    Dumpster,
+    Bench,
+    Tree,
+    Streetlamp,
+    Drain,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Prop {
+    pub kind: PropKind,
+    pub pos: Vec2,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapData {
+    pub name: String,
+    pub width: f32,
+    pub height: f32,
+    /// Where a new player animal starts.
+    pub spawn: Vec2,
+    pub buildings: Vec<Building>,
+    pub roads: Vec<Way>,
+    pub paths: Vec<Way>,
+    /// Yards, parks and water.
+    pub areas: Vec<Area>,
+    pub fences: Vec<Fence>,
+    pub props: Vec<Prop>,
+}
+
+fn point_in_polygon(p: Vec2, poly: &[Vec2]) -> bool {
+    let mut inside = false;
+    let mut j = poly.len() - 1;
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[j]);
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+impl MapData {
+    /// Whether a point is inside the map bounds.
+    pub fn in_bounds(&self, p: Vec2) -> bool {
+        p.x >= 0.0 && p.y >= 0.0 && p.x <= self.width && p.y <= self.height
+    }
+
+    /// Whether an animal on foot cannot stand at `p` (outside the map, in a building or in water).
+    pub fn is_blocked(&self, p: Vec2) -> bool {
+        if !self.in_bounds(p) {
+            return true;
+        }
+        self.buildings.iter().any(|b| point_in_polygon(p, &b.footprint))
+            || self
+                .areas
+                .iter()
+                .any(|a| a.kind == AreaKind::Water && point_in_polygon(p, &a.polygon))
+    }
+
+    /// Check structural validity. Called by `Sim::new`; mapgen should call it too.
+    pub fn validate(&self) -> Result<(), SimError> {
+        let bad = |m: String| Err(SimError::InvalidMap(m));
+        if !(self.width.is_finite() && self.height.is_finite() && self.width > 0.0 && self.height > 0.0)
+        {
+            return bad(format!("bad size {}x{}", self.width, self.height));
+        }
+        let finite = |p: &Vec2| p.x.is_finite() && p.y.is_finite();
+        let ok_pt = |p: &Vec2| finite(p) && self.in_bounds(*p);
+        for (i, b) in self.buildings.iter().enumerate() {
+            if b.footprint.len() < 3 {
+                return bad(format!("building {i}: footprint needs >= 3 points"));
+            }
+            if !b.footprint.iter().all(ok_pt) {
+                return bad(format!("building {i}: footprint point out of bounds or non-finite"));
+            }
+            if !(b.height.is_finite() && b.height > 0.0) {
+                return bad(format!("building {i}: height must be positive"));
+            }
+        }
+        for (what, ways) in [("road", &self.roads), ("path", &self.paths)] {
+            for (i, w) in ways.iter().enumerate() {
+                if w.points.len() < 2 || !w.points.iter().all(ok_pt) {
+                    return bad(format!("{what} {i}: needs >= 2 in-bounds points"));
+                }
+                if !(w.width.is_finite() && w.width > 0.0) {
+                    return bad(format!("{what} {i}: width must be positive"));
+                }
+            }
+        }
+        for (i, a) in self.areas.iter().enumerate() {
+            if a.polygon.len() < 3 || !a.polygon.iter().all(ok_pt) {
+                return bad(format!("area {i}: needs >= 3 in-bounds points"));
+            }
+        }
+        for (i, f) in self.fences.iter().enumerate() {
+            if f.points.len() < 2 || !f.points.iter().all(ok_pt) {
+                return bad(format!("fence {i}: needs >= 2 in-bounds points"));
+            }
+            if !(f.height.is_finite() && f.height > 0.0) {
+                return bad(format!("fence {i}: height must be positive"));
+            }
+        }
+        for (i, p) in self.props.iter().enumerate() {
+            if !ok_pt(&p.pos) {
+                return bad(format!("prop {i}: position out of bounds"));
+            }
+        }
+        if !ok_pt(&self.spawn) || self.is_blocked(self.spawn) {
+            return bad("spawn is out of bounds or inside a building/water".to_string());
+        }
+        Ok(())
+    }
+
+    /// Stable content hash (FNV-1a over a canonical encoding). The name is included.
+    pub fn content_hash(&self) -> u64 {
+        let mut h = Hasher::new();
+        let pt = |h: &mut Hasher, p: &Vec2| {
+            h.write_f32(p.x);
+            h.write_f32(p.y);
+        };
+        h.write_bytes(self.name.as_bytes());
+        h.write_u8(0);
+        h.write_f32(self.width);
+        h.write_f32(self.height);
+        pt(&mut h, &self.spawn);
+        h.write_u64(self.buildings.len() as u64);
+        for b in &self.buildings {
+            h.write_u8(b.kind as u8);
+            h.write_f32(b.height);
+            h.write_u64(b.footprint.len() as u64);
+            b.footprint.iter().for_each(|p| pt(&mut h, p));
+        }
+        for ways in [&self.roads, &self.paths] {
+            h.write_u64(ways.len() as u64);
+            for w in ways {
+                h.write_f32(w.width);
+                h.write_u64(w.points.len() as u64);
+                w.points.iter().for_each(|p| pt(&mut h, p));
+            }
+        }
+        h.write_u64(self.areas.len() as u64);
+        for a in &self.areas {
+            h.write_u8(a.kind as u8);
+            h.write_u64(a.polygon.len() as u64);
+            a.polygon.iter().for_each(|p| pt(&mut h, p));
+        }
+        h.write_u64(self.fences.len() as u64);
+        for f in &self.fences {
+            h.write_f32(f.height);
+            h.write_u64(f.points.len() as u64);
+            f.points.iter().for_each(|p| pt(&mut h, p));
+        }
+        h.write_u64(self.props.len() as u64);
+        for p in &self.props {
+            h.write_u8(p.kind as u8);
+            pt(&mut h, &p.pos);
+        }
+        h.finish()
+    }
+}
+
+fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<Vec2> {
+    vec![Vec2::new(x0, y0), Vec2::new(x1, y0), Vec2::new(x1, y1), Vec2::new(x0, y1)]
+}
+
+/// The hand-made 200 m x 200 m test neighbourhood: a main road and a side street, six houses
+/// with yards and fences, a corner shop, a park with a pond, a footpath, bins and lamps.
+pub fn test_map() -> MapData {
+    let house = |x0, y0, x1, y1| Building {
+        kind: BuildingKind::House,
+        footprint: rect(x0, y0, x1, y1),
+        height: 7.0,
+    };
+    let yard = |x0, y0, x1, y1| Area { kind: AreaKind::Yard, polygon: rect(x0, y0, x1, y1) };
+    let bin = |x, y| Prop { kind: PropKind::Bin, pos: Vec2::new(x, y) };
+    MapData {
+        name: "test-map".to_string(),
+        width: 200.0,
+        height: 200.0,
+        spawn: Vec2::new(100.0, 60.0),
+        buildings: vec![
+            // South side of the main road (y = 100), yards behind (south of) the houses.
+            house(20.0, 70.0, 34.0, 84.0),
+            house(44.0, 70.0, 58.0, 84.0),
+            house(130.0, 70.0, 144.0, 84.0),
+            // North side.
+            house(20.0, 116.0, 34.0, 130.0),
+            house(44.0, 116.0, 58.0, 130.0),
+            house(130.0, 116.0, 144.0, 130.0),
+            Building {
+                kind: BuildingKind::Shop,
+                footprint: rect(160.0, 116.0, 180.0, 132.0),
+                height: 5.0,
+            },
+            Building {
+                kind: BuildingKind::Shed,
+                footprint: rect(24.0, 56.0, 28.0, 60.0),
+                height: 2.5,
+            },
+        ],
+        roads: vec![
+            Way { points: vec![Vec2::new(0.0, 100.0), Vec2::new(200.0, 100.0)], width: 8.0 },
+            Way { points: vec![Vec2::new(100.0, 100.0), Vec2::new(100.0, 200.0)], width: 6.0 },
+        ],
+        paths: vec![Way {
+            points: vec![Vec2::new(100.0, 96.0), Vec2::new(100.0, 40.0), Vec2::new(70.0, 20.0)],
+            width: 1.5,
+        }],
+        areas: vec![
+            yard(16.0, 40.0, 62.0, 68.0),
+            yard(126.0, 40.0, 148.0, 68.0),
+            yard(16.0, 132.0, 62.0, 150.0),
+            yard(126.0, 132.0, 148.0, 150.0),
+            Area { kind: AreaKind::Park, polygon: rect(70.0, 10.0, 125.0, 38.0) },
+            Area {
+                kind: AreaKind::Water,
+                polygon: vec![
+                    Vec2::new(90.0, 18.0),
+                    Vec2::new(105.0, 16.0),
+                    Vec2::new(108.0, 26.0),
+                    Vec2::new(95.0, 30.0),
+                ],
+            },
+        ],
+        fences: vec![
+            Fence { points: vec![Vec2::new(16.0, 40.0), Vec2::new(62.0, 40.0), Vec2::new(62.0, 68.0)], height: 1.8 },
+            Fence { points: vec![Vec2::new(126.0, 40.0), Vec2::new(148.0, 40.0), Vec2::new(148.0, 68.0)], height: 1.2 },
+        ],
+        props: vec![
+            bin(36.0, 72.0),
+            bin(60.0, 72.0),
+            bin(146.0, 72.0),
+            bin(36.0, 118.0),
+            Prop { kind: PropKind::Dumpster, pos: Vec2::new(158.0, 134.0) },
+            Prop { kind: PropKind::Bench, pos: Vec2::new(80.0, 14.0) },
+            Prop { kind: PropKind::Tree, pos: Vec2::new(115.0, 30.0) },
+            Prop { kind: PropKind::Streetlamp, pos: Vec2::new(96.0, 104.5) },
+            Prop { kind: PropKind::Streetlamp, pos: Vec2::new(40.0, 95.5) },
+            Prop { kind: PropKind::Drain, pos: Vec2::new(104.0, 96.0) },
+        ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_map_is_valid_and_hash_is_stable() {
+        let m = test_map();
+        m.validate().unwrap();
+        assert_eq!(m.content_hash(), test_map().content_hash());
+        let mut m2 = test_map();
+        m2.props[0].pos.x += 0.5;
+        assert_ne!(m.content_hash(), m2.content_hash());
+    }
+
+    #[test]
+    fn blocking() {
+        let m = test_map();
+        assert!(m.is_blocked(Vec2::new(27.0, 77.0))); // inside a house
+        assert!(m.is_blocked(Vec2::new(100.0, 22.0))); // in the pond
+        assert!(m.is_blocked(Vec2::new(-1.0, 5.0))); // off the map
+        assert!(!m.is_blocked(Vec2::new(100.0, 60.0)));
+    }
+
+    #[test]
+    fn validation_rejects_bad_maps() {
+        let mut m = test_map();
+        m.buildings[0].footprint.truncate(2);
+        assert!(matches!(m.validate(), Err(SimError::InvalidMap(_))));
+        let mut m = test_map();
+        m.spawn = Vec2::new(27.0, 77.0);
+        assert!(m.validate().is_err());
+        let mut m = test_map();
+        m.props[0].pos.x = f32::NAN;
+        assert!(m.validate().is_err());
+        let mut m = test_map();
+        m.width = 0.0;
+        assert!(m.validate().is_err());
+    }
+}

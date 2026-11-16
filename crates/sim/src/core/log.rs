@@ -1,0 +1,208 @@
+//! Action log: seed, species, map hash, every command with its tick, and the state hash
+//! after every tick. Plain text so it diffs and survives version changes.
+//!
+//! ```text
+//! pest-heist-log 1
+//! seed 42
+//! species raccoon
+//! map_hash 0123456789abcdef
+//! ticks 3
+//! c 0 move 1000 0 run
+//! c 2 skip
+//! h 00000000deadbeef      (one per tick, `ticks` lines)
+//! ```
+//! File IO is the caller's job (sim does none): use `to_text` / `parse`.
+
+use std::fmt;
+
+use crate::core::command::{Command, Gait};
+use crate::core::SimError;
+use crate::species::Species;
+use crate::step::Sim;
+
+pub const LOG_VERSION: u32 = 1;
+const MAGIC: &str = "pest-heist-log";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActionLog {
+    pub seed: u64,
+    pub species: Species,
+    pub map_hash: u64,
+    /// `(tick, command)` in the order applied; ticks are non-decreasing.
+    pub commands: Vec<(u64, Command)>,
+    /// `hashes[i]` is the state hash after stepping tick `i`.
+    pub hashes: Vec<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LogError {
+    /// Malformed text: 1-based line number and what is wrong.
+    Parse { line: usize, msg: String },
+    /// Structurally valid text with inconsistent content.
+    Invalid(String),
+}
+
+impl fmt::Display for LogError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LogError::Parse { line, msg } => write!(f, "log line {line}: {msg}"),
+            LogError::Invalid(m) => write!(f, "invalid log: {m}"),
+        }
+    }
+}
+impl std::error::Error for LogError {}
+
+impl ActionLog {
+    pub fn ticks(&self) -> u64 {
+        self.hashes.len() as u64
+    }
+
+    /// Check internal consistency: command ticks non-decreasing and within `ticks`.
+    pub fn check(&self) -> Result<(), LogError> {
+        let mut prev = 0;
+        for (t, c) in &self.commands {
+            if *t < prev {
+                return Err(LogError::Invalid(format!("command ticks go backwards at tick {t}")));
+            }
+            if *t >= self.ticks() {
+                return Err(LogError::Invalid(format!(
+                    "command at tick {t} but log has only {} ticks",
+                    self.ticks()
+                )));
+            }
+            c.validate().map_err(|e| LogError::Invalid(e.to_string()))?;
+            prev = *t;
+        }
+        Ok(())
+    }
+
+    pub fn to_text(&self) -> String {
+        let mut s = format!(
+            "{MAGIC} {LOG_VERSION}\nseed {}\nspecies {}\nmap_hash {:016x}\nticks {}\n",
+            self.seed,
+            self.species.name(),
+            self.map_hash,
+            self.hashes.len()
+        );
+        for (t, c) in &self.commands {
+            match c {
+                Command::Move { x, y, gait } => {
+                    s.push_str(&format!("c {t} move {x} {y} {}\n", gait.as_str()))
+                }
+                Command::SkipToActive => s.push_str(&format!("c {t} skip\n")),
+            }
+        }
+        for h in &self.hashes {
+            s.push_str(&format!("h {h:016x}\n"));
+        }
+        s
+    }
+
+    pub fn parse(text: &str) -> Result<ActionLog, LogError> {
+        let mut lines = text.lines().enumerate().map(|(i, l)| (i + 1, l.trim())).filter(|(_, l)| !l.is_empty());
+        let err = |line: usize, msg: &str| LogError::Parse { line, msg: msg.to_string() };
+
+        let (ln, first) = lines.next().ok_or_else(|| err(1, "empty log"))?;
+        if first != format!("{MAGIC} {LOG_VERSION}") {
+            return Err(err(ln, &format!("expected header '{MAGIC} {LOG_VERSION}'")));
+        }
+        let mut header = |key: &str| -> Result<(usize, String), LogError> {
+            let (ln, l) = lines.next().ok_or_else(|| err(0, &format!("missing '{key}' line")))?;
+            match l.split_once(' ') {
+                Some((k, v)) if k == key => Ok((ln, v.trim().to_string())),
+                _ => Err(err(ln, &format!("expected '{key} <value>'"))),
+            }
+        };
+        let (ln, v) = header("seed")?;
+        let seed = v.parse::<u64>().map_err(|_| err(ln, "bad seed"))?;
+        let (ln, v) = header("species")?;
+        let species = Species::parse(&v).ok_or_else(|| err(ln, "unknown species"))?;
+        let (ln, v) = header("map_hash")?;
+        let map_hash = u64::from_str_radix(&v, 16).map_err(|_| err(ln, "bad map_hash"))?;
+        let (ln, v) = header("ticks")?;
+        let ticks = v.parse::<usize>().map_err(|_| err(ln, "bad tick count"))?;
+
+        let mut commands = Vec::new();
+        let mut hashes = Vec::new();
+        for (ln, l) in lines {
+            let parts: Vec<&str> = l.split_whitespace().collect();
+            match parts.as_slice() {
+                ["c", t, "move", x, y, g] => {
+                    if !hashes.is_empty() {
+                        return Err(err(ln, "command after hash lines"));
+                    }
+                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
+                    let x = x.parse::<i16>().map_err(|_| err(ln, "bad x"))?;
+                    let y = y.parse::<i16>().map_err(|_| err(ln, "bad y"))?;
+                    let gait = Gait::parse(g).ok_or_else(|| err(ln, "bad gait"))?;
+                    commands.push((t, Command::Move { x, y, gait }));
+                }
+                ["c", t, "skip"] => {
+                    if !hashes.is_empty() {
+                        return Err(err(ln, "command after hash lines"));
+                    }
+                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
+                    commands.push((t, Command::SkipToActive));
+                }
+                ["h", h] => {
+                    hashes.push(u64::from_str_radix(h, 16).map_err(|_| err(ln, "bad hash"))?)
+                }
+                _ => return Err(err(ln, "unrecognised line")),
+            }
+        }
+        if hashes.len() != ticks {
+            return Err(LogError::Invalid(format!(
+                "header says {ticks} ticks but {} hashes present",
+                hashes.len()
+            )));
+        }
+        let log = ActionLog { seed, species, map_hash, commands, hashes };
+        log.check()?;
+        Ok(log)
+    }
+}
+
+/// Wraps a `Sim`, recording every successfully stepped tick into an `ActionLog`.
+/// A failed step records nothing (the sim is unchanged).
+pub struct Recorder {
+    sim: Sim,
+    log: ActionLog,
+}
+
+impl Recorder {
+    /// Start recording from a freshly built sim (tick 0).
+    pub fn new(sim: Sim) -> Result<Recorder, SimError> {
+        let species = sim.world().shared.species;
+        if sim.tick() != 0 {
+            return Err(SimError::InvalidCommand("recording must start at tick 0".into()));
+        }
+        let log = ActionLog {
+            seed: sim.seed(),
+            species,
+            map_hash: sim.map_hash(),
+            commands: Vec::new(),
+            hashes: Vec::new(),
+        };
+        Ok(Recorder { sim, log })
+    }
+
+    pub fn sim(&self) -> &Sim {
+        &self.sim
+    }
+
+    pub fn step(&mut self, commands: &[Command]) -> Result<u64, SimError> {
+        let tick = self.sim.tick();
+        let h = self.sim.step(commands)?;
+        self.log.commands.extend(commands.iter().map(|c| (tick, *c)));
+        self.log.hashes.push(h);
+        Ok(h)
+    }
+
+    pub fn log(&self) -> &ActionLog {
+        &self.log
+    }
+
+    pub fn finish(self) -> (Sim, ActionLog) {
+        (self.sim, self.log)
+    }
+}
