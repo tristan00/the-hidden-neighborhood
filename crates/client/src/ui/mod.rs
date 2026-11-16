@@ -10,6 +10,7 @@ pub mod dens;
 pub mod hud;
 pub mod humans;
 pub mod overhead;
+pub mod schemes;
 pub mod style;
 pub mod survival;
 
@@ -26,6 +27,7 @@ impl Plugin for UiPlugin {
             survival::SurvivalUiPlugin,
             crew::CrewUiPlugin,
             calls::CallsUiPlugin,
+            schemes::SchemesUiPlugin,
         ));
     }
 }

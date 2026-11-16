@@ -864,7 +864,7 @@ fn nearest_household(humans: &HumansState, at: Vec2) -> Option<usize> {
 }
 
 /// Where a role waits: the raider at the target, the rest around it so each has its own spot.
-fn post_for(map: &MapData, role: SchemeRole, target: Vec2, escape: Vec2, k: usize) -> Vec2 {
+pub fn post_for(map: &MapData, role: SchemeRole, target: Vec2, escape: Vec2, k: usize) -> Vec2 {
     let away = {
         let d = dist(target, escape).max(1e-3);
         Vec2::new((escape.x - target.x) / d, (escape.y - target.y) / d)

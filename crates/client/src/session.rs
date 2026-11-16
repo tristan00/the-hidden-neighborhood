@@ -26,6 +26,8 @@ pub struct PlayerIntent {
     pub promise: bool,
     /// One-shot: make a call from the call wheel (planned into a command against the current world).
     pub call: Option<crate::ui::calls::CallChoice>,
+    /// One-shot: a scheme command (role, pitch or split) built by the scheme planner.
+    pub scheme: Option<Command>,
 }
 
 #[derive(Resource)]
@@ -84,6 +86,9 @@ impl Session {
                 Ok(c) => cmds.push(c),
                 Err(why) => self.last_error = Some(why),
             }
+        }
+        if let Some(c) = intent.scheme.take() {
+            cmds.push(c);
         }
         intent.skip = false;
         intent.interact = false;
