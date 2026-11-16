@@ -54,6 +54,14 @@ pub enum Command {
     /// in kind), optionally relayed through the crew. The place is in decimetres. Calls only ask; animals
     /// answer late, may mishear or forget, and the player never controls them.
     Call { kind: CallKind, who: Option<EntityId>, x_dm: i32, y_dm: i32, relay: bool },
+    /// Stage a role for a crew animal in the scheme about to be pitched (`None` takes it off the draft).
+    AssignRole { who: EntityId, role: Option<crate::schemes::SchemeRole> },
+    /// Pitch the scheme `template` (index into the bundled templates) to the animals gathered around you:
+    /// the target and the escape route are places in decimetres, `signal` is the agreed alarm. Each
+    /// animal accepts or refuses (journaled); the accepted ones then carry it out live.
+    Pitch { template: u8, target_x_dm: i32, target_y_dm: i32, escape_x_dm: i32, escape_y_dm: i32, signal: crate::schemes::Signal },
+    /// Split the cached loot beside you among those who helped.
+    SplitLoot { mode: crate::loot::SplitMode },
 }
 
 impl Command {
@@ -70,6 +78,9 @@ impl Command {
             }
             Command::Call { kind, who, x_dm, y_dm, relay } => {
                 let bad = |m: &str| Err(SimError::InvalidCommand(format!("call {}: {m}", kind.word())));
+                if kind == CallKind::Send(crate::calls::Errand::Scheme) {
+                    return bad("scheme errands are issued by schemes, not by hand");
+                }
                 if kind.is_directed() != who.is_some() {
                     return bad(if who.is_some() { "only directed requests name an animal" } else { "a directed request needs an animal" });
                 }
@@ -84,7 +95,13 @@ impl Command {
                 }
                 Ok(())
             }
-            Command::SkipToActive | Command::Interact | Command::Share | Command::Promise => Ok(()),
+            Command::Pitch { target_x_dm, target_y_dm, escape_x_dm, escape_y_dm, .. } => {
+                if [target_x_dm, target_y_dm, escape_x_dm, escape_y_dm].iter().any(|v| !(0..=MAX_PLACE_DM).contains(v)) {
+                    return Err(SimError::InvalidCommand("pitch: target and escape route must be inside the map".into()));
+                }
+                Ok(())
+            }
+            Command::SkipToActive | Command::Interact | Command::Share | Command::Promise | Command::AssignRole { .. } | Command::SplitLoot { .. } => Ok(()),
         }
     }
 }

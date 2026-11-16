@@ -31,7 +31,7 @@ Data(
             shelters: [HollowTree, Attic, RoofVoid, Chimney, UnderDeck, Drain],
             humans: (stance: Bold, flight_m: 4.0),
             pets: (dogs: Avoid, cats: Ignore),
-            tricks: ["open_latch", "pry_bin_lid", "wash_food_in_water"],
+            tricks: ["open_latch", "pry_bin_lid", "wash_food_in_water", "unhook_bungee", "tip_bin", "read_bin_day"],
             regard: (opinion: Mixed, note: "Cute until the bin is open; 'trash panda'."),
         ),
         Species(
@@ -47,7 +47,7 @@ Data(
             shelters: [Burrow, UnderShed, UnderDeck, Hedge, Culvert],
             humans: (stance: Wary, flight_m: 12.0),
             pets: (dogs: Avoid, cats: Ignore),
-            tricks: ["cache_food", "tip_light_bin", "use_hearing_to_locate_prey_under_cover"],
+            tricks: ["cache_food", "tip_light_bin", "use_hearing_to_locate_prey_under_cover", "dig_under_fence", "freeze_still", "read_bin_day"],
             regard: (opinion: Mixed, note: "Loved on the doorstep, hated when the chickens go missing."),
         ),
         Species(
@@ -63,7 +63,7 @@ Data(
             shelters: [Burrow, Drain, Compost, UnderShed, WallCavity],
             humans: (stance: Skittish, flight_m: 5.0),
             pets: (dogs: Avoid, cats: Flee),
-            tricks: ["gnaw_through_bag", "follow_scent_trail", "swim_through_drain"],
+            tricks: ["gnaw_through_bag", "follow_scent_trail", "swim_through_drain", "climb_pipe", "read_bin_day"],
             regard: (opinion: Pest, note: "Everyone is sure there are more of them than there are."),
         ),
         Species(
@@ -79,7 +79,7 @@ Data(
             shelters: [UnderDeck, UnderShed, Attic, HollowTree, Burrow, Garage],
             humans: (stance: Habituated, flight_m: 3.0),
             pets: (dogs: PlayDead, cats: Bluff),
-            tricks: ["play_dead", "carry_bedding_by_tail", "climb_downpipe"],
+            tricks: ["play_dead", "carry_bedding_by_tail", "climb_downpipe", "read_bin_day"],
             regard: (opinion: Tolerated, note: "Ugly, slow, and eats ticks; folk shoo it away without much heat."),
         ),
         Species(

@@ -115,6 +115,10 @@ pub enum CrewCause {
     /// Took far more than a fair share of the loot.
     BadSplit,
     FairSplit,
+    /// A scheme it took part in came off.
+    SchemeDone,
+    /// A scheme it took part in was blown.
+    SchemeBlown,
 }
 
 impl CrewCause {
@@ -128,6 +132,8 @@ impl CrewCause {
             CrewCause::Caught => "got caught",
             CrewCause::BadSplit => "unfair split",
             CrewCause::FairSplit => "fair split",
+            CrewCause::SchemeDone => "pulled off a scheme together",
+            CrewCause::SchemeBlown => "a scheme went wrong",
         }
     }
 }
@@ -345,6 +351,8 @@ pub struct CrewState {
     pub promises: Vec<Promise>,
     /// Region code the crew was drawn from.
     pub region: String,
+    /// No animal can be met before this day: the first days are lonely (assets/data/pacing.ron).
+    pub first_contact_day: u32,
     rng: Rng,
     /// Journal entries already looked at.
     scanned: usize,
@@ -359,6 +367,7 @@ impl Default for CrewState {
             carried: None,
             promises: Vec::new(),
             region: String::new(),
+            first_contact_day: 0,
             rng: Rng::new(0),
             scanned: 0,
         }
@@ -628,7 +637,7 @@ impl CrewState {
                 });
             }
         }
-        CrewState { animals, spots, cred: 0.0, carried: None, promises: Vec::new(), region, rng, scanned: 0 }
+        CrewState { animals, spots, cred: 0.0, carried: None, promises: Vec::new(), region, first_contact_day: crate::pacing::Pacing::bundled().first_contact_day, rng, scanned: 0 }
     }
 
     pub fn animal(&self, id: EntityId) -> Option<&CrewAnimal> {
@@ -697,6 +706,10 @@ impl CrewState {
 
     /// Animals the player has come close enough to are met; awake ones nearby count as contact.
     fn meet(&mut self, shared: &mut Shared) {
+        // The first days are lonely: the crew keep their distance from a stranger (assets/data/pacing.ron).
+        if shared.clock.day < self.first_contact_day {
+            return;
+        }
         let Some(player) = shared.bodies.get(&shared.player).map(|b| b.pos) else { return };
         let hour = shared.clock.hour();
         let day = shared.clock.day;
@@ -807,6 +820,20 @@ impl CrewState {
         a.last_contact_day = day;
         Self::change_trust(shared, a, HELP_TRUST * magnitude * (1.0 - 0.5 * a.trust), CrewCause::Helped);
         Self::change_cred(shared, &mut self.cred, HELP_CRED * magnitude, CrewCause::Helped);
+        Ok(())
+    }
+
+    /// Schemes: move an animal's trust and the neighbourhood cred by the outcome of a scheme. Errors if the
+    /// animal is unknown or the numbers are not finite.
+    pub fn scheme_result(&mut self, shared: &mut Shared, who: EntityId, trust: f32, cred: f32, cause: CrewCause) -> Result<(), CrewError> {
+        if !(trust.is_finite() && cred.is_finite()) {
+            return Err(CrewError::InvalidSplit("scheme result must be finite".to_string()));
+        }
+        let i = self.animals.iter().position(|a| a.id == who).ok_or(CrewError::UnknownAnimal(who))?;
+        Self::change_trust(shared, &mut self.animals[i], trust, cause);
+        if cred != 0.0 {
+            Self::change_cred(shared, &mut self.cred, cred, cause);
+        }
         Ok(())
     }
 

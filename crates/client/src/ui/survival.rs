@@ -498,12 +498,14 @@ mod tests {
     }
 
     #[test]
-    fn a_new_player_sees_full_bars_and_a_way_to_food_and_water() {
+    fn a_new_player_starts_a_little_hungry_and_sees_a_way_to_food_and_water() {
         let sim = new_sim();
         let w = sim.world();
         for b in Bar::ALL {
             let l = bar_level(&w.modules.survival, b);
-            assert!(l > 0.99, "{b:?} starts full");
+            // Hungry and thirsty from the first tick (docs/pacing.md), but nothing is yet bad enough to warn about.
+            let (floor, ceiling) = if matches!(b, Bar::Fed | Bar::Watered) { (0.7, 0.95) } else { (0.99, 1.01) };
+            assert!(l > floor && l < ceiling, "{b:?} starts at {l}");
             assert_eq!(bar_word(l, b), "");
         }
         assert!(ailment_lines(&w.modules.survival).is_empty());

@@ -120,6 +120,7 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
                 "G  share food with a nearby animal      P  promise to bring it food",
                 "Q / E  turn camera       right-drag  orbit      wheel  zoom",
                 "Tab / M  overhead blueprint of what you know",
+                "H  pitch a scheme (T X V Y choose, 1-9 roles, Space pitch)      J / K / L  split cached loot",
                 "Esc  quit (saves the action log)",
             ];
             let watch: &[&str] = &[
