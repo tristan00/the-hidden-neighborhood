@@ -5,10 +5,11 @@
 //!   once and caching the response on disk.
 //! * Building the same extract always yields the same `MapData::content_hash()`.
 //!
-//! Procedural fill for places where OSM runs out (yards, fences, bins, ...) is a separate step
-//! that consumes this crate's output.
+//! After the import, [`fill::fill`] adds deterministic procedural fill where OSM runs out (yards,
+//! fences, sheds, decks, bins, drains, streetlights, ...) from a seed; see `fill.rs`.
 
 pub mod build;
+pub mod fill;
 pub mod fetch;
 pub mod json;
 pub mod osm;
@@ -61,23 +62,40 @@ impl std::error::Error for MapgenError {}
 
 /// Build a map from Overpass JSON text for the square centred on (lat, lon).
 pub fn build_from_overpass_json(name: &str, lat: f64, lon: f64, json: &str) -> Result<(MapData, BuildReport), MapgenError> {
+    build_from_overpass_json_seeded(name, lat, lon, json, fill::DEFAULT_SEED).map(|(m, r, _)| (m, r))
+}
+
+/// As [`build_from_overpass_json`] with an explicit fill seed; also returns what the fill added.
+pub fn build_from_overpass_json_seeded(
+    name: &str,
+    lat: f64,
+    lon: f64,
+    json: &str,
+    seed: u64,
+) -> Result<(MapData, BuildReport, fill::FillReport), MapgenError> {
     if !(lat.is_finite() && lon.is_finite() && (-85.0..=85.0).contains(&lat) && (-180.0..=180.0).contains(&lon)) {
         return Err(MapgenError::BadPlace(format!("lat/lon out of range: {lat}, {lon}")));
     }
     let osm = osm::parse(json).map_err(MapgenError::Parse)?;
     let proj = build::Projection::new(lat, lon);
-    let (map, report) = build::build_map(name, &osm, &proj, region::region_code(lat, lon), OSM_ATTRIBUTION);
+    let (mut map, report) = build::build_map(name, &osm, &proj, region::region_code(lat, lon), OSM_ATTRIBUTION);
+    let filled = fill::fill(&mut map, seed);
     map.validate().map_err(|e| MapgenError::Invalid(format!("{e:?}")))?;
-    Ok((map, report))
+    Ok((map, report, filled))
 }
 
 /// Load a bundled map by name: `test-map` or one of [`presets::PRESETS`]. Works offline.
 pub fn load_bundled(name: &str) -> Result<MapData, MapgenError> {
+    load_bundled_seeded(name, fill::DEFAULT_SEED)
+}
+
+/// As [`load_bundled`] with an explicit seed for the procedural fill.
+pub fn load_bundled_seeded(name: &str, seed: u64) -> Result<MapData, MapgenError> {
     if name == TEST_MAP_NAME {
         return Ok(sim::map::test_map());
     }
     let p = presets::find(name).ok_or_else(|| MapgenError::UnknownMap(name.to_string()))?;
-    build_from_overpass_json(p.name, p.lat, p.lon, p.data).map(|(m, _)| m)
+    build_from_overpass_json_seeded(p.name, p.lat, p.lon, p.data, seed).map(|(m, _, _)| m)
 }
 
 /// Build a map for any lat/lon. Uses the cache in `cache_dir`; fetches from Overpass only on a miss.
