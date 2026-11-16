@@ -1,3 +1,5 @@
+﻿use crate::calls::CallKind;
+use crate::core::ids::EntityId;
 use crate::core::SimError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +30,9 @@ impl Gait {
 /// Maximum magnitude of a move axis (permille of full deflection).
 pub const AXIS_MAX: i16 = 1000;
 
+/// Largest coordinate of a call's place, in decimetres (10 km).
+pub const MAX_PLACE_DM: i32 = 100_000;
+
 /// Everything a player can ask of the sim. Commands are logged with their tick.
 /// Integers only, so logs are exact and portable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +50,10 @@ pub enum Command {
     Share,
     /// Promise the nearest crew animal in reach to come back with food within a couple of days.
     Promise,
+    /// Make a call (see calls): a signal, a directed request to one animal (who, with a place and an errand
+    /// in kind), optionally relayed through the crew. The place is in decimetres. Calls only ask; animals
+    /// answer late, may mishear or forget, and the player never controls them.
+    Call { kind: CallKind, who: Option<EntityId>, x_dm: i32, y_dm: i32, relay: bool },
 }
 
 impl Command {
@@ -58,6 +67,22 @@ impl Command {
                 } else {
                     Ok(())
                 }
+            }
+            Command::Call { kind, who, x_dm, y_dm, relay } => {
+                let bad = |m: &str| Err(SimError::InvalidCommand(format!("call {}: {m}", kind.word())));
+                if kind.is_directed() != who.is_some() {
+                    return bad(if who.is_some() { "only directed requests name an animal" } else { "a directed request needs an animal" });
+                }
+                if relay && !kind.is_directed() {
+                    return bad("only directed requests can be relayed");
+                }
+                if !kind.has_place() && (x_dm != 0 || y_dm != 0) {
+                    return bad("this call names no place; x and y must be 0");
+                }
+                if x_dm.abs() > MAX_PLACE_DM || y_dm.abs() > MAX_PLACE_DM {
+                    return bad("place is out of range");
+                }
+                Ok(())
             }
             Command::SkipToActive | Command::Interact | Command::Share | Command::Promise => Ok(()),
         }

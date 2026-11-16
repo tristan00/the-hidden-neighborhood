@@ -1,4 +1,4 @@
-//! Action log: seed, species, map hash, every command with its tick, and the state hash
+﻿//! Action log: seed, species, map hash, every command with its tick, and the state hash
 //! after every tick. Plain text so it diffs and survives version changes.
 //!
 //! ```text
@@ -94,6 +94,10 @@ impl ActionLog {
                 Command::Interact => s.push_str(&format!("c {t} use\n")),
                 Command::Share => s.push_str(&format!("c {t} share\n")),
                 Command::Promise => s.push_str(&format!("c {t} promise\n")),
+                Command::Call { kind, who, x_dm, y_dm, relay } => {
+                    let who = who.map_or("-".to_string(), |w| w.0.to_string());
+                    s.push_str(&format!("c {t} call {} {who} {x_dm} {y_dm} {}\n", kind.word(), *relay as u8))
+                }
             }
         }
         for h in &self.hashes {
@@ -161,6 +165,25 @@ impl ActionLog {
                     }
                     let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
                     commands.push((t, if *word == "share" { Command::Share } else { Command::Promise }));
+                }
+                ["c", t, "call", kind, who, x, y, relay] => {
+                    if !hashes.is_empty() {
+                        return Err(err(ln, "command after hash lines"));
+                    }
+                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
+                    let kind = crate::calls::CallKind::parse(kind).ok_or_else(|| err(ln, "bad call kind"))?;
+                    let who = match *who {
+                        "-" => None,
+                        w => Some(crate::EntityId(w.parse::<u32>().map_err(|_| err(ln, "bad animal id"))?)),
+                    };
+                    let x_dm = x.parse::<i32>().map_err(|_| err(ln, "bad x"))?;
+                    let y_dm = y.parse::<i32>().map_err(|_| err(ln, "bad y"))?;
+                    let relay = match *relay {
+                        "0" => false,
+                        "1" => true,
+                        _ => return Err(err(ln, "bad relay flag")),
+                    };
+                    commands.push((t, Command::Call { kind, who, x_dm, y_dm, relay }));
                 }
                 ["h", h] => {
                     hashes.push(u64::from_str_radix(h, 16).map_err(|_| err(ln, "bad hash"))?)

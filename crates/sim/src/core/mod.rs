@@ -61,6 +61,20 @@ pub enum EventKind {
     ShareFailed { why: crate::crew::ShareFailure },
     /// The player promised a crew animal to bring food back by `due_day`.
     PromiseMade { who: crate::EntityId, due_day: u32 },
+    /// A call was made: `recipients` animals will hear it (`hops` = animals it passes through, the target included).
+    CallMade { kind: crate::calls::CallKind, recipients: u32, relayed: bool, hops: u8 },
+    /// A call went nowhere, and why.
+    CallFailed { why: crate::calls::CallFailure },
+    /// A relaying animal dropped a call on its way.
+    CallLost { at: crate::EntityId },
+    /// A call reached an animal after delay_ticks, and what it made of it.
+    CallReceived { who: crate::EntityId, kind: crate::calls::CallKind, outcome: crate::calls::CallOutcome, delay_ticks: u32, hops: u8 },
+    /// An animal finished what a call asked, `ticks` after the call was made.
+    CallDone { who: crate::EntityId, kind: crate::calls::CallKind, ticks: u32 },
+    /// An animal gave up an order it had accepted.
+    CallDropped { who: crate::EntityId, kind: crate::calls::CallKind, why: crate::calls::DropReason },
+    /// What a sent scout saw.
+    ScoutReport { who: crate::EntityId, people: u32, dogs: u32 },
     /// The run is over (death or the end of the season), with its summary.
     RunEnded(crate::survival::RunSummary),
 }

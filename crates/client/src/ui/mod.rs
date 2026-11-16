@@ -4,6 +4,7 @@
 
 use bevy::prelude::*;
 
+pub mod calls;
 pub mod crew;
 pub mod hud;
 pub mod humans;
@@ -22,6 +23,7 @@ impl Plugin for UiPlugin {
             overhead::OverheadPlugin,
             survival::SurvivalUiPlugin,
             crew::CrewUiPlugin,
+            calls::CallsUiPlugin,
         ));
     }
 }

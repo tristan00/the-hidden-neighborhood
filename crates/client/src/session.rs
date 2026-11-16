@@ -24,6 +24,8 @@ pub struct PlayerIntent {
     pub share: bool,
     /// One-shot: promise the nearest animal in reach to bring it food.
     pub promise: bool,
+    /// One-shot: make a call from the call wheel (planned into a command against the current world).
+    pub call: Option<crate::ui::calls::CallChoice>,
 }
 
 #[derive(Resource)]
@@ -76,6 +78,12 @@ impl Session {
         }
         if intent.promise {
             cmds.push(Command::Promise);
+        }
+        if let Some(choice) = intent.call.take() {
+            match crate::ui::calls::plan_call(self.rec.sim(), choice) {
+                Ok(c) => cmds.push(c),
+                Err(why) => self.last_error = Some(why),
+            }
         }
         intent.skip = false;
         intent.interact = false;

@@ -1,5 +1,5 @@
 //! Keyboard input -> `PlayerIntent`. Movement is camera-relative.
-//! WASD / arrows move, Shift runs, Ctrl or C sneaks, F eats or drinks at a source in reach, G shares food with a nearby animal, P promises it more,
+//! WASD / arrows move, Shift runs, Ctrl or C sneaks, F eats or drinks at a source in reach, G shares food with a nearby animal, P promises it more, 1-6 make calls (see ui/calls.rs),
 //! Enter sleeps until dusk when inactive.
 
 use bevy::prelude::*;
@@ -7,6 +7,7 @@ use sim::Gait;
 
 use crate::camera::CameraRig;
 use crate::session::PlayerIntent;
+use crate::ui::calls::CallChoice;
 use crate::ui::overhead::Overhead;
 use crate::Settings;
 
@@ -69,5 +70,17 @@ fn read_input(
     }
     if keys.just_pressed(KeyCode::KeyP) {
         intent.promise = true;
+    }
+    for (key, choice) in [
+        (KeyCode::Digit1, CallChoice::Warning),
+        (KeyCode::Digit2, CallChoice::Come),
+        (KeyCode::Digit3, CallChoice::EscapeRoute),
+        (KeyCode::Digit4, CallChoice::SendScout),
+        (KeyCode::Digit5, CallChoice::SendForage),
+        (KeyCode::Digit6, CallChoice::RelayScout),
+    ] {
+        if keys.just_pressed(key) {
+            intent.call = Some(choice);
+        }
     }
 }

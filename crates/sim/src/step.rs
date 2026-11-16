@@ -22,6 +22,8 @@ pub struct SimConfig {
     pub species: Species,
 }
 
+type CallArgs = (crate::calls::CallKind, Option<crate::EntityId>, i32, i32, bool);
+
 pub struct Sim {
     world: World,
     map: MapData,
@@ -46,6 +48,7 @@ impl Sim {
         let mut world = World::new(config.seed, config.species, map.spawn);
         world.modules.humans = crate::humans::HumansState::populate(&map, &mut world.shared);
         world.modules.crew = crate::crew::CrewState::populate(&map, config.seed, &mut world.shared);
+        world.modules.calls = crate::calls::CallsState::new(config.seed);
         world.modules.survival = SurvivalState::with_sources(
             &map,
             &world.modules.humans,
@@ -68,6 +71,13 @@ impl Sim {
 
     #[cfg(test)]
     pub(crate) fn world_mut(&mut self) -> &mut World {
+        &mut self.world
+    }
+
+    /// Mutable access to the world for tests and tooling that stage situations. Changes made through it are 
+    /// not commands: a Recorder does not see them and a replay will not reproduce them.
+    #[doc(hidden)]
+    pub fn world_mut_unlogged(&mut self) -> &mut World {
         &mut self.world
     }
 
@@ -98,7 +108,7 @@ impl Sim {
     /// first, then movement, then `Interact`. Errors with `RunOver` once the run has ended. Returns the state
     /// hash after the tick.
     pub fn step(&mut self, commands: &[Command]) -> Result<u64, SimError> {
-        let (mv, skip, interact, share, promise) = self.validate_commands(commands)?;
+        let (mv, skip, interact, share, promise, call) = self.validate_commands(commands)?;
         let Sim { world, map, rules, .. } = self;
         let World { shared, modules } = world;
 
@@ -131,12 +141,15 @@ impl Sim {
         if promise {
             modules.crew.promise(shared);
         }
+        if let Some((kind, who, x_dm, y_dm, relay)) = call {
+            modules.calls.call(shared, map, &modules.crew, kind, who, (x_dm, y_dm), relay);
+        }
         step_survival(&mut modules.survival, shared, map, rules, gait_used);
         step_humans(&mut modules.humans, shared, map);
         resolve_captures(&mut modules.survival, shared, map, rules, &mut modules.humans);
         step_dens(&mut modules.dens, shared, map);
-        step_crew(&mut modules.crew, shared, map, &modules.humans);
-        step_calls(&mut modules.calls, shared, map);
+        step_crew(&mut modules.crew, shared, map, &modules.humans, &modules.calls);
+        step_calls(&mut modules.calls, shared, map, &mut modules.crew, &modules.humans);
         step_schemes(&mut modules.schemes, shared, map);
         step_loot(&mut modules.loot, shared, map);
         step_sabotage(&mut modules.sabotage, shared, map);
@@ -151,7 +164,7 @@ impl Sim {
     fn validate_commands(
         &self,
         commands: &[Command],
-    ) -> Result<(Option<(i16, i16, Gait)>, bool, bool, bool, bool), SimError> {
+    ) -> Result<(Option<(i16, i16, Gait)>, bool, bool, bool, bool, Option<CallArgs>), SimError> {
         if self.world.modules.survival.ended.is_some() {
             return Err(SimError::RunOver);
         }
@@ -160,6 +173,7 @@ impl Sim {
         let mut interact = false;
         let mut share = false;
         let mut promise = false;
+        let mut call = None;
         for c in commands {
             c.validate()?;
             match *c {
@@ -192,6 +206,20 @@ impl Sim {
                     }
                     share = true;
                 }
+                Command::Call { kind, who, x_dm, y_dm, relay } => {
+                    if kind.has_place() {
+                        let (x, y) = (x_dm as f32 / 10.0, y_dm as f32 / 10.0);
+                        if x < 0.0 || y < 0.0 || x > self.map.width || y > self.map.height {
+                            return Err(SimError::InvalidCommand(format!(
+                                "call {}: place ({x:.1}, {y:.1}) is outside the map",
+                                kind.word()
+                            )));
+                        }
+                    }
+                    if call.replace((kind, who, x_dm, y_dm, relay)).is_some() {
+                        return Err(SimError::InvalidCommand("more than one Call in a tick".into()));
+                    }
+                }
                 Command::Promise => {
                     if promise {
                         return Err(SimError::InvalidCommand("more than one Promise in a tick".into()));
@@ -200,7 +228,7 @@ impl Sim {
                 }
             }
         }
-        Ok((mv, skip, interact, share, promise))
+        Ok((mv, skip, interact, share, promise, call))
     }
 }
 
