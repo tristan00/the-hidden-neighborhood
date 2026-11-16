@@ -202,6 +202,8 @@ pub enum RunOutcome {
     Died(DeathCause),
     /// The last day of the season passed with the animal alive.
     SeasonComplete,
+    /// The crew pushed out the last holdouts: the neighbourhood is theirs.
+    Takeover,
 }
 
 /// The summary shown when the run ends.
@@ -644,6 +646,12 @@ impl SurvivalState {
         };
         shared.journal.push(Event { tick: shared.tick, kind: EventKind::RunEnded(summary.clone()) });
         self.ended = Some(summary);
+    }
+
+    /// Ends the run in victory: the takeover succeeded (see `sabotage`).
+    pub fn end_takeover(&mut self, shared: &mut Shared) {
+        let day = shared.clock.day;
+        self.end(shared, RunOutcome::Takeover, day);
     }
 
     /// Ends the run with `SeasonComplete` once the configured number of days has passed.
@@ -1137,6 +1145,7 @@ impl StateHash for SurvivalState {
                 h.write_u32(s.captures);
                 match s.outcome {
                     RunOutcome::SeasonComplete => h.write_u8(255),
+                    RunOutcome::Takeover => h.write_u8(254),
                     RunOutcome::Died(c) => h.write_u8(c as u8),
                 }
             }

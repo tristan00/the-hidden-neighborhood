@@ -81,6 +81,8 @@ pub enum EventKind {
     TrickLearned { trick: String },
     /// Scheme pitching, execution, loot, caches and splits (see `schemes`, `loot`).
     Scheme(crate::schemes::SchemeEvent),
+    /// Sabotage, sweeps, meetings, moving out and the takeover (see `sabotage`).
+    Sabotage(crate::sabotage::SabotageEvent),
     /// The run is over (death or the end of the season), with its summary.
     RunEnded(crate::survival::RunSummary),
 }

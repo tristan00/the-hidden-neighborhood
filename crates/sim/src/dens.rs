@@ -422,6 +422,46 @@ impl DensState {
         Ok(id)
     }
 
+    /// A household left `building` for good (sabotage, see `sabotage`): the empty home becomes a den nobody
+    /// can discover or clear, whose territory spreads like any owned den. An earlier den on the same site
+    /// (even a cleared one) is reclaimed. Returns the den id.
+    pub fn adopt_vacant(&mut self, journal: &mut Vec<Event>, tick: u64, day: u32, building: usize, pos: Vec2) -> u32 {
+        let key = SiteKey { kind: SiteKind::Building, index: building as u32 };
+        if let Some(d) = self.dens.iter_mut().find(|d| d.site == key) {
+            d.state = DenState::Owned;
+            d.household = None;
+            d.cleared = None;
+            d.evidence = 0;
+            d.claimed_day = day;
+            d.reach = 0;
+            let id = d.id;
+            journal.push(Event { tick, kind: EventKind::Den(DenEvent::Claimed { den: id, shelter: d.shelter }) });
+            return id;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        self.dens.push(Den {
+            id,
+            site: key,
+            shelter: Shelter::Attic,
+            pos,
+            household: None,
+            state: DenState::Owned,
+            claimed_day: day,
+            nights: 0,
+            improvements: 0,
+            evidence: 0,
+            crew: 0,
+            rest_ticks: 0,
+            discovered_day: 0,
+            cleared: None,
+            reach: 0,
+            used_today: false,
+        });
+        journal.push(Event { tick, kind: EventKind::Den(DenEvent::Claimed { den: id, shelter: Shelter::Attic }) });
+        id
+    }
+
     /// A crew animal standing at `pos` settles in the nearest owned den within `SETTLE_RANGE` that has room.
     /// Errors (never silently) if there is no such den. Returns the den id.
     pub fn settle_crew(&mut self, journal: &mut Vec<Event>, tick: u64, pos: Vec2) -> Result<u32, SimError> {

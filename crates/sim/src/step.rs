@@ -50,6 +50,7 @@ impl Sim {
         world.modules.crew = crate::crew::CrewState::populate(&map, config.seed, &mut world.shared);
         world.modules.calls = crate::calls::CallsState::new(config.seed);
         world.modules.loot = crate::loot::LootState::new(config.seed);
+        world.modules.sabotage = crate::sabotage::SabotageState::populate(&world.modules.humans);
         world.modules.survival = SurvivalState::with_sources(
             &map,
             &world.modules.humans,
@@ -171,6 +172,13 @@ impl Sim {
                         .expect("validated before the tick");
                 }
                 Command::SplitLoot { mode } => modules.loot.split(shared, &mut modules.crew, mode),
+                Command::Sabotage { kind, household } => {
+                    modules
+                        .sabotage
+                        .sabotage(shared, &mut modules.humans, &mut modules.dens, kind, household)
+                        .expect("validated before the tick");
+                }
+                Command::Takeover => modules.sabotage.start_takeover(shared).expect("validated before the tick"),
                 _ => {}
             }
         }
@@ -192,7 +200,9 @@ impl Sim {
             step_schemes(&mut modules.schemes, &mut cx);
         }
         step_loot(&mut modules.loot, shared, &mut modules.crew, &mut modules.calls, &modules.schemes);
-        step_sabotage(&mut modules.sabotage, shared, map);
+        if step_sabotage(&mut modules.sabotage, shared, map, &mut modules.humans, &mut modules.dens, &modules.crew) {
+            modules.survival.end_takeover(shared);
+        }
         step_tricks(&mut modules.tricks, shared, map, &modules.crew);
         shared.clock.advance();
         shared.tick += 1;
@@ -217,6 +227,8 @@ impl Sim {
         let mut scheme_cmds = Vec::new();
         let mut pitched = false;
         let mut split = false;
+        let mut sabotaged = false;
+        let mut takeover = false;
         for c in commands {
             c.validate()?;
             match *c {
@@ -291,6 +303,22 @@ impl Sim {
                         return Err(SimError::InvalidCommand("more than one SplitLoot in a tick".into()));
                     }
                     split = true;
+                    scheme_cmds.push(*c);
+                }
+                Command::Sabotage { kind, household } => {
+                    if sabotaged {
+                        return Err(SimError::InvalidCommand("more than one Sabotage in a tick".into()));
+                    }
+                    sabotaged = true;
+                    self.world.modules.sabotage.check(&self.world.shared, &self.world.modules.humans, kind, household)?;
+                    scheme_cmds.push(*c);
+                }
+                Command::Takeover => {
+                    if takeover {
+                        return Err(SimError::InvalidCommand("more than one Takeover in a tick".into()));
+                    }
+                    takeover = true;
+                    self.world.modules.sabotage.check_takeover()?;
                     scheme_cmds.push(*c);
                 }
                 Command::Promise => {
