@@ -7,7 +7,7 @@ Read `docs/VISION.md` first. This file documents the APIs that exist now and how
 | crate | role |
 |---|---|
 | `crates/sim` | Deterministic sim. **Zero dependencies** (enforced by `crates/sim/tests/purity.rs`): no engine, wall clock, OS randomness, file IO or `HashMap`. |
-| `crates/mapgen` | Produces `sim::map::MapData`. Stub: `load_bundled("test-map")`. |
+| `crates/mapgen` | Produces `sim::map::MapData` from OSM: `load_bundled(name)` (offline, 6 bundled presets + `test-map`), `map_for_latlon(lat, lon, cache_dir)` (Overpass, cached). CLI `mapgen preview <name> out.png`. See `docs/maps/PROVENANCE.md`. No procedural fill yet. |
 | `crates/client` | Package and binary `pest_heist` (Bevy 0.20). Windowed game; `--headless` runs the scripted walk with no window. |
 | `crates/replay` | Library + CLI `replay <log> [--map NAME]`; verifies every per-tick hash. |
 
@@ -104,3 +104,29 @@ Every client feature is a Bevy `Plugin` in its own file, registered in `main.rs`
 5. New species need a model: add an arm in `models.rs::spec_for_species`; `every_species_in_the_data_has_a_model`
    fails until you do. New static map things go in `world_mesh.rs` (merged geometry, never one entity per object).
 6. Non-UI client features (audio, new render layers) follow the same shape: own file, own plugin, one line in `main.rs`.
+
+## Humans, pets and perception (`sim::humans`, `client/ui/humans.rs`)
+
+* `Sim::new` calls `HumansState::populate`: one household per `BuildingKind::House` (door on the road side, kerb point,
+  nearest unclaimed bin within 20 m, nearest yard, dog-walk turnaround). Roles (commuter, night shift, student,
+  late smoker, homebody), dog/cat ownership and a +-15 min personal `jitter` are drawn from the sim RNG once, at creation.
+* **Routines** are `Slot { from, to, activity, days }` lists (first match wins; day 1 = Monday): work/school (`Away`),
+  `Sleep`, `DogWalk` (the dog follows), `Smoke`, weekend `Bbq` in the yard, `BinOut` Wednesday evening / `BinIn` Thursday
+  morning (`Household::bin_out`, `bin_pos()` is where a raider finds the bin). Walkers route round buildings and water
+  (`nav::find_path`). Because a game hour is 18 real seconds, routine walkers move at `ROUTINE_SPEED` (3 m/s).
+  A `SkipToActive` calls `HumansState::settle`, which snaps everyone to their routine and applies skipped bin chores.
+* **Pets**: dogs roam their yard (out 06-22), cats prowl radius 25 m around the door (out 17-07). Chases are leashed to
+  the territory (+6 m); a chasing dog barks, a cat hisses (both are noise events other humans hear).
+* **Perception** (`perception.rs`): `light_at` = ambient (day/dusk/night) + streetlamp pools + lit windows. Vision needs
+  range, cone, no building in between and `light * gait visibility * (1 - d/range) >= VISION_FLOOR`; cats and dogs have
+  night gain. Hearing compares a `Noise { pos, radius }` to distance (x listener hearing, x0.4 indoors); the player's
+  footsteps are noise events (walk 4 m, run 9 m, sneak silent). Dogs (14 m) and cats (5 m) also smell, through walls and dark.
+* **States**: awareness accumulates while sensed (curious >= 0.3, chasing >= 1.0), decays after 1 s unsensed; curious ->
+  searching after 3 s without a sense, searching -> unaware after 10 s, chasing -> searching after 5 s. There is no
+  randomness in perception: same inputs, same reaction. `Human::tell()` / `Pet::tell()` give the readable tell.
+* **Journal**: `AlertChanged`, `PlayerCaught` (a chasing human reached the player; consequences are for other modules),
+  `RouteFailed` (never silent when a goal is unreachable).
+* Other modules make noise with `HumansState::emit_noise(pos, radius, source)` (validated, returns `SimError`).
+* **Client**: `ui/humans.rs` draws every human/pet (hidden while indoors/away), a bobbing glowing marker (yellow curious,
+  orange searching, red chasing) and a hand-written note beside them. `figures(&World)` is the testable view.
+* Not here yet: incident memory per location/species and adaptive defences (bin bungee, motion lights, ...).

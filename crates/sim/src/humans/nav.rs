@@ -1,0 +1,217 @@
+//! Geometry and path finding for walkers: segment tests, nearest points and a small
+//! visibility-graph shortest path around buildings and water. Deterministic (no unordered
+//! collections; ties broken by index).
+
+use crate::map::{AreaKind, MapData, Vec2};
+
+pub fn dist(a: Vec2, b: Vec2) -> f32 {
+    ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
+}
+
+pub fn centroid(poly: &[Vec2]) -> Vec2 {
+    let n = poly.len().max(1) as f32;
+    Vec2::new(poly.iter().map(|p| p.x).sum::<f32>() / n, poly.iter().map(|p| p.y).sum::<f32>() / n)
+}
+
+fn cross(o: Vec2, a: Vec2, b: Vec2) -> f32 {
+    (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+}
+
+/// Proper crossing of segments ab and cd.
+pub fn segments_intersect(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> bool {
+    let (d1, d2, d3, d4) = (cross(c, d, a), cross(c, d, b), cross(a, b, c), cross(a, b, d));
+    d1 != 0.0 && d2 != 0.0 && d3 != 0.0 && d4 != 0.0 && (d1 > 0.0) != (d2 > 0.0) && (d3 > 0.0) != (d4 > 0.0)
+}
+
+pub fn point_in_polygon(p: Vec2, poly: &[Vec2]) -> bool {
+    let mut inside = false;
+    let mut j = poly.len() - 1;
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[j]);
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+pub fn segment_crosses_polygon(a: Vec2, b: Vec2, poly: &[Vec2]) -> bool {
+    if point_in_polygon(a, poly) || point_in_polygon(b, poly) {
+        return true;
+    }
+    (0..poly.len()).any(|i| segments_intersect(a, b, poly[i], poly[(i + 1) % poly.len()]))
+}
+
+/// Closest point to `p` on the segment ab.
+pub fn nearest_on_segment(p: Vec2, a: Vec2, b: Vec2) -> Vec2 {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let l2 = dx * dx + dy * dy;
+    if l2 <= f32::EPSILON {
+        return a;
+    }
+    let t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / l2).clamp(0.0, 1.0);
+    Vec2::new(a.x + dx * t, a.y + dy * t)
+}
+
+/// Closest point to `p` on an open polyline (or closed ring if `closed`); `None` if empty.
+pub fn nearest_on_polyline(p: Vec2, pts: &[Vec2], closed: bool) -> Option<Vec2> {
+    let n = pts.len();
+    if n == 0 {
+        return None;
+    }
+    if n == 1 {
+        return Some(pts[0]);
+    }
+    let segs = if closed { n } else { n - 1 };
+    let mut best: Option<(f32, Vec2)> = None;
+    for i in 0..segs {
+        let q = nearest_on_segment(p, pts[i], pts[(i + 1) % n]);
+        let d = dist(p, q);
+        if best.map_or(true, |(bd, _)| d < bd) {
+            best = Some((d, q));
+        }
+    }
+    best.map(|(_, q)| q)
+}
+
+/// Obstacle polygons for walkers: buildings and water.
+fn obstacles(map: &MapData) -> impl Iterator<Item = &[Vec2]> {
+    map.buildings
+        .iter()
+        .map(|b| b.footprint.as_slice())
+        .chain(map.areas.iter().filter(|a| a.kind == AreaKind::Water).map(|a| a.polygon.as_slice()))
+}
+
+/// Straight segment is walkable: both ends free and no obstacle crossed.
+pub fn clear_segment(map: &MapData, a: Vec2, b: Vec2) -> bool {
+    !map.is_blocked(a) && !map.is_blocked(b) && !obstacles(map).any(|p| segment_crosses_polygon(a, b, p))
+}
+
+/// Whether a building blocks sight between a and b (water does not).
+pub fn sight_blocked(map: &MapData, a: Vec2, b: Vec2) -> bool {
+    map.buildings.iter().any(|bd| segment_crosses_polygon(a, b, &bd.footprint))
+}
+
+/// Corners of an obstacle pushed `margin` metres outward from its centroid.
+fn inflated_corners(poly: &[Vec2], margin: f32) -> Vec<Vec2> {
+    let c = centroid(poly);
+    poly.iter()
+        .map(|p| {
+            let (dx, dy) = (p.x - c.x, p.y - c.y);
+            let l = (dx * dx + dy * dy).sqrt().max(1e-3);
+            Vec2::new(p.x + dx / l * margin, p.y + dy / l * margin)
+        })
+        .collect()
+}
+
+/// Shortest walkable route from `a` to `b` as waypoints (excluding `a`, including `b`).
+/// `None` if no route exists or an end is blocked. A single waypoint when the line is clear.
+pub fn find_path(map: &MapData, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
+    if map.is_blocked(a) || map.is_blocked(b) {
+        return None;
+    }
+    if clear_segment(map, a, b) {
+        return Some(vec![b]);
+    }
+    let (minx, maxx) = (a.x.min(b.x) - 20.0, a.x.max(b.x) + 20.0);
+    let (miny, maxy) = (a.y.min(b.y) - 20.0, a.y.max(b.y) + 20.0);
+    let mut nodes = vec![a, b];
+    for poly in obstacles(map) {
+        for c in inflated_corners(poly, 0.8) {
+            if c.x >= minx && c.x <= maxx && c.y >= miny && c.y <= maxy && !map.is_blocked(c) {
+                nodes.push(c);
+            }
+        }
+    }
+    let n = nodes.len();
+    let mut best = vec![f32::INFINITY; n];
+    let mut prev = vec![usize::MAX; n];
+    let mut done = vec![false; n];
+    best[0] = 0.0;
+    loop {
+        let mut u = usize::MAX;
+        for i in 0..n {
+            if !done[i] && best[i].is_finite() && (u == usize::MAX || best[i] < best[u]) {
+                u = i;
+            }
+        }
+        if u == usize::MAX || u == 1 {
+            break;
+        }
+        done[u] = true;
+        for v in 0..n {
+            if done[v] {
+                continue;
+            }
+            let d = best[u] + dist(nodes[u], nodes[v]);
+            if d < best[v] && clear_segment(map, nodes[u], nodes[v]) {
+                best[v] = d;
+                prev[v] = u;
+            }
+        }
+    }
+    if !best[1].is_finite() {
+        return None;
+    }
+    let mut path = vec![b];
+    let mut cur = prev[1];
+    while cur != 0 {
+        path.push(nodes[cur]);
+        cur = prev[cur];
+    }
+    path.reverse();
+    Some(path)
+}
+
+/// Move `pos` toward `target` by at most `step` metres, sliding along obstacles.
+/// Returns the new position and whether it moved.
+pub fn step_toward(map: &MapData, pos: Vec2, target: Vec2, step: f32) -> (Vec2, bool) {
+    let d = dist(pos, target);
+    if d <= 1e-4 {
+        return (pos, false);
+    }
+    let k = (step / d).min(1.0);
+    let full = Vec2::new(pos.x + (target.x - pos.x) * k, pos.y + (target.y - pos.y) * k);
+    for p in [full, Vec2::new(full.x, pos.y), Vec2::new(pos.x, full.y)] {
+        if p != pos && !map.is_blocked(p) {
+            return (p, true);
+        }
+    }
+    (pos, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::map::test_map;
+
+    #[test]
+    fn routes_around_a_house() {
+        let m = test_map();
+        let a = Vec2::new(27.0, 90.0);
+        let b = Vec2::new(27.0, 60.0);
+        assert!(!clear_segment(&m, a, b));
+        let p = find_path(&m, a, b).expect("route exists");
+        assert!(p.len() >= 2);
+        let mut cur = a;
+        for w in &p {
+            assert!(clear_segment(&m, cur, *w));
+            cur = *w;
+        }
+        assert_eq!(cur, b);
+    }
+
+    #[test]
+    fn blocked_end_has_no_route() {
+        let m = test_map();
+        assert!(find_path(&m, Vec2::new(27.0, 77.0), Vec2::new(27.0, 60.0)).is_none());
+    }
+
+    #[test]
+    fn sight_blocked_by_building_not_by_open_ground() {
+        let m = test_map();
+        assert!(sight_blocked(&m, Vec2::new(27.0, 90.0), Vec2::new(27.0, 60.0)));
+        assert!(!sight_blocked(&m, Vec2::new(50.0, 100.0), Vec2::new(70.0, 100.0)));
+    }
+}

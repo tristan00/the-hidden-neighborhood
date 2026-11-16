@@ -142,6 +142,8 @@ fn lerp2(a: MapVec2, b: MapVec2, t: f32) -> MapVec2 {
 fn wall_palette(kind: BuildingKind) -> &'static [(u8, u8, u8)] {
     match kind {
         BuildingKind::House => &[(168, 96, 80), (206, 184, 150), (140, 160, 138), (150, 160, 178), (214, 170, 96), (178, 128, 104)],
+        BuildingKind::Terrace => &[(160, 92, 76), (176, 120, 96), (140, 110, 100), (190, 160, 130)],
+        BuildingKind::School => &[(176, 140, 110), (150, 120, 100), (190, 170, 130)],
         BuildingKind::Apartments => &[(150, 118, 106), (176, 168, 156), (120, 130, 150), (160, 134, 108)],
         BuildingKind::Shop => &[(200, 150, 94), (170, 100, 92), (120, 148, 156), (204, 190, 150)],
         BuildingKind::Restaurant => &[(176, 90, 80), (126, 108, 148), (198, 152, 90)],
@@ -537,8 +539,17 @@ pub fn build(map: &MapData) -> StaticWorld {
             l.flat.joint(*q, w.width, 0.035);
         }
     }
-    for w in &map.roads {
+    for w in map.roads.iter().chain(&map.alleys) {
         road(&mut chunks, w);
+    }
+    for w in &map.railways {
+        for seg in w.points.windows(2) {
+            for (p, q) in sub_segments(seg[0], seg[1], 40.0) {
+                let l = chunks.at(lerp2(p, q, 0.5));
+                l.flat.colour(rgb(70, 66, 62));
+                l.flat.strip(&[p, q], w.width.max(2.5), 0.04);
+            }
+        }
     }
     for (i, b) in map.buildings.iter().enumerate() {
         building(&mut chunks, b, i, &map.roads);
@@ -571,6 +582,10 @@ mod tests {
             buildings: vec![],
             roads: vec![],
             paths: vec![],
+            alleys: vec![],
+            railways: vec![],
+            region: String::new(),
+            attribution: String::new(),
             areas: vec![],
             fences: vec![],
             props: vec![],

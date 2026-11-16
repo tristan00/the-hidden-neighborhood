@@ -100,7 +100,14 @@ fn update_hud(
 
     // Announce each "slept through the day" journal entry once.
     for e in w.shared.journal.iter().skip(*seen) {
-        let EventKind::DaySkipped { from_day, to_day, ticks } = &e.kind;
+        if let EventKind::DefenceAdded { household, place, defence } = &e.kind {
+            *toast = Some((
+                format!("House {household} remembers the {}: they put up {}.", place.label(), defence.label()),
+                time.elapsed_secs() + 5.0,
+            ));
+            continue;
+        }
+        let EventKind::DaySkipped { from_day, to_day, ticks } = &e.kind else { continue };
         let hours = ticks / 360;
         *toast = Some((
             format!("Slept {hours} hours through the daylight (day {from_day} to day {to_day}). Dusk again."),
