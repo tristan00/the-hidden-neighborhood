@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use bevy::app::{AppExit, OnAppExitSystems};
 use bevy::prelude::*;
 use sim::map::Vec2 as MapVec2;
-use sim::{Command, Gait, Recorder, Sim, SimConfig, TICKS_PER_SECOND};
+use mapgen::place::RunNote;
+use sim::{ActionLog, Command, Gait, Recorder, Sim, SimConfig, TICKS_PER_SECOND};
 
 use crate::Settings;
 
@@ -26,6 +27,27 @@ pub struct PlayerIntent {
     pub promise: bool,
     /// One-shot: make a call from the call wheel (planned into a command against the current world).
     pub call: Option<crate::ui::calls::CallChoice>,
+    /// One-shot: a scheme command (role, pitch or split) built by the scheme planner.
+    pub scheme: Option<Command>,
+}
+
+/// Where a replay of a saved log stands.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReplayStatus {
+    Playing,
+    /// Every logged tick was re-simulated and every state hash matched.
+    Verified,
+    /// The state differed from the recording at `tick` (the replay stops there).
+    Diverged { tick: u64, expected: u64, actual: u64 },
+}
+
+/// Replay mode: the sim is driven by a saved action log instead of the keyboard.
+pub struct ReplayState {
+    pub log: ActionLog,
+    next: usize,
+    pub status: ReplayStatus,
+    pub name: String,
+    pub place: String,
 }
 
 #[derive(Resource)]
@@ -41,9 +63,33 @@ pub struct Session {
     pub last_error: Option<String>,
     pub log_path: PathBuf,
     pub saved: bool,
+    /// What a menu-started run was built from, saved beside the log so it can be replayed.
+    pub note: Option<RunNote>,
+    pub replay: Option<ReplayState>,
 }
 
 impl Session {
+    /// Build the session for this launch (a fresh run, a menu-chosen place, or a log to replay).
+    pub fn new(settings: &Settings) -> Result<Session, String> {
+        let (map, config, replay, note, log_path) = start_run(settings)?;
+        let sim = Sim::new(config, map).map_err(|e| e.to_string())?;
+        let spawn = sim.map().spawn;
+        let rec = Recorder::new(sim).expect("fresh sim starts at tick 0");
+        Ok(Session {
+            rec,
+            prev: spawn,
+            cur: spawn,
+            heading: MapVec2::new(0.0, 1.0),
+            gait: None,
+            last_error: None,
+            log_path,
+            // A replay re-records itself; never write that over anything.
+            saved: replay.is_some(),
+            note,
+            replay,
+        })
+    }
+
     pub fn sim(&self) -> &Sim {
         self.rec.sim()
     }
@@ -58,7 +104,52 @@ impl Session {
         self.sim().is_over()
     }
 
+    /// One replay tick: feed the logged commands for this tick and compare the state hash.
+    fn replay_tick(&mut self) {
+        self.gait = None;
+        let tick = self.rec.sim().tick();
+        let Some(r) = self.replay.as_mut() else { return };
+        if r.status != ReplayStatus::Playing {
+            return;
+        }
+        if tick >= r.log.ticks() {
+            r.status = ReplayStatus::Verified;
+            return;
+        }
+        let start = r.next;
+        while r.next < r.log.commands.len() && r.log.commands[r.next].0 == tick {
+            r.next += 1;
+        }
+        let cmds: Vec<Command> = r.log.commands[start..r.next].iter().map(|(_, c)| *c).collect();
+        let expected = r.log.hashes[tick as usize];
+        self.prev = self.cur;
+        match self.rec.step(&cmds) {
+            Ok(actual) if actual == expected => {
+                if tick + 1 == r.log.ticks() {
+                    r.status = ReplayStatus::Verified;
+                }
+            }
+            Ok(actual) => r.status = ReplayStatus::Diverged { tick, expected, actual },
+            Err(e) => {
+                self.last_error = Some(e.to_string());
+                r.status = ReplayStatus::Diverged { tick, expected, actual: 0 };
+            }
+        }
+        let w = self.rec.sim().world();
+        let b = &w.shared.bodies[&w.shared.player];
+        self.cur = b.pos;
+        self.heading = b.heading;
+        if let Some(Command::Move { gait, .. }) = cmds.iter().find(|c| matches!(c, Command::Move { .. })) {
+            self.gait = Some(*gait);
+        }
+    }
+
     fn tick_once(&mut self, intent: &mut PlayerIntent) {
+        if self.replay.is_some() {
+            *intent = PlayerIntent::default();
+            self.replay_tick();
+            return;
+        }
         if self.is_over() {
             // Nothing more to step; the survival UI shows the run summary.
             *intent = PlayerIntent::default();
@@ -84,6 +175,9 @@ impl Session {
                 Ok(c) => cmds.push(c),
                 Err(why) => self.last_error = Some(why),
             }
+        }
+        if let Some(c) = intent.scheme.take() {
+            cmds.push(c);
         }
         intent.skip = false;
         intent.interact = false;
@@ -117,6 +211,10 @@ impl Session {
         }
         std::fs::write(&self.log_path, self.rec.log().to_text())
             .map_err(|e| format!("{}: {e}", self.log_path.display()))?;
+        if let Some(note) = &self.note {
+            let p = RunNote::path_for(&self.log_path);
+            std::fs::write(&p, note.to_text()).map_err(|e| format!("{}: {e}", p.display()))?;
+        }
         self.saved = true;
         Ok(self.log_path.clone())
     }
@@ -131,21 +229,7 @@ impl Plugin for SessionPlugin {
             eprintln!("pest_heist: {e}");
             std::process::exit(2);
         };
-        let map = mapgen::load_bundled(&settings.map).unwrap_or_else(|e| fail(e.to_string()));
-        let sim = Sim::new(SimConfig { seed: settings.seed, species: settings.species }, map)
-            .unwrap_or_else(|e| fail(e.to_string()));
-        let spawn = sim.map().spawn;
-        let rec = Recorder::new(sim).expect("fresh sim starts at tick 0");
-        app.insert_resource(Session {
-            rec,
-            prev: spawn,
-            cur: spawn,
-            heading: MapVec2::new(0.0, 1.0),
-            gait: None,
-            last_error: None,
-            log_path: settings.log_path.clone(),
-            saved: false,
-        })
+        app.insert_resource(Session::new(&settings).unwrap_or_else(|e| fail(e)))
         .init_resource::<PlayerIntent>()
         .insert_resource(Time::<Fixed>::from_hz(TICKS_PER_SECOND as f64))
         .add_systems(FixedUpdate, step_sim)
@@ -172,5 +256,113 @@ fn save_log_on_exit(mut exits: MessageReader<AppExit>, mut session: ResMut<Sessi
     match session.save_log() {
         Ok(p) => println!("action log saved to {} ({} ticks)", p.display(), session.rec.log().ticks()),
         Err(e) => eprintln!("pest_heist: could not save action log: {e}"),
+    }
+}
+
+type Started = (sim::map::MapData, SimConfig, Option<ReplayState>, Option<RunNote>, PathBuf);
+
+/// Build the map and sim settings for this launch: replay a saved log, start a menu-chosen place,
+/// or load a bundled map by name.
+fn start_run(settings: &Settings) -> Result<Started, String> {
+    if let Some(path) = &settings.replay {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let log = ActionLog::parse(&text).map_err(|e| e.to_string())?;
+        let note = RunNote::read_for(path);
+        let (map, place) = mapgen::place::map_for_log(note.as_ref(), log.seed, log.map_hash, &settings.cache_dir)
+            .map_err(|e| e.to_string())?;
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let state = ReplayState { place: place.title(), name, log: log.clone(), next: 0, status: ReplayStatus::Playing };
+        let config = SimConfig { seed: log.seed, species: log.species };
+        return Ok((map, config, Some(state), None, path.clone()));
+    }
+    let config = SimConfig { seed: settings.seed, species: settings.species };
+    if let Some(place) = &settings.place {
+        let map = place.build(settings.seed, &settings.cache_dir).map_err(|e| e.to_string())?;
+        let note = RunNote { place: place.clone(), seed: settings.seed };
+        return Ok((map, config, None, Some(note), settings.log_path.clone()));
+    }
+    let map = mapgen::load_bundled(&settings.map).map_err(|e| e.to_string())?;
+    Ok((map, config, None, None, settings.log_path.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use sim::species::Species;
+
+    fn settings(place: Option<mapgen::place::PlaceSpec>, seed: u64, log: &Path) -> Settings {
+        let mut s = Settings::test_defaults();
+        s.place = place;
+        s.seed = seed;
+        s.log_path = log.to_path_buf();
+        s
+    }
+
+    /// The whole menu promise: a run started on a place + seed can be saved and replayed from the log alone.
+    #[test]
+    fn saved_run_log_replays_on_its_own_map_for_every_species() {
+        use mapgen::place::PlaceSpec;
+        let dir = std::env::temp_dir().join(format!("pest_heist_menu_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (i, (place, species)) in [
+            ("toronto-annex", Species::Raccoon),
+            ("melbourne-fitzroy", Species::Possum),
+            ("london-hackney", Species::Hedgehog),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let log_path = dir.join(format!("run{i}.log"));
+            let mut s = settings(Some(PlaceSpec::Preset(place.into())), 40 + i as u64, &log_path);
+            s.species = species;
+            let mut play = Session::new(&s).unwrap();
+            let mut intent = PlayerIntent { movement: Some((700, 300, Gait::Walk)), ..Default::default() };
+            for t in 0..160 {
+                if t == 80 {
+                    intent.movement = Some((-500, 800, Gait::Run));
+                }
+                play.tick_once(&mut intent);
+            }
+            play.save_log().unwrap();
+            let final_hash = *play.rec.log().hashes.last().unwrap();
+
+            let mut r = settings(None, 1, &log_path);
+            r.replay = Some(log_path.clone());
+            let mut watch = Session::new(&r).unwrap();
+            assert_eq!(watch.sim().map_hash(), play.sim().map_hash(), "{place}: same map");
+            for _ in 0..200 {
+                watch.tick_once(&mut PlayerIntent::default());
+            }
+            assert_eq!(watch.replay.as_ref().unwrap().status, ReplayStatus::Verified, "{place}");
+            assert_eq!(*watch.rec.log().hashes.last().unwrap(), final_hash);
+        }
+    }
+
+    #[test]
+    fn replay_stops_at_a_tampered_tick() {
+        use mapgen::place::PlaceSpec;
+        let dir = std::env::temp_dir().join(format!("pest_heist_menu_bad_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log_path = dir.join("run.log");
+        let mut play = Session::new(&settings(Some(PlaceSpec::Preset("berlin-prenzlauerberg".into())), 3, &log_path)).unwrap();
+        let mut intent = PlayerIntent { movement: Some((1000, 0, Gait::Walk)), ..Default::default() };
+        for _ in 0..100 {
+            play.tick_once(&mut intent);
+        }
+        play.save_log().unwrap();
+        let text = std::fs::read_to_string(&log_path).unwrap();
+        let at = text.find("
+h ").unwrap() + 3 + 15;
+        let flipped = if &text[at..=at] == "0" { "1" } else { "0" };
+        let bad = format!("{}{flipped}{}", &text[..at], &text[at + 1..]);
+        std::fs::write(&log_path, bad).unwrap();
+        let mut r = settings(None, 1, &log_path);
+        r.replay = Some(log_path);
+        let mut watch = Session::new(&r).unwrap();
+        for _ in 0..120 {
+            watch.tick_once(&mut PlayerIntent::default());
+        }
+        assert!(matches!(watch.replay.unwrap().status, ReplayStatus::Diverged { tick: 0, .. }));
     }
 }

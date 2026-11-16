@@ -25,6 +25,19 @@ const ROAD: Rgb = [0.13, 0.29, 0.46];
 const AMBER: Rgb = [1.0, 0.80, 0.47];
 const DEN: Rgb = [0.60, 0.92, 0.74];
 
+/// A scheme drawn on the blueprint: the plan the player made (never live positions).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Overlay {
+    pub target: Option<MapVec2>,
+    pub escape: Option<MapVec2>,
+    /// Planned posts: filled square = raider, ring = lookout, triangle = carrier, cross = distraction.
+    pub posts: Vec<(MapVec2, char)>,
+    /// Heat of a scheme under way (`0..=1`), drawn as how far people may notice, redder as it climbs.
+    pub heat: Option<f32>,
+}
+
+const HOT: Rgb = [1.0, 0.45, 0.35];
+
 /// Which part of the map is on the canvas.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
@@ -234,7 +247,7 @@ fn known_at(k: &Knowledge, p: MapVec2, px: i32, py: i32) -> f32 {
 }
 
 /// `territory` is the ground the player's dens claim (their own knowledge), washed in green under the fog.
-pub fn draw(map: &MapData, k: &Knowledge, v: &View, now: u64, territory: &[TerritoryCell]) -> Vec<u8> {
+pub fn draw(map: &MapData, k: &Knowledge, v: &View, now: u64, territory: &[TerritoryCell], plan: &Overlay) -> Vec<u8> {
     let mut c = Canvas::new(v.w, v.h, VOID);
     let (a, b) = (v.px(MapVec2::new(0.0, 0.0)), v.px(MapVec2::new(map.width, map.height)));
     let sheet = [(a.0, a.1), (b.0, a.1), (b.0, b.1), (a.0, b.1)];
@@ -350,6 +363,7 @@ pub fn draw(map: &MapData, k: &Knowledge, v: &View, now: u64, territory: &[Terri
     for m in k.markers.values() {
         marker(&mut c, m, v, now);
     }
+    scheme(&mut c, plan, v);
     // You are here.
     let (x, y) = v.px(k.you);
     c.ring(x, y, 7.0, 1.6, INK, 1.0, false);
@@ -428,6 +442,46 @@ fn marker(c: &mut Canvas, m: &Marker, v: &View, now: u64) {
     }
 }
 
+/// The pitched scheme: target double ring, how far people notice, planned posts, escape arrow.
+fn scheme(c: &mut Canvas, plan: &Overlay, v: &View) {
+    let Some(t) = plan.target else { return };
+    let (tx, ty) = v.px(t);
+    let heat = plan.heat.unwrap_or(0.0).clamp(0.0, 1.0);
+    let col = [AMBER[0] + (HOT[0] - AMBER[0]) * heat, AMBER[1] + (HOT[1] - AMBER[1]) * heat, AMBER[2] + (HOT[2] - AMBER[2]) * heat];
+    c.ring(tx, ty, sim::schemes::SIGHT_M * v.scale, 1.2, col, 0.35 + 0.4 * heat, true);
+    c.ring(tx, ty, 9.0, 1.8, col, 1.0, false);
+    c.ring(tx, ty, 13.0, 1.2, col, 0.8, false);
+    for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+        c.line((tx + dx * 6.0, ty + dy * 6.0), (tx + dx * 16.0, ty + dy * 16.0), 1.4, col, 1.0);
+    }
+    if let Some(e) = plan.escape {
+        let (ex, ey) = v.px(e);
+        let pts = [(tx, ty), (ex, ey)];
+        dashed(c, &pts, 2.0, col, 0.95, 6.0);
+        // Arrow head and a flag at the escape point.
+        let (dx, dy) = (ex - tx, ey - ty);
+        let len = (dx * dx + dy * dy).sqrt().max(1.0);
+        let (ux, uy) = (dx / len, dy / len);
+        for sgn in [-1.0f32, 1.0] {
+            c.line((ex, ey), (ex - ux * 11.0 - uy * 6.0 * sgn, ey - uy * 11.0 + ux * 6.0 * sgn), 1.8, col, 1.0);
+        }
+        c.line((ex, ey), (ex, ey - 16.0), 1.6, col, 1.0);
+        c.fill(&[(ex, ey - 16.0), (ex + 10.0, ey - 12.0), (ex, ey - 8.0)], |_, _| Some((col, 0.95)));
+    }
+    for (p, role) in &plan.posts {
+        let (x, y) = v.px(*p);
+        match role {
+            'R' => c.fill(&[(x - 4.0, y - 4.0), (x + 4.0, y - 4.0), (x + 4.0, y + 4.0), (x - 4.0, y + 4.0)], |_, _| Some((INK, 0.95))),
+            'L' => c.ring(x, y, 5.0, 1.6, INK, 1.0, false),
+            'C' => c.fill(&[(x, y - 5.0), (x + 5.0, y + 4.0), (x - 5.0, y + 4.0)], |_, _| Some((INK, 0.95))),
+            _ => {
+                c.line((x - 4.0, y - 4.0), (x + 4.0, y + 4.0), 1.6, INK, 1.0);
+                c.line((x - 4.0, y + 4.0), (x + 4.0, y - 4.0), 1.6, INK, 1.0);
+            }
+        }
+    }
+}
+
 fn compass(c: &mut Canvas, x: f32, y: f32) {
     c.line((x, y + 18.0), (x, y - 18.0), 1.6, INK, 0.9);
     c.line((x, y - 18.0), (x - 5.0, y - 9.0), 1.6, INK, 0.9);
@@ -472,7 +526,7 @@ mod tests {
         let v = View::fit(&map, 800, 600);
         let mut k = Knowledge::new(&map);
         k.observe(&map, MapVec2::new(100.0, 60.0), &[], 0);
-        let img = draw(&map, &k, &v, 0, &[]);
+        let img = draw(&map, &k, &v, 0, &[], &Overlay::default());
         // The house at (130..144, 70..84) is 30+ m from the player and unseen: fog, no ink.
         let fogged = pixel(&img, &v, MapVec2::new(137.0, 77.0));
         assert!(fogged[0] < 40 && fogged[2] < 90, "unknown house should not be drawn: {fogged:?}");
@@ -488,10 +542,38 @@ mod tests {
         let mut k = Knowledge::new(&map);
         k.observe(&map, MapVec2::new(100.0, 60.0), &[], 0);
         let at = MapVec2::new(108.0, 56.0);
-        let plain = pixel(&draw(&map, &k, &v, 0, &[]), &v, at);
+        let plain = pixel(&draw(&map, &k, &v, 0, &[], &Overlay::default()), &v, at);
         let cell = TerritoryCell { cx: (at.x / CELL_M) as i32, cy: (at.y / CELL_M) as i32, strength: 255 };
-        let washed = pixel(&draw(&map, &k, &v, 0, &[cell]), &v, at);
+        let washed = pixel(&draw(&map, &k, &v, 0, &[cell], &Overlay::default()), &v, at);
         assert!(washed[1] > plain[1] + 15, "territory shows on the map: {plain:?} -> {washed:?}");
+    }
+
+    #[test]
+    fn a_scheme_plan_is_drawn_on_the_blueprint() {
+        let map = test_map();
+        let v = View::fit(&map, 1600, 900);
+        let mut k = Knowledge::new(&map);
+        k.observe(&map, MapVec2::new(100.0, 60.0), &[], 0);
+        let target = MapVec2::new(100.0, 50.0);
+        let escape = MapVec2::new(100.0, 36.0);
+        let plan = Overlay { target: Some(target), escape: Some(escape), posts: vec![(MapVec2::new(104.0, 50.0), 'R')], heat: Some(0.9) };
+        let plain = draw(&map, &k, &v, 0, &[], &Overlay::default());
+        let drawn = draw(&map, &k, &v, 0, &[], &plan);
+        assert_ne!(plain, drawn);
+        // The double ring around the target is amber-ish where the plain sheet is paper blue.
+        let (tx, ty) = v.px(target);
+        let at = |img: &[u8], x: f32, y: f32| {
+            let i = (y as usize * v.w + x as usize) * 4;
+            [img[i], img[i + 1], img[i + 2]]
+        };
+        let ring_before = at(&plain, tx + 9.0, ty);
+        let ring_after = at(&drawn, tx + 9.0, ty);
+        assert!(ring_after[0] > ring_before[0] + 40, "target ring drawn: {ring_before:?} -> {ring_after:?}");
+        // The escape arrow reaches its flag.
+        let (ex, ey) = v.px(escape);
+        assert_ne!(at(&plain, ex, ey - 12.0), at(&drawn, ex, ey - 12.0), "escape flag drawn");
+        // A plan without a target draws nothing extra.
+        assert_eq!(draw(&map, &k, &v, 0, &[], &Overlay { posts: vec![(target, 'R')], ..Default::default() }), plain);
     }
 
     #[test]
@@ -509,7 +591,7 @@ mod tests {
             visible: true,
         };
         k.observe(&map, MapVec2::new(100.0, 60.0), &[f], 0);
-        let img = draw(&map, &k, &v, 0, &[]);
+        let img = draw(&map, &k, &v, 0, &[], &Overlay::default());
         let at = pixel(&img, &v, MapVec2::new(106.0, 62.0));
         assert!(at[0] > 200 && at[2] < 160, "amber marker centre: {at:?}");
     }

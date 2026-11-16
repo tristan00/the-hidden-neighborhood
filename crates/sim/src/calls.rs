@@ -65,6 +65,9 @@ pub enum Errand {
     Scout,
     /// Eat what the place offers (a place with nothing it eats is reported).
     Forage,
+    /// Do your part of a pitched scheme (or raid a cache): go there; the scheme decides what that means.
+    /// Only schemes and loot issue it; the player cannot (`Command::validate` rejects it).
+    Scheme,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +90,7 @@ impl CallKind {
             CallKind::EscapeRoute => 2,
             CallKind::Send(Errand::Scout) => 3,
             CallKind::Send(Errand::Forage) => 4,
+            CallKind::Send(Errand::Scheme) => 5,
         }
     }
     /// The word used in action logs.
@@ -97,6 +101,7 @@ impl CallKind {
             CallKind::EscapeRoute => "escape",
             CallKind::Send(Errand::Scout) => "send-scout",
             CallKind::Send(Errand::Forage) => "send-forage",
+            CallKind::Send(Errand::Scheme) => "send-scheme",
         }
     }
     pub fn parse(s: &str) -> Option<CallKind> {
@@ -106,6 +111,7 @@ impl CallKind {
             "escape" => CallKind::EscapeRoute,
             "send-scout" => CallKind::Send(Errand::Scout),
             "send-forage" => CallKind::Send(Errand::Forage),
+            "send-scheme" => CallKind::Send(Errand::Scheme),
             _ => return None,
         })
     }
@@ -117,6 +123,7 @@ impl CallKind {
             CallKind::EscapeRoute => "escape route",
             CallKind::Send(Errand::Scout) => "send to scout",
             CallKind::Send(Errand::Forage) => "send to forage",
+            CallKind::Send(Errand::Scheme) => "do their part",
         }
     }
     /// Whether the call names a place.
@@ -207,6 +214,9 @@ pub enum DropReason {
 }
 
 impl DropReason {
+    pub fn code(self) -> u8 {
+        self as u8
+    }
     pub fn name(self) -> &'static str {
         match self {
             DropReason::Scared => "got frightened and bolted",
@@ -486,6 +496,50 @@ impl CallsState {
         }
         self.pending.push(Pending { due: tick + ticks as u64, who, kind, place, made: tick, hops });
         push(shared, EventKind::CallMade { kind, recipients: 1, relayed: true, hops });
+    }
+}
+
+impl CallsState {
+    /// Schemes: send an accepted participant to its post (`place` already walkable). The player briefed the
+    /// plan at the pitch, so a participant out of earshot still knows its job, but it hears the cue
+    /// late (`RELAY_PASS_TICKS`). The usual reliability, distraction, scare and mishearing rules apply:
+    /// it can forget, go to the wrong place, or bolt. Errors (journaling nothing) if it is unknown or asleep.
+    pub fn dispatch(&mut self, shared: &mut Shared, crew: &CrewState, who: EntityId, place: Vec2) -> Result<(), CallFailure> {
+        let a = crew.animal(who).ok_or(CallFailure::UnknownAnimal)?;
+        if !a.is_awake(shared.clock.hour()) {
+            return Err(CallFailure::TargetAsleep);
+        }
+        let me = shared.bodies.get(&shared.player).map(|b| b.pos).ok_or(CallFailure::UnknownAnimal)?;
+        let tp = shared.bodies.get(&who).map(|b| b.pos).ok_or(CallFailure::UnknownAnimal)?;
+        let d = dist(tp, me);
+        let (delay, hops) = if d <= VOICE_M { (direct_delay_ticks(d), 1) } else { (BASE_DELAY_TICKS + RELAY_PASS_TICKS, 2) };
+        let kind = CallKind::Send(Errand::Scheme);
+        let tick = shared.tick;
+        self.pending.push(Pending { due: tick + delay as u64, who, kind, place, made: tick, hops });
+        push(shared, EventKind::CallMade { kind, recipients: 1, relayed: hops > 1, hops });
+        Ok(())
+    }
+
+    /// An animal acts on its own initiative (no call, no reliability roll): it walks to `place`.
+    /// Finishing or giving up is journaled as `CallDone` / `CallDropped` like any order.
+    pub fn assign(&mut self, crew: &mut CrewState, shared: &Shared, who: EntityId, place: Vec2, run: bool) {
+        let Some(a) = crew.animals.iter_mut().find(|a| a.id == who) else { return };
+        let tick = shared.tick;
+        self.orders.retain(|o| o.who != who);
+        self.orders.push(Order { who, kind: CallKind::Send(Errand::Scheme), place, made: tick, start: tick + 6, run, wrong: false });
+        a.activity = Activity::Answering;
+        a.target = None;
+        a.eat_item = None;
+        a.clear_path();
+    }
+
+    /// Drop whatever `who` was doing for a call and send it running home.
+    pub fn scatter(&mut self, crew: &mut CrewState, who: EntityId) {
+        self.orders.retain(|o| o.who != who);
+        self.pending.retain(|p| p.who != who);
+        if let Some(a) = crew.animals.iter_mut().find(|a| a.id == who) {
+            set_fleeing(a);
+        }
     }
 }
 

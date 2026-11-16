@@ -10,6 +10,8 @@ pub mod dens;
 pub mod hud;
 pub mod humans;
 pub mod overhead;
+pub mod schemes;
+pub mod replay;
 pub mod style;
 pub mod survival;
 pub mod tricks;
@@ -24,10 +26,12 @@ impl Plugin for UiPlugin {
             hud::HudPlugin,
             humans::HumansPlugin,
             overhead::OverheadPlugin,
+            replay::ReplayUiPlugin,
             survival::SurvivalUiPlugin,
             crew::CrewUiPlugin,
             calls::CallsUiPlugin,
             tricks::TricksUiPlugin,
+            schemes::SchemesUiPlugin,
         ));
     }
 }

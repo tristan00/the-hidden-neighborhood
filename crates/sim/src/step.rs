@@ -7,9 +7,9 @@ use crate::crew::step_crew;
 use crate::dens::step_dens;
 use crate::humans::step_humans;
 use crate::loot::step_loot;
+use crate::schemes::{step_schemes, Ctx};
 use crate::map::{MapData, Vec2};
 use crate::sabotage::step_sabotage;
-use crate::schemes::step_schemes;
 use crate::species::Species;
 use crate::survival::{resolve_captures, step_survival, Rules, SurvivalState};
 use crate::tuning::Tuning;
@@ -49,6 +49,7 @@ impl Sim {
         world.modules.humans = crate::humans::HumansState::populate(&map, &mut world.shared);
         world.modules.crew = crate::crew::CrewState::populate(&map, config.seed, &mut world.shared);
         world.modules.calls = crate::calls::CallsState::new(config.seed);
+        world.modules.loot = crate::loot::LootState::new(config.seed);
         world.modules.survival = SurvivalState::with_sources(
             &map,
             &world.modules.humans,
@@ -112,7 +113,7 @@ impl Sim {
     /// first, then movement, then `Interact`. Errors with `RunOver` once the run has ended. Returns the state
     /// hash after the tick.
     pub fn step(&mut self, commands: &[Command]) -> Result<u64, SimError> {
-        let (mv, skip, interact, share, promise, call) = self.validate_commands(commands)?;
+        let (mv, skip, interact, share, promise, call, scheme_cmds) = self.validate_commands(commands)?;
         let Sim { world, map, rules, .. } = self;
         let World { shared, modules } = world;
 
@@ -148,14 +149,49 @@ impl Sim {
         if let Some((kind, who, x_dm, y_dm, relay)) = call {
             modules.calls.call(shared, map, &modules.crew, kind, who, (x_dm, y_dm), relay);
         }
+        for c in &scheme_cmds {
+            match *c {
+                Command::AssignRole { who, role } => {
+                    // Validated against the crew: an error here leaves the sim untouched only if it is the
+                    // first mutation, so check before applying anything else (see `validate_commands`).
+                    modules.schemes.assign_role(&modules.crew, who, role).expect("validated before the tick");
+                }
+                Command::Pitch { template, target_x_dm, target_y_dm, escape_x_dm, escape_y_dm, signal } => {
+                    let mut cx = Ctx {
+                        shared: &mut *shared,
+                        map,
+                        crew: &mut modules.crew,
+                        calls: &mut modules.calls,
+                        humans: &mut modules.humans,
+                        loot: &mut modules.loot,
+                    };
+                    modules
+                        .schemes
+                        .pitch(&mut cx, template, (target_x_dm, target_y_dm), (escape_x_dm, escape_y_dm), signal)
+                        .expect("validated before the tick");
+                }
+                Command::SplitLoot { mode } => modules.loot.split(shared, &mut modules.crew, mode),
+                _ => {}
+            }
+        }
         step_survival(&mut modules.survival, shared, map, rules, &modules.dens, gait_used);
         step_humans(&mut modules.humans, shared, map);
         resolve_captures(&mut modules.survival, shared, map, rules, &mut modules.humans);
         step_dens(&mut modules.dens, shared, map, rules, &mut modules.humans);
         step_crew(&mut modules.crew, shared, map, &modules.humans, &modules.calls);
         step_calls(&mut modules.calls, shared, map, &mut modules.crew, &modules.humans);
-        step_schemes(&mut modules.schemes, shared, map);
-        step_loot(&mut modules.loot, shared, map);
+        {
+            let mut cx = Ctx {
+                shared: &mut *shared,
+                map,
+                crew: &mut modules.crew,
+                calls: &mut modules.calls,
+                humans: &mut modules.humans,
+                loot: &mut modules.loot,
+            };
+            step_schemes(&mut modules.schemes, &mut cx);
+        }
+        step_loot(&mut modules.loot, shared, &mut modules.crew, &mut modules.calls, &modules.schemes);
         step_sabotage(&mut modules.sabotage, shared, map);
         step_tricks(&mut modules.tricks, shared, map, &modules.crew);
         shared.clock.advance();
@@ -168,7 +204,7 @@ impl Sim {
     fn validate_commands(
         &self,
         commands: &[Command],
-    ) -> Result<(Option<(i16, i16, Gait)>, bool, bool, bool, bool, Option<CallArgs>), SimError> {
+    ) -> Result<(Option<(i16, i16, Gait)>, bool, bool, bool, bool, Option<CallArgs>, Vec<Command>), SimError> {
         if self.world.modules.survival.ended.is_some() {
             return Err(SimError::RunOver);
         }
@@ -178,6 +214,9 @@ impl Sim {
         let mut share = false;
         let mut promise = false;
         let mut call = None;
+        let mut scheme_cmds = Vec::new();
+        let mut pitched = false;
+        let mut split = false;
         for c in commands {
             c.validate()?;
             match *c {
@@ -224,6 +263,36 @@ impl Sim {
                         return Err(SimError::InvalidCommand("more than one Call in a tick".into()));
                     }
                 }
+                Command::AssignRole { who, .. } => {
+                    let crew = &self.world.modules.crew;
+                    match crew.animal(who) {
+                        Some(a) if a.met => scheme_cmds.push(*c),
+                        Some(a) => return Err(SimError::InvalidCommand(format!("role: {} has not been met", a.name))),
+                        None => return Err(SimError::InvalidCommand(format!("role: no crew animal {}", who.0))),
+                    }
+                }
+                Command::Pitch { template, target_x_dm, target_y_dm, escape_x_dm, escape_y_dm, .. } => {
+                    if pitched {
+                        return Err(SimError::InvalidCommand("more than one Pitch in a tick".into()));
+                    }
+                    pitched = true;
+                    if template as usize >= crate::schemes::templates().len() {
+                        return Err(SimError::InvalidCommand(format!("pitch: no scheme template {template}")));
+                    }
+                    for (x, y) in [(target_x_dm, target_y_dm), (escape_x_dm, escape_y_dm)] {
+                        if x as f32 / 10.0 > self.map.width || y as f32 / 10.0 > self.map.height {
+                            return Err(SimError::InvalidCommand("pitch: place is outside the map".into()));
+                        }
+                    }
+                    scheme_cmds.push(*c);
+                }
+                Command::SplitLoot { .. } => {
+                    if split {
+                        return Err(SimError::InvalidCommand("more than one SplitLoot in a tick".into()));
+                    }
+                    split = true;
+                    scheme_cmds.push(*c);
+                }
                 Command::Promise => {
                     if promise {
                         return Err(SimError::InvalidCommand("more than one Promise in a tick".into()));
@@ -232,7 +301,7 @@ impl Sim {
                 }
             }
         }
-        Ok((mv, skip, interact, share, promise, call))
+        Ok((mv, skip, interact, share, promise, call, scheme_cmds))
     }
 }
 

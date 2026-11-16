@@ -94,6 +94,17 @@ impl ActionLog {
                 Command::Interact => s.push_str(&format!("c {t} use\n")),
                 Command::Share => s.push_str(&format!("c {t} share\n")),
                 Command::Promise => s.push_str(&format!("c {t} promise\n")),
+                Command::AssignRole { who, role } => {
+                    s.push_str(&format!("c {t} role {} {}
+", who.0, role.map_or("-", |r| r.word())))
+                }
+                Command::Pitch { template, target_x_dm, target_y_dm, escape_x_dm, escape_y_dm, signal } => s.push_str(&format!(
+                    "c {t} pitch {template} {target_x_dm} {target_y_dm} {escape_x_dm} {escape_y_dm} {}
+",
+                    signal.word()
+                )),
+                Command::SplitLoot { mode } => s.push_str(&format!("c {t} split {}
+", mode.word())),
                 Command::Call { kind, who, x_dm, y_dm, relay } => {
                     let who = who.map_or("-".to_string(), |w| w.0.to_string());
                     s.push_str(&format!("c {t} call {} {who} {x_dm} {y_dm} {}\n", kind.word(), *relay as u8))
@@ -184,6 +195,39 @@ impl ActionLog {
                         _ => return Err(err(ln, "bad relay flag")),
                     };
                     commands.push((t, Command::Call { kind, who, x_dm, y_dm, relay }));
+                }
+                ["c", t, "role", who, role] => {
+                    if !hashes.is_empty() {
+                        return Err(err(ln, "command after hash lines"));
+                    }
+                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
+                    let who = crate::EntityId(who.parse::<u32>().map_err(|_| err(ln, "bad animal id"))?);
+                    let role = match *role {
+                        "-" => None,
+                        r => Some(crate::schemes::SchemeRole::parse(r).ok_or_else(|| err(ln, "bad role"))?),
+                    };
+                    commands.push((t, Command::AssignRole { who, role }));
+                }
+                ["c", t, "pitch", tpl, tx, ty, ex, ey, sig] => {
+                    if !hashes.is_empty() {
+                        return Err(err(ln, "command after hash lines"));
+                    }
+                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
+                    let template = tpl.parse::<u8>().map_err(|_| err(ln, "bad template"))?;
+                    let num = |v: &str| v.parse::<i32>().map_err(|_| err(ln, "bad place"));
+                    let signal = crate::schemes::Signal::parse(sig).ok_or_else(|| err(ln, "bad signal"))?;
+                    commands.push((
+                        t,
+                        Command::Pitch { template, target_x_dm: num(tx)?, target_y_dm: num(ty)?, escape_x_dm: num(ex)?, escape_y_dm: num(ey)?, signal },
+                    ));
+                }
+                ["c", t, "split", mode] => {
+                    if !hashes.is_empty() {
+                        return Err(err(ln, "command after hash lines"));
+                    }
+                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
+                    let mode = crate::loot::SplitMode::parse(mode).ok_or_else(|| err(ln, "bad split mode"))?;
+                    commands.push((t, Command::SplitLoot { mode }));
                 }
                 ["h", h] => {
                     hashes.push(u64::from_str_radix(h, 16).map_err(|_| err(ln, "bad hash"))?)

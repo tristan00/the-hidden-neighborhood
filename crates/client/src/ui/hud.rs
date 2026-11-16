@@ -114,15 +114,23 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
             GlobalZIndex(HUD_Z),
         ))
         .with_children(|p| {
-            for line in [
+            let play: &[&str] = &[
                 "WASD / arrows  move      Shift  run      Ctrl / C  sneak",
                 "F  eat or drink at a glowing spot      Enter  sleep (outside active hours)",
                 "G  share food with a nearby animal      P  promise to bring it food",
                 "Q / E  turn camera       right-drag  orbit      wheel  zoom",
                 "Tab / M  overhead blueprint of what you know",
+                "H  pitch a scheme (T X V Y choose, 1-9 roles, Space pitch)      J / K / L  split cached loot",
                 "Esc  quit (saves the action log)",
-            ] {
-                p.spawn((Text::new(line), text(SMALL_SIZE, INK_DIM)));
+            ];
+            let watch: &[&str] = &[
+                "Watching a saved run: nothing you press changes it.",
+                "Q / E  turn camera       right-drag  orbit      wheel  zoom",
+                "Tab / M  overhead blueprint of what the animal knew",
+                "Esc  quit",
+            ];
+            for line in if session.replay.is_some() { watch } else { play } {
+                p.spawn((Text::new(*line), text(SMALL_SIZE, INK_DIM)));
             }
         });
     commands

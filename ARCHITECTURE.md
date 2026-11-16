@@ -152,3 +152,35 @@ Full design notes and the tuning table: `docs/survival.md`.
   `survival::den_at` until the dens module provides claimed dens.
 * **Journal:** `Ate`, `Drank`, `UseFailed`, `AilmentGained/Cleared`, `Rested(RestSummary)` (the den card), `Captured`,
   `RunEnded(RunSummary)`.
+
+
+## Schemes and loot
+
+`sim::schemes` + `sim::loot` (spec: `docs/tasks/schemes.md`), templates in `assets/data/schemes.ron`.
+
+* Commands: `AssignRole{who, role}` stages a role, `Pitch{template, target, escape, signal}` pitches to the animals
+  gathered within earshot, `SplitLoot{mode}` shares out the cache beside you. Log words `role`, `pitch`, `split`.
+  `Call` with `Errand::Scheme` is internal (issued by schemes/loot through `CallsState::dispatch/assign`) and
+  rejected from the player.
+* `schemes::consider(template, role, animal, cred, hour)` is the deterministic acceptance rule (cred, trust, species
+  ability and appetite, loot); `bail_heat(animal)` is the nerve limit. Execution (`step_schemes`): approach -> work at the
+  target (heat rises with `pressure()` of people/dogs nearby, x1.5 with no lookout) -> carriers haul (limited by
+  `carry_kg`) to the escape route -> cache. Lookout fires the signal when someone turns suspicious; heat 1.0 blows it.
+  Everything is journaled as `EventKind::Scheme(SchemeEvent)`; stingers at heat 0.35/0.65/0.9.
+* `loot`: caches, `guarded` (player within 10 m), raids by free crew animals on unguarded caches (a real walk via a
+  call-order), splits via `crew::split_loot` (generous / fair / greedy move trust and cred).
+* Client: `ui/schemes.rs` planner (`H`), live panel with heat bar and edge vignette, `blueprint::Overlay` draws target,
+  escape route and posts on the overhead view.
+
+## New-run menu (`client/src/menu.rs`)
+
+`pest_heist` with no arguments (or `--menu`) opens the title screen: place picker (6 bundled presets with map previews,
+Nominatim place-name search via `mapgen::geocode` - cached, one live request a second - or lat/lon), a seed, a species picker
+filtered by `SpeciesDb::eligible(region)` with life cards, a loading screen while the map is built, and a list of saved logs to
+replay. Up/Down/Enter/Tab/Esc work as well as the mouse. The menu builds the map, then launches the game as a second process
+(`--place preset:NAME|latlon:LAT,LON --seed N --species S --cache-dir DIR --ready-file F`) and closes when the game window is up.
+A map is a function of (place, seed) (`mapgen::place::PlaceSpec::build`); the run's log gets a `<log>.run` note (place + seed) so
+`--replay LOG` (also used by the menu) rebuilds exactly that map, or finds it by map hash if the note is missing. In replay mode
+the sim is fed the logged commands and every state hash is checked; `+`/`-` change speed, Space pauses (`ui/replay.rs`).
+`--menu --screenshot DIR` saves a picture of each menu screen (committed in `docs/screens/menu-*.png`).
+`sim::Species` now has all 11 playable mammals of `species.ron` (tuning rates added in `tuning.ron`).
