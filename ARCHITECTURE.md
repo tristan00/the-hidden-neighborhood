@@ -185,6 +185,27 @@ the sim is fed the logged commands and every state hash is checked; `+`/`-` chan
 `--menu --screenshot DIR` saves a picture of each menu screen (committed in `docs/screens/menu-*.png`).
 `sim::Species` now has all 11 playable mammals of `species.ron` (tuning rates added in `tuning.ron`).
 
+## Real-map art pass (`client/src/world_mesh.rs`, `lighting.rs`, `shots.rs`)
+
+`pest_heist --map NAME` (NAME = `toronto-annex`, `london-hackney`, `melbourne-fitzroy`, `newyork-parkslope`,
+`berlin-prenzlauerberg`, `amsterdam-jordaan`, or `test-map`) starts the game on any bundled preset; the menu does the same
+with `--place preset:NAME`. Render notes (VISION pillar 6: a night diorama at animal eye height):
+
+* **Density without draw calls.** `world_mesh::build` merges everything per 100 m chunk and layer, and adds purely visual
+  ankle-height detail (grass tufts, wild flowers, leaf litter, lawn mottling, fringes round fences/trees/bins, house-front
+  shrubs and flower beds, leafy hedges, decks with rails and pots). Light pools (under lamps, porch lights, and spilling from
+  ground-floor windows) are one additive mesh for the whole map. Visual decor never blocks movement and never replaces sim props.
+* **Draw-call budget: 500.** Static meshes are about 150-180 on every preset
+  (`every_preset_is_within_the_draw_call_budget`). Dynamic ones are kept small: a creature is one merged mesh per pivot
+  (`models::Builder`), a human/pet is a single mesh (`ui/humans.rs`), people, pets and crew are not drawn beyond 90 m, and at most 24
+  food/water glints glint at once. The game prints `draw calls in view: S static + D dynamic = T` a few seconds after start.
+* **Night.** The moon is the contrast (cool, shadow-casting, 1700 lux), ambient is very low, fog is thick (about 95 m visibility) and a little lighter than the sky so distance reads as mist; open ground gets a grass grid and fine lawn mottling so lawns are never flat, so shadow and lamp pools read
+  as safe/unsafe ground.
+* **Pictures.** `--screenshot DIR --map NAME` on a real map saves `NAME-night.png`, `NAME-day.png` and `NAME-tells-night.png`
+  (HUD hidden) from an eye-level spot chosen deterministically by `shots::eye_level_view`; the tells picture stages the first human
+  and dog in front of the camera with alert tells via `ui::humans::StagedTells` (the sim is untouched). Committed in
+  `docs/screens/real/` for toronto-annex, london-hackney and melbourne-fitzroy.
+
 ## Sabotage (`sim::sabotage`, `client/ui/sabotage.rs`)
 
 Spec: `docs/tasks/sabotage.md`. Nothing here ever harms a person or pet (a test scans the module text and code for harm words and checks the journal).

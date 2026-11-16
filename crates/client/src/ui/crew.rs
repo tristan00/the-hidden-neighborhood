@@ -229,11 +229,13 @@ fn spawn_figures(
 fn sync_figures(
     session: Res<Session>,
     time: Res<Time>,
-    mut q: Query<(&mut Transform, &mut CrewFigure, &mut Locomotion)>,
+    mut q: Query<(&mut Transform, &mut CrewFigure, &mut Locomotion, &mut Visibility)>,
+    camera: Query<&Transform, (With<FollowCamera>, Without<CrewFigure>)>,
 ) {
     let views = crew_views(session.sim().world());
+    let cam = camera.single().ok().map(|c| c.translation);
     let dt = time.delta_secs().max(1e-4);
-    for (mut t, mut f, mut loco) in &mut q {
+    for (mut t, mut f, mut loco, mut vis) in &mut q {
         let Some(v) = views.iter().find(|v| v.id == f.id) else { continue };
         let lift = if v.airborne { FLIGHT_HEIGHT } else { 0.0 };
         let target = to_bevy(v.pos, lift);
@@ -253,6 +255,9 @@ fn sync_figures(
         loco.sneak += (low - loco.sneak) * (1.0 - (-6.0 * dt).exp());
         loco.phase += speed * f.stride * dt;
         loco.flying = v.airborne;
+        // Beyond the fog nobody can be seen anyway: skip the draw.
+        let near = cam.is_none_or(|c| c.distance_squared(t.translation) < 90.0 * 90.0);
+        *vis = if near { Visibility::Inherited } else { Visibility::Hidden };
     }
 }
 

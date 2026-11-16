@@ -33,12 +33,16 @@ pub struct StaticWorld {
     pub chunks: BTreeMap<(i32, i32), Layers>,
     /// Streetlamp bulb positions (Bevy coordinates), for the pool of real point lights.
     pub lamps: Vec<Vec3>,
+    /// Soft pools of warm light on the ground under lamps, porch lights and windows. One additive
+    /// mesh for the whole map (one draw call); faded to nothing by day.
+    pub pools: Geo,
 }
 
 impl StaticWorld {
     /// Number of mesh entities `scene.rs` will spawn for this world (one draw call each).
     pub fn mesh_count(&self) -> usize {
-        1 + self
+        1 + usize::from(!self.pools.is_empty())
+            + self
             .chunks
             .values()
             .map(|l| [&l.solid, &l.flat, &l.lit, &l.glow, &l.water].iter().filter(|g| !g.is_empty()).count())
@@ -47,6 +51,7 @@ impl StaticWorld {
 
     pub fn triangles(&self) -> usize {
         self.ground.triangles()
+            + self.pools.triangles()
             + self
                 .chunks
                 .values()
@@ -56,6 +61,30 @@ impl StaticWorld {
 }
 
 /// Cheap deterministic hash for visual variety only (never touches the sim).
+/// A round pool of light on the ground: `alpha` at the centre, nothing at the rim.
+fn pool_disc(g: &mut Geo, c: Vec3, r: f32, col: (u8, u8, u8), alpha: f32) {
+    let (rr, gg, bb) = (col.0 as f32 / 255.0, col.1 as f32 / 255.0, col.2 as f32 / 255.0);
+    let mid = Color::srgba(rr, gg, bb, alpha);
+    let soft = Color::srgba(rr, gg, bb, alpha * 0.35);
+    let rim = Color::srgba(rr, gg, bb, 0.0);
+    const N: usize = 14;
+    let at = |k: usize, rad: f32| c + Vec3::new((k as f32 / N as f32 * std::f32::consts::TAU).cos(), 0.0, (k as f32 / N as f32 * std::f32::consts::TAU).sin()) * rad;
+    for k in 0..N {
+        g.tri_graded([(c, mid), (at(k, r * 0.45), soft), (at(k + 1, r * 0.45), soft)]);
+        g.quad_graded(at(k, r * 0.45), soft, at(k + 1, r * 0.45), soft, at(k + 1, r), rim, at(k, r), rim);
+    }
+}
+
+/// A warm wedge of light spilling from a lit window onto the ground outside it.
+fn window_spill(g: &mut Geo, base: Vec3, out: Vec3, along: Vec3, col: (u8, u8, u8), reach: f32, half: f32) {
+    let (rr, gg, bb) = (col.0 as f32 / 255.0, col.1 as f32 / 255.0, col.2 as f32 / 255.0);
+    let near = Color::srgba(rr, gg, bb, 0.30);
+    let far = Color::srgba(rr, gg, bb, 0.0);
+    let (a, b) = (base - along * half * 0.6, base + along * half * 0.6);
+    let (c, d) = (base + out * reach + along * half, base + out * reach - along * half);
+    g.quad_graded(a, near, b, near, c, far, d, far);
+}
+
 pub fn vary(x: f32, y: f32, salt: u32) -> u32 {
     let mut h = (x * 7.3) as i32 as u32 ^ ((y * 13.1) as i32 as u32).rotate_left(11) ^ salt.wrapping_mul(0x9E37_79B9);
     h = h.wrapping_mul(0x85EB_CA6B);
@@ -153,7 +182,7 @@ fn wall_palette(kind: BuildingKind) -> &'static [(u8, u8, u8)] {
     }
 }
 
-fn building(c: &mut Chunks, bd: &Building, idx: usize, roads: &[Way]) {
+fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &[Way]) {
     let cen = centroid(&bd.footprint);
     let seed = vary(cen.x, cen.y, 17 + idx as u32);
     let wall = pick(wall_palette(bd.kind), seed);
@@ -275,6 +304,14 @@ fn building(c: &mut Chunks, bd: &Building, idx: usize, roads: &[Way]) {
                     };
                     l.lit.colour(col);
                     l.lit.cuboid(p, Vec3::new(ww, wh, 0.08), yaw);
+                    if row == 0 {
+                        let spill = match sh >> 8 & 7 {
+                            0 => (150, 190, 255),
+                            _ => (255, 190, 100),
+                        };
+                        let (out, along) = (Vec3::new(ox, 0.0, -oy), Vec3::new(ux, 0.0, -uy));
+                        window_spill(pools, to_bevy(at(d, 0.05), 0.075), out, along, spill, 3.6, ww);
+                    }
                     l.solid.colour(rgb(46, 40, 40));
                     let out_p = to_bevy(at(d, 0.075), y);
                     l.solid.cuboid(out_p, Vec3::new(0.06, wh, 0.05), yaw);
@@ -298,6 +335,7 @@ fn building(c: &mut Chunks, bd: &Building, idx: usize, roads: &[Way]) {
             // Porch light: warm, always on at night.
             l.lit.colour(rgb(255, 196, 110));
             l.lit.cuboid(to_bevy(at(d + 0.95, 0.12), 2.35), Vec3::new(0.2, 0.3, 0.16), yaw);
+            pool_disc(pools, to_bevy(at(d + 0.95, 1.2), 0.072), 2.6, (255, 190, 100), 0.5);
             if matches!(bd.kind, BuildingKind::Shop | BuildingKind::Restaurant) {
                 let sign = pick(&[(255, 90, 120), (90, 230, 200), (255, 190, 70), (140, 160, 255)], seed >> 3);
                 l.lit.colour(rgb(sign.0, sign.1, sign.2));
@@ -488,10 +526,280 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, lamps: &mut Vec<Vec3>) {
         PropKind::Deck => {
             g.colour(rgb(134, 100, 66));
             g.cuboid(at(0.15), Vec3::new(3.5, 0.3, 3.0), yaw);
+            // Board seams, a rail on two sides and a pot plant: a place to sit, and to hide under.
+            g.colour(rgb(96, 70, 46));
+            let q = Quat::from_rotation_y(yaw);
+            for k in -3..=3 {
+                g.cuboid(at(0.31) + q * Vec3::X * (k as f32 * 0.5), Vec3::new(0.03, 0.02, 3.0), yaw);
+            }
+            g.colour(rgb(150, 118, 82));
+            g.cuboid(at(0.75) + q * Vec3::Z * 1.45, Vec3::new(3.5, 0.06, 0.06), yaw);
+            g.cuboid(at(0.75) + q * Vec3::X * 1.72, Vec3::new(0.06, 0.06, 3.0), yaw);
+            for k in 0..4 {
+                g.cuboid(at(0.5) + q * (Vec3::Z * 1.45 + Vec3::X * (-1.7 + k as f32 * 1.13)), Vec3::new(0.07, 0.6, 0.07), 0.0);
+            }
+            g.colour(rgb(168, 84, 60));
+            g.lathe(at(0.3) + q * Vec3::new(-1.2, 0.0, -0.8), &[(0.16, 0.0), (0.22, 0.4)], 6);
+            g.colour(rgb(50, 110, 56));
+            g.blob(at(0.62) + q * Vec3::new(-1.2, 0.0, -0.8), Vec3::new(0.26, 0.22, 0.26), 6);
         }
         PropKind::Hedge => {
-            g.colour(rgb(38, 84, 48));
-            g.cuboid(at(0.7), Vec3::new(2.0, 1.4, 0.8), yaw);
+            let t = (seed >> 7) as u8 % 24;
+            g.colour(rgb(34 + t / 2, 80 + t, 46));
+            g.cuboid(at(0.62), Vec3::new(2.0, 1.2, 0.8), yaw);
+            // A bumpy leafy top, so it reads as a clipped hedge and not a crate.
+            g.colour(rgb(44 + t / 2, 98 + t, 52));
+            let q = Quat::from_rotation_y(yaw);
+            for k in -2..=2 {
+                g.blob(at(1.28) + q * Vec3::X * (k as f32 * 0.42), Vec3::new(0.3, 0.2, 0.42), 5);
+            }
+        }
+    }
+}
+
+fn bbox(poly: &[MapVec2]) -> (MapVec2, MapVec2) {
+    poly.iter().fold((MapVec2::new(f32::MAX, f32::MAX), MapVec2::new(f32::MIN, f32::MIN)), |(lo, hi), p| {
+        (MapVec2::new(lo.x.min(p.x), lo.y.min(p.y)), MapVec2::new(hi.x.max(p.x), hi.y.max(p.y)))
+    })
+}
+
+fn inside_poly(p: MapVec2, poly: &[MapVec2]) -> bool {
+    let mut in_ = false;
+    let mut j = poly.len() - 1;
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[j]);
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+            in_ = !in_;
+        }
+        j = i;
+    }
+    in_
+}
+
+/// Soft mottling of the open ground: patches of lusher and drier grass and bare earth, so a lawn
+/// is not one flat colour. Skips roads, paths and buildings. Flat layer (no shadows, no cost).
+fn lawn_patches(c: &mut Chunks, map: &MapData) {
+    let cell = 2.0;
+    let (nx, ny) = ((map.width / cell) as i32, (map.height / cell) as i32);
+    let ways: Vec<&Way> = map.roads.iter().chain(&map.alleys).chain(&map.paths).collect();
+    for gx in 0..nx {
+        for gy in 0..ny {
+            let h = vary(gx as f32 * 2.0, gy as f32 * 2.0, 601);
+            let p = MapVec2::new((gx as f32 + unit(h) * 0.8 + 0.1) * cell, (gy as f32 + unit(h >> 8) * 0.8 + 0.1) * cell);
+            if ways.iter().any(|w| dist_to_way(p, w) < w.width * 0.5 + 3.0) || map.buildings.iter().any(|b| inside_poly(p, &b.footprint)) {
+                continue;
+            }
+            let r = 0.8 + unit(h >> 4) * 1.3;
+            let col = match h >> 3 & 7 {
+                0 => rgb(88, 84, 54),
+                1 | 2 => rgb(80, 120, 54),
+                3 | 4 => rgb(40, 64, 42),
+                _ => rgb(52, 84, 46),
+            };
+            let g = &mut c.at(p).flat;
+            g.colour(col);
+            let pts: Vec<MapVec2> = (0..7)
+                .map(|k| {
+                    let a = k as f32 / 7.0 * std::f32::consts::TAU + unit(h >> 6) * 6.0;
+                    let rr = r * (0.75 + unit(vary(p.x, p.y, 700 + k)) * 0.5);
+                    MapVec2::new(p.x + a.cos() * rr, p.y + a.sin() * rr)
+                })
+                .collect();
+            g.polygon(&pts, 0.02);
+        }
+    }
+}
+
+/// One clump of grass blades at `p`.
+fn tuft(g: &mut Geo, p: MapVec2, h: u32, tall: f32) {
+    let t = (h >> 10) as u8 % 40;
+    g.colour(rgb(66 + t, 124 + t, 54));
+    let height = (0.16 + unit(h >> 3) * 0.22) * tall;
+    for (dx, dz, lean) in [(0.0, 0.0, 0.0), (0.06, 0.03, 0.12), (-0.05, 0.05, -0.12), (0.02, -0.06, 0.08), (-0.04, -0.03, -0.06)] {
+        g.taper(to_bevy(p, 0.0) + Vec3::new(dx, 0.0, dz), Vec3::Y + Vec3::new(lean, 0.0, -lean * 0.5), height * (0.8 + dx.abs() * 3.0), 0.024, 0.0, 3);
+    }
+}
+
+/// Where things stand the grass is longer and weeds, litter and leaves gather: fence lines, tree
+/// feet, hedges, bins and decks get a fringe of tufts so nothing sits on bare ground.
+fn edge_growth(c: &mut Chunks, map: &MapData) {
+    for f in &map.fences {
+        for seg in f.points.windows(2) {
+            let (a, b) = (seg[0], seg[1]);
+            let len = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
+            if len < 0.5 {
+                continue;
+            }
+            let (ux, uy) = ((b.x - a.x) / len, (b.y - a.y) / len);
+            let n = (len / 1.4).ceil() as i32;
+            for k in 0..n {
+                let h = vary(a.x + k as f32, a.y, 401 + k as u32);
+                let d = (k as f32 + unit(h) * 0.8) * len / n as f32;
+                let side = if h & 1 == 0 { 0.28 } else { -0.28 };
+                let p = MapVec2::new(a.x + ux * d - uy * side, a.y + uy * d + ux * side);
+                tuft(&mut c.at(p).solid, p, h, 1.5);
+            }
+        }
+    }
+    for pr in &map.props {
+        let (count, reach, tall) = match pr.kind {
+            PropKind::Tree => (7, 1.3, 1.0),
+            PropKind::Hedge => (4, 1.1, 1.4),
+            PropKind::Bin | PropKind::Compost => (4, 0.7, 1.3),
+            PropKind::Dumpster => (5, 1.9, 1.0),
+            PropKind::Deck => (6, 2.2, 1.4),
+            PropKind::Bench | PropKind::Streetlamp => (3, 0.5, 1.0),
+            PropKind::Drain => (0, 0.0, 0.0),
+        };
+        for k in 0..count {
+            let h = vary(pr.pos.x + k as f32, pr.pos.y, 503 + k as u32);
+            let a = unit(h) * std::f32::consts::TAU;
+            let r = reach * (0.5 + unit(h >> 6) * 0.7);
+            let p = MapVec2::new(pr.pos.x + a.cos() * r, pr.pos.y + a.sin() * r);
+            // Nothing grows through tarmac and paving.
+            let paved = |w: &Way| dist_to_way(p, w) < w.width * 0.5 + if w.width > 3.0 { 2.0 } else { 0.3 };
+            if map.is_blocked(p) || map.roads.iter().chain(&map.alleys).chain(&map.paths).any(paved) {
+                continue;
+            }
+            let g = &mut c.at(p).solid;
+            if pr.kind == PropKind::Tree && k % 3 == 0 {
+                g.colour(rgb(150 + (h >> 9) as u8 % 40, 100, 48));
+                g.cuboid(to_bevy(p, 0.02), Vec3::new(0.24, 0.03, 0.17), unit(h >> 2) * 6.0);
+            } else {
+                tuft(g, p, h, tall);
+            }
+        }
+    }
+}
+
+/// Grass tufts, wild flowers and leaf litter scattered over yards and parks: what an animal's eye
+/// sees at ankle height. Deterministic from position only; purely visual.
+fn ground_cover(c: &mut Chunks, map: &MapData) {
+    for (ai, a) in map.areas.iter().enumerate() {
+        if a.kind == AreaKind::Water || a.polygon.len() < 3 {
+            continue;
+        }
+        let (lo, hi) = bbox(&a.polygon);
+        let area = ((hi.x - lo.x) * (hi.y - lo.y)).max(1.0);
+        let (per_m2, cap) = if a.kind == AreaKind::Park { (0.45, 900) } else { (1.1, 420) };
+        let n = ((area * per_m2) as usize).min(cap);
+        for k in 0..n {
+            let h1 = vary(lo.x + k as f32 * 3.7, lo.y + ai as f32, 101 + k as u32);
+            let h2 = vary(hi.x - k as f32 * 1.3, hi.y + ai as f32 * 0.7, 211 + k as u32);
+            let p = MapVec2::new(lo.x + unit(h1) * (hi.x - lo.x), lo.y + unit(h2) * (hi.y - lo.y));
+            if !inside_poly(p, &a.polygon) || map.buildings.iter().any(|b| inside_poly(p, &b.footprint)) {
+                continue;
+            }
+            let l = c.at(p);
+            let t = (h1 >> 10) as u8 % 40;
+            let kind = h2 >> 9 & 15;
+            let g = &mut l.solid;
+            if kind == 0 {
+                let col = pick(&[(240, 214, 90), (236, 236, 226), (206, 120, 200), (240, 140, 90)], h1 >> 4);
+                g.colour(rgb(60, 110, 50));
+                g.taper(to_bevy(p, 0.0), Vec3::Y, 0.28, 0.012, 0.008, 3);
+                g.colour(rgb(col.0, col.1, col.2));
+                g.blob(to_bevy(p, 0.3), Vec3::splat(0.05), 4);
+            } else if kind == 1 {
+                g.colour(rgb(150 + t, 104, 50));
+                g.cuboid(to_bevy(p, 0.02), Vec3::new(0.22, 0.03, 0.16), unit(h1) * 6.0);
+            } else if kind < 7 {
+                // Tall clumps: the grass an animal pushes through, well above ankle height.
+                tuft(g, p, h2, 2.2);
+            } else {
+                g.colour(rgb(54 + t, 108 + t, 46));
+                let h = 0.14 + unit(h2) * 0.2;
+                for (dx, dz, lean) in [(0.0, 0.0, 0.0), (0.07, 0.03, 0.05), (-0.06, 0.05, -0.05)] {
+                    g.taper(to_bevy(p, 0.0) + Vec3::new(dx, 0.0, dz), Vec3::Y + Vec3::new(lean, 0.0, 0.0), h, 0.035, 0.0, 3);
+                }
+            }
+        }
+    }
+}
+
+/// Grass over all the open ground, not only the mapped yards: a jittered grid of tufts and the
+/// odd clover or leaf, kept off roads, paths, buildings and water. Purely visual.
+fn open_ground_cover(c: &mut Chunks, map: &MapData) {
+    let cell = 1.3;
+    let (nx, ny) = ((map.width / cell) as i32, (map.height / cell) as i32);
+    let ways: Vec<&Way> = map.roads.iter().chain(&map.alleys).chain(&map.paths).collect();
+    for gx in 0..nx {
+        for gy in 0..ny {
+            let h = vary(gx as f32 * 2.0, gy as f32 * 2.0, 911);
+            if h & 3 == 0 {
+                continue;
+            }
+            let p = MapVec2::new((gx as f32 + unit(h >> 4)) * cell, (gy as f32 + unit(h >> 12)) * cell);
+            if map.is_blocked(p) || ways.iter().any(|w| dist_to_way(p, w) < w.width * 0.5 + 1.2) {
+                continue;
+            }
+            let g = &mut c.at(p).solid;
+            if h >> 20 & 15 == 0 {
+                g.colour(rgb(140 + (h >> 9) as u8 % 50, 98, 46));
+                g.cuboid(to_bevy(p, 0.02), Vec3::new(0.22, 0.03, 0.16), unit(h >> 2) * 6.0);
+            } else {
+                // A three-blade clump, cheaper than `tuft`, a little taller than ankle height.
+                let t = (h >> 10) as u8 % 36;
+                g.colour(rgb(50 + t, 100 + t, 46));
+                let height = 0.2 + unit(h >> 14) * 0.4;
+                for (dx, dz, lean) in [(0.0, 0.0, 0.0), (0.07, 0.03, 0.14), (-0.06, 0.04, -0.14)] {
+                    g.taper(to_bevy(p, 0.0) + Vec3::new(dx, 0.0, dz), Vec3::Y + Vec3::new(lean, 0.0, -lean * 0.5), height * (0.8 + dx.abs() * 2.0), 0.03, 0.0, 3);
+                }
+            }
+        }
+    }
+}
+
+/// Shrubs and flower beds along the house fronts and sides, so a wall meets the lawn through
+/// planting, not a hard line.
+fn foundation_planting(c: &mut Chunks, map: &MapData) {
+    for (bi, b) in map.buildings.iter().enumerate() {
+        if !matches!(b.kind, BuildingKind::House | BuildingKind::Terrace | BuildingKind::Other | BuildingKind::School) {
+            continue;
+        }
+        let poly = &b.footprint;
+        let s = if signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
+        let n = poly.len();
+        for i in 0..n {
+            let (a, e) = (poly[i], poly[(i + 1) % n]);
+            let len = ((e.x - a.x).powi(2) + (e.y - a.y).powi(2)).sqrt();
+            if len < 5.0 {
+                continue;
+            }
+            let (ux, uy) = ((e.x - a.x) / len, (e.y - a.y) / len);
+            let (ox, oy) = (uy * s, -ux * s);
+            let count = (len / 2.6) as i32;
+            for k in 0..count {
+                let d = (k as f32 + 0.5) * len / count as f32;
+                let h = vary(a.x + d, a.y, 303 + bi as u32);
+                if h % 5 == 0 {
+                    continue; // gaps, so it looks planted and not stamped
+                }
+                let p = MapVec2::new(a.x + ux * d + ox * 0.75, a.y + uy * d + oy * 0.75);
+                let l = c.at(p);
+                let kind = h >> 6 & 7;
+                let t = (h >> 12) as u8 % 30;
+                if kind < 5 {
+                    l.solid.colour(rgb(40 + t, 92 + t, 52));
+                    let r = 0.4 + unit(h >> 3) * 0.35;
+                    l.solid.blob(to_bevy(p, r * 0.75), Vec3::new(r, r * 0.8, r), 6);
+                    if kind == 0 {
+                        l.solid.colour(rgb(226, 120, 150));
+                        for q in 0..3 {
+                            let a2 = q as f32 * 2.1;
+                            l.solid.blob(to_bevy(p, r * 1.3) + Vec3::new(a2.cos() * r * 0.5, -0.1, a2.sin() * r * 0.5), Vec3::splat(0.09), 4);
+                        }
+                    }
+                } else {
+                    l.solid.colour(rgb(70, 52, 38));
+                    l.solid.cuboid(to_bevy(p, 0.12), Vec3::new(1.4, 0.24, 0.6), uy.atan2(ux));
+                    l.solid.colour(pick(&[rgb(236, 190, 70), rgb(220, 90, 90), rgb(190, 130, 220)], h >> 9));
+                    for q in 0..4 {
+                        let o = (q as f32 - 1.5) * 0.3;
+                        l.solid.blob(to_bevy(MapVec2::new(p.x + ux * o, p.y + uy * o), 0.3), Vec3::splat(0.1), 4);
+                    }
+                }
+            }
         }
     }
 }
@@ -501,6 +809,7 @@ pub fn build(map: &MapData) -> StaticWorld {
     let mut chunks = Chunks(BTreeMap::new());
     let mut ground = Geo::default();
     let mut lamps = Vec::new();
+    let mut pools = Geo::default();
 
     let big = 800.0;
     ground.colour(rgb(48, 74, 48));
@@ -520,11 +829,11 @@ pub fn build(map: &MapData) -> StaticWorld {
         let t = (vary(cen.x, cen.y, i as u32) % 18) as u8;
         match a.kind {
             AreaKind::Park => {
-                l.flat.colour(rgb(60 + t / 2, 116 + t, 54));
+                l.flat.colour(rgb(50 + t / 2, 98 + t, 46));
                 l.flat.polygon(&a.polygon, -0.02);
             }
             AreaKind::Yard => {
-                l.flat.colour(rgb(86 + t, 130 + t, 58));
+                l.flat.colour(rgb(66 + t, 106 + t, 48));
                 l.flat.polygon(&a.polygon, 0.0);
             }
             AreaKind::Water => {
@@ -563,8 +872,13 @@ pub fn build(map: &MapData) -> StaticWorld {
             }
         }
     }
+    lawn_patches(&mut chunks, map);
+    ground_cover(&mut chunks, map);
+    open_ground_cover(&mut chunks, map);
+    edge_growth(&mut chunks, map);
+    foundation_planting(&mut chunks, map);
     for (i, b) in map.buildings.iter().enumerate() {
-        building(&mut chunks, b, i, &map.roads);
+        building(&mut chunks, &mut pools, b, i, &map.roads);
     }
     for f in &map.fences {
         fence(&mut chunks, &f.points, f.height);
@@ -572,7 +886,10 @@ pub fn build(map: &MapData) -> StaticWorld {
     for p in &map.props {
         prop(&mut chunks, p.kind, p.pos, &mut lamps);
     }
-    StaticWorld { ground, chunks: chunks.0, lamps }
+    for &bulb in &lamps {
+        pool_disc(&mut pools, Vec3::new(bulb.x, 0.07, bulb.z), 7.5, (255, 168, 80), 0.55);
+    }
+    StaticWorld { ground, chunks: chunks.0, lamps, pools }
 }
 
 #[cfg(test)]
@@ -647,6 +964,21 @@ mod tests {
         );
         assert!(m.buildings.len() > 400);
         assert!(w.mesh_count() < 500, "{} meshes", w.mesh_count());
+    }
+
+    /// Every bundled preset, at the real fill density, stays inside the draw-call budget with room for
+    /// the player, crew, people and pets (about 150 dynamic meshes in the worst case).
+    #[test]
+    fn every_preset_is_within_the_draw_call_budget() {
+        let mut worst = 0;
+        for p in mapgen::presets::PRESETS {
+            let map = mapgen::load_bundled(p.name).unwrap();
+            let w = build(&map);
+            println!("{}: {} static draw calls, {} triangles", p.name, w.mesh_count(), w.triangles());
+            worst = worst.max(w.mesh_count());
+            assert!(w.mesh_count() + 150 <= crate::scene::DRAW_CALL_BUDGET, "{}: {} static meshes", p.name, w.mesh_count());
+        }
+        assert!(worst > 50, "presets should be real maps");
     }
 
     #[test]

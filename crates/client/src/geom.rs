@@ -49,6 +49,17 @@ impl Geo {
         self.idx.len() / 3
     }
 
+    /// Add all of `other`'s triangles, moved and turned by `t` (normals turned, not scaled).
+    pub fn append_transformed(&mut self, other: &Geo, t: &Transform) {
+        let base = self.pos.len() as u32;
+        for (p, n) in other.pos.iter().zip(&other.norm) {
+            self.pos.push(t.transform_point(Vec3::from(*p)).to_array());
+            self.norm.push((t.rotation * Vec3::from(*n)).to_array());
+        }
+        self.col.extend_from_slice(&other.col);
+        self.idx.extend(other.idx.iter().map(|i| i + base));
+    }
+
     /// Colour for everything added from now on.
     pub fn colour(&mut self, c: Color) -> &mut Self {
         self.cur = c.to_linear().to_f32_array();
@@ -169,6 +180,25 @@ impl Geo {
             self.col.push(self.cur);
         }
         self.idx.extend([base, base + 1, base + 2]);
+    }
+
+    /// An upward triangle whose three corners carry their own colours (light pools fade to nothing).
+    pub fn tri_graded(&mut self, v: [(Vec3, Color); 3]) {
+        let before = self.pos.len();
+        self.tri(v[0].0, v[1].0, v[2].0, Vec3::Y);
+        // `tri` may swap b and c to face up; colour each vertex by its position.
+        for i in before..self.pos.len() {
+            let p = Vec3::from(self.pos[i]);
+            if let Some((_, c)) = v.iter().find(|(q, _)| q.distance_squared(p) < 1e-8) {
+                self.col[i] = c.to_linear().to_f32_array();
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn quad_graded(&mut self, a: Vec3, ca: Color, b: Vec3, cb: Color, c: Vec3, cc: Color, d: Vec3, cd: Color) {
+        self.tri_graded([(a, ca), (b, cb), (c, cc)]);
+        self.tri_graded([(a, ca), (c, cc), (d, cd)]);
     }
 
     pub fn quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, facing: Vec3) {
