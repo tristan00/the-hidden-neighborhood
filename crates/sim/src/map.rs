@@ -95,7 +95,7 @@ pub struct MapData {
     pub props: Vec<Prop>,
 }
 
-fn point_in_polygon(p: Vec2, poly: &[Vec2]) -> bool {
+pub(crate) fn point_in_polygon(p: Vec2, poly: &[Vec2]) -> bool {
     let mut inside = false;
     let mut j = poly.len() - 1;
     for i in 0..poly.len() {

@@ -1,0 +1,106 @@
+// Survival tuning. Loaded and validated by sim::tuning::Tuning (bundled into the sim at build time).
+// "per_hour" values are per game hour; a game hour is 360 ticks (18 real seconds).
+// Needs run 0 (fine) .. 1 (worst), except warmth: 1 (warm) .. 0 (freezing).
+Tuning(
+    // The season ends when this many game days have been completed.
+    season_days: 60,
+    needs: (
+        hunger_per_hour: 0.035,
+        thirst_per_hour: 0.05,
+        fatigue_per_hour: 0.04,
+        warmth_per_hour: 0.03,
+        // Fatigue builds this many times faster while running.
+        run_fatigue_factor: 2.0,
+        // Hunger and thirst build at this fraction of the awake rate while resting.
+        rest_drain_factor: 0.3,
+        starving_at: 0.9,
+        // Starvation ailment clears once hunger falls below this.
+        starvation_clears_below: 0.5,
+        dehydrated_at: 0.9,
+        // At or above this fatigue the animal cannot run.
+        exhausted_at: 0.85,
+        // Standing still in a den.
+        den_warmth_per_hour: 0.3,
+        den_rest_per_hour: 0.25,
+        // Standing still in the open (alert, so slow).
+        open_rest_per_hour: 0.05,
+        // Sleeping through the inactive hours.
+        sleep_rest_per_hour: 0.15,
+    ),
+    // Multipliers on the rates above. Every playable species must be listed (small bodies lose heat fast).
+    species: [
+        (id: "raccoon", hunger: 1.0, thirst: 1.0, fatigue: 1.0, warmth: 1.0),
+        (id: "red_fox", hunger: 1.1, thirst: 1.0, fatigue: 0.9, warmth: 0.9),
+        (id: "brushtail_possum", hunger: 0.8, thirst: 0.9, fatigue: 1.0, warmth: 1.0),
+        (id: "brown_rat", hunger: 1.4, thirst: 1.3, fatigue: 1.0, warmth: 1.4),
+        (id: "stone_marten", hunger: 1.1, thirst: 1.0, fatigue: 0.9, warmth: 1.0),
+    ],
+    sources: (
+        // Needs restored by one meal or drink.
+        meal: 0.35,
+        drink: 0.45,
+        // How close (metres, from the edge of the source) the animal must be.
+        reach_m: 2.5,
+        // Not hungry or thirsty below this: eating is refused.
+        full_below: 0.05,
+        bin_stock: 2,
+        dumpster_stock: 6,
+        tree_stock: 3,
+        garden_stock: 2,
+        pet_bowl_stock: 1,
+        takeaway_stock: 1,
+        puddle_count: 5,
+        puddle_stock: 2,
+        // Stock each source regains per day, up to its maximum.
+        regrow_per_day: 1,
+        // Raiding a bin or dumpster is loud; other meals are quiet (40% of this).
+        eat_noise_m: 6.0,
+        // Chance in 1000 that bin scraps, takeaway or drain and puddle water make the animal ill.
+        dirty_sick_permille: 60,
+    ),
+    health: (
+        starve_damage_per_hour: 0.04,
+        thirst_damage_per_hour: 0.08,
+        exposure_damage_per_hour: 0.03,
+        exhaustion_damage_per_hour: 0.02,
+        infection_damage_per_hour: 0.01,
+        poison_damage_per_hour: 0.02,
+        // Health regained per hour of sleep in a den, divided by (1 + number of ailments).
+        rest_heal_per_hour: 0.05,
+        // Below this health the animal is badly hurt: capture kills.
+        badly_hurt_below: 0.4,
+        limp_speed_factor: 0.7,
+        starving_speed_factor: 0.85,
+        mange_warmth_factor: 1.5,
+        // Hours of den rest to shake each ailment (poisoning wears off in any case).
+        limp_hours: 40.0,
+        mange_hours: 80.0,
+        infection_hours: 60.0,
+        poisoning_hours: 12.0,
+    ),
+    capture: (
+        // The animal wakes this many days later (inclusive range, drawn from the sim RNG).
+        days_min: 2,
+        days_max: 4,
+        // Health on waking (must be below health.badly_hurt_below: capture leaves you badly hurt).
+        health_after: 0.3,
+        // Hunger and thirst on waking never exceed this.
+        need_cap: 0.85,
+        // New ailments picked up in captivity (inclusive range).
+        ailments_min: 1,
+        ailments_max: 2,
+        // A dog or cat chasing within this distance catches the animal.
+        pet_catch_range_m: 1.3,
+        // Added to the humans' alertness per capture (scales how fast they notice), up to the max.
+        vigilance_per_capture: 0.25,
+        vigilance_max: 1.5,
+        // Crew trust (1 = full) lost per day missed.
+        trust_loss_per_day: 0.04,
+        // Sleeping outside a den: chance in 1000 per hour of being found and captured.
+        unsafe_found_permille_per_hour: 40,
+        // Sleeping outside a den restores fatigue at this fraction of the den rate.
+        unsafe_rest_factor: 0.4,
+        // How close to a den site (metres) counts as being in the den.
+        den_reach_m: 1.5,
+    ),
+)

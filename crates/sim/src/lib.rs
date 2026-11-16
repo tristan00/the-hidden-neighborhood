@@ -15,6 +15,7 @@ pub mod schemes;
 pub mod species;
 pub mod survival;
 pub mod tricks;
+pub mod tuning;
 
 mod step;
 mod world;
@@ -26,4 +27,5 @@ pub use crate::core::log::{ActionLog, LogError, Recorder};
 pub use crate::core::rng::Rng;
 pub use crate::core::{Event, EventKind, SimError, DT, TICKS_PER_SECOND};
 pub use crate::step::{Sim, SimConfig};
+pub use crate::survival::Rules;
 pub use crate::world::{Body, Modules, Shared, World};
