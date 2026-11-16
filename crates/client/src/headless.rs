@@ -46,6 +46,7 @@ mod tests {
             cam_distance: Some(8.0),
             hour: None,
             gallery: false,
+            overhead: false,
         };
         run(&s).unwrap();
         let log = replay::load_log(path.to_str().unwrap()).unwrap();

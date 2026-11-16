@@ -3,16 +3,18 @@
 //! See ARCHITECTURE.md ("Client plugin pattern").
 //!
 //! Usage: pest_heist [--seed N] [--species NAME] [--map NAME] [--log PATH]
-//!                   [--demo] [--quit-after SECS] [--hour H] [--gallery]
+//!                   [--demo] [--quit-after SECS] [--hour H] [--gallery] [--overhead]
 //!                   [--screenshot DIR|FILE.png] [--headless --ticks N]
 
 mod animal;
+mod blueprint;
 mod camera;
 mod demo;
 mod gallery;
 mod geom;
 mod headless;
 mod input;
+mod knowledge;
 mod lighting;
 mod models;
 mod scene;
@@ -53,6 +55,8 @@ pub struct Settings {
     pub hour: Option<f32>,
     /// Show the creature gallery stage instead of the street.
     pub gallery: bool,
+    /// Open the overhead blueprint view (at start, or just before the `--screenshot` picture).
+    pub overhead: bool,
 }
 
 fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Settings, String> {
@@ -71,6 +75,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Settings, String> 
         cam_distance: None,
         hour: None,
         gallery: false,
+        overhead: false,
     };
     while let Some(flag) = it.next() {
         let mut val = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -101,6 +106,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Settings, String> 
                 s.hour = Some(h);
             }
             "--gallery" => s.gallery = true,
+            "--overhead" => s.overhead = true,
             "--demo" => s.demo = true,
             "--headless" => s.headless = true,
             other => return Err(format!("unknown argument '{other}'")),
@@ -176,6 +182,7 @@ fn main() -> ExitCode {
         .insert_resource(settings)
         .add_plugins((
             session::SessionPlugin,
+            knowledge::KnowledgePlugin,
             camera::CameraPlugin,
             input::InputPlugin,
             lighting::LightingPlugin,
