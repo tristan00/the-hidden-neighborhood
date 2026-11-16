@@ -358,7 +358,7 @@ fn update_tells(
     let screen = cam.logical_viewport_size().unwrap_or(Vec2::new(1280.0, 720.0));
 
     // Pass 1: who shows a tell, and where on screen their chip wants to be.
-    let mut want: Vec<(Entity, Vec2)> = Vec::new();
+    let mut want: Vec<(Entity, Vec2, f32)> = Vec::new();
     for (entity, _, mut vis, children, l) in &mut labels {
         *vis = Visibility::Hidden;
         let Some(v) = views.iter().find(|v| v.id == l.0) else { continue };
@@ -368,7 +368,7 @@ fn update_tells(
         }
         let bob = (t * match v.alert { Alert::Curious => 4.0, Alert::Searching => 7.0, _ => 14.0 }).sin() * 3.0;
         let Ok(p) = cam.world_to_viewport(cam_tf, ft.translation + Vec3::Y * (fig.head + 0.35)) else { continue };
-        want.push((entity, Vec2::new(p.x - 16.0, p.y - 30.0 + bob)));
+        let mut width = 40.0;
         for child in children.iter() {
             if let Ok((mut tx, mut bg, mut font)) = glyphs.get_mut(child) {
                 **tx = v.tell.glyph().to_string();
@@ -377,20 +377,43 @@ fn update_tells(
             }
             if let Ok((mut tx, mut col)) = notes.get_mut(child) {
                 **tx = tells::note(v.id, v.kind, v.tell);
+                width += 24.0 + tx.chars().count() as f32 * 7.6;
                 col.0 = if v.alert == Alert::Chasing { WARN } else { INK };
             }
         }
+        want.push((entity, Vec2::new(p.x - 16.0, p.y - 30.0 + bob), width));
     }
-    // Pass 2: keep chips on screen and stop two people's notes lying on top of each other.
+    let scenery = scenery_discs(&session, cam, cam_tf);
+    // Pass 2: keep chips on screen, off trees, hedges and bins, and clear of each other. A chip that
+    // would land on scenery slides to the nearest free spot (up first, then sideways).
     want.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
-    let mut placed: Vec<Vec2> = Vec::new();
-    for (entity, mut pos) in want {
-        pos.x = pos.x.clamp(6.0, (screen.x - NOTE_W).max(6.0));
-        pos.y = pos.y.clamp(6.0, (screen.y - 40.0).max(6.0));
-        while placed.iter().any(|q| (q.y - pos.y).abs() < NOTE_H && (q.x - pos.x).abs() < NOTE_W) && pos.y < screen.y - 40.0 {
-            pos.y += NOTE_H;
+    let mut placed: Vec<(Vec2, f32)> = Vec::new();
+    for (entity, home, w) in want {
+        let fits = |pos: Vec2| {
+            pos.x >= 6.0
+                && pos.y >= 6.0
+                && pos.x + w <= screen.x - 6.0
+                && pos.y + NOTE_H <= screen.y - 40.0
+                && !scenery.iter().any(|(c, r)| rect_hits_disc(pos, Vec2::new(w, NOTE_H), *c, *r))
+                && !placed.iter().any(|(q, qw)| (q.y - pos.y).abs() < NOTE_H && pos.x < q.x + qw && q.x < pos.x + w)
+        };
+        let clamp = |p: Vec2| Vec2::new(p.x.clamp(6.0, (screen.x - w - 6.0).max(6.0)), p.y.clamp(6.0, (screen.y - 40.0 - NOTE_H).max(6.0)));
+        let home = clamp(home);
+        let mut pos = home;
+        'search: for ring in 0..14 {
+            let d = ring as f32 * NOTE_H;
+            for (dx, dy) in [(0.0, -1.0), (0.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let cand = clamp(home + Vec2::new(dx * d * 3.0, dy * d));
+                if fits(cand) {
+                    pos = cand;
+                    break 'search;
+                }
+                if ring == 0 {
+                    break;
+                }
+            }
         }
-        placed.push(pos);
+        placed.push((pos, w));
         if let Ok((_, mut node, mut vis, _, _)) = labels.get_mut(entity) {
             node.left = Val::Px(pos.x);
             node.top = Val::Px(pos.y);
@@ -399,8 +422,40 @@ fn update_tells(
     }
 }
 
+/// Screen-space discs `(centre, radius px)` covering the solid scenery near the camera: tree canopies and
+/// trunks, hedges, bins and the like. Tell chips are kept out of these.
+fn scenery_discs(session: &Session, cam: &Camera, cam_tf: &GlobalTransform) -> Vec<(Vec2, f32)> {
+    use sim::map::PropKind;
+    let eye = cam_tf.translation();
+    let right = cam_tf.right().as_vec3();
+    let mut out = Vec::new();
+    for pr in &session.sim().map().props {
+        // (height of centre m, radius m)
+        let parts: &[(f32, f32)] = match pr.kind {
+            PropKind::Tree => &[(4.6, 2.9), (1.3, 0.6)],
+            PropKind::Hedge => &[(0.7, 1.3)],
+            PropKind::Bin | PropKind::Compost => &[(0.6, 0.6)],
+            PropKind::Dumpster => &[(0.9, 1.6)],
+            _ => continue,
+        };
+        if to_bevy(pr.pos, 0.0).distance(eye) > 60.0 {
+            continue;
+        }
+        for &(h, r) in parts {
+            let c = to_bevy(pr.pos, h);
+            let (Ok(a), Ok(b)) = (cam.world_to_viewport(cam_tf, c), cam.world_to_viewport(cam_tf, c + right * r)) else { continue };
+            out.push((a, a.distance(b)));
+        }
+    }
+    out
+}
+
+fn rect_hits_disc(pos: Vec2, size: Vec2, c: Vec2, r: f32) -> bool {
+    let nearest = c.clamp(pos, pos + size);
+    nearest.distance_squared(c) < r * r
+}
+
 /// Room one chip needs on screen (glyph + the longest note), used to keep them apart.
-const NOTE_W: f32 = 330.0;
 const NOTE_H: f32 = 28.0;
 
 #[cfg(test)]
@@ -430,5 +485,17 @@ mod tests {
         for v in figures(w) {
             assert_eq!(v.tell == Tell::None, !v.visible || v.alert == Alert::Unaware);
         }
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+
+    #[test]
+    fn chips_are_kept_out_of_scenery_discs() {
+        let (size, c) = (Vec2::new(300.0, 26.0), Vec2::new(100.0, 100.0));
+        assert!(rect_hits_disc(Vec2::new(50.0, 90.0), size, c, 40.0));
+        assert!(!rect_hits_disc(Vec2::new(50.0, 160.0), size, c, 40.0));
     }
 }

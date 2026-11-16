@@ -250,7 +250,7 @@ Spec: `docs/tasks/feel.md`. The client only reads the sim; slow-mo merely change
   Dogs have a temperament (calm, yappy, grumbly). The same person always reacts the same way.
 * **Readable markers:** the alert chip (`?`, `??`, `!`, colour = yellow/orange/red) and the note beside it are screen-space UI with a dark
   backing, so they are always on top of the scene (never inside a tree or behind a wall), stay on screen and are pushed apart when
-  two people's notes would overlap. The staged pictures in `docs/screens/real/*-tells-night.png` show them.
+  two people's notes would overlap. The staged pictures in `docs/screens/real/*-tells-night.png` show them. Chips are also slid off the screen-space discs of nearby trees, hedges and bins (`scenery_discs`), so a marker never lies on a canopy.
 * **Den summary card** (`ui/changes.rs`): the card after sleeping lists what the humans changed since the last one - defences ("the Hendersons
   put up a brick on the bin lid at the bin"), found/cleared dens, pest control, meetings, moving out.
 * Licensing: see `ATTRIBUTION.md` (everything is self-made; no third-party assets).
