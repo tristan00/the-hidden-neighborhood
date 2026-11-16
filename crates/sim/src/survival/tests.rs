@@ -487,7 +487,7 @@ fn capture_wakes_you_days_later_in_a_bin_hurt_with_ailments() {
     assert_eq!(s.captures, 1);
     assert!(s.is_badly_hurt(sim.rules()), "health {}", s.health);
     assert!((1..=2).contains(&s.ailments.len()), "{:?}", s.ailments);
-    assert!(s.hunger <= 0.85 + 1e-4 && s.thirst <= 0.85 + 1e-4);
+    assert!(s.hunger <= 0.65 + 1e-4 && s.thirst <= 0.65 + 1e-4);
     // Days later, at the start of the next active hours.
     let clock = &sim.world().shared.clock;
     let lost = clock.day - day_before;
@@ -554,7 +554,7 @@ fn capture_after_a_long_starve_caps_needs_and_marks_starvation() {
     catch(&mut sim);
     let s = st(&sim);
     assert!(!sim.is_over());
-    assert!(s.hunger <= 0.85 + 1e-4 && s.thirst <= 0.85 + 1e-4, "fed just enough to live: {} {}", s.hunger, s.thirst);
+    assert!(s.hunger <= 0.65 + 1e-4 && s.thirst <= 0.65 + 1e-4, "fed just enough to live: {} {}", s.hunger, s.thirst);
     assert!(s.has(Ailment::Starvation), "{:?}", s.ailments);
 }
 

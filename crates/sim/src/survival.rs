@@ -308,6 +308,30 @@ pub struct WaterSource {
     pub max: u32,
 }
 
+impl FoodSource {
+    /// Metres from `pos` to the edge of the source (0 when inside it).
+    pub fn reach_distance(&self, pos: Vec2) -> f32 {
+        (dist(self.pos, pos) - self.radius).max(0.0)
+    }
+}
+
+impl WaterSource {
+    /// Metres from `pos` to the water's edge or the source (0 when at it); ponds are measured from the shore.
+    pub fn reach_distance(&self, map: &MapData, pos: Vec2) -> f32 {
+        match self.area {
+            Some(i) => {
+                let poly = &map.areas[i].polygon;
+                if point_in_polygon(pos, poly) {
+                    0.0
+                } else {
+                    edge_distance(pos, poly)
+                }
+            }
+            None => (dist(self.pos, pos) - self.radius).max(0.0),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SurvivalState {
     /// 0 = full, 1 = starving.
@@ -634,14 +658,14 @@ impl SurvivalState {
             .food
             .iter()
             .enumerate()
-            .map(|(i, s)| (i, (dist(s.pos, pos) - s.radius).max(0.0)))
+            .map(|(i, s)| (i, s.reach_distance(pos)))
             .filter(|(_, d)| *d <= src.reach_m)
             .collect();
         let near_water: Vec<(usize, f32)> = self
             .water
             .iter()
             .enumerate()
-            .map(|(i, s)| (i, water_distance(map, s, pos)))
+            .map(|(i, s)| (i, s.reach_distance(map, pos)))
             .filter(|(_, d)| *d <= src.reach_m)
             .collect();
         if near_food.is_empty() && near_water.is_empty() {
@@ -883,20 +907,6 @@ fn edge_distance(p: Vec2, poly: &[Vec2]) -> f32 {
     best
 }
 
-fn water_distance(map: &MapData, s: &WaterSource, pos: Vec2) -> f32 {
-    match s.area {
-        Some(i) => {
-            let poly = &map.areas[i].polygon;
-            if point_in_polygon(pos, poly) {
-                0.0
-            } else {
-                edge_distance(pos, poly)
-            }
-        }
-        None => (dist(s.pos, pos) - s.radius).max(0.0),
-    }
-}
-
 /// The shelter type available at `pos`, if the animal is at a spot its species really uses.
 /// Stand-in for claimed dens (the dens module will add claiming and improving): sheds, garages, house decks,
 /// drains and culverts, trees, hedges at yard edges and burrows at park edges, filtered by `species.ron` shelters.
@@ -991,6 +1001,7 @@ pub fn capture_player(
 
     let hours = elapsed as f32 / TICKS_PER_HOUR as f32;
     let n = &rules.tuning.needs;
+    let was_starving = st.hunger >= n.starving_at;
     st.hunger = (st.hunger + n.hunger_per_hour * rules.rates.hunger * n.rest_drain_factor * hours).min(cap.need_cap);
     st.thirst = (st.thirst + n.thirst_per_hour * rules.rates.thirst * n.rest_drain_factor * hours).min(cap.need_cap);
     st.fatigue = 0.3;
@@ -1007,7 +1018,7 @@ pub fn capture_player(
         let a = pool.remove(i);
         st.gain(a, rules, &mut ev);
     }
-    if st.hunger >= n.starving_at {
+    if was_starving || st.hunger >= n.starving_at {
         st.gain(Ailment::Starvation, rules, &mut ev);
     }
     st.sync_days(shared.clock.day, rules);

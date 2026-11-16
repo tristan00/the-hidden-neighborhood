@@ -1,5 +1,6 @@
 //! Keyboard input -> `PlayerIntent`. Movement is camera-relative.
-//! WASD / arrows move, Shift runs, Ctrl or C sneaks, Enter sleeps until dusk when inactive.
+//! WASD / arrows move, Shift runs, Ctrl or C sneaks, F eats or drinks at a source in reach,
+//! Enter sleeps until dusk when inactive.
 
 use bevy::prelude::*;
 use sim::Gait;
@@ -51,5 +52,8 @@ fn read_input(
     }
     if keys.just_pressed(KeyCode::Enter) {
         intent.skip = true;
+    }
+    if keys.just_pressed(KeyCode::KeyF) {
+        intent.interact = true;
     }
 }

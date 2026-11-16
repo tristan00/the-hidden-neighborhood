@@ -85,7 +85,7 @@ Tuning(
         // Health on waking (must be below health.badly_hurt_below: capture leaves you badly hurt).
         health_after: 0.3,
         // Hunger and thirst on waking never exceed this.
-        need_cap: 0.85,
+        need_cap: 0.65,
         // New ailments picked up in captivity (inclusive range).
         ailments_min: 1,
         ailments_max: 2,
