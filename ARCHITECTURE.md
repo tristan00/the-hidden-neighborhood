@@ -171,3 +171,16 @@ Full design notes and the tuning table: `docs/survival.md`.
   call-order), splits via `crew::split_loot` (generous / fair / greedy move trust and cred).
 * Client: `ui/schemes.rs` planner (`H`), live panel with heat bar and edge vignette, `blueprint::Overlay` draws target,
   escape route and posts on the overhead view.
+
+## New-run menu (`client/src/menu.rs`)
+
+`pest_heist` with no arguments (or `--menu`) opens the title screen: place picker (6 bundled presets with map previews,
+Nominatim place-name search via `mapgen::geocode` - cached, one live request a second - or lat/lon), a seed, a species picker
+filtered by `SpeciesDb::eligible(region)` with life cards, a loading screen while the map is built, and a list of saved logs to
+replay. Up/Down/Enter/Tab/Esc work as well as the mouse. The menu builds the map, then launches the game as a second process
+(`--place preset:NAME|latlon:LAT,LON --seed N --species S --cache-dir DIR --ready-file F`) and closes when the game window is up.
+A map is a function of (place, seed) (`mapgen::place::PlaceSpec::build`); the run's log gets a `<log>.run` note (place + seed) so
+`--replay LOG` (also used by the menu) rebuilds exactly that map, or finds it by map hash if the note is missing. In replay mode
+the sim is fed the logged commands and every state hash is checked; `+`/`-` change speed, Space pauses (`ui/replay.rs`).
+`--menu --screenshot DIR` saves a picture of each menu screen (committed in `docs/screens/menu-*.png`).
+`sim::Species` now has all 11 playable mammals of `species.ron` (tuning rates added in `tuning.ron`).

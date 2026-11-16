@@ -3,6 +3,7 @@
 //! See ARCHITECTURE.md ("Client plugin pattern").
 //!
 //! Usage: pest_heist [--seed N] [--species NAME] [--map NAME] [--log PATH]
+//!                   [--place preset:NAME|latlon:LAT,LON] [--cache-dir DIR] [--replay LOG] [--menu]
 //!                   [--demo] [--quit-after SECS] [--hour H] [--gallery] [--overhead]
 //!                   [--screenshot DIR|FILE.png] [--headless --ticks N]
 
@@ -16,6 +17,7 @@ mod headless;
 mod input;
 mod knowledge;
 mod lighting;
+mod menu;
 mod models;
 mod scene;
 mod session;
@@ -57,9 +59,27 @@ pub struct Settings {
     pub gallery: bool,
     /// Open the overhead blueprint view (at start, or just before the `--screenshot` picture).
     pub overhead: bool,
+    /// A place chosen in the menu (or `--place`): the map is built from it with `seed` as fill seed.
+    pub place: Option<mapgen::place::PlaceSpec>,
+    /// Where cached Overpass / Nominatim answers live.
+    pub cache_dir: PathBuf,
+    /// Replay this saved action log instead of playing.
+    pub replay: Option<PathBuf>,
+    /// Touched once the first frame is up (the menu waits for it before closing).
+    pub ready_file: Option<PathBuf>,
+    /// Show the title screen and new-run flow (the default when started with no arguments).
+    pub menu: bool,
 }
 
-fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Settings, String> {
+impl Settings {
+    /// Plain defaults for tests.
+    #[cfg(test)]
+    pub fn test_defaults() -> Settings {
+        parse_args(["--headless".to_string()].into_iter()).unwrap()
+    }
+}
+
+fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let mut s = Settings {
         seed: 1,
@@ -76,7 +96,14 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Settings, String> 
         hour: None,
         gallery: false,
         overhead: false,
+        place: None,
+        cache_dir: PathBuf::from("cache"),
+        replay: None,
+        ready_file: None,
+        menu: false,
     };
+    let mut it = it.peekable();
+    s.menu = it.peek().is_none();
     while let Some(flag) = it.next() {
         let mut val = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
         match flag.as_str() {
@@ -105,6 +132,11 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Settings, String> 
                 }
                 s.hour = Some(h);
             }
+            "--place" => s.place = Some(mapgen::place::PlaceSpec::parse(&val("--place")?)?),
+            "--cache-dir" => s.cache_dir = PathBuf::from(val("--cache-dir")?),
+            "--replay" => s.replay = Some(PathBuf::from(val("--replay")?)),
+            "--ready-file" => s.ready_file = Some(PathBuf::from(val("--ready-file")?)),
+            "--menu" => s.menu = true,
             "--gallery" => s.gallery = true,
             "--overhead" => s.overhead = true,
             "--demo" => s.demo = true,
@@ -127,6 +159,16 @@ fn quit_after_timer(settings: Res<Settings>, time: Res<Time>, mut exit: MessageW
 #[derive(Resource, Default)]
 struct FrameStats {
     ms: Vec<f32>,
+}
+
+/// Tell a waiting menu that the game window is up (after a few frames, so it is really drawn).
+fn signal_ready(settings: Res<Settings>, mut frames: Local<u32>) {
+    *frames += 1;
+    if *frames == 5 {
+        if let Some(p) = &settings.ready_file {
+            let _ = std::fs::write(p, "ready");
+        }
+    }
 }
 
 fn record_frame_time(time: Res<Time<Real>>, mut stats: ResMut<FrameStats>) {
@@ -159,6 +201,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if settings.menu {
+        return menu::run(&settings);
+    }
     if settings.headless {
         return match headless::run(&settings) {
             Ok(()) => ExitCode::SUCCESS,
@@ -193,7 +238,7 @@ fn main() -> ExitCode {
             ui::UiPlugin,
         ))
         .init_resource::<FrameStats>()
-        .add_systems(Update, (quit_after_timer, record_frame_time))
+        .add_systems(Update, (quit_after_timer, record_frame_time, signal_ready))
         .add_systems(Last, report_frame_times)
         .run();
     match exit {
