@@ -133,7 +133,7 @@ fn run_crew(days: u32, mut each: impl FnMut(&World, &CrewState)) -> CrewState {
     let mut c = CrewState::populate(&map, 9, &mut w.shared);
     let humans = HumansState::default();
     for _ in 0..days * TICKS_PER_DAY {
-        step_crew(&mut c, &mut w.shared, &map, &humans);
+        step_crew(&mut c, &mut w.shared, &map, &humans, &Default::default());
         w.shared.clock.advance();
         w.shared.tick += 1;
         each(&w, &c);
@@ -225,7 +225,7 @@ fn small_animals_get_hungry_faster_than_big_ones() {
     }
     set_clock(&mut w, 12);
     for _ in 0..TICKS_PER_HOUR * 3 {
-        step_crew(&mut c, &mut w.shared, &map, &humans);
+        step_crew(&mut c, &mut w.shared, &map, &humans, &Default::default());
         w.shared.clock.advance();
     }
     let hunger = |id: &str| c.animals.iter().find(|a| a.def().id == id).map(|a| a.hunger);
@@ -258,7 +258,7 @@ fn a_person_next_to_an_animal_sends_it_running_home() {
     // Step the crew alone so the person does not wander off first.
     let World { shared, modules } = s.world_mut();
     let map = test_map();
-    step_crew(&mut modules.crew, shared, &map, &modules.humans);
+    step_crew(&mut modules.crew, shared, &map, &modules.humans, &modules.calls);
     assert_eq!(modules.crew.animals[i].activity, Activity::Fleeing);
 }
 

@@ -1,4 +1,4 @@
-//! Crew animals with their own lives, neighbourhood cred and per-animal trust.
+﻿//! Crew animals with their own lives, neighbourhood cred and per-animal trust.
 //!
 //! * **Animals.** Every species living in the map's region (mammals and birds, from `species.ron`) has a
 //!   couple of individuals. Each has a home (a shelter type its species really uses), a schedule (asleep at
@@ -223,6 +223,8 @@ pub enum Activity {
     Fleeing,
     /// Heading home because its active hours are over.
     GoingHome,
+    /// Listening to, or carrying out, a call from the player (see calls).
+    Answering,
 }
 
 impl Activity {
@@ -235,6 +237,7 @@ impl Activity {
             Activity::Eating => "eating",
             Activity::Fleeing => "fleeing",
             Activity::GoingHome => "heading home",
+            Activity::Answering => "answering a call",
         }
     }
 }
@@ -304,6 +307,15 @@ impl CrewAnimal {
     }
     pub fn is_awake(&self, hour: u32) -> bool {
         self.def().active.contains_hour(hour)
+    }
+    pub(crate) fn timer_reset(&mut self) {
+        self.timer = 0;
+    }
+    pub(crate) fn set_timer(&mut self, ticks: u32) {
+        self.timer = ticks;
+    }
+    pub(crate) fn clear_path(&mut self) {
+        self.path.clear();
     }
 }
 
@@ -430,7 +442,7 @@ fn resolve_region(map: &MapData, db: &SpeciesDb, player: crate::species::Species
         .unwrap_or_default()
 }
 
-fn dist(a: Vec2, b: Vec2) -> f32 {
+pub(crate) fn dist(a: Vec2, b: Vec2) -> f32 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
 }
 
@@ -440,7 +452,7 @@ fn centroid(poly: &[Vec2]) -> Vec2 {
 }
 
 /// The nearest unblocked point to `p` (spiralling outwards); the map's spawn if none within 40 m.
-fn walkable_near(map: &MapData, p: Vec2) -> Vec2 {
+pub(crate) fn walkable_near(map: &MapData, p: Vec2) -> Vec2 {
     if !map.is_blocked(p) {
         return p;
     }
@@ -903,7 +915,7 @@ fn step_toward(map: &MapData, from: Vec2, to: Vec2, step: f32, flies: bool) -> (
 }
 
 /// People and dogs this animal runs from, if any are close enough.
-fn threatened(def: &SpeciesDef, boldness: f32, pos: Vec2, shared: &Shared, humans: &HumansState) -> bool {
+pub(crate) fn threatened(def: &SpeciesDef, boldness: f32, pos: Vec2, shared: &Shared, humans: &HumansState) -> bool {
     let stance = match def.human_stance {
         Stance::Bold => 0.6,
         Stance::Habituated => 0.5,
@@ -964,7 +976,7 @@ fn decide(a: &mut CrewAnimal, spots: &[Spot], map: &MapData, rng: &mut Rng, pos:
     a.target = None;
 }
 
-enum Walk {
+pub(crate) enum Walk {
     Moving,
     Arrived,
     /// No route over the ground exists.
@@ -973,7 +985,7 @@ enum Walk {
 
 /// Move one tick towards `target`: birds cross open ground (and anything while standing inside an
 /// obstacle) by flying, everyone else follows a route around buildings and water.
-fn walk(a: &mut CrewAnimal, map: &MapData, target: Vec2, run: bool, pos: &mut Vec2, heading: &mut Vec2) -> Walk {
+pub(crate) fn walk(a: &mut CrewAnimal, map: &MapData, target: Vec2, run: bool, pos: &mut Vec2, heading: &mut Vec2) -> Walk {
     let def = a.def();
     let far = dist(*pos, target);
     let flies = def.kind == Kind::Bird && def.speed.fly > 0.0 && (far > FLY_ABOVE_M || map.is_blocked(*pos));
@@ -1026,6 +1038,7 @@ fn walk(a: &mut CrewAnimal, map: &MapData, target: Vec2, run: bool, pos: &mut Ve
 
 fn step_animal(
     a: &mut CrewAnimal,
+    ordered: bool,
     spots: &[Spot],
     rng: &mut Rng,
     shared: &mut Shared,
@@ -1039,6 +1052,9 @@ fn step_animal(
     let hours = (14.0 * def.mass_kg.sqrt().sqrt()).clamp(8.0, 36.0);
     let rate = 1.0 / (hours * TICKS_PER_HOUR as f32) * if awake { 1.0 } else { 0.5 };
     a.hunger = (a.hunger + rate).min(1.0);
+    if ordered {
+        return; // carrying out a call: calls moves it
+    }
 
     let mut pos = body.pos;
     let mut heading = body.heading;
@@ -1082,6 +1098,7 @@ fn step_animal(
                     calm(a, 20);
                 }
             }
+            Activity::Answering => calm(a, 20),
             Activity::Resting | Activity::GoingHome => decide(a, spots, map, rng, pos),
             Activity::Idle => {
                 if a.timer == 0 {
@@ -1127,7 +1144,7 @@ fn finish(a: &CrewAnimal, shared: &mut Shared, pos: Vec2, heading: Vec2) {
 }
 
 /// Called once per tick from `Sim::step`, in the fixed order listed in `step.rs`.
-pub fn step_crew(state: &mut CrewState, shared: &mut Shared, map: &MapData, humans: &HumansState) {
+pub fn step_crew(state: &mut CrewState, shared: &mut Shared, map: &MapData, humans: &HumansState, calls: &crate::calls::CallsState) {
     state.scan(shared);
     if state.animals.is_empty() {
         return;
@@ -1135,7 +1152,7 @@ pub fn step_crew(state: &mut CrewState, shared: &mut Shared, map: &MapData, huma
     {
         let CrewState { animals, spots, rng, .. } = state;
         for a in animals.iter_mut() {
-            step_animal(a, spots, rng, shared, map, humans);
+            step_animal(a, calls.has_order(a.id), spots, rng, shared, map, humans);
         }
     }
     state.meet(shared);
