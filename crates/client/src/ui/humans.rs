@@ -87,13 +87,32 @@ pub fn figures(world: &SimWorld) -> Vec<FigureView> {
 #[derive(Resource, Default)]
 pub struct StagedTells(pub Option<Vec<FigureView>>);
 
-/// The figures as drawn: the sim's, unless a stage overrides some of them.
+/// Ids of the two stand-in figures (a person and a dog) that only exist for staged pictures, so a
+/// map with no human or no dog still shows both. They are never in the sim and never drawn in play.
+pub const STAGE_HUMAN: EntityId = EntityId(u32::MAX);
+pub const STAGE_DOG: EntityId = EntityId(u32::MAX - 1);
+
+fn stage_stand_in(id: EntityId, kind: FigureKind) -> FigureView {
+    FigureView {
+        id,
+        kind,
+        pos: MapVec2::new(0.0, 0.0),
+        heading: MapVec2::new(0.0, 1.0),
+        tell: Tell::None,
+        alert: Alert::Unaware,
+        visible: false,
+    }
+}
+
+/// The figures as drawn: the sim's, unless a stage overrides some of them or adds its own.
 fn drawn(session: &Session, stage: &StagedTells) -> Vec<FigureView> {
     let mut views = figures(session.sim().world());
     if let Some(staged) = &stage.0 {
         for s in staged {
             if let Some(v) = views.iter_mut().find(|v| v.id == s.id) {
                 *v = s.clone();
+            } else {
+                views.push(s.clone());
             }
         }
     }
@@ -222,7 +241,10 @@ fn spawn_figures(
     let shirts = [(190, 70, 60), (70, 110, 170), (90, 150, 90), (200, 170, 70), (150, 90, 160)];
     let coats = [(150, 100, 60), (60, 56, 54), (200, 190, 170), (170, 90, 40)];
 
-    for f in figures(session.sim().world()) {
+    let mut all = figures(session.sim().world());
+    all.push(stage_stand_in(STAGE_HUMAN, FigureKind::Human));
+    all.push(stage_stand_in(STAGE_DOG, FigureKind::Dog));
+    for f in all {
         let start = to_bevy(f.pos, 0.0);
         let mut g = Geo::default();
         let head = match f.kind {
