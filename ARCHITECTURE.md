@@ -209,6 +209,11 @@ with `--place preset:NAME`. Render notes (VISION pillar 6: a night diorama at an
   (HUD hidden) from an eye-level spot chosen deterministically by `shots::eye_level_view`; the tells picture stages the first human
   and dog in front of the camera with alert tells via `ui::humans::StagedTells` (the sim is untouched). Committed in
   `docs/screens/real/` for toronto-annex, london-hackney and melbourne-fitzroy.
+  The staged human and dog are placed on open ground (never inside a wall), and `shotcheck docs/screens/real/*.png` passes on all nine.
+* **Draw-call figure (measured, release build).** Static draw calls per preset: melbourne-fitzroy 206 and newyork-parkslope 206 (largest),
+  toronto-annex 202, amsterdam-jordaan 195, london-hackney 194, berlin-prenzlauerberg 183; the foreground pass adds 14-39. Dynamic
+  meshes add well under 100 (see above), so the largest preset is about 300 in total, within the 500 budget
+  (`every_preset_is_within_the_draw_call_budget` asserts static + 150 <= 500).
 
 ## Sabotage (`sim::sabotage`, `client/ui/sabotage.rs`)
 
