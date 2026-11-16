@@ -125,3 +125,45 @@ noticed it, eats at 0.45 hunger, lies low at its den during the evening rush and
 unreachable goals by leaving them alone for 6,000 ticks. It does not use tricks on purpose, never relays calls,
 and picks one scheme at a time. Its deaths are therefore an upper bound on how hostile the maps are only for
 this style of play; the soak's job (panics, determinism, replay, speed, reachability) does not depend on it.
+
+## Soak bot survival survey (R7-31: evade capture, drink, shelter)
+
+Survey: 6 presets x seeds 1-6, 60-day season (`SOAK_SEEDS=6 cargo test -p replay --release --test soak survey -- --ignored --nocapture`).
+The bot still uses only the public `Command` API (it reads the world, sends `Command`s through `Recorder::step`).
+It keeps out of sight lines and light, drinks at thirst 0.5 (0.25 before bedtime), goes to a den early (further
+dens earlier), and lies low in the evening rush. "Day" is the day the run ended on (61 = season complete).
+
+| Preset | Days reached, seeds 1-6 | Median | Ends |
+|---|---|---|---|
+| toronto-annex | 61, 15, 61, 61, 10, 36 | **48.5** | 3 seasons completed, captured 2, illness 1 |
+| london-hackney | 61, 28, 9, 33, 11, 15 | **21.5** | 1 season completed, captured 5 |
+| melbourne-fitzroy | 61, 14, 21, 20, 41, 10 | **20.5** | 1 season completed, captured 4, thirst 1 |
+| berlin-prenzlauerberg | 19, 9, 22, 22, 11, 9 | 15 | captured 2, thirst 2, exposure 2 |
+| newyork-parkslope | 5, 6, 5, 7, 8, 5 | 5.5 | captured 5, illness 1 |
+| amsterdam-jordaan | 5, 5, 8, 7, 6, 6 | 6 | thirst 4, captured 2 |
+
+Toronto, London and Melbourne meet the target (median at least day 20). Melbourne's margin is thin (20.5) and the
+run is deterministic, so it only moves if the sim, the maps or the bot change.
+
+### Remaining early deaths and their map causes
+
+* **New York (all 6 die by day 8, 5 by capture):** the densest map (1011 households). `RouteFailed` events run to
+  1,700-8,800 per run in 5 of 6 seeds (walkers whose door, kerb or yard sits in a sealed pocket retry forever),
+  and only 1 of 6 runs ever claimed a den (`den` milestone day 2 in seed 5 only): the bot sleeps in the open or
+  in a household's reach, is found, and the second capture while hurt is fatal. Cause: **route failures plus no
+  den site outside household reach** (64 of 2418 food sources are in sealed courtyards; the rest is wall-to-wall
+  yards). First capture is day 4-7.
+* **Amsterdam (thirst 4 of 6, by day 5-8):** first drink on day 2, then the bot cannot get a second drink. Cause:
+  **water and food unreachable**: the spawn's open ground is cut off by canals (about 85% of food sources, 2311 of
+  2735, are on other islands, and the canals themselves are not drinkable from the pocket's edge), so the nearest
+  reachable water is a pet bowl in a household yard. No contact with crew in any seed (0 of 6).
+* **Berlin (day 9-22):** two thirst deaths (days 9 and 19) and two exposure deaths (days 9 and 11, no captures at
+  all) are **sealed courtyards** (706 of 1065 food sources unreachable) with water and warm dens outside the
+  reachable patch; the two captured runs (day 22) lasted longest because they found a crew early (first contact
+  day 7-10).
+* **Toronto/London/Melbourne early deaths (days 9-15) are captures** near households with dogs in the evening rush
+  and **route failures** in London (up to hundreds per run); Melbourne seed 4 died of thirst on day 20 when its
+  only reachable source was a pet bowl.
+
+These need map fixes (cut passages through sealed courtyards and canal pockets, place water outside them, keep
+den sites away from households) and the capture-rule levers already listed above; the bot cannot walk through them.
