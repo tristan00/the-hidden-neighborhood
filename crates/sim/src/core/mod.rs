@@ -77,6 +77,8 @@ pub enum EventKind {
     CallDropped { who: crate::EntityId, kind: crate::calls::CallKind, why: crate::calls::DropReason },
     /// What a sent scout saw.
     ScoutReport { who: crate::EntityId, people: u32, dogs: u32 },
+    /// Scheme pitching, execution, loot, caches and splits (see `schemes`, `loot`).
+    Scheme(crate::schemes::SchemeEvent),
     /// The run is over (death or the end of the season), with its summary.
     RunEnded(crate::survival::RunSummary),
 }

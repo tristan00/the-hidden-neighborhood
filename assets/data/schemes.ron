@@ -1,0 +1,63 @@
+// Scheme templates: what the player can pitch. Loaded and validated by sim::schemes.
+//
+// kind: Food (a haul that is carried, cached and split) or Mischief (no haul; the fun is the point).
+// target: the kind of map prop the scheme is aimed at (Bin, Dumpster, Compost, Deck, Hedge, Bench, ...).
+// loot: the diet item hauled (None for mischief); loot_kg is how much there is to carry.
+// work_ticks: how long the raider works at the target (20 ticks = 1 s). heat_rate: heat per tick of work
+// before human alertness multiplies it; heat 1.0 blows the scheme.
+// min_cred / min_trust: neighbourhood cred to pitch it; trust an animal needs for the easiest role.
+// appeal: how much the loot or the fun draws an animal in (0..1).
+// slots: (role, how many). raider_needs: the raider needs ONE of these abilities (empty = anyone).
+Data(
+    schemes: [
+        Scheme(
+            id: "bin_run", name: "Bin run", kind: Food, target: Bin, loot: Scraps, loot_kg: 2.0,
+            work_ticks: 120, heat_rate: 0.0030, min_cred: 10.0, min_trust: 0.25, appeal: 0.6,
+            slots: [(Raider, 1), (Lookout, 1), (Carrier, 1)],
+            raider_needs: [OpenLids, Dig, Climb],
+            blurb: "Tip the lid, drag the good bits out, be gone before the porch light.",
+        ),
+        Scheme(
+            id: "bbq_grab", name: "BBQ grab", kind: Food, target: Deck, loot: Scraps, loot_kg: 3.0,
+            work_ticks: 160, heat_rate: 0.0035, min_cred: 25.0, min_trust: 0.30, appeal: 0.8,
+            slots: [(Raider, 1), (Lookout, 1), (Carrier, 2)],
+            raider_needs: [Climb, Squeeze, Dig],
+            blurb: "The grill is still warm and the sausages are unattended.",
+        ),
+        Scheme(
+            id: "pet_food_heist", name: "Pet-food heist", kind: Food, target: Deck, loot: PetFood, loot_kg: 2.5,
+            work_ticks: 140, heat_rate: 0.0040, min_cred: 25.0, min_trust: 0.35, appeal: 0.8,
+            slots: [(Raider, 1), (Lookout, 1), (Distraction, 1)],
+            raider_needs: [Squeeze, Dig, Climb],
+            blurb: "The dog's bowl on the back porch, while something keeps the dog busy.",
+        ),
+        Scheme(
+            id: "delivery_van", name: "Delivery van", kind: Food, target: Dumpster, loot: Grain, loot_kg: 4.0,
+            work_ticks: 200, heat_rate: 0.0035, min_cred: 50.0, min_trust: 0.40, appeal: 0.9,
+            slots: [(Raider, 2), (Lookout, 1), (Carrier, 2)],
+            raider_needs: [OpenLids, Dig, Climb],
+            blurb: "A sack split open at the loading bay; everybody hauls.",
+        ),
+        Scheme(
+            id: "garden_dig", name: "Garden dig", kind: Mischief, target: Compost, loot: None, loot_kg: 0.0,
+            work_ticks: 150, heat_rate: 0.0030, min_cred: 25.0, min_trust: 0.30, appeal: 0.5,
+            slots: [(Raider, 1), (Lookout, 1)],
+            raider_needs: [Dig],
+            blurb: "Every bulb in the border, relocated. Nobody is hurt; the gardener is baffled.",
+        ),
+        Scheme(
+            id: "porch_pumpkins", name: "Porch pumpkins", kind: Mischief, target: Deck, loot: None, loot_kg: 0.0,
+            work_ticks: 120, heat_rate: 0.0035, min_cred: 25.0, min_trust: 0.30, appeal: 0.5,
+            slots: [(Raider, 1), (Lookout, 1), (Distraction, 1)],
+            raider_needs: [Climb, Squeeze, Dig],
+            blurb: "Rolled down the steps one at a time, with great ceremony.",
+        ),
+        Scheme(
+            id: "pool_party", name: "Pool party", kind: Mischief, target: Bench, loot: None, loot_kg: 0.0,
+            work_ticks: 180, heat_rate: 0.0040, min_cred: 50.0, min_trust: 0.40, appeal: 0.6,
+            slots: [(Raider, 2), (Lookout, 1), (Distraction, 1)],
+            raider_needs: [Swim, Climb],
+            blurb: "Splashing, towels everywhere, a very smug raccoon on the lilo.",
+        ),
+    ],
+)

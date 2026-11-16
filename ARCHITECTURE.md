@@ -153,6 +153,25 @@ Full design notes and the tuning table: `docs/survival.md`.
 * **Journal:** `Ate`, `Drank`, `UseFailed`, `AilmentGained/Cleared`, `Rested(RestSummary)` (the den card), `Captured`,
   `RunEnded(RunSummary)`.
 
+
+## Schemes and loot
+
+`sim::schemes` + `sim::loot` (spec: `docs/tasks/schemes.md`), templates in `assets/data/schemes.ron`.
+
+* Commands: `AssignRole{who, role}` stages a role, `Pitch{template, target, escape, signal}` pitches to the animals
+  gathered within earshot, `SplitLoot{mode}` shares out the cache beside you. Log words `role`, `pitch`, `split`.
+  `Call` with `Errand::Scheme` is internal (issued by schemes/loot through `CallsState::dispatch/assign`) and
+  rejected from the player.
+* `schemes::consider(template, role, animal, cred, hour)` is the deterministic acceptance rule (cred, trust, species
+  ability and appetite, loot); `bail_heat(animal)` is the nerve limit. Execution (`step_schemes`): approach -> work at the
+  target (heat rises with `pressure()` of people/dogs nearby, x1.5 with no lookout) -> carriers haul (limited by
+  `carry_kg`) to the escape route -> cache. Lookout fires the signal when someone turns suspicious; heat 1.0 blows it.
+  Everything is journaled as `EventKind::Scheme(SchemeEvent)`; stingers at heat 0.35/0.65/0.9.
+* `loot`: caches, `guarded` (player within 10 m), raids by free crew animals on unguarded caches (a real walk via a
+  call-order), splits via `crew::split_loot` (generous / fair / greedy move trust and cred).
+* Client: `ui/schemes.rs` planner (`H`), live panel with heat bar and edge vignette, `blueprint::Overlay` draws target,
+  escape route and posts on the overhead view.
+
 ## New-run menu (`client/src/menu.rs`)
 
 `pest_heist` with no arguments (or `--menu`) opens the title screen: place picker (6 bundled presets with map previews,

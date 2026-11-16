@@ -1,5 +1,5 @@
 //! Keyboard input -> `PlayerIntent`. Movement is camera-relative.
-//! WASD / arrows move, Shift runs, Ctrl or C sneaks, F eats or drinks at a source in reach, G shares food with a nearby animal, P promises it more, 1-6 make calls (see ui/calls.rs),
+//! WASD / arrows move, Shift runs, Ctrl or C sneaks, F eats or drinks at a source in reach, G shares food with a nearby animal, P promises it more, 1-6 make calls (see ui/calls.rs), H opens the scheme planner (see ui/schemes.rs; J/K/L split cached loot),
 //! Enter sleeps until dusk when inactive.
 
 use bevy::prelude::*;
@@ -25,6 +25,7 @@ fn read_input(
     settings: Res<Settings>,
     time: Res<Time>,
     overhead: Res<Overhead>,
+    plan: Res<crate::ui::schemes::SchemePlan>,
     mut intent: ResMut<PlayerIntent>,
 ) {
     // The overhead view is for planning only: no direct control while it is open.
@@ -70,6 +71,10 @@ fn read_input(
     }
     if keys.just_pressed(KeyCode::KeyP) {
         intent.promise = true;
+    }
+    // The scheme planner uses the number keys to assign roles while it is open.
+    if plan.open {
+        return;
     }
     for (key, choice) in [
         (KeyCode::Digit1, CallChoice::Warning),
