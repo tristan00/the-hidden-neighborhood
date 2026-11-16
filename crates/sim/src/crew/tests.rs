@@ -13,6 +13,7 @@ fn sim(seed: u64) -> Sim {
     let w = s.world_mut();
     w.modules.humans.humans.clear();
     w.modules.humans.pets.clear();
+    w.modules.crew.first_contact_day = 0; // these tests are about trust, not the lonely first days
     s
 }
 

@@ -77,6 +77,8 @@ pub enum EventKind {
     CallDropped { who: crate::EntityId, kind: crate::calls::CallKind, why: crate::calls::DropReason },
     /// What a sent scout saw.
     ScoutReport { who: crate::EntityId, people: u32, dogs: u32 },
+    /// The player learned a trick (an id from `assets/data/tricks.ron`); it unlocked an interaction.
+    TrickLearned { trick: String },
     /// The run is over (death or the end of the season), with its summary.
     RunEnded(crate::survival::RunSummary),
 }

@@ -10,6 +10,9 @@ fn quiet(species: Species, seed: u64) -> Sim {
     let w = sim.world_mut();
     w.modules.humans.humans.clear();
     w.modules.humans.pets.clear();
+    // Start from full needs: these tests measure drain, not the hungry start (docs/pacing.md).
+    w.modules.survival.hunger = 0.0;
+    w.modules.survival.thirst = 0.0;
     sim
 }
 
@@ -179,10 +182,11 @@ fn drain_rates_come_from_tuning_not_code() {
     let mut sim = Sim::with_tuning(SimConfig { seed: 1, species: Species::Raccoon }, test_map(), doubled).unwrap();
     sim.world_mut().modules.humans.humans.clear();
     sim.world_mut().modules.humans.pets.clear();
+    let start = st(&sim).hunger; // the first hour starts hungry (docs/pacing.md)
     for _ in 0..TICKS_PER_HOUR {
         sim.step(&[]).unwrap();
     }
-    assert!((st(&sim).hunger - 0.07).abs() < 1e-3, "hunger {}", st(&sim).hunger);
+    assert!((st(&sim).hunger - start - 0.07).abs() < 1e-3, "hunger {}", st(&sim).hunger);
 }
 
 // ---------------------------------------------------------------------------------------------

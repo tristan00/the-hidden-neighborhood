@@ -1,0 +1,10 @@
+// First-hour pacing (docs/pacing.md). Loaded and validated by sim::pacing::Pacing.
+// Days are the game's own day numbers: the run starts on day 1.
+Pacing(
+    // A new animal starts hungry and thirsty (0 = full, 1 = starving; starving begins at tuning needs.starving_at).
+    start_hunger: 0.20,
+    start_thirst: 0.15,
+    // Crew animals keep their distance from a stranger until this day, so the first days are lonely: nobody
+    // is met, shared with or helped before it. Contact then happens the first time you come close.
+    first_contact_day: 7,
+)
