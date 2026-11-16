@@ -95,6 +95,7 @@ fn spawn_overhead(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                     "square: a dog    triangle: a cat",
                     "dashed ring: how far they may have wandered",
                     "house: a den    diamond: a cache    amber box: a bin",
+                    "green wash: your territory (it spreads as crew settle)",
                     "Tab / M  back to the street    wheel  zoom    drag  pan",
                 ] {
                     p.spawn((Text::new(line), text(SMALL_SIZE, INK_DIM)));
@@ -176,12 +177,13 @@ fn redraw(
     mut overhead: ResMut<Overhead>,
     session: Res<Session>,
     knowledge: Res<Knowledge>,
+    dens: Res<super::dens::DenOverlay>,
     tex: Res<BlueprintTexture>,
     mut images: ResMut<Assets<Image>>,
     window: Query<&Window, With<PrimaryWindow>>,
     mut image_node: Query<&mut Node, With<BlueprintImage>>,
     mut scale_text: Query<&mut Text, With<ScaleText>>,
-    mut drawn: Local<(u64, u64)>,
+    mut drawn: Local<(u64, u64, u64)>,
 ) {
     if !overhead.on {
         return;
@@ -194,14 +196,14 @@ fn redraw(
     }
     let tick = session.sim().world().shared.tick;
     // Marker ages tick over once a second; knowledge itself is frozen while the view is open.
-    let stamp = (knowledge.revision, tick / 20);
+    let stamp = (knowledge.revision, tick / 20, dens.revision);
     if !overhead.dirty && *drawn == stamp {
         return;
     }
     overhead.dirty = false;
     *drawn = stamp;
     let view = current_view(&overhead, &session);
-    let pixels = blueprint::draw(session.sim().map(), &knowledge, &view, tick);
+    let pixels = blueprint::draw(session.sim().map(), &knowledge, &view, tick, &dens.cells);
     if let Some(mut img) = images.get_mut(&tex.0) {
         img.data = Some(pixels);
     }
