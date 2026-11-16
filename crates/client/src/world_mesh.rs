@@ -579,22 +579,22 @@ fn inside_poly(p: MapVec2, poly: &[MapVec2]) -> bool {
 /// Soft mottling of the open ground: patches of lusher and drier grass and bare earth, so a lawn
 /// is not one flat colour. Skips roads, paths and buildings. Flat layer (no shadows, no cost).
 fn lawn_patches(c: &mut Chunks, map: &MapData) {
-    let cell = 5.0;
+    let cell = 2.0;
     let (nx, ny) = ((map.width / cell) as i32, (map.height / cell) as i32);
     let ways: Vec<&Way> = map.roads.iter().chain(&map.alleys).chain(&map.paths).collect();
     for gx in 0..nx {
         for gy in 0..ny {
-            let h = vary(gx as f32 * 5.0, gy as f32 * 5.0, 601);
+            let h = vary(gx as f32 * 2.0, gy as f32 * 2.0, 601);
             let p = MapVec2::new((gx as f32 + unit(h) * 0.8 + 0.1) * cell, (gy as f32 + unit(h >> 8) * 0.8 + 0.1) * cell);
             if ways.iter().any(|w| dist_to_way(p, w) < w.width * 0.5 + 3.0) || map.buildings.iter().any(|b| inside_poly(p, &b.footprint)) {
                 continue;
             }
-            let r = 1.6 + unit(h >> 4) * 2.6;
+            let r = 0.8 + unit(h >> 4) * 1.3;
             let col = match h >> 3 & 7 {
-                0 => rgb(84, 80, 54),
-                1 | 2 => rgb(64, 98, 50),
-                3 | 4 => rgb(42, 66, 42),
-                _ => rgb(54, 84, 46),
+                0 => rgb(88, 84, 54),
+                1 | 2 => rgb(80, 120, 54),
+                3 | 4 => rgb(40, 64, 42),
+                _ => rgb(52, 84, 46),
             };
             let g = &mut c.at(p).flat;
             g.colour(col);
@@ -605,7 +605,7 @@ fn lawn_patches(c: &mut Chunks, map: &MapData) {
                     MapVec2::new(p.x + a.cos() * rr, p.y + a.sin() * rr)
                 })
                 .collect();
-            g.polygon(&pts, -0.025);
+            g.polygon(&pts, 0.02);
         }
     }
 }
@@ -681,7 +681,7 @@ fn ground_cover(c: &mut Chunks, map: &MapData) {
         }
         let (lo, hi) = bbox(&a.polygon);
         let area = ((hi.x - lo.x) * (hi.y - lo.y)).max(1.0);
-        let (per_m2, cap) = if a.kind == AreaKind::Park { (0.12, 260) } else { (0.22, 70) };
+        let (per_m2, cap) = if a.kind == AreaKind::Park { (0.45, 900) } else { (1.1, 420) };
         let n = ((area * per_m2) as usize).min(cap);
         for k in 0..n {
             let h1 = vary(lo.x + k as f32 * 3.7, lo.y + ai as f32, 101 + k as u32);
@@ -703,11 +703,47 @@ fn ground_cover(c: &mut Chunks, map: &MapData) {
             } else if kind == 1 {
                 g.colour(rgb(150 + t, 104, 50));
                 g.cuboid(to_bevy(p, 0.02), Vec3::new(0.22, 0.03, 0.16), unit(h1) * 6.0);
+            } else if kind < 7 {
+                // Tall clumps: the grass an animal pushes through, well above ankle height.
+                tuft(g, p, h2, 2.2);
             } else {
                 g.colour(rgb(54 + t, 108 + t, 46));
                 let h = 0.14 + unit(h2) * 0.2;
                 for (dx, dz, lean) in [(0.0, 0.0, 0.0), (0.07, 0.03, 0.05), (-0.06, 0.05, -0.05)] {
                     g.taper(to_bevy(p, 0.0) + Vec3::new(dx, 0.0, dz), Vec3::Y + Vec3::new(lean, 0.0, 0.0), h, 0.035, 0.0, 3);
+                }
+            }
+        }
+    }
+}
+
+/// Grass over all the open ground, not only the mapped yards: a jittered grid of tufts and the
+/// odd clover or leaf, kept off roads, paths, buildings and water. Purely visual.
+fn open_ground_cover(c: &mut Chunks, map: &MapData) {
+    let cell = 1.3;
+    let (nx, ny) = ((map.width / cell) as i32, (map.height / cell) as i32);
+    let ways: Vec<&Way> = map.roads.iter().chain(&map.alleys).chain(&map.paths).collect();
+    for gx in 0..nx {
+        for gy in 0..ny {
+            let h = vary(gx as f32 * 2.0, gy as f32 * 2.0, 911);
+            if h & 3 == 0 {
+                continue;
+            }
+            let p = MapVec2::new((gx as f32 + unit(h >> 4)) * cell, (gy as f32 + unit(h >> 12)) * cell);
+            if map.is_blocked(p) || ways.iter().any(|w| dist_to_way(p, w) < w.width * 0.5 + 1.2) {
+                continue;
+            }
+            let g = &mut c.at(p).solid;
+            if h >> 20 & 15 == 0 {
+                g.colour(rgb(140 + (h >> 9) as u8 % 50, 98, 46));
+                g.cuboid(to_bevy(p, 0.02), Vec3::new(0.22, 0.03, 0.16), unit(h >> 2) * 6.0);
+            } else {
+                // A three-blade clump, cheaper than `tuft`, a little taller than ankle height.
+                let t = (h >> 10) as u8 % 36;
+                g.colour(rgb(50 + t, 100 + t, 46));
+                let height = 0.2 + unit(h >> 14) * 0.4;
+                for (dx, dz, lean) in [(0.0, 0.0, 0.0), (0.07, 0.03, 0.14), (-0.06, 0.04, -0.14)] {
+                    g.taper(to_bevy(p, 0.0) + Vec3::new(dx, 0.0, dz), Vec3::Y + Vec3::new(lean, 0.0, -lean * 0.5), height * (0.8 + dx.abs() * 2.0), 0.03, 0.0, 3);
                 }
             }
         }
@@ -793,11 +829,11 @@ pub fn build(map: &MapData) -> StaticWorld {
         let t = (vary(cen.x, cen.y, i as u32) % 18) as u8;
         match a.kind {
             AreaKind::Park => {
-                l.flat.colour(rgb(60 + t / 2, 116 + t, 54));
+                l.flat.colour(rgb(50 + t / 2, 98 + t, 46));
                 l.flat.polygon(&a.polygon, -0.02);
             }
             AreaKind::Yard => {
-                l.flat.colour(rgb(86 + t, 130 + t, 58));
+                l.flat.colour(rgb(66 + t, 106 + t, 48));
                 l.flat.polygon(&a.polygon, 0.0);
             }
             AreaKind::Water => {
@@ -838,6 +874,7 @@ pub fn build(map: &MapData) -> StaticWorld {
     }
     lawn_patches(&mut chunks, map);
     ground_cover(&mut chunks, map);
+    open_ground_cover(&mut chunks, map);
     edge_growth(&mut chunks, map);
     foundation_planting(&mut chunks, map);
     for (i, b) in map.buildings.iter().enumerate() {

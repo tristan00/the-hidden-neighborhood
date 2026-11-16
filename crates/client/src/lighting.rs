@@ -72,11 +72,11 @@ pub fn sky(hour: f32) -> Sky {
         sun_dir: sun.normalize(),
         moon_dir: moon.normalize(),
         light_colour: mix(Color::srgb(0.62, 0.72, 1.0), sun_colour, d),
-        illuminance: 6400.0 + (1500.0 + 12500.0 * height - 6400.0) * d,
+        illuminance: 1700.0 + (1500.0 + 12500.0 * height - 1700.0) * d,
         ambient_colour: mix(Color::srgb(0.50, 0.62, 1.0), Color::srgb(0.78, 0.88, 1.0), d),
-        ambient: 250.0 + (1100.0 - 250.0) * d,
+        ambient: 90.0 + (1100.0 - 90.0) * d,
         clear: mix(Color::srgb(0.030, 0.040, 0.095), day_sky, d),
-        fog_visibility: 200.0 + 400.0 * d,
+        fog_visibility: 95.0 + 505.0 * d,
         window_glow: 0.3 + (2.4 - 0.3) * (1.0 - d),
         lamp_glow: 0.35 + (3.2 - 0.35) * (1.0 - d),
         lamp_intensity: 950_000.0 * smooth(0.0, 0.7, 1.0 - d),
@@ -270,7 +270,8 @@ fn apply_sky(
     ambient.brightness = s.ambient;
     clear.0 = s.clear;
     if let Ok(mut f) = fog.single_mut() {
-        f.color = s.clear;
+        // Night haze is a little lighter than the sky so distance reads as mist, not black.
+        f.color = mix(Color::srgb(0.075, 0.10, 0.20), s.clear, s.daylight);
         f.falloff = FogFalloff::from_visibility_squared(s.fog_visibility);
     }
     if let Some(m) = mats {

@@ -199,7 +199,7 @@ with `--place preset:NAME`. Render notes (VISION pillar 6: a night diorama at an
   (`every_preset_is_within_the_draw_call_budget`). Dynamic ones are kept small: a creature is one merged mesh per pivot
   (`models::Builder`), a human/pet is a single mesh (`ui/humans.rs`), people, pets and crew are not drawn beyond 90 m, and at most 24
   food/water glints glint at once. The game prints `draw calls in view: S static + D dynamic = T` a few seconds after start.
-* **Night.** The moon is the contrast (strong, cool, shadow-casting), ambient is low, fog thicker, so shadow and lamp pools read
+* **Night.** The moon is the contrast (cool, shadow-casting, 1700 lux), ambient is very low, fog is thick (about 95 m visibility) and a little lighter than the sky so distance reads as mist; open ground gets a grass grid and fine lawn mottling so lawns are never flat, so shadow and lamp pools read
   as safe/unsafe ground.
 * **Pictures.** `--screenshot DIR --map NAME` on a real map saves `NAME-night.png`, `NAME-day.png` and `NAME-tells-night.png`
   (HUD hidden) from an eye-level spot chosen deterministically by `shots::eye_level_view`; the tells picture stages the first human
