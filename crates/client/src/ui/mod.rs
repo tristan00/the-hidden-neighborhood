@@ -4,6 +4,7 @@
 
 use bevy::prelude::*;
 
+pub mod dens;
 pub mod hud;
 pub mod humans;
 pub mod overhead;
@@ -16,6 +17,7 @@ impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         // One line per feature plugin:
         app.add_plugins((
+            dens::DensUiPlugin,
             hud::HudPlugin,
             humans::HumansPlugin,
             overhead::OverheadPlugin,

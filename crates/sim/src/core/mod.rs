@@ -37,6 +37,8 @@ pub enum EventKind {
         place: crate::humans::defence::Place,
         defence: crate::humans::defence::Defence,
     },
+    /// A den was claimed, improved, found or cleared, or territory grew.
+    Den(crate::dens::DenEvent),
     /// No walkable route to a goal; the walker stands still.
     RouteFailed { who: crate::EntityId },
     /// The player ate at a food source.

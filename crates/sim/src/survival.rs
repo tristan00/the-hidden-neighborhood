@@ -12,8 +12,9 @@ use crate::core::command::Gait;
 use crate::core::hash::{Hasher, StateHash};
 use crate::core::rng::Rng;
 use crate::core::{Event, EventKind, SimError};
+use crate::dens::DensState;
 use crate::humans::{Alert, HumansState, NoiseSource, Presence};
-use crate::map::{point_in_polygon, AreaKind, BuildingKind, MapData, PropKind, Vec2};
+use crate::map::{point_in_polygon, AreaKind, MapData, PropKind, Vec2};
 use crate::species::{DietItem, Shelter, Species, SpeciesDb};
 use crate::tuning::{SpeciesRates, Tuning};
 use crate::world::Shared;
@@ -351,6 +352,8 @@ pub struct SurvivalState {
     pub water: Vec<WaterSource>,
     /// Shelter type of the den the animal stands at, if any (recomputed every tick).
     pub den: Option<Shelter>,
+    /// Rest quality of that den (1.0 bare; improvements raise it), from `dens::Den::rest_quality`.
+    pub den_quality: f32,
     pub captures: u32,
     /// Crew trust multiplier, 1 = untouched. Falls with every day lost to capture; the crew module reads it.
     pub crew_trust: f32,
@@ -377,6 +380,7 @@ impl SurvivalState {
             food: Vec::new(),
             water: Vec::new(),
             den: None,
+            den_quality: 1.0,
             captures: 0,
             crew_trust: 1.0,
             last_rest: None,
@@ -557,9 +561,9 @@ impl SurvivalState {
                 let run = if g == Gait::Run { n.run_fatigue_factor } else { 1.0 };
                 n.fatigue_per_hour * rates.fatigue * run * hours
             }
-            Posture::Still => -(if den { n.den_rest_per_hour } else { n.open_rest_per_hour }) * hours,
+            Posture::Still => -(if den { n.den_rest_per_hour * self.den_quality } else { n.open_rest_per_hour }) * hours,
             Posture::Sleep => {
-                -n.sleep_rest_per_hour * (if den { 1.0 } else { rules.tuning.capture.unsafe_rest_factor }) * hours
+                -n.sleep_rest_per_hour * (if den { self.den_quality } else { rules.tuning.capture.unsafe_rest_factor }) * hours
             }
         };
         self.fatigue = (self.fatigue + fatigue_delta).clamp(0.0, 1.0);
@@ -596,7 +600,7 @@ impl SurvivalState {
         if in_den_rest && needs_ok {
             // Ailments slow recovery.
             let scale = if sleeping { 1.0 } else { 0.5 };
-            self.health += h.rest_heal_per_hour * scale / (1.0 + self.ailments.len() as f32) * hours;
+            self.health += h.rest_heal_per_hour * scale * self.den_quality / (1.0 + self.ailments.len() as f32) * hours;
         }
         self.health = self.health.clamp(0.0, 1.0);
 
@@ -780,6 +784,7 @@ impl SurvivalState {
         map: &MapData,
         rules: &Rules,
         humans: &mut HumansState,
+        dens: &DensState,
         ticks: u32,
         from_day: u32,
     ) -> SleepOutcome {
@@ -788,8 +793,10 @@ impl SurvivalState {
         }
         self.sync_days(shared.clock.day, rules);
         let pos = shared.bodies[&shared.player].pos;
-        let den = den_at(map, pos, rules);
+        let site = crate::dens::usable_site_at(dens, map, pos, rules);
+        let den = site.map(|s| s.shelter);
         self.den = den;
+        self.den_quality = site.map_or(1.0, |s| dens.rest_quality_at(s.key));
         let safe = den.is_some();
         let total = ticks as f32 / TICKS_PER_HOUR as f32;
         let (health_before, ails_before) = (self.health, self.ailments.iter().map(|s| s.kind).collect::<Vec<_>>());
@@ -907,50 +914,10 @@ fn edge_distance(p: Vec2, poly: &[Vec2]) -> f32 {
     best
 }
 
-/// The shelter type available at `pos`, if the animal is at a spot its species really uses.
-/// Stand-in for claimed dens (the dens module will add claiming and improving): sheds, garages, house decks,
-/// drains and culverts, trees, hedges at yard edges and burrows at park edges, filtered by `species.ron` shelters.
+/// The shelter type available at `pos`, if the animal is at a spot its species really uses (see
+/// `dens::site_at`). Ignores whether humans have cleared the site; use `dens::usable_site_at` for that.
 pub fn den_at(map: &MapData, pos: Vec2, rules: &Rules) -> Option<Shelter> {
-    let reach = rules.tuning.capture.den_reach_m;
-    let pick = |c: &[Shelter]| c.iter().copied().find(|s| rules.shelters.contains(s));
-    for b in &map.buildings {
-        let c: &[Shelter] = match b.kind {
-            BuildingKind::Shed => &[Shelter::UnderShed],
-            BuildingKind::Garage => &[Shelter::Garage],
-            BuildingKind::House => &[Shelter::UnderDeck],
-            _ => &[],
-        };
-        if let Some(s) = pick(c) {
-            if edge_distance(pos, &b.footprint) <= reach {
-                return Some(s);
-            }
-        }
-    }
-    for p in &map.props {
-        let c: &[Shelter] = match p.kind {
-            PropKind::Drain => &[Shelter::Drain, Shelter::Culvert],
-            PropKind::Tree => &[Shelter::HollowTree, Shelter::Drey, Shelter::Treetop],
-            _ => &[],
-        };
-        if let Some(s) = pick(c) {
-            if dist(p.pos, pos) <= reach + 0.5 {
-                return Some(s);
-            }
-        }
-    }
-    for a in &map.areas {
-        let c: &[Shelter] = match a.kind {
-            AreaKind::Yard => &[Shelter::Hedge, Shelter::Compost],
-            AreaKind::Park => &[Shelter::Burrow, Shelter::Hedge],
-            AreaKind::Water => &[],
-        };
-        if let Some(s) = pick(c) {
-            if edge_distance(pos, &a.polygon) <= reach {
-                return Some(s);
-            }
-        }
-    }
-    None
+    crate::dens::site_at(map, pos, rules).map(|s| s.shelter)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1086,6 +1053,7 @@ pub fn step_survival(
     shared: &mut Shared,
     map: &MapData,
     rules: &Rules,
+    dens: &DensState,
     gait_used: Option<Gait>,
 ) {
     if st.ended.is_some() {
@@ -1093,8 +1061,10 @@ pub fn step_survival(
     }
     st.sync_days(shared.clock.day, rules);
     let pos = shared.bodies[&shared.player].pos;
-    let den = den_at(map, pos, rules);
+    let site = crate::dens::usable_site_at(dens, map, pos, rules);
+    let den = site.map(|s| s.shelter);
     st.den = den;
+    st.den_quality = site.map_or(1.0, |s| dens.rest_quality_at(s.key));
     let posture = gait_used.map_or(Posture::Still, Posture::Moving);
     let ev = st.body_update(rules, TICK_HOURS, posture, den.is_some());
     for kind in ev {
@@ -1154,6 +1124,7 @@ impl StateHash for SurvivalState {
             h.write_u32(s.max);
         }
         h.write_u8(self.den.map_or(255, |d| d as u8));
+        h.write_f32(self.den_quality);
         h.write_u32(self.captures);
         h.write_u32(self.last_day);
         h.write_u64(self.journal_cursor as u64);
