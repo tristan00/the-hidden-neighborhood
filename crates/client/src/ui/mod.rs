@@ -5,6 +5,7 @@
 use bevy::prelude::*;
 
 pub mod hud;
+pub mod humans;
 pub mod style;
 
 pub struct UiPlugin;
@@ -12,6 +13,6 @@ pub struct UiPlugin;
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         // One line per feature plugin:
-        app.add_plugins(hud::HudPlugin);
+        app.add_plugins((hud::HudPlugin, humans::HumansPlugin));
     }
 }
