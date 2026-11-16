@@ -1,0 +1,55 @@
+//! Keyboard input -> `PlayerIntent`. Movement is camera-relative.
+//! WASD / arrows move, Shift runs, Ctrl or C sneaks, Enter sleeps until dusk when inactive.
+
+use bevy::prelude::*;
+use sim::Gait;
+
+use crate::camera::CameraRig;
+use crate::session::PlayerIntent;
+use crate::Settings;
+
+pub struct InputPlugin;
+
+impl Plugin for InputPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, read_input);
+    }
+}
+
+fn read_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    rig: Res<CameraRig>,
+    settings: Res<Settings>,
+    time: Res<Time>,
+    mut intent: ResMut<PlayerIntent>,
+) {
+    if settings.demo {
+        intent.movement = crate::demo::script(time.elapsed_secs());
+        return;
+    }
+    let axis = |pos: [KeyCode; 2], neg: [KeyCode; 2]| {
+        keys.any_pressed(pos) as i32 - keys.any_pressed(neg) as i32
+    };
+    let fwd = axis([KeyCode::KeyW, KeyCode::ArrowUp], [KeyCode::KeyS, KeyCode::ArrowDown]);
+    let right = axis([KeyCode::KeyD, KeyCode::ArrowRight], [KeyCode::KeyA, KeyCode::ArrowLeft]);
+    if fwd != 0 || right != 0 {
+        // Ground vectors of the camera in (x, z): forward and right.
+        let (s, c) = rig.yaw.sin_cos();
+        let (f, r) = (Vec2::new(-s, -c), Vec2::new(c, -s));
+        let d = (f * fwd as f32 + r * right as f32).normalize_or_zero();
+        let gait = if keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::KeyC]) {
+            Gait::Sneak
+        } else if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
+            Gait::Run
+        } else {
+            Gait::Walk
+        };
+        // Bevy z is -north.
+        intent.movement = Some(((d.x * 1000.0).round() as i16, (-d.y * 1000.0).round() as i16, gait));
+    } else {
+        intent.movement = None;
+    }
+    if keys.just_pressed(KeyCode::Enter) {
+        intent.skip = true;
+    }
+}
