@@ -351,6 +351,8 @@ pub struct CrewState {
     pub promises: Vec<Promise>,
     /// Region code the crew was drawn from.
     pub region: String,
+    /// No animal can be met before this day: the first days are lonely (assets/data/pacing.ron).
+    pub first_contact_day: u32,
     rng: Rng,
     /// Journal entries already looked at.
     scanned: usize,
@@ -365,6 +367,7 @@ impl Default for CrewState {
             carried: None,
             promises: Vec::new(),
             region: String::new(),
+            first_contact_day: 0,
             rng: Rng::new(0),
             scanned: 0,
         }
@@ -634,7 +637,7 @@ impl CrewState {
                 });
             }
         }
-        CrewState { animals, spots, cred: 0.0, carried: None, promises: Vec::new(), region, rng, scanned: 0 }
+        CrewState { animals, spots, cred: 0.0, carried: None, promises: Vec::new(), region, first_contact_day: crate::pacing::Pacing::bundled().first_contact_day, rng, scanned: 0 }
     }
 
     pub fn animal(&self, id: EntityId) -> Option<&CrewAnimal> {
@@ -703,6 +706,10 @@ impl CrewState {
 
     /// Animals the player has come close enough to are met; awake ones nearby count as contact.
     fn meet(&mut self, shared: &mut Shared) {
+        // The first days are lonely: the crew keep their distance from a stranger (assets/data/pacing.ron).
+        if shared.clock.day < self.first_contact_day {
+            return;
+        }
         let Some(player) = shared.bodies.get(&shared.player).map(|b| b.pos) else { return };
         let hour = shared.clock.hour();
         let day = shared.clock.day;

@@ -64,3 +64,9 @@ Every region has at least two playable species (validated at load).
 
 Tricks are things the species plausibly does and are only unlocks, never stat boosts; each trick id in the data
 names the observed behaviour above.
+
+Each playable mammal's trick ids are defined in `assets/data/tricks.ron` (sim `tricks`), which records what the
+trick unlocks, which abilities and diet the species must really have, and how it is learned. Validation rejects a
+trick the species could not plausibly do (no climbing skunk, no latch-opening fox), a trick without a definition,
+and any field that is not an interaction unlock. `read_bin_day` is shared by the four bin-raiding scavengers;
+it is learned by eating at bins or by watching gulls, crows, pigeons or ibis.

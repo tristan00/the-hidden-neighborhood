@@ -57,6 +57,10 @@ impl Sim {
             &mut world.shared.rng,
             world.shared.clock.day,
         );
+        // The first hour starts hungry and thirsty (docs/pacing.md).
+        let pacing = crate::pacing::Pacing::bundled();
+        world.modules.survival.hunger = pacing.start_hunger;
+        world.modules.survival.thirst = pacing.start_thirst;
         Ok(Sim { world, map, map_hash, seed: config.seed, rules })
     }
 
@@ -189,7 +193,7 @@ impl Sim {
         }
         step_loot(&mut modules.loot, shared, &mut modules.crew, &mut modules.calls, &modules.schemes);
         step_sabotage(&mut modules.sabotage, shared, map);
-        step_tricks(&mut modules.tricks, shared, map);
+        step_tricks(&mut modules.tricks, shared, map, &modules.crew);
         shared.clock.advance();
         shared.tick += 1;
         modules.survival.check_season(shared, rules);
