@@ -73,6 +73,12 @@ pub enum PropKind {
     Tree,
     Streetlamp,
     Drain,
+    /// Garden compost heap / bin.
+    Compost,
+    /// Timber deck behind a house (also somewhere to hide underneath).
+    Deck,
+    /// One clipped hedge section (about 2 m long).
+    Hedge,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,7 +111,7 @@ pub struct MapData {
     pub props: Vec<Prop>,
 }
 
-fn point_in_polygon(p: Vec2, poly: &[Vec2]) -> bool {
+pub(crate) fn point_in_polygon(p: Vec2, poly: &[Vec2]) -> bool {
     let mut inside = false;
     let mut j = poly.len() - 1;
     for i in 0..poly.len() {

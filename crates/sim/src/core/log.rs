@@ -9,6 +9,7 @@
 //! ticks 3
 //! c 0 move 1000 0 run
 //! c 2 skip
+//! c 3 use
 //! h 00000000deadbeef      (one per tick, `ticks` lines)
 //! ```
 //! File IO is the caller's job (sim does none): use `to_text` / `parse`.
@@ -90,6 +91,7 @@ impl ActionLog {
                     s.push_str(&format!("c {t} move {x} {y} {}\n", gait.as_str()))
                 }
                 Command::SkipToActive => s.push_str(&format!("c {t} skip\n")),
+                Command::Interact => s.push_str(&format!("c {t} use\n")),
             }
         }
         for h in &self.hashes {
@@ -143,6 +145,13 @@ impl ActionLog {
                     }
                     let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
                     commands.push((t, Command::SkipToActive));
+                }
+                ["c", t, "use"] => {
+                    if !hashes.is_empty() {
+                        return Err(err(ln, "command after hash lines"));
+                    }
+                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
+                    commands.push((t, Command::Interact));
                 }
                 ["h", h] => {
                     hashes.push(u64::from_str_radix(h, 16).map_err(|_| err(ln, "bad hash"))?)

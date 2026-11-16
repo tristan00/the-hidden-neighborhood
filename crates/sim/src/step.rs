@@ -11,7 +11,8 @@ use crate::map::{MapData, Vec2};
 use crate::sabotage::step_sabotage;
 use crate::schemes::step_schemes;
 use crate::species::Species;
-use crate::survival::step_survival;
+use crate::survival::{resolve_captures, step_survival, Rules, SurvivalState};
+use crate::tuning::Tuning;
 use crate::tricks::step_tricks;
 use crate::world::World;
 
@@ -26,16 +27,47 @@ pub struct Sim {
     map: MapData,
     map_hash: u64,
     seed: u64,
+    rules: Rules,
 }
 
 impl Sim {
-    /// Build a sim. Errors with `InvalidMap` if the map does not validate.
+    /// Build a sim with the bundled tuning (`assets/data/tuning.ron`). Errors with `InvalidMap` if the map
+    /// does not validate.
     pub fn new(config: SimConfig, map: MapData) -> Result<Sim, SimError> {
+        Sim::with_tuning(config, map, Tuning::bundled())
+    }
+
+    /// Like `new` with explicit tuning (tests, balance experiments). Logs do not record tuning: replay uses
+    /// the bundled one, so only use this for runs you do not need to replay.
+    pub fn with_tuning(config: SimConfig, map: MapData, tuning: Tuning) -> Result<Sim, SimError> {
         map.validate()?;
+        let rules = Rules::new(tuning, config.species)?;
         let map_hash = map.content_hash();
         let mut world = World::new(config.seed, config.species, map.spawn);
         world.modules.humans = crate::humans::HumansState::populate(&map, &mut world.shared);
-        Ok(Sim { world, map, map_hash, seed: config.seed })
+        world.modules.survival = SurvivalState::with_sources(
+            &map,
+            &world.modules.humans,
+            &rules,
+            &mut world.shared.rng,
+            world.shared.clock.day,
+        );
+        Ok(Sim { world, map, map_hash, seed: config.seed, rules })
+    }
+
+    /// Survival rules and tuning in force (read-only, for the client's UI).
+    pub fn rules(&self) -> &Rules {
+        &self.rules
+    }
+
+    /// Whether the run has ended (death or end of season).
+    pub fn is_over(&self) -> bool {
+        self.world.modules.survival.ended.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn world_mut(&mut self) -> &mut World {
+        &mut self.world
     }
 
     pub fn world(&self) -> &World {
@@ -60,12 +92,13 @@ impl Sim {
 
     /// Advance exactly one tick (1/20 s) applying this tick's commands.
     ///
-    /// Rules: at most one `Move` and one `SkipToActive` per tick; all commands are validated
+    /// Rules: at most one each of `Move`, `SkipToActive` and `Interact` per tick; all commands are validated
     /// before anything changes, so on `Err` the sim is untouched. `SkipToActive` is applied
-    /// first. Returns the state hash after the tick.
+    /// first, then movement, then `Interact`. Errors with `RunOver` once the run has ended. Returns the state
+    /// hash after the tick.
     pub fn step(&mut self, commands: &[Command]) -> Result<u64, SimError> {
-        let (mv, skip) = self.validate_commands(commands)?;
-        let Sim { world, map, .. } = self;
+        let (mv, skip, interact) = self.validate_commands(commands)?;
+        let Sim { world, map, rules, .. } = self;
         let World { shared, modules } = world;
 
         // Fixed schedule. Order is part of the determinism contract.
@@ -73,21 +106,27 @@ impl Sim {
             let before = shared.clock.clone();
             let from_day = shared.clock.day;
             let n = shared.clock.skip_to_active(shared.species.active_hours());
-            modules.survival.on_skip(n);
             let now = shared.clock.clone();
             modules.humans.settle(shared, &now, Some((&before, n)));
             shared.journal.push(Event {
                 tick: shared.tick,
                 kind: EventKind::DaySkipped { from_day, to_day: shared.clock.day, ticks: n },
             });
+            // Sleep: heals in a den, risky outside one; may end in capture or death (journaled).
+            modules.survival.sleep(shared, map, rules, &mut modules.humans, n, from_day);
         }
         let gait_used = mv.map(|(x, y, g)| {
-            let g = modules.survival.effective_gait(g);
-            move_player(shared, map, x, y, g);
+            let g = modules.survival.effective_gait(g, rules);
+            let factor = modules.survival.speed_factor(rules);
+            move_player(shared, map, x, y, g, factor);
             g
         });
-        step_survival(&mut modules.survival, shared, gait_used);
+        if interact {
+            modules.survival.interact(shared, map, rules, &mut modules.humans);
+        }
+        step_survival(&mut modules.survival, shared, map, rules, gait_used);
         step_humans(&mut modules.humans, shared, map);
+        resolve_captures(&mut modules.survival, shared, map, rules, &mut modules.humans);
         step_dens(&mut modules.dens, shared, map);
         step_crew(&mut modules.crew, shared, map);
         step_calls(&mut modules.calls, shared, map);
@@ -97,6 +136,7 @@ impl Sim {
         step_tricks(&mut modules.tricks, shared, map);
         shared.clock.advance();
         shared.tick += 1;
+        modules.survival.check_season(shared, rules);
         Ok(self.world.state_hash())
     }
 
@@ -104,9 +144,13 @@ impl Sim {
     fn validate_commands(
         &self,
         commands: &[Command],
-    ) -> Result<(Option<(i16, i16, Gait)>, bool), SimError> {
+    ) -> Result<(Option<(i16, i16, Gait)>, bool, bool), SimError> {
+        if self.world.modules.survival.ended.is_some() {
+            return Err(SimError::RunOver);
+        }
         let mut mv = None;
         let mut skip = false;
+        let mut interact = false;
         for c in commands {
             c.validate()?;
             match *c {
@@ -127,20 +171,26 @@ impl Sim {
                     }
                     skip = true;
                 }
+                Command::Interact => {
+                    if interact {
+                        return Err(SimError::InvalidCommand("more than one Interact in a tick".into()));
+                    }
+                    interact = true;
+                }
             }
         }
-        Ok((mv, skip))
+        Ok((mv, skip, interact))
     }
 }
 
-fn move_player(shared: &mut crate::world::Shared, map: &MapData, x: i16, y: i16, gait: Gait) {
+fn move_player(shared: &mut crate::world::Shared, map: &MapData, x: i16, y: i16, gait: Gait, factor: f32) {
     if x == 0 && y == 0 {
         return;
     }
     let (fx, fy) = (x as f32 / AXIS_MAX as f32, y as f32 / AXIS_MAX as f32);
     let len = (fx * fx + fy * fy).sqrt();
     let (dx, dy) = if len > 1.0 { (fx / len, fy / len) } else { (fx, fy) };
-    let step = shared.species.speed(gait) * DT;
+    let step = shared.species.speed(gait) * factor * DT;
     let body = shared.bodies.get_mut(&shared.player).expect("player body exists");
     let from = body.pos;
     let full = Vec2::new(from.x + dx * step, from.y + dy * step);

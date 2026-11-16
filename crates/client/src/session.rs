@@ -18,6 +18,8 @@ pub struct PlayerIntent {
     pub movement: Option<(i16, i16, Gait)>,
     /// One-shot: sleep until the next active hours.
     pub skip: bool,
+    /// One-shot: eat or drink at the source in reach.
+    pub interact: bool,
 }
 
 #[derive(Resource)]
@@ -45,13 +47,28 @@ impl Session {
         s.clock.is_active(s.species.active_hours())
     }
 
+    /// The run has ended (death or end of season); the sim accepts no more input.
+    pub fn is_over(&self) -> bool {
+        self.sim().is_over()
+    }
+
     fn tick_once(&mut self, intent: &mut PlayerIntent) {
-        let mut cmds = Vec::with_capacity(2);
+        if self.is_over() {
+            // Nothing more to step; the survival UI shows the run summary.
+            *intent = PlayerIntent::default();
+            self.gait = None;
+            return;
+        }
+        let mut cmds = Vec::with_capacity(3);
         let active = self.is_active_hours();
         if intent.skip && !active {
             cmds.push(Command::SkipToActive);
         }
+        if intent.interact {
+            cmds.push(Command::Interact);
+        }
         intent.skip = false;
+        intent.interact = false;
         self.gait = None;
         if active {
             if let Some((x, y, g)) = intent.movement {

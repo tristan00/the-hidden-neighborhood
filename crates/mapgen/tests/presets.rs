@@ -10,8 +10,8 @@ fn at_least_five_presets_in_different_regions() {
     assert!(presets::PRESETS.len() >= 5);
     let regions: BTreeSet<String> =
         presets::PRESETS.iter().map(|p| load_bundled(p.name).unwrap().region).collect();
-    assert!(regions.len() >= 5, "regions: {regions:?}");
-    assert!(!regions.contains("ZZ"));
+    // Six places: the two North American / two continental ones share a species region.
+    assert!(regions.len() >= 4, "regions: {regions:?}");
 }
 
 #[test]
@@ -81,4 +81,77 @@ fn attribution_file_credits_osm_under_odbl() {
     assert!(text.contains("OpenStreetMap contributors"));
     assert!(text.contains("ODbL"));
     assert!(text.contains("openstreetmap.org/copyright"));
+}
+
+fn species_db() -> sim::species::SpeciesDb {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/data/species.ron")).unwrap();
+    sim::species::SpeciesDb::load(&text).unwrap()
+}
+
+#[test]
+fn every_map_region_is_defined_in_species_ron() {
+    let db = species_db();
+    for p in presets::PRESETS {
+        let m = load_bundled(p.name).unwrap();
+        assert!(db.has_region(&m.region), "{}: region '{}' is not in species.ron", p.name, m.region);
+        assert!(db.eligible(&m.region).is_ok());
+    }
+    // The coordinate -> region function only ever returns defined codes, and covers all seven.
+    let mut seen = BTreeSet::new();
+    for lat in (-60..=70).step_by(2) {
+        for lon in (-180..=180).step_by(3) {
+            let c = mapgen::region::region_code(lat as f64, lon as f64);
+            assert!(db.has_region(c), "region_code({lat},{lon}) = '{c}'");
+            seen.insert(c);
+        }
+    }
+    for c in mapgen::region::REGION_CODES {
+        assert!(db.has_region(c));
+        assert!(seen.contains(c), "{c} is never produced");
+    }
+    assert_eq!(db.regions.len(), mapgen::region::REGION_CODES.len());
+}
+
+#[test]
+fn fill_adds_yards_bins_sheds_or_decks_drains_and_streetlights_to_every_preset() {
+    use sim::map::PropKind;
+    for p in presets::PRESETS {
+        let m = load_bundled(p.name).unwrap();
+        let has = |k: PropKind| m.props.iter().any(|q| q.kind == k);
+        assert!(m.areas.iter().any(|a| a.kind == AreaKind::Yard), "{}: no yards", p.name);
+        assert!(has(PropKind::Bin), "{}: no bins", p.name);
+        assert!(
+            has(PropKind::Deck) || m.buildings.iter().any(|b| b.kind == BuildingKind::Shed),
+            "{}: no sheds or decks", p.name
+        );
+        assert!(has(PropKind::Drain), "{}: no drains", p.name);
+        assert!(has(PropKind::Streetlamp), "{}: no streetlights", p.name);
+        assert!(has(PropKind::Tree) && !m.fences.is_empty(), "{}: no trees/fences", p.name);
+        // Placed things never sit in a building or water, and the fill left the spawn free.
+        for q in m.props.iter().filter(|q| matches!(q.kind, PropKind::Bin | PropKind::Dumpster | PropKind::Tree | PropKind::Streetlamp | PropKind::Compost)) {
+            assert!(!m.is_blocked(q.pos), "{}: {:?} at {:?} is blocked", p.name, q.kind, q.pos);
+        }
+        assert!(!m.is_blocked(m.spawn));
+    }
+}
+
+#[test]
+fn same_place_and_seed_give_identical_hash_and_other_seeds_differ() {
+    for p in presets::PRESETS {
+        let a = mapgen::load_bundled_seeded(p.name, 42).unwrap();
+        let b = mapgen::load_bundled_seeded(p.name, 42).unwrap();
+        assert_eq!(a.content_hash(), b.content_hash(), "{}", p.name);
+        let c = mapgen::load_bundled_seeded(p.name, 43).unwrap();
+        assert_ne!(a.content_hash(), c.content_hash(), "{}: seed has no effect", p.name);
+    }
+}
+
+#[test]
+fn committed_previews_exist_and_are_current() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/maps");
+    for p in presets::PRESETS {
+        let on_disk = std::fs::read(format!("{dir}/{}.png", p.name)).unwrap_or_else(|_| panic!("missing docs/maps/{}.png", p.name));
+        let fresh = mapgen::png::preview_png(&load_bundled(p.name).unwrap());
+        assert!(on_disk == fresh, "docs/maps/{}.png is stale: run `cargo run -p mapgen -- preview-all docs/maps`", p.name);
+    }
 }

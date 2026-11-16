@@ -116,6 +116,7 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
         .with_children(|p| {
             for line in [
                 "WASD / arrows  move      Shift  run      Ctrl / C  sneak",
+                "F  eat or drink at a glowing spot      Enter  sleep (outside active hours)",
                 "Q / E  turn camera       right-drag  orbit      wheel  zoom",
                 "Tab / M  overhead blueprint of what you know",
                 "Esc  quit (saves the action log)",

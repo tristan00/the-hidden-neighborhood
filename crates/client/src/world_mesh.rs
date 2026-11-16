@@ -481,6 +481,18 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, lamps: &mut Vec<Vec3>) {
                 g.cuboid(at(0.055) + Quat::from_rotation_y(yaw) * Vec3::X * (-0.3 + k as f32 * 0.15), Vec3::new(0.03, 0.02, 0.46), yaw);
             }
         }
+        PropKind::Compost => {
+            g.colour(rgb(70, 50, 34));
+            g.cuboid(at(0.4), Vec3::new(1.0, 0.8, 1.0), yaw);
+        }
+        PropKind::Deck => {
+            g.colour(rgb(134, 100, 66));
+            g.cuboid(at(0.15), Vec3::new(3.5, 0.3, 3.0), yaw);
+        }
+        PropKind::Hedge => {
+            g.colour(rgb(38, 84, 48));
+            g.cuboid(at(0.7), Vec3::new(2.0, 1.4, 0.8), yaw);
+        }
     }
 }
 

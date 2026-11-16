@@ -54,6 +54,7 @@ struct Ctx<'a> {
     day: u32,
     dow: u32,
     minute: u32,
+    vigilance: f32,
 }
 
 #[derive(Default)]
@@ -269,7 +270,12 @@ fn step_human(h: &mut Human, hh: &mut Household, c: &mut Ctx) {
         h.mind.reset();
     } else {
         let outside = h.presence == Presence::Outside;
-        let s = perceive(c, h.id, &Senses::HUMAN, pos, heading, outside);
+        let mut s = perceive(c, h.id, &Senses::HUMAN, pos, heading, outside);
+        // A neighbourhood that has lost a pest to the bins keeps a sharper eye out.
+        s.direct *= 1.0 + c.vigilance;
+        if let Some((bump, at)) = s.heard {
+            s.heard = Some(((bump * (1.0 + c.vigilance)).min(CHASE_AT - 0.05), at));
+        }
         if let Some(to) = h.mind.update(&s, c.player) {
             c.journal.push(Event { tick: c.tick, kind: EventKind::AlertChanged { who: h.id, to } });
         }
@@ -601,6 +607,7 @@ pub fn step_humans(state: &mut HumansState, shared: &mut Shared, map: &MapData) 
         day: clock.day,
         dow: day_of_week(clock.day),
         minute: clock.tick_of_day / 6,
+        vigilance: state.vigilance,
     };
 
     let HumansState { households, humans, pets, .. } = state;

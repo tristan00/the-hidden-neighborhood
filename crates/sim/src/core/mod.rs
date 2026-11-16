@@ -39,6 +39,20 @@ pub enum EventKind {
     },
     /// No walkable route to a goal; the walker stands still.
     RouteFailed { who: crate::EntityId },
+    /// The player ate at a food source.
+    Ate { kind: crate::survival::FoodKind },
+    /// The player drank.
+    Drank { kind: crate::survival::WaterKind },
+    /// `Interact` did nothing, and why.
+    UseFailed { why: crate::survival::UseFailure },
+    AilmentGained { ailment: crate::survival::Ailment },
+    AilmentCleared { ailment: crate::survival::Ailment },
+    /// The den summary card after sleeping through the inactive hours.
+    Rested(crate::survival::RestSummary),
+    /// Captured: the animal woke `days` later in a bin or dumpster at `woke_at`, badly hurt.
+    Captured { cause: crate::survival::CaptureCause, days: u32, woke_at: crate::map::Vec2 },
+    /// The run is over (death or the end of the season), with its summary.
+    RunEnded(crate::survival::RunSummary),
 }
 
 /// Errors from building or stepping a sim. A failing `step` changes nothing.
@@ -50,6 +64,10 @@ pub enum SimError {
     InvalidCommand(String),
     /// `SkipToActive` while the species is already in its active hours.
     NotInactive,
+    /// The run has ended (death or end of season); nothing more can be stepped.
+    RunOver,
+    /// A bundled data file (species, tuning) failed to load.
+    InvalidData(String),
 }
 
 impl fmt::Display for SimError {
@@ -58,6 +76,8 @@ impl fmt::Display for SimError {
             SimError::InvalidMap(m) => write!(f, "invalid map: {m}"),
             SimError::InvalidCommand(m) => write!(f, "invalid command: {m}"),
             SimError::NotInactive => write!(f, "cannot skip: species is in its active hours"),
+            SimError::RunOver => write!(f, "the run is over"),
+            SimError::InvalidData(m) => write!(f, "invalid data: {m}"),
         }
     }
 }
