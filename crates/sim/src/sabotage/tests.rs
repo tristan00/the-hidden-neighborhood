@@ -364,3 +364,43 @@ fn sabotage_state_is_hashed_and_deterministic() {
     assert_eq!(a, b);
     assert!(a.windows(2).all(|w| w[0] != w[1]), "each step changes the hash");
 }
+
+#[test]
+fn the_won_takeover_gives_a_rewilded_map_and_a_flyover() {
+    use super::epilogue::{ending_note, flyover, rewilded, FLYOVER_SECONDS};
+    let mut s = sim();
+    assert!(rewilded(&s).is_none(), "no epilogue before the end");
+    let n = s.world().modules.humans.households.len();
+    let mut day = 5;
+    for i in 0..n.saturating_sub(HOLDOUTS) {
+        day = drive_out(&mut s, i, day);
+    }
+    let last = (0..n).find(|&i| st(&s).homes[i].is_resident()).unwrap();
+    goto_home(&mut s, last);
+    s.step(&[Command::Takeover]).unwrap();
+    while !s.is_over() {
+        s.step(&[]).unwrap();
+    }
+    let r = rewilded(&s).expect("epilogue after the takeover");
+    assert_eq!(r.homes.len(), n, "every home stands empty");
+    assert!(!r.cells.is_empty(), "territory has spread");
+    assert!(ending_note(&s).is_none());
+    let (a, b) = (flyover(s.map(), 0.0), flyover(s.map(), FLYOVER_SECONDS));
+    assert!(b.eye.2 > a.eye.2, "the flyover rises");
+    assert_eq!(flyover(s.map(), 1e9), b);
+    assert_eq!(flyover(s.map(), f32::NAN), a);
+}
+
+#[test]
+fn a_season_ending_without_takeover_has_its_own_ending() {
+    use super::epilogue::{ending_note, rewilded};
+    let mut s = sim();
+    drive_out(&mut s, 0, 5);
+    set_clock(&mut s, 61, 12);
+    s.step(&[]).unwrap();
+    let end = s.world().modules.survival.ended.as_ref().expect("season over");
+    assert_eq!(end.outcome, crate::survival::RunOutcome::SeasonComplete);
+    assert!(rewilded(&s).is_none(), "no rewilded flyover without a takeover");
+    let note = ending_note(&s).expect("a season note");
+    assert!(note.contains("holding out") || note.contains("unmoved") || note.contains("empty"), "{note}");
+}

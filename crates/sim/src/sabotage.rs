@@ -17,6 +17,8 @@
 //! * `Command::Takeover` - with at most `HOLDOUTS` households left, the whole met crew helps push the rest out;
 //!   when it completes the run ends with `RunOutcome::Takeover` and the client shows the rewilded flyover.
 
+pub mod epilogue;
+
 use crate::clock::TICKS_PER_HOUR;
 use crate::core::hash::{Hasher, StateHash};
 use crate::core::{Event, EventKind, SimError};

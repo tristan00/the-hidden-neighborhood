@@ -452,7 +452,14 @@ fn update_cards(
             EventKind::AilmentCleared { ailment } => cards.toast = Some((format!("The {} has passed.", ailment.name()), now + 5.0)),
             EventKind::Rested(r) => cards.card = Some((rest_card(r), now + 16.0)),
             EventKind::Captured { cause, days, .. } => cards.card = Some((capture_card(*cause, *days), now + 20.0)),
-            EventKind::RunEnded(summary) => cards.final_card = Some(end_card(summary, rules)),
+            EventKind::RunEnded(summary) => {
+                let mut card = end_card(summary, rules);
+                if let Some(note) = sim::sabotage::epilogue::ending_note(sim) {
+                    card += &format!("
+{note}");
+                }
+                cards.final_card = Some(card)
+            }
             _ => {}
         }
     }
