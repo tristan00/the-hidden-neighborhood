@@ -90,6 +90,10 @@ Every client feature is a Bevy `Plugin` in its own file, registered in `main.rs`
 | `animal.rs` | `AnimalPlugin` | player model (its species' own, at real size) + animation from sim speed |
 | `gallery.rs` | `GalleryPlugin` | creature stage with name cards (`--gallery`, screenshot tour) |
 | `shots.rs` | `ShotsPlugin` | `--screenshot` tour / single picture |
+| `knowledge.rs` | `KnowledgePlugin` | what the player knows: seen ground cells, last-seen marker per person/pet, learned places (`Knowledge::learn_place(PlaceKind::Den/Cache, pos, label)`). Observation pauses while the overhead view is open |
+| `blueprint.rs` | (pure functions) | CPU raster of the hand-made blueprint from `MapData` + `Knowledge` only |
+| `ui/overhead.rs` | `OverheadPlugin` | Tab/M overhead view (`--overhead` opens it for `--screenshot`, e.g. `--demo --overhead --screenshot docs/screens/overhead.png --screenshot-at 45`). No selection or commands; input is ignored while open |
+| `ui/hud.rs` | `HudPlugin` | HUD shell: clock, `HudStatus` panel with `need_bar(..)` bars and the alert lamp; extend by adding children after `HudSet::Spawn` |
 | `ui/mod.rs` | `UiPlugin` | registers one plugin per UI feature (`ui/hud.rs` is the first) |
 
 **Adding client UI for a feature (e.g. `dens`)**

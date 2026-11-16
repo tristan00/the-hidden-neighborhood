@@ -7,6 +7,7 @@ use bevy::prelude::*;
 pub mod crew;
 pub mod hud;
 pub mod humans;
+pub mod overhead;
 pub mod style;
 pub mod survival;
 
@@ -15,6 +16,12 @@ pub struct UiPlugin;
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         // One line per feature plugin:
-        app.add_plugins((hud::HudPlugin, humans::HumansPlugin, survival::SurvivalUiPlugin, crew::CrewUiPlugin));
+        app.add_plugins((
+            hud::HudPlugin,
+            humans::HumansPlugin,
+            overhead::OverheadPlugin,
+            survival::SurvivalUiPlugin,
+            crew::CrewUiPlugin,
+        ));
     }
 }
