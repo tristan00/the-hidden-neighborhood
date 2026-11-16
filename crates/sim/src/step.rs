@@ -33,7 +33,8 @@ impl Sim {
     pub fn new(config: SimConfig, map: MapData) -> Result<Sim, SimError> {
         map.validate()?;
         let map_hash = map.content_hash();
-        let world = World::new(config.seed, config.species, map.spawn);
+        let mut world = World::new(config.seed, config.species, map.spawn);
+        world.modules.humans = crate::humans::HumansState::populate(&map, &mut world.shared);
         Ok(Sim { world, map, map_hash, seed: config.seed })
     }
 
@@ -69,9 +70,12 @@ impl Sim {
 
         // Fixed schedule. Order is part of the determinism contract.
         if skip {
+            let before = shared.clock.clone();
             let from_day = shared.clock.day;
             let n = shared.clock.skip_to_active(shared.species.active_hours());
             modules.survival.on_skip(n);
+            let now = shared.clock.clone();
+            modules.humans.settle(shared, &now, Some((&before, n)));
             shared.journal.push(Event {
                 tick: shared.tick,
                 kind: EventKind::DaySkipped { from_day, to_day: shared.clock.day, ticks: n },

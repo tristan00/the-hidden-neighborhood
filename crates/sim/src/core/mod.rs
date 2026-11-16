@@ -27,6 +27,12 @@ pub struct Event {
 pub enum EventKind {
     /// Inactive hours were skipped (the hook for the client's den summary).
     DaySkipped { from_day: u32, to_day: u32, ticks: u32 },
+    /// A human or pet changed suspicion state (the UI shows the matching tell).
+    AlertChanged { who: crate::EntityId, to: crate::humans::Alert },
+    /// A human reached the player while chasing. Consequences belong to other modules.
+    PlayerCaught { by: crate::EntityId },
+    /// No walkable route to a goal; the walker stands still.
+    RouteFailed { who: crate::EntityId },
 }
 
 /// Errors from building or stepping a sim. A failing `step` changes nothing.
