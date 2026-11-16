@@ -41,8 +41,10 @@ impl Sim {
 
     /// Like `new` with explicit tuning (tests, balance experiments). Logs do not record tuning: replay uses
     /// the bundled one, so only use this for runs you do not need to replay.
-    pub fn with_tuning(config: SimConfig, map: MapData, tuning: Tuning) -> Result<Sim, SimError> {
+    pub fn with_tuning(config: SimConfig, mut map: MapData, tuning: Tuning) -> Result<Sim, SimError> {
         map.validate()?;
+        // The sim owns its map from here on and never edits it: index it so point tests stay cheap.
+        map.build_index();
         let rules = Rules::new(tuning, config.species)?;
         let map_hash = map.content_hash();
         let mut world = World::new(config.seed, config.species, map.spawn);

@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+pub mod soak;
+
 use sim::{ActionLog, Command, LogError, Sim, SimConfig, SimError};
 
 #[derive(Clone, Debug, PartialEq)]

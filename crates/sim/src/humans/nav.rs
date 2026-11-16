@@ -105,21 +105,66 @@ fn inflated_corners(poly: &[Vec2], margin: f32) -> Vec<Vec2> {
         .collect()
 }
 
+/// An obstacle polygon with its bounding box, for cheap rejection.
+struct Obstacle<'a> {
+    poly: &'a [Vec2],
+    min: Vec2,
+    max: Vec2,
+}
+
+impl Obstacle<'_> {
+    /// Whether the segment ab can possibly touch this obstacle (bounding boxes overlap).
+    fn near_segment(&self, a: Vec2, b: Vec2) -> bool {
+        a.x.max(b.x) >= self.min.x && a.x.min(b.x) <= self.max.x && a.y.max(b.y) >= self.min.y && a.y.min(b.y) <= self.max.y
+    }
+}
+
+/// Obstacles whose bounding box touches the box `[minx,maxx] x [miny,maxy]`. A segment or point inside the
+/// box can only meet these, so path finding checks this short list instead of every building on the map.
+fn obstacles_in(map: &MapData, minx: f32, maxx: f32, miny: f32, maxy: f32) -> Vec<Obstacle<'_>> {
+    obstacles(map)
+        .filter_map(|poly| {
+            let (mut min, mut max) = (Vec2::new(f32::INFINITY, f32::INFINITY), Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY));
+            for p in poly.iter() {
+                min = Vec2::new(min.x.min(p.x), min.y.min(p.y));
+                max = Vec2::new(max.x.max(p.x), max.y.max(p.y));
+            }
+            (max.x >= minx && min.x <= maxx && max.y >= miny && min.y <= maxy).then_some(Obstacle { poly, min, max })
+        })
+        .collect()
+}
+
+/// `MapData::is_blocked` restricted to the obstacles in `local` (valid for points inside their box).
+fn blocked_local(map: &MapData, local: &[Obstacle], p: Vec2) -> bool {
+    !map.in_bounds(p) || local.iter().any(|o| p.x >= o.min.x && p.x <= o.max.x && p.y >= o.min.y && p.y <= o.max.y && point_in_polygon(p, o.poly))
+}
+
+/// Straight segment between two points already known to be free: no obstacle edge is crossed.
+fn clear_between_free(local: &[Obstacle], a: Vec2, b: Vec2) -> bool {
+    !local.iter().any(|o| {
+        o.near_segment(a, b) && (0..o.poly.len()).any(|i| segments_intersect(a, b, o.poly[i], o.poly[(i + 1) % o.poly.len()]))
+    })
+}
+
 /// Shortest walkable route from `a` to `b` as waypoints (excluding `a`, including `b`).
 /// `None` if no route exists or an end is blocked. A single waypoint when the line is clear.
+///
+/// Only obstacles within 20 m of the box spanned by `a` and `b` are considered (as before), and they are
+/// gathered once, so the cost does not grow with the size of the map.
 pub fn find_path(map: &MapData, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
-    if map.is_blocked(a) || map.is_blocked(b) {
-        return None;
-    }
-    if clear_segment(map, a, b) {
-        return Some(vec![b]);
-    }
     let (minx, maxx) = (a.x.min(b.x) - 20.0, a.x.max(b.x) + 20.0);
     let (miny, maxy) = (a.y.min(b.y) - 20.0, a.y.max(b.y) + 20.0);
+    let local = obstacles_in(map, minx, maxx, miny, maxy);
+    if blocked_local(map, &local, a) || blocked_local(map, &local, b) {
+        return None;
+    }
+    if clear_between_free(&local, a, b) {
+        return Some(vec![b]);
+    }
     let mut nodes = vec![a, b];
-    for poly in obstacles(map) {
-        for c in inflated_corners(poly, 0.8) {
-            if c.x >= minx && c.x <= maxx && c.y >= miny && c.y <= maxy && !map.is_blocked(c) {
+    for o in &local {
+        for c in inflated_corners(o.poly, 0.8) {
+            if c.x >= minx && c.x <= maxx && c.y >= miny && c.y <= maxy && !blocked_local(map, &local, c) {
                 nodes.push(c);
             }
         }
@@ -132,7 +177,9 @@ pub fn find_path(map: &MapData, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
     loop {
         let mut u = usize::MAX;
         for i in 0..n {
-            if !done[i] && best[i].is_finite() && (u == usize::MAX || best[i] < best[u]) {
+            // A*: the straight-line distance to `b` never overestimates, so the first time `b` is
+            // reached the route is a shortest one, with far fewer visibility tests than plain Dijkstra.
+            if !done[i] && best[i].is_finite() && (u == usize::MAX || best[i] + dist(nodes[i], b) < best[u] + dist(nodes[u], b)) {
                 u = i;
             }
         }
@@ -145,7 +192,7 @@ pub fn find_path(map: &MapData, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
                 continue;
             }
             let d = best[u] + dist(nodes[u], nodes[v]);
-            if d < best[v] && clear_segment(map, nodes[u], nodes[v]) {
+            if d < best[v] && clear_between_free(&local, nodes[u], nodes[v]) {
                 best[v] = d;
                 prev[v] = u;
             }
@@ -213,5 +260,94 @@ mod tests {
         let m = test_map();
         assert!(sight_blocked(&m, Vec2::new(27.0, 90.0), Vec2::new(27.0, 60.0)));
         assert!(!sight_blocked(&m, Vec2::new(50.0, 100.0), Vec2::new(70.0, 100.0)));
+    }
+
+    /// The original whole-map Dijkstra, kept as the reference the local A* must match in route length.
+    fn reference_path(map: &MapData, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
+        if map.is_blocked_scan(a) || map.is_blocked_scan(b) {
+            return None;
+        }
+        if clear_segment(map, a, b) {
+            return Some(vec![b]);
+        }
+        let (minx, maxx) = (a.x.min(b.x) - 20.0, a.x.max(b.x) + 20.0);
+        let (miny, maxy) = (a.y.min(b.y) - 20.0, a.y.max(b.y) + 20.0);
+        let mut nodes = vec![a, b];
+        for poly in obstacles(map) {
+            for c in inflated_corners(poly, 0.8) {
+                if c.x >= minx && c.x <= maxx && c.y >= miny && c.y <= maxy && !map.is_blocked_scan(c) {
+                    nodes.push(c);
+                }
+            }
+        }
+        let n = nodes.len();
+        let mut best = vec![f32::INFINITY; n];
+        let mut prev = vec![usize::MAX; n];
+        let mut done = vec![false; n];
+        best[0] = 0.0;
+        loop {
+            let mut u = usize::MAX;
+            for i in 0..n {
+                if !done[i] && best[i].is_finite() && (u == usize::MAX || best[i] < best[u]) {
+                    u = i;
+                }
+            }
+            if u == usize::MAX || u == 1 {
+                break;
+            }
+            done[u] = true;
+            for v in 0..n {
+                if !done[v] && best[u] + dist(nodes[u], nodes[v]) < best[v] && clear_segment(map, nodes[u], nodes[v]) {
+                    best[v] = best[u] + dist(nodes[u], nodes[v]);
+                    prev[v] = u;
+                }
+            }
+        }
+        if !best[1].is_finite() {
+            return None;
+        }
+        let mut path = vec![b];
+        let mut cur = prev[1];
+        while cur != 0 {
+            path.push(nodes[cur]);
+            cur = prev[cur];
+        }
+        path.reverse();
+        Some(path)
+    }
+
+    fn length(a: Vec2, p: &[Vec2]) -> f32 {
+        let mut cur = a;
+        let mut total = 0.0;
+        for w in p {
+            total += dist(cur, *w);
+            cur = *w;
+        }
+        total
+    }
+
+    #[test]
+    fn local_search_finds_routes_as_short_as_the_whole_map_search() {
+        let mut m = test_map();
+        let plain = m.clone();
+        m.build_index();
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = |scale: f32| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 11) as f32 / (1u64 << 53) as f32 * scale
+        };
+        let mut routed = 0;
+        for _ in 0..600 {
+            let (a, b) = (Vec2::new(next(200.0), next(200.0)), Vec2::new(next(200.0), next(200.0)));
+            let (got, want) = (find_path(&m, a, b), reference_path(&plain, a, b));
+            assert_eq!(got.is_some(), want.is_some(), "reachability differs for {a:?} -> {b:?}");
+            if let (Some(g), Some(w)) = (got, want) {
+                assert!((length(a, &g) - length(a, &w)).abs() < 1e-2, "{a:?} -> {b:?}: {} vs {}", length(a, &g), length(a, &w));
+                routed += g.len().min(2);
+            }
+        }
+        assert!(routed > 200, "too few real routes tested: {routed}");
     }
 }

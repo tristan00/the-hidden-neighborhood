@@ -379,6 +379,7 @@ pub fn build_map(name: &str, osm: &Osm, proj: &Projection, region: &str, attribu
         areas: vec![],
         fences: vec![],
         props: vec![],
+        index: Default::default(),
     };
     let pj = |g: &[LatLon]| -> Vec<Pt> {
         let mut v: Vec<Pt> = g.iter().map(|&p| proj.project(p)).collect();

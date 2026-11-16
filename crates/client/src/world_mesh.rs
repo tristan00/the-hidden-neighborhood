@@ -1161,6 +1161,7 @@ mod tests {
             areas: vec![],
             fences: vec![],
             props: vec![],
+            index: Default::default(),
         };
         for i in 0..7 {
             let c = 10.0 + i as f32 * 96.0;
