@@ -16,6 +16,12 @@ The game shows the credit in-game; every imported map carries it in `MapData::at
 
 Overpass queries are made politely: one request per place, cached on disk, bundled for the presets.
 
+The start menu's city map is OpenStreetMap's standard raster tiles (tile.openstreetmap.org), shown with the credit
+"Map: (c) OpenStreetMap contributors" under the map and the ODbL line on every menu screen. Tiles are fetched with an
+identifying User-Agent, at most 16 per city, and cached on disk for good (`<cache>/tiles/`); the committed
+`fixtures/city/` (Guelph: tiles, a Nominatim answer and an Overpass extract) is the offline copy used by the menu checks
+and is covered by the same licence and credit.
+
 ## Audio, art and fonts
 
 Every asset in the game is **self-made**; nothing is downloaded, recorded or copied, so there is nothing

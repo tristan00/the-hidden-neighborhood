@@ -2,6 +2,7 @@
 //!   mapgen preview <preset|test-map> <out.png> [seed]
 //!   mapgen preview-all <out_dir> [seed]                     (one <preset>.png per preset)
 //!   mapgen preview-latlon <lat> <lon> <cache_dir> <out.png>   (fetches from Overpass on a cache miss)
+//!   mapgen fetch-city <place name> <cache_dir>               (search answer, map tiles and OSM data for the menu)
 //!   mapgen stats <preset>
 //!   mapgen list
 
@@ -44,6 +45,19 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             let text = mapgen::fetch::fetch_cached(la, lo, &dir)?;
             std::fs::write(out, text)?;
             println!("wrote {out}");
+        }
+        ["fetch-city", query, cache] => {
+            // Save everything the menu needs for a city: the search answer, the map tiles and the OSM data
+            // under them (what `fixtures/` holds, so the menu works offline).
+            let dir = Path::new(cache);
+            let (hits, _) = mapgen::geocode::search(query, dir)?;
+            let hit = hits.first().ok_or("no place by that name")?;
+            let view = mapgen::tiles::View::city(hit.lat, hit.lon);
+            for (x, y) in view.tiles() {
+                mapgen::tiles::fetch_tile(dir, view.zoom, x, y)?;
+            }
+            let text = mapgen::fetch::fetch_area(view.bbox(), dir)?;
+            println!("{}: {} tiles, {} bytes of OSM data for {:?}", hit.name, view.tiles().len(), text.len(), view.bbox());
         }
         ["stats", name] => {
             let p = presets::find(name).ok_or("unknown preset")?;
