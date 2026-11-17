@@ -4,7 +4,7 @@
 //!
 //! Usage: pest_heist [--seed N] [--species NAME] [--map NAME] [--log PATH]
 //!                   [--place preset:NAME|latlon:LAT,LON] [--cache-dir DIR] [--replay LOG] [--menu]
-//!                   [--sandbox [--animal NAME] [--script course|walk|run|sneak|jump|climb|balance|probe [--spot X,Y[@DEG]]...] [--reach] [--free-cam] [--cam-pitch DEG] [--cam-eye M] [--cam-yaw DEG] [--style ID] [--view gap|hole|pipe|roofgap|garden|street] [--debug] [--size METRES] [--bbox S,W,N,E] [--at X,Y] [--heading DEG]]
+//!                   [--sandbox [--animal NAME] [--script course|walk|run|sneak|jump|climb|balance|probe [--spot X,Y[@DEG[/DEG...]]]...] [--reach] [--free-cam] [--cam-pitch DEG] [--cam-eye M] [--cam-yaw DEG] [--style ID] [--view gap|hole|pipe|roofgap|garden|street] [--debug] [--size METRES] [--bbox S,W,N,E] [--at X,Y] [--heading DEG]]
 //!                   [--menu-script STEPS]
 //!                   [--demo] [--quit-after SECS] [--hour H] [--gallery] [--overhead] (with --sandbox: top-down camera and route markers)
 //!                   [--screenshot DIR|FILE.png] [--headless --ticks N]
@@ -119,7 +119,7 @@ pub struct Settings {
     pub animal: Option<String>,
     /// Sandbox: run a scripted route instead of the keyboard (`--script course`: the sandbox course).
     pub script: Option<String>,
-    /// Sandbox: the places `--script probe` visits (`--spot X,Y[@DEG]`, repeatable; see `probe.rs`).
+    /// Sandbox: the places `--script probe` visits (`--spot X,Y[@DEG[/DEG...]]`, repeatable; see `probe.rs`).
     pub spots: Vec<probe::Spot>,
     /// Sandbox: start with the reachable-surface view on (`--reach`; G toggles).
     pub reach: bool,

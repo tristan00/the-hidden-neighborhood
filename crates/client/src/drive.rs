@@ -21,8 +21,10 @@ const STEER_TURNS: u32 = 34;
 const STEER_STEP: f32 = 5.0 * std::f32::consts::PI / 180.0;
 const STEER_PROBE_M: f32 = 0.15;
 const STEER_DONE: f32 = 12.0 * std::f32::consts::PI / 180.0;
-/// A wall that holds the animal under this share of its speed for [`MOUNT_AFTER_S`] turns it along the wall too.
+/// A wall that holds the animal under this share of its speed for [`DRAG_AFTER_S`] turns it along the wall too.
+/// Longer than [`MOUNT_AFTER_S`], so a push that stalls tries the climb first: a wall it can climb is climbed.
 const DRAG_SHARE: f32 = 0.5;
+const DRAG_AFTER_S: f32 = 0.3;
 /// Steering lasts while the push stays within this angle of the push it began with (cosine).
 const STEER_KEEP_COS: f32 = 0.94;
 /// The same refusal is logged at most once per this many seconds.
@@ -425,11 +427,12 @@ impl Driver {
         }
         let pushing = len(input.dir) > 0.01;
         let asked = input.dir;
-        // Along the wall: a push stalled at a wall (or fence, or water) the animal could not climb turns along it, to
-        // the side picked when it stalled, by the smallest turn that is free, at the speed asked. Without this a push
-        // at nearly right angles to a wall crawls along it at a few per cent of its speed (the share of the push
-        // along the wall), which counts as stalled, so it tries the climb again and again: pinned on "too smooth to
-        // grip". Steering ends when the push changes, the animal leaves the ground or the wall is no longer ahead.
+        // Along the wall: a push stalled at a wall (or fence, or water) the animal could not climb, or held by one
+        // under half its speed, turns along it, to the side picked then, by the smallest turn that is free, at the
+        // speed asked. Without this a push at or near right angles to a wall crawls along it at the share of the push
+        // that points along the wall, a few per cent, which counts as stalled, so it tries the climb again and again:
+        // pinned on "too smooth to grip". Steering ends when the push changes, the animal leaves the ground or the
+        // wall is no longer ahead.
         if let Some((push, side)) = self.steer {
             let same = pushing && (push.x * asked.x + push.y * asked.y) >= STEER_KEEP_COS * len(push) * len(asked);
             let keep = same && self.body.mode == Mode::Ground && self.windup.is_none() && !input.jump;
@@ -480,7 +483,7 @@ impl Driver {
             self.stalled = 0.0;
             self.dragged = 0.0;
         }
-        let dragged = self.body.mode == Mode::Ground && pushing && self.dragged >= MOUNT_AFTER_S;
+        let dragged = self.body.mode == Mode::Ground && pushing && self.dragged >= DRAG_AFTER_S;
         if (dragged || climb && self.body.mode == Mode::Ground) && self.steer.is_none() {
             // The climb was refused (or there was nothing to climb), or the wall holds the animal back: turn along the
             // wall from the next tick, to the side with the smaller free turn (left on a tie). Boxed in on both
@@ -984,6 +987,9 @@ pub(crate) mod guelph {
     /// The 800 m box the menu offers for Guelph, centred on the city (fixtures/city holds its data).
     pub const BBOX: (f64, f64, f64, f64) = (43.542460, -80.254290, 43.549650, -80.244365);
     pub const SPOTS: [(f32, f32); 2] = [(364.0, 430.0), (343.0, 461.0)];
+    /// The `--spot` arguments `tools/check_probe.ps1` passes (keep the two in step): west, then the pushes nearest
+    /// the right angle of the wall at each spot, which pinned the fox until it turned along walls.
+    pub const PROBE_SPOTS: [&str; 2] = ["364,430@180/205/212/220", "343,461@180/215/225/230"];
 
     pub fn map() -> MapData {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/city");
@@ -1036,6 +1042,47 @@ pub(crate) mod guelph {
         assert!(bad.is_empty(), "{} of 720 pushes pinned:
 {}", bad.len(), bad.join("
 "));
+    }
+
+    /// Turning along walls does not take the place of climbing: pushed at right angles at a rough wall it can climb
+    /// (the first such Guelph building, its longest side), the fox goes up it, not along it.
+    #[test]
+    fn fox_pushed_at_a_rough_wall_climbs_it() {
+        let map = map();
+        let mut tried = 0;
+        for b in map.buildings.iter().filter(|b| b.wall.is_rough()) {
+            let n = b.footprint.len();
+            let (i, _) = (0..n)
+                .map(|i| (i, (b.footprint[(i + 1) % n].x - b.footprint[i].x).hypot(b.footprint[(i + 1) % n].y - b.footprint[i].y)))
+                .fold((0, 0.0), |m, (i, l)| if l > m.1 { (i, l) } else { m });
+            let (p0, p1) = (b.footprint[i], b.footprint[(i + 1) % n]);
+            let mid = Vec2::new((p0.x + p1.x) / 2.0, (p0.y + p1.y) / 2.0);
+            let l = (p1.x - p0.x).hypot(p1.y - p0.y);
+            let mut normal = Vec2::new(-(p1.y - p0.y) / l, (p1.x - p0.x) / l);
+            if traverse::world::point_in_polygon(Vec2::new(mid.x + normal.x * 0.3, mid.y + normal.y * 0.3), &b.footprint) {
+                normal = Vec2::new(-normal.x, -normal.y);
+            }
+            let start = Vec2::new(mid.x + normal.x * 0.3, mid.y + normal.y * 0.3);
+            let Ok(mut d) = Driver::new(&map, start, Some("Ember"), "red_fox") else { continue };
+            let at_wall = d.world.walls_near(start, 0.4).next().is_some();
+            if !at_wall {
+                continue;
+            }
+            tried += 1;
+            let mut climbed = false;
+            for _ in 0..(3.0 / TICK) as usize {
+                d.tick(Input { dir: Vec2::new(-normal.x, -normal.y), ..Default::default() }, TICK);
+                climbed |= matches!(d.body.mode, Mode::Climbing { .. }) || d.counts.climbs > 0;
+            }
+            if d.counts.climbs_refused > 0 {
+                continue; // a wall this fox may not climb (too high, too steep a roof): not the case under test
+            }
+            assert!(climbed, "the fox at {start:?} pushed at the rough wall of a building did not climb it:
+{}", d.log.join("
+"));
+            return;
+        }
+        panic!("no climbable rough wall found among {tried} tried");
     }
 
     /// Pushing straight west or south (exact axis headings, whose other component is a few millionths) at the
