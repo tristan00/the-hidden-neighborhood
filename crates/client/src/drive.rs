@@ -15,6 +15,18 @@ pub const TICK: f32 = 1.0 / 60.0;
 const MOUNT_AFTER_S: f32 = 0.12;
 /// A tree or pipe this close ahead is mounted without having to bump into it, metres.
 const MOUNT_AHEAD_M: f32 = 0.3;
+/// Steering along a wall: the turns tried away from the push (this many steps of [`STEER_STEP`], one side), how far
+/// ahead each is tested, metres, and the turn below which the wall is behind the animal and steering ends.
+const STEER_TURNS: u32 = 34;
+const STEER_STEP: f32 = 5.0 * std::f32::consts::PI / 180.0;
+const STEER_PROBE_M: f32 = 0.15;
+const STEER_DONE: f32 = 12.0 * std::f32::consts::PI / 180.0;
+/// A wall that holds the animal under this share of its speed for [`DRAG_AFTER_S`] turns it along the wall too.
+/// Longer than [`MOUNT_AFTER_S`], so a push that stalls tries the climb first: a wall it can climb is climbed.
+const DRAG_SHARE: f32 = 0.5;
+const DRAG_AFTER_S: f32 = 0.3;
+/// Steering lasts while the push stays within this angle of the push it began with (cosine).
+const STEER_KEEP_COS: f32 = 0.94;
 /// The same refusal is logged at most once per this many seconds.
 const REFUSAL_REPEAT_S: f32 = 1.5;
 /// The longest a jump's crouch may take, seconds, and the share of its speed an animal keeps while it gathers.
@@ -116,6 +128,11 @@ pub struct Driver {
     /// Seconds the animal has pushed without getting anywhere.
     pub stalled: f32,
     no_mount_until: f32,
+    /// Steering along a wall it could not climb: the push that stalled there and the side (+1 left, -1 right) it
+    /// turns to. See [`Driver::tick`].
+    steer: Option<(Vec2, f32)>,
+    /// Seconds a wall has held the animal under [`DRAG_SHARE`] of its speed.
+    dragged: f32,
     last_refusal: [f32; 3],
     cause: Option<&'static str>,
     was_squeezing: bool,
@@ -125,6 +142,12 @@ pub struct Driver {
 
 fn len(v: Vec2) -> f32 {
     v.x.hypot(v.y)
+}
+
+/// `v` turned by `a` radians, anticlockwise.
+fn rotate(v: Vec2, a: f32) -> Vec2 {
+    let (s, c) = a.sin_cos();
+    Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
 }
 
 fn gait_of(i: &Input) -> sim::Gait {
@@ -193,6 +216,8 @@ impl Driver {
             resting: Place::Ground,
             stalled: 0.0,
             no_mount_until: 0.0,
+            steer: None,
+            dragged: 0.0,
             last_refusal: [-100.0; 3],
             cause: None,
             was_squeezing: false,
@@ -263,6 +288,27 @@ impl Driver {
         self.body.pos.xy()
     }
 
+    /// Stand the animal at `to` (map metres), standing still and keeping its heading: the probe's way of visiting a
+    /// place. Refused, with the reason, where this body cannot stand (inside a wall, in water, off the map).
+    pub fn teleport(&mut self, to: Vec2) -> Result<(), String> {
+        let heading = self.body.heading;
+        self.body = Body::new(&self.world, &self.roster[self.who].traits, to).map_err(|e| e.to_string())?;
+        self.body.heading = heading;
+        self.stalled = 0.0;
+        self.steer = None;
+        self.speed = 0.0;
+        self.windup = None;
+        self.place = self.place_of();
+        self.resting = self.place;
+        self.cause = None;
+        Ok(())
+    }
+
+    /// Write a line to the log (and, for the sandbox, the console) as the driver's own.
+    pub fn log_line(&mut self, line: String) {
+        self.say(line);
+    }
+
     /// Log lines written since the last call (for printing).
     pub fn take_new_lines(&mut self) -> Vec<String> {
         std::mem::take(&mut self.pending)
@@ -316,6 +362,25 @@ impl Driver {
         self.world.trees_near(q, 0.0).any(|t| z < t.canopy_z() - 0.05) || self.world.pipes_near(q, 0.1).next().is_some()
     }
 
+    /// The smallest turn (radians, a multiple of [`STEER_STEP`], 0 included) of `dir` to `side` (+1 anticlockwise)
+    /// that the animal could step [`STEER_PROBE_M`] along; `None` if every turn up to 170 degrees is blocked.
+    fn free_turn(&self, t: &Traits, dir: Vec2, side: f32) -> Option<f32> {
+        let m = len(dir);
+        if m < 1e-4 {
+            return None;
+        }
+        let unit = Vec2::new(dir.x / m, dir.y / m);
+        let p = self.body.pos.xy();
+        (0..=STEER_TURNS).map(|k| k as f32 * STEER_STEP).find(|&turn| {
+            let d = rotate(unit, side * turn);
+            // Three points out to STEER_PROBE_M, so a thin fence between two of them still blocks.
+            [1.0_f32, 2.0, 3.0].iter().all(|k| {
+                let r = STEER_PROBE_M * k / 3.0;
+                traverse::can_step_to(&self.world, t, &self.body, Vec2::new(p.x + d.x * r, p.y + d.y * r))
+            })
+        })
+    }
+
     /// Advance one tick (`dt` at most a few ticks long).
     pub fn tick(&mut self, mut input: Input, dt: f32) {
         if self.failed {
@@ -361,6 +426,21 @@ impl Driver {
             input.dir = jump_dir;
         }
         let pushing = len(input.dir) > 0.01;
+        let asked = input.dir;
+        // Along the wall: a push stalled at a wall (or fence, or water) the animal could not climb, or held by one
+        // under half its speed, turns along it, to the side picked then, by the smallest turn that is free, at the
+        // speed asked. Without this a push at or near right angles to a wall crawls along it at the share of the push
+        // that points along the wall, a few per cent, which counts as stalled, so it tries the climb again and again:
+        // pinned on "too smooth to grip". Steering ends when the push changes, the animal leaves the ground or the
+        // wall is no longer ahead.
+        if let Some((push, side)) = self.steer {
+            let same = pushing && (push.x * asked.x + push.y * asked.y) >= STEER_KEEP_COS * len(push) * len(asked);
+            let keep = same && self.body.mode == Mode::Ground && self.windup.is_none() && !input.jump;
+            match keep.then(|| self.free_turn(&t, asked, side)).flatten() {
+                Some(turn) if turn >= STEER_DONE => input.dir = rotate(asked, side * turn),
+                _ => self.steer = None,
+            }
+        }
         let mut climb = false;
         if self.body.mode == Mode::Ground && pushing && self.clock >= self.no_mount_until {
             // Auto-mount: stopped against a wall, fence or trunk, or heading straight at a tree or pipe.
@@ -388,13 +468,35 @@ impl Driver {
         self.squeezing = squeezing;
         if self.body.mode == Mode::Ground && pushing {
             let base = if input.run { t.run_ms } else { t.walk_ms } * if input.sneak { traverse::body::SNEAK_FACTOR } else { 1.0 };
-            if moved < 0.2 * base * len(input.dir) * dt {
+            let wanted = base * len(input.dir) * dt;
+            if moved < 0.2 * wanted {
                 self.stalled += dt;
             } else {
                 self.stalled = 0.0;
             }
+            if rep.blocked && moved < DRAG_SHARE * wanted {
+                self.dragged += dt;
+            } else {
+                self.dragged = 0.0;
+            }
         } else {
             self.stalled = 0.0;
+            self.dragged = 0.0;
+        }
+        let dragged = self.body.mode == Mode::Ground && pushing && self.dragged >= DRAG_AFTER_S;
+        if (dragged || climb && self.body.mode == Mode::Ground) && self.steer.is_none() {
+            // The climb was refused (or there was nothing to climb), or the wall holds the animal back: turn along the
+            // wall from the next tick, to the side with the smaller free turn (left on a tie). Boxed in on both
+            // sides, it stays where it is.
+            let left = self.free_turn(&t, asked, 1.0);
+            let right = self.free_turn(&t, asked, -1.0);
+            let side = match (left, right) {
+                (Some(l), Some(r)) => Some(if r < l { -1.0 } else { 1.0 }),
+                (Some(_), None) => Some(1.0),
+                (None, Some(_)) => Some(-1.0),
+                (None, None) => None,
+            };
+            self.steer = side.map(|s| (asked, s));
         }
         // The gait the animal is in, logged when it changes while moving.
         if pushing && self.body.mode == Mode::Ground && self.speed > 0.05 {
@@ -498,6 +600,7 @@ impl Driver {
         self.body.heading = heading;
         self.counts.switches += 1;
         self.stalled = 0.0;
+        self.steer = None;
         self.speed = 0.0;
         self.place = self.place_of();
         self.resting = self.place;
@@ -579,20 +682,79 @@ fn roof_top(w: &World3D, p: bevy::prelude::Vec3, margin: f32) -> Option<f32> {
     (y > p.y).then_some(y)
 }
 
-/// The nearest point to `desired` along the line from `target` (the animal's head) that is not inside a building,
-/// and never just under a roof's surface: the line is cut where it enters a building, and the camera lifted to
-/// [`CAM_MARGIN`] over a roof it would graze. The animal itself may be on that roof.
-pub fn clear_camera(w: &World3D, target: bevy::prelude::Vec3, desired: bevy::prelude::Vec3) -> bevy::prelude::Vec3 {
-    const STEPS: u32 = 24;
-    const MIN_FRACTION: f32 = 0.25;
-    let mut cam = desired;
-    for i in 1..=STEPS {
-        let f = i as f32 / STEPS as f32;
-        if inside_building(w, target + (desired - target) * f) {
-            cam = target + (desired - target) * (((i - 1) as f32 / STEPS as f32).max(MIN_FRACTION));
-            break;
+/// One frame's easing of the camera's offset from the animal's head towards `want`, share `k` of the way: the
+/// direction turns round the animal and the length eases, so the camera never swings through the animal.
+pub fn ease_offset(prev: bevy::prelude::Vec3, want: bevy::prelude::Vec3, k: f32) -> bevy::prelude::Vec3 {
+    use bevy::prelude::Quat;
+    let (lp, lw) = (prev.length(), want.length());
+    if lp < 1e-4 || lw < 1e-4 {
+        return prev.lerp(want, k);
+    }
+    let turn = Quat::IDENTITY.slerp(Quat::from_rotation_arc(prev / lp, want / lw), k);
+    turn * (prev / lp) * (lp + (lw - lp) * k)
+}
+
+/// The camera keeps this far from any wall, metres: the near plane is 5 cm, and a camera closer than this to a wall
+/// fills the screen with the wall's flat colour.
+pub const CAM_CLEARANCE: f32 = 0.2;
+/// Samples along the line of sight, and the share of the wanted distance a view must keep to count as open.
+const SIGHT_STEPS: u32 = 24;
+const OPEN_SHARE: f32 = 0.8;
+/// Turns tried about the animal when the way back is walled in, radians, nearest to the wanted view first.
+const TURN_STEP: f32 = std::f32::consts::PI / 12.0;
+
+/// Whether `p` is within `margin` of a drawn building part, sideways (a roof above or below is [`roof_top`]'s).
+pub fn near_wall(w: &World3D, p: bevy::prelude::Vec3, margin: f32) -> bool {
+    use bevy::prelude::Vec3;
+    inside_building(w, p)
+        || (0..8).any(|k| {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+            inside_building(w, p + Vec3::new(a.cos(), 0.0, a.sin()) * margin)
+        })
+}
+
+/// How far (0..=1) along `target -> target + offset` the line of sight runs before it enters a building.
+fn open_fraction(w: &World3D, target: bevy::prelude::Vec3, offset: bevy::prelude::Vec3) -> f32 {
+    for i in 1..=SIGHT_STEPS {
+        if inside_building(w, target + offset * (i as f32 / SIGHT_STEPS as f32)) {
+            return (i - 1) as f32 / SIGHT_STEPS as f32;
         }
     }
+    1.0
+}
+
+/// Where the camera goes for the wanted spot `desired` (the orbit point round `target`, the animal's head): the
+/// wanted spot when the way is open; else the spot turned round the animal to the nearest side that is open, so a
+/// wall at the animal's back shows the animal rather than the wall; else (walled in all round) the nearest open
+/// point along the best line. Never inside a building, and never within [`CAM_CLEARANCE`] of a wall; a camera
+/// that would graze a roof is lifted to [`CAM_MARGIN`] over it. The animal itself may be on that roof.
+pub fn clear_camera(w: &World3D, target: bevy::prelude::Vec3, desired: bevy::prelude::Vec3) -> bevy::prelude::Vec3 {
+    use bevy::prelude::{Quat, Vec3};
+    let offset = desired - target;
+    let mut best = (open_fraction(w, target, offset), offset);
+    if best.0 < OPEN_SHARE {
+        for k in 1..=(std::f32::consts::PI / TURN_STEP) as u32 {
+            for sign in [1.0_f32, -1.0] {
+                let turned = Quat::from_rotation_y(sign * k as f32 * TURN_STEP) * offset;
+                let f = open_fraction(w, target, turned);
+                if f >= OPEN_SHARE {
+                    best = (f, turned);
+                    break;
+                }
+                if f > best.0 {
+                    best = (f, turned);
+                }
+            }
+            if best.0 >= OPEN_SHARE {
+                break;
+            }
+        }
+    }
+    let (mut f, offset) = best;
+    while f > 0.0 && near_wall(w, target + offset * f, CAM_CLEARANCE) {
+        f = (f - 1.0 / SIGHT_STEPS as f32).max(0.0);
+    }
+    let mut cam = target + offset * f;
     if let Some(top) = roof_top(w, cam, CAM_MARGIN) {
         cam.y = top;
     }
@@ -816,3 +978,124 @@ mod debug_tests {
         }
     }
 }
+
+/// The two Guelph spots where a fox used to stand pinned against a glass wall, and the offline map around them.
+#[cfg(test)]
+pub(crate) mod guelph {
+    use super::*;
+
+    /// The 800 m box the menu offers for Guelph, centred on the city (fixtures/city holds its data).
+    pub const BBOX: (f64, f64, f64, f64) = (43.542460, -80.254290, 43.549650, -80.244365);
+    pub const SPOTS: [(f32, f32); 2] = [(364.0, 430.0), (343.0, 461.0)];
+    /// The `--spot` arguments `tools/check_probe.ps1` passes (keep the two in step): west, then the pushes nearest
+    /// the right angle of the wall at each spot, which pinned the fox until it turned along walls.
+    pub const PROBE_SPOTS: [&str; 2] = ["364,430@180/205/212/220", "343,461@180/215/225/230"];
+
+    pub fn map() -> MapData {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/city");
+        let mut map = mapgen::load_area(BBOX, mapgen::fill::DEFAULT_SEED, std::path::Path::new(dir)).expect("the Guelph fixture loads offline");
+        map.validate().unwrap();
+        map.build_index();
+        map
+    }
+
+    /// Hold `heading` (radians, map frame) for `secs` from `spot`; the metres between start and end.
+    pub fn push(map: &MapData, spot: (f32, f32), heading: f32, secs: f32) -> f32 {
+        let mut d = Driver::new(map, Vec2::new(spot.0, spot.1), Some("Ember"), "red_fox").unwrap();
+        for _ in 0..(secs / TICK) as usize {
+            d.tick(Input { dir: Vec2::new(heading.cos(), heading.sin()), ..Default::default() }, TICK);
+        }
+        let p = d.pos();
+        (p.x - spot.0).hypot(p.y - spot.1)
+    }
+
+    /// Hold `heading` from `spot` until the fox is [`crate::probe::FAR_M`] away or `secs` pass: the seconds it took
+    /// (`None`: never) and how many times it was refused a climb.
+    pub fn leave(map: &MapData, spot: (f32, f32), heading: f32, secs: f32) -> (Option<f32>, u32) {
+        let mut d = Driver::new(map, Vec2::new(spot.0, spot.1), Some("Ember"), "red_fox").unwrap();
+        for k in 1..=(secs / TICK) as usize {
+            d.tick(Input { dir: Vec2::new(heading.cos(), heading.sin()), ..Default::default() }, TICK);
+            let p = d.pos();
+            if (p.x - spot.0).hypot(p.y - spot.1) >= crate::probe::FAR_M {
+                return (Some(k as f32 * TICK), d.counts.climbs_refused);
+            }
+        }
+        (None, d.counts.climbs_refused)
+    }
+
+    /// Every bearing, one degree apart, from both spots: the fox gets 5 m away within 10 s, and is refused the
+    /// glass climb at most once on the way. Pushes at or near right angles to a wall (215-230 degrees at (343, 461),
+    /// where a 0.7 m jog of the wall faces 227 degrees, and 205-220 at (364, 430)) used to leave it standing there,
+    /// refused "too smooth to grip" every 1.5 s; pushes 15-25 degrees off the wall's normal crawled along it.
+    #[test]
+    fn fox_leaves_both_spots_at_every_bearing() {
+        let map = map();
+        let mut bad = Vec::new();
+        for spot in SPOTS {
+            for deg in 0..360 {
+                let (t, refused) = leave(&map, spot, (deg as f32).to_radians(), crate::probe::LEAVE_S);
+                if t.is_none() || refused > 1 {
+                    bad.push(format!("{spot:?} at {deg} deg: away after {t:?} s, {refused} refused climbs"));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} of 720 pushes pinned:
+{}", bad.len(), bad.join("
+"));
+    }
+
+    /// Turning along walls does not take the place of climbing: pushed at right angles at a rough wall it can climb
+    /// (the first such Guelph building, its longest side), the fox goes up it, not along it.
+    #[test]
+    fn fox_pushed_at_a_rough_wall_climbs_it() {
+        let map = map();
+        let mut tried = 0;
+        for b in map.buildings.iter().filter(|b| b.wall.is_rough()) {
+            let n = b.footprint.len();
+            let (i, _) = (0..n)
+                .map(|i| (i, (b.footprint[(i + 1) % n].x - b.footprint[i].x).hypot(b.footprint[(i + 1) % n].y - b.footprint[i].y)))
+                .fold((0, 0.0), |m, (i, l)| if l > m.1 { (i, l) } else { m });
+            let (p0, p1) = (b.footprint[i], b.footprint[(i + 1) % n]);
+            let mid = Vec2::new((p0.x + p1.x) / 2.0, (p0.y + p1.y) / 2.0);
+            let l = (p1.x - p0.x).hypot(p1.y - p0.y);
+            let mut normal = Vec2::new(-(p1.y - p0.y) / l, (p1.x - p0.x) / l);
+            if traverse::world::point_in_polygon(Vec2::new(mid.x + normal.x * 0.3, mid.y + normal.y * 0.3), &b.footprint) {
+                normal = Vec2::new(-normal.x, -normal.y);
+            }
+            let start = Vec2::new(mid.x + normal.x * 0.3, mid.y + normal.y * 0.3);
+            let Ok(mut d) = Driver::new(&map, start, Some("Ember"), "red_fox") else { continue };
+            let at_wall = d.world.walls_near(start, 0.4).next().is_some();
+            if !at_wall {
+                continue;
+            }
+            tried += 1;
+            let mut climbed = false;
+            for _ in 0..(3.0 / TICK) as usize {
+                d.tick(Input { dir: Vec2::new(-normal.x, -normal.y), ..Default::default() }, TICK);
+                climbed |= matches!(d.body.mode, Mode::Climbing { .. }) || d.counts.climbs > 0;
+            }
+            if d.counts.climbs_refused > 0 {
+                continue; // a wall this fox may not climb (too high, too steep a roof): not the case under test
+            }
+            assert!(climbed, "the fox at {start:?} pushed at the rough wall of a building did not climb it:
+{}", d.log.join("
+"));
+            return;
+        }
+        panic!("no climbable rough wall found among {tried} tried");
+    }
+
+    /// Pushing straight west or south (exact axis headings, whose other component is a few millionths) at the
+    /// diagonal glass walls used to leave the fox standing still; it now runs along the wall.
+    #[test]
+    fn fox_pushed_at_a_diagonal_wall_slides_along_it() {
+        let map = map();
+        for spot in SPOTS {
+            for deg in [180.0_f32, 270.0, 250.0] {
+                let moved = push(&map, spot, deg.to_radians(), 4.0);
+                assert!(moved >= 2.0, "pinned at {spot:?}: heading {deg} moved only {moved:.2} m in 4 s");
+            }
+        }
+    }
+}
+
