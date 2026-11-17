@@ -65,6 +65,7 @@ pub(crate) fn spawn_camera(mut commands: Commands) {
             ..default()
         },
         Bloom { intensity: 0.12, ..Bloom::NATURAL },
+        bevy::render::view::ColorGrading::default(),
         FollowCamera,
     ));
 }

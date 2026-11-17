@@ -10,6 +10,7 @@ use bevy::prelude::*;
 
 use sim::species::SpeciesDb;
 
+use crate::engine::{MatRole, StyleRole};
 use crate::geom::{rgb, Geo};
 
 type Rgb = (u8, u8, u8);
@@ -524,7 +525,6 @@ fn spec_for(kind: ModelKind) -> Option<Spec> {
 }
 
 /// Whether this species id has a model. Every species in the data file must.
-#[cfg(test)]
 pub fn species_has_model(id: &str) -> bool {
     spec_for_species(id).is_some()
 }
@@ -632,9 +632,14 @@ impl Builder<'_, '_, '_> {
             emissive: LinearRgba::rgb(2.6, 2.4, 1.6),
             ..default()
         });
-        for (list, mat) in [(std::mem::take(&mut self.parts), body), (std::mem::take(&mut self.eyes), eye)] {
+        for (list, mat, role) in
+            [(std::mem::take(&mut self.parts), body, MatRole::Creature), (std::mem::take(&mut self.eyes), eye, MatRole::Eye)]
+        {
             for (parent, geo) in list {
-                let e = self.cmd.spawn((Mesh3d(self.meshes.add(geo.into_mesh())), MeshMaterial3d(mat.clone()), Transform::default())).id();
+                let e = self
+                    .cmd
+                    .spawn((Mesh3d(self.meshes.add(geo.into_mesh())), MeshMaterial3d(mat.clone()), StyleRole(role), Transform::default()))
+                    .id();
                 self.cmd.entity(parent).add_child(e);
             }
         }
