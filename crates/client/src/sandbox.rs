@@ -78,6 +78,13 @@ pub struct ScriptRun {
     finished_at: Option<f32>,
 }
 
+/// The probe run in progress (`--script probe`, see `probe.rs`).
+#[derive(Resource)]
+pub struct ProbeRun {
+    probe: crate::probe::Probe,
+    finished_at: Option<f32>,
+}
+
 /// The visible state of the animal: where its model stands and how it moves. The truth is in [`Driver`]; this
 /// is what the model and the rest of the client read.
 #[derive(Component)]
@@ -108,6 +115,8 @@ pub struct BelowSurface {
 pub struct CameraAudit {
     pub frames: u32,
     pub inside: u32,
+    /// Frames the camera sat within 10 cm of a wall (it would fill the screen with the wall's colour).
+    pub close: u32,
     /// Frames the camera had to be pulled in or lifted to stay out.
     pub adjusted: u32,
 }
@@ -243,13 +252,15 @@ pub fn run(mut settings: Settings, resolution: bevy::window::WindowResolution) -
         }
     };
     // The course goes in before the map is checked and indexed, like any other content.
-    let course = course_origin(&map).map(|o| traverse::course::add_course(&mut map, o));
+    let probing = settings.script.as_deref() == Some("probe");
+    let course = if probing { None } else { course_origin(&map).map(|o| traverse::course::add_course(&mut map, o)) };
     match &course {
         Some(c) => println!("sandbox: course at {:.0}, {:.0}", c.origin.x, c.origin.y),
-        None if settings.script.is_some() => {
+        None if settings.script.is_some() && !probing => {
             eprintln!("pest_heist: --script course needs a flat 22 x 14 m patch near the spawn and this map has none");
             return ExitCode::FAILURE;
         }
+        None if probing => {}
         None => println!("sandbox: no room for the course on this map"),
     }
     if let Err(e) = map.validate() {
@@ -423,11 +434,12 @@ pub(crate) fn spawn_world(
     }
     crate::camera::spawn_camera(commands.reborrow());
 
+    let probing = settings.script.as_deref() == Some("probe");
     let scripted = settings.script.is_some().then(|| course.as_deref().copied()).flatten();
     let start = match (settings.at, scripted) {
         (Some((x, y)), _) => MapVec2::new(x, y),
         (None, Some(c)) => Script::start(&c.0),
-        (None, None) => map.0.spawn,
+        (None, None) => settings.spots.first().map_or(map.0.spawn, |s| s.at),
     };
     let mut driver = match Driver::new(&map.0, start, settings.animal.as_deref(), settings.species.data_id()) {
         Ok(d) => d,
@@ -471,6 +483,19 @@ pub(crate) fn spawn_world(
         let script = Script::scenario(name, &c.0).unwrap_or_else(|| Script::course(&c.0));
         commands.insert_resource(ScriptRun { script, finished_at: None });
         println!("sandbox: scripted run '{name}' over the course");
+    }
+    if probing {
+        match crate::probe::Probe::new(settings.spots.clone(), view.yaw) {
+            Ok(probe) => {
+                commands.insert_resource(ProbeRun { probe, finished_at: None });
+                println!("sandbox: probe run over {} spot(s)", settings.spots.len());
+            }
+            Err(e) => {
+                eprintln!("pest_heist: {e}");
+                commands.write_message(AppExit::Error(std::num::NonZeroU8::new(1).unwrap()));
+                return;
+            }
+        }
     }
     commands.insert_resource(crate::reach_view::ReachFrom(start));
     commands.insert_resource(driver);
@@ -637,9 +662,10 @@ const ROSTER_KEYS: [KeyCode; 9] = [
 pub fn drive_player(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
-    view: Res<SandboxView>,
+    mut view: ResMut<SandboxView>,
     mut driver: ResMut<Driver>,
     mut script: Option<ResMut<ScriptRun>>,
+    mut probe: Option<ResMut<ProbeRun>>,
     mut exit: MessageWriter<AppExit>,
     mut acc: Local<f32>,
     mut jump: Local<bool>,
@@ -676,8 +702,15 @@ pub fn drive_player(
     *acc = (*acc + time.delta_secs().min(0.1)).min(6.0 * TICK);
     while *acc >= TICK {
         *acc -= TICK;
-        let input = match script.as_mut() {
-            Some(s) if scripted => s.script.input(&mut driver, TICK),
+        let input = match (probe.as_mut(), script.as_mut()) {
+            (Some(p), _) if !p.probe.finished() => {
+                let step = p.probe.step(&mut driver, TICK);
+                if let Some(yaw) = step.and_then(|s| s.yaw) {
+                    view.yaw = yaw;
+                }
+                step.map(|s| s.input)
+            }
+            (_, Some(s)) if scripted => s.script.input(&mut driver, TICK),
             _ => Some(Input { jump: std::mem::take(&mut *jump), ..typed }),
         };
         driver.tick(input.unwrap_or_default(), TICK);
@@ -692,6 +725,16 @@ pub fn drive_player(
         }
         if s.finished_at.map_or(false, |t| time.elapsed_secs() - t >= SCRIPT_LINGER_S) {
             exit.write(AppExit::Success);
+        }
+    }
+    if let Some(p) = probe.as_mut() {
+        if p.probe.finished() && p.finished_at.is_none() {
+            p.finished_at = Some(time.elapsed_secs());
+            println!("sandbox: probe finished: {}", p.probe.summary());
+        }
+        if p.finished_at.map_or(false, |t| time.elapsed_secs() - t >= SCRIPT_LINGER_S) {
+            let code = if p.probe.passed() { AppExit::Success } else { AppExit::Error(std::num::NonZeroU8::new(2).unwrap()) };
+            exit.write(code);
         }
     }
 }
@@ -822,8 +865,8 @@ fn report_run(mut exits: MessageReader<AppExit>, driver: Option<Res<Driver>>, au
             println!("sandbox: run summary: {}", Script::summary(&d));
         }
         println!(
-            "sandbox: camera inside a building or roof: {} of {} frames ({} frames pulled in or lifted to stay out)",
-            audit.inside, audit.frames, audit.adjusted
+            "sandbox: camera inside a building or roof: {} of {} frames ({} within 10 cm of a wall, {} frames pulled in, turned or lifted to stay out)",
+            audit.inside, audit.frames, audit.close, audit.adjusted
         );
     }
 }
@@ -889,9 +932,10 @@ fn camera(
     view.distance = (view.distance - scroll.delta.y * 0.5).clamp(MIN_DISTANCE, view.max_distance);
     let orbit = follow_pose(&view, p.translation).translation;
     let want = stay_out(orbit);
-    // Ease toward the spot so small stutters do not shake the view, then keep the eased spot out of buildings too.
+    // Ease toward the spot so small stutters do not shake the view (turning round the animal, never cutting through
+    // it), then keep the eased spot out of buildings too.
     let k = 1.0 - (-14.0 * dt).exp();
-    let eased = t.translation.lerp(want, k);
+    let eased = target + drive::ease_offset(t.translation - target, want - target, k);
     t.translation = stay_out(eased);
     t.look_at(target, Vec3::Y);
     audit.frames += 1;
@@ -900,6 +944,9 @@ fn camera(
     }
     if drive::inside_building(&driver.world, t.translation) {
         audit.inside += 1;
+    }
+    if drive::near_wall(&driver.world, t.translation, drive::CAM_CLEARANCE * 0.5) {
+        audit.close += 1;
     }
 }
 
@@ -1237,6 +1284,7 @@ mod tests {
         let audit = *app.world().resource::<CameraAudit>();
         assert!(audit.frames > 1000, "{audit:?}");
         assert_eq!(audit.inside, 0, "{audit:?}");
+        assert_eq!(audit.close, 0, "{audit:?}");
         assert!(app.world().resource::<ScriptRun>().script.finished);
     }
 

@@ -263,6 +263,26 @@ impl Driver {
         self.body.pos.xy()
     }
 
+    /// Stand the animal at `to` (map metres), standing still and keeping its heading: the probe's way of visiting a
+    /// place. Refused, with the reason, where this body cannot stand (inside a wall, in water, off the map).
+    pub fn teleport(&mut self, to: Vec2) -> Result<(), String> {
+        let heading = self.body.heading;
+        self.body = Body::new(&self.world, &self.roster[self.who].traits, to).map_err(|e| e.to_string())?;
+        self.body.heading = heading;
+        self.stalled = 0.0;
+        self.speed = 0.0;
+        self.windup = None;
+        self.place = self.place_of();
+        self.resting = self.place;
+        self.cause = None;
+        Ok(())
+    }
+
+    /// Write a line to the log (and, for the sandbox, the console) as the driver's own.
+    pub fn log_line(&mut self, line: String) {
+        self.say(line);
+    }
+
     /// Log lines written since the last call (for printing).
     pub fn take_new_lines(&mut self) -> Vec<String> {
         std::mem::take(&mut self.pending)
@@ -579,20 +599,79 @@ fn roof_top(w: &World3D, p: bevy::prelude::Vec3, margin: f32) -> Option<f32> {
     (y > p.y).then_some(y)
 }
 
-/// The nearest point to `desired` along the line from `target` (the animal's head) that is not inside a building,
-/// and never just under a roof's surface: the line is cut where it enters a building, and the camera lifted to
-/// [`CAM_MARGIN`] over a roof it would graze. The animal itself may be on that roof.
-pub fn clear_camera(w: &World3D, target: bevy::prelude::Vec3, desired: bevy::prelude::Vec3) -> bevy::prelude::Vec3 {
-    const STEPS: u32 = 24;
-    const MIN_FRACTION: f32 = 0.25;
-    let mut cam = desired;
-    for i in 1..=STEPS {
-        let f = i as f32 / STEPS as f32;
-        if inside_building(w, target + (desired - target) * f) {
-            cam = target + (desired - target) * (((i - 1) as f32 / STEPS as f32).max(MIN_FRACTION));
-            break;
+/// One frame's easing of the camera's offset from the animal's head towards `want`, share `k` of the way: the
+/// direction turns round the animal and the length eases, so the camera never swings through the animal.
+pub fn ease_offset(prev: bevy::prelude::Vec3, want: bevy::prelude::Vec3, k: f32) -> bevy::prelude::Vec3 {
+    use bevy::prelude::Quat;
+    let (lp, lw) = (prev.length(), want.length());
+    if lp < 1e-4 || lw < 1e-4 {
+        return prev.lerp(want, k);
+    }
+    let turn = Quat::IDENTITY.slerp(Quat::from_rotation_arc(prev / lp, want / lw), k);
+    turn * (prev / lp) * (lp + (lw - lp) * k)
+}
+
+/// The camera keeps this far from any wall, metres: the near plane is 5 cm, and a camera closer than this to a wall
+/// fills the screen with the wall's flat colour.
+pub const CAM_CLEARANCE: f32 = 0.2;
+/// Samples along the line of sight, and the share of the wanted distance a view must keep to count as open.
+const SIGHT_STEPS: u32 = 24;
+const OPEN_SHARE: f32 = 0.8;
+/// Turns tried about the animal when the way back is walled in, radians, nearest to the wanted view first.
+const TURN_STEP: f32 = std::f32::consts::PI / 12.0;
+
+/// Whether `p` is within `margin` of a drawn building part, sideways (a roof above or below is [`roof_top`]'s).
+pub fn near_wall(w: &World3D, p: bevy::prelude::Vec3, margin: f32) -> bool {
+    use bevy::prelude::Vec3;
+    inside_building(w, p)
+        || (0..8).any(|k| {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+            inside_building(w, p + Vec3::new(a.cos(), 0.0, a.sin()) * margin)
+        })
+}
+
+/// How far (0..=1) along `target -> target + offset` the line of sight runs before it enters a building.
+fn open_fraction(w: &World3D, target: bevy::prelude::Vec3, offset: bevy::prelude::Vec3) -> f32 {
+    for i in 1..=SIGHT_STEPS {
+        if inside_building(w, target + offset * (i as f32 / SIGHT_STEPS as f32)) {
+            return (i - 1) as f32 / SIGHT_STEPS as f32;
         }
     }
+    1.0
+}
+
+/// Where the camera goes for the wanted spot `desired` (the orbit point round `target`, the animal's head): the
+/// wanted spot when the way is open; else the spot turned round the animal to the nearest side that is open, so a
+/// wall at the animal's back shows the animal rather than the wall; else (walled in all round) the nearest open
+/// point along the best line. Never inside a building, and never within [`CAM_CLEARANCE`] of a wall; a camera
+/// that would graze a roof is lifted to [`CAM_MARGIN`] over it. The animal itself may be on that roof.
+pub fn clear_camera(w: &World3D, target: bevy::prelude::Vec3, desired: bevy::prelude::Vec3) -> bevy::prelude::Vec3 {
+    use bevy::prelude::{Quat, Vec3};
+    let offset = desired - target;
+    let mut best = (open_fraction(w, target, offset), offset);
+    if best.0 < OPEN_SHARE {
+        for k in 1..=(std::f32::consts::PI / TURN_STEP) as u32 {
+            for sign in [1.0_f32, -1.0] {
+                let turned = Quat::from_rotation_y(sign * k as f32 * TURN_STEP) * offset;
+                let f = open_fraction(w, target, turned);
+                if f >= OPEN_SHARE {
+                    best = (f, turned);
+                    break;
+                }
+                if f > best.0 {
+                    best = (f, turned);
+                }
+            }
+            if best.0 >= OPEN_SHARE {
+                break;
+            }
+        }
+    }
+    let (mut f, offset) = best;
+    while f > 0.0 && near_wall(w, target + offset * f, CAM_CLEARANCE) {
+        f = (f - 1.0 / SIGHT_STEPS as f32).max(0.0);
+    }
+    let mut cam = target + offset * f;
     if let Some(top) = roof_top(w, cam, CAM_MARGIN) {
         cam.y = top;
     }

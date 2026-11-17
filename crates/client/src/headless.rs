@@ -69,6 +69,7 @@ mod tests {
             presses: Vec::new(),
             animal: None,
             script: None,
+            spots: Vec::new(),
             reach: false,
             shots_on: Vec::new(),
             bbox: None,
