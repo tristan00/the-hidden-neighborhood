@@ -4,7 +4,9 @@
 //! The scripted course run ([`Script`]) feeds the same [`Input`] a keyboard would, so a scripted run and a
 //! played one go through the same code. No Bevy in here: it is tested without a window.
 
-use sim::map::{roof_height, MapData, Vec2};
+use sim::map::{nearest_on_boundary, outset, pitched_roof, roof_height, MapData, Vec2};
+
+use crate::world_mesh::{roof_boxes, PARAPET_OUT, PARAPET_RISE};
 use traverse::{explain, step_body, Body, Individual, Intent, LinkKind, Mode, Traits, Verdict, World3D};
 
 /// The fixed step of the controller, seconds. Frames run as many ticks as they are long.
@@ -417,17 +419,63 @@ impl Driver {
 /// A camera that ends up over a roof stays at least this far above it, metres (the near plane is 5 cm).
 pub const CAM_MARGIN: f32 = 0.1;
 
-/// Whether the point (Bevy coordinates: x east, y up, -z north) is inside a building's volume, i.e. below its roof.
-pub fn inside_building(w: &World3D, p: bevy::prelude::Vec3) -> bool {
-    let xy = Vec2::new(p.x, -p.z);
-    w.building_at(xy).map_or(false, |bi| p.y < roof_height(&w.map().buildings[bi as usize], xy))
+/// The solid parts of buildings drawn over the column at map point `xy`, as `(bottom, top)` heights: the walls
+/// and roof over the footprint (from the ground to the roof surface), a pitched roof's overhang (from the eave
+/// to the roof surface: the drawn roof is closed underneath at the eave), a flat roof's parapet, and the
+/// chimneys and rooftop units on top. These are what is drawn, so the camera test and the push-out see every
+/// piece of roof, not just the wall footprint.
+pub fn solids_over(w: &World3D, xy: Vec2) -> Vec<(f32, f32)> {
+    let mut out = Vec::new();
+    for bi in w.buildings_near(xy) {
+        let b = &w.map().buildings[bi as usize];
+        let in_walls = traverse::world::point_in_polygon(xy, &b.footprint);
+        match pitched_roof(b) {
+            Some(r) => {
+                if in_walls {
+                    out.push((f32::NEG_INFINITY, r.height_at(xy)));
+                } else if traverse::world::point_in_polygon(xy, &r.corners) {
+                    out.push((r.eave, r.height_at(xy)));
+                }
+            }
+            None => {
+                if in_walls {
+                    out.push((f32::NEG_INFINITY, b.height));
+                }
+                let near_edge = nearest_on_boundary(&b.footprint, xy).1 <= PARAPET_OUT + 0.02;
+                if near_edge && (in_walls || traverse::world::point_in_polygon(xy, &outset(&b.footprint, PARAPET_OUT))) {
+                    out.push((b.height, b.height + PARAPET_RISE));
+                }
+            }
+        }
+        for (c, size) in roof_boxes(b, bi as usize) {
+            let (dx, dz) = ((xy.x - c.x).abs(), (-xy.y - c.z).abs());
+            if dx <= size.x * 0.5 && dz <= size.z * 0.5 {
+                out.push((c.y - size.y * 0.5, c.y + size.y * 0.5));
+            }
+        }
+    }
+    out
 }
 
-/// The height the camera must be lifted to when it is `margin` or less above (or inside) a building.
+/// Whether the point (Bevy coordinates: x east, y up, -z north) is inside any drawn building part: its walls, its
+/// roof (overhang included), a parapet, a chimney or a rooftop unit.
+pub fn inside_building(w: &World3D, p: bevy::prelude::Vec3) -> bool {
+    solids_over(w, Vec2::new(p.x, -p.z)).iter().any(|&(lo, hi)| p.y >= lo && p.y < hi)
+}
+
+/// The height the camera must be lifted to when it is inside, or within `margin` of, a drawn building part over
+/// its column (just under an eave counts too: the near plane would cut it). Repeats until clear, since the lift
+/// may bring it to a chimney above.
 fn roof_top(w: &World3D, p: bevy::prelude::Vec3, margin: f32) -> Option<f32> {
-    let xy = Vec2::new(p.x, -p.z);
-    let top = roof_height(&w.map().buildings[w.building_at(xy)? as usize], xy) + margin;
-    (p.y < top).then_some(top)
+    let solids = solids_over(w, Vec2::new(p.x, -p.z));
+    let mut y = p.y;
+    for _ in 0..8 {
+        match solids.iter().filter(|&&(lo, hi)| y >= lo - margin && y < hi + margin).map(|&(_, hi)| hi + margin).reduce(f32::max) {
+            Some(top) => y = top,
+            None => break,
+        }
+    }
+    (y > p.y).then_some(y)
 }
 
 /// The nearest point to `desired` along the line from `target` (the animal's head) that is not inside a building,

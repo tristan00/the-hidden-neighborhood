@@ -231,6 +231,15 @@ impl World3D {
         })
     }
 
+    /// Buildings whose footprint, grown by 0.6 m (more than a roof's overhang reaches), may hold `p`: the
+    /// candidates for anything drawn over or round a building, such as a roof's eaves.
+    pub fn buildings_near(&self, p: Vec2) -> impl Iterator<Item = u32> + '_ {
+        self.cell(p).iter().filter_map(|it| match it {
+            Item::Building(i) => Some(*i),
+            _ => None,
+        })
+    }
+
     /// Off the map, or in a lake.
     pub fn is_water_or_oob(&self, p: Vec2) -> bool {
         !self.map.in_bounds(p) || (self.map.is_blocked(p) && self.building_at(p).is_none())

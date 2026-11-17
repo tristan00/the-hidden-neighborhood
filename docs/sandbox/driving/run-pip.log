@@ -29,7 +29,6 @@ sandbox: picture docs/sandbox/driving/camera-on-roof.png on roof 8 at t=32.10
 sandbox: [t= 32.42] script: sneak
 sandbox: [t= 32.43] gait run -> sneak
 sandbox: script finished: Pip: 5 transitions, jumps 1 made / 0 refused, squeezes 1 made / 0 refused, climbs 2 made / 0 refused, roster switches 0
+sandbox: below-surface warnings: 0
 sandbox: run summary: Pip: 5 transitions, jumps 1 made / 0 refused, squeezes 1 made / 0 refused, climbs 2 made / 0 refused, roster switches 0
 sandbox: camera inside a building or roof: 0 of 5804 frames (212 frames pulled in or lifted to stay out)
-sandbox: below-surface warnings: 0
-frame time over 5566 frames: avg 6.95 ms, p99 7.73 ms, max 19.62 ms

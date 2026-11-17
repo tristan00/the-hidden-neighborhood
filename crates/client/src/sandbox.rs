@@ -1188,6 +1188,66 @@ mod tests {
         assert!(cam.y >= 3.0, "{cam:?}"); // lifted to the roof
     }
 
+    /// Every pitched roof's overhang is inside (between the eave and the roof surface) though it is outside the
+    /// walls, and so are the chimneys; the push-out clears them all. This is where the raccoon run's camera sat
+    /// for 7 frames (garage 9's eave, by the tree) when only the wall footprint was tested.
+    #[test]
+    fn roof_overhangs_and_chimneys_count_as_inside_and_are_cleared() {
+        let (map, _) = traverse::course::course_map();
+        let w = traverse::World3D::build(&map);
+        let mut checked = 0;
+        for (bi, b) in map.buildings.iter().enumerate() {
+            let Some(r) = sim::map::pitched_roof(b) else { continue };
+            for i in 0..4 {
+                // Just inside the roof's outer edge, mid-way along each side: under the roof, outside the walls.
+                let (a, c) = (r.corners[i], r.corners[(i + 1) % 4]);
+                let mid = MapVec2::new((a.x + c.x) * 0.5, (a.y + c.y) * 0.5);
+                let cen = MapVec2::new(r.corners.iter().map(|q| q.x).sum::<f32>() / 4.0, r.corners.iter().map(|q| q.y).sum::<f32>() / 4.0);
+                let d = ((cen.x - mid.x).powi(2) + (cen.y - mid.y).powi(2)).sqrt();
+                let q = MapVec2::new(mid.x + (cen.x - mid.x) * 0.15 / d, mid.y + (cen.y - mid.y) * 0.15 / d);
+                assert!(!traverse::world::point_in_polygon(q, &b.footprint), "building {bi} side {i}");
+                let top = r.height_at(q);
+                let p = to_bevy(q, (r.eave + top) * 0.5);
+                assert!(drive::inside_building(&w, p), "building {bi} side {i}: {p:?} eave {} top {top}", r.eave);
+                assert!(!drive::inside_building(&w, to_bevy(q, r.eave - 0.2)), "under the eave is open air");
+                let target = p + Vec3::new(0.0, 3.0, 0.0);
+                let cam = drive::clear_camera(&w, target, p);
+                assert!(!drive::inside_building(&w, cam), "building {bi} side {i}: {cam:?}");
+                checked += 1;
+            }
+            for (c, size) in crate::world_mesh::roof_boxes(b, bi) {
+                assert!(drive::inside_building(&w, c), "chimney of {bi}");
+                let cam = drive::clear_camera(&w, c + Vec3::Y * 4.0, c);
+                assert!(!drive::inside_building(&w, cam) && cam.y >= c.y + size.y * 0.5, "{cam:?}");
+            }
+        }
+        assert!(checked >= 8, "the course has pitched roofs to check");
+    }
+
+    /// Wherever the orbit puts it round a building, the cleared camera is never inside any drawn part of it.
+    #[test]
+    fn cleared_camera_is_never_inside_round_any_building() {
+        let (map, _) = traverse::course::course_map();
+        let w = traverse::World3D::build(&map);
+        let mut tried = 0;
+        for b in &map.buildings {
+            let (lo, hi) = sim::map::bbox(&b.footprint);
+            for ix in 0..=20 {
+                for iz in 0..=20 {
+                    let q = MapVec2::new(lo.x - 1.0 + (hi.x - lo.x + 2.0) * ix as f32 / 20.0, lo.y - 1.0 + (hi.y - lo.y + 2.0) * iz as f32 / 20.0);
+                    for k in 0..12 {
+                        let desired = to_bevy(q, k as f32 * 0.6);
+                        let target = to_bevy(MapVec2::new(q.x + 2.0, q.y + 1.0), b.height + 1.0);
+                        let cam = drive::clear_camera(&w, target, desired);
+                        assert!(!drive::inside_building(&w, cam), "{desired:?} -> {cam:?}");
+                        tried += 1;
+                    }
+                }
+            }
+        }
+        assert!(tried > 1000);
+    }
+
     /// The default map size is the audited one, and `--size` changes it within the allowed range.
     #[test]
     fn default_size_is_the_audited_one() {

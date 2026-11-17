@@ -420,7 +420,11 @@ What is on screen unasked is one panel: who, where (ground, fence, tree, roof N)
 ("hole 12 x 20 cm, you need 13.3 x 17.2 cm") for four seconds, and the keys. The rest sits behind G, L and F3.
 
 **Camera.** The follow camera pulls in where its line to the animal would enter a building and is lifted 10 cm over a roof it
-would graze (`drive::clear_camera`), both before and after easing. Every frame it is checked against the building volumes;
+would graze (`drive::clear_camera`), both before and after easing. "Building" means everything drawn (`drive::solids_over`):
+walls and roof over the footprint, a pitched roof's overhang from the eave up to the roof surface (found from the
+`pitched_roof` corner quad, not the wall footprint), a flat roof's parapet, and the chimney or rooftop units
+(`world_mesh::roof_boxes`, shared with the mesh). The line cut, the lift and the audit all use that one test.
+Every frame it is checked against those volumes;
 `sandbox: camera inside a building or roof: 0 of N frames` is printed on exit.
 
 **Log.** Every transition is a line: `transition ground -> fence (climb)`, `alley jump: gap 2.3 m, you reach 2.8 m: you make it`,
