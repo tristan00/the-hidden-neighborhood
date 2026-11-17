@@ -19,6 +19,8 @@ pub mod style;
 pub mod styles;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod individual_tests;
 
 use bevy::prelude::*;
 

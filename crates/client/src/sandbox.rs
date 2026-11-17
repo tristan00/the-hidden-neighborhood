@@ -39,7 +39,7 @@ pub const DEFAULT_MAP_SIZE_M: f32 = 800.0;
 
 /// Radius of the animal's footprint against walls, metres (the old 2D controller, kept for its tests).
 const BODY_RADIUS: f32 = 0.15;
-const MIN_DISTANCE: f32 = 1.0;
+const MIN_DISTANCE: f32 = 0.45;
 /// Furthest the camera orbits, metres; overhead mode goes much higher.
 const MAX_DISTANCE: f32 = 40.0;
 const OVERHEAD_MAX_DISTANCE: f32 = 400.0;
@@ -320,7 +320,7 @@ impl Plugin for SandboxPlugin {
         let s = app.world().resource::<Settings>();
         let size = models::species_length_m(s.species.data_id());
         let view = SandboxView {
-            yaw: -s.heading.to_radians(),
+            yaw: -s.heading.to_radians() + s.cam_yaw.unwrap_or(0.0).to_radians(),
             pitch: if s.overhead { OVERHEAD_PITCH } else { s.cam_pitch.map_or(0.22, |d| d.to_radians().clamp(0.02, 1.35)) },
             max_distance: if s.overhead { OVERHEAD_MAX_DISTANCE } else { MAX_DISTANCE },
             max_pitch: if s.overhead { OVERHEAD_PITCH } else { MAX_PITCH },
@@ -374,7 +374,8 @@ fn spawn_animal(
     d: &Driver,
 ) -> Option<Entity> {
     let m = d.me();
-    let id = m.who.species.as_str();
+    let id = engine::source::individual_model_id(&m.who);
+    let id = id.as_str();
     let size = m.traits.length_m();
     let heading = MapVec2::new(d.body.heading.cos(), d.body.heading.sin());
     let at = Transform::from_translation(to_bevy(d.pos(), d.body.pos.z)).with_rotation(facing(heading));
