@@ -4,7 +4,7 @@
 //!
 //! Usage: pest_heist [--seed N] [--species NAME] [--map NAME] [--log PATH]
 //!                   [--place preset:NAME|latlon:LAT,LON] [--cache-dir DIR] [--replay LOG] [--menu]
-//!                   [--sandbox [--animal NAME] [--script course] [--reach] [--free-cam] [--cam-pitch DEG] [--cam-eye M] [--cam-yaw DEG] [--style ID] [--debug] [--size METRES] [--bbox S,W,N,E] [--at X,Y] [--heading DEG]]
+//!                   [--sandbox [--animal NAME] [--script course] [--reach] [--free-cam] [--cam-pitch DEG] [--cam-eye M] [--cam-yaw DEG] [--style ID] [--view gap|hole|pipe|roofgap|garden|street] [--debug] [--size METRES] [--bbox S,W,N,E] [--at X,Y] [--heading DEG]]
 //!                   [--menu-script STEPS]
 //!                   [--demo] [--quit-after SECS] [--hour H] [--gallery] [--overhead] (with --sandbox: top-down camera and route markers)
 //!                   [--screenshot DIR|FILE.png] [--headless --ticks N]
@@ -25,6 +25,7 @@ mod knowledge;
 mod lighting;
 mod menu;
 mod models;
+mod paint;
 mod reach_view;
 mod route_markers;
 mod sandbox;
@@ -34,6 +35,7 @@ mod scene;
 mod session;
 mod shots;
 mod synth;
+mod views;
 mod ui;
 mod world_mesh;
 
@@ -103,6 +105,8 @@ pub struct Settings {
     pub no_vsync: bool,
     /// Sandbox: start in this style (`--style ID`; V cycles).
     pub style: Option<String>,
+    /// Sandbox: stand at the nearest route feature or place of this kind (`--view gap|hole|pipe|roofgap|garden|street`).
+    pub view: Option<String>,
     /// Sandbox: add this many crowd models around the start (`--stress N`) and slowly orbit the camera.
     pub stress: usize,
     /// Sandbox: extra screenshots (`--shot FILE.png@SECS`, repeatable).
@@ -166,6 +170,7 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         cam_yaw: None,
         no_vsync: false,
         style: None,
+        view: None,
         stress: 0,
         shots: Vec::new(),
         presses: Vec::new(),
@@ -224,6 +229,13 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
             "--cam-eye" => s.cam_eye = Some(val("--cam-eye")?.parse().map_err(|_| "bad --cam-eye")?),
             "--no-vsync" => s.no_vsync = true,
             "--style" => s.style = Some(val("--style")?),
+            "--view" => {
+                let v = val("--view")?;
+                if !views::NAMES.contains(&v.as_str()) {
+                    return Err(format!("--view: '{v}' is not one of {}", views::NAMES.join(", ")));
+                }
+                s.view = Some(v);
+            }
             "--stress" => s.stress = val("--stress")?.parse().map_err(|_| "bad --stress")?,
             "--shot" => {
                 let v = val("--shot")?;
@@ -292,11 +304,11 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         }
     }
     if (s.free_cam || s.debug || s.size != sandbox::DEFAULT_MAP_SIZE_M || s.at.is_some() || s.heading != 0.0 || s.bbox.is_some()
-        || s.style.is_some() || s.cam_pitch.is_some() || s.cam_eye.is_some() || s.cam_yaw.is_some() || s.no_vsync || s.stress > 0 || !s.shots.is_empty() || !s.presses.is_empty()
+        || s.style.is_some() || s.view.is_some() || s.cam_pitch.is_some() || s.cam_eye.is_some() || s.cam_yaw.is_some() || s.no_vsync || s.stress > 0 || !s.shots.is_empty() || !s.presses.is_empty()
         || s.animal.is_some() || s.script.is_some() || s.reach || !s.shots_on.is_empty())
         && !s.sandbox
     {
-        return Err("--free-cam, --debug, --size, --at, --heading, --bbox, --cam-pitch, --cam-eye, --cam-yaw, --no-vsync, --style, --stress, --shot, --press, --animal, --script, --reach and --shot-on only apply with --sandbox".into());
+        return Err("--free-cam, --debug, --size, --at, --heading, --bbox, --cam-pitch, --cam-eye, --cam-yaw, --no-vsync, --style, --view, --stress, --shot, --press, --animal, --script, --reach and --shot-on only apply with --sandbox".into());
     }
     if s.sandbox && (s.headless || s.gallery || s.replay.is_some() || s.place.is_some() || s.demo) {
         return Err("--sandbox cannot be combined with --headless, --gallery, --replay, --place or --demo".into());

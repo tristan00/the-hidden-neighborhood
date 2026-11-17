@@ -7,7 +7,7 @@ use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 
 use crate::camera::FollowCamera;
-use crate::engine::ActiveStyle;
+use crate::engine::{ActiveStyle, MatRole, StyleRole};
 use crate::geom::Geo;
 use crate::scene::{Lamps, SceneMats};
 use crate::session::Session;
@@ -189,20 +189,31 @@ fn dome_mesh(zenith: Color) -> Mesh {
 }
 
 /// A gradient dome that follows the camera, plus a sun and a moon disc.
-fn spawn_sky(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
+fn spawn_sky(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    style: Option<Res<ActiveStyle>>,
+    mut ledger: Option<ResMut<crate::engine::StyleLedger>>,
+) {
     let dome_geo = dome_mesh(Color::linear_rgb(0.38, 0.38, 0.38));
-    let unlit = |base: Color| StandardMaterial {
-        base_color: base,
-        unlit: true,
-        fog_enabled: false,
-        cull_mode: None,
-        ..default()
+    // The sky's materials are made by the active style like every other world material; the time-of-day systems
+    // only set their colours afterwards.
+    let style = style.map_or_else(|| ActiveStyle::default().0, |s| s.0.clone());
+    let mut sky_mat = |mats: &mut Assets<StandardMaterial>, base: Color| {
+        let mut m = crate::engine::style::make_material(&style, MatRole::Sky);
+        m.base_color = base;
+        let h = mats.add(m);
+        if let Some(l) = ledger.as_mut() {
+            l.made.insert(h.id(), (style.id, MatRole::Sky));
+        }
+        h
     };
-    let (dome, sun, moon) = (mats.add(unlit(Color::BLACK)), mats.add(unlit(Color::WHITE)), mats.add(unlit(Color::WHITE)));
-    commands.spawn((SkyDome, NotShadowCaster, Mesh3d(meshes.add(dome_geo)), MeshMaterial3d(dome.clone()), Transform::default()));
+    let (dome, sun, moon) = (sky_mat(&mut mats, Color::BLACK), sky_mat(&mut mats, Color::WHITE), sky_mat(&mut mats, Color::WHITE));
+    commands.spawn((SkyDome, NotShadowCaster, Mesh3d(meshes.add(dome_geo)), MeshMaterial3d(dome.clone()), StyleRole(MatRole::Sky), Transform::default()));
     let disc = meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap());
-    commands.spawn((SunDisc, NotShadowCaster, Mesh3d(disc.clone()), MeshMaterial3d(sun.clone()), Transform::default()));
-    commands.spawn((MoonDisc, NotShadowCaster, Mesh3d(disc), MeshMaterial3d(moon.clone()), Transform::default()));
+    commands.spawn((SunDisc, NotShadowCaster, Mesh3d(disc.clone()), MeshMaterial3d(sun.clone()), StyleRole(MatRole::Sky), Transform::default()));
+    commands.spawn((MoonDisc, NotShadowCaster, Mesh3d(disc), MeshMaterial3d(moon.clone()), StyleRole(MatRole::Sky), Transform::default()));
     // A scatter of stars on the upper dome, fixed in the sky.
     let mut st = Geo::default();
     st.colour(Color::WHITE);
@@ -214,8 +225,8 @@ fn spawn_sky(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
         let c = dir * (DOME_RADIUS * 0.95);
         st.tri(c - u - v, c + u - v, c + v, -dir);
     }
-    let stars = mats.add(unlit(Color::BLACK));
-    commands.spawn((Stars, NotShadowCaster, Mesh3d(meshes.add(st.into_mesh())), MeshMaterial3d(stars.clone()), Transform::default()));
+    let stars = sky_mat(&mut mats, Color::BLACK);
+    commands.spawn((Stars, NotShadowCaster, Mesh3d(meshes.add(st.into_mesh())), MeshMaterial3d(stars.clone()), StyleRole(MatRole::Sky), Transform::default()));
     commands.insert_resource(SkyMats { dome, sun, moon, stars });
 }
 
@@ -314,7 +325,18 @@ fn apply_sky(
     }
     if let Some(m) = mats {
         if let Some(mut mat) = assets.get_mut(&m.lit) {
-            mat.base_color = Color::linear_rgb(s.window_glow, s.window_glow, s.window_glow);
+            // By day an unlit window is glass (the guide's WINDOW_GLASS), whatever amber it is lit with at night: the
+            // material multiplies the vertex colour by (glass / amber). Dusk blends between the two.
+            let amber = Color::srgb_u8(255, 210, 122).to_linear();
+            let glass = crate::engine::look::WINDOW_GLASS.colour().to_linear();
+            let day = |g: f32, a: f32| (g / a.max(1e-3)).min(4.0);
+            let (d, g) = (s.daylight, s.window_glow);
+            let mix = |day: f32| day * d + g * (1.0 - d);
+            mat.base_color = Color::linear_rgb(
+                mix(day(glass.red, amber.red)),
+                mix(day(glass.green, amber.green)),
+                mix(day(glass.blue, amber.blue)),
+            );
         }
         if let Some(mut mat) = assets.get_mut(&m.pools) {
             let k = (1.0 - s.daylight * 1.4).clamp(0.0, 1.0);

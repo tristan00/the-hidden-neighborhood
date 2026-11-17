@@ -176,8 +176,9 @@ All in `docs/sandbox/styles/`, `toon-` prefix, taken by `tools/capture_styles.ps
 
 ## Where the running product breaks this style
 
-Judged on the captures of the current build (the world meshes still carry their realism-era colours; the world-style task
-repaints them).
+Judged on the captures taken before the world was repainted. Items 2, 3, 4, 5, 7 and 8 are fixed in the build that
+carries `docs/sandbox/neighbourhood/` (thin things skip the outline; windows, walls, caps, fences, openings come from the swatches).
+Items 1 and 6 stand.
 
 Each item is a rule above, the picture it shows in, and the cause, so it can be fixed at the cause.
 

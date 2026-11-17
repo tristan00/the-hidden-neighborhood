@@ -63,6 +63,7 @@ mod tests {
             cam_yaw: None,
             no_vsync: false,
             style: None,
+            view: None,
             stress: 0,
             shots: Vec::new(),
             presses: Vec::new(),
