@@ -4,7 +4,7 @@
 //!
 //! Usage: pest_heist [--seed N] [--species NAME] [--map NAME] [--log PATH]
 //!                   [--place preset:NAME|latlon:LAT,LON] [--cache-dir DIR] [--replay LOG] [--menu]
-//!                   [--sandbox [--free-cam] [--debug] [--size METRES] [--bbox S,W,N,E] [--at X,Y] [--heading DEG]]
+//!                   [--sandbox [--free-cam] [--cam-pitch DEG] [--cam-eye M] [--style ID] [--debug] [--size METRES] [--bbox S,W,N,E] [--at X,Y] [--heading DEG]]
 //!                   [--menu-script STEPS]
 //!                   [--demo] [--quit-after SECS] [--hour H] [--gallery] [--overhead]
 //!                   [--screenshot DIR|FILE.png] [--headless --ticks N]
@@ -90,6 +90,12 @@ pub struct Settings {
     pub at: Option<(f32, f32)>,
     /// Sandbox: the animal's starting heading in degrees, 0 = north, 90 = east (`--heading`).
     pub heading: f32,
+    /// Sandbox: camera pitch above the horizon in degrees (`--cam-pitch`; default about 12.6).
+    pub cam_pitch: Option<f32>,
+    /// Sandbox: height of the point the camera looks at above the animal's feet, metres (`--cam-eye`).
+    pub cam_eye: Option<f32>,
+    /// Sandbox: do not wait for vertical sync, so frame times show what a style costs instead of the 144 Hz step (`--no-vsync`).
+    pub no_vsync: bool,
     /// Sandbox: start in this style (`--style ID`; V cycles).
     pub style: Option<String>,
     /// Sandbox: add this many crowd models around the start (`--stress N`) and slowly orbit the camera.
@@ -141,6 +147,9 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         size: sandbox::DEFAULT_MAP_SIZE_M,
         at: None,
         heading: 0.0,
+        cam_pitch: None,
+        cam_eye: None,
+        no_vsync: false,
         style: None,
         stress: 0,
         shots: Vec::new(),
@@ -191,6 +200,9 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
                 let (x, y) = v.split_once(',').ok_or("--at needs X,Y")?;
                 s.at = Some((x.trim().parse().map_err(|_| "bad --at")?, y.trim().parse().map_err(|_| "bad --at")?));
             }
+            "--cam-pitch" => s.cam_pitch = Some(val("--cam-pitch")?.parse().map_err(|_| "bad --cam-pitch")?),
+            "--cam-eye" => s.cam_eye = Some(val("--cam-eye")?.parse().map_err(|_| "bad --cam-eye")?),
+            "--no-vsync" => s.no_vsync = true,
             "--style" => s.style = Some(val("--style")?),
             "--stress" => s.stress = val("--stress")?.parse().map_err(|_| "bad --stress")?,
             "--shot" => {
@@ -237,10 +249,10 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         }
     }
     if (s.free_cam || s.debug || s.size != sandbox::DEFAULT_MAP_SIZE_M || s.at.is_some() || s.heading != 0.0 || s.bbox.is_some()
-        || s.style.is_some() || s.stress > 0 || !s.shots.is_empty() || !s.presses.is_empty())
+        || s.style.is_some() || s.cam_pitch.is_some() || s.cam_eye.is_some() || s.no_vsync || s.stress > 0 || !s.shots.is_empty() || !s.presses.is_empty())
         && !s.sandbox
     {
-        return Err("--free-cam, --debug, --size, --at, --heading, --bbox, --style, --stress, --shot and --press only apply with --sandbox".into());
+        return Err("--free-cam, --debug, --size, --at, --heading, --bbox, --cam-pitch, --cam-eye, --no-vsync, --style, --stress, --shot and --press only apply with --sandbox".into());
     }
     if s.sandbox && (s.headless || s.gallery || s.replay.is_some() || s.place.is_some() || s.demo) {
         return Err("--sandbox cannot be combined with --headless, --gallery, --replay, --place or --demo".into());

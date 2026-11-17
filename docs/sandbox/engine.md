@@ -6,7 +6,7 @@ and registering it. Nothing else is edited.
 
 | Part | File | The interface | Today |
 |---|---|---|---|
-| Style | `engine/style.rs` | `Style` (palette, materials, lighting, post effects), `StyleRegistry`, `ActiveStyle` | `current` (the look the game always had) and `pastel-stub` |
+| Style | `engine/style.rs`, `styles.rs`, `look.rs`, `post.rs` | `Style` (palette, materials, lighting, post effects), `StyleRegistry`, `ActiveStyle`; the post pass `StylePost` | `toon` (the default, see `style-guide.md`), `pastel`, `painterly`, `realism` (the old default) |
 | Model sources | `engine/source.rs` | `trait ModelSource`, `ModelRegistry` | `ProceduralSource` (every species, people, pets from `models.rs`) |
 | Animation | `engine/anim.rs` | `LocoState`, `LocoIntent`, `trait Animator` | `GaitAnimator` (procedural walk cycle, one pose per state) |
 | Batching + LOD | `engine/crowd.rs` | `Crowd::add(id, at, size)` | near = rigged model, far = merged mesh per cell |
@@ -18,20 +18,23 @@ and registering it. Nothing else is edited.
 | What | How |
 |---|---|
 | Cycle styles | **V** |
-| Start in a style | `--style current` / `--style pastel-stub` |
+| Start in a style | `--style toon` / `pastel` / `painterly` / `realism` |
+| Camera pitch (degrees) and look-at height (m) | `--cam-pitch DEG`, `--cam-eye M` (with `--cam-distance M`, `--at X,Y`, `--heading DEG`) |
 | Add N crowd models and slowly orbit the camera | `--stress N` |
 | Save a screenshot at a time | `--shot FILE.png@SECS` (repeatable) |
 | Press a key at a time (V, F, F3) | `--press SECS:KEY` (repeatable) |
 
-The two screenshots in `docs/sandbox/engine/` come from one 8 s run, switched by the key:
+Every style, day and night, in the same street, garden and rooftop view is in `docs/sandbox/styles/` (see its README).
+`pwsh tools/capture_styles.ps1` takes them (each capture is one run under 60 s); `pwsh tools/contact_sheet.ps1` puts the
+styles side by side. The old pair in `docs/sandbox/engine/` comes from one 8 s run, switched by the key:
 
 ```
 pest_heist --sandbox --map london-hackney --species raccoon --at 152,25.5 --heading 80 --hour 13 \
   --shot docs/sandbox/engine/style-1-current.png@3 --press 4:V --shot docs/sandbox/engine/style-2-pastel-stub.png@6 --quit-after 8
 ```
 
-`style-1-current.png` is the current look; `style-2-pastel-stub.png` is the stub (no shadows, more ambient light, tinted
-palette, milky sky, desaturated, more bloom).
+`style-1-current.png` is the realism look (then called `current`); `style-2-pastel-stub.png` is the throw-away stub that
+the real styles replaced.
 
 ## How a style works
 
@@ -41,17 +44,29 @@ style. When `ActiveStyle` changes, `apply_style` re-skins every role-tagged mate
 and exposure; `lighting.rs` scales sun, ambient, fog, shadows and sky through `styled_sky`. No mesh is rebuilt, so
 switching is free and works at any map size. New role-tagged entities are skinned the frame they appear.
 
-Not styled (deliberately): lit windows, lamp bulbs, light pools, the sky dome's shape. Their colours still follow the
-time of day. A style that needs a toon ramp or outlines needs a custom material or a render-graph pass; that is a new
-`MatRole` plus a material swap inside `skin`/`apply_style`, not a change to callers (see `style-research.md`).
+Not styled (deliberately): lit windows, lamp bulbs, light pools, the sky dome's shape (its top colour is styled). Their
+colours still follow the time of day.
+
+**The style post pass** (`engine/post.rs`, `post.wgsl`) is how toon ramps, outlines and gradient grading work without a
+custom material: one full-screen pass after tonemapping that reads the colour and the depth buffer. It does, in order, a
+soft luminance ramp (`Ramp`), a luminance-keyed colour gradient with a coloured shadow lift and paper grain (`Grade`), and
+depth outlines (`Outline`; the second difference of reverse-z depth, which is zero on any plane, so floors never get lines).
+A style with none of them set skips the pass. The pass needs the depth texture, so styles that use it (and styles that use
+SSAO) switch the camera to `Msaa::Off` and turn FXAA on; realism keeps 4x MSAA. `apply_style` also sets the tone mapper,
+SSAO (`PostEffects::ssao`) and bloom per style. Lighting has night ambient scale and sun/ambient tints, and the sky dome's
+top colour (`Palette::sky_zenith`) is rebuilt when the style changes.
+
+Limit: the ramp acts on the finished picture's luminance, not on N dot L inside the material, so it also flattens albedo
+contrast a little (a dark brick wall and a dark shadow step together). That is why it is mixed in to 0.85, not fully. A
+ramp inside the material would need an `ExtendedMaterial` for every role (a larger change, not made).
 
 ## How-to 1: add a style
 
-1. Write a `Style` value. Start from `Style::current()` and change fields; every field has a neutral value.
+1. Write a `Style` value. Start from `Style::realism()` and change fields; every field has a neutral value.
 
    ```rust
    pub fn clay() -> Style {
-       let mut s = Style::current();
+       let mut s = Style::realism();
        s.id = "clay";
        s.label = "Clay";
        s.palette.map_tint = Color::linear_rgb(1.1, 1.0, 0.9);
@@ -63,12 +78,13 @@ time of day. A style that needs a toon ramp or outlines needs a custom material 
    ```
 2. Register it once: `app.world_mut().resource_mut::<StyleRegistry>().register(style::clay())`, or add it to the
    `vec![...]` in `StyleRegistry::default`. It is now in the V cycle and `--style clay` selects it.
-3. Check it with the sandbox pair run above (use `--style` for the first shot). `engine/tests.rs` already proves a
-   registered style joins the cycle and re-skins materials.
+3. Check it with `pwsh tools/capture_styles.ps1 -Styles clay` and `pwsh tools/measure_styles.ps1 -Styles clay`.
+   `engine/tests.rs` already proves a registered style joins the cycle and re-skins materials.
 
 Rules: a style value is data only; if you need a new knob, add a field to `Palette`, `MaterialParams`, `LightingParams`
-or `PostEffects` with a neutral default in `Style::current()` and handle it in `skin`, `styled_sky` or `apply_style`.
-`the_current_style_is_the_look_the_game_always_had` pins the current values, so a refactor cannot change the default look.
+or `PostEffects` with a neutral default in `Style::realism()` and handle it in `skin`, `styled_sky` or `apply_style`.
+`the_realism_style_is_the_look_the_game_used_to_have` pins the realism values, so a refactor cannot change that look. The
+default is `DEFAULT_STYLE_ID` in `style.rs`; the guide in `style-guide.md` names it and a test checks that.
 
 ## How-to 2: add a model (a source, or one more procedural model)
 
@@ -162,6 +178,6 @@ budget. One run per preset; frame times on this machine are noisy (see `audit.md
 
 ## Tests
 
-`cargo test -p pest_heist engine` (6 tests): dummy source registers and renders; dummy animator receives all nine states;
-gait animator pose per state; current style pinned; V cycles styles, a later-registered style joins the cycle and
+`cargo test -p pest_heist engine` (9 tests): dummy source registers and renders; dummy animator receives all nine states;
+gait animator pose per state; realism style pinned, default style and guide agree, palette in code matches the guide; V cycles styles, a later-registered style joins the cycle and
 re-skins materials; a 200-member crowd costs fewer than 60 meshes.

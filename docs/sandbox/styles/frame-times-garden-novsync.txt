@@ -1,0 +1,9 @@
+style	run	map	size	load_s	build_ms	peak_ws_mb	peak_private_mb	static_dc	view_dc	triangles	avg_ms	p99_ms	max_ms	exit
+realism	1	london-hackney	800	4.8	429	2,048	1,855	343	178	6777520	2.62	3.86	19.12	
+pastel	1	london-hackney	800	5.1	449	1,620	1,735	343	178	6777520	2.73	3.58	17.38	
+toon	1	london-hackney	800	5.0	449	1,597	1,735	343	178	6777520	2.80	3.96	16.72	
+painterly	1	london-hackney	800	5.0	455	1,976	1,814	343	178	6777520	2.77	3.97	35.45	
+realism	2	london-hackney	800	5.0	438	1,583	1,733	343	178	6777520	2.72	3.84	35.07	
+pastel	2	london-hackney	800	5.0	448	1,629	1,733	343	178	6777520	2.78	3.77	17.66	
+toon	2	london-hackney	800	4.8	446	1,738	1,747	343	178	6777520	2.75	3.84	35.15	
+painterly	2	london-hackney	800	5.0	437	1,661	1,746	343	178	6777520	2.73	3.83	36.00	

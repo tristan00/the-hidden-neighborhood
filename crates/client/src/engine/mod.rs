@@ -12,8 +12,11 @@
 
 pub mod anim;
 pub mod crowd;
+pub mod look;
+pub mod post;
 pub mod source;
 pub mod style;
+pub mod styles;
 #[cfg(test)]
 mod tests;
 
@@ -31,7 +34,8 @@ pub struct EnginePlugin;
 
 impl Plugin for EnginePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<StyleRegistry>()
+        app.add_plugins(post::StylePostPlugin)
+            .init_resource::<StyleRegistry>()
             .init_resource::<ActiveStyle>()
             .init_resource::<ModelRegistry>()
             .init_resource::<Crowd>()

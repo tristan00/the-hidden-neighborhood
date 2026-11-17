@@ -77,7 +77,7 @@ fn a_dummy_model_source_registers_and_renders_without_editing_other_modules() {
         assert_eq!(reg.source_name("raccoon"), Some("procedural"));
         assert!(!reg.has("no such model"));
     }
-    app.world_mut().resource_mut::<ActiveStyle>().0 = Style::pastel_stub();
+    app.world_mut().resource_mut::<ActiveStyle>().0 = super::styles::pastel();
     // Spawn one directly...
     app.add_systems(Startup, |mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, reg: Res<ModelRegistry>| {
         let mut cx = SpawnCx { commands: &mut commands, meshes: &mut meshes, mats: &mut mats };
@@ -101,7 +101,7 @@ fn a_dummy_model_source_registers_and_renders_without_editing_other_modules() {
     // Every mesh got the active style's tint (it rendered under the style, not unstyled).
     let handles: Vec<Handle<StandardMaterial>> = w.query::<&MeshMaterial3d<StandardMaterial>>().iter(w).map(|m| m.0.clone()).collect();
     assert!(!handles.is_empty());
-    let want = Style::pastel_stub().palette.creature_tint.to_linear();
+    let want = super::styles::pastel().palette.creature_tint.to_linear();
     let mats = w.resource::<Assets<StandardMaterial>>();
     for h in handles {
         let c = mats.get(&h).unwrap().base_color.to_linear();
@@ -159,13 +159,43 @@ fn the_builtin_gait_animator_gives_every_state_a_pose() {
 }
 
 #[test]
-fn the_current_style_is_the_look_the_game_always_had() {
-    let s = Style::current();
+fn the_realism_style_is_the_look_the_game_used_to_have() {
+    let s = Style::realism();
     assert_eq!((s.materials.map_roughness, s.materials.map_reflectance), (0.92, 0.1));
     assert_eq!((s.materials.water_roughness, s.materials.water_reflectance), (0.12, 0.6));
     assert_eq!(s.materials.creature_roughness, 0.95);
     assert_eq!((s.lighting.sun_scale, s.lighting.ambient_scale, s.lighting.fog_scale), (1.0, 1.0, 1.0));
     assert!(s.lighting.shadows && s.post.bloom == 0.12 && s.post.saturation == 1.0 && s.palette.sky_amount == 0.0);
+    assert!(!s.post.post_pass() && !s.post.needs_no_msaa(), "realism keeps MSAA and runs no style pass");
+}
+
+/// The realism look is no longer the default; the style guide names the one that is.
+#[test]
+fn the_default_style_is_a_soft_cartoon_one_not_realism() {
+    let reg = StyleRegistry::default();
+    assert_ne!(super::style::DEFAULT_STYLE_ID, "realism");
+    assert_eq!(ActiveStyle::default().0.id, super::style::DEFAULT_STYLE_ID);
+    assert_eq!(reg.ids()[0], super::style::DEFAULT_STYLE_ID, "the default is first in the V cycle");
+    assert!(reg.get("realism").is_some(), "realism stays selectable with --style realism");
+    let guide = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/sandbox/style-guide.md")).expect("docs/sandbox/style-guide.md");
+    assert!(guide.contains(&format!("`{}`", super::style::DEFAULT_STYLE_ID)), "the guide must name the default style");
+}
+
+/// The three soft styles each reach every part of the look: world, animal, sky and lighting.
+#[test]
+fn every_soft_style_changes_world_animal_sky_and_lighting() {
+    let base = Style::realism();
+    for s in [super::styles::pastel(), super::styles::toon(), super::styles::painterly()] {
+        assert_ne!(s.palette.map_tint.to_linear(), base.palette.map_tint.to_linear(), "{} world", s.id);
+        assert_ne!(s.palette.creature_tint.to_linear(), base.palette.creature_tint.to_linear(), "{} animal", s.id);
+        assert!(s.palette.sky_amount > 0.0 && s.palette.sky_zenith.to_linear() != base.palette.sky_zenith.to_linear(), "{} sky", s.id);
+        assert!(s.lighting.ambient_scale > 1.0 && s.lighting.night_ambient_scale > 1.0, "{} lighting", s.id);
+        assert!(s.materials.creature_glow > 0.0, "{} keeps the animal readable in shade", s.id);
+        assert!(s.post.needs_no_msaa(), "{} needs the depth-reading pass or SSAO, so no MSAA", s.id);
+    }
+    assert!(super::styles::pastel().post.ssao.is_some());
+    assert!(super::styles::toon().post.ramp.steps > 0.0 && super::styles::toon().post.outline.strength > 0.0);
+    assert!(super::styles::painterly().post.grade.light_amount > 0.0);
 }
 
 #[test]
@@ -176,9 +206,9 @@ fn the_style_key_cycles_styles_and_reskins_materials() {
     let mat = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
     app.world_mut().spawn((StyleRole(MatRole::Map), MeshMaterial3d(mat.clone())));
     app.update();
-    assert_eq!(app.world().resource::<ActiveStyle>().0.id, "current");
+    assert_eq!(app.world().resource::<ActiveStyle>().0.id, super::style::DEFAULT_STYLE_ID);
     let roughness = |app: &App| app.world().resource::<Assets<StandardMaterial>>().get(&mat).unwrap().perceptual_roughness;
-    assert_eq!(roughness(&app), 0.92);
+    assert_eq!(roughness(&app), ActiveStyle::default().0.materials.map_roughness);
     let ids = app.world().resource::<StyleRegistry>().ids();
     for round in 1..=ids.len() {
         app.world_mut().resource_mut::<PressStyleKey>().0 = true;
@@ -187,18 +217,16 @@ fn the_style_key_cycles_styles_and_reskins_materials() {
         assert_eq!(app.world().resource::<ActiveStyle>().0.id, ids[round % ids.len()], "round {round}");
     }
     // A style registered later is part of the cycle, with no other change.
-    let mut mine = Style::current();
+    let mut mine = Style::realism();
     mine.id = "mine";
     mine.materials.map_roughness = 0.5;
     app.world_mut().resource_mut::<StyleRegistry>().register(mine);
+    app.world_mut().resource_mut::<ActiveStyle>().0 = Style::realism();
+    app.update();
     app.world_mut().resource_mut::<PressStyleKey>().0 = true;
     app.update();
     app.update();
-    assert_eq!(app.world().resource::<ActiveStyle>().0.id, "pastel-stub");
-    app.world_mut().resource_mut::<PressStyleKey>().0 = true;
-    app.update();
-    app.update();
-    assert_eq!(app.world().resource::<ActiveStyle>().0.id, "mine");
+    assert_eq!(app.world().resource::<ActiveStyle>().0.id, "mine", "realism was last; the registered style follows it");
     assert_eq!(roughness(&app), 0.5);
 }
 
@@ -225,4 +253,29 @@ fn a_crowd_of_200_costs_a_bounded_number_of_meshes() {
     assert!(meshes < 60, "{meshes} meshes for 200 models");
     // Nothing is lost: every member is in a rig or a cell.
     assert_eq!(w.resource::<Crowd>().members.len(), 200);
+}
+
+/// The guide and the code say the same thing: every swatch (name and hex), tint (name and values) and shared number
+/// in `look.rs` is in `docs/sandbox/style-guide.md`, and the default style is built from them.
+#[test]
+fn the_style_guide_lists_every_palette_entry_and_value() {
+    use super::look;
+    let guide = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/sandbox/style-guide.md")).expect("style guide");
+    for s in look::SWATCHES {
+        assert!(guide.contains(&format!("`{}`", s.name)) && guide.contains(s.hex), "swatch {} {} is not in the guide", s.name, s.hex);
+    }
+    for t in look::TINTS {
+        let v = format!("{}, {}, {}", t.rgb[0], t.rgb[1], t.rgb[2]);
+        assert!(guide.contains(&format!("`{}`", t.name)) && guide.contains(&v), "tint {} ({v}) is not in the guide", t.name);
+    }
+    for (name, v) in look::numbers() {
+        assert!(guide.contains(&format!("`{name}` = {v}")) || guide.contains(&format!("`{name} = {v}`")), "{name} = {v} is not in the guide");
+    }
+    let d = super::styles::toon();
+    assert_eq!(d.id, super::style::DEFAULT_STYLE_ID);
+    let ink = d.post.outline.colour.to_linear();
+    let want = look::INK.colour().to_linear();
+    assert!((ink.red - want.red).abs() < 1e-6 && (ink.blue - want.blue).abs() < 1e-6, "the default's outline is INK");
+    assert_eq!(d.post.ramp.steps, look::RAMP_STEPS);
+    assert_eq!(d.palette.map_tint.to_linear(), look::MAP_TINT.colour().to_linear());
 }
