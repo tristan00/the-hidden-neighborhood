@@ -13,7 +13,7 @@ use std::sync::Arc;
 use bevy::prelude::*;
 
 use super::style::{MatRole, StyleRole};
-use crate::models::{self, Human, ModelKind, Pet};
+use crate::models::{self, Build, Human, ModelKind, Pet};
 
 /// What a source needs to put a model in the world.
 pub struct SpawnCx<'a, 'w, 's> {
@@ -48,6 +48,7 @@ impl Default for ModelRegistry {
     fn default() -> Self {
         let mut r = ModelRegistry { sources: Vec::new(), baked: HashMap::new() };
         r.register(Box::new(ProceduralSource));
+        r.register(Box::new(IndividualSource));
         r
     }
 }
@@ -59,6 +60,10 @@ impl ModelRegistry {
     }
     fn source_for(&self, id: &str) -> Option<&dyn ModelSource> {
         self.sources.iter().rev().find(|s| s.has(id)).map(|s| s.as_ref())
+    }
+    #[cfg(test)]
+    pub(crate) fn source_for_test(&self, id: &str) -> Option<&dyn ModelSource> {
+        self.source_for(id)
     }
     pub fn has(&self, id: &str) -> bool {
         self.source_for(id).is_some()
@@ -83,10 +88,8 @@ impl ModelRegistry {
     }
 }
 
-/// Bake a model by spawning it into a scratch `World` and merging every non-emissive mesh, moved by its place
-/// in the hierarchy. Works for any source, so a new source gets the merged level of detail for free.
-pub fn bake_by_spawning(source: &dyn ModelSource, id: &str) -> Option<Mesh> {
-    let size = source.natural_size_m(id)?;
+/// Spawn a model into a scratch `World` (no renderer), returning the world and the root entity.
+pub(crate) fn spawn_in_scratch(source: &dyn ModelSource, id: &str, size: f32) -> Option<(World, Entity)> {
     let mut world = World::new();
     world.insert_resource(Assets::<Mesh>::default());
     world.insert_resource(Assets::<StandardMaterial>::default());
@@ -104,6 +107,18 @@ pub fn bake_by_spawning(source: &dyn ModelSource, id: &str) -> Option<Mesh> {
         world.insert_resource(mats);
         root
     };
+    Some((world, root))
+}
+
+/// Bake a model by spawning it into a scratch `World` and merging every non-emissive mesh, moved by its place
+/// in the hierarchy. Works for any source, so a new source gets the merged level of detail for free.
+pub fn bake_by_spawning(source: &dyn ModelSource, id: &str) -> Option<Mesh> {
+    bake_sized(source, id, source.natural_size_m(id)?)
+}
+
+/// [`bake_by_spawning`] at a given size (an individual is spawned at its own length).
+pub fn bake_sized(source: &dyn ModelSource, id: &str, size: f32) -> Option<Mesh> {
+    let (mut world, root) = spawn_in_scratch(source, id, size)?;
     let mut out: Option<Mesh> = None;
     let mut q = world.query::<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>)>();
     let found: Vec<(Entity, Handle<Mesh>, Handle<StandardMaterial>)> =
@@ -172,6 +187,61 @@ impl ModelSource for ProceduralSource {
     }
     fn spawn(&self, cx: &mut SpawnCx, id: &str, size_m: f32, at: Transform, name: &str) -> Option<Entity> {
         models::spawn_model(cx.commands, cx.meshes, cx.mats, kind_of(id)?, size_m, at, name)
+    }
+}
+
+/// The most draw calls (mesh entities) one creature may cost: a rig is one lit mesh per pivot (body, head, four
+/// legs, tail) plus one glowing-eye mesh. The whole scene has 500 (`scene::DRAW_CALL_BUDGET`).
+pub const CREATURE_DRAW_CALLS: usize = 10;
+
+/// Individuals: a model generated from one animal's traits. Id `animal:<species>:<bcs 1-9>:<age>` with age one of
+/// `juvenile`, `subadult`, `adult`, `old` (see [`individual_model_id`]). The caller spawns it at the individual's
+/// own length (`Traits::length_m`), so size and age growth come from the traits; this source adds the proportions:
+/// girth from body condition, leggy long-headed shape for the young. It is a parametric change to the species'
+/// procedural model, so it has the same rig, the same animation interface, and the same merged level of detail.
+pub struct IndividualSource;
+
+fn parse_individual(id: &str) -> Option<(&str, Build)> {
+    let rest = id.strip_prefix("animal:")?;
+    let mut it = rest.split(':');
+    let (species, bcs, age) = (it.next()?, it.next()?, it.next()?);
+    if it.next().is_some() || !models::species_has_model(species) {
+        return None;
+    }
+    let bcs: u8 = bcs.parse().ok().filter(|b| (1..=9).contains(b))?;
+    let youth = match age {
+        "juvenile" => 1.0,
+        "subadult" => 0.4,
+        "adult" | "old" => 0.0,
+        _ => return None,
+    };
+    Some((species, Build::of(bcs, youth)))
+}
+
+/// The registry id of an individual's model.
+pub fn individual_model_id(who: &traverse::Individual) -> String {
+    let age = match who.age {
+        traverse::AgeStage::Juvenile => "juvenile",
+        traverse::AgeStage::Subadult => "subadult",
+        traverse::AgeStage::Adult => "adult",
+        traverse::AgeStage::Old => "old",
+    };
+    format!("animal:{}:{}:{}", who.species, who.bcs, age)
+}
+
+impl ModelSource for IndividualSource {
+    fn name(&self) -> &str {
+        "individual"
+    }
+    fn has(&self, id: &str) -> bool {
+        parse_individual(id).is_some()
+    }
+    fn natural_size_m(&self, id: &str) -> Option<f32> {
+        parse_individual(id).map(|(s, _)| models::species_length_m(s))
+    }
+    fn spawn(&self, cx: &mut SpawnCx, id: &str, size_m: f32, at: Transform, name: &str) -> Option<Entity> {
+        let (species, build) = parse_individual(id)?;
+        models::spawn_model(cx.commands, cx.meshes, cx.mats, ModelKind::Built(species, build), size_m, at, name)
     }
 }
 

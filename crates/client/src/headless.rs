@@ -60,6 +60,7 @@ mod tests {
             heading: 0.0,
             cam_pitch: None,
             cam_eye: None,
+            cam_yaw: None,
             no_vsync: false,
             style: None,
             stress: 0,
