@@ -8,7 +8,7 @@
 //! iteration order, no hash maps). What was added is counted in [`FillReport`].
 
 use sim::core::rng::Rng;
-use sim::map::{Area, AreaKind, Building, BuildingKind, Fence, MapData, Prop, PropKind, Vec2, Way};
+use sim::map::{Area, AreaKind, Building, BuildingKind, Fence, FenceMaterial, MapData, Prop, PropKind, Vec2, Way};
 
 /// Seed used by the loaders when the caller does not pick one.
 pub const DEFAULT_SEED: u64 = 0x5EED_0001;
@@ -399,6 +399,8 @@ impl Filler<'_> {
         let boundary = vec![fr.w(u0, v_front), fr.w(u0, v_back), fr.w(u1, v_back), fr.w(u1, v_front)];
         if self.chance(self.st.hedge) {
             self.hedge_line(&boundary);
+            // The hedge props are what you see; the fence record is what stops an animal (1.2 m, no top to walk on).
+            self.m.fences.push(Fence::of(boundary.iter().map(|&q| pt(q)).collect(), 1.2, FenceMaterial::Hedge));
         } else {
             let h = if self.chance(0.25) { 1.2 } else { self.st.fence_h };
             let pts: Vec<Pt> = if kind == BuildingKind::Terrace { boundary[1..3].to_vec() } else { boundary };

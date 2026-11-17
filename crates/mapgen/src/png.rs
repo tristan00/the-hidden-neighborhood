@@ -137,7 +137,7 @@ pub fn render(m: &MapData) -> (usize, usize, Vec<u8>) {
             },
         );
     }
-    for f in &m.fences {
+    for f in m.fences.iter().filter(|f| f.material != sim::map::FenceMaterial::Hedge) {
         c.line(&flip(&f.points, m.height), 0.3, 15);
     }
     for p in &m.props {

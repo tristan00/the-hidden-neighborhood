@@ -6,7 +6,7 @@
 
 use sim::dens::{TerritoryCell, CELL_M};
 use sim::humans::Alert;
-use sim::map::{AreaKind, MapData, PropKind, Vec2 as MapVec2, Way};
+use sim::map::{AreaKind, FenceMaterial, MapData, OpeningKind, PropKind, Vec2 as MapVec2, Way};
 
 use crate::knowledge::{Knowledge, Marker, PlaceKind, CELL};
 use crate::ui::humans::FigureKind;
@@ -24,6 +24,11 @@ const GRID: Rgb = [0.15, 0.31, 0.48];
 const ROAD: Rgb = [0.13, 0.29, 0.46];
 const AMBER: Rgb = [1.0, 0.80, 0.47];
 const DEN: Rgb = [0.60, 0.92, 0.74];
+/// Routes (`docs/maps/routes.md`): open gate, hole, drainpipe, roof-to-roof jump.
+const ROUTE_GAP: Rgb = [0.55, 0.95, 0.60];
+const ROUTE_HOLE: Rgb = [1.0, 0.45, 0.55];
+const ROUTE_PIPE: Rgb = [1.0, 0.93, 0.40];
+const ROUTE_JUMP: Rgb = [0.78, 0.62, 1.0];
 
 /// A scheme drawn on the blueprint: the plan the player made (never live positions).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -246,6 +251,44 @@ fn known_at(k: &Knowledge, p: MapVec2, px: i32, py: i32) -> f32 {
     smooth(0.42, 0.58, t + rag * 0.35)
 }
 
+/// The ways in and over that mapgen made: gates (green bars across the fence), holes (pink dots), drainpipes
+/// (yellow squares) and roof jumps (violet dashes between two roofs). Trees are already drawn as props.
+fn routes(c: &mut Canvas, map: &MapData, v: &View) {
+    for l in &map.roof_links {
+        let (a, b) = (v.px(l.from), v.px(l.to));
+        c.line(a, b, 1.6, ROUTE_JUMP, 0.95);
+        c.disc(a.0, a.1, 1.6, ROUTE_JUMP, 0.95);
+        c.disc(b.0, b.1, 1.6, ROUTE_JUMP, 0.95);
+    }
+    for d in &map.drainpipes {
+        let (x, y) = v.px(d.pos);
+        c.fill(&[(x - 2.0, y - 2.0), (x + 2.0, y - 2.0), (x + 2.0, y + 2.0), (x - 2.0, y + 2.0)], |_, _| Some((ROUTE_PIPE, 1.0)));
+    }
+    for o in &map.openings {
+        let f = &map.fences[o.fence as usize];
+        let Some(p) = point_along(f, (o.s0 + o.s1) / 2.0) else { continue };
+        let (x, y) = v.px(p);
+        match o.kind {
+            OpeningKind::Gap => c.disc(x, y, 3.0, ROUTE_GAP, 1.0),
+            OpeningKind::Hole => c.disc(x, y, 2.2, ROUTE_HOLE, 1.0),
+        }
+    }
+}
+
+/// The point `s` metres along a fence.
+fn point_along(f: &sim::map::Fence, s: f32) -> Option<MapVec2> {
+    let mut left = s;
+    for w in f.points.windows(2) {
+        let l = (w[1].x - w[0].x).hypot(w[1].y - w[0].y);
+        if l > 1e-6 && left <= l + 1e-6 {
+            let t = (left / l).clamp(0.0, 1.0);
+            return Some(MapVec2::new(w[0].x + (w[1].x - w[0].x) * t, w[0].y + (w[1].y - w[0].y) * t));
+        }
+        left -= l;
+    }
+    None
+}
+
 /// `territory` is the ground the player's dens claim (their own knowledge), washed in green under the fog.
 pub fn draw(map: &MapData, k: &Knowledge, v: &View, now: u64, territory: &[TerritoryCell], plan: &Overlay) -> Vec<u8> {
     let mut c = Canvas::new(v.w, v.h, VOID);
@@ -308,7 +351,7 @@ pub fn draw(map: &MapData, k: &Knowledge, v: &View, now: u64, territory: &[Terri
             stroke(&mut c, &edge, 1.5, INK, 0.95 - 0.3 * (1.0 - pass));
         }
     }
-    for f in &map.fences {
+    for f in map.fences.iter().filter(|f| f.material != FenceMaterial::Hedge) {
         stroke(&mut c, &wobbly(&f.points, v, false, 0.25), 1.0, INK, 0.65);
     }
     for p in &map.props {
@@ -332,6 +375,8 @@ pub fn draw(map: &MapData, k: &Knowledge, v: &View, now: u64, territory: &[Terri
             PropKind::Hedge => c.line((x - 3.0, y), (x + 3.0, y), 1.5, INK_DIM, 0.8),
         }
     }
+
+    routes(&mut c, map, v);
 
     for t in territory {
         let (x0, y0) = (t.cx as f32 * CELL_M, t.cy as f32 * CELL_M);

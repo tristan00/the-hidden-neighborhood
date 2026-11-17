@@ -3,10 +3,10 @@
 //!   mapgen preview-all <out_dir> [seed]                     (one <preset>.png per preset)
 //!   mapgen preview-latlon <lat> <lon> <cache_dir> <out.png>   (fetches from Overpass on a cache miss)
 //!   mapgen fetch-city <place name> <cache_dir>               (search answer, map tiles and OSM data for the menu)
-//!   mapgen stats <preset>
+//!   mapgen stats <preset|all>                               (counts, fill and routes; `all` prints a markdown table)
 //!   mapgen list
 
-use mapgen::{build_from_overpass_json_seeded, fill::DEFAULT_SEED, load_bundled_seeded, map_for_latlon, png, presets};
+use mapgen::{build_from_overpass_json_seeded, features, fill::DEFAULT_SEED, load_bundled_seeded, map_for_latlon, png, presets};
 use std::path::Path;
 
 fn preview(name: &str, out: &str, seed: u64) -> Result<(), Box<dyn std::error::Error>> {
@@ -59,6 +59,19 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             let text = mapgen::fetch::fetch_area(view.bbox(), dir)?;
             println!("{}: {} tiles, {} bytes of OSM data for {:?}", hit.name, view.tiles().len(), text.len(), view.bbox());
         }
+        ["stats", "all"] => {
+            println!("| preset | yards | min entrances | gaps | holes (dug) | climbables (pipes + trees) | roof gaps |");
+            println!("|---|---|---|---|---|---|---|");
+            for p in presets::PRESETS {
+                let mut m = load_bundled_seeded(p.name, DEFAULT_SEED)?;
+                m.build_index();
+                let f = features::summary(&m);
+                println!(
+                    "| {} | {} | {} | {} | {} ({}) | {} ({} + {}) | {} |",
+                    p.name, f.yards, f.min_entrances, f.gaps, f.holes, f.dug_holes, f.climbables, f.pipes, f.trees, f.roof_gaps
+                );
+            }
+        }
         ["stats", name] => {
             let p = presets::find(name).ok_or("unknown preset")?;
             let (m, r, f) = build_from_overpass_json_seeded(p.name, p.lat, p.lon, p.data, DEFAULT_SEED)?;
@@ -69,8 +82,11 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             );
             println!("{r:?}");
             println!("fill: {f:?}");
+            let mut m = m;
+            m.build_index();
+            println!("routes: {:?}", features::summary(&m));
         }
-        _ => return Err("usage: mapgen list | preview <name> <out.png> [seed] | preview-all <dir> [seed] | preview-latlon <lat> <lon> <cache_dir> <out.png> | stats <name>".into()),
+        _ => return Err("usage: mapgen list | preview <name> <out.png> [seed] | preview-all <dir> [seed] | preview-latlon <lat> <lon> <cache_dir> <out.png> | stats <name|all>".into()),
     }
     Ok(())
 }

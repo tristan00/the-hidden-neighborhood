@@ -6,7 +6,8 @@
 //! Keys: WASD move (relative to the camera), Shift run, Ctrl sneak, Q/E or right-drag turn the camera,
 //! wheel zooms, F toggles the free camera (WASD fly, Space/Ctrl up/down, Shift faster, right-drag
 //! look; the animal stands still), F3 toggles the debug overlay (fps, position, map size).
-//! `--free-cam` / `--debug` start with those on.
+//! `--free-cam` / `--debug` start with those on. `--overhead` looks straight down from `--cam-distance` metres
+//! (default 90) and marks the generated routes (gates, holes, pipes, roof jumps; `route_markers.rs`).
 
 use std::process::ExitCode;
 
@@ -31,6 +32,13 @@ pub const DEFAULT_MAP_SIZE_M: f32 = 800.0;
 /// Radius of the animal's footprint against walls, metres.
 const BODY_RADIUS: f32 = 0.15;
 const MIN_DISTANCE: f32 = 1.0;
+/// Furthest the camera orbits, metres; overhead mode goes much higher.
+const MAX_DISTANCE: f32 = 40.0;
+const OVERHEAD_MAX_DISTANCE: f32 = 400.0;
+const OVERHEAD_DEFAULT_DISTANCE: f32 = 90.0;
+/// Steepest follow-camera pitch (radians); overhead looks almost straight down.
+const MAX_PITCH: f32 = 1.35;
+const OVERHEAD_PITCH: f32 = 1.5;
 /// The highest step the animal climbs without a traverse move: a door step (14 cm), kerb (14 cm) or deck (30 cm)
 /// yes; a fence top or a wall no. Measured against the surface under the animal's body and its four probes.
 pub const MAX_STEP_UP: f32 = 0.35;
@@ -71,6 +79,9 @@ pub struct SandboxView {
     pub yaw: f32,
     pub pitch: f32,
     pub distance: f32,
+    /// Furthest the wheel zooms out, metres.
+    pub max_distance: f32,
+    pub max_pitch: f32,
     pub eye: f32,
     pub free_cam: bool,
     pub debug: bool,
@@ -187,8 +198,13 @@ impl Plugin for SandboxPlugin {
         let size = models::species_length_m(s.species.data_id());
         let view = SandboxView {
             yaw: -s.heading.to_radians(),
-            pitch: 0.22,
-            distance: s.cam_distance.unwrap_or((size * 5.5).clamp(1.4, 4.5)).clamp(MIN_DISTANCE, 40.0),
+            pitch: if s.overhead { OVERHEAD_PITCH } else { 0.22 },
+            max_distance: if s.overhead { OVERHEAD_MAX_DISTANCE } else { MAX_DISTANCE },
+            max_pitch: if s.overhead { OVERHEAD_PITCH } else { MAX_PITCH },
+            distance: s
+                .cam_distance
+                .unwrap_or(if s.overhead { OVERHEAD_DEFAULT_DISTANCE } else { (size * 5.5).clamp(1.4, 4.5) })
+                .clamp(MIN_DISTANCE, if s.overhead { OVERHEAD_MAX_DISTANCE } else { MAX_DISTANCE }),
             eye: (size * 0.65).clamp(0.2, 0.6),
             free_cam: s.free_cam,
             debug: s.debug,
@@ -211,6 +227,10 @@ pub(crate) fn spawn_world(
     view: Res<SandboxView>,
 ) {
     crate::scene::spawn_map(&mut commands, &mut meshes, &mut mats, &map.0);
+    if settings.overhead {
+        let n = crate::route_markers::spawn(&mut commands, &mut meshes, &mut mats, &map.0);
+        println!("sandbox: overhead route markers: {n:?}");
+    }
     crate::camera::spawn_camera(commands.reborrow());
 
     let id = settings.species.data_id();
@@ -401,9 +421,9 @@ fn camera(
     view.yaw += (keys.pressed(KeyCode::KeyE) as i32 - keys.pressed(KeyCode::KeyQ) as i32) as f32 * 1.8 * dt;
     if look {
         view.yaw -= motion.delta.x * 0.005;
-        view.pitch = (view.pitch + motion.delta.y * 0.004).clamp(0.02, 1.35);
+        view.pitch = (view.pitch + motion.delta.y * 0.004).clamp(0.02, view.max_pitch);
     }
-    view.distance = (view.distance - scroll.delta.y * 0.5).clamp(MIN_DISTANCE, 40.0);
+    view.distance = (view.distance - scroll.delta.y * 0.5).clamp(MIN_DISTANCE, view.max_distance);
     let want = follow_pose(&view, p.translation);
     // Ease toward the spot so small stutters do not shake the view.
     let k = 1.0 - (-14.0 * dt).exp();
