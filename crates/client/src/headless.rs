@@ -52,6 +52,9 @@ mod tests {
             replay: None,
             ready_file: None,
             menu: false,
+            sandbox: false,
+            free_cam: false,
+            debug: false,
         };
         run(&s).unwrap();
         let log = replay::load_log(path.to_str().unwrap()).unwrap();

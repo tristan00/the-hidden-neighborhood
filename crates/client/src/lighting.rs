@@ -246,8 +246,14 @@ fn update_sky(
     }
 }
 
-fn advance_time(session: Res<Session>, pinned: Res<PinnedHour>, mut tod: ResMut<TimeOfDay>) {
-    tod.hour = pinned.0.unwrap_or_else(|| session.sim().world().shared.clock.hour_f32());
+/// Midday, for runs with no sim clock (the sandbox) and no `--hour`.
+const NO_CLOCK_HOUR: f32 = 13.0;
+
+fn advance_time(session: Option<Res<Session>>, pinned: Res<PinnedHour>, mut tod: ResMut<TimeOfDay>) {
+    tod.hour = pinned
+        .0
+        .or_else(|| session.map(|s| s.sim().world().shared.clock.hour_f32()))
+        .unwrap_or(NO_CLOCK_HOUR);
 }
 
 #[allow(clippy::too_many_arguments)]

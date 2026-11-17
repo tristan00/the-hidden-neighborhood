@@ -4,6 +4,7 @@
 //!
 //! Usage: pest_heist [--seed N] [--species NAME] [--map NAME] [--log PATH]
 //!                   [--place preset:NAME|latlon:LAT,LON] [--cache-dir DIR] [--replay LOG] [--menu]
+//!                   [--sandbox [--free-cam] [--debug]]
 //!                   [--demo] [--quit-after SECS] [--hour H] [--gallery] [--overhead]
 //!                   [--screenshot DIR|FILE.png] [--headless --ticks N]
 
@@ -21,6 +22,7 @@ mod knowledge;
 mod lighting;
 mod menu;
 mod models;
+mod sandbox;
 mod scene;
 mod session;
 mod shots;
@@ -72,6 +74,12 @@ pub struct Settings {
     pub ready_file: Option<PathBuf>,
     /// Show the title screen and new-run flow (the default when started with no arguments).
     pub menu: bool,
+    /// `--sandbox`: only the player's animal on the map, client-side movement (see `sandbox.rs`).
+    pub sandbox: bool,
+    /// Sandbox: start with the free camera on (`--free-cam`).
+    pub free_cam: bool,
+    /// Sandbox: start with the debug overlay on (`--debug`).
+    pub debug: bool,
 }
 
 impl Settings {
@@ -104,6 +112,9 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         replay: None,
         ready_file: None,
         menu: false,
+        sandbox: false,
+        free_cam: false,
+        debug: false,
     };
     let mut it = it.peekable();
     s.menu = it.peek().is_none();
@@ -140,12 +151,21 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
             "--replay" => s.replay = Some(PathBuf::from(val("--replay")?)),
             "--ready-file" => s.ready_file = Some(PathBuf::from(val("--ready-file")?)),
             "--menu" => s.menu = true,
+            "--sandbox" => s.sandbox = true,
+            "--free-cam" => s.free_cam = true,
+            "--debug" => s.debug = true,
             "--gallery" => s.gallery = true,
             "--overhead" => s.overhead = true,
             "--demo" => s.demo = true,
             "--headless" => s.headless = true,
             other => return Err(format!("unknown argument '{other}'")),
         }
+    }
+    if (s.free_cam || s.debug) && !s.sandbox {
+        return Err("--free-cam and --debug only apply with --sandbox".into());
+    }
+    if s.sandbox && (s.headless || s.gallery || s.replay.is_some() || s.place.is_some() || s.demo) {
+        return Err("--sandbox cannot be combined with --headless, --gallery, --replay, --place or --demo".into());
     }
     Ok(s)
 }
@@ -229,6 +249,9 @@ fn main() -> ExitCode {
     } else {
         default()
     };
+    if settings.sandbox {
+        return sandbox::run(settings, resolution);
+    }
     let exit = App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window { title: "Pest Heist".into(), resolution, ..default() }),
