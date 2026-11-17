@@ -45,7 +45,11 @@ fn build_scene(
     mut mats: ResMut<Assets<StandardMaterial>>,
     session: Res<Session>,
 ) {
-    let map: &MapData = session.sim().map();
+    spawn_map(&mut commands, &mut meshes, &mut mats, session.sim().map());
+}
+
+/// Spawn the static meshes of `map` and insert `SceneMats`, `Lamps` and `SceneStats`.
+pub fn spawn_map(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>, map: &MapData) {
     let world = world_mesh::build(map);
     let stats = SceneStats { draw_calls: world.mesh_count(), triangles: world.triangles() };
 
@@ -58,8 +62,8 @@ fn build_scene(
     let unlit = |mats: &mut Assets<StandardMaterial>| {
         mats.add(StandardMaterial { base_color: Color::WHITE, unlit: true, fog_enabled: true, ..default() })
     };
-    let lit = unlit(&mut mats);
-    let glow = unlit(&mut mats);
+    let lit = unlit(mats);
+    let glow = unlit(mats);
     let water = mats.add(StandardMaterial {
         base_color: Color::WHITE,
         perceptual_roughness: 0.12,

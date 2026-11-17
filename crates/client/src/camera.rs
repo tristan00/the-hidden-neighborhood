@@ -53,7 +53,7 @@ impl Plugin for CameraPlugin {
 /// Closest the camera may come to the animal.
 const MIN_DISTANCE: f32 = 1.0;
 
-fn spawn_camera(mut commands: Commands) {
+pub(crate) fn spawn_camera(mut commands: Commands) {
     commands.spawn((
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection { fov: 1.0, near: 0.05, ..default() }),

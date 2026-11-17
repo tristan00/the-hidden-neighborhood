@@ -305,7 +305,7 @@ fn hide_panels(
     }
 }
 
-fn single_shot(settings: Res<Settings>, time: Res<Time>, mut commands: Commands, mut done: Local<bool>) {
+pub(crate) fn single_shot(settings: Res<Settings>, time: Res<Time>, mut commands: Commands, mut done: Local<bool>) {
     if let (Some(path), false) = (&settings.screenshot, *done) {
         if settings.screenshot_dir().is_none() && time.elapsed_secs() >= settings.screenshot_at {
             *done = true;
