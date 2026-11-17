@@ -220,6 +220,14 @@ impl GroundReach<'_> {
     pub fn count(&self) -> usize {
         self.seen.iter().filter(|&&s| s).count()
     }
+
+    /// The flood as a picture: `(columns, rows, cells)`, cell `y * columns + x` covering the [`CELL_M`] square whose
+    /// south-west corner is `(x, y) * CELL_M`. `Some(true)` = reached, `Some(false)` = free ground not reached,
+    /// `None` = not ground (building, lake).
+    pub fn cells(&self) -> (usize, usize, Vec<Option<bool>>) {
+        let g = self.grid;
+        (g.w, g.h, (0..g.w * g.h).map(|i| g.free[i].then_some(self.seen[i])).collect())
+    }
 }
 
 /// Roofs a body reaches from the ground it reaches. One flag per building.

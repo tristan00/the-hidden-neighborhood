@@ -1,14 +1,18 @@
 //! `--sandbox`: the player's animal alone on a map. No sim and no `Session`, so there are no humans,
-//! pets, other animals, cars, crew, survival, capture or death. The animal moves with a client-side
-//! controller ([`step_controller`]) that only knows the map's walls and bounds, so a traversal
-//! system can replace it later without touching the sim.
+//! pets, other animals, cars, crew, survival, capture or death. The animal moves with the traverse crate
+//! (`drive.rs` holds the controller): it runs fences, climbs, jumps alleys roof to roof, sneaks and squeezes through
+//! gaps, each by what its own body allows.
 //!
-//! Keys: WASD move (relative to the camera), Shift run, Ctrl sneak, Q/E or right-drag turn the camera,
-//! wheel zooms, F toggles the free camera (WASD fly, Space/Ctrl up/down, Shift faster, right-drag
-//! look; the animal stands still), F3 toggles the debug overlay (fps, position, map size), V cycles the
-//! render style (see `engine/style.rs`).
-//! `--free-cam` / `--debug` start with those on. `--overhead` looks straight down from `--cam-distance` metres
-//! (default 90) and marks the generated routes (gates, holes, pipes, roof jumps; `route_markers.rs`).
+//! Keys: WASD move (relative to the camera), Shift run, Ctrl sneak, Space jump (the one jump key: it takes the
+//! roof gap ahead if there is one). Climbing is automatic: walk into a fence, wall, pipe or trunk and the animal
+//! mounts it if its body can. Tab (or 1-5) switches to the next roster individual, G shows what the animal can
+//! reach, L opens the roster ledger (O sorts it). Q/E or right-drag turn the camera, wheel zooms, F toggles the
+//! free camera (WASD fly, Space/Ctrl up/down, Shift faster, right-drag look; the animal stands still), F3
+//! toggles the detail overlay, V cycles the render style (see `engine/style.rs`).
+//! `--animal NAME` picks the individual, `--script course` runs the scripted route over the sandbox course and
+//! exits, `--free-cam` / `--debug` / `--reach` start with those on. `--overhead` looks straight down from
+//! `--cam-distance` metres (default 90) and marks the generated routes (gates, holes, pipes, roof jumps;
+//! `route_markers.rs`).
 
 use std::process::ExitCode;
 
@@ -18,12 +22,14 @@ use bevy::prelude::*;
 use sim::map::{MapData, Vec2 as MapVec2};
 use sim::species::Species;
 use sim::Gait;
+use traverse::course::Course;
 
 use crate::camera::FollowCamera;
+use crate::drive::{self, Driver, Input, Place, Script, TICK};
 use crate::engine::{self, Crowd, LocoIntent, LocoState, ModelRegistry, SpawnCx};
 use crate::geom::to_bevy;
 use crate::models;
-use crate::ui::style::{text, INK, PANEL_BG, SMALL_SIZE, TEXT_SIZE, WARN};
+use crate::ui::style::{panel, panel_border, text, INK, INK_DIM, PANEL_BG, SMALL_SIZE, TEXT_SIZE, WARN};
 use crate::Settings;
 
 /// Side of the sandbox map when `--size` is not given, metres. The largest size in 200..800 m that met the
@@ -31,7 +37,7 @@ use crate::Settings;
 /// pins it.
 pub const DEFAULT_MAP_SIZE_M: f32 = 800.0;
 
-/// Radius of the animal's footprint against walls, metres.
+/// Radius of the animal's footprint against walls, metres (the old 2D controller, kept for its tests).
 const BODY_RADIUS: f32 = 0.15;
 const MIN_DISTANCE: f32 = 1.0;
 /// Furthest the camera orbits, metres; overhead mode goes much higher.
@@ -41,7 +47,7 @@ const OVERHEAD_DEFAULT_DISTANCE: f32 = 90.0;
 /// Steepest follow-camera pitch (radians); overhead looks almost straight down.
 const MAX_PITCH: f32 = 1.35;
 const OVERHEAD_PITCH: f32 = 1.5;
-/// The highest step the animal climbs without a traverse move: a door step (14 cm), kerb (14 cm) or deck (30 cm)
+/// The highest step the 2D controller climbs without a traverse move: a door step (14 cm), kerb (14 cm) or deck (30 cm)
 /// yes; a fence top or a wall no. Measured against the surface under the animal's body and its four probes.
 pub const MAX_STEP_UP: f32 = 0.35;
 /// Feet may hang this far above the surface (never below it).
@@ -51,12 +57,30 @@ const FREE_SPEED: f32 = 6.0;
 /// switching it on visibly lifts the view off the follow orbit into a fly-over.
 const FREE_START_BACK: f32 = 7.0;
 const FREE_START_UP: f32 = 9.0;
+/// How far up a climbing animal's body tilts, radians.
+const CLIMB_PITCH: f32 = 1.25;
+/// A scripted run ends this long after its last leg, seconds.
+const SCRIPT_LINGER_S: f32 = 1.5;
+/// A place picture is taken once the animal has rested there this long, seconds.
+const PLACE_SHOT_DWELL_S: f32 = 0.5;
 
 /// The map the animal walks on.
 #[derive(Resource)]
 pub struct SandboxMap(pub MapData);
 
-/// The client-side body: map position, facing and how fast it is moving.
+/// Where the sandbox course went (see `traverse::course`), when the map had room for it.
+#[derive(Resource, Clone, Copy)]
+pub struct SandboxCourse(pub Course);
+
+/// The scripted run in progress (`--script course`).
+#[derive(Resource)]
+pub struct ScriptRun {
+    script: Script,
+    finished_at: Option<f32>,
+}
+
+/// The visible state of the animal: where its model stands and how it moves. The truth is in [`Driver`]; this
+/// is what the model and the rest of the client read.
 #[derive(Component)]
 pub struct SandboxPlayer {
     pub pos: MapVec2,
@@ -64,15 +88,25 @@ pub struct SandboxPlayer {
     pub speed: f32,
     pub gait: Gait,
     stride: f32,
-    /// Height of the feet above the world datum: the surface under the animal, held up (never below it) while a
-    /// step down eases.
+    /// Height of the feet above the world datum.
     pub feet: f32,
+    /// The roster index this model shows.
+    who: usize,
 }
 
 /// Frames in which the feet were below the surface (sim::map::surface_height); a run should end with none.
 #[derive(Resource, Default)]
 pub struct BelowSurface {
     pub frames: u32,
+}
+
+/// Frames the follow camera was checked, and how many it was inside a building or roof. A run should end with none.
+#[derive(Resource, Default, Debug, Clone, Copy)]
+pub struct CameraAudit {
+    pub frames: u32,
+    pub inside: u32,
+    /// Frames the camera had to be pulled in or lifted to stay out.
+    pub adjusted: u32,
 }
 
 /// Camera and overlay state.
@@ -96,9 +130,23 @@ struct DebugOverlay;
 #[derive(Component)]
 struct FreeCamBanner;
 
+/// The always-on panel: who is being played and where, the last move's verdict, the keys.
+#[derive(Component)]
+struct HudPanel;
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum HudLine {
+    Who,
+    Verdict,
+    Keys,
+    Legend,
+}
+
 /// Move from `pos` by `dir * speed * dt` (`dir` need not be unit length). Each axis is tried on its
 /// own, so the animal slides along walls; a step into a building, water or off the map is refused, and so is a
 /// step up of more than [MAX_STEP_UP] (a fence, say). Returns the new position. A zero `dir` or `dt` leaves it where it is.
+/// (The sandbox itself moves with `traverse` now; this is the flat controller it replaced.)
+#[allow(dead_code)]
 pub fn step_controller(map: &MapData, pos: MapVec2, dir: MapVec2, speed: f32, dt: f32) -> MapVec2 {
     let len = (dir.x * dir.x + dir.y * dir.y).sqrt();
     if len < 1e-4 || speed <= 0.0 || dt <= 0.0 {
@@ -130,15 +178,49 @@ pub fn feet_height(map: &MapData, pos: MapVec2) -> f32 {
     map.surface_height(pos)
 }
 
-/// Gait from the held keys: Shift runs, Ctrl sneaks.
-fn gait_for(run: bool, sneak: bool) -> Gait {
-    if run {
-        Gait::Run
-    } else if sneak {
-        Gait::Sneak
-    } else {
-        Gait::Walk
-    }
+/// A flat, open patch of grass near the map's spawn for the sandbox course (19 x 11 m plus a margin): no building,
+/// lake, road, path, fence or prop on it. `None` when the map has none within 200 m.
+pub fn course_origin(map: &MapData) -> Option<MapVec2> {
+    const MARGIN: f32 = 1.5;
+    let (ex, ey) = traverse::course::EXTENT;
+    let free = |o: MapVec2| -> bool {
+        let (x0, y0, x1, y1) = (o.x - MARGIN, o.y - MARGIN, o.x + ex + MARGIN, o.y + ey + MARGIN);
+        if x0 < 1.0 || y0 < 1.0 || x1 > map.width - 1.0 || y1 > map.height - 1.0 {
+            return false;
+        }
+        let inside = |p: MapVec2| p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1;
+        let mut y = y0;
+        while y <= y1 {
+            let mut x = x0;
+            while x <= x1 {
+                let p = MapVec2::new(x, y);
+                if map.is_blocked(p) || map.surface_height(p) > sim::map::GRASS_TOP + 1e-3 {
+                    return false;
+                }
+                x += 1.0;
+            }
+            y += 1.0;
+        }
+        let fence_in = |f: &sim::map::Fence| {
+            f.points.windows(2).any(|w| {
+                let n = ((w[1].x - w[0].x).hypot(w[1].y - w[0].y)).ceil().max(1.0) as usize;
+                (0..=n).any(|i| {
+                    let t = i as f32 / n as f32;
+                    inside(MapVec2::new(w[0].x + (w[1].x - w[0].x) * t, w[0].y + (w[1].y - w[0].y) * t))
+                })
+            })
+        };
+        !map.props.iter().any(|p| inside(p.pos)) && !map.fences.iter().any(fence_in)
+    };
+    let c = |o: MapVec2| MapVec2::new(o.x - ex / 2.0, o.y - ey / 2.0);
+    (0..=40).find_map(|ring| {
+        let r = ring as f32 * 5.0;
+        let n = if ring == 0 { 1 } else { 16 };
+        (0..n).map(|k| {
+            let a = k as f32 * std::f32::consts::TAU / n as f32;
+            c(MapVec2::new(map.spawn.x + a.cos() * r, map.spawn.y + a.sin() * r))
+        }).find(|&o| free(o))
+    })
 }
 
 pub fn run(settings: Settings, resolution: bevy::window::WindowResolution) -> ExitCode {
@@ -157,6 +239,16 @@ pub fn run(settings: Settings, resolution: bevy::window::WindowResolution) -> Ex
             return ExitCode::FAILURE;
         }
     };
+    // The course goes in before the map is checked and indexed, like any other content.
+    let course = course_origin(&map).map(|o| traverse::course::add_course(&mut map, o));
+    match &course {
+        Some(c) => println!("sandbox: course at {:.0}, {:.0}", c.origin.x, c.origin.y),
+        None if settings.script.is_some() => {
+            eprintln!("pest_heist: --script course needs a flat 22 x 14 m patch near the spawn and this map has none");
+            return ExitCode::FAILURE;
+        }
+        None => println!("sandbox: no room for the course on this map"),
+    }
     if let Err(e) = map.validate() {
         eprintln!("pest_heist: map '{}' is invalid: {e}", map.name);
         return ExitCode::FAILURE;
@@ -170,6 +262,9 @@ pub fn run(settings: Settings, resolution: bevy::window::WindowResolution) -> Ex
     }));
     let style = settings.style.clone();
     configure(&mut app, map, settings);
+    if let Some(c) = course {
+        app.insert_resource(SandboxCourse(c));
+    }
     if let Some(id) = style {
         if let Err(e) = engine::select_style(&mut app, &id) {
             eprintln!("pest_heist: --style: {e}");
@@ -190,7 +285,7 @@ pub fn run(settings: Settings, resolution: bevy::window::WindowResolution) -> Ex
 pub(crate) fn configure(app: &mut App, map: MapData, settings: Settings) {
     app.insert_resource(SandboxMap(map))
         .insert_resource(settings)
-        .add_plugins((engine::EnginePlugin, crate::lighting::LightingPlugin, SandboxPlugin))
+        .add_plugins((engine::EnginePlugin, crate::lighting::LightingPlugin, SandboxPlugin, crate::reach_view::ReachViewPlugin))
         .init_resource::<crate::FrameStats>()
         .add_systems(
             Update,
@@ -220,6 +315,7 @@ impl Plugin for SandboxPlugin {
         };
         app.insert_resource(view)
             .init_resource::<BelowSurface>()
+            .init_resource::<CameraAudit>()
             .add_systems(Startup, spawn_world)
             .add_systems(
                 Update,
@@ -227,29 +323,70 @@ impl Plugin for SandboxPlugin {
                     inject_presses,
                     toggles,
                     engine::style::cycle_style_on_key,
-                    move_player,
+                    drive_player,
+                    swap_model,
                     animate_player.before(engine::anim::drive_animation),
                     check_feet,
                     camera,
+                    update_hud,
                     update_overlay,
+                    shot_on_place,
                 )
                     .chain(),
             )
             .add_systems(Update, (models::animate_creatures.after(engine::anim::drive_animation), extra_shots, report_crowd))
-            .add_systems(Last, report_below_surface);
+            .add_systems(Last, (report_below_surface, report_run));
     }
 }
 
+fn hud_node() -> Node {
+    let mut n = panel();
+    n.left = Val::Px(8.0);
+    n.top = Val::Px(8.0);
+    n
+}
+
+/// Spawn the player's model for the driver's current individual. The new entity carries [`SandboxPlayer`].
+fn spawn_animal(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    mats: &mut Assets<StandardMaterial>,
+    registry: &ModelRegistry,
+    d: &Driver,
+) -> Option<Entity> {
+    let m = d.me();
+    let id = m.who.species.as_str();
+    let size = m.traits.length_m();
+    let heading = MapVec2::new(d.body.heading.cos(), d.body.heading.sin());
+    let at = Transform::from_translation(to_bevy(d.pos(), d.body.pos.z)).with_rotation(facing(heading));
+    let root = {
+        let mut cx = SpawnCx { commands, meshes, mats };
+        registry.spawn(&mut cx, id, size, at, "player animal")?
+    };
+    commands.entity(root).insert(LocoIntent::default()).insert(SandboxPlayer {
+        pos: d.pos(),
+        heading,
+        speed: 0.0,
+        gait: Gait::Walk,
+        stride: 3.0 / size.max(0.15),
+        feet: d.body.pos.z,
+        who: d.who,
+    });
+    Some(root)
+}
+
 /// Everything the sandbox puts in the world: the map, the camera, the one animal and the overlay.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_world(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     map: Res<SandboxMap>,
     settings: Res<Settings>,
-    view: Res<SandboxView>,
+    mut view: ResMut<SandboxView>,
     registry: Res<ModelRegistry>,
     mut crowd: ResMut<Crowd>,
+    course: Option<Res<SandboxCourse>>,
 ) {
     crate::scene::spawn_map(&mut commands, &mut meshes, &mut mats, &map.0);
     if settings.overhead {
@@ -258,37 +395,75 @@ pub(crate) fn spawn_world(
     }
     crate::camera::spawn_camera(commands.reborrow());
 
-    let id = settings.species.data_id();
-    let size = models::species_length_m(id);
-    let start = settings.at.map_or(map.0.spawn, |(x, y)| MapVec2::new(x, y));
-    let deg = settings.heading.to_radians();
-    let heading = MapVec2::new(deg.sin(), deg.cos());
-    let feet = map.0.surface_height(start);
-    let at = Transform::from_translation(to_bevy(start, feet)).with_rotation(facing(heading));
-    let mut cx = SpawnCx { commands: &mut commands, meshes: &mut meshes, mats: &mut mats };
-    let Some(root) = registry.spawn(&mut cx, id, size, at, "player animal") else {
-        eprintln!("pest_heist: no model for species '{id}'");
+    let scripted = settings.script.is_some().then(|| course.as_deref().copied()).flatten();
+    let start = match (settings.at, scripted) {
+        (Some((x, y)), _) => MapVec2::new(x, y),
+        (None, Some(c)) => Script::start(&c.0),
+        (None, None) => map.0.spawn,
+    };
+    let mut driver = match Driver::new(&map.0, start, settings.animal.as_deref(), settings.species.data_id()) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("pest_heist: sandbox: {e}");
+            commands.write_message(AppExit::Error(std::num::NonZeroU8::new(1).unwrap()));
+            return;
+        }
+    };
+    driver.body.heading = if scripted.is_some() {
+        0.0
+    } else {
+        let deg = settings.heading.to_radians();
+        deg.cos().atan2(deg.sin())
+    };
+    let size = driver.me().traits.length_m();
+    view.eye = (size * 0.65).clamp(0.2, 0.6);
+    if settings.cam_distance.is_none() && !settings.overhead {
+        view.distance = (size * 5.5).clamp(1.4, 4.5);
+    }
+    let Some(_) = spawn_animal(&mut commands, &mut meshes, &mut mats, &registry, &driver) else {
+        eprintln!("pest_heist: no model for species '{}'", driver.me().who.species);
         commands.write_message(AppExit::Error(std::num::NonZeroU8::new(1).unwrap()));
         return;
     };
     if settings.stress > 0 {
         stress_crowd(&mut crowd, &registry, &map.0, start, settings.stress);
     }
-    commands.entity(root).insert(LocoIntent::default()).insert(SandboxPlayer {
-        pos: start,
-        heading,
-        speed: 0.0,
-        gait: Gait::Walk,
-        stride: 3.0 / size.max(0.15),
-        feet,
-    });
+    println!(
+        "sandbox: {} the {} on {} ({:.0} x {:.0} m), free camera {}, debug {}",
+        driver.me().who.name,
+        driver.me().who.species,
+        map.0.name,
+        map.0.width,
+        map.0.height,
+        if view.free_cam { "on" } else { "off" },
+        if view.debug { "on" } else { "off" }
+    );
+    if let (Some(c), Some(_)) = (scripted, &settings.script) {
+        commands.insert_resource(ScriptRun { script: Script::course(&c.0), finished_at: None });
+        println!("sandbox: scripted run over the course");
+    }
+    commands.insert_resource(crate::reach_view::ReachFrom(start));
+    commands.insert_resource(driver);
 
+    // The panel that is always there: who, where, the last verdict, the keys.
+    commands
+        .spawn((HudPanel, hud_node(), BackgroundColor(PANEL_BG), panel_border()))
+        .with_children(|p| {
+            p.spawn((HudLine::Who, Text::new(""), text(TEXT_SIZE, INK)));
+            p.spawn((HudLine::Verdict, Text::new(""), text(SMALL_SIZE, WARN)));
+            p.spawn((HudLine::Legend, Text::new(""), text(SMALL_SIZE, INK_DIM)));
+            p.spawn((
+                HudLine::Keys,
+                Text::new("WASD move  Shift run  Ctrl sneak  Space jump  Tab switch  G reach  L ledger  F3 detail"),
+                text(SMALL_SIZE - 1.0, INK_DIM),
+            ));
+        });
     commands.spawn((
         DebugOverlay,
         Node {
             position_type: PositionType::Absolute,
             left: Val::Px(8.0),
-            top: Val::Px(8.0),
+            top: Val::Px(116.0),
             padding: UiRect::all(Val::Px(6.0)),
             ..default()
         },
@@ -312,15 +487,6 @@ pub(crate) fn spawn_world(
             children![(Text::new(FREE_CAM_BANNER), text(TEXT_SIZE, WARN))],
         )],
     ));
-    println!(
-        "sandbox: {} on {} ({:.0} x {:.0} m), free camera {}, debug {}",
-        settings.species.data_id(),
-        map.0.name,
-        map.0.width,
-        map.0.height,
-        if view.free_cam { "on" } else { "off" },
-        if view.debug { "on" } else { "off" }
-    );
 }
 
 /// How far around the start `--stress` scatters its models, metres.
@@ -412,55 +578,142 @@ fn toggles(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<SandboxView>) {
     }
 }
 
-fn move_player(
+/// The keys that pick a roster individual directly.
+const ROSTER_KEYS: [KeyCode; 9] = [
+    KeyCode::Digit1,
+    KeyCode::Digit2,
+    KeyCode::Digit3,
+    KeyCode::Digit4,
+    KeyCode::Digit5,
+    KeyCode::Digit6,
+    KeyCode::Digit7,
+    KeyCode::Digit8,
+    KeyCode::Digit9,
+];
+
+/// Read the keys (or the script), run as many fixed ticks as the frame is long, and print what the driver logged.
+#[allow(clippy::too_many_arguments)]
+pub fn drive_player(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     view: Res<SandboxView>,
-    map: Res<SandboxMap>,
-    settings: Res<Settings>,
-    mut q: Query<&mut SandboxPlayer>,
+    mut driver: ResMut<Driver>,
+    mut script: Option<ResMut<ScriptRun>>,
+    mut exit: MessageWriter<AppExit>,
+    mut acc: Local<f32>,
+    mut jump: Local<bool>,
 ) {
-    let Ok(mut p) = q.single_mut() else { return };
+    if keys.just_pressed(KeyCode::Tab) {
+        let next = driver.next_member();
+        driver.switch_to(next);
+    }
+    for (i, k) in ROSTER_KEYS.iter().enumerate() {
+        if keys.just_pressed(*k) {
+            driver.switch_to(i);
+        }
+    }
+    if keys.just_pressed(KeyCode::Space) {
+        *jump = true;
+    }
+    let scripted = script.as_ref().map_or(false, |s| !s.script.finished);
     let axis = |pos: KeyCode, neg: KeyCode| keys.pressed(pos) as i32 as f32 - keys.pressed(neg) as i32 as f32;
     // The animal stands still while the free camera flies.
     let (fwd, side) = if view.free_cam { (0.0, 0.0) } else { (axis(KeyCode::KeyW, KeyCode::KeyS), axis(KeyCode::KeyD, KeyCode::KeyA)) };
     let (sy, cy) = view.yaw.sin_cos();
     // Camera yaw 0 looks north: forward = (-sin, cos), right = (cos, sin) in map coordinates.
-    let dir = MapVec2::new(-sy * fwd + cy * side, cy * fwd + sy * side);
-    if fwd == 0.0 && side == 0.0 {
-        p.speed = 0.0;
+    let mut dir = MapVec2::new(-sy * fwd + cy * side, cy * fwd + sy * side);
+    let m = dir.x.hypot(dir.y);
+    if m > 1.0 {
+        dir = MapVec2::new(dir.x / m, dir.y / m);
+    }
+    let typed = Input {
+        dir,
+        run: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
+        sneak: keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) && !view.free_cam,
+        jump: false,
+    };
+    *acc = (*acc + time.delta_secs().min(0.1)).min(6.0 * TICK);
+    while *acc >= TICK {
+        *acc -= TICK;
+        let input = match script.as_mut() {
+            Some(s) if scripted => s.script.input(&mut driver, TICK),
+            _ => Some(Input { jump: std::mem::take(&mut *jump), ..typed }),
+        };
+        driver.tick(input.unwrap_or_default(), TICK);
+    }
+    for line in driver.take_new_lines() {
+        println!("sandbox: {line}");
+    }
+    if let Some(s) = script.as_mut() {
+        if s.script.finished && s.finished_at.is_none() {
+            s.finished_at = Some(time.elapsed_secs());
+            println!("sandbox: script finished: {}", Script::summary(&driver));
+        }
+        if s.finished_at.map_or(false, |t| time.elapsed_secs() - t >= SCRIPT_LINGER_S) {
+            exit.write(AppExit::Success);
+        }
+    }
+}
+
+/// When the roster switch changed the individual, replace the model with the new one's.
+#[allow(clippy::too_many_arguments)]
+fn swap_model(
+    mut commands: Commands,
+    driver: Res<Driver>,
+    registry: Res<ModelRegistry>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    mut view: ResMut<SandboxView>,
+    settings: Res<Settings>,
+    player: Query<(Entity, &SandboxPlayer)>,
+) {
+    let Ok((e, p)) = player.single() else { return };
+    if p.who == driver.who {
         return;
     }
-    let gait = gait_for(
-        keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
-        keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]),
-    );
-    let speed = settings.species.speed(gait);
-    let next = step_controller(&map.0, p.pos, dir, speed, time.delta_secs());
-    let moved = ((next.x - p.pos.x).powi(2) + (next.y - p.pos.y).powi(2)).sqrt();
-    p.speed = moved / time.delta_secs().max(1e-4);
-    p.pos = next;
-    p.gait = gait;
-    let len = (dir.x * dir.x + dir.y * dir.y).sqrt();
-    p.heading = MapVec2::new(dir.x / len, dir.y / len);
+    commands.entity(e).despawn();
+    if spawn_animal(&mut commands, &mut meshes, &mut mats, &registry, &driver).is_none() {
+        eprintln!("pest_heist: no model for species '{}'", driver.me().who.species);
+    }
+    let size = driver.me().traits.length_m();
+    view.eye = (size * 0.65).clamp(0.2, 0.6);
+    if settings.cam_distance.is_none() && !settings.overhead {
+        view.distance = (size * 5.5).clamp(1.4, 4.5);
+    }
 }
 
-fn animate_player(time: Res<Time>, map: Res<SandboxMap>, mut q: Query<(&mut Transform, &mut SandboxPlayer, &mut LocoIntent)>) {
+fn animate_player(time: Res<Time>, driver: Res<Driver>, mut q: Query<(&mut Transform, &mut SandboxPlayer, &mut LocoIntent)>) {
     let Ok((mut t, mut p, mut intent)) = q.single_mut() else { return };
     let dt = time.delta_secs().max(1e-4);
-    // Up onto a kerb or step at once (never sunk into it); down again over a few frames.
-    let want = map.0.surface_height(p.pos);
-    p.feet = if want >= p.feet { want } else { p.feet + (want - p.feet) * (1.0 - (-24.0 * dt).exp()) };
-    t.translation = to_bevy(p.pos, p.feet);
-    t.rotation = t.rotation.slerp(facing(p.heading), 1.0 - (-16.0 * dt).exp());
+    let b = &driver.body;
+    p.pos = b.pos.xy();
+    p.feet = b.pos.z;
+    p.heading = MapVec2::new(b.heading.cos(), b.heading.sin());
+    p.speed = driver.speed;
+    p.gait = driver.gait;
     // The animation interface takes it from here (engine/anim.rs): state in, pose out.
-    *intent = LocoIntent { state: LocoState::ground(p.gait, p.speed), speed: p.speed, stride: p.stride };
+    let (state, speed) = match b.mode {
+        traverse::Mode::Climbing { speed, .. } => (LocoState::Climb, speed),
+        traverse::Mode::Airborne { .. } => (LocoState::Airborne, driver.speed),
+        traverse::Mode::Recovering { .. } => (LocoState::Recovering, 0.0),
+        traverse::Mode::Ground if driver.squeezing => (LocoState::Squeeze, driver.speed),
+        traverse::Mode::Ground => (LocoState::ground(p.gait, p.speed), p.speed),
+    };
+    t.translation = to_bevy(p.pos, p.feet);
+    let pitch = if matches!(b.mode, traverse::Mode::Climbing { .. }) { CLIMB_PITCH } else { 0.0 };
+    let target = facing(p.heading) * Quat::from_rotation_x(pitch);
+    t.rotation = t.rotation.slerp(target, 1.0 - (-16.0 * dt).exp());
+    *intent = LocoIntent { state, speed, stride: p.stride };
 }
 
-/// Warn (to stderr) when the animal's feet are below the surface under it. The count is printed on exit.
-fn check_feet(map: Res<SandboxMap>, mut below: ResMut<BelowSurface>, q: Query<(&Transform, &SandboxPlayer)>) {
+/// Warn (to stderr) when the animal's feet are below the surface under it. The count is printed on exit. The surface
+/// is the traversal world's: the map's surface height, except where a hole or gap this body fits through cuts a fence.
+fn check_feet(driver: Res<Driver>, mut below: ResMut<BelowSurface>, q: Query<(&Transform, &SandboxPlayer)>) {
     let Ok((t, p)) = q.single() else { return };
-    let surface = map.0.surface_height(p.pos);
+    if matches!(driver.body.mode, traverse::Mode::Climbing { .. }) {
+        return; // going up a trunk the feet are below the canopy they are heading for
+    }
+    let surface = driver.world.stand_height(driver.traits(), p.pos, t.translation.y);
     if t.translation.y < surface - 1e-3 {
         below.frames += 1;
         if below.frames <= 5 {
@@ -478,6 +731,19 @@ fn report_below_surface(mut exits: MessageReader<AppExit>, below: Res<BelowSurfa
     }
 }
 
+/// On exit: what the run did, and whether the camera ever sat inside a building or roof.
+fn report_run(mut exits: MessageReader<AppExit>, driver: Option<Res<Driver>>, audit: Res<CameraAudit>) {
+    if exits.read().next().is_some() {
+        if let Some(d) = driver {
+            println!("sandbox: run summary: {}", Script::summary(&d));
+        }
+        println!(
+            "sandbox: camera inside a building or roof: {} of {} frames ({} frames pulled in or lifted to stay out)",
+            audit.inside, audit.frames, audit.adjusted
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn camera(
     keys: Res<ButtonInput<KeyCode>>,
@@ -487,6 +753,8 @@ fn camera(
     time: Res<Time>,
     mut view: ResMut<SandboxView>,
     settings: Res<Settings>,
+    driver: Res<Driver>,
+    mut audit: ResMut<CameraAudit>,
     player: Query<&Transform, (With<SandboxPlayer>, Without<FollowCamera>)>,
     mut cam: Query<&mut Transform, With<FollowCamera>>,
     mut was_free: Local<bool>,
@@ -495,9 +763,13 @@ fn camera(
     let (Ok(p), Ok(mut t)) = (player.single(), cam.single_mut()) else { return };
     let dt = time.delta_secs();
     let look = mouse.pressed(MouseButton::Right);
+    // Over a roof the camera may not end up inside the building or under the roof it looks across.
+    let target = p.translation + Vec3::Y * view.eye;
+    let stay_out = |at: Vec3| drive::clear_camera(&driver.world, target, at);
     if !*placed {
         // First frame: stand behind the animal, whichever camera mode is on.
         *t = follow_pose(&view, p.translation);
+        t.translation = stay_out(t.translation);
         *placed = true;
     }
     if view.free_cam {
@@ -531,11 +803,20 @@ fn camera(
         view.pitch = (view.pitch + motion.delta.y * 0.004).clamp(0.02, view.max_pitch);
     }
     view.distance = (view.distance - scroll.delta.y * 0.5).clamp(MIN_DISTANCE, view.max_distance);
-    let want = follow_pose(&view, p.translation);
-    // Ease toward the spot so small stutters do not shake the view.
+    let orbit = follow_pose(&view, p.translation).translation;
+    let want = stay_out(orbit);
+    // Ease toward the spot so small stutters do not shake the view, then keep the eased spot out of buildings too.
     let k = 1.0 - (-14.0 * dt).exp();
-    t.translation = t.translation.lerp(want.translation, k);
-    t.look_at(p.translation + Vec3::Y * view.eye, Vec3::Y);
+    let eased = t.translation.lerp(want, k);
+    t.translation = stay_out(eased);
+    t.look_at(target, Vec3::Y);
+    audit.frames += 1;
+    if want != orbit || t.translation != eased {
+        audit.adjusted += 1;
+    }
+    if drive::inside_building(&driver.world, t.translation) {
+        audit.inside += 1;
+    }
 }
 
 /// The free camera's starting pose: `FREE_START_BACK` behind the animal (on the follow camera's
@@ -576,12 +857,69 @@ pub fn overlay_text(fps: f32, pos: MapVec2, map: &MapData, species: Species, fre
     )
 }
 
+/// The overlay's second half: the body's numbers and the last few log lines.
+pub fn detail_text(d: &Driver) -> String {
+    let t = d.traits();
+    let mut s = format!(
+        "{} | {:.1} kg, squeeze {:.1} cm, take-off {:.2} m/s, run {:.1} m/s, hop-up {:.2} m\nmode {:?}, place {}, z {:.2} m",
+        d.me().who.name,
+        t.mass_kg,
+        t.squeeze_cm,
+        t.take_off_ms,
+        t.run_ms,
+        t.hop_up_m(),
+        d.body.mode,
+        d.place.name(),
+        d.body.pos.z
+    );
+    for l in d.log.iter().rev().take(6).rev() {
+        s.push('\n');
+        s.push_str(l);
+    }
+    s
+}
+
+/// The panel's lines: "Pip | grey squirrel | roof 0", the last verdict while it is fresh, the reach legend.
+pub fn who_line(d: &Driver) -> String {
+    format!("{}  |  {}  |  {}", d.me().who.name, d.me().who.species.replace('_', " "), d.place.name())
+}
+
+#[allow(clippy::type_complexity)]
+fn update_hud(
+    driver: Res<Driver>,
+    reach: Res<crate::reach_view::ReachState>,
+    script: Option<Res<ScriptRun>>,
+    mut lines: Query<(&HudLine, &mut Text, &mut TextColor)>,
+) {
+    for (line, mut text, mut colour) in &mut lines {
+        match line {
+            HudLine::Who => text.0 = who_line(&driver),
+            HudLine::Verdict => {
+                let fresh = driver.shown.as_ref().filter(|s| driver.clock - s.at <= drive::VERDICT_SHOWN_S);
+                text.0 = fresh.map_or(String::new(), |s| s.text.clone());
+                colour.0 = if fresh.map_or(true, |s| s.allowed) { Color::srgb(0.6, 0.95, 0.6) } else { WARN };
+            }
+            HudLine::Legend => {
+                text.0 = match (&script, reach.on) {
+                    (Some(s), _) if !s.script.finished => {
+                        format!("script: {}", s.script.leg().map_or("done", |l| l.stage))
+                    }
+                    (_, true) => format!("reach view: blue = {} can get there, red = cannot", driver.me().who.name),
+                    _ => String::new(),
+                }
+            }
+            HudLine::Keys => {}
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn update_overlay(
     time: Res<Time<Real>>,
     view: Res<SandboxView>,
     map: Res<SandboxMap>,
     settings: Res<Settings>,
+    driver: Res<Driver>,
     player: Query<&SandboxPlayer>,
     cam: Query<&Transform, With<FollowCamera>>,
     mut banner: Query<&mut Visibility, (With<FreeCamBanner>, Without<DebugOverlay>)>,
@@ -599,12 +937,60 @@ fn update_overlay(
     }
     let inst = 1.0 / time.delta_secs().max(1e-4);
     *fps = if *fps == 0.0 { inst } else { *fps + (inst - *fps) * 0.1 };
+    let species = Species::ALL.into_iter().find(|s| s.data_id() == driver.me().who.species).unwrap_or(settings.species);
     for kid in kids.iter() {
         if let Ok(mut t) = texts.get_mut(kid) {
             let free = view.free_cam.then(|| cam.single().map(|c| c.translation).unwrap_or(Vec3::ZERO));
-            t.0 = overlay_text(*fps, p.pos, &map.0, settings.species, free);
+            t.0 = format!("{}\n{}", overlay_text(*fps, p.pos, &map.0, species, free), detail_text(&driver));
         }
     }
+}
+
+/// `--shot-on PLACE[@N]:FILE.png`: a picture once the animal has rested on that kind of place for a moment, the
+/// Nth time it got there (default the first).
+fn shot_on_place(settings: Res<Settings>, time: Res<Time>, driver: Res<Driver>, mut commands: Commands, mut state: Local<Vec<ShotState>>) {
+    if settings.shots_on.is_empty() {
+        return;
+    }
+    state.resize(settings.shots_on.len(), ShotState::default());
+    let here = driver.place;
+    let resting = driver.body.mode == traverse::Mode::Ground;
+    for (i, (spec, path)) in settings.shots_on.iter().enumerate() {
+        let (kind, nth) = spec.split_once('@').map_or((spec.as_str(), 1), |(k, n)| (k, n.parse().unwrap_or(1)));
+        let on = match kind {
+            "ground" => here == Place::Ground,
+            "fence" => here == Place::Fence,
+            "roof" => matches!(here, Place::Roof(_)),
+            _ => here == Place::Tree,
+        } && resting;
+        let s = &mut state[i];
+        if s.done {
+            continue;
+        }
+        if on && !s.was_on {
+            s.entries += 1;
+            s.dwell = 0.0;
+        }
+        s.was_on = on;
+        if on && s.entries == nth {
+            s.dwell += time.delta_secs();
+        }
+        if s.dwell >= PLACE_SHOT_DWELL_S {
+            s.done = true;
+            println!("sandbox: picture {} on {} at t={:.2}", path.display(), here.name(), driver.clock);
+            commands
+                .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
+                .observe(bevy::render::view::screenshot::save_to_disk(path.clone()));
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct ShotState {
+    done: bool,
+    was_on: bool,
+    entries: u32,
+    dwell: f32,
 }
 
 #[cfg(test)]
@@ -625,6 +1011,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default(), bevy::input::InputPlugin))
             .init_asset::<Mesh>()
+            .init_asset::<Image>()
             .init_asset::<StandardMaterial>();
         configure(&mut app, map, s);
         for _ in 0..frames {
@@ -725,6 +1112,80 @@ mod tests {
             p = step_controller(&map, p, MapVec2::new(a.cos(), a.sin()), 5.0, 0.05);
             assert!(!map.is_blocked(p), "inside a wall at {p:?}");
         }
+    }
+
+    /// The same app as [`app`], over the sandbox course, one fixed 1/60 s frame per update, running `--script course`
+    /// for the individual `animal`; `presses` are `--press` keys.
+    fn scripted_app(animal: &str, frames: usize, presses: &[(f32, KeyCode)]) -> App {
+        let mut s = Settings::test_defaults();
+        s.sandbox = true;
+        s.animal = Some(animal.to_string());
+        s.script = Some("course".into());
+        s.presses = presses.to_vec();
+        let (map, course) = traverse::course::course_map();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), bevy::input::InputPlugin))
+            .init_asset::<Mesh>()
+            .init_asset::<Image>()
+            .init_asset::<StandardMaterial>()
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(TICK)));
+        let mut map = map;
+        map.build_index();
+        configure(&mut app, map, s);
+        app.insert_resource(SandboxCourse(course));
+        for _ in 0..frames {
+            app.update();
+        }
+        app
+    }
+
+    /// The scripted run for the squirrel logs each stage, and the camera never sits inside a building or roof,
+    /// including while the animal is on one.
+    #[test]
+    fn scripted_squirrel_run_logs_transitions_and_keeps_the_camera_out_of_buildings() {
+        let app = scripted_app("Pip", 60 * 45, &[]);
+        let log = app.world().resource::<Driver>().log.join("
+");
+        for want in ["transition ground -> fence", "-> tree", "alley jump:", "transition roof", "gait run -> sneak"] {
+            assert!(log.contains(want), "missing '{want}' in
+{log}");
+        }
+        let audit = *app.world().resource::<CameraAudit>();
+        assert!(audit.frames > 1000, "{audit:?}");
+        assert_eq!(audit.inside, 0, "{audit:?}");
+        assert!(app.world().resource::<ScriptRun>().script.finished);
+    }
+
+    /// The same script with the fat raccoon is refused the squeeze and the jump; Tab (a scripted key press) switches
+    /// the roster and the model with it.
+    #[test]
+    fn fat_raccoon_is_refused_and_tab_switches_the_roster() {
+        let mut app = scripted_app("Biscuit", 60 * 45, &[(35.0, KeyCode::Tab)]);
+        let d = app.world().resource::<Driver>();
+        let log = d.log.join("
+");
+        assert!(log.contains("refused squeeze"), "{log}");
+        assert!(log.contains("refused alley jump"), "{log}");
+        assert!(log.contains("roster switch: Biscuit -> Pip"), "{log}");
+        assert_eq!(d.me().who.name, "Pip");
+        assert_eq!(app.world().resource::<CameraAudit>().inside, 0);
+        let w = app.world_mut();
+        let shown: Vec<usize> = w.query::<&SandboxPlayer>().iter(w).map(|p| p.who).collect();
+        assert_eq!(shown, vec![1], "one model, and it is Pip's");
+    }
+
+    /// The camera stays out of a roof even when the orbit would put it under the roof's edge.
+    #[test]
+    fn camera_is_lifted_over_a_roof_it_would_sink_into() {
+        let (map, course) = traverse::course::course_map();
+        let w = traverse::World3D::build(&map);
+        let on_roof = to_bevy(course.at(4.0, 2.5), 3.0) + Vec3::Y * 0.3;
+        // Behind and below: inside garage A.
+        let inside = to_bevy(course.at(4.0, 2.5), 1.0);
+        assert!(drive::inside_building(&w, inside));
+        let cam = drive::clear_camera(&w, on_roof, inside);
+        assert!(!drive::inside_building(&w, cam), "{cam:?}");
+        assert!(cam.y >= 3.0, "{cam:?}"); // lifted to the roof
     }
 
     /// The default map size is the audited one, and `--size` changes it within the allowed range.

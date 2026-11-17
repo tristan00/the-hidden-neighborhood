@@ -1,0 +1,646 @@
+//! The sandbox animal's controller: [`Driver`] holds the traversal world, the roster and the one [`Body`] being
+//! driven, steps it with `traverse::step_body` at a fixed tick, mounts climbs for the player, and writes every
+//! transition (ground to fence, fence to roof, an alley jump, a refused squeeze, a roster switch) to a log.
+//! The scripted course run ([`Script`]) feeds the same [`Input`] a keyboard would, so a scripted run and a
+//! played one go through the same code. No Bevy in here: it is tested without a window.
+
+use sim::map::{roof_height, MapData, Vec2};
+use traverse::{explain, step_body, Body, Individual, Intent, LinkKind, Mode, Traits, Verdict, World3D};
+
+/// The fixed step of the controller, seconds. Frames run as many ticks as they are long.
+pub const TICK: f32 = 1.0 / 60.0;
+/// Seconds of pushing without moving before the animal tries to mount what is in front of it.
+const MOUNT_AFTER_S: f32 = 0.12;
+/// A tree or pipe this close ahead is mounted without having to bump into it, metres.
+const MOUNT_AHEAD_M: f32 = 0.3;
+/// The same refusal is logged at most once per this many seconds.
+const REFUSAL_REPEAT_S: f32 = 1.5;
+/// How long the last verdict stays on the screen, seconds.
+pub const VERDICT_SHOWN_S: f32 = 4.0;
+
+/// What the player (or the script) asks for this tick. `dir` is in map coordinates, length 0..=1.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Input {
+    pub dir: Vec2,
+    pub run: bool,
+    pub sneak: bool,
+    pub jump: bool,
+}
+
+/// Where the animal is, as far as the log and the HUD care.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Ground,
+    Fence,
+    Roof(u32),
+    Tree,
+    Climbing,
+    Air,
+}
+
+impl Place {
+    pub fn name(self) -> String {
+        match self {
+            Place::Ground => "ground".into(),
+            Place::Fence => "fence".into(),
+            Place::Roof(b) => format!("roof {b}"),
+            Place::Tree => "tree".into(),
+            Place::Climbing => "climbing".into(),
+            Place::Air => "air".into(),
+        }
+    }
+    /// The places an animal rests in, as opposed to passing through.
+    fn rests(self) -> bool {
+        !matches!(self, Place::Climbing | Place::Air)
+    }
+}
+
+/// One individual of the roster with its derived body numbers.
+#[derive(Clone, Debug)]
+pub struct Member {
+    pub who: Individual,
+    pub traits: Traits,
+}
+
+/// Counts of what happened, printed at the end of a run.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Counts {
+    pub transitions: u32,
+    pub jumps: u32,
+    pub jumps_refused: u32,
+    pub squeezes: u32,
+    pub squeezes_refused: u32,
+    pub climbs: u32,
+    pub climbs_refused: u32,
+    pub switches: u32,
+}
+
+/// The last move's verdict as the HUD shows it.
+#[derive(Clone, Debug)]
+pub struct Shown {
+    pub text: String,
+    pub allowed: bool,
+    pub at: f32,
+}
+
+#[derive(bevy::prelude::Resource)]
+pub struct Driver {
+    pub world: World3D,
+    pub roster: Vec<Member>,
+    pub who: usize,
+    pub body: Body,
+    pub place: Place,
+    /// Seconds of simulated time.
+    pub clock: f32,
+    /// Every log line, oldest first.
+    pub log: Vec<String>,
+    pub shown: Option<Shown>,
+    pub counts: Counts,
+    /// Metres per second along the ground over the last tick.
+    pub speed: f32,
+    pub squeezing: bool,
+    pub gait: sim::Gait,
+    start: Vec2,
+    resting: Place,
+    /// Seconds the animal has pushed without getting anywhere.
+    pub stalled: f32,
+    no_mount_until: f32,
+    last_refusal: [f32; 3],
+    cause: Option<&'static str>,
+    was_squeezing: bool,
+    failed: bool,
+    pending: Vec<String>,
+}
+
+fn len(v: Vec2) -> f32 {
+    v.x.hypot(v.y)
+}
+
+fn gait_of(i: &Input) -> sim::Gait {
+    if i.sneak {
+        sim::Gait::Sneak
+    } else if i.run {
+        sim::Gait::Run
+    } else {
+        sim::Gait::Walk
+    }
+}
+
+impl Driver {
+    /// A driver for `map` with the roster, the individual `name` (or the first one of `species` when that is not a
+    /// roster name, or a plain adult of that species) standing at `start`.
+    pub fn new(map: &MapData, start: Vec2, name: Option<&str>, species: &str) -> Result<Driver, String> {
+        let db = crate::models::species_db();
+        let mut who_list = traverse::roster();
+        let pick = match name {
+            Some(n) => Some(who_list.iter().position(|i| i.name.eq_ignore_ascii_case(n)).ok_or_else(|| {
+                let names: Vec<&str> = who_list.iter().map(|i| i.name.as_str()).collect();
+                format!("--animal: no individual named '{n}' (the roster has {})", names.join(", "))
+            })?),
+            None => who_list.iter().position(|i| i.species == species),
+        };
+        let who = match pick {
+            Some(i) => i,
+            None => {
+                let def = db.get(species).ok_or_else(|| format!("unknown species '{species}'"))?;
+                who_list.push(Individual {
+                    name: def.name.clone(),
+                    species: species.to_string(),
+                    age: traverse::AgeStage::Adult,
+                    bcs: 5,
+                    seed: 1,
+                    size: Some(1.0),
+                });
+                who_list.len() - 1
+            }
+        };
+        let mut roster = Vec::new();
+        for w in who_list {
+            let def = db.get(&w.species).ok_or_else(|| format!("{}: unknown species '{}'", w.name, w.species))?;
+            let traits = Traits::derive(def, &w).map_err(|e| e.to_string())?;
+            roster.push(Member { who: w, traits });
+        }
+        let world = World3D::build(map);
+        let body = Body::new(&world, &roster[who].traits, start).map_err(|e| e.to_string())?;
+        let mut d = Driver {
+            world,
+            roster,
+            who,
+            body,
+            place: Place::Ground,
+            clock: 0.0,
+            log: Vec::new(),
+            shown: None,
+            counts: Counts::default(),
+            speed: 0.0,
+            squeezing: false,
+            gait: sim::Gait::Walk,
+            start,
+            resting: Place::Ground,
+            stalled: 0.0,
+            no_mount_until: 0.0,
+            last_refusal: [-100.0; 3],
+            cause: None,
+            was_squeezing: false,
+            failed: false,
+            pending: Vec::new(),
+        };
+        d.place = d.place_of();
+        d.resting = d.place;
+        Ok(d)
+    }
+
+    pub fn me(&self) -> &Member {
+        &self.roster[self.who]
+    }
+
+    pub fn traits(&self) -> &Traits {
+        &self.roster[self.who].traits
+    }
+
+    pub fn pos(&self) -> Vec2 {
+        self.body.pos.xy()
+    }
+
+    /// Log lines written since the last call (for printing).
+    pub fn take_new_lines(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending)
+    }
+
+    fn say(&mut self, line: String) {
+        let line = format!("[t={:6.2}] {line}", self.clock);
+        self.pending.push(line.clone());
+        self.log.push(line);
+    }
+
+    fn show(&mut self, text: String, allowed: bool) {
+        self.shown = Some(Shown { text, allowed, at: self.clock });
+    }
+
+    /// Where the body is now.
+    pub fn place_of(&self) -> Place {
+        match self.body.mode {
+            Mode::Climbing { .. } => return Place::Climbing,
+            Mode::Airborne { .. } => return Place::Air,
+            _ => {}
+        }
+        let (p, z) = (self.body.pos.xy(), self.body.pos.z);
+        if let Some(hit) = self.world.bands_at(p).next() {
+            if z >= self.world.fence(hit.seg.fence).height - 0.05 {
+                return Place::Fence;
+            }
+        }
+        for tr in self.world.trees() {
+            if (tr.pos.x - p.x).hypot(tr.pos.y - p.y) <= tr.crown_radius_m && z >= tr.canopy_z() - 0.05 {
+                return Place::Tree;
+            }
+        }
+        if let Some(bi) = self.world.building_at(p) {
+            // On the roof, not on something high above it.
+            if (z - roof_height(&self.world.map().buildings[bi as usize], p)).abs() <= 0.3 {
+                return Place::Roof(bi);
+            }
+        }
+        Place::Ground
+    }
+
+    /// Whether a tree or pipe stands right ahead of the animal in direction `dir`, with something above to climb.
+    fn mountable_ahead(&self, dir: Vec2) -> bool {
+        let m = len(dir);
+        if m < 0.01 {
+            return false;
+        }
+        let q = Vec2::new(self.body.pos.x + dir.x / m * MOUNT_AHEAD_M, self.body.pos.y + dir.y / m * MOUNT_AHEAD_M);
+        let z = self.body.pos.z;
+        self.world.trees_near(q, 0.0).any(|t| z < t.canopy_z() - 0.05) || self.world.pipes_near(q, 0.1).next().is_some()
+    }
+
+    /// Advance one tick (`dt` at most a few ticks long).
+    pub fn tick(&mut self, input: Input, dt: f32) {
+        if self.failed {
+            return;
+        }
+        self.clock += dt;
+        let t = self.roster[self.who].traits.clone();
+        let pushing = len(input.dir) > 0.01;
+        let mut climb = false;
+        if self.body.mode == Mode::Ground && pushing && self.clock >= self.no_mount_until {
+            // Auto-mount: stopped against a wall, fence or trunk, or heading straight at a tree or pipe.
+            climb = self.stalled >= MOUNT_AFTER_S || self.mountable_ahead(input.dir);
+        }
+        let intent = Intent { dir: input.dir, run: input.run, jump: input.jump, climb, sneak: input.sneak };
+        let before = self.body.pos;
+        let rep = match step_body(&self.world, &t, &mut self.body, &intent, dt) {
+            Ok(r) => r,
+            Err(e) => {
+                self.say(format!("controller stopped: {e}"));
+                self.failed = true;
+                return;
+            }
+        };
+        let moved = ((self.body.pos.x - before.x).powi(2) + (self.body.pos.y - before.y).powi(2)).sqrt();
+        self.speed = moved / dt.max(1e-4);
+        // Squeezing means through a hole at ground level, not walking over the top of it.
+        let squeezing = rep.squeezing && self.body.pos.z < 0.5;
+        self.squeezing = squeezing;
+        if self.body.mode == Mode::Ground && pushing {
+            let base = if input.run { t.run_ms } else { t.walk_ms } * if input.sneak { traverse::body::SNEAK_FACTOR } else { 1.0 };
+            if moved < 0.2 * base * len(input.dir) * dt {
+                self.stalled += dt;
+            } else {
+                self.stalled = 0.0;
+            }
+        } else {
+            self.stalled = 0.0;
+        }
+        // The gait the animal is in, logged when it changes while moving.
+        if pushing && self.body.mode == Mode::Ground && self.speed > 0.05 {
+            let g = gait_of(&input);
+            if g != self.gait {
+                self.say(format!("gait {:?} -> {:?}", self.gait, g).to_lowercase());
+                self.gait = g;
+            }
+        }
+        if squeezing && !self.was_squeezing {
+            self.counts.squeezes += 1;
+            self.say("squeeze: through the hole".into());
+            self.show("squeezing through the hole".into(), true);
+        }
+        self.was_squeezing = squeezing;
+        if let Some((link, v)) = rep.verdict {
+            self.note(&t, link, v);
+        }
+        let p = self.place_of();
+        self.place = p;
+        if p.rests() && p != self.resting {
+            let cause = self.cause.take().map(|c| format!(" ({c})")).unwrap_or_default();
+            self.say(format!("transition {} -> {}{cause}", self.resting.name(), p.name()));
+            self.counts.transitions += 1;
+            self.resting = p;
+        }
+    }
+
+    /// Log and show one move's verdict, repeated refusals at most every [`REFUSAL_REPEAT_S`].
+    fn note(&mut self, t: &Traits, link: LinkKind, v: Verdict) {
+        let line = explain(t, &link);
+        let allowed = v.allowed();
+        let (slot, what) = match link {
+            LinkKind::Jump { gap_m, .. } if gap_m >= 0.5 => (0, "alley jump"),
+            LinkKind::Jump { .. } => (0, "jump"),
+            LinkKind::Squeeze { .. } => (1, "squeeze"),
+            LinkKind::Drop { .. } => (2, "landing"),
+            _ => (2, "climb"),
+        };
+        if !allowed {
+            if self.clock - self.last_refusal[slot] < REFUSAL_REPEAT_S {
+                return;
+            }
+            self.last_refusal[slot] = self.clock;
+            match what {
+                "squeeze" => {
+                    self.counts.squeezes_refused += 1;
+                    self.no_mount_until = self.clock + 0.5;
+                }
+                "alley jump" | "jump" => self.counts.jumps_refused += 1,
+                "climb" => self.counts.climbs_refused += 1,
+                _ => {}
+            }
+            self.say(format!("refused {what}: {line}"));
+            self.show(line, false);
+            return;
+        }
+        match what {
+            "alley jump" | "jump" => {
+                self.counts.jumps += 1;
+                self.cause = Some("alley jump");
+                self.say(format!("{what}: {line}"));
+            }
+            "climb" => {
+                self.counts.climbs += 1;
+                self.cause = Some("climb");
+                self.say(format!("climb: {line}"));
+            }
+            _ => {
+                if matches!(link, LinkKind::Drop { dz } if dz > 0.5) {
+                    self.say(format!("drop: {line}"));
+                } else {
+                    return;
+                }
+            }
+        }
+        self.show(line, true);
+    }
+
+    /// Become roster member `idx`, where the current one stands (or at the start when the new body cannot stand
+    /// there: a fence top too narrow for it, say).
+    pub fn switch_to(&mut self, idx: usize) {
+        if idx >= self.roster.len() || idx == self.who {
+            return;
+        }
+        let from = self.roster[self.who].who.name.clone();
+        let here = self.pos();
+        let heading = self.body.heading;
+        let (body, note) = match Body::new(&self.world, &self.roster[idx].traits, here) {
+            Ok(b) => (b, ""),
+            Err(_) => match Body::new(&self.world, &self.roster[idx].traits, self.start) {
+                Ok(b) => (b, " (could not stand there: back at the start)"),
+                Err(e) => {
+                    self.say(format!("roster switch to {} refused: {e}", self.roster[idx].who.name));
+                    return;
+                }
+            },
+        };
+        self.who = idx;
+        self.body = body;
+        self.body.heading = heading;
+        self.counts.switches += 1;
+        self.stalled = 0.0;
+        self.speed = 0.0;
+        self.place = self.place_of();
+        self.resting = self.place;
+        self.cause = None;
+        let to = &self.roster[idx];
+        let line = format!("roster switch: {from} -> {} ({}){note}", to.who.name, to.who.species);
+        self.say(line);
+        let to_name = self.roster[idx].who.name.clone();
+        self.show(format!("now playing {to_name}"), true);
+    }
+
+    pub fn next_member(&self) -> usize {
+        (self.who + 1) % self.roster.len()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The camera must never end up inside a building.
+
+/// A camera that ends up over a roof stays at least this far above it, metres (the near plane is 5 cm).
+pub const CAM_MARGIN: f32 = 0.1;
+
+/// Whether the point (Bevy coordinates: x east, y up, -z north) is inside a building's volume, i.e. below its roof.
+pub fn inside_building(w: &World3D, p: bevy::prelude::Vec3) -> bool {
+    let xy = Vec2::new(p.x, -p.z);
+    w.building_at(xy).map_or(false, |bi| p.y < roof_height(&w.map().buildings[bi as usize], xy))
+}
+
+/// The height the camera must be lifted to when it is `margin` or less above (or inside) a building.
+fn roof_top(w: &World3D, p: bevy::prelude::Vec3, margin: f32) -> Option<f32> {
+    let xy = Vec2::new(p.x, -p.z);
+    let top = roof_height(&w.map().buildings[w.building_at(xy)? as usize], xy) + margin;
+    (p.y < top).then_some(top)
+}
+
+/// The nearest point to `desired` along the line from `target` (the animal's head) that is not inside a building,
+/// and never just under a roof's surface: the line is cut where it enters a building, and the camera lifted to
+/// [`CAM_MARGIN`] over a roof it would graze. The animal itself may be on that roof.
+pub fn clear_camera(w: &World3D, target: bevy::prelude::Vec3, desired: bevy::prelude::Vec3) -> bevy::prelude::Vec3 {
+    const STEPS: u32 = 24;
+    const MIN_FRACTION: f32 = 0.25;
+    let mut cam = desired;
+    for i in 1..=STEPS {
+        let f = i as f32 / STEPS as f32;
+        if inside_building(w, target + (desired - target) * f) {
+            cam = target + (desired - target) * (((i - 1) as f32 / STEPS as f32).max(MIN_FRACTION));
+            break;
+        }
+    }
+    if let Some(top) = roof_top(w, cam, CAM_MARGIN) {
+        cam.y = top;
+    }
+    cam
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The scripted run.
+
+/// One leg of the script: go to `to` (map metres), then the next.
+#[derive(Clone, Copy, Debug)]
+pub struct Leg {
+    pub stage: &'static str,
+    pub to: Vec2,
+    pub run: bool,
+    pub sneak: bool,
+    /// Press the jump key once when this close to `to`; the leg ends when the animal is down again.
+    pub jump_within: Option<f32>,
+    pub timeout_s: f32,
+}
+
+/// Seconds without progress after which a leg is given up.
+const GIVE_UP_S: f32 = 1.6;
+const ARRIVE_M: f32 = 0.04;
+
+pub struct Script {
+    pub legs: Vec<Leg>,
+    idx: usize,
+    leg_time: f32,
+    jumped_at: Option<f32>,
+    announced: Option<usize>,
+    pub finished: bool,
+}
+
+impl Script {
+    /// The sandbox course run: garden, hole, fence, tree, roof, alley jump, roof, sneak. Points are metres from the
+    /// course's south-west corner. Every individual gets the same legs; what each one manages differs.
+    pub fn course(course: &traverse::course::Course) -> Script {
+        let c = |x: f32, y: f32| course.at(x, y);
+        let leg = |stage, to, run, sneak, jump_within, timeout_s| Leg { stage, to, run, sneak, jump_within, timeout_s };
+        let legs = vec![
+            leg("garden", c(6.0, 8.0), false, false, None, 8.0),
+            leg("hole", c(10.06, 8.6), true, false, None, 6.0),
+            leg("hole", c(10.06, 11.6), false, false, None, 5.0),
+            leg("fence", c(7.0, 10.0), true, false, None, 6.0),
+            leg("fence", c(13.5, 10.0), false, false, None, 8.0),
+            leg("tree", c(14.0, 8.9), false, false, None, 5.0),
+            leg("tree", c(14.0, 7.4), false, false, None, 8.0),
+            leg("roof", c(14.0, 3.0), false, false, None, 8.0),
+            leg("roof", c(17.5, 2.5), true, false, None, 6.0),
+            leg("alley jump", c(9.0, 2.5), true, false, Some(1.5), 6.0),
+            leg("roof", c(4.0, 2.5), true, false, None, 6.0),
+            leg("sneak", c(1.5, 2.5), false, true, None, 8.0),
+        ];
+        Script { legs, idx: 0, leg_time: 0.0, jumped_at: None, announced: None, finished: false }
+    }
+
+    pub fn leg(&self) -> Option<&Leg> {
+        self.legs.get(self.idx)
+    }
+
+    /// Where the course starts: a few metres into the garden, facing east.
+    pub fn start(course: &traverse::course::Course) -> Vec2 {
+        course.at(2.0, 7.0)
+    }
+
+    /// This tick's input, or `None` once the script is over. Writes a line to the driver's log at each new stage.
+    pub fn input(&mut self, d: &mut Driver, dt: f32) -> Option<Input> {
+        loop {
+            let leg = *self.legs.get(self.idx)?;
+            if self.announced != Some(self.idx) && self.legs.get(self.idx.wrapping_sub(1)).map_or(true, |p| p.stage != leg.stage) {
+                d.say(format!("script: {}", leg.stage));
+            }
+            self.announced = Some(self.idx);
+            let here = d.pos();
+            let (dx, dy) = (leg.to.x - here.x, leg.to.y - here.y);
+            let dist = dx.hypot(dy);
+            self.leg_time += dt;
+            let landed = self.jumped_at.map_or(false, |t| self.leg_time - t > 0.25 && d.body.mode == Mode::Ground);
+            let arrived = leg.jump_within.is_none() && dist <= ARRIVE_M;
+            let gave_up = self.leg_time >= leg.timeout_s || d.stalled >= GIVE_UP_S;
+            if landed || arrived || gave_up {
+                self.idx += 1;
+                self.leg_time = 0.0;
+                self.jumped_at = None;
+                d.stalled = 0.0;
+                if self.idx >= self.legs.len() {
+                    self.finished = true;
+                    return None;
+                }
+                continue;
+            }
+            let t = d.traits();
+            let base = if leg.run { t.run_ms } else { t.walk_ms } * if leg.sneak { traverse::body::SNEAK_FACTOR } else { 1.0 };
+            let mag = (dist / (base * TICK).max(1e-4)).min(1.0);
+            let dir = if dist > 1e-5 { Vec2::new(dx / dist * mag, dy / dist * mag) } else { Vec2::default() };
+            let mut jump = false;
+            if let Some(w) = leg.jump_within {
+                if self.jumped_at.is_none() && dist <= w && d.body.mode == Mode::Ground {
+                    jump = true;
+                    self.jumped_at = Some(self.leg_time);
+                }
+            }
+            return Some(Input { dir, run: leg.run, sneak: leg.sneak, jump });
+        }
+    }
+
+    /// The end-of-run summary, one line.
+    pub fn summary(d: &Driver) -> String {
+        let c = d.counts;
+        format!(
+            "{}: {} transitions, jumps {} made / {} refused, squeezes {} made / {} refused, climbs {} made / {} refused, roster switches {}",
+            d.me().who.name,
+            c.transitions,
+            c.jumps,
+            c.jumps_refused,
+            c.squeezes,
+            c.squeezes_refused,
+            c.climbs,
+            c.climbs_refused,
+            c.switches
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use traverse::course::{course_map, Course};
+
+    fn run_script(name: &str) -> (Driver, Script, Course) {
+        let (map, course) = course_map();
+        let mut d = Driver::new(&map, Script::start(&course), Some(name), "raccoon").unwrap();
+        let mut s = Script::course(&course);
+        let mut n = 0;
+        while let Some(i) = s.input(&mut d, TICK) {
+            d.tick(i, TICK);
+            n += 1;
+            assert!(n < 60 * 85, "the script takes more than 85 s");
+        }
+        (d, s, course)
+    }
+
+    #[test]
+    fn squirrel_takes_the_whole_course() {
+        let (d, _, _) = run_script("Pip");
+        for l in &d.log {
+            println!("{l}");
+        }
+        let all = d.log.join("\n");
+        assert!(all.contains("transition ground -> fence"), "{all}");
+        assert!(all.contains("-> tree"), "{all}");
+        assert!(all.contains("alley jump"), "{all}");
+        assert!(all.contains("gait run -> sneak") || all.contains("gait walk -> sneak"), "{all}");
+        assert!(matches!(d.place, Place::Roof(_)), "ends on a roof: {:?}", d.place);
+        assert_eq!(d.counts.jumps_refused, 0);
+        assert_eq!(d.counts.squeezes_refused, 0);
+    }
+
+    #[test]
+    fn fat_raccoon_is_refused_the_jump_and_the_squeeze() {
+        let (d, _, _) = run_script("Biscuit");
+        for l in &d.log {
+            println!("{l}");
+        }
+        assert!(d.counts.jumps_refused >= 1, "{:?}", d.counts);
+        assert!(d.counts.squeezes_refused >= 1, "{:?}", d.counts);
+    }
+
+    #[test]
+    fn roster_switch_is_logged() {
+        let (map, course) = course_map();
+        let mut d = Driver::new(&map, Script::start(&course), Some("Biscuit"), "raccoon").unwrap();
+        d.switch_to(d.next_member());
+        assert_eq!(d.me().who.name, "Pip");
+        assert!(d.log.iter().any(|l| l.contains("roster switch: Biscuit -> Pip")), "{:?}", d.log);
+    }
+}
+
+#[cfg(test)]
+mod debug_tests {
+    use super::*;
+    use traverse::course::course_map;
+    #[test]
+    #[ignore]
+    fn trace() {
+        let (map, course) = course_map();
+        let mut d = Driver::new(&map, Script::start(&course), Some("Pip"), "raccoon").unwrap();
+        let mut s = Script::course(&course);
+        let mut n = 0;
+        while let Some(i) = s.input(&mut d, TICK) {
+            d.tick(i, TICK);
+            n += 1;
+            if d.clock > 22.5 && d.clock < 25.5 && n % 6 == 0 {
+                let p = d.body.pos;
+                println!("{:.2} ({:.2},{:.2},{:.2}) rel ({:.2},{:.2}) {:?}", d.clock, p.x, p.y, p.z, p.x - course.origin.x, p.y - course.origin.y, d.body.mode);
+            }
+        }
+    }
+}

@@ -4,7 +4,7 @@
 //!
 //! Usage: pest_heist [--seed N] [--species NAME] [--map NAME] [--log PATH]
 //!                   [--place preset:NAME|latlon:LAT,LON] [--cache-dir DIR] [--replay LOG] [--menu]
-//!                   [--sandbox [--free-cam] [--debug] [--size METRES] [--bbox S,W,N,E] [--at X,Y] [--heading DEG]]
+//!                   [--sandbox [--animal NAME] [--script course] [--reach] [--free-cam] [--debug] [--size METRES] [--bbox S,W,N,E] [--at X,Y] [--heading DEG]]
 //!                   [--menu-script STEPS]
 //!                   [--demo] [--quit-after SECS] [--hour H] [--gallery] [--overhead] (with --sandbox: top-down camera and route markers)
 //!                   [--screenshot DIR|FILE.png] [--headless --ticks N]
@@ -14,6 +14,7 @@ mod audio;
 mod blueprint;
 mod camera;
 mod demo;
+mod drive;
 mod engine;
 mod feel;
 mod gallery;
@@ -24,6 +25,7 @@ mod knowledge;
 mod lighting;
 mod menu;
 mod models;
+mod reach_view;
 mod route_markers;
 mod sandbox;
 #[cfg(test)]
@@ -97,8 +99,17 @@ pub struct Settings {
     pub stress: usize,
     /// Sandbox: extra screenshots (`--shot FILE.png@SECS`, repeatable).
     pub shots: Vec<(PathBuf, f32)>,
-    /// Sandbox: key presses injected at a time (`--press SECS:KEY`, repeatable; KEY is V, F, F3).
+    /// Sandbox: key presses injected at a time (`--press SECS:KEY`, repeatable; KEY is V, F, F3, TAB, G, L, O, SPACE).
     pub presses: Vec<(f32, KeyCode)>,
+    /// Sandbox: the roster individual to play (`--animal NAME`; default: the first of `--species`).
+    pub animal: Option<String>,
+    /// Sandbox: run a scripted route instead of the keyboard (`--script course`: the sandbox course).
+    pub script: Option<String>,
+    /// Sandbox: start with the reachable-surface view on (`--reach`; G toggles).
+    pub reach: bool,
+    /// Sandbox: a picture once the animal has rested on a place for half a second (`--shot-on PLACE:FILE.png`;
+    /// PLACE is ground, fence, roof or tree, with `@N` for the Nth time it gets there, e.g. `roof@2`).
+    pub shots_on: Vec<(String, PathBuf)>,
     /// Sandbox: build the map for this box (south, west, north, east, degrees) instead of a bundled map
     /// (`--bbox S,W,N,E`; the menu passes the box the player placed on the city map).
     pub bbox: Option<(f64, f64, f64, f64)>,
@@ -146,6 +157,10 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         stress: 0,
         shots: Vec::new(),
         presses: Vec::new(),
+        animal: None,
+        script: None,
+        reach: false,
+        shots_on: Vec::new(),
         bbox: None,
         menu_script: None,
     };
@@ -206,9 +221,32 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
                     "V" => KeyCode::KeyV,
                     "F" => KeyCode::KeyF,
                     "F3" => KeyCode::F3,
-                    _ => return Err(format!("--press: key '{k}' is not one of V, F, F3")),
+                    "TAB" => KeyCode::Tab,
+                    "G" => KeyCode::KeyG,
+                    "L" => KeyCode::KeyL,
+                    "O" => KeyCode::KeyO,
+                    "SPACE" => KeyCode::Space,
+                    _ => return Err(format!("--press: key '{k}' is not one of V, F, F3, TAB, G, L, O, SPACE")),
                 };
                 s.presses.push((t.parse().map_err(|_| "bad --press time")?, key));
+            }
+            "--animal" => s.animal = Some(val("--animal")?),
+            "--script" => {
+                let v = val("--script")?;
+                if v != "course" {
+                    return Err(format!("--script: '{v}' is not a script (the one there is: course)"));
+                }
+                s.script = Some(v);
+            }
+            "--reach" => s.reach = true,
+            "--shot-on" => {
+                let v = val("--shot-on")?;
+                let (place, file) = v.split_once(':').ok_or("--shot-on needs PLACE:FILE.png")?;
+                let (kind, nth) = place.split_once('@').unwrap_or((place, "1"));
+                if !["ground", "fence", "roof", "tree"].contains(&kind) || !nth.parse::<u32>().map_or(false, |n| n >= 1) {
+                    return Err(format!("--shot-on: place '{place}' is not one of ground, fence, roof, tree (optionally @N: the Nth time there)"));
+                }
+                s.shots_on.push((place.to_string(), PathBuf::from(file)));
             }
             "--bbox" => {
                 let v = val("--bbox")?;
@@ -238,10 +276,11 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         }
     }
     if (s.free_cam || s.debug || s.size != sandbox::DEFAULT_MAP_SIZE_M || s.at.is_some() || s.heading != 0.0 || s.bbox.is_some()
-        || s.style.is_some() || s.stress > 0 || !s.shots.is_empty() || !s.presses.is_empty())
+        || s.style.is_some() || s.stress > 0 || !s.shots.is_empty() || !s.presses.is_empty() || s.animal.is_some()
+        || s.script.is_some() || s.reach || !s.shots_on.is_empty())
         && !s.sandbox
     {
-        return Err("--free-cam, --debug, --size, --at, --heading, --bbox, --style, --stress, --shot and --press only apply with --sandbox".into());
+        return Err("--free-cam, --debug, --size, --at, --heading, --bbox, --style, --stress, --shot, --press, --animal, --script, --reach and --shot-on only apply with --sandbox".into());
     }
     if s.sandbox && (s.headless || s.gallery || s.replay.is_some() || s.place.is_some() || s.demo) {
         return Err("--sandbox cannot be combined with --headless, --gallery, --replay, --place or --demo".into());

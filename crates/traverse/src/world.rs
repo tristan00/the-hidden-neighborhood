@@ -276,6 +276,14 @@ impl World3D {
         })
     }
 
+    /// Trees whose crown (the canopy disc) covers `p`.
+    pub fn canopies_at(&self, p: Vec2) -> impl Iterator<Item = &TreeInfo> + '_ {
+        self.cell(p).iter().filter_map(move |it| match it {
+            Item::Tree(i) if dist(self.trees[*i as usize].pos, p) <= self.trees[*i as usize].crown_radius_m => Some(&self.trees[*i as usize]),
+            _ => None,
+        })
+    }
+
     /// Buildings whose wall is within `r` of `p`: (index, nearest wall point).
     pub fn walls_near(&self, p: Vec2, r: f32) -> impl Iterator<Item = (u32, Vec2)> + '_ {
         self.cell(p).iter().filter_map(move |it| {
@@ -367,8 +375,8 @@ impl World3D {
                 }
             }
         }
-        for tr in self.trees_near(p, 0.0) {
-            if dist(tr.pos, p) <= tr.crown_radius_m && tr.canopy_z() <= z + 0.05 {
+        for tr in self.canopies_at(p) {
+            if tr.canopy_z() <= z + 0.05 {
                 h = h.max(tr.canopy_z());
             }
         }
