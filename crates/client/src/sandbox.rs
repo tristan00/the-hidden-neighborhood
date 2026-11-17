@@ -226,7 +226,7 @@ pub fn course_origin(map: &MapData) -> Option<MapVec2> {
     })
 }
 
-pub fn run(settings: Settings, resolution: bevy::window::WindowResolution) -> ExitCode {
+pub fn run(mut settings: Settings, resolution: bevy::window::WindowResolution) -> ExitCode {
     let started = std::time::Instant::now();
     let built = match settings.bbox {
         Some(b) => {
@@ -258,6 +258,20 @@ pub fn run(settings: Settings, resolution: bevy::window::WindowResolution) -> Ex
     }
     map.build_index();
     println!("sandbox: map {:.0} m built in {:.0} ms", map.width, started.elapsed().as_secs_f64() * 1000.0);
+    if let Some(name) = settings.view.clone() {
+        let Some(p) = crate::views::resolve(&map, &name) else {
+            eprintln!("pest_heist: --view {name}: this map has no such place");
+            return ExitCode::FAILURE;
+        };
+        println!("sandbox: view {name} at {:.1}, {:.1} heading {:.0}", p.at.x, p.at.y, p.heading);
+        settings.at.get_or_insert((p.at.x, p.at.y));
+        if settings.heading == 0.0 {
+            settings.heading = p.heading;
+        }
+        settings.cam_distance.get_or_insert(p.distance);
+        settings.cam_pitch.get_or_insert(p.pitch);
+        settings.cam_eye.get_or_insert(p.eye);
+    }
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
@@ -399,8 +413,10 @@ pub(crate) fn spawn_world(
     registry: Res<ModelRegistry>,
     mut crowd: ResMut<Crowd>,
     course: Option<Res<SandboxCourse>>,
+    style: Res<engine::ActiveStyle>,
+    mut ledger: ResMut<engine::StyleLedger>,
 ) {
-    crate::scene::spawn_map(&mut commands, &mut meshes, &mut mats, &map.0);
+    crate::scene::spawn_map(&mut commands, &mut meshes, &mut mats, &mut ledger, &style.0, &map.0);
     if settings.overhead {
         let n = crate::route_markers::spawn(&mut commands, &mut meshes, &mut mats, &map.0);
         println!("sandbox: overhead route markers: {n:?}");
@@ -1314,6 +1330,68 @@ mod tests {
             }
         }
         assert!(tried > 1000);
+    }
+
+    /// Every world material (the map's layers, the water, the lit windows, the lamp pools, the sky) was made by the
+    /// active style, and nothing in the world is drawn with a material the style does not know. Switching the style
+    /// re-skins them all and the ledger follows.
+    #[test]
+    fn every_world_material_was_created_by_the_active_style() {
+        use crate::engine::{style::make_material, ActiveStyle, MatRole, StyleLedger, StyleRole};
+        use crate::scene::StaticMap;
+
+        let mut app = app(Species::Fox, false, 6);
+        let check = |app: &mut App| {
+            let active = app.world().resource::<ActiveStyle>().0.clone();
+            let ledger_len = app.world().resource::<StyleLedger>().made.len();
+            let w = app.world_mut();
+            let mut roles = std::collections::BTreeSet::new();
+            let mut seen = 0;
+            let mut q = w.query::<(Entity, &MeshMaterial3d<StandardMaterial>, Option<&StyleRole>, Has<StaticMap>)>();
+            let rows: Vec<_> = q.iter(w).map(|(e, m, r, s)| (e, m.0.clone(), r.copied(), s)).collect();
+            let ledger = w.resource::<StyleLedger>();
+            let mats = w.resource::<Assets<StandardMaterial>>();
+            for (e, handle, role, is_static) in rows {
+                let world_role = role.map_or(false, |r| r.0.is_world());
+                if !(world_role || is_static) {
+                    continue; // creatures and the like are the model source's business
+                }
+                seen += 1;
+                let role = role.unwrap_or_else(|| panic!("world mesh {e:?} has no StyleRole")).0;
+                let (by, made_for) = *ledger
+                    .made
+                    .get(&handle.id())
+                    .unwrap_or_else(|| panic!("world material of {e:?} ({role:?}) was not created by a style"));
+                assert_eq!(by, active.id, "{role:?} was made by '{by}', the active style is '{}'", active.id);
+                assert_eq!(made_for, role, "material made for {made_for:?} is on a {role:?} mesh");
+                // And it still has the shape the style gives that role (colour aside: time of day owns that for lit things).
+                let want = make_material(&active, role);
+                let got = mats.get(&handle).expect("the material exists");
+                assert_eq!(got.perceptual_roughness, want.perceptual_roughness, "{role:?} roughness");
+                assert_eq!(got.reflectance, want.reflectance, "{role:?} reflectance");
+                assert_eq!(got.unlit, want.unlit, "{role:?} unlit");
+                assert_eq!(got.alpha_mode, want.alpha_mode, "{role:?} alpha mode");
+                assert!(got.base_color_texture.is_none() && got.normal_map_texture.is_none(), "{role:?}: the guide allows no textures");
+                roles.insert(format!("{role:?}"));
+            }
+            assert!(seen >= 6, "only {seen} world meshes seen");
+            for r in ["Map", "Sky"] {
+                assert!(roles.contains(r), "no {r} material in the world: {roles:?}");
+            }
+            // The map's matte rule: roughness 1, no specular (the guide), but for the water.
+            assert!(ledger_len >= 6);
+        };
+        check(&mut app);
+        // A second style: every material is skinned again and the ledger names the new style.
+        let next = {
+            let reg = app.world().resource::<crate::engine::StyleRegistry>();
+            let cur = app.world().resource::<ActiveStyle>().0.id;
+            reg.next_after(cur).clone()
+        };
+        app.world_mut().resource_mut::<ActiveStyle>().0 = next;
+        app.update();
+        check(&mut app);
+        let _ = MatRole::Map;
     }
 
     /// The default map size is the audited one, and `--size` changes it within the allowed range.

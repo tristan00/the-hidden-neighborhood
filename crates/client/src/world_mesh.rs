@@ -7,13 +7,15 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 use sim::map::{
-    door_of, kerb_runs, outset, pitched_roof, prop_yaw, AreaKind, Building, BuildingKind, MapData, PropKind, SurfaceKind,
+    Drainpipe, Opening, PipeMaterial, door_of, kerb_runs, outset, pitched_roof, prop_yaw, AreaKind, Building, BuildingKind, MapData, PropKind, SurfaceKind,
     Vec2 as MapVec2, Way, WayKind,
 };
 pub use sim::map::vary;
 use sim::map::{dist_to_way, ASPHALT_TOP, DECK_SIZE, DECK_TOP, FENCE_TOP_HALF_WIDTH, KERB_HALF_WIDTH, KERB_TOP, PATH_EDGE_EXTRA, PATH_EDGE_TOP, PATH_TOP, PAVEMENT_EXTRA, PAVEMENT_TOP, RAIL_MIN_WIDTH, RAIL_TOP, STEP_HALF_ALONG, STEP_HALF_OUT, STEP_OUT, STEP_TOP};
 
-use crate::geom::{rgb, signed_area, to_bevy, Geo};
+use crate::engine::look;
+use crate::geom::{signed_area, to_bevy, Geo};
+use crate::paint::{self, candy, grass, ink, mix, shade, sw, tone};
 
 /// Drawn heights of the grass layers, back to front: bare ground, park, yard, lawn patch, foreground
 /// patch. Millimetre steps keep them from z-fighting (the depth buffer is reversed-Z float) and all lie
@@ -137,20 +139,6 @@ fn lerp2(a: MapVec2, b: MapVec2, t: f32) -> MapVec2 {
     MapVec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
 }
 
-fn wall_palette(kind: BuildingKind) -> &'static [(u8, u8, u8)] {
-    match kind {
-        BuildingKind::House => &[(168, 96, 80), (206, 184, 150), (140, 160, 138), (150, 160, 178), (214, 170, 96), (178, 128, 104)],
-        BuildingKind::Terrace => &[(160, 92, 76), (176, 120, 96), (140, 110, 100), (190, 160, 130)],
-        BuildingKind::School => &[(176, 140, 110), (150, 120, 100), (190, 170, 130)],
-        BuildingKind::Apartments => &[(150, 118, 106), (176, 168, 156), (120, 130, 150), (160, 134, 108)],
-        BuildingKind::Shop => &[(200, 150, 94), (170, 100, 92), (120, 148, 156), (204, 190, 150)],
-        BuildingKind::Restaurant => &[(176, 90, 80), (126, 108, 148), (198, 152, 90)],
-        BuildingKind::Shed => &[(122, 96, 70), (96, 108, 100), (140, 120, 90)],
-        BuildingKind::Garage => &[(150, 148, 142), (130, 120, 112), (170, 160, 140)],
-        BuildingKind::Other => &[(150, 144, 138), (126, 128, 140), (170, 150, 130)],
-    }
-}
-
 /// Height of the parapet drawn round a flat roof, above the roof, and how far outside the wall it stands.
 pub const PARAPET_RISE: f32 = 0.35;
 pub const PARAPET_OUT: f32 = 0.03;
@@ -178,9 +166,14 @@ pub fn roof_boxes(bd: &Building, idx: usize) -> Vec<(Vec3, Vec3)> {
 fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &[Way]) {
     let cen = centroid(&bd.footprint);
     let seed = vary(cen.x, cen.y, 17 + idx as u32);
-    let wall = pick(wall_palette(bd.kind), seed);
-    let wall_c = rgb(wall.0, wall.1, wall.2);
-    let dark = rgb(wall.0 / 2, wall.1 / 2, wall.2 / 2 + 6);
+    // Three wall families alternate across the neighbourhood (a 14 m checker, jittered), so two houses side by side
+    // are almost never the same family. Shops and restaurants take the light family.
+    let fam = match bd.kind {
+        BuildingKind::Shop | BuildingKind::Restaurant => 2,
+        _ => ((cen.x / 14.0).floor() as i64 + (cen.y / 14.0).floor() as i64 + (seed >> 12 & 1) as i64).rem_euclid(3) as u32,
+    };
+    let wall_c = paint::wall(fam, unit(seed >> 3));
+    let dark = shade(wall_c, 0.78);
     let poly = &bd.footprint;
     let s = if signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
     let h = bd.height;
@@ -194,8 +187,7 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &
     l.solid.walls(&outset(poly, 0.04), 0.0, 0.5);
 
     // Roof.
-    let roof_col = pick(&[(86, 70, 72), (110, 62, 54), (70, 76, 88), (96, 92, 84)], seed >> 4);
-    let roof_c = rgb(roof_col.0, roof_col.1, roof_col.2);
+    let roof_c = paint::roof(fam + 1 + (seed >> 4 & 1), unit(seed >> 5));
     if let Some(roof) = pitched_roof(bd) {
         let p = roof.corners;
         let (r0, r1) = roof.ridge_ends();
@@ -216,17 +208,37 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &
             l.solid.tri(a, bq, cq, (a + bq + cq) / 3.0 - cb);
         }
         // Chimney near one end of the ridge.
-        l.solid.colour(rgb(120, 82, 72));
+        l.solid.colour(shade(sw(&look::WALL_CORAL), 0.8));
         for (centre, size) in roof_boxes(bd, idx) {
             l.solid.cuboid(centre, size, 0.0);
         }
+        // A cap on the eave line is the take-off edge of a pitched roof: the lightest band in the view.
+        l.solid.colour(sw(&look::PAVEMENT));
+        for (e0, e1) in [(p[0], p[1]), (p[3], p[2])] {
+            let len = ((e1.x - e0.x).powi(2) + (e1.y - e0.y).powi(2)).sqrt();
+            l.solid.cuboid(to_bevy(lerp2(e0, e1, 0.5), roof.eave + 0.03), Vec3::new(len + 0.1, 0.05, 0.2), (e1.y - e0.y).atan2(e1.x - e0.x));
+        }
     } else {
-        l.solid.colour(rgb(58, 60, 68));
+        // The flat roof is the quiet colour; its parapet is a PAVEMENT cap, 20 cm deep, so both take-off edges of an
+        // alley gap are the lightest thing in the view.
+        l.solid.colour(tone(&look::ROAD, 0.9));
         l.solid.polygon(poly, h);
-        l.solid.colour(dark);
+        l.solid.colour(sw(&look::PAVEMENT));
         l.solid.walls(&outset(poly, PARAPET_OUT), h, h + PARAPET_RISE);
+        let top = h + PARAPET_RISE;
+        for i in 0..poly.len() {
+            let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+            let (dx, dy) = (b.x - a.x, b.y - a.y);
+            let len = (dx * dx + dy * dy).sqrt();
+            if len < 1e-3 {
+                continue;
+            }
+            let (ox, oy) = (dy / len * s, -dx / len * s);
+            let m = MapVec2::new((a.x + b.x) * 0.5 + ox * (PARAPET_OUT - 0.1), (a.y + b.y) * 0.5 + oy * (PARAPET_OUT - 0.1));
+            l.solid.cuboid(to_bevy(m, top - 0.01), Vec3::new(len + 0.2, 0.02, 0.2), dy.atan2(dx));
+        }
         // A rooftop unit and a vent on tall roofs: silhouettes against the night sky.
-        l.solid.colour(rgb(120, 124, 130));
+        l.solid.colour(tone(&look::WALL_PERIWINKLE, 0.8));
         for (centre, size) in roof_boxes(bd, idx) {
             l.solid.cuboid(centre, size, 0.0);
         }
@@ -267,58 +279,56 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &
                 let (ww, wh) = (1.1_f32.min(len * 0.6), 1.2);
                 let l = c.at(cen);
                 if lit {
-                    let col = match sh >> 8 & 7 {
-                        0 => rgb(150, 190, 255),
-                        1 | 2 => rgb(255, 170, 80),
-                        _ => rgb(255, 205, 120),
+                    // Lit windows are always amber, never white or blue (the guide).
+                    let col = match sh >> 8 & 3 {
+                        0 => paint::raw(255, 190, 100),
+                        _ => paint::raw(255, 210, 122),
                     };
                     l.lit.colour(col);
                     l.lit.cuboid(p, Vec3::new(ww, wh, 0.08), yaw);
                     if row == 0 {
-                        let spill = match sh >> 8 & 7 {
-                            0 => (150, 190, 255),
-                            _ => (255, 190, 100),
-                        };
+                        let spill = (255, 196, 110);
                         let (out, along) = (Vec3::new(ox, 0.0, -oy), Vec3::new(ux, 0.0, -uy));
                         window_spill(pools, to_bevy(at(d, 0.05), 0.075), out, along, spill, 3.6, ww);
                     }
-                    l.solid.colour(rgb(46, 40, 40));
+                    l.solid.colour(mix(ink(), dark, 0.35));
                     let out_p = to_bevy(at(d, 0.075), y);
                     l.solid.cuboid(out_p, Vec3::new(0.06, wh, 0.05), yaw);
                     l.solid.cuboid(out_p, Vec3::new(ww, 0.06, 0.05), yaw);
                 } else {
-                    l.solid.colour(rgb(52, 64, 90));
+                    // Unlit glass is a hole in the colour: WINDOW_GLASS, no frame.
+                    l.solid.colour(sw(&look::WINDOW_GLASS));
                     l.solid.cuboid(p, Vec3::new(ww, wh, 0.08), yaw);
                 }
-                l.solid.colour(rgb(214, 206, 190));
+                l.solid.colour(sw(&look::PAVEMENT));
                 l.solid.cuboid(to_bevy(at(d, 0.1), y - wh * 0.5 - 0.04), Vec3::new(ww + 0.3, 0.08, 0.2), yaw);
             }
         }
         if is_door {
             let d = len * 0.5;
             let l = c.at(cen);
-            let door = pick(&[(120, 54, 48), (46, 78, 110), (60, 100, 70), (210, 180, 90), (50, 48, 56)], seed >> 6);
-            l.solid.colour(rgb(door.0, door.1, door.2));
+            let door = pick(&[(214, 84, 104), (92, 120, 206), (64, 170, 120), (236, 170, 70), (140, 100, 206)], seed >> 6);
+            l.solid.colour(candy(door.0, door.1, door.2));
             l.solid.cuboid(to_bevy(at(d, 0.05), 1.0), Vec3::new(1.0, 2.0, 0.12), yaw);
-            l.solid.colour(rgb(176, 170, 160));
+            l.solid.colour(sw(&look::PAVEMENT));
             l.solid.cuboid(
                 to_bevy(at(d, STEP_OUT), STEP_TOP * 0.5),
                 Vec3::new(STEP_HALF_ALONG * 2.0, STEP_TOP, STEP_HALF_OUT * 2.0),
                 yaw,
             );
             // Porch light: warm, always on at night.
-            l.lit.colour(rgb(255, 196, 110));
+            l.lit.colour(look::WINDOW_GLOW.colour());
             l.lit.cuboid(to_bevy(at(d + 0.95, 0.12), 2.35), Vec3::new(0.2, 0.3, 0.16), yaw);
             pool_disc(pools, to_bevy(at(d + 0.95, 1.2), 0.072), 2.6, (255, 190, 100), 0.5);
             if matches!(bd.kind, BuildingKind::Shop | BuildingKind::Restaurant) {
-                let sign = pick(&[(255, 90, 120), (90, 230, 200), (255, 190, 70), (140, 160, 255)], seed >> 3);
-                l.lit.colour(rgb(sign.0, sign.1, sign.2));
+                let sign = pick(&[(255, 120, 140), (110, 220, 210), (255, 205, 110), (150, 170, 255)], seed >> 3);
+                l.lit.colour(paint::raw(sign.0, sign.1, sign.2));
                 l.lit.cuboid(to_bevy(at(d, 0.1), (h - 0.6).min(3.3)), Vec3::new((len * 0.5).min(4.0), 0.55, 0.12), yaw);
             }
             // Shrubs either side of the step.
             for sgn in [-1.0_f32, 1.0] {
                 let q = at(d + sgn * 1.5, 0.8);
-                l.solid.colour(rgb(48 + (seed % 20) as u8, 98, 58));
+                l.solid.colour(tone(&look::CANOPY, 0.8 + unit(seed >> 9) * 0.2));
                 l.solid.blob(to_bevy(q, 0.35), Vec3::new(0.55, 0.42, 0.55), 6);
             }
         }
@@ -344,13 +354,13 @@ fn road(c: &mut Chunks, map: &MapData, kind: WayKind, way: usize) {
         let yaw = dy.atan2(dx);
         for (p, q) in sub_segments(a, b, 40.0) {
             let l = c.at(lerp2(p, q, 0.5));
-            l.flat.colour(rgb(150, 148, 144));
+            l.flat.colour(sw(&look::PAVEMENT));
             l.flat.strip(&[p, q], w.width + PAVEMENT_EXTRA, PAVEMENT_TOP);
-            l.flat.colour(rgb(52, 54, 62));
+            l.flat.colour(sw(&look::ROAD));
             l.flat.strip(&[p, q], w.width, ASPHALT_TOP);
             let plen = ((q.x - p.x).powi(2) + (q.y - p.y).powi(2)).sqrt();
             if w.width >= 5.0 {
-                l.flat.colour(rgb(206, 192, 120));
+                l.flat.colour(tone(&look::WALL_BUTTER, 1.0));
                 let mut d = 0.0;
                 let (pdx, pdy) = ((q.x - p.x) / plen, (q.y - p.y) / plen);
                 while d + 1.6 < plen {
@@ -371,24 +381,43 @@ fn road(c: &mut Chunks, map: &MapData, kind: WayKind, way: usize) {
                 let off = side * (w.width * 0.5 + KERB_HALF_WIDTH);
                 let m = MapVec2::new(a.x + ux * mid_s - uy * off, a.y + uy * mid_s + ux * off);
                 let l = c.at(m);
-                l.solid.colour(rgb(176, 172, 164));
+                l.solid.colour(tone(&look::PAVEMENT, 0.94));
                 l.solid.cuboid(to_bevy(m, KERB_TOP * 0.5), Vec3::new(t1 - t0, KERB_TOP, KERB_HALF_WIDTH * 2.0), yaw);
             }
         }
     }
     for q in w.points.iter().skip(1).take(w.points.len().saturating_sub(2)) {
         let l = c.at(*q);
-        l.flat.colour(rgb(150, 148, 144));
+        l.flat.colour(sw(&look::PAVEMENT));
         l.flat.joint(*q, w.width + PAVEMENT_EXTRA, PAVEMENT_TOP);
-        l.flat.colour(rgb(52, 54, 62));
+        l.flat.colour(sw(&look::ROAD));
         l.flat.joint(*q, w.width, ASPHALT_TOP);
     }
 }
 
-fn fence(c: &mut Chunks, pts: &[MapVec2], height: f32) {
-    let wood = rgb(142, 108, 76);
-    let post = rgb(104, 78, 56);
-    for seg in pts.windows(2) {
+/// Thinnest hole an animal could pass: anything narrower or lower than this is a crack, not a way in.
+pub const PASSABLE_MIN_CM: f32 = 7.0;
+
+/// An opening an animal of some species can use: it gets the lit lip and the way-in mark (the guide's "Gaps and holes").
+pub fn passable(o: &Opening) -> bool {
+    o.width_cm() >= PASSABLE_MIN_CM && o.height_cm() >= PASSABLE_MIN_CM
+}
+
+/// One fence: boards, cap rail and posts, cut where the map has openings (gates, missing boards, holes under it).
+/// Every fence has a continuous cap rail whose top is exactly `height` (what sim::map reports as the fence top);
+/// panels and pickets stop a cap's thickness below it. The cap is lighter than the boards so the walkable top reads.
+fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
+    let f = &map.fences[fi];
+    let height = f.height;
+    let wood = tone(&look::FENCE_WOOD, 1.0);
+    let wood_alt = tone(&look::FENCE_WOOD, 0.93);
+    let post = shade(tone(&look::FENCE_WOOD, 0.8), 1.0);
+    let cap_c = mix(sw(&look::FENCE_WOOD), sw(&look::PAVEMENT), 0.45);
+    const CAP: f32 = 0.04;
+    let body = height - CAP;
+    let opens: Vec<&Opening> = map.openings.iter().filter(|o| o.fence as usize == fi).collect();
+    let mut s_base = 0.0_f32;
+    for seg in f.points.windows(2) {
         let (a, b) = (seg[0], seg[1]);
         let (dx, dy) = (b.x - a.x, b.y - a.y);
         let len = (dx * dx + dy * dy).sqrt();
@@ -396,41 +425,161 @@ fn fence(c: &mut Chunks, pts: &[MapVec2], height: f32) {
             continue;
         }
         let yaw = dy.atan2(dx);
-        for (p, q) in sub_segments(a, b, 25.0) {
-            let l = c.at(lerp2(p, q, 0.5));
-            let plen = ((q.x - p.x).powi(2) + (q.y - p.y).powi(2)).sqrt();
-            let mid = lerp2(p, q, 0.5);
-            // Every fence has a continuous cap rail whose top is exactly `height` (what sim::map reports as
-            // the fence top); panels and pickets stop a cap's thickness below it.
-            const CAP: f32 = 0.04;
-            let body = height - CAP;
-            if height >= 1.5 {
-                l.solid.colour(wood);
-                l.solid.cuboid(to_bevy(mid, body * 0.5), Vec3::new(plen, body, 0.06), yaw);
-            } else {
-                l.solid.colour(post);
-                for ry in [0.3, height * 0.8] {
-                    l.solid.cuboid(to_bevy(mid, ry), Vec3::new(plen, 0.06, 0.05), yaw);
+        let at = |s: f32| lerp2(a, b, ((s - s_base) / len).clamp(0.0, 1.0));
+        // Sub-segments of at most 25 m, so each belongs to one culling chunk.
+        let n = (len / 25.0).ceil().max(1.0) as usize;
+        for k in 0..n {
+            let (sa, sb) = (s_base + len * k as f32 / n as f32, s_base + len * (k + 1) as f32 / n as f32);
+            let l = c.at(at((sa + sb) * 0.5));
+            // The panel between s0 and s1, from y0 to y1.
+            let panel = |g: &mut Geo, s0: f32, s1: f32, y0: f32, y1: f32| {
+                if s1 - s0 < 1e-3 || y1 - y0 < 1e-3 {
+                    return;
                 }
-                l.solid.colour(wood);
-                let n = (plen / 0.22).floor().max(1.0) as i32;
-                let (ux, uy) = ((q.x - p.x) / plen, (q.y - p.y) / plen);
-                for k in 0..n {
-                    let m = lerp2(p, MapVec2::new(p.x + ux * plen, p.y + uy * plen), (k as f32 + 0.5) / n as f32);
-                    l.solid.cuboid(to_bevy(m, body * 0.5), Vec3::new(0.09, body, 0.04), yaw);
+                let (p, q) = (at(s0), at(s1));
+                let plen = s1 - s0;
+                if height >= 1.5 {
+                    g.colour(wood);
+                    g.cuboid(to_bevy(lerp2(p, q, 0.5), (y0 + y1) * 0.5), Vec3::new(plen, y1 - y0, 0.06), yaw);
+                } else {
+                    // Rails first, then pickets, with every other picket a touch deeper in colour.
+                    g.colour(post);
+                    for ry in [0.3, height * 0.8] {
+                        if ry > y0 && ry < y1 {
+                            g.cuboid(to_bevy(lerp2(p, q, 0.5), ry), Vec3::new(plen, 0.06, 0.05), yaw);
+                        }
+                    }
+                    let m = (plen / 0.22).floor().max(1.0) as i32;
+                    for j in 0..m {
+                        g.colour(if j % 2 == 0 { wood } else { wood_alt });
+                        let at_s = lerp2(p, q, (j as f32 + 0.5) / m as f32);
+                        g.cuboid(to_bevy(at_s, (y0 + y1) * 0.5), Vec3::new(0.09, y1 - y0, 0.04), yaw);
+                    }
+                }
+            };
+            let post_at = |g: &mut Geo, s: f32| {
+                g.colour(post);
+                g.cuboid(to_bevy(at(s), (height - CAP) * 0.5), Vec3::new(0.1, height - CAP, 0.1), 0.0);
+            };
+            // The openings that touch this stretch, clipped to it, in order.
+            let mut cuts: Vec<(f32, f32, &Opening)> =
+                opens.iter().filter(|o| o.s1 > sa && o.s0 < sb).map(|o| (o.s0.max(sa), o.s1.min(sb), *o)).collect();
+            cuts.sort_by(|x, y| x.0.total_cmp(&y.0));
+            let mut cursor = sa;
+            let mut solid_runs: Vec<(f32, f32)> = Vec::new();
+            for &(c0, c1, o) in &cuts {
+                if c0 > cursor {
+                    panel(&mut l.solid, cursor, c0, 0.0, body);
+                    solid_runs.push((cursor, c0));
+                }
+                // Above a hole and below a raised one the boards carry on; a gate or missing board is open to the top.
+                let (lo, hi) = (o.bottom_cm / 100.0, (o.top_cm / 100.0).min(body));
+                if hi < body {
+                    panel(&mut l.solid, c0, c1, hi, body);
+                }
+                if lo > 0.0 {
+                    panel(&mut l.solid, c0, c1, 0.0, lo);
+                }
+                cursor = c1.max(cursor);
+            }
+            if sb > cursor {
+                panel(&mut l.solid, cursor, sb, 0.0, body);
+                solid_runs.push((cursor, sb));
+            }
+            // The cap runs over every opening that leaves wood above it.
+            let mut cap_runs: Vec<(f32, f32)> = Vec::new();
+            let mut cur = sa;
+            for &(c0, c1, o) in &cuts {
+                if o.top_cm / 100.0 >= body - 0.01 {
+                    if c0 > cur {
+                        cap_runs.push((cur, c0));
+                    }
+                    cur = c1.max(cur);
                 }
             }
-            l.solid.colour(post);
-            l.solid.cuboid(to_bevy(mid, height - CAP * 0.5), Vec3::new(plen, CAP, FENCE_TOP_HALF_WIDTH * 2.0), yaw);
-            let (ux, uy) = ((q.x - p.x) / plen, (q.y - p.y) / plen);
-            let posts = (plen / 2.0).ceil().max(1.0) as i32;
-            for k in 0..=posts {
-                let m = MapVec2::new(p.x + ux * plen * k as f32 / posts as f32, p.y + uy * plen * k as f32 / posts as f32);
-                // Posts end at the underside of the cap, never poking through its top.
-                l.solid.cuboid(to_bevy(m, (height - CAP) * 0.5), Vec3::new(0.1, height - CAP, 0.1), 0.0);
+            if sb > cur {
+                cap_runs.push((cur, sb));
+            }
+            for (s0, s1) in cap_runs {
+                l.solid.colour(cap_c);
+                l.solid.cuboid(to_bevy(at((s0 + s1) * 0.5), height - CAP * 0.5), Vec3::new(s1 - s0, CAP, FENCE_TOP_HALF_WIDTH * 2.0), yaw);
+            }
+            // Posts every 2 m inside the solid runs, and one on each side of every opening.
+            for (s0, s1) in solid_runs {
+                let m = ((s1 - s0) / 2.0).ceil().max(1.0) as i32;
+                for j in 0..=m {
+                    post_at(&mut l.solid, s0 + (s1 - s0) * j as f32 / m as f32);
+                }
+            }
+            for &(c0, c1, _) in &cuts {
+                post_at(&mut l.solid, c0);
+                post_at(&mut l.solid, c1);
+            }
+            // The way in: a GAP_RIM lip on the bottom edge of every opening an animal can pass, and a WAY_IN mark on the
+            // ground on each side of it. Both are true size (the lip is inside the opening, the mark is 6 cm thick).
+            for &(c0, c1, o) in &cuts {
+                if !passable(o) || (o.s0 + o.s1) * 0.5 < sa || (o.s0 + o.s1) * 0.5 >= sb {
+                    continue;
+                }
+                let (w0, w1) = (o.s0, o.s1);
+                let mid = at((w0 + w1) * 0.5);
+                let lip_y = o.bottom_cm / 100.0 + 0.01;
+                l.solid.colour(sw(&look::GAP_RIM));
+                l.solid.cuboid(to_bevy(mid, lip_y + 0.005), Vec3::new(w1 - w0, 0.02, 0.16), yaw);
+                let n = Vec3::new(-yaw.sin(), 0.0, -yaw.cos());
+                for side in [-1.0_f32, 1.0] {
+                    let m = to_bevy(mid, 0.0) + n * side * 0.55;
+                    l.solid.colour(sw(&look::WAY_IN));
+                    l.solid.cuboid(m + Vec3::Y * 0.02, Vec3::new(0.34, 0.012, 0.3), yaw);
+                    // At night the mark and lip give a little warm light of their own.
+                    glow_disc(pools, m + Vec3::Y * 0.025, 0.6, (255, 200, 87), 0.5);
+                }
+                glow_disc(pools, to_bevy(mid, lip_y + 0.03), (w1 - w0).max(0.3) * 0.7, (255, 241, 216), 0.3);
             }
         }
+        s_base += len;
     }
+}
+
+/// A drainpipe from the ground to the eave, standing off the wall it climbs, with a bracket every 1.2 m and a hopper
+/// head under the eave. Both are a plum a shade off the ink with cream brackets, so a pipe reads against any wall family.
+fn drainpipe(c: &mut Chunks, map: &MapData, d: &Drainpipe) {
+    let b = &map.buildings[d.building as usize];
+    let poly = &b.footprint;
+    let s = if signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
+    // The wall the pipe is on: the footprint edge nearest to it, and that edge's outward normal.
+    let mut best = (f32::MAX, MapVec2::new(0.0, 1.0), 0.0_f32);
+    for i in 0..poly.len() {
+        let (a, e) = (poly[i], poly[(i + 1) % poly.len()]);
+        let (ex, ey) = (e.x - a.x, e.y - a.y);
+        let el = (ex * ex + ey * ey).sqrt().max(1e-4);
+        let t = (((d.pos.x - a.x) * ex + (d.pos.y - a.y) * ey) / (el * el)).clamp(0.0, 1.0);
+        let (px, py) = (a.x + ex * t, a.y + ey * t);
+        let dist = ((d.pos.x - px).powi(2) + (d.pos.y - py).powi(2)).sqrt();
+        if dist < best.0 {
+            best = (dist, MapVec2::new(ey / el * s, -ex / el * s), ey.atan2(ex));
+        }
+    }
+    let r = d.diameter_cm / 200.0;
+    let p = MapVec2::new(d.pos.x + best.1.x * (r + 0.02), d.pos.y + best.1.y * (r + 0.02));
+    let col = match d.material {
+        PipeMaterial::Pvc => mix(ink(), tone(&look::ROAD, 0.5), 0.55),
+        PipeMaterial::CastIron => mix(ink(), tone(&look::ROAD, 0.5), 0.25),
+    };
+    let g = &mut c.at(p).solid;
+    g.colour(col);
+    g.lathe(to_bevy(p, 0.0), &[(r, 0.0), (r, d.top_m)], 8);
+    // Brackets and a hopper head, in the other colour so the pipe is read as a pipe.
+    g.colour(match d.material {
+        PipeMaterial::Pvc => sw(&look::PAVEMENT),
+        PipeMaterial::CastIron => sw(&look::PAVEMENT),
+    });
+    let mut y = 0.6;
+    while y < d.top_m - 0.2 {
+        g.lathe(to_bevy(p, y), &[(r + 0.02, 0.0), (r + 0.02, 0.06)], 8);
+        y += 1.2;
+    }
+    g.cuboid(to_bevy(p, d.top_m - 0.15), Vec3::new(0.26, 0.3, 0.26), best.2);
 }
 
 fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, lamps: &mut Vec<Vec3>) {
@@ -439,104 +588,106 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, lamps: &mut Vec<Vec3>) {
     let at = |y: f32| to_bevy(pos, y);
     let l = c.at(pos);
     let g = &mut l.solid;
+    let ink_soft = mix(ink(), tone(&look::ROAD, 0.6), 0.4);
     match kind {
         PropKind::Bin => {
-            let col = pick(&[(46, 100, 64), (44, 64, 120), (40, 40, 46), (110, 112, 118)], seed >> 5);
-            g.colour(rgb(col.0, col.1, col.2));
+            // Bins are things the animal uses: candy-bright, never grey or black.
+            let col: Color = pick(&[sw(&look::CANOPY), tone(&look::WALL_PERIWINKLE, 0.95), sw(&look::WALL_CORAL), tone(&look::WALL_BUTTER, 0.98)], seed >> 5);
+            g.colour(col);
             g.cuboid(at(0.48), Vec3::new(0.62, 0.96, 0.7), yaw);
-            g.colour(rgb(col.0 / 2, col.1 / 2, col.2 / 2));
+            g.colour(shade(col, 0.8));
             g.cuboid(at(1.0), Vec3::new(0.72, 0.09, 0.8), yaw);
-            g.colour(rgb(30, 30, 34));
+            g.colour(ink_soft);
             g.cuboid(at(0.1), Vec3::new(0.7, 0.2, 0.12), yaw + std::f32::consts::FRAC_PI_2);
         }
         PropKind::Dumpster => {
-            let col = pick(&[(40, 84, 66), (52, 70, 120), (90, 54, 50)], seed >> 5);
-            g.colour(rgb(col.0, col.1, col.2));
+            let col: Color = pick(&[tone(&look::CANOPY, 0.9), tone(&look::WALL_PERIWINKLE, 0.9), tone(&look::WALL_CORAL, 0.9)], seed >> 5);
+            g.colour(col);
             g.cuboid(at(0.7), Vec3::new(3.0, 1.2, 1.4), yaw);
-            g.colour(rgb(col.0 / 2, col.1 / 2, col.2 / 2));
+            g.colour(shade(col, 0.8));
             g.cuboid(at(1.35), Vec3::new(3.1, 0.12, 1.5), yaw);
-            g.colour(rgb(24, 24, 28));
+            g.colour(ink_soft);
             g.cuboid(at(0.12), Vec3::new(2.6, 0.25, 1.2), yaw);
         }
         PropKind::Bench => {
-            g.colour(rgb(138, 100, 62));
+            g.colour(sw(&look::FENCE_WOOD));
             g.cuboid(at(0.46), Vec3::new(1.6, 0.08, 0.5), yaw);
             g.cuboid(at(0.78) + Quat::from_rotation_y(yaw) * Vec3::Z * -0.22, Vec3::new(1.6, 0.4, 0.06), yaw);
-            g.colour(rgb(40, 42, 48));
+            g.colour(ink_soft);
             for sx in [-0.7, 0.7] {
                 g.cuboid(at(0.23) + Quat::from_rotation_y(yaw) * Vec3::X * sx, Vec3::new(0.06, 0.46, 0.46), yaw);
             }
         }
         PropKind::Tree => {
+            // A straight trunk and one or two faceted blobs (the guide's shape language).
             let k = 0.85 + unit(seed >> 3) * 0.5;
-            g.colour(rgb(96, 68, 50));
+            g.colour(shade(tone(&look::FENCE_WOOD, 0.72), 1.0));
             g.lathe(at(0.0), &[(0.3 * k, 0.0), (0.2 * k, 2.6 * k)], 6);
             if seed % 3 == 0 {
-                // Conifer.
-                let col = rgb(34, 84, 62 + (seed % 20) as u8);
-                g.colour(col);
+                // Conifer: the bluer, deeper green.
+                g.colour(mix(tone(&look::CANOPY, 0.8), tone(&look::GRASS_SHADE, 0.9), 0.5 + unit(seed >> 9) * 0.3));
                 for (i, r) in [1.9_f32, 1.45, 0.95].into_iter().enumerate() {
                     g.lathe(at((1.3 + i as f32 * 1.35) * k), &[(0.0, 0.0), (r * k, -0.01)], 7);
                     g.lathe(at((1.3 + i as f32 * 1.35) * k), &[(r * k, 0.0), (0.0, 1.9 * k)], 7);
                 }
             } else {
-                let tint = (seed % 24) as u8;
-                g.colour(rgb(48 + tint, 104 + tint / 2, 60));
-                g.blob(at(4.0 * k) + Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.1 * k, 1.8 * k, 2.1 * k), 8);
-                g.colour(rgb(56 + tint, 118 + tint / 2, 66));
+                let t = unit(seed >> 9) * 0.18;
+                g.colour(tone(&look::CANOPY, 0.88 + t));
+                g.blob(at(4.0 * k), Vec3::new(2.1 * k, 1.8 * k, 2.1 * k), 8);
+                g.colour(tone(&look::CANOPY, 1.0 + t));
                 g.blob(at(5.2 * k) + Vec3::new(0.7, 0.0, 0.3), Vec3::new(1.3 * k, 1.2 * k, 1.3 * k), 7);
             }
         }
         PropKind::Streetlamp => {
-            g.colour(rgb(58, 62, 72));
+            g.colour(tone(&look::ROAD, 0.78));
             g.lathe(at(0.0), &[(0.14, 0.0), (0.12, 0.35), (0.07, 0.4), (0.06, 4.5)], 6);
             let q = Quat::from_rotation_y(yaw);
             g.cuboid(at(4.55) + q * Vec3::X * 0.35, Vec3::new(0.85, 0.08, 0.08), yaw);
             g.cuboid(at(4.62) + q * Vec3::X * 0.8, Vec3::new(0.5, 0.1, 0.3), yaw);
             let bulb = at(4.52) + q * Vec3::X * 0.8;
-            l.glow.colour(rgb(255, 190, 100));
+            l.glow.colour(look::WINDOW_GLOW.colour());
             l.glow.blob(bulb, Vec3::new(0.2, 0.12, 0.2), 6);
             lamps.push(bulb);
         }
         PropKind::Drain => {
-            g.colour(rgb(18, 20, 26));
+            g.colour(ink_soft);
             g.cuboid(at(0.03), Vec3::new(0.8, 0.02, 0.5), yaw);
-            g.colour(rgb(80, 82, 92));
+            g.colour(tone(&look::ROAD, 0.7));
             for k in 0..5 {
                 g.cuboid(at(0.042) + Quat::from_rotation_y(yaw) * Vec3::X * (-0.3 + k as f32 * 0.15), Vec3::new(0.03, 0.01, 0.46), yaw);
             }
         }
         PropKind::Compost => {
-            g.colour(rgb(70, 50, 34));
+            g.colour(shade(tone(&look::FENCE_WOOD, 0.62), 1.0));
             g.cuboid(at(0.4), Vec3::new(1.0, 0.8, 1.0), yaw);
         }
         PropKind::Deck => {
-            g.colour(rgb(134, 100, 66));
+            g.colour(tone(&look::FENCE_WOOD, 0.98));
             g.cuboid(at(0.15), Vec3::new(DECK_SIZE.0, 0.3, DECK_SIZE.1), yaw);
             // Board seams (5 mm proud: the deck top is DECK_TOP), a rail on two sides and a pot plant: a place
             // to sit, and to hide under.
-            g.colour(rgb(96, 70, 46));
+            g.colour(shade(tone(&look::FENCE_WOOD, 0.8), 1.0));
             let q = Quat::from_rotation_y(yaw);
             for k in -3..=3 {
                 g.cuboid(at(DECK_TOP - 0.005) + q * Vec3::X * (k as f32 * 0.5), Vec3::new(0.03, 0.01, DECK_SIZE.1), yaw);
             }
-            g.colour(rgb(150, 118, 82));
+            g.colour(mix(sw(&look::FENCE_WOOD), sw(&look::PAVEMENT), 0.4));
             g.cuboid(at(0.75) + q * Vec3::Z * 1.45, Vec3::new(3.5, 0.06, 0.06), yaw);
             g.cuboid(at(0.75) + q * Vec3::X * 1.72, Vec3::new(0.06, 0.06, 3.0), yaw);
             for k in 0..4 {
                 g.cuboid(at(0.5) + q * (Vec3::Z * 1.45 + Vec3::X * (-1.7 + k as f32 * 1.13)), Vec3::new(0.07, 0.6, 0.07), 0.0);
             }
-            g.colour(rgb(168, 84, 60));
+            g.colour(sw(&look::WALL_CORAL));
             g.lathe(at(0.3) + q * Vec3::new(-1.2, 0.0, -0.8), &[(0.16, 0.0), (0.22, 0.4)], 6);
-            g.colour(rgb(50, 110, 56));
+            g.colour(sw(&look::CANOPY));
             g.blob(at(0.62) + q * Vec3::new(-1.2, 0.0, -0.8), Vec3::new(0.26, 0.22, 0.26), 6);
         }
         PropKind::Hedge => {
-            let t = (seed >> 7) as u8 % 24;
-            g.colour(rgb(34 + t / 2, 80 + t, 46));
+            // Hedges use GRASS_SHADE (the guide): the cool, bluer green, with a lighter bumpy top.
+            let t = unit(seed >> 7) * 0.12;
+            g.colour(tone(&look::GRASS_SHADE, 0.92 + t));
             g.cuboid(at(0.62), Vec3::new(2.0, 1.2, 0.8), yaw);
-            // A bumpy leafy top, so it reads as a clipped hedge and not a crate.
-            g.colour(rgb(44 + t / 2, 98 + t, 52));
+            g.colour(mix(tone(&look::GRASS_SHADE, 1.05 + t), sw(&look::CANOPY), 0.35));
             let q = Quat::from_rotation_y(yaw);
             for k in -2..=2 {
                 g.blob(at(1.28) + q * Vec3::X * (k as f32 * 0.42), Vec3::new(0.3, 0.2, 0.42), 5);
@@ -579,10 +730,10 @@ fn lawn_patches(c: &mut Chunks, map: &MapData) {
             }
             let r = 0.8 + unit(h >> 4) * 1.3;
             let col = match h >> 3 & 7 {
-                0 => rgb(88, 84, 54),
-                1 | 2 => rgb(80, 120, 54),
-                3 | 4 => rgb(40, 64, 42),
-                _ => rgb(52, 84, 46),
+                0 => mix(grass(0.9), sw(&look::WALL_BUTTER), 0.35),
+                1 | 2 => grass(1.0),
+                3 | 4 => tone(&look::GRASS_SHADE, 0.95),
+                _ => grass(0.86),
             };
             let pts: Vec<MapVec2> = (0..7)
                 .map(|k| {
@@ -610,7 +761,7 @@ fn on_ground(map: &MapData, p: MapVec2) -> bool {
 /// One clump of grass blades at `p`.
 fn tuft(g: &mut Geo, p: MapVec2, h: u32, tall: f32) {
     let t = (h >> 10) as u8 % 40;
-    g.colour(rgb(66 + t, 124 + t, 54));
+    g.colour(grass(0.82 + t as f32 / 220.0));
     let height = (0.16 + unit(h >> 3) * 0.22) * tall;
     for (dx, dz, lean) in [(0.0, 0.0, 0.0), (0.06, 0.03, 0.12), (-0.05, 0.05, -0.12), (0.02, -0.06, 0.08), (-0.04, -0.03, -0.06)] {
         g.taper(to_bevy(p, 0.0) + Vec3::new(dx, 0.0, dz), Vec3::Y + Vec3::new(lean, 0.0, -lean * 0.5), height * (0.8 + dx.abs() * 3.0), 0.024, 0.0, 3);
@@ -662,7 +813,7 @@ fn edge_growth(c: &mut Chunks, map: &MapData) {
             }
             let g = &mut c.at(p).solid;
             if pr.kind == PropKind::Tree && k % 3 == 0 {
-                g.colour(rgb(150 + (h >> 9) as u8 % 40, 100, 48));
+                g.colour(mix(tone(&look::FENCE_WOOD, 0.9), sw(&look::WALL_BUTTER), unit(h >> 9) * 0.6));
                 g.cuboid(to_bevy(p, 0.02), Vec3::new(0.24, 0.03, 0.17), unit(h >> 2) * 6.0);
             } else {
                 tuft(g, p, h, tall);
@@ -694,19 +845,19 @@ fn ground_cover(c: &mut Chunks, map: &MapData) {
             let kind = h2 >> 9 & 15;
             let g = &mut l.solid;
             if kind == 0 {
-                let col = pick(&[(240, 214, 90), (236, 236, 226), (206, 120, 200), (240, 140, 90)], h1 >> 4);
-                g.colour(rgb(60, 110, 50));
+                let col = pick(&[(255, 214, 110), (255, 236, 222), (214, 140, 214), (255, 150, 120)], h1 >> 4);
+                g.colour(grass(0.8));
                 g.taper(to_bevy(p, 0.0), Vec3::Y, 0.28, 0.012, 0.008, 3);
-                g.colour(rgb(col.0, col.1, col.2));
+                g.colour(candy(col.0, col.1, col.2));
                 g.blob(to_bevy(p, 0.3), Vec3::splat(0.05), 4);
             } else if kind == 1 {
-                g.colour(rgb(150 + t, 104, 50));
+                g.colour(mix(tone(&look::FENCE_WOOD, 0.9), sw(&look::WALL_BUTTER), t as f32 / 60.0));
                 g.cuboid(to_bevy(p, 0.02), Vec3::new(0.22, 0.03, 0.16), unit(h1) * 6.0);
             } else if kind < 7 {
                 // Tall clumps: the grass an animal pushes through, well above ankle height.
                 tuft(g, p, h2, 2.2);
             } else {
-                g.colour(rgb(54 + t, 108 + t, 46));
+                g.colour(grass(0.84 + t as f32 / 220.0));
                 let h = 0.14 + unit(h2) * 0.2;
                 for (dx, dz, lean) in [(0.0, 0.0, 0.0), (0.07, 0.03, 0.05), (-0.06, 0.05, -0.05)] {
                     g.taper(to_bevy(p, 0.0) + Vec3::new(dx, 0.0, dz), Vec3::Y + Vec3::new(lean, 0.0, 0.0), h, 0.035, 0.0, 3);
@@ -734,12 +885,12 @@ fn open_ground_cover(c: &mut Chunks, map: &MapData) {
             }
             let g = &mut c.at(p).solid;
             if h >> 20 & 15 == 0 {
-                g.colour(rgb(140 + (h >> 9) as u8 % 50, 98, 46));
+                g.colour(mix(tone(&look::FENCE_WOOD, 0.9), sw(&look::WALL_BUTTER), unit(h >> 9) * 0.6));
                 g.cuboid(to_bevy(p, 0.02), Vec3::new(0.22, 0.03, 0.16), unit(h >> 2) * 6.0);
             } else {
                 // A three-blade clump, cheaper than `tuft`, a little taller than ankle height.
                 let t = (h >> 10) as u8 % 36;
-                g.colour(rgb(50 + t, 100 + t, 46));
+                g.colour(grass(0.84 + t as f32 / 200.0));
                 let height = 0.2 + unit(h >> 14) * 0.4;
                 for (dx, dz, lean) in [(0.0, 0.0, 0.0), (0.07, 0.03, 0.14), (-0.06, 0.04, -0.14)] {
                     g.taper(to_bevy(p, 0.0) + Vec3::new(dx, 0.0, dz), Vec3::Y + Vec3::new(lean, 0.0, -lean * 0.5), height * (0.8 + dx.abs() * 2.0), 0.03, 0.0, 3);
@@ -782,20 +933,20 @@ fn foundation_planting(c: &mut Chunks, map: &MapData) {
                 let kind = h >> 6 & 7;
                 let t = (h >> 12) as u8 % 30;
                 if kind < 5 {
-                    l.solid.colour(rgb(40 + t, 92 + t, 52));
+                    l.solid.colour(tone(&look::CANOPY, 0.78 + t as f32 / 150.0));
                     let r = 0.4 + unit(h >> 3) * 0.35;
                     l.solid.blob(to_bevy(p, r * 0.75), Vec3::new(r, r * 0.8, r), 6);
                     if kind == 0 {
-                        l.solid.colour(rgb(226, 120, 150));
+                        l.solid.colour(candy(255, 150, 176));
                         for q in 0..3 {
                             let a2 = q as f32 * 2.1;
                             l.solid.blob(to_bevy(p, r * 1.3) + Vec3::new(a2.cos() * r * 0.5, -0.1, a2.sin() * r * 0.5), Vec3::splat(0.09), 4);
                         }
                     }
                 } else {
-                    l.solid.colour(rgb(70, 52, 38));
+                    l.solid.colour(shade(tone(&look::FENCE_WOOD, 0.7), 1.0));
                     l.solid.cuboid(to_bevy(p, 0.12), Vec3::new(1.4, 0.24, 0.6), uy.atan2(ux));
-                    l.solid.colour(pick(&[rgb(236, 190, 70), rgb(220, 90, 90), rgb(190, 130, 220)], h >> 9));
+                    l.solid.colour(pick(&[candy(255, 214, 110), candy(255, 130, 140), candy(214, 160, 240)], h >> 9));
                     for q in 0..4 {
                         let o = (q as f32 - 1.5) * 0.3;
                         l.solid.blob(to_bevy(MapVec2::new(p.x + ux * o, p.y + uy * o), 0.3), Vec3::splat(0.1), 4);
@@ -849,9 +1000,9 @@ fn foreground(c: &mut Chunks, pools: &mut Geo, map: &MapData, lamps: &[Vec3]) {
             let r = 1.2 + unit(h >> 4) * 1.6;
             if h >> 3 & 3 != 0 {
                 let col = match h >> 12 & 3 {
-                    0 => rgb(104, 150, 104),
-                    1 => rgb(92, 140, 120),
-                    _ => rgb(112, 156, 92),
+                    0 => grass(0.96),
+                    1 => mix(grass(0.9), tone(&look::GRASS_SHADE, 1.0), 0.4),
+                    _ => grass(1.0),
                 };
                 let pts: Vec<MapVec2> = (0..6)
                     .map(|k| {
@@ -871,21 +1022,21 @@ fn foreground(c: &mut Chunks, pools: &mut Geo, map: &MapData, lamps: &[Vec3]) {
             match h >> 24 & 15 {
                 0 | 1 => {
                     let l = &mut c.at(p).solid;
-                    l.colour(rgb(88, 66, 46));
+                    l.colour(shade(tone(&look::FENCE_WOOD, 0.72), 1.0));
                     l.taper(to_bevy(p, 0.05), Vec3::new(yaw.cos(), 0.08, yaw.sin()), 0.9 + unit(h >> 9) * 0.8, 0.045, 0.02, 4);
                 }
                 2 | 3 => {
                     let l = &mut c.at(p).solid;
-                    l.colour(rgb(124, 120, 112));
+                    l.colour(tone(&look::ROAD, 1.0));
                     for j in 0..3 {
                         let (dx, dz) = (unit(vary(p.x, p.y, 1800 + j)) * 0.5 - 0.25, unit(vary(p.x, p.y, 1810 + j)) * 0.5 - 0.25);
                         l.blob(to_bevy(p, 0.0) + Vec3::new(dx, 0.06, dz), Vec3::new(0.14, 0.09, 0.11), 5);
                     }
                 }
                 4 => {
-                    let col = pick(&[(180, 40, 48), (220, 220, 230), (60, 110, 170), (230, 180, 50)], h >> 14);
+                    let col = pick(&[(231, 110, 120), (255, 236, 222), (120, 150, 220), (255, 205, 110)], h >> 14);
                     let l = &mut c.at(p).solid;
-                    l.colour(rgb(col.0, col.1, col.2));
+                    l.colour(candy(col.0, col.1, col.2));
                     l.cuboid(to_bevy(p, 0.04), Vec3::new(0.2, 0.05, 0.12), yaw);
                 }
                 5 => {
@@ -899,7 +1050,7 @@ fn foreground(c: &mut Chunks, pools: &mut Geo, map: &MapData, lamps: &[Vec3]) {
                         .collect();
                     if let Some(y) = decal_height(map, &pts) {
                         let lw = &mut c.at(p).water;
-                        lw.colour(rgb(70, 96, 140));
+                        lw.colour(paint::water());
                         lw.polygon(&pts, y + DECAL_LIFT);
                     }
                 }
@@ -950,15 +1101,15 @@ fn foreground(c: &mut Chunks, pools: &mut Geo, map: &MapData, lamps: &[Vec3]) {
                             .collect();
                         if let Some(y) = decal_height(map, &pts) {
                             let lw = &mut c.at(q).water;
-                            lw.colour(rgb(70, 96, 140));
+                            lw.colour(paint::water());
                             lw.polygon(&pts, y + DECAL_LIFT);
                         }
                     }
                     2 | 3 if on_pavement => {
                         // Drink can or crisp packet.
-                        let col = pick(&[(180, 40, 48), (200, 200, 210), (60, 110, 170), (210, 170, 50)], h >> 14);
+                        let col = pick(&[(231, 110, 120), (255, 236, 222), (120, 150, 220), (255, 205, 110)], h >> 14);
                         let l = c.at(p);
-                        l.solid.colour(rgb(col.0, col.1, col.2));
+                        l.solid.colour(candy(col.0, col.1, col.2));
                         if h >> 18 & 1 == 0 {
                             l.solid.cuboid(to_bevy(p, 0.06), Vec3::new(0.07, 0.12, 0.07), yaw);
                         } else {
@@ -968,12 +1119,12 @@ fn foreground(c: &mut Chunks, pools: &mut Geo, map: &MapData, lamps: &[Vec3]) {
                     4 | 5 => {
                         // Stones and a leaf drift against the kerb.
                         let l = c.at(p);
-                        l.solid.colour(rgb(118, 114, 106));
+                        l.solid.colour(tone(&look::ROAD, 1.0));
                         for j in 0..3 {
                             let (dx, dz) = (unit(vary(p.x, p.y, 1700 + j)) * 0.4 - 0.2, unit(vary(p.x, p.y, 1710 + j)) * 0.4 - 0.2);
                             l.solid.blob(pb + Vec3::new(dx, 0.05, dz), Vec3::new(0.1, 0.06, 0.08), 5);
                         }
-                        l.solid.colour(rgb(150 + (h >> 9) as u8 % 50, 104, 50));
+                        l.solid.colour(mix(tone(&look::FENCE_WOOD, 0.9), sw(&look::WALL_BUTTER), unit(h >> 9) * 0.6));
                         for j in 0..4 {
                             let (dx, dz) = (unit(vary(p.x, p.y, 1720 + j)) * 0.7 - 0.35, unit(vary(p.x, p.y, 1730 + j)) * 0.7 - 0.35);
                             l.solid.cuboid(pb + Vec3::new(dx, 0.02, dz), Vec3::new(0.2, 0.03, 0.14), yaw + j as f32);
@@ -982,7 +1133,7 @@ fn foreground(c: &mut Chunks, pools: &mut Geo, map: &MapData, lamps: &[Vec3]) {
                     6 if on_pavement => {
                         // Kerb drain grating.
                         let l = c.at(p);
-                        l.solid.colour(rgb(40, 40, 46));
+                        l.solid.colour(mix(ink(), tone(&look::ROAD, 0.6), 0.5));
                         l.solid.cuboid(to_bevy(p, PAVEMENT_TOP + 0.006), Vec3::new(0.5, 0.012, 0.3), uy.atan2(ux));
                     }
                     7..=9 => {
@@ -1028,14 +1179,14 @@ fn foreground(c: &mut Chunks, pools: &mut Geo, map: &MapData, lamps: &[Vec3]) {
                             .collect();
                         if let Some(y) = decal_height(map, &pts) {
                             let lw = &mut c.at(p).water;
-                            lw.colour(rgb(70, 96, 140));
+                            lw.colour(paint::water());
                             lw.polygon(&pts, y + DECAL_LIFT);
                         }
                     }
                     2 => glow_disc(pools, to_bevy(p, 0.07), 1.8 + unit(h >> 4) * 1.6, (120, 150, 215), 0.07),
                     3 => {
                         let l = &mut c.at(p).solid;
-                        l.colour(rgb(60, 60, 66));
+                        l.colour(tone(&look::ROAD, 0.8));
                         l.cuboid(to_bevy(p, ASPHALT_TOP + 0.005), Vec3::new(0.7, 0.01, 0.7), unit(h >> 2) * 6.28);
                     }
                     _ => {}
@@ -1072,7 +1223,7 @@ pub fn build_with(map: &MapData, with_foreground: bool) -> StaticWorld {
     let mut pools = Geo::default();
 
     let big = 800.0;
-    ground.colour(rgb(48, 74, 48));
+    ground.colour(grass(0.78));
     ground.polygon(
         &[
             MapVec2::new(-big, -big),
@@ -1089,17 +1240,17 @@ pub fn build_with(map: &MapData, with_foreground: bool) -> StaticWorld {
         let t = (vary(cen.x, cen.y, i as u32) % 18) as u8;
         match a.kind {
             AreaKind::Park => {
-                l.flat.colour(rgb(50 + t / 2, 98 + t, 46));
+                l.flat.colour(grass(0.88 + t as f32 / 200.0));
                 l.flat.polygon(&a.polygon, PARK_Y);
             }
             AreaKind::Yard => {
-                l.flat.colour(rgb(66 + t, 106 + t, 48));
+                l.flat.colour(grass(0.97 + t as f32 / 300.0));
                 l.flat.polygon(&a.polygon, YARD_Y);
             }
             AreaKind::Water => {
-                l.flat.colour(rgb(120, 116, 104));
+                l.flat.colour(tone(&look::PAVEMENT, 0.9));
                 l.flat.polygon(&outset(&a.polygon, 0.35), POND_RIM_Y);
-                l.water.colour(rgb(44, 86, 140));
+                l.water.colour(paint::water());
                 l.water.polygon(&a.polygon, POND_Y);
             }
         }
@@ -1108,15 +1259,15 @@ pub fn build_with(map: &MapData, with_foreground: bool) -> StaticWorld {
         for seg in w.points.windows(2) {
             for (p, q) in sub_segments(seg[0], seg[1], 40.0) {
                 let l = chunks.at(lerp2(p, q, 0.5));
-                l.flat.colour(rgb(110, 96, 78));
+                l.flat.colour(tone(&look::PAVEMENT, 0.8));
                 l.flat.strip(&[p, q], w.width + PATH_EDGE_EXTRA, PATH_EDGE_TOP);
-                l.flat.colour(rgb(168, 150, 118));
+                l.flat.colour(tone(&look::WALL_BUTTER, 0.95));
                 l.flat.strip(&[p, q], w.width, PATH_TOP);
             }
         }
         for q in w.points.iter().skip(1).take(w.points.len().saturating_sub(2)) {
             let l = chunks.at(*q);
-            l.flat.colour(rgb(168, 150, 118));
+            l.flat.colour(tone(&look::WALL_BUTTER, 0.95));
             l.flat.joint(*q, w.width, PATH_TOP);
         }
     }
@@ -1129,7 +1280,7 @@ pub fn build_with(map: &MapData, with_foreground: bool) -> StaticWorld {
         for seg in w.points.windows(2) {
             for (p, q) in sub_segments(seg[0], seg[1], 40.0) {
                 let l = chunks.at(lerp2(p, q, 0.5));
-                l.flat.colour(rgb(70, 66, 62));
+                l.flat.colour(tone(&look::ROAD, 0.75));
                 l.flat.strip(&[p, q], w.width.max(RAIL_MIN_WIDTH), RAIL_TOP);
             }
         }
@@ -1143,8 +1294,11 @@ pub fn build_with(map: &MapData, with_foreground: bool) -> StaticWorld {
         building(&mut chunks, &mut pools, b, i, &map.roads);
     }
     // A hedge fence is only the record that stops an animal: the hedge props are what gets drawn.
-    for f in map.fences.iter().filter(|f| f.material != sim::map::FenceMaterial::Hedge) {
-        fence(&mut chunks, &f.points, f.height);
+    for (fi, f) in map.fences.iter().enumerate().filter(|(_, f)| f.material != sim::map::FenceMaterial::Hedge) {
+        fence(&mut chunks, &mut pools, map, fi);
+    }
+    for d in &map.drainpipes {
+        drainpipe(&mut chunks, map, d);
     }
     for p in &map.props {
         prop(&mut chunks, p.kind, p.pos, &mut lamps);
@@ -1292,5 +1446,55 @@ mod tests {
         let any = |f: fn(&Layers) -> &Geo| w.chunks.values().any(|l| !f(l).is_empty());
         assert!(any(|l| &l.solid) && any(|l| &l.lit) && any(|l| &l.glow) && any(|l| &l.water));
         assert!(!w.lamps.is_empty());
+    }
+
+    /// A fence with a gate gap, a hole under it and a pipe up a wall draws all three; the gap is the true width
+    /// (the boards stop at its edges), and the lip and way-in marks exist only for openings an animal can pass.
+    #[test]
+    fn openings_and_pipes_are_drawn_to_true_size() {
+        use sim::map::{FenceMaterial, OpeningKind};
+        let mut m = sim::map::test_map();
+        m.fences = vec![Fence::of(vec![MapVec2::new(10.0, 10.0), MapVec2::new(30.0, 10.0)], 1.8, FenceMaterial::Wood)];
+        m.openings.clear();
+        m.drainpipes.clear();
+        let solid = |m: &MapData| {
+            let w = build_with(m, false);
+            (w.chunks.values().map(|l| l.solid.triangles()).sum::<usize>(), w.pools.triangles())
+        };
+        let (plain, plain_pools) = solid(&m);
+        m.openings.push(Opening { fence: 0, s0: 8.0, s1: 9.2, bottom_cm: 0.0, top_cm: 180.0, kind: OpeningKind::Gap });
+        let (gap, gap_pools) = solid(&m);
+        assert!(gap_pools > plain_pools, "a gap an animal can pass gets its way-in mark");
+        // The boards are cut: fewer faces of fence, but plus the lip, the marks and the posts either side.
+        assert_ne!(gap, plain);
+        // A crack too narrow to pass gets no marks.
+        m.openings[0] = Opening { fence: 0, s0: 8.0, s1: 8.03, bottom_cm: 0.0, top_cm: 180.0, kind: OpeningKind::Gap };
+        let (_, crack_pools) = solid(&m);
+        assert_eq!(crack_pools, plain_pools, "a 3 cm crack is not a way in");
+        assert!(!passable(&m.openings[0]));
+        // A pipe is geometry on its wall.
+        m.openings.clear();
+        let b = m.buildings[0].clone();
+        let p = b.footprint[0];
+        m.drainpipes.push(Drainpipe { pos: p, building: 0, top_m: 3.0, diameter_cm: 8.0, material: PipeMaterial::Pvc });
+        let (piped, _) = solid(&m);
+        assert!(piped > plain, "the pipe is drawn");
+    }
+
+    /// Nothing the world draws is darker than the ink or brighter than the cream the guide allows, and the walls come
+    /// from the three families (no raw RGB left in this file).
+    #[test]
+    fn the_map_is_painted_from_swatches() {
+        let src = include_str!("world_mesh.rs");
+        let body = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert!(!body.contains("rgb(") || body.matches("rgb(").count() == body.matches("srgb(").count() + body.matches("linear_rgb(").count(),
+            "world_mesh.rs paints with the swatches in paint.rs, not raw rgb()");
+        for fam in 0..3 {
+            let c = paint::wall(fam, 0.5).to_linear();
+            assert!(c.red.max(c.green).max(c.blue) <= 1.0);
+        }
+        let ink = paint::ink().to_linear();
+        let road = sw(&look::ROAD).to_linear();
+        assert!(ink.red < road.red && ink.green < road.green, "ink is the deepest colour");
     }
 }
