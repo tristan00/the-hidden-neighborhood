@@ -107,6 +107,8 @@ pub struct Driver {
     pub gait: sim::Gait,
     /// Seconds into the crouch before a jump, and how long it lasts (the jump leaves when it ends).
     pub windup: Option<(f32, f32)>,
+    /// The run-up earned before the crouch began; the crouch does not spend it.
+    windup_run_up: f32,
     /// Metres per second the body went up (negative: down) over the last tick.
     pub vz: f32,
     start: Vec2,
@@ -185,6 +187,7 @@ impl Driver {
             squeezing: false,
             gait: sim::Gait::Walk,
             windup: None,
+            windup_run_up: 0.0,
             vz: 0.0,
             start,
             resting: Place::Ground,
@@ -328,6 +331,8 @@ impl Driver {
         if input.jump && self.windup.is_none() && self.body.mode == Mode::Ground {
             let len = self.windup_len().min(WINDUP_MAX_S);
             self.windup = Some((0.0, len));
+            self.windup_run_up = self.body.run_up_m;
+            self.say(format!("crouch: gathering for a jump, {:.2} s", len));
         }
         let jump_dir = input.dir;
         input.jump = false;
@@ -338,7 +343,18 @@ impl Driver {
                 self.windup = None;
             } else {
                 self.windup = Some((el, len));
-                input.dir = Vec2::new(input.dir.x * WINDUP_SPEED, input.dir.y * WINDUP_SPEED);
+                // Gathering, the animal creeps on, unless the next step is off an edge: it crouches at the edge.
+                let m = input.dir.x.hypot(input.dir.y);
+                let ahead = if m > 1e-4 {
+                    Vec2::new(self.body.pos.x + input.dir.x / m * 0.25, self.body.pos.y + input.dir.y / m * 0.25)
+                } else {
+                    self.body.pos.xy()
+                };
+                let z = self.body.pos.z;
+                let floor = self.world.stand_height(&t, ahead, z);
+                let edge = floor < z - t.step_up_m() || !self.world.standable(&t, ahead, floor);
+                let k = if edge { 0.0 } else { WINDUP_SPEED };
+                input.dir = Vec2::new(input.dir.x * k, input.dir.y * k);
             }
         }
         if input.jump {
@@ -361,6 +377,9 @@ impl Driver {
                 return;
             }
         };
+        if self.windup.is_some() || input.jump {
+            self.body.run_up_m = self.body.run_up_m.max(self.windup_run_up);
+        }
         let moved = ((self.body.pos.x - before.x).powi(2) + (self.body.pos.y - before.y).powi(2)).sqrt();
         self.speed = moved / dt.max(1e-4);
         self.vz = (self.body.pos.z - z_before) / dt.max(1e-4);
@@ -629,6 +648,29 @@ impl Script {
             leg("sneak", c(1.5, 2.5), false, true, None, 8.0),
         ];
         Script { legs, idx: 0, leg_time: 0.0, jumped_at: None, announced: None, finished: false }
+    }
+
+    /// The short scripted scenes for the animation frame strips (`--script NAME`): one move each, over the course.
+    /// `walk`, `run`, `sneak`, `jump` on the garden lawn; `climb` up the fence side; `balance` the climb and then along
+    /// the fence top. Every individual gets the same legs.
+    pub fn scenario(name: &str, course: &traverse::course::Course) -> Option<Script> {
+        let c = |x: f32, y: f32| course.at(x, y);
+        let leg = |stage, to, run, sneak, jump_within, timeout_s| Leg { stage, to, run, sneak, jump_within, timeout_s };
+        let legs = match name {
+            "course" => return Some(Script::course(course)),
+            "walk" => vec![leg("walk", c(13.0, 7.0), false, false, None, 16.0)],
+            "run" => vec![leg("run", c(13.0, 7.0), true, false, None, 6.0), leg("run", c(2.5, 7.0), true, false, None, 6.0)],
+            "sneak" => vec![leg("sneak", c(9.0, 7.0), false, true, None, 20.0)],
+            "jump" => vec![leg("run", c(6.0, 7.0), true, false, None, 6.0), leg("jump", c(12.0, 7.0), true, false, Some(2.5), 6.0)],
+            "climb" => vec![leg("approach", c(7.0, 8.2), false, false, None, 8.0), leg("climb", c(7.0, 10.0), false, false, None, 8.0)],
+            "balance" => vec![
+                leg("approach", c(7.0, 8.2), false, false, None, 8.0),
+                leg("climb", c(7.0, 10.0), false, false, None, 8.0),
+                leg("balance", c(13.5, 10.0), false, false, None, 14.0),
+            ],
+            _ => return None,
+        };
+        Some(Script { legs, idx: 0, leg_time: 0.0, jumped_at: None, announced: None, finished: false })
     }
 
     pub fn leg(&self) -> Option<&Leg> {

@@ -283,18 +283,6 @@ impl Pose {
         }
         out
     }
-
-    /// Hip, knee and ankle joints and the sole in the root's frame (for pictures and debugging).
-    pub fn joints_root(&self, sk: &Skeleton, i: usize) -> [Vec3; 4] {
-        let (bp, br) = self.body_in_root();
-        let l = &sk.legs[i];
-        let p = &self.legs[i];
-        let hip = l.hip;
-        let knee = hip + p.hip * Vec3::new(0.0, -l.l1, 0.0);
-        let ankle = knee + p.hip * p.knee * Vec3::new(0.0, -l.l2, 0.0);
-        let sole = ankle + p.hip * p.knee * p.ankle * Vec3::new(0.0, -l.l3, 0.0);
-        [hip, knee, ankle, sole].map(|v| bp + br * v)
-    }
 }
 
 /// The sole in the body frame.
@@ -601,7 +589,7 @@ impl Motion {
             _ => 1.0,
         };
         let k_bounce = ((0.5 - duty) * 2.0).clamp(-0.3, 1.0);
-        let amp = if kind == Kind::Ground && moving { 0.6 * gp.leg * gp.power.min(1.2) * k_bounce.abs().min(0.6) } else { 0.0 };
+        let amp = if kind == Kind::Ground && moving { 0.9 * gp.leg * gp.power.min(1.2) * k_bounce.abs().min(0.6) } else { 0.0 };
         let crouch_in = match state {
             LocoState::Anticipate => gp.jump_crouch() * smooth(0.0, 1.0, i.progress),
             LocoState::Recovering => 0.5 * gp.leg * i.progress.clamp(0.0, 1.0),
@@ -692,12 +680,14 @@ impl Motion {
             .fold(f32::MAX, f32::min);
         self.hb = self.hb.min(fit - bounce.max(0.0) - 0.15 * gp.leg * self.pitch.abs()).max(self.min_hb());
         let hb = self.hb;
-        let crouch = (crouch_in + self.sq.clamp(0.0, 0.6 * gp.leg)).min((hb - self.min_hb() - 0.5 * sk.body_len * self.pitch.abs()).max(0.0));
+        // However it bobs, the body never sinks past what the folded legs can take.
+        let bounce = bounce.max(self.min_hb() + 0.003 - hb);
+        let crouch = (crouch_in + self.sq.clamp(0.0, 0.6 * gp.leg)).min((hb + bounce - self.min_hb() - 0.5 * sk.body_len * self.pitch.abs()).max(0.0));
         let pitch_t = match state {
             LocoState::Anticipate => 0.12 * smooth(0.0, 1.0, i.progress),
             LocoState::Sneak | LocoState::Squeeze => -0.07,
             LocoState::Recovering => -0.12 * i.progress,
-            _ if moving && kind == Kind::Ground => -0.035 * cy.trot + 0.025 * (stride_ph * 2.0 + PI).sin() * k_bounce.max(0.0),
+            _ if moving && kind == Kind::Ground => -0.035 * cy.trot + 0.06 * (stride_ph * 2.0 + PI).sin() * k_bounce.max(0.0),
             _ => 0.0,
         } - 0.5 * (self.sq / gp.leg.max(1e-3)).clamp(-0.5, 0.5);
         self.pitch += (pitch_t - self.pitch) * (1.0 - (-12.0 * dt).exp());

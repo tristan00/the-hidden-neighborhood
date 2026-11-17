@@ -191,8 +191,8 @@ impl ModelSource for ProceduralSource {
 }
 
 /// The most draw calls (mesh entities) one creature may cost: a rig is one lit mesh per pivot (body, head, four
-/// legs, tail) plus one glowing-eye mesh. The whole scene has 500 (`scene::DRAW_CALL_BUDGET`).
-pub const CREATURE_DRAW_CALLS: usize = 10;
+/// legs of thigh, shin and foot, tail) plus one glowing-eye mesh. The whole scene has 500 (`scene::DRAW_CALL_BUDGET`).
+pub const CREATURE_DRAW_CALLS: usize = 16;
 
 /// Individuals: a model generated from one animal's traits. Id `animal:<species>:<bcs 1-9>:<age>` with age one of
 /// `juvenile`, `subadult`, `adult`, `old` (see [`individual_model_id`]). The caller spawns it at the individual's

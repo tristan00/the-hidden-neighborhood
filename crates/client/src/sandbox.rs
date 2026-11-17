@@ -451,8 +451,10 @@ pub(crate) fn spawn_world(
         if view.debug { "on" } else { "off" }
     );
     if let (Some(c), Some(_)) = (scripted, &settings.script) {
-        commands.insert_resource(ScriptRun { script: Script::course(&c.0), finished_at: None });
-        println!("sandbox: scripted run over the course");
+        let name = settings.script.as_deref().unwrap_or("course");
+        let script = Script::scenario(name, &c.0).unwrap_or_else(|| Script::course(&c.0));
+        commands.insert_resource(ScriptRun { script, finished_at: None });
+        println!("sandbox: scripted run '{name}' over the course");
     }
     commands.insert_resource(crate::reach_view::ReachFrom(start));
     commands.insert_resource(driver);
@@ -556,10 +558,21 @@ fn inject_presses(
     }
 }
 
-/// `--shot FILE.png@SECS`: save the window at that time.
-fn extra_shots(settings: Res<Settings>, time: Res<Time>, mut commands: Commands, mut done: Local<Vec<usize>>) {
+/// `--shot FILE.png@SECS`: save the window at that time. In a scripted run the time is the script's own clock (fixed
+/// 1/60 s ticks, the same on every machine), so a frame strip shows the same instants every run.
+fn extra_shots(
+    settings: Res<Settings>,
+    time: Res<Time>,
+    driver: Option<Res<Driver>>,
+    mut commands: Commands,
+    mut done: Local<Vec<usize>>,
+) {
+    let now = match (&settings.script, &driver) {
+        (Some(_), Some(d)) => d.clock,
+        _ => time.elapsed_secs(),
+    };
     for (i, (path, t)) in settings.shots.iter().enumerate() {
-        if time.elapsed_secs() >= *t && !done.contains(&i) {
+        if now >= *t && !done.contains(&i) {
             done.push(i);
             commands
                 .spawn(bevy::render::view::screenshot::Screenshot::primary_window())

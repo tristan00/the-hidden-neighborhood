@@ -135,6 +135,10 @@ The owner of a creature says what it is doing; an animator turns that into a pos
    built-in `GaitAnimator` is used. `models::animate_creatures` turns `Locomotion` into limb, tail and wing rotation.
    A glTF source's animator would instead drive an `AnimationPlayer`; it still receives the same `AnimInput`.
 
+A quadruped with a `Gait` component (the sandbox animal: `IndividualTraits` on the creature makes `engine::gait::attach_gait` add it)
+is animated by `engine/gait.rs` instead: individual traits in, hip, knee and ankle rotations out, with `LocoIntent` carrying the extra inputs
+it needs (`vz`, `vh`, `surface`, `progress`). See `docs/sandbox/animation.md`.
+
 `target_pose` is the table of poses per state for the built-in animator; the dummy-animation test sends every state
 through the interface and checks it arrives in order.
 
@@ -146,7 +150,7 @@ this interface.
 `Crowd` takes any number of `(id, transform, size)` members. Each update (when the camera moved or members changed):
 
 * The `near_max` (3) nearest members within `near_range` (12 m, with 25% hysteresis) are spawned as full rigged models
-  from the registry, about eight draw calls each, animated like the player.
+  from the registry, about sixteen draw calls each, animated like the player.
 * Every other member is baked (once per id) and merged into one mesh per 64 m cell, one draw call per cell in view. A
   cell is rebuilt only when its membership changes.
 

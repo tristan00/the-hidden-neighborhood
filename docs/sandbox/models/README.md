@@ -12,8 +12,8 @@ set the length). `models::Build::of(bcs, youth)` changes the species' procedural
 | Length (age and size roll) | the whole model scales to `Traits::length_m` |
 
 The rig, pivots (body, head, four legs, tail) and the `Locomotion` / `Animator` interface are the species' own, so
-animation works unchanged; the merged level of detail bakes it like any model. A creature is at most 10 draw calls
-(`CREATURE_DRAW_CALLS`); the roster uses 8.
+animation works unchanged; the merged level of detail bakes it like any model. A creature is at most 16 draw calls
+(`CREATURE_DRAW_CALLS`); the roster uses 16 (each leg is a thigh, a shin and a foot so the knee and the flat foot can move).
 
 Screenshots: `<name>-<back|side|front>.png` for Biscuit (fat adult raccoon), Pip (young squirrel), Ember, Moss, Tuck.
 `powershell tools/capture_models.ps1` takes them, one `--sandbox --animal NAME --cam-yaw DEG --screenshot` run each;
