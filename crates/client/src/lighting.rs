@@ -7,6 +7,7 @@ use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 
 use crate::camera::FollowCamera;
+use crate::engine::ActiveStyle;
 use crate::geom::Geo;
 use crate::scene::{Lamps, SceneMats};
 use crate::session::Session;
@@ -80,6 +81,14 @@ pub fn sky(hour: f32) -> Sky {
         window_glow: 0.3 + (2.4 - 0.3) * (1.0 - d),
         lamp_glow: 0.35 + (3.2 - 0.35) * (1.0 - d),
         lamp_intensity: 950_000.0 * smooth(0.0, 0.7, 1.0 - d),
+    }
+}
+
+/// The sky for `hour` under the active style (the plain sky when there is no engine).
+fn styled(hour: f32, style: Option<&ActiveStyle>) -> Sky {
+    match style {
+        Some(st) => crate::engine::style::styled_sky(sky(hour), &st.0),
+        None => sky(hour),
     }
 }
 
@@ -212,9 +221,10 @@ fn update_sky(
     mut sun: Query<(&mut Transform, &mut Visibility), (With<SunDisc>, Without<SkyDome>, Without<MoonDisc>, Without<Stars>)>,
     mut moon: Query<(&mut Transform, &mut Visibility), (With<MoonDisc>, Without<SkyDome>, Without<SunDisc>, Without<Stars>)>,
     mut stars: Query<&mut Transform, (With<Stars>, Without<SkyDome>, Without<SunDisc>, Without<MoonDisc>)>,
+    style: Option<Res<ActiveStyle>>,
 ) {
     let (Some(h), Ok(cam)) = (handles, cam.single()) else { return };
-    let s = sky(tod.hour);
+    let s = styled(tod.hour, style.as_deref());
     let at = cam.translation;
     if let Ok(mut t) = dome.single_mut() {
         t.translation = at;
@@ -265,9 +275,11 @@ fn apply_sky(
     mut ambient: ResMut<GlobalAmbientLight>,
     mut clear: ResMut<ClearColor>,
     mut fog: Query<&mut DistanceFog, With<FollowCamera>>,
+    style: Option<Res<ActiveStyle>>,
 ) {
-    let s = sky(tod.hour);
+    let s = styled(tod.hour, style.as_deref());
     if let Ok((mut light, mut t)) = sun.single_mut() {
+        light.shadow_maps_enabled = style.as_ref().is_none_or(|st| st.0.lighting.shadows);
         light.color = s.light_colour;
         light.illuminance = s.illuminance;
         *t = Transform::from_translation(s.to_light * 100.0).looking_at(Vec3::ZERO, Vec3::Y);

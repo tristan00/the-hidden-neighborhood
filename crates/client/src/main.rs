@@ -13,6 +13,7 @@ mod audio;
 mod blueprint;
 mod camera;
 mod demo;
+mod engine;
 mod feel;
 mod gallery;
 mod geom;
@@ -88,6 +89,14 @@ pub struct Settings {
     pub at: Option<(f32, f32)>,
     /// Sandbox: the animal's starting heading in degrees, 0 = north, 90 = east (`--heading`).
     pub heading: f32,
+    /// Sandbox: start in this style (`--style ID`; V cycles).
+    pub style: Option<String>,
+    /// Sandbox: add this many crowd models around the start (`--stress N`) and slowly orbit the camera.
+    pub stress: usize,
+    /// Sandbox: extra screenshots (`--shot FILE.png@SECS`, repeatable).
+    pub shots: Vec<(PathBuf, f32)>,
+    /// Sandbox: key presses injected at a time (`--press SECS:KEY`, repeatable; KEY is V, F, F3).
+    pub presses: Vec<(f32, KeyCode)>,
 }
 
 impl Settings {
@@ -126,6 +135,10 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         size: sandbox::DEFAULT_MAP_SIZE_M,
         at: None,
         heading: 0.0,
+        style: None,
+        stress: 0,
+        shots: Vec::new(),
+        presses: Vec::new(),
     };
     let mut it = it.peekable();
     s.menu = it.peek().is_none();
@@ -170,6 +183,24 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
                 let (x, y) = v.split_once(',').ok_or("--at needs X,Y")?;
                 s.at = Some((x.trim().parse().map_err(|_| "bad --at")?, y.trim().parse().map_err(|_| "bad --at")?));
             }
+            "--style" => s.style = Some(val("--style")?),
+            "--stress" => s.stress = val("--stress")?.parse().map_err(|_| "bad --stress")?,
+            "--shot" => {
+                let v = val("--shot")?;
+                let (f, t) = v.rsplit_once('@').ok_or("--shot needs FILE.png@SECS")?;
+                s.shots.push((PathBuf::from(f), t.parse().map_err(|_| "bad --shot time")?));
+            }
+            "--press" => {
+                let v = val("--press")?;
+                let (t, k) = v.split_once(':').ok_or("--press needs SECS:KEY")?;
+                let key = match k {
+                    "V" => KeyCode::KeyV,
+                    "F" => KeyCode::KeyF,
+                    "F3" => KeyCode::F3,
+                    _ => return Err(format!("--press: key '{k}' is not one of V, F, F3")),
+                };
+                s.presses.push((t.parse().map_err(|_| "bad --press time")?, key));
+            }
             "--heading" => s.heading = val("--heading")?.parse().map_err(|_| "bad --heading")?,
             "--size" => {
                 s.size = val("--size")?.parse().map_err(|_| "bad --size")?;
@@ -184,8 +215,11 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
             other => return Err(format!("unknown argument '{other}'")),
         }
     }
-    if (s.free_cam || s.debug || s.size != sandbox::DEFAULT_MAP_SIZE_M || s.at.is_some() || s.heading != 0.0) && !s.sandbox {
-        return Err("--free-cam, --debug, --size, --at and --heading only apply with --sandbox".into());
+    if (s.free_cam || s.debug || s.size != sandbox::DEFAULT_MAP_SIZE_M || s.at.is_some() || s.heading != 0.0
+        || s.style.is_some() || s.stress > 0 || !s.shots.is_empty() || !s.presses.is_empty())
+        && !s.sandbox
+    {
+        return Err("--free-cam, --debug, --size, --at, --heading, --style, --stress, --shot and --press only apply with --sandbox".into());
     }
     if s.sandbox && (s.headless || s.gallery || s.replay.is_some() || s.place.is_some() || s.demo) {
         return Err("--sandbox cannot be combined with --headless, --gallery, --replay, --place or --demo".into());
@@ -286,6 +320,7 @@ fn main() -> ExitCode {
             knowledge::KnowledgePlugin,
             camera::CameraPlugin,
             input::InputPlugin,
+            engine::EnginePlugin,
             lighting::LightingPlugin,
             scene::ScenePlugin,
             animal::AnimalPlugin,

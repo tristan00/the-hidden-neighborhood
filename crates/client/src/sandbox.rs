@@ -5,7 +5,8 @@
 //!
 //! Keys: WASD move (relative to the camera), Shift run, Ctrl sneak, Q/E or right-drag turn the camera,
 //! wheel zooms, F toggles the free camera (WASD fly, Space/Ctrl up/down, Shift faster, right-drag
-//! look; the animal stands still), F3 toggles the debug overlay (fps, position, map size).
+//! look; the animal stands still), F3 toggles the debug overlay (fps, position, map size), V cycles the
+//! render style (see `engine/style.rs`).
 //! `--free-cam` / `--debug` start with those on.
 
 use std::process::ExitCode;
@@ -18,8 +19,9 @@ use sim::species::Species;
 use sim::Gait;
 
 use crate::camera::FollowCamera;
+use crate::engine::{self, Crowd, LocoIntent, LocoState, ModelRegistry, SpawnCx};
 use crate::geom::to_bevy;
-use crate::models::{self, Locomotion, ModelKind};
+use crate::models;
 use crate::ui::style::{text, INK, PANEL_BG, SMALL_SIZE, TEXT_SIZE, WARN};
 use crate::Settings;
 
@@ -148,7 +150,14 @@ pub fn run(settings: Settings, resolution: bevy::window::WindowResolution) -> Ex
         primary_window: Some(Window { title: "Pest Heist - sandbox".into(), resolution, ..default() }),
         ..default()
     }));
+    let style = settings.style.clone();
     configure(&mut app, map, settings);
+    if let Some(id) = style {
+        if let Err(e) = engine::select_style(&mut app, &id) {
+            eprintln!("pest_heist: --style: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
     let exit = app.run();
     match exit {
         AppExit::Success => ExitCode::SUCCESS,
@@ -163,7 +172,7 @@ pub fn run(settings: Settings, resolution: bevy::window::WindowResolution) -> Ex
 pub(crate) fn configure(app: &mut App, map: MapData, settings: Settings) {
     app.insert_resource(SandboxMap(map))
         .insert_resource(settings)
-        .add_plugins((crate::lighting::LightingPlugin, SandboxPlugin))
+        .add_plugins((engine::EnginePlugin, crate::lighting::LightingPlugin, SandboxPlugin))
         .init_resource::<crate::FrameStats>()
         .add_systems(
             Update,
@@ -189,7 +198,21 @@ impl Plugin for SandboxPlugin {
         app.insert_resource(view)
             .init_resource::<BelowSurface>()
             .add_systems(Startup, spawn_world)
-            .add_systems(Update, (toggles, move_player, animate_player, check_feet, camera, update_overlay).chain())
+            .add_systems(
+                Update,
+                (
+                    inject_presses,
+                    toggles,
+                    engine::style::cycle_style_on_key,
+                    move_player,
+                    animate_player.before(engine::anim::drive_animation),
+                    check_feet,
+                    camera,
+                    update_overlay,
+                )
+                    .chain(),
+            )
+            .add_systems(Update, (models::animate_creatures.after(engine::anim::drive_animation), extra_shots, report_crowd))
             .add_systems(Last, report_below_surface);
     }
 }
@@ -202,6 +225,8 @@ pub(crate) fn spawn_world(
     map: Res<SandboxMap>,
     settings: Res<Settings>,
     view: Res<SandboxView>,
+    registry: Res<ModelRegistry>,
+    mut crowd: ResMut<Crowd>,
 ) {
     crate::scene::spawn_map(&mut commands, &mut meshes, &mut mats, &map.0);
     crate::camera::spawn_camera(commands.reborrow());
@@ -213,13 +238,16 @@ pub(crate) fn spawn_world(
     let heading = MapVec2::new(deg.sin(), deg.cos());
     let feet = map.0.surface_height(start);
     let at = Transform::from_translation(to_bevy(start, feet)).with_rotation(facing(heading));
-    let Some(root) = models::spawn_model(&mut commands, &mut meshes, &mut mats, ModelKind::Species(id), size, at, "player animal")
-    else {
+    let mut cx = SpawnCx { commands: &mut commands, meshes: &mut meshes, mats: &mut mats };
+    let Some(root) = registry.spawn(&mut cx, id, size, at, "player animal") else {
         eprintln!("pest_heist: no model for species '{id}'");
         commands.write_message(AppExit::Error(std::num::NonZeroU8::new(1).unwrap()));
         return;
     };
-    commands.entity(root).insert(SandboxPlayer {
+    if settings.stress > 0 {
+        stress_crowd(&mut crowd, &registry, &map.0, start, settings.stress);
+    }
+    commands.entity(root).insert(LocoIntent::default()).insert(SandboxPlayer {
         pos: start,
         heading,
         speed: 0.0,
@@ -268,6 +296,82 @@ pub(crate) fn spawn_world(
     );
 }
 
+/// How far around the start `--stress` scatters its models, metres.
+const STRESS_RADIUS_M: f32 = 55.0;
+
+/// Scatter `n` crowd models (every species, people and pets in turn) on walkable ground around `start`.
+/// Deterministic: the same map and `n` give the same crowd.
+pub fn stress_crowd(crowd: &mut Crowd, reg: &ModelRegistry, map: &MapData, start: MapVec2, n: usize) {
+    let mut ids: Vec<String> = models::species_db().species.iter().map(|s| s.id.clone()).collect();
+    ids.extend(["human:resident", "human:child", "pet:labrador", "pet:tabby-cat"].map(String::from));
+    ids.retain(|id| reg.has(id));
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = move || {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32
+    };
+    let mut placed = 0;
+    let mut tries = 0;
+    while placed < n && tries < n * 50 {
+        tries += 1;
+        let (a, r) = (next() * std::f32::consts::TAU, 3.0 + next().sqrt() * (STRESS_RADIUS_M - 3.0));
+        let p = MapVec2::new(start.x + a.cos() * r, start.y + a.sin() * r);
+        if !(0.0..map.width).contains(&p.x) || !(0.0..map.height).contains(&p.y) || map.is_blocked(p) {
+            continue;
+        }
+        let id = &ids[placed % ids.len()];
+        let size = reg.natural_size_m(id).unwrap_or(0.5);
+        let yaw = Quat::from_rotation_y(next() * std::f32::consts::TAU);
+        let at = Transform::from_translation(to_bevy(p, map.surface_height(p))).with_rotation(yaw);
+        crowd.add(id, at, size);
+        placed += 1;
+    }
+}
+
+/// `--press SECS:KEY`: hold a key for one frame at the given time, so a run can show a key's effect unattended.
+fn inject_presses(
+    time: Res<Time>,
+    settings: Res<Settings>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut done: Local<Vec<usize>>,
+    mut held: Local<Vec<KeyCode>>,
+) {
+    for k in held.drain(..) {
+        keys.release(k);
+    }
+    for (i, (t, k)) in settings.presses.iter().enumerate() {
+        if time.elapsed_secs() >= *t && !done.contains(&i) {
+            done.push(i);
+            keys.press(*k);
+            held.push(*k);
+        }
+    }
+}
+
+/// `--shot FILE.png@SECS`: save the window at that time.
+fn extra_shots(settings: Res<Settings>, time: Res<Time>, mut commands: Commands, mut done: Local<Vec<usize>>) {
+    for (i, (path, t)) in settings.shots.iter().enumerate() {
+        if time.elapsed_secs() >= *t && !done.contains(&i) {
+            done.push(i);
+            commands
+                .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
+                .observe(bevy::render::view::screenshot::save_to_disk(path.clone()));
+        }
+    }
+}
+
+/// One line a few seconds in: how the crowd is being drawn.
+fn report_crowd(time: Res<Time>, crowd: Res<Crowd>, mut done: Local<bool>) {
+    if !*done && time.elapsed_secs() >= 4.0 && !crowd.members.is_empty() {
+        *done = true;
+        let (rigs, cells) = crowd.counts();
+        println!("crowd: {} models drawn as {rigs} rigged near + {cells} merged cells", crowd.members.len());
+    }
+}
+
 fn facing(h: MapVec2) -> Quat {
     Quat::from_rotation_y((-h.x).atan2(h.y))
 }
@@ -314,18 +418,16 @@ fn move_player(
     p.heading = MapVec2::new(dir.x / len, dir.y / len);
 }
 
-fn animate_player(time: Res<Time>, map: Res<SandboxMap>, mut q: Query<(&mut Transform, &mut SandboxPlayer, &mut Locomotion)>) {
-    let Ok((mut t, mut p, mut loco)) = q.single_mut() else { return };
+fn animate_player(time: Res<Time>, map: Res<SandboxMap>, mut q: Query<(&mut Transform, &mut SandboxPlayer, &mut LocoIntent)>) {
+    let Ok((mut t, mut p, mut intent)) = q.single_mut() else { return };
     let dt = time.delta_secs().max(1e-4);
     // Up onto a kerb or step at once (never sunk into it); down again over a few frames.
     let want = map.0.surface_height(p.pos);
     p.feet = if want >= p.feet { want } else { p.feet + (want - p.feet) * (1.0 - (-24.0 * dt).exp()) };
     t.translation = to_bevy(p.pos, p.feet);
     t.rotation = t.rotation.slerp(facing(p.heading), 1.0 - (-16.0 * dt).exp());
-    loco.pace += ((p.speed / 2.5).clamp(0.0, 2.0) - loco.pace) * (1.0 - (-10.0 * dt).exp());
-    let sneak = if p.gait == Gait::Sneak && p.speed > 0.0 { 1.0 } else { 0.0 };
-    loco.sneak += (sneak - loco.sneak) * (1.0 - (-8.0 * dt).exp());
-    loco.phase += p.speed * p.stride * dt;
+    // The animation interface takes it from here (engine/anim.rs): state in, pose out.
+    *intent = LocoIntent { state: LocoState::ground(p.gait, p.speed), speed: p.speed, stride: p.stride };
 }
 
 /// Warn (to stderr) when the animal's feet are below the surface under it. The count is printed on exit.
@@ -357,6 +459,7 @@ fn camera(
     scroll: Res<AccumulatedMouseScroll>,
     time: Res<Time>,
     mut view: ResMut<SandboxView>,
+    settings: Res<Settings>,
     player: Query<&Transform, (With<SandboxPlayer>, Without<FollowCamera>)>,
     mut cam: Query<&mut Transform, With<FollowCamera>>,
     mut was_free: Local<bool>,
@@ -391,6 +494,10 @@ fn camera(
         return;
     }
     *was_free = false;
+    if settings.stress > 0 {
+        // A stress run turns the view slowly, so level-of-detail changes happen while it is measured.
+        view.yaw += 0.35 * dt;
+    }
     view.yaw += (keys.pressed(KeyCode::KeyE) as i32 - keys.pressed(KeyCode::KeyQ) as i32) as f32 * 1.8 * dt;
     if look {
         view.yaw -= motion.delta.x * 0.005;

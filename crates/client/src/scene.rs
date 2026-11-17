@@ -5,6 +5,7 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use sim::map::MapData;
 
+use crate::engine::{MatRole, StyleRole};
 use crate::session::Session;
 use crate::world_mesh;
 
@@ -82,16 +83,22 @@ pub fn spawn_map(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mut 
     if !world.pools.is_empty() {
         commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(world.pools.into_mesh())), MeshMaterial3d(pools.clone())));
     }
-    commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(world.ground.into_mesh())), MeshMaterial3d(solid.clone())));
+    commands.spawn((
+        StaticMap,
+        StyleRole(MatRole::Map),
+        NotShadowCaster,
+        Mesh3d(meshes.add(world.ground.into_mesh())),
+        MeshMaterial3d(solid.clone()),
+    ));
     for layers in world.chunks.into_values() {
         // Flat ground, lit windows, bulbs and water cast no shadows: it saves shadow-pass work and
         // avoids self-shadow acne on surfaces that lie in the ground plane.
-        for (geo, mat, casts) in [
-            (layers.solid, &solid, true),
-            (layers.flat, &solid, false),
-            (layers.lit, &lit, false),
-            (layers.glow, &glow, false),
-            (layers.water, &water, false),
+        for (geo, mat, casts, role) in [
+            (layers.solid, &solid, true, Some(MatRole::Map)),
+            (layers.flat, &solid, false, Some(MatRole::Map)),
+            (layers.lit, &lit, false, None),
+            (layers.glow, &glow, false, None),
+            (layers.water, &water, false, Some(MatRole::Water)),
         ] {
             if geo.is_empty() {
                 continue;
@@ -99,6 +106,9 @@ pub fn spawn_map(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mut 
             let mut e = commands.spawn((StaticMap, Mesh3d(meshes.add(geo.into_mesh())), MeshMaterial3d(mat.clone())));
             if !casts {
                 e.insert(NotShadowCaster);
+            }
+            if let Some(r) = role {
+                e.insert(StyleRole(r));
             }
         }
     }
