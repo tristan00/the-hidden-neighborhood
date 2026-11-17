@@ -10,6 +10,8 @@ use bevy::prelude::*;
 
 use crate::models::Locomotion;
 
+pub use super::gait::Surface;
+
 /// What a creature is doing, in the vocabulary the traversal design produces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LocoState {
@@ -27,10 +29,14 @@ pub enum LocoState {
     Squeeze,
     /// A controlled drop (`LinkKind::Drop`), the moment of stepping off.
     Drop,
+    /// The crouch before a jump: the key is down, the legs are loading.
+    Anticipate,
+    /// Walking on a fence top or other narrow beam.
+    Balance,
 }
 
 impl LocoState {
-    pub const ALL: [LocoState; 9] = [
+    pub const ALL: [LocoState; 11] = [
         LocoState::Idle,
         LocoState::Walk,
         LocoState::Run,
@@ -40,6 +46,8 @@ impl LocoState {
         LocoState::Recovering,
         LocoState::Squeeze,
         LocoState::Drop,
+        LocoState::Anticipate,
+        LocoState::Balance,
     ];
 
     /// The ground state for a gait and the speed actually achieved (a creature pushing at a wall is idle).
@@ -62,11 +70,24 @@ pub struct LocoIntent {
     pub state: LocoState,
     pub speed: f32,
     pub stride: f32,
+    /// Vertical and horizontal speed in the air, m/s.
+    pub vz: f32,
+    pub vh: f32,
+    /// What the paws are on (matters for climbing and fence-top balance).
+    pub surface: Surface,
+    /// Windup progress 0..1 (`Anticipate`) or effort left 0..1 (`Recovering`).
+    pub progress: f32,
+}
+
+impl LocoIntent {
+    pub fn new(state: LocoState, speed: f32, stride: f32) -> LocoIntent {
+        LocoIntent { state, speed, stride, ..Default::default() }
+    }
 }
 
 impl Default for LocoIntent {
     fn default() -> Self {
-        LocoIntent { state: LocoState::Idle, speed: 0.0, stride: 3.0 }
+        LocoIntent { state: LocoState::Idle, speed: 0.0, stride: 3.0, vz: 0.0, vh: 0.0, surface: Surface::Ground, progress: 0.0 }
     }
 }
 
@@ -102,6 +123,8 @@ pub fn target_pose(state: LocoState, speed: f32) -> (f32, f32, bool) {
         LocoState::Recovering => (0.0, 0.7, false),
         LocoState::Squeeze => (0.4, 1.0, false),
         LocoState::Drop => (0.3, 0.3, true),
+        LocoState::Anticipate => (0.0, 0.8, false),
+        LocoState::Balance => (moving, 0.5, false),
     }
 }
 

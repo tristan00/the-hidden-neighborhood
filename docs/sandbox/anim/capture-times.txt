@@ -1,0 +1,25 @@
+animal	scene	run	seconds	result
+Biscuit	walk	probe	11.9	ok (anchor at 0.00 s)
+Biscuit	walk	shots	11.9	ok
+Biscuit	run	probe	9.9	ok (anchor at 0.00 s)
+Biscuit	run	shots	9.9	ok
+Biscuit	sneak	probe	12.1	ok (anchor at 0.00 s)
+Biscuit	sneak	shots	12.1	ok
+Biscuit	jump	probe	9.9	ok (anchor at 1.48 s)
+Biscuit	jump	shots	9.7	ok
+Biscuit	climb	probe	14.1	ok (anchor at 5.48 s)
+Biscuit	climb	shots	14.1	ok
+Biscuit	balance	probe	19.5	ok (anchor at 6.35 s)
+Biscuit	balance	shots	19.1	ok
+Pip	walk	probe	11.7	ok (anchor at 0.00 s)
+Pip	walk	shots	11.9	ok
+Pip	run	probe	9.9	ok (anchor at 0.00 s)
+Pip	run	shots	9.6	ok
+Pip	sneak	probe	11.8	ok (anchor at 0.00 s)
+Pip	sneak	shots	11.6	ok
+Pip	jump	probe	10.0	ok (anchor at 1.62 s)
+Pip	jump	shots	10.1	ok
+Pip	climb	probe	15.7	ok (anchor at 7.42 s)
+Pip	climb	shots	15.7	ok
+Pip	balance	probe	21.8	ok (anchor at 8.35 s)
+Pip	balance	shots	21.7	ok

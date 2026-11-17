@@ -4,7 +4,7 @@
 //!
 //! Usage: pest_heist [--seed N] [--species NAME] [--map NAME] [--log PATH]
 //!                   [--place preset:NAME|latlon:LAT,LON] [--cache-dir DIR] [--replay LOG] [--menu]
-//!                   [--sandbox [--animal NAME] [--script course] [--reach] [--free-cam] [--cam-pitch DEG] [--cam-eye M] [--cam-yaw DEG] [--style ID] [--view gap|hole|pipe|roofgap|garden|street] [--debug] [--size METRES] [--bbox S,W,N,E] [--at X,Y] [--heading DEG]]
+//!                   [--sandbox [--animal NAME] [--script course|walk|run|sneak|jump|climb|balance] [--reach] [--free-cam] [--cam-pitch DEG] [--cam-eye M] [--cam-yaw DEG] [--style ID] [--view gap|hole|pipe|roofgap|garden|street] [--debug] [--size METRES] [--bbox S,W,N,E] [--at X,Y] [--heading DEG]]
 //!                   [--menu-script STEPS]
 //!                   [--demo] [--quit-after SECS] [--hour H] [--gallery] [--overhead] (with --sandbox: top-down camera and route markers)
 //!                   [--screenshot DIR|FILE.png] [--headless --ticks N]
@@ -261,8 +261,8 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
             "--animal" => s.animal = Some(val("--animal")?),
             "--script" => {
                 let v = val("--script")?;
-                if v != "course" {
-                    return Err(format!("--script: '{v}' is not a script (the one there is: course)"));
+                if !["course", "walk", "run", "sneak", "jump", "climb", "balance"].contains(&v.as_str()) {
+                    return Err(format!("--script: '{v}' is not a script (course, walk, run, sneak, jump, climb, balance)"));
                 }
                 s.script = Some(v);
             }

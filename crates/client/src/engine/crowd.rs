@@ -2,7 +2,7 @@
 //! stress test) is added to the [`Crowd`] by model id and place; the batcher decides how each is drawn:
 //!
 //! * **Near** (the `near_max` nearest within `near_range` of the camera): the full rigged model from the
-//!   [`ModelRegistry`], animated by the animation interface. About eight draw calls each.
+//!   [`ModelRegistry`], animated by the animation interface. About sixteen draw calls each (a four-legged one has a thigh, shin and foot mesh per leg).
 //! * **Merged** (everyone else): the model's baked rest-pose mesh, merged with its neighbours into one mesh per
 //!   map cell. One draw call per cell in view, whatever the headcount. Meshes are rebuilt only for cells whose
 //!   membership changed, and only when somebody crosses the near/merged line (with hysteresis).

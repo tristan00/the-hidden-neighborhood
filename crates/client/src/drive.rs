@@ -17,6 +17,9 @@ const MOUNT_AFTER_S: f32 = 0.12;
 const MOUNT_AHEAD_M: f32 = 0.3;
 /// The same refusal is logged at most once per this many seconds.
 const REFUSAL_REPEAT_S: f32 = 1.5;
+/// The longest a jump's crouch may take, seconds, and the share of its speed an animal keeps while it gathers.
+pub const WINDUP_MAX_S: f32 = 0.2;
+const WINDUP_SPEED: f32 = 0.3;
 /// How long the last verdict stays on the screen, seconds.
 pub const VERDICT_SHOWN_S: f32 = 4.0;
 
@@ -102,6 +105,12 @@ pub struct Driver {
     pub speed: f32,
     pub squeezing: bool,
     pub gait: sim::Gait,
+    /// Seconds into the crouch before a jump, and how long it lasts (the jump leaves when it ends).
+    pub windup: Option<(f32, f32)>,
+    /// The run-up earned before the crouch began; the crouch does not spend it.
+    windup_run_up: f32,
+    /// Metres per second the body went up (negative: down) over the last tick.
+    pub vz: f32,
     start: Vec2,
     resting: Place,
     /// Seconds the animal has pushed without getting anywhere.
@@ -177,6 +186,9 @@ impl Driver {
             speed: 0.0,
             squeezing: false,
             gait: sim::Gait::Walk,
+            windup: None,
+            windup_run_up: 0.0,
+            vz: 0.0,
             start,
             resting: Place::Ground,
             stalled: 0.0,
@@ -190,6 +202,53 @@ impl Driver {
         d.place = d.place_of();
         d.resting = d.place;
         Ok(d)
+    }
+
+    /// What the animal climbing is on: the surface kind and distance (to its front), and the unit direction from the
+    /// animal to it, map coordinates. The nearest wall, pipe, trunk or fence side within climbing reach.
+    pub fn climb_surface(&self) -> Option<(Vec2, crate::engine::gait::Surface)> {
+        use crate::engine::gait::Surface;
+        let p = self.body.pos.xy();
+        let r = traverse::body::CLIMB_REACH_M + 0.15;
+        let mut best: Option<(f32, Vec2, Surface)> = None;
+        let mut offer = |c: Vec2, radius: f32, pipe: bool, thick: f32| {
+            let (dx, dy) = (c.x - p.x, c.y - p.y);
+            let d = dx.hypot(dy);
+            if d < 1e-4 {
+                return;
+            }
+            let dist = (d - radius - thick).max(0.02);
+            let s = if pipe { Surface::Pipe { dist, radius } } else { Surface::Wall { dist } };
+            if best.as_ref().map_or(true, |b| dist < b.0) {
+                best = Some((dist, Vec2::new(dx / d, dy / d), s));
+            }
+        };
+        for d in self.world.pipes_near(p, r) {
+            offer(d.pos, d.diameter_cm * 0.005, true, 0.0);
+        }
+        for t in self.world.trees_near(p, r) {
+            offer(t.pos, t.trunk_radius_m, true, 0.0);
+        }
+        for (_, q) in self.world.walls_near(p, r) {
+            offer(q, 0.0, false, 0.0);
+        }
+        for (fi, q) in self.world.fences_near(p, r) {
+            offer(q, 0.0, false, self.world.fence(fi).top_width_cm * 0.005);
+        }
+        best.map(|b| (b.1, b.2))
+    }
+
+    /// Seconds of crouch before this individual's jump (from its legs and its weight).
+    pub fn windup_len(&self) -> f32 {
+        let (sk, gp) = self.gait_params();
+        let _ = sk;
+        gp.jump_windup_s()
+    }
+
+    /// The skeleton and gait numbers of the individual being driven.
+    pub fn gait_params(&self) -> (crate::engine::gait::Skeleton, crate::engine::gait::GaitParams) {
+        let m = self.me();
+        crate::engine::gait::individual_gait(&m.who, &m.traits)
     }
 
     pub fn me(&self) -> &Member {
@@ -258,12 +317,49 @@ impl Driver {
     }
 
     /// Advance one tick (`dt` at most a few ticks long).
-    pub fn tick(&mut self, input: Input, dt: f32) {
+    pub fn tick(&mut self, mut input: Input, dt: f32) {
         if self.failed {
             return;
         }
         self.clock += dt;
         let t = self.roster[self.who].traits.clone();
+        // A jump starts with a crouch: the animal gathers, slowly moving on, and leaves when the crouch is done.
+        // How long and how deep come from its body (`GaitParams`): a heavy one is slower to load.
+        if self.body.mode != Mode::Ground {
+            self.windup = None;
+        }
+        if input.jump && self.windup.is_none() && self.body.mode == Mode::Ground {
+            let len = self.windup_len().min(WINDUP_MAX_S);
+            self.windup = Some((0.0, len));
+            self.windup_run_up = self.body.run_up_m;
+            self.say(format!("crouch: gathering for a jump, {:.2} s", len));
+        }
+        let jump_dir = input.dir;
+        input.jump = false;
+        if let Some((el, len)) = self.windup {
+            let el = el + dt;
+            if el >= len {
+                input.jump = true;
+                self.windup = None;
+            } else {
+                self.windup = Some((el, len));
+                // Gathering, the animal creeps on, unless the next step is off an edge: it crouches at the edge.
+                let m = input.dir.x.hypot(input.dir.y);
+                let ahead = if m > 1e-4 {
+                    Vec2::new(self.body.pos.x + input.dir.x / m * 0.25, self.body.pos.y + input.dir.y / m * 0.25)
+                } else {
+                    self.body.pos.xy()
+                };
+                let z = self.body.pos.z;
+                let floor = self.world.stand_height(&t, ahead, z);
+                let edge = floor < z - t.step_up_m() || !self.world.standable(&t, ahead, floor);
+                let k = if edge { 0.0 } else { WINDUP_SPEED };
+                input.dir = Vec2::new(input.dir.x * k, input.dir.y * k);
+            }
+        }
+        if input.jump {
+            input.dir = jump_dir;
+        }
         let pushing = len(input.dir) > 0.01;
         let mut climb = false;
         if self.body.mode == Mode::Ground && pushing && self.clock >= self.no_mount_until {
@@ -272,6 +368,7 @@ impl Driver {
         }
         let intent = Intent { dir: input.dir, run: input.run, jump: input.jump, climb, sneak: input.sneak };
         let before = self.body.pos;
+        let z_before = self.body.pos.z;
         let rep = match step_body(&self.world, &t, &mut self.body, &intent, dt) {
             Ok(r) => r,
             Err(e) => {
@@ -280,8 +377,12 @@ impl Driver {
                 return;
             }
         };
+        if self.windup.is_some() || input.jump {
+            self.body.run_up_m = self.body.run_up_m.max(self.windup_run_up);
+        }
         let moved = ((self.body.pos.x - before.x).powi(2) + (self.body.pos.y - before.y).powi(2)).sqrt();
         self.speed = moved / dt.max(1e-4);
+        self.vz = (self.body.pos.z - z_before) / dt.max(1e-4);
         // Squeezing means through a hole at ground level, not walking over the top of it.
         let squeezing = rep.squeezing && self.body.pos.z < 0.5;
         self.squeezing = squeezing;
@@ -547,6 +648,29 @@ impl Script {
             leg("sneak", c(1.5, 2.5), false, true, None, 8.0),
         ];
         Script { legs, idx: 0, leg_time: 0.0, jumped_at: None, announced: None, finished: false }
+    }
+
+    /// The short scripted scenes for the animation frame strips (`--script NAME`): one move each, over the course.
+    /// `walk`, `run`, `sneak`, `jump` on the garden lawn; `climb` up the fence side; `balance` the climb and then along
+    /// the fence top. Every individual gets the same legs.
+    pub fn scenario(name: &str, course: &traverse::course::Course) -> Option<Script> {
+        let c = |x: f32, y: f32| course.at(x, y);
+        let leg = |stage, to, run, sneak, jump_within, timeout_s| Leg { stage, to, run, sneak, jump_within, timeout_s };
+        let legs = match name {
+            "course" => return Some(Script::course(course)),
+            "walk" => vec![leg("walk", c(13.0, 7.0), false, false, None, 16.0)],
+            "run" => vec![leg("run", c(13.0, 7.0), true, false, None, 6.0), leg("run", c(2.5, 7.0), true, false, None, 6.0)],
+            "sneak" => vec![leg("sneak", c(9.0, 7.0), false, true, None, 20.0)],
+            "jump" => vec![leg("run", c(6.0, 7.0), true, false, None, 6.0), leg("jump", c(12.0, 7.0), true, false, Some(2.5), 6.0)],
+            "climb" => vec![leg("approach", c(7.0, 8.2), false, false, None, 8.0), leg("climb", c(7.0, 10.0), false, false, None, 8.0)],
+            "balance" => vec![
+                leg("approach", c(7.0, 8.2), false, false, None, 8.0),
+                leg("climb", c(7.0, 10.0), false, false, None, 8.0),
+                leg("balance", c(13.5, 10.0), false, false, None, 14.0),
+            ],
+            _ => return None,
+        };
+        Some(Script { legs, idx: 0, leg_time: 0.0, jumped_at: None, announced: None, finished: false })
     }
 
     pub fn leg(&self) -> Option<&Leg> {

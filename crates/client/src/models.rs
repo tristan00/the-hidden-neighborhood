@@ -8,6 +8,8 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use bevy::prelude::*;
 
+use crate::engine::gait::{Gait, LegGeom, Pose, Skeleton};
+
 use sim::species::SpeciesDb;
 
 use crate::engine::{MatRole, StyleRole};
@@ -225,6 +227,9 @@ fn build_quad_spec(mut q: Quad, b: Build) -> Quad {
     q
 }
 
+/// The species table's leg lengths were stubby: a gait needs legs to bend, so every quadruped's are this much longer.
+const LEG_GAIN: f32 = 1.45;
+
 const NONE: &[Mark] = &[];
 
 #[allow(clippy::too_many_arguments)]
@@ -250,7 +255,7 @@ fn quad(
         tail_c,
         tail_tip,
         body,
-        leg,
+        leg: leg * LEG_GAIN,
         head,
         snout,
         ear: ear.0,
@@ -613,6 +618,10 @@ pub struct Rig {
     head: Option<Entity>,
     wings: Vec<(Entity, f32)>,
     bird: bool,
+    /// Hip, knee and ankle pivots of a quadruped's legs (front-left, front-right, hind-left, hind-right).
+    joints: Vec<[Entity; 3]>,
+    /// The quadruped's skeleton in unit-length model space.
+    skeleton: Option<Skeleton>,
 }
 
 #[derive(Clone, Copy)]
@@ -704,6 +713,37 @@ impl Builder<'_, '_, '_> {
 
 fn dark(c: Rgb) -> Rgb {
     (c.0 / 2, c.1 / 2, c.2 / 2)
+}
+
+/// Where each leg sits: (side, end) = (-1 left / +1 right, -1 front / +1 hind), in the order the rig keeps them.
+const LEG_SLOTS: [(f32, f32); 4] = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)];
+
+/// The legs of a built quadruped in unit-length model space: hip positions and the thigh, shin and foot lengths
+/// (together the leg's old length times 1.02, so the sole is where it always was).
+fn leg_layout(s: &Quad) -> Skeleton {
+    let (bw, _, bl) = s.body;
+    let bz = 0.12;
+    let mut legs = [LegGeom { hip: Vec3::ZERO, l1: 0.0, l2: 0.0, l3: 0.0, front: true }; 4];
+    for (i, (sx, sz)) in LEG_SLOTS.into_iter().enumerate() {
+        let z = if sz < 0.0 { bz - bl * 0.26 } else { bz + bl * 0.3 };
+        legs[i] = LegGeom {
+            hip: Vec3::new(bw * 0.32 * sx, s.leg + 0.02, z),
+            l1: s.leg * 0.48,
+            l2: s.leg * 0.34,
+            l3: s.leg * 0.2,
+            front: sz < 0.0,
+        };
+    }
+    Skeleton { legs, body_len: bl }
+}
+
+/// The skeleton of the individual's model (species and build), in metres at `size_m` long. `None` for a body plan
+/// that is not a quadruped.
+pub fn quad_skeleton(species: &str, b: Build, size_m: f32) -> Option<Skeleton> {
+    match spec_for(ModelKind::Built(species, b))? {
+        Spec::Quad(q) => Some(leg_layout(&q).scaled(size_m)),
+        _ => None,
+    }
 }
 
 fn build_quad(b: &mut Builder, root: Entity, s: &Quad) -> Rig {
@@ -821,17 +861,24 @@ fn build_quad(b: &mut Builder, root: Entity, s: &Quad) -> Rig {
         }
     }
 
-    // Legs: pivot at the hip so rotating swings them.
+    // Legs: hip, knee and ankle pivots. Rotating the hip alone swings the whole leg (the old walk cycle); the gait
+    // animation bends the knee and keeps the foot flat.
     let mut limbs = Vec::new();
-    for (i, (sx, sz)) in [(-1.0_f32, -1.0_f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].into_iter().enumerate() {
-        let z = if sz < 0.0 { bz - bl * 0.26 } else { bz + bl * 0.3 };
-        let pivot = b.pivot(body, Vec3::new(bw * 0.32 * sx, s.leg + 0.02, z));
-        let w = (0.05 + s.leg * 0.12).min(0.09);
+    let mut joints = Vec::new();
+    let layout = leg_layout(s);
+    for (i, g) in layout.legs.iter().enumerate() {
+        let (sx, sz) = LEG_SLOTS[i];
+        let leg = s.leg;
+        let pivot = b.pivot(body, g.hip);
+        let knee = b.pivot(pivot, Vec3::new(0.0, -g.l1, 0.0));
+        let ankle = b.pivot(knee, Vec3::new(0.0, -g.l2, 0.0));
+        let w = (0.05 + leg * 0.12).min(0.09);
         let foot = if s.marks.contains(&Mark::Socks) { s.accent } else { s.leg_c };
-        b.part(pivot, Shape::Cube(Vec3::new(w, s.leg * 0.62, w * 1.1)), s.leg_c, Vec3::new(0.0, -s.leg * 0.35, 0.0));
-        b.part(pivot, Shape::Cube(Vec3::new(w * 0.95, s.leg * 0.4, w * 1.4)), foot, Vec3::new(0.0, -s.leg * 0.82, -w * 0.15));
-        let _ = i;
+        b.part(pivot, Shape::Cube(Vec3::new(w, g.l1 * 1.08, w * 1.1)), s.leg_c, Vec3::new(0.0, -g.l1 * 0.5, 0.0));
+        b.part(knee, Shape::Cube(Vec3::new(w * 0.92, g.l2 * 1.08, w * 1.0)), s.leg_c, Vec3::new(0.0, -g.l2 * 0.5, 0.0));
+        b.part(ankle, Shape::Cube(Vec3::new(w * 0.95, leg * 0.32, w * 1.4)), foot, Vec3::new(0.0, -g.l3 + leg * 0.16, -w * 0.15));
         limbs.push((pivot, if sx * sz > 0.0 { 0.0 } else { PI }, 0.7));
+        joints.push([pivot, knee, ankle]);
     }
 
     // Tail.
@@ -887,7 +934,7 @@ fn build_quad(b: &mut Builder, root: Entity, s: &Quad) -> Rig {
         }
     }
 
-    Rig { body, limbs, tail: Some((tail_pivot, base, sway)), head: Some(head), wings: Vec::new(), bird: false }
+    Rig { body, limbs, tail: Some((tail_pivot, base, sway)), head: Some(head), wings: Vec::new(), bird: false, joints, skeleton: Some(layout) }
 }
 
 fn build_bird(b: &mut Builder, root: Entity, s: &Bird) -> Rig {
@@ -975,7 +1022,7 @@ fn build_bird(b: &mut Builder, root: Entity, s: &Bird) -> Rig {
         b.part(pivot, Shape::Cube(Vec3::new(0.07, 0.016, 0.09)), s.leg, Vec3::new(0.0, -s.leg_len - 0.005, -0.03));
         limbs.push((pivot, k as f32 * PI, 0.55));
     }
-    Rig { body, limbs, tail: Some((tail_pivot, Quat::from_rotation_x(0.1), 0.1)), head: Some(head), wings, bird: true }
+    Rig { body, limbs, tail: Some((tail_pivot, Quat::from_rotation_x(0.1), 0.1)), head: Some(head), wings, bird: true, joints: Vec::new(), skeleton: None }
 }
 
 fn build_person(b: &mut Builder, root: Entity, s: &Person) -> Rig {
@@ -1022,7 +1069,7 @@ fn build_person(b: &mut Builder, root: Entity, s: &Person) -> Rig {
         b.part(arm, Shape::Cube(Vec3::new(limb * 0.85, torso_h * 0.55, limb * 0.9)), s.skin, Vec3::new(0.0, -torso_h * 0.9, 0.0));
         limbs.push((arm, (k as f32 + 1.0) * PI, 0.55));
     }
-    Rig { body, limbs, tail: None, head: Some(head), wings: Vec::new(), bird: false }
+    Rig { body, limbs, tail: None, head: Some(head), wings: Vec::new(), bird: false, joints: Vec::new(), skeleton: None }
 }
 
 /// The species data, embedded at build time (sim does no file IO; the client hands it the text).
@@ -1066,14 +1113,60 @@ pub fn spawn_model(
     Some(root)
 }
 
+/// Drive a quadruped's rig from a [`Pose`]: body pivot, every hip, knee and ankle, head and tail.
+fn apply_gait(rig: &Rig, scale: f32, pose: &Pose, t: f32, parts: &mut Query<&mut Transform>) {
+    let (bp, br) = pose.body_in_root();
+    if let Ok(mut tr) = parts.get_mut(rig.body) {
+        tr.translation = bp / scale;
+        tr.rotation = br;
+    }
+    for (joints, leg) in rig.joints.iter().zip(pose.legs.iter()) {
+        for (e, q) in joints.iter().zip([leg.hip, leg.knee, leg.ankle]) {
+            if let Ok(mut tr) = parts.get_mut(*e) {
+                tr.rotation = q;
+            }
+        }
+    }
+    if let Some(e) = rig.head {
+        if let Ok(mut tr) = parts.get_mut(e) {
+            tr.rotation = Quat::from_rotation_x(pose.head_pitch);
+        }
+    }
+    if let Some((e, base, sway)) = rig.tail {
+        if let Ok(mut tr) = parts.get_mut(e) {
+            let idle = (t * 2.0 + e.index_u32() as f32).sin() * sway * 0.6;
+            tr.rotation = Quat::from_rotation_y(idle + pose.tail_yaw) * base * Quat::from_rotation_x(pose.tail_lift);
+        }
+    }
+}
+
+impl Rig {
+    /// The ankle pivots of a quadruped, front-left, front-right, hind-left, hind-right.
+    #[cfg(test)]
+    pub(crate) fn ankles(&self) -> Vec<Entity> {
+        self.joints.iter().map(|j| j[2]).collect()
+    }
+
+    /// The skeleton of a quadruped, in unit-length model space.
+    pub fn skeleton(&self) -> Option<Skeleton> {
+        self.skeleton
+    }
+}
+
 /// Pose every rig from its `Locomotion`.
 pub fn animate_creatures(
     time: Res<Time>,
-    creatures: Query<(&Rig, &Locomotion)>,
+    creatures: Query<(&Rig, &Locomotion, Option<&Gait>)>,
     mut parts: Query<&mut Transform>,
 ) {
     let t = time.elapsed_secs();
-    for (rig, a) in &creatures {
+    for (rig, a, gait) in &creatures {
+        if let Some((g, pose)) = gait.and_then(|g| g.pose.as_ref().map(|p| (g, p))) {
+            if rig.joints.len() == 4 {
+                apply_gait(rig, g.scale, pose, t, &mut parts);
+                continue;
+            }
+        }
         let pace = a.pace.min(1.3);
         for &(e, off, amp) in &rig.limbs {
             if let Ok(mut tr) = parts.get_mut(e) {
