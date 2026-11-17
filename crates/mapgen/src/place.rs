@@ -43,7 +43,7 @@ impl PlaceSpec {
     pub fn to_arg(&self) -> String {
         match self {
             PlaceSpec::Preset(n) => format!("preset:{n}"),
-            PlaceSpec::LatLon { lat, lon } => format!("latlon:{lat:.4},{lon:.4}"),
+            PlaceSpec::LatLon { lat, lon } => format!("latlon:{lat:.5},{lon:.5}"),
         }
     }
 
