@@ -20,8 +20,8 @@ time** (`slide_x`, then `slide_y`), skipping an axis whose step component was ex
    in that state although the way out along the wall was free.
 
 Measured before the fix (fox pushed for 4 s, metres moved): west from (364, 430) 0.6, south 0.8; west from
-(343, 461) 0.6, south 0.6; south-west pushes 0.4-0.6. After: 3.5, 6.1 (south now runs free along the wall) and
-3.5-6.1.
+(343, 461) 0.6, south 0.6; south-south-west (250 deg) pushes 0.6 and 0.4. After: west 3.5 m from both spots, south-south-west 3.6-3.7 m, and
+every one of these at least 2 m (the test).
 
 ## The pin: fix
 
