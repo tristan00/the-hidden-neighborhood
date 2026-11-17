@@ -45,6 +45,38 @@ impl Geo {
         Some(it.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p))))
     }
 
+    /// Test helper: the height of the highest upward-facing surface (normal.y above 0.3) over the point
+    /// `(x, z)` among triangles of at least `min_area` square metres, which leaves out blades, litter and
+    /// other decoration. This is "the rendered surface" a foot sees.
+    #[cfg(test)]
+    pub fn top_at(&self, x: f32, z: f32, min_area: f32, max_y: f32) -> Option<f32> {
+        let mut best: Option<f32> = None;
+        for t in self.idx.chunks(3) {
+            let v = |i: u32| Vec3::from(self.pos[i as usize]);
+            let (a, b, c) = (v(t[0]), v(t[1]), v(t[2]));
+            let n = (b - a).cross(c - a);
+            let area = n.length() * 0.5;
+            if area < min_area || n.y / n.length() < 0.3 {
+                continue;
+            }
+            // Barycentric test in the xz plane.
+            let d = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+            if d.abs() < 1e-9 {
+                continue;
+            }
+            let l1 = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / d;
+            let l2 = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / d;
+            let l3 = 1.0 - l1 - l2;
+            if l1 >= -1e-6 && l2 >= -1e-6 && l3 >= -1e-6 {
+                let y = l1 * a.y + l2 * b.y + l3 * c.y;
+                if y > max_y {
+                    continue; // overhead (an eave, say), not the floor
+                }
+                best = Some(best.map_or(y, |m: f32| m.max(y)));
+            }
+        }
+        best
+    }
     pub fn triangles(&self) -> usize {
         self.idx.len() / 3
     }

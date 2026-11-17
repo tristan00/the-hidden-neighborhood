@@ -31,6 +31,11 @@ pub const DEFAULT_MAP_SIZE_M: f32 = 800.0;
 /// Radius of the animal's footprint against walls, metres.
 const BODY_RADIUS: f32 = 0.15;
 const MIN_DISTANCE: f32 = 1.0;
+/// The highest step the animal climbs without a traverse move: a door step (14 cm), kerb (14 cm) or deck (30 cm)
+/// yes; a fence top or a wall no. Measured against the surface under the animal's body and its four probes.
+pub const MAX_STEP_UP: f32 = 0.35;
+/// Feet may hang this far above the surface (never below it).
+pub const FEET_TOLERANCE_M: f32 = 0.02;
 const FREE_SPEED: f32 = 6.0;
 /// Where the free camera starts: this far behind the animal and this high, looking down at it, so
 /// switching it on visibly lifts the view off the follow orbit into a fly-over.
@@ -49,6 +54,15 @@ pub struct SandboxPlayer {
     pub speed: f32,
     pub gait: Gait,
     stride: f32,
+    /// Height of the feet above the world datum: the surface under the animal, held up (never below it) while a
+    /// step down eases.
+    pub feet: f32,
+}
+
+/// Frames in which the feet were below the surface (sim::map::surface_height); a run should end with none.
+#[derive(Resource, Default)]
+pub struct BelowSurface {
+    pub frames: u32,
 }
 
 /// Camera and overlay state.
@@ -70,29 +84,37 @@ struct DebugOverlay;
 struct FreeCamBanner;
 
 /// Move from `pos` by `dir * speed * dt` (`dir` need not be unit length). Each axis is tried on its
-/// own, so the animal slides along walls; a step into a building, water or off the map is refused.
-/// Returns the new position. A zero `dir` or `dt` leaves it where it is.
+/// own, so the animal slides along walls; a step into a building, water or off the map is refused, and so is a
+/// step up of more than [MAX_STEP_UP] (a fence, say). Returns the new position. A zero `dir` or `dt` leaves it where it is.
 pub fn step_controller(map: &MapData, pos: MapVec2, dir: MapVec2, speed: f32, dt: f32) -> MapVec2 {
     let len = (dir.x * dir.x + dir.y * dir.y).sqrt();
     if len < 1e-4 || speed <= 0.0 || dt <= 0.0 {
         return pos;
     }
     let (dx, dy) = (dir.x / len * speed * dt, dir.y / len * speed * dt);
-    let free = |p: MapVec2| {
-        [(0.0, 0.0), (BODY_RADIUS, 0.0), (-BODY_RADIUS, 0.0), (0.0, BODY_RADIUS), (0.0, -BODY_RADIUS)]
-            .iter()
-            .all(|(ox, oy)| !map.is_blocked(MapVec2::new(p.x + ox, p.y + oy)))
+    let probes = [(0.0, 0.0), (BODY_RADIUS, 0.0), (-BODY_RADIUS, 0.0), (0.0, BODY_RADIUS), (0.0, -BODY_RADIUS)];
+    let free = |from: MapVec2, to: MapVec2| {
+        let here = map.surface_height(from);
+        probes.iter().all(|(ox, oy)| {
+            let q = MapVec2::new(to.x + ox, to.y + oy);
+            !map.is_blocked(q) && map.surface_height(q) - here <= MAX_STEP_UP
+        })
     };
     let mut p = pos;
     let tx = MapVec2::new(p.x + dx, p.y);
-    if free(tx) {
+    if free(p, tx) {
         p = tx;
     }
     let ty = MapVec2::new(p.x, p.y + dy);
-    if free(ty) {
+    if free(p, ty) {
         p = ty;
     }
     p
+}
+
+/// Where an animal standing at pos rests its feet: the surface height there (see sim::map::surface_height).
+pub fn feet_height(map: &MapData, pos: MapVec2) -> f32 {
+    map.surface_height(pos)
 }
 
 /// Gait from the held keys: Shift runs, Ctrl sneaks.
@@ -172,8 +194,10 @@ impl Plugin for SandboxPlugin {
             debug: s.debug,
         };
         app.insert_resource(view)
+            .init_resource::<BelowSurface>()
             .add_systems(Startup, spawn_world)
-            .add_systems(Update, (toggles, move_player, animate_player, camera, update_overlay).chain());
+            .add_systems(Update, (toggles, move_player, animate_player, check_feet, camera, update_overlay).chain())
+            .add_systems(Last, report_below_surface);
     }
 }
 
@@ -194,7 +218,8 @@ pub(crate) fn spawn_world(
     let start = settings.at.map_or(map.0.spawn, |(x, y)| MapVec2::new(x, y));
     let deg = settings.heading.to_radians();
     let heading = MapVec2::new(deg.sin(), deg.cos());
-    let at = Transform::from_translation(to_bevy(start, 0.0)).with_rotation(facing(heading));
+    let feet = map.0.surface_height(start);
+    let at = Transform::from_translation(to_bevy(start, feet)).with_rotation(facing(heading));
     let Some(root) = models::spawn_model(&mut commands, &mut meshes, &mut mats, ModelKind::Species(id), size, at, "player animal")
     else {
         eprintln!("pest_heist: no model for species '{id}'");
@@ -207,6 +232,7 @@ pub(crate) fn spawn_world(
         speed: 0.0,
         gait: Gait::Walk,
         stride: 3.0 / size.max(0.15),
+        feet,
     });
 
     commands.spawn((
@@ -295,15 +321,39 @@ fn move_player(
     p.heading = MapVec2::new(dir.x / len, dir.y / len);
 }
 
-fn animate_player(time: Res<Time>, mut q: Query<(&mut Transform, &SandboxPlayer, &mut Locomotion)>) {
-    let Ok((mut t, p, mut loco)) = q.single_mut() else { return };
+fn animate_player(time: Res<Time>, map: Res<SandboxMap>, mut q: Query<(&mut Transform, &mut SandboxPlayer, &mut Locomotion)>) {
+    let Ok((mut t, mut p, mut loco)) = q.single_mut() else { return };
     let dt = time.delta_secs().max(1e-4);
-    t.translation = to_bevy(p.pos, 0.0);
+    // Up onto a kerb or step at once (never sunk into it); down again over a few frames.
+    let want = map.0.surface_height(p.pos);
+    p.feet = if want >= p.feet { want } else { p.feet + (want - p.feet) * (1.0 - (-24.0 * dt).exp()) };
+    t.translation = to_bevy(p.pos, p.feet);
     t.rotation = t.rotation.slerp(facing(p.heading), 1.0 - (-16.0 * dt).exp());
     loco.pace += ((p.speed / 2.5).clamp(0.0, 2.0) - loco.pace) * (1.0 - (-10.0 * dt).exp());
     let sneak = if p.gait == Gait::Sneak && p.speed > 0.0 { 1.0 } else { 0.0 };
     loco.sneak += (sneak - loco.sneak) * (1.0 - (-8.0 * dt).exp());
     loco.phase += p.speed * p.stride * dt;
+}
+
+/// Warn (to stderr) when the animal's feet are below the surface under it. The count is printed on exit.
+fn check_feet(map: Res<SandboxMap>, mut below: ResMut<BelowSurface>, q: Query<(&Transform, &SandboxPlayer)>) {
+    let Ok((t, p)) = q.single() else { return };
+    let surface = map.0.surface_height(p.pos);
+    if t.translation.y < surface - 1e-3 {
+        below.frames += 1;
+        if below.frames <= 5 {
+            eprintln!(
+                "pest_heist: warning: feet below surface at {:.2}, {:.2}: feet {:.3} m, surface {:.3} m",
+                p.pos.x, p.pos.y, t.translation.y, surface
+            );
+        }
+    }
+}
+
+fn report_below_surface(mut exits: MessageReader<AppExit>, below: Res<BelowSurface>) {
+    if exits.read().next().is_some() {
+        println!("sandbox: below-surface warnings: {}", below.frames);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

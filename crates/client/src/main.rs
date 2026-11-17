@@ -24,6 +24,8 @@ mod lighting;
 mod menu;
 mod models;
 mod sandbox;
+#[cfg(test)]
+mod surface_tests;
 mod scene;
 mod session;
 mod shots;
