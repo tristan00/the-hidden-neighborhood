@@ -151,7 +151,7 @@ impl Traits {
     }
 }
 
-/// The sandbox roster: five fixed individuals (section 5 of the design).
+/// The sandbox roster: eleven fixed individuals, one per playable species (the first five are the design's table, section 5).
 pub fn roster() -> Vec<Individual> {
     let who = |name: &str, species: &str, age, bcs, seed, size| Individual {
         name: name.to_string(),
@@ -167,6 +167,12 @@ pub fn roster() -> Vec<Individual> {
         who("Ember", "red_fox", AgeStage::Adult, 4, 103, 1.00),
         who("Moss", "virginia_opossum", AgeStage::Old, 6, 104, 1.00),
         who("Tuck", "brown_rat", AgeStage::Adult, 5, 105, 1.00),
+        who("Bramble", "european_hedgehog", AgeStage::Adult, 6, 106, 1.00),
+        who("Sable", "striped_skunk", AgeStage::Adult, 5, 107, 1.00),
+        who("Hazel", "stone_marten", AgeStage::Adult, 4, 108, 1.00),
+        who("Ash", "eurasian_badger", AgeStage::Adult, 6, 109, 1.00),
+        who("Juniper", "brushtail_possum", AgeStage::Adult, 5, 110, 1.00),
+        who("Wren", "common_ringtail_possum", AgeStage::Subadult, 4, 111, 1.00),
     ]
 }
 

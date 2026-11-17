@@ -326,7 +326,7 @@ fn exec_step(m: &mut Menu, step: &str, time: &Time, exit: &mut MessageWriter<App
             m.grab = None;
         }
         "animal" => {
-            let sp = Species::parse(rest).ok_or(format!("unknown animal '{rest}'"))?;
+            let sp = Species::parse(rest).or_else(|| individual_named(rest).and_then(|i| Species::ALL.into_iter().find(|s| s.data_id() == i.species))).ok_or(format!("unknown animal '{rest}'"))?;
             let region = m.region().ok_or("animal: no city picked")?;
             if !eligible_species(region).iter().any(|(s, _)| *s == sp) {
                 return Err(format!("{rest} does not live around {}", m.city_name()));
@@ -553,6 +553,16 @@ fn short_region(name: &str) -> &str {
 
 fn sim_species(def: &SpeciesDef) -> Option<Species> {
     Species::ALL.into_iter().find(|s| s.data_id() == def.id)
+}
+
+/// The roster individual with this name (any case).
+fn individual_named(name: &str) -> Option<traverse::Individual> {
+    traverse::roster().into_iter().find(|i| i.name.eq_ignore_ascii_case(name.trim()))
+}
+
+/// The named roster individual who stands for `sp` in the menu: every playable species has exactly one.
+fn individual_of(sp: Species) -> Option<traverse::Individual> {
+    traverse::roster().into_iter().find(|i| i.species == sp.data_id())
 }
 
 /// The playable animals living in a region, in data-file order.
@@ -1055,6 +1065,8 @@ fn start_run(m: &mut Menu) {
                     format!("{:.6},{:.6},{:.6},{:.6}", bbox.0, bbox.1, bbox.2, bbox.3),
                     "--species".into(),
                     species.name().into(),
+                    "--animal".into(),
+                    individual_of(species).map_or_else(|| species.name().to_string(), |i| i.name),
                 ],
                 Box::new(move || mapgen::load_area(bbox, mapgen::fill::DEFAULT_SEED, &cache).map_err(|e| e.to_string())),
                 "Reading the OpenStreetMap data for the box (kept on this machine; the first time may need a minute online)...",
@@ -1080,7 +1092,7 @@ fn start_run(m: &mut Menu) {
             )
         }
     };
-    let title = format!("{} in {} ({kind})", species_db().get(species.data_id()).map_or(species.name(), |d| d.name.as_str()), city.name.split(',').next().unwrap_or(&city.name));
+    let title = format!("{} in {} ({kind})", individual_of(species).map_or_else(|| species_db().get(species.data_id()).map_or(species.name().to_string(), |d| d.name.clone()), |i| i.name), city.name.split(',').next().unwrap_or(&city.name));
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let _ = tx.send(BuildMsg::Stage("Laying the streets, buildings and yards".into()));
@@ -1524,12 +1536,14 @@ fn start_screen(root: &mut Kids, m: &Menu) {
                         row.spawn((
                             Action::PickSpecies(*sp),
                             Btn { base: if sel { BTN_HOVER } else { BTN }, hover: BTN_HOVER, enabled: true },
-                            Node { padding: UiRect::axes(Val::Px(12.0), Val::Px(5.0)), border: UiRect::bottom(Val::Px(3.0)), ..default() },
+                            Node { padding: UiRect::axes(Val::Px(12.0), Val::Px(5.0)), border: UiRect::bottom(Val::Px(3.0)), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..default() },
                             BackgroundColor(if sel { BTN_HOVER } else { BTN }),
                             BorderColor::all(if sel { AMBER } else { Color::NONE }),
                         ))
                         .with_children(|b| {
-                            b.spawn((Text::new(def.name.clone()), text(SMALL_SIZE + 1.0, INK)));
+                            let who = individual_of(*sp).map_or_else(|| def.name.clone(), |i| i.name);
+                            b.spawn((Text::new(who), text(SMALL_SIZE + 1.0, INK)));
+                            b.spawn((Text::new(def.name.clone()), text(SMALL_SIZE - 2.0, INK_DIM)));
                         });
                     }
                 });
@@ -1662,6 +1676,20 @@ mod tests {
             }
         }
         assert!(sets.len() >= 3, "presets should offer at least three different animal lists: {sets:?}");
+    }
+
+    #[test]
+    fn every_listed_species_is_a_named_individual() {
+        let db = species_db();
+        for r in &db.regions {
+            for (sp, def) in eligible_species(&r.code) {
+                let who = individual_of(sp).unwrap_or_else(|| panic!("{} has no named individual", def.name));
+                assert_eq!(who.species, def.id);
+                assert!(who.name != def.name, "{} is listed by its species name", def.name);
+                assert_eq!(individual_named(&who.name.to_uppercase()).map(|i| i.species), Some(def.id.clone()));
+            }
+        }
+        assert_eq!(traverse::roster().len(), Species::ALL.len());
     }
 
     #[test]

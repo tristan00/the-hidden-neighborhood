@@ -330,12 +330,13 @@ mod tests {
     fn ledger_rows_carry_the_design_numbers_and_sort() {
         let m = members();
         let mut rs = rows(&m, None);
-        assert_eq!(rs.len(), 5);
+        assert_eq!(rs.len(), 11);
         sort_rows(&mut rs, 3); // squeeze cm, biggest first
         assert_eq!(rs[0].name, "Ember");
-        assert_eq!(rs[4].name, "Tuck");
+        assert_eq!(rs[10].name, "Tuck");
         sort_rows(&mut rs, 0);
-        assert_eq!(rs.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["Biscuit", "Ember", "Moss", "Pip", "Tuck"]);
+        assert_eq!(rs.len(), 11);
+        assert!(rs.windows(2).all(|w| w[0].name <= w[1].name));
         let biscuit = &rs[0];
         assert!((biscuit.values[1] - 13.3).abs() < 0.1, "squeeze {}", biscuit.values[1]);
         assert!(biscuit.values[4] < 1.6, "a fat raccoon reaches {} m", biscuit.values[4]);
