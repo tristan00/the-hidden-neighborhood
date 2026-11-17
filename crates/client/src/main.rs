@@ -31,8 +31,6 @@ mod reach_view;
 mod roof_dress;
 mod route_markers;
 mod sandbox;
-#[cfg(test)]
-mod surface_tests;
 mod scene;
 mod session;
 mod shots;

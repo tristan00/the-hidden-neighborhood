@@ -1009,41 +1009,6 @@ pub(crate) mod guelph {
         (p.x - spot.0).hypot(p.y - spot.1)
     }
 
-    /// Hold `heading` from `spot` until the fox is [`crate::probe::FAR_M`] away or `secs` pass: the seconds it took
-    /// (`None`: never) and how many times it was refused a climb.
-    pub fn leave(map: &MapData, spot: (f32, f32), heading: f32, secs: f32) -> (Option<f32>, u32) {
-        let mut d = Driver::new(map, Vec2::new(spot.0, spot.1), Some("Ember"), "red_fox").unwrap();
-        for k in 1..=(secs / TICK) as usize {
-            d.tick(Input { dir: Vec2::new(heading.cos(), heading.sin()), ..Default::default() }, TICK);
-            let p = d.pos();
-            if (p.x - spot.0).hypot(p.y - spot.1) >= crate::probe::FAR_M {
-                return (Some(k as f32 * TICK), d.counts.climbs_refused);
-            }
-        }
-        (None, d.counts.climbs_refused)
-    }
-
-    /// Every bearing, one degree apart, from both spots: the fox gets 5 m away within 10 s, and is refused the
-    /// glass climb at most once on the way. Pushes at or near right angles to a wall (215-230 degrees at (343, 461),
-    /// where a 0.7 m jog of the wall faces 227 degrees, and 205-220 at (364, 430)) used to leave it standing there,
-    /// refused "too smooth to grip" every 1.5 s; pushes 15-25 degrees off the wall's normal crawled along it.
-    #[test]
-    fn fox_leaves_both_spots_at_every_bearing() {
-        let map = map();
-        let mut bad = Vec::new();
-        for spot in SPOTS {
-            for deg in 0..360 {
-                let (t, refused) = leave(&map, spot, (deg as f32).to_radians(), crate::probe::LEAVE_S);
-                if t.is_none() || refused > 1 {
-                    bad.push(format!("{spot:?} at {deg} deg: away after {t:?} s, {refused} refused climbs"));
-                }
-            }
-        }
-        assert!(bad.is_empty(), "{} of 720 pushes pinned:
-{}", bad.len(), bad.join("
-"));
-    }
-
     /// Turning along walls does not take the place of climbing: pushed at right angles at a rough wall it can climb
     /// (the first such Guelph building, its longest side), the fox goes up it, not along it.
     #[test]

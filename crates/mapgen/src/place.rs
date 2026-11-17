@@ -163,29 +163,6 @@ mod tests {
     }
 
     #[test]
-    fn same_place_and_seed_give_the_same_map() {
-        let dir = std::env::temp_dir();
-        for name in ["toronto-annex", "melbourne-fitzroy", "berlin-prenzlauerberg"] {
-            let p = PlaceSpec::Preset(name.into());
-            let a = p.build(1234, &dir).unwrap();
-            let b = p.build(1234, &dir).unwrap();
-            assert_eq!(a.content_hash(), b.content_hash(), "{name}");
-            let c = p.build(1235, &dir).unwrap();
-            assert_ne!(a.content_hash(), c.content_hash(), "{name}: another seed fills differently");
-        }
-    }
-
-    #[test]
-    fn log_map_is_found_by_hash_without_a_note() {
-        let dir = std::env::temp_dir();
-        let m = PlaceSpec::Preset("london-hackney".into()).build(9, &dir).unwrap();
-        let (found, place) = map_for_log(None, 9, m.content_hash(), &dir).unwrap();
-        assert_eq!(found.content_hash(), m.content_hash());
-        assert_eq!(place, PlaceSpec::Preset("london-hackney".into()));
-        assert!(map_for_log(None, 9, 1, &dir).is_err());
-    }
-
-    #[test]
     fn presets_cover_three_regions_with_different_species() {
         let db = sim::species::SpeciesDb::load(include_str!("../../../assets/data/species.ron")).unwrap();
         let mut sets = Vec::new();

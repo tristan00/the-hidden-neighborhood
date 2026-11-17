@@ -185,11 +185,6 @@ pub fn step_controller(map: &MapData, pos: MapVec2, dir: MapVec2, speed: f32, dt
     p
 }
 
-/// Where an animal standing at pos rests its feet: the surface height there (see sim::map::surface_height).
-pub fn feet_height(map: &MapData, pos: MapVec2) -> f32 {
-    map.surface_height(pos)
-}
-
 /// A flat, open patch of grass near the map's spawn for the sandbox course (19 x 11 m plus a margin): no building,
 /// lake, road, path, fence or prop on it. `None` when the map has none within 200 m.
 pub fn course_origin(map: &MapData) -> Option<MapVec2> {

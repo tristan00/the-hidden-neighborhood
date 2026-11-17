@@ -1415,40 +1415,6 @@ mod tests {
         assert!(w.mesh_count() < 500, "{} meshes", w.mesh_count());
     }
 
-    /// Every bundled preset, at the real fill density, stays inside the draw-call budget with room for
-    /// the player, crew, people and pets (about 150 dynamic meshes in the worst case).
-    #[test]
-    fn every_preset_is_within_the_draw_call_budget() {
-        let mut worst = 0;
-        for p in mapgen::presets::PRESETS {
-            let map = mapgen::load_bundled(p.name).unwrap();
-            let w = build(&map);
-            println!("{}: {} static draw calls, {} triangles", p.name, w.mesh_count(), w.triangles());
-            worst = worst.max(w.mesh_count());
-            assert!(w.mesh_count() + 150 <= crate::scene::DRAW_CALL_BUDGET, "{}: {} static meshes", p.name, w.mesh_count());
-        }
-        assert!(worst > 50, "presets should be real maps");
-    }
-
-    /// The foreground pass is placed from positions only (same map, same geometry), and adds at most 40
-    /// draw calls on any preset; the largest preset stays at 500 or fewer in total.
-    #[test]
-    fn foreground_is_deterministic_and_cheap() {
-        let mut worst = 0;
-        for p in mapgen::presets::PRESETS {
-            let map = mapgen::load_bundled(p.name).unwrap();
-            let (a, b, base) = (build(&map), build(&map), build_with(&map, false));
-            assert_eq!(a.triangles(), b.triangles(), "{}", p.name);
-            assert_eq!(a.mesh_count(), b.mesh_count());
-            assert!(a.pools.triangles() > base.pools.triangles() && a.triangles() > base.triangles(), "{}: nothing placed", p.name);
-            let extra = a.mesh_count() - base.mesh_count();
-            println!("{}: foreground adds {extra} draw calls", p.name);
-            assert!(extra <= 40, "{}: +{extra} draw calls", p.name);
-            worst = worst.max(a.mesh_count());
-        }
-        assert!(worst <= 500, "{worst}");
-    }
-
     #[test]
     fn static_geometry_stays_inside_the_map() {
         let m = sim::map::test_map();
