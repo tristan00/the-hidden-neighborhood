@@ -47,6 +47,10 @@ enum Mark {
     Bib,
     Eyepatch,
     Saddle,
+    /// A white chest and throat (red fox).
+    WhiteChest,
+    /// A bare pink nose (rats).
+    PinkNose,
 }
 
 /// A four-legged mammal.
@@ -311,7 +315,7 @@ fn spec_for_species(id: &str) -> Option<Spec> {
     let b = |s: Bird| Some(Spec::Bird(s));
     match id {
         "raccoon" => q(quad(
-            (126, 120, 124), (200, 192, 182), (34, 28, 36), (140, 132, 130), (34, 28, 36),
+            (124, 120, 112), (204, 196, 182), (34, 28, 36), (234, 230, 226), (34, 28, 36),
             (0.36, 0.34, 0.68), 0.15, (0.28, 0.25, 0.26), 0.1, (Ear::Round, 0.07),
             (Tail::Ringed, 0.5, 0.16), &[Mark::Mask],
         )),
@@ -319,15 +323,15 @@ fn spec_for_species(id: &str) -> Option<Spec> {
             let mut s = quad(
                 (206, 106, 40), (242, 232, 216), (36, 28, 26), (214, 112, 44), (246, 242, 234),
                 (0.26, 0.28, 0.7), 0.3, (0.22, 0.2, 0.22), 0.17, (Ear::Point, 0.14),
-                (Tail::Bushy, 0.55, 0.18), &[Mark::Socks],
+                (Tail::Bushy, 0.55, 0.18), &[Mark::Socks, Mark::WhiteChest],
             );
             s.leg_c = (206, 106, 40);
             q(s)
         }
         "brown_rat" => q(quad(
-            (142, 104, 78), (204, 170, 142), (236, 156, 164), (236, 156, 164), (236, 156, 164),
+            (130, 102, 84), (204, 176, 150), (236, 156, 164), (236, 156, 164), (236, 156, 164),
             (0.24, 0.24, 0.6), 0.07, (0.2, 0.19, 0.26), 0.17, (Ear::Big, 0.12),
-            (Tail::Rope, 0.9, 0.05), NONE,
+            (Tail::Rope, 0.9, 0.05), &[Mark::PinkNose],
         )),
         "virginia_opossum" => q(quad(
             (156, 152, 144), (226, 222, 212), (44, 40, 44), (214, 164, 164), (214, 164, 164),
@@ -345,7 +349,7 @@ fn spec_for_species(id: &str) -> Option<Spec> {
             (Tail::Bushy, 0.55, 0.12), &[Mark::Bib],
         )),
         "grey_squirrel" => q(quad(
-            (150, 138, 124), (240, 234, 222), (60, 52, 46), (168, 154, 138), (238, 230, 216),
+            (140, 138, 134), (240, 236, 228), (60, 52, 46), (152, 150, 146), (238, 234, 226),
             (0.22, 0.24, 0.54), 0.1, (0.18, 0.18, 0.18), 0.05, (Ear::Point, 0.07),
             (Tail::Curl, 0.6, 0.3), &[Mark::Eyepatch],
         )),
@@ -715,17 +719,41 @@ impl Builder<'_, '_, '_> {
     }
 }
 
-/// The toon style lightens animals (`ANIMAL_TINT`), which washed the grey-brown fur out to pale. Pull the chroma up and
-/// the value down a little so the fur still reads as its colour after the tint; whites and inks are left alone.
+/// The toon style lightens animals (`ANIMAL_TINT`, then the warm sun and highlight tints), which washed the fur out to
+/// pale and pushed every grey toward peach. Two corrections, in linear light:
+/// - divide out the warm cast the lit side picks up (`LIT_CAST`, measured from the toon screenshots), so a grey renders
+///   grey and grey-brown renders grey-brown, not tan or lavender;
+/// - lower the value so the fur still reads as its colour after the lightening, and lift chroma only for colours that
+///   are already clearly coloured (fox orange), never for near-greys.
+/// Whites and inks are left alone.
 fn cute(c: Rgb) -> Rgb {
     let (r, g, b) = (c.0 as f32, c.1 as f32, c.2 as f32);
     if r.min(g).min(b) > 225.0 || r.max(g).max(b) < 70.0 {
         return c;
     }
+    let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+    let sat = (mx - mn) / mx;
+    // Chroma gain 1.0 for greys (saturation under 0.25), rising to 1.5 for strong colours (0.5 and over).
+    let gain = 1.0 + 0.5 * ((sat - 0.25) / 0.25).clamp(0.0, 1.0);
     let l = 0.3 * r + 0.59 * g + 0.11 * b;
-    let f = |v: f32| ((l + (v - l) * 1.5) * 0.6).clamp(0.0, 255.0) as u8;
-    (f(r), f(g), f(b))
+    let value = 0.6 - 0.08 * (1.0 - (gain - 1.0) * 2.0);
+    let lin = |v: f32| ((l + (v - l) * gain) * value).clamp(0.0, 255.0) / 255.0;
+    let to_lin = |v: f32| v.powf(2.2);
+    let to_srgb = |v: f32| (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+    let out = [lin(r), lin(g), lin(b)];
+    (
+        to_srgb(to_lin(out[0]) / LIT_CAST[0]),
+        to_srgb(to_lin(out[1]) / LIT_CAST[1]),
+        to_srgb(to_lin(out[2]) / LIT_CAST[2]),
+    )
 }
+
+/// The colour cast (linear, green = 1) the toon style's lighting puts on a creature's lit side: measured from Pip's
+/// fur in the R18-17 screenshots (vertex colour against rendered pixel).
+const LIT_CAST: [f32; 3] = [1.07, 1.0, 0.9];
+
+/// Pure white fur (fox chest): above `cute`'s white threshold, so it stays white.
+const WHITE_FUR: Rgb = (246, 244, 240);
 
 fn dark(c: Rgb) -> Rgb {
     (c.0 / 2, c.1 / 2, c.2 / 2)
@@ -781,7 +809,8 @@ fn build_quad(b: &mut Builder, root: Entity, s: &Quad) -> Rig {
     let face_white = s.marks.contains(&Mark::WhiteFace) || s.marks.contains(&Mark::FaceStripes);
     let head_c = if face_white { (238, 236, 230) } else if spiny { s.belly } else { s.fur };
     b.part(head, Shape::Blob(Vec3::new(hw * 0.5, hh * 0.5, hl * 0.5)), head_c, Vec3::ZERO);
-    let nose_c = if s.marks.contains(&Mark::WhiteFace) { (230, 150, 150) } else { dark(s.accent) };
+    let pink_nose = s.marks.contains(&Mark::WhiteFace) || s.marks.contains(&Mark::PinkNose);
+    let nose_c = if pink_nose { (236, 140, 150) } else { dark(s.accent) };
     if s.snout > 0.0 {
         let snout_c = if s.marks.contains(&Mark::Mask) { s.belly } else { head_c };
         b.part_rot(
@@ -809,7 +838,9 @@ fn build_quad(b: &mut Builder, root: Entity, s: &Quad) -> Rig {
                 }
             }
             Ear::Round => {
-                b.part(head, Shape::Blob(Vec3::new(e * 0.5, e * 0.55, e * 0.2)), s.fur, at + Vec3::Y * e * 0.2);
+                // The opossum's ears are bare and dark all over; others are fur with a dark inner.
+                let outer = if s.marks.contains(&Mark::WhiteFace) { s.accent } else { s.fur };
+                b.part(head, Shape::Blob(Vec3::new(e * 0.5, e * 0.55, e * 0.2)), outer, at + Vec3::Y * e * 0.2);
                 b.part(head, Shape::Blob(Vec3::new(e * 0.3, e * 0.35, e * 0.1)), s.accent, at + Vec3::new(0.0, e * 0.2, -e * 0.12));
             }
             Ear::Big => {
@@ -852,7 +883,15 @@ fn build_quad(b: &mut Builder, root: Entity, s: &Quad) -> Rig {
             _ => {}
         }
     }
-    b.part(head, Shape::Blob(Vec3::new(hw * 0.4, hh * 0.25, hl * 0.3)), s.belly, Vec3::new(0.0, -hh * 0.3, -hl * 0.12));
+    let chest = s.marks.contains(&Mark::WhiteChest);
+    let chin_c = if chest { WHITE_FUR } else { s.belly };
+    b.part(head, Shape::Blob(Vec3::new(hw * 0.4, hh * 0.25, hl * 0.3)), chin_c, Vec3::new(0.0, -hh * 0.3, -hl * 0.12));
+    if chest {
+        // A white bib from the throat down the front of the chest, between the front legs: what the front view sees.
+        // It hangs below the head (which hides the upper chest from the front), down to between the front legs.
+        b.part(body, Shape::Blob(Vec3::new(bw * 0.36, bh * 0.42, bl * 0.12)), WHITE_FUR, Vec3::new(0.0, s.leg + bh * 0.2, bz - bl * 0.45));
+        b.part(body, Shape::Blob(Vec3::new(hw * 0.34, hh * 0.4, hl * 0.3)), WHITE_FUR, Vec3::new(0.0, hy - hh * 0.5, hz + hl * 0.15));
+    }
     if s.marks.contains(&Mark::Bib) {
         b.part(body, Shape::Cube(Vec3::new(bw * 0.7, bh * 0.22, 0.14)), s.belly, Vec3::new(0.0, s.leg + bh * 0.42, hz + 0.1));
     }
