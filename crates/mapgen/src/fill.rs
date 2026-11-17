@@ -162,8 +162,11 @@ fn poly_area(p: &[Pt]) -> f64 {
     (0..p.len()).map(|i| p[i].0 * p[(i + 1) % p.len()].1 - p[(i + 1) % p.len()].0 * p[i].1).sum::<f64>().abs() / 2.0
 }
 
+/// To a map point. Rounding error from rotating a rectangle onto the map edge can leave -1e-16
+/// instead of 0, which `MapData::validate` rejects (this broke 400 m and 500 m maps), so it is snapped.
 fn pt(p: Pt) -> Vec2 {
-    Vec2::new(p.0 as f32, p.1 as f32)
+    let snap = |v: f64| if v.abs() < 1e-6 { 0.0 } else { v as f32 };
+    Vec2::new(snap(p.0), snap(p.1))
 }
 fn fp(v: Vec2) -> Pt {
     (v.x as f64, v.y as f64)

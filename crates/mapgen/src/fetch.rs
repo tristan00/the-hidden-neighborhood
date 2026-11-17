@@ -14,7 +14,12 @@ pub const USER_AGENT: &str = "pest-heist-mapgen/0.1";
 
 /// The Overpass QL query for the ~600 m square around a place.
 pub fn query(lat: f64, lon: f64) -> String {
-    let (s, w, n, e) = Projection::new(lat, lon).bbox();
+    query_sized(lat, lon, crate::SIZE_M)
+}
+
+/// As [`query`] for a square of `size` metres a side.
+pub fn query_sized(lat: f64, lon: f64, size: f64) -> String {
+    let (s, w, n, e) = Projection::with_size(lat, lon, size).bbox();
     let bb = format!("{s:.6},{w:.6},{n:.6},{e:.6}");
     format!(
         "[out:json][timeout:90];(way[\"building\"]({bb});way[\"highway\"]({bb});way[\"railway\"]({bb});\
@@ -27,7 +32,12 @@ relation[\"leisure\"~\"park|garden|common\"]({bb}););out geom tags;"
 
 /// Cache file for a place (coordinates rounded to ~11 m so near-identical requests share it).
 pub fn cache_path(cache_dir: &Path, lat: f64, lon: f64) -> PathBuf {
-    cache_dir.join(format!("overpass_{lat:.4}_{lon:.4}_600.json"))
+    cache_path_sized(cache_dir, lat, lon, crate::SIZE_M)
+}
+
+/// As [`cache_path`] for a square of `size` metres a side (the file name ends in the size).
+pub fn cache_path_sized(cache_dir: &Path, lat: f64, lon: f64, size: f64) -> PathBuf {
+    cache_dir.join(format!("overpass_{lat:.4}_{lon:.4}_{}.json", size.round() as u32))
 }
 
 fn looks_like_overpass_json(s: &str) -> bool {
@@ -36,13 +46,18 @@ fn looks_like_overpass_json(s: &str) -> bool {
 
 /// Return the Overpass JSON for a place, from cache or the network (then cached).
 pub fn fetch_cached(lat: f64, lon: f64, cache_dir: &Path) -> Result<String, String> {
-    let path = cache_path(cache_dir, lat, lon);
+    fetch_cached_sized(lat, lon, crate::SIZE_M, cache_dir)
+}
+
+/// As [`fetch_cached`] for a square of `size` metres a side.
+pub fn fetch_cached_sized(lat: f64, lon: f64, size: f64, cache_dir: &Path) -> Result<String, String> {
+    let path = cache_path_sized(cache_dir, lat, lon, size);
     if let Ok(text) = std::fs::read_to_string(&path) {
         if looks_like_overpass_json(&text) {
             return Ok(text);
         }
     }
-    let q = query(lat, lon);
+    let q = query_sized(lat, lon, size);
     let mut errors = Vec::new();
     for server in SERVERS {
         let out = Command::new("curl")
@@ -60,7 +75,7 @@ pub fn fetch_cached(lat: f64, lon: f64, cache_dir: &Path) -> Result<String, Stri
         errors.push(format!("{server}: {}", out.status));
     }
     // Fallback: the OSM API map call (small bbox), converted to the same JSON shape.
-    let (s, w, n, e) = Projection::new(lat, lon).bbox();
+    let (s, w, n, e) = Projection::with_size(lat, lon, size).bbox();
     let url = format!("https://api.openstreetmap.org/api/0.6/map?bbox={w:.6},{s:.6},{e:.6},{n:.6}");
     let out = Command::new("curl")
         .args(["-s", "-f", "-m", "120", "-A", USER_AGENT])

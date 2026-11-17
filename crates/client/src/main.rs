@@ -4,7 +4,7 @@
 //!
 //! Usage: pest_heist [--seed N] [--species NAME] [--map NAME] [--log PATH]
 //!                   [--place preset:NAME|latlon:LAT,LON] [--cache-dir DIR] [--replay LOG] [--menu]
-//!                   [--sandbox [--free-cam] [--debug]]
+//!                   [--sandbox [--free-cam] [--debug] [--size METRES] [--at X,Y] [--heading DEG]]
 //!                   [--demo] [--quit-after SECS] [--hour H] [--gallery] [--overhead]
 //!                   [--screenshot DIR|FILE.png] [--headless --ticks N]
 
@@ -80,6 +80,12 @@ pub struct Settings {
     pub free_cam: bool,
     /// Sandbox: start with the debug overlay on (`--debug`).
     pub debug: bool,
+    /// Sandbox: side of the square map in metres (`--size`; default `sandbox::DEFAULT_MAP_SIZE_M`).
+    pub size: f32,
+    /// Sandbox: start here instead of the map's spawn point, map metres (`--at X,Y`).
+    pub at: Option<(f32, f32)>,
+    /// Sandbox: the animal's starting heading in degrees, 0 = north, 90 = east (`--heading`).
+    pub heading: f32,
 }
 
 impl Settings {
@@ -115,6 +121,9 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         sandbox: false,
         free_cam: false,
         debug: false,
+        size: sandbox::DEFAULT_MAP_SIZE_M,
+        at: None,
+        heading: 0.0,
     };
     let mut it = it.peekable();
     s.menu = it.peek().is_none();
@@ -154,6 +163,18 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
             "--sandbox" => s.sandbox = true,
             "--free-cam" => s.free_cam = true,
             "--debug" => s.debug = true,
+            "--at" => {
+                let v = val("--at")?;
+                let (x, y) = v.split_once(',').ok_or("--at needs X,Y")?;
+                s.at = Some((x.trim().parse().map_err(|_| "bad --at")?, y.trim().parse().map_err(|_| "bad --at")?));
+            }
+            "--heading" => s.heading = val("--heading")?.parse().map_err(|_| "bad --heading")?,
+            "--size" => {
+                s.size = val("--size")?.parse().map_err(|_| "bad --size")?;
+                if !(mapgen::MIN_SIZE_M as f32..=mapgen::MAX_SIZE_M as f32).contains(&s.size) {
+                    return Err(format!("--size must be {}..{} metres", mapgen::MIN_SIZE_M, mapgen::MAX_SIZE_M));
+                }
+            }
             "--gallery" => s.gallery = true,
             "--overhead" => s.overhead = true,
             "--demo" => s.demo = true,
@@ -161,8 +182,8 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
             other => return Err(format!("unknown argument '{other}'")),
         }
     }
-    if (s.free_cam || s.debug) && !s.sandbox {
-        return Err("--free-cam and --debug only apply with --sandbox".into());
+    if (s.free_cam || s.debug || s.size != sandbox::DEFAULT_MAP_SIZE_M || s.at.is_some() || s.heading != 0.0) && !s.sandbox {
+        return Err("--free-cam, --debug, --size, --at and --heading only apply with --sandbox".into());
     }
     if s.sandbox && (s.headless || s.gallery || s.replay.is_some() || s.place.is_some() || s.demo) {
         return Err("--sandbox cannot be combined with --headless, --gallery, --replay, --place or --demo".into());

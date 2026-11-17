@@ -25,7 +25,13 @@ use sim::map::MapData;
 use std::fmt;
 use std::path::Path;
 
-pub use build::BuildReport;
+pub use build::{BuildReport, SIZE_M};
+
+/// Side of the Overpass extracts bundled in the binary, metres.
+pub const BUNDLED_SIZE_M: f64 = 600.0;
+/// The smallest and largest map a request may ask for, metres.
+pub const MIN_SIZE_M: f64 = 200.0;
+pub const MAX_SIZE_M: f64 = 800.0;
 
 pub const TEST_MAP_NAME: &str = "test-map";
 
@@ -76,11 +82,27 @@ pub fn build_from_overpass_json_seeded(
     json: &str,
     seed: u64,
 ) -> Result<(MapData, BuildReport, fill::FillReport), MapgenError> {
+    build_from_overpass_json_sized(name, lat, lon, json, seed, SIZE_M)
+}
+
+/// As [`build_from_overpass_json_seeded`] for a square of `size` metres a side. Data larger than the
+/// square is cropped to it; data smaller than it leaves the outer ring empty (then the fill covers it).
+pub fn build_from_overpass_json_sized(
+    name: &str,
+    lat: f64,
+    lon: f64,
+    json: &str,
+    seed: u64,
+    size: f64,
+) -> Result<(MapData, BuildReport, fill::FillReport), MapgenError> {
+    if !(MIN_SIZE_M..=MAX_SIZE_M).contains(&size) {
+        return Err(MapgenError::BadPlace(format!("map size {size} m is outside {MIN_SIZE_M}..{MAX_SIZE_M} m")));
+    }
     if !(lat.is_finite() && lon.is_finite() && (-85.0..=85.0).contains(&lat) && (-180.0..=180.0).contains(&lon)) {
         return Err(MapgenError::BadPlace(format!("lat/lon out of range: {lat}, {lon}")));
     }
     let osm = osm::parse(json).map_err(MapgenError::Parse)?;
-    let proj = build::Projection::new(lat, lon);
+    let proj = build::Projection::with_size(lat, lon, size);
     let (mut map, report) = build::build_map(name, &osm, &proj, region::region_code(lat, lon), OSM_ATTRIBUTION);
     let filled = fill::fill(&mut map, seed);
     passages::open_passages(&mut map);
@@ -160,11 +182,25 @@ pub fn load_bundled(name: &str) -> Result<MapData, MapgenError> {
 
 /// As [`load_bundled`] with an explicit seed for the procedural fill.
 pub fn load_bundled_seeded(name: &str, seed: u64) -> Result<MapData, MapgenError> {
+    load_bundled_sized(name, seed, SIZE_M, Path::new("cache"))
+}
+
+/// As [`load_bundled_seeded`] for a square of `size` metres a side. Up to [`BUNDLED_SIZE_M`] the bundled
+/// extract is cropped (offline); a larger square needs the Overpass data for that size, which is read
+/// from `cache_dir` or fetched once and cached there.
+pub fn load_bundled_sized(name: &str, seed: u64, size: f64, cache_dir: &Path) -> Result<MapData, MapgenError> {
     if name == TEST_MAP_NAME {
         return Ok(sim::map::test_map());
     }
     let p = presets::find(name).ok_or_else(|| MapgenError::UnknownMap(name.to_string()))?;
-    build_from_overpass_json_seeded(p.name, p.lat, p.lon, p.data, seed).map(|(m, _, _)| m)
+    let fetched;
+    let json = if size > BUNDLED_SIZE_M {
+        fetched = fetch::fetch_cached_sized(p.lat, p.lon, size, cache_dir).map_err(MapgenError::Fetch)?;
+        fetched.as_str()
+    } else {
+        p.data
+    };
+    build_from_overpass_json_sized(p.name, p.lat, p.lon, json, seed, size).map(|(m, _, _)| m)
 }
 
 /// Build a map for any lat/lon. Uses the cache in `cache_dir`; fetches from Overpass only on a miss.

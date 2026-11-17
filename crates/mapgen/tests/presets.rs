@@ -155,3 +155,17 @@ fn committed_previews_exist_and_are_current() {
         assert!(on_disk == fresh, "docs/maps/{}.png is stale: run `cargo run -p mapgen -- preview-all docs/maps`", p.name);
     }
 }
+
+/// Maps cropped from the bundled extracts at every audited size are valid and the right size (400 m and
+/// 500 m used to fail validation: the fill left a yard corner at x = -1e-16 on the map edge).
+#[test]
+fn cropped_sizes_are_valid() {
+    for p in presets::PRESETS {
+        for size in [200.0, 300.0, 400.0, 500.0, 600.0] {
+            let m = mapgen::load_bundled_sized(p.name, 1, size, std::path::Path::new("cache"))
+                .unwrap_or_else(|e| panic!("{} at {size} m: {e}", p.name));
+            assert_eq!((m.width, m.height), (size as f32, size as f32), "{}", p.name);
+            m.validate().unwrap_or_else(|e| panic!("{} at {size} m: {e:?}", p.name));
+        }
+    }
+}

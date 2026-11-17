@@ -55,6 +55,9 @@ mod tests {
             sandbox: false,
             free_cam: false,
             debug: false,
+            size: crate::sandbox::DEFAULT_MAP_SIZE_M,
+            at: None,
+            heading: 0.0,
         };
         run(&s).unwrap();
         let log = replay::load_log(path.to_str().unwrap()).unwrap();

@@ -110,7 +110,7 @@ pub fn spawn_map(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mut 
 
 /// One line, a few seconds in: how many mesh entities (one draw call each) are in view, static and
 /// dynamic (player, crew, people, pets, tell markers), against the 500 budget; and how many exist in all.
-fn report_budget(
+pub(crate) fn report_budget(
     time: Res<Time>,
     stats: Option<Res<SceneStats>>,
     all: Query<(Has<StaticMap>, &ViewVisibility), With<Mesh3d>>,
