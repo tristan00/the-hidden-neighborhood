@@ -109,6 +109,8 @@ Rules for colour:
   the ramp fades out below a luminance of about 0.12, so the dark stays smooth and the lines and the warm windows carry
   the picture.
 * **Day**: warm cream light, blue shade, a pale sky blue to a deeper blue overhead (`SKY_HORIZON` to `SKY_TOP`).
+* **Day** sun is `DAY_SUN` = 0.72 times the realism look's, so roofs, pavement and road at midday stay in their swatch
+  instead of washing out to white.
 * **Night** is deep violet-blue (ambient is `NIGHT_AMBIENT` = 2.6 times the realism look's). The warmest, brightest things
   are lit windows and lamps (`WINDOW_GLOW`, always amber, never white). The animal is the only other thing lighter than its
   surroundings.

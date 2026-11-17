@@ -80,7 +80,7 @@ pub fn toon() -> Style {
     };
     s.materials = soft_materials(0.3, look::ANIMAL_GLOW);
     s.lighting = LightingParams {
-        sun_scale: 1.0,
+        sun_scale: look::DAY_SUN,
         ambient_scale: 1.8,
         night_ambient_scale: look::NIGHT_AMBIENT,
         sun_tint: look::SUN_TINT.colour(),

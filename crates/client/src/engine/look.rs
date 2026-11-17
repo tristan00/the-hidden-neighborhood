@@ -115,6 +115,9 @@ pub const OUTLINE_FADE_FAR_M: f32 = 170.0;
 pub const SKY_PULL: f32 = 0.4;
 /// Ambient light is this much stronger at night than the realism look's, so the dark stays readable and soft.
 pub const NIGHT_AMBIENT: f32 = 2.6;
+/// The sun's strength as a multiple of the realism look's. Under 1 so up-facing surfaces (roofs, pavement, road) at
+/// midday do not blow out to white while walls stay in their swatch.
+pub const DAY_SUN: f32 = 0.72;
 /// A flat glow on animals (linear grey) so they stay readable in shade.
 pub const ANIMAL_GLOW: f32 = 0.05;
 
@@ -131,6 +134,7 @@ pub fn numbers() -> Vec<(&'static str, f32)> {
         ("OUTLINE_FADE_FAR_M", OUTLINE_FADE_FAR_M),
         ("SKY_PULL", SKY_PULL),
         ("NIGHT_AMBIENT", NIGHT_AMBIENT),
+        ("DAY_SUN", DAY_SUN),
         ("ANIMAL_GLOW", ANIMAL_GLOW),
     ]
 }

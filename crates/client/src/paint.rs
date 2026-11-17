@@ -70,16 +70,6 @@ pub fn wall(n: u32, v: f32) -> Color {
     tone(s, 0.92 + v * 0.1)
 }
 
-/// The deeper roof colour for wall family `n` (a different family from the wall it sits on).
-pub fn roof(n: u32, v: f32) -> Color {
-    let s = match n % 3 {
-        0 => &look::WALL_PERIWINKLE,
-        1 => &look::WALL_CORAL,
-        _ => &look::WALL_BUTTER,
-    };
-    shade(tone(s, 0.74 + v * 0.08), 1.0)
-}
-
 /// Ink as a vertex colour (the darkest anything is).
 pub fn ink() -> Color {
     sw(&look::INK)
@@ -88,4 +78,33 @@ pub fn ink() -> Color {
 /// A colour for the unlit layers (lit windows, signs, lamp bulbs): their materials are not tinted, so it is used as it is.
 pub fn raw(r: u8, g: u8, b: u8) -> Color {
     Color::srgb_u8(r, g, b)
+}
+
+/// Roof colour variants: terracotta, slate, ochre, sage, plum. All deeper than the walls under them, so a roof reads
+/// as a roof and not as a pale slab; `v` (0..1) varies the value a little.
+pub fn roof_variant(n: usize, v: f32) -> Color {
+    let k = 0.9 + v * 0.2;
+    let c = match n % 5 {
+        0 => tone(&look::WALL_CORAL, 0.36 * k),
+        1 => tone(&look::WALL_PERIWINKLE, 0.38 * k),
+        2 => tone(&look::WALL_BUTTER, 0.4 * k),
+        3 => tone(&look::GRASS_SHADE, 0.45 * k),
+        _ => mix(tone(&look::WALL_CORAL, 0.32 * k), tone(&look::WALL_PERIWINKLE, 0.34 * k), 0.5),
+    };
+    shade(c, 1.0)
+}
+
+/// Chimney brick.
+pub fn roof_brick() -> Color {
+    tone(&look::WALL_CORAL, 0.7)
+}
+
+/// The pale cap of a chimney, vent or unit.
+pub fn roof_cap() -> Color {
+    tone(&look::PAVEMENT, 0.82)
+}
+
+/// Vent pipes and rooftop units: warm lilac grey, never blue.
+pub fn roof_metal() -> Color {
+    mix(tone(&look::ROAD, 0.62), tone(&look::WALL_BUTTER, 0.6), 0.35)
 }

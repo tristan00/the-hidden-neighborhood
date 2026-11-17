@@ -115,13 +115,14 @@ fn fence_top_point(map: &Map) -> MapVec2 {
 
 /// A point on a roof clear of the chimney, rooftop unit and vent.
 fn roof_point(map: &Map, pitched: bool) -> MapVec2 {
-    for b in map.buildings.iter().filter(|b| sim::map::pitched_roof(b).is_some() == pitched) {
+    for (bi, b) in map.buildings.iter().enumerate().filter(|(_, b)| sim::map::pitched_roof(b).is_some() == pitched) {
+        let boxes: Vec<_> = crate::roof_dress::plan(b, bi).pieces.iter().map(|c| (c.centre, c.size)).collect();
         let n = b.footprint.len() as f32;
         let c = MapVec2::new(b.footprint.iter().map(|p| p.x).sum::<f32>() / n, b.footprint.iter().map(|p| p.y).sum::<f32>() / n);
         for v in &b.footprint {
             for t in [0.5, 0.65, 0.8] {
                 let p = MapVec2::new(c.x + (v.x - c.x) * t, c.y + (v.y - c.y) * t);
-                if !point_in(p, &b.footprint) || (p.x - c.x).hypot(p.y - c.y) < 2.4 || (p.x - c.x - 1.4).hypot(p.y - c.y + 1.0) < 1.2 {
+                if !point_in(p, &b.footprint) || (p.x - c.x).hypot(p.y - c.y) < 2.4 || boxes.iter().any(|(bc, bs)| (p.x - bc.x).abs() < bs.x * 0.5 + 0.6 && (-p.y - bc.z).abs() < bs.z * 0.5 + 0.6) {
                     continue;
                 }
                 if let Some(r) = sim::map::pitched_roof(b) {
