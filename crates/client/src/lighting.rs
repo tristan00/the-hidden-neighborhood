@@ -325,7 +325,18 @@ fn apply_sky(
     }
     if let Some(m) = mats {
         if let Some(mut mat) = assets.get_mut(&m.lit) {
-            mat.base_color = Color::linear_rgb(s.window_glow, s.window_glow, s.window_glow);
+            // By day an unlit window is glass (the guide's WINDOW_GLASS), whatever amber it is lit with at night: the
+            // material multiplies the vertex colour by (glass / amber). Dusk blends between the two.
+            let amber = Color::srgb_u8(255, 210, 122).to_linear();
+            let glass = crate::engine::look::WINDOW_GLASS.colour().to_linear();
+            let day = |g: f32, a: f32| (g / a.max(1e-3)).min(4.0);
+            let (d, g) = (s.daylight, s.window_glow);
+            let mix = |day: f32| day * d + g * (1.0 - d);
+            mat.base_color = Color::linear_rgb(
+                mix(day(glass.red, amber.red)),
+                mix(day(glass.green, amber.green)),
+                mix(day(glass.blue, amber.blue)),
+            );
         }
         if let Some(mut mat) = assets.get_mut(&m.pools) {
             let k = (1.0 - s.daylight * 1.4).clamp(0.0, 1.0);

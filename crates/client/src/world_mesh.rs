@@ -281,8 +281,8 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &
                 if lit {
                     // Lit windows are always amber, never white or blue (the guide).
                     let col = match sh >> 8 & 3 {
-                        0 => candy(255, 190, 100),
-                        _ => candy(255, 210, 122),
+                        0 => paint::raw(255, 190, 100),
+                        _ => paint::raw(255, 210, 122),
                     };
                     l.lit.colour(col);
                     l.lit.cuboid(p, Vec3::new(ww, wh, 0.08), yaw);
@@ -317,12 +317,12 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &
                 yaw,
             );
             // Porch light: warm, always on at night.
-            l.lit.colour(sw(&look::WINDOW_GLOW));
+            l.lit.colour(look::WINDOW_GLOW.colour());
             l.lit.cuboid(to_bevy(at(d + 0.95, 0.12), 2.35), Vec3::new(0.2, 0.3, 0.16), yaw);
             pool_disc(pools, to_bevy(at(d + 0.95, 1.2), 0.072), 2.6, (255, 190, 100), 0.5);
             if matches!(bd.kind, BuildingKind::Shop | BuildingKind::Restaurant) {
                 let sign = pick(&[(255, 120, 140), (110, 220, 210), (255, 205, 110), (150, 170, 255)], seed >> 3);
-                l.lit.colour(candy(sign.0, sign.1, sign.2));
+                l.lit.colour(paint::raw(sign.0, sign.1, sign.2));
                 l.lit.cuboid(to_bevy(at(d, 0.1), (h - 0.6).min(3.3)), Vec3::new((len * 0.5).min(4.0), 0.55, 0.12), yaw);
             }
             // Shrubs either side of the step.
@@ -542,7 +542,7 @@ fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
 }
 
 /// A drainpipe from the ground to the eave, standing off the wall it climbs, with a bracket every 1.2 m and a hopper
-/// head under the eave. Cast iron is a dark plum, PVC the lightest cream, so either reads against any wall family.
+/// head under the eave. Both are a plum a shade off the ink with cream brackets, so a pipe reads against any wall family.
 fn drainpipe(c: &mut Chunks, map: &MapData, d: &Drainpipe) {
     let b = &map.buildings[d.building as usize];
     let poly = &b.footprint;
@@ -563,16 +563,16 @@ fn drainpipe(c: &mut Chunks, map: &MapData, d: &Drainpipe) {
     let r = d.diameter_cm / 200.0;
     let p = MapVec2::new(d.pos.x + best.1.x * (r + 0.02), d.pos.y + best.1.y * (r + 0.02));
     let col = match d.material {
-        PipeMaterial::Pvc => tone(&look::PAVEMENT, 0.98),
-        PipeMaterial::CastIron => mix(ink(), tone(&look::ROAD, 0.5), 0.35),
+        PipeMaterial::Pvc => mix(ink(), tone(&look::ROAD, 0.5), 0.55),
+        PipeMaterial::CastIron => mix(ink(), tone(&look::ROAD, 0.5), 0.25),
     };
     let g = &mut c.at(p).solid;
     g.colour(col);
     g.lathe(to_bevy(p, 0.0), &[(r, 0.0), (r, d.top_m)], 8);
     // Brackets and a hopper head, in the other colour so the pipe is read as a pipe.
     g.colour(match d.material {
-        PipeMaterial::Pvc => mix(ink(), tone(&look::ROAD, 0.7), 0.5),
-        PipeMaterial::CastIron => tone(&look::PAVEMENT, 0.9),
+        PipeMaterial::Pvc => sw(&look::PAVEMENT),
+        PipeMaterial::CastIron => sw(&look::PAVEMENT),
     });
     let mut y = 0.6;
     while y < d.top_m - 0.2 {
@@ -645,7 +645,7 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, lamps: &mut Vec<Vec3>) {
             g.cuboid(at(4.55) + q * Vec3::X * 0.35, Vec3::new(0.85, 0.08, 0.08), yaw);
             g.cuboid(at(4.62) + q * Vec3::X * 0.8, Vec3::new(0.5, 0.1, 0.3), yaw);
             let bulb = at(4.52) + q * Vec3::X * 0.8;
-            l.glow.colour(sw(&look::WINDOW_GLOW));
+            l.glow.colour(look::WINDOW_GLOW.colour());
             l.glow.blob(bulb, Vec3::new(0.2, 0.12, 0.2), 6);
             lamps.push(bulb);
         }

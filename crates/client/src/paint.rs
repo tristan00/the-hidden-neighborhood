@@ -84,3 +84,8 @@ pub fn roof(n: u32, v: f32) -> Color {
 pub fn ink() -> Color {
     sw(&look::INK)
 }
+
+/// A colour for the unlit layers (lit windows, signs, lamp bulbs): their materials are not tinted, so it is used as it is.
+pub fn raw(r: u8, g: u8, b: u8) -> Color {
+    Color::srgb_u8(r, g, b)
+}

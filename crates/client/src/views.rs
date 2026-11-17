@@ -117,7 +117,7 @@ pub fn resolve(map: &MapData, name: &str) -> Option<Pose> {
                 let Some(out) = unit(cen, p.pos) else { continue };
                 let stand = at(p.pos, out, 2.2);
                 if free(map, stand) {
-                    offer(p.pos, Pose { at: stand, heading: heading_of(Vec2::new(-out.x, -out.y)), distance: 2.4, pitch: 32.0, eye: (p.top_m * 0.5).min(2.0) });
+                    offer(p.pos, Pose { at: stand, heading: heading_of(Vec2::new(-out.x, -out.y)), distance: 3.0, pitch: 30.0, eye: (p.top_m * 0.45).min(1.8) });
                 }
             }
         }

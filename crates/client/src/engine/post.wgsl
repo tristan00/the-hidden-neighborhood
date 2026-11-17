@@ -38,6 +38,16 @@ fn hash(q: vec2<f32>) -> f32 {
     return fract(sin(dot(q, vec2<f32>(12.9898, 78.233))) * 43758.5453);
 }
 
+// A pixel on a feature narrower than about 3 px: nearer than what is 3 px to its left and right (or above and below).
+// Real edges have the near surface on one side, so they never match. The guide: thin things (grass blades, wires,
+// rails) are drawn in their colour with no outline.
+fn spike(px: vec2<i32>) -> bool {
+    let c0 = depth_at(px);
+    let sx = max(depth_at(px + vec2<i32>(-3, 0)), depth_at(px + vec2<i32>(3, 0))) < c0 * 0.9;
+    let sy = max(depth_at(px + vec2<i32>(0, -3)), depth_at(px + vec2<i32>(0, 3))) < c0 * 0.9;
+    return sx || sy;
+}
+
 @fragment
 fn fragment(in: VertexOut) -> @location(0) vec4<f32> {
     var c = textureSample(screen, samp, in.uv).rgb;
@@ -81,7 +91,11 @@ fn fragment(in: VertexOut) -> @location(0) vec4<f32> {
         let u = depth_at(px + vec2<i32>(0, -w));
         let d = depth_at(px + vec2<i32>(0, w));
         let e = max(abs(l + r - 2.0 * dc), abs(u + d - 2.0 * dc)) / max(dc, 1e-9);
-        let line = smoothstep(p.edge.y, p.edge.y * 2.0, e) * (1.0 - smoothstep(p.edge.z, p.edge.w, z));
+        var line = smoothstep(p.edge.y, p.edge.y * 2.0, e) * (1.0 - smoothstep(p.edge.z, p.edge.w, z));
+        if (line > 0.01) {
+            let thin = spike(px) || spike(px + vec2<i32>(-1, 0)) || spike(px + vec2<i32>(1, 0)) || spike(px + vec2<i32>(0, -1)) || spike(px + vec2<i32>(0, 1));
+            line = line * select(1.0, 0.0, thin);
+        }
         c = mix(c, p.outline.rgb, clamp(line * p.outline.a, 0.0, 1.0));
     }
     return vec4<f32>(max(c, vec3<f32>(0.0)), 1.0);
