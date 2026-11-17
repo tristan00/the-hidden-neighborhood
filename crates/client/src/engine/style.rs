@@ -26,6 +26,21 @@ pub enum MatRole {
     Creature,
     /// Glowing eyes: emissive, left to the model.
     Eye,
+    /// Lit windows, porch lights and signs: unlit, their brightness follows the time of day (`lighting.rs`).
+    Lit,
+    /// Lamp bulbs: unlit, brightness follows the time of day.
+    Glow,
+    /// Pools of warm light on the ground: additive, fade out by day.
+    Pools,
+    /// The sky dome, sun, moon and stars: unlit, no fog, colour follows the time of day.
+    Sky,
+}
+
+impl MatRole {
+    /// Roles that belong to the world (scenery and sky), as opposed to creatures.
+    pub fn is_world(self) -> bool {
+        !matches!(self, MatRole::Creature | MatRole::Eye)
+    }
 }
 
 /// Put on every mesh entity that uses a styled material.
@@ -322,6 +337,50 @@ pub fn skin(mat: &mut StandardMaterial, role: MatRole, style: &Style) {
             mat.emissive = LinearRgba::gray(m.creature_glow);
         }
         MatRole::Eye => {}
+        // The time-of-day systems own the colour of these; the style owns what kind of material they are.
+        MatRole::Lit | MatRole::Glow => {
+            mat.unlit = true;
+            mat.fog_enabled = true;
+        }
+        MatRole::Pools => {
+            mat.unlit = true;
+            mat.alpha_mode = AlphaMode::Add;
+            mat.fog_enabled = true;
+            mat.cull_mode = None;
+        }
+        MatRole::Sky => {
+            mat.unlit = true;
+            mat.fog_enabled = false;
+            mat.cull_mode = None;
+        }
+    }
+}
+
+/// Every world material is made here, by the active style: a fresh `StandardMaterial` skinned for `role`.
+pub fn make_material(style: &Style, role: MatRole) -> StandardMaterial {
+    let mut m = StandardMaterial::default();
+    match role {
+        MatRole::Pools => m.base_color = Color::linear_rgba(1.0, 1.0, 1.0, 0.0),
+        MatRole::Sky => m.base_color = Color::BLACK,
+        _ => m.base_color = Color::WHITE,
+    }
+    skin(&mut m, role, style);
+    m
+}
+
+/// Which style made (and currently skins) each world material, so a test, or a debugging session, can ask whether
+/// anything in the world slipped past the style.
+#[derive(Resource, Default, Debug)]
+pub struct StyleLedger {
+    pub made: std::collections::HashMap<AssetId<StandardMaterial>, (&'static str, MatRole)>,
+}
+
+impl StyleLedger {
+    /// Make a material for `role` under `style`, add it to `mats` and record it.
+    pub fn make(&mut self, mats: &mut Assets<StandardMaterial>, style: &Style, role: MatRole) -> Handle<StandardMaterial> {
+        let h = mats.add(make_material(style, role));
+        self.made.insert(h.id(), (style.id, role));
+        h
     }
 }
 
@@ -335,8 +394,12 @@ pub fn apply_style(
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut cam: Query<(Entity, &mut Bloom, &mut ColorGrading, &mut Tonemapping, &mut Msaa), With<FollowCamera>>,
     mut commands: Commands,
+    mut ledger: ResMut<StyleLedger>,
 ) {
     if style.is_changed() {
+        for v in ledger.made.values_mut() {
+            v.0 = style.0.id;
+        }
         for (role, h) in &all {
             if let Some(mut m) = mats.get_mut(&h.0) {
                 skin(&mut m, role.0, &style.0);

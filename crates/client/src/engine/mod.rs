@@ -28,7 +28,7 @@ pub use crowd::Crowd;
 #[allow(unused_imports)]
 pub use source::{ModelRegistry, ModelSource, SpawnCx};
 #[allow(unused_imports)]
-pub use style::{ActiveStyle, MatRole, Style, StyleRegistry, StyleRole};
+pub use style::{ActiveStyle, MatRole, Style, StyleLedger, StyleRegistry, StyleRole};
 
 pub struct EnginePlugin;
 
@@ -37,6 +37,7 @@ impl Plugin for EnginePlugin {
         app.add_plugins(post::StylePostPlugin)
             .init_resource::<StyleRegistry>()
             .init_resource::<ActiveStyle>()
+            .init_resource::<StyleLedger>()
             .init_resource::<ModelRegistry>()
             .init_resource::<Crowd>()
             .add_systems(

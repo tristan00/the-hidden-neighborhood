@@ -5,7 +5,7 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use sim::map::MapData;
 
-use crate::engine::{MatRole, StyleRole};
+use crate::engine::{MatRole, Style, StyleLedger, StyleRole};
 use crate::session::Session;
 use crate::world_mesh;
 
@@ -45,43 +45,33 @@ fn build_scene(
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     session: Res<Session>,
+    style: Res<crate::engine::ActiveStyle>,
+    mut ledger: ResMut<StyleLedger>,
 ) {
-    spawn_map(&mut commands, &mut meshes, &mut mats, session.sim().map());
+    spawn_map(&mut commands, &mut meshes, &mut mats, &mut ledger, &style.0, session.sim().map());
 }
 
 /// Spawn the static meshes of `map` and insert `SceneMats`, `Lamps` and `SceneStats`.
-pub fn spawn_map(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>, map: &MapData) {
+pub fn spawn_map(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    mats: &mut Assets<StandardMaterial>,
+    ledger: &mut StyleLedger,
+    style: &Style,
+    map: &MapData,
+) {
     let world = world_mesh::build(map);
     let stats = SceneStats { draw_calls: world.mesh_count(), triangles: world.triangles() };
 
-    let solid = mats.add(StandardMaterial {
-        base_color: Color::WHITE,
-        perceptual_roughness: 0.92,
-        reflectance: 0.1,
-        ..default()
-    });
-    let unlit = |mats: &mut Assets<StandardMaterial>| {
-        mats.add(StandardMaterial { base_color: Color::WHITE, unlit: true, fog_enabled: true, ..default() })
-    };
-    let lit = unlit(mats);
-    let glow = unlit(mats);
-    let water = mats.add(StandardMaterial {
-        base_color: Color::WHITE,
-        perceptual_roughness: 0.12,
-        reflectance: 0.6,
-        ..default()
-    });
-
-    let pools = mats.add(StandardMaterial {
-        base_color: Color::linear_rgba(1.0, 1.0, 1.0, 0.0),
-        unlit: true,
-        alpha_mode: AlphaMode::Add,
-        fog_enabled: true,
-        cull_mode: None,
-        ..default()
-    });
+    // Every material is made by the active style (`engine::style::make_material`); nothing here sets a colour or a
+    // roughness of its own.
+    let solid = ledger.make(mats, style, MatRole::Map);
+    let lit = ledger.make(mats, style, MatRole::Lit);
+    let glow = ledger.make(mats, style, MatRole::Glow);
+    let water = ledger.make(mats, style, MatRole::Water);
+    let pools = ledger.make(mats, style, MatRole::Pools);
     if !world.pools.is_empty() {
-        commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(world.pools.into_mesh())), MeshMaterial3d(pools.clone())));
+        commands.spawn((StaticMap, StyleRole(MatRole::Pools), NotShadowCaster, Mesh3d(meshes.add(world.pools.into_mesh())), MeshMaterial3d(pools.clone())));
     }
     commands.spawn((
         StaticMap,
@@ -96,8 +86,8 @@ pub fn spawn_map(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mut 
         for (geo, mat, casts, role) in [
             (layers.solid, &solid, true, Some(MatRole::Map)),
             (layers.flat, &solid, false, Some(MatRole::Map)),
-            (layers.lit, &lit, false, None),
-            (layers.glow, &glow, false, None),
+            (layers.lit, &lit, false, Some(MatRole::Lit)),
+            (layers.glow, &glow, false, Some(MatRole::Glow)),
             (layers.water, &water, false, Some(MatRole::Water)),
         ] {
             if geo.is_empty() {

@@ -62,6 +62,7 @@ mod tests {
             cam_eye: None,
             no_vsync: false,
             style: None,
+            view: None,
             stress: 0,
             shots: Vec::new(),
             presses: Vec::new(),
