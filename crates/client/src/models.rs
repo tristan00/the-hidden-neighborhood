@@ -177,6 +177,52 @@ pub enum ModelKind<'a> {
     Species(&'a str),
     Human(Human),
     Pet(Pet),
+    /// A named individual: the species' model with its body proportions changed by [`Build`].
+    Built(&'a str, Build),
+}
+
+/// How one individual's proportions differ from its species' standard model. A pure function of its traits
+/// (see [`Build::of`]); the overall size comes from the length the model is spawned at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Build {
+    /// Torso width and height multiplier: grows with body condition (1.0 at the ideal score of 5).
+    pub girth: f32,
+    /// Leg length multiplier: young animals are leggy.
+    pub leg: f32,
+    /// Head size multiplier: young animals have big heads.
+    pub head: f32,
+    /// Torso length multiplier.
+    pub torso: f32,
+}
+
+impl Build {
+
+    /// `bcs` is the body-condition score 1..=9 (5 ideal); `youth` is 1 for a juvenile, 0 for an adult or old animal.
+    pub fn of(bcs: u8, youth: f32) -> Build {
+        let cond = bcs.clamp(1, 9) as f32 - 5.0;
+        // Fat shows more than thin does: a score of 8 is a round animal, a score of 2 a lean one.
+        let girth = if cond >= 0.0 { 1.0 + 0.14 * cond } else { 1.0 + 0.06 * cond };
+        let youth = youth.clamp(0.0, 1.0);
+        Build { girth, leg: 1.0 + 0.7 * youth, head: 1.0 + 0.25 * youth, torso: (1.0 + 0.45 * (girth - 1.0)) * (1.0 - 0.1 * youth) }
+    }
+}
+
+/// The torso (width, height, length) in unit-length model space of a built quadruped; `None` for other body plans.
+#[cfg(test)]
+pub(crate) fn torso_dims(species: &str, b: Build) -> Option<(f32, f32, f32)> {
+    match spec_for(ModelKind::Built(species, b))? {
+        Spec::Quad(q) => Some(q.body),
+        _ => None,
+    }
+}
+
+fn build_quad_spec(mut q: Quad, b: Build) -> Quad {
+    q.body = (q.body.0 * b.girth, q.body.1 * (1.0 + 0.8 * (b.girth - 1.0)), q.body.2 * b.torso);
+    q.leg *= b.leg;
+    q.head = (q.head.0 * b.head, q.head.1 * b.head, q.head.2 * b.head);
+    q.snout *= b.head;
+    q.ear_size *= b.head;
+    q
 }
 
 const NONE: &[Mark] = &[];
@@ -521,6 +567,10 @@ fn spec_for(kind: ModelKind) -> Option<Spec> {
         ModelKind::Species(id) => spec_for_species(id),
         ModelKind::Human(h) => Some(Spec::Person(spec_for_human(h))),
         ModelKind::Pet(p) => Some(Spec::Quad(spec_for_pet(p))),
+        ModelKind::Built(id, b) => Some(match spec_for_species(id)? {
+            Spec::Quad(q) => Spec::Quad(build_quad_spec(q, b)),
+            other => other,
+        }),
     }
 }
 
@@ -532,7 +582,7 @@ pub fn species_has_model(id: &str) -> bool {
 /// How big the model is in the world, in metres of length (people: height).
 pub fn model_size_m(kind: ModelKind, species_length_cm: Option<f32>) -> f32 {
     match kind {
-        ModelKind::Species(_) => species_length_cm.unwrap_or(50.0) / 100.0,
+        ModelKind::Species(_) | ModelKind::Built(..) => species_length_cm.unwrap_or(50.0) / 100.0,
         ModelKind::Human(h) => spec_for_human(h).height,
         ModelKind::Pet(Pet::Labrador) => 0.95,
         ModelKind::Pet(Pet::Terrier) => 0.5,
