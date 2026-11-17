@@ -279,6 +279,17 @@ fn try_walk(w: &World3D, t: &Traits, b: &mut Body, delta: Vec2, unit: Vec2, spee
     Walk::Moved
 }
 
+/// Whether a body standing at `b` could take a step to `q` on the ground: in bounds and out of water, somewhere it
+/// can stand, not too high to step up to (a drop is a fall, which counts) and outside every wall. Used to pick a
+/// way along a wall; it does not move anything.
+pub fn can_step_to(w: &World3D, t: &Traits, b: &Body, q: Vec2) -> bool {
+    if !q.x.is_finite() || !q.y.is_finite() || w.is_water_or_oob(q) {
+        return false;
+    }
+    let floor = w.stand_height(t, q, b.pos.z);
+    w.standable(t, q, floor) && floor - b.pos.z <= t.step_up_m() && !w.inside_wall(Vec3::at(q, floor))
+}
+
 /// What a climb would go up, ranked by distance.
 struct ClimbTarget {
     d: f32,

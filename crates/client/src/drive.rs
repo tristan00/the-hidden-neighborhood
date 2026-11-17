@@ -15,6 +15,16 @@ pub const TICK: f32 = 1.0 / 60.0;
 const MOUNT_AFTER_S: f32 = 0.12;
 /// A tree or pipe this close ahead is mounted without having to bump into it, metres.
 const MOUNT_AHEAD_M: f32 = 0.3;
+/// Steering along a wall: the turns tried away from the push (this many steps of [`STEER_STEP`], one side), how far
+/// ahead each is tested, metres, and the turn below which the wall is behind the animal and steering ends.
+const STEER_TURNS: u32 = 34;
+const STEER_STEP: f32 = 5.0 * std::f32::consts::PI / 180.0;
+const STEER_PROBE_M: f32 = 0.15;
+const STEER_DONE: f32 = 12.0 * std::f32::consts::PI / 180.0;
+/// A wall that holds the animal under this share of its speed for [`MOUNT_AFTER_S`] turns it along the wall too.
+const DRAG_SHARE: f32 = 0.5;
+/// Steering lasts while the push stays within this angle of the push it began with (cosine).
+const STEER_KEEP_COS: f32 = 0.94;
 /// The same refusal is logged at most once per this many seconds.
 const REFUSAL_REPEAT_S: f32 = 1.5;
 /// The longest a jump's crouch may take, seconds, and the share of its speed an animal keeps while it gathers.
@@ -116,6 +126,11 @@ pub struct Driver {
     /// Seconds the animal has pushed without getting anywhere.
     pub stalled: f32,
     no_mount_until: f32,
+    /// Steering along a wall it could not climb: the push that stalled there and the side (+1 left, -1 right) it
+    /// turns to. See [`Driver::tick`].
+    steer: Option<(Vec2, f32)>,
+    /// Seconds a wall has held the animal under [`DRAG_SHARE`] of its speed.
+    dragged: f32,
     last_refusal: [f32; 3],
     cause: Option<&'static str>,
     was_squeezing: bool,
@@ -125,6 +140,12 @@ pub struct Driver {
 
 fn len(v: Vec2) -> f32 {
     v.x.hypot(v.y)
+}
+
+/// `v` turned by `a` radians, anticlockwise.
+fn rotate(v: Vec2, a: f32) -> Vec2 {
+    let (s, c) = a.sin_cos();
+    Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
 }
 
 fn gait_of(i: &Input) -> sim::Gait {
@@ -193,6 +214,8 @@ impl Driver {
             resting: Place::Ground,
             stalled: 0.0,
             no_mount_until: 0.0,
+            steer: None,
+            dragged: 0.0,
             last_refusal: [-100.0; 3],
             cause: None,
             was_squeezing: false,
@@ -270,6 +293,7 @@ impl Driver {
         self.body = Body::new(&self.world, &self.roster[self.who].traits, to).map_err(|e| e.to_string())?;
         self.body.heading = heading;
         self.stalled = 0.0;
+        self.steer = None;
         self.speed = 0.0;
         self.windup = None;
         self.place = self.place_of();
@@ -336,6 +360,25 @@ impl Driver {
         self.world.trees_near(q, 0.0).any(|t| z < t.canopy_z() - 0.05) || self.world.pipes_near(q, 0.1).next().is_some()
     }
 
+    /// The smallest turn (radians, a multiple of [`STEER_STEP`], 0 included) of `dir` to `side` (+1 anticlockwise)
+    /// that the animal could step [`STEER_PROBE_M`] along; `None` if every turn up to 170 degrees is blocked.
+    fn free_turn(&self, t: &Traits, dir: Vec2, side: f32) -> Option<f32> {
+        let m = len(dir);
+        if m < 1e-4 {
+            return None;
+        }
+        let unit = Vec2::new(dir.x / m, dir.y / m);
+        let p = self.body.pos.xy();
+        (0..=STEER_TURNS).map(|k| k as f32 * STEER_STEP).find(|&turn| {
+            let d = rotate(unit, side * turn);
+            // Three points out to STEER_PROBE_M, so a thin fence between two of them still blocks.
+            [1.0_f32, 2.0, 3.0].iter().all(|k| {
+                let r = STEER_PROBE_M * k / 3.0;
+                traverse::can_step_to(&self.world, t, &self.body, Vec2::new(p.x + d.x * r, p.y + d.y * r))
+            })
+        })
+    }
+
     /// Advance one tick (`dt` at most a few ticks long).
     pub fn tick(&mut self, mut input: Input, dt: f32) {
         if self.failed {
@@ -381,6 +424,20 @@ impl Driver {
             input.dir = jump_dir;
         }
         let pushing = len(input.dir) > 0.01;
+        let asked = input.dir;
+        // Along the wall: a push stalled at a wall (or fence, or water) the animal could not climb turns along it, to
+        // the side picked when it stalled, by the smallest turn that is free, at the speed asked. Without this a push
+        // at nearly right angles to a wall crawls along it at a few per cent of its speed (the share of the push
+        // along the wall), which counts as stalled, so it tries the climb again and again: pinned on "too smooth to
+        // grip". Steering ends when the push changes, the animal leaves the ground or the wall is no longer ahead.
+        if let Some((push, side)) = self.steer {
+            let same = pushing && (push.x * asked.x + push.y * asked.y) >= STEER_KEEP_COS * len(push) * len(asked);
+            let keep = same && self.body.mode == Mode::Ground && self.windup.is_none() && !input.jump;
+            match keep.then(|| self.free_turn(&t, asked, side)).flatten() {
+                Some(turn) if turn >= STEER_DONE => input.dir = rotate(asked, side * turn),
+                _ => self.steer = None,
+            }
+        }
         let mut climb = false;
         if self.body.mode == Mode::Ground && pushing && self.clock >= self.no_mount_until {
             // Auto-mount: stopped against a wall, fence or trunk, or heading straight at a tree or pipe.
@@ -408,13 +465,35 @@ impl Driver {
         self.squeezing = squeezing;
         if self.body.mode == Mode::Ground && pushing {
             let base = if input.run { t.run_ms } else { t.walk_ms } * if input.sneak { traverse::body::SNEAK_FACTOR } else { 1.0 };
-            if moved < 0.2 * base * len(input.dir) * dt {
+            let wanted = base * len(input.dir) * dt;
+            if moved < 0.2 * wanted {
                 self.stalled += dt;
             } else {
                 self.stalled = 0.0;
             }
+            if rep.blocked && moved < DRAG_SHARE * wanted {
+                self.dragged += dt;
+            } else {
+                self.dragged = 0.0;
+            }
         } else {
             self.stalled = 0.0;
+            self.dragged = 0.0;
+        }
+        let dragged = self.body.mode == Mode::Ground && pushing && self.dragged >= MOUNT_AFTER_S;
+        if (dragged || climb && self.body.mode == Mode::Ground) && self.steer.is_none() {
+            // The climb was refused (or there was nothing to climb), or the wall holds the animal back: turn along the
+            // wall from the next tick, to the side with the smaller free turn (left on a tie). Boxed in on both
+            // sides, it stays where it is.
+            let left = self.free_turn(&t, asked, 1.0);
+            let right = self.free_turn(&t, asked, -1.0);
+            let side = match (left, right) {
+                (Some(l), Some(r)) => Some(if r < l { -1.0 } else { 1.0 }),
+                (Some(_), None) => Some(1.0),
+                (None, Some(_)) => Some(-1.0),
+                (None, None) => None,
+            };
+            self.steer = side.map(|s| (asked, s));
         }
         // The gait the animal is in, logged when it changes while moving.
         if pushing && self.body.mode == Mode::Ground && self.speed > 0.05 {
@@ -518,6 +597,7 @@ impl Driver {
         self.body.heading = heading;
         self.counts.switches += 1;
         self.stalled = 0.0;
+        self.steer = None;
         self.speed = 0.0;
         self.place = self.place_of();
         self.resting = self.place;
@@ -923,6 +1003,41 @@ pub(crate) mod guelph {
         (p.x - spot.0).hypot(p.y - spot.1)
     }
 
+    /// Hold `heading` from `spot` until the fox is [`crate::probe::FAR_M`] away or `secs` pass: the seconds it took
+    /// (`None`: never) and how many times it was refused a climb.
+    pub fn leave(map: &MapData, spot: (f32, f32), heading: f32, secs: f32) -> (Option<f32>, u32) {
+        let mut d = Driver::new(map, Vec2::new(spot.0, spot.1), Some("Ember"), "red_fox").unwrap();
+        for k in 1..=(secs / TICK) as usize {
+            d.tick(Input { dir: Vec2::new(heading.cos(), heading.sin()), ..Default::default() }, TICK);
+            let p = d.pos();
+            if (p.x - spot.0).hypot(p.y - spot.1) >= crate::probe::FAR_M {
+                return (Some(k as f32 * TICK), d.counts.climbs_refused);
+            }
+        }
+        (None, d.counts.climbs_refused)
+    }
+
+    /// Every bearing, one degree apart, from both spots: the fox gets 5 m away within 10 s, and is refused the
+    /// glass climb at most once on the way. Pushes at or near right angles to a wall (215-230 degrees at (343, 461),
+    /// where a 0.7 m jog of the wall faces 227 degrees, and 205-220 at (364, 430)) used to leave it standing there,
+    /// refused "too smooth to grip" every 1.5 s; pushes 15-25 degrees off the wall's normal crawled along it.
+    #[test]
+    fn fox_leaves_both_spots_at_every_bearing() {
+        let map = map();
+        let mut bad = Vec::new();
+        for spot in SPOTS {
+            for deg in 0..360 {
+                let (t, refused) = leave(&map, spot, (deg as f32).to_radians(), crate::probe::LEAVE_S);
+                if t.is_none() || refused > 1 {
+                    bad.push(format!("{spot:?} at {deg} deg: away after {t:?} s, {refused} refused climbs"));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} of 720 pushes pinned:
+{}", bad.len(), bad.join("
+"));
+    }
+
     /// Pushing straight west or south (exact axis headings, whose other component is a few millionths) at the
     /// diagonal glass walls used to leave the fox standing still; it now runs along the wall.
     #[test]
@@ -936,3 +1051,4 @@ pub(crate) mod guelph {
         }
     }
 }
+

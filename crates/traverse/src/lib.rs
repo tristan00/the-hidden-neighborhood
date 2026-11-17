@@ -16,7 +16,7 @@ pub mod reach;
 pub mod traits;
 pub mod world;
 
-pub use body::{step_body, Body, Intent, Mode, StepError, StepReport};
+pub use body::{can_step_to, step_body, Body, Intent, Mode, StepError, StepReport};
 pub use judge::{explain, judge, Grip, LinkKind, Reason, Verdict};
 pub use traits::{roster, AgeStage, Individual, Traits, TraitsError};
 pub use reach::{coverage, Coverage};
