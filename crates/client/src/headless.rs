@@ -58,6 +58,10 @@ mod tests {
             size: crate::sandbox::DEFAULT_MAP_SIZE_M,
             at: None,
             heading: 0.0,
+            style: None,
+            stress: 0,
+            shots: Vec::new(),
+            presses: Vec::new(),
             bbox: None,
             menu_script: None,
         };
