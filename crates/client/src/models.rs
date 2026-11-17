@@ -47,6 +47,10 @@ enum Mark {
     Bib,
     Eyepatch,
     Saddle,
+    /// A white chest and throat (red fox).
+    WhiteChest,
+    /// A bare pink nose (rats).
+    PinkNose,
 }
 
 /// A four-legged mammal.
@@ -256,10 +260,11 @@ fn quad(
         tail_tip,
         body,
         leg: leg * LEG_GAIN,
-        head,
+        // Big head, big ears: cute reads from the face.
+        head: (head.0 * 1.22, head.1 * 1.22, head.2 * 1.12),
         snout,
         ear: ear.0,
-        ear_size: ear.1,
+        ear_size: ear.1 * 1.15,
         tail: tail.0,
         tail_len: tail.1,
         tail_w: tail.2,
@@ -310,7 +315,7 @@ fn spec_for_species(id: &str) -> Option<Spec> {
     let b = |s: Bird| Some(Spec::Bird(s));
     match id {
         "raccoon" => q(quad(
-            (122, 122, 128), (172, 168, 160), (36, 36, 42), (120, 114, 110), (40, 40, 44),
+            (124, 120, 112), (204, 196, 182), (34, 28, 36), (234, 230, 226), (34, 28, 36),
             (0.36, 0.34, 0.68), 0.15, (0.28, 0.25, 0.26), 0.1, (Ear::Round, 0.07),
             (Tail::Ringed, 0.5, 0.16), &[Mark::Mask],
         )),
@@ -318,15 +323,15 @@ fn spec_for_species(id: &str) -> Option<Spec> {
             let mut s = quad(
                 (206, 106, 40), (242, 232, 216), (36, 28, 26), (214, 112, 44), (246, 242, 234),
                 (0.26, 0.28, 0.7), 0.3, (0.22, 0.2, 0.22), 0.17, (Ear::Point, 0.14),
-                (Tail::Bushy, 0.55, 0.18), &[Mark::Socks],
+                (Tail::Bushy, 0.55, 0.18), &[Mark::Socks, Mark::WhiteChest],
             );
             s.leg_c = (206, 106, 40);
             q(s)
         }
         "brown_rat" => q(quad(
-            (112, 90, 72), (182, 156, 136), (222, 160, 160), (222, 160, 160), (222, 160, 160),
+            (130, 102, 84), (204, 176, 150), (236, 156, 164), (236, 156, 164), (236, 156, 164),
             (0.24, 0.24, 0.6), 0.07, (0.2, 0.19, 0.26), 0.17, (Ear::Big, 0.12),
-            (Tail::Rope, 0.9, 0.05), NONE,
+            (Tail::Rope, 0.9, 0.05), &[Mark::PinkNose],
         )),
         "virginia_opossum" => q(quad(
             (156, 152, 144), (226, 222, 212), (44, 40, 44), (214, 164, 164), (214, 164, 164),
@@ -344,9 +349,9 @@ fn spec_for_species(id: &str) -> Option<Spec> {
             (Tail::Bushy, 0.55, 0.12), &[Mark::Bib],
         )),
         "grey_squirrel" => q(quad(
-            (140, 138, 132), (234, 230, 222), (60, 56, 52), (152, 148, 142), (214, 210, 202),
+            (140, 138, 134), (240, 236, 228), (60, 52, 46), (152, 150, 146), (238, 234, 226),
             (0.22, 0.24, 0.54), 0.1, (0.18, 0.18, 0.18), 0.05, (Ear::Point, 0.07),
-            (Tail::Curl, 0.6, 0.2), &[Mark::Eyepatch],
+            (Tail::Curl, 0.6, 0.3), &[Mark::Eyepatch],
         )),
         "striped_skunk" => q(quad(
             (30, 30, 34), (30, 30, 34), (240, 240, 236), (32, 32, 36), (240, 240, 236),
@@ -648,10 +653,11 @@ struct Builder<'a, 'w, 's> {
 impl Builder<'_, '_, '_> {
     fn shape(s: Shape, col: Rgb) -> Geo {
         let mut g = Geo::default();
+        let col = cute(col);
         g.colour(rgb(col.0, col.1, col.2));
         match s {
             Shape::Cube(d) => g.cuboid(Vec3::ZERO, d, 0.0),
-            Shape::Blob(r) => g.blob(Vec3::ZERO, r, 7),
+            Shape::Blob(r) => g.blob_smooth(Vec3::ZERO, r, 8, 14),
             Shape::Taper { len, r0, r1 } => g.taper(Vec3::ZERO, Vec3::NEG_Z, len, r0, r1, 6),
             Shape::Spike { len, r0 } => g.taper(Vec3::ZERO, Vec3::Y, len, r0, 0.0, 5),
         }
@@ -678,9 +684,11 @@ impl Builder<'_, '_, '_> {
         self.part_rot(parent, s, col, at, Quat::IDENTITY);
     }
 
+    /// A big dark bead with a white catch-light, merged into the parent's mesh (no extra draw call).
     fn eye(&mut self, parent: Entity, r: f32, at: Vec3) {
-        let g = Self::shape(Shape::Blob(Vec3::splat(r)), (255, 255, 255));
-        Self::gather(&mut self.eyes, parent, &g, &Transform::from_translation(at));
+        self.part(parent, Shape::Blob(Vec3::splat(r)), (26, 18, 36), at);
+        let side = at.x.signum();
+        self.part(parent, Shape::Blob(Vec3::splat(r * 0.32)), (255, 255, 255), at + Vec3::new(-side * r * 0.25, r * 0.42, -r * 0.72));
     }
 
     /// Spawn the merged meshes: one lit mesh (and at most one glowing-eye mesh) per pivot.
@@ -710,6 +718,42 @@ impl Builder<'_, '_, '_> {
         e
     }
 }
+
+/// The toon style lightens animals (`ANIMAL_TINT`, then the warm sun and highlight tints), which washed the fur out to
+/// pale and pushed every grey toward peach. Two corrections, in linear light:
+/// - divide out the warm cast the lit side picks up (`LIT_CAST`, measured from the toon screenshots), so a grey renders
+///   grey and grey-brown renders grey-brown, not tan or lavender;
+/// - lower the value so the fur still reads as its colour after the lightening, and lift chroma only for colours that
+///   are already clearly coloured (fox orange), never for near-greys.
+/// Whites and inks are left alone.
+fn cute(c: Rgb) -> Rgb {
+    let (r, g, b) = (c.0 as f32, c.1 as f32, c.2 as f32);
+    if r.min(g).min(b) > 225.0 || r.max(g).max(b) < 70.0 {
+        return c;
+    }
+    let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+    let sat = (mx - mn) / mx;
+    // Chroma gain 1.0 for greys (saturation under 0.25), rising to 1.5 for strong colours (0.5 and over).
+    let gain = 1.0 + 0.5 * ((sat - 0.25) / 0.25).clamp(0.0, 1.0);
+    let l = 0.3 * r + 0.59 * g + 0.11 * b;
+    let value = 0.6 - 0.08 * (1.0 - (gain - 1.0) * 2.0);
+    let lin = |v: f32| ((l + (v - l) * gain) * value).clamp(0.0, 255.0) / 255.0;
+    let to_lin = |v: f32| v.powf(2.2);
+    let to_srgb = |v: f32| (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+    let out = [lin(r), lin(g), lin(b)];
+    (
+        to_srgb(to_lin(out[0]) / LIT_CAST[0]),
+        to_srgb(to_lin(out[1]) / LIT_CAST[1]),
+        to_srgb(to_lin(out[2]) / LIT_CAST[2]),
+    )
+}
+
+/// The colour cast (linear, green = 1) the toon style's lighting puts on a creature's lit side: measured from Pip's
+/// fur in the R18-17 screenshots (vertex colour against rendered pixel).
+const LIT_CAST: [f32; 3] = [1.07, 1.0, 0.9];
+
+/// Pure white fur (fox chest): above `cute`'s white threshold, so it stays white.
+const WHITE_FUR: Rgb = (246, 244, 240);
 
 fn dark(c: Rgb) -> Rgb {
     (c.0 / 2, c.1 / 2, c.2 / 2)
@@ -752,6 +796,8 @@ fn build_quad(b: &mut Builder, root: Entity, s: &Quad) -> Rig {
     let by = s.leg + bh * 0.5;
     let bz = 0.12;
     let spiny = s.marks.contains(&Mark::Spines);
+    // Contact shadow: a flat soft-violet pool under the feet, on the root so it stays on the ground whatever the body does.
+    b.part(root, Shape::Blob(Vec3::new(bw * 0.62 + 0.04, 0.005, bl * 0.5 + s.head.2 * 0.3)), (6, 3, 12), Vec3::new(0.0, 0.008, bz - 0.04));
     b.part(body, Shape::Blob(Vec3::new(bw * 0.5, bh * 0.5, bl * 0.5)), s.fur, Vec3::new(0.0, by, bz));
     b.part(body, Shape::Blob(Vec3::new(bw * 0.4, bh * 0.32, bl * 0.4)), s.belly, Vec3::new(0.0, by - bh * 0.22, bz));
 
@@ -763,7 +809,8 @@ fn build_quad(b: &mut Builder, root: Entity, s: &Quad) -> Rig {
     let face_white = s.marks.contains(&Mark::WhiteFace) || s.marks.contains(&Mark::FaceStripes);
     let head_c = if face_white { (238, 236, 230) } else if spiny { s.belly } else { s.fur };
     b.part(head, Shape::Blob(Vec3::new(hw * 0.5, hh * 0.5, hl * 0.5)), head_c, Vec3::ZERO);
-    let nose_c = if s.marks.contains(&Mark::WhiteFace) { (230, 150, 150) } else { dark(s.accent) };
+    let pink_nose = s.marks.contains(&Mark::WhiteFace) || s.marks.contains(&Mark::PinkNose);
+    let nose_c = if pink_nose { (236, 140, 150) } else { dark(s.accent) };
     if s.snout > 0.0 {
         let snout_c = if s.marks.contains(&Mark::Mask) { s.belly } else { head_c };
         b.part_rot(
@@ -776,7 +823,7 @@ fn build_quad(b: &mut Builder, root: Entity, s: &Quad) -> Rig {
     }
     b.part(head, Shape::Blob(Vec3::splat(0.022 + hw * 0.06)), nose_c, Vec3::new(0.0, -hh * 0.12, -hl * 0.4 - s.snout));
     for sx in [-1.0, 1.0] {
-        b.eye(head, 0.02, Vec3::new(hw * 0.34 * sx, hh * 0.1, -hl * 0.36));
+        b.eye(head, 0.026 + hw * 0.07, Vec3::new(hw * 0.34 * sx, hh * 0.1, -hl * 0.36));
     }
     // Ears.
     let ear_y = hh * 0.42;
@@ -791,7 +838,9 @@ fn build_quad(b: &mut Builder, root: Entity, s: &Quad) -> Rig {
                 }
             }
             Ear::Round => {
-                b.part(head, Shape::Blob(Vec3::new(e * 0.5, e * 0.55, e * 0.2)), s.fur, at + Vec3::Y * e * 0.2);
+                // The opossum's ears are bare and dark all over; others are fur with a dark inner.
+                let outer = if s.marks.contains(&Mark::WhiteFace) { s.accent } else { s.fur };
+                b.part(head, Shape::Blob(Vec3::new(e * 0.5, e * 0.55, e * 0.2)), outer, at + Vec3::Y * e * 0.2);
                 b.part(head, Shape::Blob(Vec3::new(e * 0.3, e * 0.35, e * 0.1)), s.accent, at + Vec3::new(0.0, e * 0.2, -e * 0.12));
             }
             Ear::Big => {
@@ -811,8 +860,12 @@ fn build_quad(b: &mut Builder, root: Entity, s: &Quad) -> Rig {
     for m in s.marks {
         match m {
             Mark::Mask => {
-                b.part(head, Shape::Cube(Vec3::new(hw * 1.04, hh * 0.28, hl * 0.3)), s.accent, Vec3::new(0.0, hh * 0.1, -hl * 0.22));
-                b.part(head, Shape::Cube(Vec3::new(hw * 0.2, hh * 0.3, 0.01)), (236, 236, 230), Vec3::new(0.0, hh * 0.3, -hl * 0.46));
+                // A bandit mask: a dark patch round each eye joined across the nose bridge, with a pale brow above.
+                for sx in [-1.0, 1.0] {
+                    b.part(head, Shape::Blob(Vec3::new(hw * 0.27, hh * 0.3, hl * 0.2)), s.accent, Vec3::new(hw * 0.3 * sx, hh * 0.08, -hl * 0.33));
+                }
+                b.part(head, Shape::Blob(Vec3::new(hw * 0.3, hh * 0.14, hl * 0.16)), s.accent, Vec3::new(0.0, hh * 0.08, -hl * 0.39));
+                b.part(head, Shape::Blob(Vec3::new(hw * 0.12, hh * 0.2, hl * 0.1)), (240, 238, 232), Vec3::new(0.0, hh * 0.34, -hl * 0.4));
             }
             Mark::FaceStripes => {
                 for sx in [-1.0, 1.0] {
@@ -821,7 +874,7 @@ fn build_quad(b: &mut Builder, root: Entity, s: &Quad) -> Rig {
             }
             Mark::Eyepatch => {
                 for sx in [-1.0, 1.0] {
-                    b.part(head, Shape::Blob(Vec3::splat(0.045)), (244, 240, 232), Vec3::new(hw * 0.3 * sx, hh * 0.12, -hl * 0.34));
+                    b.part(head, Shape::Blob(Vec3::splat(0.03 + hw * 0.18)), (244, 240, 232), Vec3::new(hw * 0.3 * sx, hh * 0.1, -hl * 0.32));
                 }
             }
             Mark::Stripe => {
@@ -830,7 +883,15 @@ fn build_quad(b: &mut Builder, root: Entity, s: &Quad) -> Rig {
             _ => {}
         }
     }
-    b.part(head, Shape::Blob(Vec3::new(hw * 0.4, hh * 0.25, hl * 0.3)), s.belly, Vec3::new(0.0, -hh * 0.3, -hl * 0.12));
+    let chest = s.marks.contains(&Mark::WhiteChest);
+    let chin_c = if chest { WHITE_FUR } else { s.belly };
+    b.part(head, Shape::Blob(Vec3::new(hw * 0.4, hh * 0.25, hl * 0.3)), chin_c, Vec3::new(0.0, -hh * 0.3, -hl * 0.12));
+    if chest {
+        // A white bib from the throat down the front of the chest, between the front legs: what the front view sees.
+        // It hangs below the head (which hides the upper chest from the front), down to between the front legs.
+        b.part(body, Shape::Blob(Vec3::new(bw * 0.36, bh * 0.42, bl * 0.12)), WHITE_FUR, Vec3::new(0.0, s.leg + bh * 0.2, bz - bl * 0.45));
+        b.part(body, Shape::Blob(Vec3::new(hw * 0.34, hh * 0.4, hl * 0.3)), WHITE_FUR, Vec3::new(0.0, hy - hh * 0.5, hz + hl * 0.15));
+    }
     if s.marks.contains(&Mark::Bib) {
         b.part(body, Shape::Cube(Vec3::new(bw * 0.7, bh * 0.22, 0.14)), s.belly, Vec3::new(0.0, s.leg + bh * 0.42, hz + 0.1));
     }
@@ -874,9 +935,9 @@ fn build_quad(b: &mut Builder, root: Entity, s: &Quad) -> Rig {
         let ankle = b.pivot(knee, Vec3::new(0.0, -g.l2, 0.0));
         let w = (0.05 + leg * 0.12).min(0.09);
         let foot = if s.marks.contains(&Mark::Socks) { s.accent } else { s.leg_c };
-        b.part(pivot, Shape::Cube(Vec3::new(w, g.l1 * 1.08, w * 1.1)), s.leg_c, Vec3::new(0.0, -g.l1 * 0.5, 0.0));
-        b.part(knee, Shape::Cube(Vec3::new(w * 0.92, g.l2 * 1.08, w * 1.0)), s.leg_c, Vec3::new(0.0, -g.l2 * 0.5, 0.0));
-        b.part(ankle, Shape::Cube(Vec3::new(w * 0.95, leg * 0.32, w * 1.4)), foot, Vec3::new(0.0, -g.l3 + leg * 0.16, -w * 0.15));
+        b.part(pivot, Shape::Blob(Vec3::new(w * 0.62, g.l1 * 0.6, w * 0.66)), s.leg_c, Vec3::new(0.0, -g.l1 * 0.5, 0.0));
+        b.part(knee, Shape::Blob(Vec3::new(w * 0.5, g.l2 * 0.56, w * 0.52)), s.leg_c, Vec3::new(0.0, -g.l2 * 0.5, 0.0));
+        b.part(ankle, Shape::Blob(Vec3::new(w * 0.52, leg * 0.16, w * 0.78)), foot, Vec3::new(0.0, -g.l3 + leg * 0.16, -w * 0.15));
         limbs.push((pivot, if sx * sz > 0.0 { 0.0 } else { PI }, 0.7));
         joints.push([pivot, knee, ankle]);
     }
@@ -888,8 +949,8 @@ fn build_quad(b: &mut Builder, root: Entity, s: &Quad) -> Rig {
     let mut sway = 0.25;
     match s.tail {
         Tail::Bushy => {
-            b.part(tail_pivot, Shape::Blob(Vec3::new(tw * 0.5, tw * 0.5, tl * 0.5)), s.tail_c, Vec3::new(0.0, 0.0, tl * 0.45));
-            b.part(tail_pivot, Shape::Blob(Vec3::new(tw * 0.42, tw * 0.42, tl * 0.2)), s.tail_tip, Vec3::new(0.0, 0.0, tl * 0.9));
+            b.part(tail_pivot, Shape::Blob(Vec3::new(tw * 0.5, tw * 0.5, tl * 0.42)), s.tail_c, Vec3::new(0.0, 0.0, tl * 0.4));
+            b.part(tail_pivot, Shape::Blob(Vec3::new(tw * 0.47, tw * 0.47, tl * 0.24)), s.tail_tip, Vec3::new(0.0, 0.0, tl * 0.84));
         }
         Tail::Ringed => {
             for k in 0..6 {
@@ -918,14 +979,14 @@ fn build_quad(b: &mut Builder, root: Entity, s: &Quad) -> Rig {
             // Rises from the rump and arcs over the back like a question mark: a chain of
             // overlapping blobs along the curve.
             let ctrl = [(0.1, 0.08), (0.3, 0.16), (0.5, 0.08), (0.62, -0.1)];
-            let n = 9;
+            let n = 14;
             for k in 0..n {
                 let f = k as f32 / (n - 1) as f32 * (ctrl.len() - 1) as f32;
                 let (i, t) = ((f.floor() as usize).min(ctrl.len() - 2), f.fract().min(1.0));
                 let (y0, z0) = ctrl[i];
                 let (y1, z1) = ctrl[i + 1];
                 let (y, z) = (y0 + (y1 - y0) * t, z0 + (z1 - z0) * t);
-                let c = if k >= n - 2 { s.tail_tip } else { s.tail_c };
+                let c = if k >= n - 3 { s.tail_tip } else { s.tail_c };
                 let r = tw * (0.55 + 0.25 * (k as f32 / n as f32));
                 b.part(tail_pivot, Shape::Blob(Vec3::new(r * 0.6, r * 0.7, r * 0.6)), c, Vec3::new(0.0, y * tl / 0.6, z * tl / 0.6));
             }
