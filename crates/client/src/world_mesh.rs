@@ -1162,6 +1162,10 @@ mod tests {
             areas: vec![],
             fences: vec![],
             props: vec![],
+            openings: vec![],
+            drainpipes: vec![],
+            trees: vec![],
+            roof_links: vec![],
             index: Default::default(),
         };
         for i in 0..7 {
@@ -1175,13 +1179,13 @@ mod tests {
                 for px in 0..4 {
                     for py in 0..4 {
                         let (hx, hy) = (x0 + px as f32 * 20.0, y0 + py as f32 * 20.0);
-                        m.buildings.push(Building {
-                            kind: if (px + py) % 5 == 0 { BuildingKind::Shop } else { BuildingKind::House },
-                            footprint: rect(hx + 2.0, hy + 2.0, hx + 12.0, hy + 11.0),
-                            height: 6.0,
-                        });
+                        m.buildings.push(Building::new(
+                            if (px + py) % 5 == 0 { BuildingKind::Shop } else { BuildingKind::House },
+                            rect(hx + 2.0, hy + 2.0, hx + 12.0, hy + 11.0),
+                            6.0,
+                        ));
                         m.areas.push(Area { kind: AreaKind::Yard, polygon: rect(hx, hy, hx + 18.0, hy + 18.0) });
-                        m.fences.push(Fence { points: vec![MapVec2::new(hx, hy), MapVec2::new(hx + 18.0, hy)], height: 1.8 });
+                        m.fences.push(Fence::new(vec![MapVec2::new(hx, hy), MapVec2::new(hx + 18.0, hy)], 1.8));
                         m.props.push(Prop { kind: PropKind::Bin, pos: MapVec2::new(hx + 14.0, hy + 3.0) });
                         m.props.push(Prop { kind: PropKind::Tree, pos: MapVec2::new(hx + 15.0, hy + 14.0) });
                     }

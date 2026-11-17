@@ -292,7 +292,7 @@ fn cut(map: &mut MapData, a: Vec2, b: Vec2) -> (usize, usize) {
             // so a cut never adds people.
             let kind = if bd.kind == BuildingKind::House { BuildingKind::Terrace } else { bd.kind };
             for rest in it {
-                extra.push(Building { kind, footprint: rest, height: bd.height });
+                extra.push(Building { kind, footprint: rest, height: bd.height, wall: bd.wall });
             }
         }
     }
