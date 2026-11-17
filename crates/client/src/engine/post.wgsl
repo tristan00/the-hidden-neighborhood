@@ -41,10 +41,14 @@ fn hash(q: vec2<f32>) -> f32 {
 // A pixel on a feature narrower than about 3 px: nearer than what is 3 px to its left and right (or above and below).
 // Real edges have the near surface on one side, so they never match. The guide: thin things (grass blades, wires,
 // rails) are drawn in their colour with no outline.
+// Far away a grass clump is 5-14 px wide and its blades cross each other, so lines inside it are speckle. The probe
+// widens with distance: 3 px under 10 m, 7 px to 18 m, 12 px beyond. Near things (the animal) keep their line.
 fn spike(px: vec2<i32>) -> bool {
     let c0 = depth_at(px);
-    let sx = max(depth_at(px + vec2<i32>(-3, 0)), depth_at(px + vec2<i32>(3, 0))) < c0 * 0.9;
-    let sy = max(depth_at(px + vec2<i32>(0, -3)), depth_at(px + vec2<i32>(0, 3))) < c0 * 0.9;
+    let zc = p.misc.x / max(c0, 1e-9);
+    let k = select(select(3, 7, zc > 10.0), 12, zc > 18.0);
+    let sx = max(depth_at(px + vec2<i32>(-k, 0)), depth_at(px + vec2<i32>(k, 0))) < c0 * 0.9;
+    let sy = max(depth_at(px + vec2<i32>(0, -k)), depth_at(px + vec2<i32>(0, k))) < c0 * 0.9;
     return sx || sy;
 }
 
@@ -91,7 +95,10 @@ fn fragment(in: VertexOut) -> @location(0) vec4<f32> {
         let u = depth_at(px + vec2<i32>(0, -w));
         let d = depth_at(px + vec2<i32>(0, w));
         let e = max(abs(l + r - 2.0 * dc), abs(u + d - 2.0 * dc)) / max(dc, 1e-9);
-        var line = smoothstep(p.edge.y, p.edge.y * 2.0, e) * (1.0 - smoothstep(p.edge.z, p.edge.w, z));
+        // Far away the threshold climbs 8x (10 to 30 m): only a real silhouette (a wall against the sky, a roof against
+        // the street) is inked, not the creases between blades of distant grass, which would speckle the lawn.
+        let th = p.edge.y * mix(1.0, 8.0, smoothstep(10.0, 30.0, z));
+        var line = smoothstep(th, th * 2.0, e) * (1.0 - smoothstep(p.edge.z, p.edge.w, z));
         if (line > 0.01) {
             let thin = spike(px) || spike(px + vec2<i32>(-1, 0)) || spike(px + vec2<i32>(1, 0)) || spike(px + vec2<i32>(0, -1)) || spike(px + vec2<i32>(0, 1));
             line = line * select(1.0, 0.0, thin);

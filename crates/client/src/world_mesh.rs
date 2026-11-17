@@ -14,6 +14,7 @@ pub use sim::map::vary;
 use sim::map::{dist_to_way, ASPHALT_TOP, DECK_SIZE, DECK_TOP, FENCE_TOP_HALF_WIDTH, KERB_HALF_WIDTH, KERB_TOP, PATH_EDGE_EXTRA, PATH_EDGE_TOP, PATH_TOP, PAVEMENT_EXTRA, PAVEMENT_TOP, RAIL_MIN_WIDTH, RAIL_TOP, STEP_HALF_ALONG, STEP_HALF_OUT, STEP_OUT, STEP_TOP};
 
 use crate::engine::look;
+use crate::roof_dress::{self, Piece, PieceKind};
 use crate::geom::{signed_area, to_bevy, Geo};
 use crate::paint::{self, candy, grass, ink, mix, shade, sw, tone};
 
@@ -143,23 +144,47 @@ fn lerp2(a: MapVec2, b: MapVec2, t: f32) -> MapVec2 {
 pub const PARAPET_RISE: f32 = 0.35;
 pub const PARAPET_OUT: f32 = 0.03;
 
-/// The boxes drawn on top of building `idx` (its index in the map), as Bevy `(centre, size)`, axis aligned: a
-/// house's chimney, or a tall flat roof's rooftop unit and vent. The camera keeps out of them too.
+/// The solid boxes drawn on top of building `idx` (its index in the map), as Bevy `(centre, size)`, axis aligned:
+/// chimneys, vents and rooftop units from the shared plan (`roof_dress`). A skylight is a flush pane, not a box.
+/// The camera keeps out of them too.
 pub fn roof_boxes(bd: &Building, idx: usize) -> Vec<(Vec3, Vec3)> {
-    let cen = centroid(&bd.footprint);
-    let seed = vary(cen.x, cen.y, 17 + idx as u32);
-    let h = bd.height;
-    match pitched_roof(bd) {
-        Some(roof) if bd.kind == BuildingKind::House => {
-            let (r0, r1) = roof.ridge_ends();
-            let q = lerp2(r0, r1, 0.25 + 0.5 * unit(seed >> 8));
-            vec![(to_bevy(q, roof.ridge + 0.3), Vec3::new(0.6, 1.5, 0.6))]
+    roof_dress::plan(bd, idx).pieces.iter().filter(|p| p.kind != PieceKind::Skylight).map(|p| (p.centre, p.size)).collect()
+}
+
+/// Draw one roof piece into the solid layer. Colours are swatches: brick chimneys with a pale cap, grey vents and
+/// units with a lighter top, a skylight is a pale frame round glass.
+fn draw_piece(g: &mut Geo, p: &Piece) {
+    let (c, sz) = (p.centre, p.size);
+    let top = c.y + sz.y * 0.5;
+    match p.kind {
+        PieceKind::Chimney => {
+            g.colour(paint::roof_brick());
+            g.cuboid(c, sz, p.yaw);
+            g.colour(paint::roof_cap());
+            g.cuboid(Vec3::new(c.x, top + 0.04, c.z), Vec3::new(sz.x + 0.14, 0.08, sz.z + 0.14), p.yaw);
+            g.colour(paint::ink());
+            g.cuboid(Vec3::new(c.x, top + 0.085, c.z), Vec3::new(sz.x * 0.45, 0.02, sz.z * 0.45), p.yaw);
         }
-        None if h > 3.5 => vec![
-            (to_bevy(cen, h + 0.55), Vec3::new(1.6, 1.1, 1.2)),
-            (to_bevy(MapVec2::new(cen.x + 1.4, cen.y - 1.0), h + 0.5), Vec3::new(0.5, 1.0, 0.5)),
-        ],
-        _ => Vec::new(),
+        PieceKind::Vent => {
+            g.colour(paint::roof_metal());
+            g.taper(Vec3::new(c.x, c.y - sz.y * 0.5, c.z), Vec3::Y, sz.y, sz.x * 0.5, sz.x * 0.5, 6);
+            g.colour(paint::roof_cap());
+            g.cuboid(Vec3::new(c.x, top + 0.03, c.z), Vec3::new(sz.x + 0.2, 0.06, sz.z + 0.2), p.yaw);
+        }
+        PieceKind::Unit => {
+            g.colour(paint::roof_metal());
+            g.cuboid(c, sz, p.yaw);
+            g.colour(paint::roof_cap());
+            g.cuboid(Vec3::new(c.x, top + 0.04, c.z), Vec3::new(sz.x + 0.1, 0.08, sz.z + 0.1), p.yaw);
+            g.colour(paint::roof_brick());
+            g.cuboid(Vec3::new(c.x, c.y - sz.y * 0.1, c.z), Vec3::new(sz.x + 0.02, 0.12, sz.z + 0.02), p.yaw);
+        }
+        PieceKind::Skylight => {
+            g.colour(paint::roof_cap());
+            g.cuboid(c, sz, p.yaw);
+            g.colour(sw(&look::WINDOW_GLASS));
+            g.cuboid(Vec3::new(c.x, c.y + 0.012, c.z), Vec3::new(sz.x - 0.2, sz.y, sz.z - 0.2), p.yaw);
+        }
     }
 }
 
@@ -187,7 +212,8 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &
     l.solid.walls(&outset(poly, 0.04), 0.0, 0.5);
 
     // Roof.
-    let roof_c = paint::roof(fam + 1 + (seed >> 4 & 1), unit(seed >> 5));
+    let plan = roof_dress::plan(bd, idx);
+    let roof_c = paint::roof_variant(plan.variant, unit(seed >> 5));
     if let Some(roof) = pitched_roof(bd) {
         let p = roof.corners;
         let (r0, r1) = roof.ridge_ends();
@@ -207,10 +233,9 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &
             let (a, bq, cq) = (eave(e0), eave(e1), top(r));
             l.solid.tri(a, bq, cq, (a + bq + cq) / 3.0 - cb);
         }
-        // Chimney near one end of the ridge.
-        l.solid.colour(shade(sw(&look::WALL_CORAL), 0.8));
-        for (centre, size) in roof_boxes(bd, idx) {
-            l.solid.cuboid(centre, size, 0.0);
+        // A chimney or vent on the ridge.
+        for piece in &plan.pieces {
+            draw_piece(&mut l.solid, piece);
         }
         // A cap on the eave line is the take-off edge of a pitched roof: the lightest band in the view.
         l.solid.colour(sw(&look::PAVEMENT));
@@ -221,9 +246,9 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &
     } else {
         // The flat roof is the quiet colour; its parapet is a PAVEMENT cap, 20 cm deep, so both take-off edges of an
         // alley gap are the lightest thing in the view.
-        l.solid.colour(tone(&look::ROAD, 0.9));
+        l.solid.colour(roof_c);
         l.solid.polygon(poly, h);
-        l.solid.colour(sw(&look::PAVEMENT));
+        l.solid.colour(tone(&look::PAVEMENT, 0.9));
         l.solid.walls(&outset(poly, PARAPET_OUT), h, h + PARAPET_RISE);
         let top = h + PARAPET_RISE;
         for i in 0..poly.len() {
@@ -237,10 +262,9 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &
             let m = MapVec2::new((a.x + b.x) * 0.5 + ox * (PARAPET_OUT - 0.1), (a.y + b.y) * 0.5 + oy * (PARAPET_OUT - 0.1));
             l.solid.cuboid(to_bevy(m, top - 0.01), Vec3::new(len + 0.2, 0.02, 0.2), dy.atan2(dx));
         }
-        // A rooftop unit and a vent on tall roofs: silhouettes against the night sky.
-        l.solid.colour(tone(&look::WALL_PERIWINKLE, 0.8));
-        for (centre, size) in roof_boxes(bd, idx) {
-            l.solid.cuboid(centre, size, 0.0);
+        // Chimneys, vents, rooftop units and skylights.
+        for piece in &plan.pieces {
+            draw_piece(&mut l.solid, piece);
         }
     }
 
@@ -356,7 +380,7 @@ fn road(c: &mut Chunks, map: &MapData, kind: WayKind, way: usize) {
             let l = c.at(lerp2(p, q, 0.5));
             l.flat.colour(sw(&look::PAVEMENT));
             l.flat.strip(&[p, q], w.width + PAVEMENT_EXTRA, PAVEMENT_TOP);
-            l.flat.colour(sw(&look::ROAD));
+            l.flat.colour(tone(&look::ROAD, 0.7));
             l.flat.strip(&[p, q], w.width, ASPHALT_TOP);
             let plen = ((q.x - p.x).powi(2) + (q.y - p.y).powi(2)).sqrt();
             if w.width >= 5.0 {
@@ -390,7 +414,7 @@ fn road(c: &mut Chunks, map: &MapData, kind: WayKind, way: usize) {
         let l = c.at(*q);
         l.flat.colour(sw(&look::PAVEMENT));
         l.flat.joint(*q, w.width + PAVEMENT_EXTRA, PAVEMENT_TOP);
-        l.flat.colour(sw(&look::ROAD));
+        l.flat.colour(tone(&look::ROAD, 0.7));
         l.flat.joint(*q, w.width, ASPHALT_TOP);
     }
 }

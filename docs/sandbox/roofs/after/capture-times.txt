@@ -1,0 +1,7 @@
+map	view	seconds	result
+london-hackney	roofgap	10.4	ok
+london-hackney	street	10.1	ok
+london-hackney	garden	10.2	ok
+newyork-parkslope	roofgap	11.0	ok
+newyork-parkslope	street	10.9	ok
+newyork-parkslope	garden	11.0	ok
