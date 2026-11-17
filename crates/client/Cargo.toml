@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 sim = { path = "../sim" }
 mapgen = { path = "../mapgen" }
+traverse = { path = "../traverse" }
 bevy = "0.20.1"
 rodio = { version = "0.22", default-features = false }
 

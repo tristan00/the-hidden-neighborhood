@@ -4,6 +4,8 @@
 use crate::core::hash::Hasher;
 use crate::core::SimError;
 
+mod roofs;
+pub use roofs::{bbox, derive_roof_links, nearest_on_boundary, MAX_ROOF_DZ_M, MAX_ROOF_GAP_M};
 mod surface;
 pub use surface::{
     dist_to_way, door_of, is_rectangle, kerb_runs, outset, pitched_roof, prop_yaw, roof_height, signed_area, surface_height, vary, Door,

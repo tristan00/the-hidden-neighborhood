@@ -394,7 +394,47 @@ the sandbox course (`traverse::course::add_course`). Differences from the sectio
   (all validated and hashed). `species.ron` has the required `jump_ms`.
 * A `Prop::Tree` without a `Tree` record gets the default tree (9 m, canopy 5.4 m).
 * An authored individual (`size: Some`) has no seed rolls; vigor and size rolls apply only when `size` is `None`.
-* Not built: `plan_route`, the parametric models. Mapgen does not yet emit openings, pipes or tree records; `World3D::build`
-  derives roof links itself when `MapData::roof_links` is empty.
+* Not built: `plan_route`, the parametric models.
+* Mapgen now emits openings, entrances, pipes, tree records and roof links (`docs/maps/routes.md`). Roof-link derivation lives in
+  `sim::map::derive_roof_links` (mapgen and `World3D::build` share it; the world derives them itself when `MapData::roof_links` is empty).
+  `traverse::coverage` (`reach.rs`) floods the ground per individual with the same `judge` rules and is what the route tests use.
 * Tests: `crates/traverse/tests/{movement,fuzz,build_time}.rs`. The build-time limit (1 s) is enforced in release builds only
   (`cargo test --release -p traverse`); the 800 m world builds in about 45 ms.
+
+## 10. Driving it in the sandbox (`crates/client/src/drive.rs`, `reach_view.rs`, `sandbox.rs`)
+
+`--sandbox` now moves the animal with `traverse::step_body` at a fixed 60 Hz tick; the old flat controller stays only for its tests.
+The sandbox map gets the course (section 3) on a flat grass patch near the spawn (`sandbox::course_origin`).
+
+| Key | Does |
+|---|---|
+| WASD, Shift, Ctrl | walk relative to the camera, run, sneak |
+| Space | the one jump key: takes the roof gap ahead with the best arc if there is one, else a plain hop |
+| (walk into it) | auto-mount: pushed up against a fence, wall or pipe for 0.12 s, or heading at a tree or pipe, the animal climbs it if its body can; a refused squeeze does not turn into a climb |
+| Tab, 1-9 | next roster individual, or that one; the model is swapped and the body stands where the last one stood (or back at the start if it cannot stand there) |
+| G | reach view: blue = ground, roofs, fence tops and canopies this body can get to; red = cannot (`reach_view.rs`, the same flood the route tests use) |
+| L, O | roster ledger (mass, squeeze, take-off, run, level gap reach, hop-up, ground reached, roofs reached), O cycles the sort column |
+| F3 | detail overlay: body numbers, mode, last six log lines |
+
+What is on screen unasked is one panel: who, where (ground, fence, tree, roof N), the last move's verdict in the `explain` words
+("hole 12 x 20 cm, you need 13.3 x 17.2 cm") for four seconds, and the keys. The rest sits behind G, L and F3.
+
+**Camera.** The follow camera pulls in where its line to the animal would enter a building and is lifted 10 cm over a roof it
+would graze (`drive::clear_camera`), both before and after easing. "Building" means everything drawn (`drive::solids_over`):
+walls and roof over the footprint, a pitched roof's overhang from the eave up to the roof surface (found from the
+`pitched_roof` corner quad, not the wall footprint), a flat roof's parapet, and the chimney or rooftop units
+(`world_mesh::roof_boxes`, shared with the mesh). The line cut, the lift and the audit all use that one test.
+Every frame it is checked against those volumes;
+`sandbox: camera inside a building or roof: 0 of N frames` is printed on exit.
+
+**Log.** Every transition is a line: `transition ground -> fence (climb)`, `alley jump: gap 2.3 m, you reach 2.8 m: you make it`,
+`refused squeeze: ...`, `refused alley jump: ...`, `gait run -> sneak`, `roster switch: Biscuit -> Pip`.
+
+**Scripted run.** `--sandbox --script course [--animal NAME] [--press SECS:TAB] [--shot-on roof@2:FILE.png]` walks the course
+(garden, hole, fence, tree, roof, alley jump, roof, sneak) with the same legs for every animal and exits 1.5 s after the last one.
+Squirrel run: `docs/sandbox/driving/run-pip.log` (35 s); fat raccoon with a Tab press: `run-biscuit.log`. Pictures in the same folder:
+`camera-on-roof.png`, `reach-biscuit.png`, `reach-pip.png`, `ledger.png`.
+`cargo test --release -p pest_heist` runs both scripts headless at 1/60 s frames and asserts the log lines and zero camera frames inside buildings.
+
+Found on the way: `World3D::stand_height` only counted a canopy within the trunk radius, so a tree top could not be stood on;
+it now uses the crown radius (`World3D::canopies_at`).

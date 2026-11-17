@@ -383,19 +383,23 @@ pub fn open_passages(map: &mut MapData) -> PassageReport {
 /// Shortest run of blocked cells from patch `from` to any other patch, preferring `main`: returns the free
 /// cell centre on each side. `None` when there is none within `MAX_CUT_M`.
 fn shortest_cut(patches: &Patches, from: u32, main: u32) -> Option<(Vec2, Vec2)> {
+    let starts: Vec<(i32, i32)> =
+        (0..patches.h).flat_map(|y| (0..patches.w).map(move |x| (x, y))).filter(|&(x, y)| patches.cell(x, y) == from).collect();
+    shortest_cut_from(patches, &starts, from, main)
+}
+
+/// As [`shortest_cut`] from any set of start cells; cells labelled `from` are not crossed again (pass
+/// `u32::MAX` when the starts are blocked cells, e.g. of a building).
+fn shortest_cut_from(patches: &Patches, starts: &[(i32, i32)], from: u32, main: u32) -> Option<(Vec2, Vec2)> {
     let (w, h) = (patches.w, patches.h);
     let idx = |x: i32, y: i32| (y * w + x) as usize;
     let centre = |c: (i32, i32)| Vec2::new(c.0 as f32 + 0.5, c.1 as f32 + 0.5);
     let mut seen = vec![false; (w * h) as usize];
     // (cell, blocked cells crossed so far, last free cell in `from`)
     let mut queue: VecDeque<((i32, i32), i32, (i32, i32))> = VecDeque::new();
-    for y in 0..h {
-        for x in 0..w {
-            if patches.cell(x, y) == from {
-                seen[idx(x, y)] = true;
-                queue.push_back(((x, y), 0, (x, y)));
-            }
-        }
+    for &(x, y) in starts {
+        seen[idx(x, y)] = true;
+        queue.push_back(((x, y), 0, (x, y)));
     }
     let mut other: Option<((i32, i32), i32, (i32, i32))> = None;
     while let Some(((x, y), d, entry)) = queue.pop_front() {
@@ -426,4 +430,65 @@ fn shortest_cut(patches: &Patches, from: u32, main: u32) -> Option<(Vec2, Vec2)>
         }
     }
     other.map(|(c, _, e)| (centre(e), centre(c)))
+}
+
+/// How close to a house's wall main-patch ground must be for the house to count as reachable, metres.
+const WALL_REACH_M: f32 = 1.0;
+
+fn is_house(b: &Building) -> bool {
+    matches!(b.kind, BuildingKind::House | BuildingKind::Terrace | BuildingKind::Apartments)
+}
+
+/// Whether ground of patch `label` lies within [`WALL_REACH_M`] of the footprint's wall.
+fn wall_touches(patches: &Patches, foot: &[Vec2], label: u32) -> bool {
+    (0..foot.len()).any(|i| {
+        let (a, b) = (foot[i], foot[(i + 1) % foot.len()]);
+        let n = (((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt() / 0.5).ceil().max(1.0) as usize;
+        (0..=n).any(|k| {
+            let t = k as f32 / n as f32;
+            patches.touches(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), WALL_REACH_M, label)
+        })
+    })
+}
+
+/// Cut a way in to every house (House, Terrace, Apartments) whose walls the open ground of the map does not
+/// touch: buildings ringed by other buildings. Same corridor as a gate or archway. Returns how many houses
+/// are still sealed (no corridor within `MAX_CUT_M`). Run after [`open_passages`].
+pub fn open_houses(map: &mut MapData) -> usize {
+    let mut sealed = 0;
+    for _ in 0..MAX_ROUNDS {
+        map.build_index();
+        let patches = Patches::build(map);
+        let main = patches.largest();
+        let mut cuts: Vec<(Vec2, Vec2)> = Vec::new();
+        sealed = 0;
+        for b in map.buildings.iter().filter(|b| is_house(b)) {
+            if wall_touches(&patches, &b.footprint, main) {
+                continue;
+            }
+            // The building's own cells (by centre, plus the cells its corners and edges fall in).
+            let mut starts: Vec<(i32, i32)> = Vec::new();
+            let (lo, hi) = sim::map::bbox(&b.footprint);
+            for y in lo.y.floor() as i32..=hi.y.floor() as i32 {
+                for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
+                    let c = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                    if x >= 0 && y >= 0 && x < patches.w && y < patches.h && patches.cell(x, y) == 0 && sim::map::nearest_on_boundary(&b.footprint, c).1 <= 0.8 {
+                        starts.push((x, y));
+                    }
+                }
+            }
+            match shortest_cut_from(&patches, &starts, u32::MAX, main) {
+                Some(c) if !starts.is_empty() => cuts.push(c),
+                _ => sealed += 1,
+            }
+        }
+        if cuts.is_empty() {
+            break;
+        }
+        for (a, b) in cuts {
+            cut(map, a, b);
+        }
+    }
+    map.build_index();
+    sealed
 }

@@ -6,9 +6,12 @@
 //! * Building the same extract always yields the same `MapData::content_hash()`.
 //!
 //! After the import, [`fill::fill`] adds deterministic procedural fill where OSM runs out (yards,
-//! fences, sheds, decks, bins, drains, streetlights, ...) from a seed; see `fill.rs`.
+//! fences, sheds, decks, bins, drains, streetlights, ...) from a seed; see `fill.rs`. Then
+//! [`features::add_features`] adds the routes: fence gaps and holes, entrances to every garden, drainpipes,
+//! tree records and roof-to-roof jumps.
 
 pub mod build;
+pub mod features;
 pub mod fill;
 pub mod passages;
 pub mod fetch;
@@ -107,6 +110,8 @@ pub fn build_from_overpass_json_sized(
     let (mut map, report) = build::build_map(name, &osm, &proj, region::region_code(lat, lon), OSM_ATTRIBUTION);
     let filled = fill::fill(&mut map, seed);
     passages::open_passages(&mut map);
+    passages::open_houses(&mut map);
+    features::add_features(&mut map, seed);
     map.spawn = open_ground_spawn(&map);
     map.validate().map_err(|e| MapgenError::Invalid(format!("{e:?}")))?;
     Ok((map, report, filled))

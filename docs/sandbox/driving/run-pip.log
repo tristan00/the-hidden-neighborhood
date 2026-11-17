@@ -1,0 +1,34 @@
+sandbox: course at 106, 54
+sandbox: map 200 m built in 1 ms
+sandbox: Pip the grey_squirrel on test-map (200 x 200 m), free camera off, debug off
+sandbox: scripted run over the course
+sandbox: [t=  0.00] script: garden
+sandbox: [t=  4.33] script: hole
+sandbox: [t=  4.35] gait walk -> run
+sandbox: [t=  5.23] gait run -> walk
+sandbox: [t=  6.67] squeeze: through the hole
+sandbox: [t=  8.47] script: fence
+sandbox: [t=  8.48] gait walk -> run
+sandbox: [t=  9.35] climb: you can climb it
+sandbox: [t= 10.28] transition ground -> fence (climb)
+sandbox: [t= 10.30] gait run -> walk
+sandbox: [t= 17.28] script: tree
+sandbox: [t= 17.95] drop: drop 1.8 m
+sandbox: [t= 17.95] transition fence -> ground
+sandbox: [t= 20.52] climb: you can climb it
+sandbox: [t= 23.37] transition ground -> tree (climb)
+sandbox: [t= 23.37] script: roof
+sandbox: [t= 27.27] drop: drop 1.5 m
+sandbox: [t= 27.27] transition tree -> roof 9
+sandbox: [t= 28.73] gait walk -> run
+sandbox: [t= 29.47] script: alley jump
+sandbox: [t= 30.98] alley jump: gap 2.3 m, you reach 2.8 m: you make it
+sandbox: [t= 31.60] transition roof 9 -> roof 8 (alley jump)
+sandbox: [t= 31.60] script: roof
+sandbox: picture docs/sandbox/driving/camera-on-roof.png on roof 8 at t=32.10
+sandbox: [t= 32.42] script: sneak
+sandbox: [t= 32.43] gait run -> sneak
+sandbox: script finished: Pip: 5 transitions, jumps 1 made / 0 refused, squeezes 1 made / 0 refused, climbs 2 made / 0 refused, roster switches 0
+sandbox: below-surface warnings: 0
+sandbox: run summary: Pip: 5 transitions, jumps 1 made / 0 refused, squeezes 1 made / 0 refused, climbs 2 made / 0 refused, roster switches 0
+sandbox: camera inside a building or roof: 0 of 5804 frames (212 frames pulled in or lifted to stay out)

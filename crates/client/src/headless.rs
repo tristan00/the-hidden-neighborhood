@@ -65,6 +65,10 @@ mod tests {
             stress: 0,
             shots: Vec::new(),
             presses: Vec::new(),
+            animal: None,
+            script: None,
+            reach: false,
+            shots_on: Vec::new(),
             bbox: None,
             menu_script: None,
         };

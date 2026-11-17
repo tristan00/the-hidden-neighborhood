@@ -151,6 +151,30 @@ fn wall_palette(kind: BuildingKind) -> &'static [(u8, u8, u8)] {
     }
 }
 
+/// Height of the parapet drawn round a flat roof, above the roof, and how far outside the wall it stands.
+pub const PARAPET_RISE: f32 = 0.35;
+pub const PARAPET_OUT: f32 = 0.03;
+
+/// The boxes drawn on top of building `idx` (its index in the map), as Bevy `(centre, size)`, axis aligned: a
+/// house's chimney, or a tall flat roof's rooftop unit and vent. The camera keeps out of them too.
+pub fn roof_boxes(bd: &Building, idx: usize) -> Vec<(Vec3, Vec3)> {
+    let cen = centroid(&bd.footprint);
+    let seed = vary(cen.x, cen.y, 17 + idx as u32);
+    let h = bd.height;
+    match pitched_roof(bd) {
+        Some(roof) if bd.kind == BuildingKind::House => {
+            let (r0, r1) = roof.ridge_ends();
+            let q = lerp2(r0, r1, 0.25 + 0.5 * unit(seed >> 8));
+            vec![(to_bevy(q, roof.ridge + 0.3), Vec3::new(0.6, 1.5, 0.6))]
+        }
+        None if h > 3.5 => vec![
+            (to_bevy(cen, h + 0.55), Vec3::new(1.6, 1.1, 1.2)),
+            (to_bevy(MapVec2::new(cen.x + 1.4, cen.y - 1.0), h + 0.5), Vec3::new(0.5, 1.0, 0.5)),
+        ],
+        _ => Vec::new(),
+    }
+}
+
 fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &[Way]) {
     let cen = centroid(&bd.footprint);
     let seed = vary(cen.x, cen.y, 17 + idx as u32);
@@ -191,23 +215,20 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &
             let (a, bq, cq) = (eave(e0), eave(e1), top(r));
             l.solid.tri(a, bq, cq, (a + bq + cq) / 3.0 - cb);
         }
-        let rh = roof.ridge - h;
         // Chimney near one end of the ridge.
-        if bd.kind == BuildingKind::House {
-            let q = lerp2(r0, r1, 0.25 + 0.5 * unit(seed >> 8));
-            l.solid.colour(rgb(120, 82, 72));
-            l.solid.cuboid(to_bevy(q, h + rh + 0.3), Vec3::new(0.6, 1.5, 0.6), 0.0);
+        l.solid.colour(rgb(120, 82, 72));
+        for (centre, size) in roof_boxes(bd, idx) {
+            l.solid.cuboid(centre, size, 0.0);
         }
     } else {
         l.solid.colour(rgb(58, 60, 68));
         l.solid.polygon(poly, h);
         l.solid.colour(dark);
-        l.solid.walls(&outset(poly, 0.03), h, h + 0.35);
-        if h > 3.5 {
-            // A rooftop unit and a vent: silhouettes against the night sky.
-            l.solid.colour(rgb(120, 124, 130));
-            l.solid.cuboid(to_bevy(cen, h + 0.55), Vec3::new(1.6, 1.1, 1.2), 0.0);
-            l.solid.cuboid(to_bevy(MapVec2::new(cen.x + 1.4, cen.y - 1.0), h + 0.5), Vec3::new(0.5, 1.0, 0.5), 0.0);
+        l.solid.walls(&outset(poly, PARAPET_OUT), h, h + PARAPET_RISE);
+        // A rooftop unit and a vent on tall roofs: silhouettes against the night sky.
+        l.solid.colour(rgb(120, 124, 130));
+        for (centre, size) in roof_boxes(bd, idx) {
+            l.solid.cuboid(centre, size, 0.0);
         }
     }
 
@@ -1121,7 +1142,8 @@ pub fn build_with(map: &MapData, with_foreground: bool) -> StaticWorld {
     for (i, b) in map.buildings.iter().enumerate() {
         building(&mut chunks, &mut pools, b, i, &map.roads);
     }
-    for f in &map.fences {
+    // A hedge fence is only the record that stops an animal: the hedge props are what gets drawn.
+    for f in map.fences.iter().filter(|f| f.material != sim::map::FenceMaterial::Hedge) {
         fence(&mut chunks, &f.points, f.height);
     }
     for p in &map.props {
