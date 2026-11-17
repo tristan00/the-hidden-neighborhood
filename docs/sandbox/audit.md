@@ -77,3 +77,38 @@ must be re-measured and this section updated.
 - GPU memory, integrated GPUs and 60 Hz displays were not measured; the p99 headroom is large only because of the RTX 5090.
 - Loading 800 m needs `cache/overpass_*_800.json` (about 1-1.8 MB each, committed); without them the sandbox fetches from Overpass, which took 40 s to over 2 min.
 - The main game (not the sandbox) is unchanged and still uses 600 m maps.
+
+## Fixes (task R18-6)
+
+One surface-height function, `sim::map::surface_height(map, p)` (`crates/sim/src/map/surface.rs`), answers what a foot rests on
+at a map point: open ground 1.6 cm, pavement 2 cm, path 3.5 cm, asphalt 4 cm, kerb 14 cm, door step 14 cm, deck 30.5 cm, the
+top rail of a fence (its height), a roof (flat, or the slope of a pitched one). The sandbox mesh builder (`world_mesh.rs`)
+draws kerbs, steps, decks, fence caps and roofs from the same constants and helpers (`kerb_runs`, `door_of`, `pitched_roof`,
+`prop_yaw`), so drawn and walkable cannot drift apart. Scenery placement asks the same function (`on_ground`), and the
+sandbox controller and animal height use it; the traverse crate should too.
+
+| # | Bug | Fix |
+|---|---|---|
+| 1 | Kerbs across junctions | Kerb stones are laid in 25 cm cells and left out where another carriageway covers them (`kerb_runs`). |
+| 2 | Animal below the floor | The animal stands at `surface_height` (never beneath, at most 1.4 cm above for any species); a below-surface check logs a warning per frame and a count on exit. |
+| 3 | Walks through kerbs, steps | It climbs steps up to 35 cm (`MAX_STEP_UP`: kerb, step, deck) and is refused anything taller (fence tops, walls). |
+| 4 | 400/500 m maps failed to load | Fixed in R18-5; screenshot only for "after". |
+
+Also fixed while here (found by reading the mesh code against the floor heights): road joints used the wrong colour
+(pavement squares at bends took the tarmac colour); the pitched roof overhang had no underside (see-through from below);
+fence posts poked 10% above the fence and low fences had no continuous top; grass tufts, lawn patches and shrubs were placed
+through decks, steps and fence tops (now only on open ground); puddles and decals floated 1-4 cm above the surface they sat on
+or straddled two heights (now at the surface plus 4 mm, dropped if they would straddle); grass layers were at 4 cm to
+-4 cm and are now 0 to 16 mm so nothing is more than 1.6 cm from where feet rest.
+
+Checks: `cargo test -p pest_heist surface_tests` places all 11 species on ground, kerb, deck, fence top, flat roof and pitched
+roof on both `london-hackney` and `newyork-parkslope`, and measures the lowest vertex of the model against the highest
+triangle `world_mesh::build` draws there: gaps 0.4-1.4 cm. `tools/repro_bugs.ps1` runs every repro (all under 6 s, exit 0, zero
+below-surface warnings) and saves `docs/sandbox/bugs/*-after.png`; the `*-before.png` shots are from the R18-5 binary.
+Not measured: a visual pass of animation while walking over a kerb (the sandbox cannot be scripted to walk).
+
+Cost of the fixes at 800 m (`tools/measure_sandbox.ps1`, 12 s runs, same machine): NY map build 613 -> 744-787 ms, load 5.8-6.0 s
+(budget 10 s), static draw calls unchanged (351 / 143 in view), triangles 11.28 M -> 9.75 M (scenery is no longer placed on
+paving, decks and steps), avg 6.95 ms and p99 7.5 ms on the quiet runs. As in the audit, some runs on this machine step to
+15-17 ms average with a long frame regardless of build (the old binary did it too: avg 15.2 ms, max 1484 ms in one of four
+runs), so frame times from single runs are noise. GPU memory still not measured.

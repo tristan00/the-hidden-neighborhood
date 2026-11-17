@@ -1,0 +1,7 @@
+Before (R18-5 binary, `--size 400` ahead of the fix in `fill.rs::pt`):
+
+    pest_heist: --map london-hackney: area N needs >= 3 in-bounds points
+
+The sandbox exited with code 1 before opening a window, so there is no "before" screenshot for this bug.
+`bug4-after.png` is the same command after the fix: the 400 m map loads and renders.
+Regression test: `crates/mapgen/tests/presets.rs::cropped_sizes_are_valid`.
