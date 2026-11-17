@@ -368,9 +368,9 @@ mod tests {
 
     fn who_gets_in(m: &MapData) -> Vec<&'static str> {
         let names = ["Biscuit", "Pip", "Ember", "Moss", "Tuck"];
-        let traits: Vec<Traits> = names.iter().map(|n| traits_of(n)).collect();
+        assert!(roster().len() >= names.len());
+        let traits: Vec<Traits> = roster().iter().map(|i| traits_of(&i.name)).collect();
         let cov = coverage(m, &traits);
-        assert_eq!(roster().len(), names.len());
         names.iter().enumerate().filter(|&(i, _)| cov.per_individual[i].1 == 1).map(|(_, n)| *n).collect()
     }
 

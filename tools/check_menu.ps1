@@ -56,5 +56,20 @@ $r2 = Run-Menu "screen start;search guelph;pick 0;key ArrowLeft 3;animal raccoon
 if ($r2.Seconds -lt $Budget) { Pass ("main game run finished in {0:N0} s (< $Budget s)" -f $r2.Seconds) } else { Fail "main game run took $($r2.Seconds) s" }
 if ($r2.Text -match 'map loaded: (\S+) \(([^)]*)\)') { Pass "main game logged: map loaded: $($Matches[1]) ($($Matches[2]))" } else { Fail "main game did not log 'map loaded'`n$($r2.Text)" }
 
+# ---- 3. every named individual the city offers: picked by name, the sandbox spawns that individual's traits
+# (expected mass / squeeze / take-off / run come from the roster in crates/traverse/src/traits.rs via the sandbox's own log;
+# here we require the right name and species and that no two individuals share a trait line).
+$named = @(@("Biscuit","raccoon"), @("Pip","grey_squirrel"), @("Ember","red_fox"), @("Moss","virginia_opossum"), @("Tuck","brown_rat"), @("Sable","striped_skunk"))
+$seen = @{}
+foreach ($n in $named) {
+    $r3 = Run-Menu ("screen start;search guelph;pick 0;animal " + $n[0] + ";mode sandbox;start") ("who_" + $n[0])
+    $m3 = [regex]::Match($r3.Text, 'sandbox: (\w+) the (\w+) \(mass ([\d.]+) kg, squeeze ([\d.]+) cm, take-off ([\d.]+) m/s, run ([\d.]+) m/s\)')
+    if (-not $m3.Success) { Fail "$($n[0]): the sandbox did not log its individual`n$($r3.Text)"; continue }
+    $gotName = $m3.Groups[1].Value; $gotSp = $m3.Groups[2].Value
+    if ($gotName -eq $n[0] -and $gotSp -eq $n[1]) { Pass ("menu name {0} spawned {0} the {1}: mass {2} kg, squeeze {3} cm" -f $gotName, $gotSp, $m3.Groups[3].Value, $m3.Groups[4].Value) } else { Fail "asked for $($n[0]) ($($n[1])), got $gotName the $gotSp" }
+    $key = ($m3.Groups[3..6] | ForEach-Object { $_.Value }) -join ","
+    if ($seen.ContainsKey($key)) { Fail "$($n[0]) has the same traits as $($seen[$key])" } else { $seen[$key] = $n[0] }
+}
+
 if ($fail -gt 0) { Write-Host "$fail check(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host "all menu checks passed" -ForegroundColor Green

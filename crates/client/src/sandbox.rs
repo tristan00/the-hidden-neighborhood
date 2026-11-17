@@ -469,9 +469,13 @@ pub(crate) fn spawn_world(
         stress_crowd(&mut crowd, &registry, &map.0, start, settings.stress);
     }
     println!(
-        "sandbox: {} the {} on {} ({:.0} x {:.0} m), free camera {}, debug {}",
+        "sandbox: {} the {} (mass {:.2} kg, squeeze {:.1} cm, take-off {:.2} m/s, run {:.2} m/s) on {} ({:.0} x {:.0} m), free camera {}, debug {}",
         driver.me().who.name,
         driver.me().who.species,
+        driver.me().traits.mass_kg,
+        driver.me().traits.squeeze_cm,
+        driver.me().traits.take_off_ms,
+        driver.me().traits.run_ms,
         map.0.name,
         map.0.width,
         map.0.height,
