@@ -170,6 +170,43 @@ impl Geo {
         }
     }
 
+    /// A smooth-shaded ellipsoid: a UV sphere whose vertex normals follow the surface, so the toon ramp bands
+    /// across it softly and the silhouette reads as round, not faceted. Used for animals.
+    pub fn blob_smooth(&mut self, centre: Vec3, radii: Vec3, rings: usize, sides: usize) {
+        let base = self.pos.len() as u32;
+        let inv = Vec3::new(1.0 / radii.x.max(1e-5), 1.0 / radii.y.max(1e-5), 1.0 / radii.z.max(1e-5));
+        for r in 0..=rings {
+            let phi = r as f32 / rings as f32 * std::f32::consts::PI;
+            for s in 0..sides {
+                let th = s as f32 / sides as f32 * std::f32::consts::TAU;
+                let u = Vec3::new(phi.sin() * th.cos(), phi.cos(), phi.sin() * th.sin());
+                self.pos.push((centre + u * radii).to_array());
+                self.norm.push((u * inv).normalize_or_zero().to_array());
+                self.col.push(self.cur);
+            }
+        }
+        for r in 0..rings {
+            for s in 0..sides {
+                let s1 = (s + 1) % sides;
+                let at = |r: usize, s: usize| base + (r * sides + s) as u32;
+                let (a, b, c, d) = (at(r, s), at(r, s1), at(r + 1, s1), at(r + 1, s));
+                // Counter-clockwise seen from outside: ring r is above ring r + 1.
+                for t in [[a, c, b], [a, d, c]] {
+                    let (p0, p1, p2) = (Vec3::from(self.pos[t[0] as usize]), Vec3::from(self.pos[t[1] as usize]), Vec3::from(self.pos[t[2] as usize]));
+                    if (p1 - p0).cross(p2 - p0).length_squared() < 1e-14 {
+                        continue;
+                    }
+                    let out = (p0 + p1 + p2) / 3.0 - centre;
+                    if (p1 - p0).cross(p2 - p0).dot(out) >= 0.0 {
+                        self.idx.extend(t);
+                    } else {
+                        self.idx.extend([t[0], t[2], t[1]]);
+                    }
+                }
+            }
+        }
+    }
+
     /// A cone/frustum along local `-Z` (tip forward) used for snouts, beaks and ears:
     /// base radius `r0` at `from`, tip radius `r1` at `from + dir * len`.
     pub fn taper(&mut self, from: Vec3, dir: Vec3, len: f32, r0: f32, r1: f32, sides: usize) {

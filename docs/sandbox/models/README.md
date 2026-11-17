@@ -23,3 +23,23 @@ wall seconds per run are in `capture-times.txt` (all about 9 s, limit 60).
 
 Tests: `cargo test -p pest_heist individual` (`engine/individual_tests.rs`): girth grows with condition, length with
 age, feet 0-2 cm above the surface for every species, age and condition, draw calls within budget, id resolution.
+
+## Look (R18-17: cute, species-readable, polished)
+
+Every animal part is a smooth-shaded ellipsoid (`Geo::blob_smooth`, vertex normals follow the surface), so the toon ramp
+bands softly across a round body instead of showing facets. Heads are 1.22x, ears 1.15x, eyes are big dark beads with a
+white catch-light (merged into the head mesh, so they cost no draw call). Legs are rounded, not boxes. Fur colours are
+pushed through `models::cute()`: more chroma, lower value, so the style's `ANIMAL_TINT` lightening does not wash them out
+to pale. Each animal stands on a soft dark contact pool (one flat ellipsoid on the root, under the feet) that stays on the
+ground whatever the body does; it uses the draw call the eyes used to take, so a creature is still 16.
+
+Before and after: `before-<name>-<view>.png` are the previous (faceted, pale) look, `<name>-<view>.png` the new one.
+Same camera, same pavement, one sandbox run each, about 9 s (`capture-times.txt`, limit 60).
+
+| Individual (species) | Markings and colours | Where it shows |
+|---|---|---|
+| Biscuit (raccoon) | black bandit mask round the eyes joined over the nose, pale brow and muzzle; tail ringed dark and grey-brown, dark tip; grey-brown fur, cream belly | mask: front; ringed tail: side (the back view looks straight down the tail) |
+| Pip (grey squirrel) | big bushy tail arching over the back, pale fringe at the tip; white eye rings; warm grey fur, white belly | tail: side and back; eye rings: front |
+| Ember (red fox) | white tail tip on an orange tail; dark socks on the feet; white chest and muzzle; orange fur, pointed ears | tail tip: side and back; socks: side and back; white chest: front |
+| Moss (Virginia opossum) | white face with a pink nose, dark round ears, long bare pink rope tail; grey body | white face and pink nose: front; tail: side and back |
+| Tuck (brown rat) | big pink-lined ears, long bare pink tail, pointed pink nose; warm brown fur, tan belly | ears: front and side; tail: side and back |
