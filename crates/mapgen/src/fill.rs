@@ -274,7 +274,7 @@ impl Filler<'_> {
         }
         let poly = fr.rect(u0, u1, v0, v1);
         self.g.stamp_poly(&fr.rect(u0 - 0.4, u1 + 0.4, v0 - 0.4, v1 + 0.4), BLOCK);
-        self.m.buildings.push(Building { kind, footprint: poly.iter().map(|&q| pt(q)).collect(), height });
+        self.m.buildings.push(Building::new(kind, poly.iter().map(|&q| pt(q)).collect(), height));
         if kind == BuildingKind::Shed {
             self.rep.sheds += 1;
         } else {
@@ -402,7 +402,7 @@ impl Filler<'_> {
         } else {
             let h = if self.chance(0.25) { 1.2 } else { self.st.fence_h };
             let pts: Vec<Pt> = if kind == BuildingKind::Terrace { boundary[1..3].to_vec() } else { boundary };
-            self.m.fences.push(Fence { points: pts.iter().map(|&q| pt(q)).collect(), height: h });
+            self.m.fences.push(Fence::new(pts.iter().map(|&q| pt(q)).collect(), h));
             self.rep.fences += 1;
         }
 

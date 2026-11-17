@@ -40,7 +40,7 @@ fn ring_map() -> MapData {
     let sq = |x0: f32, y0: f32, x1: f32, y1: f32| vec![Vec2::new(x0, y0), Vec2::new(x1, y0), Vec2::new(x1, y1), Vec2::new(x0, y1)];
     // Four sides of the block around a courtyard 100..110.
     for r in [sq(90.0, 90.0, 120.0, 100.0), sq(90.0, 110.0, 120.0, 120.0), sq(90.0, 100.0, 100.0, 110.0), sq(110.0, 100.0, 120.0, 110.0)] {
-        m.buildings.push(Building { kind: BuildingKind::Apartments, footprint: r, height: 12.0 });
+        m.buildings.push(Building::new(BuildingKind::Apartments, r, 12.0));
     }
     m.spawn = Vec2::new(40.0, 40.0);
     m

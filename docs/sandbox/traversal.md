@@ -382,3 +382,19 @@ Everything is seeded and iterated in index order, as `fill.rs` and `passages.rs`
 
 Open numbers to tune by play (all in one `tuning` struct, not scattered): the 1.15 clear margin, the 0.8 s
 recover, `jump_ms` per species, the 0.08 cap-width ratio, PVC load 8 kg.
+
+## 9. As built (`crates/traverse`)
+
+Implemented: `Traits::derive`, the roster (in Rust, `traverse::roster()`, not a RON file), `judge`/`explain`, `World3D::build`
+(including derived roof links), `step_body` (walk, sneak, squeeze, fence-top running, climbing, jumping, mantling, falling) and
+the sandbox course (`traverse::course::add_course`). Differences from the sections above:
+
+* `Building` gains only `wall`; roof shape and eave height stay derived by `sim::map::pitched_roof`, so there is one source of
+  roof heights. Fences gain `material` and `top_width_cm`; `MapData` gains `openings`, `drainpipes`, `trees`, `roof_links`
+  (all validated and hashed). `species.ron` has the required `jump_ms`.
+* A `Prop::Tree` without a `Tree` record gets the default tree (9 m, canopy 5.4 m).
+* An authored individual (`size: Some`) has no seed rolls; vigor and size rolls apply only when `size` is `None`.
+* Not built: `plan_route`, the parametric models. Mapgen does not yet emit openings, pipes or tree records; `World3D::build`
+  derives roof links itself when `MapData::roof_links` is empty.
+* Tests: `crates/traverse/tests/{movement,fuzz,build_time}.rs`. The build-time limit (1 s) is enforced in release builds only
+  (`cargo test --release -p traverse`); the 800 m world builds in about 45 ms.
