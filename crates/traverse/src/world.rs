@@ -231,6 +231,15 @@ impl World3D {
         })
     }
 
+    /// Buildings whose footprint, grown by 0.6 m (more than a roof's overhang reaches), may hold `p`: the
+    /// candidates for anything drawn over or round a building, such as a roof's eaves.
+    pub fn buildings_near(&self, p: Vec2) -> impl Iterator<Item = u32> + '_ {
+        self.cell(p).iter().filter_map(|it| match it {
+            Item::Building(i) => Some(*i),
+            _ => None,
+        })
+    }
+
     /// Off the map, or in a lake.
     pub fn is_water_or_oob(&self, p: Vec2) -> bool {
         !self.map.in_bounds(p) || (self.map.is_blocked(p) && self.building_at(p).is_none())
@@ -272,6 +281,14 @@ impl World3D {
     pub fn trees_near(&self, p: Vec2, r: f32) -> impl Iterator<Item = &TreeInfo> + '_ {
         self.cell(p).iter().filter_map(move |it| match it {
             Item::Tree(i) if dist(self.trees[*i as usize].pos, p) <= r + self.trees[*i as usize].trunk_radius_m => Some(&self.trees[*i as usize]),
+            _ => None,
+        })
+    }
+
+    /// Trees whose crown (the canopy disc) covers `p`.
+    pub fn canopies_at(&self, p: Vec2) -> impl Iterator<Item = &TreeInfo> + '_ {
+        self.cell(p).iter().filter_map(move |it| match it {
+            Item::Tree(i) if dist(self.trees[*i as usize].pos, p) <= self.trees[*i as usize].crown_radius_m => Some(&self.trees[*i as usize]),
             _ => None,
         })
     }
@@ -367,8 +384,8 @@ impl World3D {
                 }
             }
         }
-        for tr in self.trees_near(p, 0.0) {
-            if dist(tr.pos, p) <= tr.crown_radius_m && tr.canopy_z() <= z + 0.05 {
+        for tr in self.canopies_at(p) {
+            if tr.canopy_z() <= z + 0.05 {
                 h = h.max(tr.canopy_z());
             }
         }

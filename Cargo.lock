@@ -4388,6 +4388,7 @@ dependencies = [
  "replay",
  "rodio",
  "sim",
+ "traverse",
 ]
 
 [[package]]
