@@ -1,33 +1,36 @@
-//! The title screen and new-run flow: pick a real place, pick an animal that really lives there,
-//! watch the map being built, then play (or replay a saved action log).
+//! The start-up menu: type a city, see its map with a box the size of the default map, move the box
+//! (drag it, or the arrow keys), pick an animal and a mode, and start the sandbox or the main game.
 //!
-//! The menu is its own small Bevy app. When the player starts a run it builds the map (so the
-//! loading screen is honest and any OpenStreetMap download is cached), launches the game as a
-//! second `pest_heist` process with `--place/--seed/--species`, keeps the loading screen up until
-//! that window reports it is drawing (`--ready-file`) and then closes itself.
-//! Replay works the same way through `--replay LOG`.
+//! The menu is its own small Bevy app. When the player starts a run it builds the map (so the loading
+//! screen is honest and any OpenStreetMap download is cached), launches the game as a second `pest_heist`
+//! process, keeps the loading screen up until that window reports it is drawing (`--ready-file`) and then
+//! closes itself. Replay works the same way through `--replay LOG`.
 //!
-//! Screens: Title -> Places -> Species -> Loading, and Title -> Replays -> Loading.
+//! Screens: Title -> Start (city search, map and box, animal, mode) -> Loading, and Title -> Replays -> Loading.
+//! There is no coordinate entry anywhere: a place is a name, and the box is moved on the map.
+//! The map is OpenStreetMap's own raster tiles (cached in the cache dir, attribution under the map).
+//! `--menu-script "step;step"` drives the same code paths without a person, for checks (see [`exec_step`]).
 //! Looks follow `ui/style.rs`: paper notes on a night scene.
 
 #![allow(deprecated)] // `Interaction` still drives hover/press on plain UI nodes in Bevy 0.20
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use bevy::app::AppExit;
 use bevy::asset::RenderAssetUsages;
+use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
 use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::ui::RelativeCursorPosition;
 use mapgen::geocode::{self, Hit};
 use mapgen::place::{PlaceSpec, RunNote};
-use mapgen::presets::PRESETS;
+use mapgen::tiles::{self, View};
 use sim::species::{Species, SpeciesDef};
 
 use crate::models::species_db;
@@ -44,6 +47,15 @@ const DARK_INK: Color = Color::srgb(0.12, 0.08, 0.05);
 const FIELD_BG: Color = Color::srgba(0.07, 0.06, 0.05, 0.9);
 const GOOD: Color = Color::srgb(0.55, 0.78, 0.66);
 const PREVIEW_PX: usize = 400;
+/// The city map on screen, pixels a side (the 4 x 4 tiles are drawn at this size).
+const MAP_PX: f32 = 520.0;
+/// The box: the default map size, metres. The main game uses the middle `mapgen::SIZE_M` of it.
+const BOX_M: f64 = crate::sandbox::DEFAULT_MAP_SIZE_M as f64;
+/// Metres the arrow keys move the box (Shift: the big step).
+const STEP_M: f64 = 50.0;
+const BIG_STEP_M: f64 = 200.0;
+/// Metres per degree of latitude (the spherical figure mapgen's projection uses).
+const M_PER_DEG: f64 = 111_195.0;
 
 // ---------------------------------------------------------------------------------------------
 // State
@@ -52,8 +64,7 @@ const PREVIEW_PX: usize = 400;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Screen {
     Title,
-    Places,
-    Species,
+    Start,
     Replays,
     Loading,
 }
@@ -61,22 +72,26 @@ enum Screen {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Field {
     Search,
-    Lat,
-    Lon,
-    Seed,
     LogPath,
+}
+
+/// What starting does with the box.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mode {
+    /// Only your animal on the whole box (`--sandbox --bbox`).
+    Sandbox,
+    /// The full game on the middle of the box (`--place latlon:`).
+    Main,
 }
 
 #[derive(Component, Clone, Debug, PartialEq)]
 enum Action {
     Go(Screen),
-    PickPreset(usize),
     PickHit(usize),
     Search,
-    UseLatLon,
     Focus(Field),
-    Reroll,
     PickSpecies(Species),
+    SetMode(Mode),
     Start,
     PlayLog(usize),
     OpenLogPath,
@@ -102,8 +117,6 @@ fn poll<T>(rx: &Rx<T>) -> Option<T> {
 }
 
 struct Thumb {
-    seed: u64,
-    name: String,
     w: usize,
     h: usize,
     rgba: Vec<u8>,
@@ -131,18 +144,37 @@ struct Launch {
     args: Vec<String>,
 }
 
+/// The city picked from the search: its name and middle, and the tiles of its map.
+struct City {
+    name: String,
+    lat: f64,
+    lon: f64,
+    view: View,
+    tiles: Vec<Option<Handle<Image>>>,
+    failed: Option<String>,
+}
+
+impl City {
+    fn loading(&self) -> bool {
+        self.failed.is_none() && self.tiles.iter().any(Option::is_none)
+    }
+}
+
+type TileMsg = (u64, usize, Result<Vec<u8>, String>);
+
 #[derive(Resource)]
 struct Menu {
     screen: Screen,
-    place: Option<PlaceSpec>,
-    custom_label: Option<String>,
+    city: Option<City>,
+    /// Middle of the box, degrees. Always inside the city view.
+    box_at: (f64, f64),
+    /// Where inside the box a drag took hold, native map pixels from the box middle.
+    grab: Option<(f64, f64)>,
+    mode: Mode,
     seed: u64,
     species: Option<Species>,
     focus: Option<Field>,
     search: String,
-    lat: String,
-    lon: String,
-    seed_text: String,
     log_path: String,
     hits: Vec<Hit>,
     status: Option<(String, bool)>,
@@ -151,11 +183,9 @@ struct Menu {
     cache_dir: PathBuf,
     log_dir: PathBuf,
     logs: Vec<LogEntry>,
-    previews: BTreeMap<String, Handle<Image>>,
-    preview_for_seed: Option<u64>,
-    preview_requested_at: Option<f32>,
-    preview_seed: Arc<AtomicU64>,
-    preview_rx: Option<Rx<Thumb>>,
+    /// Bumped for every city pick so tiles of a city the player has left are ignored.
+    city_gen: u64,
+    tile_rx: Option<Rx<TileMsg>>,
     search_rx: Option<Rx<Result<(Vec<Hit>, bool), String>>>,
     launch: Option<Launch>,
 }
@@ -163,19 +193,17 @@ struct Menu {
 impl Menu {
     fn new(settings: &Settings) -> Menu {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(7, |d| d.subsec_nanos() as u64 ^ d.as_secs());
-        let seed = nanos % 100_000;
         let log_dir = settings.log_path.parent().map_or_else(|| PathBuf::from("logs"), Path::to_path_buf);
         Menu {
             screen: Screen::Title,
-            place: None,
-            custom_label: None,
-            seed,
+            city: None,
+            box_at: (0.0, 0.0),
+            grab: None,
+            mode: Mode::Sandbox,
+            seed: nanos % 100_000,
             species: None,
             focus: None,
             search: String::new(),
-            lat: String::new(),
-            lon: String::new(),
-            seed_text: seed.to_string(),
             log_path: String::new(),
             hits: Vec::new(),
             status: None,
@@ -184,11 +212,8 @@ impl Menu {
             cache_dir: settings.cache_dir.clone(),
             log_dir: if log_dir.as_os_str().is_empty() { PathBuf::from("logs") } else { log_dir },
             logs: Vec::new(),
-            previews: BTreeMap::new(),
-            preview_for_seed: None,
-            preview_requested_at: Some(0.0),
-            preview_seed: Arc::new(AtomicU64::new(seed)),
-            preview_rx: None,
+            city_gen: 0,
+            tile_rx: None,
             search_rx: None,
             launch: None,
         }
@@ -196,7 +221,7 @@ impl Menu {
 
     fn goto(&mut self, s: Screen) {
         self.screen = s;
-        self.focus = None;
+        self.focus = if s == Screen::Start && self.city.is_none() { Some(Field::Search) } else { None };
         self.status = None;
         self.dirty = true;
         if s == Screen::Replays {
@@ -204,16 +229,22 @@ impl Menu {
         }
     }
 
-    fn region_of_place(&self) -> Option<&'static str> {
-        self.place.as_ref().and_then(PlaceSpec::region)
+    fn region(&self) -> Option<&'static str> {
+        self.city.as_ref().map(|c| mapgen::region::region_code(c.lat, c.lon))
     }
 
-    fn place_title(&self) -> String {
-        match (&self.custom_label, &self.place) {
-            (Some(l), _) => l.clone(),
-            (None, Some(p)) => p.title(),
-            _ => "no place yet".into(),
-        }
+    fn city_name(&self) -> String {
+        self.city.as_ref().map_or_else(|| "no city yet".into(), |c| c.name.clone())
+    }
+
+    /// Anything still going on that a script (or a screenshot) should wait for.
+    fn busy(&self) -> bool {
+        self.searching || (self.screen == Screen::Start && self.city.as_ref().is_some_and(City::loading))
+    }
+
+    /// The box as (south, west, north, east), degrees.
+    fn bbox(&self) -> (f64, f64, f64, f64) {
+        mapgen::square_bbox(self.box_at.0, self.box_at.1, BOX_M)
     }
 }
 
@@ -231,18 +262,7 @@ pub fn run(settings: &Settings) -> ExitCode {
         })
         .add_systems(
             Update,
-            (
-                typing,
-                clicks,
-                hover,
-                start_previews,
-                collect_previews,
-                collect_search,
-                drive_launch,
-                tour,
-                rebuild,
-            )
-                .chain(),
+            (script, typing, clicks, hover, collect_search, collect_tiles, drag_box, update_box, drive_launch, tour, rebuild).chain(),
         )
         .run();
     match exit {
@@ -252,10 +272,153 @@ pub fn run(settings: &Settings) -> ExitCode {
 }
 
 // ---------------------------------------------------------------------------------------------
-// `--menu --screenshot DIR`: a picture of every screen, for the committed docs/screens set
+// Steps: what a person does, as text. The scripted check and the screenshot tour both run these.
+//   screen title|start|replays   search NAME   pick N   move EAST_M NORTH_M   key ArrowRight [COUNT]
+//   drag DX DY (screen pixels on the map)   animal NAME   mode sandbox|main   start
 // ---------------------------------------------------------------------------------------------
 
-const TOUR: &[&str] = &["menu-title", "menu-places", "menu-places-melbourne", "menu-species", "menu-species-melbourne", "menu-replays", "menu-loading"];
+fn exec_step(m: &mut Menu, step: &str, time: &Time, exit: &mut MessageWriter<AppExit>, keys: &mut MessageWriter<KeyboardInput>, window: Entity) -> Result<(), String> {
+    let step = step.trim();
+    if m.screen == Screen::Title && matches!(step.split(' ').next(), Some("search" | "pick" | "move" | "key" | "drag" | "animal" | "mode" | "start")) {
+        return Err(format!("'{step}' needs the start screen: begin the script with 'screen start'"));
+    }
+    let (cmd, rest) = step.split_once(' ').map_or((step, ""), |(c, r)| (c, r.trim()));
+    let num = |s: &str| s.trim().parse::<f64>().map_err(|_| format!("'{s}' is not a number in step '{step}'"));
+    match cmd {
+        "screen" => match rest {
+            "title" => m.goto(Screen::Title),
+            "start" => apply(m, Action::Go(Screen::Start), time, exit),
+            "replays" => m.goto(Screen::Replays),
+            _ => return Err(format!("unknown screen '{rest}'")),
+        },
+        "search" => {
+            m.search = rest.to_string();
+            apply(m, Action::Search, time, exit);
+        }
+        "pick" => apply(m, Action::PickHit(rest.parse().map_err(|_| format!("bad hit number in '{step}'"))?), time, exit),
+        "move" => {
+            let (e, n) = rest.split_once(' ').ok_or("move needs EAST_M NORTH_M")?;
+            move_box_m(m, num(e)?, num(n)?);
+        }
+        "key" => {
+            let (name, count) = rest.split_once(' ').map_or((rest, 1), |(n, c)| (n, c.trim().parse().unwrap_or(1)));
+            let (code, key) = match name {
+                "ArrowLeft" => (KeyCode::ArrowLeft, Key::ArrowLeft),
+                "ArrowRight" => (KeyCode::ArrowRight, Key::ArrowRight),
+                "ArrowUp" => (KeyCode::ArrowUp, Key::ArrowUp),
+                "ArrowDown" => (KeyCode::ArrowDown, Key::ArrowDown),
+                "Enter" => (KeyCode::Enter, Key::Enter),
+                _ => return Err(format!("unknown key '{name}'")),
+            };
+            for _ in 0..count {
+                keys.write(KeyboardInput { key_code: code, logical_key: key.clone(), state: ButtonState::Pressed, text: None, repeat: false, window });
+            }
+        }
+        "drag" => {
+            let (dx, dy) = rest.split_once(' ').ok_or("drag needs DX DY")?;
+            let (dx, dy) = (num(dx)?, num(dy)?);
+            let Some(c) = &m.city else { return Err("drag: no city picked".into()) };
+            let size = c.view.size_px();
+            let (bx, by) = c.view.px_of(m.box_at.0, m.box_at.1);
+            let k = size / MAP_PX as f64; // screen pixels -> native pixels
+            pointer(m, bx / size, by / size, true);
+            pointer(m, (bx + dx * k) / size, (by + dy * k) / size, false);
+            m.grab = None;
+        }
+        "animal" => {
+            let sp = Species::parse(rest).ok_or(format!("unknown animal '{rest}'"))?;
+            let region = m.region().ok_or("animal: no city picked")?;
+            if !eligible_species(region).iter().any(|(s, _)| *s == sp) {
+                return Err(format!("{rest} does not live around {}", m.city_name()));
+            }
+            apply(m, Action::PickSpecies(sp), time, exit);
+        }
+        "mode" => match rest {
+            "sandbox" => apply(m, Action::SetMode(Mode::Sandbox), time, exit),
+            "main" | "game" => apply(m, Action::SetMode(Mode::Main), time, exit),
+            _ => return Err(format!("unknown mode '{rest}'")),
+        },
+        "start" => {
+            apply(m, Action::Start, time, exit);
+            if m.launch.is_none() {
+                return Err("start: pick a city and an animal first".into());
+            }
+        }
+        _ => return Err(format!("unknown step '{step}'")),
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct ScriptRun {
+    steps: Vec<String>,
+    next: usize,
+    step_at: f32,
+    done: bool,
+}
+
+/// Run `--menu-script`: one step at a time, each once the previous one's work (search, tiles) is done.
+fn script(
+    settings: Res<Settings>,
+    time: Res<Time>,
+    mut menu: ResMut<Menu>,
+    mut run: Local<ScriptRun>,
+    mut keys: MessageWriter<KeyboardInput>,
+    windows: Query<Entity, With<Window>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let Some(text) = &settings.menu_script else { return };
+    if run.steps.is_empty() && !run.done {
+        run.steps = text.split(';').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
+        run.step_at = time.elapsed_secs();
+    }
+    let Ok(window) = windows.single() else { return };
+    let now = time.elapsed_secs();
+    if run.done {
+        // After the last step: a failed launch is the script's failure; a started one ends with the menu.
+        if menu.launch.as_ref().is_some_and(|l| l.error.is_some()) {
+            eprintln!("menu script: the launch failed: {}", menu.launch.as_ref().and_then(|l| l.error.clone()).unwrap_or_default());
+            exit.write(AppExit::Error(std::num::NonZeroU8::new(1).unwrap()));
+        }
+        return;
+    }
+    if now < 1.0 || menu.busy() || now - run.step_at < 0.2 {
+        if now - run.step_at > 60.0 {
+            eprintln!("menu script: step '{}' did not finish in 60 s", run.steps.get(run.next).cloned().unwrap_or_default());
+            exit.write(AppExit::Error(std::num::NonZeroU8::new(1).unwrap()));
+        }
+        return;
+    }
+    let Some(step) = run.steps.get(run.next).cloned() else {
+        run.done = true;
+        return;
+    };
+    println!("menu script: {step}");
+    if let Err(e) = exec_step(&mut menu, &step, &time, &mut exit, &mut keys, window) {
+        eprintln!("menu script: {e}");
+        exit.write(AppExit::Error(std::num::NonZeroU8::new(1).unwrap()));
+    }
+    if let Some(c) = &menu.city {
+        let (e, n) = offset_m(c, menu.box_at);
+        println!("menu script:   box is {e:.0} m east, {n:.0} m north of the middle of the city");
+    }
+    run.next += 1;
+    run.step_at = now;
+}
+
+// ---------------------------------------------------------------------------------------------
+// `--menu --screenshot DIR`: a picture of each screen, for the committed docs/screens set
+// ---------------------------------------------------------------------------------------------
+
+/// (file name, steps run before the picture). Each step list continues from the state the last one left.
+const TOUR: &[(&str, &[&str])] = &[
+    ("menu-title", &["screen title"]),
+    ("menu-search", &["screen start", "search guelph"]),
+    ("menu-map", &["pick 0"]),
+    ("menu-modes", &["move 330 -140", "animal raccoon", "mode main"]),
+    ("menu-replays", &["screen replays"]),
+    ("menu-loading", &[]),
+];
 
 #[derive(Default)]
 struct TourRun {
@@ -266,10 +429,20 @@ struct TourRun {
     last_len: u64,
 }
 
-fn tour(settings: Res<Settings>, time: Res<Time>, mut menu: ResMut<Menu>, mut run: Local<TourRun>, mut commands: Commands, mut exit: MessageWriter<AppExit>) {
+fn tour(
+    settings: Res<Settings>,
+    time: Res<Time>,
+    mut menu: ResMut<Menu>,
+    mut run: Local<TourRun>,
+    mut commands: Commands,
+    mut exit: MessageWriter<AppExit>,
+    mut keys: MessageWriter<KeyboardInput>,
+    windows: Query<Entity, With<Window>>,
+) {
     use bevy::render::view::screenshot::{save_to_disk, Screenshot};
     let Some(dir) = settings.screenshot_dir() else { return };
-    let Some(name) = TOUR.get(run.step) else {
+    let Ok(window) = windows.single() else { return };
+    let Some((name, steps)) = TOUR.get(run.step) else {
         exit.write(AppExit::Success);
         return;
     };
@@ -278,60 +451,41 @@ fn tour(settings: Res<Settings>, time: Res<Time>, mut menu: ResMut<Menu>, mut ru
         let _ = std::fs::create_dir_all(dir);
         let _ = std::fs::remove_file(&path);
         run.started = time.elapsed_secs();
-        let preset = |m: &mut Menu, i: usize| {
-            m.place = Some(PlaceSpec::Preset(PRESETS[i].name.into()));
-            m.custom_label = None;
-        };
-        match run.step {
-            0 => menu.goto(Screen::Title),
-            1 => {
-                preset(&mut menu, 0);
-                menu.goto(Screen::Places);
+        for s in *steps {
+            if let Err(e) = exec_step(&mut menu, s, &time, &mut exit, &mut keys, window) {
+                eprintln!("tour: {e}");
+                exit.write(AppExit::Error(std::num::NonZeroU8::new(1).unwrap()));
             }
-            2 => {
-                preset(&mut menu, 2);
-                menu.search = "Fitzroy".into();
-                menu.focus = Some(Field::Search);
-                menu.goto(Screen::Places);
-                menu.focus = Some(Field::Search);
-            }
-            3 | 4 => {
-                preset(&mut menu, if run.step == 3 { 0 } else { 2 });
-                menu.species = None;
-                let region = menu.region_of_place().unwrap_or("na_east");
-                menu.species = eligible_species(region).first().map(|(s, _)| *s);
-                menu.goto(Screen::Species);
-            }
-            5 => {
-                menu.log_dir = dir.join("logs");
-                menu.goto(Screen::Replays);
-            }
-            _ => {
-                menu.goto(Screen::Loading);
-                menu.launch = Some(Launch {
-                    title: "Raccoon in The Annex, Toronto".into(),
-                    stages: vec![
-                        "Reading the bundled OpenStreetMap extract...".into(),
-                        "Laying the streets, buildings and yards".into(),
-                        "Filling in bins, fences, sheds and drains where the map runs out (412 buildings, 530 props)".into(),
-                    ],
-                    build: None,
-                    child: None,
-                    ready: PathBuf::new(),
-                    stderr_file: PathBuf::new(),
-                    started: Instant::now(),
-                    map_hash: Some(0x1234_5678_9abc_def0),
-                    preview: menu.previews.get("toronto-annex").cloned(),
-                    error: None,
-                    args: vec![],
-                });
-            }
+        }
+        if *name == "menu-replays" {
+            menu.log_dir = dir.join("logs");
+            menu.goto(Screen::Replays);
+        }
+        if *name == "menu-loading" {
+            menu.goto(Screen::Loading);
+            menu.launch = Some(Launch {
+                title: "Raccoon in Guelph (main game)".into(),
+                stages: vec![
+                    "Reading the OpenStreetMap data saved on this machine...".into(),
+                    "Laying the streets, buildings and yards".into(),
+                    "Filling in bins, fences, sheds and drains where the map runs out (412 buildings, 530 props)".into(),
+                ],
+                build: None,
+                child: None,
+                ready: PathBuf::new(),
+                stderr_file: PathBuf::new(),
+                started: Instant::now(),
+                map_hash: Some(0x1234_5678_9abc_def0),
+                preview: None,
+                error: None,
+                args: vec![],
+            });
         }
         menu.dirty = true;
     }
     run.frames += 1;
-    let wait = if run.step == 0 { 4.0 } else { 3.0 };
-    if run.taken_at.is_none() && run.frames >= 30 && time.elapsed_secs() - run.started >= wait {
+    let wait = if run.step == 0 { 4.0 } else { 2.5 };
+    if run.taken_at.is_none() && run.frames >= 30 && time.elapsed_secs() - run.started >= wait && !menu.busy() {
         run.taken_at = Some(run.frames);
         commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path.clone()));
     }
@@ -467,7 +621,7 @@ fn image_from_rgba(w: usize, h: usize, rgba: Vec<u8>) -> Image {
 }
 
 /// Render a map to a `PREVIEW_PX`-wide RGBA thumbnail (box filter).
-fn thumbnail(map: &sim::map::MapData, seed: u64, name: &str) -> Thumb {
+fn thumbnail(map: &sim::map::MapData) -> Thumb {
     let (w, h, px) = mapgen::png::render_rgba(map);
     let f = (w / PREVIEW_PX).max(1);
     let (tw, th) = (w / f, h / f);
@@ -487,7 +641,122 @@ fn thumbnail(map: &sim::map::MapData, seed: u64, name: &str) -> Thumb {
             out.extend_from_slice(&[(acc[0] / n) as u8, (acc[1] / n) as u8, (acc[2] / n) as u8, 255]);
         }
     }
-    Thumb { seed, name: name.to_string(), w: tw, h: th, rgba: out }
+    Thumb { w: tw, h: th, rgba: out }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The box: where it is, how it moves (pure helpers, tested)
+// ---------------------------------------------------------------------------------------------
+
+/// East and north of the city's middle, metres.
+fn offset_m(city: &City, at: (f64, f64)) -> (f64, f64) {
+    ((at.1 - city.lon) * M_PER_DEG * city.lat.to_radians().cos(), (at.0 - city.lat) * M_PER_DEG)
+}
+
+/// "centred on the middle of Guelph" or "320 m east and 40 m north of the middle of Guelph".
+fn offset_phrase(city: &City, at: (f64, f64)) -> String {
+    let (e, n) = offset_m(city, at);
+    let part = |v: f64, pos: &str, neg: &str| (v.abs() >= 5.0).then(|| format!("{:.0} m {}", v.abs(), if v >= 0.0 { pos } else { neg }));
+    let parts: Vec<String> = [part(e, "east", "west"), part(n, "north", "south")].into_iter().flatten().collect();
+    let short = city.name.split(',').next().unwrap_or(&city.name).trim();
+    if parts.is_empty() {
+        format!("centred on the middle of {short}")
+    } else {
+        format!("{} of the middle of {short}", parts.join(" and "))
+    }
+}
+
+/// Move the box by metres (east, north), keeping it inside the city map.
+fn move_box_m(m: &mut Menu, east: f64, north: f64) {
+    let Some(c) = &m.city else { return };
+    let (lat, lon) = m.box_at;
+    let (nlat, nlon) = (lat + north / M_PER_DEG, lon + east / (M_PER_DEG * lat.to_radians().cos()));
+    m.box_at = c.view.clamp_centre(nlat, nlon, BOX_M);
+}
+
+/// The pointer is at (`fx`, `fy`) as fractions of the map. A press takes hold of the box (keeping the spot
+/// inside it, or jumping its middle to the pointer when pressed outside); moving then drags it.
+fn pointer(m: &mut Menu, fx: f64, fy: f64, press: bool) {
+    let Some(c) = &m.city else { return };
+    let size = c.view.size_px();
+    let (px, py) = (fx * size, fy * size);
+    if press {
+        let (bx, by) = c.view.px_of(m.box_at.0, m.box_at.1);
+        let half = BOX_M / 2.0 / tiles::metres_per_px(m.box_at.0, c.view.zoom);
+        m.grab = Some(if (px - bx).abs() <= half && (py - by).abs() <= half { (bx - px, by - py) } else { (0.0, 0.0) });
+    }
+    let (ox, oy) = m.grab.unwrap_or((0.0, 0.0));
+    let (lat, lon) = c.view.latlon_of(px + ox, py + oy);
+    m.box_at = c.view.clamp_centre(lat, lon, BOX_M);
+}
+
+/// (left, top, side) on screen in pixels of the box (`size_m` a side) over the map.
+fn box_rect(m: &Menu, size_m: f64) -> Option<(f32, f32, f32)> {
+    let c = m.city.as_ref()?;
+    let k = MAP_PX as f64 / c.view.size_px();
+    let (x, y) = c.view.px_of(m.box_at.0, m.box_at.1);
+    let side = size_m / tiles::metres_per_px(m.box_at.0, c.view.zoom) * k;
+    Some((((x * k) - side / 2.0) as f32, ((y * k) - side / 2.0) as f32, side as f32))
+}
+
+#[derive(Component)]
+struct MapSurface;
+#[derive(Component)]
+struct BoxMarker;
+#[derive(Component)]
+struct InnerMarker;
+#[derive(Component)]
+struct BoxInfo;
+
+fn drag_box(mouse: Res<ButtonInput<MouseButton>>, surf: Query<&RelativeCursorPosition, With<MapSurface>>, mut menu: ResMut<Menu>) {
+    if menu.screen != Screen::Start {
+        return;
+    }
+    if mouse.just_released(MouseButton::Left) {
+        menu.grab = None;
+    }
+    let Ok(rel) = surf.single() else { return };
+    let Some(n) = rel.normalized else { return };
+    if !mouse.pressed(MouseButton::Left) || (menu.grab.is_none() && !(rel.cursor_over && mouse.just_pressed(MouseButton::Left))) {
+        return;
+    }
+    let press = mouse.just_pressed(MouseButton::Left);
+    pointer(&mut menu, n.x as f64 + 0.5, n.y as f64 + 0.5, press);
+}
+
+fn place_box<F: bevy::ecs::query::QueryFilter>(q: &mut Query<&mut Node, F>, r: Option<(f32, f32, f32)>) {
+    let Some((l, t, s)) = r else { return };
+    for mut n in q.iter_mut() {
+        let (l, t, s) = (Val::Px(l), Val::Px(t), Val::Px(s));
+        if n.left != l || n.top != t || n.width != s {
+            n.left = l;
+            n.top = t;
+            n.width = s;
+            n.height = s;
+        }
+    }
+}
+
+/// Keep the drawn box and its caption in step with `box_at` without rebuilding the screen.
+fn update_box(
+    menu: Res<Menu>,
+    mut outer: Query<&mut Node, (With<BoxMarker>, Without<InnerMarker>)>,
+    mut inner: Query<&mut Node, (With<InnerMarker>, Without<BoxMarker>)>,
+    mut info: Query<&mut Text, With<BoxInfo>>,
+) {
+    if menu.screen != Screen::Start {
+        return;
+    }
+    place_box(&mut outer, box_rect(&menu, BOX_M));
+    place_box(&mut inner, box_rect(&menu, mapgen::SIZE_M));
+    if let Some(c) = &menu.city {
+        let line = format!("{:.0} m box, {}", BOX_M, offset_phrase(c, menu.box_at));
+        for mut t in &mut info {
+            if t.0 != line {
+                t.0 = line.clone();
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -497,15 +766,13 @@ fn thumbnail(map: &sim::map::MapData, seed: u64, name: &str) -> Thumb {
 fn focused_text(m: &mut Menu) -> Option<&mut String> {
     match m.focus? {
         Field::Search => Some(&mut m.search),
-        Field::Lat => Some(&mut m.lat),
-        Field::Lon => Some(&mut m.lon),
-        Field::Seed => Some(&mut m.seed_text),
         Field::LogPath => Some(&mut m.log_path),
     }
 }
 
 fn typing(
     mut keys: MessageReader<KeyboardInput>,
+    held: Res<ButtonInput<KeyCode>>,
     mut menu: ResMut<Menu>,
     time: Res<Time>,
     mut exit: MessageWriter<AppExit>,
@@ -519,15 +786,14 @@ fn typing(
         let focus = menu.focus;
         match &ev.logical_key {
             Key::Escape => {
-                if focus.is_some() {
+                if focus.is_some() && !(menu.screen == Screen::Start && menu.city.is_none()) {
                     menu.focus = None;
                 } else {
                     match menu.screen {
                         Screen::Title => {
                             exit.write(AppExit::Success);
                         }
-                        Screen::Places | Screen::Replays => menu.goto(Screen::Title),
-                        Screen::Species => menu.goto(Screen::Places),
+                        Screen::Start | Screen::Replays => menu.goto(Screen::Title),
                         Screen::Loading => {
                             if menu.launch.as_ref().is_some_and(|l| l.error.is_some() || l.child.is_none()) {
                                 cancel_launch(&mut menu);
@@ -537,47 +803,32 @@ fn typing(
                 }
                 menu.dirty = true;
             }
-            Key::ArrowDown | Key::ArrowUp if focus.is_none() => {
-                let step: isize = if ev.logical_key == Key::ArrowDown { 1 } else { -1 };
-                match menu.screen {
-                    Screen::Places => {
-                        let cur = PRESETS.iter().position(|p| menu.custom_label.is_none() && menu.place == Some(PlaceSpec::Preset(p.name.into())));
-                        let n = PRESETS.len() as isize;
-                        let next = cur.map_or(if step > 0 { 0 } else { n - 1 }, |c| (c as isize + step).rem_euclid(n));
-                        actions.push(Action::PickPreset(next as usize));
-                    }
-                    Screen::Species => {
-                        let elig = menu.region_of_place().map(eligible_species).unwrap_or_default();
-                        if !elig.is_empty() {
-                            let cur = elig.iter().position(|(s, _)| Some(*s) == menu.species).unwrap_or(0);
-                            let next = (cur as isize + step).rem_euclid(elig.len() as isize) as usize;
-                            actions.push(Action::PickSpecies(elig[next].0));
-                        }
-                    }
-                    _ => {}
-                }
+            Key::ArrowDown | Key::ArrowUp | Key::ArrowLeft | Key::ArrowRight if focus.is_none() && menu.screen == Screen::Start => {
+                let step = if held.pressed(KeyCode::ShiftLeft) || held.pressed(KeyCode::ShiftRight) { BIG_STEP_M } else { STEP_M };
+                let (e, n) = match ev.logical_key {
+                    Key::ArrowLeft => (-step, 0.0),
+                    Key::ArrowRight => (step, 0.0),
+                    Key::ArrowUp => (0.0, step),
+                    _ => (0.0, -step),
+                };
+                move_box_m(&mut menu, e, n);
             }
             Key::Tab => {
-                let order: &[Field] = match menu.screen {
-                    Screen::Places => &[Field::Search, Field::Lat, Field::Lon, Field::Seed],
-                    Screen::Replays => &[Field::LogPath],
-                    _ => &[],
+                let next = match (menu.screen, focus) {
+                    (Screen::Start, None) => Some(Field::Search),
+                    (Screen::Start, Some(_)) => None,
+                    (Screen::Replays, None) => Some(Field::LogPath),
+                    _ => None,
                 };
-                if !order.is_empty() {
-                    let i = focus.and_then(|f| order.iter().position(|o| *o == f)).map_or(0, |i| (i + 1) % order.len());
-                    menu.focus = Some(order[i]);
-                    menu.dirty = true;
-                }
+                menu.focus = next;
+                menu.dirty = true;
             }
             Key::Enter => match focus {
                 Some(Field::Search) => actions.push(Action::Search),
-                Some(Field::Lat | Field::Lon) => actions.push(Action::UseLatLon),
                 Some(Field::LogPath) => actions.push(Action::OpenLogPath),
-                Some(Field::Seed) => menu.focus = None,
                 None => match menu.screen {
-                    Screen::Title => actions.push(Action::Go(Screen::Places)),
-                    Screen::Places if menu.place.is_some() => actions.push(Action::Go(Screen::Species)),
-                    Screen::Species if menu.species.is_some() => actions.push(Action::Start),
+                    Screen::Title => actions.push(Action::Go(Screen::Start)),
+                    Screen::Start if menu.city.is_some() && menu.species.is_some() => actions.push(Action::Start),
                     _ => {}
                 },
             },
@@ -585,9 +836,6 @@ fn typing(
                 if let Some(t) = focused_text(&mut menu) {
                     t.pop();
                     menu.dirty = true;
-                    if focus == Some(Field::Seed) {
-                        seed_edited(&mut menu, time.elapsed_secs());
-                    }
                 }
             }
             Key::Space | Key::Character(_) => {
@@ -597,41 +845,21 @@ fn typing(
                     _ => unreachable!(),
                 };
                 let Some(f) = focus else { continue };
-                let allowed = |c: char| match f {
-                    Field::Seed => c.is_ascii_digit(),
-                    Field::Lat | Field::Lon => c.is_ascii_digit() || "+-., ".contains(c),
-                    _ => !c.is_control(),
-                };
-                let max = match f {
-                    Field::Seed => 9,
-                    Field::Lat | Field::Lon => 14,
-                    Field::Search => 80,
-                    Field::LogPath => 260,
-                };
+                let max = if f == Field::Search { 80 } else { 260 };
                 if let Some(t) = focused_text(&mut menu) {
-                    for c in ch.chars().filter(|c| allowed(*c)) {
+                    for c in ch.chars().filter(|c| !c.is_control()) {
                         if t.chars().count() < max {
                             t.push(c);
                         }
                     }
                 }
                 menu.dirty = true;
-                if f == Field::Seed {
-                    seed_edited(&mut menu, time.elapsed_secs());
-                }
             }
             _ => {}
         }
     }
     for a in actions {
         apply(&mut menu, a, &time, &mut exit);
-    }
-}
-
-fn seed_edited(m: &mut Menu, now: f32) {
-    if let Ok(s) = m.seed_text.trim().parse::<u64>() {
-        m.seed = s;
-        m.preview_requested_at = Some(now);
     }
 }
 
@@ -668,48 +896,17 @@ fn hover(mut q: Query<(&Interaction, &Btn, &mut BackgroundColor), Changed<Intera
 }
 
 fn apply(m: &mut Menu, a: Action, time: &Time, exit: &mut MessageWriter<AppExit>) {
+    let _ = time;
     m.dirty = true;
     match a {
         Action::Quit => {
             exit.write(AppExit::Success);
         }
-        Action::Go(s) => {
-            if s == Screen::Species {
-                let Some(region) = m.region_of_place() else { return };
-                let elig = eligible_species(region);
-                if !m.species.is_some_and(|sp| elig.iter().any(|(s, _)| *s == sp)) {
-                    m.species = elig.first().map(|(s, _)| *s);
-                }
-            }
-            m.goto(s);
-        }
+        Action::Go(s) => m.goto(s),
         Action::Focus(f) => m.focus = Some(f),
-        Action::PickPreset(i) => {
-            if let Some(p) = PRESETS.get(i) {
-                m.place = Some(PlaceSpec::Preset(p.name.into()));
-                m.custom_label = None;
-                m.status = None;
-            }
-        }
         Action::PickHit(i) => {
             if let Some(h) = m.hits.get(i).cloned() {
-                if let Ok(p) = PlaceSpec::lat_lon(h.lat, h.lon) {
-                    m.place = Some(p);
-                    m.custom_label = Some(clip(&h.name, 70));
-                    m.status = None;
-                }
-            }
-        }
-        Action::UseLatLon => {
-            let parse = |s: &str| s.trim().replace(',', ".").parse::<f64>().map_err(|_| format!("'{}' is not a number", s.trim()));
-            match parse(&m.lat).and_then(|la| parse(&m.lon).map(|lo| (la, lo))).and_then(|(la, lo)| PlaceSpec::lat_lon(la, lo)) {
-                Ok(p) => {
-                    m.place = Some(p);
-                    m.custom_label = None;
-                    m.focus = None;
-                    m.status = None;
-                }
-                Err(e) => m.status = Some((e, true)),
+                pick_city(m, &h);
             }
         }
         Action::Search => {
@@ -718,7 +915,7 @@ fn apply(m: &mut Menu, a: Action, time: &Time, exit: &mut MessageWriter<AppExit>
             }
             let q = m.search.clone();
             if geocode::normalise(&q).len() < 2 {
-                m.status = Some(("Type a place name first (a street, a suburb, a town).".into(), true));
+                m.status = Some(("Type a city name first.".into(), true));
                 return;
             }
             let dir = m.cache_dir.clone();
@@ -730,13 +927,8 @@ fn apply(m: &mut Menu, a: Action, time: &Time, exit: &mut MessageWriter<AppExit>
             m.searching = true;
             m.status = Some(("Searching OpenStreetMap's place names (one request a second, answers are kept)...".into(), false));
         }
-        Action::Reroll => {
-            let next = (m.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) >> 20) % 100_000;
-            m.seed = next;
-            m.seed_text = next.to_string();
-            m.preview_requested_at = Some(time.elapsed_secs());
-        }
         Action::PickSpecies(s) => m.species = Some(s),
+        Action::SetMode(mode) => m.mode = mode,
         Action::Start => start_run(m),
         Action::PlayLog(i) => {
             if let Some(e) = m.logs.get(i).cloned() {
@@ -760,52 +952,61 @@ fn apply(m: &mut Menu, a: Action, time: &Time, exit: &mut MessageWriter<AppExit>
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Background work: previews, search, build and launch
-// ---------------------------------------------------------------------------------------------
-
-fn start_previews(mut menu: ResMut<Menu>, time: Res<Time>) {
-    let Some(at) = menu.preview_requested_at else { return };
-    if time.elapsed_secs() - at < 0.35 || menu.screen == Screen::Loading {
-        return;
+/// Make a search hit the current city: lay out its map, put the box in the middle and start loading the tiles.
+fn pick_city(m: &mut Menu, h: &Hit) {
+    let view = View::city(h.lat, h.lon);
+    let city = City { name: clip(&h.name, 70), lat: h.lat, lon: h.lon, view, tiles: vec![None; view.tiles().len()], failed: None };
+    m.box_at = view.clamp_centre(h.lat, h.lon, BOX_M);
+    m.grab = None;
+    let region = mapgen::region::region_code(h.lat, h.lon);
+    let elig = eligible_species(region);
+    if !m.species.is_some_and(|sp| elig.iter().any(|(s, _)| *s == sp)) {
+        m.species = elig.first().map(|(s, _)| *s);
     }
-    menu.preview_requested_at = None;
-    if menu.preview_for_seed == Some(menu.seed) {
-        return;
-    }
-    let seed = menu.seed;
-    menu.preview_for_seed = Some(seed);
-    menu.preview_seed.store(seed, Ordering::SeqCst);
-    let current = menu.preview_seed.clone();
+    m.city = Some(city);
+    m.focus = None;
+    m.status = None;
+    m.city_gen += 1;
+    let (gen, dir) = (m.city_gen, m.cache_dir.clone());
     let (tx, rx) = channel();
     std::thread::spawn(move || {
-        for p in PRESETS {
-            if current.load(Ordering::SeqCst) != seed {
-                return; // a newer seed was asked for
-            }
-            if let Ok(map) = mapgen::load_bundled_seeded(p.name, seed) {
-                if tx.send(thumbnail(&map, seed, p.name)).is_err() {
-                    return;
-                }
+        for (i, (x, y)) in view.tiles().into_iter().enumerate() {
+            if tx.send((gen, i, tiles::fetch_tile(&dir, view.zoom, x, y))).is_err() {
+                return;
             }
         }
     });
-    menu.preview_rx = Some(Mutex::new(rx));
+    m.tile_rx = Some(Mutex::new(rx));
 }
 
-fn collect_previews(mut menu: ResMut<Menu>, mut images: ResMut<Assets<Image>>) {
+// ---------------------------------------------------------------------------------------------
+// Background work: search, tiles, build and launch
+// ---------------------------------------------------------------------------------------------
+
+fn collect_tiles(mut menu: ResMut<Menu>, mut images: ResMut<Assets<Image>>) {
     let mut got = Vec::new();
-    if let Some(rx) = &menu.preview_rx {
+    if let Some(rx) = &menu.tile_rx {
         while let Some(t) = poll(rx) {
             got.push(t);
         }
     }
-    for t in got {
-        if t.seed != menu.seed {
+    let gen = menu.city_gen;
+    for (g, i, res) in got {
+        if g != gen {
             continue;
         }
-        let h = images.add(image_from_rgba(t.w, t.h, t.rgba));
-        menu.previews.insert(t.name, h);
+        let Some(c) = menu.city.as_mut() else { continue };
+        match res.and_then(|png| {
+            Image::from_buffer(&png, ImageType::Extension("png"), CompressedImageFormats::NONE, true, ImageSampler::linear(), RenderAssetUsages::default())
+                .map_err(|e| e.to_string())
+        }) {
+            Ok(img) => {
+                if let Some(slot) = c.tiles.get_mut(i) {
+                    *slot = Some(images.add(img));
+                }
+            }
+            Err(e) => c.failed = Some(e),
+        }
         menu.dirty = true;
     }
 }
@@ -819,7 +1020,7 @@ fn collect_search(mut menu: ResMut<Menu>) {
     match res {
         Ok((hits, cached)) => {
             menu.status = Some(if hits.is_empty() {
-                ("No place by that name. Try a bigger area, or type coordinates.".into(), true)
+                ("No place by that name. Try a bigger area or another spelling.".into(), true)
             } else {
                 (format!("{} found{}. Pick one.", hits.len(), if cached { " (from the saved answers)" } else { "" }), false)
             });
@@ -832,52 +1033,75 @@ fn collect_search(mut menu: ResMut<Menu>) {
     }
 }
 
+type MapJob = Box<dyn FnOnce() -> Result<sim::map::MapData, String> + Send>;
+
 fn start_run(m: &mut Menu) {
-    let (Some(place), Some(species)) = (m.place.clone(), m.species) else { return };
+    let (Some(city), Some(species)) = (&m.city, m.species) else { return };
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let args = vec![
-        "--place".into(),
-        place.to_arg(),
-        "--seed".into(),
-        m.seed.to_string(),
-        "--species".into(),
-        species.name().into(),
-        "--log".into(),
-        m.log_dir.join(format!("session-{secs}.log")).to_string_lossy().into_owned(),
-    ];
-    let title = format!("{} in {}", species_db().get(species.data_id()).map_or(species.name(), |d| d.name.as_str()), m.place_title());
-    let cache = m.cache_dir.clone();
-    let seed = m.seed;
-    let (tx, rx) = channel();
-    let cached = match &place {
-        PlaceSpec::LatLon { lat, lon } => Some(mapgen::fetch::cache_path(&cache, *lat, *lon).exists()),
-        PlaceSpec::Preset(_) => None,
+    let (cache, seed) = (m.cache_dir.clone(), m.seed);
+    let bbox = m.bbox();
+    let (offset_e, offset_n) = offset_m(city, m.box_at);
+    let (kind, args, job, first_stage): (&str, Vec<String>, MapJob, &str) = match m.mode {
+        Mode::Sandbox => {
+            println!(
+                "menu: start sandbox, box {:.6},{:.6},{:.6},{:.6} (centre {:.0} m from the middle of {})",
+                bbox.0, bbox.1, bbox.2, bbox.3, offset_e.hypot(offset_n), city.name
+            );
+            (
+                "sandbox",
+                vec![
+                    "--sandbox".into(),
+                    "--bbox".into(),
+                    format!("{:.6},{:.6},{:.6},{:.6}", bbox.0, bbox.1, bbox.2, bbox.3),
+                    "--species".into(),
+                    species.name().into(),
+                ],
+                Box::new(move || mapgen::load_area(bbox, mapgen::fill::DEFAULT_SEED, &cache).map_err(|e| e.to_string())),
+                "Reading the OpenStreetMap data for the box (kept on this machine; the first time may need a minute online)...",
+            )
+        }
+        Mode::Main => {
+            let place = PlaceSpec::LatLon { lat: m.box_at.0, lon: m.box_at.1 };
+            println!("menu: start main game at {} (centre {:.0} m from the middle of {})", place.to_arg(), offset_e.hypot(offset_n), city.name);
+            (
+                "main game",
+                vec![
+                    "--place".into(),
+                    place.to_arg(),
+                    "--seed".into(),
+                    seed.to_string(),
+                    "--species".into(),
+                    species.name().into(),
+                    "--log".into(),
+                    m.log_dir.join(format!("session-{secs}.log")).to_string_lossy().into_owned(),
+                ],
+                Box::new(move || place.build(seed, &cache).map_err(|e| e.to_string())),
+                "Reading the OpenStreetMap data for the box (kept on this machine; the first time may need a minute online)...",
+            )
+        }
     };
-    let stages = vec![match cached {
-        None => "Reading the bundled OpenStreetMap extract...".to_string(),
-        Some(true) => "Reading the OpenStreetMap data saved on this machine...".into(),
-        Some(false) => "Asking OpenStreetMap for the streets here (kept for next time; can take a minute)...".into(),
-    }];
+    let title = format!("{} in {} ({kind})", species_db().get(species.data_id()).map_or(species.name(), |d| d.name.as_str()), city.name.split(',').next().unwrap_or(&city.name));
+    let (tx, rx) = channel();
     std::thread::spawn(move || {
         let _ = tx.send(BuildMsg::Stage("Laying the streets, buildings and yards".into()));
-        match place.build(seed, &cache) {
+        match job() {
             Ok(map) => {
                 let _ = tx.send(BuildMsg::Stage(format!(
                     "Filling in bins, fences, sheds and drains where the map runs out ({} buildings, {} props)",
                     map.buildings.len(),
                     map.props.len()
                 )));
-                let thumb = thumbnail(&map, seed, "built");
+                let thumb = thumbnail(&map);
                 let _ = tx.send(BuildMsg::Done { hash: map.content_hash(), thumb });
             }
             Err(e) => {
-                let _ = tx.send(BuildMsg::Failed(e.to_string()));
+                let _ = tx.send(BuildMsg::Failed(e));
             }
         }
     });
     m.launch = Some(Launch {
         title,
-        stages,
+        stages: vec![first_stage.to_string()],
         build: Some(Mutex::new(rx)),
         child: None,
         ready: ready_path(),
@@ -925,7 +1149,7 @@ fn cancel_launch(m: &mut Menu) {
             let _ = c.kill();
         }
     }
-    let back = if m.place.is_some() && m.species.is_some() { Screen::Species } else { Screen::Title };
+    let back = if m.city.is_some() && m.species.is_some() { Screen::Start } else { Screen::Title };
     m.goto(back);
 }
 
@@ -937,6 +1161,7 @@ fn spawn_game(settings: &Settings, l: &mut Launch) -> Result<(), String> {
         .args(&l.args)
         .arg("--cache-dir")
         .arg(&settings.cache_dir)
+        .args(settings.quit_after.map(|q| ["--quit-after".to_string(), q.to_string()]).into_iter().flatten())
         .arg("--ready-file")
         .arg(&l.ready)
         .stderr(Stdio::from(err))
@@ -1048,8 +1273,7 @@ fn rebuild(mut commands: Commands, mut menu: ResMut<Menu>, roots: Query<Entity, 
     let m = &*menu;
     commands.spawn((MenuRoot, root_node())).with_children(|root| match m.screen {
         Screen::Title => title_screen(root),
-        Screen::Places => places_screen(root, m),
-        Screen::Species => species_screen(root, m),
+        Screen::Start => start_screen(root, m),
         Screen::Replays => replays_screen(root, m),
         Screen::Loading => loading_screen(root, m),
     });
@@ -1175,186 +1399,158 @@ fn title_screen(root: &mut Kids) {
     root.spawn((Text::new("Small, hungry, and very much not supposed to be here."), text(TEXT_SIZE + 2.0, AMBER)));
     root.spawn(Node { height: Val::Px(14.0), ..default() });
     root.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), width: Val::Px(300.0), ..default() }).with_children(|c| {
-        button(c, "New run", Action::Go(Screen::Places), true, true);
+        button(c, "New run", Action::Go(Screen::Start), true, true);
         button(c, "Replay a saved run", Action::Go(Screen::Replays), false, true);
         button(c, "Quit", Action::Quit, false, true);
     });
     root.spawn(Node { height: Val::Px(6.0), ..default() });
     root.spawn((note_panel(560.0), BackgroundColor(Color::srgba(0.13, 0.10, 0.08, 0.96)), panel_border())).with_children(|n| {
-        n.spawn((Text::new("Pick a real neighbourhood. Pick an animal that really lives there. Learn the bins, the dogs, the porch lights."), text(SMALL_SIZE, INK)));
+        n.spawn((Text::new("Type a city. Put the box where you want to be. Pick an animal that really lives there. Learn the bins, the dogs, the porch lights."), text(SMALL_SIZE, INK)));
         n.spawn((Text::new("Nobody is ever hurt. \"The Hendersons put a brick on the bin lid.\""), text(SMALL_SIZE, INK_DIM)));
     });
 }
 
-// ----- places -----
+// ----- start: city, map and box, animal, mode -----
 
-fn thumb(p: &mut Kids, m: &Menu, name: &str, size: f32) {
-    let mut e = p.spawn(Node { width: Val::Px(size), height: Val::Px(size), flex_shrink: 0.0, ..default() });
-    match m.previews.get(name) {
-        Some(h) => {
-            e.insert(ImageNode::new(h.clone()));
-        }
-        None => {
-            e.insert(BackgroundColor(Color::srgb(0.10, 0.09, 0.08)));
-        }
-    }
-}
-
-fn places_screen(root: &mut Kids, m: &Menu) {
-    root.spawn((Text::new("Where does the run begin?"), text(30.0, INK)));
-    root.spawn((Text::new("Real streets from OpenStreetMap. Pick one, or find your own."), text(TEXT_SIZE - 3.0, INK_DIM)));
-    root.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(24.0), align_items: AlignItems::FlexStart, ..default() }).with_children(|cols| {
-        // left: presets and the search
-        cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), width: Val::Px(560.0), ..default() }).with_children(|left| {
-            for (i, p) in PRESETS.iter().enumerate() {
-                let selected = m.custom_label.is_none() && m.place == Some(PlaceSpec::Preset(p.name.into()));
-                let region = mapgen::region::region_code(p.lat, p.lon);
-                let n = eligible_species(region).len();
-                left.spawn((
-                                Action::PickPreset(i),
-                    Btn { base: if selected { BTN_HOVER } else { BTN }, hover: BTN_HOVER, enabled: true },
-                    Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(12.0), align_items: AlignItems::Center, padding: UiRect::all(Val::Px(3.0)), border: UiRect::left(Val::Px(4.0)), ..default() },
-                    BackgroundColor(if selected { BTN_HOVER } else { BTN }),
-                    BorderColor::all(if selected { AMBER } else { Color::NONE }),
-                ))
-                .with_children(|row| {
-                    thumb(row, m, p.name, 44.0);
-                    row.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|t| {
-                        t.spawn((Text::new(p.title), text(TEXT_SIZE, INK)));
-                        t.spawn((Text::new(format!("{} | {n} animals to play", short_region(&region_name(region)))), text(SMALL_SIZE - 1.0, INK_DIM)));
-                    });
-                });
-            }
-            left.spawn(Node { height: Val::Px(4.0), ..default() });
-            left.spawn((Text::new("Or any place on Earth"), text(TEXT_SIZE - 1.0, INK)));
-            left.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), align_items: AlignItems::FlexEnd, ..default() }).with_children(|r| {
-                field(r, m, Field::Search, "Place name", &m.search, "e.g. Kreuzberg, Berlin", 370.0);
-                button(r, if m.searching { "Searching..." } else { "Search" }, Action::Search, false, !m.searching);
-            });
-            for (i, h) in m.hits.iter().take(5).enumerate() {
-                let sel = m.custom_label.as_deref() == Some(clip(&h.name, 70).as_str());
-                left.spawn((
-                                Action::PickHit(i),
-                    Btn { base: if sel { BTN_HOVER } else { BTN }, hover: BTN_HOVER, enabled: true },
-                    Node { padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)), border: UiRect::left(Val::Px(4.0)), ..default() },
-                    BackgroundColor(if sel { BTN_HOVER } else { BTN }),
-                    BorderColor::all(if sel { AMBER } else { Color::NONE }),
-                ))
-                .with_children(|b| {
-                    b.spawn((Text::new(format!("{}   ({:.3}, {:.3})", clip(&h.name, 62), h.lat, h.lon)), text(SMALL_SIZE - 1.0, INK)));
-                });
-            }
-            left.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), align_items: AlignItems::FlexEnd, ..default() }).with_children(|r| {
-                field(r, m, Field::Lat, "Latitude", &m.lat, "43.67", 130.0);
-                field(r, m, Field::Lon, "Longitude", &m.lon, "-79.40", 130.0);
-                button(r, "Use coordinates", Action::UseLatLon, false, true);
-            });
-            status_line(left, m);
-        });
-        // right: what is selected
-        cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(8.0), width: Val::Px(440.0), ..default() }).with_children(|right| {
-            right.spawn((note_panel(440.0), BackgroundColor(PANEL_BG), panel_border())).with_children(|n| {
-                match &m.place {
-                    None => {
-                        n.spawn((Text::new("Nothing picked yet."), text(TEXT_SIZE, INK)));
-                        n.spawn((Text::new("Choose a place on the left to see its streets."), text(SMALL_SIZE, INK_DIM)));
-                    }
-                    Some(p) => {
-                        let name = if let PlaceSpec::Preset(n) = p { n.clone() } else { String::new() };
-                        n.spawn((Text::new(m.place_title()), text(TEXT_SIZE + 2.0, INK)));
-                        if let Some((la, lo)) = p.coordinates() {
-                            n.spawn((Text::new(format!("{la:.4}, {lo:.4}")), text(SMALL_SIZE, INK_DIM)));
-                        }
-                        let preview = m.previews.get(&name);
-                        match preview {
+fn map_panel(p: &mut Kids, m: &Menu) {
+    p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), ..default() }).with_children(|left| {
+        left.spawn((
+            MapSurface,
+            RelativeCursorPosition::default(),
+            Node { width: Val::Px(MAP_PX), height: Val::Px(MAP_PX), flex_wrap: FlexWrap::Wrap, overflow: Overflow::clip(), justify_content: JustifyContent::Center, align_items: AlignItems::Center, border: UiRect::all(Val::Px(2.0)), ..default() },
+            BackgroundColor(Color::srgb(0.10, 0.09, 0.08)),
+            BorderColor::all(INK_DIM),
+        ))
+        .with_children(|map| {
+            let Some(c) = &m.city else {
+                map.spawn((Text::new("Search for a city and its map appears here."), text(SMALL_SIZE, INK_DIM)));
+                return;
+            };
+            let tile = (MAP_PX - 4.0) / c.view.n as f32;
+            map.spawn(Node { position_type: PositionType::Absolute, left: Val::Px(0.0), top: Val::Px(0.0), width: Val::Px(MAP_PX - 4.0), height: Val::Px(MAP_PX - 4.0), flex_wrap: FlexWrap::Wrap, ..default() })
+                .with_children(|grid| {
+                    for t in &c.tiles {
+                        let mut e = grid.spawn(Node { width: Val::Px(tile), height: Val::Px(tile), flex_shrink: 0.0, ..default() });
+                        match t {
                             Some(h) => {
-                                n.spawn((Node { width: Val::Px(300.0), height: Val::Px(300.0), ..default() }, ImageNode::new(h.clone())));
-                            }
-                            None if matches!(p, PlaceSpec::Preset(_)) => {
-                                n.spawn((Node { width: Val::Px(300.0), height: Val::Px(300.0), ..default() }, BackgroundColor(Color::srgb(0.10, 0.09, 0.08))));
-                                n.spawn((Text::new("drawing the map..."), text(SMALL_SIZE, INK_DIM)));
+                                e.insert(ImageNode::new(h.clone()));
                             }
                             None => {
-                                if let PlaceSpec::LatLon { lat, lon } = p {
-                                    let cached = mapgen::fetch::cache_path(&m.cache_dir, *lat, *lon).exists();
-                                    n.spawn((Text::new(if cached { "Streets already saved on this machine; the map shows while loading." } else { "Streets are downloaded from OpenStreetMap when the run starts (needs the internet once), then kept." }), text(SMALL_SIZE, INK_DIM)));
-                                }
+                                e.insert(BackgroundColor(Color::srgb(0.14, 0.13, 0.11)));
                             }
                         }
-                        if let Some(r) = p.region() {
-                            n.spawn((Text::new(format!("Wildlife region: {}", short_region(&region_name(r)))), text(SMALL_SIZE, INK_DIM)));
-                            n.spawn((Text::new(format!("Animals you could be: {}", list(eligible_species(r).iter().map(|(_, d)| d.name.clone())))), text(SMALL_SIZE, INK)));
-                        }
                     }
+                });
+            if let Some(why) = &c.failed {
+                map.spawn((Text::new(clip(&format!("The map could not be loaded: {why}"), 120)), text(SMALL_SIZE, WARN)));
+            }
+            let at = |r: Option<(f32, f32, f32)>| {
+                let (l, t, s) = r.unwrap_or((0.0, 0.0, 0.0));
+                Node { position_type: PositionType::Absolute, left: Val::Px(l), top: Val::Px(t), width: Val::Px(s), height: Val::Px(s), ..default() }
+            };
+            map.spawn((
+                BoxMarker,
+                Node { border: UiRect::all(Val::Px(3.0)), ..at(box_rect(m, BOX_M)) },
+                BackgroundColor(Color::srgba(0.85, 0.62, 0.30, 0.16)),
+                BorderColor::all(AMBER),
+            ));
+            map.spawn((
+                InnerMarker,
+                Node { display: if m.mode == Mode::Main { Display::Flex } else { Display::None }, border: UiRect::all(Val::Px(1.0)), ..at(box_rect(m, mapgen::SIZE_M)) },
+                BorderColor::all(Color::srgb(0.95, 0.95, 0.9)),
+            ));
+        });
+        left.spawn((Text::new("Map: (c) OpenStreetMap contributors (openstreetmap.org/copyright)"), text(SMALL_SIZE - 3.0, INK_DIM)));
+    });
+}
+
+fn mode_card(p: &mut Kids, mode: Mode, selected: bool, title: &str, line: &str) {
+    p.spawn((
+        Action::SetMode(mode),
+        Btn { base: if selected { BTN_HOVER } else { BTN }, hover: BTN_HOVER, enabled: true },
+        Node { width: Val::Px(282.0), flex_direction: FlexDirection::Column, padding: UiRect::axes(Val::Px(12.0), Val::Px(7.0)), border: UiRect::left(Val::Px(4.0)), ..default() },
+        BackgroundColor(if selected { BTN_HOVER } else { BTN }),
+        BorderColor::all(if selected { AMBER } else { Color::NONE }),
+    ))
+    .with_children(|b| {
+        b.spawn((Text::new(title), text(TEXT_SIZE, INK)));
+        b.spawn((Text::new(line), text(SMALL_SIZE - 1.0, INK_DIM)));
+    });
+}
+
+fn start_screen(root: &mut Kids, m: &Menu) {
+    root.spawn((Text::new("Where do you want to play?"), text(30.0, INK)));
+    root.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(24.0), align_items: AlignItems::FlexStart, ..default() }).with_children(|cols| {
+        map_panel(cols, m);
+        cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(7.0), width: Val::Px(590.0), ..default() }).with_children(|right| {
+            // 1. the city
+            right.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), align_items: AlignItems::FlexEnd, ..default() }).with_children(|r| {
+                field(r, m, Field::Search, "City", &m.search, "e.g. Guelph", 440.0);
+                button(r, if m.searching { "Searching..." } else { "Search" }, Action::Search, false, !m.searching);
+            });
+            status_line(right, m);
+            for (i, h) in m.hits.iter().take(4).enumerate() {
+                let sel = m.city.as_ref().is_some_and(|c| c.name == clip(&h.name, 70));
+                right
+                    .spawn((
+                        Action::PickHit(i),
+                        Btn { base: if sel { BTN_HOVER } else { BTN }, hover: BTN_HOVER, enabled: true },
+                        Node { padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)), border: UiRect::left(Val::Px(4.0)), ..default() },
+                        BackgroundColor(if sel { BTN_HOVER } else { BTN }),
+                        BorderColor::all(if sel { AMBER } else { Color::NONE }),
+                    ))
+                    .with_children(|b| {
+                        b.spawn((Text::new(clip(&h.name, 66)), text(SMALL_SIZE - 1.0, INK)));
+                    });
+            }
+            // 2. the box
+            right.spawn((note_panel(590.0), BackgroundColor(PANEL_BG), panel_border())).with_children(|n| match &m.city {
+                None => {
+                    n.spawn((Text::new("Pick a city from the list."), text(TEXT_SIZE, INK_DIM)));
+                }
+                Some(c) => {
+                    n.spawn((Text::new(c.name.clone()), text(TEXT_SIZE, INK)));
+                    n.spawn((Text::new(""), text(SMALL_SIZE, AMBER), BoxInfo));
+                    n.spawn((Text::new("Drag the box on the map, or press the arrow keys (Shift: bigger steps)."), text(SMALL_SIZE - 1.0, INK_DIM)));
                 }
             });
-            right.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), align_items: AlignItems::FlexEnd, ..default() }).with_children(|r| {
-                field(r, m, Field::Seed, "Seed (same place + same seed = same map)", &m.seed_text, "12345", 150.0);
-                button(r, "Reroll", Action::Reroll, false, true);
+            // 3. the animal
+            if let Some(region) = m.region() {
+                let elig = eligible_species(region);
+                right.spawn((Text::new(format!("You are ({} live around here)", short_region(&region_name(region)))), text(SMALL_SIZE - 1.0, INK_DIM)));
+                right.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(6.0), row_gap: Val::Px(6.0), ..default() }).with_children(|row| {
+                    for (sp, def) in &elig {
+                        let sel = m.species == Some(*sp);
+                        row.spawn((
+                            Action::PickSpecies(*sp),
+                            Btn { base: if sel { BTN_HOVER } else { BTN }, hover: BTN_HOVER, enabled: true },
+                            Node { padding: UiRect::axes(Val::Px(12.0), Val::Px(5.0)), border: UiRect::bottom(Val::Px(3.0)), ..default() },
+                            BackgroundColor(if sel { BTN_HOVER } else { BTN }),
+                            BorderColor::all(if sel { AMBER } else { Color::NONE }),
+                        ))
+                        .with_children(|b| {
+                            b.spawn((Text::new(def.name.clone()), text(SMALL_SIZE + 1.0, INK)));
+                        });
+                    }
+                });
+                if let Some(def) = m.species.and_then(|s| species_db().get(s.data_id())) {
+                    right.spawn((Text::new(active_phrase(def.active.start_hour(), def.active.end_hour())), text(SMALL_SIZE - 1.0, INK_DIM)));
+                    right.spawn((
+                        Text::new(clip(&format!("Eats {}. Tricks: {}.", list(def.diet.iter().map(|d| words(&format!("{d:?}")))), list(def.tricks.iter().map(|t| words(t)))), 100)),
+                        text(SMALL_SIZE - 2.0, INK_DIM),
+                    ));
+                }
+            }
+            // 4. the mode
+            right.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), ..default() }).with_children(|row| {
+                mode_card(row, Mode::Sandbox, m.mode == Mode::Sandbox, "Sandbox", "Only you, on the whole 800 m box. Wander and look.");
+                mode_card(row, Mode::Main, m.mode == Mode::Main, "Main game", "The full game on the middle 600 m (white square).");
             });
             right.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(12.0), ..default() }).with_children(|r| {
                 button(r, "Back", Action::Go(Screen::Title), false, true);
-                button(r, "Choose an animal", Action::Go(Screen::Species), true, m.place.is_some() && !m.seed_text.is_empty());
+                button(r, if m.mode == Mode::Sandbox { "Start the sandbox" } else { "Start the main game" }, Action::Start, true, m.city.is_some() && m.species.is_some());
             });
         });
-    });
-}
-
-// ----- species -----
-
-fn species_screen(root: &mut Kids, m: &Menu) {
-    let region = m.region_of_place().unwrap_or("na_east");
-    heading(root, &format!("Who are you in {}?", m.place_title()), &format!("Only animals that really live in {} are on this list.", short_region(&region_name(region))));
-    let elig = eligible_species(region);
-    root.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(24.0), align_items: AlignItems::FlexStart, ..default() }).with_children(|cols| {
-        cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), width: Val::Px(300.0), ..default() }).with_children(|left| {
-            for (sp, def) in &elig {
-                let sel = m.species == Some(*sp);
-                left.spawn((
-                                Action::PickSpecies(*sp),
-                    Btn { base: if sel { BTN_HOVER } else { BTN }, hover: BTN_HOVER, enabled: true },
-                    Node { flex_direction: FlexDirection::Column, padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)), border: UiRect::left(Val::Px(4.0)), ..default() },
-                    BackgroundColor(if sel { BTN_HOVER } else { BTN }),
-                    BorderColor::all(if sel { AMBER } else { Color::NONE }),
-                ))
-                .with_children(|b| {
-                    b.spawn((Text::new(def.name.clone()), text(TEXT_SIZE, INK)));
-                    b.spawn((Text::new(if (5..=12).contains(&def.active.start_hour()) { "out by day" } else { "out at night" }), text(SMALL_SIZE - 1.0, INK_DIM)));
-                });
-            }
-        });
-        cols.spawn((note_panel(600.0), BackgroundColor(PANEL_BG), panel_border())).with_children(|card| {
-            let Some(def) = m.species.and_then(|s| species_db().get(s.data_id())) else {
-                card.spawn((Text::new("Pick an animal to read about its life."), text(TEXT_SIZE, INK_DIM)));
-                return;
-            };
-            card.spawn((Text::new(def.name.clone()), text(30.0, INK)));
-            card.spawn((Text::new(active_phrase(def.active.start_hour(), def.active.end_hour())), text(TEXT_SIZE - 1.0, AMBER)));
-            let rows: Vec<(&str, String)> = vec![
-                ("Eats", list(def.diet.iter().map(|d| words(&format!("{d:?}"))))),
-                ("Tricks", list(def.tricks.iter().map(|t| words(t)))),
-                ("Good at", list(def.abilities.iter().map(|a| words(&format!("{a:?}"))))),
-                ("Sleeps in", list(def.shelters.iter().map(|s| words(&format!("{s:?}"))))),
-                ("Size", format!("{:.0} cm long, {:.1} kg; fits through a {:.0} cm gap", def.length_cm, def.mass_kg, def.squeeze_cm)),
-                ("Dogs", format!("{}", words(&format!("{:?}", def.dogs)))),
-                ("People think", format!("{} - {}", words(&format!("{:?}", def.opinion)), def.regard_note)),
-            ];
-            for (k, v) in rows {
-                card.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(10.0), ..default() }).with_children(|r| {
-                    r.spawn((Node { width: Val::Px(100.0), flex_shrink: 0.0, ..default() }, Text::new(k), text(SMALL_SIZE, INK_DIM)));
-                    r.spawn((Node { width: Val::Px(450.0), ..default() }, Text::new(v), text(SMALL_SIZE, INK)));
-                });
-            }
-        });
-    });
-    if let Ok(e) = species_db().eligible(region) {
-        if !e.crew.is_empty() {
-            root.spawn((Text::new(format!("Birds you may befriend here: {}", list(e.crew.iter().map(|d| d.name.clone())))), text(SMALL_SIZE - 1.0, INK_DIM)));
-        }
-    }
-    root.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(12.0), ..default() }).with_children(|r| {
-        button(r, "Back", Action::Go(Screen::Places), false, true);
-        button(r, "Start the run", Action::Start, true, m.species.is_some());
     });
 }
 
@@ -1427,7 +1623,7 @@ fn loading_screen(root: &mut Kids, m: &Menu) {
     }
     if l.error.is_some() {
         root.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(12.0), ..default() }).with_children(|r| {
-            button(r, "Back", Action::Go(if m.species.is_some() && m.place.is_some() { Screen::Species } else { Screen::Title }), true, true);
+            button(r, "Back", Action::Go(if m.species.is_some() && m.city.is_some() { Screen::Start } else { Screen::Title }), true, true);
         });
     }
 }
@@ -1437,6 +1633,7 @@ fn loading_screen(root: &mut Kids, m: &Menu) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mapgen::presets::PRESETS;
 
     #[test]
     fn words_split_names() {
@@ -1490,5 +1687,97 @@ mod tests {
     fn clip_keeps_short_text() {
         assert_eq!(clip("abc", 5), "abc");
         assert_eq!(clip("abcdefgh", 5), "ab...");
+    }
+
+    fn test_menu() -> Menu {
+        let mut m = Menu::new(&Settings::test_defaults());
+        let (lat, lon) = (43.5448, -80.2482);
+        let view = View::city(lat, lon);
+        m.city = Some(City { name: "Guelph, Ontario, Canada".into(), lat, lon, view, tiles: vec![None; 16], failed: None });
+        m.box_at = view.clamp_centre(lat, lon, BOX_M);
+        m
+    }
+
+    #[test]
+    fn box_starts_on_the_city_and_arrows_move_it_by_the_step() {
+        let mut m = test_menu();
+        let c = m.city.as_ref().unwrap();
+        let (e0, n0) = offset_m(c, m.box_at);
+        assert!(e0.hypot(n0) < 260.0, "starts near the middle: {e0} {n0}");
+        move_box_m(&mut m, STEP_M, 0.0);
+        let c = m.city.as_ref().unwrap();
+        let (e1, n1) = offset_m(c, m.box_at);
+        assert!((e1 - e0 - STEP_M).abs() < 0.5 && (n1 - n0).abs() < 0.5, "{e0}->{e1}, {n0}->{n1}");
+    }
+
+    #[test]
+    fn the_box_can_reach_300_m_from_the_middle_and_never_leaves_the_map() {
+        let mut m = test_menu();
+        for _ in 0..7 {
+            move_box_m(&mut m, STEP_M, 0.0);
+        }
+        let d = offset_m(m.city.as_ref().unwrap(), m.box_at);
+        assert!(d.0.hypot(d.1) >= 300.0, "moved {d:?}");
+        // pushed far in every direction the box stays inside the tiles (so inside any saved extract)
+        let view = m.city.as_ref().unwrap().view;
+        for (e, n) in [(5000.0, 0.0), (-5000.0, 0.0), (0.0, 5000.0), (0.0, -5000.0)] {
+            move_box_m(&mut m, e, n);
+            let b = m.bbox();
+            let v = view.bbox();
+            assert!(b.0 >= v.0 && b.1 >= v.1 && b.2 <= v.2 && b.3 <= v.3, "{b:?} outside {v:?}");
+        }
+    }
+
+    #[test]
+    fn dragging_keeps_the_grip_and_clamps() {
+        let mut m = test_menu();
+        let view = m.city.as_ref().unwrap().view;
+        let (bx, by) = view.px_of(m.box_at.0, m.box_at.1);
+        let size = view.size_px();
+        let before = m.box_at;
+        // grab 40 native px right of the box middle, move 100 px right
+        pointer(&mut m, (bx + 40.0) / size, by / size, true);
+        pointer(&mut m, (bx + 140.0) / size, by / size, false);
+        let (nx, ny) = view.px_of(m.box_at.0, m.box_at.1);
+        assert!((nx - bx - 100.0).abs() < 1.0 && (ny - by).abs() < 1.0, "{nx} {ny} vs {bx} {by}");
+        assert_ne!(before, m.box_at);
+        // far outside: clamped
+        pointer(&mut m, 5.0, 5.0, false);
+        let b = m.bbox();
+        assert!(b.2 <= view.bbox().2 && b.3 <= view.bbox().3);
+    }
+
+    #[test]
+    fn the_box_given_to_the_sandbox_is_the_box_drawn() {
+        let mut m = test_menu();
+        move_box_m(&mut m, 300.0, -120.0);
+        let b = m.bbox();
+        let (lat, lon, h, w) = mapgen::bbox_square(b);
+        assert!((h - BOX_M).abs() < 1e-3 && (w - BOX_M).abs() < 1e-3);
+        assert!((lat - m.box_at.0).abs() < 1e-9 && (lon - m.box_at.1).abs() < 1e-9);
+        // and the drawn rectangle is the right size: 800 m at zoom 16 is ~ MAP_PX * 800 / (view metres)
+        let (_, _, side) = box_rect(&m, BOX_M).unwrap();
+        let view = m.city.as_ref().unwrap().view;
+        let expect = BOX_M / tiles::metres_per_px(lat, 16) / view.size_px() * MAP_PX as f64;
+        assert!((side as f64 - expect).abs() < 0.01);
+    }
+
+    #[test]
+    fn offsets_read_in_words() {
+        let m = test_menu();
+        let c = m.city.as_ref().unwrap();
+        assert_eq!(offset_phrase(c, (c.lat, c.lon)), "centred on the middle of Guelph");
+        let p = offset_phrase(c, (c.lat - 40.0 / M_PER_DEG, c.lon + 320.0 / (M_PER_DEG * c.lat.to_radians().cos())));
+        assert_eq!(p, "320 m east and 40 m south of the middle of Guelph");
+    }
+
+    #[test]
+    fn nothing_in_the_menu_asks_for_coordinates() {
+        let src = include_str!("menu.rs");
+        let tests_at = src.find("#[cfg(test)]").unwrap();
+        let code = src[..tests_at].to_lowercase();
+        for banned in ["field::lat", "field::lon", "uselatlon", "\"latitude\"", "\"longitude\""] {
+            assert!(!code.contains(banned), "menu still has {banned}");
+        }
     }
 }

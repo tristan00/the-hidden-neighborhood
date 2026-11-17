@@ -182,7 +182,23 @@ replay. Up/Down/Enter/Tab/Esc work as well as the mouse. The menu builds the map
 A map is a function of (place, seed) (`mapgen::place::PlaceSpec::build`); the run's log gets a `<log>.run` note (place + seed) so
 `--replay LOG` (also used by the menu) rebuilds exactly that map, or finds it by map hash if the note is missing. In replay mode
 the sim is fed the logged commands and every state hash is checked; `+`/`-` change speed, Space pauses (`ui/replay.rs`).
-`--menu --screenshot DIR` saves a picture of each menu screen (committed in `docs/screens/menu-*.png`).
+`--menu --screenshot DIR` saves a picture of each menu screen (committed in `docs/screens/menu-*.png`: title, city search,
+city map with the box, mode choice, replays, loading).
+
+**Start menu** (`menu.rs`): one screen to start a run. The player types a city (Nominatim, cached), picks a hit, sees
+its OpenStreetMap raster tiles (4 x 4 at zoom 16, cached under `<cache>/tiles/`; attribution under the map) with a box
+the size of the default map (`sandbox::DEFAULT_MAP_SIZE_M`, 800 m) and moves it by dragging or the arrow keys (Shift =
+200 m steps; the box always stays inside the tiles). Then an animal that lives in that region and a mode: **Sandbox**
+launches `pest_heist --sandbox --bbox S,W,N,E` (the whole box) and **Main game** launches `--place latlon:LAT,LON`
+(the middle `mapgen::SIZE_M` = 600 m of the box, drawn as a white inner square). There is no coordinate input anywhere.
+`mapgen::load_area(bbox, seed, cache)` builds a map from a box; OSM data comes from the exact cache file, else from a
+saved *area extract* (`overpass_area_S_W_N_E.json`) that covers the box, else Overpass.
+`--menu-script "screen start;search guelph;pick 0;drag -60 30;key ArrowLeft 6;animal raccoon;mode sandbox;start"` drives
+the same code as a person would (`menu::exec_step`), and the screenshot tour is made of the same steps.
+**Offline fixture:** `fixtures/city/` holds Guelph, Ontario: the saved search answer, 16 map tiles and one 1.8 km OSM
+area extract (4.7 MB). Run the menu on it with `--cache-dir fixtures/city`; `tools/check_menu.ps1` does the scripted checks
+(sandbox receives the moved box, 300+ m from the city centre; the main game logs `map loaded`), no network needed.
+Make a fixture for another city with `mapgen fetch-city "<name>" <dir>`.
 `sim::Species` now has all 11 playable mammals of `species.ron` (tuning rates added in `tuning.ron`).
 
 ## Real-map art pass (`client/src/world_mesh.rs`, `lighting.rs`, `shots.rs`)

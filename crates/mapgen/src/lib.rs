@@ -20,6 +20,7 @@ pub mod place;
 pub mod png;
 pub mod presets;
 pub mod region;
+pub mod tiles;
 
 use sim::map::MapData;
 use std::fmt;
@@ -210,9 +211,44 @@ pub fn map_for_latlon(lat: f64, lon: f64, cache_dir: &Path) -> Result<MapData, M
     build_from_overpass_json(&name, lat, lon, &text).map(|(m, _)| m)
 }
 
+/// (south, west, north, east) in degrees of the square of `size` metres centred on (lat, lon): the box the
+/// menu draws and hands to the sandbox.
+pub fn square_bbox(lat: f64, lon: f64, size: f64) -> (f64, f64, f64, f64) {
+    build::Projection::with_size(lat, lon, size).bbox()
+}
+
+/// Inverse of [`square_bbox`]: (lat, lon, size in metres) of a square box.
+pub fn bbox_square((s, w, n, e): (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
+    let (lat, lon) = ((s + n) / 2.0, (w + e) / 2.0);
+    let ky = build::Projection::with_size(lat, lon, 1.0).bbox();
+    let size = (n - s) / (ky.2 - ky.0);
+    (lat, lon, size, (e - w) / (ky.3 - ky.1))
+}
+
+/// Build the map for a box (south, west, north, east): its centre and side come from the box, the data from
+/// the cache (an exact extract or a saved area that covers it) or Overpass. The box must be square to within
+/// 2 m and 200..800 m a side.
+pub fn load_area(bbox: (f64, f64, f64, f64), seed: u64, cache_dir: &Path) -> Result<MapData, MapgenError> {
+    let (lat, lon, h, w) = bbox_square(bbox);
+    if !(h.is_finite() && w.is_finite()) || (h - w).abs() > 2.0 {
+        return Err(MapgenError::BadPlace(format!("the box is not square ({h:.0} m by {w:.0} m)")));
+    }
+    let size = h.round();
+    let text = fetch::fetch_cached_sized(lat, lon, size, cache_dir).map_err(MapgenError::Fetch)?;
+    build_from_overpass_json_sized(&format!("osm_{lat:.5}_{lon:.5}"), lat, lon, &text, seed, size).map(|(m, _, _)| m)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn square_and_bbox_are_inverse() {
+        let b = square_bbox(43.55, -80.25, 800.0);
+        let (lat, lon, h, w) = bbox_square(b);
+        assert!((lat - 43.55).abs() < 1e-9 && (lon + 80.25).abs() < 1e-9);
+        assert!((h - 800.0).abs() < 1e-6 && (w - 800.0).abs() < 1e-6);
+    }
 
     #[test]
     fn loads_test_map_and_rejects_unknown() {

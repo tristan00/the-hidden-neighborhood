@@ -4,7 +4,8 @@
 //!
 //! Usage: pest_heist [--seed N] [--species NAME] [--map NAME] [--log PATH]
 //!                   [--place preset:NAME|latlon:LAT,LON] [--cache-dir DIR] [--replay LOG] [--menu]
-//!                   [--sandbox [--free-cam] [--debug] [--size METRES] [--at X,Y] [--heading DEG]]
+//!                   [--sandbox [--free-cam] [--debug] [--size METRES] [--bbox S,W,N,E] [--at X,Y] [--heading DEG]]
+//!                   [--menu-script STEPS]
 //!                   [--demo] [--quit-after SECS] [--hour H] [--gallery] [--overhead]
 //!                   [--screenshot DIR|FILE.png] [--headless --ticks N]
 
@@ -88,6 +89,11 @@ pub struct Settings {
     pub at: Option<(f32, f32)>,
     /// Sandbox: the animal's starting heading in degrees, 0 = north, 90 = east (`--heading`).
     pub heading: f32,
+    /// Sandbox: build the map for this box (south, west, north, east, degrees) instead of a bundled map
+    /// (`--bbox S,W,N,E`; the menu passes the box the player placed on the city map).
+    pub bbox: Option<(f64, f64, f64, f64)>,
+    /// `--menu-script "step;step"`: drive the menu without a person (see `menu::script`), for checks.
+    pub menu_script: Option<String>,
 }
 
 impl Settings {
@@ -126,6 +132,8 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         size: sandbox::DEFAULT_MAP_SIZE_M,
         at: None,
         heading: 0.0,
+        bbox: None,
+        menu_script: None,
     };
     let mut it = it.peekable();
     s.menu = it.peek().is_none();
@@ -170,6 +178,19 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
                 let (x, y) = v.split_once(',').ok_or("--at needs X,Y")?;
                 s.at = Some((x.trim().parse().map_err(|_| "bad --at")?, y.trim().parse().map_err(|_| "bad --at")?));
             }
+            "--bbox" => {
+                let v = val("--bbox")?;
+                let p: Vec<f64> = v.split(',').map(|x| x.trim().parse().map_err(|_| "bad --bbox")).collect::<Result<_, _>>()?;
+                let [south, west, north, east] = p[..] else { return Err("--bbox needs S,W,N,E".into()) };
+                if !(south < north && west < east && (-85.0..=85.0).contains(&south) && (-85.0..=85.0).contains(&north)) {
+                    return Err("--bbox must be south,west,north,east in degrees".into());
+                }
+                s.bbox = Some((south, west, north, east));
+            }
+            "--menu-script" => {
+                s.menu_script = Some(val("--menu-script")?);
+                s.menu = true;
+            }
             "--heading" => s.heading = val("--heading")?.parse().map_err(|_| "bad --heading")?,
             "--size" => {
                 s.size = val("--size")?.parse().map_err(|_| "bad --size")?;
@@ -184,8 +205,8 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
             other => return Err(format!("unknown argument '{other}'")),
         }
     }
-    if (s.free_cam || s.debug || s.size != sandbox::DEFAULT_MAP_SIZE_M || s.at.is_some() || s.heading != 0.0) && !s.sandbox {
-        return Err("--free-cam, --debug, --size, --at and --heading only apply with --sandbox".into());
+    if (s.free_cam || s.debug || s.size != sandbox::DEFAULT_MAP_SIZE_M || s.at.is_some() || s.heading != 0.0 || s.bbox.is_some()) && !s.sandbox {
+        return Err("--free-cam, --debug, --size, --at, --heading and --bbox only apply with --sandbox".into());
     }
     if s.sandbox && (s.headless || s.gallery || s.replay.is_some() || s.place.is_some() || s.demo) {
         return Err("--sandbox cannot be combined with --headless, --gallery, --replay, --place or --demo".into());

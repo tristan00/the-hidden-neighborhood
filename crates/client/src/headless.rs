@@ -58,6 +58,8 @@ mod tests {
             size: crate::sandbox::DEFAULT_MAP_SIZE_M,
             at: None,
             heading: 0.0,
+            bbox: None,
+            menu_script: None,
         };
         run(&s).unwrap();
         let log = replay::load_log(path.to_str().unwrap()).unwrap();
