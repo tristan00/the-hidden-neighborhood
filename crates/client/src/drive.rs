@@ -816,3 +816,44 @@ mod debug_tests {
         }
     }
 }
+
+/// The two Guelph spots where a fox used to stand pinned against a glass wall, and the offline map around them.
+#[cfg(test)]
+pub(crate) mod guelph {
+    use super::*;
+
+    /// The 800 m box the menu offers for Guelph, centred on the city (fixtures/city holds its data).
+    pub const BBOX: (f64, f64, f64, f64) = (43.542460, -80.254290, 43.549650, -80.244365);
+    pub const SPOTS: [(f32, f32); 2] = [(364.0, 430.0), (343.0, 461.0)];
+
+    pub fn map() -> MapData {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/city");
+        let mut map = mapgen::load_area(BBOX, mapgen::fill::DEFAULT_SEED, std::path::Path::new(dir)).expect("the Guelph fixture loads offline");
+        map.validate().unwrap();
+        map.build_index();
+        map
+    }
+
+    /// Hold `heading` (radians, map frame) for `secs` from `spot`; the metres between start and end.
+    pub fn push(map: &MapData, spot: (f32, f32), heading: f32, secs: f32) -> f32 {
+        let mut d = Driver::new(map, Vec2::new(spot.0, spot.1), Some("Ember"), "red_fox").unwrap();
+        for _ in 0..(secs / TICK) as usize {
+            d.tick(Input { dir: Vec2::new(heading.cos(), heading.sin()), ..Default::default() }, TICK);
+        }
+        let p = d.pos();
+        (p.x - spot.0).hypot(p.y - spot.1)
+    }
+
+    /// Pushing straight west or south (exact axis headings, whose other component is a few millionths) at the
+    /// diagonal glass walls used to leave the fox standing still; it now runs along the wall.
+    #[test]
+    fn fox_pushed_at_a_diagonal_wall_slides_along_it() {
+        let map = map();
+        for spot in SPOTS {
+            for deg in [180.0_f32, 270.0, 250.0] {
+                let moved = push(&map, spot, deg.to_radians(), 4.0);
+                assert!(moved >= 2.0, "pinned at {spot:?}: heading {deg} moved only {moved:.2} m in 4 s");
+            }
+        }
+    }
+}

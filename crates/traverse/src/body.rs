@@ -21,6 +21,9 @@ pub const SQUEEZE_FACTOR: f32 = 0.5;
 /// A roof gap this close to the animal is the target of its jump.
 pub const JUMP_LINK_RADIUS_M: f32 = 3.0;
 pub const MAX_DT: f32 = 1.0;
+/// A blocked step is turned by up to this many steps of this angle (about 5 degrees) each way to slide along a wall.
+const SLIDE_TURNS: u32 = 17;
+const SLIDE_TURN_STEP: f32 = 0.0873;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mode {
@@ -201,28 +204,33 @@ fn ground_step(w: &World3D, t: &Traits, b: &mut Body, i: &Intent, dir: Vec2, h: 
     let unit = Vec2::new(dir.x / len(dir), dir.y / len(dir));
     b.heading = unit.y.atan2(unit.x);
     let step = Vec2::new(unit.x * speed * h, unit.y * speed * h);
-    let slide_x = Vec2::new(step.x, 0.0);
-    let slide_y = Vec2::new(0.0, step.y);
+    // The step as asked; if a wall blocks it, the animal slides along the wall: the step turned away from the push
+    // by the smallest angle that is free (either side, alternating), keeping the share of it that points that way
+    // (cos of the turn). This replaces sliding along one map axis at a time, which left the animal standing still
+    // ("pinned") whenever the wall was not along an axis, or the push was within a hair of an axis: its other
+    // component, a few millionths of a metre, "moved" and ended the search.
     let mut moved = false;
-    for (n, delta) in [step, slide_x, slide_y].into_iter().enumerate() {
-        if n > 0 && (delta.x == 0.0 && delta.y == 0.0 || step.x == 0.0 || step.y == 0.0) {
-            continue;
-        }
-        let before = b.pos;
-        match try_walk(w, t, b, delta, unit, speed) {
-            Walk::Moved => {
-                moved = true;
-                break;
+    'attempts: for k in 0..=SLIDE_TURNS {
+        let turn = k as f32 * SLIDE_TURN_STEP;
+        let (sin, cos) = turn.sin_cos();
+        for sign in [1.0_f32, -1.0] {
+            if k == 0 && sign < 0.0 {
+                continue;
             }
-            Walk::Fell => {
-                moved = true;
-                break;
-            }
-            Walk::Blocked(reason, verdict) => {
-                b.pos = before;
-                rep.blocked = true;
-                rep.blocked_by = rep.blocked_by.or(reason);
-                rep.verdict = rep.verdict.or(verdict);
+            let s = sign * sin;
+            let delta = Vec2::new((step.x * cos - step.y * s) * cos, (step.x * s + step.y * cos) * cos);
+            let before = b.pos;
+            match try_walk(w, t, b, delta, unit, speed) {
+                Walk::Moved | Walk::Fell => {
+                    moved = true;
+                    break 'attempts;
+                }
+                Walk::Blocked(reason, verdict) => {
+                    b.pos = before;
+                    rep.blocked = true;
+                    rep.blocked_by = rep.blocked_by.or(reason);
+                    rep.verdict = rep.verdict.or(verdict);
+                }
             }
         }
     }
