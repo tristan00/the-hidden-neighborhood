@@ -131,7 +131,7 @@ fn a_dummy_animation_receives_each_locomotion_state() {
         .spawn((LocoIntent::default(), Locomotion::default(), Animation(Box::new(Recorder(seen.clone())))))
         .id();
     for state in LocoState::ALL {
-        app.world_mut().entity_mut(e).insert(LocoIntent { state, speed: 1.0, stride: 3.0 });
+        app.world_mut().entity_mut(e).insert(LocoIntent::new(state, 1.0, 3.0));
         app.update();
     }
     assert_eq!(*seen.lock().unwrap(), LocoState::ALL.to_vec(), "one call per state, in order");
@@ -144,7 +144,7 @@ fn the_builtin_gait_animator_gives_every_state_a_pose() {
     let e = app.world_mut().spawn((LocoIntent::default(), Locomotion::default())).id();
     let mut poses = Vec::new();
     for state in LocoState::ALL {
-        app.world_mut().entity_mut(e).insert(LocoIntent { state, speed: 2.0, stride: 3.0 });
+        app.world_mut().entity_mut(e).insert(LocoIntent::new(state, 2.0, 3.0));
         for _ in 0..30 {
             app.update();
         }

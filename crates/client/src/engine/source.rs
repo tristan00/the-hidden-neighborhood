@@ -218,6 +218,11 @@ fn parse_individual(id: &str) -> Option<(&str, Build)> {
     Some((species, Build::of(bcs, youth)))
 }
 
+/// The species and build an individual model id stands for.
+pub fn parse_individual_id(id: &str) -> Option<(&str, Build)> {
+    parse_individual(id)
+}
+
 /// The registry id of an individual's model.
 pub fn individual_model_id(who: &traverse::Individual) -> String {
     let age = match who.age {

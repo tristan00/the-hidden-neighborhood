@@ -58,7 +58,6 @@ const FREE_SPEED: f32 = 6.0;
 const FREE_START_BACK: f32 = 7.0;
 const FREE_START_UP: f32 = 9.0;
 /// How far up a climbing animal's body tilts, radians.
-const CLIMB_PITCH: f32 = 1.25;
 /// A scripted run ends this long after its last leg, seconds.
 const SCRIPT_LINGER_S: f32 = 1.5;
 /// A place picture is taken once the animal has rested there this long, seconds.
@@ -92,6 +91,10 @@ pub struct SandboxPlayer {
     pub feet: f32,
     /// The roster index this model shows.
     who: usize,
+    /// The body's position last frame, whether it was climbing, and the visual lag left after a mantle.
+    last: traverse::Vec3,
+    was_climbing: bool,
+    vis_off: Vec3,
 }
 
 /// Frames in which the feet were below the surface (sim::map::surface_height); a run should end with none.
@@ -330,7 +333,7 @@ impl Plugin for SandboxPlugin {
                     engine::style::cycle_style_on_key,
                     drive_player,
                     swap_model,
-                    animate_player.before(engine::anim::drive_animation),
+                    animate_player.before(engine::anim::drive_animation).before(engine::gait::drive_gait),
                     check_feet,
                     camera,
                     update_hud,
@@ -369,7 +372,7 @@ fn spawn_animal(
         let mut cx = SpawnCx { commands, meshes, mats };
         registry.spawn(&mut cx, id, size, at, "player animal")?
     };
-    commands.entity(root).insert(LocoIntent::default()).insert(SandboxPlayer {
+    commands.entity(root).insert(LocoIntent::default()).insert(engine::gait::IndividualTraits(m.traits.clone())).insert(SandboxPlayer {
         pos: d.pos(),
         heading,
         speed: 0.0,
@@ -377,6 +380,9 @@ fn spawn_animal(
         stride: 3.0 / size.max(0.15),
         feet: d.body.pos.z,
         who: d.who,
+        last: d.body.pos,
+        was_climbing: false,
+        vis_off: Vec3::ZERO,
     });
     Some(root)
 }
@@ -697,19 +703,62 @@ fn animate_player(time: Res<Time>, driver: Res<Driver>, mut q: Query<(&mut Trans
     p.heading = MapVec2::new(b.heading.cos(), b.heading.sin());
     p.speed = driver.speed;
     p.gait = driver.gait;
+    let climbing = matches!(b.mode, traverse::Mode::Climbing { .. });
+    let on_fence = driver.place == crate::drive::Place::Fence;
+    let plank = engine::gait::Surface::Plank { half_width: sim::map::FENCE_TOP_HALF_WIDTH };
     // The animation interface takes it from here (engine/anim.rs): state in, pose out.
+    let mut look = p.heading;
+    let mut li = LocoIntent::default();
+    li.stride = p.stride;
     let (state, speed) = match b.mode {
-        traverse::Mode::Climbing { speed, .. } => (LocoState::Climb, speed),
-        traverse::Mode::Airborne { .. } => (LocoState::Airborne, driver.speed),
-        traverse::Mode::Recovering { .. } => (LocoState::Recovering, 0.0),
+        traverse::Mode::Climbing { speed, .. } => {
+            if let Some((dir, s)) = driver.climb_surface() {
+                look = dir;
+                li.surface = s;
+            } else {
+                li.surface = engine::gait::Surface::Wall { dist: 0.2 };
+            }
+            (LocoState::Climb, speed)
+        }
+        traverse::Mode::Airborne { vel, .. } => {
+            li.vz = vel.z;
+            li.vh = vel.x.hypot(vel.y);
+            (LocoState::Airborne, driver.speed)
+        }
+        traverse::Mode::Recovering { left_s } => {
+            li.progress = (left_s / 0.8).clamp(0.0, 1.0);
+            (LocoState::Recovering, 0.0)
+        }
         traverse::Mode::Ground if driver.squeezing => (LocoState::Squeeze, driver.speed),
-        traverse::Mode::Ground => (LocoState::ground(p.gait, p.speed), p.speed),
+        traverse::Mode::Ground => match driver.windup {
+            Some((el, len)) => {
+                li.progress = (el / len.max(1e-3)).clamp(0.0, 1.0);
+                (LocoState::Anticipate, driver.speed)
+            }
+            None if on_fence => (if p.speed < 0.05 { LocoState::Idle } else { LocoState::Balance }, p.speed),
+            None => (LocoState::ground(p.gait, p.speed), p.speed),
+        },
     };
-    t.translation = to_bevy(p.pos, p.feet);
-    let pitch = if matches!(b.mode, traverse::Mode::Climbing { .. }) { CLIMB_PITCH } else { 0.0 };
-    let target = facing(p.heading) * Quat::from_rotation_x(pitch);
+    if on_fence && !climbing {
+        li.surface = plank;
+    }
+    // A mantle moves the body in one tick (up a pipe onto a roof, over a fence top); the picture catches up.
+    if p.was_climbing && !climbing {
+        let old = to_bevy(MapVec2::new(p.last.x, p.last.y), p.last.z);
+        p.vis_off = old - to_bevy(p.pos, p.feet);
+    }
+    p.was_climbing = climbing;
+    p.last = b.pos;
+    p.vis_off *= (-9.0 * dt).exp();
+    if p.vis_off.length() < 1e-3 {
+        p.vis_off = Vec3::ZERO;
+    }
+    t.translation = to_bevy(p.pos, p.feet) + p.vis_off;
+    let target = facing(look);
     t.rotation = t.rotation.slerp(target, 1.0 - (-16.0 * dt).exp());
-    *intent = LocoIntent { state, speed, stride: p.stride };
+    li.state = state;
+    li.speed = speed;
+    *intent = li;
 }
 
 /// Warn (to stderr) when the animal's feet are below the surface under it. The count is printed on exit. The surface

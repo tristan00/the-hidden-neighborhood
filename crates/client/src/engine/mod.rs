@@ -11,6 +11,7 @@
 #![allow(dead_code)]
 
 pub mod anim;
+pub mod gait;
 pub mod crowd;
 pub mod look;
 pub mod post;
@@ -21,6 +22,10 @@ pub mod styles;
 mod tests;
 #[cfg(test)]
 mod individual_tests;
+#[cfg(test)]
+mod gait_tests;
+#[cfg(test)]
+mod gait_pose_tests;
 
 use bevy::prelude::*;
 
@@ -43,7 +48,7 @@ impl Plugin for EnginePlugin {
             .init_resource::<Crowd>()
             .add_systems(
                 Update,
-                (anim::drive_animation.before(crate::models::animate_creatures), crowd::update_crowd, style::apply_style),
+                (anim::drive_animation.before(crate::models::animate_creatures), (gait::attach_gait, gait::drive_gait).chain().before(crate::models::animate_creatures), crowd::update_crowd, style::apply_style),
             );
     }
 }
