@@ -7,7 +7,8 @@
 use crate::osm::{assemble_rings, LatLon, Osm, Tags};
 use sim::map::{Area, AreaKind, Building, BuildingKind, MapData, Vec2, Way};
 
-/// Side length of the generated square, metres.
+/// Side length of the generated square when none is asked for, metres. See `docs/sandbox/audit.md` (Budget):
+/// the largest size measured to meet the load, frame-time, draw-call and memory limits.
 pub const SIZE_M: f64 = 600.0;
 const EARTH_R: f64 = 6_371_008.8;
 
@@ -16,23 +17,29 @@ const EARTH_R: f64 = 6_371_008.8;
 pub struct Projection {
     lat0: f64,
     lon0: f64,
+    /// Side of the square the centre maps into, metres.
+    pub size: f64,
     kx: f64,
     ky: f64,
 }
 
 impl Projection {
     pub fn new(lat0: f64, lon0: f64) -> Projection {
+        Projection::with_size(lat0, lon0, SIZE_M)
+    }
+    /// As [`Projection::new`] for a square of `size` metres a side.
+    pub fn with_size(lat0: f64, lon0: f64, size: f64) -> Projection {
         let ky = EARTH_R * std::f64::consts::PI / 180.0;
-        Projection { lat0, lon0, kx: ky * lat0.to_radians().cos(), ky }
+        Projection { lat0, lon0, size, kx: ky * lat0.to_radians().cos(), ky }
     }
     /// Metres from the SW corner, rounded to centimetres (keeps hashes stable).
     pub fn project(&self, (lat, lon): LatLon) -> (f64, f64) {
         let r = |v: f64| (v * 100.0).round() / 100.0;
-        (r((lon - self.lon0) * self.kx + SIZE_M / 2.0), r((lat - self.lat0) * self.ky + SIZE_M / 2.0))
+        (r((lon - self.lon0) * self.kx + self.size / 2.0), r((lat - self.lat0) * self.ky + self.size / 2.0))
     }
     /// Bounding box (south, west, north, east) of the neighbourhood square in degrees.
     pub fn bbox(&self) -> (f64, f64, f64, f64) {
-        let (dlat, dlon) = (SIZE_M / 2.0 / self.ky, SIZE_M / 2.0 / self.kx);
+        let (dlat, dlon) = (self.size / 2.0 / self.ky, self.size / 2.0 / self.kx);
         (self.lat0 - dlat, self.lon0 - dlon, self.lat0 + dlat, self.lon0 + dlon)
     }
 }
@@ -366,9 +373,9 @@ pub fn build_map(name: &str, osm: &Osm, proj: &Projection, region: &str, attribu
     let mut rep = BuildReport::default();
     let mut m = MapData {
         name: name.to_string(),
-        width: SIZE_M as f32,
-        height: SIZE_M as f32,
-        spawn: Vec2::new(300.0, 300.0),
+        width: proj.size as f32,
+        height: proj.size as f32,
+        spawn: Vec2::new((proj.size / 2.0) as f32, (proj.size / 2.0) as f32),
         buildings: vec![],
         roads: vec![],
         paths: vec![],
@@ -420,7 +427,7 @@ pub fn build_map(name: &str, osm: &Osm, proj: &Projection, region: &str, attribu
             classify_area(t),
         );
         if is_building {
-            let clipped = clip_polygon(ring, SIZE_M);
+            let clipped = clip_polygon(ring, proj.size);
             if clipped.len() < 3 || area_m2(&clipped) < 4.0 {
                 rep.buildings_dropped += 1;
                 continue;
@@ -437,7 +444,7 @@ pub fn build_map(name: &str, osm: &Osm, proj: &Projection, region: &str, attribu
             });
             rep.buildings += 1;
         } else if let Some(kind) = area_kind {
-            let clipped = clip_polygon(ring, SIZE_M);
+            let clipped = clip_polygon(ring, proj.size);
             if clipped.len() >= 3 && area_m2(&clipped) >= 4.0 {
                 m.areas.push(Area { kind, polygon: clipped.iter().map(|&p| v2(p)).collect() });
                 rep.areas += 1;
@@ -455,7 +462,7 @@ pub fn build_map(name: &str, osm: &Osm, proj: &Projection, region: &str, attribu
         let closed = w.geom.first() == w.geom.last() && w.geom.len() >= 4;
         if let Some(width) = waterway_width(&w.tags) {
             for quad in buffer_line(&line, width) {
-                let c = clip_polygon(&quad, SIZE_M);
+                let c = clip_polygon(&quad, proj.size);
                 if c.len() >= 3 {
                     m.areas.push(Area { kind: AreaKind::Water, polygon: c.iter().map(|&p| v2(p)).collect() });
                 }
@@ -465,7 +472,7 @@ pub fn build_map(name: &str, osm: &Osm, proj: &Projection, region: &str, attribu
         }
         let Some(lin) = classify_linear(&w.tags) else { continue };
         let _ = closed;
-        let pieces = clip_line(&line, SIZE_M);
+        let pieces = clip_line(&line, proj.size);
         if pieces.len() > 1 {
             rep.ways_split_by_clip += 1;
         }
@@ -481,12 +488,12 @@ pub fn build_map(name: &str, osm: &Osm, proj: &Projection, region: &str, attribu
         }
     }
 
-    m.spawn = pick_spawn(&m);
+    m.spawn = pick_spawn(&m, proj.size);
     (m, rep)
 }
 
 /// First free spot (not in a building/water, clear of roads) spiralling out from the centre.
-fn pick_spawn(m: &MapData) -> Vec2 {
+fn pick_spawn(m: &MapData, size: f64) -> Vec2 {
     let clear_of = |p: Pt| {
         m.roads.iter().chain(&m.railways).all(|w| {
             w.points.windows(2).all(|s| dist_to_seg(p, (s[0].x as f64, s[0].y as f64), (s[1].x as f64, s[1].y as f64)) > w.width as f64 / 2.0 + 1.0)
@@ -499,8 +506,8 @@ fn pick_spawn(m: &MapData) -> Vec2 {
                 point_in_poly(p, &f)
             })
     };
-    let c = SIZE_M / 2.0;
-    for r in (0..290).step_by(2) {
+    let c = size / 2.0;
+    for r in (0..(size / 2.0 - 10.0) as i32).step_by(2) {
         let n = (r / 2).max(1) * 8;
         for k in 0..n {
             let a = std::f64::consts::TAU * k as f64 / n as f64;

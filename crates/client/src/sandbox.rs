@@ -23,6 +23,11 @@ use crate::models::{self, Locomotion, ModelKind};
 use crate::ui::style::{text, INK, PANEL_BG, SMALL_SIZE, TEXT_SIZE, WARN};
 use crate::Settings;
 
+/// Side of the sandbox map when `--size` is not given, metres. The largest size in 200..800 m that met the
+/// budget in `docs/sandbox/audit.md` (cold load, p99 frame time, 60 s survival); `default_size_is_the_audited_one`
+/// pins it.
+pub const DEFAULT_MAP_SIZE_M: f32 = 800.0;
+
 /// Radius of the animal's footprint against walls, metres.
 const BODY_RADIUS: f32 = 0.15;
 const MIN_DISTANCE: f32 = 1.0;
@@ -102,7 +107,8 @@ fn gait_for(run: bool, sneak: bool) -> Gait {
 }
 
 pub fn run(settings: Settings, resolution: bevy::window::WindowResolution) -> ExitCode {
-    let mut map = match mapgen::load_bundled(&settings.map) {
+    let started = std::time::Instant::now();
+    let mut map = match mapgen::load_bundled_sized(&settings.map, mapgen::fill::DEFAULT_SEED, settings.size as f64, &settings.cache_dir) {
         Ok(m) => m,
         Err(e) => {
             eprintln!("pest_heist: --map {}: {e}", settings.map);
@@ -114,6 +120,7 @@ pub fn run(settings: Settings, resolution: bevy::window::WindowResolution) -> Ex
         return ExitCode::FAILURE;
     }
     map.build_index();
+    println!("sandbox: map {} m built in {:.0} ms", settings.size, started.elapsed().as_secs_f64() * 1000.0);
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window { title: "Pest Heist - sandbox".into(), resolution, ..default() }),
@@ -138,7 +145,7 @@ pub(crate) fn configure(app: &mut App, map: MapData, settings: Settings) {
         .init_resource::<crate::FrameStats>()
         .add_systems(
             Update,
-            (crate::quit_after_timer, crate::record_frame_time, crate::signal_ready, crate::shots::single_shot),
+            (crate::quit_after_timer, crate::record_frame_time, crate::signal_ready, crate::shots::single_shot, crate::scene::report_budget),
         )
         .add_systems(Last, crate::report_frame_times);
 }
@@ -150,7 +157,7 @@ impl Plugin for SandboxPlugin {
         let s = app.world().resource::<Settings>();
         let size = models::species_length_m(s.species.data_id());
         let view = SandboxView {
-            yaw: 0.0,
+            yaw: -s.heading.to_radians(),
             pitch: 0.22,
             distance: s.cam_distance.unwrap_or((size * 5.5).clamp(1.4, 4.5)).clamp(MIN_DISTANCE, 40.0),
             eye: (size * 0.65).clamp(0.2, 0.6),
@@ -177,8 +184,9 @@ pub(crate) fn spawn_world(
 
     let id = settings.species.data_id();
     let size = models::species_length_m(id);
-    let start = map.0.spawn;
-    let heading = MapVec2::new(0.0, 1.0);
+    let start = settings.at.map_or(map.0.spawn, |(x, y)| MapVec2::new(x, y));
+    let deg = settings.heading.to_radians();
+    let heading = MapVec2::new(deg.sin(), deg.cos());
     let at = Transform::from_translation(to_bevy(start, 0.0)).with_rotation(facing(heading));
     let Some(root) = models::spawn_model(&mut commands, &mut meshes, &mut mats, ModelKind::Species(id), size, at, "player animal")
     else {
@@ -533,6 +541,18 @@ mod tests {
             p = step_controller(&map, p, MapVec2::new(a.cos(), a.sin()), 5.0, 0.05);
             assert!(!map.is_blocked(p), "inside a wall at {p:?}");
         }
+    }
+
+    /// The default map size is the audited one, and `--size` changes it within the allowed range.
+    #[test]
+    fn default_size_is_the_audited_one() {
+        let p = |a: &[&str]| crate::parse_args(a.iter().map(|s| s.to_string()));
+        assert_eq!(DEFAULT_MAP_SIZE_M, 800.0, "update docs/sandbox/audit.md (Budget) with this");
+        assert_eq!(p(&["--sandbox"]).unwrap().size, DEFAULT_MAP_SIZE_M);
+        assert_eq!(p(&["--sandbox", "--size", "400"]).unwrap().size, 400.0);
+        assert!(p(&["--sandbox", "--size", "100"]).is_err());
+        assert!(p(&["--sandbox", "--size", "900"]).is_err());
+        assert!(p(&["--size", "400"]).is_err());
     }
 
     #[test]
