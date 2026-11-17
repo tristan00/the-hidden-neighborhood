@@ -8,7 +8,7 @@ Read `docs/VISION.md` first. This file documents the APIs that exist now and how
 |---|---|
 | `crates/sim` | Deterministic sim. **Zero dependencies** (enforced by `crates/sim/tests/purity.rs`): no engine, wall clock, OS randomness, file IO or `HashMap`. |
 | `crates/mapgen` | Produces `sim::map::MapData` from OSM: `load_bundled(name)` (offline, 6 bundled presets + `test-map`), `map_for_latlon(lat, lon, cache_dir)` (Overpass, cached). CLI `mapgen preview <name> out.png`. See `docs/maps/PROVENANCE.md`. No procedural fill yet. |
-| `crates/client` | Package and binary `pest_heist` (Bevy 0.20). Windowed game; `--headless` runs the scripted walk with no window. `--sandbox --map NAME --species S [--free-cam] [--debug]` (`sandbox.rs`) puts only the player's animal on the map: no sim/`Session`, client-side controller `step_controller`, F = free camera, F3 = debug overlay. |
+| `crates/client` | Package and binary `pest_heist` (Bevy 0.20). Windowed game; `--headless` runs the scripted walk with no window. `--sandbox --map NAME --species S [--free-cam] [--debug]` (`sandbox.rs`) puts only the player's animal on the map: no sim/`Session`, client-side controller `step_controller`, F = free camera (starts as a fly-over 9 m up, "FREE CAMERA" banner), F3 = debug overlay. `sandbox::configure` builds the plugin set for both `run` and the tests. |
 | `crates/replay` | Library + CLI `replay <log> [--map NAME]`; verifies every per-tick hash. |
 
 ## Sim API

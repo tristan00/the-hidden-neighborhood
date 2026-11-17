@@ -20,13 +20,17 @@ use sim::Gait;
 use crate::camera::FollowCamera;
 use crate::geom::to_bevy;
 use crate::models::{self, Locomotion, ModelKind};
-use crate::ui::style::{text, INK, PANEL_BG, SMALL_SIZE};
+use crate::ui::style::{text, INK, PANEL_BG, SMALL_SIZE, TEXT_SIZE, WARN};
 use crate::Settings;
 
 /// Radius of the animal's footprint against walls, metres.
 const BODY_RADIUS: f32 = 0.15;
 const MIN_DISTANCE: f32 = 1.0;
 const FREE_SPEED: f32 = 6.0;
+/// Where the free camera starts: this far behind the animal and this high, looking down at it, so
+/// switching it on visibly lifts the view off the follow orbit into a fly-over.
+const FREE_START_BACK: f32 = 7.0;
+const FREE_START_UP: f32 = 9.0;
 
 /// The map the animal walks on.
 #[derive(Resource)]
@@ -55,6 +59,10 @@ pub struct SandboxView {
 
 #[derive(Component)]
 struct DebugOverlay;
+
+/// The "FREE CAMERA" banner, shown whenever the free camera is on (with or without the overlay).
+#[derive(Component)]
+struct FreeCamBanner;
 
 /// Move from `pos` by `dir * speed * dt` (`dir` need not be unit length). Each axis is tried on its
 /// own, so the animal slides along walls; a step into a building, water or off the map is refused.
@@ -106,12 +114,25 @@ pub fn run(settings: Settings, resolution: bevy::window::WindowResolution) -> Ex
         return ExitCode::FAILURE;
     }
     map.build_index();
-    let exit = App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window { title: "Pest Heist - sandbox".into(), resolution, ..default() }),
-            ..default()
-        }))
-        .insert_resource(SandboxMap(map))
+    let mut app = App::new();
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window { title: "Pest Heist - sandbox".into(), resolution, ..default() }),
+        ..default()
+    }));
+    configure(&mut app, map, settings);
+    let exit = app.run();
+    match exit {
+        AppExit::Success => ExitCode::SUCCESS,
+        AppExit::Error(_) => ExitCode::FAILURE,
+    }
+}
+
+/// Everything the sandbox adds on top of Bevy's own plugins: the map, the settings, lighting, the
+/// sandbox itself and the shared `--quit-after` / `--screenshot` / frame-time systems. [`run`] and the
+/// tests both build the app through this, so the tests see exactly the plugin set the game runs.
+/// It deliberately adds no sim, session, AI, survival or main-game UI plugins.
+pub(crate) fn configure(app: &mut App, map: MapData, settings: Settings) {
+    app.insert_resource(SandboxMap(map))
         .insert_resource(settings)
         .add_plugins((crate::lighting::LightingPlugin, SandboxPlugin))
         .init_resource::<crate::FrameStats>()
@@ -119,12 +140,7 @@ pub fn run(settings: Settings, resolution: bevy::window::WindowResolution) -> Ex
             Update,
             (crate::quit_after_timer, crate::record_frame_time, crate::signal_ready, crate::shots::single_shot),
         )
-        .add_systems(Last, crate::report_frame_times)
-        .run();
-    match exit {
-        AppExit::Success => ExitCode::SUCCESS,
-        AppExit::Error(_) => ExitCode::FAILURE,
-    }
+        .add_systems(Last, crate::report_frame_times);
 }
 
 pub struct SandboxPlugin;
@@ -190,6 +206,22 @@ pub(crate) fn spawn_world(
         BackgroundColor(PANEL_BG),
         if view.debug { Visibility::Inherited } else { Visibility::Hidden },
         children![(Text::new(""), text(SMALL_SIZE, INK))],
+    ));
+    commands.spawn((
+        FreeCamBanner,
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(8.0),
+            width: Val::Percent(100.0),
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        if view.free_cam { Visibility::Inherited } else { Visibility::Hidden },
+        children![(
+            Node { padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)), ..default() },
+            BackgroundColor(PANEL_BG),
+            children![(Text::new(FREE_CAM_BANNER), text(TEXT_SIZE, WARN))],
+        )],
     ));
     println!(
         "sandbox: {} on {} ({:.0} x {:.0} m), free camera {}, debug {}",
@@ -282,8 +314,8 @@ fn camera(
     }
     if view.free_cam {
         if !*was_free {
-            // Start the fly-through from the follow view, lifted a little so the animal stays in sight.
-            t.translation += Vec3::Y * 0.5;
+            // Start the fly-through high above and behind the animal, looking down at it.
+            *t = free_start_pose(view.yaw, p.translation);
         }
         let (mut yaw, mut pitch, _) = t.rotation.to_euler(EulerRot::YXZ);
         if look {
@@ -314,6 +346,13 @@ fn camera(
     t.look_at(p.translation + Vec3::Y * view.eye, Vec3::Y);
 }
 
+/// The free camera's starting pose: `FREE_START_BACK` behind the animal (on the follow camera's
+/// side, `yaw`) and `FREE_START_UP` above it, looking at it.
+fn free_start_pose(yaw: f32, animal: Vec3) -> Transform {
+    let at = animal + Vec3::new(yaw.sin(), 0.0, yaw.cos()) * FREE_START_BACK + Vec3::Y * FREE_START_UP;
+    Transform::from_translation(at).looking_at(animal, Vec3::Y)
+}
+
 /// The follow camera's pose: orbiting the animal's head at `yaw`, `pitch` and `distance`.
 fn follow_pose(view: &SandboxView, animal: Vec3) -> Transform {
     let target = animal + Vec3::Y * view.eye;
@@ -324,10 +363,17 @@ fn follow_pose(view: &SandboxView, animal: Vec3) -> Transform {
     Transform::from_translation(at).looking_at(target, Vec3::Y)
 }
 
-/// The debug overlay's text: frames per second, the animal's map position and the map size.
-pub fn overlay_text(fps: f32, pos: MapVec2, map: &MapData, species: Species) -> String {
+const FREE_CAM_BANNER: &str = "FREE CAMERA  -  WASD fly, Space/Ctrl up/down, F returns";
+
+/// The debug overlay's text: frames per second, the animal's map position, the map size and the
+/// camera mode (with the free camera's height, so a fly-over is obvious).
+pub fn overlay_text(fps: f32, pos: MapVec2, map: &MapData, species: Species, free_cam: Option<Vec3>) -> String {
+    let cam = match free_cam {
+        Some(c) => format!("camera FREE, {:.1} m up", c.y),
+        None => "camera follow".to_string(),
+    };
     format!(
-        "{}  {:.0} fps\npos {:.1}, {:.1} m\nmap {:.0} x {:.0} m ({})",
+        "{}  {:.0} fps\npos {:.1}, {:.1} m\nmap {:.0} x {:.0} m ({})\n{cam}",
         species.data_id(),
         fps,
         pos.x,
@@ -338,16 +384,22 @@ pub fn overlay_text(fps: f32, pos: MapVec2, map: &MapData, species: Species) -> 
     )
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn update_overlay(
     time: Res<Time<Real>>,
     view: Res<SandboxView>,
     map: Res<SandboxMap>,
     settings: Res<Settings>,
     player: Query<&SandboxPlayer>,
+    cam: Query<&Transform, With<FollowCamera>>,
+    mut banner: Query<&mut Visibility, (With<FreeCamBanner>, Without<DebugOverlay>)>,
     mut root: Query<(&mut Visibility, &Children), With<DebugOverlay>>,
     mut texts: Query<&mut Text>,
     mut fps: Local<f32>,
 ) {
+    if let Ok(mut v) = banner.single_mut() {
+        *v = if view.free_cam { Visibility::Inherited } else { Visibility::Hidden };
+    }
     let (Ok((mut vis, kids)), Ok(p)) = (root.single_mut(), player.single()) else { return };
     *vis = if view.debug { Visibility::Inherited } else { Visibility::Hidden };
     if !view.debug {
@@ -357,7 +409,8 @@ fn update_overlay(
     *fps = if *fps == 0.0 { inst } else { *fps + (inst - *fps) * 0.1 };
     for kid in kids.iter() {
         if let Ok(mut t) = texts.get_mut(kid) {
-            t.0 = overlay_text(*fps, p.pos, &map.0, settings.species);
+            let free = view.free_cam.then(|| cam.single().map(|c| c.translation).unwrap_or(Vec3::ZERO));
+            t.0 = overlay_text(*fps, p.pos, &map.0, settings.species, free);
         }
     }
 }
@@ -367,29 +420,55 @@ mod tests {
     use super::*;
     use crate::models::Locomotion;
 
-    fn app(species: Species) -> App {
+    /// The sandbox app exactly as [`run`] builds it (through [`configure`]), with headless stand-ins
+    /// for `DefaultPlugins`, after `frames` updates.
+    fn app(species: Species, free_cam: bool, frames: usize) -> App {
         let mut s = Settings::test_defaults();
         s.sandbox = true;
         s.species = species;
+        s.free_cam = free_cam;
+        s.debug = true;
         let mut map = sim::map::test_map();
         map.build_index();
         let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), bevy::input::InputPlugin))
             .init_asset::<Mesh>()
-            .init_asset::<StandardMaterial>()
-            .insert_resource(s)
-            .insert_resource(SandboxMap(map))
-            .insert_resource(SandboxView { yaw: 0.0, pitch: 0.2, distance: 3.0, eye: 0.3, free_cam: false, debug: false })
-            .add_systems(Startup, spawn_world);
-        app.update();
+            .init_asset::<StandardMaterial>();
+        configure(&mut app, map, s);
+        for _ in 0..frames {
+            app.update();
+        }
         app
     }
 
-    /// The sandbox world holds the map, one camera and exactly one creature (the player's animal):
-    /// no sim, so no humans, pets, crew, cars or survival state exist.
+    /// The sandbox runs no sim and none of the main game's plugins, and after running for a while its
+    /// world holds the map, one camera and exactly one creature (the player's animal): no humans,
+    /// pets, crew, cars or survival state.
     #[test]
     fn sandbox_spawns_only_the_players_animal() {
-        let mut app = app(Species::Fox);
+        let mut app = app(Species::Fox, false, 10);
+        macro_rules! not_added {
+            ($($p:ty),* $(,)?) => {$(
+                assert!(!app.is_plugin_added::<$p>(), "the sandbox must not add {}", stringify!($p));
+            )*};
+        }
+        not_added!(
+            crate::session::SessionPlugin,
+            crate::knowledge::KnowledgePlugin,
+            crate::camera::CameraPlugin,
+            crate::input::InputPlugin,
+            crate::scene::ScenePlugin,
+            crate::animal::AnimalPlugin,
+            crate::gallery::GalleryPlugin,
+            crate::shots::ShotsPlugin,
+            crate::ui::UiPlugin,
+            crate::ui::humans::HumansPlugin,
+            crate::ui::survival::SurvivalUiPlugin,
+            crate::ui::crew::CrewUiPlugin,
+            crate::feel::FeelPlugin,
+            crate::audio::AudioFeelPlugin,
+        );
+        assert!(app.is_plugin_added::<SandboxPlugin>());
         let w = app.world_mut();
         assert!(w.get_resource::<crate::session::Session>().is_none(), "the sandbox must not run a sim session");
         assert!(w.get_resource::<crate::ui::humans::StagedTells>().is_none());
@@ -406,6 +485,27 @@ mod tests {
         for n in w.query::<&Name>().iter(w) {
             let n = n.as_str().to_lowercase();
             assert!(!banned.iter().any(|b| n.contains(b)), "unexpected entity '{n}'");
+        }
+    }
+
+    /// `--free-cam` lifts the camera into a fly-over well above the follow orbit and shows the banner;
+    /// without it the camera orbits close to the animal and the banner is hidden.
+    #[test]
+    fn free_cam_flies_above_and_shows_banner() {
+        for free in [false, true] {
+            let mut app = app(Species::Fox, free, 3);
+            let w = app.world_mut();
+            let animal = w.query_filtered::<&Transform, With<SandboxPlayer>>().single(w).unwrap().translation;
+            let cam = w.query_filtered::<&Transform, With<FollowCamera>>().single(w).unwrap().translation;
+            let banner = *w.query_filtered::<&Visibility, With<FreeCamBanner>>().single(w).unwrap();
+            let up = cam.y - animal.y;
+            if free {
+                assert!((up - FREE_START_UP).abs() < 0.5, "free camera is {up} m up");
+                assert_eq!(banner, Visibility::Inherited);
+            } else {
+                assert!(up < 3.0, "follow camera is {up} m up");
+                assert_eq!(banner, Visibility::Hidden);
+            }
         }
     }
 
@@ -438,8 +538,11 @@ mod tests {
     #[test]
     fn overlay_shows_fps_position_and_map_size() {
         let map = sim::map::test_map();
-        let t = overlay_text(59.6, MapVec2::new(12.34, 5.0), &map, Species::Raccoon);
+        let t = overlay_text(59.6, MapVec2::new(12.34, 5.0), &map, Species::Raccoon, None);
         assert!(t.contains("60 fps") && t.contains("12.3, 5.0") && t.contains(&format!("{:.0} x {:.0}", map.width, map.height)));
+        assert!(t.contains("camera follow"));
+        let t = overlay_text(60.0, MapVec2::new(1.0, 1.0), &map, Species::Raccoon, Some(Vec3::new(0.0, 9.04, 0.0)));
+        assert!(t.contains("camera FREE, 9.0 m up"), "{t}");
     }
 
     #[test]
