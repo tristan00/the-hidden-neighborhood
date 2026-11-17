@@ -257,7 +257,12 @@ pub fn run(settings: Settings, resolution: bevy::window::WindowResolution) -> Ex
     println!("sandbox: map {:.0} m built in {:.0} ms", map.width, started.elapsed().as_secs_f64() * 1000.0);
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(Window { title: "Pest Heist - sandbox".into(), resolution, ..default() }),
+        primary_window: Some(Window {
+            title: "Pest Heist - sandbox".into(),
+            resolution,
+            present_mode: if settings.no_vsync { bevy::window::PresentMode::AutoNoVsync } else { default() },
+            ..default()
+        }),
         ..default()
     }));
     let style = settings.style.clone();
@@ -302,14 +307,14 @@ impl Plugin for SandboxPlugin {
         let size = models::species_length_m(s.species.data_id());
         let view = SandboxView {
             yaw: -s.heading.to_radians(),
-            pitch: if s.overhead { OVERHEAD_PITCH } else { 0.22 },
+            pitch: if s.overhead { OVERHEAD_PITCH } else { s.cam_pitch.map_or(0.22, |d| d.to_radians().clamp(0.02, 1.35)) },
             max_distance: if s.overhead { OVERHEAD_MAX_DISTANCE } else { MAX_DISTANCE },
             max_pitch: if s.overhead { OVERHEAD_PITCH } else { MAX_PITCH },
             distance: s
                 .cam_distance
                 .unwrap_or(if s.overhead { OVERHEAD_DEFAULT_DISTANCE } else { (size * 5.5).clamp(1.4, 4.5) })
                 .clamp(MIN_DISTANCE, if s.overhead { OVERHEAD_MAX_DISTANCE } else { MAX_DISTANCE }),
-            eye: (size * 0.65).clamp(0.2, 0.6),
+            eye: s.cam_eye.unwrap_or((size * 0.65).clamp(0.2, 0.6)),
             free_cam: s.free_cam,
             debug: s.debug,
         };

@@ -168,8 +168,10 @@ struct SkyMats {
 
 const DOME_RADIUS: f32 = 900.0;
 
-/// A gradient dome that follows the camera, plus a sun and a moon disc.
-fn spawn_sky(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
+/// The sky dome: horizon colour at the bottom, `zenith` times the horizon colour at the top (0.38 grey is the
+/// original dome). The material's base colour is the horizon colour; these vertex colours shade it.
+fn dome_mesh(zenith: Color) -> Mesh {
+    let z = zenith.to_linear();
     let mut g = Geo::default();
     let steps = 10;
     let ring = |i: i32| {
@@ -178,11 +180,17 @@ fn spawn_sky(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
     };
     for i in 0..steps {
         let ((r0, y0, a0), (r1, y1, _)) = (ring(i), ring(i + 1));
-        // Horizon colour at the bottom, deeper towards the zenith.
-        let f = 1.0 - 0.62 * (a0.max(0.0) / std::f32::consts::FRAC_PI_2).powf(0.55);
-        g.colour(Color::linear_rgb(f, f, f));
+        let k = 0.62 / (1.0 - 0.38) * (a0.max(0.0) / std::f32::consts::FRAC_PI_2).powf(0.55);
+        let f = |zc: f32| 1.0 - (1.0 - zc) * k;
+        g.colour(Color::linear_rgb(f(z.red), f(z.green), f(z.blue)));
         g.lathe(Vec3::ZERO, &[(r0, y0), (r1, y1)], 24);
     }
+    g.into_mesh()
+}
+
+/// A gradient dome that follows the camera, plus a sun and a moon disc.
+fn spawn_sky(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
+    let dome_geo = dome_mesh(Color::linear_rgb(0.38, 0.38, 0.38));
     let unlit = |base: Color| StandardMaterial {
         base_color: base,
         unlit: true,
@@ -191,7 +199,7 @@ fn spawn_sky(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats:
         ..default()
     };
     let (dome, sun, moon) = (mats.add(unlit(Color::BLACK)), mats.add(unlit(Color::WHITE)), mats.add(unlit(Color::WHITE)));
-    commands.spawn((SkyDome, NotShadowCaster, Mesh3d(meshes.add(g.into_mesh())), MeshMaterial3d(dome.clone()), Transform::default()));
+    commands.spawn((SkyDome, NotShadowCaster, Mesh3d(meshes.add(dome_geo)), MeshMaterial3d(dome.clone()), Transform::default()));
     let disc = meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap());
     commands.spawn((SunDisc, NotShadowCaster, Mesh3d(disc.clone()), MeshMaterial3d(sun.clone()), Transform::default()));
     commands.spawn((MoonDisc, NotShadowCaster, Mesh3d(disc), MeshMaterial3d(moon.clone()), Transform::default()));
@@ -222,8 +230,20 @@ fn update_sky(
     mut moon: Query<(&mut Transform, &mut Visibility), (With<MoonDisc>, Without<SkyDome>, Without<SunDisc>, Without<Stars>)>,
     mut stars: Query<&mut Transform, (With<Stars>, Without<SkyDome>, Without<SunDisc>, Without<MoonDisc>)>,
     style: Option<Res<ActiveStyle>>,
+    dome_handle: Query<&Mesh3d, With<SkyDome>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut dome_style: Local<&'static str>,
 ) {
     let (Some(h), Ok(cam)) = (handles, cam.single()) else { return };
+    // The dome's top colour is part of the style: rebuild its vertex colours when the style changes.
+    if let (Some(st), Ok(m)) = (style.as_ref(), dome_handle.single()) {
+        if *dome_style != st.0.id {
+            *dome_style = st.0.id;
+            if let Some(mut mesh) = meshes.get_mut(&m.0) {
+                *mesh = dome_mesh(st.0.palette.sky_zenith);
+            }
+        }
+    }
     let s = styled(tod.hour, style.as_deref());
     let at = cam.translation;
     if let Ok(mut t) = dome.single_mut() {

@@ -55,7 +55,11 @@ const MIN_DISTANCE: f32 = 1.0;
 
 pub(crate) fn spawn_camera(mut commands: Commands) {
     commands.spawn((
-        Camera3d::default(),
+        Camera3d {
+            // The style post pass reads the depth buffer as a texture.
+            depth_texture_usages: (bevy::render::render_resource::TextureUsages::RENDER_ATTACHMENT | bevy::render::render_resource::TextureUsages::TEXTURE_BINDING).into(),
+            ..default()
+        },
         Projection::Perspective(PerspectiveProjection { fov: 1.0, near: 0.05, ..default() }),
         Transform::from_xyz(100.0, 1.0, -50.0),
         // Distance haze gives the street depth; its colour follows the sky (see `lighting.rs`).
