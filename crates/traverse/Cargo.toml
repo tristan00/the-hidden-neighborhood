@@ -1,0 +1,12 @@
+[package]
+name = "traverse"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Deliberately engine-free: depends only on `sim`. Deterministic: no clock, no OS randomness, no HashMap.
+[dependencies]
+sim = { path = "../sim" }
+
+[dev-dependencies]
+mapgen = { path = "../mapgen" }

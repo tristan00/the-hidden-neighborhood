@@ -72,6 +72,15 @@ impl Session {
     /// Build the session for this launch (a fresh run, a menu-chosen place, or a log to replay).
     pub fn new(settings: &Settings) -> Result<Session, String> {
         let (map, config, replay, note, log_path) = start_run(settings)?;
+        println!(
+            "map loaded: {} ({:.0} x {:.0} m, {} buildings, {} roads, fingerprint {:016x})",
+            map.name,
+            map.width,
+            map.height,
+            map.buildings.len(),
+            map.roads.len(),
+            map.content_hash()
+        );
         let sim = Sim::new(config, map).map_err(|e| e.to_string())?;
         let spawn = sim.map().spawn;
         let rec = Recorder::new(sim).expect("fresh sim starts at tick 0");

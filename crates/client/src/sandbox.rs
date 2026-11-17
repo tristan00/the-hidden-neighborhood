@@ -132,19 +132,26 @@ fn gait_for(run: bool, sneak: bool) -> Gait {
 
 pub fn run(settings: Settings, resolution: bevy::window::WindowResolution) -> ExitCode {
     let started = std::time::Instant::now();
-    let mut map = match mapgen::load_bundled_sized(&settings.map, mapgen::fill::DEFAULT_SEED, settings.size as f64, &settings.cache_dir) {
+    let built = match settings.bbox {
+        Some(b) => {
+            println!("sandbox: bbox {:.6},{:.6},{:.6},{:.6}", b.0, b.1, b.2, b.3);
+            mapgen::load_area(b, mapgen::fill::DEFAULT_SEED, &settings.cache_dir)
+        }
+        None => mapgen::load_bundled_sized(&settings.map, mapgen::fill::DEFAULT_SEED, settings.size as f64, &settings.cache_dir),
+    };
+    let mut map = match built {
         Ok(m) => m,
         Err(e) => {
-            eprintln!("pest_heist: --map {}: {e}", settings.map);
+            eprintln!("pest_heist: sandbox map: {e}");
             return ExitCode::FAILURE;
         }
     };
     if let Err(e) = map.validate() {
-        eprintln!("pest_heist: map '{}' is invalid: {e}", settings.map);
+        eprintln!("pest_heist: map '{}' is invalid: {e}", map.name);
         return ExitCode::FAILURE;
     }
     map.build_index();
-    println!("sandbox: map {} m built in {:.0} ms", settings.size, started.elapsed().as_secs_f64() * 1000.0);
+    println!("sandbox: map {:.0} m built in {:.0} ms", map.width, started.elapsed().as_secs_f64() * 1000.0);
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window { title: "Pest Heist - sandbox".into(), resolution, ..default() }),

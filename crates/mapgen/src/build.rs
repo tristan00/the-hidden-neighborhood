@@ -386,6 +386,10 @@ pub fn build_map(name: &str, osm: &Osm, proj: &Projection, region: &str, attribu
         areas: vec![],
         fences: vec![],
         props: vec![],
+        openings: vec![],
+        drainpipes: vec![],
+        trees: vec![],
+        roof_links: vec![],
         index: Default::default(),
     };
     let pj = |g: &[LatLon]| -> Vec<Pt> {
@@ -437,11 +441,7 @@ pub fn build_map(name: &str, osm: &Osm, proj: &Projection, region: &str, attribu
             }
             let (kind, guessed) = classify_building(t, area_m2(&clipped));
             rep.building_kind_guessed_house += guessed as usize;
-            m.buildings.push(Building {
-                kind,
-                footprint: clipped.iter().map(|&p| v2(p)).collect(),
-                height: building_height(t, kind),
-            });
+            m.buildings.push(Building::new(kind, clipped.iter().map(|&p| v2(p)).collect(), building_height(t, kind)));
             rep.buildings += 1;
         } else if let Some(kind) = area_kind {
             let clipped = clip_polygon(ring, proj.size);

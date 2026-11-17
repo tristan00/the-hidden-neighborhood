@@ -62,6 +62,8 @@ mod tests {
             stress: 0,
             shots: Vec::new(),
             presses: Vec::new(),
+            bbox: None,
+            menu_script: None,
         };
         run(&s).unwrap();
         let log = replay::load_log(path.to_str().unwrap()).unwrap();

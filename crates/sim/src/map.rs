@@ -44,6 +44,46 @@ pub struct Building {
     pub footprint: Vec<Vec2>,
     /// Roof height in metres.
     pub height: f32,
+    /// What the walls are made of: decides whether claws grip.
+    pub wall: WallKind,
+}
+
+/// Wall material. Rough walls can be climbed by a light clawed animal, smooth ones never.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WallKind {
+    Brick,
+    Stone,
+    Concrete,
+    Glass,
+    Metal,
+    Wood,
+    Plaster,
+}
+
+impl WallKind {
+    /// Brick, stone, wood and plaster give a grip; glass, metal and concrete do not.
+    pub fn is_rough(self) -> bool {
+        matches!(self, WallKind::Brick | WallKind::Stone | WallKind::Wood | WallKind::Plaster)
+    }
+}
+
+impl BuildingKind {
+    /// The wall material a building of this kind gets when nothing says otherwise.
+    pub fn default_wall(self) -> WallKind {
+        match self {
+            BuildingKind::House | BuildingKind::Terrace | BuildingKind::Restaurant | BuildingKind::School => WallKind::Brick,
+            BuildingKind::Apartments | BuildingKind::Garage | BuildingKind::Other => WallKind::Concrete,
+            BuildingKind::Shop => WallKind::Glass,
+            BuildingKind::Shed => WallKind::Wood,
+        }
+    }
+}
+
+impl Building {
+    /// A building with the default wall for its kind.
+    pub fn new(kind: BuildingKind, footprint: Vec<Vec2>, height: f32) -> Building {
+        Building { kind, footprint, height, wall: kind.default_wall() }
+    }
 }
 
 /// A road or path: a polyline with a width. Roads carry traffic, paths are footpaths.
@@ -71,6 +111,123 @@ pub struct Area {
 pub struct Fence {
     pub points: Vec<Vec2>,
     pub height: f32,
+    pub material: FenceMaterial,
+    /// Width of the top in cm; 0 = nothing to walk on.
+    pub top_width_cm: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FenceMaterial {
+    Wood,
+    Metal,
+    ChainLink,
+    Brick,
+    Stone,
+    Hedge,
+}
+
+impl FenceMaterial {
+    /// Default top width in cm: board cap 9, brick and stone 22, rail 3, mesh and hedge none.
+    pub fn default_top_width_cm(self) -> f32 {
+        match self {
+            FenceMaterial::Wood => 9.0,
+            FenceMaterial::Brick | FenceMaterial::Stone => 22.0,
+            FenceMaterial::Metal => 3.0,
+            FenceMaterial::ChainLink | FenceMaterial::Hedge => 0.0,
+        }
+    }
+}
+
+impl Fence {
+    /// A wooden board fence (the behaviour before fences had materials).
+    pub fn new(points: Vec<Vec2>, height: f32) -> Fence {
+        Fence::of(points, height, FenceMaterial::Wood)
+    }
+
+    pub fn of(points: Vec<Vec2>, height: f32, material: FenceMaterial) -> Fence {
+        Fence { points, height, material, top_width_cm: material.default_top_width_cm() }
+    }
+
+    /// Length of the polyline in metres.
+    pub fn length(&self) -> f32 {
+        self.points.windows(2).map(|s| ((s[1].x - s[0].x).powi(2) + (s[1].y - s[0].y).powi(2)).sqrt()).sum()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpeningKind {
+    /// Open gate or missing panel: the full height of the fence.
+    Gap,
+    /// A hole in or under a fence.
+    Hole,
+}
+
+/// A cut in fence `fence`, from `s0` to `s1` metres along its polyline, between `bottom_cm` and
+/// `top_cm` above the ground.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Opening {
+    pub fence: u32,
+    pub s0: f32,
+    pub s1: f32,
+    pub bottom_cm: f32,
+    pub top_cm: f32,
+    pub kind: OpeningKind,
+}
+
+impl Opening {
+    pub fn width_cm(&self) -> f32 {
+        (self.s1 - self.s0) * 100.0
+    }
+    pub fn height_cm(&self) -> f32 {
+        self.top_cm - self.bottom_cm
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PipeMaterial {
+    Pvc,
+    CastIron,
+}
+
+/// A drainpipe running from the ground up to the eave of `building`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Drainpipe {
+    pub pos: Vec2,
+    pub building: u32,
+    pub top_m: f32,
+    pub diameter_cm: f32,
+    pub material: PipeMaterial,
+}
+
+impl Drainpipe {
+    /// The heaviest animal its brackets hold.
+    pub fn load_kg(&self) -> f32 {
+        match self.material {
+            PipeMaterial::Pvc => 8.0,
+            PipeMaterial::CastIron => 40.0,
+        }
+    }
+}
+
+/// Climbing data for the `Prop::Tree` at index `prop`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tree {
+    pub prop: u32,
+    pub height_m: f32,
+    pub trunk_radius_m: f32,
+    pub crown_radius_m: f32,
+    pub lowest_branch_m: f32,
+}
+
+/// An alley crossing between two roofs; `from` and `to` are points on the facing eaves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoofLink {
+    pub a: u32,
+    pub b: u32,
+    pub from: Vec2,
+    pub to: Vec2,
+    pub gap_m: f32,
+    pub dz: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +274,11 @@ pub struct MapData {
     pub areas: Vec<Area>,
     pub fences: Vec<Fence>,
     pub props: Vec<Prop>,
+    /// Holes and gaps in fences.
+    pub openings: Vec<Opening>,
+    pub drainpipes: Vec<Drainpipe>,
+    pub trees: Vec<Tree>,
+    pub roof_links: Vec<RoofLink>,
     /// Optional acceleration structure for `is_blocked`; see [`MapData::build_index`]. Ignored by `==`.
     pub index: ObstacleIndex,
 }
@@ -310,6 +472,49 @@ impl MapData {
                 return bad(format!("prop {i}: position out of bounds"));
             }
         }
+        for (i, f) in self.fences.iter().enumerate() {
+            if !(f.top_width_cm.is_finite() && f.top_width_cm >= 0.0) {
+                return bad(format!("fence {i}: top_width_cm must be >= 0"));
+            }
+        }
+        for (i, o) in self.openings.iter().enumerate() {
+            let Some(f) = self.fences.get(o.fence as usize) else {
+                return bad(format!("opening {i}: fence {} does not exist", o.fence));
+            };
+            if !(o.s0.is_finite() && o.s1.is_finite() && 0.0 <= o.s0 && o.s0 < o.s1 && o.s1 <= f.length() + 1e-3) {
+                return bad(format!("opening {i}: s0..s1 must lie inside its fence"));
+            }
+            if !(o.bottom_cm.is_finite() && o.top_cm.is_finite() && 0.0 <= o.bottom_cm && o.bottom_cm < o.top_cm) {
+                return bad(format!("opening {i}: needs 0 <= bottom_cm < top_cm"));
+            }
+            if o.top_cm > f.height * 100.0 + 1e-3 {
+                return bad(format!("opening {i}: taller than its fence"));
+            }
+        }
+        for (i, d) in self.drainpipes.iter().enumerate() {
+            if !ok_pt(&d.pos) || d.building as usize >= self.buildings.len() {
+                return bad(format!("drainpipe {i}: position out of bounds or building missing"));
+            }
+            if !(d.top_m.is_finite() && d.top_m > 0.0 && d.diameter_cm.is_finite() && d.diameter_cm > 0.0) {
+                return bad(format!("drainpipe {i}: top_m and diameter_cm must be positive"));
+            }
+        }
+        for (i, t) in self.trees.iter().enumerate() {
+            if self.props.get(t.prop as usize).map(|p| p.kind) != Some(PropKind::Tree) {
+                return bad(format!("tree {i}: prop {} is not a tree", t.prop));
+            }
+            let ok = [t.height_m, t.trunk_radius_m, t.crown_radius_m, t.lowest_branch_m].iter().all(|v| v.is_finite() && *v > 0.0);
+            if !ok || t.lowest_branch_m >= t.height_m {
+                return bad(format!("tree {i}: sizes must be positive and the lowest branch below the top"));
+            }
+        }
+        for (i, r) in self.roof_links.iter().enumerate() {
+            let n = self.buildings.len() as u32;
+            let numbers_ok = finite(&r.from) && finite(&r.to) && r.gap_m.is_finite() && r.dz.is_finite() && r.gap_m >= 0.0;
+            if !numbers_ok || r.a >= n || r.b >= n {
+                return bad(format!("roof link {i}: bad buildings or non-finite numbers"));
+            }
+        }
         if !ok_pt(&self.spawn) || self.is_blocked(self.spawn) {
             return bad("spawn is out of bounds or inside a building/water".to_string());
         }
@@ -335,6 +540,7 @@ impl MapData {
         h.write_u64(self.buildings.len() as u64);
         for b in &self.buildings {
             h.write_u8(b.kind as u8);
+            h.write_u8(b.wall as u8);
             h.write_f32(b.height);
             h.write_u64(b.footprint.len() as u64);
             b.footprint.iter().for_each(|p| pt(&mut h, p));
@@ -356,6 +562,8 @@ impl MapData {
         h.write_u64(self.fences.len() as u64);
         for f in &self.fences {
             h.write_f32(f.height);
+            h.write_u8(f.material as u8);
+            h.write_f32(f.top_width_cm);
             h.write_u64(f.points.len() as u64);
             f.points.iter().for_each(|p| pt(&mut h, p));
         }
@@ -363,6 +571,34 @@ impl MapData {
         for p in &self.props {
             h.write_u8(p.kind as u8);
             pt(&mut h, &p.pos);
+        }
+        h.write_u64(self.openings.len() as u64);
+        for o in &self.openings {
+            h.write_u64(o.fence as u64);
+            [o.s0, o.s1, o.bottom_cm, o.top_cm].iter().for_each(|v| h.write_f32(*v));
+            h.write_u8(o.kind as u8);
+        }
+        h.write_u64(self.drainpipes.len() as u64);
+        for d in &self.drainpipes {
+            pt(&mut h, &d.pos);
+            h.write_u64(d.building as u64);
+            h.write_f32(d.top_m);
+            h.write_f32(d.diameter_cm);
+            h.write_u8(d.material as u8);
+        }
+        h.write_u64(self.trees.len() as u64);
+        for t in &self.trees {
+            h.write_u64(t.prop as u64);
+            [t.height_m, t.trunk_radius_m, t.crown_radius_m, t.lowest_branch_m].iter().for_each(|v| h.write_f32(*v));
+        }
+        h.write_u64(self.roof_links.len() as u64);
+        for r in &self.roof_links {
+            h.write_u64(r.a as u64);
+            h.write_u64(r.b as u64);
+            pt(&mut h, &r.from);
+            pt(&mut h, &r.to);
+            h.write_f32(r.gap_m);
+            h.write_f32(r.dz);
         }
         h.finish()
     }
@@ -375,11 +611,7 @@ fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<Vec2> {
 /// The hand-made 200 m x 200 m test neighbourhood: a main road and a side street, six houses
 /// with yards and fences, a corner shop, a park with a pond, a footpath, bins and lamps.
 pub fn test_map() -> MapData {
-    let house = |x0, y0, x1, y1| Building {
-        kind: BuildingKind::House,
-        footprint: rect(x0, y0, x1, y1),
-        height: 7.0,
-    };
+    let house = |x0, y0, x1, y1| Building::new(BuildingKind::House, rect(x0, y0, x1, y1), 7.0);
     let yard = |x0, y0, x1, y1| Area { kind: AreaKind::Yard, polygon: rect(x0, y0, x1, y1) };
     let bin = |x, y| Prop { kind: PropKind::Bin, pos: Vec2::new(x, y) };
     MapData {
@@ -396,16 +628,8 @@ pub fn test_map() -> MapData {
             house(20.0, 116.0, 34.0, 130.0),
             house(44.0, 116.0, 58.0, 130.0),
             house(130.0, 116.0, 144.0, 130.0),
-            Building {
-                kind: BuildingKind::Shop,
-                footprint: rect(160.0, 116.0, 180.0, 132.0),
-                height: 5.0,
-            },
-            Building {
-                kind: BuildingKind::Shed,
-                footprint: rect(24.0, 56.0, 28.0, 60.0),
-                height: 2.5,
-            },
+            Building::new(BuildingKind::Shop, rect(160.0, 116.0, 180.0, 132.0), 5.0),
+            Building::new(BuildingKind::Shed, rect(24.0, 56.0, 28.0, 60.0), 2.5),
         ],
         roads: vec![
             Way { points: vec![Vec2::new(0.0, 100.0), Vec2::new(200.0, 100.0)], width: 8.0 },
@@ -436,10 +660,14 @@ pub fn test_map() -> MapData {
             },
         ],
         fences: vec![
-            Fence { points: vec![Vec2::new(16.0, 40.0), Vec2::new(62.0, 40.0), Vec2::new(62.0, 68.0)], height: 1.8 },
-            Fence { points: vec![Vec2::new(126.0, 40.0), Vec2::new(148.0, 40.0), Vec2::new(148.0, 68.0)], height: 1.2 },
+            Fence::new(vec![Vec2::new(16.0, 40.0), Vec2::new(62.0, 40.0), Vec2::new(62.0, 68.0)], 1.8),
+            Fence::new(vec![Vec2::new(126.0, 40.0), Vec2::new(148.0, 40.0), Vec2::new(148.0, 68.0)], 1.2),
         ],
         index: Default::default(),
+        openings: Vec::new(),
+        drainpipes: Vec::new(),
+        trees: Vec::new(),
+        roof_links: Vec::new(),
         props: vec![
             bin(36.0, 72.0),
             bin(60.0, 72.0),

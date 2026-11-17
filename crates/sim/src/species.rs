@@ -193,6 +193,8 @@ pub struct SpeciesDef {
     pub speed: Speed,
     pub carry_kg: f32,
     pub squeeze_cm: f32,
+    /// Take-off speed of an adult in good condition, m/s (see docs/sandbox/traversal.md).
+    pub jump_ms: f32,
     pub abilities: Vec<Ability>,
     pub shelters: Vec<Shelter>,
     pub human_stance: Stance,
@@ -345,6 +347,9 @@ impl SpeciesDb {
             if !(s.flight_m >= 0.0) {
                 return bad(format!("{id}: flight_m must be >= 0"));
             }
+            if !(s.jump_ms > 0.5 && s.jump_ms < 6.0) {
+                return bad(format!("{id}: jump_ms must be between 0.5 and 6"));
+            }
             if s.diet.is_empty() {
                 return bad(format!("{id}: no diet"));
             }
@@ -480,7 +485,7 @@ fn parse_species(v: &Value) -> Result<SpeciesDef, SpeciesError> {
         "Species",
         &[
             "id", "name", "kind", "regions", "active", "diet", "senses", "size", "speed", "carry_kg",
-            "squeeze_cm", "abilities", "shelters", "humans", "pets", "tricks", "regard",
+            "squeeze_cm", "jump_ms", "abilities", "shelters", "humans", "pets", "tricks", "regard",
         ],
     )?;
     let id = string(v, "Species", "id")?;
@@ -534,6 +539,7 @@ fn parse_species(v: &Value) -> Result<SpeciesDef, SpeciesError> {
         },
         carry_kg: num(v, c, "carry_kg")? as f32,
         squeeze_cm: num(v, c, "squeeze_cm")? as f32,
+        jump_ms: num(v, c, "jump_ms")? as f32,
         abilities: variants(v, c, "abilities", Ability::parse)?,
         shelters: variants(v, c, "shelters", Shelter::parse)?,
         human_stance: variant(humans, &hc, "stance", Stance::parse)?,
@@ -672,6 +678,8 @@ mod tests {
         assert!(with("abilities: [Climb, Dig, Squeeze, Swim, OpenLids]", "abilities: [Climb, Fly]").is_err());
         assert!(with("abilities: [Fly, Squeeze],\n            shelters: [BuildingLedge, RoofVoid, Bridge]", "abilities: [Squeeze],\n            shelters: [BuildingLedge, RoofVoid, Bridge]").is_err());
         assert!(with("carry_kg: 1.5, squeeze_cm: 10.0", "carry_kg: 9.0, squeeze_cm: 10.0").is_err());
+        assert!(with("squeeze_cm: 10.0, jump_ms: 3.0", "squeeze_cm: 10.0, jump_ms: 9.0").is_err());
+        assert!(with("squeeze_cm: 10.0, jump_ms: 3.0,", "squeeze_cm: 10.0,").is_err(), "jump_ms is required");
     }
 
     #[test]
