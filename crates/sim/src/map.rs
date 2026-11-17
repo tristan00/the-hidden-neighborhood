@@ -4,6 +4,14 @@
 use crate::core::hash::Hasher;
 use crate::core::SimError;
 
+mod surface;
+pub use surface::{
+    dist_to_way, door_of, is_rectangle, kerb_runs, outset, pitched_roof, prop_yaw, roof_height, signed_area, surface_height, vary, Door,
+    PitchedRoof, Surface, SurfaceKind, WayKind, ASPHALT_TOP, DECK_SIZE, DECK_TOP, FENCE_TOP_HALF_WIDTH, GRASS_TOP, KERB_HALF_WIDTH,
+    KERB_TOP, PATH_EDGE_EXTRA, PATH_EDGE_TOP, PATH_TOP, PAVEMENT_EXTRA, PAVEMENT_TOP, RAIL_MIN_WIDTH, RAIL_TOP, ROOF_EAVE_DROP,
+    ROOF_OVERHANG, STEP_HALF_ALONG, STEP_HALF_OUT, STEP_OUT, STEP_TOP,
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Vec2 {
     pub x: f32,
@@ -125,6 +133,9 @@ pub struct ObstacleGrid {
     cells: Vec<Vec<u32>>,
     buildings: usize,
     areas: usize,
+    /// Roads, paths, alleys, railways, fences and props: the surface grid is stale if these change.
+    other_counts: [usize; 6],
+    surf: surface::SurfaceGrid,
 }
 
 const LAKE_BIT: u32 = 1 << 31;
@@ -160,12 +171,16 @@ impl ObstacleGrid {
                 add(LAKE_BIT | i as u32, &a.polygon);
             }
         }
-        ObstacleGrid { w, h, cells, buildings: map.buildings.len(), areas: map.areas.len() }
+        ObstacleGrid { w, h, cells, buildings: map.buildings.len(), areas: map.areas.len(), other_counts: Self::counts(map), surf: surface::SurfaceGrid::build(map, GRID_CELL_M, w, h) }
+    }
+
+    fn counts(map: &MapData) -> [usize; 6] {
+        [map.roads.len(), map.paths.len(), map.alleys.len(), map.railways.len(), map.fences.len(), map.props.len()]
     }
 
     /// Whether the index was built for a map of this shape.
     fn matches(&self, map: &MapData) -> bool {
-        self.buildings == map.buildings.len() && self.areas == map.areas.len()
+        self.buildings == map.buildings.len() && self.areas == map.areas.len() && self.other_counts == Self::counts(map)
     }
 
     fn blocked(&self, map: &MapData, p: Vec2) -> bool {
@@ -184,6 +199,13 @@ impl ObstacleGrid {
 /// Holder for the optional [`ObstacleGrid`]: cloned with the map, never compared.
 #[derive(Clone, Debug, Default)]
 pub struct ObstacleIndex(Option<std::sync::Arc<ObstacleGrid>>);
+
+impl ObstacleIndex {
+    /// The surface feature grid, if built for a map of this shape.
+    fn surface_grid(&self, map: &MapData) -> Option<&surface::SurfaceGrid> {
+        self.0.as_ref().filter(|g| g.matches(map)).map(|g| &g.surf)
+    }
+}
 
 impl PartialEq for ObstacleIndex {
     fn eq(&self, _: &ObstacleIndex) -> bool {
@@ -226,6 +248,11 @@ impl MapData {
         !self.in_bounds(p)
             || self.buildings.iter().any(|b| point_in_polygon(p, &b.footprint))
             || self.areas.iter().any(|a| a.kind == AreaKind::Water && point_in_polygon(p, &a.polygon))
+    }
+
+    /// Whether uild_index has been called for the map as it is now.
+    pub fn index_ready(&self) -> bool {
+        self.index.0.as_ref().is_some_and(|g| g.matches(self))
     }
 
     /// Build the grid that makes `is_blocked` independent of how many buildings the map has. Call it once
