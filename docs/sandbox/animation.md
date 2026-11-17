@@ -57,7 +57,7 @@ impulse sized so its peak is `landing(v).peak`, and a heavy body's spring is slo
 | Test | What it checks |
 |---|---|
 | `gait_frequency_stride_and_jump_crouch_follow_age_and_body_condition` | fat adult / lean adult / lean juvenile raccoons: stride, duty, cadence, cadence ceiling, jump crouch, windup time, landing squash differ as their traits imply; Biscuit vs Pip |
-| `planted_paws_do_not_slide_at_walk_and_run` | all five roster animals at their own walk and run speeds, 6 s each: the worst paw drag over one contact is well under 10 % of the stride (measured 0 to 0.2 %) |
+| `planted_paws_do_not_slide_at_walk_and_run` | all five roster animals at their own walk and run speeds, 6 s each: the worst paw drag over one contact is under 10 % of the stride (measured 0 to 4.3 %, the 4.3 on the rat, whose legs are 2 cm) |
 | `planted_paws_do_not_slide_while_climbing_or_balancing` | the same on a wall and on a fence top |
 | `every_pose_keeps_the_paws_on_their_surface_and_never_inside_it` | every roster animal in every state on ground, fence top, wall, thin pipe and thick trunk, 10 s each (about 30,000 poses): no paw inside or below the surface (1 mm tolerance); a planted paw within 2 cm of it; swing paws stay above the fence top |
 | `the_jump_crouches_flies_and_squashes_without_the_paws_entering_the_ground` | crouch (planted paws, body sinks), a ballistic flight (paws above the ground) and the squash after it, for all five |

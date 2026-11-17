@@ -15,6 +15,8 @@ The rig, pivots (body, head, four legs, tail) and the `Locomotion` / `Animator` 
 animation works unchanged; the merged level of detail bakes it like any model. A creature is at most 16 draw calls
 (`CREATURE_DRAW_CALLS`); the roster uses 16 (each leg is a thigh, a shin and a foot so the knee and the flat foot can move).
 
+Every quadruped's legs are 1.45x the species table's (`models::LEG_GAIN`, R18-13: a gait needs legs to bend); the screenshots were re-taken after that.
+
 Screenshots: `<name>-<back|side|front>.png` for Biscuit (fat adult raccoon), Pip (young squirrel), Ember, Moss, Tuck.
 `powershell tools/capture_models.ps1` takes them, one `--sandbox --animal NAME --cam-yaw DEG --screenshot` run each;
 wall seconds per run are in `capture-times.txt` (all about 9 s, limit 60).
