@@ -394,7 +394,9 @@ the sandbox course (`traverse::course::add_course`). Differences from the sectio
   (all validated and hashed). `species.ron` has the required `jump_ms`.
 * A `Prop::Tree` without a `Tree` record gets the default tree (9 m, canopy 5.4 m).
 * An authored individual (`size: Some`) has no seed rolls; vigor and size rolls apply only when `size` is `None`.
-* Not built: `plan_route`, the parametric models. Mapgen does not yet emit openings, pipes or tree records; `World3D::build`
-  derives roof links itself when `MapData::roof_links` is empty.
+* Not built: `plan_route`, the parametric models.
+* Mapgen now emits openings, entrances, pipes, tree records and roof links (`docs/maps/routes.md`). Roof-link derivation lives in
+  `sim::map::derive_roof_links` (mapgen and `World3D::build` share it; the world derives them itself when `MapData::roof_links` is empty).
+  `traverse::coverage` (`reach.rs`) floods the ground per individual with the same `judge` rules and is what the route tests use.
 * Tests: `crates/traverse/tests/{movement,fuzz,build_time}.rs`. The build-time limit (1 s) is enforced in release builds only
   (`cargo test --release -p traverse`); the 800 m world builds in about 45 ms.

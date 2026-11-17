@@ -6,7 +6,7 @@
 //!                   [--place preset:NAME|latlon:LAT,LON] [--cache-dir DIR] [--replay LOG] [--menu]
 //!                   [--sandbox [--free-cam] [--debug] [--size METRES] [--bbox S,W,N,E] [--at X,Y] [--heading DEG]]
 //!                   [--menu-script STEPS]
-//!                   [--demo] [--quit-after SECS] [--hour H] [--gallery] [--overhead]
+//!                   [--demo] [--quit-after SECS] [--hour H] [--gallery] [--overhead] (with --sandbox: top-down camera and route markers)
 //!                   [--screenshot DIR|FILE.png] [--headless --ticks N]
 
 mod animal;
@@ -24,6 +24,7 @@ mod knowledge;
 mod lighting;
 mod menu;
 mod models;
+mod route_markers;
 mod sandbox;
 #[cfg(test)]
 mod surface_tests;

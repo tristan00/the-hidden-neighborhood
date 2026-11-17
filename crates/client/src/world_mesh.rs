@@ -1121,7 +1121,8 @@ pub fn build_with(map: &MapData, with_foreground: bool) -> StaticWorld {
     for (i, b) in map.buildings.iter().enumerate() {
         building(&mut chunks, &mut pools, b, i, &map.roads);
     }
-    for f in &map.fences {
+    // A hedge fence is only the record that stops an animal: the hedge props are what gets drawn.
+    for f in map.fences.iter().filter(|f| f.material != sim::map::FenceMaterial::Hedge) {
         fence(&mut chunks, &f.points, f.height);
     }
     for p in &map.props {
