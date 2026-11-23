@@ -482,7 +482,10 @@ fn classes(a: &Aerial, m: &MapData, shift: (i64, i64)) -> (ClassMap, Vec<f32>) {
             // of the Livermore square did, 638 "pools"), and solar panels are navy with green barely above red; neither
             // is that bright. Livermore: 15 blobs, 14 plain pools by eye; Framingham keeps its five.
             let cyan = (g > r + 30.0 && bright > 80.0 && sat > 40.0) || (g > r + 20.0 && bright > 150.0);
-            if b > r + 25.0 && b + 12.0 >= g && cyan && v < 0.02 {
+            // Water absorbs near-infrared, but a small pool among trees takes the trees' infrared on the 0.6 m photo
+            // (a Livermore pool: NIR 134 against red 52). Deep cyan is never a plant, so it passes with more.
+            let deep_cyan = b > r + 60.0 && g > r + 40.0 && sat > 60.0;
+            if b > r + 25.0 && b + 12.0 >= g && cyan && (v < 0.02 || (deep_cyan && v < 0.5)) {
                 Px::Pool
             } else if v > 0.14 {
                 if bright < 42.0 {

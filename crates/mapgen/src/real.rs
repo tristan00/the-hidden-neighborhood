@@ -12,6 +12,8 @@ use sim::map::{Area, AreaKind, Building, BuildingKind, Lot, MapData, Prop, PropK
 /// What the real data added.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RealReport {
+    /// Townhouse rows split into homes.
+    pub split: SplitReport,
     pub lots: usize,
     pub residential_lots: usize,
     /// Buildings whose height now comes from the assessor's storeys.
@@ -398,4 +400,250 @@ fn crosses(a: Vec2, b: Vec2, poly: &[Vec2]) -> bool {
         let t = k as f32 / 10.0;
         inside(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), poly)
     })
+}
+
+// ------------------------------------------------------------------------------------------------ rows into units
+
+/// Clip `poly` to the half-plane `dot(p, n) <= d` (Sutherland-Hodgman, one edge).
+fn clip_half(poly: &[Vec2], n: Vec2, d: f32) -> Vec<Vec2> {
+    let side = |p: Vec2| p.x * n.x + p.y * n.y - d;
+    let mut out = Vec::with_capacity(poly.len() + 2);
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+        let (sa, sb) = (side(a), side(b));
+        if sa <= 0.0 {
+            out.push(a);
+        }
+        if (sa <= 0.0) != (sb <= 0.0) {
+            let t = sa / (sa - sb);
+            out.push(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
+        }
+    }
+    out
+}
+
+/// The direction of the longest edge of a footprint (a row's long axis), unit length.
+fn long_axis(f: &[Vec2]) -> Vec2 {
+    let mut best = (0.0f32, Vec2::new(1.0, 0.0));
+    for i in 0..f.len() {
+        let (a, b) = (f[i], f[(i + 1) % f.len()]);
+        let l = (b.x - a.x).hypot(b.y - a.y);
+        if l > best.0 {
+            best = (l, Vec2::new((b.x - a.x) / l, (b.y - a.y) / l));
+        }
+    }
+    best.1
+}
+
+/// How many buildings [`split_rows`] made from rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SplitReport {
+    pub rows_by_lots: usize,
+    pub rows_by_length: usize,
+    pub units: usize,
+    pub houses_from_other: usize,
+}
+
+const ROW_UNIT_M: f32 = 7.0;
+
+/// Townhouse rows that OSM maps as one footprint become one building per home:
+/// * along the real lot lines where the row stands on several homes' lots (county parcels draw a lot per unit);
+/// * else, for a long low row of homes inside one common lot (a condo common), every ~7 m along its length.
+///
+/// A large untyped building alone on a home's lot is that home ([`BuildingKind::House`]). The first piece keeps the
+/// building's index (stores and the height flags refer to buildings by index); the others are appended, and
+/// `tagged` (OSM height tags per building) grows with them.
+pub fn split_rows(m: &mut MapData, tagged: &mut Vec<bool>) -> SplitReport {
+    let mut rep = SplitReport::default();
+    let homes: Vec<Vec<Vec2>> = m.lots.iter().filter(|l| l.residential).map(|l| l.outline.clone()).collect();
+    if homes.is_empty() {
+        return rep;
+    }
+    let n0 = m.buildings.len();
+    for bi in 0..n0 {
+        let b = m.buildings[bi].clone();
+        if !matches!(b.kind, BuildingKind::House | BuildingKind::Terrace | BuildingKind::Apartments | BuildingKind::Other) || b.height > 14.0 {
+            continue;
+        }
+        let area = sim::map::signed_area(&b.footprint).abs();
+        if area < 60.0 {
+            continue;
+        }
+        // 1. Along lot lines: sample the footprint every 0.5 m, note which home lot each sample is in, and cut across
+        //    the row's long axis midway between neighbouring lots' samples (lots of any shape: townhouse lots are
+        //    often L-shaped round a garage).
+        let mut pieces: Vec<Vec<Vec2>> = Vec::new();
+        let ax = long_axis(&b.footprint);
+        let along = |v: Vec2| v.x * ax.x + v.y * ax.y;
+        let (flo, fhi) = sim::map::bbox(&b.footprint);
+        let near: Vec<usize> = (0..homes.len())
+            .filter(|&li| {
+                let (lo, hi) = sim::map::bbox(&homes[li]);
+                !(lo.x > fhi.x || flo.x > hi.x || lo.y > fhi.y || flo.y > hi.y)
+            })
+            .collect();
+        // Per lot: (samples, min along, max along).
+        let mut per: Vec<(usize, f32, f32)> = vec![(0, f32::MAX, f32::MIN); near.len()];
+        let mut total = 0usize;
+        let mut y = flo.y + 0.25;
+        while y < fhi.y {
+            let mut x = flo.x + 0.25;
+            while x < fhi.x {
+                let q = Vec2::new(x, y);
+                if inside(q, &b.footprint) {
+                    total += 1;
+                    if let Some(k) = near.iter().position(|&li| inside(q, &homes[li])) {
+                        let a = along(q);
+                        per[k] = (per[k].0 + 1, per[k].1.min(a), per[k].2.max(a));
+                    }
+                }
+                x += 0.5;
+            }
+            y += 0.5;
+        }
+        let mut spans: Vec<(f32, f32)> = per.iter().filter(|p| p.0 as f32 * 0.25 >= 15.0).map(|p| (p.1, p.2)).collect();
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let in_lots: usize = per.iter().filter(|p| p.0 as f32 * 0.25 >= 15.0).map(|p| p.0).sum();
+        if spans.len() >= 2 && in_lots as f32 >= 0.8 * total as f32 {
+            let cuts: Vec<f32> = spans.windows(2).map(|w| (w[0].1 + w[1].0) / 2.0).collect();
+            let (l0, l1) = b.footprint.iter().fold((f32::MAX, f32::MIN), |(a, z), &p| (a.min(along(p)), z.max(along(p))));
+            let mut edges = vec![l0 - 1.0];
+            edges.extend(cuts);
+            edges.push(l1 + 1.0);
+            let neg = Vec2::new(-ax.x, -ax.y);
+            for w in edges.windows(2) {
+                let p = clip_half(&clip_half(&b.footprint, ax, w[1]), neg, -w[0]);
+                if p.len() >= 3 && sim::map::signed_area(&p).abs() >= 10.0 {
+                    pieces.push(p);
+                }
+            }
+        }
+        let by_lots = pieces.len() >= 2;
+        if by_lots {
+            rep.rows_by_lots += 1;
+        } else {
+            pieces.clear();
+            // 2. By length: a long, narrow, low row of homes inside one home lot (a common).
+            let c = centroid(&b.footprint);
+            let in_home = homes.iter().any(|l| inside(c, l));
+            let ax = long_axis(&b.footprint);
+            let perp = Vec2::new(-ax.y, ax.x);
+            let along = |v: Vec2, d: Vec2| v.x * d.x + v.y * d.y;
+            let (l0, l1) = b.footprint.iter().fold((f32::MAX, f32::MIN), |(a, z), &p| (a.min(along(p, ax)), z.max(along(p, ax))));
+            let (w0, w1) = b.footprint.iter().fold((f32::MAX, f32::MIN), |(a, z), &p| (a.min(along(p, perp)), z.max(along(p, perp))));
+            let (len, wid) = (l1 - l0, w1 - w0);
+            let row_kind = matches!(b.kind, BuildingKind::Other | BuildingKind::Apartments | BuildingKind::Terrace);
+            if in_home && row_kind && len >= 18.0 && len >= 1.8 * wid && wid <= 14.0 {
+                let k = (len / ROW_UNIT_M).round().max(2.0) as usize;
+                let neg = Vec2::new(-ax.x, -ax.y);
+                for i in 0..k {
+                    let (a, z) = (l0 + len * i as f32 / k as f32, l0 + len * (i + 1) as f32 / k as f32);
+                    let p = clip_half(&clip_half(&b.footprint, ax, z), neg, -a);
+                    if p.len() >= 3 && sim::map::signed_area(&p).abs() >= 10.0 {
+                        pieces.push(p);
+                    }
+                }
+                if pieces.len() >= 2 {
+                    rep.rows_by_length += 1;
+                } else {
+                    pieces.clear();
+                }
+            }
+        }
+        if pieces.len() < 2 {
+            continue;
+        }
+        rep.units += pieces.len();
+        for (i, p) in pieces.into_iter().enumerate() {
+            let mut u = b.clone();
+            u.footprint = p;
+            u.kind = BuildingKind::Terrace;
+            if i == 0 {
+                m.buildings[bi] = u;
+            } else {
+                m.buildings.push(u);
+                tagged.push(tagged.get(bi).copied().unwrap_or(false));
+            }
+        }
+    }
+    // 3. A large untyped building alone on a home's lot is that home.
+    for lot in &homes {
+        let on: Vec<usize> = (0..m.buildings.len())
+            .filter(|&bi| !matches!(m.buildings[bi].kind, BuildingKind::Shed | BuildingKind::Garage))
+            .filter(|&bi| inside(centroid(&m.buildings[bi].footprint), lot))
+            .collect();
+        if let [bi] = on[..] {
+            let b = &mut m.buildings[bi];
+            if b.kind == BuildingKind::Other && b.height <= 12.0 && sim::map::signed_area(&b.footprint).abs() < 700.0 {
+                b.kind = BuildingKind::House;
+                b.wall = BuildingKind::House.default_wall();
+                rep.houses_from_other += 1;
+            }
+        }
+    }
+    rep
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::*;
+
+    fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<Vec2> {
+        vec![Vec2::new(x0, y0), Vec2::new(x1, y0), Vec2::new(x1, y1), Vec2::new(x0, y1)]
+    }
+
+    fn lot(outline: Vec<Vec2>) -> Lot {
+        Lot { outline, storeys: 0.0, year_built: 0, residential: true }
+    }
+
+    #[test]
+    fn a_row_on_four_unit_lots_becomes_four_homes() {
+        let mut m = sim::map::test_map();
+        m.buildings.clear();
+        m.lots = (0..4).map(|i| lot(rect(10.0 + 8.0 * i as f32, 0.0, 18.0 + 8.0 * i as f32, 30.0))).collect();
+        m.buildings.push(Building::new(BuildingKind::Other, rect(11.0, 5.0, 41.0, 15.0), 7.0));
+        let mut tagged = vec![false];
+        let r = split_rows(&mut m, &mut tagged);
+        assert_eq!((r.rows_by_lots, r.units), (1, 4));
+        assert_eq!(m.buildings.len(), 4);
+        assert_eq!(tagged.len(), 4);
+        assert!(m.buildings.iter().all(|b| b.kind == BuildingKind::Terrace && b.height == 7.0));
+        let total: f32 = m.buildings.iter().map(|b| sim::map::signed_area(&b.footprint).abs()).sum();
+        assert!((total - 300.0).abs() < 0.5, "the pieces cover the row: {total}");
+    }
+
+    #[test]
+    fn a_row_on_l_shaped_unit_lots_is_cut_between_them() {
+        // Three 10 m-wide lots, each L-shaped (a notch at the back), under one 30 x 10 m row.
+        let mut m = sim::map::test_map();
+        m.buildings.clear();
+        m.lots = (0..3)
+            .map(|i| {
+                let x = 10.0 * i as f32;
+                lot(vec![Vec2::new(x, 0.0), Vec2::new(x + 10.0, 0.0), Vec2::new(x + 10.0, 25.0), Vec2::new(x + 6.0, 25.0), Vec2::new(x + 6.0, 30.0), Vec2::new(x, 30.0)])
+            })
+            .collect();
+        m.buildings.push(Building::new(BuildingKind::Other, rect(0.5, 5.0, 29.5, 15.0), 7.0));
+        let mut tagged = vec![false];
+        let r = split_rows(&mut m, &mut tagged);
+        assert_eq!((r.rows_by_lots, r.units), (1, 3));
+        for b in &m.buildings {
+            let a = sim::map::signed_area(&b.footprint).abs();
+            assert!((a - 96.67).abs() < 6.0, "about a third of the row each: {a}");
+        }
+    }
+
+    #[test]
+    fn a_long_row_in_a_common_is_cut_every_seven_metres_and_a_big_house_alone_stays_whole() {
+        let mut m = sim::map::test_map();
+        m.buildings.clear();
+        m.lots = vec![lot(rect(0.0, 0.0, 100.0, 60.0)), lot(rect(120.0, 0.0, 160.0, 40.0))];
+        m.buildings.push(Building::new(BuildingKind::Other, rect(10.0, 10.0, 52.0, 20.0), 7.0));
+        m.buildings.push(Building::new(BuildingKind::Other, rect(125.0, 5.0, 145.0, 25.0), 7.0));
+        let mut tagged = vec![false, false];
+        let r = split_rows(&mut m, &mut tagged);
+        assert_eq!((r.rows_by_length, r.units, r.houses_from_other), (1, 6, 1));
+        assert_eq!(m.buildings[1].kind, BuildingKind::House, "the 400 m2 house keeps its index and is a house");
+        assert_eq!(m.buildings.len(), 7);
+    }
 }

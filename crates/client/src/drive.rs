@@ -875,6 +875,11 @@ pub struct Script {
     jumped_at: Option<f32>,
     announced: Option<usize>,
     pub finished: bool,
+    /// `--script explore`: legs are drawn as the run goes (see `explore.rs`).
+    pub explore: Option<crate::explore::Explorer>,
+    /// Explore only: the closest the body has come to the leg's target, and the seconds since it last got closer.
+    best_d: f32,
+    since_best: f32,
 }
 
 impl Script {
@@ -897,7 +902,7 @@ impl Script {
             leg("roof", c(4.0, 2.5), true, false, None, 6.0),
             leg("sneak", c(1.5, 2.5), false, true, None, 8.0),
         ];
-        Script { legs, idx: 0, leg_time: 0.0, jumped_at: None, announced: None, finished: false }
+        Script { legs, idx: 0, leg_time: 0.0, jumped_at: None, announced: None, finished: false, explore: None, best_d: f32::MAX, since_best: 0.0 }
     }
 
     /// The short scripted scenes for the animation frame strips (`--script NAME`): one move each, over the course.
@@ -920,7 +925,7 @@ impl Script {
             ],
             _ => return None,
         };
-        Some(Script { legs, idx: 0, leg_time: 0.0, jumped_at: None, announced: None, finished: false })
+        Some(Script { legs, idx: 0, leg_time: 0.0, jumped_at: None, announced: None, finished: false, explore: None, best_d: f32::MAX, since_best: 0.0 })
     }
 
     /// `--script route`: walk (or run) to each waypoint in turn over the real map. The animal starts on the first
@@ -935,7 +940,22 @@ impl Script {
             // climbs do not count as a stall) must not hold the whole route up.
             legs.push(Leg { stage: "route", to: w.at, run: w.run, sneak: false, jump_within: None, timeout_s: d / 0.9 + 6.0 });
         }
-        Script { legs, idx: 0, leg_time: 0.0, jumped_at: None, announced: None, finished: false }
+        Script { legs, idx: 0, leg_time: 0.0, jumped_at: None, announced: None, finished: false, explore: None, best_d: f32::MAX, since_best: 0.0 }
+    }
+
+    /// `--script explore`: an endless random exploration of the map for `duration_s` seconds of script time.
+    pub fn explore(map: &MapData, seed: u64, duration_s: f32) -> Script {
+        Script {
+            legs: Vec::new(),
+            idx: 0,
+            leg_time: 0.0,
+            jumped_at: None,
+            announced: None,
+            finished: false,
+            explore: Some(crate::explore::Explorer::new(map, seed, duration_s)),
+            best_d: f32::MAX,
+            since_best: 0.0,
+        }
     }
 
     pub fn leg(&self) -> Option<&Leg> {
@@ -949,7 +969,26 @@ impl Script {
 
     /// This tick's input, or `None` once the script is over. Writes a line to the driver's log at each new stage.
     pub fn input(&mut self, d: &mut Driver, dt: f32) -> Option<Input> {
+        if let Some(e) = self.explore.as_mut() {
+            e.observe(d, dt);
+            if let Some(line) = e.report_due(d.clock) {
+                d.say(format!("explore: {line}"));
+            }
+            if d.clock >= e.duration_s {
+                self.finished = true;
+                return None;
+            }
+        }
         loop {
+            if self.idx >= self.legs.len() {
+                if let Some(e) = self.explore.as_mut() {
+                    let more = e.next_legs(d);
+                    if more.is_empty() {
+                        return Some(Input::default());
+                    }
+                    self.legs.extend(more);
+                }
+            }
             let leg = *self.legs.get(self.idx)?;
             if self.announced != Some(self.idx) && self.legs.get(self.idx.wrapping_sub(1)).map_or(true, |p| p.stage != leg.stage) {
                 d.say(format!("script: {}", leg.stage));
@@ -961,13 +1000,30 @@ impl Script {
             self.leg_time += dt;
             let landed = self.jumped_at.map_or(false, |t| self.leg_time - t > 0.25 && d.body.mode == Mode::Ground);
             let arrived = leg.jump_within.is_none() && dist <= ARRIVE_M;
-            let gave_up = self.leg_time >= leg.timeout_s || d.stalled >= GIVE_UP_S;
+            let mut gave_up = self.leg_time >= leg.timeout_s || d.stalled >= GIVE_UP_S;
+            if self.explore.is_some() {
+                // Sliding along a wall is not a stall to the driver: give up a leg that has not got 0.5 m closer in 3 s
+                // on the ground, or 10 s while climbing (a pipe or trunk is climbed straight up, making no ground).
+                if dist < self.best_d - 0.5 {
+                    self.best_d = dist;
+                    self.since_best = 0.0;
+                } else {
+                    let climbing = matches!(d.body.mode, Mode::Climbing { .. } | Mode::Airborne { .. });
+                    self.since_best += if climbing { dt * 0.3 } else { dt };
+                }
+                gave_up |= self.since_best >= 3.0;
+            }
             if landed || arrived || gave_up {
+                if let Some(e) = self.explore.as_mut() {
+                    e.leg_ended(landed || arrived);
+                }
                 self.idx += 1;
                 self.leg_time = 0.0;
+                self.best_d = f32::MAX;
+                self.since_best = 0.0;
                 self.jumped_at = None;
                 d.stalled = 0.0;
-                if self.idx >= self.legs.len() {
+                if self.idx >= self.legs.len() && self.explore.is_none() {
                     self.finished = true;
                     return None;
                 }

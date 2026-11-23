@@ -340,7 +340,7 @@ pub fn run(mut settings: Settings, resolution: bevy::window::WindowResolution) -
     // The course goes in before the map is checked and indexed, like any other content.
     let probing = settings.script.as_deref() == Some("probe");
     // A route walks the real map as it is: no course is added to it.
-    let routing = settings.script.as_deref() == Some("route");
+    let routing = matches!(settings.script.as_deref(), Some("route" | "explore"));
     let course = if probing || routing { None } else { course_origin(&map).map(|o| traverse::course::add_course(&mut map, o)) };
     match &course {
         Some(c) => println!("sandbox: course at {:.0}, {:.0}", c.origin.x, c.origin.y),
@@ -535,6 +535,7 @@ pub(crate) fn spawn_world(
 
     let probing = settings.script.as_deref() == Some("probe");
     let routing = settings.script.as_deref() == Some("route") && !settings.route.is_empty();
+    let exploring = settings.script.as_deref() == Some("explore");
     let scripted = settings.script.is_some().then(|| course.as_deref().copied()).flatten();
     let start = match (settings.at, scripted) {
         (Some((x, y)), _) => MapVec2::new(x, y),
@@ -587,7 +588,11 @@ pub(crate) fn spawn_world(
         view.mode.label(),
         if view.debug { "on" } else { "off" }
     );
-    if routing {
+    if exploring {
+        let script = Script::explore(&map.0, settings.seed, settings.explore_secs);
+        println!("sandbox: exploring for {:.0} s (seed {})", settings.explore_secs, settings.seed);
+        commands.insert_resource(ScriptRun { script, finished_at: None });
+    } else if routing {
         let script = Script::route(&settings.route);
         println!("sandbox: scripted route over {} waypoint(s)", settings.route.len());
         commands.insert_resource(ScriptRun { script, finished_at: None });
@@ -865,6 +870,9 @@ pub fn drive_player(
         if s.script.finished && s.finished_at.is_none() {
             s.finished_at = Some(time.elapsed_secs());
             println!("sandbox: script finished: {}", Script::summary(&driver));
+            if let Some(e) = &s.script.explore {
+                println!("sandbox: explore summary: {}", e.summary(&driver));
+            }
         }
         if s.finished_at.map_or(false, |t| time.elapsed_secs() - t >= SCRIPT_LINGER_S) {
             exit.write(AppExit::Success);
@@ -1128,7 +1136,7 @@ fn camera(
         view.yaw += 0.35 * dt;
     }
     // A route run swings the camera round behind the animal as it turns (only while it moves, so a stop does not spin it).
-    if steered && settings.script.as_deref() == Some("route") && sp.speed > 0.2 {
+    if steered && matches!(settings.script.as_deref(), Some("route" | "explore")) && sp.speed > 0.2 {
         view.yaw = ease_angle(view.yaw, heading_yaw, 1.0 - (-CHASE_TURN_RATE * dt).exp());
     }
     view.yaw += (keys.pressed(KeyCode::KeyE) as i32 - keys.pressed(KeyCode::KeyQ) as i32) as f32 * 1.8 * dt;

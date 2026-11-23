@@ -22,6 +22,9 @@ pub const DEFAULT_SEED: u64 = 0x5EED_0001;
 
 type Pt = (f64, f64);
 const BLOCK: u32 = u32::MAX;
+/// Ground a yard may take but nothing else may be put on: what the data already placed in yards (photo or LiDAR
+/// objects, trees, fences). A yard round them is right; a shed on them is not.
+const SOFT: u32 = u32::MAX - 1;
 
 /// What the fill added. All of it is synthetic (not from OSM).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -81,15 +84,22 @@ struct Style {
     /// Of the fences, the share that is chain link.
     chain_link: f64,
     woodpile: f64,
+    /// With LiDAR, the share of a line's chance kept when the cloud shows nothing fence-high along it: low where an
+    /// unfenced boundary is common, high where fences are near-universal and the cloud misses them under canopy.
+    lidar_silent: f64,
+    /// Chance a lot line deep under trees is left unfenced (a woodland edge).
+    woodland_gap: f64,
 }
 
 fn style(region: &str) -> Style {
     match region {
-        "na_east" | "na_west" => Style { yard_depth: (10.0, 18.0), fence_h: 1.8, hedge: 0.15, shed: 0.5, deck: 0.5, garage: 0.25, compost: 0.2, house_bins: 2, bins_rear: false, dumpsters: true, lamp_spacing: 38.0, lot_fence_back: 0.8, lot_fence_side: 0.7, chain_link: 0.3, woodpile: 0.12 },
-        "uk_ireland" => Style { yard_depth: (8.0, 14.0), fence_h: 1.8, hedge: 0.3, shed: 0.4, deck: 0.15, garage: 0.08, compost: 0.35, house_bins: 3, bins_rear: false, dumpsters: false, lamp_spacing: 30.0, lot_fence_back: 0.95, lot_fence_side: 0.9, chain_link: 0.05, woodpile: 0.08 },
-        "europe_central" => Style { yard_depth: (5.0, 10.0), fence_h: 1.6, hedge: 0.25, shed: 0.15, deck: 0.1, garage: 0.0, compost: 0.25, house_bins: 2, bins_rear: true, dumpsters: false, lamp_spacing: 32.0, lot_fence_back: 0.9, lot_fence_side: 0.85, chain_link: 0.2, woodpile: 0.1 },
-        "au_east" | "au_south" => Style { yard_depth: (12.0, 22.0), fence_h: 1.8, hedge: 0.1, shed: 0.6, deck: 0.55, garage: 0.35, compost: 0.3, house_bins: 3, bins_rear: false, dumpsters: true, lamp_spacing: 40.0, lot_fence_back: 0.95, lot_fence_side: 0.9, chain_link: 0.1, woodpile: 0.05 },
-        _ => Style { yard_depth: (12.0, 20.0), fence_h: 1.5, hedge: 0.2, shed: 0.55, deck: 0.5, garage: 0.35, compost: 0.4, house_bins: 2, bins_rear: false, dumpsters: true, lamp_spacing: 38.0, lot_fence_back: 0.8, lot_fence_side: 0.7, chain_link: 0.2, woodpile: 0.1 },
+        // The US and Canadian West: 6 ft wood "good neighbour" fences on nearly every back and side lot line.
+        "na_west" => Style { yard_depth: (10.0, 18.0), fence_h: 1.8, hedge: 0.08, shed: 0.5, deck: 0.5, garage: 0.25, compost: 0.15, house_bins: 3, bins_rear: false, dumpsters: true, lamp_spacing: 38.0, lot_fence_back: 0.97, lot_fence_side: 0.95, chain_link: 0.08, woodpile: 0.05, lidar_silent: 0.95, woodland_gap: 0.1 },
+        "na_east" => Style { yard_depth: (10.0, 18.0), fence_h: 1.8, hedge: 0.15, shed: 0.5, deck: 0.5, garage: 0.25, compost: 0.2, house_bins: 2, bins_rear: false, dumpsters: true, lamp_spacing: 38.0, lot_fence_back: 0.8, lot_fence_side: 0.7, chain_link: 0.3, woodpile: 0.12, lidar_silent: 0.15, woodland_gap: 0.75 },
+        "uk_ireland" => Style { yard_depth: (8.0, 14.0), fence_h: 1.8, hedge: 0.3, shed: 0.4, deck: 0.15, garage: 0.08, compost: 0.35, house_bins: 3, bins_rear: false, dumpsters: false, lamp_spacing: 30.0, lot_fence_back: 0.95, lot_fence_side: 0.9, chain_link: 0.05, woodpile: 0.08, lidar_silent: 0.5, woodland_gap: 0.4 },
+        "europe_central" => Style { yard_depth: (5.0, 10.0), fence_h: 1.6, hedge: 0.25, shed: 0.15, deck: 0.1, garage: 0.0, compost: 0.25, house_bins: 2, bins_rear: true, dumpsters: false, lamp_spacing: 32.0, lot_fence_back: 0.9, lot_fence_side: 0.85, chain_link: 0.2, woodpile: 0.1, lidar_silent: 0.5, woodland_gap: 0.4 },
+        "au_east" | "au_south" => Style { yard_depth: (12.0, 22.0), fence_h: 1.8, hedge: 0.1, shed: 0.6, deck: 0.55, garage: 0.35, compost: 0.3, house_bins: 3, bins_rear: false, dumpsters: true, lamp_spacing: 40.0, lot_fence_back: 0.95, lot_fence_side: 0.9, chain_link: 0.1, woodpile: 0.05, lidar_silent: 0.7, woodland_gap: 0.2 },
+        _ => Style { yard_depth: (12.0, 20.0), fence_h: 1.5, hedge: 0.2, shed: 0.55, deck: 0.5, garage: 0.35, compost: 0.4, house_bins: 2, bins_rear: false, dumpsters: true, lamp_spacing: 38.0, lot_fence_back: 0.8, lot_fence_side: 0.7, chain_link: 0.2, woodpile: 0.1, lidar_silent: 0.15, woodland_gap: 0.75 },
     }
 }
 
@@ -135,6 +145,32 @@ impl Grid {
     }
     fn stamp_disc(&mut self, c: Pt, r: f64) {
         self.stamp_seg(c, c, r);
+    }
+    /// Mark the free cells the polygon covers as [`SOFT`] (buildings, roads and water keep their marks).
+    fn soften_poly(&mut self, poly: &[Pt]) {
+        let (x0, x1, y0, y1) = bbox(poly);
+        for cy in (y0.floor().max(0.0) as usize)..=((y1.ceil().max(0.0) as usize).min(self.n - 1)) {
+            for cx in (x0.floor().max(0.0) as usize)..=((x1.ceil().max(0.0) as usize).min(self.n - 1)) {
+                let c = (cx as f64 + 0.5, cy as f64 + 0.5);
+                let k = cy * self.n + cx;
+                if self.occ[k] == 0 && (point_in_poly(c, poly) || (0..poly.len()).any(|i| dist_seg(c, poly[i], poly[(i + 1) % poly.len()]) <= 0.71)) {
+                    self.occ[k] = SOFT;
+                }
+            }
+        }
+    }
+    /// Mark the free cells within `r` of the segment as [`SOFT`].
+    fn soften_seg(&mut self, a: Pt, b: Pt, r: f64) {
+        let (x0, x1) = (a.0.min(b.0) - r, a.0.max(b.0) + r);
+        let (y0, y1) = (a.1.min(b.1) - r, a.1.max(b.1) + r);
+        for cy in (y0.floor().max(0.0) as usize)..=((y1.ceil().max(0.0) as usize).min(self.n - 1)) {
+            for cx in (x0.floor().max(0.0) as usize)..=((x1.ceil().max(0.0) as usize).min(self.n - 1)) {
+                let k = cy * self.n + cx;
+                if self.occ[k] == 0 && dist_seg((cx as f64 + 0.5, cy as f64 + 0.5), a, b) <= r {
+                    self.occ[k] = SOFT;
+                }
+            }
+        }
     }
     fn claim_poly(&mut self, poly: &[Pt]) {
         let (x0, x1, y0, y1) = bbox(poly);
@@ -239,7 +275,12 @@ struct Filler<'a> {
     st: Style,
     rep: FillReport,
     lamps: Vec<Pt>,
+    /// The house being given a yard stands in a common (a lot shared by several homes): a small private patio.
+    patio: bool,
 }
+
+/// A lot holding this many homes is a common (a condo or townhouse development), not one home's lot.
+const COMMON_HOMES: usize = 3;
 
 impl Filler<'_> {
     fn chance(&mut self, p: f64) -> bool {
@@ -250,13 +291,17 @@ impl Filler<'_> {
     }
 
     /// Whether every 1 m sample of the rectangle is free (cells of building `own` allowed).
+    /// Whether the rectangle is free ground (its own building's cells allowed). `claimed_ok` lets it overlap ground a
+    /// yard already claimed; a yard itself (`claimed_ok` false) may also cover [`SOFT`] ground, the things the data put
+    /// in yards, which anything else must avoid.
     fn rect_ok(&self, fr: &Frame, u0: f64, u1: f64, v0: f64, v1: f64, own: u32, claimed_ok: bool) -> bool {
         let (nu, nv) = (((u1 - u0).abs().ceil() as usize).max(1), ((v1 - v0).abs().ceil() as usize).max(1));
         for i in 0..=nu {
             for j in 0..=nv {
                 let q = fr.w(u0 + (u1 - u0) * i as f64 / nu as f64, v0 + (v1 - v0) * j as f64 / nv as f64);
                 let Some(k) = self.g.idx(q) else { return false };
-                if (self.g.occ[k] != 0 && self.g.occ[k] != own) || (!claimed_ok && self.g.claim[k]) {
+                let soft_ok = !claimed_ok && self.g.occ[k] == SOFT;
+                if (self.g.occ[k] != 0 && self.g.occ[k] != own && !soft_ok) || (!claimed_ok && self.g.claim[k]) {
                     return false;
                 }
             }
@@ -396,7 +441,7 @@ impl Filler<'_> {
             let p_fence = if back { self.st.lot_fence_back } else { self.st.lot_fence_side };
             let p_fence = match self.opts.lidar {
                 // Something 0.5-2.6 m tall along a third of the line: a fence the detector missed. Else rarely.
-                Some(g) => if fence_high_share(g, pt(a2), pt(b2)) >= 0.33 { 0.95 } else { p_fence * 0.15 },
+                Some(g) => if fence_high_share(g, pt(a2), pt(b2)) >= 0.33 { 0.95 } else { p_fence * self.st.lidar_silent },
                 None => p_fence,
             };
             if !self.chance(p_fence) {
@@ -406,7 +451,7 @@ impl Filler<'_> {
             // A line under a strip of foliage in the photo is more likely a hedge.
             let leafy = self.opts.classes.map_or(0.0, |c| c.share_along(pt(a2), pt(b2), 0.8, &[Px::Canopy, Px::Shadow]));
             // A line deep under trees is a woodland edge: mostly nobody fences it.
-            if leafy > 0.65 && self.chance(0.75) {
+            if leafy > 0.65 && self.chance(self.st.woodland_gap) {
                 self.flush_run(&mut run, run_mat, lot_h);
                 continue;
             }
@@ -477,6 +522,29 @@ impl Filler<'_> {
         self.bins_for_house(fr, ext);
     }
 
+    /// Fence a lot's boundary away from roads (a common's edge), in runs, skipping lines already fenced.
+    fn fence_boundary(&mut self, li: usize) {
+        let lot: Vec<Pt> = self.m.lots[li].outline.iter().map(|&v| fp(v)).collect();
+        let n = lot.len();
+        let mut run: Vec<Pt> = Vec::new();
+        for i in 0..n {
+            let (a, b) = (lot[i], lot[(i + 1) % n]);
+            let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+            let mid = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+            let keep = len >= 1.5 && !self.by_road(mid) && !self.fenced_already(a, b) && self.chance(self.st.lot_fence_side);
+            if !keep {
+                self.flush_run(&mut run, FenceMaterial::Wood, self.st.fence_h);
+                continue;
+            }
+            if run.last() != Some(&a) {
+                self.flush_run(&mut run, FenceMaterial::Wood, self.st.fence_h);
+                run.push(a);
+            }
+            run.push(b);
+        }
+        self.flush_run(&mut run, FenceMaterial::Wood, self.st.fence_h);
+    }
+
     /// An outbuilding (axis-aligned in the lot frame) if the ground is free.
     #[allow(clippy::too_many_arguments)]
     fn outbuilding(&mut self, fr: &Frame, kind: BuildingKind, uc: f64, vc: f64, du: f64, dv: f64, height: f32) -> bool {
@@ -525,8 +593,36 @@ impl Filler<'_> {
                 })
                 .max_by(|&a, &b| sim::map::signed_area(&self.m.buildings[a].footprint).abs().total_cmp(&sim::map::signed_area(&self.m.buildings[b].footprint).abs()));
         }
+        // A lot shared by several homes is a common: no home owns it, and each gets a patio of its own instead.
+        let home_at = |m: &MapData, bi: usize| {
+            let f = &m.buildings[bi].footprint;
+            let k = f.len() as f64;
+            (f.iter().map(|q| q.x as f64).sum::<f64>() / k, f.iter().map(|q| q.y as f64).sum::<f64>() / k)
+        };
+        let mut common = vec![false; self.m.lots.len()];
+        for (li, lot) in self.m.lots.iter().enumerate() {
+            if !lot.residential {
+                continue;
+            }
+            let poly: Vec<Pt> = lot.outline.iter().map(|&v| fp(v)).collect();
+            let homes = (0..self.m.buildings.len())
+                .filter(|&bi| matches!(self.m.buildings[bi].kind, BuildingKind::House | BuildingKind::Terrace))
+                .filter(|&bi| point_in_poly(home_at(self.m, bi), &poly))
+                .count();
+            if homes >= COMMON_HOMES {
+                common[li] = true;
+                main[li] = None;
+            }
+        }
+        // A common's own boundary (the development's edge) is fenced like a back line, except along roads.
+        for li in 0..self.m.lots.len() {
+            if common[li] {
+                self.fence_boundary(li);
+            }
+        }
         for bi in 0..self.m.buildings.len() {
             let kind = self.m.buildings[bi].kind;
+            self.patio = false;
             if let Some(li) = main.iter().position(|&b| b == Some(bi)) {
                 let foot: Vec<Pt> = self.m.buildings[bi].footprint.iter().map(|&v| fp(v)).collect();
                 let k = foot.len() as f64;
@@ -546,8 +642,11 @@ impl Filler<'_> {
                 let f = &self.m.buildings[bi].footprint;
                 let k = f.len() as f64;
                 let c = (f.iter().map(|q| q.x as f64).sum::<f64>() / k, f.iter().map(|q| q.y as f64).sum::<f64>() / k);
-                if self.m.lots.iter().any(|l| l.residential && point_in_poly(c, &l.outline.iter().map(|&v| fp(v)).collect::<Vec<_>>())) {
-                    continue;
+                let lot_of = self.m.lots.iter().position(|l| l.residential && point_in_poly(c, &l.outline.iter().map(|&v| fp(v)).collect::<Vec<_>>()));
+                match lot_of {
+                    Some(li) if common[li] => self.patio = true,
+                    Some(_) => continue,
+                    None => {}
                 }
             }
             if !matches!(
@@ -620,9 +719,9 @@ impl Filler<'_> {
 
     fn house(&mut self, fr: &Frame, own: u32, kind: BuildingKind, ext: Extent) {
         let (pmin, pmax, fmin, _) = ext;
-        // Back yard: try the preferred depth and side margin, then shrink.
-        let target = self.range(self.st.yard_depth.0, self.st.yard_depth.1);
-        let sides: &[f64] = if kind == BuildingKind::Terrace { &[0.0] } else { &[1.2, 0.0] };
+        // Back yard: try the preferred depth and side margin, then shrink. A home in a common gets a small patio.
+        let target = if self.patio { self.range(4.0, 6.5) } else { self.range(self.st.yard_depth.0, self.st.yard_depth.1) };
+        let sides: &[f64] = if kind == BuildingKind::Terrace || self.patio { &[0.0] } else { &[1.2, 0.0] };
         let mut found: Option<(f64, f64)> = None;
         'search: for &side in sides {
             let mut depth = target;
@@ -648,7 +747,15 @@ impl Filler<'_> {
 
         // Boundary: fence (or hedge) round both sides and the back.
         let boundary = vec![fr.w(u0, v_front), fr.w(u0, v_back), fr.w(u1, v_back), fr.w(u1, v_front)];
-        if self.chance(self.st.hedge) {
+        if self.patio {
+            // A townhouse patio: a privacy fence on its back and both sides, the side shared with the next patio
+            // fenced once.
+            for s in boundary.windows(2) {
+                if !self.fenced_already(s[0], s[1]) {
+                    self.push_fence(s, FenceMaterial::Wood, self.st.fence_h);
+                }
+            }
+        } else if self.chance(self.st.hedge) {
             self.hedge_line(&boundary);
             // The hedge props are what you see; the fence record is what stops an animal (1.2 m, no top to walk on).
             self.m.fences.push(Fence::of(boundary.iter().map(|&q| pt(q)).collect(), 1.2, FenceMaterial::Hedge));
@@ -904,23 +1011,24 @@ pub fn fill_with(m: &mut MapData, seed: u64, opts: &FillOptions) -> FillReport {
             }
         }
     }
-    // Real yard objects, trees and fences are ground the fill must leave alone.
+    // Real yard objects, trees and fences: nothing generated goes on them, but a yard may hold them (they are what
+    // yards are made of). Blocking yards on them left most photographed homes without a yard or a fence.
     for y in &m.yard_objects {
-        g.stamp_poly(&y.outline.iter().map(|&v| fp(v)).collect::<Vec<_>>(), BLOCK);
+        g.soften_poly(&y.outline.iter().map(|&v| fp(v)).collect::<Vec<_>>());
     }
     for p in m.props.iter().filter(|p| p.kind == PropKind::Tree) {
-        g.stamp_disc(fp(p.pos), 1.0);
+        g.soften_seg(fp(p.pos), fp(p.pos), 1.0);
     }
     let mut placed = Vec::new();
     for f in &m.fences {
         for s in f.points.windows(2) {
-            g.stamp_seg(fp(s[0]), fp(s[1]), 0.3);
+            g.soften_seg(fp(s[0]), fp(s[1]), 0.3);
             placed.push((fp(s[0]), fp(s[1])));
         }
     }
     g.stamp_disc(fp(m.spawn), 2.5);
     let st = style(&m.region);
-    let mut f = Filler { m, opts, placed, g, rng: Rng::new(seed), st, rep: FillReport::default(), lamps: Vec::new() };
+    let mut f = Filler { m, opts, placed, g, rng: Rng::new(seed), st, rep: FillReport::default(), lamps: Vec::new(), patio: false };
     f.lots();
     f.parks();
     f.streets();

@@ -16,6 +16,7 @@ mod camera;
 mod demo;
 mod drive;
 mod engine;
+mod explore;
 mod feel;
 mod gallery;
 mod geom;
@@ -93,6 +94,8 @@ pub struct Settings {
     pub cam_at: Vec<(f32, sandbox::CamMode)>,
     /// Sandbox: the waypoints `--script route` walks (`--route "X,Y X,Yr ..."`, map metres; `r` runs that leg).
     pub route: Vec<drive::RoutePoint>,
+    /// Sandbox: how long `--script explore` explores, seconds of script time (`--explore-secs`, default 300).
+    pub explore_secs: f32,
     /// Sandbox: start with the debug overlay on (`--debug`).
     pub debug: bool,
     /// Sandbox: side of the square map in metres (`--size`; default `sandbox::DEFAULT_MAP_SIZE_M`).
@@ -171,6 +174,7 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         cam: sandbox::CamMode::Third,
         cam_at: Vec::new(),
         route: Vec::new(),
+        explore_secs: 300.0,
         debug: false,
         size: sandbox::DEFAULT_MAP_SIZE_M,
         at: None,
@@ -240,6 +244,12 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
                 s.cam_at.push((t.parse().map_err(|_| "bad --cam-at time")?, mode));
             }
             "--route" => s.route = drive::RoutePoint::parse_list(&val("--route")?)?,
+            "--explore-secs" => {
+                s.explore_secs = val("--explore-secs")?.parse().map_err(|_| "bad --explore-secs")?;
+                if !(s.explore_secs > 0.0) {
+                    return Err("--explore-secs must be above 0".into());
+                }
+            }
             "--debug" => s.debug = true,
             "--at" => {
                 let v = val("--at")?;
@@ -284,8 +294,8 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
             "--animal" => s.animal = Some(val("--animal")?),
             "--script" => {
                 let v = val("--script")?;
-                if !["course", "walk", "run", "sneak", "jump", "climb", "balance", "probe", "route"].contains(&v.as_str()) {
-                    return Err(format!("--script: '{v}' is not a script (course, walk, run, sneak, jump, climb, balance, probe, route)"));
+                if !["course", "walk", "run", "sneak", "jump", "climb", "balance", "probe", "route", "explore"].contains(&v.as_str()) {
+                    return Err(format!("--script: '{v}' is not a script (course, walk, run, sneak, jump, climb, balance, probe, route, explore)"));
                 }
                 s.script = Some(v);
             }

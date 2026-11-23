@@ -93,7 +93,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             }
             let (m, r) = mapgen::build_from_sources(&format!("osm_{la:.5}_{lo:.5}"), la, lo, size, DEFAULT_SEED, &g.sources())?;
             let rr = &r.real;
-            println!("build: {} buildings imported ({} dropped, {} clipped), {} added from Overture", r.build.buildings, r.build.buildings_dropped, r.build.buildings_clipped, r.overture_buildings_added);
+            println!("build: {} buildings imported ({} dropped, {} clipped), {} added from Overture; rows split into homes: {} along lot lines, {} by length, {} homes; {} big houses typed", r.build.buildings, r.build.buildings_dropped, r.build.buildings_clipped, r.overture_buildings_added, rr.split.rows_by_lots, rr.split.rows_by_length, rr.split.units, rr.split.houses_from_other);
             println!(
                 "map: {} buildings, {} lots, {} yard objects ({} from the photo: {} pools, {} patios, {} driveways, {} decks, {} beds, {} trampolines, {} sheds), {} trees ({} from the photo, {} heights and {} more from elevation), {} roofs measured, {} storeys from elevation, {} fences ({} from elevation), {} stores",
                 m.buildings.len(),
@@ -116,6 +116,56 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                 m.fences.len(),
                 rr.lidar_fences,
                 m.stores.len()
+            );
+            // Lot-line fence coverage: of the residential lots' boundary length, the share within 1 m of a fence.
+            let near_fence = |q: sim::map::Vec2| {
+                m.fences.iter().any(|f| {
+                    f.points.windows(2).any(|s| {
+                        let (a, b) = (s[0], s[1]);
+                        let (dx, dy) = (b.x - a.x, b.y - a.y);
+                        let t = (((q.x - a.x) * dx + (q.y - a.y) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
+                        (a.x + dx * t - q.x).hypot(a.y + dy * t - q.y) <= 1.0
+                    })
+                })
+            };
+            let near_road = |q: sim::map::Vec2| {
+                m.roads.iter().any(|w| {
+                    w.points.windows(2).any(|s| {
+                        let (a, b) = (s[0], s[1]);
+                        let (dx, dy) = (b.x - a.x, b.y - a.y);
+                        let t = (((q.x - a.x) * dx + (q.y - a.y) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
+                        (a.x + dx * t - q.x).hypot(a.y + dy * t - q.y) <= w.width / 2.0 + 8.0
+                    })
+                })
+            };
+            let (mut tot, mut hit, mut btot, mut bhit) = (0usize, 0usize, 0usize, 0usize);
+            for l in m.lots.iter().filter(|l| l.residential) {
+                let o = &l.outline;
+                for i in 0..o.len() {
+                    let (a, b) = (o[i], o[(i + 1) % o.len()]);
+                    let n = ((b.x - a.x).hypot(b.y - a.y) / 2.0).ceil().max(1.0) as usize;
+                    for k in 0..n {
+                        let t = (k as f32 + 0.5) / n as f32;
+                        let q = sim::map::Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+                        let fenced = near_fence(q) as usize;
+                        tot += 1;
+                        hit += fenced;
+                        if !near_road(q) {
+                            btot += 1;
+                            bhit += fenced;
+                        }
+                    }
+                }
+            }
+            let f = &r.fill;
+            println!(
+                "fill: {} yards ({} real lots), {} houses without a yard, {} lot-line fence runs; residential lot lines fenced: {:.0} % (fronts included), {:.0} % of those more than 8 m from a road",
+                f.yards,
+                f.lot_yards,
+                f.houses_without_yard,
+                f.lot_fences,
+                100.0 * hit as f64 / tot.max(1) as f64,
+                100.0 * bhit as f64 / btot.max(1) as f64
             );
             if let Some(out) = rest.get(2) {
                 std::fs::write(out, png::preview_png(&m))?;

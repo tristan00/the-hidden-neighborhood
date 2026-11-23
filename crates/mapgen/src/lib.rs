@@ -216,7 +216,7 @@ pub fn build_from_sources(name: &str, lat: f64, lon: f64, size: f64, seed: u64, 
             None => attribution.push_str("; roofs, trees and fences from USGS 3DEP LiDAR (public domain)"),
         }
     }
-    let (mut map, report) = build::build_map(name, &osm, &proj, region::region_code(lat, lon), &attribution);
+    let (mut map, mut report) = build::build_map(name, &osm, &proj, region::region_code(lat, lon), &attribution);
     let mut br = brands::BrandReport::default();
     if let Some(p) = src.places {
         brands::apply(&mut map, p, &proj, &mut br);
@@ -224,6 +224,8 @@ pub fn build_from_sources(name: &str, lat: f64, lon: f64, size: f64, seed: u64, 
     let mut rr = real::RealReport::default();
     if let Some(p) = src.parcels {
         real::apply_lots(&mut map, p, &proj, &report.height_tagged, &mut rr);
+        // Townhouse rows OSM maps as one footprint: one building per home (before LiDAR, so each gets its own roof).
+        rr.split = real::split_rows(&mut map, &mut report.height_tagged);
     }
     let (classes, mut crowns) = match src.aerial {
         Some(a) if (a.size - size).abs() < 0.5 => {

@@ -56,6 +56,7 @@ mod tests {
             cam: crate::sandbox::CamMode::Third,
             cam_at: Vec::new(),
             route: Vec::new(),
+            explore_secs: 300.0,
             debug: false,
             size: crate::sandbox::DEFAULT_MAP_SIZE_M,
             at: None,
