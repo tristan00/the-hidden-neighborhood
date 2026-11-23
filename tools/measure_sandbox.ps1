@@ -2,7 +2,7 @@
 # Usage: pwsh tools/measure_sandbox.ps1 -Map london-hackney -Size 600 [-Seconds 45] [-Species raccoon]
 # Prints one tab-separated line: map size load_s build_ms peak_ws_mb peak_private_mb static_dc view_dc triangles avg_ms p99_ms max_ms exit
 param([string]$Map = "london-hackney", [int]$Size = 600, [int]$Seconds = 45, [string]$Species = "raccoon",
-      [string]$Exe = "target/release/pest_heist.exe", [string[]]$Extra = @())
+      [string]$Exe = "target/release/urban_life.exe", [string[]]$Extra = @())
 $ready = Join-Path $env:TEMP ("ready_{0}_{1}.txt" -f $Map, $Size)
 Remove-Item $ready -ErrorAction SilentlyContinue
 $out = Join-Path $env:TEMP ("out_{0}_{1}.txt" -f $Map, $Size)

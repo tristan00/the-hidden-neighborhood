@@ -31,7 +31,7 @@ mod tests {
 
     #[test]
     fn client_written_log_is_verified_by_replay() {
-        let path: PathBuf = std::env::temp_dir().join(format!("pest_heist_client_{}.log", std::process::id()));
+        let path: PathBuf = std::env::temp_dir().join(format!("urban_life_client_{}.log", std::process::id()));
         let s = Settings {
             seed: 7,
             species: sim::species::Species::Fox,
@@ -48,12 +48,14 @@ mod tests {
             gallery: false,
             overhead: false,
             place: None,
-            cache_dir: PathBuf::from("cache"),
+            cache_dir: mapgen::cache_dir(),
             replay: None,
             ready_file: None,
             menu: false,
             sandbox: false,
-            free_cam: false,
+            cam: crate::sandbox::CamMode::Third,
+            cam_at: Vec::new(),
+            route: Vec::new(),
             debug: false,
             size: crate::sandbox::DEFAULT_MAP_SIZE_M,
             at: None,

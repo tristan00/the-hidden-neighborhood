@@ -7,9 +7,25 @@ Read `docs/VISION.md` first. This file documents the APIs that exist now and how
 | crate | role |
 |---|---|
 | `crates/sim` | Deterministic sim. **Zero dependencies** (enforced by `crates/sim/tests/purity.rs`): no engine, wall clock, OS randomness, file IO or `HashMap`. |
-| `crates/mapgen` | Produces `sim::map::MapData` from OSM: `load_bundled(name)` (offline, 6 bundled presets + `test-map`), `map_for_latlon(lat, lon, cache_dir)` (Overpass, cached). CLI `mapgen preview <name> out.png`. See `docs/maps/PROVENANCE.md`. No procedural fill yet. |
-| `crates/client` | Package and binary `pest_heist` (Bevy 0.20). Windowed game; `--headless` runs the scripted walk with no window. `--sandbox --map NAME --species S [--free-cam] [--debug]` (`sandbox.rs`) puts only the player's animal on the map: no sim/`Session`, client-side controller `step_controller`, F = free camera (starts as a fly-over 9 m up, "FREE CAMERA" banner), F3 = debug overlay. `sandbox::configure` builds the plugin set for both `run` and the tests. |
+| `crates/mapgen` | Produces `sim::map::MapData` from OSM: `load_bundled(name)` (offline, 6 bundled presets + `test-map`), `map_for_latlon(lat, lon, cache_dir)` (Overpass, cached). CLI `mapgen preview <name> out.png`. See `docs/maps/PROVENANCE.md`. Then `fill.rs` (procedural yards, fences, props), `passages.rs`, `features.rs` (routes). `build_from_sources` adds real data where it exists: tax-parcel lot lines and assessor storeys (`parcels.rs`, MA and WI), what the NAIP aerial photo shows in the yards (`aerial.rs`, `detect.rs`) and, in Massachusetts, the 15 cm MassGIS photo (`ortho.rs`, `detect_fine.rs`), USGS 3DEP LiDAR roofs, storeys, tree heights, fences and porches (`lidar.rs`, `real::apply_lidar`, `porches.rs`), street widths, sidewalks and parking (`streets.rs`); then every building gets a generated interior (`interior.rs`; `docs/maps/interiors.md`). See `docs/maps/sources.md`. US test squares in `fixtures/us/` (`usfixtures.rs`), compared yard by yard with the photo in `docs/maps/us/`. |
+| `crates/client` | Package and binary `urban_life` (Bevy 0.20). Windowed game; `--headless` runs the scripted walk with no window. `--sandbox --map NAME --species S [--cam third|first|free] [--debug]` (`sandbox.rs`) puts only the player's animal on the map: no sim/`Session`, client-side controller `step_controller`. Three cameras (`CamMode`): third person (follow orbit), first person (at the eyes, model hidden), free (fly-over at least 9 m up and clear of nearby roofs and trees, "FREE CAMERA" banner); C cycles, F toggles free, `--cam-at SECS:MODE` switches during a run. `--script route --route "X,Y X,Yr .."` walks waypoints on the real map (no course added). F3 = debug overlay. `sandbox::configure` builds the plugin set for both `run` and the tests. |
 | `crates/replay` | Library + CLI `replay <log> [--map NAME]`; verifies every per-tick hash. |
+
+## Data lives outside the repository
+
+The repository holds code and docs only. Downloaded and derived data (the download cache, the preset extracts, the
+US and Guelph test fixtures, screenshots and capture logs) live in the data folder, `mapgen::data_dir()`:
+`URBAN_LIFE_DATA` if set, else `%LOCALAPPDATA%` + `urban_life` on Windows or `~/.local/share/urban_life`. Subfolders:
+`cache/` (`mapgen::cache_dir()`, the default `--cache-dir`), `presets/` (fetched and saved on first use), `fixtures/`
+(tests read them from here), `docs/` and `tmp/` (the capture tools' output). `.gitignore` also keeps images, rasters,
+archives and logs out of git.
+
+## Map sources
+
+`mapgen::load_area` builds a square from every source that covers it (`gather.rs`, one note per source; none depends
+on another): OSM plus Overture building footprints, lot lines (`parcels.rs`), an aerial photo (`aerial.rs` NAIP, else
+`imagery.rs`), elevation (`lidar.rs` 3DEP, else `elevation.rs` rasters as a point cloud), shops and brands. Coverage
+per region: `docs/maps/sources.md`. `mapgen sources LAT LON [SIZE]` shows what a place gets.
 
 ## Sim API
 
@@ -59,7 +75,7 @@ sim.world().shared / .modules                                // read-only state 
 
 ## Client (Bevy) and the plugin pattern
 
-Run: `cargo run -p pest_heist` (flags: `--species NAME --seed N --log PATH --demo --quit-after SECS
+Run: `cargo run -p urban_life` (flags: `--species NAME --seed N --log PATH --demo --quit-after SECS
 --hour H --gallery --screenshot DIR|FILE.png --screenshot-at SECS --cam-distance M --headless --ticks N`).
 `--hour H` pins the time of day (game hours) instead of following the sim clock. `--screenshot DIR` renders the
 tour to DIR and quits: street day/dusk/night, the gameplay camera by day and night, and the whole cast (every
@@ -174,7 +190,7 @@ Full design notes and the tuning table: `docs/survival.md`.
 
 ## New-run menu (`client/src/menu.rs`)
 
-`pest_heist` with no arguments (or `--menu`) opens the title screen: place picker (6 bundled presets with map previews,
+`urban_life` with no arguments (or `--menu`) opens the title screen: place picker (6 bundled presets with map previews,
 Nominatim place-name search via `mapgen::geocode` - cached, one live request a second - or lat/lon), a seed, a species picker
 filtered by `SpeciesDb::eligible(region)` with life cards, a loading screen while the map is built, and a list of saved logs to
 replay. Up/Down/Enter/Tab/Esc work as well as the mouse. The menu builds the map, then launches the game as a second process
@@ -189,7 +205,7 @@ city map with the box, mode choice, replays, loading).
 its OpenStreetMap raster tiles (4 x 4 at zoom 16, cached under `<cache>/tiles/`; attribution under the map) with a box
 the size of the default map (`sandbox::DEFAULT_MAP_SIZE_M`, 800 m) and moves it by dragging or the arrow keys (Shift =
 200 m steps; the box always stays inside the tiles). Then an animal that lives in that region and a mode: **Sandbox**
-launches `pest_heist --sandbox --bbox S,W,N,E` (the whole box) and **Main game** launches `--place latlon:LAT,LON`
+launches `urban_life --sandbox --bbox S,W,N,E` (the whole box) and **Main game** launches `--place latlon:LAT,LON`
 (the middle `mapgen::SIZE_M` = 600 m of the box, drawn as a white inner square). There is no coordinate input anywhere.
 `mapgen::load_area(bbox, seed, cache)` builds a map from a box; OSM data comes from the exact cache file, else from a
 saved *area extract* (`overpass_area_S_W_N_E.json`) that covers the box, else Overpass.
@@ -203,7 +219,7 @@ Make a fixture for another city with `mapgen fetch-city "<name>" <dir>`.
 
 ## Real-map art pass (`client/src/world_mesh.rs`, `lighting.rs`, `shots.rs`)
 
-`pest_heist --map NAME` (NAME = `toronto-annex`, `london-hackney`, `melbourne-fitzroy`, `newyork-parkslope`,
+`urban_life --map NAME` (NAME = `toronto-annex`, `london-hackney`, `melbourne-fitzroy`, `newyork-parkslope`,
 `berlin-prenzlauerberg`, `amsterdam-jordaan`, or `test-map`) starts the game on any bundled preset; the menu does the same
 with `--place preset:NAME`. Render notes (VISION pillar 6: a night diorama at animal eye height):
 
@@ -250,7 +266,7 @@ Spec: `docs/tasks/feel.md`. The client only reads the sim; slow-mo merely change
 
 * **Tension** (`feel::Tension`): the live scheme's heat (`0.12 + 0.88 * heat`) or the danger from people and dogs that have noticed
   the player (chasing within 30 m, searching within 15 m, curious within 8 m), smoothed (rises in ~0.5 s, falls over seconds).
-  Music and visuals both follow it. `PEST_HEIST_TENSION=0.8` pins it so a hot scheme can be looked at without playing one
+  Music and visuals both follow it. `URBAN_LIFE_TENSION=0.8` pins it so a hot scheme can be looked at without playing one
   (also lets `--screenshot` show it).
 * **Visuals as it climbs:** the field of view closes in, an eight-ring tunnel vignette and a red tint grow from the edges, the picture
   throbs with a heartbeat that quickens from 60 to 130 bpm and the camera gets a faint tremor.
@@ -260,7 +276,7 @@ Spec: `docs/tasks/feel.md`. The client only reads the sim; slow-mo merely change
 * **Music** (`audio.rs`, `synth.rs`): four 8 s seamless loops - night bed (always), tension drone, heartbeat pulse, chase hats and stabs -
   whose gains come from `layer_gains(level)`. **Effects:** bin lids (scheme work, bins going to the kerb), dog barks and cat hisses,
   a person's shout in their own voice, screen doors (people stepping in/out), sprinklers on a timer, porch-light click, stingers,
-  success and caught. All procedural; `--dump-audio DIR` writes WAVs. F9 mutes; `PEST_HEIST_MUTE=1` starts muted; no audio device just means silence.
+  success and caught. All procedural; `--dump-audio DIR` writes WAVs. F9 mutes; `URBAN_LIFE_MUTE=1` starts muted; no audio device just means silence.
 * **Per-person tells** (`ui/tells.rs`): a `Persona` (grump, polite, dramatic, deadpan, nervous, sleepy) is a pure function of the entity id: the
   words of their handwritten notes for each tell, their body habit (stomp, freeze, hop, tremble, sway, torch sweep) and their shout voice.
   Dogs have a temperament (calm, yappy, grumbly). The same person always reacts the same way.

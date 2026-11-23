@@ -434,7 +434,7 @@ Every frame it is checked against those volumes;
 (garden, hole, fence, tree, roof, alley jump, roof, sneak) with the same legs for every animal and exits 1.5 s after the last one.
 Squirrel run: `docs/sandbox/driving/run-pip.log` (35 s); fat raccoon with a Tab press: `run-biscuit.log`. Pictures in the same folder:
 `camera-on-roof.png`, `reach-biscuit.png`, `reach-pip.png`, `ledger.png`.
-`cargo test --release -p pest_heist` runs both scripts headless at 1/60 s frames and asserts the log lines and zero camera frames inside buildings.
+`cargo test --release -p urban_life` runs both scripts headless at 1/60 s frames and asserts the log lines and zero camera frames inside buildings.
 
 Found on the way: `World3D::stand_height` only counted a canopy within the trunk radius, so a tree top could not be stood on;
 it now uses the crown radius (`World3D::canopies_at`).

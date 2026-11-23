@@ -1,7 +1,7 @@
 # Sandbox graphics audit and map budget
 
 Measured 2026-11-16 on one machine: Intel Core Ultra 9 285K, RTX 5090 (Vulkan), Windows 11, 1600x900 window at 144 Hz vsync
-(so frame times step in 6.9 ms units), `cargo build --release`. Sandbox = `pest_heist --sandbox`. Screenshots are in this folder.
+(so frame times step in 6.9 ms units), `cargo build --release`. Sandbox = `urban_life --sandbox`. Screenshots are in this folder.
 
 ## Bugs
 
@@ -10,10 +10,10 @@ sandbox for this audit.
 
 | # | Bug | Repro | Cause |
 |---|---|---|---|
-| 1 | Kerbs run across junctions: 14 cm high white walls lie across the road surface where a side street meets another road (`bug1-feet-in-asphalt.png`, also visible in bug 2). | `pest_heist --sandbox --map london-hackney --size 300 --species fox --at 152,25.5 --heading 80 --cam-distance 1.2 --hour 13 --screenshot bug1.png --screenshot-at 2 --quit-after 3` | `world_mesh.rs:378-383`: each road emits a kerb cuboid along its whole length on both sides and never trims it where another road crosses. |
-| 2 | Characters stand below the floor: a rat on asphalt has no visible legs, the body sits in the road surface (`bug2-rat-sunk-in-road.png`). The same happens on door steps and kerbs. | `pest_heist --sandbox --map london-hackney --size 300 --species rat --at 150,24 --heading 80 --cam-distance 0.5 --hour 13 --screenshot bug2.png --screenshot-at 2 --quit-after 3` | The animal is always placed at height 0 (`sandbox.rs:294`, `to_bevy(p.pos, 0.0)`) but floors are raised: asphalt top 0.04 m (`world_mesh.rs:375`), door step 0.14 m (`world_mesh.rs:334`), kerbs 0.14 m (`world_mesh.rs:382`). A 22 cm rat loses 4 cm of leg on any road. There is no ground-height function. |
+| 1 | Kerbs run across junctions: 14 cm high white walls lie across the road surface where a side street meets another road (`bug1-feet-in-asphalt.png`, also visible in bug 2). | `urban_life --sandbox --map london-hackney --size 300 --species fox --at 152,25.5 --heading 80 --cam-distance 1.2 --hour 13 --screenshot bug1.png --screenshot-at 2 --quit-after 3` | `world_mesh.rs:378-383`: each road emits a kerb cuboid along its whole length on both sides and never trims it where another road crosses. |
+| 2 | Characters stand below the floor: a rat on asphalt has no visible legs, the body sits in the road surface (`bug2-rat-sunk-in-road.png`). The same happens on door steps and kerbs. | `urban_life --sandbox --map london-hackney --size 300 --species rat --at 150,24 --heading 80 --cam-distance 0.5 --hour 13 --screenshot bug2.png --screenshot-at 2 --quit-after 3` | The animal is always placed at height 0 (`sandbox.rs:294`, `to_bevy(p.pos, 0.0)`) but floors are raised: asphalt top 0.04 m (`world_mesh.rs:375`), door step 0.14 m (`world_mesh.rs:334`), kerbs 0.14 m (`world_mesh.rs:382`). A 22 cm rat loses 4 cm of leg on any road. There is no ground-height function. |
 | 3 | The animal walks straight through kerbs, door steps and the building plinth. | same as bug 2, then walk with W across the kerb | `sandbox.rs:81-84`: `step_controller` only asks `MapData::is_blocked`, which knows buildings, water and the bounds, not the solid street furniture drawn by `world_mesh.rs`. |
-| 4 | Maps of 400 m and 500 m failed to load ("area N needs >= 3 in-bounds points"). Found while making size configurable. | `pest_heist --sandbox --map london-hackney --size 400 --quit-after 1` (before the fix) | `fill.rs:167` `pt()`: a yard rectangle rotated onto the map edge came out at x = -1.1e-16, which `MapData::validate` rejects. Fixed by snapping values under 1e-6 to 0; `mapgen/tests/presets.rs::cropped_sizes_are_valid` covers it. |
+| 4 | Maps of 400 m and 500 m failed to load ("area N needs >= 3 in-bounds points"). Found while making size configurable. | `urban_life --sandbox --map london-hackney --size 400 --quit-after 1` (before the fix) | `fill.rs:167` `pt()`: a yard rectangle rotated onto the map edge came out at x = -1.1e-16, which `MapData::validate` rejects. Fixed by snapping values under 1e-6 to 0; `mapgen/tests/presets.rs::cropped_sizes_are_valid` covers it. |
 
 No broken model was found. All 11 species spawn and render in the sandbox (sweep: `--species` for each, 3 s each, no
 "no model" error, cropped montage checked by eye). The gallery shots in `docs/screens/cast-*.png` show intact bodies. Not
@@ -101,7 +101,7 @@ through decks, steps and fence tops (now only on open ground); puddles and decal
 or straddled two heights (now at the surface plus 4 mm, dropped if they would straddle); grass layers were at 4 cm to
 -4 cm and are now 0 to 16 mm so nothing is more than 1.6 cm from where feet rest.
 
-Checks: `cargo test -p pest_heist surface_tests` places all 11 species on ground, kerb, deck, fence top, flat roof and pitched
+Checks: `cargo test -p urban_life surface_tests` places all 11 species on ground, kerb, deck, fence top, flat roof and pitched
 roof on both `london-hackney` and `newyork-parkslope`, and measures the lowest vertex of the model against the highest
 triangle `world_mesh::build` draws there: gaps 0.4-1.4 cm. `tools/repro_bugs.ps1` runs every repro (all under 6 s, exit 0, zero
 below-surface warnings) and saves `docs/sandbox/bugs/*-after.png`; the `*-before.png` shots are from the R18-5 binary.

@@ -116,6 +116,9 @@ impl Plugin for LightingPlugin {
     }
 }
 
+/// The hour the sandbox's stores keep (doors open or shut, the HUD) when `--hour` does not pin one.
+pub const DEFAULT_HOUR: f32 = 13.0;
+
 /// `--hour`: pins the clock for lighting.
 #[derive(Resource)]
 pub struct PinnedHour(pub Option<f32>);

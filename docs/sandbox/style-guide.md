@@ -198,7 +198,7 @@ Each item is a rule above, the picture it shows in, and the cause, so it can be 
 
 ## How to change it
 
-* Palette and shared numbers: `engine/look.rs`, then this page. `cargo test -p pest_heist engine` checks they match.
+* Palette and shared numbers: `engine/look.rs`, then this page. `cargo test -p urban_life engine` checks they match.
 * A new look: a `Style` value in `engine/styles.rs`, registered in `all()`, selected with `--style ID` or V; capture it with
   `pwsh tools/capture_styles.ps1 -Styles ID` and measure it with `pwsh tools/measure_styles.ps1`.
 * Which style is the default: `DEFAULT_STYLE_ID` in `engine/style.rs` (and it must be first in `styles::all()`).

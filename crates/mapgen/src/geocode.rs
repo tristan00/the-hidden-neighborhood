@@ -11,7 +11,7 @@ use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const ENDPOINT: &str = "https://nominatim.openstreetmap.org/search";
-pub const USER_AGENT: &str = "pest-heist-mapgen/0.1";
+pub const USER_AGENT: &str = "urban-life-mapgen/0.1";
 pub const MIN_INTERVAL: Duration = Duration::from_millis(1100);
 
 #[derive(Clone, Debug, PartialEq)]

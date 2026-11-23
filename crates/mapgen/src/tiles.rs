@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const TILE_PX: f64 = 256.0;
-pub const USER_AGENT: &str = "pest-heist-mapgen/0.1";
+pub const USER_AGENT: &str = "urban-life-mapgen/0.1";
 /// Ground metres per pixel at the equator at zoom 0.
 const EQUATOR_M_PER_PX: f64 = 156_543.033_928_041;
 

@@ -4,8 +4,8 @@
 #   1. sandbox: the box is moved by drag + arrow keys; the sandbox must log the bbox it received, equal to the
 #      moved box, with its centre 300+ m from the city centre.
 #   2. main game: started from the menu; it must log "map loaded".
-# Usage: pwsh tools/check_menu.ps1 [-Exe target/debug/pest_heist.exe]   (exit code 0 = all passed)
-param([string]$Exe = "target/debug/pest_heist.exe", [string]$Fixture = "fixtures/city", [int]$Budget = 90)
+# Usage: pwsh tools/check_menu.ps1 [-Exe target/debug/urban_life.exe]   (exit code 0 = all passed)
+param([string]$Exe = "target/debug/urban_life.exe", [string]$Fixture = "fixtures/city", [int]$Budget = 90)
 $ErrorActionPreference = "Stop"
 $Exe = (Resolve-Path $Exe).Path
 $fail = 0
@@ -21,8 +21,8 @@ function Run-Menu([string]$script, [string]$name) {
     # the menu hands over to the game and exits; the game quits by itself after --quit-after seconds
     while (-not $p.HasExited -and $sw.Elapsed.TotalSeconds -lt $Budget) { Start-Sleep -Milliseconds 300 }
     if (-not $p.HasExited) { $p.Kill() }
-    while ($sw.Elapsed.TotalSeconds -lt $Budget -and (Get-Process -Name "pest_heist" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe })) { Start-Sleep -Milliseconds 300 }
-    Get-Process -Name "pest_heist" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force
+    while ($sw.Elapsed.TotalSeconds -lt $Budget -and (Get-Process -Name "urban_life" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe })) { Start-Sleep -Milliseconds 300 }
+    Get-Process -Name "urban_life" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force
     [pscustomobject]@{ Text = (Get-Content $out -Raw); Seconds = $sw.Elapsed.TotalSeconds; Out = $out }
 }
 

@@ -21,7 +21,7 @@ Screenshots: `<name>-<back|side|front>.png` for Biscuit (fat adult raccoon), Pip
 `powershell tools/capture_models.ps1` takes them, one `--sandbox --animal NAME --cam-yaw DEG --screenshot` run each;
 wall seconds per run are in `capture-times.txt` (all about 9 s, limit 60).
 
-Tests: `cargo test -p pest_heist individual` (`engine/individual_tests.rs`): girth grows with condition, length with
+Tests: `cargo test -p urban_life individual` (`engine/individual_tests.rs`): girth grows with condition, length with
 age, feet 0-2 cm above the surface for every species, age and condition, draw calls within budget, id resolution.
 
 ## Look (R18-17: cute, species-readable, polished)

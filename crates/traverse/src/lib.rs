@@ -11,6 +11,7 @@
 
 pub mod body;
 pub mod course;
+pub mod indoors;
 pub mod judge;
 pub mod reach;
 pub mod traits;

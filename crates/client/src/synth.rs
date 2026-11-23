@@ -481,7 +481,7 @@ pub fn to_wav(samples: &[f32]) -> Vec<u8> {
 /// Writes every layer and effect to `dir` as `music-<layer>.wav` / `sfx-<name>.wav`.
 pub fn dump(dir: &std::path::Path) -> std::process::ExitCode {
     if let Err(e) = std::fs::create_dir_all(dir) {
-        eprintln!("pest_heist: {e}");
+        eprintln!("urban_life: {e}");
         return std::process::ExitCode::FAILURE;
     }
     let mut files: Vec<(String, Vec<f32>)> = LAYERS.into_iter().map(|l| (format!("music-{l:?}"), layer(l))).collect();
@@ -489,7 +489,7 @@ pub fn dump(dir: &std::path::Path) -> std::process::ExitCode {
     for (name, samples) in files {
         let path = dir.join(format!("{name}.wav"));
         if let Err(e) = std::fs::write(&path, to_wav(&samples)) {
-            eprintln!("pest_heist: {}: {e}", path.display());
+            eprintln!("urban_life: {}: {e}", path.display());
             return std::process::ExitCode::FAILURE;
         }
         println!("{} ({:.1} s)", path.display(), samples.len() as f32 / RATE as f32);

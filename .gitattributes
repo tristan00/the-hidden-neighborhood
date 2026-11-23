@@ -3,3 +3,4 @@
 *.ogg binary
 *.wav binary
 *.pbf binary
+*.bin binary

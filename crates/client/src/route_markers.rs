@@ -87,7 +87,7 @@ mod tests {
 
     #[test]
     fn a_marker_for_every_route_of_a_generated_map() {
-        let m = mapgen::load_bundled_sized("london-hackney", 1, 300.0, std::path::Path::new("cache")).unwrap();
+        let m = mapgen::load_bundled_sized("london-hackney", 1, 300.0, &mapgen::cache_dir()).unwrap();
         let b = blocks(&m);
         let gaps = m.openings.iter().filter(|o| o.kind == OpeningKind::Gap).count();
         assert!(gaps > 0 && !m.drainpipes.is_empty() && !m.roof_links.is_empty());

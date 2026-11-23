@@ -111,9 +111,15 @@ pub fn plan(bd: &Building, idx: usize) -> RoofPlan {
     let big = area(&bd.footprint) > 28.0;
     match roof {
         Some(r) => {
-            let (r0, r1) = r.ridge_ends();
-            let t = 0.25 + 0.5 * unit(seed >> 8);
-            let q = MapVec2::new(r0.x + (r1.x - r0.x) * t, r0.y + (r1.y - r0.y) * t);
+            let (r0, r1) = if r.form == sim::map::RoofForm::Hip { r.hip_ridge() } else { r.ridge_ends() };
+            // On the ridge, over the footprint (a measured roof on an L-shaped house has a ridge that leaves the
+            // footprint where the wings meet): the first of a few places along it that is on the building.
+            let t0 = 0.25 + 0.5 * unit(seed >> 8);
+            let at = |t: f32| MapVec2::new(r0.x + (r1.x - r0.x) * t, r0.y + (r1.y - r0.y) * t);
+            let inset = |p: MapVec2| point_in_polygon(p, &bd.footprint) && nearest_on_boundary(&bd.footprint, p).1 >= 0.45;
+            let Some(q) = [t0, 0.5, 0.3, 0.7, 0.15, 0.85].into_iter().map(at).find(|p| inset(*p)) else {
+                return RoofPlan { edge, variant, pieces };
+            };
             if bd.kind == BuildingKind::House {
                 // The chimney stands on the ridge, sunk into it.
                 let base = roof_height(bd, q);

@@ -8,7 +8,7 @@
 //! * **Effects** answer the journal and the figures on screen: bin lids, dog barks and cat hisses, a
 //!   person's shout in their own voice (`ui/tells.rs`), screen doors, sprinklers, porch lights, stingers.
 //!
-//! F9 mutes everything; `PEST_HEIST_MUTE=1` starts muted. No audio device is not an error: the game is
+//! F9 mutes everything; `URBAN_LIFE_MUTE=1` starts muted. No audio device is not an error: the game is
 //! simply silent.
 
 use std::num::NonZero;
@@ -44,7 +44,7 @@ pub struct AudioFeelPlugin;
 
 impl Plugin for AudioFeelPlugin {
     fn build(&self, app: &mut App) {
-        let muted = std::env::var_os("PEST_HEIST_MUTE").is_some();
+        let muted = std::env::var_os("URBAN_LIFE_MUTE").is_some();
         app.add_audio_source::<Pcm>()
             .insert_resource(Mute(muted))
             .add_systems(Startup, start_audio)

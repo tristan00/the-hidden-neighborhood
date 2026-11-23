@@ -88,12 +88,12 @@ pub struct RunNote {
 
 impl RunNote {
     pub fn to_text(&self) -> String {
-        format!("pest-heist-run 1\nplace {}\nseed {}\n", self.place.to_arg(), self.seed)
+        format!("urban-life-run 1\nplace {}\nseed {}\n", self.place.to_arg(), self.seed)
     }
 
     pub fn parse(text: &str) -> Result<RunNote, String> {
         let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
-        if lines.next() != Some("pest-heist-run 1") {
+        if lines.next() != Some("urban-life-run 1") {
             return Err("not a run note".into());
         }
         let (mut place, mut seed) = (None, None);

@@ -1,3 +1,31 @@
 target/
 logs/
 tmp/
+
+# Commits are for code. Generated or downloaded data, images and logs stay out of git: regenerate them with the
+# tools, keep them in cache/ or tmp/ while working, and delete them after use.
+cache/
+*.log
+*.png
+*.jpg
+*.jpeg
+*.tif
+*.tiff
+*.laz
+*.las
+*.copc
+*.bin
+*.zip
+*.gpkg
+# Map-source fixtures, comparison pages and screenshot folders made by earlier sessions (data, not code).
+crates/mapgen/fixtures/
+docs/maps/us/
+docs/sandbox/indoors/
+docs/sandbox/looks/
+docs/sandbox/stores/
+docs/sandbox/audit-ca/
+fixtures/city/pois_*.json
+# Third-party reference tool (has a personal email in pyproject.toml).
+reference/
+# Game assets are part of the game.
+!assets/**

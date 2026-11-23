@@ -1,8 +1,8 @@
-//! `pest_heist`: the Bevy client. Drives the deterministic sim at a fixed 20 Hz, renders its
+//! `urban_life`: the Bevy client. Drives the deterministic sim at a fixed 20 Hz, renders its
 //! state, sends player `Command`s and records the action log (written on quit).
 //! See ARCHITECTURE.md ("Client plugin pattern").
 //!
-//! Usage: pest_heist [--seed N] [--species NAME] [--map NAME] [--log PATH]
+//! Usage: urban_life [--seed N] [--species NAME] [--map NAME] [--log PATH]
 //!                   [--place preset:NAME|latlon:LAT,LON] [--cache-dir DIR] [--replay LOG] [--menu]
 //!                   [--sandbox [--animal NAME] [--script course|walk|run|sneak|jump|climb|balance|probe [--spot X,Y[@DEG[/DEG...]]]...] [--reach] [--free-cam] [--cam-pitch DEG] [--cam-eye M] [--cam-yaw DEG] [--style ID] [--view gap|hole|pipe|roofgap|garden|street] [--debug] [--size METRES] [--bbox S,W,N,E] [--at X,Y] [--heading DEG]]
 //!                   [--menu-script STEPS]
@@ -20,6 +20,7 @@ mod feel;
 mod gallery;
 mod geom;
 mod headless;
+mod indoor;
 mod input;
 mod knowledge;
 mod lighting;
@@ -85,8 +86,13 @@ pub struct Settings {
     pub menu: bool,
     /// `--sandbox`: only the player's animal on the map, client-side movement (see `sandbox.rs`).
     pub sandbox: bool,
-    /// Sandbox: start with the free camera on (`--free-cam`).
-    pub free_cam: bool,
+    /// Sandbox: the camera to start with (`--cam third|first|free`; `--free-cam` = `--cam free`). C cycles, F toggles free.
+    pub cam: sandbox::CamMode,
+    /// Sandbox: switch the camera at a time (`--cam-at SECS:MODE`, repeatable). In a scripted run the time is the
+    /// script's clock, like `--shot`.
+    pub cam_at: Vec<(f32, sandbox::CamMode)>,
+    /// Sandbox: the waypoints `--script route` walks (`--route "X,Y X,Yr ..."`, map metres; `r` runs that leg).
+    pub route: Vec<drive::RoutePoint>,
     /// Sandbox: start with the debug overlay on (`--debug`).
     pub debug: bool,
     /// Sandbox: side of the square map in metres (`--size`; default `sandbox::DEFAULT_MAP_SIZE_M`).
@@ -111,7 +117,7 @@ pub struct Settings {
     pub stress: usize,
     /// Sandbox: extra screenshots (`--shot FILE.png@SECS`, repeatable).
     pub shots: Vec<(PathBuf, f32)>,
-    /// Sandbox: key presses injected at a time (`--press SECS:KEY`, repeatable; KEY is V, F, F3, TAB, G, L, O, SPACE).
+    /// Sandbox: key presses injected at a time (`--press SECS:KEY`, repeatable; KEY is V, F, C, F3, TAB, G, L, O, SPACE).
     pub presses: Vec<(f32, KeyCode)>,
     /// Sandbox: the roster individual to play (`--animal NAME`; default: the first of `--species`).
     pub animal: Option<String>,
@@ -157,12 +163,14 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         gallery: false,
         overhead: false,
         place: None,
-        cache_dir: PathBuf::from("cache"),
+        cache_dir: mapgen::cache_dir(),
         replay: None,
         ready_file: None,
         menu: false,
         sandbox: false,
-        free_cam: false,
+        cam: sandbox::CamMode::Third,
+        cam_at: Vec::new(),
+        route: Vec::new(),
         debug: false,
         size: sandbox::DEFAULT_MAP_SIZE_M,
         at: None,
@@ -220,7 +228,18 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
             "--ready-file" => s.ready_file = Some(PathBuf::from(val("--ready-file")?)),
             "--menu" => s.menu = true,
             "--sandbox" => s.sandbox = true,
-            "--free-cam" => s.free_cam = true,
+            "--free-cam" => s.cam = sandbox::CamMode::Free,
+            "--cam" => {
+                let v = val("--cam")?;
+                s.cam = sandbox::CamMode::parse(&v).ok_or_else(|| format!("--cam: '{v}' is not one of third, first, free"))?;
+            }
+            "--cam-at" => {
+                let v = val("--cam-at")?;
+                let (t, m) = v.split_once(':').ok_or("--cam-at needs SECS:MODE")?;
+                let mode = sandbox::CamMode::parse(m).ok_or_else(|| format!("--cam-at: '{m}' is not one of third, first, free"))?;
+                s.cam_at.push((t.parse().map_err(|_| "bad --cam-at time")?, mode));
+            }
+            "--route" => s.route = drive::RoutePoint::parse_list(&val("--route")?)?,
             "--debug" => s.debug = true,
             "--at" => {
                 let v = val("--at")?;
@@ -257,15 +276,16 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
                     "L" => KeyCode::KeyL,
                     "O" => KeyCode::KeyO,
                     "SPACE" => KeyCode::Space,
-                    _ => return Err(format!("--press: key '{k}' is not one of V, F, F3, TAB, G, L, O, SPACE")),
+                    "C" => KeyCode::KeyC,
+                    _ => return Err(format!("--press: key '{k}' is not one of V, F, C, F3, TAB, G, L, O, SPACE")),
                 };
                 s.presses.push((t.parse().map_err(|_| "bad --press time")?, key));
             }
             "--animal" => s.animal = Some(val("--animal")?),
             "--script" => {
                 let v = val("--script")?;
-                if !["course", "walk", "run", "sneak", "jump", "climb", "balance", "probe"].contains(&v.as_str()) {
-                    return Err(format!("--script: '{v}' is not a script (course, walk, run, sneak, jump, climb, balance, probe)"));
+                if !["course", "walk", "run", "sneak", "jump", "climb", "balance", "probe", "route"].contains(&v.as_str()) {
+                    return Err(format!("--script: '{v}' is not a script (course, walk, run, sneak, jump, climb, balance, probe, route)"));
                 }
                 s.script = Some(v);
             }
@@ -307,12 +327,12 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
             other => return Err(format!("unknown argument '{other}'")),
         }
     }
-    if (s.free_cam || s.debug || s.size != sandbox::DEFAULT_MAP_SIZE_M || s.at.is_some() || s.heading != 0.0 || s.bbox.is_some()
+    if (s.cam != sandbox::CamMode::Third || !s.cam_at.is_empty() || !s.route.is_empty() || s.debug || s.size != sandbox::DEFAULT_MAP_SIZE_M || s.at.is_some() || s.heading != 0.0 || s.bbox.is_some()
         || s.style.is_some() || s.view.is_some() || s.cam_pitch.is_some() || s.cam_eye.is_some() || s.cam_yaw.is_some() || s.no_vsync || s.stress > 0 || !s.shots.is_empty() || !s.presses.is_empty()
         || s.animal.is_some() || s.script.is_some() || !s.spots.is_empty() || s.reach || !s.shots_on.is_empty())
         && !s.sandbox
     {
-        return Err("--free-cam, --debug, --size, --at, --heading, --bbox, --cam-pitch, --cam-eye, --cam-yaw, --no-vsync, --style, --view, --stress, --shot, --press, --animal, --script, --spot, --reach and --shot-on only apply with --sandbox".into());
+        return Err("--free-cam, --cam, --cam-at, --route, --debug, --size, --at, --heading, --bbox, --cam-pitch, --cam-eye, --cam-yaw, --no-vsync, --style, --view, --stress, --shot, --press, --animal, --script, --spot, --reach and --shot-on only apply with --sandbox".into());
     }
     if s.sandbox && (s.headless || s.gallery || s.replay.is_some() || s.place.is_some() || s.demo) {
         return Err("--sandbox cannot be combined with --headless, --gallery, --replay, --place or --demo".into());
@@ -320,6 +340,11 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
     match (s.script.as_deref() == Some("probe"), s.spots.is_empty()) {
         (true, true) => return Err("--script probe needs at least one --spot X,Y[@DEG]".into()),
         (false, false) => return Err("--spot only applies with --script probe".into()),
+        _ => {}
+    }
+    match (s.script.as_deref() == Some("route"), s.route.len()) {
+        (true, 0) => return Err("--script route needs --route \"X,Y X,Y ...\" (at least one waypoint)".into()),
+        (false, n) if n > 0 => return Err("--route only applies with --script route".into()),
         _ => {}
     }
     Ok(s)
@@ -382,7 +407,7 @@ fn main() -> ExitCode {
     let settings = match parse_args(std::env::args().skip(1)) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("pest_heist: {e}");
+            eprintln!("urban_life: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -393,7 +418,7 @@ fn main() -> ExitCode {
         return match headless::run(&settings) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("pest_heist: {e}");
+                eprintln!("urban_life: {e}");
                 ExitCode::FAILURE
             }
         };
@@ -409,7 +434,7 @@ fn main() -> ExitCode {
     }
     let exit = App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window { title: "Pest Heist".into(), resolution, ..default() }),
+            primary_window: Some(Window { title: "Urban Life".into(), resolution, ..default() }),
             ..default()
         }))
         .insert_resource(settings)

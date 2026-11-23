@@ -97,7 +97,13 @@ impl Body {
         if !(p.x.is_finite() && p.y.is_finite()) {
             return Err(StepError::BadStart(p));
         }
-        let z = w.stand_height(t, p, 0.0);
+        // Inside a building, start on its ground floor (the first storey), not in a basement below it.
+        let z0 = w
+            .building_at(p)
+            .and_then(|bi| w.interior(bi))
+            .and_then(|it| it.levels.iter().find(|l| l.kind == sim::map::LevelKind::Storey))
+            .map_or(0.0, |l| l.floor_z);
+        let z = w.stand_height(t, p, z0);
         if !w.standable(t, p, z) || w.inside_wall(Vec3::at(p, z)) {
             return Err(StepError::BadStart(p));
         }
@@ -135,7 +141,7 @@ pub fn step_body(w: &World3D, t: &Traits, b: &mut Body, intent: &Intent, dt: f32
     }
     let mut rep = StepReport::default();
     if b.mode == Mode::Ground && intent.climb {
-        try_climb(w, t, b, &mut rep);
+        try_climb(w, t, b, intent.sneak, &mut rep);
     }
     if b.mode == Mode::Ground && intent.jump {
         launch(w, t, b, dir, &mut rep);
@@ -319,9 +325,43 @@ fn roof_arrival(w: &World3D, t: &Traits, bi: u32, near: Vec2) -> Option<Vec3> {
     (w.standable(t, c, z) && !w.inside_wall(Vec3::at(c, z))).then(|| Vec3::at(c, z))
 }
 
-fn climb_targets(w: &World3D, t: &Traits, p: Vec2, z: f32) -> Vec<ClimbTarget> {
+/// Inside a building: up (or, sneaking or at the top, down) a shaft the body fits: a wall cavity, a pipe chase, a
+/// loft hatch, a roof vent. It stops at each level's floor height on the way, and at the roof at a vent's top.
+fn shaft_targets(w: &World3D, t: &Traits, bi: u32, p: Vec2, z: f32, down: bool, out: &mut Vec<ClimbTarget>) {
+    let Some(it) = w.interior(bi) else { return };
+    let b = &w.map().buildings[bi as usize];
+    let roof = sim::map::roof_height(b, p);
+    for ps in &it.passages {
+        if !ps.kind.is_shaft() || !ps.contains(p, z) {
+            continue;
+        }
+        let Some(tf) = ps.along(p) else { continue };
+        let (bottom, top) = (ps.floor_at(tf), ps.floor_at(tf) + ps.headroom_m);
+        let mut stops: Vec<f32> = it.levels.iter().map(|l| l.floor_z).filter(|f| *f >= bottom - 1e-3 && *f <= top + 1e-3).collect();
+        stops.push(bottom);
+        if top >= roof - 0.01 {
+            stops.push(roof);
+        }
+        let up = stops.iter().copied().filter(|s| *s > z + 0.05).fold(f32::INFINITY, f32::min);
+        let dn = stops.iter().copied().filter(|s| *s < z - 0.05).fold(f32::NEG_INFINITY, f32::max);
+        let target = if (down || !up.is_finite()) && dn.is_finite() { dn } else { up };
+        if !target.is_finite() {
+            continue;
+        }
+        let link = LinkKind::Squeeze { w_cm: ps.gap_w_cm, h_cm: ps.gap_h_cm };
+        let verdict = judge(t, &link).worst(judge(t, &LinkKind::Climb { grip: Grip::Rough }));
+        out.push(ClimbTarget { d: 0.0, link, verdict, to: Vec3::at(p, target), speed_factor: 0.3 });
+    }
+}
+
+fn climb_targets(w: &World3D, t: &Traits, p: Vec2, z: f32, down: bool) -> Vec<ClimbTarget> {
     let mut out = Vec::new();
-    if w.bands_at(p).next().is_some() || w.building_at(p).is_some() {
+    if let Some(bi) = w.building_at(p) {
+        // On the roof over a vent, or anywhere inside: only shafts.
+        shaft_targets(w, t, bi, p, z, down, &mut out);
+        return out;
+    }
+    if w.bands_at(p).next().is_some() {
         return out;
     }
     for d in w.pipes_near(p, CLIMB_REACH_M) {
@@ -364,8 +404,8 @@ fn climb_targets(w: &World3D, t: &Traits, p: Vec2, z: f32) -> Vec<ClimbTarget> {
     out
 }
 
-fn try_climb(w: &World3D, t: &Traits, b: &mut Body, rep: &mut StepReport) {
-    let mut c = climb_targets(w, t, b.pos.xy(), b.pos.z);
+fn try_climb(w: &World3D, t: &Traits, b: &mut Body, down: bool, rep: &mut StepReport) {
+    let mut c = climb_targets(w, t, b.pos.xy(), b.pos.z, down);
     if c.is_empty() {
         rep.blocked = true;
         rep.blocked_by = Some(Reason::NothingToClimb);
@@ -389,8 +429,10 @@ fn try_climb(w: &World3D, t: &Traits, b: &mut Body, rep: &mut StepReport) {
 }
 
 fn climb_step(b: &mut Body, to: Vec3, speed: f32, winded: bool, h: f32, rep: &mut StepReport) {
-    let z = b.pos.z + speed * h;
-    if z >= to.z {
+    // Up, or down a shaft.
+    let down = to.z < b.pos.z;
+    let z = if down { b.pos.z - speed * h } else { b.pos.z + speed * h };
+    if (!down && z >= to.z) || (down && z <= to.z) {
         b.pos = to;
         b.run_z = to.z;
         b.mode = if winded { Mode::Recovering { left_s: STRETCH_RECOVER_S } } else { Mode::Ground };

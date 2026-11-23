@@ -1,7 +1,7 @@
 # Day captures of the rooftop, street and garden views on both presets.
 # Usage: powershell tools/capture_roofs.ps1 [-Out docs/sandbox/roofs/after] [-Hour 13]
 # Writes OUT/<map>-<view>-day.png and OUT/capture-times.txt (wall seconds per run; each must be under 60).
-param([string]$Out = "docs/sandbox/roofs/after", [string]$Hour = "13", [string]$Exe = "target/release/pest_heist.exe")
+param([string]$Out = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "docs/sandbox/roofs/after"), [string]$Hour = "13", [string]$Exe = "target/release/urban_life.exe")
 $maps = @("london-hackney", "newyork-parkslope"); $views = @("roofgap", "street", "garden")
 New-Item -ItemType Directory -Force $Out | Out-Null
 $lines = @("map`tview`tseconds`tresult")

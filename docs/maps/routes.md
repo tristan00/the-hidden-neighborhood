@@ -19,6 +19,32 @@ Sheds, bins and trees come from the fill. All of it is deterministic: the same s
 (`content_hash` covers them) and another seed gives different ones. It applies to the presets and to fetched
 places alike (both go through `build_from_overpass_json_sized`).
 
+## Gaps by body size (second iteration)
+
+A fence leaks according to what it is made of (`features::small_gaps` and `Fence::see_through_cm`), so a small
+animal finds a way through almost every run and a big one only now and then:
+
+* chain-link has a 5 cm mesh and railings 11 cm between bars: a body that fits passes anywhere along them;
+* board fences: the ground dips under the bottom rail (3.5-8 cm, three runs in four), a missing or kicked-in board
+  (12-22 cm, 3 %), on top of the rotted and dug holes (8-16 cm, 12 %);
+* chain-link lifted or pushed up at the bottom (10-25 cm, 8 %); hedges worn through at the base (10-30 cm, 35 %);
+  brick and stone walls a drainage gap at the foot (6-12 cm, 5 %).
+
+Fence runs (straight pieces 2 m or longer) each body gets *through* (gap, hole or mesh), and how many more the fat
+raccoon can only climb *over* (`traverse::reach::fence_use`):
+
+| map | rat (2.5 cm) through | squirrel through | fat raccoon through | fat raccoon over only |
+|---|---|---|---|---|
+| us-arlington-ma | 147/194 | 124/194 | 13/194 | 145 |
+| us-framingham-ma | 51/72 | 41/72 | 7/72 | 57 |
+| us-bayview-wi | 178/236 | 163/236 | 42/236 | 124 |
+| london-hackney | 115/174 | 94/174 | 25/174 | 96 |
+| toronto-annex | 293/423 | 227/423 | 33/423 | 334 |
+
+The test (`indoors::tests::fence_gaps_are_found_by_size...`) holds the rat at 60 % or more, the fat raccoon at 25 % or
+less but above none, and the raccoon climbing more fences than it squeezes through. The ways into buildings are in
+[`interiors.md`](interiors.md).
+
 ## Counts per preset
 
 `cargo run -p mapgen -- stats all` (default seed `0x5EED0001`, 600 m bundled extracts; `mapgen stats <preset>` prints the
@@ -50,7 +76,7 @@ decided per animal by `traverse::judge`.
 
 ## Overhead screenshots
 
-`pest_heist --sandbox --overhead` looks straight down and marks the generated routes (`crates/client/src/route_markers.rs`; the
+`urban_life --sandbox --overhead` looks straight down and marks the generated routes (`crates/client/src/route_markers.rs`; the
 markers are bigger than the real things so they read from above): green pillar = gate gap, pink block = hole, yellow pillar =
 drainpipe up to its eave, violet slab = roof gap (jump). Trees are the map's own.
 

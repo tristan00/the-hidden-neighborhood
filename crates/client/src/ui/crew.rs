@@ -208,7 +208,7 @@ fn spawn_figures(
         let Some(root) =
             models::spawn_model(&mut commands, &mut meshes, &mut mats, ModelKind::Species(&v.species_id), v.length_m, at, &format!("crew {}", v.name))
         else {
-            eprintln!("pest_heist: no model for crew species '{}'; {} will not be drawn", v.species_id, v.name);
+            eprintln!("urban_life: no model for crew species '{}'; {} will not be drawn", v.species_id, v.name);
             continue;
         };
         commands.entity(root).insert(CrewFigure {

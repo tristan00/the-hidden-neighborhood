@@ -8,7 +8,7 @@
 //! Heights are metres above the world datum (the bare ground plane, y = 0). Walls, roofs and props are
 //! never "surfaces" unless an animal can stand on them: a point inside a building reports its roof.
 
-use super::{point_in_polygon, Building, BuildingKind, MapData, PropKind, Vec2, Way};
+use super::{point_in_polygon, Building, BuildingKind, MapData, PropKind, RoofShape, Vec2, Way, YardKind};
 
 /// Open grass and earth. The drawn grass layers (ground 0, park 0.004, yard 0.008, lawn patches 0.012 and
 /// 0.016) all lie at or below this, so feet are never beneath them and never more than 1.6 cm above.
@@ -62,6 +62,8 @@ pub enum SurfaceKind {
     Deck,
     FenceTop,
     Roof,
+    /// The top of a yard object: a raised bed's soil, a hot tub's rim, a trampoline, a woodpile, a car roof.
+    Object,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,6 +89,13 @@ pub(super) enum Feature {
     Fence { fence: u32, seg: u32 },
     Deck(u32),
     Building(u32),
+    Yard(u32),
+}
+
+/// Whether a yard object is something to stand on (or be stopped by) at its height. Flat paving is a surface too;
+/// a pool is water (its area), a play set is an open frame.
+pub fn yard_is_surface(k: YardKind) -> bool {
+    !matches!(k, YardKind::Pool | YardKind::PlaySet)
 }
 
 /// Cheap deterministic hash for visual variety only.
@@ -192,46 +201,152 @@ impl Frame {
     }
 }
 
-/// A pitched (gable) roof: four corners with the long side `corners[0]..corners[1]`, the ridge running
-/// from the middle of `corners[0]..corners[3]` to the middle of `corners[1]..corners[2]`.
+/// How a pitched roof slopes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoofForm {
+    /// Two slopes meeting at a ridge along the long side; triangular gable walls at the ends.
+    Gable,
+    /// Four slopes: the ends slope too, as steeply as the sides.
+    Hip,
+    /// One slope, low along `corners[0]..corners[1]`, high along `corners[3]..corners[2]`.
+    Skillion,
+}
+
+/// A pitched roof over the rectangle `corners` (the footprint's own rectangle grown by the overhang; for a
+/// footprint that is not a rectangle the roof is cut to the footprint where it is drawn). The long side is
+/// `corners[0]..corners[1]`; the ridge runs from the middle of `corners[0]..corners[3]` to the middle of
+/// `corners[1]..corners[2]` (for a skillion, along `corners[3]..corners[2]`).
 #[derive(Clone, Copy, Debug)]
 pub struct PitchedRoof {
     pub corners: [Vec2; 4],
     pub eave: f32,
     pub ridge: f32,
+    pub form: RoofForm,
 }
 
 impl PitchedRoof {
+    /// The ridge line (for a hip roof, the full length before the hips cut it; see [`PitchedRoof::hip_ridge`]).
     pub fn ridge_ends(&self) -> (Vec2, Vec2) {
-        (lerp2(self.corners[0], self.corners[3], 0.5), lerp2(self.corners[1], self.corners[2], 0.5))
+        match self.form {
+            RoofForm::Skillion => (self.corners[3], self.corners[2]),
+            _ => (lerp2(self.corners[0], self.corners[3], 0.5), lerp2(self.corners[1], self.corners[2], 0.5)),
+        }
+    }
+
+    /// Half the short side: the run from eave to ridge.
+    pub fn half_span(&self) -> f32 {
+        len2(self.corners[0], self.corners[3]) * 0.5
+    }
+
+    /// The ridge of a hip roof, between where the hips meet it.
+    pub fn hip_ridge(&self) -> (Vec2, Vec2) {
+        let (r0, r1) = (lerp2(self.corners[0], self.corners[3], 0.5), lerp2(self.corners[1], self.corners[2], 0.5));
+        let len = len2(r0, r1).max(1e-6);
+        let run = self.half_span().min(len * 0.5) / len;
+        (lerp2(r0, r1, run), lerp2(r0, r1, 1.0 - run))
     }
 
     /// Roof height above `p`, clamped to the eave height outside the roof.
     pub fn height_at(&self, p: Vec2) -> f32 {
-        let (r0, r1) = self.ridge_ends();
+        let (r0, r1) = (lerp2(self.corners[0], self.corners[3], 0.5), lerp2(self.corners[1], self.corners[2], 0.5));
         let Some(f) = Frame::new(r0, r1) else { return self.eave };
-        let half = len2(self.corners[0], self.corners[3]) * 0.5;
-        let (_, lat) = f.local(p);
-        let frac = (1.0 - lat.abs() / half.max(1e-3)).clamp(0.0, 1.0);
-        self.eave + (self.ridge - self.eave) * frac
+        let half = self.half_span().max(1e-3);
+        let (s, lat) = f.local(p);
+        let frac = match self.form {
+            RoofForm::Gable => 1.0 - lat.abs() / half,
+            RoofForm::Hip => {
+                let run = half.min(f.len * 0.5).max(1e-3);
+                (1.0 - lat.abs() / half).min(s.min(f.len - s) / run)
+            }
+            RoofForm::Skillion => {
+                let low = f.local(self.corners[0]).1;
+                let sign = if low >= 0.0 { 1.0 } else { -1.0 };
+                0.5 * (1.0 - sign * lat / half)
+            }
+        };
+        self.eave + (self.ridge - self.eave) * frac.clamp(0.0, 1.0)
+    }
+
+    /// Pitch of the main slopes, degrees.
+    pub fn pitch_deg(&self) -> f32 {
+        let run = match self.form {
+            RoofForm::Skillion => 2.0 * self.half_span(),
+            _ => self.half_span(),
+        };
+        ((self.ridge - self.eave) / run.max(1e-3)).atan().to_degrees()
     }
 }
 
-/// The pitched roof a building gets, if any: houses, garages, sheds and restaurants with a rectangular
-/// footprint. Everything else has a flat roof at `height`.
+/// The footprint's rectangle in the frame of unit axis `u`, grown by `grow`: corners with the long side along `u`.
+fn oriented_rect(poly: &[Vec2], u: Vec2, grow: f32) -> [Vec2; 4] {
+    let v = Vec2::new(-u.y, u.x);
+    let (mut s0, mut s1, mut t0, mut t1) = (f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY);
+    for q in poly {
+        let (s, t) = (q.x * u.x + q.y * u.y, q.x * v.x + q.y * v.y);
+        s0 = s0.min(s);
+        s1 = s1.max(s);
+        t0 = t0.min(t);
+        t1 = t1.max(t);
+    }
+    let (s0, s1, t0, t1) = (s0 - grow, s1 + grow, t0 - grow, t1 + grow);
+    let at = |s: f32, t: f32| Vec2::new(u.x * s + v.x * t, u.y * s + v.y * t);
+    [at(s0, t0), at(s1, t0), at(s1, t1), at(s0, t1)]
+}
+
+/// Unit vector along the footprint's longest edge.
+pub fn longest_edge_dir(poly: &[Vec2]) -> Vec2 {
+    let n = poly.len();
+    let mut best = (0.0, Vec2::new(1.0, 0.0));
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        let l = len2(a, b);
+        if l > best.0 {
+            best = (l, Vec2::new((b.x - a.x) / l, (b.y - a.y) / l));
+        }
+    }
+    best.1
+}
+
+/// The pitched roof a building gets, if any. A measured or tagged shape (`b.roof.shape`) is used as given, on
+/// any footprint; `Auto` gives houses, garages, sheds and restaurants with a rectangular footprint a gable, and
+/// everything else a flat roof at `height`.
 pub fn pitched_roof(b: &Building) -> Option<PitchedRoof> {
-    let pitched = matches!(b.kind, BuildingKind::House | BuildingKind::Garage | BuildingKind::Shed | BuildingKind::Restaurant)
-        && is_rectangle(&b.footprint);
-    if !pitched {
+    let form = match b.roof.shape {
+        RoofShape::Flat => return None,
+        RoofShape::Gabled => RoofForm::Gable,
+        RoofShape::Hipped => RoofForm::Hip,
+        RoofShape::Skillion => RoofForm::Skillion,
+        RoofShape::Auto => {
+            let pitched = matches!(b.kind, BuildingKind::House | BuildingKind::Garage | BuildingKind::Shed | BuildingKind::Restaurant)
+                && is_rectangle(&b.footprint);
+            if !pitched {
+                return None;
+            }
+            let mut p = outset(&b.footprint, ROOF_OVERHANG);
+            if len2(p[1], p[2]) > len2(p[0], p[1]) {
+                p.rotate_left(1);
+            }
+            let short = len2(p[1], p[2]);
+            let rise = if b.roof.rise_m > 0.0 { b.roof.rise_m } else { (short * 0.28).clamp(0.8, 2.2) };
+            return Some(PitchedRoof { corners: [p[0], p[1], p[2], p[3]], eave: b.height - ROOF_EAVE_DROP, ridge: b.height + rise, form: RoofForm::Gable });
+        }
+    };
+    if b.footprint.len() < 3 {
         return None;
     }
-    let mut p = outset(&b.footprint, ROOF_OVERHANG);
-    if len2(p[1], p[2]) > len2(p[0], p[1]) {
-        p.rotate_left(1);
-    }
-    let short = len2(p[1], p[2]);
-    let rise = (short * 0.28).clamp(0.8, 2.2);
-    Some(PitchedRoof { corners: [p[0], p[1], p[2], p[3]], eave: b.height - ROOF_EAVE_DROP, ridge: b.height + rise })
+    let d = b.roof.ridge_dir;
+    let l = d.x.hypot(d.y);
+    let u = if l > 1e-3 { Vec2::new(d.x / l, d.y / l) } else { longest_edge_dir(&b.footprint) };
+    let corners = oriented_rect(&b.footprint, u, ROOF_OVERHANG);
+    let short = len2(corners[1], corners[2]);
+    let rise = if b.roof.rise_m > 0.0 {
+        b.roof.rise_m
+    } else if form == RoofForm::Skillion {
+        (short * 0.15).clamp(0.4, 1.5)
+    } else {
+        (short * 0.28).clamp(0.8, 2.2)
+    };
+    Some(PitchedRoof { corners, eave: b.height - ROOF_EAVE_DROP, ridge: b.height + rise, form })
 }
 
 /// Height of the roof above a point inside the footprint.
@@ -357,7 +472,7 @@ impl MapData {
         for kind in [WayKind::Road, WayKind::Alley, WayKind::Path, WayKind::Rail] {
             for (wi, w) in self.ways(kind).iter().enumerate() {
                 let reach = match kind {
-                    WayKind::Road | WayKind::Alley => w.width * 0.5 + PAVEMENT_EXTRA * 0.5 + 0.5,
+                    WayKind::Road | WayKind::Alley => w.width * 0.5 + (w.verge_m + w.walk_m).max(2.0 * KERB_HALF_WIDTH) + 0.5,
                     WayKind::Path => w.width * 0.5 + 0.5,
                     WayKind::Rail => w.width.max(RAIL_MIN_WIDTH) * 0.5 + 0.5,
                 };
@@ -383,6 +498,11 @@ impl MapData {
         }
         for (bi, b) in self.buildings.iter().enumerate() {
             f(bb(&b.footprint, STEP_OUT + STEP_HALF_OUT + STEP_HALF_ALONG + 0.5), Feature::Building(bi as u32));
+        }
+        for (yi, y) in self.yard_objects.iter().enumerate() {
+            if yard_is_surface(y.kind) {
+                f(bb(&y.outline, 0.0), Feature::Yard(yi as u32));
+            }
         }
     }
 
@@ -442,7 +562,8 @@ impl MapData {
                                 raise(KERB_TOP, SurfaceKind::Kerb);
                             }
                         }
-                        if lat <= (w.width + PAVEMENT_EXTRA) * 0.5 {
+                        let walk0 = w.width * 0.5 + w.verge_m;
+                        if lat >= walk0 - 1e-4 && lat <= walk0 + w.walk_m && w.walk_m > 0.0 {
                             raise(PAVEMENT_TOP, SurfaceKind::Pavement);
                         }
                     }
@@ -468,7 +589,7 @@ impl MapData {
                     WayKind::Road | WayKind::Alley => {
                         if d <= w.width * 0.5 {
                             raise(ASPHALT_TOP, SurfaceKind::Road);
-                        } else if d <= (w.width + PAVEMENT_EXTRA) * 0.5 {
+                        } else if d >= w.width * 0.5 + w.verge_m - 1e-4 && d <= w.width * 0.5 + w.verge_m + w.walk_m && w.walk_m > 0.0 {
                             raise(PAVEMENT_TOP, SurfaceKind::Pavement);
                         }
                     }
@@ -497,6 +618,18 @@ impl MapData {
                 let lz = dx * yaw.sin() - dy * yaw.cos();
                 if lx.abs() <= DECK_SIZE.0 * 0.5 && lz.abs() <= DECK_SIZE.1 * 0.5 {
                     raise(DECK_TOP, SurfaceKind::Deck);
+                }
+            }
+            Feature::Yard(yi) => {
+                let y = &self.yard_objects[yi as usize];
+                if point_in_polygon(p, &y.outline) {
+                    let kind = match y.kind {
+                        YardKind::Patio | YardKind::Driveway => SurfaceKind::Pavement,
+                        YardKind::Deck => SurfaceKind::Deck,
+                        YardKind::GardenBed => SurfaceKind::Ground,
+                        _ => SurfaceKind::Object,
+                    };
+                    raise(y.height_m.max(GRASS_TOP), kind);
                 }
             }
             Feature::Building(bi) => {

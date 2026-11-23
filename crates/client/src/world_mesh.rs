@@ -7,11 +7,11 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 use sim::map::{
-    Drainpipe, Opening, PipeMaterial, door_of, kerb_runs, outset, pitched_roof, prop_yaw, AreaKind, Building, BuildingKind, MapData, PropKind, SurfaceKind,
+    Drainpipe, Opening, PipeMaterial, door_of, is_rectangle, kerb_runs, outset, pitched_roof, prop_yaw, AreaKind, Building, BuildingKind, MapData, PropKind, SurfaceKind,
     Vec2 as MapVec2, Way, WayKind,
 };
 pub use sim::map::vary;
-use sim::map::{dist_to_way, ASPHALT_TOP, DECK_SIZE, DECK_TOP, FENCE_TOP_HALF_WIDTH, KERB_HALF_WIDTH, KERB_TOP, PATH_EDGE_EXTRA, PATH_EDGE_TOP, PATH_TOP, PAVEMENT_EXTRA, PAVEMENT_TOP, RAIL_MIN_WIDTH, RAIL_TOP, STEP_HALF_ALONG, STEP_HALF_OUT, STEP_OUT, STEP_TOP};
+use sim::map::{dist_to_way, ASPHALT_TOP, DECK_SIZE, DECK_TOP, FENCE_TOP_HALF_WIDTH, KERB_HALF_WIDTH, KERB_TOP, PATH_EDGE_EXTRA, PATH_EDGE_TOP, PATH_TOP, PAVEMENT_TOP, RAIL_MIN_WIDTH, RAIL_TOP, STEP_HALF_ALONG, STEP_HALF_OUT, STEP_OUT, STEP_TOP};
 
 use crate::engine::look;
 use crate::roof_dress::{self, Piece, PieceKind};
@@ -151,6 +151,23 @@ pub fn roof_boxes(bd: &Building, idx: usize) -> Vec<(Vec3, Vec3)> {
     roof_dress::plan(bd, idx).pieces.iter().filter(|p| p.kind != PieceKind::Skylight).map(|p| (p.centre, p.size)).collect()
 }
 
+/// The plane faces of a pitched roof, as convex outlines in plan: two for a gable, four for a hip (two sides and two
+/// ends), one for a skillion.
+pub fn roof_faces(r: &sim::map::PitchedRoof) -> Vec<Vec<MapVec2>> {
+    let c = r.corners;
+    match r.form {
+        sim::map::RoofForm::Gable => {
+            let (r0, r1) = r.ridge_ends();
+            vec![vec![c[0], c[1], r1, r0], vec![r0, r1, c[2], c[3]]]
+        }
+        sim::map::RoofForm::Hip => {
+            let (h0, h1) = r.hip_ridge();
+            vec![vec![c[0], c[1], h1, h0], vec![h0, h1, c[2], c[3]], vec![c[3], c[0], h0], vec![c[1], c[2], h1]]
+        }
+        sim::map::RoofForm::Skillion => vec![vec![c[0], c[1], c[2], c[3]]],
+    }
+}
+
 /// Draw one roof piece into the solid layer. Colours are swatches: brick chimneys with a pale cap, grey vents and
 /// units with a lighter top, a skylight is a pale frame round glass.
 fn draw_piece(g: &mut Geo, p: &Piece) {
@@ -188,7 +205,7 @@ fn draw_piece(g: &mut Geo, p: &Piece) {
     }
 }
 
-fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &[Way]) {
+fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &[Way], stores: &[sim::map::Store]) {
     let cen = centroid(&bd.footprint);
     let seed = vary(cen.x, cen.y, 17 + idx as u32);
     // Three wall families alternate across the neighbourhood (a 14 m checker, jittered), so two houses side by side
@@ -202,7 +219,6 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &
     let poly = &bd.footprint;
     let s = if signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
     let h = bd.height;
-    let cb = to_bevy(cen, 0.0);
     let l = c.at(cen);
 
     // Walls, with a darker plinth.
@@ -215,23 +231,46 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &
     let plan = roof_dress::plan(bd, idx);
     let roof_c = paint::roof_variant(plan.variant, unit(seed >> 5));
     if let Some(roof) = pitched_roof(bd) {
-        let p = roof.corners;
-        let (r0, r1) = roof.ridge_ends();
-        let top = |q: MapVec2| to_bevy(q, roof.ridge);
-        let eave = |q: MapVec2| to_bevy(q, roof.eave);
-        let out = |a: Vec3, b: Vec3, c2: Vec3, d: Vec3| ((a + b + c2 + d) * 0.25 - cb) * Vec3::new(1.0, 0.0, 1.0) + Vec3::Y * 0.6;
         l.solid.colour(roof_c);
-        let (a, bq, cq, d) = (eave(p[0]), eave(p[1]), top(r1), top(r0));
-        l.solid.quad(a, bq, cq, d, out(a, bq, cq, d));
-        let (a, bq, cq, d) = (eave(p[3]), eave(p[2]), top(r1), top(r0));
-        l.solid.quad(a, bq, cq, d, out(a, bq, cq, d));
+        let over = outset(poly, sim::map::ROOF_OVERHANG);
+        let rect = is_rectangle(poly) && bd.roof.shape == sim::map::RoofShape::Auto;
+        for face in roof_faces(&roof) {
+            // Each face is one plane; cut it to the footprint (grown by the overhang) unless that is the rectangle itself.
+            let part = if rect { face.clone() } else { crate::indoor::clip_convex(&over, &face) };
+            if part.len() < 3 {
+                continue;
+            }
+            for [a, b2, c2] in crate::geom::triangulate(&part) {
+                let (pa, pb, pc) = (to_bevy(a, roof.height_at(a)), to_bevy(b2, roof.height_at(b2)), to_bevy(c2, roof.height_at(c2)));
+                let n = (pb - pa).cross(pc - pa);
+                let up = if n.y >= 0.0 { n } else { -n };
+                l.solid.tri(pa, pb, pc, up);
+            }
+        }
         // Underside of the overhang, so the eaves are not see-through from below.
         l.solid.colour(dark);
-        l.solid.quad(eave(p[0]), eave(p[1]), eave(p[2]), eave(p[3]), Vec3::NEG_Y);
+        for [a, b2, c2] in crate::geom::triangulate(&over) {
+            l.solid.tri(to_bevy(a, roof.eave), to_bevy(b2, roof.eave), to_bevy(c2, roof.eave), Vec3::NEG_Y);
+        }
+        // Wall up to the roof wherever the roof rises above the wall top along a wall: gable ends, and the high side
+        // of a one-slope roof.
         l.solid.colour(wall_c);
-        for (e0, e1, r) in [(p[0], p[3], r0), (p[1], p[2], r1)] {
-            let (a, bq, cq) = (eave(e0), eave(e1), top(r));
-            l.solid.tri(a, bq, cq, (a + bq + cq) / 3.0 - cb);
+        for i in 0..poly.len() {
+            let (a, b2) = (poly[i], poly[(i + 1) % poly.len()]);
+            let (dx, dy) = (b2.x - a.x, b2.y - a.y);
+            let len = (dx * dx + dy * dy).sqrt();
+            if len < 1e-3 {
+                continue;
+            }
+            let out = Vec3::new(dy * s, 0.0, dx * s);
+            let n = (len / 0.4).ceil() as usize;
+            for k in 0..n {
+                let (q0, q1) = (lerp2(a, b2, k as f32 / n as f32), lerp2(a, b2, (k + 1) as f32 / n as f32));
+                let (h0, h1) = (roof.height_at(q0), roof.height_at(q1));
+                if h0.max(h1) > h + 0.02 {
+                    l.solid.quad(to_bevy(q0, h), to_bevy(q1, h), to_bevy(q1, h1.max(h)), to_bevy(q0, h0.max(h)), out);
+                }
+            }
         }
         // A chimney or vent on the ridge.
         for piece in &plan.pieces {
@@ -239,9 +278,13 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &
         }
         // A cap on the eave line is the take-off edge of a pitched roof: the lightest band in the view.
         l.solid.colour(sw(&look::PAVEMENT));
-        for (e0, e1) in [(p[0], p[1]), (p[3], p[2])] {
+        for i in 0..over.len() {
+            let (e0, e1) = (over[i], over[(i + 1) % over.len()]);
+            let m = lerp2(e0, e1, 0.5);
             let len = ((e1.x - e0.x).powi(2) + (e1.y - e0.y).powi(2)).sqrt();
-            l.solid.cuboid(to_bevy(lerp2(e0, e1, 0.5), roof.eave + 0.03), Vec3::new(len + 0.1, 0.05, 0.2), (e1.y - e0.y).atan2(e1.x - e0.x));
+            if len > 0.6 && (roof.height_at(lerp2(e0, e1, 0.25)) - roof.eave).abs() < 0.05 && (roof.height_at(m) - roof.eave).abs() < 0.05 {
+                l.solid.cuboid(to_bevy(m, roof.eave + 0.03), Vec3::new(len + 0.1, 0.05, 0.2), (e1.y - e0.y).atan2(e1.x - e0.x));
+            }
         }
     } else {
         // The flat roof is the quiet colour; its parapet is a PAVEMENT cap, 20 cm deep, so both take-off edges of an
@@ -344,10 +387,8 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &
             l.lit.colour(look::WINDOW_GLOW.colour());
             l.lit.cuboid(to_bevy(at(d + 0.95, 0.12), 2.35), Vec3::new(0.2, 0.3, 0.16), yaw);
             pool_disc(pools, to_bevy(at(d + 0.95, 1.2), 0.072), 2.6, (255, 190, 100), 0.5);
-            if matches!(bd.kind, BuildingKind::Shop | BuildingKind::Restaurant) {
-                let sign = pick(&[(255, 120, 140), (110, 220, 210), (255, 205, 110), (150, 170, 255)], seed >> 3);
-                l.lit.colour(paint::raw(sign.0, sign.1, sign.2));
-                l.lit.cuboid(to_bevy(at(d, 0.1), (h - 0.6).min(3.3)), Vec3::new((len * 0.5).min(4.0), 0.55, 0.12), yaw);
+            if matches!(bd.kind, BuildingKind::Shop | BuildingKind::Restaurant) || !stores.is_empty() {
+                storefront(l, pools, stores, seed, &at, d, len, h, yaw, (ox, oy), (ux, uy));
             }
             // Shrubs either side of the step.
             for sgn in [-1.0_f32, 1.0] {
@@ -357,6 +398,79 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, roads: &
             }
         }
     }
+}
+
+/// The game's own sign colours (never a brand's): a store's sign takes one picked by its brand (or name), so every
+/// branch of a chain looks alike and two chains usually differ.
+const SIGN_COLOURS: [(u8, u8, u8); 8] = [(255, 120, 140), (110, 220, 210), (255, 205, 110), (150, 170, 255), (190, 140, 255), (120, 230, 150), (255, 160, 90), (240, 240, 255)];
+
+fn name_hash(s: &str) -> u32 {
+    s.bytes().fold(2166136261u32, |h, b| (h ^ b.to_ascii_lowercase() as u32).wrapping_mul(16777619))
+}
+
+/// A store's front on the door wall: a lit sign (its colour from the brand), a glass shopfront either side of the
+/// door for stores that sell things, an awning over the door for food places, and the store's category told by
+/// a small emblem on the sign (a cup, a cross, a basket...). One sign per store, side by side for a strip of shops.
+#[allow(clippy::too_many_arguments)]
+fn storefront(l: &mut Layers, pools: &mut Geo, stores: &[sim::map::Store], seed: u32, at: &dyn Fn(f32, f32) -> MapVec2, d: f32, len: f32, h: f32, yaw: f32, (ox, oy): (f32, f32), (ux, uy): (f32, f32)) {
+    use sim::map::StoreCategory as C;
+    let sign_y = (h - 0.6).min(3.3).max(2.4);
+    let n = stores.len().clamp(1, 6);
+    let width = (len * 0.85).min(4.0 * n as f32);
+    let each = width / n as f32;
+    for k in 0..n {
+        let st = stores.get(k);
+        let key = st.map_or(String::new(), |s| if s.brand.is_empty() { s.name.clone() } else { s.brand.clone() });
+        let col = if key.is_empty() { pick(&SIGN_COLOURS, seed >> 3) } else { SIGN_COLOURS[(name_hash(&key) % SIGN_COLOURS.len() as u32) as usize] };
+        let x = d - width * 0.5 + each * (k as f32 + 0.5);
+        l.lit.colour(paint::raw(col.0, col.1, col.2));
+        l.lit.cuboid(to_bevy(at(x, 0.1), sign_y), Vec3::new(each * 0.9, 0.6, 0.12), yaw);
+        // The emblem: a pale shape on the sign, by category.
+        let cat = st.map_or(C::Other, |s| s.category);
+        l.solid.colour(sw(&look::PAVEMENT));
+        let e = to_bevy(at(x - each * 0.3, 0.17), sign_y);
+        match cat {
+            C::Cafe | C::Bakery | C::IceCream => l.solid.taper(e - Vec3::Y * 0.15, Vec3::Y, 0.28, 0.1, 0.13, 6),
+            C::Pharmacy => {
+                l.solid.cuboid(e, Vec3::new(0.32, 0.1, 0.03), yaw);
+                l.solid.cuboid(e, Vec3::new(0.1, 0.32, 0.03), yaw);
+            }
+            C::Supermarket | C::Convenience => {
+                l.solid.cuboid(e - Vec3::Y * 0.05, Vec3::new(0.32, 0.2, 0.03), yaw);
+                l.solid.cuboid(e + Vec3::Y * 0.12, Vec3::new(0.26, 0.04, 0.03), yaw);
+            }
+            C::FastFood | C::Restaurant | C::Bar => l.solid.blob(e, Vec3::new(0.17, 0.12, 0.05), 6),
+            _ => l.solid.cuboid(e, Vec3::new(0.22, 0.22, 0.03), yaw + 0.785),
+        }
+    }
+    let cats: Vec<C> = stores.iter().map(|s| s.category).collect();
+    let food = cats.iter().any(|c| c.serves_food());
+    let shopfront = cats.is_empty() || cats.iter().any(|c| !c.serves_food() && *c != C::Bank);
+    if shopfront {
+        // Big panes either side of the door, low sills: a shop window.
+        l.solid.colour(sw(&look::WINDOW_GLASS));
+        for sgn in [-1.0f32, 1.0] {
+            let w = ((len * 0.5 - 1.2) * 0.8).clamp(0.0, 6.0);
+            if w > 0.6 {
+                let m = at(d + sgn * (0.9 + w * 0.5), 0.04);
+                l.solid.cuboid(to_bevy(m, 1.25), Vec3::new(w, 1.9, 0.06), yaw);
+            }
+        }
+    }
+    if food {
+        // A striped awning over the door: two colours from the sign palette.
+        let a = SIGN_COLOURS[(seed >> 5) as usize % SIGN_COLOURS.len()];
+        let stripes = 6;
+        let aw = (len * 0.5).clamp(1.8, 5.0);
+        for k in 0..stripes {
+            let x = d - aw * 0.5 + aw * (k as f32 + 0.5) / stripes as f32;
+            l.solid.colour(if k % 2 == 0 { candy(a.0, a.1, a.2) } else { sw(&look::PAVEMENT) });
+            let m = MapVec2::new(at(x, 0.0).x + ox * 0.55, at(x, 0.0).y + oy * 0.55);
+            l.solid.cuboid(to_bevy(m, 2.45), Vec3::new(aw / stripes as f32, 0.06, 1.1), yaw);
+        }
+        let _ = (ux, uy);
+    }
+    let _ = pools;
 }
 
 fn sub_segments(a: MapVec2, b: MapVec2, max: f32) -> Vec<(MapVec2, MapVec2)> {
@@ -378,8 +492,19 @@ fn road(c: &mut Chunks, map: &MapData, kind: WayKind, way: usize) {
         let yaw = dy.atan2(dx);
         for (p, q) in sub_segments(a, b, 40.0) {
             let l = c.at(lerp2(p, q, 0.5));
-            l.flat.colour(sw(&look::PAVEMENT));
-            l.flat.strip(&[p, q], w.width + PAVEMENT_EXTRA, PAVEMENT_TOP);
+            // The sidewalk each side, beyond the grass verge (none where the road has none).
+            if w.walk_m > 0.0 {
+                l.flat.colour(sw(&look::PAVEMENT));
+                if w.verge_m <= 0.01 {
+                    l.flat.strip(&[p, q], w.width + 2.0 * w.walk_m, PAVEMENT_TOP);
+                } else {
+                    let off = w.width * 0.5 + w.verge_m + w.walk_m * 0.5;
+                    for sgn in [1.0f32, -1.0] {
+                        let o = |v: MapVec2| MapVec2::new(v.x - uy * off * sgn, v.y + ux * off * sgn);
+                        l.flat.strip(&[o(p), o(q)], w.walk_m, PAVEMENT_TOP);
+                    }
+                }
+            }
             l.flat.colour(tone(&look::ROAD, 0.7));
             l.flat.strip(&[p, q], w.width, ASPHALT_TOP);
             let plen = ((q.x - p.x).powi(2) + (q.y - p.y).powi(2)).sqrt();
@@ -412,8 +537,10 @@ fn road(c: &mut Chunks, map: &MapData, kind: WayKind, way: usize) {
     }
     for q in w.points.iter().skip(1).take(w.points.len().saturating_sub(2)) {
         let l = c.at(*q);
-        l.flat.colour(sw(&look::PAVEMENT));
-        l.flat.joint(*q, w.width + PAVEMENT_EXTRA, PAVEMENT_TOP);
+        if w.walk_m > 0.0 && w.verge_m <= 0.01 {
+            l.flat.colour(sw(&look::PAVEMENT));
+            l.flat.joint(*q, w.width + 2.0 * w.walk_m, PAVEMENT_TOP);
+        }
         l.flat.colour(tone(&look::ROAD, 0.7));
         l.flat.joint(*q, w.width, ASPHALT_TOP);
     }
@@ -604,6 +731,216 @@ fn drainpipe(c: &mut Chunks, map: &MapData, d: &Drainpipe) {
         y += 1.2;
     }
     g.cuboid(to_bevy(p, d.top_m - 0.15), Vec3::new(0.26, 0.3, 0.26), best.2);
+}
+
+/// A pool, patio, bed, trampoline, ... with its real outline. Only the style guide's swatches.
+fn yard_object(c: &mut Chunks, y: &sim::map::YardObject, i: u32) {
+    use sim::map::YardKind;
+    let o = &y.outline;
+    if o.len() < 3 {
+        return;
+    }
+    let cen = centroid(o);
+    let seed = vary(cen.x, cen.y, i);
+    let soil = mix(tone(&look::FENCE_WOOD, 0.55), ink(), 0.25);
+    let l = c.at(cen);
+    match y.kind {
+        YardKind::Pool => {
+            // The water is the Water area under it; this is the coping round it.
+            l.solid.colour(sw(&look::PAVEMENT));
+            l.solid.walls(&outset(o, 0.35), 0.0, y.height_m);
+            l.flat.colour(sw(&look::PAVEMENT));
+            l.flat.polygon(&outset(o, 0.6), PATCH_Y);
+        }
+        YardKind::HotTub => {
+            l.solid.colour(tone(&look::FENCE_WOOD, 0.8));
+            l.solid.prism(o, 0.0, y.height_m - 0.05);
+            l.water.colour(paint::water());
+            l.water.polygon(&outset(o, -0.2), y.height_m - 0.04);
+        }
+        YardKind::Patio => {
+            l.flat.colour(tone(&look::PAVEMENT, 0.9));
+            l.flat.polygon(o, PATCH_Y);
+        }
+        YardKind::Driveway => {
+            l.flat.colour(tone(&look::ROAD, 1.02));
+            l.flat.polygon(o, PATCH_Y);
+        }
+        YardKind::Deck => {
+            l.solid.colour(tone(&look::FENCE_WOOD, 0.95));
+            l.solid.prism(o, 0.0, y.height_m);
+        }
+        YardKind::RaisedBed | YardKind::GardenBed => {
+            let top = if y.kind == YardKind::RaisedBed { y.height_m } else { FOREGROUND_PATCH_Y };
+            if y.kind == YardKind::RaisedBed {
+                l.solid.colour(tone(&look::FENCE_WOOD, 0.85));
+                l.solid.walls(o, 0.0, top);
+            }
+            l.flat.colour(soil);
+            l.flat.polygon(o, top - 0.01);
+            // A few plants, more on a bigger bed.
+            let n = ((signed_area(o).abs() / 1.5) as u32).clamp(1, 8);
+            let (lo, hi) = sim::map::bbox(o);
+            for k in 0..n {
+                let h = vary(cen.x + k as f32, cen.y, seed);
+                let p = MapVec2::new(lo.x + (hi.x - lo.x) * ((h % 97) as f32 / 97.0), lo.y + (hi.y - lo.y) * (((h / 97) % 89) as f32 / 89.0));
+                if inside_poly(p, o) {
+                    l.solid.colour(sw(&look::CANOPY));
+                    l.solid.blob(to_bevy(p, top + 0.12), Vec3::new(0.22, 0.18, 0.22), 6);
+                }
+            }
+        }
+        YardKind::Trampoline => {
+            let r = (signed_area(o).abs() / std::f32::consts::PI).sqrt();
+            for k in 0..6 {
+                let a = std::f32::consts::TAU * k as f32 / 6.0;
+                l.solid.colour(tone(&look::ROAD, 0.7));
+                l.solid.cuboid(to_bevy(MapVec2::new(cen.x + r * 0.92 * a.cos(), cen.y + r * 0.92 * a.sin()), 0.45), Vec3::new(0.06, 0.9, 0.06), 0.0);
+            }
+            l.solid.colour(sw(&look::WALL_PERIWINKLE));
+            l.solid.walls(o, 0.86, 0.95);
+            l.solid.colour(mix(ink(), tone(&look::ROAD, 0.6), 0.3));
+            l.solid.polygon(&outset(o, -0.25), 0.9);
+        }
+        YardKind::Woodpile => {
+            l.solid.colour(tone(&look::FENCE_WOOD, 0.7));
+            l.solid.prism(o, 0.0, y.height_m);
+        }
+        YardKind::Greenhouse => {
+            // Glass box on a low timber sill.
+            l.solid.colour(tone(&look::FENCE_WOOD, 0.85));
+            l.solid.prism(o, 0.0, 0.3);
+            l.solid.colour(sw(&look::WINDOW_GLASS));
+            l.solid.prism(o, 0.3, y.height_m);
+        }
+        YardKind::PlaySet | YardKind::Car | YardKind::Porch => {
+            // The outline's own frame: long side, short side, centre.
+            let n = o.len();
+            let k = (0..n).max_by(|&i, &j| {
+                let l = |q: usize| (o[(q + 1) % n].x - o[q].x).hypot(o[(q + 1) % n].y - o[q].y);
+                l(i).total_cmp(&l(j))
+            }).unwrap_or(0);
+            let (a, b) = (o[k], o[(k + 1) % n]);
+            let len = (b.x - a.x).hypot(b.y - a.y).max(0.1);
+            let u = MapVec2::new((b.x - a.x) / len, (b.y - a.y) / len);
+            let wid = o.iter().map(|q| ((q.x - a.x) * -u.y + (q.y - a.y) * u.x).abs()).fold(0.0f32, f32::max).max(0.1);
+            let yaw = u.y.atan2(u.x);
+            let at = |s: f32, t: f32| MapVec2::new(cen.x + u.x * s - u.y * t, cen.y + u.y * s + u.x * t);
+            match y.kind {
+                YardKind::Car => {
+                    let col = pick(&[candy(214, 84, 104), candy(92, 120, 206), candy(64, 170, 120), candy(236, 170, 70), tone(&look::PAVEMENT, 1.0), candy(140, 100, 206)], seed >> 4);
+                    l.solid.colour(col);
+                    l.solid.cuboid(to_bevy(cen, 0.6), Vec3::new(len, 0.62, wid), yaw);
+                    l.solid.colour(shade(col, 0.85));
+                    l.solid.cuboid(to_bevy(at(-len * 0.05, 0.0), 1.15), Vec3::new(len * 0.55, 0.5, wid * 0.9), yaw);
+                    l.solid.colour(sw(&look::WINDOW_GLASS));
+                    l.solid.cuboid(to_bevy(at(-len * 0.05, 0.0), 1.17), Vec3::new(len * 0.56, 0.36, wid * 0.92), yaw);
+                    l.solid.colour(ink());
+                    for (fs, ft) in [(-0.33, -0.5), (0.33, -0.5), (0.33, 0.5), (-0.33, 0.5)] {
+                        l.solid.cuboid(to_bevy(at(fs * len, ft * wid), 0.32), Vec3::new(0.62, 0.62, 0.22), yaw);
+                    }
+                }
+                YardKind::PlaySet => {
+                    // An A-frame swing beam, two swings, a platform and a slide.
+                    l.solid.colour(tone(&look::FENCE_WOOD, 0.9));
+                    for fs in [-0.5f32, 0.5] {
+                        for ft in [-0.5f32, 0.5] {
+                            l.solid.cuboid(to_bevy(at(fs * len * 0.9, ft * wid * 0.8), y.height_m * 0.5), Vec3::new(0.1, y.height_m, 0.1), yaw);
+                        }
+                    }
+                    l.solid.cuboid(to_bevy(cen, y.height_m), Vec3::new(len * 0.95, 0.12, 0.12), yaw);
+                    l.solid.colour(tone(&look::FENCE_WOOD, 1.0));
+                    l.solid.cuboid(to_bevy(at(len * 0.3, 0.0), 1.2), Vec3::new(len * 0.3, 0.08, wid * 0.8), yaw);
+                    l.solid.colour(sw(&look::WALL_CORAL));
+                    for fs in [-0.25f32, 0.0] {
+                        l.solid.cuboid(to_bevy(at(fs * len, 0.0), 0.5), Vec3::new(0.45, 0.04, 0.2), yaw);
+                    }
+                    l.solid.colour(candy(255, 205, 110));
+                    l.solid.cuboid(to_bevy(at(len * 0.3, -wid * 0.6), 0.6), Vec3::new(0.5, 0.06, 1.6), yaw + 0.0);
+                }
+                _ => {
+                    // Porch: deck, steps down to the path, posts, a rail and a low roof.
+                    let deck = y.height_m;
+                    l.solid.colour(tone(&look::FENCE_WOOD, 0.95));
+                    l.solid.prism(o, 0.0, deck);
+                    l.solid.colour(tone(&look::FENCE_WOOD, 0.8));
+                    let steps = (deck / 0.18).round().max(1.0) as i32;
+                    for k in 0..steps {
+                        let h = deck * (steps - k) as f32 / (steps + 1) as f32;
+                        l.solid.cuboid(to_bevy(at(0.0, wid * 0.5 + 0.15 + 0.28 * k as f32), h * 0.5), Vec3::new(1.4, h, 0.28), yaw);
+                    }
+                    l.solid.colour(sw(&look::PAVEMENT));
+                    let top = deck + 2.3;
+                    for fs in [-0.48f32, 0.48] {
+                        l.solid.cuboid(to_bevy(at(fs * len, wid * 0.45), (deck + top) * 0.5), Vec3::new(0.14, top - deck, 0.14), yaw);
+                        // Rail from the post to the steps.
+                        l.solid.cuboid(to_bevy(at(fs * len * 0.62, wid * 0.45), deck + 0.9), Vec3::new(len * 0.3, 0.06, 0.06), yaw);
+                    }
+                    l.solid.colour(pick(&[sw(&look::WALL_PERIWINKLE), sw(&look::WALL_CORAL), tone(&look::ROAD, 0.8)], seed >> 7));
+                    l.solid.cuboid(to_bevy(at(0.0, 0.1), top + 0.08), Vec3::new(len + 0.3, 0.16, wid + 0.4), yaw);
+                }
+            }
+        }
+    }
+}
+
+/// A tree drawn from its record, so what is drawn is what an animal climbs: a trunk of the record's radius up to
+/// the crown, limbs from the lowest branch up, and the crown split at the walkable canopy (`traverse`'s disc at
+/// [`traverse::world::CANOPY_FRACTION`] of the height, of the crown's radius): a lower mass whose top is that
+/// leafy platform, and a smaller upper mass above it. An animal in the tree sits on the lower mass, under the
+/// upper one, never floating in a solid blob. Conifers are the same in tiers of cones, the lowest cut flat at
+/// the canopy.
+fn tree(c: &mut Chunks, pos: MapVec2, h: f32, trunk: f32, crown: f32, low: f32) {
+    let seed = vary(pos.x, pos.y, 5);
+    let at = |y: f32| to_bevy(pos, y);
+    let g = &mut c.at(pos).solid;
+    let canopy = traverse::world::CANOPY_FRACTION * h;
+    let crown = crown.clamp(1.0, 12.0);
+    let low = low.min(canopy - 0.3).max(0.8);
+    let bark = shade(tone(&look::FENCE_WOOD, 0.72), 1.0);
+    g.colour(bark);
+    let tr = trunk.clamp(0.08, 0.8);
+    g.lathe(at(0.0), &[(tr * 1.25, 0.0), (tr, 0.4), (tr * 0.75, canopy), (tr * 0.45, h * 0.85)], 7);
+    // Limbs: from the lowest branch to the canopy, angled up and out; the top ones carry the platform.
+    let limbs = 3 + (seed % 3) as usize;
+    for k in 0..limbs {
+        let a = std::f32::consts::TAU * (k as f32 + unit(seed >> (3 + k as u32)) * 0.6) / limbs as f32;
+        let y0 = low + (canopy - low) * (k as f32 / limbs as f32) * 0.8;
+        let reach = crown * (0.55 + 0.3 * unit(seed >> (9 + k as u32)));
+        let dir = Vec3::new(a.cos(), 0.0, -a.sin()) * reach + Vec3::Y * (canopy - y0 + 0.1);
+        g.taper(at(y0), dir.normalize(), dir.length(), tr * 0.55, tr * 0.2, 5);
+    }
+    let conifer = seed % 3 == 0;
+    let t = unit(seed >> 9) * 0.18;
+    if conifer {
+        g.colour(mix(tone(&look::CANOPY, 0.8), tone(&look::GRASS_SHADE, 0.9), 0.5 + unit(seed >> 9) * 0.3));
+        // Lower tier: from below the lowest branch up to a flat top at the canopy.
+        let base = low.max(canopy * 0.45);
+        g.lathe(at(base), &[(0.0, 0.0), (crown, 0.0), (crown * 0.62, canopy - base), (0.0, canopy - base)], 8);
+        // Upper tiers above the platform, narrowing to the top.
+        let tiers = 2;
+        // The upper tiers start 0.9 m over the platform, so an animal on it stands in the open between the tiers.
+        let up0 = canopy + 0.9;
+        for i in 0..tiers {
+            let y0 = up0 + (h - up0).max(1.0) * i as f32 / tiers as f32;
+            let r = crown * (0.7 - 0.22 * i as f32);
+            g.lathe(at(y0), &[(0.0, 0.0), (r, -0.01)], 8);
+            g.lathe(at(y0), &[(r, 0.0), (0.0, (h - y0).max(0.5))], 8);
+        }
+    } else {
+        // Lower crown: a flattened mass whose top is the canopy platform.
+        g.colour(tone(&look::CANOPY, 0.88 + t));
+        let lower_h = (canopy - low).max(0.6) * 0.9;
+        g.blob(at(canopy - lower_h * 0.5), Vec3::new(crown, lower_h * 0.5 + 0.05, crown), 9);
+        // The platform itself: a gently domed cap of leaves at the canopy height, the size of the walkable disc.
+        g.colour(tone(&look::CANOPY, 0.95 + t));
+        g.lathe(at(canopy - 0.04), &[(crown * 0.98, 0.0), (crown * 0.7, 0.05), (0.0, 0.08)], 9);
+        // Upper crown: smaller, a little off the trunk, above the platform with room for an animal under it.
+        g.colour(tone(&look::CANOPY, 1.0 + t));
+        let up_h = (h - canopy).max(1.0);
+        let off = Vec3::new(unit(seed >> 5) - 0.5, 0.0, unit(seed >> 7) - 0.5) * crown * 0.5;
+        g.blob(at(canopy + 0.9 + up_h * 0.45) + off, Vec3::new(crown * 0.7, up_h * 0.45, crown * 0.7), 8);
+    }
 }
 
 fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, lamps: &mut Vec<Vec3>) {
@@ -1279,6 +1616,9 @@ pub fn build_with(map: &MapData, with_foreground: bool) -> StaticWorld {
             }
         }
     }
+    for (i, y) in map.yard_objects.iter().enumerate() {
+        yard_object(&mut chunks, y, i as u32);
+    }
     for w in &map.paths {
         for seg in w.points.windows(2) {
             for (p, q) in sub_segments(seg[0], seg[1], 40.0) {
@@ -1315,7 +1655,7 @@ pub fn build_with(map: &MapData, with_foreground: bool) -> StaticWorld {
     edge_growth(&mut chunks, map);
     foundation_planting(&mut chunks, map);
     for (i, b) in map.buildings.iter().enumerate() {
-        building(&mut chunks, &mut pools, b, i, &map.roads);
+        building(&mut chunks, &mut pools, b, i, &map.roads, map.stores_in(i));
     }
     // A hedge fence is only the record that stops an animal: the hedge props are what gets drawn.
     for (fi, f) in map.fences.iter().enumerate().filter(|(_, f)| f.material != sim::map::FenceMaterial::Hedge) {
@@ -1324,8 +1664,22 @@ pub fn build_with(map: &MapData, with_foreground: bool) -> StaticWorld {
     for d in &map.drainpipes {
         drainpipe(&mut chunks, map, d);
     }
-    for p in &map.props {
-        prop(&mut chunks, p.kind, p.pos, &mut lamps);
+    let mut record: Vec<Option<&sim::map::Tree>> = vec![None; map.props.len()];
+    for t in &map.trees {
+        if let Some(r) = record.get_mut(t.prop as usize) {
+            *r = Some(t);
+        }
+    }
+    for (pi, p) in map.props.iter().enumerate() {
+        if p.kind == PropKind::Tree {
+            let (h, trunk, crown, low) = match record[pi] {
+                Some(t) => (t.height_m, t.trunk_radius_m, t.crown_radius_m, t.lowest_branch_m),
+                None => traverse::world::DEFAULT_TREE,
+            };
+            tree(&mut chunks, p.pos, h, trunk, crown, low);
+        } else {
+            prop(&mut chunks, p.kind, p.pos, &mut lamps);
+        }
     }
     for &bulb in &lamps {
         pool_disc(&mut pools, Vec3::new(bulb.x, 0.07, bulb.z), 7.5, (255, 168, 80), 0.55);
@@ -1366,12 +1720,16 @@ mod tests {
             drainpipes: vec![],
             trees: vec![],
             roof_links: vec![],
+            lots: vec![],
+            yard_objects: vec![],
+            interiors: vec![],
+            stores: vec![],
             index: Default::default(),
         };
         for i in 0..7 {
             let c = 10.0 + i as f32 * 96.0;
-            m.roads.push(Way { points: vec![MapVec2::new(0.0, c), MapVec2::new(600.0, c)], width: 7.0 });
-            m.roads.push(Way { points: vec![MapVec2::new(c, 0.0), MapVec2::new(c, 600.0)], width: 7.0 });
+            m.roads.push(Way::new(vec![MapVec2::new(0.0, c), MapVec2::new(600.0, c)], 7.0));
+            m.roads.push(Way::new(vec![MapVec2::new(c, 0.0), MapVec2::new(c, 600.0)], 7.0));
         }
         for bx in 0..6 {
             for by in 0..6 {

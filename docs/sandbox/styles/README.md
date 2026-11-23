@@ -92,7 +92,7 @@ holes read, and lists where the running product breaks them today.
 ## Re-running
 
 ```
-cargo build --release -p pest_heist
+cargo build --release -p urban_life
 pwsh tools/capture_styles.ps1                       # 24 captures + capture-times.txt
 pwsh tools/contact_sheet.ps1                        # the six sheets
 pwsh tools/measure_styles.ps1 -View street -Runs 3  # frame-times-street.txt (add -NoVsync for the uncapped pair)

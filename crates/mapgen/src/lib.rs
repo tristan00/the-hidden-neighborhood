@@ -10,24 +10,43 @@
 //! [`features::add_features`] adds the routes: fence gaps and holes, entrances to every garden, drainpipes,
 //! tree records and roof-to-roof jumps.
 
+pub mod aerial;
+pub mod atp;
+pub mod brands;
 pub mod build;
+pub mod compare;
+pub mod detect;
+pub mod detect_fine;
+pub mod elevation;
 pub mod features;
 pub mod fill;
 pub mod passages;
 pub mod fetch;
+pub mod gather;
 pub mod geocode;
+pub mod imagery;
+pub mod interior;
 pub mod json;
+pub mod lidar;
+pub mod net;
 pub mod osm;
+pub mod overture;
+pub mod ortho;
 pub mod osmxml;
+pub mod parcels;
 pub mod place;
 pub mod png;
+pub mod porches;
 pub mod presets;
+pub mod real;
 pub mod region;
+pub mod streets;
 pub mod tiles;
+pub mod usfixtures;
 
 use sim::map::MapData;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub use build::{BuildReport, SIZE_M};
 
@@ -105,16 +124,136 @@ pub fn build_from_overpass_json_sized(
     if !(lat.is_finite() && lon.is_finite() && (-85.0..=85.0).contains(&lat) && (-180.0..=180.0).contains(&lon)) {
         return Err(MapgenError::BadPlace(format!("lat/lon out of range: {lat}, {lon}")));
     }
-    let osm = osm::parse(json).map_err(MapgenError::Parse)?;
+    build_from_overpass_json_places(name, lat, lon, json, None, seed, size)
+}
+
+/// As [`build_from_overpass_json_sized`] with the businesses of the square (an Overpass POI answer, see
+/// [`brands::poi_query`]).
+pub fn build_from_overpass_json_places(
+    name: &str,
+    lat: f64,
+    lon: f64,
+    json: &str,
+    pois: Option<&str>,
+    seed: u64,
+    size: f64,
+) -> Result<(MapData, BuildReport, fill::FillReport), MapgenError> {
+    if !(MIN_SIZE_M..=MAX_SIZE_M).contains(&size) {
+        return Err(MapgenError::BadPlace(format!("map size {size} m is outside {MIN_SIZE_M}..{MAX_SIZE_M} m")));
+    }
+    let places = match pois {
+        Some(t) => Some(brands::parse_pois(t).map_err(MapgenError::Parse)?),
+        None => None,
+    };
+    build_from_sources(name, lat, lon, size, seed, &Sources { overpass: json, parcels: None, aerial: None, lidar: None, fine: None, places: places.as_deref(), buildings: None })
+        .map(|(m, r)| (m, r.build, r.fill))
+}
+
+/// Everything a map can be built from. Only the OSM extract is required.
+pub struct Sources<'a> {
+    /// Overpass JSON.
+    pub overpass: &'a str,
+    /// Tax parcels (lot lines, assessor storeys) from [`parcels::PROVIDERS`].
+    pub parcels: Option<&'a [parcels::Parcel]>,
+    /// An aerial photo of exactly the map square.
+    pub aerial: Option<&'a aerial::Aerial>,
+    /// A USGS 3DEP LiDAR point cloud of the square (map metres, already projected).
+    pub lidar: Option<&'a lidar::Cloud>,
+    /// A sharper (15 cm, leaf-off) photo of exactly the square, on the same grid as `aerial` (MassGIS).
+    pub fine: Option<&'a aerial::Aerial>,
+    /// Businesses: OSM shops, food and service amenities and branded places, plus chain points from other sources.
+    pub places: Option<&'a [brands::Place]>,
+    /// Building footprints from Overture (OSM conflated with ML footprints): the ones OSM lacks are added.
+    pub buildings: Option<&'a [overture::Footprint]>,
+}
+
+/// What each stage of [`build_from_sources`] did.
+#[derive(Clone, Debug, Default)]
+pub struct SourcesReport {
+    pub build: BuildReport,
+    pub real: real::RealReport,
+    pub fill: fill::FillReport,
+    pub interior: interior::InteriorReport,
+    pub streets: streets::StreetReport,
+    pub porches: porches::PorchReport,
+    pub brands: brands::BrandReport,
+    /// Buildings added from Overture's footprints because OSM did not have them.
+    pub overture_buildings_added: usize,
+}
+
+/// Build a map from every source given: the OSM import, then real lot lines and assessor storeys, then what
+/// the aerial photo shows, then the fill for what no data shows, then passages and routes.
+pub fn build_from_sources(name: &str, lat: f64, lon: f64, size: f64, seed: u64, src: &Sources) -> Result<(MapData, SourcesReport), MapgenError> {
+    if !(MIN_SIZE_M..=MAX_SIZE_M).contains(&size) {
+        return Err(MapgenError::BadPlace(format!("map size {size} m is outside {MIN_SIZE_M}..{MAX_SIZE_M} m")));
+    }
+    if !(lat.is_finite() && lon.is_finite() && (-85.0..=85.0).contains(&lat) && (-180.0..=180.0).contains(&lon)) {
+        return Err(MapgenError::BadPlace(format!("lat/lon out of range: {lat}, {lon}")));
+    }
+    let mut osm = osm::parse(src.overpass).map_err(MapgenError::Parse)?;
+    let overture_added = src.buildings.map_or(0, |fps| overture::add_missing_buildings(&mut osm, fps));
     let proj = build::Projection::with_size(lat, lon, size);
-    let (mut map, report) = build::build_map(name, &osm, &proj, region::region_code(lat, lon), OSM_ATTRIBUTION);
-    let filled = fill::fill(&mut map, seed);
+    let mut attribution = OSM_ATTRIBUTION.to_string();
+    if overture_added > 0 {
+        attribution.push_str("; buildings OSM lacks: Overture Maps Foundation (ODbL; ML footprints from Microsoft and Google)");
+    }
+    if let Some(p) = src.parcels.and_then(|v| v.first()) {
+        attribution.push_str(&format!("; lot lines: {}", p.source));
+    }
+    if let Some(a) = src.aerial {
+        // An orthophoto service names itself in `items`; NAIP items are tile ids.
+        match imagery::PROVIDERS.iter().find(|p| p.name == a.items) {
+            Some(p) => attribution.push_str(&format!("; yards from {} {}", p.attribution, a.date)),
+            None => attribution.push_str(&format!("; yards from NAIP imagery {} (USDA FPAC, public domain)", a.date)),
+        }
+    }
+    if let Some(f) = src.fine {
+        attribution.push_str(&format!("; yard details from MassGIS 15 cm imagery {} (courtesy of MassGIS)", f.date));
+    }
+    if let Some(c) = src.lidar {
+        match elevation::PROVIDERS.iter().find(|p| p.name == c.work_unit) {
+            Some(p) => attribution.push_str(&format!("; roofs, trees and fences from {}", p.attribution)),
+            None => attribution.push_str("; roofs, trees and fences from USGS 3DEP LiDAR (public domain)"),
+        }
+    }
+    let (mut map, report) = build::build_map(name, &osm, &proj, region::region_code(lat, lon), &attribution);
+    let mut br = brands::BrandReport::default();
+    if let Some(p) = src.places {
+        brands::apply(&mut map, p, &proj, &mut br);
+    }
+    let mut rr = real::RealReport::default();
+    if let Some(p) = src.parcels {
+        real::apply_lots(&mut map, p, &proj, &report.height_tagged, &mut rr);
+    }
+    let (classes, mut crowns) = match src.aerial {
+        Some(a) if (a.size - size).abs() < 0.5 => {
+            let (c, t) = real::apply_aerial(&mut map, a, src.fine.filter(|f| (f.size - size).abs() < 0.5), &mut rr);
+            (Some(c), t)
+        }
+        _ => (None, Vec::new()),
+    };
+    let grids = src.lidar.map(|c| real::apply_lidar(&mut map, c, &report.height_tagged, &mut crowns, &mut rr));
+    let mut pr = porches::PorchReport::default();
+    porches::add_porches(&mut map, grids.as_ref(), seed, &mut pr);
+    let mut sr = streets::StreetReport::default();
+    let mapped = streets::from_osm_sidewalks(&mut map, &mut sr);
+    // Streets are measured on the leaf-off 15 cm photo where there is one (summer canopy hides them in NAIP).
+    match (src.fine, rr.fine_shift_m, src.aerial, classes.as_ref()) {
+        (Some(f), Some(shift), _, _) => streets::measure(&mut map, f, shift, &mapped, &mut sr),
+        (_, _, Some(a), Some(_)) => streets::measure(&mut map, a, rr.aerial_shift_m, &mapped, &mut sr),
+        _ => {}
+    }
+    let opts = fill::FillOptions { observed: classes.is_some(), classes: classes.as_ref(), lidar: grids.as_ref() };
+    let filled = fill::fill_with(&mut map, seed, &opts);
     passages::open_passages(&mut map);
     passages::open_houses(&mut map);
-    features::add_features(&mut map, seed);
+    brands::add_dumpsters(&mut map, &mut br);
+    features::add_features_with(&mut map, seed, &crowns);
+    streets::park(&mut map, seed, &mut sr);
+    let inside = interior::add_interiors(&mut map, seed);
     map.spawn = open_ground_spawn(&map);
     map.validate().map_err(|e| MapgenError::Invalid(format!("{e:?}")))?;
-    Ok((map, report, filled))
+    Ok((map, SourcesReport { build: report, real: rr, fill: filled, interior: inside, streets: sr, porches: pr, brands: br, overture_buildings_added: overture_added }))
 }
 
 /// Where a new animal starts: the walkable spot nearest the centre of the map that lies in the largest
@@ -181,6 +320,32 @@ pub fn open_ground_spawn(map: &MapData) -> sim::map::Vec2 {
     best.map_or(map.spawn, |(_, p)| p)
 }
 
+/// Where downloaded and derived data lives (caches, preset extracts, test fixtures, pictures): never inside the
+/// repository, which holds code only. `URBAN_LIFE_DATA` if set, else the platform's local data folder
+/// (`%LOCALAPPDATA%\urban_life` on Windows, `$XDG_DATA_HOME/urban_life` or `~/.local/share/urban_life` elsewhere).
+pub fn data_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("URBAN_LIFE_DATA").filter(|d| !d.is_empty()) {
+        return PathBuf::from(d);
+    }
+    if cfg!(windows) {
+        if let Some(d) = std::env::var_os("LOCALAPPDATA") {
+            return PathBuf::from(d).join("urban_life");
+        }
+    }
+    if let Some(d) = std::env::var_os("XDG_DATA_HOME") {
+        return PathBuf::from(d).join("urban_life");
+    }
+    if let Some(h) = std::env::var_os("HOME") {
+        return PathBuf::from(h).join(".local").join("share").join("urban_life");
+    }
+    std::env::temp_dir().join("urban_life")
+}
+
+/// The download cache: `<data_dir>/cache`.
+pub fn cache_dir() -> PathBuf {
+    data_dir().join("cache")
+}
+
 /// Load a bundled map by name: `test-map` or one of [`presets::PRESETS`]. Works offline.
 pub fn load_bundled(name: &str) -> Result<MapData, MapgenError> {
     load_bundled_seeded(name, fill::DEFAULT_SEED)
@@ -188,7 +353,7 @@ pub fn load_bundled(name: &str) -> Result<MapData, MapgenError> {
 
 /// As [`load_bundled`] with an explicit seed for the procedural fill.
 pub fn load_bundled_seeded(name: &str, seed: u64) -> Result<MapData, MapgenError> {
-    load_bundled_sized(name, seed, SIZE_M, Path::new("cache"))
+    load_bundled_sized(name, seed, SIZE_M, &cache_dir())
 }
 
 /// As [`load_bundled_seeded`] for a square of `size` metres a side. Up to [`BUNDLED_SIZE_M`] the bundled
@@ -196,17 +361,22 @@ pub fn load_bundled_seeded(name: &str, seed: u64) -> Result<MapData, MapgenError
 /// from `cache_dir` or fetched once and cached there.
 pub fn load_bundled_sized(name: &str, seed: u64, size: f64, cache_dir: &Path) -> Result<MapData, MapgenError> {
     if name == TEST_MAP_NAME {
-        return Ok(sim::map::test_map());
+        let mut m = sim::map::test_map();
+        interior::add_interiors(&mut m, seed);
+        return Ok(m);
+    }
+    if let Some(f) = usfixtures::find(name) {
+        // The US test neighbourhoods are built from their saved sources (OSM, parcels, NAIP) at their own size.
+        return usfixtures::build(f, seed).map(|(m, _, _)| m);
     }
     let p = presets::find(name).ok_or_else(|| MapgenError::UnknownMap(name.to_string()))?;
-    let fetched;
     let json = if size > BUNDLED_SIZE_M {
-        fetched = fetch::fetch_cached_sized(p.lat, p.lon, size, cache_dir).map_err(MapgenError::Fetch)?;
-        fetched.as_str()
+        fetch::fetch_cached_sized(p.lat, p.lon, size, cache_dir).map_err(MapgenError::Fetch)?
     } else {
-        p.data
+        presets::osm_json(p)?
     };
-    build_from_overpass_json_sized(p.name, p.lat, p.lon, json, seed, size).map(|(m, _, _)| m)
+    let pois = presets::pois_json(p);
+    build_from_overpass_json_places(p.name, p.lat, p.lon, &json, pois.as_deref(), seed, size).map(|(m, _, _)| m)
 }
 
 /// Build a map for any lat/lon. Uses the cache in `cache_dir`; fetches from Overpass only on a miss.
@@ -239,8 +409,9 @@ pub fn load_area(bbox: (f64, f64, f64, f64), seed: u64, cache_dir: &Path) -> Res
         return Err(MapgenError::BadPlace(format!("the box is not square ({h:.0} m by {w:.0} m)")));
     }
     let size = h.round();
-    let text = fetch::fetch_cached_sized(lat, lon, size, cache_dir).map_err(MapgenError::Fetch)?;
-    build_from_overpass_json_sized(&format!("osm_{lat:.5}_{lon:.5}"), lat, lon, &text, seed, size).map(|(m, _, _)| m)
+    // Every source is tried wherever it covers the place, each on its own (see `gather.rs`).
+    let g = gather::gather(lat, lon, size, cache_dir)?;
+    build_from_sources(&format!("osm_{lat:.5}_{lon:.5}"), lat, lon, size, seed, &g.sources()).map(|(m, _)| m)
 }
 
 #[cfg(test)]

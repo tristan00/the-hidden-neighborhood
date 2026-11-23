@@ -1,14 +1,14 @@
 # Frame strips of the sandbox animals moving: walk, run, sneak, jump, climb, fence-top balance.
-# Usage: pwsh tools/capture_anim.ps1 [-Out docs/sandbox/anim] [-Animals Biscuit,Pip] [-Scenes walk,run,...] [-Frames tmp/anim-frames] [-Exe target/release/pest_heist.exe]
+# Usage: pwsh tools/capture_anim.ps1 [-Out docs/sandbox/anim] [-Animals Biscuit,Pip] [-Scenes walk,run,...] [-Frames tmp/anim-frames] [-Exe target/release/urban_life.exe]
 # Each strip takes two sandbox runs (a probe that logs when things happen, then the run that takes the frames), each
 # well under 60 s; wall seconds are written to OUT/capture-times.txt. Frames are taken on the script's own 1/60 s clock,
 # so every run shows the same instants. Raw frames go to FRAMES (tmp/anim-frames, not kept).
 param(
-    [string]$Out = "docs/sandbox/anim",
-    [string]$Frames = "tmp/anim-frames",
+    [string]$Out = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "docs/sandbox/anim"),
+    [string]$Frames = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "tmp/anim-frames"),
     [string[]]$Animals = @("Biscuit", "Pip"),
     [string[]]$Scenes = @("walk", "run", "sneak", "jump", "climb", "balance"),
-    [string]$Exe = "target/release/pest_heist.exe",
+    [string]$Exe = "target/release/urban_life.exe",
     [string]$Map = "london-hackney"
 )
 Add-Type -AssemblyName System.Drawing
@@ -66,7 +66,7 @@ foreach ($a in $Animals) {
         $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
         $font = New-Object System.Drawing.Font "Segoe UI", 11, ([System.Drawing.FontStyle]::Bold)
         for ($k = 0; $k -lt $s.n; $k++) {
-            $f = Join-Path (Get-Location) ("{0}/{1}-{2}-{3:D2}.png" -f $Frames, $a.ToLower(), $sc, $k)
+            $f = [IO.Path]::Combine((Get-Location).Path, ("{0}/{1}-{2}-{3:D2}.png" -f $Frames, $a.ToLower(), $sc, $k))
             if (-not (Test-Path $f)) { $ok = $false; continue }
             $im = [System.Drawing.Image]::FromFile($f)
             # The animal sits a little below the middle of the window.
@@ -78,7 +78,7 @@ foreach ($a in $Animals) {
             $im.Dispose()
         }
         $g.Dispose()
-        $bmp.Save((Join-Path (Get-Location) ("{0}/{1}-{2}.png" -f $Out, $a.ToLower(), $sc)))
+        $bmp.Save([IO.Path]::Combine((Get-Location).Path, ("{0}/{1}-{2}.png" -f $Out, $a.ToLower(), $sc)))
         $bmp.Dispose()
         $lines += "$a`t$sc`tshots`t{0:N1}`t{1}" -f $run.sec, $(if ($ok) { "ok" } else { "FAILED" })
         Write-Host $lines[-1]

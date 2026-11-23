@@ -235,7 +235,7 @@ impl Plugin for SessionPlugin {
     fn build(&self, app: &mut App) {
         let settings = app.world().resource::<Settings>().clone();
         let fail = |e: String| -> ! {
-            eprintln!("pest_heist: {e}");
+            eprintln!("urban_life: {e}");
             std::process::exit(2);
         };
         app.insert_resource(Session::new(&settings).unwrap_or_else(|e| fail(e)))
@@ -264,7 +264,7 @@ fn save_log_on_exit(mut exits: MessageReader<AppExit>, mut session: ResMut<Sessi
     }
     match session.save_log() {
         Ok(p) => println!("action log saved to {} ({} ticks)", p.display(), session.rec.log().ticks()),
-        Err(e) => eprintln!("pest_heist: could not save action log: {e}"),
+        Err(e) => eprintln!("urban_life: could not save action log: {e}"),
     }
 }
 
@@ -312,7 +312,7 @@ mod tests {
     #[test]
     fn saved_run_log_replays_on_its_own_map_for_every_species() {
         use mapgen::place::PlaceSpec;
-        let dir = std::env::temp_dir().join(format!("pest_heist_menu_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("urban_life_menu_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for (i, (place, species)) in [
             ("toronto-annex", Species::Raccoon),
@@ -351,7 +351,7 @@ mod tests {
     #[test]
     fn replay_stops_at_a_tampered_tick() {
         use mapgen::place::PlaceSpec;
-        let dir = std::env::temp_dir().join(format!("pest_heist_menu_bad_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("urban_life_menu_bad_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let log_path = dir.join("run.log");
         let mut play = Session::new(&settings(Some(PlaceSpec::Preset("berlin-prenzlauerberg".into())), 3, &log_path)).unwrap();

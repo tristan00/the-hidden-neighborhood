@@ -22,6 +22,20 @@ identifying User-Agent, at most 16 per city, and cached on disk for good (`<cach
 `fixtures/city/` (Guelph: tiles, a Nominatim answer and an Overpass extract) is the offline copy used by the menu checks
 and is covered by the same licence and credit.
 
+## US map sources (public domain or free to use)
+
+* Aerial photographs: NAIP, USDA Farm Production and Conservation Business Center (public domain), through Microsoft
+  Planetary Computer's keyless crop service.
+* Aerial photographs, Massachusetts: MassGIS (Bureau of Geographic Information), Commonwealth of Massachusetts EOTSS,
+  2025 aerial imagery ("No restrictions apply"; acknowledgement given here and in `MapData::attribution`).
+* Elevation point clouds: USGS 3D Elevation Program (3DEP) LiDAR (public domain), from the `usgs-lidar-public` bucket.
+* Lot lines and assessor records: MassGIS Property Tax Parcels; Wisconsin Statewide Parcel Map (V12).
+* Chain-store points (fixture `us-natick-rt9` only, not yet in maps): AllThePlaces (alltheplaces.xyz), released under
+  the CC-0 waiver; Overture Maps Foundation places (overturemaps.org), per source CDLA Permissive 2.0 (Meta, Microsoft,
+  BrightQuery, Uberall, ...), Apache 2.0 (Foursquare) or CC0 (AllThePlaces), see docs.overturemaps.org/attribution.
+
+The fixtures under `crates/mapgen/fixtures/us/` are saved copies of these (cropped, resampled or thinned).
+
 ## Audio, art and fonts
 
 Every asset in the game is **self-made**; nothing is downloaded, recorded or copied, so there is nothing
@@ -30,7 +44,7 @@ third-party to credit beyond the map data above and the engine.
 * **Music and sound effects** (`crates/client/src/synth.rs`): computed in code at start-up from sine waves,
   seeded noise and envelopes. The four adaptive music layers (night bed, tension drone, heartbeat pulse, chase),
   the bin lid, dog bark, cat hiss, sprinkler, screen door, porch-light click, human shouts, stingers and the
-  near-miss and caught sounds are all original synthesis. `pest_heist --dump-audio DIR` writes them out as WAV files.
+  near-miss and caught sounds are all original synthesis. `urban_life --dump-audio DIR` writes them out as WAV files.
 * **Models, textures and colours** (`models.rs`, `world_mesh.rs`, `ui/humans.rs`): generated procedurally from
   primitives; there are no image, mesh or texture files.
 * **UI notes** use the font that ships with Bevy's `default_font` feature (Fira Mono, SIL Open Font Licence 1.1,

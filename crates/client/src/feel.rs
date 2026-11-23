@@ -26,8 +26,8 @@ pub struct FeelPlugin;
 
 impl Plugin for FeelPlugin {
     fn build(&self, app: &mut App) {
-        // `PEST_HEIST_TENSION=0.8` pins the tension (to look at a hot scheme without playing one).
-        let forced = std::env::var("PEST_HEIST_TENSION").ok().and_then(|v| v.parse::<f32>().ok()).map(|v| v.clamp(0.0, 1.0));
+        // `URBAN_LIFE_TENSION=0.8` pins the tension (to look at a hot scheme without playing one).
+        let forced = std::env::var("URBAN_LIFE_TENSION").ok().and_then(|v| v.parse::<f32>().ok()).map(|v| v.clamp(0.0, 1.0));
         app.insert_resource(ForcedTension(forced)).init_resource::<Tension>()
             .init_resource::<Beats>()
             .add_systems(Startup, spawn_overlay)
@@ -138,7 +138,7 @@ pub fn is_near_miss(before: Alert, now: Alert, distance: f32) -> bool {
 }
 
 fn enabled(settings: &Settings) -> bool {
-    settings.replay.is_none() && !settings.gallery && (settings.screenshot.is_none() || std::env::var_os("PEST_HEIST_TENSION").is_some())
+    settings.replay.is_none() && !settings.gallery && (settings.screenshot.is_none() || std::env::var_os("URBAN_LIFE_TENSION").is_some())
 }
 
 fn watch_world(session: Res<Session>, settings: Res<Settings>, time: Res<Time<Real>>, mut beats: ResMut<Beats>) {

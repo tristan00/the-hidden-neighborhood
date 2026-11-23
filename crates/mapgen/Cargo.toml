@@ -6,3 +6,13 @@ publish.workspace = true
 
 [dependencies]
 sim = { path = "../sim" }
+# Aerial photographs arrive as JPEG (NAIP crops). Pure Rust, no dependencies of its own.
+jpeg-decoder = { version = "0.3", default-features = false }
+# LiDAR point clouds arrive as LAZ (USGS 3DEP EPT nodes). Pure-Rust LASzip port.
+laz = { version = "0.13", default-features = false }
+# Compact LiDAR fixtures are deflated (miniz_oxide is already in the workspace via the client PNG stack).
+miniz_oxide = "0.8"
+# The MassGIS orthophoto mosaic is resampled and saved (cache and fixtures) as JPEG. Pure Rust, no dependencies.
+jpeg-encoder = "0.6"
+# Elevation rasters (surface and terrain models outside the US) arrive as float GeoTIFF. Pure Rust.
+tiff = "0.9"

@@ -10,7 +10,7 @@ pub const SERVERS: &[&str] = &[
     "https://overpass.kumi.systems/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
 ];
-pub const USER_AGENT: &str = "pest-heist-mapgen/0.1";
+pub const USER_AGENT: &str = "urban-life-mapgen/0.1";
 
 /// The Overpass QL query for the ~600 m square around a place.
 pub fn query(lat: f64, lon: f64) -> String {
@@ -29,6 +29,8 @@ pub fn query_bbox((s, w, n, e): (f64, f64, f64, f64)) -> String {
         "[out:json][timeout:90];(way[\"building\"]({bb});way[\"highway\"]({bb});way[\"railway\"]({bb});\
 way[\"natural\"=\"water\"]({bb});way[\"waterway\"]({bb});way[\"leisure\"]({bb});\
 way[\"landuse\"~\"grass|recreation_ground|village_green|meadow|cemetery|forest\"]({bb});\
+way[\"barrier\"~\"^(fence|wall|hedge|retaining_wall|city_wall|guard_rail)$\"]({bb});\
+node[\"natural\"=\"tree\"]({bb});way[\"natural\"=\"tree_row\"]({bb});\
 relation[\"building\"]({bb});relation[\"natural\"=\"water\"]({bb});\
 relation[\"leisure\"~\"park|garden|common\"]({bb}););out geom tags;"
     )
@@ -182,6 +184,25 @@ pub fn merge_overpass(parts: &[String]) -> String {
         }
     }
     format!("{{\"version\":0.6,\"generator\":\"merged Overpass answers\",\"elements\":[{}]}}", out.join(","))
+}
+
+/// Run any Overpass QL query against the public servers in turn; the answer if one gives valid JSON.
+pub fn overpass(q: &str) -> Result<String, String> {
+    let mut errors = Vec::new();
+    for server in SERVERS {
+        let out = Command::new("curl")
+            .args(["-s", "-f", "--connect-timeout", "8", "-m", "100", "-A", USER_AGENT, "--data-urlencode"])
+            .arg(format!("data={q}"))
+            .arg(server)
+            .output()
+            .map_err(|e| format!("cannot run curl: {e}"))?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        if out.status.success() && looks_like_overpass_json(&text) {
+            return Ok(text);
+        }
+        errors.push(format!("{server}: {}", out.status));
+    }
+    Err(errors.join("; "))
 }
 
 fn download_one(bbox: (f64, f64, f64, f64)) -> Result<String, String> {

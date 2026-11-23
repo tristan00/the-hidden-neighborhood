@@ -142,9 +142,11 @@ impl GroundReach<'_> {
         let mut seen = vec![false; grid.w * grid.h];
         let over = climbable_fences(grid.world, t);
         let map = grid.world.map();
+        let through: Vec<bool> = map.fences.iter().map(|f| grid.world.see_through_fits(t, f)).collect();
         let passes = |key: u32| {
             grid.cuts_on(key).iter().all(|&(_, fi, s)| {
                 over[fi as usize]
+                    || through[fi as usize]
                     || map.openings.iter().any(|o| {
                         o.fence == fi
                             && o.s0 - OPENING_SLACK_M <= s
@@ -288,6 +290,54 @@ impl GroundReach<'_> {
     }
 }
 
+/// How the fences of a map treat one body: of the fence runs (straight pieces at least 2 m long), how many it can
+/// get through (an opening it fits, or the mesh or railings themselves) and how many more it can only climb over.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FenceUse {
+    pub runs: usize,
+    pub through: usize,
+    /// Through a full-height gap (gate) only.
+    pub gates: usize,
+    pub over_only: usize,
+}
+
+impl FenceUse {
+    pub fn through_share(&self) -> f32 {
+        self.through as f32 / self.runs.max(1) as f32
+    }
+}
+
+pub fn fence_use(world: &World3D, t: &Traits) -> FenceUse {
+    let map = world.map();
+    let over = climbable_fences(world, t);
+    let mut u = FenceUse::default();
+    for (fi, f) in map.fences.iter().enumerate() {
+        let mut s = 0.0;
+        for w in f.points.windows(2) {
+            let len = (w[1].x - w[0].x).hypot(w[1].y - w[0].y);
+            if len >= 2.0 {
+                u.runs += 1;
+                let mut gate = false;
+                let fits = world.see_through_fits(t, f)
+                    || map.openings.iter().any(|o| {
+                        let on = o.fence as usize == fi && o.s1 > s && o.s0 < s + len;
+                        let ok = on && (o.kind == OpeningKind::Gap || world.opening_passable(t, o));
+                        gate |= ok && o.kind == OpeningKind::Gap;
+                        ok
+                    });
+                if fits {
+                    u.through += 1;
+                    u.gates += gate as usize;
+                } else if over[fi] {
+                    u.over_only += 1;
+                }
+            }
+            s += len;
+        }
+    }
+    u
+}
+
 /// Who gets to what, over a roster.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Coverage {
@@ -383,8 +433,11 @@ mod tests {
         let mut thin = walled_garden(FenceMaterial::Wood);
         thin.fences[0].top_width_cm = 3.0;
         assert_eq!(who_gets_in(&thin), ["Pip", "Tuck"]);
-        // Chain-link has no top to stand on: nobody goes over it.
-        assert!(who_gets_in(&walled_garden(FenceMaterial::ChainLink)).is_empty());
+        // Chain-link has no top to stand on: nobody goes over it. Its 5 cm mesh lets the squirrel and the rat through it.
+        assert_eq!(who_gets_in(&walled_garden(FenceMaterial::ChainLink)), ["Pip", "Tuck"]);
+        let mut solid = walled_garden(FenceMaterial::ChainLink);
+        solid.fences[0].see_through_cm = 0.0;
+        assert!(who_gets_in(&solid).is_empty());
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! (drag it, or the arrow keys), pick an animal and a mode, and start the sandbox or the main game.
 //!
 //! The menu is its own small Bevy app. When the player starts a run it builds the map (so the loading
-//! screen is honest and any OpenStreetMap download is cached), launches the game as a second `pest_heist`
+//! screen is honest and any OpenStreetMap download is cached), launches the game as a second `urban_life`
 //! process, keeps the loading screen up until that window reports it is drawing (`--ready-file`) and then
 //! closes itself. Replay works the same way through `--replay LOG`.
 //!
@@ -251,7 +251,7 @@ impl Menu {
 pub fn run(settings: &Settings) -> ExitCode {
     let exit = App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window { title: "Pest Heist".into(), ..default() }),
+            primary_window: Some(Window { title: "Urban Life".into(), ..default() }),
             ..default()
         }))
         .insert_resource(ClearColor(NIGHT))
@@ -1152,7 +1152,7 @@ fn start_replay(m: &mut Menu, path: PathBuf) {
 
 fn ready_path() -> PathBuf {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    std::env::temp_dir().join(format!("pest-heist-ready-{}-{secs}", std::process::id()))
+    std::env::temp_dir().join(format!("urban-life-ready-{}-{secs}", std::process::id()))
 }
 
 fn cancel_launch(m: &mut Menu) {
@@ -1407,7 +1407,7 @@ fn title_screen(root: &mut Kids) {
         }
     });
     root.spawn(Node { height: Val::Px(70.0), ..default() });
-    root.spawn((Text::new("PEST HEIST"), text(92.0, INK)));
+    root.spawn((Text::new("URBAN LIFE"), text(92.0, INK)));
     root.spawn((Text::new("Small, hungry, and very much not supposed to be here."), text(TEXT_SIZE + 2.0, AMBER)));
     root.spawn(Node { height: Val::Px(14.0), ..default() });
     root.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), width: Val::Px(300.0), ..default() }).with_children(|c| {

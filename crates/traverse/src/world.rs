@@ -4,7 +4,7 @@
 
 use crate::judge::{judge, LinkKind, FENCE_TOP_RATIO, ROOF_SLIDE_DEG};
 use crate::traits::Traits;
-use sim::map::{self, Drainpipe, Fence, MapData, Opening, OpeningKind, PropKind, RoofLink, Vec2, FENCE_TOP_HALF_WIDTH};
+use sim::map::{self, Drainpipe, Fence, Interior, MapData, Opening, OpeningKind, Passage, PropKind, RoofLink, Spot, Vec2, FENCE_TOP_HALF_WIDTH, ROOF_THICK_M};
 pub use sim::map::{bbox, derive_roof_links, nearest_on_boundary, MAX_ROOF_DZ_M, MAX_ROOF_GAP_M};
 
 pub const CELL_M: f32 = 8.0;
@@ -17,7 +17,7 @@ pub const WATER_TOP: f32 = 0.5;
 /// Canopy: a walkable disc at this fraction of the tree's height.
 pub const CANOPY_FRACTION: f32 = 0.6;
 /// Used for a `Prop::Tree` that has no `Tree` record.
-const DEFAULT_TREE: (f32, f32, f32, f32) = (9.0, 0.15, 3.15, 2.0);
+pub const DEFAULT_TREE: (f32, f32, f32, f32) = (9.0, 0.15, 3.15, 2.0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Vec3 {
@@ -323,16 +323,47 @@ impl World3D {
         }
     }
 
+    /// The interior of building `bi`, if it has one.
+    pub fn interior(&self, bi: u32) -> Option<&Interior> {
+        self.map.interior_of(bi as usize)
+    }
+
+    /// Whether a body at height `z` over `p` in building `bi` is inside it (below the roof's underside, or in a
+    /// passage through the roof) rather than on the roof.
+    pub fn below_roof(&self, bi: u32, p: Vec2, z: f32) -> bool {
+        z < map::roof_height(&self.map.buildings[bi as usize], p) - EPS
+    }
+
+    /// Whether the body fits passage `ps`.
+    pub fn passage_fits(&self, t: &Traits, ps: &Passage) -> bool {
+        judge(t, &LinkKind::Squeeze { w_cm: ps.gap_w_cm, h_cm: ps.gap_h_cm }).allowed()
+    }
+
+    /// Where a body of traits `t` at height `z` is inside building `bi` at `p`: in a level's room space, in a
+    /// passage it fits, or nowhere (solid).
+    pub fn spot_in(&self, t: &Traits, bi: u32, p: Vec2, z: f32) -> Spot {
+        let Some(it) = self.interior(bi) else { return Spot::Solid };
+        let b = &self.map.buildings[bi as usize];
+        let reach = t.step_up_m().max(0.05);
+        let mut floors = Vec::new();
+        it.floors_at(b, p, z, reach, &|i| self.passage_fits(t, &it.passages[i]), &mut floors);
+        floors.iter().filter(|(f, _)| *f <= z + reach).max_by(|a, b| a.0.total_cmp(&b.0)).map_or(Spot::Solid, |(_, s)| *s)
+    }
+
     /// Whether `p` with a surface at `h` is solid for a body at height `z`: a wall, or a lake. Independent of
-    /// any body's traits.
+    /// any body's traits: inside a building, every level's room space and every passage counts as free.
     pub fn inside_wall(&self, p: Vec3) -> bool {
         let xy = p.xy();
         if !self.map.in_bounds(xy) {
             return true;
         }
         if let Some(bi) = self.building_at(xy) {
-            if p.z < map::roof_height(&self.map.buildings[bi as usize], xy) - EPS {
-                return true;
+            if self.below_roof(bi, xy, p.z) {
+                let b = &self.map.buildings[bi as usize];
+                return match self.interior(bi) {
+                    Some(it) => !it.is_free(b, xy, p.z),
+                    None => true,
+                };
             }
         } else if self.map.is_blocked(xy) && p.z < WATER_TOP {
             return true;
@@ -344,13 +375,18 @@ impl World3D {
             }
             let free = match self.opening_in(&hit) {
                 Some(o) => o.kind == OpeningKind::Gap || (p.z >= o.bottom_cm / 100.0 - EPS && p.z <= o.top_cm / 100.0 + EPS),
-                None => false,
+                None => f.see_through_cm > 0.0,
             };
             if !free {
                 return true;
             }
         }
         false
+    }
+
+    /// Whether the body fits through the fence itself (its mesh, or between its railings).
+    pub fn see_through_fits(&self, t: &Traits, f: &Fence) -> bool {
+        f.see_through_cm > 0.0 && judge(t, &LinkKind::Squeeze { w_cm: f.see_through_cm, h_cm: f.see_through_cm * 1.3 }).allowed()
     }
 
     /// Whether the body fits through an opening (and can step up onto its sill).
@@ -371,6 +407,27 @@ impl World3D {
     /// hole or gap the body fits through is a floor at its sill instead of a wall, and a tree canopy at the
     /// body's level is a floor.
     pub fn stand_height(&self, t: &Traits, p: Vec2, z: f32) -> f32 {
+        if let Some(bi) = self.building_at(p) {
+            let b = &self.map.buildings[bi as usize];
+            let roof = map::roof_height(b, p);
+            if let Some(it) = self.interior(bi) {
+                // Below the roof's underside the body is inside: it rests on the highest free floor it can step to,
+                // or, if every floor here is above that, the lowest of them (a step up or a ledge to mantle). With no
+                // free floor at all the point is wall, and its "floor" is the roof (too high to step to).
+                if z < roof - ROOF_THICK_M + 0.02 || it.passages.iter().any(|ps| ps.contains(p, z) && ps.top_z() >= roof - EPS) && z < roof - EPS {
+                    let reach = t.step_up_m().max(0.05);
+                    let mut floors = Vec::new();
+                    it.floors_at(b, p, z, reach, &|i| self.passage_fits(t, &it.passages[i]), &mut floors);
+                    if let Some((f, _)) = floors.iter().filter(|(f, _)| *f <= z + reach).max_by(|a, b| a.0.total_cmp(&b.0)) {
+                        return *f;
+                    }
+                    if let Some((f, _)) = floors.iter().min_by(|a, b| a.0.total_cmp(&b.0)) {
+                        return *f;
+                    }
+                    return roof;
+                }
+            }
+        }
         let mut h = self.surface_height(p);
         for hit in self.bands_at(p) {
             let f = self.fence(hit.seg.fence);
@@ -381,7 +438,11 @@ impl World3D {
                 let in_cut = o.kind == OpeningKind::Gap || z < o.top_cm / 100.0;
                 if in_cut && self.opening_passable(t, o) {
                     h = self.ground_under(&hit).max(o.bottom_cm / 100.0);
+                    continue;
                 }
+            }
+            if z < f.height - 0.05 && self.see_through_fits(t, f) {
+                h = self.ground_under(&hit);
             }
         }
         for tr in self.canopies_at(p) {

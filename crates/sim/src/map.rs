@@ -4,12 +4,19 @@
 use crate::core::hash::Hasher;
 use crate::core::SimError;
 
+mod interior;
+pub use interior::{
+    dist_seg, dist_to_boundary, Furniture, FurnitureKind, InnerWall, Interior, Level, LevelKind, Passage, PassageKind, Room, RoomKind, Spot, Stash,
+    StashKind, Window, INNER_WALL_HALF_M, OUTER_WALL_M, ROOF_THICK_M, SLAB_M, STOREY_CLEAR_M,
+};
+mod stores;
+pub use stores::{Hours, Store, StoreCategory};
 mod roofs;
 pub use roofs::{bbox, derive_roof_links, nearest_on_boundary, MAX_ROOF_DZ_M, MAX_ROOF_GAP_M};
 mod surface;
 pub use surface::{
-    dist_to_way, door_of, is_rectangle, kerb_runs, outset, pitched_roof, prop_yaw, roof_height, signed_area, surface_height, vary, Door,
-    PitchedRoof, Surface, SurfaceKind, WayKind, ASPHALT_TOP, DECK_SIZE, DECK_TOP, FENCE_TOP_HALF_WIDTH, GRASS_TOP, KERB_HALF_WIDTH,
+    dist_to_way, door_of, is_rectangle, kerb_runs, longest_edge_dir, yard_is_surface, outset, pitched_roof, prop_yaw, roof_height, signed_area, surface_height, vary, Door,
+    PitchedRoof, RoofForm, Surface, SurfaceKind, WayKind, ASPHALT_TOP, DECK_SIZE, DECK_TOP, FENCE_TOP_HALF_WIDTH, GRASS_TOP, KERB_HALF_WIDTH,
     KERB_TOP, PATH_EDGE_EXTRA, PATH_EDGE_TOP, PATH_TOP, PAVEMENT_EXTRA, PAVEMENT_TOP, RAIL_MIN_WIDTH, RAIL_TOP, ROOF_EAVE_DROP,
     ROOF_OVERHANG, STEP_HALF_ALONG, STEP_HALF_OUT, STEP_OUT, STEP_TOP,
 };
@@ -48,6 +55,38 @@ pub struct Building {
     pub height: f32,
     /// What the walls are made of: decides whether claws grip.
     pub wall: WallKind,
+    /// Roof shape and pitch: measured (LiDAR, OSM tags) or left to the kind's default.
+    pub roof: Roof,
+    /// Storeys above ground; 0 = unknown (derived from the height).
+    pub storeys: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoofShape {
+    /// Whatever the building's kind and footprint suggest (gabled houses on rectangles, else flat).
+    Auto,
+    Flat,
+    Gabled,
+    Hipped,
+    /// One slope.
+    Skillion,
+}
+
+/// A building's roof. `height` of the building is the eave (wall top); a pitched roof rises `rise_m` above it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Roof {
+    pub shape: RoofShape,
+    /// Ridge above the eave, metres; 0 = the default for the footprint.
+    pub rise_m: f32,
+    /// Unit vector along the ridge; zero = along the footprint's longest side.
+    pub ridge_dir: Vec2,
+    pub source: Source,
+}
+
+impl Default for Roof {
+    fn default() -> Roof {
+        Roof { shape: RoofShape::Auto, rise_m: 0.0, ridge_dir: Vec2::new(0.0, 0.0), source: Source::Generated }
+    }
 }
 
 /// Wall material. Rough walls can be climbed by a light clawed animal, smooth ones never.
@@ -84,15 +123,42 @@ impl BuildingKind {
 impl Building {
     /// A building with the default wall for its kind.
     pub fn new(kind: BuildingKind, footprint: Vec<Vec2>, height: f32) -> Building {
-        Building { kind, footprint, height, wall: kind.default_wall() }
+        Building { kind, footprint, height, wall: kind.default_wall(), roof: Roof::default(), storeys: 0 }
+    }
+
+    /// Storeys above ground: the recorded number, else from the wall height (about 3 m a storey).
+    pub fn storey_count(&self) -> u8 {
+        if self.storeys > 0 {
+            self.storeys
+        } else {
+            ((self.height - 0.4) / 2.9).round().clamp(1.0, 60.0) as u8
+        }
     }
 }
 
-/// A road or path: a polyline with a width. Roads carry traffic, paths are footpaths.
+/// A road or path: a polyline with a width. Roads carry traffic, paths are footpaths. A road's `width` is its
+/// carriageway (kerb to kerb); beside it on each side lie a grass verge of `verge_m` (the strip between kerb and
+/// sidewalk, where street trees stand) and a sidewalk of `walk_m` (0 = none). Paths and railways ignore both.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Way {
     pub points: Vec<Vec2>,
     pub width: f32,
+    pub verge_m: f32,
+    pub walk_m: f32,
+}
+
+/// Sidewalk width either side of a road when nothing measured it: what the map had before sidewalks were measured.
+pub const DEFAULT_WALK_M: f32 = PAVEMENT_EXTRA * 0.5;
+
+impl Way {
+    /// A way with the default sidewalk and no verge.
+    pub fn new(points: Vec<Vec2>, width: f32) -> Way {
+        Way { points, width, verge_m: 0.0, walk_m: DEFAULT_WALK_M }
+    }
+    /// Distance from the centreline to the outer edge of the sidewalk (or of the verge, or the kerb).
+    pub fn outer_half(&self) -> f32 {
+        self.width * 0.5 + self.verge_m + self.walk_m
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +182,9 @@ pub struct Fence {
     pub material: FenceMaterial,
     /// Width of the top in cm; 0 = nothing to walk on.
     pub top_width_cm: f32,
+    /// The gaps in the fence itself, anywhere along it, cm: chain-link mesh, the space between railings. A body
+    /// that fits passes straight through; 0 = solid (boards, brick, a hedge's body).
+    pub see_through_cm: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,6 +207,15 @@ impl FenceMaterial {
             FenceMaterial::ChainLink | FenceMaterial::Hedge => 0.0,
         }
     }
+
+    /// Default see-through gap in cm: chain-link's 5 cm diamond mesh, 11 cm between railings, else solid.
+    pub fn default_see_through_cm(self) -> f32 {
+        match self {
+            FenceMaterial::ChainLink => 5.0,
+            FenceMaterial::Metal => 11.0,
+            _ => 0.0,
+        }
+    }
 }
 
 impl Fence {
@@ -147,7 +225,7 @@ impl Fence {
     }
 
     pub fn of(points: Vec<Vec2>, height: f32, material: FenceMaterial) -> Fence {
-        Fence { points, height, material, top_width_cm: material.default_top_width_cm() }
+        Fence { points, height, material, top_width_cm: material.default_top_width_cm(), see_through_cm: material.default_see_through_cm() }
     }
 
     /// Length of the polyline in metres.
@@ -254,6 +332,91 @@ pub struct Prop {
     pub pos: Vec2,
 }
 
+/// Where a map object came from: a data source (it is really there) or the generator (it fills a gap).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Osm,
+    /// A cadastral (tax-parcel) service: lot lines and assessor records.
+    Parcels,
+    /// Detected in an aerial photograph.
+    Aerial,
+    Generated,
+    /// Measured in an airborne LiDAR point cloud (USGS 3DEP).
+    Lidar,
+    /// A places database (AllThePlaces store locators, Overture places).
+    Places,
+}
+
+/// A land parcel from a tax-parcel service: the real lot lines, so yards have their real size and shape
+/// and fences can stand on real boundaries.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lot {
+    /// Closed outline (at least 3 points, last not repeated), clipped to the map.
+    pub outline: Vec<Vec2>,
+    /// Storeys of the main building from the assessor; 0 = unknown.
+    pub storeys: f32,
+    /// Year the main building was built; 0 = unknown.
+    pub year_built: u16,
+    /// A home (single- or multi-family) rather than shop, office, school or open land.
+    pub residential: bool,
+}
+
+/// What a yard object is. Water ones also get an `AreaKind::Water` area with the same outline, which is
+/// what blocks walking and holds drinkable water; the yard object is the look (coping, cover, rim).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum YardKind {
+    Pool,
+    HotTub,
+    /// Paving behind or beside a house (slabs, pavers, concrete).
+    Patio,
+    Driveway,
+    /// Timber deck with an outline (the point prop `PropKind::Deck` is the generated, fixed-size one).
+    Deck,
+    /// Timber-edged raised vegetable bed.
+    RaisedBed,
+    /// Bare-soil or mulched bed at ground level: vegetables or flowers.
+    GardenBed,
+    Trampoline,
+    PlaySet,
+    Woodpile,
+    Car,
+    /// A front porch: a raised deck before the door, under a roof on posts.
+    Porch,
+    /// Small glazed or plastic-covered growing house (light, translucent roof in aerial photos).
+    Greenhouse,
+}
+
+impl YardKind {
+    /// Height of the top above the ground in metres (a pool's water is a little below it).
+    pub fn default_height_m(self) -> f32 {
+        match self {
+            YardKind::Pool => 0.1,
+            YardKind::HotTub => 0.9,
+            YardKind::Patio => 0.05,
+            YardKind::Driveway => 0.02,
+            YardKind::Deck => 0.45,
+            YardKind::RaisedBed => 0.35,
+            YardKind::GardenBed => 0.08,
+            YardKind::Trampoline => 0.9,
+            YardKind::PlaySet => 2.2,
+            YardKind::Woodpile => 1.0,
+            YardKind::Car => 1.5,
+            YardKind::Porch => 0.5,
+            YardKind::Greenhouse => 2.2,
+        }
+    }
+}
+
+/// A back- or front-yard object with a real outline.
+#[derive(Clone, Debug, PartialEq)]
+pub struct YardObject {
+    pub kind: YardKind,
+    /// Closed outline (at least 3 points, last not repeated).
+    pub outline: Vec<Vec2>,
+    pub height_m: f32,
+    pub source: Source,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapData {
     pub name: String,
@@ -281,6 +444,14 @@ pub struct MapData {
     pub drainpipes: Vec<Drainpipe>,
     pub trees: Vec<Tree>,
     pub roof_links: Vec<RoofLink>,
+    /// Real lot lines from a parcel service (empty where none covers the place).
+    pub lots: Vec<Lot>,
+    /// Pools, patios, beds, trampolines, ... with outlines (from data where it shows them).
+    pub yard_objects: Vec<YardObject>,
+    /// The inside of buildings, sorted by building index (at most one each).
+    pub interiors: Vec<Interior>,
+    /// The businesses in buildings, sorted by building index (several may share one).
+    pub stores: Vec<Store>,
     /// Optional acceleration structure for `is_blocked`; see [`MapData::build_index`]. Ignored by `==`.
     pub index: ObstacleIndex,
 }
@@ -298,7 +469,7 @@ pub struct ObstacleGrid {
     buildings: usize,
     areas: usize,
     /// Roads, paths, alleys, railways, fences and props: the surface grid is stale if these change.
-    other_counts: [usize; 6],
+    other_counts: [usize; 7],
     surf: surface::SurfaceGrid,
 }
 
@@ -338,8 +509,8 @@ impl ObstacleGrid {
         ObstacleGrid { w, h, cells, buildings: map.buildings.len(), areas: map.areas.len(), other_counts: Self::counts(map), surf: surface::SurfaceGrid::build(map, GRID_CELL_M, w, h) }
     }
 
-    fn counts(map: &MapData) -> [usize; 6] {
-        [map.roads.len(), map.paths.len(), map.alleys.len(), map.railways.len(), map.fences.len(), map.props.len()]
+    fn counts(map: &MapData) -> [usize; 7] {
+        [map.roads.len(), map.paths.len(), map.alleys.len(), map.railways.len(), map.fences.len(), map.props.len(), map.yard_objects.len()]
     }
 
     /// Whether the index was built for a map of this shape.
@@ -377,7 +548,7 @@ impl PartialEq for ObstacleIndex {
     }
 }
 
-pub(crate) fn point_in_polygon(p: Vec2, poly: &[Vec2]) -> bool {
+pub fn point_in_polygon(p: Vec2, poly: &[Vec2]) -> bool {
     let mut inside = false;
     let mut j = poly.len() - 1;
     for i in 0..poly.len() {
@@ -391,6 +562,18 @@ pub(crate) fn point_in_polygon(p: Vec2, poly: &[Vec2]) -> bool {
 }
 
 impl MapData {
+    /// The interior of building `bi`, if it has one.
+    pub fn interior_of(&self, bi: usize) -> Option<&Interior> {
+        self.interiors.binary_search_by_key(&(bi as u32), |it| it.building).ok().map(|k| &self.interiors[k])
+    }
+
+    /// The stores in building `bi`.
+    pub fn stores_in(&self, bi: usize) -> &[Store] {
+        let lo = self.stores.partition_point(|s| (s.building as usize) < bi);
+        let hi = self.stores.partition_point(|s| (s.building as usize) <= bi);
+        &self.stores[lo..hi]
+    }
+
     /// Whether a point is inside the map bounds.
     pub fn in_bounds(&self, p: Vec2) -> bool {
         p.x >= 0.0 && p.y >= 0.0 && p.x <= self.width && p.y <= self.height
@@ -454,6 +637,9 @@ impl MapData {
                 if !(w.width.is_finite() && w.width > 0.0) {
                     return bad(format!("{what} {i}: width must be positive"));
                 }
+                if !(w.verge_m.is_finite() && w.verge_m >= 0.0 && w.walk_m.is_finite() && w.walk_m >= 0.0) {
+                    return bad(format!("{what} {i}: verge and sidewalk must be >= 0"));
+                }
             }
         }
         for (i, a) in self.areas.iter().enumerate() {
@@ -475,7 +661,7 @@ impl MapData {
             }
         }
         for (i, f) in self.fences.iter().enumerate() {
-            if !(f.top_width_cm.is_finite() && f.top_width_cm >= 0.0) {
+            if !(f.top_width_cm.is_finite() && f.top_width_cm >= 0.0 && f.see_through_cm.is_finite() && f.see_through_cm >= 0.0) {
                 return bad(format!("fence {i}: top_width_cm must be >= 0"));
             }
         }
@@ -517,6 +703,40 @@ impl MapData {
                 return bad(format!("roof link {i}: bad buildings or non-finite numbers"));
             }
         }
+        for (i, l) in self.lots.iter().enumerate() {
+            if l.outline.len() < 3 || !l.outline.iter().all(ok_pt) || !(l.storeys.is_finite() && l.storeys >= 0.0) {
+                return bad(format!("lot {i}: needs >= 3 in-bounds points and storeys >= 0"));
+            }
+        }
+        for (i, y) in self.yard_objects.iter().enumerate() {
+            if y.outline.len() < 3 || !y.outline.iter().all(ok_pt) || !(y.height_m.is_finite() && y.height_m >= 0.0) {
+                return bad(format!("yard object {i}: needs >= 3 in-bounds points and height >= 0"));
+            }
+        }
+        for (i, b) in self.buildings.iter().enumerate() {
+            let r = &b.roof;
+            if !(r.rise_m.is_finite() && r.rise_m >= 0.0 && r.ridge_dir.x.is_finite() && r.ridge_dir.y.is_finite()) {
+                return bad(format!("building {i}: bad roof"));
+            }
+        }
+        let mut last: Option<u32> = None;
+        for (k, it) in self.interiors.iter().enumerate() {
+            if it.building as usize >= self.buildings.len() || last.is_some_and(|l| l >= it.building) {
+                return bad(format!("interior {k}: building {} missing or out of order", it.building));
+            }
+            last = Some(it.building);
+            if let Err(m) = validate_interior(it) {
+                return bad(format!("interior {k} (building {}): {m}", it.building));
+            }
+        }
+        for (k, st) in self.stores.iter().enumerate() {
+            if st.building as usize >= self.buildings.len() || (k > 0 && self.stores[k - 1].building > st.building) {
+                return bad(format!("store {k}: building {} missing or out of order", st.building));
+            }
+            if st.hours.days.iter().any(|&(o, c)| c != 0 && (c <= o || c > 2880)) {
+                return bad(format!("store {k}: bad hours"));
+            }
+        }
         if !ok_pt(&self.spawn) || self.is_blocked(self.spawn) {
             return bad("spawn is out of bounds or inside a building/water".to_string());
         }
@@ -544,6 +764,11 @@ impl MapData {
             h.write_u8(b.kind as u8);
             h.write_u8(b.wall as u8);
             h.write_f32(b.height);
+            h.write_u8(b.roof.shape as u8);
+            h.write_f32(b.roof.rise_m);
+            pt(&mut h, &b.roof.ridge_dir);
+            h.write_u8(b.roof.source as u8);
+            h.write_u8(b.storeys);
             h.write_u64(b.footprint.len() as u64);
             b.footprint.iter().for_each(|p| pt(&mut h, p));
         }
@@ -551,6 +776,8 @@ impl MapData {
             h.write_u64(ways.len() as u64);
             for w in ways {
                 h.write_f32(w.width);
+                h.write_f32(w.verge_m);
+                h.write_f32(w.walk_m);
                 h.write_u64(w.points.len() as u64);
                 w.points.iter().for_each(|p| pt(&mut h, p));
             }
@@ -566,6 +793,7 @@ impl MapData {
             h.write_f32(f.height);
             h.write_u8(f.material as u8);
             h.write_f32(f.top_width_cm);
+            h.write_f32(f.see_through_cm);
             h.write_u64(f.points.len() as u64);
             f.points.iter().for_each(|p| pt(&mut h, p));
         }
@@ -602,8 +830,130 @@ impl MapData {
             h.write_f32(r.gap_m);
             h.write_f32(r.dz);
         }
+        h.write_u64(self.lots.len() as u64);
+        for l in &self.lots {
+            h.write_f32(l.storeys);
+            h.write_u64(l.year_built as u64);
+            h.write_u8(l.residential as u8);
+            h.write_u64(l.outline.len() as u64);
+            l.outline.iter().for_each(|p| pt(&mut h, p));
+        }
+        h.write_u64(self.yard_objects.len() as u64);
+        for y in &self.yard_objects {
+            h.write_u8(y.kind as u8);
+            h.write_u8(y.source as u8);
+            h.write_f32(y.height_m);
+            h.write_u64(y.outline.len() as u64);
+            y.outline.iter().for_each(|p| pt(&mut h, p));
+        }
+        h.write_u64(self.stores.len() as u64);
+        for st in &self.stores {
+            h.write_u64(st.building as u64);
+            for s in [&st.name, &st.brand, &st.brand_wikidata] {
+                h.write_bytes(s.as_bytes());
+                h.write_u8(0);
+            }
+            h.write_u8(st.category as u8);
+            for (o, c) in st.hours.days {
+                h.write_u64(((o as u64) << 16) | c as u64);
+            }
+            h.write_u8(st.hours_known as u8);
+            h.write_u8(st.source as u8);
+        }
+        h.write_u64(self.interiors.len() as u64);
+        for it in &self.interiors {
+            h.write_u64(it.building as u64);
+            h.write_u64(it.levels.len() as u64);
+            for l in &it.levels {
+                h.write_u8(l.kind as u8);
+                h.write_f32(l.floor_z);
+                h.write_f32(l.ceiling_z);
+            }
+            h.write_u64(it.rooms.len() as u64);
+            for r in &it.rooms {
+                h.write_u8(r.level);
+                h.write_u8(r.kind as u8);
+                h.write_u64(r.outline.len() as u64);
+                r.outline.iter().for_each(|p| pt(&mut h, p));
+            }
+            h.write_u64(it.walls.len() as u64);
+            for w in &it.walls {
+                h.write_u8(w.level);
+                pt(&mut h, &w.a);
+                pt(&mut h, &w.b);
+            }
+            h.write_u64(it.passages.len() as u64);
+            for p in &it.passages {
+                h.write_u8(p.kind as u8);
+                pt(&mut h, &p.a);
+                pt(&mut h, &p.b);
+                [p.half_width_m, p.bottom_z, p.rise_m, p.headroom_m, p.gap_w_cm, p.gap_h_cm].iter().for_each(|v| h.write_f32(*v));
+            }
+            h.write_u64(it.furniture.len() as u64);
+            for f in &it.furniture {
+                h.write_u8(f.kind as u8);
+                h.write_u8(f.level);
+                pt(&mut h, &f.centre);
+                pt(&mut h, &f.along);
+                pt(&mut h, &f.half);
+            }
+            h.write_u64(it.stashes.len() as u64);
+            for s in &it.stashes {
+                h.write_u8(s.kind as u8);
+                h.write_u8(s.level);
+                pt(&mut h, &s.pos);
+                h.write_f32(s.z);
+            }
+            h.write_u64(it.windows.len() as u64);
+            for w in &it.windows {
+                h.write_u8(w.level);
+                pt(&mut h, &w.a);
+                pt(&mut h, &w.b);
+                h.write_f32(w.sill_z);
+                h.write_f32(w.top_z);
+            }
+        }
         h.finish()
     }
+}
+
+fn validate_interior(it: &Interior) -> Result<(), String> {
+    let fin = |v: f32| v.is_finite();
+    let fin2 = |p: &Vec2| p.x.is_finite() && p.y.is_finite();
+    if it.levels.is_empty() {
+        return Err("no levels".into());
+    }
+    for (i, l) in it.levels.iter().enumerate() {
+        if !(fin(l.floor_z) && fin(l.ceiling_z) && l.ceiling_z > l.floor_z) {
+            return Err(format!("level {i}: needs floor < ceiling"));
+        }
+        if i > 0 && it.levels[i - 1].ceiling_z > l.floor_z + 1e-3 {
+            return Err(format!("level {i} overlaps the one below"));
+        }
+    }
+    let nl = it.levels.len();
+    if it.rooms.iter().any(|r| r.level as usize >= nl || r.outline.len() < 3 || !r.outline.iter().all(fin2)) {
+        return Err("bad room".into());
+    }
+    if it.walls.iter().any(|w| w.level as usize >= nl || !fin2(&w.a) || !fin2(&w.b)) {
+        return Err("bad inner wall".into());
+    }
+    for (i, p) in it.passages.iter().enumerate() {
+        let nums = [p.half_width_m, p.bottom_z, p.rise_m, p.headroom_m, p.gap_w_cm, p.gap_h_cm];
+        if !(fin2(&p.a) && fin2(&p.b) && nums.iter().all(|v| fin(*v))) || p.length() < 1e-3 || p.half_width_m <= 0.0 || p.headroom_m <= 0.0 || p.gap_w_cm <= 0.0 || p.gap_h_cm <= 0.0 {
+            return Err(format!("passage {i}: needs a length, a width, headroom and an aperture"));
+        }
+    }
+    if it.furniture.iter().any(|f| f.level as usize >= nl || !fin2(&f.centre) || !fin2(&f.along) || !(f.half.x > 0.0 && f.half.y > 0.0)) {
+        return Err("bad furniture".into());
+    }
+    if it.stashes.iter().any(|s| s.level as usize >= nl || !fin2(&s.pos) || !fin(s.z)) {
+        return Err("bad stash".into());
+    }
+    if it.windows.iter().any(|w| w.level as usize >= nl || !(w.top_z > w.sill_z)) {
+        return Err("bad window".into());
+    }
+    Ok(())
 }
 
 fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<Vec2> {
@@ -634,13 +984,10 @@ pub fn test_map() -> MapData {
             Building::new(BuildingKind::Shed, rect(24.0, 56.0, 28.0, 60.0), 2.5),
         ],
         roads: vec![
-            Way { points: vec![Vec2::new(0.0, 100.0), Vec2::new(200.0, 100.0)], width: 8.0 },
-            Way { points: vec![Vec2::new(100.0, 100.0), Vec2::new(100.0, 200.0)], width: 6.0 },
+            Way::new(vec![Vec2::new(0.0, 100.0), Vec2::new(200.0, 100.0)], 8.0),
+            Way::new(vec![Vec2::new(100.0, 100.0), Vec2::new(100.0, 200.0)], 6.0),
         ],
-        paths: vec![Way {
-            points: vec![Vec2::new(100.0, 96.0), Vec2::new(100.0, 40.0), Vec2::new(70.0, 20.0)],
-            width: 1.5,
-        }],
+        paths: vec![Way::new(vec![Vec2::new(100.0, 96.0), Vec2::new(100.0, 40.0), Vec2::new(70.0, 20.0)], 1.5)],
         alleys: Vec::new(),
         railways: Vec::new(),
         region: String::new(),
@@ -670,6 +1017,10 @@ pub fn test_map() -> MapData {
         drainpipes: Vec::new(),
         trees: Vec::new(),
         roof_links: Vec::new(),
+        lots: Vec::new(),
+        yard_objects: Vec::new(),
+        interiors: Vec::new(),
+        stores: Vec::new(),
         props: vec![
             bin(36.0, 72.0),
             bin(60.0, 72.0),

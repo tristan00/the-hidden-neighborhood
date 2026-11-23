@@ -24,8 +24,17 @@ pub struct OsmRelation {
     pub inner_count: usize,
 }
 
+/// A tagged node (trees, gates, ...).
+#[derive(Clone, Debug)]
+pub struct OsmNode {
+    pub id: i64,
+    pub tags: Tags,
+    pub pos: LatLon,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Osm {
+    pub nodes: Vec<OsmNode>,
     pub ways: Vec<OsmWay>,
     pub relations: Vec<OsmRelation>,
 }
@@ -60,6 +69,12 @@ pub fn parse(text: &str) -> Result<Osm, String> {
     for e in els {
         let id = e.get("id").and_then(Json::as_f64).unwrap_or(0.0) as i64;
         match e.get("type").and_then(Json::as_str) {
+            Some("node") => {
+                let t = tags(e);
+                if let (false, Some(lat), Some(lon)) = (t.is_empty(), e.get("lat").and_then(Json::as_f64), e.get("lon").and_then(Json::as_f64)) {
+                    osm.nodes.push(OsmNode { id, tags: t, pos: (lat, lon) });
+                }
+            }
             Some("way") => osm.ways.push(OsmWay { id, tags: tags(e), geom: geometry(e.get("geometry")) }),
             Some("relation") => {
                 let mut outers = Vec::new();
@@ -84,6 +99,7 @@ pub fn parse(text: &str) -> Result<Osm, String> {
             _ => {}
         }
     }
+    osm.nodes.sort_by_key(|n| n.id);
     osm.ways.sort_by_key(|w| w.id);
     osm.relations.sort_by_key(|r| r.id);
     Ok(osm)

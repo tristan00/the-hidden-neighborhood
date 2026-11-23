@@ -4,9 +4,9 @@
 param(
     [string[]]$Maps = @("london-hackney", "newyork-parkslope"),
     [string[]]$Views = @("gap", "hole", "pipe", "roofgap", "garden", "street"),
-    [string]$Out = "docs/sandbox/neighbourhood",
+    [string]$Out = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "docs/sandbox/neighbourhood"),
     [string]$Style = "",
-    [string]$Exe = "target/release/pest_heist.exe"
+    [string]$Exe = "target/release/urban_life.exe"
 )
 $time = @{ day = "13"; night = "23" }
 New-Item -ItemType Directory -Force $Out | Out-Null

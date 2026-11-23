@@ -2,7 +2,7 @@
 //! after every tick. Plain text so it diffs and survives version changes.
 //!
 //! ```text
-//! pest-heist-log 1
+//! urban-life-log 1
 //! seed 42
 //! species raccoon
 //! map_hash 0123456789abcdef
@@ -22,7 +22,7 @@ use crate::species::Species;
 use crate::step::Sim;
 
 pub const LOG_VERSION: u32 = 1;
-const MAGIC: &str = "pest-heist-log";
+const MAGIC: &str = "urban-life-log";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActionLog {

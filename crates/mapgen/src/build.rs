@@ -5,7 +5,7 @@
 //! can be traced back to its OSM element (see `docs/maps/PROVENANCE.md`).
 
 use crate::osm::{assemble_rings, LatLon, Osm, Tags};
-use sim::map::{Area, AreaKind, Building, BuildingKind, MapData, Vec2, Way};
+use sim::map::{Area, AreaKind, Building, BuildingKind, Fence, FenceMaterial, MapData, Prop, PropKind, RoofShape, Source, Vec2, Way, YardKind, YardObject};
 
 /// Side length of the generated square when none is asked for, metres. See `docs/sandbox/audit.md` (Budget):
 /// the largest size measured to meet the load, frame-time, draw-call and memory limits.
@@ -60,6 +60,15 @@ pub struct BuildReport {
     pub waterway_lines_buffered: usize,
     pub ways_split_by_clip: usize,
     pub elements_skipped: usize,
+    /// Fences, walls and hedges mapped in OSM (`barrier=*`), kept as real fences.
+    pub fences: usize,
+    /// Trees mapped in OSM (`natural=tree` nodes and points along `natural=tree_row`).
+    pub trees: usize,
+    /// Swimming pools mapped in OSM.
+    pub pools: usize,
+    /// Per building (in `MapData::buildings` order): whether its height came from a `height` or
+    /// `building:levels` tag (then the assessor's storeys do not override it).
+    pub height_tagged: Vec<bool>,
 }
 
 type Pt = (f64, f64);
@@ -90,6 +99,11 @@ fn area_m2(p: &[Pt]) -> f64 {
         s += a.0 * b.1 - b.0 * a.1;
     }
     s.abs() / 2.0
+}
+
+/// [`clip_polygon`] for other modules (parcels, detections).
+pub(crate) fn clip_polygon_pub(poly: &[(f64, f64)], size: f64) -> Vec<(f64, f64)> {
+    clip_polygon(poly, size)
 }
 
 /// Sutherland-Hodgman against the square [0, size]^2.
@@ -240,6 +254,11 @@ pub fn classify_building(t: &Tags, footprint_m2: f64) -> (BuildingKind, bool) {
         {
             (BuildingKind::House, true)
         }
+        // Small untagged outbuildings: in suburbs these are detached garages (18-50 m2) and sheds. Also a guess.
+        "yes" if (18.0..50.0).contains(&footprint_m2) && levels.is_none_or(|l| l <= 1.0) && !t.contains_key("amenity") && !t.contains_key("shop") => {
+            (BuildingKind::Garage, true)
+        }
+        "yes" if footprint_m2 < 18.0 && levels.is_none_or(|l| l <= 1.0) && !t.contains_key("amenity") && !t.contains_key("shop") => (BuildingKind::Shed, true),
         _ => (BuildingKind::Other, false),
     }
 }
@@ -262,6 +281,80 @@ fn building_height(t: &Tags, kind: BuildingKind) -> f32 {
         BuildingKind::Garage => 3.0,
         BuildingKind::Other => 6.0,
     }
+}
+
+/// The roof and storeys OSM tags give: `roof:shape`, `roof:height` (or `roof:levels`), `roof:direction` and
+/// `building:levels`. OSM `height` is the whole height including the roof, so with a tagged roof height the
+/// wall top is lowered by it.
+pub fn osm_roof(t: &Tags, b: &mut Building) {
+    if let Some(l) = tag(t, "building:levels").and_then(|v| v.parse::<f64>().ok()).filter(|l| *l >= 1.0) {
+        b.storeys = l.round().clamp(1.0, 60.0) as u8;
+    }
+    let shape = match tag(t, "roof:shape") {
+        Some("flat") => RoofShape::Flat,
+        Some("gabled" | "saltbox" | "gambrel" | "mansard" | "half-hipped" | "side_hipped") => RoofShape::Gabled,
+        Some("hipped" | "pyramidal" | "dome" | "onion") => RoofShape::Hipped,
+        Some("skillion" | "lean_to") => RoofShape::Skillion,
+        _ => return,
+    };
+    b.roof.shape = shape;
+    b.roof.source = Source::Osm;
+    let rise = tag(t, "roof:height").and_then(metres).or_else(|| tag(t, "roof:levels").and_then(|v| v.parse::<f64>().ok()).map(|l| l * 2.5));
+    if let Some(r) = rise.filter(|r| *r > 0.2 && *r < 15.0) {
+        b.roof.rise_m = r as f32;
+        if tag(t, "height").and_then(metres).is_some() {
+            b.height = (b.height - r as f32).max(2.0);
+        }
+    }
+    if let Some(d) = tag(t, "roof:direction").and_then(|v| v.parse::<f64>().ok()) {
+        // The direction the slope faces; the ridge runs across it.
+        let a = (90.0 - d).to_radians();
+        b.roof.ridge_dir = Vec2::new(-(a.sin() as f32), a.cos() as f32);
+    }
+}
+
+/// A `barrier=*` way as a fence: material and height in metres.
+pub fn classify_barrier(t: &Tags) -> Option<(FenceMaterial, f32)> {
+    let h = tag(t, "height").and_then(metres).map(|v| v.clamp(0.3, 6.0) as f32);
+    let stone = is(t, "material", &["stone", "rock", "concrete"]) || is(t, "wall", &["dry_stone", "stone"]);
+    Some(match tag(t, "barrier")? {
+        "fence" => {
+            let ft = tag(t, "fence_type").unwrap_or("");
+            match ft {
+                "chain_link" | "wire" | "mesh" | "electric" | "barbed_wire" => (FenceMaterial::ChainLink, h.unwrap_or(1.2)),
+                "metal" | "railing" | "bars" | "metal_bars" | "pipe" => (FenceMaterial::Metal, h.unwrap_or(1.2)),
+                _ => (FenceMaterial::Wood, h.unwrap_or(1.5)),
+            }
+        }
+        "wall" => (if stone { FenceMaterial::Stone } else { FenceMaterial::Brick }, h.unwrap_or(1.5)),
+        "city_wall" => (FenceMaterial::Stone, h.unwrap_or(4.0)),
+        "retaining_wall" => (FenceMaterial::Stone, h.unwrap_or(1.0)),
+        "hedge" => (FenceMaterial::Hedge, h.unwrap_or(1.4)),
+        "guard_rail" => (FenceMaterial::Metal, h.unwrap_or(0.8)),
+        _ => return None,
+    })
+}
+
+/// An outdoor swimming pool small enough to be a garden one (larger ones are public pools: water only).
+fn is_pool(t: &Tags) -> bool {
+    is(t, "leisure", &["swimming_pool"]) && !is(t, "indoor", &["yes"]) && !is(t, "location", &["indoor", "roof", "underground"]) && !t.contains_key("building")
+}
+
+/// Points every `step` metres along a polyline (the first at half a step).
+fn along_line(line: &[Pt], step: f64) -> Vec<Pt> {
+    let mut out = Vec::new();
+    let mut next = step / 2.0;
+    let mut walked = 0.0;
+    for w in line.windows(2) {
+        let l = ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
+        while l > 0.0 && next <= walked + l {
+            let t = (next - walked) / l;
+            out.push((w[0].0 + (w[1].0 - w[0].0) * t, w[0].1 + (w[1].1 - w[0].1) * t));
+            next += step;
+        }
+        walked += l;
+    }
+    out
 }
 
 enum Linear {
@@ -390,6 +483,10 @@ pub fn build_map(name: &str, osm: &Osm, proj: &Projection, region: &str, attribu
         drainpipes: vec![],
         trees: vec![],
         roof_links: vec![],
+        lots: vec![],
+        yard_objects: vec![],
+        interiors: vec![],
+            stores: vec![],
         index: Default::default(),
     };
     let pj = |g: &[LatLon]| -> Vec<Pt> {
@@ -441,8 +538,23 @@ pub fn build_map(name: &str, osm: &Osm, proj: &Projection, region: &str, attribu
             }
             let (kind, guessed) = classify_building(t, area_m2(&clipped));
             rep.building_kind_guessed_house += guessed as usize;
-            m.buildings.push(Building::new(kind, clipped.iter().map(|&p| v2(p)).collect(), building_height(t, kind)));
+            let mut b = Building::new(kind, clipped.iter().map(|&p| v2(p)).collect(), building_height(t, kind));
+            osm_roof(t, &mut b);
+            m.buildings.push(b);
+            rep.height_tagged.push(tag(t, "height").and_then(metres).is_some() || tag(t, "building:levels").and_then(|v| v.parse::<f64>().ok()).is_some_and(|l| l > 0.0));
             rep.buildings += 1;
+        } else if is_pool(t) {
+            let clipped = clip_polygon(ring, proj.size);
+            let a = area_m2(&clipped);
+            if clipped.len() >= 3 && a >= 2.0 {
+                let poly: Vec<Vec2> = clipped.iter().map(|&p| v2(p)).collect();
+                m.areas.push(Area { kind: AreaKind::Water, polygon: poly.clone() });
+                if a <= 400.0 {
+                    let kind = if a < 7.5 { YardKind::HotTub } else { YardKind::Pool };
+                    m.yard_objects.push(YardObject { kind, outline: poly, height_m: kind.default_height_m(), source: Source::Osm });
+                }
+                rep.pools += 1;
+            }
         } else if let Some(kind) = area_kind {
             let clipped = clip_polygon(ring, proj.size);
             if clipped.len() >= 3 && area_m2(&clipped) >= 4.0 {
@@ -470,6 +582,27 @@ pub fn build_map(name: &str, osm: &Osm, proj: &Projection, region: &str, attribu
             rep.waterway_lines_buffered += 1;
             continue;
         }
+        if let Some((material, height)) = classify_barrier(&w.tags) {
+            for p in clip_line(&line, proj.size) {
+                if material == FenceMaterial::Hedge {
+                    for q in along_line(&p, 2.0) {
+                        m.props.push(Prop { kind: PropKind::Hedge, pos: v2(q) });
+                    }
+                }
+                m.fences.push(Fence::of(p.iter().map(|&q| v2(q)).collect(), height, material));
+                rep.fences += 1;
+            }
+            continue;
+        }
+        if is(&w.tags, "natural", &["tree_row"]) {
+            for p in clip_line(&line, proj.size) {
+                for q in along_line(&p, 6.0) {
+                    m.props.push(Prop { kind: PropKind::Tree, pos: v2(q) });
+                    rep.trees += 1;
+                }
+            }
+            continue;
+        }
         let Some(lin) = classify_linear(&w.tags) else { continue };
         let _ = closed;
         let pieces = clip_line(&line, proj.size);
@@ -483,8 +616,18 @@ pub fn build_map(name: &str, osm: &Osm, proj: &Projection, region: &str, attribu
             Linear::Railway(wd) => (&mut m.railways, wd, &mut rep.railways),
         };
         for p in pieces {
-            target.push(Way { points: p.iter().map(|&q| v2(q)).collect(), width: width as f32 });
+            target.push(Way::new(p.iter().map(|&q| v2(q)).collect(), width as f32));
             *counter += 1;
+        }
+    }
+
+    for n in &osm.nodes {
+        if is(&n.tags, "natural", &["tree"]) {
+            let p = proj.project(n.pos);
+            if (0.0..=proj.size).contains(&p.0) && (0.0..=proj.size).contains(&p.1) {
+                m.props.push(Prop { kind: PropKind::Tree, pos: v2(p) });
+                rep.trees += 1;
+            }
         }
     }
 

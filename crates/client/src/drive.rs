@@ -623,6 +623,26 @@ impl Driver {
 /// A camera that ends up over a roof stays at least this far above it, metres (the near plane is 5 cm).
 pub const CAM_MARGIN: f32 = 0.1;
 
+thread_local! {
+    /// The building whose rooms the camera may be in: the one the animal is inside (set by [`with_open`]).
+    static OPEN: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// The building the animal (its head at `target`) is inside, below the roof, if any.
+pub fn home_of(w: &World3D, target: bevy::prelude::Vec3) -> Option<u32> {
+    let xy = Vec2::new(target.x, -target.z);
+    let bi = w.building_at(xy)?;
+    (w.interior(bi).is_some() && w.below_roof(bi, xy, target.y)).then_some(bi)
+}
+
+/// Run `f` with the rooms of the animal's building open to the camera.
+pub fn with_open<R>(w: &World3D, target: bevy::prelude::Vec3, f: impl FnOnce() -> R) -> R {
+    let prev = OPEN.with(|o| o.replace(home_of(w, target)));
+    let r = f();
+    OPEN.with(|o| o.set(prev));
+    r
+}
+
 /// The solid parts of buildings drawn over the column at map point `xy`, as `(bottom, top)` heights: the walls
 /// and roof over the footprint (from the ground to the roof surface), a pitched roof's overhang (from the eave
 /// to the roof surface: the drawn roof is closed underneath at the eave), a flat roof's parapet, and the
@@ -630,9 +650,33 @@ pub const CAM_MARGIN: f32 = 0.1;
 /// piece of roof, not just the wall footprint.
 pub fn solids_over(w: &World3D, xy: Vec2) -> Vec<(f32, f32)> {
     let mut out = Vec::new();
+    let open = OPEN.with(|o| o.get());
     for bi in w.buildings_near(xy) {
         let b = &w.map().buildings[bi as usize];
         let in_walls = traverse::world::point_in_polygon(xy, &b.footprint);
+        // Inside a building with an interior, its levels' rooms are open: the solid parts of the column are under the
+        // lowest floor, the slabs between levels and the roof above the top one. The outer wall stays solid.
+        let open_inside = open == Some(bi) && in_walls && sim::map::dist_to_boundary(&b.footprint, xy) >= sim::map::OUTER_WALL_M;
+        let levels: Vec<(f32, f32)> = match w.interior(bi) {
+            Some(it) if open_inside => it.levels.iter().map(|l| (l.floor_z, it.ceiling(b, l, xy))).filter(|(f, c)| c - f > 0.3).collect(),
+            _ => Vec::new(),
+        };
+        if !levels.is_empty() {
+            let top = sim::map::roof_height(b, xy);
+            let mut lo = f32::NEG_INFINITY;
+            for (f, c) in &levels {
+                out.push((lo, *f));
+                lo = *c;
+            }
+            out.push((lo, top));
+            for (c, size) in roof_boxes(b, bi as usize) {
+                let (dx, dz) = ((xy.x - c.x).abs(), (-xy.y - c.z).abs());
+                if dx <= size.x * 0.5 && dz <= size.z * 0.5 {
+                    out.push((c.y - size.y * 0.5, c.y + size.y * 0.5));
+                }
+            }
+            continue;
+        }
         match pitched_roof(b) {
             Some(r) => {
                 if in_walls {
@@ -729,7 +773,11 @@ fn open_fraction(w: &World3D, target: bevy::prelude::Vec3, offset: bevy::prelude
 /// point along the best line. Never inside a building, and never within [`CAM_CLEARANCE`] of a wall; a camera
 /// that would graze a roof is lifted to [`CAM_MARGIN`] over it. The animal itself may be on that roof.
 pub fn clear_camera(w: &World3D, target: bevy::prelude::Vec3, desired: bevy::prelude::Vec3) -> bevy::prelude::Vec3 {
-    use bevy::prelude::{Quat, Vec3};
+    with_open(w, target, || clear_camera_in(w, target, desired))
+}
+
+fn clear_camera_in(w: &World3D, target: bevy::prelude::Vec3, desired: bevy::prelude::Vec3) -> bevy::prelude::Vec3 {
+    use bevy::prelude::Quat;
     let offset = desired - target;
     let mut best = (open_fraction(w, target, offset), offset);
     if best.0 < OPEN_SHARE {
@@ -755,6 +803,21 @@ pub fn clear_camera(w: &World3D, target: bevy::prelude::Vec3, desired: bevy::pre
         f = (f - 1.0 / SIGHT_STEPS as f32).max(0.0);
     }
     let mut cam = target + offset * f;
+    // Indoors the camera stays in the animal's level: between its floor and its ceiling, under the attic's roof.
+    if let Some(bi) = OPEN.with(|o| o.get()) {
+        let xy = Vec2::new(cam.x, -cam.z);
+        let b = &w.map().buildings[bi as usize];
+        if let Some(it) = w.interior(bi) {
+            if traverse::world::point_in_polygon(xy, &b.footprint) {
+                let txy = Vec2::new(target.x, -target.z);
+                if let Some(l) = it.level_at(b, txy, target.y - 0.05).map(|li| it.levels[li]) {
+                    let ceil = it.ceiling(b, &l, xy);
+                    cam.y = cam.y.clamp(l.floor_z + 0.12, (ceil - 0.12).max(l.floor_z + 0.12));
+                    return cam;
+                }
+            }
+        }
+    }
     if let Some(top) = roof_top(w, cam, CAM_MARGIN) {
         cam.y = top;
     }
@@ -779,6 +842,31 @@ pub struct Leg {
 /// Seconds without progress after which a leg is given up.
 const GIVE_UP_S: f32 = 1.6;
 const ARRIVE_M: f32 = 0.04;
+
+/// One waypoint of `--script route`: map metres, and whether the leg to it is run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoutePoint {
+    pub at: Vec2,
+    pub run: bool,
+}
+
+impl RoutePoint {
+    /// `"X,Y X,Yr ..."` (space- or `;`-separated; a trailing `r` runs that leg).
+    pub fn parse_list(s: &str) -> Result<Vec<RoutePoint>, String> {
+        s.split(|c: char| c == ';' || c.is_whitespace())
+            .filter(|p| !p.is_empty())
+            .map(|p| {
+                let (body, run) = match p.strip_suffix(['r', 'R']) {
+                    Some(b) => (b, true),
+                    None => (p, false),
+                };
+                let (x, y) = body.split_once(',').ok_or_else(|| format!("--route: '{p}' is not X,Y"))?;
+                let (x, y): (f32, f32) = (x.trim().parse().map_err(|_| format!("--route: bad x in '{p}'"))?, y.trim().parse().map_err(|_| format!("--route: bad y in '{p}'"))?);
+                Ok(RoutePoint { at: Vec2::new(x, y), run })
+            })
+            .collect()
+    }
+}
 
 pub struct Script {
     pub legs: Vec<Leg>,
@@ -833,6 +921,21 @@ impl Script {
             _ => return None,
         };
         Some(Script { legs, idx: 0, leg_time: 0.0, jumped_at: None, announced: None, finished: false })
+    }
+
+    /// `--script route`: walk (or run) to each waypoint in turn over the real map. The animal starts on the first
+    /// point; a leg it cannot finish (a wall it cannot climb, a closed yard) is given up after a generous timeout or
+    /// [`GIVE_UP_S`] without progress, and the next one starts from wherever it is.
+    pub fn route(points: &[RoutePoint]) -> Script {
+        let mut legs = Vec::new();
+        for (i, w) in points.iter().enumerate().skip(1) {
+            let prev = points[i - 1].at;
+            let d = (w.at.x - prev.x).hypot(w.at.y - prev.y);
+            // About twice a walking raccoon's time, plus a little for a climb: a wall it keeps trying to climb (refused
+            // climbs do not count as a stall) must not hold the whole route up.
+            legs.push(Leg { stage: "route", to: w.at, run: w.run, sneak: false, jump_within: None, timeout_s: d / 0.9 + 6.0 });
+        }
+        Script { legs, idx: 0, leg_time: 0.0, jumped_at: None, announced: None, finished: false }
     }
 
     pub fn leg(&self) -> Option<&Leg> {
@@ -984,7 +1087,7 @@ mod debug_tests {
 pub(crate) mod guelph {
     use super::*;
 
-    /// The 800 m box the menu offers for Guelph, centred on the city (fixtures/city holds its data).
+    /// The 800 m box the menu offers for Guelph, centred on the city (`<data_dir>/fixtures/city` holds its data).
     pub const BBOX: (f64, f64, f64, f64) = (43.542460, -80.254290, 43.549650, -80.244365);
     pub const SPOTS: [(f32, f32); 2] = [(364.0, 430.0), (343.0, 461.0)];
     /// The `--spot` arguments `tools/check_probe.ps1` passes (keep the two in step): west, then the pushes nearest
@@ -992,8 +1095,8 @@ pub(crate) mod guelph {
     pub const PROBE_SPOTS: [&str; 2] = ["364,430@180/205/212/220", "343,461@180/215/225/230"];
 
     pub fn map() -> MapData {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/city");
-        let mut map = mapgen::load_area(BBOX, mapgen::fill::DEFAULT_SEED, std::path::Path::new(dir)).expect("the Guelph fixture loads offline");
+        let dir = mapgen::data_dir().join("fixtures").join("city");
+        let mut map = mapgen::load_area(BBOX, mapgen::fill::DEFAULT_SEED, &dir).expect("the Guelph fixture loads offline");
         map.validate().unwrap();
         map.build_index();
         map

@@ -1,4 +1,4 @@
-# Pest Heist — vision and shared conventions
+# Urban Life — vision and shared conventions
 
 Every task in this repo builds toward this. Read it before you start; keep to the conventions.
 
@@ -29,7 +29,7 @@ Cargo workspace:
 |---|---|
 | `crates/sim` | Deterministic simulation. No engine, no wall clock, no OS randomness. Pure Rust. |
 | `crates/mapgen` | OSM fetch/cache/bundled extracts → `sim::map::MapData`, plus procedural fill. |
-| `crates/client` | Bevy app (binary `pest_heist`): rendering, input, UI, audio. Reads sim state, sends `Command`s. |
+| `crates/client` | Bevy app (binary `urban_life`): rendering, input, UI, audio. Reads sim state, sends `Command`s. |
 | `crates/replay` | CLI: replay an action log and verify per-tick state hashes. |
 
 Data files (species, tricks, scheme templates, tuning) live in `assets/data/*.ron`, loaded by `sim` (the client passes the text in; sim does no file IO itself so tests can embed data).

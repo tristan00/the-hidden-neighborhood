@@ -1,4 +1,4 @@
-﻿# Scripted camera and pin check on the committed offline Guelph fixture (fixtures/city). No network.
+# Scripted camera and pin check on the committed offline Guelph fixture (fixtures/city). No network.
 #   1. probe: the camera turns 360 degrees round the fox at (364,430) and (343,461) and must log 0 frames inside a
 #      building; the fox is then driven, from the spot each time, west (the axis push that pinned it first) and at the
 #      bearings nearest the wall's right angle (which pinned it next), and must be 5+ m away within 10 s at every one,
@@ -6,8 +6,8 @@
 #      drive::guelph::fox_leaves_both_spots_at_every_bearing.
 #   2. course: the scripted squirrel (Pip) and raccoon (Biscuit) course runs on london-hackney must log their transitions and 0
 #      camera-inside frames (the alley jump itself is checked by the cargo tests on the standalone course, not here).
-# Usage: pwsh tools/check_probe.ps1 [-Exe target/release/pest_heist.exe]   (exit code 0 = all passed)
-param([string]$Exe = "target/release/pest_heist.exe", [string]$Fixture = "fixtures/city", [int]$Budget = 90)
+# Usage: pwsh tools/check_probe.ps1 [-Exe target/release/urban_life.exe]   (exit code 0 = all passed)
+param([string]$Exe = "target/release/urban_life.exe", [string]$Fixture = "fixtures/city", [int]$Budget = 90)
 $ErrorActionPreference = "Stop"
 $Exe = (Resolve-Path $Exe).Path
 $fail = 0
@@ -47,7 +47,7 @@ if ($r.Text -match 'probe finished: .*PASS' -and $r.Code -eq 0) { Pass "probe ve
 # ---- 2. course runs
 foreach ($a in @(@("Pip", @("transition ground -> fence", "-> tree", "transition roof", "gait run -> sneak")),
                  @("Biscuit", @("refused squeeze", "transition ground -> fence")))) {
-    $r = Run-Sandbox @("--sandbox", "--map", "london-hackney", "--cache-dir", "cache", "--animal", $a[0], "--script", "course", "--no-vsync") "course_$($a[0])"
+    $r = Run-Sandbox @("--sandbox", "--map", "london-hackney", "--cache-dir", (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "cache"), "--animal", $a[0], "--script", "course", "--no-vsync") "course_$($a[0])"
     $c = Inside $r.Text
     if ($c -and $c[0] -eq 0) { Pass "$($a[0]): 0 of $($c[1]) frames with the camera inside a building" } else { Fail "$($a[0]): camera audit $($c -join ',')" }
     foreach ($want in $a[1]) { if ($r.Text.Contains($want)) { Pass "$($a[0]): logged '$want'" } else { Fail "$($a[0]): no '$want' in the log" } }

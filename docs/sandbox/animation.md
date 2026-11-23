@@ -52,7 +52,7 @@ engine's animation interface (`engine/anim.rs`: `LocoIntent` in, pose out) and a
 Landing: when the state leaves Airborne the paws plant where the air pose had them, the impact speed gives the squash spring an
 impulse sized so its peak is `landing(v).peak`, and a heavy body's spring is slower and less damped.
 
-## Tests (`cargo test -p pest_heist gait`)
+## Tests (`cargo test -p urban_life gait`)
 
 | Test | What it checks |
 |---|---|

@@ -4,9 +4,9 @@
 param(
     [string[]]$Styles = @("realism", "pastel", "toon", "painterly"),
     [string[]]$Views = @("street", "garden", "rooftop"),
-    [string]$Out = "docs/sandbox/styles",
+    [string]$Out = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "docs/sandbox/styles"),
     [string]$Map = "london-hackney",
-    [string]$Exe = "target/release/pest_heist.exe"
+    [string]$Exe = "target/release/urban_life.exe"
 )
 # View table: where the animal stands (map metres), heading, camera distance / pitch / look-at height.
 # street: on the pavement at the spawn, looking along the road. garden: in a yard beside a fence run.

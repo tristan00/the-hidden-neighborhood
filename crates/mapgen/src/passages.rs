@@ -292,7 +292,7 @@ fn cut(map: &mut MapData, a: Vec2, b: Vec2) -> (usize, usize) {
             // so a cut never adds people.
             let kind = if bd.kind == BuildingKind::House { BuildingKind::Terrace } else { bd.kind };
             for rest in it {
-                extra.push(Building { kind, footprint: rest, height: bd.height, wall: bd.wall });
+                extra.push(Building { kind, footprint: rest, height: bd.height, wall: bd.wall, roof: bd.roof, storeys: bd.storeys });
             }
         }
     }
@@ -319,7 +319,7 @@ fn cut(map: &mut MapData, a: Vec2, b: Vec2) -> (usize, usize) {
         map.areas.remove(i);
     }
     map.areas.extend(extra_water);
-    map.paths.push(Way { points: vec![a, b], width: HALF_WIDTH * 2.0 });
+    map.paths.push(Way::new(vec![a, b], HALF_WIDTH * 2.0));
     (gates, bridges)
 }
 

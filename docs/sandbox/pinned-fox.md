@@ -78,7 +78,7 @@ as well as frames inside one.
 
 `tools/check_probe.ps1` (about 90 s budget, offline) runs `--script probe` on the Guelph fixture:
 
-    pest_heist --sandbox --bbox 43.542460,-80.254290,43.549650,-80.244365 --cache-dir fixtures/city         --animal Ember --script probe --spot 364,430@180/205/212/220 --spot 343,461@180/215/225/230
+    urban_life --sandbox --bbox 43.542460,-80.254290,43.549650,-80.244365 --cache-dir fixtures/city         --animal Ember --script probe --spot 364,430@180/205/212/220 --spot 343,461@180/215/225/230
 
 At each spot the camera turns once round the fox (6 s). Then, starting from the spot each time, the fox is driven
 at each bearing given: west (`180`, the push behind fix 1) and the three pushes nearest the wall's right angle,

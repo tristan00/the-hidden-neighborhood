@@ -73,6 +73,69 @@ fn tags_json(t: &Attrs) -> String {
 }
 
 /// Convert OSM XML to Overpass-style JSON text. Elements are emitted in id order.
+/// Every tagged node, and every tagged way at the centre of its nodes, from an OSM API `map` answer, as Overpass
+/// `out center tags` JSON (the businesses' fallback when Overpass is down: `brands::parse_pois` keeps the stores).
+pub fn to_poi_json(xml: &str) -> Result<String, String> {
+    let mut nodes: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
+    let mut out: Vec<String> = Vec::new();
+    let mut cur: Option<(&'static str, i64, Option<(f64, f64)>, Vec<i64>, Attrs)> = None;
+    let flush = |c: (&'static str, i64, Option<(f64, f64)>, Vec<i64>, Attrs), nodes: &BTreeMap<i64, (f64, f64)>, out: &mut Vec<String>| {
+        let (kind, id, pos, refs, tags) = c;
+        if tags.is_empty() {
+            return;
+        }
+        let at = pos.or_else(|| {
+            let pts: Vec<(f64, f64)> = refs.iter().filter_map(|r| nodes.get(r).copied()).collect();
+            (!pts.is_empty()).then(|| (pts.iter().map(|p| p.0).sum::<f64>() / pts.len() as f64, pts.iter().map(|p| p.1).sum::<f64>() / pts.len() as f64))
+        });
+        if let Some((lat, lon)) = at {
+            let key = if kind == "node" { "" } else { "center" };
+            let place = if key.is_empty() { format!(r#""lat":{lat},"lon":{lon}"#) } else { format!(r#""center":{{"lat":{lat},"lon":{lon}}}"#) };
+            out.push(format!(r#"{{"type":"{kind}","id":{id},{place},"tags":{}}}"#, tags_json(&tags)));
+        }
+    };
+    for piece in xml.split('<').skip(1) {
+        let Some(end) = piece.find('>') else { continue };
+        let (name, a, selfclose) = attrs(&piece[..end]);
+        let num = |k: &str| a.get(k).and_then(|v| v.parse::<i64>().ok());
+        match name.as_str() {
+            "node" | "way" => {
+                let id = num("id").unwrap_or(0);
+                let pos = match (a.get("lat").and_then(|v| v.parse().ok()), a.get("lon").and_then(|v| v.parse().ok())) {
+                    (Some(la), Some(lo)) => {
+                        nodes.insert(id, (la, lo));
+                        Some((la, lo))
+                    }
+                    _ => None,
+                };
+                let kind = if name == "node" { "node" } else { "way" };
+                if selfclose {
+                    cur = None;
+                } else {
+                    cur = Some((kind, id, pos, Vec::new(), Attrs::new()));
+                }
+            }
+            "nd" => {
+                if let (Some(c), Some(r)) = (cur.as_mut(), num("ref")) {
+                    c.3.push(r);
+                }
+            }
+            "tag" => {
+                if let (Some(c), Some(k), Some(v)) = (cur.as_mut(), a.get("k"), a.get("v")) {
+                    c.4.insert(k.clone(), v.clone());
+                }
+            }
+            "/node" | "/way" => {
+                if let Some(c) = cur.take() {
+                    flush(c, &nodes, &mut out);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(format!(r#"{{"version":0.6,"generator":"osm api map (pois)","elements":[{}]}}"#, out.join(",")))
+}
+
 pub fn to_overpass_json(xml: &str) -> Result<String, String> {
     let mut nodes: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
     let mut ways: BTreeMap<i64, WayRec> = BTreeMap::new();

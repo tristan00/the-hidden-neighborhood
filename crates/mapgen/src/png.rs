@@ -1,7 +1,7 @@
 //! Top-down PNG preview renderer. Indexed colour, hand-written PNG/zlib encoder (fixed Huffman
 //! with RLE-style matches), so the crate needs no dependencies.
 
-use sim::map::{AreaKind, BuildingKind, MapData, PropKind, Vec2};
+use sim::map::{AreaKind, BuildingKind, FenceMaterial, MapData, PropKind, Vec2, YardKind};
 
 /// Pixels per metre.
 pub const SCALE: f64 = 2.0;
@@ -32,12 +32,29 @@ const PALETTE: &[[u8; 3]] = &[
     [14, 14, 20],    // 22 drain
     [30, 70, 130],   // 23 dumpster
     [200, 150, 90],  // 24 bench
+    [250, 232, 90],  // 25 lot line
+    [70, 205, 235],  // 26 pool
+    [196, 190, 180], // 27 patio
+    [128, 128, 134], // 28 driveway
+    [160, 112, 66],  // 29 timber deck
+    [122, 70, 34],   // 30 raised bed
+    [92, 64, 40],    // 31 garden bed
+    [18, 18, 28],    // 32 trampoline
+    [128, 88, 48],   // 33 woodpile
+    [36, 120, 44],   // 34 hedge
+    [175, 180, 186], // 35 chain link
+    [40, 140, 200],  // 36 hot tub
+    [210, 70, 60],   // 37 car / play set
+    [58, 112, 60],   // 38 tree crown
+    [235, 235, 235], // 39 wood fence
 ];
 
 struct Canvas {
     w: usize,
     h: usize,
     px: Vec<u8>,
+    /// Map height in metres (y is flipped against it).
+    mh: f64,
 }
 
 impl Canvas {
@@ -75,7 +92,7 @@ impl Canvas {
     fn line(&mut self, pts: &[Vec2], width: f32, c: u8) {
         let h = (width as f64 * SCALE / 2.0).max(0.75);
         for s in pts.windows(2) {
-            let (a, b) = (to_px(s[0]), to_px(s[1]));
+            let (a, b) = (self.to_px(s[0]), self.to_px(s[1]));
             let (dx, dy) = (b.0 - a.0, b.1 - a.1);
             let l = (dx * dx + dy * dy).sqrt();
             if l < 1e-9 {
@@ -87,21 +104,31 @@ impl Canvas {
     }
 
     fn dot(&mut self, p: Vec2, r: f64, c: u8) {
-        let (x, y) = to_px(p);
+        let (x, y) = self.to_px(p);
         self.fill_poly(&[(x - r, y - r), (x + r, y - r), (x + r, y + r), (x - r, y + r)], c);
     }
-}
 
-/// Map metres (y up) to pixels (y down).
-fn to_px(p: Vec2) -> (f64, f64) {
-    (p.x as f64 * SCALE, (600.0 - p.y as f64) * SCALE)
+    fn disc(&mut self, p: Vec2, r_m: f64, c: u8) {
+        let (x, y) = self.to_px(p);
+        let r = r_m * SCALE;
+        let pts: Vec<(f64, f64)> = (0..16).map(|k| {
+            let a = std::f64::consts::TAU * k as f64 / 16.0;
+            (x + r * a.cos(), y + r * a.sin())
+        }).collect();
+        self.fill_poly(&pts, c);
+    }
+
+    /// Map metres (y up) to pixels (y down).
+    fn to_px(&self, p: Vec2) -> (f64, f64) {
+        (p.x as f64 * SCALE, (self.mh - p.y as f64) * SCALE)
+    }
 }
 
 /// Render the map top-down as indexed pixels `(width, height, pixels)`.
 pub fn render(m: &MapData) -> (usize, usize, Vec<u8>) {
     let w = (m.width as f64 * SCALE) as usize;
     let h = (m.height as f64 * SCALE) as usize;
-    let mut c = Canvas { w, h, px: vec![0; w * h] };
+    let mut c = Canvas { w, h, px: vec![0; w * h], mh: m.height as f64 };
     let poly = |pts: &[Vec2]| -> Vec<(f64, f64)> {
         pts.iter().map(|p| (p.x as f64 * SCALE, (m.height as f64 - p.y as f64) * SCALE)).collect()
     };
@@ -111,16 +138,41 @@ pub fn render(m: &MapData) -> (usize, usize, Vec<u8>) {
         }
     }
     for wy in &m.railways {
-        c.line(&flip(&wy.points, m.height), wy.width, 7);
+        c.line(&wy.points, wy.width, 7);
     }
     for wy in &m.paths {
-        c.line(&flip(&wy.points, m.height), wy.width, 6);
+        c.line(&wy.points, wy.width, 6);
     }
     for wy in &m.alleys {
-        c.line(&flip(&wy.points, m.height), wy.width, 5);
+        c.line(&wy.points, wy.width, 5);
     }
     for wy in &m.roads {
-        c.line(&flip(&wy.points, m.height), wy.width, 4);
+        c.line(&wy.points, wy.width, 4);
+    }
+    // Ground-level yard objects, then tree crowns (they hang over the ground as in a photo), then raised ones.
+    let yard_colour = |k: YardKind| match k {
+        YardKind::Pool => 26,
+        YardKind::HotTub => 36,
+        YardKind::Patio => 27,
+        YardKind::Driveway => 28,
+        YardKind::Deck | YardKind::Porch => 29,
+        YardKind::RaisedBed => 30,
+        YardKind::GardenBed => 31,
+        YardKind::Trampoline => 32,
+        YardKind::Woodpile => 33,
+        YardKind::PlaySet | YardKind::Car | YardKind::Greenhouse => 37,
+    };
+    let low = |k: YardKind| matches!(k, YardKind::Driveway | YardKind::Patio | YardKind::GardenBed);
+    for y in m.yard_objects.iter().filter(|y| low(y.kind)) {
+        c.fill_poly(&poly(&y.outline), yard_colour(y.kind));
+    }
+    for t in &m.trees {
+        if let Some(p) = m.props.get(t.prop as usize) {
+            c.disc(p.pos, t.crown_radius_m as f64, 38);
+        }
+    }
+    for y in m.yard_objects.iter().filter(|y| !low(y.kind)) {
+        c.fill_poly(&poly(&y.outline), yard_colour(y.kind));
     }
     for b in &m.buildings {
         c.fill_poly(
@@ -137,8 +189,19 @@ pub fn render(m: &MapData) -> (usize, usize, Vec<u8>) {
             },
         );
     }
-    for f in m.fences.iter().filter(|f| f.material != sim::map::FenceMaterial::Hedge) {
-        c.line(&flip(&f.points, m.height), 0.3, 15);
+    for l in &m.lots {
+        let mut ring = l.outline.clone();
+        ring.push(l.outline[0]);
+        c.line(&ring, 0.15, 25);
+    }
+    for f in &m.fences {
+        let (w, col) = match f.material {
+            FenceMaterial::Hedge => (0.9, 34),
+            FenceMaterial::ChainLink => (0.3, 35),
+            FenceMaterial::Wood => (0.35, 39),
+            _ => (0.4, 15),
+        };
+        c.line(&f.points, w, col);
     }
     for p in &m.props {
         let (col, r) = match p.kind {
@@ -158,10 +221,6 @@ pub fn render(m: &MapData) -> (usize, usize, Vec<u8>) {
     (w, h, c.px)
 }
 
-fn flip(pts: &[Vec2], h: f32) -> Vec<Vec2> {
-    // `Canvas::line` uses to_px with a fixed 600 m extent; keep maps of any height consistent.
-    pts.iter().map(|p| Vec2::new(p.x, 600.0 - (h - p.y))).collect()
-}
 
 // ---------- PNG encoding ----------
 
@@ -276,6 +335,11 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
 
 /// Encode indexed pixels as a PNG file.
 pub fn encode_png(w: usize, h: usize, px: &[u8]) -> Vec<u8> {
+    encode_png_with(w, h, px, PALETTE)
+}
+
+/// Encode indexed pixels with a palette of up to 256 colours.
+pub fn encode_png_with(w: usize, h: usize, px: &[u8], palette: &[[u8; 3]]) -> Vec<u8> {
     let mut raw = Vec::with_capacity((w + 1) * h);
     for row in px.chunks(w) {
         raw.push(0);
@@ -287,8 +351,26 @@ pub fn encode_png(w: usize, h: usize, px: &[u8]) -> Vec<u8> {
     ihdr.extend_from_slice(&(h as u32).to_be_bytes());
     ihdr.extend_from_slice(&[8, 3, 0, 0, 0]);
     chunk(&mut out, b"IHDR", &ihdr);
-    chunk(&mut out, b"PLTE", &PALETTE.concat());
+    chunk(&mut out, b"PLTE", &palette.concat());
     chunk(&mut out, b"IDAT", &zlib(&raw, w + 1));
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+/// Encode RGB8 pixels (`w * h * 3` bytes, rows top to bottom) as a truecolour PNG.
+pub fn encode_png_rgb(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
+    let mut raw = Vec::with_capacity((w * 3 + 1) * h);
+    for row in rgb.chunks(w * 3) {
+        raw.push(0);
+        raw.extend_from_slice(row);
+    }
+    let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&(w as u32).to_be_bytes());
+    ihdr.extend_from_slice(&(h as u32).to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    chunk(&mut out, b"IHDR", &ihdr);
+    chunk(&mut out, b"IDAT", &zlib(&raw, w * 3 + 1));
     chunk(&mut out, b"IEND", &[]);
     out
 }

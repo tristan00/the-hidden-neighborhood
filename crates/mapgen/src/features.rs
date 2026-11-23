@@ -54,6 +54,11 @@ fn dist_point_seg(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     (p.x - a.x - dx * t).hypot(p.y - a.y - dy * t)
 }
 
+/// Whether `p` is inside the polygon (even-odd).
+pub fn point_in(p: Vec2, poly: &[Vec2]) -> bool {
+    inside(p, poly)
+}
+
 fn inside(p: Vec2, poly: &[Vec2]) -> bool {
     let mut inside = false;
     let mut j = poly.len() - 1;
@@ -257,6 +262,68 @@ impl Maker<'_> {
         }
     }
 
+    /// The gaps that come with what a fence is made of, graded by size so that small animals find one in almost
+    /// every run and big ones only now and then (they rely on gates, hedges and climbing instead):
+    ///
+    /// * boards: the ground dips under the bottom rail (3.5-8 cm, three runs in four), a missing or kicked-in
+    ///   board (12-22 cm, 3 %);
+    /// * chain-link (5 cm mesh, see-through for the smallest): the bottom lifted or pushed up (10-25 cm, 8 %);
+    /// * hedge: a worn way through at the base (10-30 cm, 35 %);
+    /// * brick and stone: a drainage gap at the foot (6-12 cm, 5 %).
+    ///
+    /// Returns whether it cut one.
+    fn small_gaps(&mut self, fi: usize, s_a: f32, s_b: f32) -> bool {
+        let len = s_b - s_a;
+        if len < 1.2 {
+            return false;
+        }
+        let height_cm = self.m.fences[fi].height * 100.0;
+        let mut made = false;
+        let mut cut = |mk: &mut Self, w_m: f32, h_cm: f32| {
+            let w_m = w_m.min(len - 0.6);
+            if w_m <= 0.02 {
+                return;
+            }
+            let s0 = mk.range(s_a + 0.3, s_b - 0.3 - w_m);
+            let top = h_cm.min(height_cm - 1.0);
+            if top > 1.0 && mk.free_of_cuts(fi, s0, s0 + w_m) {
+                mk.open(fi, s0, s0 + w_m, 0.0, top, OpeningKind::Hole);
+                made = true;
+            }
+        };
+        match self.m.fences[fi].material {
+            FenceMaterial::Wood | FenceMaterial::Metal => {
+                if self.chance(0.75) {
+                    let (w, h) = (self.range(0.3, 1.4), self.range(3.5, 8.0));
+                    cut(self, w, h);
+                }
+                if self.chance(0.03) {
+                    let (w, h) = (self.range(0.12, 0.22), height_cm);
+                    cut(self, w, h);
+                }
+            }
+            FenceMaterial::ChainLink => {
+                if self.chance(0.08) {
+                    let (w, h) = (self.range(0.3, 0.8), self.range(10.0, 25.0));
+                    cut(self, w, h);
+                }
+            }
+            FenceMaterial::Hedge => {
+                if self.chance(0.35) {
+                    let (w, h) = (self.range(0.1, 0.4), self.range(10.0, 30.0));
+                    cut(self, w, h);
+                }
+            }
+            FenceMaterial::Brick | FenceMaterial::Stone => {
+                if self.chance(0.05) {
+                    let (w, h) = (self.range(0.06, 0.12), self.range(6.0, 10.0));
+                    cut(self, w, h);
+                }
+            }
+        }
+        made
+    }
+
     /// Gates, holes and hedgehog highways on the fence runs.
     fn openings(&mut self) {
         let hedgehogs = matches!(self.m.region.as_str(), "uk_ireland" | "europe_central");
@@ -281,6 +348,8 @@ impl Maker<'_> {
                     if self.free_of_cuts(fi, s0, s0 + w_cm / 100.0) && top > bottom {
                         self.open(fi, s0, s0 + w_cm / 100.0, bottom, top, OpeningKind::Hole);
                     }
+                    self.small_gaps(fi, s_a, s_b);
+                } else if len >= 2.0 && self.small_gaps(fi, s_a, s_b) {
                 } else if hedgehogs && len >= 2.0 && self.chance(HEDGEHOG_CHANCE) {
                     let n = Vec2::new(-(w[1].y - w[0].y) / len, (w[1].x - w[0].x) / len);
                     let both = [1.5f32, -1.5].iter().all(|&k| {
@@ -394,16 +463,24 @@ impl Maker<'_> {
         }
     }
 
-    /// A `Tree` record for every tree prop; street trees get a higher lowest branch.
-    fn trees(&mut self) {
+    /// A `Tree` record for every tree prop; street trees get a higher lowest branch. A tree measured from
+    /// an aerial photo keeps its crown radius and gets a height to match it (no height data yet).
+    fn trees(&mut self, crowns: &[(Vec2, f32, f32)]) {
         for pi in 0..self.m.props.len() {
             if self.m.props[pi].kind != PropKind::Tree {
                 continue;
             }
             let pos = self.m.props[pi].pos;
             let street = self.m.roads.iter().any(|r| dist_to_way(pos, r) <= r.width * 0.5 + 5.0);
-            let height_m = self.range(6.0, 14.0);
-            let crown_radius_m = self.range(2.0, 4.0);
+            let mut height_m = self.range(6.0, 14.0);
+            let mut crown_radius_m = self.range(2.0, 4.0);
+            if let Some(&(_, r, h)) = crowns.iter().find(|(p, _, _)| (p.x - pos.x).abs() < 0.01 && (p.y - pos.y).abs() < 0.01) {
+                if r > 0.0 {
+                    crown_radius_m = r;
+                }
+                // A measured height (LiDAR) is used as it is; else it is guessed from the crown.
+                height_m = if h > 0.0 { h.clamp(2.5, 45.0) } else { (crown_radius_m * 2.2 + 3.0 + (height_m - 10.0) * 0.25).clamp(4.0, 25.0) };
+            }
             let lowest_branch_m = if street { STREET_TREE_BRANCH_M } else { GARDEN_TREE_BRANCH_M };
             self.m.trees.push(Tree { prop: pi as u32, height_m, trunk_radius_m: 0.08 + 0.012 * height_m, crown_radius_m, lowest_branch_m });
         }
@@ -413,13 +490,18 @@ impl Maker<'_> {
 /// Add openings, entrances, pipes, tree records and roof links to a filled map, deterministically from
 /// `seed`. Returns how many yards are still under [`MIN_ENTRANCES`] (walled in by buildings or water).
 pub fn add_features(map: &mut MapData, seed: u64) -> usize {
+    add_features_with(map, seed, &[])
+}
+
+/// As [`add_features`], with measured crown radii and heights for some tree props (by position; 0 = not measured).
+pub fn add_features_with(map: &mut MapData, seed: u64, crowns: &[(Vec2, f32, f32)]) -> usize {
     map.build_index();
     let cut = vec![Vec::new(); map.fences.len()];
     let mut mk = Maker { m: map, rng: Rng::new(seed ^ SALT), cut };
     mk.openings();
     mk.entrances();
     mk.pipes();
-    mk.trees();
+    mk.trees(crowns);
     map.roof_links = derive_roof_links(map);
     map.build_index();
     summary(map).yards_under_target

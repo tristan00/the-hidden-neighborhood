@@ -2,7 +2,7 @@
 
 Source of all map data: © OpenStreetMap contributors, ODbL (see `/ATTRIBUTION.md`). Fetched 2026-11-16.
 
-## Bundled extracts (`crates/mapgen/data/<name>.json`)
+## Preset extracts (`<data_dir>/presets/<name>.json`, fetched on first use; not in the repository)
 
 Each file is the unmodified response for a 600 m x 600 m square centred on the listed point
 (query: `mapgen::fetch::query`, bbox = centre ± 300 m).

@@ -29,7 +29,7 @@ Every style, day and night, in the same street, garden and rooftop view is in `d
 styles side by side. The old pair in `docs/sandbox/engine/` comes from one 8 s run, switched by the key:
 
 ```
-pest_heist --sandbox --map london-hackney --species raccoon --at 152,25.5 --heading 80 --hour 13 \
+urban_life --sandbox --map london-hackney --species raccoon --at 152,25.5 --heading 80 --hour 13 \
   --shot docs/sandbox/engine/style-1-current.png@3 --press 4:V --shot docs/sandbox/engine/style-2-pastel-stub.png@6 --quit-after 8
 ```
 
@@ -165,7 +165,7 @@ already reach them, but they do not go through the registry yet.
 
 ## Stress run against the audit Budget
 
-`pest_heist --sandbox --map M --species raccoon --size 800 --stress 200 --hour 13 --quit-after 45`, through
+`urban_life --sandbox --map M --species raccoon --size 800 --stress 200 --hour 13 --quit-after 45`, through
 `tools/measure_sandbox.ps1 -Size 800 -Seconds 45 -Extra @("--stress","200","--hour","13")`, same machine as
 `audit.md` (RTX 5090, 144 Hz vsync, release build), default map size 800 m, 200 registered models scattered within 55 m of
 the spawn, camera turning 0.35 rad/s so level of detail changes during the run.
@@ -182,6 +182,6 @@ budget. One run per preset; frame times on this machine are noisy (see `audit.md
 
 ## Tests
 
-`cargo test -p pest_heist engine` (9 tests): dummy source registers and renders; dummy animator receives all nine states;
+`cargo test -p urban_life engine` (9 tests): dummy source registers and renders; dummy animator receives all nine states;
 gait animator pose per state; realism style pinned, default style and guide agree, palette in code matches the guide; V cycles styles, a later-registered style joins the cycle and
 re-skins materials; a 200-member crowd costs fewer than 60 meshes.
