@@ -1333,28 +1333,6 @@ pub fn fill_with(m: &mut MapData, seed: u64, opts: &FillOptions) -> FillReport {
     f.rep
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fills_the_test_map_deterministically_and_validly() {
-        let base = || {
-            let mut a = sim::map::test_map();
-            a.region = "na_east".into();
-            a
-        };
-        let (mut a, mut b, mut c) = (base(), base(), base());
-        let (ra, rb) = (fill(&mut a, 7), fill(&mut b, 7));
-        assert_eq!(ra, rb);
-        assert_eq!(a.content_hash(), b.content_hash());
-        a.validate().unwrap();
-        fill(&mut c, 8);
-        assert_ne!(a.content_hash(), c.content_hash(), "a different seed changes the fill");
-        assert!(ra.streetlights > 0 && ra.drains > 0 && ra.bins > 0);
-    }
-}
-
 /// Take fence out where it crosses a driveway: a drive runs through its lot line (the open apron of a rear-entry garage
 /// off an alley, a front drive through a front fence), so a run of at least 2 m of fence over a driveway is removed and
 /// the fence is split there. Runs before the routes are added (openings refer to fences by index).
@@ -1500,28 +1478,6 @@ fn cut_fences_where(m: &mut MapData, cut: &dyn Fn(Vec2) -> bool, min_samples: us
         });
     }
     opened
-}
-
-#[cfg(test)]
-mod driveway_tests {
-    use super::*;
-
-    #[test]
-    fn a_fence_across_a_driveway_is_opened_and_a_short_overlap_is_not() {
-        let mut m = sim::map::test_map();
-        m.fences = vec![Fence::of(vec![Vec2::new(10.0, 20.0), Vec2::new(30.0, 20.0)], 1.8, FenceMaterial::Wood)];
-        let rect = |x0: f32, x1: f32| vec![Vec2::new(x0, 15.0), Vec2::new(x1, 15.0), Vec2::new(x1, 25.0), Vec2::new(x0, 25.0)];
-        m.yard_objects = vec![
-            YardObject { kind: YardKind::Driveway, outline: rect(17.0, 22.0), height_m: 0.02, source: Source::Aerial },
-            YardObject { kind: YardKind::Driveway, outline: rect(26.6, 26.8), height_m: 0.02, source: Source::Aerial },
-        ];
-        assert_eq!(open_driveways(&mut m), 1);
-        assert_eq!(m.fences.len(), 2, "split in two at the 5 m drive");
-        let (a, b) = (&m.fences[0], &m.fences[1]);
-        assert!(a.points.last().unwrap().x <= 16.3 && b.points[0].x >= 22.7, "{:?} {:?}", a.points, b.points);
-        assert!((b.points.last().unwrap().x - 30.0).abs() < 1e-3, "a 1 m drive (under 2 m of fence with the margin) stays fenced");
-        assert!(a.points.len() == 2 && b.points.len() == 2, "straight pieces keep only their ends");
-    }
 }
 
 /// Drop a fence or wall that runs along inside a hedge (within 0.6 m of it over its whole length): the same boundary

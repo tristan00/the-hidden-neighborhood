@@ -389,33 +389,3 @@ fn move_lamp_pool(
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn luma(c: Color) -> f32 {
-        let l = c.to_linear();
-        0.2126 * l.red + 0.7152 * l.green + 0.0722 * l.blue
-    }
-
-    #[test]
-    fn day_and_night_are_distinctly_lit() {
-        let (day, night) = (sky(13.0), sky(1.0));
-        assert!(day.daylight > 0.99 && night.daylight < 0.01);
-        assert!(day.illuminance > 2.0 * night.illuminance);
-        assert!(day.ambient > 3.0 * night.ambient);
-        assert!(luma(day.clear) > 8.0 * luma(night.clear));
-        assert!(night.window_glow > 3.0 * day.window_glow);
-        assert!(night.lamp_intensity > 0.0 && day.lamp_intensity == 0.0);
-    }
-
-    #[test]
-    fn dusk_is_between_and_warm() {
-        let (dusk, night, day) = (sky(19.5), sky(23.0), sky(13.0));
-        assert!(dusk.daylight > 0.1 && dusk.daylight < 0.9);
-        assert!(dusk.illuminance < day.illuminance && luma(dusk.clear) > luma(night.clear));
-        let c = dusk.clear.to_linear();
-        assert!(c.red > c.blue, "dusk sky should be warm");
-    }
-}

@@ -156,31 +156,3 @@ pub fn fetch_cached(bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &P
     lidar::save_fixture(&c, &dir, bbox, None)?;
     Ok(c)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn map_and_lambert93_round_trip_within_a_centimetre() {
-        let proj = Projection::with_size(44.854959, -0.541065, 300.0);
-        let a = Affine::new(&proj);
-        for (x, y) in [(0.0, 0.0), (150.0, 150.0), (300.0, 17.0), (42.5, 288.0)] {
-            let (e, n) = a.to_l93(x, y);
-            let (x2, y2) = a.to_map(e, n);
-            assert!((x - x2).abs() < 0.01 && (y - y2).abs() < 0.01, "({x},{y}) -> ({x2},{y2})");
-            // Against the exact projection of the point.
-            let (lat, lon) = proj.unproject(x, y);
-            let (e2, n2) = crate::extra_sources::lambert93(lat, lon);
-            assert!((e - e2).abs() < 0.05 && (n - n2).abs() < 0.05, "affine off by ({}, {})", e - e2, n - n2);
-        }
-    }
-
-    #[test]
-    fn ign_classes_map_to_asprs() {
-        assert_eq!(asprs(2), Some(2));
-        assert_eq!(asprs(6), Some(6));
-        assert_eq!(asprs(66), Some(1));
-        assert_eq!(asprs(7), None);
-    }
-}

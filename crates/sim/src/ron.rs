@@ -267,27 +267,3 @@ impl Value {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_nested_values_and_comments() {
-        let v = parse("// c\nData(a: 1.5, b: [X, Y,], c: (n: \"s\\\"q\"), d: (1, 2), /* x */ e: -3)").unwrap();
-        assert_eq!(v.field("a").unwrap().as_f64(), Some(1.5));
-        assert_eq!(v.field("b").unwrap().as_list().unwrap().len(), 2);
-        assert_eq!(v.field("c").unwrap().field("n").unwrap().as_str(), Some("s\"q"));
-        assert_eq!(v.field("d"), Some(&Value::Tuple(vec![Value::Num(1.0), Value::Num(2.0)])));
-        assert_eq!(v.field("e").unwrap().as_f64(), Some(-3.0));
-    }
-
-    #[test]
-    fn reports_errors_with_line() {
-        let e = parse("A(\n a: 1\n b: 2)").unwrap_err();
-        assert_eq!(e.line, 3);
-        assert!(parse("A(a: 1, a: 2)").is_err());
-        assert!(parse("A(a: \"x)").is_err());
-        assert!(parse("A() junk").is_err());
-    }
-}

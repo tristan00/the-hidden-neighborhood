@@ -61,10 +61,7 @@ impl ModelRegistry {
     fn source_for(&self, id: &str) -> Option<&dyn ModelSource> {
         self.sources.iter().rev().find(|s| s.has(id)).map(|s| s.as_ref())
     }
-    #[cfg(test)]
-    pub(crate) fn source_for_test(&self, id: &str) -> Option<&dyn ModelSource> {
-        self.source_for(id)
-    }
+
     pub fn has(&self, id: &str) -> bool {
         self.source_for(id).is_some()
     }

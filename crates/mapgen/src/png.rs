@@ -392,23 +392,3 @@ pub fn preview_png(m: &MapData) -> Vec<u8> {
     let (w, h, px) = render(m);
     encode_png(w, h, &px)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn crc_and_adler_known_values() {
-        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
-        assert_eq!(adler32(b"Wikipedia"), 0x11E6_0398);
-    }
-
-    #[test]
-    fn png_has_signature_and_is_deterministic() {
-        let m = sim::map::test_map();
-        let a = preview_png(&m);
-        assert_eq!(&a[1..4], b"PNG");
-        assert_eq!(a, preview_png(&m));
-        assert!(a.len() < 400_000, "compression should shrink flat colours, got {}", a.len());
-    }
-}

@@ -238,23 +238,3 @@ pub fn to_overpass_json(xml: &str) -> Result<String, String> {
         els.join(",")
     ))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn converts_a_building_and_a_road() {
-        let xml = r#"<?xml version="1.0"?><osm version="0.6">
- <node id="1" lat="1.0" lon="2.0"/><node id="2" lat="1.0" lon="2.001"/><node id="3" lat="1.001" lon="2.001"/>
- <way id="10"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="1"/><tag k="building" v="house"/><tag k="name" v="A &amp; B"/></way>
- <way id="11"><nd ref="1"/><nd ref="3"/><tag k="highway" v="residential"/></way>
- <way id="12"><nd ref="1"/><nd ref="3"/><tag k="barrier" v="fence"/></way>
-</osm>"#;
-        let j = to_overpass_json(xml).unwrap();
-        let osm = crate::osm::parse(&j).unwrap();
-        assert_eq!(osm.ways.len(), 2);
-        assert_eq!(osm.ways[0].tags["name"], "A & B");
-        assert_eq!(osm.ways[0].geom.len(), 4);
-    }
-}

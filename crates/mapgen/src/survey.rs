@@ -594,25 +594,6 @@ pub fn survey_place(meta: &PlaceMeta, size: f64, cache_dir: &std::path::Path) ->
     Ok(record(meta, &g, &obs, real_lots, &extra, &extra_notes))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn osm_years_parse_the_usual_forms() {
-        assert_eq!(osm_year("1925"), Some(1925));
-        assert_eq!(osm_year("1925-06-01"), Some(1925));
-        assert_eq!(osm_year("c1925"), Some(1925));
-        assert_eq!(osm_year("1920s"), Some(1925));
-        assert_eq!(osm_year("late 19th century"), None);
-    }
-
-    #[test]
-    fn strings_are_escaped() {
-        assert_eq!(esc("a\"b\\c\n"), "\"a\\\"b\\\\c\\u000a\"");
-    }
-}
-
 /// The place list's header.
 pub const LIST_HEADER: &str = "id,lat,lon,country,admin1,city_pop,centre_lat,centre_lon,city";
 

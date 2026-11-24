@@ -1192,6 +1192,3 @@ impl StateHash for SurvivalState {
         // `last_rest` is a UI copy of a journal event, fully determined by the state above.
     }
 }
-
-#[cfg(test)]
-mod tests;

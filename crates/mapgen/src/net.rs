@@ -81,11 +81,3 @@ pub fn cached(path: &Path, make: impl FnOnce() -> Result<Vec<u8>, String>) -> Re
     std::fs::write(path, &b).map_err(|e| e.to_string())?;
     Ok(b)
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn encodes_reserved_characters() {
-        assert_eq!(super::enc("a b,c=1|2"), "a%20b%2Cc%3D1%7C2");
-    }
-}

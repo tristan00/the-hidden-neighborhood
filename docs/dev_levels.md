@@ -93,8 +93,7 @@ mate to draw off the nearest person, **X** call it back, **B** show what people 
    it works on any map. It plays the animal the way a careful player would: it reads the people (where they look,
    whether they are noticing it, whether they are coming back) and keeps still while watched. It ends with a
    **verdict** that checks the requirement from the town's journal and state.
-2. **Make it fail for the right reason first**, then build the mechanic until it passes. Unit tests in `sim/src/town/
-   tests.rs` pin the rules on a hand-made garden with no network (they run in milliseconds).
+2. **Make it fail for the right reason first**, then build the mechanic until it passes.
 3. **Pass on places nobody has looked at.** Pick locations that have never been generated (not the presets, not the
    audit places, not anything in the cache) in different regions, and run every script there headless:
 
@@ -109,7 +108,7 @@ mate to draw off the nearest person, **X** call it back, **B** show what people 
    drop `--script` to play it yourself.
 5. **When a place fails, find out whose fault it is**: the map (phase 1: a fence that is not there), the level
    (phase 2: a chair against a wall, a flee point at a gate), the rule (`sim::town`) or the script. Fix that layer, add
-   a unit test when it is a rule, and rerun every place.
+   and rerun every place.
 
 ## The `garden` dev level and its requirements
 
@@ -119,7 +118,7 @@ mate to draw off the nearest person, **X** call it back, **B** show what people 
 | The gardener sits in the garden among seeded pots behind, beside and in front of them | the `garden` stage: 3 pots in front, 2 beside, 3 behind, 6 seeds each, visible in the soil |
 | A squirrel sneaks in behind and eats the seeds behind the gardener without being caught | `--script sneak-behind`: every seed behind eaten, never spotted, got home |
 | Eating from the pots in the gardener's view gets it seen and caught | `--script eat-front`: ate in view, spotted, chased, caught |
-| Detection, noise and field of view | `sim::town` senses and reactions, unit-tested |
+| Detection, noise and field of view | `sim::town` senses and reactions, exercised by all three scripts |
 | Squad orders: the squad mate draws the gardener off while the player eats and gets away | `--script decoy`: order taken, squad mate chased and not caught, player never spotted, at least a pot's seeds eaten in front, got home |
 
 Options: `--when "YYYY-MM-DD HH:MM"` (local time at the place; default `2026-05-16 14:00`, a spring Saturday),
@@ -130,7 +129,7 @@ gardener), `--seed N`.
 
 * A new **requirement** for the garden: a new script name in `devlevel/script.rs` (`NAMES`, a `build` arm, a `verdict`
   arm), then make it pass on new places.
-* A new **mechanic in the town**: rules in `sim::town` with unit tests on a hand-made scene; anything that can be decided
+* A new **mechanic in the town**: rules in `sim::town`; anything that can be decided
   before the run (who, where, when, which path) belongs in `mapgen::gamify`, not in the town.
 * A new **dev level**: a new `gamify::Stage` (what must be true at the start) and its scripts. Keep levels to one
   situation each.

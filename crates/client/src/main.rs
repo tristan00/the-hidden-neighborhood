@@ -149,11 +149,6 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Plain defaults for tests.
-    #[cfg(test)]
-    pub fn test_defaults() -> Settings {
-        parse_args(["--headless".to_string()].into_iter()).unwrap()
-    }
 }
 
 fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {

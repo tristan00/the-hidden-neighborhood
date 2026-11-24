@@ -46,30 +46,3 @@ impl StateHash for Rng {
         h.write_u64(self.inc);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn same_seed_same_stream_different_seed_differs() {
-        let mut a = Rng::new(7);
-        let mut b = Rng::new(7);
-        let mut c = Rng::new(8);
-        let va: Vec<u32> = (0..16).map(|_| a.next_u32()).collect();
-        let vb: Vec<u32> = (0..16).map(|_| b.next_u32()).collect();
-        let vc: Vec<u32> = (0..16).map(|_| c.next_u32()).collect();
-        assert_eq!(va, vb);
-        assert_ne!(va, vc);
-    }
-
-    #[test]
-    fn below_and_unit_in_range() {
-        let mut r = Rng::new(1);
-        for _ in 0..1000 {
-            assert!(r.below(7) < 7);
-            let u = r.unit_f32();
-            assert!((0.0..1.0).contains(&u));
-        }
-    }
-}

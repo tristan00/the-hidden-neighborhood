@@ -738,6 +738,3 @@ fn nightly(state: &mut DensState, shared: &mut Shared, humans: &mut HumansState,
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

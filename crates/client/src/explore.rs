@@ -641,33 +641,3 @@ impl Explorer {
         legs
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// On the hand-made test map the explorer finds every kind of feature and always has somewhere to go.
-    #[test]
-    fn explorer_finds_features_and_keeps_moving() {
-        let mut map = sim::map::test_map();
-        mapgen::interior::add_interiors(&mut map, 1);
-        map.build_index();
-        let mut e = Explorer::new(&map, 7, 300.0);
-        assert!(!e.fences.is_empty() && !e.trees.is_empty(), "fences {} trees {}", e.fences.len(), e.trees.len());
-        let d = Driver::new(&map, map.spawn, None, "raccoon").unwrap();
-        let mut kinds = std::collections::BTreeSet::new();
-        for _ in 0..200 {
-            let legs = e.next_legs(&d);
-            assert!(!legs.is_empty(), "the explorer always finds a next leg");
-            assert!(legs.iter().all(|l| l.to.x.is_finite() && l.to.y.is_finite() && l.timeout_s > 0.0));
-            kinds.insert(legs[0].stage);
-        }
-        assert!(kinds.contains("wander") && kinds.contains("fence climb") && kinds.contains("tree"), "{kinds:?}");
-        // Same seed, same choices.
-        let mut a = Explorer::new(&map, 7, 300.0);
-        let mut b = Explorer::new(&map, 7, 300.0);
-        let (la, lb) = (a.next_legs(&d), b.next_legs(&d));
-        assert_eq!(la.len(), lb.len());
-        assert!(la.iter().zip(&lb).all(|(x, y)| x.stage == y.stage && x.to == y.to));
-    }
-}

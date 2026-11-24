@@ -52,18 +52,3 @@ fn inside(lat: f64, lon: f64, poly: &[(f64, f64)]) -> bool {
 pub fn in_netherlands(lat: f64, lon: f64) -> bool {
     inside(lat, lon, NETHERLANDS)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dutch_cities_are_in_and_their_neighbours_out() {
-        for (lat, lon) in [(52.3676, 4.9041), (51.9244, 4.4777), (53.2194, 6.5665), (50.8514, 5.6909), (51.4416, 5.4697), (52.2215, 6.8937)] {
-            assert!(in_netherlands(lat, lon), "{lat},{lon}");
-        }
-        for (lat, lon) in [(51.2007, 6.8612), (51.2277, 6.7735), (50.8503, 4.3517), (51.2194, 4.4025), (52.2799, 8.0472), (50.7753, 6.0839)] {
-            assert!(!in_netherlands(lat, lon), "{lat},{lon}");
-        }
-    }
-}

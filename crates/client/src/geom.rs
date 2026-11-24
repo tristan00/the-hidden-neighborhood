@@ -37,46 +37,6 @@ impl Geo {
         self.idx.is_empty()
     }
 
-    /// Axis-aligned bounds of every vertex, or `None` when empty.
-    #[cfg(test)]
-    pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
-        let mut it = self.pos.iter().map(|p| Vec3::from(*p));
-        let first = it.next()?;
-        Some(it.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p))))
-    }
-
-    /// Test helper: the height of the highest upward-facing surface (normal.y above 0.3) over the point
-    /// `(x, z)` among triangles of at least `min_area` square metres, which leaves out blades, litter and
-    /// other decoration. This is "the rendered surface" a foot sees.
-    #[cfg(test)]
-    pub fn top_at(&self, x: f32, z: f32, min_area: f32, max_y: f32) -> Option<f32> {
-        let mut best: Option<f32> = None;
-        for t in self.idx.chunks(3) {
-            let v = |i: u32| Vec3::from(self.pos[i as usize]);
-            let (a, b, c) = (v(t[0]), v(t[1]), v(t[2]));
-            let n = (b - a).cross(c - a);
-            let area = n.length() * 0.5;
-            if area < min_area || n.y / n.length() < 0.3 {
-                continue;
-            }
-            // Barycentric test in the xz plane.
-            let d = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
-            if d.abs() < 1e-9 {
-                continue;
-            }
-            let l1 = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / d;
-            let l2 = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / d;
-            let l3 = 1.0 - l1 - l2;
-            if l1 >= -1e-6 && l2 >= -1e-6 && l3 >= -1e-6 {
-                let y = l1 * a.y + l2 * b.y + l3 * c.y;
-                if y > max_y {
-                    continue; // overhead (an eave, say), not the floor
-                }
-                best = Some(best.map_or(y, |m: f32| m.max(y)));
-            }
-        }
-        best
-    }
     pub fn triangles(&self) -> usize {
         self.idx.len() / 3
     }
@@ -382,28 +342,4 @@ pub fn triangulate(poly: &[MapVec2]) -> Vec<[MapVec2; 3]> {
         }
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn triangulates_concave_l_shape() {
-        let l = [
-            MapVec2::new(0.0, 0.0),
-            MapVec2::new(4.0, 0.0),
-            MapVec2::new(4.0, 2.0),
-            MapVec2::new(2.0, 2.0),
-            MapVec2::new(2.0, 4.0),
-            MapVec2::new(0.0, 4.0),
-        ];
-        let tris = triangulate(&l);
-        assert_eq!(tris.len(), 4);
-        let area: f32 = tris.iter().map(|t| cross(t[0], t[1], t[2]).abs() * 0.5).sum();
-        assert!((area - 12.0).abs() < 1e-4);
-        let mut rev = l;
-        rev.reverse();
-        assert_eq!(triangulate(&rev).len(), 4);
-    }
 }

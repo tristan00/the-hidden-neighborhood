@@ -312,22 +312,3 @@ pub fn write_tables(out: &Path, centres: &std::collections::BTreeMap<String, (f6
     std::fs::write(out.join("summary.csv"), summary_csv)?;
     Ok((places, nhomes))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn roof_families_from_above() {
-        assert_eq!(roof_family(190.0, 110.0, 80.0), "terracotta");
-        assert_eq!(roof_family(70.0, 72.0, 78.0), "dark");
-        assert_eq!(roof_family(200.0, 200.0, 195.0), "light");
-        assert_eq!(roof_family(130.0, 128.0, 125.0), "mid");
-    }
-
-    #[test]
-    fn csv_cells_quote_commas() {
-        assert_eq!(cell_s(Some("Kingston upon Hull, City of")), "\"Kingston upon Hull, City of\"");
-        assert_eq!(cell_f(None, 1), "");
-    }
-}

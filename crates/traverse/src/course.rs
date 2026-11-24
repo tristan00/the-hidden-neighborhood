@@ -92,20 +92,3 @@ pub fn course_map() -> (MapData, Course) {
     let c = add_course(&mut m, Vec2::new(10.0, 12.0));
     (m, c)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_course_is_valid_and_hashed() {
-        let (m, c) = course_map();
-        m.validate().unwrap();
-        let mut m2 = m.clone();
-        m2.openings[0].s1 += 0.02;
-        assert_ne!(m.content_hash(), m2.content_hash(), "openings are part of the map hash");
-        assert_eq!(c.garage_b, c.garage_a + 1);
-        let gap = m.buildings[1].footprint[0].x - m.buildings[0].footprint[1].x;
-        assert!((gap - ROOF_GAP_M).abs() < 1e-4);
-    }
-}

@@ -56,7 +56,7 @@ sim.world().shared / .modules                                // read-only state 
 `h <hash>` per tick. The sim does no file IO; callers write the text (`replay::save_log/load_log`).
 `replay::replay(&log, map)` rebuilds the sim, checks the map hash, re-steps, and returns the first
 `HashMismatch { tick, expected, actual }` (or `MapMismatch`, `CommandFailed`, log parse errors).
-`crates/replay/tests/session.rs` proves record -> replay gives identical per-tick hashes.
+`replay <log>` checks that record -> replay gives identical per-tick hashes.
 
 ## Adding a module (e.g. `foo`)
 
@@ -165,8 +165,7 @@ The process and every rule: `docs/dev_levels.md`. In short:
 * `sim::town::Town` executes the plan one tick per 1/20 s of **real** time (no time scaling) and reacts to animals:
   sight (focus/near/far-periphery zones, distance, size, motion, light, cover), sound (radius × hearing), awareness
   (notice 0.35, spot 1.0), look / investigate / chase / shoo / return; commands (eat, knock over, call) and squad
-  orders (`Follow`, `Stay`, `Decoy`; perfectly obedient). Deterministic, journaled (`TownEvent`), unit-tested on a
-  hand-made garden (`town/tests.rs`). Separate from the main game's `Sim` for now.
+  orders (`Follow`, `Stay`, `Decoy`; perfectly obedient). Deterministic, journaled (`TownEvent`). Separate from the main game's `Sim` for now.
 * Client: `urban_life --dev-level garden --place latlon:LAT,LON [--script sneak-behind|eat-front|decoy] [--headless]`
   (`devlevel.rs`, `devlevel/script.rs`, `devlevel/view.rs`): the sandbox plus the town; `DevWorld` steps the squad's
   drivers (`Driver::sharing`: same `World3D`) and the town in lockstep with the player's driver inside

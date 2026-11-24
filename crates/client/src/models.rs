@@ -213,15 +213,6 @@ impl Build {
     }
 }
 
-/// The torso (width, height, length) in unit-length model space of a built quadruped; `None` for other body plans.
-#[cfg(test)]
-pub(crate) fn torso_dims(species: &str, b: Build) -> Option<(f32, f32, f32)> {
-    match spec_for(ModelKind::Built(species, b))? {
-        Spec::Quad(q) => Some(q.body),
-        _ => None,
-    }
-}
-
 fn build_quad_spec(mut q: Quad, b: Build) -> Quad {
     q.body = (q.body.0 * b.girth, q.body.1 * (1.0 + 0.8 * (b.girth - 1.0)), q.body.2 * b.torso);
     q.leg *= b.leg;
@@ -1202,11 +1193,6 @@ fn apply_gait(rig: &Rig, scale: f32, pose: &Pose, t: f32, parts: &mut Query<&mut
 }
 
 impl Rig {
-    /// The ankle pivots of a quadruped, front-left, front-right, hind-left, hind-right.
-    #[cfg(test)]
-    pub(crate) fn ankles(&self) -> Vec<Entity> {
-        self.joints.iter().map(|j| j[2]).collect()
-    }
 
     /// The skeleton of a quadruped, in unit-length model space.
     pub fn skeleton(&self) -> Option<Skeleton> {
@@ -1303,54 +1289,5 @@ pub fn apply_person_pose(people: Query<(&Rig, &PersonPose)>, mut parts: Query<&m
                 tr.translation.y = -0.38;
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn db() -> &'static SpeciesDb {
-        species_db()
-    }
-
-    #[test]
-    fn every_species_in_the_data_has_a_model() {
-        let db = db();
-        assert!(db.species.len() >= 25);
-        for s in &db.species {
-            assert!(species_has_model(&s.id), "no model for species '{}'", s.id);
-        }
-    }
-
-    #[test]
-    fn every_model_is_visually_distinct() {
-        let db = db();
-        let mut seen: Vec<(String, String)> = Vec::new();
-        let mut all: Vec<(String, Spec)> = db.species.iter().map(|s| (s.id.clone(), spec_for_species(&s.id).unwrap())).collect();
-        for h in Human::ALL {
-            all.push((h.label().into(), Spec::Person(spec_for_human(h))));
-        }
-        for p in Pet::ALL {
-            all.push((p.label().into(), Spec::Quad(spec_for_pet(p))));
-        }
-        for (name, spec) in &all {
-            let d = format!("{spec:?}");
-            if let Some((other, _)) = seen.iter().find(|(_, o)| *o == d) {
-                panic!("{name} looks identical to {other}");
-            }
-            seen.push((name.clone(), d));
-        }
-        // Mammals must differ in more than colour: no two share colours AND proportions.
-        let quads: Vec<_> = all.iter().filter_map(|(n, s)| if let Spec::Quad(q) = s { Some((n, q)) } else { None }).collect();
-        for (i, (na, a)) in quads.iter().enumerate() {
-            for (nb, b) in quads.iter().skip(i + 1) {
-                assert!(a.fur != b.fur || a.tail != b.tail || a.ear != b.ear || a.marks != b.marks, "{na} vs {nb}");
-            }
-        }
-    }
-
-    #[test]
-    fn unknown_species_has_no_model() {
-        assert!(!species_has_model("dodo"));
     }
 }

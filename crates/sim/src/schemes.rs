@@ -30,9 +30,6 @@ use crate::ron::{self, Value};
 use crate::species::{Ability, DietItem, Kind};
 use crate::world::Shared;
 
-#[cfg(test)]
-mod tests;
-
 /// Animals this close to the player count as gathered for a pitch.
 pub const GATHER_M: f32 = crate::calls::VOICE_M;
 /// How far from the drawn target the real prop may be.

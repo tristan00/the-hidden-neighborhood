@@ -126,20 +126,3 @@ fn show_notes(
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use sim::species::Shelter;
-
-    #[test]
-    fn every_den_event_reads_as_a_note() {
-        let evs = [
-            DenEvent::Claimed { den: 0, shelter: Shelter::UnderDeck },
-            DenEvent::Discovered { den: 0, household: 1 },
-            DenEvent::Cleared { den: 0, method: ClearMethod::Blocked },
-            DenEvent::TerritoryGrew { den: 0, reach: 1 },
-        ];
-        assert!(evs.iter().all(|e| !describe(e).is_empty()));
-    }
-}

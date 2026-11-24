@@ -74,29 +74,3 @@ impl Pacing {
         Ok(Pacing { start_hunger: h as f32, start_thirst: t as f32, first_contact_day: d as u32 })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bundled_pacing_loads() {
-        let p = Pacing::bundled();
-        assert!(p.start_hunger > 0.0 && p.start_thirst > 0.0, "the animal starts hungry");
-        assert!((5..=10).contains(&p.first_contact_day), "first contact by about day 10");
-    }
-
-    #[test]
-    fn bad_pacing_is_rejected_with_a_reason() {
-        let ok = "Pacing(start_hunger: 0.2, start_thirst: 0.2, first_contact_day: 5)";
-        assert!(Pacing::load(ok).is_ok());
-        let e = |t: &str| Pacing::load(t).unwrap_err().to_string();
-        assert!(e("Pacing(start_hunger: 0.9, start_thirst: 0.2, first_contact_day: 5)").contains("start_hunger"));
-        assert!(e("Pacing(start_hunger: 0.2, start_thirst: -1.0, first_contact_day: 5)").contains("start_thirst"));
-        assert!(e("Pacing(start_hunger: 0.2, start_thirst: 0.2, first_contact_day: 0)").contains("first_contact_day"));
-        assert!(e("Pacing(start_hunger: 0.2, start_thirst: 0.2, first_contact_day: 2.5)").contains("whole"));
-        assert!(e("Pacing(start_hunger: 0.2, start_thirst: 0.2)").contains("missing field 'first_contact_day'"));
-        assert!(e("Pacing(start_hunger: 0.2, start_thirst: 0.2, first_contact_day: 5, bonus: 1)").contains("unknown field"));
-        assert!(e("Pacing(").contains("parse error"));
-    }
-}

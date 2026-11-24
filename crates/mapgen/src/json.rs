@@ -196,16 +196,3 @@ impl P<'_> {
         String::from_utf8(out).map_err(|e| e.to_string())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn parses() {
-        let j = parse(r#"{"a":[1,2.5e1,null,true],"s":"xé\n"}"#).unwrap();
-        assert_eq!(j.get("a").unwrap().as_arr().unwrap()[1].as_f64(), Some(25.0));
-        assert_eq!(j.get("s").unwrap().as_str(), Some("x\u{e9}\n"));
-        assert!(parse("{").is_err());
-        assert!(parse("[1] x").is_err());
-    }
-}

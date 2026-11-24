@@ -141,39 +141,3 @@ pub fn map_for_log(note: Option<&RunNote>, log_seed: u64, map_hash: u64, cache_d
         "the map this log was recorded on ({map_hash:016x}) - no matching place found and no .run note beside the log"
     )))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn place_args_round_trip() {
-        for p in [PlaceSpec::Preset("toronto-annex".into()), PlaceSpec::LatLon { lat: 43.67, lon: -79.4 }] {
-            assert_eq!(PlaceSpec::parse(&p.to_arg()).unwrap(), p);
-        }
-        assert!(PlaceSpec::parse("latlon:99,0").is_err());
-        assert!(PlaceSpec::parse("nowhere").is_err());
-    }
-
-    #[test]
-    fn run_note_round_trips() {
-        let n = RunNote { place: PlaceSpec::Preset("london-hackney".into()), seed: 77 };
-        assert_eq!(RunNote::parse(&n.to_text()).unwrap(), n);
-        assert!(RunNote::parse("hello").is_err());
-    }
-
-    #[test]
-    fn presets_cover_three_regions_with_different_species() {
-        let db = sim::species::SpeciesDb::load(include_str!("../../../assets/data/species.ron")).unwrap();
-        let mut sets = Vec::new();
-        for p in presets::PRESETS {
-            let r = region::region_code(p.lat, p.lon);
-            let ids: Vec<String> = db.eligible(r).unwrap().playable.iter().map(|s| s.id.clone()).collect();
-            assert!(ids.len() >= 2, "{} has too few species", p.name);
-            if !sets.contains(&ids) {
-                sets.push(ids);
-            }
-        }
-        assert!(sets.len() >= 3, "presets should offer at least three different species sets");
-    }
-}

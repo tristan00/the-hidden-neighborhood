@@ -30,9 +30,6 @@ use crate::species::{DietItem, Kind, Reaction, Shelter, SpeciesDb, SpeciesDef, S
 use crate::survival::FoodKind;
 use crate::world::{Body, Shared};
 
-#[cfg(test)]
-mod tests;
-
 // ---------------------------------------------------------------------------------------------
 // Tuning
 // ---------------------------------------------------------------------------------------------

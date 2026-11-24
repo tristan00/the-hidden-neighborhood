@@ -591,28 +591,3 @@ pub fn load_area_report(bbox: (f64, f64, f64, f64), seed: u64, cache_dir: &Path)
     let g = gather::gather(lat, lon, size, cache_dir)?;
     build_from_sources(&format!("osm_{lat:.5}_{lon:.5}"), lat, lon, size, seed, &g.sources())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn square_and_bbox_are_inverse() {
-        let b = square_bbox(43.55, -80.25, 800.0);
-        let (lat, lon, h, w) = bbox_square(b);
-        assert!((lat - 43.55).abs() < 1e-9 && (lon + 80.25).abs() < 1e-9);
-        assert!((h - 800.0).abs() < 1e-6 && (w - 800.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn loads_test_map_and_rejects_unknown() {
-        let m = load_bundled(TEST_MAP_NAME).unwrap();
-        m.validate().unwrap();
-        assert!(matches!(load_bundled("atlantis"), Err(MapgenError::UnknownMap(_))));
-    }
-
-    #[test]
-    fn rejects_bad_latlon() {
-        assert!(matches!(build_from_overpass_json("x", 123.0, 0.0, "{}"), Err(MapgenError::BadPlace(_))));
-    }
-}

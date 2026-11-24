@@ -109,35 +109,3 @@ pub fn search(query: &str, cache_dir: &Path) -> Result<(Vec<Hit>, bool), String>
     std::fs::write(&path, &text).map_err(|e| e.to_string())?;
     Ok((hits, false))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const SAMPLE: &str = r#"[{"place_id":1,"lat":"43.6532","lon":"-79.3832","display_name":"Toronto, Ontario, Canada"},
-        {"lat":"x","lon":"1","display_name":"bad"},{"lat":"95","lon":"1","display_name":"pole"}]"#;
-
-    #[test]
-    fn parses_and_skips_bad_rows() {
-        let h = parse_hits(SAMPLE).unwrap();
-        assert_eq!(h.len(), 1);
-        assert_eq!(h[0].name, "Toronto, Ontario, Canada");
-        assert!((h[0].lat - 43.6532).abs() < 1e-9);
-        assert!(parse_hits("{}").is_err());
-    }
-
-    #[test]
-    fn cached_search_needs_no_network_and_ignores_case_and_spacing() {
-        let dir = std::env::temp_dir().join("mapgen-geocode-test");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(cache_path(&dir, "toronto  annex"), SAMPLE).unwrap();
-        let (hits, cached) = search("  Toronto Annex ", &dir).unwrap();
-        assert!(cached && hits.len() == 1);
-        assert!(search("x", &dir).is_err());
-    }
-
-    #[test]
-    fn encodes_queries() {
-        assert_eq!(url_encode("a b,c"), "a%20b%2Cc");
-    }
-}

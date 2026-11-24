@@ -77,11 +77,6 @@ impl Sim {
         self.world.modules.survival.ended.is_some()
     }
 
-    #[cfg(test)]
-    pub(crate) fn world_mut(&mut self) -> &mut World {
-        &mut self.world
-    }
-
     /// Mutable access to the world for tests and tooling that stage situations. Changes made through it are 
     /// not commands: a Recorder does not see them and a replay will not reproduce them.
     #[doc(hidden)]

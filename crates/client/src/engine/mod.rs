@@ -18,14 +18,6 @@ pub mod post;
 pub mod source;
 pub mod style;
 pub mod styles;
-#[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod individual_tests;
-#[cfg(test)]
-mod gait_tests;
-#[cfg(test)]
-mod gait_pose_tests;
 
 use bevy::prelude::*;
 

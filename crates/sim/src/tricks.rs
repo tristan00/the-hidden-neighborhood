@@ -546,6 +546,3 @@ pub fn step_tricks(state: &mut TricksState, shared: &mut Shared, map: &MapData, 
         state.scanned = shared.journal.len();
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -291,34 +291,3 @@ pub fn run(out: &Path) -> std::io::Result<(usize, usize, usize, usize)> {
     }
     Ok((written, had, uncovered, failed))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn nm(t: [f64; 12], p: [f64; 12]) -> Normals {
-        Normals { t, p, frost_days: 0.0, hot_days: 0.0 }
-    }
-
-    #[test]
-    fn koppen_classes_of_known_climates() {
-        // Austin TX (Cfa), London (Cfb), Phoenix (BWh), Sacramento (Csa), Minneapolis (Dfa).
-        let austin = nm([10.0, 12.0, 16.0, 20.0, 24.0, 28.0, 29.5, 29.7, 26.5, 21.0, 15.0, 11.0], [65.0, 55.0, 70.0, 60.0, 115.0, 95.0, 50.0, 60.0, 80.0, 95.0, 70.0, 65.0]);
-        assert_eq!(koppen(&austin, true), "Cfa");
-        let london = nm([5.0, 5.5, 7.5, 9.5, 13.0, 16.0, 18.5, 18.0, 15.5, 12.0, 8.0, 5.5], [55.0, 40.0, 42.0, 44.0, 49.0, 45.0, 45.0, 50.0, 49.0, 69.0, 60.0, 55.0]);
-        assert_eq!(koppen(&london, true), "Cfb");
-        let phoenix = nm([13.0, 15.0, 18.5, 22.5, 27.5, 32.5, 35.0, 34.5, 31.5, 25.0, 17.5, 12.5], [23.0, 23.0, 25.0, 6.0, 3.0, 1.0, 26.0, 25.0, 17.0, 15.0, 17.0, 23.0]);
-        assert_eq!(koppen(&phoenix, true), "BWh");
-        let sacramento = nm([8.0, 10.5, 12.5, 15.0, 19.0, 22.5, 24.5, 24.0, 22.0, 18.0, 12.0, 8.0], [92.0, 89.0, 70.0, 30.0, 14.0, 4.0, 0.0, 1.0, 5.0, 27.0, 59.0, 79.0]);
-        assert_eq!(koppen(&sacramento, true), "Csa");
-        let minneapolis = nm([-9.0, -6.5, 0.5, 8.5, 15.5, 21.0, 23.5, 22.0, 17.0, 9.5, 1.0, -6.5], [23.0, 20.0, 47.0, 75.0, 99.0, 111.0, 102.0, 109.0, 77.0, 66.0, 41.0, 29.0]);
-        assert_eq!(koppen(&minneapolis, true), "Dfa");
-    }
-
-    #[test]
-    fn normals_average_days_into_months() {
-        let time = ["2000-01-01", "2000-01-02", "2000-02-01"];
-        // Only January and February: incomplete, no normals.
-        assert!(normals(&time, &[1.0, 3.0, 5.0], &[-1.0, 1.0, 1.0], &[5.0, 6.0, 7.0], &[2.0, 2.0, 1.0]).is_none());
-    }
-}

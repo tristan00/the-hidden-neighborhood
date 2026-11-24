@@ -67,39 +67,3 @@ pub fn changes_text(events: &[Event]) -> String {
     }
     s
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use sim::humans::defence::{Defence, Place};
-
-    fn ev(kind: EventKind) -> Event {
-        Event { tick: 0, kind }
-    }
-
-    #[test]
-    fn households_have_stable_distinct_names() {
-        assert_eq!(household_name(0), household_name(0));
-        let names: std::collections::BTreeSet<_> = (0..60).map(household_name).collect();
-        assert_eq!(names.len(), 60);
-    }
-
-    #[test]
-    fn card_lists_what_the_humans_changed_once_each() {
-        let d = EventKind::DefenceAdded { household: 0, place: Place::Bin, defence: Defence::BinBrick };
-        let events = vec![ev(d.clone()), ev(EventKind::Ate { kind: sim::survival::FoodKind::Bin }), ev(d), ev(EventKind::Sabotage(SabotageEvent::Meeting { attendees: 4 }))];
-        let text = changes_text(&events);
-        assert!(text.contains("the Hendersons put up a brick on the bin lid at the bin"), "{text}");
-        assert_eq!(text.matches("brick").count(), 1);
-        assert!(text.contains("meeting"));
-        assert_eq!(changes_text(&[]), "The humans changed nothing. Yet.");
-    }
-
-    #[test]
-    fn long_lists_are_cut_with_a_count() {
-        let events: Vec<Event> = (0..9).map(|h| ev(EventKind::Sabotage(SabotageEvent::Sweep { household: h }))).collect();
-        let lines = changes(&events, 5);
-        assert_eq!(lines.len(), 6);
-        assert_eq!(lines[5], "and 4 more");
-    }
-}

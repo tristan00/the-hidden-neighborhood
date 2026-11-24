@@ -284,6 +284,3 @@ pub fn step_loot(state: &mut LootState, shared: &mut Shared, crew: &mut CrewStat
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

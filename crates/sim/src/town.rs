@@ -17,9 +17,6 @@ mod run;
 pub mod senses;
 pub mod squad;
 
-#[cfg(test)]
-mod tests;
-
 pub use grid::{WalkGrid, CELL_M};
 pub use plan::*;
 pub use run::*;

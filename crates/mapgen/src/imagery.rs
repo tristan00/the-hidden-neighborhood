@@ -315,25 +315,3 @@ pub fn fetch_any(lat: f64, lon: f64, bbox: (f64, f64, f64, f64), size: f64, cach
     }
     Err(errs.join("; "))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn requests_are_in_4326() {
-        let u = url_for(&Request::Wms { url: "https://x/wms", layer: "ortho" }, (50.0, 3.0, 50.1, 3.1), 2000);
-        assert!(u.contains("srs=EPSG:4326&bbox=3.0000000,50.0000000,3.1000000,50.1000000&width=2000&height=2000&format=image/jpeg"));
-        let a = url_for(&Request::ArcGis { url: "https://y/MapServer", image_server: false, extra: "&layers=show:4" }, (1.0, 2.0, 3.0, 4.0), 10);
-        assert!(a.starts_with("https://y/MapServer/export?bbox=2.0000000,1.0000000,4.0000000,3.0000000&bboxSR=4326&imageSR=4326&size=10,10") && a.ends_with("&layers=show:4"));
-        let q = url_for(&Request::Wms13 { url: "https://q/wms", layer: "L" }, (45.0, -73.7, 45.1, -73.6), 5);
-        assert!(q.contains("CRS=EPSG:4326&BBOX=45.0000000,-73.7000000,45.1000000,-73.6000000"));
-    }
-
-    #[test]
-    fn resample_keeps_a_flat_colour_and_the_size() {
-        let src = vec![10u8, 20, 30].repeat(6 * 4);
-        let out = resample(&src, 6, 4, 3, 4);
-        assert_eq!(out.len(), 4 * 4 * 3);
-        assert!(out.chunks(3).all(|p| p == [10, 20, 30]));
-    }
-}

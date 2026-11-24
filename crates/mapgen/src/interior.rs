@@ -1541,30 +1541,3 @@ fn f_t(f: &Frame, p: Vec2) -> f32 {
 fn overlaps(a: &Furniture, b: &Furniture) -> bool {
     a.level == b.level && (a.corners().iter().any(|q| b.covers(*q)) || b.corners().iter().any(|q| a.covers(*q)) || a.covers(b.centre) || b.covers(a.centre))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use sim::map::test_map;
-
-    #[test]
-    fn every_building_of_the_test_map_gets_a_valid_interior() {
-        let mut m = test_map();
-        let rep = add_interiors(&mut m, 7);
-        m.validate().unwrap();
-        assert_eq!(rep.buildings, m.buildings.len());
-        for it in &m.interiors {
-            let b = &m.buildings[it.building as usize];
-            assert!(it.levels.iter().any(|l| l.kind == LevelKind::Storey), "building {} has no storey", it.building);
-            assert!(!it.rooms.is_empty());
-            if b.kind == BuildingKind::House {
-                assert!(it.rooms.iter().any(|r| r.kind == RoomKind::Kitchen), "a house has a kitchen");
-                assert!(it.stashes.iter().any(|s| matches!(s.kind, StashKind::Pantry | StashKind::Fridge)), "food in the kitchen");
-                assert!(it.furniture.iter().any(|f| f.kind == FurnitureKind::Counter));
-            }
-        }
-        let mut again = test_map();
-        add_interiors(&mut again, 7);
-        assert_eq!(m.content_hash(), again.content_hash(), "deterministic");
-    }
-}

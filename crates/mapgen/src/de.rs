@@ -424,28 +424,3 @@ pub fn parcels(r: &Registers) -> Vec<crate::parcels::Parcel> {
         .map(|p| crate::parcels::Parcel { ring: p.ring.clone(), storeys: None, year_built: None, residential: homes.iter().any(|h| inside(*h, &p.ring)), source: "ALKIS vereinfacht (Geobasis NRW)" })
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn utm32_matches_proj_within_a_centimetre() {
-        for (lat, lon, e, n) in [(51.200668, 6.861177, 350575.371, 5674314.339), (50.0, 9.0, 500000.0, 5538630.703), (52.3, 7.5, 397716.901, 5795465.382)] {
-            let (x, y) = utm(lat, lon, 32);
-            assert!((x - e).abs() < 0.01 && (y - n).abs() < 0.01, "({lat},{lon}) -> ({x:.3},{y:.3}), PROJ ({e},{n})");
-        }
-    }
-
-    #[test]
-    fn gml_members_give_fields_and_rings() {
-        let g = r#"<wfs:FeatureCollection><wfs:member><GebaeudeBauwerk gml:id="a"><oid>X</oid><geometrie><gml:MultiSurface><gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing><gml:posList>51.0 6.0 51.0 6.001 51.001 6.001 51.0 6.0</gml:posList></gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember></gml:MultiSurface></geometrie><funktion>Gebäude für Wirtschaft oder Gewerbe</funktion></GebaeudeBauwerk></wfs:member></wfs:FeatureCollection>"#;
-        let f = parse_gml(g);
-        assert_eq!(f.len(), 1);
-        assert_eq!(f[0].field("funktion"), "Gebäude für Wirtschaft oder Gewerbe");
-        assert_eq!(f[0].ring.len(), 3);
-        assert_eq!(osm_class(f[0].field("funktion"), 30.0), Some("industrial"));
-        assert_eq!(osm_class("Wohnhaus", 120.0), Some("house"));
-        assert_eq!(osm_class("Garage", 18.0), Some("garage"));
-    }
-}

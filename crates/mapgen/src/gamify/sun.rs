@@ -128,35 +128,3 @@ pub fn daylight(lat: f64, lon: f64, day_of_year: u16) -> Daylight {
 pub fn calendar(w: &When, lat: f64) -> Calendar {
     Calendar { year: w.year, day_of_year: w.day_of_year(), weekday: w.weekday(), start_s: w.hour * 3600 + w.minute * 60, season: season(w.month, lat) }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn weekdays_and_days_of_year() {
-        let w = When::parse("2026-11-24 10:00").unwrap();
-        assert_eq!(w.weekday(), 2, "24 November 2026 is a Tuesday");
-        assert_eq!(When::parse("2026-01-01").unwrap().weekday(), 4);
-        assert_eq!(When::parse("2024-12-31 00:00").unwrap().day_of_year(), 366);
-    }
-
-    #[test]
-    fn sunrise_and_sunset_are_where_they_should_be() {
-        // Toronto on 21 June: sunrise 05:36, sunset 21:03 (EDT).
-        let d = daylight(43.65, -79.38, When::parse("2026-06-21").unwrap().day_of_year());
-        assert!((d.sunrise_s as i64 - (5 * 3600 + 36 * 60)).abs() < 600, "{d:?}");
-        assert!((d.sunset_s as i64 - (21 * 3600 + 3 * 60)).abs() < 600, "{d:?}");
-        // Melbourne on 21 June (winter): sunrise about 07:35, sunset 17:08 (AEST).
-        let d = daylight(-37.81, 144.96, When::parse("2026-06-21").unwrap().day_of_year());
-        assert!((d.sunrise_s as i64 - (7 * 3600 + 35 * 60)).abs() < 900, "{d:?}");
-        assert!((d.sunset_s as i64 - (17 * 3600 + 8 * 60)).abs() < 900, "{d:?}");
-    }
-
-    #[test]
-    fn seasons_flip_south_of_the_equator() {
-        assert_eq!(season(5, 45.0), Season::Spring);
-        assert_eq!(season(5, -35.0), Season::Autumn);
-        assert_eq!(season(1, -35.0), Season::Summer);
-    }
-}

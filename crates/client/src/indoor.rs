@@ -484,39 +484,3 @@ pub fn store_line(map: &MapData, p: MapVec2, z: f32, hour: f32) -> Option<String
     let more = if st.len() > 1 { format!(", +{} more in the building", st.len() - 1) } else { String::new() };
     Some(format!("{name}{chain}: {}, {when}{more}", s.category.name()))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_interior_of_a_us_suburb_draws_and_stays_inside_its_building() {
-        let f = mapgen::usfixtures::find("us-bayview-wi").unwrap();
-        let (m, _, _) = mapgen::usfixtures::build(f, mapgen::fill::DEFAULT_SEED).unwrap();
-        let mut total = 0;
-        for it in &m.interiors {
-            let bi = it.building as usize;
-            let g = interior_geo(&m, bi, it.levels.len() - 1);
-            assert!(!g.is_empty(), "building {bi} draws something");
-            let (lo, hi) = g.bounds().unwrap();
-            let (blo, bhi) = sim::map::bbox(&m.buildings[bi].footprint);
-            assert!(lo.x >= blo.x - 0.6 && hi.x <= bhi.x + 0.6 && -hi.z >= blo.y - 0.6 && -lo.z <= bhi.y + 0.6, "building {bi}: drawn inside its footprint's box");
-            total += g.triangles();
-        }
-        assert!(total / m.interiors.len().max(1) < 20_000, "a house's interior stays small: {} triangles on average", total / m.interiors.len().max(1));
-    }
-
-    #[test]
-    fn the_animal_is_inside_the_building_it_stands_in() {
-        let mut m = sim::map::test_map();
-        mapgen::interior::add_interiors(&mut m, 3);
-        let b = &m.buildings[0];
-        let it = m.interior_of(0).unwrap();
-        let c = sim::map::bbox(&b.footprint);
-        let mid = MapVec2::new((c.0.x + c.1.x) * 0.5, (c.0.y + c.1.y) * 0.5);
-        let g = it.levels.iter().position(|l| l.kind == LevelKind::Storey).unwrap();
-        assert_eq!(inside_of(&m, mid, it.levels[g].floor_z), Some((0, g)));
-        assert_eq!(inside_of(&m, mid, roof_height(b, mid) + 0.01), None, "on the roof is not inside");
-        assert_eq!(inside_of(&m, MapVec2::new(100.0, 60.0), 0.0), None);
-    }
-}

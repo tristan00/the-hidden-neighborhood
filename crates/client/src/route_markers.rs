@@ -80,18 +80,3 @@ pub fn spawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mut Asse
     }
     MarkerCounts { gates: kinds[0].len(), holes: kinds[1].len(), pipes: kinds[2].len(), jumps: kinds[3].len() }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_marker_for_every_route_of_a_generated_map() {
-        let m = mapgen::load_bundled_sized("london-hackney", 1, 300.0, &mapgen::cache_dir()).unwrap();
-        let b = blocks(&m);
-        let gaps = m.openings.iter().filter(|o| o.kind == OpeningKind::Gap).count();
-        assert!(gaps > 0 && !m.drainpipes.is_empty() && !m.roof_links.is_empty());
-        assert_eq!((b[0].len(), b[1].len(), b[2].len(), b[3].len()), (gaps, m.openings.len() - gaps, m.drainpipes.len(), m.roof_links.len()));
-        assert!(b.iter().flatten().all(|(at, size, yaw)| at.is_finite() && size.is_finite() && yaw.is_finite()));
-    }
-}

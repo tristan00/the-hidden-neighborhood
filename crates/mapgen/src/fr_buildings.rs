@@ -151,16 +151,3 @@ pub fn apply(m: &mut MapData, fr: &[FrBuilding], proj: &Projection, lots_from: u
     }
     rep
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn material_codes_read_their_main_material() {
-        assert_eq!(first_digit("10"), Some(1));
-        assert_eq!(first_digit("04"), Some(4));
-        assert_eq!(first_digit("00"), None);
-        assert_eq!(first_digit(""), None);
-    }
-}

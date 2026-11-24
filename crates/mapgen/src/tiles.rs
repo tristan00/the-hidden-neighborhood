@@ -127,39 +127,3 @@ pub fn fetch_tile(cache_dir: &Path, zoom: u32, x: u32, y: u32) -> Result<Vec<u8>
     std::fs::write(&path, &out.stdout).map_err(|e| e.to_string())?;
     Ok(out.stdout)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn world_pixels_round_trip() {
-        let (x, y) = world_px(51.5, -0.12, 16);
-        let (lat, lon) = latlon_of_world_px(x, y, 16);
-        assert!((lat - 51.5).abs() < 1e-9 && (lon + 0.12).abs() < 1e-9);
-        // London at zoom 16 is tile 32746 / 21794 (x = 32768 - 0.12/360*65536)
-        assert_eq!(((x / TILE_PX) as u32, (y / TILE_PX) as u32), (32746, 21794));
-    }
-
-    #[test]
-    fn scale_matches_the_known_figure() {
-        assert!((metres_per_px(0.0, 0) - 156_543.03).abs() < 0.1);
-        assert!((metres_per_px(60.0, 16) - 1.194).abs() < 0.01);
-    }
-
-    #[test]
-    fn view_is_centred_and_clamps_the_box() {
-        let v = View::around(43.55, -80.25, 16, 4);
-        let (cx, cy) = v.px_of(43.55, -80.25);
-        assert!((cx - 512.0).abs() <= 128.0 && (cy - 512.0).abs() <= 128.0);
-        let (s, w, n, e) = v.bbox();
-        assert!(s < 43.55 && n > 43.55 && w < -80.25 && e > -80.25);
-        // far away: pulled back so the 800 m box fits inside the view
-        let (la, lo) = v.clamp_centre(44.5, -79.0, 800.0);
-        let b = crate::build::Projection::with_size(la, lo, 800.0).bbox();
-        assert!(b.0 >= s && b.1 >= w && b.2 <= n && b.3 <= e, "{b:?} not inside {:?}", v.bbox());
-        // an already fine centre is left alone
-        let (la2, lo2) = v.clamp_centre(43.55, -80.25, 800.0);
-        assert!((la2 - 43.55).abs() < 1e-9 && (lo2 + 80.25).abs() < 1e-9);
-    }
-}

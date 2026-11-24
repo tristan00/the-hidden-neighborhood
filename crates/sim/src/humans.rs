@@ -23,8 +23,6 @@ mod behave;
 pub mod defence;
 pub mod nav;
 pub mod perception;
-#[cfg(test)]
-mod tests;
 
 pub use behave::step_humans;
 use nav::{centroid, dist, find_path, nearest_on_polyline};

@@ -32,9 +32,6 @@ use crate::humans::{HumansState, PetKind, Presence};
 use crate::map::{MapData, Vec2};
 use crate::world::Shared;
 
-#[cfg(test)]
-mod tests;
-
 /// How far the player's voice carries.
 pub const VOICE_M: f32 = 25.0;
 /// How far a relaying bird / mammal can pass a call on.

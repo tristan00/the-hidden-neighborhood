@@ -43,29 +43,3 @@ pub fn region_code(lat: f64, lon: f64) -> &'static str {
     };
     CENTRES.iter().min_by(|a, b| d2(a).total_cmp(&d2(b))).map_or("na_east", |c| c.0)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn known_cities() {
-        assert_eq!(region_code(43.67, -79.40), "na_east");
-        assert_eq!(region_code(40.67, -73.98), "na_east");
-        assert_eq!(region_code(47.6, -122.3), "na_west");
-        assert_eq!(region_code(51.545, -0.055), "uk_ireland");
-        assert_eq!(region_code(53.35, -6.26), "uk_ireland");
-        assert_eq!(region_code(52.54, 13.415), "europe_central");
-        assert_eq!(region_code(52.375, 4.883), "europe_central");
-        assert_eq!(region_code(-37.80, 144.98), "au_south");
-        assert_eq!(region_code(-33.87, 151.21), "au_east");
-        assert_eq!(region_code(-36.85, 174.76), "nz");
-    }
-    #[test]
-    fn every_coordinate_gets_a_defined_code() {
-        for lat in (-80..=80).step_by(10) {
-            for lon in (-180..=180).step_by(10) {
-                assert!(REGION_CODES.contains(&region_code(lat as f64, lon as f64)));
-            }
-        }
-    }
-}

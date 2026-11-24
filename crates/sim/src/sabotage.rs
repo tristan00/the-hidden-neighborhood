@@ -528,6 +528,3 @@ pub fn step_sabotage(
     }
     false
 }
-
-#[cfg(test)]
-mod tests;

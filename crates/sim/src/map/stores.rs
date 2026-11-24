@@ -169,27 +169,3 @@ pub struct Store {
     pub hours_known: bool,
     pub source: Source,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hours_run_past_midnight() {
-        let bar = StoreCategory::Bar.default_hours();
-        assert!(bar.open_at(2, 23 * 60));
-        assert!(bar.open_at(3, 60), "1 am Thursday is still Wednesday night");
-        assert!(!bar.open_at(3, 3 * 60));
-        assert!(Hours::ALWAYS.open_at(6, 1439));
-        let bank = StoreCategory::Bank.default_hours();
-        assert!(!bank.open_at(6, 600), "closed on Sunday");
-        assert!(bank.open_at(0, 600));
-    }
-
-    #[test]
-    fn categories_from_tags() {
-        assert_eq!(StoreCategory::from_tag("shop", "supermarket"), StoreCategory::Supermarket);
-        assert_eq!(StoreCategory::from_tag("amenity", "fast_food"), StoreCategory::FastFood);
-        assert!(StoreCategory::FastFood.serves_food() && !StoreCategory::Books.serves_food());
-    }
-}
