@@ -157,6 +157,15 @@ pub struct Way {
     /// A service road (a parking aisle, a private drive into a complex, a church or shop access road): not a public
     /// street, so no street lamps, poles, stop signs or post boxes along it.
     pub service: bool,
+    /// Mapped as unlit (`lit=no`): no street lamps along it.
+    pub unlit: bool,
+    /// Mapped as lit (`lit=yes`): street lamps along it even through a wood or fields.
+    pub lit: bool,
+    /// Unpaved (gravel, dirt, grass: a track): no kerb, so no drains.
+    pub unpaved: bool,
+    /// A bridge deck's height over the ground (0: on the ground). The way's surface is the deck, ramped down to the
+    /// ground over its first and last few metres (see [`Way::deck_height`]).
+    pub deck_m: f32,
 }
 
 /// The sides of a way its sidewalk runs along.
@@ -176,7 +185,22 @@ pub const DEFAULT_WALK_M: f32 = PAVEMENT_EXTRA * 0.5;
 impl Way {
     /// A way with the default sidewalk and no verge.
     pub fn new(points: Vec<Vec2>, width: f32) -> Way {
-        Way { points, width, verge_m: 0.0, walk_m: DEFAULT_WALK_M, walk_sides: WalkSides::Both, service: false }
+        Way { points, width, verge_m: 0.0, walk_m: DEFAULT_WALK_M, walk_sides: WalkSides::Both, service: false, unlit: false, lit: false, unpaved: false, deck_m: 0.0 }
+    }
+    /// The deck's height `along` metres from the way's first point: [`Way::deck_m`], ramped from the ground over the
+    /// first and last `min(8 m, a third of the way)` (stairs or ramps at a footbridge's ends).
+    pub fn deck_height(&self, along: f32) -> f32 {
+        if self.deck_m <= 0.0 {
+            return 0.0;
+        }
+        let total: f32 = self.points.windows(2).map(|s| (s[1].x - s[0].x).hypot(s[1].y - s[0].y)).sum();
+        let ramp = (total / 3.0).min(8.0).max(1e-3);
+        let up = (along / ramp).clamp(0.0, 1.0).min(((total - along) / ramp).clamp(0.0, 1.0));
+        self.deck_m * up
+    }
+    /// Distance along the way to the start of segment `seg`.
+    pub fn along_to(&self, seg: usize) -> f32 {
+        self.points.windows(2).take(seg).map(|s| (s[1].x - s[0].x).hypot(s[1].y - s[0].y)).sum()
     }
     /// Sidewalk width on one side (`left`: left of the way's direction), 0 where that side has none.
     pub fn walk_on(&self, left: bool) -> f32 {
@@ -871,6 +895,12 @@ impl MapData {
                 h.write_f32(w.walk_m);
                 if w.walk_sides != WalkSides::Both {
                     h.write_u8(w.walk_sides as u8);
+                }
+                if w.unlit || w.unpaved || w.lit {
+                    h.write_u8(0x40 | (w.unlit as u8) | ((w.unpaved as u8) << 1) | ((w.lit as u8) << 2));
+                }
+                if w.deck_m > 0.0 {
+                    h.write_f32(w.deck_m);
                 }
                 h.write_u64(w.points.len() as u64);
                 w.points.iter().for_each(|p| pt(&mut h, p));

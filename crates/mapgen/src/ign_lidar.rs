@@ -12,7 +12,7 @@ use crate::net;
 use std::path::Path;
 
 pub fn covers(lat: f64, lon: f64) -> bool {
-    (41.3..51.1).contains(&lat) && (-5.2..9.6).contains(&lon)
+    (41.3..51.1).contains(&lat) && (-5.2..9.6).contains(&lon) && !crate::swiss::covers(lat, lon)
 }
 
 /// One tile of the index: its COPC URL and acquisition date.
@@ -43,10 +43,10 @@ fn tiles_over((s, w, n, e): (f64, f64, f64, f64), cache_dir: &Path) -> Result<Ve
     Ok(out)
 }
 
-/// Map metres to Lambert-93 and back, as an affine fit over the square (Lambert-93 is conformal: across 300 m the
-/// fit is good to millimetres).
-struct Affine {
-    /// Lambert-93 of the map origin and of unit steps along map x and y.
+/// Map metres to a national grid (Lambert-93, LV95) and back, as an affine fit over the square (both grids are
+/// conformal: across 300 m the fit is good to millimetres).
+pub(crate) struct Affine {
+    /// Grid coordinates of the map origin and of unit steps along map x and y.
     o: (f64, f64),
     ex: (f64, f64),
     ey: (f64, f64),
@@ -55,9 +55,12 @@ struct Affine {
 
 impl Affine {
     fn new(proj: &Projection) -> Affine {
+        Affine::with(proj, crate::extra_sources::lambert93)
+    }
+    pub(crate) fn with(proj: &Projection, grid: fn(f64, f64) -> (f64, f64)) -> Affine {
         let l = |x: f64, y: f64| {
             let (lat, lon) = proj.unproject(x, y);
-            crate::extra_sources::lambert93(lat, lon)
+            grid(lat, lon)
         };
         let s = proj.size;
         let o = l(0.0, 0.0);
@@ -68,10 +71,10 @@ impl Affine {
         let det = ex.0 * ey.1 - ey.0 * ex.1;
         Affine { o, ex, ey, inv: [ey.1 / det, -ey.0 / det, -ex.1 / det, ex.0 / det] }
     }
-    fn to_l93(&self, x: f64, y: f64) -> (f64, f64) {
+    pub(crate) fn to_l93(&self, x: f64, y: f64) -> (f64, f64) {
         (self.o.0 + self.ex.0 * x + self.ey.0 * y, self.o.1 + self.ex.1 * x + self.ey.1 * y)
     }
-    fn to_map(&self, e: f64, n: f64) -> (f64, f64) {
+    pub(crate) fn to_map(&self, e: f64, n: f64) -> (f64, f64) {
         let (de, dn) = (e - self.o.0, n - self.o.1);
         (self.inv[0] * de + self.inv[1] * dn, self.inv[2] * de + self.inv[3] * dn)
     }
@@ -80,7 +83,7 @@ impl Affine {
 /// IGN class codes to the ASPRS ones the rest of the pipeline reads: 1 unclassified, 2 ground, 3-5 vegetation,
 /// 6 building, 9 water, 17 bridge deck; 64-67 (IGN's own: virtual points, permanent structures, artefacts) count as
 /// unclassified; 7 and 18 (noise) are dropped.
-fn asprs(c: u8) -> Option<u8> {
+pub(crate) fn asprs(c: u8) -> Option<u8> {
     match c {
         7 | 18 => None,
         1..=6 | 9 | 17 => Some(c),

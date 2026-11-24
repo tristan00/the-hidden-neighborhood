@@ -278,9 +278,26 @@ answers.
 - **Swiss GWR** [live]: `https://api3.geo.admin.ch/rest/services/ech/MapServer/identify?...&layers=all:ch.bfs.gebaeude_wohnungs_register`
   (LV95 box, 0.5 s, page with `limit`/`offset`); `gbauj` (year), `gbaup`, `gkat`, `gklas` (1110 single-dwelling, 1121
   two-dwelling, 1122 three-plus), `gastw` (storeys), `ganzwhg`, `garea`, heating. Bulk `https://public.madd.bfs.admin.ch/ch.zip`
-  (950 MB) or per canton. **swissBUILDINGS3D 3.0** (LoD2 roofs, data.geo.admin.ch STAC, keyless). Cadastral parcels
-  from cantonal surveys via geodienste.ch WFS (most cantons keyless). swisstopo SWISSIMAGE 10 cm and swissSURFACE3D
-  [unverified access].
+  (950 MB) or per canton. **swissBUILDINGS3D 3.0** (LoD2 roofs, data.geo.admin.ch STAC, keyless). Read by
+  `swiss.rs` with geometry in WGS84 (`sr=4326&returnGeometry=true&geometryFormat=geojson`): classes retype OSM's
+  buildings (flats tagged `residential`, a house tagged `apartments`, garages tagged `yes`), and a parcel with no
+  registered home is not a home's lot.
+- **swissSURFACE3D** [live, used]: STAC `https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swisssurface3d`,
+  1 km tiles of zipped LAS 1.2 (about 137 MB each) in LV95, classified (1 unclassified, 2 ground, 3 vegetation, 6 building,
+  9 water, 17 bridge), about 13-20 returns per m², flights 2017-2023 (Bern 2023-03-22, leaf-off). `swiss.rs` takes the
+  newest flight per tile, unzips it (`swiss::unzip_first`, zip64 aware), reprojects by the rigorous LV95 projection
+  (`swiss::lv95`, within 1 cm of PROJ) and thins it like 3DEP. Its vegetation class is reliable, so hedges are told
+  from fences by class (`Grids::veg_classed`; IGN LiDAR HD too).
+- **SWISSIMAGE 10 cm** [live, used]: WMS `https://wms.geo.admin.ch/` layer `ch.swisstopo.swissimage` (EPSG:4326, up to
+  10,000 px), keyless; the flight year per 1 km tile from the identify layer `ch.swisstopo.images-swissimage-dop10.metadata`
+  (`datenstand`; Bern 2024). Also STAC COGs `ch.swisstopo.swissimage-dop10`. No near-infrared.
+- **Amtliche Vermessung (AV)** [live, used]: WFS `https://wfs.geodienste.ch/av_0/deu` (keyless for Bern and most
+  cantons), GeoJSON only as `OUTPUTFORMAT=application/json; subtype=geojson`, `SRSNAME=EPSG:4326` gives lon/lat. Layers
+  `RESF` (parcels: a `parcels::PROVIDERS` entry), `LCSF` (land cover: `Gebaeude` with `GWR_EGID`, `Wasserbecken`
+  pools, gardens, paved), `SOSF` (single objects: `Unterstand` shelters, `Mauer` walls, mostly retaining walls at
+  ground level). Its building outlines replace OSM's where they differ (IoU under 0.8) and fill buildings OSM lacks.
+- **Stadt Bern tree register** (Baumkataster WFS at map.bern.ch): answers scripted clients with an access-denied
+  page; not used.
 - **Austria**: BEV Katastralmappe parcels (CC BY 4.0, GPKG at data.bev.gv.at) [docs]; building age and use via DBSM
   Austria or Vienna open data; Statistik Austria grids [unverified].
 - **Luxembourg**: geoportail.lu open data (buildings, cadastre, LiDAR) [unverified].

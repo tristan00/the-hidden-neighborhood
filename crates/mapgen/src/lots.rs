@@ -180,6 +180,14 @@ pub fn synth_lots(m: &mut MapData) -> usize {
 /// Front boundary walls and fences along each residential lot's front line, by region, with a gate gap where the
 /// front path runs. Returns how many runs were added.
 pub fn front_boundaries(m: &mut MapData, seed: u64) -> usize {
+    front_boundaries_with(m, seed, None)
+}
+
+/// As [`front_boundaries`]; with a cloud of 6+ returns per square metre (a point survey), a front is bounded only where
+/// the cloud shows something on it, as a hedge where it is vegetation, at its measured height (Bern: generated front
+/// walls on open fronts, hedged fronts drawn as walls).
+pub fn front_boundaries_with(m: &mut MapData, seed: u64, lidar: Option<&crate::lidar::Grids>) -> usize {
+    let lidar = lidar.filter(|g| g.density >= 6.0 && !g.raster);
     let mut rng = Rng::new(seed ^ SALT);
     let region = m.region.clone();
     let mut added = Vec::new();
@@ -189,13 +197,15 @@ pub fn front_boundaries(m: &mut MapData, seed: u64) -> usize {
         let Some(lot) = m.lots.iter().find(|l| l.residential && point_in_polygon(d.step_centre(), &l.outline)) else { continue };
         let roll = rng.unit_f32();
         let pick = rng.unit_f32();
-        let (mat, h) = match region.as_str() {
-            "uk_ireland" if roll < 0.75 => if pick < 0.8 { (FenceMaterial::Brick, 0.8) } else { (FenceMaterial::Hedge, 1.0) },
-            "europe_central" if roll < 0.55 => if pick < 0.5 { (FenceMaterial::Metal, 1.2) } else { (FenceMaterial::Stone, 1.0) },
-            "au_east" | "au_south" | "nz" if roll < 0.4 => (FenceMaterial::Brick, 0.9),
-            "na_east" | "na_west" if roll < 0.08 => (FenceMaterial::Wood, 1.0),
-            _ => continue,
+        let regional = match region.as_str() {
+            "uk_ireland" if roll < 0.75 => Some(if pick < 0.8 { (FenceMaterial::Brick, 0.8) } else { (FenceMaterial::Hedge, 1.0) }),
+            "europe_central" if roll < 0.55 => Some(if pick < 0.5 { (FenceMaterial::Metal, 1.2) } else { (FenceMaterial::Stone, 1.0) }),
+            "au_east" | "au_south" | "nz" if roll < 0.4 => Some((FenceMaterial::Brick, 0.9)),
+            "na_east" | "na_west" if roll < 0.08 => Some((FenceMaterial::Wood, 1.0)),
+            _ => None,
         };
+        // With a survey that sees every front, what it shows decides (below); else the regional habit.
+        let Some((mat, h)) = regional.or(lidar.map(|_| (FenceMaterial::Metal, 1.2))) else { continue };
         // The front line: the lot edge the door's way out crosses.
         let o = &lot.outline;
         let ray = |t: f32| Vec2::new(d.at.x + d.out.x * t, d.at.y + d.out.y * t);
@@ -239,6 +249,14 @@ pub fn front_boundaries(m: &mut MapData, seed: u64) -> usize {
         if over_drive || already || sg < 0.7 || sg > len - 0.7 {
             continue;
         }
+        let (mat, h) = match lidar {
+            Some(g) => match crate::fill::lidar_line(g, a, c) {
+                None => continue,
+                Some(l) if l.hedge || !l.thin => (FenceMaterial::Hedge, l.height.clamp(0.8, 2.4)),
+                Some(l) => (mat, l.height.clamp(0.8, 2.4)),
+            },
+            None => (mat, h),
+        };
         // One wall the front's length, with a 1.1 m gate opening where the path runs.
         // Most gates are shut, with a gap under them; some stand open or were never hung.
         let shut = rng.unit_f32() < 0.6 && mat != FenceMaterial::Hedge;
@@ -294,8 +312,8 @@ mod tests {
         m.alleys.clear();
         m.region = "uk_ireland".into();
         m.roads = vec![
-            Way { points: vec![Vec2::new(0.0, 10.0), Vec2::new(m.width, 10.0)], width: 7.0, verge_m: 0.0, walk_m: 2.0, walk_sides: sim::map::WalkSides::Both, service: false },
-            Way { points: vec![Vec2::new(0.0, 70.0), Vec2::new(m.width, 70.0)], width: 7.0, verge_m: 0.0, walk_m: 2.0, walk_sides: sim::map::WalkSides::Both, service: false },
+            Way { points: vec![Vec2::new(0.0, 10.0), Vec2::new(m.width, 10.0)], width: 7.0, verge_m: 0.0, walk_m: 2.0, walk_sides: sim::map::WalkSides::Both, service: false, unlit: false, lit: false, unpaved: false, deck_m: 0.0 },
+            Way { points: vec![Vec2::new(0.0, 70.0), Vec2::new(m.width, 70.0)], width: 7.0, verge_m: 0.0, walk_m: 2.0, walk_sides: sim::map::WalkSides::Both, service: false, unlit: false, lit: false, unpaved: false, deck_m: 0.0 },
         ];
         for k in 0..6 {
             let x = 20.0 + k as f32 * 5.0;

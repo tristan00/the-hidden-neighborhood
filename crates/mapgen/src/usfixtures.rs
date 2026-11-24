@@ -138,7 +138,7 @@ pub fn build(f: &UsFixture, seed: u64) -> Result<(MapData, SourcesReport, Loaded
         f.lon,
         f.size,
         seed,
-        &Sources { overpass: &l.osm, parcels: l.parcels.as_deref(), aerial: l.aerial.as_ref(), lidar: l.lidar.as_ref(), fine: l.fine.as_ref(), places: l.places.as_deref(), buildings: None, street_points: None, fr_buildings: None },
+        &Sources { overpass: &l.osm, parcels: l.parcels.as_deref(), aerial: l.aerial.as_ref(), lidar: l.lidar.as_ref(), fine: l.fine.as_ref(), places: l.places.as_deref(), buildings: None, street_points: None, fr_buildings: None, ch: None, de: None },
     )?;
     Ok((m, r, l))
 }

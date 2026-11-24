@@ -115,7 +115,7 @@ mod tests {
         m.paths.clear();
         m.alleys.clear();
         m.region = region.into();
-        m.roads = vec![Way { points: vec![Vec2::new(0.0, 10.0), Vec2::new(m.width, 10.0)], width: 7.0, verge_m: 0.0, walk_m: 2.0, walk_sides: sim::map::WalkSides::Both, service: false }];
+        m.roads = vec![Way { points: vec![Vec2::new(0.0, 10.0), Vec2::new(m.width, 10.0)], width: 7.0, verge_m: 0.0, walk_m: 2.0, walk_sides: sim::map::WalkSides::Both, service: false, unlit: false, lit: false, unpaved: false, deck_m: 0.0 }];
         for k in 0..6 {
             let x = 10.0 + k as f32 * 5.5;
             m.buildings.push(Building::new(BuildingKind::Terrace, rect(x, 20.0, x + 5.5, 30.0), 6.5));

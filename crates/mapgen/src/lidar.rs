@@ -1049,6 +1049,15 @@ pub struct Grids {
     pub density: f32,
     /// From a raster surface model ([`Cloud::raster`]).
     pub raster: bool,
+    /// The survey classes vegetation itself (swissSURFACE3D, IGN LiDAR HD), so a return's class tells a hedge from a
+    /// fence. 3DEP's classes 3-5 are height bands of whatever is not ground or roof (fences included).
+    pub veg_classed: bool,
+    /// Per cell: returns 0.6-2.8 m up that are not ground, roof or noise, and of those the ones classed vegetation.
+    pub band_n: Vec<u16>,
+    pub band_veg: Vec<u16>,
+    /// Per cell: the highest of those returns (NaN without): a fence's or hedge's top under tree cover, where the
+    /// surface model holds the canopy.
+    pub band_top: Vec<f32>,
 }
 
 impl Grids {
@@ -1065,6 +1074,29 @@ impl Grids {
     }
     pub fn ndsm_at(&self, x: f32, y: f32) -> Option<f32> {
         self.cell_of(x, y).map(|c| self.ndsm[c])
+    }
+    /// Of the fence-height returns within `half` m of segment a-b, the share the survey classes vegetation; `None`
+    /// where the survey does not class vegetation itself (3DEP's classes 3-5 are height bands of whatever is not ground
+    /// or roof, and split pulses mark board fences under shrubs as often as hedges: Livermore) or there are under 6.
+    pub fn veg_share_along(&self, a: Vec2, b: Vec2, half: f32) -> Option<f32> {
+        if !self.veg_classed {
+            return None;
+        }
+        let (x0, x1) = (a.x.min(b.x) - half, a.x.max(b.x) + half);
+        let (y0, y1) = (a.y.min(b.y) - half, a.y.max(b.y) + half);
+        let (i0, i1) = (((x0 - self.ox) / self.cell).floor().max(0.0) as usize, (((x1 - self.ox) / self.cell).ceil().max(0.0) as usize).min(self.w));
+        let (j0, j1) = (((y0 - self.oy) / self.cell).floor().max(0.0) as usize, (((y1 - self.oy) / self.cell).ceil().max(0.0) as usize).min(self.h));
+        let (mut n, mut v) = (0u32, 0u32);
+        for j in j0..j1 {
+            for i in i0..i1 {
+                let c = j * self.w + i;
+                if self.band_n[c] > 0 && dist_seg(self.centre(c), a, b) <= half {
+                    n += self.band_n[c] as u32;
+                    v += self.band_veg[c] as u32;
+                }
+            }
+        }
+        (n >= 6).then(|| v as f32 / n as f32)
     }
     fn pts_in(&self, c: usize) -> &[u32] {
         &self.cell_pts[self.cell_start[c] as usize..self.cell_start[c + 1] as usize]
@@ -1095,6 +1127,10 @@ impl Grids {
             classified: false,
             density: 0.0,
             raster: cloud.raster,
+            veg_classed: matches!(cloud.work_unit.as_str(), "swissSURFACE3D" | "IGN_LiDAR_HD"),
+            band_n: vec![0; n],
+            band_veg: vec![0; n],
+            band_top: vec![f32::NAN; n],
         };
         // CSR index and raw surfaces.
         let mut cells = vec![usize::MAX; cloud.points.len()];
@@ -1193,6 +1229,16 @@ impl Grids {
         for (k, &c) in cells.iter().enumerate() {
             if c != usize::MAX {
                 g.hag[k] = cloud.points[k].z - g.dtm[c];
+                let p = &cloud.points[k];
+                if (0.6..=2.8).contains(&g.hag[k]) && p.class != class::GROUND && p.class != class::BUILDING {
+                    g.band_n[c] = g.band_n[c].saturating_add(1);
+                    if !(g.band_top[c] >= g.hag[k]) {
+                        g.band_top[c] = g.hag[k];
+                    }
+                    if matches!(p.class, class::LOW_VEG | class::MED_VEG | class::HIGH_VEG) {
+                        g.band_veg[c] = g.band_veg[c].saturating_add(1);
+                    }
+                }
             }
         }
         let n_b = cloud.points.iter().filter(|p| p.class == class::BUILDING).count();
@@ -1608,6 +1654,50 @@ pub fn storeys_from_eave(eave_m: f32) -> u8 {
     ((eave_m - 1.2) / 2.9).round().clamp(1.0, 60.0) as u8
 }
 
+/// The eave height that parts one-storey homes from two-storey ones in a place, from the place's own measured eaves:
+/// the cut between the two groups they fall in (two-means), where they do fall in two: 8+ eaves, each group a tenth of
+/// them, means 1.8 m or more apart, the cut 3.6-6 m up and a real gap at it (a tenth of the eaves or fewer within
+/// 0.4 m: Livermore 8 %, Bern 6 %; Bordeaux's echoppes run on from 2.6 to 5.4 m without one). Storey heights differ by building tradition - framed North
+/// American homes are lower a storey (Livermore: one storey under 3.5 m, two from 5.2 m), European masonry taller
+/// (Bern's raised ground floors reach 4.5 m at one storey, Bordeaux's echoppes 5.2 m under an attic room) - and the
+/// local eaves show which. Else 5.55 m.
+pub fn storey_cut(eaves: &[f32]) -> f32 {
+    let mut s: Vec<f32> = eaves.iter().copied().filter(|e| (2.2..=9.0).contains(e)).collect();
+    if s.len() < 8 {
+        return 5.55;
+    }
+    s.sort_by(|a, b| a.total_cmp(b));
+    let n = s.len();
+    let min_group = (n / 10).max(3);
+    let mut best: Option<(f32, usize)> = None;
+    for k in min_group..=n - min_group {
+        let (lo, hi) = (&s[..k], &s[k..]);
+        let (ml, mh) = (lo.iter().sum::<f32>() / k as f32, hi.iter().sum::<f32>() / (n - k) as f32);
+        let sse: f32 = lo.iter().map(|x| (x - ml).powi(2)).sum::<f32>() + hi.iter().map(|x| (x - mh).powi(2)).sum::<f32>();
+        if best.is_none_or(|(b, _)| sse < b) {
+            best = Some((sse, k));
+        }
+    }
+    let Some((_, k)) = best else { return 5.55 };
+    let (ml, mh) = (s[..k].iter().sum::<f32>() / k as f32, s[k..].iter().sum::<f32>() / (n - k) as f32);
+    let cut = (s[k - 1] + s[k]) / 2.0;
+    let near = s.iter().filter(|e| (cut - 0.4..cut + 0.4).contains(*e)).count();
+    if mh - ml >= 1.8 && (3.6..=6.0).contains(&cut) && near * 10 <= n {
+        cut
+    } else {
+        5.55
+    }
+}
+
+/// Storeys under an eave, with `cut` (see [`storey_cut`]) the line between one storey and two.
+pub fn storeys_from_eave_cut(eave_m: f32, cut: f32) -> u8 {
+    if eave_m < cut {
+        1
+    } else {
+        ((eave_m - 1.2) / 2.9).round().clamp(2.0, 60.0) as u8
+    }
+}
+
 /// xorshift64* (seeded; RANSAC and nothing else).
 struct Rng(u64);
 impl Rng {
@@ -1815,6 +1905,7 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
     if footprint.len() < 3 {
         return None;
     }
+    let small = sim::map::signed_area(footprint).abs() < 40.0;
     let (shift, mask_cover) = register(g, footprint, 2.5);
     let fp: Vec<Vec2> = footprint.iter().map(|p| Vec2::new(p.x + shift.x, p.y + shift.y)).collect();
     let cells = g.cells_in(footprint, shift);
@@ -1908,10 +1999,28 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
     let (p10, p95, p98) = (pct(&hs, 0.10), pct(&hs, 0.95), pct(&hs, 0.98));
     // Eave: the low edge of the largest sloped plane (porches, wings and dormers are other planes), else
     // the 10th percentile; a flat roof's eave is its top.
+    // A flat roof's top is its 95th percentile, unless on a small roof that stands 1.5 m or more over the median: then
+    // it holds the eaves or branches of what is next to it (Bern: 2.5 m garages read 7 m), and the median is the roof.
+    let flat_top = if small && p95 - pct(&hs, 0.5) > 1.5 { pct(&hs, 0.5) } else { p95 };
     let mut eave = match (shape, major.iter().find(|p| p.0.slope_deg >= 6.0)) {
-        (RoofShape::Flat, _) => p95,
+        (RoofShape::Flat, _) => flat_top,
         (_, Some(p)) => p.3.max(p10),
         _ => p10,
+    };
+    let half_width = {
+        let mut best = f32::MAX;
+        for i in 0..fp.len() {
+            let (a, b) = (fp[i], fp[(i + 1) % fp.len()]);
+            let l = (b.x - a.x).hypot(b.y - a.y);
+            if l < 0.5 {
+                continue;
+            }
+            let (d, nrm) = (Vec2::new((b.x - a.x) / l, (b.y - a.y) / l), Vec2::new(-(b.y - a.y) / l, (b.x - a.x) / l));
+            let ext = |v: Vec2| fp.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.x * v.x + p.y * v.y), hi.max(p.x * v.x + p.y * v.y)));
+            let (u, w) = (ext(d), ext(nrm));
+            best = best.min((u.1 - u.0).min(w.1 - w.0) / 2.0);
+        }
+        best
     };
     // A ground-floor skirt or porch roof round a two-storey house: the outer 1-1.5 m sits at one storey and everything
     // further in a storey higher. The main roof's eave is where it starts, 1.5 m in.
@@ -1951,22 +2060,7 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
     }
     // Ridge: the 90th percentile (a branch or a chimney classed building tops the 98th), at most a 35-degree roof
     // over half the footprint's narrow side above the eave.
-    let half_width = {
-        let mut best = f32::MAX;
-        for i in 0..fp.len() {
-            let (a, b) = (fp[i], fp[(i + 1) % fp.len()]);
-            let l = (b.x - a.x).hypot(b.y - a.y);
-            if l < 0.5 {
-                continue;
-            }
-            let (d, nrm) = (Vec2::new((b.x - a.x) / l, (b.y - a.y) / l), Vec2::new(-(b.y - a.y) / l, (b.x - a.x) / l));
-            let ext = |v: Vec2| fp.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.x * v.x + p.y * v.y), hi.max(p.x * v.x + p.y * v.y)));
-            let (u, w) = (ext(d), ext(nrm));
-            best = best.min((u.1 - u.0).min(w.1 - w.0) / 2.0);
-        }
-        best
-    };
-    let ridge = if shape == RoofShape::Flat { p98.max(eave) } else { {
+    let ridge = if shape == RoofShape::Flat { if flat_top < p95 { eave } else { p98.max(eave) } } else { {
         // Capped above the upper roof's eave on a two-part roof.
         let base = wing_eave.unwrap_or(eave).max(eave);
         pct(&hs, 0.90).min(base + 0.7 * half_width.max(1.0)).max(eave)
@@ -2411,11 +2505,15 @@ fn judge(a: Vec2, b: Vec2, pts: &[BandPt], bk: &Buckets, per_m: f32, g: &Grids) 
         && wide_cont >= 0.85
         && low_top >= 0.75
         && canopy <= 0.1;
-    if fence {
+    // Where the survey classes vegetation, a line whose returns are mostly vegetation is a hedge, however trim (a
+    // clipped hedge is as thin and level as boards: Bern, 30 of 35 bounded lot lines hedges, read as boards).
+    let classed_hedge = g.veg_classed && (fence || hedge) && g.veg_share_along(a, b, 0.5).is_some_and(|v| v >= 0.5);
+    if fence && !classed_hedge {
         return Some(Seg { a, b, height: p90(&mut core_h), hedge: false });
     }
-    if hedge {
-        return Some(Seg { a, b, height: p90(&mut wide_h), hedge: true });
+    if hedge || classed_hedge {
+        let mut hs = if wide_h.len() >= core_h.len() { wide_h } else { core_h };
+        return Some(Seg { a, b, height: p90(&mut hs), hedge: true });
     }
     None
 }
@@ -2911,6 +3009,18 @@ mod tests {
         assert_eq!(storeys_from_eave(6.5), 2);
         assert_eq!(storeys_from_eave(9.8), 3);
         assert_eq!(storeys_from_eave(0.5), 1);
+        assert_eq!(storeys_from_eave_cut(5.2, 4.2), 2);
+        assert_eq!(storeys_from_eave_cut(5.2, 5.5), 1);
+        assert_eq!(storeys_from_eave_cut(9.8, 5.0), 3);
+        // One-storey homes at about 3 m and two-storey ones at about 5.5 m: cut between them.
+        let mut e = vec![2.8, 2.9, 3.0, 3.1, 3.2, 3.3];
+        e.extend([5.2, 5.4, 5.6, 5.8, 6.0, 6.3]);
+        let c = storey_cut(&e);
+        assert!((3.3..5.2).contains(&c), "{c}");
+        // All two-storey: no split, the default.
+        assert_eq!(storey_cut(&[5.6, 5.8, 6.0, 6.1, 6.3, 6.5, 6.6, 6.9, 7.0]), 5.55);
+        // A continuum (no gap): the default.
+        assert_eq!(storey_cut(&[2.6, 2.9, 3.2, 3.5, 3.8, 4.1, 4.4, 4.7, 5.0, 5.3]), 5.55);
     }
 
     // ---------------------------------------------------------------- products on synthetic clouds

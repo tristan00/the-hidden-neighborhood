@@ -1,5 +1,5 @@
 //! Fallback source: the OSM API 0.6 `map` call (XML) converted into the same Overpass-style
-//! JSON (`out geom tags`) that the rest of the crate consumes. Used only when every Overpass
+//! JSON (`out geom`) that the rest of the crate consumes. Used only when every Overpass
 //! server is unavailable; tag filtering mirrors the Overpass query in `fetch::query`.
 
 use std::collections::BTreeMap;

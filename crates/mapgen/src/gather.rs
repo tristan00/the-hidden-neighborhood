@@ -58,6 +58,10 @@ pub struct Gathered {
     pub buildings: Option<Vec<overture::Footprint>>,
     pub street_points: Option<Vec<(sim::map::PropKind, crate::osm::LatLon)>>,
     pub fr_buildings: Option<Vec<crate::fr_buildings::FrBuilding>>,
+    /// Switzerland's cadastral survey and building register ([`crate::swiss`]).
+    pub ch: Option<crate::swiss::Registers>,
+    /// Germany's cadastre ([`crate::de`]).
+    pub de: Option<crate::de::Registers>,
     pub notes: Vec<Note>,
 }
 
@@ -73,6 +77,8 @@ impl Gathered {
             buildings: self.buildings.as_deref(),
             street_points: self.street_points.as_deref(),
             fr_buildings: self.fr_buildings.as_deref(),
+            ch: self.ch.as_ref(),
+            de: self.de.as_ref(),
         }
     }
 
@@ -112,7 +118,7 @@ pub fn gather(lat: f64, lon: f64, size: f64, cache_dir: &Path) -> Result<Gathere
 /// takes its heights and roofs from building datasets instead). Raster surface models elsewhere are still read.
 pub fn gather_with(lat: f64, lon: f64, size: f64, cache_dir: &Path, point_clouds: bool) -> Result<Gathered, MapgenError> {
     let overpass = fetch::fetch_cached_sized(lat, lon, size, cache_dir).map_err(MapgenError::Fetch)?;
-    let mut g = Gathered { lat, lon, size, overpass, parcels: None, aerial: None, fine: None, lidar: None, places: None, buildings: None, street_points: None, fr_buildings: None, notes: Vec::new() };
+    let mut g = Gathered { lat, lon, size, overpass, parcels: None, aerial: None, fine: None, lidar: None, places: None, buildings: None, street_points: None, fr_buildings: None, ch: None, de: None, notes: Vec::new() };
     let osm_detail = osm_counts(&g.overpass);
     g.note(Kind::Map, "OpenStreetMap", Ok(osm_detail));
     let proj = build::Projection::with_size(lat, lon, size);
@@ -172,6 +178,34 @@ pub fn gather_with(lat: f64, lon: f64, size: f64, cache_dir: &Path, point_clouds
         }
     }
 
+    // Switzerland's cadastral survey (buildings, pools, shelters) and building register.
+    if crate::swiss::covers(lat, lon) {
+        match crate::swiss::fetch_registers(sq, cache_dir) {
+            Ok(r) => {
+                g.note(Kind::Map, "AV cadastral survey and GWR", Ok(format!("{} buildings, {} pools, {} shelters, {} register entries", r.buildings.len(), r.pools.len(), r.shelters.len(), r.gwr.len())));
+                g.ch = Some(r);
+            }
+            Err(e) => g.note(Kind::Map, "AV cadastral survey and GWR", Err(e)),
+        }
+    }
+
+    // Germany: the state's cadastre (ALKIS vereinfacht): parcels where no parcel service had them, building functions,
+    // land use.
+    if let Some(st) = crate::de::state_at(lat, lon) {
+        match crate::de::fetch_registers(st, sq, cache_dir) {
+            Ok(r) if !r.buildings.is_empty() || !r.parcels.is_empty() => {
+                g.note(Kind::Map, "ALKIS vereinfacht", Ok(format!("{} parcels, {} buildings, {} land-use pieces", r.parcels.len(), r.buildings.len(), r.land_use.len())));
+                if g.parcels.is_none() && !r.parcels.is_empty() {
+                    g.note(Kind::Lots, "ALKIS vereinfacht", Ok(format!("{} parcels", r.parcels.len())));
+                    g.parcels = Some(crate::de::parcels(&r));
+                }
+                g.de = Some(r);
+            }
+            Ok(_) => g.note(Kind::Map, "ALKIS vereinfacht", Err("no cadastre features in the square".into())),
+            Err(e) => g.note(Kind::Map, "ALKIS vereinfacht", Err(e)),
+        }
+    }
+
     // Street lights and hydrants the city records.
     for l in crate::city_points::layers_for(lat, lon) {
         match crate::city_points::fetch_cached(l, sq, cache_dir) {
@@ -191,8 +225,22 @@ pub fn gather_with(lat: f64, lon: f64, size: f64, cache_dir: &Path, point_clouds
     if g.aerial.is_none() {
         // Outside NAIP: national, state or city orthophotos (`imagery.rs`).
         match crate::imagery::fetch_any(lat, lon, sq, size, cache_dir) {
-            Ok((a, p)) => {
-                g.note(Kind::Imagery, p.name, Ok(format!("{} at {:.2} m/px{}", p.date, a.m_per_px(), if a.has_nir() { ", with near-infrared" } else { "" })));
+            Ok((mut a, p)) => {
+                if p.name.starts_with("SWISSIMAGE") {
+                    match crate::swiss::photo_year(lat, lon, cache_dir) {
+                        Ok(y) => a.date = y,
+                        Err(e) => eprintln!("mapgen: {e}"),
+                    }
+                }
+                if p.name.starts_with("NRW DOP") {
+                    if let Some(st) = crate::de::state_at(lat, lon) {
+                        match crate::de::photo_date(st, lat, lon, cache_dir) {
+                            Ok(d) => a.date = d,
+                            Err(e) => eprintln!("mapgen: {e}"),
+                        }
+                    }
+                }
+                g.note(Kind::Imagery, p.name, Ok(format!("{} at {:.2} m/px{}", a.date, a.m_per_px(), if a.has_nir() { ", with near-infrared" } else { "" })));
                 g.aerial = Some(a);
             }
             Err(e) => g.note(Kind::Imagery, "orthophoto services", Err(e)),
@@ -211,12 +259,24 @@ pub fn gather_with(lat: f64, lon: f64, size: f64, cache_dir: &Path, point_clouds
         lidar::fetch_cached(sq, &proj, cache_dir)
     } else if crate::ign_lidar::covers(lat, lon) {
         crate::ign_lidar::fetch_cached(sq, &proj, cache_dir)
+    } else if crate::swiss::covers(lat, lon) {
+        crate::swiss::fetch_cached(sq, &proj, cache_dir)
+    } else if let Some(st) = crate::de::state_at(lat, lon).filter(|s| s.lidar_tile.is_some()) {
+        crate::de::fetch_cached(st, sq, &proj, cache_dir)
     } else {
-        Err("no national point cloud is read here (3DEP in the US, IGN LiDAR HD in France)".into())
+        Err("no national point cloud is read here (3DEP in the US, IGN LiDAR HD in France, swissSURFACE3D in Switzerland)".into())
     };
     g.note(
         Kind::Elevation,
-        if crate::ign_lidar::covers(lat, lon) { "IGN LiDAR HD" } else { "USGS 3DEP LiDAR" },
+        if crate::ign_lidar::covers(lat, lon) {
+            "IGN LiDAR HD"
+        } else if crate::swiss::covers(lat, lon) {
+            "swissSURFACE3D"
+        } else if crate::de::state_at(lat, lon).is_some_and(|s| s.lidar_tile.is_some()) {
+            "3D-Messdaten (Geobasis NRW)"
+        } else {
+            "USGS 3DEP LiDAR"
+        },
         cloud.as_ref().map(|c| format!("{} ({}), {} points kept of {}", c.work_unit, c.year, c.points.len(), c.raw_points)).map_err(|e| e.clone()),
     );
     g.lidar = cloud.ok();

@@ -111,7 +111,13 @@ pub const PROVIDERS: &[Provider] = &[
 ];
 
 pub fn providers_for(lat: f64, lon: f64) -> Vec<&'static Provider> {
-    PROVIDERS.iter().filter(|p| p.covers.0 <= lat && lat <= p.covers.2 && p.covers.1 <= lon && lon <= p.covers.3).collect()
+    PROVIDERS
+        .iter()
+        .filter(|p| p.covers.0 <= lat && lat <= p.covers.2 && p.covers.1 <= lon && lon <= p.covers.3)
+        // IGN's box takes in Switzerland, where it has no data (swissSURFACE3D is read there).
+        .filter(|p| !(crate::swiss::covers(lat, lon) && p.name.starts_with("IGN")))
+        .filter(|p| !p.name.starts_with("AHN") || crate::borders::in_netherlands(lat, lon))
+        .collect()
 }
 
 /// Width in pixels for a `px`-high image of the box whose pixels are square in degrees: an ArcGIS export widens the

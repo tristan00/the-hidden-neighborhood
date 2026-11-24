@@ -2568,7 +2568,10 @@ pub fn build_with(map: &MapData, with_foreground: bool) -> StaticWorld {
     for (i, y) in map.yard_objects.iter().enumerate() {
         yard_object(&mut chunks, y, i as u32);
     }
-    for w in &map.paths {
+    for w in map.paths.iter().filter(|w| w.deck_m > 0.0) {
+        bridge_deck(&mut chunks, w);
+    }
+    for w in map.paths.iter().filter(|w| w.deck_m <= 0.0) {
         for seg in w.points.windows(2) {
             for (p, q) in sub_segments(seg[0], seg[1], 40.0) {
                 let l = chunks.at(lerp2(p, q, 0.5));
@@ -2801,5 +2804,51 @@ mod tests {
         let ink = paint::ink().to_linear();
         let road = sw(&look::ROAD).to_linear();
         assert!(ink.red < road.red && ink.green < road.green, "ink is the deepest colour");
+    }
+}
+
+/// A footbridge: a deck slab at the way's deck height (ramped at its ends, as `Way::deck_height` walks it), railings
+/// along both edges and a pier every 12 m.
+fn bridge_deck(chunks: &mut Chunks, w: &Way) {
+    let half = w.width * 0.5;
+    let mut along = 0.0;
+    let mut next_pier = 6.0;
+    for seg in w.points.windows(2) {
+        let (a, b) = (seg[0], seg[1]);
+        let len = (b.x - a.x).hypot(b.y - a.y);
+        if len < 1e-3 {
+            continue;
+        }
+        let (ux, uy) = ((b.x - a.x) / len, (b.y - a.y) / len);
+        let (nx, ny) = (-uy * half, ux * half);
+        let k = (len / 1.0).ceil().max(1.0) as usize;
+        for i in 0..k {
+            let (s0, s1) = (len * i as f32 / k as f32, len * (i + 1) as f32 / k as f32);
+            let (p0, p1) = (sim::map::Vec2::new(a.x + ux * s0, a.y + uy * s0), sim::map::Vec2::new(a.x + ux * s1, a.y + uy * s1));
+            let (h0, h1) = (w.deck_height(along + s0).max(PATH_TOP), w.deck_height(along + s1).max(PATH_TOP));
+            let l = chunks.at(lerp2(p0, p1, 0.5));
+            let side = |p: sim::map::Vec2, sgn: f32| sim::map::Vec2::new(p.x + nx * sgn, p.y + ny * sgn);
+            // Deck top and its 0.4 m edge.
+            l.solid.colour(tone(&look::PAVEMENT, 0.85));
+            l.solid.quad(to_bevy(side(p0, 1.0), h0), to_bevy(side(p1, 1.0), h1), to_bevy(side(p1, -1.0), h1), to_bevy(side(p0, -1.0), h0), Vec3::Y);
+            l.solid.colour(tone(&look::PAVEMENT, 0.6));
+            for sgn in [1.0f32, -1.0] {
+                let out = Vec3::new(nx * sgn, 0.0, -ny * sgn);
+                l.solid.quad(to_bevy(side(p0, sgn), (h0 - 0.4).max(0.0)), to_bevy(side(p1, sgn), (h1 - 0.4).max(0.0)), to_bevy(side(p1, sgn), h1), to_bevy(side(p0, sgn), h0), out);
+                // Railing: a 1.1 m panel.
+                l.solid.quad(to_bevy(side(p0, sgn), h0), to_bevy(side(p1, sgn), h1), to_bevy(side(p1, sgn), h1 + 1.1), to_bevy(side(p0, sgn), h0 + 1.1), out);
+            }
+            while along + s1 >= next_pier {
+                let t = next_pier - along;
+                let c = sim::map::Vec2::new(a.x + ux * t, a.y + uy * t);
+                let h = w.deck_height(next_pier);
+                if h > 1.0 {
+                    let sq = [sim::map::Vec2::new(c.x - 0.3, c.y - 0.3), sim::map::Vec2::new(c.x + 0.3, c.y - 0.3), sim::map::Vec2::new(c.x + 0.3, c.y + 0.3), sim::map::Vec2::new(c.x - 0.3, c.y + 0.3)];
+                    l.solid.walls(&sq, 0.0, h - 0.4);
+                }
+                next_pier += 12.0;
+            }
+        }
+        along += len;
     }
 }

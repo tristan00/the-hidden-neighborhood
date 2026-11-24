@@ -25,7 +25,7 @@ pub struct FrBuilding {
 }
 
 pub fn covers(lat: f64, lon: f64) -> bool {
-    (41.3..51.1).contains(&lat) && (-5.2..9.6).contains(&lon)
+    (41.3..51.1).contains(&lat) && (-5.2..9.6).contains(&lon) && !crate::swiss::covers(lat, lon)
 }
 
 /// BD TOPO's material code: two digits, the first the main material (0 unknown).

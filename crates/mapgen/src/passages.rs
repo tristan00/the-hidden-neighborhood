@@ -151,6 +151,8 @@ pub struct PassageReport {
     pub bridges: usize,
     /// Walled-off patches that mattered and could not be joined.
     pub left_sealed: usize,
+    /// Patches the 1 m grid saw walled off that join the open ground through a narrower gap (no gate cut).
+    pub joined_fine: usize,
 }
 
 type P = (f32, f32);
@@ -275,6 +277,59 @@ fn cut(map: &mut MapData, a: Vec2, b: Vec2) -> (usize, usize) {
 }
 
 /// Whether patch `label` is worth connecting: big enough to walk in, or food within reach.
+/// Whether patch `label` joins patch `main` through free ground on a 0.25 m grid over the pocket's box (+ 4 m): a
+/// gap narrower than the 1 m patch grid can see, but wide enough for an animal.
+fn joins_fine(map: &MapData, patches: &Patches, label: u32, main: u32) -> bool {
+    let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    for y in 0..patches.h {
+        for x in 0..patches.w {
+            if patches.cell(x, y) == label {
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x);
+                y1 = y1.max(y);
+            }
+        }
+    }
+    if x0 > x1 || (x1 - x0) > 80 || (y1 - y0) > 80 {
+        return false;
+    }
+    const STEP: f32 = 0.25;
+    let (bx0, by0) = ((x0 - 4).max(0) as f32, (y0 - 4).max(0) as f32);
+    let (bx1, by1) = (((x1 + 5).min(patches.w)) as f32, ((y1 + 5).min(patches.h)) as f32);
+    let (w, h) = (((bx1 - bx0) / STEP) as i32, ((by1 - by0) / STEP) as i32);
+    let at = |i: i32, j: i32| Vec2::new(bx0 + (i as f32 + 0.5) * STEP, by0 + (j as f32 + 0.5) * STEP);
+    let mut seen = vec![false; (w * h).max(0) as usize];
+    let mut stack: Vec<(i32, i32)> = Vec::new();
+    for j in 0..h {
+        for i in 0..w {
+            let p = at(i, j);
+            if patches.cell(p.x.floor() as i32, p.y.floor() as i32) == label && !map.is_blocked(p) {
+                seen[(j * w + i) as usize] = true;
+                stack.push((i, j));
+            }
+        }
+    }
+    while let Some((i, j)) = stack.pop() {
+        for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let (ni, nj) = (i + di, j + dj);
+            if ni < 0 || nj < 0 || ni >= w || nj >= h || seen[(nj * w + ni) as usize] {
+                continue;
+            }
+            let p = at(ni, nj);
+            if map.is_blocked(p) {
+                continue;
+            }
+            if patches.cell(p.x.floor() as i32, p.y.floor() as i32) == main {
+                return true;
+            }
+            seen[(nj * w + ni) as usize] = true;
+            stack.push((ni, nj));
+        }
+    }
+    false
+}
+
 fn matters(patches: &Patches, food: &[(Vec2, f32)], label: u32) -> bool {
     patches.sizes[label as usize] >= MIN_PATCH_M2 || food.iter().any(|(p, r)| patches.touches(*p, r + REACH_M, label))
 }
@@ -285,6 +340,8 @@ pub fn open_passages(map: &mut MapData) -> PassageReport {
     let mut report = PassageReport::default();
     // A free cell of every pocket we could not join (cells stay valid: failed pockets are never cut).
     let mut failed: Vec<(i32, i32)> = Vec::new();
+    // Pockets that join the open ground through a gap finer than the grid (see `joins_fine`).
+    let mut open_fine: Vec<(i32, i32)> = Vec::new();
     for _ in 0..MAX_ROUNDS {
         map.build_index();
         let patches = Patches::build(map);
@@ -308,6 +365,16 @@ pub fn open_passages(map: &mut MapData) -> PassageReport {
             }
             if failed.contains(&first) {
                 report.left_sealed += 1;
+                continue;
+            }
+            if open_fine.contains(&first) {
+                continue;
+            }
+            // The 1 m grid closes gaps under about 1.5 m (a recessed entrance, a courtyard reached between a house
+            // and its garage: Bern). An animal gets through: no gate is cut where the ground joins at 0.25 m.
+            if joins_fine(map, &patches, l, main) {
+                open_fine.push(first);
+                report.joined_fine += 1;
                 continue;
             }
             match shortest_cut(&patches, l, main) {

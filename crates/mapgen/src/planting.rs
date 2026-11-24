@@ -224,7 +224,7 @@ mod tests {
         m.alleys.clear();
         m.railways.clear();
         m.region = "na_east".into();
-        m.roads = vec![Way { points: vec![Vec2::new(0.0, 10.0), Vec2::new(m.width, 10.0)], width: 8.0, verge_m: 1.5, walk_m: 1.5, walk_sides: sim::map::WalkSides::Both, service: false }];
+        m.roads = vec![Way { points: vec![Vec2::new(0.0, 10.0), Vec2::new(m.width, 10.0)], width: 8.0, verge_m: 1.5, walk_m: 1.5, walk_sides: sim::map::WalkSides::Both, service: false, unlit: false, lit: false, unpaved: false, deck_m: 0.0 }];
         for k in 0..8 {
             let x = 10.0 + k as f32 * 18.0;
             m.buildings.push(Building::new(BuildingKind::House, rect(x, 22.0, x + 11.0, 32.0), 6.0));

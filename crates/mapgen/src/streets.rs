@@ -305,8 +305,18 @@ pub fn measure(m: &mut MapData, a: &Aerial, shift: (f64, f64), skip: &[bool], re
         }
         let half = median(&mut edges);
         let osm = w.width;
-        // Up to twice the OSM width (an arterial mapped by its lanes alone misses its median and bike lanes), 30 m at most.
-        let hi = (osm * 2.2).min(30.0).max(osm);
+        // Up to twice the OSM width for an arterial (8 m or wider in OSM: mapped by its lanes alone, it misses its median
+        // and bike lanes), 30 m at most; a residential street, lane or service road by 30 % at most (Duesseldorf: a 4.5 m
+        // service track beside a gravel brownfield read 9 m, a 6.5 m forest lane 9.9 m: bare ground and gravel look
+        // like the road); a service road (an access road or track) not at all.
+        let hi = if osm >= 8.0 {
+            (osm * 2.2).min(30.0)
+        } else if w.service {
+            osm
+        } else {
+            osm * 1.3
+        }
+        .max(osm);
         let width = (half * 2.0).clamp((osm * 0.6).max(4.0).min(hi), hi);
         // Each side is decided on its own: a street with a sidewalk on one side only gets it on that side
         // (Livermore's north street). Index 0 is the left of the way's direction.
@@ -418,7 +428,7 @@ mod tests {
     fn dump_profiles() {
         let f = crate::usfixtures::find("us-arlington-ma").unwrap();
         let l = crate::usfixtures::sources(f, &f.dir()).unwrap();
-        let (m, r) = crate::build_from_sources(f.name, f.lat, f.lon, f.size, 1, &crate::Sources { overpass: &l.osm, parcels: l.parcels.as_deref(), aerial: l.aerial.as_ref(), lidar: None, fine: None, places: None, buildings: None, street_points: None, fr_buildings: None }).unwrap();
+        let (m, r) = crate::build_from_sources(f.name, f.lat, f.lon, f.size, 1, &crate::Sources { overpass: &l.osm, parcels: l.parcels.as_deref(), aerial: l.aerial.as_ref(), lidar: None, fine: None, places: None, buildings: None, street_points: None, fr_buildings: None, ch: None, de: None }).unwrap();
         let fine = std::env::var("FINE").is_ok();
         let a = if fine { l.fine.as_ref().unwrap() } else { l.aerial.as_ref().unwrap() };
         let shift = if fine { crate::detect_fine::detect(a, &m).shift_m } else { r.real.aerial_shift_m };

@@ -293,6 +293,19 @@ pub const PROVIDERS: &[Provider] = &[
     },
     // European cadastres (WFS, GeoJSON).
     Provider {
+        id: "ch_av",
+        title: "Amtliche Vermessung (official cadastral survey), cantons via geodienste.ch",
+        covers: (45.8, 5.9, 47.85, 10.5),
+        url: "https://wfs.geodienste.ch/av_0/deu",
+        fields: "",
+        storeys: None,
+        year: None,
+        use_field: None,
+        residential: |_| true,
+        page: 1000,
+        wfs_type: Some("RESF"),
+    },
+    Provider {
         id: "nl_brk",
         title: "Kadastrale kaart, Kadaster via PDOK (CC0)",
         covers: (50.75, 3.2, 53.7, 7.25),
@@ -334,7 +347,12 @@ pub struct Parcel {
 
 /// Every provider whose area contains the point, most specific first (city and county before state).
 pub fn providers_for(lat: f64, lon: f64) -> Vec<&'static Provider> {
-    PROVIDERS.iter().filter(|p| p.covers.0 <= lat && lat <= p.covers.2 && p.covers.1 <= lon && lon <= p.covers.3).collect()
+    PROVIDERS
+        .iter()
+        .filter(|p| p.covers.0 <= lat && lat <= p.covers.2 && p.covers.1 <= lon && lon <= p.covers.3)
+        .filter(|p| !(crate::swiss::covers(lat, lon) && p.id == "fr_cadastre"))
+        .filter(|p| p.id != "nl_brk" || crate::borders::in_netherlands(lat, lon))
+        .collect()
 }
 
 /// The first provider whose area contains the point, if any.
@@ -358,8 +376,11 @@ pub fn parse_storeys(v: &str) -> Option<f32> {
 fn query_url(p: &Provider, (s, w, n, e): (f64, f64, f64, f64), offset: u32, ordered: bool) -> String {
     if let Some(t) = p.wfs_type {
         return format!(
-            "{}?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES={t}&OUTPUTFORMAT=application/json&SRSNAME=EPSG:4326&BBOX={s:.6},{w:.6},{n:.6},{e:.6},urn:ogc:def:crs:EPSG::4326&COUNT={}&STARTINDEX={offset}",
-            p.url, p.page
+            "{}?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES={t}&OUTPUTFORMAT={}&SRSNAME=EPSG:4326&BBOX={s:.6},{w:.6},{n:.6},{e:.6},urn:ogc:def:crs:EPSG::4326&COUNT={}&STARTINDEX={offset}",
+            p.url,
+            // MapServer names its GeoJSON output by subtype.
+            if p.id == "ch_av" { "application/json;%20subtype=geojson" } else { "application/json" },
+            p.page
         );
     }
     let mut params = vec![

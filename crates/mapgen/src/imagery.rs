@@ -38,6 +38,28 @@ pub struct Provider {
 /// Orthophoto services, most specific first (`docs/maps/sources.md`).
 pub const PROVIDERS: &[Provider] = &[
     Provider {
+        // The flight year per 1 km tile is read from the metadata layer (`swiss::photo_year`).
+        name: "SWISSIMAGE 10 cm (swisstopo)",
+        covers: (45.8, 5.9, 47.85, 10.5),
+        rgb: Request::Wms13 { url: "https://wms.geo.admin.ch/", layer: "ch.swisstopo.swissimage" },
+        cir: None,
+        m_per_px: 0.1,
+        max_px: 4000,
+        date: "latest",
+        attribution: "SWISSIMAGE 10 cm, swisstopo (Open Government Data)",
+    },
+    Provider {
+        // The flight date per tile is read from the `nw_dop_utm_info` layer (`de::photo_date`).
+        name: "NRW DOP10 (Geobasis NRW)",
+        covers: (50.32, 5.86, 52.53, 9.46),
+        rgb: Request::Wms13 { url: "https://www.wms.nrw.de/geobasis/wms_nw_dop", layer: "nw_dop_rgb" },
+        cir: Some(Request::Wms13 { url: "https://www.wms.nrw.de/geobasis/wms_nw_dop", layer: "nw_dop_cir" }),
+        m_per_px: 0.1,
+        max_px: 5000,
+        date: "latest",
+        attribution: "DOP10, Geobasis NRW (dl-de/zero-2-0)",
+    },
+    Provider {
         name: "Hessen DOP20 (HVBG)",
         covers: (49.39, 7.77, 51.66, 10.24),
         rgb: Request::Wms13 { url: "https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows", layer: "he_dop20_rgb" },
@@ -125,7 +147,19 @@ pub const PROVIDERS: &[Provider] = &[
 ];
 
 pub fn providers_for(lat: f64, lon: f64) -> Vec<&'static Provider> {
-    PROVIDERS.iter().filter(|p| p.covers.0 <= lat && lat <= p.covers.2 && p.covers.1 <= lon && lon <= p.covers.3).collect()
+    PROVIDERS
+        .iter()
+        .filter(|p| p.covers.0 <= lat && lat <= p.covers.2 && p.covers.1 <= lon && lon <= p.covers.3)
+        // IGN's box takes in Switzerland, where it answers blank.
+        .filter(|p| !(crate::swiss::covers(lat, lon) && request_url(&p.rgb).contains("geopf.fr")))
+        .filter(|p| !p.name.starts_with("PDOK") || crate::borders::in_netherlands(lat, lon))
+        .collect()
+}
+
+fn request_url(r: &Request) -> &'static str {
+    match r {
+        Request::Wms { url, .. } | Request::Wms13 { url, .. } | Request::ArcGis { url, .. } => url,
+    }
 }
 
 fn url_for(r: &Request, (s, w, n, e): (f64, f64, f64, f64), px: usize) -> String {

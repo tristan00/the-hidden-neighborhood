@@ -1,4 +1,4 @@
-//! Overpass JSON (`out geom tags`) -> plain ways and multipolygon relations.
+//! Overpass JSON (`out geom`) -> plain ways and multipolygon relations.
 
 use crate::json::{self, Json};
 use std::collections::BTreeMap;

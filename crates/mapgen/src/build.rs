@@ -55,6 +55,8 @@ pub struct BuildReport {
     pub buildings_clipped: usize,
     pub buildings_dropped: usize,
     pub building_kind_guessed_house: usize,
+    /// Of those, the ones on non-residential land or alone and small, made `Other` instead.
+    pub guessed_homes_retyped: usize,
     pub multipolygon_holes_ignored: usize,
     pub roads: usize,
     pub alleys: usize,
@@ -232,10 +234,65 @@ pub fn classify_building(t: &Tags, footprint_m2: f64) -> (BuildingKind, bool) {
     classify_building_in(t, footprint_m2, "")
 }
 
-/// As [`classify_building`] for a place: the smallest untagged home is 50 m2 in North America (below that it is a
-/// detached garage) and 35 m2 elsewhere (a Victorian terraced house is 40-50 m2 on the ground).
+/// An untagged building the import guessed a home is not one where the map shows otherwise: on land OSM maps as
+/// industrial, commercial, retail, railway, forest, wood, scrub or farmland, or small (under 80 m2) with no other
+/// home-sized building within 80 m (a utility hut at a forest's edge: Duesseldorf audit, the map's only household).
+/// Where nothing is mapped either way (US suburbs of untagged footprints), the guess stands. Returns how many changed.
+fn guessed_homes_on_other_land(m: &mut MapData, guessed: &[bool], polys: &[(&Tags, Vec<Pt>)]) -> usize {
+    let centre = |f: &[Vec2]| Vec2::new(f.iter().map(|p| p.x).sum::<f32>() / f.len() as f32, f.iter().map(|p| p.y).sum::<f32>() / f.len() as f32);
+    let other_land: Vec<&Vec<Pt>> = polys
+        .iter()
+        .filter(|(t, _)| {
+            !t.contains_key("building")
+                && (is(t, "landuse", &["industrial", "commercial", "retail", "railway", "forest", "farmland", "orchard", "vineyard"]) || is(t, "natural", &["wood", "scrub"]))
+        })
+        .map(|(_, r)| r)
+        .collect();
+    let homeish: Vec<Vec2> = m
+        .buildings
+        .iter()
+        .filter(|b| matches!(b.kind, BuildingKind::House | BuildingKind::Terrace | BuildingKind::Apartments) && sim::map::signed_area(&b.footprint).abs() >= 35.0)
+        .map(|b| centre(&b.footprint))
+        .collect();
+    let mut n = 0;
+    for (i, b) in m.buildings.iter_mut().enumerate() {
+        if !guessed.get(i).copied().unwrap_or(false) || b.kind != BuildingKind::House {
+            continue;
+        }
+        let c = centre(&b.footprint);
+        let cp = (c.x as f64, c.y as f64);
+        let on_other = other_land.iter().any(|r| point_in_poly(cp, r));
+        let area = sim::map::signed_area(&b.footprint).abs();
+        let lone = area < 80.0 && !homeish.iter().any(|h| (h.x - c.x).hypot(h.y - c.y) > 0.5 && (h.x - c.x).hypot(h.y - c.y) < 80.0);
+        if on_other || lone {
+            b.kind = BuildingKind::Other;
+            n += 1;
+        }
+    }
+    n
+}
+
+/// The smallest untagged home and the smallest `building=house`, m2, for a place: 0.4 and 0.32 of the median footprint
+/// of its homes (tagged house, detached, semi-detached, terrace, bungalow or villa, 30-400 m2), from 12 or more of them
+/// (Atlanta's 125 m2 houses: 50 and 40 m2, below which a "house" is a detached garage; a Victorian terrace's 70 m2:
+/// 28 and 22). With fewer, North America's 50 and 40 and 35 and 25 elsewhere.
+pub fn home_minimums(osm_home_areas: &[f64], region: &str) -> (f64, f64) {
+    let mut v: Vec<f64> = osm_home_areas.iter().copied().filter(|a| (30.0..=400.0).contains(a)).collect();
+    if v.len() >= 12 {
+        v.sort_by(|a, b| a.total_cmp(b));
+        let med = v[v.len() / 2];
+        return ((0.4 * med).clamp(25.0, 60.0), (0.32 * med).clamp(18.0, 48.0));
+    }
+    if matches!(region, "na_east" | "na_west" | "") { (50.0, 40.0) } else { (35.0, 25.0) }
+}
+
+/// As [`classify_building`] for a place (see [`home_minimums`]).
 pub fn classify_building_in(t: &Tags, footprint_m2: f64, region: &str) -> (BuildingKind, bool) {
-    let min_home = if matches!(region, "na_east" | "na_west" | "") { 50.0 } else { 35.0 };
+    classify_building_with(t, footprint_m2, home_minimums(&[], region))
+}
+
+/// As [`classify_building`] with the place's (smallest untagged home, smallest `building=house`).
+pub fn classify_building_with(t: &Tags, footprint_m2: f64, (min_home, min_tagged_home): (f64, f64)) -> (BuildingKind, bool) {
     let b = tag(t, "building").unwrap_or("yes");
     let levels = tag(t, "building:levels").and_then(|v| v.parse::<f64>().ok());
     if is(t, "amenity", &["school", "kindergarten", "college", "university"])
@@ -253,7 +310,6 @@ pub fn classify_building_in(t: &Tags, footprint_m2: f64, region: &str) -> (Build
     }
     // Mappers tag garden sheds and garages behind a house `building=house` too: one far below the smallest home is an
     // outbuilding (counted as a guess).
-    let min_tagged_home = if matches!(region, "na_east" | "na_west" | "") { 40.0 } else { 25.0 };
     match b {
         "house" | "detached" | "bungalow" if footprint_m2 < min_tagged_home && levels.is_none_or(|l| l <= 1.0) => {
             if footprint_m2 >= 18.0 { (BuildingKind::Garage, true) } else { (BuildingKind::Shed, true) }
@@ -326,8 +382,9 @@ pub fn osm_roof(t: &Tags, b: &mut Building) {
     }
     let shape = match tag(t, "roof:shape") {
         Some("flat") => RoofShape::Flat,
-        Some("gabled" | "saltbox" | "gambrel" | "mansard" | "half-hipped" | "side_hipped") => RoofShape::Gabled,
-        Some("hipped" | "pyramidal" | "dome" | "onion") => RoofShape::Hipped,
+        Some("gabled" | "saltbox" | "gambrel" | "half-hipped" | "side_hipped") => RoofShape::Gabled,
+        // A mansard slopes on all four sides: hipped (Bern audit, #58 and #59).
+        Some("hipped" | "pyramidal" | "mansard" | "dome" | "onion") => RoofShape::Hipped,
         Some("skillion" | "lean_to") => RoofShape::Skillion,
         _ => return,
     };
@@ -461,7 +518,9 @@ fn classify_area(t: &Tags) -> Option<AreaKind> {
     if is(t, "leisure", &["garden"]) && (is(t, "access", &["private"]) || is(t, "garden:type", &["residential"])) {
         return Some(AreaKind::Yard);
     }
-    if is(t, "landuse", &["forest"]) || is(t, "natural", &["wood"]) {
+    // Scrub is woodland ground too: shrubs and young trees, no benches or lawn (Duesseldorf: a fenced brownfield under
+    // scrub drawn as a park with benches).
+    if is(t, "landuse", &["forest"]) || is(t, "natural", &["wood", "scrub"]) {
         return Some(AreaKind::Wood);
     }
     if is(t, "amenity", &["parking"]) && !is(t, "parking", &["underground", "multi-storey", "rooftop"]) {
@@ -469,7 +528,7 @@ fn classify_area(t: &Tags) -> Option<AreaKind> {
     }
     if is(t, "leisure", &["park", "garden", "common", "playground", "pitch", "recreation_ground", "dog_park", "nature_reserve"])
         || is(t, "landuse", &["grass", "recreation_ground", "village_green", "meadow", "cemetery", "allotments"])
-        || is(t, "natural", &["grassland", "scrub", "heath"])
+        || is(t, "natural", &["grassland", "heath"])
     {
         return Some(AreaKind::Park);
     }
@@ -758,6 +817,15 @@ pub fn build_map(name: &str, osm: &Osm, proj: &Projection, region: &str, attribu
         }
     }
 
+    // How big homes are here sets how small a "house" can be before it is a garage or shed.
+    let home_areas: Vec<f64> = polys
+        .iter()
+        .filter(|(t, _)| is(t, "building", &["house", "detached", "semidetached_house", "terrace", "terraced_house", "bungalow", "villa"]))
+        .map(|(_, r)| area_m2(&clip_polygon(r, proj.size)))
+        .collect();
+    let minimums = home_minimums(&home_areas, region);
+    // Per building: an untagged one the import guessed a home (see `guessed_homes_on_other_land`).
+    let mut guessed_home: Vec<bool> = Vec::new();
     for (t, ring) in &polys {
         let (is_building, area_kind) = (
             t.contains_key("building") && !is(t, "building", &["no"]) && !is(t, "location", &["underground"]),
@@ -772,9 +840,15 @@ pub fn build_map(name: &str, osm: &Osm, proj: &Projection, region: &str, attribu
             if clipped.len() != ring.len() || area_m2(&clipped) < area_m2(ring) - 0.01 {
                 rep.buildings_clipped += 1;
             }
-            let (kind, guessed) = classify_building_in(t, area_m2(&clipped), region);
+            let (kind, guessed) = classify_building_with(t, area_m2(&clipped), minimums);
             rep.building_kind_guessed_house += guessed as usize;
+            guessed_home.push(guessed && kind == BuildingKind::House && is(t, "building", &["yes"]));
             let mut b = Building::new(kind, clipped.iter().map(|&p| v2(p)).collect(), building_height(t, kind));
+            // A building under 20 m2 with no height of its own is a box, a kiosk or a shed, not a 6 m block (Duesseldorf:
+            // a 7.7 m2 utility box under shrubs, 1.9 m, drawn 6 m).
+            if area_m2(&clipped) < 20.0 && tag(t, "height").is_none() && tag(t, "building:levels").is_none() {
+                b.height = b.height.min(3.0);
+            }
             b.wall = facade_material(t, kind, proj.lat0, proj.lon0, &clipped);
             // A prior the photo's roof colour or a building register overrides: in the US tile regions most stucco
             // houses have tile; in Europe and Australia most roofs are tile of any wall.
@@ -810,6 +884,19 @@ pub fn build_map(name: &str, osm: &Osm, proj: &Projection, region: &str, attribu
         }
     }
 
+    rep.guessed_homes_retyped = guessed_homes_on_other_land(&mut m, &guessed_home, &polys);
+
+    // Sidewalk tags by street: mappers tag one segment of a street and leave the rest (Duesseldorf: Am Kleinforst's
+    // west segment `sidewalk=no`, the others untagged). An untagged segment takes its street's tag, where the street's
+    // tagged segments agree.
+    let mut street_walk: std::collections::BTreeMap<(String, String), Option<String>> = std::collections::BTreeMap::new();
+    for w in osm.ways.iter() {
+        let (Some(name), Some(h), Some(sw)) = (tag(&w.tags, "name"), tag(&w.tags, "highway"), tag(&w.tags, "sidewalk")) else { continue };
+        let e = street_walk.entry((name.to_string(), h.to_string())).or_insert_with(|| Some(sw.to_string()));
+        if e.as_deref() != Some(sw) {
+            *e = None;
+        }
+    }
     for w in &osm.ways {
         let line = pj(&w.geom);
         if line.len() < 2 {
@@ -883,12 +970,52 @@ pub fn build_map(name: &str, osm: &Osm, proj: &Projection, region: &str, attribu
             Linear::Railway(wd) => (&mut m.railways, wd, &mut rep.railways),
         };
         let service = matches!(lin, Linear::ServiceRoad(_));
+        let t = &w.tags;
+        let unlit = is(t, "lit", &["no", "disused"]);
+        let unpaved = is(t, "highway", &["track"])
+            || is(t, "surface", &["unpaved", "gravel", "fine_gravel", "dirt", "ground", "grass", "earth", "compacted", "sand", "mud", "pebblestone", "woodchips", "grass_paver"])
+            || is(t, "tracktype", &["grade2", "grade3", "grade4", "grade5"]);
+        // Sidewalks as mapped: none (`no`, `none`, or `separate`: drawn as its own footway), one side, both. Untagged, a
+        // public road has them and a service road, track or unpaved way does not (Duesseldorf audit: a forest lane
+        // tagged `sidewalk=no` and two gravel tracks drawn with 1.8 m sidewalks).
+        let side = |k: &str| tag(t, k).map(|v| !matches!(v, "no" | "none" | "separate"));
+        let street_tag = match (tag(t, "name"), tag(t, "highway")) {
+            (Some(n), Some(h)) => street_walk.get(&(n.to_string(), h.to_string())).cloned().flatten(),
+            _ => None,
+        };
+        let sides = match (tag(t, "sidewalk").or(street_tag.as_deref()), side("sidewalk:left").or(side("sidewalk:both")), side("sidewalk:right").or(side("sidewalk:both"))) {
+            (Some("no" | "none" | "separate"), _, _) => Some((false, false)),
+            (Some("left"), _, _) => Some((true, false)),
+            (Some("right"), _, _) => Some((false, true)),
+            (Some("both" | "yes"), _, _) => Some((true, true)),
+            (_, l, r) if l.is_some() || r.is_some() => Some((l.unwrap_or(false), r.unwrap_or(false))),
+            _ => None,
+        };
         for p in pieces {
             let mut way = Way::new(p.iter().map(|&q| v2(q)).collect(), width as f32);
             way.service = service;
+            way.unlit = unlit;
+            // A bridge path (footbridge over rails or a road) stands on its deck: OSM's `layer` at about 5 m a level
+            // until the elevation survey measures it (`real::measure_bridges`).
+            if matches!(lin, Linear::Path(_)) && is(t, "bridge", &["yes", "viaduct", "boardwalk", "suspension", "movable"]) {
+                let layer = tag(t, "layer").and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
+                if layer >= 1.0 {
+                    way.deck_m = (layer * 5.0).clamp(3.0, 20.0);
+                }
+            }
+            way.lit = is(t, "lit", &["yes", "24/7", "automatic", "limited", "interval", "sunset-sunrise"]);
+            way.unpaved = unpaved;
             // An alley is a lane between back fences: no sidewalks.
             if matches!(lin, Linear::Alley(_)) {
                 way.walk_m = 0.0;
+            }
+            match sides {
+                Some((false, false)) => way.walk_m = 0.0,
+                Some((true, false)) => way.walk_sides = sim::map::WalkSides::Left,
+                Some((false, true)) => way.walk_sides = sim::map::WalkSides::Right,
+                Some(_) => {}
+                None if service || unpaved => way.walk_m = 0.0,
+                None => {}
             }
             target.push(way);
             *counter += 1;

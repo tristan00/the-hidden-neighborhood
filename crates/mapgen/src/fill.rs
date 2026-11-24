@@ -82,7 +82,8 @@ pub fn privacy_fenced_at(lat: f64, lon: f64) -> bool {
     (25.8..37.0).contains(&lat) && (-103.0..-93.5).contains(&lon) && !desert_at(lat, lon)
 }
 
-/// Whether garden boundaries at (lat, lon) are mostly hedges: Danish and south Scandinavian villa districts.
+/// Whether garden boundaries at (lat, lon) are mostly hedges: Danish and south Scandinavian villa districts. (A prior
+/// for lines no survey measures; where a dense cloud covers the place, it decides.)
 pub fn hedged_at(lat: f64, lon: f64) -> bool {
     let denmark = (54.5..57.9).contains(&lat) && (8.0..15.3).contains(&lon);
     let south_scandinavia = (55.3..61.0).contains(&lat) && (5.0..19.0).contains(&lon);
@@ -95,7 +96,8 @@ pub fn walled_at(lat: f64, lon: f64) -> bool {
     let france = (42.3..51.1).contains(&lat) && (-4.9..7.7).contains(&lon) && !(lat > 50.5 && lon > 2.4) && !(lat > 47.6 && lon > 7.3);
     let iberia = (36.0..43.8).contains(&lat) && (-9.6..3.4).contains(&lon);
     let italy = (36.6..46.6).contains(&lat) && (6.6..18.6).contains(&lon) && !(lat > 45.8 && lon < 10.5 && lon > 8.0 && lat > 46.0);
-    france || iberia || italy || desert_at(lat, lon)
+    // The boxes are coarse: Switzerland, inside the French and Italian ones, is a country of its own.
+    ((france || italy) && !crate::swiss::covers(lat, lon)) || iberia || desert_at(lat, lon)
 }
 
 /// The desert Southwest of the US (Arizona, Nevada, New Mexico, inland southern California, El Paso): back yards are
@@ -497,6 +499,29 @@ impl Filler<'_> {
                 self.flush_run(&mut run, run_mat, lot_h);
                 continue;
             };
+            // A dense cloud (6+ returns per square metre, a point survey) sees every boundary: the line is bounded where,
+            // and only where, the cloud shows something standing on it, as a hedge where that is vegetation (Bern: whole
+            // lot edges drawn as hedges for a hedge along a third of them; generated fences on lines it shows open).
+            if let Some(g) = self.opts.lidar.filter(|g| g.density >= 6.0 && !g.raster) {
+                self.flush_run(&mut run, run_mat, lot_h);
+                for (p, q, h, hedge) in covered_runs(g, pt(a2), pt(b2)) {
+                    let mat = if hedge {
+                        FenceMaterial::Hedge
+                    } else if self.walled_lots() && h >= 1.45 {
+                        FenceMaterial::Stone
+                    } else if h >= 1.45 {
+                        FenceMaterial::Wood
+                    } else {
+                        lot_material
+                    };
+                    self.push_fence(&[fp(p), fp(q)], mat, h.clamp(0.8, 2.4));
+                    if let Some(f) = self.m.fences.last_mut() {
+                        f.source = Source::Lidar;
+                    }
+                    self.rep.measured_lot_fences += 1;
+                }
+                continue;
+            }
             let dir = ((b2.0 - a2.0) / len, (b2.1 - a2.1) / len);
             // A measured wall or fence running alongside this line a few metres inside the lot is the real boundary
             // (a parcel drawn past a back wall onto the verge of the street behind): no second fence out on the line.
@@ -541,13 +566,13 @@ impl Filler<'_> {
             }
             let hedge_p = if self.opts.hedged { 0.7 } else { (self.st.hedge + 0.35 * leafy).min(0.45) };
             let mat = match seen {
-                Some(l) if !l.thin => FenceMaterial::Hedge,
+                Some(l) if !l.thin || l.hedge => FenceMaterial::Hedge,
                 Some(l) if self.walled_lots() => if l.height >= 1.45 { FenceMaterial::Stone } else { lot_material },
                 Some(l) => if l.height >= 1.45 { FenceMaterial::Wood } else { lot_material },
                 None => if self.chance(hedge_p) { FenceMaterial::Hedge } else { lot_material },
             };
-            if let Some(l) = seen.filter(|l| l.thin && mat != FenceMaterial::Hedge) {
-                // A measured fence stands alone at its own height.
+            if let Some(l) = seen.filter(|l| (l.thin && mat != FenceMaterial::Hedge) || l.hedge) {
+                // A measured fence (or a hedge the survey classes) stands alone at its own height.
                 self.flush_run(&mut run, run_mat, lot_h);
                 self.push_fence(&[a2, b2], mat, l.height.clamp(1.0, 2.4));
                 if let Some(f) = self.m.fences.last_mut() {
@@ -1037,12 +1062,16 @@ impl Filler<'_> {
         for w in &roads {
             let off = w.width as f64 / 2.0;
             let first = self.range(2.0, sp);
-            // A parking aisle or private drive is lit, if at all, by the lot's own lights: no street lamps.
-            if !w.service {
+            // A parking aisle or private drive is lit, if at all, by the lot's own lights; an unlit way has none.
+            if !w.service && !w.unlit {
                 self.along(w, sp, first, off + 1.2, true, PropKind::Streetlamp, 12.0, 1.0);
             }
-            let first = self.range(1.0, 28.0);
-            self.along(w, 28.0, first, off - 0.2, true, PropKind::Drain, 0.0, 1.0);
+            // Drains sit in a kerb: none on a gravel or dirt way, nor on a road with no sidewalk (it drains to its verge
+            // or ditch: Duesseldorf's forest lane and service tracks).
+            if !w.unpaved && w.walk_m > 0.0 {
+                let first = self.range(1.0, 28.0);
+                self.along(w, 28.0, first, off - 0.2, true, PropKind::Drain, 0.0, 1.0);
+            }
         }
         for w in roads.iter().filter(|w| w.width >= 5.0 && !self.opts.observed) {
             let first = self.range(3.0, 18.0);
@@ -1050,11 +1079,21 @@ impl Filler<'_> {
         }
         for w in &alleys {
             let first = self.range(3.0, 20.0);
-            self.along(w, 45.0, first, w.width as f64 / 2.0 + 0.8, true, PropKind::Streetlamp, 12.0, 1.0);
-            let first = self.range(2.0, 30.0);
-            self.along(w, 40.0, first, 0.0, false, PropKind::Drain, 0.0, 1.0);
+            if !w.unlit {
+                self.along(w, 45.0, first, w.width as f64 / 2.0 + 0.8, true, PropKind::Streetlamp, 12.0, 1.0);
+            }
+            if !w.unpaved {
+                let first = self.range(2.0, 30.0);
+                self.along(w, 40.0, first, 0.0, false, PropKind::Drain, 0.0, 1.0);
+            }
         }
-        for w in paths.iter().filter(|w| w.width >= 2.0) {
+        // Paths are lit in parks and streets, not through woods or fields, nor where mapped unlit or unpaved.
+        let rural = |m: &MapData, w: &Way| {
+            let mid = w.points[w.points.len() / 2];
+            m.areas.iter().any(|a| matches!(a.kind, AreaKind::Wood | AreaKind::Field) && sim::map::point_in_polygon(mid, &a.polygon))
+        };
+        let lit_paths: Vec<Way> = paths.iter().filter(|w| w.lit || (w.width >= 2.0 && !w.unlit && !w.unpaved && !rural(self.m, w))).cloned().collect();
+        for w in &lit_paths {
             let first = self.range(5.0, 30.0);
             self.along(w, 55.0, first, w.width as f64 / 2.0 + 0.8, true, PropKind::Streetlamp, 25.0, 0.8);
         }
@@ -1078,6 +1117,15 @@ impl Filler<'_> {
     }
 
     fn parks(&mut self) {
+        // A wood nothing observed (no photo, no elevation survey) is still a wood: trees about 8 m apart (a broadleaved
+        // forest's 150-160 tops a hectare), not open ground (Duesseldorf: 2.9 ha of forest with 5 trees).
+        if !self.opts.observed && self.opts.lidar.is_none() {
+            let woods: Vec<Vec<Pt>> = self.m.areas.iter().filter(|a| a.kind == AreaKind::Wood).map(|a| a.polygon.iter().map(|&v| fp(v)).collect()).collect();
+            for poly in woods {
+                let area = poly_area(&poly);
+                self.scatter(&poly, PropKind::Tree, ((area / 64.0) as usize).min(2500), 3.0);
+            }
+        }
         let parks: Vec<Vec<Pt>> =
             self.m.areas.iter().filter(|a| a.kind == AreaKind::Park).map(|a| a.polygon.iter().map(|&v| fp(v)).collect()).collect();
         for poly in parks {
@@ -1110,16 +1158,18 @@ pub fn fill(m: &mut MapData, seed: u64) -> FillReport {
 /// within 0.5 m of it: a fence, wall or hedge.
 /// What a dense enough cloud shows along a lot line.
 #[derive(Clone, Copy, Debug)]
-struct LidarLine {
+pub(crate) struct LidarLine {
     /// A thin line (returns on the line, few 1.25 m to either side): a fence or wall, not a shrub mass.
-    thin: bool,
+    pub thin: bool,
     /// Median height of the fence-height returns on the line.
-    height: f32,
+    pub height: f32,
+    /// The survey classes most of the line's returns vegetation: a hedge (`Grids::veg_classed` surveys only).
+    pub hedge: bool,
 }
 
 /// Fence-height returns (0.9-2.8 m) on at least a third of the line: what stands there. `None` where the line shows
 /// nothing, or the cloud is too sparse (under 2 returns per square metre) to say.
-fn lidar_line(g: &crate::lidar::Grids, a: Vec2, b: Vec2) -> Option<LidarLine> {
+pub(crate) fn lidar_line(g: &crate::lidar::Grids, a: Vec2, b: Vec2) -> Option<LidarLine> {
     if g.density < 2.0 || g.raster {
         return None;
     }
@@ -1131,7 +1181,15 @@ fn lidar_line(g: &crate::lidar::Grids, a: Vec2, b: Vec2) -> Option<LidarLine> {
     for k in 0..=n {
         let t = k as f32 / n as f32;
         let (x, y) = (a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
-        let here = [-0.25f32, 0.0, 0.25].iter().filter_map(|&o| g.ndsm_at(x + nx * o, y + ny * o)).filter(|h| band(*h)).fold(None, |m: Option<f32>, h| Some(m.map_or(h, |m| m.max(h))));
+        // The surface at fence height, over a cell that holds returns at that height (not a terrace step or a
+        // retaining wall the terrain model smooths: Bern's sloping gardens gave "hedges" with no return near them).
+        let stands = |px: f32, py: f32| g.cell_of(px, py).is_some_and(|c| g.band_n[c] > 0);
+        let here = [-0.25f32, 0.0, 0.25]
+            .iter()
+            .filter(|&&o| stands(x + nx * o, y + ny * o))
+            .filter_map(|&o| g.ndsm_at(x + nx * o, y + ny * o))
+            .filter(|h| band(*h))
+            .fold(None, |m: Option<f32>, h| Some(m.map_or(h, |m| m.max(h))));
         if let Some(h) = here {
             on += 1;
             hs.push(h);
@@ -1144,7 +1202,65 @@ fn lidar_line(g: &crate::lidar::Grids, a: Vec2, b: Vec2) -> Option<LidarLine> {
     }
     hs.sort_by(|p, q| p.total_cmp(q));
     let side_share = side as f32 / (2 * (n + 1)) as f32;
-    Some(LidarLine { thin: share > side_share, height: hs[hs.len() / 2] })
+    let hedge = g.veg_share_along(a, b, 0.6).is_some_and(|v| v >= 0.5);
+    Some(LidarLine { thin: share > side_share, height: hs[hs.len() / 2], hedge })
+}
+
+/// The stretches of segment a-b (2 m or more, gaps under 1 m bridged) where the cloud shows something standing at
+/// fence height on the line (returns 0.6-2.8 m up in the cell, the surface 0.9-2.8 m up within 0.25 m), each with its
+/// median height and whether it is a hedge (vegetation by class where the survey classes it, else a wide mass).
+pub(crate) fn covered_runs(g: &crate::lidar::Grids, a: Vec2, b: Vec2) -> Vec<(Vec2, Vec2, f32, bool)> {
+    let len = (b.x - a.x).hypot(b.y - a.y);
+    if len < 2.0 {
+        return Vec::new();
+    }
+    let n = (len / 0.5).ceil().max(1.0) as usize;
+    let (nx, ny) = (-(b.y - a.y) / len, (b.x - a.x) / len);
+    let at = |t: f32| Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+    let height: Vec<Option<f32>> = (0..=n)
+        .map(|k| {
+            let p = at(k as f32 / n as f32);
+            [-0.25f32, 0.0, 0.25]
+                .iter()
+                .filter_map(|&o| g.cell_of(p.x + nx * o, p.y + ny * o).filter(|&c| g.band_n[c] > 0))
+                .map(|c| g.ndsm[c])
+                .filter(|h| (0.9..=2.8).contains(h))
+                .fold(None, |m: Option<f32>, h| Some(m.map_or(h, |m| m.max(h))))
+        })
+        .collect();
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k <= n {
+        if height[k].is_none() {
+            k += 1;
+            continue;
+        }
+        let start = k;
+        let mut end = k;
+        let mut j = k + 1;
+        while j <= n {
+            if height[j].is_some() {
+                end = j;
+            } else if j - end > 2 {
+                break;
+            }
+            j += 1;
+        }
+        let (t0, t1) = (start as f32 / n as f32, end as f32 / n as f32);
+        if (t1 - t0) * len >= 2.0 {
+            let mut hs: Vec<f32> = height[start..=end].iter().flatten().copied().collect();
+            hs.sort_by(|x, y| x.total_cmp(y));
+            let (p, q) = (at(t0), at(t1));
+            // Vegetation by class where the survey classes it, else a mass as wide beside the line as on it.
+            let hedge = match g.veg_share_along(p, q, 0.6) {
+                Some(v) => v >= 0.5,
+                None => lidar_line(g, p, q).is_some_and(|l| !l.thin),
+            };
+            out.push((p, q, hs[hs.len() / 2], hedge));
+        }
+        k = end + 1;
+    }
+    out
 }
 
 #[allow(dead_code)]

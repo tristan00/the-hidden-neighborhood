@@ -310,14 +310,16 @@ pub fn longest_edge_dir(poly: &[Vec2]) -> Vec2 {
 }
 
 /// The pitched roof a building gets, if any. A measured or tagged shape (`b.roof.shape`) is used as given, on
-/// any footprint; `Auto` gives houses, garages, sheds and restaurants with a rectangular footprint a gable, and
-/// everything else a flat roof at `height`.
+/// any footprint; `Auto` gives houses a gable (over the rectangle along the longest wall when the footprint has bays
+/// or offsets: a house is pitched whatever its plan, Bern audit), garages, sheds and restaurants with a rectangular
+/// footprint a gable, and everything else a flat roof at `height`.
 pub fn pitched_roof(b: &Building) -> Option<PitchedRoof> {
     let form = match b.roof.shape {
         RoofShape::Flat => return None,
         RoofShape::Gabled => RoofForm::Gable,
         RoofShape::Hipped => RoofForm::Hip,
         RoofShape::Skillion => RoofForm::Skillion,
+        RoofShape::Auto if b.kind == BuildingKind::House && b.footprint.len() >= 3 && !is_rectangle(&b.footprint) => RoofForm::Gable,
         RoofShape::Auto => {
             let pitched = matches!(b.kind, BuildingKind::House | BuildingKind::Garage | BuildingKind::Shed | BuildingKind::Restaurant)
                 && is_rectangle(&b.footprint);
@@ -580,6 +582,13 @@ impl MapData {
                         let walk = w.walk_on(left);
                         if lat >= walk0 - 1e-4 && lat <= walk0 + walk && walk > 0.0 {
                             raise(PAVEMENT_TOP, SurfaceKind::Pavement);
+                        }
+                    }
+                    WayKind::Path if w.deck_m > 0.0 => {
+                        // A bridge: its deck, with a railing's width either side.
+                        if lat <= w.width * 0.5 + 0.1 {
+                            let h = w.deck_height(w.along_to(seg as usize) + s);
+                            raise(h.max(PATH_TOP), if h > PATH_TOP { SurfaceKind::Deck } else { SurfaceKind::Path });
                         }
                     }
                     WayKind::Path => {

@@ -104,6 +104,20 @@ pub fn add_roof_homes(osm: &mut Osm, g: &Grids, proj: &Projection, region: &str,
             }
         }
     }
+    // A flat-topped block on a railway is rolling stock (wagons on a siding: Duesseldorf's Eller yard gave six 27 m2
+    // "garages" 10 m apart), not a building: no roof home within 4 m of a track or on railway land.
+    let rail = |t: &crate::osm::Tags| t.get("railway").is_some_and(|v| matches!(v.as_str(), "rail" | "light_rail" | "tram" | "narrow_gauge" | "subway" | "siding" | "yard"));
+    let tracks: Vec<Vec<Vec2>> = osm.ways.iter().filter(|w| rail(&w.tags)).map(|w| w.geom.iter().map(to_local).collect()).collect();
+    let rail_land: Vec<Vec<Vec2>> = osm.ways.iter().filter(|w| w.tags.get("landuse").is_some_and(|v| v == "railway") && w.geom.len() >= 4).map(|w| w.geom.iter().map(to_local).collect()).collect();
+    if !tracks.is_empty() || !rail_land.is_empty() {
+        for c in 0..covered.len() {
+            if covered[c] {
+                continue;
+            }
+            let p = g.centre(c);
+            covered[c] = tracks.iter().any(|t| t.windows(2).any(|s| dist_seg(p, s[0], s[1]) < 4.0)) || rail_land.iter().any(|r| inside(p, r));
+        }
+    }
     // On a raster surface model a smooth tree crown reads as roof: cells the photo shows as plants are not roof.
     let roof: Vec<bool> = (0..n).map(|c| g.building[c] && g.ndsm[c] > 2.2 && !veg.is_some_and(|v| v[c])).collect();
     // Roof blocks: 4-connected components.

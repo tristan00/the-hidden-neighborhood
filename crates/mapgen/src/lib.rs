@@ -14,11 +14,13 @@ pub mod aerial;
 pub mod atp;
 pub mod bays;
 pub mod brands;
+pub mod borders;
 pub mod build;
 pub mod city_points;
 pub mod fr_buildings;
 pub mod compare;
 pub mod covariates;
+pub mod de;
 pub mod detect;
 pub mod detect_fine;
 pub mod elevation;
@@ -50,6 +52,7 @@ pub mod real;
 pub mod roof_homes;
 pub mod region;
 pub mod streets;
+pub mod swiss;
 pub mod survey;
 pub mod survey_stats;
 pub mod street_furniture;
@@ -158,7 +161,7 @@ pub fn build_from_overpass_json_places(
         Some(t) => Some(brands::parse_pois(t).map_err(MapgenError::Parse)?),
         None => None,
     };
-    build_from_sources(name, lat, lon, size, seed, &Sources { overpass: json, parcels: None, aerial: None, lidar: None, fine: None, places: places.as_deref(), buildings: None, street_points: None, fr_buildings: None })
+    build_from_sources(name, lat, lon, size, seed, &Sources { overpass: json, parcels: None, aerial: None, lidar: None, fine: None, places: places.as_deref(), buildings: None, street_points: None, fr_buildings: None, ch: None, de: None })
         .map(|(m, r)| (m, r.build, r.fill))
 }
 
@@ -182,6 +185,10 @@ pub struct Sources<'a> {
     pub street_points: Option<&'a [(sim::map::PropKind, osm::LatLon)]>,
     /// France's building register (BD TOPO): walls, roofs, storeys, use ([`fr_buildings`]).
     pub fr_buildings: Option<&'a [fr_buildings::FrBuilding]>,
+    /// Switzerland's cadastral survey and building register ([`swiss`]).
+    pub ch: Option<&'a swiss::Registers>,
+    /// Germany's cadastre (ALKIS vereinfacht: buildings with their function, land use) ([`de`]).
+    pub de: Option<&'a de::Registers>,
 }
 
 /// What each stage of [`build_from_sources`] did.
@@ -248,11 +255,20 @@ fn stages(name: &str, lat: f64, lon: f64, size: f64, seed: u64, src: &Sources, s
         return Err(MapgenError::BadPlace(format!("lat/lon out of range: {lat}, {lon}")));
     }
     let mut osm = osm::parse(src.overpass).map_err(MapgenError::Parse)?;
+    // Switzerland: the register's classes on OSM's buildings, then the survey's buildings OSM lacks (before
+    // Overture's, which here are OSM's own).
+    let ch = src.ch.map(|r| swiss::apply_to_osm(&mut osm, r)).unwrap_or_default();
+    let av_added = src.ch.map_or(0, |r| overture::add_missing_buildings(&mut osm, &swiss::footprints(r)));
+    // Germany: the cadastre's building functions and land use on the import, its buildings OSM lacks.
+    let de_rep = src.de.map(|r| de::apply_to_osm(&mut osm, r)).unwrap_or_default();
+    let alkis_added = src.de.map_or(0, |r| overture::add_missing_buildings(&mut osm, &de::footprints(r)));
     let overture_added = src.buildings.map_or(0, |fps| overture::add_missing_buildings(&mut osm, fps));
     let proj = build::Projection::with_size(lat, lon, size);
     // Roofs the elevation survey shows that neither OSM nor Overture has: buildings from the survey.
+    // Not where a cadastre outlines every building (the Swiss AV, German ALKIS): the cloud's roofs add nothing there.
     let roof_homes = src
         .lidar
+        .filter(|_| src.ch.is_none() && src.de.is_none())
         .map(|c| {
             let g = lidar::Grids::new(c);
             let veg = src.aerial.filter(|a| c.raster && (a.size - size).abs() < 0.5).map(|a| detect::veg_cells(&g, a));
@@ -262,6 +278,12 @@ fn stages(name: &str, lat: f64, lon: f64, size: f64, seed: u64, src: &Sources, s
     let mut attribution = OSM_ATTRIBUTION.to_string();
     if overture_added > 0 {
         attribution.push_str("; buildings OSM lacks: Overture Maps Foundation (ODbL; ML footprints from Microsoft and Google)");
+    }
+    if src.ch.is_some() {
+        attribution.push_str("; buildings, pools and building classes: Amtliche Vermessung (geodienste.ch) and GWR (Federal Statistical Office)");
+    }
+    if src.de.is_some() {
+        attribution.push_str("; buildings, parcels and land use: ALKIS, Geobasis NRW (dl-de/zero-2-0)");
     }
     if roof_homes.buildings > 0 {
         attribution.push_str("; buildings no map has: outlined from the elevation survey's roofs");
@@ -282,6 +304,9 @@ fn stages(name: &str, lat: f64, lon: f64, size: f64, seed: u64, src: &Sources, s
     if let Some(c) = src.lidar {
         match elevation::PROVIDERS.iter().find(|p| p.name == c.work_unit) {
             Some(p) => attribution.push_str(&format!("; roofs, trees and fences from {}", p.attribution)),
+            None if c.work_unit == "IGN_LiDAR_HD" => attribution.push_str("; roofs, trees and fences from IGN LiDAR HD (Licence Ouverte 2.0)"),
+            None if c.work_unit == "swissSURFACE3D" => attribution.push_str("; roofs, trees and fences from swissSURFACE3D, swisstopo (Open Government Data)"),
+            None if c.work_unit == "NRW_3D_Messdaten" => attribution.push_str("; roofs, trees and fences from 3D-Messdaten, Geobasis NRW (dl-de/zero-2-0)"),
             None => attribution.push_str("; roofs, trees and fences from USGS 3DEP LiDAR (public domain)"),
         }
     }
@@ -301,6 +326,10 @@ fn stages(name: &str, lat: f64, lon: f64, size: f64, seed: u64, src: &Sources, s
     }
     let mut rr = real::RealReport::default();
     rr.duplicate_buildings = duplicates;
+    rr.ch = ch;
+    rr.ch_buildings_added = av_added;
+    rr.de = de_rep;
+    rr.de_buildings_added = alkis_added;
     if let Some(p) = src.parcels {
         real::apply_lots(&mut map, p, &proj, &report.height_tagged, &mut rr);
         if let Some(c) = src.lidar {
@@ -311,8 +340,16 @@ fn stages(name: &str, lat: f64, lon: f64, size: f64, seed: u64, src: &Sources, s
             let n = map.lots.len();
             rr.fr = fr_buildings::apply(&mut map, fr, &proj, n);
         }
+        if let Some(ch) = src.ch {
+            let n = map.lots.len();
+            rr.ch_lots_not_homes = swiss::mark_lots(&mut map, ch, &proj, n);
+        }
         // Townhouse rows OSM maps as one footprint: one building per home (before LiDAR, so each gets its own roof).
-        rr.split = real::split_rows(&mut map, &mut report.height_tagged);
+        // Not where a cadastral survey outlines every building, each unit of a row its own (the Swiss AV): there a
+        // footprint is one building, though it may span parcel lines (Bern: #97 and #100 cut into three "terraces").
+        if src.ch.is_none() {
+            rr.split = real::split_rows(&mut map, &mut report.height_tagged);
+        }
         rr.halves_joined = real::join_home_halves(&mut map);
     }
     let real_lots = map.lots.len();
@@ -364,7 +401,7 @@ pub fn build_from_sources(name: &str, lat: f64, lon: f64, size: f64, seed: u64, 
     fill::drop_fences_in_hedges(&mut map);
     fill::open_driveways(&mut map);
     fill::cut_fences_in_buildings(&mut map);
-    lots::front_boundaries(&mut map, seed);
+    lots::front_boundaries_with(&mut map, seed, grids.as_ref());
     passages::open_passages(&mut map);
     passages::open_houses(&mut map);
     brands::add_dumpsters(&mut map, &mut br);

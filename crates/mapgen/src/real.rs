@@ -21,6 +21,13 @@ pub struct RealReport {
     pub aerial_date: String,
     /// What France's building register set (walls, roofs, lots that hold no home).
     pub fr: crate::fr_buildings::FrReport,
+    /// Switzerland's registers on the import, and the survey's buildings added.
+    pub ch: crate::swiss::ChReport,
+    pub ch_buildings_added: usize,
+    /// Germany's cadastre on the import, and its buildings added.
+    pub de: crate::de::DeReport,
+    pub de_buildings_added: usize,
+    pub ch_lots_not_homes: usize,
     /// Shift applied to the parcel lots to put their lines on the LiDAR's fences (metres east, north).
     pub lot_shift_m: (f32, f32),
     /// Buildings whose roof material (clay tile or not) comes from the photo's roof colour.
@@ -76,6 +83,12 @@ pub struct RealReport {
     /// LiDAR fence lines dropped because they run through a field (tree or vine rows).
     pub lidar_field_lines_dropped: usize,
     pub lidar_decks_added: usize,
+    /// Mapped (OSM) fences given the height the cloud measures along them.
+    pub osm_fence_heights: usize,
+    /// Bridge paths given the deck height the cloud measures.
+    pub bridges_measured: usize,
+    /// The eave height parting one-storey homes from two-storey ones here (`lidar::storey_cut`).
+    pub storey_cut_m: f32,
     /// Round raised platforms over water in the photo, made above-ground pools.
     pub lidar_above_ground_pools: usize,
     /// LiDAR platforms the newer photo shows as lawn (taken down since the flight).
@@ -278,6 +291,14 @@ pub fn apply_aerial(m: &mut MapData, a: &Aerial, fine: Option<&Aerial>, tile_cou
                 o.kind = YardKind::Driveway;
             }
         }
+        // A drive is for a car: it reaches a road or alley (within a metre of its kerb, sidewalk and verge). Paving the
+        // photo found touching a footpath or a railway is a patio or a path (Bern: 58 "driveways" against about 17).
+        if o.kind == YardKind::Driveway {
+            let reaches = m.roads.iter().chain(&m.alleys).any(|w| o.outline.iter().any(|p| sim::map::dist_to_way(*p, w) <= w.width * 0.5 + w.verge_m + w.walk_m + 1.0));
+            if !reaches {
+                o.kind = YardKind::Patio;
+            }
+        }
     }
     for o in d.objects {
         let c = centroid(&o.outline);
@@ -412,6 +433,8 @@ pub fn apply_lidar(m: &mut MapData, cloud: &crate::lidar::Cloud, height_tagged: 
         let c = centroid(&b.footprint);
         m.lots.iter().find(|l| inside(c, &l.outline)).map_or(0.0, |l| l.storeys)
     }).collect();
+    // Measured eaves, given storeys once every roof is fitted (the place's own eaves set where one storey ends).
+    let mut eaves: Vec<(usize, f32)> = Vec::new();
     for (bi, b) in m.buildings.iter_mut().enumerate() {
         // A roof the classifier put in vegetation leaves little building mask under the footprint; its fit still counts
         // when it has the shape of a house (a low eave, a modest rise), not of a canopy.
@@ -482,9 +505,15 @@ pub fn apply_lidar(m: &mut MapData, cloud: &crate::lidar::Cloud, height_tagged: 
         }
         b.roof.source = Source::Lidar;
         if lot_storeys.get(bi).copied().unwrap_or(0.0) <= 0.0 && !matches!(b.kind, BuildingKind::Shed | BuildingKind::Garage) {
-            b.storeys = crate::lidar::storeys_from_eave(eave);
+            eaves.push((bi, eave));
             rep.lidar_storeys += 1;
         }
+    }
+    let home_eaves: Vec<f32> = eaves.iter().filter(|(bi, _)| matches!(m.buildings[*bi].kind, BuildingKind::House | BuildingKind::Terrace | BuildingKind::Apartments)).map(|(_, e)| *e).collect();
+    let cut = lidar::storey_cut(&home_eaves);
+    rep.storey_cut_m = cut;
+    for (bi, e) in eaves {
+        m.buildings[bi].storeys = lidar::storeys_from_eave_cut(e, cut);
     }
     // Trees: where the cloud covers, its tops are the tree list. A photographed crown sits up to ~5 m off its trunk
     // (lean, leaf-on against leaf-off), so each top takes the nearest photo crown within a lean-sized radius (for the
@@ -688,6 +717,8 @@ pub fn apply_lidar(m: &mut MapData, cloud: &crate::lidar::Cloud, height_tagged: 
     }
     add_lidar_outbuildings(m, &g, classes, photo_newer, rep);
     rep.lidar_wood_areas = add_lidar_woods(m, &g);
+    rep.osm_fence_heights = measure_mapped_fences(m, &g);
+    rep.bridges_measured = measure_bridges(m, &g);
     g
 }
 
@@ -874,7 +905,9 @@ fn add_lidar_outbuildings(m: &mut MapData, g: &crate::lidar::Grids, classes: Opt
     for comp in sheds {
         let (poly, z) = rect(&comp);
         let c = centroid(&poly);
-        if !poly.iter().all(inb) || inside(m.spawn, &poly) || m.buildings.iter().any(|b| inside(c, &b.footprint) || b.footprint.iter().any(|q| inside(*q, &poly))) {
+        if !poly.iter().all(inb) || inside(m.spawn, &poly) || m.buildings.iter().any(|b| inside(c, &b.footprint) || b.footprint.iter().any(|q| inside(*q, &poly))) || share_on_buildings(m, &poly) > 0.25
+            // Wagons on a siding are flat 3 m roofs too (Duesseldorf's Eller yard): nothing within 4 m of a track.
+            || m.railways.iter().any(|w| sim::map::dist_to_way(c, w) <= w.width * 0.5 + 4.0) {
             continue;
         }
         let area = sim::map::signed_area(&poly).abs();
@@ -1027,7 +1060,24 @@ fn upper_core_eave(g: &crate::lidar::Grids, fp: &[Vec2], eave: f32) -> Option<f3
     let walled = edge >= 8 && (steps as f32) >= 0.3 * edge as f32;
     let mut inner: Vec<f32> = set.iter().copied().filter(|&c| sim::map::dist_to_boundary(fp, g.centre(c)) >= 1.5 && inside(g.centre(c), fp)).map(|c| g.ndsm[c]).collect();
     inner.sort_by(|a, b| a.total_cmp(b));
-    let skirt = inner.len() >= 30 && inner[inner.len() / 2] >= eave + 2.5;
+    // The rise must be a step, not a steep roof's slope (Bern: one storey under 45-55 degree roofs, whose middles stand
+    // 3-5 m over the eave): along the cells 0.5 m apart inward from the edge, the median climbs 2 m or more within 1 m.
+    let band = |lo: f32, hi: f32| -> Option<f32> {
+        let mut v: Vec<f32> = set
+            .iter()
+            .copied()
+            .filter(|&c| inside(g.centre(c), fp) && (lo..hi).contains(&sim::map::dist_to_boundary(fp, g.centre(c))))
+            .map(|c| g.ndsm[c])
+            .collect();
+        if v.len() < 6 {
+            return None;
+        }
+        v.sort_by(|a, b| a.total_cmp(b));
+        Some(v[v.len() / 2])
+    };
+    let profile: Vec<Option<f32>> = (0..6).map(|k| band(k as f32 * 0.5, k as f32 * 0.5 + 0.5)).collect();
+    let stepped = profile.windows(3).any(|w| matches!((w[0], w[2]), (Some(a), Some(b)) if b - a >= 2.0));
+    let skirt = inner.len() >= 30 && inner[inner.len() / 2] >= eave + 2.5 && stepped;
     if !walled && !skirt {
         return None;
     }
@@ -1259,6 +1309,91 @@ fn in_home_lot(m: &MapData, p: Vec2) -> bool {
 
 /// Closed woods the cloud shows (canopy over 10 m on 60 % or more of a 4 m cell, in pieces of 400 m2 or more, off
 /// home lots, buildings and ways): a woodland floor instead of lawn (Atlanta: 1.5 ha drawn as lawn).
+/// A mapped fence or wall with no height of its own carries a default (1.5 m); where the cloud shows it standing along
+/// half or more of its length (returns at 0.6-3 m within 0.3 m, every 0.5 m), its height is the median measured top
+/// (Duesseldorf: a 2.0-2.1 m industrial fence drawn 1.5 m). Hedges are left: their top is the plants'. Returns how
+/// many changed. Not on a raster surface model.
+fn measure_mapped_fences(m: &mut MapData, g: &crate::lidar::Grids) -> usize {
+    if g.raster {
+        return 0;
+    }
+    let mut n = 0;
+    for f in m.fences.iter_mut().filter(|f| f.source == sim::map::Source::Osm && f.material != sim::map::FenceMaterial::Hedge) {
+        let (mut samples, mut hs) = (0usize, Vec::new());
+        for s in f.points.windows(2) {
+            let (a, b) = (s[0], s[1]);
+            let len = (b.x - a.x).hypot(b.y - a.y);
+            let k = (len / 0.5).ceil().max(1.0) as usize;
+            let nrm = if len > 1e-3 { Vec2::new(-(b.y - a.y) / len, (b.x - a.x) / len) } else { Vec2::new(0.0, 0.0) };
+            for i in 0..k {
+                let t = (i as f32 + 0.5) / k as f32;
+                let p = Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+                samples += 1;
+                let top = [-0.3f32, 0.0, 0.3]
+                    .iter()
+                    .filter_map(|&o| {
+                        let q = Vec2::new(p.x + nrm.x * o, p.y + nrm.y * o);
+                        let c = g.cell_of(q.x, q.y)?;
+                        // The surface's height where it is the fence's; under canopy the band's own top.
+                        (g.band_n[c] > 0).then(|| if (0.6..=3.0).contains(&g.ndsm[c]) { g.ndsm[c] } else { g.band_top[c] })
+                    })
+                    .filter(|h| (0.6..=3.0).contains(h))
+                    .fold(None, |m: Option<f32>, h| Some(m.map_or(h, |m| m.max(h))));
+                if let Some(h) = top {
+                    hs.push(h);
+                }
+            }
+        }
+        if samples >= 6 && hs.len() * 2 >= samples {
+            hs.sort_by(|a, b| a.total_cmp(b));
+            let h = hs[hs.len() / 2];
+            if (h - f.height).abs() > 0.3 {
+                f.height = h;
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+/// A bridge path's deck height: the median height over the ground along its middle half, where the cloud shows a
+/// deck 2-20 m up there (Duesseldorf's footbridge over the Eller yard: 6.6 m). Not on a raster surface model.
+fn measure_bridges(m: &mut MapData, g: &crate::lidar::Grids) -> usize {
+    if g.raster {
+        return 0;
+    }
+    let mut n = 0;
+    for w in m.paths.iter_mut().filter(|w| w.deck_m > 0.0) {
+        let total: f32 = w.points.windows(2).map(|s| (s[1].x - s[0].x).hypot(s[1].y - s[0].y)).sum();
+        let mut hs = Vec::new();
+        let mut along = 0.0;
+        for s in w.points.windows(2) {
+            let len = (s[1].x - s[0].x).hypot(s[1].y - s[0].y);
+            let k = (len / 0.5).ceil().max(1.0) as usize;
+            for i in 0..k {
+                let t = (i as f32 + 0.5) / k as f32;
+                let d = along + len * t;
+                if d < total * 0.25 || d > total * 0.75 {
+                    continue;
+                }
+                if let Some(h) = g.ndsm_at(s[0].x + (s[1].x - s[0].x) * t, s[0].y + (s[1].y - s[0].y) * t) {
+                    hs.push(h);
+                }
+            }
+            along += len;
+        }
+        if hs.len() >= 6 {
+            hs.sort_by(|a, b| a.total_cmp(b));
+            let h = hs[hs.len() / 2];
+            if (2.0..=20.0).contains(&h) {
+                w.deck_m = h;
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
 fn add_lidar_woods(m: &mut MapData, g: &crate::lidar::Grids) -> usize {
     if g.raster || g.density < 2.0 {
         return 0;
@@ -1301,6 +1436,30 @@ fn add_lidar_woods(m: &mut MapData, g: &crate::lidar::Grids) -> usize {
 /// Inside an orchard, vineyard or farm field.
 fn in_field(m: &MapData, p: Vec2) -> bool {
     m.areas.iter().any(|a| a.kind == AreaKind::Field && inside(p, &a.polygon))
+}
+
+/// The share of `poly` that lies on the map's buildings (0.25 m samples). A shed roof the cloud shows that is a
+/// quarter or more on a mapped building is that building's roof edge, not a shed (Bern: two "sheds" over the ends of
+/// two garages walled a pocket in, and a gate was cut through a garage); a patio cover's rectangle grazes its house.
+fn share_on_buildings(m: &MapData, poly: &[Vec2]) -> f32 {
+    let (x0, x1) = poly.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.x), b.max(p.x)));
+    let (y0, y1) = poly.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.y), b.max(p.y)));
+    let near: Vec<&Building> = m.buildings.iter().filter(|b| b.footprint.iter().any(|q| q.x > x0 - 30.0 && q.x < x1 + 30.0 && q.y > y0 - 30.0 && q.y < y1 + 30.0)).collect();
+    let (mut n, mut on) = (0usize, 0usize);
+    let mut y = y0 + 0.125;
+    while y < y1 {
+        let mut x = x0 + 0.125;
+        while x < x1 {
+            let p = Vec2::new(x, y);
+            if inside(p, poly) {
+                n += 1;
+                on += near.iter().any(|b| inside(p, &b.footprint)) as usize;
+            }
+            x += 0.25;
+        }
+        y += 0.25;
+    }
+    on as f32 / n.max(1) as f32
 }
 
 fn signed_area_abs(p: &[Vec2]) -> f32 {
