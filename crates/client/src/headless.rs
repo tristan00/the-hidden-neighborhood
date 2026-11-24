@@ -77,6 +77,10 @@ mod tests {
             shots_on: Vec::new(),
             bbox: None,
             menu_script: None,
+            dev_level: None,
+            when: None,
+            residents: 5,
+            size_given: false,
         };
         run(&s).unwrap();
         let log = replay::load_log(path.to_str().unwrap()).unwrap();

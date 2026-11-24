@@ -151,6 +151,28 @@ Every client feature is a Bevy `Plugin` in its own file, registered in `main.rs`
   orange searching, red chasing) and a hand-written note beside them. `figures(&World)` is the testable view.
 * Not here yet: incident memory per location/species and adaptive defences (bin bungee, motion lights, ...).
 
+## Dev levels: town, phase 2, scripted requirements (`sim::town`, `mapgen::gamify`, `client/devlevel/`)
+
+The process and every rule: `docs/dev_levels.md`. In short:
+
+* `mapgen::gamify::gamify(map, real_lots, &Options)` is **phase 2** of map generation (phase 1 is everything up to
+  `build_from_sources`): homes as scored properties (lot, doors, garage door, driveway, yard objects front/back), a
+  handful of residents in the best-described homes, their things (bins, beds, pots, chair; additions noted), cars kept
+  in garage/driveway/street with routes off the map and back (driving side by region), each person's week with every
+  walk's path and drive's route precomputed (role, weekday, season, sunrise/sunset), the walk and cover grids, and an
+  optional `Stage` (`GardenSit`). Returns a `sim::town::TownPlan`. CLI: `mapgen gamify LAT LON [--when ..] [--garden]`.
+  `mapgen::load_area_report` is `load_area` plus the stage reports.
+* `sim::town::Town` executes the plan one tick per 1/20 s of **real** time (no time scaling) and reacts to animals:
+  sight (focus/near/far-periphery zones, distance, size, motion, light, cover), sound (radius × hearing), awareness
+  (notice 0.35, spot 1.0), look / investigate / chase / shoo / return; commands (eat, knock over, call) and squad
+  orders (`Follow`, `Stay`, `Decoy`; perfectly obedient). Deterministic, journaled (`TownEvent`), unit-tested on a
+  hand-made garden (`town/tests.rs`). Separate from the main game's `Sim` for now.
+* Client: `urban_life --dev-level garden --place latlon:LAT,LON [--script sneak-behind|eat-front|decoy] [--headless]`
+  (`devlevel.rs`, `devlevel/script.rs`, `devlevel/view.rs`): the sandbox plus the town; `DevWorld` steps the squad's
+  drivers (`Driver::sharing`: same `World3D`) and the town in lockstep with the player's driver inside
+  `sandbox::drive_player`. A script ends in a verdict (exit 0 pass, 2 fail). Keys T eat, K knock, Z decoy, X recall,
+  B sight cones. `DEV_TRACE=1` traces headless runs.
+
 ## Survival (`sim::survival`, `sim::tuning`, `client/ui/survival.rs`)
 
 Full design notes and the tuning table: `docs/survival.md`.

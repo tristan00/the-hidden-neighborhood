@@ -306,6 +306,27 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             std::fs::write(out, png::encode_png_rgb(a.w, a.h, &a.rgb))?;
             println!("wrote {out}: {} x {} px, {:.2} m/px, NAIP {} ({})", a.w, a.h, a.m_per_px(), a.date, a.items);
         }
+        ["gamify", lat, lon, rest @ ..] => {
+            // Both phases for the square round (lat, lon): the map from every source, then the people, their homes,
+            // things, cars and weeks. `mapgen gamify LAT LON [--size M] [--when "YYYY-MM-DD HH:MM"] [--residents N]
+            // [--garden]`; prints phase 2's report.
+            let (la, lo): (f64, f64) = (lat.parse()?, lon.parse()?);
+            let opt = |k: &str| rest.iter().position(|a| *a == k).and_then(|i| rest.get(i + 1)).copied();
+            let size: f64 = opt("--size").map_or(Ok(300.0), |s| s.parse())?;
+            let when = mapgen::gamify::When::parse(opt("--when").unwrap_or("2026-05-16 14:00"))?;
+            let residents: usize = opt("--residents").map_or(Ok(5), |s| s.parse())?;
+            let stage = if rest.contains(&"--garden") { mapgen::gamify::Stage::GardenSit } else { mapgen::gamify::Stage::Life };
+            let t0 = std::time::Instant::now();
+            let (mut m, r) = mapgen::load_area_report(mapgen::square_bbox(la, lo, size), DEFAULT_SEED, &mapgen::cache_dir())?;
+            println!("phase 1: {} buildings, {} lots ({} real), {} yard objects, in {:.1} s", m.buildings.len(), m.lots.len(), r.real.lots, m.yard_objects.len(), t0.elapsed().as_secs_f64());
+            let t1 = std::time::Instant::now();
+            let o = mapgen::gamify::Options { lat: la, lon: lo, when, residents, seed: DEFAULT_SEED, stage, days: 7 };
+            let g = mapgen::gamify::gamify(&mut m, r.real.lots, &o)?;
+            println!("phase 2 in {:.1} s:", t1.elapsed().as_secs_f64());
+            for line in &g.report {
+                println!("  {line}");
+            }
+        }
         ["preview", name, out] => preview(name, out, DEFAULT_SEED)?,
         ["preview", name, out, seed] => preview(name, out, seed.parse()?)?,
         ["preview-all", dir] | ["preview-all", dir, _] => {

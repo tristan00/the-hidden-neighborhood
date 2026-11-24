@@ -1513,7 +1513,7 @@ fn extrude_profile(g: &mut Geo, prof: &[(f32, f32)], half: f32, at: &dyn Fn(f32,
 /// A parked car in the outline's frame (`u` along it, `len` x `wid`): a profiled body with a hood, a sloped
 /// windscreen, a glass cabin under a roof, a boot (or a pickup's bed, or an SUV's tall square back), four round
 /// wheels, lamps front and back. Kind and colour come from the seed and the size (long ones are pickups and SUVs).
-fn car(g: &mut Geo, cen: MapVec2, u: MapVec2, len: f32, wid: f32, seed: u32) {
+pub(crate) fn car(g: &mut Geo, cen: MapVec2, u: MapVec2, len: f32, wid: f32, seed: u32) {
     let len = len.clamp(3.6, 6.2);
     let wid = wid.clamp(1.6, 2.1);
     let v = MapVec2::new(-u.y, u.x);

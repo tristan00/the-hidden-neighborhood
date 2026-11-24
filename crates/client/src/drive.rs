@@ -102,7 +102,8 @@ pub struct Shown {
 
 #[derive(bevy::prelude::Resource)]
 pub struct Driver {
-    pub world: World3D,
+    /// The traversal world, shared with the squad's drivers (`Driver::sharing`).
+    pub world: std::sync::Arc<World3D>,
     pub roster: Vec<Member>,
     pub who: usize,
     pub body: Body,
@@ -194,7 +195,29 @@ impl Driver {
             let traits = Traits::derive(def, &w).map_err(|e| e.to_string())?;
             roster.push(Member { who: w, traits });
         }
-        let world = World3D::build(map);
+        let world = std::sync::Arc::new(World3D::build(map));
+        Driver::with_world(world, roster, who, start)
+    }
+
+    /// A driver for another animal on the same map as `other` (a squad member): the traversal world is shared, not
+    /// rebuilt.
+    pub fn sharing(other: &Driver, start: Vec2, name: Option<&str>, species: &str) -> Result<Driver, String> {
+        let db = crate::models::species_db();
+        let mut roster = other.roster.clone();
+        let who = match name.and_then(|n| roster.iter().position(|m| m.who.name.eq_ignore_ascii_case(n))) {
+            Some(i) => i,
+            None => {
+                let def = db.get(species).ok_or_else(|| format!("unknown species '{species}'"))?;
+                let w = Individual { name: format!("{} (squad)", def.name), species: species.to_string(), age: traverse::AgeStage::Adult, bcs: 5, seed: 7, size: Some(1.0) };
+                let traits = Traits::derive(def, &w).map_err(|e| e.to_string())?;
+                roster.push(Member { who: w, traits });
+                roster.len() - 1
+            }
+        };
+        Driver::with_world(other.world.clone(), roster, who, start)
+    }
+
+    fn with_world(world: std::sync::Arc<World3D>, roster: Vec<Member>, who: usize, start: Vec2) -> Result<Driver, String> {
         let body = Body::new(&world, &roster[who].traits, start).map_err(|e| e.to_string())?;
         let mut d = Driver {
             world,

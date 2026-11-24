@@ -15,6 +15,7 @@ pub mod sabotage;
 pub mod schemes;
 pub mod species;
 pub mod survival;
+pub mod town;
 pub mod tricks;
 pub mod tuning;
 

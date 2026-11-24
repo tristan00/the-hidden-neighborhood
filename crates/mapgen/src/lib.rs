@@ -27,6 +27,7 @@ pub mod elevation;
 pub mod extra_sources;
 pub mod features;
 pub mod fill;
+pub mod gamify;
 pub mod passages;
 pub mod fetch;
 pub mod gather;
@@ -578,6 +579,17 @@ pub fn load_area(bbox: (f64, f64, f64, f64), seed: u64, cache_dir: &Path) -> Res
     // Every source is tried wherever it covers the place, each on its own (see `gather.rs`).
     let g = gather::gather(lat, lon, size, cache_dir)?;
     build_from_sources(&format!("osm_{lat:.5}_{lon:.5}"), lat, lon, size, seed, &g.sources()).map(|(m, _)| m)
+}
+
+/// As [`load_area`], with what each stage did (`SourcesReport::real.lots` says how many lots are real parcels).
+pub fn load_area_report(bbox: (f64, f64, f64, f64), seed: u64, cache_dir: &Path) -> Result<(MapData, SourcesReport), MapgenError> {
+    let (lat, lon, h, w) = bbox_square(bbox);
+    if !(h.is_finite() && w.is_finite()) || (h - w).abs() > 2.0 {
+        return Err(MapgenError::BadPlace(format!("the box is not square ({h:.0} m by {w:.0} m)")));
+    }
+    let size = h.round();
+    let g = gather::gather(lat, lon, size, cache_dir)?;
+    build_from_sources(&format!("osm_{lat:.5}_{lon:.5}"), lat, lon, size, seed, &g.sources())
 }
 
 #[cfg(test)]

@@ -82,6 +82,11 @@ pub struct SandboxMap(pub MapData);
 #[derive(Resource, Clone, Copy)]
 pub struct SandboxCourse(pub Course);
 
+/// A driver built before the app (a dev level builds the player's driver with the level): `spawn_world` takes it
+/// instead of building one.
+#[derive(Resource)]
+pub struct PresetDriver(pub Option<Driver>);
+
 /// The scripted run in progress (`--script course`).
 #[derive(Resource)]
 pub struct ScriptRun {
@@ -530,6 +535,7 @@ pub(crate) fn spawn_world(
     course: Option<Res<SandboxCourse>>,
     style: Res<engine::ActiveStyle>,
     mut ledger: ResMut<engine::StyleLedger>,
+    mut preset: Option<ResMut<PresetDriver>>,
 ) {
     crate::scene::spawn_map(&mut commands, &mut meshes, &mut mats, &mut ledger, &style.0, &map.0);
     if settings.overhead {
@@ -548,7 +554,8 @@ pub(crate) fn spawn_world(
         (None, Some(c)) => Script::start(&c.0),
         (None, None) => settings.spots.first().map_or(map.0.spawn, |s| s.at),
     };
-    let mut driver = match Driver::new(&map.0, start, settings.animal.as_deref(), settings.species.data_id()) {
+    let built = preset.as_mut().and_then(|p| p.0.take()).map(Ok);
+    let mut driver = match built.unwrap_or_else(|| Driver::new(&map.0, start, settings.animal.as_deref(), settings.species.data_id())) {
         Ok(d) => d,
         Err(e) => {
             eprintln!("urban_life: sandbox: {e}");
@@ -822,6 +829,7 @@ pub fn drive_player(
     mut exit: MessageWriter<AppExit>,
     mut acc: Local<f32>,
     mut jump: Local<bool>,
+    mut dev: Option<ResMut<crate::devlevel::DevWorld>>,
 ) {
     if keys.just_pressed(KeyCode::Tab) {
         let next = driver.next_member();
@@ -866,10 +874,22 @@ pub fn drive_player(
             (_, Some(s)) if scripted => s.script.input(&mut driver, TICK),
             _ => Some(Input { jump: std::mem::take(&mut *jump), ..typed }),
         };
-        driver.tick(input.unwrap_or_default(), TICK);
+        let mut input = input.unwrap_or_default();
+        if let Some(dw) = dev.as_mut() {
+            input = dw.player_input(&mut driver, input, TICK);
+        }
+        driver.tick(input, TICK);
+        if let Some(dw) = dev.as_mut() {
+            dw.after_tick(&driver, TICK);
+        }
     }
     for line in driver.take_new_lines() {
         println!("sandbox: {line}");
+    }
+    if let Some(dw) = dev.as_mut() {
+        for line in dw.take_new_lines() {
+            println!("dev: {line}");
+        }
     }
     if let Some(s) = script.as_mut() {
         if s.script.finished && s.finished_at.is_none() {
@@ -1148,6 +1168,7 @@ fn camera(
     settings: Res<Settings>,
     driver: Res<Driver>,
     script: Option<Res<ScriptRun>>,
+    dev: Option<Res<crate::devlevel::DevWorld>>,
     probe: Option<Res<ProbeRun>>,
     mut audit: ResMut<CameraAudit>,
     mut player: Query<(&Transform, &SandboxPlayer, &mut Visibility), Without<FollowCamera>>,
@@ -1182,7 +1203,7 @@ fn camera(
         }
     }
     // A script (or probe) is steering: the view follows the animal's heading instead of the keys.
-    let steered = script.as_ref().map_or(false, |s| !s.script.finished) || probe.as_ref().map_or(false, |p| !p.probe.finished());
+    let steered = script.as_ref().map_or(false, |s| !s.script.finished) || probe.as_ref().map_or(false, |p| !p.probe.finished()) || dev.as_ref().is_some_and(|d| d.script.as_ref().is_some_and(|s| !s.finished()));
     let heading_yaw = yaw_for_heading(sp.heading);
     match view.mode {
         CamMode::Free => {

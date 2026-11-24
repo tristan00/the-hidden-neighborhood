@@ -14,6 +14,7 @@ mod audio;
 mod blueprint;
 mod camera;
 mod demo;
+mod devlevel;
 mod drive;
 mod engine;
 mod explore;
@@ -138,6 +139,13 @@ pub struct Settings {
     pub bbox: Option<(f64, f64, f64, f64)>,
     /// `--menu-script "step;step"`: drive the menu without a person (see `menu::script`), for checks.
     pub menu_script: Option<String>,
+    /// `--dev-level NAME`: a dev level (see `devlevel.rs`), built for `--place latlon:LAT,LON`.
+    pub dev_level: Option<String>,
+    /// Dev level: local date and time at the start (`--when "2026-05-16 14:00"`), how many people (`--residents`).
+    pub when: Option<String>,
+    pub residents: usize,
+    /// Whether `--size` was given (dev levels default to 300 m).
+    pub size_given: bool,
 }
 
 impl Settings {
@@ -195,6 +203,10 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         shots_on: Vec::new(),
         bbox: None,
         menu_script: None,
+        dev_level: None,
+        when: None,
+        residents: 5,
+        size_given: false,
     };
     let mut it = it.peekable();
     s.menu = it.peek().is_none();
@@ -292,6 +304,19 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
                 s.presses.push((t.parse().map_err(|_| "bad --press time")?, key));
             }
             "--animal" => s.animal = Some(val("--animal")?),
+            "--dev-level" => {
+                s.dev_level = Some(val("--dev-level")?);
+                s.sandbox = true;
+            }
+            "--when" => s.when = Some(val("--when")?),
+            "--residents" => s.residents = val("--residents")?.parse().map_err(|_| "bad --residents")?,
+            "--script" if s.dev_level.is_some() => {
+                let v = val("--script")?;
+                if !devlevel::script::NAMES.contains(&v.as_str()) {
+                    return Err(format!("--script: '{v}' is not a dev level script ({})", devlevel::script::NAMES.join(", ")));
+                }
+                s.script = Some(v);
+            }
             "--script" => {
                 let v = val("--script")?;
                 if !["course", "walk", "run", "sneak", "jump", "climb", "balance", "probe", "route", "explore"].contains(&v.as_str()) {
@@ -325,6 +350,7 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
             }
             "--heading" => s.heading = val("--heading")?.parse().map_err(|_| "bad --heading")?,
             "--size" => {
+                s.size_given = true;
                 s.size = val("--size")?.parse().map_err(|_| "bad --size")?;
                 if !(mapgen::MIN_SIZE_M as f32..=mapgen::MAX_SIZE_M as f32).contains(&s.size) {
                     return Err(format!("--size must be {}..{} metres", mapgen::MIN_SIZE_M, mapgen::MAX_SIZE_M));
@@ -344,7 +370,7 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
     {
         return Err("--free-cam, --cam, --cam-at, --route, --debug, --size, --at, --heading, --bbox, --cam-pitch, --cam-eye, --cam-yaw, --no-vsync, --style, --view, --stress, --shot, --press, --animal, --script, --spot, --reach and --shot-on only apply with --sandbox".into());
     }
-    if s.sandbox && (s.headless || s.gallery || s.replay.is_some() || s.place.is_some() || s.demo) {
+    if s.sandbox && s.dev_level.is_none() && (s.headless || s.gallery || s.replay.is_some() || s.place.is_some() || s.demo) {
         return Err("--sandbox cannot be combined with --headless, --gallery, --replay, --place or --demo".into());
     }
     match (s.script.as_deref() == Some("probe"), s.spots.is_empty()) {
@@ -423,6 +449,9 @@ fn main() -> ExitCode {
     };
     if settings.menu {
         return menu::run(&settings);
+    }
+    if settings.dev_level.is_some() {
+        return devlevel::run(settings, default());
     }
     if settings.headless {
         return match headless::run(&settings) {

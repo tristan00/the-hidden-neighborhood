@@ -1269,6 +1269,43 @@ pub fn animate_creatures(
     let _ = FRAC_PI_2;
 }
 
+/// A person's pose beyond the walk cycle (dev levels): sitting (body lowered onto a chair, legs out in front), the head
+/// turned (radians, + = to their left) and arms up (shooing).
+#[derive(Component, Default, Clone, Copy, Debug, PartialEq)]
+pub struct PersonPose {
+    pub sitting: bool,
+    pub head_yaw: f32,
+    pub arms_up: bool,
+}
+
+/// Apply [`PersonPose`] after [`animate_creatures`] (person rigs only: legs and arms alternate in `limbs`).
+pub fn apply_person_pose(people: Query<(&Rig, &PersonPose)>, mut parts: Query<&mut Transform>) {
+    for (rig, pose) in &people {
+        if let Some(h) = rig.head {
+            if let Ok(mut tr) = parts.get_mut(h) {
+                tr.rotation = Quat::from_rotation_y(pose.head_yaw);
+            }
+        }
+        for (i, &(e, _, _)) in rig.limbs.iter().enumerate() {
+            let leg = i % 2 == 0;
+            if let Ok(mut tr) = parts.get_mut(e) {
+                if pose.sitting && leg {
+                    tr.rotation = Quat::from_rotation_x(FRAC_PI_2);
+                } else if pose.arms_up && !leg {
+                    tr.rotation = Quat::from_rotation_x(PI * 0.8) * Quat::from_rotation_z(if i == 1 { -0.3 } else { 0.3 });
+                } else if pose.sitting {
+                    tr.rotation = Quat::from_rotation_x(0.5);
+                }
+            }
+        }
+        if pose.sitting {
+            if let Ok(mut tr) = parts.get_mut(rig.body) {
+                tr.translation.y = -0.38;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
