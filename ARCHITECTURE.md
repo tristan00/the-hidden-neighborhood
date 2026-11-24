@@ -6,9 +6,9 @@ Read `docs/VISION.md` first. This file documents the APIs that exist now and how
 
 | crate | role |
 |---|---|
-| `crates/sim` | Deterministic sim. **Zero dependencies** (enforced by `crates/sim/tests/purity.rs`): no engine, wall clock, OS randomness, file IO or `HashMap`. |
+| `crates/sim` | Deterministic sim. **Zero dependencies**: no engine, wall clock, OS randomness, file IO or `HashMap`. |
 | `crates/mapgen` | Produces `sim::map::MapData` from OSM: `load_bundled(name)` (offline, 6 bundled presets + `test-map`), `map_for_latlon(lat, lon, cache_dir)` (Overpass, cached). CLI `mapgen preview <name> out.png`. See `docs/maps/PROVENANCE.md`. Then `fill.rs` (procedural yards, fences, props), `passages.rs`, `features.rs` (routes). `build_from_sources` adds real data where it exists: tax-parcel lot lines and assessor storeys (`parcels.rs`, MA and WI), what the NAIP aerial photo shows in the yards (`aerial.rs`: each state's newest year from USDA's own image service, else the Planetary Computer copy; `detect.rs`) and, in Massachusetts, the 15 cm MassGIS photo (`ortho.rs`, `detect_fine.rs`), USGS 3DEP LiDAR roofs, storeys, tree heights, fences and porches (`lidar.rs`, `real::apply_lidar`, `porches.rs`), street widths, sidewalks and parking (`streets.rs`); then foundation shrubs and flower boxes along house walls (`planting.rs`: `YardKind::Shrub` and small raised beds, solid to animals, never on a door's way, a driveway or a side passage), then every building gets a generated interior (`interior.rs`; `docs/maps/interiors.md`). Wall material per house comes from `building:material` or the local mix (`build::facade_material`); LiDAR fences get a material from height and front/back (`real::lidar_fence_material`); where lots are walled (France, Iberia, Italy: `fill::walled_at`) generated lot boundaries are rendered walls or mesh, not boards. `lots.rs` draws lot lines from the street layout where no parcel service covers a place (and divides a housing-corporation parcel into its row's gardens outside North America), lays front-garden walls with gates by region, generates rear-alley garage aprons in North America and makes palms where they grow; `street_furniture.rs` places hydrants, mailboxes, post boxes, utility poles (with overhead wires drawn by the client), street-name and stop signs by region, all solid props (`PropKind::solid_box`). Hedges where gardens are hedged (Denmark, south Scandinavia: `fill::hedged_at`), block walls in the desert Southwest (`fill::desert_at`). Fences hugging a building wall, buried in a hedge or running through a building are removed (`fill::cut_fences_along_walls`, `drop_fences_in_hedges`, `cut_fences_in_buildings`). Where neither OSM nor Overture has a building that the elevation survey's roofs show (outer London's terraces and semis), `roof_homes.rs` outlines one from the roof cells: squared to its street, a row cut where its roof drops to a garage, a long stretch split into homes by the local house width; it runs on the OSM extract before the import, so the new buildings are typed, lotted and roofed like any other. `bays.rs` builds canted bay windows (`YardKind::Bay`, solid to its lead top) out from British house fronts beside the door. Stucco homes get clay tile roofs only where that is the local roof (`build::clay_tile_country`: California, the desert Southwest, Texas, Florida; `Roof::clay_tile`). Germany's cadastre (ALKIS vereinfacht) and North Rhine-Westphalia's LiDAR and DOP10 come from `de.rs`; OSM's `lit`, `sidewalk`, `surface` and `bridge`/`layer` tags set `Way::unlit`/`lit`/`walk_sides`/`unpaved`/`deck_m` (a footbridge is walked on its deck); `borders.rs` keeps national services to their country. Switzerland comes from `swiss.rs`: swissSURFACE3D (zipped LAS, rigorous LV95), SWISSIMAGE 10 cm, the cadastral survey (AV: parcels, building outlines that replace OSM's where they differ, pools, shelters) and the GWR's building classes. With a dense point cloud (6+ returns/m2) lot lines and fronts are bounded where, and only where, the cloud shows something standing (`fill::covered_runs`, `lots::front_boundaries_with`), hedges told by vegetation class where the survey classes it (`Grids::veg_classed`); the regional boundary habits are priors for what no survey measures. The storey line between one and two storeys is the place's own (`lidar::storey_cut`), and the smallest home is relative to the place's homes (`build::home_minimums`). Elevation in France is IGN LiDAR HD (`ign_lidar.rs`, classified point cloud, reprojected from Lambert-93); a raster surface model elsewhere is flagged `Cloud::raster` and is no evidence for fences, sheds, decks, poles or (where the photo shows plants) roofs. FEMA USA Structures footprints (`us_structures.rs`) fill buildings OSM and Overture lack in the US; France's BD TOPO register (`fr_buildings.rs`) sets walls, roof material, storeys and which parcels hold a home; city point layers (`city_points.rs`: ArcGIS or Opendatasoft) place recorded street lights and hydrants. Ground areas: `AreaKind::Field` (orchards, vineyards, farmland: no fences, sheds or yard objects inside), `Wood` (OSM woods, LiDAR closed canopy) and `Paved` (OSM parking, large paved photo pieces). Roofs carry `clay_tile` and `metal` from the photo, OSM and registers; trees and fences carry `source` (mapped, photo, LiDAR, generated), and a tree's `height_measured` is false for a young tree the photo shows but the older cloud does not. A way's sidewalk runs on `walk_sides` (both, or left or right of its direction where the photo clearly shows none on the other). A round LiDAR platform about 1 m up over water in the photo is an above-ground pool (`YardKind::Pool` with a raised `height_m`), and a platform 0.8 m+ up that a photo 3+ years newer shows as lawn is gone (`real::add_lidar_outbuildings`). Fidelity audits and what they fixed: `docs/maps/audits/` (`PROMPT.md`, `LEDGER.md`). See `docs/maps/sources.md`. `survey.rs`, `covariates.rs` and `survey_stats.rs` survey real places (only what the sources measured, via `observe_sources`), add climate and census covariates, and tabulate them for data-driven regional defaults: see `docs/maps/survey.md`. US test squares in `fixtures/us/` (`usfixtures.rs`), compared yard by yard with the photo in `docs/maps/us/`. |
-| `crates/client` | Package and binary `urban_life` (Bevy 0.20). Windowed game; `--headless` runs the scripted walk with no window. `--sandbox --map NAME --species S [--cam third|first|free] [--debug]` (`sandbox.rs`) puts only the player's animal on the map: no sim/`Session`, client-side controller `step_controller`. Three cameras (`CamMode`): third person (follow orbit), first person (at the eyes, model hidden), free (fly-over at least 9 m up and clear of nearby roofs and trees, "FREE CAMERA" banner); C cycles, F toggles free, `--cam-at SECS:MODE` switches during a run. `--script route --route "X,Y X,Yr .."` walks waypoints on the real map (no course added). `--script explore [--seed N] [--explore-secs S]` (`explore.rs`) explores the map at random for S seconds (default 300): through fence gaps and holes, along fence tops, up drainpipes onto roofs (and across roof gaps), up trees, and wandering to fresh ground, routed round buildings by the humans' path finder; a leg that stops making progress is given up, and a run stuck in one place climbs out. It prints coverage every minute and a summary at the end, e.g. `--sandbox --map london-hackney --species squirrel --script explore`. F3 = debug overlay. `sandbox::configure` builds the plugin set for both `run` and the tests. |
+| `crates/client` | Package and binary `urban_life` (Bevy 0.20). Windowed game; `--headless` runs the scripted walk with no window. `--sandbox --map NAME --species S [--cam third|first|free] [--debug]` (`sandbox.rs`) puts only the player's animal on the map: no sim/`Session`, client-side controller `step_controller`. Three cameras (`CamMode`): third person (follow orbit), first person (at the eyes, model hidden), free (fly-over at least 9 m up and clear of nearby roofs and trees, "FREE CAMERA" banner); C cycles, F toggles free, `--cam-at SECS:MODE` switches during a run. `--script route --route "X,Y X,Yr .."` walks waypoints on the real map (no course added). `--script explore [--seed N] [--explore-secs S]` (`explore.rs`) explores the map at random for S seconds (default 300): through fence gaps and holes, along fence tops, up drainpipes onto roofs (and across roof gaps), up trees, and wandering to fresh ground, routed round buildings by the humans' path finder; a leg that stops making progress is given up, and a run stuck in one place climbs out. It prints coverage every minute and a summary at the end, e.g. `--sandbox --map london-hackney --species squirrel --script explore`. F3 = debug overlay. `sandbox::configure` builds the plugin set for `run`. |
 | `crates/replay` | Library + CLI `replay <log> [--map NAME]`; verifies every per-tick hash. |
 
 ## Data lives outside the repository
@@ -16,8 +16,8 @@ Read `docs/VISION.md` first. This file documents the APIs that exist now and how
 The repository holds code and docs only. Downloaded and derived data (the download cache, the preset extracts, the
 US and Guelph test fixtures, screenshots and capture logs) live in the data folder, `mapgen::data_dir()`:
 `URBAN_LIFE_DATA` if set, else `%LOCALAPPDATA%` + `urban_life` on Windows or `~/.local/share/urban_life`. Subfolders:
-`cache/` (`mapgen::cache_dir()`, the default `--cache-dir`), `presets/` (fetched and saved on first use), `fixtures/`
-(tests read them from here), `docs/` and `tmp/` (the capture tools' output). `.gitignore` also keeps images, rasters,
+`cache/` (`mapgen::cache_dir()`, the default `--cache-dir`), `presets/` (fetched and saved on first use), `fixtures/`,
+`docs/` and `tmp/` (the capture tools' output). `.gitignore` also keeps images, rasters,
 archives and logs out of git.
 
 ## Map sources
@@ -71,7 +71,7 @@ sim.world().shared / .modules                                // read-only state 
    variants: add them to `command.rs` (`validate`), the log text format in `core/log.rs` (print and parse),
    and handle them in `Sim::step`.
 6. Rules: iterate in `EntityId`/`Vec`/`BTreeMap` order only; no wall clock, OS randomness, `HashMap`, threads or file IO;
-   report failures as `SimError`, never silently ignore a bad input. Add a replay test if you add commands.
+   report failures as `SimError`, never silently ignore a bad input. If you add commands, check that a recorded session still replays (`replay <log>`).
 
 ## Client (Bevy) and the plugin pattern
 
@@ -100,7 +100,7 @@ Every client feature is a Bevy `Plugin` in its own file, registered in `main.rs`
 | `input.rs` | `InputPlugin` | keys -> `PlayerIntent` |
 | `camera.rs` | `CameraPlugin` | follow/orbit camera, keeps buildings out of the view |
 | `scene.rs` | `ScenePlugin` | spawns the static map: the merged meshes from `world_mesh.rs`, 4-5 shared materials |
-| `world_mesh.rs` | (pure functions) | `MapData` -> merged vertex-coloured geometry per 100 m chunk and layer (solid / flat / lit windows / lamp bulbs / water); extruded buildings with pitched roofs, doors, lit windows, roads + kerbs + pavement, yards, fences, trees, bins, lamps. A 600 m map is ~100 draw calls (unit test asserts < 500) |
+| `world_mesh.rs` | (pure functions) | `MapData` -> merged vertex-coloured geometry per 100 m chunk and layer (solid / flat / lit windows / lamp bulbs / water); extruded buildings with pitched roofs, doors, lit windows, roads + kerbs + pavement, yards, fences, trees, bins, lamps. A 600 m map is ~100 draw calls |
 | `lighting.rs` | `LightingPlugin` | day/night: sun and moon (one shadowed directional light), sky dome, stars, fog, ambient, lit windows, a pool of 12 point lights on the lamps nearest the camera. `sky(hour)` is pure and tested |
 | `models.rs` | (`animate_creatures` system) | procedural low-poly model for every species id in the data, plus `Human` and `Pet`; `Rig` + `Locomotion` drive legs, wings, tail, head |
 | `animal.rs` | `AnimalPlugin` | player model (its species' own, at real size) + animation from sim speed |
@@ -121,8 +121,8 @@ Every client feature is a Bevy `Plugin` in its own file, registered in `main.rs`
 3. Use `ui/style.rs` (`panel()`, `panel_border()`, `text()`, `PANEL_BG`, `INK`...) so panels share the look.
 4. To send something to the sim, add a field to `PlayerIntent` (or send your own `Command` through `Session`)
    and handle it in `session.rs::tick_once`; never mutate sim state directly.
-5. New species need a model: add an arm in `models.rs::spec_for_species`; `every_species_in_the_data_has_a_model`
-   fails until you do. New static map things go in `world_mesh.rs` (merged geometry, never one entity per object).
+5. New species need a model: add an arm in `models.rs::spec_for_species`
+   (nothing checks this, so do it with the data change). New static map things go in `world_mesh.rs` (merged geometry, never one entity per object).
 6. Non-UI client features (audio, new render layers) follow the same shape: own file, own plugin, one line in `main.rs`.
 
 ## Humans, pets and perception (`sim::humans`, `client/ui/humans.rs`)
@@ -178,7 +178,7 @@ Full design notes and the tuning table: `docs/survival.md`.
 
 * **Tuning** lives in `assets/data/tuning.ron` (season length, drain rates, per-species multipliers, meals, damage,
   capture). `Tuning::load(text)` validates it (every error names the field); `Sim::new` uses the bundled copy,
-  `Sim::with_tuning` takes another (balance tests; such runs do not replay). `Sim::rules()` exposes it to the UI.
+  `Sim::with_tuning` takes another (balance runs; such runs do not replay). `Sim::rules()` exposes it to the UI.
 * **Commands:** `Command::Interact` (log text `c <tick> use`) eats or drinks at the best source in reach and journals
   `Ate` / `Drank` / `UseFailed{why}`. Sleeping is the existing `SkipToActive`. After the run ends `step` returns
   `SimError::RunOver` (check `Sim::is_over()`).
@@ -257,7 +257,7 @@ with `--place preset:NAME`. Render notes (VISION pillar 6: a night diorama at an
 * **Eye-level foreground** (`world_mesh::foreground`). Open lawn gets moonlit pale patches and faint cool glow, road verges and
   pavements get litter, stones, leaf drifts, kerb drains and weeds, roads get puddles (water layer), sheen and manholes, and each
   streetlamp a hot inner pool. Positions come from map coordinates only (deterministic) and go into existing merged layers;
-  `foreground_is_deterministic_and_cheap` checks it adds <= 40 draw calls on every preset and the total stays <= 500.
+  it adds <= 40 draw calls on every preset and the total stays <= 500 (measured).
 * **Night.** The moon is the contrast (cool, shadow-casting, 1700 lux), ambient is very low, fog is thick (about 95 m visibility) and a little lighter than the sky so distance reads as mist; open ground gets a grass grid and fine lawn mottling so lawns are never flat, so shadow and lamp pools read
   as safe/unsafe ground.
 * **Pictures.** `--screenshot DIR --map NAME` on a real map saves `NAME-night.png`, `NAME-day.png` and `NAME-tells-night.png`
@@ -268,11 +268,10 @@ with `--place preset:NAME`. Render notes (VISION pillar 6: a night diorama at an
 * **Draw-call figure (measured, release build).** Static draw calls per preset: melbourne-fitzroy 206 and newyork-parkslope 206 (largest),
   toronto-annex 202, amsterdam-jordaan 195, london-hackney 194, berlin-prenzlauerberg 183; the foreground pass adds 14-39. Dynamic
   meshes add well under 100 (see above), so the largest preset is about 300 in total, within the 500 budget
-  (`every_preset_is_within_the_draw_call_budget` asserts static + 150 <= 500).
 
 ## Sabotage (`sim::sabotage`, `client/ui/sabotage.rs`)
 
-Spec: `docs/tasks/sabotage.md`. Nothing here ever harms a person or pet (a test scans the module text and code for harm words and checks the journal).
+Spec: `docs/tasks/sabotage.md`. Nothing here ever harms a person or pet.
 
 * Commands: `Sabotage{kind, household}` (log `sabotage <word> <household>`; words `lights wiring nest fence drain delivery noise lawn`) and `Takeover` (log `takeover`).
   A scheme needs the player within `REACH` of the home, a per-(household, kind) cooldown, and darkness for night noise. Errors are explicit `InvalidCommand`s and leave the sim untouched.

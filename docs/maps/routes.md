@@ -41,8 +41,8 @@ raccoon can only climb *over* (`traverse::reach::fence_use`):
 | london-hackney | 115/174 | 94/174 | 25/174 | 96 |
 | toronto-annex | 293/423 | 227/423 | 33/423 | 334 |
 
-The test (`indoors::tests::fence_gaps_are_found_by_size...`) holds the rat at 60 % or more, the fat raccoon at 25 % or
-less but above none, and the raccoon climbing more fences than it squeezes through. The ways into buildings are in
+In these numbers the rat gets into 60 % or more, the fat raccoon 25 % or less but above none, and the raccoon climbs
+more fences than it squeezes through. The ways into buildings are in
 [`interiors.md`](interiors.md).
 
 ## Counts per preset
@@ -64,13 +64,15 @@ decided per animal by `traverse::judge`.
 
 ## Checks
 
-* `crates/traverse/tests/routes.rs`: on every preset and on a cached fetched place (`cache/overpass_37.2871_-121.9449_600.json`)
+The route tests were deleted. What they showed when they last ran:
+
+* On every preset and on a cached fetched place (`cache/overpass_37.2871_-121.9449_600.json`)
   every garden and every house is reachable by some individual of the sandbox roster (`traverse::coverage`, a
   ground flood that uses `judge` for fence openings, climbing over fences, wall, pipe and tree climbs, and roof jumps),
   and every garden has 2 or more entrances. The same seed twice gives identical features; another seed gives different ones.
-* `crates/traverse/src/reach.rs` unit tests show the flood is not vacuous: a chain-link garden with no opening lets nobody in,
+* The flood (`crates/traverse/src/reach.rs`) is not vacuous: a chain-link garden with no opening lets nobody in,
   a 12 x 20 cm hole lets in the squirrel, opossum and rat but not the raccoon or fox, a gate lets in all.
-* `cargo test --release -p traverse --test build_time`: map plus traversal build at the default 800 m size stays inside the
+* Map plus traversal build at the default 800 m size stays inside the
   sandbox budget's cold-load limit of 10 s (audit, "Budget"). Measured on the audit machine: New York 1.35 s, Hackney 0.77 s
   (the map build alone was 0.75 s before these features; they add about 0.6 s on the densest preset).
 

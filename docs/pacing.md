@@ -18,8 +18,8 @@ is 24 game hours; a raccoon is active 19:00-05:00, so a "day" of play is about t
 | 6 | First tricks | day 3-9 | Doing: eating at bins, drinking, lingering at props | `wash_food_in_water` day 3 |
 | 7 | First contact | day 7-10 | The crew keep their distance until `first_contact_day`; then meeting is by proximity (5 m awake, 3 m asleep) | day 8 (seed 1), day 7 (seed 11) |
 
-"Nearly starves" is a measured property of the run, not a scripted event: the headless test asserts the peak
-hunger was at least 0.6 and below `starving_at` (0.9), so the player is weak and slowed (`starving_speed_factor`) but
+"Nearly starves" is a measured property of the run, not a scripted event: the headless run measured the peak
+hunger at least 0.6 and below `starving_at` (0.9), so the player is weak and slowed (`starving_speed_factor`) but
 not dead.
 
 ## Tuning values
@@ -48,14 +48,14 @@ Existing values the pacing leans on (unchanged, in `assets/data/tuning.ron` and 
 
 ## Verified by the headless run
 
-`crates/sim/tests/first_days.rs` plays ten days through the public `Command` API only: a scripted bot that
+The `first_days` test (since deleted) played ten days through the public `Command` API only: a scripted bot that
 explores a fixed tour, drinks and eats when its needs pass a threshold (0.55 on day 1, then 0.45), keeps 12 m from
 people and pets, runs from anyone alerted, finds a den before the first dawn, sleeps there, and from day 6 walks to
-the nearest crew animal. Seeds 1, 3 and 11 are asserted: alive on day 10, peak hunger in 0.6..0.9, spotted by day 3,
+the nearest crew animal. Seeds 1, 3 and 11 were checked: alive on day 10, peak hunger in 0.6..0.9, spotted by day 3,
 den by day 6, first contact between `first_contact_day` and day 10, at least one trick learned. The same seed gives
 the same state hash.
 
-Survey of seeds 1-12 (`cargo test -p sim --test first_days survey -- --ignored --nocapture`):
+Survey of seeds 1-12 (from the same deleted test):
 
 | Outcome | Seeds |
 |---|---|

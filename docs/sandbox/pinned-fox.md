@@ -46,8 +46,7 @@ at 20-40 % of its speed: never stalled, but still not 5 m from the spot in 10 s.
 The cause is in the controller, so the fix is there too (`drive::Driver::tick`): **a wall the animal cannot get
 past turns it along the wall.**
 
-- A stalled push still tries the climb first, so a wall the animal can climb is climbed
-  (`fox_pushed_at_a_rough_wall_climbs_it`).
+- A stalled push still tries the climb first, so a wall the animal can climb is climbed.
 - If the climb is refused, or there is nothing to climb, the animal turns along the wall. It also turns along it
   when a wall holds it under half its speed for 0.3 s, which is longer than the 0.12 s before a climb is tried.
 - It turns to the side with the smaller free turn (`Driver::free_turn`: 5 degree steps up to 170 degrees, each
@@ -59,12 +58,12 @@ past turns it along the wall.**
 
 The refusal is now logged at most once per push.
 
-Tests:
+Checked at the time (these tests were since deleted; `tools/check_probe.ps1` below still runs):
 
-- `drive::guelph::fox_leaves_both_spots_at_every_bearing`: every bearing 1 degree apart, 720 pushes from the two
-  spots. Each one is 5 m away within 10 s and has at most one refused climb.
-- `fox_pushed_at_a_diagonal_wall_slides_along_it`: the axis-push case from fix 1.
-- `fox_pushed_at_a_rough_wall_climbs_it`.
+- every bearing 1 degree apart, 720 pushes from the two spots: each one 5 m away within 10 s with at most one
+  refused climb.
+- a fox pushed at a diagonal wall slides along it (the axis-push case from fix 1).
+- a fox pushed at a rough wall climbs it.
 
 ## The camera
 
@@ -82,8 +81,7 @@ as well as frames inside one.
 
 At each spot the camera turns once round the fox (6 s). Then, starting from the spot each time, the fox is driven
 at each bearing given: west (`180`, the push behind fix 1) and the three pushes nearest the wall's right angle,
-which pinned it until fix 2. It must be 5 m away within 10 s every time (`probe.rs`). The bearings are kept in step
-with `drive::guelph::PROBE_SPOTS`.
+which pinned it until fix 2. It must be 5 m away within 10 s every time (`probe.rs`).
 
 Result of the last run:
 
@@ -93,5 +91,4 @@ Result of the last run:
 - Whole run: 53 s.
 
 The same script also runs the Pip and Biscuit course runs: 0 camera-inside frames, and every expected transition
-logged. The cargo tests cover the same on the standalone course (`scripted_squirrel_run_logs_transitions_...`,
-`fat_raccoon_is_refused_...`) and the traverse crate (including the route tests).
+logged.

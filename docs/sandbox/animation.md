@@ -52,9 +52,9 @@ engine's animation interface (`engine/anim.rs`: `LocoIntent` in, pose out) and a
 Landing: when the state leaves Airborne the paws plant where the air pose had them, the impact speed gives the squash spring an
 impulse sized so its peak is `landing(v).peak`, and a heavy body's spring is slower and less damped.
 
-## Tests (`cargo test -p urban_life gait`)
+## What the gait tests checked (since deleted)
 
-| Test | What it checks |
+| Test | What it checked |
 |---|---|
 | `gait_frequency_stride_and_jump_crouch_follow_age_and_body_condition` | fat adult / lean adult / lean juvenile raccoons: stride, duty, cadence, cadence ceiling, jump crouch, windup time, landing squash differ as their traits imply; Biscuit vs Pip |
 | `planted_paws_do_not_slide_at_walk_and_run` | all five roster animals at their own walk and run speeds, 6 s each: the worst paw drag over one contact is under 10 % of the stride (measured 0 to 4.3 %, the 4.3 on the rat, whose legs are 2 cm) |
@@ -64,7 +64,7 @@ impulse sized so its peak is `landing(v).peak`, and a heavy body's spring is slo
 | `landing_squash_follows_impact_speed_and_weight` | double the impact, deeper squash; fat deeper than lean |
 | `the_rigs_paws_are_where_the_pose_puts_them` | the spawned rig's real transform chain puts each sole within 2 mm of the pose's forward kinematics, so the surface tests measure what is drawn |
 
-The surface tests use the same forward kinematics the renderer runs, in the root's frame, against surfaces defined
+The surface tests used the same forward kinematics the renderer runs, in the root's frame, against surfaces defined
 independently of the animator (a plane, a plank box, a wall plane, a cylinder). Transitions between surfaces (the
 0.1 s blend from the ground pose onto a wall) are not sampled; steady poses are.
 

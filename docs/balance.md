@@ -8,9 +8,7 @@ freshly built map. Targets are from `docs/VISION.md` ("Run structure").
 Reproduce:
 
 ```
-cargo test -p replay --test soak                                   # the suite (about 25 s)
 cargo run -p replay --release --bin soak -- --days 60 --seed 3     # all presets, one seed, reports + replay verdict
-SOAK_SEEDS=12 cargo test -p replay --release --test soak survey -- --ignored --nocapture   # the tables below
 SOAK_TRACE=1 cargo run -p replay --release --bin soak -- --preset toronto-annex --seed 1   # bot trace
 ```
 
@@ -66,11 +64,11 @@ Before day 6 the early beats of `docs/pacing.md` do hold on the real maps: first
    function is the only thing that changed values):
    * `find_path` tested every building on the map for every pair of visibility-graph nodes. It now gathers the
      obstacles near the search box once, rejects by bounding box, skips endpoint tests for nodes already known to
-     be free, and runs A* instead of Dijkstra (`humans/nav.rs`; a unit test compares route length against the
+     be free, and runs A* instead of Dijkstra (`humans/nav.rs`; route lengths matched the
      old algorithm on 600 random pairs).
    * `MapData::is_blocked` was a linear scan of all buildings and lakes, called several times per walker per
      tick. `MapData::build_index` adds an 8 m grid (called by `Sim::new`; a stale index is detected when the
-     number of buildings or areas changes; `is_blocked_scan` is the reference and a test compares them on
+     number of buildings or areas changes; `is_blocked_scan` is the reference; they agreed on
      40,000 random points per preset).
    * The per-tick state hash mixed one byte at a time (a third of a tick in Berlin); whole words are mixed now.
    * Dog-walk leader lookup and window-light update were quadratic in households; now one pass.
@@ -80,7 +78,7 @@ Before day 6 the early beats of `docs/pacing.md` do hold on the real maps: first
    In Berlin that was a 344 m2 walled-in courtyard with no water or food within reach: every Berlin run died of
    thirst. In Amsterdam the centre was in a pocket cut off by canals (about 8% of the map). `mapgen` now moves
    the spawn to the nearest open ground inside the largest connected stretch (`open_ground_spawn`, only when the
-   centre is not already in it; the Berlin and Amsterdam preview PNGs in `docs/maps` were regenerated). Test:
+   centre is not already in it; the Berlin and Amsterdam preview PNGs in `docs/maps` were regenerated). Measured:
    the spawn of every preset reaches more than 20,000 m2.
 
 ## Findings not fixed (recorded for the next balance pass)
@@ -92,11 +90,11 @@ Bugs:
   search. Routes that leave that box are now planned on a 1 m grid (150 m margin), walkers wait 5 s before
   searching again for a goal that moved after a failure, a chase with no route is called off, and a failure between two walled-off regions
   is cached as a (region, region) pair (`humans::Unreachable`), so later walkers skip the search and the event.
-  The soak asserts at most 100 `RouteFailed` events per run on every preset (New York seed 1: 17).
+  The soak report counts `RouteFailed` events per run (`route_failed_events`; New York seed 1: 17).
 * ~~**Sealed courtyards.**~~ Fixed (R7-29). `mapgen::passages::open_passages` runs after the fill: every walled-off
   patch with food in reach or 20 m2 of ground gets a 2.6 m gate cut through the building ring (with a footpath
-  through it), or a footbridge over canals, until it joins the largest patch (the spawn's). Tests bound the
-  unreachable food at 10% on every preset (it is 0 on all six). Buildings are cut, not deleted: the largest
+  through it), or a footbridge over canals, until it joins the largest patch (the spawn's). Unreachable food
+  was measured at 0 on all six presets. Buildings are cut, not deleted: the largest
   piece keeps the house, the rest become `Other` outbuildings.
 * ~~**A chasing dog never gives up.**~~ Fixed (R7-29). A chase now ends after `CHASE_MAX` (30 s) even with the
   player in sight, the chaser searches, and cannot be provoked into chasing again for `CHASE_CALM` (30 s).
@@ -131,7 +129,7 @@ this style of play; the soak's job (panics, determinism, replay, speed, reachabi
 
 ## Soak bot survival survey (R7-31: evade capture, drink, shelter)
 
-Survey: 6 presets x seeds 1-6, 60-day season (`SOAK_SEEDS=6 cargo test -p replay --release --test soak survey -- --ignored --nocapture`).
+Survey: 6 presets x seeds 1-6, 60-day season (made with the soak survey test, since deleted; `cargo run -p replay --release --bin soak -- --seed N` plays one seed).
 The bot still uses only the public `Command` API (it reads the world, sends `Command`s through `Recorder::step`).
 It keeps out of sight lines and light, drinks at thirst 0.5 (0.25 before bedtime), goes to a den early (further
 dens earlier), and lies low in the evening rush. "Day" is the day the run ended on (61 = season complete).

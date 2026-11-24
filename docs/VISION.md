@@ -32,7 +32,7 @@ Cargo workspace:
 | `crates/client` | Bevy app (binary `urban_life`): rendering, input, UI, audio. Reads sim state, sends `Command`s. |
 | `crates/replay` | CLI: replay an action log and verify per-tick state hashes. |
 
-Data files (species, tricks, scheme templates, tuning) live in `assets/data/*.ron`, loaded by `sim` (the client passes the text in; sim does no file IO itself so tests can embed data).
+Data files (species, tricks, scheme templates, tuning) live in `assets/data/*.ron`, loaded by `sim` (the client passes the text in; sim does no file IO itself so callers can embed data).
 
 ### Determinism rules (sim crate)
 

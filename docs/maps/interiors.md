@@ -74,7 +74,7 @@ way in.
 
 ## Who gets in (the US test suburbs)
 
-`cargo test -p traverse --release indoor_reach -- --nocapture`, from each map's spawn, with the sandbox roster:
+Measured by the `indoor_reach` test (since deleted), from each map's spawn, with the sandbox roster:
 buildings entered (a way in it can reach and fit), homes entered, rooms, food stashes and hidden passages reached
 in them, and buildings where it got below the ground floor and into the attic.
 
@@ -93,9 +93,9 @@ in them, and buildings where it got below the ground floor and into the attic.
 | Bay View | Ember | 35/289 | 26/193 | 206 | 88 | 3 | 15 | 7 |
 | Bay View | Biscuit | 26/289 | 21/193 | 146 | 50 | 5 | 14 | 7 |
 
-The test asserts the shape of it: the rat gets into more buildings than the fat raccoon, into at least a quarter of
+The shape of it: the rat gets into more buildings than the fat raccoon, into at least a quarter of
 all buildings, and reaches food and hidden spaces; the fat raccoon gets into at most a third of the homes (it gets into
-3-13 %, through a cat flap, an open door, a torn crawlspace vent or an open roof vent). Movement tests drive real bodies
+3-13 %, through a cat flap, an open door, a torn crawlspace vent or an open roof vent). Real bodies were driven
 through a 4 cm hole (the rat goes in, the raccoon stays out), up the stairs (rat, raccoon, fox, opossum) and up and
 down inside a wall cavity (the rat; the raccoon does not fit).
 

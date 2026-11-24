@@ -103,9 +103,7 @@ renders a 2D preview (`png.rs`). See `docs/maps/routes.md`, `docs/sandbox/traver
 
 Known stale/failing:
 - `ARCHITECTURE.md:10` still says "No procedural fill yet". That is wrong; fill/features/passages exist.
-- Two client tests already failed before this handoff:
-  `engine::gait_pose_tests::every_pose_keeps_the_paws_on_their_surface_and_never_inside_it` and
-  `reach_view::tests::ledger_rows_carry_the_design_numbers_and_sort`.
+- Two client tests already failed before this handoff (all tests were deleted on 2026-11-24).
 
 ---
 
@@ -232,7 +230,7 @@ Done:
 - **Fixtures**: `crates/mapgen/fixtures/us/` (Arlington MA, Framingham MA, Bay View WI; 1.8 MB), loadable by name
   (`--map us-arlington-ma`). `load_area` (sandbox `--bbox`) uses parcels + NAIP wherever a parcel provider covers it.
 - **Proof**: `docs/maps/us/` pages, one card per yard (photo | map). CLI: `mapgen us-fetch|us-stats|us-compare`.
-- Tests: `usfixtures.rs`, `detect.rs`, `parcels.rs`, `aerial.rs` (mapgen 39 tests, all offline).
+- Tests (since deleted): in `usfixtures.rs`, `detect.rs`, `parcels.rs`, `aerial.rs` (mapgen 39 tests, all offline).
 
 ### Iteration 2 (2026-11-23): the rest of the request, all at once
 

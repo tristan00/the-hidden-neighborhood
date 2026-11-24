@@ -2,10 +2,9 @@
 #   1. probe: the camera turns 360 degrees round the fox at (364,430) and (343,461) and must log 0 frames inside a
 #      building; the fox is then driven, from the spot each time, west (the axis push that pinned it first) and at the
 #      bearings nearest the wall's right angle (which pinned it next), and must be 5+ m away within 10 s at every one,
-#      refused the glass climb at most once per push. The 1-degree sweep of all 360 bearings is the cargo test
-#      drive::guelph::fox_leaves_both_spots_at_every_bearing.
+#      refused the glass climb at most once per push.
 #   2. course: the scripted squirrel (Pip) and raccoon (Biscuit) course runs on london-hackney must log their transitions and 0
-#      camera-inside frames (the alley jump itself is checked by the cargo tests on the standalone course, not here).
+#      camera-inside frames (the alley jump itself is not checked here).
 # Usage: pwsh tools/check_probe.ps1 [-Exe target/release/urban_life.exe]   (exit code 0 = all passed)
 param([string]$Exe = "target/release/urban_life.exe", [string]$Fixture = "fixtures/city", [int]$Budget = 90)
 $ErrorActionPreference = "Stop"

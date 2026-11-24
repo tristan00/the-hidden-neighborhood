@@ -79,12 +79,11 @@ ramp inside the material would need an `ExtendedMaterial` for every role (a larg
 2. Register it once: `app.world_mut().resource_mut::<StyleRegistry>().register(style::clay())`, or add it to the
    `vec![...]` in `StyleRegistry::default`. It is now in the V cycle and `--style clay` selects it.
 3. Check it with `pwsh tools/capture_styles.ps1 -Styles clay` and `pwsh tools/measure_styles.ps1 -Styles clay`.
-   `engine/tests.rs` already proves a registered style joins the cycle and re-skins materials.
 
 Rules: a style value is data only; if you need a new knob, add a field to `Palette`, `MaterialParams`, `LightingParams`
 or `PostEffects` with a neutral default in `Style::realism()` and handle it in `skin`, `styled_sky` or `apply_style`.
-`the_realism_style_is_the_look_the_game_used_to_have` pins the realism values, so a refactor cannot change that look. The
-default is `DEFAULT_STYLE_ID` in `style.rs`; the guide in `style-guide.md` names it and a test checks that.
+Keep `Style::realism()` the look the game used to have. The
+default is `DEFAULT_STYLE_ID` in `style.rs`; the guide in `style-guide.md` names it, so change them together.
 
 ## How-to 2: add a model (a source, or one more procedural model)
 
@@ -102,7 +101,6 @@ a procedural model with the same id.
    merging its non-emissive meshes in rest pose (`bake_by_spawning`). A source may override `baked(id)` to return a
    cheaper mesh (a hand-made low-poly stand-in, say).
 
-`engine/tests.rs::a_dummy_model_source_registers_and_renders_without_editing_other_modules` is a 25-line complete example.
 
 **One more procedural model**: add the species to `assets/data/species.ron` and an arm in `models.rs::spec_for_species`
 (people and pets: `Human`/`Pet` plus `spec_for_human`/`spec_for_pet`). Ids: species id, `human:<label>`, `pet:<label>`
@@ -139,8 +137,7 @@ A quadruped with a `Gait` component (the sandbox animal: `IndividualTraits` on t
 is animated by `engine/gait.rs` instead: individual traits in, hip, knee and ankle rotations out, with `LocoIntent` carrying the extra inputs
 it needs (`vz`, `vh`, `surface`, `progress`). See `docs/sandbox/animation.md`.
 
-`target_pose` is the table of poses per state for the built-in animator; the dummy-animation test sends every state
-through the interface and checks it arrives in order.
+`target_pose` is the table of poses per state for the built-in animator.
 
 Fixed along the way: the sandbox never ran `animate_creatures`, so its animal's legs did not move. It does now, through
 this interface.
@@ -182,6 +179,4 @@ budget. One run per preset; frame times on this machine are noisy (see `audit.md
 
 ## Tests
 
-`cargo test -p urban_life engine` (9 tests): dummy source registers and renders; dummy animator receives all nine states;
-gait animator pose per state; realism style pinned, default style and guide agree, palette in code matches the guide; V cycles styles, a later-registered style joins the cycle and
-re-skins materials; a 200-member crowd costs fewer than 60 meshes.
+The engine tests were deleted. Check a change by running the sandbox and the capture tools above.

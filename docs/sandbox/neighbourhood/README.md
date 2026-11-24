@@ -44,7 +44,7 @@ roof caps and pipes go into the chunk `solid` mesh; the way-in glow into the one
 ## What changed
 
 * **Colour comes from the swatches.** `src/paint.rs` turns a swatch into the vertex colour that reads as it after the map tint
-  and the measured daylight gain; `world_mesh.rs` has no raw RGB left (`the_map_is_painted_from_swatches`). Walls take the three
+  and the measured daylight gain; `world_mesh.rs` has no raw RGB left. Walls take the three
   families in a 14 m checker, roofs a different family, doors and flowers are candy accents, hedges `GRASS_SHADE`, trees `CANOPY`.
 * **Route features are drawn.** The map had openings, pipes and roof links but the meshes never drew them. Fences are cut at
   every opening (gap = open to the top, hole = boards above and below); an opening an animal can pass (7 cm or more each way)
@@ -54,8 +54,8 @@ roof caps and pipes go into the chunk `solid` mesh; the way-in glow into the one
 * **Windows are glass by day** (`WINDOW_GLASS`, no black frames) and amber at night (`lighting.rs` blends the lit layer).
 * **Thin things are not outlined** (style guide, break 2): the post pass skips pixels on a feature under about 3 px wide.
 * **The style makes every world material.** `StyleLedger` records each material the active style made (`make_material`):
-  map, water, lit windows, lamp pools, sky. `sandbox::tests::every_world_material_was_created_by_the_active_style` spawns the
-  sandbox, checks every world mesh against the ledger and the style, switches style and checks again.
+  map, water, lit windows, lamp pools, sky. Every world
+  mesh should be in the ledger and match the active style, also after a style switch.
 * No realism-era material remains: the map is matte (roughness 1, reflectance 0.02), water roughness 0.3, no textures.
 
 ## Not done / limits

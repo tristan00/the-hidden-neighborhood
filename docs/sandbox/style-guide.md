@@ -9,8 +9,8 @@ cost. In one line: it is the only one of the three that draws the edges the play
 wall corners, gaps), and it is as cheap as the others.
 
 Everything here that has a number or a colour is in code, `crates/client/src/engine/look.rs`, and the default style
-(`engine/styles.rs::toon`) is built from it. A test (`the_style_guide_lists_every_palette_entry_and_value`) fails if this
-page and the code disagree, so change them together.
+(`engine/styles.rs::toon`) is built from it. Nothing checks that this page and the code agree,
+so change them together.
 
 ## Who it is for, and the mood
 
@@ -205,7 +205,7 @@ Each item is a rule above, the picture it shows in, and the cause, so it can be 
 
 ## How to change it
 
-* Palette and shared numbers: `engine/look.rs`, then this page. `cargo test -p urban_life engine` checks they match.
+* Palette and shared numbers: `engine/look.rs`, then this page (nothing checks they match).
 * A new look: a `Style` value in `engine/styles.rs`, registered in `all()`, selected with `--style ID` or V; capture it with
   `pwsh tools/capture_styles.ps1 -Styles ID` and measure it with `pwsh tools/measure_styles.ps1`.
 * Which style is the default: `DEFAULT_STYLE_ID` in `engine/style.rs` (and it must be first in `styles::all()`).

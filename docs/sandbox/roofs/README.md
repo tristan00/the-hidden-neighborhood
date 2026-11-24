@@ -19,7 +19,7 @@ the whole frame came out white.
 
 * One shared plan per roof (`roof_dress::plan`): an edge (parapet on flat roofs, eaves on pitched ones), a colour variant, and
   pieces: chimney, vent pipe, rooftop unit, skylight. Bases come from `sim::map::roof_height`, the function `surface_height` is
-  built from. Bigger roofs get more pieces. The mesh, the camera/obstacle code (`roof_boxes`) and the test all read the plan.
+  built from. Bigger roofs get more pieces. The mesh and the camera/obstacle code (`roof_boxes`) both read the plan.
 * Pieces are brick (chimney, pale cap, dark flue), warm grey metal (vent, unit) and a pale-framed glass skylight. Nothing is blue
   except glass. Skylights are flush panes (4 cm), not obstacles.
 * Five roof colours (`paint::roof_variant`: terracotta, slate, ochre, sage, plum), all deeper than the walls, on flat and
@@ -42,10 +42,9 @@ the whole frame came out white.
 | Rooftop pixels above 0.9 luminance (lower half of `roofgap`), before / after | 96.6 % / 0.2 % | 88.0 % / 5.4 % |
 | Dark pixels (<0.25) in distant grass (street view, rows 250-330, left half), before / after | 0.89 % / 0.16 % | 0.19 % / 0.00 % |
 
-Tests: `roof_dress::tests::every_roof_is_dressed_on_london_hackney` and `..._on_newyork_parkslope` (every roof has a parapet or
-eaves; at least half have a chimney, vent or skylight: 432 of 530 and 1287 of 1632; 5 colour variants; every piece stands on
-its roof by the shared height). The full `cargo test --release` passes (traverse routes, surface-height, scripted squirrel and
-raccoon runs, style-material test).
+Measured on london-hackney and newyork-parkslope (the tests that checked it were since deleted): every roof has a parapet or
+eaves; at least half have a chimney, vent or skylight (432 of 530 and 1287 of 1632); 5 colour variants; every piece stands on
+its roof by the shared height.
 
 ## Budget (45 s run each, `budget-run.txt`, 800 m)
 

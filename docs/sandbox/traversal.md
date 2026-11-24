@@ -127,7 +127,7 @@ the graph, so animals of any body share one map.
 | **Fence gaps** | `openings: Vec<Opening>` with `kind: Gap` | (1) OSM `barrier=gate` / `entrance` nodes on a fence: opening the full height of the fence, `width = gate width` (default 1.0 m). (2) Where two fence polylines' end points are 0.3–2.5 m apart, the space between is a Gap, full height. (3) `fill.rs` places an "open gate" gap at 8 % of yards on the side facing an alley, 0.9 m wide. |
 | **Fence holes** | `openings: Vec<Opening>` with `kind: Hole` | Not in OSM. Placed by `fill.rs`: 12 % of fence segments ≥ 4 m long get a hole (`w` 8–16 cm from the seeded rng, uniform; `bottom` 0 for half of them (rot/dug under), 5–40 cm otherwise; `h` 12–30 cm). In `uk_ireland` and `europe_central`, a further 10 % of side fences between neighbouring gardens get a "hedgehog highway": `w` 13 cm, `h` 13 cm, `bottom` 0 (a documented practice, see `docs/species.md`). |
 
-**Mapgen checks** (extend `crates/mapgen/tests`, like `passages.rs`):
+**Mapgen checks** (planned as mapgen tests):
 every `roof_link` has `gap_m <= 4.5` and finite height difference; each map has at least one drainpipe, one tree
 whose canopy comes within `roof_link`-style reach of an eave or none (reported, not required); fence openings sit
 inside their fence's length; the same seed gives the same openings (determinism; `content_hash` covers them).
@@ -397,13 +397,12 @@ the sandbox course (`traverse::course::add_course`). Differences from the sectio
 * Not built: `plan_route`, the parametric models.
 * Mapgen now emits openings, entrances, pipes, tree records and roof links (`docs/maps/routes.md`). Roof-link derivation lives in
   `sim::map::derive_roof_links` (mapgen and `World3D::build` share it; the world derives them itself when `MapData::roof_links` is empty).
-  `traverse::coverage` (`reach.rs`) floods the ground per individual with the same `judge` rules and is what the route tests use.
-* Tests: `crates/traverse/tests/{movement,fuzz,build_time}.rs`. The build-time limit (1 s) is enforced in release builds only
-  (`cargo test --release -p traverse`); the 800 m world builds in about 45 ms.
+  `traverse::coverage` (`reach.rs`) floods the ground per individual with the same `judge` rules.
+* The 800 m world builds in about 45 ms in release builds (limit 1 s). The traverse tests were deleted.
 
 ## 10. Driving it in the sandbox (`crates/client/src/drive.rs`, `reach_view.rs`, `sandbox.rs`)
 
-`--sandbox` now moves the animal with `traverse::step_body` at a fixed 60 Hz tick; the old flat controller stays only for its tests.
+`--sandbox` now moves the animal with `traverse::step_body` at a fixed 60 Hz tick; the old flat controller is no longer used.
 The sandbox map gets the course (section 3) on a flat grass patch near the spawn (`sandbox::course_origin`).
 
 | Key | Does |
@@ -412,7 +411,7 @@ The sandbox map gets the course (section 3) on a flat grass patch near the spawn
 | Space | the one jump key: takes the roof gap ahead with the best arc if there is one, else a plain hop |
 | (walk into it) | auto-mount: pushed up against a fence, wall or pipe for 0.12 s, or heading at a tree or pipe, the animal climbs it if its body can; a refused squeeze does not turn into a climb |
 | Tab, 1-9 | next roster individual, or that one; the model is swapped and the body stands where the last one stood (or back at the start if it cannot stand there) |
-| G | reach view: blue = ground, roofs, fence tops and canopies this body can get to; red = cannot (`reach_view.rs`, the same flood the route tests use) |
+| G | reach view: blue = ground, roofs, fence tops and canopies this body can get to; red = cannot (`reach_view.rs`, the `traverse::coverage` flood) |
 | L, O | roster ledger (mass, squeeze, take-off, run, level gap reach, hop-up, ground reached, roofs reached), O cycles the sort column |
 | F3 | detail overlay: body numbers, mode, last six log lines |
 
@@ -434,7 +433,7 @@ Every frame it is checked against those volumes;
 (garden, hole, fence, tree, roof, alley jump, roof, sneak) with the same legs for every animal and exits 1.5 s after the last one.
 Squirrel run: `docs/sandbox/driving/run-pip.log` (35 s); fat raccoon with a Tab press: `run-biscuit.log`. Pictures in the same folder:
 `camera-on-roof.png`, `reach-biscuit.png`, `reach-pip.png`, `ledger.png`.
-`cargo test --release -p urban_life` runs both scripts headless at 1/60 s frames and asserts the log lines and zero camera frames inside buildings.
+`tools/check_probe.ps1` runs both scripts headless and checks the log lines and zero camera frames inside buildings.
 
 Found on the way: `World3D::stand_height` only counted a canopy within the trunk radius, so a tree top could not be stood on;
 it now uses the crown radius (`World3D::canopies_at`).

@@ -60,7 +60,7 @@ After the import, `fill::fill(map, seed)` adds everything below from the seed al
 
 * **Region code:** `region::region_code` returns one of the codes defined in `assets/data/species.ron`
   (na_east, na_west, uk_ireland, europe_central, au_east, au_south, nz); the old ISO-style codes (CA-ON, GB-ENG, ...) were
-  not defined there and are gone. A test checks every map and every coordinate gets a defined code.
+  not defined there and are gone.
 * **Lots:** each house/terrace gets a back yard behind it (the front faces the nearest street, snapped to the building's
   axes; one plot per ~7 m of frontage for rows OSM maps as one footprint), shrunk until it fits on free ground; houses
   with no room get none. Yards get a fence (1.2-1.8 m) or a hedge, and sometimes a deck, shed, garage, compost heap,
@@ -69,4 +69,4 @@ After the import, `fill::fill(map, seed)` adds everything below from the seed al
   yard depth, shed/deck/garage odds and streetlight spacing (`fill::style`).
 * **Streets:** streetlights (30-40 m, alternating sides), kerb drains (28 m), street trees on roads >= 5 m wide, lamps/drains on alleys, lamps on footpaths.
 * **Parks:** trees by area, benches, occasional pond.
-* Previews: `cargo run -p mapgen -- preview-all docs/maps` (a test fails if the committed PNGs are stale).
+* Previews: `cargo run -p mapgen -- preview-all docs/maps` (rerun it when the map generation changes).

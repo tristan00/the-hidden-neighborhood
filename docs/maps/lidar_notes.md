@@ -77,7 +77,7 @@ Loading a fixture and building its grids takes about 0.3 s, with no network.
 
 ## Products and what they found
 
-Numbers from `cargo test -p mapgen --release summary -- --ignored --nocapture`, with the cloud first moved
+Numbers from the `summary` tool (an ignored test, since deleted), with the cloud first moved
 onto the OSM footprints (`registration` + `Cloud::translate`). Coordinates are map metres from the SW corner.
 
 ### Ground and surfaces (`Grids::new`, 0.5 m, 640 x 640 cells over the square + 10 m)
@@ -113,12 +113,12 @@ wings are other planes); ridge is the 98th percentile. Storeys = round((eave - 1
   assessor for only 57 % of homes. New England houses stand on basements with the first floor about 1 m up, so
   the formula was refitted to `(eave - 1.2) / 2.9`: 75 % agree (105 of 140). Most misses are "2.5 storey"
   homes read as 1 or 3.
-- Spot checks on the NAIP photo (0.3 m, fixture dir), held in a test:
+- Spot checks on the NAIP photo (0.3 m, fixture dir):
   - Arlington (212, 57): detached garage, pyramid roof, **hipped**.
   - Arlington (209, 74): house with several wings, **complex**.
   - Arlington (187, 83): house by the pool, one ridge running north-north-east (az 27°), **gabled**.
 - OSM has no `roof:shape` tags in any of the three squares, so nothing to compare against there.
-- Synthetic test: a 35° gable with a 5 m eave is measured at 35 ± 2°, ridge within 0.3 m, eave within 0.6 m,
+- Synthetic check: a 35° gable with a 5 m eave is measured at 35 ± 2°, ridge within 0.3 m, eave within 0.6 m,
   ridge direction right. A footprint placed 1.5 m off is shifted back exactly. A flat 6 m slab reads flat, 2 storeys.
 
 ### Trees (`trees`)
@@ -157,7 +157,7 @@ are dropped, and so are fences lying along a hedge. Runs of 3 m or more are kept
 | Longest fence | 36.2 m, (116,168)-(132,200), 2.0 m: lot line along the pond | 20.5 m, (126,198)-(128,219), 1.7 m: west side of the pool enclosure (pool visible in NAIP) | 13.3 m, (0,48)-(14,48), 1.6 m: an east-west back-yard line |
 | Hedges | 162 runs, 1,062 m, 2.2 m | 80 runs, 501 m, 2.1 m | 2 runs, 9 m |
 
-The synthetic test finds exactly one 1.8 m fence along its line and one hedge band, and nothing else.
+The synthetic check found exactly one 1.8 m fence along its line and one hedge band, and nothing else.
 
 ### Height statistics (`height_stats`)
 
@@ -179,9 +179,8 @@ let (min, median, max) = lidar::height_stats(&g, &polygon).unwrap();
 ```
 
 Attribution string: `lidar::ATTRIBUTION` = "USGS 3DEP LiDAR, public domain" (also add it to `ATTRIBUTION.md`).
-Tools (ignored tests): `refetch_lidar_fixtures`, `summary`, `fetch_place` (`LIDAR_PLACE=lat,lon,size
-LIDAR_CACHE=dir`), `debug_images` (`DBG_DIR=dir [CROP=x0,y0,side,px_per_m] [ONLY=name]`; overlays on the photo
-and on the LiDAR surfaces).
+The tools that were ignored tests (`refetch_lidar_fixtures`, `summary`, `fetch_place`, `debug_images`) were deleted
+with the tests.
 
 Outside the fixtures: Livermore CA (37.6719, -121.7555, 200 m) picks `CA_AlamedaCo_3_2021` (the unit the
 reference hard-coded), 3.96 M points, 1.02 M kept, 32 s cold. Montreal returns "no USGS 3DEP LiDAR work unit
