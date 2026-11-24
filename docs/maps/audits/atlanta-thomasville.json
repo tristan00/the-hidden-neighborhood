@@ -1,0 +1,84 @@
+{
+  "place": {
+    "slug": "atlanta-thomasville",
+    "name": "Thomasville, Atlanta, Fulton County, Georgia 30315, United States",
+    "lat": 33.708534,
+    "lon": -84.35405,
+    "size_m": 300,
+    "bbox_swne": [33.707185, -84.355672, 33.709883, -84.352428],
+    "map": "load_area(bbox, DEFAULT_SEED) = sandbox map (--seed 3 seeds only the explore script)",
+    "scope": "x and y in 50..250 m (within 100 m of the centre)",
+    "region": "na_east",
+    "audited": "2026-11-23"
+  },
+  "truth": {
+    "lidar": {"source": "USGS 3DEP GA_Statewide_B3_2018", "date": "2019-04-22", "points_per_m2": 3.4, "ground_points_per_m2": 0.93, "used_for": ["DTM 1 m", "canopy height 0.5 m", "0.9-2.6 m fence band", "roof heights", "tree tops"]},
+    "photo": {"source": "Fulton County Pictometry 2022 ortho (Imagery/Pictometry2022_NAIP)", "date": "2022, leaf-off (flight day not published)", "m_per_px": 0.15},
+    "pipeline_photo": {"source": "NAIP", "date": "2023-10-08", "m_per_px": 0.6},
+    "other": [
+      "Fulton County OpenData/Tax_Parcels (75 parcels, LUCode)",
+      "City of Atlanta building footprints (2018)",
+      "USACE NSI 2022 (modelled attributes, hints only)",
+      "Esri World Imagery (metadata 2026-02-02 WV02, tile leaf-on: date unverified)"
+    ]
+  },
+  "offsets_m": {
+    "osm_to_lidar": [0.0, -0.25],
+    "parcels_to_osm": [0.5, -0.25],
+    "naip_to_osm": [0.0, 0.0],
+    "photo_to_naip": [0.6, 0.9],
+    "esri_to_naip": [-0.3, 0.0],
+    "naip_canopy_to_lidar_canopy": [-2.4, 4.2],
+    "pipeline_lidar_shift": [0.0, 0.0],
+    "pipeline_aerial_shift": [0.0, 0.0]
+  },
+  "scores": {
+    "buildings": {"right": 16, "total": 17},
+    "kind": {"right": 9, "total": 16},
+    "storeys": {"right": 8, "total": 15},
+    "roof_shape": {"right": 6, "total": 10},
+    "roof_material": {"right": 10, "total": 11},
+    "walls": null,
+    "front_fences": {"right": 7, "total": 8},
+    "side_fences": {"right": 6, "total": 14},
+    "back_fences": {"right": 5, "total": 9},
+    "fence_height": null,
+    "fence_type": null,
+    "trees": {"right": 141, "total": 194},
+    "pools": {"right": 0, "total": 0},
+    "decks": {"right": 0, "total": 3},
+    "beds": {"right": 2, "total": 7},
+    "sheds": {"right": 0, "total": 4},
+    "driveways": {"right": 4, "total": 16},
+    "street_furniture": {"right": 7, "total": 26}
+  },
+  "recall": {
+    "footprints_osm_overture": 0.94,
+    "lidar_roofs": 0.5,
+    "lidar_storeys": 0.5,
+    "lidar_trees_in_map": 0.73,
+    "photo_crowns_matched_to_lidar": 0.13,
+    "map_trees_on_canopy_precision": 0.89,
+    "map_trees_per_lidar_top": 2.27,
+    "lidar_fences": 0.0,
+    "photo_driveways": 0.19,
+    "photo_decks": null,
+    "photo_beds": 1.0,
+    "photo_beds_precision": 0.29,
+    "photo_sheds": 0.0,
+    "photo_pools": null,
+    "real_poles_with_a_prop_within_4m": 0.83
+  },
+  "generated_share": {
+    "overall_objects": 0.31,
+    "lots": 1.0,
+    "buildings": 0.0,
+    "roofs_and_heights": 0.59,
+    "fences_m": 0.89,
+    "fences_m_in_scope": 0.91,
+    "trees": 0.0,
+    "tree_heights": 0.46,
+    "yard_objects_excl_cars": 0.85,
+    "street_furniture": 1.0
+  }
+}

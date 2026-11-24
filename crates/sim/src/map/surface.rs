@@ -88,6 +88,8 @@ pub(super) enum Feature {
     Joint { kind: WayKind, way: u32, vtx: u32 },
     Fence { fence: u32, seg: u32 },
     Deck(u32),
+    /// A solid prop (bin, hydrant, post, ...): its [`PropKind::solid_box`].
+    Prop(u32),
     Building(u32),
     Yard(u32),
 }
@@ -385,6 +387,7 @@ impl Door {
 /// none, and walls shorter than 2.4 m take none.
 pub fn door_of(b: &Building, roads: &[Way]) -> Option<Door> {
     let poly = &b.footprint;
+    let kind = b.kind;
     let n = poly.len();
     if n < 3 || b.kind == BuildingKind::Shed {
         return None;
@@ -409,7 +412,15 @@ pub fn door_of(b: &Building, roads: &[Way]) -> Option<Door> {
         return None;
     }
     let (ux, uy) = ((b.x - a.x) / len, (b.y - a.y) / len);
-    Some(Door { edge, at: lerp2(a, b, 0.5), along: Vec2::new(ux, uy), out: Vec2::new(uy * s, -ux * s), wall_len: len })
+    // A narrow front (a terrace or semi, 4-7.5 m) has its door to one side and the front room's window beside it;
+    // the hand alternates along a row, as mirrored pairs are built. A wider front has it in the middle.
+    let t = if (4.0..7.5).contains(&len) && matches!(kind, BuildingKind::House | BuildingKind::Terrace) {
+        let m = lerp2(a, b, 0.5);
+        if ((m.x * 0.37).floor() as i64 + (m.y * 0.37).floor() as i64).rem_euclid(2) == 0 { 0.24 } else { 0.76 }
+    } else {
+        0.5
+    };
+    Some(Door { edge, at: lerp2(a, b, t), along: Vec2::new(ux, uy), out: Vec2::new(uy * s, -ux * s), wall_len: len })
 }
 
 /// Where kerb stones are laid along segment `seg` of a road or alley, as `(side, start, end)` in metres
@@ -494,6 +505,8 @@ impl MapData {
         for (pi, pr) in self.props.iter().enumerate() {
             if pr.kind == PropKind::Deck {
                 f(bb(&[pr.pos], 2.5), Feature::Deck(pi as u32));
+            } else if let Some((l, w, _)) = pr.kind.solid_box() {
+                f(bb(&[pr.pos], 0.5 * l.hypot(w) + 0.01), Feature::Prop(pi as u32));
             }
         }
         for (bi, b) in self.buildings.iter().enumerate() {
@@ -549,6 +562,7 @@ impl MapData {
                 if s < 0.0 || s > f.len {
                     return;
                 }
+                let left = lat >= 0.0;
                 let lat = lat.abs();
                 match kind {
                     WayKind::Road | WayKind::Alley => {
@@ -563,7 +577,8 @@ impl MapData {
                             }
                         }
                         let walk0 = w.width * 0.5 + w.verge_m;
-                        if lat >= walk0 - 1e-4 && lat <= walk0 + w.walk_m && w.walk_m > 0.0 {
+                        let walk = w.walk_on(left);
+                        if lat >= walk0 - 1e-4 && lat <= walk0 + walk && walk > 0.0 {
                             raise(PAVEMENT_TOP, SurfaceKind::Pavement);
                         }
                     }
@@ -589,7 +604,11 @@ impl MapData {
                     WayKind::Road | WayKind::Alley => {
                         if d <= w.width * 0.5 {
                             raise(ASPHALT_TOP, SurfaceKind::Road);
-                        } else if d >= w.width * 0.5 + w.verge_m - 1e-4 && d <= w.width * 0.5 + w.verge_m + w.walk_m && w.walk_m > 0.0 {
+                        } else if d >= w.width * 0.5 + w.verge_m - 1e-4
+                            && d <= w.width * 0.5 + w.verge_m + w.walk_m
+                            && w.walk_m > 0.0
+                            && w.walk_sides == crate::map::WalkSides::Both
+                        {
                             raise(PAVEMENT_TOP, SurfaceKind::Pavement);
                         }
                     }
@@ -618,6 +637,18 @@ impl MapData {
                 let lz = dx * yaw.sin() - dy * yaw.cos();
                 if lx.abs() <= DECK_SIZE.0 * 0.5 && lz.abs() <= DECK_SIZE.1 * 0.5 {
                     raise(DECK_TOP, SurfaceKind::Deck);
+                }
+            }
+            Feature::Prop(pi) => {
+                let pr = &self.props[pi as usize];
+                if let Some((l, w, h)) = pr.kind.solid_box() {
+                    let yaw = prop_yaw(pr.pos);
+                    let (dx, dy) = (p.x - pr.pos.x, p.y - pr.pos.y);
+                    let lx = dx * yaw.cos() + dy * yaw.sin();
+                    let lz = dx * yaw.sin() - dy * yaw.cos();
+                    if lx.abs() <= l * 0.5 && lz.abs() <= w * 0.5 {
+                        raise(h, SurfaceKind::Object);
+                    }
                 }
             }
             Feature::Yard(yi) => {
@@ -706,6 +737,28 @@ mod tests {
         let mut m = test_map();
         m.build_index();
         m
+    }
+
+    #[test]
+    fn a_one_sided_sidewalk_is_paved_on_its_side_only() {
+        let mut m = test_map();
+        let r = m.roads.iter().position(|w| w.walk_m > 0.0 && w.points.len() >= 2).unwrap();
+        m.roads[r].walk_sides = crate::map::WalkSides::Left;
+        m.build_index();
+        let w = m.roads[r].clone();
+        let (a, b) = (w.points[0], w.points[1]);
+        let len = (b.x - a.x).hypot(b.y - a.y);
+        let (ux, uy) = ((b.x - a.x) / len, (b.y - a.y) / len);
+        // A quarter of the way along, clear of junctions.
+        let mid = Vec2::new(a.x + (b.x - a.x) * 0.25, a.y + (b.y - a.y) * 0.25);
+        let off = w.width * 0.5 + w.verge_m + w.walk_m * 0.5;
+        // Left of the way's direction is (-uy, ux).
+        let left = Vec2::new(mid.x - uy * off, mid.y + ux * off);
+        let right = Vec2::new(mid.x + uy * off, mid.y - ux * off);
+        assert_eq!(m.surface_at(left).kind, SurfaceKind::Pavement);
+        assert_ne!(m.surface_at(right).kind, SurfaceKind::Pavement);
+        assert_eq!(w.walk_on(true), w.walk_m);
+        assert_eq!(w.walk_on(false), 0.0);
     }
 
     #[test]

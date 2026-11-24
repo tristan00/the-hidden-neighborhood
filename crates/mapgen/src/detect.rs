@@ -19,7 +19,7 @@ use crate::aerial::Aerial;
 use sim::map::{Lot, MapData, Source, Vec2, YardKind, YardObject};
 
 /// Largest registration shift tried, metres.
-pub const MAX_SHIFT_M: f64 = 3.0;
+pub const MAX_SHIFT_M: f64 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -71,6 +71,10 @@ impl ClassMap {
     fn get(&self, c: i64, r: i64) -> Option<Px> {
         (c >= 0 && r >= 0 && (c as usize) < self.w && (r as usize) < self.h).then(|| self.px[r as usize * self.w + c as usize])
     }
+    /// The class under a map point, if inside the photo.
+    pub fn class_at(&self, p: Vec2) -> Option<Px> {
+        self.get((p.x as f64 / self.mpp).floor() as i64, ((self.size - p.y as f64) / self.mpp).floor() as i64)
+    }
     /// Share of pixels within `r` metres of segment a-b that are of one of `classes` (of those not masked).
     pub fn share_along(&self, a: Vec2, b: Vec2, r: f64, classes: &[Px]) -> f64 {
         let (x0, x1) = (a.x.min(b.x) as f64 - r, a.x.max(b.x) as f64 + r);
@@ -108,6 +112,9 @@ pub struct Detections {
     /// Tree crowns: (trunk position, crown radius in metres).
     pub trees: Vec<(Vec2, f32)>,
     pub classes: ClassMap,
+    /// Per map building (by index): the median colour of the roof pixels the photo sees on it, at least 1 m in from
+    /// the edge, and the share of the inset that is roof; `None` where too little roof shows (canopy, tiny sheds).
+    pub roof_rgb: Vec<Option<([u8; 3], f32)>>,
 }
 
 // ---------- geometry ----------
@@ -274,6 +281,23 @@ pub(crate) fn ndvi(a: &Aerial, i: usize, nir: bool) -> f32 {
     }
 }
 
+/// Per elevation grid cell: whether the photo shows plants there (vegetation index over 0.12 at the cell's centre).
+/// A raster surface model cannot tell a smooth tree crown from a roof; the photo can.
+pub fn veg_cells(g: &crate::lidar::Grids, a: &Aerial) -> Vec<bool> {
+    let nir = a.has_nir();
+    let mpp = a.m_per_px() as f32;
+    (0..g.w * g.h)
+        .map(|c| {
+            let p = g.centre(c);
+            let (col, row) = ((p.x / mpp).floor(), ((a.size as f32 - p.y) / mpp).floor());
+            if col < 0.0 || row < 0.0 || col as usize >= a.w || row as usize >= a.h {
+                return false;
+            }
+            ndvi(a, row as usize * a.w + col as usize, nir) > 0.12
+        })
+        .collect()
+}
+
 /// Shift the photo (whole pixels) so footprints sit on roofs. Returns the shifted copy and the shift.
 pub(crate) fn register(a: &Aerial, m: &MapData) -> (Aerial, (i64, i64)) {
     register_veg(a, m, 0.12)
@@ -307,7 +331,13 @@ pub(crate) fn register_veg(a: &Aerial, m: &MapData, veg_ndvi: f32) -> (Aerial, (
             }
         }
     }
-    let (dx, dy) = best.1;
+    let (mut dx, mut dy) = best.1;
+    // A best shift on the edge of the search is no optimum at all (buildings on tree cover drag it outward, Bordeaux:
+    // 8.5 m): leave the photo where it is.
+    if dx.abs() >= k || dy.abs() >= k {
+        dx = 0;
+        dy = 0;
+    }
     let mut out = a.clone();
     for r in 0..a.h {
         for c in 0..a.w {
@@ -637,6 +667,63 @@ pub(crate) fn near_building(m: &MapData, p: &[Vec2], r: f32) -> bool {
     m.buildings.iter().any(|b| p.iter().any(|q| dist_poly(*q, &b.footprint) <= r))
 }
 
+/// The median colour of the roof pixels inside a footprint (1 m in from its edge) on the registered photo.
+fn roof_colour(reg: &Aerial, cm: &ClassMap, fp: &[Vec2]) -> Option<([u8; 3], f32)> {
+    let mpp = cm.mpp as f32;
+    let (lo, hi) = sim::map::bbox(fp);
+    let c0 = (lo.x / mpp).floor().max(0.0) as usize;
+    let c1 = ((hi.x / mpp).ceil().max(0.0) as usize).min(cm.w);
+    let r0 = ((cm.size as f32 - hi.y) / mpp).floor().max(0.0) as usize;
+    let r1 = (((cm.size as f32 - lo.y) / mpp).ceil().max(0.0) as usize).min(cm.h);
+    let (mut rs, mut gs, mut bs) = (Vec::new(), Vec::new(), Vec::new());
+    let mut total = 0usize;
+    for r in r0..r1 {
+        for c in c0..c1 {
+            let p = cm.at(c, r);
+            if !inside(p, fp) || fp.iter().enumerate().any(|(i, a)| dist_seg(p, *a, fp[(i + 1) % fp.len()]) < 1.0) {
+                continue;
+            }
+            total += 1;
+            if cm.px[r * cm.w + c] != Px::Building {
+                continue;
+            }
+            let k = (r * reg.w + c) * 3;
+            rs.push(reg.rgb[k]);
+            gs.push(reg.rgb[k + 1]);
+            bs.push(reg.rgb[k + 2]);
+        }
+    }
+    if rs.len() < 6 {
+        return None;
+    }
+    let med = |v: &mut Vec<u8>| {
+        v.sort_unstable();
+        v[v.len() / 2]
+    };
+    let share = rs.len() as f32 / total.max(1) as f32;
+    Some(([med(&mut rs), med(&mut gs), med(&mut bs)], share))
+}
+
+/// Whether a roof colour reads as clay tile (terracotta red-orange, not brown shingle or grey).
+pub fn terracotta(rgb: [u8; 3]) -> bool {
+    let (r, g, b) = (rgb[0] as f32, rgb[1] as f32, rgb[2] as f32);
+    let lum = 0.3 * r + 0.59 * g + 0.11 * b;
+    r > g + 22.0 && r > b + 35.0 && lum > 70.0
+}
+
+/// A painted sheet-metal roof seen from above: clearly green or blue (standing seam on a church, a hall, a barn), not
+/// the grey or brown of shingle or the orange of tile.
+pub fn metal_roof(rgb: [u8; 3]) -> bool {
+    let (r, g, b) = (rgb[0] as i32, rgb[1] as i32, rgb[2] as i32);
+    (g > r + 18 && g >= b + 5) || (b > r + 25 && b > g + 5)
+}
+
+/// A roof colour warmer than grey (red over blue and green): weathered clay tile in a 0.6 m photo, or brown shingle.
+pub fn warm_roof(rgb: [u8; 3]) -> bool {
+    let (r, g, b) = (rgb[0] as i32, rgb[1] as i32, rgb[2] as i32);
+    r - b >= 10 && r >= g + 3 && r > 70
+}
+
 /// Run the whole detection on a photo of the map square.
 pub fn detect(a: &Aerial, m: &MapData) -> Detections {
     let (reg, shift) = register(a, m);
@@ -700,7 +787,9 @@ pub fn detect(a: &Aerial, m: &MapData) -> Detections {
             sheds.push(ol);
         } else if fine && s.fill >= 0.7 && s.area <= 14.0 && s.rect.2 >= 1.4 * s.rect.1.max(0.3) && s.rect.1 <= 2.0 {
             objects.push(obj(YardKind::RaisedBed, ol));
-        } else if s.area >= if fine { 3.0 } else { 4.0 } && !at_house && s.fill >= 0.45 && p.by_building == 0.0 {
+        } else if s.area >= if fine { 3.0 } else { 4.0 } && s.area <= 25.0 && s.rect.1 <= 3.0 && !at_house && s.fill >= 0.45 && p.by_building == 0.0 {
+            // A bed is a border or a plot: up to 25 m2 and 3 m across. A bigger soil-coloured piece is a brown lawn,
+            // bare ground or gravel (Atlanta audit: 5 of 7 photo beds were lawn, asphalt or gravel at 49-74 m2).
             objects.push(obj(YardKind::GardenBed, ol));
         }
     }
@@ -721,7 +810,8 @@ pub fn detect(a: &Aerial, m: &MapData) -> Detections {
     }
 
     let trees = tree_tops(&cm, &tex_src);
-    Detections { objects, sheds, trees, classes: cm }
+    let roof_rgb = m.buildings.iter().map(|b| roof_colour(&reg, &cm, &b.footprint)).collect();
+    Detections { objects, sheds, trees, classes: cm, roof_rgb }
 }
 
 /// A small, compact rectangle that stands off the house and close to a lot line: a shed or garage roof.

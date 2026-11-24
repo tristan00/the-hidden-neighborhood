@@ -85,6 +85,8 @@ impl FenceSeg {
 #[derive(Clone, Copy, Debug)]
 enum Item {
     Seg(u32),
+    /// A parked car: index into `World3D::cars`.
+    Car(u32),
     Tree(u32),
     Pipe(u32),
     Building(u32),
@@ -106,6 +108,8 @@ pub struct World3D {
     trees: Vec<TreeInfo>,
     links: Vec<RoofLink>,
     openings_of: Vec<Vec<u32>>,
+    /// Parked cars: (yard object index, height of the ground under the car).
+    cars: Vec<(u32, f32)>,
 }
 
 pub fn point_in_polygon(p: Vec2, poly: &[Vec2]) -> bool {
@@ -196,16 +200,50 @@ impl World3D {
             let (lo, hi) = bbox(&b.footprint);
             add(Item::Building(i as u32), lo, hi, 0.6);
         }
+        // Cars: the ground under each is the lowest surface just outside its outline (road, drive or kerb side).
+        let mut cars = Vec::new();
+        for (i, y) in map.yard_objects.iter().enumerate().filter(|(_, y)| y.kind == sim::map::YardKind::Car) {
+            let (lo, hi) = bbox(&y.outline);
+            let c = Vec2::new((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5);
+            let under = y
+                .outline
+                .iter()
+                .map(|q| {
+                    let (dx, dy) = (q.x - c.x, q.y - c.y);
+                    let l = dx.hypot(dy).max(1e-3);
+                    map::surface_height(&map, Vec2::new(q.x + dx / l * 0.4, q.y + dy / l * 0.4))
+                })
+                .fold(f32::INFINITY, f32::min);
+            add(Item::Car(cars.len() as u32), lo, hi, 0.1);
+            cars.push((i as u32, if under.is_finite() { under } else { 0.0 }));
+        }
         let mut openings_of = vec![Vec::new(); map.fences.len()];
         for (i, o) in map.openings.iter().enumerate() {
             openings_of[o.fence as usize].push(i as u32);
         }
         let links = if map.roof_links.is_empty() { derive_roof_links(&map) } else { map.roof_links.clone() };
-        World3D { map, w, h, cells, segs, trees, links, openings_of }
+        World3D { map, w, h, cells, segs, trees, links, openings_of, cars }
     }
 
     pub fn map(&self) -> &MapData {
         &self.map
+    }
+
+    /// The ground under the parked car whose outline holds `p`, if one does.
+    pub fn under_car_floor(&self, p: Vec2) -> Option<f32> {
+        let (cx, cy) = (cell_of(p.x, self.w), cell_of(p.y, self.h));
+        self.cells[cy * self.w + cx].iter().find_map(|it| match it {
+            Item::Car(k) => {
+                let (yi, under) = self.cars[*k as usize];
+                point_in_polygon(p, &self.map.yard_objects[yi as usize].outline).then_some(under)
+            }
+            _ => None,
+        })
+    }
+
+    /// Whether a body fits the gap under a parked car (a squeeze [`map::CAR_CLEARANCE_M`] high and a car wide).
+    pub fn fits_under_car(&self, t: &Traits) -> bool {
+        judge(t, &LinkKind::Squeeze { w_cm: 150.0, h_cm: map::CAR_CLEARANCE_M * 100.0 }).allowed()
     }
     pub fn links(&self) -> &[RoofLink] {
         &self.links
@@ -429,6 +467,12 @@ impl World3D {
             }
         }
         let mut h = self.surface_height(p);
+        // Under a parked car: a body that fits the gap under it walks on the ground beneath.
+        if z < self.under_car_floor(p).map_or(f32::NEG_INFINITY, |g| g + map::CAR_CLEARANCE_M * 0.5) && self.fits_under_car(t) {
+            if let Some(g) = self.under_car_floor(p) {
+                h = g;
+            }
+        }
         for hit in self.bands_at(p) {
             let f = self.fence(hit.seg.fence);
             if h > f.height + EPS {
@@ -483,6 +527,37 @@ mod tests {
     use super::*;
     use crate::course;
     use sim::map::{test_map, Fence};
+
+    /// A body that fits the 20 cm gap (a rat, a squirrel; a raccoon flattens enough) walks under a parked car on the
+    /// road beneath; one that does not meets the car as something to climb. Some of the roster are too big.
+    #[test]
+    fn small_bodies_go_under_a_parked_car_and_big_ones_do_not() {
+        use crate::traits::tests::traits_of;
+        use sim::map::{Source, YardKind, YardObject};
+        let mut m = test_map();
+        m.yard_objects.clear();
+        let c = Vec2::new(40.0, 40.0);
+        let outline = vec![Vec2::new(c.x - 2.3, c.y - 0.9), Vec2::new(c.x + 2.3, c.y - 0.9), Vec2::new(c.x + 2.3, c.y + 0.9), Vec2::new(c.x - 2.3, c.y + 0.9)];
+        m.yard_objects.push(YardObject { kind: YardKind::Car, outline, height_m: 1.5, source: Source::Aerial });
+        let w = World3D::build(&m);
+        let ground = w.surface_height(Vec2::new(c.x, c.y - 3.0));
+        assert!(w.surface_height(c) > 1.0, "the car's top is a surface");
+        let mut too_big = 0;
+        for who in crate::traits::roster() {
+            let t = traits_of(&who.name);
+            let floor = w.stand_height(&t, c, ground);
+            if w.fits_under_car(&t) {
+                assert!((floor - ground).abs() < 0.05, "{} stands on the ground under the car", who.name);
+            } else {
+                too_big += 1;
+                assert!(floor > 1.0, "{} meets the car's body", who.name);
+            }
+        }
+        for small in ["Tuck", "Pip"] {
+            assert!(w.fits_under_car(&traits_of(small)), "{small}");
+        }
+        assert!(too_big > 0, "some animals are too big to go under");
+    }
 
     #[test]
     fn ground_comes_from_the_shared_function() {

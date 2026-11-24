@@ -463,7 +463,7 @@ impl SurvivalState {
                     stock: UNLIMITED,
                     max: UNLIMITED,
                 }),
-                AreaKind::Park => {}
+                AreaKind::Park | AreaKind::Field | AreaKind::Wood | AreaKind::Paved => {}
             }
         }
         // Households with a pet leave a bowl by the door: pet food and water.

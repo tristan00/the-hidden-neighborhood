@@ -35,6 +35,21 @@ pub struct Provider {
 
 pub const PROVIDERS: &[Provider] = &[
     Provider {
+        id: "ga_fulton",
+        title: "Fulton County tax parcels (Georgia; Atlanta and its north and south suburbs)",
+        covers: (33.50, -84.86, 34.19, -84.09),
+        url: "https://gismaps.fultoncountyga.gov/arcgispub/rest/services/OpenData/Tax_Parcels/MapServer/0",
+        fields: "LUCode,LivUnits",
+        storeys: None,
+        year: None,
+        use_field: Some("LUCode"),
+        // Georgia land-use codes: 1xx residential (101 single family, 103 two-family, 107 townhouse or condo unit),
+        // 100 a vacant residential lot; 6xx exempt (churches, government).
+        residential: |c| c.starts_with('1') && c != "100",
+        page: 2000,
+        wfs_type: None,
+    },
+    Provider {
         id: "ma",
         title: "MassGIS Property Tax Parcels (Massachusetts assessors)",
         covers: (41.18, -73.51, 42.89, -69.85),
@@ -88,6 +103,20 @@ pub const PROVIDERS: &[Provider] = &[
         use_field: Some("LandUseCode"),
         // Minnesota assessor codes: 4xx apartments, 5xx one- to three-family dwellings.
         residential: |c| c.starts_with('4') || c.starts_with('5'),
+        page: 2000,
+        wfs_type: None,
+    },
+    Provider {
+        id: "tx_travis",
+        title: "Travis Central Appraisal District parcels, via Travis County tax maps (Texas)",
+        covers: (30.02, -98.18, 30.63, -97.37),
+        url: "https://taxmaps.traviscountytx.gov/arcgis/rest/services/Parcels/FeatureServer/0",
+        fields: "land_state_cd,F1year_imprv",
+        storeys: None,
+        year: Some("F1year_imprv"),
+        use_field: Some("land_state_cd"),
+        // Texas property codes: A single-family homes, B multifamily (duplexes to apartments), E rural homes.
+        residential: |c| c.starts_with('A') || c.starts_with('B') || c.starts_with('E'),
         page: 2000,
         wfs_type: None,
     },
@@ -517,7 +546,7 @@ mod tests {
 
     #[test]
     fn parses_polygons_and_merges_stacked_condos() {
-        let p = &PROVIDERS[0];
+        let p = PROVIDERS.iter().find(|p| p.id == "ma").unwrap();
         let sq = "[[[-71.0,42.0],[-71.0,42.001],[-70.999,42.001],[-70.999,42.0],[-71.0,42.0]]]";
         let text = format!(
             r#"{{"features":[{{"type":"Feature","geometry":{{"type":"Polygon","coordinates":{sq}}},"properties":{{"STORIES":"2","YEAR_BUILT":1920,"USE_CODE":"102"}}}},

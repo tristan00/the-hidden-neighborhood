@@ -216,7 +216,7 @@ sources exist (US; parcels per city).
 ### Iteration 1 (2026-11-22): real lots, real yard contents from the photo, US fixtures, proof pages
 
 Done:
-- **Source evaluation**: `docs/maps/sources.md` (cost vs unique detail per source, what is used and what is next).
+- **Source evaluation**: `docs/maps/sources.md` (every known source by region), `docs/maps/methods.md` (how mapgen reads them).
   The reference's Livermore parcel service is gone; statewide parcel services (Massachusetts with storeys,
   Wisconsin) replace it. NAIP comes through Planetary Computer's keyless crop service (RGB + near-infrared JPEGs).
 - **Map model** (`sim::map`): `Lot` (outline, storeys, year built, residential), `YardObject` (`YardKind`: pool,

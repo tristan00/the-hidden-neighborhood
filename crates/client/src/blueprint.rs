@@ -318,6 +318,9 @@ pub fn draw(map: &MapData, k: &Knowledge, v: &View, now: u64, territory: &[Terri
             AreaKind::Park => c.fill(&poly, |x, y| (noise(x / 3, y / 3) > 0.86).then_some((INK_DIM, 0.55))),
             AreaKind::Water => c.fill(&poly, |_, y| (y % 6 == 0).then_some((INK, 0.45))),
             AreaKind::Yard => c.fill(&poly, |x, y| ((x + y) % 14 == 0).then_some((INK_DIM, 0.18))),
+            AreaKind::Field => c.fill(&poly, |_, y| (y % 8 == 0).then_some((INK_DIM, 0.3))),
+            AreaKind::Wood => c.fill(&poly, |x, y| (noise(x / 2, y / 2) > 0.7).then_some((INK_DIM, 0.5))),
+            AreaKind::Paved => c.fill(&poly, |x, y| ((x + y) % 6 == 0).then_some((INK_DIM, 0.25))),
         }
         let edge = wobbly(&area.polygon, v, true, 0.4);
         if area.kind == AreaKind::Yard {
@@ -373,6 +376,8 @@ pub fn draw(map: &MapData, k: &Knowledge, v: &View, now: u64, territory: &[Terri
             PropKind::Compost => c.disc(x, y, 1.8, INK_DIM, 0.9),
             PropKind::Deck => stroke(&mut c, &[(x - 4.0, y - 3.0), (x + 4.0, y - 3.0), (x + 4.0, y + 3.0), (x - 4.0, y + 3.0), (x - 4.0, y - 3.0)], 1.0, INK_DIM, 0.8),
             PropKind::Hedge => c.line((x - 3.0, y), (x + 3.0, y), 1.5, INK_DIM, 0.8),
+            PropKind::Hydrant | PropKind::Mailbox | PropKind::PostBox => c.disc(x, y, 1.0, INK_DIM, 0.9),
+            PropKind::UtilityPole | PropKind::StreetSign | PropKind::StopSign => c.disc(x, y, 0.6, INK_DIM, 0.7),
         }
     }
 

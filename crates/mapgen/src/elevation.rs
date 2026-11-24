@@ -287,7 +287,7 @@ pub fn raster_cloud(dsm: &Raster, dtm: &Raster, size: f64, work_unit: &str, year
         }
     }
     let raw = points.len() as u64;
-    Cloud { points, size, work_unit: work_unit.to_string(), year, date: String::new(), raw_points: raw }
+    Cloud { points, size, work_unit: work_unit.to_string(), year, date: String::new(), raw_points: raw, raster: true }
 }
 
 /// The first raster provider covering the place that returns a mostly complete pair, as a cloud.

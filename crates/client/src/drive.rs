@@ -527,8 +527,15 @@ impl Driver {
 
     /// Log and show one move's verdict, repeated refusals at most every [`REFUSAL_REPEAT_S`].
     fn note(&mut self, t: &Traits, link: LinkKind, v: Verdict) {
-        let line = explain(t, &link);
         let allowed = v.allowed();
+        // The verdict can be refused for a reason the link's own explanation does not cover (a fence that can be
+        // climbed but has no top to stand on): say that reason, not "you can climb it".
+        let line = match v {
+            Verdict::No(traverse::judge::Reason::TopTooNarrow) => "the top is too narrow to stand on".to_string(),
+            Verdict::No(traverse::judge::Reason::TooSmooth) => "too smooth to grip".to_string(),
+            Verdict::No(traverse::judge::Reason::NothingToClimb) => "nothing to climb here".to_string(),
+            _ => explain(t, &link),
+        };
         let (slot, what) = match link {
             LinkKind::Jump { gap_m, .. } if gap_m >= 0.5 => (0, "alley jump"),
             LinkKind::Jump { .. } => (0, "jump"),
@@ -682,7 +689,9 @@ pub fn solids_over(w: &World3D, xy: Vec2) -> Vec<(f32, f32)> {
                 if in_walls {
                     out.push((f32::NEG_INFINITY, r.height_at(xy)));
                 } else if traverse::world::point_in_polygon(xy, &r.corners) {
-                    out.push((r.eave, r.height_at(xy)));
+                    // The overhang, given the thickness of rafters and gutter: at its edge the roof plane alone is no
+                    // thicker than paper, and a line of sight sampled through it would pass.
+                    out.push((r.eave - 0.12, r.height_at(xy).max(r.eave) + 0.08));
                 }
             }
             None => {
@@ -747,6 +756,11 @@ const OPEN_SHARE: f32 = 0.8;
 /// Turns tried about the animal when the way back is walled in, radians, nearest to the wanted view first.
 const TURN_STEP: f32 = std::f32::consts::PI / 12.0;
 
+/// How close under an eave a climbing animal is mantling onto the roof (the camera goes over the roof, not under).
+pub const MANTLE_BAND_M: f32 = 0.6;
+/// The camera tilts toward overhead before it comes closer than this to the animal.
+const MIN_VIEW_M: f32 = 0.9;
+
 /// Whether `p` is within `margin` of a drawn building part, sideways (a roof above or below is [`roof_top`]'s).
 pub fn near_wall(w: &World3D, p: bevy::prelude::Vec3, margin: f32) -> bool {
     use bevy::prelude::Vec3;
@@ -757,10 +771,69 @@ pub fn near_wall(w: &World3D, p: bevy::prelude::Vec3, margin: f32) -> bool {
         })
 }
 
+/// [`inside_scenery`] at `p` or anywhere within `margin` of it round about: the camera keeps that far off a fence or
+/// hedge face, as it does off a wall.
+pub fn near_scenery(w: &World3D, p: bevy::prelude::Vec3, target: bevy::prelude::Vec3, margin: f32) -> bool {
+    use bevy::prelude::Vec3;
+    inside_scenery(w, p, target)
+        || (0..8).any(|k| {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+            inside_scenery(w, p + Vec3::new(a.cos(), 0.0, a.sin()) * margin, target)
+        })
+}
+
+/// Whether `p` is inside a solid thing other than a building, for the camera: a fence, wall or hedge's body (a hedge
+/// its full 0.9 m), a shrub, car, shed or other yard object, a bin, post or other solid prop, a tree's trunk or the
+/// leafy mass under its canopy. One that holds `target` (the animal's head: in a hedge, climbing through a crown) does
+/// not count, or the camera would be pulled onto the animal.
+pub fn inside_scenery(w: &World3D, p: bevy::prelude::Vec3, target: bevy::prelude::Vec3) -> bool {
+    let (xy, txy) = (Vec2::new(p.x, -p.z), Vec2::new(target.x, -target.z));
+    let d2 = |a: Vec2, b: Vec2| (a.x - b.x).hypot(a.y - b.y);
+    for (fi, on) in w.fences_near(xy, 0.5) {
+        let f = w.fence(fi);
+        let half = match f.material {
+            sim::map::FenceMaterial::Hedge => 0.45,
+            sim::map::FenceMaterial::Brick | sim::map::FenceMaterial::Stone => 0.15,
+            _ => 0.07,
+        };
+        let holds_target = w.fences_near(txy, half).any(|(fj, _)| fj == fi) && target.y < f.height + 0.05;
+        // An animal inside a hedge is seen from inside it, close by (the leaves are one-sided, so the camera looks
+        // through them at the animal), never from outside, where the hedge would fill the frame.
+        if d2(xy, on) <= half && p.y < f.height + 0.05 && (!holds_target || d2(xy, txy) > 0.7) {
+            return true;
+        }
+    }
+    let s = w.map().surface_at(xy);
+    if matches!(s.kind, sim::map::SurfaceKind::Object | sim::map::SurfaceKind::Deck) && p.y < s.height + 0.05 {
+        // A car's body is solid to the camera (only the gap under it is open: an animal under a car is seen from low
+        // down); another object holding the animal (a shrub it is in) is not.
+        let car = w.under_car_floor(xy);
+        let open_under_car = car.is_some_and(|g| p.y < g + sim::map::CAR_CLEARANCE_M);
+        let same = car.is_none() && d2(xy, txy) < 0.6 && target.y < s.height + 0.05;
+        if !open_under_car && !same {
+            return true;
+        }
+    }
+    for t in w.trees_near(xy, 14.0) {
+        let d = d2(xy, t.pos);
+        let canopy = t.canopy_z();
+        if d < t.trunk_radius_m + 0.08 && p.y < t.height_m * 0.85 {
+            return true;
+        }
+        let lower = (canopy - (canopy - t.lowest_branch_m) * 0.75).max(t.lowest_branch_m);
+        let in_crown = |q: Vec2, y: f32| d2(q, t.pos) < t.crown_radius_m * 0.85 && y > lower && y < canopy - 0.05;
+        if in_crown(xy, p.y) && !in_crown(txy, target.y) {
+            return true;
+        }
+    }
+    false
+}
+
 /// How far (0..=1) along `target -> target + offset` the line of sight runs before it enters a building.
 fn open_fraction(w: &World3D, target: bevy::prelude::Vec3, offset: bevy::prelude::Vec3) -> f32 {
     for i in 1..=SIGHT_STEPS {
-        if inside_building(w, target + offset * (i as f32 / SIGHT_STEPS as f32)) {
+        let p = target + offset * (i as f32 / SIGHT_STEPS as f32);
+        if inside_building(w, p) || inside_scenery(w, p, target) {
             return (i - 1) as f32 / SIGHT_STEPS as f32;
         }
     }
@@ -798,11 +871,46 @@ fn clear_camera_in(w: &World3D, target: bevy::prelude::Vec3, desired: bevy::prel
             }
         }
     }
+    // Walled in on every side (a slot between a wall and a fence, a corner): rather than shrink onto the animal's head,
+    // tilt the line up toward overhead, where the way out of a slot is.
+    let len = offset.length();
+    if best.0 * len < MIN_VIEW_M && len > 0.01 {
+        let dir = best.1.normalize();
+        for lift in [0.35_f32, 0.55, 0.75, 0.9] {
+            let up = (dir * (1.0 - lift) + bevy::prelude::Vec3::Y * lift).normalize() * len;
+            let f = open_fraction(w, target, up);
+            if f * len > best.0 * len + 0.2 {
+                best = (f, up);
+            }
+            if best.0 * len >= MIN_VIEW_M {
+                break;
+            }
+        }
+    }
     let (mut f, offset) = best;
-    while f > 0.0 && near_wall(w, target + offset * f, CAM_CLEARANCE) {
+    while f > 0.0 && (near_wall(w, target + offset * f, CAM_CLEARANCE) || near_scenery(w, target + offset * f, target, CAM_CLEARANCE)) {
         f = (f - 1.0 / SIGHT_STEPS as f32).max(0.0);
     }
     let mut cam = target + offset * f;
+    // Nowhere to stand off (a wedge where a fence meets a wall, a slot): look down from over the animal, a little to
+    // the open side, under anything overhead. The walls beside a camera looking down do not fill the frame.
+    if (cam - target).length() < 0.35 && OPEN.with(|o| o.get()).is_none() {
+        let away = bevy::prelude::Vec3::new(offset.x, 0.0, offset.z).normalize_or_zero();
+        for (h, s) in [(1.6_f32, 0.45_f32), (1.6, 0.25), (1.25, 0.35), (0.95, 0.3), (0.7, 0.25)] {
+            let p = target + bevy::prelude::Vec3::Y * h + away * s;
+            if near_wall(w, p, CAM_CLEARANCE * 0.5) {
+                continue;
+            }
+            let over = solids_over(w, Vec2::new(p.x, -p.z)).iter().any(|&(lo, hi)| p.y > lo - CAM_MARGIN && p.y < hi + CAM_MARGIN);
+            let clear_line = (1..=8).all(|i| {
+                let q = target + (p - target) * (i as f32 / 8.0);
+                !inside_building(w, q) && !inside_scenery(w, q, target)
+            });
+            if !over && clear_line {
+                return p;
+            }
+        }
+    }
     // Indoors the camera stays in the animal's level: between its floor and its ceiling, under the attic's roof.
     if let Some(bi) = OPEN.with(|o| o.get()) {
         let xy = Vec2::new(cam.x, -cam.z);
@@ -816,6 +924,17 @@ fn clear_camera_in(w: &World3D, target: bevy::prelude::Vec3, desired: bevy::prel
                     return cam;
                 }
             }
+        }
+    }
+    // A camera grazing a roof part is lifted over it, unless the animal is well below that part (climbing a pipe under
+    // the eave): then the roof would hide it, so the camera drops under the eave instead. An animal within
+    // [`MANTLE_BAND_M`] of the eave is about to mantle onto the roof: under the eave the camera would sit on its head
+    // looking at the gutter, so it goes over the roof and looks down at the edge the animal comes up over.
+    let solids = solids_over(w, Vec2::new(cam.x, -cam.z));
+    if let Some(&(lo, _)) = solids.iter().filter(|&&(lo, hi)| cam.y >= lo - CAM_MARGIN && cam.y < hi + CAM_MARGIN).min_by(|a, b| a.0.total_cmp(&b.0)) {
+        if lo.is_finite() && target.y < lo - MANTLE_BAND_M && lo - CAM_MARGIN > 0.3 {
+            cam.y = lo - CAM_MARGIN;
+            return cam;
         }
     }
     if let Some(top) = roof_top(w, cam, CAM_MARGIN) {
@@ -1012,12 +1131,21 @@ impl Script {
                     self.since_best += if climbing { dt * 0.3 } else { dt };
                 }
                 gave_up |= self.since_best >= 3.0;
+                // And never more than 15 s on one leg on the ground (sliding along a wall can keep making half-metre
+                // gains for ever).
+                gave_up |= self.leg_time >= 15.0 && matches!(d.body.mode, Mode::Ground);
             }
             if landed || arrived || gave_up {
                 if let Some(e) = self.explore.as_mut() {
                     e.leg_ended(landed || arrived);
                 }
                 self.idx += 1;
+                // An explorer's queue is one act (the route there, then the climb, the walk, the jump): every leg after
+                // one it gave up on starts from where that one should have ended, so drop them and pick afresh.
+                if gave_up && !(landed || arrived) && self.explore.is_some() {
+                    d.say(format!("explore: gave up {} at {:.1},{:.1} ({:?}) {:.1} m short of {:.1},{:.1} after {:.1} s", leg.stage, here.x, here.y, d.body.mode, dist, leg.to.x, leg.to.y, self.leg_time));
+                    self.idx = self.legs.len();
+                }
                 self.leg_time = 0.0;
                 self.best_d = f32::MAX;
                 self.since_best = 0.0;

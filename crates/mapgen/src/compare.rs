@@ -51,6 +51,8 @@ fn kind_name(k: YardKind) -> &'static str {
         YardKind::Car => "car",
         YardKind::Greenhouse => "greenhouse",
         YardKind::Porch => "porch",
+        YardKind::Shrub => "shrub",
+        YardKind::Bay => "bay",
     }
 }
 

@@ -401,7 +401,7 @@ pub fn buildings_url(release: &str) -> String {
 }
 
 /// One building footprint from Overture, in lat/lon.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Footprint {
     /// Outer ring, not closed.
     pub ring: Vec<crate::osm::LatLon>,
@@ -411,6 +411,14 @@ pub struct Footprint {
     pub class: String,
     /// Where the geometry came from (`OpenStreetMap`, `Microsoft ML Buildings`, `Google Open Buildings`, ...).
     pub source: String,
+    /// Overture's subtype (`residential`, `outbuilding`, `commercial`, ...), roof shape, roof height (m) and roof
+    /// material where a source gave them, and where the height came from; empty or `None` otherwise.
+    pub subtype: String,
+    pub roof_shape: String,
+    pub roof_height_m: Option<f64>,
+    pub roof_material: String,
+    pub facade_material: String,
+    pub height_source: String,
 }
 
 fn ring_area_deg(r: &[crate::osm::LatLon]) -> f64 {
@@ -442,6 +450,9 @@ pub fn fetch_buildings(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<V
                     continue;
                 }
                 let prop = |key: &str| f.props.iter().find(|(k, _)| k == key).map(|(_, v)| v.text());
+                if std::env::var("MAPGEN_DEBUG_OVERTURE_KEYS").is_ok() {
+                    eprintln!("overture-keys: {:?}", f.props.iter().map(|(k, v)| format!("{k}={}", v.text())).collect::<Vec<_>>());
+                }
                 if prop("is_underground").is_some_and(|v| v == "yes" || v == "true") {
                     continue;
                 }
@@ -452,6 +463,12 @@ pub fn fetch_buildings(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<V
                     floors: num("num_floors"),
                     class: prop("class").unwrap_or_default(),
                     source: prop("@geometry_source").unwrap_or_default(),
+                    subtype: prop("subtype").unwrap_or_default(),
+                    roof_shape: prop("roof_shape").unwrap_or_default(),
+                    roof_height_m: num("roof_height"),
+                    roof_material: prop("roof_material").unwrap_or_default(),
+                    facade_material: prop("facade_material").unwrap_or_default(),
+                    height_source: prop("@height_source").unwrap_or_default(),
                 };
                 let id = prop("id").unwrap_or_else(|| format!("{x}/{y}/{}", f.id));
                 match by_id.get(&id) {
@@ -519,6 +536,14 @@ pub fn add_missing_buildings(osm: &mut crate::osm::Osm, fps: &[Footprint]) -> us
         if let Some(f) = fp.floors {
             tags.insert("building:levels".into(), format!("{f}"));
         }
+        for (k, v) in [("roof:shape", &fp.roof_shape), ("roof:material", &fp.roof_material), ("building:material", &fp.facade_material), ("overture:subtype", &fp.subtype), ("overture:height_source", &fp.height_source)] {
+            if !v.is_empty() {
+                tags.insert(k.into(), v.clone());
+            }
+        }
+        if let Some(h) = fp.roof_height_m {
+            tags.insert("roof:height".into(), format!("{h:.1}"));
+        }
         tags.insert("source".into(), format!("Overture ({})", fp.source));
         // An OSM area is a closed way (first point repeated); a vector-tile ring is not.
         let mut geom = fp.ring.clone();
@@ -547,8 +572,8 @@ mod building_tests {
         let mut tags = Tags::new();
         tags.insert("building".into(), "house".into());
         let mut osm = Osm { nodes: vec![], ways: vec![OsmWay { id: 1, tags, geom: square(10.0, 20.0, 0.0001) }], relations: vec![] };
-        let same = Footprint { ring: square(10.00001, 20.00001, 0.00008), height_m: None, floors: None, class: String::new(), source: "OpenStreetMap".into() };
-        let missing = Footprint { ring: square(10.001, 20.001, 0.0001), height_m: Some(7.5), floors: Some(2.0), class: "house".into(), source: "Microsoft ML Buildings".into() };
+        let same = Footprint { ring: square(10.00001, 20.00001, 0.00008), height_m: None, floors: None, class: String::new(), source: "OpenStreetMap".into(), ..Default::default() };
+        let missing = Footprint { ring: square(10.001, 20.001, 0.0001), height_m: Some(7.5), floors: Some(2.0), class: "house".into(), source: "Microsoft ML Buildings".into(), ..Default::default() };
         assert_eq!(add_missing_buildings(&mut osm, &[same, missing]), 1);
         let w = osm.ways.last().unwrap();
         assert!(w.id < 0);

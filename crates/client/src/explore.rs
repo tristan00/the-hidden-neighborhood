@@ -152,8 +152,17 @@ fn leg(stage: &'static str, to: Vec2, run: bool, sneak: bool, jump_within: Optio
 
 /// Legs from `from` to `to` round buildings and water (the humans' path finder), a straight leg when it finds no
 /// path. Fences are left in the way: the body climbs or squeezes them, or the leg is given up.
-fn route(map: &MapData, stage: &'static str, from: Vec2, to: Vec2, run: bool) -> Vec<Leg> {
-    let path = sim::humans::nav::find_path(map, from, to).unwrap_or_else(|| vec![from, to]);
+/// Legs along the ground path from `from` to `to`, or `None` when there is none (a courtyard closed by buildings, a
+/// spot across water): walking straight at it would only push into the wall between. A hop under 3 m goes straight.
+fn route(map: &MapData, stage: &'static str, from: Vec2, to: Vec2, run: bool) -> Option<Vec<Leg>> {
+    // Up on a roof (or anywhere the ground search cannot start) the body goes straight: the driver walks the roof and
+    // drops off its edge, which no ground route describes.
+    let off_ground = map.is_blocked(from);
+    let path = match animal_path(map, from, to) {
+        Some(p) => p,
+        None if off_ground || dist(from, to) < 3.0 => vec![from, to],
+        None => return None,
+    };
     let mut out = Vec::new();
     let mut prev = from;
     for &p in path.iter().skip(1) {
@@ -163,7 +172,136 @@ fn route(map: &MapData, stage: &'static str, from: Vec2, to: Vec2, run: bool) ->
     if out.is_empty() {
         out.push(leg(stage, to, run, false, None, from));
     }
-    out
+    Some(out)
+}
+
+/// Margin round the two ends that [`animal_path`] searches, metres.
+const PATH_MARGIN_M: f32 = 90.0;
+
+/// A ground route for an animal from `a` to `b`: round buildings and water only, since fences, walls and hedges are
+/// climbed or squeezed through on the way (the driver mounts what it walks into). A* over 1 m cells (8 neighbours, no
+/// corner cutting) in the box round both ends, then straightened wherever the straight line stays clear. The points
+/// start with `a` and end with `b`; `None` when buildings and water close `b` off (a courtyard with no way in).
+fn animal_path(map: &MapData, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    // Hedges have no top to climb over: they are walls to the route, except at their holes and gaps.
+    let (blo, bhi) = (Vec2::new(a.x.min(b.x) - PATH_MARGIN_M, a.y.min(b.y) - PATH_MARGIN_M), Vec2::new(a.x.max(b.x) + PATH_MARGIN_M, a.y.max(b.y) + PATH_MARGIN_M));
+    let hedges: Vec<(Vec2, Vec2)> = map
+        .fences
+        .iter()
+        .filter(|f| f.material == sim::map::FenceMaterial::Hedge)
+        .flat_map(|f| f.points.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>())
+        .filter(|(p, q)| p.x.max(q.x) >= blo.x && p.x.min(q.x) <= bhi.x && p.y.max(q.y) >= blo.y && p.y.min(q.y) <= bhi.y)
+        .collect();
+    let holes: Vec<Vec2> = map
+        .openings
+        .iter()
+        .filter(|o| map.fences.get(o.fence as usize).is_some_and(|f| f.material == sim::map::FenceMaterial::Hedge))
+        .filter_map(|o| along(&map.fences[o.fence as usize].points, (o.s0 + o.s1) * 0.5).map(|(p, _)| p))
+        .collect();
+    // A walking leg does not line the body up with a hedge's hole (the gap/hole act does that), so a route treats
+    // every hedge as solid.
+    let _ = &holes;
+    let in_hedge = |p: Vec2| hedges.iter().any(|(s, e)| sim::map::dist_seg(p, *s, *e) < 0.6);
+    let blocked = |p: Vec2| map.is_blocked(p) || in_hedge(p);
+    let clear = |p: Vec2, q: Vec2| {
+        let n = (dist(p, q) / 0.4).ceil().max(1.0) as usize;
+        (1..n).all(|k| {
+            let t = k as f32 / n as f32;
+            !blocked(Vec2::new(p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t))
+        })
+    };
+    if clear(a, b) {
+        return Some(vec![a, b]);
+    }
+    let x0 = ((a.x.min(b.x) - PATH_MARGIN_M).floor() as i32).max(0);
+    let y0 = ((a.y.min(b.y) - PATH_MARGIN_M).floor() as i32).max(0);
+    let x1 = ((a.x.max(b.x) + PATH_MARGIN_M).ceil() as i32).min(map.width.ceil() as i32 - 1);
+    let y1 = ((a.y.max(b.y) + PATH_MARGIN_M).ceil() as i32).min(map.height.ceil() as i32 - 1);
+    let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let centre = |c: (i32, i32)| Vec2::new(c.0 as f32 + 0.5, c.1 as f32 + 0.5);
+    let idx = |c: (i32, i32)| ((c.1 - y0) * w + (c.0 - x0)) as usize;
+    let free: Vec<bool> = (0..w * h).map(|k| !blocked(centre((x0 + k % w, y0 + k / w)))).collect();
+    // Start and goal: the nearest free cell (a body pressed to a wall stands on a cell whose centre is inside it).
+    let near_free = |p: Vec2| -> Option<(i32, i32)> {
+        let c = ((p.x.floor() as i32).clamp(x0, x1), (p.y.floor() as i32).clamp(y0, y1));
+        let mut best: Option<(f32, (i32, i32))> = None;
+        for dy in -2..=2 {
+            for dx in -2..=2 {
+                let n = (c.0 + dx, c.1 + dy);
+                if n.0 >= x0 && n.0 <= x1 && n.1 >= y0 && n.1 <= y1 && free[idx(n)] {
+                    let d = dist(p, centre(n));
+                    if best.map_or(true, |(bd, _)| d < bd) {
+                        best = Some((d, n));
+                    }
+                }
+            }
+        }
+        best.map(|(_, n)| n)
+    };
+    if blocked(b) {
+        return None; // the goal itself is in a hedge (or a wall): no way to stand there
+    }
+    let (s, g) = (near_free(a)?, near_free(b)?);
+    let heur = |c: (i32, i32)| {
+        let (dx, dy) = ((c.0 - g.0).abs(), (c.1 - g.1).abs());
+        10 * dx.max(dy) + 4 * dx.min(dy)
+    };
+    let mut cost = vec![i32::MAX; (w * h) as usize];
+    let mut from = vec![u32::MAX; (w * h) as usize];
+    let mut open = BinaryHeap::new();
+    cost[idx(s)] = 0;
+    open.push(Reverse((heur(s), idx(s) as u32)));
+    while let Some(Reverse((_, k))) = open.pop() {
+        let c = (x0 + k as i32 % w, y0 + k as i32 / w);
+        if c == g {
+            break;
+        }
+        let ck = cost[k as usize];
+        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            let n = (c.0 + dx, c.1 + dy);
+            if n.0 < x0 || n.0 > x1 || n.1 < y0 || n.1 > y1 || !free[idx(n)] {
+                continue;
+            }
+            if dx != 0 && dy != 0 && (!free[idx((c.0 + dx, c.1))] || !free[idx((c.0, c.1 + dy))]) {
+                continue;
+            }
+            let nc = ck + if dx != 0 && dy != 0 { 14 } else { 10 };
+            if nc < cost[idx(n)] {
+                cost[idx(n)] = nc;
+                from[idx(n)] = k;
+                open.push(Reverse((nc + heur(n), idx(n) as u32)));
+            }
+        }
+    }
+    if cost[idx(g)] == i32::MAX {
+        return None;
+    }
+    let mut cells = vec![centre(g)];
+    let mut k = idx(g) as u32;
+    while from[k as usize] != u32::MAX {
+        k = from[k as usize];
+        cells.push(centre((x0 + k as i32 % w, y0 + k as i32 / w)));
+    }
+    cells.reverse();
+    cells[0] = a;
+    *cells.last_mut().unwrap() = b;
+    // Straighten: from each kept point, jump to the furthest point still in clear sight.
+    let mut out = vec![a];
+    let mut i = 0;
+    while i < cells.len() - 1 {
+        let mut j = cells.len() - 1;
+        while j > i + 1 && !clear(cells[i], cells[j]) {
+            j -= 1;
+        }
+        out.push(cells[j]);
+        i = j;
+    }
+    Some(out)
 }
 
 /// A point `m` metres out from `p`, away from the centre `c` (off a wall or a trunk).
@@ -196,7 +334,8 @@ impl Explorer {
         let fences = map
             .fences
             .iter()
-            .filter(|f| f.material != sim::map::FenceMaterial::Hedge && polyline_len(&f.points) >= 4.0)
+            // Only fences with a top to walk along (boards, walls), not hedges, chain link or bare railings.
+            .filter(|f| f.material != sim::map::FenceMaterial::Hedge && f.top_width_cm >= 5.0 && polyline_len(&f.points) >= 4.0)
             .map(|f| f.points.clone())
             .collect();
         let pipes = map
@@ -365,7 +504,8 @@ impl Explorer {
         for _ in 0..24 {
             let (a, r) = (self.next_u() * std::f32::consts::TAU, lo + self.next_u() * (hi - lo));
             let p = Vec2::new(here.x + a.cos() * r, here.y + a.sin() * r);
-            if p.x < 1.0 || p.y < 1.0 || p.x > self.map_w - 1.0 || p.y > self.map_h - 1.0 || map.is_blocked(p) {
+            let in_hedge = map.fences.iter().any(|f| f.material == sim::map::FenceMaterial::Hedge && f.points.windows(2).any(|w| sim::map::dist_seg(p, w[0], w[1]) < 0.7));
+            if p.x < 1.0 || p.y < 1.0 || p.x > self.map_w - 1.0 || p.y > self.map_h - 1.0 || map.is_blocked(p) || in_hedge {
                 continue;
             }
             if !self.seen_at(p) {
@@ -404,7 +544,7 @@ impl Explorer {
         let mut legs = match act {
             Act::Gap => {
                 let cands: Vec<(usize, Vec2)> = self.gaps.iter().enumerate().map(|(i, g)| (i, g.at)).collect();
-                self.pick(act, here, &cands).map(|i| {
+                self.pick(act, here, &cands).and_then(|i| {
                     let g = &self.gaps[i];
                     // Approach from the side the body is on, then through to the other.
                     let side = if (here.x - g.at.x) * g.normal.x + (here.y - g.at.y) * g.normal.y >= 0.0 { 1.0 } else { -1.0 };
@@ -412,9 +552,9 @@ impl Explorer {
                     let after = Vec2::new(g.at.x - g.normal.x * side * 2.5, g.at.y - g.normal.y * side * 2.5);
                     let stage = if g.hole { "hole" } else { "gap" };
                     self.tally.gaps_tried += 1;
-                    let mut v = route(map, stage, here, before, run);
+                    let mut v = route(map, stage, here, before, run)?;
                     v.push(leg(stage, after, !g.hole, g.hole, None, before));
-                    v
+                    Some(v)
                 })
             }
             Act::Fence => {
@@ -432,7 +572,7 @@ impl Explorer {
                     let off = Vec2::new(b.x - db.y * 1.5, b.y + db.x * 1.5);
                     let beside = out_from(a, Vec2::new(a.x - (here.x - a.x), a.y - (here.y - a.y)), 1.2);
                     self.tally.fences_tried += 1;
-                    let mut v = route(map, "fence climb", here, beside, run);
+                    let mut v = route(map, "fence climb", here, beside, run)?;
                     v.extend([leg("fence climb", a, false, false, None, beside), leg("fence walk", b, false, false, None, a), leg("fence down", off, true, false, None, b)]);
                     Some(v)
                 })
@@ -440,11 +580,11 @@ impl Explorer {
             Act::Pipe => {
                 let cands: Vec<(usize, Vec2)> = self.pipes.iter().enumerate().map(|(i, p)| (i, p.0)).collect();
                 let picked = self.pick(act, here, &cands);
-                picked.map(|i| {
+                picked.and_then(|i| {
                     let (foot, roof, b) = self.pipes[i];
                     self.tally.pipes_tried += 1;
                     let off_wall = out_from(foot, roof, 1.0);
-                    let mut v = route(map, "pipe", here, off_wall, run);
+                    let mut v = route(map, "pipe", here, off_wall, run)?;
                     v.extend([leg("pipe", foot, false, false, None, off_wall), leg("roof", roof, true, false, None, foot)]);
                     // Sometimes on to the next roof across the gap.
                     let jumps: Vec<(Vec2, Vec2)> = self.links.iter().filter(|l| l.0 == b).map(|l| (l.1, l.2)).collect();
@@ -454,12 +594,12 @@ impl Explorer {
                         v.push(leg("roof", from, true, false, None, roof));
                         v.push(leg("roof jump", to, true, false, Some(1.5), from));
                     }
-                    v
+                    Some(v)
                 })
             }
             Act::Tree => {
                 let cands: Vec<(usize, Vec2)> = self.trees.iter().copied().enumerate().collect();
-                self.pick(act, here, &cands).map(|i| {
+                self.pick(act, here, &cands).and_then(|i| {
                     let t = self.trees[i];
                     // Through the trunk: walking into it climbs it.
                     let dx = t.x - here.x;
@@ -468,9 +608,9 @@ impl Explorer {
                     let beyond = Vec2::new(t.x + dx / l * 1.0, t.y + dy / l * 1.0);
                     let beside = Vec2::new(t.x - dx / l * 1.5, t.y - dy / l * 1.5);
                     self.tally.trees_tried += 1;
-                    let mut v = route(map, "tree", here, beside, run);
+                    let mut v = route(map, "tree", here, beside, run)?;
                     v.extend([leg("tree", t, false, false, None, beside), leg("tree", beyond, false, false, None, t)]);
-                    v
+                    Some(v)
                 })
             }
             Act::Wander => None,
@@ -481,14 +621,19 @@ impl Explorer {
                 return vec![leg("escape", to, true, false, None, here)];
             }
         }
-        if legs.is_none() {
-            // Wander: nearby fresh ground, or now and then far to unexplored ground.
+        // Wander: nearby fresh ground, or now and then far to unexplored ground; a few tries for a spot with a path.
+        for _ in 0..4 {
+            if legs.is_some() {
+                break;
+            }
             let far = self.next_u() < 0.3;
             let to = if far { self.spot(map, here, 50.0, 110.0) } else { self.spot(map, here, 8.0, 35.0) };
             if let Some(to) = to {
-                self.tally.wanders += 1;
-                self.tally.far_wanders += far as u32;
-                legs = Some(route(map, "wander", here, to, true));
+                legs = route(map, "wander", here, to, true);
+                if legs.is_some() {
+                    self.tally.wanders += 1;
+                    self.tally.far_wanders += far as u32;
+                }
             }
         }
         let legs = legs.unwrap_or_default();

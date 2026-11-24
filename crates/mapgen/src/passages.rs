@@ -21,7 +21,7 @@ const MIN_PATCH_M2: u32 = 20;
 const MAX_ROUNDS: usize = 120;
 /// Pieces of a cut building or canal smaller than this are dropped rather than left as slivers of wall that
 /// walkers could not slide along.
-const MIN_PIECE_M2: f32 = 1.0;
+const MIN_PIECE_M2: f32 = 4.0;
 /// Reach in metres from which a food source can be used (0.8 of `sources.reach_m`).
 const REACH_M: f32 = 2.0;
 /// How far a corridor overruns each end, so it opens fully onto the ground at both ends.
@@ -183,60 +183,6 @@ fn to_vec(p: Vec<P>) -> Vec<Vec2> {
     p.into_iter().map(|(x, y)| Vec2::new(x, y)).collect()
 }
 
-fn signed_area(p: &[P]) -> f32 {
-    (0..p.len()).map(|i| p[i].0 * p[(i + 1) % p.len()].1 - p[(i + 1) % p.len()].0 * p[i].1).sum::<f32>() / 2.0
-}
-
-fn cross(o: P, a: P, b: P) -> f32 {
-    (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
-}
-
-fn is_convex(p: &[P]) -> bool {
-    let sign = signed_area(p).signum();
-    (0..p.len()).all(|i| cross(p[i], p[(i + 1) % p.len()], p[(i + 2) % p.len()]) * sign >= -1e-4)
-}
-
-/// Split a simple polygon into triangles by ear clipping; `None` for a degenerate or self-touching outline.
-fn triangulate(poly: &[P]) -> Option<Vec<Vec<P>>> {
-    let mut v: Vec<P> = Vec::new();
-    for &q in poly {
-        if v.last().map_or(true, |l| (l.0 - q.0).abs() + (l.1 - q.1).abs() > 0.05) {
-            v.push(q);
-        }
-    }
-    while v.len() > 1 && (v[0].0 - v[v.len() - 1].0).abs() + (v[0].1 - v[v.len() - 1].1).abs() <= 0.05 {
-        v.pop();
-    }
-    if v.len() < 3 || signed_area(&v).abs() < 0.1 {
-        return None;
-    }
-    if signed_area(&v) < 0.0 {
-        v.reverse();
-    }
-    let mut out = Vec::new();
-    let mut guard = 0;
-    while v.len() > 3 {
-        guard += 1;
-        if guard > 10_000 {
-            return None;
-        }
-        let n = v.len();
-        let ear = (0..n).find(|&i| {
-            let (a, b, c) = (v[(i + n - 1) % n], v[i], v[(i + 1) % n]);
-            if cross(a, b, c) <= 1e-4 {
-                return false;
-            }
-            !v.iter().enumerate().any(|(j, &q)| {
-                j != i && j != (i + n - 1) % n && j != (i + 1) % n && cross(a, b, q) >= -1e-5 && cross(b, c, q) >= -1e-5 && cross(c, a, q) >= -1e-5
-            })
-        })?;
-        out.push(vec![v[(ear + n - 1) % n], v[ear], v[(ear + 1) % n]]);
-        v.remove(ear);
-    }
-    out.push(v);
-    Some(out)
-}
-
 /// The pieces of `poly` left after removing the corridor from `a` to `b` (`HALF_WIDTH` either side,
 /// `OVERRUN_M` of overrun at both ends), biggest first; `None` when the corridor does not touch it.
 /// Every piece is convex: a concave outline is cut up as triangles first, so no piece is a self-touching
@@ -254,13 +200,12 @@ fn carve(poly: &[Vec2], a: Vec2, b: Vec2) -> Option<Vec<Vec<Vec2>>> {
         area(&clip(&clip(&band, &|p| t(p) - lo), &|p| hi - t(p))) >= 0.05
     };
     // Cheap rejection on the whole outline: a polygon the corridor misses at all is left alone.
-    let whole = if is_convex(&pts) { Some(vec![pts.clone()]) } else { triangulate(&pts) };
-    if whole.is_none() {
-        return if touches(&pts) { Some(Vec::new()) } else { None };
-    }
-    if !touches(&pts) && !whole.as_ref().unwrap().iter().any(|q| touches(q)) {
+    // Clipping against a half-plane is exact for a concave outline too, so the outline is cut whole: cutting each
+    // triangle of it separately turned one block into dozens of triangle-shaped buildings, each with its own roof.
+    if !touches(&pts) {
         return None;
     }
+    let whole = Some(vec![pts.clone()]);
     let mut pieces: Vec<Vec<P>> = Vec::new();
     for q in whole.unwrap() {
         let band = clip(&clip(&q, &|p| s(p) + HALF_WIDTH), &|p| HALF_WIDTH - s(p));
@@ -291,7 +236,13 @@ fn cut(map: &mut MapData, a: Vec2, b: Vec2) -> (usize, usize) {
             // The other pieces stay part of the same block: houses become terraces (no household of their own),
             // so a cut never adds people.
             let kind = if bd.kind == BuildingKind::House { BuildingKind::Terrace } else { bd.kind };
+            let home = matches!(bd.kind, BuildingKind::House | BuildingKind::Terrace);
             for rest in it {
+                // A sliver of a house left on the far side of a gate is not a home (Bordeaux: 4-23 m2 "terraces"):
+                // the gate takes it.
+                if home && area(&rest.iter().map(|v| (v.x, v.y)).collect::<Vec<_>>()) < 25.0 {
+                    continue;
+                }
                 extra.push(Building { kind, footprint: rest, height: bd.height, wall: bd.wall, roof: bd.roof, storeys: bd.storeys });
             }
         }

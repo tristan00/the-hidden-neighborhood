@@ -12,22 +12,29 @@
 
 pub mod aerial;
 pub mod atp;
+pub mod bays;
 pub mod brands;
 pub mod build;
+pub mod city_points;
+pub mod fr_buildings;
 pub mod compare;
+pub mod covariates;
 pub mod detect;
 pub mod detect_fine;
 pub mod elevation;
+pub mod extra_sources;
 pub mod features;
 pub mod fill;
 pub mod passages;
 pub mod fetch;
 pub mod gather;
+pub mod ign_lidar;
 pub mod geocode;
 pub mod imagery;
 pub mod interior;
 pub mod json;
 pub mod lidar;
+pub mod lots;
 pub mod net;
 pub mod osm;
 pub mod overture;
@@ -35,13 +42,19 @@ pub mod ortho;
 pub mod osmxml;
 pub mod parcels;
 pub mod place;
+pub mod planting;
 pub mod png;
 pub mod porches;
 pub mod presets;
 pub mod real;
+pub mod roof_homes;
 pub mod region;
 pub mod streets;
+pub mod survey;
+pub mod survey_stats;
+pub mod street_furniture;
 pub mod tiles;
+pub mod us_structures;
 pub mod usfixtures;
 
 use sim::map::MapData;
@@ -145,7 +158,7 @@ pub fn build_from_overpass_json_places(
         Some(t) => Some(brands::parse_pois(t).map_err(MapgenError::Parse)?),
         None => None,
     };
-    build_from_sources(name, lat, lon, size, seed, &Sources { overpass: json, parcels: None, aerial: None, lidar: None, fine: None, places: places.as_deref(), buildings: None })
+    build_from_sources(name, lat, lon, size, seed, &Sources { overpass: json, parcels: None, aerial: None, lidar: None, fine: None, places: places.as_deref(), buildings: None, street_points: None, fr_buildings: None })
         .map(|(m, r)| (m, r.build, r.fill))
 }
 
@@ -165,6 +178,10 @@ pub struct Sources<'a> {
     pub places: Option<&'a [brands::Place]>,
     /// Building footprints from Overture (OSM conflated with ML footprints): the ones OSM lacks are added.
     pub buildings: Option<&'a [overture::Footprint]>,
+    /// Street lights and hydrants a city records ([`city_points`]): they replace the generated ones of their kind.
+    pub street_points: Option<&'a [(sim::map::PropKind, osm::LatLon)]>,
+    /// France's building register (BD TOPO): walls, roofs, storeys, use ([`fr_buildings`]).
+    pub fr_buildings: Option<&'a [fr_buildings::FrBuilding]>,
 }
 
 /// What each stage of [`build_from_sources`] did.
@@ -179,11 +196,51 @@ pub struct SourcesReport {
     pub brands: brands::BrandReport,
     /// Buildings added from Overture's footprints because OSM did not have them.
     pub overture_buildings_added: usize,
+    /// Buildings outlined from LiDAR roofs that no map source had.
+    pub roof_homes: roof_homes::RoofHomesReport,
+    /// Bay windows built out from house fronts.
+    pub bays: usize,
+    /// Foundation shrubs and flower boxes.
+    pub planting: planting::PlantingReport,
+    /// Hydrants, mailboxes, post boxes, poles and signs.
+    pub furniture: street_furniture::FurnitureReport,
 }
 
-/// Build a map from every source given: the OSM import, then real lot lines and assessor storeys, then what
-/// the aerial photo shows, then the fill for what no data shows, then passages and routes.
-pub fn build_from_sources(name: &str, lat: f64, lon: f64, size: f64, seed: u64, src: &Sources) -> Result<(MapData, SourcesReport), MapgenError> {
+/// The map as far as the sources show it, before anything is generated: the OSM import (with Overture's and the
+/// LiDAR roofs' buildings), lot lines (real, or drawn from the street layout), what the photo shows in the yards,
+/// what the LiDAR measured (roofs, storeys, trees, fences, hedges), and street widths. `survey` leaves out the
+/// porches (partly generated); the map build adds them here so its order is unchanged.
+pub struct Observed {
+    pub map: MapData,
+    /// The OSM extract with the added buildings (Overture's tagged `source=Overture (...)`, the LiDAR roofs'
+    /// `source=LiDAR roof`), for the tags the map does not keep.
+    pub osm: osm::Osm,
+    pub proj: build::Projection,
+    pub classes: Option<detect::ClassMap>,
+    pub grids: Option<lidar::Grids>,
+    crowns: Vec<(sim::map::Vec2, f32, f32)>,
+    walled: bool,
+    report: build::BuildReport,
+    rr: real::RealReport,
+    br: brands::BrandReport,
+    pr: porches::PorchReport,
+    pub streets: streets::StreetReport,
+    overture_added: usize,
+    pub roof_homes: roof_homes::RoofHomesReport,
+    /// Lots from a parcel service: the first `real_lots` of `map.lots` (the rest are drawn from the street layout).
+    pub real_lots: usize,
+    /// Fences mapped in OSM: the first `osm_fences` of `map.fences` (the rest are the LiDAR's).
+    pub osm_fences: usize,
+    /// Where each tree prop came from, by position (OSM, the photo, the LiDAR); trees not listed are generated.
+    pub tree_origins: Vec<(sim::map::Vec2, sim::map::Source)>,
+}
+
+/// See [`Observed`].
+pub fn observe_sources(name: &str, lat: f64, lon: f64, size: f64, seed: u64, src: &Sources) -> Result<Observed, MapgenError> {
+    stages(name, lat, lon, size, seed, src, true)
+}
+
+fn stages(name: &str, lat: f64, lon: f64, size: f64, seed: u64, src: &Sources, survey: bool) -> Result<Observed, MapgenError> {
     if !(MIN_SIZE_M..=MAX_SIZE_M).contains(&size) {
         return Err(MapgenError::BadPlace(format!("map size {size} m is outside {MIN_SIZE_M}..{MAX_SIZE_M} m")));
     }
@@ -193,9 +250,21 @@ pub fn build_from_sources(name: &str, lat: f64, lon: f64, size: f64, seed: u64, 
     let mut osm = osm::parse(src.overpass).map_err(MapgenError::Parse)?;
     let overture_added = src.buildings.map_or(0, |fps| overture::add_missing_buildings(&mut osm, fps));
     let proj = build::Projection::with_size(lat, lon, size);
+    // Roofs the elevation survey shows that neither OSM nor Overture has: buildings from the survey.
+    let roof_homes = src
+        .lidar
+        .map(|c| {
+            let g = lidar::Grids::new(c);
+            let veg = src.aerial.filter(|a| c.raster && (a.size - size).abs() < 0.5).map(|a| detect::veg_cells(&g, a));
+            roof_homes::add_roof_homes(&mut osm, &g, &proj, region::region_code(lat, lon), veg.as_deref())
+        })
+        .unwrap_or_default();
     let mut attribution = OSM_ATTRIBUTION.to_string();
     if overture_added > 0 {
         attribution.push_str("; buildings OSM lacks: Overture Maps Foundation (ODbL; ML footprints from Microsoft and Google)");
+    }
+    if roof_homes.buildings > 0 {
+        attribution.push_str("; buildings no map has: outlined from the elevation survey's roofs");
     }
     if let Some(p) = src.parcels.and_then(|v| v.first()) {
         attribution.push_str(&format!("; lot lines: {}", p.source));
@@ -217,26 +286,62 @@ pub fn build_from_sources(name: &str, lat: f64, lon: f64, size: f64, seed: u64, 
         }
     }
     let (mut map, mut report) = build::build_map(name, &osm, &proj, region::region_code(lat, lon), &attribution);
+    let duplicates = real::drop_duplicate_buildings(&mut map, &mut report.height_tagged);
+    // Tree origins, by position: what each stage added (or moved) is that stage's.
+    let tree_positions = |m: &MapData| -> Vec<sim::map::Vec2> { m.props.iter().filter(|p| p.kind == sim::map::PropKind::Tree).map(|p| p.pos).collect() };
+    let mut tree_origins: Vec<(sim::map::Vec2, sim::map::Source)> = tree_positions(&map).into_iter().map(|p| (p, sim::map::Source::Osm)).collect();
+    let note_new = |origins: &mut Vec<(sim::map::Vec2, sim::map::Source)>, now: Vec<sim::map::Vec2>, src: sim::map::Source| {
+        let known = |p: &sim::map::Vec2| origins.iter().any(|(q, _)| (q.x - p.x).abs() < 0.01 && (q.y - p.y).abs() < 0.01);
+        let fresh: Vec<sim::map::Vec2> = now.into_iter().filter(|p| !known(p)).collect();
+        origins.extend(fresh.into_iter().map(|p| (p, src)));
+    };
     let mut br = brands::BrandReport::default();
     if let Some(p) = src.places {
         brands::apply(&mut map, p, &proj, &mut br);
     }
     let mut rr = real::RealReport::default();
+    rr.duplicate_buildings = duplicates;
     if let Some(p) = src.parcels {
         real::apply_lots(&mut map, p, &proj, &report.height_tagged, &mut rr);
+        if let Some(c) = src.lidar {
+            let n = map.lots.len();
+            rr.lot_shift_m = real::register_lots(&mut map, n, c);
+        }
+        if let Some(fr) = src.fr_buildings {
+            let n = map.lots.len();
+            rr.fr = fr_buildings::apply(&mut map, fr, &proj, n);
+        }
         // Townhouse rows OSM maps as one footprint: one building per home (before LiDAR, so each gets its own roof).
         rr.split = real::split_rows(&mut map, &mut report.height_tagged);
+        rr.halves_joined = real::join_home_halves(&mut map);
     }
+    let real_lots = map.lots.len();
+    // No parcel service here: lot lines from the street layout, so yards, fences and LiDAR fences have lines to follow.
+    lots::synth_lots(&mut map);
     let (classes, mut crowns) = match src.aerial {
         Some(a) if (a.size - size).abs() < 0.5 => {
-            let (c, t) = real::apply_aerial(&mut map, a, src.fine.filter(|f| (f.size - size).abs() < 0.5), &mut rr);
+            let (c, t) = real::apply_aerial(&mut map, a, src.fine.filter(|f| (f.size - size).abs() < 0.5), build::tile_roofs_common(lat, lon), &mut rr);
             (Some(c), t)
         }
         _ => (None, Vec::new()),
     };
-    let grids = src.lidar.map(|c| real::apply_lidar(&mut map, c, &report.height_tagged, &mut crowns, &mut rr));
+    note_new(&mut tree_origins, tree_positions(&map), sim::map::Source::Aerial);
+    let walled = fill::walled_at(lat, lon);
+    let fences_before_lidar = map.fences.len();
+    let grids = src.lidar.map(|c| real::apply_lidar(&mut map, c, &report.height_tagged, &mut crowns, classes.as_ref(), &mut rr));
+    rr.common_outbuildings = real::retype_common_outbuildings(&mut map);
+    note_new(&mut tree_origins, tree_positions(&map), sim::map::Source::Lidar);
+    if walled {
+        // Where lots are walled, a line the cloud measured is a wall, not boards.
+        // Low lines too: a garden wall, not chain link (Bordeaux audit).
+        for f in map.fences[fences_before_lidar..].iter_mut().filter(|f| matches!(f.material, sim::map::FenceMaterial::Wood | sim::map::FenceMaterial::ChainLink)) {
+            *f = sim::map::Fence::of(f.points.clone(), f.height, sim::map::FenceMaterial::Stone);
+        }
+    }
     let mut pr = porches::PorchReport::default();
-    porches::add_porches(&mut map, grids.as_ref(), seed, &mut pr);
+    if !survey {
+        porches::add_porches(&mut map, grids.as_ref(), seed, &mut pr);
+    }
     let mut sr = streets::StreetReport::default();
     let mapped = streets::from_osm_sidewalks(&mut map, &mut sr);
     // Streets are measured on the leaf-off 15 cm photo where there is one (summer canopy hides them in NAIP).
@@ -245,17 +350,39 @@ pub fn build_from_sources(name: &str, lat: f64, lon: f64, size: f64, seed: u64, 
         (_, _, Some(a), Some(_)) => streets::measure(&mut map, a, rr.aerial_shift_m, &mapped, &mut sr),
         _ => {}
     }
-    let opts = fill::FillOptions { observed: classes.is_some(), classes: classes.as_ref(), lidar: grids.as_ref() };
+    Ok(Observed { map, osm, proj, classes, grids, crowns, walled, report, rr, br, pr, streets: sr, overture_added, roof_homes, real_lots, osm_fences: fences_before_lidar, tree_origins })
+}
+
+/// Build a map from every source given: the OSM import, then real lot lines and assessor storeys, then what
+/// the aerial photo shows, then the fill for what no data shows, then passages and routes.
+pub fn build_from_sources(name: &str, lat: f64, lon: f64, size: f64, seed: u64, src: &Sources) -> Result<(MapData, SourcesReport), MapgenError> {
+    let Observed { mut map, classes, grids, crowns, walled, report, rr, mut br, pr, streets: mut sr, overture_added, roof_homes, tree_origins, .. } = stages(name, lat, lon, size, seed, src, false)?;
+    lots::alley_aprons(&mut map);
+    lots::street_drives(&mut map);
+    let opts = fill::FillOptions { observed: classes.is_some(), classes: classes.as_ref(), lidar: grids.as_ref(), walled, hedged: fill::hedged_at(lat, lon), desert: fill::desert_at(lat, lon), privacy_fenced: fill::privacy_fenced_at(lat, lon) };
     let filled = fill::fill_with(&mut map, seed, &opts);
+    fill::drop_fences_in_hedges(&mut map);
+    fill::open_driveways(&mut map);
+    fill::cut_fences_in_buildings(&mut map);
+    lots::front_boundaries(&mut map, seed);
     passages::open_passages(&mut map);
     passages::open_houses(&mut map);
     brands::add_dumpsters(&mut map, &mut br);
-    features::add_features_with(&mut map, seed, &crowns);
+    features::add_features_with(&mut map, seed, &crowns, &tree_origins);
+    let (palm_street, palm_yard) = lots::palm_share_at(lat, lon);
+    lots::make_palms(&mut map, palm_street, palm_yard);
     streets::park(&mut map, seed, &mut sr);
+    let bays = bays::add_bays(&mut map, seed);
+    let planted = planting::add_planting(&mut map, seed);
+    let mut furniture = street_furniture::add_street_furniture(&mut map, seed);
+    furniture.tall_unseen_dropped = street_furniture::drop_unseen_tall_props(&mut map, grids.as_ref());
+    if let Some(pts) = src.street_points {
+        furniture.city_points = street_furniture::use_city_points(&mut map, pts, &build::Projection::with_size(lat, lon, size));
+    }
     let inside = interior::add_interiors(&mut map, seed);
     map.spawn = open_ground_spawn(&map);
     map.validate().map_err(|e| MapgenError::Invalid(format!("{e:?}")))?;
-    Ok((map, SourcesReport { build: report, real: rr, fill: filled, interior: inside, streets: sr, porches: pr, brands: br, overture_buildings_added: overture_added }))
+    Ok((map, SourcesReport { build: report, real: rr, fill: filled, interior: inside, streets: sr, porches: pr, brands: br, overture_buildings_added: overture_added, roof_homes, bays, planting: planted, furniture }))
 }
 
 /// Where a new animal starts: the walkable spot nearest the centre of the map that lies in the largest

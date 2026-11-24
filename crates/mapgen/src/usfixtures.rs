@@ -138,7 +138,7 @@ pub fn build(f: &UsFixture, seed: u64) -> Result<(MapData, SourcesReport, Loaded
         f.lon,
         f.size,
         seed,
-        &Sources { overpass: &l.osm, parcels: l.parcels.as_deref(), aerial: l.aerial.as_ref(), lidar: l.lidar.as_ref(), fine: l.fine.as_ref(), places: l.places.as_deref(), buildings: None },
+        &Sources { overpass: &l.osm, parcels: l.parcels.as_deref(), aerial: l.aerial.as_ref(), lidar: l.lidar.as_ref(), fine: l.fine.as_ref(), places: l.places.as_deref(), buildings: None, street_points: None, fr_buildings: None },
     )?;
     Ok((m, r, l))
 }
@@ -187,7 +187,7 @@ mod tests {
             assert!(on_lots * 6 >= measured, "{}: only {on_lots} of {measured} measured fences on lot lines", f.name);
             for (i, fence) in m.fences.iter().enumerate().skip(measured) {
                 for p in &fence.points {
-                    assert!(on_a_lot_line(&m, *p), "{}: fence {i} point {p:?} is off every lot line", f.name);
+                    assert!(on_a_lot_line(&m, *p), "{}: fence {i} point {p:?} is off every lot line: {:?} h {} pts {:?}", f.name, fence.material, fence.height, fence.points);
                 }
             }
             let generated = &m.fences[measured..];
@@ -230,3 +230,4 @@ mod tests {
         assert!(tall <= 3, "{tall} buildings over 10.5 m");
     }
 }
+

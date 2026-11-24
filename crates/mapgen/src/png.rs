@@ -132,9 +132,9 @@ pub fn render(m: &MapData) -> (usize, usize, Vec<u8>) {
     let poly = |pts: &[Vec2]| -> Vec<(f64, f64)> {
         pts.iter().map(|p| (p.x as f64 * SCALE, (m.height as f64 - p.y as f64) * SCALE)).collect()
     };
-    for kind in [AreaKind::Park, AreaKind::Yard, AreaKind::Water] {
+    for kind in [AreaKind::Field, AreaKind::Wood, AreaKind::Paved, AreaKind::Park, AreaKind::Yard, AreaKind::Water] {
         for a in m.areas.iter().filter(|a| a.kind == kind) {
-            c.fill_poly(&poly(&a.polygon), match kind { AreaKind::Park => 1, AreaKind::Yard => 2, AreaKind::Water => 3 });
+            c.fill_poly(&poly(&a.polygon), match kind { AreaKind::Park | AreaKind::Field | AreaKind::Wood => 1, AreaKind::Yard => 2, AreaKind::Water => 3, AreaKind::Paved => 4 });
         }
     }
     for wy in &m.railways {
@@ -156,7 +156,8 @@ pub fn render(m: &MapData) -> (usize, usize, Vec<u8>) {
         YardKind::Patio => 27,
         YardKind::Driveway => 28,
         YardKind::Deck | YardKind::Porch => 29,
-        YardKind::RaisedBed => 30,
+        YardKind::RaisedBed | YardKind::Shrub => 30,
+        YardKind::Bay => 15,
         YardKind::GardenBed => 31,
         YardKind::Trampoline => 32,
         YardKind::Woodpile => 33,

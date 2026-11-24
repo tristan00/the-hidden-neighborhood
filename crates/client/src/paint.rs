@@ -55,6 +55,15 @@ pub fn water() -> Color {
     divide(lin(look::WATER.colour()), look::WATER_TINT.rgb)
 }
 
+/// A puddle on a road or path (water layer): darker, wet tarmac with a cool sheen, not pool water, which in daylight
+/// reads as a spill of paint.
+pub fn puddle() -> Color {
+    let road = lin(look::ROAD.colour());
+    let water = lin(look::WATER.colour());
+    let c = LinearRgba::new(road.red * 0.55 + water.red * 0.12, road.green * 0.55 + water.green * 0.12, road.blue * 0.6 + water.blue * 0.15, 1.0);
+    divide(c, look::WATER_TINT.rgb)
+}
+
 /// Grass in light, `k` around 1 (0.8 = a darker tuft, 1.0 = lawn).
 pub fn grass(k: f32) -> Color {
     tone(&look::GRASS_LIT, k)
@@ -91,7 +100,7 @@ pub fn roof_variant(n: usize, v: f32) -> Color {
         3 => tone(&look::GRASS_SHADE, 0.45 * k),
         _ => mix(tone(&look::WALL_CORAL, 0.32 * k), tone(&look::WALL_PERIWINKLE, 0.34 * k), 0.5),
     };
-    shade(c, 1.0)
+    c
 }
 
 /// Chimney brick.
@@ -107,4 +116,69 @@ pub fn roof_cap() -> Color {
 /// Vent pipes and rooftop units: warm lilac grey, never blue.
 pub fn roof_metal() -> Color {
     mix(tone(&look::ROAD, 0.62), tone(&look::WALL_BUTTER, 0.6), 0.35)
+}
+
+/// A facade colour for a wall material: brick in reds, browns and buff; siding in soft painted colours; render in
+/// creams, peaches and pale blues; stone a warm grey. `n` picks the colour, `v` (0..1) varies its value a little. Other
+/// materials (shops, offices) keep the three families.
+pub fn facade(wall: sim::map::WallKind, n: u32, v: f32) -> Color {
+    use sim::map::WallKind;
+    let k = 0.94 + v * 0.1;
+    match wall {
+        WallKind::Brick => {
+            // Red, brown, orange-red, dark red-brown and buff brick: warm, never the plum the coral swatch shades to.
+            let (r, g, b) = [(190, 104, 84), (164, 112, 88), (206, 122, 92), (146, 86, 72), (214, 178, 136)][n as usize % 5];
+            let f = |c: u8| (c as f32 * k).min(255.0) as u8;
+            candy(f(r), f(g), f(b))
+        }
+        WallKind::Wood => match n % 6 {
+            0 => tone(&look::WALL_PERIWINKLE, 0.98 * k),
+            1 => tone(&look::WALL_BUTTER, 1.0 * k),
+            2 => mix(tone(&look::GRASS_SHADE, 1.0 * k), tone(&look::PAVEMENT, 0.9), 0.45),
+            3 => tone(&look::PAVEMENT, 0.93 * k),
+            4 => mix(tone(&look::ROAD, 1.0 * k), tone(&look::WALL_PERIWINKLE, 0.95), 0.5),
+            _ => mix(tone(&look::WALL_BUTTER, 0.95 * k), tone(&look::FENCE_WOOD, 0.95), 0.35),
+        },
+        WallKind::Plaster => match n % 5 {
+            0 => tone(&look::WALL_BUTTER, 1.0 * k),
+            1 => tone(&look::PAVEMENT, 0.95 * k),
+            2 => mix(tone(&look::WALL_CORAL, 1.0 * k), tone(&look::WALL_BUTTER, 1.0), 0.55),
+            3 => mix(tone(&look::WALL_PERIWINKLE, 1.0 * k), tone(&look::PAVEMENT, 0.95), 0.4),
+            _ => mix(tone(&look::WALL_BUTTER, 0.92 * k), tone(&look::FENCE_WOOD, 0.95), 0.3),
+        },
+        WallKind::Stone => mix(tone(&look::ROAD, 0.95 * k), tone(&look::WALL_BUTTER, 0.9 * k), 0.4),
+        _ => self::wall(n, v),
+    }
+}
+
+/// A roof colour for the place and the walls under it: asphalt shingle (charcoal, weathered brown, slate blue) in
+/// North America with clay tile over Western stucco; slate and red tile in Britain; terracotta, dark tile and
+/// anthracite on the Continent; tile and painted steel in Australia. `region` is the map's region code; `n` picks,
+/// `v` (0..1) varies the value. An unknown region keeps the old variants.
+pub fn roof_for(region: &str, clay_tile: bool, metal: bool, n: u32, v: f32) -> Color {
+    let k = 0.9 + v * 0.2;
+    let f = |c: f32| (c * k).min(255.0) as u8;
+    // Asphalt shingle and slate: neutral greys and browns (the tinted swatches drift pink on a roof in sun).
+    let charcoal = candy(f(92.0), f(94.0), f(104.0));
+    let brown = candy(f(118.0), f(100.0), f(88.0));
+    let slate = candy(f(96.0), f(106.0), f(126.0));
+    let terracotta = candy(f(206.0), f(116.0), f(80.0));
+    let red_tile = mix(tone(&look::WALL_CORAL, 0.4 * k), tone(&look::FENCE_WOOD, 0.4 * k), 0.4);
+    // The map says whether a roof is clay tile (from the photo's roof colour or a building register); a roof that is
+    // not wears the region's other roofing.
+    if clay_tile {
+        return if n % 3 == 0 { red_tile } else { terracotta };
+    }
+    // Painted standing seam or zinc.
+    if metal {
+        return [candy(f(84.0), f(122.0), f(104.0)), candy(f(120.0), f(128.0), f(136.0)), candy(f(70.0), f(96.0), f(128.0))][n as usize % 3];
+    }
+    let c = match region {
+        "na_east" | "na_west" => [charcoal, brown, slate, charcoal, mix(brown, charcoal, 0.5)][n as usize % 5],
+        "uk_ireland" => [slate, slate, mix(slate, charcoal, 0.5)][n as usize % 3],
+        "europe_central" => [charcoal, slate, mix(slate, charcoal, 0.5)][n as usize % 3],
+        "au_east" | "au_south" | "nz" => [charcoal, mix(tone(&look::GRASS_SHADE, 0.45 * k), charcoal, 0.4)][n as usize % 2],
+        _ => return roof_variant(n as usize, v),
+    };
+    c
 }

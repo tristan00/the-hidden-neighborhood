@@ -538,7 +538,8 @@ fn forage_spots(map: &MapData) -> Vec<Spot> {
             continue;
         }
         match a.kind {
-            AreaKind::Park => add(centroid(&a.polygon), PARK),
+            AreaKind::Park | AreaKind::Field | AreaKind::Wood => add(centroid(&a.polygon), PARK),
+            AreaKind::Paved => {}
             AreaKind::Yard => add(centroid(&a.polygon), YARD),
             AreaKind::Water => {
                 for p in &a.polygon {

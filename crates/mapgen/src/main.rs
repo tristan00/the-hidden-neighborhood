@@ -93,9 +93,9 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             }
             let (m, r) = mapgen::build_from_sources(&format!("osm_{la:.5}_{lo:.5}"), la, lo, size, DEFAULT_SEED, &g.sources())?;
             let rr = &r.real;
-            println!("build: {} buildings imported ({} dropped, {} clipped), {} added from Overture; rows split into homes: {} along lot lines, {} by length, {} homes; {} big houses typed", r.build.buildings, r.build.buildings_dropped, r.build.buildings_clipped, r.overture_buildings_added, rr.split.rows_by_lots, rr.split.rows_by_length, rr.split.units, rr.split.houses_from_other);
+            println!("build: {} buildings imported ({} dropped, {} clipped), {} added from Overture, {} from LiDAR roofs ({} blocks); rows split into homes: {} along lot lines, {} by length, {} homes; {} big houses typed", r.build.buildings, r.build.buildings_dropped, r.build.buildings_clipped, r.overture_buildings_added, r.roof_homes.buildings, r.roof_homes.blocks, rr.split.rows_by_lots, rr.split.rows_by_length, rr.split.units, rr.split.houses_from_other);
             println!(
-                "map: {} buildings, {} lots, {} yard objects ({} from the photo: {} pools, {} patios, {} driveways, {} decks, {} beds, {} trampolines, {} sheds), {} trees ({} from the photo, {} heights and {} more from elevation), {} roofs measured, {} storeys from elevation, {} fences ({} from elevation), {} stores",
+                "map: {} buildings, {} lots, {} yard objects ({} from the photo: {} pools, {} patios, {} driveways, {} decks, {} beds, {} trampolines, {} sheds), {} trees ({} from the photo, {} heights and {} more from elevation, {} photo crowns dropped, {} young), {} roofs measured, {} storeys from elevation, {} fences ({} from elevation), {} stores",
                 m.buildings.len(),
                 m.lots.len(),
                 m.yard_objects.len(),
@@ -111,6 +111,8 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                 rr.trees,
                 rr.lidar_tree_heights,
                 rr.lidar_trees_added,
+                rr.lidar_trees_dropped,
+                rr.lidar_trees_young,
                 rr.lidar_roofs,
                 rr.lidar_storeys,
                 m.fences.len(),
@@ -159,18 +161,143 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             }
             let f = &r.fill;
             println!(
-                "fill: {} yards ({} real lots), {} houses without a yard, {} lot-line fence runs; residential lot lines fenced: {:.0} % (fronts included), {:.0} % of those more than 8 m from a road",
+                "fill: {} yards ({} real lots), {} houses without a yard, {} lot-line fence runs ({} measured from elevation); residential lot lines fenced: {:.0} % (fronts included), {:.0} % of those more than 8 m from a road",
                 f.yards,
                 f.lot_yards,
                 f.houses_without_yard,
                 f.lot_fences,
+                f.measured_lot_fences,
                 100.0 * hit as f64 / tot.max(1) as f64,
                 100.0 * bhit as f64 / btot.max(1) as f64
             );
+            println!("bays: {}", r.bays);
+            if std::env::var("MAPGEN_DEBUG_BAYS").is_ok() {
+                for y in m.yard_objects.iter().filter(|y| y.kind == sim::map::YardKind::Bay).take(12) {
+                    let c = y.outline.iter().fold((0.0, 0.0), |a, p| (a.0 + p.x / 4.0, a.1 + p.y / 4.0));
+                    println!("  bay at {:.1},{:.1} h {:.1}", c.0, c.1, y.height_m);
+                }
+            }
+            println!("planting: {} shrubs and {} flower boxes round {} houses", r.planting.shrubs, r.planting.flower_boxes, r.planting.houses);
+            println!("street furniture: {:?}", r.furniture); println!("BD TOPO: {:?}", r.real.fr); println!("photo shifted by ({:.1}, {:.1}) m", r.real.aerial_shift_m.0, r.real.aerial_shift_m.1); { use sim::map::Source as S; let t = |k: S| m.trees.iter().filter(|x| x.source == k).count(); let f = |k: S| m.fences.iter().filter(|x| x.source == k).map(|x| x.length()).sum::<f32>(); println!("sources: trees {} mapped, {} photo, {} LiDAR, {} generated ({} heights measured); fences {:.0} m mapped, {:.0} m measured, {:.0} m generated", t(S::Osm), t(S::Aerial), t(S::Lidar), t(S::Generated), m.trees.iter().filter(|x| x.height_measured).count(), f(S::Osm), f(S::Lidar), f(S::Generated)); } println!("streets: {} of {} roads measured on the photo, mean width {:.1} -> {:.1} m, {} with sidewalks ({} on one side only)", r.streets.measured, r.streets.roads, r.streets.width_before, r.streets.width_after, r.streets.with_walk, r.streets.one_sided_walk); println!("ground: {} woodland pieces from elevation, {} paved pieces from the photo", r.real.lidar_wood_areas, r.real.paved_areas); println!("homes: {} two-part homes joined, {} common outbuildings, {} duplicate buildings dropped", r.real.halves_joined, r.real.common_outbuildings, r.real.duplicate_buildings); println!("elevation shifted onto the footprints by ({:.2}, {:.2}) m", r.real.lidar_shift_m.0, r.real.lidar_shift_m.1); println!("parcel lots shifted onto the LiDAR fences by ({:.2}, {:.2}) m", r.real.lot_shift_m.0, r.real.lot_shift_m.1); println!("photo hot tubs and decks the LiDAR rejected: {}; from the LiDAR: {} sheds, {} decks, {} above-ground pools, {} platforms gone by the photo", r.real.lidar_yard_objects_dropped, r.real.lidar_sheds_added, r.real.lidar_decks_added, r.real.lidar_above_ground_pools, r.real.lidar_platforms_gone);
+            // MAPGEN_DEBUG_AT=x,y: what stands within 1.5 m of a map point.
+            if let Some((x, y)) = std::env::var("MAPGEN_DEBUG_AT").ok().and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?)))) {
+                let q = sim::map::Vec2::new(x, y);
+                for (i, f) in m.fences.iter().enumerate() {
+                    let d = f.points.windows(2).map(|w| sim::map::dist_seg(q, w[0], w[1])).fold(f32::MAX, f32::min);
+                    if d < 1.5 {
+                        println!("  fence {i}: {:?} h {:.2} top {:.0} cm see {:.0} cm, {:.2} m away, {:?}", f.material, f.height, f.top_width_cm, f.see_through_cm, d, f.points);
+                    }
+                }
+                for y in m.yard_objects.iter().filter(|o| sim::map::point_in_polygon(q, &o.outline) || sim::map::dist_to_boundary(&o.outline, q) < 1.5) {
+                    println!("  yard object {:?} h {:.2} {:?}", y.kind, y.height_m, y.source);
+                }
+                for (i, b) in m.buildings.iter().enumerate().filter(|(_, b)| sim::map::dist_to_boundary(&b.footprint, q) < 1.5 || sim::map::point_in_polygon(q, &b.footprint)) {
+                    println!("  building {i}: {:?} {:?} h {:.1} roof {:?} rise {:.1} tile {} metal {} storeys {} inside {} footprint {:?}", b.kind, b.wall, b.height, b.roof.shape, b.roof.rise_m, b.roof.clay_tile, b.roof.metal, b.storeys, sim::map::point_in_polygon(q, &b.footprint), b.footprint);
+                }
+            }
+            if std::env::var("MAPGEN_DEBUG_YARD").is_ok() {
+                for y in m.yard_objects.iter().filter(|y| y.source != sim::map::Source::Generated) {
+                    let n = y.outline.len().max(1) as f32;
+                    let c = y.outline.iter().fold((0.0f32, 0.0f32), |a, p| (a.0 + p.x / n, a.1 + p.y / n));
+                    println!("  yard {:?} {:?} at ({:.1},{:.1}) {:.0} m2", y.kind, y.source, c.0, c.1, sim::map::signed_area(&y.outline).abs());
+                }
+            }
+            if std::env::var("MAPGEN_DEBUG_ROADS").is_ok() {
+                let ws: Vec<String> = m.roads.iter().map(|w| format!("{:.1}/{:.1}/{:.1}{} ({:.0},{:.0})..({:.0},{:.0})", w.width, w.verge_m, w.walk_m, match w.walk_sides { sim::map::WalkSides::Both => "", sim::map::WalkSides::Left => "L", sim::map::WalkSides::Right => "R" }, w.points[0].x, w.points[0].y, w.points[w.points.len() - 1].x, w.points[w.points.len() - 1].y)).collect();
+                println!("  roads w/verge/walk: {}  alleys {}", ws.join(" "), m.alleys.len());
+            }
+            {
+                use sim::map::{FenceMaterial as F, WallKind as W};
+                let mats = [F::Wood, F::ChainLink, F::Metal, F::Brick, F::Stone, F::Hedge];
+                let fences: Vec<String> = mats
+                    .iter()
+                    .map(|k| {
+                        let fs: Vec<&sim::map::Fence> = m.fences.iter().filter(|f| f.material == *k).collect();
+                        let at = fs.iter().max_by(|a, b| a.length().total_cmp(&b.length())).map_or(String::new(), |f| format!(" (longest at {:.0},{:.0})", f.points[0].x, f.points[0].y));
+                        format!("{:?} {} = {:.0} m{}", k, fs.len(), fs.iter().map(|f| f.length()).sum::<f32>(), at)
+                    })
+                    .collect();
+                println!("fences: {}", fences.join(", "));
+                let walls = [W::Brick, W::Wood, W::Plaster, W::Stone, W::Concrete, W::Glass, W::Metal];
+                let homes: Vec<String> = walls
+                    .iter()
+                    .map(|k| format!("{:?} {}", k, m.buildings.iter().filter(|b| matches!(b.kind, sim::map::BuildingKind::House | sim::map::BuildingKind::Terrace) && b.wall == *k).count()))
+                    .collect();
+                println!("home walls: {}", homes.join(", "));
+                println!("clay tile roofs: {} of {} buildings ({} roofs seen in the photo)", m.buildings.iter().filter(|b| b.roof.clay_tile).count(), m.buildings.len(), r.real.roofs_seen);
+                {
+                    use sim::map::BuildingKind as K;
+                    let kinds = [K::House, K::Terrace, K::Apartments, K::Shop, K::School, K::Restaurant, K::Shed, K::Garage, K::Other];
+                    let ks: Vec<String> = kinds
+                        .iter()
+                        .map(|k| {
+                            let bs: Vec<&sim::map::Building> = m.buildings.iter().filter(|b| b.kind == *k).collect();
+                            let mut areas: Vec<f32> = bs.iter().map(|b| sim::map::signed_area(&b.footprint).abs()).collect();
+                            areas.sort_by(|a, b| a.total_cmp(b));
+                            format!("{:?} {} (median {:.0} m2)", k, bs.len(), areas.get(areas.len() / 2).copied().unwrap_or(0.0))
+                        })
+                        .collect();
+                    println!("building kinds: {}", ks.join(", "));
+                    if std::env::var("MAPGEN_DEBUG_TERRACE").is_ok() {
+                        for b in m.buildings.iter().filter(|b| b.kind == K::Terrace).take(4) {
+                            println!("  terrace {:?} area {:.1} h {:.1}", &b.footprint[..b.footprint.len().min(4)], sim::map::signed_area(&b.footprint).abs(), b.height);
+                        }
+                    }
+                }
+                let cars: Vec<&sim::map::YardObject> = m.yard_objects.iter().filter(|y| y.kind == sim::map::YardKind::Car).collect();
+                let at = |y: &sim::map::YardObject| {
+                    let (lo, hi) = sim::map::bbox(&y.outline);
+                    format!("{:.1},{:.1}", (lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5)
+                };
+                println!(
+                    "generated drives (to streets and alleys): {}, alleys {}",
+                    m.yard_objects.iter().filter(|y| y.kind == sim::map::YardKind::Driveway && y.source == sim::map::Source::Generated).count(),
+                    m.alleys.len()
+                );
+                println!("cars: {} ({})", cars.len(), cars.iter().take(3).map(|y| at(y)).collect::<Vec<_>>().join(" "));
+            }
             if let Some(out) = rest.get(2) {
                 std::fs::write(out, png::preview_png(&m))?;
                 println!("wrote {out}");
             }
+        }
+        ["survey", lat, lon] => {
+            // One place's survey record (what the sources measured), to stdout.
+            let (la, lo): (f64, f64) = (lat.parse()?, lon.parse()?);
+            let meta = mapgen::survey::PlaceMeta { id: format!("pt_{la:.5}_{lo:.5}"), lat: la, lon: lo, ..Default::default() };
+            println!("{}", mapgen::survey::survey_place(&meta, 300.0, &mapgen::cache_dir())?);
+        }
+        ["survey-plan", geonames, out] => {
+            // A place list (candidate spots round cities per country) from the GeoNames cities15000.txt dump.
+            let places = mapgen::survey::plan(&std::fs::read_to_string(geonames)?, mapgen::survey::QUOTAS, 20261123);
+            let mut text = String::from(mapgen::survey::LIST_HEADER);
+            for p in &places {
+                text.push_str("\n");
+                text.push_str(&mapgen::survey::list_line(p));
+            }
+            text.push_str("\n");
+            std::fs::write(out, text)?;
+            println!("wrote {out}: {} candidates", places.len());
+        }
+        ["survey-stats", list, out] => {
+            // homes.csv (one row per home, with its place's covariates) and summary.csv (one row per place).
+            let centres = mapgen::survey::read_list(&std::fs::read_to_string(list)?).into_iter().map(|p| (p.id.clone(), (p.centre_lat, p.centre_lon, p.city_pop))).collect();
+            let (places, homes) = mapgen::survey_stats::write_tables(Path::new(out), &centres)?;
+            println!("survey tables: {places} places, {homes} homes");
+        }
+        ["survey-covariates", out] => {
+            // Climate (everywhere) and census (US) covariates for every surveyed place that has none yet.
+            let (written, had, uncovered, failed) = mapgen::covariates::run(Path::new(out))?;
+            println!("covariates: {written} written, {had} already there, {uncovered} without census coverage, {failed} failed");
+        }
+        ["survey-run", list, out, rest @ ..] => {
+            // Survey every place in a list (CSV: id,lat,lon,country,admin1,city) into OUT/places/, resumable.
+            let workers = rest.iter().find_map(|a| a.strip_prefix("--workers=")).map_or(Ok(2), |v| v.parse())?;
+            let keep = rest.contains(&"--keep-cache");
+            let places = mapgen::survey::read_list(&std::fs::read_to_string(list)?);
+            let check = !rest.contains(&"--no-check");
+            let (done, skipped, failed) = mapgen::survey::run_list(&places, Path::new(out), 300.0, workers, keep, check)?;
+            println!("survey: {} places: {done} surveyed, {skipped} already done, {failed} failed", places.len());
         }
         ["aerial", lat, lon, size, cache, out] => {
             // The NAIP photo (Planetary Computer, keyless) of the same box as `area-preview`, north up, as a PNG.

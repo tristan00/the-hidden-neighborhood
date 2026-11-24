@@ -113,6 +113,8 @@ pub struct SandboxPlayer {
     last: traverse::Vec3,
     was_climbing: bool,
     vis_off: Vec3,
+    /// How far the drawn body is slid to keep it out of walls (see `body_clearance`), eased.
+    clear: MapVec2,
 }
 
 /// Frames in which the feet were below the surface (sim::map::surface_height); a run should end with none.
@@ -128,6 +130,8 @@ pub struct CameraAudit {
     pub inside: u32,
     /// Frames the camera sat within 10 cm of a wall (it would fill the screen with the wall's colour).
     pub close: u32,
+    /// Frames the camera sat inside a hedge, fence, shrub, car, prop or tree (`drive::inside_scenery`).
+    pub in_scenery: u32,
     /// Frames the camera had to be pulled in or lifted to stay out.
     pub adjusted: u32,
 }
@@ -507,6 +511,7 @@ fn spawn_animal(
         last: d.body.pos,
         was_climbing: false,
         vis_off: Vec3::ZERO,
+        clear: MapVec2::new(0.0, 0.0),
     });
     Some(root)
 }
@@ -976,12 +981,122 @@ fn animate_player(time: Res<Time>, driver: Res<Driver>, mut q: Query<(&mut Trans
     if p.vis_off.length() < 1e-3 {
         p.vis_off = Vec3::ZERO;
     }
-    t.translation = to_bevy(p.pos, p.feet) + p.vis_off;
+    // The body is a point to the traversal, but the drawn animal is as long as the animal: on the ground, its nose, tail
+    // and flanks are kept out of building walls and solid fences (it noses up to a wall, it does not sink its head
+    // into it). Only the picture moves.
+    let mut clear = if matches!(b.mode, traverse::Mode::Ground) && !driver.squeezing { body_clearance(&driver, p.pos, p.feet, look) } else { MapVec2::new(0.0, 0.0) };
+    // Climbing a building's wall: the body's point can sit on or just inside the wall line, which would draw the
+    // animal inside the wall facing out. Draw it on the outside face, belly a body-depth off the wall, facing in.
+    if climbing {
+        if let Some((off, face)) = climb_clearance(&driver, p.pos, p.feet) {
+            clear = off;
+            look = face;
+        }
+    }
+    p.clear = MapVec2::new(p.clear.x + (clear.x - p.clear.x) * (1.0 - (-20.0 * dt).exp()), p.clear.y + (clear.y - p.clear.y) * (1.0 - (-20.0 * dt).exp()));
+    t.translation = to_bevy(MapVec2::new(p.pos.x + p.clear.x, p.pos.y + p.clear.y), p.feet) + p.vis_off;
+    // The catch-up after a mantle comes from below (the climb ended under the top): it slides the picture along, but
+    // never draws the feet under what the animal now stands on.
+    if !climbing && p.vis_off.y < 0.0 {
+        let floor = driver.world.stand_height(driver.traits(), p.pos, p.feet);
+        t.translation.y = t.translation.y.max(floor);
+    }
     let target = facing(look);
     t.rotation = t.rotation.slerp(target, 1.0 - (-16.0 * dt).exp());
     li.state = state;
     li.speed = speed;
     *intent = li;
+}
+
+/// For a body climbing a building wall: the slide that puts it on the wall's outside face a body-depth off it, and the
+/// direction it then faces (into the wall). `None` when it is not on a building wall (a pipe, a trunk, a fence).
+fn climb_clearance(driver: &Driver, pos: MapVec2, feet: f32) -> Option<(MapVec2, MapVec2)> {
+    let w = &driver.world;
+    if driver.world.pipes_near(pos, 0.3).next().is_some() || driver.world.trees_near(pos, 0.6).next().is_some() {
+        return None;
+    }
+    let depth = (driver.me().traits.length_m() * 0.16).max(0.04) + 0.02;
+    let (bi, q) = w.walls_near(pos, 0.6).min_by(|a, b| ((a.1.x - pos.x).hypot(a.1.y - pos.y)).total_cmp(&(b.1.x - pos.x).hypot(b.1.y - pos.y)))?;
+    let b = &w.map().buildings[bi as usize];
+    if feet >= sim::map::roof_height(b, q) - 0.05 {
+        return None;
+    }
+    // The wall's outward normal at q: from a point just inside the footprint to q.
+    let inside = traverse::world::point_in_polygon(pos, &b.footprint);
+    let (dx, dy) = (q.x - pos.x, q.y - pos.y);
+    let d = dx.hypot(dy);
+    let n = if d > 1e-3 {
+        if inside { MapVec2::new(dx / d, dy / d) } else { MapVec2::new(-dx / d, -dy / d) }
+    } else {
+        // Exactly on the wall: the normal of the nearest footprint edge, pointing out.
+        let fp = &b.footprint;
+        let k = (0..fp.len()).min_by(|&i, &j| {
+            let di = sim::map::dist_seg(q, fp[i], fp[(i + 1) % fp.len()]);
+            let dj = sim::map::dist_seg(q, fp[j], fp[(j + 1) % fp.len()]);
+            di.total_cmp(&dj)
+        })?;
+        let (a, c) = (fp[k], fp[(k + 1) % fp.len()]);
+        let l = (c.x - a.x).hypot(c.y - a.y).max(1e-4);
+        let s = if sim::map::signed_area(fp) > 0.0 { 1.0 } else { -1.0 };
+        MapVec2::new((c.y - a.y) / l * s, -(c.x - a.x) / l * s)
+    };
+    // The drawn body sits `depth` out from the wall face.
+    let target = MapVec2::new(q.x + n.x * depth, q.y + n.y * depth);
+    Some((MapVec2::new(target.x - pos.x, target.y - pos.y), MapVec2::new(-n.x, -n.y)))
+}
+
+/// How far to slide the drawn body so no part of it is inside a building wall or a solid fence: the deepest
+/// penetration among its nose, tail, flanks and shoulders, as a push out of what it is in.
+fn body_clearance(driver: &Driver, pos: MapVec2, feet: f32, heading: MapVec2) -> MapVec2 {
+    let w = &driver.world;
+    let len = driver.me().traits.length_m();
+    let (hl, hw) = (len * 0.5, (len * 0.16).max(0.03));
+    let (fx, fy) = (heading.x, heading.y);
+    let (sx, sy) = (-fy, fx);
+    let mut push = MapVec2::new(0.0, 0.0);
+    let mut deepest = 0.0f32;
+    for (a, s) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (0.6, 0.8), (0.6, -0.8), (-0.6, 0.8), (-0.6, -0.8)] {
+        let q = MapVec2::new(pos.x + fx * hl * a + sx * hw * s, pos.y + fy * hl * a + sy * hw * s);
+        // Inside a building's walls (unless the body is indoors in it).
+        if let Some(bi) = w.building_at(q) {
+            if w.building_at(pos) != Some(bi) && feet < sim::map::roof_height(&w.map().buildings[bi as usize], q) - 0.05 {
+                if let Some((_, edge)) = w.walls_near(q, 3.0).filter(|(k, _)| *k == bi).min_by(|x, y| ((x.1.x - q.x).hypot(x.1.y - q.y)).total_cmp(&(y.1.x - q.x).hypot(y.1.y - q.y))) {
+                    let d = (edge.x - q.x).hypot(edge.y - q.y) + 0.01;
+                    if d > deepest {
+                        deepest = d;
+                        let l = d.max(1e-4);
+                        push = MapVec2::new((edge.x - q.x) / l * d, (edge.y - q.y) / l * d);
+                    }
+                }
+            }
+        }
+        // Inside a solid fence or wall body (not a hedge: an animal pushes into a hedge), below its top.
+        for (fi, on) in w.fences_near(q, 0.2) {
+            let f = w.fence(fi);
+            if f.material == sim::map::FenceMaterial::Hedge || feet >= f.height - 0.05 || w.opening_at(q).is_some() {
+                continue;
+            }
+            let half = if matches!(f.material, sim::map::FenceMaterial::Brick | sim::map::FenceMaterial::Stone) { 0.12 } else { 0.04 };
+            let d = (q.x - on.x).hypot(q.y - on.y);
+            // Which side the body's centre is on: push the sample back to that side.
+            let (cx, cy) = (pos.x - on.x, pos.y - on.y);
+            let (nx, ny) = if d > 1e-4 { ((q.x - on.x) / d, (q.y - on.y) / d) } else { (cx, cy) };
+            let same_side = nx * cx + ny * cy >= 0.0;
+            let depth = if same_side { half - d } else { half + d };
+            if depth > 0.0 && depth > deepest {
+                deepest = depth;
+                let (ux, uy) = { let l = cx.hypot(cy).max(1e-4); (cx / l, cy / l) };
+                let _ = (nx, ny);
+                push = MapVec2::new(ux * depth, uy * depth);
+            }
+        }
+    }
+    let m = push.x.hypot(push.y);
+    if m > hl {
+        MapVec2::new(push.x / m * hl, push.y / m * hl)
+    } else {
+        push
+    }
 }
 
 /// Warn (to stderr) when the animal's feet are below the surface under it. The count is printed on exit. The surface
@@ -1016,8 +1131,8 @@ fn report_run(mut exits: MessageReader<AppExit>, driver: Option<Res<Driver>>, au
             println!("sandbox: run summary: {}", Script::summary(&d));
         }
         println!(
-            "sandbox: camera inside a building or roof: {} of {} frames ({} within 10 cm of a wall, {} frames pulled in, turned or lifted to stay out)",
-            audit.inside, audit.frames, audit.close, audit.adjusted
+            "sandbox: camera inside a building or roof: {} of {} frames ({} within 10 cm of a wall, {} inside a hedge, fence, shrub, car, prop or tree, {} frames pulled in, turned or lifted to stay out)",
+            audit.inside, audit.frames, audit.close, audit.in_scenery, audit.adjusted
         );
     }
 }
@@ -1157,14 +1272,33 @@ fn camera(
     if want != orbit || t.translation != eased {
         audit.adjusted += 1;
     }
+    if let Some((a, b)) = std::env::var("UL_CAM_TRACE").ok().and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?)))) {
+        if (a..b).contains(&audit.frames) && audit.frames % 5 == 0 {
+            let xy = MapVec2::new(t.translation.x, -t.translation.z);
+            let fs: Vec<String> = driver.world.fences_near(xy, 1.0).map(|(fi, on)| format!("{:?} h{:.1} d{:.2}", driver.world.fence(fi).material, driver.world.fence(fi).height, (on.x - xy.x).hypot(on.y - xy.y))).collect();
+            eprintln!("cam-trace {}: cam ({:.2},{:.2},{:.2}) target ({:.2},{:.2},{:.2}) want ({:.2},{:.2},{:.2}) fences {:?}", audit.frames, xy.x, xy.y, t.translation.y, target.x, -target.z, target.y, want.x, -want.z, want.y, fs);
+        }
+    }
     let (inside, close) = drive::with_open(&driver.world, target, || {
         (drive::inside_building(&driver.world, t.translation), drive::near_wall(&driver.world, t.translation, drive::CAM_CLEARANCE * 0.5))
     });
     if inside {
         audit.inside += 1;
+        if audit.inside % 20 == 1 && std::env::var("UL_CAM_DEBUG").is_ok() {
+            let bs: Vec<u32> = driver.world.buildings_near(MapVec2::new(t.translation.x, -t.translation.z)).collect();
+            eprintln!("cam-debug: inside at ({:.1},{:.1},{:.1}) target ({:.1},{:.1},{:.1}) want ({:.1},{:.1},{:.1}) mode {:?} buildings {:?}", t.translation.x, -t.translation.z, t.translation.y, target.x, -target.z, target.y, want.x, -want.z, want.y, driver.body.mode, bs);
+        }
     }
     if close {
         audit.close += 1;
+    }
+    if drive::inside_scenery(&driver.world, t.translation, target) {
+        audit.in_scenery += 1;
+        if audit.in_scenery % 10 == 1 && std::env::var("UL_CAM_DEBUG").is_ok() {
+            let xy = MapVec2::new(t.translation.x, -t.translation.z);
+            let fs: Vec<(u32, String)> = driver.world.fences_near(xy, 0.5).map(|(fi, _)| (fi, format!("{:?} h {:.1}", driver.world.fence(fi).material, driver.world.fence(fi).height))).collect();
+            eprintln!("cam-debug: in scenery at ({:.2},{:.2},{:.2}) target ({:.2},{:.2},{:.2}) fences {:?} surface {:?}", xy.x, xy.y, t.translation.y, target.x, -target.z, target.y, fs, driver.world.map().surface_at(xy).kind);
+        }
     }
 }
 

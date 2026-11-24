@@ -49,7 +49,12 @@ change).
 
 Rules for colour:
 
-* **Three families of wall** (cool, warm, light) alternate along a street, never two of the same family side by side.
+* **Homes wear what they are made of** (`paint::facade`): brick in reds, browns and buff with pale mortar courses; lap
+  siding in soft painted colours with a shadow line under each board and pale corner boards; render in creams, ochres
+  and pale blues; stone a warm grey. The map decides the material per house from OSM's `building:material` or the local
+  mix (`mapgen::build::facade_material`), so Plano reads as brick, Minneapolis as siding, Sacramento as stucco. Pitched
+  roofs take the local roofing (`paint::roof_for`: asphalt shingle, slate, clay tile) with course lines along each face.
+  Other buildings keep the **three families of wall** (cool, warm, light), alternating along a street.
 * **Saturation is high but value is high too**: every surface in light sits between 55 % and 95 % brightness. Nothing is
   pure white (the brightest is `PAVEMENT`, cream) and nothing is black (the darkest is `INK`).
 * **The road is the quietest colour**, the animal and the things it can use (doors, bins, gaps) the loudest.
@@ -63,18 +68,20 @@ Rules for colour:
 | `ANIMAL_TINT` | 1.35, 1.28, 1.22 | multiplies animal and person colours: lighter than the world around them |
 | `WATER_TINT` | 0.9, 1.4, 1.7 | multiplies water: cool and clear |
 | `SUN_TINT` | 1, 0.96, 0.88 | the sun is warm cream; the moon keeps its blue under the same tint |
-| `AMBIENT_TINT` | 0.92, 0.95, 1.12 | sky light fills shade with blue |
+| `AMBIENT_TINT` | 0.95, 0.98, 1.05 | sky light fills shade with blue |
 | `SKY_MIX` | 0.9, 1, 1.15 | the clear colour is pulled towards this product by `SKY_PULL` |
 | `SKY_ZENITH` | 0.55, 0.7, 1 | the dome's top as a multiple of its horizon colour: deeper and bluer overhead |
-| `SHADE` | 0.9, 0.9, 1.1 | shadows lean blue-violet |
+| `SHADE` | 0.95, 0.96, 1.03 | shadows lean blue-violet |
 | `LIGHT` | 1.05, 1, 0.94 | highlights lean warm |
 | `LIFT` | 0.15, 0.1, 0.3 | the colour dark areas are pulled toward: violet, never grey or black |
 
 ## Shape language
 
-* **Chunky and few.** Big flat planes, bevel-free corners, trees as one or two faceted blobs on a straight trunk, a
-  building is a box with a roof and windows that are holes in the colour, not frames. The existing low-poly meshes are
-  right; do not add detail to them. Detail comes from colour, not geometry.
+* **Chunky and few, but recognisable.** Big flat planes, bevel-free corners, trees as one or two faceted blobs on a
+  straight trunk. A thing keeps the few shapes that say what it is: a car has a hood, a sloped windscreen, a cabin and
+  round wheels (sedan, SUV or pickup); a home has window frames, a garage door where a driveway meets it, shutters
+  where the place has them; a chain-link fence is see-through mesh, railings are bars, a hedge is a leafy row along its
+  line. Detail beyond that comes from colour, not geometry.
 * **Silhouette first.** Anything the player must use or avoid (fence top, roof edge, step, bin, door, gap) is read from
   its outline alone with the colours turned off. If it is not, change its shape before its colour.
 * **Round the animals, square the world.** Animals and people are the only soft, round forms in the picture; everything
@@ -105,7 +112,7 @@ Rules for colour:
 
 * **One light source** (sun by day, moon by night) plus a sky-blue fill (`AMBIENT_TINT`). Shadows are on, a little soft.
 * **Four soft steps of light** (`RAMP_STEPS` = 4). Each step's edge is soft (`RAMP_SOFTNESS` = 0.14), the ramp is mixed in
-  to `RAMP_MIX` = 0.85 and the darkest step by day never goes below `RAMP_FLOOR` = 0.38 of the brightest. By night nothing is stepped:
+  to `RAMP_MIX` = 0.85 and the darkest step by day never goes below `RAMP_FLOOR` = 0.5 of the brightest. By night nothing is stepped:
   the ramp fades out below a luminance of about 0.12, so the dark stays smooth and the lines and the warm windows carry
   the picture.
 * **Day**: warm cream light, blue shade, a pale sky blue to a deeper blue overhead (`SKY_HORIZON` to `SKY_TOP`).

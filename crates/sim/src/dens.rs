@@ -291,7 +291,8 @@ pub fn candidates_prop(kind: PropKind) -> &'static [Shelter] {
 pub fn candidates_area(kind: AreaKind) -> &'static [Shelter] {
     match kind {
         AreaKind::Yard => &[Shelter::Hedge, Shelter::Compost],
-        AreaKind::Park => &[Shelter::Burrow, Shelter::Hedge],
+        AreaKind::Park | AreaKind::Field | AreaKind::Wood => &[Shelter::Burrow, Shelter::Hedge],
+        AreaKind::Paved => &[],
         AreaKind::Water => &[],
     }
 }

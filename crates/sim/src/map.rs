@@ -81,11 +81,16 @@ pub struct Roof {
     /// Unit vector along the ridge; zero = along the footprint's longest side.
     pub ridge_dir: Vec2,
     pub source: Source,
+    /// Clay (barrel or Spanish) tile: the roof over stucco in the American Southwest, California, Texas and Florida.
+    /// Elsewhere a pitched roof is the place's usual shingle, slate or tile.
+    pub clay_tile: bool,
+    /// Sheet metal (standing seam, zinc, corrugated): churches, halls, barns, and some houses.
+    pub metal: bool,
 }
 
 impl Default for Roof {
     fn default() -> Roof {
-        Roof { shape: RoofShape::Auto, rise_m: 0.0, ridge_dir: Vec2::new(0.0, 0.0), source: Source::Generated }
+        Roof { shape: RoofShape::Auto, rise_m: 0.0, ridge_dir: Vec2::new(0.0, 0.0), source: Source::Generated, clay_tile: false, metal: false }
     }
 }
 
@@ -138,13 +143,31 @@ impl Building {
 
 /// A road or path: a polyline with a width. Roads carry traffic, paths are footpaths. A road's `width` is its
 /// carriageway (kerb to kerb); beside it on each side lie a grass verge of `verge_m` (the strip between kerb and
-/// sidewalk, where street trees stand) and a sidewalk of `walk_m` (0 = none). Paths and railways ignore both.
+/// sidewalk, where street trees stand) and a sidewalk of `walk_m` (0 = none) on the sides `walk_sides` names.
+/// Paths and railways ignore all three.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Way {
     pub points: Vec<Vec2>,
     pub width: f32,
     pub verge_m: f32,
     pub walk_m: f32,
+    /// Which sides have the sidewalk: both, or only the left or the right of the way's direction (first point to
+    /// last). Many streets have one on one side only.
+    pub walk_sides: WalkSides,
+    /// A service road (a parking aisle, a private drive into a complex, a church or shop access road): not a public
+    /// street, so no street lamps, poles, stop signs or post boxes along it.
+    pub service: bool,
+}
+
+/// The sides of a way its sidewalk runs along.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WalkSides {
+    #[default]
+    Both,
+    /// Left of the way's direction only.
+    Left,
+    /// Right of the way's direction only.
+    Right,
 }
 
 /// Sidewalk width either side of a road when nothing measured it: what the map had before sidewalks were measured.
@@ -153,7 +176,14 @@ pub const DEFAULT_WALK_M: f32 = PAVEMENT_EXTRA * 0.5;
 impl Way {
     /// A way with the default sidewalk and no verge.
     pub fn new(points: Vec<Vec2>, width: f32) -> Way {
-        Way { points, width, verge_m: 0.0, walk_m: DEFAULT_WALK_M }
+        Way { points, width, verge_m: 0.0, walk_m: DEFAULT_WALK_M, walk_sides: WalkSides::Both, service: false }
+    }
+    /// Sidewalk width on one side (`left`: left of the way's direction), 0 where that side has none.
+    pub fn walk_on(&self, left: bool) -> f32 {
+        match (self.walk_sides, left) {
+            (WalkSides::Both, _) | (WalkSides::Left, true) | (WalkSides::Right, false) => self.walk_m,
+            _ => 0.0,
+        }
     }
     /// Distance from the centreline to the outer edge of the sidewalk (or of the verge, or the kerb).
     pub fn outer_half(&self) -> f32 {
@@ -166,6 +196,12 @@ pub enum AreaKind {
     Yard,
     Park,
     Water,
+    /// Farmed land: an orchard, vineyard, field or nursery. Rows of trees or vines, no yards, fences or sheds inside.
+    Field,
+    /// Woodland floor: leaf litter and undergrowth under closed tree cover.
+    Wood,
+    /// A paved lot: a car park, a yard or a platform of asphalt or concrete.
+    Paved,
 }
 
 /// A polygonal area. `Water` areas block walking.
@@ -185,6 +221,8 @@ pub struct Fence {
     /// The gaps in the fence itself, anywhere along it, cm: chain-link mesh, the space between railings. A body
     /// that fits passes straight through; 0 = solid (boards, brick, a hedge's body).
     pub see_through_cm: f32,
+    /// Where the line came from: mapped (OSM), measured (LiDAR) or generated.
+    pub source: Source,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -225,7 +263,7 @@ impl Fence {
     }
 
     pub fn of(points: Vec<Vec2>, height: f32, material: FenceMaterial) -> Fence {
-        Fence { points, height, material, top_width_cm: material.default_top_width_cm(), see_through_cm: material.default_see_through_cm() }
+        Fence { points, height, material, top_width_cm: material.default_top_width_cm(), see_through_cm: material.default_see_through_cm(), source: Source::Generated }
     }
 
     /// Length of the polyline in metres.
@@ -297,6 +335,13 @@ pub struct Tree {
     pub trunk_radius_m: f32,
     pub crown_radius_m: f32,
     pub lowest_branch_m: f32,
+    /// A palm: a bare trunk to a crown of fronds (its record puts the walkable crown, at the canopy fraction of
+    /// `height_m`, where the fronds are), no limbs below.
+    pub palm: bool,
+    /// Where the tree's position came from (mapped, a photo crown, a LiDAR top, generated), and whether its height was
+    /// measured (LiDAR) rather than guessed.
+    pub source: Source,
+    pub height_measured: bool,
 }
 
 /// An alley crossing between two roofs; `from` and `to` are points on the facing eaves.
@@ -324,6 +369,39 @@ pub enum PropKind {
     Deck,
     /// One clipped hedge section (about 2 m long).
     Hedge,
+    /// A fire hydrant at the kerb (North America, red or yellow; elsewhere mostly underground).
+    Hydrant,
+    /// A kerbside mailbox on a post (North American suburbs).
+    Mailbox,
+    /// A public post box: a red pillar box in Britain, a yellow box on a post on the Continent, a blue box in the US.
+    PostBox,
+    /// A timber utility pole carrying overhead wires (North America and Australia).
+    UtilityPole,
+    /// A street-name sign on a post at a junction (green blades in the US, a plate on low posts in Britain).
+    StreetSign,
+    /// A stop sign on a post (North America).
+    StopSign,
+}
+
+impl PropKind {
+    /// The solid block a prop is to an animal, as (length along its yaw, width across, height) in metres; `None` for
+    /// what an animal walks through or that has its own record (a tree's trunk, a hedge's fence, a deck's surface, a
+    /// drain in the ground). A pole's block is its post: too high to step on, a thin thing to go round.
+    pub fn solid_box(self) -> Option<(f32, f32, f32)> {
+        match self {
+            PropKind::Bin => Some((0.62, 0.7, 1.0)),
+            PropKind::Dumpster => Some((3.0, 1.4, 1.3)),
+            PropKind::Compost => Some((1.0, 1.0, 0.8)),
+            PropKind::Bench => Some((1.6, 0.5, 0.48)),
+            PropKind::Hydrant => Some((0.32, 0.32, 0.8)),
+            PropKind::Mailbox => Some((0.2, 0.2, 1.2)),
+            PropKind::PostBox => Some((0.55, 0.55, 1.6)),
+            PropKind::UtilityPole => Some((0.3, 0.3, 9.0)),
+            PropKind::StreetSign | PropKind::StopSign => Some((0.08, 0.08, 2.6)),
+            PropKind::Streetlamp => Some((0.25, 0.25, 4.6)),
+            PropKind::Tree | PropKind::Drain | PropKind::Deck | PropKind::Hedge => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -384,6 +462,12 @@ pub enum YardKind {
     Porch,
     /// Small glazed or plastic-covered growing house (light, translucent roof in aerial photos).
     Greenhouse,
+    /// A clipped shrub or bush (foundation planting along a house, a specimen bush in a bed): dense enough that an
+    /// animal goes round it or climbs onto it, never through it.
+    Shrub,
+    /// A bay window built out from a house's front wall (Britain's terraces and semis): solid to its top, a lead or
+    /// slate flat an animal can climb onto. One or two storeys.
+    Bay,
 }
 
 impl YardKind {
@@ -403,9 +487,15 @@ impl YardKind {
             YardKind::Car => 1.5,
             YardKind::Porch => 0.5,
             YardKind::Greenhouse => 2.2,
+            YardKind::Shrub => 0.9,
+            YardKind::Bay => 3.1,
         }
     }
 }
+
+/// The open height under a parked car's body (the [`YardKind::Car`] outline), metres: a small animal that fits a
+/// squeeze this low walks under it; a bigger one meets the car as something to climb.
+pub const CAR_CLEARANCE_M: f32 = 0.2;
 
 /// A back- or front-yard object with a real outline.
 #[derive(Clone, Debug, PartialEq)]
@@ -766,6 +856,7 @@ impl MapData {
             h.write_f32(b.height);
             h.write_u8(b.roof.shape as u8);
             h.write_f32(b.roof.rise_m);
+            h.write_u8(b.roof.clay_tile as u8 | (b.roof.metal as u8) << 1);
             pt(&mut h, &b.roof.ridge_dir);
             h.write_u8(b.roof.source as u8);
             h.write_u8(b.storeys);
@@ -778,6 +869,9 @@ impl MapData {
                 h.write_f32(w.width);
                 h.write_f32(w.verge_m);
                 h.write_f32(w.walk_m);
+                if w.walk_sides != WalkSides::Both {
+                    h.write_u8(w.walk_sides as u8);
+                }
                 h.write_u64(w.points.len() as u64);
                 w.points.iter().for_each(|p| pt(&mut h, p));
             }
@@ -820,6 +914,7 @@ impl MapData {
         for t in &self.trees {
             h.write_u64(t.prop as u64);
             [t.height_m, t.trunk_radius_m, t.crown_radius_m, t.lowest_branch_m].iter().for_each(|v| h.write_f32(*v));
+            h.write_u8(t.palm as u8);
         }
         h.write_u64(self.roof_links.len() as u64);
         for r in &self.roof_links {

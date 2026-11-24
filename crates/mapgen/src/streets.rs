@@ -39,6 +39,8 @@ pub struct StreetReport {
     /// Of those, with a sidewalk and with a grass verge.
     pub with_walk: usize,
     pub with_verge: usize,
+    /// Of those with a sidewalk, the ones with it on one side only.
+    pub one_sided_walk: usize,
     /// Mean carriageway width before (OSM or default) and after, of the measured roads.
     pub width_before: f32,
     pub width_after: f32,
@@ -100,8 +102,11 @@ fn profile(ph: &Photo, c: Vec2, n: Vec2, step: f32, asphalt: f32) -> Option<(f32
         v.push((d, s));
         d += step;
     }
-    // The first 1.5 m must be road: else a tree or a car hides the middle.
-    let first: Vec<&(f32, S)> = v.iter().take_while(|(d, _)| *d <= 1.5).collect();
+    // A divided road mapped as one centreline starts on its median: skip up to 6 m of planting or kerb to the first
+    // 1.5 m of road. Otherwise the first 1.5 m must be road: else a tree or a car hides the middle.
+    let lead = v.iter().position(|(_, s)| *s == S::Asphalt).filter(|&k| v[k].0 <= 6.0).unwrap_or(0);
+    let v: Vec<(f32, S)> = if lead > 0 && v[..lead].iter().any(|(_, s)| *s == S::Veg) { v[lead..].to_vec() } else { v };
+    let first: Vec<&(f32, S)> = v.iter().take_while(|(d, _)| *d <= v[0].0 + 1.5).collect();
     if first.iter().filter(|(_, s)| *s == S::Asphalt).count() * 3 < first.len() * 2 {
         return None;
     }
@@ -125,7 +130,7 @@ fn profile(ph: &Photo, c: Vec2, n: Vec2, step: f32, asphalt: f32) -> Option<(f32
         i = j;
     }
     let edge = edge?;
-    if !(1.8..=9.0).contains(&edge) {
+    if !(1.8..=12.0).contains(&edge) {
         return None;
     }
     let k0 = v.iter().position(|(d, _)| *d >= edge)?;
@@ -260,6 +265,8 @@ pub fn measure(m: &mut MapData, a: &Aerial, shift: (f64, f64), skip: &[bool], re
         }
         let asphalt = median(&mut centre);
         let (mut edges, mut verges, mut walks) = (Vec::new(), Vec::new(), Vec::new());
+        // Sidewalks per side (+n and -n of the way's direction): a street can have one on one side only.
+        let mut side_walks: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
         let mut sides = 0usize;
         for seg in w.points.windows(2) {
             let len = (seg[1].x - seg[0].x).hypot(seg[1].y - seg[0].y);
@@ -287,6 +294,7 @@ pub fn measure(m: &mut MapData, a: &Aerial, shift: (f64, f64), skip: &[bool], re
                         edges.push(e);
                         verges.push(v);
                         walks.push(k);
+                        side_walks[(side < 0.0) as usize].push(k);
                         sides += 1;
                     }
                 }
@@ -297,9 +305,22 @@ pub fn measure(m: &mut MapData, a: &Aerial, shift: (f64, f64), skip: &[bool], re
         }
         let half = median(&mut edges);
         let osm = w.width;
-        let hi = (osm * 1.6).min(16.0).max(osm);
+        // Up to twice the OSM width (an arterial mapped by its lanes alone misses its median and bike lanes), 30 m at most.
+        let hi = (osm * 2.2).min(30.0).max(osm);
         let width = (half * 2.0).clamp((osm * 0.6).max(4.0).min(hi), hi);
-        let with_walk = walks.iter().filter(|k| **k > 0.0).count() * 5 >= walks.len() * 2;
+        // Each side is decided on its own: a street with a sidewalk on one side only gets it on that side
+        // (Livermore's north street). Index 0 is the left of the way's direction.
+        // A side is drawn without one only when its profiles clearly show none (6 or more, under 15 % with paving),
+        // not when they failed (parked cars, shade, drive aprons: Fresno's Blosser east side).
+        let side_has = |v: &Vec<f32>| v.len() >= 3 && v.iter().filter(|k| **k > 0.0).count() * 5 >= v.len() * 2;
+        let side_lacks = |v: &Vec<f32>| v.len() >= 6 && v.iter().filter(|k| **k > 0.0).count() * 100 < v.len() * 15;
+        let (left_walk, right_walk) = (side_has(&side_walks[0]), side_has(&side_walks[1]));
+        let with_walk = left_walk || right_walk;
+        let walk_sides = match (left_walk, right_walk) {
+            (true, false) if side_lacks(&side_walks[1]) => sim::map::WalkSides::Left,
+            (false, true) if side_lacks(&side_walks[0]) => sim::map::WalkSides::Right,
+            _ => sim::map::WalkSides::Both,
+        };
         let walk = if with_walk { median(&mut walks.iter().copied().filter(|k| *k > 0.0).collect::<Vec<_>>()).clamp(0.9, 3.0) } else { 0.0 };
         let verge = if with_walk {
             median(&mut verges).clamp(0.0, 4.0)
@@ -311,7 +332,9 @@ pub fn measure(m: &mut MapData, a: &Aerial, shift: (f64, f64), skip: &[bool], re
         if !skip.get(wi).copied().unwrap_or(false) {
             r.verge_m = (verge * 10.0).round() / 10.0;
             r.walk_m = (walk * 10.0).round() / 10.0;
+            r.walk_sides = walk_sides;
             rep.with_walk += (walk > 0.0) as usize;
+            rep.one_sided_walk += (walk > 0.0 && walk_sides != sim::map::WalkSides::Both) as usize;
             rep.with_verge += (verge > 0.3) as usize;
         }
         rep.measured += 1;
@@ -395,7 +418,7 @@ mod tests {
     fn dump_profiles() {
         let f = crate::usfixtures::find("us-arlington-ma").unwrap();
         let l = crate::usfixtures::sources(f, &f.dir()).unwrap();
-        let (m, r) = crate::build_from_sources(f.name, f.lat, f.lon, f.size, 1, &crate::Sources { overpass: &l.osm, parcels: l.parcels.as_deref(), aerial: l.aerial.as_ref(), lidar: None, fine: None, places: None, buildings: None }).unwrap();
+        let (m, r) = crate::build_from_sources(f.name, f.lat, f.lon, f.size, 1, &crate::Sources { overpass: &l.osm, parcels: l.parcels.as_deref(), aerial: l.aerial.as_ref(), lidar: None, fine: None, places: None, buildings: None, street_points: None, fr_buildings: None }).unwrap();
         let fine = std::env::var("FINE").is_ok();
         let a = if fine { l.fine.as_ref().unwrap() } else { l.aerial.as_ref().unwrap() };
         let shift = if fine { crate::detect_fine::detect(a, &m).shift_m } else { r.real.aerial_shift_m };

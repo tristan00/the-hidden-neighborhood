@@ -1,116 +1,350 @@
-# Map data sources: what each costs and what only it adds
+# Map data sources
 
-The request: use free sources that need no key, judge each by how hard it is to get and process against the
-detail it adds that no easier source gives, and use the ones that are worth it. US first. Everything shipped is
-Rust; `reference/neighborhood-intel/` (Python) was read for sources and methods only.
+Every known source of data about a real neighbourhood: buildings, lots, yards, trees, streets, places and the people
+who live there. Sources are listed by region and by what they give.
 
-Status after the source-coverage pass (2026-11-22). "Used" means wired into `mapgen::build_from_sources` through `mapgen::gather`.
+**This list is a starting point, not the limit.** When a place or an attribute has no source here, or the sources
+here are too coarse, search for one and add it. Check national, state, county and city portals, cadastres, registers,
+census offices, imagery and elevation programmes. A source being listed here is not a reason to prefer it.
 
-| Source | Cost to get and process | Detail only it adds | Verdict |
-|---|---|---|---|
-| **OSM / Overpass** | one JSON query per square, already used | buildings, ways, water, parks; now also `barrier=*` (fences, walls, hedges, retaining walls), `natural=tree` / `tree_row`, `leisure=swimming_pool` | **Used.** Global. US suburbs map few fences or trees, so in practice the next two sources carry the yards. |
-| **Tax parcels and cadastres** (ArcGIS REST or WFS, keyless) | one paged GeoJSON query per square (~40-50 kB for 300 m); plain JSON, no new crate | **real lot lines** (so yards have their real size and shape and fences stand on real boundaries); in Massachusetts also assessor **storeys** and **year built** | **Used** wherever a service covers the place: see the coverage table below. Table in `parcels::PROVIDERS` (most specific first; each covering service is tried until one has parcels in the square). Only geometry and building fields are requested, never owner names or addresses. The reference's Livermore city service no longer answers (its parcel layer is gone), which is why statewide services were chosen over per-city ones. |
-| **NAIP aerial imagery** via Planetary Computer (STAC search + crop service, keyless) | three HTTP requests per square (search, RGB crop, near-infrared crop), ~0.6 MB of JPEG for 300 m at 0.3 m; one small pure-Rust crate (`jpeg-decoder`) | where things **really are in the yard**: pools, hot tubs, patios, driveways, decks, beds, trampolines, outbuildings OSM lacks, every tree crown and its size; vegetation index from the near-infrared band | **Used** for every US square (`gather.rs`; until 2026-11-22 `load_area` asked for it only where a parcel service existed, so in Massachusetts and Wisconsin only). 0.3-0.6 m, with near-infrared. Covers the contiguous US. |
-| USGS National Map imagery (`basemap.nationalmap.gov`, keyless export) | one request, BMP/JPEG at any size | nothing NAIP lacks; RGB only, and here coarser than NAIP 2023 | Not used. Fallback candidate. |
-| **MassGIS 2025 orthophotos** (keyless ArcGIS tile cache, 15 cm, leaf-off spring, colour-infrared at 22 cm) | ~132 colour + ~42 infrared tiles (3.3 MB, 3.5 s) per 300 m square, resampled onto NAIP's grid; pure-Rust JPEG encode/decode | twice NAIP's resolution and leaf-off: raised beds in rows, play sets, trampolines, cars, greenhouses, sharper pool and deck outlines; the ground under deciduous trees; carriageway widths where summer canopy hides the street | **Used** in Massachusetts (`ortho.rs`, `detect_fine.rs`; merged with NAIP: the sharper outline wins, NAIP keeps what only it sees). Details, hand-checked precision and recall: [`ortho_notes.md`](ortho_notes.md). |
-| **USGS 3DEP LiDAR** (EPT/LAZ on the public `usgs-lidar-public` bucket, keyless; coverage from its boundary index) | 34-99 octree nodes per 300 m square (8-30 MB, 3-7 s), one pure-Rust crate (`laz`); fixtures thinned to 1.5-3 MB | **roof shape, pitch, ridge direction, eave and ridge height** (RANSAC planes), **storeys** where no assessor gives them, **tree heights** and the trees a photo missed, **fence lines** and hedges on lot lines, **porches**, whether a photographed "shed" stands up at all | **Used** wherever 3DEP covers the square (almost all of the contiguous US; until 2026-11-22 only where a parcel service also existed): `lidar.rs`, `real::apply_lidar`. A live map keeps the fixtures' point density (`lidar::budget_for`). Details: [`lidar_notes.md`](lidar_notes.md). |
-| Overture buildings (GeoParquet on S3) | Parquet/Arrow crates, HTTP range reads | ML footprints where OSM has none | Later, for places where OSM footprints are missing (not the case in the US fixtures). |
-| **Overture places** (the release's places PMTiles, keyless) | 3 range requests, 161 kB, under 1 s per 300 m square; reuses the ATP reader (the GeoParquet route costs 4 MB and a Parquet stack for the same records) | the most places, positioned within 3-28 m of OSM; chains OSM and ATP lack. No hours; brand field sparse; some stale records | **Fetched** (`overture.rs`, Natick fixture), not used yet. Details: [`brands_notes.md`](brands_notes.md). |
-| **AllThePlaces** (weekly PMTiles of store-locator scrapes, CC-0) | 3 range requests, 42 kB, ~1.5 s per square; own PMTiles + MVT reader, no new crate | chain-store points with `brand:wikidata`, OSM-style categories and **opening hours** | **Fetched** (`atp.rs`, Natick fixture), not used yet. A weekly run can miss whole chains. Details: [`brands_notes.md`](brands_notes.md). |
-| USGS NHD | one ArcGIS query | creeks and channels | Low: OSM water already covers the fixtures. |
-| OSM sidewalks (`footway=sidewalk`, already in the Overpass answer) | nothing extra | where a street really has sidewalks and how wide its grass verge is | **Used** (`streets::from_osm_sidewalks`): a footway parallel to a road beyond its kerb on both sides is its sidewalk. 13 in Arlington, 31 in Bay View, none in Framingham. |
+Tags: **[live]** a keyless request was made and the answer is described; **[docs]** confirmed from the publisher's
+pages or metadata, not queried; **[unverified]** from memory or a secondary source, so check before relying on it.
+**KEY** means it needs an account or API key: ask the user, never sign up. Request only geometry and building fields,
+never owner names.
 
-## Coverage by region (2026-11-22)
+## Worldwide and multi-country
 
-Every source is tried wherever it could cover the place (`mapgen::gather`); none depends on another. `mapgen sources
-LAT LON [SIZE]` prints what each gave for a square, and `tools/probe_sources.py` runs it over the random test places
-in `tools/pick_test_places.py` (seed 687113357: 4 per region, plus two California addresses). Building footprints come
-from OSM, plus Overture's buildings (OSM conflated with Microsoft and Google ML footprints) where OSM lacks them.
+- **OpenStreetMap (Overpass; OSM API as fallback)**: buildings, ways, water, parks, `barrier=*` (fences, walls,
+  hedges, retaining walls), `natural=tree` / `tree_row`, `leisure=swimming_pool`, `footway=sidewalk`, shops and
+  amenities with `brand`, `opening_hours`. One JSON query per 300 m square. Global; US suburbs map few fences or trees.
+- **Overture buildings** (PMTiles `https://tiles.overturemaps.org/{release}/buildings.pmtiles`, or GeoParquet on S3):
+  OSM conflated with Microsoft and Google ML footprints. Many tiles carry roof shape, roof height, roof material and
+  floor counts (Munich: roof shape on 102 of 119 buildings). Coverage is uneven: 15 outlines in a 300 m square of
+  Harrow semis, about half of Mosman's buildings.
+- **Overture places** (`https://tiles.overturemaps.org/{release}/places.pmtiles`, keyless): 3 range requests, 161 kB,
+  under 1 s per square. The most places, within 3–28 m of OSM; chains OSM and ATP lack. No hours, sparse brand field,
+  some stale records. Details: [`brands_notes.md`](brands_notes.md).
+- **AllThePlaces** (weekly PMTiles of store-locator scrapes, `https://data.alltheplaces.xyz/runs/latest.json`, CC-0):
+  3 range requests, 42 kB, ~1.5 s per square. Chain stores with `brand:wikidata`, OSM-style categories and opening
+  hours. A weekly run can miss whole chains.
+- **Microsoft Global ML Building Footprints**: footprints and ML height estimates; footprints already folded into
+  Overture.
+- **Meta / WRI 1 m canopy height** [live]:
+  `https://dataforgood-fb-data.s3.amazonaws.com/forests/v1/alsgedi_global_v6_float/chm/<quadkey>.tif`, about 20 MB
+  per zoom-9 tile, keyless, CC BY 4.0; tile index at `.../alsgedi_global_v6_float/tiles.geojson`. Canopy presence and
+  height at 1 m from 2018–2020 Maxar imagery; underestimates tall trees. Needs a reader that fetches only the part
+  over a square.
+- **JRC Digital Building Stock Model R2025** (EU-27, not CH, NO or UK) [live]:
+  `https://jeodpp.jrc.ec.europa.eu/ftp/public/JRC-OpenData/DBSM/DBSM_Europe_R2025/per-country/dbsm-<country>-R2025.gpkg`,
+  ODbL. Per building: `height`, `epoch`, `use`, `floor_area_m2`, `area`, source flags. Epoch and use are partly
+  modelled. Sizes: IE 1.8 GB, PT 3.2, DK 3.2, SE 3.5, AT 3.9, ES 10.9, FI 11.9, IT 25, DE 43 GB. HTTP range requests
+  work, so a GeoPackage R-tree lookup can read one spot. Code lists in report JRC142133.
+- **Sentinel-2 L2A** [live] (Planetary Computer STAC `sentinel-2-l2a` plus its crop service, keyless; also
+  Element 84 Earth Search on AWS): 10 m, blue, green, red, near-infrared, a pass every few days since 2017. Too coarse
+  to outline yard objects, but a pixel's water index against its neighbours, as a median over each summer's clear
+  scenes, shows an in-ground pool of about 35 m2 or more and the year it appeared. Fresno, 2021-2026, 300 scenes: a
+  37 m2 pool at +0.12 to +0.14 from 2022, none in 2021. A 19 m2 above-ground pool never showed, even while present.
+- **Satellogic EarthView** [live] (`https://satellogic-earthview.s3.us-west-2.amazonaws.com/stac/catalog.json`,
+  keyless, CC BY 4.0): 1 m RGB and near-infrared, July-December 2022 only, scattered regions on five continents.
+- **Street-level imagery**: Mapillary (KEY: free client token; Fresno County publishes its own captures there),
+  KartaView (KEY), Panoramax (`https://api.panoramax.xyz/api/search?bbox=...`, keyless [live]; no photos in the
+  Fresno or Livermore squares in November 2026). Shows front walls, fences, storeys and street furniture. Google
+  Street View is not licensed for this.
+- **ESA WorldCover 10 m** (tree, built, grass classes; AWS and Planetary Computer, keyless) and **GHSL** built-up
+  surface and height (10–100 m): coarse covariates.
+- **GlobalBuildingAtlas** (TUM, Dec 2025, mediaTUM 1782307): 2.7 billion LoD1 buildings, heights from PlanetScope at
+  3 m. Licence not confirmed.
+- **EUBUCCO v0.1**: European building stock; superseded by DBSM, which embeds it.
+- **Eurostat GEOSTAT 2021 grid**: 1 km population only.
+- **Open-Meteo climate API** (`https://climate-api.open-meteo.com/v1/climate`, keyless): 1991–2020 daily normals
+  (temperature, precipitation), from which frost days, hot days and the Köppen class follow. Rate-limits back-to-back
+  requests.
+- **Pools and fences**: no open multi-country dataset exists. Partial sources: OSM, NL BGT, FR BD TOPO hedges, the
+  Florida parcel `SPEC_FEAT_` value, county CAMA "extra features" tables, and detection from imagery and LiDAR.
 
-| Region | Lot lines | Aerial photo | Elevation (roofs, storeys, trees, fences) |
-|---|---|---|---|
-| US | statewide or county ArcGIS: MA, WI, CO (Denver first), UT (Salt Lake County: storeys and year built), MN (Ramsey County: storeys and year built; statewide opt-in layer), TX (Collin County), CA (Santa Clara, Alameda; CAL FIRE statewide) | NAIP 0.3-0.6 m + NIR; MassGIS 15 cm in MA | USGS 3DEP point clouds |
-| Canada | Toronto, Mississauga, London ON (city ArcGIS). Quebec's cadastre answers keyless but states no open licence: not used | Ontario SCOOP/SWOOP/COOP 0.16 m + NIR; Quebec continuous imagery (WMS, RGB) | NRCan HRDEM 1 m DSM + DTM (WCS 1.1.1) |
-| Australia | NSW and Queensland state cadastres (ArcGIS). South Australia's is not open data: not used | NSW 7 cm, Queensland 10 cm (RGB only) | none keyless at 1 m with a surface model (ELVIS needs an order form; Queensland has a 1 m DTM only) |
-| Netherlands | Kadaster BRK (WFS, CC0) | PDOK Luchtfoto 8 cm + NIR | AHN 0.5 m DSM + DTM (WCS 2.0.1) |
-| France | IGN Parcellaire Express (WFS) | IGN BD ORTHO 20 cm + IRC | IGN high-resolution MNS + RGE ALTI (WMS GeoTIFF) |
-| Germany, Hessen | ALKIS answers in GML only: not wired yet | DOP20 + CIR (WMS) | DOM1 + DGM1 (WCS 2.0.1) |
-| England | INSPIRE polygons only as per-council GML zips in British grid: not wired yet | none keyless at 0.5 m (APGB is licensed) | Environment Agency LiDAR composite 1 m DSM + DTM (WCS 2.0.1) |
+## United States
 
-Raster elevation becomes the same point cloud the 3DEP path uses (`elevation::raster_cloud`: a ground point and a
-single-return surface point per 0.5 m cell), so roofs, storeys, tree heights and fences come out of
-`real::apply_lidar` unchanged. Orthophotos are asked for in EPSG:4326 (ArcGIS ones with pixels square in degrees,
-then resampled), in tiles no bigger than each service allows (`imagery.rs`). Without near-infrared the vegetation
-stand-in is green over the larger of red and blue, so pool water is not read as lawn.
+**Buildings**
+- **USACE National Structure Inventory 2022** [live]:
+  `https://nsi.sec.usace.army.mil/nsiapi/structures?bbox=<closed lon,lat ring>&fmt=fc`, keyless, 0.4 s and 187 kB
+  for 211 structures in a 400 m square; per-state GeoPackages also exist. Points with `bldgtype` (W wood, M masonry,
+  S steel, C concrete, H manufactured), `found_type`, `found_ht`, `num_story`, `bldheight`, `occtype` (Hazus:
+  `RES1-<n>S<NB|WB>` single family by storeys and basement, `RES2` manufactured, `RES3A` duplex, `RES3B` 3–4 units,
+  ...), `resunits`, `sqft`, `ftprntsqft`, `med_yr_blt`, `usastrucid`, `cbfips`, `source`. Caveats: `med_yr_blt` is
+  the census-block median; `source=H` records are modelled; points must be joined to footprints. Check terms before
+  redistributing raw records. `source=P` points carry the parcel record per unit: in Livermore's Chateau Common a
+  row's 906 sqft end units are 1 storey and its 1,305 and 1,385 sqft middle units 2, as listings and the LiDAR say.
+- **FEMA / ORNL USA Structures**
+  (`https://services2.arcgis.com/FiaPA4ga0iQKduv3/arcgis/rest/services/USA_Structures_View/FeatureServer/0`, public
+  domain): footprints with `OCC_CLS`, `PRIM_OCC`, `SEC_OCC`, `HEIGHT`, `SQMETERS`, `OUTBLDG`, `IMAGE_DATE`. Plain bbox
+  queries timed out at 55 s; with an encoded geometry it matched 93 of 94 Austin homes. Per-state GDBs of hundreds
+  of MB to GBs.
+- **NREL ResStock housing characteristics** [live]:
+  `https://github.com/NREL/resstock/tree/develop/project_national/housing_characteristics` (160 TSVs, CC BY 4.0).
+  Distributions by state and vintage: `Geometry Wall Exterior Finish.tsv` (brick light / medium-dark, vinyl, stucco,
+  wood, fibre-cement, aluminium, each with colour), `Geometry Wall Type.tsv`, `Roof Material.tsv`, `Geometry Garage.tsv`,
+  `Geometry Foundation Type.tsv`, `Geometry Stories.tsv`, `Geometry Building Type RECS.tsv`, `Vintage.tsv`. Per-sample
+  metadata with county and PUMA: `s3://oedi-data-lake/nrel-pds-building-stock/end-use-load-profiles-for-us-building-stock/2024/resstock_amy2018_release_2/metadata/baseline.parquet`
+  (218 MB). Survey-calibrated priors, not observations.
 
-Known gaps at the test places: Plano TX has no 3DEP cloud; Adelaide (Norwood SA) has no keyless photo, elevation or
-lot lines; Reading has no photo or lot lines; Kassel has no lot lines; Australian elevation has no surface model;
-Overture holds only about half of Mosman's buildings (Microsoft's footprint files or Overture's GeoParquet would fill
-them).
+**Lots (tax parcels; keyless ArcGIS REST, one paged GeoJSON query per square, ~40–50 kB per 300 m)**
 
-## Methods (all in Rust, `crates/mapgen/src/detect.rs`)
+| Area | Service | Building fields |
+|---|---|---|
+| Massachusetts | `services1.arcgis.com/hGdibHYSPO59RG1h/.../Massachusetts_Property_Tax_Parcels/FeatureServer/0` | storeys, year built |
+| Wisconsin | `services3.arcgis.com/n6uYoouQZW75n5WI/.../Wisconsin_Statewide_Parcels_DB/FeatureServer/0` | class only |
+| Utah (every county, LIR schema) | `services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Parcels_<County>_LIR/FeatureServer/0` | `BUILT_YR`, `EFFBUILT_YR`, `FLOORS_CNT`, `CONST_MATERIAL`, `PROP_CLASS`, `PROP_TYPE`, `HOUSE_CNT`, `BLDG_SQFT` |
+| Minnesota, Ramsey County | `gis.ramseycountymn.gov/.../CAD_AttributedParcelPoly_ViewOnly/FeatureServer/0` | storeys, year built |
+| Minnesota (opt-in counties) | `enterprise.gisdata.mn.gov/.../plan_parcels_open/FeatureServer/0` | `dwell_type`, `home_style`, `garage`, `garagesqft`, `basement`, `num_units`, `fin_sq_ft` |
+| Georgia, Fulton County (Atlanta) | `gismaps.fultoncountyga.gov/arcgispub/rest/services/OpenData/Tax_Parcels/MapServer/0` | `LUCode` (101 single family, 107 townhouse or condo unit, 100 vacant, 6xx exempt), `LivUnits`; unit parcels for townhouse rows |
+| Georgia, City of Atlanta | `gis.atlantaga.gov/dpcd/rest/services/OpenDataService1/MapServer/25` (TaxParcel), `/10` (building footprints) | parcels inside the city; footprints OSM lacks |
+| California, City of Fresno | `services2.arcgis.com/WkBUojyNPhsWOk1W/arcgis/rest/services/Parcels/FeatureServer/36`; `Existing_Land_Use/FeatureServer/19` | land use (farm, residential, vacant), lot width and depth, living area |
+| Texas, Travis County | `taxmaps.traviscountytx.gov/arcgis/rest/services/Parcels/FeatureServer/0` | land use, year built |
+| Texas, Collin County | `services2.arcgis.com/uXyoacYrZTPTKD3R/.../CCAD_Parcel_Feature_Set/FeatureServer/4` | geometry |
+| Colorado, Denver | `services1.arcgis.com/zdB7qR0BtYrg0Xpl/.../ODC_PROP_PARCELS_A/FeatureServer/245` | geometry |
+| Colorado (statewide) | `gis.colorado.gov/public/.../Colorado_Public_Parcels/FeatureServer/0` | land use only |
+| California, Santa Clara | `services2.arcgis.com/tcv2cMrq63AgvbHF/.../Parcels_Public_View/FeatureServer/0` | geometry |
+| California, Alameda | `services5.arcgis.com/ROBnTHSNjoZ2Wm1P/.../Parcels/FeatureServer/0` | geometry |
+| California (CAL FIRE statewide) | `bz1uwWPKUInZBK94.svcs5.arcgis.com/.../CA_Statewide_Parcels_Public_view/FeatureServer/0` | geometry only |
+| Florida (all 67 counties, DOR roll) | `services9.arcgis.com/Gh9awoU677aKree0/.../Florida_Statewide_Cadastral/FeatureServer/0` | `ACT_YR_BLT`, `EFF_YR_BLT`, `DOR_UC`, `NO_RES_UNT`, `NO_BULDNG`, `TOT_LVG_AR`, `LND_SQFOOT`, `CONST_CLAS`, `SPEC_FEAT_` (extra features incl. pools) |
+| Maryland (SDAT) | `mdgeodata.md.gov/imap/rest/services/PlanningCadastre/MD_PropertyData/MapServer/0`; CAMA `.../MD_ComputerAssistedMassAppraisal/MapServer/0` | `YEARBLT`, `BLDG_STORY`, `BLDG_UNITS`, `RESITYP`, `DESCSTYL`, `DESCCNST`, `SQFTSTRC`, `LANDAREA`; polygons in a separate tax-map layer |
+| North Carolina (NC OneMap) | `services.nconemap.gov/secure/rest/services/NC1Map_Parcels/MapServer/1` | `structyear`, `parusedesc`, `struct`, `gisacres` (varies by county) |
+| New Jersey (MOD-IV) | `services2.arcgis.com/XVOqAjTOJ5P6ngMu/.../Parcels_Composite_NJ_WM/FeatureServer/0` | `YR_CONSTR`, `PROP_CLASS`, `BLDG_DESC` (e.g. "2SF1G"), `BLDG_CLASS`, `DWELL`, `CALC_ACRE` |
+| New York (opt-in counties) | `services6.arcgis.com/EbVsqZ18sv1kVJ3k/.../NYS_Tax_Parcels_Public/FeatureServer/1` | `YR_BLT`, `PROP_CLASS`, `BLDG_STYLE_DESC`, `SQFT_LIVING`, `NBR_BEDROOMS`, `HEAT_TYPE_DESC`, `FRONT`, `DEPTH` |
+| New York City | MapPLUTO bulk | `YearBuilt`, `NumFloors`, `BldgClass`, `LotArea` |
+| Connecticut (CAMA + parcels) | `services3.arcgis.com/3FL1kr7L4LvwA2Kb/.../Connecticut_CAMA_and_Parcel_Layer_2025/FeatureServer/0` | `AYB`, `EYB`, `Model`, `State_Use_Description`, `Living_Area`, `Occupancy`, `Land_Acres` |
 
-No learned models. The reference found OWLv2 + SAM "strong on roofs and pools, weak on trees, cars, fences and
-sidewalks at NAIP resolution", and the classical methods below get the pools and trees right on the fixtures, so
-an ONNX runtime is not worth its weight yet.
+No open statewide layer with year built was found for TX, WA, VA, IN or AR (geometry, some land use). PA, OH, MI,
+IL, GA and AZ have county services only; find the county's own service. The Livermore city parcel service no longer
+answers.
 
-1. **Registration**: the whole photo is shifted (up to 3 m) to put the most non-vegetation under the OSM
-   footprints; then each building's roof lean (relief displacement, up to 2.4 m) is found the same way and
-   everything between footprint and leaned roof is masked, so roof edges do not become "patios".
-2. **Pixel classes** from NDVI (near-infrared), brightness, saturation and texture judged over about a metre:
-   pool water (blue, low NIR), lawn, canopy, shadow, paving, soil/mulch/timber, dark objects. Roofs and paving
-   have the same brightness here (measured: medians 125 vs 140), so they are told apart by geometry, not colour.
-3. **Objects** from connected pieces: minimum-area rectangle when the piece fills it, else convex hull.
-   Pool 9-250 m², hot tub under 7.5 m²; paving touching a way is a driveway, else a patio; timber against the
-   house is a deck; small rectangles of soil are raised beds (0.3 m imagery only); round dark pieces on grass are
-   trampolines; compact rectangles away from the house near a lot line are sheds/garages.
-4. **Trees**: crown centres are maxima of the distance to the canopy's edge, which is also the crown radius
-   (tree height is guessed from it until LiDAR is in).
+**Imagery**
+- **NAIP** from USDA's own image service [live]
+  (`https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer`, keyless): every state's
+  newest year with near-infrared, often a cycle ahead of the Planetary Computer copy (Fresno and Livermore 2024 against
+  2022, Atlanta October 2025 against 2023). The catalogue (`/query`, fields `year_ts`, `QQDATE`, `Name`) gives each
+  tile's date. Ask `exportImage` with pixels square in degrees and resample, or the box is widened and the photo
+  stretches north-south. Flight dates per state: USDA_FPAC-BC `<year>_<State>_Image_Dates` feature layers on
+  ArcGIS Online. The old host `gis.apfo.usda.gov` refuses connections.
+- **NAIP** via Planetary Computer (STAC search plus crop service, keyless): 0.3–0.6 m with near-infrared, contiguous
+  US; three requests and ~0.6 MB per square. Shows pools, hot tubs, patios, driveways, decks, outbuildings and tree
+  crowns. Too coarse for raised beds; one date per state cycle (check for drought or leaf-off). USGS's
+  `imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer` catalogues the same years with download links.
+- **MassGIS 2025 orthophotos** (keyless ArcGIS tile cache): 15 cm leaf-off with colour-infrared at 22 cm;
+  ~132 + 42 tiles (3.3 MB, 3.5 s) per square. Shows raised beds, play sets, trampolines, cars, greenhouses, and the
+  ground under deciduous trees. Precision and recall: [`ortho_notes.md`](ortho_notes.md).
+- **USGS National Map imagery** (`basemap.nationalmap.gov`, keyless export): RGB, coarser than NAIP 2023.
+- **Esri World Imagery**: 0.3 m or better in most US suburbs, dated captures (Livermore: 9 March 2026, 0.34 m).
+- **State and county orthophotos**: many states and counties publish 15–30 cm imagery (Livermore city GIS has a 2024
+  aerial). Search the state GIS portal for each place.
 
-Known weak spots, visible on the comparison pages (`docs/maps/us/`): beds vs. mulch borders vs. bare ground are
-hard to tell apart at 0.3 m; no trampolines were found in the three squares; hedges are guessed from canopy along a
-lot line (LiDAR would separate hedge from overhanging tree); OSM footprints that miss a wing still leave some
-"patio" on roofs.
+**Elevation**
+- **USGS 3DEP LiDAR** (EPT/LAZ on the public `usgs-lidar-public` bucket, keyless; coverage from its boundary index):
+  34–99 octree nodes (8–30 MB, 3–7 s) per square, but a full-density cloud for a place can take ~20 minutes. Gives
+  roof shape, pitch, ridge direction, eave and ridge height, storeys, tree heights, fence and hedge lines, porches,
+  decks, sheds. Almost all of the contiguous US; none at Plano TX. Details: [`lidar_notes.md`](lidar_notes.md).
 
-## Streets, front yards, interiors (second iteration)
+**Other**
+- **USGS NHD** (one ArcGIS query): creeks and channels.
+- **NLCD Tree Canopy Cover and fractional impervious** (30 m; MRLC WMS/WCS at `https://www.mrlc.gov/data-services-page`,
+  CONUS zips, USGS S3; public domain) [docs]: neighbourhood-level canopy and impervious share. Clamp values outside
+  0–100.
+- **ACS 5-year** via Census Reporter (`https://api.censusreporter.org/1.0/data/show/latest?table_ids=...&geo_ids=...`,
+  keyless) with tract and ZIP from the Census geocoder
+  (`https://geocoding.geo.census.gov/geocoder/geographies/coordinates`): income, density, housing age, detached share,
+  tenure, heating fuel. The Census Bureau's own API now needs a free **KEY**.
+- **City open data** (street lights, signs, street trees, walls, year built). Search each city. Known:
+  - City of Fresno (keyless, `services2.arcgis.com/WkBUojyNPhsWOk1W/arcgis/rest/services/`) [live]:
+    `DPW_STREETLIGHTS_5G/FeatureServer/19` (street lights), `Fire_Hydrants_by_Zone/FeatureServer/18` (hydrants),
+    `Addresses/FeatureServer/1`.
+  - City of Livermore (`gis.cityoflivermore.net`): `Aerials/Aerial2024`, `CommunityDevelopment/StreetLights`,
+    `PublicWorks/StreetSigns`, `PublicWorks/TreesMaintained`, `PublicWorks/Walls2023`,
+    `WetUtilities/WaterMainsStructures` (hydrants), `CommunityDevelopment/YearBuilt`, `Lotlines`, `Buildings`
+    [listed; timed out 2026-11-23].
+- **Esri World Imagery Wayback** (dated releases of World Imagery, 0.3 m in most US cities): pick a release whose
+  capture date suits (leaf-off, not a drought year); use for checking, the licence is not open data.
 
-* **Streets** (`streets.rs`): every road is crossed by profiles every 4 m on the photo (the 15 cm leaf-off one where
-  there is one); the carriageway's edge, the grass verge and the sidewalk are read off each and their medians kept
-  (canopy-hidden, junction and driveway profiles dropped). Widths are measured on 12 of 17 Arlington roads, 4 of 6 in
-  Framingham, 3 of 13 in Bay View. Sidewalks from the photo are not reliable yet (summer canopy in NAIP; in the
-  spring photo dormant lawns and sanded roads are as grey as concrete), so mapped OSM sidewalks are used first.
-  Parking lanes follow the carriageway width (9.5 m: both sides, 7.2 m: one side) and get generated parked cars; the
-  15 cm photo's real parked cars are kept.
-* **Front yards**: driveways (photo; paving that reaches within 3 m of a road is a driveway even when the kerb
-  and verge separate it from the asphalt), lawns (the lot), front fences and walls (LiDAR fence lines, not invented:
-  the fill fences only back and side lot lines), porches (`porches.rs`: LiDAR's low roof in front of the door; generated
-  only where no cloud covers the map), trees (photo and LiDAR).
-* **Interiors**: every building, generated; see [`interiors.md`](interiors.md).
+## Canada
 
-## Brands and stores (used)
+- **City parcels**: Toronto (`gis.toronto.ca/.../cot_geospatial27/MapServer/36`), Mississauga
+  (`services6.arcgis.com/hM5ymMLbxIyWTjn2/.../Parcel/FeatureServer/0`), London ON
+  (`maps.london.ca/.../OpenData_BaseMaps/MapServer/53`). Ontario province-wide parcels are Teranet (paid). BC
+  ParcelMap BC is an open WFS. Québec's cadastre answers keyless but states no open licence.
+- **Québec rôle d'évaluation foncière géoréférencé** [docs]:
+  `https://www.donneesquebec.ca/recherche/dataset/roles-d-evaluation-fonciere-du-quebec`, yearly, GPKG / GeoJSON,
+  CC BY 4.0, owners redacted. Per unit: year built (`RL0307A`), storeys, detached / semi / row, dwellings, land use,
+  lot area.
+- **Municipal assessments** [unverified 2026 URLs]: Montréal (`annee_construction`, `etage_hors_sol`,
+  `nombre_logement`), Vancouver (`YEAR_BUILT`), Calgary (year of construction), Toronto 3D massing (heights).
+- **Imagery**: Ontario SCOOP/SWOOP/COOP 0.16 m with NIR
+  (`ws.geoservices.lrc.gov.on.ca/.../GEO_Imagery_Data_Service_2023to2027/ImageServer`); Québec continuous imagery
+  (WMS, RGB, `servicesmatriciels.mern.gouv.qc.ca/erdas-iws/ogc/wms/Imagerie_Continue`).
+- **Elevation**: NRCan HRDEM 1 m DSM and DTM (WCS 1.1.1, `datacube.services.geo.ca/wrapper/ogc/elevation-hrdem-mosaic`).
+- **Census 2021 by dissemination area** [live]: DA for a point from
+  `geo.statcan.gc.ca/geo_wa/rest/services/2021/Digital_boundary_files/MapServer/12/query`, then StatCan SDMX
+  `api.statcan.gc.ca/census-recensement/profile/sdmx/rest/data/STC_CP,DF_DA/...`. Dwelling type (single-detached,
+  semi, row, duplex, apartments by height), tenure, period of construction, median income, density.
+- **StatCan Open Database of Buildings**: footprints only.
 
-Every business becomes a `sim::map::Store` in the building it stands in (`brands.rs`): its name, its chain (brand and
-Wikidata id), what it is (`StoreCategory`, from the OSM-style `shop=`/`amenity=` tag) and its weekly opening hours
-(OSM `opening_hours`, else the category's usual hours). Sources, in order (a later one fills in what an earlier one
-lacks, never adds the same store twice):
+## United Kingdom and Ireland
 
-1. OSM: one more Overpass query per square (`brands::poi_query`: shops, food and service amenities, anything with
-   `brand`), saved as `pois_<bbox>.json` next to the extract and bundled for the presets (`data/pois/`). If Overpass
-   is down, the OSM API map call gives the same (`osmxml::to_poi_json`).
-2. AllThePlaces (`atp.rs`): store-locator points, with hours and Wikidata ids; chains OSM has not mapped.
-3. Overture places (`overture.rs`, its PMTiles copy, not the GeoParquet): more chains, no hours.
+- **Environment Agency LiDAR composite 1 m DSM and DTM** (WCS 2.0.1, `environment.data.gov.uk/spatialdata/...`),
+  almost all of England. Shows every roof where OSM and Overture have no outline (Harrow).
+- **Environment Agency Vegetation Object Model** (1 m tree and shrub height, OGL) [unverified product URL].
+- **Imagery**: no keyless 0.5 m England-wide photo (APGB is licensed); Esri World Imagery as a fallback.
+- **HM Land Registry INSPIRE Index Polygons** (freehold extents = lot lines, England and Wales): per-council GML zips
+  in British grid via `https://use-land-property-data.service.gov.uk/`, **KEY** (free account). Scotland: RoS
+  [unverified].
+- **EPC register, England and Wales**: `https://get-energy-performance-data.communities.gov.uk/`, bulk CSV per local
+  authority or API, **KEY** (GOV.UK One Login). Per address: `PROPERTY_TYPE`, `BUILT_FORM` (detached, semi, mid- and
+  end-terrace), `CONSTRUCTION_AGE_BAND`, `WALLS_DESCRIPTION`, `ROOF_DESCRIPTION`, `TOTAL_FLOOR_AREA`, `TENURE`,
+  `MAIN_FUEL`; about two thirds of dwellings. Geolocate with OS Open UPRN (OGL, keyless). Scotland's EPC is separate.
+- **Census 2021, Output Areas** [live]: Nomis API
+  `https://www.nomisweb.co.uk/api/v01/dataset/<table>.data.csv?date=latest&geography=<code>&measures=20100`, keyless,
+  0.6 s: `NM_2062_1` (TS044 accommodation type), `NM_2072_1` (TS054 tenure), TS006 density. Area codes for a point
+  from postcodes.io (`api.postcodes.io/postcodes?lon=..&lat=..`) or the ONS Open Geography Portal; sum all output
+  areas under a square, not just the nearest. Income: ONS small-area estimates (MSOA). Scotland (NRS) and Northern
+  Ireland (NISRA) separate.
+- **OS NGD building attributes** (age, roof shape, materials): premium, public sector only. **Colouring Britain**:
+  open, crowdsourced, sparse outside London.
+- **Ireland**: CSO Census 2022 Small Area statistics (accommodation type, tenure, period built; keyless CSV and
+  PxStat API); SEAI BER research data **KEY** [unverified]; DBSM Ireland.
 
-Details, costs and the overlap in the Natick square: [`brands_notes.md`](brands_notes.md). What a store changes:
+## France
 
-* the building's kind (shop or restaurant), and its inside (`interior.rs`): a supermarket's aisles of stocked
-  shelves, fridges and checkouts; a restaurant's dining room and kitchen; a pharmacy, hardware or pet store's
-  shelves and the food they really carry; a building holding several stores is split into units along its front,
-  one per store, each with its own door (a mall: 30 m deep units, the anchor store behind them); big stores have more
-  sales floor upstairs, small ones flats;
-* the dumpsters behind it (`brands::add_dumpsters`: three behind a supermarket, two behind a restaurant, one otherwise);
-* its doors (`brands::apply_hours`): open in business hours, the gap under a shut door otherwise (the sandbox uses
-  `--hour`, a Wednesday);
-* its look in the client: a lit sign per store over the door, its colour picked from the game's own palette by
-  the brand name (every branch of a chain alike), an emblem for the category, a glass shopfront for stores that sell
-  things, an awning for food places. No brand's logo or artwork is reproduced; the name is data (the sandbox HUD shows
-  it, with whether the store is open).
+- **IGN Parcellaire Express** (WFS `data.geopf.fr/wfs/ows`): lot lines.
+- **IGN BD ORTHO** 20 cm with IRC (WMS `data.geopf.fr/wms-r/wms`).
+- **IGN high-resolution MNS and RGE ALTI** (WMS GeoTIFF): surface and terrain.
+- **BDNB open API** [live]: `https://api.bdnb.io/v1/bdnb/donnees/batiment_groupe_complet/bbox?xmin=..&ymin=..&xmax=..&ymax=..`
+  (Lambert-93 box), keyless, ~1.4 s. `annee_construction`, `mat_mur_txt`, `mat_toit_txt`, `nb_niveau`, `nb_log`,
+  `usage_niveau_1_txt`, `hauteur_mean`, `surface_emprise_sol`. Open fields often empty (11 of 84 homes in Sceaux).
+  Licence Ouverte 2.0; "Open Plus" tier is paid. Bulk per département on data.gouv.fr.
+- **IGN BD TOPO bâtiment WFS** [live]: `TYPENAMES=BDTOPO_V3:batiment` on `data.geopf.fr/wfs/ows`, 0.8 s, Etalab 2.0.
+  `usage_1`, `nature`, `nombre_d_etages`, `nombre_de_logements`, `materiaux_des_murs`, `materiaux_de_la_toiture`
+  (roof 1 tile, 2 slate, 3 zinc/metal, 4 concrete/flat; walls 1 stone, 2 millstone, 3 concrete, 4 brick, 5 block,
+  6 wood, 0 unknown), `date_d_apparition`, `hauteur`, roof altitudes. Sceaux fill rates: height 98%, storeys 55%,
+  materials 45%, date 43%. A `haie` (hedge) layer [unverified name].
+- **IGN LiDAR HD** (keyless, classified point cloud, ~10-20 pts/m2, LAZ tiles of 1 km; e.g. Bordeaux flown
+  2023-09-15 at 17 pts/m2) [live]: classes (ground, vegetation, building), so fences, sheds, decks and tree tops as
+  with 3DEP.
+- **Bordeaux Métropole open data** (Opendatasoft API, keyless,
+  `opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/<id>/records?where=in_bbox(<field>,s,w,n,e)`)
+  [live]: `bor_ptlum` street lights (field `geometrie`), `cr_objet_mob_p` street furniture (bollards, beacons, bins),
+  `ec_arbre_p` public trees. A 5 cm city orthophoto exists behind a key.
+- **INSEE Filosofi 200 m grid** [docs]: one national GeoPackage; income, owner households, households in houses vs
+  flats, dwellings by age band, social housing. Keyless bulk.
+- **ADEME DPE open data** (data.ademe.fr, keyless): per certificate year built, building type, envelope.
+
+## Netherlands [live]
+
+- **Kadaster BRK parcels** (WFS `service.pdok.nl/kadaster/kadastralekaart/wfs/v5_0`, or OGC API
+  `api.pdok.nl/kadaster/brk-kadastrale-kaart/ogc/v1/collections/perceel/items`, 0.5 s, CC0).
+- **PDOK Luchtfoto** 8 cm RGB and CIR (`service.pdok.nl/hwh/luchtfotorgb/wms/v1_0`, `.../luchtfotocir/wms/v1_0`).
+- **AHN** 0.5 m DSM and DTM (WCS `service.pdok.nl/rws/ahn/wcs/v1_0`).
+- **3D BAG** (`https://api.3dbag.nl/collections/pand/items?bbox=<RD box>`, CC BY 4.0; tiles and WFS for bulk):
+  `b3_dak_type`, roof heights (`b3_h_dak_*`, `b3_h_nok`), flat vs pitched roof area, `b3_opp_scheidingsmuur`
+  (party-wall area, a terrace/semi signal), `oorspronkelijkbouwjaar`. Large boxes can return server errors; page in
+  small boxes.
+- **BAG** (`api.pdok.nl/kadaster/bag/ogc/v2/collections/pand`): use per dwelling, floor area, year built.
+- **BGT** (`api.pdok.nl/lv/bgt/ogc/v1/collections`): `scheiding_lijn` / `scheiding_vlak` (walls), `overigescheiding`
+  (fences, hedges), `vegetatieobject_*` (trees, hedges), `begroeidterreindeel` (grass, shrubs, garden),
+  `onbegroeidterreindeel` (paved, `erf` yards), `wegdeel` (incl. driveways). The only national open source of fences,
+  hedges and paved-vs-green per lot.
+- **CBS wijken en buurten** (`api.pdok.nl/cbs/wijken-en-buurten-2023/ogc/v1`): per neighbourhood owner share,
+  single-family share, built before/after 2000, income, density, WOZ value. Filter the `-99997` no-figure code. CBS
+  100 m and 500 m squares on PDOK.
+
+## Germany
+
+- **Hessen**: DOP20 + CIR orthophotos (WMS `gds-srv.hessen.de/.../ogc-free-images.ows`); DOM1 + DGM1 (WCS
+  `inspire-hessen.de/raster/dom1/ows`, `.../dgm1/ows`); ALKIS parcels answer in GML only.
+- **State LoD2 building models** (CityGML, free bulk per state, 1–2 km tiles): `roofType` (1000 flat, 2100 shed,
+  3100 gable, 3200 hip, 3300 half-hip, 3400 mansard, 3500 pyramid), `measuredHeight`, ALKIS `function`; storeys often
+  empty; no year built. NRW (opengeodata.nrw.de), Berlin, Bayern (geodaten.bayern.de), Hessen, Niedersachsen,
+  Sachsen-Anhalt, Rheinland-Pfalz, Saarland, Bremen, Schleswig-Holstein, Hamburg; Brandenburg, Sachsen, Thüringen,
+  Mecklenburg-Vorpommern [unverified licence]; Baden-Württemberg unclear. BKG's national LoD2-DE is not public.
+- **ALKIS parcels (Flurstücke)**: open in most states via WFS or bulk [unverified per state].
+- **Zensus 2022 grid** [docs]: 100 m / 1 km CSV zips at zensus2022.de; population, owner share, buildings by
+  construction-year class, rent, heating, building size classes. Keyless bulk.
+- Other state orthophotos and DSMs: search each state's geoportal (most publish DOP20 and DOM1 under open licences).
+
+## Belgium, Luxembourg, Switzerland, Austria
+
+- **Flanders GRB** [live]: WFS `https://geo.api.vlaanderen.be/GRB/wfs`, layers `GRB:GBG` (buildings), `GRB:ADP`
+  (parcels), `GRB:GBA` (annexes), `GRB:WGO` / `WBN` (roads); keyless. 3D GRB roof heights in bulk. Brussels UrbIS
+  (CC BY, with 3D). Wallonia PICC and federal CadGIS parcels [unverified].
+- **Statbel** [docs]: building stock by statistical sector (closed / half-open / open, flats, construction period),
+  income by sector.
+- **Swiss GWR** [live]: `https://api3.geo.admin.ch/rest/services/ech/MapServer/identify?...&layers=all:ch.bfs.gebaeude_wohnungs_register`
+  (LV95 box, 0.5 s, page with `limit`/`offset`); `gbauj` (year), `gbaup`, `gkat`, `gklas` (1110 single-dwelling, 1121
+  two-dwelling, 1122 three-plus), `gastw` (storeys), `ganzwhg`, `garea`, heating. Bulk `https://public.madd.bfs.admin.ch/ch.zip`
+  (950 MB) or per canton. **swissBUILDINGS3D 3.0** (LoD2 roofs, data.geo.admin.ch STAC, keyless). Cadastral parcels
+  from cantonal surveys via geodienste.ch WFS (most cantons keyless). swisstopo SWISSIMAGE 10 cm and swissSURFACE3D
+  [unverified access].
+- **Austria**: BEV Katastralmappe parcels (CC BY 4.0, GPKG at data.bev.gv.at) [docs]; building age and use via DBSM
+  Austria or Vienna open data; Statistik Austria grids [unverified].
+- **Luxembourg**: geoportail.lu open data (buildings, cadastre, LiDAR) [unverified].
+
+## Spain, Portugal, Italy
+
+- **Spain Catastro INSPIRE** [live: feed]: buildings Atom `https://www.catastro.hacienda.gob.es/INSPIRE/buildings/ES.SDGC.BU.atom.xml`
+  → per province → per municipality zip. `Building`: `dateOfConstruction`, `currentUse`, `numberOfDwellings`;
+  `BuildingPart`: `numberOfFloorsAboveGround`. Parcels under `/INSPIRE/CadastralParcels/`. A few MB per town. The bbox
+  WFS (`ovc.catastro.meh.es/INSPIRE/wfsBU.aspx`) rejects every request tried; use the zips. Navarra and the Basque
+  provinces run their own services. Income: INE "Atlas de distribución de renta" per census section. Orthophotos and
+  LiDAR: PNOA (CNIG) [unverified access].
+- **Portugal**: INE BGRI 2021 census subsections (keyless GPKG: buildings by period, floors, residential use,
+  tenure) [docs]; cadastre partly digital (BUPi); DBSM Portugal.
+- **Italy**: Agenzia delle Entrate cadastral cartography (CC BY 4.0; bulk GML of parcels and buildings per region
+  since Feb 2025, plus a parcel WFS) [docs]; ISTAT census sections (buildings by material, epoch, floors) [docs];
+  regional topographic databases (Lombardia DBT, Piemonte BDTRE, Emilia-Romagna) with building use and height; DBSM
+  Italy.
+
+## Nordics
+
+- **Denmark BBR**: Datafordeler (`https://wfs.datafordeler.dk/bbr/wfs`, `bbr:Bygning_Current`, or GraphQL), **KEY**
+  (free user and API key). Year built, use (120 detached, 130/131 terraced, 140 flats), wall material, roof material,
+  storeys, built area [field names unverified]. Matrikel parcels also via Datafordeler.
+- **Sweden**: Lantmäteriet building vectors with purpose (detached, linked, terraced, flats), open under EU HVD rules,
+  via Geotorget **KEY** [docs]. SCB PxWeb API (keyless): DeSO tenure, dwelling type, income.
+- **Norway**: Kartverket Matrikkelen building points (`bygningstype`: 111 detached, 121 two-dwelling, 131 terraced,
+  142 block) and Eiendomskart Teig parcels via Geonorge [unverified licence]. FKB-Bygning is restricted. SSB grids
+  keyless.
+- **Finland**: Statistics Finland Paavo postal-area data (WFS `geo.stat.fi/geoserver/postialue/wfs`, keyless) [live]:
+  income, tenure, dwelling type, building age. MML topographic database (use class, storeys) **KEY**; Helsinki HSY
+  building WFS (year, facade material, storeys) [unverified]; national Ryhti interfaces [unverified].
+
+## Australia and New Zealand
+
+- **Parcels**: NSW cadastre (`portal.spatial.nsw.gov.au/.../NSW_Land_Parcel_Property_Theme/FeatureServer/8`),
+  Queensland (`spatial-gis.information.qld.gov.au/.../LandParcelPropertyFramework/MapServer/8`); Vicmap Property via
+  `opendata.maps.vic.gov.au` WFS (CC BY) [unverified layer]; South Australia via data.sa.gov.au (not open data); WA
+  Landgate SLIP **KEY**.
+- **Imagery**: NSW 7 cm (`maps.six.nsw.gov.au/.../NSW_Imagery/MapServer`), Queensland 10 cm
+  (`spatial-img.information.qld.gov.au/.../LatestStateProgram_AllUsers/ImageServer`), both RGB only.
+- **Elevation**: no keyless 1 m surface model (ELVIS needs an order form; Queensland has a 1 m DTM only).
+- **ABS Census 2021** [live]: SA1/SA2 for a point from `geo.abs.gov.au/arcgis/rest/services/ASGS2021/SA1/MapServer/0/query`;
+  Data API `https://data.api.abs.gov.au/rest/data/C21_G36_SA2/...` (dwelling structure, tenure, income), SA2 and above
+  only; SA1 in the keyless DataPacks. No dwelling age.
+- **Geoscape Buildings** (age, roof material, pools): paid.
+- **New Zealand**: LINZ `nz-imagery` and `nz-elevation` public S3 buckets (CC BY 4.0 COGs, keyless) [live]; LINZ Data
+  Service building outlines and parcels **KEY**; Stats NZ Aotearoa Data Explorer **KEY**, bulk CSVs [unverified].
+
+## Accounts and keys to ask the user about
+
+| Source | What it gives | What is needed |
+|---|---|---|
+| England and Wales EPC | age band, built form, wall and roof type, tenure for ~2/3 of homes | GOV.UK One Login account (free) |
+| HM Land Registry INSPIRE polygons | lot lines in England and Wales | Use land and property data account (free) |
+| Denmark BBR (Datafordeler) | year, wall and roof material, use per building | user and API key (free) |
+| Sweden Lantmäteriet (Geotorget) | building purpose, parcels | Geotorget account (free under HVD) |
+| LINZ Data Service (NZ) | building outlines, parcels | account and API key (free) |
+| Stats NZ Aotearoa Data Explorer | SA1 census | API subscription key (free) |
+| Finland MML OGC API | building use class, storeys | API key (free) |
+| SEAI BER research tool (IE) | dwelling age and type | registration [unverified] |
+| US Census Bureau API | ACS tables (Census Reporter serves them without a key) | API key (free) |
+| WA Landgate SLIP | parcels | account |
+| BDNB Open Plus (FR) | higher rate limit | paid |
+| California High-resolution Imagery Program (Hexagon 2024, 15 cm statewide; `services.hxgncontent.com/streaming/wmts`) | sharp 2024 imagery of every California square | a government (county or state) account; answers 401 without one |
+| Mapillary | street-level photos: walls, fences, storeys, street furniture | free developer client token |
+| KartaView | street-level photos | account and API key |

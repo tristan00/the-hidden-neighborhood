@@ -1427,6 +1427,8 @@ pub fn kind_colour(k: YardKind) -> [u8; 3] {
         YardKind::Car => [0, 255, 0],
         YardKind::Greenhouse => [200, 255, 200],
         YardKind::Porch => [255, 200, 150],
+        YardKind::Shrub => [0, 140, 0],
+        YardKind::Bay => [240, 230, 210],
     }
 }
 

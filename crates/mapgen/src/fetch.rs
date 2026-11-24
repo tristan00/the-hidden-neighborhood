@@ -28,7 +28,10 @@ pub fn query_bbox((s, w, n, e): (f64, f64, f64, f64)) -> String {
     format!(
         "[out:json][timeout:90];(way[\"building\"]({bb});way[\"highway\"]({bb});way[\"railway\"]({bb});\
 way[\"natural\"=\"water\"]({bb});way[\"waterway\"]({bb});way[\"leisure\"]({bb});\
-way[\"landuse\"~\"grass|recreation_ground|village_green|meadow|cemetery|forest\"]({bb});\
+way[\"landuse\"~\"grass|recreation_ground|village_green|meadow|cemetery|forest|allotments|orchard|vineyard|farmland|plant_nursery\"]({bb});\
+way[\"natural\"~\"^(wood|scrub|grassland|heath)$\"]({bb});\
+relation[\"landuse\"~\"orchard|vineyard|farmland|forest\"]({bb});relation[\"natural\"=\"wood\"]({bb});\
+way[\"amenity\"=\"parking\"]({bb});relation[\"amenity\"=\"parking\"]({bb});\
 way[\"barrier\"~\"^(fence|wall|hedge|retaining_wall|city_wall|guard_rail)$\"]({bb});\
 node[\"natural\"=\"tree\"]({bb});way[\"natural\"=\"tree_row\"]({bb});\
 relation[\"building\"]({bb});relation[\"natural\"=\"water\"]({bb});\
@@ -43,7 +46,15 @@ pub fn cache_path(cache_dir: &Path, lat: f64, lon: f64) -> PathBuf {
 
 /// As [`cache_path`] for a square of `size` metres a side (the file name ends in the size).
 pub fn cache_path_sized(cache_dir: &Path, lat: f64, lon: f64, size: f64) -> PathBuf {
-    cache_dir.join(format!("overpass_{lat:.4}_{lon:.4}_{}.json", size.round() as u32))
+    // `overpass3_`: the query gained farm land, woods, scrub and parking (2026-11); answers cached before lack them, so the live
+    // cache fetches again. A frozen extract elsewhere (test fixtures, bundled places) keeps its `overpass_` file.
+    let v3 = cache_dir.join(format!("overpass3_{lat:.4}_{lon:.4}_{}.json", size.round() as u32));
+    let v1 = cache_dir.join(format!("overpass_{lat:.4}_{lon:.4}_{}.json", size.round() as u32));
+    let live = cache_dir.file_name().is_some_and(|n| n == "cache");
+    if !v3.exists() && v1.exists() && !live {
+        return v1;
+    }
+    v3
 }
 
 fn looks_like_overpass_json(s: &str) -> bool {
@@ -74,12 +85,12 @@ pub fn fetch_cached_sized(lat: f64, lon: f64, size: f64, cache_dir: &Path) -> Re
 /// Cache file of an extract for a whole area (south, west, north, east): the menu's city view saves one
 /// so that any box inside it can be built later without the network.
 pub fn area_cache_path(cache_dir: &Path, (s, w, n, e): (f64, f64, f64, f64)) -> PathBuf {
-    cache_dir.join(format!("overpass_area_{s:.5}_{w:.5}_{n:.5}_{e:.5}.json"))
+    cache_dir.join(format!("overpass3_area_{s:.5}_{w:.5}_{n:.5}_{e:.5}.json"))
 }
 
-/// The bounding box in an `overpass_area_S_W_N_E.json` file name.
+/// The bounding box in an `overpass3_area_S_W_N_E.json` file name.
 fn parse_area_name(name: &str) -> Option<(f64, f64, f64, f64)> {
-    let v: Vec<f64> = name.strip_prefix("overpass_area_")?.strip_suffix(".json")?.split('_').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+    let v: Vec<f64> = name.strip_prefix("overpass3_area_")?.strip_suffix(".json")?.split('_').map(|p| p.parse().ok()).collect::<Option<_>>()?;
     (v.len() == 4).then(|| (v[0], v[1], v[2], v[3]))
 }
 

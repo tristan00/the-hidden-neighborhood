@@ -453,9 +453,23 @@ impl Maker<'_> {
                 let (len, i) = faces[k % faces.len()];
                 let (p, q) = (b.footprint[i], b.footprint[(i + 1) % b.footprint.len()]);
                 let n = outward(p, q, sign);
-                let t = self.range(0.15, 0.85);
-                let pos = Vec2::new(p.x + (q.x - p.x) * t + n.x * 0.05, p.y + (q.y - p.y) * t + n.y * 0.05);
-                let _ = len;
+                // Downpipes run down a corner, where the gutter ends, never across a window: 30 cm in from one end
+                // of the wall (a second pipe on the same wall takes the other end).
+                let first_end = self.range(0.15, 0.85) < 0.5;
+                let end = first_end ^ ((k / faces.len()) % 2 == 1);
+                let near = (0.3 / len).min(0.45);
+                // An end where another building closes the corner in (a semi or terrace's party wall, a garage built
+                // against it) is no use to an animal: take the other end, or skip the pipe.
+                let at_t = |t: f32| Vec2::new(p.x + (q.x - p.x) * t + n.x * 0.05, p.y + (q.y - p.y) * t + n.y * 0.05);
+                let reachable = |m: &MapData, pos: Vec2| {
+                    let out = Vec2::new(pos.x + n.x * 0.8, pos.y + n.y * 0.8);
+                    !m.is_blocked(out)
+                        && m.buildings.iter().enumerate().all(|(j, o)| j == bi || sim::map::dist_to_boundary(&o.footprint, pos) > 0.7)
+                        // A garden fence meeting the house at that corner would stand between the pipe and the animal.
+                        && !m.fences.iter().any(|f| f.points.windows(2).any(|w| sim::map::dist_seg(pos, w[0], w[1]) < 0.5))
+                };
+                let (ta, tb) = if end { (near, 1.0 - near) } else { (1.0 - near, near) };
+                let Some(pos) = [ta, tb].into_iter().map(at_t).find(|&pp| reachable(self.m, pp)) else { continue };
                 let (material, diameter_cm) =
                     if self.chance(cast_iron) { (PipeMaterial::CastIron, self.range(8.0, 11.0)) } else { (PipeMaterial::Pvc, self.range(6.5, 8.0)) };
                 self.m.drainpipes.push(Drainpipe { pos, building: bi as u32, top_m: eave, diameter_cm, material });
@@ -465,7 +479,7 @@ impl Maker<'_> {
 
     /// A `Tree` record for every tree prop; street trees get a higher lowest branch. A tree measured from
     /// an aerial photo keeps its crown radius and gets a height to match it (no height data yet).
-    fn trees(&mut self, crowns: &[(Vec2, f32, f32)]) {
+    fn trees(&mut self, crowns: &[(Vec2, f32, f32)], origins: &[(Vec2, sim::map::Source)]) {
         for pi in 0..self.m.props.len() {
             if self.m.props[pi].kind != PropKind::Tree {
                 continue;
@@ -474,15 +488,25 @@ impl Maker<'_> {
             let street = self.m.roads.iter().any(|r| dist_to_way(pos, r) <= r.width * 0.5 + 5.0);
             let mut height_m = self.range(6.0, 14.0);
             let mut crown_radius_m = self.range(2.0, 4.0);
+            let mut height_measured = false;
+            let source = origins.iter().find(|(p, _)| (p.x - pos.x).abs() < 0.01 && (p.y - pos.y).abs() < 0.01).map_or(sim::map::Source::Generated, |o| o.1);
             if let Some(&(_, r, h)) = crowns.iter().find(|(p, _, _)| (p.x - pos.x).abs() < 0.01 && (p.y - pos.y).abs() < 0.01) {
+                height_measured = h > 0.0;
                 if r > 0.0 {
                     crown_radius_m = r;
                 }
-                // A measured height (LiDAR) is used as it is; else it is guessed from the crown.
-                height_m = if h > 0.0 { h.clamp(2.5, 45.0) } else { (crown_radius_m * 2.2 + 3.0 + (height_m - 10.0) * 0.25).clamp(4.0, 25.0) };
+                // A measured height (LiDAR) is used as it is; a negative one is a height guessed upstream (a tree
+                // planted since the LiDAR flight); else it is guessed from the crown.
+                height_m = if h > 0.0 {
+                    h.clamp(2.5, 45.0)
+                } else if h < 0.0 {
+                    (-h).clamp(2.5, 45.0)
+                } else {
+                    (crown_radius_m * 2.2 + 3.0 + (height_m - 10.0) * 0.25).clamp(4.0, 25.0)
+                };
             }
             let lowest_branch_m = if street { STREET_TREE_BRANCH_M } else { GARDEN_TREE_BRANCH_M };
-            self.m.trees.push(Tree { prop: pi as u32, height_m, trunk_radius_m: 0.08 + 0.012 * height_m, crown_radius_m, lowest_branch_m });
+            self.m.trees.push(Tree { prop: pi as u32, height_m, trunk_radius_m: 0.08 + 0.012 * height_m, crown_radius_m, lowest_branch_m, palm: false, source, height_measured });
         }
     }
 }
@@ -490,18 +514,18 @@ impl Maker<'_> {
 /// Add openings, entrances, pipes, tree records and roof links to a filled map, deterministically from
 /// `seed`. Returns how many yards are still under [`MIN_ENTRANCES`] (walled in by buildings or water).
 pub fn add_features(map: &mut MapData, seed: u64) -> usize {
-    add_features_with(map, seed, &[])
+    add_features_with(map, seed, &[], &[])
 }
 
 /// As [`add_features`], with measured crown radii and heights for some tree props (by position; 0 = not measured).
-pub fn add_features_with(map: &mut MapData, seed: u64, crowns: &[(Vec2, f32, f32)]) -> usize {
+pub fn add_features_with(map: &mut MapData, seed: u64, crowns: &[(Vec2, f32, f32)], origins: &[(Vec2, sim::map::Source)]) -> usize {
     map.build_index();
     let cut = vec![Vec::new(); map.fences.len()];
     let mut mk = Maker { m: map, rng: Rng::new(seed ^ SALT), cut };
     mk.openings();
     mk.entrances();
     mk.pipes();
-    mk.trees(crowns);
+    mk.trees(crowns, origins);
     map.roof_links = derive_roof_links(map);
     map.build_index();
     summary(map).yards_under_target

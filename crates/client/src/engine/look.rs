@@ -85,10 +85,10 @@ pub const MAP_TINT: Tint = tint("MAP_TINT", [1.4, 1.32, 1.3], "multiplies the ma
 pub const ANIMAL_TINT: Tint = tint("ANIMAL_TINT", [1.35, 1.28, 1.22], "multiplies animal and person colours: lighter than the world around them");
 pub const WATER_TINT: Tint = tint("WATER_TINT", [0.9, 1.4, 1.7], "multiplies water: cool and clear");
 pub const SUN_TINT: Tint = tint("SUN_TINT", [1.0, 0.96, 0.88], "the sun is warm cream; the moon keeps its blue under the same tint");
-pub const AMBIENT_TINT: Tint = tint("AMBIENT_TINT", [0.92, 0.95, 1.12], "sky light fills shade with blue");
+pub const AMBIENT_TINT: Tint = tint("AMBIENT_TINT", [0.95, 0.98, 1.05], "sky light fills shade with blue");
 pub const SKY_MIX: Tint = tint("SKY_MIX", [0.9, 1.0, 1.15], "the clear colour is pulled towards this product by SKY_PULL");
 pub const SKY_ZENITH: Tint = tint("SKY_ZENITH", [0.55, 0.70, 1.0], "the dome's top as a multiple of its horizon colour: deeper and bluer overhead");
-pub const SHADE: Tint = tint("SHADE", [0.9, 0.9, 1.1], "shadows lean blue-violet");
+pub const SHADE: Tint = tint("SHADE", [0.95, 0.96, 1.03], "shadows lean blue-violet");
 pub const LIGHT: Tint = tint("LIGHT", [1.05, 1.0, 0.94], "highlights lean warm");
 pub const LIFT: Tint = tint("LIFT", [0.15, 0.1, 0.3], "the colour dark areas are pulled toward: violet, never grey or black");
 
@@ -103,7 +103,7 @@ pub const RAMP_SOFTNESS: f32 = 0.14;
 /// The ramp mixes this far into the picture; the rest stays smooth.
 pub const RAMP_MIX: f32 = 0.85;
 /// Darkest step as a fraction of the brightest, in daylight: shade is soft, never black.
-pub const RAMP_FLOOR: f32 = 0.38;
+pub const RAMP_FLOOR: f32 = 0.5;
 /// Outline width in pixels at 720p-1080p.
 pub const OUTLINE_PX: f32 = 1.0;
 /// Relative depth second-difference that draws a line (smaller = more lines).
