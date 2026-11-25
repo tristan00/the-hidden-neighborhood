@@ -225,7 +225,7 @@ def main():
             continue
         t0 = time.time()
         try:
-            b, y = SOURCES[p.id](p)
+            b, y = SOURCES[p.kind](p)
             pickle.dump(b, open(out, "wb"))
             pickle.dump(y, open(p.dir / "reg_yard.pkl", "wb"))
             from collections import Counter

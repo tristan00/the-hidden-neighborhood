@@ -79,7 +79,7 @@ def build(p):
         elif r == "sloped":
             fill(roof, [g], 254)
     roof[bld == 0] = 255
-    if p.id == "needham_us":
+    if p.kind == "needham_us":
         # MassGIS structures miss some new and small buildings: unknown where the photo's place has a footprint
         # from Overture but the register has none.
         ov = pickle.load(open(p.dir / "overture.pkl", "rb"))["buildings"]
@@ -107,7 +107,7 @@ def build(p):
         if not own or big.get(own[0], 0) > g.area:
             fill(Y[1], [g])
     for g, a in t["yard"]:
-        if a["src"] == "osm" and p.id != "tournefeuille_fr":
+        if a["src"] == "osm" and p.kind != "tournefeuille_fr":
             continue
         k = {"pool": 0, "shed": 1, "garage": 1, "carport_or_canopy": 2, "wall": 3, "fence": 4, "hedge": 5, "paved": 6,
              "garden": 7, "planted": 7}.get(a["type"])
@@ -124,7 +124,7 @@ def build(p):
     np.savez_compressed(p.dir / "tg_lot.npz", cls=cls, ids=ids)
     known = roof[(roof < 254)]
     return (f"buildings {np.mean(bld == 1):.1%}, roofs known {np.bincount(known, minlength=len(ROOFS)).tolist()}, "
-            f"yard {dict((YARD[i], f'{Y[i].mean():.2%}') for i in range(len(YARD)) if YARD[i] in VALID[p.id])}, "
+            f"yard {dict((YARD[i], f'{Y[i].mean():.2%}') for i in range(len(YARD)) if YARD[i] in VALID[p.kind])}, "
             f"lots {np.mean(cls == 1):.0%} line {np.mean(cls == 2):.0%}")
 
 

@@ -1,4 +1,4 @@
-# Property objects from plentiful data: first version
+# Property objects from plentiful data: first and second versions
 
 **Goal.** One JSON per place that ties every property to its lot, its buildings (floors, roof type, heights, year,
 use) and its yard (cover, pools, trampolines, sheds, play sets, lot-line fences and hedges, trees, ...).
@@ -92,6 +92,50 @@ These rest on 3–7 positives per class, except cars (28), so read the ranking a
 | lidar height vs register height | 0.9–1.4 m mean difference (Swiss register heights recomputed from the terrain model: the 3-D models' ground sits about 3 m low) |
 | pools: detector finds source pools | Tournefeuille 670 of 794 OSM pools (84%); Uster 23 of 69 AV pools (winter photo, covered pools) |
 | lot edges: lidar flags source-mapped fences/walls/hedges | 12–35% (0.5–1 m surface models miss most thin board fences) |
+
+## Second pass: the weak parts (v0.3)
+
+Every weak part from the first pass was reworked. Each fix is scored against sources, on a held-out quadrant or on a
+place the model never saw. Nothing new was hand-labelled.
+
+**New inputs.**
+- **Full-density lidar clouds for all five places** (`clouds.py`): 9–25 points per m², every return, height above
+  the DTM, shifted onto the footprints like the nDSM. Sources: 3DEP EPT, AHN5 (GeoTiles), swissSURFACE3D 2024, NRW
+  3D-Messdaten, LiDAR HD.
+- **Surface truth:**
+  - C-CAP 2016 1 m land cover (MassGIS / NOAA) for Needham;
+  - IGN CoSIA 2024–2026 (0.2 m land cover) for Tournefeuille;
+  - BGT road parts and terrain parts for Houten;
+  - Swiss AV land cover for Uster;
+  - OSM roads, driveways and parking everywhere.
+- **Role truth the registers already had:**
+  - NRW function codes in Hiltrup: carport 51009_1611, canopy 1610, garages 2460–2465;
+  - Swiss AV "Unterstand" (open shelters, so carports, not sheds);
+  - Overture's OSM building classes.
+
+| weak part | what changed | before | after |
+|---|---|---|---|
+| yard cover, driveways, patios (leaf-off / winter) | surface model (`surf_v2`: paved, pervious, water, bare), 0.2 m, multi-source input, trained on the truth above; driveways and patios cut from its paving; OSM driveways label the paving they cross | yard pixels right on the test quadrant: Needham 33 %, Houten 45 %, Uster 55 %, Tournefeuille 33 %; lawn IoU in Needham 0.07 | Needham 86 %, Houten 85 %, Uster 90 %, Tournefeuille 94 %; lawn IoU in Needham 0.68 |
+| roof type without a register | point-cloud classifier (`roofs_v1`): normals, where slopes face relative to the long axis, ridge-end drop, plane groups | on a place never seen: the lidar rule 40 % (Hiltrup) and 50 % (Uster) exact; the scene model in its own place 58 % / 74 % | on the place never seen: 69 % (Hiltrup), 68 % (Uster) exact; flat vs sloped 87 % / 92 %, and 90 % against 3D BAG in Houten |
+| pools (Houten ~110 false) | verifier on every detector box (`pools_v1`): cloud holes and class 9, ground-level height, colour and NIR, detector scores | old rule on a place never seen: Tournefeuille 86 % right / 28 % found, Uster 29 % / 18 % | Tournefeuille 92 % / 66 %, Uster 49 % / 59 %; Houten 21 pools kept from 538 boxes, Hiltrup 13 |
+| lot-line fences | the cloud, searched ±1.6 m from the parcel line for a narrow line of points 0.6–3 m high | the nDSM rule saw 11–31 % of source-mapped barriers | 65–73 % of source-mapped barriers (sample of 600 per place), 60 % in the full Uster run |
+| carports outside NL, building roles | role from the register or OSM class, else a classifier (size, height, wall points along the outline, RemoteCLIP) trained in place | size rule: no carports at all; main buildings right 67–92 % | test quadrants: main 62–100 % found / 85–100 % right; carports Uster 97 / 85, Houten 65 / 77, Hiltrup 74 / 64; Hiltrup garages 84 / 61 |
+
+**What did not work, and is kept out of the JSON.**
+- **The surface model does not carry over to a place it never trained on.**
+  - Leaving Needham out: 65 % of its yard pixels right (the old rule had 33 %).
+  - Leaving Uster out: 28 % (the old rule had 55 %).
+  - So it is used only where the place has surface truth. Hiltrup has none for lawns and gardens (only OSM roads and
+    water), so its cover is the model's extrapolation.
+- **Learning "looks like a mapped barrier" from OSM fences failed** (AUC 0.50–0.62). Most unmapped lot lines are
+  fenced too: in Tournefeuille the unmapped lines show nearly as much raised structure as the mapped ones. The
+  physical test above replaced it.
+- **Fence versus hedge** stays weak (the right kind 29–64 % against source labels). Mesh fences return many echoes,
+  like hedges, and the source labels mix "fence with hedge". A barrier is called a hedge only where the photo is green
+  along the line.
+- **Roles across countries:** a role model trained on other places confuses garages, carports and sheds (each register
+  defines them differently). The model is trained in place. In Needham and Tournefeuille, where almost no register
+  names a role, a carport needs a score of 0.7.
 
 ## What the spot checks show
 

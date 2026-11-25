@@ -33,7 +33,7 @@ class Ctx:
         self.p = p
         self.nd = np.load(p.dir / "in_ndsm.npy", mmap_mode="r")
         self.roof = np.load(DATA / "runs" / scene / f"{p.id}_roof.npy", mmap_mode="r") if scene else None
-        self.is_us = p.id.endswith("_us")
+        self.is_us = p.kind.endswith("_us")
 
 
 def _mask(poly, pad=2):
@@ -66,6 +66,10 @@ def features(poly, ctx):
     f = dict(area=poly.area, compact=4 * math.pi * poly.area / max(1e-6, poly.length ** 2),
              h10=q[0], h25=q[1], h50=q[2], h75=q[3], h90=q[4], h98=q[5], slope50=float(np.median(slope)),
              flat_share=float(np.mean(slope < 8)), is_us=float(ctx.is_us))
+    # Eaves and ridge from the roof itself: footprints that sit partly off the roof in the nDSM pull the plain
+    # percentiles down to the ground (Needham 7 % of main buildings had eaves under 1.5 m).
+    roofv = v[v > 1.5]
+    f["roof_h25"], f["roof_h98"] = (float(np.percentile(roofv, 25)), float(np.percentile(roofv, 98))) if len(roofv) >= 10 else (q[1], q[5])
     if ctx.roof is not None:
         rp = np.asarray(ctx.roof[:, r0:r0 + H, c0:c0 + W], np.float32)[:, sel].mean(1) / 255 if sel.any() else np.zeros(len(ROOFS))
         f.update({f"p_{r}": float(rp[i]) for i, r in enumerate(ROOFS)})

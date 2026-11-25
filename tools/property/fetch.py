@@ -148,18 +148,18 @@ def fetch_photo(p):
     out = p.dir / "photo.npy"
     if out.exists():
         return "cached"
-    img = PHOTO[p.id](p)
+    img = PHOTO[p.kind](p)
     np.save(out, img)
     return f"mean {img.mean():.0f}, empty {(img.sum(2) == 0).mean():.1%}"
 
 
 def fetch_nir(p):
-    if p.id not in NIR:
+    if p.kind not in NIR:
         return "no source"
     out = p.dir / "nir.npy"
     if out.exists():
         return "cached"
-    v = NIR[p.id](p)
+    v = NIR[p.kind](p)
     np.save(out, v)
     return f"mean {v.mean():.0f}"
 
@@ -390,7 +390,7 @@ ELEV = {
 def fetch_elev(p):
     if (p.dir / "dsm.npy").exists():
         return "cached"
-    dsm, dtm = ELEV[p.id](p)
+    dsm, dtm = ELEV[p.kind](p)
     dtm = _fill(dtm, None)  # terrain models leave buildings and water empty
     np.save(p.dir / "dsm.npy", dsm.astype(np.float32))
     np.save(p.dir / "dtm.npy", dtm.astype(np.float32))
@@ -574,7 +574,7 @@ def fetch_parcels(p):
     out = p.dir / "parcels.pkl"
     if out.exists():
         return "cached"
-    res = PARCELS[p.id](p)
+    res = PARCELS[p.kind](p)
     pickle.dump(res, open(out, "wb"))
     polys = [g for g, _ in res if g.geom_type in ("Polygon", "MultiPolygon")]
     return f"{len(res)} parcels, median {np.median([g.area for g in polys]):.0f} m2"

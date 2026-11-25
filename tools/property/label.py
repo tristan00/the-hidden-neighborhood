@@ -80,8 +80,8 @@ def photo_crop(p, x0, y0, x1, y1, res=LRES):
     """RGB of a local box at `res` m/px (row 0 north)."""
     w, h = int(round((x1 - x0) / res)), int(round((y1 - y0) / res))
     s, wl, n, e = p.bbox(x0, y0, x1, y1)
-    if p.id in WMS:
-        url, layer = WMS[p.id]
+    if p.kind in WMS:
+        url, layer = WMS[p.kind]
         q = {"SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": layer, "STYLES": "", "CRS": "EPSG:4326",
              "BBOX": f"{s:.8},{wl:.8},{n:.8},{e:.8}", "WIDTH": w, "HEIGHT": h, "FORMAT": "image/jpeg"}
         return np.asarray(Image.open(io.BytesIO(get(url, q, tries=5))).convert("RGB").resize((w, h)))

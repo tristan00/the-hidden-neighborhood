@@ -3,6 +3,8 @@ for "no NIR here"), height above ground, and the vector rasters (Overture footpr
 
   --task scene  0.2 m: buildings (1 logit), roof type (len(ROOFS) classes), yard objects (len(YARD) sigmoid logits)
   --task lot    0.4 m: not-lot / lot / lot line (3 classes) and distance to the nearest lot line (lots experiment)
+  --task surf   0.2 m: ground surface (surface.SURF: paved, pervious, water, bare), where tg_surf.npy knows it
+  --holdout ID  leaves a place out of training, to score the model where it has seen nothing of the place
 
 Training uses each place's north half; val is the south-west quadrant and test the south-east (common.split_of).
 Partial labels: a yard class only trains in places whose register maps it (targets.VALID); roof classes only where
@@ -69,13 +71,15 @@ def make_x(ph, nd, vec, nir):
 class Data:
     """Every place's train half on the GPU; random crops whose centre lies in the train half."""
 
-    def __init__(self, task, crop, split="train"):
+    def __init__(self, task, crop, split="train", holdout=None):
         self.task, self.crop = task, crop
         self.items = []
-        res = RES if task == "scene" else LOT_RES
-        n = PX if task == "scene" else LOT_PX
+        res = LOT_RES if task == "lot" else RES
+        n = LOT_PX if task == "lot" else PX
         half = n // 2
         for p in places():
+            if holdout and p.id in holdout.split(","):
+                continue
             ph, nd, vec, nir = load_inputs(p, res)
             if task == "scene":
                 tb = torch.from_numpy(np.load(p.dir / "tg_build.npy"))[None]
@@ -83,6 +87,9 @@ class Data:
                 ty = torch.from_numpy(np.load(p.dir / "tg_yard.npy"))
                 tgt = torch.cat([tb, tr, ty], 0)
                 valid = torch.tensor([y in VALID[p.id] for y in YARD], dtype=torch.bool)
+            elif task == "surf":
+                tgt = torch.from_numpy(np.load(p.dir / "tg_surf.npy"))[None]
+                valid = None
             else:
                 z = np.load(p.dir / "tg_lot.npz")
                 cls = torch.from_numpy(z["cls"])
@@ -174,6 +181,12 @@ def lot_distance(ids, dmax=DMAX):
     return np.minimum(d, dmax)
 
 
+def surf_loss(out, t):
+    w = torch.tensor([1.0, 1.0, 3.0, 3.0], device=out.device)
+    ce = F.cross_entropy(out, t[:, 0].long(), weight=w, ignore_index=255)
+    return ce, dict(ce=float(ce))
+
+
 def n_out(task):
     return 1 + len(ROOFS) + len(YARD) if task == "scene" else 4
 
@@ -182,7 +195,7 @@ def n_out(task):
 def train(a):
     torch.manual_seed(a.seed)
     gen = torch.Generator().manual_seed(a.seed)
-    D = Data(a.task, a.crop)
+    D = Data(a.task, a.crop, holdout=a.holdout)
     model = UNet(IN_CH, a.enc, True, n_out(a.task)).to(DEV).to(memory_format=torch.channels_last)
     steps = a.epochs * a.steps
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
@@ -196,7 +209,7 @@ def train(a):
         with torch.autocast("cuda", dtype=torch.bfloat16):
             out = model(x.contiguous(memory_format=torch.channels_last))
         out = out.float()
-        loss, parts = scene_loss(out, t, valid) if a.task == "scene" else lot_loss(out, t)
+        loss, parts = scene_loss(out, t, valid) if a.task == "scene" else surf_loss(out, t) if a.task == "surf" else lot_loss(out, t)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
@@ -217,15 +230,15 @@ def predict(a, model=None):
         model = UNet(IN_CH, a.enc, False, n_out(a.task)).to(DEV)
         model.load_state_dict(torch.load(RUNS / a.name / "model.pt", map_location=DEV))
     model.eval()
-    res = RES if a.task == "scene" else LOT_RES
-    n = PX if a.task == "scene" else LOT_PX
+    res = LOT_RES if a.task == "lot" else RES
+    n = LOT_PX if a.task == "lot" else PX
     win, ov = 512, 128
     step = win - ov
     t = torch.linspace(0, math.pi, win, device=DEV)
     w1 = (0.1 + torch.sin(t)).clamp(max=1.0)
     wgt = (w1[:, None] * w1[None, :])[None]
     starts = list(range(0, n - win, step)) + [n - win]
-    for p in places():
+    for p in places(getattr(a, "place", None)):
         ph, nd, vec, nir = load_inputs(p, res)
         no = n_out(a.task)
         acc = torch.zeros((no, n, n), device="cpu")
@@ -247,6 +260,8 @@ def predict(a, model=None):
             np.save(out / f"{p.id}_build.npy", (prob[0] * 255).astype(np.uint8))
             np.save(out / f"{p.id}_roof.npy", (prob[1:1 + len(ROOFS)] * 255).astype(np.uint8))
             np.save(out / f"{p.id}_yard.npy", (prob[1 + len(ROOFS):] * 255).astype(np.uint8))
+        elif a.task == "surf":
+            np.save(out / f"{p.id}_surf.npy", (prob * 255).astype(np.uint8))
         else:
             np.save(out / f"{p.id}_lot.npy", prob.astype(np.float16))
         print("predicted", p.id, flush=True)
@@ -257,6 +272,8 @@ def act(z, task):
     if task == "scene":
         nr = len(ROOFS)
         return torch.cat([torch.sigmoid(z[:, :1]), z[:, 1:1 + nr].softmax(1), torch.sigmoid(z[:, 1 + nr:])], 1)
+    if task == "surf":
+        return z.softmax(1)
     return torch.cat([z[:, :3].softmax(1), torch.sigmoid(z[:, 3:4]) * DMAX], 1)
 
 
@@ -264,7 +281,9 @@ if __name__ == "__main__":
     warnings.filterwarnings("ignore")
     ap = argparse.ArgumentParser()
     ap.add_argument("step", choices=["train", "predict"])
-    ap.add_argument("--task", choices=["scene", "lot"], required=True)
+    ap.add_argument("--task", choices=["scene", "lot", "surf"], required=True)
+    ap.add_argument("--holdout")
+    ap.add_argument("--place", help="predict: these places only (novel places too)")
     ap.add_argument("--name", required=True)
     ap.add_argument("--enc", default="resnet34")
     ap.add_argument("--crop", type=int, default=384)

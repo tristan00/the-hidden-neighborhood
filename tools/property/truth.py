@@ -157,7 +157,7 @@ def place_truth(p):
         base.update(a)
         B.append((g, base))
 
-    if p.id == "needham_us":
+    if p.kind == "needham_us":
         # Assessor storeys and style go to the largest structure on a parcel with one residential use.
         fps = [g for g, a in reg]
         tree = STRtree(fps)
@@ -175,7 +175,7 @@ def place_truth(p):
             add(g, floors=st[0] if st else None, floors_src="ma_assessor" if st else None, style=st[1] if st else None,
                 role="main" if st else None, year=(st[2] or None) if st else None, year_src="ma_assessor" if st and st[2] else None,
                 use=st[3] if st else None, use_src="ma_assessor" if st else None)
-    elif p.id == "houten_nl":
+    elif p.kind == "houten_nl":
         by = {}
         for g, a in reg:
             by.setdefault(a.get("identificatie"), []).append((g, a))
@@ -188,7 +188,7 @@ def place_truth(p):
             add(g, floors=_f(a.get("b3_bouwlagen")), floors_src="3dbag_estimate", roof=roof, roof_src="3dbag",
                 height=(h - _f(a.get("b3_h_maaiveld"))) if h is not None and a.get("b3_h_maaiveld") is not None else None,
                 year=a.get("oorspronkelijkbouwjaar"), year_src="bag" if a.get("oorspronkelijkbouwjaar") else None)
-    elif p.id == "uster_ch":
+    elif p.kind == "uster_ch":
         dtm = np.load(p.dir / "dtm.npy", mmap_mode="r")
         fps = [g for g, a in reg if a["src"] == "av"]
         pts = [(g, a) for g, a in reg if a["src"] == "gwr"]
@@ -215,7 +215,7 @@ def place_truth(p):
                 height=height, gklas=[h.get("gklas") for h in hits],
                 year=max((h.get("gbauj") or 0 for h in hits), default=0) or None, year_src="gwr" if any(h.get("gbauj") for h in hits) else None,
                 use=GKLAS.get(max((h.get("gklas") or 0 for h in hits), default=0)), use_src="gwr" if hits else None)
-    elif p.id == "hiltrup_de":
+    elif p.kind == "hiltrup_de":
         lod = [(g, a) for g, a in reg if a["src"] == "nrw_lod2" and not a.get("has_parts")]
         agree = Counter()
         for g, a in lod:
@@ -230,7 +230,7 @@ def place_truth(p):
         ok = sum(n for (r, d), n in agree.items() if r == d and r)
         print(f"  roof_from_faces vs NRW roofType: {ok}/{sum(n for (r, _), n in agree.items() if r)} agree;",
               ", ".join(f"{r}: {sum(n for (rr, d), n in agree.items() if rr == r and d == r)}/{tab[r]}" for r in sorted(tab, key=str)))
-    elif p.id == "tournefeuille_fr":
+    elif p.kind == "tournefeuille_fr":
         for g, a in reg:
             add(g, floors=_f(a.get("nombre_d_etages")), floors_src="bdtopo" if a.get("nombre_d_etages") else None,
                 height=_f(a.get("hauteur")), use=a.get("usage_1"), use_src="bdtopo" if a.get("usage_1") else None,
@@ -242,7 +242,8 @@ def place_truth(p):
 
 YARD_MAP = {
     # Swiss AV land cover (LCSF) and single objects (SOSF / SOLI / SOPT)
-    "Wasserbecken": "pool", "Mauer": "wall", "Unterstand": "shed", "Gartenanlage": "garden", "uebrige_befestigte": "paved",
+    "Wasserbecken": "pool", "Mauer": "wall", "Unterstand": "carport_or_canopy",  # AV: a roof without walls (carports, shelters)
+    "Gartenanlage": "garden", "uebrige_befestigte": "paved",
     "Strasse_Weg": "road", "Trottoir": "paved", "Zaun": "fence",
     # BGT
     "overkapping": "carport_or_canopy", "muur": "wall", "hek": "fence", "erf": "yard", "groenvoorziening": "planted",

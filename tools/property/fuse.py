@@ -51,10 +51,28 @@ def _t(msg, t0):
     print(f"  {msg} {time.time() - t0:.0f}s", flush=True)
 
 
-def fuse(p, scene, lotrun):
+# Withheld for the comparison with mapgen (compare.py): the truth sources mapgen does not read, so that on the novel
+# places the models stand in for them and both can be scored against them.
+WITHHOLD_ROOF = {"swissbuildings3d_faces", "nrw_lod2", "3dbag"}
+WITHHOLD_FLOORS = {"gwr", "3dbag_estimate"}
+
+
+def _withhold(src):
+    for _, a in src["buildings"]:
+        if a.get("roof_src") in WITHHOLD_ROOF:
+            a["roof"], a["roof_src"] = None, None
+        if a.get("floors_src") in WITHHOLD_FLOORS:
+            a["floors"], a["floors_src"] = None, None
+    src["yard"] = [(g, a) for g, a in src["yard"] if not (a["src"].startswith("bgt") or (a["src"].startswith("av") and a["type"] == "wall"))]
+    return src
+
+
+def fuse(p, scene, lotrun, surf="surf_v2", withhold=False):
     t0 = time.time()
     runs = DATA / "runs"
     src = pickle.load(open(p.dir / "truth.pkl", "rb"))  # the place's registers and parcels, harmonised (truth.py)
+    if withhold:
+        src = _withhold(src)
     meta = json.load(open(p.dir / "in_meta.json"))
     nd = np.load(p.dir / "in_ndsm.npy").astype(np.float32)
     bprob = np.load(runs / scene / f"{p.id}_build.npy", mmap_mode="r")
@@ -62,13 +80,22 @@ def fuse(p, scene, lotrun):
     floors_m = pickle.load(open(runs / scene / "floors.pkl", "rb"))["model"]
     ctx = Ctx(p, scene)
     agree = defaultdict(Counter)
+    roofs_m = pickle.load(open(runs / "roofs_v1" / "model.pkl", "rb"))
+    roles_m = pickle.load(open(runs / "structures_v1" / "model.pkl", "rb"))
+    have_cloud = (p.dir / "cloud_off.npy").exists()
+    if have_cloud:
+        from clouds import Cloud
+
+        cl = Cloud(p)
+    rf_rows = {(round(r["x"], 2), round(r["y"], 2)): r for r in pickle.load(open(p.dir / "roof_feats.pkl", "rb"))} if (p.dir / "roof_feats.pkl").exists() else {}
+    st_rows = {(round(r["x"], 2), round(r["y"], 2)): r for r in pickle.load(open(p.dir / "struct_feats.pkl", "rb"))} if (p.dir / "struct_feats.pkl").exists() else {}
 
     # ------------------------------------------------------------------ buildings
     reg = [(g.buffer(0), a) for g, a in src["buildings"] if g.area >= 2]
     reg = [(g, a) for g, a in reg if not g.is_empty and g.intersects(AREA)]
     B = []  # dicts with geom and fields
     for g, a in reg:
-        B.append({"geom": g, "fp_src": a.get("src") or _reg_name(p.id), "reg": a})
+        B.append({"geom": g, "fp_src": a.get("src") or _reg_name(p.kind), "reg": a})
     rt = STRtree([b["geom"] for b in B]) if B else None
     ov = pickle.load(open(p.dir / "overture.pkl", "rb"))["buildings"]
     for g, a in ov:
@@ -83,17 +110,67 @@ def fuse(p, scene, lotrun):
     extra = (np.asarray(bprob) > 153) & (tmp == 0) & (nd > 1.5)
     extra = cv2.morphologyEx(extra.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
     elab, _ = ndi.label(extra)
+    # Structures a source maps as a yard object (AV shelters, BGT carports, OSM sheds and garages) are not new buildings.
+    ys = [g for g, a in src["yard"] if a["type"] in ("carport_or_canopy", "shed", "garage", "greenhouse") and g.geom_type.endswith("Polygon")]
+    yst = STRtree(ys) if ys else None
+    dropped = 0
     for k, g in polys_from_labels(elab, RES, int(8 / RES ** 2), 0.3).items():
+        if yst is not None and sum(ys[j].intersection(g).area for j in yst.query(g)) > 0.4 * g.area:
+            dropped += 1
+            continue
         B.append({"geom": g, "fp_src": f"model:{scene}", "reg": {}})
     del tmp, extra, elab
-    _t(f"{len(B)} buildings", t0)
+    _t(f"{len(B)} buildings ({dropped} model blobs dropped: a source maps them as yard structures)", t0)
 
     feats = [features(b["geom"], ctx) for b in B]
+    # Roof type from the point cloud (roofs.py: trained on NRW LoD2 and swissBUILDINGS3D, 68-69 % exact and 87-92 %
+    # flat vs sloped on the place it never saw), for every building; used where no register gives the type.
+    from roofs import RF, cloud_feats as roof_cloud, vec as roof_vec
+
+    roof_pc = []
+    for b, f in zip(B, feats):
+        c = b["geom"].representative_point()
+        row = rf_rows.get((round(c.x, 2), round(c.y, 2)))
+        if row is None:
+            cf = roof_cloud(b["geom"], cl) if have_cloud else None
+            row = {"cf": cf, "rf": {k: f[k] for k in RF}}
+        if row["cf"] is None:
+            roof_pc.append(None)
+            continue
+        pr = roofs_m["model"].predict_proba(np.array([roof_vec(row)]))[0]
+        full = np.zeros(len(ROOFS))
+        full[roofs_m["model"].classes_] = pr
+        roof_pc.append(full)
+    # Roles (structures.py): the register or Overture class where it names one, else the in-place classifier.
+    from structures import role_from_source
+
+    for b in B:
+        c = b["geom"].representative_point()
+        row = st_rows.get((round(c.x, 2), round(c.y, 2)))
+        a = dict(b["reg"])
+        if b.get("ov"):
+            a["class"] = b["ov"].get("class")
+        rs = role_from_source(p.kind, a)
+        if rs:
+            b["role"] = {"value": rs, "src": a.get("use_src") or ("overture" if b.get("ov") else b["fp_src"])}
+        elif row is not None and row.get("role"):  # e.g. the Overture (OSM) class of a register footprint
+            b["role"] = {"value": row["role"], "src": "overture"}
+        elif row is not None:
+            x = np.array([[row[k] for k in roles_m["feats"]] + [roles_m["places"].index(p.kind) if p.kind in roles_m["places"] else 0]], np.float32)
+            q = roles_m["model"].predict_proba(x)[0]
+            full = np.zeros(len(roles_m["roles"]))
+            full[roles_m["model"].classes_] = q
+            k = int(full.argmax())
+            # Carports were checked only where a register names them (Uster, Houten, Hiltrup); elsewhere only sure calls.
+            if roles_m["roles"][k] == "carport" and p.kind in ("needham_us", "tournefeuille_fr") and full[k] < 0.7:
+                full[k] = 0
+                k = int(full.argmax())
+            b["role"] = {"value": roles_m["roles"][k], "src": "model:structures_v1", "conf": round(float(full[k]), 2)}
     X = np.array([[f[k] for k in FEATS] for f in feats]) if feats else np.zeros((0, len(FEATS)))
     fl_model = floors_m.predict(X) if len(X) else []
-    is_us = p.id.endswith("_us")
+    is_us = p.kind.endswith("_us")
     roof_trained_here = any(a.get("roof") in ROOFS for _, a in reg)
-    for b, f, fm in zip(B, feats, fl_model):
+    for b, f, fm, rpc in zip(B, feats, fl_model, roof_pc):
         a = b["reg"]
         g = b["geom"]
         roof_p = np.array([f[f"p_{r}"] for r in ROOFS])
@@ -117,6 +194,9 @@ def fuse(p, scene, lotrun):
         lid_r = f.get("roof_lidar", "unknown")
         if r in ROOFS:
             b["roof"] = {"type": r, "src": a["roof_src"]}
+            if rpc is not None:
+                agree["roof_points_vs_register (in-sample in hiltrup/uster)"]["n"] += 1
+                agree["roof_points_vs_register (in-sample in hiltrup/uster)"]["exact"] += int(ROOFS[int(rpc.argmax())] == r)
             agree["roof_lidar_rule_vs_register"]["n"] += 1
             agree["roof_lidar_rule_vs_register"]["exact"] += int(lid_r == r)
             agree["roof_lidar_rule_vs_register"]["flat_vs_sloped"] += int((lid_r == "flat") == (r == "flat"))
@@ -124,12 +204,15 @@ def fuse(p, scene, lotrun):
             agree["roof_model_vs_register"]["exact"] += int(model_roof == r)
             agree["roof_model_vs_register"]["flat_vs_sloped"] += int((model_roof == "flat") == (r == "flat"))
         elif r == "sloped":
-            k = int(np.argmax(roof_p[1:])) + 1
-            b["roof"] = {"type": ROOFS[k], "src": f"3dbag (sloped) + model:{scene}", "conf": round(float(roof_p[k] / max(1e-6, roof_p[1:].sum())), 2)}
-            agree["roof_model_vs_register"]["n_flat_vs_sloped_only"] += 1
-            agree["roof_model_vs_register"]["flat_vs_sloped_only_ok"] += int(model_roof != "flat")
+            pp = rpc if rpc is not None else roof_p
+            k = int(np.argmax(pp[1:])) + 1
+            b["roof"] = {"type": ROOFS[k], "src": "3dbag (sloped) + model:" + ("roofs_v1" if rpc is not None else scene), "conf": round(float(pp[k] / max(1e-6, pp[1:].sum())), 2)}
+            agree["roof_points_vs_3dbag"]["n"] += 1
+            agree["roof_points_vs_3dbag"]["sloped_ok"] += int(rpc is not None and rpc.argmax() != 0)
         elif osm_r and osm_r.replace("hipped", "hip").replace("gabled", "gable") in ROOFS:
             b["roof"] = {"type": osm_r.replace("hipped", "hip").replace("gabled", "gable"), "src": "osm"}
+        elif rpc is not None:
+            b["roof"] = {"type": ROOFS[int(rpc.argmax())], "src": "model:roofs_v1", "conf": round(float(rpc.max()), 2)}
         elif roof_trained_here:
             b["roof"] = {"type": model_roof, "src": f"model:{scene}", "conf": round(float(roof_p.max()), 2)}
         else:
@@ -144,11 +227,11 @@ def fuse(p, scene, lotrun):
         b["roof"]["pitch_deg"] = round(f["pitch"])
         b["roof"]["ridge_azimuth_deg"] = None if f["ridge_az"] is None else round(f["ridge_az"])
         # heights: measured
-        b["height_m"] = {"eave": round(f["h25"], 1), "ridge": round(f["h98"], 1), "src": "lidar" if p.id != "hiltrup_de" else "nrw_dom1"}
+        b["height_m"] = {"eave": round(f["roof_h25"], 1), "ridge": round(f["roof_h98"], 1), "src": "lidar" if p.kind != "hiltrup_de" else "nrw_dom1"}
         if a.get("height"):
             b["height_m"]["register"] = round(float(a["height"]), 1)
             agree["height_lidar_vs_register"]["n"] += 1
-            agree["height_lidar_vs_register"]["abs_err_sum"] += abs(f["h98"] - float(a["height"]))
+            agree["height_lidar_vs_register"]["abs_err_sum"] += abs(f["roof_h98"] - float(a["height"]))
         if a.get("year"):
             b["year_built"] = {"value": int(float(a["year"])), "src": a["year_src"]}
         if a.get("use"):
@@ -186,6 +269,21 @@ def fuse(p, scene, lotrun):
         if t is None or g.is_empty:
             continue
         O.append({"type": t, "geom": g, "src": a["src"].split(":")[0]})
+    if (p.dir / "cosia_pools.npy").exists() and not withhold:
+        # IGN CoSIA's pool class: a source (IGN's own model on its orthophotos), merged with OSM's pools.
+        cp = np.load(p.dir / "cosia_pools.npy")
+        cl_, _ = ndi.label(cv2.morphologyEx(cp, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)))
+        osm_pools = [o for o in O if o["type"] == "pool"]
+        opt = STRtree([o["geom"] for o in osm_pools]) if osm_pools else None
+        for k, g in polys_from_labels(cl_, RES, int(4 / RES ** 2), 0.2).items():
+            hit = [osm_pools[j] for j in opt.query(g) if osm_pools[j]["geom"].intersects(g)] if opt is not None else []
+            if hit:
+                for o in hit:
+                    if "cosia" not in o["src"]:
+                        o["src"] += "+cosia"
+            else:
+                O.append({"type": "pool", "geom": g, "src": "cosia"})
+        del cp, cl_
     yp = {name: np.asarray(yprob[i]) for i, name in enumerate(YARD)}
     model_polys = []
     from targets import VALID as _V
@@ -193,7 +291,7 @@ def fuse(p, scene, lotrun):
     for name in ("pool", "carport"):
         # A scene class is used only in places like those it was trained on: carports were trained on Dutch BGT
         # alone and fire everywhere else (772 in Needham), pools on Swiss and French data and hold up elsewhere.
-        if not any(name in v for v in _V.values()) or (name == "carport" and name not in _V[p.id]):
+        if not any(name in v for v in _V.values()) or (name == "carport" and name not in _V[p.kind]):
             continue
         m = cv2.morphologyEx((yp[name] > 127).astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
         ol, _ = ndi.label(m)
@@ -222,7 +320,7 @@ def fuse(p, scene, lotrun):
     # Only yard classes the scene model was trained on somewhere (targets.VALID): its untrained outputs sit near 0.5.
     from targets import VALID
 
-    trained = {c for v in VALID.values() for c in v}
+    trained = set(VALID[p.kind])  # only where the scene model saw this class: elsewhere it draws walls in Needham yards
     for name in [n for n in ("wall", "fence", "hedge") if n in trained]:
         near = [s["geom"].buffer(1.0) for s in src_by_type[name]]
         nt = STRtree(near) if near else None
@@ -261,19 +359,42 @@ def fuse(p, scene, lotrun):
     ground = building_m == 0
     cover_cls = np.full((PX, PX), 255, np.uint8)  # 0 lawn 1 planted 2 tree_canopy 3 water 4 paved 5 bare
     cover_cls[ground] = 5
-    hsv = cv2.cvtColor(np.ascontiguousarray(np.asarray(ph[..., :3])), cv2.COLOR_RGB2HSV_FULL)
-    # Paving is grey and smooth: in Needham's leaf-off photo, OSM roads have saturation 0.04 (median; 90 % under 0.10)
-    # and dormant lawn 0.11 and up (10th percentile); local texture separates them less well, so it only trims.
-    gl = cv2.cvtColor(np.ascontiguousarray(np.asarray(ph[..., :3])), cv2.COLOR_RGB2GRAY).astype(np.float32)
-    sd = np.sqrt(np.maximum(0, cv2.blur(gl * gl, (7, 7)) - cv2.blur(gl, (7, 7)) ** 2))
-    grey = (hsv[..., 1] < 0.10 * 255) & (sd < 12)
-    del hsv, gl, sd
-    cover_cls[ground & ~veg & (nd <= 0.5)] = 5
-    cover_cls[ground & ~veg & (nd <= 0.5) & grey] = 4
-    cover_cls[ground & veg & (nd <= 0.3)] = 0
-    cover_cls[ground & veg & (nd > 0.3) & (nd <= 2.0)] = 1
-    cover_cls[ground & canopy] = 2
-    cover_cls[ground & (pool_m > 0)] = 3
+    # Ground surface from the surface model (net.py --task surf, trained on C-CAP, AV land cover, BGT and OSM): it
+    # tells dormant lawn from paving in leaf-off and winter photos, where the old colour rule could not (yard pixels
+    # right on the held-out quadrants: Needham 33 % -> 87 %, Uster 55 % -> 90 %, Houten 45 % -> 86 %).
+    sp = np.load(runs / surf / f"{p.id}_surf.npy", mmap_mode="r")
+    surf_cls = np.zeros((PX, PX), np.uint8)
+    best = np.zeros((PX, PX), np.uint8)
+    for i in range(4):
+        q = np.asarray(sp[i])
+        better = q > best
+        surf_cls[better], best[better] = i, q[better]
+    del best
+    paved_m = surf_cls == 0
+    # Water needs the lidar to agree: water returns few points, or is delivered as class 9. Without this, shaded
+    # ground under leaf-off woods (unknown in the truth) came out as water on 154 Needham house lots.
+    wet = np.zeros((PX, PX), bool)
+    if have_cloud:
+        n1 = int(SIZE)
+        xy = np.asarray(cl.xy)
+        ci = np.clip((SIZE - xy[:, 1]).astype(np.int64), 0, n1 - 1) * n1 + np.clip(xy[:, 0].astype(np.int64), 0, n1 - 1)
+        del xy
+        dens = np.bincount(ci, minlength=n1 * n1).reshape(n1, n1).astype(np.float32)
+        w9 = np.bincount(ci, weights=(np.asarray(cl.c) == 9), minlength=n1 * n1).reshape(n1, n1)
+        del ci
+        med = np.median(dens[dens > 0])
+        wet1 = (dens < 0.3 * med) | (w9 > 0.5 * np.maximum(dens, 1))
+        wet = cv2.resize(wet1.astype(np.uint8), (PX, PX), interpolation=cv2.INTER_NEAREST) > 0
+        del dens, w9, wet1
+    cover_cls[ground & (surf_cls == 3)] = 5
+    cover_cls[ground & paved_m] = 4  # a car or bin on the drive is still paving
+    cover_cls[ground & (surf_cls == 1) & (nd <= 0.3)] = 0
+    cover_cls[ground & (surf_cls == 1) & (nd > 0.3) & (nd <= 2.0)] = 1
+    cover_cls[ground & ~paved_m & veg & (nd > 0.3) & (nd <= 2.0)] = 1
+    # Anything over 2 m that is not a building is tree or hedge crown, green or not (leaf-off photos).
+    cover_cls[ground & (canopy | (nd > 2.0))] = 2
+    cover_cls[ground & ((pool_m > 0) | ((surf_cls == 2) & wet & (nd <= 0.5)))] = 3
+    del surf_cls, paved_m, wet
     COVER = ["lawn", "planted", "tree_canopy", "water", "paved", "bare"]
     gy, gx = np.gradient(cv2.GaussianBlur(nd, (0, 0), 1.5))
     flat = np.hypot(gx, gy) / RES < 0.2
@@ -284,7 +405,7 @@ def fuse(p, scene, lotrun):
     del flat
     from fences import lot_edges
 
-    edges = lot_edges([l["geom"] for l in L], nd, veg)
+    edges = lot_edges([l["geom"] for l in L], nd, veg, cl if have_cloud else None)
     src_lines = [(o["geom"], o["type"], o["src"]) for o in O if o["type"] in YARD_LINE and o["src"].split("+")[0] in ("osm", "av", "bgt", "bdtopo")]
     slt = STRtree([g.buffer(1.0) for g, _, _ in src_lines]) if src_lines else None
     for es in edges:
@@ -293,7 +414,7 @@ def fuse(p, scene, lotrun):
             if slt is not None:
                 for j in slt.query(e["line"]):
                     g, ty, sr = src_lines[j]
-                    if e["line"].intersection(g.buffer(1.0)).length > 0.5 * e["line"].length:
+                    if e["line"].intersection(g.buffer(1.5)).length > 0.5 * e["line"].length:
                         agree["edge_lidar_vs_source"]["n"] += 1
                         agree["edge_lidar_vs_source"]["lidar_saw_it"] += int(e["kind"] != "none")
                         e["kind"] = "hedge" if ty == "hedge" else ("wall" if ty == "wall" else "fence")
@@ -326,8 +447,14 @@ def fuse(p, scene, lotrun):
             xy = np.asarray(poly.exterior.coords)
             c, rr = to_px(xy[:, 0], xy[:, 1])
             cv2.fillPoly(lot_ras, [np.round(np.stack([c, rr], 1) * 8).astype(np.int32)], j, shift=3)
-    O_rules = yard_rules(lot_ras, paved_flat, raised_flat, near_bld, building_m)
+    from inputs import lines as draw_lines, osm_geoms
+
+    drive_m = np.zeros((PX, PX), np.uint8)
+    draw_lines(drive_m, [g for t, g in osm_geoms(p) if t.get("service") == "driveway" and g.geom_type == "LineString"], 1, 2.0)
+    O_rules = yard_rules(lot_ras, paved_flat, raised_flat, near_bld, building_m, drive_m > 0)
+    del drive_m
     del paved_flat, raised_flat, near_bld
+    np.save(p.dir / "cover.npy", cover_cls)  # per pixel, for compare.py (0 lawn 1 planted 2 canopy 3 water 4 paved 5 bare, 255 building)
     sel = cover_cls < 255
     cov = np.bincount(lot_ras[sel].astype(np.int64) * len(COVER) + cover_cls[sel], minlength=(len(L) + 1) * len(COVER))
     cov = cov.reshape(len(L) + 1, len(COVER))
@@ -354,14 +481,14 @@ def fuse(p, scene, lotrun):
             "id": pid, "lot": lot_d,
             "buildings": [_bjson(b, f"{pid}/b{i + 1}", i) for i, b in enumerate(bs)],
             "yard": {"area_m2": round(tot * RES * RES, 1),
-                     "cover": {c: round(int(cov[j + 1][i]) / tot, 3) if tot else 0.0 for i, c in enumerate(COVER)}, "cover_src": "photo NIR/greenness + lidar",
+                     "cover": {c: round(int(cov[j + 1][i]) / tot, 3) if tot else 0.0 for i, c in enumerate(COVER)}, "cover_src": f"model:{surf} + lidar",
                      "objects": [_ojson(o, f"{pid}/y{i + 1}") for i, o in enumerate(by_lot_o[j])]},
         })
     doc = {
-        "schema": "urban_life.property/0.2",
+        "schema": "urban_life.property/0.3",
         "place": {"id": p.id, "origin": [round(p.ll(0, 0)[0], 7), round(p.ll(0, 0)[1], 7)], "size_m": SIZE,
                   "made": datetime.date.today().isoformat(), "models": {"scene": scene, "lot": lotrun},
-                  "inputs": {**INPUTS[p.id], "footprints": "registers + Overture", "osm": "Overpass 2026-11"}},
+                  "inputs": {**INPUTS[p.kind], "footprints": "registers + Overture", "osm": "Overpass 2026-11"}},
         "properties": props,
         "unassigned": {"buildings": [_bjson(b, f"{p.id}/u/b{i + 1}", 1) for i, b in enumerate(by_lot_b[None])],
                        "objects": [_ojson(o, f"{p.id}/u/y{i + 1}") for i, o in enumerate(by_lot_o[None])]},
@@ -395,10 +522,10 @@ RULES = {  # from review.py sheets: score bands where the boxes stop being right
 }
 
 
-def yard_rules(lot_ras, paved_flat, raised_flat, near_bld, building_m):
+def yard_rules(lot_ras, paved_flat, raised_flat, near_bld, building_m, osm_drive=None):
     """Patios, driveways and decks from the rasters, per lot (rules, not detectors: review.py found the detector's
     "patio" and "deck" unusable).
-      driveway  flat paving touching the lot's outside (street side), at least 12 m2
+      driveway  flat paving touching the lot's outside (street side), at least 12 m2, or crossed by an OSM driveway
       patio     flat paving touching a building, 6-100 m2, not a driveway
       deck      a flat, not-green platform 0.3-3 m above ground touching a building but outside its footprint, 5-60 m2
     """
@@ -415,6 +542,7 @@ def yard_rules(lot_ras, paved_flat, raised_flat, near_bld, building_m):
         lot_of = ndi.maximum(lot_ras, lab, idx).astype(int)
         touch_out = ndi.maximum(outside, lab, idx) > 0
         touch_b = ndi.sum(near_bld, lab, idx) * RES >= 2.0
+        on_osm = ndi.sum(osm_drive, lab, idx) * RES * RES >= 2.0 if osm_drive is not None and kind == "paved" else np.zeros(n, bool)
         polys = polys_from_labels(lab, RES, int(5 / RES ** 2), 0.3)
         for k, g in polys.items():
             a, lj = area[k - 1], lot_of[k - 1]
@@ -423,10 +551,12 @@ def yard_rules(lot_ras, paved_flat, raised_flat, near_bld, building_m):
             if kind == "deck":
                 if 5 <= a <= 60:
                     out.append({"type": "deck", "geom": g, "src": "rule:lidar+photo", "lot": lj - 1})
+            elif on_osm[k - 1]:
+                out.append({"type": "driveway", "geom": g, "src": "osm+model:surf", "lot": lj - 1})
             elif touch_out[k - 1] and a >= 12:
-                out.append({"type": "driveway", "geom": g, "src": "rule:photo+lidar", "lot": lj - 1})
+                out.append({"type": "driveway", "geom": g, "src": "rule:model:surf+lidar", "lot": lj - 1})
             elif touch_b[k - 1] and 6 <= a <= 100:
-                out.append({"type": "patio", "geom": g, "src": "rule:photo+lidar", "lot": lj - 1})
+                out.append({"type": "patio", "geom": g, "src": "rule:model:surf+lidar", "lot": lj - 1})
     return out
 
 
@@ -439,6 +569,9 @@ def detections(p, O, building_m, agree):
     from shapely.geometry import box as sbox
 
     dets = pickle.load(open(path, "rb"))
+    # Pools: the verifier (pools.py: water at ground level, from the cloud, nDSM and photo; 92 % right / 66 % found in
+    # Tournefeuille and 49 / 59 in Uster when trained on the other) decides, not the detector's score alone.
+    pv = {tuple(np.round(r["box"], 2)): r["p"] for r in pickle.load(open(p.dir / "pool_feats.pkl", "rb"))} if (p.dir / "pool_feats.pkl").exists() else None
     ph = np.load(p.dir / "in_photo.npy", mmap_mode="r")
     nd = np.load(p.dir / "in_ndsm.npy", mmap_mode="r")
     nir_ok = json.load(open(p.dir / "in_meta.json"))["nir"]
@@ -460,6 +593,11 @@ def detections(p, O, building_m, agree):
         if "max_m2" in r and g.area > r["max_m2"]:
             continue
         votes = ["owl"] if d["owl"] >= r["owl"] else []
+        if d["cls"] == "pool" and pv is not None:
+            q = pv.get(tuple(np.round(d["box"], 2)))
+            if q is None or q < 0.5:
+                continue
+            votes, r = ["owl", "pools_v1"], {}
         if "or_rclip" in r and (d.get("rclip") if d.get("rclip") is not None else -1) >= r["or_rclip"]:
             votes.append("rclip")
         if any(k in r for k in ("or_water", "veto_water", "need_hut")):
@@ -489,7 +627,8 @@ def detections(p, O, building_m, agree):
             continue
         agree[f"{d['cls']}_detector_matches_source"]["no"] += 1
         cls = "hot_tub" if d["cls"] == "pool" and g.area <= 8 else d["cls"]
-        o = {"type": cls, "geom": g, "src": "model:owlv2l" + "".join("+" + v for v in votes if v != "owl"), "conf": round(d["owl"], 2)}
+        o = {"type": cls, "geom": g, "src": "model:owlv2l" + "".join("+" + (v if v != "pools_v1" else "model:pools_v1") for v in votes if v != "owl"),
+             "conf": round(pv[tuple(np.round(d["box"], 2))] if d["cls"] == "pool" and pv is not None else d["owl"], 2)}
         out.append(o)
         existing[d["cls"]].append(o)
     return out
@@ -507,8 +646,12 @@ def _bb(g):
 def _bjson(b, bid, i):
     g = b["geom"]
     area = g.area
-    role = "main" if i == 0 and area >= 30 else ("shed" if area < 25 else "garage" if area < 60 else "outbuilding")
-    d = {"id": bid, "role": role, "footprint": ring(g), "area_m2": round(area, 1), "footprint_src": b["fp_src"],
+    if "role" in b:
+        role, role_src = b["role"]["value"], b["role"]
+    else:
+        role = "main" if i == 0 and area >= 30 else ("shed" if area < 25 else "garage" if area < 60 else "outbuilding")
+        role_src = {"value": role, "src": "rule:size"}
+    d = {"id": bid, "role": role, "role_src": {k: v for k, v in role_src.items() if k != "value"}, "footprint": ring(g), "area_m2": round(area, 1), "footprint_src": b["fp_src"],
          "height_m": b["height_m"], "floors": b["floors"], "roof": b["roof"]}
     for k in ("year_built", "use"):
         if k in b:
@@ -540,10 +683,11 @@ if __name__ == "__main__":
     ap.add_argument("--scene", required=True)
     ap.add_argument("--lot", required=True)
     ap.add_argument("--place")
+    ap.add_argument("--withhold", action="store_true", help="leave out the truth sources mapgen does not read (compare.py)")
     a = ap.parse_args()
     allr = {}
     for p in places(a.place):
-        allr[p.id] = fuse(p, a.scene, a.lot)
+        allr[p.id] = fuse(p, a.scene, a.lot, withhold=a.withhold)
         print(p.id, json.dumps(allr[p.id]), flush=True)
     prev = json.load(open(OUT / "agreement.json")) if (OUT / "agreement.json").exists() else {}
     prev.update(allr)

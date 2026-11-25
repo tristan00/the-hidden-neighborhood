@@ -51,7 +51,7 @@ def draw(p, doc, props, res=0.1, pad=6):
         for b in pr["buildings"]:
             cv2.polylines(img, [P(b["footprint"][0])], True, (0, 255, 255), 2)
             c = P(b["footprint"][0]).mean(0).astype(int)
-            t = f"{b['roof']['type']} {b['floors']['value']:g}F"
+            t = f"{b.get('role', '?')[:4]} {b['roof']['type']} {b['floors']['value']:g}F"
             cv2.putText(img, t, tuple(c - [30, 0]), font, 0.5, (0, 0, 0), 3, cv2.LINE_AA)
             cv2.putText(img, t, tuple(c - [30, 0]), font, 0.5, (0, 255, 255), 1, cv2.LINE_AA)
         for o in pr["yard"]["objects"]:

@@ -39,11 +39,27 @@ PLACES = {
 }
 
 
+# Novel places, never trained on: the comparison with mapgen (compare.py). Each takes its data paths from the training
+# place of the same country (`kind`): the same photo, elevation, parcel and register services. places() leaves them
+# out; name them to use them.
+EVAL = {
+    "lexington_us": (42.4440, -71.2280, "needham_us"),
+    "zeist_nl": (52.0870, 5.2400, "houten_nl"),
+    "winterthur_ch": (47.4950, 8.7470, "uster_ch"),
+    "paderborn_de": (51.7020, 8.7550, "hiltrup_de"),
+    "balma_fr": (43.6100, 1.4950, "tournefeuille_fr"),
+}
+
+
 @dataclass
 class Place:
     id: str
     lat: float
     lon: float
+    kind: str = ""
+
+    def __post_init__(self):
+        self.kind = self.kind or self.id
 
     @property
     def dir(self) -> Path:
@@ -81,7 +97,11 @@ class Place:
 
 
 def places(only=None):
-    return [Place(k, *v) for k, v in PLACES.items() if only is None or k == only or k in only.split(",")]
+    """The training places, or the named ones (training or novel, comma-separated)."""
+    if only is None:
+        return [Place(k, *v) for k, v in PLACES.items()]
+    names = only.split(",")
+    return [Place(k, *v) for k, v in PLACES.items() if k in names] + [Place(k, *v) for k, v in EVAL.items() if k in names]
 
 
 def to_px(x, y):
