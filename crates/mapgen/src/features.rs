@@ -2,11 +2,11 @@
 //!
 //! [`add_features`] runs after the fill and the passages and adds, from a seed alone:
 //!
-//! * **fence openings**: open gates on fence runs that face an alley or path (`Gap`), dug-under and rotted
-//!   holes (`Hole`, 8-16 cm wide), and in the UK and central Europe hedgehog highways (13 x 13 cm) between
-//!   neighbouring gardens;
-//! * **entrances**: every garden is given at least [`MIN_ENTRANCES`] ways in, by gate gaps cut into its
-//!   own fence where the ground outside is open ([`yard_entrances`] counts them);
+//! * **fence openings**: gates on fence runs that face an alley or path (`Gate`: a hung leaf, open or shut with a
+//!   gap under it; in a hedge a worn gap, `Gap`), dug-under and rotted holes (`Hole`, 8-16 cm wide), and in the UK
+//!   and central Europe hedgehog highways (13 x 13 cm) between neighbouring gardens;
+//! * **entrances**: every garden is given at least [`MIN_ENTRANCES`] ways in, by gates cut into its own fence
+//!   where the ground outside is open ([`yard_entrances`] counts them);
 //! * **climbables**: a drainpipe on every house with a yard or alley wall (PVC or cast iron by region) and a
 //!   `Tree` record (height, canopy, lowest branch) for every tree prop;
 //! * **roof runs**: the alley gaps between roofs that an animal could jump ([`sim::map::derive_roof_links`]).
@@ -22,8 +22,10 @@ use sim::map::{
 
 /// A garden must have at least this many ways in.
 pub const MIN_ENTRANCES: usize = 2;
-/// Width of a gate gap, metres.
+/// Width of a gate, metres.
 pub const GATE_WIDTH_M: f32 = 0.9;
+/// Chance a garden gate stands open (else it is shut, with a gap under the leaf).
+const GATE_OPEN: f64 = 0.45;
 /// Fence runs at least this long may get a hole.
 const HOLE_MIN_RUN_M: f32 = 4.0;
 /// Chance a fence run (>= HOLE_MIN_RUN_M) has a hole.
@@ -54,11 +56,6 @@ fn dist_point_seg(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     (p.x - a.x - dx * t).hypot(p.y - a.y - dy * t)
 }
 
-/// Whether `p` is inside the polygon (even-odd).
-pub fn point_in(p: Vec2, poly: &[Vec2]) -> bool {
-    inside(p, poly)
-}
-
 fn inside(p: Vec2, poly: &[Vec2]) -> bool {
     let mut inside = false;
     let mut j = poly.len() - 1;
@@ -72,7 +69,56 @@ fn inside(p: Vec2, poly: &[Vec2]) -> bool {
     inside
 }
 
-fn near_boundary(p: Vec2, poly: &[Vec2], r: f32) -> bool {
+/// Stretches of fence along a yard's edge where a gate could go: found by sampling every 0.5 m, a fence up to 1 m
+/// inside the lot line still bounds the yard, a fence running on past the yard's corners counts only where it is
+/// along the edge, consecutive segments merge, and only stretches with open ground on both sides (0.6 m across the
+/// fence) and at least a gate wide count. `(length, fence, s0, s1)`. The audit's "fenced shut" uses the same rule.
+pub fn gate_runs(map: &MapData, poly: &[Vec2]) -> Vec<(f32, usize, f32, f32)> {
+    let c = Vec2::new(poly.iter().map(|p| p.x).sum::<f32>() / poly.len().max(1) as f32, poly.iter().map(|p| p.y).sum::<f32>() / poly.len().max(1) as f32);
+    // Open ground 0.6 m either side of the fence, across it (as `yard_entrances` counts a gate).
+    let ok = |p: Vec2, along: Vec2| {
+        if !near_boundary(p, poly, 1.0) {
+            return false;
+        }
+        let side = Vec2::new(-along.y, along.x);
+        let (a, b) = (Vec2::new(p.x + side.x * 0.6, p.y + side.y * 0.6), Vec2::new(p.x - side.x * 0.6, p.y - side.y * 0.6));
+        let _ = c;
+        map.in_bounds(a) && map.in_bounds(b) && !map.is_blocked(a) && !map.is_blocked(b)
+    };
+    let mut runs = Vec::new();
+    for (fi, f) in map.fences.iter().enumerate() {
+        let mut s_a = 0.0;
+        let mut start: Option<f32> = None;
+        let mut last = 0.0;
+        for w in f.points.windows(2) {
+            let len = seg_len(w[0], w[1]);
+            let k = (len / 0.5).ceil().max(1.0) as usize;
+            for j in 0..=k {
+                let t = j as f32 / k as f32;
+                let sp = Vec2::new(w[0].x + (w[1].x - w[0].x) * t, w[0].y + (w[1].y - w[0].y) * t);
+                let s_here = s_a + len * t;
+                let along = Vec2::new((w[1].x - w[0].x) / len.max(1e-4), (w[1].y - w[0].y) / len.max(1e-4));
+                if ok(sp, along) {
+                    start.get_or_insert(s_here);
+                    last = s_here;
+                } else if let Some(s0) = start.take() {
+                    if last - s0 >= GATE_WIDTH_M + 0.6 {
+                        runs.push((last - s0, fi, s0, last));
+                    }
+                }
+            }
+            s_a += len;
+        }
+        if let Some(s0) = start {
+            if last - s0 >= GATE_WIDTH_M + 0.6 {
+                runs.push((last - s0, fi, s0, last));
+            }
+        }
+    }
+    runs
+}
+
+pub fn near_boundary(p: Vec2, poly: &[Vec2], r: f32) -> bool {
     (0..poly.len()).any(|i| dist_point_seg(p, poly[i], poly[(i + 1) % poly.len()]) <= r)
 }
 
@@ -152,7 +198,8 @@ pub fn yard_entrances(map: &MapData, yard: usize) -> usize {
     for o in &map.openings {
         let f = &map.fences[o.fence as usize];
         let Some((c, dir)) = point_along(f, (o.s0 + o.s1) / 2.0) else { continue };
-        if !near_boundary(c, poly, 0.3) {
+        // A gate in a fence up to 1 m inside the lot line is a way in (the same rule as `gate_runs`).
+        if !near_boundary(c, poly, 1.0) {
             continue;
         }
         let side = Vec2::new(-dir.y, dir.x);
@@ -161,46 +208,6 @@ pub fn yard_entrances(map: &MapData, yard: usize) -> usize {
         }
     }
     runs + doors
-}
-
-/// What a map holds of the features, for `mapgen stats` and the docs.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FeatureReport {
-    /// Open gates (`Gap` openings).
-    pub gaps: usize,
-    /// Holes in or under fences.
-    pub holes: usize,
-    /// Of the holes, those at ground level (dug under or rotted away).
-    pub dug_holes: usize,
-    pub pipes: usize,
-    pub trees: usize,
-    /// Pipes plus trees: ways up to a roof or a branch.
-    pub climbables: usize,
-    /// Alley gaps between roofs an animal could jump.
-    pub roof_gaps: usize,
-    pub yards: usize,
-    /// Fewest entrances of any yard (0 when there are no yards).
-    pub min_entrances: usize,
-    pub yards_under_target: usize,
-}
-
-/// Count the features of `map` (`map.build_index()` must have been called).
-pub fn summary(map: &MapData) -> FeatureReport {
-    let gaps = map.openings.iter().filter(|o| o.kind == OpeningKind::Gap).count();
-    let dug_holes = map.openings.iter().filter(|o| o.kind == OpeningKind::Hole && o.bottom_cm == 0.0).count();
-    let counts: Vec<usize> = (0..map.areas.len()).filter(|&i| map.areas[i].kind == AreaKind::Yard).map(|i| yard_entrances(map, i)).collect();
-    FeatureReport {
-        gaps,
-        holes: map.openings.len() - gaps,
-        dug_holes,
-        pipes: map.drainpipes.len(),
-        trees: map.trees.len(),
-        climbables: map.drainpipes.len() + map.trees.len(),
-        roof_gaps: map.roof_links.len(),
-        yards: counts.len(),
-        min_entrances: counts.iter().copied().min().unwrap_or(0),
-        yards_under_target: counts.iter().filter(|&&c| c < MIN_ENTRANCES).count(),
-    }
 }
 
 struct Maker<'a> {
@@ -227,7 +234,9 @@ impl Maker<'_> {
         self.m.openings.push(Opening { fence: fence as u32, s0, s1, bottom_cm, top_cm, kind });
     }
 
-    /// A gate gap in the run `[s_a, s_b]` of the fence, `frac` (0..1) of the way along the room it has.
+    /// A gate in the run `[s_a, s_b]` of the fence, `frac` (0..1) of the way along the room it has: a leaf on hinges
+    /// (`OpeningKind::Gate`), standing open (the whole height passes) or shut with the gap under it, by [`GATE_OPEN`].
+    /// In a hedge it is a gap worn through to a path, with no leaf (`Gap`).
     fn gate(&mut self, fence: usize, s_a: f32, s_b: f32, frac: f32) -> bool {
         let span = s_b - s_a - GATE_WIDTH_M - 0.4;
         if span < 0.0 {
@@ -237,8 +246,13 @@ impl Maker<'_> {
         if !self.free_of_cuts(fence, s0, s0 + GATE_WIDTH_M) {
             return false;
         }
-        let top = self.m.fences[fence].height * 100.0;
-        self.open(fence, s0, s0 + GATE_WIDTH_M, 0.0, top, OpeningKind::Gap);
+        let full = self.m.fences[fence].height * 100.0;
+        if self.m.fences[fence].material == FenceMaterial::Hedge {
+            self.open(fence, s0, s0 + GATE_WIDTH_M, 0.0, full, OpeningKind::Gap);
+        } else {
+            let top = if self.chance(GATE_OPEN) { full } else { crate::lots::GATE_GAP_CM.min(full - 1.0) };
+            self.open(fence, s0, s0 + GATE_WIDTH_M, 0.0, top, OpeningKind::Gate);
+        }
         true
     }
 
@@ -375,17 +389,7 @@ impl Maker<'_> {
             }
             let poly = self.m.areas[yi].polygon.clone();
             // Runs along the yard's boundary, longest first (ties by index).
-            let mut runs: Vec<(f32, usize, f32, f32)> = Vec::new();
-            for (fi, f) in self.m.fences.iter().enumerate() {
-                let mut s_a = 0.0;
-                for w in f.points.windows(2) {
-                    let len = seg_len(w[0], w[1]);
-                    if len >= GATE_WIDTH_M + 0.6 && near_boundary(w[0], &poly, 0.3) && near_boundary(w[1], &poly, 0.3) {
-                        runs.push((len, fi, s_a, s_a + len));
-                    }
-                    s_a += len;
-                }
-            }
+            let mut runs = gate_runs(self.m, &poly);
             runs.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.total_cmp(&b.2)));
             // Two sweeps: a short run with open ground outside may have to take both gates.
             'sweeps: for _ in 0..2 {
@@ -511,14 +515,26 @@ impl Maker<'_> {
     }
 }
 
-/// Add openings, entrances, pipes, tree records and roof links to a filled map, deterministically from
-/// `seed`. Returns how many yards are still under [`MIN_ENTRANCES`] (walled in by buildings or water).
-pub fn add_features(map: &mut MapData, seed: u64) -> usize {
-    add_features_with(map, seed, &[], &[])
+/// As [`add_features`], with measured crown radii and heights for some tree props (by position; 0 = not measured).
+/// The last word on ways in: after everything else has been put on the map (planting, bays, street furniture), any
+/// garden left with no way in gets its gates.
+pub fn ensure_entrances(map: &mut MapData, seed: u64) {
+    map.build_index();
+    let sealed = (0..map.areas.len()).any(|yi| map.areas[yi].kind == AreaKind::Yard && yard_entrances(map, yi) == 0);
+    if !sealed {
+        return;
+    }
+    let cut = vec![Vec::new(); map.fences.len()];
+    let mut mk = Maker { m: map, rng: Rng::new(seed ^ SALT ^ 0x5EA1), cut };
+    // Re-learn the cuts already made, so a new gate never overlaps one.
+    for o in mk.m.openings.clone() {
+        mk.cut[o.fence as usize].push((o.s0, o.s1));
+    }
+    mk.entrances();
+    map.build_index();
 }
 
-/// As [`add_features`], with measured crown radii and heights for some tree props (by position; 0 = not measured).
-pub fn add_features_with(map: &mut MapData, seed: u64, crowns: &[(Vec2, f32, f32)], origins: &[(Vec2, sim::map::Source)]) -> usize {
+pub fn add_features_with(map: &mut MapData, seed: u64, crowns: &[(Vec2, f32, f32)], origins: &[(Vec2, sim::map::Source)]) {
     map.build_index();
     let cut = vec![Vec::new(); map.fences.len()];
     let mut mk = Maker { m: map, rng: Rng::new(seed ^ SALT), cut };
@@ -528,5 +544,4 @@ pub fn add_features_with(map: &mut MapData, seed: u64, crowns: &[(Vec2, f32, f32
     mk.trees(crowns, origins);
     map.roof_links = derive_roof_links(map);
     map.build_index();
-    summary(map).yards_under_target
 }

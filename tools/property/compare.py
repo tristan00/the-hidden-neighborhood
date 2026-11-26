@@ -1,11 +1,8 @@
-"""Property objects vs mapgen on novel places, attribute by attribute, against truth neither of them read.
+"""What the area describer gets right on novel places, attribute by attribute, against truth it never read.
 
-Both run on the five novel places (common.EVAL), which neither was built on:
-  - the property pipeline with `fuse.py --withhold`: the truth sources mapgen does not read are left out, so models
-    stand in for them;
-  - mapgen's finished map (tools/property/mapgen_dump, `build_from_sources`, every source mapgen uses), 800 m square
-    at the same centre.
-Scored inside the central 700 m (both maps cover it fully), against the withheld truth:
+The describer (crates/area_describer) writes a stored description, an `area::Area`, for any square. This scores that
+description directly, with no game map in between, on the five novel places (common.EVAL), against the registers it
+does not read:
 
   attribute          truth (read by neither)                                   places
   roof shape         swissBUILDINGS3D faces, NRW LoD2 codes, 3D BAG flat/sloped CH, DE, NL
@@ -15,11 +12,11 @@ Scored inside the central 700 m (both maps cover it fully), against the withheld
   pools              CoSIA pool class                                          FR
   lot-line barriers  BGT fences, walls, hedges; AV walls (recall only)         NL, CH
   carports           BGT "overkapping"                                         NL
-Where both read the same register (assessor storeys in the US, BD TOPO storeys in France, AV pools in Switzerland,
-ALKIS building functions in NRW) there is nothing to compare and it is left out. Yard objects no source maps
-(trampolines, decks, beds, play sets) get counts here and a spot-check sheet (`sheet`).
+  public trees       BGT tree points (recall only)                             NL
+Beside it, as a reference, the Python property pipeline (`fuse.py --withhold`, models standing in for the withheld
+registers). Scored inside the central 700 m. Yard objects no source maps get counts and a blind spot-check sheet.
 
-python tools/property/compare.py score         DATA/compare/results.json and a table
+python tools/property/compare.py score         DATA/compare/results.json (describes the places first where needed)
 python tools/property/compare.py sheet --cls trampoline
 """
 
@@ -40,20 +37,21 @@ sys.path.insert(0, str(Path(__file__).parent))
 from common import DATA, EVAL, PX, RES, SIZE, places  # noqa: E402
 
 OUT = DATA / "compare"
-MG = DATA / "mapgen"
+AREAS = DATA.parent / "areas"
+DESCRIBER = Path(__file__).resolve().parents[2] / "target" / "release" / "area_describer.exe"
 R_EARTH = 6371008.8
 MG_SIZE = 800.0
 HALF = 350.0  # scored square: the central 700 m
 ROI = box(SIZE / 2 - HALF, SIZE / 2 - HALF, SIZE / 2 + HALF, SIZE / 2 + HALF)
-MG_ROOF = {"Flat": "flat", "Gable": "gable", "Hip": "hip", "Skillion": "shed"}
+KIND = {"hot_tub": "HotTub", "raised_bed": "RaisedBed", "garden_bed": "GardenBed", "play_set": "PlaySet"}
 
 
-def to_local(p):
-    """mapgen metres (from its 800 m square's SW corner, equirectangular about the centre) -> property metres."""
+def to_local(p, size=MG_SIZE):
+    """Area metres (from its square's SW corner, equirectangular about the centre) -> property metres."""
     def f(xy):
         a = np.asarray(xy, float).reshape(-1, 2)
-        lon = p.lon + np.degrees((a[:, 0] - MG_SIZE / 2) / (R_EARTH * math.cos(math.radians(p.lat))))
-        lat = p.lat + np.degrees((a[:, 1] - MG_SIZE / 2) / R_EARTH)
+        lon = p.lon + np.degrees((a[:, 0] - size / 2) / (R_EARTH * math.cos(math.radians(p.lat))))
+        lat = p.lat + np.degrees((a[:, 1] - size / 2) / R_EARTH)
         x, y = p.to_local(lon, lat)
         return np.stack([x, y], 1)
     return f
@@ -66,24 +64,55 @@ def poly(pts):
     return None if g.is_empty else g
 
 
+def describe(p):
+    """The place's stored description (800 m at its centre), made by the describer where there is none."""
+    import subprocess
+
+    f = AREAS / f"{p.id}_800.json"
+    if not f.exists():
+        AREAS.mkdir(parents=True, exist_ok=True)
+        subprocess.run([str(DESCRIBER), f"{p.lat:.5f}", f"{p.lon:.5f}", "800", str(f)], check=True)
+    return json.load(open(f, encoding="utf-8"))
+
+
 def load(p):
+    """Truth, the property working file, and the description in the shape the scorers read (place metres)."""
     tr = pickle.load(open(p.dir / "truth.pkl", "rb"))
-    work = json.load(open(DATA / "out" / f"{p.id}.json", encoding="utf-8"))  # property working file (has src)
-    mg = json.load(open(MG / f"{p.id}.json", encoding="utf-8"))
-    T = to_local(p)
-    for b in mg["buildings"]:
-        b["g"] = poly(T(b["footprint"]))
-    for y in mg["yard_objects"]:
-        y["g"] = poly(T(y["outline"])) if len(y["outline"]) >= 3 else None
-    for f in mg["fences"]:
-        f["g"] = LineString(T(f["points"])) if len(f["points"]) >= 2 else None
-    for a in mg["areas"]:
-        a["g"] = poly(T(a["polygon"]))
-    for w in mg["roads"]:
-        w["g"] = LineString(T(w["points"])) if len(w["points"]) >= 2 else None
-    for t in mg["trees"]:
-        t["g"] = Point(T(t["pos"])[0])
-    mg["hedge_pts"] = [Point(q) for q in T(mg["hedges"])] if mg["hedges"] else []
+    work = json.load(open(DATA / "out" / f"{p.id}.json", encoding="utf-8"))
+    a = describe(p)
+    T = to_local(p, float(a["place"]["size_m"]))
+    camel = lambda k: KIND.get(k, k.capitalize())  # noqa: E731
+    mg = {"buildings": [], "yard_objects": [], "fences": [], "areas": [], "roads": [], "trees": [], "hedge_pts": []}
+    def add_building(b):
+        mg["buildings"].append({"g": poly(T(b["footprint"])), "roof": b["roof"]["shape"], "storeys": b["storeys"], "storey_count": b["storeys"],
+                                "ridge_m": b["ridge_m"], "eave_m": b["eaves_m"]})
+    def add_barrier(line, h=None):
+        mg["fences"].append({"g": LineString(T(line)) if len(line) >= 2 else None, "source": "Lidar"})
+    def add_tree(t):
+        mg["trees"].append({"g": Point(T(t["position"])[0]), "source": "Lidar" if t["height_m"] else "Aerial"})
+    for pr in a["properties"]:
+        for b in pr["buildings"]:
+            add_building(b)
+        mg["areas"].append({"kind": "Yard", "g": poly(T(pr["lot"]["boundary"]))})
+        for f in pr["yard"]["features"]:
+            mg["yard_objects"].append({"kind": camel(f["kind"]), "g": poly(T(f["outline"])) if len(f["outline"]) >= 3 else None, "source": "Aerial"})
+        for bar in pr["yard"]["barriers"]:
+            add_barrier(bar["line"])
+        for sd in pr["lot"]["sides"]:
+            if sd["barrier"]:
+                add_barrier(sd["line"])
+        for t in pr["yard"]["trees"]:
+            add_tree(t)
+    for b in a["buildings"]:
+        add_building(b)
+    for bar in a["barriers"]:
+        add_barrier(bar["line"])
+    for t in a["trees"]:
+        add_tree(t)
+    for g in a["ground"]:
+        mg["areas"].append({"kind": {"garden": "Yard"}.get(g["kind"], g["kind"].capitalize()), "g": poly(T(g["outline"]))})
+    for s in a["streets"]:
+        mg["roads"].append({"g": LineString(T(s["line"])) if len(s["line"]) >= 2 else None, "width": s["width_m"]})
     return tr, work, mg
 
 
@@ -114,34 +143,46 @@ def buildings(p, tr, work, mg, res):
         i, j = best_match(g, pg, pt), best_match(g, mgg, mt)
         found["truth"] += 1
         found["property"] += i is not None
-        found["mapgen"] += j is not None
+        found["describer"] += j is not None
         if i is None or j is None:
             continue
         P, M = pb[i], mb[j]
         r = a.get("roof")
         if r in ("flat", "shed", "gable", "hip", "half_hip", "mansard", "pyramid", "complex", "sloped"):
-            mr = MG_ROOF.get(M["roof_form"], "flat")
-            for name, v in (("property", P["roof"]["type"]), ("mapgen", mr)):
+            mr = M["roof"] or "unknown"
+            for name, v in (("property", P["roof"]["type"]), ("describer", mr)):
                 roof[name]["n"] += 1
                 roof[name]["flat_vs_sloped"] += int((v == "flat") == (r == "flat"))
+                roof[name]["recall_" + r] += int(v == r or (r == "sloped" and v != "flat"))
                 if r != "sloped":
                     roof[name]["n_typed"] += 1
                     roof[name]["exact"] += int(v == r)
                     four = lambda q: q if q in ("flat", "shed", "gable", "hip") else "other"  # noqa: E731
                     roof[name]["exact_4"] += int(four(v) == four(r))
             roof["truth_classes"][r] += 1
-        if a.get("floors") and a.get("floors_src") == "gwr":
+        if a.get("floors") and a.get("floors_src") == "gwr" and M["storeys"] is not None:
             storeys["truth"].append(float(a["floors"]))
             storeys["property"].append(float(P["floors"]["value"]))
-            storeys["mapgen"].append(float(M["storeys"] or M["storey_count"]))
-        if a.get("height"):
+            storeys["describer"].append(float(M["storeys"] or M["storey_count"]))
+        # Ridge: swissBUILDINGS3D top and NRW LoD2 measuredHeight are ridge heights; 3D BAG's is the 70th percentile
+        # of the roof (h_70p), so in NL both are scored on eaves + 0.7 (ridge - eaves). BD TOPO (FR) is left out:
+        # the describer reads it.
+        if a.get("height") and p.kind in ("uster_ch", "hiltrup_de", "houten_nl"):
+            f70 = 0.7 if p.kind == "houten_nl" else 1.0
+            pe, pr_ = P["height_m"]["eave"], P["height_m"]["ridge"]
+            me, mr_ = M["eave_m"], M["ridge_m"]
+            if None in (pe, pr_, me, mr_):
+                continue
             ridge["truth"].append(float(a["height"]))
-            ridge["property"].append(float(P["height_m"]["ridge"]))
-            ridge["mapgen"].append(float(M["ridge_m"]))
+            ridge["property"].append(float(pe + f70 * (pr_ - pe)))
+            ridge["describer"].append(float(me + f70 * (mr_ - me)))
     out = {"matched_footprints": dict(found)}
     if roof["property"]["n"]:
         out["roof"] = {k: {kk: (round(vv / v["n_typed"], 3) if kk in ("exact", "exact_4") and v.get("n_typed") else round(vv / v["n"], 3) if kk == "flat_vs_sloped" else vv)
                            for kk, vv in v.items()} for k, v in roof.items() if k != "truth_classes"}
+        for k in ("property", "describer"):
+            for kk in [q for q in out["roof"][k] if q.startswith("recall_")]:
+                out["roof"][k][kk] = round(roof[k][kk] / roof["truth_classes"][kk[7:]], 3)
         out["roof"]["truth_classes"] = dict(roof["truth_classes"])
     if storeys["truth"]:
         t = np.array(storeys["truth"])
@@ -157,7 +198,8 @@ def buildings(p, tr, work, mg, res):
 
 # ------------------------------------------------------------------------------------------------------- surfaces
 def mg_surface(p, mg):
-    """mapgen's map as ground surface on the 0.2 m grid: 0 paved, 1 pervious, 2 water, 255 nothing said / building."""
+    """The description as ground surface on the 0.2 m grid (a lot is lawn but for its features): 0 paved, 1 pervious,
+    2 water, 255 nothing said / building."""
     from inputs import fill, lines
 
     s = np.full((PX, PX), 255, np.uint8)
@@ -177,10 +219,12 @@ def mg_surface(p, mg):
 def surfaces(p, tr, work, mg, res):
     from inputs import fill
 
+    if p.kind == "hiltrup_de":  # NRW truth is OSM paving only, no pervious: it would reward saying "paved"
+        return
     t = np.load(p.dir / "tg_surf.npy")
     cov = np.load(p.dir / "cover.npy")
     prop = np.full((PX, PX), 255, np.uint8)
-    prop[(cov == 0) | (cov == 1)] = 1
+    prop[(cov == 0) | (cov == 1) | (cov == 2)] = 1  # ground under a crown counts as pervious, as a lawn does
     prop[cov == 3] = 2
     prop[cov == 4] = 0
     prop[cov == 5] = 3
@@ -192,7 +236,7 @@ def surfaces(p, tr, work, mg, res):
     roi[a0:a1, a0:a1] = True
     k = roi & (lots > 0) & (t != 255) & (t != 3)
     out = {"pixels": int(k.sum())}
-    for name, pr in (("property", prop), ("mapgen", m)):
+    for name, pr in (("property", prop), ("describer", m)):
         said = k & (pr != 255)
         d = {"says_something": round(float(said.sum() / max(1, k.sum())), 3),
              "accuracy_where_said": round(float((pr[said] == t[said]).mean()), 3) if said.any() else None,
@@ -219,7 +263,7 @@ def pools(p, tr, work, mg, res):
     mp = [y["g"] for y in mg["yard_objects"] if y["kind"] in ("Pool", "HotTub") and y["g"] is not None]
     out = {"truth": len(truth)}
     tt = STRtree(truth) if truth else None
-    for name, P in (("property", pp), ("mapgen", mp)):
+    for name, P in (("property", pp), ("describer", mp)):
         P = [g for g in P if ROI.contains(g.representative_point())]
         hit = [g for g in P if tt is not None and any(truth[j].intersects(g) for j in tt.query(g))]
         pt_ = STRtree(P) if P else None
@@ -234,6 +278,8 @@ def barriers(p, tr, work, mg, res):
     if p.kind == "houten_nl":
         truth = [g for g, a in reg if a["src"] in ("bgt:scheiding_lijn",) and a["kind"] in ("hek", "muur")]
         truth += [g for g, a in reg if a["src"] == "bgt:vegetatieobject_lijn"]
+        # Walls mapped as thin polygons (Zeist has no fence or hedge lines): their outline, both faces within reach
+        truth += [g for g, a in reg if a["src"] == "bgt:scheiding_vlak" and a["kind"] == "muur" and g.geom_type == "Polygon" and g.area < 60]
     elif p.kind == "uster_ch":
         truth = [g for g, a in reg if a["kind"] == "Mauer" and a["src"] in ("av:SOLI", "av:SOSF")]
     else:
@@ -251,10 +297,10 @@ def barriers(p, tr, work, mg, res):
     pl = [LineString(e["line"]) for pr in work["properties"] for e in pr["lot"]["edges"] if e["kind"] != "none"]
     pl += [LineString(o["line"]) for pr in work["properties"] for o in pr["yard"]["objects"] if o["type"] in ("fence", "wall", "hedge") and "line" in o]
     ml = [f["g"] for f in mg["fences"] if f["g"] is not None]
-    ml_obs = [f["g"] for f in mg["fences"] if f["g"] is not None and f["source"] != "Generated"]
     ml += [q.buffer(1.0) for q in mg["hedge_pts"]]
     out = {"truth_m": round(total, 1)}
-    for name, P in (("property", pl), ("mapgen", ml), ("mapgen_observed_only", ml_obs)):
+    every = [LineString(e["line"]) for pr in work["properties"] for e in pr["lot"]["edges"]]  # baseline: a barrier on every lot line
+    for name, P in (("property", pl), ("describer", ml), ("every_lot_line", every)):
         P = [g for g in P if g.intersects(ROI)]
         if not P:
             out[name] = {"recall": 0.0, "predicted_m": 0.0}
@@ -285,7 +331,25 @@ def carports(p, tr, work, mg, res):
     pt_ = STRtree(pc) if pc else None
     found = sum(1 for g in truth if pt_ is not None and any(pc[j].intersects(g) for j in pt_.query(g)))
     res["carports"] = {"truth": len(truth), "property": {"predicted": len(pc), "precision": round(hit / len(pc), 3) if pc else None, "recall": round(found / max(1, len(truth)), 3)},
-                       "mapgen": {"predicted": 0, "note": "mapgen has no carport kind (OSM carports become garages)"}}
+                       "describer": {"predicted": 0, "note": "the describer has no carport kind (OSM carports become garages)"}}
+
+
+def trees(p, tr, work, mg, res):
+    """BGT tree points (NL; mostly public trees, so recall only): a tree is found when a claimed trunk is within 3 m."""
+    if p.kind != "houten_nl":
+        return
+    reg = pickle.load(open(p.dir / "reg_yard.pkl", "rb"))
+    truth = [g.centroid for g, a in reg if a["src"] == "bgt:vegetatieobject_punt" and ROI.contains(g.centroid)]
+    pt = [Point(o["point"]) for pr in work["properties"] for o in pr["yard"]["objects"] if o["type"] == "tree" and "point" in o]
+    pt += [Point(o["point"]) for o in work["unassigned"].get("objects", []) if o["type"] == "tree" and "point" in o]
+    mt = [t["g"] for t in mg["trees"]]
+    out = {"truth": len(truth)}
+    for name, P in (("property", pt), ("describer", mt)):
+        P = [g for g in P if ROI.buffer(5).contains(g)]
+        U = STRtree(P) if P else None
+        found = sum(1 for g in truth if U is not None and len(U.query(g.buffer(3.0), predicate="intersects")))
+        out[name] = {"claimed": len(P), "recall": round(found / max(1, len(truth)), 3)}
+    res["trees_public"] = out
 
 
 def objects(p, tr, work, mg, res):
@@ -293,13 +357,11 @@ def objects(p, tr, work, mg, res):
     P = Counter(o["type"] for pr in work["properties"] for o in pr["yard"]["objects"]
                 if ROI.contains(Point(o["point"]) if "point" in o else (Polygon(o["polygon"][0]).representative_point() if "polygon" in o else LineString(o["line"]).interpolate(0.5, normalized=True))))
     M = Counter(y["kind"] for y in mg["yard_objects"] if y["g"] is not None and ROI.contains(y["g"].representative_point()))
-    Mg = Counter(y["kind"] for y in mg["yard_objects"] if y["g"] is not None and ROI.contains(y["g"].representative_point()) and y["source"] == "Generated")
     nlots = sum(1 for pr in work["properties"] if pr["buildings"] and ROI.contains(Polygon(pr["lot"]["polygon"][0]).representative_point()))
     pairs = [("pool", "Pool"), ("hot_tub", "HotTub"), ("trampoline", "Trampoline"), ("play_set", "PlaySet"), ("raised_bed", "RaisedBed"),
              ("greenhouse", "Greenhouse"), ("deck", "Deck"), ("patio", "Patio"), ("driveway", "Driveway"), ("car", "Car"), ("tree", None)]
     res["objects_per_100_lots"] = {"lots": nlots, **{a: {"property": round(100 * P[a] / max(1, nlots), 1),
-                                                          "mapgen": round(100 * (M[b] if b else sum(1 for t in mg["trees"] if ROI.contains(t["g"]))) / max(1, nlots), 1),
-                                                          "mapgen_generated": round(100 * (Mg[b] if b else sum(1 for t in mg["trees"] if ROI.contains(t["g"]) and t["source"] == "Generated")) / max(1, nlots), 1)}
+                                                          "describer": round(100 * (M[b] if b else sum(1 for t in mg["trees"] if ROI.contains(t["g"]))) / max(1, nlots), 1)}
                                                       for a, b in pairs}}
 
 
@@ -307,12 +369,12 @@ def score():
     OUT.mkdir(parents=True, exist_ok=True)
     allr = {}
     for p in places(",".join(EVAL)):
-        if not (MG / f"{p.id}.json").exists() or not (DATA / "out" / f"{p.id}.json").exists():
+        if not (DATA / "out" / f"{p.id}.json").exists():
             print(p.id, "missing outputs")
             continue
         tr, work, mg = load(p)
         res = {"kind": p.kind}
-        for f in (buildings, surfaces, pools, barriers, carports, objects):
+        for f in (buildings, surfaces, pools, barriers, carports, trees, objects):
             try:
                 f(p, tr, work, mg, res)
             except Exception as e:  # noqa: BLE001
@@ -337,15 +399,15 @@ def sheet(cls, n=12, seed=0):
     rng = random.Random(seed)
     claims = []
     for p in places(",".join(EVAL)):
-        if not (MG / f"{p.id}.json").exists() or not (DATA / "out" / f"{p.id}.json").exists():
+        if not (DATA / "out" / f"{p.id}.json").exists():
             continue
         tr, work, mg = load(p)
         P = [Polygon(o["polygon"][0]) for pr in work["properties"] for o in pr["yard"]["objects"] if o["type"] == cls and "polygon" in o]
         M = [y["g"] for y in mg["yard_objects"] if y["kind"] == PAIRS[cls] and y["g"] is not None and y["source"] != "Generated"]
         claims += [("property", p, g) for g in P if ROI.contains(g.representative_point())]
-        claims += [("mapgen", p, g) for g in M if ROI.contains(g.representative_point())]
+        claims += [("describer", p, g) for g in M if ROI.contains(g.representative_point())]
     pick = []
-    for name in ("property", "mapgen"):
+    for name in ("property", "describer"):
         c = [x for x in claims if x[0] == name]
         pick += rng.sample(c, min(n, len(c)))
     rng.shuffle(pick)

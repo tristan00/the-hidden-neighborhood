@@ -77,6 +77,8 @@ pub enum EventKind {
     CallDone { who: crate::EntityId, kind: crate::calls::CallKind, ticks: u32 },
     /// An animal gave up an order it had accepted.
     CallDropped { who: crate::EntityId, kind: crate::calls::CallKind, why: crate::calls::DropReason },
+    /// A squad mate keeping watch (a `stay` order) warned of a person or dog coming close.
+    LookoutAlarm { who: crate::EntityId, threat: crate::EntityId, distance_m: f32 },
     /// What a sent scout saw.
     ScoutReport { who: crate::EntityId, people: u32, dogs: u32 },
     /// The player learned a trick (an id from `assets/data/tricks.ron`); it unlocked an interaction.

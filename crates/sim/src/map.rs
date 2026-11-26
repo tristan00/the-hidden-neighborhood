@@ -166,6 +166,8 @@ pub struct Way {
     /// A bridge deck's height over the ground (0: on the ground). The way's surface is the deck, ramped down to the
     /// ground over its first and last few metres (see [`Way::deck_height`]).
     pub deck_m: f32,
+    /// The street's name, when the map source gives one.
+    pub name: Option<String>,
 }
 
 /// The sides of a way its sidewalk runs along.
@@ -185,7 +187,7 @@ pub const DEFAULT_WALK_M: f32 = PAVEMENT_EXTRA * 0.5;
 impl Way {
     /// A way with the default sidewalk and no verge.
     pub fn new(points: Vec<Vec2>, width: f32) -> Way {
-        Way { points, width, verge_m: 0.0, walk_m: DEFAULT_WALK_M, walk_sides: WalkSides::Both, service: false, unlit: false, lit: false, unpaved: false, deck_m: 0.0 }
+        Way { points, width, verge_m: 0.0, walk_m: DEFAULT_WALK_M, walk_sides: WalkSides::Both, service: false, unlit: false, lit: false, unpaved: false, deck_m: 0.0, name: None }
     }
     /// The deck's height `along` metres from the way's first point: [`Way::deck_m`], ramped from the ground over the
     /// first and last `min(8 m, a third of the way)` (stairs or ramps at a footbridge's ends).
@@ -302,6 +304,10 @@ pub enum OpeningKind {
     Gap,
     /// A hole in or under a fence.
     Hole,
+    /// A hung gate: a leaf on hinges fills `s0..s1` to the fence's height. `bottom_cm..top_cm` is what is open: the
+    /// gap under a shut leaf (`top_cm` a few centimetres), or the whole height where the gate stands open (`top_cm`
+    /// the fence's height). People open it whatever its state; an animal passes only through the open part.
+    Gate,
 }
 
 /// A cut in fence `fence`, from `s0` to `s1` metres along its polyline, between `bottom_cm` and
@@ -403,8 +409,12 @@ pub enum PropKind {
     UtilityPole,
     /// A street-name sign on a post at a junction (green blades in the US, a plate on low posts in Britain).
     StreetSign,
-    /// A stop sign on a post (North America).
+    /// A stop sign on a post (North America; elsewhere where the map source records one).
     StopSign,
+    /// A give-way (yield) sign on a post: a red-bordered triangle, point down.
+    GiveWaySign,
+    /// A traffic signal on a pole at a signalled junction or crossing.
+    TrafficLight,
 }
 
 impl PropKind {
@@ -421,7 +431,8 @@ impl PropKind {
             PropKind::Mailbox => Some((0.2, 0.2, 1.2)),
             PropKind::PostBox => Some((0.55, 0.55, 1.6)),
             PropKind::UtilityPole => Some((0.3, 0.3, 9.0)),
-            PropKind::StreetSign | PropKind::StopSign => Some((0.08, 0.08, 2.6)),
+            PropKind::StreetSign | PropKind::StopSign | PropKind::GiveWaySign => Some((0.08, 0.08, 2.6)),
+            PropKind::TrafficLight => Some((0.16, 0.16, 3.4)),
             PropKind::Streetlamp => Some((0.25, 0.25, 4.6)),
             PropKind::Tree | PropKind::Drain | PropKind::Deck | PropKind::Hedge => None,
         }
@@ -432,6 +443,27 @@ impl PropKind {
 pub struct Prop {
     pub kind: PropKind,
     pub pos: Vec2,
+}
+
+/// A marked pedestrian crossing painted across a road.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Crossing {
+    /// Its middle, on the road's centre line.
+    pub at: Vec2,
+    /// The road's direction there (unit).
+    pub along: Vec2,
+    /// Kerb to kerb.
+    pub width: f32,
+    /// Zebra stripes (Britain, the Continent, Australia); else the two white lines of a North American crosswalk
+    /// with a ladder between them.
+    pub zebra: bool,
+}
+
+impl MapData {
+    /// Which way the prop at `p` faces, when the map says (`prop_facing`).
+    pub fn facing_of(&self, p: Vec2) -> Option<Vec2> {
+        self.prop_facing.iter().find(|(q, _)| (q.x - p.x).hypot(q.y - p.y) < 0.05).map(|(_, f)| *f)
+    }
 }
 
 /// Where a map object came from: a data source (it is really there) or the generator (it fills a gap).
@@ -566,6 +598,14 @@ pub struct MapData {
     pub interiors: Vec<Interior>,
     /// The businesses in buildings, sorted by building index (several may share one).
     pub stores: Vec<Store>,
+    /// What each street-name sign says: (where the sign stands, the names on it, " / " between the streets that meet
+    /// there). Keyed by position: a `PropKind::StreetSign` prop at that spot carries it.
+    pub sign_names: Vec<(Vec2, String)>,
+    /// Which way a sign or signal faces (unit vector on the map, toward the traffic it speaks to), keyed by position
+    /// like `sign_names`: a stop sign faces the cars coming up to it. Props not listed face where they happen to.
+    pub prop_facing: Vec<(Vec2, Vec2)>,
+    /// Marked pedestrian crossings on the carriageway.
+    pub crossings: Vec<Crossing>,
     /// Optional acceleration structure for `is_blocked`; see [`MapData::build_index`]. Ignored by `==`.
     pub index: ObstacleIndex,
 }
@@ -899,6 +939,11 @@ impl MapData {
                 if w.unlit || w.unpaved || w.lit {
                     h.write_u8(0x40 | (w.unlit as u8) | ((w.unpaved as u8) << 1) | ((w.lit as u8) << 2));
                 }
+                if let Some(n) = &w.name {
+                    h.write_u8(0x80);
+                    h.write_bytes(n.as_bytes());
+                    h.write_u8(0);
+                }
                 if w.deck_m > 0.0 {
                     h.write_f32(w.deck_m);
                 }
@@ -1038,6 +1083,24 @@ impl MapData {
                 h.write_f32(w.top_z);
             }
         }
+        h.write_u64(self.sign_names.len() as u64);
+        for (p, n) in &self.sign_names {
+            pt(&mut h, p);
+            h.write_bytes(n.as_bytes());
+            h.write_u8(0);
+        }
+        h.write_u64(self.prop_facing.len() as u64);
+        for (p, f) in &self.prop_facing {
+            pt(&mut h, p);
+            pt(&mut h, f);
+        }
+        h.write_u64(self.crossings.len() as u64);
+        for c in &self.crossings {
+            pt(&mut h, &c.at);
+            pt(&mut h, &c.along);
+            h.write_f32(c.width);
+            h.write_u8(c.zebra as u8);
+        }
         h.finish()
     }
 }
@@ -1146,6 +1209,9 @@ pub fn test_map() -> MapData {
         yard_objects: Vec::new(),
         interiors: Vec::new(),
         stores: Vec::new(),
+        sign_names: Vec::new(),
+        prop_facing: Vec::new(),
+        crossings: Vec::new(),
         props: vec![
             bin(36.0, 72.0),
             bin(60.0, 72.0),

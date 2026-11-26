@@ -4,7 +4,7 @@ against and trained on. Never an input at prediction time.
   truth.pkl = {
     "lots":      [(polygon, {"id", "area", "is_lot"})],
     "buildings": [(footprint, {"floors", "floors_src", "roof", "roof_src", "height", "role"})],
-    "yard":      [(geom, {"type", "src"})],          types from SCHEMA.md (pool, fence, hedge, wall, shed, patio, ...)
+    "yard":      [(geom, {"type", "src"})],          yard types (pool, fence, hedge, wall, shed, patio, ...)
   }
 
 Roof types: NRW gives them (AdV codes); Swiss 3-D roof faces are classified by `roof_from_faces` (its agreement with

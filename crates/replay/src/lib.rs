@@ -12,6 +12,8 @@ pub enum ReplayError {
     Sim(SimError),
     /// The supplied map is not the one the log was recorded on.
     MapMismatch { expected: u64, actual: u64 },
+    /// The supplied people's plan is not the one the log was recorded with.
+    PlanMismatch { expected: u64, actual: u64 },
     /// A command was rejected by the sim at this tick.
     CommandFailed { tick: u64, error: SimError },
     /// The state diverged from the recording.
@@ -28,6 +30,10 @@ impl fmt::Display for ReplayError {
             ReplayError::MapMismatch { expected, actual } => write!(
                 f,
                 "map hash mismatch: log {expected:016x}, supplied map {actual:016x}"
+            ),
+            ReplayError::PlanMismatch { expected, actual } => write!(
+                f,
+                "plan hash mismatch: log {expected:016x}, supplied plan {actual:016x}"
             ),
             ReplayError::CommandFailed { tick, error } => {
                 write!(f, "tick {tick}: command rejected: {error}")
@@ -48,13 +54,16 @@ pub struct ReplayReport {
     pub final_hash: Option<u64>,
 }
 
-/// Replay `log` on `map`, comparing the hash after every tick. Stops at the first divergence.
-pub fn replay(log: &ActionLog, map: sim::map::MapData) -> Result<ReplayReport, ReplayError> {
+/// Replay `log` on `map` with its people's `plan`, comparing the hash after every tick. Stops at the first divergence.
+pub fn replay(log: &ActionLog, map: sim::map::MapData, plan: sim::humans::TownPlan) -> Result<ReplayReport, ReplayError> {
     log.check().map_err(ReplayError::Log)?;
-    let mut sim = Sim::new(SimConfig { seed: log.seed, species: log.species }, map)
+    let mut sim = Sim::new(SimConfig { seed: log.seed, species: log.species }, map, plan)
         .map_err(ReplayError::Sim)?;
     if sim.map_hash() != log.map_hash {
         return Err(ReplayError::MapMismatch { expected: log.map_hash, actual: sim.map_hash() });
+    }
+    if sim.plan_hash() != log.plan_hash {
+        return Err(ReplayError::PlanMismatch { expected: log.plan_hash, actual: sim.plan_hash() });
     }
     let mut next = 0usize; // index into log.commands
     for (tick, expected) in log.hashes.iter().enumerate() {

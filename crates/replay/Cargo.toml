@@ -14,4 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 sim = { path = "../sim" }
+area_describer = { path = "../area_describer" }
+place = { path = "../place" }
 mapgen = { path = "../mapgen" }
+area = { path = "../area" }

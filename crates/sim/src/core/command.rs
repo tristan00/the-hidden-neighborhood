@@ -40,6 +40,19 @@ pub enum Command {
     /// Move the player this tick. `x`,`y` are permille (-1000..=1000), +x east,
     /// +y north. Vectors longer than 1000 are normalised. Omit the command to stand still.
     Move { x: i16, y: i16, gait: Gait },
+    /// Jump (with the move's direction): the body crouches, then leaves; what it can reach is the body's to judge.
+    Jump,
+    /// Start eating from thing `thing` (a pot's seeds, a bed's plants): goes on until it is empty, you move off or
+    /// `StopEating`.
+    Eat { thing: u32 },
+    StopEating,
+    /// Start a job on thing `thing`: dig it up, lift its lid, rummage in it (see `humans::JobKind`). Goes on until
+    /// done, you move off or `StopEating`.
+    Job { thing: u32, kind: crate::humans::JobKind },
+    /// Push thing `thing` over (a pot, a bin, a chair): loud.
+    Knock { thing: u32 },
+    /// Your alarm call: loud, carries far.
+    Chatter,
     /// Skip the inactive hours straight to the species' next active-hours start.
     /// Errors with `NotInactive` during active hours.
     SkipToActive,
@@ -105,6 +118,7 @@ impl Command {
                 }
                 Ok(())
             }
+            Command::Jump | Command::Eat { .. } | Command::StopEating | Command::Knock { .. } | Command::Chatter | Command::Job { .. } => Ok(()),
             Command::SkipToActive | Command::Interact | Command::Share | Command::Promise | Command::AssignRole { .. } | Command::SplitLoot { .. } | Command::Sabotage { .. } | Command::Takeover => Ok(()),
         }
     }

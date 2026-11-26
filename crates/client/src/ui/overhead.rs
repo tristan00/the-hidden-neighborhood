@@ -40,7 +40,7 @@ impl Plugin for OverheadPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Overhead>()
             .add_systems(Startup, spawn_overhead)
-            .add_systems(Update, (toggle, navigate, redraw).chain());
+            .add_systems(Update, (toggle, navigate, redraw, show_tricks).chain());
     }
 }
 
@@ -89,7 +89,8 @@ fn spawn_overhead(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                 p.spawn((Text::new("BLUEPRINT - what you know, not what is happening"), text(TEXT_SIZE, INK)));
                 p.spawn((Text::new("Only places you have seen. Everything else is fog."), text(SMALL_SIZE, INK_DIM)));
             });
-            p.spawn((Node { right: Val::Px(16.0), bottom: Val::Px(16.0), ..panel() }, BackgroundColor(PANEL_BG), panel_border())).with_children(|p| {
+            // Above the sabotage panel in the bottom-right corner.
+            p.spawn((Node { right: Val::Px(16.0), bottom: Val::Px(96.0), ..panel() }, BackgroundColor(PANEL_BG), panel_border())).with_children(|p| {
                 for line in [
                     "ring: a person you saw (faint = a while ago)",
                     "square: a dog    triangle: a cat",
@@ -104,7 +105,31 @@ fn spawn_overhead(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                 }
                 p.spawn((Text::new(""), text(SMALL_SIZE, INK), ScaleText));
             });
+            // What the animal is learning: each trick under way and how far along, each one known.
+            p.spawn((Node { left: Val::Px(16.0), top: Val::Px(120.0), max_width: Val::Px(300.0), ..panel() }, BackgroundColor(PANEL_BG), panel_border())).with_children(|p| {
+                p.spawn((Text::new("TRICKS - learned by doing and by watching the crew"), text(SMALL_SIZE, INK)));
+                p.spawn((Text::new(""), text(SMALL_SIZE, INK_DIM), TrickLines));
+            });
         });
+}
+
+/// The overhead view's trick list (`ui::tricks::progress_lines`).
+#[derive(Component)]
+struct TrickLines;
+
+fn show_tricks(overhead: Res<Overhead>, session: Res<Session>, mut q: Query<&mut Text, With<TrickLines>>) {
+    if !overhead.on {
+        return;
+    }
+    let w = session.sim().world();
+    let lines = super::tricks::progress_lines(&w.modules.tricks, w.shared.species.data_id());
+    let body = if lines.is_empty() { "Nothing yet. Linger where food is, get spotted and get away, watch the crew.".to_string() } else { lines.join("
+") };
+    for mut t in &mut q {
+        if **t != body {
+            **t = body.clone();
+        }
+    }
 }
 
 fn toggle(

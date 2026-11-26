@@ -28,9 +28,9 @@ use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::ui::RelativeCursorPosition;
-use mapgen::geocode::{self, Hit};
-use mapgen::place::{PlaceSpec, RunNote};
-use mapgen::tiles::{self, View};
+use area_describer::geocode::{self, Hit};
+use place::{PlaceSpec, RunNote};
+use area_describer::tiles::{self, View};
 use sim::species::{Species, SpeciesDef};
 
 use crate::models::species_db;
@@ -49,7 +49,7 @@ const GOOD: Color = Color::srgb(0.55, 0.78, 0.66);
 const PREVIEW_PX: usize = 400;
 /// The city map on screen, pixels a side (the 4 x 4 tiles are drawn at this size).
 const MAP_PX: f32 = 520.0;
-/// The box: the default map size, metres. The main game uses the middle `mapgen::SIZE_M` of it.
+/// The box: the default map size, metres. The main game uses the middle `area_describer::DEFAULT_SIZE_M` of it.
 const BOX_M: f64 = crate::sandbox::DEFAULT_MAP_SIZE_M as f64;
 /// Metres the arrow keys move the box (Shift: the big step).
 const STEP_M: f64 = 50.0;
@@ -230,7 +230,7 @@ impl Menu {
     }
 
     fn region(&self) -> Option<&'static str> {
-        self.city.as_ref().map(|c| mapgen::region::region_code(c.lat, c.lon))
+        self.city.as_ref().map(|c| area_describer::region::region_code(c.lat, c.lon))
     }
 
     fn city_name(&self) -> String {
@@ -244,7 +244,7 @@ impl Menu {
 
     /// The box as (south, west, north, east), degrees.
     fn bbox(&self) -> (f64, f64, f64, f64) {
-        mapgen::square_bbox(self.box_at.0, self.box_at.1, BOX_M)
+        area_describer::square_bbox(self.box_at.0, self.box_at.1, BOX_M)
     }
 }
 
@@ -407,7 +407,7 @@ fn script(
 }
 
 // ---------------------------------------------------------------------------------------------
-// `--menu --screenshot DIR`: a picture of each screen, for the committed docs/screens set
+// `--menu --screenshot DIR`: a picture of each screen, for checking the menu by eye
 // ---------------------------------------------------------------------------------------------
 
 /// (file name, steps run before the picture). Each step list continues from the state the last one left.
@@ -758,7 +758,7 @@ fn update_box(
         return;
     }
     place_box(&mut outer, box_rect(&menu, BOX_M));
-    place_box(&mut inner, box_rect(&menu, mapgen::SIZE_M));
+    place_box(&mut inner, box_rect(&menu, area_describer::DEFAULT_SIZE_M));
     if let Some(c) = &menu.city {
         let line = format!("{:.0} m box, {}", BOX_M, offset_phrase(c, menu.box_at));
         for mut t in &mut info {
@@ -968,7 +968,7 @@ fn pick_city(m: &mut Menu, h: &Hit) {
     let city = City { name: clip(&h.name, 70), lat: h.lat, lon: h.lon, view, tiles: vec![None; view.tiles().len()], failed: None };
     m.box_at = view.clamp_centre(h.lat, h.lon, BOX_M);
     m.grab = None;
-    let region = mapgen::region::region_code(h.lat, h.lon);
+    let region = area_describer::region::region_code(h.lat, h.lon);
     let elig = eligible_species(region);
     if !m.species.is_some_and(|sp| elig.iter().any(|(s, _)| *s == sp)) {
         m.species = elig.first().map(|(s, _)| *s);
@@ -1068,7 +1068,7 @@ fn start_run(m: &mut Menu) {
                     "--animal".into(),
                     individual_of(species).map_or_else(|| species.name().to_string(), |i| i.name),
                 ],
-                Box::new(move || mapgen::load_area(bbox, mapgen::fill::DEFAULT_SEED, &cache).map_err(|e| e.to_string())),
+                Box::new(move || place::in_box(bbox, mapgen::DEFAULT_SEED, &cache)),
                 "Reading the OpenStreetMap data for the box (kept on this machine; the first time may need a minute online)...",
             )
         }
@@ -1293,7 +1293,7 @@ fn rebuild(mut commands: Commands, mut menu: ResMut<Menu>, roots: Query<Entity, 
     commands.spawn((
         MenuRoot,
         Node { position_type: PositionType::Absolute, bottom: Val::Px(8.0), width: Val::Percent(100.0), justify_content: JustifyContent::Center, ..default() },
-        Text::new(mapgen::OSM_ATTRIBUTION.replace('\u{a9}', "(c)")),
+        Text::new(area_describer::OSM_ATTRIBUTION.replace('\u{a9}', "(c)")),
         text(12.0, INK_DIM),
     ));
 }
@@ -1468,7 +1468,7 @@ fn map_panel(p: &mut Kids, m: &Menu) {
             ));
             map.spawn((
                 InnerMarker,
-                Node { display: if m.mode == Mode::Main { Display::Flex } else { Display::None }, border: UiRect::all(Val::Px(1.0)), ..at(box_rect(m, mapgen::SIZE_M)) },
+                Node { display: if m.mode == Mode::Main { Display::Flex } else { Display::None }, border: UiRect::all(Val::Px(1.0)), ..at(box_rect(m, area_describer::DEFAULT_SIZE_M)) },
                 BorderColor::all(Color::srgb(0.95, 0.95, 0.9)),
             ));
         });

@@ -6,9 +6,12 @@ use sim::{Recorder, Sim, SimConfig, TICKS_PER_SECOND};
 use crate::Settings;
 
 pub fn run(s: &Settings) -> Result<(), String> {
-    let map = mapgen::load_bundled(&s.map).map_err(|e| e.to_string())?;
-    let sim = Sim::new(SimConfig { seed: s.seed, species: s.species }, map).map_err(|e| e.to_string())?;
+    let spec = place::PlanSpec::life_at(s.species.active_hours().start_hour());
+    let place = place::PlaceSpec::Preset(s.map.clone());
+    let (map, g) = place::level(&place, mapgen::DEFAULT_SEED, &spec, &s.cache_dir)?;
+    let sim = Sim::new(SimConfig { seed: s.seed, species: s.species }, map, g.plan).map_err(|e| e.to_string())?;
     let mut rec = Recorder::new(sim).map_err(|e| e.to_string())?;
+    rec.set_plan_note(&spec.to_note());
     for t in 0..s.ticks {
         let cmds: Vec<_> = crate::demo::script(t as f32 / TICKS_PER_SECOND as f32)
             .map(|(x, y, gait)| sim::Command::Move { x, y, gait })

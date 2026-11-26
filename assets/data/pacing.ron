@@ -1,4 +1,4 @@
-// First-hour pacing (docs/pacing.md). Loaded and validated by sim::pacing::Pacing.
+// First-hour pacing (`crates/sim/README.md`). Loaded and validated by sim::pacing::Pacing.
 // Days are the game's own day numbers: the run starts on day 1.
 Pacing(
     // A new animal starts hungry and thirsty (0 = full, 1 = starving; starving begins at tuning needs.starving_at).

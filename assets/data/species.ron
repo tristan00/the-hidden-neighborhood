@@ -1,5 +1,5 @@
 // Species, regions and ecology data. Loaded and validated by sim::species::SpeciesDb.
-// Ecological basis per species: docs/species.md.
+// Ecological basis per species: `crates/sim/README.md`.
 //
 // Scales: senses are 0..=5 (1 poor, 3 typical mammal/bird, 5 exceptional for an urban animal).
 // size: (length_cm head-body length, tail excluded; mass_kg adult urban average).

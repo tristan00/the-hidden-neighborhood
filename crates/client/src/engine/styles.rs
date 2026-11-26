@@ -1,5 +1,5 @@
-//! The soft cartoon styles. Each is one `Style` value built from [`Style::realism`]; `docs/sandbox/style-guide.md`
-//! says which one is the game's look and why, and `docs/sandbox/styles/` shows all of them side by side.
+//! The soft cartoon styles. Each is one `Style` value built from [`Style::realism`]; `DEFAULT_STYLE_ID` names
+//! the game's look.
 
 use bevy::prelude::*;
 

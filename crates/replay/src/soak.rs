@@ -1,7 +1,7 @@
 //! Headless soak bot: plays a season through the public `Command` API only (explore, eat, drink, den,
 //! meet and feed the crew, pitch raids and mischief, split loot, sabotage, take over), recording every
 //! command and per-tick hash so the run can be replayed (`replay::replay`). Used by `tests/soak.rs` and
-//! the `soak` binary; the measured pacing goes to docs/balance.md.
+//! the `soak` binary, which prints the measured pacing.
 //!
 //! The bot reads the world the way the client's HUD would. It is deliberately a careful, unremarkable
 //! player: it keeps away from people, eats when hungry, sleeps in a den, then does each next thing as soon
@@ -38,7 +38,7 @@ pub struct SoakConfig {
     pub max_ticks: Option<u64>,
 }
 
-/// The species the soak plays in each preset: the region's own animal from docs/VISION.md.
+/// The species the soak plays in each preset: the region's own animal.
 pub fn species_for(preset: &str) -> Species {
     match preset {
         "london-hackney" => Species::Fox,
@@ -261,7 +261,8 @@ fn pick_den(bot: &mut Bot, w: &sim::World, map: &MapData, rules: &sim::Rules, me
 /// Run the bot. Panics only if the sim does (that is what the soak is for); every sim error is recorded.
 pub fn play(cfg: &SoakConfig) -> (SoakReport, ActionLog) {
     let started = Instant::now();
-    let mut map = mapgen::load_bundled(&cfg.preset).unwrap_or_else(|e| panic!("preset {}: {e}", cfg.preset));
+    let spec = plan_spec(cfg);
+    let (mut map, g) = place::level(&place::PlaceSpec::Preset(cfg.preset.clone()), place::DEFAULT_SEED, &spec, &area_describer::cache_dir()).unwrap_or_else(|e| panic!("preset {}: {e}", cfg.preset));
     map.build_index(); // the bot tests thousands of points per plan
     let terrain = Terrain::build(&map);
     let home_patch = terrain.near(map.spawn);
@@ -272,8 +273,9 @@ pub fn play(cfg: &SoakConfig) -> (SoakReport, ActionLog) {
             .collect();
         if pts.is_empty() { vec![map.spawn] } else { pts }
     };
-    let sim = Sim::new(SimConfig { seed: cfg.seed, species: cfg.species }, map.clone()).expect("bundled preset builds a sim");
+    let sim = Sim::new(SimConfig { seed: cfg.seed, species: cfg.species }, map.clone(), g.plan).expect("bundled preset builds a sim");
     let mut rec = Recorder::new(sim).expect("fresh sim records");
+    rec.set_plan_note(&spec.to_note());
     let hh_centres: Vec<Vec2> = rec.sim().world().modules.humans.households.iter().map(|h| h.center).collect();
     let sim_rules = rec.sim().rules().clone();
 
@@ -323,7 +325,8 @@ pub fn play(cfg: &SoakConfig) -> (SoakReport, ActionLog) {
             let (a, b) = r.split_once('-').map(|(a, b)| (a.parse::<u64>().unwrap_or(0), b.parse::<u64>().unwrap_or(0))).unwrap_or((0, 0));
             if sim.tick() >= a && sim.tick() <= b {
                 let me = sim.world().shared.bodies[&sim.world().shared.player].pos;
-                eprintln!("D t{} me({:.2},{:.2}) goal {:?} route {:?} rep {:?} cmds {:?}", sim.tick(), me.x, me.y, bot.goal, bot.route.iter().rev().take(2).collect::<Vec<_>>(), repulsion(sim.world(), &map, me), cmds);
+                let d = &sim.world().shared.movers.drivers[&sim.world().shared.player];
+                eprintln!("D t{} me({:.2},{:.2}) goal {:?} route {:?} rep {:?} cmds {:?} mode {:?} parked {} active {}", sim.tick(), me.x, me.y, bot.goal, bot.route.iter().rev().take(2).collect::<Vec<_>>(), repulsion(sim.world(), &map, me), cmds, d.body.mode, sim.world().shared.movers.is_parked(sim.world().shared.player), sim.world().shared.clock.is_active(sim.world().shared.species.active_hours()));
             }
         }
         if let Err(e) = rec.step(&cmds) {
@@ -453,7 +456,7 @@ fn decide(bot: &mut Bot, sim: &Sim, map: &MapData, explore: &[Vec2]) -> Vec<Comm
         for h in &w.modules.humans.humans {
             if let Some(b) = sh.bodies.get(&h.id) {
                 if h.presence == Presence::Outside && dist(b.pos, me) < 30.0 {
-                    v.push(format!("H{:.0}m {:?} sight{}", dist(b.pos, me), h.mind.alert, !sim::humans::nav::sight_blocked(map, b.pos, me)));
+                    v.push(format!("H{:.0}m {:?} sight{}", dist(b.pos, me), h.mind.alert, w.modules.humans.plan.grid.sight_clear(b.pos, 1.6, me, 0.3, 0.4)));
                 }
             }
         }
@@ -464,7 +467,7 @@ fn decide(bot: &mut Bot, sim: &Sim, map: &MapData, explore: &[Vec2]) -> Vec<Comm
                 }
             }
         }
-        bot.trace_ring.push_back(format!("t{tick} h{:.1} light {:.2} me({:.0},{:.0}) goal {:?} sta {:.2} {v:?}", sh.clock.hour_f32(), sim::humans::perception::light_at(map, &sh.clock, &[], me), me.x, me.y, bot.goal.map(|g| goal_key(&g)), sv.stamina));
+        bot.trace_ring.push_back(format!("t{tick} h{:.1} light {:.2} me({:.0},{:.0}) goal {:?} sta {:.2} {v:?}", sh.clock.hour_f32(), w.modules.humans.light(map, sh.clock.seconds_of_day(), me), me.x, me.y, bot.goal.map(|g| goal_key(&g)), sv.stamina));
         if bot.trace_ring.len() > 60 {
             bot.trace_ring.pop_front();
         }
@@ -649,15 +652,19 @@ fn decide(bot: &mut Bot, sim: &Sim, map: &MapData, explore: &[Vec2]) -> Vec<Comm
         Goal::Household(h) => w.modules.humans.households.get(h).is_some_and(|hh| dist(hh.center, me) < REACH - 4.0),
         Goal::Explore(_) => false,
     };
-    let brave = tick < bot.brave_until;
     let rep = repulsion(w, map, me);
+    // Brave (ignore who is about, to get unpinned) only while nobody is close: brave beside a searcher is caught.
+    let brave = tick < bot.brave_until && (rep.0 * rep.0 + rep.1 * rep.1).sqrt() < 0.6;
     let flee = !brave && (rep.0 * rep.0 + rep.1 * rep.1).sqrt() > 0.05;
     let unit = |x: f32, y: f32| {
         let len = (x * x + y * y).sqrt().max(1e-3);
         (x / len, y / len)
     };
     let mv = |(x, y): (f32, f32), gait: Gait| Command::Move { x: (x * 1000.0) as i16, y: (y * 1000.0) as i16, gait };
-    let flee_gait = if sv.stamina > 0.3 { Gait::Run } else { Gait::Walk };
+    // Run from what is close until nearly spent (a raccoon that drops to a walk beside a searcher is caught); a
+    // distant threat only while there is plenty left.
+    let close = (rep.0 * rep.0 + rep.1 * rep.1).sqrt() > 0.6;
+    let flee_gait = if sv.stamina > if close { 0.08 } else { 0.3 } { Gait::Run } else { Gait::Walk };
     if arrived {
         bot.route.clear();
         if matches!(goal, Goal::Water(_) | Goal::Food(_)) {
@@ -666,7 +673,7 @@ fn decide(bot: &mut Bot, sim: &Sim, map: &MapData, explore: &[Vec2]) -> Vec<Comm
         // Waiting at a crew animal, a den or a home: stand still (a den claims itself; schemes run), unless
         // someone who can see us is coming.
         if flee {
-            cmds.push(mv(unit(rep.0, rep.1), flee_gait));
+            cmds.push(mv(open_way(map, me, unit(rep.0, rep.1), None), flee_gait));
         }
         return cmds;
     }
@@ -687,8 +694,13 @@ fn decide(bot: &mut Bot, sim: &Sim, map: &MapData, explore: &[Vec2]) -> Vec<Comm
     if bot.route.is_empty() || tick >= bot.last_plan + 600 || bot.stuck_ticks > 40 || off_route {
         bot.last_plan = tick;
         let target = goal_pos(&goal, bot, w, map, explore, me);
-        match astar_path(map, me, target) {
+        // Wedged in a blocked cell (in a hedge, against a post): route from the nearest open ground, by way of it.
+        let from = walkable_near(map, me);
+        match astar_path(map, from, target) {
             Some(mut r) => {
+                if dist(from, me) > 0.05 {
+                    r.insert(0, from);
+                }
                 r.reverse();
                 bot.route = r;
             }
@@ -724,7 +736,7 @@ fn decide(bot: &mut Bot, sim: &Sim, map: &MapData, explore: &[Vec2]) -> Vec<Comm
             Some((ux, uy)) => unit(rx * s * 2.0 + ux * (1.0 - s), ry * s * 2.0 + uy * (1.0 - s)),
             None => (rx, ry),
         };
-        cmds.push(mv(d, flee_gait));
+        cmds.push(mv(open_way(map, me, d, route_dir), flee_gait));
     } else if let Some(d) = route_dir {
         let gait = if nearest_threat.is_some_and(|t| dist(t, me) < 25.0) {
             Gait::Sneak
@@ -813,18 +825,43 @@ fn plan_pitch(bot: &Bot, w: &sim::World, map: &MapData, me: Vec2) -> Option<Comm
     None
 }
 
-/// Replay a recorded run on a freshly built copy of its map and compare every tick hash.
-pub fn verify(preset: &str, log: &ActionLog) -> Result<crate::ReplayReport, crate::ReplayError> {
-    let map = mapgen::load_bundled(preset).map_err(|e| crate::ReplayError::Io(e.to_string()))?;
-    crate::replay(log, map)
+/// How the soak plans its people: everyone, living their week, from the hour the species wakes.
+pub fn plan_spec(cfg: &SoakConfig) -> place::PlanSpec {
+    place::PlanSpec::life_at(cfg.species.active_hours().start_hour())
 }
 
-/// Furthest an observer can still make us out: sight range scaled by how well lit we are (the sim's own rule:
-/// light x motion x (1 - d / range) must clear the vision floor), or its sense of smell, whichever is longer.
+/// Replay a recorded run on a freshly built copy of its level (map and people) and compare every tick hash.
+pub fn verify(preset: &str, log: &ActionLog) -> Result<crate::ReplayReport, crate::ReplayError> {
+    let spec = place::PlanSpec::parse(&log.plan_note).map_err(crate::ReplayError::Io)?;
+    let (map, g) = place::level(&place::PlaceSpec::Preset(preset.to_string()), place::DEFAULT_SEED, &spec, &area_describer::cache_dir()).map_err(crate::ReplayError::Io)?;
+    crate::replay(log, map, g.plan)
+}
+
+/// Furthest an observer can still make us out: sight range scaled by the light and our size (the sim's own rule,
+/// `sim::humans::senses::sighting`), or its sense of smell, whichever is longer.
+/// The way to run: `want` if the next few metres that way are open, else the open direction (of 16) nearest to it,
+/// leaning to the route. A threat vector points wherever is away from people, often straight into a wall; pushing at a
+/// wall beside a searcher is how the bot got caught.
+fn open_way(map: &MapData, me: Vec2, want: (f32, f32), route: Option<(f32, f32)>) -> (f32, f32) {
+    let ahead = |d: (f32, f32)| Vec2::new(me.x + d.0 * 3.0, me.y + d.1 * 3.0);
+    if edge_free(map, me, ahead(want)) {
+        return want;
+    }
+    (0..16)
+        .map(|k| {
+            let a = k as f32 * std::f32::consts::TAU / 16.0;
+            (a.cos(), a.sin())
+        })
+        .filter(|d| edge_free(map, me, ahead(*d)))
+        .map(|d| (d, d.0 * want.0 + d.1 * want.1 + route.map_or(0.0, |r| 0.25 * (d.0 * r.0 + d.1 * r.1))))
+        .filter(|(_, score)| *score > -0.2)
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map_or(want, |(d, _)| d)
+}
+
 fn notice_ring(range: f32, light: f32, smell: f32) -> f32 {
-    let vis = (light * 1.25).min(1.25);
-    let sight = if vis <= sim::humans::perception::VISION_FLOOR { 0.0 } else { range * (1.0 - sim::humans::perception::VISION_FLOOR / vis) };
-    sight.max(smell) + 2.0
+    let size = 1.0_f32; // a cat-sized animal
+    (range * light.max(0.0).sqrt() * size.sqrt()).max(smell) + 2.0
 }
 
 /// Push away from everyone who could see, hear or smell us: a vector whose length grows from 0 (nobody near) past 1
@@ -833,9 +870,9 @@ fn notice_ring(range: f32, light: f32, smell: f32) -> f32 {
 /// smell 14 m through walls. A pet already chasing us cannot be outrun, so we head out of its territory instead
 /// (it gives up at the edge).
 fn repulsion(w: &sim::World, map: &MapData, me: Vec2) -> (f32, f32) {
-    use sim::humans::perception::{light_at, Senses};
     let sh = &w.shared;
-    let light = light_at(map, &sh.clock, &[], me);
+    let people = &w.modules.humans;
+    let light = people.light(map, sh.clock.seconds_of_day(), me);
     let (mut rx, mut ry) = (0.0f32, 0.0f32);
     let mut add = |p: Vec2, ring: f32, alerted: bool, through_walls: f32, from: Option<Vec2>| {
         let d = dist(p, me);
@@ -843,7 +880,7 @@ fn repulsion(w: &sim::World, map: &MapData, me: Vec2) -> (f32, f32) {
         if d >= ring {
             return;
         }
-        if d > through_walls && sim::humans::nav::sight_blocked(map, p, me) {
+        if d > through_walls && !people.plan.grid.sight_clear(p, 1.6, me, 0.3, 0.4) {
             return;
         }
         let k = (ring - d) / ring + if alerted { 0.6 } else { 0.0 };
@@ -853,9 +890,7 @@ fn repulsion(w: &sim::World, map: &MapData, me: Vec2) -> (f32, f32) {
         rx += dx / len * k;
         ry += dy / len * k;
     };
-    let human = notice_ring(Senses::HUMAN.vision_range, light, 0.0);
-    let dog = notice_ring(Senses::DOG.vision_range, (light * Senses::DOG.night_gain).min(1.0), Senses::DOG.smell_range - 2.0);
-    let cat = notice_ring(Senses::CAT.vision_range, (light * Senses::CAT.night_gain).min(1.0), Senses::CAT.smell_range);
+    let human = notice_ring(sim::humans::Senses::adult().vision_m, light, 0.0);
     for h in &w.modules.humans.humans {
         if h.presence == Presence::Outside {
             if let Some(b) = sh.bodies.get(&h.id) {
@@ -866,11 +901,12 @@ fn repulsion(w: &sim::World, map: &MapData, me: Vec2) -> (f32, f32) {
     for p in &w.modules.humans.pets {
         if p.presence == Presence::Outside {
             if let Some(b) = sh.bodies.get(&p.id) {
-                let dog_like = p.kind == sim::humans::PetKind::Dog;
+                let pp = &people.plan.pets[p.pet as usize];
+                let ring = notice_ring(pp.senses.vision_m, light, pp.smell_m);
                 if p.mind.alert == Alert::Chasing && dist(b.pos, me) < 6.0 {
-                    add(b.pos, 6.5, false, 100.0, Some(p.territory_center));
+                    add(b.pos, 6.5, false, 100.0, Some(people.households[p.household].yard));
                 } else {
-                    add(b.pos, if dog_like { dog } else { cat }, p.mind.alert != Alert::Unaware, 14.0, None);
+                    add(b.pos, ring, p.mind.alert != Alert::Unaware, pp.smell_m, None);
                 }
             }
         }

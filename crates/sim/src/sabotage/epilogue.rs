@@ -1,6 +1,6 @@
 //! Endings of a run as seen through sabotage: the rewilded map shown by the epilogue flyover after a won
 //! takeover, and the notes for a season that ends (or a run that is lost) without one. Pure functions of the
-//! sim state, so the client only draws what is computed here. Spec: `docs/tasks/sabotage.md`.
+//! sim state, so the client only draws what is computed here. Spec: `crates/sim/README.md`.
 
 use super::{Status, Takeover};
 use crate::dens::{TerritoryCell, CELL_M};

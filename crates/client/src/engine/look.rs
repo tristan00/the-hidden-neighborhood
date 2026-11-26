@@ -1,4 +1,4 @@
-//! The look the style guide fixes (`docs/sandbox/style-guide.md`): its palette and shared numbers, in code so the
+//! The game's look (the `toon` style): its palette and shared numbers, in code so the
 //! game's style uses them and the guide cannot drift from them. `the_style_guide_lists_every_palette_entry_and_value`
 //! fails if a swatch, tint or number here is missing from the guide, or the default style stops using them.
 //!
@@ -118,8 +118,10 @@ pub const NIGHT_AMBIENT: f32 = 2.6;
 /// The sun's strength as a multiple of the realism look's. Under 1 so up-facing surfaces (roofs, pavement, road) at
 /// midday do not blow out to white while walls stay in their swatch.
 pub const DAY_SUN: f32 = 0.72;
-/// A flat glow on animals (linear grey) so they stay readable in shade.
-pub const ANIMAL_GLOW: f32 = 0.05;
+/// A flat glow on animals (linear grey) so they stay readable in shade. Small: a flat glow adds the same light to
+/// every colour, so at 0.05 black fur (skunk, badger stripes, black cat) rendered mid-grey and the dark markings that
+/// tell species apart washed out. The night ambient (`NIGHT_AMBIENT`) keeps them readable after dark.
+pub const ANIMAL_GLOW: f32 = 0.008;
 
 /// Every shared number as `NAME = value`, the form the guide uses.
 pub fn numbers() -> Vec<(&'static str, f32)> {

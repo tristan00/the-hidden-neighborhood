@@ -1,5 +1,5 @@
 //! Deterministic simulation core. Pure Rust: no engine, no wall clock, no OS randomness.
-//! See ARCHITECTURE.md at the repository root.
+//! See `crates/sim/README.md`.
 
 pub mod calls;
 pub mod clock;
@@ -9,13 +9,13 @@ pub mod dens;
 pub mod humans;
 pub mod loot;
 pub mod map;
+pub mod motion;
 pub mod pacing;
 pub mod ron;
 pub mod sabotage;
 pub mod schemes;
 pub mod species;
 pub mod survival;
-pub mod town;
 pub mod tricks;
 pub mod tuning;
 
@@ -30,4 +30,4 @@ pub use crate::core::rng::Rng;
 pub use crate::core::{Event, EventKind, SimError, DT, TICKS_PER_SECOND};
 pub use crate::step::{Sim, SimConfig};
 pub use crate::survival::Rules;
-pub use crate::world::{Body, Modules, Shared, World};
+pub use crate::world::{Body, Modules, Movers, Shared, World, MOTION_SUBSTEPS};

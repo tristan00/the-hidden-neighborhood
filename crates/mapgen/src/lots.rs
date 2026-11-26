@@ -1,15 +1,14 @@
-//! Lot lines where no parcel service gives them, and the front boundary of every home's lot.
+//! What a home's lot has at its front and on its drive.
 //!
-//! * [`synth_lots`]: each home's lot, drawn from the street layout the way such lots are laid out: from the pavement
-//!   back to halfway to the buildings behind (back-to-back gardens meet in the middle; a back alley ends the lot at its
-//!   edge), and sideways to halfway to the neighbours (a terrace's lot is its own width). These go through the same
-//!   lot pipeline as real parcels: yards, fences on the lines at the local rates, LiDAR fences snapped onto them.
-//! * [`front_boundaries`]: what stands between a front garden and the pavement, by region: a low brick wall with a gate
-//!   gap at the path in Britain, a low wall or railings on the Continent (a rendered wall where lots are walled), the odd
-//!   picket fence or low wall in North America and Australia (fronts there are mostly open lawn).
+//! * [`front_boundaries_with`]: what stands between a front garden and the pavement, by region: a low brick wall with a
+//!   gate gap at the path in Britain, a low wall or railings on the Continent (a rendered wall where lots are walled),
+//!   the odd picket fence or low wall in North America and Australia (fronts there are mostly open lawn). Where a dense
+//!   point cloud measured the front, what it shows decides.
+//! * [`street_drives`], [`alley_aprons`]: the drives from garages to the street or the alley behind.
+//! * [`make_palms`]: palms where they grow.
 
 use sim::core::rng::Rng;
-use sim::map::{dist_to_way, door_of, point_in_polygon, BuildingKind, Fence, FenceMaterial, Lot, MapData, Vec2};
+use sim::map::{door_of, point_in_polygon, BuildingKind, Fence, FenceMaterial, MapData, Vec2};
 
 const SALT: u64 = 0x1075_0000_0000_0017;
 /// The gap under a shut garden gate, cm.
@@ -19,182 +18,21 @@ fn homes(m: &MapData) -> Vec<usize> {
     (0..m.buildings.len()).filter(|&i| matches!(m.buildings[i].kind, BuildingKind::House | BuildingKind::Terrace)).collect()
 }
 
-/// Clip a polygon to the map square (Sutherland-Hodgman against the four sides).
-fn clip_to_map(poly: &[Vec2], w: f32, h: f32) -> Vec<Vec2> {
-    let mut out = poly.to_vec();
-    let sides: [(fn(Vec2, f32) -> f32, f32); 4] = [(|p, _| p.x, 0.0), (|p, w| w - p.x, 0.0), (|p, _| p.y, 0.0), (|p, h| h - p.y, 0.0)];
-    for (k, (f, _)) in sides.iter().enumerate() {
-        let lim = if k == 1 { w } else { h };
-        let inside = |p: Vec2| f(p, lim) >= 0.0;
-        let input = std::mem::take(&mut out);
-        for i in 0..input.len() {
-            let (a, b) = (input[i], input[(i + 1) % input.len()]);
-            let (fa, fb) = (f(a, lim), f(b, lim));
-            if inside(a) {
-                out.push(a);
-            }
-            if inside(a) != inside(b) {
-                let t = fa / (fa - fb);
-                out.push(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
-            }
-        }
-        if out.len() < 3 {
-            return Vec::new();
-        }
-    }
-    out
-}
-
-/// Synthesize a lot for every home that has none of its own: where the map has no lots, for a home outside every lot,
-/// and (outside North America, where a shared lot is a condo common) for each home of a row a housing corporation owns
-/// as one parcel. Those parcels are replaced by the homes' lots, which stay inside them. Returns how many were made.
-pub fn synth_lots(m: &mut MapData) -> usize {
-    let na = matches!(m.region.as_str(), "na_east" | "na_west");
-    let all = homes(m);
-    // The lot each home stands in, and how many homes share it.
-    let lot_of: Vec<Option<usize>> = all.iter().map(|&i| {
-        let c = sim::map::bbox(&m.buildings[i].footprint);
-        let c = Vec2::new((c.0.x + c.1.x) * 0.5, (c.0.y + c.1.y) * 0.5);
-        m.lots.iter().position(|l| point_in_polygon(c, &l.outline))
-    }).collect();
-    let mut shared = vec![0usize; m.lots.len()];
-    for l in lot_of.iter().flatten() {
-        shared[*l] += 1;
-    }
-    let split: Vec<bool> = (0..m.lots.len()).map(|l| !na && shared[l] >= 3 && m.lots[l].residential).collect();
-    let hs: Vec<usize> = all.iter().zip(&lot_of).filter(|(_, l)| l.map_or(true, |l| split[l])).map(|(&i, _)| i).collect();
-    let within: Vec<Option<Vec<Vec2>>> = all.iter().zip(&lot_of).filter(|(_, l)| l.map_or(true, |l| split[l])).map(|(_, l)| l.map(|l| m.lots[l].outline.clone())).collect();
-    if hs.is_empty() {
-        return 0;
-    }
-    // Garages and sheds stand in yards: a lot runs past them (a detached garage out back is in the lot).
-    let blocked_by = |m: &MapData, p: Vec2, own: &[usize]| -> Option<usize> {
-        m.buildings
-            .iter()
-            .enumerate()
-            .find(|(k, b)| !own.contains(k) && !matches!(b.kind, BuildingKind::Garage | BuildingKind::Shed) && point_in_polygon(p, &b.footprint))
-            .map(|(k, _)| k)
-    };
-    let mut lots = Vec::new();
-    for (hi, &i) in hs.iter().enumerate() {
-        let b = &m.buildings[i];
-        // A home inside a parcel being divided keeps its lot inside that parcel.
-        let inside = |p: Vec2| within[hi].as_ref().map_or(true, |o| point_in_polygon(p, o));
-        let Some(d) = door_of(b, &m.roads) else { continue };
-        // The house and the extensions on its walls.
-        let mut own = vec![i];
-        for (k, o) in m.buildings.iter().enumerate() {
-            if o.kind == BuildingKind::Other && crate::build::shares_wall(&o.footprint, &b.footprint, 4) {
-                own.push(k);
-            }
-        }
-        let (u, n) = (d.along, d.out);
-        let st = |p: Vec2| ((p.x - d.at.x) * u.x + (p.y - d.at.y) * u.y, (p.x - d.at.x) * n.x + (p.y - d.at.y) * n.y);
-        let pts: Vec<Vec2> = own.iter().flat_map(|&k| m.buildings[k].footprint.iter().copied()).collect();
-        let (mut s0, mut s1, mut t0, mut t1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
-        for p in &pts {
-            let (s, t) = st(*p);
-            s0 = s0.min(s);
-            s1 = s1.max(s);
-            t0 = t0.min(t);
-            t1 = t1.max(t);
-        }
-        let at = |s: f32, t: f32| Vec2::new(d.at.x + u.x * s + n.x * t, d.at.y + u.y * s + n.y * t);
-        let on_way = |p: Vec2, pad: f32| m.roads.iter().chain(&m.alleys).any(|w| dist_to_way(p, w) <= w.width * 0.5 + w.verge_m + w.walk_m + pad);
-        // Front: to the back of the pavement (at most 12 m out).
-        let mut front = t1 + 3.0;
-        let mut t = t1 + 0.3;
-        while t < t1 + 12.0 {
-            if on_way(at((s0 + s1) * 0.5, t), 0.0) {
-                front = t - 0.2;
-                break;
-            }
-            t += 0.4;
-        }
-        // Back: along three rays, to halfway to a home behind, to just short of anything else, or to an alley's edge.
-        let mut back: f32 = 30.0;
-        for s in [s0 + 0.6, (s0 + s1) * 0.5, s1 - 0.6] {
-            let mut dd = 0.4;
-            let mut reach: f32 = 30.0;
-            while dd < 60.0 {
-                let p = at(s, t0 - dd);
-                if !(p.x > 0.0 && p.y > 0.0 && p.x < m.width && p.y < m.height) || !inside(p) {
-                    reach = dd;
-                    break;
-                }
-                if on_way(p, 0.0) {
-                    reach = dd - 0.2;
-                    break;
-                }
-                if let Some(k) = blocked_by(m, p, &own) {
-                    let home = matches!(m.buildings[k].kind, BuildingKind::House | BuildingKind::Terrace | BuildingKind::Other);
-                    reach = if home { dd * 0.5 } else { dd - 0.3 };
-                    break;
-                }
-                dd += 0.5;
-            }
-            back = back.min(reach);
-        }
-        if back < 2.0 {
-            continue;
-        }
-        // Sides: halfway to the next building along the row (within 8 m), else 2.5 m of side yard.
-        let side = |dir: f32, from: f32| -> f32 {
-            let mut best: f32 = 2.5;
-            for t in [t0 + 0.5, (t0 + t1) * 0.5, t1 - 0.5] {
-                let mut dd = 0.2;
-                while dd < 8.0 {
-                    let p = at(from + dir * dd, t);
-                    if !inside(p) {
-                        best = best.min(dd);
-                        break;
-                    }
-                    if blocked_by(m, p, &own).is_some() {
-                        best = best.min(dd * 0.5);
-                        break;
-                    }
-                    dd += 0.3;
-                }
-            }
-            best
-        };
-        let (l, r) = (side(-1.0, s0), side(1.0, s1));
-        let poly = vec![at(s0 - l, front), at(s1 + r, front), at(s1 + r, t0 - back), at(s0 - l, t0 - back)];
-        // 1 cm inside the edge: a point on the edge itself is out of bounds to the map's validation.
-        let poly: Vec<Vec2> = clip_to_map(&poly.iter().map(|p| Vec2::new(p.x - 0.01, p.y - 0.01)).collect::<Vec<_>>(), m.width - 0.02, m.height - 0.02)
-            .into_iter()
-            .map(|p| Vec2::new(p.x + 0.01, p.y + 0.01))
-            .collect();
-        if poly.len() >= 3 && sim::map::signed_area(&poly).abs() > 20.0 {
-            lots.push(Lot { outline: poly, storeys: 0.0, year_built: 0, residential: true });
-        }
-    }
-    let n = lots.len();
-    // The divided parcels give way to their homes' lots.
-    let mut keep: Vec<Lot> = m.lots.iter().enumerate().filter(|(l, _)| !split[*l]).map(|(_, l)| l.clone()).collect();
-    keep.extend(lots);
-    m.lots = keep;
-    n
-}
-
 /// Front boundary walls and fences along each residential lot's front line, by region, with a gate gap where the
-/// front path runs. Returns how many runs were added.
-pub fn front_boundaries(m: &mut MapData, seed: u64) -> usize {
-    front_boundaries_with(m, seed, None)
-}
-
-/// As [`front_boundaries`]; with a cloud of 6+ returns per square metre (a point survey), a front is bounded only where
-/// the cloud shows something on it, as a hedge where it is vegetation, at its measured height (Bern: generated front
-/// walls on open fronts, hedged fronts drawn as walls).
-pub fn front_boundaries_with(m: &mut MapData, seed: u64, lidar: Option<&crate::lidar::Grids>) -> usize {
-    let lidar = lidar.filter(|g| g.density >= 6.0 && !g.raster);
+/// front path runs. Where a dense cloud measured the lot's sides (`evidence`), a front is bounded only where the cloud
+/// shows something on it, as a hedge where it is vegetation, at its measured height (Bern: generated front walls on
+/// open fronts, hedged fronts drawn as walls). No front is built in the street (a parcel drawn to the road's middle).
+/// Returns how many runs were added.
+pub fn front_boundaries_with(m: &mut MapData, seed: u64, evidence: Option<&crate::import::Evidence>) -> usize {
+    let lidar = evidence.filter(|e| e.dense);
     let mut rng = Rng::new(seed ^ SALT);
     let region = m.region.clone();
     let mut added = Vec::new();
     for &i in &homes(m) {
         let b = &m.buildings[i];
         let Some(d) = door_of(b, &m.roads) else { continue };
-        let Some(lot) = m.lots.iter().find(|l| l.residential && point_in_polygon(d.step_centre(), &l.outline)) else { continue };
+        let Some(li) = m.lots.iter().position(|l| l.residential && point_in_polygon(d.step_centre(), &l.outline)) else { continue };
+        let lot = &m.lots[li];
         let roll = rng.unit_f32();
         let pick = rng.unit_f32();
         let regional = match region.as_str() {
@@ -242,7 +80,12 @@ pub fn front_boundaries_with(m: &mut MapData, seed: u64, lidar: Option<&crate::l
             let p = lerp(k as f32 * 0.25);
             m.buildings.iter().any(|b| point_in_polygon(p, &b.footprint) || sim::map::dist_to_boundary(&b.footprint, p) < 0.1)
         });
-        if through {
+        // Nor a front line that lies in the street (a parcel drawn to the road's middle).
+        let in_street = (0..=(len / 0.5) as usize).any(|k| {
+            let p = lerp(k as f32 * 0.5);
+            m.roads.iter().chain(m.alleys.iter()).any(|w| sim::map::dist_to_way(p, w) <= w.width * 0.5 + 0.3)
+        });
+        if through || in_street {
             continue;
         }
         let already = m.fences.iter().chain(added.iter().map(|(f, _)| f)).any(|f: &Fence| f.points.windows(2).any(|w| sim::map::dist_seg(lerp(len * 0.5), w[0], w[1]) < 0.3));
@@ -250,15 +93,15 @@ pub fn front_boundaries_with(m: &mut MapData, seed: u64, lidar: Option<&crate::l
             continue;
         }
         let (mat, h) = match lidar {
-            Some(g) => match crate::fill::lidar_line(g, a, c) {
+            Some(e) => match e.seen(li, a, c) {
                 None => continue,
-                Some(l) if l.hedge || !l.thin => (FenceMaterial::Hedge, l.height.clamp(0.8, 2.4)),
-                Some(l) => (mat, l.height.clamp(0.8, 2.4)),
+                Some((h, true)) => (FenceMaterial::Hedge, h.clamp(0.8, 2.4)),
+                Some((h, false)) => (mat, h.clamp(0.8, 2.4)),
             },
             None => (mat, h),
         };
-        // One wall the front's length, with a 1.1 m gate opening where the path runs.
-        // Most gates are shut, with a gap under them; some stand open or were never hung.
+        // One wall the front's length, with a 1.1 m gate where the path runs (`OpeningKind::Gate`: a leaf on hinges).
+        // Most gates are shut, with a gap under them; some stand open.
         let shut = rng.unit_f32() < 0.6 && mat != FenceMaterial::Hedge;
         added.push((Fence::of(vec![a, c], h, mat), (sg - 0.55, sg + 0.55, shut)));
     }
@@ -276,7 +119,8 @@ pub fn front_boundaries_with(m: &mut MapData, seed: u64, lidar: Option<&crate::l
     }
     for (f, (g0, g1, shut)) in added {
         let fi = m.fences.len() as u32;
-        let (top, kind) = if shut { (GATE_GAP_CM, sim::map::OpeningKind::Hole) } else { (f.height * 100.0, sim::map::OpeningKind::Gap) };
+        // A hung gate: shut, with the gap under its leaf; or standing open, the whole height.
+        let (top, kind) = if shut { (GATE_GAP_CM, sim::map::OpeningKind::Gate) } else { (f.height * 100.0, sim::map::OpeningKind::Gate) };
         m.fences.push(f);
         m.openings.push(sim::map::Opening { fence: fi, s0: g0, s1: g1, bottom_cm: 0.0, top_cm: top, kind });
     }
@@ -491,4 +335,463 @@ pub fn alley_aprons(m: &mut MapData) -> usize {
     let n = added.len();
     m.yard_objects.extend(added);
     n
+}
+
+/// Buildings, water and the yard objects a drive never crosses, with their boxes, for the drive tests below.
+struct Obstacles {
+    polys: Vec<(Vec2, Vec2, Vec<Vec2>, usize)>,
+}
+
+impl Obstacles {
+    fn new(m: &MapData) -> Obstacles {
+        let mut polys = Vec::new();
+        for (i, b) in m.buildings.iter().enumerate() {
+            let (lo, hi) = sim::map::bbox(&b.footprint);
+            polys.push((lo, hi, b.footprint.clone(), i));
+        }
+        for a in m.areas.iter().filter(|a| a.kind == sim::map::AreaKind::Water) {
+            let (lo, hi) = sim::map::bbox(&a.polygon);
+            polys.push((lo, hi, a.polygon.clone(), usize::MAX));
+        }
+        for y in m.yard_objects.iter().filter(|y| matches!(y.kind, sim::map::YardKind::Pool | sim::map::YardKind::HotTub | sim::map::YardKind::Deck | sim::map::YardKind::Porch | sim::map::YardKind::Greenhouse)) {
+            let (lo, hi) = sim::map::bbox(&y.outline);
+            polys.push((lo, hi, y.outline.clone(), usize::MAX));
+        }
+        Obstacles { polys }
+    }
+    /// Whether `p` is inside something solid other than building `skip`.
+    fn hit(&self, p: Vec2, skip: usize) -> bool {
+        self.polys.iter().any(|(lo, hi, o, i)| *i != skip && p.x >= lo.x && p.y >= lo.y && p.x <= hi.x && p.y <= hi.y && point_in_polygon(p, o))
+    }
+}
+
+/// How far from `p` along `dir` (unit) a strip `width` wide runs clear of everything solid (but building `skip`) to a
+/// carriageway or alley: `None` when something is in the way within `max` metres.
+fn reach_street(m: &MapData, obs: &Obstacles, p: Vec2, dir: Vec2, width: f32, skip: usize, max: f32) -> Option<f32> {
+    let side = Vec2::new(-dir.y, dir.x);
+    let mut d = 0.3;
+    while d < max {
+        let c = Vec2::new(p.x + dir.x * d, p.y + dir.y * d);
+        if m.roads.iter().any(|w| sim::map::dist_to_way(c, w) <= w.width * 0.5 + 0.1) || m.alleys.iter().any(|w| sim::map::dist_to_way(c, w) <= w.width * 0.5 + 0.1) {
+            return Some(d);
+        }
+        for k in [-0.5f32, 0.0, 0.5] {
+            let q = Vec2::new(c.x + side.x * width * k, c.y + side.y * width * k);
+            if !(q.x > 0.3 && q.y > 0.3 && q.x < m.width - 0.3 && q.y < m.height - 0.3) || obs.hit(q, skip) {
+                return None;
+            }
+        }
+        d += 0.3;
+    }
+    None
+}
+
+/// The ends of a drive along its long axis and its width across: (end a, end b, width).
+fn drive_ends(o: &[Vec2]) -> (Vec2, Vec2, f32) {
+    let n = o.len();
+    let ax = (0..n)
+        .map(|i| (o[i], o[(i + 1) % n]))
+        .max_by(|a, b| (a.1.x - a.0.x).hypot(a.1.y - a.0.y).total_cmp(&(b.1.x - b.0.x).hypot(b.1.y - b.0.y)))
+        .map_or(Vec2::new(1.0, 0.0), |(a, b)| unit(a, b));
+    let side = Vec2::new(-ax.y, ax.x);
+    let p0 = o[0];
+    let (mut s0, mut s1, mut t0, mut t1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+    for p in o {
+        let (s, t) = ((p.x - p0.x) * ax.x + (p.y - p0.y) * ax.y, (p.x - p0.x) * side.x + (p.y - p0.y) * side.y);
+        s0 = s0.min(s);
+        s1 = s1.max(s);
+        t0 = t0.min(t);
+        t1 = t1.max(t);
+    }
+    let tm = (t0 + t1) * 0.5;
+    let at = |s: f32| Vec2::new(p0.x + ax.x * s + side.x * tm, p0.y + ax.y * s + side.y * tm);
+    (at(s0), at(s1), t1 - t0)
+}
+
+fn unit(from: Vec2, to: Vec2) -> Vec2 {
+    let l = (to.x - from.x).hypot(to.y - from.y).max(1e-6);
+    Vec2::new((to.x - from.x) / l, (to.y - from.y) / l)
+}
+
+fn on_street(m: &MapData, p: Vec2, slack: f32) -> bool {
+    m.roads.iter().any(|w| sim::map::dist_to_way(p, w) <= w.outer_half() + slack) || m.alleys.iter().any(|w| sim::map::dist_to_way(p, w) <= w.width * 0.5 + slack)
+}
+
+fn strip(a: Vec2, dir: Vec2, len: f32, width: f32) -> Vec<Vec2> {
+    let side = Vec2::new(-dir.y * width * 0.5, dir.x * width * 0.5);
+    let b = Vec2::new(a.x + dir.x * len, a.y + dir.y * len);
+    vec![Vec2::new(a.x + side.x, a.y + side.y), Vec2::new(b.x + side.x, b.y + side.y), Vec2::new(b.x - side.x, b.y - side.y), Vec2::new(a.x - side.x, a.y - side.y)]
+}
+
+fn nearest_carriageway(m: &MapData, p: Vec2) -> Option<Vec2> {
+    let mut best: Option<(f32, Vec2)> = None;
+    for w in m.roads.iter().chain(m.alleys.iter()) {
+        for s in w.points.windows(2) {
+            let (dx, dy) = (s[1].x - s[0].x, s[1].y - s[0].y);
+            let l2 = (dx * dx + dy * dy).max(1e-9);
+            let t = (((p.x - s[0].x) * dx + (p.y - s[0].y) * dy) / l2).clamp(0.0, 1.0);
+            let q = Vec2::new(s[0].x + dx * t, s[0].y + dy * t);
+            let d = (q.x - p.x).hypot(q.y - p.y) - w.width * 0.5;
+            if best.is_none_or(|b| d < b.0) {
+                best = Some((d, q));
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// Drives that stop short of the street (a photo drive ending at the lot line, under trees, or at a sidewalk the
+/// photo could not tell apart) are carried on to the carriageway or alley: straight on out of the drive or straight
+/// to the nearest carriageway, at the drive's width (2.6-3.5 m), where nothing solid is in the way within 20 m; else
+/// round what is in the way from the end nearer a street, within 30 m. A car then never crosses lawn to reach its
+/// drive. Returns how many were joined.
+pub fn connect_drives(m: &mut MapData) -> usize {
+    let obs = Obstacles::new(m);
+    let mut added = Vec::new();
+    let mut grid: Option<DriveGrid> = None;
+    for y in m.yard_objects.iter().filter(|y| y.kind == sim::map::YardKind::Driveway) {
+        let (a, b, w) = drive_ends(&y.outline);
+        if on_street(m, a, 0.5) || on_street(m, b, 0.5) || y.outline.iter().any(|p| on_street(m, *p, 0.3)) {
+            continue;
+        }
+        let width = w.clamp(2.6, 3.5);
+        let mut best: Option<(f32, Vec2, Vec2)> = None;
+        for (end, other) in [(a, b), (b, a)] {
+            let mut tries = vec![unit(other, end)];
+            if let Some(q) = nearest_carriageway(m, end) {
+                tries.push(unit(end, q));
+            }
+            for dir in tries {
+                if let Some(d) = reach_street(m, &obs, end, dir, width, usize::MAX, 20.0) {
+                    if best.is_none_or(|bb| d < bb.0) {
+                        best = Some((d, end, dir));
+                    }
+                }
+            }
+        }
+        if let Some((d, end, dir)) = best {
+            added.push(sim::map::YardObject { kind: sim::map::YardKind::Driveway, outline: strip(end, dir, d + 0.2, width), height_m: sim::map::YardKind::Driveway.default_height_m(), source: sim::map::Source::Generated });
+        } else {
+            // Round what is in the way, from the end nearer a street.
+            let grid = grid.get_or_insert_with(|| DriveGrid::new(m, 1.3));
+            let near = |p: Vec2| nearest_carriageway(m, p).map_or(f32::MAX, |q| (q.x - p.x).hypot(q.y - p.y));
+            let end = if near(a) <= near(b) { a } else { b };
+            if let Some(route) = grid.route(end, 30.0) {
+                added.extend(drive_strips(&route, 2.6));
+            }
+        }
+    }
+    let n = added.len();
+    clamp_to_map(m, &mut added);
+    m.yard_objects.extend(added);
+    n
+}
+
+/// Keep new drives' corners on the map (a drive to a street at the map's edge).
+fn clamp_to_map(m: &MapData, drives: &mut [sim::map::YardObject]) {
+    for y in drives.iter_mut() {
+        for p in y.outline.iter_mut() {
+            p.x = p.x.clamp(0.05, m.width - 0.05);
+            p.y = p.y.clamp(0.05, m.height - 0.05);
+        }
+    }
+}
+
+/// A drive for every garage of [`MIN_GARAGE_M2`] or more: one that no drive touches gets the shortest drive (2.6 m
+/// wide) from one of its walls (2 m or longer: a garage in a row is one car wide) to a street or alley, round
+/// whatever is solid in the way (a garage behind the house gets its drive alongside the house), within 150 m. A garage the fill made (index `generated_from` on) that no drive
+/// can reach becomes a garden shed. Runs after the fill (whose back garages get their drives here) and before the
+/// fence cuts (a new drive opens the fences it crosses). Returns (drives added, garages made sheds).
+pub fn garage_drives(m: &mut MapData, generated_from: usize) -> (usize, usize) {
+    const WIDTH: f32 = 2.6;
+    let need: Vec<usize> = (0..m.buildings.len())
+        .filter(|&gi| {
+            let b = &m.buildings[gi];
+            b.kind == BuildingKind::Garage
+                && sim::map::signed_area(&b.footprint).abs() >= MIN_GARAGE_M2
+                && garage_door_of(m, b).is_none()
+        })
+        .collect();
+    if need.is_empty() {
+        return (0, 0);
+    }
+    let grid = DriveGrid::new(m, WIDTH * 0.5);
+    let mut added: Vec<sim::map::YardObject> = Vec::new();
+    let mut to_shed = Vec::new();
+    for gi in need {
+        let fp = m.buildings[gi].footprint.clone();
+        let sgn = if sim::map::signed_area(&fp) >= 0.0 { 1.0 } else { -1.0 };
+        let n = fp.len();
+        let mut best: Option<(f32, Vec<Vec2>)> = None;
+        for i in 0..n {
+            let (a, b) = (fp[i], fp[(i + 1) % n]);
+            let len = (b.x - a.x).hypot(b.y - a.y);
+            if len < 2.0 {
+                continue;
+            }
+            let out = Vec2::new((b.y - a.y) / len * sgn, -(b.x - a.x) / len * sgn);
+            let mid = Vec2::new((a.x + b.x) * 0.5 + out.x * 0.05, (a.y + b.y) * 0.5 + out.y * 0.05);
+            // Out of the door onto an apron clear of the drive's sides (a garage in a row has its neighbours close
+            // either side of its door: the car squeezes straight out between them first), then the drive.
+            let start = Vec2::new(mid.x + out.x * 0.2, mid.y + out.y * 0.2);
+            for d in [WIDTH * 0.5 + 0.5, 3.0, 4.5, 6.0] {
+                let apron = Vec2::new(mid.x + out.x * d, mid.y + out.y * d);
+                if !grid.squeeze(start, apron) {
+                    break;
+                }
+                if let Some(route) = grid.route(apron, 150.0) {
+                    let mut line = vec![mid];
+                    line.extend(route);
+                    let l: f32 = line.windows(2).map(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y)).sum();
+                    if best.as_ref().is_none_or(|bb| l < bb.0) {
+                        best = Some((l, line));
+                    }
+                    break;
+                }
+            }
+        }
+        match best {
+            Some((_, line)) => added.extend(drive_strips(&line, WIDTH)),
+            None if gi >= generated_from => to_shed.push(gi),
+            None => {}
+        }
+    }
+    for &gi in &to_shed {
+        m.buildings[gi].kind = BuildingKind::Shed;
+        m.buildings[gi].height = m.buildings[gi].height.min(2.6);
+    }
+    let n = added.len();
+    clamp_to_map(m, &mut added);
+    m.yard_objects.extend(added);
+    (n, to_shed.len())
+}
+
+/// The door of a garage: on the wall that opens onto its drive (the most of the ground before it on the drive),
+/// else onto the alley or street it stands on, else `None` (the interior then takes the wall nearest a road).
+pub fn garage_door_of(m: &MapData, b: &sim::map::Building) -> Option<sim::map::Door> {
+    let fp = &b.footprint;
+    let n = fp.len();
+    if n < 3 {
+        return None;
+    }
+    let sgn = if sim::map::signed_area(fp) >= 0.0 { 1.0 } else { -1.0 };
+    let (flo, fhi) = sim::map::bbox(fp);
+    let drives: Vec<&Vec<Vec2>> = m
+        .yard_objects
+        .iter()
+        .filter(|y| y.kind == sim::map::YardKind::Driveway)
+        .filter(|y| {
+            let (lo, hi) = sim::map::bbox(&y.outline);
+            lo.x <= fhi.x + 2.0 && hi.x >= flo.x - 2.0 && lo.y <= fhi.y + 2.0 && hi.y >= flo.y - 2.0
+        })
+        .map(|y| &y.outline)
+        .collect();
+    let mut best: Option<(f32, usize)> = None;
+    for i in 0..n {
+        let (a, q) = (fp[i], fp[(i + 1) % n]);
+        let len = (q.x - a.x).hypot(q.y - a.y);
+        if len < 2.0 {
+            continue;
+        }
+        let out = Vec2::new((q.y - a.y) / len * sgn, -(q.x - a.x) / len * sgn);
+        let probe = |t: f32, d: f32| Vec2::new(a.x + (q.x - a.x) * t + out.x * d, a.y + (q.y - a.y) * t + out.y * d);
+        // The ground right in front of the door's middle must be drive (or street); the rest of the wall's front
+        // counts toward which wall it is.
+        let ground = |p: Vec2| if drives.iter().any(|o| point_in_polygon(p, o)) { 2.0 } else if on_street(m, p, 0.0) { 1.0 } else { 0.0 };
+        if ground(probe(0.5, 0.6)) == 0.0 || ground(probe(0.5, 1.5)) == 0.0 {
+            continue;
+        }
+        let mut score = 0.0;
+        for t in [0.3f32, 0.5, 0.7] {
+            for d in [0.6f32, 1.5] {
+                score += ground(probe(t, d));
+            }
+        }
+        if score > 0.0 && best.is_none_or(|bb| score > bb.0) {
+            best = Some((score, i));
+        }
+    }
+    let (_, e) = best?;
+    let (a, q) = (fp[e], fp[(e + 1) % n]);
+    let len = (q.x - a.x).hypot(q.y - a.y);
+    let along = Vec2::new((q.x - a.x) / len, (q.y - a.y) / len);
+    Some(sim::map::Door { edge: e, at: Vec2::new((a.x + q.x) * 0.5, (a.y + q.y) * 0.5), along, out: Vec2::new(along.y * sgn, -along.x * sgn), wall_len: len })
+}
+
+/// A garage smaller than this (m2) holds no car: a garden store mapped as a garage.
+pub const MIN_GARAGE_M2: f32 = 12.0;
+
+/// Where a drive may run, on a 0.5 m raster: everything solid (buildings, water, pools, decks, porches, greenhouses)
+/// grown by half a drive's width is closed; carriageways and alleys are the goal.
+struct DriveGrid {
+    w: i32,
+    h: i32,
+    /// What is solid itself, and what is solid grown by half a drive.
+    solid: Vec<bool>,
+    closed: Vec<bool>,
+    goal: Vec<bool>,
+}
+
+const DG: f32 = 0.5;
+
+impl DriveGrid {
+    fn new(m: &MapData, half_width: f32) -> DriveGrid {
+        let (w, h) = ((m.width / DG).ceil() as i32, (m.height / DG).ceil() as i32);
+        let mut solid = vec![false; (w * h) as usize];
+        let mut goal = vec![false; (w * h) as usize];
+        let stamp = |v: &mut Vec<bool>, lo: Vec2, hi: Vec2, f: &dyn Fn(Vec2) -> bool| {
+            for y in ((lo.y / DG).floor() as i32).max(0)..=((hi.y / DG).ceil() as i32).min(h - 1) {
+                for x in ((lo.x / DG).floor() as i32).max(0)..=((hi.x / DG).ceil() as i32).min(w - 1) {
+                    let c = Vec2::new((x as f32 + 0.5) * DG, (y as f32 + 0.5) * DG);
+                    if f(c) {
+                        v[(y * w + x) as usize] = true;
+                    }
+                }
+            }
+        };
+        let obs = Obstacles::new(m);
+        for (lo, hi, o, _) in &obs.polys {
+            stamp(&mut solid, *lo, *hi, &|c| point_in_polygon(c, o));
+        }
+        for way in m.roads.iter().chain(m.alleys.iter()) {
+            let r = way.width * 0.5 + 0.2;
+            for s in way.points.windows(2) {
+                let lo = Vec2::new(s[0].x.min(s[1].x) - r, s[0].y.min(s[1].y) - r);
+                let hi = Vec2::new(s[0].x.max(s[1].x) + r, s[0].y.max(s[1].y) + r);
+                stamp(&mut goal, lo, hi, &|c| sim::map::dist_seg(c, s[0], s[1]) <= r);
+            }
+        }
+        // Grow the solid by half a drive's width (a disc of cells).
+        let k = (half_width / DG).ceil() as i32;
+        let mut closed = solid.clone();
+        for y in 0..h {
+            for x in 0..w {
+                if !solid[(y * w + x) as usize] {
+                    continue;
+                }
+                for dy in -k..=k {
+                    for dx in -k..=k {
+                        let (nx, ny) = (x + dx, y + dy);
+                        if nx >= 0 && ny >= 0 && nx < w && ny < h && ((dx * dx + dy * dy) as f32) * DG * DG <= half_width * half_width {
+                            closed[(ny * w + nx) as usize] = true;
+                        }
+                    }
+                }
+            }
+        }
+        DriveGrid { w, h, solid, closed, goal }
+    }
+
+    fn cell(&self, p: Vec2) -> Option<(i32, i32)> {
+        let (x, y) = ((p.x / DG).floor() as i32, (p.y / DG).floor() as i32);
+        (x >= 0 && y >= 0 && x < self.w && y < self.h).then_some((x, y))
+    }
+
+    fn centre(&self, c: (i32, i32)) -> Vec2 {
+        Vec2::new((c.0 as f32 + 0.5) * DG, (c.1 as f32 + 0.5) * DG)
+    }
+
+    /// The shortest way for a drive from `from` to a carriageway or alley within `max` metres: the cells' centres,
+    /// thinned to the corners, from `from` to the street.
+    fn route(&self, from: Vec2, max: f32) -> Option<Vec<Vec2>> {
+        use std::cmp::Reverse;
+        use std::collections::BinaryHeap;
+        let start = self.cell(from)?;
+        let idx = |c: (i32, i32)| (c.1 * self.w + c.0) as usize;
+        if self.closed[idx(start)] {
+            return None;
+        }
+        let lim = (max / DG) as i32;
+        let (x0, y0) = (start.0 - lim, start.1 - lim);
+        let side = 2 * lim + 1;
+        let li = |c: (i32, i32)| ((c.1 - y0) * side + (c.0 - x0)) as usize;
+        let mut dist = vec![u32::MAX; (side * side) as usize];
+        let mut prev = vec![u32::MAX; (side * side) as usize];
+        let mut heap = BinaryHeap::new();
+        dist[li(start)] = 0;
+        heap.push(Reverse((0u32, start.0, start.1)));
+        let mut end = None;
+        while let Some(Reverse((d, x, y))) = heap.pop() {
+            if d > dist[li((x, y))] {
+                continue;
+            }
+            if self.goal[idx((x, y))] {
+                end = Some((x, y));
+                break;
+            }
+            if d > (max / DG) as u32 * 10 {
+                break;
+            }
+            for (dx, dy, c) in [(1, 0, 10), (-1, 0, 10), (0, 1, 10), (0, -1, 10), (1, 1, 14), (1, -1, 14), (-1, 1, 14), (-1, -1, 14)] {
+                let (nx, ny) = (x + dx, y + dy);
+                if nx < x0 || ny < y0 || nx >= x0 + side || ny >= y0 + side || nx < 0 || ny < 0 || nx >= self.w || ny >= self.h || self.closed[idx((nx, ny))] {
+                    continue;
+                }
+                let nd = d + c;
+                if nd < dist[li((nx, ny))] {
+                    dist[li((nx, ny))] = nd;
+                    prev[li((nx, ny))] = li((x, y)) as u32;
+                    heap.push(Reverse((nd, nx, ny)));
+                }
+            }
+        }
+        let end = end?;
+        let mut cells = vec![end];
+        let mut i = li(end);
+        while prev[i] != u32::MAX {
+            i = prev[i] as usize;
+            cells.push(((i as i32 % side) + x0, (i as i32 / side) + y0));
+        }
+        cells.reverse();
+        // Thin to the corners: keep a point only where the way can no longer be walked straight from the last kept.
+        let pts: Vec<Vec2> = cells.iter().map(|&c| self.centre(c)).collect();
+        let mut out = vec![from];
+        let mut k = 0;
+        while k + 1 < pts.len() {
+            let mut j = pts.len() - 1;
+            while j > k + 1 && !self.clear(*out.last().unwrap(), pts[j]) {
+                j -= 1;
+            }
+            out.push(pts[j]);
+            k = j;
+        }
+        Some(out)
+    }
+
+    /// Whether a car (1.8 m wide) gets straight from `a` to `b` between what is solid.
+    fn squeeze(&self, a: Vec2, b: Vec2) -> bool {
+        let d = unit(a, b);
+        let side = Vec2::new(-d.y * 0.95, d.x * 0.95);
+        let n = ((b.x - a.x).hypot(b.y - a.y) / (DG * 0.5)).ceil().max(1.0) as usize;
+        (0..=n).all(|i| {
+            let t = i as f32 / n as f32;
+            let c = Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+            [Vec2::new(c.x + side.x, c.y + side.y), c, Vec2::new(c.x - side.x, c.y - side.y)]
+                .iter()
+                .all(|q| self.cell(*q).is_some_and(|k| !self.solid[(k.1 * self.w + k.0) as usize]))
+        })
+    }
+
+    fn clear(&self, a: Vec2, b: Vec2) -> bool {
+        let n = ((b.x - a.x).hypot(b.y - a.y) / (DG * 0.5)).ceil().max(1.0) as usize;
+        (0..=n).all(|i| {
+            let t = i as f32 / n as f32;
+            self.cell(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)).is_some_and(|c| !self.closed[(c.1 * self.w + c.0) as usize])
+        })
+    }
+}
+
+/// A drive along `line` (`width` wide): a strip per leg, each carried half a width past its ends so the corners fill.
+fn drive_strips(line: &[Vec2], width: f32) -> Vec<sim::map::YardObject> {
+    line.windows(2)
+        .filter(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y) > 0.05)
+        .enumerate()
+        .map(|(k, w)| {
+            let dir = unit(w[0], w[1]);
+            let lead = if k == 0 { 0.0 } else { width * 0.5 };
+            let start = Vec2::new(w[0].x - dir.x * lead, w[0].y - dir.y * lead);
+            let len = (w[1].x - w[0].x).hypot(w[1].y - w[0].y) + lead + width * 0.5;
+            sim::map::YardObject { kind: sim::map::YardKind::Driveway, outline: strip(start, dir, len, width), height_m: sim::map::YardKind::Driveway.default_height_m(), source: sim::map::Source::Generated }
+        })
+        .collect()
 }

@@ -2,7 +2,7 @@
 //! time (a time zone and summer time guessed from where the place is: good to a quarter of an hour in North America,
 //! Europe and Australasia, which is what the people's routines need).
 
-use sim::town::{Calendar, Daylight, Season};
+use sim::humans::{Calendar, Daylight, Season};
 
 /// A local date and time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

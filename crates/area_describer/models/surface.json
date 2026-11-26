@@ -1,0 +1,95 @@
+{
+ "widths": [
+  16,
+  32,
+  48,
+  64
+ ],
+ "in": 9,
+ "classes": [
+  "paved",
+  "pervious",
+  "water",
+  "bare"
+ ],
+ "input": "x / 255 - 0.5",
+ "layers": [
+  {
+   "cin": 9,
+   "cout": 16,
+   "k": 3
+  },
+  {
+   "cin": 16,
+   "cout": 16,
+   "k": 3
+  },
+  {
+   "cin": 16,
+   "cout": 32,
+   "k": 3
+  },
+  {
+   "cin": 32,
+   "cout": 32,
+   "k": 3
+  },
+  {
+   "cin": 32,
+   "cout": 48,
+   "k": 3
+  },
+  {
+   "cin": 48,
+   "cout": 48,
+   "k": 3
+  },
+  {
+   "cin": 48,
+   "cout": 64,
+   "k": 3
+  },
+  {
+   "cin": 64,
+   "cout": 64,
+   "k": 3
+  },
+  {
+   "cin": 112,
+   "cout": 48,
+   "k": 3
+  },
+  {
+   "cin": 48,
+   "cout": 48,
+   "k": 3
+  },
+  {
+   "cin": 80,
+   "cout": 32,
+   "k": 3
+  },
+  {
+   "cin": 32,
+   "cout": 32,
+   "k": 3
+  },
+  {
+   "cin": 48,
+   "cout": 16,
+   "k": 3
+  },
+  {
+   "cin": 16,
+   "cout": 16,
+   "k": 3
+  },
+  {
+   "cin": 16,
+   "cout": 4,
+   "k": 1
+  }
+ ],
+ "floats": 227668,
+ "trained": "tools/property/describer_surface.py"
+}

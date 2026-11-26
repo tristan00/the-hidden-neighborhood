@@ -1,8 +1,7 @@
 //! `urban_life`: the Bevy client. Drives the deterministic sim at a fixed 20 Hz, renders its
 //! state, sends player `Command`s and records the action log (written on quit).
-//! See ARCHITECTURE.md ("Client plugin pattern").
 //!
-//! Usage: urban_life [--seed N] [--species NAME] [--map NAME] [--log PATH]
+//! Usage: urban_life [--seed N] [--species NAME] [--map NAME|latlon:LAT,LON] [--log PATH]
 //!                   [--place preset:NAME|latlon:LAT,LON] [--cache-dir DIR] [--replay LOG] [--menu]
 //!                   [--sandbox [--animal NAME] [--script course|walk|run|sneak|jump|climb|balance|probe [--spot X,Y[@DEG[/DEG...]]]...] [--reach] [--free-cam] [--cam-pitch DEG] [--cam-eye M] [--cam-yaw DEG] [--style ID] [--view gap|hole|pipe|roofgap|garden|street] [--debug] [--size METRES] [--bbox S,W,N,E] [--at X,Y] [--heading DEG]]
 //!                   [--menu-script STEPS]
@@ -37,6 +36,7 @@ mod sandbox;
 mod scene;
 mod session;
 mod shots;
+mod sign_labels;
 mod synth;
 mod views;
 mod ui;
@@ -77,7 +77,7 @@ pub struct Settings {
     /// Open the overhead blueprint view (at start, or just before the `--screenshot` picture).
     pub overhead: bool,
     /// A place chosen in the menu (or `--place`): the map is built from it with `seed` as fill seed.
-    pub place: Option<mapgen::place::PlaceSpec>,
+    pub place: Option<place::PlaceSpec>,
     /// Where cached Overpass / Nominatim answers live.
     pub cache_dir: PathBuf,
     /// Replay this saved action log instead of playing.
@@ -141,9 +141,9 @@ pub struct Settings {
     pub menu_script: Option<String>,
     /// `--dev-level NAME`: a dev level (see `devlevel.rs`), built for `--place latlon:LAT,LON`.
     pub dev_level: Option<String>,
-    /// Dev level: local date and time at the start (`--when "2026-05-16 14:00"`), how many people (`--residents`).
+    /// Dev level: local date and time at the start (`--when "2026-05-16 14:00"`); at most how many people (`--residents N`; default: a household in every home).
     pub when: Option<String>,
-    pub residents: usize,
+    pub residents_cap: Option<usize>,
     /// Whether `--size` was given (dev levels default to 300 m).
     pub size_given: bool,
 }
@@ -169,7 +169,7 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         gallery: false,
         overhead: false,
         place: None,
-        cache_dir: mapgen::cache_dir(),
+        cache_dir: area_describer::cache_dir(),
         replay: None,
         ready_file: None,
         menu: false,
@@ -200,7 +200,7 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         menu_script: None,
         dev_level: None,
         when: None,
-        residents: 5,
+        residents_cap: None,
         size_given: false,
     };
     let mut it = it.peekable();
@@ -233,7 +233,7 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
                 }
                 s.hour = Some(h);
             }
-            "--place" => s.place = Some(mapgen::place::PlaceSpec::parse(&val("--place")?)?),
+            "--place" => s.place = Some(place::PlaceSpec::parse(&val("--place")?)?),
             "--cache-dir" => s.cache_dir = PathBuf::from(val("--cache-dir")?),
             "--replay" => s.replay = Some(PathBuf::from(val("--replay")?)),
             "--ready-file" => s.ready_file = Some(PathBuf::from(val("--ready-file")?)),
@@ -304,7 +304,7 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
                 s.sandbox = true;
             }
             "--when" => s.when = Some(val("--when")?),
-            "--residents" => s.residents = val("--residents")?.parse().map_err(|_| "bad --residents")?,
+            "--residents" => s.residents_cap = Some(val("--residents")?.parse().map_err(|_| "bad --residents")?),
             "--script" if s.dev_level.is_some() => {
                 let v = val("--script")?;
                 if !devlevel::script::NAMES.contains(&v.as_str()) {
@@ -347,8 +347,8 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
             "--size" => {
                 s.size_given = true;
                 s.size = val("--size")?.parse().map_err(|_| "bad --size")?;
-                if !(mapgen::MIN_SIZE_M as f32..=mapgen::MAX_SIZE_M as f32).contains(&s.size) {
-                    return Err(format!("--size must be {}..{} metres", mapgen::MIN_SIZE_M, mapgen::MAX_SIZE_M));
+                if !(area_describer::MIN_SIZE_M as f32..=area_describer::MAX_SIZE_M as f32).contains(&s.size) {
+                    return Err(format!("--size must be {}..{} metres", area_describer::MIN_SIZE_M, area_describer::MAX_SIZE_M));
                 }
             }
             "--gallery" => s.gallery = true,
@@ -486,6 +486,7 @@ fn main() -> ExitCode {
             ui::UiPlugin,
             feel::FeelPlugin,
             audio::AudioFeelPlugin,
+            sign_labels::SignLabelsPlugin,
         ))
         .init_resource::<FrameStats>()
         .add_systems(Update, (quit_after_timer, record_frame_time, signal_ready))

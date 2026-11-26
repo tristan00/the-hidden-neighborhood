@@ -1,7 +1,7 @@
 //! Late-game sabotage: harmless schemes that wear down each household's tolerance until it sells up and
 //! leaves, empty homes that overgrow into dens and territory, human counter-escalation (pest-control
 //! sweeps, the neighbourhood meeting) and the final takeover of the last holdouts. Spec:
-//! `docs/tasks/sabotage.md`.
+//! `crates/sim/README.md`.
 //!
 //! **Nothing here ever hurts a person or a pet.** Every action only spends *tolerance* (a household's patience)
 //! or leaves repairable nuisance behind; sweeps and meetings only restore patience, repair and raise vigilance.
@@ -361,7 +361,24 @@ impl SabotageState {
         if self.takeover == Takeover::Won {
             return Err(bad("sabotage: the neighbourhood has already been taken over".into()));
         }
+        // Not in front of them: refused while anyone of the household out of doors is aware of you.
+        let watched = humans.humans.iter().filter(|p| p.household == i && p.presence == crate::humans::Presence::Outside).any(|p| p.mind.awareness_of(shared.player) >= crate::humans::NOTICE);
+        if watched {
+            return Err(bad(format!("sabotage: someone at household {household} is watching you")));
+        }
         Ok(())
+    }
+
+    /// How loud the sabotage is (radius, metres): gnawing is quiet, a nest in the attic or noise in the night is
+    /// not. Anyone in earshot comes to look.
+    pub fn noise_m(kind: SabotageKind) -> f32 {
+        match kind {
+            SabotageKind::GnawLights | SabotageKind::GnawWiring => 3.0,
+            SabotageKind::AtticNest => 6.0,
+            SabotageKind::UndermineFence | SabotageKind::DigLawn => 5.0,
+            SabotageKind::BlockDrain | SabotageKind::SpoilDelivery => 4.0,
+            SabotageKind::NightNoise => 20.0,
+        }
     }
 
     /// Validate `Command::Takeover` without changing anything.

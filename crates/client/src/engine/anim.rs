@@ -2,7 +2,7 @@
 //! says what the creature is doing with a [`LocoIntent`]; an [`Animator`] turns that into pose parameters
 //! ([`Locomotion`]); `models::animate_creatures` turns those into limb rotations.
 //!
-//! The states mirror the traversal design (`docs/sandbox/traversal.md` 7.2): `Mode::{Ground, Climbing,
+//! The states mirror the traversal design (`crates/traverse/README.md`): `Mode::{Ground, Climbing,
 //! Airborne, Recovering}`, plus the link kinds that need their own pose (`Squeeze`, `Drop`). A new animation
 //! (a climb cycle, a glTF clip player) is one `Animator` impl attached with [`Animation`]; nothing else changes.
 
@@ -159,4 +159,37 @@ pub fn drive_animation(
             None => default_animator.apply(&input, &mut pose),
         }
     }
+}
+
+/// What a sim body is doing, as the animation interface takes it: the same rule for every animal the sim moves (the
+/// crew, the squad; the player's animal adds its own extras in `sandbox::animate_player`).
+pub fn intent_of_body(d: &sim::motion::Driver) -> LocoIntent {
+    use sim::motion::Mode;
+    let mut li = LocoIntent::default();
+    let (state, speed) = match d.body.mode {
+        Mode::Climbing { speed, .. } => {
+            li.surface = crate::engine::gait::Surface::Wall { dist: 0.2 };
+            (LocoState::Climb, speed)
+        }
+        Mode::Airborne { vel, .. } => {
+            li.vz = vel.z;
+            li.vh = vel.x.hypot(vel.y);
+            (LocoState::Airborne, d.speed)
+        }
+        Mode::Recovering { left_s } => {
+            li.progress = (left_s / 0.8).clamp(0.0, 1.0);
+            (LocoState::Recovering, 0.0)
+        }
+        Mode::Ground if d.squeezing => (LocoState::Squeeze, d.speed),
+        Mode::Ground => match d.windup {
+            Some((el, len)) => {
+                li.progress = (el / len.max(1e-3)).clamp(0.0, 1.0);
+                (LocoState::Anticipate, d.speed)
+            }
+            None => (LocoState::ground(d.gait, d.speed), d.speed),
+        },
+    };
+    li.state = state;
+    li.speed = speed;
+    li
 }

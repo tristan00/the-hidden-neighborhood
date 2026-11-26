@@ -44,7 +44,7 @@ use crate::ui::style::{panel, panel_border, text, INK, INK_DIM, PANEL_BG, SMALL_
 use crate::Settings;
 
 /// Side of the sandbox map when `--size` is not given, metres. The largest size in 200..800 m that met the
-/// budget in `docs/sandbox/audit.md` (cold load, p99 frame time, 60 s survival); `default_size_is_the_audited_one`
+/// budget in `crates/traverse/README.md` (cold load, p99 frame time, 60 s survival); `default_size_is_the_audited_one`
 /// pins it.
 pub const DEFAULT_MAP_SIZE_M: f32 = 800.0;
 
@@ -61,8 +61,6 @@ const OVERHEAD_PITCH: f32 = 1.5;
 /// The highest step the 2D controller climbs without a traverse move: a door step (14 cm), kerb (14 cm) or deck (30 cm)
 /// yes; a fence top or a wall no. Measured against the surface under the animal's body and its four probes.
 pub const MAX_STEP_UP: f32 = 0.35;
-/// Feet may hang this far above the surface (never below it).
-pub const FEET_TOLERANCE_M: f32 = 0.02;
 const FREE_SPEED: f32 = 6.0;
 /// Where the free camera starts: this far behind the animal and this high, looking down at it, so
 /// switching it on visibly lifts the view off the follow orbit into a fly-over.
@@ -335,9 +333,9 @@ pub fn run(mut settings: Settings, resolution: bevy::window::WindowResolution) -
     let built = match settings.bbox {
         Some(b) => {
             println!("sandbox: bbox {:.6},{:.6},{:.6},{:.6}", b.0, b.1, b.2, b.3);
-            mapgen::load_area(b, mapgen::fill::DEFAULT_SEED, &settings.cache_dir)
+            place::in_box(b, mapgen::DEFAULT_SEED, &settings.cache_dir)
         }
-        None => mapgen::load_bundled_sized(&settings.map, mapgen::fill::DEFAULT_SEED, settings.size as f64, &settings.cache_dir),
+        None => place::load_sized(&settings.map, mapgen::DEFAULT_SEED, settings.size as f64, &settings.cache_dir),
     };
     let mut map = match built {
         Ok(m) => m,
@@ -367,7 +365,7 @@ pub fn run(mut settings: Settings, resolution: bevy::window::WindowResolution) -
     }
     // Store doors stand open while the store is open (a Wednesday, at the hour the sandbox shows).
     let hour = settings.hour.unwrap_or(crate::lighting::DEFAULT_HOUR);
-    mapgen::brands::apply_hours(&mut map, 2, (hour * 60.0) as u16);
+    mapgen::stores::apply_hours(&mut map, 2, (hour * 60.0) as u16);
     map.build_index();
     println!("sandbox: map {:.0} m built in {:.0} ms", map.width, started.elapsed().as_secs_f64() * 1000.0);
     if let Some(name) = settings.view.clone() {
@@ -419,7 +417,7 @@ pub fn run(mut settings: Settings, resolution: bevy::window::WindowResolution) -
 pub(crate) fn configure(app: &mut App, map: MapData, settings: Settings) {
     app.insert_resource(SandboxMap(map))
         .insert_resource(settings)
-        .add_plugins((engine::EnginePlugin, crate::lighting::LightingPlugin, SandboxPlugin, crate::reach_view::ReachViewPlugin))
+        .add_plugins((engine::EnginePlugin, crate::lighting::LightingPlugin, SandboxPlugin, crate::reach_view::ReachViewPlugin, crate::sign_labels::SignLabelsPlugin))
         .init_resource::<crate::FrameStats>()
         .add_systems(
             Update,
@@ -874,13 +872,11 @@ pub fn drive_player(
             (_, Some(s)) if scripted => s.script.input(&mut driver, TICK),
             _ => Some(Input { jump: std::mem::take(&mut *jump), ..typed }),
         };
-        let mut input = input.unwrap_or_default();
-        if let Some(dw) = dev.as_mut() {
-            input = dw.player_input(&mut driver, input, TICK);
-        }
-        driver.tick(input, TICK);
-        if let Some(dw) = dev.as_mut() {
-            dw.after_tick(&driver, TICK);
+        let input = input.unwrap_or_default();
+        match dev.as_mut() {
+            // A dev level runs the one sim: it moves the player's body (and everything else).
+            Some(dw) => dw.tick(&mut driver, input),
+            None => driver.tick(input, TICK),
         }
     }
     for line in driver.take_new_lines() {

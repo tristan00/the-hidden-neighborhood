@@ -1,4 +1,4 @@
-# Run every sandbox graphics-audit repro (docs/sandbox/audit.md) and check it: under 60 s, exit code 0, zero
+# Run every sandbox graphics repro and check it: under 60 s, exit code 0, zero
 # below-surface warnings. Each run saves its screenshot as <Out>/<name>-<Tag>.png (default tag "after").
 # Usage: pwsh tools/repro_bugs.ps1 [-Exe target/release/urban_life.exe] [-Out docs/sandbox/bugs] [-Tag after]
 # Exits 1 when any repro fails its checks. `-Tag before` with an old binary regenerates the "before" shots

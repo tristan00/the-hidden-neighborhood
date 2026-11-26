@@ -12,8 +12,8 @@ fn lin(c: Color) -> LinearRgba {
 }
 
 /// How much brighter than its vertex colour a surface in daylight comes out, on top of the map tint: the sun, the sky
-/// fill, the exposure and the grade. Measured on `docs/sandbox/neighbourhood/` (a swatch authored without it renders
-/// near white). Authoring divides by it, so the picture reads as the swatch.
+/// fill, the exposure and the grade. Measured on rendered street views (a swatch authored without it renders near
+/// white). Authoring divides by it, so the picture reads as the swatch.
 pub const LIT_GAIN: f32 = 1.55;
 
 fn divide(c: LinearRgba, t: [f32; 3]) -> Color {

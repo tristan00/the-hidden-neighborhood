@@ -1,11 +1,14 @@
-﻿//! Action log: seed, species, map hash, every command with its tick, and the state hash
-//! after every tick. Plain text so it diffs and survives version changes.
+﻿//! Action log: seed, species, map hash, the people's plan (its hash, and a note saying how to make it again),
+//! every command with its tick, and the state hash after every tick. Plain text so it diffs and survives version
+//! changes.
 //!
 //! ```text
-//! urban-life-log 1
+//! urban-life-log 2
 //! seed 42
 //! species raccoon
 //! map_hash 0123456789abcdef
+//! plan_hash 0123456789abcdef
+//! plan when=2026-05-16T14:00 residents=all stage=life
 //! ticks 3
 //! c 0 move 1000 0 run
 //! c 2 skip
@@ -21,7 +24,7 @@ use crate::core::SimError;
 use crate::species::Species;
 use crate::step::Sim;
 
-pub const LOG_VERSION: u32 = 1;
+pub const LOG_VERSION: u32 = 2;
 const MAGIC: &str = "urban-life-log";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -29,6 +32,10 @@ pub struct ActionLog {
     pub seed: u64,
     pub species: Species,
     pub map_hash: u64,
+    /// The people's plan the sim was built with, and how to make it again (the caller's words: the sim only
+    /// carries it; `replay` reads it to regenerate the plan).
+    pub plan_hash: u64,
+    pub plan_note: String,
     /// `(tick, command)` in the order applied; ticks are non-decreasing.
     pub commands: Vec<(u64, Command)>,
     /// `hashes[i]` is the state hash after stepping tick `i`.
@@ -79,10 +86,12 @@ impl ActionLog {
 
     pub fn to_text(&self) -> String {
         let mut s = format!(
-            "{MAGIC} {LOG_VERSION}\nseed {}\nspecies {}\nmap_hash {:016x}\nticks {}\n",
+            "{MAGIC} {LOG_VERSION}\nseed {}\nspecies {}\nmap_hash {:016x}\nplan_hash {:016x}\nplan {}\nticks {}\n",
             self.seed,
             self.species.name(),
             self.map_hash,
+            self.plan_hash,
+            if self.plan_note.is_empty() { "-" } else { self.plan_note.as_str() },
             self.hashes.len()
         );
         for (t, c) in &self.commands {
@@ -91,6 +100,12 @@ impl ActionLog {
                     s.push_str(&format!("c {t} move {x} {y} {}\n", gait.as_str()))
                 }
                 Command::SkipToActive => s.push_str(&format!("c {t} skip\n")),
+                Command::Jump => s.push_str(&format!("c {t} jump\n")),
+                Command::Eat { thing } => s.push_str(&format!("c {t} eat {thing}\n")),
+                Command::StopEating => s.push_str(&format!("c {t} stop_eating\n")),
+                Command::Job { thing, kind } => s.push_str(&format!("c {t} job {} {thing}\n", kind.word())),
+                Command::Knock { thing } => s.push_str(&format!("c {t} knock {thing}\n")),
+                Command::Chatter => s.push_str(&format!("c {t} chatter\n")),
                 Command::Interact => s.push_str(&format!("c {t} use\n")),
                 Command::Share => s.push_str(&format!("c {t} share\n")),
                 Command::Promise => s.push_str(&format!("c {t} promise\n")),
@@ -142,6 +157,10 @@ impl ActionLog {
         let species = Species::parse(&v).ok_or_else(|| err(ln, "unknown species"))?;
         let (ln, v) = header("map_hash")?;
         let map_hash = u64::from_str_radix(&v, 16).map_err(|_| err(ln, "bad map_hash"))?;
+        let (ln, v) = header("plan_hash")?;
+        let plan_hash = u64::from_str_radix(&v, 16).map_err(|_| err(ln, "bad plan_hash"))?;
+        let (_, v) = header("plan")?;
+        let plan_note = if v == "-" { String::new() } else { v };
         let (ln, v) = header("ticks")?;
         let ticks = v.parse::<usize>().map_err(|_| err(ln, "bad tick count"))?;
 
@@ -166,6 +185,34 @@ impl ActionLog {
                     }
                     let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
                     commands.push((t, Command::SkipToActive));
+                }
+                ["c", t, word @ ("jump" | "stop_eating" | "chatter")] => {
+                    if !hashes.is_empty() {
+                        return Err(err(ln, "command after hash lines"));
+                    }
+                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
+                    commands.push((t, match *word {
+                        "jump" => Command::Jump,
+                        "stop_eating" => Command::StopEating,
+                        _ => Command::Chatter,
+                    }));
+                }
+                ["c", t, "job", kind, thing] => {
+                    if !hashes.is_empty() {
+                        return Err(err(ln, "command after hash lines"));
+                    }
+                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
+                    let thing = thing.parse::<u32>().map_err(|_| err(ln, "bad thing"))?;
+                    let kind = crate::humans::JobKind::parse(kind).ok_or_else(|| err(ln, "bad job"))?;
+                    commands.push((t, Command::Job { thing, kind }));
+                }
+                ["c", t, word @ ("eat" | "knock"), thing] => {
+                    if !hashes.is_empty() {
+                        return Err(err(ln, "command after hash lines"));
+                    }
+                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
+                    let thing = thing.parse::<u32>().map_err(|_| err(ln, "bad thing"))?;
+                    commands.push((t, if *word == "eat" { Command::Eat { thing } } else { Command::Knock { thing } }));
                 }
                 ["c", t, "use"] => {
                     if !hashes.is_empty() {
@@ -261,7 +308,7 @@ impl ActionLog {
                 hashes.len()
             )));
         }
-        let log = ActionLog { seed, species, map_hash, commands, hashes };
+        let log = ActionLog { seed, species, map_hash, plan_hash, plan_note, commands, hashes };
         log.check()?;
         Ok(log)
     }
@@ -285,6 +332,8 @@ impl Recorder {
             seed: sim.seed(),
             species,
             map_hash: sim.map_hash(),
+            plan_hash: sim.plan_hash(),
+            plan_note: String::new(),
             commands: Vec::new(),
             hashes: Vec::new(),
         };
@@ -305,6 +354,11 @@ impl Recorder {
 
     pub fn log(&self) -> &ActionLog {
         &self.log
+    }
+
+    /// Say how the plan was made, so a replay can make it again (`replay` reads it).
+    pub fn set_plan_note(&mut self, note: &str) {
+        self.log.plan_note = note.split_whitespace().collect::<Vec<_>>().join(" ");
     }
 
     pub fn finish(self) -> (Sim, ActionLog) {

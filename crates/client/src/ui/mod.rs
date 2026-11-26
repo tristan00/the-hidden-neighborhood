@@ -1,6 +1,6 @@
 //! Per-feature UI. Each feature owns one file in this folder and exposes one `Plugin`;
 //! `UiPlugin` just registers them, so feature tasks add a line here plus their own file and
-//! never edit each other's UI. See ARCHITECTURE.md ("Client plugin pattern").
+//! never edit each other's UI.
 
 use bevy::prelude::*;
 

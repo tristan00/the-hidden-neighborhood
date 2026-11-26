@@ -275,4 +275,4 @@ if __name__ == "__main__":
     ap.add_argument("step", choices=["features", "train"])
     ap.add_argument("--place")
     a = ap.parse_args()
-    features(a.place) if a.step == "features" else train()
+    {"features": lambda: features(a.place), "train": train}[a.step]()

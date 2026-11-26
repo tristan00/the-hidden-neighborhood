@@ -1,8 +1,8 @@
-"""Run `mapgen sources` (which source covers what, then the map built from them) for the test places.
+"""Run `area_describer sources` (which source covers what) for the test places.
 
 Usage: python tools/probe_sources.py [--streams N] [--size M] [NAME ...]
 Writes, under the data folder (`URBAN_LIFE_DATA` or %LOCALAPPDATA%\\urban_life): tmp/probe/<name>.txt (the probe's
-output) and tmp/probe/<name>-map.png (the 2D map). Prints one line per place as it finishes.
+output). Prints one line per place as it finishes.
 """
 import os
 import subprocess
@@ -35,14 +35,13 @@ def main():
     places = [p for p in TEST_PLACES if not names or p[0] in names]
     out = os.path.join(data_dir(), "tmp", "probe")
     os.makedirs(out, exist_ok=True)
-    exe = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "target", "release", "mapgen.exe"))
+    exe = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "target", "release", "area_describer.exe"))
     lock = threading.Lock()
 
     def run(p):
         name, region, lat, lon, _ = p
         log = os.path.join(out, f"{name}.txt")
-        png = os.path.join(out, f"{name}-map.png")
-        r = subprocess.run([exe, "sources", str(lat), str(lon), size, os.path.join(data_dir(), "cache"), png],
+        r = subprocess.run([exe, "sources", str(lat), str(lon), size, "--cache", os.path.join(data_dir(), "cache")],
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
         with open(log, "w", encoding="utf-8") as f:
             f.write(r.stdout + "\n--- stderr ---\n" + r.stderr)

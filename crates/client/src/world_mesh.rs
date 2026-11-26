@@ -1146,14 +1146,29 @@ fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
                 let (lo, hi) = (o.bottom_cm / 100.0, (o.top_cm / 100.0).min(body));
                 // A shut garden gate in a wall (a full-width hole low under it): a painted timber or iron gate, a little
                 // lower than the wall, not more wall.
-                let gate = o.kind == sim::map::OpeningKind::Hole && o.width_cm() >= 90.0 && o.bottom_cm < 1.0 && matches!(f.material, FenceMaterial::Brick | FenceMaterial::Stone | FenceMaterial::Metal);
+                let gate = o.kind == sim::map::OpeningKind::Gate || o.kind == sim::map::OpeningKind::Hole && o.width_cm() >= 90.0 && o.bottom_cm < 1.0 && matches!(f.material, FenceMaterial::Brick | FenceMaterial::Stone | FenceMaterial::Metal);
                 if gate {
                     let gc = pick(&[mix(ink(), tone(&look::GRASS_SHADE, 0.5), 0.45), mix(ink(), tone(&look::ROAD, 0.5), 0.4), tone(&look::PAVEMENT, 0.95), tone(&look::FENCE_WOOD, 0.85)], vary(c0, fi as f32, 9));
-                    let (p, q) = (at(c0), at(c1));
+                    let (p, mut q) = (at(c0), at(c1));
+                    // A hung gate standing open (open to the fence's top): the leaf swung 80 degrees on its hinge, the
+                    // gap clear; shut, it fills the gap down to the open strip under it.
+                    let hi = if o.kind == sim::map::OpeningKind::Gate {
+                        if hi >= body - 0.05 {
+                            let (dx, dy) = (q.x - p.x, q.y - p.y);
+                            let (sn, cs) = 80.0_f32.to_radians().sin_cos();
+                            q = sim::map::Vec2::new(p.x + dx * cs - dy * sn, p.y + dx * sn + dy * cs);
+                            0.05
+                        } else {
+                            hi
+                        }
+                    } else {
+                        hi
+                    };
+                    let yaw = if o.kind == sim::map::OpeningKind::Gate { (q.y - p.y).atan2(q.x - p.x) } else { yaw };
                     l.solid.colour(gc);
                     let top = (height - 0.05).max(hi + 0.3);
                     for ry in [hi + 0.05, top - 0.04] {
-                        l.solid.cuboid(to_bevy(lerp2(p, q, 0.5), ry), Vec3::new(c1 - c0 - 0.04, 0.05, 0.04), yaw);
+                        l.solid.cuboid(to_bevy(lerp2(p, q, 0.5), ry), Vec3::new((q.x - p.x).hypot(q.y - p.y) - 0.04, 0.05, 0.04), yaw);
                     }
                     let bars = ((c1 - c0) / 0.12) as i32;
                     for j in 0..bars {
@@ -1176,7 +1191,7 @@ fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
             let mut cap_runs: Vec<(f32, f32)> = Vec::new();
             let mut cur = sa;
             for &(c0, c1, o) in &cuts {
-                let gate = o.kind == sim::map::OpeningKind::Hole && o.width_cm() >= 90.0 && o.bottom_cm < 1.0 && matches!(f.material, FenceMaterial::Brick | FenceMaterial::Stone | FenceMaterial::Metal);
+                let gate = o.kind == sim::map::OpeningKind::Gate || o.kind == sim::map::OpeningKind::Hole && o.width_cm() >= 90.0 && o.bottom_cm < 1.0 && matches!(f.material, FenceMaterial::Brick | FenceMaterial::Stone | FenceMaterial::Metal);
                 if o.top_cm / 100.0 >= body - 0.01 || gate {
                     if c0 > cur {
                         cap_runs.push((cur, c0));
@@ -1789,9 +1804,11 @@ fn tree(c: &mut Chunks, pos: MapVec2, h: f32, trunk: f32, crown: f32, low: f32, 
     g.blob(at(canopy + 0.9 + up_h * 0.7 * tall), Vec3::new(crown * 0.38 * slim, up_h * 0.36 * tall, crown * 0.38 * slim), 7);
 }
 
-fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, lamps: &mut Vec<Vec3>, region: &str) {
+fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, lamps: &mut Vec<Vec3>, region: &str) {
     let seed = vary(pos.x, pos.y, 5);
-    let yaw = prop_yaw(pos);
+    // A sign faces the traffic it speaks to (`MapData::prop_facing`: its face, local +Z, along that map direction);
+    // anything else stands as it happens to.
+    let yaw = facing.map_or_else(|| prop_yaw(pos), |f| f.x.atan2(-f.y));
     let at = |y: f32| to_bevy(pos, y);
     let l = c.at(pos);
     let g = &mut l.solid;
@@ -2020,6 +2037,36 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, lamps: &mut Vec<Vec3>, reg
             g.colour(tone(&look::PAVEMENT, 1.0));
             g.cuboid(at(2.3) + face * 0.06, Vec3::new(0.4, 0.07, 0.01), yaw);
         }
+        PropKind::GiveWaySign => {
+            g.colour(tone(&look::ROAD, 0.7));
+            g.lathe(at(0.0), &[(0.035, 0.0), (0.035, 2.1)], 6);
+            // A white triangle, point down, inside a red border, facing along the road.
+            let q = Quat::from_rotation_y(yaw);
+            let face = q * Vec3::Z;
+            for (r, col, off) in [(0.5f32, candy(214, 40, 48), 0.0f32), (0.34, tone(&look::PAVEMENT, 1.0), 0.012)] {
+                g.colour(col);
+                let c0 = at(2.25) + face * (0.04 + off);
+                let corner = |k: f32| {
+                    let a = -std::f32::consts::FRAC_PI_2 + k * std::f32::consts::TAU / 3.0;
+                    c0 + q * Vec3::new(a.cos() * r, a.sin() * r, 0.0)
+                };
+                g.tri(corner(0.0), corner(1.0), corner(2.0), face);
+                g.tri(corner(0.0), corner(1.0), corner(2.0), -face);
+            }
+        }
+        PropKind::TrafficLight => {
+            // A grey pole and a dark housing with red, amber and green lenses, facing the traffic coming in.
+            g.colour(tone(&look::ROAD, 0.72));
+            g.lathe(at(0.0), &[(0.06, 0.0), (0.05, 3.3)], 8);
+            let q = Quat::from_rotation_y(yaw);
+            let face = q * Vec3::Z;
+            g.colour(mix(ink(), tone(&look::ROAD, 0.6), 0.3));
+            g.cuboid(at(2.75) + face * 0.12, Vec3::new(0.3, 0.86, 0.22), yaw);
+            for (k, col) in [(0.0f32, candy(220, 50, 50)), (1.0, candy(240, 170, 40)), (2.0, candy(60, 190, 90))] {
+                g.colour(col);
+                g.cuboid(at(3.0 - k * 0.25) + face * 0.235, Vec3::new(0.16, 0.16, 0.02), yaw);
+            }
+        }
         PropKind::Hedge => {
             // Hedges use GRASS_SHADE (the guide): the cool, bluer green, with a lighter bumpy top.
             let t = unit(seed >> 7) * 0.12;
@@ -2149,7 +2196,7 @@ fn edge_growth(c: &mut Chunks, map: &MapData) {
             PropKind::Dumpster => (5, 1.9, 1.0),
             PropKind::Deck => (6, 2.2, 1.4),
             PropKind::Bench | PropKind::Streetlamp | PropKind::Hydrant | PropKind::Mailbox | PropKind::PostBox | PropKind::UtilityPole => (3, 0.5, 1.0),
-            PropKind::StreetSign | PropKind::StopSign => (2, 0.3, 1.0),
+            PropKind::StreetSign | PropKind::StopSign | PropKind::GiveWaySign | PropKind::TrafficLight => (2, 0.3, 1.0),
             PropKind::Drain => (0, 0.0, 0.0),
         };
         for k in 0..count {
@@ -2637,9 +2684,10 @@ pub fn build_with(map: &MapData, with_foreground: bool) -> StaticWorld {
             tree(&mut chunks, p.pos, h, trunk, crown, low, tree_look(&map.region, street, vary(p.pos.x, p.pos.y, 23)));
         } else if p.kind != PropKind::Hedge {
             // Hedge sections are markers along a hedge fence, which `fence` draws.
-            prop(&mut chunks, p.kind, p.pos, &mut lamps, &map.region);
+            prop(&mut chunks, p.kind, p.pos, map.facing_of(p.pos), &mut lamps, &map.region);
         }
     }
+    crossings(&mut chunks, map);
     overhead_wires(&mut chunks, map);
     for &bulb in &lamps {
         pool_disc(&mut pools, Vec3::new(bulb.x, 0.07, bulb.z), 7.5, (255, 168, 80), 0.55);
@@ -2693,5 +2741,40 @@ fn bridge_deck(chunks: &mut Chunks, w: &Way) {
             }
         }
         along += len;
+    }
+}
+
+/// Marked crossings painted across the road (`MapData::crossings`): zebra stripes (bars along the road, spaced
+/// across it) outside North America; the two white lines of a crosswalk with a ladder of bars between them in it.
+fn crossings(c: &mut Chunks, map: &MapData) {
+    let white = tone(&look::PAVEMENT, 1.0);
+    for x in &map.crossings {
+        let yaw = x.along.y.atan2(x.along.x);
+        let n = MapVec2::new(-x.along.y, x.along.x);
+        let paint = |c: &mut Chunks, s: f32, off: f32, len: f32, wid: f32| {
+            let m = MapVec2::new(x.at.x + x.along.x * s + n.x * off, x.at.y + x.along.y * s + n.y * off);
+            let l = c.at(m);
+            l.flat.colour(white);
+            l.flat.cuboid(to_bevy(m, ASPHALT_TOP + 0.003), Vec3::new(len, 0.006, wid), yaw);
+        };
+        let half = x.width * 0.5 - 0.3;
+        if x.zebra {
+            // Bars 0.5 m wide, 2.5 m long along the road, every metre across it.
+            let mut off = -half + 0.25;
+            while off <= half - 0.25 {
+                paint(c, 0.0, off, 2.5, 0.5);
+                off += 1.0;
+            }
+        } else {
+            // Two lines across the road 3 m apart, and a ladder of bars between them.
+            for s in [-1.5f32, 1.5] {
+                paint(c, s, 0.0, 0.25, half * 2.0);
+            }
+            let mut off = -half + 0.3;
+            while off <= half - 0.3 {
+                paint(c, 0.0, off, 2.6, 0.35);
+                off += 0.9;
+            }
+        }
     }
 }

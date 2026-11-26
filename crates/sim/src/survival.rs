@@ -1,5 +1,5 @@
 //! Survival: needs (hunger, thirst, fatigue, warmth), health and ailments, food and water sources,
-//! resting in dens, capture, death and the end of the season. See `docs/survival.md`.
+//! resting in dens, capture, death and the end of the season. See `crates/sim/README.md`.
 //!
 //! * Rates, thresholds and the season length are data: `assets/data/tuning.ron` (`crate::tuning`).
 //! * The player eats and drinks with `Command::Interact`; sleeping is `Command::SkipToActive`.
@@ -779,6 +779,12 @@ impl SurvivalState {
     }
 
     /// Handle `Command::Interact`: eat or drink at the best source in reach, or journal why not.
+    /// A seed from a pot or a bed: a mouthful (tops up hunger a little; a squirrel lives on them).
+    pub fn eat_seeds(&mut self, rules: &Rules) {
+        let _ = rules;
+        self.hunger = (self.hunger - 0.01).max(0.0);
+    }
+
     pub fn interact(&mut self, shared: &mut Shared, map: &MapData, rules: &Rules, humans: &mut HumansState) {
         if self.ended.is_some() {
             return;
@@ -1040,8 +1046,10 @@ pub fn capture_player(
     // The neighbourhood remembers: humans start the new night more alert; the crew trusts you less.
     humans.vigilance = (humans.vigilance + cap.vigilance_per_capture).min(cap.vigilance_max);
     st.crew_trust = (st.crew_trust - cap.trust_loss_per_day * days as f32).max(0.0);
-    let now = shared.clock.clone();
-    humans.settle(shared, &now, Some((&before, elapsed)));
+    let elapsed_s = humans.plan_s() as u32 + elapsed / crate::TICKS_PER_SECOND;
+    humans.settle(shared, elapsed_s);
+    let player = shared.player;
+    let _ = shared.movers.place(player, woke_at);
     humans.prev_player = Some(woke_at);
 
     let tick = shared.tick;

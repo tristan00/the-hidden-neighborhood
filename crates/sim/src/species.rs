@@ -3,7 +3,6 @@
 use std::fmt;
 
 use crate::clock::ActiveHours;
-use crate::core::command::Gait;
 use crate::core::hash::{Hasher, StateHash};
 use crate::ron::{self, RonError, Value};
 
@@ -95,28 +94,6 @@ impl Species {
         };
         ActiveHours::new(s, e).expect("static active hours are valid")
     }
-
-    /// Metres per second for a gait.
-    pub fn speed(self, gait: Gait) -> f32 {
-        let base = match gait {
-            Gait::Sneak => 1.0,
-            Gait::Walk => 2.5,
-            Gait::Run => 5.0,
-        };
-        base * match self {
-            Species::Raccoon => 1.0,
-            Species::Fox => 1.2,
-            Species::Possum => 0.8,
-            Species::Rat => 0.7,
-            Species::Marten => 1.1,
-            Species::Opossum => 0.5,
-            Species::Squirrel => 1.1,
-            Species::Skunk => 0.7,
-            Species::Hedgehog => 0.5,
-            Species::Badger => 1.0,
-            Species::Ringtail => 0.8,
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -193,7 +170,7 @@ pub struct SpeciesDef {
     pub speed: Speed,
     pub carry_kg: f32,
     pub squeeze_cm: f32,
-    /// Take-off speed of an adult in good condition, m/s (see docs/sandbox/traversal.md).
+    /// Take-off speed of an adult in good condition, m/s (see `crates/traverse/README.md`).
     pub jump_ms: f32,
     pub abilities: Vec<Ability>,
     pub shelters: Vec<Shelter>,

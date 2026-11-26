@@ -1,10 +1,10 @@
-//! The people's two grids (see `sim::town::grid`): where a person can walk and how high the cover stands. Walls,
-//! water, fences (except where a gate or a missing panel opens them), hedges, shrubs, beds, pools, sheds, parked cars
+//! The people's two grids (see `sim::humans::grid`): where a person can walk and how high the cover stands. Walls,
+//! water, fences (except where a gate, which people open, or a missing panel lets them through), hedges, shrubs, beds, pools, sheds, parked cars
 //! and the things in the yards block walking; walls, solid fences, hedges, shrubs, cars and the like are cover for
 //! their height (chain link and railings are not: they are seen through).
 
 use sim::map::{FenceMaterial, MapData, OpeningKind, PropKind, Vec2, YardKind};
-use sim::town::{Thing, ThingKind, WalkGrid, CELL_M};
+use sim::humans::{Thing, ThingKind, WalkGrid, CELL_M};
 
 use super::homes::centroid;
 
@@ -105,8 +105,14 @@ pub fn base_grid(map: &MapData) -> WalkGrid {
     for (fi, f) in map.fences.iter().enumerate() {
         let solid = f.see_through_cm <= 0.0 || f.material == FenceMaterial::Hedge;
         let cover = if solid { f.height } else { 0.0 };
-        // The open stretches (gates, missing panels) along the line, metres from its start.
-        let gaps: Vec<(f32, f32)> = map.openings.iter().filter(|o| o.fence == fi as u32 && o.kind == OpeningKind::Gap && o.bottom_cm < 10.0 && o.top_cm > 150.0).map(|o| (o.s0, o.s1)).collect();
+        // The stretches a person walks through along the line, metres from its start: a gate (opened, whatever state
+        // it stands in) or a missing panel.
+        let gaps: Vec<(f32, f32)> = map
+            .openings
+            .iter()
+            .filter(|o| o.fence == fi as u32 && (o.kind == OpeningKind::Gate || (o.kind == OpeningKind::Gap && o.bottom_cm < 10.0 && (o.top_cm > 150.0 || o.top_cm >= f.height * 100.0 - 5.0))))
+            .map(|o| (o.s0, o.s1))
+            .collect();
         let mut s = 0.0;
         for w in f.points.windows(2) {
             let len = (w[1].x - w[0].x).hypot(w[1].y - w[0].y);

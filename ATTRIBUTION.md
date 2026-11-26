@@ -5,16 +5,16 @@
 Map data © OpenStreetMap contributors (https://www.openstreetmap.org/copyright), available under the
 Open Database Licence (ODbL) 1.0 (https://opendatacommons.org/licenses/odbl/1-0/).
 
-The bundled neighbourhood extracts in `crates/mapgen/data/` and everything derived from them
-(`MapData`, the preview images in `docs/maps/`) are a Derivative Database / Produced Work of OpenStreetMap
-data and remain under the ODbL. The extracts are redistributed unchanged from the services that returned them
-(Overpass API, or the OSM API 0.6 `map` call converted to the same JSON shape; see
+The OSM extracts the describer downloads (kept in the data folder's cache, not in the repository) and everything
+derived from them (the stored `area::Area` descriptions, `MapData`, preview images) are a Derivative Database /
+Produced Work of OpenStreetMap data and remain under the ODbL. The extracts are kept unchanged as the services
+returned them (Overpass API, or the OSM API 0.6 `map` call converted to the same JSON shape; see
 `docs/maps/PROVENANCE.md`); anyone who adapts them must keep this credit and share alike.
 
-The game shows the credit in-game; every imported map carries it in `MapData::attribution`
-(`mapgen::OSM_ATTRIBUTION`).
+The game shows the credit in-game; every description carries it in its place's `attribution`
+(`area_describer::OSM_ATTRIBUTION`, plus the other sources used), and mapgen copies it into `MapData::attribution`.
 
-Overpass queries are made politely: one request per place, cached on disk, bundled for the presets.
+Overpass queries are made politely: one request per place, cached on disk.
 
 The start menu's city map is OpenStreetMap's standard raster tiles (tile.openstreetmap.org), shown with the credit
 "Map: (c) OpenStreetMap contributors" under the map and the ODbL line on every menu screen. Tiles are fetched with an
@@ -30,11 +30,11 @@ and is covered by the same licence and credit.
   2025 aerial imagery ("No restrictions apply"; acknowledgement given here and in `MapData::attribution`).
 * Elevation point clouds: USGS 3D Elevation Program (3DEP) LiDAR (public domain), from the `usgs-lidar-public` bucket.
 * Lot lines and assessor records: MassGIS Property Tax Parcels; Wisconsin Statewide Parcel Map (V12).
-* Chain-store points (fixture `us-natick-rt9` only, not yet in maps): AllThePlaces (alltheplaces.xyz), released under
+* Chain-store points: AllThePlaces (alltheplaces.xyz), released under
   the CC-0 waiver; Overture Maps Foundation places (overturemaps.org), per source CDLA Permissive 2.0 (Meta, Microsoft,
   BrightQuery, Uberall, ...), Apache 2.0 (Foursquare) or CC0 (AllThePlaces), see docs.overturemaps.org/attribution.
 
-The fixtures under `crates/mapgen/fixtures/us/` are saved copies of these (cropped, resampled or thinned).
+The describer's cache keeps saved copies of these (cropped, resampled or thinned).
 
 ## Audio, art and fonts
 

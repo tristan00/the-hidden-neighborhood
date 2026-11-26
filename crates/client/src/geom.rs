@@ -167,6 +167,53 @@ impl Geo {
         }
     }
 
+    /// A smooth tapered capsule from `a` (radius `ra`) to `b` (radius `rb`): a half-sphere round each end joined by a
+    /// tube, normals following the surface like [`Geo::blob_smooth`]. Legs, arms, snouts and tails: a chain of these
+    /// reads as one limb, where a chain of ellipsoids read as beads.
+    pub fn capsule(&mut self, a: Vec3, b: Vec3, ra: f32, rb: f32, half_rings: usize, sides: usize) {
+        let axis = a - b;
+        let y = if axis.length_squared() > 1e-12 { axis.normalize() } else { Vec3::Y };
+        let x = if y.x.abs() < 0.9 { Vec3::X.cross(y).normalize() } else { Vec3::Z.cross(y).normalize() };
+        let z = x.cross(y);
+        let h = half_rings.max(1);
+        let base = self.pos.len() as u32;
+        // Rings from the top of `a`'s cap down to the bottom of `b`'s.
+        let mut rings = 0;
+        for (c, r, from, to) in [(a, ra, 0.0, 0.5), (b, rb, 0.5, 1.0)] {
+            for k in 0..=h {
+                let phi = (from + (to - from) * k as f32 / h as f32) * std::f32::consts::PI;
+                for sd in 0..sides {
+                    let th = sd as f32 / sides as f32 * std::f32::consts::TAU;
+                    let u = x * (phi.sin() * th.cos()) + y * phi.cos() + z * (phi.sin() * th.sin());
+                    self.pos.push((c + u * r).to_array());
+                    self.norm.push(u.to_array());
+                    self.col.push(self.cur);
+                }
+                rings += 1;
+            }
+        }
+        for r in 0..rings - 1 {
+            for sd in 0..sides {
+                let s1 = (sd + 1) % sides;
+                let at = |r: usize, s: usize| base + (r * sides + s) as u32;
+                let (p, q, m, n) = (at(r, sd), at(r, s1), at(r + 1, s1), at(r + 1, sd));
+                for t in [[p, m, q], [p, n, m]] {
+                    let v = |i: u32| Vec3::from(self.pos[i as usize]);
+                    let face = (v(t[1]) - v(t[0])).cross(v(t[2]) - v(t[0]));
+                    if face.length_squared() < 1e-14 {
+                        continue;
+                    }
+                    let nsum: Vec3 = t.iter().map(|&i| Vec3::from(self.norm[i as usize])).sum();
+                    if face.dot(nsum) >= 0.0 {
+                        self.idx.extend(t);
+                    } else {
+                        self.idx.extend([t[0], t[2], t[1]]);
+                    }
+                }
+            }
+        }
+    }
+
     /// A cone/frustum along local `-Z` (tip forward) used for snouts, beaks and ears:
     /// base radius `r0` at `from`, tip radius `r1` at `from + dir * len`.
     pub fn taper(&mut self, from: Vec3, dir: Vec3, len: f32, r0: f32, r1: f32, sides: usize) {

@@ -34,6 +34,14 @@ pub struct Patches {
     h: i32,
     label: Vec<u32>,
     sizes: Vec<u32>,
+    /// Cells inside a small home (`small_home`): a corridor never goes through them.
+    keep: Vec<bool>,
+}
+
+/// A home too small to cut a corridor through: it would leave only slivers, and the home (and its household) would
+/// be gone.
+pub fn small_home(b: &Building) -> bool {
+    matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) && area(&b.footprint.iter().map(|v| (v.x, v.y)).collect::<Vec<_>>()) < 60.0
 }
 
 fn edge_free(map: &MapData, a: Vec2, b: Vec2) -> bool {
@@ -78,7 +86,20 @@ impl Patches {
                 sizes.push(n);
             }
         }
-        Patches { w, h, label, sizes }
+        {
+            let mut keep = vec![false; label.len()];
+            for b in map.buildings.iter().filter(|b| small_home(b)) {
+                let (lo, hi) = sim::map::bbox(&b.footprint);
+                for y in (lo.y.floor() as i32).max(0)..=(hi.y.floor() as i32).min(h - 1) {
+                    for x in (lo.x.floor() as i32).max(0)..=(hi.x.floor() as i32).min(w - 1) {
+                        if sim::map::point_in_polygon(c(x, y), &b.footprint) {
+                            keep[(y * w + x) as usize] = true;
+                        }
+                    }
+                }
+            }
+            Patches { w, h, label, sizes, keep }
+        }
     }
 
     /// Patch label at a cell (0 = blocked or off the map).
@@ -128,31 +149,6 @@ pub fn food_sources(map: &MapData) -> Vec<(Vec2, f32)> {
         v.push((c, (half * 0.6).clamp(3.0, 8.0)));
     }
     v
-}
-
-/// `(unreachable, total)` food sources of the map from the largest patch of open ground, which is where
-/// `open_ground_spawn` puts the animal. A source is reachable when a cell of that patch is within reach.
-pub fn unreachable_food(map: &MapData) -> (usize, usize) {
-    let mut m = map.clone();
-    m.build_index();
-    let patches = Patches::build(&m);
-    let main = patches.largest();
-    let food = food_sources(&m);
-    let bad = food.iter().filter(|(p, r)| !patches.touches(*p, r + REACH_M, main)).count();
-    (bad, food.len())
-}
-
-/// What [`open_passages`] did.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PassageReport {
-    /// Gaps cut through buildings (gates and archways).
-    pub gates: usize,
-    /// Footbridges laid over water.
-    pub bridges: usize,
-    /// Walled-off patches that mattered and could not be joined.
-    pub left_sealed: usize,
-    /// Patches the 1 m grid saw walled off that join the open ground through a narrower gap (no gate cut).
-    pub joined_fine: usize,
 }
 
 type P = (f32, f32);
@@ -227,6 +223,10 @@ fn cut(map: &mut MapData, a: Vec2, b: Vec2) -> (usize, usize) {
     let mut extra: Vec<Building> = Vec::new();
     let mut gone: Vec<usize> = Vec::new();
     for (i, bd) in map.buildings.iter_mut().enumerate() {
+        // A small home is never cut up (the search routes round it; this keeps a straight corridor from clipping it).
+        if small_home(bd) {
+            continue;
+        }
         if let Some(pieces) = carve(&bd.footprint, a, b) {
             gates += 1;
             let mut it = pieces.into_iter();
@@ -336,8 +336,7 @@ fn matters(patches: &Patches, food: &[(Vec2, f32)], label: u32) -> bool {
 
 /// Cut passages until every walled-off patch that matters joins the largest patch of open ground (or no
 /// passage can be found). Run after the procedural fill and before the spawn is chosen.
-pub fn open_passages(map: &mut MapData) -> PassageReport {
-    let mut report = PassageReport::default();
+pub fn open_passages(map: &mut MapData) {
     // A free cell of every pocket we could not join (cells stay valid: failed pockets are never cut).
     let mut failed: Vec<(i32, i32)> = Vec::new();
     // Pockets that join the open ground through a gap finer than the grid (see `joins_fine`).
@@ -357,14 +356,12 @@ pub fn open_passages(map: &mut MapData) -> PassageReport {
             }
         }
         let mut cuts: Vec<(Vec2, Vec2)> = Vec::new();
-        report.left_sealed = 0;
         for l in 1..patches.sizes.len() as u32 {
             let Some(first) = first_cell[l as usize] else { continue };
             if l == main || !matters(&patches, &food, l) {
                 continue;
             }
             if failed.contains(&first) {
-                report.left_sealed += 1;
                 continue;
             }
             if open_fine.contains(&first) {
@@ -374,14 +371,12 @@ pub fn open_passages(map: &mut MapData) -> PassageReport {
             // and its garage: Bern). An animal gets through: no gate is cut where the ground joins at 0.25 m.
             if joins_fine(map, &patches, l, main) {
                 open_fine.push(first);
-                report.joined_fine += 1;
                 continue;
             }
             match shortest_cut(&patches, l, main) {
                 Some(c) => cuts.push(c),
                 None => {
                     failed.push(first);
-                    report.left_sealed += 1;
                 }
             }
         }
@@ -389,13 +384,10 @@ pub fn open_passages(map: &mut MapData) -> PassageReport {
             break;
         }
         for (a, b) in cuts {
-            let (g, br) = cut(map, a, b);
-            report.gates += g;
-            report.bridges += br;
+            cut(map, a, b);
         }
     }
     map.build_index();
-    report
 }
 
 /// Shortest run of blocked cells from patch `from` to any other patch, preferring `main`: returns the free
@@ -430,7 +422,7 @@ fn shortest_cut_from(patches: &Patches, starts: &[(i32, i32)], from: u32, main: 
                 continue;
             }
             let l = patches.cell(nx, ny);
-            if l == from {
+            if l == from || patches.keep[idx(nx, ny)] {
                 continue;
             }
             seen[idx(nx, ny)] = true;
@@ -496,7 +488,21 @@ pub fn open_houses(map: &mut MapData) -> usize {
                 }
             }
             match shortest_cut_from(&patches, &starts, u32::MAX, main) {
-                Some(c) if !starts.is_empty() => cuts.push(c),
+                Some(c) if !starts.is_empty() => {
+                    // The way out reaches a pocket of ground that is not the open ground (too small for
+                    // `open_passages` to have joined): join the pocket too, or the house stays sealed. A small home is
+                    // never cut, so the pocket beside it is its way out.
+                    let (bx, by) = (c.1.x.floor() as i32, c.1.y.floor() as i32);
+                    let pocket = patches.cell(bx, by);
+                    if pocket != 0 && pocket != main {
+                        if let Some(c2) = shortest_cut(&patches, pocket, main) {
+                            cuts.push(c2);
+                        }
+                    }
+                    if !small_home(b) || pocket == main {
+                        cuts.push(c);
+                    }
+                }
                 _ => sealed += 1,
             }
         }

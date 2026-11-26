@@ -1,7 +1,7 @@
 //! Tricks UI: a hand-written note when the animal learns a trick, saying what it can now try. Tricks only
 //! ever unlock interactions, so the note names the interaction and never a bonus. Reads sim state only.
 //!
-//! `learned_note` and `progress_lines` are pure so tests (and the notebook page) can use them.
+//! `learned_note` and `progress_lines` are pure: the note uses the first, the overhead blueprint's trick list the second.
 
 use bevy::prelude::*;
 use sim::tricks::{trick_db, Interaction, TricksState};

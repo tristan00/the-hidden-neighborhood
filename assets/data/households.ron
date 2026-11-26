@@ -1,0 +1,123 @@
+// Who lives in a home, per country: what mapgen's households (crates/mapgen/src/gamify/people.rs) are drawn from.
+// Read by crates/mapgen/src/gamify/census.rs; `mapgen audit` compares the drawn households against it.
+//
+// Fields (every share is of private households):
+//   size:       share of households with 1, 2, 3, 4 and 5 or more people (the last drawn as 5 or 6);
+//   mean_size:  people per household in the source (the audit's target);
+//   children:   share with one or more children under 18;
+//   senior:     share with one or more people aged 65 or over;
+//   dogs, cats: share keeping at least one dog / cat;
+//   no_car:     share with no car; second_car: of the households with a car and two or more adults, the share with
+//               a second one.
+// Values are the published national figures, rounded to the nearest 0.5 point. `source` names the publications.
+[
+    Country(
+        code: "US",
+        source: "US Census Bureau ACS 2022 1-year S1101/S2501 (size, children, 65+), B08201 (vehicles); AVMA Pet Ownership and Demographics Sourcebook 2022",
+        size: [0.29, 0.34, 0.15, 0.125, 0.095],
+        mean_size: 2.5,
+        children: 0.295,
+        senior: 0.32,
+        dogs: 0.45,
+        cats: 0.26,
+        no_car: 0.085,
+        second_car: 0.64,
+    ),
+    Country(
+        code: "CA",
+        source: "Statistics Canada Census 2021 table 98-10-0050 (size, children), 98-10-0139 (65+); CAHI Canadian pet population survey 2022",
+        size: [0.295, 0.345, 0.15, 0.135, 0.075],
+        mean_size: 2.4,
+        children: 0.28,
+        senior: 0.32,
+        dogs: 0.35,
+        cats: 0.37,
+        no_car: 0.12,
+        second_car: 0.55,
+    ),
+    Country(
+        code: "GB",
+        source: "ONS Families and households in the UK 2023; DfT National Travel Survey 2022 NTS0205 (cars); UK Pet Food Pet Population 2023",
+        size: [0.295, 0.35, 0.155, 0.13, 0.07],
+        mean_size: 2.36,
+        children: 0.28,
+        senior: 0.33,
+        dogs: 0.29,
+        cats: 0.24,
+        no_car: 0.22,
+        second_car: 0.42,
+    ),
+    Country(
+        code: "NL",
+        source: "CBS StatLine 71486ned Huishoudens; samenstelling, grootte 2023; CBS Mobiliteit in Nederland 2022 (car ownership); FEDIAF Facts and Figures 2022 (pet-owning households)",
+        size: [0.39, 0.33, 0.12, 0.11, 0.05],
+        mean_size: 2.12,
+        children: 0.27,
+        senior: 0.33,
+        dogs: 0.2,
+        cats: 0.22,
+        no_car: 0.24,
+        second_car: 0.27,
+    ),
+    Country(
+        code: "DE",
+        source: "Destatis Mikrozensus 2022 (Haushalte nach Haushaltsgroesse, mit Kindern unter 18, mit Personen ab 65); Destatis LWR 2022 (Pkw-Ausstattung); IVH/ZZF Der deutsche Heimtiermarkt 2022",
+        size: [0.41, 0.335, 0.12, 0.095, 0.04],
+        mean_size: 2.03,
+        children: 0.2,
+        senior: 0.34,
+        dogs: 0.21,
+        cats: 0.26,
+        no_car: 0.22,
+        second_car: 0.3,
+    ),
+    Country(
+        code: "CH",
+        source: "BFS Strukturerhebung 2022 (Privathaushalte nach Grösse und Typ); BFS/ARE Mikrozensus Mobilitaet und Verkehr 2021 (cars); Identitas AMICUS 2022 and VHN Heimtierzaehlung 2022",
+        size: [0.37, 0.33, 0.13, 0.12, 0.05],
+        mean_size: 2.19,
+        children: 0.25,
+        senior: 0.31,
+        dogs: 0.12,
+        cats: 0.27,
+        no_car: 0.21,
+        second_car: 0.33,
+    ),
+    Country(
+        code: "FR",
+        source: "INSEE Recensement de la population 2020 (menages selon la taille et la structure familiale); INSEE equipement automobile des menages 2021; FACCO/Kantar 2022",
+        size: [0.375, 0.325, 0.135, 0.115, 0.05],
+        mean_size: 2.17,
+        children: 0.26,
+        senior: 0.34,
+        dogs: 0.2,
+        cats: 0.32,
+        no_car: 0.13,
+        second_car: 0.41,
+    ),
+    Country(
+        code: "AU",
+        source: "ABS Census 2021 (household size and composition, motor vehicles); Animal Medicines Australia Pets in Australia 2022",
+        size: [0.255, 0.34, 0.16, 0.15, 0.095],
+        mean_size: 2.5,
+        children: 0.31,
+        senior: 0.3,
+        dogs: 0.48,
+        cats: 0.33,
+        no_car: 0.07,
+        second_car: 0.6,
+    ),
+    // Anywhere else: the EU-27 figures.
+    Country(
+        code: "EU",
+        source: "Eurostat EU-SILC 2022 ilc_lvph01/ilc_lvph02 (household size and type); Eurostat ilc_mddu05 (no car); FEDIAF Facts and Figures 2022 (pet-owning households)",
+        size: [0.35, 0.32, 0.15, 0.12, 0.06],
+        mean_size: 2.3,
+        children: 0.28,
+        senior: 0.33,
+        dogs: 0.25,
+        cats: 0.26,
+        no_car: 0.2,
+        second_car: 0.35,
+    ),
+]

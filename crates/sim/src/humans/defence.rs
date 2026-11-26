@@ -3,8 +3,8 @@
 //!
 //! Every place has a fixed ladder of defences. A household climbs that ladder as incidents at the
 //! place pile up (counted over all species; the per-species counts are kept as memory too). How
-//! many incidents it takes per step is the household's `resolve`, a pure function of its home, so
-//! the same person always reacts the same way. Nothing here uses randomness.
+//! many incidents it takes per step is the household's `resolve`: 1 for a territorial household, 2 for a
+//! patient one (from its people's tendencies, `Household::resolve`). Nothing here uses randomness.
 
 use std::collections::BTreeMap;
 
@@ -166,7 +166,7 @@ impl HumansState {
         if place == Place::Bin && hh.bin_home.is_none() {
             return Err(SimError::InvalidCommand(format!("household {household} has no bin")));
         }
-        let resolve = resolve_for(hh.building);
+        let resolve = hh.resolve;
         *self.memory.counts.entry((household, place, species.code())).or_insert(0) += 1;
         let total = self.memory.total(household, place);
         for (step, d) in place.ladder().iter().enumerate() {

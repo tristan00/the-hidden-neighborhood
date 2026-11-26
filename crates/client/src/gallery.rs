@@ -33,15 +33,22 @@ pub fn rows() -> Vec<Row> {
     let birds: Vec<_> = db.species.iter().filter(|s| s.kind == Kind::Bird).map(label).collect();
     let (m1, m2) = mammals.split_at(mammals.len().div_ceil(2));
     let (b1, b2) = birds.split_at(birds.len().div_ceil(2));
-    let mut people: Vec<(ModelKind<'static>, String)> =
-        Human::ALL.iter().map(|&h| (ModelKind::Human(h), h.label().to_string())).collect();
-    people.extend(Pet::ALL.iter().map(|&p| (ModelKind::Pet(p), p.label().to_string())));
+    // A street's worth of different people (each one's look number, age and height), then the pets.
+    let folk: Vec<(ModelKind<'static>, String)> = [(11u32, 34u8, 178u16), (202, 71, 164), (37, 8, 128), (4411, 26, 169), (918, 52, 183), (73, 15, 160), (5150, 82, 158), (640, 41, 171)]
+        .iter()
+        .map(|&(look, age, cm)| (ModelKind::Person { look, age, height_cm: cm }, format!("age {age}")))
+        .collect();
+    let people: Vec<(ModelKind<'static>, String)> = folk;
+    let pets: Vec<(ModelKind<'static>, String)> = Pet::ALL.iter().map(|&p| (ModelKind::Pet(p), p.label().to_string())).collect();
+    let _ = Human::ALL;
     vec![
         Row { items: m1.to_vec() },
         Row { items: m2.to_vec() },
         Row { items: b1.to_vec() },
         Row { items: b2.to_vec() },
-        Row { items: people },
+        Row { items: people[..4].to_vec() },
+        Row { items: people[4..].to_vec() },
+        Row { items: pets },
     ]
 }
 

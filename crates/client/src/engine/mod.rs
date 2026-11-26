@@ -5,7 +5,7 @@
 //! * [`anim`]: the animation interface, fed by the traversal design's locomotion states.
 //! * [`crowd`]: merged batching with level of detail for numerous models.
 //!
-//! `docs/sandbox/engine.md` has the how-tos. Nothing outside this module needs editing to add a style, a
+//! `crates/traverse/README.md` has the how-tos. Nothing outside this module needs editing to add a style, a
 //! model source or an animator.
 
 #![allow(dead_code)]
@@ -22,7 +22,7 @@ pub mod styles;
 use bevy::prelude::*;
 
 #[allow(unused_imports)]
-pub use anim::{Animation, Animator, LocoIntent, LocoState};
+pub use anim::{intent_of_body, Animation, Animator, LocoIntent, LocoState};
 pub use crowd::Crowd;
 #[allow(unused_imports)]
 pub use source::{ModelRegistry, ModelSource, SpawnCx};

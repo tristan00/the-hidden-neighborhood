@@ -1,12 +1,12 @@
 //! Game clock: day counter, time of day, day/night, and the active-hours skip.
 //!
-//! A game day is 24 game hours of `TICKS_PER_HOUR` ticks each. At 20 Hz that is
-//! 360 ticks (18 real seconds) per game hour, so a ~10 h active window is ~3 real minutes.
+//! Real time: a tick is 1/20 s and an hour is 72 000 ticks. Nothing is scaled; the only way past the hours an
+//! animal sleeps is to sleep them (`skip_to_active`).
 
 use crate::core::hash::{Hasher, StateHash};
 use crate::core::SimError;
 
-pub const TICKS_PER_HOUR: u32 = 360;
+pub const TICKS_PER_HOUR: u32 = 72_000;
 pub const TICKS_PER_DAY: u32 = TICKS_PER_HOUR * 24;
 /// Sun is down from this hour until `SUNRISE_HOUR` (wraps midnight).
 pub const SUNSET_HOUR: u32 = 20;
@@ -53,6 +53,17 @@ pub struct Clock {
 }
 
 impl Clock {
+    /// A clock on day 1 at `seconds` after midnight (the plan's start time).
+    pub fn at_seconds(seconds: u32) -> Clock {
+        let s = seconds % 86_400;
+        Clock { day: 1 + seconds / 86_400, tick_of_day: s * (TICKS_PER_HOUR / 3600) }
+    }
+
+    /// Seconds after midnight.
+    pub fn seconds_of_day(&self) -> u32 {
+        self.tick_of_day / (TICKS_PER_HOUR / 3600)
+    }
+
     /// A clock on day 1 at the given game hour.
     pub fn starting_at_hour(hour: u32) -> Clock {
         assert!(hour < 24);

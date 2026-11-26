@@ -1,8 +1,8 @@
-//! First-hour pacing knobs (`assets/data/pacing.ron`, documented in docs/pacing.md).
+//! First-hour pacing knobs (`assets/data/pacing.ron`, documented in `crates/sim/README.md`).
 //!
 //! The first days are lonely, tense survival: the animal starts hungry and thirsty, and the crew keep their
 //! distance from a stranger until `first_contact_day`. Everything else about the first hour comes from the
-//! survival, human and den tuning, which docs/pacing.md records alongside these values.
+//! survival, human and den tuning, which `crates/sim/README.md` records alongside these values.
 
 use std::fmt;
 use std::sync::OnceLock;

@@ -15,27 +15,13 @@ use sim::map::{dist_seg, dist_to_way, door_of, point_in_polygon, BuildingKind, M
 
 const SALT: u64 = 0x57EE_7F00_0000_0013;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FurnitureReport {
-    pub hydrants: usize,
-    pub mailboxes: usize,
-    pub post_boxes: usize,
-    pub poles: usize,
-    pub street_signs: usize,
-    pub stop_signs: usize,
-    /// Lamps and utility poles removed because a dense LiDAR cloud shows nothing tall where they stood.
-    pub tall_unseen_dropped: usize,
-    /// Street lights and hydrants placed from a city's records (replacing the generated ones of that kind).
-    pub city_points: usize,
-}
-
 fn dist(a: Vec2, b: Vec2) -> f32 {
     (a.x - b.x).hypot(a.y - b.y)
 }
 
 /// Where props may stand: open ground off the carriageway, clear of buildings, water, yard objects, fences, doors and
 /// the props already there.
-fn free(m: &MapData, p: Vec2, placed: &[Prop]) -> bool {
+pub(crate) fn free(m: &MapData, p: Vec2, placed: &[Prop]) -> bool {
     let inb = p.x > 1.0 && p.y > 1.0 && p.x < m.width - 1.0 && p.y < m.height - 1.0;
     inb && !m.is_blocked_scan(p)
         && !m.roads.iter().chain(&m.alleys).any(|w| dist_to_way(p, w) < w.width * 0.5 + 0.25)
@@ -59,7 +45,7 @@ fn beside(w: &Way, seg: usize, s: f32, side: f32, off: f32) -> Option<(Vec2, Vec
 }
 
 /// Road junctions: a road vertex lying on (within 1.5 m of) another road, with the direction each arm leaves in.
-fn junctions(m: &MapData) -> Vec<(Vec2, Vec<(usize, Vec2)>)> {
+pub(crate) fn junctions(m: &MapData) -> Vec<(Vec2, Vec<(usize, Vec2)>)> {
     let mut out: Vec<(Vec2, Vec<(usize, Vec2)>)> = Vec::new();
     for (ri, r) in m.roads.iter().enumerate() {
         for (vi, &p) in r.points.iter().enumerate() {
@@ -94,9 +80,8 @@ fn junctions(m: &MapData) -> Vec<(Vec2, Vec<(usize, Vec2)>)> {
     out
 }
 
-pub fn add_street_furniture(m: &mut MapData, seed: u64) -> FurnitureReport {
+pub fn add_street_furniture(m: &mut MapData, seed: u64) {
     let mut rng = Rng::new(seed ^ SALT);
-    let mut rep = FurnitureReport::default();
     let mut placed: Vec<Prop> = Vec::new();
     let region = m.region.clone();
     let na = matches!(region.as_str(), "na_east" | "na_west");
@@ -137,7 +122,18 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) -> FurnitureReport {
             }
             let p = Vec2::new(c.x + bis.x / l * (half * 1.6 + 1.0), c.y + bis.y / l * (half * 1.6 + 1.0));
             if (na || uk || eu || au) && put(m, &mut placed, PropKind::StreetSign, p) {
-                rep.street_signs += 1;
+                // The names of the public streets that meet here, as the map source gives them (none: no plate).
+                let mut names: Vec<String> = Vec::new();
+                for (r, _) in &arms {
+                    if let Some(n) = m.roads[*r].name.as_ref().filter(|_| !m.roads[*r].service) {
+                        if !names.contains(n) {
+                            names.push(n.clone());
+                        }
+                    }
+                }
+                if !names.is_empty() {
+                    m.sign_names.push((p, names.join(" / ")));
+                }
                 break;
             }
         }
@@ -160,7 +156,8 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) -> FurnitureReport {
                 let off = w.width * 0.5 + (w.verge_m * 0.5).max(0.5);
                 let p = Vec2::new(c.x + d.x * back + right.x * off, c.y + d.y * back + right.y * off);
                 if put(m, &mut placed, PropKind::StopSign, p) {
-                    rep.stop_signs += 1;
+                    // Facing the cars coming up to it.
+                    m.prop_facing.push((p, *d));
                 }
             }
         }
@@ -172,7 +169,6 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) -> FurnitureReport {
             let right = Vec2::new(d1.y, -d1.x);
             let p = Vec2::new(c.x + d1.x * (off + 4.0) + right.x * off, c.y + d1.y * (off + 4.0) + right.y * off);
             if put(m, &mut placed, PropKind::PostBox, p) {
-                rep.post_boxes += 1;
             }
         }
     }
@@ -192,7 +188,6 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) -> FurnitureReport {
                     let off = w.width * 0.5 + (w.verge_m * 0.5).clamp(0.45, 1.2);
                     if let Some((p, _)) = beside(w, seg, s, side, off) {
                         if put(m, &mut placed, PropKind::Hydrant, p) {
-                            rep.hydrants += 1;
                             side = -side;
                             s += 90.0;
                             continue;
@@ -224,7 +219,6 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) -> FurnitureReport {
             for side in [1.4f32, -1.4, 2.6, -2.6] {
                 let p = Vec2::new(d.at.x + d.out.x * to_kerb + d.along.x * side, d.at.y + d.out.y * to_kerb + d.along.y * side);
                 if put(m, &mut placed, PropKind::Mailbox, p) {
-                    rep.mailboxes += 1;
                     break;
                 }
             }
@@ -253,7 +247,6 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) -> FurnitureReport {
                     for nudge in [0.0f32, 2.0, -2.0, 4.0] {
                         if let Some((p, _)) = beside(w, seg, (s + nudge).clamp(0.0, len), side, off) {
                             if put(m, &mut placed, PropKind::UtilityPole, p) {
-                                rep.poles += 1;
                                 done = true;
                                 break;
                             }
@@ -266,56 +259,4 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) -> FurnitureReport {
         }
     }
     m.props.extend(placed);
-    rep
-}
-
-/// Put the city's own street lights and hydrants on the map in place of every other of that kind. Returns how many.
-pub fn use_city_points(m: &mut MapData, pts: &[(PropKind, crate::osm::LatLon)], proj: &crate::build::Projection) -> usize {
-    let kinds: Vec<PropKind> = pts.iter().map(|p| p.0).fold(Vec::new(), |mut v, k| {
-        if !v.contains(&k) {
-            v.push(k);
-        }
-        v
-    });
-    m.props.retain(|p| !kinds.contains(&p.kind));
-    let mut n = 0;
-    for &(kind, ll) in pts {
-        let (x, y) = proj.project(ll);
-        let p = Vec2::new(x as f32, y as f32);
-        if p.x > 0.5 && p.y > 0.5 && p.x < m.width - 0.5 && p.y < m.height - 0.5 && !m.buildings.iter().any(|b| point_in_polygon(p, &b.footprint)) {
-            m.props.push(Prop { kind, pos: p });
-            n += 1;
-        }
-    }
-    n
-}
-
-/// Street lamps and utility poles (generated or not) where a dense cloud (8+ returns per square metre, enough to hit a
-/// 25 cm pole or its lamp head) shows no return over 3.5 m within 1.2 m: none stands there. Returns how many went.
-pub fn drop_unseen_tall_props(m: &mut MapData, g: Option<&crate::lidar::Grids>) -> usize {
-    let Some(g) = g else { return 0 };
-    // A raster surface model's 0.5-1 m cells miss a 25 cm pole: no evidence either way.
-    if g.density < 8.0 || g.raster {
-        return 0;
-    }
-    let seen = |p: Vec2| -> bool {
-        let steps = (1.2 / g.cell).ceil() as i32;
-        for dj in -steps..=steps {
-            for di in -steps..=steps {
-                let q = Vec2::new(p.x + di as f32 * g.cell, p.y + dj as f32 * g.cell);
-                if dist(q, p) > 1.2 {
-                    continue;
-                }
-                match g.cell_of(q.x, q.y) {
-                    Some(c) if g.ndsm[c] >= 3.5 => return true,
-                    None => return true, // off the cloud: no evidence either way
-                    _ => {}
-                }
-            }
-        }
-        false
-    };
-    let before = m.props.len();
-    m.props.retain(|p| !matches!(p.kind, PropKind::Streetlamp | PropKind::UtilityPole) || seen(p.pos));
-    before - m.props.len()
 }

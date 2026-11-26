@@ -1,4 +1,4 @@
-//! Sabotage UI (spec: `docs/tasks/sabotage.md`). Z picks the scheme, B does it at the nearest home in reach, U launches the
+//! Sabotage UI (spec: `crates/sim/README.md`). Z picks the scheme, B does it at the nearest home in reach, U launches the
 //! final takeover once only the holdouts are left. A small panel shows the chosen scheme and the nearest household's
 //! patience; the street's replies (sweeps, the meeting) and the households leaving appear as notes; when the takeover
 //! is won an epilogue card describes the rewilded street. Reads the sim and sends `Command`s through

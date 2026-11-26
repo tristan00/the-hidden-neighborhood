@@ -1,4 +1,4 @@
-"""Predicted properties of a place as hierarchical JSON (SCHEMA.md), from the models' outputs and the input rasters
+"""Predicted properties of a place as hierarchical JSON (the working file), from the models' outputs and the input rasters
 only (no parcels or registers):
 
   lots        lot model (0.4 m): watershed on the predicted distance to the lot line, seeded at its peaks

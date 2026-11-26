@@ -3,7 +3,7 @@
 //! (a 12 cm hole is a 0.9 m block) and are not part of the map's meshes or the draw-call budget.
 //!
 //! Green pillar = open gate, pink block = hole, yellow pillar = drainpipe (up to its eave), violet slab = the
-//! jump across a roof gap. Trees are the map's own trees. See `docs/maps/routes.md`.
+//! jump across a roof gap. Trees are the map's own trees. See `crates/mapgen/README.md`.
 
 use bevy::prelude::*;
 use sim::map::{roof_height, MapData, OpeningKind, Vec2 as MapVec2};
@@ -47,7 +47,7 @@ fn blocks(map: &MapData) -> [Vec<Block>; 4] {
     for o in &map.openings {
         let Some(p) = point_along(&map.fences[o.fence as usize], (o.s0 + o.s1) / 2.0) else { continue };
         match o.kind {
-            OpeningKind::Gap => out[0].push((to_bevy(p, 1.1), Vec3::new(1.4, 2.2, 1.4), 0.0)),
+            OpeningKind::Gap | OpeningKind::Gate => out[0].push((to_bevy(p, 1.1), Vec3::new(1.4, 2.2, 1.4), 0.0)),
             OpeningKind::Hole => out[1].push((to_bevy(p, 0.45), Vec3::splat(0.9), 0.0)),
         }
     }

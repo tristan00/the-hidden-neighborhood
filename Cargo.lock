@@ -278,6 +278,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "area"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "area_describer"
+version = "0.1.0"
+dependencies = [
+ "area",
+ "jpeg-decoder",
+ "jpeg-encoder",
+ "laz",
+ "miniz_oxide 0.8.9",
+ "tiff",
+]
+
+[[package]]
 name = "arrayref"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3655,12 +3675,8 @@ dependencies = [
 name = "mapgen"
 version = "0.1.0"
 dependencies = [
- "jpeg-decoder",
- "jpeg-encoder",
- "laz",
- "miniz_oxide 0.8.9",
+ "area",
  "sim",
- "tiff",
 ]
 
 [[package]]
@@ -4463,6 +4479,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "place"
+version = "0.1.0"
+dependencies = [
+ "area",
+ "area_describer",
+ "mapgen",
+ "sim",
+]
+
+[[package]]
 name = "plain"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4720,7 +4746,10 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 name = "replay"
 version = "0.1.0"
 dependencies = [
+ "area",
+ "area_describer",
  "mapgen",
+ "place",
  "sim",
 ]
 
@@ -5404,6 +5433,7 @@ dependencies = [
 name = "traverse"
 version = "0.1.0"
 dependencies = [
+ "area",
  "mapgen",
  "sim",
 ]
@@ -5482,8 +5512,10 @@ dependencies = [
 name = "urban_life"
 version = "0.1.0"
 dependencies = [
+ "area_describer",
  "bevy",
  "mapgen",
+ "place",
  "replay",
  "rodio",
  "sim",

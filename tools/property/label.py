@@ -5,7 +5,7 @@
   python tools/property/label.py build                     labels/<place>.json (mask -> type) to labels/yard_truth.pkl
 
 The reviewer (a person, or Claude reading the rendered images) writes, per lot, which numbered segment is which yard
-object type (SCHEMA.md); unlisted segments are "none". Masks come from SAM on the photo, so outlines follow the photo's
+object type (the working file); unlisted segments are "none". Masks come from SAM on the photo, so outlines follow the photo's
 edges; the class is the reviewer's. Files in DATA/labels/.
 """
 

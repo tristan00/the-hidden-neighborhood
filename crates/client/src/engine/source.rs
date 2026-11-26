@@ -158,6 +158,11 @@ fn global_transform(world: &World, mut e: Entity, root: Entity) -> Transform {
 pub struct ProceduralSource;
 
 fn kind_of(id: &str) -> Option<ModelKind<'_>> {
+    if let Some(rest) = id.strip_prefix("person:") {
+        let mut it = rest.split(':').map(|v| v.parse::<u32>().ok());
+        let (Some(Some(look)), Some(Some(age)), Some(Some(cm))) = (it.next(), it.next(), it.next()) else { return None };
+        return Some(ModelKind::Person { look, age: age.min(120) as u8, height_cm: cm.clamp(80, 220) as u16 });
+    }
     if let Some(l) = id.strip_prefix("human:") {
         return Human::ALL.into_iter().find(|h| h.label().replace(' ', "-") == l).map(ModelKind::Human);
     }

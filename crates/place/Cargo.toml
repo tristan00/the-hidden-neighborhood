@@ -1,0 +1,13 @@
+[package]
+name = "place"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Where a run is played: describe the place (area_describer), then make its game map (mapgen). The two steps stay
+# separate programs; this crate only calls one after the other and remembers which place a run used.
+[dependencies]
+sim = { path = "../sim" }
+area = { path = "../area" }
+area_describer = { path = "../area_describer" }
+mapgen = { path = "../mapgen" }

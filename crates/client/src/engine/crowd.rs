@@ -150,7 +150,7 @@ pub fn update_crowd(
         for &i in &members {
             let m = &crowd.members[i];
             let (Some(base), Some(natural)) = (reg.baked(&m.id), reg.natural_size_m(&m.id)) else { continue };
-            let scale = if m.id.starts_with("human:") { 1.0 } else { m.size_m / natural };
+            let scale = if m.id.starts_with("human:") || m.id.starts_with("person:") { 1.0 } else { m.size_m / natural };
             let placed = (*base).clone().transformed_by(m.at.with_scale(Vec3::splat(scale)));
             match merged.as_mut() {
                 None => merged = Some(placed),

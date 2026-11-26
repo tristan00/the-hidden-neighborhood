@@ -27,36 +27,6 @@ const DOOR_H: f32 = 2.0;
 /// Gap under a closed door, cm.
 const DOOR_GAP_CM: f32 = 1.5;
 
-/// What the generator made, summed over the map.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct InteriorReport {
-    pub buildings: usize,
-    pub levels: usize,
-    pub rooms: usize,
-    pub furniture: usize,
-    pub stashes: usize,
-    pub windows: usize,
-    pub basements: usize,
-    pub crawlspaces: usize,
-    pub attics: usize,
-    /// Ways in from outside, by kind name.
-    pub entries: Vec<(&'static str, usize)>,
-    /// Hidden passages (cavities, chases, ducts, registers, joist gaps), by kind name.
-    pub hidden: Vec<(&'static str, usize)>,
-}
-
-impl InteriorReport {
-    fn count(list: &mut Vec<(&'static str, usize)>, k: &'static str) {
-        match list.iter_mut().find(|(n, _)| *n == k) {
-            Some(e) => e.1 += 1,
-            None => list.push((k, 1)),
-        }
-    }
-    pub fn entries_total(&self) -> usize {
-        self.entries.iter().map(|e| e.1).sum()
-    }
-}
-
 struct R(Rng);
 
 impl R {
@@ -137,8 +107,7 @@ fn habits(region: &str) -> Habits {
 }
 
 /// Build interiors for every building on the map.
-pub fn add_interiors(map: &mut MapData, seed: u64) -> InteriorReport {
-    let mut rep = InteriorReport::default();
+pub fn add_interiors(map: &mut MapData, seed: u64) {
     let h = habits(&map.region);
     let mut out = Vec::with_capacity(map.buildings.len());
     for bi in 0..map.buildings.len() {
@@ -155,41 +124,16 @@ pub fn add_interiors(map: &mut MapData, seed: u64) -> InteriorReport {
                     && p.gap_w_cm > 0.0
                     && p.gap_h_cm > 0.0
             });
-            tally(&it, &mut rep);
             out.push(it);
         }
     }
     map.interiors = out;
-    rep
-}
-
-fn tally(it: &Interior, rep: &mut InteriorReport) {
-    rep.buildings += 1;
-    rep.levels += it.levels.len();
-    rep.rooms += it.rooms.len();
-    rep.furniture += it.furniture.len();
-    rep.stashes += it.stashes.len();
-    rep.windows += it.windows.len();
-    rep.basements += it.levels.iter().any(|l| l.kind == LevelKind::Basement) as usize;
-    rep.crawlspaces += it.levels.iter().any(|l| l.kind == LevelKind::Crawlspace) as usize;
-    rep.attics += it.levels.iter().any(|l| l.kind == LevelKind::Attic) as usize;
-    for p in &it.passages {
-        if p.kind.is_entry() {
-            InteriorReport::count(&mut rep.entries, p.kind.name());
-        } else if p.kind.is_hidden() {
-            InteriorReport::count(&mut rep.hidden, p.kind.name());
-        }
-    }
 }
 
 /// Year the building's lot says it was built (0 = unknown).
 fn year_built(map: &MapData, b: &Building) -> u16 {
     let c = centroid(&b.footprint);
     map.lots.iter().find(|l| inside(c, &l.outline)).map_or(0, |l| l.year_built)
-}
-
-pub fn centroid_pub(p: &[Vec2]) -> Vec2 {
-    centroid(p)
 }
 
 fn centroid(p: &[Vec2]) -> Vec2 {
@@ -220,8 +164,8 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
     if b.footprint.len() < 3 {
         return None;
     }
-    // Frame: along the front (door) wall, inward from it.
-    let door = door_of(b, &map.roads);
+    // Frame: along the front (door) wall, inward from it. A garage's front is the wall onto its drive.
+    let door = if b.kind == BuildingKind::Garage { crate::lots::garage_door_of(map, b).or_else(|| door_of(b, &map.roads)) } else { door_of(b, &map.roads) };
     let (u, v) = match door {
         Some(d) => (d.along, Vec2::new(-d.out.x, -d.out.y)),
         None => {
@@ -1271,8 +1215,17 @@ impl<'a> B<'a> {
         }
         match self.b.kind {
             BuildingKind::Garage => {
-                // The garage door faces the front: a gap under it, sometimes a big one where the seal is gone.
-                if let Some((e, len)) = self.edge_facing(Vec2::new(-self.f.v.x, -self.f.v.y)) {
+                // The garage door is in the front (the wall onto its drive): a gap under it, sometimes a big one where
+                // the seal is gone.
+                let wall = match door_at {
+                    Some(p) => {
+                        let (e, _) = self.edge_of(p);
+                        let fp = &self.b.footprint;
+                        Some((e, dist(fp[e], fp[(e + 1) % fp.len()])))
+                    }
+                    None => self.edge_facing(Vec2::new(-self.f.v.x, -self.f.v.y)),
+                };
+                if let Some((e, len)) = wall {
                     let gap = if r.chance(0.25) { r.range(6.0, 12.0) } else { r.range(1.0, 4.0) };
                     self.through_wall(PassageKind::GarageDoorGap, e, len * 0.5, (len - 0.8).max(1.0).min(4.8), gfloor, gap / 100.0, gfloor);
                 }

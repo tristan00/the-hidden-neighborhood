@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/sim", "crates/mapgen", "crates/client", "crates/replay", "crates/shotcheck", "crates/traverse"]
+members = ["crates/sim", "crates/area", "crates/area_describer", "crates/mapgen", "crates/place", "crates/client", "crates/replay", "crates/shotcheck", "crates/traverse"]
 
 [workspace.package]
 version = "0.1.0"

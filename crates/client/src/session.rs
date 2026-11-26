@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use bevy::app::{AppExit, OnAppExitSystems};
 use bevy::prelude::*;
 use sim::map::Vec2 as MapVec2;
-use mapgen::place::RunNote;
+use place::RunNote;
 use sim::{ActionLog, Command, Gait, Recorder, Sim, SimConfig, TICKS_PER_SECOND};
 
 use crate::Settings;
@@ -71,7 +71,7 @@ pub struct Session {
 impl Session {
     /// Build the session for this launch (a fresh run, a menu-chosen place, or a log to replay).
     pub fn new(settings: &Settings) -> Result<Session, String> {
-        let (map, config, replay, note, log_path) = start_run(settings)?;
+        let (map, plan, plan_note, config, replay, note, log_path) = start_run(settings)?;
         println!(
             "map loaded: {} ({:.0} x {:.0} m, {} buildings, {} roads, fingerprint {:016x})",
             map.name,
@@ -81,9 +81,10 @@ impl Session {
             map.roads.len(),
             map.content_hash()
         );
-        let sim = Sim::new(config, map).map_err(|e| e.to_string())?;
+        let sim = Sim::new(config, map, plan).map_err(|e| e.to_string())?;
         let spawn = sim.map().spawn;
-        let rec = Recorder::new(sim).expect("fresh sim starts at tick 0");
+        let mut rec = Recorder::new(sim).expect("fresh sim starts at tick 0");
+        rec.set_plan_note(&plan_note);
         Ok(Session {
             rec,
             prev: spawn,
@@ -268,28 +269,36 @@ fn save_log_on_exit(mut exits: MessageReader<AppExit>, mut session: ResMut<Sessi
     }
 }
 
-type Started = (sim::map::MapData, SimConfig, Option<ReplayState>, Option<RunNote>, PathBuf);
+type Started = (sim::map::MapData, sim::humans::TownPlan, String, SimConfig, Option<ReplayState>, Option<RunNote>, PathBuf);
 
-/// Build the map and sim settings for this launch: replay a saved log, start a menu-chosen place,
-/// or load a bundled map by name.
+/// Build the level (map and people) and sim settings for this launch: replay a saved log, start a menu-chosen
+/// place, or load a bundled map by name. People are planned for every home, living their week from the hour the
+/// species wakes.
 fn start_run(settings: &Settings) -> Result<Started, String> {
     if let Some(path) = &settings.replay {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let log = ActionLog::parse(&text).map_err(|e| e.to_string())?;
         let note = RunNote::read_for(path);
-        let (map, place) = mapgen::place::map_for_log(note.as_ref(), log.seed, log.map_hash, &settings.cache_dir)
-            .map_err(|e| e.to_string())?;
+        let (place, seed) = match &note {
+            Some(n) => (n.place.clone(), n.seed),
+            None => (place::PlaceSpec::Preset(settings.map.clone()), mapgen::DEFAULT_SEED),
+        };
+        let spec = place::PlanSpec::parse(&log.plan_note)?;
+        let (map, g) = place::level(&place, seed, &spec, &settings.cache_dir)?;
         let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
         let state = ReplayState { place: place.title(), name, log: log.clone(), next: 0, status: ReplayStatus::Playing };
         let config = SimConfig { seed: log.seed, species: log.species };
-        return Ok((map, config, Some(state), None, path.clone()));
+        return Ok((map, g.plan, spec.to_note(), config, Some(state), None, path.clone()));
     }
     let config = SimConfig { seed: settings.seed, species: settings.species };
+    let spec = place::PlanSpec::life_at(settings.species.active_hours().start_hour());
     if let Some(place) = &settings.place {
-        let map = place.build(settings.seed, &settings.cache_dir).map_err(|e| e.to_string())?;
+        let (map, g) = place::level(place, settings.seed, &spec, &settings.cache_dir)?;
         let note = RunNote { place: place.clone(), seed: settings.seed };
-        return Ok((map, config, None, Some(note), settings.log_path.clone()));
+        return Ok((map, g.plan, spec.to_note(), config, None, Some(note), settings.log_path.clone()));
     }
-    let map = mapgen::load_bundled(&settings.map).map_err(|e| e.to_string())?;
-    Ok((map, config, None, None, settings.log_path.clone()))
+    let place = place::PlaceSpec::Preset(settings.map.clone());
+    let (map, g) = place::level(&place, mapgen::DEFAULT_SEED, &spec, &settings.cache_dir)?;
+    let note = RunNote { place, seed: mapgen::DEFAULT_SEED };
+    Ok((map, g.plan, spec.to_note(), config, None, Some(note), settings.log_path.clone()))
 }

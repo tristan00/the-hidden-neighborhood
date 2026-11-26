@@ -3,7 +3,7 @@
 //! [`ActiveStyle`] resource; changing it re-skins everything at once, with no mesh rebuilt, because meshes
 //! carry only neutral vertex colours and every material is reached through a [`StyleRole`].
 //!
-//! To add a style, write one `Style` value and register it (see `docs/sandbox/engine.md`). The shipped styles
+//! To add a style, write one `Style` value and register it (see `crates/traverse/README.md`). The shipped styles
 //! live in `styles.rs`; `look.rs` holds the palette the style guide fixes.
 
 use bevy::anti_alias::fxaa::Fxaa;

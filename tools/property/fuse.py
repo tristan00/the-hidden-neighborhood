@@ -1,4 +1,4 @@
-"""Property JSON from every source a place has, with models filling only the gaps (SCHEMA.md). Each value says where it
+"""Property JSON from every source a place has, with models filling only the gaps (the working file). Each value says where it
 came from in `src`: a register or open dataset ("parcels", "gwr", "3dbag", "nrw_lod2", "osm", "av", "bgt", ...), a
 measurement ("lidar": heights from the nDSM), or a model ("model:<run>").
 

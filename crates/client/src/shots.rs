@@ -1,5 +1,5 @@
 //! `--screenshot DIR`: renders the neighbourhood by day, dusk and night, plus the whole cast of
-//! creatures, to PNGs in DIR (the committed ones live in `docs/screens`), then quits.
+//! creatures, to PNGs in DIR, then quits.
 //! `--screenshot FILE.png` takes one picture of the current view after `--screenshot-at` seconds.
 
 use std::path::PathBuf;
@@ -52,7 +52,9 @@ const TEST_SHOTS: &[(&str, f32, View)] = &[
     ("cast-mammals-2", 13.0, View::Row(1)),
     ("cast-birds-1", 13.0, View::Row(2)),
     ("cast-birds-2", 13.0, View::Row(3)),
-    ("cast-people-and-pets", 13.0, View::Row(4)),
+    ("cast-people-1", 13.0, View::Row(4)),
+    ("cast-people-2", 13.0, View::Row(5)),
+    ("cast-pets", 13.0, View::Row(6)),
     ("cast-night", 22.0, View::Row(0)),
 ];
 

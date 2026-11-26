@@ -2,19 +2,21 @@
 
 use crate::calls::step_calls;
 use crate::core::command::{Command, Gait, AXIS_MAX};
-use crate::core::{Event, EventKind, SimError, DT};
+use crate::core::{Event, EventKind, SimError};
 use crate::crew::step_crew;
 use crate::dens::step_dens;
 use crate::humans::step_humans;
 use crate::loot::step_loot;
 use crate::schemes::{step_schemes, Ctx};
-use crate::map::{MapData, Vec2};
+use crate::humans::TownPlan;
+use crate::map::MapData;
+use crate::motion::Input;
 use crate::sabotage::step_sabotage;
 use crate::species::Species;
 use crate::survival::{resolve_captures, step_survival, Rules, SurvivalState};
 use crate::tuning::Tuning;
 use crate::tricks::step_tricks;
-use crate::world::World;
+use crate::world::{Shared, World};
 
 #[derive(Clone, Debug)]
 pub struct SimConfig {
@@ -28,27 +30,31 @@ pub struct Sim {
     world: World,
     map: MapData,
     map_hash: u64,
+    plan_hash: u64,
     seed: u64,
     rules: Rules,
 }
 
 impl Sim {
-    /// Build a sim with the bundled tuning (`assets/data/tuning.ron`). Errors with `InvalidMap` if the map
-    /// does not validate.
-    pub fn new(config: SimConfig, map: MapData) -> Result<Sim, SimError> {
-        Sim::with_tuning(config, map, Tuning::bundled())
+    /// Build a sim of `map` and its people (`plan`, phase 2 of the map generation) with the bundled tuning
+    /// (`assets/data/tuning.ron`). The clock starts at the plan's start time. Errors with `InvalidMap` if the map
+    /// does not validate or the player cannot stand at its spawn.
+    pub fn new(config: SimConfig, map: MapData, plan: TownPlan) -> Result<Sim, SimError> {
+        Sim::with_tuning(config, map, plan, Tuning::bundled())
     }
 
     /// Like `new` with explicit tuning (tests, balance experiments). Logs do not record tuning: replay uses
     /// the bundled one, so only use this for runs you do not need to replay.
-    pub fn with_tuning(config: SimConfig, mut map: MapData, tuning: Tuning) -> Result<Sim, SimError> {
+    pub fn with_tuning(config: SimConfig, mut map: MapData, plan: TownPlan, tuning: Tuning) -> Result<Sim, SimError> {
         map.validate()?;
         // The sim owns its map from here on and never edits it: index it so point tests stay cheap.
         map.build_index();
         let rules = Rules::new(tuning, config.species)?;
         let map_hash = map.content_hash();
-        let mut world = World::new(config.seed, config.species, map.spawn);
-        world.modules.humans = crate::humans::HumansState::populate(&map, &mut world.shared);
+        let plan_hash = crate::humans::plan_hash(&plan);
+        let clock = crate::clock::Clock::at_seconds(plan.calendar.start_s);
+        let mut world = World::new(config.seed, config.species, &map, clock).map_err(SimError::InvalidMap)?;
+        world.modules.humans = crate::humans::HumansState::populate(&map, plan, &mut world.shared);
         world.modules.crew = crate::crew::CrewState::populate(&map, config.seed, &mut world.shared);
         world.modules.calls = crate::calls::CallsState::new(config.seed);
         world.modules.loot = crate::loot::LootState::new(config.seed);
@@ -60,11 +66,20 @@ impl Sim {
             &mut world.shared.rng,
             world.shared.clock.day,
         );
-        // The first hour starts hungry and thirsty (docs/pacing.md).
+        // The first hour starts hungry and thirsty (`crates/sim/README.md`).
         let pacing = crate::pacing::Pacing::bundled();
         world.modules.survival.hunger = pacing.start_hunger;
         world.modules.survival.thirst = pacing.start_thirst;
-        Ok(Sim { world, map, map_hash, seed: config.seed, rules })
+        Ok(Sim { world, map, map_hash, plan_hash, seed: config.seed, rules })
+    }
+
+    /// Stage a squad mate (a dev level's stage, set up before the run; not a command, so not in the action log):
+    /// a `species` adult at `at`, met, trusting you completely, following you.
+    pub fn recruit_squad_mate(&mut self, species: &str, name: &str, at: crate::map::Vec2) -> Result<crate::EntityId, SimError> {
+        let World { shared, modules } = &mut self.world;
+        let id = modules.crew.recruit(shared, species, name, at).map_err(SimError::InvalidCommand)?;
+        modules.calls.follow(id, shared.player, shared.tick, at);
+        Ok(id)
     }
 
     /// Survival rules and tuning in force (read-only, for the client's UI).
@@ -93,6 +108,10 @@ impl Sim {
     pub fn map_hash(&self) -> u64 {
         self.map_hash
     }
+    /// Hash of the people's plan the sim was built with (a replay must be given the same plan).
+    pub fn plan_hash(&self) -> u64 {
+        self.plan_hash
+    }
     pub fn seed(&self) -> u64 {
         self.seed
     }
@@ -111,7 +130,7 @@ impl Sim {
     /// first, then movement, then `Interact`. Errors with `RunOver` once the run has ended. Returns the state
     /// hash after the tick.
     pub fn step(&mut self, commands: &[Command]) -> Result<u64, SimError> {
-        let (mv, skip, interact, share, promise, call, scheme_cmds) = self.validate_commands(commands)?;
+        let (mv, skip, interact, share, promise, call, scheme_cmds, acts) = self.validate_commands(commands)?;
         let Sim { world, map, rules, .. } = self;
         let World { shared, modules } = world;
 
@@ -120,8 +139,9 @@ impl Sim {
             let before = shared.clock.clone();
             let from_day = shared.clock.day;
             let n = shared.clock.skip_to_active(shared.species.active_hours());
-            let now = shared.clock.clone();
-            modules.humans.settle(shared, &now, Some((&before, n)));
+            let _ = before;
+            let elapsed = modules.humans.plan_s() as u32 + n / crate::TICKS_PER_SECOND;
+            modules.humans.settle(shared, elapsed);
             shared.journal.push(Event {
                 tick: shared.tick,
                 kind: EventKind::DaySkipped { from_day, to_day: shared.clock.day, ticks: n },
@@ -129,12 +149,40 @@ impl Sim {
             // Sleep: heals in a den, risky outside one; may end in capture or death (journaled).
             modules.survival.sleep(shared, map, rules, &mut modules.humans, &modules.dens, n, from_day);
         }
+        let jump = acts.iter().any(|c| matches!(c, Command::Jump));
         let gait_used = mv.map(|(x, y, g)| {
             let g = modules.survival.effective_gait(g, rules);
             let factor = modules.survival.speed_factor(rules);
-            move_player(shared, map, x, y, g, factor);
+            steer_player(shared, x, y, g, factor, jump);
             g
         });
+        if mv.is_none() && jump {
+            steer_player(shared, 0, 0, Gait::Walk, 1.0, true);
+        }
+        let player = shared.player;
+        for c in &acts {
+            match *c {
+                Command::Eat { thing } => {
+                    if modules.humans.eat(shared, player, thing) {
+                        modules.survival.eat_seeds(rules);
+                    }
+                }
+                Command::StopEating => modules.humans.stop_eating(player),
+                Command::Job { thing, kind } => {
+                    let tricks = &modules.tricks;
+                    modules.humans.start_job_knowing(shared, player, thing, kind, &|i| tricks.can(i));
+                }
+                Command::Knock { thing } => {
+                    let tricks = &modules.tricks;
+                    modules.humans.knock_knowing(shared, player, thing, &|i| tricks.can(i));
+                }
+                Command::Chatter => {
+                    let at = shared.bodies[&player].pos;
+                    let _ = modules.humans.emit_noise_by(at, crate::humans::CHATTER_NOISE_M, crate::humans::NoiseSource::Player, Some(player));
+                }
+                _ => {}
+            }
+        }
         if interact {
             modules.survival.interact(shared, map, rules, &mut modules.humans);
         }
@@ -174,17 +222,30 @@ impl Sim {
                         .sabotage
                         .sabotage(shared, &mut modules.humans, &mut modules.dens, kind, household)
                         .expect("validated before the tick");
+                    let at = shared.bodies[&shared.player].pos;
+                    let player = shared.player;
+                    let _ = modules.humans.emit_noise_by(at, crate::sabotage::SabotageState::noise_m(kind), crate::humans::NoiseSource::Player, Some(player));
                 }
                 Command::Takeover => modules.sabotage.start_takeover(shared).expect("validated before the tick"),
                 _ => {}
             }
         }
         step_survival(&mut modules.survival, shared, map, rules, &modules.dens, gait_used);
+        let seen = modules.humans.events.len();
+        modules.humans.player_freezes = modules.tricks.can(crate::tricks::Interaction::FreezeStill);
         step_humans(&mut modules.humans, shared, map);
+        let player = shared.player;
+        for (_, e) in &modules.humans.events[seen..] {
+            if let crate::humans::PeopleEvent::JobDone { animal, food, .. } = e {
+                if *animal == player && *food > 0.0 {
+                    modules.survival.hunger = (modules.survival.hunger - food).max(0.0);
+                }
+            }
+        }
         resolve_captures(&mut modules.survival, shared, map, rules, &mut modules.humans);
         step_dens(&mut modules.dens, shared, map, rules, &mut modules.humans);
         step_crew(&mut modules.crew, shared, map, &modules.humans, &modules.calls);
-        step_calls(&mut modules.calls, shared, map, &mut modules.crew, &modules.humans);
+        step_calls(&mut modules.calls, shared, map, &mut modules.crew, &mut modules.humans);
         {
             let mut cx = Ctx {
                 shared: &mut *shared,
@@ -201,6 +262,9 @@ impl Sim {
             modules.survival.end_takeover(shared);
         }
         step_tricks(&mut modules.tricks, shared, map, &modules.crew);
+        // Everything that moves under its own power moves now, by the same rules.
+        let Shared { movers, bodies, .. } = &mut *shared;
+        movers.step(bodies);
         shared.clock.advance();
         shared.tick += 1;
         modules.survival.check_season(shared, rules);
@@ -211,7 +275,7 @@ impl Sim {
     fn validate_commands(
         &self,
         commands: &[Command],
-    ) -> Result<(Option<(i16, i16, Gait)>, bool, bool, bool, bool, Option<CallArgs>, Vec<Command>), SimError> {
+    ) -> Result<(Option<(i16, i16, Gait)>, bool, bool, bool, bool, Option<CallArgs>, Vec<Command>, Vec<Command>), SimError> {
         if self.world.modules.survival.ended.is_some() {
             return Err(SimError::RunOver);
         }
@@ -226,6 +290,7 @@ impl Sim {
         let mut split = false;
         let mut sabotaged = false;
         let mut takeover = false;
+        let mut acts: Vec<Command> = Vec::new();
         for c in commands {
             c.validate()?;
             match *c {
@@ -324,32 +389,29 @@ impl Sim {
                     }
                     promise = true;
                 }
+                Command::Jump | Command::Eat { .. } | Command::StopEating | Command::Knock { .. } | Command::Chatter | Command::Job { .. } => {
+                    if acts.iter().any(|a| std::mem::discriminant(a) == std::mem::discriminant(c)) {
+                        return Err(SimError::InvalidCommand(format!("more than one {c:?} in a tick")));
+                    }
+                    if let Command::Eat { thing } | Command::Knock { thing } | Command::Job { thing, .. } = *c {
+                        if thing as usize >= self.world.modules.humans.plan.things.len() {
+                            return Err(SimError::InvalidCommand(format!("no thing {thing}")));
+                        }
+                    }
+                    acts.push(*c);
+                }
             }
         }
-        Ok((mv, skip, interact, share, promise, call, scheme_cmds))
+        Ok((mv, skip, interact, share, promise, call, scheme_cmds, acts))
     }
 }
 
-fn move_player(shared: &mut crate::world::Shared, map: &MapData, x: i16, y: i16, gait: Gait, factor: f32) {
-    if x == 0 && y == 0 {
-        return;
-    }
+/// The player's keys, as the body's controller takes them: the move axes (permille), the gait, the ailments' speed
+/// factor and a jump.
+fn steer_player(shared: &mut Shared, x: i16, y: i16, gait: Gait, factor: f32, jump: bool) {
     let (fx, fy) = (x as f32 / AXIS_MAX as f32, y as f32 / AXIS_MAX as f32);
     let len = (fx * fx + fy * fy).sqrt();
-    let (dx, dy) = if len > 1.0 { (fx / len, fy / len) } else { (fx, fy) };
-    let step = shared.species.speed(gait) * factor * DT;
-    let body = shared.bodies.get_mut(&shared.player).expect("player body exists");
-    let from = body.pos;
-    let full = Vec2::new(from.x + dx * step, from.y + dy * step);
-    // Slide along obstacles: try the full move, then each axis alone.
-    let to = [full, Vec2::new(full.x, from.y), Vec2::new(from.x, full.y)]
-        .into_iter()
-        .find(|p| !map.is_blocked(*p));
-    if let Some(p) = to {
-        body.pos = p;
-    }
-    // Heading follows the input even when blocked, so the animal turns to face a wall.
-    if len > 0.0 {
-        body.heading = Vec2::new(fx / len, fy / len);
-    }
+    let k = if len > 1.0 { factor / len } else { factor };
+    let input = Input { dir: crate::map::Vec2::new(fx * k, fy * k), run: gait == Gait::Run, sneak: gait == Gait::Sneak, jump };
+    shared.movers.steer(shared.player, input);
 }

@@ -1,4 +1,4 @@
-//! Dens, shelter types, den improvement and spreading territory. See `docs/tasks/dens.md`.
+//! Dens, shelter types, den improvement and spreading territory. See `crates/sim/README.md`.
 //!
 //! * **Sites** come from map features matched to shelter types (`site_at`): sheds, garages, house decks /
 //!   attics / roof voids, drains, hollow trees, hedges, burrows at park edges. A species only ever gets the

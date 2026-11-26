@@ -612,7 +612,20 @@ impl CrewState {
                     patience: rng.unit_f32(),
                 };
                 let hunger = rng.unit_f32() * 0.4;
-                shared.bodies.insert(id, Body { pos: home, heading: Vec2::new(0.0, 1.0) });
+                shared.bodies.insert(id, Body::at(home, Vec2::new(0.0, 1.0)));
+                // A ground animal gets a body that moves by the same rules as the player's; a bird flies.
+                if def.kind != Kind::Bird {
+                    let world = shared.movers.world.clone();
+                    if let Ok(mut d) = crate::motion::Driver::one(world, &def.id, &name, id.0 as u64, home) {
+                        d.quiet = true;
+                        shared.movers.drivers.insert(id, d);
+                    } else if let Ok(mut d) = crate::motion::Driver::one(shared.movers.world.clone(), &def.id, &name, id.0 as u64, map.spawn) {
+                        d.quiet = true;
+                        shared.movers.drivers.insert(id, d);
+                        let _ = shared.movers.place(id, home);
+                    }
+                    shared.movers.park(id);
+                }
                 animals.push(CrewAnimal {
                     id,
                     species: si,
@@ -1009,8 +1022,12 @@ pub(crate) enum Walk {
 }
 
 /// Move one tick towards `target`: birds cross open ground (and anything while standing inside an
-/// obstacle) by flying, everyone else follows a route around buildings and water.
-pub(crate) fn walk(a: &mut CrewAnimal, map: &MapData, target: Vec2, run: bool, pos: &mut Vec2, heading: &mut Vec2) -> Walk {
+/// obstacle) by flying; everyone else follows a route around buildings and water, and its body (`movers`) takes it
+/// there by the same rules as the player's: fences are climbed, squeezed through or walked round as the body can.
+pub(crate) fn walk(a: &mut CrewAnimal, map: &MapData, movers: &mut crate::world::Movers, target: Vec2, run: bool, pos: &mut Vec2, heading: &mut Vec2) -> Walk {
+    if movers.drivers.contains_key(&a.id) {
+        return walk_body(a, map, movers, target, run, *pos);
+    }
     let def = a.def();
     let far = dist(*pos, target);
     let flies = def.kind == Kind::Bird && def.speed.fly > 0.0 && (far > FLY_ABOVE_M || map.is_blocked(*pos));
@@ -1061,6 +1078,55 @@ pub(crate) fn walk(a: &mut CrewAnimal, map: &MapData, target: Vec2, run: bool, p
     }
 }
 
+/// A ground animal's walk: steer its body along the route; the body moves at the end of the tick.
+fn walk_body(a: &mut CrewAnimal, map: &MapData, movers: &mut crate::world::Movers, target: Vec2, run: bool, pos: Vec2) -> Walk {
+    a.airborne = false;
+    if movers.is_parked(a.id) {
+        let _ = movers.place(a.id, pos);
+    }
+    if dist(pos, target) <= ARRIVE_M {
+        a.path.clear();
+        a.stuck = 0;
+        return Walk::Arrived;
+    }
+    if a.path.last() != Some(&target) {
+        match crate::humans::nav::find_path(map, pos, target) {
+            Some(p) => a.path = p,
+            // No route round buildings and water from here (up a tree, on a roof, on a fence top): head straight
+            // for it, as a player would; the body climbs down, drops or walks along as it can.
+            None if movers.drivers.get(&a.id).is_some_and(|d| d.body.pos.z > 0.3) => a.path = vec![target],
+            None => {
+                a.path.clear();
+                return Walk::Unreachable;
+            }
+        }
+    }
+    while a.path.len() > 1 && dist(pos, a.path[0]) <= ARRIVE_M {
+        a.path.remove(0);
+    }
+    let goal = a.path[0];
+    let input = movers.drivers.get(&a.id).map(|d| crate::world::Movers::toward(d, goal, run, false)).unwrap_or_default();
+    movers.steer(a.id, input);
+    let moving = movers.drivers.get(&a.id).map_or(0.0, |d| d.speed) > 0.05;
+    if moving {
+        a.stuck = 0;
+    } else {
+        a.stuck += 1;
+        if a.stuck == 60 {
+            a.path.clear(); // re-plan
+        }
+        if a.stuck >= 120 {
+            // Pinned (a wall it cannot climb on the straight line the route took): set down at the next waypoint.
+            a.stuck = 0;
+            let _ = movers.place(a.id, goal);
+        }
+    }
+    Walk::Moving
+}
+
+/// A walker within this distance of a waypoint or goal has reached it.
+const ARRIVE_M: f32 = 0.4;
+
 fn step_animal(
     a: &mut CrewAnimal,
     ordered: bool,
@@ -1096,7 +1162,7 @@ fn step_animal(
             a.activity = Activity::GoingHome;
             a.target = Some(a.home);
             let home = a.home;
-            if let Walk::Unreachable = walk(a, map, home, false, &mut pos, &mut heading) {
+            if let Walk::Unreachable = walk(a, map, &mut shared.movers, home, false, &mut pos, &mut heading) {
                 // No way back over the ground: it beds down where it stands from now on.
                 a.home = pos;
             }
@@ -1104,6 +1170,9 @@ fn step_animal(
             a.activity = Activity::Resting;
             a.target = None;
             a.airborne = false;
+            if shared.movers.drivers.contains_key(&a.id) {
+                shared.movers.park(a.id);
+            }
         }
     } else {
         let scared = threatened(def, a.personality.boldness, pos, shared, humans);
@@ -1116,7 +1185,7 @@ fn step_animal(
             Activity::Fleeing => {
                 a.timer = if scared { 0 } else { a.timer + 1 };
                 let home = a.home;
-                if let Walk::Unreachable = walk(a, map, home, true, &mut pos, &mut heading) {
+                if let Walk::Unreachable = walk(a, map, &mut shared.movers, home, true, &mut pos, &mut heading) {
                     a.home = pos;
                 }
                 if a.timer >= FLEE_QUIET_TICKS {
@@ -1134,7 +1203,7 @@ fn step_animal(
             }
             Activity::Wandering | Activity::Foraging => match a.target {
                 None => decide(a, spots, map, rng, pos),
-                Some(t) => match walk(a, map, t, false, &mut pos, &mut heading) {
+                Some(t) => match walk(a, map, &mut shared.movers, t, false, &mut pos, &mut heading) {
                     Walk::Moving => {}
                     Walk::Arrived if a.activity == Activity::Foraging => {
                         a.activity = Activity::Eating;
@@ -1165,6 +1234,44 @@ fn finish(a: &CrewAnimal, shared: &mut Shared, pos: Vec2, heading: Vec2) {
     if let Some(b) = shared.bodies.get_mut(&a.id) {
         b.pos = pos;
         b.heading = heading;
+    }
+}
+
+impl CrewState {
+    /// A squad mate joins: a `species` adult (an id in `species.ron`) at `at`, already met and trusting you
+    /// completely. Errors for an unknown species, a bird, or nowhere to stand at `at`.
+    pub fn recruit(&mut self, shared: &mut Shared, species: &str, name: &str, at: Vec2) -> Result<EntityId, String> {
+        let si = species_db().species.iter().position(|d| d.id == species).ok_or_else(|| format!("unknown species '{species}'"))?;
+        let def = &species_db().species[si];
+        if def.kind == Kind::Bird {
+            return Err(format!("{} cannot join the squad (birds are crew, not squad)", def.name));
+        }
+        let id = shared.ids.alloc();
+        let mut d = crate::motion::Driver::one(shared.movers.world.clone(), &def.id, name, id.0 as u64, at)?;
+        d.quiet = true;
+        shared.movers.drivers.insert(id, d);
+        shared.bodies.insert(id, Body::at(at, Vec2::new(0.0, 1.0)));
+        self.animals.push(CrewAnimal {
+            id,
+            species: si,
+            name: name.to_string(),
+            home: at,
+            personality: Personality { boldness: 1.0, sociability: 1.0, greed: 0.2, patience: 1.0 },
+            hunger: 0.1,
+            activity: Activity::Idle,
+            target: None,
+            eat_item: None,
+            last_spot: None,
+            timer: 0,
+            stuck: 0,
+            path: Vec::new(),
+            airborne: false,
+            met: true,
+            trust: 1.0,
+            last_contact_day: shared.clock.day,
+            meals: BTreeMap::new(),
+        });
+        Ok(id)
     }
 }
 

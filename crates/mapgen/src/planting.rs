@@ -20,13 +20,6 @@ const OUT_M: f32 = 0.75;
 /// A passage of at least this much open ground must stay beyond a shrub (wall to the next obstacle).
 const PASSAGE_M: f32 = 2.1;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PlantingReport {
-    pub shrubs: usize,
-    pub flower_boxes: usize,
-    pub houses: usize,
-}
-
 /// Chance a slot is planted on the front, the street-facing sides, the other sides and the back, and the chance a
 /// front slot is a flower box instead of a shrub.
 struct Rates {
@@ -98,10 +91,9 @@ impl Obstacles<'_> {
 }
 
 /// Add foundation planting round every house of `m`.
-pub fn add_planting(m: &mut MapData, seed: u64) -> PlantingReport {
+pub fn add_planting(m: &mut MapData, seed: u64) {
     let rates = rates(&m.region);
     let mut rng = Rng::new(seed ^ SALT);
-    let mut rep = PlantingReport::default();
     let trunks: Vec<(Vec2, f32)> = m
         .trees
         .iter()
@@ -176,7 +168,6 @@ pub fn add_planting(m: &mut MapData, seed: u64) -> PlantingReport {
                     let outline = vec![corner(-hl, -hw), corner(hl, -hw), corner(hl, hw), corner(-hl, hw)];
                     if outline.iter().all(|p| obs.fits(*p, 0.05, bi) && !clash_new(*p, 0.1)) && obs.fits(cb, 0.2, bi) {
                         added.push(YardObject { kind: YardKind::RaisedBed, outline, height_m: 0.3, source: Source::Generated });
-                        rep.flower_boxes += 1;
                         planted += 1;
                     }
                     continue;
@@ -186,14 +177,11 @@ pub fn add_planting(m: &mut MapData, seed: u64) -> PlantingReport {
                 }
                 let h = 0.55 + 0.5 * rng.unit_f32();
                 added.push(YardObject { kind: YardKind::Shrub, outline: octagon(c, r), height_m: h, source: Source::Generated });
-                rep.shrubs += 1;
                 planted += 1;
             }
         }
         if planted > 0 {
-            rep.houses += 1;
         }
     }
     m.yard_objects.extend(added);
-    rep
 }

@@ -28,7 +28,7 @@ impl Plugin for CrewUiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CrewToast>()
             .add_systems(Startup, (spawn_figures, spawn_panels))
-            .add_systems(Update, (sync_figures, update_tags, update_panels, update_toast).chain());
+            .add_systems(Update, (sync_figures, sync_body_figures, update_tags, update_panels, update_toast).chain());
     }
 }
 
@@ -201,10 +201,27 @@ fn spawn_figures(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
+    registry: Res<crate::engine::ModelRegistry>,
     session: Res<Session>,
 ) {
-    for v in crew_views(session.sim().world()) {
+    let world = session.sim().world();
+    for v in crew_views(world) {
         let at = Transform::from_translation(to_bevy(v.pos, 0.0));
+        // A ground animal moves by a body: draw that individual, animated by the trait-driven gait from its body.
+        if let Some(d) = world.shared.movers.drivers.get(&v.id) {
+            let m = d.me();
+            let id = crate::engine::source::individual_model_id(&m.who);
+            let mut cx = crate::engine::SpawnCx { commands: &mut commands, meshes: &mut meshes, mats: &mut mats };
+            if let Some(root) = registry.spawn(&mut cx, &id, m.traits.length_m(), at, &format!("crew {}", v.name)) {
+                commands.entity(root).insert((BodyFigure(v.id), crate::engine::LocoIntent::default(), crate::engine::gait::IndividualTraits(m.traits.clone())));
+                commands
+                    .spawn((Node { position_type: PositionType::Absolute, ..default() }, Visibility::Hidden, CrewTag(v.id)))
+                    .with_children(|p| {
+                        p.spawn((Text::new(""), text(SMALL_SIZE, INK)));
+                    });
+                continue;
+            }
+        }
         let Some(root) =
             models::spawn_model(&mut commands, &mut meshes, &mut mats, ModelKind::Species(&v.species_id), v.length_m, at, &format!("crew {}", v.name))
         else {
@@ -223,6 +240,27 @@ fn spawn_figures(
             .with_children(|p| {
                 p.spawn((Text::new(""), text(SMALL_SIZE, INK)));
             });
+    }
+}
+
+/// A crew animal drawn from its body (see `spawn_figures`).
+#[derive(Component)]
+struct BodyFigure(EntityId);
+
+fn sync_body_figures(
+    session: Res<Session>,
+    mut q: Query<(&BodyFigure, &mut Transform, &mut Visibility, &mut crate::engine::LocoIntent)>,
+    camera: Query<&Transform, (With<FollowCamera>, Without<BodyFigure>)>,
+) {
+    let world = session.sim().world();
+    let cam = camera.single().ok().map(|c| c.translation);
+    for (f, mut t, mut vis, mut li) in &mut q {
+        let Some(d) = world.shared.movers.drivers.get(&f.0) else { continue };
+        t.translation = to_bevy(d.pos(), d.body.pos.z);
+        t.rotation = Quat::from_rotation_y((-d.body.heading.cos()).atan2(d.body.heading.sin()));
+        *li = crate::engine::intent_of_body(d);
+        let near = cam.is_none_or(|c| c.distance_squared(t.translation) < 90.0 * 90.0);
+        *vis = if near && !world.shared.movers.is_parked(f.0) { Visibility::Inherited } else { Visibility::Hidden };
     }
 }
 

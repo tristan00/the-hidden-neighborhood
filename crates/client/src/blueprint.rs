@@ -24,7 +24,7 @@ const GRID: Rgb = [0.15, 0.31, 0.48];
 const ROAD: Rgb = [0.13, 0.29, 0.46];
 const AMBER: Rgb = [1.0, 0.80, 0.47];
 const DEN: Rgb = [0.60, 0.92, 0.74];
-/// Routes (`docs/maps/routes.md`): open gate, hole, drainpipe, roof-to-roof jump.
+/// Routes (`crates/mapgen/README.md`): open gate, hole, drainpipe, roof-to-roof jump.
 const ROUTE_GAP: Rgb = [0.55, 0.95, 0.60];
 const ROUTE_HOLE: Rgb = [1.0, 0.45, 0.55];
 const ROUTE_PIPE: Rgb = [1.0, 0.93, 0.40];
@@ -269,7 +269,7 @@ fn routes(c: &mut Canvas, map: &MapData, v: &View) {
         let Some(p) = point_along(f, (o.s0 + o.s1) / 2.0) else { continue };
         let (x, y) = v.px(p);
         match o.kind {
-            OpeningKind::Gap => c.disc(x, y, 3.0, ROUTE_GAP, 1.0),
+            OpeningKind::Gap | OpeningKind::Gate => c.disc(x, y, 3.0, ROUTE_GAP, 1.0),
             OpeningKind::Hole => c.disc(x, y, 2.2, ROUTE_HOLE, 1.0),
         }
     }
@@ -377,7 +377,7 @@ pub fn draw(map: &MapData, k: &Knowledge, v: &View, now: u64, territory: &[Terri
             PropKind::Deck => stroke(&mut c, &[(x - 4.0, y - 3.0), (x + 4.0, y - 3.0), (x + 4.0, y + 3.0), (x - 4.0, y + 3.0), (x - 4.0, y - 3.0)], 1.0, INK_DIM, 0.8),
             PropKind::Hedge => c.line((x - 3.0, y), (x + 3.0, y), 1.5, INK_DIM, 0.8),
             PropKind::Hydrant | PropKind::Mailbox | PropKind::PostBox => c.disc(x, y, 1.0, INK_DIM, 0.9),
-            PropKind::UtilityPole | PropKind::StreetSign | PropKind::StopSign => c.disc(x, y, 0.6, INK_DIM, 0.7),
+            PropKind::UtilityPole | PropKind::StreetSign | PropKind::StopSign | PropKind::GiveWaySign | PropKind::TrafficLight => c.disc(x, y, 0.6, INK_DIM, 0.7),
         }
     }
 

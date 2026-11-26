@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import DATA, PX, RES, SIZE, places  # noqa: E402
+from common import DATA, EVAL, PX, RES, SIZE, places  # noqa: E402
 
 RUN = DATA / "runs" / "pools_v1"
 COMPLETE = {"uster_ch", "tournefeuille_fr"}  # sources that map (nearly) every pool
@@ -95,6 +95,11 @@ def features(only=None):
             f["match"] = bool(t is not None and any(pools[j].intersects(g) for j in t.query(g)))
             f["box"] = d["box"]
             rows.append(f)
+        if p.id in EVAL and rows and (RUN / "model.pkl").exists():  # a novel place: score with the trained verifier
+            m = pickle.load(open(RUN / "model.pkl", "rb"))
+            X = np.nan_to_num(np.array([[r[k] for k in m["feats"]] for r in rows], np.float32), nan=-1.0)
+            for r, q in zip(rows, m["model"].predict_proba(X)[:, 1]):
+                r["p"] = float(q)
         pickle.dump(rows, open(p.dir / "pool_feats.pkl", "wb"))
         print(p.id, len(rows), "boxes", sum(r["match"] for r in rows), "on source pools", flush=True)
 

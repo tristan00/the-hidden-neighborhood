@@ -1,4 +1,4 @@
-//! Learnable species tricks (docs/pacing.md, docs/tasks/tricks.md; client `ui/tricks.rs`).
+//! Learnable species tricks (`crates/sim/README.md`; client `ui/tricks.rs`).
 //!
 //! A trick is something the player's species could plausibly learn. It is learned by *doing* (eating at
 //! a bin, lingering by a drain, being spotted, sleeping) or by *watching* a crew animal, and it only ever
