@@ -1,19 +1,3 @@
-"""Harmonised truth per place, from the registers (registers.py) and parcels: what the predictions are scored
-against and trained on. Never an input at prediction time.
-
-  truth.pkl = {
-    "lots":      [(polygon, {"id", "area", "is_lot"})],
-    "buildings": [(footprint, {"floors", "floors_src", "roof", "roof_src", "height", "role"})],
-    "yard":      [(geom, {"type", "src"})],          yard types (pool, fence, hedge, wall, shed, patio, ...)
-  }
-
-Roof types: NRW gives them (AdV codes); Swiss 3-D roof faces are classified by `roof_from_faces` (its agreement with
-NRW's own codes is printed, as a check of the method); 3D BAG says flat or sloped only; the US and France have none
-(labelled later). Floors: MA assessor STORIES, GWR gastw, BD TOPO nombre_d_etages, 3D BAG b3_bouwlagen (itself an
-estimate from height); none in NRW.
-
-python tools/property/truth.py [--place ID]
-"""
 
 import argparse
 import json
@@ -30,7 +14,7 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import SIZE, places  # noqa: E402
+from common import SIZE, places
 
 AREA = box(0, 0, SIZE, SIZE)
 
@@ -43,16 +27,14 @@ NRW_ROOF = {"1000": "flat", "2100": "shed", "2200": "shed", "3100": "gable", "32
             "3500": "pyramid", "3600": "complex", "3700": "complex", "3800": "complex", "3900": "complex", "4000": "complex", "5000": "complex"}
 
 
-# ---------------------------------------------------------------------------------------------------- roofs from 3-D faces
 def roof_from_faces(faces, flat_deg=10.0):
-    """Classify a roof from its 3-D faces (arrays of x, y, z): area-weighted slopes and azimuths of the faces."""
     rows = []
     for f in faces:
         if len(f) < 3:
             continue
         c = f.mean(0)
         nrm = np.zeros(3)
-        for i in range(len(f)):  # Newell's method
+        for i in range(len(f)):
             a, b = f[i] - c, f[(i + 1) % len(f)] - c
             nrm += np.cross(a, b)
         area = np.linalg.norm(nrm) / 2
@@ -70,13 +52,11 @@ def roof_from_faces(faces, flat_deg=10.0):
     sloped = A[A[:, 1] >= flat_deg]
     if sloped[:, 0].sum() < 0.25 * tot:
         return "flat"
-    # Azimuth groups of the sloped faces, 45 degree bins merged by area.
     bins = Counter()
     for a, s, z in sloped:
         bins[int(((z + 22.5) % 360) // 45)] += a
     main = [k for k, v in bins.items() if v >= 0.08 * sloped[:, 0].sum()]
     n_dir = len(main)
-    # Two slope bands on one azimuth: mansard / gambrel.
     steep = sloped[sloped[:, 1] >= 55][:, 0].sum()
     if n_dir <= 4 and 0.25 * sloped[:, 0].sum() < steep < 0.75 * sloped[:, 0].sum():
         return "mansard"
@@ -88,7 +68,6 @@ def roof_from_faces(faces, flat_deg=10.0):
     if n_dir in (3, 4):
         opp = sum(1 for a in main for b in main if (a - b) % 8 == 4) // 2
         if n_dir == 4 and opp == 2:
-            # Hip if the end faces are big; half-hip if they are small.
             areas = sorted(bins[k] for k in main)
             return "hip" if areas[1] >= 0.25 * areas[-1] else "half_hip"
         if n_dir == 3 and opp >= 1:
@@ -96,7 +75,6 @@ def roof_from_faces(faces, flat_deg=10.0):
     return "complex"
 
 
-# ---------------------------------------------------------------------------------------------------- per place
 def _f(v):
     try:
         return float(v)
@@ -118,7 +96,6 @@ def _lots(parcels):
 
 
 def _attach_points(polys, points, key):
-    """For each footprint, the attributes of the register points inside it (or within 3 m)."""
     if not points:
         return {}
     tree = STRtree([pt for pt, _ in points])
@@ -131,7 +108,6 @@ def _attach_points(polys, points, key):
 
 
 def _terrain(dtm, g):
-    """Median terrain height (m) on a footprint's outline, from the place's terrain model."""
     from common import PX, RES
 
     xy = np.asarray(g.exterior.coords if g.geom_type == "Polygon" else max(g.geoms, key=lambda q: q.area).exterior.coords)
@@ -147,7 +123,7 @@ def place_truth(p):
     yard_reg = pickle.load(open(p.dir / "reg_yard.pkl", "rb"))
     parcels = pickle.load(open(p.dir / "parcels.pkl", "rb"))
     lots = _lots(parcels)
-    B = []  # (footprint, attrs)
+    B = []
 
     def add(g, **a):
         if g.is_empty or not g.intersects(AREA):
@@ -158,7 +134,6 @@ def place_truth(p):
         B.append((g, base))
 
     if p.kind == "needham_us":
-        # Assessor storeys and style go to the largest structure on a parcel with one residential use.
         fps = [g for g, a in reg]
         tree = STRtree(fps)
         main = {}
@@ -206,8 +181,6 @@ def place_truth(p):
                 if faces:
                     roof = roof_from_faces(faces)
                     zs = np.concatenate(faces)[:, 2]
-                    # Height above the terrain model at the footprint: the 3-D model's ground surfaces sit at the
-                    # lowest terrain point or a basement, which reads about 3 m too high.
                     gz = _terrain(dtm, g)
                     if gz is not None:
                         height = float(zs.max() - gz)
@@ -241,14 +214,11 @@ def place_truth(p):
 
 
 YARD_MAP = {
-    # Swiss AV land cover (LCSF) and single objects (SOSF / SOLI / SOPT)
-    "Wasserbecken": "pool", "Mauer": "wall", "Unterstand": "carport_or_canopy",  # AV: a roof without walls (carports, shelters)
+    "Wasserbecken": "pool", "Mauer": "wall", "Unterstand": "carport_or_canopy",
     "Gartenanlage": "garden", "uebrige_befestigte": "paved",
     "Strasse_Weg": "road", "Trottoir": "paved", "Zaun": "fence",
-    # BGT
     "overkapping": "carport_or_canopy", "muur": "wall", "hek": "fence", "erf": "yard", "groenvoorziening": "planted",
     "open verharding": "paved", "gesloten verharding": "paved", "half verhard": "paved", "bassin": "pool", "haag": "hedge",
-    # BD TOPO
     "hedge": "hedge", "Piscine": "pool",
 }
 
@@ -281,7 +251,7 @@ def _yard(p, yard_reg):
                 g = Polygon(xy) if len(xy) >= 4 and xy[0] == xy[-1] and hit[0] not in ("fence", "wall", "hedge") else LineString(xy)
             else:
                 continue
-        except Exception:  # noqa: BLE001
+        except Exception:
             continue
         if g.intersects(AREA):
             out.append((g, {"type": hit[0], "src": "osm"}))

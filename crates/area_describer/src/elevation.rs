@@ -1,49 +1,26 @@
-//! Elevation outside the USGS 3DEP point clouds: national and state surface (DSM) and terrain (DTM) models served as
-//! float rasters, turned into the same [`lidar::Cloud`] the 3DEP path makes, so roofs, storeys, tree heights and
-//! fences come out of the same code (`real::apply_lidar`).
-//!
-//! A raster pair has no return numbers or classes, so each cell becomes two points: a ground point (class 2) at the
-//! terrain height and a first return (class 1, one of two returns) at the surface height. `lidar::Grids` rebuilds
-//! the DTM, DSM and nDSM from them exactly; roof planes are fitted on the surface points; buildings and vegetation
-//! are told apart by the planarity test the unclassified 3DEP work units already use. What a raster cannot give:
-//! fences thinner than a cell, and anything under tree crowns.
-//!
-//! Every provider is asked for the map square plus [`lidar::BUFFER_M`] in EPSG:4326 with as many pixels as the
-//! square has [`lidar::CELL`] cells, so the server does the reprojection and the raster lands on the map grid.
 
 use crate::lidar::{self, class, Cloud, Point};
 use crate::{build::Projection, net};
 use std::path::{Path, PathBuf};
 
-/// How a provider is asked for a float raster of a lat/lon box.
 #[derive(Clone, Copy, Debug)]
 pub enum Request {
-    /// OGC WCS 1.1.1 `GetCoverage` in EPSG:4326 (lat,lon axis order; the grid step is given, lon first and negative,
-    /// as NRCan's datacube wants it), GeoTIFF.
     Wcs11 { url: &'static str, identifier: &'static str },
-    /// OGC WMS 1.3.0 `GetMap` returning a float32 GeoTIFF, EPSG:4326 (lat,lon axis order).
     WmsTiff13 { url: &'static str, layer: &'static str, style: &'static str },
-    /// OGC WCS 2.0.1 `GetCoverage` subset in EPSG:4326 on the coverage's own axis labels (`x`/`y`, `e`/`n`,
-    /// `Long`/`Lat`), at the service's native resolution; `output` is the EPSG code of the raster asked for (3857 or
-    /// 4326: both map linearly onto the square at this size).
     Wcs20 { url: &'static str, coverage: &'static str, x: &'static str, y: &'static str, output: Option<&'static str> },
 }
 
-/// A surface model plus a terrain model of the same area.
 #[derive(Clone, Copy, Debug)]
 pub struct Provider {
     pub name: &'static str,
-    /// (south, west, north, east) it can cover; a box outside its real coverage just comes back as no-data.
     pub covers: (f64, f64, f64, f64),
     pub dsm: Request,
     pub dtm: Request,
-    /// Native cell size, metres (asked at [`lidar::CELL`] anyway).
     pub cell_m: f32,
     pub year: u32,
     pub attribution: &'static str,
 }
 
-/// Raster providers, most specific first (see `docs/sources.md`).
 pub const PROVIDERS: &[Provider] = &[
     Provider {
         name: "Hessen DOM1 / DGM1 (HVBG)",
@@ -108,14 +85,11 @@ pub fn providers_for(lat: f64, lon: f64) -> Vec<&'static Provider> {
     PROVIDERS
         .iter()
         .filter(|p| p.covers.0 <= lat && lat <= p.covers.2 && p.covers.1 <= lon && lon <= p.covers.3)
-        // IGN's box takes in Switzerland, where it has no data (swissSURFACE3D is read there).
         .filter(|p| !(crate::swiss::covers(lat, lon) && p.name.starts_with("IGN")))
         .filter(|p| !p.name.starts_with("AHN") || crate::borders::in_netherlands(lat, lon))
         .collect()
 }
 
-/// Width in pixels for a `px`-high image of the box whose pixels are square in degrees: an ArcGIS export widens the
-/// box to the image's aspect otherwise, so a square image of a lat/lon box is not that box.
 pub fn degree_width((s, w, n, e): (f64, f64, f64, f64), px: usize) -> usize {
     ((px as f64 * (e - w) / (n - s)).round() as usize).max(1)
 }
@@ -145,7 +119,6 @@ fn url_for(r: &Request, (s, w, n, e): (f64, f64, f64, f64), px: usize) -> String
     }
 }
 
-/// A float raster, row 0 north, `w * h` values; NaN where there is no data.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Raster {
     pub w: usize,
@@ -159,15 +132,12 @@ impl Raster {
     }
 }
 
-/// Decode a single-band GeoTIFF (float or integer samples) into a [`Raster`]. Values at or below -1000 m, above
-/// 9000 m, or equal to the file's GDAL no-data value are NaN.
 pub fn decode_tiff(bytes: &[u8]) -> Result<Raster, String> {
     use tiff::decoder::{Decoder, DecodingResult};
     use tiff::tags::Tag;
     let mut d = Decoder::new(std::io::Cursor::new(bytes)).map_err(|e| format!("tiff: {e}"))?;
     let (w, h) = d.dimensions().map_err(|e| format!("tiff: {e}"))?;
-    // GDAL_NODATA (tag 42113) is an ASCII number.
-    let nodata: Option<f64> = d.get_tag_ascii_string(Tag::Unknown(42113)).ok().and_then(|s| s.trim_matches(char::from(0)).trim().parse().ok());
+    let nodata: Option<f64> = d.get_tag_ascii_string(Tag::GdalNodata).ok().and_then(|s| s.trim_matches(char::from(0)).trim().parse().ok());
     let img = d.read_image().map_err(|e| format!("tiff: {e}"))?;
     let v: Vec<f64> = match img {
         DecodingResult::F32(v) => v.into_iter().map(f64::from).collect(),
@@ -194,7 +164,6 @@ pub fn cache_path(cache_dir: &Path, p: &Provider, which: &str, (s, w, n, e): (f6
     cache_dir.join(format!("elev_{tag}_{which}_{s:.5}_{w:.5}_{n:.5}_{e:.5}.tif"))
 }
 
-/// The DSM and DTM of the square (plus the LiDAR buffer) from `p`, cached as the TIFFs the server sent.
 pub fn fetch_pair(p: &Provider, proj: &Projection, cache_dir: &Path) -> Result<(Raster, Raster), String> {
     let bb = lidar::buffered(proj.bbox(), lidar::BUFFER_M);
     let px = ((proj.size + 2.0 * lidar::BUFFER_M) / lidar::CELL as f64).round() as usize;
@@ -204,7 +173,6 @@ pub fn fetch_pair(p: &Provider, proj: &Projection, cache_dir: &Path) -> Result<(
             Ok(b) => b,
             Err(_) => {
                 let b = net::get_retry(&url_for(r, bb, px), 180, 3)?;
-                // A service error comes back as XML or JSON, not a TIFF.
                 if !(b.starts_with(b"II*\0") || b.starts_with(b"MM\0*") || b.starts_with(b"II+\0")) {
                     let head = String::from_utf8_lossy(&b[..b.len().min(300)]).into_owned();
                     return Err(format!("{} {which}: not a TIFF: {head}", p.name));
@@ -221,9 +189,7 @@ pub fn fetch_pair(p: &Provider, proj: &Projection, cache_dir: &Path) -> Result<(
     Ok((dsm, dtm))
 }
 
-/// Bilinear sample of `r` (row 0 north) at fractional pixel position (fx, fy); no-data neighbours are left out, and a
-/// point with none is no-data.
-fn sample(r: &Raster, fx: f32, fy: f32) -> f32 {
+pub(crate) fn sample(r: &Raster, fx: f32, fy: f32) -> f32 {
     let fx = fx.clamp(0.0, (r.w - 1) as f32);
     let fy = fy.clamp(0.0, (r.h - 1) as f32);
     let (x0, y0) = (fx.floor() as usize, fy.floor() as usize);
@@ -244,11 +210,6 @@ fn sample(r: &Raster, fx: f32, fy: f32) -> f32 {
     }
 }
 
-/// Points for a raster pair over the square of `size` metres (rasters cover the square plus [`lidar::BUFFER_M`],
-/// row 0 north, each at its own resolution): on every [`lidar::CELL`] of the grids, a ground point at the terrain and a
-/// single-return point at the surface. A raster surface is one return per place, so the grids' planarity test tells
-/// roofs (planar) from crowns (rough), as on the unclassified 3DEP clouds; one point per cell gives that test the
-/// nine points a 1.5 m window needs even from a 1 m raster.
 pub fn raster_cloud(dsm: &Raster, dtm: &Raster, size: f64, work_unit: &str, year: u32) -> Cloud {
     let b = lidar::BUFFER_M as f32;
     let span = size as f32 + 2.0 * b;
@@ -268,7 +229,6 @@ pub fn raster_cloud(dsm: &Raster, dtm: &Raster, size: f64, work_unit: &str, year
             if ground.is_finite() {
                 points.push(Point { x, y, z: ground, class: class::GROUND, ret: 1, nret: 1 });
             }
-            // Under a roof the terrain is often missing (AHN): the surface point alone, the grids fill the ground.
             points.push(Point { x, y, z: if ground.is_finite() { top.max(ground) } else { top }, class: class::UNCLASSIFIED, ret: 1, nret: 1 });
         }
     }
@@ -276,7 +236,6 @@ pub fn raster_cloud(dsm: &Raster, dtm: &Raster, size: f64, work_unit: &str, year
     Cloud { points, size, work_unit: work_unit.to_string(), year, date: String::new(), raw_points: raw, raster: true }
 }
 
-/// The first raster provider covering the place that returns a mostly complete pair, as a cloud.
 pub fn fetch_cloud(lat: f64, lon: f64, proj: &Projection, cache_dir: &Path) -> Result<(Cloud, &'static Provider), String> {
     let ps = providers_for(lat, lon);
     if ps.is_empty() {
@@ -285,7 +244,6 @@ pub fn fetch_cloud(lat: f64, lon: f64, proj: &Projection, cache_dir: &Path) -> R
     let mut errs = Vec::new();
     for p in ps {
         match fetch_pair(p, proj, cache_dir) {
-            // The terrain may be missing under every roof (a fifth of a Dutch street); the surface must be whole.
             Ok((dsm, dtm)) if dsm.valid_share() > 0.9 && dtm.valid_share() > 0.5 => {
                 return Ok((raster_cloud(&dsm, &dtm, proj.size, p.name, p.year), p));
             }

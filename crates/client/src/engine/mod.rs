@@ -1,12 +1,3 @@
-//! The render engine layer. One place owns how the world looks and how things get into it:
-//!
-//! * [`style`]: a `Style` (palette, materials, lighting, post effects) switchable at run time.
-//! * [`source`]: a model registry; sources (procedural now, glTF later) sit behind one trait.
-//! * [`anim`]: the animation interface, fed by the traversal design's locomotion states.
-//! * [`crowd`]: merged batching with level of detail for numerous models.
-//!
-//! `crates/traverse/README.md` has the how-tos. Nothing outside this module needs editing to add a style, a
-//! model source or an animator.
 
 #![allow(dead_code)]
 
@@ -33,7 +24,7 @@ pub struct EnginePlugin;
 
 impl Plugin for EnginePlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(post::StylePostPlugin)
+        app.add_plugins((post::StylePostPlugin, crate::surface::SurfacePlugin))
             .init_resource::<StyleRegistry>()
             .init_resource::<ActiveStyle>()
             .init_resource::<StyleLedger>()
@@ -41,12 +32,11 @@ impl Plugin for EnginePlugin {
             .init_resource::<Crowd>()
             .add_systems(
                 Update,
-                (anim::drive_animation.before(crate::models::animate_creatures), (gait::attach_gait, gait::drive_gait).chain().before(crate::models::animate_creatures), crowd::update_crowd, style::apply_style),
+                (anim::drive_animation.before(crate::models::animate_creatures), (gait::attach_gait, gait::drive_gait).chain().before(crate::models::animate_creatures), crowd::update_crowd, style::apply_style, crate::signs::light_signs),
             );
     }
 }
 
-/// Start the engine with the named style (`--style`). Unknown names are an error the caller reports.
 pub fn select_style(app: &mut App, id: &str) -> Result<(), String> {
     let style = app
         .world()

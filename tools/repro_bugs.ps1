@@ -1,8 +1,3 @@
-# Run every sandbox graphics repro and check it: under 60 s, exit code 0, zero
-# below-surface warnings. Each run saves its screenshot as <Out>/<name>-<Tag>.png (default tag "after").
-# Usage: pwsh tools/repro_bugs.ps1 [-Exe target/release/urban_life.exe] [-Out docs/sandbox/bugs] [-Tag after]
-# Exits 1 when any repro fails its checks. `-Tag before` with an old binary regenerates the "before" shots
-# (an old binary has no below-surface counter, so only the time and exit code are checked then).
 param([string]$Exe = "target/release/urban_life.exe", [string]$Out = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "docs/sandbox/bugs"), [string]$Tag = "after")
 $repros = @(
     @{ name = "bug1-kerb-across-junction"; args = "--map london-hackney --size 300 --species fox --at 152,25.5 --heading 80 --cam-distance 1.2" },

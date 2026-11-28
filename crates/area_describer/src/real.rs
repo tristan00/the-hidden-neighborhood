@@ -1,7 +1,3 @@
-//! Real data on top of the OSM import, before the fill: lot lines and assessor storeys from a parcel
-//! service, and what an aerial photo shows in the yards (pools, paving, decks, beds, trampolines,
-//! sheds the map lacks, tree crowns). Everything added here is placed where the data puts it; the fill
-//! only adds what the data cannot show.
 
 use crate::aerial::Aerial;
 use crate::build::{clip_polygon_pub, Projection};
@@ -27,8 +23,6 @@ fn inside(p: Vec2, poly: &[Vec2]) -> bool {
     c
 }
 
-/// Project, clip and add the parcels as lots; set the main building's height from the assessor's storeys
-/// where OSM gave none.
 pub fn apply_lots(m: &mut Scene, parcels: &[Parcel], proj: &Projection) {
     for p in parcels {
         let ring: Vec<(f64, f64)> = p.ring.iter().map(|&q| proj.project(q)).collect();
@@ -41,7 +35,9 @@ pub fn apply_lots(m: &mut Scene, parcels: &[Parcel], proj: &Projection) {
         if area < 20.0 {
             continue;
         }
-        m.lots.push(Lot { outline, storeys: p.storeys.unwrap_or(0.0), year_built: p.year_built.unwrap_or(0), residential: p.residential && area < 20_000.0, surveyed: true });
+        let home = !p.surveyed && m.buildings.iter().any(|b| matches!(b.kind, BuildingKind::House | BuildingKind::Terrace | BuildingKind::Apartments) && inside(centroid(&b.footprint), &outline));
+        let residential = (p.residential || home) && area < 20_000.0 && !m.areas.iter().any(|a| matches!(a.kind, AreaKind::Park | AreaKind::Water | AreaKind::Wood | AreaKind::Field) && inside(centroid(&outline), &a.polygon));
+        m.lots.push(Lot { outline, storeys: p.storeys.unwrap_or(0.0), year_built: p.year_built.unwrap_or(0), residential, surveyed: p.surveyed });
     }
     for li in 0..m.lots.len() {
         let lot = &m.lots[li];
@@ -53,18 +49,17 @@ pub fn apply_lots(m: &mut Scene, parcels: &[Parcel], proj: &Projection) {
             .filter(|&bi| inside(centroid(&m.buildings[bi].footprint), &lot.outline))
             .max_by(|&a, &b| crate::scene::signed_area(&m.buildings[a].footprint).abs().total_cmp(&crate::scene::signed_area(&m.buildings[b].footprint).abs()));
         if let Some(bi) = main {
-            if !m.buildings[bi].height_measured {
-                m.buildings[bi].height = (lot.storeys * 3.0 + 1.0).clamp(2.5, 60.0);
+            if m.buildings[bi].observed_storeys.is_none() {
+                m.buildings[bi].observed_storeys = Some(lot.storeys);
                 m.buildings[bi].storeys = lot.storeys.round().clamp(1.0, 60.0) as u8;
+            }
+            if !m.buildings[bi].height_measured {
+                m.buildings[bi].height = (m.buildings[bi].storeys as f32 * 3.0 + 1.0).clamp(2.5, 60.0);
             }
         }
     }
 }
 
-/// Register the parcel lots (the first `n` lots) to the LiDAR: a county's parcels can sit a metre or two off the
-/// footprints, the photo and the cloud (Livermore's were 1.75 m east), so every fence on a lot line lands beside the
-/// real one. The shift that puts the most lot-line samples on fence-height returns (0.9-2.8 m, not roof) within 3 m
-/// wins, if it clearly beats leaving them be. Returns the shift applied (metres east, north).
 pub fn register_lots(m: &mut Scene, n: usize, cloud: &crate::lidar::Cloud) -> (f32, f32) {
     use crate::lidar;
     let n = n.min(m.lots.len());
@@ -73,7 +68,6 @@ pub fn register_lots(m: &mut Scene, n: usize, cloud: &crate::lidar::Cloud) -> (f
     }
     let g = lidar::Grids::new(cloud);
     let houses: Vec<&[Vec2]> = m.buildings.iter().filter(|b| !matches!(b.kind, BuildingKind::Shed)).map(|b| b.footprint.as_slice()).collect();
-    // A map point p is cloud point p + shift.
     let shift = lidar::registration(&g, &houses, 3.0);
     let mut samples: Vec<Vec2> = Vec::new();
     for l in &m.lots[..n] {
@@ -125,8 +119,6 @@ pub fn register_lots(m: &mut Scene, n: usize, cloud: &crate::lidar::Cloud) -> (f
     if d.x.hypot(d.y) < 0.4 || (s as f32) < 1.25 * s0 as f32 || s < s0 + 20 {
         return (0.0, 0.0);
     }
-    // A real offset of the parcel layer is the same everywhere: at least three quadrants on their own find it (within
-    // 0.5 m). A shift only one part of the square likes is fences lining up by chance.
     let agree = [(false, false), (true, false), (false, true), (true, true)]
         .iter()
         .filter(|q| {
@@ -147,15 +139,8 @@ pub fn register_lots(m: &mut Scene, n: usize, cloud: &crate::lidar::Cloud) -> (f
     (d.x, d.y)
 }
 
-/// Run the detection and add what it found. Returns the class map (the fill reads hedges off it) and the
-/// crown radius of every tree it added, for the tree records.
 pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_country: bool, ndsm: Option<&crate::models::Ndsm>) -> (ClassMap, Vec<(Vec2, f32, f32)>) {
     let mut d = detect::detect(a, m, ndsm);
-    // Roof material where the photo sees the roof: clay tile is red-orange from above, shingle and slate are not. How
-    // red tile reads depends on the photo (weathered tile in Livermore's NAIP is warm grey-beige; Fresno's is
-    // orange, and its grey-brown concrete tile is warm too). So where tile is the local roof, the place's own roofs are
-    // split in two by how much redder than green they are; when the two groups stand clearly apart (means 6+ apart)
-    // the redder group is tile, else every warm roof is (Livermore: 25 wrong of 98, against 64 for a regional guess).
     let seen: Vec<f32> = d.roof_rgb.iter().flatten().filter(|(_, sh)| *sh >= 0.3).map(|(c, _)| c[0] as f32 - c[1] as f32).collect();
     let red_cut = two_groups_cut(&seen);
     for (bi, rc) in d.roof_rgb.iter().enumerate() {
@@ -164,14 +149,11 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
                 let warm = detect::warm_roof(*rgb) && red_cut.is_none_or(|cut| rgb[0] as f32 - rgb[1] as f32 >= cut);
                 b.roof.clay_tile = detect::terracotta(*rgb) || (tile_country && warm);
                 b.roof.seen = true;
-                // Green or blue standing seam (only on a building big enough for the photo to see it whole: on a
-                // small roof, tree cover reads green).
+                b.roof.colour = Some(*rgb);
                 b.roof.metal = !b.roof.clay_tile && detect::metal_roof(*rgb) && signed_area_abs(&b.footprint) >= 80.0;
             }
         }
     }
-    // The 15 cm photo: its outlines win where both photos see the same thing; NAIP keeps what only it sees (a
-    // pool uncovered in summer); its outbuildings join NAIP's.
     if let Some(f) = fine {
         let fd = crate::detect_fine::detect(f, m);
         m.photo.fine_shift_m = Some(fd.shift_m);
@@ -186,8 +168,7 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
     }
     m.photo.date = a.date.clone();
     m.photo.shift_m = d.classes.shift_m;
-    // Paving the photo called a patio because it does not touch the road's pixels can still run out to the street
-    // (a gap of kerb, sidewalk or verge between): a big piece reaching within 3 m of a road's edge is a driveway.
+    eprintln!("area_describer: imagery registration {:.2},{:.2} m", m.photo.shift_m.0, m.photo.shift_m.1);
     for o in d.objects.iter_mut() {
         if o.kind == YardKind::Patio && crate::scene::signed_area(&o.outline).abs() >= 15.0 {
             let near_road = m.roads.iter().chain(&m.alleys).any(|w| o.outline.iter().any(|p| crate::scene::dist_to_way(*p, w) <= w.width * 0.5 + w.verge_m + w.walk_m + 3.0));
@@ -195,8 +176,6 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
                 o.kind = YardKind::Driveway;
             }
         }
-        // A drive is for a car: it reaches a road or alley (within a metre of its kerb, sidewalk and verge). Paving the
-        // photo found touching a footpath or a railway is a patio or a path (Bern: 58 "driveways" against about 17).
         if o.kind == YardKind::Driveway {
             let reaches = m.roads.iter().chain(&m.alleys).any(|w| o.outline.iter().any(|p| crate::scene::dist_to_way(*p, w) <= w.width * 0.5 + w.verge_m + w.walk_m + 1.0));
             if !reaches {
@@ -206,11 +185,9 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
     }
     for o in d.objects {
         let c = centroid(&o.outline);
-        // An orchard's or vineyard's rows are not anyone's patio, bed or deck.
         if in_field(m, c) {
             continue;
         }
-        // OSM already has it (a mapped pool): keep the mapped one.
         if m.yard_objects.iter().any(|y| y.kind == o.kind && (inside(c, &y.outline) || inside(centroid(&y.outline), &o.outline))) {
             continue;
         }
@@ -234,11 +211,6 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
         b.source = Source::Aerial;
         m.buildings.push(b);
     }
-    // Big paved pieces the photo shows off home lots (car parks, yards, platforms): paved ground, not lawn (Atlanta's
-    // 3,500 m2 church car park, Bordeaux's 2.4 ha platform).
-    // With the ground model (`surface`), its paving is trusted in every lot too: paved stretches no driveway, patio
-    // or pool already covers become paved ground at 1 m (a paved yard, a path, a terrace too big or irregular for an
-    // object), as the model's lawn stays lawn.
     let model = crate::surface::surface_net().is_some();
     {
         let cm = &d.classes;
@@ -247,7 +219,6 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
         let (w, h) = ((m.width / cell).ceil() as usize, (m.height / cell).ceil() as usize);
         let mut mask = vec![false; w * h];
         let per = ((cell as f64 / cm.mpp).round() as usize).max(1);
-        // Cells under a building (or, with the model, a paved or water yard object), rasterized once.
         let mut blocked = vec![false; w * h];
         let mut stamp = |poly: &[Vec2]| {
             let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
@@ -271,6 +242,18 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
         if model {
             for o in m.yard_objects.iter().filter(|o| matches!(o.kind, YardKind::Driveway | YardKind::Patio | YardKind::Pool | YardKind::HotTub | YardKind::Deck)) {
                 stamp(&o.outline);
+            }
+        }
+        for way in m.roads.iter().chain(m.alleys.iter()) {
+            let reach = way.width * 0.5 + way.verge_m + way.walk_m + 0.5;
+            let (lo, hi) = way.points.iter().fold((Vec2::new(f32::MAX, f32::MAX), Vec2::new(f32::MIN, f32::MIN)), |(lo, hi), p| (Vec2::new(lo.x.min(p.x), lo.y.min(p.y)), Vec2::new(hi.x.max(p.x), hi.y.max(p.y))));
+            for j in (((lo.y - reach) / cell).floor().max(0.0) as usize)..(((hi.y + reach) / cell).ceil().max(0.0) as usize).min(h) {
+                for i in (((lo.x - reach) / cell).floor().max(0.0) as usize)..(((hi.x + reach) / cell).ceil().max(0.0) as usize).min(w) {
+                    let c = Vec2::new((i as f32 + 0.5) * cell, (j as f32 + 0.5) * cell);
+                    if crate::scene::dist_to_way(c, way) <= reach {
+                        blocked[j * w + i] = true;
+                    }
+                }
             }
         }
         for j in 0..h {
@@ -311,12 +294,6 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
     (d.classes, crowns)
 }
 
-/// What the LiDAR shows, put where it is (after the lot lines and the photo, before the fill): every building the
-/// cloud covers gets its measured roof (shape, eave, ridge, ridge direction) and, where the assessor gave none,
-/// storeys from the eave; trees get their measured height, and trees the photo missed are added; fence and hedge
-/// lines are added (snapped onto a lot line they run along, within 2.5 m and 15 degrees), so the fill fences only what LiDAR does not show; a
-/// "shed" the photo found that has no height is dropped. `crowns` (from the photo) gain the heights. Returns the
-/// LiDAR grids for the fill's fence evidence.
 pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, crowns: &mut Vec<(Vec2, f32, f32)>, classes: Option<&ClassMap>, country: crate::models::Country) -> crate::lidar::Grids {
     use crate::lidar::{self, RoofShape as L};
     use crate::scene::{Fence, FenceMaterial, RoofShape, Source};
@@ -324,9 +301,9 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, crowns: &mut Vec<
     let g0 = lidar::Grids::new(&cloud);
     let houses: Vec<&[Vec2]> = m.buildings.iter().filter(|b| !matches!(b.kind, BuildingKind::Shed)).map(|b| b.footprint.as_slice()).collect();
     let shift = lidar::registration(&g0, &houses, 3.0);
+    eprintln!("area_describer: elevation registration {:.2},{:.2} m", shift.x, shift.y);
     cloud.translate(Vec2::new(-shift.x, -shift.y));
     let g = lidar::Grids::new(&cloud);
-    // Sheds the photo found: a real one stands up from the ground; one that does not was paving or a shadow.
     let mut drop = vec![false; m.buildings.len()];
     for (bi, b) in m.buildings.iter().enumerate() {
         if matches!(b.kind, BuildingKind::Shed | BuildingKind::Garage) && signed_area_abs(&b.footprint) < 45.0 {
@@ -337,7 +314,6 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, crowns: &mut Vec<
             }
         }
     }
-    // Only the photo's sheds can be dropped.
     let keep: Vec<bool> = drop.iter().map(|d| !d).collect();
     if drop.iter().any(|d| *d) {
         let mut k = keep.iter();
@@ -347,23 +323,19 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, crowns: &mut Vec<
         let c = centroid(&b.footprint);
         m.lots.iter().find(|l| inside(c, &l.outline)).map_or(0.0, |l| l.storeys)
     }).collect();
-    // Measured eaves, given storeys once every roof is fitted (the place's own eaves set where one storey ends).
     let mut eaves: Vec<(usize, f32)> = Vec::new();
-    // Per building, for the learned models below: the fit kept, the eave settled on, and whether the storeys are the
-    // rules' (no register, no tag).
     let mut fits: Vec<Option<lidar::RoofFit>> = vec![None; m.buildings.len()];
     let mut used_eave = vec![f32::NAN; m.buildings.len()];
     let mut rule_storeys = vec![false; m.buildings.len()];
     for (bi, b) in m.buildings.iter_mut().enumerate() {
-        // A roof the classifier put in vegetation leaves little building mask under the footprint; its fit still counts
-        // when it has the shape of a house (a low eave, a modest rise), not of a canopy.
+        if b.roof.source == Source::Parcels { continue; }
+        let mapped = (b.roof.source == Source::Osm && b.roof.shape != RoofShape::Auto).then_some(b.roof);
+        let mapped_eave = (mapped.is_some() && b.height_measured).then_some(b.height);
         let fit = lidar::roof_of(&cloud, &g, &b.footprint).filter(|fit| {
             let house_like = fit.points >= 40 && (2.2..7.5).contains(&fit.eave_m) && fit.ridge_m - fit.eave_m <= 4.0;
             fit.points >= 20 && (fit.mask_cover >= 0.4 || house_like) && fit.ridge_m > 1.5 && fit.ridge_m < 80.0
         });
         let Some(fit) = fit else {
-            // No roof to fit (a sparse cloud, a roof under branches): the median height over the footprint still tells
-            // one storey from two, where it is low enough not to be the canopy.
             let home = !matches!(b.kind, BuildingKind::Shed | BuildingKind::Garage);
             let tagged = b.height_measured;
             if home && !tagged && lot_storeys.get(bi).copied().unwrap_or(0.0) <= 0.0 {
@@ -381,21 +353,17 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, crowns: &mut Vec<
         let shape = match fit.shape {
             L::Flat => RoofShape::Flat,
             L::Gabled => RoofShape::Gabled,
+            L::Gambrel => RoofShape::Gambrel,
             L::Hipped => RoofShape::Hipped,
             L::Complex => RoofShape::Complex,
             L::Skillion => RoofShape::Skillion,
         };
         let eave = match fit.wing_eave_m {
-            // Rows (garages under the row's outline), and houses whose upper part is most of the roof: a one-storey
-            // garage wing beside a two-storey core (Fresno). A porch in front of a house is a small share.
             Some(e) if e > fit.eave_m && (b.kind == BuildingKind::Terrace || (b.kind == BuildingKind::House && fit.wing_share >= 0.45)) => e,
             _ => fit.eave_m,
         }
         .clamp(1.8, 60.0);
-        // A storey standing above a one-storey skirt or wing has walls: along much of the upper part's edge the
-        // height jumps 1.2 m or more between neighbouring cells, which a sloped roof never does. Then the main eave is
-        // the upper part's (Livermore's address block: a skirt round two-storey units, heights rising smoothly).
-        let eave = match (matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) && eave < 4.5).then(|| upper_core_eave(&g, &b.footprint, eave)).flatten() {
+        let eave = match (!fit.plane_envelope && matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) && eave < 4.5).then(|| upper_core_eave(&g, &b.footprint, eave)).flatten() {
             Some(e) => e,
             None => eave,
         };
@@ -414,6 +382,20 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, crowns: &mut Vec<
             }
         }
         b.roof.source = Source::Lidar;
+        b.observed_ridge_m = b.observed_ridge_m.or(Some(fit.ridge_m));
+        if let Some(mapped) = mapped {
+            b.roof.shape = mapped.shape;
+            b.roof.source = Source::Osm;
+            if mapped.ridge_dir.x.hypot(mapped.ridge_dir.y) > 0.1 { b.roof.ridge_dir = mapped.ridge_dir; }
+            if let Some(eave) = mapped_eave { b.height = eave; }
+            else if mapped.shape == RoofShape::Flat { b.height = b.observed_ridge_m.unwrap(); }
+            else if shape == RoofShape::Flat { b.height_measured = false; }
+        }
+        if let Some(top) = b.observed_ridge_m {
+            if top < b.height { b.height_measured = false; }
+            else { b.roof.rise_m = top - b.height; }
+        }
+        b.ground_elevation_m = fit.ground_observed.then_some(fit.ground_z);
         if lot_storeys.get(bi).copied().unwrap_or(0.0) <= 0.0 && !matches!(b.kind, BuildingKind::Shed | BuildingKind::Garage) {
             eaves.push((bi, eave));
             rule_storeys[bi] = true;
@@ -427,16 +409,11 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, crowns: &mut Vec<
         m.buildings[bi].storeys = lidar::storeys_from_eave_cut(e, cut);
     }
     apply_models(m, &cloud, &g, &fits, &used_eave, &rule_storeys, cut, country);
-    // Trees: where the cloud covers, its tops are the tree list. A photographed crown sits up to ~5 m off its trunk
-    // (lean, leaf-on against leaf-off), so each top takes the nearest photo crown within a lean-sized radius (for the
-    // crown's look) and moves it onto the trunk with the measured height. A photo crown no top claimed is a second
-    // piece of a crown a top already stands for (dropped), something low the photo took for a crown (a car, a shrub:
-    // dropped), or a tree too young for the cloud (kept small when the photo is years newer).
+    plausible_buildings(m);
     let fps: Vec<&[Vec2]> = m.buildings.iter().map(|b| b.footprint.as_slice()).collect();
     let tops = lidar::trees(&g, &fps);
     let photo_trees: Vec<usize> = (0..m.props.len()).filter(|&i| m.props[i].kind == PropKind::Tree).collect();
     let crown_of = |q: Vec2, crowns: &[(Vec2, f32, f32)]| crowns.iter().position(|c| (c.0.x - q.x).abs() < 0.01 && (c.0.y - q.y).abs() < 0.01);
-    // Greedy nearest pairs, closest first.
     let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
     for (ti, t) in tops.iter().enumerate() {
         for (k, &pi) in photo_trees.iter().enumerate() {
@@ -482,20 +459,21 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, crowns: &mut Vec<
         match photo_match[k] {
             Some(ti) => {
                 let t = &tops[ti];
-                m.props[pi].pos = t.pos;
+                let position = if m.observed_trees.iter().any(|tree| (tree.position.x - q.x).hypot(tree.position.y - q.y) < 0.1) { q } else { t.pos };
+                m.props[pi].pos = position;
                 match ci {
                     Some(c) => {
-                        crowns[c].0 = t.pos;
+                        crowns[c].0 = position;
                         crowns[c].1 = crowns[c].1.max(t.crown_radius_m);
                         crowns[c].2 = t.height_m;
                     }
-                    None => crowns.push((t.pos, t.crown_radius_m, t.height_m)),
+                    None => crowns.push((position, t.crown_radius_m, t.height_m)),
                 }
             }
             None => {
+                if m.observed_trees.iter().any(|tree| (tree.position.x - q.x).hypot(tree.position.y - q.y) < 0.1) { continue; }
                 let r = ci.map_or(2.5, |c| crowns[c].1);
-                // Part of a crown a top already stands for.
-                let split = tops.iter().any(|t| (t.pos.x - q.x).hypot(t.pos.y - q.y) < t.crown_radius_m.max(5.0));
+                let split = tops.iter().any(|t| (t.pos.x - q.x).hypot(t.pos.y - q.y) + r <= t.crown_radius_m);
                 let tall = canopy_max(q, (r * 0.6).max(1.0));
                 if split {
                     drop_prop[pi] = true;
@@ -504,8 +482,6 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, crowns: &mut Vec<
                         crowns[c].2 = tall;
                     }
                 } else if photo_newer && tall < 2.5 && g.density >= 1.0 {
-                    // Planted since the flight: a young tree. Its 4 m is a guess, not a measurement: a negative
-                    // crown height carries a guessed height (see `features`).
                     match ci {
                         Some(c) => {
                             crowns[c].1 = crowns[c].1.min(2.0);
@@ -537,7 +513,6 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, crowns: &mut Vec<
         m.props.push(Prop { kind: PropKind::Tree, pos: t.pos });
         crowns.push((t.pos, t.crown_radius_m, t.height_m));
     }
-    // Fences and hedges, snapped onto a lot line they run along (within 1.5 m and 15 degrees).
     let fps: Vec<&[Vec2]> = m.buildings.iter().map(|b| b.footprint.as_slice()).collect();
     let lines = lidar::fences(&cloud, &g, &fps);
     let lot_edges: Vec<(Vec2, Vec2)> = m.lots.iter().flat_map(|l| (0..l.outline.len()).map(move |i| (l.outline[i], l.outline[(i + 1) % l.outline.len()]))).collect();
@@ -551,8 +526,6 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, crowns: &mut Vec<
             a = project(a, p, q);
             b = project(b, p, q);
         }
-        // A hedge off every lot line is mostly a shrub row along a wall or a false line under canopy: kept only on a
-        // lot line (where there are lots). A fence is kept where it was measured (pool and yard fences need no lot line).
         if fl.hedge && on_lot.is_none() && !lot_edges.is_empty() {
             continue;
         }
@@ -560,17 +533,13 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, crowns: &mut Vec<
         if !inb(a) || !inb(b) || (b.x - a.x).hypot(b.y - a.y) < 1.5 {
             continue;
         }
-        // A raster surface model (1 m cells, one surface point each) makes fence lines of hedges, crown edges and
-        // steps in the ground: in Bordeaux 6 % of its lines were real. Only a point cloud measures fences.
         if cloud.raster {
             continue;
         }
-        // Tree and vine rows in a field (and the outer row along its edge) look like fence lines to the detector.
         let mid = Vec2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
         if in_field(m, mid) || m.areas.iter().any(|ar| ar.kind == AreaKind::Field && crate::scene::dist_to_boundary(&ar.polygon, mid) < 3.0) {
             continue;
         }
-        // Already fenced (OSM): skip.
         if m.fences.iter().any(|f| f.points.windows(2).any(|w| along_line(a, b, w[0], w[1]))) {
             continue;
         }
@@ -579,14 +548,11 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, crowns: &mut Vec<
         }
         let h = fl.height_m.clamp(0.6, 2.6);
         if fl.hedge {
-            m.fences.push(Fence { points: vec![a, b], height: h.max(1.0), material: FenceMaterial::Hedge, source: Source::Lidar });
+            m.fences.push(Fence { points: vec![a, b], height: h.max(1.0), material: FenceMaterial::Hedge, source: Source::Lidar, form: None, colour: None, base: None });
         } else {
-            m.fences.push(Fence { points: vec![a, b], height: h, material: FenceMaterial::Unknown, source: Source::Lidar });
+            m.fences.push(Fence { points: vec![a, b], height: h, material: FenceMaterial::Unknown, source: Source::Lidar, form: None, colour: None, base: None });
         }
     }
-    // What the photo took for a hot tub or a deck, checked against its height: a "hot tub" standing over 1.4 m is a
-    // parked RV or car roof; a "deck" flat on the ground is paving or lawn, and one 1.4-2.5 m up is a car. Under
-    // canopy (over 2.5 m) the cloud cannot tell, so it stays.
     if g.density >= 2.0 {
         m.yard_objects.retain(|y| {
             if y.source != Source::Aerial || !matches!(y.kind, YardKind::HotTub | YardKind::Deck) {
@@ -600,24 +566,64 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, crowns: &mut Vec<
         });
     }
     add_lidar_outbuildings(m, &g, classes, photo_newer);
+    if let Some(classes) = classes { add_low_woody(m, &g, &cloud, classes, crowns); }
     add_lidar_woods(m, &g);
     measure_mapped_fences(m, &g);
-    measure_bridges(m, &g);
+    measure_bridges(m, &cloud, &g);
     g
 }
 
-/// What stands in the yards that no source outlined: flat roofs 1.8-4.5 m up of 4-40 m2 (sheds, patio covers,
-/// carports; the cloud's roof cells) become sheds or garages, and level platforms 0.3-1.2 m up of 3-40 m2 against a
-/// home's wall become decks. Not on ways, drives or water, and not where something is already. A cloud under 4
-/// returns per square metre is too coarse for either. A round platform 0.7-1.6 m up where the photo shows water or a
-/// dark cover is an above-ground pool, not a deck (Fresno, 286 Blosser: a 1 m ring in the 2021 cloud, water in the
-/// 2022 and 2024 photos).
-///
-/// When the photo is `photo_newer` (3+ years after the flight), a platform 0.8 m or more up (taller than a raised bed)
-/// whose inner cells the photo sees as lawn on 35 % or more is gone (boards hide the grass): Fresno's 2021 pool ring
-/// is lawn by 2024.
+fn add_low_woody(m: &mut Scene, g: &crate::lidar::Grids, cloud: &crate::lidar::Cloud, classes: &ClassMap, crowns: &[(Vec2, f32, f32)]) {
+    if cloud.raster && !classes.has_nir { return; }
+    let mut veg_n = vec![0u16; g.w * g.h];
+    let mut non_ground = vec![0u16; g.w * g.h];
+    for p in &cloud.points {
+        if let Some(c) = g.cell_of(p.x, p.y) {
+            if matches!(p.class, 3..=5) {
+                veg_n[c] = veg_n[c].saturating_add(1);
+                non_ground[c] = non_ground[c].saturating_add(1);
+            } else if !matches!(p.class, 2 | 7 | 18) && g.ground_seen[c] && p.z - g.dtm[c] >= 0.25 {
+                non_ground[c] = non_ground[c].saturating_add(1);
+            }
+        }
+    }
+    let blocked = |p: Vec2| {
+        m.buildings.iter().any(|b| inside(p, &b.footprint) || crate::scene::dist_to_boundary(&b.footprint, p) < 2.0 * g.cell)
+            || m.roads.iter().chain(&m.alleys).chain(&m.paths).any(|w| crate::scene::dist_to_way(p, w) <= w.width * 0.5 + 0.4)
+            || m.areas.iter().any(|a| matches!(a.kind, AreaKind::Paved | AreaKind::Water) && inside(p, &a.polygon))
+            || m.yard_objects.iter().any(|y| matches!(y.kind, YardKind::Driveway | YardKind::Patio | YardKind::Pool | YardKind::HotTub | YardKind::Deck) && inside(p, &y.outline))
+    };
+    let mut mask: Vec<_> = (0..g.w * g.h).map(|c| {
+        let p = g.centre(c);
+        let veg_ok = cloud.raster || (veg_n[c] > 0 && veg_n[c] as u32 * 2 >= non_ground[c] as u32);
+        p.x >= 0.0 && p.y >= 0.0 && p.x < m.width && p.y < m.height && g.ground_seen[c] && veg_ok
+            && (0.45..=2.5).contains(&g.ndsm[c]) && classes.class_at(p) == Some(detect::Px::Canopy)
+            && !crowns.iter().any(|(q, r, _)| (q.x - p.x).hypot(q.y - p.y) <= *r)
+            && !blocked(p)
+    }).collect();
+    for start in 0..mask.len() {
+        if !mask[start] { continue; }
+        let mut cells = vec![start];
+        mask[start] = false;
+        let mut index = 0;
+        while index < cells.len() {
+            let c = cells[index];
+            index += 1;
+            for d in [c.checked_sub(g.w), c.checked_add(g.w).filter(|d| *d < mask.len()), (c % g.w > 0).then(|| c - 1), (c % g.w + 1 < g.w).then_some(c + 1)].into_iter().flatten() {
+                if mask[d] { mask[d] = false; cells.push(d); }
+            }
+        }
+        if cells.len() as f32 * g.cell * g.cell < 1.5 { continue; }
+        let Some(outline) = trace_outline(&cells, g.w, g.cell, Vec2::new(g.ox, g.oy)) else { continue };
+        if signed_area_abs(&outline) > cells.len() as f32 * g.cell * g.cell * 1.25 { continue; }
+        let mut heights: Vec<_> = cells.iter().map(|c| g.ndsm[*c]).collect();
+        heights.sort_unstable_by(f32::total_cmp);
+        let height_m = heights[heights.len() * 3 / 4];
+        m.yard_objects.push(crate::scene::YardObject { kind: YardKind::Shrub, outline, height_m, source: crate::scene::Source::Lidar, colour: None });
+    }
+}
+
 fn add_lidar_outbuildings(m: &mut Scene, g: &crate::lidar::Grids, classes: Option<&ClassMap>, photo_newer: bool) {
-    // A raster surface model has no returns per pulse to tell a shed roof or a deck from a trimmed crown or shrub.
     if g.density < 4.0 || g.raster {
         return;
     }
@@ -645,7 +651,6 @@ fn add_lidar_outbuildings(m: &mut Scene, g: &crate::lidar::Grids, classes: Optio
             }
         }
     }
-    // Keep a cell clear of buildings by a cell.
     let mut by_building = in_building.clone();
     for c in 0..n {
         if in_building[c] {
@@ -657,7 +662,6 @@ fn add_lidar_outbuildings(m: &mut Scene, g: &crate::lidar::Grids, classes: Optio
             }
         }
     }
-    // Level: most of the 8 neighbours within 0.3 m (a sparse cloud leaves empty cells, and an edge has some off).
     let flat = |c: usize| -> bool {
         let (i, j) = ((c % w) as i64, (c / w) as i64);
         let z = g.ndsm[c];
@@ -673,7 +677,6 @@ fn add_lidar_outbuildings(m: &mut Scene, g: &crate::lidar::Grids, classes: Optio
         }
         level >= 5
     };
-    // A roof: every neighbour with returns within 0.25 m, and at least 5 of them (canopy and shrub tops are rough).
     let roof_flat = |c: usize| -> bool {
         let (i, j) = ((c % w) as i64, (c / w) as i64);
         let z = g.ndsm[c];
@@ -705,7 +708,6 @@ fn add_lidar_outbuildings(m: &mut Scene, g: &crate::lidar::Grids, classes: Optio
             && !m.yard_objects.iter().any(|y| matches!(y.kind, YardKind::Driveway | YardKind::Pool) && inside(p, &y.outline))
             && !m.areas.iter().any(|a| matches!(a.kind, AreaKind::Water | AreaKind::Field) && inside(p, &a.polygon))
     };
-    // 1 = shed-like, 2 = deck-like.
     let mut kind = vec![0u8; n];
     for c in 0..n {
         if by_building[c] {
@@ -757,7 +759,6 @@ fn add_lidar_outbuildings(m: &mut Scene, g: &crate::lidar::Grids, classes: Optio
             _ => {}
         }
     }
-    // An oriented rectangle round a component's cells (principal axis), and its median height.
     let rect = |comp: &[usize]| -> (Vec<Vec2>, f32) {
         let pts: Vec<Vec2> = comp.iter().map(|&c| g.centre(c)).collect();
         let k = pts.len() as f32;
@@ -790,12 +791,10 @@ fn add_lidar_outbuildings(m: &mut Scene, g: &crate::lidar::Grids, classes: Optio
         let (poly, z) = rect(&comp);
         let c = centroid(&poly);
         if !poly.iter().all(inb) || m.buildings.iter().any(|b| inside(c, &b.footprint) || b.footprint.iter().any(|q| inside(*q, &poly))) || share_on_buildings(m, &poly) > 0.25
-            // Wagons on a siding are flat 3 m roofs too (Duesseldorf's Eller yard): nothing within 4 m of a track.
             || m.railways.iter().any(|w| crate::scene::dist_to_way(c, w) <= w.width * 0.5 + 4.0) {
             continue;
         }
         let area = crate::scene::signed_area(&poly).abs();
-        // A clipped hedge is flat on top too, but long and thin.
         let (s0, s1) = ((poly[1].x - poly[0].x).hypot(poly[1].y - poly[0].y), (poly[2].x - poly[1].x).hypot(poly[2].y - poly[1].y));
         if s0.min(s1) < 1.6 || s0.max(s1) > 4.0 * s0.min(s1) {
             continue;
@@ -815,12 +814,10 @@ fn add_lidar_outbuildings(m: &mut Scene, g: &crate::lidar::Grids, classes: Optio
             }
             m.yard_objects.retain(|y| !(y.source == crate::scene::Source::Aerial && inside(c, &y.outline)));
             m.areas.push(Area { kind: AreaKind::Water, polygon: pool.clone() });
-            m.yard_objects.push(crate::scene::YardObject { kind: YardKind::Pool, outline: pool, height_m: z.clamp(0.7, 1.6), source: crate::scene::Source::Lidar });
+            m.yard_objects.push(crate::scene::YardObject { kind: YardKind::Pool, outline: pool, height_m: z.clamp(0.7, 1.6), source: crate::scene::Source::Lidar, colour: None });
             continue;
         }
-        // A planted raised bed (0.3-0.6 m) is green from above too: only a platform taller than a bed is judged.
         if let (true, Some(cl), true) = (photo_newer, classes, z >= 0.8) {
-            // Only cells inside the platform (all four neighbours in it): at its rim the photo sees the grass round it.
             let set: std::collections::HashSet<usize> = comp.iter().copied().collect();
             let interior = comp.iter().copied().filter(|&c| {
                 let (i, j) = (c % w, c / w);
@@ -832,19 +829,15 @@ fn add_lidar_outbuildings(m: &mut Scene, g: &crate::lidar::Grids, classes: Optio
                 continue;
             }
         }
-        // A raised platform where the photo saw flat paving or soil is a deck; anything else there stays.
         let flat_guess = |y: &crate::scene::YardObject| y.source == crate::scene::Source::Aerial && matches!(y.kind, YardKind::Patio | YardKind::GardenBed) && inside(c, &y.outline);
         if m.yard_objects.iter().any(|y| inside(c, &y.outline) && !flat_guess(y)) {
             continue;
         }
         m.yard_objects.retain(|y| !flat_guess(y));
-        m.yard_objects.push(crate::scene::YardObject { kind: YardKind::Deck, outline: poly, height_m: z.clamp(0.3, 1.2), source: crate::scene::Source::Lidar });
+        m.yard_objects.push(crate::scene::YardObject { kind: YardKind::Deck, outline: poly, height_m: z.clamp(0.3, 1.2), source: crate::scene::Source::Lidar, colour: None });
     }
 }
 
-/// An above-ground pool: a platform component that is round (it fills 60-90 % of its bounding rectangle, sides
-/// within 1.4 of each other), 7-45 m2, 0.7-1.6 m up, where half the photo pixels are water, pool or dark (a cover,
-/// green water). Its outline is the ellipse inscribed in the rectangle.
 fn above_ground_pool(comp: &[usize], rect: &[Vec2], z: f32, g: &crate::lidar::Grids, classes: Option<&ClassMap>) -> Option<Vec<Vec2>> {
     use crate::detect::Px;
     let classes = classes?;
@@ -877,8 +870,6 @@ fn above_ground_pool(comp: &[usize], rect: &[Vec2], z: f32, g: &crate::lidar::Gr
     )
 }
 
-/// Split values into a low and a high group (1-D two-means, best split of the sorted values); the threshold between them
-/// when the groups' means are at least 6 apart and each has 2+ members, else `None`.
 fn two_groups_cut(v: &[f32]) -> Option<f32> {
     if v.len() < 6 {
         return None;
@@ -900,10 +891,6 @@ fn two_groups_cut(v: &[f32]) -> Option<f32> {
     (mh - ml >= 6.0).then(|| (s[k - 1] + s[k]) / 2.0)
 }
 
-/// The learned roof and storeys models (`models`) over the rules' answers: every footprint with roof returns gets
-/// the roof model's shape (also where the plane fit gave none); every building whose storeys came from the rules
-/// gets the storeys model's. Heights stay measured: a roof the fit read flat that the model calls sloped keeps its
-/// ridge and takes the lower quarter of its roof returns as the eave.
 #[allow(clippy::too_many_arguments)]
 fn apply_models(m: &mut Scene, cloud: &crate::lidar::Cloud, g: &crate::lidar::Grids, fits: &[Option<crate::lidar::RoofFit>], used_eave: &[f32], rule_storeys: &[bool], cut: f32, country: crate::models::Country) {
     use crate::models::{self, feature_index as fi, Context};
@@ -912,10 +899,9 @@ fn apply_models(m: &mut Scene, cloud: &crate::lidar::Cloud, g: &crate::lidar::Gr
         models::features(cloud, g, &b.footprint, fits[bi].as_ref(), Context { country, kind: b.kind, eave: used_eave[bi], cut })
     }).collect();
     models::dump(&m.buildings.iter().zip(&rows).map(|(b, r)| (b.footprint.clone(), b.kind, r.clone())).collect::<Vec<_>>());
-    // The roof model learned from point clouds (Hiltrup, Uster); on a raster surface model (two points per cell) its
-    // features mean something else (Zeist on AHN: flat vs sloped 81 % by the rule, 75 % by the model), so the rule stays.
     if let Some(rm) = models::roof_model().filter(|_| !g.raster) {
         for (bi, b) in m.buildings.iter_mut().enumerate() {
+            if !b.roof_faces.is_empty() || b.roof.source == Source::Osm && b.roof.shape != RoofShape::Auto || fits[bi].as_ref().is_some_and(|fit| fit.plane_envelope) { continue; }
             let row = &rows[bi];
             if !row[fi("n_pts")].is_finite() && fits[bi].is_none() {
                 continue;
@@ -951,11 +937,7 @@ fn apply_models(m: &mut Scene, cloud: &crate::lidar::Cloud, g: &crate::lidar::Gr
     }
 }
 
-/// The eave of a storey standing above the rest of a footprint (see `apply_lidar`), if the roof cells show one:
-/// a quarter or more of them a storey (2.3 m) over `eave`, walled by height steps of 1.2 m between neighbouring cells
-/// (a 67-degree slope: steeper than any roof) on 30 % of its edge.
 fn upper_core_eave(g: &crate::lidar::Grids, fp: &[Vec2], eave: f32) -> Option<f32> {
-    // Onto the roof first, as the roof fit does (an outline 1-2 m off mixes in the yard).
     let (shift, _) = crate::lidar::register(g, fp, 2.5);
     let moved: Vec<Vec2> = fp.iter().map(|p| Vec2::new(p.x + shift.x, p.y + shift.y)).collect();
     let fp = moved.as_slice();
@@ -983,13 +965,9 @@ fn upper_core_eave(g: &crate::lidar::Grids, fp: &[Vec2], eave: f32) -> Option<f3
             }
         }
     }
-    // Walled, or a skirt: a ring under 1.5 m deep round a core (cells 1.5 m or more inside the outline are mostly
-    // upper: their median 2.5 m or more over the eave, which a one-storey roof's middle never is).
     let walled = edge >= 8 && (steps as f32) >= 0.3 * edge as f32;
     let mut inner: Vec<f32> = set.iter().copied().filter(|&c| crate::scene::dist_to_boundary(fp, g.centre(c)) >= 1.5 && inside(g.centre(c), fp)).map(|c| g.ndsm[c]).collect();
     inner.sort_by(|a, b| a.total_cmp(b));
-    // The rise must be a step, not a steep roof's slope (Bern: one storey under 45-55 degree roofs, whose middles stand
-    // 3-5 m over the eave): along the cells 0.5 m apart inward from the edge, the median climbs 2 m or more within 1 m.
     let band = |lo: f32, hi: f32| -> Option<f32> {
         let mut v: Vec<f32> = set
             .iter()
@@ -1014,10 +992,7 @@ fn upper_core_eave(g: &crate::lidar::Grids, fp: &[Vec2], eave: f32) -> Option<f3
     Some(hs[hs.len() / 10])
 }
 
-/// Rectangles covering the true cells of a `w` x `h` mask of `cell`-metre cells whose (0, 0) corner is at `origin`:
-/// runs along each row, joined with the identical run in the row below. Only connected pieces of `min_m2` or more.
 fn mask_rects(mask: &[bool], w: usize, h: usize, cell: f32, origin: Vec2, min_m2: f32) -> Vec<Vec<Vec2>> {
-    // Keep only big enough 4-connected pieces.
     let mut keep = vec![false; w * h];
     let mut seen = vec![false; w * h];
     let mut hulls: Vec<Vec<Vec2>> = Vec::new();
@@ -1040,8 +1015,6 @@ fn mask_rects(mask: &[bool], w: usize, h: usize, cell: f32, origin: Vec2, min_m2
             }
         }
         if comp.len() as f32 * cell * cell >= min_m2 {
-            // A compact piece (filling 85 % of its convex hull: a car park, a yard) is its hull, with straight edges,
-            // not a staircase of cells.
             let corners: Vec<Vec2> = comp
                 .iter()
                 .flat_map(|&c| {
@@ -1053,6 +1026,8 @@ fn mask_rects(mask: &[bool], w: usize, h: usize, cell: f32, origin: Vec2, min_m2
             let hull_area = crate::scene::signed_area(&hull).abs();
             if hull.len() >= 3 && comp.len() as f32 * cell * cell >= 0.85 * hull_area {
                 hulls.push(hull);
+            } else if let Some(ring) = trace_outline(&comp, w, cell, origin) {
+                hulls.push(ring);
             } else {
                 for c in comp {
                     keep[c] = true;
@@ -1060,7 +1035,6 @@ fn mask_rects(mask: &[bool], w: usize, h: usize, cell: f32, origin: Vec2, min_m2
             }
         }
     }
-    // Row runs, merged downward while the run below is identical.
     let mut used = vec![false; w * h];
     let mut out = Vec::new();
     for j in 0..h {
@@ -1093,7 +1067,6 @@ fn mask_rects(mask: &[bool], w: usize, h: usize, cell: f32, origin: Vec2, min_m2
     out
 }
 
-/// Convex hull (Andrew's monotone chain), counter-clockwise.
 fn convex_hull(pts: &[Vec2]) -> Vec<Vec2> {
     let mut p: Vec<Vec2> = pts.to_vec();
     p.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
@@ -1122,9 +1095,6 @@ fn convex_hull(pts: &[Vec2]) -> Vec<Vec2> {
     lower
 }
 
-/// The same building from two sources (an Overture or FEMA copy beside OSM's outline, offset a little so neither
-/// centroid falls in the other): a building 70 % or more inside a bigger one is dropped (Bordeaux: a hall drawn twice).
-/// Returns how many went. Indices shift: run before anything refers to buildings by index (right after the import).
 pub fn drop_duplicate_buildings(m: &mut Scene) -> usize {
     let n = m.buildings.len();
     let mut drop = vec![false; n];
@@ -1168,8 +1138,6 @@ pub fn drop_duplicate_buildings(m: &mut Scene) -> usize {
     gone
 }
 
-/// One home on its parcel mapped as two touching outlines (front and back massing): the smaller is part of the
-/// bigger, not a second terraced home (Livermore: 6 houses drawn as 12 terraces). Returns how many were joined.
 pub fn join_home_halves(m: &mut Scene) -> usize {
     let mut joined = 0;
     for li in 0..m.lots.len() {
@@ -1185,7 +1153,6 @@ pub fn join_home_halves(m: &mut Scene) -> usize {
             continue;
         }
         let (big, small) = if signed_area_abs(&m.buildings[a].footprint) >= signed_area_abs(&m.buildings[b].footprint) { (a, b) } else { (b, a) };
-        // Touching homes on other lots make it a row after all.
         let others = (0..m.buildings.len()).filter(|&o| o != a && o != b && matches!(m.buildings[o].kind, BuildingKind::House | BuildingKind::Terrace)).any(|o| {
             crate::build::shares_wall(&m.buildings[big].footprint, &m.buildings[o].footprint, 6)
         });
@@ -1199,9 +1166,6 @@ pub fn join_home_halves(m: &mut Scene) -> usize {
     joined
 }
 
-/// In a common lot (four or more homes on one parcel: a condo or HOA complex), a small freestanding one-storey
-/// building is a garage or carport block, a cabana or a clubhouse, not a home (Livermore: 5 such typed House).
-/// Run after the LiDAR has given storeys. Returns how many were retyped.
 pub fn retype_common_outbuildings(m: &mut Scene) -> usize {
     let mut n = 0;
     for li in 0..m.lots.len() {
@@ -1228,17 +1192,10 @@ pub fn retype_common_outbuildings(m: &mut Scene) -> usize {
     n
 }
 
-/// Inside a home's lot (where the yard, not woods or a car park, is the ground).
 fn in_home_lot(m: &Scene, p: Vec2) -> bool {
     m.lots.iter().any(|l| l.residential && inside(p, &l.outline))
 }
 
-/// Closed woods the cloud shows (canopy over 10 m on 60 % or more of a 4 m cell, in pieces of 400 m2 or more, off
-/// home lots, buildings and ways): a woodland floor instead of lawn (Atlanta: 1.5 ha drawn as lawn).
-/// A mapped fence or wall with no height of its own carries a default (1.5 m); where the cloud shows it standing along
-/// half or more of its length (returns at 0.6-3 m within 0.3 m, every 0.5 m), its height is the median measured top
-/// (Duesseldorf: a 2.0-2.1 m industrial fence drawn 1.5 m). Hedges are left: their top is the plants'. Returns how
-/// many changed. Not on a raster surface model.
 fn measure_mapped_fences(m: &mut Scene, g: &crate::lidar::Grids) -> usize {
     if g.raster {
         return 0;
@@ -1260,7 +1217,6 @@ fn measure_mapped_fences(m: &mut Scene, g: &crate::lidar::Grids) -> usize {
                     .filter_map(|&o| {
                         let q = Vec2::new(p.x + nrm.x * o, p.y + nrm.y * o);
                         let c = g.cell_of(q.x, q.y)?;
-                        // The surface's height where it is the fence's; under canopy the band's own top.
                         (g.band_n[c] > 0).then(|| if (0.6..=3.0).contains(&g.ndsm[c]) { g.ndsm[c] } else { g.band_top[c] })
                     })
                     .filter(|h| (0.6..=3.0).contains(h))
@@ -1282,39 +1238,24 @@ fn measure_mapped_fences(m: &mut Scene, g: &crate::lidar::Grids) -> usize {
     n
 }
 
-/// A bridge path's deck height: the median height over the ground along its middle half, where the cloud shows a
-/// deck 2-20 m up there (Duesseldorf's footbridge over the Eller yard: 6.6 m). Not on a raster surface model.
-fn measure_bridges(m: &mut Scene, g: &crate::lidar::Grids) -> usize {
+fn measure_bridges(m: &mut Scene, cloud: &crate::lidar::Cloud, g: &crate::lidar::Grids) -> usize {
     if g.raster {
         return 0;
     }
     let mut n = 0;
-    for w in m.paths.iter_mut().filter(|w| w.deck_m > 0.0) {
-        let total: f32 = w.points.windows(2).map(|s| (s[1].x - s[0].x).hypot(s[1].y - s[0].y)).sum();
-        let mut hs = Vec::new();
-        let mut along = 0.0;
-        for s in w.points.windows(2) {
-            let len = (s[1].x - s[0].x).hypot(s[1].y - s[0].y);
-            let k = (len / 0.5).ceil().max(1.0) as usize;
-            for i in 0..k {
-                let t = (i as f32 + 0.5) / k as f32;
-                let d = along + len * t;
-                if d < total * 0.25 || d > total * 0.75 {
-                    continue;
-                }
-                if let Some(h) = g.ndsm_at(s[0].x + (s[1].x - s[0].x) * t, s[0].y + (s[1].y - s[0].y) * t) {
-                    hs.push(h);
-                }
-            }
-            along += len;
+    for w in m.paths.iter_mut().chain(&mut m.roads).chain(&mut m.alleys).filter(|w| w.bridge) {
+        let mut cells: std::collections::BTreeMap<usize, f32> = Default::default();
+        for p in cloud.points.iter().filter(|p| p.class == crate::lidar::class::BRIDGE) {
+            if crate::scene::dist_to_way(Vec2::new(p.x, p.y), w) > w.width * 0.5 { continue; }
+            let Some(c) = g.cell_of(p.x, p.y) else { continue };
+            if !p.z.is_finite() { continue; }
+            cells.entry(c).and_modify(|v| *v = v.min(p.z)).or_insert(p.z);
         }
-        if hs.len() >= 6 {
+        if cells.len() >= 3 {
+            let mut hs: Vec<_> = cells.into_values().collect();
             hs.sort_by(|a, b| a.total_cmp(b));
-            let h = hs[hs.len() / 2];
-            if (2.0..=20.0).contains(&h) {
-                w.deck_m = h;
-                n += 1;
-            }
+            w.deck_elevation_m = Some(hs[hs.len() / 2]);
+            n += 1;
         }
     }
     n
@@ -1359,14 +1300,10 @@ fn add_lidar_woods(m: &mut Scene, g: &crate::lidar::Grids) -> usize {
     n
 }
 
-/// Inside an orchard, vineyard or farm field.
 fn in_field(m: &Scene, p: Vec2) -> bool {
     m.areas.iter().any(|a| a.kind == AreaKind::Field && inside(p, &a.polygon))
 }
 
-/// The share of `poly` that lies on the map's buildings (0.25 m samples). A shed roof the cloud shows that is a
-/// quarter or more on a mapped building is that building's roof edge, not a shed (Bern: two "sheds" over the ends of
-/// two garages walled a pocket in, and a gate was cut through a garage); a patio cover's rectangle grazes its house.
 fn share_on_buildings(m: &Scene, poly: &[Vec2]) -> f32 {
     let (x0, x1) = poly.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.x), b.max(p.x)));
     let (y0, y1) = poly.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.y), b.max(p.y)));
@@ -1403,8 +1340,6 @@ fn project(v: Vec2, p: Vec2, q: Vec2) -> Vec2 {
     Vec2::new(p.x + dx * t, p.y + dy * t)
 }
 
-/// Whether segment a-b runs along p-q: both ends within 2.5 m of it (parcel lines are often that far off) and within
-/// 15 degrees of its direction.
 fn along_line(a: Vec2, b: Vec2, p: Vec2, q: Vec2) -> bool {
     let (ux, uy) = (b.x - a.x, b.y - a.y);
     let (vx, vy) = (q.x - p.x, q.y - p.y);
@@ -1416,7 +1351,6 @@ fn along_line(a: Vec2, b: Vec2, p: Vec2, q: Vec2) -> bool {
     cos > 0.966 && dist_seg(a, p, q) < 2.5 && dist_seg(b, p, q) < 2.5
 }
 
-/// Whether segment a-b passes through the polygon (a sample of it is inside).
 fn crosses(a: Vec2, b: Vec2, poly: &[Vec2]) -> bool {
     (1..10).any(|k| {
         let t = k as f32 / 10.0;
@@ -1424,9 +1358,7 @@ fn crosses(a: Vec2, b: Vec2, poly: &[Vec2]) -> bool {
     })
 }
 
-// ------------------------------------------------------------------------------------------------ rows into units
 
-/// Clip `poly` to the half-plane `dot(p, n) <= d` (Sutherland-Hodgman, one edge).
 fn clip_half(poly: &[Vec2], n: Vec2, d: f32) -> Vec<Vec2> {
     let side = |p: Vec2| p.x * n.x + p.y * n.y - d;
     let mut out = Vec::with_capacity(poly.len() + 2);
@@ -1444,8 +1376,6 @@ fn clip_half(poly: &[Vec2], n: Vec2, d: f32) -> Vec<Vec2> {
     out
 }
 
-/// The long side of the footprint's minimum-area bounding rectangle (a stepped row's longest edge can be an end
-/// wall).
 fn long_axis(f: &[Vec2]) -> Vec2 {
     let mut best = (f32::MAX, Vec2::new(1.0, 0.0));
     for i in 0..f.len() {
@@ -1474,12 +1404,6 @@ fn long_axis(f: &[Vec2]) -> Vec2 {
 
 const ROW_UNIT_M: f32 = 7.0;
 
-/// Townhouse rows that OSM maps as one footprint become one building per home:
-/// * along the real lot lines where the row stands on several homes' lots (county parcels draw a lot per unit);
-/// * else, for a long low row of homes inside one common lot (a condo common), every ~7 m along its length.
-///
-/// A large untyped building alone on a home's lot is that home ([`BuildingKind::House`]). The first piece keeps the
-/// building's index (stores refer to buildings by index); the others are appended.
 pub fn split_rows(m: &mut Scene) {
     let homes: Vec<Vec<Vec2>> = m.lots.iter().filter(|l| l.residential).map(|l| l.outline.clone()).collect();
     if homes.is_empty() {
@@ -1495,9 +1419,6 @@ pub fn split_rows(m: &mut Scene) {
         if area < 60.0 {
             continue;
         }
-        // 1. Along lot lines: sample the footprint every 0.5 m, note which home lot each sample is in, and cut across
-        //    the row's long axis midway between neighbouring lots' samples (lots of any shape: townhouse lots are
-        //    often L-shaped round a garage).
         let mut pieces: Vec<Vec<Vec2>> = Vec::new();
         let ax = long_axis(&b.footprint);
         let along = |v: Vec2| v.x * ax.x + v.y * ax.y;
@@ -1508,7 +1429,6 @@ pub fn split_rows(m: &mut Scene) {
                 !(lo.x > fhi.x || flo.x > hi.x || lo.y > fhi.y || flo.y > hi.y)
             })
             .collect();
-        // Per lot: (samples, min along, max along).
         let mut per: Vec<(usize, f32, f32)> = vec![(0, f32::MAX, f32::MIN); near.len()];
         let mut total = 0usize;
         let mut y = flo.y + 0.25;
@@ -1529,17 +1449,12 @@ pub fn split_rows(m: &mut Scene) {
         }
         let biggest = per.iter().map(|p| p.0).max().unwrap_or(0);
         let spans_of = |min_m2: f32| {
-            // Townhouse units are much of a size: a sliver of a house over the next lot line (under a quarter of the
-            // biggest share) is not one.
             let mut s: Vec<(f32, f32)> = per.iter().filter(|p| p.0 as f32 * 0.25 >= min_m2 && p.0 * 4 >= biggest).map(|p| (p.1, p.2)).collect();
             s.sort_by(|a, b| a.0.total_cmp(&b.0));
             s
         };
         let mut spans = spans_of(15.0);
         let in_lots: usize = per.iter().filter(|p| p.0 as f32 * 0.25 >= 15.0 && p.0 * 4 >= biggest).map(|p| p.0).sum();
-        // Unit parcels can cover only part of a row's depth (a condo plat drawn over the front half, or a row drawn a few
-        // metres off its plat): small unit lots (under 250 m2) still cut it when, end to end, they cover most of its
-        // length without overlapping.
         let (r0, r1) = b.footprint.iter().fold((f32::MAX, f32::MIN), |(a, z), &p| (a.min(along(p)), z.max(along(p))));
         let units: Vec<(f32, f32)> = {
             let mut s: Vec<(f32, f32)> = per
@@ -1575,7 +1490,6 @@ pub fn split_rows(m: &mut Scene) {
         if by_lots {
         } else {
             pieces.clear();
-            // 2. By length: a long, narrow, low row of homes inside one home lot (a common).
             let c = centroid(&b.footprint);
             let in_home = homes.iter().any(|l| inside(c, l));
             let ax = long_axis(&b.footprint);
@@ -1615,7 +1529,6 @@ pub fn split_rows(m: &mut Scene) {
             }
         }
     }
-    // 3. A large untyped building alone on a home's lot is that home.
     for lot in &homes {
         let on: Vec<usize> = (0..m.buildings.len())
             .filter(|&bi| !matches!(m.buildings[bi].kind, BuildingKind::Shed | BuildingKind::Garage))
@@ -1627,5 +1540,191 @@ pub fn split_rows(m: &mut Scene) {
                 b.kind = BuildingKind::House;
             }
         }
+    }
+}
+
+fn plausible_buildings(m: &mut Scene) {
+    let area = |b: &crate::scene::Building| crate::scene::signed_area(&b.footprint).abs();
+    for b in m.buildings.iter_mut().filter(|b| b.height_measured) {
+        let cap = (((b.height + 0.8) / 2.6).floor() as u8).max(1);
+        if b.storeys > cap {
+            b.storeys = cap;
+        }
+        if b.kind == BuildingKind::Apartments && b.height < 3.6 && area(b) < 150.0 {
+            b.kind = BuildingKind::Garage;
+            b.storeys = 1;
+        }
+    }
+    let rows: Vec<(Vec<Vec2>, f32)> = m.buildings.iter().filter(|b| b.kind == BuildingKind::Terrace && b.height_measured).map(|b| (b.footprint.clone(), b.height)).collect();
+    for b in m.buildings.iter_mut().filter(|b| b.kind == BuildingKind::Other && b.height_measured) {
+        let a = area(b);
+        if !(150.0..=1200.0).contains(&a) || !(2..=3).contains(&b.storeys) {
+            continue;
+        }
+        let near_row = rows.iter().any(|(fp, h)| {
+            (h - b.height).abs() <= 1.5 && fp.iter().any(|q| crate::scene::dist_to_boundary(&b.footprint, *q) <= 20.0)
+        });
+        if near_row {
+            b.kind = BuildingKind::Terrace;
+        }
+    }
+}
+
+fn trace_outline(comp: &[usize], w: usize, cell: f32, origin: Vec2) -> Option<Vec<Vec2>> {
+    let set: std::collections::BTreeSet<usize> = comp.iter().copied().collect();
+    let inside = |i: i64, j: i64| i >= 0 && j >= 0 && (i as usize) < w && set.contains(&(j as usize * w + i as usize));
+    let mut next: std::collections::BTreeMap<(i64, i64), Vec<(i64, i64)>> = std::collections::BTreeMap::new();
+    for &c in comp {
+        let (i, j) = ((c % w) as i64, (c / w) as i64);
+        if !inside(i, j - 1) {
+            next.entry((i, j)).or_default().push((i + 1, j));
+        }
+        if !inside(i + 1, j) {
+            next.entry((i + 1, j)).or_default().push((i + 1, j + 1));
+        }
+        if !inside(i, j + 1) {
+            next.entry((i + 1, j + 1)).or_default().push((i, j + 1));
+        }
+        if !inside(i - 1, j) {
+            next.entry((i, j + 1)).or_default().push((i, j));
+        }
+    }
+    let mut loops: Vec<Vec<(i64, i64)>> = Vec::new();
+    while let Some((&start, _)) = next.iter().find(|(_, v)| !v.is_empty()) {
+        let mut ring = vec![start];
+        let mut at = start;
+        loop {
+            let Some(list) = next.get_mut(&at) else { break };
+            let Some(to) = list.pop() else { break };
+            if to == start {
+                break;
+            }
+            ring.push(to);
+            at = to;
+            if ring.len() > 4 * comp.len() + 8 {
+                break;
+            }
+        }
+        loops.push(ring);
+    }
+    let area = |r: &[(i64, i64)]| (0..r.len()).map(|k| (r[k].0 * r[(k + 1) % r.len()].1 - r[(k + 1) % r.len()].0 * r[k].1) as f64).sum::<f64>() * 0.5;
+    let outer = loops.into_iter().filter(|r| r.len() >= 4).max_by(|a, b| area(a).total_cmp(&area(b)))?;
+    let pts: Vec<Vec2> = outer.iter().map(|&(x, y)| Vec2::new(origin.x + x as f32 * cell, origin.y + y as f32 * cell)).collect();
+    let simple = simplify_ring(&pts, cell * 0.8);
+    (simple.len() >= 3 && crate::scene::signed_area(&simple).abs() > cell * cell).then_some(simple)
+}
+
+fn simplify_ring(pts: &[Vec2], eps: f32) -> Vec<Vec2> {
+    if pts.len() < 4 {
+        return pts.to_vec();
+    }
+    let far = (1..pts.len()).max_by(|&a, &b| {
+        let d = |k: usize| (pts[k].x - pts[0].x).hypot(pts[k].y - pts[0].y);
+        d(a).total_cmp(&d(b))
+    }).unwrap_or(pts.len() / 2);
+    let mut first = dp(&pts[..=far], eps);
+    let mut second: Vec<Vec2> = pts[far..].to_vec();
+    second.push(pts[0]);
+    let second = dp(&second, eps);
+    first.pop();
+    first.extend(second);
+    first.pop();
+    first
+}
+
+fn dp(pts: &[Vec2], eps: f32) -> Vec<Vec2> {
+    if pts.len() < 3 {
+        return pts.to_vec();
+    }
+    let (a, b) = (pts[0], pts[pts.len() - 1]);
+    let (mut best, mut idx) = (0.0f32, 0usize);
+    for (k, p) in pts.iter().enumerate().take(pts.len() - 1).skip(1) {
+        let d = crate::scene::dist_seg(*p, a, b);
+        if d > best {
+            best = d;
+            idx = k;
+        }
+    }
+    if best <= eps {
+        return vec![a, b];
+    }
+    let mut left = dp(&pts[..=idx], eps);
+    let right = dp(&pts[idx..], eps);
+    left.pop();
+    left.extend(right);
+    left
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn observed_parcel_floors_survive_independent_measured_height() {
+        let proj = Projection::with_size(51.0, 0.0, 200.0);
+        let outline = vec![Vec2::new(90.0, 90.0), Vec2::new(110.0, 90.0), Vec2::new(110.0, 110.0), Vec2::new(90.0, 110.0)];
+        let mut building = Building::new(BuildingKind::House, outline.clone(), 8.0);
+        building.height_measured = true;
+        let parcel = Parcel { ring: outline.iter().map(|p| proj.unproject(p.x as f64, p.y as f64)).collect(), storeys: Some(2.5), year_built: None, residential: true, surveyed: true, source: "observed parcel fixture".into() };
+        let mut m = Scene { buildings: vec![building], ..Scene::default() };
+        apply_lots(&mut m, &[parcel], &proj);
+        assert_eq!((m.buildings[0].storeys, m.buildings[0].height, m.buildings[0].height_measured), (3, 8.0, true));
+        assert_eq!(m.buildings[0].observed_storeys, Some(2.5));
+    }
+
+    #[test]
+    fn bridge_height_uses_deck_returns_not_overhead_canopy() {
+        let mut points = Vec::new();
+        for x in [5.25, 6.25, 7.25] {
+            for (z, class) in [(100.0, 2), (110.0, 5)] { points.push(crate::lidar::Point { x, y: 5.25, z, class, ret: 1, nret: 1 }); }
+        }
+        let mut cloud = crate::lidar::Cloud { raw_points: points.len() as u64, points, size: 20.0, work_unit: String::new(), year: 2020, date: String::new(), raster: false };
+        let mut way = crate::scene::Way::new(vec![Vec2::new(4.0, 5.25), Vec2::new(9.0, 5.25)], 1.0);
+        way.bridge = true;
+        let mut scene = Scene { width: 20.0, height: 20.0, paths: vec![way], ..Scene::default() };
+        assert_eq!(measure_bridges(&mut scene, &cloud, &crate::lidar::Grids::new(&cloud)), 0);
+        assert_eq!(scene.paths[0].deck_elevation_m, None);
+        for x in [5.25, 6.25, 7.25] { cloud.points.push(crate::lidar::Point { x, y: 5.25, z: 102.0, class: 17, ret: 1, nret: 1 }); }
+        assert_eq!(measure_bridges(&mut scene, &cloud, &crate::lidar::Grids::new(&cloud)), 1);
+        assert_eq!(scene.paths[0].deck_elevation_m, Some(102.0));
+    }
+
+    #[test]
+    fn low_woody_observations_require_vegetation_height_and_observed_ground() {
+        let mut points = Vec::new();
+        let mut px = vec![detect::Px::Canopy; 40 * 40];
+        for y in 0..40 {
+            for x in 0..40 {
+                let (x, y) = ((x as f32 + 0.5) * 0.5, (y as f32 + 0.5) * 0.5);
+                let known = !(12.0..16.0).contains(&x);
+                if known { points.push(crate::lidar::Point { x, y, z: 100.0, class: 2, ret: 1, nret: 1 }); }
+                let height = if (5.0..9.0).contains(&y) && ((5.0..9.0).contains(&x) || !known) { 1.2 } else { 0.0 };
+                points.push(crate::lidar::Point { x, y, z: 100.0 + height, class: 1, ret: 1, nret: 1 });
+            }
+        }
+        px[0] = detect::Px::Lawn;
+        let cloud = crate::lidar::Cloud { raw_points: points.len() as u64, points, size: 20.0, work_unit: String::new(), year: 2020, date: String::new(), raster: true };
+        let grid = crate::lidar::Grids::new(&cloud);
+        let classes = ClassMap { w: 40, h: 40, px, mpp: 0.5, size: 20.0, shift_m: (0.0, 0.0), has_nir: true };
+        let mut m = Scene { width: 20.0, height: 20.0, ..Scene::default() };
+        add_low_woody(&mut m, &grid, &cloud, &classes, &[]);
+        assert_eq!(m.yard_objects.len(), 1);
+        let shrub = &m.yard_objects[0];
+        assert_eq!(shrub.kind, YardKind::Shrub);
+        assert!(inside(Vec2::new(7.0, 7.0), &shrub.outline));
+        assert!(!inside(Vec2::new(14.0, 7.0), &shrub.outline));
+        assert!((shrub.height_m - 1.2).abs() < 0.01);
+        let mut raw = cloud;
+        raw.raster = false;
+        m.yard_objects.clear();
+        add_low_woody(&mut m, &grid, &raw, &classes, &[]);
+        assert!(m.yard_objects.is_empty());
+        for p in raw.points.iter_mut().filter(|p| p.class == 1 && p.z > 100.5) { p.class = 3; }
+        add_low_woody(&mut m, &grid, &raw, &classes, &[]);
+        assert_eq!(m.yard_objects.len(), 1);
+        m.yard_objects.clear();
+        m.areas.push(crate::scene::Area { kind: AreaKind::Paved, polygon: vec![Vec2::new(4.0, 4.0), Vec2::new(10.0, 4.0), Vec2::new(10.0, 10.0), Vec2::new(4.0, 10.0)] });
+        add_low_woody(&mut m, &grid, &raw, &classes, &[]);
+        assert!(m.yard_objects.is_empty());
     }
 }

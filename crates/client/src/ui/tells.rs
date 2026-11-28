@@ -1,30 +1,16 @@
-//! Per-person tells. The sim says *that* somebody is startled, searching or chasing; this file decides
-//! *how that particular person shows it*, and it is a pure function of the entity id, so the same
-//! person reacts the same way every time, every run: the grumpy neighbour always grumbles, the
-//! dramatic one always hops. That consistency is the joke.
-//!
-//! Each person has a [`Persona`]: the wording of their handwritten note for each tell, a body habit
-//! (how the figure moves while alerted) and a voice (which shout sound they make).
 
 use sim::humans::Tell;
 use sim::EntityId;
 
 use super::humans::FigureKind;
 
-/// How a person's body shows an alert (applied to the figure's transform by `humans.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Habit {
-    /// Hands-on-hips lean back, stamps when chasing.
     Stomper,
-    /// Freezes dead still, then pivots.
     Statue,
-    /// Leaps into the air when startled.
     Hopper,
-    /// Trembles.
     Shaker,
-    /// Slow sway, as if still half asleep.
     Swayer,
-    /// Sweeps the torch: swings left and right while searching.
     Sweeper,
 }
 
@@ -32,7 +18,6 @@ pub enum Habit {
 pub struct Persona {
     pub name: &'static str,
     pub habit: Habit,
-    /// Which shout voice (0..3).
     pub voice: u8,
     startled: &'static str,
     looking: &'static str,
@@ -53,8 +38,6 @@ pub fn persona(id: EntityId) -> Persona {
     PEOPLE[(h.wrapping_mul(0x85EB_CA6B) >> 12) as usize % PEOPLE.len()]
 }
 
-/// The handwritten note for this figure's tell. People use their own words; pets have a temperament
-/// (calm / yappy / grumbly) that picks how it is written.
 pub fn note(id: EntityId, kind: FigureKind, tell: Tell) -> String {
     match kind {
         FigureKind::Human => {
@@ -92,12 +75,10 @@ pub fn note(id: EntityId, kind: FigureKind, tell: Tell) -> String {
     }
 }
 
-/// 0 calm, 1 yappy, 2 grumbly.
 pub fn temperament(id: EntityId) -> u8 {
     ((id.0.wrapping_mul(0xC2B2_AE35) >> 9) % 3) as u8
 }
 
-/// Shout or bark voice index for the audio (0..3): people use their persona's voice, dogs their temperament's.
 pub fn voice(id: EntityId, kind: FigureKind) -> u8 {
     match kind {
         FigureKind::Human => persona(id).voice,
@@ -105,10 +86,9 @@ pub fn voice(id: EntityId, kind: FigureKind) -> u8 {
     }
 }
 
-/// Body motion for an alerted figure: `(hop height m, roll radians, yaw wobble radians)` at time `t` seconds.
 pub fn body_motion(id: EntityId, tell: Tell, t: f32) -> (f32, f32, f32) {
     let p = persona(id);
-    let ph = (id.0 % 7) as f32; // each person has their own phase, so a crowd does not move in step
+    let ph = (id.0 % 7) as f32;
     match (p.habit, tell) {
         (_, Tell::None) => (0.0, 0.0, 0.0),
         (Habit::Hopper, Tell::Startled) => ((t * 6.0 + ph).sin().abs() * 0.22, 0.0, 0.0),

@@ -1,12 +1,3 @@
-//! Aerial photographs: NAIP (USDA, public domain; 0.3-0.6 m, red, green, blue and near-infrared,
-//! summer leaf-on). Two keyless routes: USDA's own image service ([`USDA_NAIP`], every state's newest year, often
-//! a cycle ahead of the mirror: Fresno 2024-06-28 against 2022-06-20), and Microsoft Planetary Computer's STAC
-//! search and crop service. The newer of the two wins.
-//!
-//! The crop service returns JPEGs of exactly the map square in lat/lon, so pixel columns and rows map
-//! linearly onto the map's equirectangular metres. Two requests per tile: RGB, and near-infrared alone.
-//! Where the square straddles two NAIP tiles of the same year, the crops are laid over each other
-//! (black is "no data").
 
 use crate::json::{self, Json};
 use crate::net;
@@ -15,24 +6,16 @@ use std::path::{Path, PathBuf};
 
 pub const STAC: &str = "https://planetarycomputer.microsoft.com/api/stac/v1/search";
 pub const CROP: &str = "https://planetarycomputer.microsoft.com/api/data/v1/item/bbox";
-/// USDA FPAC's NAIP image service: the newest NAIP year of every state (4 bands), with a catalogue of its tiles
-/// (`year_ts`, `QQDATE`).
 pub const USDA_NAIP: &str = "https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer";
-/// Largest crop side the service is asked for, pixels.
 pub const MAX_PX: usize = 2400;
 
-/// An aerial photo of the map square. Row 0 is the north edge.
 #[derive(Clone, Debug)]
 pub struct Aerial {
     pub w: usize,
     pub h: usize,
-    /// Map side in metres (the square the photo covers).
     pub size: f64,
-    /// 3 bytes per pixel.
     pub rgb: Vec<u8>,
-    /// 1 byte per pixel; all zero when the source has no near-infrared band.
     pub nir: Vec<u8>,
-    /// Acquisition date (YYYY-MM-DD) and source item ids.
     pub date: String,
     pub items: String,
 }
@@ -41,12 +24,10 @@ impl Aerial {
     pub fn m_per_px(&self) -> f64 {
         self.size / self.w as f64
     }
-    /// Pixel (column, row) under a map point, if inside.
     pub fn px(&self, x: f64, y: f64) -> Option<(usize, usize)> {
         let (c, r) = (x / self.size * self.w as f64, (1.0 - y / self.size) * self.h as f64);
         (c >= 0.0 && r >= 0.0 && (c as usize) < self.w && (r as usize) < self.h).then(|| (c as usize, r as usize))
     }
-    /// Map point at the centre of a pixel.
     pub fn at(&self, c: usize, r: usize) -> Vec2 {
         Vec2::new(((c as f64 + 0.5) / self.w as f64 * self.size) as f32, ((1.0 - (r as f64 + 0.5) / self.h as f64) * self.size) as f32)
     }
@@ -58,7 +39,6 @@ impl Aerial {
         self.nir.iter().any(|&v| v != 0)
     }
 
-    /// Decode from the two cached JPEGs.
     pub fn from_jpegs(size: f64, rgb_jpg: &[u8], nir_jpg: Option<&[u8]>, date: &str, items: &str) -> Result<Aerial, String> {
         let (w, h, rgb) = decode(rgb_jpg, 3)?;
         let nir = match nir_jpg {
@@ -75,7 +55,6 @@ impl Aerial {
     }
 }
 
-/// Decode a JPEG to `channels` bytes per pixel (3 = RGB, 1 = grey).
 pub(crate) fn decode(bytes: &[u8], channels: usize) -> Result<(usize, usize, Vec<u8>), String> {
     let mut d = jpeg_decoder::Decoder::new(bytes);
     let px = d.decode().map_err(|e| format!("jpeg: {e}"))?;
@@ -95,7 +74,6 @@ pub(crate) fn decode(bytes: &[u8], channels: usize) -> Result<(usize, usize, Vec
     Ok((w, h, out))
 }
 
-/// A NAIP item from the STAC search.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub id: String,
@@ -103,7 +81,6 @@ pub struct Item {
     pub gsd: f64,
 }
 
-/// NAIP items over `bbox` (south, west, north, east), newest first.
 pub fn search(bbox: (f64, f64, f64, f64)) -> Result<Vec<Item>, String> {
     let (s, w, n, e) = bbox;
     let url = format!("{STAC}?collections=naip&bbox={w:.6},{s:.6},{e:.6},{n:.6}&limit=100");
@@ -139,13 +116,11 @@ fn crop_url(item: &str, (s, w, n, e): (f64, f64, f64, f64), px: usize, bands: &s
     )
 }
 
-/// Cache files (RGB jpeg, NIR jpeg, a note with the date and items) for a square.
 pub fn cache_paths(cache_dir: &Path, (s, w, n, e): (f64, f64, f64, f64)) -> (PathBuf, PathBuf, PathBuf) {
     let stem = format!("aerial_naip_{s:.5}_{w:.5}_{n:.5}_{e:.5}");
     (cache_dir.join(format!("{stem}_rgb.jpg")), cache_dir.join(format!("{stem}_nir.jpg")), cache_dir.join(format!("{stem}.txt")))
 }
 
-/// Cache files of the USDA service's crop.
 pub fn usda_cache_paths(cache_dir: &Path, (s, w, n, e): (f64, f64, f64, f64)) -> (PathBuf, PathBuf, PathBuf) {
     let stem = format!("aerial_naipusda_{s:.5}_{w:.5}_{n:.5}_{e:.5}");
     (cache_dir.join(format!("{stem}_rgb.jpg")), cache_dir.join(format!("{stem}_nir.jpg")), cache_dir.join(format!("{stem}.txt")))
@@ -158,7 +133,6 @@ fn load(size: f64, (rgb_p, nir_p, note_p): &(PathBuf, PathBuf, PathBuf)) -> Opti
     Aerial::from_jpegs(size, &rgb, Some(&nir), date, items).ok()
 }
 
-/// A tile of the USDA service's catalogue: object id, NAIP year, acquisition date (YYYY-MM-DD), name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UsdaTile {
     pub id: i64,
@@ -167,7 +141,6 @@ pub struct UsdaTile {
     pub name: String,
 }
 
-/// The USDA service's NAIP tiles over `bbox` (overviews left out), newest year first.
 pub fn usda_tiles(bbox: (f64, f64, f64, f64)) -> Result<Vec<UsdaTile>, String> {
     let (s, w, n, e) = bbox;
     let url = format!(
@@ -202,15 +175,12 @@ pub fn parse_usda_tiles(text: &str) -> Result<Vec<UsdaTile>, String> {
     Ok(v)
 }
 
-/// Ground resolution of a NAIP tile from its name (`m_3611918_nw_11_060_20240628`: 060 = 0.60 m); 0.6 if unreadable.
 pub fn usda_gsd(name: &str) -> f64 {
     name.split('_').nth(4).and_then(|t| t.parse::<f64>().ok()).filter(|v| (10.0..=200.0).contains(v)).map_or(0.6, |v| v / 100.0)
 }
 
-/// YYYY-MM-DD of a Unix time in seconds (UTC).
 fn ymd(secs: f64) -> String {
     let days = (secs / 86400.0).floor() as i64;
-    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
     let z = days + 719468;
     let era = z.div_euclid(146097);
     let doe = z - era * 146097;
@@ -223,8 +193,6 @@ fn ymd(secs: f64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-/// The export is asked in degrees with pixels square in degrees (`degree_width` wide, `px` tall), or the service
-/// widens the box to keep its aspect and the photo stretches north-south; it is resampled onto the map square after.
 fn usda_export_url((s, w, n, e): (f64, f64, f64, f64), px: usize, bands: &str, ids: &[i64]) -> String {
     let rule = format!(
         "{{\"mosaicMethod\":\"esriMosaicLockRaster\",\"lockRasterIds\":[{}]}}",
@@ -237,12 +205,10 @@ fn usda_export_url((s, w, n, e): (f64, f64, f64, f64), px: usize, bands: &str, i
     )
 }
 
-/// The newest year's crop from the USDA service, cached.
 fn fetch_usda(bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Path, tiles: &[UsdaTile]) -> Result<Aerial, String> {
     let newest = tiles.first().ok_or("USDA NAIP: no tile over the square")?;
     let same: Vec<&UsdaTile> = tiles.iter().filter(|t| t.year == newest.year).collect();
     let ids: Vec<i64> = same.iter().map(|t| t.id).collect();
-    // At the tiles' own resolution (the detectors are tuned on NAIP's pixels; upsampling only blurs).
     let gsd = same.iter().map(|t| usda_gsd(&t.name)).fold(f64::MAX, f64::min);
     let px = ((size / gsd).round() as usize).clamp(64, MAX_PX);
     let square = |bytes: &[u8], ch: usize| -> Result<Vec<u8>, String> {
@@ -266,11 +232,7 @@ fn fetch_usda(bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Path, tiles: &[
     Ok(a)
 }
 
-/// Load from the cache, or fetch the newest NAIP covering the square and cache it. In the live cache (a folder
-/// named `cache`) USDA's own service is asked first, as it carries each state's newest year; a frozen folder (test
-/// fixtures, bundled places) keeps the photo it was made with.
 pub fn fetch_cached(bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Path) -> Result<Aerial, String> {
-    // `MAPGEN_NAIP=mirror` keeps to Planetary Computer's copy (to compare against the photo a map used to have).
     let mirror_only = std::env::var("MAPGEN_NAIP").is_ok_and(|v| v == "mirror");
     let live = cache_dir.file_name().is_some_and(|n| n == "cache") && !mirror_only;
     if let Some(a) = load(size, &usda_cache_paths(cache_dir, bbox)).filter(|_| !mirror_only) {
@@ -317,8 +279,6 @@ pub fn fetch_cached(bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Path) -> 
         }
     }
     let a = out.ok_or("no NAIP crop")?;
-    // Cache what was decoded: re-encoding would need an encoder, so a mosaic of several tiles keeps the
-    // first tile's files when it alone covers the square, and otherwise is not cached.
     if used.len() == 1 {
         std::fs::create_dir_all(cache_dir).map_err(|e| e.to_string())?;
         std::fs::write(&rgb_p, &used[0].1).map_err(|e| e.to_string())?;
@@ -328,7 +288,6 @@ pub fn fetch_cached(bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Path) -> 
     Ok(Aerial { items: used.iter().map(|u| u.0.as_str()).collect::<Vec<_>>().join(","), ..a })
 }
 
-/// Share of pixels that are black in all three colours (outside the tile).
 pub fn nodata_share(a: &Aerial) -> f64 {
     a.rgb.chunks_exact(3).filter(|p| p[0] < 3 && p[1] < 3 && p[2] < 3).count() as f64 / (a.w * a.h).max(1) as f64
 }

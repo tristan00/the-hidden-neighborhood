@@ -1,15 +1,3 @@
-"""What each building on a lot is: main, garage, carport, shed, or another outbuilding.
-
-Sources first (register use codes, Overture/OSM building classes, BGT "overkapping", Swiss AV "Unterstand"); for the
-rest a classifier on size, height, roof, the point cloud (walls: oblique beams hit a garage's walls along its
-outline; a carport's sides stay open, so few points stand 0.5-2 m high along it) and its place on the lot (touching
-the main building, how far from the street). Trained on the places whose registers name roles, scored on the place
-left out.
-
-python tools/property/structures.py features   places/<id>/struct_feats.pkl
-python tools/property/structures.py clip       adds RemoteCLIP scores (carport, garage, shed, house) to those rows
-python tools/property/structures.py train      runs/structures_v1/model.pkl
-"""
 
 import argparse
 import pickle
@@ -22,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import DATA, SIZE, places  # noqa: E402
+from common import DATA, SIZE, places
 
 ROLES = ["main", "garage", "carport", "shed"]
 RUN = DATA / "runs" / "structures_v1"
@@ -31,7 +19,6 @@ OV_ROLE = {"house": "main", "detached": "main", "apartments": "main", "semidetac
 
 
 def role_from_source(pid, a):
-    """Role a register or Overture class states, else None."""
     use = str(a.get("use") or "")
     if pid == "hiltrup_de" and "_" in use:
         fam, code = use.split("_", 1)
@@ -63,8 +50,6 @@ CLIP_TEXT = {"carport": "an aerial photo of a carport, a roof over a parked car"
 
 
 def clip(only=None):
-    """RemoteCLIP zero-shot scores for each structure under 150 m2, from a 16 m crop of the place's aligned photo
-    (the score minus the mean of the four)."""
     import cv2
     import open_clip
     import torch
@@ -92,7 +77,7 @@ def clip(only=None):
             batch = []
             for r in todo[i0:i0 + 64]:
                 h = int(8 / RES)
-                c = min(max(int(r["x"] / RES), h), PX - h)  # footprints over the place's edge: crop at the edge
+                c = min(max(int(r["x"] / RES), h), PX - h)
                 rr = min(max(int((SIZE - r["y"]) / RES), h), PX - h)
                 im = np.ascontiguousarray(ph[rr - h:rr + h, c - h:c + h, :3])
                 batch.append(pre(Image.fromarray(cv2.resize(im, (224, 224), interpolation=cv2.INTER_CUBIC))))
@@ -112,8 +97,6 @@ def clip(only=None):
 
 
 def _wall_feats(poly, cl):
-    """Points 0.5-2 m above ground within 0.4 m of the outline, per metre of outline; and the share of points inside
-    the footprint that are under 1 m (ground and cars seen through or under an open roof)."""
     from shapely import contains_xy
 
     x0, y0, x1, y1 = poly.buffer(0.5).bounds
@@ -150,7 +133,6 @@ def features(only=None):
             g = g.buffer(0)
             if not g.is_empty and g.area >= 4 and g.intersects(AREA):
                 B.append((g, dict(a)))
-        # Overture class onto register footprints (it carries OSM building=*), and Overture-only buildings.
         bt = STRtree([g for g, _ in B])
         for g, a in ov:
             g = g.buffer(0)
@@ -162,7 +144,6 @@ def features(only=None):
                     B[j][1].setdefault("ov_class", a.get("class"))
             else:
                 B.append((g, {"ov_class": a.get("class"), "src": "overture"}))
-        # Source carports that are not buildings in the registers (BGT overkapping, AV Unterstand).
         for g, a in tr["yard"]:
             if a["type"] in ("carport_or_canopy",) and g.geom_type.endswith("Polygon") and g.area >= 6:
                 if not any(B[j][0].intersection(g).area > 0.5 * g.area for j in bt.query(g)):
@@ -201,7 +182,7 @@ def train():
 
     data = {p.id: pickle.load(open(p.dir / "struct_feats.pkl", "rb")) for p in places() if (p.dir / "struct_feats.pkl").exists()}
     RUN.mkdir(parents=True, exist_ok=True)
-    X_ = lambda rows: np.array([[r[k] for k in SF] for r in rows], np.float32)  # noqa: E731
+    X_ = lambda rows: np.array([[r[k] for k in SF] for r in rows], np.float32)
 
     def fit(ids):
         rows = [r for pid in ids for r in data[pid] if r["role"] in ROLES]
@@ -226,10 +207,6 @@ def train():
                 line.append(f"{c} {sum(a == b == c for a, b in zip(pr, y)) / n:.0%} (old {sum(a == b == c for a, b in zip(old, y)) / n:.0%}) n={n}")
         prec_cp = sum(a == b == "carport" for a, b in zip(pr, y)) / max(1, sum(a == "carport" for a in pr))
         print(f"{pid:18s} held out: exact {np.mean(np.array(pr) == np.array(y)):.0%} (size rule {np.mean(np.array(old) == np.array(y)):.0%}) | " + ", ".join(line) + f" | carport precision {prec_cp:.0%}")
-    # The model fuse.py uses is trained in place: every place's labelled structures, with the place as a feature
-    # (registers name roles differently: Hiltrup's carports include terrace roofs, Houten's sheds are garden sheds).
-    # On the test quadrants: Uster carports 97 % found / 85 % right, Houten 65 / 77, Hiltrup 74 / 64; garages in
-    # Hiltrup 84 / 61; main buildings 92-100 % / 85-100 %.
     order = list(data)
     rows = [(pid, r) for pid in data for r in data[pid] if r["role"] in ROLES]
     X = np.array([[r[k] for k in SF] + [order.index(pid)] for pid, r in rows], np.float32)

@@ -1,20 +1,3 @@
-"""Train the area describer's per-building models (crates/area_describer/src/models.rs) on its own features.
-
-The describer's features are dumped (AREA_DESCRIBER_DUMP, models off) from five 800 m squares in each training place
-(common.PLACES: the centre and four squares 500 m off it on the diagonals), matched to the registers there
-(truth.pkl: best overlap of half the smaller footprint, each register building once) and fitted with scikit-learn's
-HistGradientBoosting. The trees are written as JSON into crates/area_describer/models/, which the crate compiles in.
-The novel places (common.EVAL) are never used; they are scored by compare.py.
-
-  roof     classes flat, gable, hip, shed, complex (half-hip and pyramid count as hip, mansard as complex); labels from
-           NRW LoD2 (hiltrup_de) and swissBUILDINGS3D (uster_ch). Validation: train on one place, score the other.
-  storeys  regression on register storeys: GWR (uster_ch), MA assessor (needham_us), BD TOPO (tournefeuille_fr).
-           Validation: each place left out in turn (its own country's flag then never seen), and a quadrant split
-           (north half train, south half test) inside each place.
-
-python tools/property/describer_models.py dump      runs target/release/area_describer.exe over the squares
-python tools/property/describer_models.py train     validation scores, then models/roof.json, models/storeys.json
-"""
 
 import argparse
 import json
@@ -33,7 +16,7 @@ from shapely.geometry import Polygon
 from shapely.strtree import STRtree
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import DATA, SIZE, places  # noqa: E402
+from common import DATA, SIZE, places
 
 ROOT = Path(__file__).resolve().parents[2]
 EXE = Path(os.environ.get("AREA_DESCRIBER_EXE", ROOT / "target" / "release" / "area_describer.exe"))
@@ -76,7 +59,6 @@ def dump(workers=4):
 
 
 def to_place(p, lat0, lon0):
-    """Square metres (SW corner origin, equirectangular about lat0, lon0) -> the place's local metres."""
     def f(xy):
         a = np.asarray(xy, float).reshape(-1, 2)
         lon = lon0 + np.degrees((a[:, 0] - SQ / 2) / (R_EARTH * math.cos(math.radians(lat0))))
@@ -87,8 +69,6 @@ def to_place(p, lat0, lon0):
 
 
 def rows():
-    """(place id, truth index, x, y, kind, feature dict, truth attributes) per matched building, each register
-    building once (the first square that holds it)."""
     names = None
     out, seen = [], set()
     truth = {}
@@ -129,7 +109,6 @@ def rows():
 
 
 def export(m, feats, path, classes=None):
-    """A fitted HistGradientBoosting model as the JSON models.rs reads."""
     trees = []
     for it in m._predictors:
         per = []
@@ -149,7 +128,6 @@ def export(m, feats, path, classes=None):
 
 
 def eval_doc(doc, X):
-    """models.rs's evaluation, in Python, to check the export against scikit-learn."""
     out = np.tile(np.array(doc["baseline"]), (len(X), 1))
     for it in doc["trees"]:
         for k, t in enumerate(it):
@@ -190,7 +168,6 @@ def train():
     print(f"{len(R)} matched register buildings:", dict(Counter(r[0] for r in R)))
     MODELS.mkdir(parents=True, exist_ok=True)
 
-    # ---------------------------------------------------------------- roof
     rf = [n for n in names if n not in NOT_ROOF]
     ro = [r for r in R if r[0] in ROOF_TRUTH and ROOF_MAP.get(r[6].get("roof"))]
     Xr = np.array([[r[5][k] for k in rf] for r in ro], float)
@@ -215,7 +192,6 @@ def train():
     chk = np.abs(eval_doc(doc, Xr[:200]) - m._raw_predict(Xr[:200])).max()
     print(f"  roof.json: {len(doc['trees'])} iterations x {len(doc['classes'])} classes, export check max |diff| {chk:.2e}")
 
-    # ---------------------------------------------------------------- storeys
     so = [r for r in R if r[6].get("floors_src") in FLOOR_SRC and r[6].get("floors") and r[4] not in ("Shed", "Garage")]
     Xs = np.array([[r[5][k] for k in names] for r in so], float)
     ys = np.array([float(r[6]["floors"]) for r in so])

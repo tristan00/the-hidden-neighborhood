@@ -1,19 +1,10 @@
-//! Calls UI: the call wheel. You only ever *ask*; animals answer late, may mishear or forget, and the
-//! better they trust you the better they do it. There is no direct control anywhere.
-//!
-//! Keys (read in `input.rs`): `1` warning, `2` come here, `3` escape route (towards where you face),
-//! `4` send your most trusted nearby friend to scout ahead, `5` send them to food, `6` relay a scouting
-//! request through the crew to a friend out of earshot. Each tier unlocks with neighbourhood cred
-//! (signals: newcomer, directed requests: known face, relays: respected); the wheel shows what is locked.
-//!
-//! `plan_call` turns a choice into a sim `Command` (or says why it cannot); the sim then journals
-//! everything that happens to the call, and a toast narrates it.
 
 use bevy::prelude::*;
-use sim::calls::{CallKind, Errand, SEND_MIN_TRUST, VOICE_M};
-use sim::crew::CredTier;
+use mechanics::calls::{CallKind, Errand, SEND_MIN_TRUST, VOICE_M};
+use mechanics::crew::CredTier;
 use sim::map::Vec2 as MapVec2;
-use sim::{Command, EventKind, Sim, World as SimWorld};
+use sim::{World as SimWorld};
+use mechanics::{Command, EventKind, Play};
 
 use super::style::*;
 use crate::session::Session;
@@ -28,7 +19,6 @@ impl Plugin for CallsUiPlugin {
     }
 }
 
-/// One slot of the call wheel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CallChoice {
     Warning,
@@ -96,8 +86,7 @@ fn decimetres(p: MapVec2) -> (i32, i32) {
     ((p.x * 10.0).round() as i32, (p.y * 10.0).round() as i32)
 }
 
-/// Turn a choice into the command to send. `Err` says why the call cannot be made (shown to the player).
-pub fn plan_call(sim: &Sim, choice: CallChoice) -> Result<Command, String> {
+pub fn plan_call(sim: &Play, choice: CallChoice) -> Result<Command, String> {
     let world = sim.world();
     let map = sim.map();
     let (me, heading) = player(world).ok_or("you are not on the map")?;
@@ -110,10 +99,7 @@ pub fn plan_call(sim: &Sim, choice: CallChoice) -> Result<Command, String> {
         let (x_dm, y_dm) = place.map_or((0, 0), decimetres);
         Ok(Command::Call { kind, who, x_dm, y_dm, relay: choice.relayed() })
     };
-    // Met, awake animals with where they are, nearest first.
-    let mut friends: Vec<_> = world
-        .modules
-        .crew
+    let mut friends: Vec<_> = sim.modules.crew
         .animals
         .iter()
         .filter(|a| a.met && a.is_awake(hour))
@@ -124,7 +110,6 @@ pub fn plan_call(sim: &Sim, choice: CallChoice) -> Result<Command, String> {
         CallChoice::Warning | CallChoice::Come => make(None, None),
         CallChoice::EscapeRoute => make(None, Some(ahead(15.0))),
         CallChoice::SendScout | CallChoice::SendForage => {
-            // The most trusting friend in earshot.
             let pick = friends
                 .iter()
                 .filter(|(_, d)| *d <= VOICE_M)
@@ -135,9 +120,7 @@ pub fn plan_call(sim: &Sim, choice: CallChoice) -> Result<Command, String> {
                 return make(Some(a.id), Some(ahead(20.0)));
             }
             let diet = &a.def().diet;
-            let spot = world
-                .modules
-                .crew
+            let spot = sim.modules.crew
                 .spots
                 .iter()
                 .filter(|s| s.items.iter().any(|d| diet.contains(d)))
@@ -156,8 +139,7 @@ pub fn plan_call(sim: &Sim, choice: CallChoice) -> Result<Command, String> {
     }
 }
 
-/// The call wheel's lines: what each key does and whether it is unlocked.
-pub fn wheel_lines(world: &SimWorld) -> Vec<String> {
+pub fn wheel_lines(world: &Play) -> Vec<String> {
     let tier = world.modules.crew.tier();
     let mut v = vec!["Calls: you ask, they decide".to_string()];
     for c in CallChoice::ALL {
@@ -175,8 +157,7 @@ pub fn wheel_lines(world: &SimWorld) -> Vec<String> {
     v
 }
 
-/// A toast for journal events about calls.
-pub fn event_note(world: &SimWorld, kind: &EventKind) -> Option<String> {
+pub fn event_note(world: &Play, kind: &EventKind) -> Option<String> {
     let name = |id: &sim::EntityId| world.modules.crew.animal(*id).map_or("someone".to_string(), |a| a.name.clone());
     match kind {
         EventKind::CallMade { recipients, relayed, hops, kind, .. } => Some(if *relayed {
@@ -240,7 +221,7 @@ fn spawn_panels(mut commands: Commands) {
 
 fn update_wheel(session: Res<Session>, mut q: Query<&mut Text, With<WheelText>>) {
     if let Ok(mut t) = q.single_mut() {
-        **t = wheel_lines(session.sim().world()).join("\n");
+        **t = wheel_lines(session.sim()).join("\n");
     }
 }
 
@@ -251,15 +232,14 @@ fn update_toast(
     mut text_q: Query<&mut Text, With<ToastText>>,
     mut vis: Query<&mut Visibility, With<ToastPanel>>,
 ) {
-    let w = session.sim().world();
     let now = time.elapsed_secs();
-    let start = toast.seen.min(w.shared.journal.len());
-    for e in &w.shared.journal[start..] {
-        if let Some(n) = event_note(w, &e.kind) {
+    let start = toast.seen.min(session.sim().journal().len());
+    for e in &session.sim().journal()[start..] {
+        if let Some(n) = event_note(session.sim(), &e.kind) {
             toast.note = Some((n, now + 5.0));
         }
     }
-    toast.seen = w.shared.journal.len();
+    toast.seen = session.sim().journal().len();
     let shown = toast.note.as_ref().filter(|(_, until)| now < *until).map(|(n, _)| n.clone());
     if let Ok(mut v) = vis.single_mut() {
         *v = if shown.is_some() { Visibility::Inherited } else { Visibility::Hidden };

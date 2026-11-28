@@ -1,8 +1,6 @@
-//! `--demo`: a scripted walk instead of keyboard input, for smoke tests and replay checks.
 
 use sim::Gait;
 
-/// (seconds, x, y, gait): up the footpath to the main road, west past the houses, then a loop back.
 const LEG: &[(f32, i16, i16, Option<Gait>)] = &[
     (7.0, 0, 1000, Some(Gait::Run)),
     (9.0, -1000, 0, Some(Gait::Run)),

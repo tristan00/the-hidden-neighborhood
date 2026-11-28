@@ -1,13 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["crates/sim", "crates/area", "crates/area_describer", "crates/mapgen", "crates/place", "crates/client", "crates/replay", "crates/shotcheck", "crates/traverse"]
+members = ["crates/sim", "crates/area", "crates/area_describer", "crates/mapgen", "crates/place", "crates/client", "crates/shotcheck", "crates/mechanics"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
 publish = false
 
-# Bevy is slow unoptimised; keep dependencies optimised in dev builds.
 [profile.dev]
 opt-level = 1
 

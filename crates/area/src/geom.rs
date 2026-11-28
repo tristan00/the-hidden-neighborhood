@@ -1,4 +1,3 @@
-//! Plane geometry on the area's metre grid.
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Vec2 {
@@ -12,7 +11,6 @@ impl Vec2 {
     }
 }
 
-/// Bounding box (low corner, high corner) of a non-empty point list.
 pub fn bbox(pts: &[Vec2]) -> (Vec2, Vec2) {
     let (mut lo, mut hi) = (Vec2::new(f32::MAX, f32::MAX), Vec2::new(f32::MIN, f32::MIN));
     for p in pts {
@@ -22,7 +20,6 @@ pub fn bbox(pts: &[Vec2]) -> (Vec2, Vec2) {
     (lo, hi)
 }
 
-/// Positive when counter-clockwise.
 pub fn signed_area(poly: &[Vec2]) -> f32 {
     let mut a = 0.0;
     for i in 0..poly.len() {
@@ -45,7 +42,6 @@ pub fn point_in_polygon(p: Vec2, poly: &[Vec2]) -> bool {
     inside
 }
 
-/// Distance from `p` to the segment `a`-`b`.
 pub fn dist_seg(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let l2 = dx * dx + dy * dy;
@@ -53,13 +49,11 @@ pub fn dist_seg(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     (p.x - a.x - t * dx).hypot(p.y - a.y - t * dy)
 }
 
-/// Distance from `p` to the nearest edge of `poly`.
 pub fn dist_to_boundary(poly: &[Vec2], p: Vec2) -> f32 {
     let n = poly.len();
     (0..n).map(|i| dist_seg(p, poly[i], poly[(i + 1) % n])).fold(f32::INFINITY, f32::min)
 }
 
-/// Distance from `p` to a polyline.
 pub fn dist_to_line(p: Vec2, line: &[Vec2]) -> f32 {
     line.windows(2).map(|s| dist_seg(p, s[0], s[1])).fold(f32::MAX, f32::min)
 }

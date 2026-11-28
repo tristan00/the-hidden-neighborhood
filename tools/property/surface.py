@@ -1,25 +1,3 @@
-"""Ground-surface truth per place, for the surface model (net.py --task surf), and its scores.
-
-Classes on the 0.2 m grid (tg_surf.npy, 255 = unknown):
-  0 paved     (roads, drives, patios, terraces, parking, sidewalks)
-  1 pervious  (lawn, garden beds, meadow, crops; leaf-off or winter included)
-  2 water     (pools, ponds, streams)
-  3 bare      (sand, gravel, unsealed ground, construction)
-Buildings, and ground under tree canopy (the sources say "forest" there, not what the ground is), stay unknown.
-
-Sources, each used only where it is complete:
-  needham_us  C-CAP 2016 high-resolution land cover, 1 m (MassGIS / NOAA): impervious, developed open space,
-              grassland, cultivated, bare, water; class edges +-1 m left unknown (1 m pixels, nine years older)
-  uster_ch    AV land cover (LCSF): befestigt (roads, sidewalks, other sealed), humusiert (gardens, meadow),
-              Gewaesser, vegetationslos
-  tournefeuille_fr  CoSIA 2024-2026 (IGN's 0.2 m land cover, made by its own models from the same orthophotos):
-              impervious, permeable, lawn, crops, scrub, bare soil, pools, water; trees and buildings unknown
-  houten_nl   BGT terrain parts and road parts (wegdeel, incl. "inrit" driveways); private yards ("erf") unknown
-  all         OSM: roads (by width), service roads and driveways, parking, pools and water areas
-
-python tools/property/surface.py targets          writes places/<id>/tg_surf.npy
-python tools/property/surface.py score --run surf_v1 [--truth-only]
-"""
 
 import argparse
 import json
@@ -31,12 +9,12 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import PX, RES, SIZE, get, places  # noqa: E402
-from inputs import fill, lines, osm_geoms  # noqa: E402
+from common import PX, RES, SIZE, get, places
+from inputs import fill, lines, osm_geoms
 
 SURF = ["paved", "pervious", "water", "bare"]
 CCAP = "https://gis.eea.mass.gov/imgsvr/rest/services/Hosted/Massachusetts_C_CAP_Land_Cover_High_Res_2016/ImageServer"
-CCAP_MAP = {2: 0, 5: 1, 6: 1, 7: 1, 8: 1, 20: 3, 21: 2}  # 9-12 forest / scrub, 13-18 wetlands: unknown
+CCAP_MAP = {2: 0, 5: 1, 6: 1, 7: 1, 8: 1, 20: 3, 21: 2}
 AV_MAP = {"Strasse_Weg": 0, "Trottoir": 0, "Verkehrsinsel": 0, "Bahn": 0, "uebrige_befestigte": 0, "Wasserbecken": 2,
           "Gartenanlage": 1, "uebrige_humusierte": 1, "Acker_Wiese_Weide": 1, "Reben": 1, "uebrige_Intensivkultur": 1,
           "Gewaesser_fliessendes": 2, "Gewaesser_stehendes": 2, "Geroell_Sand": 3, "uebrige_vegetationslose": 3, "Abbau_Deponie": 3}
@@ -53,7 +31,7 @@ def _ccap(p):
     to3857 = proj(3857)
     s, w, n, e = p.bbox(-20, -20, SIZE + 20, SIZE + 20)
     bx, by = to3857(np.array([w, e]), np.array([s, n]))
-    W, H = int(bx[1] - bx[0]), int(by[1] - by[0])  # ~1 m (Web Mercator metres at 42 N are 0.74 m)
+    W, H = int(bx[1] - bx[0]), int(by[1] - by[0])
     q = {"bbox": f"{bx[0]},{by[0]},{bx[1]},{by[1]}", "bboxSR": 3857, "imageSR": 3857, "size": f"{W},{H}", "format": "tiff",
          "pixelType": "U8", "interpolation": "RSP_NearestNeighbor", "f": "image"}
     a = _tiff(get(CCAP + "/exportImage", q, timeout=300, check=_tiff)).astype(np.uint8)
@@ -67,14 +45,13 @@ def _ccap(p):
     for k, v in CCAP_MAP.items():
         lut[k] = v
     t = lut[raw]
-    # 1 m pixels: leave a 1 m band at every class edge unknown.
     edge = cv2.morphologyEx(raw, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)) > 0
     edge = cv2.dilate(edge.astype(np.uint8), np.ones((int(1.0 / RES), int(1.0 / RES)), np.uint8)) > 0
     t[edge] = 255
     return t, raw
 
 
-COSIA = {  # IGN CoSIA legend colour -> SURF class (255 = unknown)
+COSIA = {
     (166, 170, 183): 0, (152, 119, 82): 1, (140, 215, 106): 1, (222, 207, 85): 1, (208, 163, 73): 1, (176, 130, 144): 1,
     (181, 195, 53): 1, (187, 176, 150): 3, (98, 208, 255): 2, (51, 117, 161): 2,
     (206, 112, 121): 255, (18, 100, 33): 255, (76, 145, 41): 255, (185, 226, 212): 255, (228, 142, 77): 255, (34, 34, 34): 255}
@@ -94,11 +71,10 @@ def _cosia(p):
         q = flat[i0:i0 + 5_000_000]
         d = np.abs(q[:, None, :] - pal[None]).sum(2)
         j = d.argmin(1)
-        ok = d[np.arange(len(q)), j] <= 12  # anti-aliased colours at class edges
+        ok = d[np.arange(len(q)), j] <= 12
         out[i0:i0 + 5_000_000][ok] = val[j[ok]]
         pools[i0:i0 + 5_000_000] = ok & (j == list(COSIA).index((98, 208, 255)))
     out, pools = out.reshape(PX, PX), pools.reshape(PX, PX)
-    # CoSIA follows the orthophoto: move it onto the footprints as inputs.py moves the photo.
     sdx, sdy = json.load(open(p.dir / "in_meta.json")).get("shift_photo_m", [0, 0])
     r, c = int(round(-sdy / RES)), int(round(sdx / RES))
     out = _shift(out, r, c)
@@ -130,7 +106,6 @@ def targets(p):
             if v is not None and a["src"] in ("bgt:onbegroeidterreindeel", "bgt:begroeidterreindeel", "bgt:waterdeel", "bgt:overigbouwwerk"):
                 fill(t, [g], v)
         pickle.dump([(g, {"kind": a.get("functie"), "surface": a.get("fysiek_voorkomen")}) for g, a in wd], open(p.dir / "bgt_wegdeel.pkl", "wb"))
-    # OSM, where nothing above says otherwise.
     osm = osm_geoms(p)
     o = np.full((PX, PX), 255, np.uint8)
     for tags, g in osm:
@@ -139,7 +114,7 @@ def targets(p):
             w = ROAD_W[hw] if hw != "service" else (3.0 if tags.get("service") == "driveway" else 3.5)
             if tags.get("surface") in ("unpaved", "gravel", "dirt", "grass", "ground", "fine_gravel"):
                 continue
-            lines(o, [g], 0, w * 0.8)  # a little narrower than the carriageway: centrelines wander
+            lines(o, [g], 0, w * 0.8)
         if g.geom_type in ("Polygon", "MultiPolygon"):
             if tags.get("amenity") == "parking" or tags.get("area:highway") or (tags.get("highway") == "pedestrian" and tags.get("area") == "yes"):
                 fill(o, [g], 0)
@@ -147,7 +122,6 @@ def targets(p):
                 fill(o, [g], 2)
     k = t == 255
     t[k] = o[k]
-    # Buildings unknown; ground under canopy unknown (photo shows the crown, not the ground).
     tb = np.load(p.dir / "tg_build.npy")
     t[tb == 1] = 255
     nd = np.load(p.dir / "in_ndsm.npy", mmap_mode="r")
@@ -158,14 +132,12 @@ def targets(p):
 
 
 def score(run, rule=False):
-    """Per-class IoU of the surface model (or the old photo rule) against tg_surf on each place's test quadrant, and
-    on yards only (ground inside lots, outside buildings: where the property JSON uses it)."""
-    from common import DATA, split_of  # noqa: F401
+    from common import DATA, split_of
 
     for p in places():
         t = np.load(p.dir / "tg_surf.npy")
         h = PX // 2
-        sl = (slice(h, PX), slice(h, PX))  # south-east quadrant
+        sl = (slice(h, PX), slice(h, PX))
         tt = t[sl]
         if rule:
             pr = rule_surface(p)[sl]
@@ -196,7 +168,6 @@ def tg_lots(p):
 
 
 def rule_surface(p):
-    """The v0.2 photo + height rule (fuse.py) as a surface map, for comparison."""
     ph = np.load(p.dir / "in_photo.npy", mmap_mode="r")
     nd = np.asarray(np.load(p.dir / "in_ndsm.npy", mmap_mode="r"), np.float32)
     meta = json.load(open(p.dir / "in_meta.json"))

@@ -1,16 +1,3 @@
-"""Training targets of a place on its 0.2 m grid, from truth.pkl (registers, parcels):
-
-  tg_build.npy  uint8 (PX, PX)  0 ground, 1 building (register footprints), 255 unknown
-  tg_roof.npy   uint8 (PX, PX)  index into ROOFS inside footprints with a known roof; 254 "sloped, kind unknown" (3D BAG);
-                                255 unknown
-  tg_yard.npy   uint8 (Y, PX, PX)  per yard class 0/1, only meaningful where VALID[place] lists the class
-  tg_lot.npz    lots at LOT_RES for the lot model: cls (0 not lot, 1 lot, 2 line, 255 ignore), lot ids
-
-A class is "valid" in a place when its register maps it completely there, so a 0 means absent; elsewhere the loss
-ignores it.
-
-python tools/property/targets.py [--place ID]
-"""
 
 import argparse
 import pickle
@@ -22,8 +9,8 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import PX, RES, SIZE, places  # noqa: E402
-from inputs import fill, lines  # noqa: E402
+from common import PX, RES, SIZE, places
+from inputs import fill, lines
 
 ROOFS = ["flat", "shed", "gable", "hip", "half_hip", "mansard", "pyramid", "complex"]
 YARD = ["pool", "shed", "carport", "wall", "fence", "hedge", "paved", "planted"]
@@ -34,13 +21,12 @@ VALID = {
     "hiltrup_de": ["shed"],
     "tournefeuille_fr": ["pool", "shed"],
 }
-SHED_MAX = 40.0  # m2: a register building this small, not the lot's main building, is a shed or garage
+SHED_MAX = 40.0
 LOT_RES = 0.4
 LOT_PX = int(SIZE / LOT_RES)
 
 
 def _lot_targets(lots):
-    """Lot classes and ids at LOT_RES (row 0 north), lines 2 px wide on either side."""
     from common import to_px
 
     ids = np.zeros((LOT_PX, LOT_PX), np.int32)
@@ -80,15 +66,12 @@ def build(p):
             fill(roof, [g], 254)
     roof[bld == 0] = 255
     if p.kind == "needham_us":
-        # MassGIS structures miss some new and small buildings: unknown where the photo's place has a footprint
-        # from Overture but the register has none.
         ov = pickle.load(open(p.dir / "overture.pkl", "rb"))["buildings"]
         extra = np.zeros((PX, PX), np.uint8)
         fill(extra, [g for g, _ in ov])
         bld[(extra > 0) & (bld == 0)] = 255
 
     Y = np.zeros((len(YARD), PX, PX), np.uint8)
-    # Sheds: small register buildings that are not the biggest on their lot.
     from shapely.strtree import STRtree
 
     lots = [g for g, a in t["lots"] if a["is_lot"]]

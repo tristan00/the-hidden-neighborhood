@@ -1,19 +1,3 @@
-//! Switzerland, from swisstopo and the cantons, all keyless:
-//!
-//! * **swissSURFACE3D**: the classified point cloud (about 15-20 returns per square metre; ground, vegetation,
-//!   building, water, bridge classes), in 1 km tiles of zipped LAS in LV95, listed by the STAC collection
-//!   `ch.swisstopo.swisssurface3d`. The newest flight of each tile over the square is downloaded whole (cached under
-//!   `lidar_raw/ch`), unzipped, cropped to the square, moved onto map metres and thinned like a 3DEP cloud, so roofs,
-//!   storeys, trees, hedges, sheds and decks come out of the same code as in the US and France.
-//! * **SWISSIMAGE 10 cm**: the orthophoto is an [`imagery`](crate::imagery) provider (the WMS); its flight year per
-//!   1 km tile comes from the metadata layer, here.
-//! * **The official cadastral survey (AV)** through geodienste.ch's WFS `av_0`: lot lines are a
-//!   [`parcels`](crate::parcels) provider; here the land cover's buildings (with their register number), pools
-//!   (`Wasserbecken`) and shelters (`Unterstand`, single objects).
-//! * **The federal building register (GWR)**: each building's class (single house, two dwellings, flats, garage,
-//!   school, ...) and dwellings, which retype the OSM import's guesses.
-//!
-//! Only coordinates and boxes are sent; no owner fields are asked for.
 
 use crate::build::Projection;
 use crate::ign_lidar::Affine;
@@ -23,7 +7,6 @@ use crate::net;
 use crate::osm::LatLon;
 use std::path::Path;
 
-/// Switzerland's border, coarsely (lat, lon), clockwise from Basel: tells which national sources to try.
 const BORDER: &[(f64, f64)] = &[
     (47.59, 7.59),
     (47.56, 7.70),
@@ -77,7 +60,6 @@ const BORDER: &[(f64, f64)] = &[
     (47.50, 7.50),
 ];
 
-/// Whether (lat, lon) is in Switzerland (or Liechtenstein, which shares its cadastre services' coverage).
 pub fn covers(lat: f64, lon: f64) -> bool {
     let mut c = false;
     let mut j = BORDER.len() - 1;
@@ -91,12 +73,8 @@ pub fn covers(lat: f64, lon: f64) -> bool {
     c
 }
 
-/// WGS84 to LV95 (EPSG:2056), rigorously: to CH1903+ on the Bessel ellipsoid by swisstopo's three-parameter shift,
-/// then the Swiss oblique conformal cylinder. Agrees with PROJ to about a centimetre (the metre-accuracy polynomial
-/// in `crs::lv95` is not enough to register a point cloud).
 pub fn lv95(lat: f64, lon: f64) -> (f64, f64) {
     use std::f64::consts::FRAC_PI_4;
-    // WGS84 geodetic (on the ellipsoid) to Earth-centred, then to CH1903+.
     let (a, f) = (6378137.0f64, 1.0 / 298.257223563);
     let e2 = f * (2.0 - f);
     let (p, l) = (lat.to_radians(), lon.to_radians());
@@ -104,7 +82,6 @@ pub fn lv95(lat: f64, lon: f64) -> (f64, f64) {
     let x = n * p.cos() * l.cos() - 674.374;
     let y = n * p.cos() * l.sin() - 15.056;
     let z = n * (1.0 - e2) * p.sin() - 405.346;
-    // Back to geodetic on Bessel 1841.
     let (ab, eb2) = (6377397.155f64, 0.006674372230614f64);
     let lam = y.atan2(x);
     let pp = (x * x + y * y).sqrt();
@@ -114,7 +91,6 @@ pub fn lv95(lat: f64, lon: f64) -> (f64, f64) {
         let h = pp / phi.cos() - nb;
         phi = (z / pp / (1.0 - eb2 * nb / (nb + h))).atan();
     }
-    // The Swiss projection, centred on the old observatory in Bern.
     let e = eb2.sqrt();
     let phi0 = (46.0f64 + 57.0 / 60.0 + 8.66 / 3600.0).to_radians();
     let lam0 = (7.0f64 + 26.0 / 60.0 + 22.5 / 3600.0).to_radians();
@@ -131,17 +107,13 @@ pub fn lv95(lat: f64, lon: f64) -> (f64, f64) {
     (2_600_000.0 + r * lb, 1_200_000.0 + r / 2.0 * ((1.0 + bb.sin()) / (1.0 - bb.sin())).ln())
 }
 
-// ------------------------------------------------------------------------------------------------ point cloud
 
 const STAC: &str = "https://data.geo.admin.ch/api/stac/v0.9/collections";
 
-/// The newest item of each 1 km tile of a STAC collection over `bbox`: (tile key "2601-1197", year, asset URL
-/// ending in `suffix`).
 fn stac_newest(collection: &str, suffix: &str, (s, w, n, e): (f64, f64, f64, f64), cache_dir: &Path) -> Result<Vec<(String, u32, String)>, String> {
     let path = lidar::raw_dir(cache_dir).join("ch").join(format!("{collection}_{s:.5}_{w:.5}_{n:.5}_{e:.5}.json"));
     let mut url = format!("{STAC}/{collection}/items?bbox={w:.6},{s:.6},{e:.6},{n:.6}&limit=100");
     let bytes = net::cached(&path, || {
-        // Every page, joined as one array of features.
         let mut all: Vec<String> = Vec::new();
         for _ in 0..20 {
             let b = net::get_retry(&url, 60, 3)?;
@@ -197,13 +169,11 @@ fn u64_at(b: &[u8], o: usize) -> Result<u64, String> {
     b.get(o..o + 8).map(|s| u64::from_le_bytes(s.try_into().unwrap())).ok_or_else(|| "zip: truncated".to_string())
 }
 
-/// The first file of a zip archive (stored or deflated; zip64 sizes read), uncompressed.
 pub fn unzip_first(b: &[u8]) -> Result<Vec<u8>, String> {
     let lo = b.len().saturating_sub(22 + 65_535);
     let eocd = (lo..=b.len().saturating_sub(22)).rev().find(|&i| b[i..i + 4] == [0x50, 0x4b, 0x05, 0x06]).ok_or("zip: no end of central directory")?;
     let mut cd = u32_at(b, eocd + 16)?;
     if cd == 0xFFFF_FFFF {
-        // Zip64: the locator just before the end record points at the zip64 end record.
         let loc = eocd.checked_sub(20).filter(|&l| b[l..l + 4] == [0x50, 0x4b, 0x06, 0x07]).ok_or("zip64: no locator")?;
         let z = u64_at(b, loc + 8)? as usize;
         cd = u64_at(b, z + 48)?;
@@ -216,7 +186,6 @@ pub fn unzip_first(b: &[u8]) -> Result<Vec<u8>, String> {
     let (mut comp, mut size, mut local) = (u32_at(b, c + 20)?, u32_at(b, c + 24)?, u32_at(b, c + 42)?);
     let (name_len, extra_len) = (u16_at(b, c + 28)?, u16_at(b, c + 30)?);
     if comp == 0xFFFF_FFFF || size == 0xFFFF_FFFF || local == 0xFFFF_FFFF {
-        // The zip64 extra field holds, in order, the sizes and offset that overflowed.
         let mut o = c + 46 + name_len;
         let end = o + extra_len;
         while o + 4 <= end {
@@ -256,7 +225,6 @@ pub fn unzip_first(b: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The full-density swissSURFACE3D cloud over `bbox` (+ [`lidar::BUFFER_M`]).
 pub fn fetch_full(bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &Path) -> Result<Cloud, String> {
     let tiles = stac_newest("ch.swisstopo.swisssurface3d", ".las.zip", lidar::buffered(bbox, lidar::BUFFER_M), cache_dir)?;
     if tiles.is_empty() {
@@ -278,7 +246,6 @@ pub fn fetch_full(bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &Pat
         let zipped = net::cached(&path, || net::get_retry(url, 1800, 3))?;
         let las = unzip_first(&zipped)?;
         drop(zipped);
-        // Global encoding bit 0: GPS times are adjusted standard (GPS seconds - 1e9), so they date the flight.
         adjusted &= las.get(6).is_some_and(|g| g & 1 == 1);
         lidar::decode_las_each(&las, &mut |r| {
             if r.x < e0 || r.x > e1 || r.y < n0 || r.y > n1 {
@@ -306,7 +273,6 @@ pub fn fetch_full(bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &Pat
     } else {
         String::new()
     };
-    // The flight year (the STAC item's year is the product's, which can trail the flight).
     let year = date.get(..4).and_then(|y| y.parse().ok()).or_else(|| years.iter().min().copied()).unwrap_or(0);
     let raw_points = pts.len() as u64;
     let mut c = Cloud { points: pts, size: proj.size, work_unit: "swissSURFACE3D".into(), year, date, raw_points, raster: false };
@@ -314,7 +280,6 @@ pub fn fetch_full(bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &Pat
     Ok(c)
 }
 
-/// The compact cloud for `bbox` from `cache_dir`, or fetched, thinned to the 3DEP budget and saved there.
 pub fn fetch_cached(bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &Path) -> Result<Cloud, String> {
     let dir = cache_dir.join("ch_lidar");
     let (bin, _) = lidar::fixture_paths(&dir, bbox);
@@ -328,7 +293,6 @@ pub fn fetch_cached(bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &P
     Ok(c)
 }
 
-/// SWISSIMAGE's flight year at (lat, lon), from the 10 cm tile grid's metadata ("datenstand").
 pub fn photo_year(lat: f64, lon: f64, cache_dir: &Path) -> Result<String, String> {
     let (e, n) = lv95(lat, lon);
     let path = cache_dir.join(format!("ch_swissimage_year_{:.0}_{:.0}.json", (e / 1000.0).floor(), (n / 1000.0).floor()));
@@ -344,16 +308,13 @@ pub fn photo_year(lat: f64, lon: f64, cache_dir: &Path) -> Result<String, String
         .ok_or_else(|| "SWISSIMAGE: no flight year here".to_string())
 }
 
-// ------------------------------------------------------------------------------------------------ registers
 
-/// A building of the cadastral survey's land cover.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AvBuilding {
     pub ring: Vec<LatLon>,
     pub egid: String,
 }
 
-/// A building of the federal register: its point, register number, class (`gklas`) and dwellings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GwrBuilding {
     pub at: LatLon,
@@ -362,13 +323,10 @@ pub struct GwrBuilding {
     pub dwellings: Option<u32>,
 }
 
-/// What the Swiss registers hold for a square.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Registers {
     pub buildings: Vec<AvBuilding>,
-    /// `Wasserbecken`: pools and ponds.
     pub pools: Vec<Vec<LatLon>>,
-    /// `Unterstand`: open shelters, carports.
     pub shelters: Vec<Vec<LatLon>>,
     pub gwr: Vec<GwrBuilding>,
 }
@@ -387,7 +345,6 @@ fn ring_of(g: &Json) -> Option<Vec<LatLon>> {
     (r.len() >= 3).then_some(r)
 }
 
-/// One AV layer over the box (GeoJSON in WGS84, lon/lat order), as (Art, register number, ring).
 fn av_layer(layer: &str, (s, w, n, e): (f64, f64, f64, f64), cache_dir: &Path) -> Result<Vec<(String, String, Vec<LatLon>)>, String> {
     let path = cache_dir.join(format!("ch_av_{layer}_{s:.5}_{w:.5}_{n:.5}_{e:.5}.json"));
     let url = format!(
@@ -407,7 +364,6 @@ fn av_layer(layer: &str, (s, w, n, e): (f64, f64, f64, f64), cache_dir: &Path) -
         .collect())
 }
 
-/// The GWR's buildings over the box (paged identify on `ch.bfs.gebaeude_wohnungs_register`, WGS84 points).
 fn gwr(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<Vec<GwrBuilding>, String> {
     let (s, w, n, e) = bbox;
     let mut out = Vec::new();
@@ -425,7 +381,6 @@ fn gwr(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<Vec<GwrBuilding>,
             let (Some(lon), Some(lat)) = (c.first().and_then(Json::as_f64), c.get(1).and_then(Json::as_f64)) else { continue };
             let num = |k: &str| p.get(k).and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())));
             let egid = p.get("egid").and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_f64().map(|x| format!("{x:.0}")))).unwrap_or_default();
-            // A building's dwellings repeat once per entrance: keep one record per building.
             if out.iter().any(|g: &GwrBuilding| g.egid == egid) {
                 continue;
             }
@@ -448,7 +403,6 @@ pub fn fetch_registers(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<R
             _ => {}
         }
     }
-    // Single objects: shelters. (`Mauer` there are mostly retaining walls at ground level: not fences.)
     match av_layer("SOSF", bbox, cache_dir) {
         Ok(v) => r.shelters = v.into_iter().filter(|(a, _, _)| a == "Unterstand").map(|(_, _, ring)| ring).collect(),
         Err(e) => eprintln!("area_describer: AV single objects: {e}"),
@@ -460,13 +414,11 @@ pub fn fetch_registers(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<R
     Ok(r)
 }
 
-/// The OSM `building` value a GWR class stands for, where the class says something the map uses.
 pub fn osm_class(gklas: u32, dwellings: Option<u32>) -> Option<&'static str> {
     Some(match gklas {
         1110 => "house",
         1121 => "house",
         1122 | 1130 => "apartments",
-        // Hotels, offices, shops, halls.
         1211 | 1212 => "hotel",
         1220 => "office",
         1230 => "retail",
@@ -478,15 +430,11 @@ pub fn osm_class(gklas: u32, dwellings: Option<u32>) -> Option<&'static str> {
         1265 => "sports_hall",
         1271 => "farm_auxiliary",
         1272 => "church",
-        // Not a home unless it holds one.
         1274 if dwellings.unwrap_or(0) == 0 => "yes",
         _ => return None,
     })
 }
 
-/// Footprints the map lacks: AV buildings (typed by their register entry) and shelters, as Overture-style
-/// footprints for [`overture::add_missing_buildings`](crate::overture::add_missing_buildings), which adds only those no
-/// OSM building covers.
 pub fn footprints(r: &Registers) -> Vec<crate::overture::Footprint> {
     let fp = |ring: &Vec<LatLon>, class: &str, subtype: &str| crate::overture::Footprint {
         ring: ring.clone(),
@@ -504,7 +452,6 @@ pub fn footprints(r: &Registers) -> Vec<crate::overture::Footprint> {
     let mut out = Vec::new();
     for b in &r.buildings {
         let g = r.gwr.iter().find(|g| !b.egid.is_empty() && g.egid == b.egid);
-        // An entry-less building (no register record) is an outbuilding: shed or garage by size.
         let class = match g {
             Some(g) => osm_class(g.class, g.dwellings).unwrap_or("yes"),
             None if ring_area_m2(&b.ring) < 30.0 => "shed",
@@ -540,10 +487,6 @@ fn inside((la, lo): LatLon, r: &[LatLon]) -> bool {
     c
 }
 
-/// Retype OSM buildings from the register where OSM's tag is generic or the register says otherwise (a block of
-/// flats tagged `residential` or `house`, a house tagged `apartments`, a garage tagged `yes`). A building takes the
-/// register entry of the AV building its centroid falls in, else the register point inside it. Returns how many
-/// changed.
 pub fn retype_osm(osm: &mut crate::osm::Osm, r: &Registers) -> usize {
     let mut changed = 0;
     let homeish = ["yes", "residential", "house", "detached", "apartments", "semidetached_house", "terrace", "garage", "garages", "shed", "hut", "roof", "carport", "commercial", "retail", "office", "school"];
@@ -560,11 +503,9 @@ pub fn retype_osm(osm: &mut crate::osm::Osm, r: &Registers) -> usize {
         let Some(g) = by_av.or_else(|| r.gwr.iter().find(|g| inside(g.at, &w.geom))) else { continue };
         let Some(want) = osm_class(g.class, g.dwellings) else { continue };
         let fits = match want {
-            // Semi-detached and terraced houses are houses too; keep OSM's finer tag.
             "house" => matches!(tag.as_str(), "house" | "detached" | "semidetached_house" | "terrace"),
             "apartments" => tag == "apartments",
             "garage" => matches!(tag.as_str(), "garage" | "garages" | "carport" | "shed"),
-            // Other uses: only a generic or home tag is overruled.
             _ => !matches!(tag.as_str(), "yes" | "residential" | "house" | "detached" | "apartments"),
         };
         if !fits && want != "yes" {
@@ -578,19 +519,15 @@ pub fn retype_osm(osm: &mut crate::osm::Osm, r: &Registers) -> usize {
     changed
 }
 
-/// Intersection over union of two rings, on a 0.25 m raster.
 fn iou(a: &[LatLon], b: &[LatLon]) -> f64 {
     overlap(a, b).0
 }
 
-/// The share of ring `a` inside ring `b`.
 fn share_inside(a: &[LatLon], b: &[LatLon]) -> f64 {
     overlap(a, b).1
 }
 
-/// (intersection over union, share of `a` inside `b`) on a 0.25 m raster.
 fn overlap(a: &[LatLon], b: &[LatLon]) -> (f64, f64) {
-    // Outlines whose boxes do not meet share nothing (and their joint box can span the whole map).
     let bx = |r: &[LatLon]| r.iter().fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |(s, w, n, e), p| (s.min(p.0), w.min(p.1), n.max(p.0), e.max(p.1)));
     let (ba, bb) = (bx(a), bx(b));
     if ba.0 > bb.2 || bb.0 > ba.2 || ba.1 > bb.3 || bb.1 > ba.3 {
@@ -634,9 +571,6 @@ fn overlap(a: &[LatLon], b: &[LatLon]) -> (f64, f64) {
     (both as f64 / either as f64, both as f64 / in_a.max(1) as f64)
 }
 
-/// Where an OSM building is the only one on an AV building and their outlines differ (IoU under 0.8: a stale import,
-/// a garage drawn over the house next door), the survey's outline replaces OSM's. The survey is kept current with
-/// every building permit; OSM's import is older (Bern: #3 36 % too big, garages #0 and #1 overlapping a house).
 fn replace_outlines(osm: &mut crate::osm::Osm, r: &Registers) -> usize {
     let centroid = |g: &[LatLon]| {
         let k = g.len() as f64;
@@ -656,7 +590,6 @@ fn replace_outlines(osm: &mut crate::osm::Osm, r: &Registers) -> usize {
         if ring.len() > 1 && ring.first() == ring.last() {
             ring.pop();
         }
-        // Only where the OSM way is not also the outline of another AV building.
         if r.buildings.iter().filter(|o| inside(centroid(&o.ring), &ring)).count() > 1 {
             continue;
         }
@@ -670,9 +603,6 @@ fn replace_outlines(osm: &mut crate::osm::Osm, r: &Registers) -> usize {
     n
 }
 
-/// The registers on the OSM import, before the map is built: retype buildings ([`retype_osm`]); where OSM splits
-/// one AV building into a main part and small pieces (under 40 m2 and a quarter of the main), keep the main part
-/// only; add the AV's pools OSM lacks.
 pub fn apply_to_osm(osm: &mut crate::osm::Osm, r: &Registers) {
     retype_osm(osm, r);
     let centroid = |g: &[LatLon]| {
@@ -680,7 +610,6 @@ pub fn apply_to_osm(osm: &mut crate::osm::Osm, r: &Registers) {
         (g.iter().map(|p| p.0).sum::<f64>() / k, g.iter().map(|p| p.1).sum::<f64>() / k)
     };
     for b in &r.buildings {
-        // The OSM buildings half or more on this one.
         let mut parts: Vec<(usize, f64)> = osm
             .ways
             .iter()
@@ -700,8 +629,6 @@ pub fn apply_to_osm(osm: &mut crate::osm::Osm, r: &Registers) {
                 dropped = true;
             }
         }
-        // The main part takes the survey's whole outline, so the pieces are inside it (Overture's copies of them, OSM's
-        // own, are not then added back as buildings OSM lacks).
         if dropped {
             let mut g = b.ring.clone();
             g.push(g[0]);
@@ -727,8 +654,6 @@ pub fn apply_to_osm(osm: &mut crate::osm::Osm, r: &Registers) {
     }
 }
 
-/// Where lots are parcels (the first `lots_from`), a parcel holding no home of the register (classes 11xx, or
-/// another class with dwellings) is not a home's lot: allotments, a school yard, a building site. Returns how many.
 pub fn mark_lots(m: &mut crate::scene::Scene, r: &Registers, proj: &Projection, lots_from: usize) -> usize {
     let homes: Vec<crate::scene::Vec2> = r
         .gwr

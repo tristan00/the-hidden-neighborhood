@@ -1,13 +1,9 @@
-# Capture every roster individual alone, from the back, the side and the front, on the same pavement.
-# Usage: pwsh tools/capture_models.ps1 [-Out docs/sandbox/models] [-Style toon]
-# Writes OUT/<name>-<back|side|front>.png and OUT/capture-times.txt (wall seconds per run; each must be < 60).
 param(
     [string]$Out = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "docs/sandbox/models"),
-    [string]$Style = "toon",
+    [string]$Style = "place",
     [string]$Map = "london-hackney",
     [string]$Exe = "target/release/urban_life.exe"
 )
-# Camera distance (m) per animal: about 2.5 body lengths, so each fills the frame.
 $names = [ordered]@{ Biscuit = "1.9"; Pip = "0.7"; Ember = "1.9"; Moss = "1.4"; Tuck = "0.55" }
 $angles = [ordered]@{ back = "0"; side = "90"; front = "180" }
 New-Item -ItemType Directory -Force $Out | Out-Null

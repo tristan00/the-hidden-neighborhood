@@ -1,7 +1,3 @@
-//! The map's vertex colours, authored from the style guide's swatches (`engine/look.rs`). The default style
-//! multiplies every map vertex colour by `MAP_TINT`, so a swatch is divided by that tint here: the colour that
-//! reaches the screen, before light, is the swatch. Water has its own tint. Nothing in `world_mesh` writes a raw
-//! RGB triple any more; a new colour is a swatch, a `tone` of one or a `mix` of two.
 
 use bevy::prelude::*;
 
@@ -11,86 +7,51 @@ fn lin(c: Color) -> LinearRgba {
     c.to_linear()
 }
 
-/// How much brighter than its vertex colour a surface in daylight comes out, on top of the map tint: the sun, the sky
-/// fill, the exposure and the grade. Measured on rendered street views (a swatch authored without it renders near
-/// white). Authoring divides by it, so the picture reads as the swatch.
-pub const LIT_GAIN: f32 = 1.55;
-
-fn divide(c: LinearRgba, t: [f32; 3]) -> Color {
-    Color::linear_rgb((c.red / t[0] / LIT_GAIN).min(1.0), (c.green / t[1] / LIT_GAIN).min(1.0), (c.blue / t[2] / LIT_GAIN).min(1.0))
+/// Colours are what they are: an sRGB value from the data or from a swatch is the surface's albedo, untinted.
+fn divide(c: LinearRgba, _t: [f32; 3]) -> Color {
+    Color::linear_rgb(c.red.min(1.0), c.green.min(1.0), c.blue.min(1.0))
 }
 
-/// The vertex colour that reads as `s` once the map tint is applied.
 pub fn sw(s: &Swatch) -> Color {
     divide(lin(s.colour()), look::MAP_TINT.rgb)
 }
 
-/// `s` scaled in value by `k` (below 1 = deeper, above 1 = lighter), then as a vertex colour.
 pub fn tone(s: &Swatch, k: f32) -> Color {
     let c = lin(s.colour());
     divide(LinearRgba::new(c.red * k, c.green * k, c.blue * k, 1.0), look::MAP_TINT.rgb)
 }
 
-/// A colour that should read as sRGB `(r, g, b)` (0-255), for the few candy accents (doors, flowers, signs) that
-/// are not a swatch. Same rule as `sw`.
 pub fn candy(r: u8, g: u8, b: u8) -> Color {
     divide(lin(Color::srgb_u8(r, g, b)), look::MAP_TINT.rgb)
 }
 
-/// Blend two vertex colours (linear), `t` = 0 gives `a`.
 pub fn mix(a: Color, b: Color, t: f32) -> Color {
     let (x, y) = (lin(a), lin(b));
     Color::linear_rgb(x.red + (y.red - x.red) * t, x.green + (y.green - x.green) * t, x.blue + (y.blue - x.blue) * t)
 }
 
-/// Deeper and bluer, for the shady side of a colour: never grey, never black (the guide's rule).
 pub fn shade(c: Color, k: f32) -> Color {
     let l = lin(c);
-    let (r, g, b) = (l.red * k * 0.92, l.green * k * 0.94, l.blue * k * 1.08);
+    let (r, g, b) = (l.red * k, l.green * k, l.blue * k);
     Color::linear_rgb(r.min(1.0), g.min(1.0), b.min(1.0))
 }
 
-/// Water: the vertex colour that reads as `WATER` after `WATER_TINT`.
 pub fn water() -> Color {
     divide(lin(look::WATER.colour()), look::WATER_TINT.rgb)
 }
 
-/// A puddle on a road or path (water layer): darker, wet tarmac with a cool sheen, not pool water, which in daylight
-/// reads as a spill of paint.
-pub fn puddle() -> Color {
-    let road = lin(look::ROAD.colour());
-    let water = lin(look::WATER.colour());
-    let c = LinearRgba::new(road.red * 0.55 + water.red * 0.12, road.green * 0.55 + water.green * 0.12, road.blue * 0.6 + water.blue * 0.15, 1.0);
-    divide(c, look::WATER_TINT.rgb)
-}
-
-/// Grass in light, `k` around 1 (0.8 = a darker tuft, 1.0 = lawn).
 pub fn grass(k: f32) -> Color {
     tone(&look::GRASS_LIT, k)
 }
 
-/// A wall colour: three families alternate, `n` picks the family, `v` (0..1) varies the value a little.
-pub fn wall(n: u32, v: f32) -> Color {
-    let s = match n % 3 {
-        0 => &look::WALL_PERIWINKLE,
-        1 => &look::WALL_CORAL,
-        _ => &look::WALL_BUTTER,
-    };
-    tone(s, 0.92 + v * 0.1)
-}
-
-/// Ink as a vertex colour (the darkest anything is).
 pub fn ink() -> Color {
     sw(&look::INK)
 }
 
-/// A colour for the unlit layers (lit windows, signs, lamp bulbs): their materials are not tinted, so it is used as it is.
 pub fn raw(r: u8, g: u8, b: u8) -> Color {
     Color::srgb_u8(r, g, b)
 }
 
-/// Roof colour variants: terracotta, slate, ochre, sage, plum. All deeper than the walls under them, so a roof reads
-/// as a roof and not as a pale slab; `v` (0..1) varies the value a little.
 pub fn roof_variant(n: usize, v: f32) -> Color {
     let k = 0.9 + v * 0.2;
     let c = match n % 5 {
@@ -103,73 +64,86 @@ pub fn roof_variant(n: usize, v: f32) -> Color {
     c
 }
 
-/// Chimney brick.
+pub fn flat_roof(n: usize, v: f32) -> Color {
+    let k = 0.92 + v * 0.16;
+    real(&[(214, 214, 210), (178, 176, 172), (150, 148, 146), (196, 188, 176), (226, 226, 222)], n as u32, k)
+}
+
 pub fn roof_brick() -> Color {
     tone(&look::WALL_CORAL, 0.7)
 }
 
-/// The pale cap of a chimney, vent or unit.
 pub fn roof_cap() -> Color {
     tone(&look::PAVEMENT, 0.82)
 }
 
-/// Vent pipes and rooftop units: warm lilac grey, never blue.
 pub fn roof_metal() -> Color {
     mix(tone(&look::ROAD, 0.62), tone(&look::WALL_BUTTER, 0.6), 0.35)
 }
 
-/// A facade colour for a wall material: brick in reds, browns and buff; siding in soft painted colours; render in
-/// creams, peaches and pale blues; stone a warm grey. `n` picks the colour, `v` (0..1) varies its value a little. Other
-/// materials (shops, offices) keep the three families.
-pub fn facade(wall: sim::map::WallKind, n: u32, v: f32) -> Color {
+fn real(list: &[(u8, u8, u8)], n: u32, k: f32) -> Color {
+    let (r, g, b) = list[n as usize % list.len()];
+    let f = |c: u8| (c as f32 * k).min(255.0) as u8;
+    candy(f(r), f(g), f(b))
+}
+
+pub fn facade(wall: sim::map::WallKind, region: &str, n: u32, v: f32) -> Color {
     use sim::map::WallKind;
     let k = 0.94 + v * 0.1;
     match wall {
-        WallKind::Brick => {
-            // Red, brown, orange-red, dark red-brown and buff brick: warm, never the plum the coral swatch shades to.
-            let (r, g, b) = [(190, 104, 84), (164, 112, 88), (206, 122, 92), (146, 86, 72), (214, 178, 136)][n as usize % 5];
-            let f = |c: u8| (c as f32 * k).min(255.0) as u8;
-            candy(f(r), f(g), f(b))
-        }
-        WallKind::Wood => match n % 6 {
-            0 => tone(&look::WALL_PERIWINKLE, 0.98 * k),
-            1 => tone(&look::WALL_BUTTER, 1.0 * k),
-            2 => mix(tone(&look::GRASS_SHADE, 1.0 * k), tone(&look::PAVEMENT, 0.9), 0.45),
-            3 => tone(&look::PAVEMENT, 0.93 * k),
-            4 => mix(tone(&look::ROAD, 1.0 * k), tone(&look::WALL_PERIWINKLE, 0.95), 0.5),
-            _ => mix(tone(&look::WALL_BUTTER, 0.95 * k), tone(&look::FENCE_WOOD, 0.95), 0.35),
+        WallKind::Brick => match region {
+            "uk_ireland" | "europe_central" => real(&[(150, 78, 62), (128, 72, 60), (170, 96, 72), (112, 66, 58), (196, 160, 120), (140, 90, 74)], n, k),
+            _ => real(&[(176, 92, 72), (156, 100, 80), (196, 112, 84), (136, 78, 64), (206, 170, 128), (166, 120, 96)], n, k),
         },
-        WallKind::Plaster => match n % 5 {
-            0 => tone(&look::WALL_BUTTER, 1.0 * k),
-            1 => tone(&look::PAVEMENT, 0.95 * k),
-            2 => mix(tone(&look::WALL_CORAL, 1.0 * k), tone(&look::WALL_BUTTER, 1.0), 0.55),
-            3 => mix(tone(&look::WALL_PERIWINKLE, 1.0 * k), tone(&look::PAVEMENT, 0.95), 0.4),
-            _ => mix(tone(&look::WALL_BUTTER, 0.92 * k), tone(&look::FENCE_WOOD, 0.95), 0.3),
+        WallKind::Wood => real(
+            &[(238, 236, 228), (232, 222, 196), (196, 198, 194), (150, 162, 174), (164, 174, 146), (226, 206, 146), (198, 176, 144), (146, 62, 52), (72, 86, 110), (92, 94, 98), (178, 186, 196)],
+            n,
+            k,
+        ),
+        WallKind::Plaster => match region {
+            "na_west" => real(&[(234, 222, 196), (214, 194, 160), (196, 170, 132), (224, 204, 168), (204, 202, 194), (238, 236, 228), (214, 162, 132), (184, 188, 160), (228, 190, 160), (190, 168, 146)], n, k),
+            "europe_central" | "uk_ireland" => real(&[(240, 238, 232), (234, 226, 210), (238, 222, 168), (218, 178, 112), (228, 198, 188), (208, 208, 204), (226, 214, 190)], n, k),
+            "au_east" | "au_south" | "nz" => real(&[(236, 230, 216), (214, 200, 176), (198, 196, 188), (226, 214, 190), (178, 168, 150)], n, k),
+            _ => real(&[(234, 222, 196), (214, 194, 160), (238, 236, 228), (208, 208, 204), (228, 198, 188), (226, 214, 190)], n, k),
         },
-        WallKind::Stone => mix(tone(&look::ROAD, 0.95 * k), tone(&look::WALL_BUTTER, 0.9 * k), 0.4),
-        _ => self::wall(n, v),
+        WallKind::Stone => real(&[(186, 176, 160), (164, 158, 150), (206, 196, 176), (150, 142, 132)], n, k),
+        WallKind::Concrete => real(&[(196, 194, 188), (176, 174, 170), (214, 210, 200), (160, 160, 158)], n, k),
+        WallKind::Glass => real(&[(120, 148, 170), (96, 120, 140), (140, 164, 180)], n, k),
+        WallKind::Metal => real(&[(200, 204, 206), (170, 176, 180), (226, 228, 226)], n, k),
     }
 }
 
-/// A roof colour for the place and the walls under it: asphalt shingle (charcoal, weathered brown, slate blue) in
-/// North America with clay tile over Western stucco; slate and red tile in Britain; terracotta, dark tile and
-/// anthracite on the Continent; tile and painted steel in Australia. `region` is the map's region code; `n` picks,
-/// `v` (0..1) varies the value. An unknown region keeps the old variants.
+pub fn commercial(wall: sim::map::WallKind, region: &str, n: u32, v: f32) -> Color {
+    use sim::map::WallKind;
+    let k = 0.94 + v * 0.1;
+    match wall {
+        WallKind::Brick | WallKind::Stone | WallKind::Concrete => facade(wall, region, n, v),
+        _ => match region {
+            "na_east" | "na_west" => real(&[(216, 200, 170), (198, 182, 156), (226, 220, 206), (184, 178, 168), (206, 170, 132), (232, 228, 218)], n, k),
+            _ => real(&[(236, 234, 228), (212, 210, 204), (226, 216, 196), (190, 190, 188)], n, k),
+        },
+    }
+}
+
+pub fn photo_roof(rgb: [u8; 3]) -> Color {
+    let (r, g, b) = (rgb[0] as f32, rgb[1] as f32, rgb[2] as f32);
+    let l = 0.3 * r + 0.59 * g + 0.11 * b;
+    let sat = |c: f32| l + (c - l) * 1.25;
+    let con = |c: f32| (128.0 + (c - 128.0) * 1.1).clamp(0.0, 255.0) as u8;
+    candy(con(sat(r)), con(sat(g)), con(sat(b)))
+}
+
 pub fn roof_for(region: &str, clay_tile: bool, metal: bool, n: u32, v: f32) -> Color {
     let k = 0.9 + v * 0.2;
     let f = |c: f32| (c * k).min(255.0) as u8;
-    // Asphalt shingle and slate: neutral greys and browns (the tinted swatches drift pink on a roof in sun).
     let charcoal = candy(f(92.0), f(94.0), f(104.0));
     let brown = candy(f(118.0), f(100.0), f(88.0));
     let slate = candy(f(96.0), f(106.0), f(126.0));
     let terracotta = candy(f(206.0), f(116.0), f(80.0));
     let red_tile = mix(tone(&look::WALL_CORAL, 0.4 * k), tone(&look::FENCE_WOOD, 0.4 * k), 0.4);
-    // The map says whether a roof is clay tile (from the photo's roof colour or a building register); a roof that is
-    // not wears the region's other roofing.
     if clay_tile {
         return if n % 3 == 0 { red_tile } else { terracotta };
     }
-    // Painted standing seam or zinc.
     if metal {
         return [candy(f(84.0), f(122.0), f(104.0)), candy(f(120.0), f(128.0), f(136.0)), candy(f(70.0), f(96.0), f(128.0))][n as usize % 3];
     }

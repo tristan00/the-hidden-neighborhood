@@ -1,8 +1,3 @@
-//! Replay of a saved action log (started from the menu or with `--replay LOG`): a banner with
-//! progress, the hash-check verdict and playback speed. The sim is driven by the log (see
-//! `session.rs`); here the player only watches, speeds up, slows down or pauses.
-//!
-//! Keys: `+` / `-` change speed (1x to 64x), Space pauses, Esc quits.
 
 use bevy::prelude::*;
 

@@ -1,9 +1,3 @@
-"""Run `area_describer sources` (which source covers what) for the test places.
-
-Usage: python tools/probe_sources.py [--streams N] [--size M] [NAME ...]
-Writes, under the data folder (`URBAN_LIFE_DATA` or %LOCALAPPDATA%\\urban_life): tmp/probe/<name>.txt (the probe's
-output). Prints one line per place as it finishes.
-"""
 import os
 import subprocess
 import sys
@@ -11,7 +5,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(__file__))
-from pick_test_places import TEST_PLACES  # noqa: E402
+from pick_test_places import TEST_PLACES
 
 
 def data_dir():

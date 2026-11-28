@@ -1,12 +1,3 @@
-//! Drawing a building's interior while the animal is inside it.
-//!
-//! The static world draws every building as walls and a roof whose faces point outward, so from inside a
-//! footprint they are culled and the room shows through. When the sandbox animal is inside building `b` (below
-//! its roof), [`IndoorPlugin`] builds that building's interior up to the animal's level (nothing above it, so the
-//! camera, kept inside the room, looks down into it): floors with a tint per room, the inner face of the outer
-//! walls with windows, inner walls with doorways and closed doors, stairs, furniture, the food people keep, and
-//! the ways in and the hidden spaces as dark holes with the warm lip the style gives a gap an animal can pass.
-//! One mesh, one draw call, rebuilt when the animal changes building or level.
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -15,20 +6,17 @@ use sim::map::{
     INNER_WALL_HALF_M, OUTER_WALL_M, ROOF_THICK_M,
 };
 
-use crate::engine::{look, MatRole, StyleRole};
+use crate::engine::look;
 use crate::geom::{to_bevy, Geo};
 use crate::paint::{candy, ink, mix, shade, sw, tone};
 
-/// Which building and level is drawn, and the entity drawing it.
 #[derive(Resource, Default)]
 pub struct IndoorShown {
     pub key: Option<(usize, usize)>,
     pub entity: Option<Entity>,
-    /// Triangles of the last interior built (for the log and tests).
     pub triangles: usize,
 }
 
-/// The building and level a body at `p` with its feet at `z` is inside, if any.
 pub fn inside_of(map: &MapData, p: MapVec2, z: f32) -> Option<(usize, usize)> {
     for it in &map.interiors {
         let b = &map.buildings[it.building as usize];
@@ -53,7 +41,6 @@ fn lerp(a: MapVec2, b: MapVec2, t: f32) -> MapVec2 {
     MapVec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
 }
 
-/// Sutherland-Hodgman: `subject` clipped to the convex polygon `clip` (any winding).
 pub fn clip_convex(subject: &[MapVec2], clip: &[MapVec2]) -> Vec<MapVec2> {
     let s = if sim::map::signed_area(clip) >= 0.0 { 1.0 } else { -1.0 };
     let inside = |p: MapVec2, a: MapVec2, b: MapVec2| s * ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) >= -1e-6;
@@ -114,7 +101,6 @@ fn furniture_colour(k: FurnitureKind) -> Color {
     }
 }
 
-/// One piece of furniture on a floor at `floor`.
 fn furniture(g: &mut Geo, f: &Furniture, floor: f32) {
     let yaw = f.along.y.atan2(f.along.x);
     let (l, d, h) = (f.half.x * 2.0, f.half.y * 2.0, f.kind.top_m());
@@ -131,7 +117,6 @@ fn furniture(g: &mut Geo, f: &Furniture, floor: f32) {
                 g.cuboid(to_bevy(p, floor + (h - 0.05) * 0.5), Vec3::new(0.05, h - 0.05, 0.05), yaw);
             }
             if f.kind == FurnitureKind::Chair {
-                // A back.
                 let p = off(0.0, f.half.y - 0.02);
                 g.cuboid(to_bevy(p, floor + h + 0.2), Vec3::new(l, 0.4, 0.04), yaw);
             }
@@ -174,7 +159,6 @@ fn furniture(g: &mut Geo, f: &Furniture, floor: f32) {
             for s in [-1.0, 1.0] {
                 g.cuboid(to_bevy(off(s * (f.half.x - 0.02), 0.0), floor + h * 0.5), Vec3::new(0.04, h, d), yaw);
             }
-            // Things on the shelves.
             g.colour(candy(236, 170, 70));
             for k in 0..shelves {
                 g.cuboid(c(k as f32 * h / shelves as f32 + 0.12), Vec3::new(l * 0.7, 0.2, d * 0.7), yaw);
@@ -201,7 +185,6 @@ fn furniture(g: &mut Geo, f: &Furniture, floor: f32) {
     }
 }
 
-/// The interior of building `bi`, levels up to `upto` (inclusive).
 pub fn interior_geo(map: &MapData, bi: usize, upto: usize) -> Geo {
     let mut g = Geo::default();
     let Some(it) = map.interior_of(bi) else { return g };
@@ -210,7 +193,6 @@ pub fn interior_geo(map: &MapData, bi: usize, upto: usize) -> Geo {
     for (li, l) in it.levels.iter().enumerate().take(upto + 1) {
         let fz = l.floor_z;
         let ceil = if l.kind == LevelKind::Attic { l.floor_z + 0.5 } else { l.ceiling_z };
-        // The floor, then a tint per room.
         g.colour(match l.kind {
             LevelKind::Crawlspace => candy(150, 120, 96),
             LevelKind::Basement => tone(&look::ROAD, 0.9),
@@ -224,7 +206,6 @@ pub fn interior_geo(map: &MapData, bi: usize, upto: usize) -> Geo {
                 g.polygon(&outset(&part, -0.04), fz + 0.006);
             }
         }
-        // The inside of the outer walls, the colour of the building's own walls but lighter.
         let wall_c = match l.kind {
             LevelKind::Basement | LevelKind::Crawlspace => tone(&look::ROAD, 1.0),
             LevelKind::Attic => tone(&look::FENCE_WOOD, 0.9),
@@ -238,22 +219,18 @@ pub fn interior_geo(map: &MapData, bi: usize, upto: usize) -> Geo {
             let (dx, dy) = (c.x - a.x, c.y - a.y);
             let into = Vec3::new(-dy * s, 0.0, -dx * s);
             g.quad(to_bevy(a, fz), to_bevy(c, fz), to_bevy(c, ceil), to_bevy(a, ceil), into);
-            // A skirting board in INK-blended wall colour.
             g.colour(mix(wall_c, ink(), 0.25));
             g.quad(to_bevy(a, fz), to_bevy(c, fz), to_bevy(c, fz + 0.08), to_bevy(a, fz + 0.08), into);
             g.colour(wall_c);
         }
-        // Windows: glass panes set into the inner wall face.
         for w in it.windows.iter().filter(|w| w.level as usize == li) {
             let mid = lerp(w.a, w.b, 0.5);
-            // Move to the inner face: towards the footprint's inside.
             let c0 = sim::map::nearest_on_boundary(&inner, mid).0;
             g.colour(sw(&look::WINDOW_GLASS));
             g.cuboid(to_bevy(c0, (w.sill_z + w.top_z) * 0.5), Vec3::new(len(w.a, w.b), w.top_z - w.sill_z, 0.03), yaw_of(w.a, w.b));
             g.colour(sw(&look::PAVEMENT));
             g.cuboid(to_bevy(c0, w.sill_z - 0.03), Vec3::new(len(w.a, w.b) + 0.1, 0.05, 0.12), yaw_of(w.a, w.b));
         }
-        // Inner walls, cut for doorways; a closed door is a panel.
         for w in it.walls.iter().filter(|w| w.level as usize == li) {
             let wl = len(w.a, w.b);
             if wl < 0.05 {
@@ -294,7 +271,6 @@ pub fn interior_geo(map: &MapData, bi: usize, upto: usize) -> Geo {
             }
             piece(&mut g, at, wl);
         }
-        // Stairs up from this level: one block per step.
         for st in it.passages.iter().filter(|p| p.kind == PassageKind::Stair && (p.bottom_z - fz).abs() < 0.05) {
             let steps = ((st.rise_m.abs() / 0.18).round() as usize).max(2);
             let yaw = yaw_of(st.a, st.b);
@@ -311,7 +287,6 @@ pub fn interior_geo(map: &MapData, bi: usize, upto: usize) -> Geo {
         for f in it.furniture.iter().filter(|f| f.level as usize == li) {
             furniture(&mut g, f, fz);
         }
-        // Food.
         for s in it.stashes.iter().filter(|s| s.level as usize == li) {
             let at = |dy: f32| to_bevy(s.pos, s.z + dy);
             match s.kind {
@@ -337,7 +312,6 @@ pub fn interior_geo(map: &MapData, bi: usize, upto: usize) -> Geo {
                 }
             }
         }
-        // Ways through on this level: a dark hole with a warm lip on the face of a wall or floor.
         for ps in &it.passages {
             let (bz, tz) = (ps.bottom_z, ps.bottom_z + ps.headroom_m);
             if matches!(ps.kind, PassageKind::Doorway | PassageKind::InnerDoorGap | PassageKind::Stair | PassageKind::WallCavity | PassageKind::Duct | PassageKind::JoistGap) {
@@ -352,7 +326,6 @@ pub fn interior_geo(map: &MapData, bi: usize, upto: usize) -> Geo {
             let w = (ps.gap_w_cm / 100.0).clamp(0.04, 1.0);
             let h = (ps.gap_h_cm / 100.0).clamp(0.02, 1.0);
             if ps.kind.is_shaft() || ps.kind == PassageKind::Register {
-                // A hole in the floor or ceiling.
                 let y = if bz < fz + 0.3 && bz > fz - 0.3 { fz + 0.008 } else { ceil - 0.01 };
                 g.colour(sw(&look::GAP_RIM));
                 g.cuboid(to_bevy(ps.centre(), y), Vec3::new(w + 0.06, 0.012, w + 0.06), yaw_of(ps.a, ps.b));
@@ -374,14 +347,12 @@ pub fn interior_geo(map: &MapData, bi: usize, upto: usize) -> Geo {
                 g.cuboid(to_bevy(face, bz.max(fz) + 0.005), Vec3::new(w * 0.6, 0.01, 0.035), yaw);
             }
         }
-        // Ducts run under the ceiling of a basement: draw them from below.
         if l.kind == LevelKind::Basement {
             for ps in it.passages.iter().filter(|p| p.kind == PassageKind::Duct && (p.bottom_z - l.ceiling_z).abs() < 0.3) {
                 g.colour(tone(&look::ROAD, 1.1));
                 g.cuboid(to_bevy(ps.centre(), l.ceiling_z - 0.12), Vec3::new(ps.length(), 0.24, ps.half_width_m * 2.0 + 0.04), yaw_of(ps.a, ps.b));
             }
         }
-        // In the attic, the underside of the roof.
         if l.kind == LevelKind::Attic {
             if let Some(r) = pitched_roof(b) {
                 let pts: Vec<MapVec2> = sample_grid(&b.footprint, 0.6);
@@ -398,7 +369,6 @@ pub fn interior_geo(map: &MapData, bi: usize, upto: usize) -> Geo {
     g
 }
 
-/// Points on a grid of `step` inside a polygon.
 fn sample_grid(poly: &[MapVec2], step: f32) -> Vec<MapVec2> {
     let (lo, hi) = sim::map::bbox(poly);
     let mut v = Vec::new();
@@ -417,11 +387,10 @@ fn sample_grid(poly: &[MapVec2], step: f32) -> Vec<MapVec2> {
     v
 }
 
-/// Rebuild the interior mesh when the animal at `p` (feet at `z`) changes building or level.
 pub fn update_indoor(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
-    mat: Handle<StandardMaterial>,
+    mat: Handle<crate::surface::SurfaceMaterial>,
     shown: &mut IndoorShown,
     map: &MapData,
     p: MapVec2,
@@ -441,14 +410,12 @@ pub fn update_indoor(
         if !g.is_empty() {
             let it = map.interior_of(bi).expect("interior");
             let l = it.levels[li];
-            // A room has its own light: warm, from under the level's ceiling over the building's middle, no shadows
-            // (the house's own roof would put everything in shade, and the style's shade is blue).
             let (lo, hi) = sim::map::bbox(&map.buildings[bi].footprint);
             let c = MapVec2::new((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5);
             let span = (hi.x - lo.x).max(hi.y - lo.y);
             let ceil = if l.kind == LevelKind::Attic { l.floor_z + 1.2 } else { l.ceiling_z - 0.2 };
             let e = commands
-                .spawn((StyleRole(MatRole::Map), NotShadowCaster, Mesh3d(meshes.add(g.into_mesh())), MeshMaterial3d(mat)))
+                .spawn((NotShadowCaster, Mesh3d(meshes.add(g.into_mesh())), MeshMaterial3d(mat)))
                 .with_children(|p| {
                     p.spawn((
                         PointLight { color: Color::srgb(1.0, 0.86, 0.66), intensity: 90_000.0 * (span / 10.0).clamp(1.0, 4.0), range: span.max(8.0) * 1.2, shadow_maps_enabled: false, ..default() },
@@ -464,8 +431,6 @@ pub fn update_indoor(
     }
 }
 
-/// What the HUD says about the store the animal is in or next to (within 12 m of its walls): its name, chain,
-/// category and whether it is open at `hour` (a Wednesday).
 pub fn store_line(map: &MapData, p: MapVec2, z: f32, hour: f32) -> Option<String> {
     let _ = z;
     let minute = (hour.rem_euclid(24.0) * 60.0) as u16;

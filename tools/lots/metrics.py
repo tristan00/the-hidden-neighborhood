@@ -1,17 +1,3 @@
-"""From class probabilities to lot instances, and the scores of a predicted area against its parcel labels.
-
-Instances: pixels that are lot (P(not a lot) < 0.5) and not boundary (P(boundary) < t) are cores; each 4-connected
-core is a lot, and the lot and boundary pixels around it go to the nearest core.
-
-Scores (all on the whole area, ignore pixels and a 10 m border left out):
-  pixel     lot_iou (lot vs not), boundary_iou, miou (3 classes, argmax)
-  boundary  bf1_1m / bf1_2m: F1 of lot-line pixels within 1 m / 2 m of a true one (both directions)
-  task      shared_f1_1m: the same for lines between two lots only (where back and side fences stand)
-            area_err: median |predicted - true| / true lot area over matched lots
-            merged / split: share of true lots fused with a neighbour / cut in pieces
-  instance  pq, sq, rq (panoptic quality: matched at IoU > 0.5), recall_75 (true lots found at IoU > 0.75)
-  blend     lot_score = mean(pq, bf1_1m, shared_f1_1m)
-"""
 
 import cv2
 import numpy as np
@@ -23,12 +9,8 @@ BORDER = int(10 / RES)
 
 
 def instances(prob, t_boundary=0.5, min_px=int(20 / RES / RES)):
-    """prob: (3, H, W) float32 (not lot, lot, boundary), or (4, H, W) with a predicted distance to the nearest lot line
-    in metres as the 4th channel. Without it, cores are lot pixels with boundary probability under `t_boundary`. Returns int32 instance ids (0 = no lot)."""
     lot = prob[0] < 0.5
     if prob.shape[0] == 4:
-        # Watershed on the predicted distance, from its peaks at least `t_boundary` metres high: a lot's own width
-        # decides where it splits, so 5 m row-house lots and 30 m suburban lots both come apart.
         from scipy.ndimage import gaussian_filter, label as nd_label
         from skimage.morphology import h_maxima
         from skimage.segmentation import watershed
@@ -104,7 +86,6 @@ def score(prob, cls, gt_lot, t_boundary=0.5):
     s["bf1_1m"], s["bf1_2m"] = b[1.0], b[2.0]
     s["shared_f1_1m"] = _bf1(_edges(pred, True), _edges(gt_lot, True), valid, (1.0,))[1.0]
 
-    # Instance matching on the contingency table of (true lot, predicted lot) pixel counts.
     vm = valid
     g, p = gt_lot[vm].astype(np.int64), pred[vm].astype(np.int64)
     ga = np.bincount(g)
@@ -117,7 +98,6 @@ def score(prob, cls, gt_lot, t_boundary=0.5):
     iou = cnt / (ga[gi] + pa[pi] - cnt)
     m = iou > 0.5
     tp = int(m.sum())
-    # True lots: those with most of their pixels in the valid area. Predicted lots: those not mostly on ignore.
     full_g = np.bincount(gt_lot.ravel().astype(np.int64), minlength=len(ga))
     g_ids = np.nonzero((ga[: len(full_g)] > 0) & (ga >= 0.5 * full_g[: len(ga)]))[0]
     g_ids = g_ids[g_ids > 0]
@@ -131,8 +111,6 @@ def score(prob, cls, gt_lot, t_boundary=0.5):
     s["pq"] = s["sq"] * s["rq"]
     s["recall_75"] = float(np.isin(gi[iou > 0.75], g_ids).sum() / max(1, n_g))
     s["area_err"] = float(np.median(np.abs(pa[pi[m]] - ga[gi[m]]) / ga[gi[m]])) if tp else 1.0
-    # Merged: a true lot whose best predicted lot also holds most of another true lot. Split: a true lot whose best
-    # predicted lot covers under half of it while two or more cover a quarter each.
     share_g = cnt / ga[gi]
     order = np.lexsort((-share_g, gi))
     gi_s, pi_s, sh_s = gi[order], pi[order], share_g[order]

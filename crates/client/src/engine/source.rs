@@ -1,11 +1,3 @@
-//! Model sources. Anything that can produce a creature or prop sits behind [`ModelSource`]; the
-//! [`ModelRegistry`] resolves a model id to the source that has it. The procedural parametric models are one
-//! source ([`ProceduralSource`]); a glTF loader is another, added later by registering it, with no change to
-//! callers, the crowd batcher or the styles.
-//!
-//! Contract: `spawn` builds an entity hierarchy (root plus pivots plus mesh children), tags every mesh with a
-//! [`StyleRole`], and stands the model on y = 0 facing -Z. Models are rigid-merged where they can be
-//! (see `models.rs`: one mesh per pivot, not per part).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -15,7 +7,6 @@ use bevy::prelude::*;
 use super::style::{MatRole, StyleRole};
 use crate::models::{self, Build, Human, ModelKind, Pet};
 
-/// What a source needs to put a model in the world.
 pub struct SpawnCx<'a, 'w, 's> {
     pub commands: &'a mut Commands<'w, 's>,
     pub meshes: &'a mut Assets<Mesh>,
@@ -23,21 +14,15 @@ pub struct SpawnCx<'a, 'w, 's> {
 }
 
 pub trait ModelSource: Send + Sync + 'static {
-    /// For logs and for telling sources apart.
     fn name(&self) -> &str;
     fn has(&self, id: &str) -> bool;
-    /// The model's real size in metres (length for animals, height for people); what instances scale from.
     fn natural_size_m(&self, id: &str) -> Option<f32>;
-    /// Build the full-detail, animatable model, `size_m` long, at `at`. `None` if the id is unknown.
     fn spawn(&self, cx: &mut SpawnCx, id: &str, size_m: f32, at: Transform, name: &str) -> Option<Entity>;
-    /// The whole model as one mesh in its rest pose at natural size (the merged level of detail). A source
-    /// that can do this cheaply returns it; `None` makes the registry bake it by spawning into a scratch world.
     fn baked(&self, _id: &str) -> Option<Mesh> {
         None
     }
 }
 
-/// Resolves ids to sources. Sources registered later win, so a glTF source can override a procedural model.
 #[derive(Resource)]
 pub struct ModelRegistry {
     sources: Vec<Box<dyn ModelSource>>,
@@ -74,7 +59,6 @@ impl ModelRegistry {
     pub fn spawn(&self, cx: &mut SpawnCx, id: &str, size_m: f32, at: Transform, name: &str) -> Option<Entity> {
         self.source_for(id)?.spawn(cx, id, size_m, at, name)
     }
-    /// The merged rest-pose mesh of a model at natural size, built once and cached.
     pub fn baked(&mut self, id: &str) -> Option<Arc<Mesh>> {
         if let Some(b) = self.baked.get(id) {
             return b.clone();
@@ -85,7 +69,6 @@ impl ModelRegistry {
     }
 }
 
-/// Spawn a model into a scratch `World` (no renderer), returning the world and the root entity.
 pub(crate) fn spawn_in_scratch(source: &dyn ModelSource, id: &str, size: f32) -> Option<(World, Entity)> {
     let mut world = World::new();
     world.insert_resource(Assets::<Mesh>::default());
@@ -107,13 +90,10 @@ pub(crate) fn spawn_in_scratch(source: &dyn ModelSource, id: &str, size: f32) ->
     Some((world, root))
 }
 
-/// Bake a model by spawning it into a scratch `World` and merging every non-emissive mesh, moved by its place
-/// in the hierarchy. Works for any source, so a new source gets the merged level of detail for free.
 pub fn bake_by_spawning(source: &dyn ModelSource, id: &str) -> Option<Mesh> {
     bake_sized(source, id, source.natural_size_m(id)?)
 }
 
-/// [`bake_by_spawning`] at a given size (an individual is spawned at its own length).
 pub fn bake_sized(source: &dyn ModelSource, id: &str, size: f32) -> Option<Mesh> {
     let (mut world, root) = spawn_in_scratch(source, id, size)?;
     let mut out: Option<Mesh> = None;
@@ -125,7 +105,9 @@ pub fn bake_sized(source: &dyn ModelSource, id: &str, size: f32) -> Option<Mesh>
         if emissive {
             continue;
         }
-        let Some(m) = world.resource::<Assets<Mesh>>().get(&mesh).cloned() else { continue };
+        let Some(mut m) = world.resource::<Assets<Mesh>>().get(&mesh).cloned() else { continue };
+        m.remove_attribute(Mesh::ATTRIBUTE_JOINT_INDEX);
+        m.remove_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT);
         let placed = m.transformed_by(global_transform(&world, e, root));
         match out.as_mut() {
             None => out = Some(placed),
@@ -137,7 +119,6 @@ pub fn bake_sized(source: &dyn ModelSource, id: &str, size: f32) -> Option<Mesh>
     out
 }
 
-/// The transform of `e` relative to `root`'s parent (i.e. including root's own transform).
 fn global_transform(world: &World, mut e: Entity, root: Entity) -> Transform {
     let mut t = Transform::IDENTITY;
     loop {
@@ -153,8 +134,6 @@ fn global_transform(world: &World, mut e: Entity, root: Entity) -> Transform {
     }
 }
 
-/// The procedural parametric models in `models.rs`: every species in the data, plus people and pets.
-/// Ids: a species id (`"raccoon"`), `"human:<label>"`, `"pet:<label>"` (label with spaces as dashes: `"pet:black-cat"`).
 pub struct ProceduralSource;
 
 fn kind_of(id: &str) -> Option<ModelKind<'_>> {
@@ -192,15 +171,8 @@ impl ModelSource for ProceduralSource {
     }
 }
 
-/// The most draw calls (mesh entities) one creature may cost: a rig is one lit mesh per pivot (body, head, four
-/// legs of thigh, shin and foot, tail) plus one glowing-eye mesh. The whole scene has 500 (`scene::DRAW_CALL_BUDGET`).
 pub const CREATURE_DRAW_CALLS: usize = 16;
 
-/// Individuals: a model generated from one animal's traits. Id `animal:<species>:<bcs 1-9>:<age>` with age one of
-/// `juvenile`, `subadult`, `adult`, `old` (see [`individual_model_id`]). The caller spawns it at the individual's
-/// own length (`Traits::length_m`), so size and age growth come from the traits; this source adds the proportions:
-/// girth from body condition, leggy long-headed shape for the young. It is a parametric change to the species'
-/// procedural model, so it has the same rig, the same animation interface, and the same merged level of detail.
 pub struct IndividualSource;
 
 fn parse_individual(id: &str) -> Option<(&str, Build)> {
@@ -220,18 +192,16 @@ fn parse_individual(id: &str) -> Option<(&str, Build)> {
     Some((species, Build::of(bcs, youth)))
 }
 
-/// The species and build an individual model id stands for.
 pub fn parse_individual_id(id: &str) -> Option<(&str, Build)> {
     parse_individual(id)
 }
 
-/// The registry id of an individual's model.
-pub fn individual_model_id(who: &traverse::Individual) -> String {
+pub fn individual_model_id(who: &sim::motion::Individual) -> String {
     let age = match who.age {
-        traverse::AgeStage::Juvenile => "juvenile",
-        traverse::AgeStage::Subadult => "subadult",
-        traverse::AgeStage::Adult => "adult",
-        traverse::AgeStage::Old => "old",
+        sim::motion::AgeStage::Juvenile => "juvenile",
+        sim::motion::AgeStage::Subadult => "subadult",
+        sim::motion::AgeStage::Adult => "adult",
+        sim::motion::AgeStage::Old => "old",
     };
     format!("animal:{}:{}:{}", who.species, who.bcs, age)
 }
@@ -252,7 +222,6 @@ impl ModelSource for IndividualSource {
     }
 }
 
-/// Tag helper for sources: a mesh entity bundle part naming its role.
 pub fn role(r: MatRole) -> StyleRole {
     StyleRole(r)
 }

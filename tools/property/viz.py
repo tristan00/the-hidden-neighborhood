@@ -1,11 +1,3 @@
-"""Draw a place's property JSON over its 0.1 m photo, for spot checks.
-
-  python tools/property/viz.py --place uster_ch --n 6 [--seed 0]    DATA/out/viz/<place>_<k>.jpg, a few properties each
-
-Colours: lot outline white; lot edges red (fence or wall) and green (hedge); buildings cyan with roof type and floors;
-yard objects labelled by type: pool blue, carport orange, trampoline magenta, shed yellow, car grey, driveway lilac,
-patio white, deck brown; trees as small green circles.
-"""
 
 import argparse
 import json
@@ -17,8 +9,8 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import DATA, places  # noqa: E402
-from label import photo_crop  # noqa: E402
+from common import DATA, places
+from label import photo_crop
 
 COL = {"pool": (60, 120, 255), "carport": (255, 150, 0), "trampoline": (255, 0, 255), "shed": (255, 230, 0), "car": (170, 170, 170),
        "wall": (255, 40, 40), "fence": (255, 40, 40), "hedge": (40, 220, 40), "tree": (60, 200, 60),

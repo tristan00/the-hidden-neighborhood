@@ -1,53 +1,37 @@
-//! The per-link question: does this fit / reach / hold you? Pure functions of a body and a feature, with the
-//! answer as a margin (`ability / demand`). See `crates/traverse/README.md`
 
 use super::traits::Traits;
 use crate::species::Ability;
 
 pub const G: f32 = 9.81;
-/// Margin from which a move costs nothing.
 pub const CLEAR_MARGIN: f32 = 1.15;
-/// A `Stretch` move leaves the animal winded this long.
 pub const STRETCH_RECOVER_S: f32 = 0.8;
-/// Flat run-up needed before the edge for the run-up speed to count.
 pub const RUN_UP_M: f32 = 3.0;
-/// Heaviest animal whose claws hold on a rough wall.
 pub const MAX_WALL_CLIMB_KG: f32 = 15.0;
-/// A fence top must be this fraction of the body length wide to stand on.
 pub const FENCE_TOP_RATIO: f32 = 0.08;
-/// Margin reported when nothing limits the body.
 pub const NO_LIMIT: f32 = 99.0;
-/// Launch angles tried, degrees (a roof edge allows no steeper take-off).
 const ANGLE_MIN_DEG: f32 = 15.0;
 const ANGLE_MAX_DEG: f32 = 45.0;
 const ANGLE_STEP_DEG: f32 = 0.25;
-/// Steepest roof walkable without sliding, and the start of the stretch band.
 pub const ROOF_WALK_DEG: f32 = 40.0;
 pub const ROOF_SLIDE_DEG: f32 = 50.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Grip {
-    /// Brick, stone, wood or plaster wall.
     Rough,
-    /// Glass, metal or painted concrete.
     Smooth,
     Pipe { diameter_cm: f32, load_kg: f32 },
     Trunk,
-    /// Chain-link: fingers in the mesh.
     Mesh,
-    /// Rails and boards of a wood or metal fence.
     Rails,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LinkKind {
-    /// `dz` = landing height minus take-off height. `run_up` = a flat run of at least [`RUN_UP_M`] came before.
     Jump { gap_m: f32, dz: f32, run_up: bool },
     Squeeze { w_cm: f32, h_cm: f32 },
     Climb { grip: Grip },
     FenceTop { width_cm: f32 },
     Roof { pitch_deg: f32 },
-    /// A fall of `dz` metres (positive).
     Drop { dz: f32 },
 }
 
@@ -62,15 +46,12 @@ pub enum Reason {
     TooSteep,
     TopTooNarrow,
     TooHigh,
-    /// Nothing in reach to climb (reported by the controller, never by `judge`).
     NothingToClimb,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Verdict {
-    /// Margin >= [`CLEAR_MARGIN`]: no penalty.
     Clear { margin: f32 },
-    /// Margin 1.00..1.15: allowed, the animal is winded afterwards.
     Stretch { margin: f32 },
     No(Reason),
 }
@@ -87,7 +68,6 @@ impl Verdict {
         }
     }
 
-    /// The worse of two verdicts (a `No` beats a `Stretch` beats a `Clear`).
     pub fn worst(self, other: Verdict) -> Verdict {
         match (self, other) {
             (Verdict::No(r), _) | (_, Verdict::No(r)) => Verdict::No(r),
@@ -108,8 +88,6 @@ fn classify(margin: f32, why: Reason) -> Verdict {
     }
 }
 
-/// Best launch for a jump whose landing is `dz` above the take-off: `(angle in radians, horizontal reach in
-/// metres including the forepaw grab)`. `run_up` adds the run-up speed to the horizontal speed.
 pub fn best_jump(t: &Traits, dz: f32, run_up: bool) -> (f32, f32) {
     let (mut best_theta, mut best_reach) = (ANGLE_MAX_DEG.to_radians(), 0.0_f32);
     let mut deg = ANGLE_MIN_DEG;
@@ -182,7 +160,6 @@ pub fn judge(t: &Traits, link: &LinkKind) -> Verdict {
     }
 }
 
-/// A line for the HUD: why the move works or does not, in numbers.
 pub fn explain(t: &Traits, link: &LinkKind) -> String {
     let v = judge(t, link);
     match *link {

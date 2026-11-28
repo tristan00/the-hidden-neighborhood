@@ -1,6 +1,3 @@
-//! Geometry and path finding for walkers: segment tests, nearest points and a small
-//! visibility-graph shortest path around buildings and water. Deterministic (no unordered
-//! collections; ties broken by index).
 
 use crate::map::{AreaKind, MapData, Vec2};
 
@@ -17,7 +14,6 @@ fn cross(o: Vec2, a: Vec2, b: Vec2) -> f32 {
     (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
 }
 
-/// Proper crossing of segments ab and cd.
 pub fn segments_intersect(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> bool {
     let (d1, d2, d3, d4) = (cross(c, d, a), cross(c, d, b), cross(a, b, c), cross(a, b, d));
     d1 != 0.0 && d2 != 0.0 && d3 != 0.0 && d4 != 0.0 && (d1 > 0.0) != (d2 > 0.0) && (d3 > 0.0) != (d4 > 0.0)
@@ -43,7 +39,6 @@ pub fn segment_crosses_polygon(a: Vec2, b: Vec2, poly: &[Vec2]) -> bool {
     (0..poly.len()).any(|i| segments_intersect(a, b, poly[i], poly[(i + 1) % poly.len()]))
 }
 
-/// Closest point to `p` on the segment ab.
 pub fn nearest_on_segment(p: Vec2, a: Vec2, b: Vec2) -> Vec2 {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let l2 = dx * dx + dy * dy;
@@ -54,7 +49,6 @@ pub fn nearest_on_segment(p: Vec2, a: Vec2, b: Vec2) -> Vec2 {
     Vec2::new(a.x + dx * t, a.y + dy * t)
 }
 
-/// Closest point to `p` on an open polyline (or closed ring if `closed`); `None` if empty.
 pub fn nearest_on_polyline(p: Vec2, pts: &[Vec2], closed: bool) -> Option<Vec2> {
     let n = pts.len();
     if n == 0 {
@@ -75,7 +69,6 @@ pub fn nearest_on_polyline(p: Vec2, pts: &[Vec2], closed: bool) -> Option<Vec2> 
     best.map(|(_, q)| q)
 }
 
-/// Obstacle polygons for walkers: buildings and water.
 fn obstacles(map: &MapData) -> impl Iterator<Item = &[Vec2]> {
     map.buildings
         .iter()
@@ -83,17 +76,14 @@ fn obstacles(map: &MapData) -> impl Iterator<Item = &[Vec2]> {
         .chain(map.areas.iter().filter(|a| a.kind == AreaKind::Water).map(|a| a.polygon.as_slice()))
 }
 
-/// Straight segment is walkable: both ends free and no obstacle crossed.
 pub fn clear_segment(map: &MapData, a: Vec2, b: Vec2) -> bool {
     !map.is_blocked(a) && !map.is_blocked(b) && !obstacles(map).any(|p| segment_crosses_polygon(a, b, p))
 }
 
-/// Whether a building blocks sight between a and b (water does not).
 pub fn sight_blocked(map: &MapData, a: Vec2, b: Vec2) -> bool {
     map.buildings.iter().any(|bd| segment_crosses_polygon(a, b, &bd.footprint))
 }
 
-/// Corners of an obstacle pushed `margin` metres outward from its centroid.
 fn inflated_corners(poly: &[Vec2], margin: f32) -> Vec<Vec2> {
     let c = centroid(poly);
     poly.iter()
@@ -105,7 +95,6 @@ fn inflated_corners(poly: &[Vec2], margin: f32) -> Vec<Vec2> {
         .collect()
 }
 
-/// An obstacle polygon with its bounding box, for cheap rejection.
 struct Obstacle<'a> {
     poly: &'a [Vec2],
     min: Vec2,
@@ -113,14 +102,11 @@ struct Obstacle<'a> {
 }
 
 impl Obstacle<'_> {
-    /// Whether the segment ab can possibly touch this obstacle (bounding boxes overlap).
     fn near_segment(&self, a: Vec2, b: Vec2) -> bool {
         a.x.max(b.x) >= self.min.x && a.x.min(b.x) <= self.max.x && a.y.max(b.y) >= self.min.y && a.y.min(b.y) <= self.max.y
     }
 }
 
-/// Obstacles whose bounding box touches the box `[minx,maxx] x [miny,maxy]`. A segment or point inside the
-/// box can only meet these, so path finding checks this short list instead of every building on the map.
 fn obstacles_in(map: &MapData, minx: f32, maxx: f32, miny: f32, maxy: f32) -> Vec<Obstacle<'_>> {
     obstacles(map)
         .filter_map(|poly| {
@@ -134,37 +120,22 @@ fn obstacles_in(map: &MapData, minx: f32, maxx: f32, miny: f32, maxy: f32) -> Ve
         .collect()
 }
 
-/// `MapData::is_blocked` restricted to the obstacles in `local` (valid for points inside their box).
 fn blocked_local(map: &MapData, local: &[Obstacle], p: Vec2) -> bool {
     !map.in_bounds(p) || local.iter().any(|o| p.x >= o.min.x && p.x <= o.max.x && p.y >= o.min.y && p.y <= o.max.y && point_in_polygon(p, o.poly))
 }
 
-/// Straight segment between two points already known to be free: no obstacle edge is crossed.
 fn clear_between_free(local: &[Obstacle], a: Vec2, b: Vec2) -> bool {
     !local.iter().any(|o| {
         o.near_segment(a, b) && (0..o.poly.len()).any(|i| segments_intersect(a, b, o.poly[i], o.poly[(i + 1) % o.poly.len()]))
     })
 }
 
-/// Shortest walkable route from `a` to `b` as waypoints (excluding `a`, including `b`).
-/// `None` if no route exists or an end is blocked. A single waypoint when the line is clear.
-///
-/// Short routes are searched exactly among the obstacles within 20 m of the box spanned by `a` and `b`; a route
-/// that leaves that box is planned on a 1 m grid over a 150 m margin. Either way the cost does not grow with the
-/// size of the map.
 pub fn find_path(map: &MapData, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
-    // The visibility search is exact and cheap for the usual short routes. A route that has to leave its small
-    // box (round a long block) is found by a grid search over a wider box instead, which costs the same
-    // wherever the walls are.
     find_path_within(map, a, b, 20.0).or_else(|| grid_path(map, a, b, GRID_MARGIN_M))
 }
 
-/// Margin (metres around the box spanned by both ends) of the grid search behind [`find_path`].
 const GRID_MARGIN_M: f32 = 150.0;
 
-/// Shortest route over 1 m cells (4-neighbour; each step is checked for thin walls), straightened wherever the
-/// way is clear. Waypoints exclude `a` and end at `b`. `None` when walled off within the box. Deterministic:
-/// integer costs, ties broken by cell index.
 fn grid_path(map: &MapData, a: Vec2, b: Vec2, margin: f32) -> Option<Vec<Vec2>> {
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
@@ -183,8 +154,6 @@ fn grid_path(map: &MapData, a: Vec2, b: Vec2, margin: f32) -> Option<Vec<Vec2>> 
     let centre = |c: (i32, i32)| Vec2::new(c.0 as f32 + 0.5, c.1 as f32 + 0.5);
     let cell_of = |p: Vec2| ((p.x.floor() as i32).clamp(x0, x1), (p.y.floor() as i32).clamp(y0, y1));
     let idx = |c: (i32, i32)| ((c.1 - y0) * w + (c.0 - x0)) as usize;
-    // A cell centre that is itself blocked (an end standing on a sliver) cannot start or finish the grid walk:
-    // use the nearest free centre in sight instead.
     let free_near = |p: Vec2| -> Option<(i32, i32)> {
         let c = cell_of(p);
         let mut best: Option<(f32, (i32, i32))> = None;
@@ -239,8 +208,6 @@ fn grid_path(map: &MapData, a: Vec2, b: Vec2, margin: f32) -> Option<Vec<Vec2>> 
         cells.push(((cur as i32) % w + x0, (cur as i32) / w + y0));
     }
     cells.reverse();
-    // Straighten: from each waypoint jump to the furthest later one that is in clear sight (exact edge tests: a
-    // sampled test misses slivers of wall thinner than its step and would wedge the walker against them).
 
     let mut pts = vec![a];
     pts.extend(cells.iter().map(|&c| centre(c)));
@@ -284,8 +251,6 @@ fn find_path_within(map: &MapData, a: Vec2, b: Vec2, margin: f32) -> Option<Vec<
     loop {
         let mut u = usize::MAX;
         for i in 0..n {
-            // A*: the straight-line distance to `b` never overestimates, so the first time `b` is
-            // reached the route is a shortest one, with far fewer visibility tests than plain Dijkstra.
             if !done[i] && best[i].is_finite() && (u == usize::MAX || best[i] + dist(nodes[i], b) < best[u] + dist(nodes[u], b)) {
                 u = i;
             }
@@ -318,8 +283,6 @@ fn find_path_within(map: &MapData, a: Vec2, b: Vec2, margin: f32) -> Option<Vec<
     Some(path)
 }
 
-/// Move `pos` toward `target` by at most `step` metres, sliding along obstacles.
-/// Returns the new position and whether it moved.
 pub fn step_toward(map: &MapData, pos: Vec2, target: Vec2, step: f32) -> (Vec2, bool) {
     let d = dist(pos, target);
     if d <= 1e-4 {

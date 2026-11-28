@@ -1,16 +1,3 @@
-//! Germany: the cadastre in the AdV's national "ALKIS vereinfacht" form (parcels, buildings with their function,
-//! land use), which the states publish as keyless WFS in the same schema, and the state point clouds and orthophotos
-//! where they are open. North Rhine-Westphalia (Geobasis NRW) is the first state read:
-//!
-//! * ALKIS vereinfacht WFS `wfs_nw_alkis_vereinfacht` (GML 3.2, served in WGS84): `Flurstueck` parcels,
-//!   `GebaeudeBauwerk` buildings with `funktion`, `Nutzung` land use (`nutzart`: Wald, Wohnbaufläche, Industrie- und
-//!   Gewerbefläche, ...).
-//! * 3D-Messdaten: 1 km LAZ tiles in ETRS89 / UTM32 (about 20 returns per square metre; ground classed, the rest not),
-//!   read like the IGN and Swiss clouds after an UTM reprojection.
-//! * DOP10: 10 cm RGB and colour-infrared WMS, an [`imagery`](crate::imagery) provider; its flight date per tile comes
-//!   from the `nw_dop_utm_info` layer, here.
-//!
-//! Only coordinates and boxes are sent.
 
 use crate::build::Projection;
 use crate::ign_lidar::Affine;
@@ -19,15 +6,11 @@ use crate::net;
 use crate::osm::LatLon;
 use std::path::Path;
 
-/// One state's open sources.
 pub struct State {
-    /// (south, west, north, east): its box; a request outside the state answers empty.
     pub covers: (f64, f64, f64, f64),
     pub alkis_wfs: &'static str,
-    /// LAZ tile URL for the 1 km tile whose south-west corner is (e km, n km) in UTM zone `utm_zone`.
     pub lidar_tile: Option<fn(u32, u32) -> String>,
     pub utm_zone: u32,
-    /// The orthophoto WMS and its tile-info layer (GetFeatureInfo with `Bildflugdatum`).
     pub dop_info: Option<(&'static str, &'static str)>,
 }
 
@@ -43,7 +26,6 @@ pub fn state_at(lat: f64, lon: f64) -> Option<&'static State> {
     STATES.iter().find(|s| s.covers.0 <= lat && lat <= s.covers.2 && s.covers.1 <= lon && lon <= s.covers.3)
 }
 
-/// ETRS89 (as WGS84) to UTM (Krüger's series on GRS80; within a millimetre of PROJ across a zone).
 pub fn utm(lat: f64, lon: f64, zone: u32) -> (f64, f64) {
     let (a, f) = (6378137.0f64, 1.0 / 298.257222101);
     let n = f / (2.0 - f);
@@ -68,10 +50,7 @@ fn utm32(lat: f64, lon: f64) -> (f64, f64) {
     utm(lat, lon, 32)
 }
 
-// ------------------------------------------------------------------------------------------------ point cloud
 
-/// NRW classes to ASPRS: 2 and 26 (synthetic ground) ground, 9 water, 17 bridge, 7 and 18 noise dropped, the rest
-/// (1: everything above ground) unclassified.
 fn asprs(c: u8) -> Option<u8> {
     match c {
         7 | 18 => None,
@@ -148,7 +127,6 @@ pub fn fetch_cached(state: &State, bbox: (f64, f64, f64, f64), proj: &Projection
     Ok(c)
 }
 
-/// The orthophoto's flight date (`YYYY-MM-DD`) at (lat, lon), from the state's tile-info layer.
 pub fn photo_date(state: &State, lat: f64, lon: f64, cache_dir: &Path) -> Result<String, String> {
     let (url, layer) = state.dop_info.ok_or("no orthophoto info layer")?;
     let path = cache_dir.join(format!("de_dop_date_{lat:.3}_{lon:.3}.txt"));
@@ -162,7 +140,6 @@ pub fn photo_date(state: &State, lat: f64, lon: f64, cache_dir: &Path) -> Result
     let b = net::cached(&path, || net::get_retry(&q, 60, 3))?;
     let text = String::from_utf8_lossy(&b);
     let d = text.lines().find_map(|l| l.split_once("Bildflugdatum").map(|(_, r)| r.trim_matches(|c: char| c == ' ' || c == '=' || c == '\'').to_string())).ok_or("no flight date in the tile info")?;
-    // dd.mm.yyyy -> yyyy-mm-dd
     let p: Vec<&str> = d.split('.').collect();
     match p.as_slice() {
         [dd, mm, yy] => Ok(format!("{yy}-{mm}-{dd}")),
@@ -170,9 +147,7 @@ pub fn photo_date(state: &State, lat: f64, lon: f64, cache_dir: &Path) -> Result
     }
 }
 
-// ------------------------------------------------------------------------------------------------ cadastre
 
-/// A feature of the ALKIS vereinfacht WFS: its text fields and its outer ring (the largest polygon's).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Feature {
     pub fields: Vec<(String, String)>,
@@ -185,7 +160,6 @@ impl Feature {
     }
 }
 
-/// What the cadastre holds for a square.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Registers {
     pub parcels: Vec<Feature>,
@@ -197,8 +171,6 @@ fn unescape(s: &str) -> String {
     s.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'")
 }
 
-/// Parse a WFS 2.0 GML answer of simple features: per `<wfs:member>`, the text of its leaf elements and its polygon
-/// rings (`gml:posList` in lat/lon order, as EPSG:4326 is served), keeping the largest exterior ring.
 pub fn parse_gml(text: &str) -> Vec<Feature> {
     let mut out = Vec::new();
     for member in text.split("<wfs:member>").skip(1) {
@@ -219,7 +191,6 @@ pub fn parse_gml(text: &str) -> Vec<Feature> {
                 best = ring;
             }
         }
-        // Leaf elements outside the geometry: `<name>text</name>` with no child elements.
         let attrs = body.split("<geometrie>").next().unwrap_or("").to_string() + body.rsplit("</geometrie>").next().unwrap_or("");
         let mut rest = attrs.as_str();
         while let Some(i) = rest.find('<') {
@@ -268,7 +239,6 @@ pub fn fetch_registers(state: &State, bbox: (f64, f64, f64, f64), cache_dir: &Pa
     Ok(Registers { parcels: layer(state, "Flurstueck", bbox, cache_dir)?, buildings: layer(state, "GebaeudeBauwerk", bbox, cache_dir)?, land_use: layer(state, "Nutzung", bbox, cache_dir)? })
 }
 
-/// The OSM `building` value a building's ALKIS function stands for.
 pub fn osm_class(funktion: &str, area_m2: f64) -> Option<&'static str> {
     let f = funktion.to_lowercase();
     Some(if f.contains("garage") || f.contains("tiefgarage") {
@@ -298,7 +268,6 @@ pub fn osm_class(funktion: &str, area_m2: f64) -> Option<&'static str> {
     })
 }
 
-/// The OSM tags a land use stands for (the ones the build reads: woods, land a home is or is not on).
 fn land_tags(nutzart: &str, bez: &str) -> Option<(&'static str, &'static str)> {
     let (n, b) = (nutzart.to_lowercase(), bez.to_lowercase());
     Some(if n.contains("wald") || n.contains("gehölz") {
@@ -345,9 +314,6 @@ fn centroid(g: &[LatLon]) -> LatLon {
     (g.iter().map(|p| p.0).sum::<f64>() / k, g.iter().map(|p| p.1).sum::<f64>() / k)
 }
 
-/// The cadastre on the OSM import, before the map is built: retype OSM buildings whose tag is generic or says
-/// otherwise (a home tagged `yes` on industrial land, a utility hut, a garage); add the cadastre's land use as OSM
-/// land use where OSM has none of its kind there (woods, and the land a home is or is not on).
 pub fn apply_to_osm(osm: &mut crate::osm::Osm, r: &Registers) {
     for w in osm.ways.iter_mut().filter(|w| w.geom.len() >= 3) {
         let Some(tag) = w.tags.get("building").cloned() else { continue };
@@ -390,7 +356,6 @@ pub fn apply_to_osm(osm: &mut crate::osm::Osm, r: &Registers) {
     }
 }
 
-/// The cadastre's buildings as footprints for the ones OSM lacks (typed by their function).
 pub fn footprints(r: &Registers) -> Vec<crate::overture::Footprint> {
     r.buildings
         .iter()
@@ -403,11 +368,10 @@ pub fn footprints(r: &Registers) -> Vec<crate::overture::Footprint> {
         .collect()
 }
 
-/// Parcels for the lots: a parcel is a home's where a residential building of the cadastre stands on it.
 pub fn parcels(r: &Registers) -> Vec<crate::parcels::Parcel> {
     let homes: Vec<LatLon> = r.buildings.iter().filter(|b| matches!(osm_class(b.field("funktion"), ring_area_m2(&b.ring)), Some("house" | "apartments" | "residential"))).map(|b| centroid(&b.ring)).collect();
     r.parcels
         .iter()
-        .map(|p| crate::parcels::Parcel { ring: p.ring.clone(), storeys: None, year_built: None, residential: homes.iter().any(|h| inside(*h, &p.ring)), source: "ALKIS vereinfacht (Geobasis NRW)" })
+        .map(|p| crate::parcels::Parcel { ring: p.ring.clone(), storeys: None, year_built: None, residential: homes.iter().any(|h| inside(*h, &p.ring)), surveyed: true, source: "ALKIS vereinfacht (Geobasis NRW)".into() })
         .collect()
 }

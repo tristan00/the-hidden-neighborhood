@@ -1,10 +1,6 @@
-//! The calendar of a place: the day of the week, the season (by hemisphere) and sunrise and sunset in local clock
-//! time (a time zone and summer time guessed from where the place is: good to a quarter of an hour in North America,
-//! Europe and Australasia, which is what the people's routines need).
 
 use sim::humans::{Calendar, Daylight, Season};
 
-/// A local date and time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct When {
     pub year: i32,
@@ -15,7 +11,6 @@ pub struct When {
 }
 
 impl When {
-    /// "2026-05-16 14:00" (or "2026-05-16T14:00").
     pub fn parse(s: &str) -> Result<When, String> {
         let s = s.trim().replace('T', " ");
         let (d, t) = s.split_once(' ').unwrap_or((s.as_str(), "12:00"));
@@ -29,9 +24,7 @@ impl When {
         Ok(w)
     }
 
-    /// Days since 1970-01-01.
     pub fn days_from_epoch(&self) -> i64 {
-        // Howard Hinnant's days_from_civil.
         let (y, m, d) = (self.year as i64 - if self.month <= 2 { 1 } else { 0 }, self.month as i64, self.day as i64);
         let era = if y >= 0 { y } else { y - 399 } / 400;
         let yoe = y - era * 400;
@@ -40,9 +33,7 @@ impl When {
         era * 146_097 + doe - 719_468
     }
 
-    /// 1 = Monday .. 7 = Sunday.
     pub fn weekday(&self) -> u8 {
-        // 1970-01-01 was a Thursday.
         ((self.days_from_epoch() + 3).rem_euclid(7) + 1) as u8
     }
 
@@ -66,21 +57,17 @@ pub fn season(month: u32, latitude: f64) -> Season {
     }
 }
 
-/// Local standard offset from UTC in hours, and whether summer time is kept, guessed from the place.
 pub fn zone(lat: f64, lon: f64) -> (f64, bool) {
-    // Western and central Europe keep Central European Time west to Spain; Britain, Ireland and Portugal UTC.
     if lat > 35.0 && (-11.0..32.0).contains(&lon) {
         let uk = lat > 49.8 && lon < 1.8 && !(lat < 51.0 && lon > 1.0);
         let portugal = lat < 42.2 && lon < -6.2;
         return (if uk || portugal { 0.0 } else if lon > 22.0 { 2.0 } else { 1.0 }, true);
     }
-    // North America: the four main zones by longitude (Arizona keeps standard time all year).
     if lat > 24.0 && (-170.0..-50.0).contains(&lon) {
         let z = if lon > -87.5 { -5.0 } else if lon > -101.5 { -6.0 } else if lon > -115.0 { -7.0 } else { -8.0 };
         let arizona = (31.3..37.0).contains(&lat) && (-114.8..-109.0).contains(&lon);
         return (z, !arizona);
     }
-    // Australia and New Zealand.
     if lat < -10.0 && (110.0..180.0).contains(&lon) {
         if lon > 165.0 {
             return (12.0, true);
@@ -92,8 +79,6 @@ pub fn zone(lat: f64, lon: f64) -> (f64, bool) {
     ((lon / 15.0).round(), false)
 }
 
-/// Whether summer time is in force on `day_of_year` (northern: mid-March to early November; southern: early
-/// October to early April).
 fn summer_time(lat: f64, day_of_year: u16) -> bool {
     if lat >= 0.0 {
         (70..=307).contains(&day_of_year)
@@ -102,8 +87,6 @@ fn summer_time(lat: f64, day_of_year: u16) -> bool {
     }
 }
 
-/// Sunrise and sunset in local clock seconds on `day_of_year` (NOAA's simple solar position). Polar day or night
-/// clamps to a full or empty day.
 pub fn daylight(lat: f64, lon: f64, day_of_year: u16) -> Daylight {
     let g = 2.0 * std::f64::consts::PI / 365.0 * (day_of_year as f64 - 1.0);
     let eqtime = 229.18 * (0.000075 + 0.001868 * g.cos() - 0.032077 * g.sin() - 0.014615 * (2.0 * g).cos() - 0.040849 * (2.0 * g).sin());

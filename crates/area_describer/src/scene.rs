@@ -1,23 +1,14 @@
-//! The describer's working picture of the place: flat lists of what each source shows, each item tagged with where it
-//! came from so later sources can confirm, correct or replace it. [`crate::export`] turns it into the stored
-//! [`area::Area`], grouped into properties and without the tags.
 
 pub use area::geom::{bbox, dist_seg, dist_to_boundary, point_in_polygon, signed_area};
 pub use area::{Category as StoreCategory, Vec2};
 
-/// Where an item came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Osm,
-    /// A parcel register's lot lines and assessor records.
     Parcels,
-    /// Detected in an aerial photograph.
     Aerial,
-    /// Measured in a point cloud or surface model.
     Lidar,
-    /// A places database (AllThePlaces, Overture places).
     Places,
-    /// Estimated by the describer from other facts (a lot line from the street layout, a row split into homes).
     Estimated,
 }
 
@@ -31,6 +22,7 @@ pub enum BuildingKind {
     Restaurant,
     Shed,
     Garage,
+    Greenhouse,
     Other,
 }
 
@@ -38,51 +30,55 @@ pub enum BuildingKind {
 pub struct Building {
     pub kind: BuildingKind,
     pub footprint: Vec<Vec2>,
-    /// Eave (wall top) height, metres: measured where `height_measured`, else a working estimate from the storeys.
     pub height: f32,
     pub height_measured: bool,
+    pub observed_ridge_m: Option<f32>,
+    pub ground_elevation_m: Option<f32>,
+    pub year_built: Option<u16>,
     pub wall: Option<WallKind>,
+    pub wall_colour: Option<[u8; 3]>,
+    pub roof_faces: Vec<area::RoofFace>,
     pub roof: Roof,
-    /// Storeys above ground; 0 = not known.
     pub storeys: u8,
+    pub observed_storeys: Option<f32>,
     pub source: Source,
 }
 
 impl Building {
     pub fn new(kind: BuildingKind, footprint: Vec<Vec2>, height: f32) -> Building {
-        Building { kind, footprint, height, height_measured: false, wall: None, roof: Roof::default(), storeys: 0, source: Source::Osm }
+        Building { kind, footprint, height, height_measured: false, observed_ridge_m: None, ground_elevation_m: None, year_built: None, wall: None, wall_colour: None, roof_faces: Vec::new(), roof: Roof::default(), storeys: 0, observed_storeys: None, source: Source::Osm }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoofShape {
-    /// Not known.
     Auto,
     Flat,
     Gabled,
     Hipped,
+    HalfHip,
+    Mansard,
+    Gambrel,
+    Pyramid,
     Skillion,
-    /// Several ridges and faces.
     Complex,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Roof {
     pub shape: RoofShape,
-    /// Ridge above the eave, metres; 0 = not known.
     pub rise_m: f32,
-    /// Unit vector along the ridge; zero = not known.
     pub ridge_dir: Vec2,
     pub source: Source,
     pub clay_tile: bool,
     pub metal: bool,
-    /// A photo or register showed the roof's material (so neither tile nor metal means something else).
     pub seen: bool,
+    pub colour: Option<[u8; 3]>,
 }
 
 impl Default for Roof {
     fn default() -> Roof {
-        Roof { shape: RoofShape::Auto, rise_m: 0.0, ridge_dir: Vec2::new(0.0, 0.0), source: Source::Estimated, clay_tile: false, metal: false, seen: false }
+        Roof { shape: RoofShape::Auto, rise_m: 0.0, ridge_dir: Vec2::new(0.0, 0.0), source: Source::Estimated, clay_tile: false, metal: false, seen: false, colour: None }
     }
 }
 
@@ -97,13 +93,11 @@ pub enum WallKind {
     Plaster,
 }
 
-/// A road, path or railway centreline.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Way {
     pub points: Vec<Vec2>,
     pub width: f32,
     pub verge_m: f32,
-    /// Sidewalk width; `DEFAULT_WALK_M` until measured.
     pub walk_m: f32,
     pub walk_measured: bool,
     pub walk_sides: WalkSides,
@@ -111,9 +105,18 @@ pub struct Way {
     pub unlit: bool,
     pub lit: bool,
     pub unpaved: bool,
-    pub deck_m: f32,
-    /// The street's name (OSM `name`), when it has one.
+    pub bridge: bool,
+    pub deck_elevation_m: Option<f32>,
+    pub foot_access: Option<area::FootAccess>,
     pub name: Option<String>,
+    pub surface: Option<area::StreetSurface>,
+    pub oneway: Option<bool>,
+    pub lanes: Option<u8>,
+    pub center_marking: Option<bool>,
+    pub cycle_lane_sides: Option<area::Sides>,
+    pub parking_left: Option<area::ParkingKind>,
+    pub parking_right: Option<area::ParkingKind>,
+    pub width_measured: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -124,12 +127,11 @@ pub enum WalkSides {
     Right,
 }
 
-/// The sidewalk a street is assumed to have until a photo measures it.
 pub const DEFAULT_WALK_M: f32 = 1.5;
 
 impl Way {
     pub fn new(points: Vec<Vec2>, width: f32) -> Way {
-        Way { points, width, verge_m: 0.0, walk_m: DEFAULT_WALK_M, walk_measured: false, walk_sides: WalkSides::Both, service: false, unlit: false, lit: false, unpaved: false, deck_m: 0.0, name: None }
+        Way { points, width, verge_m: 0.0, walk_m: DEFAULT_WALK_M, walk_measured: false, walk_sides: WalkSides::Both, service: false, unlit: false, lit: false, unpaved: false, bridge: false, deck_elevation_m: None, foot_access: None, name: None, surface: None, oneway: None, lanes: None, center_marking: None, cycle_lane_sides: None, parking_left: None, parking_right: None, width_measured: false }
     }
 }
 
@@ -156,10 +158,12 @@ pub struct Area {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fence {
     pub points: Vec<Vec2>,
-    /// Metres; 0 = not known.
     pub height: f32,
     pub material: FenceMaterial,
     pub source: Source,
+    pub form: Option<area::BarrierForm>,
+    pub colour: Option<[u8; 3]>,
+    pub base: Option<area::BarrierBase>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,15 +174,13 @@ pub enum FenceMaterial {
     Brick,
     Stone,
     Hedge,
-    /// A wall of a material no source names.
     Wall,
-    /// A fence of a material no source names (or a line a point cloud shows standing).
     Unknown,
 }
 
 impl Fence {
     pub fn of(points: Vec<Vec2>, height: f32, material: FenceMaterial) -> Fence {
-        Fence { points, height, material, source: Source::Osm }
+        Fence { points, height, material, source: Source::Osm, form: None, colour: None, base: None }
     }
     pub fn length(&self) -> f32 {
         area::geom::line_length(&self.points)
@@ -188,7 +190,6 @@ impl Fence {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PropKind {
     Tree,
-    /// A point on a hedge line.
     Hedge,
     Streetlamp,
     Hydrant,
@@ -203,12 +204,9 @@ pub struct Prop {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lot {
     pub outline: Vec<Vec2>,
-    /// Storeys of the main building from the assessor; 0 = not known.
     pub storeys: f32,
-    /// 0 = not known.
     pub year_built: u16,
     pub residential: bool,
-    /// From a parcel register (else estimated from the street layout).
     pub surveyed: bool,
 }
 
@@ -231,7 +229,6 @@ pub enum YardKind {
 }
 
 impl YardKind {
-    /// Top above the ground when nothing measured it, metres.
     pub fn default_height_m(self) -> f32 {
         match self {
             YardKind::Pool => 0.1,
@@ -258,9 +255,9 @@ pub struct YardObject {
     pub outline: Vec<Vec2>,
     pub height_m: f32,
     pub source: Source,
+    pub colour: Option<[u8; 3]>,
 }
 
-/// Opening hours, Monday first: (open, close) in minutes from midnight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hours {
     pub days: [(u16, u16); 7],
@@ -285,7 +282,6 @@ pub struct Store {
     pub source: Source,
 }
 
-/// Everything found so far, on the square's metre grid.
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
     pub width: f32,
@@ -300,14 +296,13 @@ pub struct Scene {
     pub areas: Vec<Area>,
     pub fences: Vec<Fence>,
     pub props: Vec<Prop>,
+    pub observed_trees: Vec<area::Tree>,
     pub lots: Vec<Lot>,
     pub yard_objects: Vec<YardObject>,
     pub stores: Vec<Store>,
-    /// How the aerial photo sat on the map.
     pub photo: PhotoFit,
 }
 
-/// The aerial photo's date and the shifts that registered it (and the 15 cm photo) onto the map, metres east, north.
 #[derive(Clone, Debug, Default)]
 pub struct PhotoFit {
     pub date: String,
@@ -319,14 +314,11 @@ impl Scene {
     pub fn in_bounds(&self, p: Vec2) -> bool {
         p.x > 0.0 && p.y > 0.0 && p.x < self.width && p.y < self.height
     }
-    /// Inside a building or water.
     pub fn is_blocked(&self, p: Vec2) -> bool {
         self.buildings.iter().any(|b| point_in_polygon(p, &b.footprint)) || self.areas.iter().any(|a| a.kind == AreaKind::Water && point_in_polygon(p, &a.polygon))
     }
 }
 
-/// A building's door: on the wall nearest a road (the longest wall when there are none); sheds and walls under
-/// 2.4 m have none. `out` points away from the building.
 pub struct Door {
     pub at: Vec2,
     pub along: Vec2,

@@ -1,22 +1,16 @@
-//! Roof-to-roof jumps over alleys, derived from building footprints.
 
 use super::{dist_to_way, roof_height, Building, MapData, RoofLink, Vec2};
 
-/// Cell size of the pair-finding grid, metres.
 const CELL_M: f32 = 8.0;
-/// Widest alley a roof-to-roof jump is derived for, and the tallest step between the roofs.
 pub const MAX_ROOF_GAP_M: f32 = 4.5;
 pub const MAX_ROOF_DZ_M: f32 = 3.0;
-/// Roofs closer than this touch: there is nothing to jump.
 const MIN_ROOF_GAP_M: f32 = 0.3;
-/// Two crossings with both ends this close are one crossing.
 const SAME_CROSSING_M: f32 = 1.5;
 
 fn dist(a: Vec2, b: Vec2) -> f32 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
 }
 
-/// Bounding box (low corner, high corner) of a non-empty point list.
 pub fn bbox(pts: &[Vec2]) -> (Vec2, Vec2) {
     let (mut lo, mut hi) = (Vec2::new(f32::MAX, f32::MAX), Vec2::new(f32::MIN, f32::MIN));
     for p in pts {
@@ -26,7 +20,6 @@ pub fn bbox(pts: &[Vec2]) -> (Vec2, Vec2) {
     (lo, hi)
 }
 
-/// Nearest point of the polygon's boundary to `p`: (point, distance).
 pub fn nearest_on_boundary(poly: &[Vec2], p: Vec2) -> (Vec2, f32) {
     let mut best = (poly[0], f32::MAX);
     for i in 0..poly.len() {
@@ -43,7 +36,6 @@ pub fn nearest_on_boundary(poly: &[Vec2], p: Vec2) -> (Vec2, f32) {
     best
 }
 
-/// Points along the polygon boundary, at most `step` apart, corners included.
 fn boundary_samples(poly: &[Vec2], step: f32) -> Vec<Vec2> {
     let mut out = Vec::new();
     for i in 0..poly.len() {
@@ -65,10 +57,6 @@ fn cell_of(v: f32, n: usize) -> usize {
     ((v / CELL_M).floor().max(0.0) as usize).min(n - 1)
 }
 
-/// Roof-to-roof jumps over alleys, derived from the footprints. For each pair of buildings no more than
-/// [`MAX_ROOF_GAP_M`] apart: the closest facing pair of boundary points (the middle of a run of equally close
-/// ones), with `dz` from the roof heights there. No link crosses a carriageway of a road. Deterministic, in
-/// building-pair order.
 pub fn derive_roof_links(map: &MapData) -> Vec<RoofLink> {
     let (w, h) = (grid_dim(map.width), grid_dim(map.height));
     let mut cells: Vec<Vec<u32>> = vec![Vec::new(); w * h];
@@ -103,7 +91,6 @@ pub fn derive_roof_links(map: &MapData) -> Vec<RoofLink> {
         }
         let (pa, pb) = (&map.buildings[a as usize], &map.buildings[b as usize]);
         if let Some(link) = closest_link(map, a, pa, b, pb) {
-            // A cut-up building leaves a fan of slivers whose crossings are all the same alley: keep the first.
             let same = |l: &RoofLink| {
                 (dist(l.from, link.from) < SAME_CROSSING_M && dist(l.to, link.to) < SAME_CROSSING_M)
                     || (dist(l.from, link.to) < SAME_CROSSING_M && dist(l.to, link.from) < SAME_CROSSING_M)

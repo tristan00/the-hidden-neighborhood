@@ -1,15 +1,3 @@
-"""Which local open-weight vision model finds yard objects? Each model scores every gold chip per class (the chip's
-presence score: the best detection's confidence, or an image-text similarity), and is compared with the gold
-labels (gold.py): AUC and best F1 per class, positives = clearly present, negatives = not marked present or unsure.
-
-  python tools/property/bench.py run --model owlv2      scores -> DATA/gold/scores_<model>.json
-  python tools/property/bench.py table                  every model's AUC / F1 per class
-  python tools/property/bench.py top --model M --cls C  the chips a model rates highest for a class (for spot checks)
-
-Models: owlv2 (google/owlv2-base-patch16-ensemble), owlv2l (large), gdino (IDEA-Research/grounding-dino-base),
-siglip2 (google/siglip2-so400m-patch14-384, zero-shot), remoteclip (RemoteCLIP ViT-L/14, zero-shot), qwenvl (Qwen2.5-VL-7B,
-asked which objects it sees).
-"""
 
 import argparse
 import json
@@ -23,11 +11,11 @@ import torch
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import DATA  # noqa: E402
-from gold import CLASSES, GOLD  # noqa: E402
+from common import DATA
+from gold import CLASSES, GOLD
 
 DEV = "cuda"
-NAMES = {  # what each class is called in a text prompt
+NAMES = {
     "pool": "swimming pool", "trampoline": "trampoline", "play_set": "playground swing set", "shed": "garden shed",
     "greenhouse": "greenhouse", "deck": "wooden deck", "patio": "paved patio", "raised_bed": "raised garden bed",
     "hot_tub": "hot tub", "car": "car",
@@ -42,7 +30,6 @@ def chips(ids=None):
         yield cid, Image.fromarray(z["rgb"]), lab.get(cid)
 
 
-# ---------------------------------------------------------------------------------------------------- models
 def run_owl(name):
     from transformers import Owlv2ForObjectDetection, Owlv2Processor
 
@@ -55,7 +42,7 @@ def run_owl(name):
         inp["pixel_values"] = inp["pixel_values"].half()
         with torch.no_grad():
             o = model(**inp)
-        logits = o.logits[0].float().sigmoid()  # (boxes, classes)
+        logits = o.logits[0].float().sigmoid()
         out[cid] = {c: float(logits[:, i].max()) for i, c in enumerate(CLASSES)}
     return out
 
@@ -68,7 +55,7 @@ def run_gdino(name="IDEA-Research/grounding-dino-base"):
     out = {}
     for cid, im, _ in chips():
         scores = {}
-        for c in CLASSES:  # one prompt per class: grounding DINO's joint prompts let classes steal each other's boxes
+        for c in CLASSES:
             inp = proc(images=im, text=f"{NAMES[c]}.", return_tensors="pt").to(DEV)
             with torch.no_grad():
                 o = model(**inp)
@@ -153,7 +140,6 @@ RUN = {
 }
 
 
-# ---------------------------------------------------------------------------------------------------- scoring
 def auc(pos, neg):
     if not pos or not neg:
         return None

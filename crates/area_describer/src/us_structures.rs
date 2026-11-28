@@ -1,7 +1,3 @@
-//! FEMA / ORNL USA Structures: every US building over about 40 m2 as a footprint, with its occupancy (single family,
-//! multi-family, commercial ...), an outbuilding flag and a height from LiDAR or imagery. Public domain, keyless.
-//! The footprints are offered to the build with Overture's: one is added only where no other source has a building
-//! (Atlanta audit: a house in the city footprints, NSI and FEMA, missing from OSM and Overture).
 
 use crate::json::{self, Json};
 use crate::net;
@@ -26,7 +22,6 @@ pub fn fetch_cached((s, w, n, e): (f64, f64, f64, f64), cache_dir: &Path) -> Res
                 return Err(format!("FEMA USA Structures: {err:?}"));
             }
             let arr = j.get("features").and_then(Json::as_arr).map(|a| a.len()).unwrap_or(0);
-            // Keep the page's features text as is: one FeatureCollection is written at the end.
             if let (Some(a), Some(b)) = (text.find("\"features\":["), text.rfind(']')) {
                 let inner = &text[a + 12..b];
                 if !inner.trim().is_empty() {

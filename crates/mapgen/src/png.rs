@@ -1,59 +1,55 @@
-//! Top-down PNG preview renderer. Indexed colour, hand-written PNG/zlib encoder (fixed Huffman
-//! with RLE-style matches), so the crate needs no dependencies.
 
 use sim::map::{AreaKind, BuildingKind, FenceMaterial, MapData, PropKind, Vec2, YardKind};
 
-/// Pixels per metre.
 pub const SCALE: f64 = 2.0;
 
 const PALETTE: &[[u8; 3]] = &[
-    [38, 48, 40],    // 0 ground
-    [70, 128, 62],   // 1 park
-    [104, 150, 86],  // 2 yard
-    [52, 104, 170],  // 3 water
-    [86, 86, 92],    // 4 road
-    [120, 108, 90],  // 5 alley
-    [196, 176, 130], // 6 path
-    [40, 30, 30],    // 7 railway
-    [214, 120, 84],  // 8 house
-    [190, 100, 110], // 9 terrace
-    [160, 120, 170], // 10 apartments
-    [236, 190, 70],  // 11 shop
-    [240, 140, 60],  // 12 restaurant
-    [90, 160, 200],  // 13 school
-    [150, 140, 130], // 14 shed/garage
-    [170, 170, 170], // 15 other
-    [20, 20, 20],    // 16 bin
-    [255, 255, 160], // 17 lamp
-    [30, 90, 40],    // 18 tree
-    [255, 0, 255],   // 19 spawn
-    [150, 112, 70],  // 20 deck
-    [110, 80, 50],   // 21 compost
-    [14, 14, 20],    // 22 drain
-    [30, 70, 130],   // 23 dumpster
-    [200, 150, 90],  // 24 bench
-    [250, 232, 90],  // 25 lot line
-    [70, 205, 235],  // 26 pool
-    [196, 190, 180], // 27 patio
-    [128, 128, 134], // 28 driveway
-    [160, 112, 66],  // 29 timber deck
-    [122, 70, 34],   // 30 raised bed
-    [92, 64, 40],    // 31 garden bed
-    [18, 18, 28],    // 32 trampoline
-    [128, 88, 48],   // 33 woodpile
-    [36, 120, 44],   // 34 hedge
-    [175, 180, 186], // 35 chain link
-    [40, 140, 200],  // 36 hot tub
-    [210, 70, 60],   // 37 car / play set
-    [58, 112, 60],   // 38 tree crown
-    [235, 235, 235], // 39 wood fence
+    [38, 48, 40],
+    [70, 128, 62],
+    [104, 150, 86],
+    [52, 104, 170],
+    [86, 86, 92],
+    [120, 108, 90],
+    [196, 176, 130],
+    [40, 30, 30],
+    [214, 120, 84],
+    [190, 100, 110],
+    [160, 120, 170],
+    [236, 190, 70],
+    [240, 140, 60],
+    [90, 160, 200],
+    [150, 140, 130],
+    [170, 170, 170],
+    [20, 20, 20],
+    [255, 255, 160],
+    [30, 90, 40],
+    [255, 0, 255],
+    [150, 112, 70],
+    [110, 80, 50],
+    [14, 14, 20],
+    [30, 70, 130],
+    [200, 150, 90],
+    [250, 232, 90],
+    [70, 205, 235],
+    [196, 190, 180],
+    [128, 128, 134],
+    [160, 112, 66],
+    [122, 70, 34],
+    [92, 64, 40],
+    [18, 18, 28],
+    [128, 88, 48],
+    [36, 120, 44],
+    [175, 180, 186],
+    [40, 140, 200],
+    [210, 70, 60],
+    [58, 112, 60],
+    [235, 235, 235],
 ];
 
 struct Canvas {
     w: usize,
     h: usize,
     px: Vec<u8>,
-    /// Map height in metres (y is flipped against it).
     mh: f64,
 }
 
@@ -118,14 +114,37 @@ impl Canvas {
         self.fill_poly(&pts, c);
     }
 
-    /// Map metres (y up) to pixels (y down).
     fn to_px(&self, p: Vec2) -> (f64, f64) {
         (p.x as f64 * SCALE, (self.mh - p.y as f64) * SCALE)
     }
 }
 
-/// Render the map top-down as indexed pixels `(width, height, pixels)`.
 pub fn render(m: &MapData) -> (usize, usize, Vec<u8>) {
+    let mut c = plan(m);
+    for p in &m.props {
+        let (col, r) = match p.kind {
+            PropKind::Tree => (18, 3.0),
+            PropKind::Streetlamp => (17, 1.5),
+            PropKind::Hedge => (18, 1.2),
+            PropKind::Deck => (20, 2.5),
+            PropKind::Compost => (21, 1.2),
+            PropKind::Drain => (22, 0.8),
+            PropKind::Dumpster => (23, 2.6),
+            PropKind::Bench => (24, 1.4),
+            _ => (16, 2.0),
+        };
+        c.dot(Vec2::new(p.pos.x, p.pos.y), r, col);
+    }
+    c.dot(m.spawn, 4.0, 19);
+    (c.w, c.h, c.px)
+}
+
+pub fn plan_pixels(m: &MapData) -> (usize, usize, Vec<u8>) {
+    let c = plan(m);
+    (c.w, c.h, c.px)
+}
+
+fn plan(m: &MapData) -> Canvas {
     let w = (m.width as f64 * SCALE) as usize;
     let h = (m.height as f64 * SCALE) as usize;
     let mut c = Canvas { w, h, px: vec![0; w * h], mh: m.height as f64 };
@@ -149,13 +168,12 @@ pub fn render(m: &MapData) -> (usize, usize, Vec<u8>) {
     for wy in &m.roads {
         c.line(&wy.points, wy.width, 4);
     }
-    // Ground-level yard objects, then tree crowns (they hang over the ground as in a photo), then raised ones.
     let yard_colour = |k: YardKind| match k {
         YardKind::Pool => 26,
         YardKind::HotTub => 36,
         YardKind::Patio => 27,
         YardKind::Driveway => 28,
-        YardKind::Deck | YardKind::Porch => 29,
+        YardKind::Deck | YardKind::Porch | YardKind::Steps => 29,
         YardKind::RaisedBed | YardKind::Shrub => 30,
         YardKind::Bay => 15,
         YardKind::GardenBed => 31,
@@ -185,7 +203,7 @@ pub fn render(m: &MapData) -> (usize, usize, Vec<u8>) {
                 BuildingKind::Shop => 11,
                 BuildingKind::Restaurant => 12,
                 BuildingKind::School => 13,
-                BuildingKind::Shed | BuildingKind::Garage => 14,
+                BuildingKind::Shed | BuildingKind::Garage | BuildingKind::Greenhouse => 14,
                 BuildingKind::Other => 15,
             },
         );
@@ -204,26 +222,10 @@ pub fn render(m: &MapData) -> (usize, usize, Vec<u8>) {
         };
         c.line(&f.points, w, col);
     }
-    for p in &m.props {
-        let (col, r) = match p.kind {
-            PropKind::Tree => (18, 3.0),
-            PropKind::Streetlamp => (17, 1.5),
-            PropKind::Hedge => (18, 1.2),
-            PropKind::Deck => (20, 2.5),
-            PropKind::Compost => (21, 1.2),
-            PropKind::Drain => (22, 0.8),
-            PropKind::Dumpster => (23, 2.6),
-            PropKind::Bench => (24, 1.4),
-            _ => (16, 2.0),
-        };
-        c.dot(Vec2::new(p.pos.x, p.pos.y), r, col);
-    }
-    c.dot(m.spawn, 4.0, 19);
-    (w, h, c.px)
+    c
 }
 
 
-// ---------- PNG encoding ----------
 
 fn crc32(data: &[u8]) -> u32 {
     let mut c = 0xFFFF_FFFFu32;
@@ -261,7 +263,6 @@ impl Bits {
             self.n -= 8;
         }
     }
-    /// Huffman codes go MSB first.
     fn code(&mut self, code: u32, len: u32) {
         let mut r = 0;
         for i in 0..len {
@@ -284,11 +285,10 @@ const LEXT: [u32; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3
 const DBASE: [u32; 30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
 const DEXT: [u32; 30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
 
-/// zlib stream: one fixed-Huffman deflate block; matches only at distance 1 and `stride`.
 fn zlib(data: &[u8], stride: usize) -> Vec<u8> {
     let mut b = Bits { out: vec![0x78, 0x01], acc: 0, n: 0 };
-    b.put(1, 1); // final
-    b.put(1, 2); // fixed Huffman
+    b.put(1, 1);
+    b.put(1, 2);
     let mut i = 0;
     while i < data.len() {
         let mut best = (0usize, 0usize);
@@ -334,12 +334,10 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&crc32(&body).to_be_bytes());
 }
 
-/// Encode indexed pixels as a PNG file.
 pub fn encode_png(w: usize, h: usize, px: &[u8]) -> Vec<u8> {
     encode_png_with(w, h, px, PALETTE)
 }
 
-/// Encode indexed pixels with a palette of up to 256 colours.
 pub fn encode_png_with(w: usize, h: usize, px: &[u8], palette: &[[u8; 3]]) -> Vec<u8> {
     let mut raw = Vec::with_capacity((w + 1) * h);
     for row in px.chunks(w) {
@@ -358,7 +356,6 @@ pub fn encode_png_with(w: usize, h: usize, px: &[u8], palette: &[[u8; 3]]) -> Ve
     out
 }
 
-/// Encode RGB8 pixels (`w * h * 3` bytes, rows top to bottom) as a truecolour PNG.
 pub fn encode_png_rgb(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
     let mut raw = Vec::with_capacity((w * 3 + 1) * h);
     for row in rgb.chunks(w * 3) {
@@ -376,7 +373,6 @@ pub fn encode_png_rgb(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Render the map top-down as RGBA8 `(width, height, bytes)`, for showing in a UI.
 pub fn render_rgba(m: &MapData) -> (usize, usize, Vec<u8>) {
     let (w, h, px) = render(m);
     let mut out = Vec::with_capacity(w * h * 4);
@@ -387,7 +383,6 @@ pub fn render_rgba(m: &MapData) -> (usize, usize, Vec<u8>) {
     (w, h, out)
 }
 
-/// Render a map preview PNG.
 pub fn preview_png(m: &MapData) -> Vec<u8> {
     let (w, h, px) = render(m);
     encode_png(w, h, &px)

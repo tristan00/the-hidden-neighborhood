@@ -1,7 +1,3 @@
-//! Turns any `MapData` into merged static geometry: the whole neighbourhood is a handful of
-//! vertex-coloured meshes (four layers per 100 m chunk), not thousands of entities. A 600 m map
-//! therefore costs on the order of a hundred draw calls. Pure data in, pure data out (no ECS),
-//! so it is unit-tested without a window.
 
 use std::collections::BTreeMap;
 
@@ -14,60 +10,48 @@ pub use sim::map::vary;
 use sim::map::{dist_to_way, ASPHALT_TOP, DECK_SIZE, DECK_TOP, FENCE_TOP_HALF_WIDTH, KERB_HALF_WIDTH, KERB_TOP, PATH_EDGE_EXTRA, PATH_EDGE_TOP, PATH_TOP, PAVEMENT_TOP, RAIL_MIN_WIDTH, RAIL_TOP, STEP_HALF_ALONG, STEP_HALF_OUT, STEP_OUT, STEP_TOP};
 
 use crate::engine::look;
+use crate::surface::{self, Surface};
+use crate::vernacular;
 use crate::roof_dress::{self, Piece, PieceKind};
 use crate::geom::{signed_area, to_bevy, Geo};
 use crate::paint::{self, candy, grass, ink, mix, shade, sw, tone};
 
-/// Drawn heights of the grass layers, back to front: bare ground, park, yard, lawn patch, foreground
-/// patch. Millimetre steps keep them from z-fighting (the depth buffer is reversed-Z float) and all lie
-/// at or below `sim::map::GRASS_TOP`, the height feet rest at.
 const GROUND_Y: f32 = 0.0;
 const PARK_Y: f32 = 0.004;
 const YARD_Y: f32 = 0.008;
 const PATCH_Y: f32 = 0.012;
 const FOREGROUND_PATCH_Y: f32 = 0.016;
-/// Stone rim round a pond.
 const POND_RIM_Y: f32 = 0.015;
 const POND_Y: f32 = 0.03;
-/// Water decals sit this far above the surface they are on.
-const DECAL_LIFT: f32 = 0.004;
 
-/// Side of a culling chunk in metres.
 pub const CHUNK: f32 = 100.0;
 
-/// What a layer is drawn with (see `scene.rs`).
 #[derive(Default)]
 pub struct Layers {
-    /// Opaque, lit, vertex-coloured: walls, roofs, kerbs, fences, props. Casts shadows.
     pub solid: Geo,
-    /// Flat ground cover (lawns, roads, paths, road markings): receives shadows, casts none.
     pub flat: Geo,
-    /// Lit windows, porch lights, shop signs: bright at night, plain glass by day.
     pub lit: Geo,
-    /// Lamp bulbs.
     pub glow: Geo,
-    /// Ponds: glossy.
     pub water: Geo,
+    pub glass: Geo,
+    pub signs: Vec<crate::signs::SignFace>,
 }
 
 pub struct StaticWorld {
     pub ground: Geo,
     pub chunks: BTreeMap<(i32, i32), Layers>,
-    /// Streetlamp bulb positions (Bevy coordinates), for the pool of real point lights.
     pub lamps: Vec<Vec3>,
-    /// Soft pools of warm light on the ground under lamps, porch lights and windows. One additive
-    /// mesh for the whole map (one draw call); faded to nothing by day.
     pub pools: Geo,
+    pub signs: Vec<crate::signs::SignFace>,
 }
 
 impl StaticWorld {
-    /// Number of mesh entities `scene.rs` will spawn for this world (one draw call each).
     pub fn mesh_count(&self) -> usize {
         1 + usize::from(!self.pools.is_empty())
             + self
             .chunks
             .values()
-            .map(|l| [&l.solid, &l.flat, &l.lit, &l.glow, &l.water].iter().filter(|g| !g.is_empty()).count())
+            .map(|l| [&l.solid, &l.flat, &l.lit, &l.glow, &l.water, &l.glass].iter().filter(|g| !g.is_empty()).count())
             .sum::<usize>()
     }
 
@@ -77,13 +61,11 @@ impl StaticWorld {
             + self
                 .chunks
                 .values()
-                .map(|l| l.solid.triangles() + l.flat.triangles() + l.lit.triangles() + l.glow.triangles() + l.water.triangles())
+                .map(|l| l.solid.triangles() + l.flat.triangles() + l.lit.triangles() + l.glow.triangles() + l.water.triangles() + l.glass.triangles())
                 .sum::<usize>()
     }
 }
 
-/// Cheap deterministic hash for visual variety only (never touches the sim).
-/// A round pool of light on the ground: `alpha` at the centre, nothing at the rim.
 fn pool_disc(g: &mut Geo, c: Vec3, r: f32, col: (u8, u8, u8), alpha: f32) {
     let (rr, gg, bb) = (col.0 as f32 / 255.0, col.1 as f32 / 255.0, col.2 as f32 / 255.0);
     let mid = Color::srgba(rr, gg, bb, alpha);
@@ -97,7 +79,6 @@ fn pool_disc(g: &mut Geo, c: Vec3, r: f32, col: (u8, u8, u8), alpha: f32) {
     }
 }
 
-/// A warm wedge of light spilling from a lit window onto the ground outside it.
 fn window_spill(g: &mut Geo, base: Vec3, out: Vec3, along: Vec3, col: (u8, u8, u8), reach: f32, half: f32) {
     let (rr, gg, bb) = (col.0 as f32 / 255.0, col.1 as f32 / 255.0, col.2 as f32 / 255.0);
     let near = Color::srgba(rr, gg, bb, 0.30);
@@ -117,59 +98,54 @@ fn unit(h: u32) -> f32 {
 
 struct Chunks(BTreeMap<(i32, i32), Layers>);
 
+type ChunkMarks = BTreeMap<(i32, i32), ([usize; 6], usize)>;
+
 impl Chunks {
     fn at(&mut self, p: MapVec2) -> &mut Layers {
         let key = ((p.x / CHUNK).floor() as i32, (p.y / CHUNK).floor() as i32);
         self.0.entry(key).or_default()
     }
+
+    fn mark(&self) -> ChunkMarks {
+        self.0.iter().map(|(key, l)| (*key, ([l.solid.mark(), l.flat.mark(), l.lit.mark(), l.glow.mark(), l.water.mark(), l.glass.mark()], l.signs.len()))).collect()
+    }
+
+    fn finish(&mut self, marks: &ChunkMarks, map: &MapData, height: Option<f32>) {
+        if map.terrain.is_none() { return; }
+        for (key, l) in &mut self.0 {
+            let (starts, signs) = marks.get(key).copied().unwrap_or_default();
+            for (i, g) in [&mut l.solid, &mut l.flat, &mut l.lit, &mut l.glow, &mut l.water, &mut l.glass].into_iter().enumerate() {
+                if let Some(h) = height { g.translate_from(starts[i], h); }
+                else if i < 4 { g.drape_from(starts[i], map); }
+            }
+            for sign in &mut l.signs[signs..] {
+                let h = height.unwrap_or_else(|| map.ground_height(MapVec2::new(sign.corners[0].x, -sign.corners[0].z)));
+                for p in &mut sign.corners { p.y += h; }
+            }
+        }
+    }
 }
 
-fn centroid(poly: &[MapVec2]) -> MapVec2 {
+pub(crate) fn centroid(poly: &[MapVec2]) -> MapVec2 {
     let n = poly.len() as f32;
     MapVec2::new(poly.iter().map(|p| p.x).sum::<f32>() / n, poly.iter().map(|p| p.y).sum::<f32>() / n)
-}
-
-/// Whether a decal (puddle, patch) drawn over `pts` lies wholly on one kind of surface at one height,
-/// so it neither floats over a lower surface nor sinks into a higher one.
-fn decal_height(map: &MapData, pts: &[MapVec2]) -> Option<f32> {
-    let h = map.surface_height(pts[0]);
-    pts.iter().all(|p| (map.surface_height(*p) - h).abs() < 1e-4).then_some(h)
 }
 
 fn lerp2(a: MapVec2, b: MapVec2, t: f32) -> MapVec2 {
     MapVec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
 }
 
-/// Height of the parapet drawn round a flat roof, above the roof, and how far outside the wall it stands.
 pub const PARAPET_RISE: f32 = 0.35;
 pub const PARAPET_OUT: f32 = 0.03;
 
-/// The solid boxes drawn on top of building `idx` (its index in the map), as Bevy `(centre, size)`, axis aligned:
-/// chimneys, vents and rooftop units from the shared plan (`roof_dress`). A skylight is a flush pane, not a box.
-/// The camera keeps out of them too.
 pub fn roof_boxes(bd: &Building, idx: usize) -> Vec<(Vec3, Vec3)> {
     roof_dress::plan(bd, idx).pieces.iter().filter(|p| p.kind != PieceKind::Skylight).map(|p| (p.centre, p.size)).collect()
 }
 
-/// The plane faces of a pitched roof, as convex outlines in plan: two for a gable, four for a hip (two sides and two
-/// ends), one for a skillion.
 pub fn roof_faces(r: &sim::map::PitchedRoof) -> Vec<Vec<MapVec2>> {
-    let c = r.corners;
-    match r.form {
-        sim::map::RoofForm::Gable => {
-            let (r0, r1) = r.ridge_ends();
-            vec![vec![c[0], c[1], r1, r0], vec![r0, r1, c[2], c[3]]]
-        }
-        sim::map::RoofForm::Hip => {
-            let (h0, h1) = r.hip_ridge();
-            vec![vec![c[0], c[1], h1, h0], vec![h0, h1, c[2], c[3]], vec![c[3], c[0], h0], vec![c[1], c[2], h1]]
-        }
-        sim::map::RoofForm::Skillion => vec![vec![c[0], c[1], c[2], c[3]]],
-    }
+    r.faces()
 }
 
-/// Draw one roof piece into the solid layer. Colours are swatches: brick chimneys with a pale cap, grey vents and
-/// units with a lighter top, a skylight is a pale frame round glass.
 fn draw_piece(g: &mut Geo, p: &Piece) {
     let (c, sz) = (p.centre, p.size);
     let top = c.y + sz.y * 0.5;
@@ -205,20 +181,35 @@ fn draw_piece(g: &mut Geo, p: &Piece) {
     }
 }
 
+fn upper_walls(g: &mut Geo, b: &Building) {
+    let poly = &b.footprint;
+    let s = if signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
+    for i in 0..poly.len() {
+        let (a, e) = (poly[i], poly[(i + 1) % poly.len()]);
+        let (dx, dy) = (e.x - a.x, e.y - a.y);
+        let n = (dx.hypot(dy) / 0.4).ceil() as usize;
+        for k in 0..n {
+            let (p, q) = (lerp2(a, e, k as f32 / n as f32), lerp2(a, e, (k + 1) as f32 / n as f32));
+            let (hp, hq) = (sim::map::roof_height(b, p), sim::map::roof_height(b, q));
+            if hp.max(hq) > b.height + 0.02 {
+                g.quad(to_bevy(p, b.height), to_bevy(q, b.height), to_bevy(q, hq.max(b.height)), to_bevy(p, hp.max(b.height)), Vec3::new(dy * s, 0.0, dx * s));
+            }
+        }
+    }
+}
+
 fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &MapData) {
     let (roads, stores) = (&map.roads[..], map.stores_in(idx));
     let cen = centroid(&bd.footprint);
-    let seed = vary(cen.x, cen.y, 17 + idx as u32);
-    // Homes take the colour of what their walls are made of (brick reds and buffs, painted siding, render); other
-    // buildings keep the three families in a 14 m checker. Shops and restaurants take the light family.
-    // A home, or a building that is part of one (an extension keeps its house's walls), or any other building with
-    // masonry, timber or rendered walls (a brick block of flats is brick).
+    let seed = building_seed(cen, idx);
+    if bd.kind == BuildingKind::Greenhouse && bd.roof_faces.is_empty() {
+        greenhouse(c.at(cen), &bd.footprint, bd.height + bd.roof.rise_m);
+        return;
+    }
     let home = !matches!(bd.kind, BuildingKind::Shop | BuildingKind::Restaurant | BuildingKind::Shed) && matches!(bd.wall, WallKind::Brick | WallKind::Wood | WallKind::Plaster | WallKind::Stone);
-    let fam = match bd.kind {
-        BuildingKind::Shop | BuildingKind::Restaurant => 2,
-        _ => ((cen.x / 14.0).floor() as i64 + (cen.y / 14.0).floor() as i64 + (seed >> 12 & 1) as i64).rem_euclid(3) as u32,
-    };
-    let wall_c = if home { paint::facade(bd.wall, seed >> 14, unit(seed >> 3)) } else { paint::wall(fam, unit(seed >> 3)) };
+    let wall_c = bd.wall_colour.map(rgb3).or_else(|| vernacular::wall_colour(bd, map, seed >> 14)).unwrap_or_else(|| {
+        if home { paint::facade(bd.wall, &map.region, seed >> 14, unit(seed >> 3)) } else { paint::commercial(bd.wall, &map.region, seed >> 14, unit(seed >> 3)) }
+    });
     let dark = shade(wall_c, 0.78);
     let trim = tone(&look::PAVEMENT, 0.96);
     let poly = &bd.footprint;
@@ -226,25 +217,45 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &Ma
     let h = bd.height;
     let l = c.at(cen);
 
-    // Walls, with a darker plinth.
-    l.solid.colour(wall_c);
-    l.solid.walls(poly, 0.0, h);
-    l.solid.colour(dark);
-    l.solid.walls(&outset(poly, 0.04), 0.0, 0.5);
-    if home {
-        facade_detail(&mut l.solid, poly, h, bd.wall, wall_c, trim, seed);
+    let (wall_s, bond) = vernacular::wall(bd.wall, map);
+    let upper = vernacular::upper_wall(bd, map).map(|(kind, colour)| (vernacular::wall(kind, map), colour));
+    let split = if upper.is_some() { (h / bd.storey_count().max(1) as f32).max(2.6).min(h) } else { h };
+    l.solid.paint(wall_c, wall_s, bond);
+    l.solid.walls(poly, 0.0, split);
+    if let Some(((surface, variant), colour)) = upper {
+        l.solid.paint(colour, surface, variant);
+        l.solid.walls(poly, split, h);
     }
+    l.solid.paint(dark, if bd.wall == WallKind::Wood { Surface::Concrete } else { wall_s }, bond);
+    l.solid.walls(&outset(poly, 0.04), 0.0, 0.5);
 
-    // Roof.
     let plan = roof_dress::plan(bd, idx);
-    // A pitched roof takes the local roofing (any building); a flat one keeps the quiet variants.
-    let roof_c = if pitched_roof(bd).is_some() { paint::roof_for(&map.region, bd.roof.clay_tile, bd.roof.metal, seed >> 20, unit(seed >> 5)) } else { paint::roof_variant(plan.variant, unit(seed >> 5)) };
-    if let Some(roof) = pitched_roof(bd) {
-        l.solid.colour(roof_c);
+    let sloped = pitched_roof(bd).is_some() || !bd.roof_faces.is_empty() && bd.roof.shape != sim::map::RoofShape::Flat;
+    let roof_c = match bd.roof.colour {
+        Some(rgb) => paint::photo_roof(rgb),
+        None if sloped => paint::roof_for(&map.region, bd.roof.clay_tile, bd.roof.metal, seed >> 20, unit(seed >> 5)),
+        None => paint::flat_roof(plan.variant, unit(seed >> 5)),
+    };
+    let roof_s = if sloped { vernacular::pitched_roof(bd, map) } else { Surface::Membrane };
+    if !bd.roof_faces.is_empty() {
+        l.solid.paint(roof_c, roof_s, 0.0);
+        for face in bd.roof_faces.iter().chain(&bd.roof_completion) {
+            let points: Vec<_> = face.vertices.iter().map(|v| MapVec2::new(v[0], v[1])).collect();
+            let at = |p: MapVec2| to_bevy(p, face.vertices.iter().find(|v| (v[0] - p.x).abs() + (v[1] - p.y).abs() < 0.001).map_or(bd.height, |v| v[2]));
+            for [a, b, c] in crate::geom::triangulate(&points) {
+                let (a, b, c) = (at(a), at(b), at(c));
+                let n = (b - a).cross(c - a);
+                l.solid.tri(a, b, c, if n.y >= 0.0 { n } else { -n });
+            }
+        }
+        let ((surface, variant), colour) = upper.unwrap_or(((wall_s, bond), wall_c));
+        l.solid.paint(colour, surface, variant);
+        upper_walls(&mut l.solid, bd);
+    } else if let Some(roof) = pitched_roof(bd) {
+        l.solid.paint(roof_c, roof_s, 0.0);
         let over = outset(poly, sim::map::ROOF_OVERHANG);
         let rect = is_rectangle(poly) && bd.roof.shape == sim::map::RoofShape::Auto;
         for face in roof_faces(&roof) {
-            // Each face is one plane; cut it to the footprint (grown by the overhang) unless that is the rectangle itself.
             let part = if rect { face.clone() } else { crate::indoor::clip_convex(&over, &face) };
             if part.len() < 3 {
                 continue;
@@ -255,44 +266,18 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &Ma
                 let up = if n.y >= 0.0 { n } else { -n };
                 l.solid.tri(pa, pb, pc, up);
             }
-            if home {
-                // Courses of shingle or tile: a darker line along every contour of the face, so a roof reads as
-                // shingles or tiles and its slope reads from the lines closing up.
-                l.solid.colour(shade(roof_c, 0.78));
-                roof_courses(&mut l.solid, &part, &roof, 0.3);
-                l.solid.colour(roof_c);
-            }
+            l.solid.paint(roof_c, roof_s, 0.0);
         }
-        // Underside of the overhang, so the eaves are not see-through from below.
         l.solid.colour(dark);
         for [a, b2, c2] in crate::geom::triangulate(&over) {
             l.solid.tri(to_bevy(a, roof.eave), to_bevy(b2, roof.eave), to_bevy(c2, roof.eave), Vec3::NEG_Y);
         }
-        // Wall up to the roof wherever the roof rises above the wall top along a wall: gable ends, and the high side
-        // of a one-slope roof.
-        l.solid.colour(wall_c);
-        for i in 0..poly.len() {
-            let (a, b2) = (poly[i], poly[(i + 1) % poly.len()]);
-            let (dx, dy) = (b2.x - a.x, b2.y - a.y);
-            let len = (dx * dx + dy * dy).sqrt();
-            if len < 1e-3 {
-                continue;
-            }
-            let out = Vec3::new(dy * s, 0.0, dx * s);
-            let n = (len / 0.4).ceil() as usize;
-            for k in 0..n {
-                let (q0, q1) = (lerp2(a, b2, k as f32 / n as f32), lerp2(a, b2, (k + 1) as f32 / n as f32));
-                let (h0, h1) = (roof.height_at(q0), roof.height_at(q1));
-                if h0.max(h1) > h + 0.02 {
-                    l.solid.quad(to_bevy(q0, h), to_bevy(q1, h), to_bevy(q1, h1.max(h)), to_bevy(q0, h0.max(h)), out);
-                }
-            }
-        }
-        // A chimney or vent on the ridge.
+        let ((surface, variant), colour) = upper.unwrap_or(((wall_s, bond), wall_c));
+        l.solid.paint(colour, surface, variant);
+        upper_walls(&mut l.solid, bd);
         for piece in &plan.pieces {
             draw_piece(&mut l.solid, piece);
         }
-        // A cap on the eave line is the take-off edge of a pitched roof: the lightest band in the view.
         l.solid.colour(sw(&look::PAVEMENT));
         for i in 0..over.len() {
             let (e0, e1) = (over[i], over[(i + 1) % over.len()]);
@@ -303,9 +288,7 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &Ma
             }
         }
     } else {
-        // The flat roof is the quiet colour; its parapet is a PAVEMENT cap, 20 cm deep, so both take-off edges of an
-        // alley gap are the lightest thing in the view.
-        l.solid.colour(roof_c);
+        l.solid.paint(roof_c, Surface::Membrane, 0.0);
         l.solid.polygon(poly, h);
         l.solid.colour(tone(&look::PAVEMENT, 0.9));
         l.solid.walls(&outset(poly, PARAPET_OUT), h, h + PARAPET_RISE);
@@ -321,25 +304,24 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &Ma
             let m = MapVec2::new((a.x + b.x) * 0.5 + ox * (PARAPET_OUT - 0.1), (a.y + b.y) * 0.5 + oy * (PARAPET_OUT - 0.1));
             l.solid.cuboid(to_bevy(m, top - 0.01), Vec3::new(len + 0.2, 0.02, 0.2), dy.atan2(dx));
         }
-        // Chimneys, vents, rooftop units and skylights.
         for piece in &plan.pieces {
             draw_piece(&mut l.solid, piece);
         }
     }
 
-    // Outbuildings are not little houses: a shed is boarded, with a plank door and a small window; a garage has its
-    // garage door on the side that faces the road. Neither gets a house's windows or front door.
     if matches!(bd.kind, BuildingKind::Shed | BuildingKind::Garage) {
         outbuilding(c, bd, idx, roads, wall_c, trim, seed);
         return;
     }
-    // The door faces the nearest road (or the longest wall when there is none).
     let n = poly.len();
     let door_at = door_of(bd, roads);
     let door_edge = door_at.map(|d| d.edge);
+    let units = if stores.is_empty() { Vec::new() } else { shop_units(map, idx) };
 
-    // Windows and doors on every wall.
-    let storeys = ((h - 0.6) / 2.9).floor().max(1.0) as i32;
+    let fa = vernacular::facade(bd, map, wall_c, seed >> 2);
+    let (wall_s, bond) = vernacular::wall(bd.wall, map);
+    let flat_top = pitched_roof(bd).is_none();
+    let storeys = bd.storey_count() as i32;
     for i in 0..n {
         let (a, b) = (poly[i], poly[(i + 1) % n]);
         let (dx, dy) = (b.x - a.x, b.y - a.y);
@@ -351,92 +333,159 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &Ma
         let (ox, oy) = (uy * s, -ux * s);
         let yaw = uy.atan2(ux);
         let at = |d: f32, out: f32| MapVec2::new(a.x + ux * d + ox * out, a.y + uy * d + oy * out);
-        let cols = (len / 3.0).floor().max(1.0) as i32;
+        let cols = (len / fa.bay_w).floor().max(1.0) as i32;
         let is_door = Some(i) == door_edge;
-        // Where along this wall the door is (as `door_of` puts it, so the step and the people use the same spot).
         let door_s = door_at.filter(|_| is_door).map_or(len * 0.5, |dd| (dd.at.x - a.x) * ux + (dd.at.y - a.y) * uy);
-        // A garage door where a driveway meets this wall (and not over the front door).
         let garage = if home && h >= 2.5 { garage_span(map, a, b, (ox, oy)) } else { None }
             .filter(|&(g0, g1)| !(is_door && g0 < len * 0.5 + 0.9 && g1 > len * 0.5 - 0.9));
         if let Some((g0, g1)) = garage {
             garage_door(&mut c.at(cen).solid, &at, g0, g1, yaw, trim, seed);
         }
-        for k in 0..cols {
-            let mut d = len * (k as f32 + 0.5) / cols as f32;
-            // Beside an off-centre door, the ground-floor window moves into the wall's larger free part.
-            if is_door && (door_s - len * 0.5).abs() > 0.5 && (d - door_s).abs() < 1.6 {
-                let far = if door_s < len * 0.5 { (door_s + 0.6 + len - 0.3) * 0.5 } else { (0.3 + door_s - 0.6) * 0.5 };
-                d = far;
+        let mid = MapVec2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+        if let Some(band) = fa.string_course {
+            let l = c.at(cen);
+            l.solid.colour(band);
+            for row in 1..storeys {
+                let y = row as f32 * fa.storey_h;
+                if y < h - 0.5 {
+                    l.solid.cuboid(to_bevy(MapVec2::new(mid.x + ox * 0.04, mid.y + oy * 0.04), y), Vec3::new(len + 0.08, 0.16, 0.08), yaw);
+                }
             }
-            for row in 0..storeys {
-                let y = 1.7 + row as f32 * 2.9;
-                if y + 0.7 > h - 0.2 {
+        }
+        if let (Some(cornice), true) = (fa.cornice, flat_top) {
+            let l = c.at(cen);
+            l.solid.colour(cornice);
+            l.solid.cuboid(to_bevy(MapVec2::new(mid.x + ox * 0.14, mid.y + oy * 0.14), h - 0.12), Vec3::new(len + 0.3, 0.24, 0.28), yaw);
+            l.solid.cuboid(to_bevy(MapVec2::new(mid.x + ox * 0.06, mid.y + oy * 0.06), h - 0.4), Vec3::new(len + 0.12, 0.3, 0.12), yaw);
+        }
+        let mut openings = Vec::new();
+        if let Some(it) = map.interior_of(idx) {
+            let base = map.buildings[idx].base_m;
+            for w in &it.windows {
+                if sim::map::dist_seg(w.a, a, b) > 0.05 || sim::map::dist_seg(w.b, a, b) > 0.05 { continue; }
+                let mid = lerp2(w.a, w.b, 0.5);
+                let d = (mid.x - a.x) * ux + (mid.y - a.y) * uy;
+                let row = it.levels.iter().take(w.level as usize + 1).filter(|l| l.kind == sim::map::LevelKind::Storey).count().saturating_sub(1) as i32;
+                openings.push((row, d, (w.b.x - w.a.x).hypot(w.b.y - w.a.y), w.top_z - w.sill_z, (w.top_z + w.sill_z) * 0.5 - base));
+            }
+        } else {
+            for k in 0..cols { for row in 0..storeys {
+                openings.push((row, len * (k as f32 + 0.5) / cols as f32, fa.win_w.min(len * 0.6), fa.win_h, row as f32 * fa.storey_h + fa.sill0 + fa.win_h * 0.5));
+            } }
+        }
+        if home { for k in 0..cols {
+            if (2 * k + 1 - cols).abs() <= 1 { openings.push((storeys, len * (k as f32 + 0.5) / cols as f32, fa.win_w.min(0.95), fa.win_h.min(1.1), h + 0.9)); }
+        } }
+        for (row, d, ww, wh, y) in openings {
+                let limit = if row == storeys { [-0.5, 0.0, 0.5].into_iter().map(|s| sim::map::roof_height(bd, at(d + ww * s, -0.02))).fold(f32::INFINITY, f32::min) } else { h };
+                if y + wh * 0.5 > limit - 0.25 {
                     continue;
                 }
-                if is_door && row == 0 && (d - door_s).abs() < 1.1 {
+                if is_door && row == 0 && (d - door_s).abs() < ww * 0.5 + 0.7 {
                     continue;
                 }
                 if row == 0 && garage.is_some_and(|(g0, g1)| d > g0 - 0.7 && d < g1 + 0.7) {
                     continue;
                 }
+                if y < 4.2 && units.iter().any(|u| u.edge == i && (d - u.t).abs() < u.width * 0.5 + 0.6) {
+                    continue;
+                }
+                if map.buildings.iter().enumerate().any(|(bi, other)| bi != idx && other.base_m + other.height > map.buildings[idx].base_m + y && sim::map::point_in_polygon(at(d, 0.3), &other.footprint)) { continue; }
                 let sh = vary(a.x + d, a.y + y, 31 + idx as u32);
                 let lit = sh % 100 < 52;
-                let p = to_bevy(at(d, 0.03), y);
-                let (ww, wh) = (1.1_f32.min(len * 0.6), 1.2);
                 let l = c.at(cen);
-                if home {
-                    window_dress(&mut l.solid, &at, d, y, ww, wh, yaw, bd.wall, &map.region, trim, seed);
+                let rv = fa.reveal;
+                // The reveal: the wall returns around the opening, so the window sits back in the wall.
+                let ((surface, variant), colour) = upper.filter(|_| y >= split).unwrap_or(((wall_s, bond), wall_c));
+                l.solid.paint(shade(colour, 0.9), surface, variant);
+                for sgn in [-1.0f32, 1.0] {
+                    l.solid.cuboid(to_bevy(at(d + sgn * (ww * 0.5 + 0.06), rv * 0.5), y), Vec3::new(0.12, wh + 0.24, rv), yaw);
                 }
+                l.solid.cuboid(to_bevy(at(d, rv * 0.5), y + wh * 0.5 + 0.06), Vec3::new(ww + 0.24, 0.12, rv), yaw);
+                l.solid.cuboid(to_bevy(at(d, rv * 0.5), y - wh * 0.5 - 0.04), Vec3::new(ww + 0.24, 0.08, rv), yaw);
                 if lit {
-                    // Lit windows are always amber, never white or blue (the guide).
                     let col = match sh >> 8 & 3 {
                         0 => paint::raw(255, 190, 100),
                         _ => paint::raw(255, 210, 122),
                     };
                     l.lit.colour(col);
-                    l.lit.cuboid(p, Vec3::new(ww, wh, 0.08), yaw);
+                    l.lit.cuboid(to_bevy(at(d, 0.02), y), Vec3::new(ww, wh, 0.04), yaw);
                     if row == 0 {
                         let spill = (255, 196, 110);
                         let (out, along) = (Vec3::new(ox, 0.0, -oy), Vec3::new(ux, 0.0, -uy));
                         window_spill(pools, to_bevy(at(d, 0.05), 0.075), out, along, spill, 3.6, ww);
                     }
-                    l.solid.colour(mix(ink(), dark, 0.35));
-                    let out_p = to_bevy(at(d, 0.075), y);
-                    l.solid.cuboid(out_p, Vec3::new(0.06, wh, 0.05), yaw);
-                    l.solid.cuboid(out_p, Vec3::new(ww, 0.06, 0.05), yaw);
                 } else {
-                    // Unlit glass is a hole in the colour: WINDOW_GLASS, no frame.
                     l.solid.colour(sw(&look::WINDOW_GLASS));
-                    l.solid.cuboid(p, Vec3::new(ww, wh, 0.08), yaw);
+                    l.solid.cuboid(to_bevy(at(d, 0.02), y), Vec3::new(ww, wh, 0.04), yaw);
                 }
-                l.solid.colour(sw(&look::PAVEMENT));
-                l.solid.cuboid(to_bevy(at(d, 0.1), y - wh * 0.5 - 0.04), Vec3::new(ww + 0.3, 0.08, 0.2), yaw);
-            }
+                // The frame and its glazing bars.
+                let fw = 0.06;
+                l.solid.colour(fa.frame);
+                for sgn in [-1.0f32, 1.0] {
+                    l.solid.cuboid(to_bevy(at(d + sgn * (ww * 0.5 - fw * 0.5), 0.05), y), Vec3::new(fw, wh, 0.06), yaw);
+                    l.solid.cuboid(to_bevy(at(d, 0.05), y + sgn * (wh * 0.5 - fw * 0.5)), Vec3::new(ww, fw, 0.06), yaw);
+                }
+                let (pc, pr) = if wh < 0.9 { (1, 1) } else { fa.panes };
+                for q in 1..pc {
+                    let x = d - ww * 0.5 + ww * q as f32 / pc as f32;
+                    l.solid.cuboid(to_bevy(at(x, 0.05), y), Vec3::new(0.03, wh, 0.04), yaw);
+                }
+                for q in 1..pr {
+                    let yy = y - wh * 0.5 + wh * q as f32 / pr as f32;
+                    let thick = if pr == 2 { 0.07 } else { 0.03 };
+                    l.solid.cuboid(to_bevy(at(d, 0.05), yy), Vec3::new(ww, thick, 0.04), yaw);
+                }
+                if let Some(lc) = fa.lintel {
+                    l.solid.colour(lc);
+                    l.solid.cuboid(to_bevy(at(d, rv + 0.015), y + wh * 0.5 + 0.13), Vec3::new(ww + 0.34, 0.2, 0.05), yaw);
+                }
+                if let Some(sc) = fa.sill {
+                    l.solid.colour(sc);
+                    l.solid.cuboid(to_bevy(at(d, rv + 0.05), y - wh * 0.5 - 0.05), Vec3::new(ww + 0.22, 0.07, 0.14), yaw);
+                }
+                if fa.shutters && ww <= 1.4 {
+                    let shutter = pick(&[candy(60, 87, 67), candy(54, 64, 78), candy(112, 55, 43), candy(80, 91, 81)], seed >> 24);
+                    l.solid.paint(shutter, Surface::Boards, 0.0);
+                    for sgn in [-1.0f32, 1.0] {
+                        let center = d + sgn * (ww * 0.5 + 0.34);
+                        l.solid.cuboid(to_bevy(at(center, rv + 0.02), y), Vec3::new(0.44, wh + 0.1, 0.04), yaw);
+                        l.solid.colour(shade(shutter, 0.72));
+                        for rail in [-0.38, 0.38] {
+                            l.solid.cuboid(to_bevy(at(center, rv + 0.05), y + wh * rail), Vec3::new(0.4, 0.055, 0.025), yaw);
+                        }
+                        l.solid.paint(shutter, Surface::Boards, 0.0);
+                    }
+                }
         }
         if is_door {
             let d = door_s;
             let l = c.at(cen);
-            let door = pick(&[(214, 84, 104), (92, 120, 206), (64, 170, 120), (236, 170, 70), (140, 100, 206)], seed >> 6);
-            l.solid.colour(candy(door.0, door.1, door.2));
-            l.solid.cuboid(to_bevy(at(d, 0.05), 1.0), Vec3::new(1.0, 2.0, 0.12), yaw);
+            let shop_here = !units.is_empty() || matches!(bd.kind, BuildingKind::Shop | BuildingKind::Restaurant) || !stores.is_empty();
+            if !shop_here {
+                let door = pick(&[(236, 234, 228), (120, 82, 56), (34, 34, 38), (40, 56, 92), (120, 36, 40), (96, 112, 92), (150, 112, 76), (236, 234, 228)], seed >> 6);
+                l.solid.colour(candy(door.0, door.1, door.2));
+                l.solid.cuboid(to_bevy(at(d, 0.05), 1.0), Vec3::new(1.0, 2.0, 0.12), yaw);
+            }
             l.solid.colour(sw(&look::PAVEMENT));
             l.solid.cuboid(
                 to_bevy(at(d, STEP_OUT), STEP_TOP * 0.5),
                 Vec3::new(STEP_HALF_ALONG * 2.0, STEP_TOP, STEP_HALF_OUT * 2.0),
                 yaw,
             );
-            // Porch light: warm, always on at night.
             l.lit.colour(look::WINDOW_GLOW.colour());
             l.lit.cuboid(to_bevy(at(d + 0.95, 0.12), 2.35), Vec3::new(0.2, 0.3, 0.16), yaw);
             pool_disc(pools, to_bevy(at(d + 0.95, 1.2), 0.072), 2.6, (255, 190, 100), 0.5);
-            if matches!(bd.kind, BuildingKind::Shop | BuildingKind::Restaurant) || !stores.is_empty() {
-                storefront(l, pools, stores, seed, &at, d, len, h, yaw, (ox, oy), (ux, uy));
+            let look = shop_look(map, bd);
+            if !units.is_empty() {
+                shopfronts(l, &units, seed, look);
+            } else if matches!(bd.kind, BuildingKind::Shop | BuildingKind::Restaurant) || !stores.is_empty() {
+                storefront(l, stores, seed, &at, d, len, h, (ux, uy), (ox, oy), look);
             }
         }
     }
 }
 
-/// A shed's boards, door and window, or a garage's door, on the walls of `bd` (whose walls and roof are drawn).
 fn outbuilding(c: &mut Chunks, bd: &Building, idx: usize, roads: &[Way], wall_c: Color, trim: Color, seed: u32) {
     let poly = &bd.footprint;
     let cen = centroid(poly);
@@ -444,7 +493,6 @@ fn outbuilding(c: &mut Chunks, bd: &Building, idx: usize, roads: &[Way], wall_c:
     let g = &mut l.solid;
     let s = if signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
     let n = poly.len();
-    // The front: the wall nearest a road for a garage; for a shed, the longest wall.
     let front = if bd.kind == BuildingKind::Garage {
         door_of(bd, roads).map(|d| d.edge)
     } else {
@@ -466,7 +514,6 @@ fn outbuilding(c: &mut Chunks, bd: &Building, idx: usize, roads: &[Way], wall_c:
         let yaw = uy.atan2(ux);
         let at = |d: f32, out: f32| MapVec2::new(a.x + ux * d + ox * out, a.y + uy * d + oy * out);
         if bd.kind == BuildingKind::Shed {
-            // Vertical boards.
             g.colour(shade(wall_c, 0.82));
             let k = (len / 0.15) as i32;
             for j in 1..k {
@@ -480,7 +527,6 @@ fn outbuilding(c: &mut Chunks, bd: &Building, idx: usize, roads: &[Way], wall_c:
             let w = if len >= 5.6 { 4.9 } else { (len - 0.4).min(2.7) };
             garage_door(g, &at, len * 0.5 - w * 0.5, len * 0.5 + w * 0.5, yaw, trim, seed);
         } else if bd.kind == BuildingKind::Shed {
-            // A plank door off-centre and a small four-pane window.
             let dd = len * 0.3;
             g.colour(shade(wall_c, 0.7));
             g.cuboid(to_bevy(at(dd, 0.03), 0.95), Vec3::new(0.8, 1.9_f32.min(h - 0.1), 0.04), yaw);
@@ -497,125 +543,9 @@ fn outbuilding(c: &mut Chunks, bd: &Building, idx: usize, roads: &[Way], wall_c:
     let _ = idx;
 }
 
-/// Thin strips along the contours of one planar roof face (`part`, in plan) every `step` metres of height.
-fn roof_courses(g: &mut Geo, part: &[MapVec2], roof: &sim::map::PitchedRoof, step: f32) {
-    let hs: Vec<f32> = part.iter().map(|p| roof.height_at(*p)).collect();
-    let (lo, hi) = hs.iter().fold((f32::MAX, f32::MIN), |(a, b), &h| (a.min(h), b.max(h)));
-    if hi - lo < 0.3 {
-        return;
-    }
-    let n = part.len();
-    let mut z = lo + step * 0.6;
-    while z < hi - 0.08 {
-        let mut pts = Vec::new();
-        for i in 0..n {
-            let (h0, h1) = (hs[i], hs[(i + 1) % n]);
-            if (h0 - z) * (h1 - z) < 0.0 {
-                let t = (z - h0) / (h1 - h0);
-                pts.push(lerp2(part[i], part[(i + 1) % n], t));
-            }
-        }
-        if pts.len() >= 2 {
-            let (a, b) = (pts[0], pts[1]);
-            let len = (b.x - a.x).hypot(b.y - a.y);
-            if len > 0.3 {
-                g.cuboid(to_bevy(lerp2(a, b, 0.5), z + 0.02), Vec3::new(len - 0.1, 0.035, 0.06), (b.y - a.y).atan2(b.x - a.x));
-            }
-        }
-        z += step;
-    }
-}
 
-/// Surface detail that says what a home's walls are made of, in colour and thin strips (no texture): brick gets pale
-/// mortar courses, lap siding a shadow line under every board and pale corner boards, stone a few odd-toned blocks.
-/// Render stays smooth.
-fn facade_detail(g: &mut Geo, poly: &[MapVec2], h: f32, wall: WallKind, wall_c: Color, trim: Color, seed: u32) {
-    let s = if signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
-    let n = poly.len();
-    for i in 0..n {
-        let (a, b) = (poly[i], poly[(i + 1) % n]);
-        let len = (b.x - a.x).hypot(b.y - a.y);
-        if len < 0.5 {
-            continue;
-        }
-        let (ux, uy) = ((b.x - a.x) / len, (b.y - a.y) / len);
-        let (ox, oy) = (uy * s, -ux * s);
-        let yaw = uy.atan2(ux);
-        let mid = |out: f32| MapVec2::new((a.x + b.x) * 0.5 + ox * out, (a.y + b.y) * 0.5 + oy * out);
-        match wall {
-            WallKind::Wood => {
-                g.colour(shade(wall_c, 0.8));
-                let mut y = 0.62;
-                while y < h - 0.1 {
-                    g.cuboid(to_bevy(mid(0.012), y), Vec3::new(len, 0.025, 0.024), yaw);
-                    y += 0.24;
-                }
-                // Corner board at the start of every wall.
-                g.colour(trim);
-                g.cuboid(to_bevy(MapVec2::new(a.x + ox * 0.03 + ux * 0.07, a.y + oy * 0.03 + uy * 0.07), h * 0.5), Vec3::new(0.14, h, 0.06), yaw);
-            }
-            WallKind::Brick => {
-                // Close, faint mortar courses (flat strips just off the face: two triangles each), so the wall reads as
-                // brick and not as boards, over a darker plinth of engineering brick at the foot.
-                let out = Vec3::new(ox, 0.0, -oy);
-                let at = |t: f32, y: f32, off: f32| to_bevy(MapVec2::new(a.x + ux * t + ox * off, a.y + uy * t + oy * off), y);
-                g.colour(shade(wall_c, 0.78));
-                g.quad(at(0.0, 0.0, 0.012), at(len, 0.0, 0.012), at(len, 0.42, 0.012), at(0.0, 0.42, 0.012), out);
-                g.colour(mix(wall_c, trim, 0.2));
-                let mut y = 0.5;
-                while y < h - 0.12 {
-                    g.quad(at(0.0, y, 0.008), at(len, y, 0.008), at(len, y + 0.022, 0.008), at(0.0, y + 0.022, 0.008), out);
-                    y += 0.2;
-                }
-            }
-            WallKind::Stone => {
-                for k in 0..((len * h / 3.0) as u32).min(14) {
-                    let hv = vary(a.x + k as f32, a.y + i as f32, seed);
-                    let (d, y) = (unit(hv) * len, 0.6 + unit(hv >> 8) * (h - 1.0).max(0.1));
-                    g.colour(mix(wall_c, if hv >> 16 & 1 == 0 { trim } else { shade(wall_c, 0.8) }, 0.3));
-                    let p = MapVec2::new(a.x + ux * d + ox * 0.01, a.y + uy * d + oy * 0.01);
-                    g.cuboid(to_bevy(p, y), Vec3::new(0.5 + unit(hv >> 4) * 0.4, 0.28, 0.02), yaw);
-                }
-            }
-            _ => {}
-        }
-    }
-}
 
-/// A home's window surround: a pale frame (brick gets a darker header course above it) and, on some houses, a pair of
-/// shutters in a strong colour (dark greens and blues in North America, pastels on the Continent).
-#[allow(clippy::too_many_arguments)]
-fn window_dress(g: &mut Geo, at: &dyn Fn(f32, f32) -> MapVec2, d: f32, y: f32, ww: f32, wh: f32, yaw: f32, wall: WallKind, region: &str, trim: Color, seed: u32) {
-    g.colour(trim);
-    g.cuboid(to_bevy(at(d, 0.025), y), Vec3::new(ww + 0.18, wh + 0.18, 0.05), yaw);
-    if wall == WallKind::Brick {
-        g.colour(mix(trim, tone(&look::WALL_CORAL, 0.55), 0.7));
-        g.cuboid(to_bevy(at(d, 0.03), y + wh * 0.5 + 0.17), Vec3::new(ww + 0.3, 0.16, 0.06), yaw);
-    }
-    let shutters = match region {
-        "na_east" => seed >> 22 & 3 == 0,
-        "na_west" => seed >> 22 & 7 == 0,
-        "europe_central" => wall == WallKind::Plaster && seed >> 22 & 1 == 0,
-        _ => false,
-    };
-    if shutters && ww >= 0.9 {
-        let col = if region == "europe_central" {
-            pick(&[candy(120, 160, 200), candy(130, 180, 150), candy(190, 170, 220), candy(230, 220, 200)], seed >> 24)
-        } else {
-            pick(
-                &[mix(ink(), tone(&look::GRASS_SHADE, 0.5), 0.5), mix(ink(), tone(&look::WALL_PERIWINKLE, 0.5), 0.45), shade(tone(&look::WALL_CORAL, 0.45), 1.0), mix(ink(), tone(&look::ROAD, 0.5), 0.4)],
-                seed >> 24,
-            )
-        };
-        g.colour(col);
-        for sgn in [-1.0f32, 1.0] {
-            g.cuboid(to_bevy(at(d + sgn * (ww * 0.5 + 0.3), 0.04), y), Vec3::new(0.42, wh + 0.1, 0.04), yaw);
-        }
-    }
-}
 
-/// Where along wall `a`-`b` (outward normal `out`) a driveway meets it wide enough for a garage door: the run of the
-/// wall with driveway paving just outside it, as (start, end) metres from `a`, at least 2.4 m and at most 5.4 m.
 fn garage_span(map: &MapData, a: MapVec2, b: MapVec2, out: (f32, f32)) -> Option<(f32, f32)> {
     let len = (b.x - a.x).hypot(b.y - a.y);
     if len < 3.0 {
@@ -662,14 +592,11 @@ fn garage_span(map: &MapData, a: MapVec2, b: MapVec2, out: (f32, f32)) -> Option
     if w < 2.4 {
         return None;
     }
-    // One door for one car (2.7 m) or two (4.9 m), centred on the paving.
     let door = if w >= 4.6 { 4.9f32.min(w + 0.3) } else { 2.7f32.min(w + 0.3) };
     let m = (best.0 + best.1) * 0.5;
     Some(((m - door * 0.5).max(0.25), (m + door * 0.5).min(len - 0.25)))
 }
 
-/// A sectional garage door from `g0` to `g1` along the wall: a pale panelled door under a trim surround, with the
-/// panel seams as darker lines and a row of small windows along the top.
 fn garage_door(g: &mut Geo, at: &dyn Fn(f32, f32) -> MapVec2, g0: f32, g1: f32, yaw: f32, trim: Color, seed: u32) {
     let (w, hh) = (g1 - g0, 2.15);
     let m = (g0 + g1) * 0.5;
@@ -690,128 +617,421 @@ fn garage_door(g: &mut Geo, at: &dyn Fn(f32, f32) -> MapVec2, g0: f32, g1: f32, 
     }
 }
 
-/// Overhead wires between neighbouring utility poles: each pole is strung to its two nearest within 48 m, three
-/// sagging lines from the cross-arm insulators. High overhead, so nothing on the ground meets them.
+fn road_axis(map: &MapData, p: MapVec2) -> Option<(usize, MapVec2, MapVec2)> {
+    map.roads.iter().enumerate().flat_map(|(i, road)| road.points.windows(2).filter_map(move |s| {
+        let (dx, dy) = (s[1].x - s[0].x, s[1].y - s[0].y);
+        let len = dx.hypot(dy);
+        if len < 0.01 { return None; }
+        let dir = MapVec2::new(dx / len, dy / len);
+        let t = ((p.x - s[0].x) * dir.x + (p.y - s[0].y) * dir.y).clamp(0.0, len);
+        let on = MapVec2::new(s[0].x + dir.x * t, s[0].y + dir.y * t);
+        Some((i, on, dir))
+    })).min_by(|a, b| (p.x - a.1.x).hypot(p.y - a.1.y).total_cmp(&(p.x - b.1.x).hypot(p.y - b.1.y)))
+}
+
 fn overhead_wires(c: &mut Chunks, map: &MapData) {
-    let poles: Vec<MapVec2> = map.props.iter().filter(|p| p.kind == PropKind::UtilityPole).map(|p| p.pos).collect();
-    let mut pairs: Vec<(usize, usize)> = Vec::new();
-    for (i, a) in poles.iter().enumerate() {
-        let mut near: Vec<(f32, usize)> = poles.iter().enumerate().filter(|(j, _)| *j != i).map(|(j, b)| ((b.x - a.x).hypot(b.y - a.y), j)).filter(|(d, _)| *d < 48.0).collect();
-        near.sort_by(|x, y| x.0.total_cmp(&y.0));
-        for &(_, j) in near.iter().take(2) {
-            let pr = (i.min(j), i.max(j));
-            if !pairs.contains(&pr) {
-                pairs.push(pr);
-            }
+    let poles: Vec<_> = map.props.iter().enumerate().filter(|(_, p)| p.kind == PropKind::UtilityPole).map(|(i, p)| (i, p.pos)).collect();
+    let axes: Vec<_> = poles.iter().map(|(_, p)| road_axis(map, *p)).collect();
+    let height = |i: usize| map.fixture_details.iter().find(|d| d.prop == poles[i].0 as u32).and_then(|d| d.height_m).unwrap_or(9.0).clamp(3.0, 25.0) - 0.4;
+    let mut pairs = std::collections::BTreeSet::new();
+    for (i, (_, a)) in poles.iter().enumerate() {
+        let Some((road, on, dir)) = axes[i] else { continue; };
+        let side_a = (a.x - on.x) * -dir.y + (a.y - on.y) * dir.x;
+        for sign in [-1.0, 1.0] {
+            let next = poles.iter().enumerate().filter_map(|(j, (_, b))| {
+                let (other, near, _) = axes[j]?;
+                let len = (b.x - a.x).hypot(b.y - a.y);
+                let along = (b.x - a.x) * dir.x + (b.y - a.y) * dir.y;
+                let side_b = (b.x - near.x) * -dir.y + (b.y - near.y) * dir.x;
+                let same = road == other || map.roads[road].name.is_some() && map.roads[road].name == map.roads[other].name;
+                if i == j || !same || !(5.0..48.0).contains(&len) || along * sign < len * 0.75 || side_a * side_b < -0.5 { return None; }
+                let clear = (1..6).all(|k| {
+                    let t = k as f32 / 6.0;
+                    let p = lerp2(*a, *b, t);
+                    let z = map.ground_height(*a) * (1.0 - t) + map.ground_height(*b) * t + height(i) * (1.0 - t) + height(j) * t - 0.6;
+                    dist_to_way(p, &map.roads[road]) <= map.roads[road].outer_half() + 4.0 && !map.buildings.iter().any(|b| inside_poly(p, &b.footprint) && sim::map::roof_height(b, p) > z - 0.2)
+                });
+                clear.then_some((len, j))
+            }).min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, j)) = next { pairs.insert((i.min(j), i.max(j))); }
         }
     }
     let wire = mix(ink(), tone(&look::ROAD, 0.5), 0.3);
     for (i, j) in pairs {
-        let (a, b) = (poles[i], poles[j]);
+        let (a, b) = (poles[i].1, poles[j].1);
         let l = c.at(lerp2(a, b, 0.5));
         l.solid.colour(wire);
         let len = (b.x - a.x).hypot(b.y - a.y).max(0.1);
         let side = MapVec2::new(-(b.y - a.y) / len, (b.x - a.x) / len);
         for k in [-0.95f32, 0.0, 0.95] {
-            let off = |p: MapVec2| MapVec2::new(p.x + side.x * k * 0.3, p.y + side.y * k * 0.3);
+            let off = |p: MapVec2| MapVec2::new(p.x + side.x * k, p.y + side.y * k);
             let n = 6;
             let pt = |t: f32| {
                 let q = lerp2(off(a), off(b), t);
-                to_bevy(q, 8.6 - 4.0 * t * (1.0 - t) * (0.25 + len * 0.006))
+                to_bevy(q, (map.ground_height(a) + height(i)) * (1.0 - t) + (map.ground_height(b) + height(j)) * t - 4.0 * t * (1.0 - t) * (0.25 + len * 0.006))
             };
             for s in 0..n {
                 let (p0, p1) = (pt(s as f32 / n as f32), pt((s + 1) as f32 / n as f32));
-                let m = (p0 + p1) * 0.5;
                 let d = p1 - p0;
-                let yaw = (-d.z).atan2(d.x);
-                let pitch = d.y.atan2(d.x.hypot(d.z));
-                let rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(pitch);
-                let mut g = Geo::default();
-                g.colour(wire);
-                g.cuboid(Vec3::ZERO, Vec3::new(d.length(), 0.025, 0.025), 0.0);
-                l.solid.append_transformed(&g, &Transform::from_translation(m).with_rotation(rot));
+                l.solid.taper(p0, d.normalize_or_zero(), d.length(), 0.008, 0.008, 5);
             }
         }
     }
 }
 
-/// The game's own sign colours (never a brand's): a store's sign takes one picked by its brand (or name), so every
-/// branch of a chain looks alike and two chains usually differ.
-const SIGN_COLOURS: [(u8, u8, u8); 8] = [(255, 120, 140), (110, 220, 210), (255, 205, 110), (150, 170, 255), (190, 140, 255), (120, 230, 150), (255, 160, 90), (240, 240, 255)];
 
-fn name_hash(s: &str) -> u32 {
-    s.bytes().fold(2166136261u32, |h, b| (h ^ b.to_ascii_lowercase() as u32).wrapping_mul(16777619))
-}
 
-/// A store's front on the door wall: a lit sign (its colour from the brand), a glass shopfront either side of the
-/// door for stores that sell things, an awning over the door for food places, and the store's category told by
-/// a small emblem on the sign (a cup, a cross, a basket...). One sign per store, side by side for a strip of shops.
 #[allow(clippy::too_many_arguments)]
-fn storefront(l: &mut Layers, pools: &mut Geo, stores: &[sim::map::Store], seed: u32, at: &dyn Fn(f32, f32) -> MapVec2, d: f32, len: f32, h: f32, yaw: f32, (ox, oy): (f32, f32), (ux, uy): (f32, f32)) {
+pub(crate) fn big_store(stores: &[sim::map::Store], len: f32) -> bool {
     use sim::map::StoreCategory as C;
-    let sign_y = (h - 0.6).min(3.3).max(2.4);
+    len >= 24.0 && stores.iter().any(|s| matches!(s.category, C::Supermarket | C::Department | C::Hardware | C::Furniture | C::Electronics | C::Sports))
+}
+
+pub(crate) fn sign_slots(stores: &[sim::map::Store], len: f32, h: f32) -> (f32, f32, f32, f32) {
     let n = stores.len().clamp(1, 6);
-    let width = (len * 0.85).min(4.0 * n as f32);
-    let each = width / n as f32;
-    for k in 0..n {
-        let st = stores.get(k);
-        let key = st.map_or(String::new(), |s| if s.brand.is_empty() { s.name.clone() } else { s.brand.clone() });
-        let col = if key.is_empty() { pick(&SIGN_COLOURS, seed >> 3) } else { SIGN_COLOURS[(name_hash(&key) % SIGN_COLOURS.len() as u32) as usize] };
-        let x = d - width * 0.5 + each * (k as f32 + 0.5);
-        l.lit.colour(paint::raw(col.0, col.1, col.2));
-        l.lit.cuboid(to_bevy(at(x, 0.1), sign_y), Vec3::new(each * 0.9, 0.6, 0.12), yaw);
-        // The emblem: a pale shape on the sign, by category.
-        let cat = st.map_or(C::Other, |s| s.category);
-        l.solid.colour(sw(&look::PAVEMENT));
-        let e = to_bevy(at(x - each * 0.3, 0.17), sign_y);
-        match cat {
-            C::Cafe | C::Bakery | C::IceCream => l.solid.taper(e - Vec3::Y * 0.15, Vec3::Y, 0.28, 0.1, 0.13, 6),
-            C::Pharmacy => {
-                l.solid.cuboid(e, Vec3::new(0.32, 0.1, 0.03), yaw);
-                l.solid.cuboid(e, Vec3::new(0.1, 0.32, 0.03), yaw);
-            }
-            C::Supermarket | C::Convenience => {
-                l.solid.cuboid(e - Vec3::Y * 0.05, Vec3::new(0.32, 0.2, 0.03), yaw);
-                l.solid.cuboid(e + Vec3::Y * 0.12, Vec3::new(0.26, 0.04, 0.03), yaw);
-            }
-            C::FastFood | C::Restaurant | C::Bar => l.solid.blob(e, Vec3::new(0.17, 0.12, 0.05), 6),
-            _ => l.solid.cuboid(e, Vec3::new(0.22, 0.22, 0.03), yaw + 0.785),
-        }
+    if big_store(stores, len) {
+        let width = (len * 0.55).min(18.0 * n as f32);
+        (width, width / n as f32, (h - 1.0).max(3.2), 1.5)
+    } else {
+        let width = (len * 0.85).min(4.0 * n as f32);
+        (width, width / n as f32, (h - 0.6).min(3.3).max(2.4), 0.6)
     }
-    let cats: Vec<C> = stores.iter().map(|s| s.category).collect();
-    let food = cats.iter().any(|c| c.serves_food());
-    let shopfront = cats.is_empty() || cats.iter().any(|c| !c.serves_food() && *c != C::Bank);
-    if shopfront {
-        // Big panes either side of the door, low sills: a shop window.
-        l.solid.colour(sw(&look::WINDOW_GLASS));
+}
+
+const SHOP_UNIT_M: f32 = 8.0;
+
+#[derive(Clone, Debug)]
+pub(crate) struct ShopUnit {
+    pub store: sim::map::Store,
+    pub edge: usize,
+    pub t: f32,
+    pub centre: MapVec2,
+    pub along: MapVec2,
+    pub out: MapVec2,
+    pub width: f32,
+    pub sign_y: f32,
+    pub anchor: bool,
+}
+
+pub(crate) fn building_seed(cen: MapVec2, idx: usize) -> u32 {
+    vary(cen.x, cen.y, 17 + idx as u32)
+}
+
+pub(crate) fn shop_units(map: &MapData, bi: usize) -> Vec<ShopUnit> {
+    let b = &map.buildings[bi];
+    let stores = anchor_first(map.stores_in(bi));
+    if stores.is_empty() {
+        return Vec::new();
+    }
+    let Some(door) = door_of(b, &map.roads) else { return Vec::new() };
+    let poly = &b.footprint;
+    let n = poly.len();
+    let s = if signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
+    let wall = |e: usize| {
+        let (a, c) = (poly[e], poly[(e + 1) % n]);
+        let len = (c.x - a.x).hypot(c.y - a.y).max(1e-3);
+        let u = MapVec2::new((c.x - a.x) / len, (c.y - a.y) / len);
+        (a, u, MapVec2::new(u.y * s, -u.x * s), len)
+    };
+    let open = |e: usize| {
+        let (a, u, o, len) = wall(e);
+        let m = MapVec2::new(a.x + u.x * len * 0.5 + o.x * 3.0, a.y + u.y * len * 0.5 + o.y * 3.0);
+        !map.buildings.iter().enumerate().any(|(j, ob)| j != bi && sim::map::point_in_polygon(m, &ob.footprint))
+    };
+    let small_y = (b.height - 0.6).min(3.3).max(2.4);
+    let mut slots: Vec<(usize, f32, f32, bool)> = Vec::new();
+    let (_, du, _, dlen) = wall(door.edge);
+    let t0 = ((door.at.x - poly[door.edge].x) * du.x + (door.at.y - poly[door.edge].y) * du.y).clamp(0.0, dlen);
+    let big = big_store(&stores, dlen);
+    let mut spans: Vec<(usize, f32, f32, f32)> = Vec::new();
+    if big {
+        let aw = (dlen * 0.45).clamp(16.0, 40.0).min(dlen - 1.0);
+        let c = t0.clamp(aw * 0.5 + 0.5, dlen - aw * 0.5 - 0.5);
+        slots.push((door.edge, c, aw, true));
+        spans.push((door.edge, 0.5, c - aw * 0.5 - 0.5, c));
+        spans.push((door.edge, c + aw * 0.5 + 0.5, dlen - 0.5, c));
+    } else {
+        spans.push((door.edge, 0.5, dlen - 0.5, t0));
+    }
+    let mut others: Vec<usize> = (0..n).filter(|&e| e != door.edge && wall(e).3 >= 7.0 && open(e)).collect();
+    others.sort_by(|&x, &y| wall(y).3.total_cmp(&wall(x).3));
+    for e in others {
+        let len = wall(e).3;
+        spans.push((e, 0.5, len - 0.5, len * 0.5));
+    }
+    for (e, lo, hi, centre) in spans {
+        let span = hi - lo;
+        let k = (span / SHOP_UNIT_M).floor() as usize;
+        if k == 0 {
+            continue;
+        }
+        let w = span / k as f32;
+        let mut here: Vec<(usize, f32, f32, bool)> = (0..k).map(|i| (e, lo + w * (i as f32 + 0.5), w, false)).collect();
+        here.sort_by(|x, y| (x.1 - centre).abs().total_cmp(&(y.1 - centre).abs()));
+        slots.extend(here);
+    }
+    stores
+        .into_iter()
+        .zip(slots)
+        .map(|(store, (e, t, width, anchor))| {
+            let (a, u, o, _) = wall(e);
+            ShopUnit {
+                store,
+                edge: e,
+                t,
+                centre: MapVec2::new(a.x + u.x * t, a.y + u.y * t),
+                along: u,
+                out: o,
+                width,
+                sign_y: if anchor { (b.height - 1.0).max(3.2) } else { small_y },
+                anchor,
+            }
+        })
+        .collect()
+}
+
+/// How a place paints and dresses its shops.
+#[derive(Clone, Copy)]
+pub(crate) struct ShopLook {
+    /// Hanging blade signs on cafés, pubs and bakeries (Britain and continental Europe).
+    blade_signs: bool,
+    /// Traditional fronts: pilasters, a fascia with a cornice, a stall riser and a mullioned window.
+    traditional: bool,
+}
+
+pub(crate) fn shop_look(map: &MapData, b: &Building) -> ShopLook {
+    let c = vernacular::country(map);
+    let old = vernacular::era(b, map) == vernacular::Era::Historic;
+    ShopLook { blade_signs: matches!(c, "GB" | "IE" | "NL" | "BE" | "DE" | "AT" | "FR" | "CH"), traditional: old }
+}
+
+/// The colours a store's fascia is painted: its brand's where the data knows it, else a sign-writer's paint chosen by
+/// its name; letters in a colour that reads on it.
+fn fascia_paint(st: Option<&sim::map::Store>) -> ([u8; 3], [u8; 3]) {
+    match st {
+        Some(s) if s.brand_colour.is_some() => {
+            let bg = s.brand_colour.expect("checked");
+            (bg, crate::signs::ink_for(bg))
+        }
+        Some(s) => crate::signs::traditional(if s.brand.is_empty() { &s.name } else { &s.brand }),
+        None => ([40, 40, 42], [240, 236, 226]),
+    }
+}
+
+fn sign_text(st: Option<&sim::map::Store>) -> String {
+    st.map_or(String::new(), |s| if s.brand.trim().is_empty() { s.name.trim().to_string() } else { s.brand.trim().to_string() })
+}
+
+/// A lettered face centred on `c` (map), facing `n` (map, towards whoever reads it), so that it reads left to right
+/// from in front.
+#[allow(clippy::too_many_arguments)]
+fn sign_face(c: MapVec2, n: MapVec2, y: f32, w: f32, h: f32, text: &str, bg: [u8; 3], fg: [u8; 3], serif: bool, caps: bool) -> crate::signs::SignFace {
+    let right = MapVec2::new(-n.y, n.x);
+    let p = |k: f32, dy: f32| to_bevy(MapVec2::new(c.x + right.x * k * w * 0.5, c.y + right.y * k * w * 0.5), y + dy * h * 0.5);
+    crate::signs::SignFace {
+        corners: [p(-1.0, -1.0), p(1.0, -1.0), p(1.0, 1.0), p(-1.0, 1.0)],
+        normal: Vec3::new(n.x, 0.0, -n.y),
+        text: text.to_string(),
+        bg,
+        fg,
+        serif,
+        caps,
+    }
+}
+
+fn rgb3(c: [u8; 3]) -> Color {
+    candy(c[0], c[1], c[2])
+}
+
+/// One shop unit: a lettered fascia over a shopfront, `width` wide, centred on `centre`, facing `out`.
+#[allow(clippy::too_many_arguments)]
+fn shop_unit(l: &mut Layers, st: Option<&sim::map::Store>, centre: MapVec2, along: MapVec2, out: MapVec2, width: f32, sign_y: f32, anchor: bool, look: ShopLook, seed: u32) {
+    use sim::map::StoreCategory as C;
+    let yaw = along.y.atan2(along.x);
+    let at = |d: f32, o: f32| MapVec2::new(centre.x + along.x * d + out.x * o, centre.y + along.y * d + out.y * o);
+    let p3 = |d: f32, o: f32, y: f32| to_bevy(at(d, o), y);
+    let (bg, fg) = fascia_paint(st);
+    let text = sign_text(st);
+    let cat = st.map_or(C::Other, |s| s.category);
+    let serif = look.traditional && !matches!(cat, C::Supermarket | C::Pharmacy | C::FastFood | C::Fuel | C::Electronics | C::Department | C::Bank)
+        && st.is_none_or(|s| s.brand_colour.is_none());
+    let caps = st.is_some_and(|s| s.brand_colour.is_some()) || !serif;
+    let face = |l: &mut Layers, d: f32, o: f32, y: f32, w: f32, h: f32| {
+        if !text.is_empty() {
+            l.signs.push(sign_face(at(d, o), out, y, w, h, &text, bg, fg, serif, caps));
+        }
+    };
+    if anchor {
+        // A big store: a deep entrance portal under a tall lettered fascia, glazing either side, trolleys.
+        let (pw, pd) = (10.0f32.min(width * 0.5), 3.0f32);
+        l.solid.paint(tone(&look::CONCRETE, 1.08), Surface::Concrete, 0.0);
+        l.solid.cuboid(p3(0.0, pd * 0.5, (sign_y + 0.6) * 0.5), Vec3::new(pw, sign_y + 0.6, pd), yaw);
+        l.solid.colour(rgb3(bg));
+        l.solid.cuboid(p3(0.0, pd * 0.5, sign_y + 0.6), Vec3::new(pw + 0.1, 1.4, pd + 0.1), yaw);
+        face(l, 0.0, pd + 0.16, sign_y + 0.6, pw * 0.92, 1.15);
+        let wide = (width * 0.8).min(26.0);
+        if wide > pw + 4.0 {
+            l.solid.colour(rgb3(bg));
+            l.solid.cuboid(p3(0.0, 0.12, sign_y + 2.0), Vec3::new(wide, 1.3, 0.2), yaw);
+            face(l, 0.0, 0.23, sign_y + 2.0, wide * 0.6, 1.05);
+        }
+        l.lit.colour(paint::raw(255, 216, 146));
+        l.lit.cuboid(p3(0.0, pd + 0.02, 1.5), Vec3::new(pw * 0.7, 3.0, 0.08), yaw);
+        l.solid.colour(tone(&look::ROAD, 0.9));
+        for c in 0..4 {
+            l.solid.cuboid(p3(pw * 0.5 + 2.0 + c as f32 * 0.8, 2.2, 0.5), Vec3::new(0.05, 1.0, 2.4), yaw);
+        }
+        l.lit.colour(paint::raw(255, 216, 146));
         for sgn in [-1.0f32, 1.0] {
-            let w = ((len * 0.5 - 1.2) * 0.8).clamp(0.0, 6.0);
-            if w > 0.6 {
-                let m = at(d + sgn * (0.9 + w * 0.5), 0.04);
-                l.solid.cuboid(to_bevy(m, 1.25), Vec3::new(w, 1.9, 0.06), yaw);
+            let w = ((width - pw) * 0.5 - 1.0).clamp(0.0, 14.0);
+            if w > 1.0 {
+                l.lit.cuboid(p3(sgn * (pw * 0.5 + 0.5 + w * 0.5), 0.04, 1.6), Vec3::new(w, 2.6, 0.06), yaw);
+                l.solid.colour(sw(&look::INK));
+                let m = (w / 1.5).floor() as i32;
+                for j in 1..m {
+                    l.solid.cuboid(p3(sgn * (pw * 0.5 + 0.5) + sgn * w * j as f32 / m as f32, 0.07, 1.6), Vec3::new(0.06, 2.6, 0.05), yaw);
+                }
+            }
+        }
+        return;
+    }
+
+    // A shopfront: pilasters at each side carry a fascia with a cornice; below it a stall riser, a display window
+    // with mullions and a transom, and the door to one side.
+    let w = width.max(2.0);
+    let fascia_h = if look.traditional { 0.72 } else { 0.9 };
+    let fascia_y = sign_y;
+    let top_of_window = fascia_y - fascia_h * 0.5 - 0.08;
+    let frame = if look.traditional { rgb3(bg) } else { candy(52, 54, 56) };
+    let frame_dark = shade(frame, 0.8);
+    l.solid.colour(frame);
+    for sgn in [-1.0f32, 1.0] {
+        l.solid.cuboid(p3(sgn * (w * 0.5 - 0.16), 0.07, (fascia_y + fascia_h * 0.5) * 0.5), Vec3::new(0.32, fascia_y + fascia_h * 0.5, 0.14), yaw);
+    }
+    l.solid.colour(rgb3(bg));
+    l.solid.cuboid(p3(0.0, 0.12, fascia_y), Vec3::new(w - 0.04, fascia_h, 0.2), yaw);
+    face(l, 0.0, 0.225, fascia_y, w - 0.5, fascia_h - 0.12);
+    l.solid.colour(frame_dark);
+    l.solid.cuboid(p3(0.0, 0.16, fascia_y + fascia_h * 0.5 + 0.06), Vec3::new(w + 0.12, 0.12, 0.34), yaw);
+    if look.traditional {
+        for sgn in [-1.0f32, 1.0] {
+            l.solid.cuboid(p3(sgn * (w * 0.5 - 0.16), 0.2, fascia_y), Vec3::new(0.36, fascia_h + 0.1, 0.24), yaw);
+        }
+    }
+    let door_w = 1.05;
+    let door_side = if seed >> 7 & 1 == 0 { -1.0f32 } else { 1.0 };
+    let door_d = door_side * (w * 0.5 - 0.32 - door_w * 0.5);
+    let (win_lo, win_hi) = if door_side < 0.0 { (-w * 0.5 + 0.32 + door_w + 0.1, w * 0.5 - 0.32) } else { (-w * 0.5 + 0.32, w * 0.5 - 0.32 - door_w - 0.1) };
+    let win_w = (win_hi - win_lo).max(0.4);
+    let win_c = (win_lo + win_hi) * 0.5;
+    let riser = if look.traditional { 0.55 } else { 0.3 };
+    l.solid.colour(frame_dark);
+    l.solid.cuboid(p3(win_c, 0.08, riser * 0.5), Vec3::new(win_w, riser, 0.16), yaw);
+    l.lit.colour(paint::raw(255, 214, 140));
+    let glass_h = (top_of_window - riser).max(0.5);
+    l.lit.cuboid(p3(win_c, 0.03, riser + glass_h * 0.5), Vec3::new(win_w, glass_h, 0.04), yaw);
+    l.solid.colour(frame);
+    let bars = if look.traditional { (win_w / 1.1).round().max(1.0) as i32 } else { (win_w / 2.4).round().max(1.0) as i32 };
+    for j in 0..=bars {
+        let x = win_lo + win_w * j as f32 / bars as f32;
+        l.solid.cuboid(p3(x, 0.07, riser + glass_h * 0.5), Vec3::new(0.07, glass_h, 0.07), yaw);
+    }
+    if look.traditional {
+        let t = top_of_window - 0.45;
+        l.solid.cuboid(p3(win_c, 0.07, t), Vec3::new(win_w, 0.07, 0.07), yaw);
+    }
+    l.solid.cuboid(p3(win_c, 0.1, riser + 0.02), Vec3::new(win_w + 0.06, 0.05, 0.14), yaw);
+    // The door: a glazed door in its frame, with a fanlight over it.
+    l.solid.colour(frame);
+    l.solid.cuboid(p3(door_d, 0.06, top_of_window * 0.5), Vec3::new(door_w + 0.12, top_of_window, 0.06), yaw);
+    l.lit.colour(paint::raw(255, 210, 130));
+    l.lit.cuboid(p3(door_d, 0.095, 1.25), Vec3::new(door_w - 0.28, 1.4, 0.03), yaw);
+    l.lit.cuboid(p3(door_d, 0.095, top_of_window - 0.22), Vec3::new(door_w - 0.16, 0.28, 0.03), yaw);
+    // Food and drink: a canvas awning in the house colour; cafés, pubs and bakeries also hang a blade sign.
+    if cat.serves_food() || matches!(cat, C::Bakery | C::Bar | C::IceCream) {
+        let aw = w - 0.3;
+        let (y0, y1, reach) = (top_of_window + 0.05, top_of_window - 0.55, 1.5);
+        let canvas = rgb3(bg);
+        let (a0, a1) = (p3(-aw * 0.5, 0.3, y0), p3(aw * 0.5, 0.3, y0));
+        let (b1, b0) = (p3(aw * 0.5, reach, y1), p3(-aw * 0.5, reach, y1));
+        let stripes = (aw / 0.45).round().max(2.0) as i32;
+        for j in 0..stripes {
+            let (f0, f1) = (j as f32 / stripes as f32, (j + 1) as f32 / stripes as f32);
+            let c = if j % 2 == 0 { canvas } else { candy(236, 232, 220) };
+            l.solid.colour(c);
+            let (q0, q1, q2, q3) = (a0.lerp(a1, f0), a0.lerp(a1, f1), b0.lerp(b1, f1), b0.lerp(b1, f0));
+            l.solid.quad(q0, q1, q2, q3, Vec3::Y);
+            l.solid.quad(q0, q1, q2, q3, -Vec3::Y);
+            l.solid.cuboid((q2 + q3) * 0.5 - Vec3::Y * 0.12, Vec3::new(aw / stripes as f32, 0.24, 0.02), yaw);
+        }
+        if look.blade_signs && !text.is_empty() {
+            let bx = door_side * (w * 0.5 - 0.1);
+            let y = (fascia_y + fascia_h * 0.5 + 1.0).min(fascia_y + 1.6);
+            l.solid.colour(candy(30, 30, 32));
+            l.solid.cuboid(p3(bx, 0.45, y + 0.42), Vec3::new(0.04, 0.04, 0.9), yaw);
+            l.solid.colour(rgb3(bg));
+            l.solid.cuboid(p3(bx, 0.55, y), Vec3::new(0.06, 0.62, 0.78), yaw);
+            for sgn in [-1.0f32, 1.0] {
+                let n = MapVec2::new(along.x * sgn, along.y * sgn);
+                l.signs.push(sign_face(at(bx + sgn * 0.035, 0.55), n, y, 0.74, 0.54, &text, bg, fg, serif, caps));
             }
         }
     }
-    if food {
-        // A striped awning over the door: two colours from the sign palette.
-        let a = SIGN_COLOURS[(seed >> 5) as usize % SIGN_COLOURS.len()];
-        let stripes = 6;
-        let aw = (len * 0.5).clamp(1.8, 5.0);
-        for k in 0..stripes {
-            let x = d - aw * 0.5 + aw * (k as f32 + 0.5) / stripes as f32;
-            l.solid.colour(if k % 2 == 0 { candy(a.0, a.1, a.2) } else { sw(&look::PAVEMENT) });
-            let m = MapVec2::new(at(x, 0.0).x + ox * 0.55, at(x, 0.0).y + oy * 0.55);
-            l.solid.cuboid(to_bevy(m, 2.45), Vec3::new(aw / stripes as f32, 0.06, 1.1), yaw);
-        }
-        let _ = (ux, uy);
+}
+
+fn shopfronts(l: &mut Layers, units: &[ShopUnit], seed: u32, look: ShopLook) {
+    for (k, u) in units.iter().enumerate() {
+        shop_unit(l, Some(&u.store), u.centre, u.along, u.out, u.width, u.sign_y, u.anchor, look, seed.wrapping_add(k as u32 * 7919));
     }
-    let _ = pools;
+}
+
+
+pub(crate) fn anchor_first(stores: &[sim::map::Store]) -> Vec<sim::map::Store> {
+    use sim::map::StoreCategory as C;
+    let rank = |c: C| match c {
+        C::Supermarket | C::Department | C::Hardware | C::Furniture | C::Electronics | C::Sports => 0,
+        C::Pharmacy | C::Clothing | C::PetStore | C::Books => 1,
+        C::Other | C::Bank => 3,
+        _ => 2,
+    };
+    let mut v = stores.to_vec();
+    v.sort_by_key(|s| (rank(s.category), s.brand_colour.is_none()));
+    v
+}
+
+#[allow(clippy::too_many_arguments)]
+fn storefront(l: &mut Layers, stores: &[sim::map::Store], seed: u32, at: &dyn Fn(f32, f32) -> MapVec2, d: f32, len: f32, h: f32, (ux, uy): (f32, f32), (ox, oy): (f32, f32), look: ShopLook) {
+    let ordered = anchor_first(stores);
+    let stores = &ordered[..];
+    let (width, each, sign_y, _) = sign_slots(stores, len, h);
+    let n = stores.len().clamp(1, 6);
+    let big = big_store(stores, len);
+    for k in 0..n {
+        let x = d - width * 0.5 + each * (k as f32 + 0.5);
+        let anchor = big && k == 0;
+        let y = if anchor { (h - 1.0).max(3.2) } else { sign_y };
+        shop_unit(l, stores.get(k), at(x, 0.0), MapVec2::new(ux, uy), MapVec2::new(ox, oy), if anchor { len * 0.8 } else { each }, y, anchor, look, seed.wrapping_add(k as u32 * 7919));
+    }
 }
 
 fn sub_segments(a: MapVec2, b: MapVec2, max: f32) -> Vec<(MapVec2, MapVec2)> {
     let len = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
     let n = (len / max).ceil().max(1.0) as usize;
     (0..n).map(|i| (lerp2(a, b, i as f32 / n as f32), lerp2(a, b, (i + 1) as f32 / n as f32))).collect()
+}
+
+fn cycle_symbol(g: &mut Geo, pos: MapVec2, dir: MapVec2) {
+    let at = |s: f32, t: f32| MapVec2::new(pos.x + dir.x * s - dir.y * t, pos.y + dir.y * s + dir.x * t);
+    for s in [-0.55, 0.55] {
+        let ring: Vec<_> = (0..=12).map(|i| {
+            let a = i as f32 * std::f32::consts::TAU / 12.0;
+            at(s + a.cos() * 0.3, a.sin() * 0.3)
+        }).collect();
+        g.strip(&ring, 0.07, ASPHALT_TOP + 0.008);
+    }
+    for points in [vec![at(-0.55, 0.0), at(-0.2, 0.35), at(0.2, 0.35), at(-0.1, 0.0), at(-0.55, 0.0)], vec![at(-0.2, 0.35), at(-0.1, 0.0)], vec![at(0.55, 0.0), at(0.2, 0.5), at(0.4, 0.5)]] {
+        g.strip(&points, 0.07, ASPHALT_TOP + 0.008);
+    }
 }
 
 fn road(c: &mut Chunks, map: &MapData, kind: WayKind, way: usize) {
@@ -825,16 +1045,17 @@ fn road(c: &mut Chunks, map: &MapData, kind: WayKind, way: usize) {
         }
         let (ux, uy) = (dx / len, dy / len);
         let yaw = dy.atan2(dx);
+        let st = vernacular::streets(map);
+        let dir = surface::along(ux, uy);
+        let (road_s, road_c) = vernacular::road(w, map);
         for (p, q) in sub_segments(a, b, 40.0) {
             let l = c.at(lerp2(p, q, 0.5));
-            // The sidewalk each side, beyond the grass verge (none where the road has none).
             if w.walk_m > 0.0 {
-                l.flat.colour(sw(&look::PAVEMENT));
+                l.flat.paint(st.pavement.1, st.pavement.0, dir);
                 if w.verge_m <= 0.01 && w.walk_sides == sim::map::WalkSides::Both {
                     l.flat.strip(&[p, q], w.width + 2.0 * w.walk_m, PAVEMENT_TOP);
                 } else {
                     let off = w.width * 0.5 + w.verge_m + w.walk_m * 0.5;
-                    // sgn 1 is the left of the way's direction.
                     for sgn in [1.0f32, -1.0] {
                         if w.walk_on(sgn > 0.0) <= 0.0 {
                             continue;
@@ -844,12 +1065,9 @@ fn road(c: &mut Chunks, map: &MapData, kind: WayKind, way: usize) {
                     }
                 }
             }
-            l.flat.colour(tone(&look::ROAD, 0.7));
+            l.flat.paint(road_c, road_s, dir);
             l.flat.strip(&[p, q], w.width, ASPHALT_TOP);
             let plen = ((q.x - p.x).powi(2) + (q.y - p.y).powi(2)).sqrt();
-            // The local road markings (5 mm of paint: its top is 5 mm above the tarmac). North America: no centre
-            // line on a residential street, a double yellow on a wider one. Britain, the Continent, Australia: a dashed
-            // white centre line. Britain also: double yellow lines along both kerbs near each end (junction no-parking).
             let (pdx, pdy) = ((q.x - p.x) / plen, (q.y - p.y) / plen);
             let paint_at = |l: &mut Layers, s: f32, off: f32, len: f32, wid: f32| {
                 let m = MapVec2::new(p.x + pdx * s - pdy * off, p.y + pdy * s + pdx * off);
@@ -857,60 +1075,48 @@ fn road(c: &mut Chunks, map: &MapData, kind: WayKind, way: usize) {
             };
             let white = tone(&look::PAVEMENT, 1.0);
             let yellow = candy(250, 206, 70);
-            match map.region.as_str() {
-                "na_east" | "na_west" => {
-                    if w.width >= 10.0 && kind == WayKind::Road {
-                        l.flat.colour(yellow);
-                        for off in [-0.1f32, 0.1] {
-                            paint_at(l, plen * 0.5, off, plen, 0.1);
-                        }
-                    }
-                }
-                "uk_ireland" | "europe_central" | "au_east" | "au_south" | "nz" => {
-                    if w.width >= 6.0 && kind == WayKind::Road {
-                        l.flat.colour(white);
-                        let (dash, gap) = if map.region == "uk_ireland" { (2.0, 4.0) } else { (3.0, 6.0) };
-                        let mut d = 0.0;
-                        while d + dash < plen {
-                            paint_at(l, d + dash * 0.5, 0.0, dash, 0.1);
-                            d += dash + gap;
-                        }
-                    }
-                    if map.region == "uk_ireland" && kind == WayKind::Road {
-                        // Double yellows within 10 m of the way's ends (its junctions).
-                        // Distance along the whole way to this piece's start: the earlier segments, then this one up to p.
-                        let s_start: f32 = w.points.windows(2).take(si).map(|sg| (sg[1].x - sg[0].x).hypot(sg[1].y - sg[0].y)).sum::<f32>() + (p.x - a.x).hypot(p.y - a.y);
-                        let total: f32 = w.points.windows(2).map(|sg| (sg[1].x - sg[0].x).hypot(sg[1].y - sg[0].y)).sum();
-                        let near_end = |s: f32| s + s_start < 10.0 || total - (s + s_start) < 10.0;
-                        l.flat.colour(yellow);
-                        let mut s = 0.0;
-                        while s < plen {
-                            let e = (s + 1.0).min(plen);
-                            if near_end((s + e) * 0.5) {
-                                for side in [-1.0f32, 1.0] {
-                                    for k in [0.25f32, 0.4] {
-                                        paint_at(l, (s + e) * 0.5, side * (w.width * 0.5 - k), e - s, 0.08);
-                                    }
-                                }
-                            }
-                            s = e;
-                        }
-                    }
-                }
-                _ => {
-                    if w.width >= 5.0 {
-                        l.flat.colour(tone(&look::WALL_BUTTER, 1.0));
-                        let mut d = 0.0;
-                        while d + 1.6 < plen {
-                            paint_at(l, d + 0.8, 0.0, 1.6, 0.14);
-                            d += 4.0;
-                        }
+            let paved = matches!(road_s, Surface::Asphalt | Surface::Concrete);
+            let (right, left) = w.travel_bounds();
+            let travel_center = (left + right) * 0.5;
+            let centered = w.center_marking.unwrap_or(w.oneway != Some(true) && w.lanes.unwrap_or(0) >= 2);
+            if paved && centered && kind == WayKind::Road {
+                let na = matches!(vernacular::country(map), "US" | "CA");
+                l.flat.colour(if na { yellow } else { white });
+                if na {
+                    for off in [-0.1, 0.1] { paint_at(l, plen * 0.5, travel_center + off, plen, 0.1); }
+                } else {
+                    let mut d = 0.0;
+                    while d + 2.0 < plen {
+                        paint_at(l, d + 1.0, travel_center, 2.0, 0.1);
+                        d += 6.0;
                     }
                 }
             }
+            if paved && kind == WayKind::Road {
+                l.flat.colour(white);
+                let lanes = w.lanes.unwrap_or(1).clamp(1, 8);
+                if w.oneway == Some(true) && lanes > 1 {
+                    for lane in 1..lanes {
+                        let off = right + (left - right) * lane as f32 / lanes as f32;
+                        let mut d = 0.0;
+                        while d + 3.0 < plen { paint_at(l, d + 1.5, off, 3.0, 0.1); d += 8.0; }
+                    }
+                }
+                for (side, parking) in [(1.0, w.parking_left), (-1.0, w.parking_right)] {
+                    let cycle = w.cycle_width(side > 0.0);
+                    let depth = parking.map_or(0.0, sim::map::parking_depth);
+                    let edge = w.width * 0.5 - depth;
+                    if cycle > 0.0 {
+                        paint_at(l, plen * 0.5, side * (edge - cycle), plen, 0.12);
+                        for k in 0..(plen / 20.0).ceil() as usize {
+                            let d = (k as f32 + 0.5) * plen / (plen / 20.0).ceil();
+                            cycle_symbol(&mut l.flat, MapVec2::new(p.x + pdx * d - pdy * side * (edge - cycle * 0.5), p.y + pdy * d + pdx * side * (edge - cycle * 0.5)), MapVec2::new(pdx, pdy));
+                        }
+                    }
+                    if depth > 0.0 { paint_at(l, plen * 0.5, side * edge, plen, 0.08); }
+                }
+            }
         }
-        // Kerb stones, left out where another carriageway crosses or joins (sim::map decides where, so the
-        // animal's feet agree). Runs are cut into pieces of at most 40 m for culling.
         for (side, s0, s1) in kerb_runs(map, kind, way, si) {
             let pieces = ((s1 - s0) / 40.0).ceil().max(1.0) as usize;
             for k in 0..pieces {
@@ -919,51 +1125,42 @@ fn road(c: &mut Chunks, map: &MapData, kind: WayKind, way: usize) {
                 let off = side * (w.width * 0.5 + KERB_HALF_WIDTH);
                 let m = MapVec2::new(a.x + ux * mid_s - uy * off, a.y + uy * mid_s + ux * off);
                 let l = c.at(m);
-                l.solid.colour(tone(&look::PAVEMENT, 0.94));
+                l.solid.paint(vernacular::streets(map).kerb, Surface::Kerb, surface::along(ux, uy));
                 l.solid.cuboid(to_bevy(m, KERB_TOP * 0.5), Vec3::new(t1 - t0, KERB_TOP, KERB_HALF_WIDTH * 2.0), yaw);
             }
         }
     }
     for q in w.points.iter().skip(1).take(w.points.len().saturating_sub(2)) {
         let l = c.at(*q);
+        let st = vernacular::streets(map);
+        let (road_s, road_c) = vernacular::road(w, map);
         if w.walk_m > 0.0 && w.verge_m <= 0.01 && w.walk_sides == sim::map::WalkSides::Both {
-            l.flat.colour(sw(&look::PAVEMENT));
+            l.flat.paint(st.pavement.1, st.pavement.0, 0.0);
             l.flat.joint(*q, w.width + 2.0 * w.walk_m, PAVEMENT_TOP);
         }
-        l.flat.colour(tone(&look::ROAD, 0.7));
+        l.flat.paint(road_c, road_s, 0.0);
         l.flat.joint(*q, w.width, ASPHALT_TOP);
     }
 }
 
-/// Thinnest hole an animal could pass: anything narrower or lower than this is a crack, not a way in.
 pub const PASSABLE_MIN_CM: f32 = 7.0;
 
-/// An opening an animal of some species can use: it gets the lit lip and the way-in mark (the guide's "Gaps and holes").
 pub fn passable(o: &Opening) -> bool {
     o.width_cm() >= PASSABLE_MIN_CM && o.height_cm() >= PASSABLE_MIN_CM
 }
 
-/// One fence: boards, cap rail and posts, cut where the map has openings (gates, missing boards, holes under it).
-/// Every fence has a continuous cap rail whose top is exactly `height` (what sim::map reports as the fence top);
-/// panels and pickets stop a cap's thickness below it. The cap is lighter than the boards so the walkable top reads.
 fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
     let f = &map.fences[fi];
     let height = f.height;
-    let wood = tone(&look::FENCE_WOOD, 1.0);
-    let wood_alt = tone(&look::FENCE_WOOD, 0.93);
-    let post = shade(tone(&look::FENCE_WOOD, 0.8), 1.0);
+    let wood = f.colour.map(rgb3).unwrap_or(tone(&look::FENCE_WOOD, 1.0));
+    let wood_alt = shade(wood, 0.93);
+    let post = shade(wood, 0.8);
     let cap_c = mix(sw(&look::FENCE_WOOD), sw(&look::PAVEMENT), 0.45);
     let galv = mix(tone(&look::ROAD, 1.0), tone(&look::PAVEMENT, 0.9), 0.3);
-    let iron = mix(ink(), tone(&look::GRASS_SHADE, 0.5), 0.25);
-    let brick = candy(184, 102, 84);
-    let stone = mix(tone(&look::ROAD, 0.95), tone(&look::WALL_BUTTER, 0.9), 0.4);
-    // A clipped hedge is a deep leaf green (privet, laurel, box), not a teal wall: the shade swatch pulled toward the canopy.
+    let iron = f.colour.map(rgb3).unwrap_or(mix(ink(), tone(&look::GRASS_SHADE, 0.5), 0.25));
+    let brick = f.colour.map(rgb3).unwrap_or(candy(184, 102, 84));
+    let stone = f.colour.map(rgb3).unwrap_or(mix(tone(&look::ROAD, 0.95), tone(&look::WALL_BUTTER, 0.9), 0.4));
     let hedge_c = mix(tone(&look::GRASS_SHADE, 0.9 + unit(vary(f.points[0].x, f.points[0].y, 7)) * 0.12), tone(&look::CANOPY, 0.78), 0.5);
-    let fh = vary(f.points[0].x, f.points[0].y, 13 + fi as u32);
-    // On the Continent and in Australia most masonry lot walls are rendered; elsewhere a stone wall is stone.
-    // A North American "stone" lot wall is a painted concrete-block wall (the desert Southwest's back-yard walls).
-    let rendered = (matches!(map.region.as_str(), "europe_central" | "au_east" | "au_south") && fh % 3 != 0) || matches!(map.region.as_str(), "na_west" | "na_east");
-    let render_c = paint::facade(WallKind::Plaster, fh >> 5, unit(fh >> 9));
     let hedge_top = mix(tone(&look::GRASS_SHADE, 1.05), sw(&look::CANOPY), 0.65);
     const CAP: f32 = 0.04;
     let body = height - CAP;
@@ -978,21 +1175,55 @@ fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
         }
         let yaw = dy.atan2(dx);
         let at = |s: f32| lerp2(a, b, ((s - s_base) / len).clamp(0.0, 1.0));
-        // Sub-segments of at most 25 m, so each belongs to one culling chunk.
         let n = (len / 25.0).ceil().max(1.0) as usize;
         for k in 0..n {
             let (sa, sb) = (s_base + len * k as f32 / n as f32, s_base + len * (k + 1) as f32 / n as f32);
             let l = c.at(at((sa + sb) * 0.5));
-            // The panel between s0 and s1, from y0 to y1.
             let panel = |g: &mut Geo, s0: f32, s1: f32, y0: f32, y1: f32| {
                 if s1 - s0 < 1e-3 || y1 - y0 < 1e-3 {
                     return;
                 }
                 let (p, q) = (at(s0), at(s1));
                 let plen = s1 - s0;
-                match f.material {
+                let mut y0 = y0;
+                if let Some(base) = f.base {
+                    let top = y1.min(base.height_m);
+                    if top > y0 {
+                        let (material, colour) = match base.material {
+                            area::BarrierMaterial::Brick => (Surface::Brick, brick),
+                            area::BarrierMaterial::Stone => (Surface::Stone, stone),
+                            area::BarrierMaterial::Wood => (Surface::Boards, wood),
+                            _ => (Surface::Metal, iron),
+                        };
+                        let colour = base.colour.map(rgb3).unwrap_or(colour);
+                        g.paint(colour, material, 0.0);
+                        g.cuboid(to_bevy(lerp2(p, q, 0.5), (y0 + top) * 0.5), Vec3::new(plen, top - y0, 0.24), yaw);
+                        if top == base.height_m {
+                            g.paint(shade(colour, 0.86), Surface::Concrete, 0.0);
+                            g.cuboid(to_bevy(lerp2(p, q, 0.5), top - 0.025), Vec3::new(plen, 0.05, 0.29), yaw);
+                        }
+                    }
+                    y0 = y0.max(base.height_m);
+                    if y1 <= y0 { return; }
+                }
+                let rails = |g: &mut Geo, depth| {
+                    for (lo, hi) in f.horizontal_members() {
+                        let (lo, hi) = (lo.max(y0), hi.min(y1));
+                        if hi > lo { g.cuboid(to_bevy(lerp2(p, q, 0.5), (lo + hi) * 0.5), Vec3::new(plen, hi - lo, depth), yaw); }
+                    }
+                };
+                if matches!(f.resolved_form(), sim::map::BarrierForm::Rail | sim::map::BarrierForm::Slat) {
+                    g.paint(if f.material == FenceMaterial::Metal { iron } else { wood }, if f.material == FenceMaterial::Metal { Surface::Metal } else { Surface::Boards }, 0.0);
+                    rails(g, 0.07);
+                    return;
+                }
+                if f.resolved_form() == sim::map::BarrierForm::Panel && matches!(f.material, FenceMaterial::Metal | FenceMaterial::Wood) {
+                    g.paint(if f.material == FenceMaterial::Metal { iron } else { wood }, if f.material == FenceMaterial::Metal { Surface::Metal } else { Surface::Boards }, 0.0);
+                    g.cuboid(to_bevy(lerp2(p, q, 0.5), (y0 + y1) * 0.5), Vec3::new(plen, y1 - y0, 0.06), yaw);
+                    return;
+                }
+                match if f.resolved_form() == sim::map::BarrierForm::ChainLink { FenceMaterial::ChainLink } else { f.material } {
                     FenceMaterial::ChainLink => {
-                        // Diamond mesh: thin galvanised wires at 45 degrees both ways, 16 cm apart, and a bottom wire.
                         let pt = |s: f32, y: f32| to_bevy(lerp2(p, q, ((s - s0) / plen).clamp(0.0, 1.0)), y);
                         let nrm = Vec3::new(-yaw.sin(), 0.0, -yaw.cos());
                         g.colour(galv);
@@ -1000,51 +1231,34 @@ fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
                         let mut c = -hgt;
                         while c < plen {
                             for dir in [1.0f32, -1.0] {
-                                // Along +45: s = c + (y - y0); along -45: s = plen - c - (y - y0) (mirrored).
                                 let (ys, ye) = ((-c).max(0.0), (plen - c).min(hgt));
                                 if ye - ys > 0.02 {
                                     let sa = |yy: f32| if dir > 0.0 { s0 + c + yy } else { s1 - c - yy };
                                     let (a0, a1) = (pt(sa(ys), y0 + ys), pt(sa(ye), y0 + ye));
-                                    let up = Vec3::Y * 0.014;
+                                    let up = Vec3::Y * 0.007;
                                     g.quad(a0, a1, a1 + up, a0 + up, nrm);
                                     g.quad(a0, a1, a1 + up, a0 + up, -nrm);
                                 }
                             }
-                            c += 0.16;
+                            c += (f.upper_gap_cm() / 100.0 + 0.007) * std::f32::consts::SQRT_2;
                         }
                         g.cuboid(to_bevy(lerp2(p, q, 0.5), y0 + 0.03), Vec3::new(plen, 0.015, 0.015), yaw);
                     }
                     FenceMaterial::Metal => {
-                        // Railings: dark bars 11 cm apart between a bottom and a top rail.
                         g.colour(iron);
-                        for ry in [y0 + 0.08, y1 - 0.06] {
-                            g.cuboid(to_bevy(lerp2(p, q, 0.5), ry), Vec3::new(plen, 0.04, 0.03), yaw);
-                        }
-                        let m = (plen / 0.13).floor().max(1.0) as i32;
+                        rails(g, 0.03);
+                        let m = (plen / (f.upper_gap_cm() / 100.0 + 0.022)).floor().max(1.0) as i32;
                         for j in 0..m {
                             let at_s = lerp2(p, q, (j as f32 + 0.5) / m as f32);
                             g.cuboid(to_bevy(at_s, (y0 + y1) * 0.5), Vec3::new(0.022, y1 - y0, 0.022), yaw);
                         }
                     }
-                    FenceMaterial::Stone if rendered => {
-                        // A rendered block wall (the French "mur enduit"): smooth render in the local cream or ochre.
-                        g.colour(render_c);
-                        g.cuboid(to_bevy(lerp2(p, q, 0.5), (y0 + y1) * 0.5), Vec3::new(plen, y1 - y0, 0.2), yaw);
-                        g.colour(shade(render_c, 0.85));
-                        g.cuboid(to_bevy(lerp2(p, q, 0.5), y0 + 0.12), Vec3::new(plen, 0.24, 0.215), yaw);
-                    }
                     FenceMaterial::Brick | FenceMaterial::Stone => {
                         let solid_c = if f.material == FenceMaterial::Brick { brick } else { stone };
-                        g.colour(solid_c);
+                        let (ws, bond) = vernacular::wall(if f.material == FenceMaterial::Brick { WallKind::Brick } else { WallKind::Stone }, map);
+                        g.paint(solid_c, ws, bond);
                         g.cuboid(to_bevy(lerp2(p, q, 0.5), (y0 + y1) * 0.5), Vec3::new(plen, y1 - y0, 0.22), yaw);
-                        if f.material == FenceMaterial::Brick {
-                            g.colour(mix(solid_c, cap_c, 0.4));
-                            let mut ry = y0 + 0.3;
-                            while ry < y1 - 0.1 {
-                                g.cuboid(to_bevy(lerp2(p, q, 0.5), ry), Vec3::new(plen, 0.015, 0.23), yaw);
-                                ry += 0.3;
-                            }
-                        } else {
+                    if f.material == FenceMaterial::Stone {
                             for j in 0..((plen * (y1 - y0) * 2.0) as i32).min(12) {
                                 let hv = vary(p.x + j as f32, p.y, fi as u32);
                                 g.colour(mix(solid_c, if hv & 1 == 0 { cap_c } else { shade(solid_c, 0.8) }, 0.35));
@@ -1054,8 +1268,6 @@ fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
                         }
                     }
                     FenceMaterial::Hedge => {
-                        // A clipped hedge: a leafy body the fence's full height and 0.8 m thick, with a lumpy top and
-                        // sides so it reads as leaves, not a box.
                         let thick = 0.8;
                         let top = y1.max(y0 + 0.3);
                         g.colour(hedge_c);
@@ -1067,41 +1279,21 @@ fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
                             let hv = vary(at_s.x, at_s.y, 71 + fi as u32);
                             g.colour(mix(hedge_c, hedge_top, 0.4 + unit(hv) * 0.6));
                             g.blob(to_bevy(at_s, top - 0.12), Vec3::new(0.36, 0.16 + unit(hv >> 4) * 0.08, thick * 0.5), 5);
-                            // Both faces broken up by leaf masses at two or three heights, so the hedge reads as leaves
-                            // from the side and not as a flat green slab.
                             let rows = ((top - y0) / 0.6).ceil().max(1.0) as i32;
                             for side in [-1.0f32, 1.0] {
                                 for r in 0..rows {
                                     let hv2 = vary(at_s.x + r as f32, at_s.y + side, 91 + fi as u32);
                                     let y = y0 + 0.3 + (r as f32 + unit(hv2) * 0.5) * (top - y0 - 0.4).max(0.1) / rows as f32;
                                     g.colour(mix(hedge_c, hedge_top, 0.15 + unit(hv2 >> 5) * 0.45));
-                                    let off = Vec3::new(-yaw.sin(), 0.0, -yaw.cos()) * 0.0;
-                                    let _ = off;
                                     g.blob(to_bevy(at_s, y) + nrm * side * thick * 0.46, Vec3::new(0.34 + unit(hv2 >> 9) * 0.12, 0.3, 0.12), 5);
                                 }
                             }
                         }
                     }
-                    _ if height >= 1.5 => {
-                        g.colour(wood);
-                        g.cuboid(to_bevy(lerp2(p, q, 0.5), (y0 + y1) * 0.5), Vec3::new(plen, y1 - y0, 0.06), yaw);
-                        // Board seams, so a privacy fence reads as boards and not a slab.
-                        g.colour(wood_alt);
-                        let m = (plen / 0.15).floor() as i32;
-                        for j in 1..m {
-                            let at_s = lerp2(p, q, j as f32 / m as f32);
-                            g.cuboid(to_bevy(at_s, (y0 + y1) * 0.5), Vec3::new(0.02, y1 - y0, 0.065), yaw);
-                        }
-                    }
                     _ => {
-                        // Rails first, then pickets, with every other picket a touch deeper in colour.
                         g.colour(post);
-                        for ry in [0.3, height * 0.8] {
-                            if ry > y0 && ry < y1 {
-                                g.cuboid(to_bevy(lerp2(p, q, 0.5), ry), Vec3::new(plen, 0.06, 0.05), yaw);
-                            }
-                        }
-                        let m = (plen / 0.22).floor().max(1.0) as i32;
+                        rails(g, 0.05);
+                        let m = (plen / (f.upper_gap_cm() / 100.0 + 0.09)).floor().max(1.0) as i32;
                         for j in 0..m {
                             g.colour(if j % 2 == 0 { wood } else { wood_alt });
                             let at_s = lerp2(p, q, (j as f32 + 0.5) / m as f32);
@@ -1120,9 +1312,7 @@ fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
                     g.colour(iron);
                     g.cuboid(to_bevy(at(s), height * 0.5), Vec3::new(0.06, height, 0.06), 0.0);
                 }
-                FenceMaterial::Stone if rendered => {}
                 FenceMaterial::Brick | FenceMaterial::Stone => {
-                    // A pier a little proud of the wall.
                     g.colour(if f.material == FenceMaterial::Brick { shade(brick, 0.92) } else { stone });
                     g.cuboid(to_bevy(at(s), height * 0.5), Vec3::new(0.34, height + 0.05, 0.3), yaw);
                 }
@@ -1131,7 +1321,6 @@ fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
                     g.cuboid(to_bevy(at(s), (height - CAP) * 0.5), Vec3::new(0.1, height - CAP, 0.1), 0.0);
                 }
             };
-            // The openings that touch this stretch, clipped to it, in order.
             let mut cuts: Vec<(f32, f32, &Opening)> =
                 opens.iter().filter(|o| o.s1 > sa && o.s0 < sb).map(|o| (o.s0.max(sa), o.s1.min(sb), *o)).collect();
             cuts.sort_by(|x, y| x.0.total_cmp(&y.0));
@@ -1142,16 +1331,12 @@ fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
                     panel(&mut l.solid, cursor, c0, 0.0, body);
                     solid_runs.push((cursor, c0));
                 }
-                // Above a hole and below a raised one the boards carry on; a gate or missing board is open to the top.
                 let (lo, hi) = (o.bottom_cm / 100.0, (o.top_cm / 100.0).min(body));
-                // A shut garden gate in a wall (a full-width hole low under it): a painted timber or iron gate, a little
-                // lower than the wall, not more wall.
                 let gate = o.kind == sim::map::OpeningKind::Gate || o.kind == sim::map::OpeningKind::Hole && o.width_cm() >= 90.0 && o.bottom_cm < 1.0 && matches!(f.material, FenceMaterial::Brick | FenceMaterial::Stone | FenceMaterial::Metal);
                 if gate {
-                    let gc = pick(&[mix(ink(), tone(&look::GRASS_SHADE, 0.5), 0.45), mix(ink(), tone(&look::ROAD, 0.5), 0.4), tone(&look::PAVEMENT, 0.95), tone(&look::FENCE_WOOD, 0.85)], vary(c0, fi as f32, 9));
+                    let timber = f.material == FenceMaterial::Wood;
+                    let gc = if timber { wood } else if f.material == FenceMaterial::ChainLink { galv } else { iron };
                     let (p, mut q) = (at(c0), at(c1));
-                    // A hung gate standing open (open to the fence's top): the leaf swung 80 degrees on its hinge, the
-                    // gap clear; shut, it fills the gap down to the open strip under it.
                     let hi = if o.kind == sim::map::OpeningKind::Gate {
                         if hi >= body - 0.05 {
                             let (dx, dy) = (q.x - p.x, q.y - p.y);
@@ -1170,10 +1355,15 @@ fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
                     for ry in [hi + 0.05, top - 0.04] {
                         l.solid.cuboid(to_bevy(lerp2(p, q, 0.5), ry), Vec3::new((q.x - p.x).hypot(q.y - p.y) - 0.04, 0.05, 0.04), yaw);
                     }
-                    let bars = ((c1 - c0) / 0.12) as i32;
+                    let bars = ((c1 - c0) / if timber { 0.14 } else { 0.12 }) as i32;
                     for j in 0..bars {
                         let at_s = lerp2(p, q, (j as f32 + 0.5) / bars as f32);
-                        l.solid.cuboid(to_bevy(at_s, (hi + top) * 0.5), Vec3::new(0.045, top - hi, 0.03), yaw);
+                        l.solid.cuboid(to_bevy(at_s, (hi + top) * 0.5), Vec3::new(if timber { 0.1 } else { 0.025 }, top - hi, 0.03), yaw);
+                    }
+                    if timber {
+                        let (a, b) = (to_bevy(p, hi + 0.1), to_bevy(q, top - 0.1));
+                        let d = b - a;
+                        l.solid.taper(a, d.normalize_or_zero(), d.length(), 0.035, 0.035, 4);
                     }
                 } else if hi < body {
                     panel(&mut l.solid, c0, c1, hi, body);
@@ -1187,7 +1377,6 @@ fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
                 panel(&mut l.solid, cursor, sb, 0.0, body);
                 solid_runs.push((cursor, sb));
             }
-            // The cap runs over every opening that leaves wood above it.
             let mut cap_runs: Vec<(f32, f32)> = Vec::new();
             let mut cur = sa;
             for &(c0, c1, o) in &cuts {
@@ -1212,8 +1401,6 @@ fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
                 l.solid.colour(col);
                 l.solid.cuboid(to_bevy(at((s0 + s1) * 0.5), height - CAP * 0.5), Vec3::new(s1 - s0, CAP, wide), yaw);
             }
-            // Posts inside the solid runs (2 m for boards and railings, 3 m for chain link and wall piers), and one on
-            // each side of every opening.
             let spacing = if matches!(f.material, FenceMaterial::ChainLink | FenceMaterial::Brick | FenceMaterial::Stone) { 3.0 } else { 2.0 };
             for (s0, s1) in solid_runs {
                 let m = ((s1 - s0) / spacing).ceil().max(1.0) as i32;
@@ -1225,8 +1412,6 @@ fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
                 post_at(&mut l.solid, c0);
                 post_at(&mut l.solid, c1);
             }
-            // The way in: a GAP_RIM lip on the bottom edge of every opening an animal can pass, and a WAY_IN mark on the
-            // ground on each side of it. Both are true size (the lip is inside the opening, the mark is 6 cm thick).
             for &(_, _, o) in &cuts {
                 if !passable(o) || (o.s0 + o.s1) * 0.5 < sa || (o.s0 + o.s1) * 0.5 >= sb {
                     continue;
@@ -1241,7 +1426,6 @@ fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
                     let m = to_bevy(mid, 0.0) + n * side * 0.55;
                     l.solid.colour(sw(&look::WAY_IN));
                     l.solid.cuboid(m + Vec3::Y * 0.02, Vec3::new(0.34, 0.012, 0.3), yaw);
-                    // At night the mark and lip give a little warm light of their own.
                     glow_disc(pools, m + Vec3::Y * 0.025, 0.6, (255, 200, 87), 0.5);
                 }
                 glow_disc(pools, to_bevy(mid, lip_y + 0.03), (w1 - w0).max(0.3) * 0.7, (255, 241, 216), 0.3);
@@ -1251,13 +1435,10 @@ fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
     }
 }
 
-/// A drainpipe from the ground to the eave, standing off the wall it climbs, with a bracket every 1.2 m and a hopper
-/// head under the eave. Both are a plum a shade off the ink with cream brackets, so a pipe reads against any wall family.
 fn drainpipe(c: &mut Chunks, map: &MapData, d: &Drainpipe) {
     let b = &map.buildings[d.building as usize];
     let poly = &b.footprint;
     let s = if signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
-    // The wall the pipe is on: the footprint edge nearest to it, and that edge's outward normal.
     let mut best = (f32::MAX, MapVec2::new(0.0, 1.0), 0.0_f32);
     for i in 0..poly.len() {
         let (a, e) = (poly[i], poly[(i + 1) % poly.len()]);
@@ -1279,7 +1460,6 @@ fn drainpipe(c: &mut Chunks, map: &MapData, d: &Drainpipe) {
     let g = &mut c.at(p).solid;
     g.colour(col);
     g.lathe(to_bevy(p, 0.0), &[(r, 0.0), (r, d.top_m)], 8);
-    // Brackets and a hopper head, in the other colour so the pipe is read as a pipe.
     g.colour(match d.material {
         PipeMaterial::Pvc => sw(&look::PAVEMENT),
         PipeMaterial::CastIron => sw(&look::PAVEMENT),
@@ -1292,8 +1472,81 @@ fn drainpipe(c: &mut Chunks, map: &MapData, d: &Drainpipe) {
     g.cuboid(to_bevy(p, d.top_m - 0.15), Vec3::new(0.26, 0.3, 0.26), best.2);
 }
 
-/// A pool, patio, bed, trampoline, ... with its real outline. Only the style guide's swatches.
-fn yard_object(c: &mut Chunks, y: &sim::map::YardObject, i: u32) {
+fn yard_axes(o: &[MapVec2]) -> (MapVec2, MapVec2, f32, f32) {
+    let n = o.len();
+    let (a, b) = (0..n).map(|i| (o[i], o[(i + 1) % n])).max_by(|(a, b), (c, d)| (b.x - a.x).hypot(b.y - a.y).total_cmp(&(d.x - c.x).hypot(d.y - c.y))).unwrap();
+    let len = (b.x - a.x).hypot(b.y - a.y).max(0.1);
+    let u = MapVec2::new((b.x - a.x) / len, (b.y - a.y) / len);
+    let mut bounds = [f32::MAX, f32::MIN, f32::MAX, f32::MIN];
+    for p in o {
+        let (s, t) = (p.x * u.x + p.y * u.y, -p.x * u.y + p.y * u.x);
+        bounds = [bounds[0].min(s), bounds[1].max(s), bounds[2].min(t), bounds[3].max(t)];
+    }
+    let (s, t) = ((bounds[0] + bounds[1]) * 0.5, (bounds[2] + bounds[3]) * 0.5);
+    (MapVec2::new(u.x * s - u.y * t, u.y * s + u.x * t), u, bounds[1] - bounds[0], bounds[3] - bounds[2])
+}
+
+fn greenhouse(l: &mut Layers, o: &[MapVec2], height: f32) {
+    let (cen, u, len, wid) = yard_axes(o);
+    let ridge = height.max(1.6);
+    let eave = (ridge - wid * 0.3).max(ridge * 0.6);
+    let at = |s: f32, t: f32, y: f32| to_bevy(MapVec2::new(cen.x + u.x * s - u.y * t, cen.y + u.y * s + u.x * t), y);
+    let beam = |g: &mut Geo, a: Vec3, b: Vec3, r: f32| {
+        let d = b - a;
+        g.taper(a, d.normalize_or_zero(), d.length(), r, r, 4);
+    };
+    l.solid.paint(candy(128, 121, 106), Surface::Brick, 0.0);
+    l.solid.prism(o, 0.0, 0.18);
+    let g = &mut l.glass;
+    g.colour(Color::srgba(0.66, 0.81, 0.77, 0.26));
+    g.walls(o, 0.18, eave);
+    for side in [-1.0, 1.0] {
+        let normal = Vec3::new(-u.y * side, 0.6, -u.x * side);
+        g.quad(at(-len * 0.5, side * wid * 0.5, eave), at(len * 0.5, side * wid * 0.5, eave), at(len * 0.5, 0.0, ridge), at(-len * 0.5, 0.0, ridge), normal);
+        g.tri(at(side * len * 0.5, -wid * 0.5, eave), at(side * len * 0.5, wid * 0.5, eave), at(side * len * 0.5, 0.0, ridge), Vec3::new(u.x * side, 0.0, -u.y * side));
+    }
+    let g = &mut l.solid;
+    g.colour(candy(188, 194, 187));
+    let bays = (len / 0.65).ceil().max(1.0) as i32;
+    for k in 0..=bays {
+        let s = len * (k as f32 / bays as f32 - 0.5);
+        for side in [-1.0, 1.0] {
+            beam(g, at(s, side * wid * 0.5, 0.18), at(s, side * wid * 0.5, eave), 0.022);
+            beam(g, at(s, side * wid * 0.5, eave), at(s, 0.0, ridge), 0.022);
+        }
+    }
+    beam(g, at(-len * 0.5, 0.0, ridge), at(len * 0.5, 0.0, ridge), 0.03);
+    for side in [-1.0, 1.0] {
+        for h in [0.2, eave * 0.5, eave] {
+            beam(g, at(-len * 0.5, side * wid * 0.5, h), at(len * 0.5, side * wid * 0.5, h), 0.024);
+        }
+        for t in [-0.38, 0.38] {
+            beam(g, at(side * len * 0.5, t, 0.18), at(side * len * 0.5, t, eave), 0.025);
+        }
+        beam(g, at(side * len * 0.5, -wid * 0.5, eave), at(side * len * 0.5, wid * 0.5, eave), 0.025);
+    }
+}
+
+fn woodpile(g: &mut Geo, o: &[MapVec2], height: f32, seed: u32) {
+    let (cen, u, len, wid) = yard_axes(o);
+    let dir = Vec3::new(u.x, 0.0, -u.y);
+    let rows = (height / 0.2).ceil().clamp(1.0, 8.0) as i32;
+    let cols = (wid / 0.22).floor().max(1.0) as i32;
+    for row in 0..rows {
+        for col in 0..cols {
+            let t = (col as f32 + 0.5 + (row % 2) as f32 * 0.2) * wid / cols as f32 - wid * 0.5;
+            let p = MapVec2::new(cen.x - u.x * len * 0.5 - u.y * t, cen.y - u.y * len * 0.5 + u.x * t);
+            let start = to_bevy(p, row as f32 * 0.19 + 0.1);
+            g.paint(tone(&look::FENCE_WOOD, 0.65 + unit(seed >> ((row + col) % 20)) * 0.3), Surface::Bark, 0.0);
+            g.taper(start, dir, len, 0.1, 0.09, 7);
+            g.colour(candy(184, 148, 101));
+            g.taper(start - dir * 0.005, -dir, 0.005, 0.085, 0.085, 7);
+            g.taper(start + dir * (len + 0.005), dir, 0.005, 0.075, 0.075, 7);
+        }
+    }
+}
+
+fn yard_object(c: &mut Chunks, y: &sim::map::YardObject, i: u32, map: &MapData) {
     use sim::map::YardKind;
     let o = &y.outline;
     if o.len() < 3 {
@@ -1305,46 +1558,78 @@ fn yard_object(c: &mut Chunks, y: &sim::map::YardObject, i: u32) {
     let l = c.at(cen);
     match y.kind {
         YardKind::Pool if y.height_m > 0.5 => {
-            // An above-ground pool: a resin or steel wall with the water a hand below its rim.
             l.solid.colour(tone(&look::PAVEMENT, 0.8));
             l.solid.walls(o, 0.0, y.height_m);
-            l.water.colour(paint::water());
+            l.water.colour(y.colour.map(rgb3).unwrap_or_else(paint::water));
             l.water.polygon(&outset(o, -0.08), y.height_m - 0.12);
         }
         YardKind::Pool => {
-            // The water is the Water area under it; this is the coping round it.
-            l.solid.colour(sw(&look::PAVEMENT));
-            l.solid.walls(&outset(o, 0.35), 0.0, y.height_m);
-            l.flat.colour(sw(&look::PAVEMENT));
+            let top = y.height_m.max(0.08);
+            let outer = outset(o, 0.28);
+            l.solid.paint(sw(&look::PAVEMENT), Surface::Tiles, 0.0);
+            l.solid.walls(&outer, 0.0, top);
+            l.solid.walls(o, 0.0, top);
+            for i in 0..o.len() {
+                let j = (i + 1) % o.len();
+                l.solid.quad(to_bevy(outer[i], top), to_bevy(outer[j], top), to_bevy(o[j], top), to_bevy(o[i], top), Vec3::Y);
+            }
+            l.flat.paint(sw(&look::PAVEMENT), Surface::Flags, 0.0);
             l.flat.polygon(&outset(o, 0.6), PATCH_Y);
+            l.water.colour(y.colour.map(rgb3).unwrap_or_else(paint::water));
+            l.water.polygon(o, POND_Y);
+            let (center, u, len, wid) = yard_axes(o);
+            if len > 3.0 && wid > 2.0 {
+                let at = |s: f32, t: f32, h: f32| to_bevy(MapVec2::new(center.x + u.x * s - u.y * t, center.y + u.y * s + u.x * t), h);
+                l.solid.paint(candy(186, 193, 192), Surface::Metal, 0.0);
+                for s in [-0.24, 0.24] {
+                    let rail = [at(s, wid * 0.5 + 0.15, top), at(s, wid * 0.5 + 0.15, top + 0.65), at(s, wid * 0.5 - 0.18, top + 0.7), at(s, wid * 0.5 - 0.38, top + 0.45), at(s, wid * 0.5 - 0.38, 0.025)];
+                    for pair in rail.windows(2) {
+                        let d = pair[1] - pair[0];
+                        l.solid.taper(pair[0], d.normalize_or_zero(), d.length(), 0.022, 0.022, 6);
+                    }
+                }
+                let a = at(-0.24, wid * 0.5 - 0.38, top + 0.16);
+                l.solid.taper(a, Vec3::new(u.x, 0.0, -u.y), 0.48, 0.025, 0.025, 6);
+            }
         }
         YardKind::HotTub => {
             l.solid.colour(tone(&look::FENCE_WOOD, 0.8));
             l.solid.prism(o, 0.0, y.height_m - 0.05);
-            l.water.colour(paint::water());
+            l.water.colour(y.colour.map(rgb3).unwrap_or_else(paint::water));
             l.water.polygon(&outset(o, -0.2), y.height_m - 0.04);
         }
         YardKind::Patio => {
-            l.flat.colour(tone(&look::PAVEMENT, 0.9));
+            l.flat.paint(y.colour.map(rgb3).unwrap_or(tone(&look::CONCRETE, 1.02)), Surface::Flags, 0.0);
             l.flat.polygon(o, PATCH_Y);
         }
         YardKind::Driveway => {
-            l.flat.colour(tone(&look::ROAD, 1.02));
+            l.flat.paint(y.colour.map(rgb3).unwrap_or(tone(&look::CONCRETE, 0.97)), Surface::Concrete, 0.0);
             l.flat.polygon(o, PATCH_Y);
         }
         YardKind::Deck => {
-            l.solid.colour(tone(&look::FENCE_WOOD, 0.95));
+            l.solid.paint(y.colour.map(rgb3).unwrap_or(tone(&look::FENCE_WOOD, 0.95)), Surface::Boards, 0.0);
             l.solid.prism(o, 0.0, y.height_m);
+        }
+        YardKind::Steps => {
+            if o.len() != 4 { return; }
+            let n = y.step_count();
+            let base = map.step_base(y);
+            l.solid.paint(y.colour.map(rgb3).unwrap_or(tone(&look::FENCE_WOOD, 0.9)), Surface::Boards, 0.0);
+            for k in 0..n {
+                let (a, b) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
+                let tread = [lerp2(o[0], o[3], a), lerp2(o[1], o[2], a), lerp2(o[1], o[2], b), lerp2(o[0], o[3], b)];
+                l.solid.prism(&tread, base, base + y.height_m * (k + 1) as f32 / n as f32);
+            }
         }
         YardKind::RaisedBed | YardKind::GardenBed => {
             let top = if y.kind == YardKind::RaisedBed { y.height_m } else { FOREGROUND_PATCH_Y };
             if y.kind == YardKind::RaisedBed {
-                l.solid.colour(tone(&look::FENCE_WOOD, 0.85));
+                l.solid.paint(tone(&look::FENCE_WOOD, 0.85), Surface::Boards, 0.0);
                 l.solid.walls(o, 0.0, top);
+                l.solid.walls(&outset(o, -0.08), top - 0.12, top);
             }
             l.flat.colour(soil);
-            l.flat.polygon(o, top - 0.01);
-            // A small raised bed is a flower box: a row of blooms in one or two colours.
+            l.flat.polygon(o, if y.kind == YardKind::RaisedBed { top - 0.02 } else { top });
             if y.kind == YardKind::RaisedBed && signed_area(o).abs() < 1.2 {
                 let blooms = [candy(255, 214, 110), candy(255, 130, 140), candy(214, 160, 240), candy(255, 245, 235), candy(255, 160, 90)];
                 let (lo, hi) = sim::map::bbox(o);
@@ -1359,27 +1644,33 @@ fn yard_object(c: &mut Chunks, y: &sim::map::YardObject, i: u32) {
                 }
                 return;
             }
-            // A few plants, more on a bigger bed.
-            let n = ((signed_area(o).abs() / 1.5) as u32).clamp(1, 8);
-            let (lo, hi) = sim::map::bbox(o);
-            for k in 0..n {
-                let h = vary(cen.x + k as f32, cen.y, seed);
-                let p = MapVec2::new(lo.x + (hi.x - lo.x) * ((h % 97) as f32 / 97.0), lo.y + (hi.y - lo.y) * (((h / 97) % 89) as f32 / 89.0));
-                if inside_poly(p, o) {
-                    l.solid.colour(sw(&look::CANOPY));
-                    l.solid.blob(to_bevy(p, top + 0.12), Vec3::new(0.22, 0.18, 0.22), 6);
+            let (center, u, len, wid) = yard_axes(o);
+            let (cols, rows) = ((len / 0.5).floor().clamp(1.0, 16.0) as u32, (wid / 0.5).floor().clamp(1.0, 16.0) as u32);
+            let growth = 0.35 + foliage(crate::lighting::day_of_year(), map.lat_lon.0).0 * 0.65;
+            for x in 0..cols { for z in 0..rows {
+                let (s, t) = (len * ((x as f32 + 0.5) / cols as f32 - 0.5), wid * ((z as f32 + 0.5) / rows as f32 - 0.5));
+                let p = MapVec2::new(center.x + u.x * s - u.y * t, center.y + u.y * s + u.x * t);
+                if !inside_poly(p, o) { continue; }
+                let h = vary(p.x, p.y, seed);
+                for leaf in 0..5 {
+                    let a = leaf as f32 * std::f32::consts::TAU / 5.0 + unit(h) * 0.8;
+                    let offset = Vec3::new(a.cos() * 0.07, 0.07, a.sin() * 0.07) * growth;
+                    l.solid.colour(tone(&look::CANOPY, 0.85 + unit(h >> leaf) * 0.25));
+                    l.solid.blob(to_bevy(p, top) + offset, Vec3::new(0.12, 0.045, 0.12) * growth, 5);
                 }
-            }
+                if y.kind == YardKind::GardenBed && h % 3 == 0 {
+                    l.solid.colour(pick(&[candy(230, 149, 165), candy(221, 185, 104), candy(183, 167, 213)], h >> 3));
+                    l.solid.blob(to_bevy(p, top + 0.18 * growth), Vec3::splat(0.045 * growth), 5);
+                }
+            } }
         }
         YardKind::Shrub => {
-            // Two or three overlapping leafy masses filling the outline to its height: the body an animal goes round.
             let r = (signed_area(o).abs() / std::f32::consts::PI).sqrt().max(0.2);
             let h = y.height_m.max(0.3);
             let t = unit(seed >> 3) * 0.16;
             let conifer = seed % 5 == 0;
             l.solid.colour(if conifer { mix(tone(&look::CANOPY, 0.78), tone(&look::GRASS_SHADE, 0.9), 0.55) } else { tone(&look::CANOPY, 0.8 + t) });
             if conifer {
-                // A clipped column (arborvitae, juniper): a tall rounded cone.
                 l.solid.lathe(to_bevy(cen, 0.0), &[(r * 0.8, 0.0), (r, h * 0.25), (r * 0.75, h * 0.75), (0.0, h * 1.25)], 7);
             } else {
                 l.solid.blob(to_bevy(cen, h * 0.5), Vec3::new(r, h * 0.5, r), 7);
@@ -1387,7 +1678,6 @@ fn yard_object(c: &mut Chunks, y: &sim::map::YardObject, i: u32) {
                 l.solid.colour(tone(&look::CANOPY, 0.9 + t));
                 let off = Vec3::new(a.cos(), 0.0, a.sin()) * r * 0.35;
                 l.solid.blob(to_bevy(cen, h * 0.62) + off, Vec3::new(r * 0.7, h * 0.4, r * 0.7), 6);
-                // One in four is in flower (azalea, hydrangea, rose).
                 if seed >> 11 & 3 == 0 {
                     l.solid.colour(pick(&[candy(255, 150, 176), candy(250, 250, 255), candy(180, 160, 255), candy(255, 120, 120)], seed >> 13));
                     for q in 0..5 {
@@ -1411,8 +1701,6 @@ fn yard_object(c: &mut Chunks, y: &sim::map::YardObject, i: u32) {
             l.solid.polygon(&outset(o, -0.25), 0.9);
         }
         YardKind::Bay => {
-            // Painted bay, storey by storey: a sill wall, a band of glass on its three faces with white mullions at
-            // the corners and the middle of the front, a head band; a lead flat on top.
             let h = y.height_m;
             let storeys = if h > 4.5 { 2 } else { 1 };
             let fh = h / storeys as f32;
@@ -1436,19 +1724,9 @@ fn yard_object(c: &mut Chunks, y: &sim::map::YardObject, i: u32) {
             l.solid.colour(candy(98, 102, 114));
             l.solid.prism(&outset(o, 0.07), h, h + 0.14);
         }
-        YardKind::Woodpile => {
-            l.solid.colour(tone(&look::FENCE_WOOD, 0.7));
-            l.solid.prism(o, 0.0, y.height_m);
-        }
-        YardKind::Greenhouse => {
-            // Glass box on a low timber sill.
-            l.solid.colour(tone(&look::FENCE_WOOD, 0.85));
-            l.solid.prism(o, 0.0, 0.3);
-            l.solid.colour(sw(&look::WINDOW_GLASS));
-            l.solid.prism(o, 0.3, y.height_m);
-        }
+        YardKind::Woodpile => woodpile(&mut l.solid, o, y.height_m, seed),
+        YardKind::Greenhouse => greenhouse(l, o, y.height_m),
         YardKind::PlaySet | YardKind::Car | YardKind::Porch => {
-            // The outline's own frame: long side, short side, centre.
             let n = o.len();
             let k = (0..n).max_by(|&i, &j| {
                 let l = |q: usize| (o[(q + 1) % n].x - o[q].x).hypot(o[(q + 1) % n].y - o[q].y);
@@ -1461,9 +1739,8 @@ fn yard_object(c: &mut Chunks, y: &sim::map::YardObject, i: u32) {
             let yaw = u.y.atan2(u.x);
             let at = |s: f32, t: f32| MapVec2::new(cen.x + u.x * s - u.y * t, cen.y + u.y * s + u.x * t);
             match y.kind {
-                YardKind::Car => car(&mut l.solid, cen, u, len, wid, seed),
+                YardKind::Car => car(&mut l.solid, cen, car_front(map, cen, u), len, wid, seed),
                 YardKind::PlaySet => {
-                    // An A-frame swing beam, two swings, a platform and a slide.
                     l.solid.colour(tone(&look::FENCE_WOOD, 0.9));
                     for fs in [-0.5f32, 0.5] {
                         for ft in [-0.5f32, 0.5] {
@@ -1481,7 +1758,6 @@ fn yard_object(c: &mut Chunks, y: &sim::map::YardObject, i: u32) {
                     l.solid.cuboid(to_bevy(at(len * 0.3, -wid * 0.6), 0.6), Vec3::new(0.5, 0.06, 1.6), yaw + 0.0);
                 }
                 _ => {
-                    // Porch: deck, steps down to the path, posts, a rail and a low roof.
                     let deck = y.height_m;
                     l.solid.colour(tone(&look::FENCE_WOOD, 0.95));
                     l.solid.prism(o, 0.0, deck);
@@ -1495,7 +1771,6 @@ fn yard_object(c: &mut Chunks, y: &sim::map::YardObject, i: u32) {
                     let top = deck + 2.3;
                     for fs in [-0.48f32, 0.48] {
                         l.solid.cuboid(to_bevy(at(fs * len, wid * 0.45), (deck + top) * 0.5), Vec3::new(0.14, top - deck, 0.14), yaw);
-                        // Rail from the post to the steps.
                         l.solid.cuboid(to_bevy(at(fs * len * 0.62, wid * 0.45), deck + 0.9), Vec3::new(len * 0.3, 0.06, 0.06), yaw);
                     }
                     l.solid.colour(pick(&[sw(&look::WALL_PERIWINKLE), sw(&look::WALL_CORAL), tone(&look::ROAD, 0.8)], seed >> 7));
@@ -1506,82 +1781,121 @@ fn yard_object(c: &mut Chunks, y: &sim::map::YardObject, i: u32) {
     }
 }
 
-/// A side profile `(s, y)` (along the car, up), counter-clockwise, extruded across `-half..half`: both flat sides and
-/// the band of faces round the outline.
-fn extrude_profile(g: &mut Geo, prof: &[(f32, f32)], half: f32, at: &dyn Fn(f32, f32, f32) -> Vec3, along: Vec3, side: Vec3) {
-    let flat: Vec<MapVec2> = prof.iter().map(|&(s, y)| MapVec2::new(s, y)).collect();
-    for [a, b, c] in crate::geom::triangulate(&flat) {
-        for t in [-half, half] {
-            g.tri(at(a.x, a.y, t), at(b.x, b.y, t), at(c.x, c.y, t), side * t.signum());
-        }
-    }
-    let ccw = signed_area(&flat) > 0.0;
-    for i in 0..prof.len() {
-        let (p, q) = (prof[i], prof[(i + 1) % prof.len()]);
-        let (ds, dy) = (q.0 - p.0, q.1 - p.1);
-        let (ns, ny) = if ccw { (dy, -ds) } else { (-dy, ds) };
-        let facing = along * ns + Vec3::Y * ny;
-        g.quad(at(p.0, p.1, -half), at(q.0, q.1, -half), at(q.0, q.1, half), at(p.0, p.1, half), facing);
-    }
-}
 
-/// A parked car in the outline's frame (`u` along it, `len` x `wid`): a profiled body with a hood, a sloped
-/// windscreen, a glass cabin under a roof, a boot (or a pickup's bed, or an SUV's tall square back), four round
-/// wheels, lamps front and back. Kind and colour come from the seed and the size (long ones are pickups and SUVs).
 pub(crate) fn car(g: &mut Geo, cen: MapVec2, u: MapVec2, len: f32, wid: f32, seed: u32) {
+    use crate::geom::Ring;
     let len = len.clamp(3.6, 6.2);
     let wid = wid.clamp(1.6, 2.1);
     let v = MapVec2::new(-u.y, u.x);
     let at = |s: f32, y: f32, t: f32| to_bevy(MapVec2::new(cen.x + u.x * s + v.x * t, cen.y + u.y * s + v.y * t), y);
-    let along = to_bevy(MapVec2::new(cen.x + u.x, cen.y + u.y), 0.0) - to_bevy(cen, 0.0);
     let side = to_bevy(MapVec2::new(cen.x + v.x, cen.y + v.y), 0.0) - to_bevy(cen, 0.0);
-    // Real car colours, kept inside the toon range: white, silver, grey, near-black, red, blue, the odd green or sand.
-    let col = pick(
-        &[tone(&look::PAVEMENT, 0.97), tone(&look::PAVEMENT, 0.97), mix(tone(&look::ROAD, 1.05), tone(&look::PAVEMENT, 0.9), 0.4), tone(&look::ROAD, 0.8), mix(ink(), tone(&look::WALL_PERIWINKLE, 0.6), 0.35), candy(206, 70, 84), candy(74, 108, 196), candy(96, 150, 120), candy(214, 190, 150)],
-        seed >> 4,
-    );
-    let kind = if len > 5.3 { 1 + (seed >> 9 & 1) } else if seed >> 9 & 3 == 0 { 2 } else { 0 }; // 0 sedan, 1 pickup, 2 SUV
+    let paints: [(u8, u8, u8); 20] = [
+        (236, 236, 234), (236, 236, 234), (232, 230, 226), (236, 236, 234), (236, 236, 234),
+        (34, 34, 38), (30, 30, 32), (40, 40, 44), (36, 36, 40),
+        (118, 120, 124), (96, 98, 102), (132, 134, 138),
+        (178, 182, 186), (190, 192, 196),
+        (36, 64, 120), (52, 84, 140),
+        (150, 28, 34), (176, 40, 40),
+        (120, 104, 84), (60, 82, 64),
+    ];
+    let p = paints[(seed >> 4) as usize % paints.len()];
+    let col = candy(p.0, p.1, p.2);
+    let trim = candy(34, 34, 36);
+    let glass = candy(34, 42, 50);
+    let kind = if len > 5.3 { 1 + (seed >> 9 & 1) } else if seed >> 9 & 3 == 0 { 2 } else { 0 };
     let h = len * 0.5;
-    // The body starts where the map's gap under a car ends, so what an animal sees it can crawl under is what it can.
     let clear = sim::map::CAR_CLEARANCE_M;
     let belt = if kind == 0 { 0.92 } else { 1.08 };
     let roof = if kind == 0 { 1.42 } else { 1.78 };
-    // Lower body: bumper, hood, belt line, boot.
-    let lower: Vec<(f32, f32)> = vec![
-        (-h, clear + 0.1),
-        (-h + 0.12, clear),
-        (h - 0.12, clear),
-        (h, clear + 0.1),
-        (h, belt - 0.22),
-        (h - 0.3, belt - 0.05),
-        (h * 0.35, belt),
-        (-h + 0.35, belt),
-        (-h, belt - 0.12),
+    let r = if kind == 0 { 0.32 } else { 0.4 };
+    let wheels = [h * 0.62, -h * 0.6];
+
+    // The body below the windows: rounded at both ends, the bonnet falling to the nose.
+    let stations: [(f32, f32, f32, f32); 7] = [
+        (-h, clear + 0.18, belt - 0.12, 0.9),
+        (-h + 0.18, clear + 0.06, belt, 0.98),
+        (-h * 0.55, clear, belt, 1.0),
+        (h * 0.25, clear, belt + 0.01, 1.0),
+        (h * 0.7, clear + 0.01, belt - 0.06, 0.99),
+        (h - 0.16, clear + 0.04, belt - 0.16, 0.95),
+        (h, clear + 0.16, belt - 0.28, 0.86),
     ];
-    g.colour(col);
-    extrude_profile(g, &lower, wid * 0.5, &at, along, side);
-    // Cabin: glass under a roof; a pickup's is the front half and its bed is open behind.
-    let (c_front, c_back) = match kind {
-        0 => (h * 0.32, -h * 0.55),
-        1 => (h * 0.3, -h * 0.12),
-        _ => (h * 0.4, -h + 0.25),
+    let rings: Vec<Ring> = stations.iter().map(|&(s, lo, hi, w)| Ring::boxy(at(s, (lo + hi) * 0.5, 0.0), wid * 0.5 * w, (hi - lo) * 0.5, 5.0)).collect();
+    let s_of = |t: f32| -h + t * 2.0 * h;
+    let lo_hi = |s: f32| {
+        let i = stations.iter().rposition(|st| st.0 <= s).unwrap_or(0).min(stations.len() - 2);
+        let (a, b) = (stations[i], stations[i + 1]);
+        let f = ((s - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
+        (a.1 + (b.1 - a.1) * f, a.2 + (b.2 - a.2) * f)
     };
-    let rake = if kind == 0 { 0.7 } else { 0.45 };
+    g.loft(&rings, 20, Vec3::Y, &|t, a| {
+        let (sn, cs) = (a.sin(), a.cos());
+        let s = s_of(t);
+        let (lo, hi) = lo_hi(s);
+        let y = (lo + hi) * 0.5 + sn * (hi - lo) * 0.5;
+        if wheels.iter().any(|&ws| (s - ws).powi(2) + (y - r).powi(2) < (r + 0.07).powi(2)) && cs.abs() > 0.5 {
+            return candy(22, 22, 24);
+        }
+        if sn < -0.55 {
+            return trim;
+        }
+        if t > 0.985 && sn > -0.2 && sn < 0.45 {
+            return if cs.abs() > 0.45 { candy(236, 236, 228) } else { candy(28, 28, 30) };
+        }
+        if t < 0.02 && sn > 0.1 && sn < 0.6 && cs.abs() > 0.5 {
+            return candy(200, 36, 40);
+        }
+        col
+    });
+
+    // The glasshouse: pillars raked front and back, glass all round, a painted roof.
+    let (c_front, c_back) = match kind {
+        0 => (h * 0.3, -h * 0.58),
+        1 => (h * 0.3, -h * 0.12),
+        _ => (h * 0.4, -h + 0.2),
+    };
+    let rake = if kind == 0 { 0.75 } else { 0.5 };
     let back_rake = if kind == 0 { 0.55 } else { 0.12 };
-    let cabin: Vec<(f32, f32)> = vec![(c_back, belt), (c_front, belt), (c_front - rake, roof - 0.04), (c_back + back_rake, roof - 0.04)];
-    g.colour(sw(&look::WINDOW_GLASS));
-    extrude_profile(g, &cabin, wid * 0.5 - 0.1, &at, along, side);
-    // Roof panel and the pillars between the windows, in the body colour.
-    g.colour(col);
-    let roof_p: Vec<(f32, f32)> = vec![(c_back + back_rake - 0.05, roof - 0.06), (c_front - rake + 0.05, roof - 0.06), (c_front - rake - 0.02, roof), (c_back + back_rake + 0.02, roof)];
-    extrude_profile(g, &roof_p, wid * 0.5 - 0.08, &at, along, side);
-    let mid = (c_front - rake + c_back + back_rake) * 0.5;
+    let roof_at = |s: f32| {
+        if s < c_back + back_rake {
+            belt + (roof - belt) * ((s - c_back) / back_rake).clamp(0.0, 1.0)
+        } else if s > c_front - rake {
+            belt + (roof - belt) * ((c_front - s) / rake).clamp(0.0, 1.0)
+        } else {
+            roof
+        }
+    };
+    let n = 12;
+    let cabin: Vec<Ring> = (0..=n)
+        .map(|i| {
+            let s = c_back + (c_front - c_back) * i as f32 / n as f32;
+            let top = roof_at(s).max(belt + 0.03);
+            Ring::boxy(at(s, (belt + top) * 0.5, 0.0), wid * 0.5 - 0.1, (top - belt) * 0.5, 3.5)
+        })
+        .collect();
+    let b_pillar = 0.52;
+    g.loft(&cabin, 18, Vec3::Y, &|t, a| {
+        let (sn, cs) = (a.sin(), a.cos());
+        let sp = c_back + (c_front - c_back) * t;
+        let screen = (sp > c_front - rake + 0.06 && sp < c_front - 0.05) || (sp < c_back + back_rake - 0.06 && sp > c_back + 0.05);
+        if screen && sn > -0.6 && cs.abs() < 0.82 {
+            return glass;
+        }
+        if sn > 0.8 || sn < -0.85 {
+            return col;
+        }
+        if (t - b_pillar).abs() < 0.025 && a.cos().abs() > 0.6 {
+            return trim;
+        }
+        glass
+    });
     for t in [-1.0f32, 1.0] {
-        g.cuboid(at(mid, (belt + roof) * 0.5, t * (wid * 0.5 - 0.09)), Vec3::new(0.12, roof - belt, 0.04), u.y.atan2(u.x));
+        g.colour(col);
+        g.cuboid(at(c_front - 0.18, belt + 0.1, t * (wid * 0.5 + 0.06)), Vec3::new(0.1, 0.1, 0.14), u.y.atan2(u.x));
     }
     if kind == 1 {
-        // The bed: side walls and a tailgate above the belt.
         let (b0, b1) = (-h + 0.05, c_back - 0.08);
+        g.colour(col);
         for t in [-1.0f32, 1.0] {
             g.cuboid(at((b0 + b1) * 0.5, belt + 0.18, t * (wid * 0.5 - 0.05)), Vec3::new(b1 - b0, 0.36, 0.08), u.y.atan2(u.x));
         }
@@ -1589,44 +1903,30 @@ pub(crate) fn car(g: &mut Geo, cen: MapVec2, u: MapVec2, len: f32, wid: f32, see
         g.colour(shade(col, 0.6));
         g.cuboid(at((b0 + b1) * 0.5, belt + 0.01, 0.0), Vec3::new(b1 - b0, 0.02, wid - 0.2), u.y.atan2(u.x));
     }
-    // Wheels: dark tyres with a pale hub, in darker arches.
-    let r = if kind == 0 { 0.32 } else { 0.4 };
-    let tyre = mix(ink(), tone(&look::ROAD, 0.5), 0.3);
-    for (s, t) in [(h * 0.62, -1.0f32), (h * 0.62, 1.0), (-h * 0.6, -1.0), (-h * 0.6, 1.0)] {
-        let base = at(s, r, t * (wid * 0.5 + 0.01));
-        let dir = side * -t;
-        g.colour(shade(col, 0.55));
-        g.taper(base - side * t * 0.012, dir, 0.03, r + 0.07, r + 0.07, 10);
-        g.colour(tyre);
-        g.taper(base + side * t * 0.02, dir, 0.24, r, r, 10);
-        g.colour(tone(&look::PAVEMENT, 0.8));
-        g.taper(base + side * t * 0.03, dir * -1.0, 0.012, r * 0.55, r * 0.5, 8);
+
+    // Wheels: tyre, sidewall, rim and hub.
+    let tyre = candy(26, 26, 28);
+    for &s in &wheels {
+        for t in [-1.0f32, 1.0] {
+            let base = at(s, r, t * (wid * 0.5 - 0.12));
+            let dir = side * t;
+            g.colour(tyre);
+            g.taper(base, dir, 0.2, r, r, 18);
+            g.colour(candy(150, 152, 156));
+            g.taper(base + dir * 0.2, dir, 0.012, r * 0.62, r * 0.6, 14);
+            g.colour(candy(90, 92, 96));
+            g.taper(base + dir * 0.212, dir, 0.01, r * 0.2, r * 0.16, 10);
+        }
     }
-    // Lamps: cream headlights, red tail lights, a dark grille.
-    let yaw = u.y.atan2(u.x);
-    for t in [-1.0f32, 1.0] {
-        g.colour(tone(&look::PAVEMENT, 1.0));
-        g.cuboid(at(h + 0.005, belt - 0.3, t * (wid * 0.5 - 0.3)), Vec3::new(0.04, 0.14, 0.34), yaw);
-        g.colour(candy(220, 60, 70));
-        g.cuboid(at(-h - 0.005, belt - 0.25, t * (wid * 0.5 - 0.25)), Vec3::new(0.04, 0.16, 0.3), yaw);
-    }
-    g.colour(mix(ink(), shade(col, 0.6), 0.5));
-    g.cuboid(at(h + 0.005, belt - 0.42, 0.0), Vec3::new(0.04, 0.16, wid * 0.42), yaw);
-    g.cuboid(at(h + 0.01, clear + 0.08, 0.0), Vec3::new(0.05, 0.12, wid * 0.96), yaw);
-    g.cuboid(at(-h - 0.01, clear + 0.08, 0.0), Vec3::new(0.05, 0.12, wid * 0.96), yaw);
 }
 
-/// A palm: a ringed, slightly leaning trunk up to the walkable crown (the canopy fraction of the record's height), a
-/// boss of old frond bases there, and long arching fronds radiating from it and drooping, with a dead-frond skirt
-/// below on some. The fronds are the crown an animal reaches.
 fn palm(c: &mut Chunks, pos: MapVec2, h: f32, trunk: f32, crown: f32) {
     let seed = vary(pos.x, pos.y, 77);
     let g = &mut c.at(pos).solid;
-    let top = traverse::world::CANOPY_FRACTION * h;
+    let top = sim::motion::world::CANOPY_FRACTION * h;
     let lean = Vec3::new(unit(seed) - 0.5, 0.0, unit(seed >> 4) - 0.5) * 0.12;
     let at = |y: f32| to_bevy(pos, y) + lean * y;
     let bark = candy(170, 150, 125);
-    // Trunk in rings (the leaf scars), each a touch wider at its base.
     let rings = (top / 0.45).ceil() as i32;
     for k in 0..rings {
         let y0 = top * k as f32 / rings as f32;
@@ -1635,15 +1935,12 @@ fn palm(c: &mut Chunks, pos: MapVec2, h: f32, trunk: f32, crown: f32) {
         let r = trunk * (1.15 - 0.3 * k as f32 / rings as f32);
         g.lathe(at(y0), &[(r * 1.06, 0.0), (r, y1 - y0)], 7);
     }
-    // The boss of frond bases.
     g.colour(candy(140, 118, 80));
     g.blob(at(top + 0.1), Vec3::new(trunk * 2.2, 0.45, trunk * 2.2), 7);
-    // A skirt of dead fronds on some (unpruned fan palms).
     if seed % 3 == 0 {
         g.colour(candy(186, 160, 110));
         g.lathe(at(top - 1.6), &[(trunk * 1.2, 0.0), (crown * 0.45, 0.6), (trunk * 1.6, 1.6)], 9);
     }
-    // Fronds: long arching leaves, each two flat segments falling away from the crown.
     let n = 11 + (seed % 4) as usize;
     for k in 0..n {
         let a = std::f32::consts::TAU * (k as f32 + unit(seed >> (k as u32 % 24)) * 0.4) / n as f32;
@@ -1662,64 +1959,60 @@ fn palm(c: &mut Chunks, pos: MapVec2, h: f32, trunk: f32, crown: f32) {
     }
 }
 
-/// How a tree is drawn: picked from the place and the spot, so a Minneapolis boulevard has maples and birches, a Lyon
-/// avenue plane trees, a Sacramento yard broad oaks and the odd pine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TreeLook {
-    /// Maple, oak, elm: a forked trunk under a broad crown of leafy lobes.
     Broadleaf,
-    /// White bark with dark marks, a narrower, lighter crown.
     Birch,
-    /// London plane: mottled cream and olive bark, a tall round crown (European and British streets).
     Plane,
-    /// Pine, spruce, fir: tiers of dark cones.
     Conifer,
+    Columnar,
+    Willow,
+    Blossom,
 }
 
-fn tree_look(region: &str, street: bool, seed: u32) -> TreeLook {
-    let r = seed % 100;
-    match region {
-        "europe_central" | "uk_ireland" if street && r < 55 => TreeLook::Plane,
-        "europe_central" | "uk_ireland" => [TreeLook::Broadleaf, TreeLook::Broadleaf, TreeLook::Birch, TreeLook::Conifer, TreeLook::Broadleaf][(r % 5) as usize],
-        "na_east" if r < 14 => TreeLook::Birch,
-        "na_east" if r < 32 && !street => TreeLook::Conifer,
-        "na_west" if r < 28 && !street => TreeLook::Conifer,
-        "au_east" | "au_south" | "nz" if r < 20 => TreeLook::Birch,
-        _ if r < 22 && !street => TreeLook::Conifer,
+fn tree_look(t: Option<&sim::map::Tree>) -> TreeLook {
+    use sim::map::{LeafType, TreeGenus};
+    match t.and_then(|t| t.genus) {
+        Some(TreeGenus::Betula) => TreeLook::Birch,
+        Some(TreeGenus::Platanus) => TreeLook::Plane,
+        Some(TreeGenus::Populus | TreeGenus::Cupressus | TreeGenus::Thuja) => TreeLook::Columnar,
+        Some(TreeGenus::Salix) => TreeLook::Willow,
+        Some(TreeGenus::Prunus) => TreeLook::Blossom,
+        Some(TreeGenus::Pinus | TreeGenus::Picea | TreeGenus::Abies | TreeGenus::Cedrus | TreeGenus::Sequoia) => TreeLook::Conifer,
+        _ if t.is_some_and(|t| t.leaf_type == Some(LeafType::Needleleaved)) => TreeLook::Conifer,
         _ => TreeLook::Broadleaf,
     }
 }
 
-/// A tree drawn from its record, so what is drawn is what an animal climbs: a trunk of the record's radius up to
-/// the crown, limbs from the lowest branch up, and the crown split at the walkable canopy (`traverse`'s disc at
-/// [`traverse::world::CANOPY_FRACTION`] of the height, of the crown's radius): a lower layer of leafy lobes whose top is
-/// that platform, and smaller upper lobes above it with room for an animal between. Conifers are tiers of cones, the
-/// lowest cut flat at the canopy.
+fn foliage(day: f32, latitude: f64) -> (f32, f32) {
+    let day = (day + if latitude < 0.0 { 182.0 } else { 0.0 }).rem_euclid(365.0);
+    (((day - 75.0) / 40.0).clamp(0.0, 1.0) * ((330.0 - day) / 45.0).clamp(0.0, 1.0), ((day - 255.0) / 45.0).clamp(0.0, 1.0))
+}
+
 #[allow(clippy::too_many_arguments)]
-fn tree(c: &mut Chunks, pos: MapVec2, h: f32, trunk: f32, crown: f32, low: f32, kind: TreeLook) {
+fn tree(c: &mut Chunks, pos: MapVec2, h: f32, trunk: f32, crown: f32, low: f32, kind: TreeLook, leaves: (f32, f32)) {
     let seed = vary(pos.x, pos.y, 5);
     let at = |y: f32| to_bevy(pos, y);
     let g = &mut c.at(pos).solid;
-    let canopy = traverse::world::CANOPY_FRACTION * h;
-    let crown = crown.clamp(1.0, 12.0);
-    let low = low.min(canopy - 0.3).max(0.8);
-    let tr = trunk.clamp(0.08, 0.8);
+    let canopy = sim::motion::world::CANOPY_FRACTION * h;
+    let crown = crown.clamp(0.15, 30.0);
+    let low = low.min(canopy - h * 0.03).max(h * 0.08);
+    let tr = trunk.clamp(0.02, 2.0);
     let bark = match kind {
         TreeLook::Birch => candy(236, 232, 224),
         TreeLook::Plane => candy(196, 186, 150),
         TreeLook::Conifer => candy(122, 88, 74),
-        TreeLook::Broadleaf => candy(132, 102, 86),
+        _ => candy(132, 102, 86),
     };
-    let leaf = |k: f32| match kind {
+    let leaf = |k: f32| mix(match kind {
         TreeLook::Conifer => mix(tone(&look::CANOPY, 0.72 * k), tone(&look::GRASS_SHADE, 0.82 * k), 0.6),
         TreeLook::Birch => mix(tone(&look::CANOPY, 1.0 * k), tone(&look::GRASS_LIT, 0.95 * k), 0.4),
         TreeLook::Plane => mix(tone(&look::CANOPY, 0.92 * k), tone(&look::GRASS_LIT, 0.85 * k), 0.25),
-        TreeLook::Broadleaf => tone(&look::CANOPY, 0.86 * k),
-    };
-    // Trunk with a root flare.
-    g.colour(bark);
+        TreeLook::Blossom if (80.0..125.0).contains(&crate::lighting::day_of_year()) => candy(231, 189, 200),
+        _ => tone(&look::CANOPY, 0.86 * k),
+    }, shade(pick(&[candy(190, 117, 55), candy(188, 148, 60), candy(150, 76, 45)], seed), k), leaves.1 * 0.8);
+    g.paint(bark, Surface::Bark, 0.0);
     g.lathe(at(0.0), &[(tr * 1.6, 0.0), (tr * 1.15, 0.25), (tr, 0.6), (tr * 0.8, canopy), (tr * 0.45, h * 0.85)], 8);
-    // Bark marks: the birch's dark dashes, the plane's olive and cream patches.
     if matches!(kind, TreeLook::Birch | TreeLook::Plane) {
         g.colour(if kind == TreeLook::Birch { mix(ink(), bark, 0.35) } else { candy(150, 150, 110) });
         for k in 0..((canopy / 0.5) as u32).min(14) {
@@ -1731,83 +2024,155 @@ fn tree(c: &mut Chunks, pos: MapVec2, h: f32, trunk: f32, crown: f32, low: f32, 
         }
     }
     if kind == TreeLook::Conifer {
-        // Short limbs from the lowest branch up, under four tiers of cones; the lowest tier is flat-topped at the
-        // canopy, the others start 0.9 m above it so an animal on the platform stands in the open between tiers.
-        g.colour(bark);
+        g.paint(bark, Surface::Bark, 0.0);
         for k in 0..6 {
             let a = std::f32::consts::TAU * (k as f32 + unit(seed >> k) * 0.5) / 6.0;
             let y0 = low + (canopy - low) * (k as f32 / 6.0);
             let dir = Vec3::new(a.cos(), 0.2, -a.sin());
             g.taper(at(y0), dir.normalize(), crown * 0.8, tr * 0.35, tr * 0.12, 4);
         }
-        let base = low.max(canopy * 0.45);
-        g.colour(leaf(0.95));
-        g.lathe(at(base), &[(0.0, 0.0), (crown * 1.02, 0.0), (crown * 0.95, (canopy - base) * 0.35), (crown * 0.62, canopy - base), (0.0, canopy - base)], 9);
-        let up0 = canopy + 0.9;
-        let tiers = 3;
-        for i in 0..tiers {
-            let y0 = up0 + (h - up0).max(1.2) * i as f32 / tiers as f32;
-            let r = crown * (0.82 - 0.2 * i as f32);
-            let top = if i + 1 == tiers { (h - y0).max(0.8) } else { (h - up0).max(1.2) / tiers as f32 * 1.6 };
-            g.colour(leaf(0.88 + 0.07 * i as f32));
-            g.lathe(at(y0), &[(0.0, 0.0), (r, -0.01)], 9);
-            g.lathe(at(y0), &[(r, 0.0), (r * 0.45, top * 0.55), (0.0, top)], 9);
-        }
+        if leaves.0 <= 0.01 { return; }
+        g.paint(leaf(0.85), Surface::Foliage, 0.0);
+        g.patch(28, 24, false, &|t, a| {
+            let tier = 0.88 + 0.12 * (t * std::f32::consts::TAU * 7.0).cos();
+            let radius = crown * (1.0 - t).powf(0.85) * tier * (0.96 + 0.04 * (a * 7.0 + t * 8.0).cos());
+            (at(low + (h - low) * t) + Vec3::new(a.cos(), 0.0, a.sin()) * radius, leaf(0.72 + t * 0.23 + tier * 0.08))
+        });
         return;
     }
-    // Broadleaf: the trunk forks below the canopy into three or four limbs that run up and out into the lobes.
+    let bottom = match kind {
+        TreeLook::Columnar | TreeLook::Willow => low,
+        TreeLook::Birch => low.max(h * 0.25),
+        _ => {
+            let floor = low.min((h - crown * 0.95).max(2.35)).max(h * 0.22);
+            let depth = (crown * 2.0).clamp(h * 0.38, h * 0.72).max((crown * 1.15).min((h - floor) * 0.95));
+            floor.max(h - depth).min(h - 0.5)
+        }
+    };
     let limbs = 3 + (seed % 2) as usize;
-    let fork = (low + (canopy - low) * 0.35).min(canopy - 0.4);
-    g.colour(bark);
-    let mut tips = Vec::new();
+    let fork = (bottom + (h - bottom) * 0.12).min(h - 0.4);
+    g.paint(bark, Surface::Bark, 0.0);
     for k in 0..limbs {
         let a = std::f32::consts::TAU * (k as f32 + unit(seed >> (3 + k as u32)) * 0.5) / limbs as f32;
         let reach = crown * (0.45 + 0.2 * unit(seed >> (9 + k as u32)));
-        let dir = Vec3::new(a.cos() * reach, canopy - fork + 0.2, -a.sin() * reach);
-        g.taper(at(fork), dir.normalize(), dir.length(), tr * 0.62, tr * 0.25, 6);
-        tips.push((a, reach));
-        // A side branch off each limb, angled further out.
-        let mid = at(fork) + dir * 0.55;
-        let side = Vec3::new((a + 0.7).cos() * reach * 0.6, (canopy - fork) * 0.3, -(a + 0.7).sin() * reach * 0.6);
+        let branch_base = if kind == TreeLook::Columnar { bottom + (h - bottom) * k as f32 * 0.16 } else { fork };
+        let dir = Vec3::new(a.cos() * reach, (h - branch_base) * 0.45, -a.sin() * reach);
+        g.taper(at(branch_base), dir.normalize(), dir.length(), tr * 0.62, tr * 0.25, 6);
+        let mid = at(branch_base) + dir * 0.55;
+        let side = Vec3::new((a + 0.7).cos() * reach * 0.6, (h - branch_base) * 0.15, -(a + 0.7).sin() * reach * 0.6);
         g.taper(mid, side.normalize(), side.length(), tr * 0.3, tr * 0.1, 4);
+        for j in 0..4 {
+            let ba = a + (j as f32 - 1.5) * 0.65;
+            let tip = at(bottom + (h - bottom) * (0.25 + j as f32 * 0.2 + unit(seed >> (j + k as u32)) * 0.1)) + Vec3::new(ba.cos(), 0.0, -ba.sin()) * crown * 0.8;
+            let start = at(branch_base) + dir * 0.7;
+            let d = tip - start;
+            g.taper(start, d.normalize_or_zero(), d.length(), tr * 0.17, 0.015, 4);
+            for q in [-1.0, 1.0] {
+                let mut twig = tip + Vec3::new((ba + q).cos(), 0.5, -(ba + q).sin()) * crown * 0.16;
+                twig.y = twig.y.min(h);
+                let delta = twig - (start + d * 0.7);
+                g.taper(start + d * 0.7, delta.normalize_or_zero(), delta.length(), tr * 0.05, 0.006, 3);
+            }
+        }
     }
-    // Lower crown: a ring of leafy lobes round the limb tips, their tops at the canopy platform, and the platform itself
-    // (a gently domed disc of leaves the size of the walkable disc).
-    let lower_h = ((canopy - low) * 0.75).clamp(0.8, 3.0);
-    let lobes = 6 + (seed % 3) as usize;
-    let slim = if kind == TreeLook::Birch { 0.75 } else { 1.0 };
+    g.taper(at(h * 0.78), Vec3::Y, h * 0.22, tr * 0.14, 0.005, 4);
+    if leaves.0 <= 0.01 { return; }
+    g.paint(leaf(0.9), Surface::Foliage, 0.0);
+    let height = (h - bottom).max(0.35);
+    let phase = unit(seed) * std::f32::consts::TAU;
+    let phase2 = unit(seed >> 11) * std::f32::consts::TAU;
+    let density = leaves.0.clamp(0.0, 1.0);
+    let scale = 0.52 + 0.48 * density.sqrt();
+    let lobes: usize = if kind == TreeLook::Columnar { 6 } else { 7 };
+    let clamp_pt = |p: Vec3| {
+        let dx = p.x - pos.x;
+        let dz = p.z + pos.y;
+        let r = dx.hypot(dz);
+        let (x, z) = if r > crown { (pos.x + dx * crown / r, -pos.y + dz * crown / r) } else { (p.x, p.z) };
+        Vec3::new(x, p.y.clamp(bottom, h), z)
+    };
+    let core_scale = if density >= 0.75 { 0.84 } else { 0.58 * density.sqrt() };
+    if core_scale > 0.35 {
+        g.patch(12, 18, false, &|t, a| {
+            let phi = t * std::f32::consts::PI;
+            let wave = 0.88 + 0.08 * (a * 3.0 + phase).cos() * (phi * 2.0).sin() + 0.04 * (a * 5.0 + phase2).sin() * (phi * 3.0).cos();
+            let rx = crown * core_scale * phi.sin().max(0.0).powf(if kind == TreeLook::Columnar { 0.62 } else { 0.78 }) * wave;
+            let cy = bottom + height * (0.04 + 0.94 * (1.0 - phi.cos()) * 0.5);
+            let p = clamp_pt(at(cy) + Vec3::new(a.cos(), 0.0, a.sin()) * rx);
+            (p, leaf(0.68 + t * 0.24 + wave * 0.06))
+        });
+    }
+    let add_lobe = |g: &mut Geo, center: Vec3, rx: f32, ry: f32, shade_bias: f32, s: u32| {
+        let p0 = unit(s) * std::f32::consts::TAU;
+        g.patch(8, 12, false, &|t, a| {
+            let phi = t * std::f32::consts::PI;
+            let bump = 0.88 + 0.12 * (a * 3.0 + p0).cos() * phi.sin();
+            let rad = rx * phi.sin().max(0.0) * bump;
+            let y = center.y - ry * phi.cos() * bump;
+            let p = clamp_pt(Vec3::new(center.x + a.cos() * rad, y, center.z + a.sin() * rad));
+            (p, leaf((0.72 + t * 0.26 + shade_bias).clamp(0.55, 1.05)))
+        });
+    };
     for k in 0..lobes {
-        let a = std::f32::consts::TAU * (k as f32 + unit(seed >> (k as u32 % 20)) * 0.4) / lobes as f32;
-        let rr = crown * 0.55 * slim;
-        let lr = crown * (0.42 + 0.1 * unit(seed >> (k as u32 + 4))) * slim;
-        let c3 = at(canopy - lower_h * 0.5) + Vec3::new(a.cos() * rr, 0.0, -a.sin() * rr);
-        g.colour(leaf(0.84 + 0.14 * unit(seed >> (k as u32 + 11))));
-        g.blob(c3, Vec3::new(lr, lower_h * 0.5 + 0.04, lr), 7);
+        let s = vary(pos.x + k as f32 * 1.7, pos.y - k as f32, seed ^ (k as u32 * 37));
+        let a = phase + std::f32::consts::TAU * (k as f32 + (unit(s) - 0.5) * 0.35) / lobes as f32;
+        let band = if kind == TreeLook::Columnar { 0.2 + 0.62 * (k as f32 / (lobes - 1).max(1) as f32) } else { 0.36 + 0.34 * ((k % 3) as f32 / 2.0) + (unit(s >> 5) - 0.5) * 0.1 };
+        let lrx = crown * (if kind == TreeLook::Columnar { 0.62 } else { 0.44 + 0.08 * unit(s >> 9) }) * scale;
+        let lry = height * (if kind == TreeLook::Columnar { 0.28 } else { 0.28 + 0.08 * unit(s >> 13) }) * scale;
+        let radial = (crown - lrx * 0.94).max(0.0) * if kind == TreeLook::Columnar { 0.92 } else { 0.95 };
+        let cy = (bottom + height * band).clamp(bottom + lry * 0.85, h - lry * 0.85);
+        add_lobe(g, at(cy) + Vec3::new(a.cos() * radial, 0.0, a.sin() * radial), lrx, lry, (band - 0.5) * 0.12, s);
     }
-    g.colour(leaf(0.9));
-    g.blob(at(canopy - lower_h * 0.5), Vec3::new(crown * 0.6 * slim, lower_h * 0.5 + 0.03, crown * 0.6 * slim), 8);
-    g.colour(leaf(1.0));
-    g.lathe(at(canopy - 0.04), &[(crown * 0.98 * slim, 0.0), (crown * 0.7 * slim, 0.05), (0.0, 0.08)], 10);
-    // Upper crown: three to five lobes above the platform, with room for an animal under them; a plane tree's is tall.
-    let up_h = (h - canopy - 0.9).max(1.0);
-    let tall = if kind == TreeLook::Plane { 1.25 } else { 1.0 };
-    let ups = 3 + (seed >> 5) as usize % 3;
-    for k in 0..ups {
-        let a = std::f32::consts::TAU * (k as f32 + 0.3) / ups as f32 + unit(seed >> 13);
-        let rr = crown * 0.32 * slim;
-        let lr = crown * (0.4 + 0.08 * unit(seed >> (k as u32 + 15))) * slim;
-        let y = canopy + 0.9 + up_h * (0.4 + 0.15 * (k % 2) as f32) * tall;
-        g.colour(leaf(0.95 + 0.12 * unit(seed >> (k as u32 + 7))));
-        g.blob(at(y) + Vec3::new(a.cos() * rr, 0.0, -a.sin() * rr), Vec3::new(lr, up_h * 0.42 * tall, lr), 7);
-    }
-    g.colour(leaf(1.08));
-    g.blob(at(canopy + 0.9 + up_h * 0.7 * tall), Vec3::new(crown * 0.38 * slim, up_h * 0.36 * tall, crown * 0.38 * slim), 7);
+    let top_rx = crown * (if kind == TreeLook::Columnar { 0.52 } else { 0.56 }) * scale;
+    let top_ry = (height * 0.28 * scale).min(height * 0.48);
+    add_lobe(g, at(h - top_ry * 0.96), top_rx, top_ry, 0.1, seed ^ 0x91);
 }
 
-fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, lamps: &mut Vec<Vec3>, region: &str) {
+fn street_sign(c: &mut Chunks, map: &MapData, pos: MapVec2) {
+    let a = prop_yaw(pos);
+    let blank = [(pos, String::new(), MapVec2::new(a.cos(), a.sin()))];
+    let named: Vec<_> = map.sign_names.iter().filter(|(q, ..)| (q.x - pos.x).hypot(q.y - pos.y) < 0.05).collect();
+    let names = if named.is_empty() { blank.iter().collect() } else { named };
+    let country = vernacular::country(map);
+    let plate = matches!(country, "GB" | "IE");
+    let (bg, fg) = match country {
+        "US" | "CA" => ([18, 104, 66], [250, 250, 246]),
+        "GB" | "IE" | "AU" | "NZ" | "DE" => ([246, 246, 242], [22, 22, 24]),
+        "NL" => ([246, 246, 242], [26, 46, 120]),
+        _ => ([30, 58, 138], [250, 250, 246]),
+    };
+    let l = c.at(pos);
+    if !plate {
+        l.solid.colour(tone(&look::ROAD, 0.7));
+        l.solid.lathe(to_bevy(pos, 0.0), &[(0.035, 0.0), (0.035, 2.69 - 0.18 * names.len() as f32)], 6);
+    }
+    for (i, (_, text, d)) in names.into_iter().enumerate() {
+        let w = (0.3 + 0.07 * text.chars().count() as f32).clamp(0.7, 1.6);
+        let (y, h, shifts) = if plate { (0.78, 0.26, [w * 0.5 + 0.2, -w * 0.5 - 0.2, 0.0]) } else { (2.6 - 0.18 * i as f32, 0.18, [0.0, w * 0.5, -w * 0.5]) };
+        let on = |s: f32| MapVec2::new(pos.x + d.x * s, pos.y + d.y * s);
+        let s = shifts.into_iter().find(|s| !map.is_blocked(on(s - w * 0.5)) && !map.is_blocked(on(s + w * 0.5))).unwrap_or(shifts[0]);
+        let at = on(s);
+        let yaw = d.y.atan2(d.x);
+        if plate {
+            l.solid.colour(mix(ink(), tone(&look::ROAD, 0.6), 0.4));
+            for k in [-1.0f32, 1.0] {
+                l.solid.cuboid(to_bevy(on(s + k * (w * 0.5 + 0.025)), 0.45), Vec3::new(0.05, 0.9, 0.05), yaw);
+            }
+        }
+        l.solid.colour(rgb3(bg));
+        l.solid.cuboid(to_bevy(at, y), Vec3::new(w, h, 0.02), yaw);
+        for s in [-1.0f32, 1.0] {
+            let n = MapVec2::new(-d.y * s, d.x * s);
+            l.signs.push(sign_face(MapVec2::new(at.x + n.x * 0.012, at.y + n.y * 0.012), n, y, w, h, text, bg, fg, false, plate));
+        }
+    }
+}
+
+fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, lamps: &mut Vec<Vec3>, map: &MapData, detail: Option<&sim::map::FixtureDetail>) {
+    let region = map.region.as_str();
+    let country = vernacular::country(map);
+    let facing = facing.or_else(|| (kind == PropKind::UtilityPole).then(|| road_axis(map, pos).map(|(_, _, dir)| dir)).flatten());
     let seed = vary(pos.x, pos.y, 5);
-    // A sign faces the traffic it speaks to (`MapData::prop_facing`: its face, local +Z, along that map direction);
-    // anything else stands as it happens to.
     let yaw = facing.map_or_else(|| prop_yaw(pos), |f| f.x.atan2(-f.y));
     let at = |y: f32| to_bevy(pos, y);
     let l = c.at(pos);
@@ -1815,9 +2180,6 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, l
     let ink_soft = mix(ink(), tone(&look::ROAD, 0.6), 0.4);
     match kind {
         PropKind::Bin => {
-            // The local carts: charcoal trash and blue recycling (and the odd green yard-waste) in North America; black,
-            // grey, green and blue wheelie bins in Britain; grey bins with coloured lids on the Continent. Kept inside the
-            // toon range (a charcoal, never black).
             let charcoal = mix(ink(), tone(&look::ROAD, 0.7), 0.45);
             let blue = candy(70, 110, 190);
             let green = candy(70, 140, 90);
@@ -1829,7 +2191,6 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, l
             };
             g.colour(col);
             g.cuboid(at(0.48), Vec3::new(0.62, 0.96, 0.7), yaw);
-            // The lid: the bin's own colour, or on the Continent the colour of what goes in (packaging, paper, compost).
             let lid = if region == "europe_central" { pick(&[candy(250, 208, 60), candy(70, 110, 190), candy(130, 90, 70), shade(col, 0.8)], seed >> 9) } else { shade(col, 0.8) };
             g.colour(lid);
             g.cuboid(at(1.0), Vec3::new(0.72, 0.09, 0.8), yaw);
@@ -1854,36 +2215,24 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, l
                 g.cuboid(at(0.23) + Quat::from_rotation_y(yaw) * Vec3::X * sx, Vec3::new(0.06, 0.46, 0.46), yaw);
             }
         }
-        PropKind::Tree => {
-            // A straight trunk and one or two faceted blobs (the guide's shape language).
-            let k = 0.85 + unit(seed >> 3) * 0.5;
-            g.colour(shade(tone(&look::FENCE_WOOD, 0.72), 1.0));
-            g.lathe(at(0.0), &[(0.3 * k, 0.0), (0.2 * k, 2.6 * k)], 6);
-            if seed % 3 == 0 {
-                // Conifer: the bluer, deeper green.
-                g.colour(mix(tone(&look::CANOPY, 0.8), tone(&look::GRASS_SHADE, 0.9), 0.5 + unit(seed >> 9) * 0.3));
-                for (i, r) in [1.9_f32, 1.45, 0.95].into_iter().enumerate() {
-                    g.lathe(at((1.3 + i as f32 * 1.35) * k), &[(0.0, 0.0), (r * k, -0.01)], 7);
-                    g.lathe(at((1.3 + i as f32 * 1.35) * k), &[(r * k, 0.0), (0.0, 1.9 * k)], 7);
-                }
-            } else {
-                let t = unit(seed >> 9) * 0.18;
-                g.colour(tone(&look::CANOPY, 0.88 + t));
-                g.blob(at(4.0 * k), Vec3::new(2.1 * k, 1.8 * k, 2.1 * k), 8);
-                g.colour(tone(&look::CANOPY, 1.0 + t));
-                g.blob(at(5.2 * k) + Vec3::new(0.7, 0.0, 0.3), Vec3::new(1.3 * k, 1.2 * k, 1.3 * k), 7);
-            }
-        }
         PropKind::Streetlamp => {
-            g.colour(tone(&look::ROAD, 0.78));
-            g.lathe(at(0.0), &[(0.14, 0.0), (0.12, 0.35), (0.07, 0.4), (0.06, 4.5)], 6);
             let q = Quat::from_rotation_y(yaw);
-            g.cuboid(at(4.55) + q * Vec3::X * 0.35, Vec3::new(0.85, 0.08, 0.08), yaw);
-            g.cuboid(at(4.62) + q * Vec3::X * 0.8, Vec3::new(0.5, 0.1, 0.3), yaw);
-            let bulb = at(4.52) + q * Vec3::X * 0.8;
-            l.glow.colour(look::WINDOW_GLOW.colour());
-            l.glow.blob(bulb, Vec3::new(0.2, 0.12, 0.2), 6);
-            lamps.push(bulb);
+            let na = matches!(country, "US" | "CA");
+            let height = detail.and_then(|d| d.height_m).unwrap_or(if na { 7.0 } else { 6.0 }).clamp(2.0, 20.0);
+            let median = map.roads.iter().filter(|w| { let d = dist_to_way(pos, w); d > w.width * 0.5 && d < w.width * 0.5 + 3.0 }).count() >= 2;
+            g.paint(candy(118, 122, 121), Surface::Metal, 0.0);
+            g.lathe(at(0.0), &[(0.14, 0.0), (0.12, 0.5), (0.08, 0.6), (0.055, height)], 8);
+            for side in if median { &[-1.0, 1.0][..] } else { &[1.0][..] } {
+                let reach = if na { 1.5 } else { 0.75 };
+                let arm = q * Vec3::X * *side;
+                g.taper(at(height - 0.1), (arm + Vec3::Y * 0.16).normalize(), reach, 0.045, 0.03, 6);
+                let head = at(height + reach * 0.16) + arm * reach;
+                g.cuboid(head, Vec3::new(0.65, 0.09, 0.25), yaw);
+                let bulb = head - Vec3::Y * 0.06;
+                l.glow.colour(look::WINDOW_GLOW.colour());
+                l.glow.cuboid(bulb, Vec3::new(0.52, 0.025, 0.18), yaw);
+                lamps.push(bulb);
+            }
         }
         PropKind::Drain => {
             g.colour(ink_soft);
@@ -1900,8 +2249,6 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, l
         PropKind::Deck => {
             g.colour(tone(&look::FENCE_WOOD, 0.98));
             g.cuboid(at(0.15), Vec3::new(DECK_SIZE.0, 0.3, DECK_SIZE.1), yaw);
-            // Board seams (5 mm proud: the deck top is DECK_TOP), a rail on two sides and a pot plant: a place
-            // to sit, and to hide under.
             g.colour(shade(tone(&look::FENCE_WOOD, 0.8), 1.0));
             let q = Quat::from_rotation_y(yaw);
             for k in -3..=3 {
@@ -1919,7 +2266,6 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, l
             g.blob(at(0.62) + q * Vec3::new(-1.2, 0.0, -0.8), Vec3::new(0.26, 0.22, 0.26), 6);
         }
         PropKind::Hydrant => {
-            // A squat iron hydrant: base flange, barrel, bonnet, two side nozzles. Red in the US East, yellow in the West.
             let col = if region == "na_west" { candy(240, 200, 70) } else { candy(214, 64, 64) };
             g.colour(shade(col, 0.8));
             g.lathe(at(0.0), &[(0.17, 0.0), (0.17, 0.06), (0.12, 0.08)], 8);
@@ -1933,7 +2279,6 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, l
             g.cuboid(at(0.42) + q * Vec3::Z * -0.13, Vec3::new(0.12, 0.12, 0.08), yaw);
         }
         PropKind::Mailbox => {
-            // A rural-style kerbside mailbox: a round-topped box on a timber post, with its little red flag.
             let q = Quat::from_rotation_y(yaw);
             g.colour(tone(&look::FENCE_WOOD, 0.75));
             g.cuboid(at(0.5), Vec3::new(0.09, 1.0, 0.09), yaw);
@@ -1946,7 +2291,6 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, l
         }
         PropKind::PostBox => {
             match region {
-                // The red pillar box with its black base and domed cap.
                 "uk_ireland" => {
                     g.colour(ink_soft);
                     g.lathe(at(0.0), &[(0.3, 0.0), (0.3, 0.12)], 10);
@@ -1955,7 +2299,6 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, l
                     g.colour(ink_soft);
                     g.cuboid(at(1.05) + Quat::from_rotation_y(yaw) * Vec3::Z * -0.27, Vec3::new(0.25, 0.04, 0.02), yaw);
                 }
-                // The yellow box on a post (La Poste, Deutsche Post).
                 "europe_central" => {
                     g.colour(tone(&look::ROAD, 0.6));
                     g.cuboid(at(0.5), Vec3::new(0.08, 1.0, 0.08), yaw);
@@ -1964,7 +2307,6 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, l
                     g.colour(candy(40, 70, 140));
                     g.cuboid(at(1.32) + Quat::from_rotation_y(yaw) * Vec3::Z * -0.16, Vec3::new(0.3, 0.04, 0.01), yaw);
                 }
-                // The blue USPS collection box on legs, with its rounded top.
                 _ => {
                     g.colour(candy(40, 70, 150));
                     for (sx, sz) in [(-0.2f32, -0.2f32), (0.2, -0.2), (0.2, 0.2), (-0.2, 0.2)] {
@@ -1976,50 +2318,23 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, l
             }
         }
         PropKind::UtilityPole => {
-            // A creosoted pole with a cross-arm, insulators and a transformer can on some.
             let q = Quat::from_rotation_y(yaw);
+            let h = detail.and_then(|d| d.height_m).unwrap_or(9.0).clamp(3.0, 25.0);
             g.colour(candy(116, 92, 74));
-            g.lathe(at(0.0), &[(0.15, 0.0), (0.12, 9.0)], 7);
-            g.cuboid(at(8.4), Vec3::new(2.2, 0.12, 0.12), yaw);
+            g.lathe(at(0.0), &[(0.15, 0.0), (0.12, h)], 7);
+            g.cuboid(at(h - 0.6), Vec3::new(2.2, 0.12, 0.12), yaw);
             g.colour(tone(&look::PAVEMENT, 0.85));
             for k in [-1.0f32, 0.0, 1.0] {
-                g.lathe(at(8.46) + q * Vec3::X * k * 0.95, &[(0.05, 0.0), (0.04, 0.16)], 5);
+                g.lathe(at(h - 0.54) + q * Vec3::X * k * 0.95, &[(0.05, 0.0), (0.04, 0.16)], 5);
             }
             if seed % 4 == 0 {
                 g.colour(tone(&look::ROAD, 0.8));
-                g.lathe(at(6.4) + q * Vec3::Z * 0.32, &[(0.22, 0.0), (0.22, 0.8), (0.18, 0.85)], 8);
-            }
-        }
-        PropKind::StreetSign => {
-            let q = Quat::from_rotation_y(yaw);
-            if region == "uk_ireland" {
-                // A white name plate with a black border on two low posts.
-                g.colour(ink_soft);
-                for s in [-0.55f32, 0.55] {
-                    g.cuboid(at(0.45) + q * Vec3::X * s, Vec3::new(0.05, 0.9, 0.05), yaw);
-                }
-                g.cuboid(at(0.78), Vec3::new(1.28, 0.32, 0.03), yaw);
-                g.colour(tone(&look::PAVEMENT, 1.0));
-                g.cuboid(at(0.78), Vec3::new(1.2, 0.25, 0.04), yaw);
-                g.colour(ink());
-                g.cuboid(at(0.78), Vec3::new(0.9, 0.06, 0.045), yaw);
-            } else {
-                // Two crossed name blades on a pole: green in North America, blue-on-white enamel on the Continent.
-                g.colour(tone(&look::ROAD, 0.7));
-                g.lathe(at(0.0), &[(0.035, 0.0), (0.035, 2.75)], 6);
-                let blade = if region == "europe_central" { candy(40, 70, 150) } else { candy(40, 130, 80) };
-                for (k, h) in [(0.0f32, 2.6f32), (std::f32::consts::FRAC_PI_2, 2.42)] {
-                    g.colour(blade);
-                    g.cuboid(at(h), Vec3::new(0.85, 0.16, 0.02), yaw + k);
-                    g.colour(tone(&look::PAVEMENT, 1.0));
-                    g.cuboid(at(h), Vec3::new(0.6, 0.04, 0.025), yaw + k);
-                }
+                g.lathe(at(h - 2.6) + q * Vec3::Z * 0.32, &[(0.22, 0.0), (0.22, 0.8), (0.18, 0.85)], 8);
             }
         }
         PropKind::StopSign => {
             g.colour(tone(&look::ROAD, 0.7));
             g.lathe(at(0.0), &[(0.035, 0.0), (0.035, 2.1)], 6);
-            // The red octagon with its white border, facing along the road.
             let q = Quat::from_rotation_y(yaw);
             let face = q * Vec3::Z;
             for (r, col, off) in [(0.4f32, tone(&look::PAVEMENT, 1.0), 0.0f32), (0.36, candy(214, 40, 48), 0.012)] {
@@ -2037,10 +2352,42 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, l
             g.colour(tone(&look::PAVEMENT, 1.0));
             g.cuboid(at(2.3) + face * 0.06, Vec3::new(0.4, 0.07, 0.01), yaw);
         }
+        PropKind::SpeedLimitSign | PropKind::SpeedZoneSign => {
+            let q = Quat::from_rotation_y(yaw);
+            let face = q * Vec3::Z;
+            let zone = kind == PropKind::SpeedZoneSign;
+            let height = detail.and_then(|d| d.height_m).unwrap_or(2.3).clamp(1.2, 4.0);
+            let american = matches!(country, "US" | "CA");
+            g.paint(candy(140, 144, 140), Surface::Metal, 0.0);
+            g.lathe(at(0.0), &[(0.035, 0.0), (0.035, height)], 6);
+            if zone || american {
+                g.colour(candy(245, 246, 238));
+                g.cuboid(at(height), Vec3::new(0.7, 0.95, 0.045), yaw);
+            }
+            if !american {
+                for (r, colour, offset) in [(0.32, candy(202, 37, 42), 0.03), (0.265, candy(248, 248, 242), 0.035)] {
+                    g.colour(colour);
+                    let centre = at(height - if zone { 0.07 } else { 0.0 }) + face * offset;
+                    for k in 0..24 {
+                        let a = k as f32 * std::f32::consts::TAU / 24.0;
+                        let b = (k + 1) as f32 * std::f32::consts::TAU / 24.0;
+                        g.tri(centre, centre + q * Vec3::new(a.cos() * r, a.sin() * r, 0.0), centre + q * Vec3::new(b.cos() * r, b.sin() * r, 0.0), face);
+                    }
+                }
+            }
+            let normal = MapVec2::new(face.x, -face.z);
+            let p = MapVec2::new(pos.x + face.x * 0.065, pos.y - face.z * 0.065);
+            if let Some(speed) = detail.and_then(|d| d.speed_limit_kph) {
+                let number = if country == "US" { (speed as f32 / 1.609344).round() as u16 } else { speed };
+                l.signs.push(sign_face(p, normal, height - if zone { 0.07 } else { 0.0 }, 0.38, 0.27, &number.to_string(), [248, 248, 242], [22, 24, 22], false, false));
+            }
+            if zone || american {
+                l.signs.push(sign_face(p, normal, height + 0.29, 0.56, 0.13, if zone { "ZONE" } else { "SPEED LIMIT" }, [248, 248, 242], [22, 24, 22], false, true));
+            }
+        }
         PropKind::GiveWaySign => {
             g.colour(tone(&look::ROAD, 0.7));
             g.lathe(at(0.0), &[(0.035, 0.0), (0.035, 2.1)], 6);
-            // A white triangle, point down, inside a red border, facing along the road.
             let q = Quat::from_rotation_y(yaw);
             let face = q * Vec3::Z;
             for (r, col, off) in [(0.5f32, candy(214, 40, 48), 0.0f32), (0.34, tone(&look::PAVEMENT, 1.0), 0.012)] {
@@ -2055,7 +2402,6 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, l
             }
         }
         PropKind::TrafficLight => {
-            // A grey pole and a dark housing with red, amber and green lenses, facing the traffic coming in.
             g.colour(tone(&look::ROAD, 0.72));
             g.lathe(at(0.0), &[(0.06, 0.0), (0.05, 3.3)], 8);
             let q = Quat::from_rotation_y(yaw);
@@ -2067,17 +2413,7 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, l
                 g.cuboid(at(3.0 - k * 0.25) + face * 0.235, Vec3::new(0.16, 0.16, 0.02), yaw);
             }
         }
-        PropKind::Hedge => {
-            // Hedges use GRASS_SHADE (the guide): the cool, bluer green, with a lighter bumpy top.
-            let t = unit(seed >> 7) * 0.12;
-            g.colour(tone(&look::GRASS_SHADE, 0.92 + t));
-            g.cuboid(at(0.62), Vec3::new(2.0, 1.2, 0.8), yaw);
-            g.colour(mix(tone(&look::GRASS_SHADE, 1.05 + t), sw(&look::CANOPY), 0.35));
-            let q = Quat::from_rotation_y(yaw);
-            for k in -2..=2 {
-                g.blob(at(1.28) + q * Vec3::X * (k as f32 * 0.42), Vec3::new(0.3, 0.2, 0.42), 5);
-            }
-        }
+        PropKind::Tree | PropKind::Hedge | PropKind::StreetSign => {}
     }
 }
 
@@ -2100,8 +2436,6 @@ fn inside_poly(p: MapVec2, poly: &[MapVec2]) -> bool {
     in_
 }
 
-/// Soft mottling of the open ground: patches of lusher and drier grass and bare earth, so a lawn
-/// is not one flat colour. Skips roads, paths and buildings. Flat layer (no shadows, no cost).
 fn lawn_patches(c: &mut Chunks, map: &MapData) {
     let cell = 2.0;
     let (nx, ny) = ((map.width / cell) as i32, (map.height / cell) as i32);
@@ -2110,14 +2444,13 @@ fn lawn_patches(c: &mut Chunks, map: &MapData) {
         for gy in 0..ny {
             let h = vary(gx as f32 * 2.0, gy as f32 * 2.0, 601);
             let p = MapVec2::new((gx as f32 + unit(h) * 0.8 + 0.1) * cell, (gy as f32 + unit(h >> 8) * 0.8 + 0.1) * cell);
-            if ways.iter().any(|w| dist_to_way(p, w) < w.width * 0.5 + 3.0) || map.buildings.iter().any(|b| inside_poly(p, &b.footprint)) {
+            if !rough_ground(map, p) || ways.iter().any(|w| dist_to_way(p, w) < w.width * 0.5 + 3.0) || map.buildings.iter().any(|b| inside_poly(p, &b.footprint)) {
                 continue;
             }
             let r = 0.8 + unit(h >> 4) * 1.3;
             let col = match h >> 3 & 7 {
                 0 => mix(grass(0.9), sw(&look::WALL_BUTTER), 0.35),
                 1 | 2 => grass(1.0),
-                // A deeper green, never the teal shade swatch: in sun a teal patch on a lawn reads as a puddle.
                 3 | 4 => grass(0.8),
                 _ => grass(0.86),
             };
@@ -2128,7 +2461,6 @@ fn lawn_patches(c: &mut Chunks, map: &MapData) {
                     MapVec2::new(p.x + a.cos() * rr, p.y + a.sin() * rr)
                 })
                 .collect();
-            // A patch of lawn lies on lawn only: not over a kerb, fence line, deck or step.
             if !pts.iter().chain([&p]).all(|q| on_ground(map, *q)) {
                 continue;
             }
@@ -2139,12 +2471,24 @@ fn lawn_patches(c: &mut Chunks, map: &MapData) {
     }
 }
 
-/// Whether `p` is open ground (not paved, kerbed, decked, a step, a fence top or a roof).
 fn on_ground(map: &MapData, p: MapVec2) -> bool {
-    map.surface_at(p).kind == SurfaceKind::Ground && !paved(map, p)
+    map.surface_at(p).kind == SurfaceKind::Ground && !paved(map, p) && (!DENSE.with(|d| d.get()) || green(map, p))
 }
 
-/// On a car park or paved lot (no grass, flowers or lawn mottling there).
+fn rough_ground(map: &MapData, p: MapVec2) -> bool {
+    map.areas.iter().any(|a| matches!(a.kind, AreaKind::Field | AreaKind::Wood) && inside_poly(p, &a.polygon))
+        && !map.areas.iter().any(|a| matches!(a.kind, AreaKind::Yard | AreaKind::Park) && inside_poly(p, &a.polygon))
+}
+
+thread_local! {
+    /// Whether the map being built is a dense core, whose open ground is paved rather than lawn.
+    static DENSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn green(map: &MapData, p: MapVec2) -> bool {
+    map.areas.iter().any(|a| matches!(a.kind, AreaKind::Park | AreaKind::Yard | AreaKind::Field | AreaKind::Wood) && inside_poly(p, &a.polygon))
+}
+
 fn paved(map: &MapData, p: MapVec2) -> bool {
     map.areas.iter().any(|a| {
         a.kind == AreaKind::Paved && {
@@ -2154,19 +2498,15 @@ fn paved(map: &MapData, p: MapVec2) -> bool {
     })
 }
 
-/// One clump of grass blades at `p`.
 fn tuft(g: &mut Geo, p: MapVec2, h: u32, tall: f32) {
     let t = (h >> 10) as u8 % 40;
     g.colour(grass(0.82 + t as f32 / 220.0));
-    // Long grass, not reeds: at a squirrel's eye a tuft taller than half a metre walls off the view.
     let height = (0.12 + unit(h >> 3) * 0.14) * tall.min(1.8);
     for (dx, dz, lean) in [(0.0, 0.0, 0.0), (0.06, 0.03, 0.12), (-0.05, 0.05, -0.12), (0.02, -0.06, 0.08), (-0.04, -0.03, -0.06)] {
         g.taper(to_bevy(p, 0.0) + Vec3::new(dx, 0.0, dz), Vec3::Y + Vec3::new(lean, 0.0, -lean * 0.5), height * (0.8 + dx.abs() * 3.0), 0.024, 0.0, 3);
     }
 }
 
-/// Where things stand the grass is longer and weeds, litter and leaves gather: fence lines, tree
-/// feet, hedges, bins and decks get a fringe of tufts so nothing sits on bare ground.
 fn edge_growth(c: &mut Chunks, map: &MapData) {
     for f in &map.fences {
         for seg in f.points.windows(2) {
@@ -2182,7 +2522,7 @@ fn edge_growth(c: &mut Chunks, map: &MapData) {
                 let d = (k as f32 + unit(h) * 0.8) * len / n as f32;
                 let side = if h & 1 == 0 { 0.28 } else { -0.28 };
                 let p = MapVec2::new(a.x + ux * d - uy * side, a.y + uy * d + ux * side);
-                if on_ground(map, p) {
+                if on_ground(map, p) && rough_ground(map, p) {
                     tuft(&mut c.at(p).solid, p, h, 1.5);
                 }
             }
@@ -2196,7 +2536,7 @@ fn edge_growth(c: &mut Chunks, map: &MapData) {
             PropKind::Dumpster => (5, 1.9, 1.0),
             PropKind::Deck => (6, 2.2, 1.4),
             PropKind::Bench | PropKind::Streetlamp | PropKind::Hydrant | PropKind::Mailbox | PropKind::PostBox | PropKind::UtilityPole => (3, 0.5, 1.0),
-            PropKind::StreetSign | PropKind::StopSign | PropKind::GiveWaySign | PropKind::TrafficLight => (2, 0.3, 1.0),
+            PropKind::StreetSign | PropKind::StopSign | PropKind::GiveWaySign | PropKind::SpeedLimitSign | PropKind::SpeedZoneSign | PropKind::TrafficLight => (2, 0.3, 1.0),
             PropKind::Drain => (0, 0.0, 0.0),
         };
         for k in 0..count {
@@ -2204,9 +2544,8 @@ fn edge_growth(c: &mut Chunks, map: &MapData) {
             let a = unit(h) * std::f32::consts::TAU;
             let r = reach * (0.5 + unit(h >> 6) * 0.7);
             let p = MapVec2::new(pr.pos.x + a.cos() * r, pr.pos.y + a.sin() * r);
-            // Nothing grows through tarmac and paving.
             let paved = |w: &Way| dist_to_way(p, w) < w.width * 0.5 + if w.width > 3.0 { 2.0 } else { 0.3 };
-            if map.is_blocked(p) || !on_ground(map, p) || map.roads.iter().chain(&map.alleys).chain(&map.paths).any(paved) {
+            if map.is_blocked(p) || !on_ground(map, p) || !rough_ground(map, p) || map.roads.iter().chain(&map.alleys).chain(&map.paths).any(paved) {
                 continue;
             }
             let g = &mut c.at(p).solid;
@@ -2220,22 +2559,19 @@ fn edge_growth(c: &mut Chunks, map: &MapData) {
     }
 }
 
-/// Grass tufts, wild flowers and leaf litter scattered over yards and parks: what an animal's eye
-/// sees at ankle height. Deterministic from position only; purely visual.
 fn ground_cover(c: &mut Chunks, map: &MapData) {
     for (ai, a) in map.areas.iter().enumerate() {
-        if matches!(a.kind, AreaKind::Water | AreaKind::Paved) || a.polygon.len() < 3 {
+        if !matches!(a.kind, AreaKind::Field | AreaKind::Wood) || a.polygon.len() < 3 {
             continue;
         }
         let (lo, hi) = bbox(&a.polygon);
         let area = ((hi.x - lo.x) * (hi.y - lo.y)).max(1.0);
-        let (per_m2, cap) = if a.kind == AreaKind::Park { (0.45, 900) } else { (1.1, 420) };
-        let n = ((area * per_m2) as usize).min(cap);
+        let n = ((area * 0.7) as usize).min(700);
         for k in 0..n {
             let h1 = vary(lo.x + k as f32 * 3.7, lo.y + ai as f32, 101 + k as u32);
             let h2 = vary(hi.x - k as f32 * 1.3, hi.y + ai as f32 * 0.7, 211 + k as u32);
             let p = MapVec2::new(lo.x + unit(h1) * (hi.x - lo.x), lo.y + unit(h2) * (hi.y - lo.y));
-            if !inside_poly(p, &a.polygon) || map.buildings.iter().any(|b| inside_poly(p, &b.footprint)) || !on_ground(map, p) {
+            if !inside_poly(p, &a.polygon) || map.buildings.iter().any(|b| inside_poly(p, &b.footprint)) || !on_ground(map, p) || !rough_ground(map, p) {
                 continue;
             }
             let l = c.at(p);
@@ -2252,7 +2588,6 @@ fn ground_cover(c: &mut Chunks, map: &MapData) {
                 g.colour(mix(tone(&look::FENCE_WOOD, 0.9), sw(&look::WALL_BUTTER), t as f32 / 60.0));
                 g.cuboid(to_bevy(p, 0.02), Vec3::new(0.22, 0.03, 0.16), unit(h1) * 6.0);
             } else if kind < 7 {
-                // Tall clumps: the grass an animal pushes through, well above ankle height.
                 tuft(g, p, h2, 2.2);
             } else {
                 g.colour(grass(0.84 + t as f32 / 220.0));
@@ -2265,41 +2600,6 @@ fn ground_cover(c: &mut Chunks, map: &MapData) {
     }
 }
 
-/// Grass over all the open ground, not only the mapped yards: a jittered grid of tufts and the
-/// odd clover or leaf, kept off roads, paths, buildings and water. Purely visual.
-fn open_ground_cover(c: &mut Chunks, map: &MapData) {
-    let cell = 1.3;
-    let (nx, ny) = ((map.width / cell) as i32, (map.height / cell) as i32);
-    let ways: Vec<&Way> = map.roads.iter().chain(&map.alleys).chain(&map.paths).collect();
-    for gx in 0..nx {
-        for gy in 0..ny {
-            let h = vary(gx as f32 * 2.0, gy as f32 * 2.0, 911);
-            if h & 3 == 0 {
-                continue;
-            }
-            let p = MapVec2::new((gx as f32 + unit(h >> 4)) * cell, (gy as f32 + unit(h >> 12)) * cell);
-            if map.is_blocked(p) || !on_ground(map, p) || ways.iter().any(|w| dist_to_way(p, w) < w.width * 0.5 + 1.2) {
-                continue;
-            }
-            let g = &mut c.at(p).solid;
-            if h >> 20 & 15 == 0 {
-                g.colour(mix(tone(&look::FENCE_WOOD, 0.9), sw(&look::WALL_BUTTER), unit(h >> 9) * 0.6));
-                g.cuboid(to_bevy(p, 0.02), Vec3::new(0.22, 0.03, 0.16), unit(h >> 2) * 6.0);
-            } else {
-                // A three-blade clump, cheaper than `tuft`, a little taller than ankle height.
-                let t = (h >> 10) as u8 % 36;
-                g.colour(grass(0.84 + t as f32 / 200.0));
-                let height = 0.16 + unit(h >> 14) * 0.24;
-                for (dx, dz, lean) in [(0.0, 0.0, 0.0), (0.07, 0.03, 0.14), (-0.06, 0.04, -0.14)] {
-                    g.taper(to_bevy(p, 0.0) + Vec3::new(dx, 0.0, dz), Vec3::Y + Vec3::new(lean, 0.0, -lean * 0.5), height * (0.8 + dx.abs() * 2.0), 0.03, 0.0, 3);
-                }
-            }
-        }
-    }
-}
-
-/// Build every static thing in the map into merged geometry.
-/// A small additive disc (cheaper than `pool_disc`): a patch of light on the ground.
 fn glow_disc(g: &mut Geo, c: Vec3, r: f32, col: (u8, u8, u8), alpha: f32) {
     let (rr, gg, bb) = (col.0 as f32 / 255.0, col.1 as f32 / 255.0, col.2 as f32 / 255.0);
     let mid = Color::srgba(rr, gg, bb, alpha);
@@ -2311,245 +2611,7 @@ fn glow_disc(g: &mut Geo, c: Vec3, r: f32, col: (u8, u8, u8), alpha: f32) {
     }
 }
 
-/// The ground close to the eye: what an animal actually stands on. Open lawn gets moonlit patches
-/// (a paler, bluer grass and a faint cool sheen), road verges and pavements get litter, stones,
-/// leaf drifts and kerb drains, wet patches catch the moon as puddles, and every streetlamp
-/// gets a bright inner pool on the kerb as well as its wide one. All of it goes into layers that
-/// already exist (solid, flat, water, pools), so it costs at most one extra mesh per chunk that
-/// had no puddle yet. Deterministic from positions only; never blocks movement.
-fn foreground(c: &mut Chunks, pools: &mut Geo, map: &MapData, lamps: &[Vec3]) {
-    let ways: Vec<&Way> = map.roads.iter().chain(&map.alleys).chain(&map.paths).collect();
-    let open = |p: MapVec2| {
-        p.x > 0.5
-            && p.y > 0.5
-            && p.x < map.width - 0.5
-            && p.y < map.height - 0.5
-            && !map.is_blocked(p)
-            && !map.areas.iter().any(|a| a.kind == AreaKind::Water && inside_poly(p, &a.polygon))
-    };
-
-    // Moonlit lawn: pale patches and a cool sheen on open grass, away from roads and paving.
-    let cell = 3.0;
-    let (nx, ny) = ((map.width / cell) as i32, (map.height / cell) as i32);
-    for gx in 0..nx {
-        for gy in 0..ny {
-            let h = vary(gx as f32 * 3.0, gy as f32 * 3.0, 1301);
-            let p = MapVec2::new((gx as f32 + unit(h) * 0.8 + 0.1) * cell, (gy as f32 + unit(h >> 8) * 0.8 + 0.1) * cell);
-            if !open(p) || !on_ground(map, p) || ways.iter().any(|w| dist_to_way(p, w) < w.width * 0.5 + 1.0) {
-                continue;
-            }
-            let r = 1.2 + unit(h >> 4) * 1.6;
-            if h >> 3 & 3 != 0 {
-                let col = match h >> 12 & 3 {
-                    0 => grass(0.96),
-                    1 => grass(0.88),
-                    _ => grass(1.0),
-                };
-                let pts: Vec<MapVec2> = (0..6)
-                    .map(|k| {
-                        let a = k as f32 / 6.0 * std::f32::consts::TAU + unit(h >> 6) * 6.0;
-                        let rr = r * (0.7 + unit(vary(p.x, p.y, 1400 + k)) * 0.6);
-                        MapVec2::new(p.x + a.cos() * rr, p.y + a.sin() * rr)
-                    })
-                    .collect();
-                if pts.iter().all(|q| on_ground(map, *q)) {
-                    let g = &mut c.at(p).flat;
-                    g.colour(col);
-                    g.polygon(&pts, FOREGROUND_PATCH_Y);
-                }
-            }
-            // Clutter on the grass: a fallen branch, stones, a dropped glove or a wet patch.
-            let yaw = unit(h >> 2) * 6.28;
-            match h >> 24 & 15 {
-                0 | 1 => {
-                    let l = &mut c.at(p).solid;
-                    l.colour(shade(tone(&look::FENCE_WOOD, 0.72), 1.0));
-                    l.taper(to_bevy(p, 0.05), Vec3::new(yaw.cos(), 0.08, yaw.sin()), 0.9 + unit(h >> 9) * 0.8, 0.045, 0.02, 4);
-                }
-                2 | 3 => {
-                    let l = &mut c.at(p).solid;
-                    l.colour(tone(&look::ROAD, 1.0));
-                    for j in 0..3 {
-                        let (dx, dz) = (unit(vary(p.x, p.y, 1800 + j)) * 0.5 - 0.25, unit(vary(p.x, p.y, 1810 + j)) * 0.5 - 0.25);
-                        l.blob(to_bevy(p, 0.0) + Vec3::new(dx, 0.06, dz), Vec3::new(0.14, 0.09, 0.11), 5);
-                    }
-                }
-                4 => {
-                    let col = pick(&[(231, 110, 120), (255, 236, 222), (120, 150, 220), (255, 205, 110)], h >> 14);
-                    let l = &mut c.at(p).solid;
-                    l.colour(candy(col.0, col.1, col.2));
-                    l.cuboid(to_bevy(p, 0.04), Vec3::new(0.2, 0.05, 0.12), yaw);
-                }
-                5 => {
-                    let pr = 0.6 + unit(h >> 9) * 0.9;
-                    let pts: Vec<MapVec2> = (0..8)
-                        .map(|j| {
-                            let t = j as f32 / 8.0 * std::f32::consts::TAU;
-                            let rr = pr * (0.7 + unit(vary(p.x, p.y, 1900 + j)) * 0.5);
-                            MapVec2::new(p.x + t.cos() * rr * 1.4, p.y + t.sin() * rr)
-                        })
-                        .collect();
-                    if let Some(y) = decal_height(map, &pts) {
-                        // A damp, trodden patch of lawn: darker grass, not open water.
-                        let lw = &mut c.at(p).flat;
-                        lw.colour(mix(grass(0.8), paint::puddle(), 0.3));
-                        lw.polygon(&pts, y + DECAL_LIFT);
-                    }
-                }
-                _ => {}
-            }
-            if h >> 16 & 1 == 0 {
-                glow_disc(pools, to_bevy(p, 0.06), r * 1.0, (120, 160, 200), 0.10 + unit(h >> 20) * 0.12);
-            }
-        }
-    }
-
-    // Verges, kerbs and pavements along every road.
-    for (wi, w) in map.roads.iter().chain(&map.alleys).enumerate() {
-        let edge = w.width * 0.5;
-        for seg in w.points.windows(2) {
-            let (a, b) = (seg[0], seg[1]);
-            let len = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
-            if len < 1.0 {
-                continue;
-            }
-            let (ux, uy) = ((b.x - a.x) / len, (b.y - a.y) / len);
-            let n = (len / 2.5).floor() as i32;
-            for k in 0..n {
-                let h = vary(a.x + k as f32 * 2.5, a.y + wi as f32, 1501 + k as u32);
-                let along = (k as f32 + unit(h)) * len / n.max(1) as f32;
-                let side = if h >> 5 & 1 == 0 { 1.0 } else { -1.0 };
-                // Pavement band, then verge beyond it.
-                let off = edge + 0.4 + unit(h >> 8) * 3.4;
-                let at = |o: f32| MapVec2::new(a.x + ux * along - uy * o * side, a.y + uy * along + ux * o * side);
-                let p = at(off);
-                if !open(p) {
-                    continue;
-                }
-                let on_pavement = off < edge + 3.4;
-                let pb = to_bevy(p, 0.0);
-                let yaw = unit(h >> 2) * 6.28;
-                match h >> 12 & 15 {
-                    0 | 1 => {
-                        // Puddle on the tarmac edge or paving: glossy, catches the moon.
-                        let pr = 0.7 + unit(h >> 16) * 1.3;
-                        let q = if h >> 21 & 1 == 0 { at(edge - 0.9) } else { p };
-                        let pts: Vec<MapVec2> = (0..8)
-                            .map(|j| {
-                                let t = j as f32 / 8.0 * std::f32::consts::TAU;
-                                let rr = pr * (0.7 + unit(vary(q.x, q.y, 1600 + j)) * 0.5);
-                                MapVec2::new(q.x + t.cos() * rr * 1.4, q.y + t.sin() * rr * 0.8)
-                            })
-                            .collect();
-                        if let Some(y) = decal_height(map, &pts) {
-                            let lw = &mut c.at(q).water;
-                            lw.colour(paint::puddle());
-                            lw.polygon(&pts, y + DECAL_LIFT);
-                        }
-                    }
-                    2 | 3 if on_pavement => {
-                        // Drink can or crisp packet.
-                        let col = pick(&[(231, 110, 120), (255, 236, 222), (120, 150, 220), (255, 205, 110)], h >> 14);
-                        let l = c.at(p);
-                        l.solid.colour(candy(col.0, col.1, col.2));
-                        if h >> 18 & 1 == 0 {
-                            l.solid.cuboid(to_bevy(p, 0.06), Vec3::new(0.07, 0.12, 0.07), yaw);
-                        } else {
-                            l.solid.cuboid(to_bevy(p, 0.015), Vec3::new(0.16, 0.02, 0.1), yaw);
-                        }
-                    }
-                    4 | 5 => {
-                        // Stones and a leaf drift against the kerb.
-                        let l = c.at(p);
-                        l.solid.colour(tone(&look::ROAD, 1.0));
-                        for j in 0..3 {
-                            let (dx, dz) = (unit(vary(p.x, p.y, 1700 + j)) * 0.4 - 0.2, unit(vary(p.x, p.y, 1710 + j)) * 0.4 - 0.2);
-                            l.solid.blob(pb + Vec3::new(dx, 0.05, dz), Vec3::new(0.1, 0.06, 0.08), 5);
-                        }
-                        l.solid.colour(mix(tone(&look::FENCE_WOOD, 0.9), sw(&look::WALL_BUTTER), unit(h >> 9) * 0.6));
-                        for j in 0..4 {
-                            let (dx, dz) = (unit(vary(p.x, p.y, 1720 + j)) * 0.7 - 0.35, unit(vary(p.x, p.y, 1730 + j)) * 0.7 - 0.35);
-                            l.solid.cuboid(pb + Vec3::new(dx, 0.02, dz), Vec3::new(0.2, 0.03, 0.14), yaw + j as f32);
-                        }
-                    }
-                    6 if on_pavement => {
-                        // Kerb drain grating.
-                        let l = c.at(p);
-                        l.solid.colour(mix(ink(), tone(&look::ROAD, 0.6), 0.5));
-                        l.solid.cuboid(to_bevy(p, PAVEMENT_TOP + 0.006), Vec3::new(0.5, 0.012, 0.3), uy.atan2(ux));
-                    }
-                    7..=9 => {
-                        // Weeds pushing up through the pavement edge.
-                        tuft(&mut c.at(p).solid, p, h, 1.6);
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    // The carriageway itself: wet patches, a cool sheen where the moon hits the tarmac, manhole
-    // covers and the odd bit of litter, so a road is never one flat dark ribbon.
-    for (wi, w) in map.roads.iter().chain(&map.alleys).enumerate() {
-        for seg in w.points.windows(2) {
-            let (a, b) = (seg[0], seg[1]);
-            let len = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
-            if len < 1.0 {
-                continue;
-            }
-            let (ux, uy) = ((b.x - a.x) / len, (b.y - a.y) / len);
-            let n = (len / 3.0).floor() as i32;
-            for k in 0..n {
-                let h = vary(a.x + k as f32 * 3.0, a.y + wi as f32, 2001 + k as u32);
-                let along = (k as f32 + unit(h)) * len / n.max(1) as f32;
-                let across = (unit(h >> 8) - 0.5) * (w.width - 0.8);
-                let p = MapVec2::new(a.x + ux * along - uy * across, a.y + uy * along + ux * across);
-                if map.areas.iter().any(|ar| ar.kind == AreaKind::Water && inside_poly(p, &ar.polygon)) {
-                    continue;
-                }
-                match h >> 16 & 7 {
-                    0 | 1 => {
-                        let pr = 0.8 + unit(h >> 4) * 1.4;
-                        let yaw = uy.atan2(ux);
-                        let pts: Vec<MapVec2> = (0..8)
-                            .map(|j| {
-                                let t = j as f32 / 8.0 * std::f32::consts::TAU;
-                                let rr = pr * (0.7 + unit(vary(p.x, p.y, 2100 + j)) * 0.5);
-                                let (lx, ly) = (t.cos() * rr * 1.6, t.sin() * rr);
-                                MapVec2::new(p.x + lx * yaw.cos() - ly * yaw.sin(), p.y + lx * yaw.sin() + ly * yaw.cos())
-                            })
-                            .collect();
-                        if let Some(y) = decal_height(map, &pts) {
-                            let lw = &mut c.at(p).water;
-                            lw.colour(paint::puddle());
-                            lw.polygon(&pts, y + DECAL_LIFT);
-                        }
-                    }
-                    2 => glow_disc(pools, to_bevy(p, 0.07), 1.8 + unit(h >> 4) * 1.6, (120, 150, 215), 0.07),
-                    3 => {
-                        let l = &mut c.at(p).solid;
-                        l.colour(tone(&look::ROAD, 0.8));
-                        l.cuboid(to_bevy(p, ASPHALT_TOP + 0.005), Vec3::new(0.7, 0.01, 0.7), unit(h >> 2) * 6.28);
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    // Each lamp: a hot inner pool over the pavement under it, on top of its wide soft one.
-    for &bulb in lamps {
-        glow_disc(pools, Vec3::new(bulb.x, 0.075, bulb.z), 3.2, (255, 190, 110), 0.35);
-    }
-}
-
 pub fn build(map: &MapData) -> StaticWorld {
-    build_with(map, true)
-}
-
-/// `build`, optionally without the eye-level foreground pass (to measure what it costs).
-pub fn build_with(map: &MapData, with_foreground: bool) -> StaticWorld {
-    // Surface queries (what the animal stands on, and so what scenery may sit where) need the feature grid.
     let indexed;
     let map = if map.index_ready() {
         map
@@ -2565,16 +2627,19 @@ pub fn build_with(map: &MapData, with_foreground: bool) -> StaticWorld {
     let mut pools = Geo::default();
 
     let big = 800.0;
-    ground.colour(grass(0.78));
-    ground.polygon(
-        &[
-            MapVec2::new(-big, -big),
-            MapVec2::new(map.width + big, -big),
-            MapVec2::new(map.width + big, map.height + big),
-            MapVec2::new(-big, map.height + big),
-        ],
-        GROUND_Y,
-    );
+    let st = vernacular::streets(map);
+    DENSE.with(|d| d.set(vernacular::dense_core(map)));
+    if vernacular::dense_core(map) {
+        ground.paint(st.paved_core.1, st.paved_core.0, 0.0);
+    } else {
+        ground.paint(grass(0.78), Surface::Grass, 0.0);
+    }
+    for (x0, y0, x1, y1) in [(-big, -big, 0.0, map.height + big), (map.width, -big, map.width + big, map.height + big), (0.0, -big, map.width, 0.0), (0.0, map.height, map.width, map.height + big)] {
+        ground.polygon(&[MapVec2::new(x0, y0), MapVec2::new(x1, y0), MapVec2::new(x1, y1), MapVec2::new(x0, y1)], map.ground_height(MapVec2::new(map.width * 0.5, map.height * 0.5)));
+    }
+    let ground_start = ground.mark();
+    ground.polygon(&[MapVec2::new(0.0, 0.0), MapVec2::new(map.width, 0.0), MapVec2::new(map.width, map.height), MapVec2::new(0.0, map.height)], GROUND_Y);
+    ground.drape_from(ground_start, map);
 
     for (i, a) in map.areas.iter().enumerate() {
         let cen = centroid(&a.polygon);
@@ -2582,65 +2647,58 @@ pub fn build_with(map: &MapData, with_foreground: bool) -> StaticWorld {
         let t = (vary(cen.x, cen.y, i as u32) % 18) as u8;
         match a.kind {
             AreaKind::Park => {
-                l.flat.colour(grass(0.88 + t as f32 / 200.0));
+                l.flat.paint(grass(0.88 + t as f32 / 200.0), Surface::Grass, 0.0);
                 l.flat.polygon(&a.polygon, PARK_Y);
             }
             AreaKind::Yard => {
-                l.flat.colour(grass(0.97 + t as f32 / 300.0));
+                l.flat.paint(grass(0.97 + t as f32 / 300.0), Surface::Grass, 0.0);
                 l.flat.polygon(&a.polygon, YARD_Y);
             }
-            // Orchard, vineyard and field floor: drier and darker than a lawn.
             AreaKind::Field => {
-                l.flat.colour(grass(0.8 + t as f32 / 300.0));
+                l.flat.paint(grass(0.8 + t as f32 / 300.0), Surface::Grass, 0.0);
                 l.flat.polygon(&a.polygon, PARK_Y);
             }
-            // Woodland floor: leaf litter, brown under the green.
             AreaKind::Wood => {
-                l.flat.colour(mix(grass(0.72), tone(&look::FENCE_WOOD, 0.55), 0.45));
+                l.flat.paint(mix(grass(0.72), tone(&look::FENCE_WOOD, 0.55), 0.45), Surface::Soil, 0.0);
                 l.flat.polygon(&a.polygon, PARK_Y);
             }
-            // A car park or paved yard: the road's asphalt, over any yard drawn on the same ground.
             AreaKind::Paved => {
-                l.flat.colour(tone(&look::ROAD, 0.95));
+                l.flat.paint(tone(&look::ASPHALT, 1.06), Surface::Asphalt, 0.0);
                 l.flat.polygon(&a.polygon, YARD_Y + 0.003);
             }
             AreaKind::Water => {
-                l.flat.colour(tone(&look::PAVEMENT, 0.9));
+                l.flat.paint(st.kerb, Surface::Kerb, 0.0);
                 l.flat.polygon(&outset(&a.polygon, 0.35), POND_RIM_Y);
-                l.water.colour(paint::water());
-                l.water.polygon(&a.polygon, POND_Y);
+                if !map.yard_objects.iter().any(|y| y.kind == YardKind::Pool && y.outline == a.polygon) {
+                    l.water.colour(paint::water());
+                    l.water.polygon(&a.polygon, POND_Y + map.yard_base(&a.polygon));
+                }
             }
         }
     }
-    for (i, y) in map.yard_objects.iter().enumerate() {
-        yard_object(&mut chunks, y, i as u32);
-    }
-    for w in map.paths.iter().filter(|w| w.deck_m > 0.0) {
-        bridge_deck(&mut chunks, w);
-    }
-    for w in map.paths.iter().filter(|w| w.deck_m <= 0.0) {
+    for w in map.paths.iter().filter(|w| !w.is_bridge()) {
         for seg in w.points.windows(2) {
             for (p, q) in sub_segments(seg[0], seg[1], 40.0) {
                 let l = chunks.at(lerp2(p, q, 0.5));
-                l.flat.colour(tone(&look::PAVEMENT, 0.8));
+                let dir = surface::along(q.x - p.x, q.y - p.y);
+                l.flat.paint(st.kerb, Surface::Kerb, dir);
                 l.flat.strip(&[p, q], w.width + PATH_EDGE_EXTRA, PATH_EDGE_TOP);
-                // Footways are pale concrete or paving, like the sidewalks beside the roads.
-                l.flat.colour(tone(&look::PAVEMENT, 0.9));
+                l.flat.paint(st.pavement.1, st.pavement.0, dir);
                 l.flat.strip(&[p, q], w.width, PATH_TOP);
             }
         }
         for q in w.points.iter().skip(1).take(w.points.len().saturating_sub(2)) {
             let l = chunks.at(*q);
-            l.flat.colour(tone(&look::PAVEMENT, 0.9));
+            l.flat.paint(st.pavement.1, st.pavement.0, 0.0);
             l.flat.joint(*q, w.width, PATH_TOP);
         }
     }
     for (kind, n) in [(WayKind::Road, map.roads.len()), (WayKind::Alley, map.alleys.len())] {
         for way in 0..n {
-            road(&mut chunks, map, kind, way);
+            if !map.ways(kind)[way].is_bridge() { road(&mut chunks, map, kind, way); }
         }
     }
-    for w in &map.railways {
+    for w in map.railways.iter().filter(|w| !w.is_bridge()) {
         for seg in w.points.windows(2) {
             for (p, q) in sub_segments(seg[0], seg[1], 40.0) {
                 let l = chunks.at(lerp2(p, q, 0.5));
@@ -2651,18 +2709,44 @@ pub fn build_with(map: &MapData, with_foreground: bool) -> StaticWorld {
     }
     lawn_patches(&mut chunks, map);
     ground_cover(&mut chunks, map);
-    open_ground_cover(&mut chunks, map);
     edge_growth(&mut chunks, map);
-    for (i, b) in map.buildings.iter().enumerate() {
-        building(&mut chunks, &mut pools, b, i, map);
+    chunks.finish(&BTreeMap::new(), map, None);
+    for w in map.paths.iter().chain(&map.roads).chain(&map.alleys).chain(&map.railways).filter(|w| w.is_bridge()) {
+        bridge_deck(&mut chunks, w, map);
     }
-    // Every fence is drawn from its record, hedges included: what is drawn is what stops an animal (its true height,
-    // along its line, cut at its gaps).
+    for (i, y) in map.yard_objects.iter().enumerate() {
+        let marks = chunks.mark();
+        yard_object(&mut chunks, y, i as u32, map);
+        if y.kind == YardKind::Steps { continue; }
+        let height = (!matches!(y.kind, YardKind::Patio | YardKind::Driveway | YardKind::GardenBed)).then(|| map.yard_base(&y.outline));
+        chunks.finish(&marks, map, height);
+    }
+    for t in &map.things {
+        let plant = if t.growing == sim::humans::Growing::Nothing { 0.0 } else { 1.0 };
+        let mesh = crate::furnishings::mesh(t, t.seeds, plant);
+        let transform = crate::furnishings::transform(t, map, false);
+        chunks.at(t.pos).solid.append_transformed(&mesh, &transform);
+    }
+    for (i, b) in map.buildings.iter().enumerate() {
+        let marks = chunks.mark();
+        let pool_start = pools.mark();
+        let mut relative = b.clone();
+        relative.base_m = 0.0;
+        building(&mut chunks, &mut pools, &relative, i, map);
+        chunks.finish(&marks, map, Some(b.base_m));
+        pools.translate_from(pool_start, b.base_m);
+    }
     for fi in 0..map.fences.len() {
+        let marks = chunks.mark();
+        let pool_start = pools.mark();
         fence(&mut chunks, &mut pools, map, fi);
+        chunks.finish(&marks, map, None);
+        pools.drape_from(pool_start, map);
     }
     for d in &map.drainpipes {
+        let marks = chunks.mark();
         drainpipe(&mut chunks, map, d);
+        chunks.finish(&marks, map, Some(map.buildings.get(d.building as usize).map_or_else(|| map.ground_height(d.pos), |b| b.base_m)));
     }
     let mut record: Vec<Option<&sim::map::Tree>> = vec![None; map.props.len()];
     for t in &map.trees {
@@ -2671,36 +2755,42 @@ pub fn build_with(map: &MapData, with_foreground: bool) -> StaticWorld {
         }
     }
     for (pi, p) in map.props.iter().enumerate() {
+        let marks = chunks.mark();
+        let lamp_start = lamps.len();
         if p.kind == PropKind::Tree {
             let (h, trunk, crown, low) = match record[pi] {
                 Some(t) => (t.height_m, t.trunk_radius_m, t.crown_radius_m, t.lowest_branch_m),
-                None => traverse::world::DEFAULT_TREE,
+                None => sim::motion::world::DEFAULT_TREE,
             };
             if record[pi].is_some_and(|t| t.palm) {
                 palm(&mut chunks, p.pos, h, trunk, crown);
-                continue;
+            } else {
+            let kind = tree_look(record[pi]);
+            let evergreen = record[pi].and_then(|t| t.leaf_cycle).map_or(kind == TreeLook::Conifer || record[pi].is_some_and(|t| t.leaf_type == Some(sim::map::LeafType::Needleleaved)), |cycle| cycle == sim::map::LeafCycle::Evergreen);
+            let leaves = if evergreen { (1.0, 0.0) } else { foliage(crate::lighting::day_of_year(), map.lat_lon.0) };
+            tree(&mut chunks, p.pos, h, trunk, crown, low, kind, leaves);
             }
-            let street = map.roads.iter().any(|r| dist_to_way(p.pos, r) <= r.width * 0.5 + r.verge_m + r.walk_m + 1.5);
-            tree(&mut chunks, p.pos, h, trunk, crown, low, tree_look(&map.region, street, vary(p.pos.x, p.pos.y, 23)));
+        } else if p.kind == PropKind::StreetSign {
+            street_sign(&mut chunks, map, p.pos);
         } else if p.kind != PropKind::Hedge {
-            // Hedge sections are markers along a hedge fence, which `fence` draws.
-            prop(&mut chunks, p.kind, p.pos, map.facing_of(p.pos), &mut lamps, &map.region);
+            prop(&mut chunks, p.kind, p.pos, map.facing_of(p.pos), &mut lamps, map, map.fixture_details.iter().find(|d| d.prop == pi as u32));
         }
+        let base = map.ground_height(p.pos);
+        chunks.finish(&marks, map, Some(base));
+        for lamp in &mut lamps[lamp_start..] { lamp.y += base; }
     }
+    let marks = chunks.mark();
     crossings(&mut chunks, map);
+    chunks.finish(&marks, map, None);
     overhead_wires(&mut chunks, map);
     for &bulb in &lamps {
-        pool_disc(&mut pools, Vec3::new(bulb.x, 0.07, bulb.z), 7.5, (255, 168, 80), 0.55);
+        pool_disc(&mut pools, Vec3::new(bulb.x, 0.07 + map.ground_height(MapVec2::new(bulb.x, -bulb.z)), bulb.z), 7.5, (255, 168, 80), 0.55);
     }
-    if with_foreground {
-        foreground(&mut chunks, &mut pools, map, &lamps);
-    }
-    StaticWorld { ground, chunks: chunks.0, lamps, pools }
+    let signs = chunks.0.values_mut().flat_map(|l| std::mem::take(&mut l.signs)).collect();
+    StaticWorld { ground, chunks: chunks.0, lamps, pools, signs }
 }
 
-/// A footbridge: a deck slab at the way's deck height (ramped at its ends, as `Way::deck_height` walks it), railings
-/// along both edges and a pier every 12 m.
-fn bridge_deck(chunks: &mut Chunks, w: &Way) {
+fn bridge_deck(chunks: &mut Chunks, w: &Way, map: &MapData) {
     let half = w.width * 0.5;
     let mut along = 0.0;
     let mut next_pier = 6.0;
@@ -2716,26 +2806,31 @@ fn bridge_deck(chunks: &mut Chunks, w: &Way) {
         for i in 0..k {
             let (s0, s1) = (len * i as f32 / k as f32, len * (i + 1) as f32 / k as f32);
             let (p0, p1) = (sim::map::Vec2::new(a.x + ux * s0, a.y + uy * s0), sim::map::Vec2::new(a.x + ux * s1, a.y + uy * s1));
-            let (h0, h1) = (w.deck_height(along + s0).max(PATH_TOP), w.deck_height(along + s1).max(PATH_TOP));
+            let (h0, h1) = (map.bridge_height(w, along + s0), map.bridge_height(w, along + s1));
             let l = chunks.at(lerp2(p0, p1, 0.5));
             let side = |p: sim::map::Vec2, sgn: f32| sim::map::Vec2::new(p.x + nx * sgn, p.y + ny * sgn);
-            // Deck top and its 0.4 m edge.
-            l.solid.colour(tone(&look::PAVEMENT, 0.85));
+            let (surface, colour) = vernacular::road(w, map);
+            l.solid.paint(colour, surface, surface::along(ux, uy));
             l.solid.quad(to_bevy(side(p0, 1.0), h0), to_bevy(side(p1, 1.0), h1), to_bevy(side(p1, -1.0), h1), to_bevy(side(p0, -1.0), h0), Vec3::Y);
             l.solid.colour(tone(&look::PAVEMENT, 0.6));
             for sgn in [1.0f32, -1.0] {
                 let out = Vec3::new(nx * sgn, 0.0, -ny * sgn);
-                l.solid.quad(to_bevy(side(p0, sgn), (h0 - 0.4).max(0.0)), to_bevy(side(p1, sgn), (h1 - 0.4).max(0.0)), to_bevy(side(p1, sgn), h1), to_bevy(side(p0, sgn), h0), out);
-                // Railing: a 1.1 m panel.
-                l.solid.quad(to_bevy(side(p0, sgn), h0), to_bevy(side(p1, sgn), h1), to_bevy(side(p1, sgn), h1 + 1.1), to_bevy(side(p0, sgn), h0 + 1.1), out);
+                l.solid.quad(to_bevy(side(p0, sgn), h0 - 0.2), to_bevy(side(p1, sgn), h1 - 0.2), to_bevy(side(p1, sgn), h1), to_bevy(side(p0, sgn), h0), out);
+                for y in [0.55, 1.1] {
+                    let from = to_bevy(side(p0, sgn), h0 + y);
+                    let delta = to_bevy(side(p1, sgn), h1 + y) - from;
+                    l.solid.taper(from, delta.normalize(), delta.length(), 0.035, 0.035, 6);
+                }
+                l.solid.cuboid(to_bevy(side(p0, sgn), h0 + 0.55), Vec3::new(0.06, 1.1, 0.06), 0.0);
             }
             while along + s1 >= next_pier {
                 let t = next_pier - along;
                 let c = sim::map::Vec2::new(a.x + ux * t, a.y + uy * t);
-                let h = w.deck_height(next_pier);
-                if h > 1.0 {
+                let h = map.bridge_height(w, next_pier);
+                let base = map.ground_height(c);
+                if h - base > 1.0 {
                     let sq = [sim::map::Vec2::new(c.x - 0.3, c.y - 0.3), sim::map::Vec2::new(c.x + 0.3, c.y - 0.3), sim::map::Vec2::new(c.x + 0.3, c.y + 0.3), sim::map::Vec2::new(c.x - 0.3, c.y + 0.3)];
-                    l.solid.walls(&sq, 0.0, h - 0.4);
+                    l.solid.walls(&sq, base, h - 0.2);
                 }
                 next_pier += 12.0;
             }
@@ -2744,8 +2839,6 @@ fn bridge_deck(chunks: &mut Chunks, w: &Way) {
     }
 }
 
-/// Marked crossings painted across the road (`MapData::crossings`): zebra stripes (bars along the road, spaced
-/// across it) outside North America; the two white lines of a crosswalk with a ladder of bars between them in it.
 fn crossings(c: &mut Chunks, map: &MapData) {
     let white = tone(&look::PAVEMENT, 1.0);
     for x in &map.crossings {
@@ -2759,14 +2852,12 @@ fn crossings(c: &mut Chunks, map: &MapData) {
         };
         let half = x.width * 0.5 - 0.3;
         if x.zebra {
-            // Bars 0.5 m wide, 2.5 m long along the road, every metre across it.
             let mut off = -half + 0.25;
             while off <= half - 0.25 {
                 paint(c, 0.0, off, 2.5, 0.5);
                 off += 1.0;
             }
         } else {
-            // Two lines across the road 3 m apart, and a ladder of bars between them.
             for s in [-1.5f32, 1.5] {
                 paint(c, s, 0.0, 0.25, half * 2.0);
             }
@@ -2776,5 +2867,167 @@ fn crossings(c: &mut Chunks, map: &MapData) {
                 off += 0.9;
             }
         }
+    }
+}
+
+fn car_front(map: &MapData, cen: MapVec2, u: MapVec2) -> MapVec2 {
+    let flip = MapVec2::new(-u.x, -u.y);
+    let left_hand = matches!(map.region.as_str(), "uk_ireland" | "au_east" | "au_south" | "nz");
+    let kerbside = map
+        .roads
+        .iter()
+        .chain(&map.alleys)
+        .filter(|w| !w.service)
+        .filter_map(|w| {
+            let d = dist_to_way(cen, w);
+            (d <= w.width * 0.5 + 0.8).then_some((w, d))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((w, _)) = kerbside {
+        let mut best: Option<(f32, MapVec2, MapVec2)> = None;
+        for seg in w.points.windows(2) {
+            let (a, b) = (seg[0], seg[1]);
+            let l = (b.x - a.x).hypot(b.y - a.y).max(1e-3);
+            let d = MapVec2::new((b.x - a.x) / l, (b.y - a.y) / l);
+            let t = ((cen.x - a.x) * d.x + (cen.y - a.y) * d.y).clamp(0.0, l);
+            let q = MapVec2::new(a.x + d.x * t, a.y + d.y * t);
+            let dd = (cen.x - q.x).hypot(cen.y - q.y);
+            if best.is_none_or(|bb| dd < bb.0) {
+                best = Some((dd, q, d));
+            }
+        }
+        if let Some((_, q, d)) = best {
+            let right = MapVec2::new(d.y, -d.x);
+            let on_right = (cen.x - q.x) * right.x + (cen.y - q.y) * right.y >= 0.0;
+            let travel = if on_right != left_hand { d } else { MapVec2::new(-d.x, -d.y) };
+            return if u.x * travel.x + u.y * travel.y >= 0.0 { u } else { flip };
+        }
+    }
+    let nearest = map
+        .buildings
+        .iter()
+        .map(|b| (centroid(&b.footprint), sim::map::dist_to_boundary(&b.footprint, cen)))
+        .filter(|(_, d)| *d <= 14.0)
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    match nearest {
+        Some((bc, _)) if (bc.x - cen.x) * u.x + (bc.y - cen.y) * u.y < 0.0 => flip,
+        _ => u,
+    }
+}
+
+#[cfg(test)]
+mod neighborhood_render_tests {
+    use super::*;
+
+    #[test]
+    fn horizontal_fence_members_match_physical_aperture_bands() {
+        let mut map = sim::map::test_map();
+        map.terrain = None;
+        map.openings.clear();
+        for form in [sim::map::BarrierForm::Slat, sim::map::BarrierForm::Rail] {
+            let mut f = sim::map::Fence::of(vec![MapVec2::new(0.0, 0.0), MapVec2::new(4.0, 0.0)], 1.8, FenceMaterial::Wood);
+            f.form = Some(form);
+            f.base = Some(area::BarrierBase { height_m: 0.6, material: area::BarrierMaterial::Stone, colour: None });
+            map.fences = vec![f.clone()];
+            let mut chunks = Chunks(BTreeMap::new());
+            fence(&mut chunks, &mut Geo::default(), &map, 0);
+            let mesh = chunks.0.into_values().next().unwrap().solid.into_mesh();
+            let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+            let bevy::mesh::VertexAttributeValues::Float32x2(uv) = mesh.attribute(Mesh::ATTRIBUTE_UV_0).unwrap() else { panic!("mesh UV"); };
+            let bevy::mesh::Indices::U32(indices) = mesh.indices().unwrap() else { panic!("mesh indices"); };
+            for tri in indices.chunks_exact(3) {
+                if uv[tri[0] as usize][0] != Surface::Boards as u8 as f32 { continue; }
+                let y = tri.iter().map(|&i| points[i as usize][1]).sum::<f32>() / 3.0;
+                assert!(f.horizontal_members().iter().any(|&(lo, hi)| y >= lo - 0.0001 && y <= hi + 0.0001));
+            }
+        }
+    }
+
+    #[test]
+    fn bridge_mesh_uses_bank_plane_above_river_bed() {
+        let mut map = sim::map::test_map();
+        map.terrain = Some(area::Terrain { origin: area::Vec2::new(0.0, 0.0), spacing_m: 10.0, width: 3, height: 2, elevations_m: vec![Some(0.0), Some(-5.0), Some(2.0), Some(0.0), Some(-5.0), Some(2.0)], reference_m: 0.0 });
+        let mut way = Way::new(vec![MapVec2::new(2.0, 5.0), MapVec2::new(20.0, 5.0)], 2.0);
+        way.bridge = true;
+        way.surface = Some(sim::map::StreetSurface::Asphalt);
+        let mut chunks = Chunks(BTreeMap::new());
+        bridge_deck(&mut chunks, &way, &map);
+        let mesh = chunks.0.into_values().next().unwrap().solid.into_mesh();
+        let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+        let bevy::mesh::VertexAttributeValues::Float32x2(uv) = mesh.attribute(Mesh::ATTRIBUTE_UV_0).unwrap() else { panic!("mesh UV"); };
+        let bevy::mesh::Indices::U32(indices) = mesh.indices().unwrap() else { panic!("mesh indices"); };
+        let mut deck = 0;
+        for tri in indices.chunks_exact(3) {
+            if uv[tri[0] as usize][0] != Surface::Asphalt as u8 as f32 { continue; }
+            let p = tri.iter().map(|&i| Vec3::from(points[i as usize])).sum::<Vec3>() / 3.0;
+            assert!((p.y - map.bridge_height(&way, p.x - 2.0)).abs() < 0.001);
+            if (8.0..12.0).contains(&p.x) { assert!(p.y - map.ground_height(MapVec2::new(p.x, -p.z)) > 2.0); }
+            deck += 1;
+        }
+        assert_eq!(deck, 36);
+    }
+
+    #[test]
+    fn seasonal_crowns_preserve_measured_extent() {
+        for kind in [TreeLook::Broadleaf, TreeLook::Birch, TreeLook::Plane, TreeLook::Columnar, TreeLook::Willow, TreeLook::Conifer] {
+            for leaves in [(0.0, 0.0), (0.4, 0.8), (0.65, 0.0), (1.0, 0.0)] {
+                let mut chunks = Chunks(BTreeMap::new());
+                tree(&mut chunks, MapVec2::new(0.0, 0.0), 10.0, 0.2, 3.0, 2.0, kind, leaves);
+                let mesh = chunks.0.into_values().next().unwrap().solid.into_mesh();
+                let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+                let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().as_float3().unwrap();
+                let bevy::mesh::VertexAttributeValues::Float32x2(uv) = mesh.attribute(Mesh::ATTRIBUTE_UV_0).unwrap() else { panic!("mesh UV"); };
+                let bevy::mesh::Indices::U32(indices) = mesh.indices().unwrap() else { panic!("mesh indices"); };
+                assert!(points.iter().all(|p| p[0].hypot(p[2]) <= 3.01), "{kind:?} {leaves:?}");
+                assert!(points.iter().all(|p| p[1] <= 10.05), "{kind:?} {leaves:?}");
+                for tri in indices.chunks_exact(3) {
+                    if uv[tri[0] as usize][0] != Surface::Foliage as u8 as f32 { continue; }
+                    let (a, b, c) = (Vec3::from(points[tri[0] as usize]), Vec3::from(points[tri[1] as usize]), Vec3::from(points[tri[2] as usize]));
+                    let face = (b - a).cross(c - a);
+                    if face.length_squared() < 1e-10 { continue; }
+                    let nsum = Vec3::from(normals[tri[0] as usize]) + Vec3::from(normals[tri[1] as usize]) + Vec3::from(normals[tri[2] as usize]);
+                    assert!(face.dot(nsum) >= -1e-4, "inverted foliage triangle for {kind:?} {leaves:?}");
+                }
+                if leaves.0 == 1.0 {
+                    let foliage: Vec<_> = points.iter().zip(uv).filter(|(_, uv)| uv[0] == Surface::Foliage as u8 as f32).map(|(p, _)| p).collect();
+                    let extent = |axis| foliage.iter().map(|p| p[axis]).fold(f32::NEG_INFINITY, f32::max) - foliage.iter().map(|p| p[axis]).fold(f32::INFINITY, f32::min);
+                    let top = foliage.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max);
+                    assert!(extent(0) >= 5.2 && extent(2) >= 5.2 && top >= 9.7, "{kind:?}: {}, {}, {top}", extent(0), extent(2));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_date_changes_deciduous_geometry() {
+        let mut winter = Chunks(BTreeMap::new());
+        let mut summer = Chunks(BTreeMap::new());
+        let p = MapVec2::new(0.0, 0.0);
+        tree(&mut winter, p, 10.0, 0.2, 3.0, 2.0, TreeLook::Broadleaf, foliage(355.0, 51.0));
+        tree(&mut summer, p, 10.0, 0.2, 3.0, 2.0, TreeLook::Broadleaf, foliage(180.0, 51.0));
+        let winter = winter.0.values().next().unwrap().solid.triangles();
+        let summer = summer.0.values().next().unwrap().solid.triangles();
+        assert!(winter > 100 && summer > winter + 100, "winter={winter}, summer={summer}");
+        assert!(foliage(355.0, -35.0).0 > 0.9);
+    }
+
+    #[test]
+    fn rendered_step_treads_match_shared_physical_profile() {
+        let map = sim::map::test_map();
+        let steps = sim::map::YardObject { kind: YardKind::Steps, outline: vec![MapVec2::new(0.0, 0.0), MapVec2::new(1.0, 0.0), MapVec2::new(1.0, 1.5), MapVec2::new(0.0, 1.5)], height_m: 0.9, colour: None, source: sim::map::Source::Generated };
+        let mut chunks = Chunks(BTreeMap::new());
+        yard_object(&mut chunks, &steps, 0, &map);
+        let mesh = chunks.0.into_values().next().unwrap().solid.into_mesh();
+        let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+        let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().as_float3().unwrap();
+        let bevy::mesh::Indices::U32(indices) = mesh.indices().unwrap() else { panic!("mesh indices"); };
+        let mut treads = 0;
+        for tri in indices.chunks_exact(3) {
+            if normals[tri[0] as usize][1] < 0.9 { continue; }
+            let p = tri.iter().map(|&i| Vec3::from(points[i as usize])).sum::<Vec3>() / 3.0;
+            assert!((p.y - map.step_height(&steps, MapVec2::new(p.x, -p.z))).abs() < 0.0001);
+            treads += 1;
+        }
+        assert_eq!(treads, steps.step_count() * 2);
     }
 }

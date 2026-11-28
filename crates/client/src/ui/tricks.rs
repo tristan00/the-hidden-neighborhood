@@ -1,11 +1,7 @@
-//! Tricks UI: a hand-written note when the animal learns a trick, saying what it can now try. Tricks only
-//! ever unlock interactions, so the note names the interaction and never a bonus. Reads sim state only.
-//!
-//! `learned_note` and `progress_lines` are pure: the note uses the first, the overhead blueprint's trick list the second.
 
 use bevy::prelude::*;
-use sim::tricks::{trick_db, Interaction, TricksState};
-use sim::EventKind;
+use mechanics::tricks::{trick_db, Interaction, TricksState};
+use mechanics::EventKind;
 
 use super::style::*;
 use crate::session::Session;
@@ -27,7 +23,6 @@ struct Notes {
 #[derive(Component)]
 struct TrickNote;
 
-/// What the animal can now try, in the notebook's voice.
 pub fn interaction_phrase(i: Interaction) -> &'static str {
     match i {
         Interaction::OpenLatch => "open a latch",
@@ -64,14 +59,11 @@ pub fn interaction_phrase(i: Interaction) -> &'static str {
     }
 }
 
-/// The note for a freshly learned trick, or `None` for an id that is not in the data.
 pub fn learned_note(trick_id: &str) -> Option<String> {
     let t = trick_db().get(trick_id)?;
     Some(format!("You've picked up a trick: {}. Now you can {}.", t.name.to_lowercase(), interaction_phrase(t.unlocks)))
 }
 
-/// One line per trick still being learned, with how far along it is ("about half way"), and one per known
-/// trick. Empty when there is nothing to say.
 pub fn progress_lines(state: &TricksState, species_id: &str) -> Vec<String> {
     let mut out = Vec::new();
     for t in trick_db().for_species(species_id) {
@@ -107,12 +99,11 @@ fn show_notes(
     mut label: Query<(&mut Text, &ChildOf), With<TrickNote>>,
     mut panel_vis: Query<&mut Visibility>,
 ) {
-    let journal = &session.sim().world().shared.journal;
+    let journal = &session.sim().journal();
     let start = notes.seen.min(journal.len());
     let now = time.elapsed_secs();
     for e in &journal[start..] {
         if let EventKind::TrickLearned { trick } = &e.kind {
-            // A trick id the data does not know would be a sim bug: say so rather than show nothing.
             let line = learned_note(trick).unwrap_or_else(|| format!("You learned something ({trick}), but nobody wrote it down."));
             notes.text = Some((line, now + 8.0));
         }

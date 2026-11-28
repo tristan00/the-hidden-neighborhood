@@ -1,5 +1,3 @@
-//! The player animal: the species' own model (see `models.rs`) at its real size, following the
-//! sim body interpolated between 20 Hz ticks, with a walk cycle that follows its actual speed.
 
 use bevy::prelude::*;
 use sim::map::Vec2 as MapVec2;
@@ -13,7 +11,6 @@ use crate::Settings;
 #[derive(Component)]
 pub struct PlayerAnimal {
     last: Vec3,
-    /// Walk-cycle radians per metre travelled: short legs take quick little steps.
     stride: f32,
 }
 
@@ -44,7 +41,6 @@ fn spawn_player(
     commands.entity(root).insert(PlayerAnimal { last: at.translation, stride: 3.0 / size.max(0.15) });
 }
 
-/// Place the animal at the interpolated sim position and turn it toward its heading.
 fn sync_player(
     session: Res<Session>,
     fixed: Res<Time<Fixed>>,

@@ -13,9 +13,10 @@ sim = { path = "../sim" }
 mapgen = { path = "../mapgen" }
 area_describer = { path = "../area_describer" }
 place = { path = "../place" }
-traverse = { path = "../traverse" }
+area = { path = "../area" }
+mechanics = { path = "../mechanics" }
 bevy = "0.20.1"
 rodio = { version = "0.22", default-features = false }
+ab_glyph = "0.2.32"
 
 [dev-dependencies]
-replay = { path = "../replay" }

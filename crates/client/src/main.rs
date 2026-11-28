@@ -1,12 +1,3 @@
-//! `urban_life`: the Bevy client. Drives the deterministic sim at a fixed 20 Hz, renders its
-//! state, sends player `Command`s and records the action log (written on quit).
-//!
-//! Usage: urban_life [--seed N] [--species NAME] [--map NAME|latlon:LAT,LON] [--log PATH]
-//!                   [--place preset:NAME|latlon:LAT,LON] [--cache-dir DIR] [--replay LOG] [--menu]
-//!                   [--sandbox [--animal NAME] [--script course|walk|run|sneak|jump|climb|balance|probe [--spot X,Y[@DEG[/DEG...]]]...] [--reach] [--free-cam] [--cam-pitch DEG] [--cam-eye M] [--cam-yaw DEG] [--style ID] [--view gap|hole|pipe|roofgap|garden|street] [--debug] [--size METRES] [--bbox S,W,N,E] [--at X,Y] [--heading DEG]]
-//!                   [--menu-script STEPS]
-//!                   [--demo] [--quit-after SECS] [--hour H] [--gallery] [--overhead] (with --sandbox: top-down camera and route markers)
-//!                   [--screenshot DIR|FILE.png] [--headless --ticks N]
 
 mod animal;
 mod audio;
@@ -18,6 +9,7 @@ mod drive;
 mod engine;
 mod explore;
 mod feel;
+mod furnishings;
 mod gallery;
 mod geom;
 mod headless;
@@ -34,9 +26,15 @@ mod roof_dress;
 mod route_markers;
 mod sandbox;
 mod scene;
+mod screen;
+mod pointer;
+mod minimap;
+mod signs;
+mod surface;
+mod vernacular;
 mod session;
 mod shots;
-mod sign_labels;
+mod marks;
 mod synth;
 mod views;
 mod ui;
@@ -50,105 +48,66 @@ use bevy::app::AppExit;
 use bevy::prelude::*;
 use sim::species::Species;
 
-/// Command-line settings, available to every plugin as a resource.
 #[derive(Resource, Clone, Debug)]
 pub struct Settings {
     pub seed: u64,
     pub species: Species,
     pub map: String,
     pub log_path: PathBuf,
-    /// Scripted walk instead of keyboard input.
     pub demo: bool,
-    /// Quit automatically after this many seconds.
     pub quit_after: Option<f32>,
-    /// No window: run the scripted walk for `ticks` ticks.
     pub headless: bool,
     pub ticks: u64,
-    /// `--screenshot DIR` renders day, dusk, night and the whole cast of creatures to PNGs in DIR
-    /// and quits; `--screenshot FILE.png` saves one picture after `screenshot_at` seconds.
     pub screenshot: Option<PathBuf>,
     pub screenshot_at: f32,
-    /// Starting camera distance in metres (default: scaled to the animal).
     pub cam_distance: Option<f32>,
-    /// Pin the time of day (game hours) instead of following the sim clock.
     pub hour: Option<f32>,
-    /// Show the creature gallery stage instead of the street.
+    pub day_of_year: u16,
     pub gallery: bool,
-    /// Open the overhead blueprint view (at start, or just before the `--screenshot` picture).
     pub overhead: bool,
-    /// A place chosen in the menu (or `--place`): the map is built from it with `seed` as fill seed.
     pub place: Option<place::PlaceSpec>,
-    /// Where cached Overpass / Nominatim answers live.
     pub cache_dir: PathBuf,
-    /// Replay this saved action log instead of playing.
     pub replay: Option<PathBuf>,
-    /// Touched once the first frame is up (the menu waits for it before closing).
     pub ready_file: Option<PathBuf>,
-    /// Show the title screen and new-run flow (the default when started with no arguments).
     pub menu: bool,
-    /// `--sandbox`: only the player's animal on the map, client-side movement (see `sandbox.rs`).
     pub sandbox: bool,
-    /// Sandbox: the camera to start with (`--cam third|first|free`; `--free-cam` = `--cam free`). C cycles, F toggles free.
     pub cam: sandbox::CamMode,
-    /// Sandbox: switch the camera at a time (`--cam-at SECS:MODE`, repeatable). In a scripted run the time is the
-    /// script's clock, like `--shot`.
     pub cam_at: Vec<(f32, sandbox::CamMode)>,
-    /// Sandbox: the waypoints `--script route` walks (`--route "X,Y X,Yr ..."`, map metres; `r` runs that leg).
     pub route: Vec<drive::RoutePoint>,
-    /// Sandbox: how long `--script explore` explores, seconds of script time (`--explore-secs`, default 300).
     pub explore_secs: f32,
-    /// Sandbox: start with the debug overlay on (`--debug`).
     pub debug: bool,
-    /// Sandbox: side of the square map in metres (`--size`; default `sandbox::DEFAULT_MAP_SIZE_M`).
     pub size: f32,
-    /// Sandbox: start here instead of the map's spawn point, map metres (`--at X,Y`).
     pub at: Option<(f32, f32)>,
-    /// Sandbox: the animal's starting heading in degrees, 0 = north, 90 = east (`--heading`).
     pub heading: f32,
-    /// Sandbox: camera pitch above the horizon in degrees (`--cam-pitch`; default about 12.6).
     pub cam_pitch: Option<f32>,
-    /// Sandbox: height of the point the camera looks at above the animal's feet, metres (`--cam-eye`).
+    pub cam_fov: Option<f32>,
+    pub capture_size: Option<(u32, u32)>,
     pub cam_eye: Option<f32>,
-    /// Sandbox: turn the camera around the animal from behind it, degrees; 90 looks at its left side, 180 at its face (`--cam-yaw`).
+    pub fixed_camera: Option<(f32, f32, f32)>,
     pub cam_yaw: Option<f32>,
-    /// Sandbox: do not wait for vertical sync, so frame times show what a style costs instead of the 144 Hz step (`--no-vsync`).
     pub no_vsync: bool,
-    /// Sandbox: start in this style (`--style ID`; V cycles).
     pub style: Option<String>,
-    /// Sandbox: stand at the nearest route feature or place of this kind (`--view gap|hole|pipe|roofgap|garden|street`).
     pub view: Option<String>,
-    /// Sandbox: add this many crowd models around the start (`--stress N`) and slowly orbit the camera.
     pub stress: usize,
-    /// Sandbox: extra screenshots (`--shot FILE.png@SECS`, repeatable).
     pub shots: Vec<(PathBuf, f32)>,
-    /// Sandbox: key presses injected at a time (`--press SECS:KEY`, repeatable; KEY is V, F, C, F3, TAB, G, L, O, SPACE).
     pub presses: Vec<(f32, KeyCode)>,
-    /// Sandbox: the roster individual to play (`--animal NAME`; default: the first of `--species`).
     pub animal: Option<String>,
-    /// Sandbox: run a scripted route instead of the keyboard (`--script course`: the sandbox course).
     pub script: Option<String>,
-    /// Sandbox: the places `--script probe` visits (`--spot X,Y[@DEG[/DEG...]]`, repeatable; see `probe.rs`).
     pub spots: Vec<probe::Spot>,
-    /// Sandbox: start with the reachable-surface view on (`--reach`; G toggles).
     pub reach: bool,
-    /// Sandbox: a picture once the animal has rested on a place for half a second (`--shot-on PLACE:FILE.png`;
-    /// PLACE is ground, fence, roof or tree, with `@N` for the Nth time it gets there, e.g. `roof@2`).
     pub shots_on: Vec<(String, PathBuf)>,
-    /// Sandbox: build the map for this box (south, west, north, east, degrees) instead of a bundled map
-    /// (`--bbox S,W,N,E`; the menu passes the box the player placed on the city map).
     pub bbox: Option<(f64, f64, f64, f64)>,
-    /// `--menu-script "step;step"`: drive the menu without a person (see `menu::script`), for checks.
     pub menu_script: Option<String>,
-    /// `--dev-level NAME`: a dev level (see `devlevel.rs`), built for `--place latlon:LAT,LON`.
     pub dev_level: Option<String>,
-    /// Dev level: local date and time at the start (`--when "2026-05-16 14:00"`); at most how many people (`--residents N`; default: a household in every home).
     pub when: Option<String>,
     pub residents_cap: Option<usize>,
-    /// Whether `--size` was given (dev levels default to 300 m).
     pub size_given: bool,
 }
 
 impl Settings {
+    pub fn scripted(&self) -> bool {
+        self.quit_after.is_some() || self.screenshot.is_some() || !self.shots.is_empty() || self.script.is_some() || self.menu_script.is_some()
+    }
 }
 
 fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
@@ -166,6 +125,7 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         screenshot_at: 5.0,
         cam_distance: None,
         hour: None,
+        day_of_year: 136,
         gallery: false,
         overhead: false,
         place: None,
@@ -183,7 +143,10 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         at: None,
         heading: 0.0,
         cam_pitch: None,
+        cam_fov: None,
+        capture_size: None,
         cam_eye: None,
+        fixed_camera: None,
         cam_yaw: None,
         no_vsync: false,
         style: None,
@@ -264,8 +227,25 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
                 s.at = Some((x.trim().parse().map_err(|_| "bad --at")?, y.trim().parse().map_err(|_| "bad --at")?));
             }
             "--cam-pitch" => s.cam_pitch = Some(val("--cam-pitch")?.parse().map_err(|_| "bad --cam-pitch")?),
+            "--cam-fov" => {
+                let fov: f32 = val("--cam-fov")?.parse().map_err(|_| "bad --cam-fov")?;
+                if !(10.0..=120.0).contains(&fov) { return Err("--cam-fov must be vertical degrees in 10..120".into()); }
+                s.cam_fov = Some(fov);
+            }
+            "--capture-size" => {
+                let value = val("--capture-size")?;
+                let (w, h) = value.split_once(',').ok_or("--capture-size needs width,height")?;
+                let (w, h): (u32, u32) = (w.parse().map_err(|_| "bad capture width")?, h.parse().map_err(|_| "bad capture height")?);
+                if !(128..=8192).contains(&w) || !(128..=8192).contains(&h) { return Err("capture dimensions must be128..8192 pixels".into()); }
+                s.capture_size = Some((w, h));
+            }
             "--cam-yaw" => s.cam_yaw = Some(val("--cam-yaw")?.parse().map_err(|_| "bad --cam-yaw")?),
             "--cam-eye" => s.cam_eye = Some(val("--cam-eye")?.parse().map_err(|_| "bad --cam-eye")?),
+            "--fixed-camera" => {
+                let v: Vec<f32> = val("--fixed-camera")?.split(',').map(|s| s.trim().parse().map_err(|_| "--fixed-camera needs X,Y,eye")).collect::<Result<_, _>>()?;
+                if v.len() != 3 || v.iter().any(|n| !n.is_finite()) || v[2] <= 0.0 { return Err("--fixed-camera needs finite X,Y and eye above 0".into()); }
+                s.fixed_camera = Some((v[0], v[1], v[2]));
+            }
             "--no-vsync" => s.no_vsync = true,
             "--style" => s.style = Some(val("--style")?),
             "--view" => {
@@ -294,7 +274,8 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
                     "O" => KeyCode::KeyO,
                     "SPACE" => KeyCode::Space,
                     "C" => KeyCode::KeyC,
-                    _ => return Err(format!("--press: key '{k}' is not one of V, F, C, F3, TAB, G, L, O, SPACE")),
+                    "M" => KeyCode::KeyM,
+                    _ => return Err(format!("--press: key '{k}' is not one of V, F, C, M, F3, TAB, G, L, O, SPACE")),
                 };
                 s.presses.push((t.parse().map_err(|_| "bad --press time")?, key));
             }
@@ -304,6 +285,12 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
                 s.sandbox = true;
             }
             "--when" => s.when = Some(val("--when")?),
+            "--day-of-year" => {
+                s.day_of_year = val("--day-of-year")?.parse().map_err(|_| "bad --day-of-year")?;
+                if !(1..=366).contains(&s.day_of_year) {
+                    return Err("--day-of-year must be in 1..366".into());
+                }
+            }
             "--residents" => s.residents_cap = Some(val("--residents")?.parse().map_err(|_| "bad --residents")?),
             "--script" if s.dev_level.is_some() => {
                 let v = val("--script")?;
@@ -358,8 +345,9 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
             other => return Err(format!("unknown argument '{other}'")),
         }
     }
+    if s.fixed_camera.is_some() && (!s.heading.is_finite() || s.cam_pitch.is_some_and(|p| !p.is_finite() || !(-90.0..=90.0).contains(&p))) { return Err("fixed-camera heading must be finite and pitch must be in -90..90".into()); }
     if (s.cam != sandbox::CamMode::Third || !s.cam_at.is_empty() || !s.route.is_empty() || s.debug || s.size != sandbox::DEFAULT_MAP_SIZE_M || s.at.is_some() || s.heading != 0.0 || s.bbox.is_some()
-        || s.style.is_some() || s.view.is_some() || s.cam_pitch.is_some() || s.cam_eye.is_some() || s.cam_yaw.is_some() || s.no_vsync || s.stress > 0 || !s.shots.is_empty() || !s.presses.is_empty()
+        || s.style.is_some() || s.view.is_some() || s.cam_pitch.is_some() || s.cam_fov.is_some() || s.cam_eye.is_some() || s.fixed_camera.is_some() || s.cam_yaw.is_some() || s.no_vsync || s.stress > 0 || !s.shots.is_empty() || !s.presses.is_empty()
         || s.animal.is_some() || s.script.is_some() || !s.spots.is_empty() || s.reach || !s.shots_on.is_empty())
         && !s.sandbox
     {
@@ -389,13 +377,11 @@ fn quit_after_timer(settings: Res<Settings>, time: Res<Time>, mut exit: MessageW
     }
 }
 
-/// Frame times for the `--quit-after` smoke run: printed on exit so a slow scene is noticed.
 #[derive(Resource, Default)]
 struct FrameStats {
     ms: Vec<f32>,
 }
 
-/// Tell a waiting menu that the game window is up (after a few frames, so it is really drawn).
 fn signal_ready(settings: Res<Settings>, mut frames: Local<u32>) {
     *frames += 1;
     if *frames == 5 {
@@ -406,7 +392,6 @@ fn signal_ready(settings: Res<Settings>, mut frames: Local<u32>) {
 }
 
 fn record_frame_time(time: Res<Time<Real>>, mut stats: ResMut<FrameStats>) {
-    // Skip start-up frames, where pipelines are still compiling.
     if time.elapsed_secs() > 2.0 {
         stats.ms.push(time.delta_secs() * 1000.0);
     }
@@ -428,7 +413,6 @@ fn report_frame_times(mut exits: MessageReader<AppExit>, stats: Res<FrameStats>)
 }
 
 fn main() -> ExitCode {
-    // `--dump-audio DIR` writes every music layer and sound effect as a WAV file and exits (to listen to them).
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let [flag, dir] = args.as_slice() {
         if flag == "--dump-audio" {
@@ -442,11 +426,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    lighting::set_day_of_year(settings.day_of_year);
     if settings.menu {
         return menu::run(&settings);
     }
     if settings.dev_level.is_some() {
-        return devlevel::run(settings, default());
+        return devlevel::run(settings);
     }
     if settings.headless {
         return match headless::run(&settings) {
@@ -457,20 +442,11 @@ fn main() -> ExitCode {
             }
         };
     }
-    // The screenshot tour renders at a fixed size so the committed pictures are comparable.
-    let resolution = if settings.screenshot_dir().is_some() {
-        bevy::window::WindowResolution::new(1600, 900).with_scale_factor_override(1.0)
-    } else {
-        default()
-    };
     if settings.sandbox {
-        return sandbox::run(settings, resolution);
+        return sandbox::run(settings);
     }
     let exit = App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window { title: "Urban Life".into(), resolution, ..default() }),
-            ..default()
-        }))
+        .add_plugins((screen::plugins("Urban Life", &settings), screen::ScreenPlugin))
         .insert_resource(settings)
         .add_plugins((
             session::SessionPlugin,
@@ -486,7 +462,7 @@ fn main() -> ExitCode {
             ui::UiPlugin,
             feel::FeelPlugin,
             audio::AudioFeelPlugin,
-            sign_labels::SignLabelsPlugin,
+            marks::MarksPlugin,
         ))
         .init_resource::<FrameStats>()
         .add_systems(Update, (quit_after_timer, record_frame_time, signal_ready))

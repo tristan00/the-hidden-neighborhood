@@ -1,16 +1,3 @@
-"""Where do the lot model's sources exist? Measured at population-weighted sample points in the US, Canada,
-Australia and Western Europe.
-
-  python tools/lots/coverage.py sample --n 300     points, Overture/OSM building counts, US NAIP and 3DEP checks
-  python tools/lots/coverage.py table               shares per source and combination (needs coverage_units.csv)
-
-Points: a town of 15,000+ people (GeoNames cities15000) picked with probability by population, then a random spot
-within a radius that grows with the town, kept if a 400 m square there holds at least 15 Overture buildings (so it
-is built up). Measured per point: Overture buildings and how many of them come from OSM (OSM completeness); in the
-US, the newest NAIP year (Planetary Computer) and whether a 3DEP lidar project covers it (USGS EPT index). Photo,
-elevation and parcels elsewhere come from coverage_units.csv: one row per country or state/province with the share
-of its people each source covers.
-"""
 
 import argparse
 import csv
@@ -26,12 +13,12 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import DATA, get  # noqa: E402
+from common import DATA, get
 
 OUT = DATA / "coverage"
 WEU = ["GB", "IE", "FR", "BE", "NL", "LU", "DE", "AT", "CH", "ES", "PT", "IT", "DK", "SE", "NO", "FI"]
 REGIONS = {"us": ["US"], "ca": ["CA"], "au": ["AU"], "weu": WEU}
-HALF = 200  # metres
+HALF = 200
 
 
 def cities():
@@ -39,7 +26,7 @@ def cities():
     rows = []
     for line in z.read("cities15000.txt").decode("utf-8").splitlines():
         f = line.split("\t")
-        if f[7] == "PPLX":  # a section of a city, whose people the city already counts
+        if f[7] == "PPLX":
             continue
         rows.append(dict(name=f[1], lat=float(f[4]), lon=float(f[5]), cc=f[8], admin1=f[10], pop=int(f[14] or 0)))
     return rows
@@ -151,9 +138,6 @@ SOURCES = ["photo", "footprints", "osm", "elevation"]
 
 
 def table(osm_min=0.8):
-    """Share of sampled people (points) each source and each combination of sources covers, per region. Unit rows in
-    coverage_units.csv give the share of a unit's people covered (0-1); `admin1` "*" covers the whole country. In the
-    US, photo and elevation are the point's own NAIP and 3DEP checks."""
     pts = list(csv.DictReader(open(OUT / "points.csv", encoding="utf-8")))
     units = {}
     for u in csv.DictReader(open(Path(__file__).parent / "coverage_units.csv", encoding="utf-8")):
@@ -179,7 +163,6 @@ def table(osm_min=0.8):
         r = {"points": n}
         for k in SOURCES + ["parcels"]:
             r[k] = sum(q[k] for q in P) / n
-        # Every combination of the four sources (independent within a unit, so partial shares multiply).
         combos = {}
         for mask in range(16):
             have = [SOURCES[i] for i in range(4) if mask >> i & 1]

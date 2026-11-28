@@ -1,7 +1,4 @@
-//! Coarse country outlines (lat, lon), for which national sources to try at a place. A service whose box takes in a
-//! neighbour answers it empty or blank: these keep the requests (and their notes) to the country.
 
-/// The Netherlands, clockwise from the Ems estuary.
 const NETHERLANDS: &[(f64, f64)] = &[
     (53.55, 6.95),
     (53.20, 7.22),
@@ -48,7 +45,6 @@ fn inside(lat: f64, lon: f64, poly: &[(f64, f64)]) -> bool {
     c
 }
 
-/// Whether (lat, lon) is in the Netherlands (coarsely: a few kilometres at the border).
 pub fn in_netherlands(lat: f64, lon: f64) -> bool {
     inside(lat, lon, NETHERLANDS)
 }

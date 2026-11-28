@@ -1,27 +1,10 @@
-//! `--script explore`: an automatic, randomized map explorer for the sandbox (and a future test script).
-//!
-//! Whenever its queue of legs runs dry it picks the next thing to do at random, weighted toward ground it has not
-//! been on yet:
-//! * **gap / hole**: walk to a fence opening and through it to the far side;
-//! * **fence**: climb a fence (walk into it) and balance along its top for a few metres, then hop down;
-//! * **pipe**: climb a drainpipe onto its roof, cross the roof, and sometimes jump to the next roof;
-//! * **tree**: climb a tree;
-//! * **wander**: walk or run to a fresh spot nearby, or now and then to unexplored ground further away.
-//!
-//! Legs are ordinary script legs ([`crate::drive::Leg`]), so a move this body cannot make is given up by the usual
-//! timeout and stall rules and the explorer just picks again. Everything is drawn from one seeded generator: the same
-//! map, seed and individual give the same run. [`Explorer::summary`] reports coverage and what was taken.
 
 use crate::drive::{Driver, Leg, Place};
 use sim::map::{MapData, OpeningKind, Vec2};
 
-/// Coverage cells, metres.
 const CELL_M: f32 = 2.0;
-/// Features further than this are not picked (the explorer would spend the run walking).
 const NEAR_M: f32 = 40.0;
-/// After this many legs in a row that did not arrive, the next pick is an escape (see [`Explorer::next_legs`]).
 const STUCK_LEGS: u32 = 3;
-/// How far an escape looks for something to climb, metres.
 const ESCAPE_M: f32 = 15.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,7 +16,6 @@ enum Act {
     Wander,
 }
 
-/// What the explorer did, for the summary.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Tally {
     pub legs: u32,
@@ -45,9 +27,7 @@ pub struct Tally {
     pub roof_jumps_tried: u32,
     pub wanders: u32,
     pub far_wanders: u32,
-    /// Times the explorer was stuck and tried to climb out.
     pub escapes: u32,
-    /// Seconds on each kind of place.
     pub on_fence_s: f32,
     pub on_roof_s: f32,
     pub in_tree_s: f32,
@@ -66,16 +46,12 @@ pub struct Explorer {
     rows: usize,
     seen: Vec<bool>,
     seen_count: usize,
-    /// 10 m blocks visited (how widely the run spread).
     blocks: std::collections::BTreeSet<(i32, i32)>,
     walkable_cells: usize,
     gaps: Vec<Gap>,
-    /// Fence polylines (not hedges) as point lists.
     fences: Vec<Vec<Vec2>>,
-    /// Drainpipes: (foot, roof point of its building).
     pipes: Vec<(Vec2, Vec2, u32)>,
     trees: Vec<Vec2>,
-    /// Roof jumps: (building it starts from, from, to).
     links: Vec<(u32, Vec2, Vec2)>,
     used: Vec<(Act, usize)>,
     pub duration_s: f32,
@@ -85,9 +61,7 @@ pub struct Explorer {
     last_pos: Option<Vec2>,
     map_w: f32,
     map_h: f32,
-    /// Legs in a row that ended without arriving.
     fails: u32,
-    /// The search radius for features (smaller while escaping).
     reach_m: f32,
 }
 
@@ -96,7 +70,6 @@ fn centroid(p: &[Vec2]) -> Vec2 {
     Vec2::new(p.iter().map(|q| q.x).sum::<f32>() / k, p.iter().map(|q| q.y).sum::<f32>() / k)
 }
 
-/// The point at distance `s` along a polyline and the direction of its segment there.
 fn along(points: &[Vec2], s: f32) -> Option<(Vec2, Vec2)> {
     let mut left = s.max(0.0);
     for w in points.windows(2) {
@@ -119,7 +92,6 @@ fn along(points: &[Vec2], s: f32) -> Option<(Vec2, Vec2)> {
     })
 }
 
-/// The distance along a polyline of its point nearest to `q`, and that point.
 fn nearest_along(points: &[Vec2], q: Vec2) -> (f32, Vec2) {
     let (mut best, mut at, mut s) = ((f32::MAX, 0.0f32), points.first().copied().unwrap_or(q), 0.0f32);
     for w in points.windows(2) {
@@ -150,13 +122,7 @@ fn leg(stage: &'static str, to: Vec2, run: bool, sneak: bool, jump_within: Optio
     Leg { stage, to, run, sneak, jump_within, timeout_s: dist(from, to) / 0.9 + 6.0 }
 }
 
-/// Legs from `from` to `to` round buildings and water (the humans' path finder), a straight leg when it finds no
-/// path. Fences are left in the way: the body climbs or squeezes them, or the leg is given up.
-/// Legs along the ground path from `from` to `to`, or `None` when there is none (a courtyard closed by buildings, a
-/// spot across water): walking straight at it would only push into the wall between. A hop under 3 m goes straight.
 fn route(map: &MapData, stage: &'static str, from: Vec2, to: Vec2, run: bool) -> Option<Vec<Leg>> {
-    // Up on a roof (or anywhere the ground search cannot start) the body goes straight: the driver walks the roof and
-    // drops off its edge, which no ground route describes.
     let off_ground = map.is_blocked(from);
     let path = match animal_path(map, from, to) {
         Some(p) => p,
@@ -175,17 +141,11 @@ fn route(map: &MapData, stage: &'static str, from: Vec2, to: Vec2, run: bool) ->
     Some(out)
 }
 
-/// Margin round the two ends that [`animal_path`] searches, metres.
 const PATH_MARGIN_M: f32 = 90.0;
 
-/// A ground route for an animal from `a` to `b`: round buildings and water only, since fences, walls and hedges are
-/// climbed or squeezed through on the way (the driver mounts what it walks into). A* over 1 m cells (8 neighbours, no
-/// corner cutting) in the box round both ends, then straightened wherever the straight line stays clear. The points
-/// start with `a` and end with `b`; `None` when buildings and water close `b` off (a courtyard with no way in).
 fn animal_path(map: &MapData, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
-    // Hedges have no top to climb over: they are walls to the route, except at their holes and gaps.
     let (blo, bhi) = (Vec2::new(a.x.min(b.x) - PATH_MARGIN_M, a.y.min(b.y) - PATH_MARGIN_M), Vec2::new(a.x.max(b.x) + PATH_MARGIN_M, a.y.max(b.y) + PATH_MARGIN_M));
     let hedges: Vec<(Vec2, Vec2)> = map
         .fences
@@ -200,8 +160,6 @@ fn animal_path(map: &MapData, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
         .filter(|o| map.fences.get(o.fence as usize).is_some_and(|f| f.material == sim::map::FenceMaterial::Hedge))
         .filter_map(|o| along(&map.fences[o.fence as usize].points, (o.s0 + o.s1) * 0.5).map(|(p, _)| p))
         .collect();
-    // A walking leg does not line the body up with a hedge's hole (the gap/hole act does that), so a route treats
-    // every hedge as solid.
     let _ = &holes;
     let in_hedge = |p: Vec2| hedges.iter().any(|(s, e)| sim::map::dist_seg(p, *s, *e) < 0.6);
     let blocked = |p: Vec2| map.is_blocked(p) || in_hedge(p);
@@ -226,7 +184,6 @@ fn animal_path(map: &MapData, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
     let centre = |c: (i32, i32)| Vec2::new(c.0 as f32 + 0.5, c.1 as f32 + 0.5);
     let idx = |c: (i32, i32)| ((c.1 - y0) * w + (c.0 - x0)) as usize;
     let free: Vec<bool> = (0..w * h).map(|k| !blocked(centre((x0 + k % w, y0 + k / w)))).collect();
-    // Start and goal: the nearest free cell (a body pressed to a wall stands on a cell whose centre is inside it).
     let near_free = |p: Vec2| -> Option<(i32, i32)> {
         let c = ((p.x.floor() as i32).clamp(x0, x1), (p.y.floor() as i32).clamp(y0, y1));
         let mut best: Option<(f32, (i32, i32))> = None;
@@ -244,7 +201,7 @@ fn animal_path(map: &MapData, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
         best.map(|(_, n)| n)
     };
     if blocked(b) {
-        return None; // the goal itself is in a hedge (or a wall): no way to stand there
+        return None;
     }
     let (s, g) = (near_free(a)?, near_free(b)?);
     let heur = |c: (i32, i32)| {
@@ -290,7 +247,6 @@ fn animal_path(map: &MapData, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
     cells.reverse();
     cells[0] = a;
     *cells.last_mut().unwrap() = b;
-    // Straighten: from each kept point, jump to the furthest point still in clear sight.
     let mut out = vec![a];
     let mut i = 0;
     while i < cells.len() - 1 {
@@ -304,7 +260,6 @@ fn animal_path(map: &MapData, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
     Some(out)
 }
 
-/// A point `m` metres out from `p`, away from the centre `c` (off a wall or a trunk).
 fn out_from(p: Vec2, c: Vec2, m: f32) -> Vec2 {
     let (dx, dy) = (p.x - c.x, p.y - c.y);
     let l = dx.hypot(dy).max(1e-3);
@@ -334,7 +289,6 @@ impl Explorer {
         let fences = map
             .fences
             .iter()
-            // Only fences with a top to walk along (boards, walls), not hedges, chain link or bare railings.
             .filter(|f| f.material != sim::map::FenceMaterial::Hedge && f.top_width_cm >= 5.0 && polyline_len(&f.points) >= 4.0)
             .map(|f| f.points.clone())
             .collect();
@@ -343,7 +297,6 @@ impl Explorer {
             .iter()
             .filter_map(|p| map.buildings.get(p.building as usize).map(|b| (p.pos, centroid(&b.footprint), p.building)))
             .collect();
-        // Every tree prop (a tree record only adds its size; the traversal world gives the others a default one).
         let trees = map.props.iter().filter(|p| p.kind == sim::map::PropKind::Tree).map(|p| p.pos).collect();
         let links = map.roof_links.iter().map(|l| (l.a, l.from, l.to)).collect();
         Explorer {
@@ -373,7 +326,6 @@ impl Explorer {
     }
 
     fn next_u(&mut self) -> f32 {
-        // splitmix64
         self.rng = self.rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.rng;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -390,7 +342,6 @@ impl Explorer {
         self.cell(p).is_some_and(|i| self.seen[i])
     }
 
-    /// Record where the body is this tick (and the time on fences, roofs and trees).
     pub fn observe(&mut self, d: &Driver, dt: f32) {
         let p = d.pos();
         self.blocks.insert(((p.x / 10.0).floor() as i32, (p.y / 10.0).floor() as i32));
@@ -416,7 +367,6 @@ impl Explorer {
         }
     }
 
-    /// A line for the log every minute of script time, if one is due.
     pub fn report_due(&mut self, clock: f32) -> Option<String> {
         if clock - self.last_report >= 60.0 {
             self.last_report = clock;
@@ -443,7 +393,6 @@ impl Explorer {
         self.fails = if reached { 0 } else { self.fails + 1 };
     }
 
-    /// The end-of-run summary.
     pub fn summary(&self, d: &Driver) -> String {
         let t = &self.tally;
         let c = d.counts;
@@ -472,7 +421,6 @@ impl Explorer {
         )
     }
 
-    /// Pick one of `cands` (index, position) within reach, favouring unseen ground and ones not used yet.
     fn pick(&mut self, act: Act, here: Vec2, cands: &[(usize, Vec2)]) -> Option<usize> {
         let near: Vec<(usize, f32)> = cands
             .iter()
@@ -498,7 +446,6 @@ impl Explorer {
         None
     }
 
-    /// A walkable spot at distance `lo..hi` from `here`, unseen if possible.
     fn spot(&mut self, map: &MapData, here: Vec2, lo: f32, hi: f32) -> Option<Vec2> {
         let mut fallback = None;
         for _ in 0..24 {
@@ -516,15 +463,11 @@ impl Explorer {
         fallback
     }
 
-    /// The next few legs from where the body is now.
     pub fn next_legs(&mut self, d: &Driver) -> Vec<Leg> {
         let map = d.world.map();
         let here = d.pos();
-        // Approaches run (most of the time); only the careful parts walk: a fence top, a squeeze through a hole.
         let run = self.next_u() < 0.85;
         let roll = self.next_u();
-        // Stuck (legs keep failing: a walled yard, a roof with no way down the path finder knows): climb out over the
-        // nearest fence, tree or pipe.
         let escaping = self.fails >= STUCK_LEGS;
         self.reach_m = if escaping { ESCAPE_M } else { NEAR_M };
         let act = match roll {
@@ -546,7 +489,6 @@ impl Explorer {
                 let cands: Vec<(usize, Vec2)> = self.gaps.iter().enumerate().map(|(i, g)| (i, g.at)).collect();
                 self.pick(act, here, &cands).and_then(|i| {
                     let g = &self.gaps[i];
-                    // Approach from the side the body is on, then through to the other.
                     let side = if (here.x - g.at.x) * g.normal.x + (here.y - g.at.y) * g.normal.y >= 0.0 { 1.0 } else { -1.0 };
                     let before = Vec2::new(g.at.x + g.normal.x * side * 1.5, g.at.y + g.normal.y * side * 1.5);
                     let after = Vec2::new(g.at.x - g.normal.x * side * 2.5, g.at.y - g.normal.y * side * 2.5);
@@ -558,7 +500,6 @@ impl Explorer {
                 })
             }
             Act::Fence => {
-                // A fence is as near as its nearest point; the climb starts there.
                 let cands: Vec<(usize, Vec2)> = self.fences.iter().enumerate().map(|(i, f)| (i, nearest_along(f, here).1)).collect();
                 let picked = self.pick(act, here, &cands);
                 picked.and_then(|i| {
@@ -586,7 +527,6 @@ impl Explorer {
                     let off_wall = out_from(foot, roof, 1.0);
                     let mut v = route(map, "pipe", here, off_wall, run)?;
                     v.extend([leg("pipe", foot, false, false, None, off_wall), leg("roof", roof, true, false, None, foot)]);
-                    // Sometimes on to the next roof across the gap.
                     let jumps: Vec<(Vec2, Vec2)> = self.links.iter().filter(|l| l.0 == b).map(|l| (l.1, l.2)).collect();
                     if !jumps.is_empty() && self.next_u() < 0.5 {
                         let (from, to) = jumps[(self.next_u() * jumps.len() as f32) as usize % jumps.len()];
@@ -601,7 +541,6 @@ impl Explorer {
                 let cands: Vec<(usize, Vec2)> = self.trees.iter().copied().enumerate().collect();
                 self.pick(act, here, &cands).and_then(|i| {
                     let t = self.trees[i];
-                    // Through the trunk: walking into it climbs it.
                     let dx = t.x - here.x;
                     let dy = t.y - here.y;
                     let l = dx.hypot(dy).max(1e-3);
@@ -616,12 +555,10 @@ impl Explorer {
             Act::Wander => None,
         };
         if legs.is_none() && escaping {
-            // Nothing to climb near: short straight dashes in random directions (no path finder to lead it back in).
             if let Some(to) = self.spot(map, here, 4.0, 12.0) {
                 return vec![leg("escape", to, true, false, None, here)];
             }
         }
-        // Wander: nearby fresh ground, or now and then far to unexplored ground; a few tries for a spot with a path.
         for _ in 0..4 {
             if legs.is_some() {
                 break;

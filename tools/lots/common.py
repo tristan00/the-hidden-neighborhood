@@ -1,4 +1,3 @@
-"""Shared setup for the lot-segmentation experiment: the areas, their local grids, the data folder, a byte cache."""
 
 import hashlib
 import math
@@ -11,15 +10,14 @@ from pathlib import Path
 import requests
 
 DATA = Path(os.environ.get("LOCALAPPDATA", ".")) / "urban_life" / "lots"
-RES = 0.5  # metres per pixel, every raster
-SIZE = 3000  # area side, metres
-CHUNK = 1000  # request side, metres
-PX = int(SIZE / RES)  # area side, pixels
-CPX = int(CHUNK / RES)  # chunk side, pixels
+RES = 0.5
+SIZE = 3000
+CHUNK = 1000
+PX = int(SIZE / RES)
+CPX = int(CHUNK / RES)
 
 UA = {"User-Agent": "urban-life-lots-experiment/0.1 (research prototype)"}
 
-# (region, name, lat, lon, split). Suburban centres with parcel, photo (and, in NL and FR, elevation) coverage.
 AREAS = [
     ("nl", "amersfoort", 52.1700, 5.4100, "train"),
     ("nl", "almere_buiten", 52.3900, 5.2650, "train"),
@@ -66,7 +64,6 @@ class Area:
         d.mkdir(parents=True, exist_ok=True)
         return d
 
-    # Local equirectangular metres, origin at the area's south-west corner, x east, y north.
     @property
     def ky(self):
         return 111_132.0
@@ -82,13 +79,11 @@ class Area:
         return (lon - self.lon) * self.kx + SIZE / 2, (lat - self.lat) * self.ky + SIZE / 2
 
     def bbox(self, x0=0, y0=0, x1=SIZE, y1=SIZE):
-        """(south, west, north, east) of a local box."""
         s, w = self.ll(x0, y0)
         n, e = self.ll(x1, y1)
         return s, w, n, e
 
     def chunks(self):
-        """(col, row, bbox) of the 1 km request chunks; row 0 is the north edge."""
         k = SIZE // CHUNK
         for r in range(k):
             for c in range(k):
@@ -102,7 +97,6 @@ def areas(split=None, region=None):
 
 
 def to_px(x, y):
-    """Local metres to raster (col, row) floats."""
     return x / RES, (SIZE - y) / RES
 
 
@@ -115,13 +109,11 @@ def _ok(check, b):
     try:
         check(b)
         return True
-    except Exception:  # noqa: BLE001 - any parse failure means a bad answer
+    except Exception:
         return False
 
 
 def get(url, params=None, timeout=120, tries=3, check=None):
-    """GET bytes, cached on disk by URL and parameters. `check(bytes)` must not raise, or the answer is neither cached
-    nor returned (servers sometimes answer 200 with an error page)."""
     key = hashlib.sha1((url + "|" + repr(sorted((params or {}).items()))).encode()).hexdigest()
     path = DATA / "cache" / key[:2] / key
     if path.exists():
@@ -137,7 +129,7 @@ def get(url, params=None, timeout=120, tries=3, check=None):
     for i in range(tries):
         try:
             r = s.get(url, params=params, timeout=(15, timeout))
-            if r.status_code in (400, 429, 500, 502, 503, 504) and i < tries - 1:  # geopf answers a passing 400 now and then
+            if r.status_code in (400, 429, 500, 502, 503, 504) and i < tries - 1:
                 last = f"HTTP {r.status_code}"
                 time.sleep(2 + 3 * i)
                 continue

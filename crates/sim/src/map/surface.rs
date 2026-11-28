@@ -1,53 +1,28 @@
-//! The one surface-height function. [`surface_height`] answers "how high is the thing a foot rests on at
-//! this map point?" from `MapData` alone: open ground, pavement, asphalt, kerb, door step, deck, fence
-//! top or roof. The client builds the drawn street furniture from the same numbers and the same
-//! geometry helpers in this file ([`kerb_runs`], [`door_of`], [`pitched_roof`], [`prop_yaw`]), so what is
-//! drawn and what the animal stands on cannot drift apart. The sandbox's animal controller uses it
-//! today and the traverse crate will use it later.
-//!
-//! Heights are metres above the world datum (the bare ground plane, y = 0). Walls, roofs and props are
-//! never "surfaces" unless an animal can stand on them: a point inside a building reports its roof.
 
 use super::{point_in_polygon, Building, BuildingKind, MapData, PropKind, RoofShape, Vec2, Way, YardKind};
 
-/// Open grass and earth. The drawn grass layers (ground 0, park 0.004, yard 0.008, lawn patches 0.012 and
-/// 0.016) all lie at or below this, so feet are never beneath them and never more than 1.6 cm above.
 pub const GRASS_TOP: f32 = 0.016;
-/// The footpath either side of a road.
 pub const PAVEMENT_TOP: f32 = 0.02;
-/// Gravel edge of a footpath.
 pub const PATH_EDGE_TOP: f32 = 0.03;
 pub const PATH_TOP: f32 = 0.035;
-/// Carriageway.
 pub const ASPHALT_TOP: f32 = 0.04;
 pub const RAIL_TOP: f32 = 0.04;
 pub const KERB_TOP: f32 = 0.14;
-/// Half the width of a kerb stone.
 pub const KERB_HALF_WIDTH: f32 = 0.09;
-/// Door step.
 pub const STEP_TOP: f32 = 0.14;
-/// Timber deck (slab top 0.30; the board seams stand 5 mm proud).
 pub const DECK_TOP: f32 = 0.305;
-/// Deck footprint: along its yaw, across it.
 pub const DECK_SIZE: (f32, f32) = (3.5, 3.0);
-/// Pavement is this much wider than the carriageway (both sides together).
 pub const PAVEMENT_EXTRA: f32 = 3.6;
-/// A footpath's gravel edge is this much wider than the path itself.
 pub const PATH_EDGE_EXTRA: f32 = 0.3;
 pub const RAIL_MIN_WIDTH: f32 = 2.5;
-/// Half the width of the rail along the top of a fence.
 pub const FENCE_TOP_HALF_WIDTH: f32 = 0.05;
-/// A pitched roof's eaves sit this far below the wall top, and overhang the walls by `ROOF_OVERHANG`.
 pub const ROOF_EAVE_DROP: f32 = 0.05;
 pub const ROOF_OVERHANG: f32 = 0.4;
-/// Door step half-extent along the wall, and out from it; its centre is `STEP_OUT` from the wall.
 pub const STEP_HALF_ALONG: f32 = 0.85;
 pub const STEP_HALF_OUT: f32 = 0.4;
 pub const STEP_OUT: f32 = 0.4;
 
-/// Kerbs are laid in cells of this length, so a junction cuts them to within a quarter metre.
 const KERB_CELL: f32 = 0.25;
-/// A kerb stone is dropped where another carriageway (plus this margin) covers it.
 const KERB_CUT_MARGIN: f32 = 0.25;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +37,6 @@ pub enum SurfaceKind {
     Deck,
     FenceTop,
     Roof,
-    /// The top of a yard object: a raised bed's soil, a hot tub's rim, a trampoline, a woodpile, a car roof.
     Object,
 }
 
@@ -72,7 +46,6 @@ pub struct Surface {
     pub kind: SurfaceKind,
 }
 
-/// Which list of ways a segment belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WayKind {
     Road,
@@ -81,26 +54,22 @@ pub enum WayKind {
     Rail,
 }
 
-/// Something drawn that can raise the floor. Stored in the obstacle grid by bounding box.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Feature {
     Seg { kind: WayKind, way: u32, seg: u32 },
     Joint { kind: WayKind, way: u32, vtx: u32 },
     Fence { fence: u32, seg: u32 },
     Deck(u32),
-    /// A solid prop (bin, hydrant, post, ...): its [`PropKind::solid_box`].
     Prop(u32),
     Building(u32),
     Yard(u32),
+    Thing(u32),
 }
 
-/// Whether a yard object is something to stand on (or be stopped by) at its height. Flat paving is a surface too;
-/// a pool is water (its area), a play set is an open frame.
 pub fn yard_is_surface(k: YardKind) -> bool {
     !matches!(k, YardKind::Pool | YardKind::PlaySet)
 }
 
-/// Cheap deterministic hash for visual variety only.
 pub fn vary(x: f32, y: f32, salt: u32) -> u32 {
     let mut h = (x * 7.3) as i32 as u32 ^ ((y * 13.1) as i32 as u32).rotate_left(11) ^ salt.wrapping_mul(0x9E37_79B9);
     h = h.wrapping_mul(0x85EB_CA6B);
@@ -109,8 +78,6 @@ pub fn vary(x: f32, y: f32, salt: u32) -> u32 {
     h ^ (h >> 13)
 }
 
-/// Yaw of the prop at `pos` (radians, as `Quat::from_rotation_y` turns Bevy's x axis; sim direction
-/// `(cos yaw, sin yaw)`). Props face a hash of their position so they need no stored rotation.
 pub fn prop_yaw(pos: Vec2) -> f32 {
     ((vary(pos.x, pos.y, 5) % 1000) as f32 / 1000.0) * std::f32::consts::TAU
 }
@@ -137,7 +104,6 @@ pub fn dist_to_way(p: Vec2, way: &Way) -> f32 {
         .fold(f32::MAX, f32::min)
 }
 
-/// Push every vertex of a polygon outward by `d` metres.
 pub fn outset(poly: &[Vec2], d: f32) -> Vec<Vec2> {
     let s = if signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
     let n = poly.len();
@@ -181,7 +147,6 @@ fn len2(a: Vec2, b: Vec2) -> f32 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
 }
 
-/// A segment's own axes: `local` gives (distance along, distance to the left).
 struct Frame {
     a: Vec2,
     ux: f32,
@@ -203,21 +168,17 @@ impl Frame {
     }
 }
 
-/// How a pitched roof slopes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoofForm {
-    /// Two slopes meeting at a ridge along the long side; triangular gable walls at the ends.
     Gable,
-    /// Four slopes: the ends slope too, as steeply as the sides.
     Hip,
-    /// One slope, low along `corners[0]..corners[1]`, high along `corners[3]..corners[2]`.
     Skillion,
+    HalfHip,
+    Mansard,
+    Gambrel,
+    Pyramid,
 }
 
-/// A pitched roof over the rectangle `corners` (the footprint's own rectangle grown by the overhang; for a
-/// footprint that is not a rectangle the roof is cut to the footprint where it is drawn). The long side is
-/// `corners[0]..corners[1]`; the ridge runs from the middle of `corners[0]..corners[3]` to the middle of
-/// `corners[1]..corners[2]` (for a skillion, along `corners[3]..corners[2]`).
 #[derive(Clone, Copy, Debug)]
 pub struct PitchedRoof {
     pub corners: [Vec2; 4],
@@ -227,7 +188,6 @@ pub struct PitchedRoof {
 }
 
 impl PitchedRoof {
-    /// The ridge line (for a hip roof, the full length before the hips cut it; see [`PitchedRoof::hip_ridge`]).
     pub fn ridge_ends(&self) -> (Vec2, Vec2) {
         match self.form {
             RoofForm::Skillion => (self.corners[3], self.corners[2]),
@@ -235,51 +195,86 @@ impl PitchedRoof {
         }
     }
 
-    /// Half the short side: the run from eave to ridge.
     pub fn half_span(&self) -> f32 {
         len2(self.corners[0], self.corners[3]) * 0.5
     }
 
-    /// The ridge of a hip roof, between where the hips meet it.
     pub fn hip_ridge(&self) -> (Vec2, Vec2) {
         let (r0, r1) = (lerp2(self.corners[0], self.corners[3], 0.5), lerp2(self.corners[1], self.corners[2], 0.5));
         let len = len2(r0, r1).max(1e-6);
-        let run = self.half_span().min(len * 0.5) / len;
+        let run = match self.form {
+            RoofForm::Pyramid => 0.5,
+            RoofForm::HalfHip => (self.half_span() * 0.5).min(len * 0.5) / len,
+            _ => self.half_span().min(len * 0.5) / len,
+        };
         (lerp2(r0, r1, run), lerp2(r0, r1, 1.0 - run))
     }
 
-    /// Roof height above `p`, clamped to the eave height outside the roof.
+    pub fn faces(&self) -> Vec<Vec<Vec2>> {
+        let c = self.corners;
+        let (r0, r1) = self.ridge_ends();
+        let (h0, h1) = self.hip_ridge();
+        let hip = |q: [Vec2; 4]| vec![vec![q[0], q[1], h1, h0], vec![h0, h1, q[2], q[3]], vec![q[3], q[0], h0], vec![q[1], q[2], h1]];
+        match self.form {
+            RoofForm::Gable => vec![vec![c[0], c[1], r1, r0], vec![r0, r1, c[2], c[3]]],
+            RoofForm::Gambrel => {
+                let q = [lerp2(c[0], r0, 0.3), lerp2(c[1], r1, 0.3), lerp2(c[2], r1, 0.3), lerp2(c[3], r0, 0.3)];
+                vec![vec![c[0], c[1], q[1], q[0]], vec![q[0], q[1], r1, r0], vec![r0, r1, q[2], q[3]], vec![q[3], q[2], c[2], c[3]]]
+            }
+            RoofForm::Hip => hip(c),
+            RoofForm::Skillion => vec![c.to_vec()],
+            RoofForm::Pyramid => (0..4).map(|i| vec![c[i], c[(i + 1) % 4], h0]).collect(),
+            RoofForm::HalfHip => {
+                let a = lerp2(c[0], c[3], 0.25);
+                let b = lerp2(c[0], c[3], 0.75);
+                let d = lerp2(c[1], c[2], 0.25);
+                let e = lerp2(c[1], c[2], 0.75);
+                vec![vec![c[0], c[1], d, h1, h0, a], vec![b, h0, h1, e, c[2], c[3]], vec![a, b, h0], vec![e, d, h1]]
+            }
+            RoofForm::Mansard => {
+                let q = [lerp2(c[0], h0, 0.3), lerp2(c[1], h1, 0.3), lerp2(c[2], h1, 0.3), lerp2(c[3], h0, 0.3)];
+                let mut faces: Vec<_> = (0..4).map(|i| vec![c[i], c[(i + 1) % 4], q[(i + 1) % 4], q[i]]).collect();
+                faces.extend(hip(q));
+                faces
+            }
+        }
+    }
+
     pub fn height_at(&self, p: Vec2) -> f32 {
         let (r0, r1) = (lerp2(self.corners[0], self.corners[3], 0.5), lerp2(self.corners[1], self.corners[2], 0.5));
         let Some(f) = Frame::new(r0, r1) else { return self.eave };
         let half = self.half_span().max(1e-3);
         let (s, lat) = f.local(p);
         let frac = match self.form {
-            RoofForm::Gable => 1.0 - lat.abs() / half,
-            RoofForm::Hip => {
+            RoofForm::Gable | RoofForm::Gambrel => 1.0 - lat.abs() / half,
+            RoofForm::Hip | RoofForm::Mansard => {
                 let run = half.min(f.len * 0.5).max(1e-3);
                 (1.0 - lat.abs() / half).min(s.min(f.len - s) / run)
             }
+            RoofForm::HalfHip => (1.0 - lat.abs() / half).min(0.5 + 0.5 * s.min(f.len - s) / (half * 0.5).min(f.len * 0.5).max(1e-3)),
+            RoofForm::Pyramid => (1.0 - lat.abs() / half).min(2.0 * s.min(f.len - s) / f.len),
             RoofForm::Skillion => {
                 let low = f.local(self.corners[0]).1;
                 let sign = if low >= 0.0 { 1.0 } else { -1.0 };
                 0.5 * (1.0 - sign * lat / half)
             }
         };
+        let frac = if matches!(self.form, RoofForm::Mansard | RoofForm::Gambrel) {
+            if frac < 0.3 { frac * 2.5 } else { 0.75 + (frac - 0.3) * (0.25 / 0.7) }
+        } else { frac };
         self.eave + (self.ridge - self.eave) * frac.clamp(0.0, 1.0)
     }
 
-    /// Pitch of the main slopes, degrees.
     pub fn pitch_deg(&self) -> f32 {
         let run = match self.form {
             RoofForm::Skillion => 2.0 * self.half_span(),
+            RoofForm::Mansard | RoofForm::Gambrel => self.half_span() / 2.5,
             _ => self.half_span(),
         };
         ((self.ridge - self.eave) / run.max(1e-3)).atan().to_degrees()
     }
 }
 
-/// The footprint's rectangle in the frame of unit axis `u`, grown by `grow`: corners with the long side along `u`.
 fn oriented_rect(poly: &[Vec2], u: Vec2, grow: f32) -> [Vec2; 4] {
     let v = Vec2::new(-u.y, u.x);
     let (mut s0, mut s1, mut t0, mut t1) = (f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY);
@@ -295,7 +290,6 @@ fn oriented_rect(poly: &[Vec2], u: Vec2, grow: f32) -> [Vec2; 4] {
     [at(s0, t0), at(s1, t0), at(s1, t1), at(s0, t1)]
 }
 
-/// Unit vector along the footprint's longest edge.
 pub fn longest_edge_dir(poly: &[Vec2]) -> Vec2 {
     let n = poly.len();
     let mut best = (0.0, Vec2::new(1.0, 0.0));
@@ -309,16 +303,18 @@ pub fn longest_edge_dir(poly: &[Vec2]) -> Vec2 {
     best.1
 }
 
-/// The pitched roof a building gets, if any. A measured or tagged shape (`b.roof.shape`) is used as given, on
-/// any footprint; `Auto` gives houses a gable (over the rectangle along the longest wall when the footprint has bays
-/// or offsets: a house is pitched whatever its plan, Bern audit), garages, sheds and restaurants with a rectangular
-/// footprint a gable, and everything else a flat roof at `height`.
 pub fn pitched_roof(b: &Building) -> Option<PitchedRoof> {
+    if !b.roof_faces.is_empty() { return None }
     let form = match b.roof.shape {
         RoofShape::Flat => return None,
         RoofShape::Gabled => RoofForm::Gable,
         RoofShape::Hipped => RoofForm::Hip,
         RoofShape::Skillion => RoofForm::Skillion,
+        RoofShape::HalfHip => RoofForm::HalfHip,
+        RoofShape::Mansard => RoofForm::Mansard,
+        RoofShape::Gambrel => RoofForm::Gambrel,
+        RoofShape::Pyramid => RoofForm::Pyramid,
+        RoofShape::Complex => RoofForm::Hip,
         RoofShape::Auto if b.kind == BuildingKind::House && b.footprint.len() >= 3 && !is_rectangle(&b.footprint) => RoofForm::Gable,
         RoofShape::Auto => {
             let pitched = matches!(b.kind, BuildingKind::House | BuildingKind::Garage | BuildingKind::Shed | BuildingKind::Restaurant)
@@ -332,7 +328,7 @@ pub fn pitched_roof(b: &Building) -> Option<PitchedRoof> {
             }
             let short = len2(p[1], p[2]);
             let rise = if b.roof.rise_m > 0.0 { b.roof.rise_m } else { (short * 0.28).clamp(0.8, 2.2) };
-            return Some(PitchedRoof { corners: [p[0], p[1], p[2], p[3]], eave: b.height - ROOF_EAVE_DROP, ridge: b.height + rise, form: RoofForm::Gable });
+            return Some(PitchedRoof { corners: [p[0], p[1], p[2], p[3]], eave: b.base_m + b.height - ROOF_EAVE_DROP, ridge: b.base_m + b.height + rise, form: RoofForm::Gable });
         }
     };
     if b.footprint.len() < 3 {
@@ -350,25 +346,21 @@ pub fn pitched_roof(b: &Building) -> Option<PitchedRoof> {
     } else {
         (short * 0.28).clamp(0.8, 2.2)
     };
-    Some(PitchedRoof { corners, eave: b.height - ROOF_EAVE_DROP, ridge: b.height + rise, form })
+    Some(PitchedRoof { corners, eave: b.base_m + b.height - ROOF_EAVE_DROP, ridge: b.base_m + b.height + rise, form })
 }
 
-/// Height of the roof above a point inside the footprint.
 pub fn roof_height(b: &Building, p: Vec2) -> f32 {
-    pitched_roof(b).map_or(b.height, |r| r.height_at(p))
+    b.roof_faces.iter().filter_map(|f| f.height_at(area::Vec2::new(p.x, p.y))).max_by(f32::total_cmp).map(|z| b.base_m + z)
+        .or_else(|| b.roof_completion.iter().filter_map(|f| f.height_at(area::Vec2::new(p.x, p.y))).max_by(f32::total_cmp).map(|z| b.base_m + z))
+        .unwrap_or_else(|| pitched_roof(b).map_or(b.base_m + b.height, |r| r.height_at(p)))
 }
 
-/// A building's front door and the step in front of it.
 #[derive(Clone, Copy, Debug)]
 pub struct Door {
-    /// Index of the footprint edge the door is in.
     pub edge: usize,
-    /// Door position on the wall.
     pub at: Vec2,
-    /// Unit vector along the wall and unit vector out of the building.
     pub along: Vec2,
     pub out: Vec2,
-    /// Length of the wall.
     pub wall_len: f32,
 }
 
@@ -377,7 +369,6 @@ impl Door {
         Vec2::new(self.at.x + self.out.x * STEP_OUT, self.at.y + self.out.y * STEP_OUT)
     }
 
-    /// Whether `p` is on the step.
     pub fn on_step(&self, p: Vec2) -> bool {
         let c = self.step_centre();
         let (dx, dy) = (p.x - c.x, p.y - c.y);
@@ -385,8 +376,6 @@ impl Door {
     }
 }
 
-/// The door of a building: on the wall nearest a road (the longest wall when there are none). Sheds have
-/// none, and walls shorter than 2.4 m take none.
 pub fn door_of(b: &Building, roads: &[Way]) -> Option<Door> {
     let poly = &b.footprint;
     let kind = b.kind;
@@ -395,27 +384,50 @@ pub fn door_of(b: &Building, roads: &[Way]) -> Option<Door> {
         return None;
     }
     let s = if signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
+    let big_store = matches!(kind, BuildingKind::Shop | BuildingKind::Restaurant | BuildingKind::Other) && signed_area(poly).abs() >= 800.0;
+    let aisles: Vec<&Way> = if big_store {
+        roads.iter().filter(|w| w.service && poly.iter().any(|p| dist_to_way(*p, w) <= 40.0)).collect()
+    } else {
+        Vec::new()
+    };
     let score = |i: usize| {
         let (a, b) = (poly[i], poly[(i + 1) % n]);
         let m = lerp2(a, b, 0.5);
         let len = len2(a, b);
         if roads.is_empty() {
             len
-        } else if len < 2.5 {
+        } else if len < 2.5 || (!aisles.is_empty() && len < 10.0) {
             -1e6
+        } else if !aisles.is_empty() {
+            let nrm = Vec2::new((b.y - a.y) / len * s, -(b.x - a.x) / len * s);
+            let mut front = 0.0f32;
+            for w in &aisles {
+                for seg in w.points.windows(2) {
+                    let sl = len2(seg[0], seg[1]);
+                    let k = (sl / 2.0).ceil().max(1.0) as usize;
+                    for j in 0..k {
+                        let p = lerp2(seg[0], seg[1], (j as f32 + 0.5) / k as f32);
+                        let ahead = (p.x - m.x) * nrm.x + (p.y - m.y) * nrm.y;
+                        let along = ((p.x - m.x) * (b.x - a.x) + (p.y - m.y) * (b.y - a.y)) / len;
+                        if ahead > 0.0 && ahead <= 45.0 && along.abs() <= len * 0.5 + 10.0 {
+                            front += sl / k as f32;
+                        }
+                    }
+                }
+            }
+            front + len * 0.01
         } else {
             -roads.iter().map(|w| dist_to_way(m, w)).fold(f32::MAX, f32::min)
         }
     };
-    let edge = (0..n).max_by(|&i, &j| score(i).partial_cmp(&score(j)).unwrap()).unwrap_or(0);
+    let chosen = b.entrance.map(|e| e as usize).filter(|&e| e < n && len2(poly[e], poly[(e + 1) % n]) >= 2.4);
+    let edge = chosen.unwrap_or_else(|| (0..n).max_by(|&i, &j| score(i).partial_cmp(&score(j)).unwrap()).unwrap_or(0));
     let (a, b) = (poly[edge], poly[(edge + 1) % n]);
     let len = len2(a, b);
     if len < 2.4 {
         return None;
     }
     let (ux, uy) = ((b.x - a.x) / len, (b.y - a.y) / len);
-    // A narrow front (a terrace or semi, 4-7.5 m) has its door to one side and the front room's window beside it;
-    // the hand alternates along a row, as mirrored pairs are built. A wider front has it in the middle.
     let t = if (4.0..7.5).contains(&len) && matches!(kind, BuildingKind::House | BuildingKind::Terrace) {
         let m = lerp2(a, b, 0.5);
         if ((m.x * 0.37).floor() as i64 + (m.y * 0.37).floor() as i64).rem_euclid(2) == 0 { 0.24 } else { 0.76 }
@@ -425,9 +437,6 @@ pub fn door_of(b: &Building, roads: &[Way]) -> Option<Door> {
     Some(Door { edge, at: lerp2(a, b, t), along: Vec2::new(ux, uy), out: Vec2::new(uy * s, -ux * s), wall_len: len })
 }
 
-/// Where kerb stones are laid along segment `seg` of a road or alley, as `(side, start, end)` in metres
-/// along the segment (`side` is +1 left of the direction of travel, -1 right). Stones are left out where
-/// another carriageway crosses or joins, so kerbs never wall off a junction.
 pub fn kerb_runs(map: &MapData, kind: WayKind, way: usize, seg: usize) -> Vec<(f32, f32, f32)> {
     let mut out = Vec::new();
     let w = &map.ways(kind)[way];
@@ -453,6 +462,61 @@ pub fn kerb_runs(map: &MapData, kind: WayKind, way: usize, seg: usize) -> Vec<(f
 }
 
 impl MapData {
+    pub fn bridge_height(&self, way: &Way, along: f32) -> f32 {
+        let Some((first, last)) = way.points.first().zip(way.points.last()) else { return 0.0; };
+        let total = way.along_to(way.points.len().saturating_sub(1));
+        let t = (along / total.max(0.001)).clamp(0.0, 1.0);
+        let bank = self.ground_height(*first) * (1.0 - t) + self.ground_height(*last) * t;
+        let ramp = (total / 3.0).clamp(0.001, 8.0);
+        let up = (along / ramp).clamp(0.0, 1.0).min(((total - along) / ramp).clamp(0.0, 1.0));
+        let deck = way.deck_elevation_m.zip(self.terrain.as_ref()).map_or(bank + 0.15, |(z, terrain)| z - terrain.reference_m);
+        bank * (1.0 - up) + deck * up
+    }
+
+    pub fn walking_snapshot(&self) -> Self {
+        let mut map = Self {
+            width: self.width, height: self.height, terrain: self.terrain.clone(), roads: self.roads.clone(), alleys: self.alleys.clone(), paths: self.paths.clone(),
+            yard_objects: self.yard_objects.iter().filter(|y| matches!(y.kind, YardKind::Patio | YardKind::Driveway | YardKind::Deck | YardKind::Porch | YardKind::Steps)).cloned().collect(),
+            buildings: self.buildings.iter().map(|b| {
+                let mut wall = Building::new(b.kind, b.footprint.clone(), b.height);
+                wall.base_m = b.base_m;
+                wall.entrance = b.entrance;
+                wall
+            }).collect(),
+            props: self.props.iter().filter(|p| p.kind == PropKind::Deck).cloned().collect(),
+            ..Self::default()
+        };
+        map.build_index();
+        map
+    }
+
+    pub fn walking_surface(&self, p: Vec2) -> (Surface, u32) {
+        let mut best = Surface { height: self.ground_height(p) + GRASS_TOP, kind: SurfaceKind::Ground };
+        let mut support = 0;
+        self.each_feature(p, &mut |ft| {
+            if let Feature::Building(i) = ft {
+                let b = &self.buildings[i as usize];
+                if b.base_m + STEP_TOP > best.height && self.door_cached(i as usize).is_some_and(|d| d.on_step(p)) && !point_in_polygon(p, &b.footprint) {
+                    best = Surface { height: b.base_m + STEP_TOP, kind: SurfaceKind::Step };
+                    support = 0x200000 + i;
+                }
+                return;
+            }
+            let id = match ft {
+                Feature::Seg { kind, way, .. } | Feature::Joint { kind, way, .. } => 1 + way * 4 + kind as u32,
+                Feature::Yard(i) if matches!(self.yard_objects[i as usize].kind, YardKind::Patio | YardKind::Driveway | YardKind::Deck | YardKind::Porch | YardKind::Steps) => 0x100000 + i,
+                Feature::Deck(i) => 0x300000 + i,
+                _ => return,
+            };
+            let height = best.height;
+            self.eval_feature(ft, p, &mut best);
+            if best.height > height { support = id; }
+        });
+        (best, support)
+    }
+
+    pub fn walking_height(&self, p: Vec2) -> f32 { self.walking_surface(p).0.height }
+
     pub fn ways(&self, kind: WayKind) -> &[Way] {
         match kind {
             WayKind::Road => &self.roads,
@@ -462,8 +526,6 @@ impl MapData {
         }
     }
 
-    /// Visit every feature that could raise the floor at `p`: the grid cell's list when the index is built,
-    /// else (slowly) everything on the map.
     fn each_feature(&self, p: Vec2, f: &mut dyn FnMut(Feature)) {
         if let Some(grid) = self.index.surface_grid(self) {
             grid.cell(p).iter().for_each(|ft| f(*ft));
@@ -472,7 +534,6 @@ impl MapData {
         self.all_features(&mut |_, ft| f(ft));
     }
 
-    /// Every feature with its bounding box (min, max), for the grid and the scan fallback.
     pub(super) fn all_features(&self, f: &mut dyn FnMut((Vec2, Vec2), Feature)) {
         let bb = |pts: &[Vec2], r: f32| {
             let (mut lo, mut hi) = (Vec2::new(f32::MAX, f32::MAX), Vec2::new(f32::MIN, f32::MIN));
@@ -519,6 +580,7 @@ impl MapData {
                 f(bb(&y.outline, 0.0), Feature::Yard(yi as u32));
             }
         }
+        for (i, t) in self.things.iter().enumerate() { f(bb(&[t.pos], t.radius_m), Feature::Thing(i as u32)); }
     }
 
     pub(super) fn door_cached(&self, bi: usize) -> Option<Door> {
@@ -528,7 +590,6 @@ impl MapData {
         }
     }
 
-    /// Whether kerb stone `j` of `n` (of one side) on a road segment is laid: not under another carriageway.
     fn kerb_cell_kept(&self, kind: WayKind, way: usize, seg: usize, side: f32, j: usize, n: usize) -> bool {
         let w = &self.ways(kind)[way];
         let Some(f) = Frame::new(w.points[seg], w.points[seg + 1]) else { return false };
@@ -551,7 +612,16 @@ impl MapData {
     }
 
     fn eval_feature(&self, ft: Feature, p: Vec2, best: &mut Surface) {
+        let base = match ft {
+            Feature::Building(bi) => self.buildings[bi as usize].base_m,
+            Feature::Deck(pi) | Feature::Prop(pi) => self.ground_height(self.props[pi as usize].pos),
+            Feature::Yard(yi) if self.yard_objects[yi as usize].kind == YardKind::Steps => 0.0,
+            Feature::Yard(yi) if !matches!(self.yard_objects[yi as usize].kind, YardKind::Driveway | YardKind::Patio | YardKind::GardenBed) => self.yard_base(&self.yard_objects[yi as usize].outline),
+            Feature::Thing(i) => self.thing_base(&self.things[i as usize]),
+            _ => self.ground_height(p),
+        };
         let mut raise = |height: f32, kind: SurfaceKind| {
+            let height = height + base;
             if height > best.height {
                 *best = Surface { height, kind };
             }
@@ -566,6 +636,10 @@ impl MapData {
                 }
                 let left = lat >= 0.0;
                 let lat = lat.abs();
+                if w.is_bridge() && lat <= w.width * 0.5 + 0.1 {
+                    raise(self.bridge_height(w, w.along_to(seg as usize) + s) - self.ground_height(p), SurfaceKind::Deck);
+                    return;
+                }
                 match kind {
                     WayKind::Road | WayKind::Alley => {
                         if lat <= w.width * 0.5 {
@@ -582,13 +656,6 @@ impl MapData {
                         let walk = w.walk_on(left);
                         if lat >= walk0 - 1e-4 && lat <= walk0 + walk && walk > 0.0 {
                             raise(PAVEMENT_TOP, SurfaceKind::Pavement);
-                        }
-                    }
-                    WayKind::Path if w.deck_m > 0.0 => {
-                        // A bridge: its deck, with a railing's width either side.
-                        if lat <= w.width * 0.5 + 0.1 {
-                            let h = w.deck_height(w.along_to(seg as usize) + s);
-                            raise(h.max(PATH_TOP), if h > PATH_TOP { SurfaceKind::Deck } else { SurfaceKind::Path });
                         }
                     }
                     WayKind::Path => {
@@ -651,6 +718,7 @@ impl MapData {
             Feature::Prop(pi) => {
                 let pr = &self.props[pi as usize];
                 if let Some((l, w, h)) = pr.kind.solid_box() {
+                    let h = self.fixture_details.iter().find(|f| f.prop == pi).and_then(|f| f.height_m).unwrap_or(h);
                     let yaw = prop_yaw(pr.pos);
                     let (dx, dy) = (p.x - pr.pos.x, p.y - pr.pos.y);
                     let lx = dx * yaw.cos() + dy * yaw.sin();
@@ -663,6 +731,10 @@ impl MapData {
             Feature::Yard(yi) => {
                 let y = &self.yard_objects[yi as usize];
                 if point_in_polygon(p, &y.outline) {
+                    if y.kind == YardKind::Steps {
+                        raise(self.step_height(y, p), SurfaceKind::Step);
+                        return;
+                    }
                     let kind = match y.kind {
                         YardKind::Patio | YardKind::Driveway => SurfaceKind::Pavement,
                         YardKind::Deck => SurfaceKind::Deck,
@@ -675,37 +747,65 @@ impl MapData {
             Feature::Building(bi) => {
                 let b = &self.buildings[bi as usize];
                 if point_in_polygon(p, &b.footprint) {
-                    raise(roof_height(b, p), SurfaceKind::Roof);
+                    raise(roof_height(b, p) - base, SurfaceKind::Roof);
                 } else if let Some(d) = self.door_cached(bi as usize) {
                     if d.on_step(p) {
                         raise(STEP_TOP, SurfaceKind::Step);
                     }
                 }
             }
+            Feature::Thing(i) => {
+                let t = &self.things[i as usize];
+                let (r, h) = match t.kind {
+                    crate::humans::ThingKind::WashingLine => (0.03, t.height_m),
+                    crate::humans::ThingKind::GardenChair => (t.radius_m, 0.42),
+                    _ => (t.radius_m, t.height_m),
+                };
+                if (p.x - t.pos.x).hypot(p.y - t.pos.y) <= r { raise(h, SurfaceKind::Object); }
+            }
         }
     }
 
-    /// The topmost thing an animal's foot can rest on at `p`, and what it is.
+    pub fn thing_base(&self, t: &crate::humans::Thing) -> f32 {
+        let mut best = Surface { height: self.ground_height(t.pos) + GRASS_TOP, kind: SurfaceKind::Ground };
+        self.each_feature(t.pos, &mut |ft| {
+            if matches!(ft, Feature::Seg { .. } | Feature::Joint { .. } | Feature::Deck(_))
+                || matches!(ft, Feature::Yard(i) if matches!(self.yard_objects[i as usize].kind, YardKind::Patio | YardKind::Driveway | YardKind::Deck | YardKind::Steps)) {
+                self.eval_feature(ft, t.pos, &mut best);
+            }
+        });
+        best.height
+    }
+
+    pub fn step_base(&self, steps: &super::YardObject) -> f32 {
+        let p = if steps.outline.len() >= 2 { lerp2(steps.outline[0], steps.outline[1], 0.5) } else { Vec2::new(0.0, 0.0) };
+        self.ground_height(p) + GRASS_TOP
+    }
+
+    pub fn step_height(&self, steps: &super::YardObject, p: Vec2) -> f32 {
+        let base = self.step_base(steps);
+        if steps.outline.len() != 4 { return base }
+        let (lo, hi) = (lerp2(steps.outline[0], steps.outline[1], 0.5), lerp2(steps.outline[3], steps.outline[2], 0.5));
+        let (dx, dy) = (hi.x - lo.x, hi.y - lo.y);
+        let t = (((p.x - lo.x) * dx + (p.y - lo.y) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
+        base + (t * steps.step_count() as f32).ceil() / steps.step_count() as f32 * steps.height_m
+    }
+
     pub fn surface_at(&self, p: Vec2) -> Surface {
-        let mut best = Surface { height: GRASS_TOP, kind: SurfaceKind::Ground };
+        let mut best = Surface { height: self.ground_height(p) + GRASS_TOP, kind: SurfaceKind::Ground };
         self.each_feature(p, &mut |ft| self.eval_feature(ft, p, &mut best));
         best
     }
 
-    /// Height of the surface under `p`: see [`surface_height`].
     pub fn surface_height(&self, p: Vec2) -> f32 {
         self.surface_at(p).height
     }
 }
 
-/// How high the surface is at map point `p`, in metres above the ground datum: open ground
-/// ([`GRASS_TOP`]), pavement, asphalt, kerb, door step, deck, the top rail of a fence, or the roof
-/// of the building `p` is inside. The max of everything drawn there. Feet rest exactly at this height.
 pub fn surface_height(map: &MapData, p: Vec2) -> f32 {
     map.surface_height(p)
 }
 
-/// Grid of [`Feature`]s over the map, built with `MapData::build_index`.
 #[derive(Debug)]
 pub(super) struct SurfaceGrid {
     w: usize,

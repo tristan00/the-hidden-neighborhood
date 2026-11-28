@@ -1,8 +1,3 @@
-//! Drives and walks along the streets: the road and alley network as a graph (a way that ends within 4 m of
-//! another way's side joins it there), a route from a home's road to the edge of the map (where the drive to work
-//! leaves the map) and back, kept to the side of the road the region drives on, with speeds for straights, corners,
-//! driveways and garages; a driveway's centre line; and walks on the sidewalk (to the edge of the map, or a stroll
-//! out and back with the dog).
 
 use std::collections::BTreeMap;
 
@@ -11,33 +6,23 @@ use sim::humans::RoutePoint;
 
 use super::homes::{dist, nearest_on_segment, norm};
 
-/// Speeds, m/s: a residential street, a corner, a driveway, in and out of a garage.
 pub const STREET_V: f32 = 8.5;
 pub const CORNER_V: f32 = 3.5;
 pub const DRIVEWAY_V: f32 = 2.2;
 pub const GARAGE_V: f32 = 1.2;
-/// How far from the road's centre line a car drives, metres.
 const LANE_M: f32 = 1.6;
-/// A node this close to the map's edge is a way off the map.
 const EDGE_M: f32 = 4.0;
-/// A way's free end this close to another way's side joins it.
 const JOIN_M: f32 = 4.0;
 
 pub struct RoadGraph {
     pub nodes: Vec<Vec2>,
-    /// Neighbours with the distance, the way's sidewalk offset from its centre line (a road's kerb plus verge plus
-    /// half its sidewalk; an alley's edge) and its lane offset (half a lane: 1.6 m, less on a narrow way).
     pub adj: Vec<Vec<(u32, f32, f32, f32)>>,
-    /// Edges that are alleys (by node pair, smaller first).
     pub alley_edges: Vec<(u32, u32)>,
-    /// Nodes at the edge of the map.
     pub exits: Vec<u32>,
-    /// Drives on the left (Britain, Ireland, Australia, New Zealand).
     pub left: bool,
 }
 
 impl RoadGraph {
-    /// Take out every edge `bad` says a car cannot use (a fence across the way, a link over a building).
     pub fn close_edges(&mut self, bad: impl Fn(Vec2, Vec2) -> bool) -> usize {
         let mut n = 0;
         for a in 0..self.adj.len() {
@@ -63,12 +48,10 @@ impl RoadGraph {
                 (nodes.len() - 1) as u32
             })
         };
-        // (a, b, sidewalk offset, lane offset, alley)
         let mut edges: Vec<(u32, u32, f32, f32, bool)> = Vec::new();
         for (ways, alley) in [(&map.roads, false), (&map.alleys, true)] {
             for r in ways.iter() {
                 let off = if alley { r.width * 0.5 + 0.4 } else { r.width * 0.5 + r.verge_m + (r.walk_m * 0.5).max(0.6) };
-                // One lane each way on a street; down the middle of an alley or a lane under 4.4 m.
                 let lane = if alley || r.width < 4.4 { 0.0 } else { LANE_M.min(r.width * 0.25) };
                 for w in r.points.windows(2) {
                     let (a, b) = (id(w[0], &mut nodes), id(w[1], &mut nodes));
@@ -78,7 +61,6 @@ impl RoadGraph {
                 }
             }
         }
-        // A way that ends at another's side (an alley meeting a street, a T-junction drawn short) joins it there.
         let mut degree = vec![0u32; nodes.len()];
         for e in &edges {
             degree[e.0 as usize] += 1;
@@ -142,12 +124,10 @@ impl RoadGraph {
         self.alley_edges.binary_search(&(a.min(b), a.max(b))).is_ok()
     }
 
-    /// The nearest point on the network (roads and alleys) to `p`: (point, the two nodes of its segment).
     pub fn snap(&self, p: Vec2) -> Option<(Vec2, u32, u32)> {
         self.snap_where(p, |_, _| true)
     }
 
-    /// The nearest point on a road (not an alley) to `p`.
     pub fn snap_road(&self, p: Vec2) -> Option<(Vec2, u32, u32)> {
         self.snap_where(p, |a, b| !self.is_alley(a, b))
     }
@@ -169,13 +149,10 @@ impl RoadGraph {
         best.map(|b| (b.1, b.2, b.3))
     }
 
-    /// The sidewalk offset of the edge a-b.
     fn offset(&self, a: u32, b: u32) -> f32 {
         self.adj[a as usize].iter().find(|e| e.0 == b).map_or(2.0, |e| e.2)
     }
 
-    /// Shortest way from the point `from` (on the segment `a`-`b`) to the nearest exit: the centre-line points and,
-    /// for each point, the sidewalk offset of the way leading into it.
     pub fn to_exit_with(&self, from: Vec2, a: u32, b: u32) -> Option<(Vec<Vec2>, Vec<f32>)> {
         let ids = self.exit_nodes(from, a, b)?;
         let first_off = self.offset(a, b);
@@ -188,7 +165,6 @@ impl RoadGraph {
         Some((pts, offs))
     }
 
-    /// The nodes of the shortest way from `from` (on `a`-`b`) to the nearest exit.
     fn exit_nodes(&self, from: Vec2, a: u32, b: u32) -> Option<Vec<u32>> {
         use std::cmp::Reverse;
         use std::collections::BinaryHeap;
@@ -216,7 +192,6 @@ impl RoadGraph {
                 }
             }
         }
-        // The exit that is nearest by road, but not one right beside the start (that would be no drive at all).
         let exit = self
             .exits
             .iter()
@@ -234,12 +209,10 @@ impl RoadGraph {
         Some(ids)
     }
 
-    /// As [`RoadGraph::to_exit_with`], for driving: the centre-line points and each segment's lane offset.
     pub fn to_exit(&self, from: Vec2, a: u32, b: u32) -> Option<Centre> {
         let ids = self.exit_nodes(from, a, b)?;
         let lane = |x: u32, y: u32| self.adj[x as usize].iter().find(|e| e.0 == y).map_or(LANE_M, |e| e.3);
         let mut pts = vec![from];
-        // The first segment runs along a-b; then node to node.
         let mut lanes = Vec::with_capacity(ids.len());
         for (k, &i) in ids.iter().enumerate() {
             pts.push(self.nodes[i as usize]);
@@ -248,8 +221,6 @@ impl RoadGraph {
         Some(Centre { pts, lanes })
     }
 
-    /// A stroll of about `len` metres along the network from `from` (on `a`-`b`), keeping as straight on as the ways
-    /// allow and never back the way it came: the centre-line points and their sidewalk offsets.
     pub fn stroll(&self, from: Vec2, a: u32, b: u32, len: f32) -> (Vec<Vec2>, Vec<f32>) {
         let mut pts = vec![from];
         let mut offs = vec![self.offset(a, b)];
@@ -280,8 +251,6 @@ impl RoadGraph {
         (pts, offs)
     }
 
-    /// A route's centre line to a route on the driving side (down the middle of an alley or a narrow lane), with
-    /// speeds (slow at sharp corners).
     pub fn lane(&self, c: &Centre) -> Vec<RoutePoint> {
         let side = if self.left { 1.0 } else { -1.0 };
         let n = c.pts.len();
@@ -291,7 +260,6 @@ impl RoadGraph {
     }
 }
 
-/// A drive's centre line through the network and each segment's lane offset.
 #[derive(Clone, Debug)]
 pub struct Centre {
     pub pts: Vec<Vec2>,
@@ -313,7 +281,6 @@ fn corner_speeds(pts: &[Vec2]) -> Vec<f32> {
         .collect()
 }
 
-/// A polyline moved sideways: `off(i)` metres to the left of the direction of travel at point `i` (negative: right).
 pub fn offset_line(pts: &[Vec2], off: impl Fn(usize) -> f32) -> Vec<Vec2> {
     let n = pts.len();
     let mut out = Vec::with_capacity(n);
@@ -321,7 +288,6 @@ pub fn offset_line(pts: &[Vec2], off: impl Fn(usize) -> f32) -> Vec<Vec2> {
         let din = if i > 0 { norm(Vec2::new(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)) } else { norm(Vec2::new(pts[1.min(n - 1)].x - pts[0].x, pts[1.min(n - 1)].y - pts[0].y)) };
         let dout = if i + 1 < n { norm(Vec2::new(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y)) } else { din };
         let d = norm(Vec2::new(din.x + dout.x, din.y + dout.y));
-        // Left of the direction of travel is (-y, x); at a corner the offset grows so the sides stay parallel.
         let cos = (d.x * din.x + d.y * din.y).max(0.5);
         let k = off(i) / cos;
         out.push(Vec2::new(pts[i].x - d.y * k, pts[i].y + d.x * k));
@@ -329,8 +295,6 @@ pub fn offset_line(pts: &[Vec2], off: impl Fn(usize) -> f32) -> Vec<Vec2> {
     out
 }
 
-/// A walk on the sidewalk along centre-line points with their offsets, on the side of the first segment `toward`
-/// lies (the home's side), from `start` (the kerb) on.
 pub fn sidewalk(pts: &[Vec2], offs: &[f32], toward: Vec2, start: Vec2) -> Vec<Vec2> {
     if pts.len() < 2 {
         return vec![start];
@@ -343,7 +307,6 @@ pub fn sidewalk(pts: &[Vec2], offs: &[f32], toward: Vec2, start: Vec2) -> Vec<Ve
     out
 }
 
-/// A route reversed (the drive home along the drive out), with the lane on the other side of the road.
 pub fn reversed(graph: &RoadGraph, centre: &Centre) -> Vec<RoutePoint> {
     let mut pts = centre.pts.clone();
     pts.reverse();
@@ -352,8 +315,6 @@ pub fn reversed(graph: &RoadGraph, centre: &Centre) -> Vec<RoutePoint> {
     graph.lane(&Centre { pts, lanes })
 }
 
-/// A driveway's centre line, from its end nearer `inner` (a garage door, the house) to the far end: the middle of
-/// the outline across its long axis.
 pub fn drive_line(outline: &[Vec2], inner: Vec2) -> (Vec2, Vec2) {
     let n = outline.len();
     let ax = (0..n)
@@ -372,7 +333,6 @@ pub fn drive_line(outline: &[Vec2], inner: Vec2) -> (Vec2, Vec2) {
     }
     let tm = (t0 + t1) * 0.5;
     let at = |s: f32| Vec2::new(o.x + ax.x * s + side.x * tm, o.y + ax.y * s + side.y * tm);
-    // Half a car in from each end.
     let inset = ((s1 - s0) * 0.5).min(1.2);
     let (e0, e1) = (at(s0 + inset), at(s1 - inset));
     if dist(e0, inner) <= dist(e1, inner) {

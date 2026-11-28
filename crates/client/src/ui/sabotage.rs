@@ -1,15 +1,10 @@
-//! Sabotage UI (spec: `crates/sim/README.md`). Z picks the scheme, B does it at the nearest home in reach, U launches the
-//! final takeover once only the holdouts are left. A small panel shows the chosen scheme and the nearest household's
-//! patience; the street's replies (sweeps, the meeting) and the households leaving appear as notes; when the takeover
-//! is won an epilogue card describes the rewilded street. Reads the sim and sends `Command`s through
-//! `PlayerIntent::scheme`; nothing here ever hurts anyone.
 
 use bevy::prelude::*;
-use sim::sabotage::{SabotageEvent, SabotageKind, Status, Takeover, HOLDOUTS, REACH};
-use sim::survival::RunOutcome;
-use sim::{Command, EventKind, Sim};
+use mechanics::sabotage::{SabotageEvent, SabotageKind, Status, Takeover, HOLDOUTS, REACH};
+use mechanics::survival::RunOutcome;
+use mechanics::{Command, EventKind, Play};
 
-use sim::sabotage::epilogue::{self, FLYOVER_SECONDS};
+use mechanics::sabotage::epilogue::{self, FLYOVER_SECONDS};
 
 use super::style::*;
 use crate::camera::CameraOverride;
@@ -38,8 +33,7 @@ struct Seen {
 #[derive(Component)]
 struct PanelText;
 
-/// The household whose home is nearest to the player and within reach, if any.
-pub fn home_in_reach(sim: &Sim) -> Option<usize> {
+pub fn home_in_reach(sim: &Play) -> Option<usize> {
     let w = sim.world();
     let p = w.shared.bodies[&w.shared.player].pos;
     w.modules
@@ -47,25 +41,23 @@ pub fn home_in_reach(sim: &Sim) -> Option<usize> {
         .households
         .iter()
         .enumerate()
-        .filter(|(i, _)| w.modules.sabotage.homes.get(*i).is_some_and(|h| h.is_resident()))
+        .filter(|(i, _)| sim.modules.sabotage.homes.get(*i).is_some_and(|h| h.is_resident()))
         .map(|(i, h)| (i, ((h.center.x - p.x).powi(2) + (h.center.y - p.y).powi(2)).sqrt()))
         .filter(|(_, d)| *d <= REACH)
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(i, _)| i)
 }
 
-/// The command for doing `kind` at the nearest home, or why not (shown to the player).
-pub fn plan_sabotage(sim: &Sim, kind: SabotageKind) -> Result<Command, String> {
+pub fn plan_sabotage(sim: &Play, kind: SabotageKind) -> Result<Command, String> {
     let i = home_in_reach(sim).ok_or_else(|| format!("No home within {REACH:.0} m to get at."))?;
     let w = sim.world();
-    w.modules
+    sim.modules
         .sabotage
         .check(&w.shared, &w.modules.humans, kind, i as u32)
         .map_err(|e| e.to_string())?;
     Ok(Command::Sabotage { kind, household: i as u32 })
 }
 
-/// A hand-written note for a sabotage event.
 pub fn describe(e: &SabotageEvent) -> String {
     match e {
         SabotageEvent::Done { kind, tolerance, .. } => format!("{} Their patience: {tolerance}.", kind.blurb()),
@@ -82,23 +74,19 @@ pub fn describe(e: &SabotageEvent) -> String {
     }
 }
 
-/// Text of the epilogue shown after the takeover: what became of the street.
-pub fn epilogue(sim: &Sim) -> Option<String> {
-    let w = sim.world();
-    match &w.modules.survival.ended {
+pub fn epilogue(sim: &Play) -> Option<String> {
+    match &sim.modules.survival.ended {
         Some(s) if s.outcome == RunOutcome::Takeover => {}
         _ => return None,
     }
-    let homes = &w.modules.sabotage.homes;
+    let homes = &sim.modules.sabotage.homes;
     let left = homes.iter().filter(|h| matches!(h.status, Status::Left { .. })).count();
-    let cells = w.modules.dens.territory(sim.map()).len();
+    let cells = sim.modules.dens.territory(sim.map()).len();
     Some(format!(
         "EPILOGUE\n{left} homes stand empty and green. {cells} squares of the neighbourhood are now yours.\nThe street lamps flicker over ivy, burrows and bird song. Everyone got out safe."
     ))
 }
 
-/// The epilogue flyover: once the takeover is won, green patches cover the territory and the empty homes, and the
-/// camera circles the rewilded neighbourhood from rising height; afterwards it holds the last pose.
 #[derive(Default)]
 struct FlyoverState {
     started: Option<f32>,
@@ -123,9 +111,9 @@ fn flyover(
             unlit: true,
             ..default()
         });
-        let cell = meshes.add(Cuboid::new(sim::dens::CELL_M, 0.2, sim::dens::CELL_M));
+        let cell = meshes.add(Cuboid::new(mechanics::dens::CELL_M, 0.2, mechanics::dens::CELL_M));
         for c in &r.cells {
-            let (x, y) = ((c.cx as f32 + 0.5) * sim::dens::CELL_M, (c.cy as f32 + 0.5) * sim::dens::CELL_M);
+            let (x, y) = ((c.cx as f32 + 0.5) * mechanics::dens::CELL_M, (c.cy as f32 + 0.5) * mechanics::dens::CELL_M);
             commands.spawn((Mesh3d(cell.clone()), MeshMaterial3d(green.clone()), Transform::from_xyz(x, 0.4, -y)));
         }
         let ivy = materials.add(StandardMaterial { base_color: Color::srgb(0.1, 0.38, 0.12), ..default() });
@@ -165,7 +153,7 @@ fn keys(
     let cmd = if keys.just_pressed(KeyCode::KeyB) {
         Some(plan_sabotage(session.sim(), SabotageKind::ALL[choice.0]))
     } else if keys.just_pressed(KeyCode::KeyU) {
-        Some(session.sim().world().modules.sabotage.check_takeover().map(|_| Command::Takeover).map_err(|e| e.to_string()))
+        Some(session.sim().modules.sabotage.check_takeover().map(|_| Command::Takeover).map_err(|e| e.to_string()))
     } else {
         None
     };
@@ -184,7 +172,7 @@ fn update_panel(
     mut label: Query<&mut Text, With<PanelText>>,
 ) {
     let sim = session.sim();
-    let journal = &sim.world().shared.journal;
+    let journal = &sim.journal();
     let start = seen.events.min(journal.len());
     let now = time.elapsed_secs();
     for e in &journal[start..] {
@@ -193,7 +181,7 @@ fn update_panel(
         }
     }
     seen.events = journal.len();
-    let st = &sim.world().modules.sabotage;
+    let st = &sim.modules.sabotage;
     let kind = SabotageKind::ALL[choice.0];
     let mut s = format!("Sabotage [Z] {}  [B] do it", kind.label());
     match home_in_reach(sim) {

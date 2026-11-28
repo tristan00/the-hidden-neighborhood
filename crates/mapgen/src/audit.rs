@@ -1,29 +1,13 @@
-//! `mapgen audit AREA.json... [--seeds N]`: checks mapgen against its own job, on stored descriptions.
-//!
-//! mapgen promises four things (see the crate docs), and each is measured:
-//!
-//! 1. **A valid, deterministic map.** Every seed gives a map `MapData::validate` accepts; the same seed twice gives
-//!    the same `content_hash`; different seeds give different maps.
-//! 2. **It keeps what the area says.** Every area building is on the map with its footprint, measured eave, storeys
-//!    and roof shape; every lot; every barrier the area lists (by length, within 0.3 m); every yard feature by kind;
-//!    every tree. And none of that moves with the seed: only invented things may.
-//! 3. **It invents at the rates it claims.** On lot lines the area says nothing about, the share fenced against the
-//!    regional odds `fill` draws from (`fill::lot_fence_odds`). On lines a dense cloud shows open, no generated fence.
-//! 4. **The map is playable.** Every yard's open ground joins the spawn's (no yard sealed off by buildings or
-//!    water), and every yard has `features::MIN_ENTRANCES` ways in.
-//!
-//! Hard checks fail the run (exit 1); the fence rates are reported with the range they should fall in.
 
 mod coherence;
 
 use crate::{features, fill, gamify_area};
-use sim::map::{AreaKind, MapData, PropKind, RoofShape, Source, Vec2};
+use sim::map::{AreaKind, MapData, PropKind, Source, Vec2};
 
 pub struct Check {
     pub name: String,
     pub value: String,
     pub pass: bool,
-    /// Fails the run when it does not pass.
     pub hard: bool,
 }
 
@@ -69,7 +53,6 @@ fn inside(p: Vec2, poly: &[Vec2]) -> bool {
     c
 }
 
-/// Points every `step` metres along a polyline.
 fn samples(line: &[Vec2], step: f32) -> Vec<Vec2> {
     let mut out = Vec::new();
     for w in line.windows(2) {
@@ -83,7 +66,6 @@ fn samples(line: &[Vec2], step: f32) -> Vec<Vec2> {
     out
 }
 
-/// Fence segments bucketed on a 10 m grid, for "is a fence within r of p".
 struct FenceIndex {
     cell: f32,
     w: i32,
@@ -108,7 +90,6 @@ impl FenceIndex {
         }
         FenceIndex { cell, w: 0, buckets }
     }
-    /// Whether a fence lies within `r` of `p` (and whether the nearest such is generated).
     fn near(&self, p: Vec2, r: f32) -> Option<bool> {
         let _ = self.w;
         let k = ((p.x / self.cell).floor() as i32, (p.y / self.cell).floor() as i32);
@@ -131,10 +112,8 @@ fn pct(n: usize, d: usize) -> String {
     }
 }
 
-/// Every check on one area, over seeds `seeds`.
 pub fn audit(a: &area::Area, seeds: &[u64]) -> Vec<Check> {
     let mut out = Vec::new();
-    // 1. Valid and deterministic.
     let mut maps = Vec::new();
     for &s in seeds {
         match gamify_area(a, s) {
@@ -153,7 +132,6 @@ pub fn audit(a: &area::Area, seeds: &[u64]) -> Vec<Check> {
     check(&mut out, "different seeds, different maps", format!("{} distinct of {}", hashes.len(), maps.len()), hashes.len() == maps.len() || maps.len() < 2, true);
     let m = &maps[0];
 
-    // 2. Kept from the area.
     let all_buildings: Vec<&area::Building> = a.properties.iter().flat_map(|p| p.buildings.iter()).chain(a.buildings.iter()).collect();
     let find = |mb: &[sim::map::Building], fp: &[Vec2]| -> Option<usize> {
         let c = centroid(fp);
@@ -170,9 +148,7 @@ pub fn audit(a: &area::Area, seeds: &[u64]) -> Vec<Check> {
     for b in &all_buildings {
         let fp: Vec<Vec2> = b.footprint.iter().map(|p| v(*p)).collect();
         let Some(i) = find(&m.buildings, &fp) else {
-            // Cut by a passage (`passages`): its pieces lie inside the outline and are smaller.
             let ar = area_of(&fp);
-            // (vertex mean, or most corners on or in the outline: an L-shaped piece's mean can fall outside it)
             let on = |q: Vec2| inside(q, &fp) || (0..fp.len()).any(|i| dist_seg(q, fp[i], fp[(i + 1) % fp.len()]) < 0.05);
             if m.buildings.iter().any(|mb| area_of(&mb.footprint) < ar && (inside(centroid(&mb.footprint), &fp) || mb.footprint.iter().filter(|q| on(**q)).count() * 4 >= mb.footprint.len() * 3)) {
                 carved += 1;
@@ -200,23 +176,18 @@ pub fn audit(a: &area::Area, seeds: &[u64]) -> Vec<Check> {
         }
         if let Some(s) = b.storeys {
             st_n += 1;
-            st_ok += (mb.storeys as f32 == s.round().clamp(1.0, 60.0)) as usize;
+            st_ok += ((mb.storeys - s).abs() < 0.001) as usize;
         }
         if let Some(r) = b.roof.shape {
             roof_n += 1;
-            let want = match r {
-                area::RoofShape::Flat => RoofShape::Flat,
-                area::RoofShape::Gable => RoofShape::Gabled,
-                area::RoofShape::Shed => RoofShape::Skillion,
-                _ => RoofShape::Hipped,
-            };
+            let want = crate::import::roof_shape(r);
             roof_ok += (mb.roof.shape == want) as usize;
         }
     }
     let nb = all_buildings.len();
-    check(&mut out, "area buildings carved for a passage", pct(carved, nb), true, false);
-    check(&mut out, "area sheds and garages lost (passages take small ones whole)", pct(lost_out, nb), true, false);
-    check(&mut out, "area main buildings lost (neither kept nor carved)", format!("{}{}", pct(nb - kept - carved - lost_out, nb), if missing.is_empty() { String::new() } else { format!("; e.g. {}", missing.join("; ")) }), kept + carved + lost_out == nb, true);
+    check(&mut out, "observed buildings carved for a passage", pct(carved, nb), carved == 0, true);
+    check(&mut out, "observed outbuildings lost", pct(lost_out, nb), lost_out == 0, true);
+    check(&mut out, "observed building footprints kept", format!("{}{}", pct(kept, nb), if missing.is_empty() { String::new() } else { format!("; e.g. {}", missing.join("; ")) }), kept == nb, true);
     check(&mut out, "measured eave kept (0.25 m)", pct(eave_ok, eave_n), eave_ok == eave_n, true);
     check(&mut out, "storeys kept", pct(st_ok, st_n), st_ok == st_n, true);
     check(&mut out, "roof shape kept", pct(roof_ok, roof_n), roof_ok == roof_n, true);
@@ -246,7 +217,6 @@ pub fn audit(a: &area::Area, seeds: &[u64]) -> Vec<Check> {
         let (mut bs, mut bk, mut by_road, mut ruled) = (0usize, 0usize, 0usize, 0usize);
         for l in lines {
             for p in samples(l, 1.0) {
-                // fill takes fence out through and along walls (0.6 m), across driveways and on carriageways, by rule.
                 if wall_or_drive(p) {
                     ruled += 1;
                     continue;
@@ -257,21 +227,19 @@ pub fn audit(a: &area::Area, seeds: &[u64]) -> Vec<Check> {
                 by_road += (!hit && m.roads.iter().any(|w| w.points.windows(2).any(|s| dist_seg(p, s[0], s[1]) <= w.width / 2.0 + 3.5))) as usize;
             }
         }
-        // Fences are cut for gates, drives and buildings, so a little of a listed barrier may go.
         check(&mut out, name, format!("{}; of the missing, {} within 3.5 m of a road edge; {} m at walls, drives and carriageways left out", pct(bk, bs), pct(by_road, bs - bk), ruled), bs == 0 || bk as f64 >= 0.9 * bs as f64, true);
     }
-    let kinds = |k: area::FeatureKind| a.properties.iter().flat_map(|p| p.yard.features.iter()).filter(|f| f.kind == k).count();
     let mut feat_lost = Vec::new();
-    for (ak, mk) in [(area::FeatureKind::Pool, sim::map::YardKind::Pool), (area::FeatureKind::Patio, sim::map::YardKind::Patio),
-                     (area::FeatureKind::Driveway, sim::map::YardKind::Driveway), (area::FeatureKind::Trampoline, sim::map::YardKind::Trampoline),
-                     (area::FeatureKind::GardenBed, sim::map::YardKind::GardenBed), (area::FeatureKind::Deck, sim::map::YardKind::Deck)] {
-        let want = kinds(ak);
-        let have = m.yard_objects.iter().filter(|y| y.kind == mk && y.source != Source::Generated).count();
-        if have < want {
-            feat_lost.push(format!("{ak:?} {have}/{want}"));
-        }
+    for f in a.properties.iter().flat_map(|p| &p.yard.features).chain(&a.features) {
+        let outline: Vec<_> = f.outline.iter().copied().map(v).collect();
+        let c = centroid(&outline);
+        let kept = m.yard_objects.iter().any(|y| y.kind == crate::import::yard_kind(f.kind) && y.source != Source::Generated
+            && (centroid(&y.outline).x - c.x).hypot(centroid(&y.outline).y - c.y) < 0.5
+            && (area_of(&y.outline) - area_of(&outline)).abs() <= area_of(&outline).max(1.0) * 0.05
+            && f.height_m.is_none_or(|h| (h - y.height_m).abs() < 0.05) && f.colour.is_none_or(|c| y.colour == Some(c)));
+        if !kept { feat_lost.push(format!("{:?} at ({:.1},{:.1})", f.kind, c.x, c.y)); }
     }
-    check(&mut out, "yard features kept by kind", if feat_lost.is_empty() { "all".into() } else { feat_lost.join(", ") }, feat_lost.is_empty(), true);
+    check(&mut out, "yard features keep kind, position, area and observed height", if feat_lost.is_empty() { "all".into() } else { feat_lost.join(", ") }, feat_lost.is_empty(), true);
     let tree_pos: Vec<Vec2> = a.properties.iter().flat_map(|p| p.yard.trees.iter()).chain(a.trees.iter()).map(|t| v(t.position)).collect();
     let map_trees: Vec<Vec2> = m.props.iter().filter(|p| p.kind == PropKind::Tree).map(|p| p.pos).collect();
     let mut tidx: std::collections::HashMap<(i32, i32), Vec<Vec2>> = std::collections::HashMap::new();
@@ -282,9 +250,7 @@ pub fn audit(a: &area::Area, seeds: &[u64]) -> Vec<Check> {
         let (ci, cj) = ((t.x / 4.0).floor() as i32, (t.y / 4.0).floor() as i32);
         (ci - 1..=ci + 1).any(|i| (cj - 1..=cj + 1).any(|j| tidx.get(&(i, j)).into_iter().flatten().any(|q| (q.x - t.x).hypot(q.y - t.y) < 0.5)))
     }).count();
-    // A tree inside a building or on a road is dropped as a data error; allow 1 %.
     check(&mut out, "area trees on the map (0.5 m)", pct(trees_ok, tree_pos.len()), trees_ok as f64 >= 0.99 * tree_pos.len() as f64, true);
-    // The real parts do not move with the seed.
     let real = |mm: &MapData| -> (usize, usize, Vec<u64>) {
         let fh: Vec<u64> = mm.fences.iter().filter(|f| f.source != Source::Generated).map(|f| f.points.iter().fold(0u64, |h, p| h.wrapping_mul(31).wrapping_add((p.x * 100.0) as i64 as u64 ^ ((p.y * 100.0) as i64 as u64) << 1))).collect();
         (mm.lots.len(), all_buildings.iter().filter(|b| find(&mm.buildings, &b.footprint.iter().map(|p| v(*p)).collect::<Vec<_>>()).is_some()).count(), fh)
@@ -297,12 +263,10 @@ pub fn audit(a: &area::Area, seeds: &[u64]) -> Vec<Check> {
             format!("seed {sd}: lots {} vs {}, buildings {} vs {}, measured fences {} ({:.0} m) vs {} ({:.0} m)", r.0, r0.0, r.1, r0.1, r.2.len(), len(mm), r0.2.len(), len(m))
         })
     }).collect();
-    // Generated sheds decide which courtyards are sealed, so passages may carve different real buildings per seed.
     let lots_same = maps.iter().all(|mm| mm.lots.len() == m.lots.len() && mm.lots.iter().zip(&m.lots).all(|(x, y)| x.outline == y.outline));
     check(&mut out, "lots identical across seeds", if lots_same { "yes".into() } else { "no".into() }, lots_same, true);
     check(&mut out, "real buildings and measured fences identical across seeds", if diff.is_empty() { "yes".into() } else { diff.join("; ") }, diff.is_empty(), false);
 
-    // 3. Invented at the rates claimed: lot lines the area says nothing about.
     let (lat, lon) = (a.place.lat, a.place.lon);
     let dense = a.known.barriers_seen();
     let surveyed = a.known.elevation.is_some();
@@ -329,20 +293,15 @@ pub fn audit(a: &area::Area, seeds: &[u64]) -> Vec<Check> {
         }
     }
     if dense {
-        // The dense cloud saw these lines open: fill puts only measured runs on lot lines there.
-        // `front_boundaries_with` walls a whole front where the cloud saw a barrier along half of it.
         check(&mut out, "lines a dense cloud shows open: generated fence (front walls)", pct(ug, un), un == 0 || (ug as f64) <= 0.03 * un as f64, false);
     } else {
         let k = if surveyed { silent } else { 1.0 };
         let (lo, hi) = (side.min(back) * k, side.max(back) * k);
         let r = if un > 0 { uf as f64 / un as f64 } else { 0.0 };
-        // Woodland edges, walls just inside the line and cut-outs for drives and gates only lower the rate.
         let ok = un == 0 || (r >= lo - 0.25 && r <= hi + 0.05);
-        // Indicative: the fill fences only lines behind the house front on house lots, so the rate over all lines is lower.
         check(&mut out, &format!("unlisted lot lines fenced, all lots (odds behind houses {:.0}-{:.0} %{})", lo * 100.0, hi * 100.0, if surveyed { ", cloud silent" } else { "" }), pct(uf, un), ok, false);
     }
 
-    // 4. Playable: yards reachable on open ground from the spawn, with their entrances.
     let mut mm = m.clone();
     mm.build_index();
     let (w, h) = (mm.width.floor() as i32, mm.height.floor() as i32);
@@ -398,17 +357,12 @@ pub fn audit(a: &area::Area, seeds: &[u64]) -> Vec<Check> {
                 sealed.push(format!("({:.0}, {:.0})", c.x, c.y));
             }
         }
-        // A lot its building covers whole has no ground to enter: not a garden.
         if !free {
             no_ground += 1;
             continue;
         }
         let e = features::yard_entrances(&mm, yi);
         entr_ok += (e >= features::MIN_ENTRANCES) as usize;
-        // No way in: fenced (a fence runs along its edge, and nobody hung a gate) or a courtyard boxed in by buildings
-        // (entered through the house; nothing to hang a gate on).
-        // Fenced shut means a gate in a fence along its edge would lead somewhere: open ground outside it. A wall with a
-        // building behind it is a courtyard's wall.
         let fenced = !features::gate_runs(&mm, poly).is_empty();
         if e == 0 && !fenced {
             courtyards += 1;
@@ -425,7 +379,6 @@ pub fn audit(a: &area::Area, seeds: &[u64]) -> Vec<Check> {
     check(&mut out, "gardens with no way in (fenced all round, no opening)", format!("{}{}", pct(entr_none, with_ground), if closed.is_empty() { String::new() } else { format!("; e.g. {}", closed.join(" ")) }), entr_none == 0, true);
     check(&mut out, &format!("gardens with {}+ ways in (features promises it where a fence can be cut)", features::MIN_ENTRANCES), pct(entr_ok, with_ground), entr_ok == with_ground, false);
 
-    // 5. Coherent: households, cars, garages, paths, fences and yards (`coherence.rs`).
     coherence::coherence(a, m, seeds[0], &mut out);
     out
 }

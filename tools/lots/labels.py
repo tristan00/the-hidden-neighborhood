@@ -1,23 +1,3 @@
-"""Parcels to lot labels, and the vector sources to input rasters, per area.
-
-Labels (DATA/areas/<id>/labels.npz):
-  cls     uint8 (PX, PX): 0 not a lot, 1 inside a lot, 2 lot boundary (the 2 px either side of a line between two lots,
-          or between a lot and not-a-lot), 255 ignore (stacked parcels: condo units drawn over each other)
-  lot     int32 (PX, PX): lot number, 0 where no lot
-  shift   (dx, dy) metres applied to the parcels to register them on the building footprints
-
-What counts as a lot: a parcel of 60-5000 m2 that is not road-shaped (compactness 4*pi*A/P^2 >= 0.12). Bigger
-parcels (fields, parks, estates, school grounds) and road parcels are "not a lot". In NSW only standard lots
-(class subtype 1) can be lots; road, easement and other parcels are not.
-
-Inputs (DATA/areas/<id>/in_<source>.npy, uint8 (C, PX, PX)):
-  footprints  1 channel: every Overture building (OSM, Microsoft, Google, Esri)
-  osm         9 channels from OSM (through Overture's OSM-derived themes): OSM buildings, major roads, minor roads,
-              service roads, foot and cycle paths, fences and walls, hedges, residential land use, grass/garden/park
-The photo (photo.npy) and elevation (ndsm.npy) come from fetch.py as they are.
-
-python tools/lots/labels.py [--area ID]
-"""
 
 import argparse
 import math
@@ -36,7 +16,6 @@ MIN_LOT, MAX_LOT, MIN_COMPACT = 60.0, 5000.0, 0.12
 
 
 def _rings(g):
-    """Exterior rings of a (multi)polygon, as int32 pixel arrays (cv2 shift=2 subpixel)."""
     polys = g.geoms if g.geom_type == "MultiPolygon" else [g] if g.geom_type == "Polygon" else []
     out = []
     for p in polys:
@@ -78,9 +57,8 @@ def is_lot(region, g, attrs):
 
 
 def register(parcels, buildings):
-    """Shift (dx, dy) pixels putting the fewest parcel-line pixels inside buildings, searched over +-3 m."""
     lines = _lines(np.zeros((PX, PX), np.uint8), [g for g, _ in parcels], 1, RES)
-    inside = _lines(_fill((PX, PX), [(g, 1) for g in buildings], np.uint8), buildings, 0, 1.5)  # shared walls are not inside
+    inside = _lines(_fill((PX, PX), [(g, 1) for g in buildings], np.uint8), buildings, 0, 1.5)
     m = 6
     L = lines[m:-m, m:-m].astype(bool)
     base = None
@@ -94,7 +72,7 @@ def register(parcels, buildings):
             if best[0] is None or c < best[0]:
                 best = (c, dx, dy)
     c, dx, dy = best
-    if base and c > 0.9 * base:  # not clearly better than leaving them be
+    if base and c > 0.9 * base:
         return 0, 0, base, c
     return dx, dy, base, c
 
@@ -110,9 +88,6 @@ def _shift_search(score, m):
 
 
 def register_rasters(a, buildings):
-    """Shift the photo and the elevation onto the footprints (the frame the labels are registered to): the photo by
-    where its brightness edges best meet the footprint outlines, the elevation by where it is above 2.5 m inside the
-    footprints. Searched over +-4 m. Writes photo_r.npy and ndsm_r.npy; returns the shifts in metres."""
     fp = _fill((PX, PX), [(g, 1) for g in buildings], np.uint8)
     edge = cv2.morphologyEx(fp, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)) > 0
     m = 8
@@ -148,9 +123,7 @@ def build_labels(a):
     vec = pickle.load(open(a.dir / "vectors.pkl", "rb"))
     parcels = [(g, at) for g, at in parcels if g.geom_type in ("Polygon", "MultiPolygon") and g.area > 1]
     buildings = [g for g, *_ in vec["buildings"] if g.geom_type in ("Polygon", "MultiPolygon")]
-    # Lines and fills share one transform, so a shift found here is a real offset of the parcel layer.
     dx, dy, base, after = register(parcels, buildings)
-    # Rasterise: largest first, so a parcel nested in another wins; a second pass smallest first finds stacked ones.
     order = sorted(range(len(parcels)), key=lambda i: -parcels[i][0].area)
     gs = [parcels[i][0] for i in order]
     lot_flag = np.array([is_lot(a.region, parcels[i][0], parcels[i][1]) for i in order], bool)
@@ -163,11 +136,9 @@ def build_labels(a):
     flag = np.concatenate([[False], lot_flag])
     ar = np.concatenate([[0.0], area])
     stacked = (A != B) & (A > 0) & (B > 0) & flag[A] & flag[B] & (np.maximum(ar[A], ar[B]) < 3 * np.minimum(ar[A], ar[B]))
-    # Neighbours both claim the pixels on their shared line; only a real overlap (wider than a line) is stacked.
     stacked = cv2.morphologyEx(stacked.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)).astype(bool)
     lot = np.where(flag[A], A, 0).astype(np.int32)
     cls = (lot > 0).astype(np.uint8)
-    # Boundary: a pixel whose right or lower neighbour is in another lot (or lot vs not-lot); both sides marked.
     edge = np.zeros_like(cls, bool)
     for ax in (0, 1):
         d = np.diff(lot, axis=ax) != 0
@@ -229,7 +200,7 @@ def one(a):
     t = time.time()
     try:
         msg = build_labels(a) + " | " + build_inputs(a)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         msg = f"FAILED {type(e).__name__}: {e}"
     return f"{time.time() - t:5.0f}s {a.id:28s} {msg}"
 

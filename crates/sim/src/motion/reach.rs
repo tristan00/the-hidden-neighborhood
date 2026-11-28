@@ -1,35 +1,19 @@
-//! Reachability: which parts of a map each individual can get to, using the same [`judge`] rules as movement.
-//!
-//! Ground is flooded on a [`CELL_M`] grid from a start point. A step between two free cells is stopped by a
-//! fence between them unless the body fits through an opening there (a gate gap, or a hole it squeezes
-//! through) or can climb over the fence (a walkable top it can mount and drop from). Roofs are then reached
-//! from the ground by a wall it can climb, a drainpipe it can climb, a tree whose canopy it can leap from, or
-//! a jump from a roof already reached.
-//!
-//! This is a planning-grade approximation, not the movement itself: an opening counts for a crossing within
-//! half a cell of it. [`coverage`] answers the mapgen question "can some individual of this roster get to every
-//! garden and every house?".
 
 use super::judge::{judge, Grip, LinkKind};
 use super::traits::Traits;
 use super::world::{point_in_polygon, World3D};
-use crate::map::{pitched_roof, AreaKind, BuildingKind, FenceMaterial, MapData, OpeningKind, Vec2};
+use crate::map::{pitched_roof, AreaKind, BuildingKind, MapData, OpeningKind, Vec2};
 use std::collections::VecDeque;
 
-/// Grid cell of the ground flood, metres.
 pub const CELL_M: f32 = 0.5;
-/// A crossing this close to an opening (along the fence) counts as through it: half a cell.
 const OPENING_SLACK_M: f32 = CELL_M / 2.0;
-/// How far from a pipe's foot a reached ground cell may be.
 const PIPE_FOOT_M: f32 = 0.8;
-/// A ground cell this close to a building's wall counts as reaching it.
 const WALL_REACH_M: f32 = 1.0;
 
 fn cross(a: Vec2, b: Vec2) -> f32 {
     a.x * b.y - a.y * b.x
 }
 
-/// Where segment p->p2 crosses segment a->b: metres from `a` along it.
 fn hit(p: Vec2, p2: Vec2, a: Vec2, b: Vec2) -> Option<f32> {
     let (d1, d2) = (Vec2::new(p2.x - p.x, p2.y - p.y), Vec2::new(b.x - a.x, b.y - a.y));
     let denom = cross(d1, d2);
@@ -41,15 +25,11 @@ fn hit(p: Vec2, p2: Vec2, a: Vec2, b: Vec2) -> Option<f32> {
     ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then(|| u * d2.x.hypot(d2.y))
 }
 
-/// The map as the flood sees it: free cells and the fence crossings on each cell edge. Built once per map,
-/// shared by every individual.
 pub struct Grid<'a> {
     world: &'a World3D,
     w: usize,
     h: usize,
     free: Vec<bool>,
-    /// (edge key, fence, metres along that fence), sorted by key. Edge `2*(y*w+x)` joins cell (x,y) to (x+1,y);
-    /// `2*(y*w+x)+1` joins it to (x,y+1).
     cuts: Vec<(u32, u32, f32)>,
 }
 
@@ -105,39 +85,30 @@ impl<'a> Grid<'a> {
         &self.cuts[lo..hi]
     }
 
-    /// The edge between two neighbouring cells.
     fn edge(&self, (x0, y0): (usize, usize), (x1, y1): (usize, usize)) -> u32 {
         let (x, y) = (x0.min(x1), y0.min(y1));
         ((y * self.w + x) * 2 + usize::from(y0 != y1)) as u32
     }
 }
 
-/// Fences a body can go over: a top it can stand on, a way up the side (or a hop), and a drop it can take.
 fn climbable_fences(world: &World3D, t: &Traits) -> Vec<bool> {
     world
         .map()
         .fences
         .iter()
         .map(|f| {
-            let grip = match f.material {
-                FenceMaterial::Wood | FenceMaterial::Metal => Grip::Rails,
-                FenceMaterial::ChainLink | FenceMaterial::Hedge => Grip::Mesh,
-                FenceMaterial::Brick | FenceMaterial::Stone => Grip::Rough,
-            };
-            let up = judge(t, &LinkKind::Climb { grip }).allowed() || t.hop_up_m() >= f.height - 0.25;
+            let up = world.fence_climb(t, f, 0.0).allowed() || t.hop_up_m() >= f.height - 0.25;
             up && world.top_ok(t, f) && judge(t, &LinkKind::Drop { dz: f.height }).allowed()
         })
         .collect()
 }
 
-/// The ground one body reaches.
 pub struct GroundReach<'a> {
     grid: &'a Grid<'a>,
     seen: Vec<bool>,
 }
 
 impl GroundReach<'_> {
-    /// Flood from `start`. Empty if `start` is not on free ground.
     pub fn flood<'g>(grid: &'g Grid<'g>, t: &Traits, start: Vec2) -> GroundReach<'g> {
         let mut seen = vec![false; grid.w * grid.h];
         let over = climbable_fences(grid.world, t);
@@ -155,7 +126,6 @@ impl GroundReach<'_> {
                     })
             })
         };
-        // The start's own cell, or the nearest free one within a cell of it (the point is free; its cell centre may not be).
         let near_start = grid.cell_of(start).and_then(|(cx, cy)| {
             let mut cells: Vec<(usize, usize)> = Vec::new();
             for y in cy.saturating_sub(1)..=(cy + 1).min(grid.h - 1) {
@@ -197,7 +167,6 @@ impl GroundReach<'_> {
         GroundReach { grid, seen }
     }
 
-    /// Whether a reached cell lies within `r` of `p`.
     pub fn near(&self, p: Vec2, r: f32) -> bool {
         let g = self.grid;
         let (x0, x1) = ((((p.x - r) / CELL_M).floor().max(0.0)) as usize, (((p.x + r) / CELL_M).floor().max(0.0)) as usize);
@@ -210,7 +179,6 @@ impl GroundReach<'_> {
         })
     }
 
-    /// Whether any reached cell centre lies inside the polygon.
     pub fn touches_polygon(&self, poly: &[Vec2]) -> bool {
         let g = self.grid;
         let (lo, hi) = crate::map::bbox(poly);
@@ -223,16 +191,12 @@ impl GroundReach<'_> {
         self.seen.iter().filter(|&&s| s).count()
     }
 
-    /// The flood as a picture: `(columns, rows, cells)`, cell `y * columns + x` covering the [`CELL_M`] square whose
-    /// south-west corner is `(x, y) * CELL_M`. `Some(true)` = reached, `Some(false)` = free ground not reached,
-    /// `None` = not ground (building, lake).
     pub fn cells(&self) -> (usize, usize, Vec<Option<bool>>) {
         let g = self.grid;
         (g.w, g.h, (0..g.w * g.h).map(|i| g.free[i].then_some(self.seen[i])).collect())
     }
 }
 
-/// Roofs a body reaches from the ground it reaches. One flag per building.
 pub fn reachable_roofs(world: &World3D, t: &Traits, ground: &GroundReach) -> Vec<bool> {
     let map = world.map();
     let n = map.buildings.len();
@@ -254,14 +218,13 @@ pub fn reachable_roofs(world: &World3D, t: &Traits, ground: &GroundReach) -> Vec
     for tree in world.trees().iter().filter(|tr| trunk && ground.near(tr.pos, tr.trunk_radius_m + PIPE_FOOT_M)) {
         for (bi, b) in map.buildings.iter().enumerate() {
             let (_, d) = crate::map::nearest_on_boundary(&b.footprint, tree.pos);
-            let eave = pitched_roof(b).map_or(b.height, |r| r.eave);
+            let eave = pitched_roof(b).map_or(b.base_m + b.height, |r| r.eave);
             let link = LinkKind::Jump { gap_m: (d - tree.crown_radius_m).max(0.0), dz: eave - tree.canopy_z(), run_up: false };
             if walkable(bi) && judge(t, &link).allowed() {
                 on[bi] = true;
             }
         }
     }
-    // Roof runs: jump on from a roof already reached, to a fixpoint.
     let mut changed = true;
     while changed {
         changed = false;
@@ -278,7 +241,6 @@ pub fn reachable_roofs(world: &World3D, t: &Traits, ground: &GroundReach) -> Vec
 }
 
 impl GroundReach<'_> {
-    /// Whether a reached cell lies within `r` of the polygon's boundary.
     pub fn near_polygon_edge(&self, poly: &[Vec2], r: f32) -> bool {
         let g = self.grid;
         let (lo, hi) = crate::map::bbox(poly);
@@ -290,13 +252,10 @@ impl GroundReach<'_> {
     }
 }
 
-/// How the fences of a map treat one body: of the fence runs (straight pieces at least 2 m long), how many it can
-/// get through (an opening it fits, or the mesh or railings themselves) and how many more it can only climb over.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FenceUse {
     pub runs: usize,
     pub through: usize,
-    /// Through a full-height gap (gate) only.
     pub gates: usize,
     pub over_only: usize,
 }
@@ -338,14 +297,10 @@ pub fn fence_use(world: &World3D, t: &Traits) -> FenceUse {
     u
 }
 
-/// Who gets to what, over a roster.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Coverage {
-    /// For each yard (`map.areas` index, in order): the first roster index that reaches it.
     pub gardens: Vec<(usize, Option<usize>)>,
-    /// For each house (`map.buildings` index of a House, Terrace or Apartments building): the first roster index that reaches its wall or roof.
     pub houses: Vec<(usize, Option<usize>)>,
-    /// Per roster index: ground cells, gardens, houses reached.
     pub per_individual: Vec<(usize, usize, usize)>,
 }
 
@@ -358,7 +313,6 @@ impl Coverage {
     }
 }
 
-/// Which roster individual first gets to each garden and house of `map`, starting from its spawn.
 pub fn coverage(map: &MapData, roster: &[Traits]) -> Coverage {
     let world = World3D::build(map);
     let grid = Grid::build(&world);

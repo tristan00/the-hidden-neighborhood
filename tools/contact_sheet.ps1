@@ -1,6 +1,4 @@
-# Put the four styles of one view side by side, labelled, in one picture per view and time of day.
-# Usage: pwsh tools/contact_sheet.ps1 [-Dir docs/sandbox/styles] [-Styles realism,pastel,toon,painterly]
-param([string]$Dir = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "docs/sandbox/styles"), [string[]]$Styles = @("realism", "pastel", "toon", "painterly"),
+param([string]$Dir = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "docs/sandbox/styles"), [string[]]$Styles = @("place"),
       [string[]]$Views = @("street", "garden", "rooftop"))
 Add-Type -AssemblyName System.Drawing
 $w = 640; $h = 360

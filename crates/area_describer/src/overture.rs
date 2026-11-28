@@ -1,18 +1,3 @@
-//! Overture Maps places (<https://overturemaps.org/>), read from the release's places PMTiles.
-//!
-//! Overture publishes places as GeoParquet on S3 and, for each release, as a PMTiles archive
-//! (`tiles.overturemaps.org/<release>/places.pmtiles`, one `place` layer at z14, ~20 GB). The tiles carry the same
-//! record per place (id, names, brand, basic_category, taxonomy, confidence, operating_status, sources, ...;
-//! nested fields as JSON strings), so the square needs only the PMTiles range reads of [`crate::atp`] (header +
-//! root, one leaf directory, one to four tiles) instead of a Parquet/Arrow stack.
-//!
-//! * [`latest_release`]: `stac.overturemaps.org/catalog.json` (`latest`), cached for a day.
-//! * [`fetch`] / [`fetch_cached`]: the places in a box as [`BrandPoint`]s (open places only, with
-//!   [`MIN_CONFIDENCE`] or more); byte ranges cached under `<cache_dir>/overture/<release>/`.
-//! * [`save_fixture`] / [`load_fixture`]: `overture_<s>_<w>_<n>_<e>.json` (same format as the ATP fixture) + `.txt`.
-//!
-//! Licence: the places theme has no single licence; each source's applies (most CDLA Permissive 2.0, Foursquare
-//! Apache 2.0 with a NOTICE, AllThePlaces CC0). See [`ATTRIBUTION`] and the `source` field of each point.
 
 use crate::atp::{self, BrandPoint, FetchInfo, Run};
 use crate::json::{self, Json};
@@ -21,10 +6,8 @@ use std::path::Path;
 use std::time::{Instant, SystemTime};
 
 pub const CATALOG_URL: &str = "https://stac.overturemaps.org/catalog.json";
-/// Places below this confidence are dropped (Overture's own score of how likely the place exists).
 pub const MIN_CONFIDENCE: f64 = 0.5;
 
-/// The latest release (`2026-11-18.0`, ...) from the STAC catalog, cached for a day under `<cache_dir>/overture/`.
 pub fn latest_release(cache_dir: &Path) -> Result<String, String> {
     let path = cache_dir.join("overture").join("catalog.json");
     let fresh = std::fs::metadata(&path)
@@ -48,7 +31,6 @@ pub fn latest_release(cache_dir: &Path) -> Result<String, String> {
     parse_catalog(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?)
 }
 
-/// The `latest` release named by the root STAC catalog.
 pub fn parse_catalog(text: &str) -> Result<String, String> {
     let j = json::parse(text)?;
     let rel = j.get("latest").and_then(Json::as_str).ok_or("Overture catalog: no `latest`")?;
@@ -62,9 +44,6 @@ pub fn pmtiles_url(release: &str) -> String {
     format!("https://tiles.overturemaps.org/{release}/places.pmtiles")
 }
 
-/// Overture category (the `taxonomy.primary` leaf, else `basic_category`) -> OSM `key=value`, for the kinds a
-/// commercial strip has. [`osm_category`] also maps `*_restaurant` and `*clothing_store`; anything else becomes
-/// `overture=<category>`.
 pub const CATEGORY_MAP: &[(&str, &str)] = &[
     ("fast_food_restaurant", "amenity=fast_food"),
     ("hot_dog_restaurant", "amenity=fast_food"),
@@ -145,7 +124,6 @@ pub const CATEGORY_MAP: &[(&str, &str)] = &[
     ("auto_repair", "shop=car_repair"),
 ];
 
-/// The OSM-style category of a place from its `taxonomy.primary` and `basic_category` (see [`CATEGORY_MAP`]).
 pub fn osm_category(primary: &str, basic: &str) -> String {
     for c in [primary, basic].into_iter().filter(|c| !c.is_empty()) {
         if let Some((_, v)) = CATEGORY_MAP.iter().find(|(k, _)| *k == c) {
@@ -164,12 +142,10 @@ pub fn osm_category(primary: &str, basic: &str) -> String {
     }
 }
 
-/// A nested field the tiles carry as a JSON string.
 fn nested(props: &[(String, atp::Value)], key: &str) -> Option<Json> {
     props.iter().find(|(k, _)| k == key).and_then(|(_, v)| json::parse(&v.text()).ok())
 }
 
-/// One place feature -> a point (None when closed or below [`MIN_CONFIDENCE`]).
 pub fn place_point(props: &[(String, atp::Value)], lat: f64, lon: f64) -> Option<BrandPoint> {
     let get = |k: &str| props.iter().find(|(pk, _)| pk == k).map(|(_, v)| v.text()).unwrap_or_default();
     let status = get("operating_status");
@@ -180,7 +156,8 @@ pub fn place_point(props: &[(String, atp::Value)], lat: f64, lon: f64) -> Option
         atp::Value::F64(c) => *c,
         v => v.text().parse().unwrap_or(1.0),
     });
-    if conf < MIN_CONFIDENCE {
+    let min_conf = std::env::var("OVERTURE_MIN_CONF").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(MIN_CONFIDENCE);
+    if conf < min_conf {
         return None;
     }
     let brand = nested(props, "brand");
@@ -194,7 +171,6 @@ pub fn place_point(props: &[(String, atp::Value)], lat: f64, lon: f64) -> Option
         .as_ref()
         .and_then(|s| {
             s.as_arr().map(|a| {
-                // Overture's own entries (confidence and operating-status signals) say nothing about where the place came from.
                 a.iter()
                     .filter(|x| x.get("provider").and_then(Json::as_str) != Some("overture"))
                     .filter_map(|x| x.get("dataset").and_then(Json::as_str).map(str::to_string))
@@ -219,7 +195,6 @@ pub fn place_point(props: &[(String, atp::Value)], lat: f64, lon: f64) -> Option
     })
 }
 
-/// Fetch the Overture places inside `bbox` (south, west, north, east) from the latest release.
 pub fn fetch(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<(Vec<BrandPoint>, FetchInfo), String> {
     let t = Instant::now();
     let release = latest_release(cache_dir)?;
@@ -245,32 +220,22 @@ pub fn fetch(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<(Vec<BrandP
     Ok((points, info))
 }
 
-/// [`fetch`] without the notes.
 pub fn fetch_cached(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<Vec<BrandPoint>, String> {
     fetch(bbox, cache_dir).map(|(p, _)| p)
 }
 
-// ------------------------------------------------------------------------------------------------ buildings
 
-/// The release's buildings archive (`building` layer to z14: footprints conflated from OSM, Microsoft and Google
-/// ML building footprints and others, with `height`, `num_floors`, `class` where known).
 pub fn buildings_url(release: &str) -> String {
     format!("https://tiles.overturemaps.org/{release}/buildings.pmtiles")
 }
 
-/// One building footprint from Overture, in lat/lon.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Footprint {
-    /// Outer ring, not closed.
     pub ring: Vec<crate::osm::LatLon>,
     pub height_m: Option<f64>,
     pub floors: Option<f64>,
-    /// Overture's building class (`house`, `apartments`, `garage`, ...), or empty.
     pub class: String,
-    /// Where the geometry came from (`OpenStreetMap`, `Microsoft ML Buildings`, `Google Open Buildings`, ...).
     pub source: String,
-    /// Overture's subtype (`residential`, `outbuilding`, `commercial`, ...), roof shape, roof height (m) and roof
-    /// material where a source gave them, and where the height came from; empty or `None` otherwise.
     pub subtype: String,
     pub roof_shape: String,
     pub roof_height_m: Option<f64>,
@@ -283,8 +248,6 @@ fn ring_area_deg(r: &[crate::osm::LatLon]) -> f64 {
     (0..r.len()).map(|i| r[i].1 * r[(i + 1) % r.len()].0 - r[(i + 1) % r.len()].1 * r[i].0).sum::<f64>().abs() / 2.0
 }
 
-/// The buildings whose centroid lies in `bbox` (south, west, north, east), from the latest release's buildings
-/// archive. A building cut by a tile edge appears in each tile; the largest piece (by `id`) is kept.
 pub fn fetch_buildings(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<Vec<Footprint>, String> {
     let release = latest_release(cache_dir)?;
     let url = buildings_url(&release);
@@ -338,8 +301,6 @@ pub fn fetch_buildings(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<V
     Ok(by_id.into_values().collect())
 }
 
-/// Add to `osm` (as building ways) the footprints no OSM building already covers: a footprint whose centroid is
-/// inside an OSM building, or that holds an OSM building's centroid, is that building. Returns how many were added.
 pub fn add_missing_buildings(osm: &mut crate::osm::Osm, fps: &[Footprint]) -> usize {
     use crate::osm::{LatLon, OsmWay};
     fn centroid(r: &[LatLon]) -> LatLon {
@@ -400,7 +361,6 @@ pub fn add_missing_buildings(osm: &mut crate::osm::Osm, fps: &[Footprint]) -> us
             tags.insert("roof:height".into(), format!("{h:.1}"));
         }
         tags.insert("source".into(), format!("Overture ({})", fp.source));
-        // An OSM area is a closed way (first point repeated); a vector-tile ring is not.
         let mut geom = fp.ring.clone();
         if geom.first() != geom.last() {
             geom.push(geom[0]);

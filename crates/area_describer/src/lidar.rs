@@ -1,25 +1,3 @@
-//! USGS 3DEP LiDAR (public domain) read straight from the public Entwine Point Tile (EPT) bucket
-//! `s3-us-west-2.amazonaws.com/usgs-lidar-public`, keyless, and the products the map needs from it.
-//!
-//! Fetching ([`fetch_cached`]):
-//! 1. Which work units cover the square: the bucket's boundary index (`resources.geojson`, one polygon per
-//!    EPT resource, kept by the bucket's maintainers in `hobu/usgs-lidar`). Newest collection year first;
-//!    the first whose points really cover the square wins.
-//! 2. Its `ept.json` (bounds, SRS, which is EPSG:3857 for every 3DEP resource, metres) and the octree
-//!    hierarchy, walked lazily: only nodes whose cube touches the square plus [`BUFFER_M`] are visited,
-//!    down to the leaves (full density). EPT is additive, so the union of those nodes is every point.
-//! 3. Each node's LAZ file, decoded with the pure-Rust `laz` crate (point formats 0-10), reprojected
-//!    EPSG:3857 -> lat/lon -> map metres with the map's [`Projection`].
-//!
-//! Raw downloads are cached under `<cache_dir>/lidar_raw/`. The compact point file ([`save_fixture`],
-//! [`load_fixture`]) is a few MB per 300 m square and needs no network.
-//!
-//! Heights: Z is metres as delivered (NAVD88 orthometric in the three test work units; the SRS in
-//! `ept.json` gives no vertical datum). Only heights above the local ground ([`Grids::dtm`]) are used.
-//!
-//! Products, all deterministic: [`Grids`] (0.5 m DTM, DSM, nDSM), [`roof_of`] (roof shape, eave, ridge,
-//! pitch, ridge direction, storeys), [`trees`] (canopy height model maxima), [`fences`] (thin returns
-//! 0.6-2.6 m up, Hough + collinear merge, hedges told apart), [`height_stats`].
 
 use crate::build::Projection;
 use crate::json::{self, Json};
@@ -29,19 +7,14 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 pub const BUCKET: &str = "https://s3-us-west-2.amazonaws.com/usgs-lidar-public";
-/// One polygon per EPT resource in the bucket (name, point count, `ept.json` URL).
 pub const INDEX_URL: &str = "https://raw.githubusercontent.com/hobu/usgs-lidar/master/boundaries/resources.geojson";
 pub const ATTRIBUTION: &str = "USGS 3DEP LiDAR, public domain";
-/// Points are kept this far outside the square (roofs and trees on the edge, the DTM's border).
 pub const BUFFER_M: f64 = 10.0;
-/// Grid cell of the derived surfaces, metres.
 pub const CELL: f32 = 0.5;
-/// A work unit is taken when it covers at least this share of the square's 5 m cells.
+
 const MIN_COVER: f64 = 0.95;
-/// Candidates tried before giving up on full cover (the best one so far is kept).
 const MAX_TRIES: usize = 3;
 
-/// ASPRS classes seen in 3DEP deliveries.
 pub mod class {
     pub const UNCLASSIFIED: u8 = 1;
     pub const GROUND: u8 = 2;
@@ -58,40 +31,40 @@ pub mod class {
     }
 }
 
-/// One return, in map metres (x east, y north from the map's SW corner) and metres of height.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
     pub x: f32,
     pub y: f32,
     pub z: f32,
-    /// ASPRS classification.
     pub class: u8,
-    /// Return number (1 = first) and number of returns of the pulse.
     pub ret: u8,
     pub nret: u8,
 }
 
-/// The points over a map square (plus [`BUFFER_M`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cloud {
     pub points: Vec<Point>,
-    /// Map side, metres.
     pub size: f64,
-    /// EPT resource (work unit) name, e.g. `MA_CentralEastern_1_2021`.
     pub work_unit: String,
-    /// Collection year (from the work unit name).
     pub year: u32,
-    /// Acquisition date(s) from the points' GPS time, `YYYY-MM-DD` or `first/last`, or empty.
     pub date: String,
-    /// Points in the buffered square before thinning.
     pub raw_points: u64,
-    /// Made from a surface and a terrain raster (one surface point per cell), not a point cloud: no returns per pulse,
-    /// no classes, and anything 1 m across or less (a pole, a thin fence) may not show at all.
     pub raster: bool,
 }
 
 impl Cloud {
-    /// Distinct classes present and how many points carry each, ascending.
+    pub fn attribution(&self) -> &'static str {
+        if let Some(p) = crate::elevation::PROVIDERS.iter().find(|p| p.name == self.work_unit) { return p.attribution; }
+        match self.work_unit.as_str() {
+            "IGN_LiDAR_HD" => "IGN LiDAR HD (Licence Ouverte 2.0)",
+            "swissSURFACE3D" => "swissSURFACE3D, swisstopo (Open Government Data)",
+            "NRW_3D_Messdaten" => "3D-Messdaten, Geobasis NRW (dl-de/zero-2-0)",
+            "Bavaria_DOM20_DGM1" => "DOM20/DGM1, Bayerische Vermessungsverwaltung (CC BY 4.0)",
+            "EA_National_LIDAR" => "Environment Agency National LIDAR Programme (Open Government Licence v3; OSGB36/ODN)",
+            _ => ATTRIBUTION,
+        }
+    }
+
     pub fn class_counts(&self) -> Vec<(u8, usize)> {
         let mut n = [0usize; 256];
         for p in &self.points {
@@ -99,7 +72,6 @@ impl Cloud {
         }
         (0..256).filter(|&c| n[c] > 0).map(|c| (c as u8, n[c])).collect()
     }
-    /// Move every point by `d` (map metres), e.g. `-registration(..)` to sit the cloud on OSM footprints.
     pub fn translate(&mut self, d: Vec2) {
         for p in &mut self.points {
             p.x += d.x;
@@ -111,34 +83,28 @@ impl Cloud {
     }
 }
 
-// ------------------------------------------------------------------------------------------------ geometry
 
 const R_EARTH_3857: f64 = 6378137.0;
 
-/// EPSG:3857 metres -> (lat, lon) degrees.
 pub fn merc_to_latlon(x: f64, y: f64) -> (f64, f64) {
     let lon = (x / R_EARTH_3857).to_degrees();
     let lat = (2.0 * (y / R_EARTH_3857).exp().atan() - std::f64::consts::FRAC_PI_2).to_degrees();
     (lat, lon)
 }
 
-/// (lat, lon) degrees -> EPSG:3857 metres.
 pub fn latlon_to_merc(lat: f64, lon: f64) -> (f64, f64) {
     let x = R_EARTH_3857 * lon.to_radians();
     let y = R_EARTH_3857 * (std::f64::consts::FRAC_PI_4 + lat.to_radians() / 2.0).tan().ln();
     (x, y)
 }
 
-/// The square (south, west, north, east) grown by `m` metres on every side.
 pub fn buffered((s, w, n, e): (f64, f64, f64, f64), m: f64) -> (f64, f64, f64, f64) {
     let dlat = m / 111_320.0;
     let dlon = m / (111_320.0 * ((s + n) / 2.0).to_radians().cos());
     (s - dlat, w - dlon, n + dlat, e + dlon)
 }
 
-// ------------------------------------------------------------------------------------------------ discovery
 
-/// An EPT resource from the bucket's index.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Resource {
     pub name: String,
@@ -147,8 +113,6 @@ pub struct Resource {
     pub url: String,
 }
 
-/// Collection year from a work-unit name: the first 4-digit year token (`..._2021`,
-/// `USGS_LPC_WI_SEWRPC_2017_LAS_2019` -> 2017), else a `B22`/`D24`-style batch token (-> 2022), else 0.
 pub fn year_of(name: &str) -> u32 {
     let toks: Vec<&str> = name.split(['_', '-']).collect();
     for t in &toks {
@@ -182,7 +146,6 @@ fn point_in_ring(x: f64, y: f64, ring: &[(f64, f64)]) -> bool {
     c
 }
 
-/// Does polygon `ring` (lon, lat) touch the box? Box sample points inside the ring, or ring vertices in the box.
 fn ring_touches(ring: &[(f64, f64)], (s, w, n, e): (f64, f64, f64, f64)) -> bool {
     if ring.iter().any(|&(x, y)| x >= w && x <= e && y >= s && y <= n) {
         return true;
@@ -190,7 +153,6 @@ fn ring_touches(ring: &[(f64, f64)], (s, w, n, e): (f64, f64, f64, f64)) -> bool
     (0..=4).any(|i| (0..=4).any(|j| point_in_ring(w + (e - w) * i as f64 / 4.0, s + (n - s) * j as f64 / 4.0, ring)))
 }
 
-/// Resources in the index whose polygon touches `bbox`, newest first (then by name).
 pub fn parse_index(text: &str, bbox: (f64, f64, f64, f64)) -> Result<Vec<Resource>, String> {
     let j = json::parse(text)?;
     let mut out = Vec::new();
@@ -228,10 +190,8 @@ pub fn parse_index(text: &str, bbox: (f64, f64, f64, f64)) -> Result<Vec<Resourc
     Ok(out)
 }
 
-/// What `ept.json` says about a resource.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EptInfo {
-    /// Octree cube: minx, miny, minz, maxx, maxy, maxz (SRS units).
     pub bounds: [f64; 6],
     pub bounds_conforming: [f64; 6],
     pub points: u64,
@@ -257,7 +217,6 @@ pub fn parse_ept(text: &str) -> Result<EptInfo, String> {
     })
 }
 
-/// An octree node key `D-X-Y-Z`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Key {
     pub d: u32,
@@ -275,7 +234,6 @@ impl Key {
     pub fn name(&self) -> String {
         format!("{}-{}-{}-{}", self.d, self.x, self.y, self.z)
     }
-    /// The node's cube (minx, miny, minz, maxx, maxy, maxz) inside the root cube.
     pub fn bounds(&self, root: &[f64; 6]) -> [f64; 6] {
         let f = (1u64 << self.d) as f64;
         let sp = [(root[3] - root[0]) / f, (root[4] - root[1]) / f, (root[5] - root[2]) / f];
@@ -292,7 +250,6 @@ impl Key {
     }
 }
 
-/// Parse one hierarchy file: node key -> point count (-1 = its sub-tree is in its own file).
 pub fn parse_hierarchy(text: &str) -> Result<Vec<(Key, i64)>, String> {
     match json::parse(text)? {
         Json::Obj(v) => Ok(v.iter().filter_map(|(k, n)| Some((Key::parse(k)?, n.as_f64()? as i64))).collect()),
@@ -300,12 +257,10 @@ pub fn parse_hierarchy(text: &str) -> Result<Vec<(Key, i64)>, String> {
     }
 }
 
-/// Query rectangle in EPSG:3857 (minx, miny, maxx, maxy).
 fn touches_xy(b: &[f64; 6], q: (f64, f64, f64, f64)) -> bool {
     b[0] < q.2 && b[3] > q.0 && b[1] < q.3 && b[4] > q.1
 }
 
-/// The nodes with points whose cube touches `q`, sorted by key. `get(rel_path)` returns a file of the resource.
 pub fn nodes_touching(
     root: &[f64; 6],
     q: (f64, f64, f64, f64),
@@ -315,7 +270,6 @@ pub fn nodes_touching(
     let load = |k: &Key, hier: &mut std::collections::BTreeMap<Key, i64>| -> Result<(), String> {
         let b = get(&format!("ept-hierarchy/{}.json", k.name()))?;
         for (kk, n) in parse_hierarchy(&String::from_utf8_lossy(&b))? {
-            // A sub-tree file repeats its root with its real count; keep that over the -1 placeholder.
             hier.insert(kk, n);
         }
         Ok(())
@@ -344,9 +298,7 @@ pub fn nodes_touching(
     Ok(out)
 }
 
-// ------------------------------------------------------------------------------------------------ LAZ / LAS
 
-/// A decoded LAS/LAZ point before reprojection (SRS units, z as stored).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RawPoint {
     pub x: f64,
@@ -374,15 +326,12 @@ fn rd_f64(b: &[u8], o: usize) -> f64 {
     f64::from_le_bytes(b[o..o + 8].try_into().unwrap())
 }
 
-/// Decode a LAS or LAZ file (point formats 0-10).
 pub fn decode_las(bytes: &[u8]) -> Result<Vec<RawPoint>, String> {
     let mut out = Vec::new();
     decode_las_each(bytes, &mut |p| out.push(p))?;
     Ok(out)
 }
 
-/// As [`decode_las`], handing each point to `f` as it is decoded (in batches, so a 14-million-point tile never sits
-/// in memory whole).
 pub fn decode_las_each(bytes: &[u8], f: &mut dyn FnMut(RawPoint)) -> Result<(), String> {
     if bytes.len() < 227 || &bytes[0..4] != b"LASF" {
         return Err("not a LAS file".into());
@@ -426,7 +375,6 @@ pub fn decode_las_each(bytes: &[u8], f: &mut dyn FnMut(RawPoint)) -> Result<(), 
         }
     };
     if compressed {
-        // Find the LASzip VLR.
         let mut o = header_size;
         let mut vlr = None;
         for _ in 0..n_vlr {
@@ -443,7 +391,6 @@ pub fn decode_las_each(bytes: &[u8], f: &mut dyn FnMut(RawPoint)) -> Result<(), 
             o = body + len;
         }
         let vlr = vlr.ok_or("LAZ file without a LASzip VLR")?;
-        // The chunk table offset is absolute, so the decompressor reads the whole file from the data start.
         let mut cur = Cursor::new(bytes);
         cur.set_position(data_off as u64);
         let mut d = laz::LasZipDecompressor::new(cur, vlr).map_err(|e| format!("laz: {e}"))?;
@@ -466,12 +413,9 @@ pub fn decode_las_each(bytes: &[u8], f: &mut dyn FnMut(RawPoint)) -> Result<(), 
     Ok(())
 }
 
-/// Adjusted standard GPS time (GPS seconds - 1e9, what 3DEP stores) -> `YYYY-MM-DD`.
 pub fn gps_date(t: f64) -> String {
-    // GPS epoch 1980-01-06 = 3657 days after 1970-01-01; ignore leap seconds (dates only).
     let unix = t + 1e9 + 315_964_800.0;
     let days = (unix / 86400.0).floor() as i64;
-    // Civil date from days since 1970-01-01 (H. Hinnant's algorithm).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -484,20 +428,16 @@ pub fn gps_date(t: f64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-// ------------------------------------------------------------------------------------------------ fetching
 
-/// `<cache_dir>/lidar_raw`.
 pub fn raw_dir(cache_dir: &Path) -> PathBuf {
     cache_dir.join("lidar_raw")
 }
 
-/// Compact cloud for a square: `lidar_<s>_<w>_<n>_<e>.bin` (+ `.txt`).
 pub fn fixture_paths(dir: &Path, (s, w, n, e): (f64, f64, f64, f64)) -> (PathBuf, PathBuf) {
     let stem = format!("lidar_{s:.5}_{w:.5}_{n:.5}_{e:.5}");
     (dir.join(format!("{stem}.bin")), dir.join(format!("{stem}.txt")))
 }
 
-/// Download statistics of the last network fetch (for the notes).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FetchStats {
     pub nodes: usize,
@@ -510,10 +450,8 @@ fn safe(name: &str) -> String {
     name.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect()
 }
 
-/// One resource's points over a square: (points, GPS time range, bytes downloaded, nodes).
 type ResourceRead = (Vec<Point>, (f64, f64), u64, usize);
 
-/// Read one resource's points over `bbox` (+ buffer), reprojected to map metres.
 fn read_resource(res: &Resource, bbox: (f64, f64, f64, f64), proj: &Projection, raw: &Path) -> Result<ResourceRead, String> {
     let dir = raw.join(safe(&res.name));
     let base = res.url.trim_end_matches("ept.json").to_string();
@@ -536,7 +474,6 @@ fn read_resource(res: &Resource, bbox: (f64, f64, f64, f64), proj: &Projection, 
         return Ok((Vec::new(), (0.0, 0.0), 0, 0));
     }
     let nodes = nodes_touching(&info.bounds, q, &get)?;
-    // Download in parallel (8 at a time), decode in key order.
     let keys: Vec<Key> = nodes.iter().map(|n| n.0).collect();
     let files: Vec<Result<Vec<u8>, String>> = {
         let next = std::sync::atomic::AtomicUsize::new(0);
@@ -594,7 +531,6 @@ fn read_resource(res: &Resource, bbox: (f64, f64, f64, f64), proj: &Projection, 
     Ok((pts, (g0, g1), bytes, nodes.len()))
 }
 
-/// Share of the square's 5 m cells holding at least one point.
 pub fn cover(points: &[Point], size: f64) -> f64 {
     let n = (size / 5.0).ceil() as usize;
     let mut c = vec![false; n * n];
@@ -607,12 +543,10 @@ pub fn cover(points: &[Point], size: f64) -> f64 {
     c.iter().filter(|&&v| v).count() as f64 / (n * n) as f64
 }
 
-/// [`canonical`] for other point sources (IGN LiDAR HD).
 pub fn canonical_pub(points: &mut [Point]) {
     canonical(points)
 }
 
-/// Sort points into a canonical order (by cell, then height), so every decode gives the same cloud.
 fn canonical(points: &mut [Point]) {
     points.sort_by(|a, b| {
         let ka = ((a.y / 2.56).floor() as i32, (a.x / 2.56).floor() as i32);
@@ -625,8 +559,6 @@ fn canonical(points: &mut [Point]) {
     });
 }
 
-/// The full-density cloud over `bbox` (south, west, north, east) from the network (raw files cached under
-/// `<cache_dir>/lidar_raw`), newest covering 3DEP work unit. Not thinned, not saved compactly.
 pub fn fetch_full(bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &Path) -> Result<(Cloud, FetchStats), String> {
     let t0 = std::time::Instant::now();
     let raw = raw_dir(cache_dir);
@@ -676,8 +608,6 @@ pub fn fetch_full(bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &Pat
     }
 }
 
-/// Load the compact cloud for `bbox` from `cache_dir`, or fetch it (raw files cached under
-/// `<cache_dir>/lidar_raw`), thin it to the fixture budget, save it there and return it.
 pub fn fetch_cached(bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &Path) -> Result<Cloud, String> {
     let (bin, _) = fixture_paths(cache_dir, bbox);
     if bin.exists() {
@@ -689,15 +619,11 @@ pub fn fetch_cached(bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &P
     Ok(c)
 }
 
-// ------------------------------------------------------------------------------------------------ fixture file
 
-/// Compact files stay under this many bytes (a 300 m square: about 3 MB).
 pub const FIXTURE_MAX_BYTES: usize = 3_000_000;
 const MAGIC: &[u8; 8] = b"UL3DEP2\0";
-/// Points are stored by 2.56 m tile with centimetre offsets in one byte each.
 const TILE_CM: i64 = 256;
 
-/// 3-bit class code of the compact file. Noise is never stored.
 fn class_code(c: u8) -> u8 {
     match c {
         class::GROUND => 1,
@@ -713,7 +639,6 @@ fn class_code(c: u8) -> u8 {
 const CODE_CLASS: [u8; 8] =
     [class::UNCLASSIFIED, class::GROUND, class::LOW_VEG, class::MED_VEG, class::HIGH_VEG, class::BUILDING, class::WATER, class::BRIDGE];
 
-/// (return number, number of returns), 1 <= ret <= nret <= 7, as 0..28.
 fn pair_code(ret: u8, nret: u8) -> u8 {
     let n = nret.clamp(1, 7);
     let r = ret.clamp(1, n);
@@ -751,13 +676,6 @@ fn get_varint(b: &[u8], i: &mut usize) -> Result<u32, String> {
     Err("bad varint".into())
 }
 
-/// The compact encoding of a cloud (noise dropped; positions and heights to the centimetre).
-///
-/// Layout: magic `UL3DEP2\0`, u32 header length, header text (`key=value` lines), then one deflate stream of:
-/// i64 origin (cm), i64 base height (cm), u32 tiles per side, u32 points, a varint point count per 2.56 m tile
-/// (row-major from the south-west), then five byte planes over all points in tile order (points of a tile
-/// sorted by x): x offset in the tile (cm, as the step from the previous point of the tile), y offset (cm),
-/// height above the base (cm, low byte), (high byte), and `class code << 5 | return pair code`.
 pub fn encode(c: &Cloud) -> Vec<u8> {
     let ox = -(BUFFER_M * 100.0).round() as i64;
     let tiles = ((c.size * 100.0 + 2.0 * BUFFER_M * 100.0) as i64 + TILE_CM) / TILE_CM;
@@ -874,15 +792,14 @@ pub fn decode(b: &[u8]) -> Result<Cloud, String> {
     })
 }
 
-/// Save the compact cloud for `bbox` in `dir` (`lidar_<s>_<w>_<n>_<e>.bin` + a `.txt` note).
 pub fn save_fixture(c: &Cloud, dir: &Path, bbox: (f64, f64, f64, f64), stats: Option<&FetchStats>) -> Result<PathBuf, String> {
     let (bin, txt) = fixture_paths(dir, bbox);
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let bytes = encode(c);
     std::fs::write(&bin, &bytes).map_err(|e| e.to_string())?;
     let mut note = format!(
-        "source: {ATTRIBUTION}\nwork unit: {} ({BUCKET}/{}/ept.json)\ncollection year: {} (from the work-unit name)\nacquired (GPS time, 1st-99th percentile of the points): {}\npoints in file: {} of {} in the square + {BUFFER_M} m buffer\n  kept first: lowest ground and highest return per {CELL} m cell, every return 0.4-3 m up, lowest raised return per cell; then the rest in a fixed pseudo-random order; noise dropped\nclasses kept: {:?}\nfile bytes: {}\n",
-        c.work_unit,
+        "source: {}\nwork unit: {}\ncollection year: {}\nsource acquisition date/range: {}\npoints in file: {} of {} in the square + {BUFFER_M} m buffer\n  kept first: lowest ground and highest return per {CELL} m cell, every return 0.4-3 m up, lowest raised return per cell; then the rest in a fixed pseudo-random order; noise dropped\nclasses kept: {:?}\nfile bytes: {}\n",
+        c.attribution(),
         c.work_unit,
         c.year,
         if c.date.is_empty() { "unknown" } else { &c.date },
@@ -908,20 +825,16 @@ pub fn load_fixture(path: &Path) -> Result<Cloud, String> {
     decode(&std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?)
 }
 
-/// Deterministic 64-bit mix (splitmix64 finaliser).
 fn mix(mut v: u64) -> u64 {
     v = (v ^ (v >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
     v = (v ^ (v >> 27)).wrapping_mul(0x94d049bb133111eb);
     v ^ (v >> 31)
 }
 
-/// The fixture budget scaled to the square's area, so a live map keeps the point density the fixtures (300 m) were
-/// tuned on: an 800 m map keeps ~7x the points, not the same 3 MB spread over 7x the ground.
 pub fn budget_for(size: f64) -> usize {
     (FIXTURE_MAX_BYTES as f64 * (size / 300.0).powi(2).max(1.0)) as usize
 }
 
-/// [`thin`] to at most `max_bytes` of encoded cloud.
 pub fn thin_to(c: &Cloud, max_bytes: usize) -> Cloud {
     let pts: Vec<Point> = c.points.iter().copied().filter(|p| !class::is_noise(p.class)).collect();
     let base = Cloud { points: pts, ..c.clone() };
@@ -974,7 +887,6 @@ pub fn thin_to(c: &Cloud, max_bytes: usize) -> Cloud {
         canonical(&mut kept);
         Cloud { points: kept, ..c.clone() }
     };
-    // Largest prefix whose file fits: start a little above the bytes-per-point estimate, step down 2 %.
     let mut k = (((max_bytes as f64 / full_bytes as f64) * n as f64 * 1.15) as usize).min(n);
     loop {
         let t = take(k);
@@ -985,10 +897,7 @@ pub fn thin_to(c: &Cloud, max_bytes: usize) -> Cloud {
     }
 }
 
-// ------------------------------------------------------------------------------------------------ grids
 
-/// Gridded surfaces at [`CELL`] m over the square plus its buffer. Cell (i, j) covers
-/// `ox + i*cell .. ox + (i+1)*cell` east and `oy + j*cell ..` north; index `j * w + i` (row 0 is south).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Grids {
     pub cell: f32,
@@ -996,38 +905,22 @@ pub struct Grids {
     pub oy: f32,
     pub w: usize,
     pub h: usize,
-    /// Bare earth, metres (lowest ground return per cell; gaps filled from around).
     pub dtm: Vec<f32>,
-    /// Highest return per cell (gaps filled from neighbours, then the DTM).
     pub dsm: Vec<f32>,
-    /// `dsm - dtm`, never below 0.
     pub ndsm: Vec<f32>,
     pub ground_seen: Vec<bool>,
-    /// Non-noise returns per cell.
     pub returns: Vec<u32>,
-    /// Roof cells (from class 6 where the work unit classifies buildings, else from planarity).
     pub building: Vec<bool>,
-    /// Raised vegetation cells (nDSM > 1 m, not roof).
     pub veg: Vec<bool>,
-    /// Per cloud point: height above the DTM (NaN outside the grid).
     pub hag: Vec<f32>,
-    /// Points by cell (CSR): `cell_pts[cell_start[c]..cell_start[c + 1]]` are indices into the cloud.
     pub cell_start: Vec<u32>,
     pub cell_pts: Vec<u32>,
-    /// The work unit carries building and vegetation classes (else they come from point structure).
     pub classified: bool,
-    /// Mean non-noise returns per square metre over the square.
     pub density: f32,
-    /// From a raster surface model ([`Cloud::raster`]).
     pub raster: bool,
-    /// The survey classes vegetation itself (swissSURFACE3D, IGN LiDAR HD), so a return's class tells a hedge from a
-    /// fence. 3DEP's classes 3-5 are height bands of whatever is not ground or roof (fences included).
     pub veg_classed: bool,
-    /// Per cell: returns 0.6-2.8 m up that are not ground, roof or noise, and of those the ones classed vegetation.
     pub band_n: Vec<u16>,
     pub band_veg: Vec<u16>,
-    /// Per cell: the highest of those returns (NaN without): a fence's or hedge's top under tree cover, where the
-    /// surface model holds the canopy.
     pub band_top: Vec<f32>,
 }
 
@@ -1043,9 +936,6 @@ impl Grids {
     pub fn ndsm_at(&self, x: f32, y: f32) -> Option<f32> {
         self.cell_of(x, y).map(|c| self.ndsm[c])
     }
-    /// Of the fence-height returns within `half` m of segment a-b, the share the survey classes vegetation; `None`
-    /// where the survey does not class vegetation itself (3DEP's classes 3-5 are height bands of whatever is not ground
-    /// or roof, and split pulses mark board fences under shrubs as often as hedges: Livermore) or there are under 6.
     pub fn veg_share_along(&self, a: Vec2, b: Vec2, half: f32) -> Option<f32> {
         if !self.veg_classed {
             return None;
@@ -1095,12 +985,11 @@ impl Grids {
             classified: false,
             density: 0.0,
             raster: cloud.raster,
-            veg_classed: matches!(cloud.work_unit.as_str(), "swissSURFACE3D" | "IGN_LiDAR_HD"),
+            veg_classed: matches!(cloud.work_unit.as_str(), "swissSURFACE3D" | "IGN_LiDAR_HD" | "EA_National_LIDAR"),
             band_n: vec![0; n],
             band_veg: vec![0; n],
             band_top: vec![f32::NAN; n],
         };
-        // CSR index and raw surfaces.
         let mut cells = vec![usize::MAX; cloud.points.len()];
         for (k, p) in cloud.points.iter().enumerate() {
             if class::is_noise(p.class) {
@@ -1140,8 +1029,8 @@ impl Grids {
                 .sum();
             inner as f32 / (cloud.size * cloud.size) as f32
         };
-        // A cloud with too little ground (unclassified delivery): lowest return of each 2 m block stands in.
         let ground_cells = g.dtm.iter().filter(|v| v.is_finite()).count();
+        g.ground_seen = g.dtm.iter().map(|v| v.is_finite()).collect();
         if ground_cells < n / 50 {
             let b = 4;
             for bj in (0..h).step_by(b) {
@@ -1165,9 +1054,7 @@ impl Grids {
                 }
             }
         }
-        g.ground_seen = g.dtm.iter().map(|v| v.is_finite()).collect();
         g.dtm = fill_holes(&g.dtm, w, h, 40);
-        // DSM gaps: mean of observed neighbours (two passes), then bare earth.
         for _ in 0..2 {
             let prev = g.dsm.clone();
             for c in 0..n {
@@ -1216,7 +1103,6 @@ impl Grids {
         g
     }
 
-    /// Roof and vegetation masks.
     fn classify(&mut self, cloud: &Cloud) {
         let (w, h) = (self.w, self.h);
         let n = w * h;
@@ -1300,7 +1186,6 @@ impl Grids {
         self.building = b;
     }
 
-    /// Cells whose centre lies in `poly` shifted by `shift`.
     pub fn cells_in(&self, poly: &[Vec2], shift: Vec2) -> Vec<usize> {
         if poly.len() < 3 {
             return Vec::new();
@@ -1330,7 +1215,6 @@ impl Grids {
     }
 }
 
-/// Least-squares plane z = a x + b y + c through `pts`; returns ((a, b, c), rms residual).
 fn fit_plane(pts: &[(f64, f64, f64)]) -> Option<((f64, f64, f64), f64)> {
     if pts.len() < 4 {
         return None;
@@ -1358,8 +1242,6 @@ fn fit_plane(pts: &[(f64, f64, f64)]) -> Option<((f64, f64, f64), f64)> {
     Some(((a, b, c), (ss / n).sqrt()))
 }
 
-/// Fill NaN cells: averages up a resolution pyramid, then down again, then `iters` Laplace passes over the
-/// filled cells only (observed cells stay as they are).
 fn fill_holes(v: &[f32], w: usize, h: usize, iters: usize) -> Vec<f32> {
     if v.iter().all(|x| x.is_finite()) {
         return v.to_vec();
@@ -1466,7 +1348,6 @@ fn erode(m: &[bool], w: usize, h: usize, r: usize) -> Vec<bool> {
     dilate(&inv, w, h, r).iter().map(|v| !v).collect()
 }
 
-/// Fill holes not connected to the grid border.
 fn fill_enclosed(m: &[bool], w: usize, h: usize) -> Vec<bool> {
     let mut outside = vec![false; w * h];
     let mut stack: Vec<usize> = (0..w * h).filter(|&c| !m[c] && (c % w == 0 || c % w == w - 1 || c / w == 0 || c / w == h - 1)).collect();
@@ -1498,7 +1379,6 @@ fn fill_enclosed(m: &[bool], w: usize, h: usize) -> Vec<bool> {
     (0..w * h).map(|c| m[c] || !outside[c]).collect()
 }
 
-/// 4-connected components of `m`: (label per cell, 0 = none; sizes by label - 1).
 fn components(m: &[bool], w: usize, h: usize) -> (Vec<u32>, Vec<usize>) {
     let mut lab = vec![0u32; w * h];
     let mut sizes = Vec::new();
@@ -1542,12 +1422,9 @@ fn pct(sorted: &[f32], q: f32) -> f32 {
     sorted[((sorted.len() - 1) as f32 * q).round() as usize]
 }
 
-/// (min, median, max) of the nDSM (height above ground, metres) over the cells inside `polygon`.
-/// A patio reads (0, 0, ~0.2), a shed ~(0, 2.4, 2.8), a hedge 1-3 m, a lawn 0.
 pub fn height_stats(g: &Grids, polygon: &[Vec2]) -> Option<(f32, f32, f32)> {
     let mut v: Vec<f32> = g.cells_in(polygon, Vec2::new(0.0, 0.0)).into_iter().map(|c| g.ndsm[c]).collect();
     if v.is_empty() {
-        // Smaller than a cell: the cell under its centroid.
         let n = polygon.len().max(1) as f32;
         let c = Vec2::new(polygon.iter().map(|p| p.x).sum::<f32>() / n, polygon.iter().map(|p| p.y).sum::<f32>() / n);
         return g.ndsm_at(c.x, c.y).map(|z| (z, z, z));
@@ -1556,79 +1433,53 @@ pub fn height_stats(g: &Grids, polygon: &[Vec2]) -> Option<(f32, f32, f32)> {
     Some((v[0], v[v.len() / 2], v[v.len() - 1]))
 }
 
-// ------------------------------------------------------------------------------------------------ roofs
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RoofShape {
     Flat,
     Gabled,
+    Gambrel,
     Hipped,
-    /// One sloped plane (shed / lean-to).
     Skillion,
     Complex,
 }
 
-/// One roof plane found by RANSAC.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoofPlane {
-    /// Share of the roof points on it.
     pub share: f32,
     pub slope_deg: f32,
-    /// Compass bearing (degrees, 0 = north, clockwise) the plane faces downhill.
     pub azimuth_deg: f32,
+    pub coefficients: [f64; 3],
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RoofFit {
     pub shape: RoofShape,
-    /// Where the returns form a flat one-storey part and a roof band a storey or more above it (a townhouse row with
-    /// its garages under the same outline): the upper roof's eave. Only rows use it; on a detached house the low part
-    /// is as often a porch in front of a main roof the main eave already reads right.
     pub wing_eave_m: Option<f32>,
-    /// Share of the roof returns in the upper part of a two-part roof.
     pub wing_share: f32,
-    /// Eave (low edge of the main sloped plane; top of a flat roof) and ridge (98th percentile of the roof
-    /// returns) above the ground around the building, metres.
     pub eave_m: f32,
     pub ridge_m: f32,
-    /// Slope of the largest plane, degrees (0 for flat).
     pub pitch_deg: f32,
-    /// Ridge line direction (unit, x east / y north, x >= 0) for sloped roofs.
     pub ridge_dir: Option<Vec2>,
-    /// Ridge compass bearing in 0..180 degrees.
     pub ridge_azimuth_deg: Option<f32>,
-    /// From the eave height, [`storeys_from_eave`].
     pub storeys: u8,
-    /// Roof returns used.
     pub points: usize,
-    /// RMS distance of the roof points to their plane, metres.
     pub fit_rms_m: f32,
-    /// Share of roof points on the major planes.
     pub cover: f32,
-    /// The major planes (share >= 12 %), largest first.
     pub planes: Vec<RoofPlane>,
-    /// Shift applied to the footprint to sit it on the LiDAR roof (metres east, north).
     pub shift: Vec2,
-    /// Ground height used (DTM median in a ring 1-3 m outside the footprint), metres.
     pub ground_z: f32,
-    /// Share of the shifted footprint's cells on the LiDAR roof mask.
+    pub ground_observed: bool,
     pub mask_cover: f32,
+    pub plane_envelope: bool,
+    pub boundary_support: f32,
+    pub eave_support: f32,
 }
 
-/// Storeys under an eave `eave_m` above grade: 2.9 m per storey above a first floor raised about 1.2 m
-/// (basement houses). Fitted to the Massachusetts assessor storeys of the Arlington and Framingham fixtures:
-/// 76 % agree (the reference's slab-on-grade `(eave + 0.3) / 2.9` gets 57 %).
 pub fn storeys_from_eave(eave_m: f32) -> u8 {
     ((eave_m - 1.2) / 2.9).round().clamp(1.0, 60.0) as u8
 }
 
-/// The eave height that parts one-storey homes from two-storey ones in a place, from the place's own measured eaves:
-/// the cut between the two groups they fall in (two-means), where they do fall in two: 8+ eaves, each group a tenth of
-/// them, means 1.8 m or more apart, the cut 3.6-6 m up and a real gap at it (a tenth of the eaves or fewer within
-/// 0.4 m: Livermore 8 %, Bern 6 %; Bordeaux's echoppes run on from 2.6 to 5.4 m without one). Storey heights differ by building tradition - framed North
-/// American homes are lower a storey (Livermore: one storey under 3.5 m, two from 5.2 m), European masonry taller
-/// (Bern's raised ground floors reach 4.5 m at one storey, Bordeaux's echoppes 5.2 m under an attic room) - and the
-/// local eaves show which. Else 5.55 m.
 pub fn storey_cut(eaves: &[f32]) -> f32 {
     let mut s: Vec<f32> = eaves.iter().copied().filter(|e| (2.2..=9.0).contains(e)).collect();
     if s.len() < 8 {
@@ -1657,7 +1508,6 @@ pub fn storey_cut(eaves: &[f32]) -> f32 {
     }
 }
 
-/// Storeys under an eave, with `cut` (see [`storey_cut`]) the line between one storey and two.
 pub fn storeys_from_eave_cut(eave_m: f32, cut: f32) -> u8 {
     if eave_m < cut {
         1
@@ -1666,7 +1516,6 @@ pub fn storeys_from_eave_cut(eave_m: f32, cut: f32) -> u8 {
     }
 }
 
-/// xorshift64* (seeded; RANSAC and nothing else).
 struct Rng(u64);
 impl Rng {
     fn new(seed: u64) -> Rng {
@@ -1694,15 +1543,12 @@ fn dist_boundary(p: Vec2, poly: &[Vec2]) -> f32 {
     (0..poly.len()).map(|i| dist_seg(p, poly[i], poly[(i + 1) % poly.len()])).fold(f32::MAX, f32::min)
 }
 
-/// Best shift (within `max_m`, 0.5 m steps) of a footprint onto the LiDAR roof mask: most roof cells inside,
-/// fewest in a 1 m ring outside, a small cost per metre moved. Returns (shift, inside share at that shift).
 pub fn register(g: &Grids, footprint: &[Vec2], max_m: f32) -> (Vec2, f32) {
     let k = (max_m / g.cell).round() as i64;
     let base = g.cells_in(footprint, Vec2::new(0.0, 0.0));
     if base.is_empty() {
         return (Vec2::new(0.0, 0.0), 0.0);
     }
-    // The ring: cells within 1 m outside the footprint.
     let inside: std::collections::BTreeSet<usize> = base.iter().copied().collect();
     let r = (1.0 / g.cell).round() as i64;
     let mut ring = std::collections::BTreeSet::new();
@@ -1739,9 +1585,6 @@ pub fn register(g: &Grids, footprint: &[Vec2], max_m: f32) -> (Vec2, f32) {
     (Vec2::new(best.1 as f32 * g.cell, best.2 as f32 * g.cell), best.3)
 }
 
-/// The shift (metres east, north) that best moves all `footprints` together onto the LiDAR roof mask,
-/// searched within `max_m` in 0.5 m steps. 3DEP clouds and OSM outlines often disagree by 1-3 m (datum
-/// realisation, tracing on leaning roofs); `cloud.translate(-shift)` puts the cloud in the footprints' frame.
 pub fn registration(g: &Grids, footprints: &[&[Vec2]], max_m: f32) -> Vec2 {
     let mut inside = vec![false; g.w * g.h];
     for fp in footprints {
@@ -1771,8 +1614,6 @@ pub fn registration(g: &Grids, footprints: &[&[Vec2]], max_m: f32) -> Vec2 {
             }
         }
     }
-    // A shift that covers less of the footprints with roof returns is not a better fit, only a ring with fewer
-    // eaves and unmapped neighbours (attached rows: Bordeaux's échoppes moved 1.4 m that way).
     let inside_share = |di: i64, dj: i64| base.iter().filter(|&&c| at(c, di, dj)).count() as f32 / base.len() as f32;
     if inside_share(best.1, best.2) < inside_share(0, 0) {
         return Vec2::new(0.0, 0.0);
@@ -1780,8 +1621,6 @@ pub fn registration(g: &Grids, footprints: &[&[Vec2]], max_m: f32) -> Vec2 {
     Vec2::new(best.1 as f32 * g.cell, best.2 as f32 * g.cell)
 }
 
-/// RANSAC planes: up to 6, 0.15 m threshold, 250 tries each, near-vertical planes (walls) rejected.
-/// Each plane: (plane, rms of its inliers, inlier count, 5th-percentile height of its inliers).
 fn ransac_planes(pts: &[(f64, f64, f64)], rng: &mut Rng) -> Vec<(RoofPlane, f64, usize, f32)> {
     let total = pts.len();
     let min_in = (total as f64 * 0.08).max(25.0) as usize;
@@ -1814,13 +1653,13 @@ fn ransac_planes(pts: &[(f64, f64, f64)], rng: &mut Rng) -> Vec<(RoofPlane, f64,
         }
         let Some(inl) = best.filter(|b| b.len() >= min_in) else { break };
         let q: Vec<(f64, f64, f64)> = inl.iter().map(|&i| pts[i]).collect();
-        let Some(((a, b, _), rms)) = fit_plane(&q) else { break };
+        let Some(((a, b, c), rms)) = fit_plane(&q) else { break };
         let slope = (a.hypot(b)).atan().to_degrees();
         let az = ((-a).atan2(-b).to_degrees() + 360.0) % 360.0;
         let mut zs: Vec<f32> = q.iter().map(|p| p.2 as f32).collect();
         zs.sort_by(|a, b| a.total_cmp(b));
         out.push((
-            RoofPlane { share: inl.len() as f32 / total as f32, slope_deg: slope as f32, azimuth_deg: az as f32 },
+            RoofPlane { share: inl.len() as f32 / total as f32, slope_deg: slope as f32, azimuth_deg: az as f32, coefficients: [a, b, c] },
             rms,
             inl.len(),
             pct(&zs, 0.05),
@@ -1836,7 +1675,6 @@ fn ang_diff(a: f32, b: f32) -> f32 {
     d.min(360.0 - d)
 }
 
-/// The reference's rules on the major planes (share >= 12 %).
 fn roof_shape(planes: &[RoofPlane]) -> RoofShape {
     let major: Vec<&RoofPlane> = planes.iter().filter(|p| p.share >= 0.12).collect();
     if major.is_empty() {
@@ -1858,6 +1696,12 @@ fn roof_shape(planes: &[RoofPlane]) -> RoofShape {
     if flat_share > 0.25 {
         return RoofShape::Complex;
     }
+    if azs.len() == 2 && ang_diff(azs[0], azs[1]) > 145.0 && planes.iter().filter(|p| p.share >= 0.08).map(|p| p.share).sum::<f32>() >= 0.8 && azs.iter().all(|a| {
+        let slopes: Vec<_> = planes.iter().filter(|p| p.share >= 0.08 && p.slope_deg >= 6.0 && ang_diff(p.azimuth_deg, *a) <= 35.0).map(|p| p.slope_deg).collect();
+        let low = slopes.iter().copied().fold(f32::INFINITY, f32::min);
+        let high = slopes.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        slopes.len() >= 2 && low < 45.0 && high > 45.0 && high - low >= 15.0
+    }) { return RoofShape::Gambrel; }
     match azs.len() {
         1 if cover > 0.6 => RoofShape::Skillion,
         2 if ang_diff(azs[0], azs[1]) > 145.0 => RoofShape::Gabled,
@@ -1866,9 +1710,65 @@ fn roof_shape(planes: &[RoofPlane]) -> RoofShape {
     }
 }
 
-/// Fit the roof over an OSM (or any) footprint in map metres. The footprint is first shifted (up to 2.5 m)
-/// onto the LiDAR roof mask, since OSM outlines are often 1-2 m off. `None` when fewer than 20 roof
-/// returns fall inside.
+fn roof_envelope(planes: &[RoofPlane], shape: RoofShape, footprint: &[Vec2], centre: Vec2, points: &[(f64, f64, f64)]) -> Option<(f32, f32)> {
+    if !matches!(shape, RoofShape::Gabled | RoofShape::Gambrel | RoofShape::Hipped | RoofShape::Skillion) { return None; }
+    let major: Vec<_> = planes.iter().filter(|p| p.share >= if shape == RoofShape::Gambrel { 0.08 } else { 0.12 }).collect();
+    if major.is_empty() || major.iter().map(|p| p.share).sum::<f32>() < 0.8 || major.iter().any(|p| p.slope_deg < 6.0) { return None; }
+    let height = |x: f64, y: f64| major.iter().map(|p| { let [a, b, c] = p.coefficients; a * x + b * y + c }).fold(f64::INFINITY, f64::min);
+    let mut residuals: Vec<_> = points.iter().map(|p| (height(p.0, p.1) - p.2).abs() as f32).collect();
+    residuals.sort_by(f32::total_cmp);
+    if pct(&residuals, 0.9) > 0.35 { return None; }
+    let poly: Vec<_> = footprint.iter().map(|p| Vec2::new(p.x - centre.x, p.y - centre.y)).collect();
+    let mut candidates = poly.clone();
+    for i in 0..major.len() {
+        for j in i + 1..major.len() {
+            let p = major[i].coefficients;
+            let q = major[j].coefficients;
+            let (a, b, c) = (p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+            for k in 0..poly.len() {
+                let (u, v) = (poly[k], poly[(k + 1) % poly.len()]);
+                let d0 = a * u.x as f64 + b * u.y as f64 + c;
+                let d1 = a * v.x as f64 + b * v.y as f64 + c;
+                if (d0 >= 0.0) != (d1 >= 0.0) {
+                    let t = (d0 / (d0 - d1)) as f32;
+                    candidates.push(Vec2::new(u.x + t * (v.x - u.x), u.y + t * (v.y - u.y)));
+                }
+            }
+            for r in major.iter().skip(j + 1) {
+                let (d, e, f) = (p[0] - r.coefficients[0], p[1] - r.coefficients[1], p[2] - r.coefficients[2]);
+                let det = a * e - b * d;
+                if det.abs() < 1e-6 { continue; }
+                let v = Vec2::new(((b * f - c * e) / det) as f32, ((c * d - a * f) / det) as f32);
+                if crate::scene::point_in_polygon(v, &poly) { candidates.push(v); }
+            }
+        }
+    }
+    let eave = poly.iter().map(|p| height(p.x as f64, p.y as f64) as f32).fold(f32::INFINITY, f32::min);
+    let ridge = candidates.iter().map(|p| height(p.x as f64, p.y as f64) as f32).fold(f32::NEG_INFINITY, f32::max);
+    (eave >= 1.0 && ridge > eave && ridge < 150.0 && ridge - eave <= 25.0).then_some((eave, ridge))
+}
+
+fn roof_boundary_support(planes: &[RoofPlane], footprint: &[Vec2], centre: Vec2, points: &[(f64, f64, f64)], eave: f32) -> (f32, f32) {
+    let major: Vec<_> = planes.iter().filter(|p| p.share >= 0.08).collect();
+    if major.is_empty() { return (0.0, 0.0); }
+    let height = |x: f64, y: f64| major.iter().map(|p| p.coefficients[0] * x + p.coefficients[1] * y + p.coefficients[2]).fold(f64::INFINITY, f64::min);
+    let supported: Vec<_> = points.iter().filter(|p| (height(p.0, p.1) - p.2).abs() <= 0.35).collect();
+    let (mut all, mut hit, mut low, mut low_hit) = (0, 0, 0, 0);
+    for i in 0..footprint.len() {
+        let (a, b) = (footprint[i], footprint[(i + 1) % footprint.len()]);
+        let n = (a.x - b.x).hypot(a.y - b.y).ceil().max(1.0) as usize;
+        for j in 0..n {
+            let t = (j as f32 + 0.5) / n as f32;
+            let (x, y) = ((a.x + (b.x - a.x) * t - centre.x) as f64, (a.y + (b.y - a.y) * t - centre.y) as f64);
+            let seen = supported.iter().any(|p| (p.0 - x).hypot(p.1 - y) <= 1.25);
+            all += 1;
+            hit += seen as usize;
+            if height(x, y) <= eave as f64 + 0.5 { low += 1; low_hit += seen as usize; }
+        }
+    }
+    (hit as f32 / all.max(1) as f32, low_hit as f32 / low.max(1) as f32)
+}
+
 pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> {
     if footprint.len() < 3 {
         return None;
@@ -1880,7 +1780,6 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
     if cells.is_empty() {
         return None;
     }
-    // Ground: DTM median over observed ground 1-3 m outside.
     let n = fp.len() as f32;
     let ctr = Vec2::new(fp.iter().map(|p| p.x).sum::<f32>() / n, fp.iter().map(|p| p.y).sum::<f32>() / n);
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
@@ -1908,8 +1807,8 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
             }
         }
     }
-    let ground_z = if ring.len() >= 4 { median(&mut ring)? } else { median(&mut inner_dtm)? };
-    // Roof returns: inside, 0.3 m in from the edge, raised, not vegetation; single returns unless classed building.
+    let ground_observed = ring.len() >= 4;
+    let ground_z = if ground_observed { median(&mut ring)? } else { median(&mut inner_dtm)? };
     let collect = |allow_veg: bool| {
         let mut pts: Vec<(f64, f64, f64)> = Vec::new();
         for &c in &cells {
@@ -1923,8 +1822,6 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
                 if h < 1.5 || p.class == class::GROUND || (veg_class && !allow_veg) {
                     continue;
                 }
-                // A low-density survey's classifier can put a whole roof in vegetation: then single returns 2-9 m up
-                // (a roof, not a canopy, which returns several) stand for it.
                 if allow_veg && veg_class && !(p.nret == 1 && (2.0..=9.0).contains(&h)) {
                     continue;
                 }
@@ -1947,7 +1844,6 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
     if pts.len() < 20 {
         return None;
     }
-    // Same roof, same answer: seed from the footprint's position, sample a fixed subset.
     let seed = ((ctr.x * 100.0).round() as i64 as u64).wrapping_mul(0x9E3779B97F4A7C15) ^ ((ctr.y * 100.0).round() as i64 as u64);
     let mut rng = Rng::new(seed);
     let mut sample = pts.clone();
@@ -1960,21 +1856,19 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
     }
     let planes = ransac_planes(&sample, &mut rng);
     let mut shape = roof_shape(&planes.iter().map(|p| p.0).collect::<Vec<_>>());
-    let mut major: Vec<(RoofPlane, f64, usize, f32)> = planes.iter().copied().filter(|p| p.0.share >= 0.12).collect();
+    let mut major: Vec<(RoofPlane, f64, usize, f32)> = planes.iter().copied().filter(|p| p.0.share >= if shape == RoofShape::Gambrel { 0.08 } else { 0.12 }).collect();
     major.sort_by(|a, b| b.0.share.total_cmp(&a.0.share));
+    let envelope = roof_envelope(&planes.iter().map(|p| p.0).collect::<Vec<_>>(), shape, &fp, ctr, &pts);
+    if shape == RoofShape::Gambrel && envelope.is_none() { shape = RoofShape::Complex; }
     let mut hs: Vec<f32> = pts.iter().map(|p| p.2 as f32).collect();
     hs.sort_by(|a, b| a.total_cmp(b));
     let (p10, p95, p98) = (pct(&hs, 0.10), pct(&hs, 0.95), pct(&hs, 0.98));
-    // Eave: the low edge of the largest sloped plane (porches, wings and dormers are other planes), else
-    // the 10th percentile; a flat roof's eave is its top.
-    // A flat roof's top is its 95th percentile, unless on a small roof that stands 1.5 m or more over the median: then
-    // it holds the eaves or branches of what is next to it (Bern: 2.5 m garages read 7 m), and the median is the roof.
     let flat_top = if small && p95 - pct(&hs, 0.5) > 1.5 { pct(&hs, 0.5) } else { p95 };
-    let mut eave = match (shape, major.iter().find(|p| p.0.slope_deg >= 6.0)) {
+    let mut eave = envelope.map_or_else(|| match (shape, major.iter().find(|p| p.0.slope_deg >= 6.0)) {
         (RoofShape::Flat, _) => flat_top,
         (_, Some(p)) => p.3.max(p10),
         _ => p10,
-    };
+    }, |e| e.0);
     let half_width = {
         let mut best = f32::MAX;
         for i in 0..fp.len() {
@@ -1990,27 +1884,19 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
         }
         best
     };
-    // A ground-floor skirt or porch roof round a two-storey house: the outer 1-1.5 m sits at one storey and everything
-    // further in a storey higher. The main roof's eave is where it starts, 1.5 m in.
     let mut wing_eave = None;
     let mut wing_share = 0.0f32;
-    if shape != RoofShape::Flat {
+    if shape != RoofShape::Flat && envelope.is_none() {
         let mut inner: Vec<f32> = pts
             .iter()
             .filter(|p| dist_boundary(Vec2::new(ctr.x + p.0 as f32, ctr.y + p.1 as f32), &fp) >= 1.5)
             .map(|p| p.2 as f32)
             .collect();
         inner.sort_by(|a, b| a.total_cmp(b));
-        // Or a lower wing (a garage, a covered patio) under the same footprint: when most of the roof stands more than
-        // a storey above that eave, the main roof's eave is the lowest of it.
         let mut high: Vec<f32> = hs.iter().copied().filter(|h| *h > eave + 2.0).collect();
         high.sort_by(|a, b| a.total_cmp(b));
-        // A flat low wing beside a taller main roof splits the returns in two clusters with a gap between (a sloped or
-        // hipped one-storey roof spreads them smoothly from eave to ridge): a jump of 1.5 m or more between neighbouring
-        // deciles, with at least 30 % above it.
         let deciles: Vec<f32> = (1..=9).map(|k| pct(&hs, k as f32 / 10.0)).collect();
         let low_flat = deciles.windows(2).enumerate().any(|(k, w)| w[1] - w[0] >= 1.5 && k + 1 <= 7);
-        // The upper part must be a roof (a band a few metres deep), not branches over the house.
         let roof_band = high.len() >= 20 && pct(&high, 0.90) - pct(&high, 0.10) <= 3.0 && pct(&high, 0.90) <= eave + 7.0;
         let two_parts = low_flat && roof_band && high.len() as f32 >= 0.3 * hs.len() as f32;
         if two_parts {
@@ -2026,10 +1912,7 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
             }
         }
     }
-    // Ridge: the 90th percentile (a branch or a chimney classed building tops the 98th), at most a 35-degree roof
-    // over half the footprint's narrow side above the eave.
-    let ridge = if shape == RoofShape::Flat { if flat_top < p95 { eave } else { p98.max(eave) } } else { {
-        // Capped above the upper roof's eave on a two-part roof.
+    let ridge = if let Some((_, ridge)) = envelope { ridge } else if shape == RoofShape::Flat { if flat_top < p95 { eave } else { p98.max(eave) } } else { {
         let base = wing_eave.unwrap_or(eave).max(eave);
         pct(&hs, 0.90).min(base + 0.7 * half_width.max(1.0)).max(eave)
     } };
@@ -2038,7 +1921,6 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
     let (ridge_dir, ridge_az) = match (shape, main_sloped) {
         (RoofShape::Flat, _) | (_, None) => (None, None),
         (_, Some(p)) => {
-            // Ridge runs across the downhill bearing.
             let a = (p.0.azimuth_deg + 90.0).rem_euclid(180.0);
             let d = Vec2::new(a.to_radians().sin(), a.to_radians().cos());
             (Some(d), Some(a))
@@ -2047,12 +1929,8 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
     let in_major: usize = major.iter().map(|p| p.2).sum();
     let rms =
         if in_major > 0 { (major.iter().map(|p| p.1 * p.1 * p.2 as f64).sum::<f64>() / in_major as f64).sqrt() as f32 } else { f32::NAN };
-    // A hipped roof's end triangles are often too small to come out as planes, so two opposite planes read as a
-    // gable. On a gable the ridge runs to the end walls; on a hip the ends come down to the eave (Fresno: 3 of 7
-    // hipped roofs read gabled).
-    if shape == RoofShape::Gabled {
+    if matches!(shape, RoofShape::Gabled | RoofShape::Gambrel) {
         if let Some(d) = ridge_dir {
-            // On a two-part roof, the upper roof alone (a garage wing below is one end of the whole outline).
             let base = wing_eave.unwrap_or(eave);
             let upper: Vec<&(f64, f64, f64)> = pts.iter().filter(|p| wing_eave.is_none() || p.2 as f32 >= base - 0.3).collect();
             let along: Vec<f32> = upper.iter().map(|p| p.0 as f32 * d.x + p.1 as f32 * d.y).collect();
@@ -2066,7 +1944,12 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
             }
         }
     }
+    let support = roof_boundary_support(&major.iter().map(|p| p.0).collect::<Vec<_>>(), &fp, ctr, &pts, eave);
     Some(RoofFit {
+        plane_envelope: envelope.is_some(),
+        boundary_support: support.0,
+        eave_support: support.1,
+        ground_observed,
         wing_eave_m: wing_eave,
         wing_share,
         shape,
@@ -2086,7 +1969,6 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
     })
 }
 
-// ------------------------------------------------------------------------------------------------ trees
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TreeTop {
@@ -2095,7 +1977,6 @@ pub struct TreeTop {
     pub crown_radius_m: f32,
 }
 
-/// Mask of cells inside (or within `pad` m of) any of `polys`.
 fn poly_mask(g: &Grids, polys: &[&[Vec2]], pad: usize) -> Vec<bool> {
     let mut m = vec![false; g.w * g.h];
     for p in polys {
@@ -2138,9 +2019,6 @@ fn gauss_blur(v: &[f32], w: usize, h: usize, sigma_cells: f32) -> Vec<f32> {
     out
 }
 
-/// Tree tops: maxima of the smoothed canopy height model (vegetation nDSM, not on roofs or within 1 m
-/// of `buildings`), at least 3 m tall and 2.5 m apart; crown = the cells that climb to it.
-/// Only tops inside the map square are returned.
 pub fn trees(g: &Grids, buildings: &[&[Vec2]]) -> Vec<TreeTop> {
     let (w, h) = (g.w, g.h);
     let n = w * h;
@@ -2172,7 +2050,6 @@ pub fn trees(g: &Grids, buildings: &[&[Vec2]]) -> Vec<TreeTop> {
                     continue;
                 }
                 let d = b as usize * w + a as usize;
-                // Ties go to the lower index, so a plateau yields one top.
                 if sm[d] > sm[c] || (sm[d] == sm[c] && d < c) {
                     top = false;
                     break 'scan;
@@ -2183,11 +2060,26 @@ pub fn trees(g: &Grids, buildings: &[&[Vec2]]) -> Vec<TreeTop> {
             peaks.push(c);
         }
     }
-    // Crowns: every canopy cell climbs (steepest 8-neighbour ascent on the smoothed CHM) to a maximum;
-    // maxima that are not tops join the nearest top within 3 m.
+    let canopy: Vec<bool> = (0..n)
+        .map(|c| {
+            if chm[c] >= 1.5 {
+                return true;
+            }
+            if excl[c] || sm[c] < 1.5 {
+                return false;
+            }
+            let (i, j) = (c % w, c / w);
+            let mut hits = 0usize;
+            if i > 0 && chm[c - 1] >= 1.5 { hits += 1; }
+            if i + 1 < w && chm[c + 1] >= 1.5 { hits += 1; }
+            if j > 0 && chm[c - w] >= 1.5 { hits += 1; }
+            if j + 1 < h && chm[c + w] >= 1.5 { hits += 1; }
+            hits >= 2
+        })
+        .collect();
     let mut up = vec![usize::MAX; n];
     for c in 0..n {
-        if chm[c] < 1.5 {
+        if !canopy[c] {
             continue;
         }
         let (i, j) = ((c % w) as i64, (c / w) as i64);
@@ -2198,7 +2090,7 @@ pub fn trees(g: &Grids, buildings: &[&[Vec2]]) -> Vec<TreeTop> {
                 continue;
             }
             let d = b as usize * w + a as usize;
-            if chm[d] >= 1.5 && sm[d] > sm[best] {
+            if canopy[d] && sm[d] > sm[best] {
                 best = d;
             }
         }
@@ -2229,7 +2121,7 @@ pub fn trees(g: &Grids, buildings: &[&[Vec2]]) -> Vec<TreeTop> {
                     let q = g.centre(pc);
                     (k, (q.x - p.x).hypot(q.y - p.y))
                 })
-                .filter(|&(_, d)| d <= 3.0)
+                .filter(|&(_, d)| d <= 3.5)
                 .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
                 .map(|(k, _)| k)
         });
@@ -2246,7 +2138,6 @@ pub fn trees(g: &Grids, buildings: &[&[Vec2]]) -> Vec<TreeTop> {
             if pos.x < 0.0 || pos.y < 0.0 || pos.x >= size || pos.y >= size {
                 return None;
             }
-            // Height: the highest canopy cell within 1 m of the top.
             let (i, j) = ((c % w) as i64, (c / w) as i64);
             let mut hm = chm[c];
             for dj in -2..=2i64 {
@@ -2263,15 +2154,10 @@ pub fn trees(g: &Grids, buildings: &[&[Vec2]]) -> Vec<TreeTop> {
         .collect()
 }
 
-// ------------------------------------------------------------------------------------------------ fences
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct FenceLine {
-    /// End points (a straight run), map metres.
     pub points: Vec<Vec2>,
-    /// Top above ground (90th percentile of its returns), metres.
     pub height_m: f32,
-    /// A hedge: a dense band of vegetation 0.6-3 m wide, rather than a thin fence or wall.
     pub hedge: bool,
 }
 
@@ -2282,6 +2168,46 @@ impl FenceLine {
 }
 
 pub const FENCE_LOW_M: f32 = 0.6;
+pub const EAVE_LIKE_M: f32 = 2.2;
+
+fn along_wall(s: &Seg, buildings: &[&[Vec2]]) -> bool {
+    let sl = (s.b.x - s.a.x).hypot(s.b.y - s.a.y).max(1e-3);
+    let su = Vec2::new((s.b.x - s.a.x) / sl, (s.b.y - s.a.y) / sl);
+    let mut spans: Vec<(f32, f32)> = Vec::new();
+    for poly in buildings {
+        for i in 0..poly.len() {
+            let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
+            let el = (q.x - p.x).hypot(q.y - p.y);
+            if el < 1.5 {
+                continue;
+            }
+            let eu = Vec2::new((q.x - p.x) / el, (q.y - p.y) / el);
+            if (su.x * eu.x + su.y * eu.y).abs() < 0.978 {
+                continue;
+            }
+            let en = Vec2::new(-eu.y, eu.x);
+            let off = |v: Vec2| ((v.x - p.x) * en.x + (v.y - p.y) * en.y).abs();
+            if off(s.a).max(off(s.b)) > 1.6 {
+                continue;
+            }
+            let r = |v: Vec2| (v.x - s.a.x) * su.x + (v.y - s.a.y) * su.y;
+            let (r0, r1) = (r(p).min(r(q)).max(0.0), r(p).max(r(q)).min(sl));
+            if r1 > r0 {
+                spans.push((r0, r1));
+            }
+        }
+    }
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut covered, mut end) = (0.0f32, 0.0f32);
+    for (a, b) in spans {
+        let a = a.max(end);
+        if b > a {
+            covered += b - a;
+            end = b;
+        }
+    }
+    covered >= 0.6 * sl
+}
 pub const FENCE_HIGH_M: f32 = 2.6;
 
 #[derive(Clone, Copy, Debug)]
@@ -2299,7 +2225,6 @@ struct Seg {
     hedge: bool,
 }
 
-/// Band points in a 1 m bucket grid for neighbourhood queries.
 struct Buckets {
     w: usize,
     h: usize,
@@ -2337,7 +2262,6 @@ impl Buckets {
         }
         Buckets { w, h, ox, start, idx }
     }
-    /// Indices of points within the box [x0, x1] x [y0, y1], in index order.
     fn in_box(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<u32> {
         let i0 = ((x0 - self.ox).floor().max(0.0) as usize).min(self.w - 1);
         let i1 = ((x1 - self.ox).floor().max(0.0) as usize).min(self.w - 1);
@@ -2355,10 +2279,6 @@ impl Buckets {
     }
 }
 
-/// Judge a candidate run from `a` to `b` against every band point around it: a fence is thin (returns within
-/// 0.3 m of the line, few 0.4-1.2 m to the side), alone (most returns within 1.5 m are on the line), continuous
-/// and level-topped, more strictly under canopy; a hedge is a continuous band 0.6-3 m wide along the line, with
-/// open ground beyond, at least 30 % split pulses, its own top 0.6-3.5 m up and no canopy over it.
 fn judge(a: Vec2, b: Vec2, pts: &[BandPt], bk: &Buckets, per_m: f32, g: &Grids) -> Option<Seg> {
     let l = (b.x - a.x).hypot(b.y - a.y);
     if l < 2.0 {
@@ -2369,13 +2289,11 @@ fn judge(a: Vec2, b: Vec2, pts: &[BandPt], bk: &Buckets, per_m: f32, g: &Grids) 
     let ids = bk.in_box(a.x.min(b.x) - 2.7, a.y.min(b.y) - 2.7, a.x.max(b.x) + 2.7, a.y.max(b.y) + 2.7);
     let bin = if per_m >= 2.0 { 0.5 } else { 1.0 };
     let nb = ((l / bin).ceil() as usize).max(1);
-    // Per bin along the line: top of the core returns, and whether the wide band has returns.
     let mut core_top = vec![f32::NAN; nb];
     let mut wide_bins = vec![false; nb];
     let (mut core, mut flank, mut outer, mut wide, mut wide_veg) = (0u32, 0u32, 0u32, 0u32, 0u32);
     let mut core_h = Vec::new();
     let mut wide_h = Vec::new();
-    // Second moments of the wide band (along, signed across) for its principal direction and width.
     let mut across: Vec<f32> = Vec::new();
     let (mut st, mut ss, mut stt, mut sts, mut sss) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
     for &k in &ids {
@@ -2424,7 +2342,6 @@ fn judge(a: Vec2, b: Vec2, pts: &[BandPt], bk: &Buckets, per_m: f32, g: &Grids) 
     let flank_d = flank as f32 / 1.6;
     let outer_d = outer as f32 / 2.0;
     let thin = core_d / (core_d + flank_d).max(1e-6);
-    // The surface along the line: a hedge is its own top (0.6-3.5 m); canopy means tree cover over it.
     let ns = (l / 0.5).ceil() as usize + 1;
     let (mut low_top, mut canopy) = (0, 0);
     for k in 0..ns {
@@ -2442,8 +2359,6 @@ fn judge(a: Vec2, b: Vec2, pts: &[BandPt], bk: &Buckets, per_m: f32, g: &Grids) 
         v.sort_by(|a, b| a.total_cmp(b));
         pct(v, 0.9)
     };
-    // A fence stands alone: most returns within 1.5 m of the line are within 0.3 m of it. Under canopy,
-    // saplings and branches make chance lines, so ask more there.
     let alone = core as f32 / wide.max(1) as f32;
     let under = canopy > 0.5;
     let fence = core as f32 >= per_m * l
@@ -2451,17 +2366,13 @@ fn judge(a: Vec2, b: Vec2, pts: &[BandPt], bk: &Buckets, per_m: f32, g: &Grids) 
         && alone >= if under { 0.75 } else { 0.6 }
         && cont >= if under { 0.9 } else { 0.75 }
         && top_sd <= if under { 0.2 } else { 0.3 };
-    // A wall or fence with shrubs planted against it: the shrubs spoil "thin" and "alone", but the line itself is
-    // unbroken with a level top (a hedge mass is wider than 0.6 thin allows).
     let fence = fence || (g.density >= 6.0 && l >= 8.0 && canopy <= 0.1 && core as f32 >= per_m * l && thin >= 0.6 && cont >= 0.9 && top_sd <= 0.2);
     let wide_cont = wide_bins.iter().filter(|&&v| v).count() as f32 / nb as f32;
-    // The band must run along the line (its principal axis within 10 degrees) and be 0.6-3 m wide.
     let m = across.len().max(1) as f32;
     let (vt, vs, cts) = (stt / m - (st / m).powi(2), sss / m - (ss / m).powi(2), sts / m - (st / m) * (ss / m));
     let axis_deg = (0.5 * (2.0 * cts).atan2(vt - vs)).to_degrees().abs();
     across.sort_by(|a, b| a.total_cmp(b));
     let width = if across.len() >= 10 { pct(&across, 0.9) - pct(&across, 0.1) } else { 0.0 };
-    // Leaves and twigs split pulses; car roofs and walls do not.
     let veg_share = wide_veg as f32 / wide.max(1) as f32;
     let hedge = !fence
         && veg_share >= 0.3
@@ -2473,8 +2384,6 @@ fn judge(a: Vec2, b: Vec2, pts: &[BandPt], bk: &Buckets, per_m: f32, g: &Grids) 
         && wide_cont >= 0.85
         && low_top >= 0.75
         && canopy <= 0.1;
-    // Where the survey classes vegetation, a line whose returns are mostly vegetation is a hedge, however trim (a
-    // clipped hedge is as thin and level as boards: Bern, 30 of 35 bounded lot lines hedges, read as boards).
     let classed_hedge = g.veg_classed && (fence || hedge) && g.veg_share_along(a, b, 0.5).is_some_and(|v| v >= 0.5);
     if fence && !classed_hedge {
         return Some(Seg { a, b, height: p90(&mut core_h), hedge: false });
@@ -2486,7 +2395,6 @@ fn judge(a: Vec2, b: Vec2, pts: &[BandPt], bk: &Buckets, per_m: f32, g: &Grids) 
     None
 }
 
-/// Share of `s`'s length that runs along `t` (within `off` m and `deg` degrees).
 fn along_share(s: &Seg, t: &Seg, off: f32, deg: f32) -> f32 {
     let ls = (s.b.x - s.a.x).hypot(s.b.y - s.a.y);
     let lt = (t.b.x - t.a.x).hypot(t.b.y - t.a.y);
@@ -2513,7 +2421,6 @@ fn along_share(s: &Seg, t: &Seg, off: f32, deg: f32) -> f32 {
     k as f32 / (n + 1) as f32
 }
 
-/// Join pieces that continue or duplicate each other (<= 10 degrees, <= 0.5 m off the line (hedges 1 m), <= 1.5 m gap).
 fn merge_collinear(mut segs: Vec<Seg>) -> Vec<Seg> {
     let len = |s: &Seg| (s.b.x - s.a.x).hypot(s.b.y - s.a.y);
     segs.sort_by(|x, y| len(y).total_cmp(&len(x)).then(x.a.x.total_cmp(&y.a.x)).then(x.a.y.total_cmp(&y.a.y)));
@@ -2569,10 +2476,6 @@ fn merge_collinear(mut segs: Vec<Seg>) -> Vec<Seg> {
     out
 }
 
-/// Fences, walls and hedges: returns 0.6-2.6 m above ground (any return: fences show through canopy), away
-/// from roofs and `buildings`, found as straight runs by a Hough transform on 12 m tiles (6 m apart), each
-/// judged thin and alone (fence) or a bounded band of split pulses with no canopy over it (hedge), then merged
-/// along their lines; repeats of a longer run are dropped. Runs >= 3 m whose middle is inside the square.
 pub fn fences(cloud: &Cloud, g: &Grids, buildings: &[&[Vec2]]) -> Vec<FenceLine> {
     let excl = {
         let mut m = poly_mask(g, buildings, 1);
@@ -2592,15 +2495,11 @@ pub fn fences(cloud: &Cloud, g: &Grids, buildings: &[&[Vec2]]) -> Vec<FenceLine>
         if excl[c] {
             continue;
         }
-        // 3DEP classes 3/4/5 are height bands of everything that is neither ground nor roof (fences included),
-        // so vegetation is judged from the pulse: several returns.
         let veg = p.nret > 1;
         pts.push(BandPt { p: Vec2::new(p.x, p.y), hag: h, veg });
     }
     let side = g.w as f32 * g.cell;
     let bk = Buckets::new(&pts, g.ox, side);
-    // Returns per metre a fence must show: a fence face catches roughly a 0.15 m strip of the pulse density
-    // (1.3/m on the thinned Massachusetts fixtures at 8.7 returns/m2, 0.8/m on Bay View's 5/m2).
     let per_m = (g.density * 0.15).clamp(0.8, 4.0);
     let tile = 12.0f32;
     let stride = 6.0f32;
@@ -2665,7 +2564,6 @@ pub fn fences(cloud: &Cloud, g: &Grids, buildings: &[&[Vec2]]) -> Vec<FenceLine>
                     ((p.x - ctr.x) * n.x + (p.y - ctr.y) * n.y - rho).abs() < tol
                 };
                 let inl: Vec<u32> = local.iter().copied().filter(|&k| near(k, n0, rho, 0.3)).collect();
-                // Refine the line by total least squares on its inliers.
                 let m = inl.len() as f32;
                 let (mx, my) = inl.iter().fold((0.0, 0.0), |a, &k| (a.0 + pts[k as usize].p.x - ctr.x, a.1 + pts[k as usize].p.y - ctr.y));
                 let (mx, my) = (mx / m, my / m);
@@ -2700,7 +2598,6 @@ pub fn fences(cloud: &Cloud, g: &Grids, buildings: &[&[Vec2]]) -> Vec<FenceLine>
                         s = i;
                     }
                 }
-                // Take the line's points out of the tile whether or not it made a fence.
                 let mut gone: Vec<u32> = inl;
                 gone.extend(on);
                 gone.sort_unstable();
@@ -2713,7 +2610,6 @@ pub fn fences(cloud: &Cloud, g: &Grids, buildings: &[&[Vec2]]) -> Vec<FenceLine>
         }
     }
     let size = side - 2.0 * BUFFER_M as f32;
-    // Merge, then drop runs that mostly repeat a longer kept one (a fan of lines through one hedge).
     let mut merged = merge_collinear(segs);
     let len = |s: &Seg| (s.b.x - s.a.x).hypot(s.b.y - s.a.y);
     merged.sort_by(|x, y| len(y).total_cmp(&len(x)).then(x.a.x.total_cmp(&y.a.x)).then(x.a.y.total_cmp(&y.a.y)));
@@ -2729,6 +2625,7 @@ pub fn fences(cloud: &Cloud, g: &Grids, buildings: &[&[Vec2]]) -> Vec<FenceLine>
     let mut out: Vec<FenceLine> = merged
         .into_iter()
         .filter(|s| s.hedge || !hedges.iter().any(|h| along_share(s, h, 1.0, 15.0) > 0.5))
+        .filter(|s| s.hedge || s.height < EAVE_LIKE_M || !along_wall(s, buildings))
         .filter(|s| (s.b.x - s.a.x).hypot(s.b.y - s.a.y) >= 3.0)
         .filter(|s| {
             let m = Vec2::new((s.a.x + s.b.x) / 2.0, (s.a.y + s.b.y) / 2.0);
@@ -2740,4 +2637,69 @@ pub fn fences(cloud: &Cloud, g: &Grids, buildings: &[&[Vec2]]) -> Vec<FenceLine>
         a.points[0].x.total_cmp(&b.points[0].x).then(a.points[0].y.total_cmp(&b.points[0].y)).then(a.points[1].x.total_cmp(&b.points[1].x))
     });
     out
+}
+
+#[cfg(test)]
+mod roof_tests {
+    use super::*;
+
+    fn fitted(kind: usize, slope: f32) -> RoofFit {
+        fitted_with_inset(kind, slope, 0.0)
+    }
+
+    fn fitted_with_inset(kind: usize, slope: f32, inset: f32) -> RoofFit {
+        let footprint = vec![Vec2::new(10.0, 10.0), Vec2::new(26.0, 10.0), Vec2::new(26.0, 30.0), Vec2::new(10.0, 30.0)];
+        let mut points = Vec::new();
+        for y in 0..80 {
+            for x in 0..80 {
+                let (x, y) = ((x as f32 + 0.5) * 0.5, (y as f32 + 0.5) * 0.5);
+                points.push(Point { x, y, z: 100.0, class: class::GROUND, ret: 1, nret: 1 });
+                if crate::scene::point_in_polygon(Vec2::new(x, y), &footprint) && dist_boundary(Vec2::new(x, y), &footprint) >= inset {
+                    let height = match kind {
+                        0 => 6.0,
+                        1 => 3.0 + (8.0 - (x - 18.0).abs()) * slope,
+                        2 => 3.0 + (8.0 - (x - 18.0).abs()).min(10.0 - (y - 20.0).abs()) * slope,
+                        4 => { let d = 8.0 - (x - 18.0).abs(); 3.0 + d.min(2.0) * 1.8 + (d - 2.0).max(0.0) * 0.45 },
+                        _ => 3.0 + (x - 10.0) * slope,
+                    };
+                    points.push(Point { x, y, z: 100.0 + height, class: class::BUILDING, ret: 1, nret: 1 });
+                }
+            }
+        }
+        let cloud = Cloud { raw_points: points.len() as u64, points, size: 40.0, work_unit: String::new(), year: 2022, date: String::new(), raster: false };
+        let grid = Grids::new(&cloud);
+        roof_of(&cloud, &grid, &footprint).unwrap()
+    }
+
+    #[test]
+    fn physical_roof_dimensions_preserve_eaves_and_steep_ridges() {
+        let mut max_error = 0.0f32;
+        for (kind, slope) in [(0, 0.0), (1, 0.35), (1, 0.8), (1, 1.2), (2, 0.8), (3, 0.4)] {
+            let fit = fitted(kind, slope);
+            let (eave, ridge) = if kind == 0 { (6.0, 6.0) } else { (3.0, 3.0 + if kind == 3 { 16.0 } else { 8.0 } * slope) };
+            println!("kind={kind} slope={slope} expected={eave:.2}/{ridge:.2} fit={:.2}/{:.2} shape={:?}", fit.eave_m, fit.ridge_m, fit.shape);
+            max_error = max_error.max((fit.eave_m - eave).abs()).max((fit.ridge_m - ridge).abs());
+        }
+        assert!(max_error < 0.6, "max physical height error {max_error}");
+    }
+
+    #[test]
+    fn two_pitch_roof_requires_opposed_supported_envelope() {
+        let fit = fitted(4, 0.0);
+        assert_eq!(fit.shape, RoofShape::Gambrel, "{:?}", fit.planes);
+        assert!(fit.plane_envelope);
+        assert!((fit.eave_m - 3.0).abs() < 0.6 && (fit.ridge_m - 9.3).abs() < 0.6);
+        assert_eq!(fitted(1, 0.8).shape, RoofShape::Gabled);
+    }
+
+    #[test]
+    fn upper_planes_do_not_establish_observed_eave_support() {
+        let complete = fitted(1, 0.8);
+        let partial = fitted_with_inset(1, 0.8, 2.0);
+        assert!(complete.plane_envelope && partial.plane_envelope);
+        assert!((complete.ridge_m - partial.ridge_m).abs() < 0.2);
+        assert!(complete.eave_support > 0.8 && complete.boundary_support > 0.8);
+        assert!(partial.eave_support < 0.2 && partial.boundary_support < 0.2);
+    }
+
 }

@@ -1,6 +1,3 @@
-//! Street furniture a city records: street lights and fire hydrants from keyless municipal ArcGIS point layers.
-//! Where a layer covers the place, its points stand in for the generated ones of that kind (the generator only
-//! guesses spacing; the city knows where each one is).
 
 use crate::json::{self, Json};
 use crate::net;
@@ -11,12 +8,9 @@ use std::path::Path;
 pub struct PointLayer {
     pub id: &'static str,
     pub title: &'static str,
-    /// (south, west, north, east) the city covers.
     pub covers: (f64, f64, f64, f64),
-    /// FeatureServer or MapServer layer URL (without `/query`), or an Opendatasoft dataset URL (without `/records`).
     pub url: &'static str,
     pub kind: PropKind,
-    /// An Opendatasoft dataset (Explore API v2.1) with its point field, instead of an ArcGIS layer.
     pub ods_point_field: Option<&'static str>,
 }
 
@@ -51,7 +45,6 @@ pub fn layers_for(lat: f64, lon: f64) -> Vec<&'static PointLayer> {
     LAYERS.iter().filter(|l| (l.covers.0..=l.covers.2).contains(&lat) && (l.covers.1..=l.covers.3).contains(&lon)).collect()
 }
 
-/// The layer's points inside `bbox` (south, west, north, east). Cached; only geometry is asked for.
 pub fn fetch_cached(l: &PointLayer, (s, w, n, e): (f64, f64, f64, f64), cache_dir: &Path) -> Result<Vec<LatLon>, String> {
     let path = cache_dir.join(format!("points_{}_{s:.5}_{w:.5}_{n:.5}_{e:.5}.json", l.id));
     if let Some(field) = l.ods_point_field {
@@ -74,7 +67,6 @@ pub fn fetch_cached(l: &PointLayer, (s, w, n, e): (f64, f64, f64, f64), cache_di
         .collect())
 }
 
-/// An Opendatasoft dataset's points in the box: pages of 100, saved as one JSON array of [lat, lon].
 fn fetch_ods(l: &PointLayer, field: &str, (s, w, n, e): (f64, f64, f64, f64), path: &Path) -> Result<Vec<LatLon>, String> {
     let bytes = net::cached(path, || {
         let mut pts: Vec<String> = Vec::new();

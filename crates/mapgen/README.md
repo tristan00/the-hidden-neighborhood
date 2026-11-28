@@ -15,10 +15,17 @@ passages use no randomness. Iteration is in index order, with no hash maps. Anot
 mapgen AREA.json [--seed N] [--png OUT.png]
 mapgen week AREA.json [--seed N] [--when "YYYY-MM-DD HH:MM"] [--residents N] [--garden]
 mapgen audit AREA.json... [--seeds N]
+mapgen probe AREA.json X,Y [X,Y ...] [--r R] [--seed N]
+mapgen props AREA.json [KIND]
 ```
 
 - The first form prints the counts of what the map holds, the time taken and the hash. `--png` writes a top-down
   preview (2 px per metre, north up; `png.rs`). The default seed is `DEFAULT_SEED` (`0x5EED_0001`).
+- `probe` says what each layer put at each point (map metres; the client's F4 mark gives them): the description's
+  property there (lot size and sides, buildings, yard features, barriers) and the ground; the map's areas, lots,
+  buildings, fences (with where they came from), yard objects and props within `R` m (default 12); and the town
+  plan's property and household for the home there (its share, doors, things). For looking into a reported problem.
+- `props` lists every prop on the map (`Hydrant 12.30 44.10`), or those of one kind.
 - `week` also runs phase 2 and prints its report: the calendar and daylight, the homes and the census row their
   households are drawn from, what was added, the cars and where they are kept, the first 12 households person by
   person (role, car, what they do at the start), and the totals. Defaults: `--when "2026-05-16 14:00"` (local clock
@@ -87,9 +94,10 @@ Results on the five stored novel places (Zeist, Winterthur, Lexington, Paderborn
 - `stores::apply_hours(&mut MapData, day, minute)`: opens the front doors of stores open then and shuts the others.
   Call it before building the traversal world.
 
-**Callers.** `crates/place` is the glue: `place::at(lat, lon, size, seed, cache)` reads or makes the stored
-description (`area_describer::describe_cached`), then calls `gamify_area`; `in_box`, `load` (`test-map`, presets) and
-`map_for_log` build on it. The client and replay use `place`; the describer and mapgen never call each other.
+**Callers.** `crates/place` is the glue: `place::at(lat, lon, size, seed)` reads the stored description
+(`area_describer::store()`), an error if the square was never described, then calls `gamify_area`; `in_box`, `load`
+(`test-map`, presets) and `map_for_log` build on it. Only the menu describes a new square, as its own step
+(`place::describe_if_new`). The client and replay use `place`; the describer and mapgen never call each other.
 
 ## Stage order of `gamify_area`
 
@@ -104,7 +112,7 @@ Each step works on what the previous ones left. Fence cuts come before openings,
 | 5 | A drive for every garage (the fill's back garages too) | `lots.rs` |
 | 6 | Fence cleanup: fences inside hedges, across driveways, through buildings, across carriageways | `fill.rs` |
 | 7 | Front boundaries with garden gates; measured lot sides the fill left | `lots.rs`, `fill.rs` |
-| 8 | Passages through sealed blocks, then a way in to every sealed house; fence holes they left closed | `passages.rs`, `fill.rs` |
+| 8 | Passages through sealed blocks, then a way in to every sealed house; fence holes they left closed; fence ends put onto the fence or wall they stop short of | `passages.rs`, `fill.rs` |
 | 9 | Dumpsters behind stores | `stores.rs` |
 | 10 | Fence openings, garden entrances, drainpipes, tree records, roof links | `features.rs` |
 | 11 | Palms; parked cars, bay windows, foundation planting, street furniture, mapped signage | `lots.rs`, `parking.rs`, `bays.rs`, `planting.rs`, `street_furniture.rs`, `signage.rs` |
@@ -116,14 +124,18 @@ Each step works on what the previous ones left. Fence cuts come before openings,
 - Streets become roads, alleys, paths and railways with their widths, verge, sidewalk, lighting, paving and deck.
   Ground becomes map areas (`garden` is `AreaKind::Yard`). Businesses become `Store`s, with the category's default
   hours where none are recorded. Pools and hot tubs also add a `Water` area (blocks walking, holds water).
+- A barrier listed twice on a shared line is imported once. Observed yard features retain their kind, footprint and
+  supplied height, including front decks and features outside registered properties.
 - Surveyed lots come first; map lot `i` is property `i` in that order. A lot takes its storeys and year from its
   main building.
 - A value the area gives always wins. For a missing one, `priors.rs` gives the regional habit:
   - **Height:** storeys x 3 + 1 m, else a value per kind (house 7 m, terrace 9 m, flats 15 m, shed 2.5 m).
   - **Walls:** houses and terraces draw from the region's brick/wood/render/stone mix, picked per footprint by a
     position hash (for example: the US South mostly brick, New England siding, California render, Britain brick,
-    the Netherlands brick, the rest of Europe render). Flats follow the houses, except in the US, where they are
-    brick. Other kinds take their default wall.
+    the Netherlands brick, the rest of Europe render). Where render is half the mix or more (California, the
+    Southwest, Florida, southern Europe) flats, restaurants, schools, garages and other buildings are rendered too;
+    elsewhere in the US flats are brick where brick is a quarter of the mix or more, and other kinds take their
+    default wall.
   - **Roofs:** an unseen pitched roof is clay tile for most render houses in the US tile states (California, the
     desert Southwest, south Texas, Florida), and for 70 % of roofs in Europe and Australia. An unknown roof shape
     stays `Auto` and is marked `Source::Generated`.
@@ -140,6 +152,12 @@ Each step works on what the previous ones left. Fence cuts come before openings,
 
 The fill works on a 1 m occupancy grid. Buildings, water, roads, paths and railways block it. Real yard objects,
 trees and fences are soft: a yard may cover them, but nothing generated is put on them. Existing yards are kept.
+Measured fence fragments preserve their extents, gaps, height transitions and hedge transitions. Generated
+fragments on a lot line may bridge gaps up to 4 m when they cover a quarter of the side or form at least three pieces;
+buildings, water, roads, paths and driveways prevent such joins. Observed fragments do not imply a continuous enclosure.
+A generated fence goes only where no fence or hedge stands within 0.35 m (neighbours fencing a shared side, a
+measured hedge on the line): the covered stretches are left out, uncovered pieces of 0.8 m or more are laid; measured
+lot-side barriers likewise go in once for a side two lots share.
 `Style` gives the regional rates: yard depth, fence height, hedge, shed, deck, garage, compost and woodpile odds,
 bins per house, front or back bins, dumpsters or bin rows, lamp spacing, lot-fence odds, chain-link share.
 
@@ -148,9 +166,9 @@ along the bisector of their middles, and is treated as below). Its back and side
 fenced in runs, never along a road, never where a fence already stands, never twice on a shared line. Whether the back
 garden is enclosed, and whether by a hedge, is decided **once for the lot**, so its back and sides are one run of one
 material:
-- A **dense cloud** decides alone: a line is bounded where, and only where, something was measured, as a hedge where
-  it is vegetation, at its measured height (0.8-2.4 m). The cloud's dropouts are closed: measured runs less than
-  1.2 m apart are one run, and a run that stops within 0.8 m of the line's end goes on to it.
+- A **dense cloud** decides alone: a line is bounded where something was measured on it, as a
+  hedge where it is vegetation, at its measured height (0.8-2.4 m), and a line with nothing measured is open. A
+  bounded fragment keeps its measured extent. Unmeasured gaps and height or material transitions remain distinct.
 - Otherwise a measured barrier along most of a line is fenced at its height; a hedge reads as a hedge, a tall one
   (1.45 m or more) as boards (or stone where walled). A measured fence on any of the lot's lines makes it enclosed
   (95 %).
@@ -175,8 +193,10 @@ compost; a woodpile; a garden drain; bins in the local style. Trees only where n
 photo or cloud shows nothing on at all; crowns are what they see best). Phase 2 adds what belongs to the household
 (see below). `yard_prior` is the count the model expects for a yard of a given size (what `audit` holds yards to).
 
-**Other homes.** A lot with three or more homes is a common: its edge is fenced like a back line, each home gets a
-patio. A lot with two homes is split between them (above); another home-like building on a lot (a garage tagged as
+**Other homes.** A lot with three or more homes is a common (a townhouse or condo development's shared parcel): its
+edge is fenced like a back line, the whole lot is lawn (the shared green), and each home gets a patio of its own; in
+phase 2 each home's share of the lot is kept within 5 m of its walls (`homes::PRIVATE_PATIO_M`), so a household's
+chairs, barbecue and pets stay on its patio and entry, not across the shared green. A lot with two homes is split between them (above); another home-like building on a lot (a garage tagged as
 a house) gets no yard. A house with no lot gets a back yard (front toward the nearest street,
 shrunk to free ground; a footprint over 12 m wide is cut into ~7 m plots) with its fence or hedge and contents by
 the regional odds. Shops, schools and flats get bins or dumpsters.
@@ -197,8 +217,10 @@ Fences are **cut**, measured lines too, before the openings are added:
 
 After the passages, `heal_fences` closes the holes nothing explains any more: two ends of one kind facing each other
 along a line are joined where the stretch between is clear (no wall within 0.6 m, water, carriageway, path or drive)
-and the gap is under 1.5 m or lay along a building the passages took away. New pieces are appended, so openings keep
-their fences.
+and both fragments are generated with a gap under 1.5 m, or the gap lay along a building the passages took away. New pieces are appended, so openings keep
+their fences. Then `join_fence_ends` puts generated fence ends that stop short of another fence or a wall (within 1 m, with
+no road, path, drive or water between) onto it: each step above lays fence only where none stands within 0.3-0.35 m and cuts at
+walls on a 0.2 m step (or 0.6 m off a wall it runs along), so without it no corner, T or wall joint closed.
 
 ### Lots: drives, fronts, palms (`lots.rs`)
 
@@ -232,6 +254,10 @@ keeps the building; other house pieces become terraces (homes of their own); pie
 under 25 m² are dropped. A home under 60 m² is never cut (`small_home`): the corridor would leave only slivers and the home would
 be gone, so the search for the shortest cut routes round it, through sheds, garages and bigger buildings. `open_houses` cuts the same corridor to every home with no open ground within 1 m.
 
+- A building a passage carves away entirely is removed, and every store's `building` index is remapped after it
+  (a store on the removed building moves to the nearest remaining piece of it). Before, every store after a removed
+  building sat on the wrong building.
+
 ### Routes and features (`features.rs`)
 
 - **Gates** (0.9 m): 25 % of fence runs of 2 m or more within 4 m of an alley or path. A gate is
@@ -246,7 +272,9 @@ be gone, so the search for the shortest cut routes round it, through sheds, gara
   above) are hung in its fence where open ground lies outside, and taken back when they lead nowhere. Where a gate
   can go is `gate_runs`: stretches of fence along the yard's edge (up to 1 m inside the lot line; a fence running on
   past the corners counts only along the edge; consecutive segments merge), a gate wide, with open ground 0.6 m
-  either side. After everything else is on the map, `ensure_entrances` gives any garden still sealed its gates.
+  either side. After placement, `access.rs` checks 0.5 m routes around buildings, solid yard objects and fences.
+  Gates reconnect inaccessible garden components to public ways or connected sections of the same yard; access
+  through a neighbouring yard is not sufficient. Small animal holes do not count as human entrances.
 - **Drainpipes:** one per 9 m of wall facing a yard or alley (at least one per such building), 30 cm from a corner,
   up to the eave (3 m at least). Never on glass or metal walls, road-facing walls, a corner closed by another
   building, or where a fence meets the wall. Cast iron 60 % in Britain and central Europe, else 30 %; the rest PVC.
@@ -259,15 +287,21 @@ be gone, so the search for the shortest cut routes round it, through sheds, gara
 - `porches.rs` (North America, no elevation survey): houses built before 1950 or of unknown age 55 %, newer 25 %.
   Centred on the door, 45-95 % of the wall wide, 1.5-2.4 m deep as free ground allows.
 - `stores.rs`: dumpsters beside the back wall of every store building, unless one stands within 4 m.
-- `parking.rs`: a parking lane each side of carriageways 9.5 m wide or more, one side from 7.2 m. About one slot in
-  three takes a car, never across a driveway or within 9 m of a junction. Photographed street cars are kept.
+- `parking.rs`: explicit parking sides and orientation override width priors; no-parking is honored, and traffic
+  lanes and cycle lanes keep their space. Unknown roads infer two sides from 9.5 m or one from 7.2 m (5.2 m one-way).
+  Oriented car footprints and kerb access avoid mapped crossings, driveways, buildings, paths, hydrants and transverse
+  junctions. Observed cars are kept.
 - `bays.rs` (Britain and Ireland, 80 % of homes): a canted bay beside the door, 0.75 m deep. Narrow fronts mostly
   get a one-storey bay (3.1 m top), wider ones a two-storey one (5.6 m).
 - `planting.rs`: shrubs and flower boxes in 1.6 m slots along walls, by region and side (North America: front 85 %,
   street side 60 %, side 25 %, back 10 %). Never on yard objects, verges, fence lines, pipe feet, tree trunks, the
   door's way in, or a passage it would close to under 2.1 m.
+- `stores.rs`: each store building of 400 m2 or more takes as its entrance (`Building::entrance`, honoured by
+  `door_of`) the wall of 10 m or more with the most paving or driveway in front of it (sampled 4-34 m out): a
+  supermarket opens onto its car park, not onto the street behind it. Dumpsters stand round the side.
 - `street_furniture.rs`: every street-name sign at a junction says the real names of the public streets that meet
-  there (the description's street names, `MapData::sign_names`; the audit checks each name is a street within 25 m);
+  there (the description's street names, `MapData::sign_names`, one entry per name with the way its street leaves the
+  junction; the audit checks each name is a street within 25 m);
   North America: hydrants every ~90 m, name and stop signs at junctions (each stop sign faces the traffic coming up
   to it: `MapData::prop_facing`), kerbside mailboxes in front of post-war houses, utility poles every ~38 m in older
   areas. Britain: name plates and pillar boxes. The Continent: name blades and post boxes. All solid props, off
@@ -319,7 +353,10 @@ the front wall, inward from it). Interiors only add `MapData::interiors`.
   the garage door (else the one nearest the house), and its yard objects and props, front and back. Score: real
   parcel 2 (estimated lot 0.5), back door, garage and driveway 1 each, a photographed car, bins and three or more rooms
   0.5 each, 0.4 per front (up to 4) and back (up to 6) object, 0.3 per observed object (up to 8), and up to 1.5 for
-  open back garden (per 20 m²). The score orders homes for `--residents` and for the gardener.
+  open back garden (per 20 m²). The score orders homes for `--residents` and for the gardener: of the best-scored
+  homes (not flats) with a back garden with room for a chair and pots, the gardener's is the one with the fewest
+  other homes within 25 m (`GARDEN_CROWD_M`), so the garden is a private one where there is one (in Irvine's Verano
+  Place the first candidate was a townhouse in a courtyard shared by 26 buildings, with five neighbours out in it).
 - **A way out for every door:** a front door that opens onto ground fences close off from every street gets a gate
   (shut, a leaf) in the fence nearest it whose far side leads to one.
 - **Households** (`people.rs`, `census.rs`): one in every house and terrace, one per flat in a block (a flat per
@@ -344,6 +381,25 @@ the front wall, inward from it). Interiors only add `MapData::interiors`.
     commuters 0.25, shift workers 0.2, children 0.12, students 0.1) times the region's taste (Britain 1.25, central
     Europe 1.1); tidiness at random; chronotype about the role's habit (students 50 minutes late, retirees 30 early),
     ± 45 minutes.
+  - **Reflexes** (`gamify/reflexes.rs`, `sim::humans::Reflexes`) are how each person and pet reacts. Mapgen sets them
+    from the tendencies; the sim reads nothing else.
+    - Alertness is `0.6 + 0.8 * watchful`.
+    - A curious person (0.3 or more) investigates a loud noise within 30 m for 3.5 s, and comes out of the house for
+      one. Dogs investigate too.
+    - A territorial person (0.35 or more) and every dog chase what they spot. A cat chases only an animal up to 1.1
+      times its own length. Everyone else shoos for 2.5 s.
+    - The highest each can reach: a person 1.4 m, a dog 0.8 m, a cat 2.5 m.
+    - A chase is lost after 3 s unseen, and given up after 14 s or 28 m.
+    - Calm-downs: 15 s after shooing, 30 s after a catch.
+    - Vigilance runs ×1.5 for 90 s after a chase or a found mess. Rising from a seat takes 0.8 s; a look lasts 3 s.
+  - **Resolve and defences**: a household whose mean territoriality is above 0.55 has resolve 1, else 2. Its defence
+    ladder puts step `n` of each place's list up at `1 + n * resolve` incidents:
+    - bin: bungee, brick;
+    - garden: motion light, mesh, trap;
+    - pet door;
+    - den: pest control, cleared.
+
+    Acts spent asleep are flagged `asleep`.
   - **Pets**: a dog with the row's share (a second in 20 % of dog homes), a cat likewise (a second in 35 %).
   - **Cars**: none with the row's share of car-free households (60 % of it for a house with a garage or drive, 160 %
     for a flat); else one, and a second where two adults drive with the row's second-car share. Students drive
@@ -420,5 +476,5 @@ the front wall, inward from it). Interiors only add `MapData::interiors`.
 | `audit.rs`, `audit/coherence.rs` | `mapgen audit`: the map against its promises; the neighbourhood's coherence |
 | `gamify.rs` | Phase 2: households in every home, things, cars and their places, people and pets, the `TownPlan` |
 | `gamify/homes.rs`, `roads.rs`, `drivable.rs` | Homes as scored properties, their doors and kerbs; road and alley graph, drive routes, lanes, sidewalk walks; where a car may drive |
-| `gamify/census.rs`, `people.rs` | The census table (`assets/data/households.ron`); households, ages, roles, tendencies, pets, cars |
+| `gamify/census.rs`, `people.rs`, `reflexes.rs` | The census table (`assets/data/households.ron`); households, ages, roles, tendencies, reflexes, defence ladders, pets, cars |
 | `gamify/week.rs`, `sun.rs`, `grids.rs` | Each role's week and each pet's; calendar and daylight; walk and cover grids |

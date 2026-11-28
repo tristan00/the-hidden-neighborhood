@@ -1,8 +1,3 @@
-"""Gather every run's metrics into tables for the report: per run, per region, and how the metrics relate.
-
-python tools/lots/results.py            prints Markdown tables
-python tools/lots/results.py --stats    dataset figures (lots and area per region and split)
-"""
 
 import argparse
 import json
@@ -12,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import DATA, RES, SIZE, areas  # noqa: E402
+from common import DATA, RES, SIZE, areas
 
 COLS = ["lot_score", "pq", "sq", "rq", "bf1_1m", "bf1_2m", "shared_f1_1m", "lot_iou", "boundary_iou", "miou", "recall_75", "area_err", "merged", "split"]
 SHORT = {"lot_score": "score", "shared_f1_1m": "shared F1 1m", "bf1_1m": "BF1 1m", "bf1_2m": "BF1 2m", "lot_iou": "lot IoU",

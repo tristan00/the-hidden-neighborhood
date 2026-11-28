@@ -1,6 +1,3 @@
-//! Stores: the businesses in buildings, branded where the data names the chain. A building can hold several (a
-//! mall, a strip of shops under one roof). What a store is (its category) decides its interior, its food, its
-//! bins and dumpsters and how its front looks; its opening hours decide when its doors stand open.
 
 use super::Source;
 
@@ -30,7 +27,6 @@ pub enum StoreCategory {
 }
 
 impl StoreCategory {
-    /// From an OSM-style `key=value` tag (`shop=supermarket`, `amenity=fast_food`).
     pub fn from_tag(key: &str, value: &str) -> StoreCategory {
         use StoreCategory::*;
         match (key, value) {
@@ -87,19 +83,16 @@ impl StoreCategory {
         }
     }
 
-    /// Food is cooked or served here: a kitchen at the back, tables at the front, a lot of waste.
     pub fn serves_food(self) -> bool {
         use StoreCategory::*;
         matches!(self, FastFood | Restaurant | Cafe | Bakery | IceCream | Bar)
     }
 
-    /// Food is sold on shelves here.
     pub fn sells_food(self) -> bool {
         use StoreCategory::*;
         matches!(self, Supermarket | Convenience | Alcohol | Fuel)
     }
 
-    /// Dumpsters behind the store: food places fill more, and more often.
     pub fn dumpsters(self) -> usize {
         use StoreCategory::*;
         match self {
@@ -110,7 +103,6 @@ impl StoreCategory {
         }
     }
 
-    /// Hours when nothing says otherwise (minutes from midnight, every day).
     pub fn default_hours(self) -> Hours {
         use StoreCategory::*;
         let h = |a: u16, b: u16| Hours::every_day(a * 60, b * 60);
@@ -128,8 +120,6 @@ impl StoreCategory {
     }
 }
 
-/// Opening hours for a week, Monday first: (open, close) in minutes from midnight; close past 1440 runs into the
-/// next morning; (0, 0) is closed all day.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hours {
     pub days: [(u16, u16); 7],
@@ -141,8 +131,6 @@ impl Hours {
     }
     pub const ALWAYS: Hours = Hours { days: [(0, 1440); 7] };
 
-    /// Whether it is open on `day` (0 = Monday) at `minute` past midnight: in that day's hours, or in the
-    /// previous day's hours that run past midnight.
     pub fn open_at(&self, day: usize, minute: u16) -> bool {
         let (o, c) = self.days[day % 7];
         if c > o && minute >= o && minute < c.min(1440) {
@@ -153,19 +141,15 @@ impl Hours {
     }
 }
 
-/// A business in building `building`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Store {
     pub building: u32,
-    /// What it is called (the branch's name; often the brand's).
     pub name: String,
-    /// The chain, or empty for an independent.
     pub brand: String,
-    /// Wikidata id of the brand (`Q38076` style), or empty.
     pub brand_wikidata: String,
     pub category: StoreCategory,
     pub hours: Hours,
-    /// The hours came from the data (else they are the category's defaults).
     pub hours_known: bool,
     pub source: Source,
+    pub brand_colour: Option<[u8; 3]>,
 }

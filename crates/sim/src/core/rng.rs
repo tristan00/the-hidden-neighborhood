@@ -1,6 +1,5 @@
 use crate::core::hash::{Hasher, StateHash};
 
-/// PCG-XSH-RR 64/32. The single seeded random stream owned by the sim.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rng {
     state: u64,
@@ -22,10 +21,8 @@ impl Rng {
         let rot = (old >> 59) as u32;
         xorshifted.rotate_right(rot)
     }
-    /// Uniform in `0..bound`. Panics if `bound == 0`.
     pub fn below(&mut self, bound: u32) -> u32 {
         assert!(bound > 0, "Rng::below(0)");
-        // Rejection sampling to avoid modulo bias.
         let zone = u32::MAX - (u32::MAX % bound);
         loop {
             let v = self.next_u32();
@@ -34,7 +31,6 @@ impl Rng {
             }
         }
     }
-    /// Uniform in `[0, 1)`.
     pub fn unit_f32(&mut self) -> f32 {
         (self.next_u32() >> 8) as f32 / (1u32 << 24) as f32
     }

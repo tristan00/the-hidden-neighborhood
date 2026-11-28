@@ -1,9 +1,3 @@
-//! France's classified point cloud: IGN LiDAR HD (keyless; about 10-20 returns per square metre; ground, vegetation,
-//! building and water classes). The tile index is the WFS layer `IGNF_LIDAR-HD_METADONNEE:metadata`, whose `url_npl`
-//! field links each 1 km tile as a COPC LAZ file (about 90 MB) in Lambert-93. The tiles over a square are
-//! downloaded whole (cached under `lidar_raw/ign`), decoded in batches keeping only the points over the square,
-//! reprojected to map metres, thinned to the same budget as a 3DEP cloud and saved compactly. The result is a
-//! [`lidar::Cloud`] like 3DEP's, so roofs, storeys, trees, fences, sheds and decks come out of the same code.
 
 use crate::build::Projection;
 use crate::json::{self, Json};
@@ -15,7 +9,6 @@ pub fn covers(lat: f64, lon: f64) -> bool {
     (41.3..51.1).contains(&lat) && (-5.2..9.6).contains(&lon) && !crate::swiss::covers(lat, lon)
 }
 
-/// One tile of the index: its COPC URL and acquisition date.
 struct Tile {
     url: String,
     date: String,
@@ -43,10 +36,7 @@ fn tiles_over((s, w, n, e): (f64, f64, f64, f64), cache_dir: &Path) -> Result<Ve
     Ok(out)
 }
 
-/// Map metres to a national grid (Lambert-93, LV95) and back, as an affine fit over the square (both grids are
-/// conformal: across 300 m the fit is good to millimetres).
 pub(crate) struct Affine {
-    /// Grid coordinates of the map origin and of unit steps along map x and y.
     o: (f64, f64),
     ex: (f64, f64),
     ey: (f64, f64),
@@ -80,9 +70,6 @@ impl Affine {
     }
 }
 
-/// IGN class codes to the ASPRS ones the rest of the pipeline reads: 1 unclassified, 2 ground, 3-5 vegetation,
-/// 6 building, 9 water, 17 bridge deck; 64-67 (IGN's own: virtual points, permanent structures, artefacts) count as
-/// unclassified; 7 and 18 (noise) are dropped.
 pub(crate) fn asprs(c: u8) -> Option<u8> {
     match c {
         7 | 18 => None,
@@ -91,7 +78,6 @@ pub(crate) fn asprs(c: u8) -> Option<u8> {
     }
 }
 
-/// The full-density cloud over `bbox` (+ [`lidar::BUFFER_M`]).
 pub fn fetch_full(bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &Path) -> Result<Cloud, String> {
     let (s, w, n, e) = lidar::buffered(bbox, lidar::BUFFER_M);
     let tiles = tiles_over((s, w, n, e), cache_dir)?;
@@ -101,7 +87,6 @@ pub fn fetch_full(bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &Pat
     let aff = Affine::new(proj);
     let b = lidar::BUFFER_M;
     let (x0, y0, x1, y1) = (-b, -b, proj.size + b, proj.size + b);
-    // The square's Lambert-93 box, to reject most of a tile's points before the affine inverse.
     let corners = [aff.to_l93(x0, y0), aff.to_l93(x1, y0), aff.to_l93(x0, y1), aff.to_l93(x1, y1)];
     let (e0, e1) = corners.iter().fold((f64::MAX, f64::MIN), |(a, z), c| (a.min(c.0), z.max(c.0)));
     let (n0, n1) = corners.iter().fold((f64::MAX, f64::MIN), |(a, z), c| (a.min(c.1), z.max(c.1)));
@@ -143,7 +128,6 @@ pub fn fetch_full(bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &Pat
     Ok(c)
 }
 
-/// The compact cloud for `bbox` from `cache_dir`, or fetched, thinned to the 3DEP budget and saved there.
 pub fn fetch_cached(bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &Path) -> Result<Cloud, String> {
     let dir = cache_dir.join("ign_lidar");
     let (bin, _) = lidar::fixture_paths(&dir, bbox);

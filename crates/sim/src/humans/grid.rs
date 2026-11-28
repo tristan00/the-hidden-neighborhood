@@ -1,29 +1,81 @@
-//! The two grids people move and look over, both made by the map generation: where a person can walk (walls,
-//! fences without a gate, water, beds and shrubs are out) and how high the cover stands in each cell (what a line of
-//! sight has to clear). The town only searches and samples them.
 
-use crate::map::Vec2;
+use crate::map::{MapData, SurfaceKind, Vec2};
+use std::sync::Arc;
 
-/// Side of a cell, metres.
 pub const CELL_M: f32 = 0.5;
+pub const MAX_WALK_RISER_M: f32 = 0.22;
+pub const MAX_WALK_GRADE: f32 = 0.5;
+const DIRECTIONS: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct WalkGrid {
     pub w: u32,
     pub h: u32,
-    /// One bit per cell, row by row from the south-west corner: 1 = a person cannot stand there.
     pub blocked: Vec<u64>,
-    /// Height of the opaque cover in each cell, decimetres above the ground (0 = open). A see-through fence counts
-    /// for nothing; a hedge, a board fence, a wall, a car or a building counts its height.
     pub cover_dm: Vec<u8>,
+    pub transitions: Vec<u8>,
+    pub surface: Option<Arc<MapData>>,
+    pub domains: Vec<usize>,
+    pub public: Vec<bool>,
+    pub components: Vec<u32>,
+    pub connections: Vec<Vec<u32>>,
+    pub component_domains: Vec<usize>,
 }
 
 impl WalkGrid {
-    /// An open grid for a `width` x `height` metre map.
     pub fn open(width: f32, height: f32) -> WalkGrid {
         let (w, h) = ((width / CELL_M).ceil().max(1.0) as u32, (height / CELL_M).ceil().max(1.0) as u32);
         let n = (w * h) as usize;
-        WalkGrid { w, h, blocked: vec![0; n.div_ceil(64)], cover_dm: vec![0; n] }
+        WalkGrid { w, h, blocked: vec![0; n.div_ceil(64)], cover_dm: vec![0; n], transitions: vec![0; n], surface: None, domains: vec![0; n], public: vec![false; n], components: Vec::new(), connections: Vec::new(), component_domains: Vec::new() }
+    }
+
+    pub fn set_surface(&mut self, map: &MapData) {
+        self.surface = Some(Arc::new(map.walking_snapshot()));
+        self.transitions.fill(0);
+        if map.terrain.is_none() && map.buildings.iter().all(|b| b.base_m.abs() < 0.001) && map.yard_objects.iter().all(|y| y.height_m <= MAX_WALK_RISER_M || !matches!(y.kind, crate::map::YardKind::Deck | crate::map::YardKind::Porch | crate::map::YardKind::Steps))
+            && !map.paths.iter().chain(&map.roads).chain(&map.alleys).any(|w| w.is_bridge()) { return; }
+        for y in 0..self.h { for x in 0..self.w {
+            let c = (x, y);
+            for bit in [0usize, 2, 4, 5] {
+                let (dx, dy) = DIRECTIONS[bit];
+                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                if nx < 0 || ny < 0 || nx >= self.w as i32 || ny >= self.h as i32 { continue; }
+                let n = (nx as u32, ny as u32);
+                if !self.height_clear(self.centre(c), self.centre(n)) {
+                    let i = self.idx(c);
+                    self.transitions[i] |= 1 << bit;
+                    let j = self.idx(n);
+                    self.transitions[j] |= 1 << match bit { 0 => 1, 2 => 3, 4 => 7, _ => 6 };
+                }
+            }
+        } }
+    }
+
+    pub fn height_at(&self, p: Vec2) -> f32 { self.surface.as_ref().map_or(0.0, |m| m.walking_height(p)) }
+
+    pub fn height_clear(&self, a: Vec2, b: Vec2) -> bool {
+        let Some(map) = &self.surface else { return true; };
+        let d = (b.x - a.x).hypot(b.y - a.y);
+        let n = (d / 0.08).ceil().max(1.0) as u32;
+        let mut before = map.walking_surface(a);
+        for i in 1..=n {
+            let t = i as f32 / n as f32;
+            let here = map.walking_surface(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
+            let dz = (here.0.height - before.0.height).abs();
+            if dz > MAX_WALK_RISER_M + 0.001 || (here.1 == before.1 && here.0.kind == before.0.kind && here.0.kind != SurfaceKind::Step && dz > MAX_WALK_GRADE * d / n as f32 + 0.001) { return false; }
+            before = here;
+        }
+        true
+    }
+
+    pub fn can_step(&self, a: (u32, u32), b: (u32, u32)) -> bool {
+        if a.0 >= self.w || b.0 >= self.w || a.1 >= self.h || b.1 >= self.h || self.is_blocked_cell(a) || self.is_blocked_cell(b) { return false; }
+        let (da, db) = (self.domains[self.idx(a)], self.domains[self.idx(b)]);
+        if da != 0 && db != 0 && da != db { return false; }
+        let delta = (b.0 as i32 - a.0 as i32, b.1 as i32 - a.1 as i32);
+        if a == b { return true; }
+        if delta.0 != 0 && delta.1 != 0 && (self.is_blocked_cell((a.0, b.1)) || self.is_blocked_cell((b.0, a.1))) { return false; }
+        DIRECTIONS.iter().position(|d| *d == delta).is_some_and(|bit| self.transitions.get(self.idx(a)).is_none_or(|v| v & (1 << bit) == 0))
     }
 
     pub fn cell_of(&self, p: Vec2) -> Option<(u32, u32)> {
@@ -45,6 +97,7 @@ impl WalkGrid {
     }
 
     pub fn set_blocked(&mut self, c: (u32, u32), b: bool) {
+        self.components.clear();
         let i = self.idx(c);
         if b {
             self.blocked[i / 64] |= 1 << (i % 64);
@@ -53,12 +106,65 @@ impl WalkGrid {
         }
     }
 
-    /// Whether a person can stand at `p` (off the grid: no).
+    pub fn rebuild_components(&mut self) {
+        self.components = vec![u32::MAX; (self.w * self.h) as usize];
+        self.component_domains.clear();
+        let mut stack = Vec::new();
+        let mut label = 0;
+        for y in 0..self.h { for x in 0..self.w {
+            let start = (x, y);
+            if self.is_blocked_cell(start) || self.components[self.idx(start)] != u32::MAX { continue; }
+            let i = self.idx(start); self.components[i] = label;
+            self.component_domains.push(self.domains[i]);
+            stack.push(start);
+            while let Some(c) = stack.pop() {
+                for (dx, dy) in DIRECTIONS {
+                    let (nx, ny) = (c.0 as i32 + dx, c.1 as i32 + dy);
+                    if nx < 0 || ny < 0 || nx >= self.w as i32 || ny >= self.h as i32 { continue; }
+                    let n = (nx as u32, ny as u32);
+                    let i = self.idx(n);
+                    if self.components[i] == u32::MAX && self.domains[i] == self.component_domains[label as usize] && self.can_step(c, n) { self.components[i] = label; stack.push(n); }
+                }
+            }
+            label += 1;
+        } }
+        self.connections = vec![Vec::new(); label as usize];
+        for y in 0..self.h { for x in 0..self.w {
+            let c = (x, y);
+            let a = self.components[self.idx(c)];
+            if a == u32::MAX { continue; }
+            for (dx, dy) in [DIRECTIONS[0], DIRECTIONS[2], DIRECTIONS[4], DIRECTIONS[5]] {
+                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                if nx < 0 || ny < 0 || nx >= self.w as i32 || ny >= self.h as i32 { continue; }
+                let n = (nx as u32, ny as u32);
+                let b = self.components[self.idx(n)];
+                if b != u32::MAX && a != b && self.can_step(c, n) {
+                    self.connections[a as usize].push(b); self.connections[b as usize].push(a);
+                }
+            }
+        } }
+        for edges in &mut self.connections { edges.sort_unstable(); edges.dedup(); }
+    }
+
+    fn connected(&self, a: (u32, u32), b: (u32, u32), allowed: &[usize]) -> bool {
+        if self.components.is_empty() { return true; }
+        let (a, b) = (self.components[self.idx(a)], self.components[self.idx(b)]);
+        if a == u32::MAX || b == u32::MAX { return false; }
+        let mut seen = vec![false; self.connections.len()];
+        let mut stack = vec![a]; seen[a as usize] = true;
+        while let Some(i) = stack.pop() {
+            if i == b { return true; }
+            for j in &self.connections[i as usize] {
+                if !seen[*j as usize] && allowed.contains(&self.component_domains[*j as usize]) { seen[*j as usize] = true; stack.push(*j); }
+            }
+        }
+        false
+    }
+
     pub fn walkable(&self, p: Vec2) -> bool {
         self.cell_of(p).is_some_and(|c| !self.is_blocked_cell(c))
     }
 
-    /// Cover height at `p`, metres.
     pub fn cover_at(&self, p: Vec2) -> f32 {
         self.cell_of(p).map_or(0.0, |c| self.cover_dm[self.idx(c)] as f32 / 10.0)
     }
@@ -69,18 +175,23 @@ impl WalkGrid {
         self.cover_dm[i] = self.cover_dm[i].max(dm);
     }
 
-    /// Whether a person walks straight from `a` to `b` without crossing a blocked cell.
     pub fn clear_walk(&self, a: Vec2, b: Vec2) -> bool {
         let d = (b.x - a.x).hypot(b.y - a.y);
         let n = (d / (CELL_M * 0.5)).ceil().max(1.0) as u32;
-        (0..=n).all(|i| {
+        let allowed = [0, self.domain_at(a), self.domain_at(b)];
+        let mut previous = self.domain_at(a);
+        self.height_clear(a, b) && (0..=n).all(|i| {
             let t = i as f32 / n as f32;
-            self.walkable(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t))
+            let p = Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+            let domain = self.domain_at(p);
+            let pass = allowed.contains(&domain) && (previous == 0 || domain == 0 || previous == domain);
+            previous = domain;
+            pass && self.walkable(p)
         })
     }
 
-    /// Whether a line of sight from `eye` (`eye_z` m up) to `target` (`target_z` m up) clears the cover. The cells
-    /// within `skip_m` of either end are not tested (the person's own chair, the animal's own pot).
+    pub fn domain_at(&self, p: Vec2) -> usize { self.cell_of(p).map_or(usize::MAX, |c| self.domains[self.idx(c)]) }
+
     pub fn sight_clear(&self, eye: Vec2, eye_z: f32, target: Vec2, target_z: f32, skip_m: f32) -> bool {
         let d = (target.x - eye.x).hypot(target.y - eye.y);
         if d < 1e-3 {
@@ -99,7 +210,6 @@ impl WalkGrid {
         })
     }
 
-    /// The walkable cell nearest `p` within `r` metres.
     pub fn nearest_walkable(&self, p: Vec2, r: f32) -> Option<Vec2> {
         if self.walkable(p) {
             return Some(p);
@@ -123,9 +233,6 @@ impl WalkGrid {
         best.map(|b| b.1)
     }
 
-    /// Shortest walk from `a` to `b` over the grid (8 neighbours, no corner cutting), searched within `margin_m` of
-    /// the box the two ends span and at most `max_nodes` cells. Waypoints exclude `a` and end at `b` (or at the
-    /// nearest walkable point to it). `None` when walled off. Deterministic: integer costs, ties by cell index.
     pub fn find_path(&self, a: Vec2, b: Vec2, margin_m: f32, max_nodes: usize) -> Option<Vec<Vec2>> {
         use std::cmp::Reverse;
         use std::collections::BinaryHeap;
@@ -135,6 +242,16 @@ impl WalkGrid {
             return Some(vec![b]);
         }
         let (ca, cb) = (self.cell_of(a)?, self.cell_of(b)?);
+        let anchor = |p: Vec2, c: (u32, u32)| {
+            (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (c.0 as i64 + dx, c.1 as i64 + dy))).filter(|(x, y)| *x >= 0 && *y >= 0 && *x < self.w as i64 && *y < self.h as i64)
+                .map(|(x, y)| (x as u32, y as u32)).filter(|c| self.clear_walk(p, self.centre(*c))).min_by(|a, b| {
+                    let d = |c| { let q = self.centre(c); (q.x - p.x).hypot(q.y - p.y) };
+                    d(*a).total_cmp(&d(*b))
+                })
+        };
+        let (ca, cb) = (anchor(a, ca)?, anchor(b, cb)?);
+        let allowed = [0, self.domain_at(a), self.domain_at(b)];
+        if !self.connected(ca, cb, &allowed) { return None; }
         let m = (margin_m / CELL_M).ceil() as i64;
         let x0 = (ca.0.min(cb.0) as i64 - m).max(0);
         let y0 = (ca.1.min(cb.1) as i64 - m).max(0);
@@ -166,12 +283,10 @@ impl WalkGrid {
             let (x, y) = ((i % bw) as i64 + x0, (i / bw) as i64 + y0);
             for (dx, dy, c) in [(1, 0, 10), (-1, 0, 10), (0, 1, 10), (0, -1, 10), (1, 1, 14), (1, -1, 14), (-1, 1, 14), (-1, -1, 14)] {
                 let (nx, ny) = (x + dx, y + dy);
-                if nx < x0 || ny < y0 || nx > x1 || ny > y1 || self.is_blocked_cell((nx as u32, ny as u32)) {
+                if nx < x0 || ny < y0 || nx > x1 || ny > y1 || !self.can_step((x as u32, y as u32), (nx as u32, ny as u32)) {
                     continue;
                 }
-                if dx != 0 && dy != 0 && (self.is_blocked_cell(((x + dx) as u32, y as u32)) || self.is_blocked_cell((x as u32, (y + dy) as u32))) {
-                    continue;
-                }
+                if !allowed.contains(&self.domains[self.idx((nx as u32, ny as u32))]) { continue; }
                 let ni = li(nx, ny);
                 let ng = g[i].saturating_add(c);
                 if ng < g[ni] {
@@ -191,13 +306,11 @@ impl WalkGrid {
             i = from[i] as usize;
         }
         pts.reverse();
-        if let Some(last) = pts.last_mut() {
-            *last = b;
-        }
+        pts.insert(0, self.centre(ca));
+        pts.push(b);
         Some(self.straighten(a, &pts))
     }
 
-    /// Drop every waypoint that can be skipped by walking straight.
     pub fn straighten(&self, a: Vec2, pts: &[Vec2]) -> Vec<Vec2> {
         let mut out = Vec::new();
         let mut at = a;

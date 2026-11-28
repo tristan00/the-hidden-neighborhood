@@ -1,15 +1,3 @@
-// Who lives in a home, per country: what mapgen's households (crates/mapgen/src/gamify/people.rs) are drawn from.
-// Read by crates/mapgen/src/gamify/census.rs; `mapgen audit` compares the drawn households against it.
-//
-// Fields (every share is of private households):
-//   size:       share of households with 1, 2, 3, 4 and 5 or more people (the last drawn as 5 or 6);
-//   mean_size:  people per household in the source (the audit's target);
-//   children:   share with one or more children under 18;
-//   senior:     share with one or more people aged 65 or over;
-//   dogs, cats: share keeping at least one dog / cat;
-//   no_car:     share with no car; second_car: of the households with a car and two or more adults, the share with
-//               a second one.
-// Values are the published national figures, rounded to the nearest 0.5 point. `source` names the publications.
 [
     Country(
         code: "US",
@@ -107,7 +95,6 @@
         no_car: 0.07,
         second_car: 0.6,
     ),
-    // Anywhere else: the EU-27 figures.
     Country(
         code: "EU",
         source: "Eurostat EU-SILC 2022 ilc_lvph01/ilc_lvph02 (household size and type); Eurostat ilc_mddu05 (no car); FEDIAF Facts and Figures 2022 (pet-owning households)",

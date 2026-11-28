@@ -1,16 +1,3 @@
-//! Coherence: whether the map reads as a lived-in neighbourhood. Phase 2 (`gamify`) is run on the map with its
-//! defaults (everyone, `Life`), and the result is measured:
-//!
-//! * **households**: the share of lived-in homes (houses, terraces, flats) with a household; people per household,
-//!   children, people over 65, dogs and cats against the country's row in `assets/data/households.ron`;
-//! * **cars**: metres of every planned drive over ground a car does not drive on (lawn, paths, buildings), fence
-//!   lines it crosses, and cars parked off a driveway, garage, paving or street;
-//! * **garages**: each garage's door opens onto a driveway (or paving, an alley, a street) that joins a road or alley;
-//! * **front doors**: a walkable path from each home's front door to its kerb;
-//! * **fences**: fence pieces under 1.5 m (fragments), and house lots whose fenced boundary has an unexplained gap
-//!   (open, with no gate, no driveway crossing it, no wall closing it, no road, and no survey that measured it open);
-//! * **yards**: what stands in each back yard against the regional prior (`fill::yard_prior`), and the things
-//!   animals can meddle with on each lived-in lot.
 
 use super::{check, Check};
 use crate::gamify::{self, census, homes};
@@ -22,7 +9,6 @@ fn area(poly: &[Vec2]) -> f32 {
     sim::map::signed_area(poly).abs()
 }
 
-/// Homes as the audit counts them: houses and terraces of 30 m2 or more, and blocks of flats.
 pub fn lived_in(m: &MapData) -> Vec<usize> {
     (0..m.buildings.len())
         .filter(|&i| {
@@ -32,7 +18,6 @@ pub fn lived_in(m: &MapData) -> Vec<usize> {
         .collect()
 }
 
-/// The checks on one map (seed `seed` of area `a`).
 pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
     let mut mm = m.clone();
     let o = gamify::Options {
@@ -56,17 +41,15 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
     check(out, "phase 2 plans the town", format!("{} households, {} people, {} pets, {} cars, {} things in {:.1} s", p.households.len(), p.residents.len(), p.pets.len(), p.cars.len(), p.things.len(), t.elapsed().as_secs_f32()), true, true);
     let m = &mm;
 
-    // Street-name signs say the real names: every sign at a junction of named streets carries them, and each name on
-    // it is the name of a street within 25 m of the sign (a sign stands back from a wide junction's corner).
     {
         let named_road_near = |p: sim::map::Vec2, r: f32| m.roads.iter().filter(|w| w.name.is_some() && !w.service).any(|w| sim::map::dist_to_way(p, w) <= r);
         let signs: Vec<sim::map::Vec2> = m.props.iter().filter(|p| p.kind == sim::map::PropKind::StreetSign).map(|p| p.pos).collect();
         let at_named = signs.iter().filter(|p| named_road_near(**p, 15.0)).count();
-        let with_words = signs.iter().filter(|p| named_road_near(**p, 15.0) && m.sign_names.iter().any(|(q, _)| (q.x - p.x).hypot(q.y - p.y) < 0.05)).count();
+        let with_words = signs.iter().filter(|p| named_road_near(**p, 15.0) && m.sign_names.iter().any(|(q, ..)| (q.x - p.x).hypot(q.y - p.y) < 0.05)).count();
         let true_words = m
             .sign_names
             .iter()
-            .filter(|(q, n)| n.split(" / ").all(|name| m.roads.iter().any(|w| w.name.as_deref() == Some(name) && sim::map::dist_to_way(*q, w) <= 25.0)))
+            .filter(|(q, n, _)| m.roads.iter().any(|w| w.name.as_ref() == Some(n) && sim::map::dist_to_way(*q, w) <= 25.0))
             .count();
         let named_streets = a.streets.iter().filter(|s| s.name.is_some()).count();
         check(
@@ -78,9 +61,6 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
         );
     }
 
-    // Mapped traffic control is where the map says: each stop or give-way sign and each set of signals OpenStreetMap
-    // records on a public road stands near its spot, each marked crossing on a road is painted there, and every sign
-    // that has a facing faces along a road (toward the traffic it speaks to).
     {
         use area::FixtureKind as K;
         use sim::map::PropKind as P;
@@ -120,7 +100,6 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
         );
     }
 
-    // Households in every lived-in home.
     let homes_all = lived_in(m);
     let mut hh_of = vec![0u32; m.buildings.len()];
     for h in &p.households {
@@ -137,7 +116,6 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
         with == homes_all.len(),
         true,
     );
-    // People per household against the census row.
     let c = census::at(a.place.lat, a.place.lon);
     let n_hh = p.households.len().max(1) as f32;
     let mean = p.residents.len() as f32 / n_hh;
@@ -168,11 +146,8 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
         false,
     );
 
-    // Cars: every planned drive, and where each car is kept.
     let ground = Ground::build(m);
     let fences = Fences::new(m);
-    // Every drive as the car makes it: from where the car stands (its parking spot, or where the last drive left it;
-    // a drive back onto the map starts at the map's edge).
     let mut routes: Vec<(u32, Vec<Vec2>)> = Vec::new();
     for r in &p.residents {
         let mut at: Option<Vec2> = None;
@@ -229,11 +204,9 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
         parked_off == 0,
         true,
     );
-    // Cars kept at their own home: the parking spot within 30 m of the home's front door.
     let far = p.cars.iter().filter(|c| p.properties.get(c.property as usize).is_none_or(|pr| homes::dist(pr.front_door, c.parking.pos()) > 30.0)).count();
     check(out, "cars kept more than 30 m from their own front door", format!("{far} of {}", p.cars.len()), far == 0, false);
 
-    // Garages: a door onto a driveway that reaches a road or alley.
     let (mut n_gar, mut door_ok, mut joined) = (0usize, 0usize, 0usize);
     let mut lost: Vec<String> = Vec::new();
     for (bi, b) in m.buildings.iter().enumerate() {
@@ -254,7 +227,6 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
             continue;
         }
         door_ok += 1;
-        // Flood the drivable raster from the door to a road or alley.
         let Some(start) = ground.cell(front) else { continue };
         let mut seen = std::collections::HashSet::new();
         let mut stack = vec![start];
@@ -293,7 +265,6 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
         true,
     );
 
-    // Front doors: a walkable path to the kerb.
     let hs = homes::homes(m, &p.grid, crate::surveyed_lots(a));
     let mut no_path: Vec<String> = Vec::new();
     let mut path_ok = 0;
@@ -312,8 +283,6 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
         true,
     );
 
-    // Fences: fragments, and fenced house lots with an unexplained gap.
-    // A fragment: a piece under 1.5 m with an end that meets no other fence or wall (a stub left standing alone).
     let frags = m
         .fences
         .iter()
@@ -352,7 +321,6 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
         }
         let sides = a.properties.get(li).map(|pp| &pp.lot.sides);
         let o = &lot.outline;
-        // 'F' fenced or gated, 'X' open for a reason, 'O' open.
         let mut marks: Vec<u8> = Vec::new();
         let mut at: Vec<Vec2> = Vec::new();
         for i in 0..o.len() {
@@ -366,12 +334,10 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
                 at.push(q);
                 let mut fenced = false;
                 for &(fi, f0, f1, s0) in fences.near(q) {
-                    // A hedge is a metre thick: one standing just inside the line is on it.
                     let reach = if m.fences[fi as usize].material == sim::map::FenceMaterial::Hedge { 0.8 } else { 0.35 };
                     if dist_seg(q, f0, f1) <= reach {
                         let fl = (f1.x - f0.x).hypot(f1.y - f0.y).max(1e-6);
                         let s = s0 + (((q.x - f0.x) * (f1.x - f0.x) + (q.y - f0.y) * (f1.y - f0.y)) / fl).clamp(0.0, fl);
-                        // A missing panel is open; a gate (its leaf) and a worn way through a hedge are not gaps.
                         if opening_at(m, fi, s, 0.5) != Some(OpeningKind::Gap) || m.fences[fi as usize].material == sim::map::FenceMaterial::Hedge {
                             fenced = true;
                             break;
@@ -391,8 +357,6 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
                     (point_in_polygon(q, d) || sim::map::dist_to_boundary(d, q) < 0.3) && (dir.x * ax.x + dir.y * ax.y).abs() < 0.8
                 });
                 let water = m.areas.iter().any(|w| w.kind == AreaKind::Water && point_in_polygon(q, &w.polygon));
-                // A side the survey measured with nothing standing on it is open for a reason, and so is a woodland edge
-                // (a side mostly under tree cover).
                 let on_side = |s: &area::Side| s.line.windows(2).any(|w| dist_seg(q, Vec2::new(w[0].x, w[0].y), Vec2::new(w[1].x, w[1].y)) < 0.3);
                 let measured_open = sides.is_some_and(|ss| ss.iter().any(|s| on_side(s) && ((dense_or_survey && s.barrier.is_none()) || s.canopy.is_some_and(|c| c > 0.65))));
                 marks.push(if by_road || by_wall || crossing_drive || water || measured_open { b'X' } else { b'O' });
@@ -404,7 +368,6 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
             continue;
         }
         fenced_lots += 1;
-        // An open stretch of 1 m or more with fence at both ends (round the ring, from a fenced sample).
         let n = marks.len();
         let s0 = (0..n).find(|&i| marks[i] == b'F').unwrap_or(0);
         let mut runs: Vec<(u8, usize, usize)> = Vec::new();
@@ -437,7 +400,6 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
         true,
     );
 
-    // Garden work on the gardener's own lot, by its own beds and things.
     const GARDEN_ACTS: [&str; 12] = [
         "watering the beds",
         "watering the front pots",
@@ -456,7 +418,6 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
     let mut stray: Vec<String> = Vec::new();
     for r in &p.residents {
         let Some(pr) = p.properties.get(r.property as usize) else { continue };
-        // What the lot holds to tend: its things and its beds.
         let marks: Vec<Vec2> = p
             .things
             .iter()
@@ -490,10 +451,7 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
         true,
     );
 
-    // Back yards: what stands in them (the yard model's kinds: not trees, which surveys measure, nor bins), against
-    // the regional prior for a yard of that size.
     let mut counts: Vec<usize> = Vec::new();
-    // Whether the back yard has room for anything (6 m2 of open ground).
     let mut roomy: Vec<bool> = Vec::new();
     let mut prior = 0.0f32;
     for h in hs.iter().filter(|h| m.buildings[h.prop.home as usize].kind != BuildingKind::Apartments && h.prop.lot.is_some()) {
@@ -525,7 +483,6 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
         mean_items >= 0.8 * prior && empty * 20 <= roomy.iter().filter(|&&r| r).count(),
         true,
     );
-    // Things animals can meddle with, per lived-in home.
     let mut things_of = vec![0usize; m.buildings.len()];
     for t in &p.things {
         if let Some(pr) = t.property.and_then(|i| p.properties.get(i as usize)) {

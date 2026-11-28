@@ -1,17 +1,11 @@
-//! Where a car may go, on a 0.5 m raster: carriageways with their verge and sidewalk (a car crosses them to reach a
-//! drive), alleys, driveways, paving and garages are drivable; other buildings are buildings; everything else (lawn,
-//! beds, footpaths) is not. Fence lines a car would cross are found from the fences themselves. Phase 2 checks every
-//! planned drive against it (a car never leaves it) and `mapgen audit` measures the plan with it.
 
 use std::collections::HashMap;
 
 use sim::map::{dist_seg, point_in_polygon, AreaKind, BuildingKind, MapData, OpeningKind, Vec2, YardKind};
 
-/// Raster cell size, metres.
 pub const CELL: f32 = 0.5;
 pub const DRIVE: u8 = 1;
 pub const BUILDING: u8 = 2;
-/// A carriageway or alley (with its verge and sidewalk): where a drive joins the street network.
 pub const ROAD: u8 = 4;
 
 pub struct Ground {
@@ -25,7 +19,6 @@ impl Ground {
         let (x, y) = ((p.x / CELL).floor() as i32, (p.y / CELL).floor() as i32);
         (x >= 0 && y >= 0 && x < self.w && y < self.h).then(|| (y * self.w + x) as usize)
     }
-    /// The bits at `p` (off the map counts as road: drives leave the map by road).
     pub fn at(&self, p: Vec2) -> u8 {
         self.cell(p).map_or(DRIVE | ROAD, |i| self.bits[i])
     }
@@ -76,7 +69,6 @@ impl Ground {
     }
 }
 
-/// Fence segments bucketed on a 5 m grid: (fence, segment start, segment end, distance along the fence at start).
 pub struct Fences {
     buckets: HashMap<(i32, i32), Vec<(u32, Vec2, Vec2, f32)>>,
 }
@@ -103,16 +95,13 @@ impl Fences {
     }
 }
 
-/// The opening at `s` metres along fence `fence` at least `min_w` wide that a person (or car) passes at ground level:
-/// a gate, a missing panel, a wide gap.
 pub fn opening_at(m: &MapData, fence: u32, s: f32, min_w: f32) -> Option<OpeningKind> {
     m.openings
         .iter()
-        .find(|o| o.fence == fence && o.s0 - 0.05 <= s && s <= o.s1 + 0.05 && o.s1 - o.s0 >= min_w && o.bottom_cm < 10.0 && (o.kind != OpeningKind::Hole || o.top_cm >= 80.0))
+        .find(|o| o.fence == fence && o.s0 - 0.05 <= s && s <= o.s1 + 0.05 && o.s1 - o.s0 >= min_w && o.human_passable(m.fences[fence as usize].height))
         .map(|o| o.kind)
 }
 
-/// Where segment a-b crosses segment c-d: the fraction along c-d.
 pub fn seg_cross(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Option<f32> {
     let r = Vec2::new(b.x - a.x, b.y - a.y);
     let s = Vec2::new(d.x - c.x, d.y - c.y);
@@ -125,14 +114,11 @@ pub fn seg_cross(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Option<f32> {
     ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some(u)
 }
 
-/// What a line driven from point to point meets: (metres over lawn or path, metres through buildings, fence lines
-/// crossed where no opening 2 m wide lets a car through).
 pub fn measure(m: &MapData, g: &Ground, f: &Fences, line: &[Vec2]) -> (f32, f32, usize) {
     let r = measure_at(m, g, f, line);
     (r.0, r.1, r.2)
 }
 
-/// As [`measure`], with the first place the line leaves the drivable ground or crosses a fence.
 pub fn measure_at(m: &MapData, g: &Ground, f: &Fences, line: &[Vec2]) -> (f32, f32, usize, Option<Vec2>) {
     let (mut lawn, mut inside, mut crossings) = (0.0f32, 0.0f32, 0usize);
     let mut first: Option<Vec2> = None;

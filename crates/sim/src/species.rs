@@ -1,4 +1,3 @@
-//! Species definitions: active hours, movement speeds. Per-species state stub.
 
 use std::fmt;
 
@@ -56,7 +55,6 @@ impl Species {
         Species::ALL.into_iter().find(|sp| sp.name() == s)
     }
 
-    /// Id of this species in `assets/data/species.ron`.
     pub fn data_id(self) -> &'static str {
         match self {
             Species::Raccoon => "raccoon",
@@ -77,7 +75,6 @@ impl Species {
         self as u8
     }
 
-    /// Real activity window (game hours, wraps midnight), roughly dusk to dawn.
     pub fn active_hours(self) -> ActiveHours {
         let (s, e) = match self {
             Species::Raccoon => (19, 5),
@@ -96,9 +93,6 @@ impl Species {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Species data: loaded from `assets/data/species.ron` text and validated.
-// ---------------------------------------------------------------------------------------------
 
 macro_rules! data_enum {
     ($(#[$m:meta])* $name:ident { $($var:ident),+ $(,)? }) => {
@@ -115,7 +109,6 @@ macro_rules! data_enum {
 }
 
 data_enum!(
-    /// Mammals are playable; birds are crew-only.
     Kind { Mammal, Bird });
 data_enum!(DietItem {
     Scraps, Fruit, Seeds, Grain, Vegetation, Invertebrates, SmallVertebrates, Eggs, Fish, Carrion, PetFood
@@ -126,13 +119,10 @@ data_enum!(Shelter {
     Chimney, Garage, Vehicle, WallCavity, BuildingLedge, Rooftop, Bridge
 });
 data_enum!(
-    /// How the species behaves when a human is near.
     Stance { Bold, Habituated, Wary, Skittish });
 data_enum!(
-    /// How the species reacts to a dog or cat.
     Reaction { Flee, Avoid, Bluff, Ignore, PlayDead, Curl, Mob });
 data_enum!(
-    /// How people regard the species.
     Opinion { Beloved, Tolerated, Mixed, Nuisance, Pest });
 
 #[derive(Clone, Debug, PartialEq)]
@@ -170,12 +160,10 @@ pub struct SpeciesDef {
     pub speed: Speed,
     pub carry_kg: f32,
     pub squeeze_cm: f32,
-    /// Take-off speed of an adult in good condition, m/s (see `crates/traverse/README.md`).
     pub jump_ms: f32,
     pub abilities: Vec<Ability>,
     pub shelters: Vec<Shelter>,
     pub human_stance: Stance,
-    /// Distance at which it bolts or hides from a person.
     pub flight_m: f32,
     pub dogs: Reaction,
     pub cats: Reaction,
@@ -185,7 +173,6 @@ pub struct SpeciesDef {
 }
 
 impl SpeciesDef {
-    /// Only ground mammals can be played; birds are crew-only.
     pub fn is_playable(&self) -> bool {
         self.kind == Kind::Mammal
     }
@@ -197,7 +184,6 @@ impl SpeciesDef {
     }
 }
 
-/// Result of an eligibility query, in file order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Eligible<'a> {
     pub playable: Vec<&'a SpeciesDef>,
@@ -234,7 +220,6 @@ pub struct SpeciesDb {
 }
 
 impl SpeciesDb {
-    /// Parse and validate `species.ron` text. Every error names the offending species and field.
     pub fn load(text: &str) -> Result<SpeciesDb, SpeciesError> {
         let root = ron::parse(text).map_err(SpeciesError::Parse)?;
         check_fields(&root, "Data", &["regions", "species"])?;
@@ -260,7 +245,6 @@ impl SpeciesDb {
         self.regions.iter().any(|r| r.code == code)
     }
 
-    /// Playable mammals and crew-only birds living in `region`, in data-file order.
     pub fn eligible(&self, region: &str) -> Result<Eligible<'_>, SpeciesError> {
         if !self.has_region(region) {
             return Err(SpeciesError::UnknownRegion(region.to_string()));
@@ -530,7 +514,6 @@ fn parse_species(v: &Value) -> Result<SpeciesDef, SpeciesError> {
     })
 }
 
-/// Per-module state for `species`. Stub: records which species the player is.
 #[derive(Clone, Debug)]
 pub struct SpeciesState {
     pub player_species: Species,
@@ -540,4 +523,9 @@ impl StateHash for SpeciesState {
     fn hash_into(&self, h: &mut Hasher) {
         h.write_u8(self.player_species.code());
     }
+}
+
+pub fn species_db() -> &'static SpeciesDb {
+    static DB: std::sync::OnceLock<SpeciesDb> = std::sync::OnceLock::new();
+    DB.get_or_init(|| SpeciesDb::load(include_str!("../../../assets/data/species.ron")).expect("assets/data/species.ron is valid"))
 }

@@ -1,19 +1,12 @@
-//! Den UI: keeps the overhead map's territory wash and den markers up to date, and posts short notes
-//! when a den is claimed, improved, found or cleared. Reads sim state only; it never issues commands.
-//!
-//! The sim owns the truth (`sim::dens`); this plugin copies `DensState::territory` into the `DenOverlay`
-//! resource once a second (the overhead view reads it) and tells the notebook about owned dens so the
-//! blueprint draws the den house.
 
 use bevy::prelude::*;
-use sim::dens::{ClearMethod, DenEvent, DenState, TerritoryCell};
-use sim::EventKind;
+use mechanics::dens::{ClearMethod, DenEvent, DenState, TerritoryCell};
+use mechanics::EventKind;
 
 use super::style::*;
 use crate::knowledge::{Knowledge, PlaceKind};
 use crate::session::Session;
 
-/// Territory for the overhead map. `revision` changes whenever the cells do.
 #[derive(Resource, Default, Clone, Debug)]
 pub struct DenOverlay {
     pub cells: Vec<TerritoryCell>,
@@ -40,7 +33,6 @@ impl Plugin for DensUiPlugin {
     }
 }
 
-/// The sentence for a den event, in the notebook's hand-written voice.
 pub fn describe(e: &DenEvent) -> String {
     match e {
         DenEvent::Claimed { shelter, .. } => format!("You've made a den ({shelter:?})."),
@@ -63,7 +55,7 @@ fn refresh_overlay(session: Res<Session>, mut overlay: ResMut<DenOverlay>, mut k
         return;
     }
     *last = tick / 20 + 1;
-    let dens = &sim.world().modules.dens;
+    let dens = &sim.modules.dens;
     let cells = dens.territory(sim.map());
     if cells != overlay.cells {
         overlay.cells = cells;
@@ -75,7 +67,6 @@ fn refresh_overlay(session: Res<Session>, mut overlay: ResMut<DenOverlay>, mut k
             knowledge.learn_place(PlaceKind::Den, d.pos, label);
         }
     }
-    // A cleared den is no longer a place you can go to.
     let gone: Vec<_> = dens.dens.iter().filter(|d| d.state == DenState::Cleared).map(|d| d.pos).collect();
     let before = knowledge.places.len();
     knowledge.places.retain(|p| p.kind != PlaceKind::Den || !gone.iter().any(|g| (p.pos.x - g.x).abs() < 1.0 && (p.pos.y - g.y).abs() < 1.0));
@@ -105,7 +96,7 @@ fn show_notes(
     mut label: Query<(&mut Text, &ChildOf), With<DenNote>>,
     mut panel_vis: Query<&mut Visibility>,
 ) {
-    let journal = &session.sim().world().shared.journal;
+    let journal = &session.sim().journal();
     let start = notes.seen.min(journal.len());
     let now = time.elapsed_secs();
     for e in &journal[start..] {

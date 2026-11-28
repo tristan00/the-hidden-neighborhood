@@ -1,9 +1,3 @@
-//! Place-name search through Nominatim (OpenStreetMap's geocoder), used by the new-run menu.
-//!
-//! Nominatim's usage policy: at most one request per second, an identifying User-Agent, and
-//! cache results. So every answer is cached on disk (a repeated search never touches the network)
-//! and live requests are spaced at least [`MIN_INTERVAL`] apart, across runs of the program too
-//! (the time of the last request is kept in the cache directory).
 
 use crate::json::{self, Json};
 use std::path::{Path, PathBuf};
@@ -21,7 +15,6 @@ pub struct Hit {
     pub lon: f64,
 }
 
-/// Lower-case, trimmed, single-spaced: the form searches are cached under.
 pub fn normalise(query: &str) -> String {
     query.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
@@ -46,7 +39,6 @@ fn url_encode(s: &str) -> String {
     o
 }
 
-/// Parse a Nominatim `format=jsonv2` answer. Rows without usable coordinates are skipped.
 pub fn parse_hits(text: &str) -> Result<Vec<Hit>, String> {
     let j = json::parse(text)?;
     let rows = j.as_arr().ok_or("expected a JSON array")?;
@@ -67,7 +59,6 @@ fn now_ms() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis())
 }
 
-/// Block until at least [`MIN_INTERVAL`] has passed since the last live request, then stamp now.
 fn wait_for_turn(cache_dir: &Path) {
     let stamp = cache_dir.join("nominatim_last_request");
     if let Some(last) = std::fs::read_to_string(&stamp).ok().and_then(|t| t.trim().parse::<u128>().ok()) {
@@ -80,8 +71,6 @@ fn wait_for_turn(cache_dir: &Path) {
     let _ = std::fs::write(&stamp, now_ms().to_string());
 }
 
-/// Search for a place by name. Cached answers (including "nothing found") are free.
-/// Returns the hits and whether the answer came from the cache.
 pub fn search(query: &str, cache_dir: &Path) -> Result<(Vec<Hit>, bool), String> {
     let q = normalise(query);
     if q.len() < 2 {

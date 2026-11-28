@@ -1,17 +1,3 @@
-"""Train the area describer's ground surface model (crates/area_describer/src/models.rs, `surface`) on its own input.
-
-The describer dumps its model input (AREA_DESCRIBER_DUMP: the registered photo on a 0.4 m grid, with near-infrared,
-its presence, the building, way and water masks it draws, and the height above ground from the registered cloud; describer_models.py dump makes the dumps) for five
-800 m squares in each training place. Truth is surface.py's tg_surf.npy (0.2 m: paved, pervious, water, bare; 255
-unknown) from C-CAP (needham_us), AV land cover (uster_ch), CoSIA (tournefeuille_fr) and BGT (houten_nl), sampled at
-each 0.4 m cell's centre. hiltrup_de is left out: its truth is OSM paving only. The novel places are never used.
-
-A small U-Net (widths in WIDTHS, two 3x3 conv + batch norm + ReLU per level, max pool down, nearest up) trains on
-256-cell crops; one square per place (+500 +500) is held out for validation. The weights, with batch norm folded in,
-go to crates/area_describer/models/surface.bin (little-endian f32, layer by layer) with surface.json describing them.
-
-python tools/property/describer_surface.py train [--epochs 30]
-"""
 
 import argparse
 import json
@@ -27,8 +13,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import SIZE  # noqa: E402
-from describer_models import MODELS, WORK, squares, to_place  # noqa: E402
+from common import SIZE
+from describer_models import MODELS, WORK, squares, to_place
 
 DEV = "cuda"
 WIDTHS = [16, 32, 48, 64]
@@ -116,7 +102,6 @@ def batch(items, bs, gen):
     x, t = torch.rot90(x, k, (2, 3)), torch.rot90(t, k, (1, 2))
     if bool(torch.rand(1, generator=gen) < 0.5):
         x, t = x.flip(3), t.flip(2)
-    # Photo brightness and contrast jitter (planes 0-3); masks and the NIR flag untouched.
     g = 1 + 0.2 * (torch.rand(len(x), 1, 1, 1, device=DEV) * 2 - 1)
     o = 20 * (torch.rand(len(x), 1, 1, 1, device=DEV) * 2 - 1)
     x[:, :4] = (x[:, :4] * g + o).clamp(0, 255)
@@ -125,7 +110,6 @@ def batch(items, bs, gen):
 
 @torch.no_grad()
 def predict(model, x):
-    """Whole square, as the describer runs it: 512-cell tiles with 64-cell margins."""
     n = x.shape[-1]
     out = torch.zeros(NCLS, n, n, device=DEV)
     core, m = 384, 64

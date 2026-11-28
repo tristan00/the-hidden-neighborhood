@@ -1,9 +1,3 @@
-//! Overhead planning view: Tab or M toggles a hand-drawn blueprint of what the player knows.
-//!
-//! It is a picture, not a world: there is nothing to click, no unit is selectable and no command
-//! is issued from it. While it is open the animal stands still (see `input.rs`), the notebook
-//! stops taking notes (see `knowledge.rs`), and every tell and 3D marker is covered, so the
-//! blueprint shows remembered, never live, positions. Mouse wheel zooms, dragging pans.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
@@ -17,20 +11,15 @@ use crate::knowledge::Knowledge;
 use crate::session::Session;
 use crate::Settings;
 
-/// Size of the blueprint texture, pixels.
 const TEX_W: usize = 1600;
 const TEX_H: usize = 900;
-/// Drawn above the 3D scene and its floating notes, below the HUD panels.
 pub const OVERHEAD_Z: i32 = 5;
 pub const HUD_Z: i32 = 10;
 
-/// Whether the overhead view is open, and where it is looking.
 #[derive(Resource, Default, Clone, Debug)]
 pub struct Overhead {
     pub on: bool,
-    /// `None` = the whole map; otherwise the (centre, pixels per metre) the player panned/zoomed to.
     view: Option<(Vec2, f32)>,
-    /// Redraw needed.
     dirty: bool,
 }
 
@@ -89,7 +78,6 @@ fn spawn_overhead(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                 p.spawn((Text::new("BLUEPRINT - what you know, not what is happening"), text(TEXT_SIZE, INK)));
                 p.spawn((Text::new("Only places you have seen. Everything else is fog."), text(SMALL_SIZE, INK_DIM)));
             });
-            // Above the sabotage panel in the bottom-right corner.
             p.spawn((Node { right: Val::Px(16.0), bottom: Val::Px(96.0), ..panel() }, BackgroundColor(PANEL_BG), panel_border())).with_children(|p| {
                 for line in [
                     "ring: a person you saw (faint = a while ago)",
@@ -105,7 +93,6 @@ fn spawn_overhead(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                 }
                 p.spawn((Text::new(""), text(SMALL_SIZE, INK), ScaleText));
             });
-            // What the animal is learning: each trick under way and how far along, each one known.
             p.spawn((Node { left: Val::Px(16.0), top: Val::Px(120.0), max_width: Val::Px(300.0), ..panel() }, BackgroundColor(PANEL_BG), panel_border())).with_children(|p| {
                 p.spawn((Text::new("TRICKS - learned by doing and by watching the crew"), text(SMALL_SIZE, INK)));
                 p.spawn((Text::new(""), text(SMALL_SIZE, INK_DIM), TrickLines));
@@ -113,7 +100,6 @@ fn spawn_overhead(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         });
 }
 
-/// The overhead view's trick list (`ui::tricks::progress_lines`).
 #[derive(Component)]
 struct TrickLines;
 
@@ -122,7 +108,7 @@ fn show_tricks(overhead: Res<Overhead>, session: Res<Session>, mut q: Query<&mut
         return;
     }
     let w = session.sim().world();
-    let lines = super::tricks::progress_lines(&w.modules.tricks, w.shared.species.data_id());
+    let lines = super::tricks::progress_lines(&session.sim().modules.tricks, w.shared.species.data_id());
     let body = if lines.is_empty() { "Nothing yet. Linger where food is, get spotted and get away, watch the crew.".to_string() } else { lines.join("
 ") };
     for mut t in &mut q {
@@ -141,7 +127,6 @@ fn toggle(
     mut root: Query<&mut Visibility, With<OverheadRoot>>,
 ) {
     let mut flip = keys.just_pressed(KeyCode::Tab) || keys.just_pressed(KeyCode::KeyM);
-    // `--overhead` opens the view at start, or just before the `--screenshot` picture is taken.
     if settings.overhead && !*auto {
         let at = if settings.screenshot.is_some() { (settings.screenshot_at - 1.5).max(0.0) } else { 0.0 };
         if time.elapsed_secs() >= at {
@@ -187,7 +172,6 @@ fn navigate(
     let mut v = current_view(&overhead, &session);
     v.scale = (v.scale * 1.18f32.powf(scroll.delta.y)).clamp(fit.scale * 0.8, fit.scale * 8.0);
     if dragging {
-        // Window pixels -> texture pixels -> metres.
         let k = window.single().map_or(1.0, |w| 1.0 / (w.width() / TEX_W as f32).min(w.height() / TEX_H as f32).max(0.01));
         v.cx -= motion.delta.x * k / v.scale;
         v.cy += motion.delta.y * k / v.scale;
@@ -216,14 +200,12 @@ fn redraw(
     if !overhead.on {
         return;
     }
-    // Contain the texture in the window, keeping its aspect ratio.
     if let (Ok(w), Ok(mut n)) = (window.single(), image_node.single_mut()) {
         let k = (w.width() / TEX_W as f32).min(w.height() / TEX_H as f32);
         n.width = Val::Px(TEX_W as f32 * k);
         n.height = Val::Px(TEX_H as f32 * k);
     }
     let tick = session.sim().world().shared.tick;
-    // Marker ages tick over once a second; knowledge itself is frozen while the view is open.
     let stamp = (knowledge.revision, tick / 20, dens.revision, plan.revision);
     if !overhead.dirty && *drawn == stamp {
         return;

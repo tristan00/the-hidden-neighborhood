@@ -1,24 +1,3 @@
-"""Full-density lidar point clouds per place, in local metres, with height above ground.
-
-The 0.5-1 m surface models in inputs.py keep one height per cell, which misses thin things (board fences, railings,
-carport posts) and blurs roof planes. The raw clouds have 4-25 points per m2 and every return.
-
-  needham_us        USGS 3DEP via EPT (all nodes overlapping the place)
-  houten_nl         AHN5 subtiles (1 x 1.25 km, GeoTiles mirror of Het Waterschapshuis)
-  uster_ch          swissSURFACE3D 2024 (COPC, 1 km tiles, STAC)
-  hiltrup_de        NRW 3D-Messdaten (1 km LAZ tiles)
-  tournefeuille_fr  IGN LiDAR HD (COPC, 1 km tiles, block IQ)
-
-Stored in places/<id>/ as memory-mappable arrays sorted by 10 m cell (row-major from the south-west, 200 x 200):
-  cloud_xy.npy  float32 (N, 2) local metres, with the nDSM's alignment shift applied (onto the footprints)
-  cloud_h.npy   int16 height above the place's DTM in cm
-  cloud_c.npy   uint8 ASPRS class as delivered (AHN puts vegetation in 1, unclassified)
-  cloud_r.npy   uint8 return number | number of returns << 4
-  cloud_off.npy int64 (40001,) start of each cell
-Ground points (class 2) are thinned to one in four: the DTM already holds the ground.
-
-python tools/property/clouds.py [--place ID]
-"""
 
 import argparse
 import io
@@ -33,7 +12,7 @@ import numpy as np
 import requests
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import DATA, PX, RES, SIZE, places  # noqa: E402
+from common import DATA, PX, RES, SIZE, places
 
 CELL = 10.0
 NC = int(SIZE / CELL)
@@ -45,7 +24,7 @@ def _download(url, path):
     if path.exists() and path.stat().st_size > 0:
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(f".{os.getpid()}.part")  # one per process: two runs may fetch the same tile
+    tmp = path.with_suffix(f".{os.getpid()}.part")
     for i in range(4):
         try:
             with requests.get(url, headers=UA, stream=True, timeout=(20, 600)) as r:
@@ -55,7 +34,7 @@ def _download(url, path):
                         f.write(b)
             tmp.replace(path)
             return path
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             print("   retry", url, e, flush=True)
     raise RuntimeError(f"download failed: {url}")
 
@@ -70,7 +49,6 @@ def _bbox_in(p, epsg, pad=30):
 
 
 def _tiles(p):
-    """(url, local file, epsg, clip box in the tile CRS or None)."""
     d = LAZ / p.id
     if p.kind == "uster_ch":
         w, s, e, n = _bbox_in(p, 4326)
@@ -96,13 +74,11 @@ def _tiles(p):
         base = "https://data.geopf.fr/telechargement/download/LiDARHD-NUALID/" + _ign_block(p, x0, y1)
         out = []
         for kx in range(int(x0 // 1000), int(x1 // 1000) + 1):
-            for ky in range(int(y0 // 1000) + 1, int(y1 // 1000) + 2):  # names give the north-west corner
+            for ky in range(int(y0 // 1000) + 1, int(y1 // 1000) + 2):
                 fn = f"LHD_FXX_{kx:04d}_{ky:04d}_PTS_LAMB93_IGN69.copc.laz"
                 out.append((f"{base}/{fn}", d / fn, 2154, None))
         return out
     if p.kind == "houten_nl":
-        # AHN sheets are 5 x 6.25 km, cut into 5 x 5 subtiles of 1 x 1.25 km numbered row by row from the north-west;
-        # a sheet's first subtile's header gives its corner (with a 20 m buffer).
         x0, y0, x1, y1 = _bbox_in(p, 28992)
         cands = [f"{s}{l}{h}{k}" for s in (31, 32, 38, 39) for l in "ABCDEFGH" for h in "NZ" for k in "12"]
 
@@ -127,8 +103,6 @@ def _tiles(p):
 
 
 def _ign_block(p, x0, y1):
-    """The LiDAR HD delivery block that holds the place's north-west tile: blocks whose outline contains the place,
-    newest first, checked by asking for that tile (blocks overlap; a tile is in one of them)."""
     from shapely.geometry import Point, Polygon
 
     pt, found = Point(p.lon, p.lat), []
@@ -153,7 +127,6 @@ def _ign_block(p, x0, y1):
 
 
 def _ept_nodes(p):
-    """3DEP EPT node files overlapping the place (as fetch._ept), downloaded to the cache."""
     from shapely.geometry import Point, shape
 
     from common import get
@@ -209,7 +182,7 @@ def build(p):
             for ch in fh.chunk_iterator(5_000_000):
                 x, y, z = np.asarray(ch.x), np.asarray(ch.y), np.asarray(ch.z)
                 cls = np.asarray(ch.classification, np.uint8)
-                keep = (cls != 7) & (cls != 18)  # noise
+                keep = (cls != 7) & (cls != 18)
                 if core is not None:
                     keep &= (x >= core[0]) & (x < core[2]) & (y >= core[1]) & (y < core[3])
                 g = cls == 2
@@ -247,7 +220,6 @@ def build(p):
 
 
 class Cloud:
-    """Windowed access to a place's stored cloud."""
 
     def __init__(self, p):
         self.xy = np.load(p.dir / "cloud_xy.npy", mmap_mode="r")
@@ -257,7 +229,6 @@ class Cloud:
         self.off = np.load(p.dir / "cloud_off.npy")
 
     def window(self, x0, y0, x1, y1):
-        """(xy, h metres, class, return number, number of returns) of points in a box."""
         c0, c1 = max(0, int(x0 // CELL)), min(NC - 1, int(x1 // CELL))
         r0, r1 = max(0, int(y0 // CELL)), min(NC - 1, int(y1 // CELL))
         idx = [np.arange(self.off[r * NC + c0], self.off[r * NC + c1 + 1]) for r in range(r0, r1 + 1)]

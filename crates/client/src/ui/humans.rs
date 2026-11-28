@@ -1,15 +1,3 @@
-//! Humans, pets and their alert tells. Reads `HumansState` from the sim; never writes it.
-//!
-//! * Every person is their own rigged figure (`person:<look>:<age>:<height>`, built from the plan's look number, age
-//!   and height: `models::person_for`) walking, running,
-//!   sitting, turning their head and throwing up their arms as the sim's people do, at their own height; every dog
-//!   and cat is its rigged pet model. Each follows its sim body (hidden while indoors or away). The same figures and
-//!   the same animation as the dev levels.
-//! * A marker chip hangs over anyone who has noticed something: yellow = curious, orange = searching,
-//!   red = chasing, bobbing faster the more alarmed they are. It is drawn in screen space, on top of
-//!   the scene, so it can never sit inside a tree or behind a wall; chips are nudged apart and kept on screen.
-//! * A hand-written note beside it says it in that person's own words (`tells.rs`: every person reacts
-//!   the same way every time, in words and in body language).
 
 use bevy::prelude::*;
 use sim::humans::{Alert, PetKind, Presence, Tell};
@@ -22,9 +10,7 @@ use crate::camera::FollowCamera;
 use crate::geom::to_bevy;
 use crate::session::Session;
 
-/// People and pets farther than this from the camera are not drawn (the night fog hides them anyway).
 const DRAW_RANGE: f32 = 90.0;
-/// Tell chips sit above the 3D scene but under the overhead view and the HUD panels.
 const TELL_Z: i32 = 1;
 
 pub struct HumansPlugin;
@@ -42,7 +28,6 @@ pub enum FigureKind {
     Cat,
 }
 
-/// Everything the client needs to draw one human or pet, copied out of the sim.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FigureView {
     pub id: EntityId,
@@ -51,11 +36,9 @@ pub struct FigureView {
     pub heading: MapVec2,
     pub tell: Tell,
     pub alert: Alert,
-    /// False while indoors or away.
     pub visible: bool,
 }
 
-/// All humans and pets in id order (humans first).
 pub fn figures(world: &SimWorld) -> Vec<FigureView> {
     let st = &world.modules.humans;
     let body = |id: &EntityId| world.shared.bodies.get(id).map(|b| (b.pos, b.heading));
@@ -89,14 +72,9 @@ pub fn figures(world: &SimWorld) -> Vec<FigureView> {
     out
 }
 
-/// Documentation staging (`--screenshot` on a real map): puts the first human and dog in front of the
-/// camera with an alert tell showing, so the tells can be photographed without waiting for a chase.
-/// `None` in play; the sim is never touched.
 #[derive(Resource, Default)]
 pub struct StagedTells(pub Option<Vec<FigureView>>);
 
-/// Ids of the two stand-in figures (a person and a dog) that only exist for staged pictures, so a
-/// map with no human or no dog still shows both. They are never in the sim and never drawn in play.
 pub const STAGE_HUMAN: EntityId = EntityId(u32::MAX);
 pub const STAGE_DOG: EntityId = EntityId(u32::MAX - 1);
 
@@ -112,7 +90,6 @@ fn stage_stand_in(id: EntityId, kind: FigureKind) -> FigureView {
     }
 }
 
-/// The figures as drawn: the sim's, unless a stage overrides some of them or adds its own.
 fn drawn(session: &Session, stage: &StagedTells) -> Vec<FigureView> {
     let mut views = figures(session.sim().world());
     if let Some(staged) = &stage.0 {
@@ -131,7 +108,6 @@ fn drawn(session: &Session, stage: &StagedTells) -> Vec<FigureView> {
 struct Figure {
     id: EntityId,
     kind: FigureKind,
-    /// Height of the head, where the marker floats.
     head: f32,
     placed: bool,
 }
@@ -139,13 +115,11 @@ struct Figure {
 #[derive(Component)]
 pub struct TellLabel(EntityId);
 
-/// The coloured alert chip ("?", "??", "!") and the paper note of a label.
 #[derive(Component)]
 struct GlyphPart;
 #[derive(Component)]
 struct NotePart;
 
-/// Chip colour for an alert level: yellow curious, orange searching, red chasing.
 fn alert_colour(a: Alert) -> Color {
     match a {
         Alert::Curious => Color::srgb(0.98, 0.84, 0.30),
@@ -154,7 +128,6 @@ fn alert_colour(a: Alert) -> Color {
     }
 }
 
-/// Cheap stable variety for clothes and coats, from the entity id only.
 fn pick(id: EntityId, salt: u32, n: usize) -> usize {
     let h = id.0.wrapping_mul(0x9E37_79B9).rotate_left(7) ^ salt.wrapping_mul(0x85EB_CA6B);
     (h.wrapping_mul(0xC2B2_AE35) >> 8) as usize % n
@@ -178,11 +151,9 @@ fn spawn_figures(
     all.push(stage_stand_in(STAGE_HUMAN, FigureKind::Human));
     all.push(stage_stand_in(STAGE_DOG, FigureKind::Dog));
     for f in all {
-        let start = Transform::from_translation(to_bevy(f.pos, 0.0));
-        // Each person's own height and each pet's own length, from the plan; the stand-ins an average one.
+        let start = Transform::from_translation(to_bevy(f.pos, session.sim().map().walking_height(f.pos)));
         let (id, size, head) = match f.kind {
             FigureKind::Human => {
-                // Each person their own figure, from their look, age and height; the stand-in an average one.
                 match people.humans.iter().find(|p| p.id == f.id).map(|p| &people.plan.residents[p.resident as usize]) {
                     Some(r) => (crate::models::person_model_id(r.look, r.age, r.height_m), r.height_m, r.height_m + 0.05),
                     None => ("human:resident".to_string(), 1.72, 1.77),
@@ -207,7 +178,6 @@ fn spawn_figures(
             commands.entity(root).insert(crate::models::PersonPose::default());
         }
 
-        // The label is screen-space UI: always above the scene, never inside scenery.
         commands
             .spawn((
                 Node { position_type: PositionType::Absolute, align_items: AlignItems::Center, column_gap: Val::Px(4.0), ..default() },
@@ -249,7 +219,6 @@ fn sync_figures(
     let dt = time.delta_secs();
     for (mut t, mut vis, mut fig, loco, pose) in &mut q {
         let Some(v) = views.iter().find(|v| v.id == fig.id) else { continue };
-        // The walk cycle and the pose from the sim's own state of that person or pet.
         let life = people.humans.iter().find(|p| p.id == fig.id).map(|p| &p.life).or_else(|| people.pets.iter().find(|p| p.id == fig.id).map(|p| &p.life));
         if let (Some(l), Some(mut loco)) = (life, loco) {
             let k = if fig.kind == FigureKind::Human { 1.4 } else { 1.6 };
@@ -262,17 +231,16 @@ fn sync_figures(
             pose.head_yaw = l.head_deg.to_radians();
             pose.arms_up = matches!(l.reaction, sim::humans::Reaction::Shoo { .. });
         }
-        let z = world.shared.bodies.get(&fig.id).map_or(0.0, |b| b.z);
+        let z = world.shared.bodies.get(&fig.id).map_or_else(|| session.sim().map().walking_height(v.pos), |b| b.z);
         let target = to_bevy(v.pos, z);
         if !fig.placed || target.distance(t.translation) > 6.0 {
-            t.translation = target; // first frame, or a teleport such as stepping out of a door
+            t.translation = target;
             fig.placed = true;
         } else {
             t.translation = t.translation.lerp(target, 1.0 - (-18.0 * dt).exp());
         }
         let want = Quat::from_rotation_y((-v.heading.x).atan2(v.heading.y));
         let secs = time.elapsed_secs();
-        // Body language: pets bounce while barking; people move in their own habitual way (tells.rs).
         let (hop, roll, wobble) = match v.kind {
             FigureKind::Human => tells::body_motion(v.id, v.tell, secs),
             _ => match v.tell {
@@ -283,7 +251,6 @@ fn sync_figures(
         t.rotation = t.rotation.slerp(want, 1.0 - (-10.0 * dt).exp());
         t.rotation = Quat::from_rotation_y(wobble) * t.rotation * Quat::from_rotation_z(roll);
         t.translation.y = z + hop;
-        // Beyond the fog nobody can be seen anyway: skip the draw (keeps big, crowded maps cheap).
         let in_range = cam.is_none_or(|c| c.distance_squared(t.translation) < DRAW_RANGE * DRAW_RANGE);
         *vis = if v.visible && in_range { Visibility::Inherited } else { Visibility::Hidden };
         let _ = fig.kind;
@@ -307,7 +274,6 @@ fn update_tells(
     let cam_pos = cam_tf.translation();
     let screen = cam.logical_viewport_size().unwrap_or(Vec2::new(1280.0, 720.0));
 
-    // Pass 1: who shows a tell, and where on screen their chip wants to be.
     let mut want: Vec<(Entity, Vec2, f32)> = Vec::new();
     for (entity, _, mut vis, children, l) in &mut labels {
         *vis = Visibility::Hidden;
@@ -334,8 +300,6 @@ fn update_tells(
         want.push((entity, Vec2::new(p.x - 16.0, p.y - 30.0 + bob), width));
     }
     let scenery = scenery_discs(&session, cam, cam_tf);
-    // Pass 2: keep chips on screen, off trees, hedges and bins, and clear of each other. A chip that
-    // would land on scenery slides to the nearest free spot (up first, then sideways).
     want.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
     let mut placed: Vec<(Vec2, f32)> = Vec::new();
     for (entity, home, w) in want {
@@ -372,15 +336,12 @@ fn update_tells(
     }
 }
 
-/// Screen-space discs `(centre, radius px)` covering the solid scenery near the camera: tree canopies and
-/// trunks, hedges, bins and the like. Tell chips are kept out of these.
 fn scenery_discs(session: &Session, cam: &Camera, cam_tf: &GlobalTransform) -> Vec<(Vec2, f32)> {
     use sim::map::PropKind;
     let eye = cam_tf.translation();
     let right = cam_tf.right().as_vec3();
     let mut out = Vec::new();
     for pr in &session.sim().map().props {
-        // (height of centre m, radius m)
         let parts: &[(f32, f32)] = match pr.kind {
             PropKind::Tree => &[(4.6, 2.9), (1.3, 0.6)],
             PropKind::Hedge => &[(0.7, 1.3)],
@@ -405,5 +366,4 @@ fn rect_hits_disc(pos: Vec2, size: Vec2, c: Vec2, r: f32) -> bool {
     nearest.distance_squared(c) < r * r
 }
 
-/// Room one chip needs on screen (glyph + the longest note), used to keep them apart.
 const NOTE_H: f32 = 28.0;

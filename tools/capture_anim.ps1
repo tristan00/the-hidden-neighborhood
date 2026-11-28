@@ -1,8 +1,3 @@
-# Frame strips of the sandbox animals moving: walk, run, sneak, jump, climb, fence-top balance.
-# Usage: pwsh tools/capture_anim.ps1 [-Out docs/sandbox/anim] [-Animals Biscuit,Pip] [-Scenes walk,run,...] [-Frames tmp/anim-frames] [-Exe target/release/urban_life.exe]
-# Each strip takes two sandbox runs (a probe that logs when things happen, then the run that takes the frames), each
-# well under 60 s; wall seconds are written to OUT/capture-times.txt. Frames are taken on the script's own 1/60 s clock,
-# so every run shows the same instants. Raw frames go to FRAMES (tmp/anim-frames, not kept).
 param(
     [string]$Out = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "docs/sandbox/anim"),
     [string]$Frames = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "tmp/anim-frames"),
@@ -15,10 +10,7 @@ Add-Type -AssemblyName System.Drawing
 New-Item -ItemType Directory -Force $Out, $Frames | Out-Null
 $exeFull = (Resolve-Path $Exe).Path
 
-# Per animal: camera distance (m) and the crop around the animal (the camera keeps it at the same screen spot).
 $cam = @{ Biscuit = @{ dist = "1.7"; crop = 520 }; Pip = @{ dist = "0.62"; crop = 330 } }
-# Per scene: camera yaw, the log line that anchors the time, seconds from it to the first frame, seconds between
-# frames, run length (script clock) and the number of frames.
 $scene = @{
     walk    = @{ pitch = "6"; yaw = "0";   anchor = "script: walk";                      from = 2.0;  step = 0.045; quit = 6;  n = 10 }
     run     = @{ pitch = "6"; yaw = "0";   anchor = "script: run";                       from = 1.0;  step = 0.035; quit = 4;  n = 10 }
@@ -57,7 +49,6 @@ foreach ($a in $Animals) {
         $s.quit = [Math]::Max($s.quit, $quit)
         $run = Run-Sandbox $a $sc $shots
         $ok = $run.sec -lt 60
-        # Tile the frames, cropped round the animal, two rows of five.
         $crop = $cam[$a].crop
         $w = [int]($crop * 0.62); $h = [int]($crop * 0.5)
         $cols = 5; $rows = [Math]::Ceiling($s.n / $cols)
@@ -69,7 +60,6 @@ foreach ($a in $Animals) {
             $f = [IO.Path]::Combine((Get-Location).Path, ("{0}/{1}-{2}-{3:D2}.png" -f $Frames, $a.ToLower(), $sc, $k))
             if (-not (Test-Path $f)) { $ok = $false; continue }
             $im = [System.Drawing.Image]::FromFile($f)
-            # The animal sits a little below the middle of the window.
             $cw = [int]($crop * 1.24); $ch = [int]($crop)
             $src = New-Object System.Drawing.Rectangle ([int]($im.Width / 2 - $cw / 2)), ([int]($im.Height * 0.57 - $ch / 2)), $cw, $ch
             $dst = New-Object System.Drawing.Rectangle (($k % $cols) * $w), ([int][Math]::Floor($k / $cols) * $h), $w, $h

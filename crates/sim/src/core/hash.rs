@@ -1,5 +1,3 @@
-//! Stable 64-bit state hashing. Floats hash by bit pattern. Bytes go through FNV-1a; whole words are mixed
-//! in one multiply each (the per-tick hash covers thousands of values, so byte-at-a-time was a third of a tick).
 
 pub struct Hasher(u64);
 
@@ -25,8 +23,6 @@ impl Hasher {
     pub fn write_u32(&mut self, v: u32) {
         self.write_u64(v as u64);
     }
-    /// One word: xor in, multiply by an odd constant (a bijection, so two states differing in one word never
-    /// collide), then fold the high bits down so they reach the next word's multiply.
     pub fn write_u64(&mut self, v: u64) {
         self.0 = (self.0 ^ v).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         self.0 ^= self.0 >> 29;
@@ -39,7 +35,6 @@ impl Hasher {
     }
 }
 
-/// Implemented by every piece of sim state that contributes to the per-tick hash.
 pub trait StateHash {
     fn hash_into(&self, h: &mut Hasher);
 }

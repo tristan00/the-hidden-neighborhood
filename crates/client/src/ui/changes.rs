@@ -1,12 +1,8 @@
-//! "What the humans changed": the part of the den summary card that lists how the neighbourhood
-//! answered since you last slept (a brick on the bin lid, a new motion light, pest control, a
-//! neighbourhood meeting). Pure functions over the sim journal; households get a stable surname so
-//! the notes read like the player's own handwritten log ("the Hendersons put a brick on the bin lid").
 
-use sim::core::{Event, EventKind};
-use sim::dens::DenEvent;
-use sim::sabotage::SabotageEvent;
-use sim::schemes::SchemeEvent;
+use mechanics::{Event, EventKind};
+use mechanics::dens::DenEvent;
+use mechanics::sabotage::SabotageEvent;
+use mechanics::schemes::SchemeEvent;
 
 const SURNAMES: [&str; 24] = [
     "Hendersons", "Okafors", "Brannigans", "Patels", "Kowalskis", "Nguyens", "Fitzgeralds", "Moreaus", "Andersons", "Haddads", "Burkes",
@@ -14,7 +10,6 @@ const SURNAMES: [&str; 24] = [
     "Osmans", "Rosenbergs", "Campbells",
 ];
 
-/// The household's name as the player writes it: "the Hendersons". Stable for a household index.
 pub fn household_name(household: usize) -> String {
     let base = SURNAMES[household % SURNAMES.len()];
     if household < SURNAMES.len() {
@@ -24,8 +19,6 @@ pub fn household_name(household: usize) -> String {
     }
 }
 
-/// One line per distinct thing the humans changed in `events`, in the order it happened (at most `max`
-/// lines, then "and N more"). Empty when the humans did nothing.
 pub fn changes(events: &[Event], max: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for e in events {
@@ -55,7 +48,6 @@ pub fn changes(events: &[Event], max: usize) -> Vec<String> {
     lines
 }
 
-/// The card section: "Since you last slept, the humans:" and one line each, or a calm line when nothing changed.
 pub fn changes_text(events: &[Event]) -> String {
     let lines = changes(events, 5);
     if lines.is_empty() {

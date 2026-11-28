@@ -1,13 +1,3 @@
-// Scheme templates: what the player can pitch. Loaded and validated by sim::schemes.
-//
-// kind: Food (a haul that is carried, cached and split) or Mischief (no haul; the fun is the point).
-// target: the kind of map prop the scheme is aimed at (Bin, Dumpster, Compost, Deck, Hedge, Bench, ...).
-// loot: the diet item hauled (None for mischief); loot_kg is how much there is to carry.
-// work_ticks: how long the raider works at the target (20 ticks = 1 s). heat_rate: heat per tick of work
-// before human alertness multiplies it; heat 1.0 blows the scheme.
-// min_cred / min_trust: neighbourhood cred to pitch it; trust an animal needs for the easiest role.
-// appeal: how much the loot or the fun draws an animal in (0..1).
-// slots: (role, how many). raider_needs: the raider needs ONE of these abilities (empty = anyone).
 Data(
     schemes: [
         Scheme(

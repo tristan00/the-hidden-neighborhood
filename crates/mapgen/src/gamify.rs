@@ -1,31 +1,10 @@
-//! Phase 2 of the map generation: make the authentic neighbourhood (phase 1, everything before this) into a level.
-//!
-//! * **Homes** (`homes.rs`): every house, terrace and block of flats as a property with its lot (its own part of a
-//!   shared one), doors, garage, driveway and the yard objects and bins on it, front and back, scored for how
-//!   completely the sources describe it.
-//! * **Households** (`people.rs`, `census.rs`): one in every house and terrace, one per flat in a block, drawn from
-//!   the country's census row (size, children, people over 65, dogs, cats, cars). Each person gets a role that fits
-//!   their age and household, senses and tendencies. The household shares out the school run, the dog walks and the
-//!   bins. A garden chair goes to the best-described home with room for one, where a retiree (the gardener) lives.
-//! * **Things**: what animals can meddle with, on every lived-in lot. The bins and compost on the lot, its raised
-//!   beds, and what the household keeps by the regional yard model (`fill::yard_model`): bins, pots by the door,
-//!   garden table and chairs, a barbecue, a washing line, pots on the patio, pet bowls and a kennel where there are
-//!   pets, a play set or trampoline (yard objects) where there are children. Each addition is noted.
-//! * **Cars and garages** (`roads.rs`, `drivable.rs`): the household's cars, kept in its garage, on its drive, else
-//!   at the kerb in front of its home. Each drive follows the driveway's centre line (reversing out of the garage
-//!   onto it) to the street or alley, then the road and alley network to the edge of the map. A route that would
-//!   cross lawn, a fence or a building is not used: the car is kept at the next place instead.
-//! * **Weeks** (`week.rs`, `sun.rs`): each person's and pet's plan for seven days from the start, every walk a path
-//!   and every drive a route, by role, tendencies, duties, weekday, season and daylight, fast-forwarded to the start.
-//! * **Grids** (`grids.rs`): where people walk and what blocks their view.
-//!
-//! The result is a [`sim::humans::TownPlan`]: the town only executes it. See `crates/mapgen/README.md`.
 
 pub mod census;
 pub mod drivable;
 pub mod grids;
 pub mod homes;
 pub mod people;
+pub mod reflexes;
 pub mod roads;
 pub mod sun;
 pub mod week;
@@ -40,12 +19,9 @@ use people::{HomeKind, Makeup};
 pub use sun::When;
 use week::{CarPlan, Ctx, Duties, PetCtx, Stream};
 
-/// What a level asks of phase 2.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
-    /// People living their week, nothing arranged.
     Life,
-    /// At the start time the gardener is sitting in their garden chair, plant pots with seeds round them.
     GardenSit,
 }
 
@@ -54,26 +30,21 @@ pub struct Options {
     pub lat: f64,
     pub lon: f64,
     pub when: When,
-    /// A cap for tests: only the `residents` best-described homes get households. 0 (the default): every home.
     pub residents: usize,
     pub seed: u64,
     pub stage: Stage,
     pub days: u32,
 }
 
-/// The level: the town's plan and what phase 2 did.
 #[derive(Clone, Debug)]
 pub struct Gamified {
     pub plan: TownPlan,
-    /// The gardener (a resident) and their chair (a thing), when there is one.
     pub gardener: Option<u32>,
     pub chair: Option<u32>,
-    /// The pots round the chair: (thing, where it stands relative to the sitter: "front", "beside", "behind").
     pub pots: Vec<(u32, &'static str)>,
     pub report: Vec<String>,
 }
 
-/// The pots round a chair: (angle from where the sitter faces, degrees; distance, metres; where).
 const POTS: [(f32, f32, &str); 8] = [
     (0.0, 1.5, "front"),
     (-28.0, 1.55, "front"),
@@ -85,8 +56,8 @@ const POTS: [(f32, f32, &str); 8] = [
     (-155.0, 1.65, "behind"),
 ];
 
-/// Households detailed one by one in the report (the rest are counted).
 const REPORT_HOUSEHOLDS: usize = 12;
+const GARDEN_CROWD_M: f32 = 25.0;
 
 fn rot(v: Vec2, deg: f32) -> Vec2 {
     let (s, c) = deg.to_radians().sin_cos();
@@ -97,8 +68,6 @@ fn add(a: Vec2, v: Vec2, k: f32) -> Vec2 {
     Vec2::new(a.x + v.x * k, a.y + v.y * k)
 }
 
-/// The spot for the garden chair: open garden behind the house, room all round for the pots, a way in from behind,
-/// not too close to the house. Facing the house.
 fn garden_spot(h: &Home, grid: &sim::humans::WalkGrid) -> Option<(Vec2, Vec2)> {
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     for p in &h.prop.outline {
@@ -131,7 +100,6 @@ fn garden_spot(h: &Home, grid: &sim::humans::WalkGrid) -> Option<(Vec2, Vec2)> {
             let behind = -(v.x * h.front_dir.x + v.y * h.front_dir.y);
             if behind > 3.0 && clear(c, 2.3) {
                 let face = norm(Vec2::new(h.centre.x - c.x, h.centre.y - c.y));
-                // Room behind the chair to come in from (an animal comes over the back fence).
                 let approach = add(c, face, -3.0);
                 let room = grid.walkable(approach) && grid.clear_walk(approach, add(c, face, -2.0));
                 let d = dist(c, back);
@@ -147,7 +115,6 @@ fn garden_spot(h: &Home, grid: &sim::humans::WalkGrid) -> Option<(Vec2, Vec2)> {
     best.map(|b| (b.1, b.2))
 }
 
-/// Remove props by index, keeping trees pointing at theirs.
 fn remove_props(map: &mut MapData, mut gone: Vec<u32>) {
     gone.sort_unstable();
     gone.dedup();
@@ -173,9 +140,12 @@ fn remove_props(map: &mut MapData, mut gone: Vec<u32>) {
     for t in map.trees.iter_mut() {
         t.prop = new_index[t.prop as usize];
     }
+    map.fixture_details.retain_mut(|f| {
+        let i = new_index[f.prop as usize];
+        if i == u32::MAX { false } else { f.prop = i; true }
+    });
 }
 
-/// Remove yard objects by index; returns the old-to-new index map.
 fn remove_yard_objects(map: &mut MapData, mut gone: Vec<u32>) -> Vec<Option<u32>> {
     gone.sort_unstable();
     gone.dedup();
@@ -197,7 +167,6 @@ fn remove_yard_objects(map: &mut MapData, mut gone: Vec<u32>) -> Vec<Option<u32>
     new_index
 }
 
-/// The long axis of an outline, as a unit vector.
 fn long_axis(poly: &[Vec2]) -> Vec2 {
     let n = poly.len();
     (0..n)
@@ -206,7 +175,6 @@ fn long_axis(poly: &[Vec2]) -> Vec2 {
         .map_or(Vec2::new(1.0, 0.0), |(a, b)| norm(Vec2::new(b.x - a.x, b.y - a.y)))
 }
 
-/// Per lived-in home: where its people potter, its things, its play spots.
 struct Extra {
     tend: Vec<Vec2>,
     front_pots: Vec<Vec2>,
@@ -217,18 +185,19 @@ struct Extra {
     photo_cars: Vec<u32>,
 }
 
-/// A free spot in the back garden near `prefer`, `r` clear of the things already placed and of the back door's way.
-fn back_spot(h: &Home, grid: &sim::humans::WalkGrid, reach: &std::collections::HashSet<(u32, u32)>, taken: &[(Vec2, f32)], prefer: Vec2, r: f32) -> Option<Vec2> {
+pub(crate) fn back_spot(h: &Home, grid: &sim::humans::WalkGrid, reach: &std::collections::HashSet<(u32, u32)>, taken: &[(Vec2, f32)], prefer: Vec2, r: f32, clear: &dyn Fn(Vec2, f32) -> bool) -> Option<Vec2> {
     let door = h.prop.back_door.unwrap_or(h.centre);
     let ok = |p: Vec2| {
         let v = Vec2::new(p.x - h.centre.x, p.y - h.centre.y);
         v.x * h.front_dir.x + v.y * h.front_dir.y < 0.0
             && sim::map::point_in_polygon(p, &h.prop.outline)
-            && [0.0f32, 90.0, 180.0, 270.0].iter().all(|&a| grid.walkable(add(p, rot(Vec2::new(1.0, 0.0), a), r)))
-            && grid.walkable(p)
-            && dist(p, door) > 1.4 + r
+            && (0..8).all(|i| {
+                let q = add(p, rot(Vec2::new(1.0, 0.0), i as f32 * 45.0), r);
+                grid.walkable(q) && sim::map::point_in_polygon(q, &h.prop.outline)
+            })
+            && grid.walkable(p) && clear(p, r)
+            && dist(p, door) > 0.7 + r
             && taken.iter().all(|&(q, rq)| dist(p, q) > r + rq + 0.5)
-            // Beside open ground its people reach (a thing stands just off their way, not in a pocket behind a fence).
             && [0.0f32, 90.0, 180.0, 270.0].iter().any(|&a| grid.cell_of(add(p, rot(Vec2::new(1.0, 0.0), a), r + 0.5)).is_some_and(|c| reach.contains(&c)))
     };
     for k in 0..16 {
@@ -250,10 +219,15 @@ fn thing(things: &mut Vec<Thing>, t: Thing) -> u32 {
 }
 
 fn new_thing(kind: ThingKind, pos: Vec2, facing: Vec2, radius_m: f32, height_m: f32, property: u32, look: u32) -> Thing {
-    Thing { kind, pos, facing, radius_m, height_m, property: Some(property), seeds: 0, growing: Growing::Nothing, from_prop: None, from_yard: None, look }
+    let mut t = crate::furnishing::make(kind, pos, facing, radius_m, height_m, look);
+    t.property = Some(property);
+    t
 }
 
-/// A person's senses and speeds by age.
+fn owner_of(homes: &[Home], p: Vec2) -> Option<usize> {
+    homes.iter().enumerate().filter(|(_, h)| sim::map::point_in_polygon(p, &h.prop.outline)).min_by(|(_, a), (_, b)| dist(p, a.centre).total_cmp(&dist(p, b.centre))).map(|(i, _)| i)
+}
+
 fn body(age: u8, s: &mut Stream) -> (Senses, f32, f32, f32) {
     let a = age as f32;
     let senses = if age >= 65 {
@@ -274,8 +248,8 @@ fn body(age: u8, s: &mut Stream) -> (Senses, f32, f32, f32) {
     (senses, height.min(1.95), walk, run)
 }
 
-/// Make the town for `map` (phase 1's output). `real_lots`: how many of `map.lots` come from a parcel register.
 pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamified, String> {
+    crate::furnishing::furnish(map, o.seed, real_lots);
     let mut report = Vec::new();
     let cal = sun::calendar(&o.when, o.lat);
     let daylight: Vec<_> = (0..=o.days).map(|d| sun::daylight(o.lat, o.lon, ((cal.day_of_year as u32 - 1 + d) % 365 + 1) as u16)).collect();
@@ -295,16 +269,8 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
     ));
     let census = census::at(o.lat, o.lon);
     let model = crate::fill::yard_model(&map.region);
-    let mut base = grids::base_grid(map);
+    let base = grids::base_grid(map);
     let mut homes = homes::homes(map, &base, real_lots);
-    // A home whose door opens onto a pocket closed by fences (a courtyard, a front garden fenced all round) gets a
-    // gate in the fence that leads out to the street.
-    let gates = homes::open_ways_out(map, &base, &homes);
-    if gates > 0 {
-        report.push(format!("gates: {gates} hung where a front door had no way to the street"));
-        base = grids::base_grid(map);
-        homes = homes::homes(map, &base, real_lots);
-    }
     homes.sort_by(|a, b| b.prop.score.total_cmp(&a.prop.score).then(a.prop.home.cmp(&b.prop.home)));
     if homes.is_empty() {
         return Err("phase 2: no home on this map has a door".into());
@@ -321,16 +287,22 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
         census.code,
         census.source
     ));
-    // The gardener: the best-scored house among the leaders whose garden takes the chair and its pots.
     let pool = 12.max(n_live.min(40)).min(homes.len());
-    let garden = (0..pool).filter(|&i| homes[i].kind != HomeKind::Flat).find_map(|i| garden_spot(&homes[i], &base).map(|g| (i, g)));
+    let reserved = crate::furnishing::reserved(map);
+    let crowd = |i: usize| homes.iter().enumerate().filter(|&(j, o)| j != i && (o.centre.x - homes[i].centre.x).hypot(o.centre.y - homes[i].centre.y) <= GARDEN_CROWD_M).count();
+    let garden = (0..pool)
+        .filter(|&i| homes[i].kind != HomeKind::Flat)
+        .filter_map(|i| {
+            map.things.iter().find(|t| t.kind == ThingKind::GardenChair && owner_of(&homes, t.pos) == Some(i))
+                .map(|t| (t.pos, t.facing)).or_else(|| garden_spot(&homes[i], &base).filter(|(p, _)| reserved.iter().all(|(q, r)| dist(*p, *q) > r + 0.5))).map(|g| (i, g))
+        })
+        .min_by_key(|&(i, _)| (crowd(i), i));
     if o.stage == Stage::GardenSit && garden.is_none() {
         return Err(format!("phase 2: none of the {pool} best-described homes has a back garden with room for a chair and pots"));
     }
 
-    // Households.
     let taste = people::garden_taste(&map.region);
-    let mut makeups: Vec<(usize, u32, Makeup)> = Vec::new(); // (home, flat, makeup)
+    let mut makeups: Vec<(usize, u32, Makeup)> = Vec::new();
     for (hi, h) in homes.iter().enumerate() {
         for f in 0..h.flats {
             let mut s = Stream::new(o.seed ^ (h.prop.home as u64).wrapping_mul(0x9E37_79B9) ^ ((f as u64) << 40) ^ 0x4855_5348);
@@ -350,9 +322,13 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
     let has_kids = |hi: usize, under: u8| makeups.iter().filter(|m| m.0 == hi).any(|m| m.2.members.iter().any(|p| p.age < under));
     let has_pet = |hi: usize, k: PetKind| makeups.iter().filter(|m| m.0 == hi).any(|m| if k == PetKind::Dog { m.2.dogs > 0 } else { m.2.cats > 0 });
 
-    // Things on every lived-in lot.
     let mut s = Stream::new(o.seed);
-    let mut things: Vec<Thing> = Vec::new();
+    let mut things = std::mem::take(&mut map.things);
+    for (i, t) in things.iter_mut().enumerate() {
+        let owner = owner_of(&homes, t.pos);
+        t.property = owner.map(|i| i as u32);
+        if let Some(hi) = owner { homes[hi].prop.things.push(i as u32); }
+    }
     let mut props_gone: Vec<u32> = Vec::new();
     let mut cars_gone: Vec<u32> = Vec::new();
     let mut gardener_chair = None;
@@ -361,11 +337,21 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
     let mut extras: Vec<Extra> = Vec::new();
     let mut new_yard: Vec<YardObject> = Vec::new();
     let mut added_counts = [0usize; 8];
+    for t in &things {
+        match t.kind {
+            ThingKind::GardenTable => added_counts[1] += 1,
+            ThingKind::Bbq => added_counts[2] += 1,
+            ThingKind::WashingLine => added_counts[3] += 1,
+            ThingKind::Pot => added_counts[4] += 1,
+            _ => {}
+        }
+    }
+    let routes = crate::furnishing::Corridors::new(map, &homes, &base);
     for hi in 0..homes.len() {
         let pi = hi as u32;
         let h = &mut homes[hi];
         let mut ex = Extra { tend: Vec::new(), front_pots: Vec::new(), bins: Vec::new(), play: Vec::new(), chair: None, door: None, photo_cars: Vec::new() };
-        // The map's bins and compost on the lot become things (taken off the static map: they can be knocked over).
+        ex.front_pots.extend(things.iter().filter(|t| t.property == Some(pi) && t.kind == ThingKind::Pot && (t.pos.x - h.centre.x) * h.front_dir.x + (t.pos.y - h.centre.y) * h.front_dir.y >= 0.0).filter_map(|t| base.nearest_walkable(add(t.pos, h.front_dir, 0.6), 1.0)));
         for &p in &h.props {
             let pr = &map.props[p as usize];
             let kind = match pr.kind {
@@ -386,10 +372,8 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
             props_gone.push(p);
         }
         let side = Vec2::new(-h.front_dir.y, h.front_dir.x);
-        // What of the lot its people reach on foot from their doors: only there do they keep things or potter.
-        let reach = homes::reach_from(&base, &[h.prop.front_door, h.prop.back_door.unwrap_or(h.prop.front_door)], 12_000);
+        let reach = h.reachable.clone();
         let reachable = |p: Vec2| base.cell_of(p).is_some_and(|c| reach.contains(&c));
-        // The way from the front door to the street stays clear: nothing is put within 0.9 m of it.
         let way: Vec<Vec2> = {
             let mut w = vec![h.prop.front_door];
             w.extend(base.find_path(h.prop.front_door, h.prop.kerb, 30.0, 80_000).unwrap_or_default());
@@ -397,16 +381,13 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
         };
         let off_way = |p: Vec2| way.windows(2).all(|s| sim::map::dist_seg(p, s[0], s[1]) > 0.9) && dist(p, h.prop.front_door) > 0.9;
         if ex.bins.is_empty() && h.kind != HomeKind::Flat {
-            // Every home has a bin: beside the house, a step from the front corner.
             let cands = [add(add(h.prop.front_door, side, 2.2), h.front_dir, -0.4), add(add(h.prop.front_door, side, -2.2), h.front_dir, -0.4), add(h.prop.front_door, h.front_dir, 1.6), add(add(h.prop.front_door, side, 3.2), h.front_dir, 0.6)];
-            // Else the nearest open spot within 5 m of the door, off its way (in its own lot where it can be).
             let ring = |own: bool| {
                 (1..=10).flat_map(|k| (0..12).map(move |i| (k, i))).map(|(k, i)| add(h.prop.front_door, rot(Vec2::new(1.0, 0.0), 30.0 * i as f32), 0.5 * k as f32)).find(|p| {
                     base.walkable(*p) && off_way(*p) && (!own || sim::map::point_in_polygon(*p, &h.prop.outline)) && [0.0f32, 90.0, 180.0, 270.0].iter().all(|&a| base.walkable(add(*p, rot(Vec2::new(1.0, 0.0), a), 0.4)))
                 })
             };
             let spot = cands.iter().copied().find(|p| base.walkable(*p) && sim::map::point_in_polygon(*p, &h.prop.outline) && off_way(*p)).or_else(|| ring(true)).or_else(|| ring(false)).or_else(|| {
-                // A cramped door (a courtyard terrace): any walkable spot within 10 m, off the way to the street.
                 (1..=20).flat_map(|k| (0..16).map(move |i| (k, i))).map(|(k, i)| add(h.prop.front_door, rot(Vec2::new(1.0, 0.0), 22.5 * i as f32), 0.5 * k as f32)).find(|p| base.walkable(*p) && off_way(*p))
             });
             if let Some(p) = spot {
@@ -417,9 +398,16 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                 added_counts[0] += 1;
             }
         }
-        // Raised beds on the lot: something growing in them (vegetables in spring and summer).
         for &yi in &h.prop.yard_objects {
             let y = &map.yard_objects[yi as usize];
+            let approach = || {
+                let sign = sim::map::signed_area(&y.outline).signum();
+                (0..y.outline.len()).flat_map(|i| {
+                    let (a, b) = (y.outline[i], y.outline[(i + 1) % y.outline.len()]);
+                    let u = norm(Vec2::new(b.x - a.x, b.y - a.y));
+                    [0.25f32, 0.5, 0.75].into_iter().map(move |t| Vec2::new(a.x + (b.x - a.x) * t + u.y * sign * 0.5, a.y + (b.y - a.y) * t - u.x * sign * 0.5))
+                }).filter(|p| base.walkable(*p) && reachable(*p) && sim::map::point_in_polygon(*p, &h.prop.outline)).min_by(|p, q| dist(*p, h.centre).total_cmp(&dist(*q, h.centre)))
+            };
             match y.kind {
                 YardKind::RaisedBed => {
                     let c = centroid(&y.outline);
@@ -427,12 +415,10 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                     let growing = if matches!(cal.season, sim::humans::Season::Spring | sim::humans::Season::Summer) { Growing::Vegetables } else { Growing::Nothing };
                     let id = thing(&mut things, Thing { kind: ThingKind::RaisedBed, pos: c, facing: h.front_dir, radius_m: r, height_m: y.height_m, property: Some(pi), seeds: if cal.season == sim::humans::Season::Spring { 8 } else { 0 }, growing, from_prop: None, from_yard: Some(yi), look: s.pick(1000) as u32 });
                     h.prop.things.push(id);
-                    ex.tend.push(add(c, norm(Vec2::new(h.centre.x - c.x, h.centre.y - c.y)), r + 0.7));
+                    if let Some(p) = approach() { ex.tend.push(p); }
                 }
                 YardKind::GardenBed => {
-                    let c = centroid(&y.outline);
-                    let r = (area(&y.outline) / std::f32::consts::PI).sqrt();
-                    ex.tend.push(add(c, norm(Vec2::new(h.centre.x - c.x, h.centre.y - c.y)), r + 0.6));
+                    if let Some(p) = approach() { ex.tend.push(p); }
                 }
                 YardKind::PlaySet | YardKind::Trampoline => {
                     let c = centroid(&y.outline);
@@ -443,14 +429,12 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                 _ => {}
             }
         }
-        // Their garden work is on their own lot, by their own beds.
         let own = |p: Vec2| sim::map::point_in_polygon(p, &h.prop.outline);
         ex.tend.retain(|p| base.walkable(*p) && reachable(*p) && own(*p));
         ex.play.retain(|p| base.walkable(*p) && reachable(*p) && own(*p));
         let back = Vec2::new(-h.front_dir.x, -h.front_dir.y);
         let from = h.prop.back_door.unwrap_or(h.centre);
         if ex.tend.is_empty() && h.kind != HomeKind::Flat {
-            // No beds the sources showed: somewhere open in the back garden (mowing, the washing, a sit on the step).
             let spot = [3.0_f32, 4.5, 6.0, 2.0]
                 .iter()
                 .flat_map(|k| [0.0_f32, 30.0, -30.0].map(|a| add(from, rot(back, a), *k)))
@@ -459,41 +443,31 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                 ex.tend.push(p);
             }
         }
-        // Pots by the front door (flowers), on one side or both.
-        if h.kind != HomeKind::Flat {
-            for sgn in [1.0_f32, -1.0] {
-                let p = add(add(h.prop.front_door, side, 1.1 * sgn), h.front_dir, 0.3);
-                if base.walkable(p) && sim::map::point_in_polygon(p, &h.prop.outline) && off_way(p) {
-                    let mut t = new_thing(ThingKind::Pot, p, h.front_dir, 0.2, 0.4, pi, s.pick(1000) as u32);
-                    t.growing = Growing::Plant;
-                    let id = thing(&mut things, t);
-                    h.prop.things.push(id);
-                    // Watered from the side nearer the door, on the lot.
-                    let at = [add(p, h.front_dir, 0.6), add(p, h.front_dir, -0.6), add(p, side, -0.6 * sgn)].into_iter().find(|q| base.walkable(*q) && sim::map::point_in_polygon(*q, &h.prop.outline)).unwrap_or(p);
-                    ex.front_pots.push(at);
-                }
-            }
-            if !ex.front_pots.is_empty() {
-                h.prop.added.push(format!("{} flower pots by the front door", ex.front_pots.len()));
-            }
-        }
-        // The gardener's corner.
         let mut taken: Vec<(Vec2, f32)> = things.iter().filter(|t| t.property == Some(pi)).map(|t| (t.pos, t.radius_m)).collect();
+        taken.extend(reserved.iter().copied());
         if let Some((gi, (spot, face))) = garden {
             if gi == hi {
-                let chair = thing(&mut things, new_thing(ThingKind::GardenChair, spot, face, 0.35, 0.95, pi, s.pick(1000) as u32));
-                h.prop.things.push(chair);
+                let chair = things.iter().position(|t| t.property == Some(pi) && t.kind == ThingKind::GardenChair && dist(t.pos, spot) < 0.1).map(|i| i as u32).unwrap_or_else(|| {
+                    let id = thing(&mut things, new_thing(ThingKind::GardenChair, spot, face, 0.35, 0.95, pi, s.pick(1000) as u32));
+                    h.prop.things.push(id);
+                    id
+                });
                 gardener_chair = Some(chair);
                 ex.chair = Some((chair, add(spot, face, 0.0), face));
                 taken.push((spot, 2.3));
                 let table_at = add(spot, rot(face, 60.0), 0.85);
-                if base.walkable(table_at) {
+                if base.walkable(table_at) && !things.iter().any(|t| t.property == Some(pi) && t.kind == ThingKind::GardenTable && dist(t.pos, spot) < 3.0) {
                     let id = thing(&mut things, new_thing(ThingKind::GardenTable, table_at, face, 0.3, 0.7, pi, s.pick(1000) as u32));
                     h.prop.things.push(id);
                 }
                 for (deg, r, where_) in POTS {
+                    if let Some(i) = things.iter().enumerate().filter(|(i, t)| t.property == Some(pi) && t.kind == ThingKind::Pot && dist(t.pos, spot) < 5.0 && !pots.iter().any(|(id, _)| *id == *i as u32)).min_by(|(_, a), (_, b)| dist(a.pos, spot).total_cmp(&dist(b.pos, spot))).map(|(i, _)| i) {
+                        things[i].seeds = 6;
+                        pots.push((i as u32, where_));
+                        continue;
+                    }
                     let p = add(spot, rot(face, deg), r);
-                    if !base.walkable(p) {
+                    if !base.walkable(p) || !own(p) || taken.iter().any(|&(q, radius)| dist(p, q) < radius + 0.25) {
                         report.push(format!("garden: no room for the {where_} pot at {deg:.0} degrees"));
                         continue;
                     }
@@ -509,68 +483,12 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                 report.push(format!("garden: chair at {:.1},{:.1} facing {:.2},{:.2}, {} pots", spot.x, spot.y, face.x, face.y, pots.len()));
             }
         }
-        // What the household keeps in the back garden, by the regional yard model.
+        let route_clear = |p, radius| routes.clear(p, radius);
         if h.kind != HomeKind::Flat && h.back_garden_m2 >= 6.0 {
             let mut ys = Stream::new(o.seed ^ (h.prop.home as u64).wrapping_mul(0x51_7CC1_B727) ^ 0x5941_5244);
             let mut added: Vec<&str> = Vec::new();
-            let near_door = add(from, back, 2.2);
-            let is_gardener = ex.chair.is_some();
-            if !is_gardener && ys.next() < model.furniture as f32 {
-                if let Some(p) = back_spot(h, &base, &reach, &taken, near_door, 0.9) {
-                    let face = norm(Vec2::new(h.centre.x - p.x, h.centre.y - p.y));
-                    let tb = thing(&mut things, new_thing(ThingKind::GardenTable, p, face, 0.35, 0.72, pi, ys.pick(1000) as u32));
-                    h.prop.things.push(tb);
-                    for a in [100.0f32, -100.0] {
-                        let c = add(p, rot(face, a), 0.75);
-                        if base.walkable(c) {
-                            let id = thing(&mut things, new_thing(ThingKind::GardenChair, c, norm(Vec2::new(p.x - c.x, p.y - c.y)), 0.3, 0.9, pi, ys.pick(1000) as u32));
-                            h.prop.things.push(id);
-                        }
-                    }
-                    taken.push((p, 0.9));
-                    added.push("table and chairs");
-                    added_counts[1] += 1;
-                }
-            }
-            if ys.next() < model.bbq as f32 {
-                if let Some(p) = back_spot(h, &base, &reach, &taken, add(near_door, rot(back, 70.0), 2.0), 0.4) {
-                    let id = thing(&mut things, new_thing(ThingKind::Bbq, p, h.front_dir, 0.35, 1.0, pi, ys.pick(1000) as u32));
-                    h.prop.things.push(id);
-                    taken.push((p, 0.4));
-                    added.push("barbecue");
-                    added_counts[2] += 1;
-                }
-            }
-            if h.back_garden_m2 >= crate::fill::ROOM_WASHING_M2 && ys.next() < model.washing as f32 {
-                if let Some(p) = back_spot(h, &base, &reach, &taken, add(from, back, 6.0), 1.3) {
-                    let id = thing(&mut things, new_thing(ThingKind::WashingLine, p, h.front_dir, 0.15, 1.9, pi, ys.pick(1000) as u32));
-                    h.prop.things.push(id);
-                    taken.push((p, 1.3));
-                    added.push("washing line");
-                    added_counts[3] += 1;
-                }
-            }
-            if !is_gardener {
-                let n_pots = ((model.pots as f32) * (0.5 + h.back_garden_m2.min(200.0) / 200.0) * ys.range(0.4, 1.6)).round() as usize;
-                let mut placed = 0;
-                for k in 0..n_pots.min(5) {
-                    let at = add(from, rot(back, -60.0 + 30.0 * k as f32), 1.6);
-                    if let Some(p) = back_spot(h, &base, &reach, &taken, at, 0.2) {
-                        let mut t = new_thing(ThingKind::Pot, p, h.front_dir, 0.2, 0.4, pi, ys.pick(1000) as u32);
-                        t.growing = if ys.next() < 0.6 { Growing::Plant } else { Growing::Nothing };
-                        let id = thing(&mut things, t);
-                        h.prop.things.push(id);
-                        taken.push((p, 0.2));
-                        placed += 1;
-                    }
-                }
-                if placed > 0 {
-                    added.push("pots on the patio");
-                    added_counts[4] += placed;
-                }
-            }
             if has_pet(hi, PetKind::Dog) || has_pet(hi, PetKind::Cat) {
-                if let Some(p) = back_spot(h, &base, &reach, &taken, add(from, rot(back, 50.0), 1.6), 0.25) {
+                if let Some(p) = back_spot(h, &base, &reach, &taken, add(from, rot(back, 50.0), 1.6), 0.25, &route_clear) {
                     let id = thing(&mut things, new_thing(ThingKind::PetBowl, p, h.front_dir, 0.15, 0.1, pi, ys.pick(1000) as u32));
                     h.prop.things.push(id);
                     taken.push((p, 0.25));
@@ -579,7 +497,7 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                 }
             }
             if has_pet(hi, PetKind::Dog) && ys.next() < model.kennel as f32 {
-                if let Some(p) = back_spot(h, &base, &reach, &taken, add(from, back, 5.0), 0.7) {
+                if let Some(p) = back_spot(h, &base, &reach, &taken, add(from, back, 5.0), 0.7, &route_clear) {
                     let id = thing(&mut things, new_thing(ThingKind::Kennel, p, norm(Vec2::new(from.x - p.x, from.y - p.y)), 0.55, 0.9, pi, ys.pick(1000) as u32));
                     h.prop.things.push(id);
                     taken.push((p, 0.7));
@@ -587,18 +505,17 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                     added_counts[6] += 1;
                 }
             }
-            // A play set or trampoline where children under 12 live and the photo shows neither.
             if has_kids(hi, 12) && ex.play.is_empty() && h.back_garden_m2 >= crate::fill::ROOM_PLAY_M2 {
                 let (kind, half, p) = if ys.next() < (model.trampoline / (model.trampoline + model.play)) as f32 { (YardKind::Trampoline, 1.8, model.trampoline + model.play) } else { (YardKind::PlaySet, 1.5, model.trampoline + model.play) };
                 if ys.next() < p.min(0.95) as f32 {
-                    if let Some(c) = back_spot(h, &base, &reach, &taken, add(from, back, 7.0), half + 0.4) {
+                    if let Some(c) = back_spot(h, &base, &reach, &taken, add(from, back, 7.0), half + 0.4, &route_clear) {
                         let outline: Vec<Vec2> = if kind == YardKind::Trampoline {
                             (0..12).map(|k| add(c, rot(Vec2::new(1.0, 0.0), 30.0 * k as f32), half)).collect()
                         } else {
                             let (u, v) = (side, back);
                             vec![add(add(c, u, -half), v, -1.0), add(add(c, u, half), v, -1.0), add(add(c, u, half), v, 1.0), add(add(c, u, -half), v, 1.0)]
                         };
-                        new_yard.push(YardObject { kind, outline, height_m: kind.default_height_m(), source: Source::Generated });
+                        new_yard.push(YardObject { colour: None, kind, outline, height_m: kind.default_height_m(), source: Source::Generated });
                         ex.play.push(add(c, norm(Vec2::new(h.centre.x - c.x, h.centre.y - c.y)), half + 0.6));
                         taken.push((c, half + 0.4));
                         added.push(if kind == YardKind::Trampoline { "trampoline" } else { "play set" });
@@ -633,9 +550,7 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
         added_counts[6],
         added_counts[7]
     ));
-    // Play sets and trampolines join the map (new yard objects go at the end: indices before stay).
     map.yard_objects.extend(new_yard);
-    // The photo's cars on a lived-in lot become the household's (they move); bins that became things leave the map.
     let photo_cars: Vec<Vec<(u32, Vec2, Vec2)>> = extras
         .iter()
         .zip(&homes)
@@ -657,16 +572,12 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
         .collect();
     remove_props(map, props_gone);
     for t in things.iter_mut() {
-        // Props were renumbered: the things no longer point at map props (they replaced them).
         t.from_prop = None;
     }
-    // The grids with the things in them (the photo's cars still in place until they are taken).
     let mut graph = roads::RoadGraph::build(map);
 
-    // Cars: each household's, where its home keeps them.
     let mut cars: Vec<Car> = Vec::new();
     let mut car_plans: Vec<CarPlan> = Vec::new();
-    // Per household (index into `makeups`): its cars.
     let mut hh_cars: Vec<Vec<u32>> = vec![Vec::new(); makeups.len()];
     {
         let ground_map = {
@@ -682,16 +593,13 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
             let (l, i, c) = drivable::measure(&ground_map, &ground, &fences, line);
             l == 0.0 && i == 0.0 && c == 0
         };
-        // Ways a car cannot use: a fence standing across one, or a joining link over lawn or through a building.
         let closed = graph.close_edges(|a, b| !clean(&[a, b]));
         if closed > 0 {
             report.push(format!("roads: {closed} stretches closed to cars (a fence across, or no way through)"));
         }
         let graph = &graph;
-        // Street spots taken (by cars of the plan and the map's own parked cars).
         let mut street_taken: Vec<Vec2> = map.yard_objects.iter().filter(|y| y.kind == YardKind::Car).map(|y| centroid(&y.outline)).collect();
         let drives_all: Vec<&Vec<Vec2>> = map.yard_objects.iter().filter(|y| y.kind == YardKind::Driveway).map(|y| &y.outline).collect();
-        // Bays in the car parks (paved ground), 2.8 m by 5.6 m, clear of their edges and of buildings.
         let bays: Vec<Vec2> = {
             let mut v = Vec::new();
             for a in map.areas.iter().filter(|a| a.kind == sim::map::AreaKind::Paved) {
@@ -720,9 +628,7 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
             let h = &homes[*hi];
             let ex = &extras[*hi];
             let first = first_of[*hi] == k;
-            // The places this home keeps cars, best first: its garage, its drive (two deep on a long one), the
-            // photo's car spots on its lot, the kerb in front.
-            let mut slots: Vec<(Parking, Option<Vec2>, Vec<Vec2>, Option<u32>)> = Vec::new(); // (parking, garage front, drive line, photo car)
+            let mut slots: Vec<(Parking, Option<Vec2>, Vec<Vec2>, Option<u32>)> = Vec::new();
             let drive = h.prop.driveway.map(|y| map.yard_objects[y as usize].outline.clone());
             if first {
                 if let (Some(g), Some(d)) = (&h.garage, ex.door) {
@@ -745,7 +651,6 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                     let (a, b) = roads::drive_line(o, inner);
                     let len = dist(a, b);
                     let heading = norm(Vec2::new(a.x - b.x, a.y - b.y));
-                    // Nose in, at the house end of the drive (in front of the garage door when there is one).
                     let p1 = if h.garage.is_some() { add(a, heading, -3.2) } else { a };
                     slots.push((Parking::Driveway { pos: p1, heading }, None, vec![b], None));
                     if len >= 9.5 {
@@ -762,7 +667,6 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                     if used.contains(&si) || cars.iter().any(|c| dist(c.parking.pos(), parking.pos()) < 4.0) || !ground.drivable(parking.pos()) || ground.at(parking.pos()) & drivable::BUILDING != 0 {
                         continue;
                     }
-                    // Join the street network at the end of the drive (or from the parking spot).
                     let end = line.last().copied().unwrap_or(parking.pos());
                     let Some((q, a, b)) = graph.snap(end) else { continue };
                     let Some(centre) = graph.to_exit(q, a, b) else { continue };
@@ -785,14 +689,12 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                     used.push(x.0);
                     Some(x)
                 } else {
-                    // The kerb in front of the home: a free spot on its side of the road.
                     let Some((q, a, b)) = graph.snap_road(h.prop.kerb) else { break };
                     let along = norm(Vec2::new(graph.nodes[b as usize].x - graph.nodes[a as usize].x, graph.nodes[b as usize].y - graph.nodes[a as usize].y));
                     let toward = norm(Vec2::new(h.prop.kerb.x - q.x, h.prop.kerb.y - q.y));
                     let w = homes::nearest_road(map, q).map_or(6.0, |r| r.1);
                     let left_of_along = Vec2::new(-along.y, along.x);
                     let on_left = toward.x * left_of_along.x + toward.y * left_of_along.y > 0.0;
-                    // Parked with the traffic on its side of the road.
                     let heading = if on_left == graph.left { along } else { Vec2::new(-along.x, -along.y) };
                     let mut spot = None;
                     for off in (0..=12).flat_map(|k| [6.0 * k as f32, -6.0 * k as f32]).skip(1) {
@@ -820,7 +722,6 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                             break;
                         }
                     }
-                    // Else a bay in a car park near the home, with a clear way onto the street.
                     let spot = spot.or_else(|| {
                         let mut near: Vec<(f32, usize)> = bays.iter().enumerate().filter(|(i, b)| !bay_taken[*i] && dist(**b, h.prop.front_door) < 120.0).map(|(i, b)| (dist(*b, h.prop.front_door), i)).collect();
                         near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -875,7 +776,6 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
         let kinds = ["garage", "driveway", "street"].map(|n| cars.iter().filter(|c| c.parking.name() == n).count());
         report.push(format!("cars: {} ({} in garages, {} on drives, {} at the kerb); {} with no place to be kept", cars.len(), kinds[0], kinds[1], kinds[2], no_car));
     }
-    // The photo's cars that became the households' leave the static map; the others stay parked.
     let remap = remove_yard_objects(map, cars_gone);
     for h in homes.iter_mut() {
         h.prop.yard_objects = h.prop.yard_objects.iter().filter_map(|&y| remap.get(y as usize).copied().flatten()).collect();
@@ -890,13 +790,11 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
     let mut grid = grids::base_grid(map);
     grids::add_things(&mut grid, &things);
 
-    // Walks off the map along the sidewalk, and the dogs' strolls, per home.
     let walk_off: Vec<Vec<Vec2>> = homes
         .iter()
         .map(|h| {
             let Some((q, a, b)) = graph.snap_road(h.prop.kerb).or_else(|| graph.snap(h.prop.kerb)) else { return Vec::new() };
             match graph.to_exit_with(q, a, b) {
-                // On the map: the last point is where the walker leaves it.
                 Some((pts, offs)) => roads::sidewalk(&pts, &offs, h.prop.kerb, h.prop.kerb).into_iter().map(|p| Vec2::new(p.x.clamp(0.3, map.width - 0.3), p.y.clamp(0.3, map.height - 0.3))).collect(),
                 None => Vec::new(),
             }
@@ -905,7 +803,6 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
     let school_bus = matches!(census.code.as_str(), "US" | "CA");
     let bin_day = 1 + (((o.lat * 1000.0).abs() as u64 + (o.lon * 1000.0).abs() as u64) % 5) as u8;
 
-    // People and pets, household by household.
     let mut residents: Vec<Resident> = Vec::new();
     let mut households: Vec<Household> = Vec::new();
     let mut pets: Vec<Pet> = Vec::new();
@@ -927,12 +824,12 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
     };
     let mut name_k = (o.seed % 997) as usize;
     let mut pet_k = (o.seed % 13) as usize;
+    let paths = week::Paths::default();
     for (k, (hi, flat, mk)) in makeups.iter().enumerate() {
         let h = &homes[*hi];
         let ex = &extras[*hi];
         let hh_index = households.len() as u32;
         let mut s = Stream::new(o.seed ^ (h.prop.home as u64).wrapping_mul(0x2545_F491) ^ ((*flat as u64) << 32) ^ 0x5045_4F50);
-        // Duties: who takes the children who need taking, who walks the dog, who does the bins.
         let adults: Vec<usize> = (0..mk.members.len()).filter(|&i| mk.members[i].age >= 18).collect();
         let needs_taking = mk.members.iter().any(|m| (4..=10).contains(&m.age) && !school_bus) || (mk.members.iter().any(|m| m.age < 4) && !mk.members.iter().any(|m| m.role == Role::Carer));
         let by_role = |want: Role| adults.iter().copied().find(|&i| mk.members[i].role == want);
@@ -946,7 +843,6 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
             walks[w0].push(6.9 + s.range(-0.3, 0.3));
             walks[w1].push(18.6 + s.range(-0.4, 0.8));
         }
-        // Cars to drivers: commuters first.
         let mut drivers: Vec<usize> = (0..mk.members.len()).filter(|&i| mk.members[i].drives).collect();
         let prio = |r: Role| match r {
             Role::Commuter => 0,
@@ -985,6 +881,7 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
             let duties = Duties { school_run: runner == Some(mi), dog_walks: walks[mi].clone(), bins: tidiest == Some(mi) && h.kind != HomeKind::Flat };
             let cx = Ctx {
                 grid: &grid,
+                paths: &paths,
                 home: h,
                 home_index: *hi as u32,
                 car: car_plan,
@@ -1041,6 +938,7 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                 age: m.age,
                 role: m.role,
                 tendencies: m.tend,
+                reflexes: reflexes::person(&m.tend),
                 car: cx.car.map(|c| c.car),
                 senses,
                 height_m,
@@ -1055,7 +953,6 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                 start_inside,
             });
         }
-        // Pets.
         let mut pet_idx = Vec::new();
         let garden_spots: Vec<Vec2> = if ex.tend.is_empty() { vec![h.prop.back_door.unwrap_or(h.prop.front_door)] } else { ex.tend.clone() };
         let roam: Vec<Vec2> = homes
@@ -1086,17 +983,19 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                     chronotype_min: 0,
                 };
                 pet_idx.push(pets.len() as u32);
+                let length_m = if dog { 0.45 + size * 0.6 } else { 0.42 + size * 0.1 };
                 pets.push(Pet {
                     name: people::pet_name(pet_k),
                     kind,
                     household: hh_index,
                     property: *hi as u32,
                     height_m: if dog { 0.3 + size * 0.4 } else { 0.24 + size * 0.05 },
-                    length_m: if dog { 0.45 + size * 0.6 } else { 0.42 + size * 0.1 },
+                    length_m,
                     walk_mps: if dog { 1.3 } else { 0.9 },
                     run_mps: if dog { 7.0 + size * 4.0 } else { 8.5 },
                     senses: Senses { vision_m: 25.0, focus_deg: 40.0, near_deg: 100.0, side_deg: 140.0, hearing: 2.0, head_turn_deg: 90.0 },
                     smell_m: if dog { 30.0 } else { 12.0 },
+                    reflexes: reflexes::pet(kind, length_m, &tendencies),
                     tendencies,
                     look: ps.pick(100_000) as u32,
                     plan: rebase(&acts[at..]),
@@ -1124,7 +1023,15 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
             ));
             report.append(&mut person_lines);
         }
-        households.push(Household { property: *hi as u32, residents: members_idx, pets: pet_idx, source: format!("{} census: {}", census.code, census.source) });
+        let resolve = reflexes::resolve(&members_idx.iter().map(|&r| residents[r as usize].tendencies.territorial).collect::<Vec<_>>());
+        households.push(Household {
+            property: *hi as u32,
+            residents: members_idx,
+            pets: pet_idx,
+            source: format!("{} census: {}", census.code, census.source),
+            resolve,
+            defences: reflexes::defences(resolve),
+        });
     }
     if households.len() > REPORT_HOUSEHOLDS {
         report.push(format!("... and {} more households", households.len() - REPORT_HOUSEHOLDS));

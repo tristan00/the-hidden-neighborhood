@@ -1,36 +1,24 @@
-//! The sandbox's two "read it all" views of what traversal knows:
-//!
-//! * the **reach view** (`G`): for the animal being played, the ground it can walk to (green) and cannot (red), the
-//!   roofs it can get onto, the fence tops it can stand on and the tree canopies it can reach, drawn over the map;
-//! * the **roster ledger** (`L`): one row per individual with the numbers that decide where they can go, sortable
-//!   (`O` cycles the sort column).
-//!
-//! Both read the same `traverse::reach` flood the mapgen route tests use, so what the screen shows is what the rules say.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use sim::map::Vec2 as MapVec2;
-use traverse::reach::{reachable_roofs, Grid, GroundReach, CELL_M};
-use traverse::World3D;
+use sim::motion::reach::{reachable_roofs, Grid, GroundReach, CELL_M};
+use sim::motion::World3D;
 
 use crate::drive::{Driver, Member};
 use crate::geom::Geo;
 use crate::ui::style::{panel, panel_border, text, INK, INK_DIM, PANEL_BG, SMALL_SIZE, TEXT_SIZE, WARN};
 
-/// Height of the reach layer over the ground, metres: above kerbs, below a fence top.
 const LAYER_Y: f32 = 0.16;
 const REACHED: [u8; 4] = [40, 200, 255, 100];
 const NOT_REACHED: [u8; 4] = [255, 40, 70, 120];
 
-/// What one individual can get to from the start.
 pub struct MemberReach {
     pub cols: usize,
     pub rows: usize,
-    /// See `GroundReach::cells`.
     pub cells: Vec<Option<bool>>,
-    /// One flag per building: its roof can be reached.
     pub roofs: Vec<bool>,
     pub ground_m2: f32,
 }
@@ -41,7 +29,6 @@ impl MemberReach {
     }
 }
 
-/// The flood for every roster member from `from`. The one expensive step of either view; callers do it once.
 pub fn compute(world: &World3D, roster: &[Member], from: MapVec2) -> Vec<MemberReach> {
     let grid = Grid::build(world);
     roster
@@ -61,13 +48,11 @@ pub struct ReachState {
     pub ledger: bool,
     pub sort: usize,
     pub data: Option<Vec<MemberReach>>,
-    /// The roster index the reach layer was built for.
     built_for: Option<usize>,
     ledger_for: Option<(usize, usize)>,
 }
 
 impl ReachState {
-    /// Flood now if it has not been done.
     fn ensure(&mut self, d: &Driver, from: MapVec2) {
         if self.data.is_none() {
             let t = std::time::Instant::now();
@@ -77,7 +62,6 @@ impl ReachState {
     }
 }
 
-/// Where the flood starts: the spot the animal started the run on.
 #[derive(Resource, Clone, Copy)]
 pub struct ReachFrom(pub MapVec2);
 
@@ -112,7 +96,6 @@ fn reach_keys(keys: Res<ButtonInput<KeyCode>>, mut state: ResMut<ReachState>) {
 fn reach_image(r: &MemberReach) -> Image {
     let mut px = vec![0u8; r.cols * r.rows * 4];
     for cy in 0..r.rows {
-        // Row 0 of a picture is the north edge; cell row 0 is the south edge.
         let row = r.rows - 1 - cy;
         for cx in 0..r.cols {
             let c = match r.cells[cy * r.cols + cx] {
@@ -134,15 +117,13 @@ fn reach_image(r: &MemberReach) -> Image {
     img
 }
 
-/// Flat plates over the roofs, fence tops and canopies: green when this body can get on them, red when not.
 fn plates(world: &World3D, m: &Member, r: &MemberReach) -> Geo {
-    use traverse::{judge, Grip, LinkKind};
+    use sim::motion::{judge, Grip, LinkKind};
     let (ok, no) = (Color::srgba(0.15, 0.8, 1.0, 0.7), Color::srgba(1.0, 0.2, 0.3, 0.65));
     let mut g = Geo::default();
     let map = world.map();
     for (bi, b) in map.buildings.iter().enumerate() {
         g.colour(if r.roofs[bi] { ok } else { no });
-        // Over the highest point of the roof: its ridge, if it has one.
         let top = sim::map::pitched_roof(b).map_or(b.height, |r| r.ridge.max(b.height));
         g.polygon(&b.footprint, top + 0.08);
     }
@@ -215,7 +196,6 @@ fn update_layer(
     commands.spawn((ReachLayer, Mesh3d(meshes.add(plates(&driver.world, &driver.roster[who], r).into_mesh())), MeshMaterial3d(flat)));
 }
 
-/// The ledger's columns: header, and the value of a row for that column.
 const COLUMNS: [&str; 10] =
     ["name", "species", "mass kg", "squeeze cm", "take-off m/s", "run m/s", "gap reach m", "hop-up m", "ground m2", "roofs"];
 
@@ -227,8 +207,6 @@ pub struct Row {
     pub roofs: Option<usize>,
 }
 
-/// One row per roster member: mass, squeeze, take-off, run, level-gap reach (with run-up), hop-up, ground area
-/// reached, roofs reached.
 pub fn rows(roster: &[Member], reach: Option<&[MemberReach]>) -> Vec<Row> {
     roster
         .iter()
@@ -244,7 +222,7 @@ pub fn rows(roster: &[Member], reach: Option<&[MemberReach]>) -> Vec<Row> {
                     t.squeeze_cm,
                     t.take_off_ms,
                     t.run_ms,
-                    traverse::judge::best_jump(t, 0.0, true).1,
+                    sim::motion::judge::best_jump(t, 0.0, true).1,
                     t.hop_up_m(),
                     reach.map_or(f32::NAN, |r| r[i].ground_m2),
                 ],
@@ -254,7 +232,6 @@ pub fn rows(roster: &[Member], reach: Option<&[MemberReach]>) -> Vec<Row> {
         .collect()
 }
 
-/// Sort rows by column `col` (0 name, 1 species, then numbers, biggest first).
 pub fn sort_rows(rows: &mut [Row], col: usize) {
     match col {
         0 => rows.sort_by(|a, b| a.name.cmp(&b.name)),

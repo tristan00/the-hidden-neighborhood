@@ -1,4 +1,3 @@
-//! An individual's body: the numbers every traversal rule reads. See `crates/traverse/README.md`.
 
 use crate::species::{Ability, SpeciesDef};
 
@@ -11,7 +10,6 @@ pub enum AgeStage {
 }
 
 impl AgeStage {
-    /// Range of the size factor for this stage.
     fn size_range(self) -> (f32, f32) {
         match self {
             AgeStage::Juvenile => (0.75, 0.85),
@@ -30,24 +28,18 @@ impl AgeStage {
     }
 }
 
-/// One named animal: what the roster holds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Individual {
     pub name: String,
-    /// Species id in `species.ron`.
     pub species: String,
     pub age: AgeStage,
-    /// Body-condition score 1..=9, 5 ideal.
     pub bcs: u8,
     pub seed: u64,
-    /// Pins `age factor x size roll` (and switches the seed's vigor roll off): an authored animal.
-    /// `None` derives both from the age and the seed.
     pub size: Option<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TraitsError {
-    /// The individual is of another species than the data row it was given.
     SpeciesMismatch { individual: String, wanted: String, given: String },
     BadCondition { name: String, bcs: u8 },
     BadSize { name: String, size: f32 },
@@ -67,25 +59,21 @@ impl std::fmt::Display for TraitsError {
 
 impl std::error::Error for TraitsError {}
 
-/// Everything the traversal rules read about a body. A pure function of (species row, individual).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Traits {
     pub length_cm: f32,
     pub mass_kg: f32,
     pub girth_mult: f32,
-    /// Muscle share of the mass, 0.6..=1.05.
     pub lean: f32,
     pub vigor: f32,
     pub squeeze_cm: f32,
     pub take_off_ms: f32,
-    /// Speed gained from a run-up of at least [`super::judge::RUN_UP_M`], added to the jump.
     pub run_up_ms: f32,
     pub walk_ms: f32,
     pub run_ms: f32,
     pub abilities: Vec<Ability>,
 }
 
-/// Deterministic roll in -1..1 from a seed and a salt (splitmix64).
 fn roll(seed: u64, salt: u64) -> f32 {
     let mut z = seed.wrapping_add(salt.wrapping_mul(0x9E37_79B9_7F4A_7C15)).wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -95,8 +83,6 @@ fn roll(seed: u64, salt: u64) -> f32 {
 }
 
 impl Traits {
-    /// Seconds from the jump key to take-off: the crouch. Heavy animals gather slowly, young lean ones snap. The leg
-    /// is taken as 0.28 body lengths (the ground leg the gait uses).
     pub fn jump_windup_s(&self) -> f32 {
         const G: f32 = 9.81;
         let heavy = (self.girth_mult - 1.0).max(0.0);
@@ -154,18 +140,15 @@ impl Traits {
         self.abilities.contains(&a)
     }
 
-    /// Height reached from standing: the jump's rise plus the paws' reach.
     pub fn hop_up_m(&self) -> f32 {
         self.take_off_ms * self.take_off_ms / (2.0 * super::judge::G) + 0.7 * self.length_m()
     }
 
-    /// The tallest step the body walks up without jumping.
     pub fn step_up_m(&self) -> f32 {
         0.5 * self.hop_up_m()
     }
 }
 
-/// The sandbox roster: eleven fixed individuals, one per playable species (the first five are the design's table, section 5).
 pub fn roster() -> Vec<Individual> {
     let who = |name: &str, species: &str, age, bcs, seed, size| Individual {
         name: name.to_string(),

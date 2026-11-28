@@ -1,13 +1,3 @@
-"""Labeling pass for yard objects: segment-and-classify.
-
-  python tools/property/label.py sample [--per-place 10]   pick lots to label (stratified by split), labels/lots.json
-  python tools/property/label.py render [--place ID]       per lot: 0.1 m photo, SAM masks, numbered overlay + height panel
-  python tools/property/label.py build                     labels/<place>.json (mask -> type) to labels/yard_truth.pkl
-
-The reviewer (a person, or Claude reading the rendered images) writes, per lot, which numbered segment is which yard
-object type (the working file); unlisted segments are "none". Masks come from SAM on the photo, so outlines follow the photo's
-edges; the class is the reviewer's. Files in DATA/labels/.
-"""
 
 import argparse
 import io
@@ -24,15 +14,14 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import DATA, PX, RES, SIZE, get, places, split_of  # noqa: E402
+from common import DATA, PX, RES, SIZE, get, places, split_of
 
 LAB = DATA / "labels"
-LRES = 0.1  # label photo, metres per pixel
+LRES = 0.1
 TYPES = ["deck", "patio", "driveway", "path", "pool", "hot_tub", "raised_bed", "trampoline", "play_set", "greenhouse", "shed",
          "carport", "lawn", "planted", "tree", "hedge", "fence", "wall", "car", "furniture", "other"]
 
 
-# ---------------------------------------------------------------------------------------------------- sample
 def sample(per_place, seed=0):
     import pickle
 
@@ -67,7 +56,6 @@ def sample(per_place, seed=0):
     json.dump(out, open(LAB / "lots.json", "w"), indent=1)
 
 
-# ---------------------------------------------------------------------------------------------------- photo at 0.1 m
 WMS = {
     "houten_nl": ("https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0", "Actueel_orthoHR"),
     "uster_ch": ("https://wms.geo.admin.ch/", "ch.swisstopo.swissimage"),
@@ -77,7 +65,6 @@ WMS = {
 
 
 def photo_crop(p, x0, y0, x1, y1, res=LRES):
-    """RGB of a local box at `res` m/px (row 0 north)."""
     w, h = int(round((x1 - x0) / res)), int(round((y1 - y0) / res))
     s, wl, n, e = p.bbox(x0, y0, x1, y1)
     if p.kind in WMS:
@@ -85,7 +72,6 @@ def photo_crop(p, x0, y0, x1, y1, res=LRES):
         q = {"SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": layer, "STYLES": "", "CRS": "EPSG:4326",
              "BBOX": f"{s:.8},{wl:.8},{n:.8},{e:.8}", "WIDTH": w, "HEIGHT": h, "FORMAT": "image/jpeg"}
         return np.asarray(Image.open(io.BytesIO(get(url, q, tries=5))).convert("RGB").resize((w, h)))
-    # MassGIS tile cache, z20 (0.11 m here)
     z = 20
     nt = 2 ** z
     mx = lambda lon: (lon + 180) / 360 * nt * 256
@@ -106,7 +92,6 @@ def photo_crop(p, x0, y0, x1, y1, res=LRES):
     return cv2.remap(mos, MX, MY, cv2.INTER_LINEAR)
 
 
-# ---------------------------------------------------------------------------------------------------- render
 _sam = {}
 
 
@@ -145,7 +130,6 @@ def render(only=None):
                 g = lot_by[lid]
                 bx0, by0, bx1, by1 = g.bounds
                 x0, y0, x1, y1 = bx0 - 4, by0 - 4, bx1 + 4, by1 + 4
-                # The photo moved onto the footprints' frame (inputs.py measured the shift).
                 sdx, sdy = json.load(open(p.dir / "in_meta.json")).get("shift_photo_m", [0, 0])
                 img = np.ascontiguousarray(photo_crop(p, x0 - sdx, y0 - sdy, x1 - sdx, y1 - sdy)).copy()
                 H, W = img.shape[:2]
@@ -188,8 +172,6 @@ def render(only=None):
                 for poly in getattr(g, "geoms", [g]):
                     cv2.polylines(img, [_poly_px(poly, x0, y1, LRES)], True, (255, 60, 60), 1)
                     cv2.polylines(ovl, [_poly_px(poly, x0, y1, LRES)], True, (255, 60, 60), 1)
-                # A 5 m grid on the clean panel, columns A, B, ... west to east and rows 1, 2, ... north to south, so a
-                # reviewer can name objects no segment covers ("missed": [["raised_bed", "C3"], ...]).
                 step = int(5 / LRES)
                 for k, gx in enumerate(range(0, W, step)):
                     cv2.line(img, (gx, 0), (gx, H - 1), (255, 255, 255), 1)
@@ -207,7 +189,6 @@ def render(only=None):
                     for poly in getattr(g, "geoms", [g]):
                         cv2.polylines(hm, [_poly_px(poly, x0, y1, LRES)], True, (255, 255, 255), 1)
                     panels.append(hm)
-                # Panels enlarged so the lot's long side is about 700 px (small row-house lots are otherwise unreadable).
                 k = min(3.0, 700 / max(H, W))
                 if k > 1.05:
                     panels = [cv2.resize(q, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC) for q in panels]
@@ -219,11 +200,7 @@ def render(only=None):
                 print(p.id, split, lid, f"{W}x{H}px", len(keep), "masks", flush=True)
 
 
-# ---------------------------------------------------------------------------------------------------- build
 def build():
-    """labels/<place>.json: {"<split>_<lot id>": {"<mask>": "<type>", ...}} to yard_truth.pkl: per labelled lot its
-    box, resolution, lot id, split and a type-per-pixel raster (-1 = unlabelled segment-free pixel, 255 = not a yard
-    object / none)."""
     out = {}
     for p in places():
         f = LAB / f"{p.id}.json"

@@ -1,54 +1,43 @@
-//! Bay windows on the fronts of British and Irish houses: the canted bay is what a Victorian or Edwardian terrace and a
-//! 1930s semi are recognised by from the street. A bay is a [`YardKind::Bay`] yard object built out from the front wall
-//! beside the door, so it is solid where it is drawn: an animal goes round it or climbs onto its lead or slate top.
 
 use sim::core::rng::Rng;
 use sim::map::{door_of, point_in_polygon, BuildingKind, MapData, Source, Vec2, YardKind, YardObject, STEP_HALF_ALONG};
 
 const SALT: u64 = 0xBA75_0001;
-/// How far a bay stands out from the wall, and how much narrower its front face is than its base (each side).
 pub const BAY_DEPTH_M: f32 = 0.75;
 const BAY_CANT_M: f32 = 0.45;
-/// Height of a one-storey bay's top (a lead flat over the ground-floor window), and of a two-storey one's.
 pub const BAY_ONE_M: f32 = 3.1;
 pub const BAY_TWO_M: f32 = 5.6;
 
-/// Share of homes with a bay, by region.
-fn bay_share(region: &str) -> f32 {
-    match region {
-        "uk_ireland" => 0.8,
-        _ => 0.0,
+fn bay_share(region: &str, year: Option<u16>) -> f32 {
+    if region != "uk_ireland" { return 0.0; }
+    match year {
+        Some(1850..=1945) => 0.8,
+        Some(_) => 0.2,
+        None => 0.5,
     }
 }
 
-/// Add bays to the fronts of homes where they are part of the local house (see [`bay_share`]). Narrow fronts (a
-/// terrace) mostly get a one-storey bay, wider ones (a semi) mostly a two-storey bay under the eave. A bay keeps off the
-/// door's step, out of the street side of the lot line, clear of fences and of other yard objects. Returns how many
-/// were added.
 pub fn add_bays(m: &mut MapData, seed: u64) -> usize {
-    let share = bay_share(&m.region);
-    if share <= 0.0 {
+    if m.region != "uk_ireland" {
         return 0;
     }
     let mut rng = Rng::new(seed ^ SALT);
     let mut added: Vec<YardObject> = Vec::new();
     for bi in 0..m.buildings.len() {
         let b = &m.buildings[bi];
-        if !matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) {
+        if !matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) || !b.roof_faces.is_empty() {
             continue;
         }
         let roll = rng.unit_f32();
         let tall = rng.unit_f32();
-        if roll >= share {
+        if roll >= bay_share(&m.region, b.year) {
             continue;
         }
         let Some(d) = door_of(b, &m.roads) else { continue };
         let a = b.footprint[d.edge];
         let len = d.wall_len;
-        // Door position along the wall from `a`.
         let sd = (d.at.x - a.x) * d.along.x + (d.at.y - a.y) * d.along.y;
         let keep = STEP_HALF_ALONG + 0.15;
-        // The longer stretch of wall beside the door.
         let (lo, hi) = if sd > len - sd { (0.6, sd - keep) } else { (sd + keep, len - 0.6) };
         let w = (hi - lo).min(2.7);
         if w < 1.8 {
@@ -58,7 +47,6 @@ pub fn add_bays(m: &mut MapData, seed: u64) -> usize {
         let (s0, s1) = (mid - w * 0.5, mid + w * 0.5);
         let at = |s: f32, out: f32| Vec2::new(a.x + d.along.x * s + d.out.x * out, a.y + d.along.y * s + d.out.y * out);
         let outline = vec![at(s0, 0.0), at(s1, 0.0), at(s1 - BAY_CANT_M, BAY_DEPTH_M), at(s0 + BAY_CANT_M, BAY_DEPTH_M)];
-        // Room in front of it: not past the lot's front or into a way, fence, building or other object.
         let probe: Vec<Vec2> = [0.0, 0.5, 1.0].iter().flat_map(|&t| [at(s0 + BAY_CANT_M + (w - 2.0 * BAY_CANT_M) * t, BAY_DEPTH_M + 0.4), at(s0 + w * t, 0.3)]).collect();
         let pipe_near = m.drainpipes.iter().any(|dp| outline.iter().any(|q| (q.x - dp.pos.x).hypot(q.y - dp.pos.y) < 0.6));
         let clear = !pipe_near && probe.iter().all(|&p| {
@@ -74,14 +62,13 @@ pub fn add_bays(m: &mut MapData, seed: u64) -> usize {
         if !clear {
             continue;
         }
-        // A two-storey bay stops under the eave; a low house (a bungalow) only has the one storey.
         let narrow = len < 6.2;
         let two = b.height >= BAY_TWO_M + 0.3 && tall < if narrow { 0.3 } else { 0.65 };
         let height = if two { BAY_TWO_M } else { BAY_ONE_M.min(b.height - 0.3) };
         if height < 2.4 {
             continue;
         }
-        added.push(YardObject { kind: YardKind::Bay, outline, height_m: height, source: Source::Generated });
+        added.push(YardObject { colour: None, kind: YardKind::Bay, outline, height_m: height, source: Source::Generated });
     }
     let n = added.len();
     m.yard_objects.extend(added);

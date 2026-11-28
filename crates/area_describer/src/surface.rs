@@ -1,13 +1,9 @@
-//! The ground surface network (`tools/property/describer_surface.py`): a small U-Net over
-//! [`models::surface_input`](crate::models::surface_input) (the registered photo and the map's masks on a 0.4 m grid)
-//! giving per cell P(paved, pervious, water, bare). Batch norm is folded into the convolutions. It runs on the CPU in
-//! 512-cell tiles with 64-cell margins, zero outside the square, exactly as it was validated in Python.
 
 use crate::json::{self, Json};
 use crate::models::SURF_IN;
 use std::sync::OnceLock;
 
-type Layer = (usize, usize, usize, Vec<f32>, Vec<f32>); // (cin, cout, k, weights cout x cin x k x k, bias)
+type Layer = (usize, usize, usize, Vec<f32>, Vec<f32>);
 
 pub struct SurfaceNet {
     widths: Vec<usize>,
@@ -19,7 +15,7 @@ pub fn surface_net() -> Option<&'static SurfaceNet> {
     M.get_or_init(|| {
         let meta = include_str!("../models/surface.json");
         let bin: &[u8] = include_bytes!("../models/surface.bin");
-        if meta.trim() == "{}" || bin.is_empty() || std::env::var_os("AREA_DESCRIBER_NO_MODELS").is_some_and(|v| !v.is_empty()) {
+        if meta.trim() == "{}" || bin.is_empty() || crate::models::disabled("surface") {
             return None;
         }
         match parse(meta, bin) {
@@ -134,7 +130,6 @@ fn up2(x: &[f32], c: usize, s: usize) -> Vec<f32> {
 }
 
 impl SurfaceNet {
-    /// Logits (classes x s x s) of one s x s tile (s divisible by 2^(levels-1)).
     fn tile(&self, x: Vec<f32>, s: usize) -> Vec<f32> {
         let lv = self.widths.len();
         let mut skips: Vec<(Vec<f32>, usize)> = Vec::new();
@@ -167,7 +162,6 @@ impl SurfaceNet {
         self.layers.last().map_or(0, |l| l.1)
     }
 
-    /// Class probabilities over the whole input grid (`SURF_IN` x n x n planes of u8): classes x n x n.
     pub fn run(&self, n: usize, input: &[u8]) -> Vec<f32> {
         const CORE: usize = 384;
         const M: usize = 64;

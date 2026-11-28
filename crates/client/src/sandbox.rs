@@ -1,39 +1,13 @@
-//! `--sandbox`: the player's animal alone on a map. No sim and no `Session`, so there are no humans,
-//! pets, other animals, cars, crew, survival, capture or death. The animal moves with the traverse crate
-//! (`drive.rs` holds the controller): it runs fences, climbs, jumps alleys roof to roof, sneaks and squeezes through
-//! gaps, each by what its own body allows.
-//!
-//! Keys: WASD move (relative to the camera), Shift run, Ctrl sneak, Space jump (the one jump key: it takes the
-//! roof gap ahead if there is one). Climbing is automatic: walk into a fence, wall, pipe or trunk and the animal
-//! mounts it if its body can. Tab (or 1-5) switches to the next roster individual, G shows what the animal can
-//! reach, L opens the roster ledger (O sorts it). Q/E or right-drag turn the camera, wheel zooms.
-//!
-//! Three cameras ([`CamMode`]); C cycles them, F jumps to the free camera and back:
-//! * **third person** (the default): orbits behind the animal, kept out of walls and roofs.
-//! * **first person**: at the animal's eyes, looking where it looks (right-drag or Q/E turn, and WASD moves
-//!   relative to the view); the animal's own model is hidden. In a scripted run the view turns with the animal and
-//!   tilts up while it climbs.
-//! * **free**: a fly camera (WASD fly, Space/Ctrl up/down, Shift faster, right-drag look); the animal stands still
-//!   unless a script drives it.
-//!
-//! F3 toggles the detail overlay, V cycles the render style (see `engine/style.rs`).
-//! `--cam third|first|free` picks the starting camera, `--cam-at SECS:MODE` switches it during a run (script clock
-//! in a scripted run, like `--shot`). `--script route --route "X,Y X,Yr ..."` walks waypoints over the real map
-//! (no course is added), with the third-person camera swinging round behind the animal as it turns.
-//! `--animal NAME` picks the individual, `--script course` runs the scripted route over the sandbox course and
-//! exits, `--free-cam` / `--debug` / `--reach` start with those on. `--overhead` looks straight down from
-//! `--cam-distance` metres (default 90) and marks the generated routes (gates, holes, pipes, roof jumps;
-//! `route_markers.rs`).
 
 use std::process::ExitCode;
 
 use bevy::app::AppExit;
-use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
+use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 use sim::map::{MapData, Vec2 as MapVec2};
 use sim::species::Species;
 use sim::Gait;
-use traverse::course::Course;
+use sim::motion::course::Course;
 
 use crate::camera::FollowCamera;
 use crate::drive::{self, Driver, Input, Place, Script, TICK};
@@ -43,64 +17,44 @@ use crate::models;
 use crate::ui::style::{panel, panel_border, text, INK, INK_DIM, PANEL_BG, SMALL_SIZE, TEXT_SIZE, WARN};
 use crate::Settings;
 
-/// Side of the sandbox map when `--size` is not given, metres. The largest size in 200..800 m that met the
-/// budget in `crates/traverse/README.md` (cold load, p99 frame time, 60 s survival); `default_size_is_the_audited_one`
-/// pins it.
-pub const DEFAULT_MAP_SIZE_M: f32 = 800.0;
+pub const DEFAULT_MAP_SIZE_M: f32 = area_describer::DEFAULT_SIZE_M as f32;
 
-/// Radius of the animal's footprint against walls, metres (the old 2D controller, kept for its tests).
 const BODY_RADIUS: f32 = 0.15;
 const MIN_DISTANCE: f32 = 0.45;
-/// Furthest the camera orbits, metres; overhead mode goes much higher.
 const MAX_DISTANCE: f32 = 40.0;
 const OVERHEAD_MAX_DISTANCE: f32 = 400.0;
 const OVERHEAD_DEFAULT_DISTANCE: f32 = 90.0;
-/// Steepest follow-camera pitch (radians); overhead looks almost straight down.
 const MAX_PITCH: f32 = 1.35;
+const LOOK_RATE: f32 = 0.0035;
 const OVERHEAD_PITCH: f32 = 1.5;
-/// The highest step the 2D controller climbs without a traverse move: a door step (14 cm), kerb (14 cm) or deck (30 cm)
-/// yes; a fence top or a wall no. Measured against the surface under the animal's body and its four probes.
 pub const MAX_STEP_UP: f32 = 0.35;
 const FREE_SPEED: f32 = 6.0;
-/// Where the free camera starts: this far behind the animal and this high, looking down at it, so
-/// switching it on visibly lifts the view off the follow orbit into a fly-over.
 const FREE_START_BACK: f32 = 7.0;
 const FREE_START_UP: f32 = 9.0;
-/// How far up a climbing animal's body tilts, radians.
-/// A scripted run ends this long after its last leg, seconds.
 const SCRIPT_LINGER_S: f32 = 1.5;
-/// A place picture is taken once the animal has rested there this long, seconds.
 const PLACE_SHOT_DWELL_S: f32 = 0.5;
 
-/// The map the animal walks on.
 #[derive(Resource)]
 pub struct SandboxMap(pub MapData);
 
-/// Where the sandbox course went (see `traverse::course`), when the map had room for it.
 #[derive(Resource, Clone, Copy)]
 pub struct SandboxCourse(pub Course);
 
-/// A driver built before the app (a dev level builds the player's driver with the level): `spawn_world` takes it
-/// instead of building one.
 #[derive(Resource)]
 pub struct PresetDriver(pub Option<Driver>);
 
-/// The scripted run in progress (`--script course`).
 #[derive(Resource)]
 pub struct ScriptRun {
     script: Script,
     finished_at: Option<f32>,
 }
 
-/// The probe run in progress (`--script probe`, see `probe.rs`).
 #[derive(Resource)]
 pub struct ProbeRun {
     probe: crate::probe::Probe,
     finished_at: Option<f32>,
 }
 
-/// The visible state of the animal: where its model stands and how it moves. The truth is in [`Driver`]; this
-/// is what the model and the rest of the client read.
 #[derive(Component)]
 pub struct SandboxPlayer {
     pub pos: MapVec2,
@@ -108,52 +62,38 @@ pub struct SandboxPlayer {
     pub speed: f32,
     pub gait: Gait,
     stride: f32,
-    /// Height of the feet above the world datum.
     pub feet: f32,
-    /// The roster index this model shows.
     who: usize,
-    /// The body's position last frame, whether it was climbing, and the visual lag left after a mantle.
-    last: traverse::Vec3,
+    last: sim::motion::Vec3,
     was_climbing: bool,
     vis_off: Vec3,
-    /// How far the drawn body is slid to keep it out of walls (see `body_clearance`), eased.
     clear: MapVec2,
 }
 
-/// Frames in which the feet were below the surface (sim::map::surface_height); a run should end with none.
 #[derive(Resource, Default)]
 pub struct BelowSurface {
     pub frames: u32,
 }
 
-/// Frames the follow camera was checked, and how many it was inside a building or roof. A run should end with none.
 #[derive(Resource, Default, Debug, Clone, Copy)]
 pub struct CameraAudit {
     pub frames: u32,
     pub inside: u32,
-    /// Frames the camera sat within 10 cm of a wall (it would fill the screen with the wall's colour).
     pub close: u32,
-    /// Frames the camera sat inside a hedge, fence, shrub, car, prop or tree (`drive::inside_scenery`).
     pub in_scenery: u32,
-    /// Frames the camera had to be pulled in or lifted to stay out.
     pub adjusted: u32,
 }
 
-/// Camera and overlay state.
 #[derive(Resource)]
 pub struct SandboxView {
     pub yaw: f32,
     pub pitch: f32,
     pub distance: f32,
-    /// Furthest the wheel zooms out, metres.
     pub max_distance: f32,
     pub max_pitch: f32,
     pub eye: f32,
-    /// The camera in use.
     pub mode: CamMode,
-    /// The last camera that was not the free one (F returns to it).
     pub ground_mode: CamMode,
-    /// First person: how far the view looks up (+) or down (-), radians.
     pub look_pitch: f32,
     pub debug: bool,
 }
@@ -163,7 +103,6 @@ impl SandboxView {
         self.mode == CamMode::Free
     }
 
-    /// Switch to `mode`, remembering the last ground camera for F.
     pub fn set_mode(&mut self, mode: CamMode) {
         if mode != CamMode::Free {
             self.ground_mode = mode;
@@ -172,7 +111,6 @@ impl SandboxView {
     }
 }
 
-/// Which camera the sandbox looks through (see the module docs).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CamMode {
     #[default]
@@ -191,7 +129,6 @@ impl CamMode {
         }
     }
 
-    /// The next camera for C: third person -> first person -> free -> third person.
     pub fn next(self) -> CamMode {
         match self {
             CamMode::Third => CamMode::First,
@@ -209,25 +146,18 @@ impl CamMode {
     }
 }
 
-/// First person: the eyes are this share of the body length above the feet, and this share of it ahead of the body's
-/// centre (the head is at the front).
 const FP_EYE_SHARE: f32 = 0.42;
 const FP_AHEAD_SHARE: f32 = 0.42;
-/// First person: how far the view tilts up while the animal climbs, radians.
 const FP_CLIMB_PITCH: f32 = 0.75;
-/// First person: a slightly wider lens than the follow camera's 1.0 rad, so the ground at the paws stays in view.
 const FP_FOV: f32 = 1.2;
 const FOLLOW_FOV: f32 = 1.0;
-/// How fast a scripted run's camera swings round to the animal's heading (1/s): first person, third person.
 const FP_TURN_RATE: f32 = 7.0;
 const CHASE_TURN_RATE: f32 = 2.2;
 
-/// The camera yaw (see [`drive_player`]: yaw 0 looks north) that looks along the map heading `h`.
 pub fn yaw_for_heading(h: MapVec2) -> f32 {
     (-h.x).atan2(h.y)
 }
 
-/// `a` eased toward `b` by `k` (0..1) the short way round.
 fn ease_angle(a: f32, b: f32, k: f32) -> f32 {
     let d = (b - a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
     a + d * k
@@ -236,11 +166,9 @@ fn ease_angle(a: f32, b: f32, k: f32) -> f32 {
 #[derive(Component)]
 struct DebugOverlay;
 
-/// The "FREE CAMERA" banner, shown whenever the free camera is on (with or without the overlay).
 #[derive(Component)]
 struct FreeCamBanner;
 
-/// The always-on panel: who is being played and where, the last move's verdict, the keys.
 #[derive(Component)]
 struct HudPanel;
 
@@ -252,10 +180,6 @@ enum HudLine {
     Legend,
 }
 
-/// Move from `pos` by `dir * speed * dt` (`dir` need not be unit length). Each axis is tried on its
-/// own, so the animal slides along walls; a step into a building, water or off the map is refused, and so is a
-/// step up of more than [MAX_STEP_UP] (a fence, say). Returns the new position. A zero `dir` or `dt` leaves it where it is.
-/// (The sandbox itself moves with `traverse` now; this is the flat controller it replaced.)
 #[allow(dead_code)]
 pub fn step_controller(map: &MapData, pos: MapVec2, dir: MapVec2, speed: f32, dt: f32) -> MapVec2 {
     let len = (dir.x * dir.x + dir.y * dir.y).sqrt();
@@ -283,11 +207,9 @@ pub fn step_controller(map: &MapData, pos: MapVec2, dir: MapVec2, speed: f32, dt
     p
 }
 
-/// A flat, open patch of grass near the map's spawn for the sandbox course (19 x 11 m plus a margin): no building,
-/// lake, road, path, fence or prop on it. `None` when the map has none within 200 m.
 pub fn course_origin(map: &MapData) -> Option<MapVec2> {
     const MARGIN: f32 = 1.5;
-    let (ex, ey) = traverse::course::EXTENT;
+    let (ex, ey) = sim::motion::course::EXTENT;
     let free = |o: MapVec2| -> bool {
         let (x0, y0, x1, y1) = (o.x - MARGIN, o.y - MARGIN, o.x + ex + MARGIN, o.y + ey + MARGIN);
         if x0 < 1.0 || y0 < 1.0 || x1 > map.width - 1.0 || y1 > map.height - 1.0 {
@@ -328,14 +250,14 @@ pub fn course_origin(map: &MapData) -> Option<MapVec2> {
     })
 }
 
-pub fn run(mut settings: Settings, resolution: bevy::window::WindowResolution) -> ExitCode {
+pub fn run(mut settings: Settings) -> ExitCode {
     let started = std::time::Instant::now();
     let built = match settings.bbox {
         Some(b) => {
             println!("sandbox: bbox {:.6},{:.6},{:.6},{:.6}", b.0, b.1, b.2, b.3);
-            place::in_box(b, mapgen::DEFAULT_SEED, &settings.cache_dir)
+            place::in_box(b, mapgen::DEFAULT_SEED)
         }
-        None => place::load_sized(&settings.map, mapgen::DEFAULT_SEED, settings.size as f64, &settings.cache_dir),
+        None => place::load_sized(&settings.map, mapgen::DEFAULT_SEED, settings.size as f64),
     };
     let mut map = match built {
         Ok(m) => m,
@@ -344,26 +266,24 @@ pub fn run(mut settings: Settings, resolution: bevy::window::WindowResolution) -
             return ExitCode::FAILURE;
         }
     };
-    // The course goes in before the map is checked and indexed, like any other content.
     let probing = settings.script.as_deref() == Some("probe");
-    // A route walks the real map as it is: no course is added to it.
     let routing = matches!(settings.script.as_deref(), Some("route" | "explore"));
-    let course = if probing || routing { None } else { course_origin(&map).map(|o| traverse::course::add_course(&mut map, o)) };
+    let course_script = settings.script.is_some() && !probing && !routing;
+    let course = if course_script || settings.map == mapgen::TEST_MAP_NAME && settings.bbox.is_none() && !probing && !routing {
+        course_origin(&map).map(|o| sim::motion::course::add_course(&mut map, o))
+    } else { None };
     match &course {
         Some(c) => println!("sandbox: course at {:.0}, {:.0}", c.origin.x, c.origin.y),
-        None if routing => {}
-        None if settings.script.is_some() && !probing => {
+        None if course_script => {
             eprintln!("urban_life: --script course needs a flat 22 x 14 m patch near the spawn and this map has none");
             return ExitCode::FAILURE;
         }
-        None if probing => {}
-        None => println!("sandbox: no room for the course on this map"),
+        None => {}
     }
     if let Err(e) = map.validate() {
         eprintln!("urban_life: map '{}' is invalid: {e}", map.name);
         return ExitCode::FAILURE;
     }
-    // Store doors stand open while the store is open (a Wednesday, at the hour the sandbox shows).
     let hour = settings.hour.unwrap_or(crate::lighting::DEFAULT_HOUR);
     mapgen::stores::apply_hours(&mut map, 2, (hour * 60.0) as u16);
     map.build_index();
@@ -383,15 +303,7 @@ pub fn run(mut settings: Settings, resolution: bevy::window::WindowResolution) -
         settings.cam_eye.get_or_insert(p.eye);
     }
     let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(Window {
-            title: "Urban Life - sandbox".into(),
-            resolution,
-            present_mode: if settings.no_vsync { bevy::window::PresentMode::AutoNoVsync } else { default() },
-            ..default()
-        }),
-        ..default()
-    }));
+    app.add_plugins(crate::screen::plugins("Urban Life - sandbox", &settings));
     let style = settings.style.clone();
     configure(&mut app, map, settings);
     if let Some(c) = course {
@@ -410,14 +322,11 @@ pub fn run(mut settings: Settings, resolution: bevy::window::WindowResolution) -
     }
 }
 
-/// Everything the sandbox adds on top of Bevy's own plugins: the map, the settings, lighting, the
-/// sandbox itself and the shared `--quit-after` / `--screenshot` / frame-time systems. [`run`] and the
-/// tests both build the app through this, so the tests see exactly the plugin set the game runs.
-/// It deliberately adds no sim, session, AI, survival or main-game UI plugins.
 pub(crate) fn configure(app: &mut App, map: MapData, settings: Settings) {
     app.insert_resource(SandboxMap(map))
         .insert_resource(settings)
-        .add_plugins((engine::EnginePlugin, crate::lighting::LightingPlugin, SandboxPlugin, crate::reach_view::ReachViewPlugin, crate::sign_labels::SignLabelsPlugin))
+        .add_plugins((engine::EnginePlugin, crate::lighting::LightingPlugin, SandboxPlugin, crate::reach_view::ReachViewPlugin, crate::marks::MarksPlugin))
+        .add_plugins((crate::screen::ScreenPlugin, crate::pointer::PointerPlugin, crate::minimap::MinimapPlugin))
         .init_resource::<crate::FrameStats>()
         .add_systems(
             Update,
@@ -472,11 +381,18 @@ impl Plugin for SandboxPlugin {
                     .chain(),
             )
             .add_systems(Update, (models::animate_creatures.after(engine::anim::drive_animation), extra_shots, report_crowd))
+            .add_systems(PostUpdate, fixed_capture_ui.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
             .add_systems(Last, (report_below_surface, report_run));
     }
 }
 
-const KEYS_LINE: &str = "WASD move  Shift run  Ctrl sneak  Space jump  Tab switch  G reach  L ledger  F3 detail";
+fn fixed_capture_ui(settings: Res<Settings>, mut roots: Query<&mut Visibility, (With<Node>, Without<ChildOf>)>) {
+    if settings.fixed_camera.is_none() { return; }
+    for mut visibility in &mut roots { *visibility = Visibility::Hidden; }
+}
+
+const KEYS_LINE: &str = "Mouse look  WASD move  Shift run  Ctrl/RMB sneak  Space/LMB jump  Wheel zoom (all in: first person)
+Esc free cursor, click ground or map to walk there  M map  Tab switch  G reach  L ledger  F3 detail  F4 mark  F11 fullscreen";
 
 fn hud_node() -> Node {
     let mut n = panel();
@@ -485,7 +401,6 @@ fn hud_node() -> Node {
     n
 }
 
-/// Spawn the player's model for the driver's current individual. The new entity carries [`SandboxPlayer`].
 fn spawn_animal(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -519,12 +434,13 @@ fn spawn_animal(
     Some(root)
 }
 
-/// Everything the sandbox puts in the world: the map, the camera, the one animal and the overlay.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_world(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
+    mut surf: ResMut<Assets<crate::surface::SurfaceMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     map: Res<SandboxMap>,
     settings: Res<Settings>,
     mut view: ResMut<SandboxView>,
@@ -535,12 +451,12 @@ pub(crate) fn spawn_world(
     mut ledger: ResMut<engine::StyleLedger>,
     mut preset: Option<ResMut<PresetDriver>>,
 ) {
-    crate::scene::spawn_map(&mut commands, &mut meshes, &mut mats, &mut ledger, &style.0, &map.0);
+    crate::scene::spawn_map(&mut commands, &mut meshes, &mut mats, &mut surf, &mut images, &mut ledger, &style.0, &map.0);
     if settings.overhead {
         let n = crate::route_markers::spawn(&mut commands, &mut meshes, &mut mats, &map.0);
         println!("sandbox: overhead route markers: {n:?}");
     }
-    crate::camera::spawn_camera(commands.reborrow());
+    crate::camera::spawn_camera(commands.reborrow(), Res::clone(&settings));
 
     let probing = settings.script.as_deref() == Some("probe");
     let routing = settings.script.as_deref() == Some("route") && !settings.route.is_empty();
@@ -562,7 +478,6 @@ pub(crate) fn spawn_world(
         }
     };
     driver.body.heading = if routing {
-        // Facing the first waypoint, so the camera starts behind the animal.
         let to = settings.route.get(1).map_or(start, |r| r.at);
         (to.y - start.y).atan2(to.x - start.x)
     } else if scripted.is_some() {
@@ -606,7 +521,6 @@ pub(crate) fn spawn_world(
         let script = Script::route(&settings.route);
         println!("sandbox: scripted route over {} waypoint(s)", settings.route.len());
         commands.insert_resource(ScriptRun { script, finished_at: None });
-        // The camera starts behind the animal, facing the way it sets off.
         let h = driver.body.heading;
         view.yaw = yaw_for_heading(MapVec2::new(h.cos(), h.sin()));
     } else if let (Some(c), Some(_)) = (scripted, &settings.script) {
@@ -631,7 +545,6 @@ pub(crate) fn spawn_world(
     commands.insert_resource(crate::reach_view::ReachFrom(start));
     commands.insert_resource(driver);
 
-    // The panel that is always there: who, where, the last verdict, the keys.
     commands
         .spawn((HudPanel, hud_node(), BackgroundColor(PANEL_BG), panel_border()))
         .with_children(|p| {
@@ -660,7 +573,6 @@ pub(crate) fn spawn_world(
     commands.spawn((
         FreeCamBanner,
         Node {
-            // At the bottom: the HUD panel holds the top-left corner and a wide window would put the two on one line.
             position_type: PositionType::Absolute,
             bottom: Val::Px(8.0),
             width: Val::Percent(100.0),
@@ -676,11 +588,8 @@ pub(crate) fn spawn_world(
     ));
 }
 
-/// How far around the start `--stress` scatters its models, metres.
 const STRESS_RADIUS_M: f32 = 55.0;
 
-/// Scatter `n` crowd models (every species, people and pets in turn) on walkable ground around `start`.
-/// Deterministic: the same map and `n` give the same crowd.
 pub fn stress_crowd(crowd: &mut Crowd, reg: &ModelRegistry, map: &MapData, start: MapVec2, n: usize) {
     let mut ids: Vec<String> = models::species_db().species.iter().map(|s| s.id.clone()).collect();
     ids.extend(["human:resident", "human:child", "pet:labrador", "pet:tabby-cat"].map(String::from));
@@ -711,7 +620,6 @@ pub fn stress_crowd(crowd: &mut Crowd, reg: &ModelRegistry, map: &MapData, start
     }
 }
 
-/// `--press SECS:KEY`: hold a key for one frame at the given time, so a run can show a key's effect unattended.
 fn inject_presses(
     time: Res<Time>,
     settings: Res<Settings>,
@@ -731,7 +639,6 @@ fn inject_presses(
     }
 }
 
-/// `--cam-at SECS:MODE`: switch the camera at that time, on the same clock as `--shot`.
 fn scheduled_cams(
     settings: Res<Settings>,
     time: Res<Time>,
@@ -752,8 +659,6 @@ fn scheduled_cams(
     }
 }
 
-/// `--shot FILE.png@SECS`: save the window at that time. In a scripted run the time is the script's own clock (fixed
-/// 1/60 s ticks, the same on every machine), so a frame strip shows the same instants every run.
 fn extra_shots(
     settings: Res<Settings>,
     time: Res<Time>,
@@ -775,7 +680,6 @@ fn extra_shots(
     }
 }
 
-/// One line a few seconds in: how the crowd is being drawn.
 fn report_crowd(time: Res<Time>, crowd: Res<Crowd>, mut done: Local<bool>) {
     if !*done && time.elapsed_secs() >= 4.0 && !crowd.members.is_empty() {
         *done = true;
@@ -788,12 +692,12 @@ fn facing(h: MapVec2) -> Quat {
     Quat::from_rotation_y((-h.x).atan2(h.y))
 }
 
-fn toggles(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<SandboxView>) {
+fn toggles(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, mut view: ResMut<SandboxView>) {
     if keys.just_pressed(KeyCode::KeyF) {
         let m = if view.free_cam() { view.ground_mode } else { CamMode::Free };
         view.set_mode(m);
     }
-    if keys.just_pressed(KeyCode::KeyC) {
+    if keys.just_pressed(KeyCode::KeyC) || mouse.just_pressed(MouseButton::Middle) {
         let m = view.mode.next();
         view.set_mode(m);
     }
@@ -802,7 +706,6 @@ fn toggles(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<SandboxView>) {
     }
 }
 
-/// The keys that pick a roster individual directly.
 const ROSTER_KEYS: [KeyCode; 9] = [
     KeyCode::Digit1,
     KeyCode::Digit2,
@@ -815,10 +718,11 @@ const ROSTER_KEYS: [KeyCode; 9] = [
     KeyCode::Digit9,
 ];
 
-/// Read the keys (or the script), run as many fixed ticks as the frame is long, and print what the driver logged.
 #[allow(clippy::too_many_arguments)]
 pub fn drive_player(
     keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut pointer: ResMut<crate::pointer::Pointer>,
     time: Res<Time>,
     mut view: ResMut<SandboxView>,
     mut driver: ResMut<Driver>,
@@ -838,24 +742,29 @@ pub fn drive_player(
             driver.switch_to(i);
         }
     }
-    if keys.just_pressed(KeyCode::Space) {
+    if keys.just_pressed(KeyCode::Space) || (pointer.captured && mouse.just_pressed(MouseButton::Left)) {
         *jump = true;
     }
     let scripted = script.as_ref().map_or(false, |s| !s.script.finished);
     let axis = |pos: KeyCode, neg: KeyCode| keys.pressed(pos) as i32 as f32 - keys.pressed(neg) as i32 as f32;
-    // The animal stands still while the free camera flies.
     let (fwd, side) = if view.free_cam() { (0.0, 0.0) } else { (axis(KeyCode::KeyW, KeyCode::KeyS), axis(KeyCode::KeyD, KeyCode::KeyA)) };
     let (sy, cy) = view.yaw.sin_cos();
-    // Camera yaw 0 looks north: forward = (-sin, cos), right = (cos, sin) in map coordinates.
     let mut dir = MapVec2::new(-sy * fwd + cy * side, cy * fwd + sy * side);
     let m = dir.x.hypot(dir.y);
     if m > 1.0 {
         dir = MapVec2::new(dir.x / m, dir.y / m);
     }
+    let mut run = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    if m > 0.0 || view.free_cam() {
+        pointer.goal = None;
+    } else if let Some((to, fast)) = pointer.steer(driver.pos(), time.delta_secs()) {
+        dir = to;
+        run |= fast;
+    }
     let typed = Input {
         dir,
-        run: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
-        sneak: keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) && !view.free_cam(),
+        run,
+        sneak: (keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) || (pointer.captured && mouse.pressed(MouseButton::Right))) && !view.free_cam(),
         jump: false,
     };
     *acc = (*acc + time.delta_secs().min(0.1)).min(6.0 * TICK);
@@ -874,7 +783,6 @@ pub fn drive_player(
         };
         let input = input.unwrap_or_default();
         match dev.as_mut() {
-            // A dev level runs the one sim: it moves the player's body (and everything else).
             Some(dw) => dw.tick(&mut driver, input),
             None => driver.tick(input, TICK),
         }
@@ -911,7 +819,6 @@ pub fn drive_player(
     }
 }
 
-/// When the roster switch changed the individual, replace the model with the new one's.
 #[allow(clippy::too_many_arguments)]
 fn swap_model(
     mut commands: Commands,
@@ -947,15 +854,14 @@ fn animate_player(time: Res<Time>, driver: Res<Driver>, mut q: Query<(&mut Trans
     p.heading = MapVec2::new(b.heading.cos(), b.heading.sin());
     p.speed = driver.speed;
     p.gait = driver.gait;
-    let climbing = matches!(b.mode, traverse::Mode::Climbing { .. });
+    let climbing = matches!(b.mode, sim::motion::Mode::Climbing { .. });
     let on_fence = driver.place == crate::drive::Place::Fence;
     let plank = engine::gait::Surface::Plank { half_width: sim::map::FENCE_TOP_HALF_WIDTH };
-    // The animation interface takes it from here (engine/anim.rs): state in, pose out.
     let mut look = p.heading;
     let mut li = LocoIntent::default();
     li.stride = p.stride;
     let (state, speed) = match b.mode {
-        traverse::Mode::Climbing { speed, .. } => {
+        sim::motion::Mode::Climbing { speed, .. } => {
             if let Some((dir, s)) = driver.climb_surface() {
                 look = dir;
                 li.surface = s;
@@ -964,17 +870,17 @@ fn animate_player(time: Res<Time>, driver: Res<Driver>, mut q: Query<(&mut Trans
             }
             (LocoState::Climb, speed)
         }
-        traverse::Mode::Airborne { vel, .. } => {
+        sim::motion::Mode::Airborne { vel, .. } => {
             li.vz = vel.z;
             li.vh = vel.x.hypot(vel.y);
             (LocoState::Airborne, driver.speed)
         }
-        traverse::Mode::Recovering { left_s } => {
+        sim::motion::Mode::Recovering { left_s } => {
             li.progress = (left_s / 0.8).clamp(0.0, 1.0);
             (LocoState::Recovering, 0.0)
         }
-        traverse::Mode::Ground if driver.squeezing => (LocoState::Squeeze, driver.speed),
-        traverse::Mode::Ground => match driver.windup {
+        sim::motion::Mode::Ground if driver.squeezing => (LocoState::Squeeze, driver.speed),
+        sim::motion::Mode::Ground => match driver.windup {
             Some((el, len)) => {
                 li.progress = (el / len.max(1e-3)).clamp(0.0, 1.0);
                 (LocoState::Anticipate, driver.speed)
@@ -986,7 +892,6 @@ fn animate_player(time: Res<Time>, driver: Res<Driver>, mut q: Query<(&mut Trans
     if on_fence && !climbing {
         li.surface = plank;
     }
-    // A mantle moves the body in one tick (up a pipe onto a roof, over a fence top); the picture catches up.
     if p.was_climbing && !climbing {
         let old = to_bevy(MapVec2::new(p.last.x, p.last.y), p.last.z);
         p.vis_off = old - to_bevy(p.pos, p.feet);
@@ -997,12 +902,7 @@ fn animate_player(time: Res<Time>, driver: Res<Driver>, mut q: Query<(&mut Trans
     if p.vis_off.length() < 1e-3 {
         p.vis_off = Vec3::ZERO;
     }
-    // The body is a point to the traversal, but the drawn animal is as long as the animal: on the ground, its nose, tail
-    // and flanks are kept out of building walls and solid fences (it noses up to a wall, it does not sink its head
-    // into it). Only the picture moves.
-    let mut clear = if matches!(b.mode, traverse::Mode::Ground) && !driver.squeezing { body_clearance(&driver, p.pos, p.feet, look) } else { MapVec2::new(0.0, 0.0) };
-    // Climbing a building's wall: the body's point can sit on or just inside the wall line, which would draw the
-    // animal inside the wall facing out. Draw it on the outside face, belly a body-depth off the wall, facing in.
+    let mut clear = if matches!(b.mode, sim::motion::Mode::Ground) && !driver.squeezing { body_clearance(&driver, p.pos, p.feet, look) } else { MapVec2::new(0.0, 0.0) };
     if climbing {
         if let Some((off, face)) = climb_clearance(&driver, p.pos, p.feet) {
             clear = off;
@@ -1011,8 +911,6 @@ fn animate_player(time: Res<Time>, driver: Res<Driver>, mut q: Query<(&mut Trans
     }
     p.clear = MapVec2::new(p.clear.x + (clear.x - p.clear.x) * (1.0 - (-20.0 * dt).exp()), p.clear.y + (clear.y - p.clear.y) * (1.0 - (-20.0 * dt).exp()));
     t.translation = to_bevy(MapVec2::new(p.pos.x + p.clear.x, p.pos.y + p.clear.y), p.feet) + p.vis_off;
-    // The catch-up after a mantle comes from below (the climb ended under the top): it slides the picture along, but
-    // never draws the feet under what the animal now stands on.
     if !climbing && p.vis_off.y < 0.0 {
         let floor = driver.world.stand_height(driver.traits(), p.pos, p.feet);
         t.translation.y = t.translation.y.max(floor);
@@ -1024,8 +922,6 @@ fn animate_player(time: Res<Time>, driver: Res<Driver>, mut q: Query<(&mut Trans
     *intent = li;
 }
 
-/// For a body climbing a building wall: the slide that puts it on the wall's outside face a body-depth off it, and the
-/// direction it then faces (into the wall). `None` when it is not on a building wall (a pipe, a trunk, a fence).
 fn climb_clearance(driver: &Driver, pos: MapVec2, feet: f32) -> Option<(MapVec2, MapVec2)> {
     let w = &driver.world;
     if driver.world.pipes_near(pos, 0.3).next().is_some() || driver.world.trees_near(pos, 0.6).next().is_some() {
@@ -1037,14 +933,12 @@ fn climb_clearance(driver: &Driver, pos: MapVec2, feet: f32) -> Option<(MapVec2,
     if feet >= sim::map::roof_height(b, q) - 0.05 {
         return None;
     }
-    // The wall's outward normal at q: from a point just inside the footprint to q.
-    let inside = traverse::world::point_in_polygon(pos, &b.footprint);
+    let inside = sim::motion::world::point_in_polygon(pos, &b.footprint);
     let (dx, dy) = (q.x - pos.x, q.y - pos.y);
     let d = dx.hypot(dy);
     let n = if d > 1e-3 {
         if inside { MapVec2::new(dx / d, dy / d) } else { MapVec2::new(-dx / d, -dy / d) }
     } else {
-        // Exactly on the wall: the normal of the nearest footprint edge, pointing out.
         let fp = &b.footprint;
         let k = (0..fp.len()).min_by(|&i, &j| {
             let di = sim::map::dist_seg(q, fp[i], fp[(i + 1) % fp.len()]);
@@ -1056,13 +950,10 @@ fn climb_clearance(driver: &Driver, pos: MapVec2, feet: f32) -> Option<(MapVec2,
         let s = if sim::map::signed_area(fp) > 0.0 { 1.0 } else { -1.0 };
         MapVec2::new((c.y - a.y) / l * s, -(c.x - a.x) / l * s)
     };
-    // The drawn body sits `depth` out from the wall face.
     let target = MapVec2::new(q.x + n.x * depth, q.y + n.y * depth);
     Some((MapVec2::new(target.x - pos.x, target.y - pos.y), MapVec2::new(-n.x, -n.y)))
 }
 
-/// How far to slide the drawn body so no part of it is inside a building wall or a solid fence: the deepest
-/// penetration among its nose, tail, flanks and shoulders, as a push out of what it is in.
 fn body_clearance(driver: &Driver, pos: MapVec2, feet: f32, heading: MapVec2) -> MapVec2 {
     let w = &driver.world;
     let len = driver.me().traits.length_m();
@@ -1073,7 +964,6 @@ fn body_clearance(driver: &Driver, pos: MapVec2, feet: f32, heading: MapVec2) ->
     let mut deepest = 0.0f32;
     for (a, s) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (0.6, 0.8), (0.6, -0.8), (-0.6, 0.8), (-0.6, -0.8)] {
         let q = MapVec2::new(pos.x + fx * hl * a + sx * hw * s, pos.y + fy * hl * a + sy * hw * s);
-        // Inside a building's walls (unless the body is indoors in it).
         if let Some(bi) = w.building_at(q) {
             if w.building_at(pos) != Some(bi) && feet < sim::map::roof_height(&w.map().buildings[bi as usize], q) - 0.05 {
                 if let Some((_, edge)) = w.walls_near(q, 3.0).filter(|(k, _)| *k == bi).min_by(|x, y| ((x.1.x - q.x).hypot(x.1.y - q.y)).total_cmp(&(y.1.x - q.x).hypot(y.1.y - q.y))) {
@@ -1086,7 +976,6 @@ fn body_clearance(driver: &Driver, pos: MapVec2, feet: f32, heading: MapVec2) ->
                 }
             }
         }
-        // Inside a solid fence or wall body (not a hedge: an animal pushes into a hedge), below its top.
         for (fi, on) in w.fences_near(q, 0.2) {
             let f = w.fence(fi);
             if f.material == sim::map::FenceMaterial::Hedge || feet >= f.height - 0.05 || w.opening_at(q).is_some() {
@@ -1094,7 +983,6 @@ fn body_clearance(driver: &Driver, pos: MapVec2, feet: f32, heading: MapVec2) ->
             }
             let half = if matches!(f.material, sim::map::FenceMaterial::Brick | sim::map::FenceMaterial::Stone) { 0.12 } else { 0.04 };
             let d = (q.x - on.x).hypot(q.y - on.y);
-            // Which side the body's centre is on: push the sample back to that side.
             let (cx, cy) = (pos.x - on.x, pos.y - on.y);
             let (nx, ny) = if d > 1e-4 { ((q.x - on.x) / d, (q.y - on.y) / d) } else { (cx, cy) };
             let same_side = nx * cx + ny * cy >= 0.0;
@@ -1115,12 +1003,10 @@ fn body_clearance(driver: &Driver, pos: MapVec2, feet: f32, heading: MapVec2) ->
     }
 }
 
-/// Warn (to stderr) when the animal's feet are below the surface under it. The count is printed on exit. The surface
-/// is the traversal world's: the map's surface height, except where a hole or gap this body fits through cuts a fence.
 fn check_feet(driver: Res<Driver>, mut below: ResMut<BelowSurface>, q: Query<(&Transform, &SandboxPlayer)>) {
     let Ok((t, p)) = q.single() else { return };
-    if matches!(driver.body.mode, traverse::Mode::Climbing { .. }) {
-        return; // going up a trunk the feet are below the canopy they are heading for
+    if matches!(driver.body.mode, sim::motion::Mode::Climbing { .. }) {
+        return;
     }
     let surface = driver.world.stand_height(driver.traits(), p.pos, t.translation.y);
     if t.translation.y < surface - 1e-3 {
@@ -1140,7 +1026,6 @@ fn report_below_surface(mut exits: MessageReader<AppExit>, below: Res<BelowSurfa
     }
 }
 
-/// On exit: what the run did, and whether the camera ever sat inside a building or roof.
 fn report_run(mut exits: MessageReader<AppExit>, driver: Option<Res<Driver>>, audit: Res<CameraAudit>) {
     if exits.read().next().is_some() {
         if let Some(d) = driver {
@@ -1156,8 +1041,7 @@ fn report_run(mut exits: MessageReader<AppExit>, driver: Option<Res<Driver>>, au
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn camera(
     keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    motion: Res<AccumulatedMouseMotion>,
+    pointer: Res<crate::pointer::Pointer>,
     scroll: Res<AccumulatedMouseScroll>,
     time: Res<Time>,
     mut view: ResMut<SandboxView>,
@@ -1173,41 +1057,51 @@ fn camera(
     mut placed: Local<bool>,
 ) {
     let (Ok((p, sp, mut model_vis)), Ok((mut t, mut proj))) = (player.single_mut(), cam.single_mut()) else { return };
+    if let Some(pose) = crate::camera::fixed_pose(&settings, driver.world.map()) {
+        *t = pose;
+        *model_vis = Visibility::Hidden;
+        if let Projection::Perspective(pp) = proj.as_mut() { pp.fov = settings.cam_fov.map_or(1.0, f32::to_radians); }
+        if !*placed {
+            println!("cam-trace fixed: cam ({:.2},{:.2},{:.2}) ground-relative eye {:.2}; vertical FOV {:.3}deg; actor-follow and collision correction disabled", t.translation.x, -t.translation.z, t.translation.y, settings.fixed_camera.unwrap().2, settings.cam_fov.unwrap_or(1.0f32.to_degrees()));
+            *placed = true;
+        }
+        return;
+    }
     let p = *p;
     let dt = time.delta_secs();
-    let look = mouse.pressed(MouseButton::Right);
-    // Over a roof the camera may not end up inside the building or under the roof it looks across.
+    let look = pointer.look;
+    match view.mode {
+        CamMode::Third if scroll.delta.y > 0.0 && view.distance <= MIN_DISTANCE + 1e-3 => view.set_mode(CamMode::First),
+        CamMode::First if scroll.delta.y < 0.0 => {
+            view.set_mode(CamMode::Third);
+            view.distance = MIN_DISTANCE + 0.5;
+        }
+        _ => {}
+    }
     let target = p.translation + Vec3::Y * view.eye;
     let stay_out = |at: Vec3| drive::clear_camera(&driver.world, target, at);
     if !*placed {
-        // First frame: stand behind the animal, whichever camera mode is on.
         *t = follow_pose(&view, p.translation);
         t.translation = stay_out(t.translation);
         *placed = true;
     }
     let entered = *last != Some(view.mode);
     *last = Some(view.mode);
-    // The animal's own model would fill a first-person view.
     let want_vis = if view.mode == CamMode::First { Visibility::Hidden } else { Visibility::Inherited };
     if *model_vis != want_vis {
         *model_vis = want_vis;
     }
     if let Projection::Perspective(pp) = proj.as_mut() {
-        let fov = if view.mode == CamMode::First { FP_FOV } else { FOLLOW_FOV };
+        let fov = settings.cam_fov.map(f32::to_radians).unwrap_or(if view.mode == CamMode::First { FP_FOV } else { FOLLOW_FOV });
         if pp.fov != fov {
             pp.fov = fov;
         }
     }
-    // A script (or probe) is steering: the view follows the animal's heading instead of the keys.
     let steered = script.as_ref().map_or(false, |s| !s.script.finished) || probe.as_ref().map_or(false, |p| !p.probe.finished()) || dev.as_ref().is_some_and(|d| d.script.as_ref().is_some_and(|s| !s.finished()));
     let heading_yaw = yaw_for_heading(sp.heading);
     match view.mode {
         CamMode::Free => {
             if entered {
-                // Start the fly-through high above and behind the animal, looking down at it, and at least
-                // FREE_ROOF_CLEAR_M above every roof near that spot: from roof height in a side yard the frame is two
-                // walls. If the spot is still inside a building or roof, rise straight up until clear (pulling in
-                // toward the animal would wedge the camera in the same slot).
                 let mut at = free_start_pose(view.yaw, p.translation).translation;
                 at.y = at.y.max(roofs_near(driver.world.map(), MapVec2::new(at.x, -at.z), FREE_ROOF_RADIUS_M) + FREE_ROOF_CLEAR_M);
                 for _ in 0..60 {
@@ -1219,10 +1113,8 @@ fn camera(
                 *t = Transform::from_translation(at).looking_at(p.translation, Vec3::Y);
             }
             let (mut yaw, mut pitch, _) = t.rotation.to_euler(EulerRot::YXZ);
-            if look {
-                yaw -= motion.delta.x * 0.003;
-                pitch = (pitch - motion.delta.y * 0.003).clamp(-1.5, 1.5);
-            }
+            yaw -= look.x * LOOK_RATE;
+            pitch = (pitch - look.y * LOOK_RATE).clamp(-1.5, 1.5);
             t.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
             let axis = |pos: KeyCode, neg: KeyCode| keys.pressed(pos) as i32 as f32 - keys.pressed(neg) as i32 as f32;
             let fast = if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) { 4.0 } else { 1.0 };
@@ -1233,7 +1125,7 @@ fn camera(
             return;
         }
         CamMode::First => {
-            let climbing = matches!(driver.body.mode, traverse::Mode::Climbing { .. });
+            let climbing = matches!(driver.body.mode, sim::motion::Mode::Climbing { .. });
             if steered {
                 let k = if entered { 1.0 } else { 1.0 - (-FP_TURN_RATE * dt).exp() };
                 view.yaw = ease_angle(view.yaw, heading_yaw, k);
@@ -1241,17 +1133,14 @@ fn camera(
                 view.look_pitch += (want_pitch - view.look_pitch) * (1.0 - (-4.0 * dt).exp());
             } else {
                 view.yaw += (keys.pressed(KeyCode::KeyQ) as i32 - keys.pressed(KeyCode::KeyE) as i32) as f32 * 1.8 * dt;
-                if look {
-                    view.yaw -= motion.delta.x * 0.004;
-                    view.look_pitch = (view.look_pitch - motion.delta.y * 0.004).clamp(-1.3, 1.3);
-                }
+                view.yaw -= look.x * LOOK_RATE;
+                view.look_pitch = (view.look_pitch - look.y * LOOK_RATE).clamp(-1.3, 1.3);
             }
             let len = driver.me().traits.length_m();
             let eye_h = (len * FP_EYE_SHARE).clamp(0.05, 0.9);
             let fwd = Vec3::new(-view.yaw.sin(), 0.0, -view.yaw.cos());
             let body = p.translation + Vec3::Y * eye_h;
             let head = body + fwd * len * FP_AHEAD_SHARE;
-            // Nose against a wall: keep the eyes on this side of it.
             let blocked = drive::with_open(&driver.world, body, || drive::inside_building(&driver.world, head));
             t.translation = if blocked { drive::clear_camera(&driver.world, body, head) } else { head };
             t.rotation = Quat::from_euler(EulerRot::YXZ, view.yaw, view.look_pitch, 0.0);
@@ -1264,23 +1153,17 @@ fn camera(
         CamMode::Third => {}
     }
     if settings.stress > 0 {
-        // A stress run turns the view slowly, so level-of-detail changes happen while it is measured.
         view.yaw += 0.35 * dt;
     }
-    // A route run swings the camera round behind the animal as it turns (only while it moves, so a stop does not spin it).
     if steered && matches!(settings.script.as_deref(), Some("route" | "explore")) && sp.speed > 0.2 {
         view.yaw = ease_angle(view.yaw, heading_yaw, 1.0 - (-CHASE_TURN_RATE * dt).exp());
     }
     view.yaw += (keys.pressed(KeyCode::KeyE) as i32 - keys.pressed(KeyCode::KeyQ) as i32) as f32 * 1.8 * dt;
-    if look {
-        view.yaw -= motion.delta.x * 0.005;
-        view.pitch = (view.pitch + motion.delta.y * 0.004).clamp(0.02, view.max_pitch);
-    }
-    view.distance = (view.distance - scroll.delta.y * 0.5).clamp(MIN_DISTANCE, view.max_distance);
+    view.yaw -= look.x * LOOK_RATE;
+    view.pitch = (view.pitch + look.y * LOOK_RATE).clamp(0.02, view.max_pitch);
+    view.distance = (view.distance * (1.0 - scroll.delta.y * 0.12)).clamp(MIN_DISTANCE, view.max_distance);
     let orbit = follow_pose(&view, p.translation).translation;
     let want = stay_out(orbit);
-    // Ease toward the spot so small stutters do not shake the view (turning round the animal, never cutting through
-    // it), then keep the eased spot out of buildings too. Coming back from first person or the fly camera, jump there.
     let k = if entered { 1.0 } else { 1.0 - (-14.0 * dt).exp() };
     let eased = target + drive::ease_offset(t.translation - target, want - target, k);
     t.translation = stay_out(eased);
@@ -1319,12 +1202,9 @@ fn camera(
     }
 }
 
-/// The free camera starts this far above the highest roof or tree top within [`FREE_ROOF_RADIUS_M`] of its spot, metres.
 const FREE_ROOF_CLEAR_M: f32 = 6.0;
 const FREE_ROOF_RADIUS_M: f32 = 10.0;
 
-/// Height of the highest roof top (wall height plus roof rise) of any building within `r` of `p` (by its bounding
-/// box), or of any tree whose crown reaches within `r`; 0 when there is none.
 fn roofs_near(map: &MapData, p: MapVec2, r: f32) -> f32 {
     let roofs = map
         .buildings
@@ -1333,36 +1213,32 @@ fn roofs_near(map: &MapData, p: MapVec2, r: f32) -> f32 {
             let (lo, hi) = sim::map::bbox(&b.footprint);
             p.x >= lo.x - r && p.x <= hi.x + r && p.y >= lo.y - r && p.y <= hi.y + r
         })
-        .map(|b| b.height + b.roof.rise_m);
+        .map(|b| b.base_m + b.height + b.roof.rise_m);
     let trees = map.trees.iter().filter_map(|t| {
         let at = map.props.get(t.prop as usize)?.pos;
-        ((at.x - p.x).hypot(at.y - p.y) <= r + t.crown_radius_m).then_some(t.height_m)
+        ((at.x - p.x).hypot(at.y - p.y) <= r + t.crown_radius_m).then_some(map.ground_height(at) + t.height_m)
     });
-    roofs.chain(trees).fold(0.0, f32::max)
+    roofs.chain(trees).fold(map.ground_height(p), f32::max)
 }
 
-/// The free camera's starting pose:`FREE_START_BACK` behind the animal (on the follow camera's
-/// side, `yaw`) and `FREE_START_UP` above it, looking at it.
 fn free_start_pose(yaw: f32, animal: Vec3) -> Transform {
     let at = animal + Vec3::new(yaw.sin(), 0.0, yaw.cos()) * FREE_START_BACK + Vec3::Y * FREE_START_UP;
     Transform::from_translation(at).looking_at(animal, Vec3::Y)
 }
 
-/// Draw the inside of the building the animal is in (see `indoor.rs`), with the map's own material.
 fn show_indoors(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     map: Res<SandboxMap>,
     mut shown: ResMut<crate::indoor::IndoorShown>,
     player: Query<&SandboxPlayer>,
-    mats: Query<(&engine::StyleRole, &MeshMaterial3d<StandardMaterial>), With<crate::scene::StaticMap>>,
+    world: Option<Res<crate::scene::WorldMat>>,
 ) {
     let Ok(p) = player.single() else { return };
-    let Some(mat) = mats.iter().find(|(r, _)| r.0 == engine::MatRole::Map).map(|(_, m)| m.0.clone()) else { return };
+    let Some(mat) = world.map(|w| w.0.clone()) else { return };
     crate::indoor::update_indoor(&mut commands, &mut meshes, mat, &mut shown, &map.0, p.pos, p.feet);
 }
 
-/// The follow camera's pose: orbiting the animal's head at `yaw`, `pitch` and `distance`.
 fn follow_pose(view: &SandboxView, animal: Vec3) -> Transform {
     let target = animal + Vec3::Y * view.eye;
     let offset =
@@ -1374,8 +1250,6 @@ fn follow_pose(view: &SandboxView, animal: Vec3) -> Transform {
 
 const FREE_CAM_BANNER: &str = "FREE CAMERA  -  WASD fly, Space/Ctrl up/down, F returns, C cycles";
 
-/// The debug overlay's text: frames per second, the animal's map position, the map size and the
-/// camera mode (with the free camera's height, so a fly-over is obvious).
 pub fn overlay_text(fps: f32, pos: MapVec2, map: &MapData, species: Species, free_cam: Option<Vec3>) -> String {
     let cam = match free_cam {
         Some(c) => format!("camera FREE, {:.1} m up", c.y),
@@ -1393,7 +1267,6 @@ pub fn overlay_text(fps: f32, pos: MapVec2, map: &MapData, species: Species, fre
     )
 }
 
-/// The overlay's second half: the body's numbers and the last few log lines.
 pub fn detail_text(d: &Driver) -> String {
     let t = d.traits();
     let mut s = format!(
@@ -1415,7 +1288,6 @@ pub fn detail_text(d: &Driver) -> String {
     s
 }
 
-/// The panel's lines: "Pip | grey squirrel | roof 0", the last verdict while it is fresh, the reach legend.
 pub fn who_line(d: &Driver) -> String {
     format!("{}  |  {}  |  {}", d.me().who.name, d.me().who.species.replace('_', " "), d.place.name())
 }
@@ -1489,15 +1361,13 @@ fn update_overlay(
     }
 }
 
-/// `--shot-on PLACE[@N]:FILE.png`: a picture once the animal has rested on that kind of place for a moment, the
-/// Nth time it got there (default the first).
 fn shot_on_place(settings: Res<Settings>, time: Res<Time>, driver: Res<Driver>, mut commands: Commands, mut state: Local<Vec<ShotState>>) {
     if settings.shots_on.is_empty() {
         return;
     }
     state.resize(settings.shots_on.len(), ShotState::default());
     let here = driver.place;
-    let resting = driver.body.mode == traverse::Mode::Ground;
+    let resting = driver.body.mode == sim::motion::Mode::Ground;
     for (i, (spec, path)) in settings.shots_on.iter().enumerate() {
         let (kind, nth) = spec.split_once('@').map_or((spec.as_str(), 1), |(k, n)| (k, n.parse().unwrap_or(1)));
         let on = match kind {

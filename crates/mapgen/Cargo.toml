@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-# Turns a described place (`area::Area`) into a game map (`sim::map::MapData`), and plans its people's week.
 [dependencies]
 sim = { path = "../sim" }
 area = { path = "../area" }

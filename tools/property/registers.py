@@ -1,11 +1,3 @@
-"""Truth for scoring and training (never a model input): register buildings with storeys and roof shapes, and the
-yard surfaces and objects that some registers map. Raw answers per place in DATA/places/<id>/:
-
-  reg_buildings.pkl   [(footprint, {...register fields...})]   per source, see SOURCES
-  reg_yard.pkl        [(geom, {"src": ..., "kind": ...})]       BGT (NL), AV land cover and single objects (CH), BD TOPO hedges (FR)
-
-python tools/property/registers.py [--place ID]
-"""
 
 import argparse
 import io
@@ -24,12 +16,11 @@ from shapely.geometry import Polygon, shape
 from shapely.ops import transform
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import DATA, Place, get, places  # noqa: E402
-from fetch import _arcgis, _dedupe_local, _gml_wfs, _wfs_json, proj  # noqa: E402
+from common import DATA, Place, get, places
+from fetch import _arcgis, _dedupe_local, _gml_wfs, _wfs_json, proj
 
 
 def _ogc_items(p, base, coll):
-    """OGC API Features items in the place (CRS84), following `next` links."""
     s, w, n, e = p.bbox()
     url, q, feats = f"{base}/collections/{coll}/items", {"bbox": f"{w:.7},{s:.7},{e:.7},{n:.7}", "limit": 1000, "f": "json"}, []
     while url:
@@ -40,7 +31,6 @@ def _ogc_items(p, base, coll):
     return _dedupe_local(p, feats)
 
 
-# ---------------------------------------------------------------------------------------------------- per place
 def needham(p):
     b = _arcgis("https://services1.arcgis.com/hGdibHYSPO59RG1h/arcgis/rest/services/Building_Structures/FeatureServer/0", p,
                 "STRUCT_ID,SOURCE,SOURCEDATE,AREA_SQ_FT")
@@ -49,7 +39,7 @@ def needham(p):
     return b, []
 
 
-BGT = {  # collection -> attribute holding its kind
+BGT = {
     "scheiding_lijn": "type", "scheiding_vlak": "type", "overigescheiding": "type", "vegetatieobject_lijn": "type",
     "vegetatieobject_vlak": "type", "vegetatieobject_punt": "type", "begroeidterreindeel": "fysiek_voorkomen",
     "onbegroeidterreindeel": "fysiek_voorkomen", "waterdeel": "type", "overigbouwwerk": "type", "kunstwerkdeel_vlak": "type",
@@ -82,7 +72,6 @@ def uster(p):
 
 
 def _gwr(p):
-    """GWR building points (storeys, class, year), paged by LV95 boxes of 250 m."""
     f = proj(2056)
     s, w, n, e = p.bbox()
     xs, ys = f(np.array([w, e, w, e]), np.array([s, s, n, n]))
@@ -116,9 +105,6 @@ def _gwr(p):
 
 
 def _citygml(p, docs, epsg, src):
-    """CityGML 1.0 or 2.0 documents (bytes): per Building / BuildingPart its footprint (ground surfaces, else the roof
-    faces' outline), roof faces in local metres with absolute z, and roofType / measuredHeight / storeys / function
-    where given. Swiss files carry 3-D faces without a roofType; truth.py derives one from the faces."""
     from lxml import etree
     from pyproj import Transformer
     from shapely.ops import unary_union
@@ -180,7 +166,6 @@ def _lod2_nrw(p):
 
 
 def _swissbuildings(p):
-    """swissBUILDINGS3D 3.0, newest CityGML release of each map sheet over the place."""
     s, w, n, e = p.bbox()
     j = json.loads(get("https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissbuildings3d_3_0/items",
                        {"bbox": f"{w},{s},{e},{n}", "limit": 100}))
@@ -232,7 +217,7 @@ def main():
 
             print(f"{p.id:18s} {time.time() - t0:6.1f}s  buildings {len(b)} {dict(Counter(x['src'] for _, x in b))}; "
                   f"yard {len(y)} {dict(Counter(x['kind'] for _, x in y).most_common(12))}", flush=True)
-        except Exception as ex:  # noqa: BLE001
+        except Exception as ex:
             traceback.print_exc()
             print(p.id, "FAILED", ex)
 

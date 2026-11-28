@@ -1,21 +1,13 @@
-//! The description of a real place: what is there, as far as the world's data shows it. `area_describer` writes one
-//! (from a location and a size); `mapgen` turns one into a game map. Neither knows about the other: this crate is the
-//! whole contract between them, and an `Area` stored as JSON is a complete input for `mapgen`.
-//!
-//! **What a value means.** Everything here is a fact about the place, never a guess for play: a value that no source
-//! shows is `None` (`null` in JSON). Which kinds of survey the place had is in [`Known`], and says what an empty
-//! list means: with an aerial photo, a yard with no features has none (without one, only mapped features are listed
-//! and the yards are for the gamifier to fill); with a dense point cloud, a lot side with no barrier really has none.
-//!
-//! **Units.** Metres east (x) and north (y) of the square's south-west corner; heights in metres above the ground;
-//! bearings in degrees clockwise from north. An outline is a closed ring without its closing point.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub mod geom;
+pub mod store;
+mod terrain;
+mod roof;
+pub use terrain::Terrain;
 pub use geom::Vec2;
 
-/// The schema this crate reads and writes.
 pub const SCHEMA: &str = "urban_life.area/1";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -23,50 +15,41 @@ pub struct Area {
     pub schema: String,
     pub place: Place,
     pub known: Known,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terrain: Option<Terrain>,
     pub streets: Vec<Street>,
-    /// Ground that is not a lot's yard: parks, water, woods, fields, paved lots.
     pub ground: Vec<Ground>,
     pub properties: Vec<Property>,
-    /// Buildings on no property (where no lot holds them).
     pub buildings: Vec<Building>,
-    /// Fences, walls and hedges on no property.
     pub barriers: Vec<Barrier>,
-    /// Trees on no property: street trees, park and wood trees.
     pub trees: Vec<Tree>,
-    /// Street furniture a city records (street lights, hydrants). Kinds in `known.fixtures` are complete.
     pub fixtures: Vec<Fixture>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<Feature>,
     pub businesses: Vec<Business>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Place {
-    /// Centre of the square (WGS84).
     pub lat: f64,
     pub lon: f64,
-    /// Side of the square, metres.
     pub size_m: f32,
-    /// The game's region (`na_east`, `uk_ireland`, `europe_central`, ...), for species and regional habits.
     pub region: String,
-    /// ISO 3166-1 alpha-2 country code where the describer knows it (`US`, `CH`, `NL`, `FR`, `DE`).
     pub country: Option<String>,
-    /// Credits for the data the description was made from.
     pub attribution: String,
 }
 
-/// Which surveys covered the place: what an absence means.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Known {
-    /// Lot lines come from a parcel register (else they are estimated from the street layout: `Lot::surveyed`).
     pub lot_lines: bool,
-    /// An aerial photo showed the yards: `Yard::features` lists what is in them.
     pub yards: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub trees: bool,
     pub elevation: Option<Elevation>,
-    /// Kinds of [`Fixture`] whose every instance is recorded.
     pub fixtures: Vec<FixtureKind>,
 }
 
 impl Known {
-    /// Whether a lot side's missing barrier means none stands there (a point cloud dense enough to see a fence).
     pub fn barriers_seen(&self) -> bool {
         self.elevation == Some(Elevation::DenseCloud)
     }
@@ -75,42 +58,82 @@ impl Known {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Elevation {
-    /// A surface model raster: roofs and trees, not fences.
     Raster,
-    /// A point cloud under 6 returns per m².
     Cloud,
-    /// A point cloud of 6+ returns per m²: fences, hedges and posts stand out.
     DenseCloud,
 }
 
-// ------------------------------------------------------------------------------------------------ streets, ground
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Street {
     pub kind: StreetKind,
     pub line: Vec<Vec2>,
-    /// Carriageway, kerb to kerb (a path's or track's whole width).
-    pub width_m: f32,
-    /// Grass strip between kerb and sidewalk.
+    #[serde(default)]
+    pub width_m: Option<f32>,
     pub verge_m: Option<f32>,
-    /// Sidewalk width; 0 = none. `None`: not known.
     pub sidewalk_m: Option<f32>,
-    /// Which sides the sidewalk runs on.
     pub sidewalk_sides: Sides,
     pub lit: Option<bool>,
     pub paved: bool,
-    /// A bridge deck's height over the ground (0: on the ground).
-    pub deck_m: f32,
-    /// The street's name as the map source gives it ("Maple Avenue", "Hoofdstraat"); `None` for an unnamed way.
+    #[serde(default)]
+    pub bridge: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck_elevation_m: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foot_access: Option<FootAccess>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<StreetSurface>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oneway: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lanes: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub center_marking: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycle_lane_sides: Option<Sides>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parking_left: Option<ParkingKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parking_right: Option<ParkingKind>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FootAccess {
+    Public,
+    Permissive,
+    Destination,
+    Private,
+    No,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StreetSurface {
+    Asphalt,
+    Concrete,
+    PavingStones,
+    Sett,
+    Gravel,
+    Dirt,
+    Grass,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ParkingKind {
+    None,
+    Parallel,
+    Diagonal,
+    Perpendicular,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StreetKind {
     Road,
-    /// A parking aisle or private access road.
     Service,
     Alley,
     Path,
@@ -122,7 +145,6 @@ pub enum StreetKind {
 pub enum Sides {
     #[default]
     Both,
-    /// Left of the line's direction.
     Left,
     Right,
 }
@@ -138,23 +160,17 @@ pub struct Ground {
 pub enum GroundKind {
     Park,
     Water,
-    /// Farmed land: orchards, vineyards, fields.
     Field,
     Wood,
-    /// Car parks and paved yards.
     Paved,
-    /// Garden ground mapped outside any lot.
     Garden,
 }
 
-// ------------------------------------------------------------------------------------------------ properties
 
-/// A lot with what stands on it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Property {
     pub id: String,
     pub lot: Lot,
-    /// Largest first.
     pub buildings: Vec<Building>,
     pub yard: Yard,
 }
@@ -163,11 +179,8 @@ pub struct Property {
 pub struct Lot {
     pub boundary: Vec<Vec2>,
     pub area_m2: f32,
-    /// The line is a parcel register's (else estimated from the streets and buildings).
     pub surveyed: bool,
-    /// Holds a home rather than a shop, school or open land.
     pub residential: bool,
-    /// The boundary as runs with the same barrier: each side's barrier as measured, `None` where nothing was seen.
     pub sides: Vec<Side>,
 }
 
@@ -175,7 +188,6 @@ pub struct Lot {
 pub struct Side {
     pub line: Vec<Vec2>,
     pub barrier: Option<SideBarrier>,
-    /// Share of the line under tree cover in the photo.
     pub canopy: Option<f32>,
 }
 
@@ -190,12 +202,17 @@ pub struct Building {
     pub id: String,
     pub kind: BuildingKind,
     pub footprint: Vec<Vec2>,
-    /// Wall top and roof top above the ground.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ground_elevation_m: Option<f32>,
     pub eaves_m: Option<f32>,
     pub ridge_m: Option<f32>,
     pub storeys: Option<f32>,
     pub roof: Roof,
     pub wall: Option<Wall>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wall_colour: Option<[u8; 3]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roof_faces: Vec<RoofFace>,
     pub year_built: Option<u16>,
 }
 
@@ -203,7 +220,6 @@ pub struct Building {
 #[serde(rename_all = "snake_case")]
 pub enum BuildingKind {
     House,
-    /// A house in a row or a semi.
     Terrace,
     Apartments,
     Shop,
@@ -211,21 +227,23 @@ pub enum BuildingKind {
     Restaurant,
     Shed,
     Garage,
+    Greenhouse,
     Other,
 }
 
 impl BuildingKind {
     pub fn is_outbuilding(self) -> bool {
-        matches!(self, BuildingKind::Shed | BuildingKind::Garage)
+        matches!(self, BuildingKind::Shed | BuildingKind::Garage | BuildingKind::Greenhouse)
     }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Roof {
     pub shape: Option<RoofShape>,
-    /// Main ridge direction, 0-180; `None` when flat or not known.
     pub ridge_bearing_deg: Option<f32>,
     pub material: Option<RoofMaterial>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<[u8; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -234,13 +252,17 @@ pub enum RoofShape {
     Flat,
     Gable,
     Hip,
-    /// One slope (mono-pitch, skillion).
     Shed,
     HalfHip,
     Mansard,
+    Gambrel,
     Pyramid,
-    /// Several ridges and faces.
     Complex,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoofFace {
+    pub vertices: Vec<[f32; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,7 +270,6 @@ pub enum RoofShape {
 pub enum RoofMaterial {
     ClayTile,
     Metal,
-    /// Seen, and neither: shingle, slate, concrete tile, membrane.
     Other,
 }
 
@@ -264,12 +285,9 @@ pub enum Wall {
     Plaster,
 }
 
-/// The lot minus its buildings.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Yard {
-    /// What stands in the yard as the map, the photo and the point cloud show it (complete where `known.yards`).
     pub features: Vec<Feature>,
-    /// Fences, walls and hedges inside the lot or on its line.
     pub barriers: Vec<Barrier>,
     pub trees: Vec<Tree>,
 }
@@ -278,8 +296,9 @@ pub struct Yard {
 pub struct Feature {
     pub kind: FeatureKind,
     pub outline: Vec<Vec2>,
-    /// Top above the ground, where measured (a raised pool, a deck).
     pub height_m: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<[u8; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -307,6 +326,30 @@ pub struct Barrier {
     pub line: Vec<Vec2>,
     pub height_m: Option<f32>,
     pub material: Option<BarrierMaterial>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<BarrierForm>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<[u8; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<BarrierBase>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BarrierBase {
+    pub height_m: f32,
+    pub material: BarrierMaterial,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<[u8; 3]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BarrierForm {
+    Panel,
+    Picket,
+    Rail,
+    Slat,
+    ChainLink,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -332,14 +375,68 @@ pub struct Tree {
     pub position: Vec2,
     pub height_m: Option<f32>,
     pub crown_radius_m: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaf_type: Option<LeafType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaf_cycle: Option<LeafCycle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub genus: Option<TreeGenus>,
 }
 
-// ------------------------------------------------------------------------------------------------ the street
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeafType {
+    Broadleaved,
+    Needleleaved,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeafCycle {
+    Deciduous,
+    Evergreen,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TreeGenus {
+    Acer,
+    Betula,
+    Platanus,
+    Quercus,
+    Populus,
+    Salix,
+    Pinus,
+    Picea,
+    Abies,
+    Prunus,
+    Tilia,
+    Fraxinus,
+    Ulmus,
+    Aesculus,
+    Cupressus,
+    Liquidambar,
+    Magnolia,
+    Robinia,
+    Fagus,
+    Cedrus,
+    Thuja,
+    Sequoia,
+    Carpinus,
+    Sorbus,
+}
+
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Fixture {
     pub kind: FixtureKind,
     pub position: Vec2,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height_m: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_limit_kph: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction_deg: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -347,39 +444,31 @@ pub struct Fixture {
 pub enum FixtureKind {
     StreetLight,
     Hydrant,
-    /// A stop sign (OSM `highway=stop`): where it stands on the road, before the junction it controls.
     StopSign,
-    /// A give-way (yield) sign (OSM `highway=give_way`).
     GiveWay,
-    /// Traffic signals (OSM `highway=traffic_signals`): usually the junction they control.
     TrafficSignals,
-    /// A marked pedestrian crossing on the road (OSM `highway=crossing` with `crossing=marked|zebra|uncontrolled|
-    /// traffic_signals`; an unmarked one is left out: there is nothing to see).
     Crossing,
+    UtilityPole,
+    SpeedLimit,
+    SpeedZone,
 }
 
 impl FixtureKind {
-    /// Traffic control recorded by the map source where someone mapped it: never complete, so it is never listed in
-    /// `Known::fixtures` and a place's generated signs stay where nothing was mapped.
     pub fn is_signage(self) -> bool {
-        matches!(self, FixtureKind::StopSign | FixtureKind::GiveWay | FixtureKind::TrafficSignals | FixtureKind::Crossing)
+        matches!(self, FixtureKind::StopSign | FixtureKind::GiveWay | FixtureKind::TrafficSignals | FixtureKind::Crossing | FixtureKind::SpeedLimit | FixtureKind::SpeedZone)
     }
 }
 
-/// A business in a building.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Business {
-    /// The building's id.
     pub building: String,
     pub name: String,
-    /// The chain; empty for an independent.
     pub brand: String,
-    /// Wikidata id of the brand, or empty.
     pub brand_wikidata: String,
     pub category: Category,
-    /// Monday first: [open, close] in minutes from midnight; close past 1440 runs into the next morning; [0, 0] is
-    /// closed. `None`: not known.
     pub hours: Option<[[u16; 2]; 7]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brand_colour: Option<[u8; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -409,13 +498,11 @@ pub enum Category {
 }
 
 impl Category {
-    /// Food is served here (to eat in or take away).
     pub fn serves_food(self) -> bool {
         use Category::*;
         matches!(self, FastFood | Restaurant | Cafe | Bakery | IceCream | Bar)
     }
 
-    /// From an OSM-style `key=value` tag (`shop=supermarket`, `amenity=fast_food`).
     pub fn from_tag(key: &str, value: &str) -> Category {
         use Category::*;
         match (key, value) {
@@ -444,7 +531,6 @@ impl Category {
     }
 }
 
-// ------------------------------------------------------------------------------------------------ storage
 
 impl Area {
     pub fn to_json(&self) -> String {
@@ -459,13 +545,11 @@ impl Area {
         Ok(a)
     }
 
-    /// Every building, on a property or not.
     pub fn all_buildings(&self) -> impl Iterator<Item = &Building> {
         self.properties.iter().flat_map(|p| p.buildings.iter()).chain(self.buildings.iter())
     }
 }
 
-/// Points are stored as `[x, y]` to the centimetre.
 impl Serialize for Vec2 {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let r = |v: f32| (v * 100.0).round() / 100.0;

@@ -1,49 +1,16 @@
-//! Fine back-yard objects from the 15 cm MassGIS leaf-off orthophoto ([`crate::ortho`]), by classical
-//! computer vision (no learned models), registered onto the map with [`crate::detect`]'s code for NAIP
-//! (the whole-photo shift that puts roofs under the OSM footprints, then a per-building roof-lean mask).
-//! Two settings differ for the leaf-off photo: "not roof" is NDVI above -0.04 (dormant lawn and litter sit
-//! near zero, roofs well below), and roofs may lean up to 3.5 m.
-//!
-//! What 15 cm adds over NAIP's 30 cm: car-sized rectangles (cars in driveways and on streets), timber-edged
-//! raised beds (about 1 x 2 m: 7 x 13 pixels instead of 3 x 7), trampolines with their mat and pad, play-set
-//! pads, hot tubs, sheds with their cast shadow, and sharper outlines for patios, decks and driveways. Leaf-off
-//! spring imagery also shows the ground under deciduous trees.
-//!
-//! The leaf-off spring photo has its own colours: lawns are only starting to green, leaf litter is tan, and
-//! most built things have a *negative* vegetation index on the colour-infrared layer (NDVI here is roughly
-//! -0.25 for pool covers and trampoline mats, -0.1 for paving, 0 for soil and litter, +0.2 for green lawn).
-//! Everything is judged against a **local background**: the mean colour of the yard in a square annulus
-//! 2.5 to 6 m round each pixel (the object itself left out), with buildings and ways left out and a second
-//! pass that drops outliers; cars use the same over paving only. So a bed is "darker and browner than the
-//! lawn round it", not "brown". Raised objects (sheds, hot tubs, greenhouses, decks) must cast a shadow on
-//! the side the sun throws shadows to, which is measured from the houses ([`FineDetections::shadow_dir`]);
-//! dark pieces that reach a building on its shadow side are taken for its shadow.
-//!
-//! Detectors run in a fixed order and each claims its pixels, so one patch of photo is one object:
-//! cars, trampolines, covered pools, hot tubs, sheds/garages, greenhouses, play sets, raised beds,
-//! woodpiles, decks, patios and driveways, garden beds.
-//!
-//! [`merge`] combines the result with the NAIP detection: the fine outline wins where both see the same
-//! object, NAIP keeps what only it sees (pools open in summer, beds green in summer).
 
 use crate::aerial::Aerial;
 use crate::detect::{dist_poly, hull, inside, lean_mask_upto, local_std, min_rect, ndvi, register_veg, simplify, Raster};
 use crate::scene::{AreaKind, Lot, Scene, Source, Vec2, YardKind, YardObject};
 
-/// What the fine photo shows.
 #[derive(Clone, Debug)]
 pub struct FineDetections {
-    /// Yard objects with real outlines in map metres, `source: Source::Aerial`.
     pub objects: Vec<YardObject>,
-    /// Outbuildings the map does not have: (footprint, is_garage).
     pub outbuildings: Vec<(Vec<Vec2>, bool)>,
-    /// Registration shift of the photo onto the map, metres (east, north), as `detect::ClassMap::shift_m`.
     pub shift_m: (f64, f64),
 }
 
-// ---------- small raster tools ----------
 
-/// Dilate a mask by a (2k+1)^2 square (separable running counts).
 fn grow(m: &[bool], w: usize, h: usize, k: usize) -> Vec<bool> {
     if k == 0 {
         return m.to_vec();
@@ -89,17 +56,14 @@ fn shrink(m: &[bool], w: usize, h: usize, k: usize) -> Vec<bool> {
     grow(&inv, w, h, k).into_iter().map(|v| !v).collect()
 }
 
-/// Morphological opening: removes everything narrower than about 2k+1 pixels.
 fn open(m: &[bool], w: usize, h: usize, k: usize) -> Vec<bool> {
     grow(&shrink(m, w, h, k), w, h, k)
 }
 
-/// Morphological closing: fills gaps narrower than about 2k+1 pixels.
 fn close(m: &[bool], w: usize, h: usize, k: usize) -> Vec<bool> {
     shrink(&grow(m, w, h, k), w, h, k)
 }
 
-/// 8-connected pieces of a mask with at least `min_px` pixels, in scan order, pixels sorted.
 fn blobs(m: &[bool], w: usize, h: usize, min_px: usize) -> Vec<Vec<usize>> {
     let mut seen = vec![false; w * h];
     let mut out = Vec::new();
@@ -141,18 +105,14 @@ fn centroid(p: &[Vec2]) -> Vec2 {
     Vec2::new(p.iter().map(|q| q.x).sum::<f32>() / n, p.iter().map(|q| q.y).sum::<f32>() / n)
 }
 
-/// Shape of a blob in map metres.
 #[derive(Clone, Debug)]
 struct Geo {
     area: f64,
     centre: Vec2,
-    /// Minimum-area rectangle corners, its short and long sides.
     rect: Vec<(f64, f64)>,
     short: f64,
     long: f64,
-    /// Unit vector along the long side.
     axis: (f64, f64),
-    /// Blob area over rectangle area.
     fill: f64,
     hull: Vec<(f64, f64)>,
 }
@@ -161,21 +121,18 @@ impl Geo {
     fn aspect(&self) -> f64 {
         self.long / self.short.max(1e-6)
     }
-    /// Area over the area of the circle through the rectangle's long side.
     fn roundness(&self) -> f64 {
         self.area / (std::f64::consts::PI * (self.long / 2.0).powi(2)).max(1e-9)
     }
     fn rect_v(&self, size: f64) -> Vec<Vec2> {
         self.rect.iter().map(|&(x, y)| Vec2::new(x.clamp(0.0, size) as f32, y.clamp(0.0, size) as f32)).collect()
     }
-    /// The rectangle when the blob fills it, else the simplified hull.
     fn outline(&self, size: f64) -> Vec<Vec2> {
         let src = if self.fill >= 0.75 { self.rect.clone() } else { simplify(self.hull.clone(), 16) };
         src.iter().map(|&(x, y)| Vec2::new(x.clamp(0.0, size) as f32, y.clamp(0.0, size) as f32)).collect()
     }
 }
 
-/// Rectangle centred on `c` with long axis `u`, sides `long` x `short`.
 fn rect_at(c: (f64, f64), u: (f64, f64), long: f64, short: f64) -> Vec<(f64, f64)> {
     let v = (-u.1, u.0);
     let (a, b) = (long / 2.0, short / 2.0);
@@ -186,7 +143,6 @@ fn to_v(p: &[(f64, f64)], size: f64) -> Vec<Vec2> {
     p.iter().map(|&(x, y)| Vec2::new(x.clamp(0.0, size) as f32, y.clamp(0.0, size) as f32)).collect()
 }
 
-// ---------- the photo, registered, with its features ----------
 
 struct Ctx<'a> {
     m: &'a Scene,
@@ -198,34 +154,24 @@ struct Ctx<'a> {
     br: Vec<f32>,
     ndvi: Vec<f32>,
     tex: Vec<f32>,
-    /// Local yard background colour (buildings and ways left out), over about 5 m.
     bg: [Vec<f32>; 3],
-    /// Local paving background colour (low-saturation, non-vegetation pixels), over about 7 m.
     pave_bg: [Vec<f32>; 3],
     bld: Vec<bool>,
-    /// The footprints alone (no roof-lean margin).
     foot: Vec<bool>,
     way: Vec<bool>,
-    /// Index of the residential lot holding the pixel, or -1.
     lot: Vec<i32>,
     taken: Vec<bool>,
     shadow: (f64, f64),
 }
 
-/// NDVI above which a pixel is not roof in the leaf-off photo (registration and roof-lean masks).
 const ROOF_NDVI: f32 = -0.04;
-/// Largest roof lean tried per building, metres: the 2025 flights lean tall roofs further than NAIP.
 const LEAN_M: f64 = 3.5;
 
-/// Background radius for yard objects, metres (a play-set pad or trampoline must be well under half the window).
 const BG_M: f64 = 6.0;
-/// Inner half-side of the background annulus (the object itself is left out), metres.
 const BG_IN_M: f64 = 2.5;
-/// Background radius for cars on paving, metres.
 const PAVE_BG_M: f64 = 5.0;
 const PAVE_BG_IN_M: f64 = 2.6;
 
-/// Sum of `v` over the (2k+1)^2 window round every pixel (clipped at the edges), via a summed-area table.
 fn box_sum(v: &[f32], w: usize, h: usize, k: usize) -> Vec<f32> {
     let mut s = vec![0f64; (w + 1) * (h + 1)];
     for r in 0..h {
@@ -246,9 +192,6 @@ fn box_sum(v: &[f32], w: usize, h: usize, k: usize) -> Vec<f32> {
     out
 }
 
-/// Mean colour of the `keep` pixels in a square annulus round every pixel (outer half-side `k_out`, inner
-/// `k_in` pixels): the ground round an object without the object itself. Where the annulus keeps nothing,
-/// the full square is used, and failing that the pixel itself.
 fn masked_mean(a: &Aerial, keep: &[bool], k_out: usize, k_in: usize) -> [Vec<f32>; 3] {
     let (w, h) = (a.w, a.h);
     let n = w * h;
@@ -272,8 +215,6 @@ fn masked_mean(a: &Aerial, keep: &[bool], k_out: usize, k_in: usize) -> [Vec<f32
     })
 }
 
-/// [`masked_mean`] twice: the second pass leaves out pixels more than `tol` (summed over the channels)
-/// from the first, so parked cars and other objects in the annulus do not pull the background.
 fn robust_mean(a: &Aerial, keep: &[bool], k_out: usize, k_in: usize, tol: f32) -> [Vec<f32>; 3] {
     let first = masked_mean(a, keep, k_out, k_in);
     let keep2: Vec<bool> = (0..a.w * a.h)
@@ -295,8 +236,6 @@ fn robust_mean(a: &Aerial, keep: &[bool], k_out: usize, k_in: usize, tol: f32) -
 
 impl<'a> Ctx<'a> {
     fn new(photo: &Aerial, m: &'a Scene) -> (Ctx<'a>, (i64, i64)) {
-        // Leaf-off spring: dormant lawn and leaf litter have an NDVI near zero and roofs a clearly negative
-        // one, so "not roof" is NDVI above -0.04 here (NAIP in summer uses 0.12).
         let (a, shift) = register_veg(photo, m, ROOF_NDVI);
         let (w, h) = (a.w, a.h);
         let n = w * h;
@@ -343,7 +282,6 @@ impl<'a> Ctx<'a> {
             .map(|i| {
                 let p = &a.rgb[i * 3..i * 3 + 3];
                 let sat = *p.iter().max().unwrap() as i32 - *p.iter().min().unwrap() as i32;
-                // Ways, and grey ground with a negative vegetation index (not tan leaf litter or dormant lawn).
                 !bld[i] && br[i] > 40.0 && (way[i] || (sat < 32 && nd[i] < -0.02 && (p[0] as i32 - p[2] as i32) < 15))
             })
             .collect();
@@ -363,7 +301,6 @@ impl<'a> Ctx<'a> {
     fn bg_br(&self, i: usize) -> f32 {
         (self.bg[0][i] + self.bg[1][i] + self.bg[2][i]) / 3.0
     }
-    /// Colour distance to the yard background (sum of absolute channel differences).
     fn cd(&self, i: usize) -> f32 {
         let p = self.rgb(i);
         (0..3).map(|k| (p[k] - self.bg[k][i]).abs()).sum()
@@ -383,13 +320,11 @@ impl<'a> Ctx<'a> {
         let (c, r) = (x / self.mpp, (self.size - y) / self.mpp);
         (c >= 0.0 && r >= 0.0 && (c as usize) < self.w && (r as usize) < self.h).then(|| r as usize * self.w + c as usize)
     }
-    /// Grey ground with a negative vegetation index: paving, not tan leaf litter or dormant lawn.
     fn paved(&self, i: usize) -> bool {
         let p = self.rgb(i);
         !self.bld[i] && self.ndvi[i] < -0.02 && p[0] - p[2] < 15.0 && self.sat(i) < 32.0 && self.br[i] > 40.0
     }
 
-    /// A pixel open to yard detectors: in a home's lot, not building, way or already claimed.
     fn yard(&self, i: usize) -> bool {
         self.lot[i] >= 0 && !self.bld[i] && !self.way[i] && !self.taken[i] && self.br[i] > 2.0
     }
@@ -409,7 +344,6 @@ impl<'a> Ctx<'a> {
         let area = n * self.mpp * self.mpp;
         let hl = hull(pts);
         let (rect, short, long) = min_rect(&hl);
-        // Long axis from the rectangle's corners.
         let (e1, e2) = if rect.len() == 4 {
             let d1 = ((rect[1].0 - rect[0].0), (rect[1].1 - rect[0].1));
             let d2 = ((rect[2].0 - rect[1].0), (rect[2].1 - rect[1].1));
@@ -422,7 +356,6 @@ impl<'a> Ctx<'a> {
         Geo { area, centre: Vec2::new((sx / n) as f32, (sy / n) as f32), fill: area / (short * long).max(1e-9), rect, short, long, axis, hull: hl }
     }
 
-    /// Pixels whose distance from `poly` is in (d0, d1] metres (outside it).
     fn ring(&self, poly: &[Vec2], d0: f32, d1: f32) -> Vec<usize> {
         let rs = Raster { w: self.w, h: self.h, mpp: self.mpp, size: self.size };
         let (lo, hi) = crate::scene::bbox(poly);
@@ -443,7 +376,6 @@ impl<'a> Ctx<'a> {
         out
     }
 
-    /// Pixels inside `poly`.
     fn inner(&self, poly: &[Vec2]) -> Vec<usize> {
         let rs = Raster { w: self.w, h: self.h, mpp: self.mpp, size: self.size };
         let (lo, hi) = crate::scene::bbox(poly);
@@ -465,7 +397,6 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// Where shadows fall: the direction (of 16) in which the ground just outside the houses is darkest.
     fn shadow_direction(&self) -> (f64, f64) {
         let mut sum = [0f64; 16];
         let mut cnt = [0usize; 16];
@@ -474,7 +405,6 @@ impl<'a> Ctx<'a> {
             for (k, (s, n)) in sum.iter_mut().zip(cnt.iter_mut()).enumerate() {
                 let t = std::f64::consts::TAU * k as f64 / 16.0;
                 let u = (t.cos(), t.sin());
-                // Walk out of the building mask, then sample 0.6 to 2.4 m further.
                 let mut d = 0.0;
                 let mut out_at = None;
                 while d < 30.0 {
@@ -511,8 +441,6 @@ impl<'a> Ctx<'a> {
         (t.cos(), t.sin())
     }
 
-    /// Share of `px` with a building towards the sun within `reach` metres: a dark piece that is mostly
-    /// this is the building's shadow, not an object.
     fn in_building_shadow(&self, px: &[usize], reach: f64) -> f64 {
         let (ux, uy) = self.shadow;
         let (mut hit, mut all) = (0usize, 0usize);
@@ -533,8 +461,6 @@ impl<'a> Ctx<'a> {
         hit as f64 / all.max(1) as f64
     }
 
-    /// How much of a dark piece is a building's shadow: the share of it with a building towards the sun
-    /// within 8 m, counted only when the piece reaches the building (a shadow starts at the wall).
     fn building_shadow(&self, px: &[usize]) -> f64 {
         if !self.near_mask(px, &self.bld, self.k(1.0) as i64) {
             return 0.0;
@@ -542,7 +468,6 @@ impl<'a> Ctx<'a> {
         self.in_building_shadow(px, 8.0)
     }
 
-    /// Mean brightness just outside `poly` on the shadow side over the sun side (below 1: it casts a shadow).
     fn shadow_ratio(&self, poly: &[Vec2]) -> f64 {
         let c = centroid(poly);
         let u = self.shadow;
@@ -574,7 +499,6 @@ impl<'a> Ctx<'a> {
         (li >= 0).then(|| &self.m.lots[li as usize])
     }
 
-    /// Distance from `p` to the main house of its lot (f32::MAX if none).
     fn to_house(&self, poly: &[Vec2]) -> f32 {
         let c = centroid(poly);
         let Some(lot) = self.lot_of(c) else { return f32::MAX };
@@ -582,14 +506,12 @@ impl<'a> Ctx<'a> {
         poly.iter().map(|q| dist_poly(*q, f)).fold(f32::MAX, f32::min)
     }
 
-    /// Distance from `p` to its lot's boundary.
     fn to_lot_line(&self, p: Vec2) -> f32 {
         let Some(lot) = self.lot_of(p) else { return f32::MAX };
         let o = &lot.outline;
         (0..o.len()).map(|k| crate::detect::dist_seg(p, o[k], o[(k + 1) % o.len()])).fold(f32::MAX, f32::min)
     }
 
-    /// Pixels of `px` at least `k` pixels inside it (all of the (2k+1)^2 window round them is in `px`).
     fn core(&self, px: &[usize], k: usize) -> Vec<usize> {
         let set: std::collections::BTreeSet<usize> = px.iter().copied().collect();
         let k = k as i64;
@@ -605,7 +527,6 @@ impl<'a> Ctx<'a> {
             .collect()
     }
 
-    /// Share of `px` that is building.
     fn share<F: Fn(usize) -> bool>(&self, px: &[usize], f: F) -> f64 {
         if px.is_empty() {
             return 0.0;
@@ -618,7 +539,6 @@ impl<'a> Ctx<'a> {
         }
         px.iter().map(|&i| f(i)).sum::<f32>() / px.len() as f32
     }
-    /// The mask grown by `k` pixels touches a building / way pixel.
     fn near_mask(&self, px: &[usize], mask: &[bool], k: i64) -> bool {
         px.iter().any(|&i| {
             let (c, r) = ((i % self.w) as i64, (i / self.w) as i64);
@@ -638,23 +558,16 @@ impl<'a> Ctx<'a> {
 }
 
 fn obj(kind: YardKind, outline: Vec<Vec2>) -> YardObject {
-    YardObject { kind, outline, height_m: kind.default_height_m(), source: Source::Aerial }
+    YardObject { kind, outline, height_m: kind.default_height_m(), source: Source::Aerial, colour: None }
 }
 
-// ---------- detectors ----------
-/// Cars on streets and on driveways: car-sized rectangles that differ from the paving round them.
-/// Bright paint, dark paint and coloured paint are looked for separately, so a white car does not merge
-/// with its own shadow or with the dark car parked behind it.
 fn cars(cx: &mut Ctx) -> Vec<YardObject> {
     let (w, h) = (cx.w, cx.h);
     let n = w * h;
-    // Only the footprints themselves are left out (not the roof-lean margin): cars park right by the wall.
     let ok = |i: usize| !cx.foot[i] && cx.ndvi[i] < 0.1 && cx.br[i] > 3.0;
     let bright: Vec<bool> = (0..n).map(|i| ok(i) && cx.br[i] > cx.pave_br(i) + 24.0).collect();
     let dark: Vec<bool> = (0..n).map(|i| ok(i) && cx.br[i] < cx.pave_br(i) - 26.0 && cx.br[i] < 120.0).collect();
     let colour: Vec<bool> = (0..n).map(|i| ok(i) && cx.sat(i) > 30.0 && cx.cd_pave(i) > 50.0).collect();
-    // Sidewalks: long bright strips no wider than a car. Tree shadows cut them into car-sized pieces, so
-    // pieces of a strip are not cars.
     let light: Vec<bool> = (0..n).map(|i| !cx.foot[i] && cx.ndvi[i] < 0.05 && cx.br[i] > cx.pave_br(i) + 12.0).collect();
     let light = close(&light, w, h, 2);
     let mut strip = vec![false; n];
@@ -667,11 +580,8 @@ fn cars(cx: &mut Ctx) -> Vec<YardObject> {
         }
     }
     let mut out: Vec<YardObject> = Vec::new();
-    // Last, any of them together: a white car is a bright roof and bonnet split by a dark windscreen.
     let any: Vec<bool> = (0..n).map(|i| bright[i] || dark[i] || colour[i]).collect();
     for (pass, mask) in [("bright", bright), ("colour", colour), ("dark", dark), ("any", any)] {
-        // The piece before the opening: a car is an island of its own, a piece of sidewalk or roof edge
-        // belongs to something much bigger.
         let raw = close(&mask, w, h, 1);
         let mut label = vec![u32::MAX; n];
         let mut raw_geo: Vec<(f64, f64)> = Vec::new();
@@ -699,7 +609,6 @@ fn cars(cx: &mut Ctx) -> Vec<YardObject> {
             let mut rects: Vec<Vec<(f64, f64)>> = Vec::new();
             let (s, l) = (g.short, g.long);
             let v = (-g.axis.1, g.axis.0);
-            // Car width (or the width of a dark car and its shadow), split into cars along the length.
             let max_w = if pass == "dark" || pass == "any" { 3.4 } else { 2.6 };
             if (1.4..=max_w).contains(&s) && (3.4..=21.0).contains(&l) && g.fill >= 0.6 {
                 let k = ((l / 4.9).round() as usize).max(1);
@@ -707,7 +616,6 @@ fn cars(cx: &mut Ctx) -> Vec<YardObject> {
                 if !(3.4..=6.2).contains(&seg) {
                     continue;
                 }
-                // A car and its shadow: keep the 1.9 m on the sun side.
                 let (cc, width) = if s > 2.4 {
                     let side = if v.0 * cx.shadow.0 + v.1 * cx.shadow.1 > 0.0 { -1.0 } else { 1.0 };
                     let off = (s - 1.9) / 2.0 * side;
@@ -720,7 +628,6 @@ fn cars(cx: &mut Ctx) -> Vec<YardObject> {
                     rects.push(rect_at((cc.0 + g.axis.0 * off, cc.1 + g.axis.1 * off), g.axis, seg - if k > 1 { 0.3 } else { 0.0 }, width));
                 }
             } else if (3.5..=4.8).contains(&s) && (4.0..=7.0).contains(&l) && g.fill >= 0.65 {
-                // Two cars side by side.
                 for side in [-1.0, 1.0] {
                     let off = s / 4.0 * side;
                     rects.push(rect_at((c.0 + v.0 * off, c.1 + v.1 * off), g.axis, l.min(5.4), (s / 2.0).min(2.1)));
@@ -733,15 +640,11 @@ fn cars(cx: &mut Ctx) -> Vec<YardObject> {
                 if out.iter().any(|q| inside(oc, &q.outline) || inside(centroid(&q.outline), &o) || iou(&q.outline, &o) > 0.25) {
                     continue;
                 }
-                // It sits on paving (a way, or grey ground with a negative vegetation index).
                 let ring = cx.ring(&o, 0.3, 1.5);
                 let paved = cx.share(&ring, |i| cx.way[i] || cx.paved(i) || cx.taken[i]);
                 let inner = cx.inner(&o);
                 let on_bld = cx.share(&inner, |i| cx.foot[i]);
-                // And it stands out: most of the rectangle differs from the paving.
                 let differs = cx.share(&inner, |i| cx.cd_pave(i) > 45.0);
-                // Windows, roof edges and mirrors make a car busy inside; a patch of paving or sidewalk is plain
-                // inside (its edges are left out by shrinking the rectangle).
                 let (rl, rw) = (r[0].0 - r[1].0, r[0].1 - r[1].1);
                 let (ln, wd) = ((rl * rl + rw * rw).sqrt(), {
                     let (a2, b2) = (r[1].0 - r[2].0, r[1].1 - r[2].1);
@@ -762,7 +665,6 @@ fn cars(cx: &mut Ctx) -> Vec<YardObject> {
     out
 }
 
-/// Dark, uniform, man-made pieces in yards (trampoline mats, pool covers, hot-tub lids, play-set pads).
 fn dark_mask(cx: &Ctx, contrast: f32) -> Vec<bool> {
     (0..cx.w * cx.h).map(|i| cx.yard(i) && cx.ndvi[i] < 0.0 && cx.br[i] < cx.bg_br(i) - contrast && cx.br[i] < 125.0).collect()
 }
@@ -785,10 +687,7 @@ fn trampolines(cx: &mut Ctx) -> Vec<YardObject> {
             continue;
         }
         let r = (g.area / std::f64::consts::PI).sqrt() as f32;
-        // The mat is smooth all over.
         let smooth = cx.mean(&cx.inner(&crate::detect::circle(g.centre, r * 0.7, cx.size)), |i| cx.tex[i]);
-        // A pad or frame round the mat on most sides: of eight sectors of a ring just outside it, at least
-        // five are clearly brighter than the mat (the shadow side need not be).
         let mat = cx.mean(&px, |i| cx.br[i]);
         let mut sec = [(0f32, 0usize); 8];
         for i in cx.ring(&crate::detect::circle(g.centre, r, cx.size), 0.05, 0.6) {
@@ -802,8 +701,6 @@ fn trampolines(cx: &mut Ctx) -> Vec<YardObject> {
         if smooth > 6.0 || lit < 5 {
             continue;
         }
-        // The dark piece is the middle of the mat (its rim is lighter, then the pad): the whole trampoline
-        // reaches about half a metre further.
         let o = crate::detect::circle(g.centre, r + 0.5, cx.size);
         cx.claim(&o);
         out.push(obj(YardKind::Trampoline, o));
@@ -811,7 +708,6 @@ fn trampolines(cx: &mut Ctx) -> Vec<YardObject> {
     out
 }
 
-/// Covered pools (spring): large, very uniform, strongly non-vegetation pieces in a back yard.
 fn covered_pools(cx: &mut Ctx) -> Vec<YardObject> {
     let (w, h) = (cx.w, cx.h);
     let base: Vec<bool> = (0..w * h)
@@ -820,7 +716,6 @@ fn covered_pools(cx: &mut Ctx) -> Vec<YardObject> {
                 return false;
             }
             let p = cx.rgb(i);
-            // Cover colours: dark, or blue / green tarp.
             cx.br[i] < 115.0 || (p[2] > p[0] + 15.0) || (p[1] > p[0] + 15.0 && cx.ndvi[i] < -0.05)
         })
         .collect();
@@ -839,8 +734,6 @@ fn covered_pools(cx: &mut Ctx) -> Vec<YardObject> {
             continue;
         }
         let o = g.outline(cx.size);
-        // A cover is a thing of its own: the ground round it (coping, paving, lawn) is clearly different,
-        // not more of the same surface (a sports court, a flat roof, a shadow).
         let mean: [f32; 3] = [0, 1, 2].map(|k| cx.mean(&px, |i| cx.rgb(i)[k]));
         let ring = cx.ring(&o, 0.3, 1.0);
         let distinct = cx.share(&ring, |i| {
@@ -856,11 +749,8 @@ fn covered_pools(cx: &mut Ctx) -> Vec<YardObject> {
     out
 }
 
-/// Compact uniform pieces that stand out from the yard: hot tubs, sheds, greenhouses.
 fn boxes(cx: &mut Ctx) -> (Vec<YardObject>, Vec<(Vec<Vec2>, bool)>) {
     let (w, h) = (cx.w, cx.h);
-    // Uniform, not vegetation, clearly unlike the yard round it. The busy edge band of a roof or lid
-    // (texture over 12) is left out, so sizes are measured on the plain middle and grown back by 0.15 m.
     let base: Vec<bool> = (0..w * h).map(|i| cx.yard(i) && cx.ndvi[i] < 0.02 && cx.tex[i] < 12.0 && cx.cd(i) > 50.0).collect();
     let mask = open(&close(&base, w, h, 1), w, h, 1);
     let (mut objs, mut sheds) = (Vec::new(), Vec::new());
@@ -886,15 +776,12 @@ fn boxes(cx: &mut Ctx) -> (Vec<YardObject>, Vec<(Vec<Vec2>, bool)>) {
             continue;
         }
         if (1.6..=2.9).contains(&short) && long <= 3.1 && long / short <= 1.35 && house < 10.0 && mean_br < bg - 10.0 && shade < 0.92 {
-            // A covered hot tub: a dark square lid near the house, standing up (it casts a shadow).
             cx.claim(&o);
             objs.push(obj(YardKind::HotTub, o));
         } else if (2.0..=40.0).contains(&area) && short >= 1.2 && mean_br > 185.0 && sat < 45.0 && house >= 1.5 && tex >= 4.0 && shade < 0.95 {
-            // Glazing or plastic sheeting: very light, with the frame and plants inside showing through.
             cx.claim(&o);
             objs.push(obj(YardKind::Greenhouse, o));
         } else if (3.5..=90.0).contains(&area) && short >= 1.6 && g.fill >= 0.85 && house >= 2.0 && shade < 0.85 {
-            // A roof standing off the house that casts a shadow: shed, or garage when big and on a driveway.
             cx.claim(&o);
             let garage = area >= 18.0 && (cx.near_mask(&px, &cx.way, cx.k(4.0) as i64) || driveway_next_to(cx, &o));
             sheds.push((o, garage));
@@ -903,14 +790,11 @@ fn boxes(cx: &mut Ctx) -> (Vec<YardObject>, Vec<(Vec<Vec2>, bool)>) {
     (objs, sheds)
 }
 
-/// Paving (low saturation, not vegetation) touching the outline.
 fn driveway_next_to(cx: &Ctx, o: &[Vec2]) -> bool {
     let ring = cx.ring(o, 0.1, 1.2);
     cx.share(&ring, |i| cx.ndvi[i] < 0.03 && cx.sat(i) < 25.0 && cx.br[i] > 70.0 && cx.tex[i] < 12.0) > 0.25
 }
 
-/// Play sets: a pad of mulch or wood chips (dark, not vegetation) on the lawn with a structure on it
-/// (bright, coloured or shadowed pieces that make the pad textured).
 fn play_sets(cx: &mut Ctx) -> Vec<YardObject> {
     let (w, h) = (cx.w, cx.h);
     let base = dark_mask(cx, 10.0);
@@ -928,13 +812,10 @@ fn play_sets(cx: &mut Ctx) -> Vec<YardObject> {
         if cx.to_house(&o) < 2.5 || cx.near_mask(&px, &cx.way, cx.k(1.0) as i64) {
             continue;
         }
-        // On the lawn, not on a driveway (a dark car in a shadow is a dark pad too).
         let paved = cx.share(&cx.ring(&o, 0.3, 1.5), |i| cx.paved(i));
         if paved > 0.35 {
             continue;
         }
-        // The structure on the pad: bright timber, coloured plastic (slide, canopy), busy edges; and some
-        // coloured plastic in particular (a dark patch of mulch with a stump on it has none).
         let inner = cx.inner(&o);
         let pad_br = cx.mean(&px, |i| cx.br[i]);
         let structure = cx.share(&inner, |i| !cx.bld[i] && (cx.br[i] > pad_br + 35.0 || cx.sat(i) > 45.0 || cx.tex[i] > 22.0));
@@ -951,7 +832,6 @@ fn play_sets(cx: &mut Ctx) -> Vec<YardObject> {
     out
 }
 
-/// Soil and mulch: darker and browner than the yard round it.
 fn soil_mask(cx: &Ctx) -> Vec<bool> {
     (0..cx.w * cx.h)
         .map(|i| {
@@ -978,7 +858,6 @@ fn raised_beds(cx: &mut Ctx) -> Vec<YardObject> {
         if cx.near_mask(&px, &cx.bld, cx.k(0.6) as i64) || cx.near_mask(&px, &cx.way, cx.k(0.6) as i64) {
             continue;
         }
-        // Soil inside is plain; the timber edge is busy, so texture is judged away from the edge.
         let contrast = cx.mean(&px, |i| cx.bg_br(i) - cx.br[i]);
         let core = cx.core(&px, 2);
         let tex = if core.is_empty() { 0.0 } else { cx.mean(&core, |i| cx.tex[i]) };
@@ -993,10 +872,6 @@ fn raised_beds(cx: &mut Ctx) -> Vec<YardObject> {
         }
         cands.push((g, px));
     }
-    // Beds come in rows: a bed with a like neighbour (parallel, within 5 m, as wide) needs less evidence.
-    // Every bed must stand on clean ground (lawn, a mown or mulched plot): leaf litter under trees and
-    // shrub borders are full of dark blotches and branch shadows, which is what the ring round it measures.
-    // The candidates with their timber edges, left out of the ring round each.
     let near_all = grow(&all, w, h, 3);
     let mut out = Vec::new();
     for k in 0..cands.len() {
@@ -1007,7 +882,6 @@ fn raised_beds(cx: &mut Ctx) -> Vec<YardObject> {
             .filter(|(j, (o, _))| {
                 let (dx, dy) = ((o.centre.x - g.centre.x) as f64, (o.centre.y - g.centre.y) as f64);
                 let d = dx.hypot(dy).max(1e-6);
-                // Side by side or end to end along the bed's axis, not diagonally off.
                 let along = ((dx * g.axis.0 + dy * g.axis.1) / d).abs();
                 *j != k
                     && d < 5.0
@@ -1023,11 +897,8 @@ fn raised_beds(cx: &mut Ctx) -> Vec<YardObject> {
         let clutter = cx.share(&ring, |i| base[i]);
         let rtex = cx.mean(&ring, |i| cx.tex[i]);
         let ok = if like >= 2 {
-            // Three or more alike in a block: a vegetable garden.
             clutter < 0.25 && rtex < 15.0
         } else if row {
-            // A matched pair of oblong beds: their own timber edges and the path between make the ground
-            // round them busy, so the ring may be busier than for a lone bed.
             clutter < 0.3 && rtex < 15.0 && g.aspect() >= 1.4 && g.area >= 1.4
         } else {
             g.fill >= 0.8 && g.area >= 1.2 && g.aspect() >= 1.3 && clutter < 0.08 && rtex < 7.0
@@ -1044,7 +915,6 @@ fn raised_beds(cx: &mut Ctx) -> Vec<YardObject> {
     out
 }
 
-/// Woodpiles: long narrow stacks, textured (log ends) and brown or grey, against a fence, shed or lot line.
 fn woodpiles(cx: &mut Ctx) -> Vec<YardObject> {
     let (w, h) = (cx.w, cx.h);
     let base: Vec<bool> = (0..w * h)
@@ -1067,10 +937,8 @@ fn woodpiles(cx: &mut Ctx) -> Vec<YardObject> {
         if cx.to_lot_line(g.centre) > 2.5 && !cx.near_mask(&px, &cx.bld, cx.k(1.0) as i64) {
             continue;
         }
-        // Not in the woods: the ground round it is not itself all branch shadow and litter.
         let ring = cx.ring(&o, 0.3, 2.0);
         let (rtex, shade) = (cx.mean(&ring, |i| cx.tex[i]), cx.shadow_ratio(&o));
-        // A stack a metre high casts a clear shadow; a curb, a fence line or a strip of leaves does not.
         if rtex > 9.0 || shade > 0.85 || cx.near_mask(&px, &cx.way, cx.k(1.0) as i64) {
             continue;
         }
@@ -1080,13 +948,11 @@ fn woodpiles(cx: &mut Ctx) -> Vec<YardObject> {
     out
 }
 
-/// Decks (timber against the house), patios (paving off the way) and driveways (paving touching it).
 fn paving(cx: &mut Ctx) -> (Vec<YardObject>, Vec<(Vec<Vec2>, bool)>) {
     let mut sheds = Vec::new();
     let (w, h) = (cx.w, cx.h);
     let n = w * h;
     let mut out = Vec::new();
-    // Timber: brown-grey, not darker than the yard, smooth, joined to the house.
     let wood: Vec<bool> = (0..n)
         .map(|i| {
             if !cx.yard(i) || cx.ndvi[i] > 0.02 {
@@ -1099,8 +965,6 @@ fn paving(cx: &mut Ctx) -> (Vec<YardObject>, Vec<(Vec<Vec2>, bool)>) {
     let wood = open(&close(&wood, w, h, 1), w, h, cx.k(0.3));
     for px in blobs(&wood, w, h, cx.min_px(4.0)) {
         let g = cx.geo(&px);
-        // Dormant lawn and bare ground next to a house have the same colour; a deck is a built rectangle,
-        // raised (it casts a shadow), against the house.
         if !(4.0..=70.0).contains(&g.area) || g.fill < 0.78 || g.short < 2.0 {
             continue;
         }
@@ -1115,9 +979,6 @@ fn paving(cx: &mut Ctx) -> (Vec<YardObject>, Vec<(Vec<Vec2>, bool)>) {
         cx.claim(&o);
         out.push(obj(YardKind::Deck, o));
     }
-    // Paving: low saturation, light, smooth, not vegetation.
-    // Dormant lawn and leaf litter are tan (red well above blue) with NDVI near zero; paving is grey with
-    // a clearly negative NDVI on the colour-infrared layer.
     let pave: Vec<bool> = (0..n)
         .map(|i| {
             let p = cx.rgb(i);
@@ -1125,8 +986,6 @@ fn paving(cx: &mut Ctx) -> (Vec<YardObject>, Vec<(Vec<Vec2>, bool)>) {
         })
         .collect();
     let pave = open(&close(&pave, w, h, 1), w, h, cx.k(0.45));
-    // Ways grown by 2.5 m: driveways meet the road's edge, and the mapped way is often narrower than the
-    // paved road (parking lanes, gutters).
     let way_g = grow(&cx.way, w, h, cx.k(2.5));
     for px in blobs(&pave, w, h, cx.min_px(3.0)) {
         let g = cx.geo(&px);
@@ -1138,11 +997,9 @@ fn paving(cx: &mut Ctx) -> (Vec<YardObject>, Vec<(Vec<Vec2>, bool)>) {
             let (c, r) = (i % w, i / w);
             (c > 0 && cx.bld[i - 1]) || (c + 1 < w && cx.bld[i + 1]) || (r > 0 && cx.bld[i - w]) || (r + 1 < h && cx.bld[i + w])
         });
-        // Roof the footprint misses (an unmapped wing): a big full rectangle glued to the house.
         if (by_bld > 0.06 && g.area > 30.0 && g.fill > 0.8) || (by_bld > 0.25 && g.area < 10.0) {
             continue;
         }
-        // A grey roof looks like paving from above; it stands up, so it casts a shadow (a patio does not).
         if g.fill >= 0.8 && (4.0..=90.0).contains(&g.area) && g.aspect() <= 2.5 && g.short >= 1.6 {
             let r = g.rect_v(cx.size);
             let shade = cx.shadow_ratio(&r);
@@ -1158,13 +1015,11 @@ fn paving(cx: &mut Ctx) -> (Vec<YardObject>, Vec<(Vec<Vec2>, bool)>) {
             cx.claim(&o);
             out.push(obj(YardKind::Driveway, o));
         } else if !by_way && {
-            // Paving is smooth and lies on clean ground; grey leaf litter in the woods is neither.
             let core = cx.core(&px, 2);
             let ring = cx.ring(&o, 0.45, 2.5);
             cx.mean(&core, |i| cx.tex[i]) > 6.0 || cx.mean(&ring, |i| cx.tex[i]) > 10.0
         } {
         } else if !by_way && cx.mean(&px, |i| cx.br[i]) < 110.0 && cx.building_shadow(&px) > 0.5 {
-            // Dark grey in a house's shadow: shaded paving and the shaded side of a leaning roof look alike.
         } else if !by_way && g.area >= 4.0 && g.short >= 1.5 && g.fill >= 0.5 && cx.to_house(&o) < 8.0 {
             cx.claim(&o);
             out.push(obj(YardKind::Patio, o));
@@ -1173,7 +1028,6 @@ fn paving(cx: &mut Ctx) -> (Vec<YardObject>, Vec<(Vec<Vec2>, bool)>) {
     (out, sheds)
 }
 
-/// Ground-level beds of soil or mulch (vegetable plots, flower borders, mulched tree rings).
 fn garden_beds(cx: &mut Ctx) -> Vec<YardObject> {
     let (w, h) = (cx.w, cx.h);
     let base = soil_mask(cx);
@@ -1193,18 +1047,14 @@ fn garden_beds(cx: &mut Ctx) -> Vec<YardObject> {
         if solidity < 0.65 || contrast < 20.0 || tex > 10.0 {
             continue;
         }
-        // On clean ground (lawn, paving), not in the woods or a shrub border: leaf litter and branch
-        // shadow round it are busy and full of other dark blotches.
         let o = g.outline(cx.size);
         let ring: Vec<usize> = cx.ring(&o, 0.45, 2.5).into_iter().filter(|&i| !cx.bld[i] && !cx.way[i]).collect();
         let rtex = cx.mean(&ring, |i| cx.tex[i]);
         let clutter = cx.share(&ring, |i| near_base[i]);
-        // Beds are tended: within reach of the house, not out in the wooded back of a big lot.
         let house = cx.to_house(&o);
         if rtex > 7.5 || clutter > 0.12 || house > 20.0 {
             continue;
         }
-        // Not a shadow: a dark patch with a building just towards the sun is the building's shadow.
         let shaded = cx.building_shadow(&px);
         if shaded > 0.3 {
             continue;
@@ -1215,8 +1065,6 @@ fn garden_beds(cx: &mut Ctx) -> Vec<YardObject> {
     out
 }
 
-/// Run every fine detector on the 15 cm photo of the map square. `m` is the map as the NAIP detection
-/// sees it (OSM import plus lots, before the fill).
 pub fn detect(photo: &Aerial, m: &Scene) -> FineDetections {
     let (mut cx, shift) = Ctx::new(photo, m);
     let mut objects = Vec::new();
@@ -1233,7 +1081,6 @@ pub fn detect(photo: &Aerial, m: &Scene) -> FineDetections {
     let mut outbuildings = outbuildings;
     outbuildings.extend(more_sheds);
     objects.extend(garden_beds(&mut cx));
-    // Outside the map square or degenerate outlines are dropped.
     objects.retain(|o| o.outline.len() >= 3 && crate::scene::signed_area(&o.outline).abs() > 0.2);
     let mpp = cx.mpp;
     FineDetections {
@@ -1243,7 +1090,6 @@ pub fn detect(photo: &Aerial, m: &Scene) -> FineDetections {
     }
 }
 
-// ---------- merging with NAIP ----------
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum Group {
@@ -1262,7 +1108,6 @@ fn group(k: YardKind) -> Group {
     }
 }
 
-/// Intersection over union of two outlines, sampled on a 0.2 m grid.
 pub fn iou(a: &[Vec2], b: &[Vec2]) -> f64 {
     let (alo, ahi) = crate::scene::bbox(a);
     let (blo, bhi) = crate::scene::bbox(b);
@@ -1298,16 +1143,6 @@ fn same_thing(a: &YardObject, b: &YardObject) -> bool {
     overlap && (a.kind == b.kind || (group(a.kind) == group(b.kind) && group(a.kind) != Group::Thing))
 }
 
-/// Combine the NAIP detection with the fine one. Where both see the same object (same kind, or the same
-/// family: water, paving, beds) the fine outline wins. NAIP keeps what only it sees, such as pools open in
-/// summer. Where they disagree about what a spot is, NAIP water (an open pool in summer) beats a fine
-/// non-water object on it (a covered pool misread in spring), and otherwise the fine photo wins (it sees
-/// under the leaves at twice the resolution) for beds and paving under a fine object.
-///
-/// Water is the one exception to "the fine photo adds what only it sees": the summer photo is the
-/// authority on open water, and a dark spring piece that NAIP saw no pool under was, on the fixtures, a
-/// shadow on paving more often than a pool. So a fine pool or hot tub only refines a NAIP one (unless
-/// there is no NAIP detection at all).
 pub fn merge(naip: Vec<YardObject>, fine: Vec<YardObject>) -> Vec<YardObject> {
     let naip_water: Vec<&YardObject> = naip.iter().filter(|o| group(o.kind) == Group::Water).collect();
     let mut out: Vec<YardObject> = Vec::new();
@@ -1320,13 +1155,11 @@ pub fn merge(naip: Vec<YardObject>, fine: Vec<YardObject>) -> Vec<YardObject> {
             if f.kind == YardKind::Car {
                 return true;
             }
-            // A fine non-water object sitting on a summer pool is the pool's spring cover.
             !naip_water.iter().any(|w| inside(centroid(&f.outline), &w.outline) && !same_thing(w, f))
         })
         .collect();
     for n in naip {
         let replaced = fine.iter().any(|f| same_thing(&n, f));
-        // A NAIP bed or patio under a fine trampoline / play set / woodpile / greenhouse was that object.
         let covered = matches!(group(n.kind), Group::Bed | Group::Ground)
             && fine.iter().any(|f| group(f.kind) == Group::Thing && f.kind != YardKind::Car && (inside(centroid(&n.outline), &f.outline) || iou(&n.outline, &f.outline) > 0.3));
         if !replaced && !covered {
@@ -1337,4 +1170,3 @@ pub fn merge(naip: Vec<YardObject>, fine: Vec<YardObject>) -> Vec<YardObject> {
     out
 }
 
-// ---------- debug pictures ----------

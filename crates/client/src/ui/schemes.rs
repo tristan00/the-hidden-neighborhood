@@ -1,25 +1,13 @@
-//! Scheme UI: gather animals, pitch a scheme from a template, watch the heist run live, split the loot.
-//!
-//! * `H` opens the **planner**. `T` cycles the scheme template, `X` the target (only props you have seen),
-//!   `V` the escape route, `Y` the signal. `1`-`9` cycle the role of the numbered animal gathered around
-//!   you (none, then each role the scheme has). `Space` pitches. The plan is drawn on the overhead view
-//!   (`Tab`/`M`): target, escape route and planned posts. The panel previews who would say yes.
-//! * Each animal accepts or refuses on its own cred, trust, species and the loot (`sim::schemes::consider`).
-//!   Execution is live: the accepted ones go to their posts through calls (late, unreliable), the heat bar
-//!   climbs with the alertness of people and dogs nearby, stingers sound, a lookout may fire the signal.
-//! * `J` / `K` / `L` split cached loot beside you generously / fairly / greedily.
-//!
-//! Everything here only *reads* the sim and sends `Command`s (`PlayerIntent::scheme`); no unit is ever
-//! controlled. The pure functions (`plan_pitch`, `role_command`, `panel_lines`, `event_note`) are unit-tested.
 
 #![allow(clippy::type_complexity)]
 
 use bevy::prelude::*;
 
-use sim::loot::SplitMode;
+use mechanics::loot::SplitMode;
 use sim::map::{MapData, Vec2 as MapVec2};
-use sim::schemes::{consider, post_for, templates, Phase, SchemeEvent, SchemeRole, SchemeRun, Signal, GATHER_M};
-use sim::{Command, EntityId, EventKind, Sim, World as SimWorld};
+use mechanics::schemes::{consider, post_for, templates, Phase, SchemeEvent, SchemeRole, SchemeRun, Signal, GATHER_M};
+use sim::{EntityId, World as SimWorld};
+use mechanics::{Command, EventKind, Play};
 
 use super::overhead::HUD_Z;
 use super::style::*;
@@ -39,11 +27,9 @@ impl Plugin for SchemesUiPlugin {
     }
 }
 
-/// What the player has set up in the planner.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct SchemePlan {
     pub open: bool,
-    /// Index into the bundled templates.
     pub template: usize,
     pub target: usize,
     pub escape: usize,
@@ -60,16 +46,12 @@ impl SchemePlan {
     }
 }
 
-/// The overlay for the blueprint plus a revision that changes whenever it does.
 #[derive(Resource, Default, Clone, Debug)]
 pub struct SchemeOverlay {
     pub overlay: Overlay,
     pub revision: u64,
 }
 
-// ---------------------------------------------------------------------------------------------
-// Pure planning
-// ---------------------------------------------------------------------------------------------
 
 fn crew_dist(a: MapVec2, b: MapVec2) -> f32 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
@@ -83,8 +65,7 @@ fn player_pos(world: &SimWorld) -> MapVec2 {
     world.shared.bodies.get(&world.shared.player).map_or(MapVec2::new(0.0, 0.0), |b| b.pos)
 }
 
-/// Targets of the right kind for the template that the player has seen, nearest first (at most 6).
-pub fn targets(sim: &Sim, know: &Knowledge, template: usize) -> Vec<MapVec2> {
+pub fn targets(sim: &Play, know: &Knowledge, template: usize) -> Vec<MapVec2> {
     let Some(t) = templates().get(template) else { return Vec::new() };
     let me = player_pos(sim.world());
     let mut v: Vec<MapVec2> = sim.map().props.iter().filter(|p| p.kind == t.target && know.is_explored(p.pos)).map(|p| p.pos).collect();
@@ -93,25 +74,23 @@ pub fn targets(sim: &Sim, know: &Knowledge, template: usize) -> Vec<MapVec2> {
     v
 }
 
-/// Escape routes: spots 14 m from the target in eight directions that an animal could stand on, nearest to
-/// the player first.
 pub fn escapes(map: &MapData, me: MapVec2, target: MapVec2) -> Vec<MapVec2> {
     let mut v: Vec<MapVec2> = (0..8)
         .map(|k| {
             let a = k as f32 / 8.0 * std::f32::consts::TAU;
             MapVec2::new(target.x + 14.0 * a.cos(), target.y + 14.0 * a.sin())
         })
-        .filter(|p| map.in_bounds(*p) && !map.is_blocked(*p) && crew_dist(*p, target) >= sim::schemes::MIN_ESCAPE_M)
+        .filter(|p| map.in_bounds(*p) && !map.is_blocked(*p) && crew_dist(*p, target) >= mechanics::schemes::MIN_ESCAPE_M)
         .collect();
     v.sort_by(|a, b| crew_dist(*a, me).total_cmp(&crew_dist(*b, me)).then(a.x.total_cmp(&b.x)).then(a.y.total_cmp(&b.y)));
     v
 }
 
-/// Met, awake animals within the pitch's earshot, nearest first: the numbered list in the planner.
-pub fn gathered(world: &SimWorld) -> Vec<EntityId> {
+pub fn gathered(play: &Play) -> Vec<EntityId> {
+    let world = play.world();
     let me = player_pos(world);
     let hour = world.shared.clock.hour();
-    let mut v: Vec<(EntityId, f32)> = world
+    let mut v: Vec<(EntityId, f32)> = play
         .modules
         .crew
         .animals
@@ -124,8 +103,7 @@ pub fn gathered(world: &SimWorld) -> Vec<EntityId> {
     v.into_iter().map(|(id, _)| id).take(9).collect()
 }
 
-/// The pitch command for the plan, or why it cannot be made.
-pub fn plan_pitch(sim: &Sim, know: &Knowledge, plan: &SchemePlan) -> Result<Command, String> {
+pub fn plan_pitch(sim: &Play, know: &Knowledge, plan: &SchemePlan) -> Result<Command, String> {
     let t = templates().get(plan.template).ok_or("there is no such scheme")?;
     let ts = targets(sim, know, plan.template);
     if ts.is_empty() {
@@ -142,30 +120,26 @@ pub fn plan_pitch(sim: &Sim, know: &Knowledge, plan: &SchemePlan) -> Result<Comm
     Ok(Command::Pitch { template: plan.template as u8, target_x_dm: tx, target_y_dm: ty, escape_x_dm: ex, escape_y_dm: ey, signal: plan.signal() })
 }
 
-/// The role currently staged (in the sim's draft) for an animal.
-pub fn draft_role(world: &SimWorld, who: EntityId) -> Option<SchemeRole> {
+pub fn draft_role(world: &Play, who: EntityId) -> Option<SchemeRole> {
     world.modules.schemes.draft.iter().find(|(w, _)| *w == who).map(|(_, r)| *r)
 }
 
-/// Cycle the role of the `n`th (1-based) gathered animal: none -> each role the scheme has -> none.
-pub fn role_command(sim: &Sim, plan: &SchemePlan, n: usize) -> Result<Command, String> {
-    let world = sim.world();
-    let list = gathered(world);
+pub fn role_command(sim: &Play, plan: &SchemePlan, n: usize) -> Result<Command, String> {
+    let list = gathered(sim);
     let who = *list.get(n.wrapping_sub(1)).ok_or_else(|| format!("nobody is number {n} in the gathering"))?;
     let t = templates().get(plan.template).ok_or("there is no such scheme")?;
     let roles: Vec<SchemeRole> = SchemeRole::ALL.into_iter().filter(|r| t.slots_for(*r) > 0).collect();
-    let next = match draft_role(world, who) {
+    let next = match draft_role(sim, who) {
         None => roles.first().copied(),
         Some(r) => roles.iter().position(|x| *x == r).and_then(|i| roles.get(i + 1)).copied(),
     };
     Ok(Command::AssignRole { who, role: next })
 }
 
-/// Every planned post to draw: the draft's roles around the chosen target, or the running scheme's.
-fn overlay_for(sim: &Sim, know: &Knowledge, plan: &SchemePlan) -> Overlay {
+fn overlay_for(sim: &Play, know: &Knowledge, plan: &SchemePlan) -> Overlay {
     let world = sim.world();
     let map = sim.map();
-    if let Some(run) = world.modules.schemes.active() {
+    if let Some(run) = sim.modules.schemes.active() {
         return run_overlay(map, run);
     }
     if !plan.open {
@@ -176,10 +150,7 @@ fn overlay_for(sim: &Sim, know: &Knowledge, plan: &SchemePlan) -> Overlay {
     let es = escapes(map, player_pos(world), target);
     let escape = es.get(plan.escape % es.len().max(1)).copied();
     let posts = match escape {
-        Some(e) => world
-            .modules
-            .schemes
-            .draft
+        Some(e) => sim.modules.schemes.draft
             .iter()
             .enumerate()
             .map(|(k, (_, r))| (post_for(map, *r, target, e, k), role_char(*r)))
@@ -203,17 +174,15 @@ fn run_overlay(map: &MapData, run: &SchemeRun) -> Overlay {
     Overlay { target: Some(run.target), escape: Some(run.escape), posts, heat: Some(run.heat) }
 }
 
-fn name_of(world: &SimWorld, id: EntityId) -> String {
+fn name_of(world: &Play, id: EntityId) -> String {
     world.modules.crew.animal(id).map_or("someone".to_string(), |a| a.name.clone())
 }
 
-/// A text bar of `width` cells for `v` in `0..=1`.
 pub fn bar(v: f32, width: usize) -> String {
     let n = (v.clamp(0.0, 1.0) * width as f32).round() as usize;
     format!("[{}{}]", "#".repeat(n), "-".repeat(width - n))
 }
 
-/// Heat word for the indicator.
 pub fn tension_word(heat: f32) -> &'static str {
     match heat {
         h if h < 0.2 => "quiet",
@@ -224,15 +193,14 @@ pub fn tension_word(heat: f32) -> &'static str {
     }
 }
 
-/// The planner panel: the scheme, target, escape, signal and the gathered animals with who would accept.
-pub fn planner_lines(sim: &Sim, know: &Knowledge, plan: &SchemePlan) -> Vec<String> {
+pub fn planner_lines(sim: &Play, know: &Knowledge, plan: &SchemePlan) -> Vec<String> {
     let world = sim.world();
     let Some(t) = templates().get(plan.template) else { return vec!["no schemes".to_string()] };
     let mut v = vec![format!("PITCH A SCHEME   [T] {} ({})", t.name, if t.loot.is_some() { "food" } else { "mischief" })];
     v.push(format!("  \"{}\"", t.blurb));
-    let cred = world.modules.crew.cred;
+    let cred = sim.modules.crew.cred;
     if cred < t.min_cred {
-        v.push(format!("  you are not known well enough yet: need {} ({:.0} cred), have {:.0}", sim::crew::CredTier::of(t.min_cred).name(), t.min_cred, cred));
+        v.push(format!("  you are not known well enough yet: need {} ({:.0} cred), have {:.0}", mechanics::crew::CredTier::of(t.min_cred).name(), t.min_cred, cred));
     }
     let ts = targets(sim, know, plan.template);
     v.push(match ts.get(plan.target % ts.len().max(1)) {
@@ -242,14 +210,14 @@ pub fn planner_lines(sim: &Sim, know: &Knowledge, plan: &SchemePlan) -> Vec<Stri
     v.push(format!("  [V] escape route    [Y] signal: {}", plan.signal().name()));
     let slots: Vec<String> = SchemeRole::ALL.into_iter().filter(|r| t.slots_for(*r) > 0).map(|r| format!("{}x {}", t.slots_for(r), r.name())).collect();
     v.push(format!("  roles: {}", slots.join(", ")));
-    let list = gathered(world);
+    let list = gathered(sim);
     if list.is_empty() {
         v.push("  nobody you know is gathered around you".to_string());
     }
     let hour = world.shared.clock.hour();
     for (i, id) in list.iter().enumerate() {
-        let Some(a) = world.modules.crew.animal(*id) else { continue };
-        let role = draft_role(world, *id);
+        let Some(a) = sim.modules.crew.animal(*id) else { continue };
+        let role = draft_role(sim, *id);
         let verdict = match role {
             None => "no role".to_string(),
             Some(r) => match consider(t, r, a, cred, hour) {
@@ -263,8 +231,7 @@ pub fn planner_lines(sim: &Sim, know: &Knowledge, plan: &SchemePlan) -> Vec<Stri
     v
 }
 
-/// The live status of the latest scheme and what is cached: shown whether or not the planner is open.
-pub fn run_lines(world: &SimWorld) -> Vec<String> {
+pub fn run_lines(world: &Play) -> Vec<String> {
     let mut v = Vec::new();
     if let Some(run) = world.modules.schemes.latest() {
         let t = run.template();
@@ -280,19 +247,19 @@ pub fn run_lines(world: &SimWorld) -> Vec<String> {
         }
         for p in &run.parts {
             let state = match p.stage {
-                sim::schemes::Stage::Heading => "on the way".to_string(),
-                sim::schemes::Stage::InPlace => "in place".to_string(),
-                sim::schemes::Stage::Working => "working".to_string(),
-                sim::schemes::Stage::Hauling => format!("hauling {:.1} kg", p.haul_kg),
-                sim::schemes::Stage::Delivered => "delivered".to_string(),
-                sim::schemes::Stage::Bailed(b) => b.note(),
+                mechanics::schemes::Stage::Heading => "on the way".to_string(),
+                mechanics::schemes::Stage::InPlace => "in place".to_string(),
+                mechanics::schemes::Stage::Working => "working".to_string(),
+                mechanics::schemes::Stage::Hauling => format!("hauling {:.1} kg", p.haul_kg),
+                mechanics::schemes::Stage::Delivered => "delivered".to_string(),
+                mechanics::schemes::Stage::Bailed(b) => b.note(),
             };
             v.push(format!("  {} ({}): {}", name_of(world, p.who), p.role.name(), state));
         }
     }
     for c in &world.modules.loot.caches {
-        let near = crew_dist(c.pos, player_pos(world)) <= sim::loot::SPLIT_REACH_M;
-        let guarded = crew_dist(c.pos, player_pos(world)) <= sim::loot::GUARD_M;
+        let near = crew_dist(c.pos, player_pos(world.world())) <= mechanics::loot::SPLIT_REACH_M;
+        let guarded = crew_dist(c.pos, player_pos(world.world())) <= mechanics::loot::GUARD_M;
         v.push(format!(
             "cache: {:.1} kg at ({:.0}, {:.0}){}",
             c.kg,
@@ -304,8 +271,7 @@ pub fn run_lines(world: &SimWorld) -> Vec<String> {
     v
 }
 
-/// Toast text for scheme journal events.
-pub fn event_note(world: &SimWorld, e: &SchemeEvent) -> Option<String> {
+pub fn event_note(world: &Play, e: &SchemeEvent) -> Option<String> {
     let n = |id: &EntityId| name_of(world, *id);
     let tname = |id: u32| world.modules.schemes.runs.iter().find(|r| r.id == id).map_or("the scheme".to_string(), |r| r.template().name.to_lowercase());
     Some(match e {
@@ -342,9 +308,6 @@ pub fn event_note(world: &SimWorld, e: &SchemeEvent) -> Option<String> {
     })
 }
 
-// ---------------------------------------------------------------------------------------------
-// Bevy systems
-// ---------------------------------------------------------------------------------------------
 
 #[derive(Component)]
 struct PlannerText;
@@ -401,7 +364,6 @@ fn spawn_panels(mut commands: Commands) {
                     track.spawn((Node { width: Val::Percent(0.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(WARN), HeatFill));
                 });
         });
-    // The edge of the screen warms as the heat climbs.
     commands.spawn((
         Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), border: UiRect::all(Val::Px(18.0)), ..default() },
         BorderColor::all(Color::srgba(1.0, 0.4, 0.3, 0.0)),
@@ -437,7 +399,6 @@ fn read_keys(
     if keys.just_pressed(KeyCode::KeyH) {
         plan.open = !plan.open;
     }
-    // Splitting is always available: the sim journals why if there is no cache in reach.
     for (key, mode) in [(KeyCode::KeyJ, SplitMode::Generous), (KeyCode::KeyK, SplitMode::Fair), (KeyCode::KeyL, SplitMode::Greedy)] {
         if keys.just_pressed(key) {
             intent.scheme = Some(Command::SplitLoot { mode });
@@ -492,7 +453,6 @@ fn read_keys(
 fn update_overlay(session: Res<Session>, knowledge: Res<Knowledge>, plan: Res<SchemePlan>, mut out: ResMut<SchemeOverlay>, mut last: Local<u64>) {
     let sim = session.sim();
     let fresh = overlay_for(sim, &knowledge, &plan);
-    // The heat shifts the colour: redraw when it moves by a visible step, or the plan changes.
     let quant = |o: &Overlay| Overlay { heat: o.heat.map(|h| (h * 10.0).round() / 10.0), ..o.clone() };
     let fresh = quant(&fresh);
     if fresh != out.overlay {
@@ -518,7 +478,7 @@ fn update_panel(
             **t = planner_lines(sim, &knowledge, &plan).join("\n");
         }
     }
-    let lines = run_lines(sim.world());
+    let lines = run_lines(sim);
     if let (Ok(mut t), Ok(mut v)) = (run.single_mut(), run_vis.single_mut()) {
         *v = if lines.is_empty() { Visibility::Hidden } else { Visibility::Inherited };
         **t = lines.join("\n");
@@ -532,15 +492,13 @@ fn update_heat(
     mut fill: Query<(&mut Node, &mut BackgroundColor), With<HeatFill>>,
     mut vignette: Query<(&mut BorderColor, &mut Visibility), With<Vignette>>,
 ) {
-    let world = session.sim().world();
-    let live = world.modules.schemes.active();
+    let live = session.sim().modules.schemes.active();
     let heat = live.map_or(0.0, |r| r.heat);
     if let Ok((mut n, mut bg)) = fill.single_mut() {
         n.width = Val::Percent(heat.clamp(0.0, 1.0) * 100.0);
         bg.0 = Color::srgb(0.85 + 0.15 * heat, 0.7 - 0.45 * heat, 0.35 - 0.1 * heat);
     }
     if let Ok((mut border, mut vis)) = vignette.single_mut() {
-        // A stinger pulses the edge for a moment on top of the steady warmth.
         let pulse = if time.elapsed_secs() < toast.stinger_until { 0.35 + 0.2 * (time.elapsed_secs() * 14.0).sin().abs() } else { 0.0 };
         let a = if live.is_some() { (heat * 0.55 + pulse).clamp(0.0, 0.85) } else { 0.0 };
         *border = BorderColor::all(Color::srgba(1.0, 0.45 - 0.2 * heat, 0.3, a));
@@ -555,20 +513,19 @@ fn update_toast(
     mut text_q: Query<&mut Text, With<ToastText>>,
     mut vis: Query<&mut Visibility, With<ToastPanel>>,
 ) {
-    let w = session.sim().world();
     let now = time.elapsed_secs();
-    let start = toast.seen.min(w.shared.journal.len());
-    for e in &w.shared.journal[start..] {
+    let start = toast.seen.min(session.sim().journal().len());
+    for e in &session.sim().journal()[start..] {
         if let EventKind::Scheme(s) = &e.kind {
             if matches!(s, SchemeEvent::Stinger { .. }) {
                 toast.stinger_until = now + 1.2;
             }
-            if let Some(n) = event_note(w, s) {
+            if let Some(n) = event_note(session.sim(), s) {
                 toast.note = Some((n, now + 5.0));
             }
         }
     }
-    toast.seen = w.shared.journal.len();
+    toast.seen = session.sim().journal().len();
     let shown = toast.note.as_ref().filter(|(_, until)| now < *until).map(|(n, _)| n.clone());
     if let Ok(mut v) = vis.single_mut() {
         *v = if shown.is_some() { Visibility::Inherited } else { Visibility::Hidden };
@@ -578,9 +535,8 @@ fn update_toast(
     }
 }
 
-/// A cached haul becomes a diamond on the blueprint.
 fn learn_caches(session: Res<Session>, mut knowledge: ResMut<Knowledge>) {
-    for c in &session.sim().world().modules.loot.caches {
+    for c in &session.sim().modules.loot.caches {
         knowledge.learn_place(PlaceKind::Cache, c.pos, format!("cache {:.1} kg", c.kg));
     }
 }

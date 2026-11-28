@@ -1,6 +1,3 @@
-//! Day/night lighting. One directional light is the sun by day and the moon by night, blended
-//! smoothly through dusk and dawn; sky, fog, ambient light, lit windows and streetlamps follow.
-//! Time comes from the sim clock, or from `--hour` to pin it (screenshots, looking around).
 
 use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, GlobalAmbientLight, NotShadowCaster};
 use bevy::pbr::{DistanceFog, FogFalloff};
@@ -13,18 +10,14 @@ use crate::scene::{Lamps, SceneMats};
 use crate::session::Session;
 use crate::Settings;
 
-/// Current time of day in game hours (`0.0..24.0`).
 #[derive(Resource, Default, Clone, Copy)]
 pub struct TimeOfDay {
     pub hour: f32,
 }
 
-/// Everything that depends on the time of day.
 #[derive(Clone, Debug)]
 pub struct Sky {
-    /// 0 = full night, 1 = full day.
     pub daylight: f32,
-    /// Direction towards the light source (unit).
     pub to_light: Vec3,
     pub sun_dir: Vec3,
     pub moon_dir: Vec3,
@@ -34,7 +27,6 @@ pub struct Sky {
     pub ambient: f32,
     pub clear: Color,
     pub fog_visibility: f32,
-    /// Multiplier on lit-window and lamp-bulb colours (HDR at night, dull glass by day).
     pub window_glow: f32,
     pub lamp_glow: f32,
     pub lamp_intensity: f32,
@@ -55,12 +47,46 @@ fn mix(a: Color, b: Color, t: f32) -> Color {
     ))
 }
 
+static LATITUDE_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x4234_0000);
+
+/// Where the sun stands depends on where the place is: the map sets its latitude when it is built.
+pub fn set_latitude(lat: f64) {
+    LATITUDE_BITS.store((lat as f32).to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn latitude() -> f32 {
+    f32::from_bits(LATITUDE_BITS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+static DAY_OF_YEAR: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(136);
+
+pub fn set_day_of_year(day: u16) {
+    DAY_OF_YEAR.store(day, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn day_of_year() -> f32 {
+    DAY_OF_YEAR.load(std::sync::atomic::Ordering::Relaxed) as f32
+}
+
+/// The sun's direction (towards it, Bevy axes: x east, y up, -z north) at a local solar hour.
+pub fn sun_at(hour: f32, lat_deg: f32) -> Vec3 {
+    let (lat, tau) = (lat_deg.to_radians(), std::f32::consts::TAU);
+    let decl = 23.44f32.to_radians() * (tau * (284.0 + day_of_year()) / 365.0).sin();
+    let ha = (15.0 * (hour - 12.0)).to_radians();
+    let sin_el = lat.sin() * decl.sin() + lat.cos() * decl.cos() * ha.cos();
+    let el = sin_el.clamp(-1.0, 1.0).asin();
+    let az = ha.sin().atan2(ha.cos() * lat.sin() - decl.tan() * lat.cos()) + std::f32::consts::PI;
+    Vec3::new(az.sin() * el.cos(), el.sin(), -az.cos() * el.cos())
+}
+
 pub fn sky(hour: f32) -> Sky {
     let hour = hour.rem_euclid(24.0);
-    let d = smooth(5.0, 7.5, hour) * (1.0 - smooth(18.5, 21.0, hour));
-    let t = ((hour - 6.0) / 14.0).clamp(0.0, 1.0);
-    let elevation = 0.06 + (t * std::f32::consts::PI).sin() * 1.0;
-    let sun = Vec3::new((t * std::f32::consts::PI).cos() * elevation.cos(), elevation.sin(), 0.5 * elevation.cos());
+    // Clocks run about an hour ahead of the sun in the northern summer (daylight saving).
+    let solar = if latitude() > 0.0 { hour - 1.0 } else { hour };
+    let sun = sun_at(solar, latitude());
+    let d = smooth(-0.1, 0.1, sun.y);
+    let elevation = sun.y.max(0.02).asin();
+    let sun = Vec3::new(sun.x, sun.y.max(0.02), sun.z);
     let moon = Vec3::new(-0.5, 0.75, 0.45);
     let to_light = moon.normalize().lerp(sun.normalize(), d).normalize();
     let height = smooth(0.0, 0.4, elevation.sin());
@@ -84,7 +110,6 @@ pub fn sky(hour: f32) -> Sky {
     }
 }
 
-/// The sky for `hour` under the active style (the plain sky when there is no engine).
 fn styled(hour: f32, style: Option<&ActiveStyle>) -> Sky {
     match style {
         Some(st) => crate::engine::style::styled_sky(sky(hour), &st.0),
@@ -98,7 +123,6 @@ pub struct Sun;
 #[derive(Component)]
 pub struct LampLight;
 
-/// Real point lights are expensive; a small pool follows the lamps nearest the camera.
 const LAMP_POOL: usize = 12;
 
 pub struct LightingPlugin;
@@ -116,10 +140,8 @@ impl Plugin for LightingPlugin {
     }
 }
 
-/// The hour the sandbox's stores keep (doors open or shut, the HUD) when `--hour` does not pin one.
 pub const DEFAULT_HOUR: f32 = 13.0;
 
-/// `--hour`: pins the clock for lighting.
 #[derive(Resource)]
 pub struct PinnedHour(pub Option<f32>);
 
@@ -171,8 +193,6 @@ struct SkyMats {
 
 const DOME_RADIUS: f32 = 900.0;
 
-/// The sky dome: horizon colour at the bottom, `zenith` times the horizon colour at the top (0.38 grey is the
-/// original dome). The material's base colour is the horizon colour; these vertex colours shade it.
 fn dome_mesh(zenith: Color) -> Mesh {
     let z = zenith.to_linear();
     let mut g = Geo::default();
@@ -191,7 +211,6 @@ fn dome_mesh(zenith: Color) -> Mesh {
     g.into_mesh()
 }
 
-/// A gradient dome that follows the camera, plus a sun and a moon disc.
 fn spawn_sky(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -200,8 +219,6 @@ fn spawn_sky(
     mut ledger: Option<ResMut<crate::engine::StyleLedger>>,
 ) {
     let dome_geo = dome_mesh(Color::linear_rgb(0.38, 0.38, 0.38));
-    // The sky's materials are made by the active style like every other world material; the time-of-day systems
-    // only set their colours afterwards.
     let style = style.map_or_else(|| ActiveStyle::default().0, |s| s.0.clone());
     let mut sky_mat = |mats: &mut Assets<StandardMaterial>, base: Color| {
         let mut m = crate::engine::style::make_material(&style, MatRole::Sky);
@@ -217,7 +234,6 @@ fn spawn_sky(
     let disc = meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap());
     commands.spawn((SunDisc, NotShadowCaster, Mesh3d(disc.clone()), MeshMaterial3d(sun.clone()), StyleRole(MatRole::Sky), Transform::default()));
     commands.spawn((MoonDisc, NotShadowCaster, Mesh3d(disc), MeshMaterial3d(moon.clone()), StyleRole(MatRole::Sky), Transform::default()));
-    // A scatter of stars on the upper dome, fixed in the sky.
     let mut st = Geo::default();
     st.colour(Color::WHITE);
     for i in 0..360_u32 {
@@ -249,7 +265,6 @@ fn update_sky(
     mut dome_style: Local<&'static str>,
 ) {
     let (Some(h), Ok(cam)) = (handles, cam.single()) else { return };
-    // The dome's top colour is part of the style: rebuild its vertex colours when the style changes.
     if let (Some(st), Ok(m)) = (style.as_ref(), dome_handle.single()) {
         if *dome_style != st.0.id {
             *dome_style = st.0.id;
@@ -273,7 +288,6 @@ fn update_sky(
     if let Some(mut m) = assets.get_mut(&h.dome) {
         m.base_color = s.clear;
     }
-    // The sun is only a disc while it is above the horizon; its colour warms as it sinks.
     if let (Ok((mut t, mut v)), Some(mut m)) = (sun.single_mut(), assets.get_mut(&h.sun)) {
         t.translation = at + s.sun_dir * (DOME_RADIUS * 0.9);
         t.scale = Vec3::splat(34.0);
@@ -290,7 +304,6 @@ fn update_sky(
     }
 }
 
-/// Midday, for runs with no sim clock (the sandbox) and no `--hour`.
 const NO_CLOCK_HOUR: f32 = 13.0;
 
 fn advance_time(session: Option<Res<Session>>, pinned: Res<PinnedHour>, mut tod: ResMut<TimeOfDay>) {
@@ -322,14 +335,11 @@ fn apply_sky(
     ambient.brightness = s.ambient;
     clear.0 = s.clear;
     if let Ok(mut f) = fog.single_mut() {
-        // Night haze is a little lighter than the sky so distance reads as mist, not black.
         f.color = mix(Color::srgb(0.075, 0.10, 0.20), s.clear, s.daylight);
         f.falloff = FogFalloff::from_visibility_squared(s.fog_visibility);
     }
     if let Some(m) = mats {
         if let Some(mut mat) = assets.get_mut(&m.lit) {
-            // By day an unlit window is glass (the guide's WINDOW_GLASS), whatever amber it is lit with at night: the
-            // material multiplies the vertex colour by (glass / amber). Dusk blends between the two.
             let amber = Color::srgb_u8(255, 210, 122).to_linear();
             let glass = crate::engine::look::WINDOW_GLASS.colour().to_linear();
             let day = |g: f32, a: f32| (g / a.max(1e-3)).min(4.0);
@@ -364,7 +374,6 @@ fn move_lamp_pool(
     if n > 0 && order.len() > n {
         order.select_nth_unstable_by(n - 1, |a, b| a.0.total_cmp(&b.0));
     }
-    // Keep each light on the same lamp while that lamp stays in the nearest set, so lights do not shuffle.
     let mut wanted: Vec<Vec3> = order.iter().take(n).map(|o| o.1).collect();
     let mut lights = pool.iter_mut().collect::<Vec<_>>();
     for (light, t, vis) in lights.iter_mut() {

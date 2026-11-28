@@ -1,6 +1,3 @@
-//! Per-feature UI. Each feature owns one file in this folder and exposes one `Plugin`;
-//! `UiPlugin` just registers them, so feature tasks add a line here plus their own file and
-//! never edit each other's UI.
 
 use bevy::prelude::*;
 
@@ -23,7 +20,6 @@ pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
-        // One line per feature plugin:
         app.add_plugins((
             dens::DensUiPlugin,
             hud::HudPlugin,

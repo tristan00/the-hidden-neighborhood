@@ -1,16 +1,3 @@
-"""Hand-made cues for yard objects from the input rasters (photo, NIR, height above ground) at 0.2 m: cheap, no
-training, and independent of the learned models, so they can vote with them.
-
-  water    pools: bright cyan/blue pixels, near-infrared absorbed where there is NIR, under 1.5 m high
-  ring     trampolines: round objects 2.5-5 m across standing 0.3-1.5 m (Hough circles on the photo, checked on height)
-  hut      sheds and garden houses: blobs 1.8-4.5 m high of 3-30 m2 that are not vegetation
-  glass    greenhouses: bright, grey, low-saturation blobs 1.8-3.5 m high
-  wood     decks: brown-orange, flat, 0.1-1.2 m above ground, not vegetation
-  paving   patios: grey, flat, at ground level, next to a building
-
-cue_maps(ph, nd, nir_ok) -> {name: float map 0-1}; chip_scores() gives the gold chips a score per class (bench.py
-reads them as model "cues").
-"""
 
 import json
 import sys
@@ -21,7 +8,7 @@ import numpy as np
 from scipy import ndimage as ndi
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import RES, SIZE, places  # noqa: E402
+from common import RES, SIZE, places
 
 
 def _hsv(rgb):
@@ -43,23 +30,18 @@ def cue_maps(ph, nd, nir_ok, fp=None):
     vi = veg_index(ph, nir_ok)
     veg = vi > (0.15 if nir_ok else 0.08)
     out = {}
-    # water: cyan-blue hue, saturated enough, bright; NIR far below red/green where available
     water = (h > 170) & (h < 215) & (s > 0.25) & (v > 0.35) & (b > r + 15) & (nd < 1.5)
     if nir_ok:
         water &= n < 0.9 * g
     out["water"] = _clean(water, 4, 200)
-    # hut: non-vegetation blobs of shed height and size
     hut = (nd > 1.8) & (nd < 4.5) & ~veg
     out["hut"] = _clean(hut, 3, 30)
-    # glass: bright, unsaturated, shed height
     glass = (nd > 1.6) & (nd < 3.8) & (v > 0.6) & (s < 0.18) & ~veg
     out["glass"] = _clean(glass, 4, 60)
-    # wood: orange-brown hue, raised a little, flat, not vegetation
     gy, gx = np.gradient(cv2.GaussianBlur(nd, (0, 0), 1.0))
     flat = np.hypot(gx, gy) / RES < 0.25
     wood = (h > 15) & (h < 45) & (s > 0.25) & (v > 0.25) & (v < 0.85) & (nd > 0.1) & (nd < 1.2) & flat & ~veg
     out["wood"] = _clean(wood, 4, 120)
-    # paving: grey, flat, ground level, within 6 m of a building
     pav = (s < 0.15) & (v > 0.35) & (nd < 0.3) & flat & ~veg
     if fp is not None:
         near = ndi.distance_transform_edt(fp == 0) * RES < 6
@@ -80,7 +62,6 @@ def _clean(m, min_m2, max_m2):
 
 
 def _rings(rgb, nd):
-    """Trampolines: circles 2.5-5 m across whose middle stands 0.3-1.5 m above the ground."""
     gray = cv2.GaussianBlur(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY), (5, 5), 1.2)
     out = np.zeros(gray.shape, np.float32)
     cs = cv2.HoughCircles(gray, cv2.HOUGH_GRADIENT, dp=1.2, minDist=int(3 / RES), param1=80, param2=22,
@@ -101,7 +82,6 @@ CUE_FOR = {"pool": "water", "trampoline": "ring", "shed": "hut", "greenhouse": "
 
 
 def chip_scores():
-    """Per gold chip and class: the share of the chip's middle 24 m the cue covers (0 if none), as a presence score."""
     from common import DATA
     from gold import CLASSES, GOLD
 

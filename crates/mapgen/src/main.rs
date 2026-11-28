@@ -1,12 +1,3 @@
-//! `mapgen AREA.json [--seed N] [--png OUT.png]`: gamify a described place (an `area_describer` output) and report
-//! what the map holds; `--png` writes a top-down preview.
-//!
-//! `mapgen week AREA.json [--when "YYYY-MM-DD HH:MM"] [--residents N] [--garden]`: also plan its people's week and
-//! print that plan's report. Every home gets its household; `--residents N` (for tests) caps it to the N best-described.
-//!
-//! `mapgen audit AREA.json... [--seeds N]`: check mapgen against its own job on each area (`audit`): a valid,
-//! deterministic map; everything the area says kept; invented fences at the claimed rates; every yard reachable
-//! with its entrances. Exits 1 when a hard check fails.
 
 use mapgen::{gamify, png, DEFAULT_SEED};
 
@@ -21,6 +12,35 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "audit") {
         return audit(&args[1..]);
+    }
+    if args.first().is_some_and(|a| a == "props") {
+        let path = args.iter().find(|a| a.ends_with(".json")).ok_or("usage: mapgen props AREA.json [KIND]")?;
+        let area = area::Area::from_json(&std::fs::read_to_string(path)?)?;
+        let m = mapgen::gamify_area(&area, DEFAULT_SEED)?;
+        let want = args.iter().skip(1).find(|a| !a.ends_with(".json"));
+        for p in &m.props {
+            let k = format!("{:?}", p.kind);
+            if want.is_none_or(|w| *w == k) {
+                println!("{k} {:.2} {:.2}", p.pos.x, p.pos.y);
+            }
+        }
+        return Ok(());
+    }
+    if args.first().is_some_and(|a| a == "probe") {
+        let path = args.iter().find(|a| a.ends_with(".json")).ok_or("usage: mapgen probe AREA.json X,Y [X,Y ...] [--r R]")?;
+        let area = area::Area::from_json(&std::fs::read_to_string(path)?)?;
+        let opt = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).map(String::as_str);
+        let seed: u64 = opt("--seed").map_or(Ok(DEFAULT_SEED), str::parse)?;
+        let r: f32 = opt("--r").map_or(Ok(12.0), str::parse)?;
+        let points: Vec<sim::map::Vec2> = args
+            .iter()
+            .filter_map(|a| a.split_once(',').and_then(|(x, y)| Some(sim::map::Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))))
+            .collect();
+        let m = mapgen::gamify_area(&area, seed)?;
+        let mut mm = m.clone();
+        let g = mapgen::probe::plan_for(&area, &mut mm, seed);
+        print!("{}", mapgen::probe::probe(&area, &m, g.as_ref().map(|g| &g.plan), &points, r));
+        return Ok(());
     }
     let opt = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).map(String::as_str);
     let week = args.first().is_some_and(|a| a == "week");
@@ -46,8 +66,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
     {
         let signs = m.props.iter().filter(|p| p.kind == sim::map::PropKind::StreetSign).count();
-        let eg: Vec<String> = m.sign_names.iter().take(4).map(|(p, n)| format!("{n} at ({:.0},{:.0})", p.x, p.y)).collect();
-        println!("street-name signs: {signs}, {} saying the real names of the streets that meet there; e.g. {}", m.sign_names.len(), eg.join("; "));
+        let eg: Vec<String> = m.sign_names.iter().take(4).map(|(p, n, _)| format!("{n} at ({:.0},{:.0})", p.x, p.y)).collect();
+        println!("street-name signs: {signs}, {} names of the streets that meet there on them; e.g. {}", m.sign_names.len(), eg.join("; "));
     }
     if let Some(out) = opt("--png") {
         std::fs::write(out, png::preview_png(&m))?;

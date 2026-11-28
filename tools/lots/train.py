@@ -1,12 +1,3 @@
-"""Train one lot-segmentation model on one source and score it on whole held-out areas.
-
-  python tools/lots/train.py --source photo --name photo_base [--bw 3 --crop 256 --epochs 12 --tiles 10000 ...]
-
-Every training area is held on the GPU; each step cuts random crops (rotated and flipped) from areas whose crop is
-at least a quarter lot. After training, the model runs over each val and test area in overlapping windows and the
-area is scored as a whole (metrics.py). The boundary threshold of the instance step is picked on the val areas and
-used on the test areas. Results go to DATA/runs/<name>/ (metrics.json, model.pt, preview JPEGs).
-"""
 
 import argparse
 import json
@@ -23,17 +14,15 @@ import torch.nn.functional as F
 import torchvision
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import DATA, PX, areas  # noqa: E402
-import metrics  # noqa: E402
+from common import DATA, PX, areas
+import metrics
 
 DEV = "cuda"
 MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1) * 255
 STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1) * 255
 
 
-# ------------------------------------------------------------------------------------------------ sources
 def load_source(src, a):
-    """(C, PX, PX) tensor (uint8, or float16 for elevation) for an area, or None when the source has no data there."""
     d = a.dir
     if src == "photo":
         x = np.load(d / "photo_r.npy")
@@ -63,7 +52,6 @@ def norm(src, x):
     return x * 2 - 1
 
 
-# ------------------------------------------------------------------------------------------------ model
 class Up(nn.Module):
     def __init__(self, cin, cskip, cout):
         super().__init__()
@@ -77,7 +65,6 @@ class Up(nn.Module):
 
 
 class UNet(nn.Module):
-    """U-Net on a torchvision ResNet encoder, with a full-resolution branch so 1 m lines survive."""
 
     def __init__(self, in_ch, enc="resnet34", pretrained=True, n_cls=3):
         super().__init__()
@@ -87,7 +74,7 @@ class UNet(nn.Module):
             conv = nn.Conv2d(in_ch, 64, 7, 2, 3, bias=False)
             conv.weight.data = w.mean(1, keepdim=True).repeat(1, in_ch, 1, 1) * (3 / in_ch) if pretrained else conv.weight.data
             m.conv1 = conv
-        self.stem = nn.Sequential(m.conv1, m.bn1, m.relu)  # 1/2, 64
+        self.stem = nn.Sequential(m.conv1, m.bn1, m.relu)
         self.pool = m.maxpool
         self.l1, self.l2, self.l3, self.l4 = m.layer1, m.layer2, m.layer3, m.layer4
         ch = [64] + [self._out(l) for l in (self.l1, self.l2, self.l3, self.l4)]
@@ -120,7 +107,6 @@ class UNet(nn.Module):
         return self.head(d)
 
 
-# ------------------------------------------------------------------------------------------------ data
 class Areas:
     def __init__(self, src, area_list, crop):
         self.src, self.crop = src, crop
@@ -132,7 +118,6 @@ class Areas:
             L = np.load(a.dir / "labels.npz")
             y = torch.from_numpy(L["cls"])
             self.dist.append(torch.from_numpy(lot_distance(L["lot"])).to(DEV))
-            # Crop corners (stride 32) where the crop is at least a quarter lot and under a fifth ignore.
             lotf = ((y == 1) | (y == 2)).float()[None, None]
             ign = (y == 255).float()[None, None]
             k = crop
@@ -164,7 +149,7 @@ class Areas:
         x, y, d = torch.rot90(x, k, (2, 3)), torch.rot90(y, k, (1, 2)), torch.rot90(d, k, (1, 2))
         if torch.rand(1, generator=gen) < 0.5:
             x, y, d = x.flip(3), y.flip(2), d.flip(2)
-        if self.src == "photo":  # brightness and contrast per sample
+        if self.src == "photo":
             g = (1 + 0.15 * (torch.rand(len(x), 1, 1, 1, generator=gen) * 2 - 1)).to(DEV)
             b = (0.15 * (torch.rand(len(x), 1, 1, 1, generator=gen) * 2 - 1)).to(DEV)
             x = x * g + b
@@ -172,8 +157,6 @@ class Areas:
 
 
 def lot_distance(lot):
-    """Metres from each lot pixel to the nearest line of its lot (lines to neighbours and to not-a-lot), capped at
-    DMAX; 0 outside lots. float16."""
     from scipy.ndimage import distance_transform_edt
 
     e = metrics._edges(lot)
@@ -185,10 +168,8 @@ def lot_distance(lot):
 DMAX = 10.0
 
 
-# ------------------------------------------------------------------------------------------------ inference
 @torch.no_grad()
 def predict_area(model, src, x, win=512, overlap=128):
-    """Softmax probabilities (3, PX, PX) over a whole area, from overlapping windows blended with a tapered weight."""
     model.eval()
     H = W = PX
     step = win - overlap
@@ -222,7 +203,6 @@ def predict_area(model, src, x, win=512, overlap=128):
 
 
 def preview(path, a, src, prob, pred, cls):
-    """Photo (registered) with true lines in green, predicted lot lines in red, 400 m square from the area's centre."""
     ph = np.load(a.dir / "photo_r.npy")
     r0 = c0 = PX // 2 - 400
     n = 800
@@ -237,7 +217,6 @@ def preview(path, a, src, prob, pred, cls):
     cv2.imwrite(str(path), cv2.cvtColor(np.concatenate([a2, b2], 1), cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 85])
 
 
-# ------------------------------------------------------------------------------------------------ main
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", required=True, choices=list(CHANNELS))
@@ -309,7 +288,6 @@ def main():
     del data
     torch.cuda.empty_cache()
 
-    # Score: pick the boundary threshold on val areas, then apply it to the test areas.
     res = {"args": vars(args), "train_s": round(train_s), "log": log, "areas": {}}
     val = [a for a in areas("val") if a.region in te_regions]
     test = [a for a in areas() if a.region in te_regions and (args.test_split == "all" or a.split == "test")]
@@ -317,7 +295,7 @@ def main():
         val = [a for a in areas("val") if a.region in tr_regions] or val
     thresholds = (args.h,) if args.dist > 0 else (0.05, 0.1, 0.2, 0.3, 0.5)
     probs = {}
-    if len(thresholds) == 1:  # nothing to choose: skip the val areas
+    if len(thresholds) == 1:
         val = []
     for a in {x.id: x for x in val + test}.values():
         x = load_source(args.source, a)

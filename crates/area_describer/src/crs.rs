@@ -1,6 +1,4 @@
-//! National grids the point clouds and registers are delivered in.
 
-/// France: Lambert-93 (EPSG:2154).
 pub fn lambert93(lat: f64, lon: f64) -> (f64, f64) {
     let (a, e) = (6378137.0f64, 0.0818191910428158f64);
     let (lon0, lat0, p1, p2) = (3f64.to_radians(), 46.5f64.to_radians(), 44f64.to_radians(), 49f64.to_radians());

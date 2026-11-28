@@ -1,6 +1,3 @@
-"""How far the inputs are offset from each other: the shift (metres) that best lines up the elevation's buildings
-(nDSM > 2.5 m) and the photo's edges with the Overture footprints, searched over +-4 m at 0.2 m steps on the middle
-of the place. Applied by inputs.py when large (`shift_*` in in_meta.json)."""
 
 import sys
 from pathlib import Path
@@ -9,13 +6,12 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import PX, RES, places  # noqa: E402
+from common import PX, RES, places
 
 R = int(4 / RES)
 
 
 def best_shift(a, b):
-    """(dy, dx) in pixels moving `a` onto `b` that maximises their correlation (both float, same shape)."""
     a = (a - a.mean()) / (a.std() + 1e-6)
     b = (b - b.mean()) / (b.std() + 1e-6)
     res = cv2.matchTemplate(np.pad(b, R, mode="constant").astype(np.float32), a.astype(np.float32), cv2.TM_CCORR)
@@ -33,7 +29,7 @@ def measure(p):
     out = {}
     for name, src, ref in (("ndsm", (nd > 2.5).astype(np.float32), fp), ("photo", np.sqrt(ed_ph), np.sqrt(ed_fp))):
         dy, dx, s = best_shift(src, ref)
-        out[name] = (round(dx * RES, 1), round(-dy * RES, 1))  # metres east, north to move the source by
+        out[name] = (round(dx * RES, 1), round(-dy * RES, 1))
     return out
 
 

@@ -1,6 +1,3 @@
-# Capture every route feature and place, day and night, on two presets, in the default style.
-# Usage: pwsh tools/capture_neighbourhood.ps1 [-Maps london-hackney,newyork-parkslope] [-Views gap,hole,...] [-Out docs/sandbox/neighbourhood]
-# Writes OUT/<map>-<view>-<day|night>.png and OUT/capture-times.txt (wall seconds per capture run; each must be < 60).
 param(
     [string[]]$Maps = @("london-hackney", "newyork-parkslope"),
     [string[]]$Views = @("gap", "hole", "pipe", "roofgap", "garden", "street"),

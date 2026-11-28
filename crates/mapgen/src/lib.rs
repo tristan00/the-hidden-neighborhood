@@ -1,19 +1,10 @@
-//! Turn a described place into a game: [`gamify_area`] makes the `sim::map::MapData` an animal plays on from an
-//! [`area::Area`] (what `area_describer` found there), and [`gamify::gamify`] plans its people's week. mapgen never
-//! looks at the world itself. It only adds what play needs and the description cannot give:
-//!
-//! * what no survey showed: lot lines' fences at the local rates, what a back yard usually holds where the survey
-//!   of that lot does not show it, drives to every garage, parked cars, street furniture no city records, porches,
-//!   bay windows, foundation planting;
-//! * what no survey can see: fence gaps and holes, garden entrances, drainpipes, roof-to-roof jumps, passages
-//!   through blocks, every building's inside;
-//! * the regional habits for values the description leaves unknown (wall and roof materials, heights).
-//!
-//! The same area and seed always give the same map (`MapData::content_hash`).
 
 pub mod audit;
+pub mod access;
 pub mod bays;
 pub mod features;
+pub mod fixtures;
+pub mod furnishing;
 pub mod fill;
 pub mod gamify;
 pub mod import;
@@ -24,12 +15,18 @@ pub mod passages;
 pub mod planting;
 pub mod png;
 pub mod porches;
+pub mod roof_completion;
 pub mod priors;
+pub mod probe;
 pub mod stores;
 pub mod signage;
+pub mod steps;
 pub mod street_furniture;
 
-use sim::map::{MapData, PropKind, Source, Vec2};
+#[cfg(test)]
+mod tests;
+
+use sim::map::{MapData, Source, Vec2};
 use std::fmt;
 
 pub use fill::DEFAULT_SEED;
@@ -38,9 +35,7 @@ pub const TEST_MAP_NAME: &str = "test-map";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Error {
-    /// The area could not be read.
     Area(String),
-    /// The generated map failed `MapData::validate`.
     Invalid(String),
 }
 
@@ -54,13 +49,12 @@ impl fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 
-/// The game map for a described place, deterministically from `seed`.
 pub fn gamify_area(a: &area::Area, seed: u64) -> Result<MapData, Error> {
     let (lat, lon) = (a.place.lat, a.place.lon);
     let walled = fill::walled_at(lat, lon, a.place.country.as_deref());
     let import::Imported { mut map, evidence, crowns } = import::import(a, walled);
-    // Every tree the area lists is real: measured where it has a height, mapped or photographed where not.
-    let origins: Vec<(Vec2, Source)> = crowns.iter().map(|&(p, _, h)| (p, if h > 0.0 { Source::Lidar } else { Source::Aerial })).collect();
+    let envelopes: Vec<Vec<Vec2>> = map.buildings.iter().map(|b| b.footprint.clone()).chain(map.areas.iter().filter(|a| a.kind == sim::map::AreaKind::Water).map(|a| a.polygon.clone())).collect();
+    let origins: Vec<(Vec2, Source)> = crowns.iter().map(|&(p, _, _)| (p, Source::Observed)).collect();
     if a.known.elevation.is_none() {
         porches::add_porches(&mut map, seed);
     }
@@ -70,6 +64,7 @@ pub fn gamify_area(a: &area::Area, seed: u64) -> Result<MapData, Error> {
     let generated_from = map.buildings.len();
     let opts = fill::FillOptions {
         observed: a.known.yards,
+        trees_observed: a.known.trees,
         evidence: Some(&evidence),
         walled,
         hedged: fill::hedged_at(lat, lon),
@@ -85,53 +80,52 @@ pub fn gamify_area(a: &area::Area, seed: u64) -> Result<MapData, Error> {
     lots::front_boundaries_with(&mut map, seed, Some(&evidence));
     fill::add_measured_sides(&mut map, &evidence, walled);
     let before: Vec<Vec<Vec2>> = map.buildings.iter().map(|b| b.footprint.clone()).collect();
-    passages::open_passages(&mut map);
-    passages::open_houses(&mut map);
+    passages::open_passages(&mut map, &envelopes);
+    passages::open_houses(&mut map, &envelopes);
     fill::heal_fences(&mut map, &before);
+    fill::continue_lot_line_fences(&mut map);
+    fill::join_fence_ends(&mut map);
+    stores::set_store_entrances(&mut map);
     stores::add_dumpsters(&mut map);
+    roof_completion::complete(&mut map);
     features::add_features_with(&mut map, seed, &crowns, &origins);
+    for t in &mut map.trees {
+        let p = map.props[t.prop as usize].pos;
+        for observed in a.trees.iter().chain(a.properties.iter().flat_map(|p| &p.yard.trees)).filter(|t| (t.position.x - p.x).abs() < 0.01 && (t.position.y - p.y).abs() < 0.01) {
+            t.leaf_type = t.leaf_type.or(observed.leaf_type);
+            t.leaf_cycle = t.leaf_cycle.or(observed.leaf_cycle);
+            t.genus = t.genus.or(observed.genus);
+        }
+    }
     let (palm_street, palm_yard) = lots::palm_share_at(lat, lon);
     lots::make_palms(&mut map, palm_street, palm_yard);
-    parking::park(&mut map, seed);
     bays::add_bays(&mut map, seed);
     planting::add_planting(&mut map, seed);
     street_furniture::add_street_furniture(&mut map, seed);
-    // The traffic control the map source records: real stop and give-way signs, signals and crossings.
     signage::add_mapped(&mut map, a);
-    // Street lights and hydrants a city records replace the generated ones of their kind.
-    for kind in &a.known.fixtures {
-        let pk = match kind {
-            area::FixtureKind::StreetLight => PropKind::Streetlamp,
-            area::FixtureKind::Hydrant => PropKind::Hydrant,
-            // Signage is never complete, so never listed as known (see `signage`).
-            _ => continue,
-        };
-        map.props.retain(|p| p.kind != pk);
-        map.props.extend(a.fixtures.iter().filter(|f| f.kind == *kind).map(|f| sim::map::Prop { kind: pk, pos: Vec2::new(f.position.x, f.position.y) }));
-    }
-    features::ensure_entrances(&mut map, seed);
+    fixtures::add_observed(&mut map, a);
+    parking::park(&mut map, seed);
+    fixtures::details(&mut map, a);
     interior::add_interiors(&mut map, seed);
+    map.place_on_terrain();
+    steps::add_steps(&mut map);
+    features::ensure_entrances(&mut map, seed);
+    furnishing::furnish(&mut map, seed, surveyed_lots(a));
     map.spawn = open_ground_spawn(&map);
     map.validate().map_err(|e| Error::Invalid(format!("{e:?}")))?;
     Ok(map)
 }
 
-/// How many of a gamified map's lots are surveyed parcels (they come first): the rest were estimated.
 pub fn surveyed_lots(a: &area::Area) -> usize {
     a.properties.iter().filter(|p| p.lot.surveyed).count()
 }
 
-/// The hand-made test map, with its interiors.
 pub fn test_map(seed: u64) -> MapData {
     let mut m = sim::map::test_map();
     interior::add_interiors(&mut m, seed);
     m
 }
 
-/// Where a new animal starts: the walkable spot nearest the centre of the map that lies in the largest
-/// connected stretch of open ground. The centre itself can be a walled-in courtyard (the Berlin extract's was:
-/// 344 free square metres, no water or food within reach, so every run died of thirst), or a pocket cut off
-/// from most of the neighbourhood by buildings and water.
 pub fn open_ground_spawn(map: &MapData) -> Vec2 {
     let mut m = map.clone();
     m.build_index();

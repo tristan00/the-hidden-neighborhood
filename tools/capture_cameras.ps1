@@ -1,9 +1,3 @@
-# Camera-mode and map audit: for each place, build the sandbox map for the menu's box round it, run a scripted route
-# and cycle third person -> first person -> free camera, taking a picture in each, at several times of day. Also one
-# overhead picture at noon. The script clock is fixed-step, so every hour shows the animal at the same instants.
-# Usage: pwsh tools/capture_cameras.ps1 [-Places hacienda,weston] [-Hours 7,12,19.5,23] [-Out docs/sandbox/audit-ca]
-# Writes OUT/<place>/<hour>-<NN>-<mode>.png, OUT/<place>/overhead.png and OUT/<place>/run-<hour>.txt (the run's log).
-# Routes are map metres from the SW corner of the 800 m box (see tools/route_grid.py to pick them).
 param(
     [string[]]$Places = @(),
     [string[]]$Hours = @("7", "12", "19.5", "23"),
@@ -12,7 +6,6 @@ param(
     [string]$Style = "",
     [string]$Cache = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "cache"),
     [string]$Exe = "target/release/urban_life.exe",
-    # Only the noon overhead picture (no route runs).
     [switch]$OverheadOnly
 )
 $all = [ordered]@{
@@ -25,7 +18,6 @@ $all = [ordered]@{
 $Places = @($Places | ForEach-Object { $_ -split "," } | Where-Object { $_ })
 $Hours = @($Hours | ForEach-Object { $_ -split "," } | Where-Object { $_ })
 if ($Places.Count -eq 0) { $Places = @($all.Keys) }
-# Picture times on the script clock and the camera for each: third, first, free, round and round.
 $times = @(5, 12, 19, 26, 33, 40, 47, 54, 61)
 $modes = @("third", "first", "free")
 function Get-Bbox($lat, $lon, $size) {
@@ -53,8 +45,6 @@ foreach ($p in $Places) {
         & $Exe @argv 2>&1 | Out-File -Encoding utf8 "$dir/run-$h.txt"
         Write-Host ("{0} hour {1}: {2:N0} s" -f $p, $h, $sw.Elapsed.TotalSeconds)
     }
-    # Straight down at noon, 90 m up (above about 100 m the overhead view renders only sky; see the audit README), over the route's first point (the address itself can be inside a house, and an
-    # animal started indoors keeps the camera in the room).
     $first = ($pl.route -split " ")[0].TrimEnd("r")
     Set-Content -Encoding ascii "$dir/overhead-at.txt" $first
     $argv = $common + @("--hour", "12", "--at", $first, "--overhead", "--cam-distance", "90", "--shot", "$dir/overhead.png@6", "--quit-after", "7")

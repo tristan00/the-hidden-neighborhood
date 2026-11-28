@@ -1,5 +1,3 @@
-//! Overpass fetch with a disk cache. HTTP is done by the system `curl` binary so the crate
-//! stays dependency-free. One request per place: a cached file is always reused.
 
 use crate::build::Projection;
 use std::path::{Path, PathBuf};
@@ -12,7 +10,6 @@ pub const SERVERS: &[&str] = &[
 ];
 pub const USER_AGENT: &str = "urban-life-mapgen/0.1";
 
-/// The Overpass QL query for a bounding box (south, west, north, east) in degrees.
 pub fn query_bbox((s, w, n, e): (f64, f64, f64, f64)) -> String {
     let bb = format!("{s:.6},{w:.6},{n:.6},{e:.6}");
     format!(
@@ -31,12 +28,7 @@ relation[\"leisure\"~\"park|garden|common\"]({bb}););out geom;"
     )
 }
 
-/// As [`cache_path`] for a square of `size` metres a side (the file name ends in the size).
 pub fn cache_path_sized(cache_dir: &Path, lat: f64, lon: f64, size: f64) -> PathBuf {
-    // `overpass4_`: the answer carries relation members (`out geom`; `out geom tags` drops them, so every multipolygon
-    // forest, park and building came without an outline: Duesseldorf audit) and land use (2026-11). Answers cached
-    // before lack them, so the live cache fetches again. A frozen extract elsewhere (test fixtures, bundled places)
-    // keeps its older file.
     let name = |v: &str| cache_dir.join(format!("{v}_{lat:.4}_{lon:.4}_{}.json", size.round() as u32));
     let v4 = name("overpass4");
     let live = cache_dir.file_name().is_some_and(|n| n == "cache");
@@ -52,29 +44,38 @@ fn looks_like_overpass_json(s: &str) -> bool {
     s.trim_start().starts_with('{') && s.contains("\"elements\"")
 }
 
-/// As [`fetch_cached`] for a square of `size` metres a side. Order: the exact cache file, then any saved
-/// area extract ([`area_cache_path`]) that covers the square, then the network.
 pub fn fetch_cached_sized(lat: f64, lon: f64, size: f64, cache_dir: &Path) -> Result<String, String> {
     let path = cache_path_sized(cache_dir, lat, lon, size);
+    let bbox = Projection::with_size(lat, lon, size).bbox();
     if let Ok(text) = std::fs::read_to_string(&path) {
+        let text = text.trim_start_matches('\u{feff}').to_string();
         if looks_like_overpass_json(&text) {
+            if text.contains("converted by mapgen::osmxml") && cache_dir.file_name().is_some_and(|n| n == "cache") {
+                let archive = path.with_extension("legacy-osmxml.json");
+                let archived = archive.exists() || std::fs::copy(&path, &archive).is_ok();
+                match osm_api_map(bbox) {
+                    Ok(fresh) => {
+                        if archived { cache_response(cache_dir, &path, &fresh); }
+                        eprintln!("area_describer: refreshed obsolete OSM XML conversion from source API");
+                        return Ok(fresh);
+                    }
+                    Err(e) => eprintln!("area_describer: OSM conversion refresh: {e}; retaining available legacy observations"),
+                }
+            }
             return Ok(text);
         }
     }
-    let bbox = Projection::with_size(lat, lon, size).bbox();
     if let Some(text) = covering_extract(cache_dir, bbox) {
         return Ok(text);
     }
     download(bbox, &path, cache_dir)
 }
 
-/// The bounding box in an `overpass4_area_S_W_N_E.json` file name.
 fn parse_area_name(name: &str) -> Option<(f64, f64, f64, f64)> {
     let v: Vec<f64> = name.strip_prefix("overpass4_area_")?.strip_suffix(".json")?.split('_').map(|p| p.parse().ok()).collect::<Option<_>>()?;
     (v.len() == 4).then(|| (v[0], v[1], v[2], v[3]))
 }
 
-/// A saved area extract in `cache_dir` that contains `bbox` (to within a metre), if any.
 pub fn covering_extract(cache_dir: &Path, bbox: (f64, f64, f64, f64)) -> Option<String> {
     const SLACK: f64 = 1e-5;
     let mut names: Vec<_> = std::fs::read_dir(cache_dir).ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
@@ -92,17 +93,21 @@ pub fn covering_extract(cache_dir: &Path, bbox: (f64, f64, f64, f64)) -> Option<
     None
 }
 
-/// Ask Overpass (three servers, then the OSM API) for `bbox` and save the answer at `path`.
 fn download(bbox: (f64, f64, f64, f64), path: &Path, cache_dir: &Path) -> Result<String, String> {
-    let text = download_text(bbox)?;
-    std::fs::create_dir_all(cache_dir).map_err(|e| e.to_string())?;
-    std::fs::write(path, &text).map_err(|e| e.to_string())?;
+    let (text, complete) = download_text(bbox, download_one)?;
+    if complete {
+        cache_response(cache_dir, path, &text);
+    }
     Ok(text)
 }
 
-/// The Overpass answer for `bbox`. A box much larger than the usual 800 m is asked for in pieces of
-/// about 600 m (the public servers time out on one big query) and the pieces are merged.
-fn download_text(bbox: (f64, f64, f64, f64)) -> Result<String, String> {
+fn cache_response(cache_dir: &Path, path: &Path, text: &str) {
+    if let Err(e) = std::fs::create_dir_all(cache_dir).and_then(|_| std::fs::write(path, text)) {
+        eprintln!("area_describer: cannot cache {}: {e}; using downloaded data", path.display());
+    }
+}
+
+fn download_text(bbox: (f64, f64, f64, f64), mut fetch: impl FnMut((f64, f64, f64, f64)) -> Result<String, String>) -> Result<(String, bool), String> {
     let (s, w, n, e) = bbox;
     let metres = (n - s) * 111_195.0;
     let cells = ((metres / 650.0).ceil() as usize).max(1);
@@ -112,15 +117,43 @@ fn download_text(bbox: (f64, f64, f64, f64)) -> Result<String, String> {
         for r in 0..cells {
             for c in 0..cells {
                 let b = (s + dlat * r as f64, w + dlon * c as f64, s + dlat * (r + 1) as f64, w + dlon * (c + 1) as f64);
-                parts.push(download_one(b)?);
+                match fetch(b) {
+                    Ok(text) => parts.push(text),
+                    Err(e) => eprintln!("area_describer: OSM tile {b:?}: {e}; keeping other tiles"),
+                }
             }
         }
-        return Ok(merge_overpass(&parts));
+        return if parts.is_empty() { Err("all OSM tiles failed".into()) } else { Ok((merge_overpass(&parts), parts.len() == cells * cells)) };
     }
-    download_one(bbox)
+    fetch(bbox).map(|text| (text, true))
 }
 
-/// Join several Overpass JSON answers into one, keeping each element (by type and id) once.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_tile_keeps_successes_and_attempts_remaining_tiles() {
+        let mut calls = 0;
+        let (text, complete) = download_text((51.0, 0.0, 51.0072, 0.01), |_| {
+            calls += 1;
+            if calls == 2 {
+                Err("timeout".into())
+            } else {
+                Ok(format!(r#"{{"elements":[{{"type":"node","id":{calls},"lat":51.0,"lon":0.0,"tags":{{"natural":"tree"}}}}]}}"#))
+            }
+        }).unwrap();
+        assert_eq!(calls, 4);
+        assert!(!complete);
+        assert_eq!(crate::osm::parse(&text).unwrap().nodes.iter().map(|n| n.id).collect::<Vec<_>>(), vec![1, 3, 4]);
+    }
+
+    #[test]
+    fn all_failed_tiles_do_not_become_a_successful_empty_download() {
+        assert!(download_text((51.0, 0.0, 51.0072, 0.01), |_| Err("timeout".into())).is_err());
+    }
+}
+
 pub fn merge_overpass(parts: &[String]) -> String {
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
@@ -133,7 +166,7 @@ pub fn merge_overpass(parts: &[String]) -> String {
             if in_str {
                 match (esc, b) {
                     (true, _) => esc = false,
-                    (false, 0x5c) => esc = true, // backslash
+                    (false, 0x5c) => esc = true,
                     (false, b'"') => in_str = false,
                     _ => {}
                 }
@@ -151,7 +184,6 @@ pub fn merge_overpass(parts: &[String]) -> String {
                     depth -= 1;
                     if depth == 0 {
                         let el = &text[start..=i];
-                        // identity: everything up to the end of the "id" value
                         let key = el.find("\"id\"").map_or(el, |k| &el[..el[k..].find(',').map_or(el.len(), |c| k + c)]);
                         if seen.insert(key.to_string()) {
                             out.push(el.to_string());
@@ -166,7 +198,6 @@ pub fn merge_overpass(parts: &[String]) -> String {
     format!("{{\"version\":0.6,\"generator\":\"merged Overpass answers\",\"elements\":[{}]}}", out.join(","))
 }
 
-/// Run any Overpass QL query against the public servers in turn; the answer if one gives valid JSON.
 pub fn overpass(q: &str) -> Result<String, String> {
     let mut errors = Vec::new();
     for server in SERVERS {
@@ -185,25 +216,29 @@ pub fn overpass(q: &str) -> Result<String, String> {
     Err(errors.join("; "))
 }
 
-/// The Overpass QL query for the traffic-control points of a bounding box: stop and give-way signs, traffic signals
-/// and crossings (nodes only; the place's main extract has the ways and not these).
 pub fn query_signage((s, w, n, e): (f64, f64, f64, f64)) -> String {
     let bb = format!("{s:.6},{w:.6},{n:.6},{e:.6}");
-    format!("[out:json][timeout:60];node[\"highway\"~\"^(stop|give_way|traffic_signals|crossing)$\"]({bb});out;")
+    format!("[out:json][timeout:60];(node[\"highway\"~\"^(stop|give_way|traffic_signals|crossing|street_lamp)$\"]({bb});node[\"traffic_sign\"]({bb});node[\"power\"=\"pole\"]({bb});node[\"emergency\"=\"fire_hydrant\"]({bb}););out;")
 }
 
-/// The traffic-control points of the square of `size` metres centred on (lat, lon): from the cache, else Overpass
-/// (saved as `signage1_LAT_LON_SIZE.json`).
 pub fn fetch_signage_cached(lat: f64, lon: f64, size: f64, cache_dir: &Path) -> Result<String, String> {
-    let path = cache_dir.join(format!("signage1_{lat:.4}_{lon:.4}_{}.json", size.round() as u32));
+    let path = cache_dir.join(format!("signage2_{lat:.4}_{lon:.4}_{}.json", size.round() as u32));
     if let Ok(text) = std::fs::read_to_string(&path) {
         if looks_like_overpass_json(&text) {
             return Ok(text);
         }
     }
-    let text = overpass(&query_signage(Projection::with_size(lat, lon, size).bbox()))?;
-    std::fs::create_dir_all(cache_dir).map_err(|e| e.to_string())?;
-    std::fs::write(&path, &text).map_err(|e| e.to_string())?;
+    let bbox = Projection::with_size(lat, lon, size).bbox();
+    let (s, w, n, e) = bbox;
+    let url = format!("https://api.openstreetmap.org/api/0.6/map?bbox={w:.6},{s:.6},{e:.6},{n:.6}");
+    let text = match crate::net::get(&url, 45).and_then(|b| crate::osmxml::to_poi_json(&String::from_utf8_lossy(&b))) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("area_describer: OSM fixture map query: {error}");
+            overpass(&query_signage(bbox))?
+        }
+    };
+    cache_response(cache_dir, &path, &text);
     Ok(text)
 }
 
@@ -223,19 +258,15 @@ fn download_one(bbox: (f64, f64, f64, f64)) -> Result<String, String> {
         }
         errors.push(format!("{server}: {}", out.status));
     }
-    // Fallback: the OSM API map call (small bbox), converted to the same JSON shape.
-    let (s, w, n, e) = bbox;
-    let url = format!("https://api.openstreetmap.org/api/0.6/map?bbox={w:.6},{s:.6},{e:.6},{n:.6}");
-    let out = Command::new("curl")
-        .args(["-s", "-f", "-m", "120", "-A", USER_AGENT])
-        .arg(&url)
-        .output()
-        .map_err(|e| format!("cannot run curl: {e}"))?;
-    if out.status.success() {
-        if let Ok(text) = crate::osmxml::to_overpass_json(&String::from_utf8_lossy(&out.stdout)) {
-            return Ok(text);
-        }
+    match osm_api_map(bbox) {
+        Ok(text) => return Ok(text),
+        Err(e) => errors.push(format!("OSM API fallback: {e}")),
     }
-    errors.push(format!("OSM API fallback: {}", out.status));
     Err(format!("all OSM sources failed ({})", errors.join("; ")))
+}
+
+fn osm_api_map((s, w, n, e): (f64, f64, f64, f64)) -> Result<String, String> {
+    let url = format!("https://api.openstreetmap.org/api/0.6/map?bbox={w:.6},{s:.6},{e:.6},{n:.6}");
+    let bytes = crate::net::get(&url, 45)?;
+    crate::osmxml::to_overpass_json(&String::from_utf8_lossy(&bytes))
 }

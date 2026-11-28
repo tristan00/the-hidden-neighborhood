@@ -1,10 +1,8 @@
-//! Overpass JSON (`out geom`) -> plain ways and multipolygon relations.
 
 use crate::json::{self, Json};
 use std::collections::BTreeMap;
 
 pub type Tags = BTreeMap<String, String>;
-/// (lat, lon) in degrees.
 pub type LatLon = (f64, f64);
 
 #[derive(Clone, Debug)]
@@ -18,13 +16,10 @@ pub struct OsmWay {
 pub struct OsmRelation {
     pub id: i64,
     pub tags: Tags,
-    /// Outer member ways, in member order (not yet joined into rings).
     pub outers: Vec<Vec<LatLon>>,
-    /// Number of inner-role members (holes are not representable in `Scene`).
     pub inner_count: usize,
 }
 
-/// A tagged node (trees, gates, ...).
 #[derive(Clone, Debug)]
 pub struct OsmNode {
     pub id: i64,
@@ -105,7 +100,6 @@ pub fn parse(text: &str) -> Result<Osm, String> {
     Ok(osm)
 }
 
-/// Join open way fragments into closed rings by matching endpoints. Unclosable pieces are dropped.
 pub fn assemble_rings(parts: &[Vec<LatLon>]) -> Vec<Vec<LatLon>> {
     let mut rest: Vec<Vec<LatLon>> = parts.to_vec();
     let mut rings = Vec::new();
@@ -126,7 +120,7 @@ pub fn assemble_rings(parts: &[Vec<LatLon>]) -> Vec<Vec<LatLon>> {
                     }
                     cur.extend(p.into_iter().skip(1));
                 }
-                None => break, // cannot close
+                None => break,
             }
         }
     }

@@ -1,23 +1,13 @@
-//! Fetch every source that covers a map square, each on its own: a source that does not cover the place, or fails,
-//! only leaves its part to generation. Nothing depends on anything else being there (in particular the photo and the
-//! elevation data do not need lot lines). [`gather`] returns the data plus one [`Note`] per source saying what it
-//! gave or why it gave nothing; `area_describer sources LAT LON` prints them.
 
 use crate::{aerial, atp, brands, build, fetch, lidar, ortho, overture, parcels, Error, Sources};
 use std::path::Path;
 
-/// What a source is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// Buildings, streets, water, mapped fences and trees (OSM).
     Map,
-    /// Lot lines (cadastre, tax parcels).
     Lots,
-    /// An aerial photo of the square.
     Imagery,
-    /// Heights: a LiDAR point cloud or a surface + terrain model.
     Elevation,
-    /// Shops, food and brands.
     Places,
 }
 
@@ -33,18 +23,14 @@ impl Kind {
     }
 }
 
-/// One source's outcome for a square.
 #[derive(Clone, Debug)]
 pub struct Note {
     pub kind: Kind,
     pub source: String,
-    /// It gave data.
     pub ok: bool,
-    /// What it gave (counts, resolution, date) or why it gave nothing.
     pub detail: String,
 }
 
-/// Everything fetched for a square.
 pub struct Gathered {
     pub lat: f64,
     pub lon: f64,
@@ -58,10 +44,12 @@ pub struct Gathered {
     pub buildings: Option<Vec<overture::Footprint>>,
     pub street_points: Option<Vec<(crate::scene::PropKind, crate::osm::LatLon)>>,
     pub fr_buildings: Option<Vec<crate::fr_buildings::FrBuilding>>,
-    /// Switzerland's cadastral survey and building register ([`crate::swiss`]).
     pub ch: Option<crate::swiss::Registers>,
-    /// Germany's cadastre ([`crate::de`]).
     pub de: Option<crate::de::Registers>,
+    pub lod2: Option<Vec<crate::scene::Building>>,
+    pub british_buildings: Option<Vec<overture::Footprint>>,
+    pub curbs: Option<Vec<crate::curbs::Curb>>,
+    pub sidewalks: Option<Vec<crate::curbs::Curb>>,
     pub notes: Vec<Note>,
 }
 
@@ -79,10 +67,13 @@ impl Gathered {
             fr_buildings: self.fr_buildings.as_deref(),
             ch: self.ch.as_ref(),
             de: self.de.as_ref(),
+            lod2: self.lod2.as_deref(),
+            british_buildings: self.british_buildings.as_deref(),
+            curbs: self.curbs.as_deref(),
+            sidewalks: self.sidewalks.as_deref(),
         }
     }
 
-    /// The best outcome per kind: `(kind, ok, "source: detail")`.
     pub fn coverage(&self) -> Vec<(Kind, bool, String)> {
         [Kind::Map, Kind::Lots, Kind::Imagery, Kind::Elevation, Kind::Places]
             .into_iter()
@@ -108,22 +99,44 @@ impl Gathered {
     }
 }
 
-/// Fetch (or read from `cache_dir`) every source for the square of `size` metres centred on (lat, lon). Only OSM is
-/// required; every other source is tried wherever its coverage could include the place.
 pub fn gather(lat: f64, lon: f64, size: f64, cache_dir: &Path) -> Result<Gathered, Error> {
     gather_with(lat, lon, size, cache_dir, true)
 }
 
-/// As [`gather`]; `point_clouds` false skips the USGS 3DEP point cloud (minutes per square: a survey of many places
-/// takes its heights and roofs from building datasets instead). Raster surface models elsewhere are still read.
 pub fn gather_with(lat: f64, lon: f64, size: f64, cache_dir: &Path, point_clouds: bool) -> Result<Gathered, Error> {
-    let overpass = fetch::fetch_cached_sized(lat, lon, size, cache_dir).map_err(Error::Fetch)?;
-    let mut g = Gathered { lat, lon, size, overpass, parcels: None, aerial: None, fine: None, lidar: None, places: None, buildings: None, street_points: None, fr_buildings: None, ch: None, de: None, notes: Vec::new() };
-    let osm_detail = osm_counts(&g.overpass);
-    g.note(Kind::Map, "OpenStreetMap", Ok(osm_detail));
+    let overpass = fetch::fetch_cached_sized(lat, lon, size, cache_dir).and_then(|text| crate::osm::parse(&text).map(|_| text));
+    let mut g = Gathered { lat, lon, size, overpass: overpass.as_ref().cloned().unwrap_or_default(), parcels: None, aerial: None, fine: None, lidar: None, places: None, buildings: None, street_points: None, fr_buildings: None, ch: None, de: None, lod2: None, british_buildings: None, curbs: None, sidewalks: None, notes: Vec::new() };
+    if crate::bavaria::covers(lat, lon) {
+        match crate::bavaria::fetch(&build::Projection::with_size(lat, lon, size), cache_dir) {
+            Ok(v) => { g.note(Kind::Map, "Bavaria LoD2", Ok(format!("{} building models", v.len()))); g.lod2 = Some(v); }
+            Err(e) => g.note(Kind::Map, "Bavaria LoD2", Err(e)),
+        }
+    }
+    g.note(Kind::Map, "OpenStreetMap", overpass.map(|text| osm_counts(&text)));
     let proj = build::Projection::with_size(lat, lon, size);
     let sq = proj.bbox();
-    // Footprints OSM lacks (most of a suburb in some places): Overture's buildings, OSM conflated with ML footprints.
+    if crate::curbs::covers(lat, lon) {
+        match crate::curbs::fetch_cached(&proj, cache_dir, false) {
+            Ok(v) => { g.note(Kind::Map, "NYC OTI 2022 Curbs", Ok(format!("{} surveyed curb lines", v.len()))); g.curbs = Some(v); }
+            Err(e) => g.note(Kind::Map, "NYC OTI 2022 Curbs", Err(e)),
+        }
+        match crate::curbs::fetch_cached(&proj, cache_dir, true) {
+            Ok(v) => { g.note(Kind::Map, "NYC OTI 2022 Sidewalks", Ok(format!("{} surveyed pavement polygons", v.len()))); g.sidewalks = Some(v); }
+            Err(e) => g.note(Kind::Map, "NYC OTI 2022 Sidewalks", Err(e)),
+        }
+    }
+    if crate::bag3d::covers(lat, lon) {
+        match crate::bag3d::fetch(&proj, cache_dir) {
+            Ok(v) => { g.note(Kind::Map, "3DBAG LoD2", Ok(format!("{} building models", v.len()))); g.lod2 = Some(v); }
+            Err(e) => g.note(Kind::Map, "3DBAG LoD2", Err(e)),
+        }
+    }
+    if crate::os_openmap::covers(lat, lon) {
+        match crate::os_openmap::fetch(&proj, cache_dir) {
+            Ok(v) => { g.note(Kind::Map, "OS OpenMap Local", Ok(format!("{} generalised building outlines", v.len()))); g.british_buildings = Some(v); }
+            Err(e) => g.note(Kind::Map, "OS OpenMap Local", Err(e)),
+        }
+    }
     match overture::fetch_buildings(sq, cache_dir) {
         Ok(v) => {
             let ml = v.iter().filter(|f| !f.source.contains("OpenStreetMap")).count();
@@ -132,7 +145,6 @@ pub fn gather_with(lat: f64, lon: f64, size: f64, cache_dir: &Path, point_clouds
         }
         Err(e) => g.note(Kind::Map, "Overture buildings", Err(e)),
     }
-    // US: FEMA's structure footprints, for buildings neither OSM nor Overture has (added after Overture's).
     if in_us(lat, lon) {
         match crate::us_structures::fetch_cached(sq, cache_dir) {
             Ok(v) => {
@@ -143,12 +155,10 @@ pub fn gather_with(lat: f64, lon: f64, size: f64, cache_dir: &Path, point_clouds
         }
     }
 
-    // Lot lines.
     let services = parcels::providers_for(lat, lon);
     if services.is_empty() {
         g.note(Kind::Lots, "parcel services", Err("no lot-line service covers this place".into()));
     }
-    // City and county services first; the first that has parcels in the square wins.
     for p in services {
         let r = parcels::fetch_cached(p, sq, cache_dir).and_then(|t| parcels::parse(p, &t));
         match r {
@@ -167,7 +177,13 @@ pub fn gather_with(lat: f64, lon: f64, size: f64, cache_dir: &Path, point_clouds
         }
     }
 
-    // France's building register.
+    if g.parcels.is_none() && crate::ea_lidar::covers(lat, lon) {
+        match crate::hmlr::fetch(&proj, cache_dir) {
+            Ok(v) => { g.note(Kind::Lots, "HMLR INSPIRE freehold index", Ok(format!("{} indicative polygons, not surveyed physical boundaries", v.len()))); g.parcels = Some(v); }
+            Err(e) => g.note(Kind::Lots, "HMLR INSPIRE freehold index", Err(e)),
+        }
+    }
+
     if crate::fr_buildings::covers(lat, lon) {
         match crate::fr_buildings::fetch_cached(sq, cache_dir) {
             Ok(v) => {
@@ -178,7 +194,6 @@ pub fn gather_with(lat: f64, lon: f64, size: f64, cache_dir: &Path, point_clouds
         }
     }
 
-    // Switzerland's cadastral survey (buildings, pools, shelters) and building register.
     if crate::swiss::covers(lat, lon) {
         match crate::swiss::fetch_registers(sq, cache_dir) {
             Ok(r) => {
@@ -189,8 +204,6 @@ pub fn gather_with(lat: f64, lon: f64, size: f64, cache_dir: &Path, point_clouds
         }
     }
 
-    // Germany: the state's cadastre (ALKIS vereinfacht): parcels where no parcel service had them, building functions,
-    // land use.
     if let Some(st) = crate::de::state_at(lat, lon) {
         match crate::de::fetch_registers(st, sq, cache_dir) {
             Ok(r) if !r.buildings.is_empty() || !r.parcels.is_empty() => {
@@ -206,7 +219,6 @@ pub fn gather_with(lat: f64, lon: f64, size: f64, cache_dir: &Path, point_clouds
         }
     }
 
-    // Street lights and hydrants the city records.
     for l in crate::city_points::layers_for(lat, lon) {
         match crate::city_points::fetch_cached(l, sq, cache_dir) {
             Ok(v) => {
@@ -217,13 +229,17 @@ pub fn gather_with(lat: f64, lon: f64, size: f64, cache_dir: &Path, point_clouds
         }
     }
 
-    // Aerial photos. NAIP and 3DEP cover the US only: elsewhere no request is made (and offline fixtures stay offline).
     let in_us = in_us(lat, lon);
     let photo = if in_us { aerial::fetch_cached(sq, size, cache_dir) } else { Err("NAIP covers the US only".into()) };
     g.note(Kind::Imagery, "NAIP", photo.as_ref().map(|a| format!("{} at {:.2} m/px{}", a.date, a.m_per_px(), if a.has_nir() { ", with near-infrared" } else { "" })).map_err(|e| e.clone()));
     g.aerial = photo.ok();
+    if g.aerial.is_none() && crate::ea_lidar::covers(lat, lon) {
+        match crate::ea_aerial::fetch_cached(sq, &proj, cache_dir) {
+            Ok(a) => { g.note(Kind::Imagery, "Environment Agency Vertical Aerial Photography", Ok(format!("{} at {:.2} m/px, RGB only", a.date, a.m_per_px()))); g.aerial = Some(a); }
+            Err(e) => g.note(Kind::Imagery, "Environment Agency Vertical Aerial Photography", Err(e)),
+        }
+    }
     if g.aerial.is_none() {
-        // Outside NAIP: national, state or city orthophotos (`imagery.rs`).
         match crate::imagery::fetch_any(lat, lon, sq, size, cache_dir) {
             Ok((mut a, p)) => {
                 if p.name.starts_with("SWISSIMAGE") {
@@ -252,7 +268,6 @@ pub fn gather_with(lat: f64, lon: f64, size: f64, cache_dir: &Path, point_clouds
         g.fine = fine.ok();
     }
 
-    // Elevation.
     let cloud = if !point_clouds {
         Err("skipped (survey without point clouds)".into())
     } else if in_us {
@@ -263,6 +278,8 @@ pub fn gather_with(lat: f64, lon: f64, size: f64, cache_dir: &Path, point_clouds
         crate::swiss::fetch_cached(sq, &proj, cache_dir)
     } else if let Some(st) = crate::de::state_at(lat, lon).filter(|s| s.lidar_tile.is_some()) {
         crate::de::fetch_cached(st, sq, &proj, cache_dir)
+    } else if crate::ea_lidar::covers(lat, lon) {
+        crate::ea_lidar::fetch_cached(sq, &proj, cache_dir)
     } else {
         Err("no national point cloud is read here (3DEP in the US, IGN LiDAR HD in France, swissSURFACE3D in Switzerland)".into())
     };
@@ -274,14 +291,21 @@ pub fn gather_with(lat: f64, lon: f64, size: f64, cache_dir: &Path, point_clouds
             "swissSURFACE3D"
         } else if crate::de::state_at(lat, lon).is_some_and(|s| s.lidar_tile.is_some()) {
             "3D-Messdaten (Geobasis NRW)"
+        } else if crate::ea_lidar::covers(lat, lon) {
+            "Environment Agency National LIDAR Programme"
         } else {
             "USGS 3DEP LiDAR"
         },
         cloud.as_ref().map(|c| format!("{} ({}), {} points kept of {}", c.work_unit, c.year, c.points.len(), c.raw_points)).map_err(|e| e.clone()),
     );
     g.lidar = cloud.ok();
+    if g.lidar.is_none() && crate::bavaria::covers(lat, lon) {
+        match crate::bavaria::elevation(&proj, cache_dir) {
+            Ok(c) => { g.note(Kind::Elevation, "Bavaria DOM20/DGM1", Ok(format!("{} samples", c.points.len()))); g.lidar = Some(c); }
+            Err(e) => g.note(Kind::Elevation, "Bavaria DOM20/DGM1", Err(e)),
+        }
+    }
     if g.lidar.is_none() && (point_clouds || !in_us) {
-        // Outside 3DEP: a national or state surface + terrain model, read as a cloud (`elevation.rs`).
         match crate::elevation::fetch_cloud(lat, lon, &proj, cache_dir) {
             Ok((c, p)) => {
                 g.note(Kind::Elevation, p.name, Ok(format!("surface + terrain rasters ({} m cells, {}), {} points", p.cell_m, p.year, c.points.len())));
@@ -291,7 +315,6 @@ pub fn gather_with(lat: f64, lon: f64, size: f64, cache_dir: &Path, point_clouds
         }
     }
 
-    // Shops and brands: OSM, then the chain databases.
     let mut places = match brands::fetch_pois_cached(sq, cache_dir).and_then(|t| brands::parse_pois(&t)) {
         Ok(p) => {
             g.note(Kind::Places, "OSM shops and amenities", Ok(format!("{} places", p.len())));
@@ -316,15 +339,24 @@ pub fn gather_with(lat: f64, lon: f64, size: f64, cache_dir: &Path, point_clouds
     Ok(g)
 }
 
-/// The contiguous US, Alaska, Hawaii and Puerto Rico (NAIP and 3DEP coverage, coarsely).
 pub fn in_us(lat: f64, lon: f64) -> bool {
     let boxes = [(24.4, -125.0, 49.4, -66.9), (51.0, -170.0, 71.5, -129.9), (18.8, -160.3, 22.3, -154.7), (17.8, -67.4, 18.6, -65.2)];
-    // The Canadian side of the 49th parallel east of the Great Lakes dips below 49.4: those boxes overlap Canada, and
-    // a request there just comes back empty.
-    boxes.iter().any(|&(s, w, n, e)| (s..=n).contains(&lat) && (w..=e).contains(&lon))
+    boxes.iter().any(|&(s, w, n, e)| (s..=n).contains(&lat) && (w..=e).contains(&lon)) && !in_canada_by_us(lat, lon)
 }
 
-/// A quick count of what the OSM answer holds that the map uses.
+pub fn in_canada_by_us(lat: f64, lon: f64) -> bool {
+    let between = |a: f64, b: f64| (a..b).contains(&lon);
+    (between(-125.0, -95.15) && lat > 49.0)
+        || (between(-95.15, -89.5) && lat > 48.0 + (-89.5 - lon) / 5.65)
+        || (between(-89.5, -84.5) && lat > 48.0)
+        || (between(-84.5, -82.4) && lat > 46.3)
+        || (between(-82.4, -79.8) && lat > 42.3)
+        || (between(-79.8, -79.05) && lat > 43.0)
+        || (between(-79.05, -76.5) && lat > 43.6)
+        || (between(-76.5, -74.7) && lat > 44.1 + (lon + 76.5) * 0.5)
+        || (between(-74.7, -71.5) && lat > 45.01)
+}
+
 fn osm_counts(text: &str) -> String {
     let c = |needle: &str| text.matches(needle).count();
     format!(

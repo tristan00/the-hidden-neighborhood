@@ -1,7 +1,3 @@
-//! France's building register (IGN BD TOPO, keyless WFS): per building its use, storeys, wall material and roof
-//! material. Applied to the map's footprints by position: walls and roofs as recorded instead of a regional guess,
-//! storeys where nothing measured them, and which parcels hold a home (a lot with no residential building is a
-//! building site, a yard or a hall, not a garden).
 
 use crate::build::Projection;
 use crate::json::{self, Json};
@@ -13,14 +9,10 @@ use std::path::Path;
 #[derive(Clone, Debug, PartialEq)]
 pub struct FrBuilding {
     pub ring: Vec<LatLon>,
-    /// `usage_1`: "Résidentiel", "Industriel", "Commercial et services", "Agricole", "Religieux", "Sportif",
-    /// "Annexe", "Indifférencié".
     pub usage: String,
     pub storeys: Option<u8>,
     pub wall: Option<WallKind>,
-    /// Some(true) tile, Some(false) slate, metal or a flat roof.
     pub tile_roof: Option<bool>,
-    /// Zinc or sheet metal.
     pub metal_roof: bool,
 }
 
@@ -28,7 +20,6 @@ pub fn covers(lat: f64, lon: f64) -> bool {
     (41.3..51.1).contains(&lat) && (-5.2..9.6).contains(&lon) && !crate::swiss::covers(lat, lon)
 }
 
-/// BD TOPO's material code: two digits, the first the main material (0 unknown).
 fn first_digit(code: &str) -> Option<u32> {
     code.chars().filter_map(|c| c.to_digit(10)).find(|d| *d != 0)
 }
@@ -46,7 +37,6 @@ pub fn fetch_cached((s, w, n, e): (f64, f64, f64, f64), cache_dir: &Path) -> Res
     for f in feats {
         let Some(g) = f.get("geometry") else { continue };
         let coords = g.get("coordinates").and_then(Json::as_arr);
-        // MultiPolygon: the first polygon's outer ring; Polygon: its outer ring.
         let ring = match g.get("type").and_then(Json::as_str) {
             Some("MultiPolygon") => coords.and_then(|c| c.first()).and_then(Json::as_arr).and_then(|p| p.first()).and_then(Json::as_arr),
             Some("Polygon") => coords.and_then(|c| c.first()).and_then(Json::as_arr),
@@ -67,7 +57,7 @@ pub fn fetch_cached((s, w, n, e): (f64, f64, f64, f64), cache_dir: &Path) -> Res
         let s = |k: &str| p.and_then(|p| p.get(k)).and_then(Json::as_str).unwrap_or("").to_string();
         let wall = first_digit(&s("materiaux_des_murs")).and_then(|d| match d {
             1 | 2 => Some(WallKind::Stone),
-            3 | 5 => Some(WallKind::Plaster), // concrete and block houses are rendered
+            3 | 5 => Some(WallKind::Plaster),
             4 => Some(WallKind::Brick),
             6 => Some(WallKind::Wood),
             _ => None,
@@ -93,8 +83,6 @@ fn centroid(p: &[Vec2]) -> Vec2 {
     Vec2::new(p.iter().map(|q| q.x).sum::<f32>() / k, p.iter().map(|q| q.y).sum::<f32>() / k)
 }
 
-/// Apply the register to the map's buildings (each takes the register building its centroid falls in) and, where
-/// `lots_from` lots are parcels, mark a parcel with no residential register building as not a home's lot.
 pub fn apply(m: &mut Scene, fr: &[FrBuilding], proj: &Projection, lots_from: usize) {
     let rings: Vec<Vec<Vec2>> = fr
         .iter()
@@ -122,8 +110,8 @@ pub fn apply(m: &mut Scene, fr: &[FrBuilding], proj: &Projection, lots_from: usi
         }
         if let Some(st) = f.storeys {
             b.storeys = st;
+            b.observed_storeys = Some(st as f32);
         }
-        // A hall or shop the import took for a house.
         if matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) && matches!(f.usage.as_str(), "Industriel" | "Commercial et services" | "Agricole" | "Religieux" | "Sportif") {
             b.kind = BuildingKind::Other;
         }

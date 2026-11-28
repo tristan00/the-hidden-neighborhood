@@ -1,18 +1,3 @@
-"""Second check on detector pools: is the box really water at ground level?
-
-OWLv2's pool boxes are right 85 % of the time in Tournefeuille (a summer photo full of pools) but in Uster's winter
-photo only 29 % of its confident boxes are AV pools, and in Houten and Hiltrup (few pools) most are ponds, blue
-tarps, trampolines and cars. Water has a signature that does not depend on the region:
-  - lidar: water returns few points (laser light is absorbed or reflected away), so the box is a hole in the cloud,
-    or delivered as class 9;
-  - height: a pool's surface sits at ground level (an above-ground pool about 1 m up), never 2-4 m like a roof;
-  - photo: blue or cyan, dark in near-infrared.
-A classifier on those features plus the detector scores, trained on the places whose sources map every pool (Swiss
-AV, Tournefeuille's OSM pools), scored on the other place (never seen), decides which boxes become pools in fuse.py.
-
-python tools/property/pools.py features   places/<id>/pool_feats.pkl
-python tools/property/pools.py train      runs/pools_v1/model.pkl
-"""
 
 import argparse
 import json
@@ -25,10 +10,10 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import DATA, EVAL, PX, RES, SIZE, places  # noqa: E402
+from common import DATA, EVAL, PX, RES, SIZE, places
 
 RUN = DATA / "runs" / "pools_v1"
-COMPLETE = {"uster_ch", "tournefeuille_fr"}  # sources that map (nearly) every pool
+COMPLETE = {"uster_ch", "tournefeuille_fr"}
 PF = ["owl", "rclip", "area", "aspect", "blue", "sat", "bright", "nir", "ndvi", "nd50", "nd90", "ring_nd50", "dens_ratio",
       "water_cls", "low_share", "in_building"]
 
@@ -41,7 +26,7 @@ def box_feats(d, ph, nd, tb, cl, nir_ok):
     x0, y0, x1, y1 = d["box"]
     w, h = x1 - x0, y1 - y0
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-    ix0, iy0, ix1, iy1 = cx - 0.3 * w, cy - 0.3 * h, cx + 0.3 * w, cy + 0.3 * h  # inner 60 %
+    ix0, iy0, ix1, iy1 = cx - 0.3 * w, cy - 0.3 * h, cx + 0.3 * w, cy + 0.3 * h
     rs, cs = _px(ix0, iy0, ix1, iy1)
     P = np.asarray(ph[rs, cs], np.float32).reshape(-1, 4)
     if len(P) == 0:
@@ -95,7 +80,7 @@ def features(only=None):
             f["match"] = bool(t is not None and any(pools[j].intersects(g) for j in t.query(g)))
             f["box"] = d["box"]
             rows.append(f)
-        if p.id in EVAL and rows and (RUN / "model.pkl").exists():  # a novel place: score with the trained verifier
+        if p.id in EVAL and rows and (RUN / "model.pkl").exists():
             m = pickle.load(open(RUN / "model.pkl", "rb"))
             X = np.nan_to_num(np.array([[r[k] for k in m["feats"]] for r in rows], np.float32), nan=-1.0)
             for r, q in zip(rows, m["model"].predict_proba(X)[:, 1]):
@@ -109,7 +94,7 @@ def train():
 
     data = {p.id: pickle.load(open(p.dir / "pool_feats.pkl", "rb")) for p in places() if (p.dir / "pool_feats.pkl").exists()}
     RUN.mkdir(parents=True, exist_ok=True)
-    X_ = lambda rows: np.nan_to_num(np.array([[r[k] for k in PF] for r in rows], np.float32), nan=-1.0)  # noqa: E731  (no NIR in Uster)
+    X_ = lambda rows: np.nan_to_num(np.array([[r[k] for k in PF] for r in rows], np.float32), nan=-1.0)
 
     def fit(ids):
         rows = [r for pid in ids for r in data[pid]]

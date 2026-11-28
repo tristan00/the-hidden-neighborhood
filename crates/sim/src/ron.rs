@@ -1,9 +1,3 @@
-//! Minimal parser for the RON subset used by `assets/data/*.ron`.
-//!
-//! Supported: `Name(field: value, ..)` and `(field: value, ..)` structs, `(a, b)` tuples,
-//! `[..]` lists, `"strings"` (with `\" \\ \n` escapes), numbers, bare identifiers
-//! (unit enum variants, `true`/`false`), `//` and `/* */` comments, trailing commas.
-//! Sim has no dependencies and does no file IO, so callers pass the text in.
 
 use std::fmt;
 
@@ -14,7 +8,6 @@ pub enum Value {
     Ident(String),
     List(Vec<Value>),
     Tuple(Vec<Value>),
-    /// Struct with optional type name; fields keep file order.
     Struct(Option<String>, Vec<(String, Value)>),
 }
 
@@ -168,9 +161,8 @@ impl Parser<'_> {
         String::from_utf8(out).map(Value::Str).map_err(|_| self.err("invalid utf-8 in string"))
     }
     fn paren(&mut self, name: Option<String>) -> Result<Value, RonError> {
-        self.i += 1; // '('
+        self.i += 1;
         self.ws()?;
-        // Struct if the first token is `ident :`.
         let save = (self.i, self.line);
         let is_struct = if self.peek().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') {
             self.ident();

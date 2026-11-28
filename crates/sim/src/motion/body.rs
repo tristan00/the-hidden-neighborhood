@@ -1,36 +1,22 @@
-//! The movement controller: [`step_body`] moves one animal for one frame. Walking, sneaking and squeezing
-//! through holes, running along fence tops, climbing, and jumping (gaps between roofs, hops up ledges, falls).
-//!
-//! Heights come from [`World3D::stand_height`], which is `crate::map::surface_height` plus tree canopies and the
-//! cuts holes make in fences. Every limit comes from [`judge`], so a move the HUD says is impossible is
-//! impossible here. After every call the body is on or above its surface and outside every wall; a move that
-//! would break that is undone, never allowed.
 
 use super::judge::{best_jump, judge, Grip, LinkKind, Reason, Verdict, G, RUN_UP_M, STRETCH_RECOVER_S};
 use super::traits::Traits;
 use super::world::{nearest_on_boundary, point_in_polygon, Vec3, World3D};
 use crate::map::{FenceMaterial, Vec2};
 
-/// Longest stretch of travel handled in one sub-step, metres: less than a fence top is wide.
 pub const SUB_M: f32 = 0.04;
-/// How far from a wall, pipe, trunk or fence the animal can start a climb.
 pub const CLIMB_REACH_M: f32 = 0.4;
 pub const SNEAK_FACTOR: f32 = 0.4;
-/// Speed factor while passing through a hole.
 pub const SQUEEZE_FACTOR: f32 = 0.5;
-/// A roof gap this close to the animal is the target of its jump.
 pub const JUMP_LINK_RADIUS_M: f32 = 3.0;
 pub const MAX_DT: f32 = 1.0;
-/// A blocked step is turned by up to this many steps of this angle (about 5 degrees) each way to slide along a wall.
 const SLIDE_TURNS: u32 = 17;
 const SLIDE_TURN_STEP: f32 = 0.0873;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mode {
     Ground,
-    /// Going up a wall, pipe, trunk or fence side towards `to`.
     Climbing { to: Vec3, speed: f32, winded: bool },
-    /// In the air. `origin` is where it left the ground; `peak_z` the highest point reached.
     Airborne { vel: Vec3, origin: Vec3, peak_z: f32, winded: bool },
     Recovering { left_s: f32 },
 }
@@ -38,17 +24,14 @@ pub enum Mode {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Body {
     pub pos: Vec3,
-    /// Radians from +x.
     pub heading: f32,
     pub mode: Mode,
-    /// Metres run in a straight, level line; 3 m earns the run-up speed in a jump.
     pub run_up_m: f32,
     run_z: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Intent {
-    /// Wanted direction on the map; length 0..=1 (longer is clamped). Zero stands still.
     pub dir: Vec2,
     pub run: bool,
     pub jump: bool,
@@ -58,12 +41,10 @@ pub struct Intent {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct StepReport {
-    /// The last move's question and answer (a climb, a jump, a hole that did not fit, a hard landing).
     pub verdict: Option<(LinkKind, Verdict)>,
     pub landed: bool,
     pub mantled: bool,
     pub squeezing: bool,
-    /// Something stopped the animal this step.
     pub blocked: bool,
     pub blocked_by: Option<Reason>,
     pub moved_m: f32,
@@ -74,7 +55,6 @@ pub enum StepError {
     BadDt(f32),
     BadIntent,
     BadBody,
-    /// `Body::new` was asked to stand in a lake, off the map or on a surface the body cannot stand on.
     BadStart(Vec2),
 }
 
@@ -92,17 +72,15 @@ impl std::fmt::Display for StepError {
 impl std::error::Error for StepError {}
 
 impl Body {
-    /// A body at rest on whatever surface is at `p`.
     pub fn new(w: &World3D, t: &Traits, p: Vec2) -> Result<Body, StepError> {
         if !(p.x.is_finite() && p.y.is_finite()) {
             return Err(StepError::BadStart(p));
         }
-        // Inside a building, start on its ground floor (the first storey), not in a basement below it.
         let z0 = w
             .building_at(p)
             .and_then(|bi| w.interior(bi))
             .and_then(|it| it.levels.iter().find(|l| l.kind == crate::map::LevelKind::Storey))
-            .map_or(0.0, |l| l.floor_z);
+            .map_or_else(|| w.map().ground_height(p), |l| l.floor_z);
         let z = w.stand_height(t, p, z0);
         if !w.standable(t, p, z) || w.inside_wall(Vec3::at(p, z)) {
             return Err(StepError::BadStart(p));
@@ -123,7 +101,6 @@ fn dist(a: Vec2, b: Vec2) -> f32 {
     len(Vec2::new(a.x - b.x, a.y - b.y))
 }
 
-/// Move `b` for `dt` seconds under `intent`.
 pub fn step_body(w: &World3D, t: &Traits, b: &mut Body, intent: &Intent, dt: f32) -> Result<StepReport, StepError> {
     if !(dt.is_finite() && dt > 0.0 && dt <= MAX_DT) {
         return Err(StepError::BadDt(dt));
@@ -167,7 +144,6 @@ pub fn step_body(w: &World3D, t: &Traits, b: &mut Body, intent: &Intent, dt: f32
             }
         }
         if !b.pos.is_finite() || w.inside_wall(b.pos) {
-            // A move that breaks the rules is undone.
             *b = before;
             match &mut b.mode {
                 Mode::Climbing { .. } => b.mode = Mode::Ground,
@@ -210,11 +186,6 @@ fn ground_step(w: &World3D, t: &Traits, b: &mut Body, i: &Intent, dir: Vec2, h: 
     let unit = Vec2::new(dir.x / len(dir), dir.y / len(dir));
     b.heading = unit.y.atan2(unit.x);
     let step = Vec2::new(unit.x * speed * h, unit.y * speed * h);
-    // The step as asked; if a wall blocks it, the animal slides along the wall: the step turned away from the push
-    // by the smallest angle that is free (either side, alternating), keeping the share of it that points that way
-    // (cos of the turn). This replaces sliding along one map axis at a time, which left the animal standing still
-    // ("pinned") whenever the wall was not along an axis, or the push was within a hair of an axis: its other
-    // component, a few millionths of a metre, "moved" and ended the search.
     let mut moved = false;
     'attempts: for k in 0..=SLIDE_TURNS {
         let turn = k as f32 * SLIDE_TURN_STEP;
@@ -261,7 +232,6 @@ fn try_walk(w: &World3D, t: &Traits, b: &mut Body, delta: Vec2, unit: Vec2, spee
     }
     let dz = floor - z;
     if dz > t.step_up_m() {
-        // Too high to step: a wall, a fence, or a hole this body does not fit.
         if let Some(o) = w.opening_at(q) {
             let link = LinkKind::Squeeze { w_cm: o.width_cm(), h_cm: o.height_cm() };
             let v = judge(t, &link);
@@ -285,9 +255,6 @@ fn try_walk(w: &World3D, t: &Traits, b: &mut Body, delta: Vec2, unit: Vec2, spee
     Walk::Moved
 }
 
-/// Whether a body standing at `b` could take a step to `q` on the ground: in bounds and out of water, somewhere it
-/// can stand, not too high to step up to (a drop is a fall, which counts) and outside every wall. Used to pick a
-/// way along a wall; it does not move anything.
 pub fn can_step_to(w: &World3D, t: &Traits, b: &Body, q: Vec2) -> bool {
     if !q.x.is_finite() || !q.y.is_finite() || w.is_water_or_oob(q) {
         return false;
@@ -296,7 +263,6 @@ pub fn can_step_to(w: &World3D, t: &Traits, b: &Body, q: Vec2) -> bool {
     w.standable(t, q, floor) && floor - b.pos.z <= t.step_up_m() && !w.inside_wall(Vec3::at(q, floor))
 }
 
-/// What a climb would go up, ranked by distance.
 struct ClimbTarget {
     d: f32,
     link: LinkKind,
@@ -305,7 +271,6 @@ struct ClimbTarget {
     speed_factor: f32,
 }
 
-/// A spot on the roof of building `bi`, just inside the wall nearest `near`.
 fn roof_arrival(w: &World3D, t: &Traits, bi: u32, near: Vec2) -> Option<Vec3> {
     let poly = &w.map().buildings[bi as usize].footprint;
     let (q, _) = nearest_on_boundary(poly, near);
@@ -325,8 +290,6 @@ fn roof_arrival(w: &World3D, t: &Traits, bi: u32, near: Vec2) -> Option<Vec3> {
     (w.standable(t, c, z) && !w.inside_wall(Vec3::at(c, z))).then(|| Vec3::at(c, z))
 }
 
-/// Inside a building: up (or, sneaking or at the top, down) a shaft the body fits: a wall cavity, a pipe chase, a
-/// loft hatch, a roof vent. It stops at each level's floor height on the way, and at the roof at a vent's top.
 fn shaft_targets(w: &World3D, t: &Traits, bi: u32, p: Vec2, z: f32, down: bool, out: &mut Vec<ClimbTarget>) {
     let Some(it) = w.interior(bi) else { return };
     let b = &w.map().buildings[bi as usize];
@@ -357,7 +320,6 @@ fn shaft_targets(w: &World3D, t: &Traits, bi: u32, p: Vec2, z: f32, down: bool, 
 fn climb_targets(w: &World3D, t: &Traits, p: Vec2, z: f32, down: bool) -> Vec<ClimbTarget> {
     let mut out = Vec::new();
     if let Some(bi) = w.building_at(p) {
-        // On the roof over a vent, or anywhere inside: only shafts.
         shaft_targets(w, t, bi, p, z, down, &mut out);
         return out;
     }
@@ -389,7 +351,8 @@ fn climb_targets(w: &World3D, t: &Traits, p: Vec2, z: f32, down: bool) -> Vec<Cl
     }
     for (fi, q) in w.fences_near(p, CLIMB_REACH_M) {
         let f = w.fence(fi);
-        if z >= f.height - 0.05 {
+        let top = w.map().ground_height(q) + f.height;
+        if z >= top - 0.05 {
             continue;
         }
         let (grip, factor) = match f.material {
@@ -398,8 +361,8 @@ fn climb_targets(w: &World3D, t: &Traits, p: Vec2, z: f32, down: bool) -> Vec<Cl
             FenceMaterial::Brick | FenceMaterial::Stone => (Grip::Rough, 0.4),
         };
         let link = LinkKind::Climb { grip };
-        let verdict = judge(t, &link).worst(judge(t, &LinkKind::FenceTop { width_cm: f.top_width_cm }));
-        out.push(ClimbTarget { d: dist(p, q), link, verdict, to: Vec3::at(q, f.height), speed_factor: factor });
+        let verdict = w.fence_climb(t, f, z - w.map().ground_height(q)).worst(judge(t, &LinkKind::FenceTop { width_cm: f.top_width_cm }));
+        out.push(ClimbTarget { d: dist(p, q), link, verdict, to: Vec3::at(q, top), speed_factor: factor });
     }
     out
 }
@@ -411,7 +374,6 @@ fn try_climb(w: &World3D, t: &Traits, b: &mut Body, down: bool, rep: &mut StepRe
         rep.blocked_by = Some(Reason::NothingToClimb);
         return;
     }
-    // An allowed climb beats a nearer one that is not; then the nearest. Stable for equal distances.
     c.sort_by(|a, z| (!a.verdict.allowed()).cmp(&!z.verdict.allowed()).then(a.d.total_cmp(&z.d)));
     let pick = &c[0];
     rep.verdict = Some((pick.link, pick.verdict));
@@ -429,7 +391,6 @@ fn try_climb(w: &World3D, t: &Traits, b: &mut Body, down: bool, rep: &mut StepRe
 }
 
 fn climb_step(b: &mut Body, to: Vec3, speed: f32, winded: bool, h: f32, rep: &mut StepReport) {
-    // Up, or down a shaft.
     let down = to.z < b.pos.z;
     let z = if down { b.pos.z - speed * h } else { b.pos.z + speed * h };
     if (!down && z >= to.z) || (down && z <= to.z) {
@@ -450,8 +411,7 @@ fn launch(w: &World3D, t: &Traits, b: &mut Body, dir: Vec2, rep: &mut StepReport
     if moving {
         b.heading = unit.y.atan2(unit.x);
     }
-    // The nearest roof link ahead is the jump's target.
-    let mut target: Option<(f32, f32, f32)> = None; // (distance to take-off, gap, dz)
+    let mut target: Option<(f32, f32, f32)> = None;
     if moving {
         for l in w.links() {
             for (from, to, dz) in [(l.from, l.to, l.dz), (l.to, l.from, -l.dz)] {
@@ -483,7 +443,6 @@ fn launch(w: &World3D, t: &Traits, b: &mut Body, dir: Vec2, rep: &mut StepReport
 fn air_step(w: &World3D, t: &Traits, b: &mut Body, h: f32, rep: &mut StepReport) {
     let Mode::Airborne { mut vel, origin, mut peak_z, winded } = b.mode else { return };
     vel.z -= G * h;
-    // Paws catch a ledge within reach ahead as the body tops out or falls.
     if vel.z <= 0.3 {
         let hs = vel.x.hypot(vel.y);
         let fwd = if hs > 1e-3 { Vec2::new(vel.x / hs, vel.y / hs) } else { Vec2::new(b.heading.cos(), b.heading.sin()) };
@@ -505,7 +464,6 @@ fn air_step(w: &World3D, t: &Traits, b: &mut Body, h: f32, rep: &mut StepReport)
     }
     let mut next = Vec3::new(b.pos.x + vel.x * h, b.pos.y + vel.y * h, b.pos.z);
     if w.inside_wall(next) {
-        // Hit a wall: lose the sideways speed.
         vel.x = 0.0;
         vel.y = 0.0;
         next = b.pos;
@@ -517,7 +475,6 @@ fn air_step(w: &World3D, t: &Traits, b: &mut Body, h: f32, rep: &mut StepReport)
             b.pos = Vec3::at(next.xy(), floor);
             land(t, b, floor, peak_z, winded, rep);
         } else {
-            // Nowhere to land (a lake, a narrow top): back to where the jump began.
             b.pos = origin;
             b.mode = Mode::Ground;
             b.run_z = origin.z;

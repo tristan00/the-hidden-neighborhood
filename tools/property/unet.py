@@ -1,11 +1,10 @@
-"""U-Net on a torchvision ResNet encoder with a full-resolution branch (copied from tools/lots/train.py)."""
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import torchvision
 
-DMAX = 10.0  # metres: cap of the distance-to-lot-line target
+DMAX = 10.0
 
 
 class Up(nn.Module):
@@ -21,7 +20,6 @@ class Up(nn.Module):
 
 
 class UNet(nn.Module):
-    """U-Net on a torchvision ResNet encoder, with a full-resolution branch so 1 m lines survive."""
 
     def __init__(self, in_ch, enc="resnet34", pretrained=True, n_cls=3):
         super().__init__()
@@ -31,7 +29,7 @@ class UNet(nn.Module):
             conv = nn.Conv2d(in_ch, 64, 7, 2, 3, bias=False)
             conv.weight.data = w.mean(1, keepdim=True).repeat(1, in_ch, 1, 1) * (3 / in_ch) if pretrained else conv.weight.data
             m.conv1 = conv
-        self.stem = nn.Sequential(m.conv1, m.bn1, m.relu)  # 1/2, 64
+        self.stem = nn.Sequential(m.conv1, m.bn1, m.relu)
         self.pool = m.maxpool
         self.l1, self.l2, self.l3, self.l4 = m.layer1, m.layer2, m.layer3, m.layer4
         ch = [64] + [self._out(l) for l in (self.l1, self.l2, self.l3, self.l4)]

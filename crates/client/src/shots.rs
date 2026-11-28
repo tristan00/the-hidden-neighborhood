@@ -1,6 +1,3 @@
-//! `--screenshot DIR`: renders the neighbourhood by day, dusk and night, plus the whole cast of
-//! creatures, to PNGs in DIR, then quits.
-//! `--screenshot FILE.png` takes one picture of the current view after `--screenshot-at` seconds.
 
 use std::path::PathBuf;
 
@@ -20,11 +17,8 @@ use crate::Settings;
 
 #[derive(Clone, Copy)]
 enum View {
-    /// The real gameplay camera behind the animal.
     Follow,
-    /// A fixed camera: (eye, look-at), Bevy coordinates.
     Fixed(Vec3, Vec3),
-    /// One row of the gallery.
     Row(usize),
 }
 
@@ -33,13 +27,10 @@ struct Shot {
     name: String,
     hour: f32,
     view: View,
-    /// Stage a human and a dog with alert tells in front of the camera (real-map tour only).
     stage: bool,
 }
 
-/// A low look along the main road of the test map, lamps and lit windows in view.
 const STREET: View = View::Fixed(Vec3::new(30.0, 1.2, -98.5), Vec3::new(100.0, 2.5, -100.0));
-/// The same street from the other end, lamp and lit houses in view.
 const CORNER: View = View::Fixed(Vec3::new(66.0, 1.2, -92.0), Vec3::new(30.0, 2.5, -118.0));
 
 const TEST_SHOTS: &[(&str, f32, View)] = &[
@@ -58,8 +49,6 @@ const TEST_SHOTS: &[(&str, f32, View)] = &[
     ("cast-night", 22.0, View::Row(0)),
 ];
 
-/// The picture plan: the fixed test-map tour, or on a real map an eye-level day, night and
-/// alert-tell picture of the place chosen with `--map` / `--place`.
 fn plan(map: &MapData) -> Vec<Shot> {
     if map.name == mapgen::TEST_MAP_NAME {
         return TEST_SHOTS.iter().map(|&(n, hour, view)| Shot { name: n.into(), hour, view, stage: false }).collect();
@@ -73,12 +62,8 @@ fn plan(map: &MapData) -> Vec<Shot> {
     ]
 }
 
-/// Height of the camera for the real-map pictures: a raccoon's eye, not a drone's.
 const EYE_HEIGHT: f32 = 0.55;
 
-/// The most crowded outlook near the spawn: for each spot beside a road or path and each of eight
-/// headings, count what stands in the cone ahead (houses, fences, hedges, bins, trees, lamps) and
-/// take the best. Deterministic, so the committed pictures can be redone exactly.
 fn eye_level_view(map: &MapData) -> (Vec3, Vec3) {
     use sim::map::Vec2 as P;
     let mut spots: Vec<P> = vec![map.spawn];
@@ -99,7 +84,6 @@ fn eye_level_view(map: &MapData) -> (Vec3, Vec3) {
             }
         }
     }
-    // Stand where animals stand: in yards, beside fences and bins, as well as on the pavement.
     for a in map.areas.iter().filter(|a| a.kind == sim::map::AreaKind::Yard && a.polygon.len() >= 3) {
         let n = a.polygon.len() as f32;
         spots.push(P::new(a.polygon.iter().map(|q| q.x).sum::<f32>() / n, a.polygon.iter().map(|q| q.y).sum::<f32>() / n));
@@ -121,14 +105,12 @@ fn eye_level_view(map: &MapData) -> (Vec3, Vec3) {
         for k in 0..8 {
             let yaw = k as f32 * std::f32::consts::FRAC_PI_4;
             let dir = P::new(yaw.cos(), yaw.sin());
-            // Distance along the view if `q` is inside the camera's cone (about the lens width).
             let ahead = |q: P, lo: f32, hi: f32| {
                 let (dx, dy) = (q.x - p.x, q.y - p.y);
                 let along = dx * dir.x + dy * dir.y;
                 let side = (dx * dir.y - dy * dir.x).abs();
                 (along > lo && along < hi && side < along * 1.0 + 1.0).then_some(along)
             };
-            // Near things count more: a dense picture has a lot within a few strides.
             let near_w = |d: f32| 1.0 / (1.0 + d / 9.0);
             let mut score = 0.0;
             for b in &map.buildings {
@@ -163,17 +145,13 @@ fn eye_level_view(map: &MapData) -> (Vec3, Vec3) {
                     }
                 }
             }
-            // Variety and at least one lamp make a picture worth keeping; a clear first few metres
-            // keep the camera out of a wall.
             score += kinds.iter().filter(|k| **k).count() as f32 * 4.0 + (lamps.min(2) as f32) * 6.0;
-            // A tree trunk or hedge dead ahead hides the very thing the picture is about.
             let occluded = map.props.iter().any(|q| {
                 !matches!(q.kind, PropKind::Drain) && ahead(q.pos, 1.5, 7.0).is_some_and(|d| {
                     let (dx, dy) = (q.pos.x - p.x, q.pos.y - p.y);
                     (dx * dir.y - dy * dir.x).abs() < 0.9 + d * 0.12
                 })
             });
-            // Nor a fence or wall within a few metres of the lens.
             let fenced = map.fences.iter().any(|f| {
                 f.points.windows(2).any(|w| {
                     (1..=14).any(|i| {
@@ -183,7 +161,6 @@ fn eye_level_view(map: &MapData) -> (Vec3, Vec3) {
                 })
             });
             let blocked = occluded || fenced || (1..=5).any(|i| map.is_blocked(P::new(p.x + dir.x * i as f32, p.y + dir.y * i as f32)))
-                // Nothing within arm's reach, or the picture is a close-up of a bin.
                 || map.props.iter().any(|q| near(q.pos, p) < 2.6)
                 || (0..8).any(|j| {
                     let a = j as f32 * std::f32::consts::FRAC_PI_4;
@@ -207,7 +184,6 @@ fn seg_dist(p: sim::map::Vec2, a: sim::map::Vec2, b: sim::map::Vec2) -> f32 {
     ((p.x - (a.x + dx * t)).powi(2) + (p.y - (a.y + dy * t)).powi(2)).sqrt()
 }
 
-/// Where staged figures stand: a dog close on one side, a person farther on the other.
 fn stage_views(map: &MapData, eye: Vec3, look: Vec3, figs: &[FigureView]) -> Vec<FigureView> {
     let fwd = Vec3::new(look.x - eye.x, 0.0, look.z - eye.z).normalize();
     let right = fwd.cross(Vec3::Y);
@@ -215,8 +191,7 @@ fn stage_views(map: &MapData, eye: Vec3, look: Vec3, figs: &[FigureView]) -> Vec
         let p = eye + fwd * ahead + right * side;
         sim::map::Vec2::new(p.x, -p.z)
     };
-    let toward = sim::map::Vec2::new(-fwd.x, fwd.z); // facing the camera
-    // Open ground only: a stand-in must not end up inside a house or behind a wall.
+    let toward = sim::map::Vec2::new(-fwd.x, fwd.z);
     let clear = |p: sim::map::Vec2| {
         (0..8).all(|j| {
             let a = j as f32 * std::f32::consts::FRAC_PI_4;
@@ -232,7 +207,6 @@ fn stage_views(map: &MapData, eye: Vec3, look: Vec3, figs: &[FigureView]) -> Vec
     };
     let h = spot(&[5.8, 5.0, 6.6, 4.4, 7.4, 8.4], &[2.0, 1.2, 2.8, 0.4, 3.6], (5.8, 2.0));
     let d = spot(&[3.4, 2.8, 4.0, 2.4, 4.6], &[-1.5, -0.8, -2.2, -3.0], (3.4, -1.5));
-    // Dedicated stand-ins, so a map with no human or no dog in its sim still shows both.
     let _ = figs;
     vec![
         FigureView {
@@ -256,11 +230,8 @@ fn stage_views(map: &MapData, eye: Vec3, look: Vec3, figs: &[FigureView]) -> Vec
     ]
 }
 
-/// Frames and seconds to let lighting, shadows and fog settle before a picture. Render pipelines
-/// compile in the background, so wall-clock time matters as much as frame count.
 const SETTLE_FRAMES: u32 = 30;
 const SETTLE_SECS: f32 = 1.2;
-/// The first picture also waits for the window and the first pipelines to come up.
 const FIRST_SETTLE_SECS: f32 = 3.0;
 
 #[derive(Default)]
@@ -270,12 +241,10 @@ struct Run {
     started: f32,
     taken_at: u32,
     taken: bool,
-    /// File size at the last check; the picture is done once it stops growing.
     last_len: u64,
 }
 
 impl Settings {
-    /// `Some(dir)` when `--screenshot` names a directory (the full tour) rather than one PNG.
     pub fn screenshot_dir(&self) -> Option<&PathBuf> {
         self.screenshot.as_ref().filter(|p| p.extension().is_none())
     }
@@ -292,8 +261,6 @@ impl Plugin for ShotsPlugin {
     }
 }
 
-/// The real-map pictures show the world, not the panels: hide every top-level UI panel except the
-/// notes floating beside alerted people and pets. (The test-map tour keeps the HUD, as before.)
 fn hide_panels(
     settings: Res<Settings>,
     session: Res<Session>,

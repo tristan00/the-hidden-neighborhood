@@ -1,22 +1,14 @@
-//! The traversal world: `MapData` plus the indexes the movement rules need. Every height an animal stands
-//! on comes from `crate::map::surface_height` (ground, pavement, kerb, step, deck, fence top, roof). This module
-//! adds only what that function does not cover: tree canopies, and the cuts that holes and gaps make in a fence.
 
-use super::judge::{judge, LinkKind, FENCE_TOP_RATIO, ROOF_SLIDE_DEG};
+use super::judge::{judge, Grip, LinkKind, Verdict, FENCE_TOP_RATIO, ROOF_SLIDE_DEG};
 use super::traits::Traits;
 use crate::map::{self, Drainpipe, Fence, Interior, MapData, Opening, OpeningKind, Passage, PropKind, RoofLink, Spot, Vec2, FENCE_TOP_HALF_WIDTH, ROOF_THICK_M};
 pub use crate::map::{bbox, derive_roof_links, nearest_on_boundary, MAX_ROOF_DZ_M, MAX_ROOF_GAP_M};
 
 pub const CELL_M: f32 = 8.0;
-/// Half-width of the strip a fence top occupies: the same number `surface_height` uses.
 pub const BAND: f32 = FENCE_TOP_HALF_WIDTH;
-/// Geometry tolerance: a point this close to a surface is on it.
 pub const EPS: f32 = 1e-3;
-/// Water stops a body below this height.
 pub const WATER_TOP: f32 = 0.5;
-/// Canopy: a walkable disc at this fraction of the tree's height.
 pub const CANOPY_FRACTION: f32 = 0.6;
-/// Used for a `Prop::Tree` that has no `Tree` record.
 pub const DEFAULT_TREE: (f32, f32, f32, f32) = (9.0, 0.15, 3.15, 2.0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -44,6 +36,7 @@ impl Vec3 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TreeInfo {
     pub pos: Vec2,
+    pub base_m: f32,
     pub height_m: f32,
     pub trunk_radius_m: f32,
     pub crown_radius_m: f32,
@@ -52,11 +45,10 @@ pub struct TreeInfo {
 
 impl TreeInfo {
     pub fn canopy_z(&self) -> f32 {
-        CANOPY_FRACTION * self.height_m
+        self.base_m + CANOPY_FRACTION * self.height_m
     }
 }
 
-/// One straight piece of a fence, with its arc-length start.
 #[derive(Clone, Copy, Debug)]
 pub struct FenceSeg {
     pub fence: u32,
@@ -68,12 +60,10 @@ pub struct FenceSeg {
 }
 
 impl FenceSeg {
-    /// (distance along, signed distance to the left).
     pub fn local(&self, p: Vec2) -> (f32, f32) {
         let (dx, dy) = (p.x - self.a.x, p.y - self.a.y);
         (dx * self.ux + dy * self.uy, -dx * self.uy + dy * self.ux)
     }
-    /// Unit vector pointing left of the direction of travel.
     pub fn normal(&self) -> Vec2 {
         Vec2::new(-self.uy, self.ux)
     }
@@ -85,14 +75,12 @@ impl FenceSeg {
 #[derive(Clone, Copy, Debug)]
 enum Item {
     Seg(u32),
-    /// A parked car: index into `World3D::cars`.
     Car(u32),
     Tree(u32),
     Pipe(u32),
     Building(u32),
 }
 
-/// A fence top under a point: which fence and how far along it.
 #[derive(Clone, Copy, Debug)]
 pub struct BandHit {
     pub seg: FenceSeg,
@@ -108,7 +96,6 @@ pub struct World3D {
     trees: Vec<TreeInfo>,
     links: Vec<RoofLink>,
     openings_of: Vec<Vec<u32>>,
-    /// Parked cars: (yard object index, height of the ground under the car).
     cars: Vec<(u32, f32)>,
 }
 
@@ -138,7 +125,6 @@ fn cell_of(v: f32, n: usize) -> usize {
 }
 
 impl World3D {
-    /// Build the world for a valid map. Takes a copy of the map (so it can index it) and does no I/O.
     pub fn build(map: &MapData) -> World3D {
         let mut map = map.clone();
         map.build_index();
@@ -178,6 +164,7 @@ impl World3D {
             has_record[t.prop as usize] = true;
             trees.push(TreeInfo {
                 pos: map.props[t.prop as usize].pos,
+                base_m: map.ground_height(map.props[t.prop as usize].pos),
                 height_m: t.height_m,
                 trunk_radius_m: t.trunk_radius_m,
                 crown_radius_m: t.crown_radius_m,
@@ -187,7 +174,7 @@ impl World3D {
         for (i, p) in map.props.iter().enumerate() {
             if p.kind == PropKind::Tree && !has_record[i] {
                 let (height_m, trunk_radius_m, crown_radius_m, lowest_branch_m) = DEFAULT_TREE;
-                trees.push(TreeInfo { pos: p.pos, height_m, trunk_radius_m, crown_radius_m, lowest_branch_m });
+                trees.push(TreeInfo { pos: p.pos, base_m: map.ground_height(p.pos), height_m, trunk_radius_m, crown_radius_m, lowest_branch_m });
             }
         }
         for (i, t) in trees.iter().enumerate() {
@@ -200,7 +187,6 @@ impl World3D {
             let (lo, hi) = bbox(&b.footprint);
             add(Item::Building(i as u32), lo, hi, 0.6);
         }
-        // Cars: the ground under each is the lowest surface just outside its outline (road, drive or kerb side).
         let mut cars = Vec::new();
         for (i, y) in map.yard_objects.iter().enumerate().filter(|(_, y)| y.kind == crate::map::YardKind::Car) {
             let (lo, hi) = bbox(&y.outline);
@@ -229,7 +215,6 @@ impl World3D {
         &self.map
     }
 
-    /// The ground under the parked car whose outline holds `p`, if one does.
     pub fn under_car_floor(&self, p: Vec2) -> Option<f32> {
         let (cx, cy) = (cell_of(p.x, self.w), cell_of(p.y, self.h));
         self.cells[cy * self.w + cx].iter().find_map(|it| match it {
@@ -241,7 +226,6 @@ impl World3D {
         })
     }
 
-    /// Whether a body fits the gap under a parked car (a squeeze [`map::CAR_CLEARANCE_M`] high and a car wide).
     pub fn fits_under_car(&self, t: &Traits) -> bool {
         judge(t, &LinkKind::Squeeze { w_cm: 150.0, h_cm: map::CAR_CLEARANCE_M * 100.0 }).allowed()
     }
@@ -256,12 +240,10 @@ impl World3D {
         &self.cells[cell_of(p.y, self.h) * self.w + cell_of(p.x, self.w)]
     }
 
-    /// The shared surface-height function.
     pub fn surface_height(&self, p: Vec2) -> f32 {
         map::surface_height(&self.map, p)
     }
 
-    /// Index of the building whose footprint holds `p`.
     pub fn building_at(&self, p: Vec2) -> Option<u32> {
         self.cell(p).iter().find_map(|it| match it {
             Item::Building(i) if point_in_polygon(p, &self.map.buildings[*i as usize].footprint) => Some(*i),
@@ -269,8 +251,6 @@ impl World3D {
         })
     }
 
-    /// Buildings whose footprint, grown by 0.6 m (more than a roof's overhang reaches), may hold `p`: the
-    /// candidates for anything drawn over or round a building, such as a roof's eaves.
     pub fn buildings_near(&self, p: Vec2) -> impl Iterator<Item = u32> + '_ {
         self.cell(p).iter().filter_map(|it| match it {
             Item::Building(i) => Some(*i),
@@ -278,12 +258,10 @@ impl World3D {
         })
     }
 
-    /// Off the map, or in a lake.
     pub fn is_water_or_oob(&self, p: Vec2) -> bool {
         !self.map.in_bounds(p) || (self.map.is_blocked(p) && self.building_at(p).is_none())
     }
 
-    /// Every fence top the point is on.
     pub fn bands_at(&self, p: Vec2) -> impl Iterator<Item = BandHit> + '_ {
         self.cell(p).iter().filter_map(move |it| {
             let Item::Seg(i) = it else { return None };
@@ -304,7 +282,6 @@ impl World3D {
             .find(|o| o.s0 <= hit.s && hit.s <= o.s1)
     }
 
-    /// The hole or gap in a fence at `p`, if the point is in one.
     pub fn opening_at(&self, p: Vec2) -> Option<&Opening> {
         self.bands_at(p).find_map(|h| self.opening_in(&h).map(|o| &*o))
     }
@@ -323,7 +300,6 @@ impl World3D {
         })
     }
 
-    /// Trees whose crown (the canopy disc) covers `p`.
     pub fn canopies_at(&self, p: Vec2) -> impl Iterator<Item = &TreeInfo> + '_ {
         self.cell(p).iter().filter_map(move |it| match it {
             Item::Tree(i) if dist(self.trees[*i as usize].pos, p) <= self.trees[*i as usize].crown_radius_m => Some(&self.trees[*i as usize]),
@@ -331,7 +307,6 @@ impl World3D {
         })
     }
 
-    /// Buildings whose wall is within `r` of `p`: (index, nearest wall point).
     pub fn walls_near(&self, p: Vec2, r: f32) -> impl Iterator<Item = (u32, Vec2)> + '_ {
         self.cell(p).iter().filter_map(move |it| {
             let Item::Building(i) = it else { return None };
@@ -340,7 +315,6 @@ impl World3D {
         })
     }
 
-    /// Fence sides within `r` of `p`: (fence, nearest point on its centreline).
     pub fn fences_near(&self, p: Vec2, r: f32) -> impl Iterator<Item = (u32, Vec2)> + '_ {
         self.cell(p).iter().filter_map(move |it| {
             let Item::Seg(i) = it else { return None };
@@ -350,35 +324,24 @@ impl World3D {
         })
     }
 
-    /// Pitch of the building's roof in degrees (0 for a flat one).
     pub fn roof_pitch_deg(&self, b: u32) -> f32 {
-        match map::pitched_roof(&self.map.buildings[b as usize]) {
-            None => 0.0,
-            Some(r) => {
-                let half = dist(r.corners[0], r.corners[3]) * 0.5;
-                ((r.ridge - r.eave) / half.max(1e-3)).atan().to_degrees()
-            }
-        }
+        let b = &self.map.buildings[b as usize];
+        b.roof_faces.iter().chain(&b.roof_completion).filter_map(|f| f.plane()).map(|p| p[0].hypot(p[1]).atan().to_degrees()).max_by(f32::total_cmp)
+            .unwrap_or_else(|| map::pitched_roof(b).map_or(0.0, |r| r.pitch_deg()))
     }
 
-    /// The interior of building `bi`, if it has one.
     pub fn interior(&self, bi: u32) -> Option<&Interior> {
         self.map.interior_of(bi as usize)
     }
 
-    /// Whether a body at height `z` over `p` in building `bi` is inside it (below the roof's underside, or in a
-    /// passage through the roof) rather than on the roof.
     pub fn below_roof(&self, bi: u32, p: Vec2, z: f32) -> bool {
         z < map::roof_height(&self.map.buildings[bi as usize], p) - EPS
     }
 
-    /// Whether the body fits passage `ps`.
     pub fn passage_fits(&self, t: &Traits, ps: &Passage) -> bool {
         judge(t, &LinkKind::Squeeze { w_cm: ps.gap_w_cm, h_cm: ps.gap_h_cm }).allowed()
     }
 
-    /// Where a body of traits `t` at height `z` is inside building `bi` at `p`: in a level's room space, in a
-    /// passage it fits, or nowhere (solid).
     pub fn spot_in(&self, t: &Traits, bi: u32, p: Vec2, z: f32) -> Spot {
         let Some(it) = self.interior(bi) else { return Spot::Solid };
         let b = &self.map.buildings[bi as usize];
@@ -388,13 +351,12 @@ impl World3D {
         floors.iter().filter(|(f, _)| *f <= z + reach).max_by(|a, b| a.0.total_cmp(&b.0)).map_or(Spot::Solid, |(_, s)| *s)
     }
 
-    /// Whether `p` with a surface at `h` is solid for a body at height `z`: a wall, or a lake. Independent of
-    /// any body's traits: inside a building, every level's room space and every passage counts as free.
     pub fn inside_wall(&self, p: Vec3) -> bool {
         let xy = p.xy();
         if !self.map.in_bounds(xy) {
             return true;
         }
+        if p.z < self.map.ground_height(xy) - EPS && self.building_at(xy).is_none() { return true }
         if let Some(bi) = self.building_at(xy) {
             if self.below_roof(bi, xy, p.z) {
                 let b = &self.map.buildings[bi as usize];
@@ -403,17 +365,18 @@ impl World3D {
                     None => true,
                 };
             }
-        } else if self.map.is_blocked(xy) && p.z < WATER_TOP {
+        } else if self.map.is_blocked(xy) && p.z < self.map.ground_height(xy) + WATER_TOP {
             return true;
         }
         for hit in self.bands_at(xy) {
             let f = self.fence(hit.seg.fence);
-            if p.z >= f.height - EPS {
+            let base = self.map.ground_height(hit.seg.point_at(hit.s - hit.seg.s_start));
+            if p.z >= base + f.height - EPS {
                 continue;
             }
             let free = match self.opening_in(&hit) {
-                Some(o) => o.kind == OpeningKind::Gap || (p.z >= o.bottom_cm / 100.0 - EPS && p.z <= o.top_cm / 100.0 + EPS),
-                None => f.see_through_cm > 0.0,
+                Some(o) => o.kind == OpeningKind::Gap || (p.z >= base + o.bottom_cm / 100.0 - EPS && p.z <= base + o.top_cm / 100.0 + EPS),
+                None => f.gap_cm_at(p.z - base) > 0.0,
             };
             if !free {
                 return true;
@@ -422,18 +385,30 @@ impl World3D {
         false
     }
 
-    /// Whether the body fits through the fence itself (its mesh, or between its railings).
     pub fn see_through_fits(&self, t: &Traits, f: &Fence) -> bool {
-        f.see_through_cm > 0.0 && judge(t, &LinkKind::Squeeze { w_cm: f.see_through_cm, h_cm: f.see_through_cm * 1.3 }).allowed()
+        self.fence_aperture_floor(t, f, 0.0).is_some()
     }
 
-    /// Whether the body fits through an opening (and can step up onto its sill).
+    fn fence_aperture_floor(&self, t: &Traits, f: &Fence, z: f32) -> Option<f32> {
+        f.aperture_bands().into_iter().find_map(|(floor, ceiling, width)| {
+            (floor <= z + t.step_up_m() + EPS && z < ceiling && judge(t, &LinkKind::Squeeze { w_cm: width, h_cm: (ceiling - floor.max(z)) * 100.0 }).allowed()).then_some(floor)
+        })
+    }
+
+    pub fn fence_climb(&self, t: &Traits, f: &Fence, z: f32) -> Verdict {
+        let grip = |material| match material {
+            map::FenceMaterial::Wood | map::FenceMaterial::Metal => Grip::Rails,
+            map::FenceMaterial::ChainLink | map::FenceMaterial::Hedge => Grip::Mesh,
+            map::FenceMaterial::Brick | map::FenceMaterial::Stone => Grip::Rough,
+        };
+        judge(t, &LinkKind::Climb { grip: grip(f.material_at(z)) }).worst(judge(t, &LinkKind::Climb { grip: grip(f.material_at(f.height)) }))
+    }
+
     pub fn opening_passable(&self, t: &Traits, o: &Opening) -> bool {
         let sill = o.bottom_cm / 100.0;
         judge(t, &LinkKind::Squeeze { w_cm: o.width_cm(), h_cm: o.height_cm() }).allowed() && sill <= t.step_up_m()
     }
 
-    /// The ground under a fence at `hit`: the lower of the surfaces just either side.
     fn ground_under(&self, hit: &BandHit) -> f32 {
         let n = hit.seg.normal();
         let c = hit.seg.point_at(hit.s - hit.seg.s_start);
@@ -441,17 +416,11 @@ impl World3D {
         side(0.12).min(side(-0.12))
     }
 
-    /// The height a body of traits `t`, standing at `z`, would rest on at `p`: `surface_height`, except that a
-    /// hole or gap the body fits through is a floor at its sill instead of a wall, and a tree canopy at the
-    /// body's level is a floor.
     pub fn stand_height(&self, t: &Traits, p: Vec2, z: f32) -> f32 {
         if let Some(bi) = self.building_at(p) {
             let b = &self.map.buildings[bi as usize];
             let roof = map::roof_height(b, p);
             if let Some(it) = self.interior(bi) {
-                // Below the roof's underside the body is inside: it rests on the highest free floor it can step to,
-                // or, if every floor here is above that, the lowest of them (a step up or a ledge to mantle). With no
-                // free floor at all the point is wall, and its "floor" is the roof (too high to step to).
                 if z < roof - ROOF_THICK_M + 0.02 || it.passages.iter().any(|ps| ps.contains(p, z) && ps.top_z() >= roof - EPS) && z < roof - EPS {
                     let reach = t.step_up_m().max(0.05);
                     let mut floors = Vec::new();
@@ -467,7 +436,6 @@ impl World3D {
             }
         }
         let mut h = self.surface_height(p);
-        // Under a parked car: a body that fits the gap under it walks on the ground beneath.
         if z < self.under_car_floor(p).map_or(f32::NEG_INFINITY, |g| g + map::CAR_CLEARANCE_M * 0.5) && self.fits_under_car(t) {
             if let Some(g) = self.under_car_floor(p) {
                 h = g;
@@ -475,18 +443,21 @@ impl World3D {
         }
         for hit in self.bands_at(p) {
             let f = self.fence(hit.seg.fence);
-            if h > f.height + EPS {
+            let base = self.map.ground_height(hit.seg.point_at(hit.s - hit.seg.s_start));
+            if h > base + f.height + EPS {
                 continue;
             }
             if let Some(o) = self.opening_in(&hit) {
-                let in_cut = o.kind == OpeningKind::Gap || z < o.top_cm / 100.0;
+                let in_cut = o.kind == OpeningKind::Gap || z < base + o.top_cm / 100.0;
                 if in_cut && self.opening_passable(t, o) {
-                    h = self.ground_under(&hit).max(o.bottom_cm / 100.0);
+                    h = self.ground_under(&hit).max(base + o.bottom_cm / 100.0);
                     continue;
                 }
             }
-            if z < f.height - 0.05 && self.see_through_fits(t, f) {
-                h = self.ground_under(&hit);
+            if z < base + f.height - 0.05 {
+                if let Some(floor) = self.fence_aperture_floor(t, f, z - base) {
+                    h = self.ground_under(&hit).max(base + floor);
+                }
             }
         }
         for tr in self.canopies_at(p) {
@@ -497,15 +468,13 @@ impl World3D {
         h
     }
 
-    /// Whether a body may stand on the surface at height `h` at `p`: not in a lake, not on a fence top too
-    /// narrow for it, not on a roof it would slide off.
     pub fn standable(&self, t: &Traits, p: Vec2, h: f32) -> bool {
         if self.is_water_or_oob(p) {
             return false;
         }
         for hit in self.bands_at(p) {
             let f = self.fence(hit.seg.fence);
-            if (h - f.height).abs() <= EPS && !self.top_ok(t, f) {
+            if (h - self.map.ground_height(hit.seg.point_at(hit.s - hit.seg.s_start)) - f.height).abs() <= EPS && !self.top_ok(t, f) {
                 return false;
             }
         }

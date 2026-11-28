@@ -1,16 +1,11 @@
-//! The game side of the area's businesses: dumpsters behind every store, and front doors that open with the
-//! store's hours.
 
 use sim::map::{door_of, MapData, PassageKind, Prop, PropKind, Store, StoreCategory, Vec2};
 
-/// The main store of a building: the biggest category (supermarket and department stores first), else the first.
 pub fn main_store(m: &MapData, bi: usize) -> Option<&Store> {
     let st = m.stores_in(bi);
     st.iter().find(|s| matches!(s.category, StoreCategory::Supermarket | StoreCategory::Department)).or_else(|| st.first())
 }
 
-/// Dumpsters behind every store building (by its stores' categories, see [`StoreCategory::dumpsters`]), on the
-/// ground beside its back wall, where none stands within 4 m already.
 pub fn add_dumpsters(m: &mut MapData) {
     m.build_index();
     let mut add = Vec::new();
@@ -24,7 +19,6 @@ pub fn add_dumpsters(m: &mut MapData) {
         let poly = &b.footprint;
         let n = poly.len();
         let sgn = if sim::map::signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
-        // The wall facing most away from the door (or from the nearest road).
         let away = door.map(|d| Vec2::new(-d.out.x, -d.out.y)).unwrap_or(Vec2::new(0.0, 1.0));
         let best = (0..n)
             .filter_map(|i| {
@@ -42,7 +36,6 @@ pub fn add_dumpsters(m: &mut MapData) {
             let t = (k as f32 + 1.0) / (want as f32 + 1.0);
             let p = Vec2::new(a.x + (c.x - a.x) * t + o.x * 1.6, a.y + (c.y - a.y) * t + o.y * 1.6);
             let _ = len;
-            // One the fill (or OSM) already put here counts.
             let near = m.props.iter().any(|q| q.kind == PropKind::Dumpster && (q.pos.x - p.x).hypot(q.pos.y - p.y) < 4.0);
             if near || m.is_blocked(p) || !m.in_bounds(p) || (p.x - m.spawn.x).hypot(p.y - m.spawn.y) < 2.0 {
                 continue;
@@ -56,9 +49,6 @@ pub fn add_dumpsters(m: &mut MapData) {
     m.props.extend(add);
 }
 
-/// Open the front doors of the stores open on `day` (0 = Monday) at `minute`, and shut those that are not: the
-/// gap under a shut door becomes an open doorway and back. For the sandbox and tests, before building the
-/// traversal world.
 pub fn apply_hours(m: &mut MapData, day: usize, minute: u16) {
     for k in 0..m.interiors.len() {
         let bi = m.interiors[k].building as usize;
@@ -70,7 +60,6 @@ pub fn apply_hours(m: &mut MapData, day: usize, minute: u16) {
         let b = m.buildings[bi].clone();
         let it = &mut m.interiors[k];
         for p in it.passages.iter_mut() {
-            // The building's front door, and every unit's door along the front wall.
             let on_front = sim::map::dist_seg(p.centre(), b.footprint[d.edge], b.footprint[(d.edge + 1) % b.footprint.len()]) < 0.6;
             let front = matches!(p.kind, PassageKind::DoorGap | PassageKind::OpenDoor) && p.gap_w_cm >= 80.0 && on_front;
             if !front {
@@ -87,4 +76,55 @@ pub fn apply_hours(m: &mut MapData, day: usize, minute: u16) {
             }
         }
     }
+}
+
+pub fn set_store_entrances(m: &mut MapData) -> usize {
+    use sim::map::{point_in_polygon, AreaKind, YardKind};
+    let paved: Vec<&Vec<Vec2>> = m.areas.iter().filter(|a| a.kind == AreaKind::Paved).map(|a| &a.polygon).collect();
+    let drives: Vec<&Vec<Vec2>> = m.yard_objects.iter().filter(|y| y.kind == YardKind::Driveway).map(|y| &y.outline).collect();
+    let mut set: Vec<(usize, u32)> = Vec::new();
+    for bi in 0..m.buildings.len() {
+        if m.stores_in(bi).is_empty() {
+            continue;
+        }
+        let b = &m.buildings[bi];
+        let poly = &b.footprint;
+        let n = poly.len();
+        if n < 3 || sim::map::signed_area(poly).abs() < 400.0 {
+            continue;
+        }
+        let s = if sim::map::signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
+        let mut best: Option<(usize, u32)> = None;
+        for e in 0..n {
+            let (a, c) = (poly[e], poly[(e + 1) % n]);
+            let len = (c.x - a.x).hypot(c.y - a.y);
+            if len < 10.0 {
+                continue;
+            }
+            let (ux, uy) = ((c.x - a.x) / len, (c.y - a.y) / len);
+            let out = Vec2::new(uy * s, -ux * s);
+            let mut hits = 0u32;
+            let steps = (len / 3.0).ceil() as usize;
+            for k in 0..steps {
+                let t = (k as f32 + 0.5) * len / steps as f32;
+                for d in (4..=34).step_by(3) {
+                    let p = Vec2::new(a.x + ux * t + out.x * d as f32, a.y + uy * t + out.y * d as f32);
+                    if paved.iter().any(|q| point_in_polygon(p, q)) || drives.iter().any(|q| point_in_polygon(p, q)) {
+                        hits += 1;
+                    }
+                }
+            }
+            if hits > 0 && best.is_none_or(|bb| hits > bb.1) {
+                best = Some((e, hits));
+            }
+        }
+        if let Some((e, _)) = best {
+            set.push((bi, e as u32));
+        }
+    }
+    let k = set.len();
+    for (bi, e) in set {
+        m.buildings[bi].entrance = Some(e);
+    }
+    k
 }

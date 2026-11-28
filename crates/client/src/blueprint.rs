@@ -1,10 +1,5 @@
-//! The hand-made blueprint: a CPU raster of what the player knows, drawn with slightly wobbly
-//! ink lines on blue paper. Pure functions (no Bevy), so the look is unit-testable.
-//!
-//! Only remembered things are drawn: ground the animal has seen (the rest is fogged and
-//! cross-hatched), last-seen markers, and learned places. Live positions never reach this module.
 
-use sim::dens::{TerritoryCell, CELL_M};
+use mechanics::dens::{TerritoryCell, CELL_M};
 use sim::humans::Alert;
 use sim::map::{AreaKind, FenceMaterial, MapData, OpeningKind, PropKind, Vec2 as MapVec2, Way};
 
@@ -24,38 +19,31 @@ const GRID: Rgb = [0.15, 0.31, 0.48];
 const ROAD: Rgb = [0.13, 0.29, 0.46];
 const AMBER: Rgb = [1.0, 0.80, 0.47];
 const DEN: Rgb = [0.60, 0.92, 0.74];
-/// Routes (`crates/mapgen/README.md`): open gate, hole, drainpipe, roof-to-roof jump.
 const ROUTE_GAP: Rgb = [0.55, 0.95, 0.60];
 const ROUTE_HOLE: Rgb = [1.0, 0.45, 0.55];
 const ROUTE_PIPE: Rgb = [1.0, 0.93, 0.40];
 const ROUTE_JUMP: Rgb = [0.78, 0.62, 1.0];
 
-/// A scheme drawn on the blueprint: the plan the player made (never live positions).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Overlay {
     pub target: Option<MapVec2>,
     pub escape: Option<MapVec2>,
-    /// Planned posts: filled square = raider, ring = lookout, triangle = carrier, cross = distraction.
     pub posts: Vec<(MapVec2, char)>,
-    /// Heat of a scheme under way (`0..=1`), drawn as how far people may notice, redder as it climbs.
     pub heat: Option<f32>,
 }
 
 const HOT: Rgb = [1.0, 0.45, 0.35];
 
-/// Which part of the map is on the canvas.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
     pub cx: f32,
     pub cy: f32,
-    /// Pixels per metre.
     pub scale: f32,
     pub w: usize,
     pub h: usize,
 }
 
 impl View {
-    /// The whole map, centred, with a margin.
     pub fn fit(map: &MapData, w: usize, h: usize) -> View {
         let scale = ((w as f32 - 120.0) / map.width).min((h as f32 - 120.0) / map.height);
         View { cx: map.width / 2.0, cy: map.height / 2.0, scale, w, h }
@@ -135,7 +123,6 @@ impl Canvas {
         }
     }
 
-    /// Even-odd polygon fill; `f(x, y)` picks the colour and strength per pixel (or skips it).
     fn fill(&mut self, pts: &[(f32, f32)], f: impl Fn(i32, i32) -> Option<(Rgb, f32)>) {
         if pts.len() < 3 {
             return;
@@ -166,8 +153,6 @@ impl Canvas {
     }
 }
 
-/// A hand-drawn stroke: the polyline is split into short pieces and each joint is nudged a
-/// little, by noise keyed to the world position so the wobble stays put when you pan or zoom.
 fn wobbly(p: &[MapVec2], v: &View, closed: bool, amount_m: f32) -> Vec<(f32, f32)> {
     let mut out = Vec::new();
     let n = p.len();
@@ -240,7 +225,6 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// 0 = fogged, 1 = known, from a smoothed lookup of the explored cells with a ragged edge.
 fn known_at(k: &Knowledge, p: MapVec2, px: i32, py: i32) -> f32 {
     let (fx, fy) = (p.x / CELL - 0.5, p.y / CELL - 0.5);
     let (x0, y0) = (fx.floor(), fy.floor());
@@ -251,8 +235,6 @@ fn known_at(k: &Knowledge, p: MapVec2, px: i32, py: i32) -> f32 {
     smooth(0.42, 0.58, t + rag * 0.35)
 }
 
-/// The ways in and over that mapgen made: gates (green bars across the fence), holes (pink dots), drainpipes
-/// (yellow squares) and roof jumps (violet dashes between two roofs). Trees are already drawn as props.
 fn routes(c: &mut Canvas, map: &MapData, v: &View) {
     for l in &map.roof_links {
         let (a, b) = (v.px(l.from), v.px(l.to));
@@ -275,7 +257,6 @@ fn routes(c: &mut Canvas, map: &MapData, v: &View) {
     }
 }
 
-/// The point `s` metres along a fence.
 fn point_along(f: &sim::map::Fence, s: f32) -> Option<MapVec2> {
     let mut left = s;
     for w in f.points.windows(2) {
@@ -289,12 +270,10 @@ fn point_along(f: &sim::map::Fence, s: f32) -> Option<MapVec2> {
     None
 }
 
-/// `territory` is the ground the player's dens claim (their own knowledge), washed in green under the fog.
 pub fn draw(map: &MapData, k: &Knowledge, v: &View, now: u64, territory: &[TerritoryCell], plan: &Overlay) -> Vec<u8> {
     let mut c = Canvas::new(v.w, v.h, VOID);
     let (a, b) = (v.px(MapVec2::new(0.0, 0.0)), v.px(MapVec2::new(map.width, map.height)));
     let sheet = [(a.0, a.1), (b.0, a.1), (b.0, b.1), (a.0, b.1)];
-    // Paper with a little speckle, then the survey grid every 10 m (stronger every 50 m).
     c.fill(&sheet, |x, y| Some((PAPER, 1.0 - 0.06 * noise(x, y))));
     let mut m = 0.0;
     while m <= map.width.max(map.height) {
@@ -346,7 +325,6 @@ pub fn draw(map: &MapData, k: &Knowledge, v: &View, now: u64, territory: &[Terri
     }
     for bld in &map.buildings {
         let poly: Vec<(f32, f32)> = bld.footprint.iter().map(|p| v.px(*p)).collect();
-        // Hatch at about 45 degrees, so each roof reads as a drawn solid.
         c.fill(&poly, |x, y| Some(if (x + y) % 6 == 0 { (INK, 0.42) } else { (PAPER, 0.5) }));
         for (pass, off) in [(0.0, 0.35), (1.0, 0.0)] {
             let edge = wobbly(&bld.footprint, v, true, 0.5 + 0.3 * pass);
@@ -377,7 +355,7 @@ pub fn draw(map: &MapData, k: &Knowledge, v: &View, now: u64, territory: &[Terri
             PropKind::Deck => stroke(&mut c, &[(x - 4.0, y - 3.0), (x + 4.0, y - 3.0), (x + 4.0, y + 3.0), (x - 4.0, y + 3.0), (x - 4.0, y - 3.0)], 1.0, INK_DIM, 0.8),
             PropKind::Hedge => c.line((x - 3.0, y), (x + 3.0, y), 1.5, INK_DIM, 0.8),
             PropKind::Hydrant | PropKind::Mailbox | PropKind::PostBox => c.disc(x, y, 1.0, INK_DIM, 0.9),
-            PropKind::UtilityPole | PropKind::StreetSign | PropKind::StopSign | PropKind::GiveWaySign | PropKind::TrafficLight => c.disc(x, y, 0.6, INK_DIM, 0.7),
+            PropKind::UtilityPole | PropKind::StreetSign | PropKind::StopSign | PropKind::GiveWaySign | PropKind::SpeedLimitSign | PropKind::SpeedZoneSign | PropKind::TrafficLight => c.disc(x, y, 0.6, INK_DIM, 0.7),
         }
     }
 
@@ -392,7 +370,6 @@ pub fn draw(map: &MapData, k: &Knowledge, v: &View, now: u64, territory: &[Terri
 
     fog(&mut c, map, k, v);
 
-    // Learned places.
     for p in &k.places {
         let (x, y) = v.px(p.pos);
         match p.kind {
@@ -409,12 +386,10 @@ pub fn draw(map: &MapData, k: &Knowledge, v: &View, now: u64, territory: &[Terri
             }
         }
     }
-    // Last-seen markers: fainter and vaguer the longer ago it was.
     for m in k.markers.values() {
         marker(&mut c, m, v, now);
     }
     scheme(&mut c, plan, v);
-    // You are here.
     let (x, y) = v.px(k.you);
     c.ring(x, y, 7.0, 1.6, INK, 1.0, false);
     c.disc(x, y, 2.6, INK, 1.0);
@@ -422,7 +397,6 @@ pub fn draw(map: &MapData, k: &Knowledge, v: &View, now: u64, territory: &[Terri
         c.line((x + dx * 9.0, y + dy * 9.0), (x + dx * 13.0, y + dy * 13.0), 1.6, INK, 1.0);
     }
 
-    // Sheet border (double ruled line), compass and scale bar.
     for inset in [0.0, 4.0] {
         let e = [(a.0 + inset, a.1 - inset), (b.0 - inset, a.1 - inset), (b.0 - inset, b.1 + inset), (a.0 + inset, b.1 + inset), (a.0 + inset, a.1 - inset)];
         stroke(&mut c, &e, 1.2, INK, 0.8);
@@ -468,7 +442,6 @@ fn marker(c: &mut Canvas, m: &Marker, v: &View, now: u64) {
         Alert::Searching => [1.0, 0.65, 0.30],
         Alert::Chasing => [1.0, 0.42, 0.36],
     };
-    // Where they might have wandered since: a dashed ring that grows with time.
     let wander = (3.0 + age_s * 0.8).min(14.0) * v.scale;
     if age_s > 1.0 {
         c.ring(x, y, wander.max(10.0), 1.0, col, 0.55 * fade, true);
@@ -492,13 +465,12 @@ fn marker(c: &mut Canvas, m: &Marker, v: &View, now: u64) {
     }
 }
 
-/// The pitched scheme: target double ring, how far people notice, planned posts, escape arrow.
 fn scheme(c: &mut Canvas, plan: &Overlay, v: &View) {
     let Some(t) = plan.target else { return };
     let (tx, ty) = v.px(t);
     let heat = plan.heat.unwrap_or(0.0).clamp(0.0, 1.0);
     let col = [AMBER[0] + (HOT[0] - AMBER[0]) * heat, AMBER[1] + (HOT[1] - AMBER[1]) * heat, AMBER[2] + (HOT[2] - AMBER[2]) * heat];
-    c.ring(tx, ty, sim::schemes::SIGHT_M * v.scale, 1.2, col, 0.35 + 0.4 * heat, true);
+    c.ring(tx, ty, mechanics::schemes::SIGHT_M * v.scale, 1.2, col, 0.35 + 0.4 * heat, true);
     c.ring(tx, ty, 9.0, 1.8, col, 1.0, false);
     c.ring(tx, ty, 13.0, 1.2, col, 0.8, false);
     for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
@@ -508,7 +480,6 @@ fn scheme(c: &mut Canvas, plan: &Overlay, v: &View) {
         let (ex, ey) = v.px(e);
         let pts = [(tx, ty), (ex, ey)];
         dashed(c, &pts, 2.0, col, 0.95, 6.0);
-        // Arrow head and a flag at the escape point.
         let (dx, dy) = (ex - tx, ey - ty);
         let len = (dx * dx + dy * dy).sqrt().max(1.0);
         let (ux, uy) = (dx / len, dy / len);
@@ -536,14 +507,12 @@ fn compass(c: &mut Canvas, x: f32, y: f32) {
     c.line((x, y + 18.0), (x, y - 18.0), 1.6, INK, 0.9);
     c.line((x, y - 18.0), (x - 5.0, y - 9.0), 1.6, INK, 0.9);
     c.line((x, y - 18.0), (x + 5.0, y - 9.0), 1.6, INK, 0.9);
-    // A hand-drawn N above the arrow.
     let (nx, ny) = (x, y - 32.0);
     for (p, q) in [((-4.0, 6.0), (-4.0, -6.0)), ((-4.0, -6.0), (4.0, 6.0)), ((4.0, 6.0), (4.0, -6.0))] {
         c.line((nx + p.0, ny + p.1), (nx + q.0, ny + q.1), 1.6, INK, 0.9);
     }
 }
 
-/// A ruled bar for a round number of metres; its length is printed in the legend.
 pub fn scale_bar_metres(v: &View) -> f32 {
     [5.0, 10.0, 20.0, 50.0, 100.0, 200.0].into_iter().find(|m| m * v.scale >= 80.0).unwrap_or(200.0)
 }

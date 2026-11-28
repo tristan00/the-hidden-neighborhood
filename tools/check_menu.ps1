@@ -1,10 +1,3 @@
-# Scripted checks of the start menu against the committed offline city fixture (fixtures/city: Guelph).
-# Each run drives the real menu window with --menu-script (type a city, pick it, move the box, pick an animal,
-# start), then reads what the launched game printed. No network is used.
-#   1. sandbox: the box is moved by drag + arrow keys; the sandbox must log the bbox it received, equal to the
-#      moved box, with its centre 300+ m from the city centre.
-#   2. main game: started from the menu; it must log "map loaded".
-# Usage: pwsh tools/check_menu.ps1 [-Exe target/debug/urban_life.exe]   (exit code 0 = all passed)
 param([string]$Exe = "target/debug/urban_life.exe", [string]$Fixture = "fixtures/city", [int]$Budget = 90)
 $ErrorActionPreference = "Stop"
 $Exe = (Resolve-Path $Exe).Path
@@ -18,7 +11,6 @@ function Run-Menu([string]$script, [string]$name) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $p = Start-Process -FilePath $Exe -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError "$out.err" `
         -ArgumentList @("--menu-script", "`"$script`"", "--quit-after", "6", "--cache-dir", $Fixture)
-    # the menu hands over to the game and exits; the game quits by itself after --quit-after seconds
     while (-not $p.HasExited -and $sw.Elapsed.TotalSeconds -lt $Budget) { Start-Sleep -Milliseconds 300 }
     if (-not $p.HasExited) { $p.Kill() }
     while ($sw.Elapsed.TotalSeconds -lt $Budget -and (Get-Process -Name "urban_life" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe })) { Start-Sleep -Milliseconds 300 }
@@ -26,11 +18,9 @@ function Run-Menu([string]$script, [string]$name) {
     [pscustomobject]@{ Text = (Get-Content $out -Raw); Seconds = $sw.Elapsed.TotalSeconds; Out = $out }
 }
 
-# the city centre the search finds (from the saved Nominatim answer)
 $hit = (Get-ChildItem $Fixture -Filter "nominatim_*.json" | Select-Object -First 1 | Get-Content -Raw | ConvertFrom-Json)[0]
 $clat = [double]$hit.lat; $clon = [double]$hit.lon
 
-# ---- 1. sandbox
 $steps = "screen start;search guelph;pick 0;drag -60 30;key ArrowLeft 6;key ArrowUp 2;animal raccoon;mode sandbox;start"
 $r = Run-Menu $steps "sandbox"
 if ($r.Seconds -lt $Budget) { Pass ("sandbox run finished in {0:N0} s (< $Budget s)" -f $r.Seconds) } else { Fail "sandbox run took $($r.Seconds) s" }
@@ -51,14 +41,10 @@ else {
     if ($r.Text -match 'sandbox: map 800 m built') { Pass "sandbox built its 800 m map from that box" } else { Fail "sandbox map not built`n$($r.Text)" }
 }
 
-# ---- 2. main game
 $r2 = Run-Menu "screen start;search guelph;pick 0;key ArrowLeft 3;animal raccoon;mode main;start" "main"
 if ($r2.Seconds -lt $Budget) { Pass ("main game run finished in {0:N0} s (< $Budget s)" -f $r2.Seconds) } else { Fail "main game run took $($r2.Seconds) s" }
 if ($r2.Text -match 'map loaded: (\S+) \(([^)]*)\)') { Pass "main game logged: map loaded: $($Matches[1]) ($($Matches[2]))" } else { Fail "main game did not log 'map loaded'`n$($r2.Text)" }
 
-# ---- 3. every named individual the city offers: picked by name, the sandbox spawns that individual's traits
-# (expected mass / squeeze / take-off / run come from the roster in crates/traverse/src/traits.rs via the sandbox's own log;
-# here we require the right name and species and that no two individuals share a trait line).
 $named = @(@("Biscuit","raccoon"), @("Pip","grey_squirrel"), @("Ember","red_fox"), @("Moss","virginia_opossum"), @("Tuck","brown_rat"), @("Sable","striped_skunk"))
 $seen = @{}
 foreach ($n in $named) {

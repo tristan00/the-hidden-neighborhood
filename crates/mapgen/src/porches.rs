@@ -1,7 +1,3 @@
-//! Front porches where no point cloud measured them (measured ones come with the area), in North America only:
-//! older houses (built before 1950, or of unknown age) more often than newer ones, centred on the door, as deep as
-//! the free ground in front allows. A porch is a [`YardKind::Porch`] yard object: its outline is the deck (an animal
-//! stands on it at its height) and the client draws posts, a rail and the roof over it.
 
 use sim::core::rng::Rng;
 use sim::map::{door_of, point_in_polygon, BuildingKind, MapData, Source, Vec2, YardKind, YardObject};
@@ -15,7 +11,6 @@ fn free_ground(m: &MapData, p: Vec2) -> bool {
         && !m.fences.iter().any(|f| f.points.windows(2).any(|s| sim::map::dist_seg(p, s[0], s[1]) < 0.3))
 }
 
-/// Add porches to the houses of `m` (North America only).
 pub fn add_porches(m: &mut MapData, seed: u64) {
     if !matches!(m.region.as_str(), "na_east" | "na_west") {
         return;
@@ -24,7 +19,7 @@ pub fn add_porches(m: &mut MapData, seed: u64) {
     let mut added = Vec::new();
     for bi in 0..m.buildings.len() {
         let b = &m.buildings[bi];
-        if !matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) {
+        if !matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) || !b.roof_faces.is_empty() {
             continue;
         }
         let Some(d) = door_of(b, &m.roads) else { continue };
@@ -32,10 +27,10 @@ pub fn add_porches(m: &mut MapData, seed: u64) {
         let at = |s: f32, o: f32| Vec2::new(d.at.x + d.along.x * s + d.out.x * o, d.at.y + d.along.y * s + d.out.y * o);
         let half_wall = d.wall_len * 0.5;
         let porch = {
-                let year = {
+                let year = b.year.unwrap_or_else(|| {
                     let c = d.at;
                     m.lots.iter().find(|l| point_in_polygon(c, &l.outline)).map_or(0, |l| l.year_built)
-                };
+                });
                 let p = if year > 0 && year >= 1950 { 0.25 } else { 0.55 };
                 if roll >= p {
                     None
@@ -55,13 +50,13 @@ pub fn add_porches(m: &mut MapData, seed: u64) {
         if !outline.iter().all(inb) || point_in_polygon(m.spawn, &outline) || outline.iter().any(|p| point_in_polygon(*p, &b.footprint) && sim::map::dist_to_boundary(&b.footprint, *p) > 0.1) {
             continue;
         }
-        // The deck may not sit on another building, a road or water.
+        if m.lots.iter().find(|l| point_in_polygon(d.step_centre(), &l.outline)).is_some_and(|l| outline.iter().any(|p| !point_in_polygon(*p, &l.outline) && sim::map::dist_to_boundary(&l.outline, *p) > 0.1)) { continue; }
         let clash = (0..m.buildings.len()).any(|k| k != bi && outline.iter().any(|p| point_in_polygon(*p, &m.buildings[k].footprint)))
             || m.roads.iter().any(|w| outline.iter().any(|p| sim::map::dist_to_way(*p, w) < w.width * 0.5 + 0.2));
         if clash {
             continue;
         }
-        added.push(YardObject { kind: YardKind::Porch, outline, height_m: YardKind::Porch.default_height_m(), source });
+        added.push(YardObject { colour: None, kind: YardKind::Porch, outline, height_m: YardKind::Porch.default_height_m(), source });
     }
     m.yard_objects.extend(added);
 }

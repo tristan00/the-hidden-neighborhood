@@ -1,29 +1,8 @@
-//! Foreground-emptiness check for eye-level screenshots.
-//!
-//! A screenshot whose bottom 40% is mostly black or flat has no foreground: the camera is
-//! looking at a void (sparse scene, nothing lit or built near the viewer).
-//!
-//! # Metrics (over the bottom 40% of rows, `floor(h*0.6)..h`)
-//! * `dark_share`: fraction of pixels with Rec.709 luminance (0..255) below [`DARK_LUMA`].
-//! * `flat_share`: fraction of pixels whose 3x3 neighbourhood luminance range
-//!   (max - min, clipped to the region) is below [`FLAT_RANGE`].
-//! * `local_variance`: mean over pixels of the variance of luminance in the 3x3 window.
-//!
-//! # Threshold
-//! A shot FAILS when `dark_share > MAX_DARK_SHARE` (25%: no more than a quarter of the bottom
-//! 40% may sit below luminance 12) or `local_variance < MIN_LOCAL_VARIANCE` (a uniform fill).
-//! `flat_share` is reported only: measured on the repo's screenshots, smooth shading makes
-//! 85-98% of pixels "flat" even in good shots, so it cannot discriminate.
-//! Images smaller than 3x3 in the region, or undecodable, are errors (never silently pass).
 
 pub const BOTTOM_FRACTION: f64 = 0.4;
-/// Luminance (0..=255) below which a pixel counts as near-black.
 pub const DARK_LUMA: f64 = 12.0;
-/// Max share of the bottom 40% allowed below [`DARK_LUMA`]: 25%.
 pub const MAX_DARK_SHARE: f64 = 0.25;
-/// 3x3 luminance range below which a pixel counts as flat.
 pub const FLAT_RANGE: f64 = 4.0;
-/// Minimum mean 3x3 luminance variance; below this the region is effectively one flat colour.
 pub const MIN_LOCAL_VARIANCE: f64 = 1.0;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -41,7 +20,6 @@ impl Score {
     }
 }
 
-/// Score a decoded luminance plane (`w*h` values, 0..=255).
 pub fn score_luma(luma: &[f64], w: usize, h: usize) -> Result<Score, String> {
     if w == 0 || h == 0 || luma.len() != w * h {
         return Err(format!("bad dimensions {w}x{h} for {} samples", luma.len()));
@@ -87,7 +65,6 @@ pub fn score_luma(luma: &[f64], w: usize, h: usize) -> Result<Score, String> {
     })
 }
 
-/// Decode PNG bytes (any colour type, 8 or 16 bit) and score it. Alpha is composited on black.
 pub fn score_png(bytes: &[u8]) -> Result<Score, String> {
     let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
     dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);

@@ -1,12 +1,3 @@
-"""Pick random residential test places for map-source coverage checks.
-
-Each region has a broad list of residential streets (suburbs and inner neighbourhoods of many cities, picked
-for spread, not for known data). A seeded random draw takes N per region, so the set is reproducible and not
-cherry-picked toward places with good data.
-
-Usage: python tools/pick_test_places.py [SEED] [N_PER_REGION]   draw a new set: region<TAB>query
-       python tools/pick_test_places.py --fixed                 the set in use: name<TAB>lat<TAB>lon
-"""
 import random
 import sys
 
@@ -47,9 +38,6 @@ CANDIDATES = {
 }
 
 
-# The draw used for the source-coverage checks (seed 687113357, 4 per region; Albuquerque had no geocoder hit and
-# was replaced by a draw with seed 687113358), plus two California addresses from the camera audit. Coordinates:
-# Nominatim, first hit. (name, region, lat, lon, query)
 TEST_PLACES = [
     ("denver", "us", 39.719090, -104.915643, "Krameria Street, Denver, Colorado"),
     ("saltlake", "us", 40.738814, -111.863906, "South Lincoln Street, Salt Lake City, Utah"),

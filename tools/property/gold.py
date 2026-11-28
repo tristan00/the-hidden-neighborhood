@@ -1,13 +1,3 @@
-"""A small gold set of yard chips for choosing a vision model, labelled cheaply: contact sheets of many yards per
-image, one presence label set per chip (which object types are clearly visible), plus free positives from registers.
-
-  python tools/property/gold.py sample [--per-place 30]   yard chips (32 m, 0.1 m photo + nDSM) -> DATA/gold/chips/
-  python tools/property/gold.py sheets                    contact sheets of 24 chips -> DATA/gold/sheet_<k>.jpg
-
-Labels: DATA/gold/labels.json {"<chip id>": ["pool", "trampoline", ...]} ("?" = unsure, chip left out). Types in
-CLASSES; a chip with none of them gets []. Register truth adds per-chip presence for pools and sheds where a register
-maps them (gold.register_presence).
-"""
 
 import argparse
 import json
@@ -21,8 +11,8 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import DATA, RES, SIZE, places, split_of  # noqa: E402
-from label import photo_crop  # noqa: E402
+from common import DATA, RES, SIZE, places, split_of
+from label import photo_crop
 
 GOLD = DATA / "gold"
 CHIP_M = 32.0
@@ -78,7 +68,7 @@ def sample(per_place, seed=1):
 
 def sheets(per=24, cols=6, tile=300):
     index = json.load(open(GOLD / "index.json"))
-    ids = sorted(index, key=lambda k: (hash(k) % 997, k))  # mix places on each sheet
+    ids = sorted(index, key=lambda k: (hash(k) % 997, k))
     font = cv2.FONT_HERSHEY_SIMPLEX
     order = {}
     for s in range(0, len(ids), per):
@@ -100,7 +90,6 @@ def sheets(per=24, cols=6, tile=300):
 
 
 def register_presence():
-    """Per chip, pools and sheds the registers map inside its box (only in places where they are complete)."""
     from shapely.geometry import box
 
     from targets import VALID

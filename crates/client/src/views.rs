@@ -1,18 +1,11 @@
-//! Named sandbox views (`--view NAME`): where the camera stands to show one kind of route feature or place, found
-//! from the map's own data, so the same name works on every preset and map size. Used by the style capture
-//! (`tools/capture_neighbourhood.ps1`). A view only fills in `--at`, `--heading` and the camera flags that the
-//! command line did not give.
 
 use sim::map::{AreaKind, FenceMaterial, MapData, OpeningKind, Vec2};
 
-/// Every name `--view` accepts.
-pub const NAMES: [&str; 6] = ["gap", "hole", "pipe", "roofgap", "garden", "street"];
+pub const NAMES: [&str; 7] = ["gap", "hole", "pipe", "roofgap", "garden", "street", "shop"];
 
-/// Where the animal stands and how the camera looks, in the sandbox's own terms.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
     pub at: Vec2,
-    /// Degrees, 0 = north (+y), 90 = east (+x).
     pub heading: f32,
     pub distance: f32,
     pub pitch: f32,
@@ -50,7 +43,6 @@ fn inside(poly: &[Vec2], p: Vec2) -> bool {
     c
 }
 
-/// Point and direction `s` metres along a polyline.
 fn along(points: &[Vec2], s: f32) -> Option<(Vec2, Vec2)> {
     let mut left = s;
     for w in points.windows(2) {
@@ -64,13 +56,10 @@ fn along(points: &[Vec2], s: f32) -> Option<(Vec2, Vec2)> {
     None
 }
 
-/// Open ground a body can stand on, well inside the map.
 fn free(map: &MapData, p: Vec2) -> bool {
     p.x > 6.0 && p.y > 6.0 && p.x < map.width - 6.0 && p.y < map.height - 6.0 && !map.is_blocked(p)
 }
 
-/// The pose for `name`, or `None` when the map has no such feature. Features nearest the spawn win, so the shot
-/// is of the neighbourhood the player starts in.
 pub fn resolve(map: &MapData, name: &str) -> Option<Pose> {
     let spawn = map.spawn;
     let mut best: Option<(f32, Pose)> = None;
@@ -93,11 +82,9 @@ pub fn resolve(map: &MapData, name: &str) -> Option<Pose> {
                 let side = Vec2::new(-d.y, d.x);
                 'sides: for sign in [1.0_f32, -1.0] {
                     let n = Vec2::new(side.x * sign, side.y * sign);
-                    // Stand off to one side of the line through the opening, so the body does not hide it.
                     for lateral in [0.9_f32, -0.9] {
                         let stand = at(at(c, n, if want == OpeningKind::Gap { 2.4 } else { 1.7 }), d, lateral);
                         if free(map, stand) && free(map, at(c, n, -1.2)) {
-                            // Look past the opening, not straight at it: the animal stands between camera and target otherwise.
                             let h = unit(stand, c).map_or(0.0, heading_of) + 26.0 * lateral.signum();
                             let eye = if want == OpeningKind::Gap { 0.4 } else { 0.1 };
                             offer(c, Pose { at: stand, heading: h, distance: 1.7, pitch: 9.0, eye });
@@ -157,11 +144,24 @@ pub fn resolve(map: &MapData, name: &str) -> Option<Pose> {
                 for s in w.points.windows(2) {
                     let Some(d) = unit(s[0], s[1]) else { continue };
                     let mid = Vec2::new((s[0].x + s[1].x) / 2.0, (s[0].y + s[1].y) / 2.0);
-                    // Stand on the pavement, a little off the carriageway centre.
                     let side = Vec2::new(-d.y, d.x);
                     let stand = at(mid, side, w.width / 2.0 + 1.2);
                     if free(map, stand) && dist(stand, spawn) < 160.0 {
                         offer(stand, Pose { at: stand, heading: heading_of(d), distance: 3.2, pitch: 10.0, eye: 0.4 });
+                    }
+                }
+            }
+        }
+        // Facing a lettered shopfront from the pavement, a few metres out.
+        "shop" => {
+            for bi in 0..map.buildings.len() {
+                for u in crate::world_mesh::shop_units(map, bi) {
+                    if u.anchor || u.store.name.trim().is_empty() {
+                        continue;
+                    }
+                    let stand = at(u.centre, u.out, 5.5);
+                    if free(map, stand) {
+                        offer(stand, Pose { at: stand, heading: heading_of(Vec2::new(-u.out.x, -u.out.y)), distance: 5.5, pitch: 4.0, eye: 2.2 });
                     }
                 }
             }

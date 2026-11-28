@@ -1,10 +1,3 @@
-# Compare before/after day captures: how washed out the rooftops are, and how speckled the distant grass is.
-# Usage: powershell tools/measure_daylight.ps1 [-Before docs/sandbox/roofs/before] [-After docs/sandbox/roofs/after]
-# Rooftop pixels: the lower half of the roofgap view (rows 360-719), where the follow camera looks at the roof; the
-#   share with Rec.709 luminance above 0.9. Required: after <= half of before, on both presets.
-# Distant grass: rows 250-330 of the street view (the far verge, 20-60 m out), left half of the image where the grass is;
-#   the share with luminance below 0.25. Required: after < before, on both presets.
-# Prints one line per preset and exits 1 on a failure.
 param([string]$Before = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "docs/sandbox/roofs/before"), [string]$After = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "docs/sandbox/roofs/after"))
 Add-Type -AssemblyName System.Drawing
 function Share($file, $y0, $y1, $x0, $x1, $test) {

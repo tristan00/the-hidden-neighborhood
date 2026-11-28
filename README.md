@@ -5,9 +5,9 @@ A Rust workspace. Each component is its own program with its own document.
 | component | crate | document |
 |---|---|---|
 | Area describer: a real place → a stored description (`area::Area`) | `crates/area_describer`, `crates/area` | [crates/area_describer/README.md](crates/area_describer/README.md) |
-| Map generation: a description → a game map | `crates/mapgen` | [crates/mapgen/README.md](crates/mapgen/README.md) |
-| Simulation: the one deterministic simulation (every rule, every body, the people the map generation planned) | `crates/sim`, `crates/replay` | [crates/sim/README.md](crates/sim/README.md) |
-| Mechanics: how bodies move (`sim::motion`, the sandbox), stealth and noise, the squad's orders, the mischief tasks | `crates/sim`, `crates/traverse`, `crates/client` | [crates/traverse/README.md](crates/traverse/README.md), [crates/sim/README.md](crates/sim/README.md#mechanics-check) |
+| Map generation: a description → a game map and the people's plan (their acts and reflexes) | `crates/mapgen` | [crates/mapgen/README.md](crates/mapgen/README.md) |
+| Simulation, low level: bodies and motion, the map, people carrying out the plan; how the client draws it | `crates/sim`, `crates/client` | [crates/sim/README.md](crates/sim/README.md) |
+| Mechanics, middle level: survival, crew and squad, calls, schemes, sabotage, tricks, and tasks run on set locations | `crates/mechanics`, `crates/client` | [crates/mechanics/README.md](crates/mechanics/README.md) |
 | Game | `crates/client` | [crates/client/README.md](crates/client/README.md) |
 
 The describer's reference documents are in [crates/area_describer/docs/](crates/area_describer/docs/):
@@ -23,12 +23,12 @@ Each component is checked on its own task, with a command (exit code 1 on a hard
 |---|---|---|
 | area describer | `python tools/property/compare.py score` | its stored descriptions of five novel places against registers it never reads ([evaluation](crates/area_describer/docs/evaluation.md)) |
 | mapgen | `mapgen audit AREA.json... [--seeds N]` | valid and deterministic maps; everything the description says kept; invented fences against the odds it claims; every yard reachable and entered; a coherent neighbourhood: a household in every home against the census, cars that stay on drives and streets, garages with drives, front doors with a way out, whole fences, garden chores on the person's own lot, yards with what is usual there ([mapgen](crates/mapgen/README.md#checking-it-mapgen-audit-auditrs)) |
-| traverse | `cargo run -p traverse --features cli --release -- reach AREA.json...` | every garden and house reached by some roster animal on real maps ([traverse](crates/traverse/README.md)) |
-| sim + replay | `cargo run -p replay --release --bin soak -- --preset toronto-annex --ticks 40000 --twice` | a headless run replays tick for tick, and plays identically twice from a freshly built level; no refused commands ([sim](crates/sim/README.md#action-log-and-replay)) |
-| mechanics | `cargo run -p replay --release --bin mechanics -- AREA.json...` | stealth measured against the people's senses (gait, light, cover, surface noise, a dog's nose); eight mischief tasks played and scored (seed raids, a decoy raid, bins, a dug bed, a bbq, a pet bowl); scout and forage errands; sabotage; a trick learned by doing ([sim](crates/sim/README.md#mechanics-check)) |
+| reach | `cargo run -p mechanics --release --bin reach -- AREA.json...` | every garden and house reached by some roster animal on real maps ([mechanics](crates/mechanics/README.md#reach-on-real-maps---bin-reach)) |
+| determinism | `cargo run -p mechanics --release --bin soak -- --preset toronto-annex --ticks 40000 --twice` | a headless run replays tick for tick, and plays identically twice from a freshly built level; no refused commands ([mechanics](crates/mechanics/README.md#action-log-and-replay-logrs-replayrs)) |
+| mechanics | `cargo run -p mechanics --release --bin mechanics -- AREA.json...` | stealth measured against the people's senses (gait, light, cover, surface noise, a dog's nose); eight mischief tasks played and scored (seed raids, a decoy raid, bins, a dug bed, a bbq, a pet bowl); scout and forage errands; sabotage; a trick learned by doing ([mechanics](crates/mechanics/README.md#tasks-on-set-locations-tasksrs-cargo-run--p-mechanics---release---bin-mechanics----areajson)) |
 | client | `powershell -File tools/check_client.ps1` | the headless walk's saved log replays tick for tick; the garden dev level's requirement scripts (sneak-behind, eat-front, decoy) pass on a real place |
 
-`crates/place` joins the first two steps for the client and replay. Data licences: [ATTRIBUTION.md](ATTRIBUTION.md).
+`crates/place` joins the first two steps for the client and mechanics. Data licences: [ATTRIBUTION.md](ATTRIBUTION.md).
 
 Downloaded and derived data never goes in the repository. It lives in `URBAN_LIFE_DATA`, else
 `%LOCALAPPDATA%\urban_life` (Windows) or `~/.local/share/urban_life`.

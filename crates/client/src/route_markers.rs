@@ -1,9 +1,3 @@
-//! Route markers for the sandbox's overhead view (`--sandbox --overhead`): the ways in and over that mapgen
-//! made, drawn as bright unlit blocks that stay readable from far above. They are bigger than the real things
-//! (a 12 cm hole is a 0.9 m block) and are not part of the map's meshes or the draw-call budget.
-//!
-//! Green pillar = open gate, pink block = hole, yellow pillar = drainpipe (up to its eave), violet slab = the
-//! jump across a roof gap. Trees are the map's own trees. See `crates/mapgen/README.md`.
 
 use bevy::prelude::*;
 use sim::map::{roof_height, MapData, OpeningKind, Vec2 as MapVec2};
@@ -15,7 +9,6 @@ const HOLE: Color = Color::srgb(1.0, 0.25, 0.45);
 const PIPE: Color = Color::srgb(1.0, 0.92, 0.15);
 const JUMP: Color = Color::srgb(0.70, 0.40, 1.0);
 
-/// How many of each marker a map has, for the log line and tests.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MarkerCounts {
     pub gates: usize,
@@ -24,7 +17,6 @@ pub struct MarkerCounts {
     pub jumps: usize,
 }
 
-/// The point `s` metres along the fence.
 fn point_along(f: &sim::map::Fence, s: f32) -> Option<MapVec2> {
     let mut left = s;
     for w in f.points.windows(2) {
@@ -38,21 +30,21 @@ fn point_along(f: &sim::map::Fence, s: f32) -> Option<MapVec2> {
     None
 }
 
-/// One block: centre, size (x, y, z) and rotation about the vertical.
 type Block = (Vec3, Vec3, f32);
 
-/// The blocks of each kind for `map`: gates, holes, pipes, jumps.
 fn blocks(map: &MapData) -> [Vec<Block>; 4] {
     let mut out: [Vec<Block>; 4] = Default::default();
     for o in &map.openings {
         let Some(p) = point_along(&map.fences[o.fence as usize], (o.s0 + o.s1) / 2.0) else { continue };
+        let base = map.ground_height(p);
         match o.kind {
-            OpeningKind::Gap | OpeningKind::Gate => out[0].push((to_bevy(p, 1.1), Vec3::new(1.4, 2.2, 1.4), 0.0)),
-            OpeningKind::Hole => out[1].push((to_bevy(p, 0.45), Vec3::splat(0.9), 0.0)),
+            OpeningKind::Gap | OpeningKind::Gate => out[0].push((to_bevy(p, base + 1.1), Vec3::new(1.4, 2.2, 1.4), 0.0)),
+            OpeningKind::Hole => out[1].push((to_bevy(p, base + 0.45), Vec3::splat(0.9), 0.0)),
         }
     }
     for d in &map.drainpipes {
-        out[2].push((to_bevy(d.pos, d.top_m / 2.0), Vec3::new(0.5, d.top_m, 0.5), 0.0));
+        let base = map.buildings.get(d.building as usize).map_or_else(|| map.ground_height(d.pos), |b| b.base_m);
+        out[2].push((to_bevy(d.pos, base + d.top_m / 2.0), Vec3::new(0.5, d.top_m, 0.5), 0.0));
     }
     for l in &map.roof_links {
         let z = roof_height(&map.buildings[l.a as usize], l.from);
@@ -64,7 +56,6 @@ fn blocks(map: &MapData) -> [Vec<Block>; 4] {
     out
 }
 
-/// Spawn the markers; returns how many of each.
 pub fn spawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>, map: &MapData) -> MarkerCounts {
     let cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
     let kinds = blocks(map);

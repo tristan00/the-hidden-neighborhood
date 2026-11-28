@@ -1,19 +1,9 @@
-//! The feel of a heist: how tense the moment is, and what the picture does about it.
-//!
-//! * [`Tension`] is one smoothed `0..=1` number: the live scheme's heat, or the danger from people
-//!   and dogs who have noticed the player. Music (`audio.rs`) and the visuals below both follow it.
-//! * Visuals: as it climbs the view narrows (field of view closes in), a dark tunnel vignette and a
-//!   red tint creep in from the edges, the picture throbs with a heartbeat and shakes a little.
-//! * Camera beats: when someone spots the player the camera punches in and glances at them.
-//! * Near-miss slow-mo: when somebody who was onto the player loses them at close range, time slows
-//!   for a breath and a handwritten "phew" appears.
-//!
-//! Nothing here touches the sim: slow-mo only changes how fast the fixed step is fed.
 
 use bevy::prelude::*;
-use sim::core::EventKind;
+use mechanics::Play;
+use mechanics::EventKind;
 use sim::humans::Alert;
-use sim::{EntityId, World as SimWorld};
+use sim::EntityId;
 
 use crate::camera::{follow_player, CameraOverride, FollowCamera};
 use crate::session::Session;
@@ -26,7 +16,6 @@ pub struct FeelPlugin;
 
 impl Plugin for FeelPlugin {
     fn build(&self, app: &mut App) {
-        // `URBAN_LIFE_TENSION=0.8` pins the tension (to look at a hot scheme without playing one).
         let forced = std::env::var("URBAN_LIFE_TENSION").ok().and_then(|v| v.parse::<f32>().ok()).map(|v| v.clamp(0.0, 1.0));
         app.insert_resource(ForcedTension(forced)).init_resource::<Tension>()
             .init_resource::<Beats>()
@@ -36,30 +25,23 @@ impl Plugin for FeelPlugin {
     }
 }
 
-/// How tense it is right now.
 #[derive(Resource, Default, Clone, Copy, Debug)]
 pub struct Tension {
-    /// Smoothed `0..=1`: what music and visuals follow.
     pub level: f32,
-    /// A scheme is running (its heat counts even at zero).
     pub live: bool,
-    /// The live scheme's heat, `0..=1`.
     pub heat: f32,
-    /// Danger from people and pets that have noticed the player, `0..=1`.
     pub danger: f32,
 }
 
-/// Distance (m) within which somebody's alert is the player's problem.
 const NEAR: f32 = 30.0;
 
-/// The un-smoothed tension target: `(live, heat, danger, target)`.
-pub fn raw_tension(world: &SimWorld) -> (bool, f32, f32, f32) {
+pub fn raw_tension(world: &Play) -> (bool, f32, f32, f32) {
     let live = world.modules.schemes.active();
     let heat = live.map_or(0.0, |r| r.heat.clamp(0.0, 1.0));
-    let you = world.shared.bodies.get(&world.shared.player).map(|b| b.pos);
+    let you = world.world().shared.bodies.get(&world.world().shared.player).map(|b| b.pos);
     let mut danger = 0.0f32;
     if let Some(you) = you {
-        for f in figures(world) {
+        for f in figures(world.world()) {
             if !f.visible {
                 continue;
             }
@@ -79,7 +61,6 @@ pub fn raw_tension(world: &SimWorld) -> (bool, f32, f32, f32) {
     (live.is_some(), heat, danger, scheme.max(danger * 0.85))
 }
 
-/// Eases `level` toward `target`: up in about half a second, down over a few seconds.
 pub fn ease_level(level: f32, target: f32, dt: f32) -> f32 {
     let rate = if target > level { 2.2 } else { 0.35 };
     let next = level + (target - level) * (1.0 - (-rate * dt).exp());
@@ -90,7 +71,7 @@ pub fn ease_level(level: f32, target: f32, dt: f32) -> f32 {
 struct ForcedTension(Option<f32>);
 
 fn update_tension(session: Res<Session>, time: Res<Time<Real>>, forced: Res<ForcedTension>, mut tension: ResMut<Tension>) {
-    let (live, heat, danger, mut target) = raw_tension(session.sim().world());
+    let (live, heat, danger, mut target) = raw_tension(session.sim());
     if let Some(f) = forced.0 {
         target = f;
     }
@@ -100,27 +81,19 @@ fn update_tension(session: Res<Session>, time: Res<Time<Real>>, forced: Res<Forc
     tension.level = ease_level(tension.level, target, time.delta_secs());
 }
 
-// ---------------------------------------------------------------------------------------------
-// Beats: spotted and near miss
-// ---------------------------------------------------------------------------------------------
 
-/// Camera beat and slow-mo state (real-time seconds).
 #[derive(Resource, Default)]
 pub struct Beats {
     seen: usize,
     prev: Vec<(EntityId, Alert)>,
-    /// A spotted beat: when it started, how long it lasts, and who to glance at (bevy coordinates).
     spotted: Option<(f32, f32, Vec3)>,
     slow_start: f32,
     slow_until: f32,
     last_slow: f32,
-    /// Near-miss caption and when it fades.
     caption: Option<(&'static str, f32)>,
-    /// A near miss that has not been heard yet (audio drains it).
     pub near_miss_pending: bool,
 }
 
-/// Shape of a beat: sharp attack, long fade. `x` is progress `0..=1`.
 fn bell(x: f32) -> f32 {
     if !(0.0..1.0).contains(&x) {
         return 0.0;
@@ -128,7 +101,6 @@ fn bell(x: f32) -> f32 {
     (x / 0.12).min(1.0) * (1.0 - x).powi(2)
 }
 
-/// Was this a near miss: somebody who was onto the player lost them at close range.
 pub fn is_near_miss(before: Alert, now: Alert, distance: f32) -> bool {
     distance < 10.0
         && matches!(
@@ -148,15 +120,13 @@ fn watch_world(session: Res<Session>, settings: Res<Settings>, time: Res<Time<Re
     let views = figures(w);
     let dist = |f: &FigureView| ((f.pos.x - you.x).powi(2) + (f.pos.y - you.y).powi(2)).sqrt();
 
-    // Journal: somebody just noticed the player.
-    let start = beats.seen.min(w.shared.journal.len());
-    for e in &w.shared.journal[start..] {
+    let start = beats.seen.min(session.sim().journal().len());
+    for e in &session.sim().journal()[start..] {
         if let EventKind::AlertChanged { who, to } = &e.kind {
             let Some(f) = views.iter().find(|f| f.id == *who && f.visible) else { continue };
             let reach = if *to == Alert::Chasing { NEAR } else { 20.0 };
             if matches!(to, Alert::Curious | Alert::Chasing) && dist(f) < reach {
                 let dur = if *to == Alert::Chasing { 1.4 } else { 0.9 };
-                // Do not restart a beat that is still playing unless this one is a chase.
                 let playing = beats.spotted.is_some_and(|(t0, d, _)| now < t0 + d);
                 if !playing || *to == Alert::Chasing {
                     let tall = if f.kind == FigureKind::Human { 1.6 } else { 0.8 };
@@ -165,9 +135,8 @@ fn watch_world(session: Res<Session>, settings: Res<Settings>, time: Res<Time<Re
             }
         }
     }
-    beats.seen = w.shared.journal.len();
+    beats.seen = session.sim().journal().len();
 
-    // Near miss: compare each figure's alert with the last frame.
     if enabled(&settings) {
         let mut hit = false;
         for f in views.iter().filter(|f| f.visible) {
@@ -188,12 +157,10 @@ fn watch_world(session: Res<Session>, settings: Res<Settings>, time: Res<Time<Re
 
 const PHEW: [&str; 3] = ["Phew. That was close.", "Too close. Breathe.", "They looked right at you..."];
 
-/// Slow motion: the fixed step is fed more slowly for a moment, then eases back to full speed.
 fn slow_motion(settings: Res<Settings>, real: Res<Time<Real>>, beats: Res<Beats>, mut virt: ResMut<Time<Virtual>>) {
     let now = real.elapsed_secs();
     let speed = if enabled(&settings) && now < beats.slow_until {
         let k = ((now - beats.slow_start) / (beats.slow_until - beats.slow_start)).clamp(0.0, 1.0);
-        // Dives to 0.3x at once, holds, then eases back up over the last third.
         0.3 + 0.7 * ((k - 0.66) / 0.34).clamp(0.0, 1.0)
     } else {
         1.0
@@ -203,16 +170,13 @@ fn slow_motion(settings: Res<Settings>, real: Res<Time<Real>>, beats: Res<Beats>
     }
 }
 
-/// Field of view for the current tension and beat: the view closes in as the heat climbs.
 pub fn field_of_view(level: f32, pulse: f32, punch: f32) -> f32 {
     (1.0 - 0.13 * level) * (1.0 - 0.012 * level * pulse) - 0.16 * punch
 }
 
-/// Heartbeat shape `0..=1` at `t` seconds; quickens with tension (60 to 130 beats a minute).
 pub fn heartbeat(t: f32, level: f32) -> f32 {
     let bpm = 60.0 + 70.0 * level;
     let ph = (t * bpm / 60.0).fract();
-    // lub at 0, dub at 0.22
     let lub = (-((ph) / 0.06).powi(2)).exp();
     let dub = 0.6 * (-((ph - 0.22) / 0.06).powi(2)).exp();
     lub.max(dub)
@@ -230,6 +194,7 @@ fn camera_feel(
 ) {
     let Ok((mut proj, mut tf)) = cam.single_mut() else { return };
     let Projection::Perspective(p) = &mut *proj else { return };
+    if let Some(fov) = settings.cam_fov { p.fov = fov.to_radians(); return; }
     if forced.0.is_some() || overhead.on || !enabled(&settings) {
         p.fov = 1.0;
         return;
@@ -238,12 +203,10 @@ fn camera_feel(
     let lvl = tension.level;
     let punch = beats.spotted.map_or(0.0, |(t0, d, _)| bell((t - t0) / d));
     p.fov = field_of_view(lvl, heartbeat(t, lvl), punch);
-    // Handheld shake: a faint tremor when tense, a jolt on a spotted beat.
     let amp = 0.0035 * lvl * lvl + 0.012 * punch;
     if amp > 0.0 {
         tf.rotation *= Quat::from_euler(EulerRot::YXZ, (t * 37.0).sin() * amp, (t * 29.0 + 1.0).sin() * amp, (t * 23.0).sin() * amp * 0.5);
     }
-    // The glance: the camera turns part of the way toward whoever spotted the player.
     if let Some((t0, d, at)) = beats.spotted {
         let k = bell((t - t0) / d);
         if k > 0.0 {
@@ -253,9 +216,6 @@ fn camera_feel(
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Overlay: tunnel vignette, red tint, near-miss caption
-// ---------------------------------------------------------------------------------------------
 
 const RINGS: usize = 8;
 
@@ -268,7 +228,6 @@ struct CaptionPanel;
 #[derive(Component)]
 struct CaptionText;
 
-/// Layers sit under the overhead view and the HUD.
 const FEEL_Z: i32 = 2;
 
 fn spawn_overlay(mut commands: Commands) {
@@ -303,7 +262,6 @@ fn spawn_overlay(mut commands: Commands) {
         });
 }
 
-/// Edge darkness of ring `k` at tension `level`: strongest at the screen edge.
 pub fn ring_alpha(k: usize, level: f32) -> f32 {
     let f = 1.0 - k as f32 / RINGS as f32;
     (level * 0.62 * f.powf(1.6)).clamp(0.0, 0.85)
@@ -320,7 +278,6 @@ fn update_overlay(
     let lvl = if on { tension.level } else { 0.0 };
     let beat = heartbeat(time.elapsed_secs(), lvl);
     for (r, mut border, mut vis) in &mut rings {
-        // The tunnel breathes with the heartbeat.
         let a = ring_alpha(r.0, lvl) * (1.0 + 0.25 * beat);
         *border = BorderColor::all(Color::srgba(0.03, 0.0, 0.05, a.min(0.9)));
         *vis = if a > 0.01 { Visibility::Inherited } else { Visibility::Hidden };

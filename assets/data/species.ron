@@ -1,11 +1,3 @@
-// Species, regions and ecology data. Loaded and validated by sim::species::SpeciesDb.
-// Ecological basis per species: `crates/sim/README.md`.
-//
-// Scales: senses are 0..=5 (1 poor, 3 typical mammal/bird, 5 exceptional for an urban animal).
-// size: (length_cm head-body length, tail excluded; mass_kg adult urban average).
-// speed: (walk, run, fly) in m/s; fly is 0.0 for mammals. active: game hours, wraps midnight.
-// squeeze_cm: smallest gap the body passes. carry_kg: heaviest thing it can move in mouth/paws/bill.
-// kind Mammal = playable ground mammal; kind Bird = crew-only (never player-controlled).
 Data(
     regions: [
         Region(code: "na_east", name: "Eastern North America (Toronto, New York, Boston)"),
@@ -17,7 +9,6 @@ Data(
         Region(code: "nz", name: "New Zealand (Auckland, Wellington)"),
     ],
     species: [
-        // ---------------- playable ground mammals ----------------
         Species(
             id: "raccoon", name: "Raccoon", kind: Mammal,
             regions: ["na_east", "na_west", "europe_central"],
@@ -195,7 +186,6 @@ Data(
             regard: (opinion: Beloved, note: "Small, gentle and quietly adored; rarely a nuisance."),
         ),
 
-        // ---------------- crew-only birds ----------------
         Species(
             id: "rock_pigeon", name: "Rock pigeon", kind: Bird,
             regions: ["na_east", "na_west", "uk_ireland", "europe_central", "au_east", "au_south", "nz"],

@@ -1,14 +1,3 @@
-//! Indoor reachability: which buildings each body gets into, and how far inside (rooms, levels, hidden spaces,
-//! food), using the same [`judge`] rules as movement. Planning grade, like [`super::reach`]: the interior is a
-//! graph of rooms and passages; a passage the body does not fit is not in it.
-//!
-//! * A room joins a passage whose box overlaps it in plan at the room's level, if the body can step or hop from
-//!   the floor to the passage's floor there (dropping down is always possible). Shafts (wall cavities, pipe
-//!   chases, hatches, roof vents) are climbed: they join the levels they pass only for a body that can climb.
-//! * Two rooms of one level join where their outlines meet without a wall between them.
-//! * Two passages join where their boxes overlap.
-//! * From outside: an entry through the wall is used from reached ground next to its outer end, if its sill is
-//!   within a hop; an entry through the roof (soffit gap, roof vent) from a reached roof, by climbing down.
 
 use super::judge::{judge, Grip, LinkKind};
 use super::reach::{reachable_roofs, GroundReach, Grid};
@@ -17,20 +6,15 @@ use super::world::World3D;
 use crate::map::{roof_height, Interior, LevelKind, MapData, Passage, PassageKind, Vec2, GRASS_TOP};
 use std::collections::VecDeque;
 
-/// How far from an entry's outer end reached ground may be.
 const ENTRY_REACH_M: f32 = 0.8;
 
-/// How far one body gets into one building.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct IndoorReach {
     pub building: usize,
-    /// The ways in it used (kind of each entry passage it fits and reaches).
     pub entries: Vec<PassageKind>,
     pub rooms: usize,
     pub rooms_total: usize,
-    /// Kinds of level reached (basement, crawlspace, storey, attic), bottom up, no repeats.
     pub levels: Vec<LevelKind>,
-    /// Hidden passages (cavities, chases, ducts, registers, joist gaps) reached.
     pub hidden: usize,
     pub stashes: usize,
     pub stashes_total: usize,
@@ -46,7 +30,6 @@ fn overlap(a0: f32, a1: f32, b0: f32, b1: f32) -> bool {
     a0 <= b1 + 1e-3 && b0 <= a1 + 1e-3
 }
 
-/// Points along a passage's centreline (and its two sides), for overlap tests.
 fn samples(ps: &Passage) -> Vec<(Vec2, f32)> {
     let n = ((ps.length() / 0.15).ceil() as usize).clamp(2, 60);
     let (dx, dy) = (ps.b.x - ps.a.x, ps.b.y - ps.a.y);
@@ -63,7 +46,6 @@ fn samples(ps: &Passage) -> Vec<(Vec2, f32)> {
     v
 }
 
-/// The interior as a directed graph for one body: nodes are rooms then passages.
 fn graph(world: &World3D, t: &Traits, bi: usize, it: &Interior) -> (Vec<Vec<usize>>, Vec<bool>) {
     let map = world.map();
     let b = &map.buildings[bi];
@@ -74,7 +56,6 @@ fn graph(world: &World3D, t: &Traits, bi: usize, it: &Interior) -> (Vec<Vec<usiz
     let hop = t.hop_up_m();
     let climbs = judge(t, &LinkKind::Climb { grip: Grip::Rough }).allowed();
     let samp: Vec<Vec<(Vec2, f32)>> = it.passages.iter().map(samples).collect();
-    // Room <-> passage.
     for (ri, rm) in it.rooms.iter().enumerate() {
         let l = it.levels[rm.level as usize];
         for (pi, ps) in it.passages.iter().enumerate() {
@@ -95,7 +76,6 @@ fn graph(world: &World3D, t: &Traits, bi: usize, it: &Interior) -> (Vec<Vec<usiz
                 }
                 let f = ps.floor_at(tq);
                 if shaft {
-                    // The shaft passes this level: climbers get in and out at the level's floor; anyone at its bottom.
                     if climbs || (f - l.floor_z).abs() < 0.3 {
                         up = true;
                         down = true;
@@ -119,7 +99,6 @@ fn graph(world: &World3D, t: &Traits, bi: usize, it: &Interior) -> (Vec<Vec<usiz
             }
         }
     }
-    // Room <-> room on one level, where they meet with no wall.
     for i in 0..nr {
         for j in 0..nr {
             if i == j || it.rooms[i].level != it.rooms[j].level {
@@ -145,7 +124,6 @@ fn graph(world: &World3D, t: &Traits, bi: usize, it: &Interior) -> (Vec<Vec<usiz
             }
         }
     }
-    // Passage <-> passage.
     for (pi, p) in it.passages.iter().enumerate() {
         if !fits[pi] {
             continue;
@@ -167,7 +145,6 @@ fn graph(world: &World3D, t: &Traits, bi: usize, it: &Interior) -> (Vec<Vec<usiz
     (adj, fits)
 }
 
-/// How far body `t` gets into building `bi`, given the ground and roofs it reaches outside.
 pub fn reach_into(world: &World3D, t: &Traits, bi: usize, ground: &GroundReach, roofs: &[bool]) -> IndoorReach {
     let map = world.map();
     let mut r = IndoorReach { building: bi, ..Default::default() };
@@ -188,7 +165,7 @@ pub fn reach_into(world: &World3D, t: &Traits, bi: usize, ground: &GroundReach, 
         let ok = if through_roof {
             roofs.get(bi).copied().unwrap_or(false) && climbs
         } else {
-            ground.near(ps.a, ENTRY_REACH_M) && ps.bottom_z - GRASS_TOP <= t.hop_up_m() + 1e-3
+            ground.near(ps.a, ENTRY_REACH_M) && ps.bottom_z - map.ground_height(ps.a) - GRASS_TOP <= t.hop_up_m() + 1e-3
         };
         if ok {
             r.entries.push(ps.kind);
@@ -231,7 +208,6 @@ pub fn reach_into(world: &World3D, t: &Traits, bi: usize, ground: &GroundReach, 
     r
 }
 
-/// Indoor reach of one body over every building, from the map's spawn.
 pub fn indoor_reach(map: &MapData, t: &Traits) -> Vec<IndoorReach> {
     let world = World3D::build(map);
     let grid = Grid::build(&world);
@@ -240,22 +216,17 @@ pub fn indoor_reach(map: &MapData, t: &Traits) -> Vec<IndoorReach> {
     (0..map.buildings.len()).filter(|&bi| map.interior_of(bi).is_some()).map(|bi| reach_into(&world, t, bi, &ground, &roofs)).collect()
 }
 
-/// A roster's indoor reach summed over the map.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct IndoorSummary {
     pub buildings: usize,
-    /// Buildings with a way in this body can reach and fit.
     pub entered: usize,
-    /// Of those, homes (houses, terraces, apartments).
     pub homes_entered: usize,
     pub homes: usize,
     pub rooms: usize,
     pub stashes: usize,
     pub hidden: usize,
-    /// Buildings where it reached the basement or crawlspace, and the attic.
     pub below: usize,
     pub attic: usize,
-    /// Entries used, by kind name.
     pub by_entry: Vec<(&'static str, usize)>,
 }
 

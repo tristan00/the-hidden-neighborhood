@@ -1,9 +1,3 @@
-"""Run a list of training runs one after another (one GPU), skipping any whose metrics.json exists.
-
-  python tools/lots/runq.py "photo_base: --source photo" "osm_base: --source osm" ...
-
-Stop between runs by creating DATA/STOP; the run in progress is killed with the queue process tree.
-"""
 
 import shlex
 import subprocess
@@ -12,7 +6,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import DATA  # noqa: E402
+from common import DATA
 
 HERE = Path(__file__).parent
 

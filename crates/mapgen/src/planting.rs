@@ -1,27 +1,12 @@
-//! Foundation planting: the shrubs and flower boxes along a house's walls.
-//!
-//! Most houses meet their lawn through a row of bushes under the front windows, a few more down the sides and the odd
-//! one at the back, and (in North America and Britain) now and then a timber flower box. These used to be drawn by the
-//! client as pure decoration, so an animal ran straight through them. They are map data now: a shrub is a
-//! [`YardKind::Shrub`] and a flower box a low [`YardKind::RaisedBed`], both solid to the animal (it goes round or
-//! climbs on), and the client draws exactly what is here.
-//!
-//! Planting never goes on a driveway, patio, porch or any other yard object, a road's verge or sidewalk, a fence line,
-//! a drainpipe's foot, a tree's trunk, the door's way in, or a side passage too narrow to keep a way past it.
 
 use sim::core::rng::Rng;
 use sim::map::{dist_seg, dist_to_way, door_of, point_in_polygon, BuildingKind, MapData, Source, Vec2, YardKind, YardObject};
 
 const SALT: u64 = 0x5A17_0E11_0000_0011;
-/// Slot spacing along a wall, metres.
 const SLOT_M: f32 = 1.6;
-/// Shrub centres stand this far out from the wall.
 const OUT_M: f32 = 0.75;
-/// A passage of at least this much open ground must stay beyond a shrub (wall to the next obstacle).
 const PASSAGE_M: f32 = 2.1;
 
-/// Chance a slot is planted on the front, the street-facing sides, the other sides and the back, and the chance a
-/// front slot is a flower box instead of a shrub.
 struct Rates {
     front: f32,
     street_side: f32,
@@ -48,7 +33,6 @@ fn octagon(c: Vec2, r: f32) -> Vec<Vec2> {
 
 struct Obstacles<'a> {
     m: &'a MapData,
-    /// Yard objects' bounding boxes, for a quick reject.
     boxes: Vec<(Vec2, Vec2)>,
     trunks: Vec<(Vec2, f32)>,
 }
@@ -66,7 +50,6 @@ impl Obstacles<'_> {
         self.m.roads.iter().chain(&self.m.alleys).any(|w| dist_to_way(p, w) <= w.width * 0.5 + w.verge_m + w.walk_m + pad)
             || self.m.paths.iter().any(|w| dist_to_way(p, w) <= w.width * 0.5 + pad)
     }
-    /// Whether a shrub of radius `r` at `c` fits: open ground all round, clear of everything listed in the module doc.
     fn fits(&self, c: Vec2, r: f32, own: usize) -> bool {
         let m = self.m;
         let ring = octagon(c, r + 0.1);
@@ -85,12 +68,10 @@ impl Obstacles<'_> {
         if self.trunks.iter().any(|(t, tr)| (t.x - c.x).hypot(t.y - c.y) < r + tr + 0.3) {
             return false;
         }
-        // Another building this close would be a shared side passage: leave it open.
         m.buildings.iter().enumerate().all(|(k, b)| k == own || sim::map::dist_to_boundary(&b.footprint, c) > r + 1.2)
     }
 }
 
-/// Add foundation planting round every house of `m`.
 pub fn add_planting(m: &mut MapData, seed: u64) {
     let rates = rates(&m.region);
     let mut rng = Rng::new(seed ^ SALT);
@@ -133,13 +114,11 @@ pub fn add_planting(m: &mut MapData, seed: u64) {
             } else {
                 rates.side
             };
-            // A wall is planted as a run or not at all, mostly: decide once, then thin.
             if rng.unit_f32() >= p_keep.min(0.95) + 0.05 {
                 continue;
             }
             let slots = ((len - 1.2) / SLOT_M).floor().max(1.0) as usize;
             let obs = Obstacles { m, boxes: m.yard_objects.iter().chain(&added).map(|y| sim::map::bbox(&y.outline)).collect(), trunks: trunks.clone() };
-            // `Obstacles` looks at `m.yard_objects` only; the ones added round this house are checked here.
             for k in 0..slots {
                 let s = (len - (slots - 1) as f32 * SLOT_M) * 0.5 + k as f32 * SLOT_M;
                 if let Some(d) = door.filter(|_| is_door) {
@@ -150,12 +129,11 @@ pub fn add_planting(m: &mut MapData, seed: u64) {
                 }
                 let roll = rng.unit_f32();
                 if roll > 0.85 {
-                    continue; // gaps, so it looks planted and not stamped
+                    continue;
                 }
                 let flower_box = (is_door || faces_street) && rng.unit_f32() < rates.flower_box;
                 let r = 0.4 + 0.22 * rng.unit_f32();
                 let c = Vec2::new(a.x + u.x * s + out.x * (OUT_M + (r - 0.5).max(0.0)), a.y + u.y * s + out.y * (OUT_M + (r - 0.5).max(0.0)));
-                // The ground beyond must stay open: a side passage keeps its way past.
                 let beyond = Vec2::new(a.x + u.x * s + out.x * PASSAGE_M, a.y + u.y * s + out.y * PASSAGE_M);
                 if m.is_blocked_scan(beyond) || obs.near_fence(beyond, 0.3) {
                     continue;
@@ -167,7 +145,7 @@ pub fn add_planting(m: &mut MapData, seed: u64) {
                     let corner = |sa: f32, so: f32| Vec2::new(cb.x + u.x * sa + out.x * so, cb.y + u.y * sa + out.y * so);
                     let outline = vec![corner(-hl, -hw), corner(hl, -hw), corner(hl, hw), corner(-hl, hw)];
                     if outline.iter().all(|p| obs.fits(*p, 0.05, bi) && !clash_new(*p, 0.1)) && obs.fits(cb, 0.2, bi) {
-                        added.push(YardObject { kind: YardKind::RaisedBed, outline, height_m: 0.3, source: Source::Generated });
+                        added.push(YardObject { colour: None, kind: YardKind::RaisedBed, outline, height_m: 0.3, source: Source::Generated });
                         planted += 1;
                     }
                     continue;
@@ -176,7 +154,7 @@ pub fn add_planting(m: &mut MapData, seed: u64) {
                     continue;
                 }
                 let h = 0.55 + 0.5 * rng.unit_f32();
-                added.push(YardObject { kind: YardKind::Shrub, outline: octagon(c, r), height_m: h, source: Source::Generated });
+                added.push(YardObject { colour: None, kind: YardKind::Shrub, outline: octagon(c, r), height_m: h, source: Source::Generated });
                 planted += 1;
             }
         }

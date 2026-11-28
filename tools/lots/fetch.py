@@ -1,14 +1,3 @@
-"""Download everything for the lot experiment, per area: parcels (the labels), the aerial photo, elevation (NL, FR)
-and Overture vectors. Each area becomes files in DATA/areas/<id>/:
-
-  parcels.pkl   [(shapely polygon in local metres, {attrs})]
-  photo.npy     uint8 (PX, PX, 3), 0.5 m, row 0 north
-  ndsm.npy      float16 (PX, PX): surface minus terrain, metres; NaN where no data
-  vectors.pkl   {"buildings": [(geom, dataset)], "segments": [(geom, subtype, class)], "barriers": [(geom, class)],
-                 "land_use": [(geom, subtype, class)]}
-
-python tools/lots/fetch.py [parcels|photo|elev|vectors|all] [--area ID] [--workers N]
-"""
 
 import argparse
 import logging
@@ -28,7 +17,6 @@ from shapely.ops import transform
 
 from common import CPX, PX, SIZE, Area, areas, get
 
-# ---------------------------------------------------------------------------------------------------- parcels
 PARCELS = {
     "nl": ("wfs", "https://service.pdok.nl/kadaster/kadastralekaart/wfs/v5_0", "kadastralekaart:Perceel", 1000),
     "fr": ("wfs", "https://data.geopf.fr/wfs/ows", "CADASTRALPARCELS.PARCELLAIRE_EXPRESS:parcelle", 1000),
@@ -84,7 +72,6 @@ def fetch_parcels(a: Area):
     return f"{len(polys)} parcels"
 
 
-# ---------------------------------------------------------------------------------------------------- photo
 def _img(b):
     im = Image.open(io.BytesIO(b)).convert("RGB")
     if im.size != (CPX, CPX):
@@ -116,7 +103,6 @@ def _naip(bbox):
 
 
 def _nsw(bbox):
-    """In quarters: the NSW server answers 500 to 2000 px exports under load."""
     s, w, n, e = bbox
     h = CPX // 2
     img = np.zeros((CPX, CPX, 3), np.uint8)
@@ -146,8 +132,6 @@ PHOTO = {
 
 
 def _nsw_tiles(a: Area):
-    """The whole area from the NSW imagery tile cache (Web Mercator zoom 18, about 0.5 m here), fetched in parallel and
-    resampled onto the area's grid. The export endpoint answers too slowly for 3 km squares."""
     import math
 
     import cv2
@@ -169,12 +153,10 @@ def _nsw_tiles(a: Area):
     with ThreadPoolExecutor(8) as ex:
         for tx, ty, im in ex.map(lambda t: one(*t), [(tx, ty) for ty in range(y0, y1 + 1) for tx in range(x0, x1 + 1)]):
             mosaic[(ty - y0) * 256:(ty - y0 + 1) * 256, (tx - x0) * 256:(tx - x0 + 1) * 256] = im
-    # Output pixel centres -> lat/lon -> mosaic pixel.
     cols = (np.arange(PX) + 0.5) * (SIZE / PX)
     rows = SIZE - (np.arange(PX) + 0.5) * (SIZE / PX)
     lon = a.lon + (cols - SIZE / 2) / a.kx
     lat = a.lat + (rows - SIZE / 2) / a.ky
-    # Offsets taken in float64: global pixel numbers at zoom 18 (~6.7e7) are too big for float32.
     mapx = (np.array([mx(v) for v in lon], np.float64) - x0 * 256).astype(np.float32)
     mapy = (np.array([my(v) for v in lat], np.float64) - y0 * 256).astype(np.float32)
     MX = np.broadcast_to(mapx[None, :], (PX, PX)).astype(np.float32)
@@ -197,7 +179,6 @@ def fetch_photo(a: Area):
     return f"photo mean {img.mean():.0f}"
 
 
-# ---------------------------------------------------------------------------------------------------- elevation
 def _tiff(b):
     import tifffile
 
@@ -236,7 +217,7 @@ def fetch_elev(a: Area):
     nd = np.full((PX, PX), np.nan, np.float32)
     for c, r, bb in a.chunks():
         dsm, dtm = ELEV[a.region](bb)
-        gap = ~np.isfinite(dtm)  # AHN's terrain model leaves buildings and water empty: fill from the nearest ground
+        gap = ~np.isfinite(dtm)
         if gap.any() and not gap.all():
             from scipy.ndimage import distance_transform_edt
 
@@ -247,7 +228,6 @@ def fetch_elev(a: Area):
     return f"ndsm valid {np.isfinite(nd).mean():.0%}, mean {np.nanmean(nd):.1f} m"
 
 
-# ---------------------------------------------------------------------------------------------------- vectors (Overture)
 _ov = {}
 
 
@@ -315,7 +295,7 @@ def main():
             st, a = futs[f]
             try:
                 msg = f.result()
-            except Exception as e:  # noqa: BLE001 - report and carry on with the other areas
+            except Exception as e:
                 msg = f"FAILED {type(e).__name__}: {str(e)[:200]}"
             print(f"{time.time() - t0:6.0f}s {st:8s} {a.id:28s} {msg}", flush=True)
 

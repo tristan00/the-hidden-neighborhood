@@ -1,29 +1,15 @@
-//! Traffic control the map source records at points (`area::FixtureKind::is_signage`): stop and give-way signs,
-//! traffic signals, marked crossings. Where something is mapped it is placed as mapped, and the generated signs near
-//! it (`street_furniture`'s stop signs, which guess) give way to it; where nothing is mapped the guesses stay.
-//!
-//! * A **stop** or **give-way** node lies on the road a few metres before the junction it controls: the sign goes on
-//!   the kerb on the drivers' side of that arm (right; left in Britain, Australia and New Zealand), facing the cars
-//!   coming up to the junction.
-//! * A **traffic-signals** node is usually the junction itself: a signal pole on the near kerb of each arm, facing
-//!   the cars coming in.
-//! * A **crossing** node lies on the road: stripes painted across it (`MapData::crossings`), zebra stripes outside
-//!   North America, the two lines and ladder of a crosswalk inside it.
 
 use sim::map::{MapData, Prop, PropKind, Vec2, Way};
 
 use crate::street_furniture::free;
 
-/// Generated stop signs this close to a mapped stop or give-way sign or a signal are dropped: the map knows better.
 const REPLACE_M: f32 = 25.0;
-/// A mapped point farther than this from every road is not on one (a sign on a footway, a crossing of a path).
 const ON_ROAD_M: f32 = 3.0;
 
 fn dist(a: Vec2, b: Vec2) -> f32 {
     (a.x - b.x).hypot(a.y - b.y)
 }
 
-/// The nearest public road segment to `p`: (road, segment, distance, the point on it, its unit direction).
 fn nearest(m: &MapData, p: Vec2) -> Option<(usize, usize, f32, Vec2, Vec2)> {
     let mut best: Option<(usize, usize, f32, Vec2, Vec2)> = None;
     for (ri, r) in m.roads.iter().enumerate().filter(|(_, r)| !r.service) {
@@ -45,12 +31,10 @@ fn nearest(m: &MapData, p: Vec2) -> Option<(usize, usize, f32, Vec2, Vec2)> {
     best
 }
 
-/// Distance along road `w` from its start to segment `si` at point `q`.
 fn along(w: &Way, si: usize, q: Vec2) -> f32 {
     w.points.windows(2).take(si).map(|s| dist(s[0], s[1])).sum::<f32>() + dist(w.points[si], q)
 }
 
-/// Place the mapped traffic control of `a` on `m`.
 pub fn add_mapped(m: &mut MapData, a: &area::Area) {
     let left_hand = matches!(m.region.as_str(), "uk_ireland" | "au_east" | "au_south" | "nz");
     let at = |f: &area::Fixture| Vec2::new(f.position.x, f.position.y);
@@ -58,7 +42,6 @@ pub fn add_mapped(m: &mut MapData, a: &area::Area) {
     if signs.is_empty() {
         return;
     }
-    // The map knows better than the guesses near what it records.
     let controls: Vec<Vec2> = signs.iter().filter(|(k, _)| !matches!(k, area::FixtureKind::Crossing)).map(|(_, p)| *p).collect();
     let dropped: Vec<Vec2> = m.props.iter().filter(|p| p.kind == PropKind::StopSign && controls.iter().any(|c| dist(*c, p.pos) < REPLACE_M)).map(|p| p.pos).collect();
     m.props.retain(|p| !(p.kind == PropKind::StopSign && dropped.contains(&p.pos)));
@@ -66,14 +49,10 @@ pub fn add_mapped(m: &mut MapData, a: &area::Area) {
     let junctions = crate::street_furniture::junctions(m);
     let mut placed: Vec<Prop> = Vec::new();
     let mut facing: Vec<(Vec2, Vec2)> = Vec::new();
-    // Stand a sign or signal for traffic heading `heading` (unit) along road `ri`, at the kerb beside `q`.
     let mut stand = |m: &MapData, placed: &mut Vec<Prop>, kind: PropKind, ri: usize, q: Vec2, heading: Vec2| {
         let w = &m.roads[ri];
         let side = if left_hand { -1.0 } else { 1.0 };
-        // The drivers' kerb: right of the heading (left in left-hand traffic).
         let right = Vec2::new(heading.y * side, -heading.x * side);
-        // The drivers' kerb first, a little before or after the mapped spot; then the far kerb (signs are doubled
-        // there on wide roads, and a crowded kerb is better than no sign).
         for flip in [1.0f32, -1.0] {
             for off in [w.width * 0.5 + (w.verge_m * 0.5).max(0.5), w.width * 0.5 + w.verge_m + w.walk_m + 0.4, w.width * 0.5 + 0.35] {
                 for back in [0.0f32, -1.5, 1.5, -3.0, 3.0, -4.5, 4.5] {
@@ -94,8 +73,10 @@ pub fn add_mapped(m: &mut MapData, a: &area::Area) {
             continue;
         }
         match kind {
+            area::FixtureKind::SpeedLimit | area::FixtureKind::SpeedZone => {
+                stand(m, &mut placed, if kind == area::FixtureKind::SpeedLimit { PropKind::SpeedLimitSign } else { PropKind::SpeedZoneSign }, ri, q, u);
+            }
             area::FixtureKind::StopSign | area::FixtureKind::GiveWay => {
-                // Which way the traffic it stops is going: toward the nearest junction along this road.
                 let s = along(&m.roads[ri], si, q);
                 let ahead = junctions
                     .iter()
@@ -105,7 +86,6 @@ pub fn add_mapped(m: &mut MapData, a: &area::Area) {
                 let heading = match ahead {
                     Some(c) if (c.x - q.x) * u.x + (c.y - q.y) * u.y >= 0.0 => u,
                     Some(_) => Vec2::new(-u.x, -u.y),
-                    // No junction near: the nearer end of the road.
                     None => {
                         let total: f32 = m.roads[ri].points.windows(2).map(|s| dist(s[0], s[1])).sum();
                         if total - s < s { u } else { Vec2::new(-u.x, -u.y) }
@@ -115,8 +95,6 @@ pub fn add_mapped(m: &mut MapData, a: &area::Area) {
                 stand(m, &mut placed, pk, ri, q, heading);
             }
             area::FixtureKind::TrafficSignals => {
-                // At a junction: a pole on the near kerb of each arm; elsewhere (a signalled crossing): one for each
-                // direction of the road.
                 let arms: Vec<(usize, Vec2)> = match junctions.iter().find(|(c, _)| dist(*c, p) < 12.0) {
                     Some((c, arms)) => arms.iter().map(|(r, dir)| (*r, Vec2::new(c.x + dir.x * (m.roads[*r].width * 0.5 + 3.0), c.y + dir.y * (m.roads[*r].width * 0.5 + 3.0)))).collect(),
                     None => vec![(ri, q)],

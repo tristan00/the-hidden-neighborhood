@@ -1,11 +1,6 @@
-//! Front porches the point cloud shows: in front of the door wall, a low roof (2.0-4.5 m above the ground, roof
-//! cells of the cloud, or where the work unit has no building class any return that is not vegetation) standing
-//! outside the footprint is a porch roof; the porch is the rectangle those cells cover along the wall (at least 3 m²
-//! and 1.5 m along it). A porch is a [`YardKind::Porch`] yard object: its outline is the deck.
 
 use crate::scene::{door_of, point_in_polygon, BuildingKind, Scene, Source, Vec2, YardKind, YardObject};
 
-/// Add the porches `g` shows; returns how many.
 pub fn measure_porches(m: &mut Scene, g: &crate::lidar::Grids) -> usize {
     let mut added = Vec::new();
     for bi in 0..m.buildings.len() {
@@ -17,7 +12,6 @@ pub fn measure_porches(m: &mut Scene, g: &crate::lidar::Grids) -> usize {
         let at = |s: f32, o: f32| Vec2::new(d.at.x + d.along.x * s + d.out.x * o, d.at.y + d.along.y * s + d.out.y * o);
         let half_wall = d.wall_len * 0.5;
         let porch = {
-                // Porch-roof cells in front of the wall: within the wall's length, 0.3-4 m out.
                 let (mut s0, mut s1, mut depth, mut n) = (f32::INFINITY, f32::NEG_INFINITY, 0.0f32, 0usize);
                 let step = g.cell;
                 let mut s = -half_wall + step * 0.5;
@@ -51,13 +45,12 @@ pub fn measure_porches(m: &mut Scene, g: &crate::lidar::Grids) -> usize {
         if !outline.iter().all(inb) || outline.iter().any(|p| point_in_polygon(*p, &b.footprint) && crate::scene::dist_to_boundary(&b.footprint, *p) > 0.1) {
             continue;
         }
-        // The deck may not sit on another building, a road or water.
         let clash = (0..m.buildings.len()).any(|k| k != bi && outline.iter().any(|p| point_in_polygon(*p, &m.buildings[k].footprint)))
             || m.roads.iter().any(|w| outline.iter().any(|p| crate::scene::dist_to_way(*p, w) < w.width * 0.5 + 0.2));
         if clash {
             continue;
         }
-        added.push(YardObject { kind: YardKind::Porch, outline, height_m: YardKind::Porch.default_height_m(), source });
+        added.push(YardObject { kind: YardKind::Porch, outline, height_m: YardKind::Porch.default_height_m(), source, colour: None });
     }
     let n = added.len();
     m.yard_objects.extend(added);

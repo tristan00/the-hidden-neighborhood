@@ -1,10 +1,3 @@
-"""Spot checks of detector output, one class per image: 24 detections across score bands (4 per band, highest band
-first), each a 16 m crop of the 0.1 m photo with its box, numbered, with the score. A reviewer says which are right;
-the score where they turn wrong sets the class's threshold in fuse.RULES. Writes DATA/review/<cls>.jpg and
-<cls>.json (number -> place, box, score).
-
-python tools/property/review.py --cls trampoline
-"""
 
 import argparse
 import json
@@ -17,8 +10,8 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import DATA, places  # noqa: E402
-from label import photo_crop  # noqa: E402
+from common import DATA, places
+from label import photo_crop
 
 BANDS = [(0.5, 1.01), (0.4, 0.5), (0.3, 0.4), (0.25, 0.3), (0.2, 0.25), (0.15, 0.2)]
 

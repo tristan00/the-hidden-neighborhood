@@ -1,16 +1,3 @@
-"""Download every source for the five places onto their 0.2 m grid (inputs) or as local-metre vectors (inputs and
-truth). Files in DATA/places/<id>/:
-
-  photo.npy     uint8 (PX, PX, 3)   RGB
-  nir.npy       uint8 (PX, PX)      near-infrared (not in Uster: SWISSIMAGE has none open)
-  dsm.npy, dtm.npy  float32 (PX, PX)  surface and terrain, metres (NaN where none)
-  overture.pkl  Overture buildings: [(geom, {sources, height, num_floors, roof_shape, ...})]
-  osm.json      raw Overpass answer (every way, node and relation in the square)
-  parcels.pkl   [(geom, {attrs})]                truth: lot lines (+ US assessor fields)
-  truth_*.pkl   register buildings and yard surfaces, see truth.py
-
-python tools/property/fetch.py STEP [--place ID] ; STEP in photo, nir, elev, overture, osm, parcels, registers, all
-"""
 
 import argparse
 import io
@@ -32,7 +19,7 @@ from shapely.geometry import shape
 from shapely.ops import transform
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import CPX, PX, RES, SIZE, Place, get, places  # noqa: E402
+from common import CPX, PX, RES, SIZE, Place, get, places
 
 Image.MAX_IMAGE_PIXELS = None
 
@@ -48,9 +35,7 @@ def _img(b, size=CPX, mode="RGB"):
     return np.asarray(im)
 
 
-# ---------------------------------------------------------------------------------------------------- grids
 def grid_lonlat(p: Place, step=20):
-    """lon, lat of every `step`-th output pixel centre (coarse grid; the full one is interpolated)."""
     n = PX // step + 1
     idx = np.minimum(np.arange(n) * step, PX - 1) + 0.5
     xs = idx * RES
@@ -62,8 +47,6 @@ def grid_lonlat(p: Place, step=20):
 
 
 def resample(p: Place, src, to_src, interp=cv2.INTER_LINEAR, step=20):
-    """Sample `src` (2-D or H x W x C) onto the place grid. `to_src(lon, lat) -> (col, row)` gives source pixel
-    coordinates (floats). Computed on a coarse grid and interpolated, which is exact enough for smooth projections."""
     lon, lat = grid_lonlat(p, step)
     c, r = to_src(lon, lat)
     full = (PX, PX)
@@ -80,9 +63,7 @@ def proj(epsg):
     return lambda lon, lat: t.transform(lon, lat)
 
 
-# ---------------------------------------------------------------------------------------------------- photo
 def wms_chunks(p: Place, url, layer, fmt="image/jpeg", mode="RGB", crs="EPSG:4326", style="", extra=None):
-    """The place in 400 m chunks from a WMS 1.3.0 in EPSG:4326 (lat, lon axis order)."""
     ch = 3 if mode == "RGB" else 1
     out = np.zeros((PX, PX, ch) if ch > 1 else (PX, PX), np.uint8)
 
@@ -100,7 +81,6 @@ def wms_chunks(p: Place, url, layer, fmt="image/jpeg", mode="RGB", crs="EPSG:432
 
 
 def xyz_tiles(p: Place, url, z, mode="RGB"):
-    """The place from a Web Mercator tile cache ({z}/{y}/{x}), mosaicked and resampled onto the grid."""
     n = 2 ** z
     mx = lambda lon: (lon + 180) / 360 * n * 256
     my = lambda lat: (1 - np.arcsinh(np.tan(np.radians(lat))) / math.pi) / 2 * n * 256
@@ -121,7 +101,6 @@ def xyz_tiles(p: Place, url, z, mode="RGB"):
     with ThreadPoolExecutor(12) as ex:
         for tx, ty, im in ex.map(one, jobs):
             mosaic[(ty - y0) * 256:(ty - y0 + 1) * 256, (tx - x0) * 256:(tx - x0 + 1) * 256] = im
-    # Float64 before subtracting the mosaic origin: global pixel numbers at z20 are too big for float32.
     to_src = lambda lon, lat: (mx(lon.astype(np.float64)) - x0 * 256, my(lat.astype(np.float64)) - y0 * 256)
     out = resample(p, mosaic if ch > 1 else mosaic[..., 0], to_src, cv2.INTER_AREA if False else cv2.INTER_LINEAR)
     return out
@@ -135,7 +114,6 @@ PHOTO = {
     "hiltrup_de": lambda p: wms_chunks(p, "https://www.wms.nrw.de/geobasis/wms_nw_dop", "nw_dop_rgb"),
     "tournefeuille_fr": lambda p: wms_chunks(p, "https://data.geopf.fr/wms-r/wms", "ORTHOIMAGERY.ORTHOPHOTOS"),
 }
-# Near-infrared as the first band of a colour-infrared image (NIR, red, green).
 NIR = {
     "needham_us": lambda p: xyz_tiles(p, MASS.format("Massachusetts_Aerial_Imagery_2025_CIR"), 19)[..., 0],
     "houten_nl": lambda p: wms_chunks(p, "https://service.pdok.nl/hwh/luchtfotocir/wms/v1_0", "Actueel_orthoHRIR")[..., 0],
@@ -164,7 +142,6 @@ def fetch_nir(p):
     return f"mean {v.mean():.0f}"
 
 
-# ---------------------------------------------------------------------------------------------------- elevation
 def _tiff(b):
     import tifffile
 
@@ -178,7 +155,6 @@ def _tiff(b):
 
 
 def _geotiff(b):
-    """(array, (x0, y0, dx, dy)) from a GeoTIFF's tie point and pixel scale: x = x0 + col * dx, y = y0 - row * dy."""
     import tifffile
 
     with tifffile.TiffFile(io.BytesIO(b)) as t:
@@ -193,7 +169,6 @@ def _geotiff(b):
 
 
 def mosaic_tiles(p, tiles, epsg):
-    """Resample projected GeoTIFF tiles [(array, (x0, y0, dx, dy))] (same pixel size) onto the place grid."""
     dx, dy = tiles[0][1][2], tiles[0][1][3]
     X0 = min(t[1][0] for t in tiles)
     Y0 = max(t[1][1] for t in tiles)
@@ -214,7 +189,6 @@ def mosaic_tiles(p, tiles, epsg):
 
 
 def _wms_elev(p, url, layer, crs="EPSG:4326", style="", px=800, **kw):
-    """Elevation as float GeoTIFF chunks from a WMS (0.5 m: 800 px per 400 m), upsampled onto the grid."""
     out = np.full((PX, PX), np.nan, np.float32)
 
     def one(job):
@@ -285,8 +259,6 @@ def _nrw(p, folder):
 
 
 def _ept(p):
-    """3DEP point cloud (EPT) to a 0.5 m DSM (highest first/only return) and DTM (ground class, gaps filled), both
-    resampled onto the place grid."""
     import laspy
 
     from shapely.geometry import Point
@@ -316,7 +288,6 @@ def _ept(p):
     hier = {}
 
     def load_h(key):
-        # Only hierarchy pages whose node overlaps the place: the state-wide index has thousands of pages.
         h = json.loads(get(f"{base}/ept-hierarchy/{key}.json"))
         for k2, v in h.items():
             if not hits(k2):
@@ -363,7 +334,6 @@ def _ept(p):
 
 
 def _fill(v, max_px):
-    """Fill NaN from the nearest valid cell (all of them, or only gaps up to `max_px` cells from data)."""
     from scipy.ndimage import distance_transform_edt
 
     gap = ~np.isfinite(v)
@@ -391,14 +361,13 @@ def fetch_elev(p):
     if (p.dir / "dsm.npy").exists():
         return "cached"
     dsm, dtm = ELEV[p.kind](p)
-    dtm = _fill(dtm, None)  # terrain models leave buildings and water empty
+    dtm = _fill(dtm, None)
     np.save(p.dir / "dsm.npy", dsm.astype(np.float32))
     np.save(p.dir / "dtm.npy", dtm.astype(np.float32))
     nd = dsm - dtm
     return f"valid {np.isfinite(nd).mean():.0%}, nDSM p50 {np.nanmedian(nd):.1f} p95 {np.nanpercentile(nd, 95):.1f} m"
 
 
-# ---------------------------------------------------------------------------------------------------- Overture, OSM
 _ov = {}
 
 
@@ -437,7 +406,7 @@ def fetch_osm(p):
         try:
             b = get(url, {"data": q}, timeout=360, tries=3, check=lambda b: json.loads(b)["elements"])
             break
-        except Exception as ex:  # noqa: BLE001
+        except Exception as ex:
             last = ex
     else:
         raise last
@@ -445,9 +414,7 @@ def fetch_osm(p):
     return f"{len(json.loads(b)['elements'])} elements"
 
 
-# ---------------------------------------------------------------------------------------------------- parcels (truth)
 def _wfs_json(url, typename, p, page=1000, srs="EPSG:4326", extra=None):
-    """Every feature of a WFS 2.0 layer in the place (4326, lat-lon order), paged, in local metres."""
     feats = []
     for c, r, (x0, y0, x1, y1) in p.chunks(1000):
         s, w, n, e = p.bbox(x0, y0, x1, y1)
@@ -458,7 +425,7 @@ def _wfs_json(url, typename, p, page=1000, srs="EPSG:4326", extra=None):
             j = json.loads(get(url, q, check=json.loads, timeout=180))
             fs = j.get("features") or []
             feats += fs
-            if not fs:  # servers may answer a little under COUNT on a full page, so only an empty page ends it
+            if not fs:
                 break
             off += len(fs)
     return _dedupe_local(p, feats)
@@ -503,7 +470,6 @@ def _arcgis(url, p, fields="*", page=2000):
 
 
 def _gml_wfs(url, typename, p, epsg, page=2000):
-    """A WFS that answers GML only (Swiss AV, NRW ALKIS): parsed with lxml, polygons and lines, attributes as text."""
     from lxml import etree
     from shapely.geometry import LineString, Polygon
 
@@ -560,7 +526,6 @@ def _gml_wfs(url, typename, p, epsg, page=2000):
 
 
 PARCELS = {
-    # Building fields only: never owner names or sales.
     "needham_us": lambda p: _arcgis("https://services1.arcgis.com/hGdibHYSPO59RG1h/arcgis/rest/services/Massachusetts_Property_Tax_Parcels/FeatureServer/0", p,
                                     "LOC_ID,POLY_TYPE,USE_CODE,USE_DESC,YEAR_BUILT,BLD_AREA,RES_AREA,UNITS,STYLE,NUM_ROOMS,STORIES,LOT_SIZE,LOT_UNITS,ZONING,SITE_ADDR"),
     "houten_nl": lambda p: _wfs_json("https://service.pdok.nl/kadaster/kadastralekaart/wfs/v5_0", "kadastralekaart:Perceel", p),
@@ -580,7 +545,6 @@ def fetch_parcels(p):
     return f"{len(res)} parcels, median {np.median([g.area for g in polys]):.0f} m2"
 
 
-# ---------------------------------------------------------------------------------------------------- main
 STEPS = {"photo": fetch_photo, "nir": fetch_nir, "elev": fetch_elev, "overture": fetch_overture, "osm": fetch_osm, "parcels": fetch_parcels}
 
 
@@ -596,7 +560,7 @@ def main():
             t0 = time.time()
             try:
                 msg = STEPS[st](p)
-            except Exception as ex:  # noqa: BLE001
+            except Exception as ex:
                 msg = f"FAILED {type(ex).__name__}: {str(ex)[:300]}"
                 traceback.print_exc()
             print(f"{st:9s} {p.id:18s} {time.time() - t0:6.1f}s  {msg}", flush=True)

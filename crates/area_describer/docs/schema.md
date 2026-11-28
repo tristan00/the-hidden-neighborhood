@@ -71,8 +71,7 @@ other data, or hand-edit it before gamifying. The types are in `crates/area/src/
   of the line's direction has the sidewalk.
 - `deck_m`: a bridge deck's height.
 - `name`: the street's name as OpenStreetMap gives it (`"Massachusetts Avenue"`, `"Utrechtseweg"`), left out for an
-  unnamed way. Descriptions stored before names were kept get them on their next load (`describe_cached`) or with
-  `area_describer names`.
+  unnamed way.
 
 **Ground.** `park`, `water`, `field` (orchards, vineyards, farmland), `wood`, `paved` (car parks, paved yards),
 `garden` (garden ground outside any lot).
@@ -88,6 +87,8 @@ other data, or hand-edit it before gamifying. The types are in `crates/area/src/
   - `storeys`: from a register, an assessor or the measured eave;
   - `roof.shape`: `flat`, `gable`, `hip`, `shed`, `half_hip`, `mansard`, `pyramid` or `complex`;
   - `roof.material`: `clay_tile`, `metal`, or `other` (seen, and neither);
+  - `roof.colour`: `[r, g, b]` (sRGB 0-255), the median colour of the roof's pixels in the aerial photo, where the
+    photo saw it (omitted otherwise);
   - `wall`: `brick`, `stone`, `concrete`, `glass`, `metal`, `wood` or `plaster`.
 - **Yard:**
   - `features`, with a `height_m` where measured: `pool`, `hot_tub`, `patio`, `driveway`, `deck`, `raised_bed`,
@@ -103,4 +104,7 @@ other data, or hand-edit it before gamifying. The types are in `crates/area/src/
   kinds `known.fixtures` lists); `stop_sign`, `give_way`, `traffic_signals` and `crossing` (marked crossings only)
   where OpenStreetMap has them mapped, never complete, so never listed in `known.fixtures`.
 - `businesses`: the business in a building (`building` is its id), with brand, category and weekly hours where
-  known.
+  known; `brand` and `brand_wikidata` come from the place source, else from matching the name to a known chain (the
+  Name Suggestion Index, then Wikidata chains, see the README); `brand_colour` (`[r, g, b]`, omitted when unknown) is the brand's main colour, taken from the brand's logo
+  on Wikimedia Commons (Wikidata `P154`): the most common saturated colour of a 96 px thumbnail, else its most common
+  dark colour.

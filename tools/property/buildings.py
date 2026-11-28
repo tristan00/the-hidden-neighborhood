@@ -1,12 +1,3 @@
-"""Per-building measurements and the floors model.
-
-features(poly, ctx) -> dict of height, shape and roof features of one footprint, from the place's nDSM (input) and
-the scene model's roof probabilities. The floors model (gradient boosting on those features) trains on register
-storeys in the train halves of the places that have them (MA assessor, Swiss GWR, BD TOPO; not 3D BAG's estimate)
-and is scored on the test quadrants.
-
-python tools/property/buildings.py train --scene scene_v1
-"""
 
 import argparse
 import math
@@ -19,15 +10,14 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import DATA, PX, RES, SIZE, places, split_of, to_px  # noqa: E402
-from targets import ROOFS  # noqa: E402
+from common import DATA, PX, RES, SIZE, places, split_of, to_px
+from targets import ROOFS
 
 FLOOR_SRC = {"ma_assessor", "gwr", "bdtopo"}
 FEATS = ["area", "compact", "h10", "h25", "h50", "h75", "h90", "h98", "slope50", "flat_share", "is_us"] + [f"p_{r}" for r in ROOFS]
 
 
 class Ctx:
-    """A place's rasters needed for building features (memory-mapped)."""
 
     def __init__(self, p, scene=None):
         self.p = p
@@ -37,7 +27,6 @@ class Ctx:
 
 
 def _mask(poly, pad=2):
-    """Footprint raster in a small window: (mask, r0, c0)."""
     x0, y0, x1, y1 = poly.bounds
     c0 = max(0, int(x0 / RES) - pad)
     r0 = max(0, int((SIZE - y1) / RES) - pad)
@@ -66,8 +55,6 @@ def features(poly, ctx):
     f = dict(area=poly.area, compact=4 * math.pi * poly.area / max(1e-6, poly.length ** 2),
              h10=q[0], h25=q[1], h50=q[2], h75=q[3], h90=q[4], h98=q[5], slope50=float(np.median(slope)),
              flat_share=float(np.mean(slope < 8)), is_us=float(ctx.is_us))
-    # Eaves and ridge from the roof itself: footprints that sit partly off the roof in the nDSM pull the plain
-    # percentiles down to the ground (Needham 7 % of main buildings had eaves under 1.5 m).
     roofv = v[v > 1.5]
     f["roof_h25"], f["roof_h98"] = (float(np.percentile(roofv, 25)), float(np.percentile(roofv, 98))) if len(roofv) >= 10 else (q[1], q[5])
     if ctx.roof is not None:
@@ -76,7 +63,6 @@ def features(poly, ctx):
     else:
         f.update({f"p_{r}": 0.0 for r in ROOFS})
     f["roof_lidar"] = roof_from_lidar(slope, gx[sel] if sel.any() else np.zeros(1), gy[sel] if sel.any() else np.zeros(1))
-    # Pitch and ridge direction: median slope of the sloped part, and the azimuth the slopes face (folded mod 180).
     sl = slope > 12
     if sl.sum() > 10:
         az = (np.degrees(np.arctan2(-gx[sel][sl], gy[sel][sl])) % 180)
@@ -89,14 +75,12 @@ def features(poly, ctx):
 
 
 def roof_from_lidar(slope, gx, gy, flat_deg=12.0):
-    """Roof type from the surface model inside a footprint: share of sloped cells, then the directions the slopes
-    face in 45 degree bins (the same rules as truth.roof_from_faces, on cells instead of faces)."""
     if slope.size < 20:
         return "unknown"
     sl = slope >= flat_deg
     if sl.mean() < 0.3:
         return "flat"
-    az = (np.degrees(np.arctan2(-gx[sl], -gy[sl])) + 360) % 360  # downhill direction
+    az = (np.degrees(np.arctan2(-gx[sl], -gy[sl])) + 360) % 360
     bins = np.bincount(((az + 22.5) % 360 // 45).astype(int), minlength=8).astype(float)
     tot = bins.sum()
     main = [k for k in range(8) if bins[k] >= 0.12 * tot]
@@ -105,7 +89,6 @@ def roof_from_lidar(slope, gx, gy, flat_deg=12.0):
     if len(main) == 2:
         return "gable" if (main[0] - main[1]) % 8 == 4 else "complex"
     if len(main) == 3:
-        # two opposite plus a weak third: a gable with an annex or dormer
         opp = any((a - b) % 8 == 4 for a in main for b in main)
         return "gable" if opp and sorted(bins[main])[0] < 0.2 * tot else "complex"
     if len(main) == 4:

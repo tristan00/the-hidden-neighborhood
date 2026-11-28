@@ -1,6 +1,3 @@
-//! Follow camera: orbits the player at the animal's own eye level, so a hedge is a wall and a
-//! streetlamp a tower. Q/E or right-mouse drag turns it, mouse wheel zooms. Movement input is
-//! relative to the camera yaw (see `input.rs`).
 
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::pbr::{DistanceFog, FogFalloff};
@@ -14,11 +11,9 @@ use crate::Settings;
 
 #[derive(Resource)]
 pub struct CameraRig {
-    /// Rotation about the vertical axis; 0 = camera south of the animal looking north.
     pub yaw: f32,
     pub pitch: f32,
     pub distance: f32,
-    /// Height of the point the camera looks at: the animal's head, not the sky.
     pub eye: f32,
 }
 
@@ -28,7 +23,6 @@ impl Default for CameraRig {
     }
 }
 
-/// Forces the camera to a fixed pose (screenshots, the gallery); `None` = follow the player.
 #[derive(Resource, Default)]
 pub struct CameraOverride(pub Option<Transform>);
 
@@ -41,7 +35,6 @@ impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         let settings = app.world().resource::<Settings>();
         let size = crate::models::species_length_m(settings.species.data_id());
-        // Close behind a small animal, a little farther behind a big one.
         let distance = settings.cam_distance.unwrap_or((size * 5.5).clamp(1.4, 4.5)).clamp(MIN_DISTANCE, 40.0);
         app.insert_resource(CameraRig { distance, eye: (size * 0.65).clamp(0.2, 0.6), ..default() })
             .init_resource::<CameraOverride>()
@@ -50,19 +43,25 @@ impl Plugin for CameraPlugin {
     }
 }
 
-/// Closest the camera may come to the animal.
 const MIN_DISTANCE: f32 = 1.0;
 
-pub(crate) fn spawn_camera(mut commands: Commands) {
+pub fn fixed_pose(settings: &Settings, map: &sim::map::MapData) -> Option<Transform> {
+    let (x, y, eye) = settings.fixed_camera?;
+    let (heading, pitch) = (settings.heading.to_radians(), settings.cam_pitch.unwrap_or(0.0).to_radians());
+    let position = crate::geom::to_bevy(sim::map::Vec2::new(x, y), map.ground_height(sim::map::Vec2::new(x, y)) + eye);
+    let forward = Vec3::new(heading.sin() * pitch.cos(), -pitch.sin(), -heading.cos() * pitch.cos());
+    let up = Vec3::new(heading.sin() * pitch.sin(), pitch.cos(), -heading.cos() * pitch.sin());
+    Some(Transform::from_translation(position).looking_to(forward, up))
+}
+
+pub(crate) fn spawn_camera(mut commands: Commands, settings: Res<Settings>) {
     commands.spawn((
         Camera3d {
-            // The style post pass reads the depth buffer as a texture.
             depth_texture_usages: (bevy::render::render_resource::TextureUsages::RENDER_ATTACHMENT | bevy::render::render_resource::TextureUsages::TEXTURE_BINDING).into(),
             ..default()
         },
-        Projection::Perspective(PerspectiveProjection { fov: 1.0, near: 0.05, ..default() }),
+        Projection::Perspective(PerspectiveProjection { fov: settings.cam_fov.map_or(1.0, f32::to_radians), near: 0.05, ..default() }),
         Transform::from_xyz(100.0, 1.0, -50.0),
-        // Distance haze gives the street depth; its colour follows the sky (see `lighting.rs`).
         DistanceFog {
             color: Color::srgb(0.03, 0.04, 0.095),
             falloff: FogFalloff::from_visibility_squared(260.0),
@@ -84,7 +83,7 @@ fn control_camera(
     mut rig: ResMut<CameraRig>,
 ) {
     if overhead.on {
-        return; // the wheel and drag belong to the blueprint
+        return;
     }
     let dt = time.delta_secs();
     let turn = keys.pressed(KeyCode::KeyE) as i32 - keys.pressed(KeyCode::KeyQ) as i32;
@@ -96,8 +95,6 @@ fn control_camera(
     rig.distance = (rig.distance - scroll.delta.y * 0.5).clamp(MIN_DISTANCE, 40.0);
 }
 
-/// How far (0..1) along `target -> target + offset` the camera can go before the line of sight
-/// passes through a building. Keeps walls and roofs from hiding the animal.
 fn clear_fraction(session: &Session, target: Vec3, offset: Vec3) -> f32 {
     let map = session.sim().map();
     const STEPS: u32 = 16;
@@ -105,7 +102,7 @@ fn clear_fraction(session: &Session, target: Vec3, offset: Vec3) -> f32 {
         let f = i as f32 / STEPS as f32;
         let p = target + offset * f;
         let q = sim::map::Vec2::new(p.x, -p.z);
-        let hit = map.buildings.iter().any(|b| b.height > p.y - 0.3 && inside(q, &b.footprint));
+        let hit = p.y < map.ground_height(q) + 0.2 || map.buildings.iter().any(|b| sim::map::roof_height(b, q) > p.y - 0.3 && inside(q, &b.footprint));
         if hit {
             return ((i - 1) as f32 / STEPS as f32).max(0.2);
         }
@@ -147,8 +144,27 @@ pub(crate) fn follow_player(
     ) * rig.distance;
     let mut desired = target + offset * clear_fraction(&session, target, offset);
     desired.y = desired.y.max(0.15);
-    // Ease toward the desired spot so small stutters do not shake the view.
     let k = 1.0 - (-14.0 * time.delta_secs()).exp();
     t.translation = t.translation.lerp(desired, k);
     t.look_at(target, Vec3::Y);
+}
+
+#[cfg(test)]
+mod fixed_camera_tests {
+    use super::*;
+
+    #[test]
+    fn geographic_camera_keeps_ground_relative_pose_despite_obstructions() {
+        let settings = crate::parse_args(["--sandbox", "--fixed-camera", "2,3,1.7", "--heading", "90", "--cam-pitch", "0", "--cam-fov", "33.4"].into_iter().map(str::to_owned)).unwrap();
+        assert_eq!(settings.cam_fov, Some(33.4));
+        let mut map = sim::map::test_map();
+        map.terrain = Some(area::Terrain { origin: area::Vec2::new(0.0, 0.0), spacing_m: 10.0, width: 2, height: 2, elevations_m: vec![Some(12.0); 4], reference_m: 10.0 });
+        map.buildings.push(sim::map::Building::new(sim::map::BuildingKind::House, vec![sim::map::Vec2::new(0.0, 0.0), sim::map::Vec2::new(8.0, 0.0), sim::map::Vec2::new(8.0, 8.0), sim::map::Vec2::new(0.0, 8.0)], 20.0));
+        let pose = fixed_pose(&settings, &map).unwrap();
+        assert!(pose.translation.distance(Vec3::new(2.0, 3.7, -3.0)) < 0.0001);
+        assert!(pose.forward().dot(Vec3::X) > 0.999);
+        let mut overhead = settings.clone();
+        overhead.cam_pitch = Some(90.0);
+        assert!(fixed_pose(&overhead, &map).unwrap().forward().dot(Vec3::NEG_Y) > 0.999);
+    }
 }

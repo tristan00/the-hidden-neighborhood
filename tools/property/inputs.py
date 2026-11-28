@@ -1,13 +1,3 @@
-"""The model input stack of a place, all on its 0.2 m grid (row 0 north), from the four input sources only:
-
-  in_photo.npy   uint8 (PX, PX, 4)   R, G, B, NIR (NIR 0 and in_meta["nir"] False where there is none)
-  in_ndsm.npy    float16 (PX, PX)    surface minus terrain, metres, clipped to [-2, 40]; NaN filled with 0
-  in_vec.npy     uint8 (C, PX, PX)   VEC channels: Overture footprints, OSM buildings, road classes, paths, fences/walls,
-                                     hedges, pools, trees, residential and green land use
-  in_meta.json   which inputs exist
-
-python tools/property/inputs.py [--place ID]
-"""
 
 import argparse
 import json
@@ -19,7 +9,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import PX, RES, SIZE, places, to_px  # noqa: E402
+from common import PX, RES, SIZE, places, to_px
 
 VEC = ["fp_overture", "osm_buildings", "major_roads", "minor_roads", "service_roads", "paths", "fences_walls", "hedges",
        "pools", "trees", "residential", "green"]
@@ -32,7 +22,7 @@ GREEN = {"grass", "meadow", "park", "garden", "forest", "wood", "scrub", "recrea
 
 def _pts(xy):
     c, r = to_px(np.asarray(xy)[:, 0], np.asarray(xy)[:, 1])
-    return np.round(np.stack([c, r], 1) * 8).astype(np.int32)  # 3 fractional bits for cv2's shift
+    return np.round(np.stack([c, r], 1) * 8).astype(np.int32)
 
 
 def fill(img, geoms, val=1):
@@ -62,7 +52,6 @@ def lines(img, geoms, val, width_m):
 
 
 def osm_geoms(p):
-    """(tags, geometry) of every OSM way with geometry and every tagged node, in local metres."""
     from shapely.geometry import LineString, Point, Polygon
 
     els = json.load(open(p.dir / "osm.json", encoding="utf-8"))["elements"]
@@ -79,7 +68,7 @@ def osm_geoms(p):
             lin = tags.get("highway") or tags.get("barrier")
             try:
                 out.append((tags, Polygon(xy).buffer(0) if closed and not lin else LineString(xy)))
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
         elif el["type"] == "relation" and tags.get("type") == "multipolygon" and el.get("members"):
             from shapely.ops import polygonize, unary_union
@@ -92,7 +81,6 @@ def osm_geoms(p):
 
 
 def _shift(a, r, c):
-    """Move an image by (r, c) pixels (down, right), filling the uncovered edge with 0."""
     out = np.zeros_like(a)
     H, W = a.shape[:2]
     out[max(0, r):H + min(0, r), max(0, c):W + min(0, c)] = a[max(0, -r):H - max(0, r), max(0, -c):W - max(0, c)]
@@ -140,8 +128,6 @@ def build(p):
             if tags.get("landuse") in GREEN or tags.get("leisure") in GREEN or tags.get("natural") in GREEN:
                 fill(ch[11], [g])
     np.save(p.dir / "in_vec.npy", ch)
-    # Line the photo and the elevation up with the footprints (the vector sources and every target are in their
-    # frame); Needham's photo sits 3 m east of them.
     from align import measure
 
     sh = measure(p)

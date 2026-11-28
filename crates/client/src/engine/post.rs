@@ -1,8 +1,3 @@
-//! The style post pass: toon ramp, colour grade, grain and depth outlines, run once after tonemapping.
-//!
-//! A style describes it as plain data (`PostEffects`); `apply_style` turns that into the [`StylePost`] component
-//! on the camera, which is extracted and uploaded as a uniform. The shader is `post.wgsl`. The pass needs the
-//! depth buffer as a texture, so it runs only without MSAA (styles that use it turn MSAA off and FXAA on).
 
 use bevy::anti_alias::fxaa::fxaa;
 use bevy::asset::{embedded_asset, load_embedded_asset, AssetServer};
@@ -20,11 +15,8 @@ use bevy::render::view::{ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarge
 use bevy::render::{GpuResourceAppExt, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
 
-/// Beyond this many metres a pixel is sky (the dome is 900 m away): no ramp, no outline.
 pub const SKY_CUT_M: f32 = 500.0;
 
-/// What the pass does this frame. Every field is a `Vec4` so the uniform layout is the same on every backend;
-/// see the struct `Post` in `post.wgsl` for what each lane means.
 #[derive(Component, Clone, Copy, Debug, Default, ExtractComponent, ShaderType)]
 #[extract_app(RenderApp)]
 pub struct StylePost {
@@ -128,7 +120,6 @@ fn style_post(
     mut ctx: RenderContext,
 ) {
     let (target, id, depth, index, post, msaa) = view.into_inner();
-    // Inactive (a style with no post effect) or multisampled depth: nothing to do, the image passes through.
     if post.misc.y < 0.5 || msaa.samples() != 1 {
         return;
     }

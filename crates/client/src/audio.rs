@@ -1,24 +1,12 @@
-//! Sound: adaptive music and the sound effects of the neighbourhood.
-//!
-//! Every sample is computed by `synth.rs` at start-up (self-made, no recordings; see ATTRIBUTION.md).
-//!
-//! * **Music** is four looping layers (night bed, tension drone, heartbeat pulse, chase hats and stabs).
-//!   Their volumes follow [`Tension`](crate::feel::Tension): in a quiet street you hear crickets and a
-//!   low pad; when a scheme heats up the drone swells in, then the heartbeat, then the chase.
-//! * **Effects** answer the journal and the figures on screen: bin lids, dog barks and cat hisses, a
-//!   person's shout in their own voice (`ui/tells.rs`), screen doors, sprinklers, porch lights, stingers.
-//!
-//! F9 mutes everything; `URBAN_LIFE_MUTE=1` starts muted. No audio device is not an error: the game is
-//! simply silent.
 
 use std::num::NonZero;
 use std::sync::Arc;
 
 use bevy::audio::{AddAudioSource, AudioPlayer, AudioSink, AudioSinkPlayback, Decodable, PlaybackSettings, Volume};
 use bevy::prelude::*;
-use sim::core::EventKind;
+use mechanics::EventKind;
 use sim::humans::{Alert, Tell};
-use sim::schemes::SchemeEvent;
+use mechanics::schemes::SchemeEvent;
 use sim::World as SimWorld;
 
 use crate::feel::{Beats, Tension};
@@ -28,7 +16,6 @@ use crate::ui::humans::{figures, FigureKind};
 use crate::ui::tells;
 use crate::Settings;
 
-/// Mono PCM computed in code, playable as a Bevy audio source.
 #[derive(Asset, TypePath, Clone)]
 pub struct Pcm(Arc<Vec<f32>>);
 
@@ -69,7 +56,6 @@ impl Sounds {
 #[derive(Component)]
 struct MusicLayer(usize);
 
-/// Master level of everything (the mix is built with headroom; this is the one knob).
 const MASTER: f32 = 0.7;
 
 fn start_audio(mut commands: Commands, mut pcm: ResMut<Assets<Pcm>>, settings: Res<Settings>, mut mute: ResMut<Mute>) {
@@ -98,8 +84,6 @@ fn smooth(x: f32, lo: f32, hi: f32) -> f32 {
     k * k * (3.0 - 2.0 * k)
 }
 
-/// Gain of each music layer (`synth::LAYERS` order) at tension `level`: the bed shrinks a little as the
-/// others take over, then drone, heartbeat and chase come in one after another.
 pub fn layer_gains(level: f32) -> [f32; 4] {
     [0.55 - 0.25 * smooth(level, 0.3, 1.0), 0.55 * smooth(level, 0.05, 0.4), 0.6 * smooth(level, 0.35, 0.65), 0.55 * smooth(level, 0.68, 0.92)]
 }
@@ -119,18 +103,15 @@ fn distance(world: &SimWorld, at: sim::map::Vec2) -> f32 {
     ((at.x - you.x).powi(2) + (at.y - you.y).powi(2)).sqrt()
 }
 
-/// Louder when close: full inside 6 m, fading to a faint murmur by 70 m.
 pub fn falloff(distance: f32) -> f32 {
     (1.0 - (distance - 6.0).max(0.0) / 64.0).clamp(0.08, 1.0)
 }
 
-/// Remembered between frames so that sounds fire on *changes*.
 #[derive(Default)]
 struct Memory {
     seen: usize,
     visible: Vec<(sim::EntityId, bool)>,
     bins: Vec<bool>,
-    /// When each shouting/barking figure may make its next noise (real seconds).
     next_noise: Vec<(sim::EntityId, f32)>,
     started: bool,
 }
@@ -158,18 +139,16 @@ fn play_effects(
     };
     let views = figures(w);
 
-    // The first frame only learns the state of the world; it makes no noise.
     if !mem.started {
         mem.started = true;
-        mem.seen = w.shared.journal.len();
+        mem.seen = session.sim().journal().len();
         mem.visible = views.iter().map(|f| (f.id, f.visible)).collect();
         mem.bins = w.modules.humans.households.iter().map(|h| h.bin_out).collect();
         return;
     }
 
-    // Journal events.
-    let start = mem.seen.min(w.shared.journal.len());
-    for e in &w.shared.journal[start..] {
+    let start = mem.seen.min(session.sim().journal().len());
+    for e in &session.sim().journal()[start..] {
         match &e.kind {
             EventKind::Scheme(s) => match s {
                 SchemeEvent::WorkStarted { .. } => play(Sfx::BinLid, 0.8),
@@ -200,9 +179,8 @@ fn play_effects(
             _ => {}
         }
     }
-    mem.seen = w.shared.journal.len();
+    mem.seen = session.sim().journal().len();
 
-    // People stepping through doors: a screen door squeak and slap.
     for f in views.iter().filter(|f| f.kind == FigureKind::Human) {
         if let Some((_, was)) = mem.visible.iter().find(|(id, _)| *id == f.id) {
             if *was != f.visible {
@@ -212,7 +190,6 @@ fn play_effects(
     }
     mem.visible = views.iter().map(|f| (f.id, f.visible)).collect();
 
-    // Bins going out to the kerb and back in.
     for (i, hh) in w.modules.humans.households.iter().enumerate() {
         if mem.bins.get(i).is_some_and(|was| *was != hh.bin_out) {
             if let Some(p) = hh.bin_pos() {
@@ -222,7 +199,6 @@ fn play_effects(
     }
     mem.bins = w.modules.humans.households.iter().map(|h| h.bin_out).collect();
 
-    // A garden sprinkler on its timer, somewhere near a house.
     if w.shared.tick % (53 * sim::TICKS_PER_SECOND as u64) == 0 {
         let near = w.modules.humans.households.iter().map(|h| distance(w, h.yard)).fold(f32::MAX, f32::min);
         if near < 60.0 {
@@ -230,7 +206,6 @@ fn play_effects(
         }
     }
 
-    // Anyone shouting or barking keeps at it, in their own voice, every couple of seconds.
     let mut keep = Vec::new();
     for f in &views {
         let (sfx, every) = match (f.kind, f.tell) {

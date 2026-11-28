@@ -1,10 +1,3 @@
-# Checks the client on its own task, headless (no window):
-#   1. the scripted walk runs through the sim and saves its action log, and `replay` reproduces every tick of it
-#      (the client records exactly what the sim did);
-#   2. each dev-level requirement script (sneak-behind, eat-front, decoy) is met on a real place.
-# Exit code 0 when everything passes, 1 otherwise.
-#
-#   powershell -File tools/check_client.ps1 [-Place latlon:42.444,-71.228] [-Ticks 4000] [-SkipDevLevels]
 
 param(
     [string]$Place = "latlon:42.444,-71.228",
@@ -18,7 +11,7 @@ $bin = Join-Path $root "target\release"
 $client = Join-Path $bin "urban_life.exe"
 $replay = Join-Path $bin "replay.exe"
 foreach ($exe in @($client, $replay)) {
-    if (-not (Test-Path $exe)) { throw "$exe is missing: cargo build --release -p urban_life -p replay" }
+    if (-not (Test-Path $exe)) { throw "$exe is missing: cargo build --release -p urban_life -p mechanics" }
 }
 $work = Join-Path ([System.IO.Path]::GetTempPath()) "urban_life_check_client"
 New-Item -ItemType Directory -Force $work | Out-Null
@@ -30,7 +23,6 @@ function Show-Result([string]$name, [bool]$ok, [string]$detail) {
     if (-not $ok) { $script:failed++ }
 }
 
-# 1. Headless walk, then replay of its log.
 $log = Join-Path $work "headless.log"
 $out = & $client --headless --map test-map --ticks $Ticks --log $log 2>&1 | Out-String
 Show-Result "headless walk ($Ticks ticks)" ($LASTEXITCODE -eq 0) $out.Trim()
@@ -39,7 +31,6 @@ if ($LASTEXITCODE -eq 0) {
     Show-Result "replay of the client's log" ($LASTEXITCODE -eq 0) $out.Trim()
 }
 
-# 2. Dev-level requirement scripts.
 if (-not $SkipDevLevels) {
     foreach ($s in @("sneak-behind", "eat-front", "decoy")) {
         $out = & $client --dev-level garden --place $Place --script $s --headless 2>&1 | Out-String

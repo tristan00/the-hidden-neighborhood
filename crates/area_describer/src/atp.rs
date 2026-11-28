@@ -1,16 +1,3 @@
-//! AllThePlaces (<https://www.alltheplaces.xyz/>): chain-store points scraped weekly from brand store locators.
-//!
-//! The run's PMTiles archive (one `alltheplaces` point layer, about 6 GB) is read with HTTP range requests:
-//! the 127-byte header and the root directory (one request), the leaf directory that indexes the square's tiles,
-//! then the tiles at the archive's top zoom (15) that touch the square. Tiles are Mapbox Vector Tiles, decoded
-//! here (a minimal protobuf reader: layers, keys, values, point features). Only points inside the square are kept.
-//!
-//! * [`fetch`] / [`fetch_cached`]: the points of a box. `runs/latest.json` is cached for a day; every byte range
-//!   is cached under `<cache_dir>/atp/<run id>/` (a run never changes, so ranges are reused until the next run).
-//! * [`save_fixture`] / [`load_fixture`]: the compact file `atp_<s>_<w>_<n>_<e>.json` (a JSON array, sorted) and a
-//!   `.txt` note with the run and the licence.
-//!
-//! The data is CC-0 (see [`LICENCE`]); the spiders are MIT.
 
 use crate::json::{self, Json};
 use crate::net;
@@ -18,12 +5,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 pub const LATEST_URL: &str = "https://data.alltheplaces.xyz/runs/latest.json";
-/// `runs/latest.json` is refreshed when the cached copy is older than this.
 pub const LATEST_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
-/// Tag keys tried, in order, for [`BrandPoint::category`].
 pub const CATEGORY_KEYS: &[&str] = &["shop", "amenity", "healthcare", "office", "leisure", "tourism", "craft", "emergency", "man_made"];
 
-/// One chain store (or other branded place).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BrandPoint {
     pub lat: f64,
@@ -31,17 +15,12 @@ pub struct BrandPoint {
     pub brand: String,
     pub brand_wikidata: String,
     pub name: String,
-    /// OSM-style `key=value`, e.g. `shop=supermarket`, `amenity=fast_food`; empty when the spider gives none.
     pub category: String,
-    /// OSM `opening_hours` syntax; empty when the spider gives none.
     pub opening_hours: String,
-    /// `atp:<spider>`.
     pub source: String,
 }
 
-// ------------------------------------------------------------------------------------------------ the run
 
-/// One weekly run, from `runs/latest.json`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Run {
     pub run_id: String,
@@ -57,15 +36,12 @@ pub fn parse_latest(text: &str) -> Result<Run, String> {
     if run.run_id.is_empty() || run.pmtiles_url.is_empty() {
         return Err("runs/latest.json: no run_id or pmtiles_url".into());
     }
-    // The run id names a cache directory.
     if !run.run_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
         return Err(format!("runs/latest.json: odd run id {:?}", run.run_id));
     }
     Ok(run)
 }
 
-/// The latest run: `<cache_dir>/atp/latest.json` while it is less than a day old, else fetched again (the stale
-/// copy is used when the fetch fails).
 pub fn latest_run(cache_dir: &Path) -> Result<Run, String> {
     let path = cache_dir.join("atp").join("latest.json");
     let fresh = std::fs::metadata(&path)
@@ -89,9 +65,7 @@ pub fn latest_run(cache_dir: &Path) -> Result<Run, String> {
     parse_latest(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?)
 }
 
-// ------------------------------------------------------------------------------------------------ varints, gzip
 
-/// A protobuf / PMTiles unsigned varint at `b[*i..]`.
 pub fn read_varint(b: &[u8], i: &mut usize) -> Result<u64, String> {
     let mut v = 0u64;
     for shift in (0..64).step_by(7) {
@@ -109,7 +83,6 @@ fn zigzag(v: u64) -> i64 {
     ((v >> 1) as i64) ^ -((v & 1) as i64)
 }
 
-/// Inflate a gzip member (RFC 1952). The CRC is not checked.
 pub fn gunzip(b: &[u8]) -> Result<Vec<u8>, String> {
     if b.len() < 18 || b[0] != 0x1f || b[1] != 0x8b || b[2] != 8 {
         return Err("gzip: bad header".into());
@@ -135,7 +108,6 @@ pub fn gunzip(b: &[u8]) -> Result<Vec<u8>, String> {
     miniz_oxide::inflate::decompress_to_vec_with_limit(body, 256 << 20).map_err(|e| format!("gzip: {e:?}"))
 }
 
-/// Undo a PMTiles compression (1 none, 2 gzip; 0 "unknown" is sniffed).
 pub fn decompress(b: &[u8], compression: u8) -> Result<Vec<u8>, String> {
     match compression {
         1 => Ok(b.to_vec()),
@@ -148,9 +120,7 @@ pub fn decompress(b: &[u8], compression: u8) -> Result<Vec<u8>, String> {
     }
 }
 
-// ------------------------------------------------------------------------------------------------ PMTiles v3
 
-/// The fixed 127-byte PMTiles v3 header.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Header {
     pub root_offset: u64,
@@ -167,16 +137,13 @@ pub struct Header {
     pub clustered: bool,
     pub internal_compression: u8,
     pub tile_compression: u8,
-    /// 1 = MVT.
     pub tile_type: u8,
     pub min_zoom: u8,
     pub max_zoom: u8,
-    /// (west, south, east, north) in degrees.
     pub bounds: (f64, f64, f64, f64),
 }
 
 pub const HEADER_LEN: usize = 127;
-/// The spec keeps header + root directory within the first 16 KiB, so one request reads both.
 pub const FIRST_READ: u64 = 16384;
 
 pub fn parse_header(b: &[u8]) -> Result<Header, String> {
@@ -210,7 +177,6 @@ pub fn parse_header(b: &[u8]) -> Result<Header, String> {
     })
 }
 
-/// A directory entry: a run of `run_length` tiles sharing one blob, or (`run_length` 0) a leaf directory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub tile_id: u64,
@@ -219,8 +185,6 @@ pub struct Entry {
     pub run_length: u64,
 }
 
-/// Decode a (decompressed) directory: count, then tile-id deltas, run lengths, lengths and offsets as varint
-/// columns. Offset 0 after the first entry means "right after the previous entry"; others are stored plus one.
 pub fn decode_directory(b: &[u8]) -> Result<Vec<Entry>, String> {
     let mut i = 0;
     let n = read_varint(b, &mut i)? as usize;
@@ -246,7 +210,6 @@ pub fn decode_directory(b: &[u8]) -> Result<Vec<Entry>, String> {
     Ok(e)
 }
 
-/// The entry that holds `tile_id`: the tile run that covers it, or the leaf directory to look in next.
 pub fn find_entry(entries: &[Entry], tile_id: u64) -> Option<Entry> {
     let k = entries.partition_point(|e| e.tile_id <= tile_id);
     let e = *entries.get(k.checked_sub(1)?)?;
@@ -257,7 +220,6 @@ pub fn find_entry(entries: &[Entry], tile_id: u64) -> Option<Entry> {
     }
 }
 
-/// PMTiles tile id: the tiles of all lower zooms, then the Hilbert-curve index of (x, y) at zoom z.
 pub fn zxy_to_tile_id(z: u8, x: u64, y: u64) -> u64 {
     let acc = ((1u64 << (2 * z as u32)) - 1) / 3;
     let n = 1u64 << z;
@@ -280,7 +242,6 @@ pub fn zxy_to_tile_id(z: u8, x: u64, y: u64) -> u64 {
     acc + d
 }
 
-/// Web-Mercator tile coordinates (fractional) of a point at zoom z.
 pub fn tile_xy(lat: f64, lon: f64, z: u8) -> (f64, f64) {
     let n = (1u64 << z) as f64;
     let x = (lon + 180.0) / 360.0 * n;
@@ -288,7 +249,6 @@ pub fn tile_xy(lat: f64, lon: f64, z: u8) -> (f64, f64) {
     (x, y)
 }
 
-/// Inverse of [`tile_xy`]: (lat, lon).
 pub fn tile_latlon(x: f64, y: f64, z: u8) -> (f64, f64) {
     let n = (1u64 << z) as f64;
     let lon = x / n * 360.0 - 180.0;
@@ -296,7 +256,6 @@ pub fn tile_latlon(x: f64, y: f64, z: u8) -> (f64, f64) {
     (lat, lon)
 }
 
-/// The tiles (x, y) at zoom z that touch the box (south, west, north, east), row by row.
 pub fn tiles_covering((s, w, n, e): (f64, f64, f64, f64), z: u8) -> Vec<(u64, u64)> {
     let (x0, y0) = tile_xy(n, w, z);
     let (x1, y1) = tile_xy(s, e, z);
@@ -311,9 +270,7 @@ pub fn tiles_covering((s, w, n, e): (f64, f64, f64, f64), z: u8) -> Vec<(u64, u6
     out
 }
 
-// ------------------------------------------------------------------------------------------------ MVT
 
-/// A vector-tile property value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Str(String),
@@ -335,14 +292,12 @@ impl Value {
     }
 }
 
-/// A feature: its properties and, for point features (type 1), its points in tile units (y down).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Feature {
     pub id: u64,
     pub geom_type: u32,
     pub props: Vec<(String, Value)>,
     pub points: Vec<(i64, i64)>,
-    /// For polygon features (type 3): the rings in tile units (y down), outer rings clockwise in tile space.
     pub rings: Vec<Vec<(i64, i64)>>,
 }
 
@@ -353,7 +308,6 @@ pub struct Layer {
     pub features: Vec<Feature>,
 }
 
-/// Minimal protobuf reader.
 struct Pb<'a> {
     b: &'a [u8],
     i: usize,
@@ -366,7 +320,6 @@ impl<'a> Pb<'a> {
     fn varint(&mut self) -> Result<u64, String> {
         read_varint(self.b, &mut self.i)
     }
-    /// (field number, wire type), or None at the end.
     fn key(&mut self) -> Result<Option<(u64, u8)>, String> {
         if self.i >= self.b.len() {
             return Ok(None);
@@ -392,7 +345,6 @@ impl<'a> Pb<'a> {
             w => Err(format!("protobuf: wire type {w}")),
         }
     }
-    /// A packed (or, for wire type 0, single) repeated varint field.
     fn packed(&mut self, wire: u8, out: &mut Vec<u64>) -> Result<(), String> {
         if wire == 0 {
             out.push(self.varint()?);
@@ -432,7 +384,6 @@ fn decode_value(b: &[u8]) -> Result<Value, String> {
     Ok(v)
 }
 
-/// Points of a point geometry: MoveTo commands (id 1) with zigzag deltas; other commands end the decode.
 fn decode_points(cmds: &[u64]) -> Vec<(i64, i64)> {
     let (mut x, mut y) = (0i64, 0i64);
     let mut out = Vec::new();
@@ -454,7 +405,6 @@ fn decode_points(cmds: &[u64]) -> Vec<(i64, i64)> {
     out
 }
 
-/// Rings of a polygon geometry: MoveTo (1), LineTo (2), ClosePath (7), zigzag deltas carried across commands.
 fn decode_rings(cmds: &[u64]) -> Vec<Vec<(i64, i64)>> {
     let (mut x, mut y) = (0i64, 0i64);
     let mut rings = Vec::new();
@@ -492,7 +442,6 @@ fn decode_rings(cmds: &[u64]) -> Vec<Vec<(i64, i64)>> {
     rings
 }
 
-/// Decode a (decompressed) Mapbox Vector Tile.
 pub fn decode_mvt(b: &[u8]) -> Result<Vec<Layer>, String> {
     let mut layers = Vec::new();
     let mut p = Pb::new(b);
@@ -542,15 +491,11 @@ pub fn decode_mvt(b: &[u8]) -> Result<Vec<Layer>, String> {
     Ok(layers)
 }
 
-// ------------------------------------------------------------------------------------------------ points
 
-/// Rounded to 1e-7 degrees (1 cm) so the fixture file reads back to exactly the same numbers.
 fn round7(v: f64) -> f64 {
     (v * 1e7).round() / 1e7
 }
 
-/// The points of a point feature that its tile owns (inside 0..extent, not in the buffer it shares with the
-/// neighbouring tiles) and that lie in `bbox` (south, west, north, east), as (lat, lon) rounded to 1e-7.
 pub fn owned_points(f: &Feature, extent: u32, (x, y, z): (u64, u64, u8), (s, w, n, e): (f64, f64, f64, f64)) -> Vec<(f64, f64)> {
     if f.geom_type != 1 {
         return Vec::new();
@@ -565,7 +510,6 @@ pub fn owned_points(f: &Feature, extent: u32, (x, y, z): (u64, u64, u8), (s, w, 
         .collect()
 }
 
-/// The AllThePlaces points of one decoded tile (x, y, z) inside `bbox`.
 pub fn points_in_tile(layers: &[Layer], xyz: (u64, u64, u8), bbox: (f64, f64, f64, f64)) -> Vec<BrandPoint> {
     let mut out = Vec::new();
     for l in layers {
@@ -594,7 +538,6 @@ pub fn points_in_tile(layers: &[Layer], xyz: (u64, u64, u8), bbox: (f64, f64, f6
     out
 }
 
-/// Sort into the fixture order (source, name, brand, category, hours, wikidata, lat, lon) and drop exact duplicates.
 pub fn sort_points(v: &mut Vec<BrandPoint>) {
     v.sort_by(|a, b| {
         (&a.source, &a.name, &a.brand, &a.category, &a.opening_hours, &a.brand_wikidata)
@@ -605,26 +548,19 @@ pub fn sort_points(v: &mut Vec<BrandPoint>) {
     v.dedup();
 }
 
-// ------------------------------------------------------------------------------------------------ fetch
 
-/// What a fetch did (for the notes).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FetchInfo {
     pub run: Option<Run>,
     pub zoom: u8,
-    /// Tiles touching the box, and how many of them exist in the archive.
     pub tiles: usize,
     pub tiles_present: usize,
-    /// Byte ranges read (cached or not), and those that went to the network with their bytes.
     pub reads: usize,
     pub requests: usize,
     pub bytes: u64,
     pub secs: f64,
-    /// Point features in the tiles read (whole tiles, before the box filter).
     pub features_in_tiles: usize,
-    /// Features in the box flagged `clustered` by tippecanoe (should be 0 at the top zoom).
     pub clustered: usize,
-    /// Property keys carried by the points in the box, sorted.
     pub keys: Vec<String>,
 }
 
@@ -648,12 +584,8 @@ impl Ranges<'_> {
     }
 }
 
-/// A tile read from an archive: its (x, y, z) and its layers.
 pub type Tile = ((u64, u64, u8), Vec<Layer>);
 
-/// Read the tiles at the top zoom of the PMTiles archive at `url` that touch `bbox`: the header and root
-/// directory (one request), the leaf directories on the way, then the tiles. Every byte range is cached under
-/// `range_dir` (an archive at a versioned URL never changes).
 pub fn read_tiles(url: &str, range_dir: &Path, bbox: (f64, f64, f64, f64), info: &mut FetchInfo) -> Result<Vec<Tile>, String> {
     let mut r = Ranges { url, dir: range_dir.to_path_buf(), info };
     let first = r.read(0, FIRST_READ)?;
@@ -693,7 +625,6 @@ pub fn read_tiles(url: &str, range_dir: &Path, bbox: (f64, f64, f64, f64), info:
     Ok(out)
 }
 
-/// Note the property keys (sorted) and the `clustered` flags of the features inside `bbox`.
 pub fn note_keys(tiles: &[Tile], bbox: (f64, f64, f64, f64), info: &mut FetchInfo) {
     let mut keys: Vec<String> = Vec::new();
     for (xyz, layers) in tiles {
@@ -709,7 +640,6 @@ pub fn note_keys(tiles: &[Tile], bbox: (f64, f64, f64, f64), info: &mut FetchInf
     info.keys = keys;
 }
 
-/// Fetch the AllThePlaces points inside `bbox` (south, west, north, east) from the latest run.
 pub fn fetch(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<(Vec<BrandPoint>, FetchInfo), String> {
     let t = Instant::now();
     let run = latest_run(cache_dir)?;
@@ -722,9 +652,7 @@ pub fn fetch(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<(Vec<BrandP
     Ok((points, info))
 }
 
-/// [`fetch`] without the notes: the latest run's points in `bbox`, byte ranges cached under `cache_dir`.
 pub fn fetch_cached(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<Vec<BrandPoint>, String> {
     fetch(bbox, cache_dir).map(|(p, _)| p)
 }
 
-// ------------------------------------------------------------------------------------------------ fixture

@@ -1,10 +1,3 @@
-//! Animation interface. The owner of a creature (the sandbox controller now, the traverse crate's `Body` later)
-//! says what the creature is doing with a [`LocoIntent`]; an [`Animator`] turns that into pose parameters
-//! ([`Locomotion`]); `models::animate_creatures` turns those into limb rotations.
-//!
-//! The states mirror the traversal design (`crates/traverse/README.md`): `Mode::{Ground, Climbing,
-//! Airborne, Recovering}`, plus the link kinds that need their own pose (`Squeeze`, `Drop`). A new animation
-//! (a climb cycle, a glTF clip player) is one `Animator` impl attached with [`Animation`]; nothing else changes.
 
 use bevy::prelude::*;
 
@@ -12,26 +5,18 @@ use crate::models::Locomotion;
 
 pub use super::gait::Surface;
 
-/// What a creature is doing, in the vocabulary the traversal design produces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LocoState {
     Idle,
     Walk,
     Run,
     Sneak,
-    /// `Mode::Climbing` (wall, pipe, trunk, fence side).
     Climb,
-    /// `Mode::Airborne`: a jump or a fall.
     Airborne,
-    /// `Mode::Recovering`: after a hard landing.
     Recovering,
-    /// Through a narrow opening (`LinkKind::Squeeze`).
     Squeeze,
-    /// A controlled drop (`LinkKind::Drop`), the moment of stepping off.
     Drop,
-    /// The crouch before a jump: the key is down, the legs are loading.
     Anticipate,
-    /// Walking on a fence top or other narrow beam.
     Balance,
 }
 
@@ -50,7 +35,6 @@ impl LocoState {
         LocoState::Balance,
     ];
 
-    /// The ground state for a gait and the speed actually achieved (a creature pushing at a wall is idle).
     pub fn ground(gait: sim::Gait, speed: f32) -> LocoState {
         if speed < 0.05 {
             return LocoState::Idle;
@@ -63,19 +47,14 @@ impl LocoState {
     }
 }
 
-/// Set by the creature's owner every frame. `speed` is metres per second along the surface; `stride` is
-/// walk-cycle radians per metre.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct LocoIntent {
     pub state: LocoState,
     pub speed: f32,
     pub stride: f32,
-    /// Vertical and horizontal speed in the air, m/s.
     pub vz: f32,
     pub vh: f32,
-    /// What the paws are on (matters for climbing and fence-top balance).
     pub surface: Surface,
-    /// Windup progress 0..1 (`Anticipate`) or effort left 0..1 (`Recovering`).
     pub progress: f32,
 }
 
@@ -91,7 +70,6 @@ impl Default for LocoIntent {
     }
 }
 
-/// One frame's input to an animator.
 #[derive(Clone, Copy, Debug)]
 pub struct AnimInput {
     pub state: LocoState,
@@ -100,18 +78,14 @@ pub struct AnimInput {
     pub dt: f32,
 }
 
-/// Turns a locomotion state into pose parameters. Called once per frame per animated creature.
 pub trait Animator: Send + Sync + 'static {
     fn name(&self) -> &str;
     fn apply(&mut self, input: &AnimInput, pose: &mut Locomotion);
 }
 
-/// Attach to override a creature's animator; without it [`GaitAnimator`] is used.
 #[derive(Component)]
 pub struct Animation(pub Box<dyn Animator>);
 
-/// Target pose parameters for a state: (pace 0..1.3, sneak 0..1, wings out). Pace also drives how far limbs
-/// swing; it is the one number the old walk cycle already understood.
 pub fn target_pose(state: LocoState, speed: f32) -> (f32, f32, bool) {
     let moving = (speed / 2.5).clamp(0.0, 2.0);
     match state {
@@ -128,7 +102,6 @@ pub fn target_pose(state: LocoState, speed: f32) -> (f32, f32, bool) {
     }
 }
 
-/// The built-in animator: the procedural walk cycle, with a pose for every state.
 #[derive(Default)]
 pub struct GaitAnimator;
 
@@ -161,8 +134,6 @@ pub fn drive_animation(
     }
 }
 
-/// What a sim body is doing, as the animation interface takes it: the same rule for every animal the sim moves (the
-/// crew, the squad; the player's animal adds its own extras in `sandbox::animate_player`).
 pub fn intent_of_body(d: &sim::motion::Driver) -> LocoIntent {
     use sim::motion::Mode;
     let mut li = LocoIntent::default();

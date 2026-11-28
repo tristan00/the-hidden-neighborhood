@@ -4,29 +4,27 @@ Step 1 of map making. Given a centre (lat, lon) and a square size (200-800 m, de
 every open data source that covers the square, reads what each one shows, and writes one `area::Area`: streets,
 ground, properties (lot, buildings, yard) and what stands on no lot. The schema is described in
 [docs/schema.md](docs/schema.md); the source catalogue by region is [docs/sources.md](docs/sources.md); how it is
-scored is [docs/evaluation.md](docs/evaluation.md). Only OSM is required. A value no source shows is left `None`.
+scored is [docs/evaluation.md](docs/evaluation.md). No data source is required. A value no source shows is left `None`.
 `mapgen` (step 2) turns an `Area` into a game map; the two never call each other.
 
 ## Running it
 
 ```
-area_describer LAT LON [SIZE] OUT.json [--cache DIR]   describe the square, write the Area as JSON
-area_describer sources LAT LON [SIZE]                   one line per source: kind, source, ok/--, what it gave or why not
-area_describer names AREA.json...                       give a stored description's streets their names (the place's
-                                                        OpenStreetMap extract, matched within 4 m and the same way) and save it
-area_describer signage AREA.json...                     add the stop and give-way signs, traffic signals and marked crossings
-                                                        OpenStreetMap maps in the square (a small Overpass query, cached as
-                                                        signage1_LAT_LON_SIZE.json) and save it
+area_describer LAT LON [SIZE] [COPY.json] [--cache DIR]  describe the square and save it in the store (and a copy, if named)
+area_describer sources LAT LON [SIZE]                    one line per source: kind, source, ok/--, what it gave or why not
 ```
 
 `--cache` defaults to `cache_dir()`. `tools/probe_sources.py` runs `sources` over the test places.
 
 | library | does |
 |---|---|
-| `describe(lat, lon, size, cache_dir)` | `gather` then `describe_from`: fetches what the cache lacks |
+| `describe(lat, lon, size, cache_dir)` | `gather`, `describe_from`, then signage, brands and brand colours; failed sources or enrichment steps are logged and available data is retained |
 | `describe_from(lat, lon, size, &Sources)` | `observe` then `export::export`, from sources already in hand |
-| `describe_cached(lat, lon, size, cache_dir)` | reads `<data_dir>/areas/<lat:.5>_<lon:.5>_<size:.0>.json`, else describes and saves it there; a stored description without street names or signage gets them (`add_street_names`, `add_signage`) and is saved again |
+| `describe_into_store(lat, lon, size, cache_dir)` | `describe`, then saves the finished description in the store: the only way one gets there |
+| `store()` | the store of finished descriptions (`area::store::Store` over `<data_dir>/areas`); everything else only reads it |
 | `add_signage(area, cache_dir)` | the mapped stop and give-way signs, signals and marked crossings as `fixtures` |
+| `add_brands(area, cache_dir)` | refreshes `place.country` from the coordinates, then gives each business without a `brand_wikidata` a brand where its name is a known chain (`nsi.rs`, below) |
+| `add_brand_colours(area, cache_dir)` | each business's `brand_colour` from its brand's Commons logo |
 | `gather::gather` / `gather_with(.., point_clouds)` | fetch every source; `point_clouds: false` skips the 3DEP cloud (minutes per square), raster models are still read |
 | `data_dir()` | `URBAN_LIFE_DATA` if set, else `%LOCALAPPDATA%\urban_life`, `$XDG_DATA_HOME/urban_life` or `~/.local/share/urban_life` |
 | `cache_dir()`, `areas_dir()` | `<data_dir>/cache`, `<data_dir>/areas` |
@@ -42,7 +40,10 @@ The repository holds no data. Everything lives under `data_dir()`:
   `ortho_massgis2025_*`, `elev_<tag>_{dsm,dtm}_*.tif`, `lidar_*.bin` + `.txt` (compact cloud), `lidar_raw/` (EPT nodes,
   `ign/`, `ch/`, `de/` tiles), `atp/<run>/` and `overture/<release>/` (PMTiles byte ranges), `ch_*`, `de_*`,
   `bdtopo_*`, `fema_structures_*`, `points_*`, `nominatim_*`, `tiles/`.
-- `areas/`: stored descriptions (`describe_cached`; `compare.py` writes `<place>_800.json` here).
+- `areas/`: the store of finished descriptions, `<lat:.5>_<lon:.5>_<size:.0>.json` (`area::store`). Only the describer
+  writes it, a whole file at a time; the game, mapgen's callers and the tools only read it, and a square that is not
+  there is an error naming the command that describes it. Nothing reading a description ever fetches anything.
+  (`compare.py` also keeps its own `<place>_800.json` copies here.)
 
 Compact cloud format (`lidar::encode`, magic `UL3DEP2\0`): a `key=value` text header, then one deflate stream of a
 point count per 2.56 m tile and five byte planes (x step, y offset in cm, height above the file's base in cm as two
@@ -53,6 +54,9 @@ return 0.4-3 m up (the fence band), the lowest raised return per cell, then the 
 ## Coverage
 
 Each source is tried wherever it could cover the place and fails on its own; a failure only leaves its part unknown.
+Missing or malformed OSM does not block other sources. Failed OSM tiles do not discard successful tiles, and partial
+downloads are not cached as complete responses. Even an area with no source data is saved. Invalid coordinates or
+sizes and output-store write failures still return errors.
 
 | kind | sources (module) |
 |---|---|
@@ -62,6 +66,37 @@ Each source is tried wherever it could cover the place and fails on its own; a f
 | elevation | clouds: USGS 3DEP (`lidar`), IGN LiDAR HD (`ign_lidar`), swissSURFACE3D (`swiss`), NRW 3D-Messdaten (`de`); rasters: Hessen DOM1/DGM1, AHN, Environment Agency 1 m, IGN surface/terrain, NRCan HRDEM (`elevation`) |
 | places | OSM shops and amenities (`brands`), AllThePlaces (`atp`), Overture places (`overture`) |
 | fixtures | Fresno street lights and hydrants, Bordeaux street lights (`city_points`) |
+
+### Brands (`nsi.rs`)
+
+A business whose source named no brand is matched against the Name Suggestion Index (the brand list OpenStreetMap
+editors use: `nsi.min.json` from jsDelivr, cached once, condensed to `<cache>/nsi_brands1.tsv`: normalised name,
+brand, Wikidata id, OSM tag, where it trades). Names are compared lower-case, accents and punctuation dropped, `&`
+read as `and`. In order: the whole name (or the stored brand); the name before a ` - `, ` | `, ` @ `, ` at `, `(` or
+`,` ("Sharetea - UCI"); then ever shorter leading words of six letters or more ("Specsavers Zeist"). A brand counts
+only where it trades (its location set includes the area's country or a UN region holding it, and does not exclude
+the country) and only when its shop kind fits the business's category: the same category, both selling food, both
+general stores (supermarket, convenience, department), or, for a whole-name match, either side uncategorised; a
+leading-words match needs the same category, never "other" ("Oriental Rugs" is not the Oriental bank).
+Names the index lacks are looked up on Wikidata once (cached in `<cache>/brands/wikidata_chains2_CC.tsv`): an item
+labelled exactly so, of six letters or more, that is a retail or restaurant chain (`P31/P279*` Q507619, Q18534542),
+whose country (`P17`), if it has one, is the area's. Exact labels of mere companies matched too much ("Black Pearl",
+"Jack London"). Over the saved places this took branded businesses from 281 to 384, and with the logo fix below
+coloured ones from 29 to 214.
+
+A supermarket, department, hardware or furniture brand that appears more than once within 250 m (same Wikidata id,
+else same brand) is one store: only the copy on the largest building is kept (`merge_big_stores`, before and after
+matching). Irvine's University Center had three Targets 80-100 m apart, one per source.
+
+A logo that Wikidata does not have is marked `logo_Q*.none` and not asked for again; a thumbnail that fails to
+download (Commons throttles bursts) is retried by curl and otherwise left for the next load (it used to be marked
+`.none` for good, which left Amsterdam with one coloured brand of 33).
+
+The country (`export::country`) is Switzerland, the Netherlands or Germany by their own coverage, France by its
+building source, the US by `gather::in_us`, else by coarse boxes: Germany, Ireland, Britain, Belgium, Canada,
+Australia, New Zealand. `gather::in_us` is the US boxes minus Canada along the border (`in_canada_by_us`: north of
+49° west of Lake of the Woods, north of the lakes and the St Lawrence, south Quebec north of 45°); the box alone
+took Toronto, Montreal and Vancouver for the US.
 
 Parcel providers are picked by coordinates, most specific first; the first with parcels in the square wins. Only
 geometry and building fields are requested, never owner names. National sources are gated by coarse borders
@@ -175,9 +210,22 @@ with a median height under 0.6 m are dropped.
 - *Fences and hedges* (`fences`): returns 0.6-2.6 m up, off roofs; Hough lines on 12 m tiles; a fence is thin, alone,
   continuous and level-topped; a hedge is a 0.6-3 m band of split pulses with no canopy over it. Lines snap to a lot
   line within 2.5 m and 15 deg; hedges off lot lines and lines in fields go; none from a raster model (most were
-  crown edges and ground steps). Mapped fences without a height take the measured median where the cloud shows them
+  crown edges and ground steps). A fence run 2.2 m or taller lying along building walls (60 % of it within 1.6 m of
+  them and parallel) is a roof's eave edge and goes (Livermore's townhouses: a 2.6 m "fence" across every front door). Mapped fences without a height take the measured median where the cloud shows them
   along half their length.
 - *Yard checks*: a photo hot tub 1.4-2.5 m up is a vehicle; a photo deck under 0.12 m or 1.4-2.5 m up goes.
+- *Roof colour*: each building's roof colour seen from above (the median of its roof pixels, 1 m in from the
+  outline, on the registered photo) is kept as `roof.colour` when a third or more of the outline shows roof.
+- *Paved ground*: the photo's paving, minus buildings, yard objects and the street corridors (carriageway, verge and
+  sidewalk, plus 0.5 m: the street is drawn from its own geometry, and paving traced on the north-aligned grid along
+  a diagonal street drew a sawtooth across its verge). A compact piece is its convex hull; any other piece is its
+  traced outline, simplified to 0.8 of a cell (one polygon, where row runs gave a 1 m strip per row).
+- *Residential lots*: a lot with no home on it and a non-home building of 300 m2 or more is not residential,
+  whatever the parcel source says (Santa Clara County's parcels carry no land use).
+- *Plausible buildings* (after the models): storeys no more than the measured eave allows (2.6 m a storey, the first
+  free); a block of flats one storey high and under 150 m2 is a garage or carport; an "other" building of 150-1200 m2,
+  two or three storeys, within 20 m of a townhouse row of about its eave height, is a townhouse row (Livermore:
+  carports described as four-storey flats, a townhouse row as "other").
 - *Outbuildings and decks* (4+ returns per m2, not raster): flat roofs 1.8-4.5 m up of 4-40 m2 are sheds or garages
   (not when a quarter is on a mapped building); level platforms 0.3-1.2 m up of 3-40 m2 against a home are decks; a
   round platform 0.7-1.6 m up of 7-45 m2 over water or dark pixels is an above-ground pool.
@@ -269,6 +317,7 @@ of cells. How the models score is in [docs/evaluation.md](docs/evaluation.md).
 | `detect.rs`, `detect_fine.rs`, `real.rs` | photo classes and yard objects; 15 cm detectors and merge; parcels, photo and cloud applied to the scene |
 | `roof_homes.rs`, `lots.rs`, `porches.rs`, `streets.rs`, `sides.rs` | survey roofs, estimated lots, porches, street widths, lot sides |
 | `brands.rs`, `atp.rs`, `city_points.rs` | businesses and their matching, AllThePlaces, city fixtures |
+| `nsi.rs`, `brand_colour.rs` | brands for unbranded businesses (Name Suggestion Index, Wikidata chains), brand colours from logos |
 | `presets.rs`, `geocode.rs`, `tiles.rs` | named places, Nominatim, menu map tiles |
 
 ## Conventions

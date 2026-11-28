@@ -1,12 +1,12 @@
-//! The people's two grids (see `sim::humans::grid`): where a person can walk and how high the cover stands. Walls,
-//! water, fences (except where a gate, which people open, or a missing panel lets them through), hedges, shrubs, beds, pools, sheds, parked cars
-//! and the things in the yards block walking; walls, solid fences, hedges, shrubs, cars and the like are cover for
-//! their height (chain link and railings are not: they are seen through).
 
-use sim::map::{FenceMaterial, MapData, OpeningKind, PropKind, Vec2, YardKind};
-use sim::humans::{Thing, ThingKind, WalkGrid, CELL_M};
+use sim::map::{FenceMaterial, MapData, PropKind, Vec2, YardKind};
+use sim::humans::{Thing, WalkGrid, CELL_M};
 
 use super::homes::centroid;
+
+thread_local! {
+    static SURFACES: std::cell::RefCell<Option<(u64, std::sync::Arc<MapData>, Vec<u8>)>> = const { std::cell::RefCell::new(None) };
+}
 
 fn bbox(poly: &[Vec2]) -> (f32, f32, f32, f32) {
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
@@ -19,7 +19,6 @@ fn bbox(poly: &[Vec2]) -> (f32, f32, f32, f32) {
     (x0, y0, x1, y1)
 }
 
-/// Mark every cell whose centre is inside `poly` (grown by `grow` m: a person's half-width) as blocked and/or cover.
 fn fill_poly(g: &mut WalkGrid, poly: &[Vec2], grow: f32, block: bool, cover: f32) {
     let (x0, y0, x1, y1) = bbox(poly);
     let c = centroid(poly);
@@ -51,7 +50,6 @@ fn fill_poly(g: &mut WalkGrid, poly: &[Vec2], grow: f32, block: bool, cover: f32
     }
 }
 
-/// A disc.
 fn fill_disc(g: &mut WalkGrid, c: Vec2, r: f32, block: bool, cover: f32) {
     let k = (r / CELL_M).ceil() as i64 + 1;
     let Some(cc) = g.cell_of(c) else { return };
@@ -74,24 +72,6 @@ fn fill_disc(g: &mut WalkGrid, c: Vec2, r: f32, block: bool, cover: f32) {
     }
 }
 
-/// A line: every cell it passes through.
-fn fill_line(g: &mut WalkGrid, a: Vec2, b: Vec2, block: bool, cover: f32) {
-    let d = (b.x - a.x).hypot(b.y - a.y);
-    let n = (d / (CELL_M * 0.4)).ceil().max(1.0) as u32;
-    for i in 0..=n {
-        let t = i as f32 / n as f32;
-        if let Some(c) = g.cell_of(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)) {
-            if block {
-                g.set_blocked(c, true);
-            }
-            if cover > 0.0 {
-                g.raise_cover(c, cover);
-            }
-        }
-    }
-}
-
-/// The grids for the map as it stands (before the things are added).
 pub fn base_grid(map: &MapData) -> WalkGrid {
     let mut g = WalkGrid::open(map.width, map.height);
     for b in &map.buildings {
@@ -102,15 +82,25 @@ pub fn base_grid(map: &MapData) -> WalkGrid {
             fill_poly(&mut g, &a.polygon, 0.0, true, 0.0);
         }
     }
+    for path in map.paths.iter().chain(&map.roads).chain(&map.alleys).filter(|p| p.is_bridge()) {
+        let (lo, hi) = sim::map::bbox(&path.points);
+        let half = (path.width * 0.5 - 0.15).max(0.15);
+        let x0 = ((lo.x - half).max(0.0) / CELL_M).floor() as u32;
+        let y0 = ((lo.y - half).max(0.0) / CELL_M).floor() as u32;
+        let x1 = (((hi.x + half) / CELL_M).ceil() as u32).min(g.w.saturating_sub(1));
+        let y1 = (((hi.y + half) / CELL_M).ceil() as u32).min(g.h.saturating_sub(1));
+        for y in y0..=y1 { for x in x0..=x1 {
+            let p = g.centre((x, y));
+            if sim::map::dist_to_way(p, path) <= half && !map.buildings.iter().any(|b| sim::map::point_in_polygon(p, &b.footprint) || sim::map::dist_to_boundary(&b.footprint, p) < 0.2) { g.set_blocked((x, y), false); }
+        } }
+    }
     for (fi, f) in map.fences.iter().enumerate() {
         let solid = f.see_through_cm <= 0.0 || f.material == FenceMaterial::Hedge;
         let cover = if solid { f.height } else { 0.0 };
-        // The stretches a person walks through along the line, metres from its start: a gate (opened, whatever state
-        // it stands in) or a missing panel.
         let gaps: Vec<(f32, f32)> = map
             .openings
             .iter()
-            .filter(|o| o.fence == fi as u32 && (o.kind == OpeningKind::Gate || (o.kind == OpeningKind::Gap && o.bottom_cm < 10.0 && (o.top_cm > 150.0 || o.top_cm >= f.height * 100.0 - 5.0))))
+            .filter(|o| o.fence == fi as u32 && o.human_passable(f.height))
             .map(|o| (o.s0, o.s1))
             .collect();
         let mut s = 0.0;
@@ -137,7 +127,7 @@ pub fn base_grid(map: &MapData) -> WalkGrid {
     for y in &map.yard_objects {
         let h = y.height_m;
         let (block, cover) = match y.kind {
-            YardKind::Patio | YardKind::Driveway | YardKind::Deck | YardKind::Porch => (false, 0.0),
+            YardKind::Patio | YardKind::Driveway | YardKind::Deck | YardKind::Porch | YardKind::Steps => (false, 0.0),
             YardKind::GardenBed => (true, 0.0),
             YardKind::Pool => (true, 0.0),
             YardKind::Car => (true, h.max(1.4)),
@@ -157,20 +147,29 @@ pub fn base_grid(map: &MapData) -> WalkGrid {
             _ => {}
         }
     }
-    let _ = fill_line;
+    let snapshot = map.walking_snapshot();
+    let hash = snapshot.content_hash();
+    SURFACES.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some((_, surface, transitions)) = cache.as_ref().filter(|(key, surface, _)| *key == hash && surface.as_ref() == &snapshot) {
+            g.surface = Some(surface.clone());
+            g.transitions.clone_from(transitions);
+        } else {
+            g.set_surface(&snapshot);
+            *cache = Some((hash, g.surface.as_ref().unwrap().clone(), g.transitions.clone()));
+        }
+    });
+    crate::access::assign_domains(map, &mut g);
+    g.rebuild_components();
     g
 }
 
-/// Add the things to the grids: pots, chairs, tables and bins block a person's way and hide what is low behind them.
 pub fn add_things(g: &mut WalkGrid, things: &[Thing]) {
     for t in things {
         if t.from_yard.is_some() || t.from_prop.is_some() {
-            // Already in the grid as the map object it came from.
             continue;
         }
-        match t.kind {
-            ThingKind::GardenChair => {}
-            _ => fill_disc(g, t.pos, t.radius_m, true, t.height_m),
-        }
+        fill_disc(g, t.pos, t.radius_m, true, t.height_m);
     }
+    g.rebuild_components();
 }

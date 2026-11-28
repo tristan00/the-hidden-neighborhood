@@ -1,13 +1,3 @@
-//! Crowd batching with level of detail. Anything numerous (the animals and people of a neighbourhood, a
-//! stress test) is added to the [`Crowd`] by model id and place; the batcher decides how each is drawn:
-//!
-//! * **Near** (the `near_max` nearest within `near_range` of the camera): the full rigged model from the
-//!   [`ModelRegistry`], animated by the animation interface. About sixteen draw calls each (a four-legged one has a thigh, shin and foot mesh per leg).
-//! * **Merged** (everyone else): the model's baked rest-pose mesh, merged with its neighbours into one mesh per
-//!   map cell. One draw call per cell in view, whatever the headcount. Meshes are rebuilt only for cells whose
-//!   membership changed, and only when somebody crosses the near/merged line (with hysteresis).
-//!
-//! The cost of a crowd is therefore bounded by `near_max * 8 + cells in view`, not by its size.
 
 use std::collections::{HashMap, HashSet};
 
@@ -22,7 +12,6 @@ use crate::camera::FollowCamera;
 pub struct CrowdMember {
     pub id: String,
     pub at: Transform,
-    /// Length in metres (people: ignored, they keep their own height).
     pub size_m: f32,
 }
 
@@ -31,11 +20,9 @@ pub struct Crowd {
     pub members: Vec<CrowdMember>,
     pub near_range: f32,
     pub near_max: usize,
-    /// Side of a merge cell, metres.
     pub cell_m: f32,
     near: HashMap<usize, Entity>,
     cells: HashMap<IVec2, (Entity, Vec<usize>)>,
-    /// Set when members were added or changed.
     dirty: bool,
 }
 
@@ -46,13 +33,11 @@ impl Default for Crowd {
 }
 
 impl Crowd {
-    /// Register a member. Returns its index.
     pub fn add(&mut self, id: &str, at: Transform, size_m: f32) -> usize {
         self.members.push(CrowdMember { id: id.to_string(), at, size_m });
         self.dirty = true;
         self.members.len() - 1
     }
-    /// How many members are drawn as full rigs / as merged cells right now.
     pub fn counts(&self) -> (usize, usize) {
         (self.near.len(), self.cells.len())
     }
@@ -69,7 +54,6 @@ pub struct CrowdCell(pub IVec2);
 #[derive(Resource, Default)]
 pub struct CrowdMat(Option<Handle<StandardMaterial>>);
 
-/// Hysteresis: a near member stays near until it is this much farther than the range.
 const KEEP: f32 = 1.25;
 
 #[allow(clippy::too_many_arguments)]
@@ -88,13 +72,11 @@ pub fn update_crowd(
     }
     let Ok(cam) = cam.single() else { return };
     let p = cam.translation;
-    // Nothing to redo when neither the crowd nor the camera moved.
     if !crowd.dirty && last_cam.is_some_and(|l| l.distance_squared(p) < 0.01) {
         return;
     }
     *last_cam = Some(p);
 
-    // Who is near now: nearest first, within range (kept a little longer once near).
     let mut by_dist: Vec<(f32, usize)> = crowd
         .members
         .iter()
@@ -106,7 +88,6 @@ pub fn update_crowd(
     by_dist.truncate(crowd.near_max);
     let want_near: HashSet<usize> = by_dist.iter().map(|(_, i)| *i).collect();
 
-    // Demote and promote.
     let gone: Vec<usize> = crowd.near.keys().copied().filter(|i| !want_near.contains(i)).collect();
     for i in gone {
         if let Some(e) = crowd.near.remove(&i) {
@@ -125,7 +106,6 @@ pub fn update_crowd(
         }
     }
 
-    // Everyone else is merged, per cell. A near member that failed to spawn stays merged.
     let mut desired: HashMap<IVec2, Vec<usize>> = HashMap::new();
     for i in 0..crowd.members.len() {
         if !crowd.near.contains_key(&i) {

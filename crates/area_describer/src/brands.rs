@@ -1,28 +1,12 @@
-//! Stores and brands: which business is in which building, which chain it belongs to, what it is (its category)
-//! and when it is open.
-//!
-//! * **Sources.** OSM points and outlines tagged `shop=*`, food and service `amenity=*`, or `brand=*` (one
-//!   Overpass query, [`poi_query`], cached and bundled like the map extract); AllThePlaces chain points where they
-//!   are given (`atp.rs`), for chains OSM has not mapped. Both become [`Place`]s.
-//! * **Matching.** A place belongs to the building whose footprint holds it, else to the nearest non-house
-//!   building within [`MATCH_M`]. Two places of the same brand within [`SAME_M`] are one store (OSM wins: it has
-//!   the branch's own name and hours). A place with no building near it is dropped (a sign by the road, an ATM).
-//! * **What it changes.** The building becomes a shop or a restaurant (food service) unless it is flats over the
-//!   shop or a school.
-//!
-//! Brand names are kept as data (name, brand, Wikidata id), nothing of a brand's artwork.
 
 use crate::build::Projection;
 use crate::json::{self, Json};
 use crate::scene::{point_in_polygon, BuildingKind, Hours, Scene, Source, Store, StoreCategory, Vec2};
 use std::path::{Path, PathBuf};
 
-/// A place belongs to a building this close to it when no footprint holds it, metres.
 pub const MATCH_M: f32 = 20.0;
-/// Two places of one brand this close are the same store, metres.
 pub const SAME_M: f32 = 60.0;
 
-/// A business as a data source gives it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
     pub lat: f64,
@@ -30,14 +14,11 @@ pub struct Place {
     pub name: String,
     pub brand: String,
     pub brand_wikidata: String,
-    /// `key=value`: `shop=supermarket`, `amenity=fast_food`.
     pub category: String,
-    /// OSM `opening_hours` syntax, or empty.
     pub opening_hours: String,
     pub source: Source,
 }
 
-/// Whether an OSM-style `key=value` names a store (a shop, or a food or service amenity).
 pub fn is_store_tag(category: &str) -> bool {
     match category.split_once('=') {
         Some(("shop", v)) => !matches!(v, "vacant" | "no"),
@@ -49,7 +30,6 @@ pub fn is_store_tag(category: &str) -> bool {
     }
 }
 
-/// A store from a places database (AllThePlaces, Overture), if it is one (see [`is_store_tag`]).
 pub fn from_brand_point(p: &crate::atp::BrandPoint) -> Option<Place> {
     if !is_store_tag(&p.category) {
         return None;
@@ -66,7 +46,6 @@ pub fn from_brand_point(p: &crate::atp::BrandPoint) -> Option<Place> {
     })
 }
 
-/// The Overpass query for every business in the box: shops, food and service amenities, anything branded.
 pub fn poi_query((s, w, n, e): (f64, f64, f64, f64)) -> String {
     let bb = format!("{s:.6},{w:.6},{n:.6},{e:.6}");
     format!(
@@ -80,12 +59,10 @@ pub fn pois_cache_path(dir: &Path, (s, w, n, e): (f64, f64, f64, f64)) -> PathBu
     dir.join(format!("pois_{s:.5}_{w:.5}_{n:.5}_{e:.5}.json"))
 }
 
-/// The businesses in `bbox`: from `dir` if saved, else one Overpass query, saved there.
 pub fn fetch_pois_cached(bbox: (f64, f64, f64, f64), dir: &Path) -> Result<String, String> {
     let path = pois_cache_path(dir, bbox);
     let b = crate::net::cached(&path, || {
         crate::fetch::overpass(&poi_query(bbox)).or_else(|e| {
-            // Overpass down or refusing: the OSM API's map call has the same shops and brands.
             let (s, w, n, ea) = bbox;
             let url = format!("https://api.openstreetmap.org/api/0.6/map?bbox={w:.6},{s:.6},{ea:.6},{n:.6}");
             let xml = crate::net::get(&url, 120).map_err(|e2| format!("{e}; OSM API: {e2}"))?;
@@ -99,7 +76,6 @@ fn tag<'a>(tags: &'a Json, k: &str) -> &'a str {
     tags.get(k).and_then(|v| v.as_str()).unwrap_or("")
 }
 
-/// Parse the POI answer into places. Elements without a position or anything to say what they are are skipped.
 pub fn parse_pois(text: &str) -> Result<Vec<Place>, String> {
     let j = json::parse(text)?;
     let els = j.get("elements").and_then(|e| e.as_arr()).ok_or("no elements")?;
@@ -109,8 +85,6 @@ pub fn parse_pois(text: &str) -> Result<Vec<Place>, String> {
         let pos = e.get("center").unwrap_or(e);
         let (Some(lat), Some(lon)) = (pos.get("lat").and_then(|v| v.as_f64()), pos.get("lon").and_then(|v| v.as_f64())) else { continue };
         let (shop, amenity) = (tag(tags, "shop"), tag(tags, "amenity"));
-        // A store is a shop, a listed food or service amenity, or a branded place with no other main purpose (lockers,
-        // post boxes, chargers, cash machines, offices, hotels, gyms and clinics are not stores).
         let listed = matches!(amenity, "restaurant" | "fast_food" | "cafe" | "pub" | "bar" | "biergarten" | "ice_cream" | "pharmacy" | "bank" | "fuel" | "food_court" | "veterinary" | "post_office");
         let other_purpose = !amenity.is_empty() || ["office", "tourism", "leisure", "healthcare", "man_made", "craft", "club", "vending", "emergency", "public_transport"].iter().any(|k| !tag(tags, k).is_empty());
         if shop.is_empty() && !listed && other_purpose {
@@ -124,14 +98,11 @@ pub fn parse_pois(text: &str) -> Result<Vec<Place>, String> {
         } else if !amenity.is_empty() {
             format!("amenity={amenity}")
         } else {
-            // Branded but neither a shop nor a listed amenity (a hotel, an office, a car dealer): kept only if it
-            // has a brand, as "other".
             if tag(tags, "brand").is_empty() {
                 continue;
             }
             String::from("shop=yes")
         };
-        // Vending machines, ATMs, parking and the like are not stores.
         if matches!(amenity, "atm" | "vending_machine" | "parking" | "charging_station" | "bicycle_parking") {
             continue;
         }
@@ -159,9 +130,6 @@ fn minutes(s: &str) -> Option<u16> {
     (h <= 48 && m < 60).then_some(h * 60 + m)
 }
 
-/// The common forms of OSM `opening_hours`: `24/7`; `Mo-Fr 08:00-20:00; Sa 09:00-18:00; Su off`; day lists
-/// (`Sa,Su`), several time ranges a day (the earliest opening to the latest closing is kept), ranges past midnight
-/// (`18:00-02:00`). Public-holiday rules are ignored. `None` for anything else, so the category's default is used.
 pub fn parse_hours(s: &str) -> Option<Hours> {
     let s = s.trim();
     if s.is_empty() {
@@ -177,7 +145,6 @@ pub fn parse_hours(s: &str) -> Option<Hours> {
         if rule.is_empty() || rule.starts_with("PH") || rule.starts_with("SH") {
             continue;
         }
-        // "Mo-Fr 08:00-20:00" or "08:00-20:00" (every day).
         let (dayspec, times) = match rule.split_once(' ') {
             Some((d, t)) if d.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) => (d.trim_end_matches(':'), t.trim()),
             _ => ("Mo-Su", rule),
@@ -228,9 +195,7 @@ pub fn parse_hours(s: &str) -> Option<Hours> {
     any.then_some(Hours { days })
 }
 
-/// Turn places into stores in the buildings of `m` (see the module doc). Sets building kinds.
 pub fn apply(m: &mut Scene, places: &[Place], proj: &Projection) {
-    // OSM first, then the others, so a duplicate keeps OSM's name and hours.
     let mut order: Vec<&Place> = places.iter().collect();
     order.sort_by_key(|p| p.source != Source::Osm);
     let mut stores: Vec<(Store, Vec2)> = Vec::new();
@@ -240,8 +205,6 @@ pub fn apply(m: &mut Scene, places: &[Place], proj: &Projection) {
         if !(at.x >= 0.0 && at.y >= 0.0 && at.x <= m.width && at.y <= m.height) {
             continue;
         }
-        // The same store from another source (or mapped twice): same brand, or names that are one another's start
-        // ("The Paper Store" and "The Paper Store Of Natick"), within SAME_M. It fills in what the kept one lacks.
         let near = |s: &(Store, Vec2)| (s.1.x - at.x).hypot(s.1.y - at.y) < SAME_M;
         let dup = stores.iter_mut().find(|s| near(s) && same_store(&s.0.brand, &s.0.name, &p.brand, &p.name));
         if let Some((s, _)) = dup {
@@ -291,8 +254,6 @@ pub fn apply(m: &mut Scene, places: &[Place], proj: &Projection) {
     }
     stores.sort_by(|a, b| a.0.building.cmp(&b.0.building).then(a.0.name.cmp(&b.0.name)));
     m.stores = stores.into_iter().map(|(s, _)| s).collect();
-    // Building kinds: a store's building is a shop or a restaurant (the main store decides), unless it is flats with a
-    // shop on the ground floor, a school, or already the right kind.
     for bi in 0..m.buildings.len() {
         let st: Vec<&Store> = m.stores.iter().filter(|s| s.building as usize == bi).collect();
         if st.is_empty() {
@@ -309,7 +270,6 @@ pub fn apply(m: &mut Scene, places: &[Place], proj: &Projection) {
     }
 }
 
-/// Lower-case letters and digits only, with the words that vary between sources dropped.
 fn norm(s: &str) -> String {
     let s = s.to_lowercase();
     let mut out = String::new();
@@ -322,8 +282,6 @@ fn norm(s: &str) -> String {
     out
 }
 
-/// Whether two (brand, name) pairs are the same business: same brand, or one normalised name (or brand) starting
-/// the other (at least 4 letters).
 pub fn same_store(brand_a: &str, name_a: &str, brand_b: &str, name_b: &str) -> bool {
     if !brand_a.is_empty() && brand_a.eq_ignore_ascii_case(brand_b) {
         return true;

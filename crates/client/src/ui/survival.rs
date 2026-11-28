@@ -1,17 +1,10 @@
-//! Survival UI: needs bars, ailments, den status, the season counter, glowing food and water, the
-//! "F: eat" prompt, and the cards for resting, capture and the end of the run. Reads the sim only.
-//!
-//! * Top right: Fed / Watered / Rested / Warm / Health bars (full = good), the ailments you carry with a
-//!   hand-written note each, whether you are standing in a den, and the day of the season.
-//! * Green glints float over food you can eat, blue over water, within a short walk; the panel names the
-//!   nearest of each and which way it lies, so a new player can find both.
-//! * Bottom centre: `F  eat from the bin` when a source is in reach (or why not).
-//! * Cards: the den summary after sleeping, the capture card, and the final summary when the run ends.
 
 use bevy::prelude::*;
+use mechanics::Play;
 use sim::map::{MapData, Vec2 as MapVec2};
-use sim::survival::{Ailment, CaptureCause, RunOutcome, SurvivalState, UseTarget};
-use sim::{EventKind, Rules, World as SimWorld};
+use mechanics::survival::{Ailment, CaptureCause, RunOutcome, SurvivalState, UseTarget};
+use sim::{World as SimWorld};
+use mechanics::{EventKind, Rules};
 
 use super::style::*;
 use crate::geom::to_bevy;
@@ -27,14 +20,9 @@ impl Plugin for SurvivalUiPlugin {
     }
 }
 
-/// How far (metres) a glint is shown.
 const GLINT_RANGE: f32 = 38.0;
-/// At most this many glints are drawn at once.
 const MAX_GLINTS: usize = 24;
 
-// ---------------------------------------------------------------------------------------------
-// View model (pure functions of the sim world: unit-tested below)
-// ---------------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bar {
@@ -58,7 +46,6 @@ impl Bar {
     }
 }
 
-/// How full a bar is, `0..=1`, full = good for every bar.
 pub fn bar_level(s: &SurvivalState, bar: Bar) -> f32 {
     match bar {
         Bar::Fed => 1.0 - s.hunger,
@@ -69,7 +56,6 @@ pub fn bar_level(s: &SurvivalState, bar: Bar) -> f32 {
     }
 }
 
-/// A word for how bad a bar is, empty when it is fine.
 pub fn bar_word(level: f32, bar: Bar) -> &'static str {
     match (level, bar) {
         (l, Bar::Fed) if l < 0.1 => "starving",
@@ -95,7 +81,6 @@ pub fn bar_colour(level: f32) -> Color {
     }
 }
 
-/// Eight-way compass word for the direction from `from` to `to` (sim y is north).
 pub fn compass(from: MapVec2, to: MapVec2) -> &'static str {
     let (dx, dy) = (to.x - from.x, to.y - from.y);
     let a = dy.atan2(dx).to_degrees().rem_euclid(360.0);
@@ -103,9 +88,8 @@ pub fn compass(from: MapVec2, to: MapVec2) -> &'static str {
     NAMES[(((a + 22.5) / 45.0) as usize) % 8]
 }
 
-/// "bin, 14 m north-east" for the nearest usable source, if any.
-pub fn nearest_hint(world: &SimWorld, map: &MapData, rules: &Rules) -> (Option<String>, Option<String>) {
-    let me = world.shared.bodies[&world.shared.player].pos;
+pub fn nearest_hint(world: &Play, map: &MapData, rules: &Rules) -> (Option<String>, Option<String>) {
+    let me = world.world().shared.bodies[&world.world().shared.player].pos;
     let s = &world.modules.survival;
     let food = s
         .food
@@ -131,18 +115,16 @@ pub fn nearest_hint(world: &SimWorld, map: &MapData, rules: &Rules) -> (Option<S
     (fmt(food), fmt(water))
 }
 
-/// The line on the prompt: what `F` would do, or why it would do nothing.
-pub fn use_prompt(world: &SimWorld, map: &MapData, rules: &Rules) -> Option<String> {
-    let me = world.shared.bodies[&world.shared.player].pos;
+pub fn use_prompt(world: &Play, map: &MapData, rules: &Rules) -> Option<String> {
+    let me = world.world().shared.bodies[&world.world().shared.player].pos;
     match world.modules.survival.preview_use(map, rules, me) {
         Ok(UseTarget::Food(k)) => Some(format!("F  eat from the {}", k.name())),
         Ok(UseTarget::Water(k)) => Some(format!("F  drink from the {}", k.name())),
-        Err(sim::survival::UseFailure::NothingNearby) => None,
+        Err(mechanics::survival::UseFailure::NothingNearby) => None,
         Err(why) => Some(why.note()),
     }
 }
 
-/// Lines for the ailments panel: `"limp: a sore leg ..."`.
 pub fn ailment_lines(s: &SurvivalState) -> Vec<String> {
     s.ailments.iter().map(|a| format!("{}: {}", a.kind.name(), a.kind.note())).collect()
 }
@@ -158,7 +140,7 @@ pub fn season_line(world: &SimWorld, rules: &Rules) -> String {
     format!("Night {} of {}", world.shared.clock.day.min(rules.tuning.season_days), rules.tuning.season_days)
 }
 
-pub fn rest_card(r: &sim::survival::RestSummary) -> String {
+pub fn rest_card(r: &mechanics::survival::RestSummary) -> String {
     let pct = |x: f32| (x * 100.0).round() as i32;
     let place = match (r.safe, r.den) {
         (true, Some(d)) => format!("safe in your {d:?} den"),
@@ -197,7 +179,7 @@ pub fn capture_card(cause: CaptureCause, days: u32) -> String {
     )
 }
 
-pub fn end_card(s: &sim::survival::RunSummary, rules: &Rules) -> String {
+pub fn end_card(s: &mechanics::survival::RunSummary, rules: &Rules) -> String {
     let head = match s.outcome {
         RunOutcome::Takeover => "The street is yours. The last holdouts have gone and the neighbourhood is going back to nature.".to_string(),
         RunOutcome::SeasonComplete => format!("The season is over. You lived through all {} nights.", rules.tuning.season_days),
@@ -211,9 +193,6 @@ pub fn end_card(s: &sim::survival::RunSummary, rules: &Rules) -> String {
     format!("{head}\nCaptures: {}   Ailments at the end: {ails}\nEsc to quit (the action log is saved).", s.captures)
 }
 
-// ---------------------------------------------------------------------------------------------
-// Bevy systems
-// ---------------------------------------------------------------------------------------------
 
 #[derive(Component)]
 struct BarFill(Bar);
@@ -242,14 +221,11 @@ struct ToastText;
 #[derive(Component)]
 struct ToastPanel;
 
-/// Cards and toasts raised by journal events.
 #[derive(Resource, Default)]
 struct Cards {
     seen: usize,
-    /// Journal index just after the last den card: what the humans changed is listed from here.
     since: usize,
     card: Option<(String, f32)>,
-    /// The final card never expires.
     final_card: Option<String>,
     toast: Option<(String, f32)>,
 }
@@ -281,7 +257,6 @@ fn spawn_panels(mut commands: Commands) {
             p.spawn((Text::new(""), text(SMALL_SIZE, INK_DIM), FoodHint));
             p.spawn((Text::new(""), text(SMALL_SIZE, INK_DIM), WaterHint));
         });
-    // The "F  eat" prompt, bottom centre.
     commands
         .spawn((
             Node { left: Val::Percent(50.0), bottom: Val::Px(70.0), margin: UiRect::left(Val::Px(-190.0)), width: Val::Px(380.0), ..panel() },
@@ -293,7 +268,6 @@ fn spawn_panels(mut commands: Commands) {
         .with_children(|p| {
             p.spawn((Text::new(""), text(TEXT_SIZE, INK), PromptText));
         });
-    // A one-line toast above it for what just happened.
     commands
         .spawn((
             Node { left: Val::Percent(50.0), bottom: Val::Px(130.0), margin: UiRect::left(Val::Px(-230.0)), width: Val::Px(460.0), ..panel() },
@@ -305,7 +279,6 @@ fn spawn_panels(mut commands: Commands) {
         .with_children(|p| {
             p.spawn((Text::new(""), text(SMALL_SIZE + 2.0, INK), ToastText));
         });
-    // The big card: den summary, capture, end of run.
     commands
         .spawn((
             Node { left: Val::Percent(50.0), top: Val::Px(190.0), margin: UiRect::left(Val::Px(-270.0)), width: Val::Px(540.0), ..panel() },
@@ -336,7 +309,7 @@ fn update_panels(
 ) {
     let sim = session.sim();
     let (w, map, rules) = (sim.world(), sim.map(), sim.rules());
-    let s = &w.modules.survival;
+    let s = &sim.modules.survival;
     for (mut node, mut bg, f) in &mut fills {
         let l = bar_level(s, f.0).clamp(0.0, 1.0);
         node.width = Val::Percent(l * 100.0);
@@ -349,10 +322,10 @@ fn update_panels(
     set_text(&mut texts.p0(), if ails.is_empty() { String::new() } else { ails.join("\n") });
     set_text(&mut texts.p1(), den_line(s));
     set_text(&mut texts.p2(), season_line(w, rules));
-    let (food, water) = nearest_hint(w, map, rules);
+    let (food, water) = nearest_hint(sim, map, rules);
     set_text(&mut texts.p3(), format!("Food: {}", food.unwrap_or_else(|| "none left tonight".into())));
     set_text(&mut texts.p4(), format!("Water: {}", water.unwrap_or_else(|| "none nearby".into())));
-    let p = if session.is_over() { None } else { use_prompt(w, map, rules) };
+    let p = if session.is_over() { None } else { use_prompt(sim, map, rules) };
     if let Ok(mut vis) = prompt.single_mut() {
         *vis = if p.is_some() { Visibility::Inherited } else { Visibility::Hidden };
     }
@@ -386,7 +359,7 @@ fn spawn_markers(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut m
         water: glow(&mut mats, Color::srgb(0.45, 0.75, 1.0), LinearRgba::rgb(0.6, 2.2, 4.5)),
     };
     let mesh = meshes.add(Cuboid::new(0.2, 0.2, 0.2));
-    let s = &session.sim().world().modules.survival;
+    let s = &session.sim().modules.survival;
     for (i, f) in s.food.iter().enumerate() {
         commands.spawn((
             Mesh3d(mesh.clone()),
@@ -411,7 +384,7 @@ fn spawn_markers(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut m
 fn update_markers(session: Res<Session>, time: Res<Time>, mut q: Query<(&mut Transform, &mut Visibility, &Glint)>) {
     let sim = session.sim();
     let (w, map, rules) = (sim.world(), sim.map(), sim.rules());
-    let s = &w.modules.survival;
+    let s = &sim.modules.survival;
     let me = w.shared.bodies[&w.shared.player].pos;
     let t = time.elapsed_secs();
     let probe = |g: &Glint| {
@@ -423,8 +396,6 @@ fn update_markers(session: Res<Session>, time: Res<Time>, mut q: Query<(&mut Tra
             (wt.stock > 0, wt.pos, wt.reach_distance(map, me))
         }
     };
-    // A bin-lined street has hundreds of sources in range; only the nearest few glint, which keeps
-    // the draw calls down and the glow meaningful ("what can I reach next").
     let mut near: Vec<f32> = q.iter().map(|(_, _, g)| probe(g)).filter(|(shown, _, d)| *shown && *d <= GLINT_RANGE).map(|(_, _, d)| d).collect();
     near.sort_by(f32::total_cmp);
     let cutoff = near.get(MAX_GLINTS - 1).copied().unwrap_or(GLINT_RANGE);
@@ -449,11 +420,10 @@ fn update_cards(
     mut vis: ParamSet<(Query<&mut Visibility, With<CardPanel>>, Query<&mut Visibility, With<ToastPanel>>)>,
 ) {
     let sim = session.sim();
-    let w = sim.world();
     let rules = sim.rules();
     let now = time.elapsed_secs();
-    let start = cards.seen.min(w.shared.journal.len());
-    for (i, e) in w.shared.journal.iter().enumerate().skip(start) {
+    let start = cards.seen.min(sim.journal().len());
+    for (i, e) in sim.journal().iter().enumerate().skip(start) {
         match &e.kind {
             EventKind::Ate { kind } => cards.toast = Some((format!("You ate at the {}.", kind.name()), now + 4.0)),
             EventKind::Drank { kind } => cards.toast = Some((format!("You drank from the {}.", kind.name()), now + 4.0)),
@@ -467,14 +437,14 @@ fn update_cards(
                 let mut card = rest_card(r);
                 card += &format!("
 
-{}", super::changes::changes_text(&w.shared.journal[cards.since.min(i)..i]));
+{}", super::changes::changes_text(&sim.journal()[cards.since.min(i)..i]));
                 cards.card = Some((card, now + 20.0));
                 cards.since = i + 1;
             }
             EventKind::Captured { cause, days, .. } => cards.card = Some((capture_card(*cause, *days), now + 20.0)),
             EventKind::RunEnded(summary) => {
                 let mut card = end_card(summary, rules);
-                if let Some(note) = sim::sabotage::epilogue::ending_note(sim) {
+                if let Some(note) = mechanics::sabotage::epilogue::ending_note(sim) {
                     card += &format!("
 {note}");
                 }
@@ -483,7 +453,7 @@ fn update_cards(
             _ => {}
         }
     }
-    cards.seen = w.shared.journal.len();
+    cards.seen = sim.journal().len();
 
     let card = match (&cards.final_card, &cards.card) {
         (Some(f), _) => Some(f.clone()),

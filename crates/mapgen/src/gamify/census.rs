@@ -1,20 +1,13 @@
-//! Who lives in a home, per country: household size, children, people over 65, dogs, cats and cars, from the
-//! national statistics in `assets/data/households.ron` (each row names its sources). `people.rs` draws every
-//! household from the row for the place; `mapgen audit` compares what it drew against the row.
 
 use std::sync::OnceLock;
 
-/// One country's row.
 #[derive(Clone, Debug)]
 pub struct Census {
     pub code: String,
     pub source: String,
-    /// Share of households of 1, 2, 3, 4 and 5+ people.
     pub size: [f32; 5],
     pub mean_size: f32,
-    /// Share with children under 18.
     pub children: f32,
-    /// Share with someone 65 or over.
     pub senior: f32,
     pub dogs: f32,
     pub cats: f32,
@@ -52,13 +45,11 @@ fn load() -> Vec<Census> {
         .collect()
 }
 
-/// Every row of the table.
 pub fn table() -> &'static [Census] {
     static T: OnceLock<Vec<Census>> = OnceLock::new();
     T.get_or_init(load)
 }
 
-/// The country a point lies in, for the countries the table has (coarse boxes; anything else is "EU").
 pub fn country_at(lat: f64, lon: f64) -> &'static str {
     let canada = (lat >= 49.0 && lon < -52.0 && lon > -141.0)
         || ((43.55..49.0).contains(&lat) && (-83.0..-64.0).contains(&lon) && !(lat < 45.0 && lon > -76.3) && !(lat < 44.9 && lon < -79.9 && lon > -82.4))
@@ -79,7 +70,6 @@ pub fn country_at(lat: f64, lon: f64) -> &'static str {
         return "NL";
     }
     if (45.8..47.81).contains(&lat) && (5.95..10.5).contains(&lon) && !(lat > 47.6 && lon > 7.6 && lat > 47.7) {
-        // Switzerland's box, less the German shore of the Rhine and Lake Constance.
         if !(lat > 47.56 && lon > 8.6 && lon < 9.6 && lat > 47.69) {
             return "CH";
         }
@@ -93,7 +83,6 @@ pub fn country_at(lat: f64, lon: f64) -> &'static str {
     "EU"
 }
 
-/// The row for a point (the EU row where the table has no row of its own).
 pub fn at(lat: f64, lon: f64) -> &'static Census {
     let code = country_at(lat, lon);
     let t = table();

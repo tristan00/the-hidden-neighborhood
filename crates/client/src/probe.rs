@@ -1,28 +1,12 @@
-//! The spot probe (`--script probe --spot X,Y[@DEG[/DEG...]] ...`): a scripted sandbox run for places on a real map where the
-//! camera used to sit inside a building or the animal used to stand pinned against a wall. At each spot it
-//!
-//! 1. puts the animal there and turns the camera once round it (360 degrees, [`ORBIT_S`] seconds), so the sandbox's
-//!    camera audit sees every angle at the spot;
-//! 2. drives the animal away, pushing at the bearing `@DEG` (map degrees, 0 = east, 90 = north; default: straight
-//!    away from the nearest wall) for up to [`LEAVE_S`] seconds, and logs how far from the spot it got. With
-//!    several bearings (`@180/215/225`) it goes back to the spot before each one.
-//!
-//! The animal is "pinned" when it is not at least [`FAR_M`] away by then. The run's verdict is [`Probe::summary`].
-//! No Bevy in here: [`Probe::step`] is fed the driver and gives the input and camera yaw for the tick.
 
 use sim::map::Vec2;
 
 use crate::drive::{Driver, Input};
 
-/// One full turn of the camera takes this long, seconds.
 pub const ORBIT_S: f32 = 6.0;
-/// The animal gets this long to get [`FAR_M`] from the spot, seconds.
 pub const LEAVE_S: f32 = 10.0;
-/// How far from the spot counts as away, metres.
 pub const FAR_M: f32 = 5.0;
 
-/// A place to probe, map metres, and the bearings to leave at, one run each (map degrees); none: one run "away
-/// from the wall".
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spot {
     pub at: Vec2,
@@ -30,7 +14,6 @@ pub struct Spot {
 }
 
 impl Spot {
-    /// `X,Y`, `X,Y@DEG` or `X,Y@DEG/DEG/...`.
     pub fn parse(s: &str) -> Result<Spot, String> {
         let bad = || format!("--spot '{s}': expected X,Y or X,Y@DEG[/DEG...] (metres, degrees)");
         let num = |v: &str| v.trim().parse::<f32>().ok().filter(|v| v.is_finite()).ok_or_else(bad);
@@ -42,7 +25,6 @@ impl Spot {
         Ok(Spot { at: Vec2::new(num(x)?, num(y)?), bearings_deg: degs })
     }
 
-    /// The bearings this spot is left at, map radians; `None` for "away from the wall".
     fn runs(&self) -> Vec<Option<f32>> {
         if self.bearings_deg.is_empty() {
             vec![None]
@@ -56,27 +38,20 @@ impl Spot {
 enum Phase {
     Arrive,
     Orbit { t: f32 },
-    /// Leaving at the `run`th bearing of the spot.
     Leave { t: f32, bearing: f32, run: usize },
 }
 
-/// How one spot went.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Outcome {
     pub spot: Vec2,
-    /// The bearing it was driven at, map degrees (NaN when it never got that far).
     pub bearing_deg: f32,
-    /// The most metres from the spot the animal reached.
     pub reached_m: f32,
-    /// Seconds it took to get [`FAR_M`] away, `None` if it never did.
     pub left_after_s: Option<f32>,
 }
 
-/// What the probe asks of this tick.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Step {
     pub input: Input,
-    /// The camera's yaw, while the probe turns it.
     pub yaw: Option<f32>,
 }
 
@@ -90,7 +65,6 @@ pub struct Probe {
 }
 
 impl Probe {
-    /// A probe over `spots` (at least one), the camera starting at `yaw0`.
     pub fn new(spots: Vec<Spot>, yaw0: f32) -> Result<Probe, String> {
         if spots.is_empty() {
             return Err("--script probe needs at least one --spot X,Y".into());
@@ -102,12 +76,10 @@ impl Probe {
         self.idx >= self.spots.len()
     }
 
-    /// Whether every spot was left (the animal got [`FAR_M`] away within [`LEAVE_S`]).
     pub fn passed(&self) -> bool {
         self.finished() && self.outcomes.iter().all(|o| o.left_after_s.is_some())
     }
 
-    /// The input and camera yaw for this tick of `d`; `None` once every spot is done.
     pub fn step(&mut self, d: &mut Driver, dt: f32) -> Option<Step> {
         let spot = self.spots.get(self.idx)?.clone();
         let runs = spot.runs();
@@ -154,7 +126,6 @@ impl Probe {
                     self.outcomes.push(Outcome { spot: spot.at, bearing_deg: deg, reached_m: self.reached, left_after_s });
                     if run + 1 < runs.len() {
                         if let Err(e) = d.teleport(spot.at) {
-                            // It stood there a moment ago, so this is a bug, not a pin; it fails the run all the same.
                             d.log_line(format!("probe: spot {n}: cannot go back to the spot: {e}"));
                             self.outcomes.push(Outcome { spot: spot.at, bearing_deg: f32::NAN, reached_m: 0.0, left_after_s: None });
                             self.next_spot();
@@ -171,7 +142,6 @@ impl Probe {
         }
     }
 
-    /// Begin the `run`th run from the current spot, at `bearing` (map radians; `None`: away from the wall).
     fn start_leave(&mut self, d: &mut Driver, bearing: Option<f32>, run: usize) -> Step {
         let bearing = bearing.unwrap_or_else(|| away_from_wall(d));
         d.log_line(format!("probe: spot {}: driving away at {:.0} degrees", self.idx + 1, bearing.to_degrees().rem_euclid(360.0)));
@@ -185,7 +155,6 @@ impl Probe {
         self.phase = Phase::Arrive;
     }
 
-    /// The end-of-run line: one result per spot, then the verdict.
     pub fn summary(&self) -> String {
         let per: Vec<String> = self
             .outcomes
@@ -199,7 +168,6 @@ impl Probe {
     }
 }
 
-/// Straight away from the nearest wall, pipe or fence within reach (map radians); east when there is none.
 fn away_from_wall(d: &Driver) -> f32 {
     d.climb_surface().map_or(0.0, |(toward, _)| (-toward.y).atan2(-toward.x))
 }

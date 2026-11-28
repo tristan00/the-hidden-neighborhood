@@ -1,24 +1,3 @@
-"""What the area describer gets right on novel places, attribute by attribute, against truth it never read.
-
-The describer (crates/area_describer) writes a stored description, an `area::Area`, for any square. This scores that
-description directly, with no game map in between, on the five novel places (common.EVAL), against the registers it
-does not read:
-
-  attribute          truth (read by neither)                                   places
-  roof shape         swissBUILDINGS3D faces, NRW LoD2 codes, 3D BAG flat/sloped CH, DE, NL
-  storeys            GWR                                                       CH
-  ridge height       LoD2 / swissBUILDINGS3D / 3D BAG heights                  CH, DE, NL
-  yard surface       C-CAP 2016, AV land cover, CoSIA, BGT (per pixel, 0.2 m)  US, CH, FR, NL
-  pools              CoSIA pool class                                          FR
-  lot-line barriers  BGT fences, walls, hedges; AV walls (recall only)         NL, CH
-  carports           BGT "overkapping"                                         NL
-  public trees       BGT tree points (recall only)                             NL
-Beside it, as a reference, the Python property pipeline (`fuse.py --withhold`, models standing in for the withheld
-registers). Scored inside the central 700 m. Yard objects no source maps get counts and a blind spot-check sheet.
-
-python tools/property/compare.py score         DATA/compare/results.json (describes the places first where needed)
-python tools/property/compare.py sheet --cls trampoline
-"""
 
 import argparse
 import json
@@ -34,20 +13,19 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.strtree import STRtree
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import DATA, EVAL, PX, RES, SIZE, places  # noqa: E402
+from common import DATA, EVAL, PX, RES, SIZE, places
 
 OUT = DATA / "compare"
 AREAS = DATA.parent / "areas"
 DESCRIBER = Path(__file__).resolve().parents[2] / "target" / "release" / "area_describer.exe"
 R_EARTH = 6371008.8
 MG_SIZE = 800.0
-HALF = 350.0  # scored square: the central 700 m
+HALF = 350.0
 ROI = box(SIZE / 2 - HALF, SIZE / 2 - HALF, SIZE / 2 + HALF, SIZE / 2 + HALF)
 KIND = {"hot_tub": "HotTub", "raised_bed": "RaisedBed", "garden_bed": "GardenBed", "play_set": "PlaySet"}
 
 
 def to_local(p, size=MG_SIZE):
-    """Area metres (from its square's SW corner, equirectangular about the centre) -> property metres."""
     def f(xy):
         a = np.asarray(xy, float).reshape(-1, 2)
         lon = p.lon + np.degrees((a[:, 0] - size / 2) / (R_EARTH * math.cos(math.radians(p.lat))))
@@ -65,7 +43,6 @@ def poly(pts):
 
 
 def describe(p):
-    """The place's stored description (800 m at its centre), made by the describer where there is none."""
     import subprocess
 
     f = AREAS / f"{p.id}_800.json"
@@ -76,12 +53,11 @@ def describe(p):
 
 
 def load(p):
-    """Truth, the property working file, and the description in the shape the scorers read (place metres)."""
     tr = pickle.load(open(p.dir / "truth.pkl", "rb"))
     work = json.load(open(DATA / "out" / f"{p.id}.json", encoding="utf-8"))
     a = describe(p)
     T = to_local(p, float(a["place"]["size_m"]))
-    camel = lambda k: KIND.get(k, k.capitalize())  # noqa: E731
+    camel = lambda k: KIND.get(k, k.capitalize())
     mg = {"buildings": [], "yard_objects": [], "fences": [], "areas": [], "roads": [], "trees": [], "hedge_pts": []}
     def add_building(b):
         mg["buildings"].append({"g": poly(T(b["footprint"])), "roof": b["roof"]["shape"], "storeys": b["storeys"], "storey_count": b["storeys"],
@@ -126,7 +102,6 @@ def best_match(g, cands, tree):
     return best if best is not None and ba >= 0.5 * min(g.area, cands[best].area) else None
 
 
-# ------------------------------------------------------------------------------------------------------- buildings
 def buildings(p, tr, work, mg, res):
     reg = [(g.buffer(0), a) for g, a in tr["buildings"] if not g.is_empty and g.area >= 20 and ROI.contains(g.representative_point())]
     pb = [b for pr in work["properties"] for b in pr["buildings"]] + work["unassigned"]["buildings"]
@@ -157,16 +132,13 @@ def buildings(p, tr, work, mg, res):
                 if r != "sloped":
                     roof[name]["n_typed"] += 1
                     roof[name]["exact"] += int(v == r)
-                    four = lambda q: q if q in ("flat", "shed", "gable", "hip") else "other"  # noqa: E731
+                    four = lambda q: q if q in ("flat", "shed", "gable", "hip") else "other"
                     roof[name]["exact_4"] += int(four(v) == four(r))
             roof["truth_classes"][r] += 1
         if a.get("floors") and a.get("floors_src") == "gwr" and M["storeys"] is not None:
             storeys["truth"].append(float(a["floors"]))
             storeys["property"].append(float(P["floors"]["value"]))
             storeys["describer"].append(float(M["storeys"] or M["storey_count"]))
-        # Ridge: swissBUILDINGS3D top and NRW LoD2 measuredHeight are ridge heights; 3D BAG's is the 70th percentile
-        # of the roof (h_70p), so in NL both are scored on eaves + 0.7 (ridge - eaves). BD TOPO (FR) is left out:
-        # the describer reads it.
         if a.get("height") and p.kind in ("uster_ch", "hiltrup_de", "houten_nl"):
             f70 = 0.7 if p.kind == "houten_nl" else 1.0
             pe, pr_ = P["height_m"]["eave"], P["height_m"]["ridge"]
@@ -196,10 +168,7 @@ def buildings(p, tr, work, mg, res):
     res.update(out)
 
 
-# ------------------------------------------------------------------------------------------------------- surfaces
 def mg_surface(p, mg):
-    """The description as ground surface on the 0.2 m grid (a lot is lawn but for its features): 0 paved, 1 pervious,
-    2 water, 255 nothing said / building."""
     from inputs import fill, lines
 
     s = np.full((PX, PX), 255, np.uint8)
@@ -219,12 +188,12 @@ def mg_surface(p, mg):
 def surfaces(p, tr, work, mg, res):
     from inputs import fill
 
-    if p.kind == "hiltrup_de":  # NRW truth is OSM paving only, no pervious: it would reward saying "paved"
+    if p.kind == "hiltrup_de":
         return
     t = np.load(p.dir / "tg_surf.npy")
     cov = np.load(p.dir / "cover.npy")
     prop = np.full((PX, PX), 255, np.uint8)
-    prop[(cov == 0) | (cov == 1) | (cov == 2)] = 1  # ground under a crown counts as pervious, as a lawn does
+    prop[(cov == 0) | (cov == 1) | (cov == 2)] = 1
     prop[cov == 3] = 2
     prop[cov == 4] = 0
     prop[cov == 5] = 3
@@ -249,7 +218,6 @@ def surfaces(p, tr, work, mg, res):
     res["yard_surface"] = out
 
 
-# ------------------------------------------------------------------------------------------------------- pools
 def pools(p, tr, work, mg, res):
     f = p.dir / "cosia_pools.npy"
     if not f.exists():
@@ -272,13 +240,11 @@ def pools(p, tr, work, mg, res):
     res["pools"] = out
 
 
-# ------------------------------------------------------------------------------------------------------- barriers
 def barriers(p, tr, work, mg, res):
     reg = pickle.load(open(p.dir / "reg_yard.pkl", "rb")) if (p.dir / "reg_yard.pkl").exists() else []
     if p.kind == "houten_nl":
         truth = [g for g, a in reg if a["src"] in ("bgt:scheiding_lijn",) and a["kind"] in ("hek", "muur")]
         truth += [g for g, a in reg if a["src"] == "bgt:vegetatieobject_lijn"]
-        # Walls mapped as thin polygons (Zeist has no fence or hedge lines): their outline, both faces within reach
         truth += [g for g, a in reg if a["src"] == "bgt:scheiding_vlak" and a["kind"] == "muur" and g.geom_type == "Polygon" and g.area < 60]
     elif p.kind == "uster_ch":
         truth = [g for g, a in reg if a["kind"] == "Mauer" and a["src"] in ("av:SOLI", "av:SOSF")]
@@ -299,7 +265,7 @@ def barriers(p, tr, work, mg, res):
     ml = [f["g"] for f in mg["fences"] if f["g"] is not None]
     ml += [q.buffer(1.0) for q in mg["hedge_pts"]]
     out = {"truth_m": round(total, 1)}
-    every = [LineString(e["line"]) for pr in work["properties"] for e in pr["lot"]["edges"]]  # baseline: a barrier on every lot line
+    every = [LineString(e["line"]) for pr in work["properties"] for e in pr["lot"]["edges"]]
     for name, P in (("property", pl), ("describer", ml), ("every_lot_line", every)):
         P = [g for g in P if g.intersects(ROI)]
         if not P:
@@ -317,7 +283,6 @@ def barriers(p, tr, work, mg, res):
     res["barriers"] = out
 
 
-# ------------------------------------------------------------------------------------------------------- carports, objects
 def carports(p, tr, work, mg, res):
     if p.kind != "houten_nl":
         return
@@ -335,7 +300,6 @@ def carports(p, tr, work, mg, res):
 
 
 def trees(p, tr, work, mg, res):
-    """BGT tree points (NL; mostly public trees, so recall only): a tree is found when a claimed trunk is within 3 m."""
     if p.kind != "houten_nl":
         return
     reg = pickle.load(open(p.dir / "reg_yard.pkl", "rb"))
@@ -353,7 +317,6 @@ def trees(p, tr, work, mg, res):
 
 
 def objects(p, tr, work, mg, res):
-    """Counts per 100 lots in the scored square (no truth): what each one claims."""
     P = Counter(o["type"] for pr in work["properties"] for o in pr["yard"]["objects"]
                 if ROI.contains(Point(o["point"]) if "point" in o else (Polygon(o["polygon"][0]).representative_point() if "polygon" in o else LineString(o["line"]).interpolate(0.5, normalized=True))))
     M = Counter(y["kind"] for y in mg["yard_objects"] if y["g"] is not None and ROI.contains(y["g"].representative_point()))
@@ -377,7 +340,7 @@ def score():
         for f in (buildings, surfaces, pools, barriers, carports, trees, objects):
             try:
                 f(p, tr, work, mg, res)
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 res[f.__name__ + "_error"] = repr(e)[:200]
         allr[p.id] = res
         print(p.id, json.dumps(res, indent=1), flush=True)
@@ -389,9 +352,6 @@ PAIRS = {"trampoline": "Trampoline", "deck": "Deck", "raised_bed": "RaisedBed", 
 
 
 def sheet(cls, n=12, seed=0):
-    """Blind spot check of one yard-object class: up to n claims from each system across the novel places, shuffled,
-    each a 16 m crop of the photo with the claimed outline; DATA/compare/sheet_<cls>.jpg and a key (which system).
-    Fill in DATA/compare/judged_<cls>.json as {"<number>": 1 or 0} and `score` adds the precision."""
     import random
 
     from label import photo_crop
@@ -436,7 +396,6 @@ def sheet(cls, n=12, seed=0):
 
 
 def judged():
-    """Precision per system from the judged sheets."""
     out = {}
     for f in OUT.glob("judged_*.json"):
         cls = f.stem.split("_", 1)[1]

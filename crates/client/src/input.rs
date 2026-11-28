@@ -1,6 +1,3 @@
-//! Keyboard input -> `PlayerIntent`. Movement is camera-relative.
-//! WASD / arrows move, Shift runs, Ctrl or C sneaks, F eats or drinks at a source in reach, G shares food with a nearby animal, P promises it more, 1-6 make calls (see ui/calls.rs), H opens the scheme planner (see ui/schemes.rs; J/K/L split cached loot),
-//! Enter sleeps until dusk when inactive.
 
 use bevy::prelude::*;
 use sim::Gait;
@@ -28,7 +25,6 @@ fn read_input(
     plan: Res<crate::ui::schemes::SchemePlan>,
     mut intent: ResMut<PlayerIntent>,
 ) {
-    // The overhead view is for planning only: no direct control while it is open.
     if overhead.on {
         intent.movement = None;
         intent.skip = false;
@@ -44,7 +40,6 @@ fn read_input(
     let fwd = axis([KeyCode::KeyW, KeyCode::ArrowUp], [KeyCode::KeyS, KeyCode::ArrowDown]);
     let right = axis([KeyCode::KeyD, KeyCode::ArrowRight], [KeyCode::KeyA, KeyCode::ArrowLeft]);
     if fwd != 0 || right != 0 {
-        // Ground vectors of the camera in (x, z): forward and right.
         let (s, c) = rig.yaw.sin_cos();
         let (f, r) = (Vec2::new(-s, -c), Vec2::new(c, -s));
         let d = (f * fwd as f32 + r * right as f32).normalize_or_zero();
@@ -55,7 +50,6 @@ fn read_input(
         } else {
             Gait::Walk
         };
-        // Bevy z is -north.
         intent.movement = Some(((d.x * 1000.0).round() as i16, (-d.y * 1000.0).round() as i16, gait));
     } else {
         intent.movement = None;
@@ -72,7 +66,6 @@ fn read_input(
     if keys.just_pressed(KeyCode::KeyP) {
         intent.promise = true;
     }
-    // The scheme planner uses the number keys to assign roles while it is open.
     if plan.open {
         return;
     }

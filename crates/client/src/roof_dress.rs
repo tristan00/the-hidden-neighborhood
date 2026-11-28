@@ -1,27 +1,11 @@
-//! What stands on a roof: the shared plan for every building's roof dressing. Pure (no meshes), so the mesh builder,
-//! the camera/obstacle code and the tests all read the same plan.
-//!
-//! Every roof has an edge (a parapet round a flat roof, eaves round a pitched one), one of five colour variants and,
-//! on nearly every roof, a chimney, vent, rooftop unit or skylight. Heights come from the shared
-//! `sim::map::roof_height` (the function `surface_height` is built from), so a piece stands on the roof the animal
-//! stands on.
 
 use bevy::prelude::Vec3;
 use sim::map::{nearest_on_boundary, pitched_roof, roof_height, Building, BuildingKind, Vec2 as MapVec2};
-use traverse::world::point_in_polygon;
+use sim::motion::world::point_in_polygon;
 
 use crate::geom::to_bevy;
 
-/// How many roof colours there are (`paint::roof_variant`).
 pub const ROOF_VARIANTS: usize = 5;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Edge {
-    /// A cap round a flat roof.
-    Parapet,
-    /// The overhang of a pitched roof.
-    Eaves,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PieceKind {
@@ -31,7 +15,6 @@ pub enum PieceKind {
     Skylight,
 }
 
-/// One thing on a roof: Bevy centre of its body box and the box size.
 #[derive(Clone, Copy, Debug)]
 pub struct Piece {
     pub kind: PieceKind,
@@ -42,7 +25,6 @@ pub struct Piece {
 
 #[derive(Clone, Debug)]
 pub struct RoofPlan {
-    pub edge: Edge,
     pub variant: usize,
     pub pieces: Vec<Piece>,
 }
@@ -65,7 +47,6 @@ fn centroid(poly: &[MapVec2]) -> MapVec2 {
     MapVec2::new(poly.iter().map(|p| p.x).sum::<f32>() / n, poly.iter().map(|p| p.y).sum::<f32>() / n)
 }
 
-/// A point at least `margin` inside the footprint, tried around the centroid in a seeded spiral of offsets.
 fn spot(poly: &[MapVec2], seed: u32, margin: f32, avoid: &[MapVec2]) -> Option<MapVec2> {
     let cen = centroid(poly);
     let reach = (area(poly).sqrt() * 0.5).max(2.0);
@@ -92,40 +73,34 @@ fn area(poly: &[MapVec2]) -> f32 {
     s.abs() * 0.5
 }
 
-/// Stand a piece on the roof under `p`: its base is the shared roof height there, `lift` above it.
 fn add(bd: &Building, pieces: &mut Vec<Piece>, used: &mut Vec<MapVec2>, kind: PieceKind, p: MapVec2, size: Vec3, lift: f32, yaw: f32) {
     let base = roof_height(bd, p);
     pieces.push(Piece { kind, centre: to_bevy(p, base + lift + size.y * 0.5), size, yaw });
     used.push(p);
 }
 
-/// The dressing plan of building `idx` (its index in the map). Deterministic.
 pub fn plan(bd: &Building, idx: usize) -> RoofPlan {
     let cen = centroid(&bd.footprint);
     let seed = hash(cen.x, cen.y, 17 + idx as u32);
     let variant = (seed >> 6) as usize % ROOF_VARIANTS;
     let roof = pitched_roof(bd);
-    let edge = if roof.is_some() { Edge::Eaves } else { Edge::Parapet };
     let mut pieces = Vec::new();
+    if !bd.roof_faces.is_empty() || bd.kind == BuildingKind::Greenhouse { return RoofPlan { variant, pieces }; }
     let mut used: Vec<MapVec2> = Vec::new();
     let big = area(&bd.footprint) > 28.0;
     match roof {
         Some(r) => {
-            let (r0, r1) = if r.form == sim::map::RoofForm::Hip { r.hip_ridge() } else { r.ridge_ends() };
-            // On the ridge, over the footprint (a measured roof on an L-shaped house has a ridge that leaves the
-            // footprint where the wings meet): the first of a few places along it that is on the building.
+            let (r0, r1) = if matches!(r.form, sim::map::RoofForm::Hip | sim::map::RoofForm::HalfHip | sim::map::RoofForm::Mansard | sim::map::RoofForm::Pyramid) { r.hip_ridge() } else { r.ridge_ends() };
             let t0 = 0.25 + 0.5 * unit(seed >> 8);
             let at = |t: f32| MapVec2::new(r0.x + (r1.x - r0.x) * t, r0.y + (r1.y - r0.y) * t);
             let inset = |p: MapVec2| point_in_polygon(p, &bd.footprint) && nearest_on_boundary(&bd.footprint, p).1 >= 0.45;
             let Some(q) = [t0, 0.5, 0.3, 0.7, 0.15, 0.85].into_iter().map(at).find(|p| inset(*p)) else {
-                return RoofPlan { edge, variant, pieces };
+                return RoofPlan { variant, pieces };
             };
             if bd.kind == BuildingKind::House {
-                // The chimney stands on the ridge, sunk into it.
                 let base = roof_height(bd, q);
                 pieces.push(Piece { kind: PieceKind::Chimney, centre: to_bevy(q, base + 0.3), size: Vec3::new(0.6, 1.5, 0.6), yaw: 0.0 });
             } else {
-                // Garages, sheds and restaurants: a vent pipe on the ridge.
                 let base = roof_height(bd, q);
                 pieces.push(Piece { kind: PieceKind::Vent, centre: to_bevy(q, base + 0.4), size: Vec3::new(0.32, 0.9, 0.32), yaw: 0.0 });
             }
@@ -147,7 +122,6 @@ pub fn plan(bd: &Building, idx: usize) -> RoofPlan {
                     }
                 }
             }
-            // More on a bigger roof: a vent for every 90 m2 (up to six), every third a skylight instead.
             let extra = if seed >> 13 & 1 == 1 { 1 } else { 0 } + ((area(&bd.footprint) / 90.0) as u32).min(5);
             for k in 0..extra {
                 let s2 = seed.rotate_left(5 * k + 3);
@@ -161,5 +135,5 @@ pub fn plan(bd: &Building, idx: usize) -> RoofPlan {
             }
         }
     }
-    RoofPlan { edge, variant, pieces }
+    RoofPlan { variant, pieces }
 }

@@ -1,17 +1,3 @@
-//! MassGIS high-resolution orthophotos (Massachusetts only): spring 2025, 15 cm, leaf-off, natural colour
-//! plus a colour-infrared layer, published by MassGIS as keyless ArcGIS Online tile caches.
-//!
-//! MassGIS publishes the 2025 imagery only as tile layers (Web Mercator, 256 px JPEG tiles; there is no
-//! `exportImage` service) or as 1.5 km JPEG 2000 downloads. The tiles are the cheap route: for a 300 m
-//! square that is about 170 colour tiles at level 20 (0.11 m on the ground at 42° N) and about 50
-//! colour-infrared tiles at level 19 (its deepest, 0.22 m). They are mosaicked and resampled (bilinear)
-//! onto the same grid [`Aerial`] uses for NAIP: exactly the map square, row 0 the north edge, columns
-//! and rows linear in longitude and latitude, here at [`TARGET_MPP`] (2000 x 2000 px for 300 m).
-//! The result is cached as two JPEGs (colour, near-infrared) and a note, like the NAIP crop.
-//!
-//! Leaf-off spring imagery shows the ground under deciduous trees (beds, play sets, woodpiles) that the
-//! summer NAIP photo hides, but lawns are only starting to green and pools are often still covered. It
-//! complements NAIP rather than replacing it; see `detect_fine::merge`.
 
 use crate::aerial::{self, Aerial};
 use crate::net;
@@ -19,20 +5,14 @@ use std::path::{Path, PathBuf};
 
 pub const RGB_SERVICE: &str = "https://tiles.arcgis.com/tiles/hGdibHYSPO59RG1h/arcgis/rest/services/Massachusetts_Aerial_Imagery_2025/MapServer";
 pub const CIR_SERVICE: &str = "https://tiles.arcgis.com/tiles/hGdibHYSPO59RG1h/arcgis/rest/services/Massachusetts_Aerial_Imagery_2025_CIR/MapServer";
-/// Deepest tile level of each layer (the services' `maxLOD`).
 pub const RGB_LEVEL: u32 = 20;
 pub const CIR_LEVEL: u32 = 19;
-/// Output grid, metres per pixel (the imagery's own resolution).
 pub const TARGET_MPP: f64 = 0.15;
-/// Flight dates of the 2025 imagery (MassGIS metadata; no per-tile date is published).
 pub const DATE: &str = "2025-03-18/2025-04-23";
 pub const SOURCE: &str = "MassGIS 2025 aerial imagery (15 cm, leaf-off): Massachusetts_Aerial_Imagery_2025 (RGB, level 20) + Massachusetts_Aerial_Imagery_2025_CIR (near-infrared, level 19)";
-/// (south, west, north, east) of Massachusetts; outside it there is no imagery.
 pub const COVERS: (f64, f64, f64, f64) = (41.18, -73.51, 42.89, -69.85);
-/// JPEG quality of the cached colour and near-infrared files.
 pub const RGB_QUALITY: u8 = 90;
 pub const NIR_QUALITY: u8 = 85;
-/// Parallel tile requests.
 const WORKERS: usize = 6;
 
 pub fn covers(lat: f64, lon: f64) -> bool {
@@ -44,7 +24,6 @@ pub fn tile_url(service: &str, z: u32, x: u32, y: u32) -> String {
     format!("{service}/tile/{z}/{y}/{x}")
 }
 
-/// Global Web Mercator pixel coordinates of (lat, lon) at level `z` (256 px tiles).
 pub fn merc_px(lat: f64, lon: f64, z: u32) -> (f64, f64) {
     let n = 256.0 * (1u64 << z) as f64;
     let x = (lon + 180.0) / 360.0 * n;
@@ -52,19 +31,15 @@ pub fn merc_px(lat: f64, lon: f64, z: u32) -> (f64, f64) {
     (x, y)
 }
 
-/// Cache files (colour JPEG, near-infrared JPEG, note with date and source) for a square.
 pub fn cache_paths(cache_dir: &Path, (s, w, n, e): (f64, f64, f64, f64)) -> (PathBuf, PathBuf, PathBuf) {
     let stem = format!("ortho_massgis2025_{s:.5}_{w:.5}_{n:.5}_{e:.5}");
     (cache_dir.join(format!("{stem}_rgb.jpg")), cache_dir.join(format!("{stem}_nir.jpg")), cache_dir.join(format!("{stem}.txt")))
 }
 
-/// Output side in pixels for a square of `size` metres.
 pub fn grid_px(size: f64) -> usize {
     (size / TARGET_MPP).round() as usize
 }
 
-/// Load from the cache, or fetch, resample and cache. `bbox` is (south, west, north, east) of a square
-/// `size` metres a side (as `build::Projection::bbox`).
 pub fn fetch_cached(bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Path) -> Result<Aerial, String> {
     let (rgb_p, nir_p, note_p) = cache_paths(cache_dir, bbox);
     if let (Ok(rgb), Ok(note)) = (std::fs::read(&rgb_p), std::fs::read_to_string(&note_p)) {
@@ -80,7 +55,6 @@ pub fn fetch_cached(bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Path) -> 
     let px = grid_px(size);
     let rgb_m = Mosaic::fetch(RGB_SERVICE, RGB_LEVEL, bbox, 3)?;
     let rgb = rgb_m.resample(bbox, px);
-    // The colour-infrared layer is (near-infrared, red, green) in (R, G, B): the near-infrared band is its red.
     let nir = match Mosaic::fetch(CIR_SERVICE, CIR_LEVEL, bbox, 1) {
         Ok(m) => Some(m.resample(bbox, px)),
         Err(e) => {
@@ -99,17 +73,13 @@ pub fn fetch_cached(bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Path) -> 
         std::fs::write(&nir_p, j).map_err(|e| e.to_string())?;
     }
     std::fs::write(&note_p, format!("{DATE}\n{SOURCE}\n")).map_err(|e| e.to_string())?;
-    // Decode what was saved, so a fresh fetch and a cache hit give the same pixels.
     Aerial::from_jpegs(size, &rgb_jpg, nir_jpg.as_deref(), DATE, SOURCE)
 }
 
-/// Tiles of one layer laid side by side.
 struct Mosaic {
     z: u32,
-    /// Tile column and row of the top-left tile.
     tx0: u32,
     ty0: u32,
-    /// Size in pixels.
     w: usize,
     h: usize,
     ch: usize,
@@ -117,7 +87,6 @@ struct Mosaic {
 }
 
 impl Mosaic {
-    /// Every tile touching the box (plus one pixel of margin for the bilinear sampling).
     fn fetch(service: &str, z: u32, (s, w, n, e): (f64, f64, f64, f64), ch: usize) -> Result<Mosaic, String> {
         let (x0, y0) = merc_px(n, w, z);
         let (x1, y1) = merc_px(s, e, z);
@@ -131,7 +100,6 @@ impl Mosaic {
         for ((tx, ty), res) in tiles.iter().zip(got) {
             let decoded = res.and_then(|b| {
                 if b.starts_with(b"\x89PNG") {
-                    // "Mixed" caches store edge tiles (with transparency) as PNG; there is no PNG decoder here.
                     return Err("PNG tile".to_string());
                 }
                 aerial::decode(&b, ch)
@@ -156,12 +124,10 @@ impl Mosaic {
         Ok(m)
     }
 
-    /// Bilinear resample onto the `px` x `px` equirectangular grid of the box.
     fn resample(&self, (s, w, n, e): (f64, f64, f64, f64), px: usize) -> Vec<u8> {
         let ch = self.ch;
         let mut out = vec![0u8; px * px * ch];
         let (ox, oy) = (self.tx0 as f64 * 256.0, self.ty0 as f64 * 256.0);
-        // Mercator x is linear in longitude: one column mapping. y depends only on the row's latitude.
         let cols: Vec<f64> = (0..px).map(|c| merc_px(n, w + (c as f64 + 0.5) / px as f64 * (e - w), self.z).0 - ox - 0.5).collect();
         for r in 0..px {
             let lat = n - (r as f64 + 0.5) / px as f64 * (n - s);
@@ -183,7 +149,6 @@ impl Mosaic {
     }
 }
 
-/// Fetch tiles in parallel; results in the order asked.
 fn fetch_tiles(service: &str, z: u32, tiles: &[(u32, u32)]) -> Vec<Result<Vec<u8>, String>> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
@@ -205,7 +170,6 @@ fn fetch_tiles(service: &str, z: u32, tiles: &[(u32, u32)]) -> Vec<Result<Vec<u8
     out.into_inner().unwrap().into_iter().map(|r| r.unwrap_or_else(|| Err("not fetched".into()))).collect()
 }
 
-/// Baseline JPEG of `channels` (1 = grey, 3 = RGB) bytes per pixel.
 pub fn encode_jpeg(w: usize, h: usize, px: &[u8], channels: usize, quality: u8) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let enc = jpeg_encoder::Encoder::new(&mut out, quality);

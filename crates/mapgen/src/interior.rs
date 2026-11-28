@@ -1,13 +1,3 @@
-//! Interiors for every building, generated from its footprint, storeys and kind (generic, not local style):
-//! levels (basement or crawlspace by region and age, storeys, an attic under a pitched roof), rooms around a
-//! hall with stairs, inner walls with open and closed doors, furniture against the walls, the food people keep,
-//! windows, the hidden spaces (wall cavities, pipe chases, ducts and registers, joist gaps, crawlspaces, attics)
-//! and the ways in from outside (gaps under doors, cat flaps, open and broken windows, torn crawlspace vents,
-//! broken air bricks, dryer vents with lost flaps, gaps round pipes, gaps under garage doors, soffit gaps, gable
-//! and roof vents).
-//!
-//! Deterministic: each building draws from its own stream (seed, building index), so changing one building does
-//! not reshuffle the others. Nothing here moves or removes map data; interiors only add `MapData::interiors`.
 
 use sim::core::rng::Rng;
 use sim::map::{
@@ -17,14 +7,11 @@ use sim::map::{
 };
 
 const SALT: u64 = 0x1A7E_4105_0000_0011;
-/// Width of a hall with one stair; with a basement stair beside it, twice that.
 const HALL_W: f32 = 1.1;
 const STAIR_W: f32 = 0.9;
-/// Stair slope (rise over run).
 const STAIR_SLOPE: f32 = 0.72;
 const DOOR_W: f32 = 0.84;
 const DOOR_H: f32 = 2.0;
-/// Gap under a closed door, cm.
 const DOOR_GAP_CM: f32 = 1.5;
 
 struct R(Rng);
@@ -41,7 +28,6 @@ impl R {
     }
 }
 
-/// The building's own frame: `s` along the front wall, `t` inward from it.
 #[derive(Clone, Copy)]
 struct Frame {
     o: Vec2,
@@ -59,7 +45,6 @@ impl Frame {
     }
 }
 
-/// An axis-aligned rectangle in the frame: s0..s1 x t0..t1.
 #[derive(Clone, Copy, Debug)]
 struct Rect {
     s0: f32,
@@ -83,14 +68,11 @@ impl Rect {
     }
 }
 
-/// Region-level habits: how houses stand on the ground and how they are built.
 struct Habits {
     basement: f32,
     crawl: f32,
-    /// Timber-frame walls with stud cavities (else solid masonry, or a narrow cavity in newer brick).
     frame_walls: f32,
     cat_flap: f32,
-    /// Forced-air heating with ducts.
     ducts: f32,
     air_bricks: bool,
 }
@@ -106,15 +88,12 @@ fn habits(region: &str) -> Habits {
     }
 }
 
-/// Build interiors for every building on the map.
 pub fn add_interiors(map: &mut MapData, seed: u64) {
     let h = habits(&map.region);
     let mut out = Vec::with_capacity(map.buildings.len());
     for bi in 0..map.buildings.len() {
         let mut r = R(Rng::new(seed ^ SALT ^ (bi as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)));
         if let Some(mut it) = make(map, bi, &h, &mut r) {
-            // A measured height and an assessor's storey count can disagree (three storeys under a 6 m roof): a
-            // space that leaves no room for itself (no length, width, headroom or aperture) is not made.
             it.passages.retain(|p| {
                 let nums = [p.half_width_m, p.bottom_z, p.rise_m, p.headroom_m, p.gap_w_cm, p.gap_h_cm];
                 nums.iter().all(|v| v.is_finite())
@@ -130,7 +109,6 @@ pub fn add_interiors(map: &mut MapData, seed: u64) {
     map.interiors = out;
 }
 
-/// Year the building's lot says it was built (0 = unknown).
 fn year_built(map: &MapData, b: &Building) -> u16 {
     let c = centroid(&b.footprint);
     map.lots.iter().find(|l| inside(c, &l.outline)).map_or(0, |l| l.year_built)
@@ -145,17 +123,13 @@ fn dist(a: Vec2, b: Vec2) -> f32 {
     (a.x - b.x).hypot(a.y - b.y)
 }
 
-/// Builder for one interior.
 struct B<'a> {
     b: &'a Building,
     f: Frame,
-    /// Inner extents (inside the outer wall).
     inner: Rect,
     it: Interior,
-    /// Index of the first storey level.
     g: usize,
     storeys: usize,
-    /// The whole inner rectangle while `inner` is narrowed to one store unit.
     inner_full: Rect,
 }
 
@@ -164,7 +138,6 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
     if b.footprint.len() < 3 {
         return None;
     }
-    // Frame: along the front (door) wall, inward from it. A garage's front is the wall onto its drive.
     let door = if b.kind == BuildingKind::Garage { crate::lots::garage_door_of(map, b).or_else(|| door_of(b, &map.roads)) } else { door_of(b, &map.roads) };
     let (u, v) = match door {
         Some(d) => (d.along, Vec2::new(-d.out.x, -d.out.y)),
@@ -172,7 +145,6 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
             let u = longest_edge_dir(&b.footprint);
             let c = centroid(&b.footprint);
             let v = Vec2::new(-u.y, u.x);
-            // Point v away from the nearest road if any, else either way.
             let _ = c;
             (u, v)
         }
@@ -195,7 +167,6 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
     let year = year_built(map, b);
     let small = matches!(b.kind, BuildingKind::Shed | BuildingKind::Garage) || signed_area(&b.footprint).abs() < 25.0;
     let home = matches!(b.kind, BuildingKind::House | BuildingKind::Terrace);
-    // Foundation.
     let found = if small {
         if b.kind == BuildingKind::Shed && r.chance(0.7) { Found::Skids } else { Found::Slab }
     } else if b.kind == BuildingKind::Apartments || !home {
@@ -217,6 +188,7 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
         return None;
     }
     match b.kind {
+        BuildingKind::Greenhouse => return None,
         BuildingKind::Shed => bld.shed(found, r),
         BuildingKind::Garage => bld.garage(r),
         BuildingKind::Shop | BuildingKind::Restaurant => {
@@ -247,7 +219,6 @@ enum Found {
     Slab,
     Crawl,
     Basement,
-    /// A shed on timber skids: a low gap under its floor.
     Skids,
 }
 
@@ -260,7 +231,6 @@ impl<'a> B<'a> {
         self.it.levels[li]
     }
 
-    /// Levels: the foundation's, the storeys that fit under the eave, and an attic under a pitched roof.
     fn levels(&mut self, found: Found, ridge: Option<f32>, r: &mut R) {
         let eave = self.b.height;
         let ground = match found {
@@ -275,8 +245,6 @@ impl<'a> B<'a> {
             Found::Slab => {}
         }
         self.g = self.it.levels.len();
-        // Storeys: the recorded number, squeezed or trimmed to fit under the eave.
-        // Shops, restaurants, schools and the like have taller storeys (3.6 m clear): as many as fit under the eave.
         let commercial = matches!(self.b.kind, BuildingKind::Shop | BuildingKind::Restaurant | BuildingKind::School | BuildingKind::Other);
         let base_clear = if commercial { 3.6 } else { STOREY_CLEAR_M };
         let want = if commercial {
@@ -338,14 +306,11 @@ impl<'a> B<'a> {
         self.it.rooms.push(Room { level: li as u8, kind, outline });
     }
 
-    /// Whether a frame point is inside the footprint, at least `inset` from its edge.
     fn inside_at(&self, s: f32, t: f32, inset: f32) -> bool {
         let p = self.f.w(s, t);
         inside(p, &self.b.footprint) && sim::map::dist_to_boundary(&self.b.footprint, p) >= inset
     }
 
-    /// A wall on level `li` from frame point (s0,t0) to (s1,t1), cut to where it is inside the footprint. Returns the
-    /// kept pieces as frame-space (start, end) parameters along the line.
     fn wall(&mut self, li: usize, a: (f32, f32), bq: (f32, f32)) -> Vec<(f32, f32)> {
         let len = (bq.0 - a.0).hypot(bq.1 - a.1);
         if len < 0.3 {
@@ -383,12 +348,10 @@ impl<'a> B<'a> {
         kept
     }
 
-    /// A doorway (or the gap under a closed door) through the line (s0,t0)-(s1,t1) at `at` metres along it.
     fn door(&mut self, li: usize, a: (f32, f32), bq: (f32, f32), at: f32, open: bool) {
         let len = (bq.0 - a.0).hypot(bq.1 - a.1).max(1e-3);
         let (ux, uy) = ((bq.0 - a.0) / len, (bq.1 - a.1) / len);
         let c = (a.0 + ux * at, a.1 + uy * at);
-        // Across the wall: perpendicular to it.
         let (nx, ny) = (-uy, ux);
         let p0 = self.f.w(c.0 - nx * 0.2, c.1 - ny * 0.2);
         let p1 = self.f.w(c.0 + nx * 0.2, c.1 + ny * 0.2);
@@ -401,7 +364,6 @@ impl<'a> B<'a> {
         self.it.passages.push(Passage { kind, a: p0, b: p1, half_width_m: DOOR_W * 0.5, bottom_z: floor, rise_m: 0.0, headroom_m: head, gap_w_cm: gw, gap_h_cm: gh });
     }
 
-    /// A wall with a door in it (the door in the longest kept run, away from its ends).
     fn wall_with_door(&mut self, li: usize, a: (f32, f32), bq: (f32, f32), open: bool, r: &mut R) {
         let runs = self.wall(li, a, bq);
         if let Some(&(x0, x1)) = runs.iter().max_by(|p, q| (p.1 - p.0).total_cmp(&(q.1 - q.0))) {
@@ -431,8 +393,6 @@ impl<'a> B<'a> {
         });
     }
 
-    /// Stairs between every pair of consecutive storeys (switchbacks stacked in the hall), and from the ground
-    /// floor down to a basement beside them.
     fn stairs(&mut self, hall: Rect, base_lane: Option<f32>) {
         let s = hall.s0 + STAIR_W * 0.5 + 0.05;
         let room = hall.d() - 1.4;
@@ -447,20 +407,17 @@ impl<'a> B<'a> {
             if self.level(bl).kind == LevelKind::Basement {
                 let rise = self.level(self.g).floor_z - self.level(bl).floor_z;
                 let run = (rise / STAIR_SLOPE).min(room).max(1.5);
-                // Top at the back of the hall, going down towards the front.
                 let t_hi = hall.t1 - 0.6;
                 self.stair(bl, self.g, lane, t_hi - run, t_hi, true);
             }
         }
     }
 
-    /// A house: a hall from the front door with the stairs, rooms either side, a kitchen at the back.
     fn house(&mut self, r: &mut R) {
         let inn = self.inner;
         let basement = self.below().is_some_and(|l| self.level(l).kind == LevelKind::Basement);
         let hall_w = if basement { HALL_W * 2.0 } else { HALL_W } + 0.1;
         let narrow = inn.w() < hall_w + 2.6;
-        // Hall position: at one side for a narrow house, else off-centre.
         let h0 = if narrow { if r.chance(0.5) { inn.s0 } else { inn.s1 - hall_w } } else { inn.s0 + (inn.w() - hall_w) * r.range(0.3, 0.7) };
         let hall = Rect { s0: h0, s1: h0 + hall_w, t0: inn.t0, t1: inn.t1 };
         let lane = basement.then_some(hall.s0 + HALL_W + 0.1 + STAIR_W * 0.5);
@@ -469,7 +426,6 @@ impl<'a> B<'a> {
         for k in 0..self.storeys {
             let li = self.storey(k);
             self.room(li, RoomKind::Hall, hall);
-            // Hall walls (doors come with the rooms).
             let mut rooms: Vec<(RoomKind, Rect)> = Vec::new();
             let ground = k == 0;
             let mut kitchen_done = false;
@@ -510,13 +466,11 @@ impl<'a> B<'a> {
                 }
             }
             if rooms.is_empty() {
-                // No space beside the hall: the hall is the room.
                 continue;
             }
             for (kind, rc) in &rooms {
                 self.room(li, *kind, *rc);
             }
-            // Walls: along the hall's sides (one door into each room), and between rooms on one side.
             for (kind, rc) in rooms.clone() {
                 let on_left = (rc.s1 - hall.s0).abs() < 0.05;
                 let s = if on_left { rc.s1 } else { rc.s0 };
@@ -526,7 +480,6 @@ impl<'a> B<'a> {
                     self.wall(li, (rc.s0, rc.t1), (rc.s1, rc.t1));
                 }
             }
-            // A ground floor with a kitchen behind the living room: an open door between them too.
             if ground {
                 for (kind, rc) in rooms.clone() {
                     if kind == RoomKind::Kitchen && rc.t0 > inn.t0 + 0.05 {
@@ -540,10 +493,8 @@ impl<'a> B<'a> {
         }
     }
 
-    /// Bedrooms and bathrooms are often shut; everything else mostly open.
     fn furnish(&mut self, li: usize, kind: RoomKind, rc: Rect, r: &mut R) {
         let floor = self.level(li).floor_z;
-        // Items against the walls: (kind, length along the wall, depth).
         let items: Vec<(FurnitureKind, f32, f32)> = match kind {
             RoomKind::Kitchen => {
                 let mut v = vec![(FurnitureKind::Counter, (rc.w() - 1.4).clamp(1.2, 3.6), 0.6), (FurnitureKind::Fridge, 0.7, 0.7), (FurnitureKind::Pantry, 0.6, 0.6), (FurnitureKind::KitchenBin, 0.4, 0.4)];
@@ -565,7 +516,6 @@ impl<'a> B<'a> {
             RoomKind::Public | RoomKind::Back | RoomKind::Hall | RoomKind::Crawlspace => Vec::new(),
         };
         let mut placed: Vec<Furniture> = Vec::new();
-        // Walk the four walls of the room, filling from a random start.
         let walls = [
             ((rc.s0, rc.t0), (1.0, 0.0), (0.0, 1.0), rc.w()),
             ((rc.s1, rc.t0), (0.0, 1.0), (-1.0, 0.0), rc.d()),
@@ -600,7 +550,6 @@ impl<'a> B<'a> {
             }
             let _ = done;
         }
-        // A table with chairs in the middle of a kitchen or dining room big enough.
         if matches!(kind, RoomKind::Kitchen | RoomKind::Dining) && rc.w() > 2.6 && rc.d() > 2.6 {
             let (cs, ct) = ((rc.s0 + rc.s1) * 0.5, (rc.t0 + rc.t1) * 0.5);
             let centre = self.f.w(cs, ct);
@@ -624,7 +573,6 @@ impl<'a> B<'a> {
                 }
             }
         }
-        // Food where people keep it.
         for p in &placed {
             let top = floor + p.kind.top_m();
             let st = match p.kind {
@@ -643,7 +591,6 @@ impl<'a> B<'a> {
             }
         }
         if kind == RoomKind::Kitchen && r.chance(0.35) {
-            // A pet bowl on the floor by the back wall.
             let pos = self.f.w((rc.s0 + rc.s1) * 0.5 + r.range(-0.5, 0.5), rc.t1 - 0.35);
             if !placed.iter().any(|p| p.covers(pos)) {
                 self.it.stashes.push(Stash { kind: StashKind::PetFood, level: li as u8, pos, z: floor });
@@ -652,7 +599,6 @@ impl<'a> B<'a> {
         self.it.furniture.extend(placed);
     }
 
-    /// Whether a piece would stand in a doorway, on a stair, or in front of a door.
     fn blocks_way(&self, piece: &Furniture) -> bool {
         let floor = self.level(piece.level as usize).floor_z;
         self.it.passages.iter().any(|ps| {
@@ -663,7 +609,6 @@ impl<'a> B<'a> {
             let grow = if matches!(ps.kind, PassageKind::Doorway | PassageKind::InnerDoorGap) { 0.9 } else { 0.25 };
             let c = ps.centre();
             let reach = ps.length() * 0.5 + grow;
-            // Sample the piece's corners and centre against the passage box grown by `grow`.
             piece.corners().iter().chain(std::iter::once(&piece.centre)).any(|q| {
                 let (dx, dy) = (q.x - c.x, q.y - c.y);
                 let (len, ux, uy) = {
@@ -676,13 +621,11 @@ impl<'a> B<'a> {
                 let lat = -dx * uy + dy * ux;
                 s.abs() <= reach && lat.abs() <= ps.half_width_m + grow
             }) || {
-                // A doorway's other side: it is a short box, so also keep clear the strip across it.
                 false
             }
         })
     }
 
-    /// Garage: one bay with a car half the time, shelving, a workbench; feed sacks.
     fn garage(&mut self, r: &mut R) {
         let li = self.g;
         let inn = self.inner;
@@ -696,7 +639,6 @@ impl<'a> B<'a> {
         self.furnish(li, RoomKind::GarageBay, Rect { s0: inn.s0, s1: inn.s1, t0: inn.t0 + 0.5, t1: inn.t1 }, r);
     }
 
-    /// Shed: one storage room, raised on skids or on a slab.
     fn shed(&mut self, _found: Found, r: &mut R) {
         let li = self.g;
         let inn = self.inner;
@@ -708,9 +650,6 @@ impl<'a> B<'a> {
         }
     }
 
-    /// Shop or restaurant: the public room at the front, the back room behind, flats above.
-    /// A store: the public room at the front, fitted to the store's category, the back room behind (a kitchen for
-    /// food service, a stockroom otherwise), flats above.
     fn shop(&mut self, cat: StoreCategory, r: &mut R) {
         use StoreCategory as C;
         let inn = self.inner;
@@ -724,7 +663,6 @@ impl<'a> B<'a> {
         self.room(li, RoomKind::Back, back);
         self.wall_with_door(li, (inn.s0, split), (inn.s1, split), true, r);
         let stash = |it: &mut Interior, kind: StashKind, p: Vec2, z: f32| it.stashes.push(Stash { kind, level: li as u8, pos: p, z });
-        // The counter by the door (checkouts in a row for a big food store).
         let tills = if cat == C::Supermarket { ((inn.w() / 4.0).floor() as usize).clamp(1, 8) } else { 1 };
         for k in 0..tills {
             let cs = inn.s0 + 1.2 + k as f32 * 3.0 + if tills == 1 { inn.w() * 0.1 } else { 0.0 };
@@ -734,7 +672,6 @@ impl<'a> B<'a> {
                 self.it.furniture.push(c);
             }
         }
-        // Rows across the front room: what stands in them, and what is on them.
         let (piece, half, gap, row_gap): (FurnitureKind, Vec2, f32, f32) = match cat {
             C::FastFood | C::Restaurant | C::Cafe | C::Bakery | C::IceCream | C::Bar => (FurnitureKind::Table, Vec2::new(0.45, 0.45), 1.1, 1.8),
             C::Hardware => (FurnitureKind::Shelving, Vec2::new(2.0, 0.45), 1.6, 2.6),
@@ -756,7 +693,6 @@ impl<'a> B<'a> {
                 }
                 self.it.furniture.push(f);
                 n_on += 1;
-                // Chairs round a dining table.
                 if piece == FurnitureKind::Table && cat.serves_food() {
                     for (ds, dt) in [(-0.7f32, 0.0f32), (0.7, 0.0)] {
                         let cpos = f.centre;
@@ -766,7 +702,6 @@ impl<'a> B<'a> {
                         }
                     }
                 }
-                // What the shelves hold.
                 let stock = match cat {
                     C::Supermarket | C::Convenience => Some((StashKind::ShopStock, 0.9)),
                     C::Alcohol | C::Fuel | C::Pharmacy => Some((StashKind::ShopStock, 0.25)),
@@ -783,7 +718,6 @@ impl<'a> B<'a> {
             }
         }
         let _ = n_on;
-        // Fridges along the front room's back wall in a food store; a display case in a bakery or ice cream shop.
         if cat.sells_food() || matches!(cat, C::Bakery | C::IceCream) {
             let n = if cat == C::Supermarket { ((inn.w() - 2.0) / 1.2).floor().max(1.0) as usize } else { 2 };
             for k in 0..n {
@@ -810,14 +744,10 @@ impl<'a> B<'a> {
                 stash(&mut self.it, k, self.f.w(back.s0 + 0.4, back.t1 - 0.4), floor + 0.05);
             }
         }
-        // Flats (or more sales floor in a big store) above.
         let _ = back;
         self.upper_floors(!cat.serves_food(), r);
     }
 
-    /// A building holding several stores (a strip, a mall): units side by side along the front, one per store (as
-    /// many as fit at 6 m or more each; a big store gets a wider unit), each fitted like a lone store with its own
-    /// front door; walls between them; flats or offices above as for a single store.
     fn shop_units(&mut self, cats: &[StoreCategory], r: &mut R) {
         let inn = self.inner;
         self.inner_full = inn;
@@ -825,13 +755,11 @@ impl<'a> B<'a> {
         if n <= 1 {
             return self.shop(cats[0], r);
         }
-        // Widths: supermarkets and department stores count three, others one.
         let weight = |c: StoreCategory| if matches!(c, StoreCategory::Supermarket | StoreCategory::Department | StoreCategory::Furniture) { 3.0 } else { 1.0 };
         let total: f32 = cats[..n].iter().map(|c| weight(*c)).sum();
         let storeys = self.storeys;
         let li = self.g;
         let floor = self.level(li).floor_z;
-        // A deep building (a mall): units 30 m deep along the front, the rest behind them the anchor store.
         let inn = if inn.d() > 36.0 {
             let anchor = cats.iter().copied().find(|c| matches!(c, StoreCategory::Supermarket | StoreCategory::Department)).unwrap_or(StoreCategory::Department);
             let split = inn.t0 + 30.0;
@@ -840,7 +768,6 @@ impl<'a> B<'a> {
             self.storeys = 1;
             self.shop(anchor, r);
             self.storeys = storeys;
-            // A wide opening from the units' row into the anchor store (the mall's corridor end).
             let mid = (inn.s0 + inn.s1) * 0.5;
             self.door(li, (inn.s0, split), (inn.s1, split), mid - inn.s0, true);
             self.inner = inn;
@@ -855,12 +782,10 @@ impl<'a> B<'a> {
             if k > 0 {
                 self.wall(li, (unit.s0, inn.t0), (unit.s0, inn.t1));
             }
-            // Fit the unit as a single store would be, then put back the building's own frame.
             self.inner = Rect { s0: unit.s0 + 0.15, s1: unit.s1 - 0.15, ..inn };
             self.storeys = 1;
             self.shop(*cat, r);
             self.storeys = storeys;
-            // The unit's front door: the gap under it (opened in business hours, see brands::apply_hours).
             let (sm, t) = ((unit.s0 + unit.s1) * 0.5, inn.t0);
             let a = self.f.w(sm, t - OUTER_WALL_M - 0.15);
             let bq = self.f.w(sm, t + 0.12);
@@ -871,8 +796,6 @@ impl<'a> B<'a> {
         self.upper_floors(cats.iter().any(|c| !c.serves_food()), r);
     }
 
-    /// The floors over a store: in a big building more sales floor (one open room of display tables and shelves per
-    /// storey), else flats; reached by a stair at the back corner.
     fn upper_floors(&mut self, retail: bool, r: &mut R) {
         if self.storeys <= 1 {
             return;
@@ -905,7 +828,6 @@ impl<'a> B<'a> {
         }
     }
 
-    /// Stairs for buildings whose stair hall is not a house's: straight flights stacked as switchbacks.
     fn stairs_simple(&mut self, hall: Rect) {
         let s = (hall.s0 + hall.s1) * 0.5;
         for k in 0..self.storeys.saturating_sub(1) {
@@ -919,7 +841,6 @@ impl<'a> B<'a> {
             if self.level(bl).kind == LevelKind::Basement && hall.w() >= 0.9 {
                 let rise = self.level(self.g).floor_z - self.level(bl).floor_z;
                 let run = (rise / STAIR_SLOPE).min(hall.d() - 1.0).max(1.2);
-                // Beside the main flight if the hall is wide enough, else in its place on the ground floor.
                 let s2 = if hall.w() >= 2.0 { hall.s1 - STAIR_W * 0.5 - 0.05 } else { s };
                 let t_hi = hall.t1 - 0.4;
                 if hall.w() >= 2.0 || self.storeys == 1 {
@@ -932,7 +853,6 @@ impl<'a> B<'a> {
         }
     }
 
-    /// One floor of a flat beside a stair hall: living room with kitchen, bedroom, bathroom.
     fn flat_floor(&mut self, li: usize, area: Rect, hall: Rect, r: &mut R) {
         if area.w() < 2.0 || area.d() < 2.0 {
             return;
@@ -946,19 +866,16 @@ impl<'a> B<'a> {
         self.room(li, RoomKind::Living, living);
         self.room(li, RoomKind::Bedroom, bed);
         self.room(li, RoomKind::Bathroom, bath);
-        // Wall onto the stair hall with the flat's front door (closed).
         let s_wall = if (hall.s0 - area.s1).abs() < 0.2 { area.s1 } else { area.s0 };
         self.wall_with_door(li, (s_wall, area.t0), (s_wall, area.t1), r.chance(0.15), r);
         self.wall_with_door(li, (area.s0, split), (area.s1, split), true, r);
         self.wall_with_door(li, (bsplit, split), (bsplit, area.t1), r.chance(0.6), r);
         self.furnish(li, RoomKind::Living, living, r);
-        // The flat's kitchen is a run in the living room.
         self.furnish(li, RoomKind::Kitchen, Rect { s0: living.s0, s1: living.s0 + (living.w() * 0.5).max(1.6), t0: living.t0, t1: living.t1 }, r);
         self.furnish(li, RoomKind::Bedroom, bed, r);
         self.furnish(li, RoomKind::Bathroom, bath, r);
     }
 
-    /// Apartments: a stair hall in the middle of the front, flats either side on every floor.
     fn apartments(&mut self, r: &mut R) {
         let inn = self.inner;
         let hw = if self.below().is_some() { 2.2 } else { 1.4 };
@@ -968,7 +885,6 @@ impl<'a> B<'a> {
         for k in 0..self.storeys {
             let li = self.storey(k);
             for side in [Rect { s1: hall.s0, ..inn }, Rect { s0: hall.s1, ..inn }] {
-                // Flats about 7 m deep along the side.
                 let n = ((side.d() / 8.0).round() as usize).max(1);
                 for j in 0..n {
                     let rc = Rect { t0: side.t0 + side.d() * j as f32 / n as f32, t1: side.t0 + side.d() * (j + 1) as f32 / n as f32, ..side };
@@ -981,7 +897,6 @@ impl<'a> B<'a> {
         }
     }
 
-    /// School or other large building: a corridor down the middle and rooms either side.
     fn hall_building(&mut self, school: bool, r: &mut R) {
         let inn = self.inner;
         let along_s = inn.w() >= inn.d();
@@ -997,7 +912,6 @@ impl<'a> B<'a> {
         for k in 0..self.storeys {
             let li = self.storey(k);
             if big {
-                // A small building: one room.
                 self.room(li, if school { RoomKind::Public } else { RoomKind::Storage }, inn);
                 self.furnish(li, RoomKind::Storage, inn, r);
                 continue;
@@ -1020,7 +934,6 @@ impl<'a> B<'a> {
                     }
                     let kind = if school { if j == 0 && side == 0 && k == 0 { RoomKind::Kitchen } else { RoomKind::Public } } else { RoomKind::Storage };
                     self.room(li, kind, rc);
-                    // Wall onto the corridor with a door, and walls between neighbours.
                     if along_s {
                         let t = if side == 0 { rc.t1 } else { rc.t0 };
                         self.wall_with_door(li, (rc.s0, t), (rc.s1, t), r.chance(0.7), r);
@@ -1035,7 +948,6 @@ impl<'a> B<'a> {
                         }
                     }
                     if kind == RoomKind::Public && school {
-                        // Desks in rows.
                         let floor = self.level(li).floor_z;
                         let _ = floor;
                         let mut t = rc.t0 + 1.0;
@@ -1058,8 +970,6 @@ impl<'a> B<'a> {
         }
     }
 
-    /// Rooms for the levels under and over the storeys: the basement (furnace, laundry, storage), the crawlspace
-    /// and the attic (boxes).
     fn below_and_above(&mut self, found: Found, r: &mut R) {
         let inn = self.inner;
         if let Some(bl) = self.below() {
@@ -1077,7 +987,6 @@ impl<'a> B<'a> {
         }
         if let Some(at) = self.attic() {
             self.room(at, RoomKind::Attic, inn);
-            // Boxes where there is headroom: near the middle.
             let (cs, ct) = ((inn.s0 + inn.s1) * 0.5, (inn.t0 + inn.t1) * 0.5);
             let piece = Furniture { kind: FurnitureKind::Boxes, level: at as u8, centre: self.f.w(cs + r.range(-1.0, 1.0), ct + r.range(-0.6, 0.6)), along: self.f.u, half: Vec2::new(0.5, 0.35) };
             let top = self.level(at).floor_z + piece.kind.top_m();
@@ -1087,7 +996,6 @@ impl<'a> B<'a> {
         }
     }
 
-    /// A point on footprint edge `e` at `s` metres along it, `inward` metres inside the wall line.
     fn on_edge(&self, e: usize, s: f32, inward: f32) -> (Vec2, Vec2, Vec2) {
         let poly = &self.b.footprint;
         let n = poly.len();
@@ -1100,13 +1008,11 @@ impl<'a> B<'a> {
         (p, u, into)
     }
 
-    /// A passage straight through the outer wall at edge `e`, `s` along it: from just outside to just inside.
     #[allow(clippy::too_many_arguments)]
     fn through_wall(&mut self, kind: PassageKind, e: usize, s: f32, w_m: f32, bottom: f32, h_m: f32, inner_floor: f32) {
         let (p_out, _, into) = self.on_edge(e, s, -0.15);
         let (p_in, _, _) = self.on_edge(e, s, OUTER_WALL_M + 0.12);
         let _ = into;
-        // A sill above the floor inside: the passage floor is level at the sill; inside, the body drops to the floor.
         let _ = inner_floor;
         self.it.passages.push(Passage { kind, a: p_out, b: p_in, half_width_m: (w_m * 0.5).max(0.02), bottom_z: bottom, rise_m: 0.0, headroom_m: h_m.max(0.02), gap_w_cm: w_m * 100.0, gap_h_cm: h_m * 100.0 });
     }
@@ -1117,7 +1023,6 @@ impl<'a> B<'a> {
         (0..n).map(|i| (i, dist(poly[i], poly[(i + 1) % n]))).collect()
     }
 
-    /// Which edge holds `p` (the nearest), and how far along it.
     fn edge_of(&self, p: Vec2) -> (usize, f32) {
         let poly = &self.b.footprint;
         let n = poly.len();
@@ -1134,7 +1039,6 @@ impl<'a> B<'a> {
         (best.0, best.1)
     }
 
-    /// The edge most nearly facing a direction (unit, outward).
     fn edge_facing(&self, out: Vec2) -> Option<(usize, f32)> {
         let poly = &self.b.footprint;
         let sgn = if signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
@@ -1151,12 +1055,23 @@ impl<'a> B<'a> {
             })
     }
 
-    /// Windows on every storey, and the ways in from outside.
     fn windows_and_entries(&mut self, map: &MapData, door_at: Option<Vec2>, h: &Habits, year: u16, found: Found, r: &mut R) {
         let old = year > 0 && year < 1950;
         let home = matches!(self.b.kind, BuildingKind::House | BuildingKind::Terrace | BuildingKind::Apartments);
         let edges = self.edges();
-        // Windows.
+        let country = map.country.as_str();
+        let historic = year > 0 && year < 1919 || year == 0 && self.b.kind == BuildingKind::Terrace && matches!(country, "GB" | "IE" | "NL" | "BE");
+        let (bay, width, height): (f32, f32, f32) = if historic {
+            match country { "US" | "CA" => (2.0, 0.95, 1.8), "NL" | "BE" => (1.9, 1.1, 1.9), "DE" | "AT" => (2.4, 1.15, 1.9), _ => (2.3, 0.95, 1.65) }
+        } else if year >= 1986 { (3.0, 1.8, 1.9) } else if year >= 1946 { (3.0, 2.0, 1.3) } else { (2.6, 1.3, 1.4) };
+        let front = door_at.map(|p| self.edge_of(p).0);
+        let outward = |e: usize| {
+            let a = self.b.footprint[e];
+            let b = self.b.footprint[(e + 1) % self.b.footprint.len()];
+            let d = dist(a, b).max(0.001);
+            Vec2::new((b.y - a.y) / d, (a.x - b.x) / d)
+        };
+        let front_normal = front.map(outward);
         for k in 0..self.storeys {
             let li = self.storey(k);
             let floor = self.level(li).floor_z;
@@ -1167,22 +1082,35 @@ impl<'a> B<'a> {
                 if len < 2.4 {
                     continue;
                 }
-                let cols = (len / 3.0).floor().max(1.0) as usize;
-                for c in 0..cols {
-                    let s = len * (c as f32 + 0.5) / cols as f32;
+                let normal = outward(e);
+                let side = front_normal.is_some_and(|f| (f.x * normal.x + f.y * normal.y).abs() < 0.35);
+                let spacing = bay * if side { 1.5 } else { 1.0 };
+                let spans = if k == 0 && front == Some(e) {
+                    let ds = self.edge_of(door_at.unwrap()).1;
+                    vec![(0.35, ds - 0.75), (ds + 0.75, len - 0.35)]
+                } else { vec![(0.35, len - 0.35)] };
+                let slots: Vec<_> = spans.into_iter().filter(|(a, b)| b - a >= 0.8).flat_map(|(a, b)| {
+                    let cols = ((b - a) / spacing).floor().max(1.0) as usize;
+                    (0..cols).map(move |c| (a + (b - a) * (c as f32 + 0.5) / cols as f32, (b - a) / cols as f32))
+                }).collect();
+                for (s, span) in slots {
                     let (p, u, _) = self.on_edge(e, s, 0.0);
-                    if k == 0 && door_at.is_some_and(|d| dist(d, p) < 1.5) {
-                        continue;
-                    }
-                    let ww = 1.0f32.min(len * 0.6);
+                    let inner = self.on_edge(e, s, OUTER_WALL_M + 0.5).0;
+                    let room = self.it.rooms.iter().find(|r| r.level as usize == li && inside(inner, &r.outline)).map(|r| r.kind);
+                    if self.b.kind != BuildingKind::Other && matches!(room, Some(RoomKind::Storage | RoomKind::GarageBay)) { continue; }
+                    let service = matches!(room, Some(RoomKind::Bathroom | RoomKind::Utility));
+                    let ww = (if service { 0.7 } else { width }).min(span - 0.3).max(0.45);
                     let a = Vec2::new(p.x - u.x * ww * 0.5, p.y - u.y * ww * 0.5);
                     let bq = Vec2::new(p.x + u.x * ww * 0.5, p.y + u.y * ww * 0.5);
-                    let (sill, top) = (floor + 0.9, floor + 2.1);
+                    let outside = self.on_edge(e, s, -0.35).0;
+                    if map.buildings.iter().any(|b| b.footprint != self.b.footprint && [-0.5, 0.0, 0.5].iter().any(|t| inside(Vec2::new(outside.x + u.x * ww * t, outside.y + u.y * ww * t), &b.footprint))) { continue; }
+                    let wh = if service { 0.65 } else { height.min(self.level(li).ceiling_z - floor - 0.65) };
+                    let sill = floor + if service { 1.35 } else { ((self.level(li).ceiling_z - floor - wh) * 0.5).max(0.5) };
+                    let top = sill + wh;
                     if top > self.level(li).ceiling_z + 0.05 {
                         continue;
                     }
                     self.it.windows.push(Window { level: li as u8, a, b: bq, sill_z: sill, top_z: top });
-                    // A few are open (a torn screen) or broken.
                     let p_open = if home { 0.035 } else { 0.015 };
                     if r.chance(p_open) {
                         self.through_wall(PassageKind::OpenWindow, e, s, r.range(0.25, ww * 0.9), sill, r.range(0.15, 0.5), floor);
@@ -1194,7 +1122,6 @@ impl<'a> B<'a> {
         }
         let g = self.g;
         let gfloor = self.level(g).floor_z;
-        // The front door: a gap under it, rarely left open.
         if let Some(d) = door_at {
             let (e, s) = self.edge_of(d);
             if r.chance(0.015) {
@@ -1203,7 +1130,6 @@ impl<'a> B<'a> {
                 self.through_wall(PassageKind::DoorGap, e, s, 0.85, gfloor, r.range(0.6, 2.4) / 100.0, gfloor);
             }
         }
-        // The back door, opposite: a cat flap in some homes.
         let back = self.edge_facing(self.f.v);
         if let Some((e, len)) = back {
             let s = len * r.range(0.25, 0.75);
@@ -1215,8 +1141,6 @@ impl<'a> B<'a> {
         }
         match self.b.kind {
             BuildingKind::Garage => {
-                // The garage door is in the front (the wall onto its drive): a gap under it, sometimes a big one where
-                // the seal is gone.
                 let wall = match door_at {
                     Some(p) => {
                         let (e, _) = self.edge_of(p);
@@ -1231,7 +1155,6 @@ impl<'a> B<'a> {
                 }
             }
             BuildingKind::Shed => {
-                // Sheds: a gap under the door, often a big one.
                 if let Some((e, len)) = self.edge_facing(Vec2::new(-self.f.v.x, -self.f.v.y)) {
                     let gap = if r.chance(0.4) { r.range(5.0, 12.0) } else { r.range(1.0, 4.0) };
                     self.through_wall(PassageKind::DoorGap, e, len * 0.5, 0.8, gfloor, gap / 100.0, gfloor);
@@ -1239,7 +1162,6 @@ impl<'a> B<'a> {
             }
             _ => {}
         }
-        // Under the floor: crawlspace vents (some torn), air bricks (some broken), basement windows (some open).
         if let Some(bl) = self.below() {
             let l = self.level(bl);
             for &(e, len) in &edges {
@@ -1262,15 +1184,12 @@ impl<'a> B<'a> {
                             }
                         }
                         Found::Skids => {
-                            // Open sides under a shed on skids, partly blocked by soil and plants.
                             if r.chance(0.5) {
                                 let gap = (l.ceiling_z - 0.02).max(0.05);
                                 self.through_wall(PassageKind::CrawlVent, e, s, r.range(0.2, (len - 0.3).max(0.3)), 0.0, gap * r.range(0.5, 1.0), 0.0);
                             }
                         }
                         Found::Basement => {
-                            // About one house in twenty has an open or broken basement window (per wall 1.2 %); most
-                            // are a cracked pane, a few left open. Inside, a drop to the floor.
                             if c == 0 && r.chance(0.012) {
                                 let (w, hh) = if r.chance(0.35) { (r.range(0.35, 0.6), r.range(0.18, 0.32)) } else { (r.range(0.08, 0.2), r.range(0.06, 0.14)) };
                                 self.through_wall(PassageKind::BasementWindow, e, s, w, 0.05, hh, l.floor_z);
@@ -1281,7 +1200,6 @@ impl<'a> B<'a> {
                 }
             }
         }
-        // Vents and pipe holes: a dryer or bathroom vent whose flap is gone, the gap round a pipe.
         if home || matches!(self.b.kind, BuildingKind::Restaurant | BuildingKind::Shop) {
             let walls: Vec<(usize, f32)> = edges.iter().copied().filter(|(_, l)| *l >= 2.0).collect();
             if !walls.is_empty() {
@@ -1297,12 +1215,10 @@ impl<'a> B<'a> {
                 }
             }
         }
-        // The roof: soffit gaps under the eave, gable vents and roof vents into the attic.
         if let Some(at) = self.attic() {
             let l = self.level(at);
             let roof = pitched_roof(self.b);
             if let Some(roof) = roof {
-                // Soffit gap: a hole in the roof edge's underside, reached from the roof just above the eave.
                 if r.chance(0.08) {
                     let (e, len) = edges.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 1.0));
                     let (p, u, into) = self.on_edge(e, len * r.range(0.2, 0.8), 0.35);
@@ -1313,14 +1229,12 @@ impl<'a> B<'a> {
                     let bq = Vec2::new(p.x + u.x * 0.15, p.y + u.y * 0.15);
                     self.it.passages.push(Passage { kind: PassageKind::SoffitGap, a, b: bq, half_width_m: 0.12, bottom_z: l.floor_z, rise_m: 0.0, headroom_m: top - l.floor_z, gap_w_cm: w * 100.0, gap_h_cm: r.range(0.08, 0.2) * 100.0 });
                 }
-                // Gable vent on an end wall (gable roofs).
                 if roof.form == sim::map::RoofForm::Gable && r.chance(0.07) {
                     if let Some((e, len)) = self.edge_facing(self.f.u) {
                         let z = l.floor_z + 0.4;
                         self.through_wall(PassageKind::GableVent, e, len * 0.5, r.range(0.12, 0.3), z, r.range(0.1, 0.25), l.floor_z);
                     }
                 }
-                // A roof vent or chimney with its cap gone.
                 if r.chance(0.04) {
                     let c = centroid(&self.b.footprint);
                     let top = roof_height(self.b, c) + 0.05;
@@ -1336,8 +1250,6 @@ impl<'a> B<'a> {
         let _ = map;
     }
 
-    /// The hidden spaces: wall cavities (timber-frame walls), a pipe chase from the bottom level to the attic, a
-    /// duct trunk with registers (forced-air heating), joist gaps over a crawlspace, the loft hatch.
     fn hidden(&mut self, h: &Habits, year: u16, found: Found, r: &mut R) {
         let lowest = self.it.levels[0];
         let g = self.g;
@@ -1346,7 +1258,6 @@ impl<'a> B<'a> {
         let attic = self.attic();
         let roof_space_floor = attic.map(|a| self.level(a).floor_z);
         let small = matches!(self.b.kind, BuildingKind::Shed | BuildingKind::Garage);
-        // Wall cavities: in timber-frame walls, the stud bays (9 cm deep); in newer brick walls, a 5 cm cavity.
         let frame = r.chance(h.frame_walls) || self.b.wall == sim::map::WallKind::Wood;
         let brick_cavity = !frame && year >= 1930 && matches!(self.b.wall, sim::map::WallKind::Brick) && r.chance(0.6);
         if (frame || brick_cavity) && !small {
@@ -1362,7 +1273,6 @@ impl<'a> B<'a> {
                 let (bq, _, _) = self.on_edge(e, len - 0.3, OUTER_WALL_M * 0.5);
                 self.it.passages.push(Passage { kind: PassageKind::WallCavity, a, b: bq, half_width_m: depth * 0.5, bottom_z: bottom, rise_m: 0.0, headroom_m: top - bottom, gap_w_cm: depth * 100.0, gap_h_cm: 36.0 });
                 let ci = self.it.passages.len() - 1;
-                // Holes from the cavity into rooms: one storey in three gets one on this wall, and the attic end is open.
                 for k in 0..self.storeys {
                     if r.chance(0.3) {
                         let li = self.storey(k);
@@ -1383,11 +1293,9 @@ impl<'a> B<'a> {
                 let _ = ci;
             }
         }
-        // A pipe chase behind the kitchen (or the first room), from the lowest level up to the attic or top ceiling.
         if !small {
             let kitchen = self.it.rooms.iter().find(|rm| rm.kind == RoomKind::Kitchen).or_else(|| self.it.rooms.iter().find(|rm| rm.level as usize == g)).map(|rm| rm.outline.clone());
             if let Some(o) = kitchen {
-                // In a corner of the room, against the wall.
                 let c = Vec2::new(o[2].x + (o[1].x - o[2].x) * 0.15 + (o[3].x - o[2].x) * 0.08, o[2].y + (o[1].y - o[2].y) * 0.15 + (o[3].y - o[2].y) * 0.08);
                 if inside(c, &self.b.footprint) && sim::map::dist_to_boundary(&self.b.footprint, c) >= OUTER_WALL_M + 0.05 {
                     let w = r.range(0.05, 0.12);
@@ -1398,8 +1306,6 @@ impl<'a> B<'a> {
                 }
             }
         }
-        // Forced-air heating: a trunk duct in the floor over the basement or crawlspace (in the attic over a slab), with a
-        // register into each ground-floor room and a return grille down by the furnace.
         let home = matches!(self.b.kind, BuildingKind::House | BuildingKind::Terrace);
         if home && r.chance(h.ducts) {
             let inn = self.inner;
@@ -1420,14 +1326,12 @@ impl<'a> B<'a> {
                 let c = centroid(&o);
                 let (_, tc) = self.f.local(c);
                 let (sc, _) = self.f.local(c);
-                // A short branch from the trunk to under the room's register.
                 let p_trunk = self.f.w(sc, tmid);
                 let _ = tc;
                 let reg = c;
                 if dist(p_trunk, reg) > 0.3 {
                     self.it.passages.push(Passage { kind: PassageKind::Duct, a: p_trunk, b: reg, half_width_m: 0.08, bottom_z: zb, rise_m: 0.0, headroom_m: dh.min(0.15), gap_w_cm: 15.0, gap_h_cm: dh.min(0.15) * 100.0 });
                 }
-                // The register: most have their grille (1.2 cm slots); some are loose or gone.
                 let open = r.chance(0.3);
                 let (gw, gh) = if open { (25.0, 10.0) } else { (1.2, 25.0) };
                 let ra = Vec2::new(reg.x - self.f.u.x * 0.12, reg.y - self.f.u.y * 0.12);
@@ -1438,7 +1342,6 @@ impl<'a> B<'a> {
                     self.it.passages.push(Passage { kind: PassageKind::Register, a: ra, b: rb, half_width_m: 0.06, bottom_z: cz - 0.3, rise_m: 0.0, headroom_m: zt - (cz - 0.3), gap_w_cm: gw, gap_h_cm: gh });
                 }
             }
-            // The return by the furnace in the basement: climbable inside, from the floor to the trunk.
             if found == Found::Basement {
                 let a = self.f.w(inn.s0 + 0.4, tmid - 0.12);
                 let bq = self.f.w(inn.s0 + 0.4, tmid + 0.12);
@@ -1447,7 +1350,6 @@ impl<'a> B<'a> {
                 self.it.passages.push(Passage { kind: PassageKind::Register, a, b: bq, half_width_m: 0.12, bottom_z: self.level(0).floor_z, rise_m: 0.0, headroom_m: zt - self.level(0).floor_z, gap_w_cm: gw, gap_h_cm: gh });
             }
         }
-        // Joist gaps over a crawlspace: the bays under the kitchen, across the house.
         if found == Found::Crawl {
             let inn = self.inner;
             let l0 = self.level(0);
@@ -1457,7 +1359,6 @@ impl<'a> B<'a> {
             let hh = (gfloor - 0.02 - l0.ceiling_z).max(0.1);
             self.it.passages.push(Passage { kind: PassageKind::JoistGap, a, b: bq, half_width_m: 0.18, bottom_z: l0.ceiling_z, rise_m: 0.0, headroom_m: hh, gap_w_cm: 36.0, gap_h_cm: hh * 100.0 });
         }
-        // The loft hatch: a pull-down ladder or a hatch left ajar in the top storey's hall.
         if let Some(at) = attic {
             if !small && r.chance(0.15) {
                 let hall = self.it.rooms.iter().find(|rm| rm.level as usize == self.top_storey() && rm.kind == RoomKind::Hall).map(|rm| centroid(&rm.outline));

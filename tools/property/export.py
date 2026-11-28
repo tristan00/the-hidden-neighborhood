@@ -1,14 +1,3 @@
-"""Predicted properties of a place as hierarchical JSON (the working file), from the models' outputs and the input rasters
-only (no parcels or registers):
-
-  lots        lot model (0.4 m): watershed on the predicted distance to the lot line, seeded at its peaks
-  buildings   Overture footprints the scene model agrees are buildings, plus building blobs it finds that Overture
-              lacks; roof type from the scene model; heights and pitch from the nDSM; floors from the floors model
-  yard        pools, carports, walls, fences, hedges, sheds from the scene model; trees from nDSM peaks in vegetation;
-              cover shares from NIR (or greenness where there is no NIR) and height
-
-python tools/property/export.py --scene scene_v1 --lot lot_v1 [--place ID]   writes DATA/out/<place>.json
-"""
 
 import argparse
 import datetime
@@ -25,9 +14,9 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.strtree import STRtree
 
 sys.path.insert(0, str(Path(__file__).parent))
-from buildings import FEATS, Ctx, features  # noqa: E402
-from common import DATA, PX, RES, SIZE, places  # noqa: E402
-from targets import LOT_PX, LOT_RES, ROOFS, YARD  # noqa: E402
+from buildings import FEATS, Ctx, features
+from common import DATA, PX, RES, SIZE, places
+from targets import LOT_PX, LOT_RES, ROOFS, YARD
 
 OUT = DATA / "out"
 INPUTS = {
@@ -44,7 +33,6 @@ def px_to_local(c, r, res):
 
 
 def polys_from_labels(lab, res, min_px, tol):
-    """{label: shapely polygon (local metres)} from an int label raster."""
     out = {}
     for k, sl in enumerate(ndi.find_objects(lab), start=1):
         if sl is None:
@@ -88,7 +76,6 @@ def line_xy(g):
 
 
 def skeleton_lines(mask, min_len_m=2.0):
-    """Polylines (local metres) along the skeleton of each component of a thin-object mask."""
     from skimage.morphology import skeletonize
 
     sk = skeletonize(mask)
@@ -101,7 +88,6 @@ def skeleton_lines(mask, min_len_m=2.0):
         if m.sum() * RES < min_len_m:
             continue
         rr, cc = np.nonzero(m)
-        # Order points along the main axis (fine for the mostly straight runs of fences and walls).
         pts = np.stack([cc + sl[1].start, rr + sl[0].start], 1).astype(float)
         c = pts.mean(0)
         u, s, vt = np.linalg.svd(pts - c, full_matrices=False)
@@ -123,7 +109,6 @@ def export(p, scene, lotrun):
     lprob = np.load(runs / lotrun / f"{p.id}_lot.npy").astype(np.float32)
     floors = pickle.load(open(runs / scene / "floors.pkl", "rb"))
 
-    # ---- lots
     lab = lot_instances(lprob)
     lots = polys_from_labels(lab, LOT_RES, int(30 / LOT_RES ** 2), 0.3)
     lot_ids = list(lots)
@@ -134,7 +119,6 @@ def export(p, scene, lotrun):
         sel = lab == k
         conf_lot[k] = float(1 - lprob[0][sel].mean())
 
-    # ---- buildings
     ov = pickle.load(open(p.dir / "overture.pkl", "rb"))["buildings"]
     ctx = Ctx(p, scene)
     bld = []
@@ -165,7 +149,6 @@ def export(p, scene, lotrun):
     X = np.array([[f[k] for k in FEATS] for _, f, _, _ in bld]) if bld else np.zeros((0, len(FEATS)))
     fl = floors["model"].predict(X) if len(X) else []
 
-    # ---- yard rasters
     r, gch, b, nir = (ph[..., i].astype(np.float32) for i in range(4))
     if meta["nir"]:
         veg = (nir - r) / (nir + r + 1e-3) > 0.15
@@ -195,7 +178,6 @@ def export(p, scene, lotrun):
             hgt = float(np.percentile(nd[max(0, rr - 3):rr + 4, max(0, c - 3):c + 4], 90))
             objects.append({"type": name, "geom": g, "conf": float(yp[name][min(PX - 1, rr), min(PX - 1, c)]), "length_m": round(length, 1),
                             "height_m": round(max(0.0, hgt), 1)})
-    # Trees: peaks of the smoothed nDSM in canopy over 3 m, at least 3 m apart.
     sm = ndi.gaussian_filter(np.where(canopy, nd, 0), 1.0 / RES * 0.5)
     pk = (sm == ndi.maximum_filter(sm, size=int(3 / RES))) & canopy & (sm > 3)
     dt = ndi.distance_transform_edt(canopy) * RES
@@ -204,7 +186,6 @@ def export(p, scene, lotrun):
         objects.append({"type": "tree", "geom": Point(x, y), "conf": 0.7, "height_m": round(float(nd[rr, c]), 1),
                         "crown_m": round(float(min(20, 2 * dt[rr, c])), 1)})
 
-    # ---- hierarchy
     props = {k: {"id": f"{p.id}/p{i:05d}", "lot": lots[k], "buildings": [], "objects": []} for i, k in enumerate(lot_ids)}
     unassigned = {"buildings": [], "objects": []}
 
@@ -229,7 +210,6 @@ def export(p, scene, lotrun):
         rt = ROOFS[int(roof_p.argmax())] if roof_p.sum() > 0 else "unknown"
         b = {"footprint": ring(g), "area_m2": round(g.area, 1), "source": src, "conf": round(conf, 2),
              "height_m": {"eave": round(f["h25"], 1), "ridge": round(f["h98"], 1), "conf": 0.8},
-             # US assessors count half storeys (1.5, 2.5: an attic or cape storey); European registers whole ones.
              "floors": {"value": float(np.clip(np.round(fv * 2) / 2 if ctx.is_us else np.round(fv), 1, 40)), "raw": round(fv, 2),
                         "attic": bool(ctx.is_us and abs(fv - np.floor(fv) - 0.5) < 0.25)},
              "roof": {"type": rt, "conf": round(float(roof_p.max()), 2), "pitch_deg": round(f["pitch"]),

@@ -1,10 +1,3 @@
-//! What the player *knows*: the ground they have seen, where they last saw each person and pet,
-//! and the places they have learned about (dens, caches). The overhead blueprint draws only this;
-//! it never reads live positions. Observation pauses while the overhead view is open, so the
-//! blueprint shows remembered, not live, state.
-//!
-//! This is a derived, client-side notebook: it reads the sim through `Session` and never writes
-//! the sim. Feature tasks add places with `Knowledge::learn_place`.
 
 use std::collections::BTreeMap;
 
@@ -17,14 +10,10 @@ use crate::session::Session;
 use crate::ui::humans::{figures, FigureKind, FigureView};
 use crate::ui::overhead::Overhead;
 
-/// Size of one remembered-ground cell, metres.
 pub const CELL: f32 = 5.0;
-/// How far the animal sees on open ground, metres.
 pub const SIGHT: f32 = 30.0;
-/// A tell seen this recently still counts as "somebody is on to you" for the HUD alert lamp.
 pub const ALERT_MEMORY_TICKS: u64 = 8 * TICKS_PER_SECOND as u64;
 
-/// Where somebody was when the player last saw them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Marker {
     pub kind: FigureKind,
@@ -34,13 +23,12 @@ pub struct Marker {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // Den and Cache are filled in by the dens and loot features
+#[allow(dead_code)]
 pub enum PlaceKind {
     Den,
     Cache,
 }
 
-/// A place the player has learned about, drawn on the blueprint.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KnownPlace {
     pub kind: PlaceKind,
@@ -55,9 +43,7 @@ pub struct Knowledge {
     explored: Vec<bool>,
     pub markers: BTreeMap<EntityId, Marker>,
     pub places: Vec<KnownPlace>,
-    /// Where the player was at the last observation.
     pub you: MapVec2,
-    /// Bumped whenever anything the blueprint draws changes.
     pub revision: u64,
     last_observed: Option<MapVec2>,
 }
@@ -79,7 +65,6 @@ fn in_poly(p: MapVec2, poly: &[MapVec2]) -> bool {
     inside
 }
 
-/// Buildings that could matter for a view from `from`.
 fn nearby_buildings(map: &MapData, from: MapVec2) -> Vec<&[MapVec2]> {
     let r = SIGHT + 2.0;
     map.buildings
@@ -98,7 +83,6 @@ fn nearby_buildings(map: &MapData, from: MapVec2) -> Vec<&[MapVec2]> {
         .collect()
 }
 
-/// Distance along `from -> to` to the first building wall, or infinity if the view is clear.
 fn first_wall(buildings: &[&[MapVec2]], from: MapVec2, to: MapVec2) -> f32 {
     let d = dist(from, to);
     let steps = (d / 1.0).ceil().max(1.0) as u32;
@@ -140,7 +124,6 @@ impl Knowledge {
         self.explored.iter().filter(|e| **e).count()
     }
 
-    /// Remember a place (den, cache). Replaces an earlier entry of the same kind at the same spot.
     pub fn learn_place(&mut self, kind: PlaceKind, pos: MapVec2, label: impl Into<String>) {
         let label = label.into();
         self.places.retain(|p| !(p.kind == kind && dist(p.pos, pos) < 1.0));
@@ -148,8 +131,6 @@ impl Knowledge {
         self.revision += 1;
     }
 
-    /// Take in what the animal can see from `you` at `tick`: reveal ground and update the
-    /// last-seen marker of everyone in view. Returns whether anything changed.
     pub fn observe(&mut self, map: &MapData, you: MapVec2, figs: &[FigureView], tick: u64) -> bool {
         let mut changed = self.last_observed.is_none_or(|p| dist(p, you) > 0.01);
         self.you = you;
@@ -168,7 +149,6 @@ impl Knowledge {
                 }
                 let centre = MapVec2::new((cx as f32 + 0.5) * CELL, (cy as f32 + 0.5) * CELL);
                 let d = dist(you, centre);
-                // The wall itself is seen; what is behind it is not.
                 if d <= SIGHT && d <= first_wall(&walls, you, centre) + CELL {
                     self.explored[i] = true;
                     changed = true;
@@ -191,7 +171,6 @@ impl Knowledge {
         changed
     }
 
-    /// The highest alert among people and pets seen recently: what the HUD lamp shows.
     pub fn alert_level(&self, now: u64) -> Alert {
         let rank = |a: Alert| match a {
             Alert::Unaware => 0,
@@ -217,8 +196,6 @@ impl Plugin for KnowledgePlugin {
     }
 }
 
-/// Observation happens in the first-person view only: with the overhead view open the world
-/// keeps moving but the notebook does not, so the blueprint can never show live positions.
 fn observe(session: Res<Session>, overhead: Res<Overhead>, mut knowledge: ResMut<Knowledge>) {
     if overhead.on {
         return;

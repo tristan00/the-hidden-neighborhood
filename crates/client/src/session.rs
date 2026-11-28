@@ -1,5 +1,3 @@
-//! The sim session: owns the `Recorder`, steps it at a fixed 20 Hz from the player's
-//! intent, exposes interpolation state to rendering and writes the action log on quit.
 
 use std::path::PathBuf;
 
@@ -7,41 +5,29 @@ use bevy::app::{AppExit, OnAppExitSystems};
 use bevy::prelude::*;
 use sim::map::Vec2 as MapVec2;
 use place::RunNote;
-use sim::{ActionLog, Command, Gait, Recorder, Sim, SimConfig, TICKS_PER_SECOND};
+use sim::{Gait, SimConfig, TICKS_PER_SECOND};
+use mechanics::{ActionLog, Command, Recorder, Play};
 
 use crate::Settings;
 
-/// What the player wants this tick. Written by input (or the demo script) every frame,
-/// consumed by the fixed step.
 #[derive(Resource, Default, Clone, Copy, Debug)]
 pub struct PlayerIntent {
-    /// Move axes in permille (+x east, +y north) and gait; `None` = stand still.
     pub movement: Option<(i16, i16, Gait)>,
-    /// One-shot: sleep until the next active hours.
     pub skip: bool,
-    /// One-shot: eat or drink at the source in reach.
     pub interact: bool,
-    /// One-shot: share food with the nearest animal in reach.
     pub share: bool,
-    /// One-shot: promise the nearest animal in reach to bring it food.
     pub promise: bool,
-    /// One-shot: make a call from the call wheel (planned into a command against the current world).
     pub call: Option<crate::ui::calls::CallChoice>,
-    /// One-shot: a scheme command (role, pitch or split) built by the scheme planner.
     pub scheme: Option<Command>,
 }
 
-/// Where a replay of a saved log stands.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReplayStatus {
     Playing,
-    /// Every logged tick was re-simulated and every state hash matched.
     Verified,
-    /// The state differed from the recording at `tick` (the replay stops there).
     Diverged { tick: u64, expected: u64, actual: u64 },
 }
 
-/// Replay mode: the sim is driven by a saved action log instead of the keyboard.
 pub struct ReplayState {
     pub log: ActionLog,
     next: usize,
@@ -53,23 +39,18 @@ pub struct ReplayState {
 #[derive(Resource)]
 pub struct Session {
     pub rec: Recorder,
-    /// Player position at the previous and current tick, for render interpolation.
     pub prev: MapVec2,
     pub cur: MapVec2,
     pub heading: MapVec2,
-    /// Gait of the last tick if the player moved.
     pub gait: Option<Gait>,
-    /// Last sim error, shown by the HUD.
     pub last_error: Option<String>,
     pub log_path: PathBuf,
     pub saved: bool,
-    /// What a menu-started run was built from, saved beside the log so it can be replayed.
     pub note: Option<RunNote>,
     pub replay: Option<ReplayState>,
 }
 
 impl Session {
-    /// Build the session for this launch (a fresh run, a menu-chosen place, or a log to replay).
     pub fn new(settings: &Settings) -> Result<Session, String> {
         let (map, plan, plan_note, config, replay, note, log_path) = start_run(settings)?;
         println!(
@@ -81,7 +62,7 @@ impl Session {
             map.roads.len(),
             map.content_hash()
         );
-        let sim = Sim::new(config, map, plan).map_err(|e| e.to_string())?;
+        let sim = Play::new(config, map, plan).map_err(|e| e.to_string())?;
         let spawn = sim.map().spawn;
         let mut rec = Recorder::new(sim).expect("fresh sim starts at tick 0");
         rec.set_plan_note(&plan_note);
@@ -93,14 +74,13 @@ impl Session {
             gait: None,
             last_error: None,
             log_path,
-            // A replay re-records itself; never write that over anything.
             saved: replay.is_some(),
             note,
             replay,
         })
     }
 
-    pub fn sim(&self) -> &Sim {
+    pub fn sim(&self) -> &Play {
         self.rec.sim()
     }
 
@@ -109,12 +89,10 @@ impl Session {
         s.clock.is_active(s.species.active_hours())
     }
 
-    /// The run has ended (death or end of season); the sim accepts no more input.
     pub fn is_over(&self) -> bool {
         self.sim().is_over()
     }
 
-    /// One replay tick: feed the logged commands for this tick and compare the state hash.
     fn replay_tick(&mut self) {
         self.gait = None;
         let tick = self.rec.sim().tick();
@@ -161,7 +139,6 @@ impl Session {
             return;
         }
         if self.is_over() {
-            // Nothing more to step; the survival UI shows the run summary.
             *intent = PlayerIntent::default();
             self.gait = None;
             return;
@@ -212,7 +189,6 @@ impl Session {
         self.heading = b.heading;
     }
 
-    /// Write the log file. Returns the path on success.
     pub fn save_log(&mut self) -> Result<PathBuf, String> {
         if let Some(dir) = self.log_path.parent() {
             if !dir.as_os_str().is_empty() {
@@ -258,7 +234,6 @@ fn quit_on_escape(keys: Res<ButtonInput<KeyCode>>, mut exit: MessageWriter<AppEx
     }
 }
 
-/// Runs after any exit request (Esc, window close, demo timeout), before the app ends.
 fn save_log_on_exit(mut exits: MessageReader<AppExit>, mut session: ResMut<Session>) {
     if exits.read().next().is_none() || session.saved {
         return;
@@ -271,9 +246,6 @@ fn save_log_on_exit(mut exits: MessageReader<AppExit>, mut session: ResMut<Sessi
 
 type Started = (sim::map::MapData, sim::humans::TownPlan, String, SimConfig, Option<ReplayState>, Option<RunNote>, PathBuf);
 
-/// Build the level (map and people) and sim settings for this launch: replay a saved log, start a menu-chosen
-/// place, or load a bundled map by name. People are planned for every home, living their week from the hour the
-/// species wakes.
 fn start_run(settings: &Settings) -> Result<Started, String> {
     if let Some(path) = &settings.replay {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -284,7 +256,7 @@ fn start_run(settings: &Settings) -> Result<Started, String> {
             None => (place::PlaceSpec::Preset(settings.map.clone()), mapgen::DEFAULT_SEED),
         };
         let spec = place::PlanSpec::parse(&log.plan_note)?;
-        let (map, g) = place::level(&place, seed, &spec, &settings.cache_dir)?;
+        let (map, g) = place::level(&place, seed, &spec)?;
         let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
         let state = ReplayState { place: place.title(), name, log: log.clone(), next: 0, status: ReplayStatus::Playing };
         let config = SimConfig { seed: log.seed, species: log.species };
@@ -293,12 +265,12 @@ fn start_run(settings: &Settings) -> Result<Started, String> {
     let config = SimConfig { seed: settings.seed, species: settings.species };
     let spec = place::PlanSpec::life_at(settings.species.active_hours().start_hour());
     if let Some(place) = &settings.place {
-        let (map, g) = place::level(place, settings.seed, &spec, &settings.cache_dir)?;
+        let (map, g) = place::level(place, settings.seed, &spec)?;
         let note = RunNote { place: place.clone(), seed: settings.seed };
         return Ok((map, g.plan, spec.to_note(), config, None, Some(note), settings.log_path.clone()));
     }
     let place = place::PlaceSpec::Preset(settings.map.clone());
-    let (map, g) = place::level(&place, mapgen::DEFAULT_SEED, &spec, &settings.cache_dir)?;
+    let (map, g) = place::level(&place, mapgen::DEFAULT_SEED, &spec)?;
     let note = RunNote { place, seed: mapgen::DEFAULT_SEED };
     Ok((map, g.plan, spec.to_note(), config, None, Some(note), settings.log_path.clone()))
 }

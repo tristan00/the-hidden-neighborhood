@@ -1,0 +1,28 @@
+[package]
+name = "mechanics"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+sim = { path = "../sim" }
+area = { path = "../area" }
+area_describer = { path = "../area_describer" }
+mapgen = { path = "../mapgen" }
+place = { path = "../place" }
+
+[[bin]]
+name = "mechanics"
+path = "src/bin/mechanics.rs"
+
+[[bin]]
+name = "reach"
+path = "src/bin/reach.rs"
+
+[[bin]]
+name = "replay"
+path = "src/bin/replay.rs"
+
+[[bin]]
+name = "soak"
+path = "src/bin/soak.rs"

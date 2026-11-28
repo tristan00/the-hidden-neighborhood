@@ -1,29 +1,9 @@
-//! Who lives in each home: a household drawn from the country's census row (`census.rs`): its size, whether it has
-//! children or someone over 65, each person's age, role and tendencies, its dogs and cats, and how many cars it keeps.
-//!
-//! * **Size** from the census distribution (5+ is 5 or 6). A household is a **senior** one (everyone 63 or over)
-//!   with the chance that makes the share with someone 65+ match the census: mostly one- and two-person households;
-//!   a few bigger ones have a grandparent living in.
-//! * **Children** (under 18): in the share of non-senior households of two or more that matches the census row,
-//!   weighted to bigger households (a two-person household with a child is a single parent). One adult in 18 % of
-//!   families. Siblings are 1-4 years apart; parents 24-38 years older than the eldest.
-//! * **Evidence on the lot** shifts the draw: a play set or trampoline the photo shows makes children likely.
-//! * **Roles** follow age and household: under 18 a child (at school on school days; under 4 at home or at nursery);
-//!   18-24 mostly students; 25-64 commuters, home workers, shift workers, or a carer at home where there is a child
-//!   under 6 and another adult works; 65 and over retirees.
-//! * **Tendencies** per person (`sim::humans::Tendencies`): watchful and territorial rise with age, children are curious,
-//!   the share of free time in the garden by role, tidiness at random, chronotype about the role's habit (students
-//!   late, retirees early).
-//! * **Pets**: a dog with the census share (a second one in 20 % of dog homes), a cat likewise (a second in 35 %).
-//! * **Cars**: none with the census share of car-free households (60 % of that for a house with its own drive or
-//!   garage, 160 % for a flat); else one, and a second where two adults drive with the census share.
 
 use sim::humans::{Role, Tendencies};
 
 use super::census::Census;
 use super::week::Stream;
 
-/// What kind of home it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HomeKind {
     House,
@@ -36,7 +16,6 @@ pub struct Member {
     pub age: u8,
     pub role: Role,
     pub tend: Tendencies,
-    /// Holds a licence and drives the household's car if it has one.
     pub drives: bool,
 }
 
@@ -49,14 +28,10 @@ pub struct Makeup {
     pub senior: bool,
 }
 
-/// What the lot shows that bears on who lives there.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LotHints {
-    /// A play set or trampoline (photo).
     pub play: bool,
-    /// Beds or raised beds (photo): someone gardens.
     pub beds: bool,
-    /// A garage or driveway of its own.
     pub parking: bool,
 }
 
@@ -72,16 +47,13 @@ fn pick_size(c: &Census, s: &mut Stream) -> usize {
     2
 }
 
-/// The chance a household of each size (1..5+) is a senior one, so that the census share with someone 65+ comes out.
 fn senior_odds(c: &Census) -> [f32; 5] {
     let small = c.size[0] + c.size[1];
-    // Bigger households: a grandparent living in, 8 % of them.
     let big = 0.08;
     let p = ((c.senior - big * (1.0 - small)) / small.max(0.05)).clamp(0.0, 0.92);
     [p, p, big, big, big]
 }
 
-/// The chance a non-senior household of each size has children, matching the census share overall.
 fn child_odds(c: &Census) -> [f32; 5] {
     let base = [0.0f32, 0.12, 0.7, 0.92, 0.95];
     let senior = senior_odds(c);
@@ -99,7 +71,6 @@ fn jitter(s: &mut Stream, w: f32) -> f32 {
     (s.next() + s.next() - 1.0) * w
 }
 
-/// A person's tendencies from their age and role, `garden` the region's taste for gardening (1 = average).
 pub fn tendencies(age: u8, role: Role, garden: f32, s: &mut Stream) -> Tendencies {
     let a = age as f32;
     let watchful = (0.3 + (a.min(80.0) / 80.0) * 0.4 + jitter(s, 0.2)).clamp(0.05, 0.95);
@@ -125,7 +96,6 @@ pub fn tendencies(age: u8, role: Role, garden: f32, s: &mut Stream) -> Tendencie
     Tendencies { watchful, territorial, curious, gardener, tidy, chronotype_min }
 }
 
-/// Draw the household for a home.
 pub fn draw(c: &Census, kind: HomeKind, hints: LotHints, force_senior: bool, garden: f32, s: &mut Stream) -> Makeup {
     let n = pick_size(c, s);
     let i = n.min(5) - 1;
@@ -140,7 +110,6 @@ pub fn draw(c: &Census, kind: HomeKind, hints: LotHints, force_senior: bool, gar
             ages.push((a0 as i32 + s.pick(9) as i32 - 4).clamp(60, 95) as u8);
         }
     } else {
-        // A grandparent living in takes one place.
         let family = if senior { n - 1 } else { n };
         if senior {
             ages.push(68 + s.pick(22) as u8);
@@ -173,7 +142,6 @@ pub fn draw(c: &Census, kind: HomeKind, hints: LotHints, force_senior: bool, gar
             }
             ages.extend(kid_ages);
         } else if family >= 1 {
-            // Adults only: a single person, a couple, a couple with grown children, flatmates.
             let a0 = if kind == HomeKind::Flat { 20 + s.pick(40) } else { 25 + s.pick(40) } as i32;
             ages.push(a0 as u8);
             for k in 1..family {
@@ -191,7 +159,6 @@ pub fn draw(c: &Census, kind: HomeKind, hints: LotHints, force_senior: bool, gar
         ages.push(30 + s.pick(30) as u8);
     }
     let senior = ages.iter().any(|&a| a >= 65);
-    // Roles.
     let youngest = ages.iter().copied().min().unwrap_or(30);
     let adults: Vec<usize> = (0..ages.len()).filter(|&k| ages[k] >= 18 && ages[k] < 65).collect();
     let mut roles: Vec<Role> = ages
@@ -217,12 +184,9 @@ pub fn draw(c: &Census, kind: HomeKind, hints: LotHints, force_senior: bool, gar
             }
         })
         .collect();
-    // A little one at home and two working adults: one of them may stay home.
     if youngest < 6 && adults.len() >= 2 && s.next() < 0.35 {
         roles[adults[1]] = Role::Carer;
     }
-    // A child under 18 is never home alone with nobody to do the school run in a house of students: the eldest adult
-    // of a family is not a student.
     if ages.iter().any(|&a| a < 18) {
         if let Some(&k) = adults.first() {
             if roles[k] == Role::Student {
@@ -250,7 +214,6 @@ pub fn draw(c: &Census, kind: HomeKind, hints: LotHints, force_senior: bool, gar
     Makeup { members, dogs, cats, cars, senior }
 }
 
-/// The region's taste for gardening (multiplies the gardener tendency).
 pub fn garden_taste(region: &str) -> f32 {
     match region {
         "uk_ireland" => 1.25,
@@ -260,7 +223,6 @@ pub fn garden_taste(region: &str) -> f32 {
     }
 }
 
-/// The number of flats in a block (households living in it): one per 75 m2 of floor.
 pub fn flats_in(footprint_m2: f32, storeys: u8) -> u32 {
     ((footprint_m2 * storeys.max(1) as f32 * 0.8 / 75.0).round() as u32).clamp(2, 60)
 }

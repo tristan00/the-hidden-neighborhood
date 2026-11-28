@@ -1,3 +1,3 @@
-# Game
+# Game client
 
-Not playable yet; the client runs sandbox and dev levels.
+No playable game yet: see sim and mechanics.

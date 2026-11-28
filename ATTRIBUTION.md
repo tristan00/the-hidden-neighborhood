@@ -49,4 +49,8 @@ third-party to credit beyond the map data above and the engine.
   primitives; there are no image, mesh or texture files.
 * **UI notes** use the font that ships with Bevy's `default_font` feature (Fira Mono, SIL Open Font Licence 1.1,
   bundled by the Bevy engine, MIT/Apache-2.0).
+* **Shop signs** (`signs.rs`) are lettered at start-up with the computer's own system fonts (a bold sans and a bold
+  serif, read from the system font folder, never shipped); where it has none, with a copy of that same Fira Mono
+  (`crates/client/src/fonts/FiraMono-subset.ttf`, SIL Open Font Licence 1.1).
+* **Surfaces** (`surface.wesl`): brick, paving, tile and the rest are patterns computed in the shader.
 * **Engine and libraries**: Bevy (MIT OR Apache-2.0) and rodio (MIT OR Apache-2.0), used as libraries.

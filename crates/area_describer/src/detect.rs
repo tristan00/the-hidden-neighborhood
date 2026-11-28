@@ -1,24 +1,7 @@
-//! Classical computer vision on an aerial photo (no learned models): what is really in the yards.
-//!
-//! 1. **Registration.** OSM footprints and the photo can be a metre or two apart. The shift (up to
-//!    [`MAX_SHIFT_M`]) that puts the most non-vegetation pixels under the footprints is applied first.
-//! 2. **Pixel classes** ([`Px`]) from colour, the near-infrared vegetation index (NDVI) and texture:
-//!    pool water, lawn, tree canopy, paving, soil/mulch/timber, dark objects, shadow. Buildings and ways
-//!    from the map are masked out.
-//! 3. **Objects** from connected pieces of one class: pools and hot tubs, patios and driveways, decks,
-//!    raised and ground-level beds, trampolines and sheds the map lacks. Shapes are the piece's
-//!    minimum-area rectangle when it fills it, else its convex hull.
-//! 4. **Trees**: crown tops are local maxima of the smoothed near-infrared inside canopy, a crown radius
-//!    from how far the canopy reaches round each top.
-//!
-//! Thresholds were set by eye on US test squares, yard by yard against the photo. NAIP at 0.6 m (Wisconsin) is too
-//! coarse for beds and trampolines:
-//! those come out only where the photo is 0.3 m.
 
 use crate::aerial::Aerial;
 use crate::scene::{Lot, Scene, Source, Vec2, YardKind, YardObject};
 
-/// Largest registration shift tried, metres.
 pub const MAX_SHIFT_M: f64 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,16 +20,14 @@ pub enum Px {
     Shadow = 10,
 }
 
-/// A per-pixel class map aligned with the map (after the registration shift).
 pub struct ClassMap {
     pub w: usize,
     pub h: usize,
     pub px: Vec<Px>,
-    /// Map metres per pixel.
     pub mpp: f64,
     pub size: f64,
-    /// Shift applied to the photo, metres (east, north).
     pub shift_m: (f64, f64),
+    pub has_nir: bool,
 }
 
 impl ClassMap {
@@ -56,11 +37,9 @@ impl ClassMap {
     fn get(&self, c: i64, r: i64) -> Option<Px> {
         (c >= 0 && r >= 0 && (c as usize) < self.w && (r as usize) < self.h).then(|| self.px[r as usize * self.w + c as usize])
     }
-    /// The class under a map point, if inside the photo.
     pub fn class_at(&self, p: Vec2) -> Option<Px> {
         self.get((p.x as f64 / self.mpp).floor() as i64, ((self.size - p.y as f64) / self.mpp).floor() as i64)
     }
-    /// Share of pixels within `r` metres of segment a-b that are of one of `classes` (of those not masked).
     pub fn share_along(&self, a: Vec2, b: Vec2, r: f64, classes: &[Px]) -> f64 {
         let (x0, x1) = (a.x.min(b.x) as f64 - r, a.x.max(b.x) as f64 + r);
         let (y0, y1) = (a.y.min(b.y) as f64 - r, a.y.max(b.y) as f64 + r);
@@ -89,20 +68,14 @@ impl ClassMap {
     }
 }
 
-/// What the photo shows.
 pub struct Detections {
     pub objects: Vec<YardObject>,
-    /// Outbuildings the map does not have: footprints for `BuildingKind::Shed`.
     pub sheds: Vec<Vec<Vec2>>,
-    /// Tree crowns: (trunk position, crown radius in metres).
     pub trees: Vec<(Vec2, f32)>,
     pub classes: ClassMap,
-    /// Per map building (by index): the median colour of the roof pixels the photo sees on it, at least 1 m in from
-    /// the edge, and the share of the inset that is roof; `None` where too little roof shows (canopy, tiny sheds).
     pub roof_rgb: Vec<Option<([u8; 3], f32)>>,
 }
 
-// ---------- geometry ----------
 
 pub(crate) fn dist_seg(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
@@ -135,7 +108,6 @@ fn cross(o: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
 }
 
-/// Convex hull (counter-clockwise), Andrew's monotone chain.
 pub(crate) fn hull(mut pts: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
     pts.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
     pts.dedup();
@@ -162,7 +134,6 @@ pub(crate) fn hull(mut pts: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
     lo
 }
 
-/// Minimum-area rectangle round a convex hull: (corners, width, length).
 pub(crate) fn min_rect(h: &[(f64, f64)]) -> (Vec<(f64, f64)>, f64, f64) {
     let mut best: Option<(f64, Vec<(f64, f64)>, f64, f64)> = None;
     for i in 0..h.len() {
@@ -190,7 +161,6 @@ pub(crate) fn min_rect(h: &[(f64, f64)]) -> (Vec<(f64, f64)>, f64, f64) {
     best.map_or_else(|| (h.to_vec(), 0.0, 0.0), |b| (b.1, b.2, b.3))
 }
 
-/// Drop hull vertices with the least area until `max` are left (Visvalingam).
 pub(crate) fn simplify(mut p: Vec<(f64, f64)>, max: usize) -> Vec<(f64, f64)> {
     while p.len() > max {
         let n = p.len();
@@ -203,7 +173,6 @@ pub(crate) fn simplify(mut p: Vec<(f64, f64)>, max: usize) -> Vec<(f64, f64)> {
     p
 }
 
-// ---------- registration and classes ----------
 
 pub(crate) struct Raster {
     pub(crate) w: usize,
@@ -216,7 +185,6 @@ impl Raster {
     pub(crate) fn pt(&self, c: usize, r: usize) -> Vec2 {
         Vec2::new(((c as f64 + 0.5) * self.mpp) as f32, (self.size - (r as f64 + 0.5) * self.mpp) as f32)
     }
-    /// Pixel range (c0..c1, r0..r1) of a map-space box grown by `pad` metres.
     pub(crate) fn span(&self, lo: Vec2, hi: Vec2, pad: f64) -> (usize, usize, usize, usize) {
         let c0 = ((lo.x as f64 - pad) / self.mpp).floor().max(0.0) as usize;
         let c1 = (((hi.x as f64 + pad) / self.mpp).ceil().max(0.0) as usize).min(self.w);
@@ -258,16 +226,11 @@ pub(crate) fn ndvi(a: &Aerial, i: usize, nir: bool) -> f32 {
         let n = a.nir[i] as f32;
         (n - r) / (n + r + 1.0)
     } else {
-        // No near-infrared (NSW, Queensland and Quebec photos): a green-excess stand-in on the same rough scale.
-        // Plants are greener than both red and blue; pool water is as blue as it is green, so against red alone every
-        // pool read as lawn (0 pools in Mosman).
         let rb = r.max(b);
         (g - rb) / (g + rb + 1.0) * 2.5
     }
 }
 
-/// Per elevation grid cell: whether the photo shows plants there (vegetation index over 0.12 at the cell's centre).
-/// A raster surface model cannot tell a smooth tree crown from a roof; the photo can.
 pub fn veg_cells(g: &crate::lidar::Grids, a: &Aerial) -> Vec<bool> {
     let nir = a.has_nir();
     let mpp = a.m_per_px() as f32;
@@ -283,12 +246,10 @@ pub fn veg_cells(g: &crate::lidar::Grids, a: &Aerial) -> Vec<bool> {
         .collect()
 }
 
-/// Shift the photo (whole pixels) so footprints sit on roofs. Returns the shifted copy and the shift.
 pub(crate) fn register(a: &Aerial, m: &Scene) -> (Aerial, (i64, i64)) {
     register_veg(a, m, 0.12)
 }
 
-/// [`register`] with the vegetation index above which a pixel counts as vegetation (not roof).
 pub(crate) fn register_veg(a: &Aerial, m: &Scene, veg_ndvi: f32) -> (Aerial, (i64, i64)) {
     let rs = Raster { w: a.w, h: a.h, mpp: a.m_per_px(), size: a.size };
     let mut b = vec![false; a.w * a.h];
@@ -309,7 +270,6 @@ pub(crate) fn register_veg(a: &Aerial, m: &Scene, veg_ndvi: f32) -> (Aerial, (i6
                     score += if veg[r as usize * a.w + c as usize] { -1 } else { 1 };
                 }
             }
-            // Prefer the smaller shift on a tie.
             let key = score * 64 - (dx.abs() + dy.abs());
             if key > best.0 {
                 best = (key, (dx, dy));
@@ -317,8 +277,6 @@ pub(crate) fn register_veg(a: &Aerial, m: &Scene, veg_ndvi: f32) -> (Aerial, (i6
         }
     }
     let (mut dx, mut dy) = best.1;
-    // A best shift on the edge of the search is no optimum at all (buildings on tree cover drag it outward, Bordeaux:
-    // 8.5 m): leave the photo where it is.
     if dx.abs() >= k || dy.abs() >= k {
         dx = 0;
         dy = 0;
@@ -341,14 +299,10 @@ pub(crate) fn register_veg(a: &Aerial, m: &Scene, veg_ndvi: f32) -> (Aerial, (i6
     (out, (dx, dy))
 }
 
-/// Mask a building where the photo shows it. A tall roof leans away from its footprint in an orthophoto
-/// (relief displacement), so the roof's own best fit within [`LEAN_M`] is found (most non-vegetation
-/// under it, smaller shifts preferred) and everything from the footprint to the leaned roof is masked.
 pub(crate) fn lean_mask(rs: &Raster, mask: &mut [bool], poly: &[Vec2], veg: &[bool]) {
     lean_mask_upto(rs, mask, poly, veg, LEAN_M)
 }
 
-/// [`lean_mask`] trying leans up to `lean_m` metres.
 pub(crate) fn lean_mask_upto(rs: &Raster, mask: &mut [bool], poly: &[Vec2], veg: &[bool], lean_m: f64) {
     let mut own = vec![false; 0];
     let (lo, hi) = crate::scene::bbox(poly);
@@ -404,10 +358,8 @@ pub(crate) fn lean_mask_upto(rs: &Raster, mask: &mut [bool], poly: &[Vec2], veg:
     }
 }
 
-/// Largest roof lean tried per building after the photo's overall shift, metres.
 pub const LEAN_M: f64 = 2.4;
 
-/// Local standard deviation of `v` in a (2k+1)^2 window, via summed-area tables.
 pub(crate) fn local_std(v: &[f32], w: usize, h: usize, k: usize) -> Vec<f32> {
     let mut s = vec![0f64; (w + 1) * (h + 1)];
     let mut s2 = vec![0f64; (w + 1) * (h + 1)];
@@ -450,7 +402,6 @@ pub(crate) fn box_blur(v: &[f32], w: usize, h: usize, k: usize) -> Vec<f32> {
     out
 }
 
-/// Classify every pixel of the (registered) photo.
 fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ndsm: Option<&crate::models::Ndsm>) -> (ClassMap, Vec<f32>) {
     let rs = Raster { w: a.w, h: a.h, mpp: a.m_per_px(), size: a.size };
     let n = a.w * a.h;
@@ -468,7 +419,6 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ndsm: Option<&crate::models
     for ar in m.areas.iter().filter(|a| a.kind == crate::scene::AreaKind::Water) {
         rs.fill_poly(&mut water, &ar.polygon, 0.0);
     }
-    // The ground surface model (`surface`), on the registered photo and the masks above.
     let dumping = std::env::var_os("AREA_DESCRIBER_DUMP").is_some_and(|d| !d.is_empty());
     let net = crate::surface::surface_net();
     let surf = if dumping || net.is_some() {
@@ -478,7 +428,6 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ndsm: Option<&crate::models
         }
         let out = net.map(|m| (sn, m.classes(), m.run(sn, &sin)));
         if let (true, Some((n, nc, prob))) = (dumping, &out) {
-            // The model's classes (argmax), to check this inference against the Python one.
             let arg: Vec<u8> = (0..n * n).map(|q| (0..*nc).max_by(|&x, &y| prob[x * n * n + q].total_cmp(&prob[y * n * n + q])).unwrap_or(0) as u8).collect();
             if let Some(dir) = std::env::var_os("AREA_DESCRIBER_DUMP") {
                 let _ = std::fs::write(std::path::Path::new(&dir).join("surface_pred.bin"), arg);
@@ -491,7 +440,6 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ndsm: Option<&crate::models
     let nir = a.has_nir();
     let tex_src: Vec<f32> = (0..n).map(|i| if nir { a.nir[i] as f32 } else { a.rgb[i * 3 + 1] as f32 }).collect();
     let k = ((0.75 / rs.mpp).round() as usize).max(1);
-    // Texture and brightness are judged over about a metre, so a crown is not speckled with "lawn".
     let k2 = ((0.6 / rs.mpp).round() as usize).max(1);
     let tex = box_blur(&local_std(&tex_src, a.w, a.h, k), a.w, a.h, k2);
     let bright_src: Vec<f32> = (0..n).map(|i| (a.rgb[i * 3] as f32 + a.rgb[i * 3 + 1] as f32 + a.rgb[i * 3 + 2] as f32) / 3.0).collect();
@@ -500,7 +448,7 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ndsm: Option<&crate::models
     for i in 0..n {
         let [r, g, b] = [a.rgb[i * 3] as f32, a.rgb[i * 3 + 1] as f32, a.rgb[i * 3 + 2] as f32];
         if r + g + b < 6.0 {
-            continue; // no data
+            continue;
         }
         px[i] = if bmask[i] {
             Px::Building
@@ -512,13 +460,7 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ndsm: Option<&crate::models
             let v = ndvi(a, i, nir);
             let bright = (r + g + b) / 3.0;
             let sat = r.max(g).max(b) - r.min(g).min(b);
-            // Pool water is cyan: saturated (California) or pale and very bright (Massachusetts: brightness 186-230,
-            // saturation 32-58). Shade on 2022 California NAIP is a dim grey-blue that passes the bare hue test (5.8 %
-            // of the Livermore square did, 638 "pools"), and solar panels are navy with green barely above red; neither
-            // is that bright. Livermore: 15 blobs, 14 plain pools by eye; Framingham keeps its five.
             let cyan = (g > r + 30.0 && bright > 80.0 && sat > 40.0) || (g > r + 20.0 && bright > 150.0);
-            // Water absorbs near-infrared, but a small pool among trees takes the trees' infrared on the 0.6 m photo
-            // (a Livermore pool: NIR 134 against red 52). Deep cyan is never a plant, so it passes with more.
             let deep_cyan = b > r + 60.0 && g > r + 40.0 && sat > 60.0;
             if b > r + 25.0 && b + 12.0 >= g && cyan && (v < 0.02 || (deep_cyan && v < 0.5)) {
                 Px::Pool
@@ -545,8 +487,6 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ndsm: Option<&crate::models
             }
         };
     }
-    // The model decides the ground: paved, pervious, water or bare. The colour classes stay where they agree with it
-    // (canopy, shadow and lawn are all pervious; a pool is water) and refine it (dark pervious pieces are trampolines).
     if let Some((sn, nc, prob)) = &surf {
         let cell = crate::models::SURF_MPP;
         for r in 0..a.h {
@@ -564,8 +504,6 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ndsm: Option<&crate::models
                     ("paved", _) => Px::Paved,
                     ("pervious", Px::Paved | Px::Unknown | Px::Pool) => Px::Lawn,
                     ("pervious", k) => k,
-                    // Water where the colours do not see a plant, shade or soil (Balma: every water pixel as pool
-                    // water took pool precision from 72 % to 60 %).
                     ("water", Px::Pool | Px::Unknown | Px::Paved | Px::Dark) => Px::Pool,
                     ("water", k) => k,
                     ("bare", Px::Paved | Px::Unknown | Px::Lawn | Px::Pool) => Px::Soil,
@@ -576,22 +514,18 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ndsm: Option<&crate::models
     }
     let mpp = rs.mpp;
     (
-        ClassMap { w: a.w, h: a.h, px, mpp, size: a.size, shift_m: (-shift.0 as f64 * mpp, shift.1 as f64 * mpp) },
+        ClassMap { w: a.w, h: a.h, px, mpp, size: a.size, shift_m: (-shift.0 as f64 * mpp, shift.1 as f64 * mpp), has_nir: a.has_nir() },
         tex_src,
     )
 }
 
-// ---------- components ----------
 
 struct Piece {
     px: Vec<usize>,
-    /// Touches a way pixel (8-neighbourhood).
     by_way: bool,
-    /// Share of its pixels next to a building pixel.
     by_building: f64,
 }
 
-/// Connected pieces of `want` (8-connected), at least `min_px` pixels, in scan order.
 fn pieces(cm: &ClassMap, want: &[Px], min_px: usize) -> Vec<Piece> {
     let (w, h) = (cm.w, cm.h);
     let mut seen = vec![false; w * h];
@@ -637,10 +571,8 @@ fn pieces(cm: &ClassMap, want: &[Px], min_px: usize) -> Vec<Piece> {
 struct Shape {
     area: f64,
     centre: Vec2,
-    /// Rectangle corners, width, length (metres).
     rect: (Vec<(f64, f64)>, f64, f64),
     hull: Vec<(f64, f64)>,
-    /// Pixel area over rectangle area.
     fill: f64,
 }
 
@@ -653,7 +585,6 @@ fn shape(cm: &ClassMap, p: &Piece) -> Shape {
         let (x, y) = (q.x as f64, q.y as f64);
         sx += x;
         sy += y;
-        // Pixel corners on the outline only matter for the hull; all four corners keep it exact.
         pts.extend_from_slice(&[(x - half, y - half), (x + half, y - half), (x + half, y + half), (x - half, y + half)]);
     }
     let n = p.px.len() as f64;
@@ -664,14 +595,10 @@ fn shape(cm: &ClassMap, p: &Piece) -> Shape {
     Shape { area, centre: Vec2::new((sx / n) as f32, (sy / n) as f32), fill: area / ra, rect, hull: hl }
 }
 
-/// The piece's own outline: its outer boundary along pixel edges (the longest loop), simplified to within a third
-/// of a pixel-metre. With the ground model a paved piece is as irregular as the paving, and its hull spread over the
-/// lawn beside it (Winterthur: 3.8 % of yard pixels called paved where the model said lawn).
 fn traced(cm: &ClassMap, p: &Piece, size: f64) -> Vec<Vec2> {
     use std::collections::{HashMap, HashSet};
     let set: HashSet<usize> = p.px.iter().copied().collect();
     let inside = |c: i64, r: i64| c >= 0 && r >= 0 && (c as usize) < cm.w && (r as usize) < cm.h && set.contains(&(r as usize * cm.w + c as usize));
-    // Directed boundary edges between pixel corners (corner (c, r) is the pixel's top-left), piece on the right.
     let mut next: HashMap<(i64, i64), Vec<(i64, i64)>> = HashMap::new();
     for &i in &p.px {
         let (c, r) = ((i % cm.w) as i64, (i / cm.w) as i64);
@@ -721,7 +648,6 @@ fn douglas_peucker(pts: &[(f64, f64)], tol: f64) -> Vec<(f64, f64)> {
     if pts.len() < 4 {
         return pts.to_vec();
     }
-    // Closed ring: split at the point farthest from the first.
     let far = (1..pts.len()).max_by(|&a, &b| {
         let d = |k: usize| (pts[k].0 - pts[0].0).hypot(pts[k].1 - pts[0].1);
         d(a).total_cmp(&d(b))
@@ -769,12 +695,10 @@ pub(crate) fn circle(c: Vec2, r: f32, size: f64) -> Vec<Vec2> {
         .collect()
 }
 
-/// The lot holding a point, if any.
 pub(crate) fn lot_of<'a>(lots: &'a [Lot], p: Vec2) -> Option<&'a Lot> {
     lots.iter().find(|l| inside(p, &l.outline))
 }
 
-/// The main building of a lot: the largest non-outbuilding footprint whose centre is inside it.
 pub(crate) fn main_building<'a>(m: &'a Scene, lot: &Lot) -> Option<&'a [Vec2]> {
     m.buildings
         .iter()
@@ -792,7 +716,6 @@ pub(crate) fn near_building(m: &Scene, p: &[Vec2], r: f32) -> bool {
     m.buildings.iter().any(|b| p.iter().any(|q| dist_poly(*q, &b.footprint) <= r))
 }
 
-/// The median colour of the roof pixels inside a footprint (1 m in from its edge) on the registered photo.
 fn roof_colour(reg: &Aerial, cm: &ClassMap, fp: &[Vec2]) -> Option<([u8; 3], f32)> {
     let mpp = cm.mpp as f32;
     let (lo, hi) = crate::scene::bbox(fp);
@@ -829,27 +752,22 @@ fn roof_colour(reg: &Aerial, cm: &ClassMap, fp: &[Vec2]) -> Option<([u8; 3], f32
     Some(([med(&mut rs), med(&mut gs), med(&mut bs)], share))
 }
 
-/// Whether a roof colour reads as clay tile (terracotta red-orange, not brown shingle or grey).
 pub fn terracotta(rgb: [u8; 3]) -> bool {
     let (r, g, b) = (rgb[0] as f32, rgb[1] as f32, rgb[2] as f32);
     let lum = 0.3 * r + 0.59 * g + 0.11 * b;
     r > g + 22.0 && r > b + 35.0 && lum > 70.0
 }
 
-/// A painted sheet-metal roof seen from above: clearly green or blue (standing seam on a church, a hall, a barn), not
-/// the grey or brown of shingle or the orange of tile.
 pub fn metal_roof(rgb: [u8; 3]) -> bool {
     let (r, g, b) = (rgb[0] as i32, rgb[1] as i32, rgb[2] as i32);
     (g > r + 18 && g >= b + 5) || (b > r + 25 && b > g + 5)
 }
 
-/// A roof colour warmer than grey (red over blue and green): weathered clay tile in a 0.6 m photo, or brown shingle.
 pub fn warm_roof(rgb: [u8; 3]) -> bool {
     let (r, g, b) = (rgb[0] as i32, rgb[1] as i32, rgb[2] as i32);
     r - b >= 10 && r >= g + 3 && r > 70
 }
 
-/// Run the whole detection on a photo of the map square.
 pub fn detect(a: &Aerial, m: &Scene, ndsm: Option<&crate::models::Ndsm>) -> Detections {
     let (reg, shift) = register(a, m);
     let (cm, tex_src) = classes(&reg, m, shift, ndsm);
@@ -859,10 +777,9 @@ pub fn detect(a: &Aerial, m: &Scene, ndsm: Option<&crate::models::Ndsm>) -> Dete
     let model = crate::surface::surface_net().is_some();
     let mut objects = Vec::new();
     let mut sheds = Vec::new();
-    let obj = |kind: YardKind, outline: Vec<Vec2>| YardObject { kind, outline, height_m: kind.default_height_m(), source: Source::Aerial };
+    let obj = |kind: YardKind, outline: Vec<Vec2>| YardObject { kind, outline, height_m: kind.default_height_m(), source: Source::Aerial, colour: None };
     let residential_or_none = |c: Vec2| m.lots.is_empty() || lot_of(&m.lots, c).is_some_and(|l| l.residential);
 
-    // Pools and hot tubs.
     for p in pieces(&cm, &[Px::Pool], (1.8 / px_m2).ceil() as usize) {
         let s = shape(&cm, &p);
         if s.area > 250.0 {
@@ -875,16 +792,12 @@ pub fn detect(a: &Aerial, m: &Scene, ndsm: Option<&crate::models::Ndsm>) -> Dete
         objects.push(obj(kind, outline(&s, size)));
     }
 
-    // Paving: driveways (touching a way), patios; small rectangles away from the house near the lot line are sheds.
     for p in pieces(&cm, &[Px::Paved], (4.0 / px_m2).ceil() as usize) {
         let s = shape(&cm, &p);
         if !residential_or_none(s.centre) || s.area > 400.0 {
             continue;
         }
-        // With the ground model, an irregular piece keeps its own outline (its rectangle where it fills it).
         let ol = if model && s.fill < 0.72 { traced(&cm, &p, size) } else { outline(&s, size) };
-        // A thin strip hugging a wall is roof edge or the registration's leftovers, not paving.
-        // A big flat rectangle glued to a house is roof the footprint misses (an unmapped wing or porch roof).
         if s.rect.1 < 1.5 || (p.by_building > 0.25 && s.area < 12.0) || (p.by_building > 0.08 && s.area > 30.0 && s.fill > 0.7) {
             continue;
         }
@@ -897,7 +810,6 @@ pub fn detect(a: &Aerial, m: &Scene, ndsm: Option<&crate::models::Ndsm>) -> Dete
         }
     }
 
-    // Soil, mulch and timber: decks against the house, beds elsewhere.
     for p in pieces(&cm, &[Px::Soil], (1.2 / px_m2).ceil() as usize) {
         let s = shape(&cm, &p);
         if !residential_or_none(s.centre) || s.area > 80.0 {
@@ -915,13 +827,10 @@ pub fn detect(a: &Aerial, m: &Scene, ndsm: Option<&crate::models::Ndsm>) -> Dete
         } else if fine && s.fill >= 0.7 && s.area <= 14.0 && s.rect.2 >= 1.4 * s.rect.1.max(0.3) && s.rect.1 <= 2.0 {
             objects.push(obj(YardKind::RaisedBed, ol));
         } else if s.area >= if fine { 3.0 } else { 4.0 } && s.area <= 25.0 && s.rect.1 <= 3.0 && !at_house && s.fill >= 0.45 && p.by_building == 0.0 {
-            // A bed is a border or a plot: up to 25 m2 and 3 m across. A bigger soil-coloured piece is a brown lawn,
-            // bare ground or gravel (Atlanta audit: 5 of 7 photo beds were lawn, asphalt or gravel at 49-74 m2).
             objects.push(obj(YardKind::GardenBed, ol));
         }
     }
 
-    // Dark objects: trampolines (round, on grass) and dark asphalt driveways.
     for p in pieces(&cm, &[Px::Dark], (5.0 / px_m2).ceil() as usize) {
         let s = shape(&cm, &p);
         if !residential_or_none(s.centre) {
@@ -932,7 +841,6 @@ pub fn detect(a: &Aerial, m: &Scene, ndsm: Option<&crate::models::Ndsm>) -> Dete
         if fine && (6.0..=24.0).contains(&s.area) && roundness >= 0.6 && s.rect.2 / s.rect.1.max(0.1) < 1.35 && !p.by_way {
             objects.push(obj(YardKind::Trampoline, circle(s.centre, r_eq as f32, size)));
         } else if p.by_way && s.area >= 12.0 && s.area <= 300.0 && crate::surface::surface_net().is_none() {
-            // (With the ground model, dark paving is already paved: what stays dark is shade or plants.)
             objects.push(obj(YardKind::Driveway, outline(&s, size)));
         }
     }
@@ -942,7 +850,6 @@ pub fn detect(a: &Aerial, m: &Scene, ndsm: Option<&crate::models::Ndsm>) -> Dete
     Detections { objects, sheds, trees, classes: cm, roof_rgb }
 }
 
-/// A small, compact rectangle that stands off the house and close to a lot line: a shed or garage roof.
 fn shed_like(m: &Scene, s: &Shape, ol: &[Vec2], fine: bool) -> bool {
     if !(4.0..=36.0).contains(&s.area) || s.fill < 0.8 || s.rect.2 > 3.0 * s.rect.1.max(0.5) || s.rect.1 < 1.6 {
         return false;
@@ -953,14 +860,10 @@ fn shed_like(m: &Scene, s: &Shape, ol: &[Vec2], fine: bool) -> bool {
     off_house && by_line && (fine || s.area >= 8.0)
 }
 
-/// Tree crowns from the canopy mask: a crown's centre is the point farthest from the canopy's edge, so
-/// crowns are local maxima of the distance to the nearest non-canopy pixel (near-infrared breaks ties), and
-/// that distance is the crown radius. Tops closer than most of a crown radius are one tree.
 fn tree_tops(cm: &ClassMap, src: &[f32]) -> Vec<(Vec2, f32)> {
     let (w, h) = (cm.w, cm.h);
     let mpp = cm.mpp as f32;
     let canopy: Vec<bool> = cm.px.iter().map(|p| matches!(p, Px::Canopy | Px::Shadow)).collect();
-    // Chamfer distance transform (3-4), in pixels.
     let big = 1.0e6f32;
     let mut dt: Vec<f32> = canopy.iter().map(|&c| if c { big } else { 0.0 }).collect();
     for r in 0..h {

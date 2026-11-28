@@ -1,5 +1,3 @@
-//! Shared UI look: warm paper-note panels on a dark night scene. Features reuse these
-//! so every panel reads as part of the same notebook.
 
 use bevy::prelude::*;
 
@@ -11,7 +9,6 @@ pub const WARN: Color = Color::srgb(0.98, 0.62, 0.36);
 pub const TEXT_SIZE: f32 = 18.0;
 pub const SMALL_SIZE: f32 = 14.0;
 
-/// A panel node anchored to a screen corner by the caller.
 pub fn panel() -> Node {
     Node {
         position_type: PositionType::Absolute,

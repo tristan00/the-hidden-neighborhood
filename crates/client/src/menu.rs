@@ -1,18 +1,5 @@
-//! The start-up menu: type a city, see its map with a box the size of the default map, move the box
-//! (drag it, or the arrow keys), pick an animal and a mode, and start the sandbox or the main game.
-//!
-//! The menu is its own small Bevy app. When the player starts a run it builds the map (so the loading
-//! screen is honest and any OpenStreetMap download is cached), launches the game as a second `urban_life`
-//! process, keeps the loading screen up until that window reports it is drawing (`--ready-file`) and then
-//! closes itself. Replay works the same way through `--replay LOG`.
-//!
-//! Screens: Title -> Start (city search, map and box, animal, mode) -> Loading, and Title -> Replays -> Loading.
-//! There is no coordinate entry anywhere: a place is a name, and the box is moved on the map.
-//! The map is OpenStreetMap's own raster tiles (cached in the cache dir, attribution under the map).
-//! `--menu-script "step;step"` drives the same code paths without a person, for checks (see [`exec_step`]).
-//! Looks follow `ui/style.rs`: paper notes on a night scene.
 
-#![allow(deprecated)] // `Interaction` still drives hover/press on plain UI nodes in Bevy 0.20
+#![allow(deprecated)]
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
@@ -47,19 +34,12 @@ const DARK_INK: Color = Color::srgb(0.12, 0.08, 0.05);
 const FIELD_BG: Color = Color::srgba(0.07, 0.06, 0.05, 0.9);
 const GOOD: Color = Color::srgb(0.55, 0.78, 0.66);
 const PREVIEW_PX: usize = 400;
-/// The city map on screen, pixels a side (the 4 x 4 tiles are drawn at this size).
 const MAP_PX: f32 = 520.0;
-/// The box: the default map size, metres. The main game uses the middle `area_describer::DEFAULT_SIZE_M` of it.
 const BOX_M: f64 = crate::sandbox::DEFAULT_MAP_SIZE_M as f64;
-/// Metres the arrow keys move the box (Shift: the big step).
 const STEP_M: f64 = 50.0;
 const BIG_STEP_M: f64 = 200.0;
-/// Metres per degree of latitude (the spherical figure mapgen's projection uses).
 const M_PER_DEG: f64 = 111_195.0;
 
-// ---------------------------------------------------------------------------------------------
-// State
-// ---------------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Screen {
@@ -75,12 +55,9 @@ enum Field {
     LogPath,
 }
 
-/// What starting does with the box.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
-    /// Only your animal on the whole box (`--sandbox --bbox`).
     Sandbox,
-    /// The full game on the middle of the box (`--place latlon:`).
     Main,
 }
 
@@ -128,7 +105,6 @@ enum BuildMsg {
     Failed(String),
 }
 
-/// What the loading screen waits for.
 struct Launch {
     title: String,
     stages: Vec<String>,
@@ -140,11 +116,9 @@ struct Launch {
     map_hash: Option<u64>,
     preview: Option<Handle<Image>>,
     error: Option<String>,
-    /// What to run once the map is built.
     args: Vec<String>,
 }
 
-/// The city picked from the search: its name and middle, and the tiles of its map.
 struct City {
     name: String,
     lat: f64,
@@ -166,9 +140,7 @@ type TileMsg = (u64, usize, Result<Vec<u8>, String>);
 struct Menu {
     screen: Screen,
     city: Option<City>,
-    /// Middle of the box, degrees. Always inside the city view.
     box_at: (f64, f64),
-    /// Where inside the box a drag took hold, native map pixels from the box middle.
     grab: Option<(f64, f64)>,
     mode: Mode,
     seed: u64,
@@ -183,7 +155,6 @@ struct Menu {
     cache_dir: PathBuf,
     log_dir: PathBuf,
     logs: Vec<LogEntry>,
-    /// Bumped for every city pick so tiles of a city the player has left are ignored.
     city_gen: u64,
     tile_rx: Option<Rx<TileMsg>>,
     search_rx: Option<Rx<Result<(Vec<Hit>, bool), String>>>,
@@ -237,12 +208,10 @@ impl Menu {
         self.city.as_ref().map_or_else(|| "no city yet".into(), |c| c.name.clone())
     }
 
-    /// Anything still going on that a script (or a screenshot) should wait for.
     fn busy(&self) -> bool {
         self.searching || (self.screen == Screen::Start && self.city.as_ref().is_some_and(City::loading))
     }
 
-    /// The box as (south, west, north, east), degrees.
     fn bbox(&self) -> (f64, f64, f64, f64) {
         area_describer::square_bbox(self.box_at.0, self.box_at.1, BOX_M)
     }
@@ -250,10 +219,7 @@ impl Menu {
 
 pub fn run(settings: &Settings) -> ExitCode {
     let exit = App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window { title: "Urban Life".into(), ..default() }),
-            ..default()
-        }))
+        .add_plugins((crate::screen::plugins("Urban Life", settings), crate::screen::ScreenPlugin))
         .insert_resource(ClearColor(NIGHT))
         .insert_resource(Menu::new(settings))
         .insert_resource(settings.clone())
@@ -271,11 +237,6 @@ pub fn run(settings: &Settings) -> ExitCode {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Steps: what a person does, as text. The scripted check and the screenshot tour both run these.
-//   screen title|start|replays   search NAME   pick N   move EAST_M NORTH_M   key ArrowRight [COUNT]
-//   drag DX DY (screen pixels on the map)   animal NAME   mode sandbox|main   start
-// ---------------------------------------------------------------------------------------------
 
 fn exec_step(m: &mut Menu, step: &str, time: &Time, exit: &mut MessageWriter<AppExit>, keys: &mut MessageWriter<KeyboardInput>, window: Entity) -> Result<(), String> {
     let step = step.trim();
@@ -320,7 +281,7 @@ fn exec_step(m: &mut Menu, step: &str, time: &Time, exit: &mut MessageWriter<App
             let Some(c) = &m.city else { return Err("drag: no city picked".into()) };
             let size = c.view.size_px();
             let (bx, by) = c.view.px_of(m.box_at.0, m.box_at.1);
-            let k = size / MAP_PX as f64; // screen pixels -> native pixels
+            let k = size / MAP_PX as f64;
             pointer(m, bx / size, by / size, true);
             pointer(m, (bx + dx * k) / size, (by + dy * k) / size, false);
             m.grab = None;
@@ -357,7 +318,6 @@ struct ScriptRun {
     done: bool,
 }
 
-/// Run `--menu-script`: one step at a time, each once the previous one's work (search, tiles) is done.
 fn script(
     settings: Res<Settings>,
     time: Res<Time>,
@@ -375,7 +335,6 @@ fn script(
     let Ok(window) = windows.single() else { return };
     let now = time.elapsed_secs();
     if run.done {
-        // After the last step: a failed launch is the script's failure; a started one ends with the menu.
         if menu.launch.as_ref().is_some_and(|l| l.error.is_some()) {
             eprintln!("menu script: the launch failed: {}", menu.launch.as_ref().and_then(|l| l.error.clone()).unwrap_or_default());
             exit.write(AppExit::Error(std::num::NonZeroU8::new(1).unwrap()));
@@ -406,11 +365,7 @@ fn script(
     run.step_at = now;
 }
 
-// ---------------------------------------------------------------------------------------------
-// `--menu --screenshot DIR`: a picture of each screen, for checking the menu by eye
-// ---------------------------------------------------------------------------------------------
 
-/// (file name, steps run before the picture). Each step list continues from the state the last one left.
 const TOUR: &[(&str, &[&str])] = &[
     ("menu-title", &["screen title"]),
     ("menu-search", &["screen start", "search guelph"]),
@@ -502,11 +457,7 @@ fn tour(
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Words for the cards (pure, tested)
-// ---------------------------------------------------------------------------------------------
 
-/// "OpenLids" -> "open lids", "PetFood" -> "pet food".
 fn words(s: &str) -> String {
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
@@ -531,7 +482,6 @@ fn clock_12h(h: u32) -> String {
     }
 }
 
-/// "Out from 8 pm to 5 am - a night animal".
 fn active_phrase(start: u32, end: u32) -> String {
     let kind = if (5..=12).contains(&start) { "a day animal" } else { "a night animal" };
     format!("Out from {} to {} - {kind}", clock_12h(start), clock_12h(end))
@@ -542,7 +492,6 @@ fn list(items: impl IntoIterator<Item = String>) -> String {
     if v.is_empty() { "nothing in particular".into() } else { v.join(", ") }
 }
 
-/// "45 s" or "12 min" of play time.
 fn played(seconds: u64) -> String {
     if seconds < 90 { format!("{seconds} s") } else { format!("{} min", seconds / 60) }
 }
@@ -555,17 +504,14 @@ fn sim_species(def: &SpeciesDef) -> Option<Species> {
     Species::ALL.into_iter().find(|s| s.data_id() == def.id)
 }
 
-/// The roster individual with this name (any case).
-fn individual_named(name: &str) -> Option<traverse::Individual> {
-    traverse::roster().into_iter().find(|i| i.name.eq_ignore_ascii_case(name.trim()))
+fn individual_named(name: &str) -> Option<sim::motion::Individual> {
+    sim::motion::roster().into_iter().find(|i| i.name.eq_ignore_ascii_case(name.trim()))
 }
 
-/// The named roster individual who stands for `sp` in the menu: every playable species has exactly one.
-fn individual_of(sp: Species) -> Option<traverse::Individual> {
-    traverse::roster().into_iter().find(|i| i.species == sp.data_id())
+fn individual_of(sp: Species) -> Option<sim::motion::Individual> {
+    sim::motion::roster().into_iter().find(|i| i.species == sp.data_id())
 }
 
-/// The playable animals living in a region, in data-file order.
 fn eligible_species(region: &str) -> Vec<(Species, &'static SpeciesDef)> {
     species_db()
         .eligible(region)
@@ -586,9 +532,6 @@ fn clip(s: &str, n: usize) -> String {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Files and processes
-// ---------------------------------------------------------------------------------------------
 
 fn scan_logs(dir: &Path) -> Vec<LogEntry> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
@@ -605,7 +548,7 @@ fn log_entry(path: &Path) -> LogEntry {
     let mut e = LogEntry { path: path.to_path_buf(), species: "?".into(), seconds: 0, place: String::new(), problem: None };
     match std::fs::read_to_string(path) {
         Err(err) => e.problem = Some(err.to_string()),
-        Ok(text) => match sim::ActionLog::parse(&text) {
+        Ok(text) => match mechanics::ActionLog::parse(&text) {
             Err(err) => e.problem = Some(err.to_string()),
             Ok(log) => {
                 e.species = log.species.name().into();
@@ -630,7 +573,6 @@ fn image_from_rgba(w: usize, h: usize, rgba: Vec<u8>) -> Image {
     )
 }
 
-/// Render a map to a `PREVIEW_PX`-wide RGBA thumbnail (box filter).
 fn thumbnail(map: &sim::map::MapData) -> Thumb {
     let (w, h, px) = mapgen::png::render_rgba(map);
     let f = (w / PREVIEW_PX).max(1);
@@ -654,16 +596,11 @@ fn thumbnail(map: &sim::map::MapData) -> Thumb {
     Thumb { w: tw, h: th, rgba: out }
 }
 
-// ---------------------------------------------------------------------------------------------
-// The box: where it is, how it moves (pure helpers, tested)
-// ---------------------------------------------------------------------------------------------
 
-/// East and north of the city's middle, metres.
 fn offset_m(city: &City, at: (f64, f64)) -> (f64, f64) {
     ((at.1 - city.lon) * M_PER_DEG * city.lat.to_radians().cos(), (at.0 - city.lat) * M_PER_DEG)
 }
 
-/// "centred on the middle of Guelph" or "320 m east and 40 m north of the middle of Guelph".
 fn offset_phrase(city: &City, at: (f64, f64)) -> String {
     let (e, n) = offset_m(city, at);
     let part = |v: f64, pos: &str, neg: &str| (v.abs() >= 5.0).then(|| format!("{:.0} m {}", v.abs(), if v >= 0.0 { pos } else { neg }));
@@ -676,7 +613,6 @@ fn offset_phrase(city: &City, at: (f64, f64)) -> String {
     }
 }
 
-/// Move the box by metres (east, north), keeping it inside the city map.
 fn move_box_m(m: &mut Menu, east: f64, north: f64) {
     let Some(c) = &m.city else { return };
     let (lat, lon) = m.box_at;
@@ -684,8 +620,6 @@ fn move_box_m(m: &mut Menu, east: f64, north: f64) {
     m.box_at = c.view.clamp_centre(nlat, nlon, BOX_M);
 }
 
-/// The pointer is at (`fx`, `fy`) as fractions of the map. A press takes hold of the box (keeping the spot
-/// inside it, or jumping its middle to the pointer when pressed outside); moving then drags it.
 fn pointer(m: &mut Menu, fx: f64, fy: f64, press: bool) {
     let Some(c) = &m.city else { return };
     let size = c.view.size_px();
@@ -700,7 +634,6 @@ fn pointer(m: &mut Menu, fx: f64, fy: f64, press: bool) {
     m.box_at = c.view.clamp_centre(lat, lon, BOX_M);
 }
 
-/// (left, top, side) on screen in pixels of the box (`size_m` a side) over the map.
 fn box_rect(m: &Menu, size_m: f64) -> Option<(f32, f32, f32)> {
     let c = m.city.as_ref()?;
     let k = MAP_PX as f64 / c.view.size_px();
@@ -747,7 +680,6 @@ fn place_box<F: bevy::ecs::query::QueryFilter>(q: &mut Query<&mut Node, F>, r: O
     }
 }
 
-/// Keep the drawn box and its caption in step with `box_at` without rebuilding the screen.
 fn update_box(
     menu: Res<Menu>,
     mut outer: Query<&mut Node, (With<BoxMarker>, Without<InnerMarker>)>,
@@ -769,9 +701,6 @@ fn update_box(
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Input
-// ---------------------------------------------------------------------------------------------
 
 fn focused_text(m: &mut Menu) -> Option<&mut String> {
     match m.focus? {
@@ -962,7 +891,6 @@ fn apply(m: &mut Menu, a: Action, time: &Time, exit: &mut MessageWriter<AppExit>
     }
 }
 
-/// Make a search hit the current city: lay out its map, put the box in the middle and start loading the tiles.
 fn pick_city(m: &mut Menu, h: &Hit) {
     let view = View::city(h.lat, h.lon);
     let city = City { name: clip(&h.name, 70), lat: h.lat, lon: h.lon, view, tiles: vec![None; view.tiles().len()], failed: None };
@@ -989,9 +917,6 @@ fn pick_city(m: &mut Menu, h: &Hit) {
     m.tile_rx = Some(Mutex::new(rx));
 }
 
-// ---------------------------------------------------------------------------------------------
-// Background work: search, tiles, build and launch
-// ---------------------------------------------------------------------------------------------
 
 fn collect_tiles(mut menu: ResMut<Menu>, mut images: ResMut<Assets<Image>>) {
     let mut got = Vec::new();
@@ -1068,8 +993,11 @@ fn start_run(m: &mut Menu) {
                     "--animal".into(),
                     individual_of(species).map_or_else(|| species.name().to_string(), |i| i.name),
                 ],
-                Box::new(move || place::in_box(bbox, mapgen::DEFAULT_SEED, &cache)),
-                "Reading the OpenStreetMap data for the box (kept on this machine; the first time may need a minute online)...",
+                Box::new(move || {
+                    place::describe_if_new(place::box_square(bbox)?, &cache)?;
+                    place::in_box(bbox, mapgen::DEFAULT_SEED)
+                }),
+                "Describing the place (only the first time a place is picked; it can take a few minutes online)...",
             )
         }
         Mode::Main => {
@@ -1087,8 +1015,12 @@ fn start_run(m: &mut Menu) {
                     "--log".into(),
                     m.log_dir.join(format!("session-{secs}.log")).to_string_lossy().into_owned(),
                 ],
-                Box::new(move || place.build(seed, &cache).map_err(|e| e.to_string())),
-                "Reading the OpenStreetMap data for the box (kept on this machine; the first time may need a minute online)...",
+                Box::new(move || {
+                    let (lat, lon) = place.coordinates().ok_or("the place has no coordinates")?;
+                    place::describe_if_new(area::store::Key::new(lat, lon, area_describer::DEFAULT_SIZE_M), &cache)?;
+                    place.build(seed)
+                }),
+                "Describing the place (only the first time a place is picked; it can take a few minutes online)...",
             )
         }
     };
@@ -1190,7 +1122,6 @@ fn drive_launch(mut menu: ResMut<Menu>, settings: Res<Settings>, mut images: Res
         return;
     }
     let mut changed = false;
-    // Map build progress.
     let mut msgs = Vec::new();
     if let Some(rx) = &l.build {
         while let Some(msg) = poll(rx) {
@@ -1218,7 +1149,6 @@ fn drive_launch(mut menu: ResMut<Menu>, settings: Res<Settings>, mut images: Res
             }
         }
     }
-    // Replays have no build step here: the game window rebuilds the map itself.
     if l.build.is_none() && l.child.is_none() && l.error.is_none() && l.map_hash.is_none() && l.args.first().is_some_and(|a| a == "--replay") {
         if let Err(e) = spawn_game(&settings, l) {
             l.error = Some(e);
@@ -1245,9 +1175,6 @@ fn drive_launch(mut menu: ResMut<Menu>, settings: Res<Settings>, mut images: Res
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Drawing
-// ---------------------------------------------------------------------------------------------
 
 #[derive(Component)]
 struct MenuRoot;
@@ -1269,7 +1196,6 @@ fn root_node() -> Node {
 
 fn rebuild(mut commands: Commands, mut menu: ResMut<Menu>, roots: Query<Entity, With<MenuRoot>>, time: Res<Time>, mut dots: Query<&mut Text, With<LoadingDots>>) {
     if menu.screen == Screen::Loading && !menu.dirty {
-        // keep the "working" dots moving without rebuilding the screen
         let n = (time.elapsed_secs() * 2.0) as usize % 4;
         for mut t in &mut dots {
             t.0 = ".".repeat(n);
@@ -1289,7 +1215,6 @@ fn rebuild(mut commands: Commands, mut menu: ResMut<Menu>, roots: Query<Entity, 
         Screen::Replays => replays_screen(root, m),
         Screen::Loading => loading_screen(root, m),
     });
-    // Attribution on every screen (ODbL).
     commands.spawn((
         MenuRoot,
         Node { position_type: PositionType::Absolute, bottom: Val::Px(8.0), width: Val::Percent(100.0), justify_content: JustifyContent::Center, ..default() },
@@ -1365,10 +1290,8 @@ fn status_line(p: &mut Kids, m: &Menu) {
     }
 }
 
-// ----- title -----
 
 fn title_screen(root: &mut Kids) {
-    // Night skyline behind everything: moon, dark houses with warm windows, a sodium streetlamp.
     root.spawn((
         Node { position_type: PositionType::Absolute, right: Val::Px(150.0), top: Val::Px(60.0), width: Val::Px(84.0), height: Val::Px(84.0), border_radius: BorderRadius::MAX, ..default() },
         BackgroundColor(Color::srgb(0.86, 0.86, 0.78)),
@@ -1422,7 +1345,6 @@ fn title_screen(root: &mut Kids) {
     });
 }
 
-// ----- start: city, map and box, animal, mode -----
 
 fn map_panel(p: &mut Kids, m: &Menu) {
     p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), ..default() }).with_children(|left| {
@@ -1495,7 +1417,6 @@ fn start_screen(root: &mut Kids, m: &Menu) {
     root.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(24.0), align_items: AlignItems::FlexStart, ..default() }).with_children(|cols| {
         map_panel(cols, m);
         cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(7.0), width: Val::Px(590.0), ..default() }).with_children(|right| {
-            // 1. the city
             right.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), align_items: AlignItems::FlexEnd, ..default() }).with_children(|r| {
                 field(r, m, Field::Search, "City", &m.search, "e.g. Guelph", 440.0);
                 button(r, if m.searching { "Searching..." } else { "Search" }, Action::Search, false, !m.searching);
@@ -1515,7 +1436,6 @@ fn start_screen(root: &mut Kids, m: &Menu) {
                         b.spawn((Text::new(clip(&h.name, 66)), text(SMALL_SIZE - 1.0, INK)));
                     });
             }
-            // 2. the box
             right.spawn((note_panel(590.0), BackgroundColor(PANEL_BG), panel_border())).with_children(|n| match &m.city {
                 None => {
                     n.spawn((Text::new("Pick a city from the list."), text(TEXT_SIZE, INK_DIM)));
@@ -1526,7 +1446,6 @@ fn start_screen(root: &mut Kids, m: &Menu) {
                     n.spawn((Text::new("Drag the box on the map, or press the arrow keys (Shift: bigger steps)."), text(SMALL_SIZE - 1.0, INK_DIM)));
                 }
             });
-            // 3. the animal
             if let Some(region) = m.region() {
                 let elig = eligible_species(region);
                 right.spawn((Text::new(format!("You are ({} live around here)", short_region(&region_name(region)))), text(SMALL_SIZE - 1.0, INK_DIM)));
@@ -1555,7 +1474,6 @@ fn start_screen(root: &mut Kids, m: &Menu) {
                     ));
                 }
             }
-            // 4. the mode
             right.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), ..default() }).with_children(|row| {
                 mode_card(row, Mode::Sandbox, m.mode == Mode::Sandbox, "Sandbox", "Only you, on the whole 800 m box. Wander and look.");
                 mode_card(row, Mode::Main, m.mode == Mode::Main, "Main game", "The full game on the middle 600 m (white square).");
@@ -1568,7 +1486,6 @@ fn start_screen(root: &mut Kids, m: &Menu) {
     });
 }
 
-// ----- replays -----
 
 fn replays_screen(root: &mut Kids, m: &Menu) {
     heading(root, "Replay a saved run", &format!("Action logs found in {} (newest first). The replay re-simulates every tick and checks it against the recording.", m.log_dir.display()));
@@ -1607,7 +1524,6 @@ fn replays_screen(root: &mut Kids, m: &Menu) {
     });
 }
 
-// ----- loading -----
 
 fn loading_screen(root: &mut Kids, m: &Menu) {
     let Some(l) = &m.launch else { return };
@@ -1642,4 +1558,3 @@ fn loading_screen(root: &mut Kids, m: &Menu) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------

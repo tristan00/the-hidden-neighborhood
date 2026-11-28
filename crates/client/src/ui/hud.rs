@@ -1,13 +1,7 @@
-//! HUD shell: clock, needs bars, alert indicator, current gait, the sleep prompt outside active
-//! hours, and key hints. Feature UIs extend it without editing this file:
-//!
-//! * `HudStatus` marks the top-right status panel; spawn extra rows as its children
-//!   (`.after(HudSet::Spawn)` in `Startup`).
-//! * `need_bar(parent, label, colour, read)` adds a needs bar; `read(&Session)` gives 0..1 (1 = fine).
-//! * Anything on the HUD should carry `GlobalZIndex(HUD_Z)` so it stays above the overhead view.
 
 use bevy::prelude::*;
-use sim::{EventKind, Gait};
+use sim::{Gait};
+use mechanics::{EventKind};
 
 use super::overhead::HUD_Z;
 use super::style::*;
@@ -25,17 +19,14 @@ impl Plugin for HudPlugin {
     }
 }
 
-/// Feature UIs that add rows to the shell order their `Startup` system after this.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HudSet {
     Spawn,
 }
 
-/// The top-right status panel (needs bars, alert indicator). Add rows as children.
 #[derive(Component)]
 pub struct HudStatus;
 
-/// A needs-bar fill: its width follows `read(session)`, 0..1 where 1 is fine.
 #[derive(Component)]
 pub struct NeedFill {
     pub read: fn(&Session) -> f32,
@@ -49,7 +40,6 @@ struct AlertText;
 
 const BAR_W: f32 = 150.0;
 
-/// One labelled needs bar. Below a quarter it turns to the warning colour.
 pub fn need_bar(parent: &mut ChildSpawnerCommands, label: &str, colour: Color, read: fn(&Session) -> f32) {
     parent
         .spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(8.0), ..default() })
@@ -85,8 +75,8 @@ fn spawn_hud(mut commands: Commands, session: Res<Session>) {
             HudStatus,
         ))
         .with_children(|p| {
-            need_bar(p, "Fed", Color::srgb(0.85, 0.62, 0.30), |s| 1.0 - s.sim().world().modules.survival.hunger);
-            need_bar(p, "Energy", Color::srgb(0.55, 0.78, 0.66), |s| s.sim().world().modules.survival.stamina);
+            need_bar(p, "Fed", Color::srgb(0.85, 0.62, 0.30), |s| 1.0 - s.sim().modules.survival.hunger);
+            need_bar(p, "Energy", Color::srgb(0.55, 0.78, 0.66), |s| s.sim().modules.survival.stamina);
             p.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: Val::Px(8.0), ..default() })
                 .with_children(|row| {
                     row.spawn((Node { width: Val::Px(52.0), ..default() }, Text::new("Alert"), text(SMALL_SIZE, INK_DIM)));
@@ -180,8 +170,7 @@ fn update_hud(
         };
     }
 
-    // Announce each "slept through the day" journal entry once.
-    for e in w.shared.journal.iter().skip(*seen) {
+    for e in session.sim().journal().iter().skip(*seen) {
         if let EventKind::DefenceAdded { household, place, defence } = &e.kind {
             *toast = Some((
                 format!("{} remembers the {}: they put up {}.", super::changes::household_name(*household), place.label(), defence.label()),
@@ -196,7 +185,7 @@ fn update_hud(
             time.elapsed_secs() + 5.0,
         ));
     }
-    *seen = w.shared.journal.len();
+    *seen = session.sim().journal().len();
 
     let msg = if !session.is_active_hours() {
         Some("The sun is up and you should be asleep.\nPress Enter to curl up until dusk.".to_string())
@@ -226,8 +215,6 @@ fn update_needs(session: Res<Session>, mut fills: Query<(&mut Node, &mut Backgro
     }
 }
 
-/// The lamp shows the highest alert among people you have seen lately (what you know), so it
-/// is the same in the street and in the overhead view.
 fn update_alert(
     session: Res<Session>,
     knowledge: Res<Knowledge>,

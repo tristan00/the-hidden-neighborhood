@@ -1,7 +1,3 @@
-//! Aerial photos outside NAIP: national, state and city orthophoto services asked for the map square in EPSG:4326
-//! (the server reprojects, so the photo lands on the map grid like the NAIP crop does), as JPEG. A provider with a
-//! colour-infrared layer also gives the near-infrared band (the red channel of a CIR image), which the detector uses
-//! for vegetation; without it the detector falls back to colour.
 
 use crate::aerial::Aerial;
 use crate::net;
@@ -9,34 +5,34 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Request {
-    /// OGC WMS 1.3.0 `GetMap`, EPSG:4326 (lat,lon axis order), JPEG.
     Wms13 { url: &'static str, layer: &'static str },
-    /// ArcGIS MapServer `export` or ImageServer `exportImage` (bboxSR/imageSR 4326, JPEG), asked for pixels square in
-    /// degrees and resampled onto the map square; `extra` is appended (`&bandIds=3,0,1`, `&layers=show:4`).
     ArcGis { url: &'static str, image_server: bool, extra: &'static str },
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Provider {
     pub name: &'static str,
-    /// (south, west, north, east) it can cover; outside its real coverage the service returns blank or an error.
     pub covers: (f64, f64, f64, f64),
     pub rgb: Request,
-    /// Colour-infrared image (NIR, red, green as RGB), if the service has one.
     pub cir: Option<Request>,
-    /// Native ground resolution, metres per pixel.
     pub m_per_px: f64,
-    /// Largest image side the service returns, pixels.
     pub max_px: usize,
-    /// Acquisition year or range, for the attribution and the report.
     pub date: &'static str,
     pub attribution: &'static str,
 }
 
-/// Orthophoto services, most specific first (see `docs/sources.md`).
 pub const PROVIDERS: &[Provider] = &[
     Provider {
-        // The flight year per 1 km tile is read from the metadata layer (`swiss::photo_year`).
+        name: "Bavaria DOP20 (LDBV)",
+        covers: (47.27, 8.97, 50.57, 13.84),
+        rgb: Request::Wms13 { url: "https://geoservices.bayern.de/od/wms/dop/v1/dop20", layer: "by_dop20c" },
+        cir: Some(Request::Wms13 { url: "https://geoservices.bayern.de/od/wms/dop/v1/dop20", layer: "by_dop20cir" }),
+        m_per_px: 0.2,
+        max_px: 6000,
+        date: "latest",
+        attribution: "DOP20, Bayerische Vermessungsverwaltung (CC BY 4.0)",
+    },
+    Provider {
         name: "SWISSIMAGE 10 cm (swisstopo)",
         covers: (45.8, 5.9, 47.85, 10.5),
         rgb: Request::Wms13 { url: "https://wms.geo.admin.ch/", layer: "ch.swisstopo.swissimage" },
@@ -47,7 +43,6 @@ pub const PROVIDERS: &[Provider] = &[
         attribution: "SWISSIMAGE 10 cm, swisstopo (Open Government Data)",
     },
     Provider {
-        // The flight date per tile is read from the `nw_dop_utm_info` layer (`de::photo_date`).
         name: "NRW DOP10 (Geobasis NRW)",
         covers: (50.32, 5.86, 52.53, 9.46),
         rgb: Request::Wms13 { url: "https://www.wms.nrw.de/geobasis/wms_nw_dop", layer: "nw_dop_rgb" },
@@ -73,7 +68,6 @@ pub const PROVIDERS: &[Provider] = &[
         rgb: Request::Wms13 { url: "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0", layer: "Actueel_orthoHR" },
         cir: Some(Request::Wms13 { url: "https://service.pdok.nl/hwh/luchtfotocir/wms/v1_0", layer: "Actueel_orthoHRIR" }),
         m_per_px: 0.08,
-        // "image size too large" above about 2000 px.
         max_px: 2000,
         date: "latest",
         attribution: "Luchtfoto, Beeldmateriaal Nederland via PDOK (CC BY 4.0)",
@@ -96,7 +90,6 @@ pub const PROVIDERS: &[Provider] = &[
             image_server: true,
             extra: "&bandIds=0,1,2",
         },
-        // Band 4 is near-infrared: NIR, red, green as a colour-infrared image.
         cir: Some(Request::ArcGis {
             url: "https://ws.geoservices.lrc.gov.on.ca/arcgis5/rest/services/AerialImagery/GEO_Imagery_Data_Service_2023to2027/ImageServer",
             image_server: true,
@@ -137,7 +130,6 @@ pub const PROVIDERS: &[Provider] = &[
         },
         cir: None,
         m_per_px: 0.1,
-        // The service returns at most 2048 rows.
         max_px: 2048,
         date: "2022",
         attribution: "Includes material (c) State of Queensland (CC BY 4.0)",
@@ -148,7 +140,6 @@ pub fn providers_for(lat: f64, lon: f64) -> Vec<&'static Provider> {
     PROVIDERS
         .iter()
         .filter(|p| p.covers.0 <= lat && lat <= p.covers.2 && p.covers.1 <= lon && lon <= p.covers.3)
-        // IGN's box takes in Switzerland, where it answers blank.
         .filter(|p| !(crate::swiss::covers(lat, lon) && request_url(&p.rgb).contains("geopf.fr")))
         .filter(|p| !p.name.starts_with("PDOK") || crate::borders::in_netherlands(lat, lon))
         .collect()
@@ -194,15 +185,10 @@ fn get_jpeg(p: &Provider, which: &str, r: &Request, bbox: (f64, f64, f64, f64), 
     Ok(b)
 }
 
-/// The photo of the square from `p` (with near-infrared when the provider has a CIR layer).
-/// Largest photo side the detector is given, pixels (0.2 m over 800 m).
 pub const MAX_SIDE_PX: usize = 4000;
 
 pub fn fetch(p: &Provider, bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Path) -> Result<Aerial, String> {
-    // The whole square at the provider's resolution (capped), in n x n tiles no bigger than the service allows.
     let total = ((size / p.m_per_px).round() as usize).clamp(64, MAX_SIDE_PX);
-    // An ArcGIS tile is asked for wider than tall (pixels square in degrees): its wider side must fit the cap too, or
-    // the server shrinks it and the extent no longer matches (NSW: 4811 px asked, 4096 allowed).
     let (s0, w0, n0, e0) = bbox;
     let widen = match p.rgb {
         Request::ArcGis { .. } => ((e0 - w0) / (n0 - s0)).max(1.0),
@@ -217,7 +203,6 @@ pub fn fetch(p: &Provider, bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Pa
     let mut have_nir = p.cir.is_some();
     for tr in 0..n {
         for tc in 0..n {
-            // Tile (tr, tc): row 0 is the north edge.
             let tb = (
                 nn - (nn - s) * (tr + 1) as f64 / n as f64,
                 w + (e - w) * tc as f64 / n as f64,
@@ -226,13 +211,11 @@ pub fn fetch(p: &Provider, bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Pa
             );
             let bytes = get_jpeg(p, "rgb", &p.rgb, tb, t, cache_dir)?;
             let (iw, ih, px) = crate::aerial::decode(&bytes, 3)?;
-            // Onto the tile's square grid (an ArcGIS answer is wider than tall in pixels; see `degree_width`).
             let sq = resample(&px, iw, ih, 3, t);
             let ir = if have_nir {
                 match p.cir.as_ref().map(|r| get_jpeg(p, "cir", r, tb, t, cache_dir)) {
                     Some(Ok(b)) => {
                         let (cw, chh, c) = crate::aerial::decode(&b, 3)?;
-                        // A CIR image's red channel is the near-infrared band.
                         let red: Vec<u8> = c.chunks_exact(3).map(|q| q[0]).collect();
                         Some(resample(&red, cw, chh, 1, t))
                     }
@@ -259,7 +242,6 @@ pub fn fetch(p: &Provider, bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Pa
         nir.iter_mut().for_each(|v| *v = 0);
     }
     let a = Aerial { w: side, h: side, size, rgb, nir, date: p.date.into(), items: p.name.into() };
-    // A blank answer (outside the service's real coverage) is a uniform image.
     let lum: Vec<u8> = a.rgb.chunks_exact(3).map(|c| ((c[0] as u16 + c[1] as u16 + c[2] as u16) / 3) as u8).collect();
     let mean = lum.iter().map(|&v| v as f64).sum::<f64>() / lum.len().max(1) as f64;
     let var = lum.iter().map(|&v| (v as f64 - mean).powi(2)).sum::<f64>() / lum.len().max(1) as f64;
@@ -269,7 +251,6 @@ pub fn fetch(p: &Provider, bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Pa
     Ok(a)
 }
 
-/// Bilinear resample of a `w x h` image with `ch` channels onto `side x side`.
 pub fn resample(src: &[u8], w: usize, h: usize, ch: usize, side: usize) -> Vec<u8> {
     if (w, h) == (side, side) {
         return src.to_vec();
@@ -294,7 +275,6 @@ pub fn resample(src: &[u8], w: usize, h: usize, ch: usize, side: usize) -> Vec<u
     out
 }
 
-/// The first provider covering the place that returns a real photo.
 pub fn fetch_any(lat: f64, lon: f64, bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Path) -> Result<(Aerial, &'static Provider), String> {
     let ps = providers_for(lat, lon);
     if ps.is_empty() {

@@ -1,23 +1,20 @@
-//! Procedural low-poly creatures: every species in `assets/data/species.ron`, plus people and
-//! pets. Each model is a small hierarchy of smooth parts (ellipsoids for bodies and heads, tapered
-//! capsules for legs, arms, muzzles and tails) facing -Z, standing on y = 0, authored at "one unit
-//! long" (animals) or in metres (people) and scaled to the real size from the data. What tells
-//! species apart is in each one's spec: colours and markings, leg thickness, a hunched back, the
-//! muzzle's breadth, the ears and the tail. People are built one by one from their look number,
-//! age and height ([`person_model_id`]). `Rig` and `Locomotion` drive the walk cycle, tail sway and
-//! wing beat; a quadruped with traits gets the trait-driven gait (`engine::gait`).
 
 use std::sync::OnceLock;
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use bevy::prelude::*;
+use bevy::camera::visibility::DynamicSkinnedMeshBounds;
+use bevy::mesh::{skinning::{SkinnedMesh, SkinnedMeshInverseBindposes}, VertexAttributeValues};
+use bevy::asset::RenderAssetUsages;
+use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::engine::gait::{Gait, LegGeom, Pose, Skeleton};
 
 use sim::species::SpeciesDb;
 
 use crate::engine::{MatRole, StyleRole};
-use crate::geom::{rgb, Geo};
+use crate::geom::{rgb, Geo, Ring};
 
 type Rgb = (u8, u8, u8);
 
@@ -28,6 +25,7 @@ enum Ear {
     Floppy,
     Tiny,
     Big,
+    Oval,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,8 +35,8 @@ enum Tail {
     Rope,
     Stub,
     Curl,
+    Coil,
     Raised,
-    /// A cat's: up from the rump and hooked forward at the tip.
     Cat,
 }
 
@@ -50,22 +48,15 @@ enum Mark {
     Socks,
     WhiteFace,
     Spines,
-    Bib,
     Eyepatch,
     Saddle,
-    /// A white chest and throat (red fox).
     WhiteChest,
-    /// A bare pink nose (rats).
     PinkNose,
-    /// Dark bands across the back and flanks (tabby cats).
     Tabby,
-    /// The head in the accent colour (a Jack Russell's tan head on a white dog).
     AccentHead,
-    /// Coloured irises round the pupils (cats).
     CatEyes,
 }
 
-/// A four-legged mammal.
 #[derive(Clone, Debug, PartialEq)]
 struct Quad {
     fur: Rgb,
@@ -74,10 +65,8 @@ struct Quad {
     leg_c: Rgb,
     tail_c: Rgb,
     tail_tip: Rgb,
-    /// Torso width, height and length.
     body: (f32, f32, f32),
     leg: f32,
-    /// Head width, height, length.
     head: (f32, f32, f32),
     snout: f32,
     ear: Ear,
@@ -86,15 +75,12 @@ struct Quad {
     tail_len: f32,
     tail_w: f32,
     marks: &'static [Mark],
-    /// Leg thickness multiplier (a badger's stout legs, a cat's fine ones).
     leg_w: f32,
-    /// How far the hindquarters rise above the shoulders (a raccoon's hunched walk; 0 for a level back).
     hunch: f32,
-    /// Muzzle breadth multiplier (a labrador's broad muzzle, a rat's fine one).
     muzzle: f32,
+    eye: f32,
 }
 
-/// A bird, standing on two legs.
 #[derive(Clone, Debug, PartialEq)]
 struct Bird {
     body: Rgb,
@@ -105,14 +91,12 @@ struct Bird {
     tail: Rgb,
     leg: Rgb,
     wing_tip: Rgb,
-    /// Torso width, height, length.
     torso: (f32, f32, f32),
     leg_len: f32,
     neck: f32,
     head_r: f32,
     beak_len: f32,
     beak_h: f32,
-    /// Ibis-style down-curved bill.
     curved: bool,
     tail_len: f32,
     tail_w: f32,
@@ -120,6 +104,10 @@ struct Bird {
     patch: Option<Rgb>,
     bib: Option<Rgb>,
     shoulder: Option<Rgb>,
+    nape: Option<Rgb>,
+    bill_mark: Option<Rgb>,
+    bars: Option<Rgb>,
+    tail_tip: Rgb,
     bare_head: bool,
 }
 
@@ -128,7 +116,6 @@ enum Hair {
     Short,
     Long,
     Cap,
-    /// Close-cropped.
     Crop,
     Bald,
     Ponytail,
@@ -136,7 +123,6 @@ enum Hair {
     Curly,
 }
 
-/// What a person wears below the waist.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Bottoms {
     Trousers,
@@ -152,14 +138,9 @@ struct Person {
     top: Rgb,
     bottom: Rgb,
     shoes: Rgb,
-    /// Height in metres.
     height: f32,
-    /// Head size relative to an adult's.
     head: f32,
-    /// Torso width multiplier.
     build: f32,
-    /// A belly (0 none .. 1 round), an older person's stoop (0 .. 1), a beard, glasses, a jacket over the top, what is
-    /// worn below, long sleeves.
     belly: f32,
     stoop: f32,
     beard: Option<Rgb>,
@@ -176,7 +157,6 @@ enum Spec {
     Person(Person),
 }
 
-/// People you can meet in a neighbourhood.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Human {
     Resident,
@@ -197,7 +177,6 @@ impl Human {
     }
 }
 
-/// Pets that live with the humans.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pet {
     Labrador,
@@ -220,37 +199,25 @@ impl Pet {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ModelKind<'a> {
-    /// A species by its id in `species.ron`.
     Species(&'a str),
     Human(Human),
-    /// One particular person: built from their look number, age and height (`person:<look>:<age>:<height cm>`), so
-    /// no two neighbours are the same figure.
     Person { look: u32, age: u8, height_cm: u16 },
     Pet(Pet),
-    /// A named individual: the species' model with its body proportions changed by [`Build`].
     Built(&'a str, Build),
 }
 
-/// How one individual's proportions differ from its species' standard model. A pure function of its traits
-/// (see [`Build::of`]); the overall size comes from the length the model is spawned at.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Build {
-    /// Torso width and height multiplier: grows with body condition (1.0 at the ideal score of 5).
     pub girth: f32,
-    /// Leg length multiplier: young animals are leggy.
     pub leg: f32,
-    /// Head size multiplier: young animals have big heads.
     pub head: f32,
-    /// Torso length multiplier.
     pub torso: f32,
 }
 
 impl Build {
 
-    /// `bcs` is the body-condition score 1..=9 (5 ideal); `youth` is 1 for a juvenile, 0 for an adult or old animal.
     pub fn of(bcs: u8, youth: f32) -> Build {
         let cond = bcs.clamp(1, 9) as f32 - 5.0;
-        // Fat shows more than thin does: a score of 8 is a round animal, a score of 2 a lean one.
         let girth = if cond >= 0.0 { 1.0 + 0.14 * cond } else { 1.0 + 0.06 * cond };
         let youth = youth.clamp(0.0, 1.0);
         Build { girth, leg: 1.0 + 0.7 * youth, head: 1.0 + 0.25 * youth, torso: (1.0 + 0.45 * (girth - 1.0)) * (1.0 - 0.1 * youth) }
@@ -265,9 +232,6 @@ fn build_quad_spec(mut q: Quad, b: Build) -> Quad {
     q.ear_size *= b.head;
     q
 }
-
-/// The species table's leg lengths were stubby: a gait needs legs to bend, so every quadruped's are this much longer.
-const LEG_GAIN: f32 = 1.45;
 
 const NONE: &[Mark] = &[];
 
@@ -294,9 +258,8 @@ fn quad(
         tail_c,
         tail_tip,
         body,
-        leg: leg * LEG_GAIN,
-        // Big head, big ears: cute reads from the face.
-        head: (head.0 * 1.22, head.1 * 1.22, head.2 * 1.12),
+        leg: leg * 1.12,
+        head: (head.0 * 1.12, head.1 * 1.08, head.2 * 1.08),
         snout,
         ear: ear.0,
         ear_size: ear.1 * 1.15,
@@ -307,6 +270,7 @@ fn quad(
         leg_w: 1.0,
         hunch: 0.0,
         muzzle: 1.0,
+        eye: 1.0,
     }
 }
 
@@ -344,6 +308,10 @@ fn bird(
         patch: None,
         bib: None,
         shoulder: None,
+        nape: None,
+        bill_mark: None,
+        bars: None,
+        tail_tip: tail.0,
         bare_head: false,
     }
 }
@@ -354,14 +322,13 @@ fn spec_for_species(id: &str) -> Option<Spec> {
     match id {
         "raccoon" => {
             let mut s = quad(
-                (124, 120, 112), (204, 196, 182), (34, 28, 36), (234, 230, 226), (34, 28, 36),
-                (0.36, 0.34, 0.68), 0.15, (0.28, 0.25, 0.26), 0.1, (Ear::Round, 0.07),
-                (Tail::Ringed, 0.5, 0.16), &[Mark::Mask],
+                (116, 113, 104), (154, 148, 134), (22, 23, 25), (184, 173, 150), (28, 27, 26),
+                (0.32, 0.28, 0.72), 0.21, (0.31, 0.21, 0.25), 0.11, (Ear::Round, 0.12),
+                (Tail::Ringed, 0.58, 0.18), &[Mark::Mask],
             );
-            // The hunched walk: hindquarters above the shoulders; dark hands and feet.
-            s.hunch = 0.45;
-            s.leg_c = (70, 64, 62);
-            s.leg_w = 1.1;
+            s.hunch = 0.75;
+            s.leg_c = (56, 50, 50);
+            s.leg_w = 0.85;
             q(s)
         }
         "red_fox" => {
@@ -370,7 +337,8 @@ fn spec_for_species(id: &str) -> Option<Spec> {
                 (0.26, 0.28, 0.7), 0.3, (0.22, 0.2, 0.22), 0.17, (Ear::Point, 0.14),
                 (Tail::Bushy, 0.55, 0.18), &[Mark::Socks, Mark::WhiteChest],
             );
-            s.leg_c = (206, 106, 40);
+            s.leg_c = (52, 34, 28);
+            s.leg_w = 0.7;
             q(s)
         }
         "brown_rat" => {
@@ -381,44 +349,54 @@ fn spec_for_species(id: &str) -> Option<Spec> {
             );
             s.hunch = 0.25;
             s.muzzle = 0.8;
+            s.leg_c = (194, 138, 132);
             q(s)
         }
         "virginia_opossum" => {
             let mut s = quad(
-                (156, 152, 144), (226, 222, 212), (44, 40, 44), (214, 164, 164), (214, 164, 164),
-                (0.34, 0.3, 0.66), 0.1, (0.2, 0.19, 0.3), 0.2, (Ear::Round, 0.09),
+                (156, 152, 144), (226, 222, 212), (44, 40, 44), (60, 54, 58), (226, 186, 184),
+                (0.34, 0.3, 0.66), 0.13, (0.2, 0.19, 0.3), 0.2, (Ear::Round, 0.09),
                 (Tail::Rope, 0.6, 0.06), &[Mark::WhiteFace],
             );
-            // Dark legs under a grizzled coat, a long fine snout, a scruffy hunch.
             s.leg_c = (52, 48, 52);
             s.hunch = 0.3;
             s.muzzle = 0.85;
             q(s)
         }
-        "brushtail_possum" => q(quad(
-            (154, 144, 130), (228, 216, 194), (60, 50, 46), (34, 30, 30), (22, 20, 20),
-            (0.3, 0.3, 0.64), 0.11, (0.2, 0.2, 0.2), 0.09, (Ear::Point, 0.15),
-            (Tail::Bushy, 0.7, 0.2), &[Mark::PinkNose],
-        )),
+        "brushtail_possum" => {
+            let mut s = quad(
+                (150, 146, 140), (228, 216, 194), (60, 50, 46), (64, 60, 60), (22, 20, 20),
+                (0.3, 0.3, 0.64), 0.11, (0.2, 0.2, 0.2), 0.09, (Ear::Oval, 0.1),
+                (Tail::Bushy, 0.7, 0.17), &[Mark::PinkNose],
+            );
+            s.eye = 1.6;
+            s.leg_c = (70, 64, 62);
+            q(s)
+        }
         "stone_marten" => {
-            // Long and low: a slender body on short legs, a long bushy tail held out behind.
             let mut s = quad(
                 (96, 68, 50), (242, 234, 218), (60, 42, 32), (84, 58, 42), (58, 40, 30),
-                (0.19, 0.19, 0.82), 0.085, (0.16, 0.16, 0.22), 0.09, (Ear::Round, 0.07),
-                (Tail::Bushy, 0.62, 0.13), &[Mark::Bib],
+                (0.19, 0.19, 0.82), 0.1, (0.16, 0.16, 0.22), 0.09, (Ear::Round, 0.08),
+                (Tail::Bushy, 0.62, 0.13), &[Mark::WhiteChest],
             );
             s.leg_c = (62, 44, 34);
             q(s)
         }
-        "grey_squirrel" => q(quad(
-            (140, 138, 134), (240, 236, 228), (60, 52, 46), (150, 148, 144), (200, 196, 190),
-            (0.22, 0.24, 0.54), 0.1, (0.18, 0.18, 0.18), 0.05, (Ear::Point, 0.07),
-            (Tail::Curl, 0.6, 0.3), &[Mark::Eyepatch],
-        )),
+        "grey_squirrel" => {
+            let mut s = quad(
+                (140, 136, 128), (240, 236, 228), (60, 52, 46), (150, 146, 140), (214, 210, 204),
+                (0.2, 0.24, 0.5), 0.1, (0.16, 0.16, 0.17), 0.04, (Ear::Oval, 0.07),
+                (Tail::Curl, 0.7, 0.32), &[Mark::Eyepatch],
+            );
+            s.leg_c = (150, 120, 92);
+            s.hunch = 0.55;
+            s.eye = 1.3;
+            q(s)
+        }
         "striped_skunk" => q(quad(
             (30, 30, 34), (30, 30, 34), (240, 240, 236), (32, 32, 36), (240, 240, 236),
             (0.3, 0.3, 0.66), 0.1, (0.18, 0.18, 0.22), 0.08, (Ear::Tiny, 0.04),
-            (Tail::Curl, 0.7, 0.22), &[Mark::Stripe],
+            (Tail::Curl, 0.55, 0.24), &[Mark::Stripe],
         )),
         "european_hedgehog" => q(quad(
             (112, 88, 68), (192, 164, 134), (84, 64, 50), (112, 88, 68), (112, 88, 68),
@@ -428,18 +406,23 @@ fn spec_for_species(id: &str) -> Option<Spec> {
         "eurasian_badger" => {
             let mut s = quad(
                 (134, 134, 138), (36, 36, 40), (30, 30, 34), (128, 128, 132), (200, 200, 204),
-                (0.38, 0.3, 0.7), 0.1, (0.2, 0.18, 0.3), 0.1, (Ear::Tiny, 0.05),
+                (0.39, 0.28, 0.72), 0.09, (0.18, 0.15, 0.34), 0.12, (Ear::Tiny, 0.05),
                 (Tail::Stub, 0.12, 0.1), &[Mark::FaceStripes],
             );
             s.leg_c = (36, 36, 40);
             s.leg_w = 1.5;
             q(s)
         }
-        "common_ringtail_possum" => q(quad(
-            (126, 102, 86), (228, 218, 204), (240, 236, 230), (116, 92, 78), (246, 244, 240),
-            (0.22, 0.24, 0.6), 0.08, (0.17, 0.17, 0.2), 0.06, (Ear::Round, 0.08),
-            (Tail::Rope, 0.7, 0.07), &[Mark::Eyepatch],
-        )),
+        "common_ringtail_possum" => {
+            let mut s = quad(
+                (120, 104, 94), (232, 222, 208), (240, 236, 230), (128, 90, 64), (246, 244, 240),
+                (0.22, 0.24, 0.6), 0.11, (0.17, 0.17, 0.2), 0.06, (Ear::Round, 0.09),
+                (Tail::Coil, 0.62, 0.1), &[Mark::Eyepatch],
+            );
+            s.leg_c = (156, 96, 62);
+            s.eye = 1.5;
+            q(s)
+        }
 
         "rock_pigeon" => {
             let mut s = bird(
@@ -448,6 +431,8 @@ fn spec_for_species(id: &str) -> Option<Spec> {
             );
             s.wing_tip = (58, 60, 68);
             s.bib = Some((92, 150, 132));
+            s.bars = Some((36, 36, 42));
+            s.tail_tip = (40, 42, 50);
             s.head_r = 0.085;
             b(s)
         }
@@ -474,8 +459,10 @@ fn spec_for_species(id: &str) -> Option<Spec> {
                 (0.3, 0.3, 0.5), 0.16, ((240, 240, 244), 0.16, 0.18),
             );
             s.wing_tip = (40, 42, 50);
-            s.patch = Some((220, 50, 44));
+            s.bill_mark = Some((220, 50, 44));
             s.leg_len = 0.16;
+            s.head_r = 0.09;
+            s.beak_h = 0.065;
             b(s)
         }
         "ring_billed_gull" => {
@@ -484,8 +471,10 @@ fn spec_for_species(id: &str) -> Option<Spec> {
                 (0.27, 0.27, 0.48), 0.12, ((240, 240, 244), 0.16, 0.18),
             );
             s.wing_tip = (36, 38, 46);
-            s.patch = Some((30, 30, 34));
+            s.bill_mark = Some((30, 30, 34));
             s.leg_len = 0.15;
+            s.head_r = 0.09;
+            s.beak_h = 0.06;
             b(s)
         }
         "silver_gull" => {
@@ -523,7 +512,8 @@ fn spec_for_species(id: &str) -> Option<Spec> {
                 (0.3, 0.3, 0.46), 0.15, ((246, 246, 248), 0.18, 0.18),
             );
             s.shoulder = Some((248, 248, 250));
-            s.bib = Some((246, 246, 248));
+            s.nape = Some((246, 246, 248));
+            s.tail_tip = (22, 22, 26);
             s.leg_len = 0.15;
             b(s)
         }
@@ -547,8 +537,8 @@ fn spec_for_species(id: &str) -> Option<Spec> {
                 (0.26, 0.26, 0.44), 0.1, ((50, 36, 32), 0.2, 0.16),
             );
             s.patch = Some((244, 206, 48));
-            s.wing_tip = (248, 248, 250);
-            s.shoulder = Some((248, 248, 250));
+            s.wing_tip = (40, 32, 30);
+            s.tail_tip = (240, 238, 234);
             b(s)
         }
         "sulphur_crested_cockatoo" => {
@@ -560,6 +550,7 @@ fn spec_for_species(id: &str) -> Option<Spec> {
             s.beak_h = 0.09;
             s.head_r = 0.11;
             s.wing_tip = (252, 226, 120);
+            s.tail_tip = (252, 226, 120);
             b(s)
         }
         "house_sparrow" => {
@@ -568,8 +559,9 @@ fn spec_for_species(id: &str) -> Option<Spec> {
                 (0.28, 0.28, 0.46), 0.06, ((112, 84, 62), 0.2, 0.14),
             );
             s.bib = Some((36, 32, 32));
-            s.patch = Some((156, 98, 62));
+            s.nape = Some((150, 90, 56));
             s.leg_len = 0.1;
+            s.head_r = 0.085;
             b(s)
         }
         "european_starling" => {
@@ -585,10 +577,7 @@ fn spec_for_species(id: &str) -> Option<Spec> {
     }
 }
 
-/// One person's look from their look number, age and height: a pure function, so a person looks the same every time.
-/// Skin tones span the real range; hair greys with age; clothes, hair styles, build, glasses and beards vary.
 fn person_for(look: u32, age: u8, height_m: f32) -> Person {
-    // A small hash stream from the look number.
     let mut x = look.wrapping_mul(0x9E37_79B1) ^ 0x85EB_CA6B;
     let mut next = move |n: u32| {
         x ^= x << 13;
@@ -606,7 +595,6 @@ fn person_for(look: u32, age: u8, height_m: f32) -> Person {
     let old = age >= 65;
     let skin = SKIN[next(SKIN.len() as u32) as usize];
     let mut hair = HAIR[next(HAIR.len() as u32) as usize];
-    // Grey from the fifties, white for some of the old.
     if age >= 50 {
         let g = ((age as f32 - 50.0) / 25.0).clamp(0.0, 1.0) * (0.4 + 0.6 * next(100) as f32 / 100.0);
         let grey = if old && next(3) == 0 { (232, 230, 226) } else { (168, 164, 160) };
@@ -657,7 +645,6 @@ fn person_for(look: u32, age: u8, height_m: f32) -> Person {
     }
 }
 
-/// The model id of one particular person.
 pub fn person_model_id(look: u32, age: u8, height_m: f32) -> String {
     format!("person:{look}:{age}:{}", (height_m * 100.0).round() as u32)
 }
@@ -694,7 +681,6 @@ fn spec_for_human(h: Human) -> Person {
 fn spec_for_pet(p: Pet) -> Quad {
     match p {
         Pet::Labrador => {
-            // A deep chest on sturdy legs, a broad head and muzzle, soft hanging ears, a thick otter tail.
             let mut s = quad(
                 (214, 170, 98), (234, 204, 150), (176, 128, 66), (214, 170, 98), (204, 160, 90),
                 (0.34, 0.4, 0.62), 0.24, (0.25, 0.24, 0.27), 0.13, (Ear::Floppy, 0.15),
@@ -705,7 +691,6 @@ fn spec_for_pet(p: Pet) -> Quad {
             s
         }
         Pet::Terrier => {
-            // A Jack Russell: white, a tan head and ears, a tan patch on the back, a short upright tail.
             let mut s = quad(
                 (236, 232, 224), (246, 244, 240), (172, 108, 56), (236, 232, 224), (236, 232, 224),
                 (0.28, 0.32, 0.58), 0.27, (0.21, 0.21, 0.24), 0.11, (Ear::Floppy, 0.09),
@@ -751,12 +736,10 @@ fn spec_for(kind: ModelKind) -> Option<Spec> {
     }
 }
 
-/// Whether this species id has a model. Every species in the data file must.
 pub fn species_has_model(id: &str) -> bool {
     spec_for_species(id).is_some()
 }
 
-/// How big the model is in the world, in metres of length (people: height).
 pub fn model_size_m(kind: ModelKind, species_length_cm: Option<f32>) -> f32 {
     match kind {
         ModelKind::Species(_) | ModelKind::Built(..) => species_length_cm.unwrap_or(50.0) / 100.0,
@@ -768,32 +751,23 @@ pub fn model_size_m(kind: ModelKind, species_length_cm: Option<f32>) -> f32 {
     }
 }
 
-/// Animation state; the owner of the creature updates it, `animate_creatures` poses the rig.
 #[derive(Component, Default)]
 pub struct Locomotion {
-    /// Walk-cycle phase in radians.
     pub phase: f32,
-    /// Smoothed 0..1.3 "how fast am I moving".
     pub pace: f32,
-    /// 0..1 how low it is sneaking.
     pub sneak: f32,
-    /// Wings beating.
     pub flying: bool,
 }
 
-/// Handles to the parts the animation system moves.
 #[derive(Component)]
 pub struct Rig {
     body: Entity,
-    /// (pivot, phase offset, swing amplitude)
     limbs: Vec<(Entity, f32, f32)>,
     tail: Option<(Entity, Quat, f32)>,
     head: Option<Entity>,
     wings: Vec<(Entity, f32)>,
     bird: bool,
-    /// Hip, knee and ankle pivots of a quadruped's legs (front-left, front-right, hind-left, hind-right).
     joints: Vec<[Entity; 3]>,
-    /// The quadruped's skeleton in unit-length model space.
     skeleton: Option<Skeleton>,
 }
 
@@ -801,34 +775,97 @@ pub struct Rig {
 enum Shape {
     Cube(Vec3),
     Blob(Vec3),
-    /// A tapered tube along -Z from the origin.
-    Taper { len: f32, r0: f32, r1: f32 },
-    /// A tapered tube pointing up (+Y).
     Spike { len: f32, r0: f32 },
-    /// A smooth tapered capsule from the origin (radius `r0`) to `to` (radius `r1`).
     Limb { to: Vec3, r0: f32, r1: f32 },
 }
 
-/// Builds a creature. Every part is merged into one vertex-coloured mesh per pivot, so a whole
-/// raccoon is about eight draw calls and not thirty (the neighbourhood is full of animals).
 struct Builder<'a, 'w, 's> {
     cmd: &'a mut Commands<'w, 's>,
     meshes: &'a mut Assets<Mesh>,
     mats: &'a mut Assets<StandardMaterial>,
-    /// Parts gathered per parent pivot, spawned together by `finish`.
     parts: Vec<(Entity, Geo)>,
     eyes: Vec<(Entity, Geo)>,
+    skins: Vec<LegSkin>,
+    coat: f32,
+}
+
+struct LegSkin {
+    joints: [Entity; 4],
+    geom: LegGeom,
+    shoulder: f32,
+}
+
+#[derive(Resource)]
+struct FurTexture(Handle<Image>);
+
+fn fur_texture(world: &mut World) -> Handle<Image> {
+    if let Some(texture) = world.get_resource::<FurTexture>() {
+        return texture.0.clone();
+    }
+    let mut data = Vec::with_capacity(128 * 128 * 4);
+    for y in 0..128 {
+        for x in 0..128_u32 {
+            let seed = x.wrapping_mul(747796405).wrapping_add(2891336453);
+            let phase = (seed >> 16) as f32 * 0.001;
+            let strand = (y as f32 / 128.0 * PI * 6.0 + phase).sin();
+            let c = (241.0 + 6.0 * strand + 3.0 * (phase * 17.0).sin()) as u8;
+            data.extend([c, c, c, 255]);
+        }
+    }
+    let mut image = Image::new(Extent3d { width: 128, height: 128, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+    let pixels = image.data.as_mut().unwrap();
+    let (mut offset, mut width) = (0, 128);
+    while width > 1 {
+        let next = pixels.len();
+        for y in 0..width / 2 {
+            for x in 0..width / 2 {
+                for channel in 0..4 {
+                    let sum: u16 = [(0, 0), (1, 0), (0, 1), (1, 1)].into_iter()
+                        .map(|(dx, dy)| pixels[offset + ((y * 2 + dy) * width + x * 2 + dx) * 4 + channel] as u16).sum();
+                    pixels.push((sum / 4) as u8);
+                }
+            }
+        }
+        offset = next;
+        width /= 2;
+    }
+    image.texture_descriptor.mip_level_count = 8;
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        ..default()
+    });
+    let handle = world.resource_mut::<Assets<Image>>().add(image);
+    world.insert_resource(FurTexture(handle.clone()));
+    handle
+}
+
+impl LegSkin {
+    fn weights(&self, y: f32) -> [f32; 4] {
+        let g = self.geom;
+        let hip = smoothstep(self.shoulder, -self.shoulder * 0.5, y);
+        let knee = smoothstep(-g.l1 * 0.72, -g.l1 - g.l2 * 0.28, y);
+        let ankle = smoothstep(-g.l1 - g.l2 * 0.78, -g.l1 - g.l2 - g.l3 * 0.22, y);
+        [1.0 - hip, hip * (1.0 - knee), hip * knee * (1.0 - ankle), hip * knee * ankle]
+    }
+
+    fn bindposes(&self) -> Vec<Mat4> {
+        [self.geom.hip, Vec3::ZERO, Vec3::Y * self.geom.l1, Vec3::Y * (self.geom.l1 + self.geom.l2)]
+            .into_iter().map(Mat4::from_translation).collect()
+    }
 }
 
 impl Builder<'_, '_, '_> {
-    fn shape(s: Shape, col: Rgb) -> Geo {
+    fn shape(s: Shape, col: Rgb, coat: f32) -> Geo {
         let mut g = Geo::default();
-        let col = cute(col);
+        let col = tint(col, coat);
         g.colour(rgb(col.0, col.1, col.2));
         match s {
             Shape::Cube(d) => g.cuboid(Vec3::ZERO, d, 0.0),
             Shape::Blob(r) => g.blob_smooth(Vec3::ZERO, r, 8, 14),
-            Shape::Taper { len, r0, r1 } => g.taper(Vec3::ZERO, Vec3::NEG_Z, len, r0, r1, 6),
             Shape::Spike { len, r0 } => g.taper(Vec3::ZERO, Vec3::Y, len, r0, 0.0, 5),
             Shape::Limb { to, r0, r1 } => g.capsule(Vec3::ZERO, to, r0, r1, 4, 10),
         }
@@ -847,7 +884,7 @@ impl Builder<'_, '_, '_> {
     }
 
     fn part_rot(&mut self, parent: Entity, s: Shape, col: Rgb, at: Vec3, rot: Quat) {
-        let g = Self::shape(s, col);
+        let g = Self::shape(s, col, self.coat);
         Self::gather(&mut self.parts, parent, &g, &Transform::from_translation(at).with_rotation(rot));
     }
 
@@ -855,32 +892,100 @@ impl Builder<'_, '_, '_> {
         self.part_rot(parent, s, col, at, Quat::IDENTITY);
     }
 
-    /// A big dark bead with a white catch-light, merged into the parent's mesh (no extra draw call).
     fn eye(&mut self, parent: Entity, r: f32, at: Vec3) {
-        self.part(parent, Shape::Blob(Vec3::splat(r)), (26, 18, 36), at);
+        let mut g = Self::shape(Shape::Blob(Vec3::splat(r * 0.82)), (16, 12, 10), 1.0);
         let side = at.x.signum();
-        self.part(parent, Shape::Blob(Vec3::splat(r * 0.32)), (255, 255, 255), at + Vec3::new(-side * r * 0.25, r * 0.42, -r * 0.72));
+        g.colour(rgb(235, 235, 230)).blob_smooth(Vec3::new(side * r * 0.46, r * 0.36, -r * 0.56), Vec3::splat(r * 0.12), 4, 8);
+        Self::gather(&mut self.eyes, parent, &g, &Transform::from_translation(at));
     }
 
-    /// Spawn the merged meshes: one lit mesh (and at most one glowing-eye mesh) per pivot.
+    fn mammal_eye(&mut self, parent: Entity, r: f32, at: Vec3, fur: Rgb, cat: bool) {
+        let normal = Vec3::new(at.x.signum() * 0.85, 0.16, -0.5).normalize();
+        let at = at + normal * r * 0.3;
+        let rot = Quat::from_rotation_arc(Vec3::Z, normal);
+        self.part_rot(parent, Shape::Blob(Vec3::new(r * 1.4, r, r * 0.45)), tint(fur, 0.66), at - normal * r * 0.2, rot);
+        let mut g = Self::shape(Shape::Blob(Vec3::new(r, r * 0.73, r * 0.5)), (18, 14, 12), 1.0);
+        g.colour(if cat { rgb(146, 156, 64) } else { rgb(56, 39, 26) }).blob_smooth(Vec3::new(0.0, 0.0, r * 0.4), Vec3::new(r * 0.64, r * 0.6, r * 0.14), 8, 16);
+        g.colour(rgb(6, 6, 8)).blob_smooth(Vec3::new(0.0, 0.0, r * 0.52), Vec3::new(r * if cat { 0.16 } else { 0.4 }, r * 0.47, r * 0.08), 8, 14);
+        g.colour(rgb(232, 236, 230)).blob_smooth(Vec3::new(-r * 0.23, r * 0.26, r * 0.54), Vec3::splat(r * 0.1), 4, 8);
+        Self::gather(&mut self.eyes, parent, &g, &Transform::from_translation(at).with_rotation(rot));
+    }
+
+    fn ear(&mut self, parent: Entity, at: Vec3, size: Vec2, splay: f32, pointed: bool, outer: Rgb, inner: Rgb) {
+        let mut g = Geo::default();
+        for back in [false, true] {
+            g.patch(6, 28, back, &|r, a| {
+                let y = a.cos();
+                let x = a.sin() * (1.0 - if pointed { 0.65 * y.max(0.0) } else { 0.0 });
+                let depth = (1.0 - r * r) * size.x * if back { 0.5 } else { 0.34 };
+                let c = if back { outer } else { mixc(tint(inner, 0.72), outer, smoothstep(0.65, 1.0, r)) };
+                (Vec3::new(x * r * size.x, (y * r + 1.0) * size.y * 0.5, depth + y * r * size.x * 0.12), rgb(c.0, c.1, c.2))
+            });
+        }
+        Self::gather(&mut self.parts, parent, &g, &Transform::from_translation(at).with_rotation(Quat::from_rotation_z(splay)));
+    }
+
     fn finish(&mut self) {
-        let body = self.mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.95, ..default() });
+        let body = self.mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.95, reflectance: 0.18, ..default() });
+        if self.coat < 1.0 {
+            let material = body.clone();
+            self.cmd.queue(move |world: &mut World| {
+                if world.contains_resource::<Assets<Image>>() && world.contains_resource::<Assets<StandardMaterial>>() {
+                    let texture = fur_texture(world);
+                    if let Some(mut mat) = world.resource_mut::<Assets<StandardMaterial>>().get_mut(&material) {
+                        mat.base_color_texture = Some(texture);
+                    }
+                }
+            });
+        }
         let eye = self.mats.add(StandardMaterial {
-            base_color: Color::srgb(1.0, 0.96, 0.8),
-            emissive: LinearRgba::rgb(2.6, 2.4, 1.6),
+            base_color: Color::WHITE,
+            perceptual_roughness: 0.3,
+            reflectance: 0.25,
             ..default()
         });
         for (list, mat, role) in
             [(std::mem::take(&mut self.parts), body, MatRole::Creature), (std::mem::take(&mut self.eyes), eye, MatRole::Eye)]
         {
             for (parent, geo) in list {
+                let mut mesh = geo.into_mesh();
+                if self.coat < 1.0 && role == MatRole::Creature {
+                    let uv: Vec<_> = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().iter()
+                        .map(|p| [p[0] * 4.0 + p[1] * 6.0, p[2] * 5.0 + p[1] * 2.0]).collect();
+                    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+                }
+                let skin = self.skins.iter().find(|s| s.joints[1] == parent);
+                if let Some(skin) = skin {
+                    let weights: Vec<_> = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().iter().map(|p| skin.weights(p[1])).collect();
+                    mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_INDEX, VertexAttributeValues::Uint16x4(vec![[0, 1, 2, 3]; weights.len()]));
+                    mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, weights);
+                    mesh.generate_skinned_mesh_bounds().expect("valid animal skin");
+                }
                 let e = self
                     .cmd
-                    .spawn((Mesh3d(self.meshes.add(geo.into_mesh())), MeshMaterial3d(mat.clone()), StyleRole(role), Transform::default()))
+                    .spawn((Mesh3d(self.meshes.add(mesh)), MeshMaterial3d(mat.clone()), StyleRole(role), Transform::default()))
                     .id();
                 self.cmd.entity(parent).add_child(e);
+                if let Some(skin) = skin {
+                    let (joints, poses) = (skin.joints.to_vec(), skin.bindposes());
+                    self.cmd.queue(move |world: &mut World| {
+                        world.init_resource::<Assets<SkinnedMeshInverseBindposes>>();
+                        let inverse_bindposes = world.resource_mut::<Assets<SkinnedMeshInverseBindposes>>().add(poses);
+                        world.entity_mut(e).insert((SkinnedMesh { inverse_bindposes, joints }, DynamicSkinnedMeshBounds));
+                    });
+                }
             }
         }
+    }
+
+    fn loft(&mut self, parent: Entity, rings: &[Ring], sides: usize, up: Vec3, colour: &dyn Fn(f32, f32) -> Rgb) {
+        let mut g = Geo::default();
+        let coat = self.coat;
+        g.loft(rings, sides, up, &|t, a| {
+            let c = tint(colour(t, a), coat);
+            rgb(c.0, c.1, c.2)
+        });
+        Self::gather(&mut self.parts, parent, &g, &Transform::IDENTITY);
     }
 
     fn pivot(&mut self, parent: Entity, at: Vec3) -> Entity {
@@ -890,60 +995,21 @@ impl Builder<'_, '_, '_> {
     }
 }
 
-/// The toon style lightens animals (`ANIMAL_TINT`, then the warm sun and highlight tints), which washed the fur out to
-/// pale and pushed every grey toward peach. Two corrections, in linear light:
-/// - divide out the warm cast the lit side picks up (`LIT_CAST`, measured from the toon screenshots), so a grey renders
-///   grey and grey-brown renders grey-brown, not tan or lavender;
-/// - lower the value so the fur still reads as its colour after the lightening, and lift chroma only for colours that
-///   are already clearly coloured (fox orange), never for near-greys.
-/// Whites and inks are left alone.
-fn cute(c: Rgb) -> Rgb {
-    let (r, g, b) = (c.0 as f32, c.1 as f32, c.2 as f32);
-    if r.min(g).min(b) > 225.0 || r.max(g).max(b) < 70.0 {
-        return c;
-    }
-    let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
-    let sat = (mx - mn) / mx;
-    // Chroma gain 1.0 for greys (saturation under 0.25), rising to 1.5 for strong colours (0.5 and over).
-    let gain = 1.0 + 0.5 * ((sat - 0.25) / 0.25).clamp(0.0, 1.0);
-    let l = 0.3 * r + 0.59 * g + 0.11 * b;
-    let value = 0.6 - 0.08 * (1.0 - (gain - 1.0) * 2.0);
-    let lin = |v: f32| ((l + (v - l) * gain) * value).clamp(0.0, 255.0) / 255.0;
-    let to_lin = |v: f32| v.powf(2.2);
-    let to_srgb = |v: f32| (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
-    let out = [lin(r), lin(g), lin(b)];
-    (
-        to_srgb(to_lin(out[0]) / LIT_CAST[0]),
-        to_srgb(to_lin(out[1]) / LIT_CAST[1]),
-        to_srgb(to_lin(out[2]) / LIT_CAST[2]),
-    )
-}
 
-/// The colour cast (linear, green = 1) the toon style's lighting puts on a creature's lit side: measured from Pip's
-/// fur in the R18-17 screenshots (vertex colour against rendered pixel).
-const LIT_CAST: [f32; 3] = [1.07, 1.0, 0.9];
-
-/// Pure white fur (fox chest): above `cute`'s white threshold, so it stays white.
 const WHITE_FUR: Rgb = (246, 244, 240);
 
-fn dark(c: Rgb) -> Rgb {
-    (c.0 / 2, c.1 / 2, c.2 / 2)
-}
 
-/// Where each leg sits: (side, end) = (-1 left / +1 right, -1 front / +1 hind), in the order the rig keeps them.
 const LEG_SLOTS: [(f32, f32); 4] = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)];
 
-/// The legs of a built quadruped in unit-length model space: hip positions and the thigh, shin and foot lengths
-/// (together the leg's old length times 1.02, so the sole is where it always was).
 fn leg_layout(s: &Quad) -> Skeleton {
-    let (bw, _, bl) = s.body;
+    let (bw, bh, bl) = s.body;
     let bz = 0.12;
     let mut legs = [LegGeom { hip: Vec3::ZERO, l1: 0.0, l2: 0.0, l3: 0.0, front: true }; 4];
     for (i, (sx, sz)) in LEG_SLOTS.into_iter().enumerate() {
         let z = if sz < 0.0 { bz - bl * 0.26 } else { bz + bl * 0.3 };
         legs[i] = LegGeom {
-            hip: Vec3::new(bw * 0.32 * sx, s.leg + 0.02, z),
-            l1: s.leg * 0.48,
+            hip: Vec3::new(bw * 0.27 * sx, s.leg + bh * 0.2 + 0.02, z),
+            l1: s.leg * 0.48 + bh * 0.2,
             l2: s.leg * 0.34,
             l3: s.leg * 0.2,
             front: sz < 0.0,
@@ -952,13 +1018,75 @@ fn leg_layout(s: &Quad) -> Skeleton {
     Skeleton { legs, body_len: bl }
 }
 
-/// The skeleton of the individual's model (species and build), in metres at `size_m` long. `None` for a body plan
-/// that is not a quadruped.
 pub fn quad_skeleton(species: &str, b: Build, size_m: f32) -> Option<Skeleton> {
     match spec_for(ModelKind::Built(species, b))? {
         Spec::Quad(q) => Some(leg_layout(&q).scaled(size_m)),
         _ => None,
     }
+}
+
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn mixc(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    let t = t.clamp(0.0, 1.0);
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round().clamp(0.0, 255.0) as u8;
+    (m(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
+}
+
+fn tint(c: Rgb, k: f32) -> Rgb {
+    let m = |x: u8| (x as f32 * k).round().clamp(0.0, 255.0) as u8;
+    (m(c.0), m(c.1), m(c.2))
+}
+
+fn grain(t: f32, a: f32, salt: f32) -> f32 {
+    0.98 + 0.02 * (t * 63.0 + a.cos() * 7.0 + salt).sin() * (a.sin() * 11.0 + salt).cos()
+}
+
+fn smooth_path(pts: &[Vec3], per: usize) -> Vec<Vec3> {
+    if pts.len() < 3 {
+        return pts.to_vec();
+    }
+    let mut out = Vec::new();
+    for i in 0..pts.len() - 1 {
+        let p0 = pts[i.saturating_sub(1)];
+        let (p1, p2) = (pts[i], pts[i + 1]);
+        let p3 = pts[(i + 2).min(pts.len() - 1)];
+        for k in 0..per {
+            let t = k as f32 / per as f32;
+            let (t2, t3) = (t * t, t * t * t);
+            out.push(0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3));
+        }
+    }
+    out.push(*pts.last().expect("non-empty"));
+    out
+}
+
+fn tail_rings(path: &[Vec3], radius: &dyn Fn(f32) -> f32, flat: f32) -> Vec<Ring> {
+    let pts = smooth_path(path, 4);
+    let n = pts.len();
+    pts
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| {
+            let f = i as f32 / (n - 1) as f32;
+            let r = radius(f) * (1.0 - f.powi(6)).sqrt().max(0.05);
+            Ring::new(c, r * flat, r)
+        })
+        .collect()
+}
+
+fn tail_loft(b: &mut Builder, pivot: Entity, path: &[Vec3], radius: &dyn Fn(f32) -> f32, flat: f32, colour: &dyn Fn(f32, f32) -> Rgb) {
+    let rings = tail_rings(path, radius, flat);
+    b.loft(pivot, &rings, 12, Vec3::X, &|t, a| colour(t, FRAC_PI_2 - a));
+}
+
+fn smooth_rings(rings: &[Ring]) -> Vec<Ring> {
+    let centres = smooth_path(&rings.iter().map(|r| r.c).collect::<Vec<_>>(), 3);
+    let radii = smooth_path(&rings.iter().map(|r| Vec3::new(r.rx, r.ry, 0.0)).collect::<Vec<_>>(), 3);
+    centres.into_iter().zip(radii).map(|(c, r)| Ring::new(c, r.x.max(0.001), r.y.max(0.001))).collect()
 }
 
 fn build_quad(b: &mut Builder, root: Entity, s: &Quad) -> Rig {
@@ -967,260 +1095,284 @@ fn build_quad(b: &mut Builder, root: Entity, s: &Quad) -> Rig {
     let by = s.leg + bh * 0.5;
     let bz = 0.12;
     let spiny = s.marks.contains(&Mark::Spines);
-    // Contact shadow: a flat soft-violet pool under the feet, on the root so it stays on the ground whatever the body does.
-    b.part(root, Shape::Blob(Vec3::new(bw * 0.62 + 0.04, 0.005, bl * 0.5 + s.head.2 * 0.3)), (6, 3, 12), Vec3::new(0.0, 0.008, bz - 0.04));
-    b.part(body, Shape::Blob(Vec3::new(bw * 0.5, bh * 0.5, bl * 0.5)), s.fur, Vec3::new(0.0, by, bz));
-    b.part(body, Shape::Blob(Vec3::new(bw * 0.4, bh * 0.32, bl * 0.4)), s.belly, Vec3::new(0.0, by - bh * 0.22, bz));
-    if s.hunch > 0.0 {
-        // Hindquarters higher than the shoulders: the back slopes down to the head.
-        b.part(body, Shape::Blob(Vec3::new(bw * 0.47, bh * 0.46, bl * 0.3)), s.fur, Vec3::new(0.0, by + bh * 0.3 * s.hunch, bz + bl * 0.2));
-    }
-    if s.marks.contains(&Mark::Tabby) {
-        // Bands round the back and flanks, each the body's cross-section where it sits, a little proud of it.
-        for k in 0..6 {
-            let dz = bl * (-0.32 + 0.13 * k as f32);
-            let f = (1.0 - (dz / (bl * 0.5)).powi(2)).max(0.05).sqrt();
-            b.part(body, Shape::Blob(Vec3::new(bw * 0.5 * f + 0.006, bh * 0.5 * f + 0.006, bl * 0.028)), s.accent, Vec3::new(0.0, by + bh * 0.04, bz + dz));
-        }
-    }
+    let has = |m: Mark| s.marks.contains(&m);
+    let chest = has(Mark::WhiteChest);
+    let masked = has(Mark::Mask);
+    let badger = has(Mark::FaceStripes);
+    let low_head = masked || badger;
 
-    // Head (a pivot so birds-style nods and sniffing are possible).
     let (hw, hh, hl) = s.head;
     let hz = bz - bl * 0.5 - hl * 0.3;
-    let hy = s.leg + bh * 0.62;
+    let hy = s.leg + bh * if low_head { 0.62 } else { 0.88 };
+    let prof: [(f32, f32, f32, f32); 10] = [
+        (-0.075, 0.06, 0.08, 0.08),
+        (-0.045, 0.24, 0.3, 0.06),
+        (0.0, 0.42, 0.5, 0.1),
+        (0.07, 0.78, 0.9, 0.06),
+        (0.2, 1.0, 1.06, 0.07),
+        (0.4, 0.86, 0.94, 0.1),
+        (0.58, 0.96, 1.06, 0.0),
+        (0.77, 1.0, 1.08, 0.02),
+        (0.91, 0.78, 1.0, 0.12),
+        (1.0, 0.58, 0.8, 0.26),
+    ];
+    let mut rings: Vec<Ring> = prof
+        .iter()
+        .map(|&(u, w, h, dy)| {
+            let rear = (1.0 - u).powf(1.5) * s.hunch;
+            let neck = if low_head { smoothstep(0.77, 1.0, u) } else { 0.0 };
+            let z = bz + bl * 0.52 - u * bl * 1.04;
+            Ring::new(Vec3::new(0.0, by + (dy - neck * 0.26) * bh + rear * bh * 0.22, z), bw * 0.5 * w, bh * 0.5 * h * (1.0 - neck * 0.35) + rear * bh * 0.08)
+        })
+        .collect();
+    let front = rings.last().expect("rings").c;
+    let neck_end = Vec3::new(0.0, hy - hh * 0.12, hz + hl * 0.12);
+    rings.push(Ring::new(front.lerp(neck_end, 0.45) + Vec3::Y * bh * 0.04, (bw * 0.3).max(hw * 0.4), (bh * 0.34).max(hh * 0.42)));
+    rings.push(Ring::new(neck_end, hw * 0.36, hh * 0.38));
+    let n_body = prof.len() as f32 + 1.0;
+    let back_c = tint(s.fur, 0.78);
+    let body_colour = |t: f32, a: f32| -> Rgb {
+        let (sn, cs) = (a.sin(), a.cos());
+        let u = (t * (n_body + 1.0) / n_body).min(1.0);
+        let mut c = mixc(s.fur, back_c, smoothstep(0.55, 0.95, sn));
+        c = mixc(c, s.belly, smoothstep(-0.05, -0.6, sn));
+        if chest && sn < 0.15 && u > 0.82 {
+            c = mixc(c, WHITE_FUR, smoothstep(0.82, 0.9, u));
+        }
+        if has(Mark::Saddle) && sn > 0.35 && (0.22..0.7).contains(&u) {
+            c = s.accent;
+        }
+        if has(Mark::Stripe) && sn > 0.0 && (0.1..0.66).contains(&cs.abs()) {
+            c = s.tail_tip;
+        }
+        if has(Mark::Tabby) && sn > -0.25 && ((u * 9.0 + cs * 0.6).fract() < 0.34) {
+            c = mixc(c, s.accent, 0.8);
+        }
+        if spiny {
+            c = mixc(s.belly, s.fur, smoothstep(-0.2, 0.2, sn));
+        }
+        tint(c, grain(t, a, 1.0))
+    };
+    b.loft(body, &smooth_rings(&rings), 24, Vec3::Y, &body_colour);
+
     let head = b.pivot(body, Vec3::new(0.0, hy, hz));
-    let face_white = s.marks.contains(&Mark::WhiteFace) || s.marks.contains(&Mark::FaceStripes);
-    let head_c = if face_white {
+    let face_white = has(Mark::WhiteFace);
+    let head_c = if face_white || badger {
         (238, 236, 230)
     } else if spiny {
         s.belly
-    } else if s.marks.contains(&Mark::AccentHead) {
+    } else if has(Mark::AccentHead) {
         s.accent
     } else {
         s.fur
     };
-    b.part(head, Shape::Blob(Vec3::new(hw * 0.5, hh * 0.5, hl * 0.5)), head_c, Vec3::ZERO);
-    let pink_nose = s.marks.contains(&Mark::WhiteFace) || s.marks.contains(&Mark::PinkNose);
-    let nose_c = if pink_nose { (236, 140, 150) } else { dark(s.accent) };
-    if s.snout > 0.0 {
-        let snout_c = if s.marks.contains(&Mark::Mask) { s.belly } else { head_c };
-        // A smooth muzzle, tapering to the nose and dipping a little.
-        let r0 = hw * 0.3 * s.muzzle.min(1.3);
-        // A broad muzzle stays broad to the nose (a dog's), a fine one comes to a point (a rat's).
-        let r1 = (hw * 0.11 * s.muzzle * s.muzzle).min(r0 * 0.85);
-        b.part(head, Shape::Limb { to: Vec3::new(0.0, -s.snout * 0.14, -s.snout), r0, r1 }, snout_c, Vec3::new(0.0, -hh * 0.08, -hl * 0.38));
-    }
-    b.part(head, Shape::Blob(Vec3::splat((0.022 + hw * 0.06) * s.muzzle.sqrt())), nose_c, Vec3::new(0.0, -hh * 0.08 - s.snout * 0.12, -hl * 0.4 - s.snout));
-    for sx in [-1.0, 1.0] {
-        let (r, at) = (0.026 + hw * 0.07, Vec3::new(hw * 0.34 * sx, hh * 0.1, -hl * 0.36));
-        if s.marks.contains(&Mark::CatEyes) {
-            // A gold-green iris round a smaller pupil: a black cat's eyes are what you see of it.
-            b.part(head, Shape::Blob(Vec3::new(r * 1.25, r * 1.15, r * 0.7)), (196, 190, 60), at + Vec3::new(0.0, 0.0, r * 0.15));
-            b.eye(head, r * 0.72, at + Vec3::new(0.0, 0.0, -r * 0.35));
-        } else {
-            b.eye(head, r, at);
+    let chin_c = if chest || badger || masked { WHITE_FUR } else { s.belly };
+    let (sn, mz) = (s.snout, s.muzzle);
+    let tip_y = -hh * 0.14 - sn * 0.12;
+    let tip_z = -hl * 0.47 - sn * 1.03;
+    let hrings = [
+        Ring::new(Vec3::new(0.0, hh * 0.05, hl * 0.5), hw * 0.16, hh * 0.18),
+        Ring::new(Vec3::new(0.0, hh * 0.06, hl * 0.33), hw * 0.42, hh * 0.45),
+        Ring::new(Vec3::new(0.0, hh * 0.04, hl * 0.05), hw * 0.54, hh * 0.5),
+        Ring::new(Vec3::new(0.0, -hh * 0.02, -hl * 0.24), hw * 0.46, hh * 0.4),
+        Ring::new(Vec3::new(0.0, -hh * 0.08, -hl * 0.43), hw * 0.27 * mz.min(1.3), hh * 0.23),
+        Ring::new(Vec3::new(0.0, -hh * 0.11 - sn * 0.06, -hl * 0.45 - sn * 0.55), hw * 0.19 * mz, hh * 0.21),
+        Ring::new(Vec3::new(0.0, tip_y, -hl * 0.45 - sn), hw * 0.1 * mz, hh * 0.11),
+        Ring::new(Vec3::new(0.0, tip_y, tip_z), hw * 0.03, hh * 0.03),
+    ];
+    let eye_t = hrings.windows(2).take(3).map(|r| r[0].c.distance(r[1].c)).sum::<f32>()
+        / hrings.windows(2).map(|r| r[0].c.distance(r[1].c)).sum::<f32>();
+    let snout_c = if masked { WHITE_FUR } else { head_c };
+    let head_colour = |t: f32, a: f32| -> Rgb {
+        let (sa, ca) = (a.sin(), a.cos());
+        let mut c = head_c;
+        if t > 0.62 {
+            c = mixc(c, snout_c, smoothstep(0.62, 0.7, t));
         }
+        c = mixc(c, chin_c, smoothstep(-0.25, -0.65, sa));
+        if masked {
+            let along = ((t - eye_t + 0.02) / 0.27).powi(2);
+            let patch = along + ((sa - 0.02) / 0.62).powi(2);
+            let brow = smoothstep(0.3, 0.52, sa) * (1.0 - smoothstep(0.65, 0.84, sa)) * (1.0 - smoothstep(0.7, 1.25, along));
+            c = mixc(c, WHITE_FUR, brow);
+            c = mixc(c, WHITE_FUR, smoothstep(0.2, 0.4, t) * smoothstep(0.0, -0.55, sa));
+            let bridge = smoothstep(eye_t + 0.04, eye_t + 0.16, t) * (1.0 - smoothstep(0.91, 1.0, t)) * smoothstep(0.08, 0.55, sa);
+            c = mixc(c, s.accent, (1.0 - smoothstep(0.82, 1.04, patch)).max(bridge));
+        }
+        if badger && (0.18..0.9).contains(&t) && (-0.1..0.8).contains(&sa) {
+            c = s.accent;
+        }
+        if badger && t < 0.18 {
+            c = s.fur;
+        }
+        if has(Mark::Eyepatch) && (0.44..0.66).contains(&t) && (0.0..0.6).contains(&sa) && ca.abs() > 0.45 {
+            c = (244, 240, 232);
+        }
+        if has(Mark::Stripe) && sa > 0.55 && ca.abs() < 0.22 && t < 0.7 {
+            c = s.tail_tip;
+        }
+        tint(c, grain(t, a, 2.0))
+    };
+    b.loft(head, &with_cuts(&smooth_rings(&hrings), &[0.18, 0.44, 0.66, 0.7, 0.9]), if masked { 40 } else { 24 }, Vec3::Y, &head_colour);
+    let pink_nose = face_white || has(Mark::PinkNose);
+    let nose_c = if pink_nose { (226, 140, 150) } else { (24, 20, 20) };
+    let nr = (0.02 + hw * 0.05) * mz.sqrt();
+    b.part(head, Shape::Blob(Vec3::new(nr * 1.15, nr * 0.85, nr)), nose_c, Vec3::new(0.0, tip_y + nr * 0.2, tip_z + nr * 0.3));
+    for sx in [-1.0, 1.0] {
+        let at = Vec3::new(hw * 0.12 * mz * sx, tip_y, tip_z + sn * 0.4 + hl * 0.04);
+        b.part(head, Shape::Blob(Vec3::new(hw * 0.1 * mz, hh * 0.065, sn * 0.22 + hl * 0.06)), mixc(chin_c, head_c, 0.3), at);
+        for spread in [-1.0, 0.0, 1.0] {
+            b.part(head, Shape::Limb { to: Vec3::new(hw * 0.48 * sx, hh * 0.08 * spread, hl * 0.16 * spread), r0: 0.0015, r1: 0.0005 }, mixc(s.belly, (140, 136, 130), 0.5), at);
+        }
+        let r = (0.02 + hw * 0.055) * 0.85 * s.eye;
+        let (ey, ez) = (hh * 0.11, -hl * 0.26);
+        let ry = hh * 0.42;
+        let ex = hw * 0.46 * (1.0 - ((ey + hh * 0.02) / ry).powi(2)).max(0.1).sqrt() - r * 0.45;
+        let at = Vec3::new(ex * sx, ey, ez);
+        b.mammal_eye(head, r * 0.86, at, if masked { s.accent } else { head_c }, has(Mark::CatEyes));
     }
-    // Ears.
-    let ear_y = hh * 0.42;
-    for sx in [-1.0_f32, 1.0] {
-        let at = Vec3::new(hw * 0.3 * sx, ear_y, hl * 0.05);
-        let e = s.ear_size;
+    let e = s.ear_size;
+    let inner = if face_white || masked { (60, 52, 56) } else { mixc(s.belly, (214, 160, 150), if matches!(s.ear, Ear::Big) { 0.5 } else { 0.15 }) };
+    for sx in [-1.0f32, 1.0] {
+        let base = Vec3::new(hw * 0.3 * sx, hh * 0.36, hl * 0.12);
         match s.ear {
-            Ear::Point => {
-                b.part_rot(head, Shape::Spike { len: e, r0: e * 0.4 }, s.fur, at, Quat::from_rotation_z(-0.18 * sx));
-                if s.marks.contains(&Mark::Socks) {
-                    b.part_rot(head, Shape::Spike { len: e * 0.55, r0: e * 0.3 }, s.accent, at + Vec3::Y * e * 0.45, Quat::from_rotation_z(-0.18 * sx));
-                }
-            }
-            Ear::Round => {
-                // The opossum's ears are bare and dark all over; others are fur with a dark inner.
-                let outer = if s.marks.contains(&Mark::WhiteFace) { s.accent } else { s.fur };
-                b.part(head, Shape::Blob(Vec3::new(e * 0.5, e * 0.55, e * 0.2)), outer, at + Vec3::Y * e * 0.2);
-                b.part(head, Shape::Blob(Vec3::new(e * 0.3, e * 0.35, e * 0.1)), s.accent, at + Vec3::new(0.0, e * 0.2, -e * 0.12));
-            }
-            Ear::Big => {
-                b.part_rot(head, Shape::Blob(Vec3::new(e * 0.5, e * 0.6, e * 0.12)), s.fur, at + Vec3::new(0.02 * sx, e * 0.3, 0.0), Quat::from_rotation_z(-0.4 * sx));
-                b.part_rot(head, Shape::Blob(Vec3::new(e * 0.3, e * 0.4, e * 0.1)), s.accent, at + Vec3::new(0.02 * sx, e * 0.3, -0.01), Quat::from_rotation_z(-0.4 * sx));
-            }
             Ear::Floppy => {
-                // A soft ear hanging down the side of the head from the crown.
-                b.part_rot(
-                    head,
-                    Shape::Blob(Vec3::new(0.018 + e * 0.12, e * 0.56, e * 0.36)),
-                    s.accent,
-                    Vec3::new(hw * 0.47 * sx, hh * 0.08, hl * 0.2),
-                    Quat::from_rotation_z(0.18 * sx),
-                );
+                b.part_rot(head, Shape::Blob(Vec3::new(0.018 + e * 0.1, e * 0.56, e * 0.36)), s.accent, Vec3::new(hw * 0.47 * sx, hh * 0.06, hl * 0.18), Quat::from_rotation_z(0.18 * sx));
             }
             Ear::Tiny => {
-                let c = if s.marks.contains(&Mark::FaceStripes) { (236, 236, 232) } else { s.fur };
-                b.part(head, Shape::Blob(Vec3::new(e * 0.5, e * 0.5, e * 0.35)), c, at + Vec3::Y * e * 0.1);
+                let c = if badger { WHITE_FUR } else { s.fur };
+                b.part(head, Shape::Blob(Vec3::new(e * 0.5, e * 0.45, e * 0.3)), c, base + Vec3::Y * e * 0.05);
             }
-        }
-    }
-    // Face markings.
-    for m in s.marks {
-        match m {
-            Mark::Mask => {
-                // A bandit mask: a dark patch round each eye joined across the nose bridge, with a pale brow above.
-                for sx in [-1.0, 1.0] {
-                    b.part(head, Shape::Blob(Vec3::new(hw * 0.27, hh * 0.3, hl * 0.2)), s.accent, Vec3::new(hw * 0.3 * sx, hh * 0.08, -hl * 0.33));
-                }
-                b.part(head, Shape::Blob(Vec3::new(hw * 0.3, hh * 0.14, hl * 0.16)), s.accent, Vec3::new(0.0, hh * 0.08, -hl * 0.39));
-                b.part(head, Shape::Blob(Vec3::new(hw * 0.12, hh * 0.2, hl * 0.1)), (240, 238, 232), Vec3::new(0.0, hh * 0.34, -hl * 0.4));
+            _ => {
+                let (len, wide, splay) = match s.ear {
+                    Ear::Point => (e * 1.05, e * 0.42, 0.16),
+                    Ear::Round => (e * 0.62, e * 0.5, 0.35),
+                    Ear::Big => (e * 0.9, e * 0.55, 0.55),
+                    Ear::Oval => (e, e * 0.42, 0.22),
+                    _ => (e, e * 0.4, 0.2),
+                };
+                let outer = if masked { (220, 214, 196) } else if face_white || has(Mark::Socks) { s.accent } else { s.fur };
+                b.ear(head, base, Vec2::new(wide, len), -splay * sx, s.ear == Ear::Point, outer, inner);
             }
-            Mark::FaceStripes => {
-                // A black stripe from each ear down over the eye to the snout, the white blaze between.
-                for sx in [-1.0, 1.0] {
-                    b.part_rot(
-                        head,
-                        Shape::Blob(Vec3::new(hw * 0.15, hh * 0.24, hl * 0.5)),
-                        s.accent,
-                        Vec3::new(hw * 0.27 * sx, hh * 0.16, -hl * 0.12),
-                        Quat::from_rotation_x(-0.25),
-                    );
-                }
-            }
-            Mark::Eyepatch => {
-                for sx in [-1.0, 1.0] {
-                    b.part(head, Shape::Blob(Vec3::splat(0.03 + hw * 0.18)), (244, 240, 232), Vec3::new(hw * 0.3 * sx, hh * 0.1, -hl * 0.32));
-                }
-            }
-            Mark::Stripe => {
-                b.part(head, Shape::Cube(Vec3::new(hw * 0.14, 0.01, hl * 0.8)), s.tail_tip, Vec3::new(0.0, hh * 0.5, -hl * 0.1));
-            }
-            _ => {}
-        }
-    }
-    let chest = s.marks.contains(&Mark::WhiteChest);
-    let chin_c = if chest { WHITE_FUR } else { s.belly };
-    b.part(head, Shape::Blob(Vec3::new(hw * 0.4, hh * 0.25, hl * 0.3)), chin_c, Vec3::new(0.0, -hh * 0.3, -hl * 0.12));
-    if chest {
-        // A white bib from the throat down the front of the chest, between the front legs: what the front view sees.
-        // It hangs below the head (which hides the upper chest from the front), down to between the front legs.
-        b.part(body, Shape::Blob(Vec3::new(bw * 0.36, bh * 0.42, bl * 0.12)), WHITE_FUR, Vec3::new(0.0, s.leg + bh * 0.2, bz - bl * 0.45));
-        b.part(body, Shape::Blob(Vec3::new(hw * 0.34, hh * 0.4, hl * 0.3)), WHITE_FUR, Vec3::new(0.0, hy - hh * 0.5, hz + hl * 0.15));
-    }
-    if s.marks.contains(&Mark::Bib) {
-        b.part(body, Shape::Cube(Vec3::new(bw * 0.7, bh * 0.22, 0.14)), s.belly, Vec3::new(0.0, s.leg + bh * 0.42, hz + 0.1));
-    }
-
-    // Back markings.
-    let top = s.leg + bh * 0.98;
-    for m in s.marks {
-        match m {
-            Mark::Stripe => {
-                for sx in [-1.0, 1.0] {
-                    b.part(body, Shape::Cube(Vec3::new(bw * 0.15, 0.02, bl * 0.9)), s.tail_tip, Vec3::new(bw * 0.15 * sx, top - 0.01, bz));
-                }
-            }
-            Mark::Saddle => {
-                b.part(body, Shape::Cube(Vec3::new(bw * 0.7, 0.02, bl * 0.5)), s.accent, Vec3::new(0.0, top - 0.01, bz + 0.04));
-            }
-            Mark::Spines => {
-                for (row, z) in [-0.08_f32, 0.08, 0.24, 0.38].into_iter().enumerate() {
-                    for k in -2..=2_i32 {
-                        let x = k as f32 * bw * 0.16;
-                        let y = by + (bh * 0.5) * (1.0 - (x / (bw * 0.5)).powi(2)).max(0.2).sqrt() * (1.0 - ((z - bz) / (bl * 0.5)).powi(2)).max(0.1).sqrt() - 0.03;
-                        let col = if (row + k.unsigned_abs() as usize) % 2 == 0 { s.accent } else { (170, 140, 104) };
-                        b.part_rot(body, Shape::Spike { len: 0.13, r0: 0.045 }, col, Vec3::new(x, y, z), Quat::from_rotation_z(-x * 2.0) * Quat::from_rotation_x(0.35));
-                    }
-                }
-            }
-            _ => {}
         }
     }
 
-    // Legs: hip, knee and ankle pivots. Rotating the hip alone swings the whole leg (the old walk cycle); the gait
-    // animation bends the knee and keeps the foot flat.
-    let mut limbs = Vec::new();
+    if spiny {
+        let shell = smooth_rings(&rings[..10]);
+        for (row, ring) in shell.iter().enumerate().skip(3).take(shell.len() - 6) {
+            for k in 0..23 {
+                let a = (0.04 + (k as f32 + (row % 2) as f32 * 0.5) / 24.0 * 0.92) * PI;
+                let normal = Vec3::new(a.cos(), a.sin(), 0.35).normalize();
+                let at = ring.c + Vec3::new(ring.rx * a.cos(), ring.ry * a.sin(), 0.0) - normal * 0.008;
+                let len = 0.045 + 0.016 * ((row * 13 + k * 7) as f32).sin().abs();
+                let colour = mixc(s.accent, (212, 188, 146), ((row * 7 + k * 11) % 9) as f32 / 8.0);
+                b.part_rot(body, Shape::Spike { len, r0: 0.008 }, colour, at, Quat::from_rotation_arc(Vec3::Y, normal));
+            }
+        }
+    }
+
     let mut joints = Vec::new();
     let layout = leg_layout(s);
     for (i, g) in layout.legs.iter().enumerate() {
         let (sx, sz) = LEG_SLOTS[i];
-        let leg = s.leg;
         let pivot = b.pivot(body, g.hip);
         let knee = b.pivot(pivot, Vec3::new(0.0, -g.l1, 0.0));
         let ankle = b.pivot(knee, Vec3::new(0.0, -g.l2, 0.0));
-        let w = (0.05 + leg * 0.12).min(0.09) * s.leg_w;
-        let foot = if s.marks.contains(&Mark::Socks) { s.accent } else { s.leg_c };
-        // Thigh and shin as smooth tapered limbs (a chain of ellipsoids read as beads), a paw on the ground.
-        let thigh_top = if sz > 0.0 { w * 0.78 } else { w * 0.64 };
-        b.part(pivot, Shape::Limb { to: Vec3::new(0.0, -g.l1, 0.0), r0: thigh_top, r1: w * 0.44 }, s.leg_c, Vec3::ZERO);
-        b.part(knee, Shape::Limb { to: Vec3::new(0.0, -g.l2, 0.0), r0: w * 0.44, r1: w * 0.36 }, s.leg_c, Vec3::ZERO);
-        let paw = (w * 0.34).min(g.l3 * 0.5);
-        b.part(ankle, Shape::Limb { to: Vec3::new(0.0, -(g.l3 - paw), 0.0), r0: w * 0.36, r1: paw }, foot, Vec3::ZERO);
-        b.part(ankle, Shape::Blob(Vec3::new(w * 0.5, paw, w * 0.72)), foot, Vec3::new(0.0, -g.l3 + paw, -w * 0.22));
-        limbs.push((pivot, if sx * sz > 0.0 { 0.0 } else { PI }, 0.7));
+        let w = (0.05 + s.leg * 0.12).min(0.09) * s.leg_w;
+        let foot = if has(Mark::Socks) { s.accent } else { s.leg_c };
+        let hind = sz > 0.0;
+        let top = if hind { w * 1.05 } else { w * 0.72 };
+        let paw = (w * 0.32).min(g.l3 * 0.5);
+        let length = g.l1 + g.l2 + g.l3;
+        let leg = [
+            Ring::new(Vec3::new(-sx * bw * 0.08, bh * 0.32, 0.0), top * 0.4, top * 0.6),
+            Ring::new(Vec3::new(-sx * bw * 0.04, bh * 0.08, 0.0), top * 0.55, top * 0.65),
+            Ring::new(Vec3::ZERO, top * 0.8, top * 0.95),
+            Ring::new(Vec3::new(0.0, -g.l1 * 0.5, 0.0), top * 0.62, top * 0.8),
+            Ring::new(Vec3::new(0.0, -g.l1, 0.0), w * 0.4, w * 0.46),
+            Ring::new(Vec3::new(0.0, -g.l1 - g.l2 * 0.5, 0.0), w * 0.3, w * 0.35),
+            Ring::new(Vec3::new(0.0, -g.l1 - g.l2, 0.0), w * 0.3, w * 0.34),
+            Ring::new(Vec3::new(0.0, -length + paw * 1.6, -w * 0.1), w * 0.34, w * 0.42),
+            Ring::new(Vec3::new(0.0, -length + paw, -w * 0.24), w * 0.42, w * 0.56),
+        ];
+        b.loft(pivot, &smooth_rings(&leg), 16, Vec3::NEG_Z, &|t, a| {
+            tint(mixc(s.fur, foot, smoothstep(0.35, 0.85, t)), grain(t, a, 3.0 + i as f32))
+        });
+        b.part(pivot, Shape::Blob(Vec3::new(w * 0.45, paw, w * 0.62)), foot, Vec3::new(0.0, -length + paw, -w * 0.3));
+        let (toes, spread, toe_size) = if masked { (5, 0.72, Vec3::new(0.11, 0.55, 0.4)) } else { (3, 0.52, Vec3::new(0.15, 0.7, 0.28)) };
+        let toe_r = Vec3::new(w, paw, w) * toe_size;
+        for toe in 0..toes {
+            let x = (toe as f32 / (toes - 1) as f32 - 0.5) * w * spread;
+            b.part(pivot, Shape::Blob(toe_r), foot, Vec3::new(x, -length + toe_r.y, -w * 0.75));
+        }
+        b.skins.push(LegSkin { joints: [body, pivot, knee, ankle], geom: *g, shoulder: bh * 0.3 });
         joints.push([pivot, knee, ankle]);
     }
 
-    // Tail.
     let (tl, tw) = (s.tail_len, s.tail_w);
     let tail_pivot = b.pivot(body, Vec3::new(0.0, s.leg + bh * 0.62, bz + bl * 0.46));
     let mut base = Quat::from_rotation_x(-0.15);
     let mut sway = 0.25;
+    let (tc, tip) = (s.tail_c, s.tail_tip);
+    let v = |y: f32, z: f32| Vec3::new(0.0, y * tl, z * tl);
     match s.tail {
         Tail::Bushy => {
-            b.part(tail_pivot, Shape::Blob(Vec3::new(tw * 0.5, tw * 0.5, tl * 0.42)), s.tail_c, Vec3::new(0.0, 0.0, tl * 0.4));
-            b.part(tail_pivot, Shape::Blob(Vec3::new(tw * 0.47, tw * 0.47, tl * 0.24)), s.tail_tip, Vec3::new(0.0, 0.0, tl * 0.84));
+            let path = [v(0.0, 0.0), v(-0.06, 0.3), v(-0.12, 0.6), v(-0.1, 0.85), v(-0.04, 1.02)];
+            tail_loft(b, tail_pivot, &path, &|f| tw * (0.22 + 0.36 * smoothstep(0.0, 0.35, f) - 0.5 * smoothstep(0.75, 1.0, f)).max(0.02), 0.95, &|t, a| {
+                tint(if t > 0.84 { tip } else { mixc(tc, tint(tc, 0.85), smoothstep(0.6, 0.95, a.sin())) }, grain(t, a, 7.0))
+            });
         }
         Tail::Ringed => {
-            for k in 0..6 {
-                let c = if k % 2 == 0 { s.tail_c } else { s.tail_tip };
-                let c = if k == 5 { s.tail_tip } else { c };
-                b.part(tail_pivot, Shape::Blob(Vec3::new(tw * 0.5, tw * 0.5, tl / 12.0 * 1.15)), c, Vec3::new(0.0, 0.0, tl * (k as f32 + 0.5) / 6.0));
-            }
+            let path = [v(0.0, 0.0), v(-0.05, 0.35), v(-0.12, 0.7), v(-0.16, 1.0)];
+            let rings = tail_rings(&path, &|f| tw * (0.38 + 0.14 * smoothstep(0.0, 0.25, f) - 0.36 * smoothstep(0.72, 1.0, f)), 1.0);
+            let cuts: Vec<_> = (1..12).map(|i| i as f32 / 12.0).collect();
+            b.loft(tail_pivot, &with_cuts(&rings, &cuts), 16, Vec3::X, &|t, a| {
+                tint(if t >= 11.0 / 12.0 || (t * 6.0).fract() >= 0.5 { tip } else { tc }, grain(t, a, 7.0))
+            });
+            base = Quat::from_rotation_x(0.18);
         }
         Tail::Rope => {
-            // A bare tail drooping to the ground in a long curve, tapering to a point.
-            let pts = [(0.0, 0.0), (-0.12, 0.35), (-0.3, 0.7), (-0.38, 1.0)];
-            tail_chain(b, tail_pivot, &pts, tl, tw * 0.5, tw * 0.15, s.tail_c, s.tail_tip, 1);
+            let path = [v(0.0, 0.0), v(-0.12, 0.35), v(-0.3, 0.7), v(-0.38, 1.0)];
+            tail_loft(b, tail_pivot, &path, &|f| tw * 0.5 * (1.0 - 0.85 * f), 1.0, &|t, _| mixc(tc, tip, smoothstep(0.25, 0.5, t)));
+        }
+        Tail::Coil => {
+            let path = [v(0.0, 0.0), v(-0.06, 0.3), v(-0.13, 0.6), v(-0.15, 0.8), v(-0.07, 0.96), v(0.07, 0.94), v(0.1, 0.8), v(0.01, 0.75)];
+            tail_loft(b, tail_pivot, &path, &|f| tw * (0.5 - 0.3 * f), 1.0, &|t, a| tint(if t > 0.62 { tip } else { tc }, grain(t, a, 7.0)));
         }
         Tail::Raised => {
-            // Thick at the root, tapering: a dog's tail carried up.
-            b.part(tail_pivot, Shape::Limb { to: Vec3::new(0.0, 0.0, tl * 0.75), r0: tw * 0.55, r1: tw * 0.32 }, s.tail_c, Vec3::ZERO);
-            b.part(tail_pivot, Shape::Limb { to: Vec3::new(0.0, -tl * 0.05, tl * 0.25), r0: tw * 0.32, r1: tw * 0.18 }, s.tail_tip, Vec3::new(0.0, 0.0, tl * 0.75));
-            // A short tail stands up (a terrier's); a long one is carried out behind, a little raised (a labrador's).
+            let path = [v(0.0, 0.0), v(0.05, 0.4), v(0.1, 0.78), v(0.12, 1.0)];
+            tail_loft(b, tail_pivot, &path, &|f| tw * (0.55 - 0.4 * f), 1.0, &|t, _| if t > 0.75 { tip } else { tc });
             base = Quat::from_rotation_x(if tl > 0.35 { -0.45 } else { -0.9 });
             sway = 0.35;
         }
         Tail::Cat => {
-            // Up from the rump and hooked forward at the tip, one even width.
-            let pts = [(0.0, 0.0), (0.22, 0.28), (0.58, 0.4), (0.88, 0.34), (1.0, 0.2)];
-            tail_chain(b, tail_pivot, &pts, tl, tw * 0.5, tw * 0.42, s.tail_c, s.tail_tip, 1);
+            let path = [v(0.0, 0.0), v(0.22, 0.28), v(0.58, 0.4), v(0.88, 0.34), v(1.0, 0.2)];
+            tail_loft(b, tail_pivot, &path, &|f| tw * (0.5 - 0.12 * f), 1.0, &|t, a| {
+                let c = if has(Mark::Tabby) && (t * 7.0).fract() < 0.4 { mixc(tc, s.accent, 0.8) } else { tc };
+                if t > 0.9 { tip } else { tint(c, grain(t, a, 9.0)) }
+            });
             base = Quat::IDENTITY;
             sway = 0.18;
         }
         Tail::Stub => {
-            b.part(tail_pivot, Shape::Blob(Vec3::new(tw * 0.5, tw * 0.5, tl * 0.5)), s.tail_c, Vec3::new(0.0, 0.0, tl * 0.5));
+            b.part(tail_pivot, Shape::Blob(Vec3::new(tw * 0.5, tw * 0.5, tl * 0.5)), tc, Vec3::new(0.0, 0.0, tl * 0.5));
         }
         Tail::Curl => {
-            // A plume that rises from the rump and arcs over the back like a question mark, widening as it goes.
-            let pts = [(0.0, 0.0), (0.17, 0.13), (0.5, 0.27), (0.83, 0.13), (1.03, -0.17)];
-            tail_chain(b, tail_pivot, &pts, tl, tw * 0.38, tw * 0.58, s.tail_c, s.tail_tip, 1);
+            let path = if has(Mark::Stripe) {
+                [v(0.0, 0.0), v(0.18, 0.2), v(0.55, 0.3), v(0.88, 0.2), v(1.0, 0.02)]
+            } else {
+                [v(0.0, 0.0), v(0.15, 0.32), v(0.5, 0.46), v(0.87, 0.3), v(1.0, -0.08)]
+            };
+            tail_loft(b, tail_pivot, &path, &|f| tw * (0.38 + 0.25 * smoothstep(0.0, 0.5, f) - 0.45 * smoothstep(0.8, 1.0, f)).max(0.03), 1.0, &|t, a| {
+                let c = if has(Mark::Stripe) && a.sin() > 0.0 { tip } else { tc };
+                tint(if t > 0.88 { tip } else { c }, grain(t, a, 11.0))
+            });
             base = Quat::IDENTITY;
             sway = 0.12;
         }
     }
 
-    Rig { body, limbs, tail: Some((tail_pivot, base, sway)), head: Some(head), wings: Vec::new(), bird: false, joints, skeleton: Some(layout) }
-}
-
-/// A tail as smooth capsules through `pts` ((up, back) in tail lengths), radius going from `r0` to `r1`; the last
-/// `tip_segs` segments in the tip colour.
-#[allow(clippy::too_many_arguments)]
-fn tail_chain(b: &mut Builder, pivot: Entity, pts: &[(f32, f32)], tl: f32, r0: f32, r1: f32, c: Rgb, tip: Rgb, tip_segs: usize) {
-    let n = pts.len() - 1;
-    for k in 0..n {
-        let (a, z) = (pts[k], pts[k + 1]);
-        let (fa, fz) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
-        let from = Vec3::new(0.0, a.0 * tl, a.1 * tl);
-        let to = Vec3::new(0.0, z.0 * tl, z.1 * tl);
-        let col = if k + tip_segs >= n { tip } else { c };
-        b.part(pivot, Shape::Limb { to: to - from, r0: r0 + (r1 - r0) * fa, r1: r0 + (r1 - r0) * fz }, col, from);
-    }
+    Rig { body, limbs: Vec::new(), tail: Some((tail_pivot, base, sway)), head: Some(head), wings: Vec::new(), bird: false, joints, skeleton: Some(layout) }
 }
 
 fn build_bird(b: &mut Builder, root: Entity, s: &Bird) -> Rig {
@@ -1228,87 +1380,166 @@ fn build_bird(b: &mut Builder, root: Entity, s: &Bird) -> Rig {
     let (tw, th, tl) = s.torso;
     let by = s.leg_len + th * 0.5;
     let bz = 0.04;
-    b.part(body, Shape::Blob(Vec3::new(tw * 0.5, th * 0.5, tl * 0.5)), s.body, Vec3::new(0.0, by, bz));
-    b.part(body, Shape::Blob(Vec3::new(tw * 0.42, th * 0.34, tl * 0.4)), s.belly, Vec3::new(0.0, by - th * 0.2, bz - 0.02));
-    if let Some(c) = s.bib {
-        b.part(body, Shape::Blob(Vec3::new(tw * 0.38, th * 0.3, tl * 0.2)), c, Vec3::new(0.0, by + th * 0.05, bz - tl * 0.32));
-    }
-
-    // Neck and head.
+    let hr = s.head_r;
     let neck_len = s.neck;
     let hy = by + th * 0.28 + neck_len;
-    let hz = bz - tl * 0.5 - 0.0;
-    if neck_len > 0.001 {
-        let nc = if s.bare_head { s.head } else { s.body };
-        b.part_rot(body, Shape::Cube(Vec3::new(tw * 0.3, neck_len + 0.06, tw * 0.3)), nc, Vec3::new(0.0, by + th * 0.28 + neck_len * 0.5, hz * 0.55 + bz * 0.45), Quat::from_rotation_x(0.4));
-    }
+    let hz = bz - tl * 0.5;
+
+    let rings = [
+        Ring::new(Vec3::new(0.0, by + th * 0.1, bz + tl * 0.56), tw * 0.12, th * 0.1),
+        Ring::new(Vec3::new(0.0, by + th * 0.04, bz + tl * 0.38), tw * 0.36, th * 0.32),
+        Ring::new(Vec3::new(0.0, by, bz + tl * 0.08), tw * 0.5, th * 0.5),
+        Ring::new(Vec3::new(0.0, by + th * 0.02, bz - tl * 0.22), tw * 0.47, th * 0.5),
+        Ring::new(Vec3::new(0.0, by + th * 0.22, bz - tl * 0.44), tw * 0.34, th * 0.36),
+        Ring::new(Vec3::new(0.0, hy - hr * 0.55, hz + hr * 0.15), hr * 0.62, hr * 0.62),
+        Ring::new(Vec3::new(0.0, hy - hr * 0.1, hz + hr * 0.05), hr * 0.5, hr * 0.5),
+    ];
+    let neck_c = if s.bare_head { s.head } else { s.body };
+    b.loft(body, &smooth_rings(&rings), 20, Vec3::Y, &|t, a| {
+        let sn = a.sin();
+        let mut c = mixc(s.body, s.belly, smoothstep(0.05, -0.55, sn));
+        if t > 0.72 {
+            c = mixc(c, neck_c, smoothstep(0.72, 0.85, t));
+        }
+        if let Some(bib) = s.bib {
+            if (0.5..0.82).contains(&t) && sn < 0.2 {
+                c = bib;
+            }
+        }
+        tint(c, grain(t, a, 13.0))
+    });
+
     let head = b.pivot(body, Vec3::new(0.0, hy, hz));
-    let hr = s.head_r;
-    b.part(head, Shape::Blob(Vec3::new(hr, hr * 0.95, hr * 1.05)), s.head, Vec3::ZERO);
+    let skull = [
+        Ring::new(Vec3::new(0.0, -hr * 0.12, hr * 0.9), hr * 0.18, hr * 0.24),
+        Ring::new(Vec3::new(0.0, 0.0, hr * 0.55), hr * 0.78, hr * 0.86),
+        Ring::new(Vec3::new(0.0, hr * 0.06, 0.0), hr, hr * 0.96),
+        Ring::new(Vec3::new(0.0, hr * 0.04, -hr * 0.5), hr * 0.84, hr * 0.79),
+        Ring::new(Vec3::new(0.0, -hr * 0.1, -hr * 0.85), hr * 0.48, hr * 0.43),
+        Ring::new(Vec3::new(0.0, -hr * 0.12, -hr * 1.02), hr * 0.12, hr * 0.16),
+    ];
+    b.loft(head, &smooth_rings(&skull), 24, Vec3::Y, &|t, a| {
+        let mut c = s.head;
+        if let Some(nape) = s.nape {
+            c = mixc(c, nape, 1.0 - smoothstep(0.25, 0.42, t));
+        }
+        if let Some(bib) = s.bib {
+            c = mixc(c, bib, smoothstep(0.4, 0.65, t) * smoothstep(-0.3, -0.7, a.sin()));
+        }
+        if let Some(patch) = s.patch {
+            let eye = ((t - 0.73) / 0.2).powi(2) + ((a.sin() - 0.16) / 0.4).powi(2);
+            c = mixc(c, patch, 1.0 - smoothstep(0.7, 1.0, eye));
+        }
+        c
+    });
     if let Some((c, len)) = s.crest {
-        for k in 0..4 {
-            let f = k as f32;
-            b.part_rot(head, Shape::Spike { len, r0: 0.026 }, c, Vec3::new(0.0, hr * 0.7, hr * (0.35 - f * 0.28)), Quat::from_rotation_x(0.5 + f * 0.25));
+        for k in [-1.0f32, 0.0, 1.0] {
+            let x = k * hr * 0.2;
+            let path = [
+                Vec3::new(x, hr * 0.7, -hr * 0.5),
+                Vec3::new(x * 1.2, hr * 0.98, hr * 0.15),
+                Vec3::new(x * 1.4, hr + len * 0.3, hr * 0.7),
+                Vec3::new(x * 1.6, hr + len * (0.85 - 0.1 * k.abs()), hr * 0.85 + len * 0.1),
+            ];
+            tail_loft(b, head, &path, &|f| 0.024 * (1.0 - 0.6 * f), 1.0, &|_, _| c);
         }
     }
-    if let Some(c) = s.patch {
-        for sx in [-1.0, 1.0] {
-            b.part(head, Shape::Blob(Vec3::new(hr * 0.35, hr * 0.28, hr * 0.3)), c, Vec3::new(hr * 0.72 * sx, hr * 0.05, -hr * 0.4));
-        }
-    }
-    // Beak.
     let (bh, bl) = (s.beak_h, s.beak_len);
-    if s.curved {
-        let segs = 4;
-        for k in 0..segs {
-            let f = k as f32 / segs as f32;
-            let r = bh * (0.55 - 0.3 * f);
-            b.part(head, Shape::Blob(Vec3::new(r, r, bl / segs as f32 * 0.7)), s.beak, Vec3::new(0.0, -hr * 0.1 - f * f * bl * 0.55, -hr * 0.8 - f * bl));
-        }
-    } else {
-        b.part(head, Shape::Taper { len: bl, r0: bh * 0.8, r1: bh * 0.12 }, s.beak, Vec3::new(0.0, -hr * 0.12, -hr * 0.85));
-        if s.crest.is_some() {
-            // The cockatoo's stout hooked bill.
-            b.part(head, Shape::Blob(Vec3::new(bh * 0.5, bh * 0.45, bl * 0.35)), s.beak, Vec3::new(0.0, -hr * 0.45, -hr * 0.9 - bl * 0.35));
-        }
-    }
-    if s.patch.is_some() && s.beak_h < 0.06 && s.wing_tip.0 < 100 {
-        // Gulls: the coloured bill spot.
-        b.part(head, Shape::Blob(Vec3::splat(0.014)), s.patch.unwrap(), Vec3::new(0.0, -hr * 0.28, -hr * 0.9 - bl * 0.62));
-    }
+    let droop = if s.curved { 0.55 } else { 0.08 };
+    let beak: Vec<Ring> = (0..=5)
+        .map(|i| {
+            let f = i as f32 / 5.0;
+            let c = Vec3::new(0.0, -hr * 0.12 - f * f * bl * droop, -hr * 0.82 - f * bl);
+            let r = (bh * 0.5 * (1.0 - f).powf(0.8)).max(0.002);
+            Ring::new(c, r * 0.85, r)
+        })
+        .collect();
+    b.loft(head, &with_cuts(&beak, &[0.55, 0.8]), 8, Vec3::Y, &|t, a| match s.bill_mark {
+        Some(m) if (0.55..0.8).contains(&t) && a.sin() < 0.3 => m,
+        _ => s.beak,
+    });
     for sx in [-1.0, 1.0] {
-        let c = if s.bare_head || s.patch.is_some() { (248, 220, 120) } else { (255, 246, 210) };
-        let _ = c;
-        b.eye(head, 0.018, Vec3::new(hr * 0.62 * sx, hr * 0.18, -hr * 0.55));
+        b.eye(head, hr * 0.16, Vec3::new(hr * 0.82 * sx, hr * 0.18, -hr * 0.57));
     }
 
-    // Wings pivot at the shoulder and fold back along the flank.
     let mut wings = Vec::new();
     for sx in [-1.0_f32, 1.0] {
-        let pivot = b.pivot(body, Vec3::new(tw * 0.46 * sx, by + th * 0.2, bz - tl * 0.1));
-        b.part(pivot, Shape::Blob(Vec3::new(0.025, th * 0.34, tl * 0.4)), s.wing, Vec3::new(0.01 * sx, -th * 0.12, tl * 0.32));
-        b.part(pivot, Shape::Blob(Vec3::new(0.022, th * 0.2, tl * 0.2)), s.wing_tip, Vec3::new(0.012 * sx, -th * 0.12, tl * 0.62));
-        if let Some(c) = s.shoulder {
-            b.part(pivot, Shape::Blob(Vec3::new(0.028, th * 0.14, tl * 0.2)), c, Vec3::new(0.012 * sx, th * 0.04, tl * 0.2));
+        let pivot = b.pivot(body, Vec3::new(tw * 0.44 * sx, by + th * 0.2, bz - tl * 0.1));
+        let wr = [
+            Ring::new(Vec3::new(0.01 * sx, -th * 0.05, -tl * 0.02), 0.012, th * 0.22),
+            Ring::new(Vec3::new(0.016 * sx, -th * 0.1, tl * 0.25), 0.02, th * 0.34),
+            Ring::new(Vec3::new((0.014 - tw * 0.14) * sx, -th * 0.11, tl * 0.55), 0.016, th * 0.26),
+            Ring::new(Vec3::new((0.01 - tw * 0.34) * sx, -th * 0.09, tl * 0.82), 0.008, th * 0.1),
+            Ring::new(Vec3::new((0.006 - tw * 0.4) * sx, -th * 0.07, tl * 0.9), 0.002, 0.004),
+        ];
+        let shoulder = s.shoulder;
+        b.loft(pivot, &with_cuts(&smooth_rings(&wr), &[0.3, 0.36, 0.42, 0.48]), 16, Vec3::Y, &|t, a| {
+            let mut c = mixc(s.wing, s.wing_tip, smoothstep(0.45, 0.75, t));
+            if let Some(bc) = s.bars {
+                if (0.3..0.36).contains(&t) || (0.42..0.48).contains(&t) {
+                    c = bc;
+                }
+            }
+            if let Some(sc) = shoulder {
+                if t < 0.35 {
+                    c = sc;
+                }
+            }
+            tint(c, grain(t, a, 17.0))
+        });
+        for feather in 0..7 {
+            let f = feather as f32 / 6.0;
+            b.part_rot(pivot, Shape::Blob(Vec3::new(0.008, th * 0.06, tl * (0.27 - f * 0.07))), mixc(s.wing_tip, s.wing, f * 0.65), Vec3::new((0.035 - tw * 0.09) * sx, -th * (0.34 - f * 0.45), tl * (0.38 + f * 0.08)), Quat::from_rotation_x(-0.12 - f * 0.06));
         }
         wings.push((pivot, sx));
     }
-    // Tail feathers fan out behind.
     let tail_pivot = b.pivot(body, Vec3::new(0.0, by + th * 0.12, bz + tl * 0.42));
-    b.part(tail_pivot, Shape::Blob(Vec3::new(s.tail_w * 0.5, 0.018, s.tail_len * 0.5)), s.tail, Vec3::new(0.0, 0.0, s.tail_len * 0.45));
-    if s.crest.is_some() || s.shoulder.is_some() {
-        b.part(tail_pivot, Shape::Blob(Vec3::new(s.tail_w * 0.3, 0.02, s.tail_len * 0.35)), s.wing_tip, Vec3::new(0.0, 0.012, s.tail_len * 0.5));
+    for feather in -3..=3_i32 {
+        let spread = feather as f32 / 3.0;
+        let len = s.tail_len * (1.0 - spread.abs() * 0.1);
+        let fan = [
+            Ring::new(Vec3::new(spread * s.tail_w * 0.12, 0.0, 0.0), s.tail_w * 0.065, 0.008),
+            Ring::new(Vec3::new(spread * s.tail_w * 0.3, -0.004, len * 0.5), s.tail_w * 0.095, 0.009),
+            Ring::new(Vec3::new(spread * s.tail_w * 0.42, -0.008, len * 0.94), s.tail_w * 0.075, 0.006),
+            Ring::new(Vec3::new(spread * s.tail_w * 0.42, -0.009, len), s.tail_w * 0.025, 0.002),
+        ];
+        b.loft(tail_pivot, &with_cuts(&fan, &[0.78]), 8, Vec3::Y, &|t, _| tint(if t > 0.78 { s.tail_tip } else { s.tail }, 1.0 - spread.abs() * 0.07));
     }
 
-    // Legs.
     let mut limbs = Vec::new();
     for (k, sx) in [-1.0_f32, 1.0].into_iter().enumerate() {
         let pivot = b.pivot(body, Vec3::new(0.05 * sx, s.leg_len + 0.02, bz + 0.02));
-        b.part(pivot, Shape::Cube(Vec3::new(0.022, s.leg_len + 0.02, 0.022)), s.leg, Vec3::new(0.0, -s.leg_len * 0.5, 0.0));
-        b.part(pivot, Shape::Cube(Vec3::new(0.07, 0.016, 0.09)), s.leg, Vec3::new(0.0, -s.leg_len - 0.005, -0.03));
+        b.part(pivot, Shape::Limb { to: Vec3::new(0.0, -s.leg_len - 0.01, 0.0), r0: 0.012, r1: 0.008 }, s.leg, Vec3::ZERO);
+        for yaw in [-0.45f32, 0.0, 0.45] {
+            let d = Quat::from_rotation_y(yaw) * Vec3::new(0.0, 0.0, -0.05);
+            b.part(pivot, Shape::Limb { to: d, r0: 0.007, r1: 0.004 }, s.leg, Vec3::new(0.0, -s.leg_len - 0.008, 0.0));
+        }
+        b.part(pivot, Shape::Limb { to: Vec3::new(0.0, 0.0, 0.03), r0: 0.006, r1: 0.004 }, s.leg, Vec3::new(0.0, -s.leg_len - 0.008, 0.0));
         limbs.push((pivot, k as f32 * PI, 0.55));
     }
     Rig { body, limbs, tail: Some((tail_pivot, Quat::from_rotation_x(0.1), 0.1)), head: Some(head), wings, bird: true, joints: Vec::new(), skeleton: None }
+}
+
+fn with_cuts(rings: &[Ring], cuts: &[f32]) -> Vec<Ring> {
+    let mut along = vec![0.0f32];
+    for w in rings.windows(2) {
+        along.push(along.last().copied().unwrap_or(0.0) + w[0].c.distance(w[1].c));
+    }
+    let total = along.last().copied().unwrap_or(0.0).max(1e-6);
+    let mut out: Vec<(f32, Ring)> = rings.iter().enumerate().map(|(i, r)| (along[i] / total, *r)).collect();
+    for &cut in cuts {
+        for f in [cut - 0.004, cut + 0.004] {
+            if f <= 0.0 || f >= 1.0 {
+                continue;
+            }
+            let i = out.iter().rposition(|(g, _)| *g <= f).unwrap_or(0).min(out.len() - 2);
+            let ((g0, a), (g1, b)) = (out[i], out[i + 1]);
+            let k = ((f - g0) / (g1 - g0).max(1e-6)).clamp(0.0, 1.0);
+            let r = Ring { c: a.c.lerp(b.c, k), rx: a.rx + (b.rx - a.rx) * k, ry: a.ry + (b.ry - a.ry) * k, n: a.n + (b.n - a.n) * k };
+            out.insert(i + 1, (f, r));
+        }
+    }
+    out.into_iter().map(|(_, r)| r).collect()
 }
 
 fn build_person(b: &mut Builder, root: Entity, s: &Person) -> Rig {
@@ -1323,118 +1554,156 @@ fn build_person(b: &mut Builder, root: Entity, s: &Person) -> Rig {
     let limb = 0.085 * k;
     let top = s.jacket.unwrap_or(s.top);
     let lean = s.stoop * 0.12;
-    // Torso: a rounded chest over a narrower waist, a belly in front, shoulders; the top's colour, a jacket over it.
-    b.part(body, Shape::Blob(Vec3::new(w * 0.43, torso_h * 0.38, w * 0.26)), top, Vec3::new(0.0, hip + torso_h * 0.66, lean * 0.3));
-    b.part(body, Shape::Blob(Vec3::new(w * 0.37, torso_h * 0.36, w * 0.23)), top, Vec3::new(0.0, hip + torso_h * 0.3, 0.0));
-    if s.belly > 0.05 {
-        // A belly: forward at the waist, not round the hips.
-        b.part(body, Shape::Blob(Vec3::new(w * 0.3, torso_h * 0.24, w * 0.12 * s.belly + 0.02)), top, Vec3::new(0.0, hip + torso_h * 0.32, -w * 0.2));
-    }
-    if s.jacket.is_some() {
-        // The shirt showing at the open front.
-        b.part(body, Shape::Cube(Vec3::new(w * 0.22, torso_h * 0.7, 0.01)), s.top, Vec3::new(0.0, hip + torso_h * 0.5, -w * 0.3 - s.belly * w * 0.06));
-    }
-    for sx in [-1.0, 1.0] {
-        b.part(body, Shape::Blob(Vec3::new(w * 0.11, w * 0.09, w * 0.12)), top, Vec3::new(w * 0.38 * sx, shoulder - w * 0.07, lean * 0.3));
-    }
-    // Hips and what is worn below: trousers and shorts at the hips, a skirt flaring to the knee.
-    b.part(body, Shape::Blob(Vec3::new(w * 0.38, h * 0.05, w * 0.24)), s.bottom, Vec3::new(0.0, hip + h * 0.02, 0.0));
+    let skin = s.skin;
+
+    let bel = s.belly.max(0.0);
+    let ys = [hip - 0.07 * k, hip + 0.04 * k, hip + torso_h * 0.36, hip + torso_h * 0.7, shoulder - 0.03 * k, shoulder + 0.03 * k, shoulder + h * 0.05];
+    let rings = [
+        Ring::new(Vec3::new(0.0, ys[0], 0.0), w * 0.3, w * 0.2),
+        Ring::new(Vec3::new(0.0, ys[1], 0.0), w * 0.41, w * 0.26),
+        Ring::new(Vec3::new(0.0, ys[2], lean * 0.1 - bel * w * 0.06), w * 0.36, w * 0.22 + bel * w * 0.12),
+        Ring::new(Vec3::new(0.0, ys[3], lean * 0.22 - bel * w * 0.03), w * 0.42, w * 0.25 + bel * w * 0.05),
+        Ring::boxy(Vec3::new(0.0, ys[4], lean * 0.3), w * 0.41, w * 0.2, 2.3),
+        Ring::new(Vec3::new(0.0, ys[5], lean * 0.45), w * 0.15, w * 0.15),
+        Ring::new(Vec3::new(0.0, ys[6], lean * 0.6), w * 0.12, w * 0.13),
+    ];
+    let span = ys[6] - ys[0];
+    let waistband = (hip + torso_h * 0.1 - ys[0]) / span;
+    let collar = (ys[4] + 0.015 * k - ys[0]) / span;
+    let open = s.jacket.is_some();
+    let rings = with_cuts(&rings, &[waistband, collar]);
+    b.loft(body, &rings, 18, Vec3::NEG_Z, &|t, a| {
+        let front = a.sin();
+        if t > collar {
+            skin
+        } else if t < waistband {
+            s.bottom
+        } else if open && front > 0.82 {
+            s.top
+        } else if !s.sleeves && !open && t > collar - 0.06 && front > 0.75 {
+            skin
+        } else {
+            tint(top, 0.96 + 0.04 * (a * 3.0).sin())
+        }
+    });
     if s.bottoms == Bottoms::Skirt {
-        // A skirt flaring from the waist to the knee: two tiers, narrow over wide.
-        b.part(body, Shape::Blob(Vec3::new(w * 0.38, leg_h * 0.12, w * 0.25)), s.bottom, Vec3::new(0.0, hip - leg_h * 0.06, 0.0));
-        b.part(body, Shape::Blob(Vec3::new(w * 0.45, leg_h * 0.14, w * 0.3)), s.bottom, Vec3::new(0.0, hip - leg_h * 0.28, 0.0));
+        let skirt = [
+            Ring::new(Vec3::new(0.0, hip + 0.04 * k, 0.0), w * 0.42, w * 0.27),
+            Ring::new(Vec3::new(0.0, hip - leg_h * 0.2, 0.0), w * 0.48, w * 0.33),
+            Ring::new(Vec3::new(0.0, hip - leg_h * 0.42, 0.0), w * 0.56, w * 0.4),
+            Ring::new(Vec3::new(0.0, hip - leg_h * 0.43, 0.0), w * 0.02, w * 0.02),
+        ];
+        b.loft(body, &skirt, 16, Vec3::NEG_Z, &|_, _| s.bottom);
     }
-    // Neck and head.
-    b.part(body, Shape::Blob(Vec3::new(limb * 0.6, h * 0.03, limb * 0.6)), s.skin, Vec3::new(0.0, shoulder + h * 0.012, lean * 0.6));
+
     let head = b.pivot(body, Vec3::new(0.0, shoulder + h * 0.02 + head_r, lean));
-    b.part(head, Shape::Blob(Vec3::new(head_r * 0.9, head_r * 1.08, head_r * 0.98)), s.skin, Vec3::ZERO);
-    // Ears, eyes, brows, nose, mouth.
-    for sx in [-1.0, 1.0] {
-        b.part(head, Shape::Blob(Vec3::new(head_r * 0.12, head_r * 0.2, head_r * 0.1)), s.skin, Vec3::new(head_r * 0.9 * sx, -head_r * 0.02, 0.0));
-        b.part(head, Shape::Blob(Vec3::new(head_r * 0.11, head_r * 0.11, head_r * 0.05)), (250, 250, 248), Vec3::new(head_r * 0.34 * sx, head_r * 0.1, -head_r * 0.9));
-        b.part(head, Shape::Blob(Vec3::new(head_r * 0.06, head_r * 0.07, head_r * 0.04)), (40, 34, 30), Vec3::new(head_r * 0.34 * sx, head_r * 0.1, -head_r * 0.95));
-        b.part(head, Shape::Cube(Vec3::new(head_r * 0.28, head_r * 0.05, 0.01)), s.hair, Vec3::new(head_r * 0.34 * sx, head_r * 0.27, -head_r * 0.92));
+    let hr = head_r;
+    let skull = [
+        Ring::new(Vec3::new(0.0, -hr * 1.02, -hr * 0.22), hr * 0.22, hr * 0.2),
+        Ring::new(Vec3::new(0.0, -hr * 0.82, -hr * 0.12), hr * 0.52, hr * 0.58),
+        Ring::new(Vec3::new(0.0, -hr * 0.35, 0.0), hr * 0.8, hr * 0.9),
+        Ring::new(Vec3::new(0.0, hr * 0.25, hr * 0.04), hr * 0.88, hr * 0.98),
+        Ring::new(Vec3::new(0.0, hr * 0.78, hr * 0.06), hr * 0.66, hr * 0.76),
+        Ring::new(Vec3::new(0.0, hr * 1.06, hr * 0.06), hr * 0.12, hr * 0.12),
+    ];
+    b.loft(head, &skull, 16, Vec3::NEG_Z, &|_, _| skin);
+    let face_z = |y: f32| -(hr * 0.9) * (1.0 - (y / hr).powi(2)).max(0.0).sqrt();
+    for sx in [-1.0f32, 1.0] {
+        let (ex, ey) = (hr * 0.31 * sx, hr * 0.12);
+        b.part(head, Shape::Blob(Vec3::new(hr * 0.075, hr * 0.06, hr * 0.04)), (34, 28, 26), Vec3::new(ex, ey, face_z(ey) * 0.96));
+        b.part_rot(head, Shape::Blob(Vec3::new(hr * 0.15, hr * 0.03, hr * 0.03)), s.hair, Vec3::new(ex, hr * 0.3, face_z(hr * 0.3) * 0.98), Quat::from_rotation_z(-0.1 * sx));
+        b.part(head, Shape::Blob(Vec3::new(hr * 0.1, hr * 0.17, hr * 0.12)), skin, Vec3::new(hr * 0.86 * sx, -hr * 0.02, hr * 0.05));
         if s.glasses {
-            b.part(head, Shape::Cube(Vec3::new(head_r * 0.3, head_r * 0.22, 0.008)), (30, 30, 34), Vec3::new(head_r * 0.34 * sx, head_r * 0.1, -head_r * 0.99));
+            b.part(head, Shape::Cube(Vec3::new(hr * 0.3, hr * 0.2, 0.006)), (36, 36, 40), Vec3::new(ex, ey, face_z(ey) * 1.04));
         }
     }
-    b.part(head, Shape::Blob(Vec3::new(head_r * 0.11, head_r * 0.16, head_r * 0.14)), s.skin, Vec3::new(0.0, -head_r * 0.08, -head_r * 0.98));
-    b.part(head, Shape::Cube(Vec3::new(head_r * 0.3, head_r * 0.05, 0.01)), (150, 70, 70), Vec3::new(0.0, -head_r * 0.42, -head_r * 0.9));
+    b.part(head, Shape::Blob(Vec3::new(hr * 0.1, hr * 0.17, hr * 0.12)), tint(skin, 0.97), Vec3::new(0.0, -hr * 0.08, face_z(-hr * 0.08) * 1.02));
+    b.part(head, Shape::Blob(Vec3::new(hr * 0.2, hr * 0.035, hr * 0.03)), mixc(tint(skin, 0.72), (150, 70, 70), 0.35), Vec3::new(0.0, -hr * 0.46, face_z(-hr * 0.46) * 0.97));
     if let Some(bc) = s.beard {
-        b.part(head, Shape::Blob(Vec3::new(head_r * 0.72, head_r * 0.48, head_r * 0.6)), bc, Vec3::new(0.0, -head_r * 0.55, -head_r * 0.42));
+        b.part(head, Shape::Blob(Vec3::new(hr * 0.7, hr * 0.46, hr * 0.56)), bc, Vec3::new(0.0, -hr * 0.6, -hr * 0.36));
     }
     match s.hair_style {
-        Hair::Short => {
-            b.part(head, Shape::Blob(Vec3::new(head_r * 0.96, head_r * 0.66, head_r * 1.02)), s.hair, Vec3::new(0.0, head_r * 0.44, head_r * 0.08));
-        }
-        Hair::Crop => {
-            b.part(head, Shape::Blob(Vec3::new(head_r * 0.93, head_r * 0.55, head_r * 0.98)), s.hair, Vec3::new(0.0, head_r * 0.5, head_r * 0.06));
-        }
-        Hair::Bald => {
-            // A fringe round the back and sides.
-            b.part(head, Shape::Blob(Vec3::new(head_r * 0.95, head_r * 0.35, head_r * 0.85)), s.hair, Vec3::new(0.0, -head_r * 0.02, head_r * 0.3));
-        }
+        Hair::Short => b.part(head, Shape::Blob(Vec3::new(hr * 0.93, hr * 0.62, hr * 1.0)), s.hair, Vec3::new(0.0, hr * 0.48, hr * 0.1)),
+        Hair::Crop => b.part(head, Shape::Blob(Vec3::new(hr * 0.9, hr * 0.52, hr * 0.96)), s.hair, Vec3::new(0.0, hr * 0.54, hr * 0.08)),
+        Hair::Bald => b.part(head, Shape::Blob(Vec3::new(hr * 0.92, hr * 0.32, hr * 0.8)), s.hair, Vec3::new(0.0, -hr * 0.02, hr * 0.34)),
         Hair::Long => {
-            b.part(head, Shape::Blob(Vec3::new(head_r * 1.0, head_r * 0.78, head_r * 1.06)), s.hair, Vec3::new(0.0, head_r * 0.38, head_r * 0.1));
-            b.part(head, Shape::Blob(Vec3::new(head_r * 0.95, head_r * 1.35, head_r * 0.45)), s.hair, Vec3::new(0.0, -head_r * 0.55, head_r * 0.6));
+            b.part(head, Shape::Blob(Vec3::new(hr * 0.97, hr * 0.74, hr * 1.04)), s.hair, Vec3::new(0.0, hr * 0.42, hr * 0.12));
+            let fall = [
+                Ring::new(Vec3::new(0.0, hr * 0.5, hr * 0.35), hr * 0.92, hr * 0.5),
+                Ring::new(Vec3::new(0.0, -hr * 0.4, hr * 0.5), hr * 0.95, hr * 0.42),
+                Ring::new(Vec3::new(0.0, -hr * 1.5, hr * 0.55), hr * 0.8, hr * 0.3),
+                Ring::new(Vec3::new(0.0, -hr * 1.6, hr * 0.55), hr * 0.05, hr * 0.05),
+            ];
+            b.loft(head, &fall, 14, Vec3::NEG_Z, &|_, _| s.hair);
         }
         Hair::Ponytail => {
-            b.part(head, Shape::Blob(Vec3::new(head_r * 0.97, head_r * 0.68, head_r * 1.02)), s.hair, Vec3::new(0.0, head_r * 0.42, head_r * 0.08));
-            b.part(head, Shape::Taper { len: head_r * 1.4, r0: head_r * 0.22, r1: head_r * 0.08 }, s.hair, Vec3::new(0.0, head_r * 0.2, head_r * 0.95));
+            b.part(head, Shape::Blob(Vec3::new(hr * 0.95, hr * 0.66, hr * 1.0)), s.hair, Vec3::new(0.0, hr * 0.45, hr * 0.1));
+            let tail = [
+                Ring::new(Vec3::new(0.0, hr * 0.3, hr * 0.9), hr * 0.2, hr * 0.2),
+                Ring::new(Vec3::new(0.0, -hr * 0.4, hr * 1.1), hr * 0.18, hr * 0.16),
+                Ring::new(Vec3::new(0.0, -hr * 1.1, hr * 1.05), hr * 0.05, hr * 0.05),
+            ];
+            b.loft(head, &tail, 10, Vec3::NEG_Z, &|_, _| s.hair);
         }
         Hair::Bun => {
-            b.part(head, Shape::Blob(Vec3::new(head_r * 0.97, head_r * 0.66, head_r * 1.02)), s.hair, Vec3::new(0.0, head_r * 0.44, head_r * 0.08));
-            b.part(head, Shape::Blob(Vec3::splat(head_r * 0.34)), s.hair, Vec3::new(0.0, head_r * 0.8, head_r * 0.7));
+            b.part(head, Shape::Blob(Vec3::new(hr * 0.95, hr * 0.64, hr * 1.0)), s.hair, Vec3::new(0.0, hr * 0.46, hr * 0.1));
+            b.part(head, Shape::Blob(Vec3::splat(hr * 0.32)), s.hair, Vec3::new(0.0, hr * 0.78, hr * 0.72));
         }
         Hair::Curly => {
-            for (dx, dy, dz) in [(0.0, 0.62, 0.1), (-0.55, 0.45, 0.2), (0.55, 0.45, 0.2), (-0.4, 0.55, -0.35), (0.4, 0.55, -0.35), (0.0, 0.35, 0.65), (-0.62, 0.15, 0.45), (0.62, 0.15, 0.45)] {
-                b.part(head, Shape::Blob(Vec3::splat(head_r * 0.42)), s.hair, Vec3::new(head_r * dx, head_r * dy, head_r * dz));
+            b.part(head, Shape::Blob(Vec3::new(hr * 0.98, hr * 0.7, hr * 1.04)), s.hair, Vec3::new(0.0, hr * 0.44, hr * 0.1));
+            for (dx, dy, dz) in [(0.0, 0.78, 0.0), (-0.5, 0.6, 0.15), (0.5, 0.6, 0.15), (-0.35, 0.7, -0.35), (0.35, 0.7, -0.35), (0.0, 0.5, 0.6), (-0.6, 0.3, 0.45), (0.6, 0.3, 0.45)] {
+                b.part(head, Shape::Blob(Vec3::splat(hr * 0.3)), s.hair, Vec3::new(hr * dx, hr * dy, hr * dz));
             }
         }
         Hair::Cap => {
-            b.part(head, Shape::Blob(Vec3::new(head_r * 1.0, head_r * 0.62, head_r * 1.06)), s.top, Vec3::new(0.0, head_r * 0.5, 0.0));
-            b.part(head, Shape::Cube(Vec3::new(head_r * 1.3, 0.015, head_r * 0.8)), s.top, Vec3::new(0.0, head_r * 0.3, -head_r * 1.1));
-            b.part(head, Shape::Blob(Vec3::new(head_r * 0.95, head_r * 0.5, head_r * 0.45)), s.hair, Vec3::new(0.0, -head_r * 0.05, head_r * 0.65));
+            b.part(head, Shape::Blob(Vec3::new(hr * 0.98, hr * 0.58, hr * 1.04)), s.top, Vec3::new(0.0, hr * 0.52, 0.0));
+            b.part(head, Shape::Blob(Vec3::new(hr * 0.62, hr * 0.06, hr * 0.5)), s.top, Vec3::new(0.0, hr * 0.32, -hr * 1.05));
+            b.part(head, Shape::Blob(Vec3::new(hr * 0.92, hr * 0.48, hr * 0.42)), s.hair, Vec3::new(0.0, -hr * 0.05, hr * 0.62));
         }
     }
+
     let mut limbs = Vec::new();
     let bare_legs = matches!(s.bottoms, Bottoms::Shorts | Bottoms::Skirt);
     for (kk, sx) in [-1.0_f32, 1.0].into_iter().enumerate() {
-        // Legs: thigh in what is worn below (shorts and skirts end at the knee), shin, a shoe with a toe.
-        let leg = b.pivot(body, Vec3::new(w * 0.24 * sx, hip, 0.0));
-        let thigh_c = if s.bottoms == Bottoms::Skirt { s.skin } else { s.bottom };
-        // Smooth tapered thigh and shin (ellipsoid segments read as a robot's or a balloon animal's).
-        let knee = -leg_h * 0.5;
-        b.part(leg, Shape::Limb { to: Vec3::new(0.0, knee + 0.02, 0.0), r0: limb * 0.74, r1: limb * 0.56 }, thigh_c, Vec3::new(0.0, -0.02, 0.0));
-        b.part(leg, Shape::Limb { to: Vec3::new(0.0, -leg_h * 0.44, 0.0), r0: limb * 0.55, r1: limb * 0.4 }, if bare_legs { s.skin } else { s.bottom }, Vec3::new(0.0, knee, 0.0));
-        if s.bottoms == Bottoms::Shorts {
-            // The shorts' hem over the knee.
-            b.part(leg, Shape::Limb { to: Vec3::new(0.0, -leg_h * 0.18, 0.0), r0: limb * 0.77, r1: limb * 0.68 }, s.bottom, Vec3::new(0.0, -0.01, 0.0));
-        }
-        b.part(leg, Shape::Blob(Vec3::new(limb * 0.55, leg_h * 0.05, limb * 1.15)), s.shoes, Vec3::new(0.0, -leg_h * 0.96, -limb * 0.45));
+        let leg = b.pivot(body, Vec3::new(w * 0.22 * sx, hip, 0.0));
+        let lr = [
+            Ring::new(Vec3::new(0.0, 0.06 * k, 0.0), limb * 0.8, limb * 0.85),
+            Ring::new(Vec3::new(0.0, -leg_h * 0.2, 0.0), limb * 0.7, limb * 0.78),
+            Ring::new(Vec3::new(0.0, -leg_h * 0.5, -limb * 0.04), limb * 0.48, limb * 0.52),
+            Ring::new(Vec3::new(0.0, -leg_h * 0.66, limb * 0.06), limb * 0.52, limb * 0.6),
+            Ring::new(Vec3::new(0.0, -leg_h * 0.9, 0.0), limb * 0.3, limb * 0.32),
+        ];
+        let shorts_end = 0.36;
+        let lr = with_cuts(&lr, &[shorts_end]);
+        b.loft(leg, &lr, 12, Vec3::NEG_Z, &|t, _| match s.bottoms {
+            Bottoms::Trousers => s.bottom,
+            Bottoms::Shorts => if t < shorts_end { s.bottom } else { skin },
+            Bottoms::Skirt => skin,
+        });
+        let _ = bare_legs;
+        b.part(leg, Shape::Blob(Vec3::new(limb * 0.5, leg_h * 0.045, limb * 1.15)), s.shoes, Vec3::new(0.0, -leg_h * 0.95, -limb * 0.45));
+        b.part(leg, Shape::Blob(Vec3::new(limb * 0.52, leg_h * 0.015, limb * 1.18)), tint(s.shoes, 0.6), Vec3::new(0.0, -leg_h * 0.985, -limb * 0.45));
         limbs.push((leg, kk as f32 * PI, 0.65));
-        // Arms: upper arm in the top's colour, the forearm bare (or sleeved), a hand.
-        // Arms hang close to the body (out at the shoulder's edge they stood off like a robot's).
+
         let arm = b.pivot(body, Vec3::new((w * 0.42 + limb * 0.3) * sx, shoulder - 0.04, lean * 0.3));
-        // Slim arms: a puffed upper arm read as a bodybuilder's (or a lifejacket's).
         let arm_r = limb * (0.42 + 0.1 * (s.build - 1.0).max(0.0));
-        let elbow = Vec3::new(0.0, -torso_h * 0.56, 0.0);
-        let wrist = Vec3::new(0.0, -torso_h * 1.02, -0.02);
         let sleeved = s.sleeves || s.jacket.is_some();
-        b.part(arm, Shape::Limb { to: elbow, r0: arm_r, r1: arm_r * 0.82 }, if sleeved { top } else { s.skin }, Vec3::ZERO);
-        if !sleeved {
-            // A short sleeve's cuff over the upper arm.
-            b.part(arm, Shape::Limb { to: Vec3::new(0.0, -torso_h * 0.2, 0.0), r0: arm_r * 1.12, r1: arm_r * 1.08 }, top, Vec3::new(0.0, -torso_h * 0.04, 0.0));
-        }
-        let fore_c = if sleeved { top } else { s.skin };
-        b.part(arm, Shape::Limb { to: wrist - elbow, r0: arm_r * 0.8, r1: arm_r * 0.62 }, fore_c, elbow);
-        b.part(arm, Shape::Blob(Vec3::new(arm_r * 0.75, limb * 0.5, arm_r * 0.6)), s.skin, wrist + Vec3::new(0.0, -limb * 0.35, 0.0));
+        let ar = [
+            Ring::new(Vec3::new(0.0, 0.04 * k, 0.0), arm_r * 1.25, arm_r * 1.15),
+            Ring::new(Vec3::new(0.0, -torso_h * 0.25, 0.0), arm_r * 1.0, arm_r * 1.0),
+            Ring::new(Vec3::new(0.0, -torso_h * 0.56, 0.0), arm_r * 0.78, arm_r * 0.78),
+            Ring::new(Vec3::new(0.0, -torso_h * 0.8, -0.01), arm_r * 0.72, arm_r * 0.7),
+            Ring::new(Vec3::new(0.0, -torso_h * 1.02, -0.02), arm_r * 0.55, arm_r * 0.5),
+        ];
+        let sleeve_end = if sleeved { 1.0 } else { 0.22 };
+        let ar = with_cuts(&ar, &[sleeve_end]);
+        b.loft(arm, &ar, 10, Vec3::NEG_Z, &|t, _| if t <= sleeve_end { top } else { skin });
+        b.part(arm, Shape::Blob(Vec3::new(arm_r * 0.62, limb * 0.55, arm_r * 0.45)), skin, Vec3::new(0.0, -torso_h * 1.02 - limb * 0.4, -0.02));
         limbs.push((arm, (kk as f32 + 1.0) * PI, 0.55));
     }
     Rig { body, limbs, tail: None, head: Some(head), wings: Vec::new(), bird: false, joints: Vec::new(), skeleton: None }
 }
 
-/// The species data, embedded at build time (sim does no file IO; the client hands it the text).
 pub fn species_db() -> &'static SpeciesDb {
     static DB: OnceLock<SpeciesDb> = OnceLock::new();
     DB.get_or_init(|| {
@@ -1442,13 +1711,10 @@ pub fn species_db() -> &'static SpeciesDb {
     })
 }
 
-/// Real head-body length in metres of a species in the data.
 pub fn species_length_m(id: &str) -> f32 {
     species_db().species.iter().find(|s| s.id == id).map_or(0.5, |s| s.length_cm / 100.0)
 }
 
-/// Spawn a model at `at` (translation and rotation), `size_m` long (people: tall).
-/// `None` for an unknown species.
 pub fn spawn_model(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -1459,12 +1725,12 @@ pub fn spawn_model(
     name: &str,
 ) -> Option<Entity> {
     let spec = spec_for(kind)?;
-    // Animals are authored one unit long; people already in metres.
     let scale = if matches!(spec, Spec::Person(_)) { 1.0 } else { size_m };
     let root = commands
         .spawn((Name::new(name.to_string()), at.with_scale(Vec3::splat(scale)), Visibility::default(), Locomotion::default()))
         .id();
-    let mut b = Builder { cmd: commands, meshes, mats, parts: Vec::new(), eyes: Vec::new() };
+    let coat = if matches!(spec, Spec::Quad(_)) { 0.88 } else { 1.0 };
+    let mut b = Builder { cmd: commands, meshes, mats, parts: Vec::new(), eyes: Vec::new(), skins: Vec::new(), coat };
     let rig = match &spec {
         Spec::Quad(q) => build_quad(&mut b, root, q),
         Spec::Bird(s) => build_bird(&mut b, root, s),
@@ -1475,7 +1741,6 @@ pub fn spawn_model(
     Some(root)
 }
 
-/// Drive a quadruped's rig from a [`Pose`]: body pivot, every hip, knee and ankle, head and tail.
 fn apply_gait(rig: &Rig, scale: f32, pose: &Pose, t: f32, parts: &mut Query<&mut Transform>) {
     let (bp, br) = pose.body_in_root();
     if let Ok(mut tr) = parts.get_mut(rig.body) {
@@ -1504,13 +1769,11 @@ fn apply_gait(rig: &Rig, scale: f32, pose: &Pose, t: f32, parts: &mut Query<&mut
 
 impl Rig {
 
-    /// The skeleton of a quadruped, in unit-length model space.
     pub fn skeleton(&self) -> Option<Skeleton> {
         self.skeleton
     }
 }
 
-/// Pose every rig from its `Locomotion`.
 pub fn animate_creatures(
     time: Res<Time>,
     creatures: Query<(&Rig, &Locomotion, Option<&Gait>)>,
@@ -1525,10 +1788,25 @@ pub fn animate_creatures(
             }
         }
         let pace = a.pace.min(1.3);
-        for &(e, off, amp) in &rig.limbs {
-            if let Ok(mut tr) = parts.get_mut(e) {
-                let swing = if rig.bird && a.flying { -0.5 } else { (a.phase + off).sin() * amp * pace };
-                tr.rotation = Quat::from_rotation_x(swing);
+        if let Some(sk) = rig.skeleton {
+            for (i, (g, joints)) in sk.legs.iter().zip(&rig.joints).enumerate() {
+                let phase = a.phase + if i == 0 || i == 3 { 0.0 } else { PI };
+                let stride = phase.sin() * g.l1 * 0.65 * pace;
+                let lift = phase.cos().max(0.0) * g.l1 * 0.3 * pace;
+                let target = g.hip + Vec3::new(0.0, -0.91 * (g.l1 + g.l2) + lift, stride);
+                let (hip, knee) = crate::engine::gait::solve_leg(g, target);
+                for (e, rotation) in joints.iter().zip([hip, knee, (hip * knee).inverse()]) {
+                    if let Ok(mut tr) = parts.get_mut(*e) {
+                        tr.rotation = rotation;
+                    }
+                }
+            }
+        } else {
+            for &(e, off, amp) in &rig.limbs {
+                if let Ok(mut tr) = parts.get_mut(e) {
+                    let swing = if rig.bird && a.flying { -0.5 } else { (a.phase + off).sin() * amp * pace };
+                    tr.rotation = Quat::from_rotation_x(swing);
+                }
             }
         }
         for &(e, side) in &rig.wings {
@@ -1548,7 +1826,6 @@ pub fn animate_creatures(
         if let Some(e) = rig.head {
             if let Ok(mut tr) = parts.get_mut(e) {
                 if rig.bird {
-                    // Walking birds bob their heads; standing ones peck now and then.
                     let bob = (a.phase * 2.0).sin() * 0.12 * pace;
                     let peck = ((t * 1.3 + e.index_u32() as f32).sin() - 0.8).max(0.0) * 3.0;
                     tr.rotation = Quat::from_rotation_x(bob + peck);
@@ -1559,14 +1836,12 @@ pub fn animate_creatures(
         }
         if let Ok(mut tr) = parts.get_mut(rig.body) {
             let bob = (a.phase * 2.0).sin().abs() * 0.03 * pace;
-            tr.translation.y = bob - 0.08 * a.sneak;
+            let rest = rig.skeleton.map_or(0.0, |sk| 0.91 * (sk.legs[0].l1 + sk.legs[0].l2) + sk.legs[0].l3 - sk.hip_h());
+            tr.translation.y = rest + bob - 0.08 * a.sneak;
         }
     }
-    let _ = FRAC_PI_2;
 }
 
-/// A person's pose beyond the walk cycle (dev levels): sitting (body lowered onto a chair, legs out in front), the head
-/// turned (radians, + = to their left) and arms up (shooing).
 #[derive(Component, Default, Clone, Copy, Debug, PartialEq)]
 pub struct PersonPose {
     pub sitting: bool,
@@ -1574,7 +1849,6 @@ pub struct PersonPose {
     pub arms_up: bool,
 }
 
-/// Apply [`PersonPose`] after [`animate_creatures`] (person rigs only: legs and arms alternate in `limbs`).
 pub fn apply_person_pose(people: Query<(&Rig, &PersonPose)>, mut parts: Query<&mut Transform>) {
     for (rig, pose) in &people {
         if let Some(h) = rig.head {
@@ -1599,5 +1873,76 @@ pub fn apply_person_pose(people: Query<(&Rig, &PersonPose)>, mut parts: Query<&m
                 tr.translation.y = -0.38;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn animal_meshes_are_finite_and_rigged_across_body_conditions() {
+        let mut world = World::new();
+        let mut meshes = Assets::<Mesh>::default();
+        let mut mats = Assets::<StandardMaterial>::default();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut commands = Commands::new(&mut queue, &world);
+        let mut kinds: Vec<_> = Pet::ALL.into_iter().map(ModelKind::Pet).collect();
+        for species in &species_db().species {
+            kinds.push(ModelKind::Species(&species.id));
+            for (bcs, youth) in [(1, 0.0), (5, 1.0), (9, 0.0)] {
+                kinds.push(ModelKind::Built(&species.id, Build::of(bcs, youth)));
+            }
+        }
+        let roots: Vec<_> = kinds.into_iter().map(|kind| spawn_model(&mut commands, &mut meshes, &mut mats, kind, 1.0, Transform::IDENTITY, "animal").unwrap()).collect();
+        drop(commands);
+        queue.apply(&mut world);
+        for root in roots {
+            let rig = world.get::<Rig>(root).unwrap();
+            assert!(world.get::<Transform>(rig.head.unwrap()).is_some());
+            assert_eq!(rig.joints.len(), if rig.bird { 0 } else { 4 });
+        }
+        for (_, mesh) in meshes.iter() {
+            let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+            let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().as_float3().unwrap();
+            assert!(!positions.is_empty());
+            assert_eq!(positions.len(), normals.len());
+            assert!(positions.iter().flatten().all(|v| v.is_finite() && v.abs() < 5.0));
+            assert!(normals.iter().all(|n| (Vec3::from(*n).length_squared() - 1.0).abs() < 0.01));
+            assert!(mesh.indices().unwrap().iter().all(|i| i < positions.len()));
+            if let Some(VertexAttributeValues::Float32x4(weights)) = mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT) {
+                assert_eq!(weights.len(), positions.len());
+                assert!(weights.iter().all(|w| w.iter().all(|v| (0.0..=1.0).contains(v)) && (w.iter().sum::<f32>() - 1.0).abs() < 1e-5));
+                assert!(weights.iter().any(|w| w[1] > 0.1 && w[2] > 0.1));
+            }
+        }
+        let global = |mut e: Entity| {
+            let mut m = Mat4::IDENTITY;
+            loop {
+                m = world.get::<Transform>(e).unwrap().to_matrix() * m;
+                let Some(parent) = world.get::<ChildOf>(e) else { break };
+                e = parent.parent();
+            }
+            m
+        };
+        let poses = world.resource::<Assets<SkinnedMeshInverseBindposes>>();
+        for entity in world.iter_entities() {
+            if let Some(skin) = entity.get::<SkinnedMesh>() {
+                for (joint, inverse) in skin.joints.iter().zip(poses.get(&skin.inverse_bindposes).unwrap().iter()) {
+                    assert!((global(*joint) * *inverse).abs_diff_eq(global(entity.id()), 1e-5));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn distant_animals_keep_the_skinned_limbs() {
+        use crate::engine::source::{bake_by_spawning, spawn_in_scratch, ProceduralSource};
+        let (world, _) = spawn_in_scratch(&ProceduralSource, "raccoon", species_length_m("raccoon")).unwrap();
+        let vertices: usize = world.resource::<Assets<Mesh>>().iter().map(|(_, m)| m.count_vertices()).sum();
+        let baked = bake_by_spawning(&ProceduralSource, "raccoon").unwrap();
+        assert_eq!(baked.count_vertices(), vertices);
+        assert!(baked.attribute(Mesh::ATTRIBUTE_JOINT_INDEX).is_none());
+        assert!(baked.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT).is_none());
     }
 }

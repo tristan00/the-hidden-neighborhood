@@ -1,39 +1,37 @@
-//! Tax parcels and cadastral lots (lot lines plus a few assessor fields) from keyless ArcGIS services: statewide
-//! where a state publishes one, county where the county's is richer (storeys, year built), and state cadastres in
-//! Australia. A provider is picked by the place's coordinates, most specific first.
-//!
-//! Only geometry and building fields are asked for: never owner names or mailing addresses. A provider
-//! is picked by the place's coordinates; where none covers it the map has no lots and the fill falls
-//! back to generated yards. See `docs/sources.md` for why these services and not others.
 
 use crate::json::{self, Json};
 use crate::net;
 use crate::osm::LatLon;
 use std::path::Path;
 
-/// One statewide parcel service.
 pub struct Provider {
     pub id: &'static str,
     pub title: &'static str,
-    /// (south, west, north, east) it covers; a box outside the state just returns no features.
     pub covers: (f64, f64, f64, f64),
-    /// FeatureServer layer URL (without `/query`).
     pub url: &'static str,
-    /// Fields to ask for (none of them personal).
     pub fields: &'static str,
     pub storeys: Option<&'static str>,
     pub year: Option<&'static str>,
-    /// The land-use field, if the service has one; without it every lot counts as a home's and the fill decides from
-    /// the building on it (a lot whose main building is a shop gets no yard either way).
     pub use_field: Option<&'static str>,
-    /// Whether a use code is a home.
     pub residential: fn(&str) -> bool,
     pub page: u32,
-    /// An OGC WFS 2.0 feature type (GeoJSON output, EPSG:4326) instead of an ArcGIS layer: `url` is the WFS endpoint.
     pub wfs_type: Option<&'static str>,
 }
 
 pub const PROVIDERS: &[Provider] = &[
+    Provider {
+        id: "nyc_mappluto",
+        title: "NYC Department of City Planning MapPLUTO tax lots",
+        covers: (40.47, -74.27, 40.93, -73.68),
+        url: "https://services5.arcgis.com/GfwWNkhOj9bNBqoJ/ArcGIS/rest/services/MAPPLUTO/FeatureServer/0",
+        fields: "BBL,NumFloors,YearBuilt,LandUse,Version",
+        storeys: Some("NumFloors"),
+        year: Some("YearBuilt"),
+        use_field: Some("LandUse"),
+        residential: |c| matches!(c.trim(), "01" | "02" | "03" | "04" | "1" | "2" | "3" | "4"),
+        page: 2000,
+        wfs_type: None,
+    },
     Provider {
         id: "ga_fulton",
         title: "Fulton County tax parcels (Georgia; Atlanta and its north and south suburbs)",
@@ -43,8 +41,6 @@ pub const PROVIDERS: &[Provider] = &[
         storeys: None,
         year: None,
         use_field: Some("LUCode"),
-        // Georgia land-use codes: 1xx residential (101 single family, 103 two-family, 107 townhouse or condo unit),
-        // 100 a vacant residential lot; 6xx exempt (churches, government).
         residential: |c| c.starts_with('1') && c != "100",
         page: 2000,
         wfs_type: None,
@@ -58,7 +54,6 @@ pub const PROVIDERS: &[Provider] = &[
         storeys: Some("STORIES"),
         year: Some("YEAR_BUILT"),
         use_field: Some("USE_CODE"),
-        // Massachusetts use codes: 1xx (or 01x mixed use) are residential.
         residential: |c| c.starts_with('1') || c.starts_with("01"),
         page: 2000,
         wfs_type: None,
@@ -72,12 +67,10 @@ pub const PROVIDERS: &[Provider] = &[
         storeys: None,
         year: None,
         use_field: Some("PROPCLASS"),
-        // Wisconsin property class 1 = residential (a parcel can list several, e.g. "1,4").
         residential: |c| c.split(',').any(|p| p.trim() == "1"),
         page: 1000,
         wfs_type: None,
     },
-    // County and city services first: they carry storeys or year built that the statewide layers lack.
     Provider {
         id: "ut_slco",
         title: "UGRC Land Information Records, Salt Lake County (Utah)",
@@ -87,7 +80,6 @@ pub const PROVIDERS: &[Provider] = &[
         storeys: Some("FLOORS_CNT"),
         year: Some("BUILT_YR"),
         use_field: Some("PROP_CLASS"),
-        // "Residential", "Commercial - Apartment & Condo" (homes too), "Commercial - Retail", "Tax Exempt - ...".
         residential: |c| c.starts_with("Residential") || c.contains("Apartment") || c.contains("Condo"),
         page: 2000,
         wfs_type: None,
@@ -101,7 +93,6 @@ pub const PROVIDERS: &[Provider] = &[
         storeys: Some("Stories"),
         year: Some("YearBuilt"),
         use_field: Some("LandUseCode"),
-        // Minnesota assessor codes: 4xx apartments, 5xx one- to three-family dwellings.
         residential: |c| c.starts_with('4') || c.starts_with('5'),
         page: 2000,
         wfs_type: None,
@@ -115,7 +106,6 @@ pub const PROVIDERS: &[Provider] = &[
         storeys: None,
         year: Some("F1year_imprv"),
         use_field: Some("land_state_cd"),
-        // Texas property codes: A single-family homes, B multifamily (duplexes to apartments), E rural homes.
         residential: |c| c.starts_with('A') || c.starts_with('B') || c.starts_with('E'),
         page: 2000,
         wfs_type: None,
@@ -129,7 +119,6 @@ pub const PROVIDERS: &[Provider] = &[
         storeys: None,
         year: Some("RES_ORIG_YEAR_BUILT"),
         use_field: Some("D_CLASS_CN"),
-        // "SFR Grade B", "RESIDENTIAL ...", "CONDO ...", "MULTI ..." are homes.
         residential: |c| {
             let c = c.to_ascii_uppercase();
             ["SFR", "RESID", "CONDO", "MULTI", "DUPLEX", "TRIPLEX", "ROW", "APART"].iter().any(|k| c.contains(k))
@@ -146,7 +135,6 @@ pub const PROVIDERS: &[Provider] = &[
         storeys: None,
         year: Some("imprvYearBuilt"),
         use_field: Some("imprvClassCd"),
-        // Improvement class R.. is residential; an empty class (vacant lot, common area) is not a home.
         residential: |c| c.starts_with('R'),
         page: 2000,
         wfs_type: None,
@@ -173,7 +161,6 @@ pub const PROVIDERS: &[Provider] = &[
         storeys: None,
         year: None,
         use_field: Some("UseCode"),
-        // Alameda assessor use codes: 1xxx single-family, 7xxx condos and other homes (2xxx-3xxx multi-family).
         residential: |c| ["1", "2", "3", "7"].iter().any(|k| c.starts_with(k)),
         page: 2000,
         wfs_type: None,
@@ -223,7 +210,6 @@ pub const PROVIDERS: &[Provider] = &[
         page: 2000,
         wfs_type: None,
     },
-    // Australian state cadastres (lot lines only).
     Provider {
         id: "au_nsw",
         title: "NSW Land Parcel and Property Theme (NSW Spatial Services, CC BY 4.0)",
@@ -233,7 +219,6 @@ pub const PROVIDERS: &[Provider] = &[
         storeys: None,
         year: None,
         use_field: Some("classsubtype"),
-        // Class subtype 1 is a standard lot; the others are roads, easements and other non-lot parcels.
         residential: |c| c == "1",
         page: 2000,
         wfs_type: None,
@@ -251,7 +236,6 @@ pub const PROVIDERS: &[Provider] = &[
         page: 1000,
         wfs_type: None,
     },
-    // Canadian cities (Ontario has no province-wide open parcel layer).
     Provider {
         id: "ca_mississauga",
         title: "City of Mississauga parcels (Open Government Licence - Mississauga)",
@@ -291,7 +275,6 @@ pub const PROVIDERS: &[Provider] = &[
         page: 1000,
         wfs_type: None,
     },
-    // European cadastres (WFS, GeoJSON).
     Provider {
         id: "ch_av",
         title: "Amtliche Vermessung (official cadastral survey), cantons via geodienste.ch",
@@ -333,19 +316,16 @@ pub const PROVIDERS: &[Provider] = &[
     },
 ];
 
-/// A parcel in lat/lon.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Parcel {
-    /// Outer ring, not closed.
     pub ring: Vec<LatLon>,
     pub storeys: Option<f32>,
     pub year_built: Option<u16>,
     pub residential: bool,
-    /// The service it came from ([`Provider::title`]), for the map's attribution.
-    pub source: &'static str,
+    pub surveyed: bool,
+    pub source: String,
 }
 
-/// Every provider whose area contains the point, most specific first (city and county before state).
 pub fn providers_for(lat: f64, lon: f64) -> Vec<&'static Provider> {
     PROVIDERS
         .iter()
@@ -355,7 +335,6 @@ pub fn providers_for(lat: f64, lon: f64) -> Vec<&'static Provider> {
         .collect()
 }
 
-/// Parse an assessor storeys value: "2", "1.5", "2H" (two and a half), "1A" (with attic), "3T".
 pub fn parse_storeys(v: &str) -> Option<f32> {
     let v = v.trim();
     let end = v.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(v.len());
@@ -373,7 +352,6 @@ fn query_url(p: &Provider, (s, w, n, e): (f64, f64, f64, f64), offset: u32, orde
         return format!(
             "{}?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES={t}&OUTPUTFORMAT={}&SRSNAME=EPSG:4326&BBOX={s:.6},{w:.6},{n:.6},{e:.6},urn:ogc:def:crs:EPSG::4326&COUNT={}&STARTINDEX={offset}",
             p.url,
-            // MapServer names its GeoJSON output by subtype.
             if p.id == "ch_av" { "application/json;%20subtype=geojson" } else { "application/json" },
             p.page
         );
@@ -391,7 +369,6 @@ fn query_url(p: &Provider, (s, w, n, e): (f64, f64, f64, f64), offset: u32, orde
         ("resultRecordCount", p.page.to_string()),
         ("f", "geojson".into()),
     ];
-    // Paging is stable in id order; a layer whose id field is not `OBJECTID` refuses it and is paged unordered.
     if ordered {
         params.push(("orderByFields", "OBJECTID".into()));
     }
@@ -399,12 +376,10 @@ fn query_url(p: &Provider, (s, w, n, e): (f64, f64, f64, f64), offset: u32, orde
     format!("{}/query?{}", p.url, q.join("&"))
 }
 
-/// Cache file of the parcels for a box.
 pub fn cache_path(cache_dir: &Path, p: &Provider, (s, w, n, e): (f64, f64, f64, f64)) -> std::path::PathBuf {
     cache_dir.join(format!("parcels_{}_{s:.5}_{w:.5}_{n:.5}_{e:.5}.json", p.id))
 }
 
-/// Fetch every parcel touching `bbox` (paged), as one GeoJSON FeatureCollection text. Cached.
 pub fn fetch_cached(p: &Provider, bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<String, String> {
     let path = cache_path(cache_dir, p, bbox);
     let bytes = net::cached(&path, || {
@@ -425,7 +400,6 @@ pub fn fetch_cached(p: &Provider, bbox: (f64, f64, f64, f64), cache_dir: &Path) 
             let n = j.get("features").and_then(Json::as_arr).map_or(0, |a| a.len());
             feats.push(features_text(&text));
             let more = j.get("exceededTransferLimit").or_else(|| j.get("properties").and_then(|q| q.get("exceededTransferLimit")));
-            // A WFS says nothing: a full page means there may be another.
             let full_wfs_page = p.wfs_type.is_some() && n as u32 >= p.page;
             if n == 0 || !(matches!(more, Some(Json::Bool(true))) || full_wfs_page) {
                 break;
@@ -438,7 +412,6 @@ pub fn fetch_cached(p: &Provider, bbox: (f64, f64, f64, f64), cache_dir: &Path) 
     String::from_utf8(bytes).map_err(|e| e.to_string())
 }
 
-/// The text inside the top-level `"features":[ ... ]` array.
 fn features_text(text: &str) -> String {
     let Some(at) = text.find("\"features\"") else { return String::new() };
     let Some(open) = text[at..].find('[').map(|i| at + i) else { return String::new() };
@@ -480,8 +453,6 @@ fn ring_of(j: &Json) -> Option<Vec<LatLon>> {
     (r.len() >= 3).then_some(r)
 }
 
-/// Parse the cached GeoJSON into parcels: outer rings only (holes and multipart pieces past the largest
-/// are dropped), identical outlines (stacked condo records) kept once, in a stable order.
 pub fn parse(p: &Provider, text: &str) -> Result<Vec<Parcel>, String> {
     let j = json::parse(text)?;
     let mut out: Vec<Parcel> = Vec::new();
@@ -502,7 +473,6 @@ pub fn parse(p: &Provider, text: &str) -> Result<Vec<Parcel>, String> {
         let props = f.get("properties");
         let field = |k: Option<&str>| k.and_then(|k| props.and_then(|q| q.get(k)));
         let storeys = field(p.storeys).and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_f64().map(|n| n.to_string()))).and_then(|s| parse_storeys(&s));
-        // Year built arrives as a number or a string ("1957"); 0 and nonsense mean unknown.
         let year_built = field(p.year)
             .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().get(..4)).and_then(|s| s.parse().ok())))
             .filter(|y| (1600.0..=2100.0).contains(y))
@@ -514,9 +484,8 @@ pub fn parse(p: &Provider, text: &str) -> Result<Vec<Parcel>, String> {
             }
             None => true,
         };
-        let parcel = Parcel { ring, storeys, year_built, residential, source: p.title };
+        let parcel = Parcel { ring, storeys, year_built, residential, surveyed: true, source: p.title.into() };
         if let Some(same) = out.iter_mut().find(|q| q.ring == parcel.ring) {
-            // A stacked record (condo units on one lot): keep the tallest storeys and the earliest year.
             same.storeys = match (same.storeys, parcel.storeys) {
                 (Some(a), Some(b)) => Some(a.max(b)),
                 (a, b) => a.or(b),

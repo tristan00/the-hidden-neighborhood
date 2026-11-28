@@ -1,16 +1,10 @@
-# Capture the same street, garden and rooftop views, day and night, in each style.
-# Usage: pwsh tools/capture_styles.ps1 [-Styles realism,pastel,toon,painterly] [-Views street,garden,rooftop] [-Out docs/sandbox/styles]
-# Writes OUT/<style>-<view>-<day|night>.png and OUT/capture-times.txt (wall seconds per capture run; each must be < 60).
 param(
-    [string[]]$Styles = @("realism", "pastel", "toon", "painterly"),
+    [string[]]$Styles = @("place"),
     [string[]]$Views = @("street", "garden", "rooftop"),
     [string]$Out = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "docs/sandbox/styles"),
     [string]$Map = "london-hackney",
     [string]$Exe = "target/release/urban_life.exe"
 )
-# View table: where the animal stands (map metres), heading, camera distance / pitch / look-at height.
-# street: on the pavement at the spawn, looking along the road. garden: in a yard beside a fence run.
-# rooftop: on a flat roof, camera high enough to see the roof edge and the street below.
 $view = @{
     street  = @("--at", "394,402", "--heading", "80");
     garden  = @("--at", "74,372", "--heading", "135", "--cam-distance", "4");
@@ -34,7 +28,7 @@ foreach ($s in $Styles) {
         }
     }
 }
-if ($Styles.Count -eq 4 -and $Views.Count -eq 3) {
+if ($Styles.Count -eq 1 -and $Views.Count -eq 3) {
     "style`tview`ttime`tseconds`tresult" | Set-Content "$Out/capture-times.txt"
     $lines | Add-Content "$Out/capture-times.txt"
 }

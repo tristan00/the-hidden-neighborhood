@@ -1,4 +1,3 @@
-//! `shotcheck <png>...` — print foreground-emptiness scores; exit 1 if any fails or errors.
 use std::path::Path;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

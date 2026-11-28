@@ -1,28 +1,15 @@
-//! The scripted runs of the `garden` dev level, one per requirement, built from the stage phase 2 set (where the
-//! chair is, which way the gardener faces, which pots are in front, beside and behind) so they work on any map.
-//! A script plays the animal the way a careful player would: it reads the gardener's body (where they look, whether
-//! they are getting suspicious, whether they are coming back) and keeps still while watched. It plays through the
-//! sim's commands only (move, eat, stop eating, a squad order), exactly as the keys do.
-//!
-//! * `sneak-behind`: creep up from behind and eat the seeds in the pots behind the gardener; pass when every seed
-//!   there is eaten, nobody spotted the squirrel and it got back to where it started.
-//! * `eat-front`: creep round and eat from a pot in front of the gardener; pass when the gardener spots the squirrel,
-//!   chases it and catches it.
-//! * `decoy`: wait behind, order the squad mate to draw the gardener off, eat the front pots while they chase it and
-//!   get away before they are back; pass when the front seeds are eaten, the player was never spotted, nobody was
-//!   caught and the player got away.
 
-use sim::calls::{CallKind, CallOutcome, Errand};
+use mechanics::calls::{CallKind, CallOutcome, Errand};
 use sim::humans::{PeopleEvent, Posture, Presence, Reaction, WalkGrid, NOTICE};
 use sim::map::{MapData, Vec2};
-use sim::{Command, EntityId, EventKind, Sim};
+use sim::{EntityId};
+use mechanics::{Command, EventKind, Play};
 
 use super::{call, DevWorld, Stage};
 use crate::drive::Input;
 
 pub const NAMES: [&str; 3] = ["sneak-behind", "eat-front", "decoy"];
 
-/// Arrived within this distance.
 const ARRIVE_M: f32 = 0.2;
 
 fn dist(a: Vec2, b: Vec2) -> f32 {
@@ -49,24 +36,18 @@ fn rot(v: Vec2, deg: f32) -> Vec2 {
 
 #[derive(Clone, Copy, Debug)]
 enum Cond {
-    /// The squad mate is being chased and the chaser is this far from where they sat.
     MateChasedAway { min_m: f32 },
 }
 
-/// Seeds from the front pots the decoy run wants (a pot's worth).
 const DECOY_SEEDS: u32 = 6;
 
 #[derive(Clone, Copy, Debug)]
 enum Step {
     Go { to: Vec2, run: bool, sneak: bool, careful: bool, label: &'static str, timeout: f32 },
     Eat { thing: u32, careful: bool, max_s: f32, bail: bool },
-    /// Give the decoy order now (from where the squad mate is); `wait` is where the player waits.
     Decoy { wait: Vec2 },
     Until { cond: Cond, timeout: f32, label: &'static str },
-    /// The decoy run again from step `to` (the order) if the front pots still hold most of what the run wants and
-    /// tries are left: once the gardener is back in the chair and the squad mate is back beside the player.
     Again { to: usize },
-    /// The end: the animal is home free.
     Home,
 }
 
@@ -75,29 +56,23 @@ pub struct DevScript {
     steps: Vec<Step>,
     idx: usize,
     t: f32,
-    /// Index of the escape steps a bail jumps to.
     escape: Option<usize>,
     eating: bool,
     stalled_t: f32,
     pub home: bool,
-    /// Highest awareness any person had of the player.
     pub max_awareness: f32,
-    /// The eat command was given at a pot in front of the gardener (eat-front).
     pub ate_in_view: bool,
     lines: Vec<String>,
     over: bool,
     tries_left: u8,
-    /// Seeds in the front pots at the start.
     front_seeds: u32,
 }
 
-/// Verdict on a run.
 pub struct Verdict {
     pub pass: bool,
     pub lines: Vec<String>,
 }
 
-/// Where the player starts: behind the chair, as far back (up to 8 m) as the garden goes in a straight line.
 pub fn approach_start(g: &WalkGrid, chair: Vec2, face: Vec2) -> Vec2 {
     for ang in [0.0, 20.0, -20.0, 40.0, -40.0] {
         let back = rot(Vec2::new(-face.x, -face.y), ang);
@@ -111,7 +86,6 @@ pub fn approach_start(g: &WalkGrid, chair: Vec2, face: Vec2) -> Vec2 {
     add(chair, Vec2::new(-face.x, -face.y), 3.0)
 }
 
-/// Whether the segment `a`-`b` passes through the polygon.
 pub fn segment_hits(a: Vec2, b: Vec2, poly: &[Vec2]) -> bool {
     let n = (dist(a, b) / 0.4).ceil().max(1.0) as u32;
     (0..=n).any(|i| {
@@ -120,10 +94,7 @@ pub fn segment_hits(a: Vec2, b: Vec2, poly: &[Vec2]) -> bool {
     })
 }
 
-/// For a decoy against the person at `eye` looking along `look`: a spot where they will see it (in front, on the side
-/// away from `player`) that the squad mate at `mate` can run to. Where it then runs to is the sim's choice
-/// (`sim::calls::decoy_refuge`).
-pub fn lure_point(map: &MapData, sim: &Sim, eye: Vec2, look: Vec2, player: Vec2, mate: Vec2) -> Option<Vec2> {
+pub fn lure_point(map: &MapData, sim: &Play, eye: Vec2, look: Vec2, player: Vec2, mate: Vec2) -> Option<Vec2> {
     let g = &sim.world().modules.humans.plan.grid;
     let left = Vec2::new(-look.y, look.x);
     let rel = Vec2::new(player.x - eye.x, player.y - eye.y);
@@ -133,20 +104,17 @@ pub fn lure_point(map: &MapData, sim: &Sim, eye: Vec2, look: Vec2, player: Vec2,
     spots
         .iter()
         .copied()
-        .find(|p| g.walkable(*p) && open_round(p) && sim::calls::clear_run(map, mate, *p, None))
+        .find(|p| g.walkable(*p) && open_round(p) && mechanics::calls::clear_run(map, mate, *p, None))
         .or_else(|| spots.iter().copied().find(|p| g.walkable(*p) && !map.buildings.iter().any(|b| segment_hits(mate, *p, &b.footprint))))
 }
 
-/// A spot 4-18 m from the chair, behind it, that the cover hides from someone standing at the chair; with none, the
-/// farthest open spot behind it.
 fn hiding_spot(map: &MapData, g: &WalkGrid, chair: Vec2, face: Vec2, near: Vec2) -> Option<Vec2> {
     let mut best: Option<(f32, Vec2)> = None;
     for k in 0..48 {
         let a = k as f32 * 7.5;
         for r in [4.0_f32, 5.5, 7.0, 9.0, 11.0, 14.0, 18.0] {
             let p = add(chair, rot(face, a), r);
-            // Hidden from the chair, and a straight run from where the player waits (nothing to climb on the way back).
-            if !g.walkable(p) || g.sight_clear(chair, 1.6, p, 0.3, 0.4) || !sim::calls::clear_run(map, near, p, None) {
+            if !g.walkable(p) || g.sight_clear(chair, 1.6, p, 0.3, 0.4) || !mechanics::calls::clear_run(map, near, p, None) {
                 continue;
             }
             let behind = -((p.x - chair.x) * face.x + (p.y - chair.y) * face.y) / r;
@@ -160,24 +128,22 @@ fn hiding_spot(map: &MapData, g: &WalkGrid, chair: Vec2, face: Vec2, near: Vec2)
         }
     }
     best.map(|b| b.1).or_else(|| {
-        // Nothing hides it: as far back as the garden goes.
-        (0..9).flat_map(|k| [18.0_f32, 15.0, 12.0, 10.0].map(move |r| (k, r))).map(|(k, r)| add(chair, rot(Vec2::new(-face.x, -face.y), (k as f32 - 4.0) * 12.0), r)).find(|p| g.walkable(*p) && sim::calls::clear_run(map, near, *p, None))
+        (0..9).flat_map(|k| [18.0_f32, 15.0, 12.0, 10.0].map(move |r| (k, r))).map(|(k, r)| add(chair, rot(Vec2::new(-face.x, -face.y), (k as f32 - 4.0) * 12.0), r)).find(|p| g.walkable(*p) && mechanics::calls::clear_run(map, near, *p, None))
     })
 }
 
-/// Where to stand to eat from pot `thing` (on its far side from the chair).
-fn stand_at(sim: &Sim, chair: Vec2, thing: u32) -> Vec2 {
+fn stand_at(sim: &Play, chair: Vec2, thing: u32) -> Vec2 {
     let t = &sim.world().modules.humans.plan.things[thing as usize];
     let out = norm(Vec2::new(t.pos.x - chair.x, t.pos.y - chair.y));
     add(t.pos, out, t.radius_m + 0.2)
 }
 
-fn player_of(sim: &Sim) -> EntityId {
+fn player_of(sim: &Play) -> EntityId {
     sim.world().shared.player
 }
 
 impl DevScript {
-    pub fn build(name: &str, map: &MapData, sim: &Sim, stage: &Stage) -> Result<DevScript, String> {
+    pub fn build(name: &str, map: &MapData, sim: &Play, stage: &Stage) -> Result<DevScript, String> {
         let plan = &sim.world().modules.humans.plan;
         let chair_i = stage.chair.ok_or("no garden chair")?;
         let chair = &plan.things[chair_i as usize];
@@ -195,7 +161,6 @@ impl DevScript {
                 if behind.is_empty() {
                     return Err("no pots behind the chair".into());
                 }
-                // The middle one first, then the sides.
                 behind.sort_by(|a, b| {
                     let off = |t: &u32| {
                         let p = plan.things[*t as usize].pos;
@@ -228,7 +193,6 @@ impl DevScript {
                 steps.push(Step::Home);
             }
             _ => {
-                // The decoy run. The player waits behind on the right; the mate lures from the front left.
                 let right = Vec2::new(-left.x, -left.y);
                 let wait = [add(add(c, f, -4.0), right, 2.0), add(c, f, -4.0), add(add(c, f, -3.0), right, 1.5)].into_iter().find(|p| plan.grid.walkable(*p)).unwrap_or(s0);
                 let (eye, look) = match stage.gardener {
@@ -238,7 +202,6 @@ impl DevScript {
                     }
                     None => (c, f),
                 };
-                // The decoy goes in on the side away from the player's waiting spot; the player goes round the other.
                 let lure_left = {
                     let lf = Vec2::new(-look.y, look.x);
                     (wait.x - eye.x) * lf.x + (wait.y - eye.y) * lf.y < 0.0
@@ -246,7 +209,6 @@ impl DevScript {
                 let mine = if lure_left { right } else { left };
                 let round = add(c, mine, 2.4);
                 let mut front = pots_where("front");
-                // The pot on the player's side first.
                 front.sort_by(|a, b| {
                     let s = |t: &u32| {
                         let p = plan.things[*t as usize].pos;
@@ -283,16 +245,14 @@ impl DevScript {
         self.over
     }
 
-    /// Is somebody watching (or growing suspicious of) the animal? Watching means they would see it move: in their
-    /// field of view, in range and with nothing in between, as the sim's own senses judge it.
-    fn watched(sim: &Sim) -> bool {
+    fn watched(sim: &Play) -> bool {
         let w = sim.world();
         let h = &w.modules.humans;
         let me = player_of(sim);
         let d = &w.shared.movers.drivers[&me];
         let len = d.traits().length_m();
         let p = d.pos();
-        let z = d.body.pos.z.max(0.0);
+        let z = d.body.pos.z;
         let seen = sim::humans::senses::Seen { pos: p, mid_z: z + len * 0.3, top_z: z + len * 0.6, length_m: len, motion: sim::humans::Motion::Sneak };
         let clock_s = w.shared.clock.seconds_of_day();
         (0..h.humans.len()).any(|r| {
@@ -302,15 +262,12 @@ impl DevScript {
             }
             let (eye, ez, look) = h.eye(&w.shared, r);
             let senses = h.plan.residents[person.resident as usize].senses;
-            // A little wider than they really see: a careful player keeps a margin.
             let wide = sim::humans::Senses { side_deg: senses.side_deg + 15.0, vision_m: senses.vision_m * 1.2, ..senses };
             sim::humans::senses::sighting(&h.plan.grid, &wide, eye, ez, look, &seen, h.light(sim.map(), clock_s, p)).strength > 0.0 || person.mind.awareness_of(me) >= NOTICE * 0.6
         })
     }
 
-    /// The gardener is done with the decoy and nearly back (within 9 m of the chair), or would see the player now:
-    /// time to go.
-    fn coming_back(sim: &Sim, stage: &Stage, mate: EntityId) -> bool {
+    fn coming_back(sim: &Play, stage: &Stage, mate: EntityId) -> bool {
         let Some(g) = stage.gardener else { return false };
         let w = sim.world();
         let h = &w.modules.humans;
@@ -343,8 +300,7 @@ impl DevScript {
         std::mem::take(&mut self.lines)
     }
 
-    /// This tick's input and commands (`dt`: seconds per sim tick).
-    pub fn step(&mut self, sim: &Sim, stage: &Stage, mate: EntityId, dt: f32) -> (Input, Vec<Command>) {
+    pub fn step(&mut self, sim: &Play, stage: &Stage, mate: EntityId, dt: f32) -> (Input, Vec<Command>) {
         let mut cmds = Vec::new();
         let w = sim.world();
         let h = &w.modules.humans;
@@ -379,9 +335,8 @@ impl DevScript {
                         self.next(here, if eaten >= DECOY_SEEDS { "enough eaten" } else { "no tries left" });
                         continue;
                     }
-                    // Wait (keeping still) until the gardener sits again and the squad mate is back.
                     let sitting = stage.gardener.and_then(|g| h.humans.iter().find(|p| p.resident == g)).is_some_and(|p| matches!(p.life.posture, Posture::Sitting { .. }) && matches!(p.life.reaction, Reaction::Routine));
-                    let following = w.modules.calls.order_of(mate).is_some_and(|o| o.kind == CallKind::Send(Errand::Follow));
+                    let following = sim.modules.calls.order_of(mate).is_some_and(|o| o.kind == CallKind::Send(Errand::Follow));
                     let mate_back = following && w.shared.bodies.get(&mate).is_some_and(|b| dist(b.pos, here) < 5.0);
                     if sitting && mate_back {
                         self.tries_left -= 1;
@@ -480,7 +435,6 @@ impl DevScript {
                         }
                     } else if h.eating(me) != Some(thing) {
                         if self.eating && self.t > 1.0 && h.eating(me).is_none() {
-                            // Started and stopped by itself: refused (out of reach) or done.
                             if h.events.iter().rev().take(5).any(|(_, e)| matches!(e, PeopleEvent::Refused { animal, .. } if *animal == me)) {
                                 self.next(here, "could not reach it");
                                 continue;
@@ -498,7 +452,6 @@ impl DevScript {
         }
     }
 
-    /// Did the run meet its requirement?
     pub fn verdict(&self, w: &DevWorld) -> Verdict {
         let world = w.sim.world();
         let h = &world.modules.humans;
@@ -510,7 +463,7 @@ impl DevScript {
         let caught = has(&|e| matches!(e, PeopleEvent::Caught { animal, .. } if *animal == me));
         let mate_chased = has(&|e| matches!(e, PeopleEvent::ChaseStarted { animal, .. } if *animal == mate));
         let mate_caught = has(&|e| matches!(e, PeopleEvent::Caught { animal, .. } if *animal == mate));
-        let order = world.shared.journal.iter().any(|e| matches!(e.kind, EventKind::CallReceived { who, kind: CallKind::Send(Errand::Decoy), outcome: CallOutcome::Heeded, .. } if who == mate));
+        let order = w.sim.journal().iter().any(|e| matches!(e.kind, EventKind::CallReceived { who, kind: CallKind::Send(Errand::Decoy), outcome: CallOutcome::Heeded, .. } if who == mate));
         let seeds = |where_: &str| -> (u32, u32) {
             let ids: Vec<u32> = w.stage.pots.iter().filter(|p| p.1 == where_).map(|p| p.0).collect();
             let total: u32 = ids.iter().map(|&t| h.plan.things[t as usize].seeds as u32).sum();
@@ -522,7 +475,7 @@ impl DevScript {
         let mut lines = vec![
             format!("player spotted: {spotted}, chased: {chased}, caught: {caught}; most anyone noticed the player: {:.2} (notice at {NOTICE}, spot at {})", self.max_awareness, sim::humans::SPOT),
             format!("seeds eaten: behind {eb}/{tb}, front {ef}/{tf}; got home: {}", self.home),
-            format!("walkers set down after being stuck: {}", h.stuck_fallbacks),
+            format!("route replans after blocked movement: {}", h.route_replans),
         ];
         let pass = match self.name {
             "sneak-behind" => !spotted && !caught && tb > 0 && eb == tb && self.home,
@@ -539,7 +492,6 @@ impl DevScript {
     }
 }
 
-/// The script's log lines, for the dev world (moved out each tick).
 pub fn drain(w: &mut DevWorld) {
     if let Some(s) = w.script.as_mut() {
         let lines = s.take_lines();

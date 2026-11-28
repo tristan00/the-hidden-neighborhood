@@ -1,14 +1,3 @@
-// Learnable tricks. Loaded and validated by sim::tricks::TrickDb against species.ron.
-// A trick is something its species could plausibly learn, and it only ever unlocks an interaction
-// (see `Interaction` in crates/sim/src/tricks.rs): it never changes a stat, speed or need rate.
-//
-// species:  playable mammals that can learn it (each must list the id in species.ron `tricks`).
-// requires: abilities and diet items the species must actually have (checked against species.ron).
-// learn:    alternatives; the first one completed wins. Doing(practice, amount) counts events (Ate*,
-//           Drank, Slept, Spotted) or seconds near a prop (Near*); Watching(species, seconds) counts
-//           seconds spent within 8 m of an awake crew animal of that species.
-//           Every trick must have a Doing alternative so it is learnable in every region.
-// unlocks:  the interaction opened up.  note: why it is plausible for the species.
 Tricks(
     tricks: [
         Trick(id: "open_latch", name: "Open a latch", species: ["raccoon"],

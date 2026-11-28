@@ -4,15 +4,14 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-# Describes a real place from the world's open data: `area_describer LAT LON SIZE OUT.json`. Writes an `area::Area`.
 [dependencies]
 area = { path = "../area" }
-# Aerial photographs arrive as JPEG (NAIP crops). Pure Rust.
 jpeg-decoder = { version = "0.3", default-features = false }
-# Point clouds arrive as LAZ (USGS 3DEP EPT nodes). Pure-Rust LASzip port.
 laz = { version = "0.13", default-features = false }
 miniz_oxide = "0.8"
-# Orthophoto mosaics are cached as JPEG.
+flate2 = "1.1"
+sha2 = "0.10"
+png = "0.17"
 jpeg-encoder = "0.6"
-# Elevation rasters arrive as float GeoTIFF.
 tiff = "0.9"
+proj4rs = { version = "0.3.1", default-features = false }

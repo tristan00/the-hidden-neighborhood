@@ -1,20 +1,12 @@
-//! Crew UI: the neighbourhood's own animals, meeting them, and seeing how much they trust you.
-//! Reads the sim only; the keys (G share food, P promise) are in `input.rs`.
-//!
-//! * Every crew animal (mammals and birds of the local species) is drawn with its species' model at its
-//!   real size, following its sim body; sleepers lie low at home, birds crossing open ground fly.
-//! * A name tag floats over each animal within a short distance: `?` until you meet it, then its name,
-//!   species and a trust bar.
-//! * Top right (under the survival bars): your neighbourhood cred and tier, and the animals near you with
-//!   trust, mood and what they are doing. Bottom centre: the `G share / P promise` prompt when someone is
-//!   in reach, and a toast for each change of trust or cred with its cause.
 
 #![allow(clippy::type_complexity)]
 
 use bevy::prelude::*;
-use sim::crew::{Activity, CredTier, SHARE_REACH_M};
+use mechanics::Play;
+use mechanics::crew::{Activity, CredTier, SHARE_REACH_M};
 use sim::map::Vec2 as MapVec2;
-use sim::{EntityId, EventKind, World as SimWorld};
+use sim::EntityId;
+use mechanics::{EventKind};
 
 use super::style::*;
 use crate::camera::FollowCamera;
@@ -32,16 +24,11 @@ impl Plugin for CrewUiPlugin {
     }
 }
 
-/// Animals listed in the panel, and tags shown, within this many metres of the player.
 const TAG_RANGE: f32 = 30.0;
 const LIST_RANGE: f32 = 25.0;
 const LIST_MAX: usize = 4;
-/// Height birds fly at when crossing open ground.
 const FLIGHT_HEIGHT: f32 = 2.5;
 
-// ---------------------------------------------------------------------------------------------
-// View model (pure functions of the sim world: unit-tested below)
-// ---------------------------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CrewView {
@@ -58,15 +45,14 @@ pub struct CrewView {
     pub airborne: bool,
     pub awake: bool,
     pub trait_word: &'static str,
-    /// Metres from the player.
     pub distance: f32,
 }
 
-/// Every crew animal, in id order.
-pub fn crew_views(world: &SimWorld) -> Vec<CrewView> {
+pub fn crew_views(play: &Play) -> Vec<CrewView> {
+    let world = play.world();
     let hour = world.shared.clock.hour();
     let me = world.shared.bodies.get(&world.shared.player).map(|b| b.pos).unwrap_or_default();
-    world
+    play
         .modules
         .crew
         .animals
@@ -94,7 +80,6 @@ pub fn crew_views(world: &SimWorld) -> Vec<CrewView> {
         .collect()
 }
 
-/// Views within `range` of the player, nearest first, at most `max`.
 pub fn nearby(views: &[CrewView], range: f32, max: usize) -> Vec<&CrewView> {
     let mut v: Vec<&CrewView> = views.iter().filter(|c| c.distance <= range).collect();
     v.sort_by(|a, b| a.distance.total_cmp(&b.distance).then(a.id.0.cmp(&b.id.0)));
@@ -102,7 +87,6 @@ pub fn nearby(views: &[CrewView], range: f32, max: usize) -> Vec<&CrewView> {
     v
 }
 
-/// A word for how much an animal trusts you.
 pub fn trust_word(trust: f32) -> &'static str {
     match trust {
         t if t < 0.15 => "wary",
@@ -113,13 +97,11 @@ pub fn trust_word(trust: f32) -> &'static str {
     }
 }
 
-/// `[#####-----]` for a `0..=1` value.
 pub fn trust_bar(trust: f32) -> String {
     let n = (trust.clamp(0.0, 1.0) * 10.0).round() as usize;
     format!("[{}{}]", "#".repeat(n), "-".repeat(10 - n))
 }
 
-/// The name tag text over an animal.
 pub fn tag_text(v: &CrewView) -> String {
     if v.met {
         format!("{} the {}  {}", v.name, v.species.to_lowercase(), trust_bar(v.trust))
@@ -128,7 +110,6 @@ pub fn tag_text(v: &CrewView) -> String {
     }
 }
 
-/// One panel line for a nearby animal.
 pub fn list_line(v: &CrewView) -> String {
     let doing = if v.awake || v.activity != Activity::Resting { v.activity.name() } else { "asleep" };
     if v.met {
@@ -138,16 +119,14 @@ pub fn list_line(v: &CrewView) -> String {
     }
 }
 
-/// The cred line.
-pub fn cred_line(world: &SimWorld) -> String {
+pub fn cred_line(world: &Play) -> String {
     let c = &world.modules.crew;
     format!("Neighbourhood cred {:.0}  ({})", c.cred, CredTier::of(c.cred).name())
 }
 
-/// The prompt when someone is in reach.
-pub fn prompt(world: &SimWorld) -> Option<String> {
-    let me = world.shared.bodies.get(&world.shared.player)?.pos;
-    let a = world.modules.crew.nearest(&world.shared, me, SHARE_REACH_M)?;
+pub fn prompt(world: &Play) -> Option<String> {
+    let me = world.world().shared.bodies.get(&world.world().shared.player)?.pos;
+    let a = world.modules.crew.nearest(&world.world().shared, me, SHARE_REACH_M)?;
     let carried = match world.modules.crew.carried {
         Some((k, n)) if n > 0 => format!("carrying {} x {}", n, k.name()),
         _ => "no food to share".to_string(),
@@ -155,8 +134,7 @@ pub fn prompt(world: &SimWorld) -> Option<String> {
     Some(format!("G share food    P promise    with {} ({})", a.name, carried))
 }
 
-/// A toast for journal events about crew, cred and trust.
-pub fn event_note(world: &SimWorld, kind: &EventKind) -> Option<String> {
+pub fn event_note(world: &Play, kind: &EventKind) -> Option<String> {
     let name = |id: &EntityId| world.modules.crew.animal(*id).map_or("someone".to_string(), |a| a.name.clone());
     match kind {
         EventKind::CrewMet { who } => {
@@ -181,9 +159,6 @@ pub fn event_note(world: &SimWorld, kind: &EventKind) -> Option<String> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Figures
-// ---------------------------------------------------------------------------------------------
 
 #[derive(Component)]
 struct CrewFigure {
@@ -205,9 +180,8 @@ fn spawn_figures(
     session: Res<Session>,
 ) {
     let world = session.sim().world();
-    for v in crew_views(world) {
+    for v in crew_views(session.sim()) {
         let at = Transform::from_translation(to_bevy(v.pos, 0.0));
-        // A ground animal moves by a body: draw that individual, animated by the trait-driven gait from its body.
         if let Some(d) = world.shared.movers.drivers.get(&v.id) {
             let m = d.me();
             let id = crate::engine::source::individual_model_id(&m.who);
@@ -243,7 +217,6 @@ fn spawn_figures(
     }
 }
 
-/// A crew animal drawn from its body (see `spawn_figures`).
 #[derive(Component)]
 struct BodyFigure(EntityId);
 
@@ -270,7 +243,7 @@ fn sync_figures(
     mut q: Query<(&mut Transform, &mut CrewFigure, &mut Locomotion, &mut Visibility)>,
     camera: Query<&Transform, (With<FollowCamera>, Without<CrewFigure>)>,
 ) {
-    let views = crew_views(session.sim().world());
+    let views = crew_views(session.sim());
     let cam = camera.single().ok().map(|c| c.translation);
     let dt = time.delta_secs().max(1e-4);
     for (mut t, mut f, mut loco, mut vis) in &mut q {
@@ -293,7 +266,6 @@ fn sync_figures(
         loco.sneak += (low - loco.sneak) * (1.0 - (-6.0 * dt).exp());
         loco.phase += speed * f.stride * dt;
         loco.flying = v.airborne;
-        // Beyond the fog nobody can be seen anyway: skip the draw.
         let near = cam.is_none_or(|c| c.distance_squared(t.translation) < 90.0 * 90.0);
         *vis = if near { Visibility::Inherited } else { Visibility::Hidden };
     }
@@ -306,7 +278,7 @@ fn update_tags(
     mut texts: Query<&mut Text>,
     camera: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
 ) {
-    let views = crew_views(session.sim().world());
+    let views = crew_views(session.sim());
     let cam = camera.single().ok();
     for (mut node, mut vis, children, tag) in &mut tags {
         let (Some(v), Some((ft, fig))) = (views.iter().find(|v| v.id == tag.0), figs.iter().find(|(_, f)| f.id == tag.0)) else { continue };
@@ -327,9 +299,6 @@ fn update_tags(
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Panels
-// ---------------------------------------------------------------------------------------------
 
 #[derive(Component)]
 struct CredText;
@@ -388,11 +357,10 @@ fn update_panels(
     mut prompt_text: Query<&mut Text, (With<PromptText>, Without<CredText>, Without<ListText>)>,
     mut prompt_vis: Query<&mut Visibility, With<PromptPanel>>,
 ) {
-    let w = session.sim().world();
     if let Ok(mut t) = cred.single_mut() {
-        **t = cred_line(w);
+        **t = cred_line(session.sim());
     }
-    let views = crew_views(w);
+    let views = crew_views(session.sim());
     let near = nearby(&views, LIST_RANGE, LIST_MAX);
     if let Ok(mut t) = list.single_mut() {
         **t = if near.is_empty() {
@@ -401,7 +369,7 @@ fn update_panels(
             near.iter().map(|v| list_line(v)).collect::<Vec<_>>().join("\n")
         };
     }
-    let p = if session.is_over() { None } else { prompt(w) };
+    let p = if session.is_over() { None } else { prompt(session.sim()) };
     if let Ok(mut v) = prompt_vis.single_mut() {
         *v = if p.is_some() { Visibility::Inherited } else { Visibility::Hidden };
     }
@@ -417,15 +385,14 @@ fn update_toast(
     mut text_q: Query<&mut Text, With<ToastText>>,
     mut vis: Query<&mut Visibility, With<ToastPanel>>,
 ) {
-    let w = session.sim().world();
     let now = time.elapsed_secs();
-    let start = toast.seen.min(w.shared.journal.len());
-    for e in &w.shared.journal[start..] {
-        if let Some(n) = event_note(w, &e.kind) {
+    let start = toast.seen.min(session.sim().journal().len());
+    for e in &session.sim().journal()[start..] {
+        if let Some(n) = event_note(session.sim(), &e.kind) {
             toast.note = Some((n, now + 5.0));
         }
     }
-    toast.seen = w.shared.journal.len();
+    toast.seen = session.sim().journal().len();
     let shown = toast.note.as_ref().filter(|(_, until)| now < *until).map(|(n, _)| n.clone());
     if let Ok(mut v) = vis.single_mut() {
         *v = if shown.is_some() { Visibility::Inherited } else { Visibility::Hidden };

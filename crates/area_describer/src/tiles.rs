@@ -1,19 +1,11 @@
-//! OpenStreetMap raster tiles for the menu's city map: web-mercator maths and a cached fetch.
-//!
-//! Tile policy (operations.osmfoundation.org/policies/tiles): identifying User-Agent, every tile is
-//! cached on disk and never fetched twice, and a view is a handful of tiles (see [`View`]).
-//! The tiles live in `<cache>/tiles/<zoom>/<x>/<y>.png`; a committed copy of that folder is the
-//! offline fixture the menu checks use.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const TILE_PX: f64 = 256.0;
 pub const USER_AGENT: &str = "urban-life-mapgen/0.1";
-/// Ground metres per pixel at the equator at zoom 0.
 const EQUATOR_M_PER_PX: f64 = 156_543.033_928_041;
 
-/// A square block of `n` x `n` tiles; pixels are measured from its top-left corner at native size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
     pub zoom: u32,
@@ -22,7 +14,6 @@ pub struct View {
     pub n: u32,
 }
 
-/// Position of a coordinate on the whole zoom-level world image, in native pixels.
 pub fn world_px(lat: f64, lon: f64, zoom: u32) -> (f64, f64) {
     let world = TILE_PX * (1u64 << zoom) as f64;
     let x = (lon + 180.0) / 360.0 * world;
@@ -38,13 +29,10 @@ pub fn latlon_of_world_px(x: f64, y: f64, zoom: u32) -> (f64, f64) {
     (lat, lon)
 }
 
-/// Ground metres per native pixel at a latitude.
 pub fn metres_per_px(lat: f64, zoom: u32) -> f64 {
     EQUATOR_M_PER_PX * lat.to_radians().cos() / (1u64 << zoom) as f64
 }
 
-/// The city map the menu shows: 4 x 4 tiles at zoom 16 (about 1.8 km across at mid latitudes, 1.4 px per
-/// metre at 256 px per tile), so an 800 m box fits with room to move it a few hundred metres.
 pub const CITY_ZOOM: u32 = 16;
 pub const CITY_TILES: u32 = 4;
 
@@ -53,7 +41,6 @@ impl View {
         View::around(lat, lon, CITY_ZOOM, CITY_TILES)
     }
 
-    /// The `n` x `n` block of tiles centred (to within half a tile) on a coordinate.
     pub fn around(lat: f64, lon: f64, zoom: u32, n: u32) -> View {
         let (x, y) = world_px(lat, lon, zoom);
         let top = |v: f64| ((v / TILE_PX - n as f64 / 2.0).round().max(0.0)) as u32;
@@ -64,7 +51,6 @@ impl View {
         self.n as f64 * TILE_PX
     }
 
-    /// Native pixels from the view's top-left corner.
     pub fn px_of(&self, lat: f64, lon: f64) -> (f64, f64) {
         let (x, y) = world_px(lat, lon, self.zoom);
         (x - self.x0 as f64 * TILE_PX, y - self.y0 as f64 * TILE_PX)
@@ -74,20 +60,16 @@ impl View {
         latlon_of_world_px(px + self.x0 as f64 * TILE_PX, py + self.y0 as f64 * TILE_PX, self.zoom)
     }
 
-    /// (south, west, north, east) of the whole view, degrees.
     pub fn bbox(&self) -> (f64, f64, f64, f64) {
         let (n, w) = self.latlon_of(0.0, 0.0);
         let (s, e) = self.latlon_of(self.size_px(), self.size_px());
         (s, w, n, e)
     }
 
-    /// Tile coordinates, row by row from the top-left.
     pub fn tiles(&self) -> Vec<(u32, u32)> {
         (0..self.n).flat_map(|r| (0..self.n).map(move |c| (self.x0 + c, self.y0 + r))).collect()
     }
 
-    /// Move a square box's centre the least distance that keeps the box (plus a few metres of margin)
-    /// inside the view, so every box the menu allows lies on tiles and inside a saved area extract.
     pub fn clamp_centre(&self, lat: f64, lon: f64, size_m: f64) -> (f64, f64) {
         let half = (size_m / 2.0 + 8.0) / metres_per_px(lat, self.zoom);
         let (x, y) = self.px_of(lat, lon);
@@ -104,7 +86,6 @@ fn is_png(b: &[u8]) -> bool {
     b.starts_with(&[0x89, b'P', b'N', b'G'])
 }
 
-/// PNG bytes of one tile: from the cache, else downloaded once (then cached).
 pub fn fetch_tile(cache_dir: &Path, zoom: u32, x: u32, y: u32) -> Result<Vec<u8>, String> {
     let path = tile_path(cache_dir, zoom, x, y);
     if let Ok(b) = std::fs::read(&path) {

@@ -1,15 +1,3 @@
-"""Yard object detections over a whole place from local open-weight vision models, for the fusion rules (fuse.py):
-
-  OWLv2-large (google/owlv2-large-patch14-ensemble), open-vocabulary boxes for every class in gold.CLASSES, on 64 m
-  tiles of the 0.1 m photo (lined up with the footprints), merged across tiles per class (NMS);
-  RemoteCLIP ViT-L/14, a second score for each box: how much more its crop (at least 12 m) looks like "a backyard
-  with a <class>" than "a backyard".
-
-The two models were the best of six on the gold chips (bench.py). Output DATA/places/<id>/detections.pkl:
-[{"cls", "box": (x0, y0, x1, y1) local metres, "owl": score, "rclip": score}].
-
-python tools/property/detect.py [--place ID] [--min 0.08]
-"""
 
 import argparse
 import json
@@ -26,10 +14,10 @@ import torch
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).parent))
-from bench import NAMES  # noqa: E402
-from common import SIZE, places  # noqa: E402
-from gold import CLASSES  # noqa: E402
-from label import photo_crop  # noqa: E402
+from bench import NAMES
+from common import SIZE, places
+from gold import CLASSES
+from label import photo_crop
 
 DEV = "cuda"
 TILE, STEP, CRES = 64.0, 56.0, 0.1
@@ -37,7 +25,6 @@ RCLIP_CLASSES = {"pool"}
 
 
 def nms(dets, iou=0.4):
-    """Per-class non-maximum suppression (torchvision), across the overlapping tiles."""
     from torchvision.ops import batched_nms
 
     if not dets:
@@ -75,16 +62,15 @@ def run(p, min_score):
             inp["pixel_values"] = inp["pixel_values"].half()
             with torch.no_grad():
                 o = owl(**inp)
-            logits = o.logits[0].float().sigmoid().cpu().numpy()  # (boxes, classes)
-            boxes = o.pred_boxes[0].float().cpu().numpy()  # cx, cy, w, h in the padded square, 0-1
+            logits = o.logits[0].float().sigmoid().cpu().numpy()
+            boxes = o.pred_boxes[0].float().cpu().numpy()
             best = logits.max(1)
-            # OWLv2 pads to a square at the bottom/right; tiles are square, so box units are tile units.
             for j in np.nonzero(best >= min_score)[0]:
                 for k in np.nonzero(logits[j] >= min_score)[0]:
                     cx, cy, w, h = boxes[j]
                     x0, x1 = x + (cx - w / 2) * TILE, x + (cx + w / 2) * TILE
                     y1, y0 = y + TILE - (cy - h / 2) * TILE, y + TILE - (cy + h / 2) * TILE
-                    if w * TILE > 30 or h * TILE > 30:  # a "pool" the size of the tile is the tile
+                    if w * TILE > 30 or h * TILE > 30:
                         continue
                     dets.append({"cls": CLASSES[k], "box": (float(x0), float(y0), float(x1), float(y1)), "owl": float(logits[j, k])})
             if i % 200 == 0:
@@ -93,7 +79,6 @@ def run(p, min_score):
     del owl
     torch.cuda.empty_cache()
 
-    # RemoteCLIP second opinion on each box's surroundings.
     ckpt = hf_hub_download("chendelong/RemoteCLIP", "RemoteCLIP-ViT-L-14.pt")
     rc, _, pre = open_clip.create_model_and_transforms("ViT-L-14")
     rc.load_state_dict(torch.load(ckpt, map_location="cpu"))
@@ -109,7 +94,6 @@ def run(p, min_score):
         half = max(6.0, 0.75 * max(x1 - x0, y1 - y0))
         return photo_crop(p, cx - half - sdx, cy - half - sdy, cx + half - sdx, cy + half - sdy, CRES)
 
-    # Only the classes whose fusion rule uses this vote (pools); every other box keeps rclip = None.
     cand = [d for d in dets if d["cls"] in RCLIP_CLASSES]
     for d in dets:
         d["rclip"] = None

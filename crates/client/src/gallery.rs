@@ -1,6 +1,3 @@
-//! The gallery: every species in the data plus people and pets, lined up on a stage beside the
-//! map, each with a name card. It is how the models are checked (`--gallery`, and the
-//! `--screenshot` run photographs every row) and a reference for artists.
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -11,12 +8,10 @@ use crate::models::{self, Human, Locomotion, ModelKind, Pet};
 use crate::ui::style::*;
 use crate::Settings;
 
-/// Stage origin, west of the map in Bevy coordinates; rows run along +x and stack towards +z.
 const STAGE_X: f32 = -80.0;
 const STAGE_Z: f32 = 30.0;
 const ROW_GAP: f32 = 16.0;
 const FOV: f32 = 1.0;
-/// Height of the stage floor, a little above the ground so the two never fight.
 const FLOOR: f32 = 0.03;
 
 const ROW_COUNT: usize = 5;
@@ -25,7 +20,6 @@ pub struct Row {
     pub items: Vec<(ModelKind<'static>, String)>,
 }
 
-/// Rows of at most eight, so each creature is big enough in a screenshot to recognise.
 pub fn rows() -> Vec<Row> {
     let db = models::species_db();
     let label = |s: &'static sim::species::SpeciesDef| (ModelKind::Species(s.id.as_str()), s.name.clone());
@@ -33,7 +27,6 @@ pub fn rows() -> Vec<Row> {
     let birds: Vec<_> = db.species.iter().filter(|s| s.kind == Kind::Bird).map(label).collect();
     let (m1, m2) = mammals.split_at(mammals.len().div_ceil(2));
     let (b1, b2) = birds.split_at(birds.len().div_ceil(2));
-    // A street's worth of different people (each one's look number, age and height), then the pets.
     let folk: Vec<(ModelKind<'static>, String)> = [(11u32, 34u8, 178u16), (202, 71, 164), (37, 8, 128), (4411, 26, 169), (918, 52, 183), (73, 15, 160), (5150, 82, 158), (640, 41, 171)]
         .iter()
         .map(|&(look, age, cm)| (ModelKind::Person { look, age, height_cm: cm }, format!("age {age}")))
@@ -52,7 +45,6 @@ pub fn rows() -> Vec<Row> {
     ]
 }
 
-/// Animals are shown larger than life (a rat would be a speck) with the true size on the card.
 fn display_size(kind: ModelKind, true_m: f32) -> f32 {
     match kind {
         ModelKind::Species(_) => 0.55 * (true_m / 0.55).sqrt(),
@@ -83,7 +75,6 @@ fn row_centre(i: usize, r: &Row) -> Vec3 {
     Vec3::new(STAGE_X + row_width(r) * 0.5, 0.0, STAGE_Z + ROW_GAP * i as f32)
 }
 
-/// Where the camera stands to photograph row `i`.
 pub fn row_pose(i: usize) -> Transform {
     let rows = rows();
     let r = &rows[i];
@@ -104,7 +95,6 @@ struct Card {
 }
 
 impl Card {
-    /// Rows stack along +z; the camera photographs the nearest row in front of it.
     fn shown_to(&self, cam_z: f32, rows: usize) -> bool {
         (0..rows).map(|i| STAGE_Z + ROW_GAP * i as f32).filter(|z| *z <= cam_z).fold(f32::MIN, f32::max) == self.anchor.z
     }
@@ -176,7 +166,6 @@ fn spawn_gallery(
     }
 }
 
-/// Keeps the models walking on the spot.
 fn treadmill(time: Res<Time>, mut q: Query<&mut Locomotion, With<Treadmill>>) {
     for mut l in &mut q {
         l.pace = 0.75;
@@ -184,7 +173,6 @@ fn treadmill(time: Res<Time>, mut q: Query<&mut Locomotion, With<Treadmill>>) {
     }
 }
 
-/// Name cards float under their creature, only while the camera is looking at the stage.
 fn place_cards(
     cam: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
     forced: Res<CameraOverride>,
@@ -205,7 +193,6 @@ fn place_cards(
     }
 }
 
-/// `--gallery` without a screenshot run: 1-5 pick a row, N toggles day and night.
 fn gallery_keys(
     keys: Res<ButtonInput<KeyCode>>,
     settings: Res<Settings>,

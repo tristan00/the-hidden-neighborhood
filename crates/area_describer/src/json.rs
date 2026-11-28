@@ -1,4 +1,3 @@
-//! Minimal JSON parser (enough for Overpass responses). No dependencies.
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Json {

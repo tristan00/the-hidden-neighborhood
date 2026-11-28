@@ -1,6 +1,3 @@
-//! Fallback source: the OSM API 0.6 `map` call (XML) converted into the same Overpass-style
-//! JSON (`out geom`) that the rest of the crate consumes. Used only when every Overpass
-//! server is unavailable; tag filtering mirrors the Overpass query in `fetch::query`.
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -28,7 +25,6 @@ fn attrs(tag: &str) -> (String, Attrs, bool) {
     (t[..name_end].to_string(), a, selfclose)
 }
 
-/// Same selection as the Overpass query (building/highway/railway/water/waterway/leisure/some landuse).
 fn wanted(t: &Attrs) -> bool {
     let v = |k: &str| t.get(k).map(String::as_str);
     t.contains_key("building")
@@ -37,7 +33,10 @@ fn wanted(t: &Attrs) -> bool {
         || v("natural") == Some("water")
         || t.contains_key("waterway")
         || t.contains_key("leisure")
-        || matches!(v("landuse"), Some("grass" | "recreation_ground" | "village_green" | "meadow" | "cemetery" | "forest"))
+        || t.contains_key("barrier")
+        || t.contains_key("landuse")
+        || matches!(v("natural"), Some("wood" | "scrub" | "grassland" | "heath" | "tree_row"))
+        || v("amenity") == Some("parking")
 }
 
 fn esc(s: &str) -> String {
@@ -72,9 +71,6 @@ fn tags_json(t: &Attrs) -> String {
     format!("{{{}}}", body.join(","))
 }
 
-/// Convert OSM XML to Overpass-style JSON text. Elements are emitted in id order.
-/// Every tagged node, and every tagged way at the centre of its nodes, from an OSM API `map` answer, as Overpass
-/// `out center tags` JSON (the businesses' fallback when Overpass is down: `brands::parse_pois` keeps the stores).
 pub fn to_poi_json(xml: &str) -> Result<String, String> {
     let mut nodes: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
     let mut out: Vec<String> = Vec::new();
@@ -138,11 +134,12 @@ pub fn to_poi_json(xml: &str) -> Result<String, String> {
 
 pub fn to_overpass_json(xml: &str) -> Result<String, String> {
     let mut nodes: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
+    let mut node_tags: BTreeMap<i64, Attrs> = BTreeMap::new();
     let mut ways: BTreeMap<i64, WayRec> = BTreeMap::new();
     let mut rels: BTreeMap<i64, RelRec> = BTreeMap::new();
     enum Cur {
         None,
-        Node,
+        Node(i64),
         Way(i64),
         Rel(i64),
     }
@@ -158,7 +155,7 @@ pub fn to_overpass_json(xml: &str) -> Result<String, String> {
                 {
                     nodes.insert(id, (lat, lon));
                 }
-                cur = if selfclose { Cur::None } else { Cur::Node };
+                cur = if selfclose { Cur::None } else { Cur::Node(num("id").unwrap_or(0)) };
             }
             "way" => {
                 let id = num("id").ok_or("way without id")?;
@@ -185,6 +182,7 @@ pub fn to_overpass_json(xml: &str) -> Result<String, String> {
             "tag" => {
                 if let (Some(k), Some(v)) = (a.get("k"), a.get("v")) {
                     match &cur {
+                        Cur::Node(id) => { node_tags.entry(*id).or_default().insert(k.clone(), v.clone()); }
                         Cur::Way(id) => {
                             ways.get_mut(id).unwrap().tags.insert(k.clone(), v.clone());
                         }
@@ -211,6 +209,11 @@ pub fn to_overpass_json(xml: &str) -> Result<String, String> {
         format!("[{}]", pts.join(","))
     };
     let mut els: Vec<String> = Vec::new();
+    for (id, tags) in node_tags {
+        if let Some((lat, lon)) = nodes.get(&id) {
+            els.push(format!("{{\"type\":\"node\",\"id\":{id},\"lat\":{lat},\"lon\":{lon},\"tags\":{}}}", tags_json(&tags)));
+        }
+    }
     for (id, w) in &ways {
         if wanted(&w.tags) {
             els.push(format!("{{\"type\":\"way\",\"id\":{id},\"geometry\":{},\"tags\":{}}}", geom(&w.refs), tags_json(&w.tags)));
@@ -234,7 +237,22 @@ pub fn to_overpass_json(xml: &str) -> Result<String, String> {
         els.push(format!("{{\"type\":\"relation\",\"id\":{id},\"members\":[{}],\"tags\":{}}}", members.join(","), tags_json(&r.tags)));
     }
     Ok(format!(
-        "{{\"version\":0.6,\"generator\":\"OSM API 0.6 map call, converted by mapgen::osmxml\",\"elements\":[{}]}}",
+        "{{\"version\":0.6,\"generator\":\"OSM API 0.6 map call, complete geometry and tagged nodes v2\",\"elements\":[{}]}}",
         els.join(",")
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallback_preserves_tagged_trees_fences_and_vegetation() {
+        let xml = "<osm><node id=\"1\" lat=\"51\" lon=\"0\"><tag k=\"natural\" v=\"tree\"/><tag k=\"genus\" v=\"Acer\"/></node><node id=\"2\" lat=\"51.0001\" lon=\"0.0001\"/><way id=\"3\"><nd ref=\"1\"/><nd ref=\"2\"/><tag k=\"barrier\" v=\"fence\"/><tag k=\"material\" v=\"wood\"/></way><way id=\"4\"><nd ref=\"1\"/><nd ref=\"2\"/><nd ref=\"1\"/><tag k=\"natural\" v=\"scrub\"/></way></osm>";
+        let parsed = crate::osm::parse(&to_overpass_json(xml).unwrap()).unwrap();
+        assert_eq!(parsed.nodes.len(), 1);
+        assert_eq!(parsed.nodes[0].tags.get("genus").map(String::as_str), Some("Acer"));
+        assert_eq!(parsed.ways.len(), 2);
+        assert_eq!(parsed.ways[0].tags.get("material").map(String::as_str), Some("wood"));
+    }
 }

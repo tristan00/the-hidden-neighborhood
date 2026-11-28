@@ -1,18 +1,3 @@
-"""Multi-source segmentation networks. Every model takes all four input sources stacked: photo (RGB + NIR, with a flag
-for "no NIR here"), height above ground, and the vector rasters (Overture footprints, OSM layers).
-
-  --task scene  0.2 m: buildings (1 logit), roof type (len(ROOFS) classes), yard objects (len(YARD) sigmoid logits)
-  --task lot    0.4 m: not-lot / lot / lot line (3 classes) and distance to the nearest lot line (lots experiment)
-  --task surf   0.2 m: ground surface (surface.SURF: paved, pervious, water, bare), where tg_surf.npy knows it
-  --holdout ID  leaves a place out of training, to score the model where it has seen nothing of the place
-
-Training uses each place's north half; val is the south-west quadrant and test the south-east (common.split_of).
-Partial labels: a yard class only trains in places whose register maps it (targets.VALID); roof classes only where
-a roof is known; 3D BAG's "sloped" pushes P(flat) down without saying which slope.
-
-python tools/property/net.py train --task scene --name scene_v1
-python tools/property/net.py predict --task scene --name scene_v1      writes DATA/runs/<name>/<place>_*.npy
-"""
 
 import argparse
 import json
@@ -28,20 +13,19 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import DATA, PX, RES, SIZE, places  # noqa: E402
-from targets import LOT_PX, LOT_RES, ROOFS, VALID, YARD  # noqa: E402
+from common import DATA, PX, RES, SIZE, places
+from targets import LOT_PX, LOT_RES, ROOFS, VALID, YARD
 
-from unet import DMAX, UNet  # noqa: E402
+from unet import DMAX, UNet
 
 DEV = "cuda"
 RUNS = DATA / "runs"
-IN_CH = 4 + 1 + 1 + 12  # RGBN, NIR-present flag, nDSM, vector channels
+IN_CH = 4 + 1 + 1 + 12
 MEAN = torch.tensor([0.485, 0.456, 0.406, 0.45]).view(1, 4, 1, 1) * 255
 STD = torch.tensor([0.229, 0.224, 0.225, 0.22]).view(1, 4, 1, 1) * 255
 
 
 def load_inputs(p, res=RES):
-    """uint8 photo (4, H, W), float16 nDSM (1, H, W), uint8 vectors (12, H, W), nir flag; downsampled for res > RES."""
     ph = np.load(p.dir / "in_photo.npy", mmap_mode="r")
     nd = np.load(p.dir / "in_ndsm.npy", mmap_mode="r")
     vec = np.load(p.dir / "in_vec.npy", mmap_mode="r")
@@ -58,7 +42,6 @@ def load_inputs(p, res=RES):
 
 
 def make_x(ph, nd, vec, nir):
-    """Batch tensors on the GPU (B, C, h, w) -> network input (B, IN_CH, h, w) float."""
     x = (ph.float() - MEAN.to(ph.device)) / STD.to(ph.device)
     nir = nir.float().view(-1, 1, 1, 1)
     x[:, 3:4] = x[:, 3:4] * nir
@@ -67,9 +50,7 @@ def make_x(ph, nd, vec, nir):
     return torch.cat([x, flag, h, vec.float() * 2 - 1], 1)
 
 
-# ---------------------------------------------------------------------------------------------------- data
 class Data:
-    """Every place's train half on the GPU; random crops whose centre lies in the train half."""
 
     def __init__(self, task, crop, split="train", holdout=None):
         self.task, self.crop = task, crop
@@ -134,7 +115,6 @@ class Data:
         return x, t, valid
 
 
-# ---------------------------------------------------------------------------------------------------- losses
 def scene_loss(out, t, valid):
     nb, nr = 1, len(ROOFS)
     lb, lr, ly = out[:, :nb], out[:, nb:nb + nr], out[:, nb + nr:]
@@ -168,7 +148,6 @@ def lot_loss(out, t):
 
 
 def lot_distance(ids, dmax=DMAX):
-    """Metres from each lot pixel to its lot's nearest line, capped; 0 outside lots."""
     from scipy.ndimage import distance_transform_edt
 
     e = np.zeros(ids.shape, bool)
@@ -191,7 +170,6 @@ def n_out(task):
     return 1 + len(ROOFS) + len(YARD) if task == "scene" else 4
 
 
-# ---------------------------------------------------------------------------------------------------- train / predict
 def train(a):
     torch.manual_seed(a.seed)
     gen = torch.Generator().manual_seed(a.seed)

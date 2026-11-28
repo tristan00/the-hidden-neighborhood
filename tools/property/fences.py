@@ -1,17 +1,3 @@
-"""What stands on each lot line: fence or wall, hedge, or nothing, from the elevation and the photo along the line.
-
-Every lot edge is cut into segments of about 4 m. Along a segment, at every 0.4 m, a profile across the line (+-1.5 m)
-is read from the nDSM and the vegetation index:
-  ridge     the highest point within 0.6 m of the line, above the profile's low ends: 0.6-3 m counts
-  narrow    that ridge is under 1 m wide at half its height (a fence or wall, not a shed or a car)
-  green     vegetation at the ridge
-Per segment: share of samples with a narrow, not-green ridge (fence/wall), with a green ridge (hedge); the kind is the
-larger if it reaches MIN_SHARE, its height the median ridge height. Sources (OSM barriers, AV walls, BGT) are matched
-afterwards in fuse.py and win where they exist.
-
-Lidar resolution limits this: 0.5 m surface models catch most walls and hedges and only part of board fences (a 2 cm
-board is hit by few lidar points); NRW's 1 m DOM catches fewer still.
-"""
 
 import numpy as np
 from scipy import ndimage as ndi
@@ -30,7 +16,6 @@ def _sample(a, x, y):
 
 
 def classify_line(line, nd, veg):
-    """(kind, height, shares) for one segment; kind in fence_or_wall, hedge, none."""
     L = line.length
     n = max(2, int(L / 0.4))
     ts = np.linspace(0.2, L - 0.2, n) if L > 0.4 else np.array([L / 2])
@@ -67,7 +52,6 @@ def classify_line(line, nd, veg):
 
 
 def lot_edges(lots, nd, veg, cloud=None):
-    """Per lot index, its edges: [{"line", "kind", "height_m", "shares", "neighbour"}], each shared edge once per side."""
     from shapely.strtree import STRtree
 
     geoms = [l if l.geom_type == "Polygon" else max(l.geoms, key=lambda q: q.area) for l in lots]
@@ -90,8 +74,6 @@ def lot_edges(lots, nd, veg, cloud=None):
                     kind, h, sh = cache[key]
                 else:
                     if cloud is not None:
-                        # The point cloud, searching +-1.6 m for the barrier (parcel lines are often off the fence):
-                        # finds 65-73 % of source-mapped barriers, the nDSM rule 11-31 %.
                         bf = barrier_near(part, cloud, veg)
                         kind = barrier_kind(bf)
                         h = round(bf["peak_h"], 1) if kind != "none" else None
@@ -110,16 +92,12 @@ def lot_edges(lots, nd, veg, cloud=None):
     return out
 
 
-# ---------------------------------------------------------------------------------------------------- point clouds
-# The raw cloud sees what the surface model loses: a board fence is hit along its top and, by oblique beams, on its
-# sides, so a line of points 0.6-2.5 m high sits on the lot line with ground on both sides.
 ON, OFF = 0.3, (0.6, 1.6)
 CF = ["struct_share", "on_h50", "on_h90", "on_per_m", "on_multi", "on_hstd", "broad_share", "density", "veg_on", "veg_off",
       "grad_on", "fs_dsm", "hs_dsm"]
 
 
 def cloud_feats(line, cl, nd, veg, gray):
-    """Features of one lot-line segment from the cloud (clouds.Cloud), the nDSM rule and the photo."""
     a, b = np.asarray(line.coords[0]), np.asarray(line.coords[-1])
     L = float(np.hypot(*(b - a)))
     if L < 0.5:
@@ -150,7 +128,6 @@ def cloud_feats(line, cl, nd, veg, gray):
          "on_multi": float(np.mean(nr[on & (h >= 0.4) & (h <= 3.0)] > 1)) if len(oh) else 0.0,
          "on_hstd": float(oh.std()) if len(oh) > 2 else 0.0, "broad_share": float(broad.mean()),
          "density": len(h) / (L * 2 * OFF[1])}
-    # Photo along and beside the line: vegetation, and the across-line brightness step (fence shadows, wall tops).
     n = max(2, int(L / 0.4))
     ts = np.linspace(0.2, max(0.21, L - 0.2), n)
     P = a[None] + ts[:, None] * u[None]
@@ -167,11 +144,6 @@ def cloud_feats(line, cl, nd, veg, gray):
 
 
 def barrier_near(line, cl, veg, reach=1.6, step=0.25):
-    """The best barrier candidate within +-reach of a lot-line segment (parcel lines are often 0.5-1.5 m off the real
-    fence): for each lateral offset (step m wide strips), the share of 0.5 m bins along the segment whose highest
-    point stands 0.6-3 m above ground. The peak strip must stand out from the strips 1 m beside it (a barrier is
-    narrow; a shed, car or tree is broad). Returns a dict (peak share, offset, narrowness, height, multi-return share,
-    vegetation) or None."""
     a, b = np.asarray(line.coords[0]), np.asarray(line.coords[-1])
     L = float(np.hypot(*(b - a)))
     if L < 1.0:
@@ -207,9 +179,6 @@ def barrier_near(line, cl, veg, reach=1.6, step=0.25):
 
 
 def barrier_kind(f, min_share=0.5, min_narrow=0.25):
-    """fence_or_wall, hedge or none from barrier_near's dict (thresholds from the spot-check sheet)."""
     if f is None or f["peak_share"] < min_share or f["peak_narrow"] < min_narrow:
         return "none"
-    # Multi-returns do not tell them apart (mesh fences scatter like hedges: Hiltrup source fences 0.87); vegetation
-    # along the line does, where the photo is leaf-on (Houten source hedges 1.0 vs fences 0.38).
     return "hedge" if f["peak_veg"] >= 0.75 else "fence_or_wall"

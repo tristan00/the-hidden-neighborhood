@@ -1,13 +1,3 @@
-"""Scores of a place's exported JSON (and the scene model's yard maps) against the truth, on the test quadrant (south-
-east) or the val quadrant (south-west). Never trained on.
-
-  lots       PQ, BF1 1 m, shared-line F1 1 m, merged / split shares (the lots experiment's metrics, at 0.4 m)
-  buildings  footprints found (register footprint matched at IoU > 0.5) and precision; roof type accuracy (CH, DE: 8
-             kinds; NL: flat vs sloped); floors MAE and share exact (rounded to the half storey); height MAE
-  yard       per class trained here: pixel IoU and F1 at P > 0.5; pools as objects (found / precision)
-
-python tools/property/score.py --scene scene_v1 [--split test]       writes DATA/out/scores_<split>.json
-"""
 
 import argparse
 import importlib.util
@@ -24,8 +14,8 @@ from shapely.geometry import Polygon, box, shape
 from shapely.strtree import STRtree
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import DATA, PX, RES, SIZE, places  # noqa: E402
-from targets import LOT_PX, LOT_RES, ROOFS, VALID, YARD  # noqa: E402
+from common import DATA, PX, RES, SIZE, places
+from targets import LOT_PX, LOT_RES, ROOFS, VALID, YARD
 
 _spec = importlib.util.spec_from_file_location("lots_metrics", Path(__file__).parent.parent / "lots" / "metrics.py")
 M = importlib.util.module_from_spec(_spec)
@@ -60,8 +50,6 @@ def score_lots(p, doc, split):
         xy = np.asarray(g.exterior.coords)
         pts = np.round(np.stack([xy[:, 0] / LOT_RES, (SIZE - xy[:, 1]) / LOT_RES], 1) * 8).astype(np.int32)
         cv2.fillPoly(pred, [pts], i, shift=3)
-    # metrics.score wants class probabilities; give it the predicted instances through a fake 3-channel map whose
-    # instance step reproduces them exactly (each lot a core, no boundary).
     prob = np.zeros((3, LOT_PX, LOT_PX), np.float32)
     prob[0] = (pred == 0).astype(np.float32)
     prob[1] = 1 - prob[0]
@@ -123,7 +111,7 @@ def score_buildings(p, doc, split):
     hs = [(a["height"], b["height_m"]["ridge"], b["height_m"]["eave"]) for a, b in matched if a.get("height")]
     if hs:
         h = np.array(hs, float)
-        col = 2 if p.id == "tournefeuille_fr" else 1  # BD TOPO's height is to the gutter
+        col = 2 if p.id == "tournefeuille_fr" else 1
         s["height_n"] = len(hs)
         s["height_mae_m"] = round(float(np.abs(h[:, col] - h[:, 0]).mean()), 2)
     return s

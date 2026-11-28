@@ -1,7 +1,5 @@
-//! Named places: a stable name for a neighbourhood centre, described like any other location.
 
 pub struct Preset {
-    /// Stable name (`preset:NAME` on the command line).
     pub name: &'static str,
     pub title: &'static str,
     pub lat: f64,

@@ -1,36 +1,21 @@
-//! `World`: all mutable sim state, split into `Shared` (core state every module may use)
-//! and `Modules` (one state struct per module).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::calls::CallsState;
 use crate::clock::Clock;
 use crate::core::hash::{Hasher, StateHash};
 use crate::core::ids::{EntityId, IdGen};
 use crate::core::rng::Rng;
 use crate::core::Event;
-use crate::crew::CrewState;
-use crate::dens::DensState;
 use crate::humans::HumansState;
-use crate::loot::LootState;
 use crate::map::{MapData, Vec2};
 use crate::motion::{Driver, Input, Mode, World3D, TICK};
-use crate::sabotage::SabotageState;
-use crate::schemes::SchemesState;
 use crate::species::{Species, SpeciesState};
-use crate::survival::SurvivalState;
-use crate::tricks::TricksState;
 
-/// Where an entity is on the map, as every rule reads it. For anything that moves, this follows its physical body
-/// ([`Movers`]) after every tick; nothing writes it directly except to place an entity that is not moving under its
-/// own power (indoors, away, in a car, flying).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Body {
     pub pos: Vec2,
-    /// Unit heading vector (last movement direction).
     pub heading: Vec2,
-    /// Feet above the ground, metres (up a fence, a tree, on a roof).
     pub z: f32,
 }
 
@@ -40,19 +25,13 @@ impl Body {
     }
 }
 
-/// Controller ticks (1/60 s) per sim tick (1/20 s).
 pub const MOTION_SUBSTEPS: u32 = 3;
 
-/// Every moving agent's physical body and controller: the player, the crew, the squad, people and pets all move by
-/// the same rules ([`crate::motion`]). During a tick each module sets the input of the agents it steers
-/// ([`Movers::steer`]); at the end of the tick [`Movers::step`] moves them all and `Shared::bodies` follows.
-/// An agent without an input this tick stands still.
 #[derive(Clone)]
 pub struct Movers {
     pub world: Arc<World3D>,
     pub drivers: BTreeMap<EntityId, Driver>,
     inputs: BTreeMap<EntityId, Input>,
-    /// Agents not moving under their own power (indoors, away, in a car, flying): their bodies wait.
     parked: BTreeMap<EntityId, bool>,
 }
 
@@ -67,17 +46,14 @@ impl Movers {
         Movers { world: Arc::new(World3D::build(map)), drivers: BTreeMap::new(), inputs: BTreeMap::new(), parked: BTreeMap::new() }
     }
 
-    /// What `id` asks of its body this tick (replaces an earlier ask this tick).
     pub fn steer(&mut self, id: EntityId, input: Input) {
         self.inputs.insert(id, input);
     }
 
-    /// The input `id` was given this tick so far.
     pub fn input(&self, id: EntityId) -> Option<Input> {
         self.inputs.get(&id).copied()
     }
 
-    /// Take `id`'s body out of the world until it is put back with [`Movers::place`] (indoors, away, in a car).
     pub fn park(&mut self, id: EntityId) {
         self.parked.insert(id, true);
     }
@@ -86,8 +62,6 @@ impl Movers {
         self.parked.get(&id).copied().unwrap_or(false)
     }
 
-    /// Stand `id`'s body at `at` (out of a door, out of a car, landed) and let it move again. Falls back to the
-    /// nearest place within 3 m it can stand on; errors if there is none.
     pub fn place(&mut self, id: EntityId, at: Vec2) -> Result<Vec2, String> {
         self.parked.remove(&id);
         let d = self.drivers.get_mut(&id).ok_or_else(|| format!("no body for entity {}", id.0))?;
@@ -107,7 +81,6 @@ impl Movers {
         Err(format!("entity {}: nowhere to stand near ({:.1}, {:.1})", id.0, at.x, at.y))
     }
 
-    /// Move every unparked body by its input (three controller ticks), then copy where each ended up to `bodies`.
     pub fn step(&mut self, bodies: &mut BTreeMap<EntityId, Body>) {
         let inputs = std::mem::take(&mut self.inputs);
         for (id, d) in self.drivers.iter_mut() {
@@ -121,13 +94,12 @@ impl Movers {
             d.take_new_lines();
             if let Some(b) = bodies.get_mut(id) {
                 b.pos = d.pos();
-                b.z = d.body.pos.z.max(0.0);
+                b.z = d.body.pos.z;
                 b.heading = Vec2::new(d.body.heading.cos(), d.body.heading.sin());
             }
         }
     }
 
-    /// An input that walks (or runs, or sneaks) `d` toward `to`, slowing so it does not overshoot in one sim tick.
     pub fn toward(d: &Driver, to: Vec2, run: bool, sneak: bool) -> Input {
         let here = d.pos();
         let (dx, dy) = (to.x - here.x, to.y - here.y);
@@ -142,38 +114,23 @@ impl Movers {
     }
 }
 
-/// Core state any module step may read and write.
 #[derive(Clone, Debug)]
 pub struct Shared {
-    /// Ticks stepped so far.
     pub tick: u64,
     pub rng: Rng,
     pub ids: IdGen,
     pub clock: Clock,
     pub species: Species,
-    /// The player animal.
     pub player: EntityId,
-    /// All entities with a position, iterated in id order.
     pub bodies: BTreeMap<EntityId, Body>,
-    /// The physical bodies of everything that moves.
     pub movers: Movers,
-    /// Sim-internal event journal, append-only.
     pub journal: Vec<Event>,
 }
 
-/// One state struct per module. Add yours here (see `crates/sim/README.md`).
 #[derive(Clone, Debug)]
 pub struct Modules {
     pub species: SpeciesState,
-    pub survival: SurvivalState,
     pub humans: HumansState,
-    pub dens: DensState,
-    pub crew: CrewState,
-    pub calls: CallsState,
-    pub schemes: SchemesState,
-    pub loot: LootState,
-    pub sabotage: SabotageState,
-    pub tricks: TricksState,
 }
 
 #[derive(Clone, Debug)]
@@ -183,36 +140,22 @@ pub struct World {
 }
 
 impl World {
-    /// A world on `map` with the player (a `species` adult) at the spawn, the clock at `clock`. Errors when the player
-    /// cannot stand at the spawn.
     pub fn new(seed: u64, species: Species, map: &MapData, clock: Clock) -> Result<World, String> {
         let mut ids = IdGen::new();
         let player = ids.alloc();
         let spawn = map.spawn;
         let mut bodies = BTreeMap::new();
-        bodies.insert(player, Body::at(spawn, Vec2::new(0.0, 1.0)));
         let mut movers = Movers::new(map);
         let mut driver = Driver::one(movers.world.clone(), species.data_id(), "you", 1, spawn)?;
         driver.quiet = true;
+        bodies.insert(player, Body { z: driver.body.pos.z, ..Body::at(spawn, Vec2::new(0.0, 1.0)) });
         movers.drivers.insert(player, driver);
         Ok(World {
             shared: Shared { tick: 0, rng: Rng::new(seed), ids, clock, species, player, bodies, movers, journal: Vec::new() },
-            modules: Modules {
-                species: SpeciesState { player_species: species },
-                survival: SurvivalState::new(),
-                humans: Default::default(),
-                dens: Default::default(),
-                crew: Default::default(),
-                calls: Default::default(),
-                schemes: Default::default(),
-                loot: Default::default(),
-                sabotage: Default::default(),
-                tricks: Default::default(),
-            },
+            modules: Modules { species: SpeciesState { player_species: species }, humans: Default::default() },
         })
     }
 
-    /// Hash of the complete sim state. Every module state must be included here.
     pub fn state_hash(&self) -> u64 {
         let mut h = Hasher::new();
         let s = &self.shared;
@@ -249,15 +192,7 @@ impl World {
         h.write_u64(s.journal.len() as u64);
         let m = &self.modules;
         m.species.hash_into(&mut h);
-        m.survival.hash_into(&mut h);
         m.humans.hash_into(&mut h);
-        m.dens.hash_into(&mut h);
-        m.crew.hash_into(&mut h);
-        m.calls.hash_into(&mut h);
-        m.schemes.hash_into(&mut h);
-        m.loot.hash_into(&mut h);
-        m.sabotage.hash_into(&mut h);
-        m.tricks.hash_into(&mut h);
         h.finish()
     }
 }

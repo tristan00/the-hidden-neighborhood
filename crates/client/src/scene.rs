@@ -1,5 +1,3 @@
-//! Spawns the static neighbourhood: the merged meshes from `world_mesh` with four shared
-//! materials. Lighting (sun, moon, sky, lamps) lives in `lighting.rs`.
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -9,20 +7,20 @@ use crate::engine::{MatRole, Style, StyleLedger, StyleRole};
 use crate::session::Session;
 use crate::world_mesh;
 
-/// The two materials whose colour changes with the time of day.
 #[derive(Resource)]
 pub struct SceneMats {
     pub lit: Handle<StandardMaterial>,
     pub glow: Handle<StandardMaterial>,
-    /// Additive light pools on the ground; their strength follows the dark.
     pub pools: Handle<StandardMaterial>,
 }
 
-/// Streetlamp bulb positions, for the lamp light pool.
 #[derive(Resource)]
 pub struct Lamps(pub Vec<Vec3>);
 
-/// What the static scene cost: one mesh entity is one draw call.
+/// The one material every static surface of the world is drawn with (`surface::SurfaceMaterial`).
+#[derive(Resource, Clone)]
+pub struct WorldMat(pub Handle<crate::surface::SurfaceMaterial>);
+
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct SceneStats {
     pub draw_calls: usize,
@@ -33,7 +31,7 @@ pub struct ScenePlugin;
 
 impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, build_scene).add_systems(Update, report_budget);
+        app.add_systems(Startup, build_scene).add_systems(Update, (report_budget, crate::furnishings::sync));
     }
 }
 
@@ -44,72 +42,66 @@ fn build_scene(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
+    mut surf: ResMut<Assets<crate::surface::SurfaceMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     session: Res<Session>,
     style: Res<crate::engine::ActiveStyle>,
     mut ledger: ResMut<StyleLedger>,
 ) {
-    spawn_map(&mut commands, &mut meshes, &mut mats, &mut ledger, &style.0, session.sim().map());
+    spawn_map(&mut commands, &mut meshes, &mut mats, &mut surf, &mut images, &mut ledger, &style.0, session.sim().map());
+    crate::furnishings::spawn(&mut commands, &mut meshes, &mut mats, session.sim());
 }
 
-/// Spawn the static meshes of `map` and insert `SceneMats`, `Lamps` and `SceneStats`.
 pub fn spawn_map(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     mats: &mut Assets<StandardMaterial>,
+    surf: &mut Assets<crate::surface::SurfaceMaterial>,
+    images: &mut Assets<Image>,
     ledger: &mut StyleLedger,
     style: &Style,
     map: &MapData,
 ) {
+    crate::lighting::set_latitude(map.lat_lon.0);
     let world = world_mesh::build(map);
+    let surface = surf.add(crate::surface::world_material(0.88));
     let stats = SceneStats { draw_calls: world.mesh_count(), triangles: world.triangles() };
 
-    // Every material is made by the active style (`engine::style::make_material`); nothing here sets a colour or a
-    // roughness of its own.
-    let solid = ledger.make(mats, style, MatRole::Map);
     let lit = ledger.make(mats, style, MatRole::Lit);
     let glow = ledger.make(mats, style, MatRole::Glow);
     let water = ledger.make(mats, style, MatRole::Water);
     let pools = ledger.make(mats, style, MatRole::Pools);
+    let glass = mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.16, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, ..default() });
     if !world.pools.is_empty() {
         commands.spawn((StaticMap, StyleRole(MatRole::Pools), NotShadowCaster, Mesh3d(meshes.add(world.pools.into_mesh())), MeshMaterial3d(pools.clone())));
     }
-    commands.spawn((
-        StaticMap,
-        StyleRole(MatRole::Map),
-        NotShadowCaster,
-        Mesh3d(meshes.add(world.ground.into_mesh())),
-        MeshMaterial3d(solid.clone()),
-    ));
+    commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(world.ground.into_mesh())), MeshMaterial3d(surface.clone())));
     for layers in world.chunks.into_values() {
-        // Flat ground, lit windows, bulbs and water cast no shadows: it saves shadow-pass work and
-        // avoids self-shadow acne on surfaces that lie in the ground plane.
-        for (geo, mat, casts, role) in [
-            (layers.solid, &solid, true, Some(MatRole::Map)),
-            (layers.flat, &solid, false, Some(MatRole::Map)),
-            (layers.lit, &lit, false, Some(MatRole::Lit)),
-            (layers.glow, &glow, false, Some(MatRole::Glow)),
-            (layers.water, &water, false, Some(MatRole::Water)),
-        ] {
-            if geo.is_empty() {
-                continue;
+        if !layers.glass.is_empty() {
+            commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(layers.glass.into_mesh())), MeshMaterial3d(glass.clone())));
+        }
+        for (geo, casts) in [(layers.solid, true), (layers.flat, false)] {
+            if !geo.is_empty() {
+                let mut e = commands.spawn((StaticMap, Mesh3d(meshes.add(geo.into_mesh())), MeshMaterial3d(surface.clone())));
+                if !casts {
+                    e.insert(NotShadowCaster);
+                }
             }
-            let mut e = commands.spawn((StaticMap, Mesh3d(meshes.add(geo.into_mesh())), MeshMaterial3d(mat.clone())));
-            if !casts {
-                e.insert(NotShadowCaster);
-            }
-            if let Some(r) = role {
-                e.insert(StyleRole(r));
+        }
+        for (geo, mat, role) in [(layers.lit, &lit, MatRole::Lit), (layers.glow, &glow, MatRole::Glow), (layers.water, &water, MatRole::Water)] {
+            if !geo.is_empty() {
+                commands.spawn((StaticMap, NotShadowCaster, StyleRole(role), Mesh3d(meshes.add(geo.into_mesh())), MeshMaterial3d(mat.clone())));
             }
         }
     }
+    commands.insert_resource(WorldMat(surface));
+    crate::signs::spawn(commands, meshes, mats, images, &world.signs);
     commands.insert_resource(SceneMats { lit, glow, pools });
     commands.insert_resource(Lamps(world.lamps));
     println!("scene: {} draw calls (static meshes), {} triangles", stats.draw_calls, stats.triangles);
     commands.insert_resource(stats);
 }
 
-/// One line, a few seconds in: how many mesh entities (one draw call each) are in view, static and
-/// dynamic (player, crew, people, pets, tell markers), against the 500 budget; and how many exist in all.
 pub(crate) fn report_budget(
     time: Res<Time>,
     stats: Option<Res<SceneStats>>,
@@ -131,5 +123,4 @@ pub(crate) fn report_budget(
     );
 }
 
-/// The most mesh entities (one draw call each) a scene may use.
 pub const DRAW_CALL_BUDGET: usize = 500;

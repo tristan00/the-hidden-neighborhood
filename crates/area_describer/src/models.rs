@@ -1,20 +1,9 @@
-//! Learned per-building models: roof shape and storeys.
-//!
-//! Both are gradient-boosted trees (scikit-learn `HistGradientBoosting*`) trained by `tools/property/describer_models.py`
-//! on this crate's own features ([`features`]), dumped from describer runs over the five training places, against the
-//! registers there (roof shape: NRW LoD2 in Hiltrup, swissBUILDINGS3D in Uster; storeys: GWR in Uster, the
-//! Massachusetts assessor in Needham, BD TOPO in Tournefeuille). They are scored on the five novel places
-//! (`docs/evaluation.md`), which no model has seen. The trees are stored as JSON in `models/` and compiled in.
-//!
-//! A model names the features it reads; [`Gbdt::predict_raw`] looks them up by name, so the feature list can grow
-//! without breaking a stored model. Missing values are NaN and go down each split's learned missing side.
 
 use crate::json::{self, Json};
 use crate::lidar::{Cloud, Grids, RoofFit, RoofShape};
 use crate::scene::{point_in_polygon, signed_area, BuildingKind, Vec2};
 use std::sync::OnceLock;
 
-// ------------------------------------------------------------------------------------------------ trees
 
 struct Tree {
     feat: Vec<i32>,
@@ -40,14 +29,10 @@ impl Tree {
     }
 }
 
-/// A gradient-boosted tree ensemble: a regressor (one output) or a classifier (one output per class, softmax).
 pub struct Gbdt {
-    /// Feature names, in the order the trees index them.
     pub features: Vec<String>,
-    /// Class labels (empty for a regressor).
     pub classes: Vec<String>,
     baseline: Vec<f64>,
-    /// Per boosting iteration, one tree per output.
     trees: Vec<Vec<Tree>>,
 }
 
@@ -89,8 +74,6 @@ impl Gbdt {
         Ok(Gbdt { features, classes, baseline, trees })
     }
 
-    /// Raw scores (regression value, or one logit per class) for the named feature row `row` (names in
-    /// [`FEATURES`] order).
     pub fn predict_raw(&self, row: &[f32]) -> Vec<f64> {
         let x: Vec<f32> = self.features.iter().map(|n| FEATURES.iter().position(|f| f == n).map_or(f32::NAN, |i| row[i])).collect();
         let mut out = self.baseline.clone();
@@ -102,7 +85,6 @@ impl Gbdt {
         out
     }
 
-    /// Class probabilities (softmax of the raw scores).
     pub fn predict_proba(&self, row: &[f32]) -> Vec<f64> {
         let z = self.predict_raw(row);
         let m = z.iter().cloned().fold(f64::MIN, f64::max);
@@ -112,9 +94,12 @@ impl Gbdt {
     }
 }
 
+pub(crate) fn disabled(name: &str) -> bool {
+    std::env::var("AREA_DESCRIBER_NO_MODELS").is_ok_and(|v| matches!(v.trim(), "1" | "true" | "all") || v.split(',').any(|v| v.trim() == name))
+}
+
 fn load(name: &str, text: &str) -> Option<Gbdt> {
-    // `AREA_DESCRIBER_NO_MODELS` (training dumps) or an empty placeholder: the rules alone.
-    if text.trim() == "{}" || std::env::var_os("AREA_DESCRIBER_NO_MODELS").is_some_and(|v| !v.is_empty()) {
+    if text.trim() == "{}" || disabled(name) {
         return None;
     }
     match Gbdt::from_json(text) {
@@ -133,36 +118,26 @@ fn load(name: &str, text: &str) -> Option<Gbdt> {
     }
 }
 
-/// The roof shape model (classes `flat`, `gable`, `hip`, `shed`, `complex`).
 pub fn roof_model() -> Option<&'static Gbdt> {
     static M: OnceLock<Option<Gbdt>> = OnceLock::new();
     M.get_or_init(|| load("roof", include_str!("../models/roof.json"))).as_ref()
 }
 
-/// The storeys model (a regressor, rounded).
 pub fn storeys_model() -> Option<&'static Gbdt> {
     static M: OnceLock<Option<Gbdt>> = OnceLock::new();
     M.get_or_init(|| load("storeys", include_str!("../models/storeys.json"))).as_ref()
 }
 
-// ------------------------------------------------------------------------------------------------ features
 
-/// Every feature [`features`] computes, in row order. Models read a subset by name.
 pub const FEATURES: &[&str] = &[
-    // footprint
     "area", "perimeter", "compact", "elong", "n_vertices",
-    // surface model over the footprint (0.5 m cells, 0.5 m in from the walls)
     "h10", "h25", "h50", "h75", "h90", "h98", "roof_h25", "roof_h98", "slope50", "flat_share", "mask_share", "veg_share", "returns_m2",
-    // plane fit (`lidar::roof_of`)
     "fit_ok", "fit_flat", "fit_gable", "fit_hip", "fit_shed", "fit_complex", "fit_eave", "fit_ridge", "fit_rise", "fit_pitch", "fit_planes",
     "fit_cover", "fit_rms", "fit_points", "fit_mask_cover", "fit_wing_share", "fit_wing_rise", "p1_share", "p1_slope", "p2_share", "p2_slope",
     "p3_share", "p3_slope", "p12_az", "p1_axis",
-    // roof returns: normals (12 nearest), where the slopes face against the long axis, plane groups, profiles
     "n_pts", "planar_share", "multi_return", "flat_share_pc", "tilt25", "tilt50", "tilt75", "across", "along", "diag", "across_bal",
     "along_bal", "az0", "az1", "az2", "az3", "az4", "az5", "az6", "az7", "groups", "relief", "end_drop", "side_asym", "centre_rise",
-    // storeys context
     "eave", "storey_cut", "storeys_rule", "kind_house", "kind_terrace", "kind_apartments", "kind_other",
-    // survey and country
     "raster", "classified", "density", "is_us", "is_ch", "is_fr", "is_de", "is_nl",
 ];
 
@@ -170,8 +145,6 @@ pub fn feature_index(name: &str) -> usize {
     FEATURES.iter().position(|f| *f == name).unwrap_or_else(|| panic!("no feature {name}"))
 }
 
-/// Country of a square, from the registers that covered it (else borders), for the conventions that differ by
-/// country (what a register counts as a storey).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Country {
     Us,
@@ -201,8 +174,6 @@ fn dist_boundary(p: Vec2, poly: &[Vec2]) -> f32 {
     best
 }
 
-/// Minimum-area bounding rectangle over the footprint's edge directions: (centre, unit long axis, half length,
-/// half width).
 fn min_rect(fp: &[Vec2]) -> (Vec2, Vec2, f32, f32) {
     let mut best = (f32::MAX, Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), 0.0, 0.0);
     for i in 0..fp.len() {
@@ -231,7 +202,6 @@ fn min_rect(fp: &[Vec2]) -> (Vec2, Vec2, f32, f32) {
     (best.1, best.2, best.3, best.4)
 }
 
-/// Eigenvalues (ascending) and the eigenvector of the smallest, of a symmetric 3x3 matrix (Jacobi rotations).
 fn eig3_min(m: [[f64; 3]; 3]) -> ([f64; 3], [f64; 3]) {
     let mut a = m;
     let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
@@ -273,7 +243,6 @@ fn eig3_min(m: [[f64; 3]; 3]) -> ([f64; 3], [f64; 3]) {
     (w, [v[0][k], v[1][k], v[2][k]])
 }
 
-/// 4-connected components of `cells` (grid coordinates), sizes.
 fn component_sizes(cells: &[(i32, i32)]) -> Vec<usize> {
     use std::collections::HashSet;
     let set: HashSet<(i32, i32)> = cells.iter().copied().collect();
@@ -299,18 +268,14 @@ fn component_sizes(cells: &[(i32, i32)]) -> Vec<usize> {
     out
 }
 
-/// Context the storeys features need from the whole place.
 #[derive(Clone, Copy, Debug)]
 pub struct Context {
     pub country: Country,
     pub kind: BuildingKind,
-    /// The eave `real::apply_lidar` settles on (wing and upper-storey corrections), NaN without a fit.
     pub eave: f32,
-    /// The place's one-storey cut (`lidar::storey_cut`), NaN until known.
     pub cut: f32,
 }
 
-/// One row of [`FEATURES`] for a footprint (map metres, before any shift). NaN where a value cannot be measured.
 pub fn features(cloud: &Cloud, g: &Grids, footprint: &[Vec2], fit: Option<&RoofFit>, ctx: Context) -> Vec<f32> {
     let mut f = vec![f32::NAN; FEATURES.len()];
     let mut set = |name: &str, v: f32| f[feature_index(name)] = v;
@@ -345,7 +310,6 @@ pub fn features(cloud: &Cloud, g: &Grids, footprint: &[Vec2], fit: Option<&RoofF
         set("storeys_rule", crate::lidar::storeys_from_eave_cut(ctx.eave, ctx.cut) as f32);
     }
 
-    // Plane fit.
     let shift = match fit {
         Some(fit) => fit.shift,
         None => crate::lidar::register(g, footprint, 2.5).0,
@@ -357,7 +321,7 @@ pub fn features(cloud: &Cloud, g: &Grids, footprint: &[Vec2], fit: Option<&RoofF
         set("fit_gable", one(RoofShape::Gabled));
         set("fit_hip", one(RoofShape::Hipped));
         set("fit_shed", one(RoofShape::Skillion));
-        set("fit_complex", one(RoofShape::Complex));
+        set("fit_complex", if fit.shape == RoofShape::Gambrel { 1.0 } else { one(RoofShape::Complex) });
         set("fit_eave", fit.eave_m);
         set("fit_ridge", fit.ridge_m);
         set("fit_rise", fit.ridge_m - fit.eave_m);
@@ -378,14 +342,12 @@ pub fn features(cloud: &Cloud, g: &Grids, footprint: &[Vec2], fit: Option<&RoofF
             set("p12_az", d.min(360.0 - d));
         }
         if let Some(p) = fit.planes.first() {
-            // Bearing (0 = north, clockwise) of the long axis, folded against the plane's facing to 0..90.
             let ax = axis.x.atan2(axis.y).to_degrees();
             let d = (p.azimuth_deg - ax).rem_euclid(180.0);
             set("p1_axis", d.min(180.0 - d));
         }
     }
 
-    // Cells and returns inside the footprint, 0.5 m in from the walls where that leaves 6 m2.
     let cells = g.cells_in(footprint, shift);
     if cells.is_empty() {
         return f;
@@ -429,9 +391,7 @@ pub fn features(cloud: &Cloud, g: &Grids, footprint: &[Vec2], fit: Option<&RoofF
     set("veg_share", in_cells.iter().filter(|&&c| g.veg[c]).count() as f32 / n);
     set("returns_m2", in_cells.iter().map(|&c| g.returns[c] as f32).sum::<f32>() / (n * g.cell * g.cell));
 
-    // Roof returns: above 1 m, not ground, inside the eroded footprint; then the top layer only (within 1 m of the
-    // highest return of their cell: walls and annexes under eaves drop out).
-    let mut pts: Vec<(usize, f32, f32, f32)> = Vec::new(); // (cell, x, y, h)
+    let mut pts: Vec<(usize, f32, f32, f32)> = Vec::new();
     let mut multi = 0usize;
     for &c in &cells {
         for &pi in &g.cell_pts[g.cell_start[c] as usize..g.cell_start[c + 1] as usize] {
@@ -461,7 +421,6 @@ pub fn features(cloud: &Cloud, g: &Grids, footprint: &[Vec2], fit: Option<&RoofF
         return f;
     }
     set("n_pts", pts.len() as f32);
-    // Normals: PCA over the 12 nearest (in plan) on a 0.5 m bucket grid.
     let (bx0, by0) = pts.iter().fold((f32::MAX, f32::MAX), |(a, b), p| (a.min(p.1), b.min(p.2)));
     let key = |x: f32, y: f32| (((x - bx0) / 0.5).floor() as i32, ((y - by0) / 0.5).floor() as i32);
     let mut buckets: std::collections::HashMap<(i32, i32), Vec<usize>> = std::collections::HashMap::new();
@@ -486,7 +445,6 @@ pub fn features(cloud: &Cloud, g: &Grids, footprint: &[Vec2], fit: Option<&RoofF
                     }
                 }
             }
-            // Exact once the k-th nearest lies within the searched ring's inner radius.
             if cand.len() >= K || r >= 8 {
                 cand.sort_by(|a, b| a.0.total_cmp(&b.0));
                 let kth = cand.get(K.min(cand.len()) - 1).map_or(0.0, |c| c.0.sqrt());
@@ -545,7 +503,6 @@ pub fn features(cloud: &Cloud, g: &Grids, footprint: &[Vec2], fit: Option<&RoofF
         set("tilt50", 0.0);
         set("tilt75", 0.0);
     }
-    // Facing (downhill, radians from east, counter-clockwise) against the long axis.
     let ax = axis.y.atan2(axis.x);
     let mut b8 = [0f32; 8];
     let mut a8 = [0f32; 8];
@@ -569,7 +526,6 @@ pub fn features(cloud: &Cloud, g: &Grids, footprint: &[Vec2], fit: Option<&RoofF
     for i in 0..8 {
         set(["az0", "az1", "az2", "az3", "az4", "az5", "az6", "az7"][i], a8[(k0 + i) % 8] / tot);
     }
-    // Plane groups: facing bin x 4-connectivity on a 0.5 m grid.
     let mut groups = 0;
     if sloped.len() >= 10 {
         let mut sizes = Vec::new();
@@ -588,7 +544,6 @@ pub fn features(cloud: &Cloud, g: &Grids, footprint: &[Vec2], fit: Option<&RoofF
         groups = sizes.iter().filter(|&&s| s as f32 >= min).count();
     }
     set("groups", groups as f32);
-    // Height profiles along the long axis (centre strip) and across it.
     let rcs = Vec2::new(rc.x + shift.x, rc.y + shift.y);
     let nrm = Vec2::new(-axis.y, axis.x);
     let mut z: Vec<f32> = sel.iter().map(|&k| pts[k].3).collect();
@@ -635,7 +590,6 @@ pub fn features(cloud: &Cloud, g: &Grids, footprint: &[Vec2], fit: Option<&RoofF
     f
 }
 
-/// The scene roof shape for a model class label.
 pub fn shape_of_class(c: &str) -> Option<crate::scene::RoofShape> {
     use crate::scene::RoofShape as S;
     Some(match c {
@@ -648,8 +602,6 @@ pub fn shape_of_class(c: &str) -> Option<crate::scene::RoofShape> {
     })
 }
 
-/// Where `AREA_DESCRIBER_DUMP` names a folder, one JSON line per building (footprint in map metres, kind, feature
-/// row) is appended to `<folder>/buildings.jsonl` for training (`tools/property/describer_models.py`).
 pub fn dump(rows: &[(Vec<Vec2>, BuildingKind, Vec<f32>)]) {
     let Some(dir) = std::env::var_os("AREA_DESCRIBER_DUMP").filter(|d| !d.is_empty()) else { return };
     let dir = std::path::PathBuf::from(dir);
@@ -664,17 +616,10 @@ pub fn dump(rows: &[(Vec<Vec2>, BuildingKind, Vec<f32>)]) {
     let _ = std::fs::write(dir.join("buildings.jsonl"), s);
 }
 
-// ------------------------------------------------------------------------------------------------ ground surface
 
-/// Ground surface model grid, metres per cell.
 pub const SURF_MPP: f64 = 0.4;
-/// Input planes of the ground surface model, each 0-255: red, green, blue, near-infrared, near-infrared present,
-/// building (lean-masked roofs), mapped way, mapped water, height above ground (5 cm steps to 12.75 m; 0 without a
-/// cloud).
 pub const SURF_IN: usize = 9;
 
-/// The height above ground of the square, from the cloud registered onto the footprints as `real::apply_lidar` does
-/// it, for the ground surface model (which runs on the photo, before the cloud is applied).
 pub struct Ndsm {
     ox: f32,
     oy: f32,
@@ -703,11 +648,8 @@ impl Ndsm {
         self.v[j as usize * self.w + i as usize]
     }
 }
-/// Output classes of the ground surface model.
 pub const SURF_CLASSES: [&str; 4] = ["paved", "pervious", "water", "bare"];
 
-/// The model input on the [`SURF_MPP`] grid (row 0 north), `SURF_IN` planes: an average of the photo pixels in each
-/// cell where the photo is finer, bilinear where it is coarser. Masks are per photo pixel.
 pub fn surface_input(a: &crate::aerial::Aerial, bmask: &[bool], wmask: &[bool], water: &[bool], ndsm: Option<&Ndsm>) -> (usize, usize, Vec<u8>) {
     let mpp = a.m_per_px();
     let n = (a.size / SURF_MPP).round() as usize;
@@ -721,7 +663,7 @@ pub fn surface_input(a: &crate::aerial::Aerial, bmask: &[bool], wmask: &[bool], 
             5 => if bmask[i] { 255.0 } else { 0.0 },
             6 => if wmask[i] { 255.0 } else { 0.0 },
             7 => if water[i] { 255.0 } else { 0.0 },
-            _ => 0.0, // height: per cell below
+            _ => 0.0,
         }
     };
     let (w, h) = (a.w, a.h);
@@ -729,7 +671,6 @@ pub fn surface_input(a: &crate::aerial::Aerial, bmask: &[bool], wmask: &[bool], 
         for i in 0..n {
             let mut acc = [0f32; SURF_IN];
             if mpp <= SURF_MPP {
-                // Photo pixels whose centres fall in the cell.
                 let (x0, x1) = (i as f64 * SURF_MPP, (i + 1) as f64 * SURF_MPP);
                 let (y0, y1) = (j as f64 * SURF_MPP, (j + 1) as f64 * SURF_MPP);
                 let (c0, c1) = (((x0 / mpp) - 0.5).ceil().max(0.0) as usize, (((x1 / mpp) - 0.5).ceil().max(0.0) as usize).min(w));
@@ -769,8 +710,6 @@ pub fn surface_input(a: &crate::aerial::Aerial, bmask: &[bool], wmask: &[bool], 
     (n, n, out)
 }
 
-/// Where `AREA_DESCRIBER_DUMP` names a folder, the ground model's input is written there for training:
-/// `surface.json` (grid, photo resolution and shift) and `surface.bin` (`SURF_IN` planes of u8, row 0 north).
 pub fn dump_surface(a: &crate::aerial::Aerial, n: usize, input: &[u8], shift_m: (f64, f64)) {
     let Some(dir) = std::env::var_os("AREA_DESCRIBER_DUMP").filter(|d| !d.is_empty()) else { return };
     let dir = std::path::PathBuf::from(dir);
