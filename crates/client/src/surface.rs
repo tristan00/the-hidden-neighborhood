@@ -51,7 +51,10 @@ pub fn along(dx: f32, dy: f32) -> f32 {
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
-pub struct SurfaceExt {}
+pub struct SurfaceExt {
+    #[uniform(100)]
+    pub weather: Vec4,
+}
 
 impl MaterialExtension for SurfaceExt {
     fn fragment_shader() -> ShaderRef {
@@ -73,6 +76,6 @@ impl Plugin for SurfacePlugin {
 pub fn world_material(roughness: f32) -> SurfaceMaterial {
     ExtendedMaterial {
         base: StandardMaterial { base_color: Color::WHITE, perceptual_roughness: roughness, reflectance: 0.35, ..default() },
-        extension: SurfaceExt {},
+        extension: SurfaceExt { weather: Vec4::new(crate::season::now().snow, 0.0, 0.0, 0.0) },
     }
 }

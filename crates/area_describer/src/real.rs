@@ -147,7 +147,7 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
         if let (Some((rgb, share)), Some(b)) = (rc, m.buildings.get_mut(bi)) {
             if *share >= 0.3 {
                 let warm = detect::warm_roof(*rgb) && red_cut.is_none_or(|cut| rgb[0] as f32 - rgb[1] as f32 >= cut);
-                b.roof.clay_tile = detect::terracotta(*rgb) || (tile_country && warm);
+                b.roof.clay_tile = tile_country && (detect::terracotta(*rgb) || warm);
                 b.roof.seen = true;
                 b.roof.colour = Some(*rgb);
                 b.roof.metal = !b.roof.clay_tile && detect::metal_roof(*rgb) && signed_area_abs(&b.footprint) >= 80.0;
@@ -1553,6 +1553,18 @@ fn plausible_buildings(m: &mut Scene) {
         if b.kind == BuildingKind::Apartments && b.height < 3.6 && area(b) < 150.0 {
             b.kind = BuildingKind::Garage;
             b.storeys = 1;
+        }
+    }
+    let fps: Vec<Vec<Vec2>> = m.buildings.iter().map(|b| b.footprint.clone()).collect();
+    for (bi, b) in m.buildings.iter_mut().enumerate() {
+        let alone = fps.iter().enumerate().all(|(k, fp)| k == bi || fp.iter().all(|q| crate::scene::dist_to_boundary(&b.footprint, *q) > 1.0));
+        if alone && matches!(b.kind, BuildingKind::House | BuildingKind::Shed | BuildingKind::Garage) && area(b) < 60.0 && b.height > 9.0 {
+            b.height = 2.8;
+            b.storeys = 1;
+            b.observed_storeys = None;
+            b.height_measured = false;
+            b.observed_ridge_m = None;
+            b.roof.rise_m = b.roof.rise_m.min(2.0);
         }
     }
     let rows: Vec<(Vec<Vec2>, f32)> = m.buildings.iter().filter(|b| b.kind == BuildingKind::Terrace && b.height_measured).map(|b| (b.footprint.clone(), b.height)).collect();

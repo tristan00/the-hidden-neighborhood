@@ -169,7 +169,7 @@ fn building(i: usize, b: &scene::Building, year: Option<u16>) -> area::Building 
         roof: area::Roof {
             shape,
             ridge_bearing_deg: bearing,
-            material: if b.roof.clay_tile {
+            material: if b.roof.clay_tile && shape != Some(area::RoofShape::Flat) {
                 Some(area::RoofMaterial::ClayTile)
             } else if b.roof.metal {
                 Some(area::RoofMaterial::Metal)

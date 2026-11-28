@@ -3,12 +3,15 @@
 // few pixels, so distant walls and pavements stay calm instead of shimmering.
 
 import bevy_pbr::render::{
+    mesh_view_bindings::view,
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
     forward_io::{VertexOutput, FragmentOutput},
 };
 
 const PI: f32 = 3.14159265;
+
+@group(3) @binding(100) var<uniform> weather: vec4<f32>;
 
 fn hash2(p: vec2<f32>) -> f32 {
     var q = fract(p * vec2<f32>(123.34, 456.21));
@@ -346,7 +349,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     var col = base * tone;
     col = mix(col, joint_colour(kind, base), s.joint * k * 0.9);
-    pbr_input.material.base_color = vec4<f32>(col, pbr_input.material.base_color.a);
+    if (weather.x > 0.0) {
+        let g = vec2<f32>(w.x, w.z);
+        let lie = fbm(g * 0.3) * 0.55 + vnoise(g * 2.7) * 0.3 + vnoise(g * 11.0) * 0.15;
+        var cover = smoothstep(0.45, 0.85, n.y) * smoothstep(0.95 - weather.x, 1.05 - weather.x * 0.9, lie);
+        if (kind == 11u) {
+            cover = cover * 0.3;
+        }
+        col = mix(col, vec3<f32>(0.86, 0.88, 0.92), cover);
+        pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.6, cover);
+    }
+    var alpha = pbr_input.material.base_color.a;
+    if (alpha < 0.99) {
+        let facing = abs(dot(n, normalize(view.world_position - w)));
+        alpha = alpha * smoothstep(0.08, 0.75, facing) * (0.2 + 1.2 * smoothstep(0.3, 0.75, fbm(p * 5.0)));
+    }
+    pbr_input.material.base_color = vec4<f32>(col, alpha);
     pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, s.rough, 0.85);
 
     // Relief: the pattern's slope bends the normal.

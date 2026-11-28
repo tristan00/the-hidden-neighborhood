@@ -420,8 +420,8 @@ impl Maker<'_> {
                     (crown_radius_m * 2.2 + 3.0 + (height_m - 10.0) * 0.25).clamp(4.0, 25.0)
                 };
             }
-            let lowest_branch_m = if street { STREET_TREE_BRANCH_M } else { GARDEN_TREE_BRANCH_M };
-            self.m.trees.push(Tree { prop: pi as u32, height_m, trunk_radius_m: 0.08 + 0.012 * height_m, crown_radius_m, lowest_branch_m, palm: false, source, height_measured, leaf_type: None, leaf_cycle: None, genus: None });
+            let lowest_branch_m = (if street { STREET_TREE_BRANCH_M } else { GARDEN_TREE_BRANCH_M }).min(height_m * 0.4);
+            self.m.trees.push(Tree { prop: pi as u32, height_m, trunk_radius_m: 0.05 + 0.01 * height_m, crown_radius_m, lowest_branch_m, palm: false, source, height_measured, leaf_type: None, leaf_cycle: None, genus: None });
         }
     }
 }

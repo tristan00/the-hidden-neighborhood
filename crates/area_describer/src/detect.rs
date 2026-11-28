@@ -454,7 +454,7 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ndsm: Option<&crate::models
             Px::Building
         } else if water[i] {
             Px::Water
-        } else if wmask[i] {
+        } else if wmask[i] && ndvi(a, i, nir) <= 0.14 {
             Px::Way
         } else {
             let v = ndvi(a, i, nir);
@@ -716,14 +716,35 @@ pub(crate) fn near_building(m: &Scene, p: &[Vec2], r: f32) -> bool {
     m.buildings.iter().any(|b| p.iter().any(|q| dist_poly(*q, &b.footprint) <= r))
 }
 
-fn roof_colour(reg: &Aerial, cm: &ClassMap, fp: &[Vec2]) -> Option<([u8; 3], f32)> {
+const ASPHALT: f64 = 105.0;
+
+fn grey_gain(reg: &Aerial, cm: &ClassMap) -> [f32; 3] {
+    let mut sum = [0.0f64; 3];
+    let mut n = 0usize;
+    for (i, p) in cm.px.iter().enumerate() {
+        let k = i * 3;
+        let lum = reg.rgb[k] as u32 + reg.rgb[k + 1] as u32 + reg.rgb[k + 2] as u32;
+        if *p == Px::Way && (120..600).contains(&lum) {
+            for c in 0..3 {
+                sum[c] += reg.rgb[k + c] as f64;
+            }
+            n += 1;
+        }
+    }
+    if n < 200 {
+        return [1.0; 3];
+    }
+    sum.map(|v| (ASPHALT * n as f64 / v.max(1.0)).clamp(0.55, 1.4) as f32)
+}
+
+fn roof_colour(reg: &Aerial, cm: &ClassMap, fp: &[Vec2], gain: [f32; 3]) -> Option<([u8; 3], f32)> {
     let mpp = cm.mpp as f32;
     let (lo, hi) = crate::scene::bbox(fp);
     let c0 = (lo.x / mpp).floor().max(0.0) as usize;
     let c1 = ((hi.x / mpp).ceil().max(0.0) as usize).min(cm.w);
     let r0 = ((cm.size as f32 - hi.y) / mpp).floor().max(0.0) as usize;
     let r1 = (((cm.size as f32 - lo.y) / mpp).ceil().max(0.0) as usize).min(cm.h);
-    let (mut rs, mut gs, mut bs) = (Vec::new(), Vec::new(), Vec::new());
+    let mut px: Vec<[f32; 3]> = Vec::new();
     let mut total = 0usize;
     for r in r0..r1 {
         for c in c0..c1 {
@@ -736,20 +757,16 @@ fn roof_colour(reg: &Aerial, cm: &ClassMap, fp: &[Vec2]) -> Option<([u8; 3], f32
                 continue;
             }
             let k = (r * reg.w + c) * 3;
-            rs.push(reg.rgb[k]);
-            gs.push(reg.rgb[k + 1]);
-            bs.push(reg.rgb[k + 2]);
+            px.push([0, 1, 2].map(|i| reg.rgb[k + i] as f32 * gain[i]));
         }
     }
-    if rs.len() < 6 {
+    if px.len() < 6 {
         return None;
     }
-    let med = |v: &mut Vec<u8>| {
-        v.sort_unstable();
-        v[v.len() / 2]
-    };
-    let share = rs.len() as f32 / total.max(1) as f32;
-    Some(([med(&mut rs), med(&mut gs), med(&mut bs)], share))
+    px.sort_by(|a, b| (a[0] + a[1] + a[2]).total_cmp(&(b[0] + b[1] + b[2])));
+    let mid = &px[px.len() * 15 / 100..(px.len() * 60 / 100).max(px.len() * 15 / 100 + 1)];
+    let mean = [0, 1, 2].map(|i| (mid.iter().map(|p| p[i]).sum::<f32>() / mid.len() as f32).round().clamp(0.0, 255.0) as u8);
+    Some((mean, px.len() as f32 / total.max(1) as f32))
 }
 
 pub fn terracotta(rgb: [u8; 3]) -> bool {
@@ -765,7 +782,7 @@ pub fn metal_roof(rgb: [u8; 3]) -> bool {
 
 pub fn warm_roof(rgb: [u8; 3]) -> bool {
     let (r, g, b) = (rgb[0] as i32, rgb[1] as i32, rgb[2] as i32);
-    r - b >= 10 && r >= g + 3 && r > 70
+    r - b >= 25 && r >= g + 8 && r > 70
 }
 
 pub fn detect(a: &Aerial, m: &Scene, ndsm: Option<&crate::models::Ndsm>) -> Detections {
@@ -846,7 +863,9 @@ pub fn detect(a: &Aerial, m: &Scene, ndsm: Option<&crate::models::Ndsm>) -> Dete
     }
 
     let trees = tree_tops(&cm, &tex_src);
-    let roof_rgb = m.buildings.iter().map(|b| roof_colour(&reg, &cm, &b.footprint)).collect();
+    let gain = grey_gain(&reg, &cm);
+    eprintln!("area_describer: aerial gain {:.2},{:.2},{:.2}", gain[0], gain[1], gain[2]);
+    let roof_rgb = m.buildings.iter().map(|b| roof_colour(&reg, &cm, &b.footprint, gain)).collect();
     Detections { objects, sheds, trees, classes: cm, roof_rgb }
 }
 

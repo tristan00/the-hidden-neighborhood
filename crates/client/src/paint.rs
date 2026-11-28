@@ -41,7 +41,8 @@ pub fn water() -> Color {
 }
 
 pub fn grass(k: f32) -> Color {
-    tone(&look::GRASS_LIT, k)
+    let s = crate::season::now();
+    shade(mix(mix(sw(&look::GRASS_LIT), candy(140, 128, 86), s.dormant * 0.85), candy(176, 154, 98), s.dry * 0.85), k)
 }
 
 pub fn ink() -> Color {
@@ -128,9 +129,9 @@ pub fn commercial(wall: sim::map::WallKind, region: &str, n: u32, v: f32) -> Col
 pub fn photo_roof(rgb: [u8; 3]) -> Color {
     let (r, g, b) = (rgb[0] as f32, rgb[1] as f32, rgb[2] as f32);
     let l = 0.3 * r + 0.59 * g + 0.11 * b;
-    let sat = |c: f32| l + (c - l) * 1.25;
-    let con = |c: f32| (128.0 + (c - 128.0) * 1.1).clamp(0.0, 255.0) as u8;
-    candy(con(sat(r)), con(sat(g)), con(sat(b)))
+    let target = l * 0.74 - (l - 140.0).max(0.0) * 0.3;
+    let f = |c: f32| (target + (c - l) * 0.85).clamp(0.0, 255.0) as u8;
+    candy(f(r), f(g), f(b))
 }
 
 pub fn roof_for(region: &str, clay_tile: bool, metal: bool, n: u32, v: f32) -> Color {

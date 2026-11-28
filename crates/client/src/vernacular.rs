@@ -63,7 +63,19 @@ pub fn streets(map: &MapData) -> Streets {
             road: asphalt,
             paved_core: (Surface::Mosaic, srgb(130, 126, 120)),
         },
-        "FR" | "ES" | "IT" | "PT" | "CH" => Streets {
+        "FR" => Streets {
+            pavement: if dense_core(map) { (Surface::Flags, srgb(164, 158, 148)) } else { (Surface::Asphalt, srgb(118, 96, 90)) },
+            kerb: granite,
+            road: asphalt,
+            paved_core: (Surface::Flags, srgb(160, 154, 144)),
+        },
+        "CH" => Streets {
+            pavement: (Surface::Asphalt, srgb(98, 98, 98)),
+            kerb: granite,
+            road: asphalt,
+            paved_core: (Surface::Asphalt, srgb(104, 104, 104)),
+        },
+        "ES" | "IT" | "PT" => Streets {
             pavement: (Surface::Flags, srgb(164, 158, 148)),
             kerb: granite,
             road: asphalt,
@@ -95,6 +107,7 @@ pub fn road(w: &sim::map::Way, map: &MapData) -> (Surface, Color) {
         Some(StreetSurface::Dirt) => (Surface::Soil, srgb(119, 102, 76)),
         Some(StreetSurface::Grass) => (Surface::Grass, srgb(104, 124, 72)),
         None if w.unpaved => (Surface::Gravel, srgb(145, 137, 119)),
+        None if matches!(country(map), "NL" | "BE") && w.width < 7.0 && w.lanes.unwrap_or(0) < 2 && w.center_marking != Some(true) => (Surface::BrickPaving, srgb(126, 90, 76)),
         _ => streets(map).road,
     }
 }
@@ -218,6 +231,14 @@ pub struct Facade {
     /// How deep the window sits in the wall (deep in old masonry, flush in modern fronts).
     pub reveal: f32,
     pub shutters: bool,
+    pub porch: bool,
+    pub bay_storeys: u8,
+    pub balcony: Option<(Color, bool)>,
+    pub dormers: bool,
+}
+
+fn pitched_roof_less(b: &Building) -> bool {
+    sim::map::pitched_roof(b).is_none() && (b.roof_faces.is_empty() || b.roof.shape == sim::map::RoofShape::Flat)
 }
 
 fn pick<T: Copy>(items: &[T], h: u32) -> T {
@@ -245,6 +266,10 @@ pub fn facade(b: &Building, map: &MapData, wall_c: Color, seed: u32) -> Facade {
         cornice: None,
         reveal: 0.1,
         shutters: false,
+        porch: false,
+        bay_storeys: 0,
+        balcony: None,
+        dormers: false,
     };
     match e {
         Era::Historic => match c {
@@ -345,6 +370,23 @@ pub fn facade(b: &Building, map: &MapData, wall_c: Color, seed: u32) -> Facade {
         if (2.5..4.5).contains(&measured) {
             f.storey_h = measured;
         }
+    }
+    let old = matches!(e, Era::Historic | Era::Interwar);
+    let house = matches!(b.kind, BuildingKind::House | BuildingKind::Terrace);
+    let storeys = b.storey_count();
+    f.porch = matches!(c, "US" | "CA" | "AU" | "NZ") && b.kind == BuildingKind::House && storeys <= 2 && (old || seed >> 7 & 3 == 0);
+    f.bay_storeys = match c {
+        "GB" | "IE" if house && old => if e == Era::Historic && storeys >= 2 { 2 } else { 1 },
+        "US" | "CA" if house && e == Era::Historic && b.wall == WallKind::Wood && !dense_core(map) || map.region == "na_west" && house && old => storeys.min(3),
+        _ => 0,
+    };
+    f.balcony = (b.kind == BuildingKind::Apartments && storeys >= 3 || matches!(b.kind, BuildingKind::Other | BuildingKind::Terrace) && storeys >= if b.kind == BuildingKind::Terrace { 5 } else { 4 } && seed >> 13 & 3 != 0).then(|| match (c, e) {
+        ("FR" | "ES" | "IT" | "PT" | "BE", Era::Historic | Era::Interwar) => (dark_frame, true),
+        _ => (pick(&[white, srgb(150, 152, 150), srgb(90, 92, 96), crate::paint::mix(wall_c, white, 0.5)], seed >> 9), false),
+    });
+    f.dormers = house && b.roof.rise_m >= 2.6 && matches!(c, "GB" | "IE" | "US" | "CA" | "FR" | "DE" | "NL" | "BE" | "CH" | "AT") && seed >> 11 & 3 != 0;
+    if pitched_roof_less(b) && old && b.kind != BuildingKind::House && storeys >= 2 {
+        f.cornice = f.cornice.or(Some(crate::paint::shade(wall_c, 0.8)));
     }
     let proportion = 0.92 + (seed % 5) as f32 * 0.04;
     f.bay_w *= proportion;

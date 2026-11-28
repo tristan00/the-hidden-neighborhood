@@ -34,6 +34,7 @@ pub struct Layers {
     pub glow: Geo,
     pub water: Geo,
     pub glass: Geo,
+    pub haze: Geo,
     pub signs: Vec<crate::signs::SignFace>,
 }
 
@@ -51,7 +52,7 @@ impl StaticWorld {
             + self
             .chunks
             .values()
-            .map(|l| [&l.solid, &l.flat, &l.lit, &l.glow, &l.water, &l.glass].iter().filter(|g| !g.is_empty()).count())
+            .map(|l| [&l.solid, &l.flat, &l.lit, &l.glow, &l.water, &l.glass, &l.haze].iter().filter(|g| !g.is_empty()).count())
             .sum::<usize>()
     }
 
@@ -61,7 +62,7 @@ impl StaticWorld {
             + self
                 .chunks
                 .values()
-                .map(|l| l.solid.triangles() + l.flat.triangles() + l.lit.triangles() + l.glow.triangles() + l.water.triangles() + l.glass.triangles())
+                .map(|l| l.solid.triangles() + l.flat.triangles() + l.lit.triangles() + l.glow.triangles() + l.water.triangles() + l.glass.triangles() + l.haze.triangles())
                 .sum::<usize>()
     }
 }
@@ -98,7 +99,7 @@ fn unit(h: u32) -> f32 {
 
 struct Chunks(BTreeMap<(i32, i32), Layers>);
 
-type ChunkMarks = BTreeMap<(i32, i32), ([usize; 6], usize)>;
+type ChunkMarks = BTreeMap<(i32, i32), ([usize; 7], usize)>;
 
 impl Chunks {
     fn at(&mut self, p: MapVec2) -> &mut Layers {
@@ -107,14 +108,14 @@ impl Chunks {
     }
 
     fn mark(&self) -> ChunkMarks {
-        self.0.iter().map(|(key, l)| (*key, ([l.solid.mark(), l.flat.mark(), l.lit.mark(), l.glow.mark(), l.water.mark(), l.glass.mark()], l.signs.len()))).collect()
+        self.0.iter().map(|(key, l)| (*key, ([l.solid.mark(), l.flat.mark(), l.lit.mark(), l.glow.mark(), l.water.mark(), l.glass.mark(), l.haze.mark()], l.signs.len()))).collect()
     }
 
     fn finish(&mut self, marks: &ChunkMarks, map: &MapData, height: Option<f32>) {
         if map.terrain.is_none() { return; }
         for (key, l) in &mut self.0 {
             let (starts, signs) = marks.get(key).copied().unwrap_or_default();
-            for (i, g) in [&mut l.solid, &mut l.flat, &mut l.lit, &mut l.glow, &mut l.water, &mut l.glass].into_iter().enumerate() {
+            for (i, g) in [&mut l.solid, &mut l.flat, &mut l.lit, &mut l.glow, &mut l.water, &mut l.glass, &mut l.haze].into_iter().enumerate() {
                 if let Some(h) = height { g.translate_from(starts[i], h); }
                 else if i < 4 { g.drape_from(starts[i], map); }
             }
@@ -198,6 +199,24 @@ fn upper_walls(g: &mut Geo, b: &Building) {
     }
 }
 
+fn home(bd: &Building) -> bool {
+    !matches!(bd.kind, BuildingKind::Shop | BuildingKind::Restaurant | BuildingKind::Shed) && matches!(bd.wall, WallKind::Brick | WallKind::Wood | WallKind::Plaster | WallKind::Stone)
+}
+
+pub(crate) fn building_paint(bd: &Building, idx: usize, map: &MapData) -> (Color, Color, bool) {
+    let seed = building_seed(centroid(&bd.footprint), idx);
+    let wall_c = bd.wall_colour.map(rgb3).or_else(|| vernacular::wall_colour(bd, map, seed >> 14)).unwrap_or_else(|| {
+        if home(bd) { paint::facade(bd.wall, &map.region, seed >> 14, unit(seed >> 3)) } else { paint::commercial(bd.wall, &map.region, seed >> 14, unit(seed >> 3)) }
+    });
+    let sloped = pitched_roof(bd).is_some() || !bd.roof_faces.is_empty() && bd.roof.shape != sim::map::RoofShape::Flat;
+    let roof_c = match bd.roof.colour {
+        Some(rgb) => paint::photo_roof(rgb),
+        None if sloped => paint::roof_for(&map.region, bd.roof.clay_tile, bd.roof.metal, seed >> 20, unit(seed >> 5)),
+        None => paint::flat_roof(roof_dress::plan(bd, idx).variant, unit(seed >> 5)),
+    };
+    (wall_c, roof_c, sloped)
+}
+
 fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &MapData) {
     let (roads, stores) = (&map.roads[..], map.stores_in(idx));
     let cen = centroid(&bd.footprint);
@@ -206,10 +225,8 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &Ma
         greenhouse(c.at(cen), &bd.footprint, bd.height + bd.roof.rise_m);
         return;
     }
-    let home = !matches!(bd.kind, BuildingKind::Shop | BuildingKind::Restaurant | BuildingKind::Shed) && matches!(bd.wall, WallKind::Brick | WallKind::Wood | WallKind::Plaster | WallKind::Stone);
-    let wall_c = bd.wall_colour.map(rgb3).or_else(|| vernacular::wall_colour(bd, map, seed >> 14)).unwrap_or_else(|| {
-        if home { paint::facade(bd.wall, &map.region, seed >> 14, unit(seed >> 3)) } else { paint::commercial(bd.wall, &map.region, seed >> 14, unit(seed >> 3)) }
-    });
+    let (wall_c, roof_c, sloped) = building_paint(bd, idx, map);
+    let home = home(bd);
     let dark = shade(wall_c, 0.78);
     let trim = tone(&look::PAVEMENT, 0.96);
     let poly = &bd.footprint;
@@ -230,12 +247,6 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &Ma
     l.solid.walls(&outset(poly, 0.04), 0.0, 0.5);
 
     let plan = roof_dress::plan(bd, idx);
-    let sloped = pitched_roof(bd).is_some() || !bd.roof_faces.is_empty() && bd.roof.shape != sim::map::RoofShape::Flat;
-    let roof_c = match bd.roof.colour {
-        Some(rgb) => paint::photo_roof(rgb),
-        None if sloped => paint::roof_for(&map.region, bd.roof.clay_tile, bd.roof.metal, seed >> 20, unit(seed >> 5)),
-        None => paint::flat_roof(plan.variant, unit(seed >> 5)),
-    };
     let roof_s = if sloped { vernacular::pitched_roof(bd, map) } else { Surface::Membrane };
     if !bd.roof_faces.is_empty() {
         l.solid.paint(roof_c, roof_s, 0.0);
@@ -482,6 +493,147 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &Ma
             } else if matches!(bd.kind, BuildingKind::Shop | BuildingKind::Restaurant) || !stores.is_empty() {
                 storefront(l, stores, seed, &at, d, len, h, (ux, uy), (ox, oy), look);
             }
+        }
+        let shop = !units.is_empty() || matches!(bd.kind, BuildingKind::Shop | BuildingKind::Restaurant) || !stores.is_empty();
+        let street = map.roads.iter().chain(&map.alleys).chain(&map.paths).any(|w| w.width > 2.5 && dist_to_way(at(len * 0.5, 9.0), w) < w.width * 0.5 + 4.0);
+        if is_door || street {
+            front_extras(&mut c.at(cen).solid, &Front { bd, map, fa: &fa, at: &at, len, door: (is_door && !shop).then_some(door_s), garage, wall: wall_c, roof: roof_c, trim, cols, seed });
+        }
+    }
+}
+
+struct Front<'a> {
+    bd: &'a Building,
+    map: &'a MapData,
+    fa: &'a vernacular::Facade,
+    at: &'a dyn Fn(f32, f32) -> MapVec2,
+    len: f32,
+    door: Option<f32>,
+    garage: Option<(f32, f32)>,
+    wall: Color,
+    roof: Color,
+    trim: Color,
+    cols: i32,
+    seed: u32,
+}
+
+fn front_extras(g: &mut Geo, f: &Front) {
+    let p = |d: f32, out: f32, y: f32| to_bevy((f.at)(d, out), y);
+    let (a, b) = ((f.at)(0.0, 0.0), (f.at)(1.0, 0.0));
+    let yaw = (b.y - a.y).atan2(b.x - a.x);
+    let (h, fa, storeys) = (f.bd.height, f.fa, f.bd.storey_count() as i32);
+    let col = |k: i32| f.len * (k as f32 + 0.5) / f.cols as f32;
+    let clear = |d: f32, out: f32| {
+        let q = (f.at)(d, out);
+        !f.map.is_blocked(q) && !f.map.roads.iter().any(|w| dist_to_way(q, w) < w.width * 0.5 + 0.5)
+    };
+    let free = |d0: f32, d1: f32| f.garage.is_none_or(|(g0, g1)| d1 < g0 - 0.3 || d0 > g1 + 0.3);
+    if let (true, Some(door)) = (fa.porch && f.len >= 4.0, f.door) {
+        let pw = (f.len * 0.55).clamp(2.4, 6.5).min(f.len - 0.4);
+        let c0 = door.clamp(pw * 0.5 + 0.2, f.len - pw * 0.5 - 0.2);
+        let (deep, floor, top) = (2.1, 0.45, (fa.storey_h - 0.2).min(h - 0.3));
+        if free(c0 - pw * 0.5, c0 + pw * 0.5) && clear(c0, deep + 1.2) && clear(c0 - pw * 0.5, deep) && clear(c0 + pw * 0.5, deep) {
+            g.paint(shade(f.trim, 0.72), Surface::Boards, 0.5);
+            g.cuboid(p(c0, deep * 0.5, floor * 0.5), Vec3::new(pw, floor, deep), yaw);
+            g.cuboid(p(door, deep + 0.3, floor * 0.33), Vec3::new(1.4, floor * 0.66, 0.6), yaw);
+            g.colour(f.trim);
+            let n = (pw / 2.2).ceil() as i32 + 1;
+            for j in 0..n {
+                let x = c0 - pw * 0.5 + 0.1 + (pw - 0.2) * j as f32 / (n - 1) as f32;
+                g.cuboid(p(x, deep - 0.12, (floor + top) * 0.5), Vec3::new(0.14, top - floor, 0.14), yaw);
+            }
+            for (x0, x1) in [(c0 - pw * 0.5, door - 0.75), (door + 0.75, c0 + pw * 0.5)] {
+                if x1 - x0 > 0.2 {
+                    g.cuboid(p((x0 + x1) * 0.5, deep - 0.12, floor + 0.85), Vec3::new(x1 - x0, 0.07, 0.07), yaw);
+                }
+            }
+            g.cuboid(p(c0, deep - 0.12, top - 0.12), Vec3::new(pw, 0.24, 0.16), yaw);
+            g.colour(f.roof);
+            let (x0, x1, rise) = (c0 - pw * 0.5 - 0.15, c0 + pw * 0.5 + 0.15, 0.5);
+            g.quad(p(x0, 0.0, top + rise), p(x1, 0.0, top + rise), p(x1, deep + 0.3, top), p(x0, deep + 0.3, top), Vec3::Y);
+            g.quad(p(x0, 0.0, top + rise - 0.1), p(x1, 0.0, top + rise - 0.1), p(x1, deep + 0.3, top - 0.1), p(x0, deep + 0.3, top - 0.1), -Vec3::Y);
+        }
+    }
+    if let (true, Some(door)) = (fa.bay_storeys > 0 && f.len >= 4.5, f.door) {
+        let d = (0..f.cols).map(col).filter(|d| (d - door).abs() > 1.9 && *d > 1.2 && *d < f.len - 1.2).max_by(|x, y| (x - door).abs().total_cmp(&(y - door).abs()));
+        if let Some(d) = d.filter(|&d| free(d - 1.2, d + 1.2) && clear(d, 1.2)) {
+            let top = (fa.bay_storeys as f32 * fa.storey_h - 0.1).min(h - 0.3);
+            let shape = [(-1.1, 0.0), (-0.75, 0.65), (0.75, 0.65), (1.1, 0.0)];
+            let poly: Vec<MapVec2> = shape.iter().map(|&(x, o)| (f.at)(d + x, o)).collect();
+            g.colour(f.wall);
+            g.walls(&poly, -0.2, top);
+            g.colour(f.trim);
+            g.walls(&poly, top, top + 0.22);
+            g.colour(f.roof);
+            g.polygon(&poly, top + 0.22);
+            for row in 0..fa.bay_storeys as i32 {
+                let y = row as f32 * fa.storey_h + fa.sill0 + fa.win_h * 0.5;
+                if y + fa.win_h * 0.5 > top {
+                    continue;
+                }
+                for w in shape.windows(2) {
+                    let (x, o) = ((w[0].0 + w[1].0) * 0.5, (w[0].1 + w[1].1) * 0.5);
+                    let (q0, q1) = ((f.at)(d + w[0].0, w[0].1), (f.at)(d + w[1].0, w[1].1));
+                    let (l, face) = ((q1.x - q0.x).hypot(q1.y - q0.y), (q1.y - q0.y).atan2(q1.x - q0.x));
+                    let out = |k: f32| { let (cx, cz) = (-(w[1].1 - w[0].1), w[1].0 - w[0].0); let n = cx.hypot(cz); (f.at)(d + x + cx / n * k, o + cz / n * k) };
+                    g.colour(fa.frame);
+                    g.cuboid(to_bevy(out(0.02), y), Vec3::new(l - 0.16, fa.win_h + 0.08, 0.05), face);
+                    g.colour(sw(&look::WINDOW_GLASS));
+                    g.cuboid(to_bevy(out(0.04), y), Vec3::new(l - 0.3, fa.win_h - 0.08, 0.04), face);
+                }
+            }
+        }
+    }
+    if let Some((rail, iron)) = fa.balcony {
+        for row in 1..storeys {
+            if iron && row != 1 && row != storeys - 1 {
+                continue;
+            }
+            let y = row as f32 * fa.storey_h;
+            for k in 0..f.cols {
+                if !iron && (k + (f.seed & 1) as i32) % 2 == 1 {
+                    continue;
+                }
+                let (d, wide, deep) = (col(k), (fa.win_w + if iron { 0.5 } else { 1.0 }).min(f.len / f.cols as f32), if iron { 0.45 } else { 1.2 });
+                if !iron && !clear(d, deep + 0.2) {
+                    continue;
+                }
+                g.colour(if iron { tone(&look::PAVEMENT, 0.85) } else { tone(&look::CONCRETE, 1.1) });
+                g.cuboid(p(d, deep * 0.5, y + 0.08), Vec3::new(wide, 0.16, deep), yaw);
+                g.colour(rail);
+                if iron || f.seed >> 3 & 1 == 0 {
+                    g.cuboid(p(d, deep - 0.03, y + 1.05), Vec3::new(wide, 0.05, 0.05), yaw);
+                    let bars = (wide / 0.14) as i32;
+                    for j in 0..=bars {
+                        g.cuboid(p(d - wide * 0.5 + wide * j as f32 / bars as f32, deep - 0.03, y + 0.6), Vec3::new(0.025, 0.9, 0.025), yaw);
+                    }
+                } else {
+                    g.cuboid(p(d, deep - 0.03, y + 0.6), Vec3::new(wide, 0.9, 0.05), yaw);
+                }
+            }
+        }
+    }
+    if fa.dormers && f.cols >= 2 {
+        let ks: Vec<i32> = if f.cols >= 4 { vec![1, f.cols - 2] } else { vec![f.cols / 2] };
+        for d in ks.into_iter().map(col) {
+            let rh = |t: f32| sim::map::roof_height(f.bd, (f.at)(d, -t));
+            let (t0, y0) = (0.7, rh(0.7));
+            if y0 < h + 0.2 || [-0.8f32, 0.8].iter().any(|s| (sim::map::roof_height(f.bd, (f.at)(d + s, -t0)) - y0).abs() > 0.15) {
+                continue;
+            }
+            let Some(t1) = (1..40).map(|i| t0 + i as f32 * 0.15).find(|&t| rh(t) >= y0 + 1.45) else { continue };
+            let ty = y0 + 1.45;
+            g.paint(f.wall, Surface::Render, 0.0);
+            g.cuboid(p(d, -t0, (y0 + ty) * 0.5), Vec3::new(1.7, ty - y0 + 0.1, 0.1), yaw);
+            for s in [-0.85f32, 0.85] {
+                g.tri(p(d + s, -t0, y0 - 0.05), p(d + s, -t0, ty), p(d + s, -t1, ty), p(d + s, 0.0, 0.0) - p(d, 0.0, 0.0));
+            }
+            g.colour(f.roof);
+            g.cuboid(p(d, -(t0 + t1) * 0.5 + 0.1, ty + 0.06), Vec3::new(2.0, 0.12, t1 - t0 + 0.35), yaw);
+            g.colour(fa.frame);
+            g.cuboid(p(d, -t0 + 0.06, y0 + 0.75), Vec3::new(1.1, 1.0, 0.04), yaw);
+            g.colour(sw(&look::WINDOW_GLASS));
+            g.cuboid(p(d, -t0 + 0.08, y0 + 0.75), Vec3::new(0.95, 0.86, 0.04), yaw);
         }
     }
 }
@@ -1078,7 +1230,7 @@ fn road(c: &mut Chunks, map: &MapData, kind: WayKind, way: usize) {
             let paved = matches!(road_s, Surface::Asphalt | Surface::Concrete);
             let (right, left) = w.travel_bounds();
             let travel_center = (left + right) * 0.5;
-            let centered = w.center_marking.unwrap_or(w.oneway != Some(true) && w.lanes.unwrap_or(0) >= 2);
+            let centered = w.center_marking.unwrap_or(w.oneway != Some(true) && (w.lanes.unwrap_or(0) >= 2 || w.width >= 11.0));
             if paved && centered && kind == WayKind::Road {
                 let na = matches!(vernacular::country(map), "US" | "CA");
                 l.flat.colour(if na { yellow } else { white });
@@ -1130,13 +1282,25 @@ fn road(c: &mut Chunks, map: &MapData, kind: WayKind, way: usize) {
             }
         }
     }
-    for q in w.points.iter().skip(1).take(w.points.len().saturating_sub(2)) {
+    for (i, q) in w.points.iter().enumerate().skip(1).take(w.points.len().saturating_sub(2)) {
         let l = c.at(*q);
         let st = vernacular::streets(map);
         let (road_s, road_c) = vernacular::road(w, map);
-        if w.walk_m > 0.0 && w.verge_m <= 0.01 && w.walk_sides == sim::map::WalkSides::Both {
+        if w.walk_m > 0.0 {
             l.flat.paint(st.pavement.1, st.pavement.0, 0.0);
-            l.flat.joint(*q, w.width + 2.0 * w.walk_m, PAVEMENT_TOP);
+            if w.verge_m <= 0.01 && w.walk_sides == sim::map::WalkSides::Both {
+                l.flat.joint(*q, w.width + 2.0 * w.walk_m, PAVEMENT_TOP);
+            } else {
+                let (a, b) = (w.points[i - 1], w.points[i + 1]);
+                let (dx, dy) = (b.x - a.x, b.y - a.y);
+                let len = dx.hypot(dy).max(1e-3);
+                let off = w.width * 0.5 + w.verge_m + w.walk_m * 0.5;
+                for sgn in [1.0f32, -1.0] {
+                    if w.walk_on(sgn > 0.0) > 0.0 {
+                        l.flat.joint(MapVec2::new(q.x - dy / len * off * sgn, q.y + dx / len * off * sgn), w.walk_m, PAVEMENT_TOP);
+                    }
+                }
+            }
         }
         l.flat.paint(road_c, road_s, 0.0);
         l.flat.joint(*q, w.width, ASPHALT_TOP);
@@ -1268,27 +1432,21 @@ fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
                         }
                     }
                     FenceMaterial::Hedge => {
-                        let thick = 0.8;
-                        let top = y1.max(y0 + 0.3);
-                        g.colour(hedge_c);
-                        g.cuboid(to_bevy(lerp2(p, q, 0.5), (y0 + top - 0.12) * 0.5), Vec3::new(plen, top - 0.12 - y0, thick), yaw);
-                        let m = (plen / 0.55).ceil().max(1.0) as i32;
-                        let nrm = Vec3::new(-yaw.sin(), 0.0, -yaw.cos());
-                        for j in 0..m {
-                            let at_s = lerp2(p, q, (j as f32 + 0.5) / m as f32);
-                            let hv = vary(at_s.x, at_s.y, 71 + fi as u32);
-                            g.colour(mix(hedge_c, hedge_top, 0.4 + unit(hv) * 0.6));
-                            g.blob(to_bevy(at_s, top - 0.12), Vec3::new(0.36, 0.16 + unit(hv >> 4) * 0.08, thick * 0.5), 5);
-                            let rows = ((top - y0) / 0.6).ceil().max(1.0) as i32;
-                            for side in [-1.0f32, 1.0] {
-                                for r in 0..rows {
-                                    let hv2 = vary(at_s.x + r as f32, at_s.y + side, 91 + fi as u32);
-                                    let y = y0 + 0.3 + (r as f32 + unit(hv2) * 0.5) * (top - y0 - 0.4).max(0.1) / rows as f32;
-                                    g.colour(mix(hedge_c, hedge_top, 0.15 + unit(hv2 >> 5) * 0.45));
-                                    g.blob(to_bevy(at_s, y) + nrm * side * thick * 0.46, Vec3::new(0.34 + unit(hv2 >> 9) * 0.12, 0.3, 0.12), 5);
-                                }
-                            }
-                        }
+                        let (top, half) = (y1.max(y0 + 0.3), 0.4);
+                        let (p, q) = (at(s0 - half * 0.8), at(s1 + half * 0.8));
+                        let (along, across) = (to_bevy(q, 0.0) - to_bevy(p, 0.0), Vec3::new(-yaw.sin(), 0.0, -yaw.cos()));
+                        let (mid, hh) = ((y0 - 0.05 + top) * 0.5, (top - y0 + 0.05) * 0.5);
+                        let rings = ((plen + half * 1.6) / 0.3).ceil().max(3.0) as usize;
+                        g.paint(hedge_c, Surface::Foliage, 0.0);
+                        g.patch(rings, 14, false, &|t, a| {
+                            let end = (1.0 - (2.0 * t - 1.0).abs().powi(6)).max(0.0).sqrt();
+                            let (c, sn) = (a.cos(), a.sin());
+                            let (x, y) = (c.signum() * c.abs().powf(0.45), sn.signum() * sn.abs().powf(0.6));
+                            let base = to_bevy(p, 0.0) + along * t;
+                            let bump = 1.0 + 0.16 * (lumps(base.x * 1.7 + c, base.z * 1.7 + y * 2.0 + sn, fi as u32) - 0.5);
+                            let pt = base + across * x * half * end * bump + Vec3::Y * (mid + y * hh * bump.min(1.06) * end.sqrt());
+                            (pt, mix(hedge_c, hedge_top, ((y + 1.0) * 0.5).powi(2) * 0.8 + (bump - 1.0) * 1.5))
+                        });
                     }
                     _ => {
                         g.colour(post);
@@ -1646,7 +1804,7 @@ fn yard_object(c: &mut Chunks, y: &sim::map::YardObject, i: u32, map: &MapData) 
             }
             let (center, u, len, wid) = yard_axes(o);
             let (cols, rows) = ((len / 0.5).floor().clamp(1.0, 16.0) as u32, (wid / 0.5).floor().clamp(1.0, 16.0) as u32);
-            let growth = 0.35 + foliage(crate::lighting::day_of_year(), map.lat_lon.0).0 * 0.65;
+            let growth = 0.35 + foliage().0 * 0.65;
             for x in 0..cols { for z in 0..rows {
                 let (s, t) = (len * ((x as f32 + 0.5) / cols as f32 - 0.5), wid * ((z as f32 + 0.5) / rows as f32 - 0.5));
                 let p = MapVec2::new(center.x + u.x * s - u.y * t, center.y + u.y * s + u.x * t);
@@ -1984,47 +2142,98 @@ fn tree_look(t: Option<&sim::map::Tree>) -> TreeLook {
     }
 }
 
-fn foliage(day: f32, latitude: f64) -> (f32, f32) {
-    let day = (day + if latitude < 0.0 { 182.0 } else { 0.0 }).rem_euclid(365.0);
-    (((day - 75.0) / 40.0).clamp(0.0, 1.0) * ((330.0 - day) / 45.0).clamp(0.0, 1.0), ((day - 255.0) / 45.0).clamp(0.0, 1.0))
+fn foliage() -> (f32, f32) {
+    let s = crate::season::now();
+    (s.leaves, s.autumn)
+}
+
+struct Crown {
+    centre: Vec3,
+    rx: f32,
+    ry: f32,
+    top: f32,
+}
+
+impl Crown {
+    fn reach(&self, p: Vec3) -> f32 {
+        let d = p - self.centre;
+        ((d.x * d.x + d.z * d.z) / (self.rx * self.rx) + d.y.max(0.0).powi(2) / (self.ry * self.ry)).sqrt()
+    }
+
+    fn fit(&self, from: Vec3, dir: Vec3, len: f32) -> f32 {
+        let mut len = if dir.y > 1e-3 { len.min((self.top - from.y) / dir.y) } else { len };
+        while len > 0.05 && self.reach(from + dir * len) > 0.94 {
+            len *= 0.8;
+        }
+        if len > 0.05 { len } else { 0.0 }
+    }
+}
+
+fn bend(dir: Vec3, angle: f32, turn: f32) -> Vec3 {
+    let side = dir.cross(if dir.y.abs() > 0.95 { Vec3::X } else { Vec3::Y }).normalize();
+    let side = Quat::from_axis_angle(dir, turn) * side;
+    (dir * angle.cos() + side * angle.sin()).normalize()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn limb(g: &mut Geo, crown: &Crown, from: Vec3, dir: Vec3, len: f32, r: f32, depth: u32, seed: u32, lift: f32, tips: &mut Vec<(Vec3, f32)>) {
+    let len = crown.fit(from, dir, len);
+    if len == 0.0 {
+        return;
+    }
+    let end = from + dir * len;
+    g.taper(from, dir, len, r, if depth == 0 { 0.0 } else { r * 0.55 }, [3, 3, 4, 5, 6][depth.min(4) as usize]);
+    if depth == 0 {
+        return;
+    }
+    if depth == 1 {
+        tips.push((end, len));
+    }
+    let n = if depth == 1 { 4 } else { 3 };
+    for k in 0..n {
+        let s = seed.wrapping_mul(31).wrapping_add(k * 7919 + depth);
+        let start = if k == 0 { end } else { from + dir * len * (0.45 + 0.4 * unit(s >> 3)) };
+        let turn = k as f32 * std::f32::consts::TAU / n as f32 + unit(s) * 2.0;
+        let child = (bend(dir, 0.45 + 0.35 * unit(s >> 7), turn) + Vec3::Y * lift).normalize();
+        limb(g, crown, start, child, len * (0.55 + 0.2 * unit(s >> 11)), r * 0.6, depth - 1, s, lift, tips);
+    }
+}
+
+fn smooth01(x: f32) -> f32 {
+    let t = x.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn tree(c: &mut Chunks, pos: MapVec2, h: f32, trunk: f32, crown: f32, low: f32, kind: TreeLook, leaves: (f32, f32)) {
     let seed = vary(pos.x, pos.y, 5);
     let at = |y: f32| to_bevy(pos, y);
-    let g = &mut c.at(pos).solid;
     let canopy = sim::motion::world::CANOPY_FRACTION * h;
-    let crown = crown.clamp(0.15, 30.0);
+    let crown = if matches!(kind, TreeLook::Conifer | TreeLook::Columnar) { crown } else { crown.max(h * 0.2) }.clamp(0.15, 30.0);
     let low = low.min(canopy - h * 0.03).max(h * 0.08);
-    let tr = trunk.clamp(0.02, 2.0);
+    let tr = (trunk * 0.8).min(0.05 + 0.01 * h).clamp(0.02, 1.6);
     let bark = match kind {
         TreeLook::Birch => candy(236, 232, 224),
-        TreeLook::Plane => candy(196, 186, 150),
+        TreeLook::Plane => candy(176, 168, 140),
         TreeLook::Conifer => candy(122, 88, 74),
-        _ => candy(132, 102, 86),
+        _ => candy(96, 88, 80),
     };
-    let leaf = |k: f32| mix(match kind {
-        TreeLook::Conifer => mix(tone(&look::CANOPY, 0.72 * k), tone(&look::GRASS_SHADE, 0.82 * k), 0.6),
-        TreeLook::Birch => mix(tone(&look::CANOPY, 1.0 * k), tone(&look::GRASS_LIT, 0.95 * k), 0.4),
-        TreeLook::Plane => mix(tone(&look::CANOPY, 0.92 * k), tone(&look::GRASS_LIT, 0.85 * k), 0.25),
-        TreeLook::Blossom if (80.0..125.0).contains(&crate::lighting::day_of_year()) => candy(231, 189, 200),
-        _ => tone(&look::CANOPY, 0.86 * k),
-    }, shade(pick(&[candy(190, 117, 55), candy(188, 148, 60), candy(150, 76, 45)], seed), k), leaves.1 * 0.8);
-    g.paint(bark, Surface::Bark, 0.0);
-    g.lathe(at(0.0), &[(tr * 1.6, 0.0), (tr * 1.15, 0.25), (tr, 0.6), (tr * 0.8, canopy), (tr * 0.45, h * 0.85)], 8);
-    if matches!(kind, TreeLook::Birch | TreeLook::Plane) {
-        g.colour(if kind == TreeLook::Birch { mix(ink(), bark, 0.35) } else { candy(150, 150, 110) });
-        for k in 0..((canopy / 0.5) as u32).min(14) {
-            let hv = vary(pos.x + k as f32, pos.y, 41);
-            let (a, y) = (unit(hv) * std::f32::consts::TAU, 0.5 + k as f32 * 0.45 + unit(hv >> 7) * 0.2);
-            let r = tr * (1.0 - 0.2 * y / canopy.max(1.0)) + 0.005;
-            let size = if kind == TreeLook::Birch { Vec3::new(0.12 + tr * 0.4, 0.04, 0.03) } else { Vec3::new(0.14 + tr * 0.5, 0.16, 0.03) };
-            g.cuboid(at(y) + Vec3::new(a.cos() * r, 0.0, -a.sin() * r), size, a + std::f32::consts::FRAC_PI_2);
-        }
-    }
+    let fall = pick(&[candy(196, 120, 50), candy(200, 160, 62), candy(160, 74, 44), candy(180, 136, 60)], seed);
+    let leaf = |k: f32, s: u32| {
+        let base = match kind {
+            TreeLook::Conifer => mix(tone(&look::CANOPY, 0.72 * k), tone(&look::GRASS_SHADE, 0.82 * k), 0.6),
+            TreeLook::Birch => mix(tone(&look::CANOPY, 1.0 * k), tone(&look::GRASS_LIT, 0.95 * k), 0.4),
+            TreeLook::Plane => mix(tone(&look::CANOPY, 0.92 * k), tone(&look::GRASS_LIT, 0.85 * k), 0.25),
+            TreeLook::Blossom if (80.0..125.0).contains(&crate::lighting::day_of_year()) => candy(231, 189, 200),
+            _ => tone(&look::CANOPY, 0.86 * k),
+        };
+        let base = mix(base, shade(candy(150, 170, 70), k), (1.0 - smooth01((leaves.0 - 0.4) / 0.5)) * 0.6);
+        mix(base, shade(fall, k), (leaves.1 * (0.5 + unit(s) * 0.8)).min(1.0) * 0.85)
+    };
+    let g = &mut c.at(pos).solid;
     if kind == TreeLook::Conifer {
         g.paint(bark, Surface::Bark, 0.0);
+        g.lathe(at(0.0), &[(tr * 1.2, 0.0), (tr, 0.4), (tr * 0.5, canopy), (tr * 0.2, h * 0.85)], 7);
         for k in 0..6 {
             let a = std::f32::consts::TAU * (k as f32 + unit(seed >> k) * 0.5) / 6.0;
             let y0 = low + (canopy - low) * (k as f32 / 6.0);
@@ -2032,11 +2241,12 @@ fn tree(c: &mut Chunks, pos: MapVec2, h: f32, trunk: f32, crown: f32, low: f32, 
             g.taper(at(y0), dir.normalize(), crown * 0.8, tr * 0.35, tr * 0.12, 4);
         }
         if leaves.0 <= 0.01 { return; }
-        g.paint(leaf(0.85), Surface::Foliage, 0.0);
+        g.paint(leaf(0.85, seed), Surface::Foliage, 0.0);
         g.patch(28, 24, false, &|t, a| {
             let tier = 0.88 + 0.12 * (t * std::f32::consts::TAU * 7.0).cos();
-            let radius = crown * (1.0 - t).powf(0.85) * tier * (0.96 + 0.04 * (a * 7.0 + t * 8.0).cos());
-            (at(low + (h - low) * t) + Vec3::new(a.cos(), 0.0, a.sin()) * radius, leaf(0.72 + t * 0.23 + tier * 0.08))
+            let ragged = 0.9 + 0.1 * (a * 9.0 + t * 31.0 + unit(seed) * 6.0).sin();
+            let radius = crown * (1.0 - t).powf(0.85) * tier * ragged;
+            (at(low + (h - low) * t) + Vec3::new(a.cos(), 0.0, a.sin()) * radius, leaf(0.72 + t * 0.23 + tier * 0.08, seed))
         });
         return;
     }
@@ -2049,83 +2259,93 @@ fn tree(c: &mut Chunks, pos: MapVec2, h: f32, trunk: f32, crown: f32, low: f32, 
             floor.max(h - depth).min(h - 0.5)
         }
     };
-    let limbs = 3 + (seed % 2) as usize;
-    let fork = (bottom + (h - bottom) * 0.12).min(h - 0.4);
+    let ry = (h - bottom) * 0.5;
+    let env = Crown { centre: at(bottom + ry), rx: crown, ry, top: h };
+    let fork = if matches!(kind, TreeLook::Columnar | TreeLook::Birch) { bottom + (h - bottom) * 0.15 } else { (h * 0.3).clamp(2.2_f32.min(bottom), bottom) };
     g.paint(bark, Surface::Bark, 0.0);
-    for k in 0..limbs {
-        let a = std::f32::consts::TAU * (k as f32 + unit(seed >> (3 + k as u32)) * 0.5) / limbs as f32;
-        let reach = crown * (0.45 + 0.2 * unit(seed >> (9 + k as u32)));
-        let branch_base = if kind == TreeLook::Columnar { bottom + (h - bottom) * k as f32 * 0.16 } else { fork };
-        let dir = Vec3::new(a.cos() * reach, (h - branch_base) * 0.45, -a.sin() * reach);
-        g.taper(at(branch_base), dir.normalize(), dir.length(), tr * 0.62, tr * 0.25, 6);
-        let mid = at(branch_base) + dir * 0.55;
-        let side = Vec3::new((a + 0.7).cos() * reach * 0.6, (h - branch_base) * 0.15, -(a + 0.7).sin() * reach * 0.6);
-        g.taper(mid, side.normalize(), side.length(), tr * 0.3, tr * 0.1, 4);
-        for j in 0..4 {
-            let ba = a + (j as f32 - 1.5) * 0.65;
-            let tip = at(bottom + (h - bottom) * (0.25 + j as f32 * 0.2 + unit(seed >> (j + k as u32)) * 0.1)) + Vec3::new(ba.cos(), 0.0, -ba.sin()) * crown * 0.8;
-            let start = at(branch_base) + dir * 0.7;
-            let d = tip - start;
-            g.taper(start, d.normalize_or_zero(), d.length(), tr * 0.17, 0.015, 4);
-            for q in [-1.0, 1.0] {
-                let mut twig = tip + Vec3::new((ba + q).cos(), 0.5, -(ba + q).sin()) * crown * 0.16;
-                twig.y = twig.y.min(h);
-                let delta = twig - (start + d * 0.7);
-                g.taper(start + d * 0.7, delta.normalize_or_zero(), delta.length(), tr * 0.05, 0.006, 3);
-            }
+    g.lathe(at(0.0), &[(tr * 1.25, 0.0), (tr * 1.05, 0.3), (tr, 0.8), (tr * 0.85, fork)], 8);
+    if matches!(kind, TreeLook::Birch | TreeLook::Plane) {
+        g.colour(if kind == TreeLook::Birch { mix(ink(), bark, 0.35) } else { candy(204, 198, 168) });
+        for k in 0..((fork / 0.5) as u32).min(14) {
+            let hv = vary(pos.x + k as f32, pos.y, 41);
+            let (a, y) = (unit(hv) * std::f32::consts::TAU, 0.5 + k as f32 * 0.45 + unit(hv >> 7) * 0.2);
+            let r = tr * (1.0 - 0.15 * y / fork.max(1.0)) + 0.005;
+            let size = if kind == TreeLook::Birch { Vec3::new(0.12 + tr * 0.4, 0.04, 0.03) } else { Vec3::new(0.14 + tr * 0.5, 0.16, 0.03) };
+            g.cuboid(at(y) + Vec3::new(a.cos() * r, 0.0, -a.sin() * r), size, a + std::f32::consts::FRAC_PI_2);
         }
     }
-    g.taper(at(h * 0.78), Vec3::Y, h * 0.22, tr * 0.14, 0.005, 4);
-    if leaves.0 <= 0.01 { return; }
-    g.paint(leaf(0.9), Surface::Foliage, 0.0);
-    let height = (h - bottom).max(0.35);
-    let phase = unit(seed) * std::f32::consts::TAU;
-    let phase2 = unit(seed >> 11) * std::f32::consts::TAU;
-    let density = leaves.0.clamp(0.0, 1.0);
-    let scale = 0.52 + 0.48 * density.sqrt();
-    let lobes: usize = if kind == TreeLook::Columnar { 6 } else { 7 };
-    let clamp_pt = |p: Vec3| {
-        let dx = p.x - pos.x;
-        let dz = p.z + pos.y;
-        let r = dx.hypot(dz);
-        let (x, z) = if r > crown { (pos.x + dx * crown / r, -pos.y + dz * crown / r) } else { (p.x, p.z) };
-        Vec3::new(x, p.y.clamp(bottom, h), z)
+    g.paint(bark, Surface::Bark, 0.0);
+    let (spread, lift) = match kind {
+        TreeLook::Columnar => (0.3, 0.6),
+        TreeLook::Birch => (0.55, 0.25),
+        TreeLook::Plane => (0.95, 0.1),
+        TreeLook::Willow => (0.9, -0.05),
+        _ => (0.8, 0.15),
     };
-    let core_scale = if density >= 0.75 { 0.84 } else { 0.58 * density.sqrt() };
-    if core_scale > 0.35 {
-        g.patch(12, 18, false, &|t, a| {
+    let detail = if leaves.0 > 0.8 { 2 } else { 3 };
+    let limbs = 4 + seed % 2;
+    let mut tips = Vec::new();
+    for k in 0..limbs {
+        let s = seed.wrapping_add(k * 104_729);
+        let a = std::f32::consts::TAU * (k as f32 + unit(s >> 3) * 0.6) / limbs as f32;
+        let up = spread * (0.75 + 0.5 * unit(s >> 9));
+        let dir = Vec3::new(a.cos() * up.sin(), up.cos(), -a.sin() * up.sin());
+        let base = at(fork + (h - fork) * 0.06 * k as f32 * if kind == TreeLook::Columnar { 2.0 } else { 0.3 });
+        limb(g, &env, base, dir, (h - fork) * 0.55 + crown * 0.4, tr * 0.5, detail, s, lift, &mut tips);
+    }
+    limb(g, &env, at(fork), Vec3::Y, h - fork, tr * 0.5, detail, seed ^ 0x5bd1, lift, &mut tips);
+    let density = leaves.0.clamp(0.0, 1.0);
+    let clamp_pt = |p: Vec3| {
+        let (dx, dz) = (p.x - pos.x, p.z + pos.y);
+        let r = dx.hypot(dz);
+        let k = if r > crown { crown / r } else { 1.0 };
+        Vec3::new(pos.x + dx * k, p.y.clamp(bottom, h), -pos.y + dz * k)
+    };
+    if density < 0.85 {
+        let twig = mix(shade(mix(bark, candy(150, 132, 118), 0.4), 0.6), leaf(0.95, seed), density).with_alpha(0.25 + 0.45 * density);
+        let phase = unit(seed) * std::f32::consts::TAU;
+        let l = &mut c.at(pos).haze;
+        l.paint(twig, Surface::Foliage, 0.0);
+        l.patch(10, 16, false, &|t, a| {
             let phi = t * std::f32::consts::PI;
-            let wave = 0.88 + 0.08 * (a * 3.0 + phase).cos() * (phi * 2.0).sin() + 0.04 * (a * 5.0 + phase2).sin() * (phi * 3.0).cos();
-            let rx = crown * core_scale * phi.sin().max(0.0).powf(if kind == TreeLook::Columnar { 0.62 } else { 0.78 }) * wave;
-            let cy = bottom + height * (0.04 + 0.94 * (1.0 - phi.cos()) * 0.5);
-            let p = clamp_pt(at(cy) + Vec3::new(a.cos(), 0.0, a.sin()) * rx);
-            (p, leaf(0.68 + t * 0.24 + wave * 0.06))
+            let bump = 0.88 + 0.1 * (a * 3.0 + phase).cos() * phi.sin() + 0.05 * (a * 7.0 - phase + t * 9.0).sin();
+            let p = env.centre + Vec3::new(a.cos() * crown * phi.sin() * bump, -ry * phi.cos() * 0.97, a.sin() * crown * phi.sin() * bump);
+            (clamp_pt(p), twig)
         });
     }
-    let add_lobe = |g: &mut Geo, center: Vec3, rx: f32, ry: f32, shade_bias: f32, s: u32| {
-        let p0 = unit(s) * std::f32::consts::TAU;
+    if density <= 0.01 {
+        return;
+    }
+    let g = &mut c.at(pos).solid;
+    g.paint(leaf(0.9, seed), Surface::Foliage, 0.0);
+    let scale = 0.35 + 0.65 * density.sqrt();
+    if density > 0.6 {
+        let phase = unit(seed >> 5) * std::f32::consts::TAU;
+        g.patch(10, 16, false, &|t, a| {
+            let phi = t * std::f32::consts::PI;
+            let wave = 0.94 + 0.06 * (a * 3.0 + phase).cos() * (phi * 2.0).sin() + 0.04 * (a * 5.0 - phase).sin() * phi.sin();
+            let p = env.centre + Vec3::new(a.cos() * crown * 0.9 * phi.sin() * wave, -ry * 0.95 * phi.cos(), a.sin() * crown * 0.9 * phi.sin() * wave);
+            (clamp_pt(p), leaf(0.66 + t * 0.26, seed))
+        });
+    }
+    let droop = if kind == TreeLook::Willow { 1.8 } else { 1.0 };
+    for (k, (tip, len)) in tips.iter().enumerate() {
+        let s = vary(tip.x, tip.z, seed ^ k as u32);
+        let rx = (len * 0.55 + crown * 0.16).min(crown * 0.5) * scale * (0.8 + 0.4 * unit(s));
+        let ryy = rx * (0.7 + 0.25 * unit(s >> 4)) * droop;
+        let mut centre = *tip - Vec3::Y * ryy * (droop - 1.0) * 0.6;
+        let off = Vec2::new(centre.x - pos.x, centre.z + pos.y);
+        let reach = (crown - rx).max(0.0);
+        let off = if off.length() < 1e-3 { Vec2::from_angle(unit(s >> 12) * std::f32::consts::TAU) * reach * 0.8 } else { off * (off.length().max(reach * 0.8).min(reach) / off.length()) };
+        centre = Vec3::new(pos.x + off.x, centre.y.clamp(bottom + ryy * 1.15, (h - ryy * 1.15).max(bottom + ryy * 1.15)), -pos.y + off.y);
+        let p0 = unit(s >> 8) * std::f32::consts::TAU;
         g.patch(8, 12, false, &|t, a| {
             let phi = t * std::f32::consts::PI;
-            let bump = 0.88 + 0.12 * (a * 3.0 + p0).cos() * phi.sin();
-            let rad = rx * phi.sin().max(0.0) * bump;
-            let y = center.y - ry * phi.cos() * bump;
-            let p = clamp_pt(Vec3::new(center.x + a.cos() * rad, y, center.z + a.sin() * rad));
-            (p, leaf((0.72 + t * 0.26 + shade_bias).clamp(0.55, 1.05)))
+            let bump = 0.86 + 0.14 * (a * 3.0 + p0).cos() * phi.sin();
+            let p = centre + Vec3::new(a.cos() * rx * phi.sin() * bump, -ryy * phi.cos() * bump, a.sin() * rx * phi.sin() * bump);
+            (p, leaf((0.7 + t * 0.3 + (centre.y - env.centre.y) / ry.max(0.5) * 0.08).clamp(0.55, 1.05), s))
         });
-    };
-    for k in 0..lobes {
-        let s = vary(pos.x + k as f32 * 1.7, pos.y - k as f32, seed ^ (k as u32 * 37));
-        let a = phase + std::f32::consts::TAU * (k as f32 + (unit(s) - 0.5) * 0.35) / lobes as f32;
-        let band = if kind == TreeLook::Columnar { 0.2 + 0.62 * (k as f32 / (lobes - 1).max(1) as f32) } else { 0.36 + 0.34 * ((k % 3) as f32 / 2.0) + (unit(s >> 5) - 0.5) * 0.1 };
-        let lrx = crown * (if kind == TreeLook::Columnar { 0.62 } else { 0.44 + 0.08 * unit(s >> 9) }) * scale;
-        let lry = height * (if kind == TreeLook::Columnar { 0.28 } else { 0.28 + 0.08 * unit(s >> 13) }) * scale;
-        let radial = (crown - lrx * 0.94).max(0.0) * if kind == TreeLook::Columnar { 0.92 } else { 0.95 };
-        let cy = (bottom + height * band).clamp(bottom + lry * 0.85, h - lry * 0.85);
-        add_lobe(g, at(cy) + Vec3::new(a.cos() * radial, 0.0, a.sin() * radial), lrx, lry, (band - 0.5) * 0.12, s);
     }
-    let top_rx = crown * (if kind == TreeLook::Columnar { 0.52 } else { 0.56 }) * scale;
-    let top_ry = (height * 0.28 * scale).min(height * 0.48);
-    add_lobe(g, at(h - top_ry * 0.96), top_rx, top_ry, 0.1, seed ^ 0x91);
 }
 
 fn street_sign(c: &mut Chunks, map: &MapData, pos: MapVec2) {
@@ -2349,8 +2569,7 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, l
                     g.tri(c0, p0, p1, -face);
                 }
             }
-            g.colour(tone(&look::PAVEMENT, 1.0));
-            g.cuboid(at(2.3) + face * 0.06, Vec3::new(0.4, 0.07, 0.01), yaw);
+            l.signs.push(sign_face(MapVec2::new(pos.x + face.x * 0.07, pos.y - face.z * 0.07), MapVec2::new(face.x, -face.z), 2.3, 0.5, 0.2, "STOP", [214, 40, 48], [250, 250, 246], false, true));
         }
         PropKind::SpeedLimitSign | PropKind::SpeedZoneSign => {
             let q = Quat::from_rotation_y(yaw);
@@ -2415,6 +2634,14 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, l
         }
         PropKind::Tree | PropKind::Hedge | PropKind::StreetSign => {}
     }
+}
+
+fn lumps(x: f32, y: f32, salt: u32) -> f32 {
+    let (i, j) = (x.floor(), y.floor());
+    let (fx, fy) = (smooth01(x - i), smooth01(y - j));
+    let v = |a: f32, b: f32| unit(vary((i + a) / 7.3, (j + b) / 13.1, salt));
+    let (top, bottom) = (v(0.0, 0.0) + (v(1.0, 0.0) - v(0.0, 0.0)) * fx, v(0.0, 1.0) + (v(1.0, 1.0) - v(0.0, 1.0)) * fx);
+    top + (bottom - top) * fy
 }
 
 fn bbox(poly: &[MapVec2]) -> (MapVec2, MapVec2) {
@@ -2626,17 +2853,11 @@ pub fn build(map: &MapData) -> StaticWorld {
     let mut lamps = Vec::new();
     let mut pools = Geo::default();
 
-    let big = 800.0;
     let st = vernacular::streets(map);
     DENSE.with(|d| d.set(vernacular::dense_core(map)));
-    if vernacular::dense_core(map) {
-        ground.paint(st.paved_core.1, st.paved_core.0, 0.0);
-    } else {
-        ground.paint(grass(0.78), Surface::Grass, 0.0);
-    }
-    for (x0, y0, x1, y1) in [(-big, -big, 0.0, map.height + big), (map.width, -big, map.width + big, map.height + big), (0.0, -big, map.width, 0.0), (0.0, map.height, map.width, map.height + big)] {
-        ground.polygon(&[MapVec2::new(x0, y0), MapVec2::new(x1, y0), MapVec2::new(x1, y1), MapVec2::new(x0, y1)], map.ground_height(MapVec2::new(map.width * 0.5, map.height * 0.5)));
-    }
+    let (open_c, open_s) = if vernacular::dense_core(map) { (st.paved_core.1, st.paved_core.0) } else { (grass(0.78), Surface::Grass) };
+    crate::backdrop::build(map, &mut ground, open_c, open_s);
+    ground.paint(open_c, open_s, 0.0);
     let ground_start = ground.mark();
     ground.polygon(&[MapVec2::new(0.0, 0.0), MapVec2::new(map.width, 0.0), MapVec2::new(map.width, map.height), MapVec2::new(0.0, map.height)], GROUND_Y);
     ground.drape_from(ground_start, map);
@@ -2767,7 +2988,7 @@ pub fn build(map: &MapData) -> StaticWorld {
             } else {
             let kind = tree_look(record[pi]);
             let evergreen = record[pi].and_then(|t| t.leaf_cycle).map_or(kind == TreeLook::Conifer || record[pi].is_some_and(|t| t.leaf_type == Some(sim::map::LeafType::Needleleaved)), |cycle| cycle == sim::map::LeafCycle::Evergreen);
-            let leaves = if evergreen { (1.0, 0.0) } else { foliage(crate::lighting::day_of_year(), map.lat_lon.0) };
+            let leaves = if evergreen { (1.0, 0.0) } else { foliage() };
             tree(&mut chunks, p.pos, h, trunk, crown, low, kind, leaves);
             }
         } else if p.kind == PropKind::StreetSign {
@@ -2840,7 +3061,7 @@ fn bridge_deck(chunks: &mut Chunks, w: &Way, map: &MapData) {
 }
 
 fn crossings(c: &mut Chunks, map: &MapData) {
-    let white = tone(&look::PAVEMENT, 1.0);
+    let white = if vernacular::country(map) == "CH" { candy(250, 206, 70) } else { tone(&look::PAVEMENT, 1.0) };
     for x in &map.crossings {
         let yaw = x.along.y.atan2(x.along.x);
         let n = MapVec2::new(-x.along.y, x.along.x);
@@ -3003,12 +3224,11 @@ mod neighborhood_render_tests {
         let mut winter = Chunks(BTreeMap::new());
         let mut summer = Chunks(BTreeMap::new());
         let p = MapVec2::new(0.0, 0.0);
-        tree(&mut winter, p, 10.0, 0.2, 3.0, 2.0, TreeLook::Broadleaf, foliage(355.0, 51.0));
-        tree(&mut summer, p, 10.0, 0.2, 3.0, 2.0, TreeLook::Broadleaf, foliage(180.0, 51.0));
+        tree(&mut winter, p, 10.0, 0.2, 3.0, 2.0, TreeLook::Broadleaf, (0.0, 0.0));
+        tree(&mut summer, p, 10.0, 0.2, 3.0, 2.0, TreeLook::Broadleaf, (1.0, 0.0));
         let winter = winter.0.values().next().unwrap().solid.triangles();
         let summer = summer.0.values().next().unwrap().solid.triangles();
         assert!(winter > 100 && summer > winter + 100, "winter={winter}, summer={summer}");
-        assert!(foliage(355.0, -35.0).0 > 0.9);
     }
 
     #[test]

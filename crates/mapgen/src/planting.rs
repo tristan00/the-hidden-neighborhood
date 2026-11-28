@@ -13,14 +13,15 @@ struct Rates {
     side: f32,
     back: f32,
     flower_box: f32,
+    row: f32,
 }
 
 fn rates(region: &str) -> Rates {
     match region {
-        "na_east" | "na_west" => Rates { front: 0.85, street_side: 0.6, side: 0.25, back: 0.1, flower_box: 0.1 },
-        "uk_ireland" => Rates { front: 0.55, street_side: 0.35, side: 0.12, back: 0.08, flower_box: 0.12 },
-        "europe_central" => Rates { front: 0.45, street_side: 0.3, side: 0.12, back: 0.08, flower_box: 0.06 },
-        _ => Rates { front: 0.7, street_side: 0.45, side: 0.2, back: 0.1, flower_box: 0.08 },
+        "na_east" | "na_west" => Rates { front: 0.95, street_side: 0.75, side: 0.35, back: 0.1, flower_box: 0.1, row: 0.95 },
+        "uk_ireland" => Rates { front: 0.55, street_side: 0.35, side: 0.12, back: 0.08, flower_box: 0.12, row: 0.85 },
+        "europe_central" => Rates { front: 0.45, street_side: 0.3, side: 0.12, back: 0.08, flower_box: 0.06, row: 0.85 },
+        _ => Rates { front: 0.7, street_side: 0.45, side: 0.2, back: 0.1, flower_box: 0.08, row: 0.85 },
     }
 }
 
@@ -80,18 +81,23 @@ pub fn add_planting(m: &mut MapData, seed: u64) {
         .iter()
         .filter_map(|t| m.props.get(t.prop as usize).map(|p| (p.pos, t.trunk_radius_m)))
         .chain(m.props.iter().filter(|p| p.kind == sim::map::PropKind::Tree).map(|p| (p.pos, 0.3)))
+        .chain(m.openings.iter().filter_map(|o| {
+            let f = m.fences.get(o.fence as usize)?;
+            let (a, b) = (f.points[0], *f.points.get(1)?);
+            let t = (o.s0 + o.s1) * 0.5 / (b.x - a.x).hypot(b.y - a.y).max(1e-6);
+            (t <= 1.0).then(|| (Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), (o.s1 - o.s0) * 0.5 + 0.5))
+        }))
         .collect();
     let mut added: Vec<YardObject> = Vec::new();
     for bi in 0..m.buildings.len() {
         let b = &m.buildings[bi];
-        if !matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) {
+        if !matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) && !(b.kind == BuildingKind::Apartments && b.storeys <= 4.0) {
             continue;
         }
         let door = door_of(b, &m.roads);
         let poly = b.footprint.clone();
         let n = poly.len();
         let ccw = sim::map::signed_area(&poly) > 0.0;
-        let mut planted = 0;
         for i in 0..n {
             let (a, e) = (poly[i], poly[(i + 1) % n]);
             let len = (e.x - a.x).hypot(e.y - a.y);
@@ -128,7 +134,7 @@ pub fn add_planting(m: &mut MapData, seed: u64) {
                     }
                 }
                 let roll = rng.unit_f32();
-                if roll > 0.85 {
+                if roll > rates.row {
                     continue;
                 }
                 let flower_box = (is_door || faces_street) && rng.unit_f32() < rates.flower_box;
@@ -146,7 +152,6 @@ pub fn add_planting(m: &mut MapData, seed: u64) {
                     let outline = vec![corner(-hl, -hw), corner(hl, -hw), corner(hl, hw), corner(-hl, hw)];
                     if outline.iter().all(|p| obs.fits(*p, 0.05, bi) && !clash_new(*p, 0.1)) && obs.fits(cb, 0.2, bi) {
                         added.push(YardObject { colour: None, kind: YardKind::RaisedBed, outline, height_m: 0.3, source: Source::Generated });
-                        planted += 1;
                     }
                     continue;
                 }
@@ -155,10 +160,7 @@ pub fn add_planting(m: &mut MapData, seed: u64) {
                 }
                 let h = 0.55 + 0.5 * rng.unit_f32();
                 added.push(YardObject { colour: None, kind: YardKind::Shrub, outline: octagon(c, r), height_m: h, source: Source::Generated });
-                planted += 1;
             }
-        }
-        if planted > 0 {
         }
     }
     m.yard_objects.extend(added);

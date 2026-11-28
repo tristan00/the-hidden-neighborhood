@@ -337,3 +337,26 @@ fn park_fence_defaults_open_metal_and_driveway_opens_crossing_hedge() {
     assert!(crate::fill::open_driveways(&mut m2) > 0);
     assert!(m2.fences.iter().all(|f| f.points.windows(2).all(|w| sim::map::dist_seg(sim::map::Vec2::new(20.0, 20.0), w[0], w[1]) > 1.0)));
 }
+
+#[test]
+fn short_street_tree_branches_below_its_top() {
+    let mut a = empty();
+    a.streets.push(area::Street { kind: area::StreetKind::Road, line: vec![Vec2::new(5.0, 40.0), Vec2::new(75.0, 40.0)], width_m: Some(8.0), verge_m: None, sidewalk_m: None, sidewalk_sides: area::Sides::Both, lit: None, paved: true, bridge: false, deck_elevation_m: None, foot_access: None, name: None, surface: None, oneway: None, lanes: None, center_marking: None, cycle_lane_sides: None, parking_left: None, parking_right: None });
+    a.trees.push(area::Tree { position: Vec2::new(30.0, 46.0), crown_radius_m: Some(1.0), height_m: Some(2.0), leaf_type: None, leaf_cycle: None, genus: None });
+    let m = crate::gamify_area(&a, 7).unwrap();
+    assert!(m.trees.iter().all(|t| t.lowest_branch_m < t.height_m));
+}
+
+#[test]
+fn attached_row_shares_wall_colour_and_roof() {
+    let mut a = empty();
+    let house = |i: usize| area::Building {
+        id: format!("h{i}"), kind: area::BuildingKind::House, footprint: rect(10.0 + i as f32 * 6.0, 20.0, 6.0, 9.0).into_iter().map(|p| Vec2::new(p.x, p.y)).collect(), ground_elevation_m: None,
+        eaves_m: Some(6.0), ridge_m: Some(8.5), storeys: Some(2.0), roof: area::Roof { shape: Some(area::RoofShape::Gable), ..Default::default() },
+        wall: None, wall_colour: None, roof_faces: Vec::new(), year_built: None,
+    };
+    a.buildings = (0..6).map(house).collect();
+    let m = crate::import::import(&a, false).map;
+    let first = &m.buildings[0];
+    assert!(m.buildings.iter().all(|b| b.wall == first.wall && b.wall_colour == first.wall_colour && b.roof.clay_tile == first.roof.clay_tile && b.wall_source == sim::map::Source::Generated));
+}

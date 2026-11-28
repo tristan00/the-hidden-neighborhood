@@ -1,10 +1,12 @@
 
 use sim::core::rng::Rng;
-use sim::map::{dist_seg, parking_angle as angle, point_in_polygon, MapData, ParkingKind, Source, Vec2, YardKind, YardObject, PARKED_CAR_LENGTH_M as CAR_LEN_M, PARKED_CAR_WIDTH_M as CAR_W_M};
+use sim::map::{BuildingKind, dist_seg, parking_angle as angle, point_in_polygon, MapData, ParkingKind, Source, Vec2, YardKind, YardObject, PARKED_CAR_LENGTH_M as CAR_LEN_M, PARKED_CAR_WIDTH_M as CAR_W_M};
 
 pub const PARK_BOTH_M: f32 = 9.5;
 pub const PARK_ONE_M: f32 = 7.2;
 pub const JUNCTION_M: f32 = 9.0;
+pub const PARK_BUSY_BOTH_M: f32 = 8.0;
+pub const PARK_BUSY_ONE_M: f32 = 6.0;
 const SALT: u64 = 0x57EE_7000_0000_0005;
 
 fn overlaps(a: &[Vec2], b: &[Vec2]) -> bool {
@@ -17,12 +19,33 @@ fn rectangle(c: Vec2, u: Vec2, length: f32, width: f32) -> Vec<Vec2> {
         .map(|(a, b)| Vec2::new(c.x + u.x * a * length * 0.5 - u.y * b * width * 0.5, c.y + u.y * a * length * 0.5 + u.x * b * width * 0.5)).collect()
 }
 
+fn kerbside_demand(m: &MapData) -> Vec<f32> {
+    let mut homes = vec![(0.0f32, 0.0f32); m.roads.len()];
+    for b in m.buildings.iter().filter(|b| matches!(b.kind, BuildingKind::House | BuildingKind::Terrace | BuildingKind::Apartments)) {
+        let c = b.footprint.iter().fold(Vec2::new(0.0, 0.0), |a, p| Vec2::new(a.x + p.x / b.footprint.len() as f32, a.y + p.y / b.footprint.len() as f32));
+        let Some((ri, d)) = m.roads.iter().enumerate().filter(|(_, w)| !w.service).map(|(i, w)| (i, sim::map::dist_to_way(c, w))).min_by(|a, b| a.1.total_cmp(&b.1)) else { continue };
+        if d > 40.0 {
+            continue;
+        }
+        let near = |o: &[Vec2], r: f32| o.iter().any(|p| point_in_polygon(*p, &b.footprint) || sim::map::dist_to_boundary(&b.footprint, *p) < r);
+        let off_street = b.kind == BuildingKind::House && (m.yard_objects.iter().any(|y| y.kind == YardKind::Driveway && near(&y.outline, 6.0)) || m.buildings.iter().any(|g| g.kind == BuildingKind::Garage && near(&g.footprint, 8.0)));
+        let units = if b.kind == BuildingKind::Apartments { b.storeys.max(2.0) * 2.0 } else { 1.0 };
+        homes[ri].0 += units;
+        homes[ri].1 += if off_street { 0.0 } else { units };
+    }
+    homes.into_iter().map(|(n, without)| if n > 0.0 { without / n } else { 0.3 }).collect()
+}
+
 pub fn park(m: &mut MapData, seed: u64) {
     let mut rng = Rng::new(seed ^ SALT);
-    for w in &mut m.roads {
+    let demand = kerbside_demand(m);
+    for (w, &need) in m.roads.iter_mut().zip(&demand) {
         let candidates = [w.parking_left, w.parking_right];
         let (width, one_way) = (w.width, w.oneway == Some(true));
-        let fallback = |left: bool| (width >= PARK_BOTH_M || (left && width >= if one_way { 5.2 } else { PARK_ONE_M })).then_some(ParkingKind::Parallel);
+        let busy = need >= 0.5;
+        let both = if busy { PARK_BUSY_BOTH_M } else { PARK_BOTH_M };
+        let one = if one_way { 5.2 } else if busy { PARK_BUSY_ONE_M } else { PARK_ONE_M };
+        let fallback = |left: bool| (width >= both || (left && width >= one)).then_some(ParkingKind::Parallel);
         w.parking_left = w.parking_left.or_else(|| fallback(true));
         w.parking_right = w.parking_right.or_else(|| fallback(false));
         let (low, high) = w.travel_bounds();
@@ -58,7 +81,7 @@ pub fn park(m: &mut MapData, seed: u64) {
                 while s + along * 0.5 < len - 1.0 {
                     let c = Vec2::new(seg[0].x + u.x * s + n.x * side * off, seg[0].y + u.y * s + n.y * side * off);
                     s += along + 1.4;
-                    let take = rng.unit_f32() < 0.35;
+                    let take = rng.unit_f32() < 0.2 + 0.65 * demand[wi];
                     if !take {
                         continue;
                     }

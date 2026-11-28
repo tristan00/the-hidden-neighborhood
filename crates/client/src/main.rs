@@ -1,6 +1,7 @@
 
 mod animal;
 mod audio;
+mod backdrop;
 mod blueprint;
 mod camera;
 mod demo;
@@ -26,6 +27,7 @@ mod roof_dress;
 mod route_markers;
 mod sandbox;
 mod scene;
+mod season;
 mod screen;
 mod pointer;
 mod minimap;
@@ -63,6 +65,8 @@ pub struct Settings {
     pub cam_distance: Option<f32>,
     pub hour: Option<f32>,
     pub day_of_year: u16,
+    pub snow: Option<f32>,
+    pub clouds: Option<f32>,
     pub gallery: bool,
     pub overhead: bool,
     pub place: Option<place::PlaceSpec>,
@@ -126,6 +130,8 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         cam_distance: None,
         hour: None,
         day_of_year: 136,
+        snow: None,
+        clouds: None,
         gallery: false,
         overhead: false,
         place: None,
@@ -291,6 +297,8 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
                     return Err("--day-of-year must be in 1..366".into());
                 }
             }
+            "--snow" => s.snow = Some(val("--snow")?.parse::<f32>().map_err(|_| "bad --snow")?.clamp(0.0, 1.0)),
+            "--clouds" => s.clouds = Some(val("--clouds")?.parse::<f32>().map_err(|_| "bad --clouds")?.clamp(0.0, 1.0)),
             "--residents" => s.residents_cap = Some(val("--residents")?.parse().map_err(|_| "bad --residents")?),
             "--script" if s.dev_level.is_some() => {
                 let v = val("--script")?;
@@ -427,6 +435,7 @@ fn main() -> ExitCode {
         }
     };
     lighting::set_day_of_year(settings.day_of_year);
+    season::set_weather(settings.snow, settings.clouds);
     if settings.menu {
         return menu::run(&settings);
     }

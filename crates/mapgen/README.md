@@ -106,13 +106,13 @@ Each step works on what the previous ones left. Fence cuts come before openings,
 | # | Step | Module |
 |---|---|---|
 | 1 | Regional flags (`walled_at`, `hedged_at`, `desert_at`, `privacy_fenced_at`); import, `Evidence`, crowns | `fill.rs`, `import.rs`, `priors.rs` |
-| 2 | Porches, only where no elevation survey measured the place | `porches.rs` |
+| 2 | Porches (North America, Australia, New Zealand) where none is recorded | `porches.rs` |
 | 3 | Alley aprons, street drives, then drives carried on to the street | `lots.rs` |
 | 4 | The fill: lot fences, yards and their contents, outbuildings, bins, street and park props | `fill.rs` |
 | 5 | A drive for every garage (the fill's back garages too) | `lots.rs` |
 | 6 | Fence cleanup: fences inside hedges, across driveways, through buildings, across carriageways | `fill.rs` |
 | 7 | Front boundaries with garden gates; measured lot sides the fill left | `lots.rs`, `fill.rs` |
-| 8 | Passages through sealed blocks, then a way in to every sealed house; fence holes they left closed; fence ends put onto the fence or wall they stop short of | `passages.rs`, `fill.rs` |
+| 8 | Passages through sealed blocks, then a way in to every sealed house; fence holes they left closed; fence ends put onto the fence or wall they stop short of; then the regional look of every barrier the data leaves undescribed (`dress_fences`) | `passages.rs`, `fill.rs`, `priors.rs` |
 | 9 | Dumpsters behind stores | `stores.rs` |
 | 10 | Fence openings, garden entrances, drainpipes, tree records, roof links | `features.rs` |
 | 11 | Palms; parked cars, bay windows, foundation planting, street furniture, mapped signage | `lots.rs`, `parking.rs`, `bays.rs`, `planting.rs`, `street_furniture.rs`, `signage.rs` |
@@ -130,14 +130,25 @@ Each step works on what the previous ones left. Fence cuts come before openings,
   main building.
 - A value the area gives always wins. For a missing one, `priors.rs` gives the regional habit:
   - **Height:** storeys x 3 + 1 m, else a value per kind (house 7 m, terrace 9 m, flats 15 m, shed 2.5 m).
-  - **Walls:** houses and terraces draw from the region's brick/wood/render/stone mix, picked per footprint by a
-    position hash (for example: the US South mostly brick, New England siding, California render, Britain brick,
-    the Netherlands brick, the rest of Europe render). Where render is half the mix or more (California, the
-    Southwest, Florida, southern Europe) flats, restaurants, schools, garages and other buildings are rendered too;
-    elsewhere in the US flats are brick where brick is a quarter of the mix or more, and other kinds take their
-    default wall.
+  - **Walls:** an unknown wall comes from the place's brick/wood/render/stone mix (`priors::wall`), by country
+    (`MapData::country`, else guessed from the coordinates) and region within it, the building's kind and its era
+    (its year, else its lot's): for example the US South mostly brick, New England siding, the Bay Area siding,
+    the rest of California render, pre-1919 American houses more often frame and interwar ones brick or stucco,
+    American rows and flats brick in the East; Britain brick, with stone and render in Scotland, Wales, the South
+    West and the countryside (`priors::rural`: under 15 homes, or buildings on under 12 % of the land outside
+    parks, woods, fields and water); the Netherlands and Belgium brick; northern Germany brick, the Rhineland
+    mostly render, the south render; France render (Haussmann flats stone, the north brick); Switzerland and Austria
+    render, villages also timber; Scandinavia timber. Buildings sharing walls (`attached_groups`: rows, semis, a
+    garage on its house) take one wall, roof covering and year; houses that share walls count as a terrace. A wall
+    the area records in the group, else the agreeing walls (75 %+) of three or more recorded buildings of the kind
+    within 100 m, win over the mix. A group draws from its street side's hash 75 % of the time (`street_key`), so a
+    street run mostly matches. A brick or stone group gets one colour from the place's brick (London and East Anglian
+    stock yellow, else red; New York brownstone before 1919) unless the area gives one; the Netherlands, Belgium and
+    Denmark keep the client's own brick and rendered upper storeys. Flats, restaurants, schools, garages and other
+    buildings are rendered where render is half the mix or more, else take their kind's default wall.
   - **Roofs:** an unseen pitched roof is clay tile for most render houses in the US tile states (California, the
-    desert Southwest, south Texas, Florida), and for 70 % of roofs in Europe and Australia. An unknown roof shape
+    desert Southwest, south Texas, Florida), and for 70 % of roofs in Europe and Australia; drawn per group and
+    street side like walls. An unknown roof shape
     stays `Auto` and is marked `Source::Generated`.
   - **Barriers:** a wall of unknown material is stone where lots are walled, else brick. A fence of unknown
     material is chosen by region, height and whether it faces a road (`fence_material`); where lots are walled,
@@ -187,9 +198,10 @@ Switzerland; the desert), `hedged_at` (Denmark, southern Scandinavia: 70 % hedge
 
 **Contents** (`yard_model`: per region, the chance of each kind in a back yard with room for it). Each lot is looked
 at on its own: a kind the photo or cloud shows on that lot is not added again. Paving or a deck (North America and
-Australia: 45 % decks) against the back wall; a shed in a back corner by a lot line (30 m2 of open back yard or
+Australia: 45 % decks, Britain 30 %, elsewhere 15 %) against the back wall; a shed in a back corner by a lot line (30 m2 of open back yard or
 more, no shed or garage on the lot); one or two planted beds along a lot line; a raised bed (20 m2+); a greenhouse;
-compost; a woodpile; a garden drain; bins in the local style. Trees only where no survey saw the yard (a lot the
+compost; a woodpile; a garden drain; bins in the local style (behind the house where bins go at the back, in front of
+a narrow British front, else beside the house toward the back). Trees only where no survey saw the yard (a lot the
 photo or cloud shows nothing on at all; crowns are what they see best). Phase 2 adds what belongs to the household
 (see below). `yard_prior` is the count the model expects for a yard of a given size (what `audit` holds yards to).
 
@@ -236,12 +248,15 @@ walls on a 0.2 m step (or 0.6 m off a wall it runs along), so without it no corn
   squeezes straight out between neighbours first (a garage in a row). A garage the fill made that no drive reaches
   becomes a shed. `garage_door_of` puts the garage door on the wall whose ground in front is that drive (or the
   street it stands on); the interior hangs it there.
-- `front_boundaries_with`: the front line is the lot edge the door's way out crosses. Regional odds: Britain 75 %
-  (a 0.8 m brick wall, or a 1 m hedge), central Europe 55 % (1.2 m railings or a 1 m wall), Australia and New Zealand
-  40 % (0.9 m brick), North America 8 % (1 m picket). A dense cloud decides instead, as on the back lines. No front
-  is built across a driveway, through a building, in the street (a parcel drawn to the road's middle), where a fence
-  stands, or on a front under 2.5 m. Each has a 1.1 m gate at the path (`OpeningKind::Gate`, a hung leaf): 60 % shut
-  (a 9 cm gap under it), else standing open.
+- `front_boundaries_with`: the front line is the lot edge the door's way out crosses. `priors::front` gives the
+  odds: walled countries 95 % (a 1.6 m wall, or a hedge), American historic rows 50 % (railings), other American
+  homes 13 % (a 1 m picket or chain link), British terraces 90 % (a 0.8 m brick wall, or a hedge), other British
+  homes 73 % (brick wall, hedge or picket), the Low Countries 60 % (a hedge or a 0.5 m brick wall), Australia and
+  New Zealand 55 %, German-speaking countries 75 % (railings, hedge or picket). A dense cloud decides instead, as on
+  the back lines. A front stops 0.3 m short of driveways (pieces under 1.5 m are left out); none is built through a
+  building, in the street (a parcel drawn to the road's middle), where a fence stands, or on a front under 2.5 m. The
+  piece the door's path crosses has a 1.1 m gate there (`OpeningKind::Gate`, a hung leaf): 60 % shut (a 9 cm gap
+  under it), else standing open; where the path is less than 0.7 m from the piece's end, that piece is left out.
 - `make_palms`: Florida and coastal southern California (55 % of street trees, 30 % of yard trees), the desert,
   the Gulf coast and southern Iberia (40 % and 18 %).
 
@@ -279,22 +294,33 @@ be gone, so the search for the shortest cut routes round it, through sheds, gara
   up to the eave (3 m at least). Never on glass or metal walls, road-facing walls, a corner closed by another
   building, or where a fence meets the wall. Cast iron 60 % in Britain and central Europe, else 30 %; the rest PVC.
 - **Tree records:** one per tree prop. Measured height and crown are kept; a photo crown gets a height to match;
-  generated trees are 6-14 m with 2-4 m crowns. Lowest branch 2.0 m, 2.8 m for street trees.
+  generated trees are 6-14 m with 2-4 m crowns. Trunk radius 5 cm + 1 cm per metre of height. Lowest branch 2.0 m,
+  2.8 m for street trees, never above 40 % of the height (a 2.5 m sapling branches at 1 m).
 - **Roof links:** `sim::map::derive_roof_links`, stored in `MapData::roof_links`.
 
 ### The rest of the outside
 
-- `porches.rs` (North America, no elevation survey): houses built before 1950 or of unknown age 55 %, newer 25 %.
-  Centred on the door, 45-95 % of the wall wide, 1.5-2.4 m deep as free ground allows.
+- `porches.rs` (North America; Australia and New Zealand verandas), whether or not a survey measured the place, for
+  houses without a recorded porch: built before 1950 or of unknown age 60 % (50 %), newer 25 % (15 %); a terrace
+  house 40 % of that (stoops are more usual). Centred on the door, 45-95 % of the wall wide, 1.5-2.4 m deep as free
+  ground allows; `steps.rs` gives it steps like a raised deck.
+- `priors::dress_fences`: a barrier with no form, colour or base gets its place's look. North American low or front
+  boards are pickets, white 75 % of the time; a quarter of eastern privacy fences are white vinyl. In the countryside
+  back boards are post and rail. A walled country's front wall of 1.2 m or more is, 65 % of the time, a
+  rendered dwarf wall (0.5-0.9 m) under railings (white PVC, black or grey), else a rendered wall 75 % of the time.
+  A brick wall takes its house's brick; a front railing stands on a low kerb.
 - `stores.rs`: dumpsters beside the back wall of every store building, unless one stands within 4 m.
 - `parking.rs`: explicit parking sides and orientation override width priors; no-parking is honored, and traffic
-  lanes and cycle lanes keep their space. Unknown roads infer two sides from 9.5 m or one from 7.2 m (5.2 m one-way).
+  lanes and cycle lanes keep their space. Unknown roads infer two sides from 9.5 m or one from 7.2 m (5.2 m one-way);
+  where most homes along a road (flats count per unit) have no drive or garage, from 8 m and 6 m. Each kerb slot is
+  taken 20 % of the time plus 65 % times that share of homes without off-street parking.
   Oriented car footprints and kerb access avoid mapped crossings, driveways, buildings, paths, hydrants and transverse
   junctions. Observed cars are kept.
 - `bays.rs` (Britain and Ireland, 80 % of homes): a canted bay beside the door, 0.75 m deep. Narrow fronts mostly
   get a one-storey bay (3.1 m top), wider ones a two-storey one (5.6 m).
-- `planting.rs`: shrubs and flower boxes in 1.6 m slots along walls, by region and side (North America: front 85 %,
-  street side 60 %, side 25 %, back 10 %). Never on yard objects, verges, fence lines, pipe feet, tree trunks, the
+- `planting.rs`: shrubs and flower boxes in 1.6 m slots along the walls of houses, terraces and flats of up to four
+  storeys, by region and side (North America: front 95 %, street side 75 %, side 35 %, back 10 %, 95 % of slots;
+  elsewhere 85 % of slots). Never on yard objects, verges, fence lines, gateways, pipe feet, tree trunks, the
   door's way in, or a passage it would close to under 2.1 m.
 - `stores.rs`: each store building of 400 m2 or more takes as its entrance (`Building::entrance`, honoured by
   `door_of`) the wall of 10 m or more with the most paving or driveway in front of it (sampled 4-34 m out): a
@@ -303,8 +329,10 @@ be gone, so the search for the shortest cut routes round it, through sheds, gara
   there (the description's street names, `MapData::sign_names`, one entry per name with the way its street leaves the
   junction; the audit checks each name is a street within 25 m);
   North America: hydrants every ~90 m, name and stop signs at junctions (each stop sign faces the traffic coming up
-  to it: `MapData::prop_facing`), kerbside mailboxes in front of post-war houses, utility poles every ~38 m in older
-  areas. Britain: name plates and pillar boxes. The Continent: name blades and post boxes. All solid props, off
+  to it: `MapData::prop_facing`), kerbside mailboxes in front of post-war houses. Utility poles every ~38 m, on one
+  side of a named street, in older (pre-1975) areas of North America and Australia unless rows and flats are 40 % of
+  the homes (wires underground or in the alleys), in French suburbs and villages (15+ houses, under 25 % rows and
+  flats) and in the British countryside. Britain: name plates and pillar boxes. The Continent: name blades and post boxes. All solid props, off
   carriageways, buildings, fences and doors.
 - `signage.rs`: the traffic control the description records where OpenStreetMap has it mapped (`area::FixtureKind`
   `stop_sign`, `give_way`, `traffic_signals`, `crossing`). A stop or give-way sign goes on the drivers' kerb (right;

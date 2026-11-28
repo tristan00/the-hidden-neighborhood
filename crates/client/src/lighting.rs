@@ -26,6 +26,8 @@ pub struct Sky {
     pub ambient_colour: Color,
     pub ambient: f32,
     pub clear: Color,
+    pub zenith: Color,
+    pub cloud: f32,
     pub fog_visibility: f32,
     pub window_glow: f32,
     pub lamp_glow: f32,
@@ -45,17 +47,6 @@ fn mix(a: Color, b: Color, t: f32) -> Color {
         a.blue + (b.blue - a.blue) * t,
         1.0,
     ))
-}
-
-static LATITUDE_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x4234_0000);
-
-/// Where the sun stands depends on where the place is: the map sets its latitude when it is built.
-pub fn set_latitude(lat: f64) {
-    LATITUDE_BITS.store((lat as f32).to_bits(), std::sync::atomic::Ordering::Relaxed);
-}
-
-fn latitude() -> f32 {
-    f32::from_bits(LATITUDE_BITS.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 static DAY_OF_YEAR: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(136);
@@ -81,29 +72,36 @@ pub fn sun_at(hour: f32, lat_deg: f32) -> Vec3 {
 
 pub fn sky(hour: f32) -> Sky {
     let hour = hour.rem_euclid(24.0);
-    // Clocks run about an hour ahead of the sun in the northern summer (daylight saving).
-    let solar = if latitude() > 0.0 { hour - 1.0 } else { hour };
-    let sun = sun_at(solar, latitude());
+    let solar = if crate::season::latitude() > 0.0 { hour - 1.0 } else { hour };
+    let sun = sun_at(solar, crate::season::latitude());
+    let cloud = crate::season::now().cloud;
+    let overcast = smooth(0.7, 1.0, cloud);
     let d = smooth(-0.1, 0.1, sun.y);
     let elevation = sun.y.max(0.02).asin();
     let sun = Vec3::new(sun.x, sun.y.max(0.02), sun.z);
     let moon = Vec3::new(-0.5, 0.75, 0.45);
     let to_light = moon.normalize().lerp(sun.normalize(), d).normalize();
-    let height = smooth(0.0, 0.4, elevation.sin());
-    let sun_colour = mix(Color::srgb(1.0, 0.52, 0.28), Color::srgb(1.0, 0.95, 0.86), height);
-    let dusk = 4.0 * d * (1.0 - d);
-    let day_sky = mix(Color::srgb(0.46, 0.68, 0.92), Color::srgb(0.98, 0.5, 0.28), dusk * 0.85);
+    let height = smooth(0.0, 0.5, elevation.sin());
+    let sun_colour = mix(Color::srgb(1.0, 0.6, 0.3), Color::srgb(1.0, 0.95, 0.88), height);
+    let dusk = 4.0 * d * (1.0 - d) + d * (1.0 - smooth(0.0, 0.25, elevation.sin())) * 0.6;
+    let grey = Color::srgb(0.66, 0.69, 0.72);
+    let zenith = mix(mix(Color::srgb(0.08, 0.32, 0.78), Color::srgb(0.24, 0.34, 0.6), dusk), grey, overcast * 0.9);
+    let horizon = mix(mix(Color::srgb(0.52, 0.69, 0.92), Color::srgb(0.98, 0.70, 0.46), dusk * 0.8), grey, overcast * 0.85);
+    let night = Color::srgb(0.030, 0.040, 0.095);
+    let gloom = 1.0 - 0.3 * overcast;
     Sky {
         daylight: d,
         to_light,
         sun_dir: sun.normalize(),
         moon_dir: moon.normalize(),
-        light_colour: mix(Color::srgb(0.62, 0.72, 1.0), sun_colour, d),
-        illuminance: 1700.0 + (1500.0 + 12500.0 * height - 1700.0) * d,
-        ambient_colour: mix(Color::srgb(0.50, 0.62, 1.0), Color::srgb(0.78, 0.88, 1.0), d),
-        ambient: 90.0 + (1100.0 - 90.0) * d,
-        clear: mix(Color::srgb(0.030, 0.040, 0.095), day_sky, d),
-        fog_visibility: 95.0 + 505.0 * d,
+        light_colour: mix(Color::srgb(0.62, 0.72, 1.0), mix(sun_colour, Color::srgb(0.92, 0.94, 0.98), overcast), d),
+        illuminance: 1700.0 + (3500.0 + 10500.0 * height - 1700.0) * d * (1.0 - 0.8 * overcast),
+        ambient_colour: mix(Color::srgb(0.50, 0.62, 1.0), mix(Color::srgb(0.78, 0.88, 1.0), Color::srgb(1.0, 0.86, 0.72), (1.0 - height) * 0.45 * (1.0 - overcast)), d),
+        ambient: 90.0 + (1100.0 - 90.0) * d * (0.6 + 0.4 * height) * (1.0 + 0.45 * overcast),
+        clear: mix(night, crate::paint::shade(horizon, gloom), d),
+        zenith: mix(night, crate::paint::shade(zenith, gloom), d),
+        cloud,
+        fog_visibility: (95.0 + 505.0 * d) * (1.0 - 0.3 * overcast),
         window_glow: 0.3 + (2.4 - 0.3) * (1.0 - d),
         lamp_glow: 0.35 + (3.2 - 0.35) * (1.0 - d),
         lamp_intensity: 950_000.0 * smooth(0.0, 0.7, 1.0 - d),
@@ -129,12 +127,14 @@ pub struct LightingPlugin;
 
 impl Plugin for LightingPlugin {
     fn build(&self, app: &mut App) {
+        bevy::asset::embedded_asset!(app, "sky.wesl");
         let hour = app.world().resource::<Settings>().hour;
         app.init_resource::<TimeOfDay>()
             .insert_resource(DirectionalLightShadowMap { size: 2048 })
             .insert_resource(ClearColor(Color::srgb(0.03, 0.04, 0.095)))
             .insert_resource(GlobalAmbientLight::default())
             .insert_resource(PinnedHour(hour))
+            .add_plugins(MaterialPlugin::<SkyMaterial>::default())
             .add_systems(Startup, (spawn_lights, spawn_sky))
             .add_systems(Update, (advance_time, apply_sky, move_lamp_pool, update_sky).chain());
     }
@@ -177,48 +177,50 @@ fn spawn_lights(mut commands: Commands) {
 #[derive(Component)]
 struct SkyDome;
 #[derive(Component)]
-struct SunDisc;
-#[derive(Component)]
 struct MoonDisc;
 #[derive(Component)]
 struct Stars;
 
+#[derive(Clone, Copy, Debug, Default, bevy::render::render_resource::ShaderType)]
+pub struct SkyParams {
+    zenith: Vec4,
+    horizon: Vec4,
+    sun: Vec4,
+    sun_colour: Vec4,
+    cloud: Vec4,
+    cloud_colour: Vec4,
+}
+
+#[derive(Asset, TypePath, bevy::render::render_resource::AsBindGroup, Debug, Clone, Default)]
+pub struct SkyMaterial {
+    #[uniform(0)]
+    params: SkyParams,
+}
+
+impl Material for SkyMaterial {
+    fn fragment_shader() -> bevy::shader::ShaderRef {
+        bevy::shader::ShaderRef::Path(bevy::asset::AssetPath::from_path_buf(bevy::asset::embedded_path!("sky.wesl")).with_source("embedded"))
+    }
+}
+
 #[derive(Resource)]
 struct SkyMats {
-    dome: Handle<StandardMaterial>,
-    sun: Handle<StandardMaterial>,
+    dome: Handle<SkyMaterial>,
     moon: Handle<StandardMaterial>,
     stars: Handle<StandardMaterial>,
 }
 
 const DOME_RADIUS: f32 = 900.0;
-
-fn dome_mesh(zenith: Color) -> Mesh {
-    let z = zenith.to_linear();
-    let mut g = Geo::default();
-    let steps = 10;
-    let ring = |i: i32| {
-        let a = -0.3 + (i as f32 / steps as f32) * (std::f32::consts::FRAC_PI_2 + 0.3);
-        (DOME_RADIUS * a.cos(), DOME_RADIUS * a.sin(), a)
-    };
-    for i in 0..steps {
-        let ((r0, y0, a0), (r1, y1, _)) = (ring(i), ring(i + 1));
-        let k = 0.62 / (1.0 - 0.38) * (a0.max(0.0) / std::f32::consts::FRAC_PI_2).powf(0.55);
-        let f = |zc: f32| 1.0 - (1.0 - zc) * k;
-        g.colour(Color::linear_rgb(f(z.red), f(z.green), f(z.blue)));
-        g.lathe(Vec3::ZERO, &[(r0, y0), (r1, y1)], 24);
-    }
-    g.into_mesh()
-}
+const SKY_GAIN: f32 = 3.0;
 
 fn spawn_sky(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
+    mut skies: ResMut<Assets<SkyMaterial>>,
     style: Option<Res<ActiveStyle>>,
     mut ledger: Option<ResMut<crate::engine::StyleLedger>>,
 ) {
-    let dome_geo = dome_mesh(Color::linear_rgb(0.38, 0.38, 0.38));
     let style = style.map_or_else(|| ActiveStyle::default().0, |s| s.0.clone());
     let mut sky_mat = |mats: &mut Assets<StandardMaterial>, base: Color| {
         let mut m = crate::engine::style::make_material(&style, MatRole::Sky);
@@ -229,11 +231,16 @@ fn spawn_sky(
         }
         h
     };
-    let (dome, sun, moon) = (sky_mat(&mut mats, Color::BLACK), sky_mat(&mut mats, Color::WHITE), sky_mat(&mut mats, Color::WHITE));
-    commands.spawn((SkyDome, NotShadowCaster, Mesh3d(meshes.add(dome_geo)), MeshMaterial3d(dome.clone()), StyleRole(MatRole::Sky), Transform::default()));
-    let disc = meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap());
-    commands.spawn((SunDisc, NotShadowCaster, Mesh3d(disc.clone()), MeshMaterial3d(sun.clone()), StyleRole(MatRole::Sky), Transform::default()));
-    commands.spawn((MoonDisc, NotShadowCaster, Mesh3d(disc), MeshMaterial3d(moon.clone()), StyleRole(MatRole::Sky), Transform::default()));
+    let dome = skies.add(SkyMaterial::default());
+    let mut g = Geo::default();
+    g.lathe(Vec3::ZERO, &(0..=12).map(|i| { let a = -0.3 + i as f32 / 12.0 * (std::f32::consts::FRAC_PI_2 + 0.3); (DOME_RADIUS * a.cos(), DOME_RADIUS * a.sin()) }).collect::<Vec<_>>(), 32);
+    let mut dome_mesh = g.into_mesh();
+    if let Some(bevy::mesh::Indices::U32(ix)) = dome_mesh.indices_mut() {
+        ix.chunks_mut(3).for_each(|t| t.swap(1, 2));
+    }
+    commands.spawn((SkyDome, NotShadowCaster, Mesh3d(meshes.add(dome_mesh)), MeshMaterial3d(dome.clone()), Transform::default()));
+    let moon = sky_mat(&mut mats, Color::WHITE);
+    commands.spawn((MoonDisc, NotShadowCaster, Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap())), MeshMaterial3d(moon.clone()), StyleRole(MatRole::Sky), Transform::default()));
     let mut st = Geo::default();
     st.colour(Color::WHITE);
     for i in 0..360_u32 {
@@ -246,7 +253,7 @@ fn spawn_sky(
     }
     let stars = sky_mat(&mut mats, Color::BLACK);
     commands.spawn((Stars, NotShadowCaster, Mesh3d(meshes.add(st.into_mesh())), MeshMaterial3d(stars.clone()), StyleRole(MatRole::Sky), Transform::default()));
-    commands.insert_resource(SkyMats { dome, sun, moon, stars });
+    commands.insert_resource(SkyMats { dome, moon, stars });
 }
 
 #[allow(clippy::type_complexity)]
@@ -254,51 +261,44 @@ fn update_sky(
     tod: Res<TimeOfDay>,
     handles: Option<Res<SkyMats>>,
     mut assets: ResMut<Assets<StandardMaterial>>,
-    cam: Query<&Transform, (With<FollowCamera>, Without<SkyDome>, Without<SunDisc>, Without<MoonDisc>, Without<Stars>)>,
-    mut dome: Query<&mut Transform, (With<SkyDome>, Without<SunDisc>, Without<MoonDisc>, Without<Stars>)>,
-    mut sun: Query<(&mut Transform, &mut Visibility), (With<SunDisc>, Without<SkyDome>, Without<MoonDisc>, Without<Stars>)>,
-    mut moon: Query<(&mut Transform, &mut Visibility), (With<MoonDisc>, Without<SkyDome>, Without<SunDisc>, Without<Stars>)>,
-    mut stars: Query<&mut Transform, (With<Stars>, Without<SkyDome>, Without<SunDisc>, Without<MoonDisc>)>,
+    mut skies: ResMut<Assets<SkyMaterial>>,
+    cam: Query<&Transform, (With<FollowCamera>, Without<SkyDome>, Without<MoonDisc>, Without<Stars>)>,
+    mut dome: Query<&mut Transform, (With<SkyDome>, Without<MoonDisc>, Without<Stars>)>,
+    mut moon: Query<(&mut Transform, &mut Visibility), (With<MoonDisc>, Without<SkyDome>, Without<Stars>)>,
+    mut stars: Query<(&mut Transform, &mut Visibility), (With<Stars>, Without<SkyDome>, Without<MoonDisc>)>,
     style: Option<Res<ActiveStyle>>,
-    dome_handle: Query<&Mesh3d, With<SkyDome>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut dome_style: Local<&'static str>,
 ) {
     let (Some(h), Ok(cam)) = (handles, cam.single()) else { return };
-    if let (Some(st), Ok(m)) = (style.as_ref(), dome_handle.single()) {
-        if *dome_style != st.0.id {
-            *dome_style = st.0.id;
-            if let Some(mut mesh) = meshes.get_mut(&m.0) {
-                *mesh = dome_mesh(st.0.palette.sky_zenith);
-            }
-        }
-    }
     let s = styled(tod.hour, style.as_deref());
     let at = cam.translation;
     if let Ok(mut t) = dome.single_mut() {
         t.translation = at;
     }
-    if let Ok(mut t) = stars.single_mut() {
+    if let Ok((mut t, mut v)) = stars.single_mut() {
         t.translation = at;
+        *v = if s.daylight < 0.6 { Visibility::Inherited } else { Visibility::Hidden };
     }
     if let Some(mut m) = assets.get_mut(&h.stars) {
-        let k = (1.0 - s.daylight * 1.6).clamp(0.0, 1.0) * 2.5;
+        let k = (1.0 - s.daylight * 1.6).clamp(0.0, 1.0) * 2.5 * (1.0 - s.cloud);
         m.base_color = Color::linear_rgb(k, k, k);
     }
-    if let Some(mut m) = assets.get_mut(&h.dome) {
-        m.base_color = s.clear;
-    }
-    if let (Ok((mut t, mut v)), Some(mut m)) = (sun.single_mut(), assets.get_mut(&h.sun)) {
-        t.translation = at + s.sun_dir * (DOME_RADIUS * 0.9);
-        t.scale = Vec3::splat(34.0);
-        *v = if s.sun_dir.y > -0.02 && s.daylight > 0.02 { Visibility::Inherited } else { Visibility::Hidden };
-        let warm = s.light_colour.to_linear();
-        m.base_color = Color::linear_rgb(warm.red * 4.0, warm.green * 4.0, warm.blue * 4.0);
+    if let Some(mut m) = skies.get_mut(&h.dome) {
+        let v = |c: Color, k: f32| { let l = c.to_linear(); Vec4::new(l.red * k, l.green * k, l.blue * k, 1.0) };
+        let lit = s.light_colour.to_linear();
+        let k = SKY_GAIN * (0.25 + 0.75 * s.daylight);
+        m.params = SkyParams {
+            zenith: v(s.zenith, SKY_GAIN),
+            horizon: v(s.clear, SKY_GAIN),
+            sun: s.sun_dir.extend(s.daylight * (1.0 - 0.7 * smooth(0.6, 1.0, s.cloud))),
+            sun_colour: Vec4::new(lit.red, lit.green, lit.blue, 1.0) * 2.0,
+            cloud: Vec4::new(s.cloud, 0.0, (day_of_year() * 3.7) % 40.0, (crate::season::latitude() * 1.3) % 40.0),
+            cloud_colour: v(mix(Color::srgb(0.95, 0.95, 0.96), s.light_colour, 0.25), k),
+        };
     }
     if let (Ok((mut t, mut v)), Some(mut m)) = (moon.single_mut(), assets.get_mut(&h.moon)) {
         t.translation = at + s.moon_dir * (DOME_RADIUS * 0.9);
         t.scale = Vec3::splat(26.0);
-        *v = if s.daylight < 0.6 { Visibility::Inherited } else { Visibility::Hidden };
+        *v = if s.daylight < 0.6 && s.cloud < 0.7 { Visibility::Inherited } else { Visibility::Hidden };
         let k = (1.0 - s.daylight).max(0.0) * 2.2;
         m.base_color = Color::linear_rgb(0.85 * k, 0.92 * k, 1.0 * k);
     }

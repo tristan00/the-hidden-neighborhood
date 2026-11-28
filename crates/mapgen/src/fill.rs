@@ -77,7 +77,7 @@ fn style(region: &str) -> Style {
     match region {
         "na_west" => Style { yard_depth: (10.0, 18.0), fence_h: 1.8, hedge: 0.08, shed: 0.5, deck: 0.5, garage: 0.25, compost: 0.15, house_bins: 3, bins_rear: false, dumpsters: true, lamp_spacing: 38.0, lot_fence_back: 0.97, lot_fence_side: 0.95, chain_link: 0.08, woodpile: 0.05, lidar_silent: 0.95, woodland_gap: 0.1 },
         "na_east" => Style { yard_depth: (10.0, 18.0), fence_h: 1.8, hedge: 0.15, shed: 0.5, deck: 0.5, garage: 0.25, compost: 0.2, house_bins: 2, bins_rear: false, dumpsters: true, lamp_spacing: 38.0, lot_fence_back: 0.8, lot_fence_side: 0.7, chain_link: 0.3, woodpile: 0.12, lidar_silent: 0.15, woodland_gap: 0.75 },
-        "uk_ireland" => Style { yard_depth: (8.0, 14.0), fence_h: 1.8, hedge: 0.3, shed: 0.4, deck: 0.15, garage: 0.08, compost: 0.35, house_bins: 3, bins_rear: false, dumpsters: false, lamp_spacing: 30.0, lot_fence_back: 0.95, lot_fence_side: 0.9, chain_link: 0.05, woodpile: 0.08, lidar_silent: 0.5, woodland_gap: 0.4 },
+        "uk_ireland" => Style { yard_depth: (8.0, 14.0), fence_h: 1.8, hedge: 0.15, shed: 0.6, deck: 0.25, garage: 0.08, compost: 0.35, house_bins: 3, bins_rear: false, dumpsters: false, lamp_spacing: 30.0, lot_fence_back: 0.95, lot_fence_side: 0.9, chain_link: 0.05, woodpile: 0.08, lidar_silent: 0.5, woodland_gap: 0.4 },
         "europe_central" => Style { yard_depth: (5.0, 10.0), fence_h: 1.6, hedge: 0.25, shed: 0.15, deck: 0.1, garage: 0.0, compost: 0.25, house_bins: 2, bins_rear: true, dumpsters: false, lamp_spacing: 32.0, lot_fence_back: 0.9, lot_fence_side: 0.85, chain_link: 0.2, woodpile: 0.1, lidar_silent: 0.5, woodland_gap: 0.4 },
         "au_east" | "au_south" => Style { yard_depth: (12.0, 22.0), fence_h: 1.8, hedge: 0.1, shed: 0.6, deck: 0.55, garage: 0.35, compost: 0.3, house_bins: 3, bins_rear: false, dumpsters: true, lamp_spacing: 40.0, lot_fence_back: 0.95, lot_fence_side: 0.9, chain_link: 0.1, woodpile: 0.05, lidar_silent: 0.7, woodland_gap: 0.2 },
         _ => Style { yard_depth: (12.0, 20.0), fence_h: 1.5, hedge: 0.2, shed: 0.55, deck: 0.5, garage: 0.35, compost: 0.4, house_bins: 2, bins_rear: false, dumpsters: true, lamp_spacing: 38.0, lot_fence_back: 0.8, lot_fence_side: 0.7, chain_link: 0.2, woodpile: 0.1, lidar_silent: 0.15, woodland_gap: 0.75 },
@@ -105,7 +105,7 @@ pub struct YardModel {
 pub fn yard_model(region: &str) -> YardModel {
     match region {
         "na_east" | "na_west" => YardModel { patio: 0.85, shed: 0.5, beds: 0.6, raised: 0.15, compost: 0.2, woodpile: 0.1, greenhouse: 0.03, furniture: 0.7, bbq: 0.7, washing: 0.08, pots: 2.0, play: 0.45, trampoline: 0.3, kennel: 0.25 },
-        "uk_ireland" => YardModel { patio: 0.85, shed: 0.6, beds: 0.75, raised: 0.15, compost: 0.35, woodpile: 0.05, greenhouse: 0.12, furniture: 0.65, bbq: 0.45, washing: 0.6, pots: 3.0, play: 0.4, trampoline: 0.3, kennel: 0.08 },
+        "uk_ireland" => YardModel { patio: 0.85, shed: 0.75, beds: 0.8, raised: 0.2, compost: 0.35, woodpile: 0.05, greenhouse: 0.2, furniture: 0.65, bbq: 0.45, washing: 0.6, pots: 3.0, play: 0.4, trampoline: 0.3, kennel: 0.08 },
         "au_east" | "au_south" | "nz" => YardModel { patio: 0.85, shed: 0.65, beds: 0.6, raised: 0.2, compost: 0.3, woodpile: 0.05, greenhouse: 0.03, furniture: 0.7, bbq: 0.75, washing: 0.7, pots: 2.0, play: 0.45, trampoline: 0.4, kennel: 0.3 },
         _ => YardModel { patio: 0.85, shed: 0.4, beds: 0.7, raised: 0.2, compost: 0.4, woodpile: 0.08, greenhouse: 0.05, furniture: 0.75, bbq: 0.45, washing: 0.45, pots: 3.0, play: 0.4, trampoline: 0.35, kennel: 0.1 },
     }
@@ -647,7 +647,7 @@ impl Filler<'_> {
             'patio: for h in [half, 1.2] {
                 for d in [depth, 1.8, 1.2] {
                     if self.rect_ok(fr, mid - h, mid + h, fmin - 0.15, fmin - 0.15 - d, 0, true) {
-                        let deck = matches!(self.m.region.as_str(), "na_east" | "na_west" | "au_east" | "au_south") && self.chance(0.45);
+                        let deck = self.chance(match self.m.region.as_str() { "na_east" | "na_west" | "au_east" | "au_south" | "nz" => 0.45, "uk_ireland" => 0.3, _ => 0.15 });
                         yard_obj(self, if deck { YardKind::Deck } else { YardKind::Patio }, fr.rect(mid - h, mid + h, fmin - 0.15, fmin - 0.15 - d), false);
                         break 'patio;
                     }
@@ -1036,10 +1036,16 @@ impl Filler<'_> {
     }
 
     fn bins_for_house(&mut self, fr: &Frame, (pmin, pmax, fmin, fmax): Extent) {
-        let v = if self.st.bins_rear { fmin - 1.0 } else { fmax + 0.9 };
+        let front = self.m.region == "uk_ireland" && pmax - pmin < 7.0;
         for k in 0..if pmax - pmin < 9.0 { 1 } else { self.st.house_bins.min(2) } {
-            let u = (pmax - 0.6 - 0.8 * k as f64).max(pmin + 0.3);
-            if !self.prop_near(PropKind::Bin, fr.w(u, v), 4, 0.5) {
+            let at = if self.st.bins_rear {
+                fr.w((pmax - 0.6 - 0.8 * k as f64).max(pmin + 0.3), fmin - 1.0)
+            } else if front {
+                fr.w((pmax - 0.6 - 0.8 * k as f64).max(pmin + 0.3), fmax + 0.9)
+            } else {
+                fr.w(pmax + 0.8, fmax - 1.0 - 0.8 * k as f64)
+            };
+            if !self.prop_near(PropKind::Bin, at, 4, 0.5) {
                 self.prop_near(PropKind::Bin, fr.w(pmax + 1.0, (fmin + fmax) / 2.0), 6, 0.5);
             }
         }

@@ -168,11 +168,13 @@ pub fn import(a: &Area, walled: bool) -> Imported {
     let mut ids: Vec<(String, u32)> = Vec::new();
     let mut crowns = Vec::new();
     let mut sides = Vec::new();
-    let add_building = |m: &mut MapData, ids: &mut Vec<(String, u32)>, b: &area::Building| {
+    let mut known: Vec<(bool, bool)> = Vec::new();
+    let mut add_building = |m: &mut MapData, ids: &mut Vec<(String, u32)>, b: &area::Building| {
         ids.push((b.id.clone(), m.buildings.len() as u32));
+        known.push((b.wall.is_some(), b.roof.material.is_some()));
         let mut input = b.clone();
         input.kind = complete_kind(a, b);
-        let mut generated = building(&input, lat, lon);
+        let mut generated = building(&input);
         generated.kind_source = if b.kind == area::BuildingKind::Other { Source::Generated } else { Source::Observed };
         m.buildings.push(generated);
     };
@@ -225,7 +227,8 @@ pub fn import(a: &Area, walled: bool) -> Imported {
         });
     }
     m.stores.sort_by(|x, y| x.building.cmp(&y.building).then(x.name.cmp(&y.name)));
-    local_materials(&mut m, a, &ids);
+    let (walls, roofs): (Vec<bool>, Vec<bool>) = known.into_iter().unzip();
+    priors::materials(&mut m, &walls, &roofs);
     let surveyed_lots = a.properties.iter().filter(|p| p.lot.surveyed).count();
     let evidence = Evidence { sides, elevation: a.known.elevation.is_some(), dense: a.known.barriers_seen(), surveyed_lots, metadata_conflicts };
     Imported { map: m, evidence, crowns }
@@ -247,7 +250,7 @@ fn street_width(a: &Area, s: &area::Street) -> f32 {
     match s.kind { StreetKind::Road => 6.5, StreetKind::Service => 4.0, StreetKind::Alley => 3.0, StreetKind::Path => 1.5, StreetKind::Rail => 4.0 }
 }
 
-fn building(b: &area::Building, lat: f64, lon: f64) -> Building {
+fn building(b: &area::Building) -> Building {
     let kind = match b.kind {
         area::BuildingKind::House => BuildingKind::House,
         area::BuildingKind::Terrace => BuildingKind::Terrace,
@@ -260,7 +263,6 @@ fn building(b: &area::Building, lat: f64, lon: f64) -> Building {
         area::BuildingKind::Greenhouse => BuildingKind::Greenhouse,
         area::BuildingKind::Other => BuildingKind::Other,
     };
-    let c = area::geom::centroid(&b.footprint);
     let height = b.eaves_m.unwrap_or_else(|| priors::height(kind, b.storeys));
     let wall = match b.wall {
         Some(area::Wall::Brick) => WallKind::Brick,
@@ -270,7 +272,7 @@ fn building(b: &area::Building, lat: f64, lon: f64) -> Building {
         Some(area::Wall::Metal) => WallKind::Metal,
         Some(area::Wall::Wood) => WallKind::Wood,
         Some(area::Wall::Plaster) => WallKind::Plaster,
-        None => priors::wall(kind, lat, lon, c.x, c.y),
+        None => kind.default_wall(),
     };
     let shape = b.roof.shape.map_or(RoofShape::Auto, roof_shape);
     let rise_m = match (b.eaves_m, b.ridge_m) {
@@ -282,7 +284,7 @@ fn building(b: &area::Building, lat: f64, lon: f64) -> Building {
         Some(RoofMaterial::ClayTile) => (true, false),
         Some(RoofMaterial::Metal) => (false, true),
         Some(RoofMaterial::Other) => (false, false),
-        None => (shape != RoofShape::Flat && priors::clay_tile(wall, lat, lon, c.x, c.y), false),
+        None => (false, false),
     };
     let source = if shape == RoofShape::Auto && b.roof_faces.is_empty() { Source::Generated } else { Source::Observed };
     let mut out = Building {
@@ -481,25 +483,5 @@ fn category(c: area::Category) -> StoreCategory {
         C::Bank => StoreCategory::Bank,
         C::Fuel => StoreCategory::Fuel,
         C::Other => StoreCategory::Other,
-    }
-}
-
-fn local_materials(m: &mut MapData, a: &Area, ids: &[(String, u32)]) {
-    let sources: Vec<_> = a.buildings.iter().chain(a.properties.iter().flat_map(|p| &p.buildings)).collect();
-    let observed: Vec<_> = sources.iter().filter(|b| b.wall.is_some() && !b.kind.is_outbuilding()).filter_map(|b| {
-        ids.iter().find(|(id, _)| id == &b.id).map(|(_, i)| (b.kind, area::geom::centroid(&b.footprint), m.buildings[*i as usize].wall))
-    }).collect();
-    for b in sources.iter().filter(|b| b.wall.is_none() && !b.kind.is_outbuilding()) {
-        let p = area::geom::centroid(&b.footprint);
-        let nearby: Vec<_> = observed.iter().filter(|(kind, q, _)| *kind == b.kind && (p.x - q.x).hypot(p.y - q.y) < 100.0).collect();
-        if nearby.len() < 3 { continue; }
-        let Some(wall) = nearby.iter().map(|(_, _, w)| *w).find(|w| nearby.iter().filter(|(_, _, other)| w == other).count() * 4 >= nearby.len() * 3) else { continue; };
-        if let Some((_, i)) = ids.iter().find(|(id, _)| id == &b.id) {
-            let target = &mut m.buildings[*i as usize];
-            target.wall = wall;
-            if b.roof.material.is_none() && target.roof.shape != RoofShape::Flat {
-                target.roof.clay_tile = priors::clay_tile(wall, a.place.lat, a.place.lon, p.x, p.y);
-            }
-        }
     }
 }

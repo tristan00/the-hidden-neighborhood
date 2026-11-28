@@ -2,7 +2,7 @@ use sim::map::{dist_seg, dist_to_boundary, dist_to_way, point_in_polygon, signed
 
 pub fn add_steps(m: &mut MapData) -> usize {
     let mut added = Vec::new();
-    for (yi, deck) in m.yard_objects.iter().enumerate().filter(|(_, y)| y.kind == YardKind::Deck && y.height_m > 0.2) {
+    for (yi, deck) in m.yard_objects.iter().enumerate().filter(|(_, y)| matches!(y.kind, YardKind::Deck | YardKind::Porch) && y.height_m > 0.2) {
         let top = m.yard_base(&deck.outline) + deck.height_m;
         if m.yard_objects.iter().chain(&added).any(|y: &YardObject| y.kind == YardKind::Steps && y.outline.iter().skip(2).all(|p| dist_to_boundary(&deck.outline, *p) < 0.2)) { continue; }
         let centre = Vec2::new(deck.outline.iter().map(|p| p.x).sum::<f32>() / deck.outline.len() as f32, deck.outline.iter().map(|p| p.y).sum::<f32>() / deck.outline.len() as f32);

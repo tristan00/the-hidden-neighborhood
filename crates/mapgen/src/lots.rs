@@ -9,10 +9,10 @@ fn homes(m: &MapData) -> Vec<usize> {
     (0..m.buildings.len()).filter(|&i| matches!(m.buildings[i].kind, BuildingKind::House | BuildingKind::Terrace)).collect()
 }
 
-pub fn front_boundaries_with(m: &mut MapData, seed: u64, evidence: Option<&crate::import::Evidence>) -> usize {
+pub fn front_boundaries_with(m: &mut MapData, seed: u64, evidence: Option<&crate::import::Evidence>, walled: bool) -> usize {
     if evidence.is_some_and(|e| e.dense) { return 0; }
     let mut rng = Rng::new(seed ^ SALT);
-    let region = m.region.clone();
+    let cc = crate::priors::country(m.lat_lon.0, m.lat_lon.1, &m.country);
     let mut added = Vec::new();
     for &i in &homes(m) {
         let b = &m.buildings[i];
@@ -20,14 +20,9 @@ pub fn front_boundaries_with(m: &mut MapData, seed: u64, evidence: Option<&crate
         let Some(li) = m.lots.iter().position(|l| l.residential && point_in_polygon(d.step_centre(), &l.outline)) else { continue };
         let lot = &m.lots[li];
         let roll = rng.unit_f32();
-        let pick = rng.unit_f32();
-        let regional = match region.as_str() {
-            "uk_ireland" if roll < 0.75 => Some(if pick < 0.8 { (FenceMaterial::Brick, 0.8) } else { (FenceMaterial::Hedge, 1.0) }),
-            "europe_central" if roll < 0.55 => Some(if pick < 0.5 { (FenceMaterial::Metal, 1.2) } else { (FenceMaterial::Stone, 1.0) }),
-            "au_east" | "au_south" | "nz" if roll < 0.4 => Some((FenceMaterial::Brick, 0.9)),
-            "na_east" | "na_west" if roll < 0.08 => Some((FenceMaterial::Wood, 1.0)),
-            _ => None,
-        };
+        let year = b.year.unwrap_or(lot.year_built);
+        let historic = (1..1919).contains(&year) || year == 0 && b.kind == BuildingKind::Terrace;
+        let regional = crate::priors::front(&cc, walled, b.kind == BuildingKind::Terrace, historic, roll as f64);
         let Some((mat, h)) = regional else { continue };
         let o = &lot.outline;
         let ray = |t: f32| Vec2::new(d.at.x + d.out.x * t, d.at.y + d.out.y * t);
@@ -54,10 +49,7 @@ pub fn front_boundaries_with(m: &mut MapData, seed: u64, evidence: Option<&crate
         let gate = ray(t);
         let sg = ((gate.x - a.x) * (c.x - a.x) + (gate.y - a.y) * (c.y - a.y)) / len;
         let lerp = |s: f32| Vec2::new(a.x + (c.x - a.x) * s / len, a.y + (c.y - a.y) * s / len);
-        let over_drive = (0..=(len / 0.5) as usize).any(|k| {
-            let p = lerp(k as f32 * 0.5);
-            m.yard_objects.iter().any(|y| y.kind == sim::map::YardKind::Driveway && point_in_polygon(p, &y.outline))
-        });
+        let drive = |s: f32| m.yard_objects.iter().any(|y| y.kind == sim::map::YardKind::Driveway && (point_in_polygon(lerp(s), &y.outline) || sim::map::dist_to_boundary(&y.outline, lerp(s)) < 0.3));
         let through = (0..=(len / 0.25) as usize).any(|k| {
             let p = lerp(k as f32 * 0.25);
             m.buildings.iter().any(|b| point_in_polygon(p, &b.footprint) || sim::map::dist_to_boundary(&b.footprint, p) < 0.1)
@@ -70,11 +62,27 @@ pub fn front_boundaries_with(m: &mut MapData, seed: u64, evidence: Option<&crate
             continue;
         }
         let already = m.fences.iter().chain(added.iter().map(|(f, _)| f)).any(|f: &Fence| f.points.windows(2).any(|w| sim::map::dist_seg(lerp(len * 0.5), w[0], w[1]) < 0.3));
-        if over_drive || already || sg < 0.7 || sg > len - 0.7 {
+        if already {
             continue;
         }
         let shut = rng.unit_f32() < 0.6 && mat != FenceMaterial::Hedge;
-        added.push((Fence::of(vec![a, c], h, mat), (sg - 0.55, sg + 0.55, shut)));
+        let steps = (len / 0.25).ceil() as usize;
+        let mut start: Option<f32> = None;
+        for k in 0..=steps {
+            let s = len * k as f32 / steps as f32;
+            match (k < steps && !drive(s), start) {
+                (true, None) => start = Some(s),
+                (false, Some(s0)) if s - s0 >= 1.5 => {
+                    let covers = (s0..s).contains(&sg);
+                    if !covers || (sg - 0.7 >= s0 && sg + 0.7 <= s) {
+                        added.push((Fence::of(vec![lerp(s0), lerp(s)], h, mat), covers.then_some((sg - s0 - 0.55, sg - s0 + 0.55, shut))));
+                    }
+                    start = None;
+                }
+                (false, _) => start = None,
+                _ => {}
+            }
+        }
     }
     let n = added.len();
     for (f, _) in &added {
@@ -87,11 +95,12 @@ pub fn front_boundaries_with(m: &mut MapData, seed: u64, evidence: Option<&crate
             }
         }
     }
-    for (f, (g0, g1, shut)) in added {
-        let fi = m.fences.len() as u32;
-        let (top, kind) = if shut { (GATE_GAP_CM, sim::map::OpeningKind::Gate) } else { (f.height * 100.0, sim::map::OpeningKind::Gate) };
+    for (f, gate) in added {
+        if let Some((g0, g1, shut)) = gate {
+            let top = if shut { GATE_GAP_CM } else { f.height * 100.0 };
+            m.openings.push(sim::map::Opening { source: sim::map::Source::Generated, fence: m.fences.len() as u32, s0: g0, s1: g1, bottom_cm: 0.0, top_cm: top, kind: sim::map::OpeningKind::Gate });
+        }
         m.fences.push(f);
-        m.openings.push(sim::map::Opening { source: sim::map::Source::Generated, fence: fi, s0: g0, s1: g1, bottom_cm: 0.0, top_cm: top, kind });
     }
     n
 }

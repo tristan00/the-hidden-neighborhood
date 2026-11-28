@@ -55,9 +55,7 @@ pub fn gamify_area(a: &area::Area, seed: u64) -> Result<MapData, Error> {
     let import::Imported { mut map, evidence, crowns } = import::import(a, walled);
     let envelopes: Vec<Vec<Vec2>> = map.buildings.iter().map(|b| b.footprint.clone()).chain(map.areas.iter().filter(|a| a.kind == sim::map::AreaKind::Water).map(|a| a.polygon.clone())).collect();
     let origins: Vec<(Vec2, Source)> = crowns.iter().map(|&(p, _, _)| (p, Source::Observed)).collect();
-    if a.known.elevation.is_none() {
-        porches::add_porches(&mut map, seed);
-    }
+    porches::add_porches(&mut map, seed);
     lots::alley_aprons(&mut map);
     lots::street_drives(&mut map);
     lots::connect_drives(&mut map);
@@ -77,7 +75,7 @@ pub fn gamify_area(a: &area::Area, seed: u64) -> Result<MapData, Error> {
     fill::open_driveways(&mut map);
     fill::cut_fences_in_buildings(&mut map);
     fill::cut_fences_on_carriageways(&mut map);
-    lots::front_boundaries_with(&mut map, seed, Some(&evidence));
+    lots::front_boundaries_with(&mut map, seed, Some(&evidence), walled);
     fill::add_measured_sides(&mut map, &evidence, walled);
     let before: Vec<Vec<Vec2>> = map.buildings.iter().map(|b| b.footprint.clone()).collect();
     passages::open_passages(&mut map, &envelopes);
@@ -85,6 +83,7 @@ pub fn gamify_area(a: &area::Area, seed: u64) -> Result<MapData, Error> {
     fill::heal_fences(&mut map, &before);
     fill::continue_lot_line_fences(&mut map);
     fill::join_fence_ends(&mut map);
+    priors::dress_fences(&mut map);
     stores::set_store_entrances(&mut map);
     stores::add_dumpsters(&mut map);
     roof_completion::complete(&mut map);
@@ -97,6 +96,7 @@ pub fn gamify_area(a: &area::Area, seed: u64) -> Result<MapData, Error> {
             t.genus = t.genus.or(observed.genus);
         }
     }
+    priors::evergreens(&mut map);
     let (palm_street, palm_yard) = lots::palm_share_at(lat, lon);
     lots::make_palms(&mut map, palm_street, palm_yard);
     bays::add_bays(&mut map, seed);

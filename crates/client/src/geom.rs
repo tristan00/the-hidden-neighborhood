@@ -381,8 +381,11 @@ impl Geo {
 
     pub fn joint(&mut self, q: MapVec2, width: f32, y: f32) {
         let c = to_bevy(q, y);
-        let (x, z) = (Vec3::X * width * 0.5, Vec3::Z * width * 0.5);
-        self.quad(c - x - z, c + x - z, c + x + z, c - x + z, Vec3::Y);
+        let n = ((width * 2.0).ceil() as usize).clamp(8, 32);
+        let at = |k: usize| { let a = k as f32 / n as f32 * std::f32::consts::TAU; c + Vec3::new(a.cos(), 0.0, a.sin()) * width * 0.5 };
+        for k in 0..n {
+            self.tri(c, at(k), at(k + 1), Vec3::Y);
+        }
     }
 
     /// A smooth closed tube through `rings`, each a cross-section around its centre. The ring's x axis is

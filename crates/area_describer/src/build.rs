@@ -692,6 +692,9 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
         }
         let closed = w.geom.first() == w.geom.last() && w.geom.len() >= 4;
         if let Some(width) = waterway_width(&w.tags) {
+            let pts: Vec<Vec2> = line.iter().map(|&p| v2(p)).collect();
+            let clear = m.buildings.iter().flat_map(|b| b.footprint.iter()).map(|p| area::geom::dist_to_line(*p, &pts) as f64).fold(f64::MAX, f64::min);
+            let width = if tag(&w.tags, "width").is_none() { width.min((2.0 * (clear - 3.0)).max(2.5)) } else { width };
             for quad in buffer_line(&line, width) {
                 let c = clip_polygon(&quad, proj.size);
                 if c.len() >= 3 {

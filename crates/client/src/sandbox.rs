@@ -41,6 +41,49 @@ pub struct SandboxMap(pub MapData);
 pub struct SandboxCourse(pub Course);
 
 #[derive(Resource)]
+pub struct SandboxTown(pub sim::humans::TownPlan);
+
+fn when(day_of_year: u16, hour: f32) -> String {
+    let mut day = day_of_year.clamp(1, 365) as u32;
+    let mut month = 1;
+    for len in [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] {
+        if day <= len {
+            break;
+        }
+        day -= len;
+        month += 1;
+    }
+    let minutes = (hour * 60.0).round() as u32 % (24 * 60);
+    format!("2023-{month:02}-{day:02}T{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+fn spawn_town(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, registry: Res<ModelRegistry>, town: Option<Res<SandboxTown>>, map: Res<SandboxMap>, settings: Res<Settings>) {
+    let Some(town) = town else { return };
+    let away = |p: MapVec2, r: f32| settings.fixed_camera.is_none_or(|(x, y, _)| (p.x - x).hypot(p.y - y) > r);
+    let mut g = crate::geom::Geo::default();
+    for c in &town.0.cars {
+        if let sim::humans::Parking::Driveway { pos, heading } | sim::humans::Parking::Street { pos, heading } = c.parking.clone() {
+            let kerbside = |w: &sim::map::Way| (sim::map::dist_to_way(pos, w) - (w.width - c.width_m) * 0.5).abs() < 0.9;
+            if !away(pos, c.length_m * 0.5 + 6.0) || matches!(c.parking, sim::humans::Parking::Street { .. }) && !map.0.roads.iter().any(kerbside) {
+                continue;
+            }
+            let start = g.mark();
+            crate::world_mesh::car(&mut g, pos, heading, c.length_m, c.width_m, c.look);
+            g.translate_from(start, map.0.ground_height(pos));
+        }
+    }
+    let lit = mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.6, ..default() });
+    commands.spawn((Mesh3d(meshes.add(g.into_mesh())), MeshMaterial3d(lit)));
+    let mut outside = 0;
+    for r in town.0.residents.iter().filter(|r| r.start_inside.is_none() && !map.0.is_blocked(r.start_pos) && away(r.start_pos, 6.0) && !map.0.roads.iter().any(|w| sim::map::dist_to_way(r.start_pos, w) < w.width * 0.5)) {
+        let at = Transform::from_translation(to_bevy(r.start_pos, map.0.walking_height(r.start_pos))).with_rotation(Quat::from_rotation_y((-r.start_facing.x).atan2(r.start_facing.y)));
+        let mut cx = SpawnCx { commands: &mut commands, meshes: &mut meshes, mats: &mut mats };
+        outside += usize::from(registry.spawn(&mut cx, &models::person_model_id(r.look, r.age, r.height_m), r.height_m, at, &r.name).is_some());
+    }
+    println!("sandbox: phase 2: {} residents ({outside} outdoors), {} cars", town.0.residents.len(), town.0.cars.len());
+}
+
+#[derive(Resource)]
 pub struct PresetDriver(pub Option<Driver>);
 
 #[derive(Resource)]
@@ -255,17 +298,27 @@ pub fn run(mut settings: Settings) -> ExitCode {
     let built = match settings.bbox {
         Some(b) => {
             println!("sandbox: bbox {:.6},{:.6},{:.6},{:.6}", b.0, b.1, b.2, b.3);
-            place::in_box(b, mapgen::DEFAULT_SEED)
+            place::box_square(b).and_then(|k| place::at(k.lat, k.lon, k.size_m, mapgen::DEFAULT_SEED).map(|(m, a)| (m, Some((k, a)))))
         }
-        None => place::load_sized(&settings.map, mapgen::DEFAULT_SEED, settings.size as f64),
+        None => place::load_sized(&settings.map, mapgen::DEFAULT_SEED, settings.size as f64).map(|m| (m, None)),
     };
-    let mut map = match built {
+    let (mut map, area) = match built {
         Ok(m) => m,
         Err(e) => {
             eprintln!("urban_life: sandbox map: {e}");
             return ExitCode::FAILURE;
         }
     };
+    let town = area.and_then(|(k, a)| {
+        let spec = place::PlanSpec { when: when(settings.day_of_year, settings.hour.unwrap_or(crate::lighting::DEFAULT_HOUR)), residents: None, stage: "life".into(), days: 1 };
+        match place::plan(&mut map, k.lat, k.lon, mapgen::surveyed_lots(&a), &spec, settings.seed) {
+            Ok(g) => Some(g.plan),
+            Err(e) => {
+                println!("sandbox: no phase 2: {e}");
+                None
+            }
+        }
+    });
     let probing = settings.script.as_deref() == Some("probe");
     let routing = matches!(settings.script.as_deref(), Some("route" | "explore"));
     let course_script = settings.script.is_some() && !probing && !routing;
@@ -304,6 +357,9 @@ pub fn run(mut settings: Settings) -> ExitCode {
     }
     let mut app = App::new();
     app.add_plugins(crate::screen::plugins("Urban Life - sandbox", &settings));
+    if let Some(t) = town {
+        app.insert_resource(SandboxTown(t));
+    }
     let style = settings.style.clone();
     configure(&mut app, map, settings);
     if let Some(c) = course {
@@ -322,7 +378,12 @@ pub fn run(mut settings: Settings) -> ExitCode {
     }
 }
 
-pub(crate) fn configure(app: &mut App, map: MapData, settings: Settings) {
+pub(crate) fn configure(app: &mut App, mut map: MapData, settings: Settings) {
+    if let Some((x, y, _)) = settings.fixed_camera {
+        let cam = sim::map::Vec2::new(x, y);
+        map.yard_objects.retain(|o| if o.kind == sim::map::YardKind::Car { o.outline.iter().all(|p| (p.x - x).hypot(p.y - y) > 8.0) } else { o.source != sim::map::Source::Generated || !sim::map::point_in_polygon(cam, &o.outline) });
+        map.build_index();
+    }
     app.insert_resource(SandboxMap(map))
         .insert_resource(settings)
         .add_plugins((engine::EnginePlugin, crate::lighting::LightingPlugin, SandboxPlugin, crate::reach_view::ReachViewPlugin, crate::marks::MarksPlugin))
@@ -360,7 +421,7 @@ impl Plugin for SandboxPlugin {
             .init_resource::<crate::indoor::IndoorShown>()
             .init_resource::<BelowSurface>()
             .init_resource::<CameraAudit>()
-            .add_systems(Startup, spawn_world)
+            .add_systems(Startup, (spawn_world, spawn_town))
             .add_systems(
                 Update,
                 (

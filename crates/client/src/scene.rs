@@ -62,9 +62,12 @@ pub fn spawn_map(
     style: &Style,
     map: &MapData,
 ) {
-    crate::lighting::set_latitude(map.lat_lon.0);
+    crate::season::set_place(map);
     let world = world_mesh::build(map);
     let surface = surf.add(crate::surface::world_material(0.88));
+    let mut haze = crate::surface::world_material(0.95);
+    haze.base.alpha_mode = AlphaMode::Blend;
+    let haze = surf.add(haze);
     let stats = SceneStats { draw_calls: world.mesh_count(), triangles: world.triangles() };
 
     let lit = ledger.make(mats, style, MatRole::Lit);
@@ -77,6 +80,9 @@ pub fn spawn_map(
     }
     commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(world.ground.into_mesh())), MeshMaterial3d(surface.clone())));
     for layers in world.chunks.into_values() {
+        if !layers.haze.is_empty() {
+            commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(layers.haze.into_mesh())), MeshMaterial3d(haze.clone())));
+        }
         if !layers.glass.is_empty() {
             commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(layers.glass.into_mesh())), MeshMaterial3d(glass.clone())));
         }

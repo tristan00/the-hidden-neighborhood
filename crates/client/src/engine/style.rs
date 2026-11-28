@@ -35,9 +35,6 @@ pub struct Palette {
     pub map_tint: Color,
     pub creature_tint: Color,
     pub water_tint: Color,
-    pub sky_mix: Color,
-    pub sky_amount: f32,
-    pub sky_zenith: Color,
 }
 
 #[derive(Clone, Debug)]
@@ -165,9 +162,6 @@ impl Style {
                 map_tint: NEUTRAL,
                 creature_tint: NEUTRAL,
                 water_tint: NEUTRAL,
-                sky_mix: NEUTRAL,
-                sky_amount: 0.0,
-                sky_zenith: lin(0.38, 0.38, 0.38),
             },
             materials: MaterialParams {
                 map_roughness: 0.92,
@@ -383,16 +377,5 @@ pub fn styled_sky(mut s: crate::lighting::Sky, style: &Style) -> crate::lighting
     s.light_colour = mul(s.light_colour, style.lighting.sun_tint);
     s.ambient_colour = mul(s.ambient_colour, style.lighting.ambient_tint);
     s.fog_visibility *= style.lighting.fog_scale;
-    let t = style.palette.sky_amount;
-    if t > 0.0 {
-        let k = mul(s.clear, style.palette.sky_mix).to_linear();
-        let c = s.clear.to_linear();
-        s.clear = Color::LinearRgba(LinearRgba::new(
-            c.red + (k.red - c.red) * t,
-            c.green + (k.green - c.green) * t,
-            c.blue + (k.blue - c.blue) * t,
-            1.0,
-        ));
-    }
     s
 }

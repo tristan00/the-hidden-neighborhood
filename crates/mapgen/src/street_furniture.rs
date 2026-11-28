@@ -256,7 +256,16 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) {
         }
     }
 
-    if (na || au) && (median_year == 0 || median_year < 1975) {
+    let count = |k: &[BuildingKind]| m.buildings.iter().filter(|b| k.contains(&b.kind)).count();
+    let (houses, attached) = (count(&[BuildingKind::House]), count(&[BuildingKind::Terrace, BuildingKind::Apartments]));
+    let attached_share = attached as f32 / (houses + attached).max(1) as f32;
+    let poles = match region.as_str() {
+        _ if na || au => (median_year == 0 || median_year < 1975) && attached_share < 0.4,
+        "europe_central" => m.country == "FR" && houses >= 15 && attached_share < 0.25,
+        "uk_ireland" => houses > 0 && crate::priors::rural(m),
+        _ => false,
+    };
+    if poles {
         let way_len = |ws: &[Way]| ws.iter().map(|w| w.points.windows(2).map(|s| dist(s[0], s[1])).sum::<f32>()).sum::<f32>();
         let alley_share = way_len(&m.alleys) / way_len(&m.roads).max(1.0);
         let mut lines: Vec<Way> = m.alleys.clone();
@@ -264,7 +273,7 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) {
             lines.extend(m.roads.iter().filter(|w| w.width <= 12.0 && !w.service).cloned());
         }
         for w in &lines {
-            let side = if rng.unit_f32() < 0.5 { 1.0 } else { -1.0 };
+            let side = if w.name.as_deref().map_or(rng.unit_f32() < 0.5, |n| n.len() % 2 == 0) { 1.0 } else { -1.0 };
             let mut carry = rng.unit_f32() * 20.0;
             for seg in 0..w.points.len().saturating_sub(1) {
                 let len = dist(w.points[seg], w.points[seg + 1]);
