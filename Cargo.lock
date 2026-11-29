@@ -3758,6 +3758,7 @@ dependencies = [
  "area_describer",
  "mapgen",
  "place",
+ "serde_json",
  "sim",
 ]
 

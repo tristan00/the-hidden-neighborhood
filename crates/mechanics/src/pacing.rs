@@ -10,7 +10,6 @@ const PACING_DATA: &str = include_str!("../../../assets/data/pacing.ron");
 pub struct Pacing {
     pub start_hunger: f32,
     pub start_thirst: f32,
-    pub first_contact_day: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,19 +46,16 @@ impl Pacing {
         let root = ron::parse(text).map_err(PacingError::Parse)?;
         let Some(fields) = root.fields() else { return Err(PacingError::Invalid("expected Pacing(..)".into())) };
         for (k, _) in fields {
-            if !["start_hunger", "start_thirst", "first_contact_day"].contains(&k.as_str()) {
+            if !["start_hunger", "start_thirst"].contains(&k.as_str()) {
                 return Err(PacingError::Invalid(format!("unknown field '{k}'")));
             }
         }
-        let (h, t, d) = (num(&root, "start_hunger")?, num(&root, "start_thirst")?, num(&root, "first_contact_day")?);
+        let (h, t) = (num(&root, "start_hunger")?, num(&root, "start_thirst")?);
         for (name, v) in [("start_hunger", h), ("start_thirst", t)] {
             if !(0.0..=0.6).contains(&v) {
                 return Err(PacingError::Invalid(format!("{name} must be in 0.0..=0.6, got {v}")));
             }
         }
-        if d.fract() != 0.0 || !(1.0..=15.0).contains(&d) {
-            return Err(PacingError::Invalid(format!("first_contact_day must be a whole number in 1..=15, got {d}")));
-        }
-        Ok(Pacing { start_hunger: h as f32, start_thirst: t as f32, first_contact_day: d as u32 })
+        Ok(Pacing { start_hunger: h as f32, start_thirst: t as f32 })
     }
 }

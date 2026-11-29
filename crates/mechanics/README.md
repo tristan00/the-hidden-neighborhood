@@ -1,266 +1,267 @@
 # mechanics
 
-The middle level: where actions are combined into tasks and game rules, and run on real places. It wraps the
-low-level `sim::Sim` in a `Play`. Every body still moves by the sim's body rules, and every person still carries out
-the map generation's plan. Here are the things that combine those primitives:
-- the player's survival and dens;
-- the crew and the squad, and the calls that steer them;
-- schemes and loot, sabotage, tricks;
-- the scripted tasks that check it all on set locations (`tasks`).
+The game rules. `Play` wraps the low-level `sim::Sim`: every body still moves by the sim's body rules and every
+person still carries out the map generation's plan. This crate adds the animals, their squads and everything the
+player can do. `Game` wraps a `Play` with queued actions, navigation and saves; the 3D client and the JSON API
+both drive a `Game`, so they share all rules and validation.
 
-The game (`crates/client`), when there is one, adds meaning on top.
+## The game in one page
+
+* You are one wild animal, spawned at night on public ground somewhere random, in no squad.
+* **Survive**: hunger, thirst, fatigue, warmth, health and ailments (`survival.rs`). Eat and drink at sources,
+  rest in a shelter. Capture, or collapse, means waking days later in the rubbish, hurt; a badly hurt animal
+  that is captured again, starves or is mauled dies, and that ends the game.
+* **Squads** (`squad.rs`): 3 to 8 per map, each one species, 4 to 6 animals, with a headquarters on public ground
+  beside a shelter its species uses. A few loners belong to nobody. Stand at a headquarters and join; any species
+  may join any squad.
+* **Initiatives**: food, intelligence, resource, sabotage, territory, diplomacy. Every squad runs food; the
+  rest come in an order that differs per squad, one more for each member beyond the first. Each has one leader, a
+  quota of open tasks and the animals allocated to it.
+* **Tasks**: one animal, one place, one objective. Taken and handed in at headquarters.
+* **Operations** (`ops.rs`, `assets/data/operations.ron`): several animals with roles (raider, lookout, carrier,
+  distraction) and one or more sequenced steps, aimed at a place a rival holds or at one target kind
+  (`ops::Target`): a household thing (trash can, barbecue, pet bowl, compost heap, dumpster, raised bed, garden
+  furniture, washing line; the street bins, compost and dumpsters no household owns count too), a deck or a
+  bench. The six-animal catering delivery is laid out on a deck. Animals with a role stay at their post until
+  the haul starts.
+* **Standing**: cred, experience per initiative, skills and attributes (`profile.rs`), the same for every animal.
+  20 cred and 3 finished jobs in a domain let you lead its operations; 40 cred and 6 jobs let you take an
+  initiative from a leader with less cred; 70 cred and at least the leader's let you take the squad.
+* **Territory** (`territory.rs`), **diplomacy** (`diplomacy.rs`), **combat** (`combat.rs`), **human attention**
+  (`awareness.rs`) and **rewilding** (`sabotage.rs`) are described below.
+* Time is one to one with real time (20 ticks a second). It freezes in a claimed den, at your headquarters and in
+  the squad menu; waiting or sleeping through the day advances it.
 
 ## Play (`lib.rs`)
 
 ```rust
 let mut play = Play::new(SimConfig { seed, species }, map, plan)?;
+play.check(&Command::Join)?;
 let hash = play.step(&[Command::Move { x: 1000, y: 0, gait: Gait::Run }, Command::Interact])?;
-let (w, crew, events) = (play.world(), &play.modules.crew, play.journal());
 ```
 
-* `Play::new` builds the `Sim` and the mechanics state: the crew, calls, loot, sabotage and survival sources.
-  Hunger and thirst start at the `pacing.ron` values. `Play::with_tuning` takes other tuning; logs do not record
-  tuning.
-* Accessors: `sim`, `world` (the sim's world), `modules` (the state below), `journal` (every event, the sim's
-  included), `rules`, `is_over`, `map`, `map_hash`, `plan_hash`, `seed`, `tick`, `state_hash`.
-  `recruit_squad_mate(species, name, at)` stages a squad mate for a dev level or a task.
-* `Shared` is the sim's shared state plus this level's journal: the modules take `&mut Shared` and push their
-  events. The sim's own defence-incident calls write to the sim's journal, which `Play` merges after each step.
-* Hard rules, as in the sim: real time, seeded `Rng`s only (crew, calls and loot each own one, seeded from the run
-  seed xor a constant), ordered collections, every state field hashed. `state_hash` combines the sim's hash, the
-  journal length and every module's state.
+* `check` is the one validation every command passes, in the client, the API and `step`.
+* A tick takes any number of movement commands the sim accepts, one `Interact`, one `Call` and one other action.
+* Hard rules, as in the sim: seeded `Rng`s only, ordered collections, every state field hashed. `state_hash`
+  covers the sim and every module.
 
 ### Commands (`command.rs`)
 
-The sim's commands (`Move`, `Jump`, `Eat`, `StopEating`, `Job`, `Knock`, `Chatter`, `SkipToActive`) pass straight
-through. This level adds:
+The words are the log format, the API's `act` vocabulary and what the client's menu sends.
 
-| Command | Meaning | Limits |
+| Words | Does | Needs |
 |---|---|---|
-| `Interact` | Eat or drink at the best source in reach | One per tick |
-| `Share`, `Promise` | Feed, or promise food to, the nearest crew animal | One each per tick |
-| `Call { kind, who, x_dm, y_dm, relay }` | A signal or a directed request; place in decimetres | One per tick; place inside the map; no `send-scheme` |
-| `AssignRole { who, role }` | Stage a role for the next pitch (`None` removes it) | The animal exists and is met |
-| `Pitch { template, target, escape, signal }` | Pitch a scheme to the animals gathered round | One per tick; template exists; places inside the map |
-| `SplitLoot { mode }` | Split the cache beside the player | One per tick |
-| `Sabotage { kind, household }` | A sabotage scheme at a home | One per tick; `SabotageState::check` |
-| `Takeover` | Start the final takeover | One per tick; `SabotageState::check_takeover` |
+| `move X Y GAIT`, `jump`, `eat T`, `stop_eating`, `job KIND T`, `knock T`, `chatter`, `skip` | the sim's own commands | |
+| `use` | eat or drink at a source; else eat what you carry or from the stash | hungry or thirsty |
+| `collect` | take a portion of food (or bedding, on a gather task) into your carry | room to carry |
+| `deposit` | hand in what you carry | at your headquarters |
+| `join`, `leave` | squad membership | at a headquarters to join |
+| `task ID`, `drop` | take or drop a task | at headquarters to take |
+| `join_op ID`, `lead_op ID` | take a role in, or the lead of, a planned operation | at headquarters; cred to lead |
+| `role WHO ROLE\|-`, `start_op`, `delegate WHO`, `invite SQUAD`, `cancel_op ID` | run an operation you lead | |
+| `post_op TEMPLATE X Y` | plan an operation near a point (decimetres) | you run its initiative |
+| `post DOMAIN X Y`, `assign TASK WHO`, `cancel TASK` | create, hand out and cancel tasks | you run the initiative |
+| `lead_initiative DOMAIN`, `relinquish`, `lead_squad` | claim or give up leadership | standing, at headquarters |
+| `quota DOMAIN N`, `allocate WHO DOMAIN`, `appoint DOMAIN WHO` | squad leader: create (N>0), prioritise or disband (N=0) initiatives, move manpower, appoint leaders | squad leader |
+| `call KIND WHO\|- X Y` | `warn`, `come`, `escape`; `follow`, `stay`, `decoy`, `attack`, `send-scout`, `send-forage` | authority over the animal |
+| `bite WHO`, `claw WHO` | attack an animal in reach | cooldown |
+| `feed WHO`, `recruit WHO` | share carried food; ask a loner to join | beside the animal |
+| `gift`, `propose alliance\|merge SQUAD` | diplomacy | at the other headquarters |
+| `sabotage KIND HOUSEHOLD` | wear a household down | in reach, unwatched |
 
 ### Step order (part of the determinism contract)
 
-1. Refuse every step once the run has ended (`RunOver`). Validate all commands.
-2. Survival turns the requested gait into the one the body allows, and scales the move by the ailment speed factor.
-3. `Interact`, `Share`, `Promise`, `Call`, then the scheme commands in the order given.
-4. `step_survival`. Then the player's knacks are set from the tricks known. Then `step_crew`, `step_calls`,
-   `step_schemes`, `step_loot`, `step_sabotage` (a won takeover ends the run) and `step_tricks`. All of these steer
-   their bodies through the sim's `Movers`.
+1. Refuse every step once the run has ended. Check all commands.
+2. Survival sets the gait the body allows; ailments and load scale the move. A loaded animal is louder.
+3. The action, then `use`, then the call.
+4. `step_survival`, knacks, `step_crew`, `step_calls`, `step_squads` (planning, NPC jobs, the player's task),
+   `step_ops`, `step_combat`, `step_sabotage` (and rewilding), `step_tricks`, `step_awareness`.
 5. `Sim::step`: the people, every body's move, the clock.
-6. Merge the sim's new events into the journal, then:
-   - a started meal counts towards the seeds eaten;
-   - a skipped day is slept (`SurvivalState::sleep`);
-   - food from a finished job lowers hunger;
-   - `resolve_captures`, `step_dens` and the season check.
+6. Merge the sim's events, sleep a skipped day, resolve captures, `step_dens`.
 
 ## Modules
 
-### Survival (`survival.rs`, `tuning.rs`; reads `tuning.ron`, `species.ron`)
+### Animals (`crew.rs`) and standing (`profile.rs`)
 
-* **Needs** run from 0 (fine) to 1 (worst), except warmth (1 warm, 0 freezing).
-  - Hunger and thirst rise at the tuned rate times the species multiplier, and slower while resting.
-  - Moving adds fatigue, and resting removes it (den quality counts).
-  - Warmth rises while resting in a den and falls otherwise.
-  - `ExposureWarning` fires at warmth 0.35, 0.15 and 0.
-* **Health** takes damage from starving, dehydration, cold, full fatigue, infection and poisoning. It heals only
-  while resting in a den with hunger and thirst low.
-* **Ailments**: limp, mange, infection, poisoning and starvation. Running needs stamina, fatigue below
-  `exhausted_at` and no limp; otherwise the gait drops to walk.
-* **Sources** come from the map: bins, dumpsters, fruit trees, takeaway, gardens, ponds, drains, pet bowls and
-  puddles. Stock regrows daily.
-* **Interact** uses a source within `reach_m`: the most needed one, then the nearest. A refusal journals
-  `UseFailed`. Eating makes noise, and dirty sources can poison.
-* **Sleep** is safe in a usable den. Outside one, each hour risks capture. It journals `Rested`.
-* **Capture** comes from a person's `PlayerCaught`, a chasing pet, being found asleep or pest control.
-  - Badly hurt, the animal dies.
-  - Otherwise it wakes days later in the nearest bin, weakened, and the neighbourhood's vigilance rises.
-* **The run ends** with death, the end of the season or a won takeover. `RunEnded` is journaled.
+* Each animal has a species, a home, hunger, health, a `Profile` and maybe a squad. Awake, it forages or wanders;
+  asleep, it goes home. It flees people and feared dogs. The player has the same `Profile`.
+* **Attributes** (strength, agility, senses, nerve) start at 0.3 to 0.7 and grow slowly with the skills that use
+  them. **Skills** (foraging, stealth, scouting, sabotage, hauling, leadership, fighting) grow with use.
+* What they change: carry capacity and load speed (strength, hauling), noise (stealth), watch time (scouting),
+  sabotage noise, operation heat (the leader's leadership), nerve under heat and in a fight, damage and dodging.
+* **Carry**: a species-set weight, one cargo kind at a time (food or bedding). A full load slows you by up to a
+  third and makes noise as you move.
+* **Movement**: NPC animals path on the people's walk grid. One that makes no progress for 8 seconds hops to its
+  next waypoint, or to its goal if that is within 25 m. This stands in for squeezing and climbing.
 
-### Dens (`dens.rs`)
+### Squads, tasks and leadership (`squad.rs`, `lead.rs`)
 
-* **Claiming**: a site (a building, prop or area offering a shelter the species uses) is claimed by standing still
-  100 ticks there or by sleeping there.
-* **Improvements**: nights of use add bedding, a hidden entrance, a second exit and a food stash. Each one raises
-  rest quality.
-* **Discovery**: evidence builds up for the nearest household. At 30 the den is discovered and an incident is
-  reported. It is cleared a day or two later.
-* **Territory** grows with the crew, the improvements and the days the den is held. `adopt_vacant` turns an
-  abandoned home into a den.
+* **Tasks**: forage (carry food from a source to the stash), observe (watch a household unnoticed; it becomes
+  scouted), sabotage (one act at a scouted household), gather (carry bedding home), watch (hold a lookout post),
+  claim (stand at a rival's food source), envoy (carry a gift of food to another squad), recruit (win a loner).
+* **Indoor tasks** (`indoors.rs`), worth double and given only to members with 10 cred. They are a chain:
+  observe a household from outside (it becomes scouted), survey it (get inside, see three rooms and leave
+  unseen; it becomes mapped), then either the larder (take food from its kitchen and bring it to the stash) or a
+  ransack (the ninth sabotage act, done from inside the kitchen; it wakes the house and completes when you are
+  out). They are only offered for homes your species can get into and out of through a real opening.
+* Scouting feeds the rest: sabotage tasks and household operations only target scouted households.
+* NPC leaders top their initiative up to its quota every minute and plan an operation every 15 minutes or so.
+  Tasks and planned operations expire at noon. NPC members take a task from their own initiative first.
+* **Stash**: food and bedding at headquarters. Members eat there; eating 2 kg more than you brought costs cred.
+  Bedding raises rest quality at headquarters, where every member may rest whatever its species.
+* **Rewards**: up to 3 cred and a job's experience per task (a fifth of that for one on the doorstep, half
+  again for one 75 m out), 4 per operation, 4 more to its leader; a blown operation costs 1.
+* **Relationships**: a bond between any two animals. Feeding raises it, attacking lowers it, a shared operation
+  raises it for everyone in it. A bond with the leader steadies an animal's nerve; a bond with a loner (and a
+  full stash, and cred) decides whether it lets itself be recruited.
+* **Daily review**: an NPC with 70 cred and 10 more than the leader takes the squad; an eligible NPC with 10
+  more cred takes an initiative. This applies to a squad or initiative the player leads too. A hungry member of a
+  squad with an empty stash deserts. New loners drift in at the map edge.
+* **Authority**: you may give orders to a squad mate you outrank, or to anyone in an operation you lead.
 
-### Crew, cred and trust (`crew.rs`; reads `species.ron`, `pacing.ron`)
+### Operations (`ops.rs`)
 
-* **The animals**: two of every species in the region, each with a home, a name, a personality and a hunger.
-  - Awake, they forage or wander near home; asleep, they go home.
-  - They flee people and feared dogs.
-* **Meeting**: from `first_contact_day`, close to an awake or sleeping animal.
-* **Cred** (0-100) sets the `CredTier`: stranger, newcomer (10), known (25), respected (50), pillar (75). **Trust**
-  is per animal, from 0 to 1. Every change is journaled with its cause.
-* **Sharing**: `Share` feeds a hungry, awake animal. A `Promise` is kept by sharing within 2 days. Broken
-  promises, neglect, captures and bad splits cost trust and cred.
+* A planned operation gathers at headquarters (`my_post` is headquarters until it starts). Its leader assigns
+  roles a species can fill and starts it; an NPC leader does so a minute after posting, once it is awake.
+  Everyone heads to a post; the time allowed grows with the distance.
+* Each step needs its role in place. Heat rises with people and dogs near the target, faster without a lookout,
+  slower with a distraction or a skilled leader. Animals bail when heat passes their nerve; heat 1 blows it.
+* When the lookout raises the alarm an NPC leader pulls out with what is done; a player leader decides (`escape`).
+* Carriers (or raiders) haul what they can carry home; the stash gets it. A player part carries its own share.
+* Sabotage operations wear the household down. Territory operations take a place a rival holds, and sour
+  relations with it as soon as work starts.
+* **Joint operations**: an allied squad's animals may take roles; the haul is split by head, and success raises
+  relations.
 
-### Calls (`calls.rs`)
+### Territory (`territory.rs`)
 
-The player only asks.
-* **Signals** (`warn`, `come`, `escape`) need newcomer and reach every awake animal within 25 m.
-* **Squad orders** (`follow`, `stay`, `decoy`) need only trust:
-  - a follower keeps 1.5 m from the caller;
-  - a stayer keeps watch, chirping and journaling `LookoutAlarm` when a person or dog comes within 12 m;
-  - a decoy calls until chased, then leads the chase to a refuge (`decoy_refuge`: a fence top or tree 12-20 m off,
-    clear of others), evades, climbs when the chaser is close, and lies low until nobody is after it.
-* **Directed requests** (`send-scout`, `send-forage`) need known and earshot. Relayed ones need respected and a
-  chain of trusted, awake animals.
-* **Hearing**: the delay is distance, reaction time and relay hops. An animal heeds with
-  `min(0.10 + 0.85 * trust, 0.95)` times its distraction, and at full trust it always heeds. Otherwise it mishears
-  or forgets.
-* Every outcome is journaled.
+* **Lookout posts**: one tall tree or lamp per 60 m cell, plus fully rewilded homes. A squad holds a post or a
+  food source by using it; holds lapse after 2 days.
+* **Influence** per 30 m cell: headquarters 3, outposts and held posts 2, held sources 1, each member present
+  0.5, fading with distance. The squad with most holds the cell; its margin over the next is its grip.
+* There are no borders. On ground a hostile squad holds, its awake animals confront intruders they notice.
+  Sneaking, stealth and squad mates near you shrink the distance at which they do.
 
-### Schemes and loot (`schemes.rs`, `loot.rs`; reads `schemes.ron`)
+### Diplomacy (`diplomacy.rs`)
 
-* **Pitch** needs:
-  - cred at least `min_cred`;
-  - a prop of the target kind near the point;
-  - a walkable escape route.
+* Relations between two squads run from -1 to 1 and drift to 0. Neighbours within 120 m sour slowly. Gifts,
+  joint operations, taken places, attacks and killings move them. At -0.3 a squad is hostile.
+* **Alliance**: relations 0.5 and at least half the other's strength. **Absorption**: an ally, relations 0.8,
+  1.5 times its strength; its animals, stash and holds join yours and its headquarters becomes an outpost.
+  Strength is members, plus stash over 5, plus cred over 100.
+* The player proposes at the other headquarters as squad leader. NPC squads with a diplomacy initiative propose
+  by the same terms each day, and never absorb a squad the player leads.
 
-  Animals within 25 m are asked for the roles and decide deterministically. A pitch needs a raider.
-* **Execution**: the animals reach their posts through calls. Heat rises with nearby people and dogs (less with a
-  lookout or a distraction in place), and stingers sound as it climbs.
-  - An animal leaves once heat passes its `bail_heat`, and heat 1.0 blows the scheme.
-  - Carriers haul to the escape route, where the haul is cached.
-  - Results change trust and cred and report incidents.
-* **Loot**: a cache is guarded while the player is within 10 m. Free animals may raid an unguarded one.
-  `SplitLoot` pays by role weight, times the mode: generous, fair or greedy.
+### Combat (`combat.rs`)
 
-### Sabotage and takeover (`sabotage.rs`, `sabotage/epilogue.rs`)
+* `bite` (slow, heavy, may leave a limp or infection) and `claw` (quick, light) reach 1.8 m. Damage scales with
+  relative mass, strength and fighting skill; agility dodges.
+* An attacked animal fights back or, once its health is below what its nerve bears, runs home. Squad mates within
+  15 m join in. NPCs spare an animal that flees or is nearly dead, so most fights end in a rout; death comes from
+  a heavy blow on a weakened animal.
+* Attacking another squad's animal sours relations; killing one sours them more; attacking a squad mate costs
+  cred. A dead NPC is gone for good. A mauled player dies like any other death: game over.
+* An operation leader's `attack` order sends a squad mate at the nearest outsider.
 
-Nothing here harms a person or pet.
-* **Tolerance**: each home starts at 100 plus 20 per `resolve` step above 1 (from the household's plan). Eight
-  schemes wear it down. They are refused while anyone of the household has noticed you, and they make noise.
-* **Moving out**: at tolerance 0 the household moves out with its pets, and the home becomes a den.
-* **Pushback**: sweeps and street meetings push back.
-* **Takeover** needs 1 or 2 homes left, and wins at 400. `epilogue` computes the rewilded map and the end-of-run
-  notes.
+### Human attention (`awareness.rs`)
 
-### Tricks (`tricks.rs`; reads `tricks.ron`)
+* **Awareness** per 40 m cell rises when people are alerted, find damage or add defences, whoever caused it, and
+  fades by a fifth a day. **Notoriety** per animal rises when it is seen or recorded and fades by a tenth a day.
+* Awareness where you stand plus half your notoriety is how sharp people are towards you.
+* At 0.5 a household fits a **camera**: animals near its door are recorded. At 0.6 notoriety people **search**
+  for you that day. At 0.8 a cell gets **animal control** by day: animals out in it are hurt and sent home, and
+  the player may be captured.
 
-* **Learning**: a trick is learned by doing (eating, drinking, sleeping, being spotted, lingering near a prop kind)
-  or by watching an awake crew animal. `TrickLearned` is journaled.
-* **Unlocking**: a trick only unlocks an `Interaction`, and other code asks `TricksState::can`.
-* **Knacks**: the unlocks the people react to become the sim's knacks for the player each tick:
-  - lift a lid, unhook a bungee, tip a weighted bin;
-  - dig under mesh (`DigUnder` or `DigGrubs`);
-  - freeze.
+### Indoors (`indoors.rs`)
 
-## Data files
+* A house is entered through its real openings (cat flap, open door or window, gaps and vents by body size); a
+  closed inner door stops anything that cannot fit under it. `SquadsState::ways` holds, per household, the rooms
+  the player's species can reach from outside through doors, worked out when you join a squad.
+* **Food stashes** (pantry 3 kg, feed sacks 2, kitchen bin 0.75, worktop and pet food 0.5; a fridge stays shut)
+  are taken with `collect` from 1.3 m, up to what you can carry; they refill each day.
+* **People at home** hear you: walking adds to their stir, running five times as much, sneaking nothing; three
+  times as fast when someone is up. At full stir, or when someone awake on your floor has a line of sight to you
+  within 8 m (through open doorways, never through a wall or a shut door), you are seen: the area's awareness and
+  your notoriety rise, a survey there fails, and you have 20 s to get out before you are caught (the usual
+  capture, which fails any indoor task). An empty house is safe, and so is a crawlspace, basement or attic: only
+  an animal on a lived-in storey is heard or seen.
+* A body cannot pass a house wall or a shut door by jumping at it; an animal gets in by walking through an
+  opening it fits or by climbing the wall to one within reach (`sim::motion::body`). A hop only catches a ledge
+  when the way to it is clear at the ledge's own height, and a body under a floor (in a crawlspace, under a
+  shed) cannot step up through it (`Interior::floors_at`).
 
-All are compiled in from `assets/data/`. Their loaders reject unknown and missing fields and name the record and
-field in every error.
+### Sabotage and rewilding (`sabotage.rs`)
 
-| File | Loader | Holds |
+* Each home has a tolerance; nine sabotage acts wear it down; sweeps and street meetings push back. At 0 the
+  household moves out with its pets and the home becomes a shelter. Nothing here harms a person or pet.
+* An empty home **rewilds** at 2, 5 and 8 days: its garden stock grows, then a fruiting patch and a puddle
+  appear, then the house becomes a lookout post and the area's awareness clears.
+* NPC squads sabotage a household at most once a day.
+
+### Survival, dens, calls, tricks
+
+Unchanged in substance: `survival.rs` (needs, ailments, sources, sleep, capture), `dens.rs` (claiming and
+improving a den, discovery by its household), `calls.rs` (signals and orders, the decoy), `tricks.rs` (unlocks
+learned by doing or watching).
+
+## Game (`game.rs`) and the JSON API (`api.rs`)
+
+`Game::start(GameSpec { place, size_m, seed, species, residents })` builds the level, puts the player on random
+public ground and records every step. `act(words)` queues a command after checking it. `goto X Y GAIT` walks
+an animal's route outdoors (`sim::motion::Paths`: half-metre cells, through fence gaps and openings the body
+fits, over fences it can climb, keeping a metre clear of drainpipes and trunks the body would otherwise mount
+and of every way into a building the animal fits);
+`goto X Y GAIT LEVEL` also takes the way in and the doors and stairs to a point inside a building
+(`sim::motion::indoors::route`, preferring low entries, coming at the entry square-on from 1.2 m out and
+leaving the same way). It reports `arrived` or `blocked`; `go DX DY GAIT`
+steers by hand and `stop` ends either.
+
+`serve [PORT]` (default 7878) and the client's `--api PORT` both speak one JSON object per line:
+
+| `cmd` | Fields | Returns |
 |---|---|---|
-| `tuning.ron` | `Tuning::load` | Season length, needs, per-species rates, sources, health, capture |
-| `pacing.ron` | `Pacing::load` | Starting hunger and thirst, `first_contact_day` |
-| `schemes.ron` | `schemes::load_templates` | Templates: target, loot, roles, work time, heat, cred, trust |
-| `tricks.ron` | `TrickDb::load` | Tricks, checked against `species.ron` |
+| `start` | `place`, `size`, `seed`, `species`, `residents` | the first observation (headless only) |
+| `load` | `name` | starts from a save on disk by replaying it (headless only) |
+| `reset`, `pause`, `resume` | | |
+| `act` | `do`: command words, or `goto`/`go`/`stop`/`rest` | an error if the rules refuse it |
+| `check` | `do` | whether it would be allowed, or why not |
+| `step` | `ticks`, `until: "arrived"` | new events, tick, nav state, `over` |
+| `observe` | | what the player can know: itself, objective, what is within 45 m, task, operation, and `indoors` (room, people home and awake, stir, time left once seen, stashes on this floor) |
+| `squad`, `territory`, `templates`, `events` (`since`) | | the squad menu, the influence map, operation kinds, the journal |
+| `save`, `restore` | `name` | a snapshot in memory and a replayable log on disk |
+| `debug` | | everything: all squads and animals, sources, targets, homes (with the ways in, rooms and stashes your species can reach), cameras, state hash |
+| `stage` | `do`: `teleport X Y`, `cred N`, `xp D N`, `need hunger V`, `relation A B V`, `skip HOURS`, `evict H`, ... | sets up a scenario; a staged game saves to memory only |
 
-## Action log and replay (`log.rs`, `replay.rs`)
+`replay SAVE` rebuilds a save from its log and checks every tick's hash.
 
-`Recorder::new(play)` wraps a `Play` at tick 0 and records each successful step. The text format:
+## Checks
 
-```text
-urban-life-log 2
-seed 42
-species raccoon
-map_hash 0123456789abcdef
-plan_hash 0123456789abcdef
-plan when=2026-05-16T19:00 residents=all stage=life days=7
-ticks 3
-c 0 move 1000 0 run
-c 1 call send-scout 7 1200 800 1
-c 2 skip
-h 00000000deadbeef      (one per tick)
-```
+* `python tools/scenarios.py` starts `serve` and plays 29 scenarios through the API: survival, walking, joining
+  and foraging, every task kind, the indoor tasks walked from headquarters (a larder raid, a survey by the cat
+  flap and one by an open window, a kitchen ransack, being caught), leading and joining operations (the
+  six-animal one, a dumpster dive on a map that has dumpsters, compost and bench), initiative and squad
+  leadership, alliance and absorption, a joint operation, hostile ground, combat, death, cameras and animal
+  control, rewilding, save and restore, and NPC squads left to themselves. `--attach --port N` runs them against
+  a running client; it stops with an error if the port is not answering.
+* `python tools/scenarios.py full_progression` plays one unstaged game from spawn to squad leader. On the test
+  map it finishes on seeds 3, 5 and 7 (107,460, 112,300 and 513,220 ticks). On seed 11 it becomes squad leader
+  unhurt but neither operation it leads comes off in 600,000 ticks: its rats lose their nerve and bail.
+* `cargo run -p mechanics --release --bin mechanics -- AREA.json...` (`tasks.rs`): stealth against the people's
+  senses, the mischief tasks, errands, sabotage, a player-led bin run, a trick.
+* `cargo run -p mechanics --release --bin reach -- AREA.json...`: every garden and house reached by some animal.
 
-The command words are `move X Y GAIT`, `jump`, `eat THING`, `stop_eating`, `job eat|dig|rummage|lift THING`,
-`knock THING`, `chatter`, `skip`, `use`, `share`, `promise`, `call KIND WHO|- X_DM Y_DM 0|1`, `role WHO ROLE|-`,
-`pitch TEMPLATE TX TY EX EY scatter|regroup`, `split generous|fair|greedy`,
-`sabotage lights|wiring|nest|fence|drain|delivery|noise|lawn HOUSEHOLD` and `takeover`.
+## Decisions made without asking
 
-* `replay::replay(&log, map, plan)` builds a fresh `Play`, checks the hashes, and stops at the first mismatch.
-* `cargo run -p mechanics --release --bin replay -- LOG [--map NAME]` rebuilds the level and replays the log.
-* `cargo run -p mechanics --release --bin soak -- [--preset NAME|all] [--days N] [--seed N] [--ticks N] [--twice]`
-  plays the headless season bot (`soak.rs`) on each preset, through commands only, and replays every run.
-  `--twice` also replays from a freshly built level: map build, bot and sim together.
-
-## Tasks on set locations (`tasks.rs`, `cargo run -p mechanics --release --bin mechanics -- AREA.json...`)
-
-This builds each place's level and plays the tasks through commands only. The levels are the garden stage at
-14:00, and the neighbourhood at 21:30 and at 17:50. The task scripts (`go`, `work`, `seed_raid`, `bin_raid`,
-`bed_dig`, `thing_raid`, `errand`, ...) are public, so new combinations are written here.
-
-* **Stealth**, measured against the gardener's senses: the time to be spotted by gait, by day and at night, behind
-  cover, on grass against paving, and a dog's nose.
-* **Mischief tasks**, each scored (done, spotted, caught, heard, food, seeds, mess, found, defences):
-  - a seed raid, sneaking and running;
-  - a decoy-assisted raid with a lookout (the decoy sent somewhere the gardener can see);
-  - a bin tipped against its lid lifted;
-  - a bed dug at dusk and found by the owners;
-  - a bbq grill and a pet bowl.
-
-  Every task must play differently.
-* **Errands**: scouting reports exactly the people near; foraging finds food where there is some.
-* **Sabotage** wears the household down, and the noise is heard.
-* **A trick**: the bungee stops a raccoon until it learns to unhook it.
-
-The exit code is 1 on a hard failure. `MECH_TRACE=1` traces the scripts.
-
-## Reach on real maps (`--bin reach`)
-
-`cargo run -p mechanics --release --bin reach -- AREA.json... [--seed N]` floods every roster individual's reach
-from the spawn. The hard check is that every garden and every house is reached by some individual.
-
-## The sandbox and dev levels (`crates/client`)
-
-```
-urban_life --sandbox --map NAME|latlon:LAT,LON [--size M] [--species ID] [--at X,Y] [--heading DEG]
-           [--hour H] [--cam third|first|free] [--cam-pitch DEG] [--cam-distance M] [--screenshot OUT.png] [--quit-after S]
-urban_life --dev-level PLACE [--script NAME]
-```
-
-* **The sandbox** drives one animal with the sim's controller. When a dev level is loaded, people and pets run in
-  a `Play` around it.
-* **Window**: fullscreen; F11 or Alt+Enter toggles. Scripted and screenshot runs open a 1600 x 900 window.
-* **Controls** (`pointer.rs`):
-
-  | input | does |
-  |---|---|
-  | mouse | look (the cursor is captured) |
-  | WASD, Shift, Ctrl or right button | move, run, sneak |
-  | Space or left button | jump |
-  | wheel | zoom; all the way in is first person |
-  | Esc | free the cursor: right-drag looks, left click on the ground or the map walks there (Shift: runs) |
-  | M | full map (`minimap.rs`; the corner minimap is always on) |
-  | Tab, 1-9 | switch animal |
-  | G | reach view |
-  | C or middle button, F | cycle the camera, free camera |
-  | F3 | detail overlay |
-  | F4 | mark |
-
-* **The follow camera** stays out of buildings (`drive::clear_camera`).
-* **Scripts**: `--script course`, `--script route --route "X,Y .."` and `--script explore`.
-* **Dev levels** (`devlevel.rs`) run the requirement scripts (sneak-behind, eat-front, decoy) on a real place
-  (`tools/check_client.ps1`).
-* **Marks** (`marks.rs`): F4 writes a block to `<data_dir>/marks/marks.md` with:
-  - the position, height and place;
-  - the surface and the nearest street;
-  - the lot, buildings, fences, yard objects and props around;
-  - a screenshot.
-
-  The position is logged each second to `trail.csv`. `mapgen probe AREA.json X,Y` explains a spot.
+* Headquarters stand on public ground next to the shelter, so a player on foot can always reach them.
+* `goto` plans on a grid built once per game; something that appears later (a parked car) is not on it, and
+  `goto` then sidesteps, replans and in the end reports `blocked`.
+* NPC bodies that cannot get through hop forward, as described above.
+* Indoor tasks need an entry you can also leave by (a hop or a climb up to it, and a way back up from the floor
+  inside): on the test map, of 29 homes, an opossum has 11, a raccoon 15 and a rat 16, mostly open windows; two
+  have a cat flap. The scenarios go in by a cat flap and by an open window.
+* The unattended agent does not take indoor tasks: it has no judgement about who is home.
+* A map only offers the operations it has targets for: a block of houses with no park has no bench, and only
+  shops and flats have dumpsters.
+* Leading the squad or an initiative can be lost to an NPC with more standing.
+* Saves on disk are the action log; loading replays it, which is slow for long games.
+* The player is one of the 11 mammals. Birds form squads but cannot be played: the sim has no flying player.

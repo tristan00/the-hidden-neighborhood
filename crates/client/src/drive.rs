@@ -39,7 +39,7 @@ impl Driver {
             }
             let dist = (d - radius - thick).max(0.02);
             let s = if pipe { Surface::Pipe { dist, radius } } else { Surface::Wall { dist } };
-            if best.as_ref().map_or(true, |b| dist < b.0) {
+            if best.as_ref().is_none_or(|b| dist < b.0) {
                 best = Some((dist, Vec2::new(dx / d, dy / d), s));
             }
         };
@@ -61,6 +61,7 @@ impl Driver {
 
 
 pub const CAM_MARGIN: f32 = 0.1;
+const PARTITION_M: f32 = 0.16;
 
 thread_local! {
     static OPEN: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
@@ -91,6 +92,13 @@ pub fn solids_over(w: &World3D, xy: Vec2) -> Vec<(f32, f32)> {
             _ => Vec::new(),
         };
         if !levels.is_empty() {
+            let it = w.interior(bi).expect("it has levels");
+            for (li, l) in it.levels.iter().enumerate() {
+                let doorway = it.passages.iter().any(|p| p.kind == sim::map::PassageKind::Doorway && (p.bottom_z - l.floor_z).abs() < 0.3 && sim::map::dist_seg(xy, p.a, p.b) < p.half_width_m);
+                if !doorway && it.walls.iter().any(|x| x.level as usize == li && sim::map::dist_seg(xy, x.a, x.b) < PARTITION_M) {
+                    out.push((l.floor_z, it.ceiling(b, l, xy)));
+                }
+            }
             let top = sim::map::roof_height(b, xy);
             let mut lo = f32::NEG_INFINITY;
             for (f, c) in &levels {
@@ -471,7 +479,7 @@ impl Script {
                 }
             }
             let leg = *self.legs.get(self.idx)?;
-            if self.announced != Some(self.idx) && self.legs.get(self.idx.wrapping_sub(1)).map_or(true, |p| p.stage != leg.stage) {
+            if self.announced != Some(self.idx) && self.legs.get(self.idx.wrapping_sub(1)).is_none_or(|p| p.stage != leg.stage) {
                 d.say(format!("script: {}", leg.stage));
             }
             self.announced = Some(self.idx);
@@ -479,7 +487,7 @@ impl Script {
             let (dx, dy) = (leg.to.x - here.x, leg.to.y - here.y);
             let dist = dx.hypot(dy);
             self.leg_time += dt;
-            let landed = self.jumped_at.map_or(false, |t| self.leg_time - t > 0.25 && d.body.mode == Mode::Ground);
+            let landed = self.jumped_at.is_some_and(|t| self.leg_time - t > 0.25 && d.body.mode == Mode::Ground);
             let arrived = leg.jump_within.is_none() && dist <= ARRIVE_M;
             let mut gave_up = self.leg_time >= leg.timeout_s || d.stalled >= GIVE_UP_S;
             if self.explore.is_some() {

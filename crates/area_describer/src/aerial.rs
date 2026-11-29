@@ -26,7 +26,7 @@ impl Aerial {
     }
     pub fn px(&self, x: f64, y: f64) -> Option<(usize, usize)> {
         let (c, r) = (x / self.size * self.w as f64, (1.0 - y / self.size) * self.h as f64);
-        (c >= 0.0 && r >= 0.0 && (c as usize) < self.w && (r as usize) < self.h).then(|| (c as usize, r as usize))
+        (c >= 0.0 && r >= 0.0 && (c as usize) < self.w && (r as usize) < self.h).then_some((c as usize, r as usize))
     }
     pub fn at(&self, c: usize, r: usize) -> Vec2 {
         Vec2::new(((c as f64 + 0.5) / self.w as f64 * self.size) as f32, ((1.0 - (r as f64 + 0.5) / self.h as f64) * self.size) as f32)
@@ -67,7 +67,7 @@ pub(crate) fn decode(bytes: &[u8], channels: usize) -> Result<(usize, usize, Vec
     };
     let out = match (have, channels) {
         (a, b) if a == b => px,
-        (3, 1) => px.chunks_exact(3).map(|p| p[0]).collect(),
+        (3, 1) => px.as_chunks::<3>().0.iter().map(|p| p[0]).collect(),
         (1, 3) => px.iter().flat_map(|&v| [v, v, v]).collect(),
         _ => unreachable!(),
     };
@@ -289,7 +289,7 @@ pub fn fetch_cached(bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Path) -> 
 }
 
 pub fn nodata_share(a: &Aerial) -> f64 {
-    a.rgb.chunks_exact(3).filter(|p| p[0] < 3 && p[1] < 3 && p[2] < 3).count() as f64 / (a.w * a.h).max(1) as f64
+    a.rgb.as_chunks::<3>().0.iter().filter(|p| p[0] < 3 && p[1] < 3 && p[2] < 3).count() as f64 / (a.w * a.h).max(1) as f64
 }
 
 fn overlay(base: &mut Aerial, top: &Aerial) {

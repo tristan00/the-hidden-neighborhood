@@ -62,7 +62,7 @@ fn spawn_town(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats
     let away = |p: MapVec2, r: f32| settings.fixed_camera.is_none_or(|(x, y, _)| (p.x - x).hypot(p.y - y) > r);
     let mut g = crate::geom::Geo::default();
     for c in &town.0.cars {
-        if let sim::humans::Parking::Driveway { pos, heading } | sim::humans::Parking::Street { pos, heading } = c.parking.clone() {
+        if let sim::humans::Parking::Driveway { pos, heading } | sim::humans::Parking::Street { pos, heading } = c.parking {
             let kerbside = |w: &sim::map::Way| (sim::map::dist_to_way(pos, w) - (w.width - c.width_m) * 0.5).abs() < 0.9;
             if !away(pos, c.length_m * 0.5 + 6.0) || matches!(c.parking, sim::humans::Parking::Street { .. }) && !map.0.roads.iter().any(kerbside) {
                 continue;
@@ -213,7 +213,7 @@ struct DebugOverlay;
 struct FreeCamBanner;
 
 #[derive(Component)]
-struct HudPanel;
+pub(crate) struct HudPanel;
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum HudLine {
@@ -753,8 +753,8 @@ fn facing(h: MapVec2) -> Quat {
     Quat::from_rotation_y((-h.x).atan2(h.y))
 }
 
-fn toggles(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, mut view: ResMut<SandboxView>) {
-    if keys.just_pressed(KeyCode::KeyF) {
+fn toggles(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, mut view: ResMut<SandboxView>, dev: Option<Res<crate::devlevel::DevWorld>>) {
+    if keys.just_pressed(KeyCode::KeyF) && !dev.is_some_and(|d| d.playing) {
         let m = if view.free_cam() { view.ground_mode } else { CamMode::Free };
         view.set_mode(m);
     }
@@ -794,19 +794,20 @@ pub fn drive_player(
     mut jump: Local<bool>,
     mut dev: Option<ResMut<crate::devlevel::DevWorld>>,
 ) {
-    if keys.just_pressed(KeyCode::Tab) {
+    let playing = dev.as_ref().is_some_and(|d| d.playing);
+    if keys.just_pressed(KeyCode::Tab) && !playing {
         let next = driver.next_member();
         driver.switch_to(next);
     }
     for (i, k) in ROSTER_KEYS.iter().enumerate() {
-        if keys.just_pressed(*k) {
+        if keys.just_pressed(*k) && !playing {
             driver.switch_to(i);
         }
     }
     if keys.just_pressed(KeyCode::Space) || (pointer.captured && mouse.just_pressed(MouseButton::Left)) {
         *jump = true;
     }
-    let scripted = script.as_ref().map_or(false, |s| !s.script.finished);
+    let scripted = script.as_ref().is_some_and(|s| !s.script.finished);
     let axis = |pos: KeyCode, neg: KeyCode| keys.pressed(pos) as i32 as f32 - keys.pressed(neg) as i32 as f32;
     let (fwd, side) = if view.free_cam() { (0.0, 0.0) } else { (axis(KeyCode::KeyW, KeyCode::KeyS), axis(KeyCode::KeyD, KeyCode::KeyA)) };
     let (sy, cy) = view.yaw.sin_cos();
@@ -864,7 +865,7 @@ pub fn drive_player(
                 println!("sandbox: explore summary: {}", e.summary(&driver));
             }
         }
-        if s.finished_at.map_or(false, |t| time.elapsed_secs() - t >= SCRIPT_LINGER_S) {
+        if s.finished_at.is_some_and(|t| time.elapsed_secs() - t >= SCRIPT_LINGER_S) {
             exit.write(AppExit::Success);
         }
     }
@@ -873,7 +874,7 @@ pub fn drive_player(
             p.finished_at = Some(time.elapsed_secs());
             println!("sandbox: probe finished: {}", p.probe.summary());
         }
-        if p.finished_at.map_or(false, |t| time.elapsed_secs() - t >= SCRIPT_LINGER_S) {
+        if p.finished_at.is_some_and(|t| time.elapsed_secs() - t >= SCRIPT_LINGER_S) {
             let code = if p.probe.passed() { AppExit::Success } else { AppExit::Error(std::num::NonZeroU8::new(2).unwrap()) };
             exit.write(code);
         }
@@ -971,7 +972,7 @@ fn animate_player(time: Res<Time>, driver: Res<Driver>, mut q: Query<(&mut Trans
         }
     }
     p.clear = MapVec2::new(p.clear.x + (clear.x - p.clear.x) * (1.0 - (-20.0 * dt).exp()), p.clear.y + (clear.y - p.clear.y) * (1.0 - (-20.0 * dt).exp()));
-    t.translation = to_bevy(MapVec2::new(p.pos.x + p.clear.x, p.pos.y + p.clear.y), p.feet) + p.vis_off;
+    t.translation = to_bevy(MapVec2::new(p.pos.x + p.clear.x, p.pos.y + p.clear.y), p.feet + crate::indoor::stair_lift(driver.world.map(), p.pos, p.feet)) + p.vis_off;
     if !climbing && p.vis_off.y < 0.0 {
         let floor = driver.world.stand_height(driver.traits(), p.pos, p.feet);
         t.translation.y = t.translation.y.max(floor);
@@ -1158,7 +1159,7 @@ fn camera(
             pp.fov = fov;
         }
     }
-    let steered = script.as_ref().map_or(false, |s| !s.script.finished) || probe.as_ref().map_or(false, |p| !p.probe.finished()) || dev.as_ref().is_some_and(|d| d.script.as_ref().is_some_and(|s| !s.finished()));
+    let steered = script.as_ref().is_some_and(|s| !s.script.finished) || probe.as_ref().is_some_and(|p| !p.probe.finished()) || dev.as_ref().is_some_and(|d| d.script.as_ref().is_some_and(|s| !s.finished()));
     let heading_yaw = yaw_for_heading(sp.heading);
     match view.mode {
         CamMode::Free => {
@@ -1234,7 +1235,7 @@ fn camera(
         audit.adjusted += 1;
     }
     if let Some((a, b)) = std::env::var("UL_CAM_TRACE").ok().and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?)))) {
-        if (a..b).contains(&audit.frames) && audit.frames % 5 == 0 {
+        if (a..b).contains(&audit.frames) && audit.frames.is_multiple_of(5) {
             let xy = MapVec2::new(t.translation.x, -t.translation.z);
             let fs: Vec<String> = driver.world.fences_near(xy, 1.0).map(|(fi, on)| format!("{:?} h{:.1} d{:.2}", driver.world.fence(fi).material, driver.world.fence(fi).height, (on.x - xy.x).hypot(on.y - xy.y))).collect();
             eprintln!("cam-trace {}: cam ({:.2},{:.2},{:.2}) target ({:.2},{:.2},{:.2}) want ({:.2},{:.2},{:.2}) fences {:?}", audit.frames, xy.x, xy.y, t.translation.y, target.x, -target.z, target.y, want.x, -want.z, want.y, fs);
@@ -1293,11 +1294,13 @@ fn show_indoors(
     map: Res<SandboxMap>,
     mut shown: ResMut<crate::indoor::IndoorShown>,
     player: Query<&SandboxPlayer>,
-    world: Option<Res<crate::scene::WorldMat>>,
+    mut surfaces: ResMut<Assets<crate::surface::SurfaceMaterial>>,
+    mat: Option<Res<crate::scene::IndoorMat>>,
+    tod: Res<crate::lighting::TimeOfDay>,
 ) {
-    let Ok(p) = player.single() else { return };
-    let Some(mat) = world.map(|w| w.0.clone()) else { return };
-    crate::indoor::update_indoor(&mut commands, &mut meshes, mat, &mut shown, &map.0, p.pos, p.feet);
+    let (Ok(p), Some(m)) = (player.single(), mat) else { return };
+    let mats = crate::indoor::Mats { surfaces: &mut surfaces, indoor: &m.indoor, world: &m.world, glass: &m.glass, glazed: &m.glazed };
+    crate::indoor::update_indoor(&mut commands, &mut meshes, mats, &mut shown, &map.0, p.pos, p.feet, crate::lighting::sky(tod.hour).daylight);
 }
 
 fn follow_pose(view: &SandboxView, animal: Vec3) -> Transform {
@@ -1368,7 +1371,7 @@ fn update_hud(
             HudLine::Verdict => {
                 let fresh = driver.shown.as_ref().filter(|s| driver.clock - s.at <= drive::VERDICT_SHOWN_S);
                 text.0 = fresh.map_or(String::new(), |s| s.text.clone());
-                colour.0 = if fresh.map_or(true, |s| s.allowed) { Color::srgb(0.6, 0.95, 0.6) } else { WARN };
+                colour.0 = if fresh.is_none_or(|s| s.allowed) { Color::srgb(0.6, 0.95, 0.6) } else { WARN };
             }
             HudLine::Legend => {
                 text.0 = match (&script, reach.on) {

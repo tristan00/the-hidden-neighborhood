@@ -662,7 +662,7 @@ pub fn surface_input(a: &crate::aerial::Aerial, bmask: &[bool], wmask: &[bool], 
             4 => if nir { 255.0 } else { 0.0 },
             5 => if bmask[i] { 255.0 } else { 0.0 },
             6 => if wmask[i] { 255.0 } else { 0.0 },
-            7 => if water[i] { 255.0 } else { 0.0 },
+            7 if water[i] => { 255.0 },
             _ => 0.0,
         }
     };

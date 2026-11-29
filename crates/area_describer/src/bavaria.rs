@@ -22,7 +22,7 @@ fn positions(text: &str) -> Vec<[f64; 3]> {
     let Some(values) = element(text, "gml:posList") else { return Vec::new() };
     let values: Vec<_> = values.split_whitespace().filter_map(|v| v.parse::<f64>().ok()).collect();
     if values.len() % 3 != 0 { return Vec::new(); }
-    values.chunks_exact(3).map(|v| [v[0], v[1], v[2]]).collect()
+    values.as_chunks::<3>().0.iter().map(|v| [v[0], v[1], v[2]]).collect()
 }
 
 fn model(text: &str, proj: &Projection, affine: &Affine) -> Option<Building> {

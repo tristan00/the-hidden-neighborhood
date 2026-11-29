@@ -216,7 +216,7 @@ pub fn fetch(p: &Provider, bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Pa
                 match p.cir.as_ref().map(|r| get_jpeg(p, "cir", r, tb, t, cache_dir)) {
                     Some(Ok(b)) => {
                         let (cw, chh, c) = crate::aerial::decode(&b, 3)?;
-                        let red: Vec<u8> = c.chunks_exact(3).map(|q| q[0]).collect();
+                        let red: Vec<u8> = c.as_chunks::<3>().0.iter().map(|q| q[0]).collect();
                         Some(resample(&red, cw, chh, 1, t))
                     }
                     Some(Err(err)) => {
@@ -242,7 +242,7 @@ pub fn fetch(p: &Provider, bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Pa
         nir.iter_mut().for_each(|v| *v = 0);
     }
     let a = Aerial { w: side, h: side, size, rgb, nir, date: p.date.into(), items: p.name.into() };
-    let lum: Vec<u8> = a.rgb.chunks_exact(3).map(|c| ((c[0] as u16 + c[1] as u16 + c[2] as u16) / 3) as u8).collect();
+    let lum: Vec<u8> = a.rgb.as_chunks::<3>().0.iter().map(|c| ((c[0] as u16 + c[1] as u16 + c[2] as u16) / 3) as u8).collect();
     let mean = lum.iter().map(|&v| v as f64).sum::<f64>() / lum.len().max(1) as f64;
     let var = lum.iter().map(|&v| (v as f64 - mean).powi(2)).sum::<f64>() / lum.len().max(1) as f64;
     if var < 4.0 {

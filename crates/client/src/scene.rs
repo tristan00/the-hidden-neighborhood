@@ -4,7 +4,6 @@ use bevy::prelude::*;
 use sim::map::MapData;
 
 use crate::engine::{MatRole, Style, StyleLedger, StyleRole};
-use crate::session::Session;
 use crate::world_mesh;
 
 #[derive(Resource)]
@@ -17,9 +16,13 @@ pub struct SceneMats {
 #[derive(Resource)]
 pub struct Lamps(pub Vec<Vec3>);
 
-/// The one material every static surface of the world is drawn with (`surface::SurfaceMaterial`).
-#[derive(Resource, Clone)]
-pub struct WorldMat(pub Handle<crate::surface::SurfaceMaterial>);
+#[derive(Resource)]
+pub struct IndoorMat {
+    pub indoor: Handle<crate::surface::SurfaceMaterial>,
+    pub world: Handle<crate::surface::SurfaceMaterial>,
+    pub glass: Handle<StandardMaterial>,
+    pub glazed: std::collections::BTreeSet<(usize, usize)>,
+}
 
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct SceneStats {
@@ -27,30 +30,8 @@ pub struct SceneStats {
     pub triangles: usize,
 }
 
-pub struct ScenePlugin;
-
-impl Plugin for ScenePlugin {
-    fn build(&self, app: &mut App) {
-        app.add_systems(Startup, build_scene).add_systems(Update, (report_budget, crate::furnishings::sync));
-    }
-}
-
 #[derive(Component)]
 pub struct StaticMap;
-
-fn build_scene(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
-    mut surf: ResMut<Assets<crate::surface::SurfaceMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    session: Res<Session>,
-    style: Res<crate::engine::ActiveStyle>,
-    mut ledger: ResMut<StyleLedger>,
-) {
-    spawn_map(&mut commands, &mut meshes, &mut mats, &mut surf, &mut images, &mut ledger, &style.0, session.sim().map());
-    crate::furnishings::spawn(&mut commands, &mut meshes, &mut mats, session.sim());
-}
 
 pub fn spawn_map(
     commands: &mut Commands,
@@ -100,7 +81,7 @@ pub fn spawn_map(
             }
         }
     }
-    commands.insert_resource(WorldMat(surface));
+    commands.insert_resource(IndoorMat { indoor: surf.add(crate::surface::indoor_material()), world: surface, glass, glazed: world.glazed });
     crate::signs::spawn(commands, meshes, mats, images, &world.signs);
     commands.insert_resource(SceneMats { lit, glow, pools });
     commands.insert_resource(Lamps(world.lamps));

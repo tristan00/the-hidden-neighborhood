@@ -64,7 +64,7 @@ pub fn nearest_road(map: &MapData, p: Vec2) -> Option<(Vec2, f32, usize, usize)>
         for (si, w) in r.points.windows(2).enumerate() {
             let q = nearest_on_segment(p, w[0], w[1]);
             let d = dist(p, q);
-            if best.map_or(true, |b| d < b.0) {
+            if best.is_none_or(|b| d < b.0) {
                 best = Some((d, q, r.width, ri, si));
             }
         }

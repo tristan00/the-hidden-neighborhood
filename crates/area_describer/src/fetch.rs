@@ -128,32 +128,6 @@ fn download_text(bbox: (f64, f64, f64, f64), mut fetch: impl FnMut((f64, f64, f6
     fetch(bbox).map(|text| (text, true))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn failed_tile_keeps_successes_and_attempts_remaining_tiles() {
-        let mut calls = 0;
-        let (text, complete) = download_text((51.0, 0.0, 51.0072, 0.01), |_| {
-            calls += 1;
-            if calls == 2 {
-                Err("timeout".into())
-            } else {
-                Ok(format!(r#"{{"elements":[{{"type":"node","id":{calls},"lat":51.0,"lon":0.0,"tags":{{"natural":"tree"}}}}]}}"#))
-            }
-        }).unwrap();
-        assert_eq!(calls, 4);
-        assert!(!complete);
-        assert_eq!(crate::osm::parse(&text).unwrap().nodes.iter().map(|n| n.id).collect::<Vec<_>>(), vec![1, 3, 4]);
-    }
-
-    #[test]
-    fn all_failed_tiles_do_not_become_a_successful_empty_download() {
-        assert!(download_text((51.0, 0.0, 51.0072, 0.01), |_| Err("timeout".into())).is_err());
-    }
-}
-
 pub fn merge_overpass(parts: &[String]) -> String {
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
@@ -269,4 +243,30 @@ fn osm_api_map((s, w, n, e): (f64, f64, f64, f64)) -> Result<String, String> {
     let url = format!("https://api.openstreetmap.org/api/0.6/map?bbox={w:.6},{s:.6},{e:.6},{n:.6}");
     let bytes = crate::net::get(&url, 45)?;
     crate::osmxml::to_overpass_json(&String::from_utf8_lossy(&bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_tile_keeps_successes_and_attempts_remaining_tiles() {
+        let mut calls = 0;
+        let (text, complete) = download_text((51.0, 0.0, 51.0072, 0.01), |_| {
+            calls += 1;
+            if calls == 2 {
+                Err("timeout".into())
+            } else {
+                Ok(format!(r#"{{"elements":[{{"type":"node","id":{calls},"lat":51.0,"lon":0.0,"tags":{{"natural":"tree"}}}}]}}"#))
+            }
+        }).unwrap();
+        assert_eq!(calls, 4);
+        assert!(!complete);
+        assert_eq!(crate::osm::parse(&text).unwrap().nodes.iter().map(|n| n.id).collect::<Vec<_>>(), vec![1, 3, 4]);
+    }
+
+    #[test]
+    fn all_failed_tiles_do_not_become_a_successful_empty_download() {
+        assert!(download_text((51.0, 0.0, 51.0072, 0.01), |_| Err("timeout".into())).is_err());
+    }
 }

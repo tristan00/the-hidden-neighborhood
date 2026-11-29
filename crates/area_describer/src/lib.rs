@@ -119,12 +119,10 @@ fn enrich(a: &mut area::Area, cache_dir: &Path, steps: &[(&str, Enrichment)]) {
     }
 }
 
-/// The store of finished descriptions (`<data_dir>/areas`).
 pub fn store() -> area::store::Store {
     area::store::Store::at(areas_dir())
 }
 
-/// Describes the square and saves the finished description in the store, the only way one gets there.
 pub fn describe_into_store(lat: f64, lon: f64, size: f64, cache_dir: &Path) -> Result<area::Area, Error> {
     let a = describe(lat, lon, size, cache_dir)?;
     store().put(&a).map_err(Error::Store)?;

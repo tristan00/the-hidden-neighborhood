@@ -3,7 +3,7 @@
 The low-level simulation: bodies and how they move (`motion`), the map, and the people and pets carrying out the
 plan the map generation wrote. It decides nothing about how anyone lives or reacts. Every behaviour comes from the
 plan (`humans::plan`: acts, reflexes, defence ladders), and the sim executes it. Anything that combines actions into
-tasks or game rules (survival, the crew and the squad, calls, schemes, loot, sabotage, tricks, dens) lives one level
+tasks or game rules (survival, squads, tasks and operations, calls, combat, sabotage, tricks, dens) lives one level
 up, in `crates/mechanics`, which wraps this `Sim`. How the client draws it is at the end.
 
 ## Hard rules

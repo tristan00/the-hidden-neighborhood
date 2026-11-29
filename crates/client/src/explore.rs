@@ -192,7 +192,7 @@ fn animal_path(map: &MapData, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
                 let n = (c.0 + dx, c.1 + dy);
                 if n.0 >= x0 && n.0 <= x1 && n.1 >= y0 && n.1 <= y1 && free[idx(n)] {
                     let d = dist(p, centre(n));
-                    if best.map_or(true, |(bd, _)| d < bd) {
+                    if best.is_none_or(|(bd, _)| d < bd) {
                         best = Some((d, n));
                     }
                 }

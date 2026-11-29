@@ -69,11 +69,10 @@ pub fn country_at(lat: f64, lon: f64) -> &'static str {
     if (50.75..53.6).contains(&lat) && (3.35..7.2).contains(&lon) && !(lat < 51.5 && lon < 5.8 && lat < 51.25) {
         return "NL";
     }
-    if (45.8..47.81).contains(&lat) && (5.95..10.5).contains(&lon) && !(lat > 47.6 && lon > 7.6 && lat > 47.7) {
-        if !(lat > 47.56 && lon > 8.6 && lon < 9.6 && lat > 47.69) {
+    if (45.8..47.81).contains(&lat) && (5.95..10.5).contains(&lon) && !(lat > 47.6 && lon > 7.6 && lat > 47.7)
+        && !(lat > 47.56 && lon > 8.6 && lon < 9.6 && lat > 47.69) {
             return "CH";
         }
-    }
     if (42.3..51.1).contains(&lat) && (-4.9..7.7).contains(&lon) && !(lat > 50.5 && lon > 2.4) && !(lat > 47.6 && lon > 7.3) {
         return "FR";
     }

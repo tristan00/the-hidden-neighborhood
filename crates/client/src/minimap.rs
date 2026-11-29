@@ -218,9 +218,9 @@ fn layout(
     a.left = Val::Px(at.x - ARROW_PX as f32 / 2.0);
     a.top = Val::Px(at.y - ARROW_PX as f32 / 2.0);
     turn.rotation = Rot2::radians(std::f32::consts::FRAC_PI_2 - driver.body.heading);
-    *dv = if pointer.goal.is_some() { Visibility::Inherited } else { Visibility::Hidden };
-    if let Some(g) = pointer.goal {
-        let at = px(g.at);
+    *dv = if pointer.shown().is_some() { Visibility::Inherited } else { Visibility::Hidden };
+    if let Some(g) = pointer.shown() {
+        let at = px(g);
         d.left = Val::Px(at.x - 4.5);
         d.top = Val::Px(at.y - 4.5);
     }

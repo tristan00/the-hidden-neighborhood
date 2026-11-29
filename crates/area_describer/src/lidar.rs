@@ -1896,7 +1896,7 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
         let mut high: Vec<f32> = hs.iter().copied().filter(|h| *h > eave + 2.0).collect();
         high.sort_by(|a, b| a.total_cmp(b));
         let deciles: Vec<f32> = (1..=9).map(|k| pct(&hs, k as f32 / 10.0)).collect();
-        let low_flat = deciles.windows(2).enumerate().any(|(k, w)| w[1] - w[0] >= 1.5 && k + 1 <= 7);
+        let low_flat = deciles.windows(2).enumerate().any(|(k, w)| w[1] - w[0] >= 1.5 && k < 7);
         let roof_band = high.len() >= 20 && pct(&high, 0.90) - pct(&high, 0.10) <= 3.0 && pct(&high, 0.90) <= eave + 7.0;
         let two_parts = low_flat && roof_band && high.len() as f32 >= 0.3 * hs.len() as f32;
         if two_parts {

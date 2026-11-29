@@ -114,6 +114,7 @@ pub fn yard_model(region: &str) -> YardModel {
 pub const ROOM_SHED_M2: f32 = 30.0;
 pub const ROOM_WASHING_M2: f32 = 20.0;
 pub const ROOM_PLAY_M2: f32 = 45.0;
+const POCKET_PARK_M2: f64 = 200.0;
 
 pub fn yard_prior(region: &str, back_m2: f32) -> f32 {
     let y = yard_model(region);
@@ -695,7 +696,8 @@ impl Filler<'_> {
             }
         }
         if self.chance(model.compost.max(self.st.compost)) {
-            if let Some(q) = self.point_in_lot(&lot, fr, fmin - 3.0, |f, q| f.g.free(q) && near_line(&lot, q, 1.5)) {
+            let site = [(fmin - 3.0, 1.5), (behind, f64::MAX)].into_iter().find_map(|(v, r)| self.point_in_lot(&lot, fr, v, |f, q| f.g.free(q) && near_line(&lot, q, r)));
+            if let Some(q) = site {
                 self.add_prop(PropKind::Compost, q, 0.8);
             }
         }
@@ -1182,7 +1184,7 @@ impl Filler<'_> {
             if !self.opts.observed && !self.opts.trees_observed {
                 self.scatter(&poly, PropKind::Tree, ((area / 300.0) as usize).min(70), 1.5);
             }
-            self.scatter(&poly, PropKind::Bench, ((area / 1500.0) as usize).min(6), 0.8);
+            self.scatter(&poly, PropKind::Bench, if area < POCKET_PARK_M2 { 0 } else { ((area / 1500.0).ceil() as usize).min(6) }, 0.8);
             if area > 3000.0 && !self.opts.observed && self.chance(0.4) {
                 let (x0, x1, y0, y1) = bbox(&poly);
                 let c = (self.range(x0, x1), self.range(y0, y1));

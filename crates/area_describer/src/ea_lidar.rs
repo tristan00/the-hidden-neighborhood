@@ -61,7 +61,7 @@ pub fn fetch_cached(bbox: (f64, f64, f64, f64), proj: &Projection, cache: &Path)
     let mut complete = true;
     for tile in tiles {
         let url = format!("https://environment.data.gov.uk/tiles/collections/survey/national_lidar_programme_point_cloud/{}/1/{}", tile.year, tile.name);
-        let result = crate::zip_stream::fetch(&url, &[tile.member.clone()], &dir.join("members"));
+        let result = crate::zip_stream::fetch(&url, std::slice::from_ref(&tile.member), &dir.join("members"));
         let files = match result { Ok(files) => files, Err(e) => { complete = false; eprintln!("area_describer: EA point-cloud {}: {e}", tile.name); continue } };
         let mut added = Vec::new();
         for (_, bytes) in files {

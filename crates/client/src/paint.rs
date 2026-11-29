@@ -7,7 +7,6 @@ fn lin(c: Color) -> LinearRgba {
     c.to_linear()
 }
 
-/// Colours are what they are: an sRGB value from the data or from a swatch is the surface's albedo, untinted.
 fn divide(c: LinearRgba, _t: [f32; 3]) -> Color {
     Color::linear_rgb(c.red.min(1.0), c.green.min(1.0), c.blue.min(1.0))
 }
@@ -55,14 +54,14 @@ pub fn raw(r: u8, g: u8, b: u8) -> Color {
 
 pub fn roof_variant(n: usize, v: f32) -> Color {
     let k = 0.9 + v * 0.2;
-    let c = match n % 5 {
+    
+    match n % 5 {
         0 => tone(&look::WALL_CORAL, 0.36 * k),
         1 => tone(&look::WALL_PERIWINKLE, 0.38 * k),
         2 => tone(&look::WALL_BUTTER, 0.4 * k),
         3 => tone(&look::GRASS_SHADE, 0.45 * k),
         _ => mix(tone(&look::WALL_CORAL, 0.32 * k), tone(&look::WALL_PERIWINKLE, 0.34 * k), 0.5),
-    };
-    c
+    }
 }
 
 pub fn flat_roof(n: usize, v: f32) -> Color {
@@ -143,17 +142,17 @@ pub fn roof_for(region: &str, clay_tile: bool, metal: bool, n: u32, v: f32) -> C
     let terracotta = candy(f(206.0), f(116.0), f(80.0));
     let red_tile = mix(tone(&look::WALL_CORAL, 0.4 * k), tone(&look::FENCE_WOOD, 0.4 * k), 0.4);
     if clay_tile {
-        return if n % 3 == 0 { red_tile } else { terracotta };
+        return if n.is_multiple_of(3) { red_tile } else { terracotta };
     }
     if metal {
         return [candy(f(84.0), f(122.0), f(104.0)), candy(f(120.0), f(128.0), f(136.0)), candy(f(70.0), f(96.0), f(128.0))][n as usize % 3];
     }
-    let c = match region {
+    
+    match region {
         "na_east" | "na_west" => [charcoal, brown, slate, charcoal, mix(brown, charcoal, 0.5)][n as usize % 5],
         "uk_ireland" => [slate, slate, mix(slate, charcoal, 0.5)][n as usize % 3],
         "europe_central" => [charcoal, slate, mix(slate, charcoal, 0.5)][n as usize % 3],
         "au_east" | "au_south" | "nz" => [charcoal, mix(tone(&look::GRASS_SHADE, 0.45 * k), charcoal, 0.4)][n as usize % 2],
-        _ => return roof_variant(n as usize, v),
-    };
-    c
+        _ => roof_variant(n as usize, v),
+    }
 }

@@ -1,5 +1,6 @@
 
 mod coherence;
+pub mod interiors;
 
 use crate::{features, fill, gamify_area};
 use sim::map::{AreaKind, MapData, PropKind, Source, Vec2};
@@ -379,6 +380,7 @@ pub fn audit(a: &area::Area, seeds: &[u64]) -> Vec<Check> {
     check(&mut out, "gardens with no way in (fenced all round, no opening)", format!("{}{}", pct(entr_none, with_ground), if closed.is_empty() { String::new() } else { format!("; e.g. {}", closed.join(" ")) }), entr_none == 0, true);
     check(&mut out, &format!("gardens with {}+ ways in (features promises it where a fence can be cut)", features::MIN_ENTRANCES), pct(entr_ok, with_ground), entr_ok == with_ground, false);
 
+    interiors::interiors(m, &mut out);
     coherence::coherence(a, m, seeds[0], &mut out);
     out
 }

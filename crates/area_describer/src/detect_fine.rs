@@ -632,8 +632,7 @@ fn cars(cx: &mut Ctx) -> Vec<YardObject> {
                     let off = s / 4.0 * side;
                     rects.push(rect_at((c.0 + v.0 * off, c.1 + v.1 * off), g.axis, l.min(5.4), (s / 2.0).min(2.1)));
                 }
-            } else {
-            }
+            } 
             for r in rects {
                 let o = to_v(&r, cx.size);
                 let oc = centroid(&o);

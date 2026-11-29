@@ -36,7 +36,7 @@ pub fn measure_porches(m: &mut Scene, g: &crate::lidar::Grids) -> usize {
                     s += step;
                 }
                 let area = n as f32 * g.cell * g.cell;
-                (area >= 3.0 && s1 - s0 >= 1.5).then(|| (s0 - step * 0.5, s1 + step * 0.5, depth + step * 0.5, Source::Lidar))
+                (area >= 3.0 && s1 - s0 >= 1.5).then_some((s0 - step * 0.5, s1 + step * 0.5, depth + step * 0.5, Source::Lidar))
         };
         let Some((s0, s1, depth, source)) = porch else { continue };
         let (s0, s1) = (s0.max(-half_wall), s1.min(half_wall));

@@ -352,6 +352,14 @@ impl World3D {
     }
 
     pub fn inside_wall(&self, p: Vec3) -> bool {
+        self.solid(p, &|_| true)
+    }
+
+    pub fn blocks(&self, t: &Traits, p: Vec3) -> bool {
+        self.solid(p, &|ps| self.passage_fits(t, ps))
+    }
+
+    fn solid(&self, p: Vec3, fits: &dyn Fn(&Passage) -> bool) -> bool {
         let xy = p.xy();
         if !self.map.in_bounds(xy) {
             return true;
@@ -361,7 +369,7 @@ impl World3D {
             if self.below_roof(bi, xy, p.z) {
                 let b = &self.map.buildings[bi as usize];
                 return match self.interior(bi) {
-                    Some(it) => !it.is_free(b, xy, p.z),
+                    Some(it) => !it.is_free(b, xy, p.z, fits),
                     None => true,
                 };
             }

@@ -2,12 +2,12 @@
 
 use std::fmt;
 
-use crate::command::{Command, Gait};
+use crate::command::Command;
 use crate::core::SimError;
 use sim::species::Species;
 use crate::Play;
 
-pub const LOG_VERSION: u32 = 2;
+pub const LOG_VERSION: u32 = 3;
 const MAGIC: &str = "urban-life-log";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -71,40 +71,7 @@ impl ActionLog {
             self.hashes.len()
         );
         for (t, c) in &self.commands {
-            match c {
-                Command::Move { x, y, gait } => {
-                    s.push_str(&format!("c {t} move {x} {y} {}\n", gait.as_str()))
-                }
-                Command::SkipToActive => s.push_str(&format!("c {t} skip\n")),
-                Command::Jump => s.push_str(&format!("c {t} jump\n")),
-                Command::Eat { thing } => s.push_str(&format!("c {t} eat {thing}\n")),
-                Command::StopEating => s.push_str(&format!("c {t} stop_eating\n")),
-                Command::Job { thing, kind } => s.push_str(&format!("c {t} job {} {thing}\n", kind.word())),
-                Command::Knock { thing } => s.push_str(&format!("c {t} knock {thing}\n")),
-                Command::Chatter => s.push_str(&format!("c {t} chatter\n")),
-                Command::Interact => s.push_str(&format!("c {t} use\n")),
-                Command::Share => s.push_str(&format!("c {t} share\n")),
-                Command::Promise => s.push_str(&format!("c {t} promise\n")),
-                Command::AssignRole { who, role } => {
-                    s.push_str(&format!("c {t} role {} {}
-", who.0, role.map_or("-", |r| r.word())))
-                }
-                Command::Pitch { template, target_x_dm, target_y_dm, escape_x_dm, escape_y_dm, signal } => s.push_str(&format!(
-                    "c {t} pitch {template} {target_x_dm} {target_y_dm} {escape_x_dm} {escape_y_dm} {}
-",
-                    signal.word()
-                )),
-                Command::SplitLoot { mode } => s.push_str(&format!("c {t} split {}
-", mode.word())),
-                Command::Sabotage { kind, household } => s.push_str(&format!("c {t} sabotage {} {household}
-", kind.word())),
-                Command::Takeover => s.push_str(&format!("c {t} takeover
-")),
-                Command::Call { kind, who, x_dm, y_dm, relay } => {
-                    let who = who.map_or("-".to_string(), |w| w.0.to_string());
-                    s.push_str(&format!("c {t} call {} {who} {x_dm} {y_dm} {}\n", kind.word(), *relay as u8))
-                }
-            }
+            s.push_str(&format!("c {t} {}\n", c.words()));
         }
         for h in &self.hashes {
             s.push_str(&format!("h {h:016x}\n"));
@@ -145,136 +112,14 @@ impl ActionLog {
         for (ln, l) in lines {
             let parts: Vec<&str> = l.split_whitespace().collect();
             match parts.as_slice() {
-                ["c", t, "move", x, y, g] => {
+                ["c", t, words @ ..] => {
                     if !hashes.is_empty() {
                         return Err(err(ln, "command after hash lines"));
                     }
                     let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
-                    let x = x.parse::<i16>().map_err(|_| err(ln, "bad x"))?;
-                    let y = y.parse::<i16>().map_err(|_| err(ln, "bad y"))?;
-                    let gait = Gait::parse(g).ok_or_else(|| err(ln, "bad gait"))?;
-                    commands.push((t, Command::Move { x, y, gait }));
+                    commands.push((t, Command::parse(words).ok_or_else(|| err(ln, "unrecognised command"))?));
                 }
-                ["c", t, "skip"] => {
-                    if !hashes.is_empty() {
-                        return Err(err(ln, "command after hash lines"));
-                    }
-                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
-                    commands.push((t, Command::SkipToActive));
-                }
-                ["c", t, word @ ("jump" | "stop_eating" | "chatter")] => {
-                    if !hashes.is_empty() {
-                        return Err(err(ln, "command after hash lines"));
-                    }
-                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
-                    commands.push((t, match *word {
-                        "jump" => Command::Jump,
-                        "stop_eating" => Command::StopEating,
-                        _ => Command::Chatter,
-                    }));
-                }
-                ["c", t, "job", kind, thing] => {
-                    if !hashes.is_empty() {
-                        return Err(err(ln, "command after hash lines"));
-                    }
-                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
-                    let thing = thing.parse::<u32>().map_err(|_| err(ln, "bad thing"))?;
-                    let kind = sim::humans::JobKind::parse(kind).ok_or_else(|| err(ln, "bad job"))?;
-                    commands.push((t, Command::Job { thing, kind }));
-                }
-                ["c", t, word @ ("eat" | "knock"), thing] => {
-                    if !hashes.is_empty() {
-                        return Err(err(ln, "command after hash lines"));
-                    }
-                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
-                    let thing = thing.parse::<u32>().map_err(|_| err(ln, "bad thing"))?;
-                    commands.push((t, if *word == "eat" { Command::Eat { thing } } else { Command::Knock { thing } }));
-                }
-                ["c", t, "use"] => {
-                    if !hashes.is_empty() {
-                        return Err(err(ln, "command after hash lines"));
-                    }
-                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
-                    commands.push((t, Command::Interact));
-                }
-                ["c", t, word @ ("share" | "promise")] => {
-                    if !hashes.is_empty() {
-                        return Err(err(ln, "command after hash lines"));
-                    }
-                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
-                    commands.push((t, if *word == "share" { Command::Share } else { Command::Promise }));
-                }
-                ["c", t, "call", kind, who, x, y, relay] => {
-                    if !hashes.is_empty() {
-                        return Err(err(ln, "command after hash lines"));
-                    }
-                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
-                    let kind = crate::calls::CallKind::parse(kind).ok_or_else(|| err(ln, "bad call kind"))?;
-                    let who = match *who {
-                        "-" => None,
-                        w => Some(crate::EntityId(w.parse::<u32>().map_err(|_| err(ln, "bad animal id"))?)),
-                    };
-                    let x_dm = x.parse::<i32>().map_err(|_| err(ln, "bad x"))?;
-                    let y_dm = y.parse::<i32>().map_err(|_| err(ln, "bad y"))?;
-                    let relay = match *relay {
-                        "0" => false,
-                        "1" => true,
-                        _ => return Err(err(ln, "bad relay flag")),
-                    };
-                    commands.push((t, Command::Call { kind, who, x_dm, y_dm, relay }));
-                }
-                ["c", t, "role", who, role] => {
-                    if !hashes.is_empty() {
-                        return Err(err(ln, "command after hash lines"));
-                    }
-                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
-                    let who = crate::EntityId(who.parse::<u32>().map_err(|_| err(ln, "bad animal id"))?);
-                    let role = match *role {
-                        "-" => None,
-                        r => Some(crate::schemes::SchemeRole::parse(r).ok_or_else(|| err(ln, "bad role"))?),
-                    };
-                    commands.push((t, Command::AssignRole { who, role }));
-                }
-                ["c", t, "pitch", tpl, tx, ty, ex, ey, sig] => {
-                    if !hashes.is_empty() {
-                        return Err(err(ln, "command after hash lines"));
-                    }
-                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
-                    let template = tpl.parse::<u8>().map_err(|_| err(ln, "bad template"))?;
-                    let num = |v: &str| v.parse::<i32>().map_err(|_| err(ln, "bad place"));
-                    let signal = crate::schemes::Signal::parse(sig).ok_or_else(|| err(ln, "bad signal"))?;
-                    commands.push((
-                        t,
-                        Command::Pitch { template, target_x_dm: num(tx)?, target_y_dm: num(ty)?, escape_x_dm: num(ex)?, escape_y_dm: num(ey)?, signal },
-                    ));
-                }
-                ["c", t, "split", mode] => {
-                    if !hashes.is_empty() {
-                        return Err(err(ln, "command after hash lines"));
-                    }
-                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
-                    let mode = crate::loot::SplitMode::parse(mode).ok_or_else(|| err(ln, "bad split mode"))?;
-                    commands.push((t, Command::SplitLoot { mode }));
-                }
-                ["c", t, "sabotage", kind, hh] => {
-                    if !hashes.is_empty() {
-                        return Err(err(ln, "command after hash lines"));
-                    }
-                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
-                    let kind = crate::sabotage::SabotageKind::parse(kind).ok_or_else(|| err(ln, "bad sabotage kind"))?;
-                    let household = hh.parse::<u32>().map_err(|_| err(ln, "bad household"))?;
-                    commands.push((t, Command::Sabotage { kind, household }));
-                }
-                ["c", t, "takeover"] => {
-                    if !hashes.is_empty() {
-                        return Err(err(ln, "command after hash lines"));
-                    }
-                    let t = t.parse::<u64>().map_err(|_| err(ln, "bad tick"))?;
-                    commands.push((t, Command::Takeover));
-                }
-                ["h", h] => {
-                    hashes.push(u64::from_str_radix(h, 16).map_err(|_| err(ln, "bad hash"))?)
-                }
+                ["h", h] => hashes.push(u64::from_str_radix(h, 16).map_err(|_| err(ln, "bad hash"))?),
                 _ => return Err(err(ln, "unrecognised line")),
             }
         }
@@ -290,6 +135,7 @@ impl ActionLog {
     }
 }
 
+#[derive(Clone)]
 pub struct Recorder {
     sim: Play,
     log: ActionLog,
@@ -315,6 +161,10 @@ impl Recorder {
 
     pub fn sim(&self) -> &Play {
         &self.sim
+    }
+
+    pub fn sim_mut_unlogged(&mut self) -> &mut Play {
+        &mut self.sim
     }
 
     pub fn step(&mut self, commands: &[Command]) -> Result<u64, SimError> {

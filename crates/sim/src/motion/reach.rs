@@ -8,6 +8,7 @@ use std::collections::VecDeque;
 pub const CELL_M: f32 = 0.5;
 const OPENING_SLACK_M: f32 = CELL_M / 2.0;
 const PIPE_FOOT_M: f32 = 0.8;
+const MOUNT_CLEAR_M: f32 = 1.0;
 const WALL_REACH_M: f32 = 1.0;
 
 fn cross(a: Vec2, b: Vec2) -> f32 {
@@ -194,6 +195,96 @@ impl GroundReach<'_> {
     pub fn cells(&self) -> (usize, usize, Vec<Option<bool>>) {
         let g = self.grid;
         (g.w, g.h, (0..g.w * g.h).map(|i| g.free[i].then_some(self.seen[i])).collect())
+    }
+}
+
+pub struct Paths {
+    w: usize,
+    h: usize,
+    free: Vec<bool>,
+    tight: Vec<bool>,
+    shut: Vec<bool>,
+    over: Vec<f32>,
+}
+
+impl Paths {
+    pub fn build(world: &World3D, t: &Traits) -> Paths {
+        let grid = Grid::build(world);
+        let map = world.map();
+        let climbs = climbable_fences(world, t);
+        let walks = |fi: usize, s: f32| {
+            world.see_through_fits(t, &map.fences[fi])
+                || map.openings.iter().any(|o| o.fence == fi as u32 && o.s0 - OPENING_SLACK_M <= s && s <= o.s1 + OPENING_SLACK_M && (o.kind == OpeningKind::Gap || world.opening_passable(t, o)))
+        };
+        let (w, h) = (grid.w, grid.h);
+        let (mut shut, mut over) = (vec![false; w * h * 2], vec![0.0f32; w * h * 2]);
+        for &(key, fi, _) in grid.cuts.iter().filter(|c| !walks(c.1 as usize, c.2)) {
+            shut[key as usize] |= !climbs[fi as usize];
+            over[key as usize] = over[key as usize].max(map.fences[fi as usize].height);
+        }
+        let mut free = grid.free;
+        let entries = map.interiors.iter().flat_map(|it| &it.passages).filter(|ps| ps.kind.is_entry() && world.passage_fits(t, ps)).map(|ps| (ps.centre(), MOUNT_CLEAR_M));
+        let mounts = map.drainpipes.iter().map(|d| (d.pos, MOUNT_CLEAR_M)).chain(world.trees().iter().map(|tr| (tr.pos, tr.trunk_radius_m + MOUNT_CLEAR_M))).chain(entries);
+        for (p, r) in mounts {
+            let cells = |v: f32, n: usize| ((v - r) / CELL_M) as usize..=(((v + r) / CELL_M) as usize).min(n - 1);
+            for (x, y) in cells(p.y, h).flat_map(|y| cells(p.x, w).map(move |x| (x, y))) {
+                free[y * w + x] &= ((x as f32 + 0.5) * CELL_M - p.x).hypot((y as f32 + 0.5) * CELL_M - p.y) > r;
+            }
+        }
+        let solid = |x: i64, y: i64| x < 0 || y < 0 || x >= w as i64 || y >= h as i64 || !free[y as usize * w + x as usize];
+        let tight = (0..w * h).map(|i| [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dy)| solid((i % w) as i64 + dx, (i / w) as i64 + dy))).collect();
+        Paths { w, h, free, tight, shut, over }
+    }
+
+    fn centre(&self, i: usize) -> Vec2 {
+        Vec2::new(((i % self.w) as f32 + 0.5) * CELL_M, ((i / self.w) as f32 + 0.5) * CELL_M)
+    }
+
+    pub fn snap(&self, p: Vec2, within_m: f32) -> Option<Vec2> {
+        self.nearest(p, within_m).map(|i| self.centre(i))
+    }
+
+    fn nearest(&self, p: Vec2, within_m: f32) -> Option<usize> {
+        let r = (within_m / CELL_M).ceil() as i64;
+        let (cx, cy) = ((p.x / CELL_M).floor() as i64, (p.y / CELL_M).floor() as i64);
+        let cells = (-r..=r).flat_map(|dy| (-r..=r).map(move |dx| (cx + dx, cy + dy))).filter(|(x, y)| *x >= 0 && *y >= 0 && (*x as usize) < self.w && (*y as usize) < self.h);
+        let far = |i: &usize| (self.centre(*i).x - p.x).hypot(self.centre(*i).y - p.y);
+        cells.map(|(x, y)| y as usize * self.w + x as usize).filter(|i| self.free[*i] && far(i) <= within_m).min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+
+    pub fn find(&self, from: Vec2, to: Vec2, snap_m: f32) -> Option<Vec<(Vec2, Option<f32>)>> {
+        let start = self.nearest(from, CELL_M * 4.0)?;
+        let goal = self.nearest(to, snap_m)?;
+        let ahead = |i: usize| (((i % self.w).abs_diff(goal % self.w) + (i / self.w).abs_diff(goal / self.w)) * 10) as u32;
+        let mut cost = vec![u32::MAX; self.w * self.h];
+        let mut prev = vec![usize::MAX; self.w * self.h];
+        let mut open = std::collections::BinaryHeap::from([(std::cmp::Reverse(ahead(start)), start)]);
+        cost[start] = 0;
+        while let Some((_, i)) = open.pop() {
+            if i == goal {
+                break;
+            }
+            let (x, y) = (i % self.w, i / self.w);
+            let steps = [(x + 1 < self.w).then(|| (i + 1, i * 2)), (x > 0).then(|| (i - 1, (i - 1) * 2)), (y + 1 < self.h).then(|| (i + self.w, i * 2 + 1)), (y > 0).then(|| (i - self.w, (i - self.w) * 2 + 1))];
+            for (n, key) in steps.into_iter().flatten().filter(|(n, key)| self.free[*n] && !self.shut[*key]) {
+                let c = cost[i] + 10 + if self.tight[n] { 15 } else { 0 } + if self.over[key] > 0.0 { 200 } else { 0 };
+                if c < cost[n] {
+                    cost[n] = c;
+                    prev[n] = i;
+                    open.push((std::cmp::Reverse(c + ahead(n)), n));
+                }
+            }
+        }
+        (cost[goal] != u32::MAX).then(|| {
+            let mut cells = vec![goal];
+            while *cells.last().expect("goal") != start {
+                cells.push(prev[*cells.last().expect("goal")]);
+            }
+            cells.reverse();
+            let hop = |a: usize, b: usize| self.over[a.min(b) * 2 + usize::from(a.abs_diff(b) != 1)];
+            let turn = |k: usize| k + 1 == cells.len() || cells[k + 1] as i64 - cells[k] as i64 != cells[k] as i64 - cells[k - 1] as i64 || hop(cells[k], cells[k + 1]) > 0.0;
+            (0..cells.len()).filter(|k| *k + 1 == cells.len() || *k > 0 && (hop(cells[*k - 1], cells[*k]) > 0.0 || turn(*k))).map(|k| (self.centre(cells[k]), Some(k).filter(|k| *k > 0).map(|k| hop(cells[k - 1], cells[k])).filter(|up| *up > 0.0))).collect()
+        })
     }
 }
 

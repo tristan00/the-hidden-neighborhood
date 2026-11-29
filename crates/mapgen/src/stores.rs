@@ -1,5 +1,8 @@
 
+use sim::core::rng::Rng;
 use sim::map::{door_of, MapData, PassageKind, Prop, PropKind, Store, StoreCategory, Vec2};
+
+const BENCH_SALT: u64 = 0xBE9C_4000_0000_0021;
 
 pub fn main_store(m: &MapData, bi: usize) -> Option<&Store> {
     let st = m.stores_in(bi);
@@ -45,6 +48,21 @@ pub fn add_dumpsters(m: &mut MapData) {
             }
             add.push(Prop { kind: PropKind::Dumpster, pos: p });
         }
+    }
+    m.props.extend(add);
+}
+
+pub fn add_benches(m: &mut MapData, seed: u64) {
+    let mut rng = Rng::new(seed ^ BENCH_SALT);
+    let mut add: Vec<Prop> = Vec::new();
+    for bi in 0..m.buildings.len() {
+        let takeaway = m.stores_in(bi).iter().any(|s| matches!(s.category, StoreCategory::FastFood | StoreCategory::Cafe | StoreCategory::Bakery | StoreCategory::IceCream));
+        if !takeaway || rng.unit_f32() >= 0.5 {
+            continue;
+        }
+        let Some(d) = door_of(&m.buildings[bi], &m.roads) else { continue };
+        let beside = |s: f32| Vec2::new(d.at.x + d.out.x * 0.9 + d.along.x * s, d.at.y + d.out.y * 0.9 + d.along.y * s);
+        add.extend([2.0, -2.0, 3.5, -3.5].into_iter().map(beside).find(|p| crate::street_furniture::free(m, *p, &add)).map(|pos| Prop { kind: PropKind::Bench, pos }));
     }
     m.props.extend(add);
 }

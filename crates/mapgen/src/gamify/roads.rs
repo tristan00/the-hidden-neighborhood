@@ -141,7 +141,7 @@ impl RoadGraph {
                 }
                 let q = nearest_on_segment(p, self.nodes[a], self.nodes[b as usize]);
                 let d = dist(p, q);
-                if best.map_or(true, |x| d < x.0) {
+                if best.is_none_or(|x| d < x.0) {
                     best = Some((d, q, a as u32, b));
                 }
             }

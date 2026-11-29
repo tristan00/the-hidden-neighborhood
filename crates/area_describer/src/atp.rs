@@ -477,7 +477,7 @@ pub fn decode_mvt(b: &[u8]) -> Result<Vec<Layer>, String> {
                 }
             }
             let mut props = Vec::with_capacity(tags.len() / 2);
-            for kv in tags.chunks_exact(2) {
+            for kv in tags.as_chunks::<2>().0 {
                 let k = keys.get(kv[0] as usize).ok_or("MVT: tag key out of range")?;
                 let v = values.get(kv[1] as usize).ok_or("MVT: tag value out of range")?;
                 props.push((k.clone(), v.clone()));

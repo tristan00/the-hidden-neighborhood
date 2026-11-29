@@ -4,6 +4,7 @@ pub mod access;
 pub mod bays;
 pub mod features;
 pub mod fixtures;
+pub mod floorplan;
 pub mod furnishing;
 pub mod fill;
 pub mod gamify;
@@ -102,6 +103,7 @@ pub fn gamify_area(a: &area::Area, seed: u64) -> Result<MapData, Error> {
     bays::add_bays(&mut map, seed);
     planting::add_planting(&mut map, seed);
     street_furniture::add_street_furniture(&mut map, seed);
+    stores::add_benches(&mut map, seed);
     signage::add_mapped(&mut map, a);
     fixtures::add_observed(&mut map, a);
     parking::park(&mut map, seed);

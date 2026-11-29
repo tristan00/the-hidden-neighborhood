@@ -54,3 +54,6 @@ third-party to credit beyond the map data above and the engine.
   (`crates/client/src/fonts/FiraMono-subset.ttf`, SIL Open Font Licence 1.1).
 * **Surfaces** (`surface.wesl`): brick, paving, tile and the rest are patterns computed in the shader.
 * **Engine and libraries**: Bevy (MIT OR Apache-2.0) and rodio (MIT OR Apache-2.0), used as libraries.
+* **Floor-plan statistics**: the mapgen audit quotes summary figures (median room sizes, the share of en-suite
+  bathrooms, bedrooms entered through a bedroom) measured on the 432 house plans of ResPlan (M. Abouagour and
+  E. Garyfallidis, CC BY 4.0 by its LICENSE file). No plan data is stored or shipped.

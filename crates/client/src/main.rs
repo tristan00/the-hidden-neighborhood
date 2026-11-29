@@ -1,22 +1,13 @@
 
-mod animal;
-mod audio;
 mod backdrop;
-mod blueprint;
 mod camera;
-mod demo;
 mod devlevel;
 mod drive;
 mod engine;
 mod explore;
-mod feel;
 mod furnishings;
-mod gallery;
 mod geom;
-mod headless;
 mod indoor;
-mod input;
-mod knowledge;
 mod lighting;
 mod menu;
 mod models;
@@ -29,22 +20,20 @@ mod sandbox;
 mod scene;
 mod season;
 mod screen;
+mod play;
 mod pointer;
 mod minimap;
 mod signs;
 mod surface;
 mod vernacular;
-mod session;
 mod shots;
 mod marks;
-mod synth;
 mod views;
 mod ui;
 mod world_mesh;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use bevy::app::AppExit;
 use bevy::prelude::*;
@@ -55,11 +44,9 @@ pub struct Settings {
     pub seed: u64,
     pub species: Species,
     pub map: String,
-    pub log_path: PathBuf,
-    pub demo: bool,
+    pub load: Option<String>,
     pub quit_after: Option<f32>,
     pub headless: bool,
-    pub ticks: u64,
     pub screenshot: Option<PathBuf>,
     pub screenshot_at: f32,
     pub cam_distance: Option<f32>,
@@ -67,11 +54,11 @@ pub struct Settings {
     pub day_of_year: u16,
     pub snow: Option<f32>,
     pub clouds: Option<f32>,
-    pub gallery: bool,
+    pub game: bool,
+    pub api_port: Option<u16>,
     pub overhead: bool,
     pub place: Option<place::PlaceSpec>,
     pub cache_dir: PathBuf,
-    pub replay: Option<PathBuf>,
     pub ready_file: Option<PathBuf>,
     pub menu: bool,
     pub sandbox: bool,
@@ -115,16 +102,13 @@ impl Settings {
 }
 
 fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let mut s = Settings {
         seed: 1,
         species: Species::Raccoon,
         map: mapgen::TEST_MAP_NAME.to_string(),
-        log_path: PathBuf::from(format!("logs/session-{secs}.log")),
-        demo: false,
+        load: None,
         quit_after: None,
         headless: false,
-        ticks: 400,
         screenshot: None,
         screenshot_at: 5.0,
         cam_distance: None,
@@ -132,11 +116,11 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         day_of_year: 136,
         snow: None,
         clouds: None,
-        gallery: false,
+        game: false,
+        api_port: None,
         overhead: false,
         place: None,
         cache_dir: area_describer::cache_dir(),
-        replay: None,
         ready_file: None,
         menu: false,
         sandbox: false,
@@ -178,9 +162,8 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         let mut val = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
         match flag.as_str() {
             "--seed" => s.seed = val("--seed")?.parse().map_err(|_| "bad --seed")?,
-            "--ticks" => s.ticks = val("--ticks")?.parse().map_err(|_| "bad --ticks")?,
             "--map" => s.map = val("--map")?,
-            "--log" | "--save-log" => s.log_path = PathBuf::from(val("--log")?),
+            "--load" => s.load = Some(val("--load")?),
             "--quit-after" => {
                 s.quit_after = Some(val("--quit-after")?.parse().map_err(|_| "bad --quit-after")?)
             }
@@ -204,7 +187,7 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
             }
             "--place" => s.place = Some(place::PlaceSpec::parse(&val("--place")?)?),
             "--cache-dir" => s.cache_dir = PathBuf::from(val("--cache-dir")?),
-            "--replay" => s.replay = Some(PathBuf::from(val("--replay")?)),
+            "--api" => s.api_port = Some(val("--api")?.parse().map_err(|_| "bad --api port")?),
             "--ready-file" => s.ready_file = Some(PathBuf::from(val("--ready-file")?)),
             "--menu" => s.menu = true,
             "--sandbox" => s.sandbox = true,
@@ -320,7 +303,7 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
                 let v = val("--shot-on")?;
                 let (place, file) = v.split_once(':').ok_or("--shot-on needs PLACE:FILE.png")?;
                 let (kind, nth) = place.split_once('@').unwrap_or((place, "1"));
-                if !["ground", "fence", "roof", "tree"].contains(&kind) || !nth.parse::<u32>().map_or(false, |n| n >= 1) {
+                if !["ground", "fence", "roof", "tree"].contains(&kind) || !nth.parse::<u32>().is_ok_and(|n| n >= 1) {
                     return Err(format!("--shot-on: place '{place}' is not one of ground, fence, roof, tree (optionally @N: the Nth time there)"));
                 }
                 s.shots_on.push((place.to_string(), PathBuf::from(file)));
@@ -346,13 +329,13 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
                     return Err(format!("--size must be {}..{} metres", area_describer::MIN_SIZE_M, area_describer::MAX_SIZE_M));
                 }
             }
-            "--gallery" => s.gallery = true,
             "--overhead" => s.overhead = true,
-            "--demo" => s.demo = true,
             "--headless" => s.headless = true,
             other => return Err(format!("unknown argument '{other}'")),
         }
     }
+    s.game = !s.menu && !s.sandbox;
+    s.sandbox |= s.game;
     if s.fixed_camera.is_some() && (!s.heading.is_finite() || s.cam_pitch.is_some_and(|p| !p.is_finite() || !(-90.0..=90.0).contains(&p))) { return Err("fixed-camera heading must be finite and pitch must be in -90..90".into()); }
     if (s.cam != sandbox::CamMode::Third || !s.cam_at.is_empty() || !s.route.is_empty() || s.debug || s.size != sandbox::DEFAULT_MAP_SIZE_M || s.at.is_some() || s.heading != 0.0 || s.bbox.is_some()
         || s.style.is_some() || s.view.is_some() || s.cam_pitch.is_some() || s.cam_fov.is_some() || s.cam_eye.is_some() || s.fixed_camera.is_some() || s.cam_yaw.is_some() || s.no_vsync || s.stress > 0 || !s.shots.is_empty() || !s.presses.is_empty()
@@ -361,8 +344,8 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
     {
         return Err("--free-cam, --cam, --cam-at, --route, --debug, --size, --at, --heading, --bbox, --cam-pitch, --cam-eye, --cam-yaw, --no-vsync, --style, --view, --stress, --shot, --press, --animal, --script, --spot, --reach and --shot-on only apply with --sandbox".into());
     }
-    if s.sandbox && s.dev_level.is_none() && (s.headless || s.gallery || s.replay.is_some() || s.place.is_some() || s.demo) {
-        return Err("--sandbox cannot be combined with --headless, --gallery, --replay, --place or --demo".into());
+    if s.sandbox && !s.game && s.dev_level.is_none() && (s.headless || s.place.is_some()) {
+        return Err("--sandbox cannot be combined with --headless or --place".into());
     }
     match (s.script.as_deref() == Some("probe"), s.spots.is_empty()) {
         (true, true) => return Err("--script probe needs at least one --spot X,Y[@DEG]".into()),
@@ -421,12 +404,6 @@ fn report_frame_times(mut exits: MessageReader<AppExit>, stats: Res<FrameStats>)
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if let [flag, dir] = args.as_slice() {
-        if flag == "--dump-audio" {
-            return synth::dump(std::path::Path::new(dir));
-        }
-    }
     let settings = match parse_args(std::env::args().skip(1)) {
         Ok(s) => s,
         Err(e) => {
@@ -442,43 +419,8 @@ fn main() -> ExitCode {
     if settings.dev_level.is_some() {
         return devlevel::run(settings);
     }
-    if settings.headless {
-        return match headless::run(&settings) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("urban_life: {e}");
-                ExitCode::FAILURE
-            }
-        };
+    if settings.game {
+        return play::run(settings);
     }
-    if settings.sandbox {
-        return sandbox::run(settings);
-    }
-    let exit = App::new()
-        .add_plugins((screen::plugins("Urban Life", &settings), screen::ScreenPlugin))
-        .insert_resource(settings)
-        .add_plugins((
-            session::SessionPlugin,
-            knowledge::KnowledgePlugin,
-            camera::CameraPlugin,
-            input::InputPlugin,
-            engine::EnginePlugin,
-            lighting::LightingPlugin,
-            scene::ScenePlugin,
-            animal::AnimalPlugin,
-            gallery::GalleryPlugin,
-            shots::ShotsPlugin,
-            ui::UiPlugin,
-            feel::FeelPlugin,
-            audio::AudioFeelPlugin,
-            marks::MarksPlugin,
-        ))
-        .init_resource::<FrameStats>()
-        .add_systems(Update, (quit_after_timer, record_frame_time, signal_ready))
-        .add_systems(Last, report_frame_times)
-        .run();
-    match exit {
-        AppExit::Success => ExitCode::SUCCESS,
-        AppExit::Error(_) => ExitCode::FAILURE,
-    }
+    sandbox::run(settings)
 }

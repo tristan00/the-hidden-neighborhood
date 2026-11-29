@@ -1,6 +1,4 @@
 
-use std::collections::BTreeMap;
-
 use sim::core::hash::{Hasher, StateHash};
 use crate::core::{Event, EventKind, SimError};
 use sim::humans::defence::Place;
@@ -17,14 +15,8 @@ pub const HOUSEHOLD_REACH: f32 = 25.0;
 pub const DISCOVER_AT: u32 = 30;
 pub const DROPPINGS_PER_NIGHT: u32 = 8;
 pub const DROPPINGS_HIDDEN: u32 = 3;
-pub const SMELL_PER_CREW_NIGHT: u32 = 2;
 pub const DECAY_PER_IDLE_DAY: u32 = 2;
 pub const CLEAR_DELAY_DAYS: u32 = 1;
-pub const CREW_CAP: u32 = 4;
-pub const SETTLE_RANGE: f32 = 30.0;
-pub const CELL_M: f32 = 16.0;
-pub const SPREAD_DAYS: u32 = 3;
-pub const MAX_SPREAD: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SiteKey {
@@ -134,11 +126,9 @@ pub struct Den {
     pub nights: u32,
     pub improvements: u8,
     pub evidence: u32,
-    pub crew: u32,
     pub rest_ticks: u32,
     pub discovered_day: u32,
     pub cleared: Option<ClearMethod>,
-    pub reach: u32,
     pub used_today: bool,
 }
 
@@ -157,36 +147,14 @@ impl Den {
             + if self.has(Improvement::FoodStash) { 0.1 } else { 0.0 }
             + if self.has(Improvement::SecondExit) { 0.1 } else { 0.0 }
     }
-    pub fn safety_permille(&self) -> u32 {
-        if !self.is_usable() {
-            return 0;
-        }
-        let base: u32 = 400
-            + if self.has(Improvement::HiddenEntrance) { 250 } else { 0 }
-            + if self.has(Improvement::SecondExit) { 200 } else { 0 }
-            + if self.has(Improvement::Bedding) { 50 } else { 0 };
-        base.saturating_sub(self.evidence.min(DISCOVER_AT) * 400 / DISCOVER_AT)
-    }
-    pub fn territory_radius(&self) -> Option<u32> {
-        (self.state != DenState::Cleared).then(|| 1 + self.crew + self.improvement_count() / 2 + self.reach)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TerritoryCell {
-    pub cx: i32,
-    pub cy: i32,
-    pub strength: u8,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DenEvent {
     Claimed { den: u32, shelter: Shelter },
     Improved { den: u32, improvement: Improvement },
-    CrewSettled { den: u32, crew: u32 },
     Discovered { den: u32, household: usize },
     Cleared { den: u32, method: ClearMethod },
-    TerritoryGrew { den: u32, reach: u32 },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -343,11 +311,9 @@ impl DensState {
             nights: 0,
             improvements: 0,
             evidence: 0,
-            crew: 0,
             rest_ticks: 0,
             discovered_day: 0,
             cleared: None,
-            reach: 0,
             used_today: false,
         });
         journal.push(Event { tick, kind: EventKind::Den(DenEvent::Claimed { den: id, shelter: site.shelter }) });
@@ -362,7 +328,6 @@ impl DensState {
             d.cleared = None;
             d.evidence = 0;
             d.claimed_day = day;
-            d.reach = 0;
             let id = d.id;
             journal.push(Event { tick, kind: EventKind::Den(DenEvent::Claimed { den: id, shelter: d.shelter }) });
             return id;
@@ -380,59 +345,15 @@ impl DensState {
             nights: 0,
             improvements: 0,
             evidence: 0,
-            crew: 0,
             rest_ticks: 0,
             discovered_day: 0,
             cleared: None,
-            reach: 0,
             used_today: false,
         });
         journal.push(Event { tick, kind: EventKind::Den(DenEvent::Claimed { den: id, shelter: Shelter::Attic }) });
         id
     }
 
-    pub fn settle_crew(&mut self, journal: &mut Vec<Event>, tick: u64, pos: Vec2) -> Result<u32, SimError> {
-        if !(pos.x.is_finite() && pos.y.is_finite()) {
-            return Err(SimError::InvalidCommand(format!("bad settle position {pos:?}")));
-        }
-        let best = self
-            .dens
-            .iter()
-            .enumerate()
-            .filter(|(_, d)| d.state == DenState::Owned && d.crew < CREW_CAP)
-            .map(|(i, d)| (i, dist(d.pos, pos)))
-            .filter(|(_, r)| *r <= SETTLE_RANGE)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i)
-            .ok_or_else(|| SimError::InvalidCommand(format!("no owned den with room near {pos:?}")))?;
-        let d = &mut self.dens[best];
-        d.crew += 1;
-        let (id, crew) = (d.id, d.crew);
-        journal.push(Event { tick, kind: EventKind::Den(DenEvent::CrewSettled { den: id, crew }) });
-        Ok(id)
-    }
-
-    pub fn territory(&self, map: &MapData) -> Vec<TerritoryCell> {
-        let mut cells: BTreeMap<(i32, i32), u8> = BTreeMap::new();
-        let (max_x, max_y) = ((map.width / CELL_M).ceil() as i32 - 1, (map.height / CELL_M).ceil() as i32 - 1);
-        for d in &self.dens {
-            let Some(r) = d.territory_radius() else { continue };
-            let r = r as i32;
-            let (c0x, c0y) = ((d.pos.x / CELL_M).floor() as i32, (d.pos.y / CELL_M).floor() as i32);
-            for cy in (c0y - r).max(0)..=(c0y + r).min(max_y) {
-                for cx in (c0x - r).max(0)..=(c0x + r).min(max_x) {
-                    let d2 = (cx - c0x).pow(2) + (cy - c0y).pow(2);
-                    if d2 > r * r {
-                        continue;
-                    }
-                    let s = (255 - 255 * d2 / ((r + 1) * (r + 1))).clamp(1, 255) as u8;
-                    let e = cells.entry((cx, cy)).or_insert(0);
-                    *e = (*e).max(s);
-                }
-            }
-        }
-        cells.into_iter().map(|((cx, cy), strength)| TerritoryCell { cx, cy, strength }).collect()
-    }
 }
 
 fn centroid(poly: &[Vec2]) -> Vec2 {
@@ -472,11 +393,9 @@ impl StateHash for DensState {
             h.write_u32(d.nights);
             h.write_u8(d.improvements);
             h.write_u32(d.evidence);
-            h.write_u32(d.crew);
             h.write_u32(d.rest_ticks);
             h.write_u32(d.discovered_day);
             h.write_u8(d.cleared.map_or(255, |c| c as u8));
-            h.write_u32(d.reach);
             h.write_u8(d.used_today as u8);
         }
         h.write_u32(self.next_id);
@@ -534,7 +453,7 @@ pub fn step_dens(
                     state.claim_progress = None;
                     let day = shared.clock.day;
                     state
-                        .claim(&mut shared.journal, tick, day, map, humans, rules, s)
+                        .claim(shared.journal, tick, day, map, humans, rules, s)
                         .expect("a candidate site can be claimed");
                     if slept {
                         state.dens.last_mut().expect("just claimed").used_today = true;
@@ -549,7 +468,7 @@ pub fn step_dens(
                     if slept {
                         d.used_today = true;
                     }
-                    if tick % 20 == 0 && d.state == DenState::Owned {
+                    if tick.is_multiple_of(20) && d.state == DenState::Owned {
                         if let Some(h) = d.household {
                             let heard = humans.humans.iter().any(|p| {
                                 p.household == h
@@ -593,8 +512,7 @@ fn nightly(state: &mut DensState, shared: &mut Shared, humans: &mut HumansState,
                 d.nights += 1;
                 let hidden = d.has(Improvement::HiddenEntrance);
                 let droppings = if hidden { DROPPINGS_HIDDEN } else { DROPPINGS_PER_NIGHT };
-                let smell = d.crew * SMELL_PER_CREW_NIGHT / if hidden { 2 } else { 1 };
-                d.evidence += droppings + smell;
+                d.evidence += droppings;
                 for imp in Improvement::ALL {
                     if !d.has(imp) && d.nights >= imp.nights_needed() {
                         d.improvements |= imp.bit();
@@ -606,14 +524,6 @@ fn nightly(state: &mut DensState, shared: &mut Shared, humans: &mut HumansState,
                 }
             } else {
                 d.evidence = d.evidence.saturating_sub(DECAY_PER_IDLE_DAY);
-            }
-            let spread = (day.saturating_sub(d.claimed_day) / SPREAD_DAYS).min(MAX_SPREAD);
-            if spread > d.reach {
-                d.reach = spread;
-                shared.journal.push(Event {
-                    tick,
-                    kind: EventKind::Den(DenEvent::TerritoryGrew { den: d.id, reach: d.reach }),
-                });
             }
         }
         let id = d.id;
@@ -637,7 +547,6 @@ fn nightly(state: &mut DensState, shared: &mut Shared, humans: &mut HumansState,
                     d.state = DenState::Cleared;
                     let method = ClearMethod::for_shelter(d.shelter);
                     d.cleared = Some(method);
-                    d.crew = 0;
                     let h = d.household.expect("only dens with a household are discovered");
                     humans
                         .report_incident(&mut shared.sim.journal, tick, h, Place::Den, species)

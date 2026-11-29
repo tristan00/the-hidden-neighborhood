@@ -113,7 +113,7 @@ Each step works on what the previous ones left. Fence cuts come before openings,
 | 6 | Fence cleanup: fences inside hedges, across driveways, through buildings, across carriageways | `fill.rs` |
 | 7 | Front boundaries with garden gates; measured lot sides the fill left | `lots.rs`, `fill.rs` |
 | 8 | Passages through sealed blocks, then a way in to every sealed house; fence holes they left closed; fence ends put onto the fence or wall they stop short of; then the regional look of every barrier the data leaves undescribed (`dress_fences`) | `passages.rs`, `fill.rs`, `priors.rs` |
-| 9 | Dumpsters behind stores | `stores.rs` |
+| 9 | Dumpsters behind stores; after street furniture, benches by takeaway shops | `stores.rs` |
 | 10 | Fence openings, garden entrances, drainpipes, tree records, roof links | `features.rs` |
 | 11 | Palms; parked cars, bay windows, foundation planting, street furniture, mapped signage | `lots.rs`, `parking.rs`, `bays.rs`, `planting.rs`, `street_furniture.rs`, `signage.rs` |
 | 12 | Recorded fixtures replace generated ones of their kind; interiors of every building | `lib.rs`, `interior.rs` |
@@ -200,7 +200,7 @@ Switzerland; the desert), `hedged_at` (Denmark, southern Scandinavia: 70 % hedge
 at on its own: a kind the photo or cloud shows on that lot is not added again. Paving or a deck (North America and
 Australia: 45 % decks, Britain 30 %, elsewhere 15 %) against the back wall; a shed in a back corner by a lot line (30 m2 of open back yard or
 more, no shed or garage on the lot); one or two planted beds along a lot line; a raised bed (20 m2+); a greenhouse;
-compost; a woodpile; a garden drain; bins in the local style (behind the house where bins go at the back, in front of
+compost (by a lot line, else anywhere behind the house); a woodpile; a garden drain; bins in the local style (behind the house where bins go at the back, in front of
 a narrow British front, else beside the house toward the back). Trees only where no survey saw the yard (a lot the
 photo or cloud shows nothing on at all; crowns are what they see best). Phase 2 adds what belongs to the household
 (see below). `yard_prior` is the count the model expects for a yard of a given size (what `audit` holds yards to).
@@ -214,8 +214,8 @@ shrunk to free ground; a footprint over 12 m wide is cut into ~7 m plots) with i
 the regional odds. Shops, schools and flats get bins or dumpsters.
 
 **Streets and parks.** Lamps at the regional spacing (not on service or unlit ways, nor paths in woods or fields),
-kerb drains every 28 m where there is a sidewalk, street trees on roads 5 m or wider without a photo. Parks get
-benches (and trees and a pond without a photo). A wood no survey covered gets a tree every 8 m.
+kerb drains every 28 m where there is a sidewalk, street trees on roads 5 m or wider without a photo. A park of
+200 m2 or more gets a bench per 1500 m2 or part of it, six at most (and trees and a pond without a photo). A wood no survey covered gets a tree every 8 m.
 
 The fill never moves or removes buildings, roads, water or ground (only `passages.rs` cuts buildings and water).
 Fences are **cut**, measured lines too, before the openings are added:
@@ -309,7 +309,8 @@ be gone, so the search for the shortest cut routes round it, through sheds, gara
   back boards are post and rail. A walled country's front wall of 1.2 m or more is, 65 % of the time, a
   rendered dwarf wall (0.5-0.9 m) under railings (white PVC, black or grey), else a rendered wall 75 % of the time.
   A brick wall takes its house's brick; a front railing stands on a low kerb.
-- `stores.rs`: dumpsters beside the back wall of every store building, unless one stands within 4 m.
+- `stores.rs`: dumpsters beside the back wall of every store building, unless one stands within 4 m; a bench by
+  the door of half the takeaway shops (fast food, cafe, bakery, ice cream).
 - `parking.rs`: explicit parking sides and orientation override width priors; no-parking is honored, and traffic
   lanes and cycle lanes keep their space. Unknown roads infer two sides from 9.5 m or one from 7.2 m (5.2 m one-way);
   where most homes along a road (flats count per unit) have no drive or garage, from 8 m and 6 m. Each kerb slot is
@@ -353,11 +354,54 @@ the front wall, inward from it). Interiors only add `MapData::interiors`.
   America basement 70 %, crawlspace 20 %; western North America 20 % and 60 %; Britain crawlspace 55 % (air bricks);
   central Europe cellar 60 %; Australia and New Zealand crawlspace 55 %. Sheds sit on skids 70 % of the time.
 - **Garage doors** go on the wall onto the garage's drive (`lots::garage_door_of`), else the wall nearest a road.
-- **Rooms** by kind: a house is rooms round a hall with stacked stairs; flats are a central stair with flats about
-  7 m deep either side; shops are a front and back room (units side by side for several stores); schools a corridor.
-  Inner walls have open doorways or closed doors (a 1.5 cm gap under them).
-- **Furniture** stands against walls, never in a doorway or on a stair; solid except tables, chairs, desks and
-  workbenches (walked under). Half the garages hold a car. **Windows:** a 1 m pane every ~3 m of wall 2.4 m or longer.
+- **Houses** (`house`): the plan follows the footprint's main wall direction, front at the door. A hall runs back
+  from the front door (2 m wide with stairs, 1.65 m in a house under 5 m wide, 1.2 m without stairs); the stairs
+  hug one hall wall from 1.7 m in and switch back over each other and over the basement flight. `stairs` looks
+  for the longest run that stays inside the footprint and clear of a bedroom corridor's mouth, along either
+  wall and further down the hall; where the hall itself has no such place (it lies along a slanted wall) the
+  flight runs a metre inside the rooms beside it and the partitions it crosses are opened. Each side of the hall
+  is sized by the part of it inside the footprint, and its rooms share the real floor area, not the bounding
+  box's depth. It is a column of rooms (`living`, `sleeping`, `cottage` give the cells by depth):
+  on the ground floor of a house with an upstairs, living room at the front, kitchen at the back, a dining room
+  between or across the hall, a 1.5 m service strip (WC by the hall, utility beyond) and an office or family room
+  where there is depth; in a one-storey house the wider side is living room and kitchen (utility behind it) and
+  the other is bedrooms with a bathroom strip; upstairs, bedrooms, a bathroom at the end of the landing (houses
+  9.5 m deep or more) or in a strip, and an en-suite with a closet off the first bedroom in houses of 170 m2 or
+  more. A side 6.8 m wide or more gets a cross corridor with bedrooms front and back (`wing`); a side 9 m wide or
+  more is never one column of strips: its day rooms keep the 4 to 7.5 m by the hall and the rest is a corridor
+  with rooms off it (bedrooms in a one-storey house), or, where it is under 7 m deep, one row of rooms along a
+  back corridor. A small house (a side 4.6 m wide, under 7 m deep) is two rows of two: kitchen and living room,
+  bathroom and bedroom. A second side too small for a bedroom is a utility room. Bedrooms follow
+  floor area (1 under 70 m2, 2 under 110, 3 under 190, 4 under 280, else 5); spare ones become an office, a
+  second living room, a closet or a second bathroom. A cell that is mostly outside the footprint, too small
+  for its use or under 1.2 m wide becomes storage or utility, and a missing kitchen, living room, bedroom or bathroom is recast
+  from an optional room (`recast`). Room outlines are clipped to the footprint.
+- **Doors** (`floor`): every room gets one door from the best room already reached: the hall first, then living,
+  dining and kitchen, a bedroom only as a last resort, never through a bathroom; an en-suite only from a bedroom
+  beside it. A bedroom that gives the only way into another becomes an office, and a second bathroom reached
+  only from the kitchen becomes a utility room. No door opens onto the stairs or onto a wall with no floor behind
+  it; a room with under a metre of free wall gets a 66 cm door. Kitchen and dining room join through a doorway, or with no wall at all (homes
+  from 1985 on, a third of older ones). A closet that gets no door is left out. The back door goes into the
+  utility room, kitchen or hall; a cat flap is cut beside it, not instead of it; windows keep clear of both doors.
+- **Other buildings:** flats are a central stair with flats about 7 m deep either side; shops are a front and back
+  room (units side by side for several stores); schools a corridor. Inner walls have open doorways or closed doors
+  (a 1.5 cm gap under them).
+- **Furniture** (`furnish`, after doors and windows are known) stands along each room's real walls, never in a
+  doorway, on a stair or tall in front of a window: sofa facing the TV with a coffee table, bed with bedside
+  tables, wardrobe and chest, a kitchen run of fridge, stove, worktop and sink with pantry and bin (a table where
+  there is room), dining table and chairs, toilet and basin with a bath or shower by floor area, desk and chair,
+  washer and sink; smaller pieces are tried where the usual ones do not fit, and a piece may stand up to 30 cm
+  off a skewed wall. Solid except tables, chairs, desks and workbenches (walked under). Half the garages hold a car.
+  **Windows:** a 1 m pane every ~3 m of wall 2.4 m or longer.
+- `mapgen rooms AREA.json OUT.png [--from K] [--count N] [X,Y ...]` (`floorplan.rs`) draws labelled floor plans.
+  `mapgen audit` (`audit/interiors.rs`) checks houses of 45 m2 or more: all four essential rooms (98 %), rooms
+  reached from the front door (97 %), front doors into a hall or living room (90 %), no bathroom off a kitchen or
+  bedroom through another (one house in ten), room proportions (90 %), fittings (90 %), nothing standing in a
+  door. All seven real areas the audit is run on pass every check. A further line compares median room sizes,
+  en-suite bathrooms and bedrooms entered only through a bedroom with ResPlan's 432 house plans (CC BY 4.0;
+  single-floor South Asian villas with no halls, dining or utility rooms labelled, so only the rule that a
+  bedroom is not a passage to another is enforced; the sizes and the 57 % of bathrooms en suite are reported,
+  not matched).
 - **Stashes:** pantry, fridge, fruit, kitchen bin, pet bowl (35 % of kitchens), feed sacks, shop and restaurant stock.
 - **Passages** (`PassageKind`) are boxes with an aperture; a body that does not fit finds them solid. Ways in
   (`is_entry`): the gap under every outside door; an open front door (1.5 %); cat flaps (Britain 25 %, Australia 20 %,
@@ -366,7 +410,9 @@ the front wall, inward from it). Interiors only add `MapData::interiors`.
   sides and garage doors; basement windows (1.2 % per wall); soffit gaps (8 %), gable vents (7 %), roof vents (4 %).
   Hidden ones (`is_hidden`): wall cavities in timber-frame walls (5 cm in brick cavity walls after 1930), holes from
   them into rooms, a pipe chase from the bottom level to the attic, ducts with registers (forced-air heating, 75 % of
-  eastern North American houses), joist gaps over a crawlspace, a loft hatch (15 % of attics).
+  eastern North American houses), joist gaps over a crawlspace, a loft hatch (15 % of attics). A duct trunk, its
+  branches and a joist gap keep 0.55 m inside the outer walls (`kept`: the longest run of the line that is), so
+  none is a hole through a wall of an L-shaped or wedge-shaped house; the audit counts any that are.
 - Passages with no room for themselves (an assessor's storeys under a low measured roof) are dropped.
 
 ## Phase 2: the people's week (`gamify.rs`, `gamify/`)
@@ -383,7 +429,8 @@ the front wall, inward from it). Interiors only add `MapData::interiors`.
   0.5 each, 0.4 per front (up to 4) and back (up to 6) object, 0.3 per observed object (up to 8), and up to 1.5 for
   open back garden (per 20 m²). The score orders homes for `--residents` and for the gardener: of the best-scored
   homes (not flats) with a back garden with room for a chair and pots, the gardener's is the one with the fewest
-  other homes within 25 m (`GARDEN_CROWD_M`), so the garden is a private one where there is one (in Irvine's Verano
+  other homes within 25 m (`GARDEN_CROWD_M`); its chair gets its own eight seeded pots, front, beside and behind,
+  wherever there is room for them. So the garden is a private one where there is one (in Irvine's Verano
   Place the first candidate was a townhouse in a courtyard shared by 26 buildings, with five neighbours out in it).
 - **A way out for every door:** a front door that opens onto ground fences close off from every street gets a gate
   (shut, a leaf) in the fence nearest it whose far side leads to one.

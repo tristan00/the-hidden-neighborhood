@@ -1,7 +1,5 @@
 use super::style::*;
 
-/// The one look: the place's own colours under natural light. No tints, no toon ramp, no ink outlines; filmic
-/// tonemapping, ambient occlusion and a touch of bloom on lamps and windows.
 pub fn all() -> Vec<Style> {
     vec![place()]
 }

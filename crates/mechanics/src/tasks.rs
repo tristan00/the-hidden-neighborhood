@@ -53,6 +53,7 @@ pub fn without_pets(l: &Level) -> Level {
 pub fn sim_of(l: &Level, species: Species, at: Vec2) -> Result<Play, String> {
     let mut sim = play_with_crew(l, species, at)?;
     let crew = std::mem::take(&mut sim.modules.crew.animals);
+    sim.modules.squads.squads.iter_mut().for_each(|s| s.members.clear());
     let w = sim.world_mut_unlogged();
     for a in crew {
         w.shared.bodies.remove(&a.id);
@@ -372,7 +373,7 @@ pub struct Run {
 
 impl Run {
     fn signature(&self) -> (bool, bool, bool, u32, u32, u32, bool, bool, u32) {
-        (self.done, self.spotted, self.caught, (self.heard + 4) / 5, (self.food * 10.0) as u32, self.seeds / 3, self.mess, self.found, self.defences)
+        (self.done, self.spotted, self.caught, self.heard.div_ceil(5), (self.food * 10.0) as u32, self.seeds / 3, self.mess, self.found, self.defences)
     }
 }
 
@@ -479,8 +480,8 @@ pub fn seed_raid(l: &Level, gait: Gait, squad: bool) -> Option<Run> {
     let mut done = true;
     if squad {
         let lookout_at = add(c, f, -5.0);
-        let decoy = sim.recruit_squad_mate("grey_squirrel", "decoy", add(start, side, 0.9)).ok()?;
-        let lookout = sim.recruit_squad_mate("grey_squirrel", "lookout", add(start, side, -0.9)).ok()?;
+        let decoy = sim.recruit_squad_mate("grey_squirrel", add(start, side, 0.9)).ok()?;
+        let lookout = sim.recruit_squad_mate("grey_squirrel", add(start, side, -0.9)).ok()?;
         step(&mut sim, &[call(CallKind::Send(Errand::Stay), lookout, lookout_at)]);
         let (_, eye, look) = gardener(&sim, l)?;
         let grid = &l.g.plan.grid;
@@ -586,7 +587,7 @@ pub fn seed_raid(l: &Level, gait: Gait, squad: bool) -> Option<Run> {
 }
 
 pub fn call(kind: CallKind, who: EntityId, at: Vec2) -> Command {
-    Command::Call { kind, who: Some(who), x_dm: (at.x * 10.0).round() as i32, y_dm: (at.y * 10.0).round() as i32, relay: false }
+    Command::Call { kind, who: Some(who), x_dm: (at.x * 10.0).round() as i32, y_dm: (at.y * 10.0).round() as i32 }
 }
 
 pub fn mapgen_start(l: &Level, c: Vec2, f: Vec2) -> Vec2 {
@@ -690,12 +691,7 @@ pub fn bed_dig(l: &Level) -> Option<Run> {
     Some(score(&sim, t0, t.pos, secs, done, 0, food))
 }
 
-pub fn known_face(sim: &mut Play) {
-    sim.modules.crew.cred = sim.modules.crew.cred.max(30.0);
-}
-
 pub fn errand(sim: &mut Play, mate: EntityId, errand: Errand, at: Vec2, max_s: f32) -> Option<EventKind> {
-    known_face(sim);
     let t0 = sim.tick();
     step(sim, &[call(CallKind::Send(errand), mate, at)]);
     while ((sim.tick() - t0) as f32) / 20.0 < max_s {
@@ -729,10 +725,9 @@ pub fn errands(day: &Level, ck: &mut Checks) {
     let f = norm(day.g.plan.things[chair as usize].facing);
     let start = mapgen_start(day, c, f);
     let Ok(mut sim) = sim_of(day, Species::Squirrel, start) else { return };
-    known_face(&mut sim);
     let grid = &day.g.plan.grid;
     let beside = [90.0f32, -90.0, 135.0, -135.0, 180.0].iter().flat_map(|d| [0.8f32, 1.2, 1.6].map(|r| add(start, rot(f, *d), r))).find(|p| grid.walkable(*p)).unwrap_or(start);
-    let mate = match sim.recruit_squad_mate("grey_squirrel", "scout", beside) {
+    let mate = match sim.recruit_squad_mate("grey_squirrel", beside) {
         Ok(m) => m,
         Err(e) => {
             ck.hard(&day.name, false, format!("a squad mate can be recruited ({e})"));
@@ -819,98 +814,63 @@ pub fn errands(day: &Level, ck: &mut Checks) {
     }
 }
 
-pub struct SchemeRun {
-    pub pitched: bool,
-    pub joined: u32,
+pub struct OpRun {
+    pub assigned: u32,
     pub posted: u32,
     pub worked: bool,
     pub outcome: &'static str,
-    pub cached_kg: f32,
-    pub split: bool,
+    pub stashed_kg: f32,
     pub cred_change: f32,
     pub spotted: bool,
     pub secs: f32,
 }
 
-pub fn place_body(sim: &mut Play, id: EntityId, at: Vec2) -> bool {
-    let w = sim.world_mut_unlogged();
-    match w.shared.movers.place(id, at) {
-        Ok(p) => {
-            if let Some(b) = w.shared.bodies.get_mut(&id) {
-                b.pos = p;
-            }
-            true
-        }
-        Err(_) => false,
-    }
-}
-
-pub fn crew_bin_run(l: &Level) -> Option<SchemeRun> {
-    use crate::schemes::{templates, SchemeEvent, Signal};
+pub fn squad_bin_run(l: &Level) -> Option<OpRun> {
+    use crate::ops::{templates, OpEvent, Role};
     let grid = &l.g.plan.grid;
     let ti = templates().iter().position(|t| t.id == "bin_run")?;
     let quiet = |p: Vec2| l.g.plan.residents.iter().all(|r| dist(r.start_pos, p) > 12.0);
-    let bin = l.map.props.iter().filter(|p| p.kind == sim::map::PropKind::Bin).find(|b| quiet(b.pos) && grid.walkable(add(b.pos, Vec2::new(1.0, 0.0), 3.0)))?.pos;
-    let stand = (0..12).map(|k| add(bin, rot(Vec2::new(1.0, 0.0), k as f32 * 30.0), 4.0)).find(|p| grid.walkable(*p))?;
-    let escape = (0..16).flat_map(|k| [12.0f32, 15.0, 9.0].map(move |r| (k, r))).map(|(k, r)| add(bin, rot(Vec2::new(1.0, 0.0), k as f32 * 22.5), r)).find(|p| grid.walkable(*p) && !l.map.is_blocked(*p))?;
-    let mut sim = play_with_crew(l, Species::Raccoon, stand).ok()?;
-    let hour = sim.world().shared.clock.hour();
-    sim.modules.crew.cred = sim.modules.crew.cred.max(40.0);
-    let cred0 = sim.modules.crew.cred;
-    let picks: Vec<EntityId> = {
-        let mut v: Vec<&crate::crew::CrewAnimal> = sim.modules.crew.animals.iter().filter(|a| !a.is_bird() && a.is_awake(hour)).collect();
-        v.sort_by_key(|a| !a.def().has_ability(sim::species::Ability::OpenLids));
-        v.iter().take(3).map(|a| a.id).collect()
-    };
-    if picks.len() < 2 {
-        return None;
-    }
-    for (k, id) in picks.iter().enumerate() {
-        if let Some(a) = sim.modules.crew.animals.iter_mut().find(|a| a.id == *id) {
-            a.met = true;
-            a.trust = 0.9;
-            a.hunger = a.hunger.max(0.5);
-        }
-        let at = (0..12).map(|j| add(stand, rot(Vec2::new(1.0, 0.0), (j * 30 + k as u32 * 120) as f32), 1.5)).find(|p| grid.walkable(*p)).unwrap_or(stand);
-        place_body(&mut sim, *id, at);
-    }
+    let bin = l.g.plan.things.iter().filter(|p| p.kind == ThingKind::TrashCan).find(|b| quiet(b.pos) && grid.walkable(add(b.pos, Vec2::new(1.0, 0.0), 3.0)))?.pos;
+    let home = (0..16).flat_map(|k| [12.0f32, 15.0, 9.0].map(move |r| (k, r))).map(|(k, r)| add(bin, rot(Vec2::new(1.0, 0.0), k as f32 * 22.5), r)).find(|p| grid.walkable(*p) && !l.map.is_blocked(*p))?;
+    let mut sim = sim_of(l, Species::Raccoon, home).ok()?;
+    let mates: Vec<EntityId> = (0..3u32)
+        .filter_map(|k| {
+            let at = (0..12).map(|j| add(home, rot(Vec2::new(1.0, 0.0), (j * 30 + k * 120) as f32), 1.5)).find(|p| grid.walkable(*p)).unwrap_or(home);
+            sim.recruit_squad_mate("raccoon", at).ok()
+        })
+        .collect();
+    step(&mut sim, &[]);
+    let op = sim.stage_op(ti, bin).ok()?;
+    let cred0 = sim.modules.squads.me.cred;
     let t0 = sim.tick();
     let j0 = sim.journal().len();
-    let dm = |v: f32| (v * 10.0).round() as i32;
-    step(&mut sim, &[Command::Pitch { template: ti as u8, target_x_dm: dm(bin.x), target_y_dm: dm(bin.y), escape_x_dm: dm(escape.x), escape_y_dm: dm(escape.y), signal: Signal::Scatter }]);
-    let ended = |sim: &Play| sim.journal()[j0..].iter().any(|e| matches!(e.kind, EventKind::Scheme(SchemeEvent::Succeeded { .. } | SchemeEvent::Blown { .. } | SchemeEvent::Aborted { .. } | SchemeEvent::PitchFailed { .. })));
-    let limit = 20 * 150;
-    while !ended(&sim) && sim.tick() - t0 < limit {
-        let cmd = toward(&sim, escape, Gait::Sneak).filter(|_| dist(pos(&sim, me(&sim)), escape) > 2.0);
-        step(&mut sim, &cmd.into_iter().collect::<Vec<_>>());
+    for (who, role) in mates.iter().zip([Role::Raider, Role::Lookout, Role::Carrier]) {
+        step(&mut sim, &[Command::AssignRole { who: *who, role: Some(role) }]);
     }
-    let ev: Vec<SchemeEvent> = sim.journal()[j0..].iter().filter_map(|e| if let EventKind::Scheme(s) = &e.kind { Some(s.clone()) } else { None }).collect();
-    let outcome = ev.iter().rev().find_map(|e| match e {
-        SchemeEvent::Succeeded { .. } => Some("succeeded"),
-        SchemeEvent::Blown { .. } => Some("blown"),
-        SchemeEvent::Aborted { .. } => Some("aborted"),
-        SchemeEvent::PitchFailed { .. } => Some("pitch failed"),
-        _ => None,
-    }).unwrap_or("still running");
-    let cached_kg: f32 = ev.iter().filter_map(|e| if let SchemeEvent::Cached { kg, .. } = e { Some(*kg) } else { None }).sum();
-    let mut split = false;
-    if let Some(c) = sim.modules.loot.caches.first().map(|c| c.pos) {
-        go(&mut sim, c, Gait::Walk, 30.0, false);
-        let j1 = sim.journal().len();
-        step(&mut sim, &[Command::SplitLoot { mode: crate::loot::SplitMode::Fair }]);
-        split = sim.journal()[j1..].iter().any(|e| matches!(e.kind, EventKind::Scheme(SchemeEvent::Split { .. })));
+    step(&mut sim, &[Command::StartOp]);
+    while sim.modules.ops.op(op).is_some_and(|r| !r.phase.is_over()) && sim.tick() - t0 < 20 * 300 {
+        step(&mut sim, &[]);
     }
+    let ev: Vec<OpEvent> = sim.journal()[j0..].iter().filter_map(|e| if let EventKind::Op(s) = &e.kind { Some(s.clone()) } else { None }).collect();
+    let outcome = ev
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            OpEvent::Succeeded { .. } => Some("succeeded"),
+            OpEvent::Blown { .. } => Some("blown"),
+            OpEvent::Aborted { .. } => Some("aborted"),
+            _ => None,
+        })
+        .unwrap_or("still running");
     let player = me(&sim);
-    let spotted = sim.world().modules.humans.events_since(t0).any(|(_, e)| matches!(e, PeopleEvent::Spotted { animal, .. } if picks.contains(animal) || *animal == player));
-    Some(SchemeRun {
-        pitched: ev.iter().any(|e| matches!(e, SchemeEvent::Pitched { .. })),
-        joined: ev.iter().filter(|e| matches!(e, SchemeEvent::Accepted { .. })).count() as u32,
-        posted: ev.iter().filter(|e| matches!(e, SchemeEvent::Posted { .. })).count() as u32,
-        worked: ev.iter().any(|e| matches!(e, SchemeEvent::WorkStarted { .. })),
+    let spotted = sim.world().modules.humans.events_since(t0).any(|(_, e)| matches!(e, PeopleEvent::Spotted { animal, .. } if mates.contains(animal) || *animal == player));
+    Some(OpRun {
+        assigned: ev.iter().filter(|e| matches!(e, OpEvent::Assigned { .. })).count() as u32,
+        posted: ev.iter().filter(|e| matches!(e, OpEvent::InPlace { .. })).count() as u32,
+        worked: ev.iter().any(|e| matches!(e, OpEvent::WorkStarted { .. })),
         outcome,
-        cached_kg,
-        split,
-        cred_change: sim.modules.crew.cred - cred0,
+        stashed_kg: sim.modules.squads.my_squad().map_or(0.0, |s| s.food_kg),
+        cred_change: sim.modules.squads.me.cred - cred0,
         spotted,
         secs: (sim.tick() - t0) as f32 / 20.0,
     })
@@ -1112,16 +1072,16 @@ pub fn cli(args: &[String]) -> ExitCode {
         pets(&day, &mut ck);
         errands(&calm_day, &mut ck);
         sabotage(&night, &mut ck);
-        println!("  crew scheme (bin run at night):");
-        match crew_bin_run(&calm_night) {
+        println!("  squad operation (bin run at night, led by the player):");
+        match squad_bin_run(&calm_night) {
             Some(r) => {
-                println!("    pitched {}, joined {}, posted {}, worked {}, {} after {:.0} s, cached {:.1} kg, split {}, cred {:+.1}, spotted {}", r.pitched, r.joined, r.posted, r.worked, r.outcome, r.secs, r.cached_kg, r.split, r.cred_change, r.spotted);
-                ck.hard(&name, r.pitched && r.joined >= 2, format!("the crew takes up the bin run ({} joined)", r.joined));
-                ck.hard(&name, r.posted >= 1 && r.worked, "the crew reaches its posts and the raider gets to work".into());
-                ck.hard(&name, matches!(r.outcome, "succeeded" | "blown"), format!("the scheme plays out to an outcome ({})", r.outcome));
-                ck.hard(&name, r.outcome != "succeeded" || (r.cached_kg > 0.0 && r.split && r.cred_change > 0.0), "a success leaves a cache the player splits, and earns cred".into());
+                println!("    assigned {}, posted {}, worked {}, {} after {:.0} s, stashed {:.1} kg, cred {:+.1}, spotted {}", r.assigned, r.posted, r.worked, r.outcome, r.secs, r.stashed_kg, r.cred_change, r.spotted);
+                ck.hard(&name, r.assigned >= 3, format!("the squad takes the roles its leader gives ({} assigned)", r.assigned));
+                ck.hard(&name, r.posted >= 1 && r.worked, "the squad reaches its posts and the raider gets to work".into());
+                ck.hard(&name, matches!(r.outcome, "succeeded" | "blown"), format!("the operation plays out to an outcome ({})", r.outcome));
+                ck.hard(&name, r.outcome != "succeeded" || (r.stashed_kg > 0.0 && r.cred_change > 0.0), "a success puts the haul in the stash and earns the leader cred".into());
             }
-            None => println!("    (not set up here: no quiet bin or too few awake crew)"),
+            None => println!("    (not set up here: no quiet bin)"),
         }
         bungee_trick(&night, &mut ck);
         println!("  tasks:");

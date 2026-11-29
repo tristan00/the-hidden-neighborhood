@@ -227,3 +227,48 @@ fn shared_body_spawn_and_motion_preserve_ground_below_the_vertical_reference() {
     assert!(w.shared.bodies[&player].z < -9.0);
     assert_eq!(w.shared.bodies[&player].z, w.shared.movers.drivers[&player].body.pos.z);
 }
+
+#[test]
+fn a_body_under_a_floor_cannot_step_up_through_it() {
+    let mut m = bare();
+    m.terrain = None;
+    let mut b = Building::new(BuildingKind::Shed, vec![Vec2::new(5.0, 5.0), Vec2::new(8.0, 5.0), Vec2::new(8.0, 8.0), Vec2::new(5.0, 8.0)], 2.4);
+    b.roof.shape = RoofShape::Flat;
+    let outline = b.footprint.clone();
+    m.buildings.push(b);
+    let vent = map::Passage { kind: map::PassageKind::CrawlVent, a: Vec2::new(4.85, 6.5), b: Vec2::new(5.4, 6.5), half_width_m: 0.3, bottom_z: 0.0, rise_m: 0.0, headroom_m: 0.24, gap_w_cm: 60.0, gap_h_cm: 24.0 };
+    let levels = vec![map::Level { kind: map::LevelKind::Crawlspace, floor_z: 0.0, ceiling_z: 0.24 }, map::Level { kind: map::LevelKind::Storey, floor_z: 0.3, ceiling_z: 2.2 }];
+    let rooms = vec![map::Room { level: 0, kind: map::RoomKind::Crawlspace, outline: outline.clone() }, map::Room { level: 1, kind: map::RoomKind::Storage, outline }];
+    m.interiors.push(map::Interior { building: 0, levels, rooms, walls: vec![], passages: vec![vent], furniture: vec![], stashes: vec![], windows: vec![] });
+    let w = World3D::build(&m);
+    let t = Traits { length_cm: 80.0, mass_kg: 7.0, girth_mult: 1.0, lean: 1.0, vigor: 1.0, squeeze_cm: 10.0, take_off_ms: 4.0, run_up_ms: 1.0, walk_ms: 1.0, run_ms: 4.0, abilities: vec![] };
+    assert!(w.passage_fits(&t, &w.map().interiors[0].passages[0]) && t.step_up_m() >= 0.3, "the test animal must fit the vent and be able to step up 0.3 m");
+    let mut body = Body::new(&w, &t, Vec2::new(3.5, 6.5)).unwrap();
+    let mut under = false;
+    for k in 0..300 {
+        step_body(&w, &t, &mut body, &Intent { dir: Vec2::new(1.0, 0.0), ..Intent::default() }, 1.0 / 60.0).unwrap();
+        under |= body.pos.x > 5.6;
+        assert!(body.pos.x < 5.2 || body.pos.z < 0.2, "the body came up through the shed floor at {:?} after {k} steps", body.pos);
+    }
+    assert!(under, "the body never got under the shed: {:?}", body.pos);
+}
+
+#[test]
+fn a_jumping_body_cannot_get_through_a_house_wall_or_a_closed_door() {
+    let mut m = bare();
+    m.terrain = None;
+    let mut b = Building::new(BuildingKind::House, vec![Vec2::new(5.0, 5.0), Vec2::new(15.0, 5.0), Vec2::new(15.0, 15.0), Vec2::new(5.0, 15.0)], 6.0);
+    b.roof.shape = RoofShape::Flat;
+    m.buildings.push(b);
+    let gap = map::Passage { kind: map::PassageKind::DoorGap, a: Vec2::new(4.85, 10.0), b: Vec2::new(5.37, 10.0), half_width_m: 0.42, bottom_z: 0.5, rise_m: 0.0, headroom_m: 0.02, gap_w_cm: 84.0, gap_h_cm: 2.0 };
+    m.interiors.push(map::Interior { building: 0, levels: vec![map::Level { kind: map::LevelKind::Storey, floor_z: 0.5, ceiling_z: 3.0 }], rooms: vec![], walls: vec![], passages: vec![gap], furniture: vec![], stashes: vec![], windows: vec![] });
+    let w = World3D::build(&m);
+    let t = Traits { length_cm: 80.0, mass_kg: 7.0, girth_mult: 1.0, lean: 1.0, vigor: 1.0, squeeze_cm: 10.0, take_off_ms: 4.0, run_up_ms: 1.0, walk_ms: 1.0, run_ms: 4.0, abilities: vec![] };
+    for y in [8.0, 10.0] {
+        let mut body = Body::new(&w, &t, Vec2::new(3.0, y)).unwrap();
+        for k in 0..240 {
+            step_body(&w, &t, &mut body, &Intent { dir: Vec2::new(1.0, 0.0), run: true, jump: k % 6 == 0, ..Intent::default() }, 1.0 / 60.0).unwrap();
+            assert!(body.pos.x < 5.25 || body.pos.z > 5.0, "the body is inside the house at {:?} after {k} steps", body.pos);
+        }
+    }
+}

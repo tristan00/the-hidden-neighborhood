@@ -175,37 +175,6 @@ pub fn from_osm_sidewalks(m: &mut Scene) -> Vec<bool> {
     done
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::scene::Way;
-
-    #[test]
-    fn road_marking_does_not_end_carriageway_profile() {
-        let mut rgb = Vec::new();
-        for _ in 0..400 {
-            for x in 0..400 {
-                let d = x as f32 * 0.1 - 20.0;
-                rgb.extend(if (2.0..3.0).contains(&d) || (5.0..6.5).contains(&d) { [190, 190, 190] } else if d >= 6.5 { [40, 160, 40] } else { [80, 80, 80] });
-            }
-        }
-        let a = Aerial { w: 400, h: 400, size: 40.0, rgb, nir: vec![0; 160000], date: String::new(), items: String::new() };
-        let ph = Photo { a: &a, shift: (0.0, 0.0), nir: false };
-        let (edge, _, walk) = profile(&ph, Vec2::new(20.0, 20.0), Vec2::new(1.0, 0.0), 0.1, 80.0).unwrap();
-        assert!((edge - 5.0).abs() < 0.2);
-        assert!((walk - 1.5).abs() < 0.2);
-    }
-
-    #[test]
-    fn separate_sidewalk_geometry_does_not_claim_grass() {
-        let mut m = Scene::default();
-        m.roads.push(Way::new(vec![Vec2::new(10.0, 20.0), Vec2::new(90.0, 20.0)], 8.0));
-        for y in [10.0, 30.0] { m.paths.push(Way::new(vec![Vec2::new(10.0, y), Vec2::new(90.0, y)], 1.5)); }
-        assert_eq!(from_osm_sidewalks(&mut m), vec![true]);
-        assert_eq!((m.roads[0].verge_m, m.roads[0].walk_m), (0.0, 0.0));
-    }
-}
-
 pub fn measure(m: &mut Scene, a: &Aerial, shift: (f64, f64), skip: &[bool]) {
     let ph = Photo { a, shift, nir: a.has_nir() };
     let step = (a.m_per_px() as f32 * 0.6).clamp(0.08, 0.3);
@@ -312,5 +281,36 @@ pub fn measure(m: &mut Scene, a: &Aerial, shift: (f64, f64), skip: &[bool]) {
             r.walk_sides = walk_sides;
             r.walk_measured = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::Way;
+
+    #[test]
+    fn road_marking_does_not_end_carriageway_profile() {
+        let mut rgb = Vec::new();
+        for _ in 0..400 {
+            for x in 0..400 {
+                let d = x as f32 * 0.1 - 20.0;
+                rgb.extend(if (2.0..3.0).contains(&d) || (5.0..6.5).contains(&d) { [190, 190, 190] } else if d >= 6.5 { [40, 160, 40] } else { [80, 80, 80] });
+            }
+        }
+        let a = Aerial { w: 400, h: 400, size: 40.0, rgb, nir: vec![0; 160000], date: String::new(), items: String::new() };
+        let ph = Photo { a: &a, shift: (0.0, 0.0), nir: false };
+        let (edge, _, walk) = profile(&ph, Vec2::new(20.0, 20.0), Vec2::new(1.0, 0.0), 0.1, 80.0).unwrap();
+        assert!((edge - 5.0).abs() < 0.2);
+        assert!((walk - 1.5).abs() < 0.2);
+    }
+
+    #[test]
+    fn separate_sidewalk_geometry_does_not_claim_grass() {
+        let mut m = Scene::default();
+        m.roads.push(Way::new(vec![Vec2::new(10.0, 20.0), Vec2::new(90.0, 20.0)], 8.0));
+        for y in [10.0, 30.0] { m.paths.push(Way::new(vec![Vec2::new(10.0, y), Vec2::new(90.0, y)], 1.5)); }
+        assert_eq!(from_osm_sidewalks(&mut m), vec![true]);
+        assert_eq!((m.roads[0].verge_m, m.roads[0].walk_m), (0.0, 0.0));
     }
 }

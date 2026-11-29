@@ -1,13 +1,11 @@
 
-pub mod epilogue;
 
 use sim::clock::TICKS_PER_HOUR;
 use sim::core::hash::{Hasher, StateHash};
 use crate::core::{Event, EventKind, SimError};
-use crate::crew::CrewState;
 use crate::dens::DensState;
 use sim::humans::HumansState;
-use sim::map::{MapData, Vec2};
+use sim::map::Vec2;
 use crate::world::Shared;
 
 pub const REACH: f32 = 14.0;
@@ -19,10 +17,8 @@ pub const MEETING_RESTORE: u32 = 8;
 pub const MEETING_GAP_DAYS: u32 = 2;
 pub const QUIET_RESTORE: u32 = 2;
 pub const MAX_WATCH: u32 = 3;
-pub const OVERGROWN_AFTER_DAYS: u32 = 2;
-pub const HOLDOUTS: usize = 2;
-pub const TAKEOVER_TICKS: u32 = 400;
-pub const TAKEOVER_RADIUS: f32 = 40.0;
+pub const REWILD_DAYS: [u32; 3] = [2, 5, 8];
+const REWILD_M: f32 = 25.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SabotageKind {
@@ -34,10 +30,11 @@ pub enum SabotageKind {
     SpoilDelivery,
     NightNoise,
     DigLawn,
+    Ransack,
 }
 
 impl SabotageKind {
-    pub const ALL: [SabotageKind; 8] = [
+    pub const ALL: [SabotageKind; 9] = [
         SabotageKind::GnawLights,
         SabotageKind::GnawWiring,
         SabotageKind::AtticNest,
@@ -46,6 +43,7 @@ impl SabotageKind {
         SabotageKind::SpoilDelivery,
         SabotageKind::NightNoise,
         SabotageKind::DigLawn,
+        SabotageKind::Ransack,
     ];
     pub fn code(self) -> u8 {
         self as u8
@@ -60,6 +58,7 @@ impl SabotageKind {
             SabotageKind::SpoilDelivery => "delivery",
             SabotageKind::NightNoise => "noise",
             SabotageKind::DigLawn => "lawn",
+            SabotageKind::Ransack => "kitchen",
         }
     }
     pub fn parse(s: &str) -> Option<SabotageKind> {
@@ -75,6 +74,7 @@ impl SabotageKind {
             SabotageKind::SpoilDelivery => "Spoil the delivery",
             SabotageKind::NightNoise => "Night noise",
             SabotageKind::DigLawn => "Dig up the lawn",
+            SabotageKind::Ransack => "Ransack the kitchen",
         }
     }
     pub fn blurb(self) -> &'static str {
@@ -87,6 +87,7 @@ impl SabotageKind {
             SabotageKind::SpoilDelivery => "The parcel on the step has been well and truly opened.",
             SabotageKind::NightNoise => "Scrabbling, thumping and yowling from dusk to dawn.",
             SabotageKind::DigLawn => "A lawn of small, neat craters.",
+            SabotageKind::Ransack => "The bin on its side, the cupboards emptied across the floor.",
         }
     }
     pub fn damage(self) -> u32 {
@@ -99,10 +100,14 @@ impl SabotageKind {
             SabotageKind::SpoilDelivery => 9,
             SabotageKind::NightNoise => 6,
             SabotageKind::DigLawn => 10,
+            SabotageKind::Ransack => 18,
         }
     }
     pub fn night_only(self) -> bool {
         self == SabotageKind::NightNoise
+    }
+    pub fn indoor(self) -> bool {
+        self == SabotageKind::Ransack
     }
 }
 
@@ -123,8 +128,9 @@ pub struct Home {
     pub watch: u32,
     pub sweeps: u32,
     pub nests: u32,
-    pub done: [u32; 8],
-    pub last: [Option<u64>; 8],
+    pub rewild: u8,
+    pub done: [u32; 9],
+    pub last: [Option<u64>; 9],
 }
 
 impl Home {
@@ -139,20 +145,14 @@ impl Home {
             watch: 0,
             sweeps: 0,
             nests: 0,
-            done: [0; 8],
-            last: [None; 8],
+            rewild: 0,
+            done: [0; 9],
+            last: [None; 9],
         }
     }
     pub fn is_resident(&self) -> bool {
         self.status == Status::Resident
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Takeover {
-    NotStarted,
-    Underway { progress: u32 },
-    Won,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -162,32 +162,19 @@ pub enum SabotageEvent {
     Overgrown { household: usize, den: u32 },
     Sweep { household: usize },
     Meeting { attendees: u32 },
-    TakeoverStarted,
-    TakeoverWon,
+    Rewilded { household: usize, stage: u8 },
 }
 
 #[derive(Clone, Debug)]
+#[derive(Default)]
 pub struct SabotageState {
     pub homes: Vec<Home>,
     pub street_incidents: u32,
     pub last_meeting_day: Option<u32>,
     pub meetings: u32,
-    pub takeover: Takeover,
     last_day: Option<u32>,
 }
 
-impl Default for SabotageState {
-    fn default() -> Self {
-        SabotageState {
-            homes: Vec::new(),
-            street_incidents: 0,
-            last_meeting_day: None,
-            meetings: 0,
-            takeover: Takeover::NotStarted,
-            last_day: None,
-        }
-    }
-}
 
 impl StateHash for SabotageState {
     fn hash_into(&self, h: &mut Hasher) {
@@ -202,7 +189,7 @@ impl StateHash for SabotageState {
                     h.write_u32(day);
                 }
             }
-            for v in [home.since_sweep, home.incidents, home.today, home.watch, home.sweeps, home.nests] {
+            for v in [home.since_sweep, home.incidents, home.today, home.watch, home.sweeps, home.nests, home.rewild as u32] {
                 h.write_u32(v);
             }
             for v in home.done {
@@ -227,14 +214,6 @@ impl StateHash for SabotageState {
             None => h.write_u8(0),
         }
         h.write_u32(self.meetings);
-        match self.takeover {
-            Takeover::NotStarted => h.write_u8(0),
-            Takeover::Underway { progress } => {
-                h.write_u8(1);
-                h.write_u32(progress);
-            }
-            Takeover::Won => h.write_u8(2),
-        }
         match self.last_day {
             Some(d) => {
                 h.write_u8(1);
@@ -272,10 +251,6 @@ impl SabotageState {
         (kind.damage() * (10 - 2 * watch) / 10).max(1)
     }
 
-    pub fn is_overgrown(&self, household: usize, day: u32) -> bool {
-        matches!(self.homes.get(household).map(|h| h.status), Some(Status::Left { day: d }) if day >= d + OVERGROWN_AFTER_DAYS)
-    }
-
     pub fn cooldown_left(&self, household: usize, kind: SabotageKind, tick: u64) -> u64 {
         self.homes
             .get(household)
@@ -283,7 +258,7 @@ impl SabotageState {
             .map_or(0, |t| (t + COOLDOWN_TICKS).saturating_sub(tick))
     }
 
-    pub fn check(&self, shared: &sim::Shared, humans: &HumansState, kind: SabotageKind, household: u32) -> Result<(), SimError> {
+    pub fn check(&self, shared: &sim::Shared, humans: &HumansState, kind: SabotageKind, household: u32, in_kitchen: bool) -> Result<(), SimError> {
         let i = household as usize;
         let home = self.homes.get(i).ok_or_else(|| bad(format!("sabotage: no household {household}")))?;
         if !home.is_resident() {
@@ -292,7 +267,10 @@ impl SabotageState {
         let hh = humans.households.get(i).ok_or_else(|| bad(format!("sabotage: no household {household}")))?;
         let player = shared.bodies[&shared.player].pos;
         let d = dist(player, hh.center);
-        if d > REACH {
+        if kind.indoor() != in_kitchen {
+            return Err(bad(format!("sabotage: {} is done {}", kind.label(), if in_kitchen { "outside" } else { "from inside that home's kitchen" })));
+        }
+        if !in_kitchen && d > REACH {
             return Err(bad(format!("sabotage: {} is {d:.0} m from the home; get within {REACH:.0} m", kind.label())));
         }
         if kind.night_only() && !shared.clock.is_night() {
@@ -301,9 +279,6 @@ impl SabotageState {
         let left = self.cooldown_left(i, kind, shared.tick);
         if left > 0 {
             return Err(bad(format!("sabotage: {} was done here lately; wait {} more ticks", kind.label(), left)));
-        }
-        if self.takeover == Takeover::Won {
-            return Err(bad("sabotage: the neighbourhood has already been taken over".into()));
         }
         let watched = humans.humans.iter().filter(|p| p.household == i && p.presence == sim::humans::Presence::Outside).any(|p| p.mind.awareness_of(shared.player) >= sim::humans::NOTICE);
         if watched {
@@ -319,23 +294,8 @@ impl SabotageState {
             SabotageKind::UndermineFence | SabotageKind::DigLawn => 5.0,
             SabotageKind::BlockDrain | SabotageKind::SpoilDelivery => 4.0,
             SabotageKind::NightNoise => 20.0,
+            SabotageKind::Ransack => 8.0,
         }
-    }
-
-    pub fn check_takeover(&self) -> Result<(), SimError> {
-        match self.takeover {
-            Takeover::Underway { .. } => return Err(bad("takeover: already underway".into())),
-            Takeover::Won => return Err(bad("takeover: already won".into())),
-            Takeover::NotStarted => {}
-        }
-        let n = self.residents();
-        if n == 0 {
-            return Err(bad("takeover: nobody is left to drive out".into()));
-        }
-        if n > HOLDOUTS {
-            return Err(bad(format!("takeover: {n} households still hold out; drive it down to {HOLDOUTS} first")));
-        }
-        Ok(())
     }
 
     pub fn sabotage(
@@ -346,8 +306,15 @@ impl SabotageState {
         kind: SabotageKind,
         household: u32,
     ) -> Result<(), SimError> {
-        self.check(shared, humans, kind, household)?;
-        let i = household as usize;
+        self.check(shared, humans, kind, household, kind.indoor())?;
+        self.apply(shared, humans, dens, kind, household as usize);
+        Ok(())
+    }
+
+    pub fn apply(&mut self, shared: &mut Shared, humans: &mut HumansState, dens: &mut DensState, kind: SabotageKind, i: usize) {
+        if !self.homes.get(i).is_some_and(Home::is_resident) {
+            return;
+        }
         let damage = self.damage_for(i, kind);
         let home = &mut self.homes[i];
         home.tolerance = home.tolerance.saturating_sub(damage);
@@ -365,7 +332,6 @@ impl SabotageState {
         if tolerance == 0 {
             self.move_out(shared, humans, dens, i);
         }
-        Ok(())
     }
 
     fn move_out(&mut self, shared: &mut Shared, humans: &mut HumansState, dens: &mut DensState, i: usize) {
@@ -388,21 +354,20 @@ impl SabotageState {
         push(shared, SabotageEvent::MovedOut { household: i, people, pets });
         let hh = &humans.households[i];
         let tick = shared.tick;
-        let den = dens.adopt_vacant(&mut shared.journal, tick, day, hh.building, hh.center);
+        let den = dens.adopt_vacant(shared.journal, tick, day, hh.building, hh.center);
         push(shared, SabotageEvent::Overgrown { household: i, den });
     }
 
-    pub fn start_takeover(&mut self, shared: &mut Shared) -> Result<(), SimError> {
-        self.check_takeover()?;
-        self.takeover = Takeover::Underway { progress: 0 };
-        push(shared, SabotageEvent::TakeoverStarted);
-        Ok(())
-    }
-
-    fn new_day(&mut self, shared: &mut Shared, day: u32) {
+    fn new_day(&mut self, shared: &mut Shared, day: u32, grown: &mut Vec<(usize, u8)>) {
         for i in 0..self.homes.len() {
             let h = &mut self.homes[i];
-            if !h.is_resident() {
+            if let Status::Left { day: left } = h.status {
+                let stage = REWILD_DAYS.iter().filter(|d| day >= left + **d).count() as u8;
+                if stage > h.rewild {
+                    h.rewild = stage;
+                    push(shared, SabotageEvent::Rewilded { household: i, stage });
+                    grown.push((i, stage));
+                }
                 continue;
             }
             if h.since_sweep >= SWEEP_AT {
@@ -437,44 +402,33 @@ fn push(shared: &mut Shared, e: SabotageEvent) {
     shared.journal.push(Event { tick: shared.tick, kind: EventKind::Sabotage(e) });
 }
 
-pub fn step_sabotage(
-    state: &mut SabotageState,
-    shared: &mut Shared,
-    _map: &MapData,
-    humans: &mut HumansState,
-    dens: &mut DensState,
-    crew: &CrewState,
-) -> bool {
+pub fn step_sabotage(state: &mut SabotageState, shared: &mut Shared) -> Vec<(usize, u8)> {
     let day = shared.clock.day;
     let last = *state.last_day.get_or_insert(day);
-    if day > last {
-        for d in last + 1..=day {
-            state.new_day(shared, d);
-        }
-        state.last_day = Some(day);
+    let mut grown = Vec::new();
+    for d in last + 1..=day {
+        state.new_day(shared, d, &mut grown);
     }
-    if let Takeover::Underway { progress } = state.takeover {
-        let player = shared.bodies[&shared.player].pos;
-        let near = state
-            .homes
-            .iter()
-            .zip(&humans.households)
-            .any(|(h, hh)| h.is_resident() && dist(player, hh.center) <= TAKEOVER_RADIUS);
-        if near {
-            let helpers = crew.animals.iter().filter(|a| a.met).count() as u32;
-            let progress = progress + 1 + helpers;
-            if progress >= TAKEOVER_TICKS {
-                for i in 0..state.homes.len() {
-                    if state.homes[i].is_resident() {
-                        state.move_out(shared, humans, dens, i);
-                    }
-                }
-                state.takeover = Takeover::Won;
-                push(shared, SabotageEvent::TakeoverWon);
-                return true;
+    state.last_day = Some(day);
+    grown
+}
+
+pub fn rewild(home: &sim::humans::Household, stage: u8, survival: &mut crate::survival::SurvivalState, squads: &mut crate::squad::SquadsState, awareness: &mut crate::awareness::AwarenessState) {
+    use crate::survival::{FoodKind, FoodSource, WaterKind, WaterSource, UNLIMITED};
+    match stage {
+        1 => {
+            for f in survival.food.iter_mut().filter(|f| f.kind == FoodKind::Garden && dist(f.pos, home.yard) <= REWILD_M) {
+                f.max += 4;
+                f.stock = f.max;
             }
-            state.takeover = Takeover::Underway { progress };
+        }
+        2 => {
+            survival.food.push(FoodSource { kind: FoodKind::Tree, pos: home.yard, radius: 1.5, stock: 6, max: 6 });
+            survival.water.push(WaterSource { kind: WaterKind::Puddle, pos: home.yard, radius: 1.5, area: None, stock: UNLIMITED, max: UNLIMITED });
+        }
+        _ => {
+            squads.points.push(home.center);
+            awareness.calm(home.center);
         }
     }
-    false
 }

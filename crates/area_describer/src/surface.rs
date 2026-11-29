@@ -32,7 +32,7 @@ pub fn surface_net() -> Option<&'static SurfaceNet> {
 fn parse(meta: &str, bin: &[u8]) -> Result<SurfaceNet, String> {
     let j = json::parse(meta)?;
     let widths: Vec<usize> = j.get("widths").and_then(Json::as_arr).ok_or("no widths")?.iter().filter_map(Json::as_f64).map(|v| v as usize).collect();
-    let floats: Vec<f32> = bin.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    let floats: Vec<f32> = bin.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
     let mut at = 0usize;
     let mut layers = Vec::new();
     for l in j.get("layers").and_then(Json::as_arr).ok_or("no layers")? {

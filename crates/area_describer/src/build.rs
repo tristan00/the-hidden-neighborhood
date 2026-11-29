@@ -610,8 +610,6 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
     }
     for r in &osm.relations {
         if is(&r.tags, "type", &["multipolygon"]) || r.tags.contains_key("building") {
-            if r.inner_count > 0 {
-            }
             for ring in assemble_rings(&r.outers) {
                 let ring = pj(&ring);
                 if ring.len() >= 3 {
@@ -637,8 +635,6 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
             let clipped = clip_polygon(ring, proj.size);
             if clipped.len() < 3 || area_m2(&clipped) < 4.0 {
                 continue;
-            }
-            if clipped.len() != ring.len() || area_m2(&clipped) < area_m2(ring) - 0.01 {
             }
             let (kind, guessed) = classify_building_with(t, area_m2(&clipped), minimums);
             guessed_home.push(guessed && kind == BuildingKind::House && is(t, "building", &["yes"]));
@@ -670,7 +666,6 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
             let clipped = clip_polygon(ring, proj.size);
             if clipped.len() >= 3 && area_m2(&clipped) >= 4.0 {
                 m.areas.push(Area { kind, polygon: clipped.iter().map(|&p| v2(p)).collect() });
-            } else {
             }
         }
     }
@@ -723,8 +718,6 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
         let Some(lin) = classify_linear(&w.tags) else { continue };
         let _ = closed;
         let pieces = clip_line(&line, proj.size);
-        if pieces.len() > 1 {
-        }
         if let Linear::Driveway(wd) = lin {
             for p in &pieces {
                 for s in p.windows(2) {

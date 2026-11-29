@@ -1,49 +1,12 @@
 
-use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 
-use crate::animal::PlayerAnimal;
-use crate::session::Session;
-use crate::ui::overhead::Overhead;
 use crate::Settings;
-
-#[derive(Resource)]
-pub struct CameraRig {
-    pub yaw: f32,
-    pub pitch: f32,
-    pub distance: f32,
-    pub eye: f32,
-}
-
-impl Default for CameraRig {
-    fn default() -> Self {
-        CameraRig { yaw: 0.0, pitch: 0.22, distance: 3.3, eye: 0.38 }
-    }
-}
-
-#[derive(Resource, Default)]
-pub struct CameraOverride(pub Option<Transform>);
 
 #[derive(Component)]
 pub struct FollowCamera;
-
-pub struct CameraPlugin;
-
-impl Plugin for CameraPlugin {
-    fn build(&self, app: &mut App) {
-        let settings = app.world().resource::<Settings>();
-        let size = crate::models::species_length_m(settings.species.data_id());
-        let distance = settings.cam_distance.unwrap_or((size * 5.5).clamp(1.4, 4.5)).clamp(MIN_DISTANCE, 40.0);
-        app.insert_resource(CameraRig { distance, eye: (size * 0.65).clamp(0.2, 0.6), ..default() })
-            .init_resource::<CameraOverride>()
-            .add_systems(Startup, spawn_camera)
-            .add_systems(Update, (control_camera, follow_player).chain());
-    }
-}
-
-const MIN_DISTANCE: f32 = 1.0;
 
 pub fn fixed_pose(settings: &Settings, map: &sim::map::MapData) -> Option<Transform> {
     let (x, y, eye) = settings.fixed_camera?;
@@ -71,82 +34,6 @@ pub(crate) fn spawn_camera(mut commands: Commands, settings: Res<Settings>) {
         bevy::render::view::ColorGrading::default(),
         FollowCamera,
     ));
-}
-
-fn control_camera(
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    motion: Res<AccumulatedMouseMotion>,
-    scroll: Res<AccumulatedMouseScroll>,
-    time: Res<Time>,
-    overhead: Res<Overhead>,
-    mut rig: ResMut<CameraRig>,
-) {
-    if overhead.on {
-        return;
-    }
-    let dt = time.delta_secs();
-    let turn = keys.pressed(KeyCode::KeyE) as i32 - keys.pressed(KeyCode::KeyQ) as i32;
-    rig.yaw += turn as f32 * 1.8 * dt;
-    if mouse.pressed(MouseButton::Right) {
-        rig.yaw -= motion.delta.x * 0.005;
-        rig.pitch = (rig.pitch + motion.delta.y * 0.004).clamp(0.02, 1.35);
-    }
-    rig.distance = (rig.distance - scroll.delta.y * 0.5).clamp(MIN_DISTANCE, 40.0);
-}
-
-fn clear_fraction(session: &Session, target: Vec3, offset: Vec3) -> f32 {
-    let map = session.sim().map();
-    const STEPS: u32 = 16;
-    for i in 1..=STEPS {
-        let f = i as f32 / STEPS as f32;
-        let p = target + offset * f;
-        let q = sim::map::Vec2::new(p.x, -p.z);
-        let hit = p.y < map.ground_height(q) + 0.2 || map.buildings.iter().any(|b| sim::map::roof_height(b, q) > p.y - 0.3 && inside(q, &b.footprint));
-        if hit {
-            return ((i - 1) as f32 / STEPS as f32).max(0.2);
-        }
-    }
-    1.0
-}
-
-fn inside(p: sim::map::Vec2, poly: &[sim::map::Vec2]) -> bool {
-    let mut in_ = false;
-    let mut j = poly.len() - 1;
-    for i in 0..poly.len() {
-        let (a, b) = (poly[i], poly[j]);
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            in_ = !in_;
-        }
-        j = i;
-    }
-    in_
-}
-
-pub(crate) fn follow_player(
-    session: Res<Session>,
-    rig: Res<CameraRig>,
-    forced: Res<CameraOverride>,
-    time: Res<Time>,
-    player: Query<&Transform, (With<PlayerAnimal>, Without<FollowCamera>)>,
-    mut cam: Query<&mut Transform, With<FollowCamera>>,
-) {
-    let (Ok(p), Ok(mut t)) = (player.single(), cam.single_mut()) else { return };
-    if let Some(pose) = forced.0 {
-        *t = pose;
-        return;
-    }
-    let target = p.translation + Vec3::Y * rig.eye;
-    let offset = Vec3::new(
-        rig.yaw.sin() * rig.pitch.cos(),
-        rig.pitch.sin(),
-        rig.yaw.cos() * rig.pitch.cos(),
-    ) * rig.distance;
-    let mut desired = target + offset * clear_fraction(&session, target, offset);
-    desired.y = desired.y.max(0.15);
-    let k = 1.0 - (-14.0 * time.delta_secs()).exp();
-    t.translation = t.translation.lerp(desired, k);
-    t.look_at(target, Vec3::Y);
 }
 
 #[cfg(test)]

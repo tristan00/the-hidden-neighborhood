@@ -104,7 +104,7 @@ fn garden_spot(h: &Home, grid: &sim::humans::WalkGrid) -> Option<(Vec2, Vec2)> {
                 let room = grid.walkable(approach) && grid.clear_walk(approach, add(c, face, -2.0));
                 let d = dist(c, back);
                 let s = -(d - 6.0).abs() + if room { 4.0 } else { 0.0 } + if clear(c, 3.0) { 1.0 } else { 0.0 };
-                if best.map_or(true, |b| s > b.0) {
+                if best.is_none_or(|b| s > b.0) {
                     best = Some((s, c, face));
                 }
             }
@@ -454,7 +454,7 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                 });
                 gardener_chair = Some(chair);
                 ex.chair = Some((chair, add(spot, face, 0.0), face));
-                taken.push((spot, 2.3));
+                taken.push((spot, 0.5));
                 let table_at = add(spot, rot(face, 60.0), 0.85);
                 if base.walkable(table_at) && !things.iter().any(|t| t.property == Some(pi) && t.kind == ThingKind::GardenTable && dist(t.pos, spot) < 3.0) {
                     let id = thing(&mut things, new_thing(ThingKind::GardenTable, table_at, face, 0.3, 0.7, pi, s.pick(1000) as u32));
@@ -479,6 +479,7 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                     h.prop.things.push(id);
                     pots.push((id, where_));
                 }
+                taken.push((spot, 2.3));
                 h.prop.added.push(format!("garden chair, table and {} seeded plant pots", pots.len()));
                 report.push(format!("garden: chair at {:.1},{:.1} facing {:.2},{:.2}, {} pots", spot.x, spot.y, face.x, face.y, pots.len()));
             }
@@ -671,7 +672,7 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                     let Some((q, a, b)) = graph.snap(end) else { continue };
                     let Some(centre) = graph.to_exit(q, a, b) else { continue };
                     let road_out = graph.lane(&centre);
-                    let road_in = roads::reversed(&graph, &centre);
+                    let road_in = roads::reversed(graph, &centre);
                     let join_out = road_out[0].p;
                     let join_in = road_in.last().map_or(join_out, |r| r.p);
                     let (out_local, in_local) = week::local_routes(parking, join_out, join_in, *gfront, line);
@@ -709,7 +710,7 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                         let Some((q2, a2, b2)) = graph.snap_road(ahead) else { continue };
                         let Some(centre) = graph.to_exit(q2, a2, b2) else { continue };
                         let road_out = graph.lane(&centre);
-                        let road_in = roads::reversed(&graph, &centre);
+                        let road_in = roads::reversed(graph, &centre);
                         let join_out = road_out[0].p;
                         let join_in = road_in.last().map_or(join_out, |r| r.p);
                         let (out_local, in_local) = week::local_routes(&parking, join_out, join_in, None, &[]);
@@ -730,7 +731,7 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                             let Some((q2, a2, b2)) = graph.snap_road(p) else { continue };
                             let Some(centre) = graph.to_exit(q2, a2, b2) else { continue };
                             let road_out = graph.lane(&centre);
-                            let road_in = roads::reversed(&graph, &centre);
+                            let road_in = roads::reversed(graph, &centre);
                             let join_out = road_out[0].p;
                             let join_in = road_in.last().map_or(join_out, |r| r.p);
                             let parking = Parking::Driveway { pos: p, heading: norm(Vec2::new(p.x - q2.x, p.y - q2.y)) };

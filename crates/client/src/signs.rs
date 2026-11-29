@@ -1,6 +1,3 @@
-//! Lettered signs: each store's own name painted on its fascia (and on a hanging sign where the place has them), in
-//! its brand's colour where the data knows it. Every sign in the map shares one texture atlas and one mesh, so they
-//! cost one draw call; they light up after dark.
 
 use std::sync::OnceLock;
 
@@ -11,12 +8,9 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
-/// One lettered face: its corners in world space (bottom left, bottom right, top right, top left as seen from the
-/// front), what it says and how it is painted.
 #[derive(Clone, Debug)]
 pub struct SignFace {
     pub corners: [Vec3; 4],
-    /// The way the face looks (towards its reader).
     pub normal: Vec3,
     pub text: String,
     pub bg: [u8; 3],
@@ -36,8 +30,6 @@ struct Fonts {
     serif: FontVec,
 }
 
-/// The system's own typefaces where it has them (a bold sans for chains, a bold serif for cafés and independents),
-/// else the font Bevy ships.
 fn fonts() -> &'static Fonts {
     static FONTS: OnceLock<Fonts> = OnceLock::new();
     FONTS.get_or_init(|| {
@@ -65,7 +57,6 @@ fn fonts() -> &'static Fonts {
     })
 }
 
-/// Letters that read on the board: dark on a light board, white on a dark one.
 pub fn ink_for(bg: [u8; 3]) -> [u8; 3] {
     let l = 0.2126 * bg[0] as f32 + 0.7152 * bg[1] as f32 + 0.0722 * bg[2] as f32;
     if l > 150.0 {
@@ -75,7 +66,6 @@ pub fn ink_for(bg: [u8; 3]) -> [u8; 3] {
     }
 }
 
-/// An independent's fascia: one of the traditional sign-writer's paints, with gold or cream letters.
 pub fn traditional(key: &str) -> ([u8; 3], [u8; 3]) {
     const PAINTS: [([u8; 3], [u8; 3]); 7] = [
         ([30, 52, 40], [226, 200, 130]),
@@ -107,7 +97,6 @@ fn draw_cell(buf: &mut [u8], stride: u32, x0: u32, y0: u32, face: &SignFace) {
             buf[i..i + 4].copy_from_slice(&[face.bg[0], face.bg[1], face.bg[2], 255]);
         }
     }
-    // A painted border line just inside the edge, as sign-writers frame a board.
     let inset = 4;
     for x in inset..CELL_W - inset {
         for y in [inset, CELL_H - inset - 1] {
@@ -120,7 +109,6 @@ fn draw_cell(buf: &mut [u8], stride: u32, x0: u32, y0: u32, face: &SignFace) {
         return;
     }
     let (w_m, h_m) = (face.corners[0].distance(face.corners[1]), face.corners[0].distance(face.corners[3]));
-    // How much wider a pixel is than it is tall once the cell is stretched over the board.
     let r = (w_m / CELL_W as f32) / (h_m / CELL_H as f32).max(1e-4);
     let font = if face.serif { &fonts().serif } else { &fonts().sans };
     let width_at = |s: f32| {
@@ -169,7 +157,6 @@ fn draw_cell(buf: &mut [u8], stride: u32, x0: u32, y0: u32, face: &SignFace) {
     }
 }
 
-/// Halves an RGBA image (box filter), for the mip chain that keeps distant lettering from shimmering.
 fn halve(src: &[u8], w: u32, h: u32) -> (Vec<u8>, u32, u32) {
     let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
     let mut out = vec![0u8; (nw * nh * 4) as usize];
@@ -185,7 +172,6 @@ fn halve(src: &[u8], w: u32, h: u32) -> (Vec<u8>, u32, u32) {
     (out, nw, nh)
 }
 
-/// The atlas of every sign's lettering and the mesh of their faces, or nothing when the map has no signs.
 pub fn build(faces: &[SignFace]) -> Option<(Image, Mesh)> {
     let faces = &faces[..faces.len().min(MAX_SIGNS)];
     if faces.is_empty() {
@@ -241,7 +227,6 @@ pub fn build(faces: &[SignFace]) -> Option<(Image, Mesh)> {
     Some((img, mesh))
 }
 
-/// The signs' material: painted boards by day, lit after dark.
 #[derive(Resource)]
 pub struct SignMat(pub Handle<StandardMaterial>);
 
@@ -261,7 +246,6 @@ pub fn spawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mut Asse
     commands.insert_resource(SignMat(mat));
 }
 
-/// After dark the boards glow, as lit fascias do.
 pub fn light_signs(tod: Res<crate::lighting::TimeOfDay>, sign: Option<Res<SignMat>>, mut mats: ResMut<Assets<StandardMaterial>>) {
     let Some(sign) = sign else { return };
     let night = 1.0 - crate::lighting::sky(tod.hour).daylight;

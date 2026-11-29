@@ -1,5 +1,4 @@
 Pacing(
     start_hunger: 0.20,
     start_thirst: 0.15,
-    first_contact_day: 7,
 )

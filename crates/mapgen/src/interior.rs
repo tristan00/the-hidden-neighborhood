@@ -11,8 +11,188 @@ const HALL_W: f32 = 1.1;
 const STAIR_W: f32 = 0.9;
 const STAIR_SLOPE: f32 = 0.72;
 const DOOR_W: f32 = 0.84;
+const NARROW_DOOR_W: f32 = 0.66;
 const DOOR_H: f32 = 2.0;
 const DOOR_GAP_CM: f32 = 1.5;
+const MIN_ROOM_W: f32 = 2.2;
+const SERVICE_W: f32 = 2.4;
+const STAIR_FROM: f32 = 1.7;
+const WING_W: f32 = 6.8;
+const CORRIDOR_W: f32 = 1.1;
+const DOOR_REACH: f32 = 0.4;
+const SPLIT_W: f32 = 4.6;
+const RANCH_W: f32 = 9.0;
+const STAIR_CLEAR: f32 = 0.6;
+const STAIR_ASIDE: f32 = 1.0;
+const WING_D: f32 = 7.0;
+const GALLERY_D: f32 = 3.6;
+const DUCT_CLEAR_M: f32 = OUTER_WALL_M + 0.3;
+const SNUG_M2: f32 = 12.0;
+const MIN_FITTED_W: f32 = 1.2;
+
+type Seg = ((f32, f32), (f32, f32));
+
+struct Spot {
+    kind: RoomKind,
+    rc: Rect,
+    ensuite: bool,
+}
+
+struct Cell {
+    share: f32,
+    fixed: f32,
+    kinds: &'static [RoomKind],
+    ensuite: bool,
+}
+
+fn part(share: f32, kinds: &'static [RoomKind]) -> Cell {
+    Cell { share, fixed: 0.0, kinds, ensuite: false }
+}
+
+fn band(fixed: f32, kinds: &'static [RoomKind]) -> Cell {
+    Cell { share: 0.0, fixed, kinds, ensuite: false }
+}
+
+fn living(d: f32, w: f32, main: bool, alone: bool, upstairs: bool) -> Vec<Cell> {
+    use RoomKind::*;
+    const SERVICE: &[RoomKind] = &[Bathroom, Utility];
+    match (main, alone) {
+        (true, true) if d >= 11.0 => vec![part(1.2, &[Living]), part(0.9, &[Dining]), band(1.5, SERVICE), part(1.0, &[Kitchen])],
+        (true, _) if d >= 10.5 => vec![part(1.2, &[Living]), part(0.9, &[Dining]), part(1.0, &[Kitchen])],
+        (true, _) if d >= 8.5 && !upstairs => vec![part(1.2, &[Living]), part(1.0, &[Kitchen]), band(1.8, &[Utility])],
+        (true, _) if d >= 4.8 => vec![part(1.2, &[Living]), part(1.0, &[Kitchen])],
+        (true, _) if w >= SPLIT_W => vec![part(1.0, &[Kitchen, Living])],
+        (true, _) => vec![part(1.0, &[Living])],
+        (false, _) if d >= 10.5 => vec![part(1.1, &[Office]), band(1.5, SERVICE), part(1.0, &[Living])],
+        (false, _) if d >= 9.0 => vec![part(1.1, &[Dining]), band(1.5, SERVICE), part(1.0, &[Office])],
+        (false, _) if d >= 6.2 => vec![part(1.0, &[Dining]), band(1.5, SERVICE)],
+        (false, _) if d < 4.8 => vec![part(1.0, &[Kitchen])],
+        (false, _) => vec![part(1.0, &[Dining])],
+    }
+}
+
+fn sleeping(d: f32, main: bool, bath: bool, ensuite: bool) -> Vec<Cell> {
+    const WASH: &[RoomKind] = &[RoomKind::Bathroom, RoomKind::Storage];
+    let bed = |share| part(share, &[RoomKind::Bedroom]);
+    let mut cells = if d >= 11.5 { vec![bed(1.1), bed(1.0), bed(1.0)] } else if d >= 6.4 { vec![bed(1.1), bed(1.0)] } else { vec![bed(1.0)] };
+    if bath {
+        cells.insert(1, band(if d >= 4.4 { 2.0 } else { 1.4 }, WASH));
+    }
+    if main && ensuite && d >= if bath { 11.0 } else { 8.5 } {
+        cells.insert(1, Cell { ensuite: true, ..band(1.8, WASH) });
+    }
+    cells
+}
+
+fn wing(side: Rect, hall_right: bool, bath: bool, kinds: &[RoomKind]) -> Vec<Spot> {
+    let two = side.d() >= WING_D;
+    let mid = if two { (side.t0 + side.t1) * 0.5 } else { side.t1 - CORRIDOR_W * 0.5 };
+    let rows = [(side.t0, mid - CORRIDOR_W * 0.5, bath && !two), (mid + CORRIDOR_W * 0.5, side.t1, bath)];
+    let n = ((side.w() / 3.6).round() as usize).clamp(2, if two { 3 } else { 4 });
+    let mut out = vec![Spot { kind: RoomKind::Hall, rc: Rect { t0: rows[0].1, t1: rows[1].0, ..side }, ensuite: false }];
+    let mut kinds = kinds.iter().cycle();
+    for (t0, t1, wash) in rows.into_iter().take(1 + two as usize) {
+        let near = if wash { SERVICE_W } else { side.w() / n as f32 };
+        let rest = (side.w() - near) / (n - 1) as f32;
+        for i in 0..n {
+            let (a, b) = if i == 0 { (0.0, near) } else { (near + rest * (i - 1) as f32, near + rest * i as f32) };
+            let (s0, s1) = if hall_right { (side.s1 - b, side.s1 - a) } else { (side.s0 + a, side.s0 + b) };
+            out.push(Spot { kind: if wash && i == 0 { RoomKind::Bathroom } else { *kinds.next().expect("kinds") }, rc: Rect { s0, s1, t0, t1 }, ensuite: false });
+        }
+    }
+    out
+}
+
+fn clip(subject: &[Vec2], window: &[Vec2]) -> Vec<Vec2> {
+    let turn = signed_area(window).signum();
+    let mut out = subject.to_vec();
+    for i in 0..window.len() {
+        let (a, b) = (window[i], window[(i + 1) % window.len()]);
+        let side = |p: Vec2| ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) * turn;
+        let ring = std::mem::take(&mut out);
+        for k in 0..ring.len() {
+            let (p, q) = (ring[k], ring[(k + 1) % ring.len()]);
+            if side(p) >= 0.0 {
+                out.push(p);
+            }
+            if (side(p) >= 0.0) != (side(q) >= 0.0) {
+                let x = side(p) / (side(p) - side(q));
+                out.push(Vec2::new(p.x + (q.x - p.x) * x, p.y + (q.y - p.y) * x));
+            }
+        }
+    }
+    out
+}
+
+fn recast(spots: &mut [Spot], size: &[f32], want: RoomKind, from: &[RoomKind]) {
+    if spots.iter().any(|sp| sp.kind == want) {
+        return;
+    }
+    let fit = |i: &usize| from.contains(&spots[*i].kind) && !spots[*i].ensuite && size[*i] >= if want == RoomKind::Bathroom { 2.5 } else { 4.0 };
+    let by_size = |a: &usize, b: &usize| size[*a].total_cmp(&size[*b]);
+    let pick = if want == RoomKind::Bathroom { (0..spots.len()).filter(fit).min_by(by_size) } else { (0..spots.len()).filter(fit).max_by(by_size) };
+    if let Some(i) = pick {
+        spots[i].kind = want;
+    }
+}
+
+fn cottage(d: f32, split: bool) -> Vec<Cell> {
+    use RoomKind::*;
+    if split && d < 7.0 {
+        return vec![part(1.2, &[Kitchen, Living]), part(1.0, &[Bathroom, Bedroom])];
+    }
+    let rooms: [(f32, Cell); 5] = [(0.0, part(1.2, &[Living])), (4.8, part(0.9, &[Kitchen])), (6.4, band(1.6, &[Bathroom, Storage])), (7.0, part(1.0, &[Bedroom])), (13.0, part(1.0, &[Bedroom]))];
+    rooms.into_iter().filter(|(min, _)| d >= *min).map(|(_, c)| c).collect()
+}
+
+fn stack(side: Rect, hall_right: bool, cells: &[Cell]) -> Vec<Spot> {
+    let fixed: f32 = cells.iter().map(|c| c.fixed).sum();
+    let shares: f32 = cells.iter().map(|c| c.share).sum::<f32>().max(1e-3);
+    let near = SERVICE_W.min(side.w());
+    let cut = if hall_right { side.s1 - near } else { side.s0 + near };
+    let mut t = side.t0;
+    let mut out = Vec::new();
+    for c in cells {
+        let t1 = t + c.fixed + (side.d() - fixed).max(0.0) * c.share / shares;
+        let split = c.kinds.len() > 1 && side.w() - near >= 1.2;
+        for (i, kind) in c.kinds.iter().take(if split { 2 } else { 1 }).enumerate() {
+            let (s0, s1) = match (split, (i == 0) == hall_right) {
+                (false, _) => (side.s0, side.s1),
+                (true, true) => (cut, side.s1),
+                (true, false) => (side.s0, cut),
+            };
+            out.push(Spot { kind: *kind, rc: Rect { s0, s1, t0: t, t1 }, ensuite: c.ensuite });
+        }
+        t = t1;
+    }
+    out
+}
+
+fn shared(a: &Rect, b: &Rect) -> Option<Seg> {
+    let (s0, s1, t0, t1) = (a.s0.max(b.s0), a.s1.min(b.s1), a.t0.max(b.t0), a.t1.min(b.t1));
+    if (t0 - t1).abs() < 0.02 && s1 - s0 > 0.3 {
+        Some(((s0, t0), (s1, t0)))
+    } else if (s0 - s1).abs() < 0.02 && t1 - t0 > 0.3 {
+        Some(((s0, t0), (s0, t1)))
+    } else {
+        None
+    }
+}
+
+fn way_rank(from: &Spot, to: &Spot) -> Option<u8> {
+    use RoomKind::*;
+    if to.ensuite {
+        return (from.kind == Bedroom).then_some(0);
+    }
+    match (from.kind, to.kind) {
+        (Bathroom, _) => None,
+        (Hall, _) => Some(0),
+        (Kitchen, Utility) | (Kitchen | Living | Dining, Kitchen | Living | Dining | Office) => Some(1),
+        (Bedroom, _) => Some(4),
+        (Kitchen, Bathroom) => Some(5),
+        _ => Some(2),
+    }
+}
 
 struct R(Rng);
 
@@ -131,6 +311,9 @@ struct B<'a> {
     g: usize,
     storeys: usize,
     inner_full: Rect,
+    todo: Vec<(usize, RoomKind, Rect)>,
+    back_door: Option<Vec2>,
+    stair_cut: Option<(f32, f32, f32)>,
 }
 
 fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
@@ -139,15 +322,15 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
         return None;
     }
     let door = if b.kind == BuildingKind::Garage { crate::lots::garage_door_of(map, b).or_else(|| door_of(b, &map.roads)) } else { door_of(b, &map.roads) };
+    let e = longest_edge_dir(&b.footprint);
     let (u, v) = match door {
-        Some(d) => (d.along, Vec2::new(-d.out.x, -d.out.y)),
-        None => {
-            let u = longest_edge_dir(&b.footprint);
-            let c = centroid(&b.footprint);
-            let v = Vec2::new(-u.y, u.x);
-            let _ = c;
-            (u, v)
+        Some(d) => {
+            let nearest = |to: Vec2| [e, Vec2::new(-e.y, e.x), Vec2::new(-e.x, -e.y), Vec2::new(e.y, -e.x)].into_iter().max_by(|a, b| (a.x * to.x + a.y * to.y).total_cmp(&(b.x * to.x + b.y * to.y))).expect("four axes");
+            let v = nearest(Vec2::new(-d.out.x, -d.out.y));
+            let u = Vec2::new(v.y, -v.x);
+            (if u.x * d.along.x + u.y * d.along.y < 0.0 { Vec2::new(-u.x, -u.y) } else { u }, v)
         }
+        None => (e, Vec2::new(-e.y, e.x)),
     };
     let f0 = Frame { o: Vec2::new(0.0, 0.0), u, v };
     let (mut s0, mut s1, mut t0, mut t1) = (f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY);
@@ -182,7 +365,7 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
         }
     };
     let roof = pitched_roof(b);
-    let mut bld = B { b, f, inner, it: Interior { building: bi as u32, levels: Vec::new(), rooms: Vec::new(), walls: Vec::new(), passages: Vec::new(), furniture: Vec::new(), stashes: Vec::new(), windows: Vec::new() }, g: 0, storeys: 0, inner_full: inner };
+    let mut bld = B { b, f, inner, it: Interior { building: bi as u32, levels: Vec::new(), rooms: Vec::new(), walls: Vec::new(), passages: Vec::new(), furniture: Vec::new(), stashes: Vec::new(), windows: Vec::new() }, g: 0, storeys: 0, inner_full: inner, todo: Vec::new(), back_door: None, stair_cut: None };
     bld.levels(found, roof.map(|r| r.ridge), r);
     if bld.storeys == 0 {
         return None;
@@ -206,10 +389,13 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
         }
         BuildingKind::Apartments => bld.apartments(r),
         BuildingKind::School | BuildingKind::Other => bld.hall_building(b.kind == BuildingKind::School, r),
-        BuildingKind::House | BuildingKind::Terrace => bld.house(r),
+        BuildingKind::House | BuildingKind::Terrace => bld.house(door.map(|d| d.at), year, r),
     }
     bld.below_and_above(found, r);
     bld.windows_and_entries(map, door.map(|d| d.at), h, year, found, r);
+    for (li, kind, rc) in std::mem::take(&mut bld.todo) {
+        bld.furnish(li, kind, rc, r);
+    }
     bld.hidden(h, year, found, r);
     Some(bld.it)
 }
@@ -299,11 +485,15 @@ impl<'a> B<'a> {
     }
 
     fn room(&mut self, li: usize, kind: RoomKind, rc: Rect) {
-        if rc.area() < 1.0 {
-            return;
+        let outline = clip(&sim::map::outset(&self.b.footprint, -OUTER_WALL_M), &rc.outline(&self.f));
+        if outline.len() >= 3 && signed_area(&outline).abs() >= 1.0 {
+            self.it.rooms.push(Room { level: li as u8, kind, outline });
         }
-        let outline = rc.outline(&self.f);
-        self.it.rooms.push(Room { level: li as u8, kind, outline });
+    }
+
+    fn usable(&self, rc: Rect) -> f32 {
+        let cells = |a: f32, b: f32| (0..((b - a) / 0.25) as usize).map(move |i| a + 0.125 + i as f32 * 0.25);
+        cells(rc.s0, rc.s1).flat_map(|s| cells(rc.t0, rc.t1).map(move |t| (s, t))).filter(|(s, t)| self.inside_at(*s, *t, 0.0)).count() as f32 * 0.0625
     }
 
     fn inside_at(&self, s: f32, t: f32, inset: f32) -> bool {
@@ -322,7 +512,7 @@ impl<'a> B<'a> {
         let mut start: Option<usize> = None;
         for i in 0..=n {
             let (s, t) = at(i as f32 / n as f32);
-            let ok = self.inside_at(s, t, 0.0);
+            let ok = self.inside_at(s, t, 0.0) && !self.stair_cut.is_some_and(|(lane, t0, t1)| (s - lane).abs() < STAIR_W * 0.5 + 0.1 && t > t0 && t < t1);
             match (ok, start) {
                 (true, None) => start = Some(i),
                 (false, Some(st)) => {
@@ -348,7 +538,7 @@ impl<'a> B<'a> {
         kept
     }
 
-    fn door(&mut self, li: usize, a: (f32, f32), bq: (f32, f32), at: f32, open: bool) {
+    fn door(&mut self, li: usize, a: (f32, f32), bq: (f32, f32), at: f32, open: bool, w: f32) {
         let len = (bq.0 - a.0).hypot(bq.1 - a.1).max(1e-3);
         let (ux, uy) = ((bq.0 - a.0) / len, (bq.1 - a.1) / len);
         let c = (a.0 + ux * at, a.1 + uy * at);
@@ -357,11 +547,11 @@ impl<'a> B<'a> {
         let p1 = self.f.w(c.0 + nx * 0.2, c.1 + ny * 0.2);
         let floor = self.level(li).floor_z;
         let (kind, head, gw, gh) = if open {
-            (PassageKind::Doorway, DOOR_H, DOOR_W * 100.0, DOOR_H * 100.0)
+            (PassageKind::Doorway, DOOR_H, w * 100.0, DOOR_H * 100.0)
         } else {
-            (PassageKind::InnerDoorGap, DOOR_GAP_CM / 100.0, DOOR_W * 100.0, DOOR_GAP_CM)
+            (PassageKind::InnerDoorGap, DOOR_GAP_CM / 100.0, w * 100.0, DOOR_GAP_CM)
         };
-        self.it.passages.push(Passage { kind, a: p0, b: p1, half_width_m: DOOR_W * 0.5, bottom_z: floor, rise_m: 0.0, headroom_m: head, gap_w_cm: gw, gap_h_cm: gh });
+        self.it.passages.push(Passage { kind, a: p0, b: p1, half_width_m: w * 0.5, bottom_z: floor, rise_m: 0.0, headroom_m: head, gap_w_cm: gw, gap_h_cm: gh });
     }
 
     fn wall_with_door(&mut self, li: usize, a: (f32, f32), bq: (f32, f32), open: bool, r: &mut R) {
@@ -369,7 +559,7 @@ impl<'a> B<'a> {
         if let Some(&(x0, x1)) = runs.iter().max_by(|p, q| (p.1 - p.0).total_cmp(&(q.1 - q.0))) {
             if x1 - x0 >= DOOR_W + 0.3 {
                 let at = r.range(x0 + DOOR_W * 0.5 + 0.15, x1 - DOOR_W * 0.5 - 0.15);
-                self.door(li, a, bq, at, open);
+                self.door(li, a, bq, at, open, DOOR_W);
             }
         }
     }
@@ -393,195 +583,379 @@ impl<'a> B<'a> {
         });
     }
 
-    fn stairs(&mut self, hall: Rect, base_lane: Option<f32>) {
-        let s = hall.s0 + STAIR_W * 0.5 + 0.05;
-        let room = hall.d() - 1.4;
-        for k in 0..self.storeys.saturating_sub(1) {
-            let (from, to) = (self.storey(k), self.storey(k + 1));
-            let rise = self.level(to).floor_z - self.level(from).floor_z;
-            let run = (rise / STAIR_SLOPE).min(room).max(1.5);
-            let t_lo = hall.t0 + 0.9;
-            self.stair(from, to, s, t_lo, t_lo + run, k % 2 == 0);
+    fn stairs(&mut self, hall: Rect, lanes: [(f32, Option<f32>); 2], basement: bool) -> (f32, f32, f32) {
+        let head = STAIR_FROM.min(((hall.d() - 2.4) * 0.5).max(1.15));
+        let ways = (0..self.storeys.saturating_sub(1)).map(|k| (self.storey(k), self.storey(k + 1), k % 2 == 0)).chain(self.below().filter(|_| basement).map(|bl| (bl, self.g, false)));
+        let flights: Vec<(usize, usize, bool, f32)> = ways.map(|(a, b, up)| (a, b, up, self.level(b).floor_z - self.level(a).floor_z)).collect();
+        let most = (flights.iter().map(|f| f.3).fold(0.0, f32::max) / STAIR_SLOPE).min(hall.d() - head - head.min(1.4)).max(1.5);
+        let clear = |(s, mouth): (f32, Option<f32>), t: f32, run: f32| {
+            mouth.is_none_or(|m| t + run + 0.1 <= m - CORRIDOR_W * 0.5 || t - 0.1 >= m + CORRIDOR_W * 0.5)
+                && (0..=((run + 2.0 * STAIR_CLEAR) / 0.3) as usize).all(|i| [-0.5, 0.5].iter().all(|k| self.inside_at(s + STAIR_W * k, t - STAIR_CLEAR + i as f32 * 0.3, 0.1)))
+        };
+        let runs = (0..=((most - 1.5) / 0.4) as usize).map(|i| most - i as f32 * 0.4);
+        let starts = |run: f32| (0..).map(move |i| hall.t0 + head + i as f32 * 0.3).take_while(move |t| *t == hall.t0 + head || t + run + STAIR_CLEAR <= hall.t1);
+        let beside = [(hall.s0 - STAIR_W * 0.5 - STAIR_ASIDE, None), (hall.s1 + STAIR_W * 0.5 + STAIR_ASIDE, None)];
+        let tries = |lanes: [(f32, Option<f32>); 2]| runs.clone().flat_map(move |run| starts(run).flat_map(move |t| lanes.map(|lane| (lane, t, run)))).find(|(lane, t, run)| clear(*lane, *t, *run));
+        let inside = tries(lanes);
+        let ((lane, _), t_lo, room) = inside.or_else(|| tries(beside)).unwrap_or((lanes[0], hall.t0 + head, most));
+        let mut longest = 0.0f32;
+        for f in flights {
+            let run = (f.3 / STAIR_SLOPE).min(room).max(1.5);
+            self.stair(f.0, f.1, lane, t_lo, t_lo + run, f.2);
+            longest = longest.max(run);
         }
-        if let (Some(lane), Some(bl)) = (base_lane, self.below()) {
-            if self.level(bl).kind == LevelKind::Basement {
-                let rise = self.level(self.g).floor_z - self.level(bl).floor_z;
-                let run = (rise / STAIR_SLOPE).min(room).max(1.5);
-                let t_hi = hall.t1 - 0.6;
-                self.stair(bl, self.g, lane, t_hi - run, t_hi, true);
+        self.stair_cut = inside.is_none().then_some((lane, t_lo - 0.1, t_lo + longest + 0.1));
+        (lane, t_lo - 0.1, t_lo + longest + 0.1)
+    }
+
+    fn column(&self, side: Rect, hall_right: bool, cells: &[Cell]) -> Vec<Spot> {
+        let n = (side.d() / 0.25).ceil().max(1.0) as usize;
+        let step = side.d() / n as f32;
+        let across = |i: usize| (0..(side.w() / 0.25) as usize).filter(|k| self.inside_at(side.s0 + 0.125 + *k as f32 * 0.25, side.t0 + (i as f32 + 0.5) * step, 0.0)).count() as f32;
+        let floor: Vec<f32> = (0..n).map(across).collect();
+        let total: f32 = floor.iter().sum();
+        let fair = |t: f32| {
+            let mut left = (t - side.t0) / side.d() * total;
+            for (i, w) in floor.iter().enumerate() {
+                if left <= *w {
+                    return side.t0 + (i as f32 + left / w.max(1e-3)) * step;
+                }
+                left -= w;
             }
+            side.t1
+        };
+        let mut spots = stack(side, hall_right, cells);
+        for sp in spots.iter_mut().filter(|_| total > 0.0) {
+            (sp.rc.t0, sp.rc.t1) = (fair(sp.rc.t0), fair(sp.rc.t1));
+        }
+        spots
+    }
+
+    fn trim(&self, rc: Rect) -> Rect {
+        let steps = |a: f32, b: f32| (0..((b - a) / 0.25).ceil() as usize).map(move |i| (a + i as f32 * 0.25, (a + (i + 1) as f32 * 0.25).min(b)));
+        let mid = |x: (f32, f32)| (x.0 + x.1) * 0.5;
+        let ss: Vec<(f32, f32)> = steps(rc.s0, rc.s1).filter(|s| steps(rc.t0, rc.t1).any(|t| self.inside_at(mid(*s), mid(t), 0.0))).collect();
+        let ts: Vec<(f32, f32)> = steps(rc.t0, rc.t1).filter(|t| steps(rc.s0, rc.s1).any(|s| self.inside_at(mid(s), mid(*t), 0.0))).collect();
+        match (ss.first(), ss.last(), ts.first(), ts.last()) {
+            (Some(a), Some(b), Some(c), Some(d)) => Rect { s0: a.0, s1: b.1, t0: c.0, t1: d.1 },
+            _ => rc,
         }
     }
 
-    fn house(&mut self, r: &mut R) {
+    fn house(&mut self, door_at: Option<Vec2>, year: u16, r: &mut R) {
         let inn = self.inner;
+        let d = inn.d();
         let basement = self.below().is_some_and(|l| self.level(l).kind == LevelKind::Basement);
-        let hall_w = if basement { HALL_W * 2.0 } else { HALL_W } + 0.1;
-        let narrow = inn.w() < hall_w + 2.6;
-        let h0 = if narrow { if r.chance(0.5) { inn.s0 } else { inn.s1 - hall_w } } else { inn.s0 + (inn.w() - hall_w) * r.range(0.3, 0.7) };
+        let climbs = self.storeys > 1 || basement;
+        let hall_w = (if !climbs { HALL_W + 0.1 } else if inn.w() >= 5.0 { 2.0 } else { STAIR_W + 0.75 }).min(inn.w());
+        let door_s = door_at.map_or((inn.s0 + inn.s1) * 0.5, |p| self.f.local(p).0);
+        let mut h0 = (door_s - hall_w * 0.5).clamp(inn.s0, inn.s1 - hall_w);
+        if h0 - inn.s0 < MIN_ROOM_W {
+            h0 = inn.s0;
+        }
+        if inn.s1 - h0 - hall_w < MIN_ROOM_W && inn.s1 - hall_w - inn.s0 >= h0 - inn.s0 {
+            h0 = inn.s1 - hall_w;
+        }
         let hall = Rect { s0: h0, s1: h0 + hall_w, t0: inn.t0, t1: inn.t1 };
-        let lane = basement.then_some(hall.s0 + HALL_W + 0.1 + STAIR_W * 0.5);
-        self.stairs(hall, lane);
-        let sides = [Rect { s0: inn.s0, s1: hall.s0, t0: inn.t0, t1: inn.t1 }, Rect { s0: hall.s1, s1: inn.s1, t0: inn.t0, t1: inn.t1 }];
+        let mut sides = [(Rect { s0: inn.s0, s1: hall.s0, ..inn }, true), (Rect { s0: hall.s1, s1: inn.s1, ..inn }, false)].into_iter().map(|(rc, at)| (self.trim(rc), at)).filter(|(rc, _)| rc.w() >= 1.5).collect::<Vec<_>>();
+        sides.sort_by(|a, b| b.0.w().total_cmp(&a.0.w()));
+        let halls = |rc: &Rect| rc.w() >= WING_W && rc.d() >= WING_D || rc.w() >= RANCH_W && rc.d() >= GALLERY_D;
+        let mouth = |hall_right: bool| sides.iter().find(|(rc, at)| *at == hall_right && halls(rc)).map(|(rc, _)| if rc.d() >= WING_D { (rc.t0 + rc.t1) * 0.5 } else { rc.t1 - CORRIDOR_W * 0.5 });
+        let lanes = [(hall.s0 + STAIR_W * 0.5 + 0.05, mouth(true)), (hall.s1 - STAIR_W * 0.5 - 0.05, mouth(false))];
+        let right_first = hall.s0 - inn.s0 > 0.05 && inn.s1 - hall.s1 < 0.05;
+        let bath_d = if self.storeys > 1 && hall_w >= 1.9 && d >= 9.5 { 2.4 } else { 0.0 };
+        let landing = Rect { t1: hall.t1 - bath_d, ..hall };
+        let zone = climbs.then(|| self.stairs(landing, if right_first { [lanes[1], lanes[0]] } else { lanes }, basement)).filter(|_| self.stair_cut.is_none()).map(|(s, a, b)| (if s > hall.s0 + hall.w() * 0.5 { hall.s1 } else { hall.s0 }, a, b));
+        let lone = sides.is_empty();
+        if lone {
+            sides.push((inn, true));
+        }
+        let open_plan = year >= 1985 || r.chance(0.35);
+        let floor_m2 = self.usable(inn) * self.storeys as f32;
+        let roomy = floor_m2 >= 170.0;
+        let bedrooms = 1 + [70.0, 110.0, 190.0, 280.0].iter().filter(|m2| floor_m2 >= **m2).count();
+        let snug = self.storeys == 1 && sides.len() == 2 && self.usable(sides[1].0) < SNUG_M2;
+        use RoomKind::*;
         for k in 0..self.storeys {
             let li = self.storey(k);
-            self.room(li, RoomKind::Hall, hall);
-            let mut rooms: Vec<(RoomKind, Rect)> = Vec::new();
-            let ground = k == 0;
-            let mut kitchen_done = false;
-            let mut bath_done = false;
-            for (si, side) in sides.iter().enumerate() {
-                if side.w() < 1.5 {
+            let upper = k > 0;
+            let mut spots: Vec<Spot> = (!lone).then_some(Spot { kind: Hall, rc: if upper { landing } else { hall }, ensuite: false }).into_iter().collect();
+            if upper && bath_d > 0.0 {
+                spots.push(Spot { kind: Bathroom, rc: Rect { t0: landing.t1, ..hall }, ensuite: false });
+            }
+            for (i, (side, hall_right)) in sides.iter().enumerate() {
+                let bath = if upper { bath_d == 0.0 && i + 1 == sides.len() } else { true };
+                let beds = upper || self.storeys == 1 && i > 0 && !snug;
+                let d = side.d();
+                let wide = side.w() >= RANCH_W;
+                if wide && !beds && d >= WING_D {
+                    let near = (side.w() * 0.45).clamp(4.2, 7.5);
+                    let cut = if *hall_right { side.s1 - near } else { side.s0 + near };
+                    let (day, far) = if *hall_right { (Rect { s0: cut, ..*side }, Rect { s1: cut, ..*side }) } else { (Rect { s1: cut, ..*side }, Rect { s0: cut, ..*side }) };
+                    let night = self.storeys == 1 && sides.len() == 1;
+                    spots.extend(self.column(day, *hall_right, &living(d, day.w(), i == 0, sides.len() == 1, self.storeys > 1)));
+                    spots.extend(match (far.w() >= WING_W, night) {
+                        (true, _) => wing(far, *hall_right, night, if night { &[Bedroom] } else { &[Office, Living, Utility, Dining, Storage] }),
+                        (false, true) => self.column(far, *hall_right, &sleeping(d, false, true, false)),
+                        (false, false) => self.column(far, *hall_right, &living(d, far.w(), false, false, true)),
+                    });
                     continue;
                 }
-                let n = ((side.d() / 4.2).round() as usize).clamp(1, 3);
-                for j in 0..n {
-                    let rc = Rect { s0: side.s0, s1: side.s1, t0: side.t0 + side.d() * j as f32 / n as f32, t1: side.t0 + side.d() * (j + 1) as f32 / n as f32 };
-                    let back = j + 1 == n;
-                    let kind = if ground {
-                        if back && !kitchen_done {
-                            kitchen_done = true;
-                            RoomKind::Kitchen
-                        } else if j == 0 && si == 0 {
-                            RoomKind::Living
-                        } else if back {
-                            if self.storeys == 1 && !bath_done {
-                                bath_done = true;
-                                RoomKind::Bathroom
-                            } else {
-                                RoomKind::Dining
-                            }
-                        } else if self.storeys == 1 {
-                            RoomKind::Bedroom
-                        } else {
-                            r.pick(&[RoomKind::Dining, RoomKind::Office, RoomKind::Living])
-                        }
-                    } else if !bath_done && (back || rc.area() < 7.0) {
-                        bath_done = true;
-                        RoomKind::Bathroom
-                    } else {
-                        RoomKind::Bedroom
-                    };
-                    rooms.push((kind, rc));
+                let cells = if snug && i > 0 {
+                    vec![part(1.0, &[Utility])]
+                } else if wide && (GALLERY_D..WING_D).contains(&d) || beds && side.w() >= WING_W && d >= WING_D {
+                    spots.extend(wing(*side, *hall_right, bath, if beds { &[Bedroom] } else if i == 0 { &[Living, Kitchen, Dining, Office] } else { &[Dining, Office, Utility, Storage] }));
+                    continue;
+                } else if beds {
+                    sleeping(d, i == 0, bath, upper && roomy && side.w() >= 3.2)
+                } else if self.storeys > 1 || sides.len() > 1 && !snug {
+                    living(d, side.w(), i == 0, sides.len() == 1, self.storeys > 1)
+                } else {
+                    cottage(d, !lone && side.w() >= SPLIT_W)
+                };
+                spots.extend(self.column(*side, *hall_right, &cells));
+            }
+            for sp in &mut spots {
+                sp.rc = self.trim(sp.rc);
+            }
+            spots.retain(|sp| self.usable(sp.rc) >= 1.5 && sp.rc.w().min(sp.rc.d()) >= 0.9);
+            let size: Vec<f32> = spots.iter().map(|sp| self.usable(sp.rc)).collect();
+            for (sp, m2) in spots.iter_mut().zip(&size) {
+                let least = match sp.kind {
+                    Kitchen => 4.0,
+                    Bathroom => 2.6,
+                    Bedroom | Office => 5.0,
+                    Living | Dining => 6.0,
+                    _ => 0.0,
+                };
+                let whole = if sp.kind == Bathroom { 0.6 } else { 0.45 };
+                if *m2 < least || least > 0.0 && (*m2 < whole * sp.rc.area() || sp.rc.w().min(sp.rc.d()) < MIN_FITTED_W) {
+                    sp.kind = if upper || inn.t1 - sp.rc.t1 > 0.05 { Storage } else { Utility };
                 }
             }
-            if rooms.is_empty() {
-                continue;
-            }
-            for (kind, rc) in &rooms {
-                self.room(li, *kind, *rc);
-            }
-            for (kind, rc) in rooms.clone() {
-                let on_left = (rc.s1 - hall.s0).abs() < 0.05;
-                let s = if on_left { rc.s1 } else { rc.s0 };
-                let open = kind_open(kind, r);
-                self.wall_with_door(li, (s, rc.t0), (s, rc.t1), open, r);
-                if rc.t1 < inn.t1 - 0.05 {
-                    self.wall(li, (rc.s0, rc.t1), (rc.s1, rc.t1));
+            if !upper {
+                recast(&mut spots, &size, Living, &[Dining, Office]);
+                recast(&mut spots, &size, Kitchen, &[Dining, Office, Utility, Storage]);
+                if !spots.iter().any(|sp| sp.kind == Kitchen) && spots.iter().filter(|sp| sp.kind == Living).count() > 1 {
+                    spots.iter_mut().rfind(|sp| sp.kind == Living).expect("counted").kind = Kitchen;
                 }
             }
-            if ground {
-                for (kind, rc) in rooms.clone() {
-                    if kind == RoomKind::Kitchen && rc.t0 > inn.t0 + 0.05 {
-                        self.door(li, (rc.s0, rc.t0), (rc.s1, rc.t0), rc.w() * 0.5, true);
-                    }
+            if upper || self.storeys == 1 {
+                recast(&mut spots, &size, Bedroom, &[Office, Dining, Storage, Utility]);
+                let several = spots.iter().filter(|sp| sp.kind == Bedroom).count() > 1;
+                recast(&mut spots, &size, Bathroom, if several { &[Storage, Utility, Bedroom] } else { &[Storage, Utility, Office, Dining] });
+                let mut beds: Vec<usize> = (0..spots.len()).filter(|i| spots[*i].kind == Bedroom).collect();
+                beds.sort_by(|a, b| size[*a].total_cmp(&size[*b]));
+                let spare = beds.len().saturating_sub(bedrooms.div_ceil(self.storeys.saturating_sub(1).max(1)));
+                for (n, i) in beds.into_iter().take(spare).enumerate() {
+                    let washes = spots.iter().filter(|sp| sp.kind == Bathroom).count();
+                    spots[i].kind = if size[i] < 9.0 && washes < 2 && bedrooms >= 4 { Bathroom } else if size[i] < 7.0 { Storage } else { [Office, Living][n % 2] };
                 }
             }
-            for (kind, rc) in rooms {
-                self.furnish(li, kind, rc, r);
+            for i in 0..spots.len() {
+                spots[i].ensuite &= spots.iter().any(|o| o.kind == Bedroom && shared(&o.rc, &spots[i].rc).is_some());
+            }
+            let used = self.floor(li, &mut spots, open_plan, zone, r);
+            if !upper {
+                let rank = |k: RoomKind| [Utility, Kitchen, Hall, Dining, Living].iter().position(|x| *x == k);
+                let back = spots.iter().filter(|sp| inn.t1 - sp.rc.t1 < 0.05 && sp.rc.w() >= 1.1).filter_map(|sp| rank(sp.kind).map(|n| (n, sp.rc))).min_by_key(|(n, _)| *n);
+                self.back_door = back.map(|(_, rc)| self.f.w(r.range(rc.s0 + 0.55, (rc.s1 - 0.55).max(rc.s0 + 0.56)), inn.t1 + OUTER_WALL_M));
+            }
+            self.todo.extend(spots.iter().zip(used).filter(|(_, u)| *u).map(|(sp, _)| (li, sp.kind, sp.rc)));
+        }
+    }
+
+    fn door_spot(&self, seg: Seg, zone: Option<(f32, f32, f32)>, w: f32, r: &mut R) -> Option<f32> {
+        let (a, b) = seg;
+        let len = (b.0 - a.0).hypot(b.1 - a.1);
+        let half = w * 0.5 + 0.05;
+        let at = |k: f32| (a.0 + (b.0 - a.0) * k / len, a.1 + (b.1 - a.1) * k / len);
+        let fits = |k: f32| {
+            let on_stair = zone.is_some_and(|(zs, za, zb)| (a.0 - zs).abs() < 0.05 && (b.0 - zs).abs() < 0.05 && at(k + half).1 > za && at(k - half).1 < zb);
+            let beside = |o: f32| self.inside_at(at(k).0 - (b.1 - a.1) / len * o, at(k).1 + (b.0 - a.0) / len * o, 0.1);
+            !on_stair && beside(DOOR_REACH) && beside(-DOOR_REACH) && [k - half, k, k + half].iter().all(|x| self.inside_at(at(*x).0, at(*x).1, 0.2))
+        };
+        let n = ((len - 2.0 * half) / 0.2).floor();
+        if n < 0.0 {
+            return None;
+        }
+        let first = r.0.below(n as u32 + 1);
+        (0..=n as u32).map(|i| half + ((first + i) % (n as u32 + 1)) as f32 * 0.2).find(|k| fits(*k))
+    }
+
+    fn floor(&mut self, li: usize, spots: &mut [Spot], open_plan: bool, zone: Option<(f32, f32, f32)>, r: &mut R) -> Vec<bool> {
+        use RoomKind::*;
+        let is = |spots: &[Spot], i: usize, j: usize, a: RoomKind, b: RoomKind| (spots[i].kind, spots[j].kind) == (a, b) || (spots[i].kind, spots[j].kind) == (b, a);
+        let pairs: Vec<(usize, usize, Seg)> = (0..spots.len()).flat_map(|i| (i + 1..spots.len()).map(move |j| (i, j))).filter_map(|(i, j)| shared(&spots[i].rc, &spots[j].rc).map(|s| (i, j, s))).collect();
+        let merged = |spots: &[Spot], i: usize, j: usize| open_plan && is(spots, i, j, Kitchen, Dining);
+        let mut reached = vec![false; spots.len()];
+        reached[0] = true;
+        let mut doors: Vec<(usize, f32, bool, f32)> = Vec::new();
+        loop {
+            while let Some(&(i, j, _)) = pairs.iter().find(|(i, j, _)| merged(spots, *i, *j) && reached[*i] != reached[*j]) {
+                reached[i] = true;
+                reached[j] = true;
+            }
+            let mut ways: Vec<(u8, usize, usize, usize)> = pairs
+                .iter()
+                .enumerate()
+                .flat_map(|(pi, (i, j, _))| [(pi, *i, *j), (pi, *j, *i)])
+                .filter(|(pi, from, to)| reached[*from] && !reached[*to] && !merged(spots, pairs[*pi].0, pairs[*pi].1))
+                .filter_map(|(pi, from, to)| way_rank(&spots[from], &spots[to]).map(|n| (n, pi, from, to)))
+                .collect();
+            ways.sort();
+            let Some((pi, from, to, at, w)) = [DOOR_W, NARROW_DOOR_W].into_iter().find_map(|w| ways.iter().find_map(|(_, pi, from, to)| self.door_spot(pairs[*pi].2, zone, w, r).map(|at| (*pi, *from, *to, at, w)))) else { break };
+            reached[to] = true;
+            match (spots[from].kind, spots[to].kind) {
+                (Bedroom, Bedroom) => spots[from].kind = Office,
+                (Kitchen, Bathroom) if spots.iter().filter(|sp| sp.kind == Bathroom).count() > 1 => spots[to].kind = Utility,
+                _ => {}
+            }
+            doors.push((pi, at, kind_open(spots[to].kind, r), w));
+        }
+        for (pi, (i, j, seg)) in pairs.iter().enumerate() {
+            let extra = is(spots, *i, *j, Kitchen, Dining) || is(spots, *i, *j, Living, Dining) && r.chance(0.5);
+            if extra && !merged(spots, *i, *j) && !doors.iter().any(|d| d.0 == pi) {
+                if let Some(at) = self.door_spot(*seg, zone, DOOR_W, r) {
+                    doors.push((pi, at, true, DOOR_W));
+                }
             }
         }
+        for (pi, (i, j, seg)) in pairs.iter().enumerate() {
+            if merged(spots, *i, *j) {
+                let len = (seg.1 .0 - seg.0 .0).hypot(seg.1 .1 - seg.0 .1);
+                self.door(li, seg.0, seg.1, len * 0.5, true, DOOR_W);
+                let gap = self.it.passages.last_mut().expect("just added");
+                (gap.half_width_m, gap.gap_w_cm) = ((len * 0.5 - 0.1).min(0.9), (len - 0.2).min(1.8) * 100.0);
+                continue;
+            }
+            self.wall(li, seg.0, seg.1);
+            for (_, at, open, w) in doors.iter().filter(|d| d.0 == pi) {
+                self.door(li, seg.0, seg.1, *at, *open, *w);
+            }
+        }
+        let used: Vec<bool> = (0..spots.len()).map(|i| reached[i] || spots[i].kind != Storage).collect();
+        for sp in spots.iter().zip(&used).filter(|(_, u)| **u).map(|(sp, _)| sp) {
+            self.room(li, sp.kind, sp.rc);
+        }
+        used
     }
 
     fn furnish(&mut self, li: usize, kind: RoomKind, rc: Rect, r: &mut R) {
+        use FurnitureKind as F;
         let floor = self.level(li).floor_z;
-        let items: Vec<(FurnitureKind, f32, f32)> = match kind {
-            RoomKind::Kitchen => {
-                let mut v = vec![(FurnitureKind::Counter, (rc.w() - 1.4).clamp(1.2, 3.6), 0.6), (FurnitureKind::Fridge, 0.7, 0.7), (FurnitureKind::Pantry, 0.6, 0.6), (FurnitureKind::KitchenBin, 0.4, 0.4)];
-                if rc.d() > 2.8 {
-                    v.push((FurnitureKind::Counter, (rc.d() - 1.6).clamp(1.0, 2.4), 0.6));
+        let room = clip(&sim::map::outset(&self.b.footprint, -OUTER_WALL_M), &rc.outline(&self.f));
+        let turn = signed_area(&room).signum();
+        let walls: Vec<(Vec2, Vec2, Vec2, f32)> = (0..room.len())
+            .map(|i| (room[i], room[(i + 1) % room.len()]))
+            .filter(|(a, b)| dist(*a, *b) >= 0.8)
+            .map(|(a, b)| {
+                let u = Vec2::new((b.x - a.x) / dist(a, b), (b.y - a.y) / dist(a, b));
+                (a, u, Vec2::new(-u.y * turn, u.x * turn), dist(a, b))
+            })
+            .collect();
+        if walls.is_empty() {
+            return;
+        }
+        let n = walls.len();
+        let piece = |kind: F, wi: usize, mid: f32, len: f32, depth: f32, off: f32| {
+            let (o, along, into, _) = walls[wi % n];
+            let reach = depth * 0.5 + 0.02 + off;
+            Furniture { kind, level: li as u8, centre: Vec2::new(o.x + along.x * mid + into.x * reach, o.y + along.y * mid + into.y * reach), along, half: Vec2::new(len * 0.5, depth * 0.5) }
+        };
+        let fits = |p: &Furniture, placed: &[Furniture]| p.corners().iter().all(|q| inside(Vec2::new(q.x + (p.centre.x - q.x) * 0.06, q.y + (p.centre.y - q.y) * 0.06), &room)) && self.fits(p, placed);
+        let mut placed: Vec<Furniture> = Vec::new();
+        let mut by_length: Vec<usize> = (0..n).collect();
+        by_length.sort_by(|a, b| walls[*b].3.total_cmp(&walls[*a].3));
+        let long = by_length[0];
+        let start = r.0.below(n as u32) as usize;
+        let area = signed_area(&room).abs();
+        let bed_w = if rc.w().min(rc.d()) > 2.9 { 1.5 } else { 0.95 };
+        let anchor: Option<(F, f32, f32)> = match kind {
+            RoomKind::Living => Some((F::Sofa, 2.0, 0.9)),
+            RoomKind::Bedroom => Some((F::Bed, bed_w, 2.0)),
+            _ => None,
+        };
+        if let Some((k, len, depth)) = anchor {
+            let spot = by_length.iter().flat_map(|wi| [0.5, 0.35, 0.65].map(|x| (*wi, walls[*wi].3 * x))).find(|(wi, mid)| fits(&piece(k, *wi, *mid, len, depth, 0.0), &placed));
+            if let Some((wi, mid)) = spot {
+                let seat = piece(k, wi, mid, len, depth, 0.0);
+                placed.push(seat);
+                let across = (0..n)
+                    .filter(|j| walls[*j].2.x * walls[wi].2.x + walls[*j].2.y * walls[wi].2.y < -0.9)
+                    .map(|j| (j, (seat.centre.x - walls[j].0.x) * walls[j].1.x + (seat.centre.y - walls[j].0.y) * walls[j].1.y))
+                    .find(|(j, m)| *m > 0.85 && *m < walls[*j].3 - 0.85);
+                let extras = match k {
+                    F::Sofa => std::iter::once(piece(F::CoffeeTable, wi, mid, 1.0, 0.55, 1.35)).chain(across.map(|(j, m)| piece(F::TvUnit, j, m, 1.4, 0.45, 0.0))).collect(),
+                    _ => vec![piece(F::Nightstand, wi, mid - len * 0.5 - 0.3, 0.45, 0.4, 0.0), piece(F::Nightstand, wi, mid + len * 0.5 + 0.3, 0.45, 0.4, 0.0)],
+                };
+                for e in extras {
+                    if fits(&e, &placed) {
+                        placed.push(e);
+                    }
                 }
-                v
             }
-            RoomKind::Living => vec![(FurnitureKind::Sofa, 2.0, 0.9), (FurnitureKind::TvUnit, 1.4, 0.45), (FurnitureKind::Armchair, 0.9, 0.9), (FurnitureKind::Bookcase, 0.9, 0.35)],
-            RoomKind::Dining => vec![(FurnitureKind::Dresser, 1.2, 0.45), (FurnitureKind::Bookcase, 0.9, 0.35)],
-            RoomKind::Bedroom => vec![(FurnitureKind::Bed, if rc.w().min(rc.d()) > 2.9 { 1.5 } else { 0.95 }, 2.0), (FurnitureKind::Wardrobe, 1.2, 0.6), (FurnitureKind::Dresser, 0.9, 0.45)],
-            RoomKind::Bathroom => vec![(FurnitureKind::Bath, 1.7, 0.75), (FurnitureKind::Toilet, 0.4, 0.7)],
-            RoomKind::Office => vec![(FurnitureKind::Desk, 1.4, 0.7), (FurnitureKind::Bookcase, 0.9, 0.35)],
-            RoomKind::Utility => vec![(FurnitureKind::Washer, 0.6, 0.6), (FurnitureKind::Shelving, 1.2, 0.45)],
-            RoomKind::Basement => vec![(FurnitureKind::Furnace, 0.8, 0.8), (FurnitureKind::WaterHeater, 0.6, 0.6), (FurnitureKind::Washer, 0.6, 0.6), (FurnitureKind::Shelving, 1.8, 0.45), (FurnitureKind::Boxes, 1.2, 0.8)],
-            RoomKind::Attic => vec![(FurnitureKind::Boxes, 1.2, 0.8)],
-            RoomKind::GarageBay => vec![(FurnitureKind::Shelving, 1.8, 0.45), (FurnitureKind::Workbench, 1.6, 0.6), (FurnitureKind::Boxes, 1.0, 0.8)],
-            RoomKind::Storage => vec![(FurnitureKind::Shelving, 1.2, 0.45), (FurnitureKind::Boxes, 0.9, 0.7)],
+        }
+        let run = (walls[long].3 - 3.4).clamp(0.8, 2.4);
+        let items: Vec<(F, f32, f32)> = match kind {
+            RoomKind::Kitchen => vec![(F::Fridge, 0.7, 0.7), (F::Fridge, 0.6, 0.6), (F::Stove, 0.6, 0.6), (F::Sink, 0.9, 0.6), (F::Sink, 0.6, 0.6), (F::Counter, 0.8, 0.6), (F::Counter, run, 0.6), (F::Pantry, 0.6, 0.6), (F::KitchenBin, 0.4, 0.4)],
+            RoomKind::Living => vec![(F::Sofa, 2.0, 0.9), (F::Sofa, 1.5, 0.85), (F::Sofa, 1.2, 0.8), (F::TvUnit, 1.4, 0.45), (F::Armchair, 0.9, 0.9), (F::Bookcase, 0.9, 0.35)],
+            RoomKind::Dining => vec![(F::Dresser, 1.4, 0.45)],
+            RoomKind::Bedroom => vec![(F::Bed, bed_w, 2.0), (F::Bed, 0.95, 2.0), (F::Bed, 2.0, 0.95), (F::Bed, 1.9, 0.9), (F::Wardrobe, 1.2, 0.6), (F::Dresser, 0.9, 0.45)].into_iter().chain(r.chance(0.3).then_some((F::Desk, 1.2, 0.6))).collect(),
+            RoomKind::Bathroom => vec![(F::Toilet, 0.45, 0.7), (F::Basin, 0.6, 0.45)].into_iter().chain(if area >= 4.4 { vec![(F::Bath, 1.7, 0.75), (F::Shower, 0.9, 0.9)] } else if area >= 3.4 { vec![(F::Shower, 0.9, 0.9)] } else { Vec::new() }).collect(),
+            RoomKind::Office => vec![(F::Desk, 1.4, 0.7), (F::Bookcase, 0.9, 0.35), (F::Bookcase, 0.9, 0.35)],
+            RoomKind::Utility => vec![(F::Washer, 0.6, 0.6), (F::Sink, 0.6, 0.6), (F::Washer, 0.6, 0.6), (F::Shelving, 1.2, 0.45)],
+            RoomKind::Basement => vec![(F::Furnace, 0.8, 0.8), (F::WaterHeater, 0.6, 0.6), (F::Washer, 0.6, 0.6), (F::Shelving, 1.8, 0.45), (F::Boxes, 1.2, 0.8)],
+            RoomKind::Attic => vec![(F::Boxes, 1.2, 0.8)],
+            RoomKind::GarageBay => vec![(F::Shelving, 1.8, 0.45), (F::Workbench, 1.6, 0.6), (F::Boxes, 1.0, 0.8)],
+            RoomKind::Storage => vec![(F::Shelving, 1.2, 0.45), (F::Boxes, 0.9, 0.7)],
             RoomKind::Public | RoomKind::Back | RoomKind::Hall | RoomKind::Crawlspace => Vec::new(),
         };
-        let mut placed: Vec<Furniture> = Vec::new();
-        let walls = [
-            ((rc.s0, rc.t0), (1.0, 0.0), (0.0, 1.0), rc.w()),
-            ((rc.s1, rc.t0), (0.0, 1.0), (-1.0, 0.0), rc.d()),
-            ((rc.s1, rc.t1), (-1.0, 0.0), (0.0, -1.0), rc.w()),
-            ((rc.s0, rc.t1), (0.0, -1.0), (1.0, 0.0), rc.d()),
-        ];
-        let start = r.0.below(4) as usize;
-        let mut cursor = [0.15f32; 4];
-        for (kind, len, depth) in items {
-            let mut done = false;
-            for k in 0..4 {
-                let wi = (start + k) % 4;
-                let (o, along, into, wlen) = walls[wi];
-                if cursor[wi] + len + 0.15 > wlen {
-                    continue;
-                }
-                let s_mid = cursor[wi] + len * 0.5;
-                let c = (o.0 + along.0 * s_mid + into.0 * (depth * 0.5 + 0.02), o.1 + along.1 * s_mid + into.1 * (depth * 0.5 + 0.02));
-                let centre = self.f.w(c.0, c.1);
-                let ax = self.f.w(o.0 + along.0, o.1 + along.1);
-                let o_w = self.f.w(o.0, o.1);
-                let au = Vec2::new(ax.x - o_w.x, ax.y - o_w.y);
-                let piece = Furniture { kind, level: li as u8, centre, along: au, half: Vec2::new(len * 0.5, depth * 0.5) };
-                let corners_ok = piece.corners().iter().all(|q| inside(*q, &self.b.footprint) && sim::map::dist_to_boundary(&self.b.footprint, *q) >= OUTER_WALL_M - 0.01);
-                if corners_ok && !self.blocks_way(&piece) && !placed.iter().any(|p| overlaps(p, &piece)) {
-                    cursor[wi] += len + 0.1;
-                    placed.push(piece);
-                    done = true;
-                    break;
-                }
-                cursor[wi] += 0.5;
+        for (k, len, depth) in items {
+            if matches!(k, F::TvUnit | F::Sofa | F::Bed | F::Sink | F::Fridge) && placed.iter().any(|p| p.kind == k) || k == F::Shower && placed.iter().any(|p| p.kind == F::Bath) {
+                continue;
             }
-            let _ = done;
-        }
-        if matches!(kind, RoomKind::Kitchen | RoomKind::Dining) && rc.w() > 2.6 && rc.d() > 2.6 {
-            let (cs, ct) = ((rc.s0 + rc.s1) * 0.5, (rc.t0 + rc.t1) * 0.5);
-            let centre = self.f.w(cs, ct);
-            let table = Furniture { kind: FurnitureKind::Table, level: li as u8, centre, along: self.f.u, half: Vec2::new(0.7, 0.45) };
-            if !placed.iter().any(|p| overlaps(p, &table)) && !self.blocks_way(&table) {
-                placed.push(table);
-                for (ds, dt) in [(0.0, -0.75), (0.0, 0.75), (-1.05, 0.0), (1.05, 0.0)] {
-                    let chair = Furniture { kind: FurnitureKind::Chair, level: li as u8, centre: self.f.w(cs + ds, ct + dt), along: self.f.u, half: Vec2::new(0.22, 0.22) };
-                    if !placed.iter().any(|p| overlaps(p, &chair)) && !self.blocks_way(&chair) {
+            let walls = &walls;
+            let along = |off: f32| (0..n).map(|i| (start + i) % n).flat_map(move |wi| (0..((walls[wi].3 - len - 0.1) / 0.1).max(-1.0) as i32 + 1).map(move |i| (wi, 0.05 + len * 0.5 + i as f32 * 0.1, off)));
+            let spot = [0.0, 0.15, 0.3].into_iter().flat_map(along).find(|(wi, mid, off)| fits(&piece(k, *wi, *mid, len, depth, *off), &placed));
+            if let Some((wi, mid, off)) = spot {
+                placed.push(piece(k, wi, mid, len, depth, off));
+                if k == F::Desk {
+                    let chair = piece(F::Chair, wi, mid, 0.44, 0.44, depth + 0.1 + off);
+                    if fits(&chair, &placed) {
                         placed.push(chair);
                     }
                 }
             }
         }
-        if kind == RoomKind::Office || (kind == RoomKind::Bedroom && r.chance(0.3)) {
-            if let Some(desk) = placed.iter().find(|p| p.kind == FurnitureKind::Desk).copied() {
-                let c = Vec2::new(desk.centre.x - desk.along.y * 0.6, desk.centre.y + desk.along.x * 0.6);
-                let chair = Furniture { kind: FurnitureKind::Chair, level: li as u8, centre: c, along: desk.along, half: Vec2::new(0.22, 0.22) };
-                if !placed.iter().any(|p| overlaps(p, &chair)) && !self.blocks_way(&chair) {
-                    placed.push(chair);
+        let table = match kind {
+            RoomKind::Dining if rc.w().min(rc.d()) > 2.6 && area >= 7.0 => Some((0.8, 0.45, &[(0.0, -0.75), (0.0, 0.75), (-1.15, 0.0), (1.15, 0.0), (-0.45, -0.75), (0.45, 0.75)][..])),
+            RoomKind::Kitchen if rc.w().min(rc.d()) > 3.2 && area >= 11.0 => Some((0.6, 0.4, &[(0.0, -0.7), (0.0, 0.7), (-0.95, 0.0), (0.95, 0.0)][..])),
+            _ => None,
+        };
+        if let Some((hs, ht, seats)) = table {
+            let (c, (_, us, ut, _)) = (centroid(&room), walls[long]);
+            let free = |kind: F, a: f32, b: f32, half: Vec2| Furniture { kind, level: li as u8, centre: Vec2::new(c.x + us.x * a + ut.x * b, c.y + us.y * a + ut.y * b), along: us, half };
+            let top = free(F::Table, 0.0, 0.0, Vec2::new(hs, ht));
+            if fits(&top, &placed) {
+                placed.push(top);
+                for (a, b) in seats {
+                    let chair = free(F::Chair, *a, *b, Vec2::new(0.22, 0.22));
+                    if fits(&chair, &placed) {
+                        placed.push(chair);
+                    }
                 }
             }
         }
         for p in &placed {
             let top = floor + p.kind.top_m();
             let st = match p.kind {
-                FurnitureKind::Pantry => Some((StashKind::Pantry, floor + 0.05)),
-                FurnitureKind::Fridge => Some((StashKind::Fridge, floor + 0.05)),
-                FurnitureKind::KitchenBin => Some((StashKind::KitchenBin, top)),
-                FurnitureKind::Counter if kind == RoomKind::Kitchen => Some((StashKind::Worktop, top)),
-                FurnitureKind::Table if kind == RoomKind::Kitchen && r.chance(0.5) => Some((StashKind::Worktop, top)),
-                FurnitureKind::Shelving if matches!(kind, RoomKind::GarageBay | RoomKind::Basement) && r.chance(0.35) => Some((StashKind::StoredFeed, floor + 0.05)),
+                F::Pantry => Some((StashKind::Pantry, floor + 0.05)),
+                F::Fridge => Some((StashKind::Fridge, floor + 0.05)),
+                F::KitchenBin => Some((StashKind::KitchenBin, top)),
+                F::Counter if kind == RoomKind::Kitchen => Some((StashKind::Worktop, top)),
+                F::Table if kind == RoomKind::Kitchen && r.chance(0.5) => Some((StashKind::Worktop, top)),
+                F::Shelving if matches!(kind, RoomKind::GarageBay | RoomKind::Basement) && r.chance(0.35) => Some((StashKind::StoredFeed, floor + 0.05)),
                 _ => None,
             };
             if let Some((k, z)) = st {
@@ -591,12 +965,21 @@ impl<'a> B<'a> {
             }
         }
         if kind == RoomKind::Kitchen && r.chance(0.35) {
-            let pos = self.f.w((rc.s0 + rc.s1) * 0.5 + r.range(-0.5, 0.5), rc.t1 - 0.35);
-            if !placed.iter().any(|p| p.covers(pos)) {
+            let pos = piece(F::KitchenBin, long, r.range(0.3, walls[long].3 - 0.3), 0.3, 0.3, 0.1).centre;
+            if inside(pos, &room) && !placed.iter().any(|p| p.covers(pos)) {
                 self.it.stashes.push(Stash { kind: StashKind::PetFood, level: li as u8, pos, z: floor });
             }
         }
         self.it.furniture.extend(placed);
+    }
+
+    fn fits(&self, piece: &Furniture, placed: &[Furniture]) -> bool {
+        let reach = Furniture { half: Vec2::new(piece.half.x, piece.half.y + 0.5), ..*piece };
+        let hides = piece.kind.top_m() >= 1.4 && self.it.windows.iter().any(|w| w.level == piece.level && [w.a, w.b].iter().any(|q| reach.covers(*q)));
+        !hides
+            && piece.corners().iter().all(|q| inside(*q, &self.b.footprint) && sim::map::dist_to_boundary(&self.b.footprint, *q) >= OUTER_WALL_M - 0.01)
+            && !self.blocks_way(piece)
+            && !self.it.furniture.iter().chain(placed).any(|p| overlaps(p, piece))
     }
 
     fn blocks_way(&self, piece: &Furniture) -> bool {
@@ -606,24 +989,22 @@ impl<'a> B<'a> {
             if !near_level {
                 return false;
             }
-            let grow = if matches!(ps.kind, PassageKind::Doorway | PassageKind::InnerDoorGap) { 0.9 } else { 0.25 };
-            let c = ps.centre();
-            let reach = ps.length() * 0.5 + grow;
-            piece.corners().iter().chain(std::iter::once(&piece.centre)).any(|q| {
-                let (dx, dy) = (q.x - c.x, q.y - c.y);
-                let (len, ux, uy) = {
-                    let (ex, ey) = (ps.b.x - ps.a.x, ps.b.y - ps.a.y);
-                    let l = ex.hypot(ey).max(1e-6);
-                    (l, ex / l, ey / l)
-                };
-                let _ = len;
-                let s = dx * ux + dy * uy;
-                let lat = -dx * uy + dy * ux;
-                s.abs() <= reach && lat.abs() <= ps.half_width_m + grow
-            }) || {
-                false
-            }
+            let grow = if matches!(ps.kind, PassageKind::Doorway | PassageKind::InnerDoorGap | PassageKind::DoorGap | PassageKind::OpenDoor | PassageKind::CatFlap) { 0.75 } else { 0.25 };
+            let (c, len) = (ps.centre(), ps.length().max(1e-6));
+            let u = Vec2::new((ps.b.x - ps.a.x) / len, (ps.b.y - ps.a.y) / len);
+            let reach = len * 0.5 + grow;
+            let zone = Furniture { centre: c, along: u, half: Vec2::new(reach, ps.half_width_m + grow.min(0.25)), ..*piece };
+            overlaps(&zone, piece) || (-4..=4).any(|i| piece.covers(Vec2::new(c.x + u.x * reach * i as f32 * 0.25, c.y + u.y * reach * i as f32 * 0.25)))
         })
+    }
+
+    fn kept(&self, from: (f32, f32), to: (f32, f32)) -> Option<Seg> {
+        let n = ((to.0 - from.0).hypot(to.1 - from.1) / 0.2).max(1.0) as usize;
+        let at = |i: usize| (from.0 + (to.0 - from.0) * i as f32 / n as f32, from.1 + (to.1 - from.1) * i as f32 / n as f32);
+        let inside = |i: &usize| self.inside_at(at(*i).0, at(*i).1, DUCT_CLEAR_M);
+        let all: Vec<usize> = (0..=n).collect();
+        let run = all.chunk_by(|a, b| inside(a) == inside(b)).filter(|c| inside(&c[0]) && c.len() > 1).max_by_key(|c| c.len())?;
+        Some((at(run[0]), at(run[run.len() - 1])))
     }
 
     fn garage(&mut self, r: &mut R) {
@@ -632,7 +1013,7 @@ impl<'a> B<'a> {
         self.room(li, RoomKind::GarageBay, inn);
         if inn.w() > 2.6 && inn.d() > 4.8 && r.chance(0.5) {
             let along = if inn.d() > inn.w() { self.f.v } else { self.f.u };
-            let (hs, ht) = if inn.d() > inn.w() { (2.3, 0.9) } else { (2.3, 0.9) };
+            let (hs, ht) = (2.3, 0.9);
             let centre = self.f.w((inn.s0 + inn.s1) * 0.5, (inn.t0 + inn.t1) * 0.5 - 0.2);
             self.it.furniture.push(Furniture { kind: FurnitureKind::Car, level: li as u8, centre, along, half: Vec2::new(hs, ht) });
         }
@@ -769,7 +1150,7 @@ impl<'a> B<'a> {
             self.shop(anchor, r);
             self.storeys = storeys;
             let mid = (inn.s0 + inn.s1) * 0.5;
-            self.door(li, (inn.s0, split), (inn.s1, split), mid - inn.s0, true);
+            self.door(li, (inn.s0, split), (inn.s1, split), mid - inn.s0, true, DOOR_W);
             self.inner = inn;
             Rect { t1: split, ..inn }
         } else {
@@ -1065,6 +1446,8 @@ impl<'a> B<'a> {
             match country { "US" | "CA" => (2.0, 0.95, 1.8), "NL" | "BE" => (1.9, 1.1, 1.9), "DE" | "AT" => (2.4, 1.15, 1.9), _ => (2.3, 0.95, 1.65) }
         } else if year >= 1986 { (3.0, 1.8, 1.9) } else if year >= 1946 { (3.0, 2.0, 1.3) } else { (2.6, 1.3, 1.4) };
         let front = door_at.map(|p| self.edge_of(p).0);
+        let back = self.back_door.map(|p| self.edge_of(p)).or_else(|| self.edge_facing(self.f.v).map(|(e, len)| (e, len * r.range(0.25, 0.75))));
+        let doors: Vec<(usize, f32)> = door_at.map(|p| self.edge_of(p)).into_iter().chain(back).collect();
         let outward = |e: usize| {
             let a = self.b.footprint[e];
             let b = self.b.footprint[(e + 1) % self.b.footprint.len()];
@@ -1085,10 +1468,9 @@ impl<'a> B<'a> {
                 let normal = outward(e);
                 let side = front_normal.is_some_and(|f| (f.x * normal.x + f.y * normal.y).abs() < 0.35);
                 let spacing = bay * if side { 1.5 } else { 1.0 };
-                let spans = if k == 0 && front == Some(e) {
-                    let ds = self.edge_of(door_at.unwrap()).1;
-                    vec![(0.35, ds - 0.75), (ds + 0.75, len - 0.35)]
-                } else { vec![(0.35, len - 0.35)] };
+                let mut cuts: Vec<f32> = doors.iter().filter(|(de, _)| k == 0 && *de == e).map(|(_, s)| *s).collect();
+                cuts.sort_by(f32::total_cmp);
+                let spans: Vec<(f32, f32)> = std::iter::once(0.35 - 0.75).chain(cuts.iter().copied()).zip(cuts.iter().copied().chain(std::iter::once(len - 0.35 + 0.75))).map(|(a, b)| (a + 0.75, b - 0.75)).collect();
                 let slots: Vec<_> = spans.into_iter().filter(|(a, b)| b - a >= 0.8).flat_map(|(a, b)| {
                     let cols = ((b - a) / spacing).floor().max(1.0) as usize;
                     (0..cols).map(move |c| (a + (b - a) * (c as f32 + 0.5) / cols as f32, (b - a) / cols as f32))
@@ -1130,13 +1512,12 @@ impl<'a> B<'a> {
                 self.through_wall(PassageKind::DoorGap, e, s, 0.85, gfloor, r.range(0.6, 2.4) / 100.0, gfloor);
             }
         }
-        let back = self.edge_facing(self.f.v);
-        if let Some((e, len)) = back {
-            let s = len * r.range(0.25, 0.75);
+        if let Some((e, s)) = back {
+            if !matches!(self.b.kind, BuildingKind::Shed) {
+                self.through_wall(PassageKind::DoorGap, e, s, 0.85, gfloor, r.range(0.8, 3.0) / 100.0, gfloor);
+            }
             if home && r.chance(h.cat_flap) {
                 self.through_wall(PassageKind::CatFlap, e, s, 0.18, gfloor + 0.1, 0.19, gfloor);
-            } else if !matches!(self.b.kind, BuildingKind::Shed) {
-                self.through_wall(PassageKind::DoorGap, e, s, 0.85, gfloor, r.range(0.8, 3.0) / 100.0, gfloor);
             }
         }
         match self.b.kind {
@@ -1296,7 +1677,8 @@ impl<'a> B<'a> {
         if !small {
             let kitchen = self.it.rooms.iter().find(|rm| rm.kind == RoomKind::Kitchen).or_else(|| self.it.rooms.iter().find(|rm| rm.level as usize == g)).map(|rm| rm.outline.clone());
             if let Some(o) = kitchen {
-                let c = Vec2::new(o[2].x + (o[1].x - o[2].x) * 0.15 + (o[3].x - o[2].x) * 0.08, o[2].y + (o[1].y - o[2].y) * 0.15 + (o[3].y - o[2].y) * 0.08);
+                let far = o[3 % o.len()];
+                let c = Vec2::new(o[2].x + (o[1].x - o[2].x) * 0.15 + (far.x - o[2].x) * 0.08, o[2].y + (o[1].y - o[2].y) * 0.15 + (far.y - o[2].y) * 0.08);
                 if inside(c, &self.b.footprint) && sim::map::dist_to_boundary(&self.b.footprint, c) >= OUTER_WALL_M + 0.05 {
                     let w = r.range(0.05, 0.12);
                     let top = roof_space_floor.map_or(top_ceiling, |f| f + 0.1);
@@ -1307,16 +1689,15 @@ impl<'a> B<'a> {
             }
         }
         let home = matches!(self.b.kind, BuildingKind::House | BuildingKind::Terrace);
-        if home && r.chance(h.ducts) {
-            let inn = self.inner;
+        let inn = self.inner;
+        let tmid = (inn.t0 + inn.t1) * 0.5;
+        if let Some(((s0, _), (s1, _))) = (home && r.chance(h.ducts)).then(|| self.kept((inn.s0 + 0.4, tmid), (inn.s1 - 0.4, tmid))).flatten() {
             let (zb, zt, rooms_level, up) = match (found, attic) {
                 (Found::Basement | Found::Crawl, _) => (self.level(0).ceiling_z, gfloor - 0.02, g, true),
                 (_, Some(a)) => (self.level(a).floor_z, self.level(a).floor_z + 0.3, self.top_storey(), false),
                 _ => (top_ceiling, top_ceiling + SLAB_M - 0.02, self.top_storey(), false),
             };
-            let tmid = (inn.t0 + inn.t1) * 0.5;
-            let a = self.f.w(inn.s0 + 0.4, tmid);
-            let bq = self.f.w(inn.s1 - 0.4, tmid);
+            let (a, bq) = (self.f.w(s0, tmid), self.f.w(s1, tmid));
             let (dw, dh) = (r.range(0.2, 0.3), (zt - zb).clamp(0.12, 0.25));
             self.it.passages.push(Passage { kind: PassageKind::Duct, a, b: bq, half_width_m: dw * 0.5, bottom_z: zb, rise_m: 0.0, headroom_m: dh, gap_w_cm: dw * 100.0, gap_h_cm: dh * 100.0 });
             let rooms: Vec<Vec<Vec2>> = self.it.rooms.iter().filter(|rm| rm.level as usize == rooms_level && rm.kind != RoomKind::Hall).map(|rm| rm.outline.clone()).collect();
@@ -1324,11 +1705,13 @@ impl<'a> B<'a> {
             let cz = self.level(rooms_level).ceiling_z;
             for o in rooms {
                 let c = centroid(&o);
-                let (_, tc) = self.f.local(c);
-                let (sc, _) = self.f.local(c);
-                let p_trunk = self.f.w(sc, tmid);
-                let _ = tc;
+                let (sc, tc) = self.f.local(c);
+                let from = (sc.clamp(s0, s1), tmid);
+                let p_trunk = self.f.w(from.0, from.1);
                 let reg = c;
+                if self.kept(from, (sc, tc)).is_none_or(|(start, end)| (start.0 - from.0).hypot(start.1 - from.1) + (end.0 - sc).hypot(end.1 - tc) > 0.3) {
+                    continue;
+                }
                 if dist(p_trunk, reg) > 0.3 {
                     self.it.passages.push(Passage { kind: PassageKind::Duct, a: p_trunk, b: reg, half_width_m: 0.08, bottom_z: zb, rise_m: 0.0, headroom_m: dh.min(0.15), gap_w_cm: 15.0, gap_h_cm: dh.min(0.15) * 100.0 });
                 }
@@ -1343,19 +1726,17 @@ impl<'a> B<'a> {
                 }
             }
             if found == Found::Basement {
-                let a = self.f.w(inn.s0 + 0.4, tmid - 0.12);
-                let bq = self.f.w(inn.s0 + 0.4, tmid + 0.12);
+                let a = self.f.w(s0, tmid - 0.12);
+                let bq = self.f.w(s0, tmid + 0.12);
                 let open = r.chance(0.4);
                 let (gw, gh) = if open { (30.0, 20.0) } else { (1.2, 30.0) };
                 self.it.passages.push(Passage { kind: PassageKind::Register, a, b: bq, half_width_m: 0.12, bottom_z: self.level(0).floor_z, rise_m: 0.0, headroom_m: zt - self.level(0).floor_z, gap_w_cm: gw, gap_h_cm: gh });
             }
         }
-        if found == Found::Crawl {
-            let inn = self.inner;
+        let joist = inn.s0 + inn.w() * if found == Found::Crawl { r.range(0.2, 0.8) } else { 0.5 };
+        if let Some((a, bq)) = (found == Found::Crawl).then(|| self.kept((joist, inn.t0 + 0.2), (joist, inn.t1 - 0.2))).flatten() {
             let l0 = self.level(0);
-            let s = inn.s0 + inn.w() * r.range(0.2, 0.8);
-            let a = self.f.w(s, inn.t0 + 0.2);
-            let bq = self.f.w(s, inn.t1 - 0.2);
+            let (a, bq) = (self.f.w(a.0, a.1), self.f.w(bq.0, bq.1));
             let hh = (gfloor - 0.02 - l0.ceiling_z).max(0.1);
             self.it.passages.push(Passage { kind: PassageKind::JoistGap, a, b: bq, half_width_m: 0.18, bottom_z: l0.ceiling_z, rise_m: 0.0, headroom_m: hh, gap_w_cm: 36.0, gap_h_cm: hh * 100.0 });
         }

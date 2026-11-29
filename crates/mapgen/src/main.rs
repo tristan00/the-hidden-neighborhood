@@ -26,6 +26,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
+    if args.first().is_some_and(|a| a == "rooms") {
+        let usage = "usage: mapgen rooms AREA.json OUT.png [--from K] [--count N] [X,Y ...]";
+        let path = args.iter().find(|a| a.ends_with(".json")).ok_or(usage)?;
+        let out = args.iter().find(|a| a.ends_with(".png")).ok_or(usage)?;
+        let num = |k: &str, d: usize| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).map_or(Ok(d), |v| v.parse());
+        let m = mapgen::gamify_area(&area::Area::from_json(&std::fs::read_to_string(path)?)?, DEFAULT_SEED)?;
+        let near: Vec<(f32, f32)> = args.iter().filter_map(|a| a.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))).collect();
+        let far = |i: &usize, q: &(f32, f32)| m.buildings[*i].footprint.iter().map(|p| (p.x - q.0).hypot(p.y - q.1)).fold(f32::MAX, f32::min);
+        let all = (0..m.buildings.len()).filter(|i| matches!(m.buildings[*i].kind, sim::map::BuildingKind::House | sim::map::BuildingKind::Terrace));
+        let homes: Vec<usize> = if near.is_empty() { all.skip(num("--from", 0)?).take(num("--count", 4)?).collect() } else { near.iter().filter_map(|q| all.clone().min_by(|a, b| far(a, q).total_cmp(&far(b, q)))).collect() };
+        std::fs::write(out, mapgen::floorplan::sheet_png(&m, &homes))?;
+        println!("wrote {out}: buildings {homes:?}");
+        return Ok(());
+    }
     if args.first().is_some_and(|a| a == "probe") {
         let path = args.iter().find(|a| a.ends_with(".json")).ok_or("usage: mapgen probe AREA.json X,Y [X,Y ...] [--r R]")?;
         let area = area::Area::from_json(&std::fs::read_to_string(path)?)?;

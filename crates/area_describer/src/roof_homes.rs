@@ -161,7 +161,7 @@ fn raster_roof_support(g: &Grids, poly: &[Vec2]) -> f32 {
     let stride = (1.0 / g.cell).ceil().max(1.0) as usize;
     let mut pts: Vec<(f32, f32, f32)> = g.cells_in(poly, Vec2::new(0.0, 0.0)).into_iter().filter_map(|c| {
         let p = g.centre(c);
-        (c % g.w % stride == 0 && c / g.w % stride == 0 && g.dsm[c].is_finite()
+        ((c % g.w).is_multiple_of(stride) && (c / g.w).is_multiple_of(stride) && g.dsm[c].is_finite()
             && (0..poly.len()).all(|i| dist_seg(p, poly[i], poly[(i + 1) % poly.len()]) >= 0.6))
             .then_some((p.x, p.y, g.dsm[c]))
     }).collect();

@@ -12,9 +12,6 @@ pub fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::srgb_u8(r, g, b)
 }
 
-/// Triangles with a colour and a surface per vertex. The surface (`crate::surface::Surface`) rides in the first UV
-/// channel as `[kind, variant]`; the world shader draws its pattern (brick courses, slab joints, setts, shingles) in
-/// world space, so no mesh needs real UVs.
 pub struct Geo {
     pos: Vec<[f32; 3]>,
     norm: Vec<[f32; 3]>,
@@ -56,7 +53,7 @@ impl Geo {
             }
             out
         }
-        let triangles: Vec<[V; 3]> = self.idx.chunks_exact(3).filter(|t| t[0] as usize >= start).map(|t| {
+        let triangles: Vec<[V; 3]> = self.idx.as_chunks::<3>().0.iter().filter(|t| t[0] as usize >= start).map(|t| {
             [t[0], t[1], t[2]].map(|i| { let i = i as usize; (self.pos[i], self.col[i], self.uv[i]) })
         }).collect();
         self.pos.truncate(start);
@@ -116,14 +113,12 @@ impl Geo {
         self.idx.extend(other.idx.iter().map(|i| i + base));
     }
 
-    /// A plain colour: also clears the surface, so a pattern never leaks onto trim drawn after it.
     pub fn colour(&mut self, c: Color) -> &mut Self {
         self.cur = c.to_linear().to_f32_array();
         self.cur_uv = [0.0; 2];
         self
     }
 
-    /// A colour drawn as a surface: brick, render, slabs, setts, tiles. `variant` (0..1) picks its size and bond.
     pub fn paint(&mut self, c: Color, s: crate::surface::Surface, variant: f32) -> &mut Self {
         self.cur = c.to_linear().to_f32_array();
         self.cur_uv = [s as u8 as f32, variant.clamp(0.0, 0.999)];
@@ -388,9 +383,6 @@ impl Geo {
         }
     }
 
-    /// A smooth closed tube through `rings`, each a cross-section around its centre. The ring's x axis is
-    /// `tangent x up_ref`, its y axis points as near `up_ref` as the tube allows. `colour(t, a)` paints a vertex from
-    /// how far along the tube it is (`t`, 0..1) and where round the ring (`a`, radians from the x axis towards y).
     pub fn loft(&mut self, rings: &[Ring], sides: usize, up_ref: Vec3, colour: &dyn Fn(f32, f32) -> Color) {
         let m = rings.len();
         if m < 2 || sides < 3 {
@@ -512,8 +504,6 @@ impl Geo {
     }
 }
 
-/// One cross-section of a lofted tube: its centre, half-widths along the ring's x and y axes, and how square it
-/// is (`n`: 2 is an ellipse, higher is boxier).
 #[derive(Clone, Copy, Debug)]
 pub struct Ring {
     pub c: Vec3,
@@ -624,7 +614,7 @@ mod terrain_tests {
             g.polygon(&outline, lift);
             g.drape_from(0, &map);
             assert!(g.triangles() > 10);
-            for ids in g.idx.chunks_exact(3) {
+            for ids in g.idx.as_chunks::<3>().0 {
                 let vertices = [ids[0], ids[1], ids[2]].map(|i| Vec3::from(g.pos[i as usize]));
                 for weights in [[0.2, 0.3, 0.5], [0.7, 0.2, 0.1]] {
                     let p = vertices[0] * weights[0] + vertices[1] * weights[1] + vertices[2] * weights[2];

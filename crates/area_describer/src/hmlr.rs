@@ -63,8 +63,8 @@ fn parse(text: &str, proj: &Projection, affine: &Affine) -> Result<Vec<Parcel>, 
     for polygon in text.split("<gml:Polygon").skip(1).filter_map(|s| s.split_once("</gml:Polygon>").map(|p| p.0)) {
         let Some(pos) = element(polygon, "gml:posList") else { continue };
         let values: Vec<f64> = pos.split_whitespace().filter_map(|v| v.parse::<f64>().ok()).collect();
-        if values.len() < 8 || values.len() % 2 != 0 || values.iter().any(|v| !v.is_finite()) { continue; }
-        let xy: Vec<_> = values.chunks_exact(2).map(|v| (v[0], v[1])).collect();
+        if values.len() < 8 || !values.len().is_multiple_of(2) || values.iter().any(|v| !v.is_finite()) { continue; }
+        let xy: Vec<_> = values.as_chunks::<2>().0.iter().map(|v| (v[0], v[1])).collect();
         if xy.iter().all(|p| p.0 < lo[0]) || xy.iter().all(|p| p.0 > hi[0]) || xy.iter().all(|p| p.1 < lo[1]) || xy.iter().all(|p| p.1 > hi[1]) { continue; }
         if polygon.contains("<gml:interior") { holes += 1; continue; }
         let local: Vec<_> = xy.iter().map(|p| affine.to_map(p.0, p.1)).collect();

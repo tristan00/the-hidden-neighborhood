@@ -63,7 +63,6 @@ pub struct Building {
     pub roof: Roof,
     pub storeys: f32,
     pub entrance: Option<u32>,
-    /// The year it was built where a register says (for how it is drawn: its era's windows and trim).
     pub year: Option<u16>,
 }
 
@@ -595,9 +594,7 @@ pub struct MapData {
     pub alleys: Vec<Way>,
     pub railways: Vec<Way>,
     pub region: String,
-    /// ISO country code of the place ("GB", "NL"), empty where unknown.
     pub country: String,
-    /// The place's centre in degrees: where the sun stands.
     pub lat_lon: (f64, f64),
     pub attribution: String,
     pub areas: Vec<Area>,

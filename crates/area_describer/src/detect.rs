@@ -695,7 +695,7 @@ pub(crate) fn circle(c: Vec2, r: f32, size: f64) -> Vec<Vec2> {
         .collect()
 }
 
-pub(crate) fn lot_of<'a>(lots: &'a [Lot], p: Vec2) -> Option<&'a Lot> {
+pub(crate) fn lot_of(lots: &[Lot], p: Vec2) -> Option<&Lot> {
     lots.iter().find(|l| inside(p, &l.outline))
 }
 

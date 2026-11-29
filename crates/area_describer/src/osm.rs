@@ -17,7 +17,6 @@ pub struct OsmRelation {
     pub id: i64,
     pub tags: Tags,
     pub outers: Vec<Vec<LatLon>>,
-    pub inner_count: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -73,7 +72,6 @@ pub fn parse(text: &str) -> Result<Osm, String> {
             Some("way") => osm.ways.push(OsmWay { id, tags: tags(e), geom: geometry(e.get("geometry")) }),
             Some("relation") => {
                 let mut outers = Vec::new();
-                let mut inner_count = 0;
                 for m in e.get("members").and_then(Json::as_arr).unwrap_or(&[]) {
                     if m.get("type").and_then(Json::as_str) != Some("way") {
                         continue;
@@ -85,11 +83,10 @@ pub fn parse(text: &str) -> Result<Osm, String> {
                                 outers.push(g);
                             }
                         }
-                        Some("inner") => inner_count += 1,
                         _ => {}
                     }
                 }
-                osm.relations.push(OsmRelation { id, tags: tags(e), outers, inner_count });
+                osm.relations.push(OsmRelation { id, tags: tags(e), outers });
             }
             _ => {}
         }

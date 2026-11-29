@@ -50,7 +50,7 @@ fn edges(map: &MapData) -> Vec<Edge> {
         let (wall, roof, sloped) = crate::world_mesh::building_paint(b, i, map);
         let (a, w) = ((hi.x - lo.x).max(hi.y - lo.y), (hi.x - lo.x).min(hi.y - lo.y));
         let house = House { len: a.min(40.0), wid: (area / a).clamp(4.0, w.max(4.0)), height: b.height, rise: if sloped { b.roof.rise_m.max(1.5) } else { 0.0 }, wall, roof };
-        let k = if near(c) { side(map, c).0 } else { (i % 4) as usize };
+        let k = if near(c) { side(map, c).0 } else { i % 4 };
         if near(c) {
             e[k].built += area;
         }

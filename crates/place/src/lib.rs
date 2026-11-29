@@ -6,15 +6,12 @@ use std::path::Path;
 
 pub use mapgen::{DEFAULT_SEED, TEST_MAP_NAME};
 
-/// The map of a described square: its stored description, gamified. Nothing is looked up: a square that was never
-/// described is an error naming the describer command.
 pub fn at(lat: f64, lon: f64, size: f64, seed: u64) -> Result<(MapData, area::Area), String> {
     let a = area_describer::store().load(Key::new(lat, lon, size))?;
     let m = mapgen::gamify_area(&a, seed).map_err(|e| e.to_string())?;
     Ok((m, a))
 }
 
-/// The centre and side of a square box in degrees.
 pub fn box_square(bbox: (f64, f64, f64, f64)) -> Result<Key, String> {
     let (lat, lon, h, w) = area_describer::bbox_square(bbox);
     if !(h.is_finite() && w.is_finite()) || (h - w).abs() > 2.0 {
@@ -28,7 +25,6 @@ pub fn in_box(bbox: (f64, f64, f64, f64), seed: u64) -> Result<MapData, String> 
     at(k.lat, k.lon, k.size_m, seed).map(|(m, _)| m)
 }
 
-/// Runs the describer for a square the store lacks (the menu's step before play). A described square is left as it is.
 pub fn describe_if_new(key: Key, cache_dir: &Path) -> Result<(), String> {
     if area_describer::store().contains(key) {
         return Ok(());

@@ -10,6 +10,7 @@ area = { path = "../area" }
 area_describer = { path = "../area_describer" }
 mapgen = { path = "../mapgen" }
 place = { path = "../place" }
+serde_json = "1"
 
 [[bin]]
 name = "mechanics"
@@ -24,5 +25,5 @@ name = "replay"
 path = "src/bin/replay.rs"
 
 [[bin]]
-name = "soak"
-path = "src/bin/soak.rs"
+name = "serve"
+path = "src/bin/serve.rs"

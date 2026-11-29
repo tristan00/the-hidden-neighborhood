@@ -11,6 +11,9 @@ pub const SQUEEZE_FACTOR: f32 = 0.5;
 pub const JUMP_LINK_RADIUS_M: f32 = 3.0;
 pub const MAX_DT: f32 = 1.0;
 const SLIDE_TURNS: u32 = 17;
+const ROOF_SLACK_M: f32 = 0.5;
+const GRAB_STEP_M: f32 = 0.03;
+pub const ENTRY_REACH_M: f32 = 0.6;
 const SLIDE_TURN_STEP: f32 = 0.0873;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,7 +85,7 @@ impl Body {
             .and_then(|it| it.levels.iter().find(|l| l.kind == crate::map::LevelKind::Storey))
             .map_or_else(|| w.map().ground_height(p), |l| l.floor_z);
         let z = w.stand_height(t, p, z0);
-        if !w.standable(t, p, z) || w.inside_wall(Vec3::at(p, z)) {
+        if !w.standable(t, p, z) || w.blocks(t, Vec3::at(p, z)) {
             return Err(StepError::BadStart(p));
         }
         Ok(Body { pos: Vec3::at(p, z), heading: 0.0, mode: Mode::Ground, run_up_m: 0.0, run_z: z })
@@ -143,7 +146,7 @@ pub fn step_body(w: &World3D, t: &Traits, b: &mut Body, intent: &Intent, dt: f32
                 b.mode = if left_s - h <= 0.0 { Mode::Ground } else { Mode::Recovering { left_s: left_s - h } };
             }
         }
-        if !b.pos.is_finite() || w.inside_wall(b.pos) {
+        if !b.pos.is_finite() || w.blocks(t, b.pos) {
             *b = before;
             match &mut b.mode {
                 Mode::Climbing { .. } => b.mode = Mode::Ground,
@@ -260,7 +263,7 @@ pub fn can_step_to(w: &World3D, t: &Traits, b: &Body, q: Vec2) -> bool {
         return false;
     }
     let floor = w.stand_height(t, q, b.pos.z);
-    w.standable(t, q, floor) && floor - b.pos.z <= t.step_up_m() && !w.inside_wall(Vec3::at(q, floor))
+    w.standable(t, q, floor) && floor - b.pos.z <= t.step_up_m() && !w.blocks(t, Vec3::at(q, floor))
 }
 
 struct ClimbTarget {
@@ -287,7 +290,7 @@ fn roof_arrival(w: &World3D, t: &Traits, bi: u32, near: Vec2) -> Option<Vec3> {
     }
     let c = best?.1;
     let z = w.stand_height(t, c, w.surface_height(c));
-    (w.standable(t, c, z) && !w.inside_wall(Vec3::at(c, z))).then(|| Vec3::at(c, z))
+    (z >= crate::map::roof_height(&w.map().buildings[bi as usize], c) - ROOF_SLACK_M && w.standable(t, c, z) && !w.blocks(t, Vec3::at(c, z))).then(|| Vec3::at(c, z))
 }
 
 fn shaft_targets(w: &World3D, t: &Traits, bi: u32, p: Vec2, z: f32, down: bool, out: &mut Vec<ClimbTarget>) {
@@ -348,6 +351,8 @@ fn climb_targets(w: &World3D, t: &Traits, p: Vec2, z: f32, down: bool) -> Vec<Cl
                 out.push(ClimbTarget { d: dist(p, q), link, verdict, to, speed_factor: 0.4 });
             }
         }
+        let ways = w.interior(bi).into_iter().flat_map(|it| &it.passages).filter(|ps| ps.kind.is_entry() && !ps.kind.is_shaft() && ps.bottom_z > z + t.step_up_m() && dist(p, ps.a) <= ENTRY_REACH_M && w.passage_fits(t, ps));
+        out.extend(ways.map(|ps| ClimbTarget { d: 0.0, link, verdict: judge(t, &link), to: Vec3::at(ps.centre(), ps.bottom_z), speed_factor: 0.4 }));
     }
     for (fi, q) in w.fences_near(p, CLIMB_REACH_M) {
         let f = w.fence(fi);
@@ -447,23 +452,20 @@ fn air_step(w: &World3D, t: &Traits, b: &mut Body, h: f32, rep: &mut StepReport)
         let hs = vel.x.hypot(vel.y);
         let fwd = if hs > 1e-3 { Vec2::new(vel.x / hs, vel.y / hs) } else { Vec2::new(b.heading.cos(), b.heading.sin()) };
         let (grab, up) = (0.5 * t.length_m(), 0.7 * t.length_m());
-        let mut d = 0.03;
-        while d <= grab {
-            let q = Vec2::new(b.pos.x + fwd.x * d, b.pos.y + fwd.y * d);
-            if !w.is_water_or_oob(q) {
-                let f = w.stand_height(t, q, b.pos.z);
-                if f > b.pos.z && f <= b.pos.z + up && w.standable(t, q, f) && !w.inside_wall(Vec3::at(q, f)) {
-                    b.pos = Vec3::at(q, f);
-                    land(t, b, f, peak_z, winded, rep);
-                    rep.mantled = true;
-                    return;
-                }
+        let ahead = |k: usize| Vec2::new(b.pos.x + fwd.x * k as f32 * GRAB_STEP_M, b.pos.y + fwd.y * k as f32 * GRAB_STEP_M);
+        for k in 1..=(grab / GRAB_STEP_M) as usize {
+            let q = ahead(k);
+            let f = if w.is_water_or_oob(q) { b.pos.z } else { w.stand_height(t, q, b.pos.z) };
+            if f > b.pos.z && f <= b.pos.z + up && w.standable(t, q, f) && (1..=k).all(|j| !w.blocks(t, Vec3::at(ahead(j), f))) {
+                b.pos = Vec3::at(q, f);
+                land(t, b, f, peak_z, winded, rep);
+                rep.mantled = true;
+                return;
             }
-            d += 0.03;
         }
     }
     let mut next = Vec3::new(b.pos.x + vel.x * h, b.pos.y + vel.y * h, b.pos.z);
-    if w.inside_wall(next) {
+    if w.blocks(t, next) {
         vel.x = 0.0;
         vel.y = 0.0;
         next = b.pos;
@@ -471,7 +473,7 @@ fn air_step(w: &World3D, t: &Traits, b: &mut Body, h: f32, rep: &mut StepReport)
     let nz = b.pos.z + vel.z * h;
     let floor = w.stand_height(t, next.xy(), b.pos.z);
     if nz <= floor {
-        if w.standable(t, next.xy(), floor) && !w.inside_wall(Vec3::at(next.xy(), floor)) {
+        if w.standable(t, next.xy(), floor) && !w.blocks(t, Vec3::at(next.xy(), floor)) {
             b.pos = Vec3::at(next.xy(), floor);
             land(t, b, floor, peak_z, winded, rep);
         } else {
@@ -483,7 +485,7 @@ fn air_step(w: &World3D, t: &Traits, b: &mut Body, h: f32, rep: &mut StepReport)
         return;
     }
     next.z = nz;
-    if w.inside_wall(next) {
+    if w.blocks(t, next) {
         vel.z = vel.z.min(0.0);
         next.z = b.pos.z;
     }

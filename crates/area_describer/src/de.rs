@@ -181,7 +181,7 @@ pub fn parse_gml(text: &str) -> Vec<Feature> {
         for ext in body.split("<gml:exterior>").skip(1) {
             let Some(pl) = ext.split("<gml:posList").nth(1).and_then(|s| s.split_once('>')).map(|(_, r)| r.split("</gml:posList>").next().unwrap_or("")) else { continue };
             let v: Vec<f64> = pl.split_whitespace().filter_map(|t| t.parse().ok()).collect();
-            let mut ring: Vec<LatLon> = v.chunks_exact(2).map(|c| (c[0], c[1])).collect();
+            let mut ring: Vec<LatLon> = v.as_chunks::<2>().0.iter().map(|c| (c[0], c[1])).collect();
             if ring.len() > 1 && ring.first() == ring.last() {
                 ring.pop();
             }

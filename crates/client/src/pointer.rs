@@ -18,7 +18,14 @@ pub struct Pointer {
     pub captured: bool,
     pub look: Vec2,
     pub goal: Option<Goal>,
+    pub mark: Option<MapVec2>,
     resume: bool,
+}
+
+impl Pointer {
+    pub fn shown(&self) -> Option<MapVec2> {
+        self.goal.map(|g| g.at).or(self.mark)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -139,11 +146,11 @@ fn ground_hit(map: &MapData, from: Vec3, dir: Vec3) -> Option<MapVec2> {
 
 fn show_goal(time: Res<Time>, pointer: Res<Pointer>, driver: Res<Driver>, mut q: Query<(&mut Transform, &mut Visibility), With<GoalMarker>>) {
     let Ok((mut t, mut vis)) = q.single_mut() else { return };
-    let Some(g) = pointer.goal else {
+    let Some(at) = pointer.shown() else {
         *vis = Visibility::Hidden;
         return;
     };
     *vis = Visibility::Inherited;
-    t.translation = to_bevy(g.at, driver.world.map().surface_height(g.at) + 0.03);
+    t.translation = to_bevy(at, driver.world.map().surface_height(at) + 0.03);
     t.scale = Vec3::splat(1.0 + 0.12 * (time.elapsed_secs() * 5.0).sin());
 }

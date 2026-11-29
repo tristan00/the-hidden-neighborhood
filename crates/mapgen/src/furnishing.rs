@@ -32,7 +32,7 @@ fn corridors(map: &MapData, h: &homes::Home, grid: &sim::humans::WalkGrid) -> Ve
     let roots: Vec<_> = std::iter::once(h.prop.front_door).chain(h.prop.back_door).collect();
     let reach = &h.reachable;
     let mut out: Vec<_> = roots.iter().filter_map(|p| grid.nearest_walkable(*p, 1.5).map(|q| (*p, q))).collect();
-    for target in section_targets(map, h, grid, &reach).into_iter().map(|(_, p)| p).chain(std::iter::once(h.prop.kerb)) {
+    for target in section_targets(map, h, grid, reach).into_iter().map(|(_, p)| p).chain(std::iter::once(h.prop.kerb)) {
         out.push((target, target));
         let mut starts = roots.clone();
         starts.sort_by(|a, b| homes::dist(*a, target).total_cmp(&homes::dist(*b, target)));
@@ -101,9 +101,9 @@ pub fn usage(map: &MapData, surveyed_lots: usize) -> Vec<Usage> {
         let roots: Vec<_> = std::iter::once(h.prop.front_door).chain(h.prop.back_door).collect();
         let before = &h.reachable;
         let after = homes::reach_from(&final_grid, &roots, 12_000);
-        for (kind, at) in section_targets(map, h, &base, &before) {
+        for (kind, at) in section_targets(map, h, &base, before) {
             let reachable = |cells: &std::collections::HashSet<(u32, u32)>| base.cell_of(at).is_some_and(|c| cells.contains(&c));
-            let baseline = reachable(&before);
+            let baseline = reachable(before);
             let available = reachable(&after) || baseline && final_grid.walkable(at) && roots.iter().any(|p| final_grid.find_path(*p, at, 30.0, 30_000).is_some_and(|path| path.last().is_some_and(|last| homes::dist(*last, at) < 0.01)));
             out.push(Usage { home: h.prop.home, kind, at, baseline, reachable: available });
         }
@@ -159,7 +159,7 @@ pub fn furnish(map: &mut MapData, seed: u64, surveyed_lots: usize) {
             .map(|y| (homes::centroid(&y.outline), homes::area(&y.outline))).filter(|(p, _)| (p.x - h.centre.x) * back.x + (p.y - h.centre.y) * back.y > 0.0)
             .max_by(|a, b| a.1.total_cmp(&b.1)).map_or_else(|| add(from, back, 2.2), |(p, _)| p);
         if h.back_garden_m2 >= 6.0 && rng.unit_f32() < model.furniture as f32 {
-            if let Some(p) = back_spot(h, &grid, &reach, &taken, patio, 1.0, &route_clear) {
+            if let Some(p) = back_spot(h, &grid, reach, &taken, patio, 1.0, &route_clear) {
                 let face = homes::norm(Vec2::new(h.centre.x - p.x, h.centre.y - p.y));
                 let look = rng.below(1000);
                 things.push(make(ThingKind::GardenTable, p, face, 0.4, 0.72, look));
@@ -178,7 +178,7 @@ pub fn furnish(map: &mut MapData, seed: u64, surveyed_lots: usize) {
             (ThingKind::WashingLine, if h.back_garden_m2 >= crate::fill::ROOM_WASHING_M2 { model.washing } else { 0.0 }, 1.3, 1.9, add(from, back, 6.0)),
         ] {
             if h.back_garden_m2 >= 6.0 && rng.unit_f32() < rate as f32 {
-                if let Some(p) = back_spot(h, &grid, &reach, &taken, prefer, radius, &route_clear) {
+                if let Some(p) = back_spot(h, &grid, reach, &taken, prefer, radius, &route_clear) {
                     things.push(make(kind, p, h.front_dir, radius, height, rng.below(1000)));
                     taken.push((p, radius));
                 }
@@ -190,7 +190,7 @@ pub fn furnish(map: &mut MapData, seed: u64, surveyed_lots: usize) {
                 let p = add(add(h.prop.front_door, side, if i == 0 { 1.1 } else { -1.1 }), h.front_dir, 0.3);
                 fits(p, 0.2, &taken).then_some(p)
             } else {
-                back_spot(h, &grid, &reach, &taken, add(patio, side, (i as f32 - 3.0) * 0.7), 0.2, &route_clear)
+                back_spot(h, &grid, reach, &taken, add(patio, side, (i as f32 - 3.0) * 0.7), 0.2, &route_clear)
             };
             if let Some(p) = candidate {
                 let mut t = make(ThingKind::Pot, p, h.front_dir, 0.2, 0.4, rng.below(1000));

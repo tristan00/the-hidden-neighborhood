@@ -43,8 +43,8 @@ pub fn synth_lots(m: &mut Scene) -> usize {
         shared[*l] += 1;
     }
     let split: Vec<bool> = (0..m.lots.len()).map(|l| !na && shared[l] >= 3 && m.lots[l].residential).collect();
-    let hs: Vec<usize> = all.iter().zip(&lot_of).filter(|(_, l)| l.map_or(true, |l| split[l])).map(|(&i, _)| i).collect();
-    let within: Vec<Option<Vec<Vec2>>> = all.iter().zip(&lot_of).filter(|(_, l)| l.map_or(true, |l| split[l])).map(|(_, l)| l.map(|l| m.lots[l].outline.clone())).collect();
+    let hs: Vec<usize> = all.iter().zip(&lot_of).filter(|(_, l)| l.is_none_or(|l| split[l])).map(|(&i, _)| i).collect();
+    let within: Vec<Option<Vec<Vec2>>> = all.iter().zip(&lot_of).filter(|(_, l)| l.is_none_or(|l| split[l])).map(|(_, l)| l.map(|l| m.lots[l].outline.clone())).collect();
     if hs.is_empty() {
         return 0;
     }
@@ -58,7 +58,7 @@ pub fn synth_lots(m: &mut Scene) -> usize {
     let mut lots = Vec::new();
     for (hi, &i) in hs.iter().enumerate() {
         let b = &m.buildings[i];
-        let inside = |p: Vec2| within[hi].as_ref().map_or(true, |o| point_in_polygon(p, o));
+        let inside = |p: Vec2| within[hi].as_ref().is_none_or(|o| point_in_polygon(p, o));
         let Some(d) = door_of(b, &m.roads) else { continue };
         let mut own = vec![i];
         for (k, o) in m.buildings.iter().enumerate() {
@@ -134,7 +134,7 @@ pub fn synth_lots(m: &mut Scene) -> usize {
             best
         };
         let (l, r) = (side(-1.0, s0), side(1.0, s1));
-        let poly = vec![at(s0 - l, front), at(s1 + r, front), at(s1 + r, t0 - back), at(s0 - l, t0 - back)];
+        let poly = [at(s0 - l, front), at(s1 + r, front), at(s1 + r, t0 - back), at(s0 - l, t0 - back)];
         let poly: Vec<Vec2> = clip_to_map(&poly.iter().map(|p| Vec2::new(p.x - 0.01, p.y - 0.01)).collect::<Vec<_>>(), m.width - 0.02, m.height - 0.02)
             .into_iter()
             .map(|p| Vec2::new(p.x + 0.01, p.y + 0.01))

@@ -1,9 +1,9 @@
-// The world's surfaces, drawn in world space over the vertex colour. The first UV channel carries
-// [surface, variant]: see `surface.rs` for the list. Every pattern fades to its mean as it shrinks below a
-// few pixels, so distant walls and pavements stay calm instead of shimmering.
 
+@if(PREPASS_PIPELINE)
+import bevy_pbr::prepass::io::{VertexOutput, FragmentOutput};
+@else
 import bevy_pbr::render::{
-    mesh_view_bindings::view,
+    mesh_view_bindings::{view, lights},
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
     forward_io::{VertexOutput, FragmentOutput},
@@ -11,7 +11,86 @@ import bevy_pbr::render::{
 
 const PI: f32 = 3.14159265;
 
+struct Lamp {
+    at: vec4<f32>,
+    colour: vec4<f32>,
+    room: vec4<f32>,
+    doors: array<vec4<f32>, 3>,
+    beyond: vec4<f32>,
+}
+
 @group(3) @binding(100) var<uniform> weather: vec4<f32>;
+@group(3) @binding(101) var<uniform> lamps: array<Lamp, 32>;
+@group(3) @binding(102) var<uniform> well: array<vec4<f32>, 2>;
+
+fn side(a: vec2<f32>, b: vec2<f32>, p: vec2<f32>) -> f32 {
+    return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+}
+
+fn within(rooms: vec2<f32>, room: f32) -> bool {
+    return room > 0.5 && (abs(rooms.x - room) < 0.5 || abs(rooms.y - room) < 0.5);
+}
+
+fn dug(w: vec3<f32>) -> bool {
+    let d = w.xz - well[0].xy;
+    return well[1].z > w.y && abs(dot(d, well[0].zw)) < well[1].x && abs(d.x * well[0].w - d.y * well[0].z) < well[1].y;
+}
+
+@if(PREPASS_PIPELINE)
+@fragment
+fn fragment(in: VertexOutput) -> FragmentOutput {
+    if (dug(in.world_position.xyz)) {
+        discard;
+    }
+    var out: FragmentOutput;
+@if(NORMAL_PREPASS)
+    out.normal = vec4<f32>(normalize(in.world_normal) * 0.5 + 0.5, 1.0);
+@if(MOTION_VECTOR_PREPASS)
+    out.motion_vector = vec2<f32>(0.0);
+    return out;
+}
+
+@if(!PREPASS_PIPELINE)
+fn indoors(base: vec3<f32>, rough: f32, n: vec3<f32>, w: vec3<f32>, rooms: vec2<f32>, glow: f32) -> vec3<f32> {
+    let v = normalize(view.world_position - w);
+    let sky = lights.ambient_color.rgb * (1.0 - weather.y);
+    let grey = dot(sky, vec3<f32>(0.3, 0.6, 0.1));
+    var diffuse = mix(sky, vec3<f32>(grey * 1.04, grey, grey * 0.94), 0.7) * (0.82 + 0.18 * n.y);
+    var shine = vec3<f32>(0.0);
+    var on = 0.0;
+    let gloss = 2.0 / max(pow(rough, 4.0), 0.002) - 2.0;
+    for (var i = 0; i < i32(weather.z); i++) {
+        let mine = within(rooms, lamps[i].room.x);
+        if (mine) {
+            on = max(on, lamps[i].room.y);
+        }
+        let to = lamps[i].at.xyz - w;
+        let d2 = dot(to, to);
+        let r2 = lamps[i].at.w * lamps[i].at.w;
+        if (d2 >= r2) {
+            continue;
+        }
+        var seen = mine;
+        for (var k = 0; k < 3; k++) {
+            if (!seen && within(rooms, lamps[i].beyond[k])) {
+                let a = lamps[i].doors[k].xy;
+                let b = lamps[i].doors[k].zw;
+                let dp = side(a, b, w.xz);
+                let dq = side(a, b, lamps[i].at.xz);
+                seen = dp * dq < 0.0 && side(w.xz, lamps[i].at.xz, a) * side(w.xz, lamps[i].at.xz, b) < 0.0 && mix(w.y, lamps[i].at.y, dp / (dp - dq)) < lamps[i].room.z;
+            }
+        }
+        if (!seen) {
+            continue;
+        }
+        let l = to * inverseSqrt(d2);
+        let reach = saturate(1.0 - d2 * d2 / (r2 * r2));
+        let c = lamps[i].colour.rgb * (max(dot(n, l), 0.0) * reach * reach / max(d2, 0.04));
+        diffuse += c / PI;
+        shine += c * pow(max(dot(n, normalize(l + v)), 0.0), gloss) * (gloss + 2.0) * 0.005;
+    }
+    return (base * diffuse + shine) * view.exposure + base * glow * on;
+}
 
 fn hash2(p: vec2<f32>) -> f32 {
     var q = fract(p * vec2<f32>(123.34, 456.21));
@@ -34,14 +113,11 @@ fn fbm(p: vec2<f32>) -> f32 {
     return vnoise(p) * 0.5 + vnoise(p * 2.03 + 17.1) * 0.3 + vnoise(p * 4.11 + 3.7) * 0.2;
 }
 
-// What a pattern gives at a point: its relief (for the bump), how much of the joint colour shows, the tone of the
-// unit (multiplies the vertex colour) and the roughness.
 struct Pat {
     h: f32,
     joint: f32,
     tone: f32,
     rough: f32,
-    // the tone that stays when the fine detail fades: wear, stains, patches
     far: f32,
 }
 
@@ -61,8 +137,6 @@ fn pat_far(h: f32, joint: f32, tone: f32, rough: f32, far: f32) -> Pat {
     return o;
 }
 
-// A grid of units `size` wide with every other row shifted by `shift` of a unit. Returns the distance to the
-// nearest joint (metres) and the unit's id.
 struct Cell {
     d: f32,
     id: vec2<f32>,
@@ -90,7 +164,6 @@ fn units(p: vec2<f32>, size: vec2<f32>, shift: f32, mortar: f32, spread: f32, ro
 
 fn surface(kind: u32, variant: f32, p: vec2<f32>, wy: f32) -> Pat {
     switch kind {
-        // brick: stretcher bond; a variant above 0.5 is Flemish bond (headers between stretchers)
         case 1u: {
             if (variant > 0.5) {
                 let row = floor(p.y / 0.075);
@@ -105,7 +178,6 @@ fn surface(kind: u32, variant: f32, p: vec2<f32>, wy: f32) -> Pat {
             }
             return units(p, vec2<f32>(0.225, 0.075), 0.5, 0.009, 0.32, 0.9);
         }
-        // render, stucco, plaster: soft mottling and a darker splash band at the foot of the wall
         case 2u: {
             let big = fbm(p * 0.4);
             let n = fbm(p * 1.3) * 0.7 + fbm(p * 7.0) * 0.3;
@@ -113,7 +185,6 @@ fn surface(kind: u32, variant: f32, p: vec2<f32>, wy: f32) -> Pat {
             let far = (0.95 + big * 0.1) * foot;
             return pat_far(vnoise(p * 30.0) * 0.4, 0.0, far * (0.96 + n * 0.08), 0.95, far);
         }
-        // weatherboard / clapboard: lapped boards with a shadow under each lap and butt joints
         case 3u: {
             let b = 0.17 + variant * 0.06;
             let v = p.y / b;
@@ -124,19 +195,16 @@ fn surface(kind: u32, variant: f32, p: vec2<f32>, wy: f32) -> Pat {
             let tone = 0.74 + 0.26 * smoothstep(0.0, 0.22, f) + (hash2(vec2<f32>(row, floor(p.x / 4.2))) - 0.5) * 0.05;
             return pat(f, butt * 0.6, tone, 0.75);
         }
-        // coursed stone
         case 4u: {
             let course = 0.28 + variant * 0.12;
             return units(p, vec2<f32>(course * 2.1, course), 0.37, 0.012, 0.2, 0.9);
         }
-        // concrete: cast panels with fine pores
         case 5u: {
             let c = running(p, vec2<f32>(2.4, 1.2), 0.0);
             let inside = smoothstep(0.004, 0.012, c.d);
             let tone = 0.95 + fbm(p * 2.0) * 0.1 + (hash2(c.id) - 0.5) * 0.05 - vnoise(p * 60.0) * 0.04;
             return pat(inside, (1.0 - inside) * 0.5, tone, 0.92);
         }
-        // asphalt shingles: staggered tabs, a dark shadow line under each course, strong granule speckle
         case 6u: {
             let c = running(p, vec2<f32>(0.33, 0.14), 0.5);
             let shadow = smoothstep(0.0, 0.25, c.f.y);
@@ -144,7 +212,6 @@ fn surface(kind: u32, variant: f32, p: vec2<f32>, wy: f32) -> Pat {
             let tone = (0.72 + 0.28 * shadow) * (1.0 + (hash2(c.id) - 0.5) * 0.22) * (0.92 + vnoise(p * 70.0) * 0.16);
             return pat(c.f.y, slot * 0.8, tone, 0.95);
         }
-        // slate: narrow slates in courses, a crisp shadow under each, a faint sheen
         case 7u: {
             let c = running(p, vec2<f32>(0.25, 0.2), 0.5);
             let shadow = smoothstep(0.0, 0.18, c.f.y);
@@ -152,7 +219,6 @@ fn surface(kind: u32, variant: f32, p: vec2<f32>, wy: f32) -> Pat {
             let tone = (0.7 + 0.3 * shadow) * (1.0 + (hash2(c.id) - 0.5) * 0.16);
             return pat(c.f.y, slot * 0.7, tone, 0.55);
         }
-        // clay pantiles: rolls across the slope, courses up it
         case 8u: {
             let roll = abs(sin(PI * p.x / 0.21));
             let row = floor(p.y / 0.32);
@@ -161,18 +227,15 @@ fn surface(kind: u32, variant: f32, p: vec2<f32>, wy: f32) -> Pat {
             let tone = (0.66 + 0.34 * roll) * (0.75 + 0.25 * shadow) * (1.0 + (hash2(vec2<f32>(floor(p.x / 0.21), row)) - 0.5) * 0.18);
             return pat(roll * 0.6 + f * 0.4, 0.0, tone, 0.7);
         }
-        // metal: standing seams up the slope
         case 9u: {
             let s = fract(p.x / 0.46);
             let seam = 1.0 - smoothstep(0.0, 0.03, min(s, 1.0 - s));
             return pat(seam, 0.0, 1.0 - seam * 0.12 + (fbm(p * 0.8) - 0.5) * 0.06, 0.4);
         }
-        // flat roof membrane and gravel ballast
         case 10u: {
             let far = 0.9 + fbm(p * 0.6) * 0.18;
             return pat_far(vnoise(p * 40.0), 0.0, far + (hash2(floor(p * 50.0)) - 0.5) * 0.08, 0.95, far);
         }
-        // asphalt: aggregate speckle, patched and worn
         case 11u: {
             let worn = fbm(p * 0.25);
             let patched = smoothstep(0.62, 0.66, vnoise(p * 0.12 + 7.0));
@@ -180,28 +243,24 @@ fn surface(kind: u32, variant: f32, p: vec2<f32>, wy: f32) -> Pat {
             let far = 0.92 + worn * 0.16 - patched * 0.12;
             return pat_far(speck * 0.5, 0.0, far + (speck - 0.5) * 0.14, 0.88, far);
         }
-        // paving flags 600 x 900, laid in stretcher rows
         case 12u: {
             let c = running(p, vec2<f32>(0.9, 0.6), 0.5);
             let inside = smoothstep(0.003, 0.008, c.d);
             let tone = 1.0 + (hash2(c.id) - 0.5) * 0.14 + (fbm(p * 3.0) - 0.5) * 0.08;
             return pat(inside, 1.0 - inside, tone, 0.85);
         }
-        // poured concrete sidewalk scored in 1.5 m squares, broom-finished
         case 13u: {
             let c = running(p, vec2<f32>(1.5, 1.5), 0.0);
             let inside = smoothstep(0.004, 0.012, c.d);
             let tone = 1.0 + (hash2(c.id) - 0.5) * 0.1 + (fbm(p * 1.5) - 0.5) * 0.1 + (vnoise(vec2<f32>(p.x * 2.0, p.y * 90.0)) - 0.5) * 0.04;
             return pat(inside, 1.0 - inside, tone, 0.9);
         }
-        // 300 mm tiles
         case 14u: {
             let c = running(p, vec2<f32>(0.3, 0.3), 0.0);
             let inside = smoothstep(0.003, 0.007, c.d);
             let tone = 1.0 + (hash2(c.id) - 0.5) * 0.1 + (fbm(p * 2.0) - 0.5) * 0.06;
             return pat(inside, 1.0 - inside, tone, 0.85);
         }
-        // granite setts, domed, in courses
         case 15u: {
             let c = running(p, vec2<f32>(0.18, 0.11), 0.5);
             let inside = smoothstep(0.006, 0.016, c.d);
@@ -209,7 +268,6 @@ fn surface(kind: u32, variant: f32, p: vec2<f32>, wy: f32) -> Pat {
             let tone = 1.0 + (hash2(c.id) - 0.5) * 0.3;
             return pat(inside * (0.5 + 0.5 * dome), 1.0 - inside, tone, 0.75);
         }
-        // small mosaic setts in irregular rows
         case 16u: {
             let row = floor(p.y / 0.065);
             let q = vec2<f32>(p.x + hash2(vec2<f32>(row, 1.0)) * 0.065, p.y);
@@ -218,11 +276,9 @@ fn surface(kind: u32, variant: f32, p: vec2<f32>, wy: f32) -> Pat {
             let tone = 1.0 + (hash2(c.id) - 0.5) * 0.36;
             return pat(inside, 1.0 - inside, tone, 0.8);
         }
-        // clay brick paving: herringbone-free stretcher rows of klinkers
         case 17u: {
             return units(p, vec2<f32>(0.2, 0.1), 0.5, 0.008, 0.3, 0.85);
         }
-        // grass: patchy, never a flat green
         case 18u: {
             let big = fbm(p * 0.18);
             let mid = fbm(p * 1.1);
@@ -230,12 +286,10 @@ fn surface(kind: u32, variant: f32, p: vec2<f32>, wy: f32) -> Pat {
             let far = 0.84 + big * 0.22 + mid * 0.1;
             return pat_far(fine, 0.0, far + (fine - 0.5) * 0.14, 1.0, far);
         }
-        // garden soil
         case 19u: {
             let n = fbm(p * 3.0);
             return pat(n, 0.0, 0.8 + n * 0.35 + (hash2(floor(p * 40.0)) - 0.5) * 0.12, 1.0);
         }
-        // boards: vertical fence or deck boards with dark gaps and grain
         case 20u: {
             let w = 0.1 + variant * 0.06;
             let x = p.x / w;
@@ -245,29 +299,40 @@ fn surface(kind: u32, variant: f32, p: vec2<f32>, wy: f32) -> Pat {
             let tone = 0.9 + (hash2(vec2<f32>(floor(x), 5.0)) - 0.5) * 0.2 + grain;
             return pat(1.0 - gap, gap, tone, 0.85);
         }
-        // gravel
         case 21u: {
             let s = hash2(floor(p * 38.0));
             return pat(s, 0.0, 0.8 + s * 0.4, 0.95);
         }
-        // foliage: clumps of leaves with deep gaps
         case 22u: {
             let n = fbm(p * 2.2);
             let leaf = vnoise(p * 11.0);
             return pat(n * 0.7 + leaf * 0.3, 0.0, 0.62 + n * 0.5 + (leaf - 0.5) * 0.2, 0.9);
         }
-        // bark: vertical fissures
         case 23u: {
             let n = vnoise(vec2<f32>(p.x * 14.0, p.y * 1.6));
             let fiss = smoothstep(0.25, 0.5, n);
             return pat(fiss, 0.0, 0.62 + fiss * 0.45, 0.95);
         }
-        // granite kerb stones
         case 24u: {
             let c = running(p, vec2<f32>(0.9, 4.0), 0.0);
             let inside = smoothstep(0.003, 0.008, c.d);
             let tone = 1.0 + (hash2(c.id) - 0.5) * 0.08 + (hash2(floor(p * 60.0)) - 0.5) * 0.1;
             return pat(inside, 1.0 - inside, tone, 0.8);
+        }
+        case 25u: {
+            let c = running(vec2<f32>(p.y, p.x), vec2<f32>(1.9, 0.11), 0.37);
+            let inside = smoothstep(0.001, 0.004, c.d);
+            let grain = vnoise(vec2<f32>(p.y * 3.0, p.x * 70.0)) * 0.07;
+            return pat(inside, 1.0 - inside, 0.94 + (hash2(c.id) - 0.5) * 0.16 + grain, 0.5);
+        }
+        case 26u: {
+            let pile = vnoise(p * 170.0) * 0.6 + vnoise(p * 61.0) * 0.4;
+            return pat(pile, 0.0, 0.95 + pile * 0.07 + (fbm(p * 1.4) - 0.5) * 0.08, 1.0);
+        }
+        case 27u: {
+            let c = running(p, vec2<f32>(0.15, 0.15), 0.0);
+            let inside = smoothstep(0.002, 0.005, c.d);
+            return pat(inside, 1.0 - inside, 1.0 + (hash2(c.id) - 0.5) * 0.07, 0.22);
         }
         default: {
             let n = fbm(p * 0.9);
@@ -276,17 +341,17 @@ fn surface(kind: u32, variant: f32, p: vec2<f32>, wy: f32) -> Pat {
     }
 }
 
-// The size below which each surface's detail is lost, for the fade.
 fn feature(kind: u32) -> f32 {
     switch kind {
         case 1u, 17u: { return 0.075; }
         case 16u: { return 0.06; }
-        case 15u: { return 0.11; }
-        case 6u, 3u: { return 0.15; }
+        case 15u, 25u: { return 0.11; }
+        case 6u, 3u, 27u: { return 0.15; }
         case 7u, 8u, 20u: { return 0.2; }
         case 14u, 4u: { return 0.3; }
         case 9u, 12u, 24u: { return 0.5; }
         case 11u, 21u, 10u: { return 0.05; }
+        case 26u: { return 0.012; }
         case 18u, 19u: { return 0.08; }
         case 13u, 5u: { return 1.2; }
         default: { return 0.5; }
@@ -295,17 +360,23 @@ fn feature(kind: u32) -> f32 {
 
 fn joint_colour(kind: u32, base: vec3<f32>) -> vec3<f32> {
     switch kind {
-        // lime and cement mortar
         case 1u, 4u: { return vec3<f32>(0.42, 0.4, 0.36); }
-        // sand between pavers and setts
         case 15u, 16u, 17u, 14u, 12u: { return base * 0.55 + vec3<f32>(0.05, 0.045, 0.035); }
+        case 27u: { return base * 0.45 + vec3<f32>(0.22, 0.22, 0.21); }
         default: { return base * 0.45; }
     }
 }
 
+@if(!PREPASS_PIPELINE)
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+    var glow = 0.0;
+    var rooms = vec2<f32>(0.0);
+
+@if(VERTEX_UVS_B) {
+    rooms = in.uv_b;
+}
 
 @if(VERTEX_UVS_A) {
     let kind = u32(round(in.uv.x));
@@ -313,11 +384,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let w = in.world_position.xyz;
     let n = normalize(in.world_normal);
 
-    // The plane the pattern lies in: walls run along their own direction and up; the ground lines up with the
-    // street through the variant; a roof runs along its eaves and up its slope.
     var t: vec3<f32>;
     var b: vec3<f32>;
-    let ground = kind >= 11u && kind != 20u && kind != 22u && kind != 23u && abs(n.y) > 0.7;
+    let ground = kind >= 11u && kind != 20u && kind != 22u && kind != 23u && kind != 28u && abs(n.y) > 0.7;
     if (ground) {
         let a = variant * PI;
         t = vec3<f32>(cos(a), 0.0, -sin(a));
@@ -337,7 +406,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         p.y = w.y;
     }
 
-    // Fade the detail out where a unit is only a few pixels across.
     let px = max(length(dpdx(w)), length(dpdy(w)));
     let k = 1.0 - smoothstep(0.12, 0.45, px / feature(kind));
 
@@ -366,8 +434,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     pbr_input.material.base_color = vec4<f32>(col, alpha);
     pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, s.rough, 0.85);
+    if (kind == 28u) {
+        glow = variant * 4.0;
+    }
+    if (kind == 29u) {
+        pbr_input.material.base_color = vec4<f32>(base * (0.08 + 0.92 * weather.w), alpha);
+        pbr_input.material.emissive = vec4<f32>(base * weather.w * 1.4, 0.0);
+    }
+    if (dug(w)) {
+        discard;
+    }
 
-    // Relief: the pattern's slope bends the normal.
     if (kind != 0u && k > 0.01) {
         let e = 0.004;
         let hx = surface(kind, variant, p + vec2<f32>(e, 0.0), w.y).h - s.h;
@@ -382,9 +459,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 }
 
+    pbr_input.diffuse_occlusion = vec3<f32>(1.0 - weather.y);
+    pbr_input.specular_occlusion = 1.0 - weather.y;
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
     var out: FragmentOutput;
-    out.color = apply_pbr_lighting(pbr_input);
+    if (weather.y > 0.0) {
+        let lit = indoors(pbr_input.material.base_color.rgb, pbr_input.material.perceptual_roughness, pbr_input.N, in.world_position.xyz, rooms, glow);
+        out.color = vec4<f32>(lit + pbr_input.material.emissive.rgb, pbr_input.material.base_color.a);
+    } else {
+        out.color = apply_pbr_lighting(pbr_input);
+    }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
 }

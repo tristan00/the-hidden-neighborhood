@@ -5,7 +5,7 @@ use sim::core::hash::{Hasher, StateHash};
 use sim::core::rng::Rng;
 use crate::core::{Event, EventKind, SimError};
 use crate::dens::DensState;
-use sim::humans::{Alert, HumansState, NoiseSource, Presence};
+use sim::humans::{HumansState, NoiseSource, Presence};
 use sim::map::{point_in_polygon, AreaKind, MapData, PropKind, Vec2};
 use sim::species::{DietItem, Shelter, Species, SpeciesDb};
 use crate::tuning::{SpeciesRates, Tuning};
@@ -157,6 +157,7 @@ pub enum DeathCause {
     Exhaustion,
     Illness,
     Captured,
+    Mauled,
 }
 
 impl DeathCause {
@@ -168,20 +169,14 @@ impl DeathCause {
             DeathCause::Exhaustion => "collapsed from exhaustion",
             DeathCause::Illness => "succumbed to illness",
             DeathCause::Captured => "was captured while badly hurt",
+            DeathCause::Mauled => "was killed in a fight",
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RunOutcome {
-    Died(DeathCause),
-    SeasonComplete,
-    Takeover,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunSummary {
-    pub outcome: RunOutcome,
+    pub cause: DeathCause,
     pub day: u32,
     pub captures: u32,
     pub ticks: u64,
@@ -329,7 +324,8 @@ pub struct SurvivalState {
     pub den: Option<Shelter>,
     pub den_quality: f32,
     pub captures: u32,
-    pub crew_trust: f32,
+    pub at_hq: bool,
+    pub mauled: bool,
     pub last_rest: Option<RestSummary>,
     last_day: u32,
     journal_cursor: usize,
@@ -351,7 +347,8 @@ impl SurvivalState {
             den: None,
             den_quality: 1.0,
             captures: 0,
-            crew_trust: 1.0,
+            at_hq: false,
+            mauled: false,
             last_rest: None,
             last_day: 1,
             journal_cursor: 0,
@@ -425,6 +422,17 @@ impl SurvivalState {
         SurvivalState { food, water, last_day: day, ..SurvivalState::new() }
     }
 
+    pub fn wound(&mut self, shared: &mut Shared, rules: &Rules, ailment: Ailment) {
+        let mut ev = Vec::new();
+        self.gain(ailment, rules, &mut ev);
+        let tick = shared.tick;
+        shared.journal.extend(ev.into_iter().map(|kind| Event { tick, kind }));
+    }
+
+    pub fn sheltered(&self) -> bool {
+        self.den.is_some() || self.at_hq
+    }
+
     pub fn has(&self, a: Ailment) -> bool {
         self.ailments.iter().any(|s| s.kind == a)
     }
@@ -457,7 +465,9 @@ impl SurvivalState {
 
     fn cause_of_death(&self, rules: &Rules) -> DeathCause {
         let n = &rules.tuning.needs;
-        if self.thirst >= n.dehydrated_at {
+        if self.mauled {
+            DeathCause::Mauled
+        } else if self.thirst >= n.dehydrated_at {
             DeathCause::Thirst
         } else if self.hunger >= n.starving_at {
             DeathCause::Starved
@@ -596,12 +606,12 @@ impl SurvivalState {
         ev
     }
 
-    fn end(&mut self, shared: &mut Shared, outcome: RunOutcome, day: u32) {
+    fn end(&mut self, shared: &mut Shared, cause: DeathCause, day: u32) {
         if self.ended.is_some() {
             return;
         }
         let summary = RunSummary {
-            outcome,
+            cause,
             day,
             captures: self.captures,
             ticks: shared.tick,
@@ -610,17 +620,6 @@ impl SurvivalState {
         };
         shared.journal.push(Event { tick: shared.tick, kind: EventKind::RunEnded(summary.clone()) });
         self.ended = Some(summary);
-    }
-
-    pub fn end_takeover(&mut self, shared: &mut Shared) {
-        let day = shared.clock.day;
-        self.end(shared, RunOutcome::Takeover, day);
-    }
-
-    pub fn check_season(&mut self, shared: &mut Shared, rules: &Rules) {
-        if self.ended.is_none() && shared.clock.day > rules.tuning.season_days {
-            self.end(shared, RunOutcome::SeasonComplete, rules.tuning.season_days);
-        }
     }
 
 
@@ -647,7 +646,7 @@ impl SurvivalState {
         let mut best: Option<(f32, f32, Target)> = None;
         let (mut any_usable, mut any_empty) = (false, false);
         let consider = |need: f32, d: f32, t: Target, best: &mut Option<(f32, f32, Target)>| {
-            if best.map_or(true, |(bn, bd, _)| need > bn || (need == bn && d < bd)) {
+            if best.is_none_or(|(bn, bd, _)| need > bn || (need == bn && d < bd)) {
                 *best = Some((need, d, t));
             }
         };
@@ -752,6 +751,7 @@ impl SurvivalState {
         rules: &Rules,
         humans: &mut HumansState,
         dens: &DensState,
+        hq: Option<f32>,
         ticks: u32,
         from_day: u32,
     ) -> SleepOutcome {
@@ -763,8 +763,9 @@ impl SurvivalState {
         let site = crate::dens::usable_site_at(dens, map, pos, rules);
         let den = site.map(|s| s.shelter);
         self.den = den;
-        self.den_quality = site.map_or(1.0, |s| dens.rest_quality_at(s.key));
-        let safe = den.is_some();
+        self.at_hq = hq.is_some();
+        self.den_quality = hq.unwrap_or_else(|| site.map_or(1.0, |s| dens.rest_quality_at(s.key)));
+        let safe = self.sheltered();
         let total = ticks as f32 / TICKS_PER_HOUR as f32;
         let (health_before, ails_before) = (self.health, self.ailments.iter().map(|s| s.kind).collect::<Vec<_>>());
         let mut left = total;
@@ -777,7 +778,7 @@ impl SurvivalState {
             }
             if self.health <= 0.0 {
                 let cause = self.cause_of_death(rules);
-                self.end(shared, RunOutcome::Died(cause), shared.clock.day);
+                self.end(shared, cause, shared.clock.day);
                 return SleepOutcome::Ended;
             }
             if !safe {
@@ -872,11 +873,6 @@ fn edge_distance(p: Vec2, poly: &[Vec2]) -> f32 {
     best
 }
 
-pub fn den_at(map: &MapData, pos: Vec2, rules: &Rules) -> Option<Shelter> {
-    crate::dens::site_at(map, pos, rules).map(|s| s.shelter)
-}
-
-
 pub fn capture_player(
     st: &mut SurvivalState,
     shared: &mut Shared,
@@ -891,7 +887,7 @@ pub fn capture_player(
     st.captures += 1;
     let cap = &rules.tuning.capture;
     if st.is_badly_hurt(rules) {
-        st.end(shared, RunOutcome::Died(DeathCause::Captured), shared.clock.day);
+        st.end(shared, DeathCause::Captured, shared.clock.day);
         return CaptureResult::Killed;
     }
 
@@ -939,7 +935,6 @@ pub fn capture_player(
     st.sync_days(shared.clock.day, rules);
 
     humans.vigilance = (humans.vigilance + cap.vigilance_per_capture).min(cap.vigilance_max);
-    st.crew_trust = (st.crew_trust - cap.trust_loss_per_day * days as f32).max(0.0);
     let elapsed_s = humans.plan_s() as u32 + elapsed / crate::TICKS_PER_SECOND;
     humans.settle(shared, elapsed_s);
     let player = shared.player;
@@ -976,8 +971,8 @@ pub fn resolve_captures(
             let range = rules.tuning.capture.pet_catch_range_m;
             let cornered = humans.pets.iter().any(|p| {
                 p.presence == Presence::Outside
-                    && p.mind.alert == Alert::Chasing
-                    && shared.bodies.get(&p.id).map_or(false, |b| dist(b.pos, player) <= range)
+                    && matches!(p.life.reaction, sim::humans::Reaction::Chase { target, .. } if target == shared.player)
+                    && shared.bodies.get(&p.id).is_some_and(|b| dist(b.pos, player) <= range)
             });
             if cornered {
                 cause = Some(CaptureCause::Pet);
@@ -997,6 +992,7 @@ pub fn step_survival(
     map: &MapData,
     rules: &Rules,
     dens: &DensState,
+    hq: Option<f32>,
     gait_used: Option<Gait>,
 ) {
     if st.ended.is_some() {
@@ -1005,11 +1001,12 @@ pub fn step_survival(
     st.sync_days(shared.clock.day, rules);
     let pos = shared.bodies[&shared.player].pos;
     let site = crate::dens::usable_site_at(dens, map, pos, rules);
-    let den = site.map(|s| s.shelter);
-    st.den = den;
-    st.den_quality = site.map_or(1.0, |s| dens.rest_quality_at(s.key));
+    st.den = site.map(|s| s.shelter);
+    st.at_hq = hq.is_some();
+    st.den_quality = hq.unwrap_or_else(|| site.map_or(1.0, |s| dens.rest_quality_at(s.key)));
+    st.mauled &= st.health < rules.tuning.health.badly_hurt_below;
     let posture = gait_used.map_or(Posture::Still, Posture::Moving);
-    let ev = st.body_update(rules, TICK_HOURS, posture, den.is_some());
+    let ev = st.body_update(rules, TICK_HOURS, posture, st.sheltered());
     for kind in ev {
         shared.journal.push(Event { tick: shared.tick, kind });
     }
@@ -1020,7 +1017,7 @@ pub fn step_survival(
     }
     if st.health <= 0.0 {
         let cause = st.cause_of_death(rules);
-        st.end(shared, RunOutcome::Died(cause), shared.clock.day);
+        st.end(shared, cause, shared.clock.day);
     }
 }
 
@@ -1038,7 +1035,7 @@ impl Default for SurvivalState {
 
 impl StateHash for SurvivalState {
     fn hash_into(&self, h: &mut Hasher) {
-        for v in [self.hunger, self.thirst, self.fatigue, self.warmth, self.health, self.stamina, self.crew_trust] {
+        for v in [self.hunger, self.thirst, self.fatigue, self.warmth, self.health, self.stamina] {
             h.write_f32(v);
         }
         h.write_u64(self.ailments.len() as u64);
@@ -1064,6 +1061,8 @@ impl StateHash for SurvivalState {
             h.write_u32(s.max);
         }
         h.write_u8(self.den.map_or(255, |d| d as u8));
+        h.write_u8(self.at_hq as u8);
+        h.write_u8(self.mauled as u8);
         h.write_f32(self.den_quality);
         h.write_u32(self.captures);
         h.write_u32(self.last_day);
@@ -1075,11 +1074,7 @@ impl StateHash for SurvivalState {
                 h.write_u32(s.day);
                 h.write_u64(s.ticks);
                 h.write_u32(s.captures);
-                match s.outcome {
-                    RunOutcome::SeasonComplete => h.write_u8(255),
-                    RunOutcome::Takeover => h.write_u8(254),
-                    RunOutcome::Died(c) => h.write_u8(c as u8),
-                }
+                h.write_u8(s.cause as u8);
             }
         }
     }

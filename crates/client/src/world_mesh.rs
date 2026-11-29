@@ -1,5 +1,5 @@
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
 use sim::map::{
@@ -44,6 +44,7 @@ pub struct StaticWorld {
     pub lamps: Vec<Vec3>,
     pub pools: Geo,
     pub signs: Vec<crate::signs::SignFace>,
+    pub glazed: BTreeSet<(usize, usize)>,
 }
 
 impl StaticWorld {
@@ -138,6 +139,7 @@ fn lerp2(a: MapVec2, b: MapVec2, t: f32) -> MapVec2 {
 
 pub const PARAPET_RISE: f32 = 0.35;
 pub const PARAPET_OUT: f32 = 0.03;
+pub const DOORWAY_HALF: f32 = 0.46;
 
 pub fn roof_boxes(bd: &Building, idx: usize) -> Vec<(Vec3, Vec3)> {
     roof_dress::plan(bd, idx).pieces.iter().filter(|p| p.kind != PieceKind::Skylight).map(|p| (p.centre, p.size)).collect()
@@ -217,7 +219,7 @@ pub(crate) fn building_paint(bd: &Building, idx: usize, map: &MapData) -> (Color
     (wall_c, roof_c, sloped)
 }
 
-fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &MapData) {
+fn building(c: &mut Chunks, pools: &mut Geo, glazed: &mut BTreeSet<(usize, usize)>, bd: &Building, idx: usize, map: &MapData) {
     let (roads, stores) = (&map.roads[..], map.stores_in(idx));
     let cen = centroid(&bd.footprint);
     let seed = building_seed(cen, idx);
@@ -237,14 +239,41 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &Ma
     let (wall_s, bond) = vernacular::wall(bd.wall, map);
     let upper = vernacular::upper_wall(bd, map).map(|(kind, colour)| (vernacular::wall(kind, map), colour));
     let split = if upper.is_some() { (h / bd.storey_count().max(1) as f32).max(2.6).min(h) } else { h };
+    let door_at = door_of(bd, roads);
+    let base = map.buildings[idx].base_m;
+    let edge = |i: usize| (poly[i], poly[(i + 1) % poly.len()]);
+    let open = |p: &&sim::map::Passage| p.kind == sim::map::PassageKind::OpenDoor && !matches!(bd.kind, BuildingKind::Shed | BuildingKind::Garage);
+    let ajar: Vec<(usize, f32, f32, f32, MapVec2)> = map.interior_of(idx).map_or(Vec::new(), |it| it.passages.iter().filter(open).collect()).iter().map(|p| {
+        let i = (0..poly.len()).min_by(|&i, &j| sim::map::dist_seg(p.a, edge(i).0, edge(i).1).total_cmp(&sim::map::dist_seg(p.a, edge(j).0, edge(j).1))).unwrap_or(0);
+        let (a, b) = edge(i);
+        let along = ((p.a.x - a.x) * (b.x - a.x) + (p.a.y - a.y) * (b.y - a.y)) / (b.x - a.x).hypot(b.y - a.y);
+        (i, along, p.bottom_z - base, (p.bottom_z - base + 2.0).min(split - 0.05), p.a)
+    }).collect();
+    let opens: Vec<MapVec2> = ajar.iter().map(|o| o.4).collect();
+    let holed = |g: &mut Geo, poly: &[MapVec2], top: f32| {
+        for i in 0..poly.len() {
+            let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+            let len = (b.x - a.x).hypot(b.y - a.y);
+            let at = |d: f32, y: f32| to_bevy(lerp2(a, b, d / len.max(1e-6)), y);
+            let mut gaps: Vec<(f32, f32, f32, f32)> = ajar.iter().filter(|o| o.0 == i).map(|o| (o.1 - DOORWAY_HALF, o.1 + DOORWAY_HALF, o.2.min(top), o.3.min(top))).collect();
+            gaps.sort_by(|p, q| p.0.total_cmp(&q.0));
+            let ends = gaps.iter().map(|o| o.0).chain([len]);
+            let solid = [0.0].into_iter().chain(gaps.iter().map(|o| o.1)).zip(ends).map(|(d0, d1)| (d0, d1, 0.0, top));
+            for (d0, d1, y0, y1) in solid.chain(gaps.iter().flat_map(|o| [(o.0, o.1, 0.0, o.2), (o.0, o.1, o.3, top)])) {
+                if d1 - d0 > 1e-3 && y1 - y0 > 1e-3 {
+                    g.quad(at(d0, y0), at(d1, y0), at(d1, y1), at(d0, y1), Vec3::new((b.y - a.y) * s, 0.0, (b.x - a.x) * s));
+                }
+            }
+        }
+    };
     l.solid.paint(wall_c, wall_s, bond);
-    l.solid.walls(poly, 0.0, split);
+    holed(&mut l.solid, poly, split);
     if let Some(((surface, variant), colour)) = upper {
         l.solid.paint(colour, surface, variant);
         l.solid.walls(poly, split, h);
     }
     l.solid.paint(dark, if bd.wall == WallKind::Wood { Surface::Concrete } else { wall_s }, bond);
-    l.solid.walls(&outset(poly, 0.04), 0.0, 0.5);
+    holed(&mut l.solid, &outset(poly, 0.04), 0.5);
 
     let plan = roof_dress::plan(bd, idx);
     let roof_s = if sloped { vernacular::pitched_roof(bd, map) } else { Surface::Membrane };
@@ -325,7 +354,6 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &Ma
         return;
     }
     let n = poly.len();
-    let door_at = door_of(bd, roads);
     let door_edge = door_at.map(|d| d.edge);
     let units = if stores.is_empty() { Vec::new() } else { shop_units(map, idx) };
 
@@ -369,25 +397,40 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &Ma
             l.solid.cuboid(to_bevy(MapVec2::new(mid.x + ox * 0.14, mid.y + oy * 0.14), h - 0.12), Vec3::new(len + 0.3, 0.24, 0.28), yaw);
             l.solid.cuboid(to_bevy(MapVec2::new(mid.x + ox * 0.06, mid.y + oy * 0.06), h - 0.4), Vec3::new(len + 0.12, 0.3, 0.12), yaw);
         }
+        for &(_, d, low, high, _) in ajar.iter().filter(|o| o.0 == i) {
+            let l = c.at(cen);
+            let (deep, mid, tall) = (sim::map::OUTER_WALL_M, (low + high) * 0.5, high - low);
+            let swing = (ux * 0.26 - ox * 0.966, uy * 0.26 - oy * 0.966);
+            let hinge = at(d - DOORWAY_HALF, 0.0);
+            l.solid.colour(front_door(bd, idx));
+            l.solid.cuboid(to_bevy(MapVec2::new(hinge.x + swing.0 * deep * 0.5, hinge.y + swing.1 * deep * 0.5), mid), Vec3::new(deep / 0.966, tall, 0.04), swing.1.atan2(swing.0));
+            l.solid.colour(trim);
+            for side in [-1.0, 1.0] {
+                l.solid.cuboid(to_bevy(at(d + side * (DOORWAY_HALF + 0.03), -deep * 0.5), mid), Vec3::new(0.04, tall, deep), yaw);
+            }
+            l.solid.cuboid(to_bevy(at(d, -deep * 0.5), high + 0.03), Vec3::new(DOORWAY_HALF * 2.0 + 0.1, 0.04, deep), yaw);
+            l.solid.colour(candy(20, 20, 24));
+            let corner = |sd: f32, y: f32| to_bevy(at(d + sd * (DOORWAY_HALF + 0.05), -deep), y);
+            l.solid.quad(corner(-1.0, low), corner(1.0, low), corner(1.0, high + 0.05), corner(-1.0, high + 0.05), Vec3::new(ox, 0.0, -oy));
+        }
         let mut openings = Vec::new();
         if let Some(it) = map.interior_of(idx) {
-            let base = map.buildings[idx].base_m;
-            for w in &it.windows {
+            for (wi, w) in it.windows.iter().enumerate() {
                 if sim::map::dist_seg(w.a, a, b) > 0.05 || sim::map::dist_seg(w.b, a, b) > 0.05 { continue; }
                 let mid = lerp2(w.a, w.b, 0.5);
                 let d = (mid.x - a.x) * ux + (mid.y - a.y) * uy;
                 let row = it.levels.iter().take(w.level as usize + 1).filter(|l| l.kind == sim::map::LevelKind::Storey).count().saturating_sub(1) as i32;
-                openings.push((row, d, (w.b.x - w.a.x).hypot(w.b.y - w.a.y), w.top_z - w.sill_z, (w.top_z + w.sill_z) * 0.5 - base));
+                openings.push((row, d, (w.b.x - w.a.x).hypot(w.b.y - w.a.y), w.top_z - w.sill_z, (w.top_z + w.sill_z) * 0.5 - base, Some(wi), crate::indoor::ajar(it, w).map_or(0.0, |p| p.headroom_m)));
             }
         } else {
             for k in 0..cols { for row in 0..storeys {
-                openings.push((row, len * (k as f32 + 0.5) / cols as f32, fa.win_w.min(len * 0.6), fa.win_h, row as f32 * fa.storey_h + fa.sill0 + fa.win_h * 0.5));
+                openings.push((row, len * (k as f32 + 0.5) / cols as f32, fa.win_w.min(len * 0.6), fa.win_h, row as f32 * fa.storey_h + fa.sill0 + fa.win_h * 0.5, None, 0.0));
             } }
         }
         if home { for k in 0..cols {
-            if (2 * k + 1 - cols).abs() <= 1 { openings.push((storeys, len * (k as f32 + 0.5) / cols as f32, fa.win_w.min(0.95), fa.win_h.min(1.1), h + 0.9)); }
+            if (2 * k + 1 - cols).abs() <= 1 { openings.push((storeys, len * (k as f32 + 0.5) / cols as f32, fa.win_w.min(0.95), fa.win_h.min(1.1), h + 0.9, None, 0.0)); }
         } }
-        for (row, d, ww, wh, y) in openings {
+        for (row, d, ww, wh, y, wi, raised) in openings {
                 let limit = if row == storeys { [-0.5, 0.0, 0.5].into_iter().map(|s| sim::map::roof_height(bd, at(d + ww * s, -0.02))).fold(f32::INFINITY, f32::min) } else { h };
                 if y + wh * 0.5 > limit - 0.25 {
                     continue;
@@ -402,11 +445,11 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &Ma
                     continue;
                 }
                 if map.buildings.iter().enumerate().any(|(bi, other)| bi != idx && other.base_m + other.height > map.buildings[idx].base_m + y && sim::map::point_in_polygon(at(d, 0.3), &other.footprint)) { continue; }
+                glazed.extend(wi.map(|wi| (idx, wi)));
                 let sh = vary(a.x + d, a.y + y, 31 + idx as u32);
                 let lit = sh % 100 < 52;
                 let l = c.at(cen);
                 let rv = fa.reveal;
-                // The reveal: the wall returns around the opening, so the window sits back in the wall.
                 let ((surface, variant), colour) = upper.filter(|_| y >= split).unwrap_or(((wall_s, bond), wall_c));
                 l.solid.paint(shade(colour, 0.9), surface, variant);
                 for sgn in [-1.0f32, 1.0] {
@@ -414,13 +457,17 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &Ma
                 }
                 l.solid.cuboid(to_bevy(at(d, rv * 0.5), y + wh * 0.5 + 0.06), Vec3::new(ww + 0.24, 0.12, rv), yaw);
                 l.solid.cuboid(to_bevy(at(d, rv * 0.5), y - wh * 0.5 - 0.04), Vec3::new(ww + 0.24, 0.08, rv), yaw);
+                let pane = |g: &mut Geo| {
+                    let corner = |sx: f32, sy: f32| to_bevy(at(d + sx * ww * 0.5, 0.04), y + sy * wh * 0.5);
+                    g.quad(corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0), Vec3::new(ox, 0.0, -oy));
+                };
                 if lit {
                     let col = match sh >> 8 & 3 {
                         0 => paint::raw(255, 190, 100),
                         _ => paint::raw(255, 210, 122),
                     };
                     l.lit.colour(col);
-                    l.lit.cuboid(to_bevy(at(d, 0.02), y), Vec3::new(ww, wh, 0.04), yaw);
+                    pane(&mut l.lit);
                     if row == 0 {
                         let spill = (255, 196, 110);
                         let (out, along) = (Vec3::new(ox, 0.0, -oy), Vec3::new(ux, 0.0, -uy));
@@ -428,9 +475,8 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &Ma
                     }
                 } else {
                     l.solid.colour(sw(&look::WINDOW_GLASS));
-                    l.solid.cuboid(to_bevy(at(d, 0.02), y), Vec3::new(ww, wh, 0.04), yaw);
+                    pane(&mut l.solid);
                 }
-                // The frame and its glazing bars.
                 let fw = 0.06;
                 l.solid.colour(fa.frame);
                 for sgn in [-1.0f32, 1.0] {
@@ -446,6 +492,16 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &Ma
                     let yy = y - wh * 0.5 + wh * q as f32 / pr as f32;
                     let thick = if pr == 2 { 0.07 } else { 0.03 };
                     l.solid.cuboid(to_bevy(at(d, 0.05), yy), Vec3::new(ww, thick, 0.04), yaw);
+                }
+                if raised > 0.0 {
+                    let up = raised.clamp(0.15, wh * 0.5 - 0.06);
+                    l.solid.colour(candy(8, 8, 10));
+                    let corner = |sx: f32, sy: f32| to_bevy(at(d + sx * (ww * 0.5 - fw), 0.075), y - wh * 0.5 + sy * up);
+                    l.solid.quad(corner(-1.0, 0.0), corner(1.0, 0.0), corner(1.0, 1.0), corner(-1.0, 1.0), Vec3::new(ox, 0.0, -oy));
+                    l.solid.colour(fa.frame);
+                    for rail in [up, up + wh * 0.5] {
+                        l.solid.cuboid(to_bevy(at(d, 0.07), y - wh * 0.5 + rail), Vec3::new(ww - fw, 0.06, 0.05), yaw);
+                    }
                 }
                 if let Some(lc) = fa.lintel {
                     l.solid.colour(lc);
@@ -473,9 +529,8 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &Ma
             let d = door_s;
             let l = c.at(cen);
             let shop_here = !units.is_empty() || matches!(bd.kind, BuildingKind::Shop | BuildingKind::Restaurant) || !stores.is_empty();
-            if !shop_here {
-                let door = pick(&[(236, 234, 228), (120, 82, 56), (34, 34, 38), (40, 56, 92), (120, 36, 40), (96, 112, 92), (150, 112, 76), (236, 234, 228)], seed >> 6);
-                l.solid.colour(candy(door.0, door.1, door.2));
+            if !shop_here && !ajar.iter().any(|o| o.0 == i && (o.1 - d).abs() < 1.0) {
+                l.solid.colour(front_door(bd, idx));
                 l.solid.cuboid(to_bevy(at(d, 0.05), 1.0), Vec3::new(1.0, 2.0, 0.12), yaw);
             }
             l.solid.colour(sw(&look::PAVEMENT));
@@ -489,9 +544,9 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &Ma
             pool_disc(pools, to_bevy(at(d + 0.95, 1.2), 0.072), 2.6, (255, 190, 100), 0.5);
             let look = shop_look(map, bd);
             if !units.is_empty() {
-                shopfronts(l, &units, seed, look);
+                shopfronts(l, &units, seed, look, &opens);
             } else if matches!(bd.kind, BuildingKind::Shop | BuildingKind::Restaurant) || !stores.is_empty() {
-                storefront(l, stores, seed, &at, d, len, h, (ux, uy), (ox, oy), look);
+                storefront(l, stores, seed, &at, d, len, h, (ux, uy), (ox, oy), look, &opens);
             }
         }
         let shop = !units.is_empty() || matches!(bd.kind, BuildingKind::Shop | BuildingKind::Restaurant) || !stores.is_empty();
@@ -500,6 +555,11 @@ fn building(c: &mut Chunks, pools: &mut Geo, bd: &Building, idx: usize, map: &Ma
             front_extras(&mut c.at(cen).solid, &Front { bd, map, fa: &fa, at: &at, len, door: (is_door && !shop).then_some(door_s), garage, wall: wall_c, roof: roof_c, trim, cols, seed });
         }
     }
+}
+
+pub fn front_door(bd: &Building, idx: usize) -> Color {
+    let door = pick(&[(236, 234, 228), (120, 82, 56), (34, 34, 38), (40, 56, 92), (120, 36, 40), (96, 112, 92), (150, 112, 76), (236, 234, 228)], building_seed(centroid(&bd.footprint), idx) >> 6);
+    candy(door.0, door.1, door.2)
 }
 
 struct Front<'a> {
@@ -942,12 +1002,9 @@ pub(crate) fn shop_units(map: &MapData, bi: usize) -> Vec<ShopUnit> {
         .collect()
 }
 
-/// How a place paints and dresses its shops.
 #[derive(Clone, Copy)]
 pub(crate) struct ShopLook {
-    /// Hanging blade signs on cafés, pubs and bakeries (Britain and continental Europe).
     blade_signs: bool,
-    /// Traditional fronts: pilasters, a fascia with a cornice, a stall riser and a mullioned window.
     traditional: bool,
 }
 
@@ -957,8 +1014,6 @@ pub(crate) fn shop_look(map: &MapData, b: &Building) -> ShopLook {
     ShopLook { blade_signs: matches!(c, "GB" | "IE" | "NL" | "BE" | "DE" | "AT" | "FR" | "CH"), traditional: old }
 }
 
-/// The colours a store's fascia is painted: its brand's where the data knows it, else a sign-writer's paint chosen by
-/// its name; letters in a colour that reads on it.
 fn fascia_paint(st: Option<&sim::map::Store>) -> ([u8; 3], [u8; 3]) {
     match st {
         Some(s) if s.brand_colour.is_some() => {
@@ -974,8 +1029,6 @@ fn sign_text(st: Option<&sim::map::Store>) -> String {
     st.map_or(String::new(), |s| if s.brand.trim().is_empty() { s.name.trim().to_string() } else { s.brand.trim().to_string() })
 }
 
-/// A lettered face centred on `c` (map), facing `n` (map, towards whoever reads it), so that it reads left to right
-/// from in front.
 #[allow(clippy::too_many_arguments)]
 fn sign_face(c: MapVec2, n: MapVec2, y: f32, w: f32, h: f32, text: &str, bg: [u8; 3], fg: [u8; 3], serif: bool, caps: bool) -> crate::signs::SignFace {
     let right = MapVec2::new(-n.y, n.x);
@@ -995,9 +1048,9 @@ fn rgb3(c: [u8; 3]) -> Color {
     candy(c[0], c[1], c[2])
 }
 
-/// One shop unit: a lettered fascia over a shopfront, `width` wide, centred on `centre`, facing `out`.
 #[allow(clippy::too_many_arguments)]
-fn shop_unit(l: &mut Layers, st: Option<&sim::map::Store>, centre: MapVec2, along: MapVec2, out: MapVec2, width: f32, sign_y: f32, anchor: bool, look: ShopLook, seed: u32) {
+#[allow(clippy::too_many_arguments)]
+fn shop_unit(l: &mut Layers, st: Option<&sim::map::Store>, centre: MapVec2, along: MapVec2, out: MapVec2, width: f32, sign_y: f32, anchor: bool, look: ShopLook, seed: u32, opens: &[MapVec2]) {
     use sim::map::StoreCategory as C;
     let yaw = along.y.atan2(along.x);
     let at = |d: f32, o: f32| MapVec2::new(centre.x + along.x * d + out.x * o, centre.y + along.y * d + out.y * o);
@@ -1014,7 +1067,6 @@ fn shop_unit(l: &mut Layers, st: Option<&sim::map::Store>, centre: MapVec2, alon
         }
     };
     if anchor {
-        // A big store: a deep entrance portal under a tall lettered fascia, glazing either side, trolleys.
         let (pw, pd) = (10.0f32.min(width * 0.5), 3.0f32);
         l.solid.paint(tone(&look::CONCRETE, 1.08), Surface::Concrete, 0.0);
         l.solid.cuboid(p3(0.0, pd * 0.5, (sign_y + 0.6) * 0.5), Vec3::new(pw, sign_y + 0.6, pd), yaw);
@@ -1048,8 +1100,6 @@ fn shop_unit(l: &mut Layers, st: Option<&sim::map::Store>, centre: MapVec2, alon
         return;
     }
 
-    // A shopfront: pilasters at each side carry a fascia with a cornice; below it a stall riser, a display window
-    // with mullions and a transom, and the door to one side.
     let w = width.max(2.0);
     let fascia_h = if look.traditional { 0.72 } else { 0.9 };
     let fascia_y = sign_y;
@@ -1072,34 +1122,35 @@ fn shop_unit(l: &mut Layers, st: Option<&sim::map::Store>, centre: MapVec2, alon
     }
     let door_w = 1.05;
     let door_side = if seed >> 7 & 1 == 0 { -1.0f32 } else { 1.0 };
-    let door_d = door_side * (w * 0.5 - 0.32 - door_w * 0.5);
-    let (win_lo, win_hi) = if door_side < 0.0 { (-w * 0.5 + 0.32 + door_w + 0.1, w * 0.5 - 0.32) } else { (-w * 0.5 + 0.32, w * 0.5 - 0.32 - door_w - 0.1) };
-    let win_w = (win_hi - win_lo).max(0.4);
-    let win_c = (win_lo + win_hi) * 0.5;
     let riser = if look.traditional { 0.55 } else { 0.3 };
-    l.solid.colour(frame_dark);
-    l.solid.cuboid(p3(win_c, 0.08, riser * 0.5), Vec3::new(win_w, riser, 0.16), yaw);
-    l.lit.colour(paint::raw(255, 214, 140));
     let glass_h = (top_of_window - riser).max(0.5);
-    l.lit.cuboid(p3(win_c, 0.03, riser + glass_h * 0.5), Vec3::new(win_w, glass_h, 0.04), yaw);
-    l.solid.colour(frame);
-    let bars = if look.traditional { (win_w / 1.1).round().max(1.0) as i32 } else { (win_w / 2.4).round().max(1.0) as i32 };
-    for j in 0..=bars {
-        let x = win_lo + win_w * j as f32 / bars as f32;
-        l.solid.cuboid(p3(x, 0.07, riser + glass_h * 0.5), Vec3::new(0.07, glass_h, 0.07), yaw);
+    for (win_lo, win_hi) in [(-w * 0.5 + 0.32, -door_w * 0.5 - 0.1), (door_w * 0.5 + 0.1, w * 0.5 - 0.32)] {
+        let (win_w, win_c) = (win_hi - win_lo, (win_lo + win_hi) * 0.5);
+        if win_w < 0.3 {
+            continue;
+        }
+        l.solid.colour(frame_dark);
+        l.solid.cuboid(p3(win_c, 0.08, riser * 0.5), Vec3::new(win_w, riser, 0.16), yaw);
+        l.lit.colour(paint::raw(255, 214, 140));
+        l.lit.cuboid(p3(win_c, 0.03, riser + glass_h * 0.5), Vec3::new(win_w, glass_h, 0.04), yaw);
+        l.solid.colour(frame);
+        let bars = if look.traditional { (win_w / 1.1).round().max(1.0) as i32 } else { (win_w / 2.4).round().max(1.0) as i32 };
+        for j in 0..=bars {
+            let x = win_lo + win_w * j as f32 / bars as f32;
+            l.solid.cuboid(p3(x, 0.07, riser + glass_h * 0.5), Vec3::new(0.07, glass_h, 0.07), yaw);
+        }
+        if look.traditional {
+            l.solid.cuboid(p3(win_c, 0.07, top_of_window - 0.45), Vec3::new(win_w, 0.07, 0.07), yaw);
+        }
+        l.solid.cuboid(p3(win_c, 0.1, riser + 0.02), Vec3::new(win_w + 0.06, 0.05, 0.14), yaw);
     }
-    if look.traditional {
-        let t = top_of_window - 0.45;
-        l.solid.cuboid(p3(win_c, 0.07, t), Vec3::new(win_w, 0.07, 0.07), yaw);
-    }
-    l.solid.cuboid(p3(win_c, 0.1, riser + 0.02), Vec3::new(win_w + 0.06, 0.05, 0.14), yaw);
-    // The door: a glazed door in its frame, with a fanlight over it.
-    l.solid.colour(frame);
-    l.solid.cuboid(p3(door_d, 0.06, top_of_window * 0.5), Vec3::new(door_w + 0.12, top_of_window, 0.06), yaw);
     l.lit.colour(paint::raw(255, 210, 130));
-    l.lit.cuboid(p3(door_d, 0.095, 1.25), Vec3::new(door_w - 0.28, 1.4, 0.03), yaw);
-    l.lit.cuboid(p3(door_d, 0.095, top_of_window - 0.22), Vec3::new(door_w - 0.16, 0.28, 0.03), yaw);
-    // Food and drink: a canvas awning in the house colour; cafés, pubs and bakeries also hang a blade sign.
+    l.lit.cuboid(p3(0.0, 0.095, top_of_window - 0.14), Vec3::new(door_w - 0.16, 0.2, 0.03), yaw);
+    if !opens.iter().any(|p| (p.x - centre.x).hypot(p.y - centre.y) < 1.0) {
+        l.lit.cuboid(p3(0.0, 0.095, 1.25), Vec3::new(door_w - 0.28, 1.4, 0.03), yaw);
+        l.solid.colour(frame);
+        l.solid.cuboid(p3(0.0, 0.06, top_of_window * 0.5), Vec3::new(door_w + 0.12, top_of_window, 0.06), yaw);
+    }
     if cat.serves_food() || matches!(cat, C::Bakery | C::Bar | C::IceCream) {
         let aw = w - 0.3;
         let (y0, y1, reach) = (top_of_window + 0.05, top_of_window - 0.55, 1.5);
@@ -1131,9 +1182,9 @@ fn shop_unit(l: &mut Layers, st: Option<&sim::map::Store>, centre: MapVec2, alon
     }
 }
 
-fn shopfronts(l: &mut Layers, units: &[ShopUnit], seed: u32, look: ShopLook) {
+fn shopfronts(l: &mut Layers, units: &[ShopUnit], seed: u32, look: ShopLook, opens: &[MapVec2]) {
     for (k, u) in units.iter().enumerate() {
-        shop_unit(l, Some(&u.store), u.centre, u.along, u.out, u.width, u.sign_y, u.anchor, look, seed.wrapping_add(k as u32 * 7919));
+        shop_unit(l, Some(&u.store), u.centre, u.along, u.out, u.width, u.sign_y, u.anchor, look, seed.wrapping_add(k as u32 * 7919), opens);
     }
 }
 
@@ -1152,7 +1203,7 @@ pub(crate) fn anchor_first(stores: &[sim::map::Store]) -> Vec<sim::map::Store> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn storefront(l: &mut Layers, stores: &[sim::map::Store], seed: u32, at: &dyn Fn(f32, f32) -> MapVec2, d: f32, len: f32, h: f32, (ux, uy): (f32, f32), (ox, oy): (f32, f32), look: ShopLook) {
+fn storefront(l: &mut Layers, stores: &[sim::map::Store], seed: u32, at: &dyn Fn(f32, f32) -> MapVec2, d: f32, len: f32, h: f32, (ux, uy): (f32, f32), (ox, oy): (f32, f32), look: ShopLook, opens: &[MapVec2]) {
     let ordered = anchor_first(stores);
     let stores = &ordered[..];
     let (width, each, sign_y, _) = sign_slots(stores, len, h);
@@ -1162,7 +1213,7 @@ fn storefront(l: &mut Layers, stores: &[sim::map::Store], seed: u32, at: &dyn Fn
         let x = d - width * 0.5 + each * (k as f32 + 0.5);
         let anchor = big && k == 0;
         let y = if anchor { (h - 1.0).max(3.2) } else { sign_y };
-        shop_unit(l, stores.get(k), at(x, 0.0), MapVec2::new(ux, uy), MapVec2::new(ox, oy), if anchor { len * 0.8 } else { each }, y, anchor, look, seed.wrapping_add(k as u32 * 7919));
+        shop_unit(l, stores.get(k), at(x, 0.0), MapVec2::new(ux, uy), MapVec2::new(ox, oy), if anchor { len * 0.8 } else { each }, y, anchor, look, seed.wrapping_add(k as u32 * 7919), opens);
     }
 }
 
@@ -1816,7 +1867,7 @@ fn yard_object(c: &mut Chunks, y: &sim::map::YardObject, i: u32, map: &MapData) 
                     l.solid.colour(tone(&look::CANOPY, 0.85 + unit(h >> leaf) * 0.25));
                     l.solid.blob(to_bevy(p, top) + offset, Vec3::new(0.12, 0.045, 0.12) * growth, 5);
                 }
-                if y.kind == YardKind::GardenBed && h % 3 == 0 {
+                if y.kind == YardKind::GardenBed && h.is_multiple_of(3) {
                     l.solid.colour(pick(&[candy(230, 149, 165), candy(221, 185, 104), candy(183, 167, 213)], h >> 3));
                     l.solid.blob(to_bevy(p, top + 0.18 * growth), Vec3::splat(0.045 * growth), 5);
                 }
@@ -1826,7 +1877,7 @@ fn yard_object(c: &mut Chunks, y: &sim::map::YardObject, i: u32, map: &MapData) 
             let r = (signed_area(o).abs() / std::f32::consts::PI).sqrt().max(0.2);
             let h = y.height_m.max(0.3);
             let t = unit(seed >> 3) * 0.16;
-            let conifer = seed % 5 == 0;
+            let conifer = seed.is_multiple_of(5);
             l.solid.colour(if conifer { mix(tone(&look::CANOPY, 0.78), tone(&look::GRASS_SHADE, 0.9), 0.55) } else { tone(&look::CANOPY, 0.8 + t) });
             if conifer {
                 l.solid.lathe(to_bevy(cen, 0.0), &[(r * 0.8, 0.0), (r, h * 0.25), (r * 0.75, h * 0.75), (0.0, h * 1.25)], 7);
@@ -1968,7 +2019,6 @@ pub(crate) fn car(g: &mut Geo, cen: MapVec2, u: MapVec2, len: f32, wid: f32, see
     let r = if kind == 0 { 0.32 } else { 0.4 };
     let wheels = [h * 0.62, -h * 0.6];
 
-    // The body below the windows: rounded at both ends, the bonnet falling to the nose.
     let stations: [(f32, f32, f32, f32); 7] = [
         (-h, clear + 0.18, belt - 0.12, 0.9),
         (-h + 0.18, clear + 0.06, belt, 0.98),
@@ -2006,7 +2056,6 @@ pub(crate) fn car(g: &mut Geo, cen: MapVec2, u: MapVec2, len: f32, wid: f32, see
         col
     });
 
-    // The glasshouse: pillars raked front and back, glass all round, a painted roof.
     let (c_front, c_back) = match kind {
         0 => (h * 0.3, -h * 0.58),
         1 => (h * 0.3, -h * 0.12),
@@ -2062,7 +2111,6 @@ pub(crate) fn car(g: &mut Geo, cen: MapVec2, u: MapVec2, len: f32, wid: f32, see
         g.cuboid(at((b0 + b1) * 0.5, belt + 0.01, 0.0), Vec3::new(b1 - b0, 0.02, wid - 0.2), u.y.atan2(u.x));
     }
 
-    // Wheels: tyre, sidewall, rim and hub.
     let tyre = candy(26, 26, 28);
     for &s in &wheels {
         for t in [-1.0f32, 1.0] {
@@ -2095,7 +2143,7 @@ fn palm(c: &mut Chunks, pos: MapVec2, h: f32, trunk: f32, crown: f32) {
     }
     g.colour(candy(140, 118, 80));
     g.blob(at(top + 0.1), Vec3::new(trunk * 2.2, 0.45, trunk * 2.2), 7);
-    if seed % 3 == 0 {
+    if seed.is_multiple_of(3) {
         g.colour(candy(186, 160, 110));
         g.lathe(at(top - 1.6), &[(trunk * 1.2, 0.0), (crown * 0.45, 0.6), (trunk * 1.6, 1.6)], 9);
     }
@@ -2547,7 +2595,7 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, l
             for k in [-1.0f32, 0.0, 1.0] {
                 g.lathe(at(h - 0.54) + q * Vec3::X * k * 0.95, &[(0.05, 0.0), (0.04, 0.16)], 5);
             }
-            if seed % 4 == 0 {
+            if seed.is_multiple_of(4) {
                 g.colour(tone(&look::ROAD, 0.8));
                 g.lathe(at(h - 2.6) + q * Vec3::Z * 0.32, &[(0.22, 0.0), (0.22, 0.8), (0.18, 0.85)], 8);
             }
@@ -2708,7 +2756,6 @@ fn rough_ground(map: &MapData, p: MapVec2) -> bool {
 }
 
 thread_local! {
-    /// Whether the map being built is a dense core, whose open ground is paved rather than lawn.
     static DENSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -2852,6 +2899,7 @@ pub fn build(map: &MapData) -> StaticWorld {
     let mut ground = Geo::default();
     let mut lamps = Vec::new();
     let mut pools = Geo::default();
+    let mut glazed = BTreeSet::new();
 
     let st = vernacular::streets(map);
     DENSE.with(|d| d.set(vernacular::dense_core(map)));
@@ -2953,7 +3001,7 @@ pub fn build(map: &MapData) -> StaticWorld {
         let pool_start = pools.mark();
         let mut relative = b.clone();
         relative.base_m = 0.0;
-        building(&mut chunks, &mut pools, &relative, i, map);
+        building(&mut chunks, &mut pools, &mut glazed, &relative, i, map);
         chunks.finish(&marks, map, Some(b.base_m));
         pools.translate_from(pool_start, b.base_m);
     }
@@ -3008,7 +3056,7 @@ pub fn build(map: &MapData) -> StaticWorld {
         pool_disc(&mut pools, Vec3::new(bulb.x, 0.07 + map.ground_height(MapVec2::new(bulb.x, -bulb.z)), bulb.z), 7.5, (255, 168, 80), 0.55);
     }
     let signs = chunks.0.values_mut().flat_map(|l| std::mem::take(&mut l.signs)).collect();
-    StaticWorld { ground, chunks: chunks.0, lamps, pools, signs }
+    StaticWorld { ground, chunks: chunks.0, lamps, pools, signs, glazed }
 }
 
 fn bridge_deck(chunks: &mut Chunks, w: &Way, map: &MapData) {
@@ -3156,7 +3204,7 @@ mod neighborhood_render_tests {
             let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
             let bevy::mesh::VertexAttributeValues::Float32x2(uv) = mesh.attribute(Mesh::ATTRIBUTE_UV_0).unwrap() else { panic!("mesh UV"); };
             let bevy::mesh::Indices::U32(indices) = mesh.indices().unwrap() else { panic!("mesh indices"); };
-            for tri in indices.chunks_exact(3) {
+            for tri in indices.as_chunks::<3>().0 {
                 if uv[tri[0] as usize][0] != Surface::Boards as u8 as f32 { continue; }
                 let y = tri.iter().map(|&i| points[i as usize][1]).sum::<f32>() / 3.0;
                 assert!(f.horizontal_members().iter().any(|&(lo, hi)| y >= lo - 0.0001 && y <= hi + 0.0001));
@@ -3178,7 +3226,7 @@ mod neighborhood_render_tests {
         let bevy::mesh::VertexAttributeValues::Float32x2(uv) = mesh.attribute(Mesh::ATTRIBUTE_UV_0).unwrap() else { panic!("mesh UV"); };
         let bevy::mesh::Indices::U32(indices) = mesh.indices().unwrap() else { panic!("mesh indices"); };
         let mut deck = 0;
-        for tri in indices.chunks_exact(3) {
+        for tri in indices.as_chunks::<3>().0 {
             if uv[tri[0] as usize][0] != Surface::Asphalt as u8 as f32 { continue; }
             let p = tri.iter().map(|&i| Vec3::from(points[i as usize])).sum::<Vec3>() / 3.0;
             assert!((p.y - map.bridge_height(&way, p.x - 2.0)).abs() < 0.001);
@@ -3201,7 +3249,7 @@ mod neighborhood_render_tests {
                 let bevy::mesh::Indices::U32(indices) = mesh.indices().unwrap() else { panic!("mesh indices"); };
                 assert!(points.iter().all(|p| p[0].hypot(p[2]) <= 3.01), "{kind:?} {leaves:?}");
                 assert!(points.iter().all(|p| p[1] <= 10.05), "{kind:?} {leaves:?}");
-                for tri in indices.chunks_exact(3) {
+                for tri in indices.as_chunks::<3>().0 {
                     if uv[tri[0] as usize][0] != Surface::Foliage as u8 as f32 { continue; }
                     let (a, b, c) = (Vec3::from(points[tri[0] as usize]), Vec3::from(points[tri[1] as usize]), Vec3::from(points[tri[2] as usize]));
                     let face = (b - a).cross(c - a);
@@ -3242,7 +3290,7 @@ mod neighborhood_render_tests {
         let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().as_float3().unwrap();
         let bevy::mesh::Indices::U32(indices) = mesh.indices().unwrap() else { panic!("mesh indices"); };
         let mut treads = 0;
-        for tri in indices.chunks_exact(3) {
+        for tri in indices.as_chunks::<3>().0 {
             if normals[tri[0] as usize][1] < 0.9 { continue; }
             let p = tri.iter().map(|&i| Vec3::from(points[i as usize])).sum::<Vec3>() / 3.0;
             assert!((p.y - map.step_height(&steps, MapVec2::new(p.x, -p.z))).abs() < 0.0001);

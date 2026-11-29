@@ -24,9 +24,8 @@ pub fn spawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mut Asse
     }
 }
 
-pub fn sync(session: Option<Res<crate::session::Session>>, dev: Option<Res<crate::devlevel::DevWorld>>, mut meshes: ResMut<Assets<Mesh>>, mut query: Query<(&mut ThingView, &Mesh3d, &mut Transform)>) {
-    let play = session.as_ref().map(|s| s.sim()).or_else(|| dev.as_ref().map(|d| &d.sim));
-    let Some(play) = play else { return; };
+pub fn sync(dev: Option<Res<crate::devlevel::DevWorld>>, mut meshes: ResMut<Assets<Mesh>>, mut query: Query<(&mut ThingView, &Mesh3d, &mut Transform)>) {
+    let Some(play) = dev.as_ref().map(|d| d.sim()) else { return; };
     let h = &play.world().modules.humans;
     for (mut view, handle, mut pose) in &mut query {
         let (thing, state) = (&h.plan.things[view.i], &h.things[view.i]);
@@ -127,7 +126,7 @@ pub fn mesh(t: &sim::humans::Thing, seeds: u8, plant: f32) -> Geo {
         }
         ThingKind::GardenTable => {
             let (h, r) = (t.height_m, t.radius_m);
-            if t.look % 3 == 0 {
+            if t.look.is_multiple_of(3) {
                 g.paint(rgb(150, 110, 70), crate::surface::Surface::Boards, 0.0);
                 for slat in 0..5 {
                     g.cuboid(Vec3::new(r * 1.4 * ((slat as f32 + 0.5) / 5.0 - 0.5), h - 0.02, 0.0), Vec3::new(r * 0.25, 0.04, r * 1.2), 0.0);

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
-use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -87,10 +87,7 @@ struct LogEntry {
 type Rx<T> = Mutex<Receiver<T>>;
 
 fn poll<T>(rx: &Rx<T>) -> Option<T> {
-    match rx.lock().ok()?.try_recv() {
-        Ok(v) => Some(v),
-        Err(TryRecvError::Empty | TryRecvError::Disconnected) => None,
-    }
+    rx.lock().ok()?.try_recv().ok()
 }
 
 struct Thumb {
@@ -164,7 +161,7 @@ struct Menu {
 impl Menu {
     fn new(settings: &Settings) -> Menu {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(7, |d| d.subsec_nanos() as u64 ^ d.as_secs());
-        let log_dir = settings.log_path.parent().map_or_else(|| PathBuf::from("logs"), Path::to_path_buf);
+        let log_dir = area_describer::data_dir().join("saves");
         Menu {
             screen: Screen::Title,
             city: None,
@@ -181,7 +178,7 @@ impl Menu {
             searching: false,
             dirty: true,
             cache_dir: settings.cache_dir.clone(),
-            log_dir: if log_dir.as_os_str().is_empty() { PathBuf::from("logs") } else { log_dir },
+            log_dir,
             logs: Vec::new(),
             city_gen: 0,
             tile_rx: None,
@@ -972,7 +969,6 @@ type MapJob = Box<dyn FnOnce() -> Result<sim::map::MapData, String> + Send>;
 
 fn start_run(m: &mut Menu) {
     let (Some(city), Some(species)) = (&m.city, m.species) else { return };
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let (cache, seed) = (m.cache_dir.clone(), m.seed);
     let bbox = m.bbox();
     let (offset_e, offset_n) = offset_m(city, m.box_at);
@@ -1012,8 +1008,6 @@ fn start_run(m: &mut Menu) {
                     seed.to_string(),
                     "--species".into(),
                     species.name().into(),
-                    "--log".into(),
-                    m.log_dir.join(format!("session-{secs}.log")).to_string_lossy().into_owned(),
                 ],
                 Box::new(move || {
                     let (lat, lon) = place.coordinates().ok_or("the place has no coordinates")?;
@@ -1061,12 +1055,12 @@ fn start_run(m: &mut Menu) {
 
 fn start_replay(m: &mut Menu, path: PathBuf) {
     let entry = log_entry(&path);
-    let title = format!("Replay of {} ({})", entry.species, path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()));
-    let args = vec!["--replay".into(), path.to_string_lossy().into_owned()];
+    let title = format!("Saved game as {} ({})", entry.species, path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()));
+    let args = vec!["--load".into(), path.file_stem().map_or_else(String::new, |n| n.to_string_lossy().into_owned())];
     m.launch = Some(Launch {
         title,
         stages: vec![
-            "Reading the action log...".into(),
+            "Reading the save...".into(),
             "Finding the map it was recorded on and rebuilding it...".into(),
         ],
         build: None,
@@ -1149,7 +1143,7 @@ fn drive_launch(mut menu: ResMut<Menu>, settings: Res<Settings>, mut images: Res
             }
         }
     }
-    if l.build.is_none() && l.child.is_none() && l.error.is_none() && l.map_hash.is_none() && l.args.first().is_some_and(|a| a == "--replay") {
+    if l.build.is_none() && l.child.is_none() && l.error.is_none() && l.map_hash.is_none() && l.args.first().is_some_and(|a| a == "--load") {
         if let Err(e) = spawn_game(&settings, l) {
             l.error = Some(e);
         }
@@ -1335,7 +1329,7 @@ fn title_screen(root: &mut Kids) {
     root.spawn(Node { height: Val::Px(14.0), ..default() });
     root.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), width: Val::Px(300.0), ..default() }).with_children(|c| {
         button(c, "New run", Action::Go(Screen::Start), true, true);
-        button(c, "Replay a saved run", Action::Go(Screen::Replays), false, true);
+        button(c, "Continue a saved game", Action::Go(Screen::Replays), false, true);
         button(c, "Quit", Action::Quit, false, true);
     });
     root.spawn(Node { height: Val::Px(6.0), ..default() });
@@ -1488,7 +1482,7 @@ fn start_screen(root: &mut Kids, m: &Menu) {
 
 
 fn replays_screen(root: &mut Kids, m: &Menu) {
-    heading(root, "Replay a saved run", &format!("Action logs found in {} (newest first). The replay re-simulates every tick and checks it against the recording.", m.log_dir.display()));
+    heading(root, "Continue a saved game", &format!("Saves found in {} (newest first; F5 in the game saves). Loading re-simulates the save tick for tick, so long games take a while.", m.log_dir.display()));
     root.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), width: Val::Px(760.0), ..default() }).with_children(|col| {
         if m.logs.is_empty() {
             col.spawn((Text::new("No saved runs yet. Play one and quit; its log is saved automatically."), text(TEXT_SIZE, INK_DIM)));
@@ -1516,7 +1510,7 @@ fn replays_screen(root: &mut Kids, m: &Menu) {
     });
     root.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), align_items: AlignItems::FlexEnd, ..default() }).with_children(|r| {
         field(r, m, Field::LogPath, "Or a log file somewhere else", &m.log_path, "path\\to\\session.log", 560.0);
-        button(r, "Replay it", Action::OpenLogPath, false, true);
+        button(r, "Load it", Action::OpenLogPath, false, true);
     });
     status_line(root, m);
     root.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(12.0), ..default() }).with_children(|r| {

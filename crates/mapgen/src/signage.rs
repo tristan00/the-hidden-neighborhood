@@ -112,12 +112,11 @@ pub fn add_mapped(m: &mut MapData, a: &area::Area) {
                     }
                 }
             }
-            area::FixtureKind::Crossing => {
-                if d <= m.roads[ri].width * 0.5 + 0.5 && !m.crossings.iter().any(|c| dist(c.at, q) < 3.0) {
+            area::FixtureKind::Crossing
+                if d <= m.roads[ri].width * 0.5 + 0.5 && !m.crossings.iter().any(|c| dist(c.at, q) < 3.0) => {
                     let zebra = !matches!(m.region.as_str(), "na_east" | "na_west");
                     m.crossings.push(sim::map::Crossing { at: q, along: u, width: m.roads[ri].width, zebra });
                 }
-            }
             _ => {}
         }
     }

@@ -1,7 +1,3 @@
-//! How a place builds and paves, by country and region: what its pavements, kerbs, side streets, walls and roofs
-//! are made of. The description says where things are and, where a source saw it, what they are made of; this says
-//! how that material is laid there (a London brick wall is Flemish bond, a Brooklyn one stretcher bond), and fills
-//! in the usual material where no source saw one.
 
 use bevy::prelude::*;
 use sim::map::{Building, BuildingKind, MapData, WallKind};
@@ -12,7 +8,6 @@ fn srgb(r: u8, g: u8, b: u8) -> Color {
     Color::srgb_u8(r, g, b)
 }
 
-/// The country the place is in, from the map, else guessed from its region.
 pub fn country(map: &MapData) -> &str {
     if !map.country.is_empty() {
         return map.country.as_str();
@@ -31,7 +26,6 @@ pub struct Streets {
     pub pavement: (Surface, Color),
     pub kerb: Color,
     pub road: (Surface, Color),
-    /// What open ground with nothing mapped on it is: lawn in a suburb, paving in a dense core.
     pub paved_core: (Surface, Color),
 }
 
@@ -112,7 +106,6 @@ pub fn road(w: &sim::map::Way, map: &MapData) -> (Surface, Color) {
     }
 }
 
-/// Share of the map under buildings: above about a quarter the place is a dense core with paved ground between.
 pub fn built_share(map: &MapData) -> f32 {
     let area: f32 = map.buildings.iter().map(|b| crate::geom::signed_area(&b.footprint).abs()).sum();
     area / (map.width * map.height).max(1.0)
@@ -122,7 +115,6 @@ pub fn dense_core(map: &MapData) -> bool {
     built_share(map) > 0.24
 }
 
-/// How a wall of this material is laid in this place, and the variant the shader reads (brick bond, board width).
 pub fn wall(wall: WallKind, map: &MapData) -> (Surface, f32) {
     let c = country(map);
     match wall {
@@ -153,7 +145,6 @@ pub fn upper_wall(b: &Building, map: &MapData) -> Option<(WallKind, Color)> {
     }
 }
 
-/// What a pitched roof is covered with: clay or metal where the data says, else the place's usual covering.
 pub fn pitched_roof(b: &Building, map: &MapData) -> Surface {
     if b.roof.clay_tile {
         return Surface::ClayTile;
@@ -176,17 +167,11 @@ pub fn pitched_roof(b: &Building, map: &MapData) -> Surface {
     }
 }
 
-/// The period a building's front belongs to, from its year where a register gives one, else what its kind and
-/// place make most likely (a terrace in a dense old core is old).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Era {
-    /// Before 1919: sash windows, stone or brick lintels, cornices.
     Historic,
-    /// 1919-1945.
     Interwar,
-    /// 1946-1985: wide plain openings, little trim.
     Postwar,
-    /// After 1985.
     Recent,
 }
 
@@ -208,27 +193,19 @@ pub fn era(b: &Building, map: &MapData) -> Era {
     }
 }
 
-/// How a front is composed: storey height, window size and spacing, glazing bars, and the trim around them.
 #[derive(Clone, Copy, Debug)]
 pub struct Facade {
     pub storey_h: f32,
-    /// Height of the first window sill above the ground.
     pub sill0: f32,
     pub bay_w: f32,
     pub win_w: f32,
     pub win_h: f32,
-    /// Glazing bars: columns and rows of panes in one window.
     pub panes: (u8, u8),
     pub frame: Color,
-    /// A lintel above each window: its colour, or none.
     pub lintel: Option<Color>,
-    /// A projecting sill under each window.
     pub sill: Option<Color>,
-    /// A band at each floor line.
     pub string_course: Option<Color>,
-    /// A cornice along the top of a flat-roofed front.
     pub cornice: Option<Color>,
-    /// How deep the window sits in the wall (deep in old masonry, flush in modern fronts).
     pub reveal: f32,
     pub shutters: bool,
     pub porch: bool,
@@ -397,8 +374,6 @@ pub fn facade(b: &Building, map: &MapData, wall_c: Color, seed: u32) -> Facade {
     f
 }
 
-/// A front's wall colour where the place has a well-known building material: London stock brick, Brooklyn
-/// brownstone, Dutch brick, Berlin render. `None` keeps the colour the generic palette gives.
 pub fn wall_colour(b: &Building, map: &MapData, seed: u32) -> Option<Color> {
     let c = country(map);
     let (lat, lon) = map.lat_lon;

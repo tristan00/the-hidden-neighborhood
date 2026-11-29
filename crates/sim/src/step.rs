@@ -12,6 +12,7 @@ pub struct SimConfig {
     pub species: Species,
 }
 
+#[derive(Clone)]
 pub struct Sim {
     world: World,
     map: MapData,

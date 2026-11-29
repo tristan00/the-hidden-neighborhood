@@ -7,7 +7,6 @@ use crate::camera::FollowCamera;
 use crate::engine::{ActiveStyle, MatRole, StyleRole};
 use crate::geom::Geo;
 use crate::scene::{Lamps, SceneMats};
-use crate::session::Session;
 use crate::Settings;
 
 #[derive(Resource, Default, Clone, Copy)]
@@ -59,7 +58,6 @@ pub fn day_of_year() -> f32 {
     DAY_OF_YEAR.load(std::sync::atomic::Ordering::Relaxed) as f32
 }
 
-/// The sun's direction (towards it, Bevy axes: x east, y up, -z north) at a local solar hour.
 pub fn sun_at(hour: f32, lat_deg: f32) -> Vec3 {
     let (lat, tau) = (lat_deg.to_radians(), std::f32::consts::TAU);
     let decl = 23.44f32.to_radians() * (tau * (284.0 + day_of_year()) / 365.0).sin();
@@ -306,10 +304,10 @@ fn update_sky(
 
 const NO_CLOCK_HOUR: f32 = 13.0;
 
-fn advance_time(session: Option<Res<Session>>, pinned: Res<PinnedHour>, mut tod: ResMut<TimeOfDay>) {
+fn advance_time(world: Option<Res<crate::devlevel::DevWorld>>, pinned: Res<PinnedHour>, mut tod: ResMut<TimeOfDay>) {
     tod.hour = pinned
         .0
-        .or_else(|| session.map(|s| s.sim().world().shared.clock.hour_f32()))
+        .or_else(|| world.map(|w| w.sim().world().shared.clock.hour_f32()))
         .unwrap_or(NO_CLOCK_HOUR);
 }
 

@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 
 use crate::Area;
 
-/// Which square a stored description covers: its centre and side.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Key {
     pub lat: f64,
@@ -24,8 +23,6 @@ impl Key {
     }
 }
 
-/// The stored descriptions: one JSON file per square in one folder. The describer is the only writer; everything
-/// else reads, and a square nobody described is an error, never a reason to look anything up.
 #[derive(Clone, Debug)]
 pub struct Store {
     dir: PathBuf,
@@ -48,7 +45,6 @@ impl Store {
         self.path(key).is_file()
     }
 
-    /// The stored description of the square, `None` when it was never described.
     pub fn get(&self, key: Key) -> Result<Option<Area>, String> {
         let path = self.path(key);
         let text = match std::fs::read_to_string(&path) {
@@ -59,7 +55,6 @@ impl Store {
         Area::from_json(&text).map(Some).map_err(|e| format!("{}: {e}", path.display()))
     }
 
-    /// The stored description of the square; an error naming the command that describes it when there is none.
     pub fn load(&self, key: Key) -> Result<Area, String> {
         self.get(key)?.ok_or_else(|| {
             format!(
@@ -69,9 +64,6 @@ impl Store {
         })
     }
 
-    /// Saves a complete description under its own place, all at once: it is written beside the final file and
-    /// renamed over it, so a reader sees the old description or the new one, never part of one. Only the describer
-    /// calls this.
     pub fn put(&self, a: &Area) -> Result<PathBuf, String> {
         std::fs::create_dir_all(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
         let path = self.path(Key::of(a));

@@ -31,6 +31,16 @@ fn known_empty_canopy_is_distinct_from_unknown() {
 }
 
 #[test]
+fn only_parks_with_room_get_a_bench() {
+    let benches = |side: f32| {
+        let mut a = empty();
+        a.ground.push(Ground { kind: GroundKind::Park, outline: square(20.0, 20.0 + side) });
+        crate::gamify_area(&a, 7).unwrap().props.iter().filter(|p| p.kind == PropKind::Bench).count()
+    };
+    assert_eq!((benches(10.0), benches(18.0), benches(50.0)), (0, 1, 2));
+}
+
+#[test]
 fn standalone_observed_deck_keeps_shape_and_height() {
     let mut a = empty();
     a.features.push(Feature { kind: FeatureKind::Deck, outline: square(20.0, 30.0), height_m: Some(1.4), colour: Some([180, 120, 100]) });
@@ -273,6 +283,25 @@ fn unknown_residential_building_function_is_inferred_without_changing_observatio
     assert_eq!(it.levels.iter().filter(|l| l.kind == sim::map::LevelKind::Storey).count(), 2);
     assert_eq!(it.levels.iter().filter(|l| l.kind == sim::map::LevelKind::Attic).count(), 1);
     for w in &it.windows { assert!(w.top_z <= it.levels[w.level as usize].ceiling_z + 0.001); }
+}
+
+#[test]
+fn houses_get_whole_reachable_fitted_homes() {
+    let mut a = empty();
+    let make = |id: &str, storeys: f32, x, y, w, h| area::Building {
+        id: id.into(), kind: area::BuildingKind::House, footprint: rect(x, y, w, h).into_iter().map(|p| area::Vec2::new(p.x, p.y)).collect(), ground_elevation_m: None,
+        eaves_m: Some(storeys * 3.0), ridge_m: Some(storeys * 3.0 + 2.0), storeys: Some(storeys), roof: area::Roof { shape: Some(area::RoofShape::Gable), ..Default::default() },
+        wall: None, wall_colour: None, roof_faces: Vec::new(), year_built: None,
+    };
+    a.buildings = vec![make("two", 2.0, 5.0, 10.0, 9.0, 11.0), make("one", 1.0, 25.0, 10.0, 13.0, 9.0), make("narrow", 2.0, 45.0, 10.0, 5.0, 12.0), make("wide", 2.0, 55.0, 10.0, 16.0, 10.0)];
+    let mut m = crate::import::import(&a, false).map;
+    crate::interior::add_interiors(&mut m, 7);
+    let mut checks = Vec::new();
+    crate::audit::interiors::interiors(&m, &mut checks);
+    for c in &checks {
+        assert!(c.pass, "{}: {}", c.name, c.value);
+    }
+    assert!(checks.iter().any(|c| c.value.contains("(4/4)")), "the four houses were not all audited: {:?}", checks.iter().map(|c| &c.value).collect::<Vec<_>>());
 }
 
 #[test]

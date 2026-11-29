@@ -236,6 +236,11 @@ pub enum FurnitureKind {
     ShopShelf,
     ServiceCounter,
     KitchenBin,
+    Sink,
+    Basin,
+    Shower,
+    Nightstand,
+    CoffeeTable,
 }
 
 impl FurnitureKind {
@@ -245,14 +250,14 @@ impl FurnitureKind {
             FurnitureKind::Bed => 0.6,
             FurnitureKind::Table | FurnitureKind::Desk => 0.75,
             FurnitureKind::Chair => 0.45,
-            FurnitureKind::Counter | FurnitureKind::ServiceCounter => 0.9,
+            FurnitureKind::Counter | FurnitureKind::ServiceCounter | FurnitureKind::Sink | FurnitureKind::Basin => 0.9,
             FurnitureKind::Fridge => 1.8,
             FurnitureKind::Stove => 0.9,
-            FurnitureKind::Pantry | FurnitureKind::Wardrobe => 2.0,
+            FurnitureKind::Pantry | FurnitureKind::Wardrobe | FurnitureKind::Shower => 2.0,
             FurnitureKind::Bookcase => 1.9,
             FurnitureKind::Dresser => 0.8,
-            FurnitureKind::TvUnit => 0.5,
-            FurnitureKind::Toilet => 0.4,
+            FurnitureKind::TvUnit | FurnitureKind::Nightstand => 0.5,
+            FurnitureKind::Toilet | FurnitureKind::CoffeeTable => 0.4,
             FurnitureKind::Bath => 0.55,
             FurnitureKind::Washer => 0.85,
             FurnitureKind::Furnace => 1.5,
@@ -266,7 +271,7 @@ impl FurnitureKind {
         }
     }
     pub fn open_under(self) -> bool {
-        matches!(self, FurnitureKind::Table | FurnitureKind::Chair | FurnitureKind::Desk | FurnitureKind::Workbench)
+        matches!(self, FurnitureKind::Table | FurnitureKind::Chair | FurnitureKind::Desk | FurnitureKind::Workbench | FurnitureKind::CoffeeTable)
     }
     pub fn name(self) -> &'static str {
         match self {
@@ -296,6 +301,11 @@ impl FurnitureKind {
             FurnitureKind::ShopShelf => "shop shelves",
             FurnitureKind::ServiceCounter => "counter",
             FurnitureKind::KitchenBin => "kitchen bin",
+            FurnitureKind::Sink => "kitchen sink",
+            FurnitureKind::Basin => "wash basin",
+            FurnitureKind::Shower => "shower",
+            FurnitureKind::Nightstand => "bedside table",
+            FurnitureKind::CoffeeTable => "coffee table",
         }
     }
 }
@@ -436,6 +446,10 @@ impl Interior {
             if !self.on_floor(b, li, p) || self.in_stairwell(li, p) {
                 continue;
             }
+            let below = |k: usize, o: &Level| o.floor_z < l.floor_z && o.floor_z <= z + EPS && z < self.ceiling(b, o, p) && self.on_floor(b, k, p);
+            if z < l.floor_z - EPS && self.levels.iter().enumerate().any(|(k, o)| below(k, o)) {
+                continue;
+            }
             let floor = match self.furniture_at(li, p) {
                 Some(f) if f.kind.open_under() => {
                     let top = l.floor_z + f.kind.top_m();
@@ -481,7 +495,7 @@ impl Interior {
         })
     }
 
-    pub fn is_free(&self, b: &Building, p: Vec2, z: f32) -> bool {
+    pub fn is_free(&self, b: &Building, p: Vec2, z: f32, fits: &dyn Fn(&Passage) -> bool) -> bool {
         if let Some(li) = self.level_at(b, p, z) {
             if self.on_floor(b, li, p) {
                 let l = &self.levels[li];
@@ -501,7 +515,7 @@ impl Interior {
                 }
             }
         }
-        self.passages.iter().any(|ps| ps.contains(p, z))
+        self.passages.iter().any(|ps| ps.contains(p, z) && fits(ps))
     }
 
     pub fn entries(&self) -> impl Iterator<Item = (usize, &Passage)> {

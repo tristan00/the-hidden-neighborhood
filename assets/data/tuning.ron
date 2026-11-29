@@ -1,5 +1,4 @@
 Tuning(
-    season_days: 60,
     needs: (
         hunger_per_hour: 0.035,
         thirst_per_hour: 0.05,
@@ -73,7 +72,6 @@ Tuning(
         pet_catch_range_m: 1.3,
         vigilance_per_capture: 0.25,
         vigilance_max: 1.5,
-        trust_loss_per_day: 0.04,
         unsafe_found_permille_per_hour: 40,
         unsafe_rest_factor: 0.4,
         den_reach_m: 1.5,

@@ -2,44 +2,19 @@
 
 use std::collections::BTreeMap;
 
-use sim::clock::{TICKS_PER_DAY, TICKS_PER_HOUR};
+use sim::clock::TICKS_PER_HOUR;
 use sim::core::hash::{Hasher, StateHash};
 use sim::core::ids::EntityId;
 use sim::core::rng::Rng;
-use crate::core::{Event, EventKind, DT};
+use crate::core::DT;
+use sim::humans::grid::WalkGrid;
 use sim::humans::{HumansState, Presence};
 use sim::map::{AreaKind, BuildingKind, MapData, PropKind, Vec2};
 use sim::species::{DietItem, Kind, Reaction, Shelter, SpeciesDb, SpeciesDef, Stance};
-use crate::survival::FoodKind;
+use crate::profile::{Attr, Profile};
 use crate::world::{Body, Shared};
 
 
-pub const PER_SPECIES: usize = 2;
-pub const MEET_M: f32 = 5.0;
-pub const STIR_M: f32 = 3.0;
-pub const SHARE_REACH_M: f32 = 3.0;
-pub const CONTACT_M: f32 = 10.0;
-pub const PORTIONS_PER_MEAL: u8 = 2;
-pub const SHARE_FILL: f32 = 0.45;
-pub const MIN_HUNGER_TO_ACCEPT: f32 = 0.2;
-pub const HELP_HUNGER: f32 = 0.6;
-pub const SHARE_TRUST: f32 = 0.06;
-pub const HELP_TRUST: f32 = 0.12;
-pub const SHARE_CRED: f32 = 1.0;
-pub const HELP_CRED: f32 = 2.0;
-pub const PROMISE_DAYS: u32 = 2;
-pub const KEPT_TRUST: f32 = 0.10;
-pub const KEPT_CRED: f32 = 2.5;
-pub const BROKEN_TRUST: f32 = 0.18;
-pub const BROKEN_CRED: f32 = 3.0;
-pub const ABANDON_MIN_TRUST: f32 = 0.25;
-pub const ABANDON_TRUST: f32 = 0.08;
-pub const ABANDON_CRED: f32 = 1.5;
-pub const CAUGHT_CRED: f32 = 6.0;
-pub const CAUGHT_TRUST: f32 = 0.05;
-pub const FAIR_RATIO: f32 = 0.8;
-pub const FAIR_SPLIT_TRUST: f32 = 0.04;
-pub const MAX_CRED: f32 = 100.0;
 
 const EAT_TICKS: u32 = 100;
 const FLEE_QUIET_TICKS: u32 = 60;
@@ -55,109 +30,6 @@ const NAMES: [&str; 32] = [
 
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CrewCause {
-    Shared,
-    Helped,
-    KeptPromise,
-    BrokenPromise,
-    Abandoned,
-    Caught,
-    BadSplit,
-    FairSplit,
-    SchemeDone,
-    SchemeBlown,
-}
-
-impl CrewCause {
-    pub fn name(self) -> &'static str {
-        match self {
-            CrewCause::Shared => "shared food",
-            CrewCause::Helped => "helped when hungry",
-            CrewCause::KeptPromise => "kept a promise",
-            CrewCause::BrokenPromise => "broke a promise",
-            CrewCause::Abandoned => "stayed away too long",
-            CrewCause::Caught => "got caught",
-            CrewCause::BadSplit => "unfair split",
-            CrewCause::FairSplit => "fair split",
-            CrewCause::SchemeDone => "pulled off a scheme together",
-            CrewCause::SchemeBlown => "a scheme went wrong",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ShareFailure {
-    NobodyNear,
-    Asleep,
-    NothingToShare,
-    WrongFood,
-    NotHungry,
-    AlreadyPromised,
-}
-
-impl ShareFailure {
-    pub fn note(self) -> &'static str {
-        match self {
-            ShareFailure::NobodyNear => "nobody close enough",
-            ShareFailure::Asleep => "it is asleep",
-            ShareFailure::NothingToShare => "you have nothing to share; find food first",
-            ShareFailure::WrongFood => "it will not eat that",
-            ShareFailure::NotHungry => "it is not hungry",
-            ShareFailure::AlreadyPromised => "you already promised it something",
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum CrewError {
-    UnknownAnimal(EntityId),
-    NotMet(EntityId),
-    InvalidSplit(String),
-}
-
-impl std::fmt::Display for CrewError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            CrewError::UnknownAnimal(id) => write!(f, "no crew animal with id {}", id.0),
-            CrewError::NotMet(id) => write!(f, "crew animal {} has not been met", id.0),
-            CrewError::InvalidSplit(m) => write!(f, "invalid loot split: {m}"),
-        }
-    }
-}
-
-impl std::error::Error for CrewError {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum CredTier {
-    Stranger,
-    Newcomer,
-    Known,
-    Respected,
-    Pillar,
-}
-
-impl CredTier {
-    pub fn of(cred: f32) -> CredTier {
-        match cred {
-            c if c < 10.0 => CredTier::Stranger,
-            c if c < 25.0 => CredTier::Newcomer,
-            c if c < 50.0 => CredTier::Known,
-            c if c < 75.0 => CredTier::Respected,
-            _ => CredTier::Pillar,
-        }
-    }
-    pub fn name(self) -> &'static str {
-        match self {
-            CredTier::Stranger => "stranger",
-            CredTier::Newcomer => "newcomer",
-            CredTier::Known => "known face",
-            CredTier::Respected => "respected",
-            CredTier::Pillar => "pillar of the neighbourhood",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Activity {
     Resting,
     Idle,
@@ -167,6 +39,8 @@ pub enum Activity {
     Fleeing,
     GoingHome,
     Answering,
+    Working,
+    Fighting,
 }
 
 impl Activity {
@@ -180,30 +54,12 @@ impl Activity {
             Activity::Fleeing => "fleeing",
             Activity::GoingHome => "heading home",
             Activity::Answering => "answering a call",
+            Activity::Working => "on a task",
+            Activity::Fighting => "fighting",
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Personality {
-    pub boldness: f32,
-    pub sociability: f32,
-    pub greed: f32,
-    pub patience: f32,
-}
-
-impl Personality {
-    pub fn describe(&self) -> &'static str {
-        let t = [(self.boldness, "bold"), (self.sociability, "friendly"), (self.greed, "greedy"), (self.patience, "patient")];
-        let mut best = t[0];
-        for x in t {
-            if x.0 > best.0 {
-                best = x;
-            }
-        }
-        best.1
-    }
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CrewAnimal {
@@ -211,7 +67,9 @@ pub struct CrewAnimal {
     pub species: usize,
     pub name: String,
     pub home: Vec2,
-    pub personality: Personality,
+    pub profile: Profile,
+    pub squad: Option<u32>,
+    pub health: f32,
     pub hunger: f32,
     pub activity: Activity,
     pub target: Option<Vec2>,
@@ -219,11 +77,9 @@ pub struct CrewAnimal {
     last_spot: Option<usize>,
     timer: u32,
     stuck: u32,
+    best: f32,
     path: Vec<Vec2>,
     pub airborne: bool,
-    pub met: bool,
-    pub trust: f32,
-    pub last_contact_day: u32,
     pub meals: BTreeMap<DietItem, u32>,
 }
 
@@ -246,13 +102,14 @@ impl CrewAnimal {
     pub(crate) fn clear_path(&mut self) {
         self.path.clear();
     }
+    pub(crate) fn head_straight(&mut self, target: Vec2) {
+        if self.path.last() != Some(&target) {
+            self.path = vec![target];
+            self.best = f32::MAX;
+        }
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Promise {
-    pub who: EntityId,
-    pub due_day: u32,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spot {
@@ -264,28 +121,13 @@ pub struct Spot {
 pub struct CrewState {
     pub animals: Vec<CrewAnimal>,
     pub spots: Vec<Spot>,
-    pub cred: f32,
-    pub carried: Option<(FoodKind, u8)>,
-    pub promises: Vec<Promise>,
     pub region: String,
-    pub first_contact_day: u32,
-    rng: Rng,
-    scanned: usize,
+    pub(crate) rng: Rng,
 }
 
 impl Default for CrewState {
     fn default() -> Self {
-        CrewState {
-            animals: Vec::new(),
-            spots: Vec::new(),
-            cred: 0.0,
-            carried: None,
-            promises: Vec::new(),
-            region: String::new(),
-            first_contact_day: 0,
-            rng: Rng::new(0),
-            scanned: 0,
-        }
+        CrewState { animals: Vec::new(), spots: Vec::new(), region: String::new(), rng: Rng::new(0) }
     }
 }
 
@@ -301,9 +143,10 @@ impl StateHash for CrewState {
             h.write_u64(a.species as u64);
             h.write_bytes(a.name.as_bytes());
             hv(h, a.home);
-            for v in [a.personality.boldness, a.personality.sociability, a.personality.greed, a.personality.patience, a.hunger, a.trust] {
-                h.write_f32(v);
-            }
+            a.profile.hash_into(h);
+            h.write_u32(a.squad.unwrap_or(u32::MAX));
+            h.write_f32(a.health);
+            h.write_f32(a.hunger);
             h.write_u8(a.activity as u8);
             match a.target {
                 Some(t) => {
@@ -316,37 +159,16 @@ impl StateHash for CrewState {
             h.write_u64(a.last_spot.map_or(u64::MAX, |s| s as u64));
             h.write_u32(a.timer);
             h.write_u32(a.stuck);
+            h.write_f32(a.best);
             h.write_u64(a.path.len() as u64);
             for w in &a.path {
                 hv(h, *w);
             }
             h.write_u8(a.airborne as u8);
-            h.write_u8(a.met as u8);
-            h.write_u32(a.last_contact_day);
-            h.write_u64(a.meals.len() as u64);
-            for (k, n) in &a.meals {
-                h.write_u8(*k as u8);
-                h.write_u32(*n);
-            }
         }
         h.write_u64(self.spots.len() as u64);
-        h.write_f32(self.cred);
-        match self.carried {
-            Some((k, n)) => {
-                h.write_u8(1);
-                h.write_u8(k as u8);
-                h.write_u8(n);
-            }
-            None => h.write_u8(0),
-        }
-        h.write_u64(self.promises.len() as u64);
-        for p in &self.promises {
-            p.who.hash_into(h);
-            h.write_u32(p.due_day);
-        }
         h.write_bytes(self.region.as_bytes());
         self.rng.hash_into(h);
-        h.write_u64(self.scanned as u64);
     }
 }
 
@@ -387,7 +209,12 @@ pub(crate) fn walkable_near(map: &MapData, p: Vec2) -> Vec2 {
     map.spawn
 }
 
-fn shelter_points(map: &MapData, s: Shelter) -> Vec<Vec2> {
+pub fn public_near(grid: &sim::humans::grid::WalkGrid, p: Vec2, max_r: f32) -> Option<Vec2> {
+    let rings = (0..=(max_r * 2.0) as u32).flat_map(|s| (0..16).map(move |k| (s as f32 * 0.5, k as f32 / 16.0 * std::f32::consts::TAU)));
+    rings.map(|(r, a)| Vec2::new(p.x + a.cos() * r, p.y + a.sin() * r)).find(|q| grid.walkable(*q) && grid.domain_at(*q) == 0)
+}
+
+pub(crate) fn shelter_points(map: &MapData, s: Shelter) -> Vec<Vec2> {
     let props = |k: PropKind| map.props.iter().filter(move |p| p.kind == k).map(|p| p.pos).collect::<Vec<_>>();
     let buildings = |f: &dyn Fn(BuildingKind) -> bool| {
         map.buildings.iter().filter(|b| f(b.kind)).flat_map(|b| b.footprint.iter().copied()).collect::<Vec<_>>()
@@ -483,87 +310,24 @@ fn forage_spots(map: &MapData) -> Vec<Spot> {
     v
 }
 
-fn random_walkable(map: &MapData, rng: &mut Rng) -> Vec2 {
-    for _ in 0..60 {
-        let p = Vec2::new(rng.unit_f32() * map.width, rng.unit_f32() * map.height);
-        if !map.is_blocked(p) {
-            return p;
-        }
-    }
-    map.spawn
-}
 
 impl CrewState {
-    pub fn populate(map: &MapData, seed: u64, shared: &mut Shared) -> CrewState {
-        let db = sim::species::species_db();
-        let region = resolve_region(map, db, shared.species);
-        let mut rng = Rng::new(seed ^ 0xC8E1_5EED_0000_0001);
-        let spots = forage_spots(map);
-        let mut animals = Vec::new();
-        for (si, def) in db.species.iter().enumerate().filter(|(_, d)| d.lives_in(&region)) {
-            for _ in 0..PER_SPECIES {
-                let mut cands: Vec<Vec2> = Vec::new();
-                for s in &def.shelters {
-                    cands.extend(shelter_points(map, *s));
-                }
-                let home = if cands.is_empty() {
-                    random_walkable(map, &mut rng)
-                } else {
-                    walkable_near(map, cands[rng.below(cands.len() as u32) as usize])
-                };
-                let id = shared.ids.alloc();
-                let name = NAMES[rng.below(NAMES.len() as u32) as usize].to_string();
-                let personality = Personality {
-                    boldness: rng.unit_f32(),
-                    sociability: rng.unit_f32(),
-                    greed: rng.unit_f32(),
-                    patience: rng.unit_f32(),
-                };
-                let hunger = rng.unit_f32() * 0.4;
-                shared.bodies.insert(id, Body::at(home, Vec2::new(0.0, 1.0)));
-                if def.kind != Kind::Bird {
-                    let world = shared.movers.world.clone();
-                    if let Ok(mut d) = sim::motion::Driver::one(world, &def.id, &name, id.0 as u64, home) {
-                        d.quiet = true;
-                        shared.movers.drivers.insert(id, d);
-                    } else if let Ok(mut d) = sim::motion::Driver::one(shared.movers.world.clone(), &def.id, &name, id.0 as u64, map.spawn) {
-                        d.quiet = true;
-                        shared.movers.drivers.insert(id, d);
-                        let _ = shared.movers.place(id, home);
-                    }
-                    shared.movers.park(id);
-                }
-                animals.push(CrewAnimal {
-                    id,
-                    species: si,
-                    name,
-                    home,
-                    personality,
-                    hunger,
-                    activity: Activity::Resting,
-                    target: None,
-                    eat_item: None,
-                    last_spot: None,
-                    timer: 0,
-                    stuck: 0,
-                    path: Vec::new(),
-                    airborne: false,
-                    met: false,
-                    trust: 0.0,
-                    last_contact_day: shared.clock.day,
-                    meals: BTreeMap::new(),
-                });
-            }
+    pub fn new(map: &MapData, seed: u64, species: sim::species::Species) -> CrewState {
+        CrewState {
+            animals: Vec::new(),
+            spots: forage_spots(map),
+            region: resolve_region(map, sim::species::species_db(), species),
+            rng: Rng::new(seed ^ 0xC8E1_5EED_0000_0001),
         }
-        CrewState { animals, spots, cred: 0.0, carried: None, promises: Vec::new(), region, first_contact_day: crate::pacing::Pacing::bundled().first_contact_day, rng, scanned: 0 }
     }
+
+    pub fn animal_mut(&mut self, id: EntityId) -> Option<&mut CrewAnimal> {
+        self.animals.iter_mut().find(|a| a.id == id)
+    }
+
 
     pub fn animal(&self, id: EntityId) -> Option<&CrewAnimal> {
         self.animals.iter().find(|a| a.id == id)
-    }
-
-    pub fn tier(&self) -> CredTier {
-        CredTier::of(self.cred)
     }
 
     pub fn nearest(&self, shared: &sim::Shared, pos: Vec2, within: f32) -> Option<&CrewAnimal> {
@@ -575,248 +339,6 @@ impl CrewState {
             .map(|(a, _)| a)
     }
 
-
-    fn change_trust(shared: &mut Shared, a: &mut CrewAnimal, delta: f32, cause: CrewCause) {
-        let now = (a.trust + delta).clamp(0.0, 1.0);
-        let applied = now - a.trust;
-        a.trust = now;
-        if applied.abs() > 1e-6 {
-            let tick = shared.tick;
-            shared.journal.push(Event { tick, kind: EventKind::TrustChanged { who: a.id, delta: applied, now, cause } });
-        }
-    }
-
-    fn change_cred(shared: &mut Shared, cred: &mut f32, delta: f32, cause: CrewCause) {
-        let now = (*cred + delta).clamp(0.0, MAX_CRED);
-        let applied = now - *cred;
-        *cred = now;
-        if applied.abs() > 1e-6 {
-            let tick = shared.tick;
-            shared.journal.push(Event { tick, kind: EventKind::CredChanged { delta: applied, now, cause } });
-        }
-    }
-
-    fn fail(shared: &mut Shared, why: ShareFailure) {
-        let tick = shared.tick;
-        shared.journal.push(Event { tick, kind: EventKind::ShareFailed { why } });
-    }
-
-    fn scan(&mut self, shared: &mut Shared) {
-        let new: Vec<EventKind> = shared.journal[self.scanned.min(shared.journal.len())..].iter().map(|e| e.kind.clone()).collect();
-        self.scanned = shared.journal.len();
-        for k in new {
-            match k {
-                EventKind::Ate { kind } => self.carried = Some((kind, PORTIONS_PER_MEAL)),
-                EventKind::Captured { .. } => {
-                    Self::change_cred(shared, &mut self.cred, -CAUGHT_CRED, CrewCause::Caught);
-                    for a in self.animals.iter_mut().filter(|a| a.met) {
-                        let d = CAUGHT_TRUST * (1.5 - a.personality.boldness);
-                        Self::change_trust(shared, a, -d, CrewCause::Caught);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn meet(&mut self, shared: &mut Shared) {
-        if shared.clock.day < self.first_contact_day {
-            return;
-        }
-        let Some(player) = shared.bodies.get(&shared.player).map(|b| b.pos) else { return };
-        let hour = shared.clock.hour();
-        let day = shared.clock.day;
-        let cred = self.cred;
-        for a in &mut self.animals {
-            let Some(b) = shared.bodies.get(&a.id) else { continue };
-            let d = dist(b.pos, player);
-            let awake = a.is_awake(hour);
-            if !a.met && ((awake && d <= MEET_M) || d <= STIR_M) {
-                a.met = true;
-                a.trust = (0.05 + 0.10 * a.personality.sociability + 0.10 * cred / MAX_CRED).clamp(0.0, 1.0);
-                a.last_contact_day = day;
-                let tick = shared.tick;
-                shared.journal.push(Event { tick, kind: EventKind::CrewMet { who: a.id } });
-            }
-            if a.met && awake && d <= CONTACT_M {
-                a.last_contact_day = day;
-            }
-        }
-    }
-
-    fn reachable(&self, shared: &sim::Shared) -> Option<usize> {
-        let p = shared.bodies.get(&shared.player)?.pos;
-        self.animals
-            .iter()
-            .enumerate()
-            .filter_map(|(i, a)| shared.bodies.get(&a.id).map(|b| (i, dist(b.pos, p))))
-            .filter(|(_, d)| *d <= SHARE_REACH_M)
-            .min_by(|x, y| x.1.total_cmp(&y.1))
-            .map(|(i, _)| i)
-    }
-
-    pub fn share(&mut self, shared: &mut Shared) {
-        self.scan(shared);
-        self.meet(shared);
-        let Some(i) = self.reachable(shared) else { return Self::fail(shared, ShareFailure::NobodyNear) };
-        let hour = shared.clock.hour();
-        let day = shared.clock.day;
-        let a = &mut self.animals[i];
-        if !a.is_awake(hour) {
-            return Self::fail(shared, ShareFailure::Asleep);
-        }
-        let Some((kind, left)) = self.carried.filter(|(_, n)| *n > 0) else {
-            return Self::fail(shared, ShareFailure::NothingToShare);
-        };
-        let diet = &a.def().diet;
-        let Some(pos) = diet.iter().position(|d| kind.items().contains(d)) else {
-            return Self::fail(shared, ShareFailure::WrongFood);
-        };
-        if a.hunger < MIN_HUNGER_TO_ACCEPT {
-            return Self::fail(shared, ShareFailure::NotHungry);
-        }
-        let item = diet[pos];
-        self.carried = Some((kind, left - 1));
-        let helped = a.hunger >= HELP_HUNGER;
-        a.hunger = (a.hunger - SHARE_FILL).max(0.0);
-        *a.meals.entry(item).or_insert(0) += 1;
-        a.last_contact_day = day;
-        let liked = if pos < 2 { 1.25 } else { 1.0 };
-        let (base_t, base_c, cause) =
-            if helped { (HELP_TRUST, HELP_CRED, CrewCause::Helped) } else { (SHARE_TRUST, SHARE_CRED, CrewCause::Shared) };
-        let gain = base_t * liked * (0.6 + 0.8 * a.personality.sociability) * (1.0 - 0.5 * a.trust);
-        Self::change_trust(shared, a, gain, cause);
-        let cred_gain = base_c * (1.0 - self.cred / (2.0 * MAX_CRED));
-        Self::change_cred(shared, &mut self.cred, cred_gain, cause);
-        let who = a.id;
-        if let Some(k) = self.promises.iter().position(|p| p.who == who) {
-            self.promises.remove(k);
-            let a = &mut self.animals[i];
-            Self::change_trust(shared, a, KEPT_TRUST * (1.0 - 0.5 * a.trust), CrewCause::KeptPromise);
-            Self::change_cred(shared, &mut self.cred, KEPT_CRED, CrewCause::KeptPromise);
-        }
-    }
-
-    pub fn promise(&mut self, shared: &mut Shared) {
-        self.scan(shared);
-        self.meet(shared);
-        let Some(i) = self.reachable(shared) else { return Self::fail(shared, ShareFailure::NobodyNear) };
-        let a = &self.animals[i];
-        if !a.is_awake(shared.clock.hour()) {
-            return Self::fail(shared, ShareFailure::Asleep);
-        }
-        if self.promises.iter().any(|p| p.who == a.id) {
-            return Self::fail(shared, ShareFailure::AlreadyPromised);
-        }
-        let due_day = shared.clock.day + PROMISE_DAYS;
-        self.promises.push(Promise { who: a.id, due_day });
-        let tick = shared.tick;
-        shared.journal.push(Event { tick, kind: EventKind::PromiseMade { who: a.id, due_day } });
-    }
-
-    pub fn help(&mut self, shared: &mut Shared, who: EntityId, magnitude: f32) -> Result<(), CrewError> {
-        if !(magnitude > 0.0 && magnitude <= 3.0) {
-            return Err(CrewError::InvalidSplit(format!("help magnitude must be in (0, 3], got {magnitude}")));
-        }
-        let day = shared.clock.day;
-        let i = self.animals.iter().position(|a| a.id == who).ok_or(CrewError::UnknownAnimal(who))?;
-        if !self.animals[i].met {
-            return Err(CrewError::NotMet(who));
-        }
-        let a = &mut self.animals[i];
-        a.last_contact_day = day;
-        Self::change_trust(shared, a, HELP_TRUST * magnitude * (1.0 - 0.5 * a.trust), CrewCause::Helped);
-        Self::change_cred(shared, &mut self.cred, HELP_CRED * magnitude, CrewCause::Helped);
-        Ok(())
-    }
-
-    pub fn scheme_result(&mut self, shared: &mut Shared, who: EntityId, trust: f32, cred: f32, cause: CrewCause) -> Result<(), CrewError> {
-        if !(trust.is_finite() && cred.is_finite()) {
-            return Err(CrewError::InvalidSplit("scheme result must be finite".to_string()));
-        }
-        let i = self.animals.iter().position(|a| a.id == who).ok_or(CrewError::UnknownAnimal(who))?;
-        Self::change_trust(shared, &mut self.animals[i], trust, cause);
-        if cred != 0.0 {
-            Self::change_cred(shared, &mut self.cred, cred, cause);
-        }
-        Ok(())
-    }
-
-    pub fn split_loot(&mut self, shared: &mut Shared, loot: f32, parts: &[(EntityId, f32, f32)]) -> Result<(), CrewError> {
-        let bad = |m: &str| Err(CrewError::InvalidSplit(m.to_string()));
-        if !(loot.is_finite() && loot > 0.0) {
-            return bad("loot must be positive");
-        }
-        if parts.is_empty() {
-            return bad("no one to split with");
-        }
-        let mut total_c = 0.0;
-        let mut total_r = 0.0;
-        for (k, (id, c, r)) in parts.iter().enumerate() {
-            if !(c.is_finite() && *c >= 0.0 && r.is_finite() && *r >= 0.0) {
-                return bad("contributions and amounts must be finite and not negative");
-            }
-            if parts[..k].iter().any(|p| p.0 == *id) {
-                return bad("an animal appears twice");
-            }
-            let a = self.animal(*id).ok_or(CrewError::UnknownAnimal(*id))?;
-            if !a.met {
-                return Err(CrewError::NotMet(*id));
-            }
-            total_c += c;
-            total_r += r;
-        }
-        if total_c <= 0.0 {
-            return bad("nobody contributed");
-        }
-        if total_r > loot * 1.0001 {
-            return bad("more handed out than there is loot");
-        }
-        let mut bad_n = 0;
-        for (id, c, r) in parts {
-            let fair = loot * c / total_c;
-            let ratio = if fair <= f32::EPSILON { 1.0 } else { r / fair };
-            let i = self.animals.iter().position(|a| a.id == *id).expect("validated above");
-            let a = &mut self.animals[i];
-            if ratio < FAIR_RATIO {
-                bad_n += 1;
-                let loss = (FAIR_RATIO - ratio) * 0.5 * (0.5 + a.personality.greed);
-                Self::change_trust(shared, a, -loss, CrewCause::BadSplit);
-            } else if ratio >= 0.95 {
-                Self::change_trust(shared, a, FAIR_SPLIT_TRUST, CrewCause::FairSplit);
-            }
-        }
-        if bad_n > 0 {
-            Self::change_cred(shared, &mut self.cred, -(2.0 * bad_n as f32).min(8.0), CrewCause::BadSplit);
-        } else {
-            Self::change_cred(shared, &mut self.cred, 2.0, CrewCause::FairSplit);
-        }
-        Ok(())
-    }
-
-    fn lapses(&mut self, shared: &mut Shared) {
-        let day = shared.clock.day;
-        let mut k = 0;
-        while k < self.promises.len() {
-            if day > self.promises[k].due_day {
-                let p = self.promises.remove(k);
-                if let Some(a) = self.animals.iter_mut().find(|a| a.id == p.who) {
-                    Self::change_trust(shared, a, -BROKEN_TRUST, CrewCause::BrokenPromise);
-                    Self::change_cred(shared, &mut self.cred, -BROKEN_CRED, CrewCause::BrokenPromise);
-                }
-            } else {
-                k += 1;
-            }
-        }
-        for a in self.animals.iter_mut().filter(|a| a.met && a.trust >= ABANDON_MIN_TRUST) {
-            let tolerance = 2.0 + 3.0 * a.personality.patience;
-            if day.saturating_sub(a.last_contact_day) as f32 > tolerance {
-                a.last_contact_day = day;
-                Self::change_trust(shared, a, -ABANDON_TRUST, CrewCause::Abandoned);
-                Self::change_cred(shared, &mut self.cred, -ABANDON_CRED, CrewCause::Abandoned);
-            }
-        }
-    }
 }
 
 
@@ -900,9 +422,10 @@ pub(crate) enum Walk {
     Unreachable,
 }
 
-pub(crate) fn walk(a: &mut CrewAnimal, map: &MapData, movers: &mut crate::world::Movers, target: Vec2, run: bool, pos: &mut Vec2, heading: &mut Vec2) -> Walk {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn walk(a: &mut CrewAnimal, map: &MapData, grid: &WalkGrid, movers: &mut crate::world::Movers, target: Vec2, run: bool, pos: &mut Vec2, heading: &mut Vec2) -> Walk {
     if movers.drivers.contains_key(&a.id) {
-        return walk_body(a, map, movers, target, run, *pos);
+        return walk_body(a, grid, movers, target, run, *pos);
     }
     let def = a.def();
     let far = dist(*pos, target);
@@ -954,7 +477,7 @@ pub(crate) fn walk(a: &mut CrewAnimal, map: &MapData, movers: &mut crate::world:
     }
 }
 
-fn walk_body(a: &mut CrewAnimal, map: &MapData, movers: &mut crate::world::Movers, target: Vec2, run: bool, pos: Vec2) -> Walk {
+fn walk_body(a: &mut CrewAnimal, grid: &WalkGrid, movers: &mut crate::world::Movers, target: Vec2, run: bool, pos: Vec2) -> Walk {
     a.airborne = false;
     if movers.is_parked(a.id) {
         let _ = movers.place(a.id, pos);
@@ -965,14 +488,9 @@ fn walk_body(a: &mut CrewAnimal, map: &MapData, movers: &mut crate::world::Mover
         return Walk::Arrived;
     }
     if a.path.last() != Some(&target) {
-        match sim::humans::nav::find_path(map, pos, target) {
-            Some(p) => a.path = p,
-            None if movers.drivers.get(&a.id).is_some_and(|d| d.body.pos.z > 0.3) => a.path = vec![target],
-            None => {
-                a.path.clear();
-                return Walk::Unreachable;
-            }
-        }
+        a.best = f32::MAX;
+        a.path = grid.find_path(pos, target, PATH_MARGIN_M, PATH_NODES).filter(|p| !p.is_empty()).unwrap_or_default();
+        a.path.push(target);
     }
     while a.path.len() > 1 && dist(pos, a.path[0]) <= ARRIVE_M {
         a.path.remove(0);
@@ -980,16 +498,16 @@ fn walk_body(a: &mut CrewAnimal, map: &MapData, movers: &mut crate::world::Mover
     let goal = a.path[0];
     let input = movers.drivers.get(&a.id).map(|d| crate::world::Movers::toward(d, goal, run, false)).unwrap_or_default();
     movers.steer(a.id, input);
-    let moving = movers.drivers.get(&a.id).map_or(0.0, |d| d.speed) > 0.05;
-    if moving {
+    let left = dist(pos, target);
+    if left < a.best - 0.5 {
+        a.best = left;
         a.stuck = 0;
-    } else {
-        a.stuck += 1;
-        if a.stuck == 60 {
-            a.path.clear();
-        }
-        if a.stuck >= 120 {
-            a.stuck = 0;
+    }
+    a.stuck += 1;
+    if a.stuck >= STUCK_TICKS {
+        a.stuck = 0;
+        let hop = if dist(pos, target) <= HOP_M { target } else { goal };
+        if movers.place(a.id, hop).is_err() {
             let _ = movers.place(a.id, goal);
         }
     }
@@ -997,6 +515,10 @@ fn walk_body(a: &mut CrewAnimal, map: &MapData, movers: &mut crate::world::Mover
 }
 
 const ARRIVE_M: f32 = 0.4;
+const STUCK_TICKS: u32 = 160;
+const HOP_M: f32 = 25.0;
+const PATH_MARGIN_M: f32 = 60.0;
+const PATH_NODES: usize = 60_000;
 
 fn step_animal(
     a: &mut CrewAnimal,
@@ -1032,7 +554,7 @@ fn step_animal(
             a.activity = Activity::GoingHome;
             a.target = Some(a.home);
             let home = a.home;
-            if let Walk::Unreachable = walk(a, map, &mut shared.movers, home, false, &mut pos, &mut heading) {
+            if let Walk::Unreachable = walk(a, map, &humans.plan.grid, &mut shared.movers, home, false, &mut pos, &mut heading) {
                 a.home = pos;
             }
         } else {
@@ -1044,7 +566,7 @@ fn step_animal(
             }
         }
     } else {
-        let scared = threatened(def, a.personality.boldness, pos, shared, humans);
+        let scared = threatened(def, a.profile.attr(Attr::Nerve), pos, shared, humans);
         if scared && a.activity != Activity::Fleeing {
             a.activity = Activity::Fleeing;
             a.timer = 0;
@@ -1054,14 +576,14 @@ fn step_animal(
             Activity::Fleeing => {
                 a.timer = if scared { 0 } else { a.timer + 1 };
                 let home = a.home;
-                if let Walk::Unreachable = walk(a, map, &mut shared.movers, home, true, &mut pos, &mut heading) {
+                if let Walk::Unreachable = walk(a, map, &humans.plan.grid, &mut shared.movers, home, true, &mut pos, &mut heading) {
                     a.home = pos;
                 }
                 if a.timer >= FLEE_QUIET_TICKS {
                     calm(a, 20);
                 }
             }
-            Activity::Answering => calm(a, 20),
+            Activity::Answering | Activity::Working | Activity::Fighting => calm(a, 20),
             Activity::Resting | Activity::GoingHome => decide(a, spots, map, rng, pos),
             Activity::Idle => {
                 if a.timer == 0 {
@@ -1072,7 +594,7 @@ fn step_animal(
             }
             Activity::Wandering | Activity::Foraging => match a.target {
                 None => decide(a, spots, map, rng, pos),
-                Some(t) => match walk(a, map, &mut shared.movers, t, false, &mut pos, &mut heading) {
+                Some(t) => match walk(a, map, &humans.plan.grid, &mut shared.movers, t, false, &mut pos, &mut heading) {
                     Walk::Moving => {}
                     Walk::Arrived if a.activity == Activity::Foraging => {
                         a.activity = Activity::Eating;
@@ -1107,54 +629,52 @@ fn finish(a: &CrewAnimal, shared: &mut Shared, pos: Vec2, heading: Vec2) {
 }
 
 impl CrewState {
-    pub fn recruit(&mut self, shared: &mut Shared, species: &str, name: &str, at: Vec2) -> Result<EntityId, String> {
-        let si = sim::species::species_db().species.iter().position(|d| d.id == species).ok_or_else(|| format!("unknown species '{species}'"))?;
-        let def = &sim::species::species_db().species[si];
-        if def.kind == Kind::Bird {
-            return Err(format!("{} cannot join the squad (birds are crew, not squad)", def.name));
-        }
+    pub fn spawn(&mut self, shared: &mut Shared, map: &MapData, species: usize, home: Vec2, squad: Option<u32>) -> EntityId {
+        let def = &sim::species::species_db().species[species];
         let id = shared.ids.alloc();
-        let mut d = sim::motion::Driver::one(shared.movers.world.clone(), &def.id, name, id.0 as u64, at)?;
-        d.quiet = true;
-        shared.movers.drivers.insert(id, d);
-        shared.bodies.insert(id, Body::at(at, Vec2::new(0.0, 1.0)));
+        let first = self.rng.below(NAMES.len() as u32) as usize;
+        let taken = |n: &str| self.animals.iter().any(|a| a.squad == squad && a.name == n);
+        let name = (0..NAMES.len()).map(|k| NAMES[(first + k) % NAMES.len()]).find(|n| !taken(n)).unwrap_or(NAMES[first]).to_string();
+        shared.bodies.insert(id, Body::at(home, Vec2::new(0.0, 1.0)));
+        if def.kind != Kind::Bird {
+            let driver = sim::motion::Driver::one(shared.movers.world.clone(), &def.id, &name, id.0 as u64, home)
+                .or_else(|_| sim::motion::Driver::one(shared.movers.world.clone(), &def.id, &name, id.0 as u64, map.spawn));
+            if let Ok(mut d) = driver {
+                d.quiet = true;
+                shared.movers.drivers.insert(id, d);
+                let _ = shared.movers.place(id, home);
+                shared.movers.park(id);
+            }
+        }
         self.animals.push(CrewAnimal {
             id,
-            species: si,
-            name: name.to_string(),
-            home: at,
-            personality: Personality { boldness: 1.0, sociability: 1.0, greed: 0.2, patience: 1.0 },
-            hunger: 0.1,
-            activity: Activity::Idle,
+            species,
+            name,
+            home,
+            profile: Profile::roll(&mut self.rng),
+            squad,
+            health: 1.0,
+            hunger: self.rng.unit_f32() * 0.4,
+            activity: Activity::Resting,
             target: None,
             eat_item: None,
             last_spot: None,
             timer: 0,
             stuck: 0,
+            best: f32::MAX,
             path: Vec::new(),
             airborne: false,
-            met: true,
-            trust: 1.0,
-            last_contact_day: shared.clock.day,
             meals: BTreeMap::new(),
         });
-        Ok(id)
+        id
     }
 }
 
-pub fn step_crew(state: &mut CrewState, shared: &mut Shared, map: &MapData, humans: &HumansState, calls: &crate::calls::CallsState) {
-    state.scan(shared);
-    if state.animals.is_empty() {
-        return;
+
+pub fn step_crew(state: &mut CrewState, shared: &mut Shared, map: &MapData, humans: &HumansState, ordered: &dyn Fn(EntityId) -> bool) {
+    let CrewState { animals, spots, rng, .. } = state;
+    for a in animals.iter_mut() {
+        step_animal(a, ordered(a.id), spots, rng, shared, map, humans);
     }
-    {
-        let CrewState { animals, spots, rng, .. } = state;
-        for a in animals.iter_mut() {
-            step_animal(a, calls.has_order(a.id), spots, rng, shared, map, humans);
-        }
-    }
-    state.meet(shared);
-    state.lapses(shared);
 }
 
-pub const DAY_TICKS: u32 = TICKS_PER_DAY;

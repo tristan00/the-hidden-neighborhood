@@ -122,7 +122,7 @@ fn hiding_spot(map: &MapData, g: &WalkGrid, chair: Vec2, face: Vec2, near: Vec2)
                 continue;
             }
             let score = dist(p, near) - 3.0 * behind;
-            if best.map_or(true, |b| score < b.0) {
+            if best.is_none_or(|b| score < b.0) {
                 best = Some((score, p));
             }
         }
@@ -434,12 +434,11 @@ impl DevScript {
                             self.eating = false;
                         }
                     } else if h.eating(me) != Some(thing) {
-                        if self.eating && self.t > 1.0 && h.eating(me).is_none() {
-                            if h.events.iter().rev().take(5).any(|(_, e)| matches!(e, PeopleEvent::Refused { animal, .. } if *animal == me)) {
+                        if self.eating && self.t > 1.0 && h.eating(me).is_none()
+                            && h.events.iter().rev().take(5).any(|(_, e)| matches!(e, PeopleEvent::Refused { animal, .. } if *animal == me)) {
                                 self.next(here, "could not reach it");
                                 continue;
                             }
-                        }
                         cmds.push(Command::Eat { thing });
                         self.eating = true;
                         if stage.pots.iter().any(|p| p.0 == thing && p.1 == "front") && !h.events.iter().any(|(_, e)| matches!(e, PeopleEvent::Spotted { animal, .. } if *animal == me)) {
@@ -453,19 +452,19 @@ impl DevScript {
     }
 
     pub fn verdict(&self, w: &DevWorld) -> Verdict {
-        let world = w.sim.world();
+        let world = w.sim().world();
         let h = &world.modules.humans;
         let me = w.player();
-        let mate = w.mate;
+        let mate = w.mate.expect("the dev level has a squad mate");
         let has = |f: &dyn Fn(&PeopleEvent) -> bool| h.events.iter().any(|(_, e)| f(e));
         let spotted = has(&|e| matches!(e, PeopleEvent::Spotted { animal, .. } if *animal == me));
         let chased = has(&|e| matches!(e, PeopleEvent::ChaseStarted { animal, .. } if *animal == me));
         let caught = has(&|e| matches!(e, PeopleEvent::Caught { animal, .. } if *animal == me));
         let mate_chased = has(&|e| matches!(e, PeopleEvent::ChaseStarted { animal, .. } if *animal == mate));
         let mate_caught = has(&|e| matches!(e, PeopleEvent::Caught { animal, .. } if *animal == mate));
-        let order = w.sim.journal().iter().any(|e| matches!(e.kind, EventKind::CallReceived { who, kind: CallKind::Send(Errand::Decoy), outcome: CallOutcome::Heeded, .. } if who == mate));
+        let order = w.sim().journal().iter().any(|e| matches!(e.kind, EventKind::CallReceived { who, kind: CallKind::Send(Errand::Decoy), outcome: CallOutcome::Heeded, .. } if who == mate));
         let seeds = |where_: &str| -> (u32, u32) {
-            let ids: Vec<u32> = w.stage.pots.iter().filter(|p| p.1 == where_).map(|p| p.0).collect();
+            let ids: Vec<u32> = w.stage.iter().flat_map(|s| &s.pots).filter(|p| p.1 == where_).map(|p| p.0).collect();
             let total: u32 = ids.iter().map(|&t| h.plan.things[t as usize].seeds as u32).sum();
             let left: u32 = ids.iter().map(|&t| h.things[t as usize].seeds as u32).sum();
             (total - left, total)

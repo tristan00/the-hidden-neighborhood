@@ -14,7 +14,7 @@ fn archive_tile(reference: &str) -> Option<String> {
     let prefix = reference.get(..2)?;
     if !prefix.bytes().all(|c| c.is_ascii_uppercase()) { return None; }
     let digits: String = reference[2..].chars().take_while(char::is_ascii_digit).collect();
-    if digits.len() < 4 || digits.len() > 10 || digits.len() % 2 != 0 { return None; }
+    if digits.len() < 4 || digits.len() > 10 || !digits.len().is_multiple_of(2) { return None; }
     let half = digits.len() / 2;
     let e: u32 = digits[..2].parse().ok()?;
     let n: u32 = digits[half..half + 2].parse().ok()?;

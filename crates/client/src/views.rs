@@ -65,7 +65,7 @@ pub fn resolve(map: &MapData, name: &str) -> Option<Pose> {
     let mut best: Option<(f32, Pose)> = None;
     let mut offer = |near: Vec2, pose: Pose| {
         let d = dist(near, spawn);
-        if best.map_or(true, |(b, _)| d < b) {
+        if best.is_none_or(|(b, _)| d < b) {
             best = Some((d, pose));
         }
     };
@@ -152,7 +152,6 @@ pub fn resolve(map: &MapData, name: &str) -> Option<Pose> {
                 }
             }
         }
-        // Facing a lettered shopfront from the pavement, a few metres out.
         "shop" => {
             for bi in 0..map.buildings.len() {
                 for u in crate::world_mesh::shop_units(map, bi) {

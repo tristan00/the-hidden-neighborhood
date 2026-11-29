@@ -98,7 +98,6 @@ pub struct Capture {
     pub pet_catch_range_m: f32,
     pub vigilance_per_capture: f32,
     pub vigilance_max: f32,
-    pub trust_loss_per_day: f32,
     pub unsafe_found_permille_per_hour: u32,
     pub unsafe_rest_factor: f32,
     pub den_reach_m: f32,
@@ -106,7 +105,6 @@ pub struct Capture {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tuning {
-    pub season_days: u32,
     pub needs: Needs,
     pub species: Vec<SpeciesRates>,
     pub sources: Sources,
@@ -186,11 +184,7 @@ impl Tuning {
 
     pub fn load(text: &str) -> Result<Tuning, TuningError> {
         let root = ron::parse(text).map_err(TuningError::Parse)?;
-        let r = Sect::new(&root, "Tuning", &["season_days", "needs", "species", "sources", "health", "capture"])?;
-        let season_days = r.whole("season_days")?;
-        if season_days == 0 {
-            return bad("Tuning.season_days: must be at least 1".into());
-        }
+        let r = Sect::new(&root, "Tuning", &["needs", "species", "sources", "health", "capture"])?;
 
         let n = r.sub(
             "needs",
@@ -321,7 +315,7 @@ impl Tuning {
             "capture",
             &[
                 "days_min", "days_max", "health_after", "need_cap", "ailments_min", "ailments_max",
-                "pet_catch_range_m", "vigilance_per_capture", "vigilance_max", "trust_loss_per_day",
+                "pet_catch_range_m", "vigilance_per_capture", "vigilance_max",
                 "unsafe_found_permille_per_hour", "unsafe_rest_factor", "den_reach_m",
             ],
         )?;
@@ -335,7 +329,6 @@ impl Tuning {
             pet_catch_range_m: c.pos("pet_catch_range_m")?,
             vigilance_per_capture: c.nonneg("vigilance_per_capture")?,
             vigilance_max: c.nonneg("vigilance_max")?,
-            trust_loss_per_day: c.nonneg("trust_loss_per_day")?,
             unsafe_found_permille_per_hour: c.whole("unsafe_found_permille_per_hour")?,
             unsafe_rest_factor: c.frac("unsafe_rest_factor")?,
             den_reach_m: c.pos("den_reach_m")?,
@@ -358,7 +351,7 @@ impl Tuning {
         if capture.need_cap <= 0.0 {
             return bad("capture.need_cap: must be > 0".into());
         }
-        Ok(Tuning { season_days, needs, species, sources, health, capture })
+        Ok(Tuning { needs, species, sources, health, capture })
     }
 
     pub fn rates(&self, species: Species) -> &SpeciesRates {

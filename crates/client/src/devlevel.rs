@@ -9,6 +9,7 @@ use sim::humans::{PeopleEvent, Reaction};
 use sim::map::{MapData, Vec2};
 use sim::species::Species;
 use sim::{EntityId, Gait, SimConfig};
+use mechanics::game::{Game, GameSpec};
 use mechanics::{Command, Play};
 
 use crate::drive::{Driver, Input, TICK};
@@ -28,11 +29,13 @@ pub struct Stage {
 
 #[derive(bevy::prelude::Resource)]
 pub struct DevWorld {
-    pub sim: Play,
-    pub stage: Stage,
-    pub mate: EntityId,
+    pub game: Game,
+    pub stage: Option<Stage>,
+    pub mate: Option<EntityId>,
     pub script: Option<DevScript>,
     pub pending: Vec<Command>,
+    pub playing: bool,
+    pub waiting: bool,
     sub: u32,
     held: Input,
     jumped: bool,
@@ -65,20 +68,24 @@ pub fn move_of(i: &Input) -> Option<Command> {
 }
 
 impl DevWorld {
-    pub fn new(sim: Play, stage: Stage, mate: EntityId, script: Option<DevScript>) -> DevWorld {
-        DevWorld { sim, stage, mate, script, pending: Vec::new(), sub: 0, held: Input::default(), jumped: false, clock: 0.0, log: Vec::new(), fresh: 0, seen_events: 0, seen_journal: 0, show_sight: false }
+    pub fn new(game: Game, stage: Option<Stage>, mate: Option<EntityId>, script: Option<DevScript>) -> DevWorld {
+        DevWorld { game, stage, mate, script, pending: Vec::new(), playing: false, waiting: false, sub: 0, held: Input::default(), jumped: false, clock: 0.0, log: Vec::new(), fresh: 0, seen_events: 0, seen_journal: 0, show_sight: false }
+    }
+
+    pub fn sim(&self) -> &Play {
+        self.game.play()
     }
 
     pub fn player(&self) -> EntityId {
-        self.sim.world().shared.player
+        self.sim().world().shared.player
     }
 
     pub fn player_driver(&self) -> &sim::motion::Driver {
-        &self.sim.world().shared.movers.drivers[&self.player()]
+        &self.sim().world().shared.movers.drivers[&self.player()]
     }
 
     pub fn pos_of(&self, id: EntityId) -> Vec2 {
-        self.sim.world().shared.bodies.get(&id).map_or(Vec2::new(0.0, 0.0), |b| b.pos)
+        self.sim().world().shared.bodies.get(&id).map_or(Vec2::new(0.0, 0.0), |b| b.pos)
     }
 
     pub fn tick(&mut self, d: &mut Driver, typed: Input) {
@@ -90,15 +97,19 @@ impl DevWorld {
             return;
         }
         self.sub = 0;
+        let idle = move_of(&typed).is_none() && !self.jumped && self.pending.is_empty() && !self.waiting;
+        if self.playing && (self.game.paused || (idle && self.game.frozen())) {
+            return;
+        }
         self.step_sim();
         d.0 = self.player_driver().clone();
     }
 
     pub fn step_sim(&mut self) {
         let mut input = Input { jump: std::mem::take(&mut self.jumped), ..self.held };
-        if let Some(s) = self.script.as_mut() {
+        if let (Some(s), Some(stage), Some(mate)) = (self.script.as_mut(), &self.stage, self.mate) {
             if !s.finished() {
-                let (i, cmds) = s.step(&self.sim, &self.stage, self.mate, TICK * SUB as f32);
+                let (i, cmds) = s.step(self.game.play(), stage, mate, TICK * SUB as f32);
                 input = i;
                 self.pending.extend(cmds);
             }
@@ -118,7 +129,7 @@ impl DevWorld {
                 now.push(c);
             }
         }
-        if let Err(e) = self.sim.step(&now) {
+        if let Err(e) = self.game.tick_with(&now) {
             self.log.push(format!("refused: {e}"));
         }
         script::drain(self);
@@ -127,21 +138,22 @@ impl DevWorld {
 
     fn journal_lines(&mut self) {
         let label = self.clock_label();
-        let events: Vec<(u64, PeopleEvent)> = self.sim.world().modules.humans.events[self.seen_events..].to_vec();
-        self.seen_events += events.len();
+        let all = &self.sim().world().modules.humans.events;
+        let events: Vec<(u64, PeopleEvent)> = all[self.seen_events.min(all.len())..].to_vec();
+        self.seen_events = all.len();
         for (tick, e) in events {
             if let Some(line) = self.describe(&e) {
                 self.log.push(format!("[{:7.2}s {label}] {line}", tick as f32 / 20.0));
             }
         }
-        let journal = &self.sim.journal();
+        let journal = &self.sim().journal();
         let mut lines = Vec::new();
-        for e in &journal[self.seen_journal..] {
+        for e in &journal[self.seen_journal.min(journal.len())..] {
             match &e.kind {
-                mechanics::EventKind::CallReceived { who, kind, outcome, .. } if *who == self.mate => lines.push(format!("squad mate {} the call to {}", outcome.name(), kind.name())),
-                mechanics::EventKind::CallDone { who, kind, .. } if *who == self.mate => lines.push(format!("squad mate is done ({}) and comes back", kind.name())),
-                mechanics::EventKind::CallDropped { who, kind, why } if *who == self.mate => lines.push(format!("squad mate gave up '{}': {why:?}", kind.name())),
-                mechanics::EventKind::LookoutAlarm { who, distance_m, .. } if *who == self.mate => lines.push(format!("squad mate on watch: someone {distance_m:.0} m away!")),
+                mechanics::EventKind::CallReceived { who, kind, outcome, .. } if Some(*who) == self.mate => lines.push(format!("squad mate {} the call to {}", if *outcome == mechanics::calls::CallOutcome::Heeded { "heeded" } else { "slept through" }, kind.name())),
+                mechanics::EventKind::CallDone { who, kind, .. } if Some(*who) == self.mate => lines.push(format!("squad mate is done ({}) and comes back", kind.name())),
+                mechanics::EventKind::CallDropped { who, kind, why } if Some(*who) == self.mate => lines.push(format!("squad mate gave up '{}': {why:?}", kind.name())),
+                mechanics::EventKind::LookoutAlarm { who, distance_m, .. } if Some(*who) == self.mate => lines.push(format!("squad mate on watch: someone {distance_m:.0} m away!")),
                 mechanics::EventKind::DefenceAdded { household, defence, .. } => lines.push(format!("household {household} put up {}", defence.label())),
                 mechanics::EventKind::CallFailed { why } => lines.push(format!("call failed: {}", why.note())),
                 mechanics::EventKind::CallMade { kind, recipients, .. } => lines.push(format!("call made: {} ({recipients} will hear it)", kind.name())),
@@ -162,7 +174,7 @@ impl DevWorld {
     }
 
     pub fn clock_label(&self) -> String {
-        let h = &self.sim.world().modules.humans;
+        let h = &self.sim().world().modules.humans;
         let s = h.plan.calendar.start_s + h.plan_s() as u32;
         let day = s / 86_400;
         let wd = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][(h.plan.calendar.weekday_after(day) - 1) as usize];
@@ -173,7 +185,7 @@ impl DevWorld {
     fn animal_name(&self, a: EntityId) -> &'static str {
         if a == self.player() {
             "the player"
-        } else if a == self.mate {
+        } else if Some(a) == self.mate {
             "the squad mate"
         } else {
             "an animal"
@@ -181,7 +193,7 @@ impl DevWorld {
     }
 
     pub fn describe(&self, e: &PeopleEvent) -> Option<String> {
-        let h = &self.sim.world().modules.humans;
+        let h = &self.sim().world().modules.humans;
         let who = |id: &EntityId| h.name_of(*id);
         let thing = |t: u32| h.plan.things.get(t as usize).map_or("thing", |x| x.kind.name());
         Some(match e {
@@ -215,17 +227,17 @@ impl DevWorld {
     }
 
     pub fn reachable_thing(&self, p: Vec2) -> Option<u32> {
-        self.sim.world().modules.humans.things_in_reach(p).first().copied()
+        self.sim().world().modules.humans.things_in_reach(p).first().copied()
     }
 
     pub fn decoy_call(&self, map: &MapData, player: Vec2) -> Option<Command> {
-        let h = &self.sim.world().modules.humans;
-        let sh = &self.sim.world().shared;
+        let h = &self.sim().world().modules.humans;
+        let sh = &self.sim().world().shared;
         let r = (0..h.humans.len()).filter(|&r| h.humans[r].presence == sim::humans::Presence::Outside).min_by(|&a, &b| dist(self.pos_of(h.humans[a].id), player).total_cmp(&dist(self.pos_of(h.humans[b].id), player)))?;
         let (eye, _, look) = h.eye(sh, r);
-        let mate = self.pos_of(self.mate);
-        let lure = script::lure_point(map, &self.sim, eye, look, player, mate)?;
-        Some(call(CallKind::Send(Errand::Decoy), self.mate, lure))
+        let mate = self.mate?;
+        let lure = script::lure_point(map, self.sim(), eye, look, player, self.pos_of(mate))?;
+        Some(call(CallKind::Send(Errand::Decoy), mate, lure))
     }
 
     pub fn finished(&self) -> bool {
@@ -234,7 +246,7 @@ impl DevWorld {
 }
 
 pub fn call(kind: CallKind, who: EntityId, at: Vec2) -> Command {
-    Command::Call { kind, who: Some(who), x_dm: (at.x * 10.0).round() as i32, y_dm: (at.y * 10.0).round() as i32, relay: false }
+    Command::Call { kind, who: Some(who), x_dm: (at.x * 10.0).round() as i32, y_dm: (at.y * 10.0).round() as i32 }
 }
 
 pub struct Built {
@@ -275,7 +287,7 @@ pub fn build(settings: &Settings) -> Result<Built, String> {
     let mut sim = Play::new(SimConfig { seed: settings.seed, species }, map.clone(), g.plan.clone()).map_err(|e| e.to_string())?;
     let side = Vec2::new(-f.y, f.x);
     let mate_at = [0.9_f32, -0.9, 1.6, -1.6].iter().map(|k| Vec2::new(start.x + side.x * k, start.y + side.y * k)).find(|p| g.plan.grid.walkable(*p)).unwrap_or(start);
-    let mate = sim.recruit_squad_mate(SPECIES, "squad mate", mate_at).map_err(|e| e.to_string())?;
+    let mate = sim.recruit_squad_mate(SPECIES, mate_at).map_err(|e| e.to_string())?;
     let script = match settings.script.as_deref() {
         Some(name) => Some(DevScript::build(name, &map, &sim, &stage)?),
         None => None,
@@ -283,7 +295,8 @@ pub fn build(settings: &Settings) -> Result<Built, String> {
     let people = &sim.world().modules.humans;
     report.push(format!("people: {} in {} households, {} pets, {} cars; player starts at {:.1},{:.1}; squad mate at {:.1},{:.1}; gardener's chair at {:.1},{:.1}", people.humans.len(), people.households.len(), people.pets.len(), people.cars.len(), start.x, start.y, mate_at.x, mate_at.y, c.x, c.y));
     let player = Driver(sim.world().shared.movers.drivers[&sim.world().shared.player].clone());
-    let world = DevWorld::new(sim, stage, mate, script);
+    let spec = GameSpec { place: place::PlaceSpec::LatLon { lat, lon }, size_m: size, seed: settings.seed, species, residents: settings.residents_cap };
+    let world = DevWorld::new(Game::of(spec, sim)?, Some(stage), Some(mate), script);
     Ok(Built { map, world, player, report })
 }
 
@@ -305,12 +318,13 @@ pub fn run(mut settings: Settings) -> ExitCode {
     if settings.headless {
         return run_headless(built, settings.quit_after.unwrap_or(240.0));
     }
-    settings.at = Some((built.world.stage.start.x, built.world.stage.start.y));
-    let h = &built.world.sim.world().modules.humans;
-    let c = built.world.stage.chair.map(|c| h.plan.things[c as usize].pos).unwrap_or(built.world.stage.start);
-    let s = built.world.stage.start;
+    let stage = built.world.stage.clone().expect("the dev level has a stage");
+    let s = stage.start;
+    settings.at = Some((s.x, s.y));
+    let h = &built.world.sim().world().modules.humans;
+    let c = stage.chair.map(|c| h.plan.things[c as usize].pos).unwrap_or(s);
     settings.heading = (90.0_f32 - (c.y - s.y).atan2(c.x - s.x).to_degrees()).rem_euclid(360.0);
-    settings.hour = Some(built.world.sim.world().shared.clock.hour_f32());
+    settings.hour = Some(built.world.sim().world().shared.clock.hour_f32());
     view::run_window(built, settings)
 }
 
@@ -321,20 +335,21 @@ pub fn run_headless(mut b: Built, max_s: f32) -> ExitCode {
     while b.world.clock < max_s {
         b.world.tick(&mut b.player, Input::default());
         steps += 1;
-        if trace && steps % 15 == 0 {
+        if trace && steps.is_multiple_of(15) {
             let w = &b.world;
-            let h = &w.sim.world().modules.humans;
+            let mate = w.mate.expect("the dev level has a squad mate");
+            let h = &w.sim().world().modules.humans;
             let d = w.player_driver();
             let mut line = format!("trace {:6.2}s player {:.1},{:.1} z{:.2}", w.clock, d.pos().x, d.pos().y, d.body.pos.z);
-            let m = w.pos_of(w.mate);
-            let order = w.sim.modules.calls.order_of(w.mate).map(|o| format!("{} {:?} to {:.1},{:.1}", o.kind.name(), o.phase, o.flee_to.x, o.flee_to.y));
-            let mz = w.sim.world().shared.bodies.get(&w.mate).map_or(0.0, |b| b.z);
+            let m = w.pos_of(mate);
+            let order = w.sim().modules.calls.order_of(mate).map(|o| format!("{} {:?} to {:.1},{:.1}", o.kind.name(), o.phase, o.flee_to.x, o.flee_to.y));
+            let mz = w.sim().world().shared.bodies.get(&mate).map_or(0.0, |b| b.z);
             line.push_str(&format!(" | mate {:.1},{:.1} z{mz:.2} {order:?}", m.x, m.y));
             for p in &h.humans {
                 if p.presence == sim::humans::Presence::Outside {
                     let at = w.pos_of(p.id);
                     let tag = match &p.life.reaction { Reaction::Routine => "routine", Reaction::Look { .. } => "look", Reaction::Investigate { .. } => "investigate", Reaction::Chase { .. } => "chase", Reaction::Shoo { .. } => "shoo", Reaction::Return { .. } => "return" };
-                    line.push_str(&format!(" | {} {:.1},{:.1} {tag} aw {:.2}/{:.2}", h.name_of(p.id), at.x, at.y, p.mind.awareness_of(w.player()), p.mind.awareness_of(w.mate)));
+                    line.push_str(&format!(" | {} {:.1},{:.1} {tag} aw {:.2}/{:.2}", h.name_of(p.id), at.x, at.y, p.mind.awareness_of(w.player()), p.mind.awareness_of(mate)));
                 }
             }
             println!("{line}");
@@ -346,7 +361,7 @@ pub fn run_headless(mut b: Built, max_s: f32) -> ExitCode {
             break;
         }
     }
-    let h = &b.world.sim.world().modules.humans;
+    let h = &b.world.sim().world().modules.humans;
     println!("dev: {:.1} s of the neighbourhood in {:.1} s of computing ({steps} ticks); {} people, {} pets; route replans after blocked movement: {}", b.world.clock, t0.elapsed().as_secs_f64(), h.humans.len(), h.pets.len(), h.route_replans);
     verdict(&b.world)
 }

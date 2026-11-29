@@ -72,27 +72,6 @@ impl Practice {
             _ => return None,
         })
     }
-    pub fn phrase(self) -> &'static str {
-        match self {
-            Practice::AteBin => "eating from bins",
-            Practice::AteDumpster => "eating from dumpsters",
-            Practice::AteTree => "eating from fruit trees",
-            Practice::AteGarden => "foraging in gardens",
-            Practice::AtePetBowl => "eating from pet bowls",
-            Practice::AteTakeaway => "eating dropped takeaway",
-            Practice::Drank => "drinking",
-            Practice::Slept => "sleeping through the day",
-            Practice::Spotted => "being spotted by a person",
-            Practice::NearBin => "lingering by bins",
-            Practice::NearDumpster => "lingering by dumpsters",
-            Practice::NearTree => "lingering under trees",
-            Practice::NearDrain => "lingering by drains",
-            Practice::NearCompost => "lingering by compost",
-            Practice::NearDeck => "lingering by decks",
-            Practice::NearHedge => "lingering in hedges",
-            Practice::NearLamp => "lingering by lamp posts",
-        }
-    }
     fn of_food(kind: FoodKind) -> Practice {
         match kind {
             FoodKind::Bin => Practice::AteBin,
@@ -453,7 +432,7 @@ pub fn step_tricks(state: &mut TricksState, shared: &mut Shared, map: &MapData, 
             EventKind::Drank { .. } => Some(Practice::Drank),
             EventKind::Rested(_) => Some(Practice::Slept),
             EventKind::AlertChanged { to, .. } if to != Alert::Unaware => {
-                let fresh = state.last_spotted.map_or(true, |t| tick >= t + SPOTTED_GAP_TICKS);
+                let fresh = state.last_spotted.is_none_or(|t| tick >= t + SPOTTED_GAP_TICKS);
                 if fresh {
                     state.last_spotted = Some(tick);
                 }
