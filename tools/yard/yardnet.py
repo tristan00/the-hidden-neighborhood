@@ -35,7 +35,7 @@ class Up(nn.Module):
 
 
 class UNet(nn.Module):
-    def __init__(self, n_out=K + len(MARKS), pretrained=False, dec=(256, 160, 96, 64, 40), full=24):
+    def __init__(self, n_out=K + len(MARKS), pretrained=False, dec=(192, 128, 64, 48, 32), full=16):
         super().__init__()
         m = torchvision.models.resnet34(weights="DEFAULT" if pretrained else None)
         w = m.conv1.weight.data
