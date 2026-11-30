@@ -438,7 +438,7 @@ pub fn raw_dir(cache_dir: &Path) -> PathBuf {
 }
 
 pub fn fixture_paths(dir: &Path, (s, w, n, e): (f64, f64, f64, f64)) -> (PathBuf, PathBuf) {
-    let stem = format!("lidar_{s:.5}_{w:.5}_{n:.5}_{e:.5}");
+    let stem = format!("lidar2_{s:.5}_{w:.5}_{n:.5}_{e:.5}");
     (dir.join(format!("{stem}.bin")), dir.join(format!("{stem}.txt")))
 }
 
@@ -607,7 +607,7 @@ pub fn fetch_cached(bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &P
 }
 
 
-pub const FIXTURE_MAX_BYTES: usize = 3_000_000;
+pub const FIXTURE_MAX_BYTES: usize = 12_000_000;
 const MAGIC: &[u8; 8] = b"UL3DEP2\0";
 const TILE_CM: i64 = 256;
 
@@ -1763,7 +1763,9 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
         return None;
     }
     let small = crate::scene::signed_area(footprint).abs() < 40.0;
-    let (shift, mask_cover) = register(g, footprint, 2.5);
+    let still = register(g, footprint, 0.0);
+    let moved = register(g, footprint, 2.5);
+    let (shift, mask_cover) = if still.1 >= 0.7 || moved.1 < still.1 + 0.2 { still } else { moved };
     let fp: Vec<Vec2> = footprint.iter().map(|p| Vec2::new(p.x + shift.x, p.y + shift.y)).collect();
     let cells = g.cells_in(footprint, shift);
     if cells.is_empty() {

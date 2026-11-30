@@ -311,7 +311,7 @@ fn alike(a: &Line, b: &Line) -> bool {
 fn split(cells: Vec<Vec<Vec2>>, l: &Line) -> Vec<Vec<Vec2>> {
     let mut out = Vec::with_capacity(cells.len() + 8);
     for c in cells {
-        let side: Vec<f32> = c.iter().map(|p| l.n.0 * p.x + l.n.1 * p.y - l.d).map(|v| if v.abs() < 0.01 { 0.0 } else { v }).collect();
+        let side: Vec<f32> = c.iter().map(|p| l.n.0 * p.x + l.n.1 * p.y - l.d).map(|v| if v.abs() < 0.06 { 0.0 } else { v }).collect();
         if side.iter().all(|v| *v >= 0.0) || side.iter().all(|v| *v <= 0.0) {
             out.push(c);
             continue;
@@ -343,7 +343,7 @@ fn mid(c: &[Vec2]) -> Vec2 {
 }
 
 fn knot(p: Vec2) -> (i32, i32) {
-    ((p.x * 50.0).round() as i32, (p.y * 50.0).round() as i32)
+    ((p.x * 100.0).round() as i32, (p.y * 100.0).round() as i32)
 }
 
 fn joined(cells: &[Vec<Vec2>]) -> Option<Vec<Vec<Vec2>>> {
@@ -377,7 +377,15 @@ fn joined(cells: &[Vec<Vec2>]) -> Option<Vec<Vec<Vec2>>> {
             rings.push(ring);
         }
     }
-    (!rings.is_empty() && rings.iter().all(|r| r.len() >= 3 && signed_area(r) > 0.0)).then_some(rings)
+    let (mut outer, holes): (Vec<Vec<Vec2>>, Vec<Vec<Vec2>>) = rings.into_iter().filter(|r| r.len() >= 3).partition(|r| signed_area(r) > 0.0);
+    for h in holes {
+        let home = outer.iter_mut().find(|o| h.iter().any(|p| point_in_polygon(*p, o)) || point_in_polygon(mid(&h), o))?;
+        let far = |a: Vec2, b: Vec2| (a.x - b.x).hypot(a.y - b.y);
+        let (i, j) = (0..home.len()).flat_map(|i| (0..h.len()).map(move |j| (i, j))).min_by(|a, b| far(home[a.0], h[a.1]).total_cmp(&far(home[b.0], h[b.1])))?;
+        let way: Vec<Vec2> = (0..=h.len()).map(|k| h[(j + k) % h.len()]).chain([home[i]]).collect();
+        home.splice(i + 1..i + 1, way);
+    }
+    (!outer.is_empty()).then_some(outer)
 }
 
 fn groups(cells: &[Vec<Vec2>]) -> Vec<Vec<usize>> {

@@ -43,9 +43,22 @@ pub fn audit(lat: f64, lon: f64, size: f64, cache: &Path) -> Result<String, Stri
     for (i, model) in models.iter().enumerate() {
         if reference && model.roof_faces.is_empty() || area::geom::signed_area(&model.footprint).abs() < 30.0 { continue; }
         let Some(fit) = crate::lidar::roof_of(cloud, &grid, &model.footprint) else { continue };
+        let local: Vec<_> = model.footprint.iter().map(|p| crate::scene::Vec2::new(p.x - fit.centre.x, p.y - fit.centre.y)).collect();
+        let built = crate::roof_faces::build(&fit.cloud, &local).unwrap_or_default();
+        let (lo, hi) = crate::scene::bbox(&model.footprint);
+        let top = |faces: &[area::RoofFace], p: crate::scene::Vec2| faces.iter().filter_map(|f| f.height_at(p)).max_by(f32::total_cmp);
+        let mut gaps: Vec<f32> = (0..((hi.x - lo.x) * (hi.y - lo.y) * 4.0) as usize).filter_map(|k| {
+            let w = ((hi.x - lo.x) * 2.0).max(1.0) as usize;
+            let p = crate::scene::Vec2::new(lo.x + (k % w) as f32 * 0.5, lo.y + (k / w) as f32 * 0.5);
+            Some(top(&built, crate::scene::Vec2::new(p.x - fit.centre.x, p.y - fit.centre.y))? - top(&model.roof_faces, p)?)
+        }).collect();
+        gaps.sort_by(f32::total_cmp);
+        let mid = gaps.get(gaps.len() / 2).copied().unwrap_or(f32::NAN);
+        let near = gaps.iter().filter(|g| (**g - mid).abs() < 0.3).count() as f32 / gaps.len().max(1) as f32;
+        let count = |faces: &[area::RoofFace]| faces.iter().filter(|f| f.plane().is_some()).count();
         let number = |n: f32| if n.is_finite() { format!("{n:.4}") } else { "null".into() };
         let planes = fit.planes.iter().map(|p| format!("{{\"share\":{},\"slope_deg\":{},\"azimuth_deg\":{},\"coefficients\":{:?}}}", p.share, p.slope_deg, p.azimuth_deg, p.coefficients)).collect::<Vec<_>>().join(",");
-        rows.push(format!("{{\"model\":{i},\"reference_ground\":{},\"predicted_ground\":{},\"reference_eave\":{},\"reference_ridge\":{},\"predicted_eave\":{},\"predicted_ridge\":{},\"reference_shape\":\"{:?}\",\"predicted_shape\":\"{:?}\",\"mask_cover\":{},\"plane_envelope\":{},\"boundary_support\":{},\"eave_support\":{},\"points\":{},\"planes\":[{planes}]}}", number(model.ground_elevation_m.unwrap_or(f32::NAN)), number(fit.ground_z), number(model.height), number(model.observed_ridge_m.unwrap_or(model.height + model.roof.rise_m)), number(fit.eave_m), number(fit.ridge_m), model.roof.shape, fit.shape, number(fit.mask_cover), fit.plane_envelope, number(fit.boundary_support), number(fit.eave_support), fit.points));
+        rows.push(format!("{{\"model\":{i},\"faces\":[{},{}],\"near\":{},\"offset\":{},\"reference_ground\":{},\"predicted_ground\":{},\"reference_eave\":{},\"reference_ridge\":{},\"predicted_eave\":{},\"predicted_ridge\":{},\"reference_shape\":\"{:?}\",\"predicted_shape\":\"{:?}\",\"mask_cover\":{},\"plane_envelope\":{},\"boundary_support\":{},\"eave_support\":{},\"points\":{},\"planes\":[{planes}]}}", count(&model.roof_faces), count(&built), number(near), number(mid), number(model.ground_elevation_m.unwrap_or(f32::NAN)), number(fit.ground_z), number(model.height), number(model.observed_ridge_m.unwrap_or(model.height + model.roof.rise_m)), number(fit.eave_m), number(fit.ridge_m), model.roof.shape, fit.shape, number(fit.mask_cover), fit.plane_envelope, number(fit.boundary_support), number(fit.eave_support), fit.points));
     }
     let reference = if reference { "External LoD2 building models" } else { "Current pipeline building geometry; no independent height or shape reference" };
     Ok(format!("{{\"reference\":\"{reference}\",\"elevation\":\"{}\",\"limitation\":\"Different acquisition epochs and ground datum sampling; diagnostic plane support, not independent photographic truth\",\"buildings\":[{}]}}", cloud.work_unit, rows.join(",")))
