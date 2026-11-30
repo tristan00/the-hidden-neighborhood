@@ -58,7 +58,7 @@ fn model(text: &str, proj: &Projection, affine: &Affine) -> Option<Building> {
         let face = area::RoofFace { vertices };
         if !valid_face(&face, eave - base, top - base) {
             let id = surface.split_once("gml:id=\"").and_then(|s| s.1.split_once('"')).map_or("unknown", |s| s.0);
-            eprintln!("area_describer: Bavaria LoD2 rejected inconsistent roof facet {id}");
+            eprintln!("area_describer: LoD2 rejected inconsistent roof facet {id}");
             return None;
         }
         clip_face(face, proj.size as f32)
@@ -111,11 +111,11 @@ pub(crate) fn clip_face(face: area::RoofFace, size: f32) -> Option<area::RoofFac
     (signed_area(&footprint).abs() > 0.05).then_some(area::RoofFace { vertices })
 }
 
-fn parse(text: &str, proj: &Projection) -> Result<Vec<Building>, String> {
-    if !text.contains("CityModel") || !text.contains("UTM32") { return Err("Bavaria LoD2: expected UTM32 CityGML".into()); }
-    let affine = Affine::with(proj, |lat, lon| crate::de::utm(lat, lon, 32));
+pub(crate) fn parse(text: &str, proj: &Projection, zone: u32) -> Result<Vec<Building>, String> {
+    if !text.contains("CityModel") || ![format!("UTM{zone}"), format!("258{zone}")].iter().any(|s| text.contains(s)) { return Err(format!("LoD2: expected UTM {zone} CityGML")); }
+    let affine = Affine::with(proj, if zone == 32 { utm32 } else { |lat, lon| crate::de::utm(lat, lon, 33) });
     let mut models = Vec::new();
-    for member in text.split("<cityObjectMember>").skip(1) {
+    for member in text.split("cityObjectMember>").skip(1).step_by(2) {
         if member.contains("<bldg:BuildingPart") {
             for part in member.split("<bldg:BuildingPart").skip(1) {
                 if let Some(m) = model(part, proj, &affine) { models.push(m); }
@@ -126,7 +126,7 @@ fn parse(text: &str, proj: &Projection) -> Result<Vec<Building>, String> {
 }
 
 pub fn fetch(proj: &Projection, cache: &Path) -> Result<Vec<Building>, String> {
-    let affine = Affine::with(proj, |lat, lon| crate::de::utm(lat, lon, 32));
+    let affine = Affine::with(proj, utm32);
     let corners = [(0.0, 0.0), (proj.size, 0.0), (0.0, proj.size), (proj.size, proj.size)].map(|p| affine.to_l93(p.0, p.1));
     let range = |axis: usize| {
         let values: Vec<_> = corners.iter().map(|p| if axis == 0 { p.0 } else { p.1 }).collect();
@@ -139,7 +139,7 @@ pub fn fetch(proj: &Projection, cache: &Path) -> Result<Vec<Building>, String> {
             let name = format!("{}_{}.gml", e * 2, n * 2);
             let path = cache.join("bavaria_lod2").join(&name);
             match net::cached(&path, || net::get_retry(&format!("https://download1.bayernwolke.de/a/lod2/citygml/{name}"), 120, 2))
-                .and_then(|b| parse(&String::from_utf8_lossy(&b), proj)) {
+                .and_then(|b| parse(&String::from_utf8_lossy(&b), proj, 32)) {
                 Ok(v) => models.extend(v),
                 Err(e) => eprintln!("area_describer: Bavaria LoD2 tile {name}: {e}"),
             }
@@ -182,51 +182,40 @@ pub fn apply(m: &mut Scene, models: &[Building]) {
             if b.storeys == 0 { b.storeys = old.storeys; }
             b.observed_storeys = b.observed_storeys.or(old.observed_storeys);
             b.roof.colour = old.roof.colour;
-            b.roof.clay_tile = old.roof.clay_tile;
-            b.roof.metal = old.roof.metal;
-            b.roof.seen = old.roof.seen;
+            b.source = old.source;
+            b.roof.material = old.roof.material;
+            b.purpose = old.purpose.clone();
+            if b.holes.is_empty() { b.holes = old.holes.clone(); }
         }
         incoming.push(b);
+    }
+    for (keep, old) in retained.iter_mut().zip(&m.buildings) {
+        *keep &= incoming.iter().all(|b: &Building| overlap(&old.footprint, &b.footprint) <= 0.3);
     }
     let mut index = 0;
     m.buildings.retain(|_| { let keep = retained[index]; index += 1; keep });
     m.buildings.extend(incoming);
 }
 
+fn utm32(lat: f64, lon: f64) -> (f64, f64) {
+    crate::de::utm(lat, lon, 32)
+}
+
 pub fn elevation(proj: &Projection, cache: &Path) -> Result<crate::lidar::Cloud, String> {
-    use crate::{elevation::{decode_tiff, sample, Raster}, lidar::{Cloud, Point, BUFFER_M, CELL}};
-    use tiff::{decoder::Decoder, tags::Tag};
-    let affine = Affine::with(proj, |lat, lon| crate::de::utm(lat, lon, 32));
-    let size = proj.size + 2.0 * BUFFER_M;
-    let side = (size / CELL as f64).ceil() as usize;
-    let mut tiles: std::collections::BTreeMap<(u32, u32), Vec<(f32, f32, f64, f64)>> = std::collections::BTreeMap::new();
-    for y in 0..side {
-        for x in 0..side {
-            let (x, y) = ((x as f64 + 0.5) * CELL as f64 - BUFFER_M, (y as f64 + 0.5) * CELL as f64 - BUFFER_M);
-            let (e, n) = affine.to_l93(x, y);
-            tiles.entry(((e / 1000.0).floor() as u32, (n / 1000.0).floor() as u32)).or_default().push((x as f32, y as f32, e, n));
-        }
-    }
-    let get = |e: u32, n: u32, dsm: bool| -> Result<(Raster, [f64; 4]), String> {
-        let source = if dsm { format!("dom20/DOM/32{e}_{n}_20_DOM.tif") } else { format!("dgm/dgm1/{e}_{n}.tif") };
+    use crate::{elevation::{add_tile, geotiff}, lidar::{Cloud, BUFFER_M}};
+    let affine = Affine::with(proj, utm32);
+    let mut tiles: Vec<(u32, u32)> = [(-BUFFER_M, -BUFFER_M), (proj.size + BUFFER_M, -BUFFER_M), (-BUFFER_M, proj.size + BUFFER_M), (proj.size + BUFFER_M, proj.size + BUFFER_M)].map(|p| affine.to_l93(p.0, p.1)).map(|(e, n)| ((e / 1000.0).floor() as u32, (n / 1000.0).floor() as u32)).to_vec();
+    tiles.sort();
+    tiles.dedup();
+    let get = |source: String| {
         let path = cache.join("bavaria_elevation").join(&source);
-        let bytes = net::cached(&path, || net::get_retry(&format!("https://download1.bayernwolke.de/a/{source}"), 180, 2))?;
-        let mut decoder = Decoder::new(std::io::Cursor::new(&bytes)).map_err(|e| e.to_string())?;
-        let scale = decoder.get_tag_f64_vec(Tag::ModelPixelScaleTag).map_err(|e| e.to_string())?;
-        let tie = decoder.get_tag_f64_vec(Tag::ModelTiepointTag).map_err(|e| e.to_string())?;
-        if scale.len() < 2 || tie.len() < 6 || scale[0] <= 0.0 || scale[1] <= 0.0 { return Err("Bavaria elevation: invalid GeoTIFF georeferencing".into()); }
-        let transform = [tie[3] - tie[0] * scale[0], tie[4] + tie[1] * scale[1], scale[0], scale[1]];
-        Ok((decode_tiff(&bytes)?, transform))
+        net::cached(&path, || net::get_retry(&format!("https://download1.bayernwolke.de/a/{source}"), 180, 2)).and_then(|b| geotiff(&b))
     };
     let mut points = Vec::new();
-    for ((e, n), cells) in tiles {
-        let result = get(e, n, true).and_then(|dsm| get(e, n, false).map(|dtm| (dsm, dtm)));
-        let ((dsm, ds), (dtm, dt)) = match result { Ok(pair) => pair, Err(error) => { eprintln!("area_describer: Bavaria elevation tile {e}_{n}: {error}"); continue; } };
-        for (x, y, e, n) in cells {
-            let ground = sample(&dtm, ((e - dt[0]) / dt[2] - 0.5) as f32, ((dt[1] - n) / dt[3] - 0.5) as f32);
-            let top = sample(&dsm, ((e - ds[0]) / ds[2] - 0.5) as f32, ((ds[1] - n) / ds[3] - 0.5) as f32);
-            if ground.is_finite() { points.push(Point { x, y, z: ground, class: 2, ret: 1, nret: 1 }); }
-            if top.is_finite() { points.push(Point { x, y, z: top.max(ground), class: 1, ret: 1, nret: 1 }); }
+    for (e, n) in tiles {
+        match get(format!("dom20/DOM/32{e}_{n}_20_DOM.tif")).and_then(|dsm| get(format!("dgm/dgm1/{e}_{n}.tif")).map(|dtm| (dsm, dtm))) {
+            Ok((dsm, dtm)) => add_tile(&mut points, proj, utm32, &dsm, &dtm),
+            Err(error) => eprintln!("area_describer: Bavaria elevation tile {e}_{n}: {error}"),
         }
     }
     if points.is_empty() { return Err("Bavaria DOM20/DGM1: no elevation samples returned".into()); }
@@ -244,7 +233,7 @@ mod tests {
         let points = [(90.0, 90.0), (110.0, 90.0), (110.0, 110.0), (90.0, 110.0), (90.0, 90.0)];
         let coords = |z: f64| points.iter().map(|p| { let (x, y) = affine.to_l93(p.0, p.1); format!("{x} {y} {z}") }).collect::<Vec<_>>().join(" ");
         let text = format!("<CityModel srsName=\"UTM32\"><cityObjectMember><bldg:Building><gen:stringAttribute name=\"HoeheGrund\"><gen:value>400</gen:value></gen:stringAttribute><gen:stringAttribute name=\"HoeheDach\"><gen:value>408</gen:value></gen:stringAttribute><gen:stringAttribute name=\"NiedrigsteTraufeDesGebaeudes\"><gen:value>408</gen:value></gen:stringAttribute><bldg:function>31001_1000</bldg:function><bldg:roofType>1000</bldg:roofType><bldg:GroundSurface><gml:posList>{}</gml:posList></bldg:GroundSurface><bldg:RoofSurface><gml:posList>{}</gml:posList></bldg:RoofSurface></bldg:Building></cityObjectMember></CityModel>", coords(400.0), coords(408.0));
-        let models = parse(&text, &proj).unwrap();
+        let models = parse(&text, &proj, 32).unwrap();
         assert_eq!(models.len(), 1);
         let b = &models[0];
         assert_eq!((b.height, b.roof.shape, b.roof_faces.len()), (8.0, RoofShape::Flat, 1));

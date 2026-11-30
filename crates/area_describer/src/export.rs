@@ -1,9 +1,9 @@
 
 use crate::scene::{self, point_in_polygon, AreaKind, BuildingKind, FenceMaterial, PropKind, RoofShape, Scene, Vec2, WalkSides, WallKind, YardKind};
-use crate::Observed;
+use crate::{found::Found, reconcile, Observed};
 use area::geom::{centroid, dist_to_boundary, line_length, signed_area};
 
-pub fn export(o: &Observed, lat: f64, lon: f64, size: f64) -> area::Area {
+pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> area::Area {
     let m = &o.scene;
     let lot_of = |p: Vec2| m.lots.iter().position(|l| point_in_polygon(p, &l.outline));
     let lot_near = |p: Vec2| lot_of(p).or_else(|| m.lots.iter().position(|l| dist_to_boundary(&l.outline, p) < 1.0));
@@ -27,7 +27,15 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64) -> area::Area {
     let mut out = area::Area {
         schema: area::SCHEMA.to_string(),
         place: area::Place { lat, lon, size_m: size as f32, region: m.region.clone(), country: country(lat, lon), attribution: m.attribution.clone() },
-        known: area::Known { lot_lines: m.lots.iter().any(|l| l.surveyed), yards: o.photo, elevation: o.elevation, fixtures: o.recorded.clone(), trees: o.trees_seen },
+        known: area::Known {
+            lot_lines: m.lots.iter().any(|l| l.surveyed),
+            yards: o.photo,
+            elevation: o.elevation,
+            fixtures: Vec::new(),
+            trees: o.trees_seen,
+            street_surfaces: layers.iter().any(|l| l.street_surfaces),
+            public_trees: layers.iter().any(|l| l.public_trees),
+        },
         terrain: o.terrain.clone(),
         streets: streets(m),
         ground: Vec::new(),
@@ -35,18 +43,31 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64) -> area::Area {
         buildings: Vec::new(),
         barriers: Vec::new(),
         trees: Vec::new(),
-        fixtures: o.fixtures.clone(),
+        fixtures: Vec::new(),
         businesses: Vec::new(),
         features: Vec::new(),
+        kerbs: Vec::new(),
+        wires: Vec::new(),
+        watercourses: Vec::new(),
     };
-    for (i, b) in m.buildings.iter().enumerate() {
+    let mut layers: Vec<Found> = layers.to_vec();
+    layers.push(o.osm.clone());
+    let public: Vec<&area::Ground> = layers.iter().filter(|l| l.street_surfaces).flat_map(|l| &l.ground).filter(|g| !reconcile::is_use(g.kind) && g.kind != area::GroundKind::Paved).collect();
+    let on_street = |b: &scene::Building| b.kind_is_outbuilding() && b.source != scene::Source::Osm && {
         let c = centroid(&b.footprint);
-        let lot = lot_of(c);
-        let year = lot.map(|l| m.lots[l].year_built).filter(|&y| y > 0 && !b.kind_is_outbuilding());
-        let ab = building(i, b, year);
-        match lot {
-            Some(l) => props[l].buildings.push(ab),
-            None => out.buildings.push(ab),
+        public.iter().any(|g| point_in_polygon(c, &g.outline) && !g.holes.iter().any(|h| point_in_polygon(c, h)))
+    };
+    let mut buildings: Vec<area::Building> = m.buildings.iter().enumerate().filter(|(_, b)| !on_street(b)).map(|(i, b)| {
+        let year = lot_of(centroid(&b.footprint)).map(|l| m.lots[l].year_built).filter(|&y| y > 0 && !b.kind_is_outbuilding());
+        building(i, b, year)
+    }).collect();
+    let registered: Vec<bool> = m.buildings.iter().filter(|b| !on_street(b)).map(|b| b.observed_storeys.is_some()).collect();
+    reconcile::buildings(&mut buildings, &registered, &layers);
+    reconcile::streets(&mut out.streets, &layers);
+    for b in buildings {
+        match lot_of(centroid(&b.footprint)) {
+            Some(l) => props[l].buildings.push(b),
+            None => out.buildings.push(b),
         }
     }
     for p in &mut props {
@@ -58,19 +79,28 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64) -> area::Area {
         }
     }
     let is_pool_water = |poly: &[Vec2]| m.yard_objects.iter().any(|y| matches!(y.kind, YardKind::Pool | YardKind::HotTub) && y.outline.first() == poly.first());
+    let mut mapped = m.bare.clone();
+    let mut seen = m.covered.clone();
     for a in &m.areas {
-        let kind = match a.kind {
-            AreaKind::Park => area::GroundKind::Park,
-            AreaKind::Water if is_pool_water(&a.polygon) => continue,
-            AreaKind::Water => area::GroundKind::Water,
-            AreaKind::Field => area::GroundKind::Field,
-            AreaKind::Wood => area::GroundKind::Wood,
-            AreaKind::Paved => area::GroundKind::Paved,
-            AreaKind::Yard => area::GroundKind::Garden,
-        };
-        out.ground.push(area::Ground { kind, outline: a.polygon.clone() });
+        match &a.ground {
+            Some(g) => mapped.push((**g).clone()),
+            None if is_pool_water(&a.polygon) => {}
+            None => seen.push(area::Ground::new(match a.kind {
+                AreaKind::Park => area::GroundKind::Park,
+                AreaKind::Water => area::GroundKind::Water,
+                AreaKind::Field => area::GroundKind::Field,
+                AreaKind::Wood => area::GroundKind::Wood,
+                AreaKind::Paved => area::GroundKind::Paved,
+                AreaKind::Yard => area::GroundKind::Garden,
+            }, a.polygon.clone())),
+        }
     }
+    let (ground, cover) = reconcile::ground(&mut layers, mapped, seen, size as f32);
+    out.ground = ground;
     for y in &m.yard_objects {
+        if cover.share(&y.outline, &[], |c| c > 0) > 0.5 {
+            continue;
+        }
         let f = area::Feature { kind: feature_kind(y.kind), outline: y.outline.clone(), height_m: (y.source == scene::Source::Lidar).then_some(r2(y.height_m)), colour: y.colour };
         if let Some(l) = lot_of(centroid(&y.outline)) {
             props[l].yard.features.push(f);
@@ -78,22 +108,50 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64) -> area::Area {
             out.features.push(f);
         }
     }
-    for f in &m.fences {
-        let Some(b) = barrier(f) else { continue };
-        let mid = b.line[b.line.len() / 2];
-        match lot_near(mid) {
+    for f in layers.iter_mut().flat_map(|l| std::mem::take(&mut l.features)) {
+        match lot_near(centroid(&f.outline)) {
+            Some(l) => props[l].yard.features.push(f),
+            None => out.features.push(f),
+        }
+    }
+    let take = |layers: &mut Vec<Found>| layers.iter_mut().map(|l| std::mem::take(&mut l.barriers)).collect::<Vec<_>>();
+    let mut lists = take(&mut layers);
+    for osm in [true, false] {
+        lists.push(m.fences.iter().filter(|f| (f.source == scene::Source::Osm) == osm).filter_map(barrier).collect());
+    }
+    for b in reconcile::barriers(lists) {
+        match lot_near(b.line[b.line.len() / 2]) {
             Some(l) => props[l].yard.barriers.push(b),
             None => out.barriers.push(b),
         }
     }
-    for t in m.props.iter().filter(|p| p.kind == PropKind::Tree) {
+    let mut lists: Vec<Vec<area::Tree>> = layers.iter_mut().map(|l| std::mem::take(&mut l.trees)).collect();
+    lists.push(m.props.iter().filter(|p| p.kind == PropKind::Tree).map(|t| {
         let (r, h) = o.crowns.iter().find(|c| (c.0.x - t.pos.x).abs() < 0.01 && (c.0.y - t.pos.y).abs() < 0.01).map_or((0.0, 0.0), |c| (c.1, c.2));
-        let mut tree = m.observed_trees.iter().find(|v| (v.position.x - t.pos.x).hypot(v.position.y - t.pos.y) < 0.1).cloned().unwrap_or_else(|| crate::observations::tree(&crate::osm::Tags::new(), t.pos));
+        let mut tree = m.observed_trees.iter().find(|v| (v.position.x - t.pos.x).hypot(v.position.y - t.pos.y) < 0.1).cloned().unwrap_or_else(|| area::Tree::at(t.pos));
         tree.height_m = tree.height_m.or((h > 0.0).then_some(r2(h)));
         tree.crown_radius_m = tree.crown_radius_m.or((r > 0.0).then_some(r2(r)));
-        match lot_of(t.pos) {
+        tree.leaf_type = tree.leaf_type.or(o.leaves.iter().find(|l| l.0 == t.pos).map(|l| l.1));
+        tree
+    }).collect());
+    for tree in reconcile::trees(lists) {
+        match lot_of(tree.position) {
             Some(l) => props[l].yard.trees.push(tree),
             None => out.trees.push(tree),
+        }
+    }
+    out.fixtures = reconcile::fixtures(layers.iter_mut().map(|l| std::mem::take(&mut l.fixtures)).collect());
+    out.kerbs = reconcile::kerbs(layers.iter_mut().map(|l| std::mem::take(&mut l.kerbs)).collect());
+    out.watercourses = reconcile::watercourses(layers.iter_mut().map(|l| std::mem::take(&mut l.watercourses)).collect());
+    for l in &mut layers {
+        out.wires.append(&mut l.wires);
+        for k in l.complete.drain(..) {
+            if !out.known.fixtures.contains(&k) {
+                out.known.fixtures.push(k);
+            }
+        }
+        if !l.title.is_empty() && !out.place.attribution.contains(&l.title) {
+            out.place.attribution.push_str(&format!("; {}", l.title));
         }
     }
     for s in &m.stores {
@@ -127,7 +185,7 @@ fn sides(runs: &[crate::sides::SideRun]) -> Vec<area::Side> {
     out
 }
 
-fn building(i: usize, b: &scene::Building, year: Option<u16>) -> area::Building {
+pub(crate) fn roof(b: &scene::Building) -> (area::Roof, Option<f32>, Option<f32>) {
     let shape = match b.roof.shape {
         RoofShape::Auto => None,
         RoofShape::Flat => Some(area::RoofShape::Flat),
@@ -148,6 +206,12 @@ fn building(i: usize, b: &scene::Building, year: Option<u16>) -> area::Building 
         (Some(e), Some(area::RoofShape::Flat)) => Some(e),
         _ => None,
     });
+    let material = b.roof.material.map(|m| if m == area::RoofMaterial::ClayTile && shape == Some(area::RoofShape::Flat) { area::RoofMaterial::Other } else { m });
+    (area::Roof { shape, ridge_bearing_deg: bearing, material, colour: b.roof.colour }, eaves, ridge)
+}
+
+fn building(i: usize, b: &scene::Building, year: Option<u16>) -> area::Building {
+    let (roof, eaves_m, ridge_m) = roof(b);
     area::Building {
         id: format!("b{i}"),
         kind: match b.kind {
@@ -163,23 +227,11 @@ fn building(i: usize, b: &scene::Building, year: Option<u16>) -> area::Building 
             BuildingKind::Other => area::BuildingKind::Other,
         },
         footprint: b.footprint.clone(),
-        eaves_m: eaves,
-        ridge_m: ridge,
+        holes: b.holes.clone(),
+        eaves_m,
+        ridge_m,
         storeys: b.observed_storeys.or((b.storeys > 0).then_some(b.storeys as f32)),
-        roof: area::Roof {
-            shape,
-            ridge_bearing_deg: bearing,
-            material: if b.roof.clay_tile && shape != Some(area::RoofShape::Flat) {
-                Some(area::RoofMaterial::ClayTile)
-            } else if b.roof.metal {
-                Some(area::RoofMaterial::Metal)
-            } else if b.roof.seen {
-                Some(area::RoofMaterial::Other)
-            } else {
-                None
-            },
-            colour: b.roof.colour,
-        },
+        roof,
         wall: b.wall.map(|w| match w {
             WallKind::Brick => area::Wall::Brick,
             WallKind::Stone => area::Wall::Stone,
@@ -193,6 +245,8 @@ fn building(i: usize, b: &scene::Building, year: Option<u16>) -> area::Building 
         wall_colour: b.wall_colour,
         roof_faces: b.roof_faces.clone(),
         ground_elevation_m: b.ground_elevation_m,
+        purpose: b.purpose.clone(),
+        ..Default::default()
     }
 }
 
@@ -212,6 +266,8 @@ fn barrier(f: &scene::Fence) -> Option<area::Barrier> {
         FenceMaterial::Metal => (area::BarrierKind::Fence, Some(area::BarrierMaterial::Metal)),
         FenceMaterial::ChainLink => (area::BarrierKind::Fence, Some(area::BarrierMaterial::ChainLink)),
         FenceMaterial::Wall => (area::BarrierKind::Wall, None),
+        FenceMaterial::Retaining => (area::BarrierKind::RetainingWall, None),
+        FenceMaterial::GuardRail => (area::BarrierKind::GuardRail, Some(area::BarrierMaterial::Metal)),
         FenceMaterial::Unknown => (area::BarrierKind::Fence, None),
     };
     Some(area::Barrier { kind, line: f.points.clone(), height_m: (f.height > 0.0).then_some(r2(f.height)), material, form: f.form, colour: f.colour, base: f.base })
@@ -241,7 +297,11 @@ fn streets(m: &Scene) -> Vec<area::Street> {
     let mut out = Vec::new();
     for (list, kind) in [(&m.roads, area::StreetKind::Road), (&m.alleys, area::StreetKind::Alley), (&m.paths, area::StreetKind::Path), (&m.railways, area::StreetKind::Rail)] {
         for w in list.iter() {
-            let kind = if kind == area::StreetKind::Road && w.service { area::StreetKind::Service } else { kind };
+            let kind = match kind {
+                area::StreetKind::Road if w.service => area::StreetKind::Service,
+                area::StreetKind::Path if w.steps => area::StreetKind::Steps,
+                k => k,
+            };
             let road = matches!(kind, area::StreetKind::Road | area::StreetKind::Service | area::StreetKind::Alley);
             out.push(area::Street {
                 kind,
@@ -273,6 +333,11 @@ fn streets(m: &Scene) -> Vec<area::Street> {
                 cycle_lane_sides: w.cycle_lane_sides,
                 parking_left: w.parking_left,
                 parking_right: w.parking_right,
+                class: w.class,
+                speed_limit_kph: w.speed_limit_kph,
+                smoothness: w.smoothness,
+                sidewalk_surface: w.sidewalk_surface,
+                handrail: w.handrail,
             });
         }
     }
@@ -280,7 +345,7 @@ fn streets(m: &Scene) -> Vec<area::Street> {
 }
 
 impl scene::Building {
-    fn kind_is_outbuilding(&self) -> bool {
+    pub(crate) fn kind_is_outbuilding(&self) -> bool {
         matches!(self.kind, BuildingKind::Shed | BuildingKind::Garage | BuildingKind::Greenhouse)
     }
 }

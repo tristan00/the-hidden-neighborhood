@@ -2,8 +2,10 @@
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use sim::map::MapData;
+use sim::progress::Phase;
 
-use crate::engine::{MatRole, Style, StyleLedger, StyleRole};
+use crate::engine::style::make_material;
+use crate::engine::{MatRole, StyleRole};
 use crate::world_mesh;
 
 #[derive(Resource)]
@@ -33,36 +35,58 @@ pub struct SceneStats {
 #[derive(Component)]
 pub struct StaticMap;
 
+pub struct Prepared {
+    world: world_mesh::StaticWorld,
+    planted: crate::flora::Planted,
+    sown: Option<crate::flora::grass::Sown>,
+    cars: crate::car::Built,
+}
+
+pub fn prepare(map: &MapData) -> Prepared {
+    sim::progress::at(Phase::World, 0.0);
+    crate::season::set_place(map);
+    let world = world_mesh::build(map);
+    sim::progress::at(Phase::World, 0.6);
+    let (planted, sown, cars) = std::thread::scope(|s| {
+        let (planted, sown) = (s.spawn(|| crate::flora::plant(&world.stands)), s.spawn(|| crate::flora::grass::sow(map, &world)));
+        let cars = crate::car::ready(&world.cars);
+        (planted.join().expect("flora"), sown.join().expect("grass"), cars)
+    });
+    sim::progress::at(Phase::Window, 0.0);
+    Prepared { planted, sown, cars, world }
+}
+
+#[derive(Resource)]
+pub struct Ahead(pub Option<Prepared>);
+
 pub fn spawn_map(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     mats: &mut Assets<StandardMaterial>,
     surf: &mut Assets<crate::surface::SurfaceMaterial>,
     images: &mut Assets<Image>,
-    ledger: &mut StyleLedger,
-    style: &Style,
-    map: &MapData,
+    (textures, leaf): (&crate::tex::Textures, &crate::flora::leaves::LeafMat),
+    Prepared { world, planted, sown, cars }: Prepared,
+    (grass, waters): (&mut Assets<crate::flora::grass::GrassMaterial>, &mut Assets<crate::surface::WaterMaterial>),
 ) {
-    crate::season::set_place(map);
-    let world = world_mesh::build(map);
-    let surface = surf.add(crate::surface::world_material(0.88));
-    let mut haze = crate::surface::world_material(0.95);
-    haze.base.alpha_mode = AlphaMode::Blend;
-    let haze = surf.add(haze);
+    if let Some(sown) = sown {
+        crate::flora::grass::spawn(commands, meshes, images, grass, sown);
+    }
+    let surface = surf.add(crate::surface::world_material(textures));
     let stats = SceneStats { draw_calls: world.mesh_count(), triangles: world.triangles() };
 
-    let lit = ledger.make(mats, style, MatRole::Lit);
-    let glow = ledger.make(mats, style, MatRole::Glow);
-    let water = ledger.make(mats, style, MatRole::Water);
-    let pools = ledger.make(mats, style, MatRole::Pools);
-    let glass = mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.16, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, ..default() });
+    let lit = mats.add(make_material(MatRole::Lit));
+    let glow = mats.add(make_material(MatRole::Glow));
+    let water = waters.add(crate::surface::WaterMaterial { base: StandardMaterial::default(), extension: default() });
+    let pools = mats.add(make_material(MatRole::Pools));
+    let glass = mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.12, reflectance: 0.2, alpha_mode: AlphaMode::Blend, cull_mode: None, ..default() });
     if !world.pools.is_empty() {
         commands.spawn((StaticMap, StyleRole(MatRole::Pools), NotShadowCaster, Mesh3d(meshes.add(world.pools.into_mesh())), MeshMaterial3d(pools.clone())));
     }
     commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(world.ground.into_mesh())), MeshMaterial3d(surface.clone())));
     for layers in world.chunks.into_values() {
-        if !layers.haze.is_empty() {
-            commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(layers.haze.into_mesh())), MeshMaterial3d(haze.clone())));
+        if !layers.leaf.is_empty() {
+            commands.spawn((StaticMap, Mesh3d(meshes.add(layers.leaf.into_mesh())), MeshMaterial3d(leaf.0.clone())));
         }
         if !layers.glass.is_empty() {
             commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(layers.glass.into_mesh())), MeshMaterial3d(glass.clone())));
@@ -75,13 +99,22 @@ pub fn spawn_map(
                 }
             }
         }
-        for (geo, mat, role) in [(layers.lit, &lit, MatRole::Lit), (layers.glow, &glow, MatRole::Glow), (layers.water, &water, MatRole::Water)] {
+        if !layers.water.is_empty() {
+            commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(layers.water.into_mesh())), MeshMaterial3d(water.clone())));
+        }
+        for (geo, mat, role) in [(layers.lit, &lit, MatRole::Lit), (layers.glow, &glow, MatRole::Glow)] {
             if !geo.is_empty() {
                 commands.spawn((StaticMap, NotShadowCaster, StyleRole(role), Mesh3d(meshes.add(geo.into_mesh())), MeshMaterial3d(mat.clone())));
             }
         }
     }
-    commands.insert_resource(IndoorMat { indoor: surf.add(crate::surface::indoor_material()), world: surface, glass, glazed: world.glazed });
+    let mut fleet = crate::car::Fleet::new(cars, meshes, mats, surf, textures);
+    for p in &world.cars {
+        fleet.spawn(commands, meshes, p);
+    }
+    commands.insert_resource(fleet);
+    crate::flora::spawn(commands, meshes, &leaf.0, planted);
+    commands.insert_resource(IndoorMat { indoor: surf.add(crate::surface::indoor_material(textures)), world: surface, glass, glazed: world.glazed });
     crate::signs::spawn(commands, meshes, mats, images, &world.signs);
     commands.insert_resource(SceneMats { lit, glow, pools });
     commands.insert_resource(Lamps(world.lamps));

@@ -51,7 +51,7 @@ impl RoadGraph {
         let mut edges: Vec<(u32, u32, f32, f32, bool)> = Vec::new();
         for (ways, alley) in [(&map.roads, false), (&map.alleys, true)] {
             for r in ways.iter() {
-                let off = if alley { r.width * 0.5 + 0.4 } else { r.width * 0.5 + r.verge_m + (r.walk_m * 0.5).max(0.6) };
+                let off = if alley { r.width * 0.5 + 0.4 } else { { let e = r.edges[0].max(r.edges[1]); r.width * 0.5 + e.verge_m + (e.walk_m * 0.5).max(0.6) } };
                 let lane = if alley || r.width < 4.4 { 0.0 } else { LANE_M.min(r.width * 0.25) };
                 for w in r.points.windows(2) {
                     let (a, b) = (id(w[0], &mut nodes), id(w[1], &mut nodes));

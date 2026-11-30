@@ -6,15 +6,15 @@ use std::path::PathBuf;
 use bevy::prelude::*;
 use sim::map::{dist_to_way, point_in_polygon, MapData, Vec2 as MapVec2};
 
+use crate::capture::Notice;
 use crate::drive::Driver;
 use crate::sandbox::SandboxMap;
-use crate::ui::style::{text, SMALL_SIZE};
 
 pub struct MarksPlugin;
 
 impl Plugin for MarksPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Marks>().add_systems(Startup, spawn_toast).add_systems(Update, (trail, mark).run_if(resource_exists::<Driver>));
+        app.init_resource::<Marks>().add_systems(Update, (trail, mark).run_if(resource_exists::<Driver>));
     }
 }
 
@@ -26,28 +26,14 @@ struct Marks {
     next: u32,
     trail_t: f32,
     trail_started: bool,
-    toast_until: f32,
 }
 
 impl Default for Marks {
     fn default() -> Self {
         let dir = area_describer::data_dir().join("marks");
         let next = std::fs::read_to_string(dir.join("marks.md")).map_or(1, |t| t.matches("\n## Mark ").count() as u32 + 1);
-        Marks { dir, next, trail_t: 0.0, trail_started: false, toast_until: 0.0 }
+        Marks { dir, next, trail_t: 0.0, trail_started: false }
     }
-}
-
-#[derive(Component)]
-struct Toast;
-
-fn spawn_toast(mut commands: Commands) {
-    commands.spawn((
-        Node { position_type: PositionType::Absolute, top: Val::Px(12.0), left: Val::Percent(42.0), padding: UiRect::all(Val::Px(8.0)), ..default() },
-        BackgroundColor(Color::srgba(0.05, 0.08, 0.12, 0.85)),
-        Visibility::Hidden,
-        GlobalZIndex(50),
-        children![(Text::new(""), text(SMALL_SIZE, Color::WHITE), Toast)],
-    ));
 }
 
 fn trail(time: Res<Time>, driver: Res<Driver>, mut marks: ResMut<Marks>) {
@@ -71,7 +57,6 @@ fn trail(time: Res<Time>, driver: Res<Driver>, mut marks: ResMut<Marks>) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn mark(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
@@ -79,8 +64,7 @@ fn mark(
     map: Res<SandboxMap>,
     mut marks: ResMut<Marks>,
     mut commands: Commands,
-    mut toast: Query<(&mut Text, &ChildOf), With<Toast>>,
-    mut vis: Query<&mut Visibility>,
+    mut notice: ResMut<Notice>,
 ) {
     let now = time.elapsed_secs();
     if keys.just_pressed(MARK_KEY) {
@@ -100,20 +84,7 @@ fn mark(
         commands.spawn(bevy::render::view::screenshot::Screenshot::primary_window()).observe(bevy::render::view::screenshot::save_to_disk(shot));
         let p = driver.0.pos();
         println!("sandbox: mark {n} at {:.1}, {:.1} (written to {})", p.x, p.y, path.display());
-        for (mut t, parent) in &mut toast {
-            **t = format!("Mark {n} saved at {:.1}, {:.1}", p.x, p.y);
-            if let Ok(mut v) = vis.get_mut(parent.parent()) {
-                *v = Visibility::Inherited;
-            }
-        }
-        marks.toast_until = now + 2.5;
-    } else if marks.toast_until > 0.0 && now > marks.toast_until {
-        marks.toast_until = 0.0;
-        for (_, parent) in &mut toast {
-            if let Ok(mut v) = vis.get_mut(parent.parent()) {
-                *v = Visibility::Hidden;
-            }
-        }
+        notice.0 = format!("Mark {n} saved at {:.1}, {:.1}", p.x, p.y);
     }
 }
 

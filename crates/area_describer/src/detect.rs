@@ -1,5 +1,6 @@
 
 use crate::aerial::Aerial;
+use crate::cover::{Cover, Kind};
 use crate::scene::{Lot, Scene, Source, Vec2, YardKind, YardObject};
 
 pub const MAX_SHIFT_M: f64 = 6.0;
@@ -18,6 +19,7 @@ pub enum Px {
     Soil = 8,
     Dark = 9,
     Shadow = 10,
+    Gravel = 11,
 }
 
 pub struct ClassMap {
@@ -402,7 +404,20 @@ pub(crate) fn box_blur(v: &[f32], w: usize, h: usize, k: usize) -> Vec<f32> {
     out
 }
 
-fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ndsm: Option<&crate::models::Ndsm>) -> (ClassMap, Vec<f32>) {
+fn neutral(a: &Aerial, way: &[bool], nir: bool) -> [f32; 3] {
+    let mut sum = [0.0f64; 3];
+    let mut n = 0usize;
+    for i in (0..way.len()).filter(|&i| way[i] && ndvi(a, i, nir) <= 0.05) {
+        for (c, s) in sum.iter_mut().enumerate() {
+            *s += a.rgb[i * 3 + c] as f64;
+        }
+        n += 1;
+    }
+    let grey = (sum[0] + sum[1] + sum[2]) / 3.0;
+    if n < 200 || grey <= 0.0 { [1.0; 3] } else { sum.map(|v| (grey / v.max(1.0)).clamp(0.7, 1.4) as f32) }
+}
+
+fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), cover: Option<&Cover>) -> (ClassMap, Vec<f32>) {
     let rs = Raster { w: a.w, h: a.h, mpp: a.m_per_px(), size: a.size };
     let n = a.w * a.h;
     let (mut bmask, mut wmask, mut water) = (vec![false; n], vec![false; n], vec![false; n]);
@@ -419,24 +434,6 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ndsm: Option<&crate::models
     for ar in m.areas.iter().filter(|a| a.kind == crate::scene::AreaKind::Water) {
         rs.fill_poly(&mut water, &ar.polygon, 0.0);
     }
-    let dumping = std::env::var_os("AREA_DESCRIBER_DUMP").is_some_and(|d| !d.is_empty());
-    let net = crate::surface::surface_net();
-    let surf = if dumping || net.is_some() {
-        let (sn, _, sin) = crate::models::surface_input(a, &bmask, &wmask, &water, ndsm);
-        if dumping {
-            crate::models::dump_surface(a, sn, &sin, (-shift.0 as f64 * rs.mpp, shift.1 as f64 * rs.mpp));
-        }
-        let out = net.map(|m| (sn, m.classes(), m.run(sn, &sin)));
-        if let (true, Some((n, nc, prob))) = (dumping, &out) {
-            let arg: Vec<u8> = (0..n * n).map(|q| (0..*nc).max_by(|&x, &y| prob[x * n * n + q].total_cmp(&prob[y * n * n + q])).unwrap_or(0) as u8).collect();
-            if let Some(dir) = std::env::var_os("AREA_DESCRIBER_DUMP") {
-                let _ = std::fs::write(std::path::Path::new(&dir).join("surface_pred.bin"), arg);
-            }
-        }
-        out
-    } else {
-        None
-    };
     let nir = a.has_nir();
     let tex_src: Vec<f32> = (0..n).map(|i| if nir { a.nir[i] as f32 } else { a.rgb[i * 3 + 1] as f32 }).collect();
     let k = ((0.75 / rs.mpp).round() as usize).max(1);
@@ -444,9 +441,10 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ndsm: Option<&crate::models
     let tex = box_blur(&local_std(&tex_src, a.w, a.h, k), a.w, a.h, k2);
     let bright_src: Vec<f32> = (0..n).map(|i| (a.rgb[i * 3] as f32 + a.rgb[i * 3 + 1] as f32 + a.rgb[i * 3 + 2] as f32) / 3.0).collect();
     let bright_b = box_blur(&bright_src, a.w, a.h, k2);
+    let gain = neutral(a, &wmask, nir);
     let mut px = vec![Px::Unknown; n];
     for i in 0..n {
-        let [r, g, b] = [a.rgb[i * 3] as f32, a.rgb[i * 3 + 1] as f32, a.rgb[i * 3 + 2] as f32];
+        let [r, g, b] = [0, 1, 2].map(|c| a.rgb[i * 3 + c] as f32 * gain[c]);
         if r + g + b < 6.0 {
             continue;
         }
@@ -487,32 +485,32 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ndsm: Option<&crate::models
             }
         };
     }
-    if let Some((sn, nc, prob)) = &surf {
-        let cell = crate::models::SURF_MPP;
-        for r in 0..a.h {
-            let j = (((r as f64 + 0.5) * rs.mpp / cell) as usize).min(sn - 1);
-            for c in 0..a.w {
-                let i = r * a.w + c;
-                if matches!(px[i], Px::Building | Px::Way | Px::Water) || (a.rgb[i * 3] as u32 + a.rgb[i * 3 + 1] as u32 + a.rgb[i * 3 + 2] as u32) < 6 {
-                    continue;
-                }
-                let k = (((c as f64 + 0.5) * rs.mpp / cell) as usize).min(sn - 1);
-                let q = j * sn + k;
-                let best = (0..*nc).max_by(|&x, &y| prob[x * sn * sn + q].total_cmp(&prob[y * sn * sn + q])).unwrap_or(1);
-                px[i] = match (crate::models::SURF_CLASSES[best], px[i]) {
-                    ("paved", Px::Pool) => Px::Pool,
-                    ("paved", _) => Px::Paved,
-                    ("pervious", Px::Paved | Px::Unknown | Px::Pool) => Px::Lawn,
-                    ("pervious", k) => k,
-                    ("water", Px::Pool | Px::Unknown | Px::Paved | Px::Dark) => Px::Pool,
-                    ("water", k) => k,
-                    ("bare", Px::Paved | Px::Unknown | Px::Lawn | Px::Pool) => Px::Soil,
-                    (_, k) => k,
+    let mpp = rs.mpp;
+    if let Some(cover) = cover {
+        let near_wall = if cover.complete { Vec::new() } else { grown(&bmask, a.w, a.h, (1.0 / mpp).round() as usize) };
+        for i in 0..n {
+            if matches!(px[i], Px::Building | Px::Way | Px::Water) {
+                continue;
+            }
+            let (x, y) = (((i % a.w) as f64 + 0.5) * mpp, a.size - ((i / a.w) as f64 + 0.5) * mpp);
+            if cover.complete {
+                px[i] = match cover.at(x + shift.0 as f64 * mpp, y - shift.1 as f64 * mpp) {
+                    Kind::Unknown | Kind::Building => Px::Unknown,
+                    Kind::Paved => Px::Paved,
+                    Kind::Gravel => Px::Gravel,
+                    Kind::Soil => Px::Soil,
+                    Kind::Water => Px::Water,
+                    Kind::Pool => Px::Pool,
+                    Kind::Lawn => Px::Lawn,
+                    Kind::Shrub | Kind::Broadleaf | Kind::Conifer => Px::Canopy,
                 };
+            } else if cover.at(x, y) != Kind::Paved {
+                px[i] = if px[i] == Px::Paved { Px::Unknown } else { px[i] };
+            } else if !near_wall[i] && px[i] != Px::Pool {
+                px[i] = Px::Paved;
             }
         }
     }
-    let mpp = rs.mpp;
     (
         ClassMap { w: a.w, h: a.h, px, mpp, size: a.size, shift_m: (-shift.0 as f64 * mpp, shift.1 as f64 * mpp), has_nir: a.has_nir() },
         tex_src,
@@ -520,19 +518,52 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ndsm: Option<&crate::models
 }
 
 
+fn grown(mask: &[bool], w: usize, h: usize, k: usize) -> Vec<bool> {
+    let pass = |src: &[bool], step: usize, at: &dyn Fn(usize) -> (usize, usize)| -> Vec<bool> {
+        (0..src.len()).map(|i| {
+            let (pos, len) = at(i);
+            (pos.saturating_sub(k)..=(pos + k).min(len - 1)).any(|q| src[i + q * step - pos * step])
+        }).collect()
+    };
+    let rows = pass(mask, 1, &|i| (i % w, w));
+    pass(&rows, w, &|i| (i / w, h))
+}
+
 struct Piece {
     px: Vec<usize>,
     by_way: bool,
     by_building: f64,
 }
 
-fn pieces(cm: &ClassMap, want: &[Px], min_px: usize) -> Vec<Piece> {
+fn zones(cm: &ClassMap, lots: &[Lot]) -> Vec<u32> {
+    if !lots.iter().any(|l| l.surveyed) {
+        return vec![1; cm.w * cm.h];
+    }
+    let mut out = vec![0; cm.w * cm.h];
+    for (li, l) in lots.iter().enumerate() {
+        let (lo, hi) = crate::scene::bbox(&l.outline);
+        let c0 = (lo.x as f64 / cm.mpp).max(0.0) as usize;
+        let c1 = ((hi.x as f64 / cm.mpp).ceil().max(0.0) as usize).min(cm.w);
+        let r0 = ((cm.size - hi.y as f64) / cm.mpp).max(0.0) as usize;
+        let r1 = (((cm.size - lo.y as f64) / cm.mpp).ceil().max(0.0) as usize).min(cm.h);
+        for r in r0..r1 {
+            for c in c0..c1 {
+                if inside(cm.at(c, r), &l.outline) {
+                    out[r * cm.w + c] = li as u32 + 1;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn pieces(cm: &ClassMap, zone: &[u32], want: &[Px], min_px: usize) -> Vec<Piece> {
     let (w, h) = (cm.w, cm.h);
     let mut seen = vec![false; w * h];
     let mut out = Vec::new();
     let mut stack = Vec::new();
     for s in 0..w * h {
-        if seen[s] || !want.contains(&cm.px[s]) {
+        if seen[s] || zone[s] == 0 || !want.contains(&cm.px[s]) {
             continue;
         }
         seen[s] = true;
@@ -551,7 +582,7 @@ fn pieces(cm: &ClassMap, want: &[Px], min_px: usize) -> Vec<Piece> {
                         p.by_way = true;
                     }
                     at_b |= k == Px::Building;
-                    if !seen[j] && want.contains(&k) {
+                    if !seen[j] && zone[j] == zone[s] && want.contains(&k) {
                         seen[j] = true;
                         stack.push(j);
                     }
@@ -785,36 +816,38 @@ pub fn warm_roof(rgb: [u8; 3]) -> bool {
     r - b >= 25 && r >= g + 8 && r > 70
 }
 
-pub fn detect(a: &Aerial, m: &Scene, ndsm: Option<&crate::models::Ndsm>) -> Detections {
+pub fn detect(a: &Aerial, m: &Scene, cover: Option<&Cover>) -> Detections {
     let (reg, shift) = register(a, m);
-    let (cm, tex_src) = classes(&reg, m, shift, ndsm);
+    let (cm, tex_src) = classes(&reg, m, shift, cover);
     let size = cm.size;
     let px_m2 = cm.mpp * cm.mpp;
     let fine = cm.mpp <= 0.45;
-    let model = crate::surface::surface_net().is_some();
+    let sourced = cover.is_some();
     let mut objects = Vec::new();
     let mut sheds = Vec::new();
     let obj = |kind: YardKind, outline: Vec<Vec2>| YardObject { kind, outline, height_m: kind.default_height_m(), source: Source::Aerial, colour: None };
     let residential_or_none = |c: Vec2| m.lots.is_empty() || lot_of(&m.lots, c).is_some_and(|l| l.residential);
 
-    for p in pieces(&cm, &[Px::Pool], (1.8 / px_m2).ceil() as usize) {
+    let zone = zones(&cm, &m.lots);
+    for p in pieces(&cm, &zone, &[Px::Pool], (1.8 / px_m2).ceil() as usize) {
         let s = shape(&cm, &p);
         if s.area > 250.0 {
             continue;
         }
-        let kind = if s.area < 7.5 && s.rect.2 < 3.6 { YardKind::HotTub } else { YardKind::Pool };
-        if kind == YardKind::Pool && s.area < 9.0 {
+        let tub = s.area < 7.5 && s.rect.2 < 3.6;
+        if s.fill < 0.6 || (if tub { cm.mpp > 0.25 || s.area < 2.5 } else { s.area < 9.0 || s.rect.1 < 2.0 }) {
             continue;
         }
+        let kind = if tub { YardKind::HotTub } else { YardKind::Pool };
         objects.push(obj(kind, outline(&s, size)));
     }
 
-    for p in pieces(&cm, &[Px::Paved], (4.0 / px_m2).ceil() as usize) {
+    for p in pieces(&cm, &zone, &[Px::Paved], (4.0 / px_m2).ceil() as usize) {
         let s = shape(&cm, &p);
         if !residential_or_none(s.centre) || s.area > 400.0 {
             continue;
         }
-        let ol = if model && s.fill < 0.72 { traced(&cm, &p, size) } else { outline(&s, size) };
+        let ol = if sourced && s.fill < 0.72 { traced(&cm, &p, size) } else { outline(&s, size) };
         if s.rect.1 < 1.5 || (p.by_building > 0.25 && s.area < 12.0) || (p.by_building > 0.08 && s.area > 30.0 && s.fill > 0.7) {
             continue;
         }
@@ -827,7 +860,7 @@ pub fn detect(a: &Aerial, m: &Scene, ndsm: Option<&crate::models::Ndsm>) -> Dete
         }
     }
 
-    for p in pieces(&cm, &[Px::Soil], (1.2 / px_m2).ceil() as usize) {
+    for p in pieces(&cm, &zone, &[Px::Soil], (1.2 / px_m2).ceil() as usize) {
         let s = shape(&cm, &p);
         if !residential_or_none(s.centre) || s.area > 80.0 {
             continue;
@@ -848,7 +881,7 @@ pub fn detect(a: &Aerial, m: &Scene, ndsm: Option<&crate::models::Ndsm>) -> Dete
         }
     }
 
-    for p in pieces(&cm, &[Px::Dark], (5.0 / px_m2).ceil() as usize) {
+    for p in pieces(&cm, &zone, &[Px::Dark], (5.0 / px_m2).ceil() as usize) {
         let s = shape(&cm, &p);
         if !residential_or_none(s.centre) {
             continue;
@@ -857,7 +890,7 @@ pub fn detect(a: &Aerial, m: &Scene, ndsm: Option<&crate::models::Ndsm>) -> Dete
         let roundness = s.area / (std::f64::consts::PI * (s.rect.2 / 2.0).powi(2)).max(1e-9);
         if fine && (6.0..=24.0).contains(&s.area) && roundness >= 0.6 && s.rect.2 / s.rect.1.max(0.1) < 1.35 && !p.by_way {
             objects.push(obj(YardKind::Trampoline, circle(s.centre, r_eq as f32, size)));
-        } else if p.by_way && s.area >= 12.0 && s.area <= 300.0 && crate::surface::surface_net().is_none() {
+        } else if p.by_way && s.area >= 12.0 && s.area <= 300.0 && cover.is_none() {
             objects.push(obj(YardKind::Driveway, outline(&s, size)));
         }
     }

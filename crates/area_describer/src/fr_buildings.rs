@@ -12,8 +12,10 @@ pub struct FrBuilding {
     pub usage: String,
     pub storeys: Option<u8>,
     pub wall: Option<WallKind>,
-    pub tile_roof: Option<bool>,
-    pub metal_roof: bool,
+    pub roof: Option<area::RoofMaterial>,
+    pub year: Option<u16>,
+    pub light: bool,
+    pub dwellings: f64,
 }
 
 pub fn covers(lat: f64, lon: f64) -> bool {
@@ -62,14 +64,17 @@ pub fn fetch_cached((s, w, n, e): (f64, f64, f64, f64), cache_dir: &Path) -> Res
             6 => Some(WallKind::Wood),
             _ => None,
         });
-        let tile_roof = first_digit(&s("materiaux_de_la_toiture")).and_then(|d| match d {
-            1 => Some(true),
-            2..=4 => Some(false),
+        let roof = first_digit(&s("materiaux_de_la_toiture")).and_then(|d| match d {
+            1 => Some(area::RoofMaterial::ClayTile),
+            2 => Some(area::RoofMaterial::Slate),
+            3 => Some(area::RoofMaterial::Metal),
+            4 => Some(area::RoofMaterial::Other),
             _ => None,
         });
-        let metal_roof = first_digit(&s("materiaux_de_la_toiture")) == Some(3);
+        let year = s("date_d_apparition").get(..4).and_then(|y| y.parse().ok()).filter(|y| (1000..=2100).contains(y));
+        let light = p.and_then(|p| p.get("construction_legere")) == Some(&Json::Bool(true));
         let storeys = p.and_then(|p| p.get("nombre_d_etages")).and_then(Json::as_f64).filter(|v| *v >= 1.0).map(|v| v.min(60.0) as u8);
-        out.push(FrBuilding { ring, usage: s("usage_1"), storeys, wall, tile_roof, metal_roof });
+        out.push(FrBuilding { ring, dwellings: p.and_then(|p| p.get("nombre_de_logements")).and_then(Json::as_f64).unwrap_or(0.0), usage: s("usage_1"), storeys, wall, roof, year, light });
     }
     Ok(out)
 }
@@ -103,17 +108,22 @@ pub fn apply(m: &mut Scene, fr: &[FrBuilding], proj: &Projection, lots_from: usi
         if let Some(w) = f.wall {
             b.wall = Some(w);
         }
-        if let Some(t) = f.tile_roof {
-            b.roof.clay_tile = t;
-            b.roof.metal = f.metal_roof;
-            b.roof.seen = true;
+        b.roof.material = f.roof.or(b.roof.material);
+        b.year_built = b.year_built.or(f.year);
+        let m2 = crate::scene::signed_area(&b.footprint).abs();
+        if f.light && matches!(b.kind, BuildingKind::House | BuildingKind::Other) && m2 < 40.0 {
+            b.retype(BuildingKind::Shed);
+        } else if b.untyped && f.usage == "Annexe" {
+            b.retype(if m2 < 18.0 { BuildingKind::Shed } else { BuildingKind::Garage });
+        } else if b.untyped && f.usage == "Résidentiel" && f.dwellings > 0.0 && (m2 <= 300.0 || f.dwellings >= 4.0) && m2 >= 30.0 && m2 * 2.0 >= crate::scene::signed_area(&rings[k]).abs() {
+            b.retype(if f.dwellings >= 4.0 { BuildingKind::Apartments } else { BuildingKind::House });
         }
         if let Some(st) = f.storeys {
             b.storeys = st;
             b.observed_storeys = Some(st as f32);
         }
         if matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) && matches!(f.usage.as_str(), "Industriel" | "Commercial et services" | "Agricole" | "Religieux" | "Sportif") {
-            b.kind = BuildingKind::Other;
+            b.retype(BuildingKind::Other);
         }
     }
     let homes: Vec<Vec2> = fr.iter().zip(&rings).filter(|(b, _)| b.usage == "Résidentiel").map(|(_, r)| centroid(r)).collect();

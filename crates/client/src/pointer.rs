@@ -1,22 +1,17 @@
-use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-use sim::map::{MapData, Vec2 as MapVec2};
+use sim::map::Vec2 as MapVec2;
 
-use crate::camera::FollowCamera;
 use crate::drive::Driver;
 use crate::geom::to_bevy;
-use crate::sandbox::SandboxMap;
 use crate::Settings;
 
 const ARRIVED_M: f32 = 0.4;
 const STUCK_S: f32 = 2.0;
-const PICK_RANGE_M: f32 = 400.0;
 
 #[derive(Resource, Default)]
 pub struct Pointer {
     pub captured: bool,
-    pub look: Vec2,
     pub goal: Option<Goal>,
     pub mark: Option<MapVec2>,
     resume: bool,
@@ -68,7 +63,7 @@ impl Plugin for PointerPlugin {
         let captured = !app.world().resource::<Settings>().scripted();
         app.insert_resource(Pointer { captured, ..default() })
             .add_systems(Startup, spawn_marker)
-            .add_systems(Update, (grab, pick, show_goal).chain().before(crate::sandbox::drive_player));
+            .add_systems(Update, (grab, show_goal).chain().before(crate::controls::read));
     }
 }
 
@@ -84,13 +79,12 @@ fn spawn_marker(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut ma
 
 fn grab(
     keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    motion: Res<AccumulatedMouseMotion>,
+    dev: Option<Res<crate::devlevel::DevWorld>>,
     mut pointer: ResMut<Pointer>,
     mut window: Query<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
 ) {
     let Ok((w, mut cursor)) = window.single_mut() else { return };
-    if keys.just_pressed(KeyCode::Escape) {
+    if keys.just_pressed(KeyCode::Escape) && !dev.is_some_and(|d| d.playing) {
         pointer.captured = !pointer.captured;
     }
     if !w.focused && pointer.captured {
@@ -100,48 +94,11 @@ fn grab(
         pointer.captured = true;
         pointer.resume = false;
     }
-    pointer.look = if pointer.captured || mouse.pressed(MouseButton::Right) { motion.delta } else { Vec2::ZERO };
     let grab_mode = if pointer.captured { CursorGrabMode::Locked } else { CursorGrabMode::None };
     if cursor.grab_mode != grab_mode {
         cursor.grab_mode = grab_mode;
         cursor.visible = !pointer.captured;
     }
-}
-
-fn pick(
-    mouse: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    map: Res<SandboxMap>,
-    frame: Query<&bevy::ui::RelativeCursorPosition, With<crate::minimap::Frame>>,
-    window: Query<&Window, With<PrimaryWindow>>,
-    cam: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
-    mut pointer: ResMut<Pointer>,
-) {
-    if pointer.captured || !mouse.just_pressed(MouseButton::Left) || frame.iter().any(|f| f.cursor_over) {
-        return;
-    }
-    let (Ok(w), Ok((camera, at))) = (window.single(), cam.single()) else { return };
-    let Some(ray) = w.cursor_position().and_then(|c| camera.viewport_to_world(at, c).ok()) else { return };
-    if let Some(hit) = ground_hit(&map.0, ray.origin, *ray.direction) {
-        pointer.go(hit, keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]));
-    }
-}
-
-fn ground_hit(map: &MapData, from: Vec3, dir: Vec3) -> Option<MapVec2> {
-    let mut t = 0.0;
-    while t < PICK_RANGE_M {
-        let p = from + dir * t;
-        let xy = MapVec2::new(p.x, -p.z);
-        if xy.x < 0.0 || xy.y < 0.0 || xy.x > map.width || xy.y > map.height {
-            if dir.y >= 0.0 || p.y < -50.0 {
-                return None;
-            }
-        } else if p.y <= map.surface_height(xy) {
-            return Some(xy);
-        }
-        t += 0.1 + t * 0.004;
-    }
-    None
 }
 
 fn show_goal(time: Res<Time>, pointer: Res<Pointer>, driver: Res<Driver>, mut q: Query<(&mut Transform, &mut Visibility), With<GoalMarker>>) {

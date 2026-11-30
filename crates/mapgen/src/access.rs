@@ -1,4 +1,5 @@
-use sim::map::{bbox, dist_to_way, point_in_polygon, AreaKind, FenceMaterial, FootAccess, MapData, Opening, OpeningKind, Source, Vec2};
+use sim::map::{bbox, dist_seg, dist_to_boundary, dist_to_way, point_in_polygon, AreaKind, FenceMaterial, FootAccess, MapData, Opening, OpeningKind, PassageKind, PropKind, Source, Vec2, YardKind, YardObject};
+use crate::gamify::homes;
 use sim::humans::WalkGrid;
 
 const CELL: f32 = 0.5;
@@ -25,6 +26,14 @@ impl Access {
 
     pub fn reachable(&self, p: Vec2) -> bool {
         self.component(p).is_some_and(|i| self.public[i])
+    }
+
+    pub fn node(&self, p: Vec2) -> Option<usize> {
+        self.component(p).map(|c| if self.public[c] && self.owners[c] == 0 { usize::MAX } else { c })
+    }
+
+    pub fn owner(&self, p: Vec2) -> Option<usize> {
+        self.component(p).map(|c| self.owners[c])
     }
 
     pub fn walkable(&self, p: Vec2) -> bool { self.component(p).is_some() }
@@ -89,13 +98,20 @@ pub fn assign_domains(m: &MapData, grid: &mut WalkGrid) {
             if (overwrite || domain[i] == 0) && point_in_polygon(at(i), polygon) { domain[i] = owner; }
         } }
     };
-    for lot in m.lots.iter().filter(|l| l.residential) { stamp(&lot.outline, true); }
+    let homes: Vec<&Vec<Vec2>> = m.lots.iter().filter(|l| l.residential).map(|l| &l.outline).collect();
+    for outline in &homes { stamp(outline, true); }
     for yard in m.areas.iter().filter(|a| a.kind == AreaKind::Yard) { stamp(&yard.polygon, false); }
-    for (road, way) in m.paths.iter().chain(&m.alleys).map(|w| (false, w)).chain(m.roads.iter().map(|w| (true, w))) {
-        let public = matches!(way.foot_access, Some(FootAccess::Public | FootAccess::Permissive)) || road && way.foot_access.is_none();
-        let restricted = matches!(way.foot_access, Some(FootAccess::Private | FootAccess::Destination | FootAccess::No));
-        if !public && !restricted { continue; }
+    for area in m.areas.iter().filter(|a| a.kind.street()) {
+        let (lo, hi) = bbox(&area.polygon);
+        for y in (lo.y.max(0.0) / CELL) as usize..((hi.y / CELL).ceil() as usize).min(h) { for x in (lo.x.max(0.0) / CELL) as usize..((hi.x / CELL).ceil() as usize).min(w) {
+            let i = y * w + x;
+            if area.contains(at(i)) { domain[i] = 0; seed[i] = true; }
+        } }
+    }
+    for (street, way) in m.paths.iter().map(|w| (false, w)).chain(m.alleys.iter().chain(&m.roads).map(|w| (true, w))) {
+        let public = matches!(way.foot_access, None | Some(FootAccess::Public | FootAccess::Permissive)) || street && way.foot_access != Some(FootAccess::No);
         owner += 1;
+        let owner = homes.iter().rposition(|o| point_in_polygon(way.points[0], o)).map_or(owner, |i| i + 1);
         let (lo, hi) = bbox(&way.points);
         let half = way.outer_half();
         let x0 = ((lo.x - half).max(0.0) / CELL).floor() as usize;
@@ -104,17 +120,238 @@ pub fn assign_domains(m: &MapData, grid: &mut WalkGrid) {
         let y1 = (((hi.y + half) / CELL).ceil() as usize).min(h);
         for y in y0..y1 { for x in x0..x1 {
             let i = y * w + x;
-        if dist_to_way(at(i), way) > half { continue; }
+        if dist_to_way(at(i), way) > half || street && !crate::streets::within(way, at(i)) { continue; }
         if public { domain[i] = 0; seed[i] = true; }
         else if !seed[i] {
             if way.foot_access == Some(FootAccess::No) { denied[i] = true; }
-            if domain[i] == 0 { domain[i] = owner; }
+            if domain[i] != owner { domain[i] = 0; }
         }
+        } }
+    }
+    for way in &m.railways {
+        let half = way.width.max(sim::map::RAIL_MIN_WIDTH) * 0.5 + 0.5;
+        let (lo, hi) = bbox(&way.points);
+        for y in ((lo.y - half).max(0.0) / CELL) as usize..(((hi.y + half) / CELL).ceil() as usize).min(h) { for x in ((lo.x - half).max(0.0) / CELL) as usize..(((hi.x + half) / CELL).ceil() as usize).min(w) {
+            let i = y * w + x;
+            if !way.is_bridge() && dist_to_way(at(i), way) < half { denied[i] = true; }
         } }
     }
     for i in 0..w * h { if denied[i] && !seed[i] { grid.set_blocked(((i % w) as u32, (i / w) as u32), true); } }
     grid.domains = domain;
     grid.public = seed;
+}
+
+const FENCE_COST: f32 = 8.0;
+const STAIR_COST: f32 = 4.0;
+const WINDOW: i32 = 160;
+const DOOR_PASSES: usize = 3;
+const EASEMENT_COST: f32 = 12.0;
+const DOOR_WALK_M: f32 = 1.0;
+const STAIR_WALK_M: f32 = 1.4;
+const SAME_DOOR_M: f32 = 2.6;
+const DOOR_DROP_M: f32 = 0.03;
+const STOOP_M: f32 = 0.05;
+const STAIR_GRADE: f32 = 0.6;
+const LANDING_M: f32 = 1.0;
+const GRADE_M: f32 = 0.9;
+const GRADE_FADE_M: f32 = 1.6;
+
+pub fn movable(y: &YardObject) -> bool {
+    y.source == Source::Generated && matches!(y.kind, YardKind::Shrub | YardKind::GardenBed | YardKind::RaisedBed | YardKind::Woodpile | YardKind::PlaySet | YardKind::Trampoline | YardKind::Car | YardKind::Greenhouse)
+}
+
+fn light(k: PropKind) -> bool {
+    matches!(k, PropKind::Bin | PropKind::Compost | PropKind::Hedge | PropKind::Mailbox)
+}
+
+pub fn open_doors(m: &mut MapData) {
+    for pass in 0..DOOR_PASSES { if !open_shut_doors(m, pass > 0) { break } }
+}
+
+fn open_shut_doors(m: &mut MapData, again: bool) -> bool {
+    let mut bare = m.clone();
+    bare.fences.clear();
+    bare.openings.clear();
+    bare.yard_objects.retain(|y| !movable(y));
+    bare.props.retain(|p| !light(p.kind));
+    let open = crate::gamify::grids::base_grid(&bare);
+    let full = crate::gamify::grids::base_grid(m);
+    let mut drives = vec![false; (open.w * open.h) as usize];
+    for y in m.yard_objects.iter().filter(|y| y.kind == YardKind::Driveway) {
+        let (lo, hi) = bbox(&y.outline);
+        for cy in (lo.y.max(0.0) / CELL) as u32..((hi.y / CELL).ceil() as u32).min(open.h) { for cx in (lo.x.max(0.0) / CELL) as u32..((hi.x / CELL).ceil() as u32).min(open.w) {
+            if point_in_polygon(open.centre((cx, cy)), &y.outline) { drives[(cy * open.w + cx) as usize] = true; }
+        } }
+    }
+    let lived: Vec<usize> = (0..m.buildings.len()).filter(|&i| crate::plots::is_home(&m.buildings[i])).collect();
+    let routes: Vec<(usize, (Vec<Vec2>, bool, bool))> = crate::par::map(&lived, |&home| {
+        let front = crate::plots::Frame::of(m, &m.buildings[home])?.p(0.0, 0.7);
+        let near = |p: Vec2| (p.x - front.x).hypot(p.y - front.y);
+        let mut doors: Vec<Vec2> = homes::entries(m, home as u32).into_iter().filter(|d| d.2 != PassageKind::GarageDoorGap).map(|d| d.0).collect();
+        doors.sort_by(|a, b| near(*a).total_cmp(&near(*b)));
+        let out = doors.iter().position(|d| homes::leads_out(&full, *d));
+        if again && out.is_some() { return None }
+        doors.rotate_left(out.unwrap_or(0));
+        let (line, climbs, strays) = doors.iter().find_map(|d| route(&open, &full, &drives, *d))?;
+        let climbs = climbs || m.buildings[home].base_m - open.height_at(line[0]) > STOOP_M;
+        Some((home, (line, climbs, strays)))
+    }).into_iter().flatten().collect();
+    let shut = !routes.is_empty();
+    for (home, (line, climbs, strays)) in routes {
+        let walk = straight(&full, &line);
+        crate::boundaries::give_way(m, &walk);
+        for s in walk.windows(2) { clear_way(m, s[0], s[1]); }
+        crate::grading::breach(m, &line);
+        if climbs { m.yard_objects.retain(|y| y.source != Source::Generated || !matches!(y.kind, YardKind::Porch | YardKind::Steps) || !point_in_polygon(line[0], &y.outline) && dist_to_boundary(&y.outline, line[0]) > SAME_DOOR_M); }
+        if climbs { grade(m, &line, m.buildings[home].base_m - DOOR_DROP_M); }
+        let walked = m.paths.iter().any(|w| dist_to_way(line[0], w) < w.width * 0.5 + 1.2) || m.yard_objects.iter().any(|y| y.kind == YardKind::Driveway && dist_to_boundary(&y.outline, line[0]) < 1.5);
+        if !climbs && !strays && walked { continue }
+        let mut w = sim::map::Way::new(walk, if climbs { STAIR_WALK_M } else { DOOR_WALK_M });
+        (w.edges, w.unlit, w.foot_access) = (Default::default(), true, Some(FootAccess::Private));
+        w.surface = Some(if crate::streets::america(m) { sim::map::StreetSurface::Concrete } else { sim::map::StreetSurface::PavingStones });
+        if w.points.len() < 2 { continue }
+        let from = w.points[0];
+        let lot = m.lots.iter().find(|l| l.residential && point_in_polygon(from, &l.outline)).map(|l| l.outline.clone());
+        m.paths.retain(|o| o.foot_access != Some(FootAccess::Private) || !o.points.iter().take(2).any(|p| { let d = (p.x - from.x).hypot(p.y - from.y); d < 1.2 || d < SAME_DOOR_M && lot.as_ref().is_some_and(|l| point_in_polygon(*p, l)) }));
+        m.paths.push(w);
+    }
+    shut
+}
+
+fn route(open: &WalkGrid, full: &WalkGrid, drives: &[bool], door: Vec2) -> Option<(Vec<Vec2>, bool, bool)> {
+    let start = open.cell_of(open.nearest_walkable(door, 1.0)?)?;
+    let own = open.domain_at(open.centre(start));
+    let slot = |c: (u32, u32)| {
+        let (x, y) = (c.0 as i32 - start.0 as i32 + WINDOW, c.1 as i32 - start.1 as i32 + WINDOW);
+        (x >= 0 && y >= 0 && x < 2 * WINDOW && y < 2 * WINDOW).then_some((y * 2 * WINDOW + x) as usize)
+    };
+    let mut best: Vec<(f32, (u32, u32), bool)> = vec![(f32::MAX, start, false); (4 * WINDOW * WINDOW) as usize];
+    let mut done = vec![false; best.len()];
+    let mut heap = std::collections::BinaryHeap::new();
+    best[slot(start)?].0 = 0.0;
+    heap.push((std::cmp::Reverse(0u64), start));
+    let edge = |c: (u32, u32)| c.0 == 0 || c.1 == 0 || c.0 + 1 == open.w || c.1 + 1 == open.h;
+    let goal = loop {
+        let (_, c) = heap.pop()?;
+        let k = slot(c)?;
+        if std::mem::replace(&mut done[k], true) { continue }
+        if full.public[(c.1 * full.w + c.0) as usize] || edge(c) { break c }
+        let here = best[k].0;
+        for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            let (nx, ny) = (c.0 as i32 + dx, c.1 as i32 + dy);
+            if nx < 0 || ny < 0 || nx >= open.w as i32 || ny >= open.h as i32 { continue }
+            let n = (nx as u32, ny as u32);
+            let Some(j) = slot(n) else { continue };
+            if done[j] { continue }
+            let domain = open.domain_at(open.centre(n));
+            let foreign = domain != 0 && domain != own;
+            if open.is_blocked_cell(n) || dx != 0 && dy != 0 && (open.is_blocked_cell((c.0, n.1)) || open.is_blocked_cell((n.0, c.1))) { continue }
+            let climbs = !open.level_step(c, n);
+            let rise = if climbs { (open.height_at(open.centre(n)) - open.height_at(open.centre(c))).abs() } else { 0.0 };
+            let cost = here + if dx != 0 && dy != 0 { 1.414 } else { 1.0 } + if full.is_blocked_cell(n) { FENCE_COST } else { 0.0 } + if climbs { STAIR_COST * (1.0 + rise) * if drives[(n.1 * open.w + n.0) as usize] { 4.0 } else { 1.0 } } else { 0.0 } + if foreign { EASEMENT_COST } else { 0.0 };
+            if cost < best[j].0 {
+                best[j] = (cost, c, climbs);
+                heap.push((std::cmp::Reverse((cost * 1000.0) as u64), n));
+            }
+        }
+    };
+    let (mut line, mut c, mut climbs, mut strays) = (vec![open.centre(goal)], goal, false, false);
+    while c != start {
+        let b = best[slot(c)?];
+        climbs |= b.2;
+        strays |= ![0, own].contains(&open.domain_at(open.centre(c)));
+        c = b.1;
+        line.push(open.centre(c));
+    }
+    line.reverse();
+    Some((line, climbs, strays))
+}
+
+fn grade(m: &mut MapData, line: &[Vec2], door: f32) {
+    let Some(mut t) = m.terrain.take() else { return };
+    let height = |t: &area::Terrain, p: Vec2| t.sample(area::Vec2::new(p.x, p.y)).unwrap_or(0.0);
+    let mut at = vec![0.0];
+    for s in line.windows(2) { at.push(at[at.len() - 1] + (s[1].x - s[0].x).hypot(s[1].y - s[0].y)); }
+    for d in &mut at { *d = (*d - LANDING_M).max(0.0); }
+    let total = at[at.len() - 1].max(0.5);
+    let mut z: Vec<f32> = line.iter().map(|p| height(&t, *p)).collect();
+    let end = z[z.len() - 1];
+    z[0] = door;
+    let k = STAIR_GRADE.max((door - end).abs() / total);
+    let level: Vec<f32> = (0..z.len()).map(|i| {
+        let (mut lo, mut hi) = (f32::MIN, f32::MAX);
+        for j in 0..z.len() { let d = k * (at[i] - at[j]).abs(); lo = lo.max(z[j] - d); hi = hi.min(z[j] + d); }
+        let d = (k * at[i], k * (total - at[i]));
+        ((lo + hi) * 0.5).clamp(door - d.0, door + d.0).clamp(end - d.1, end + d.1)
+    }).collect();
+    let (lo, hi) = bbox(line);
+    let reach = GRADE_M + GRADE_FADE_M;
+    let cell = |v: f32, o: f32, n: u32| (((v - o) / t.spacing_m).max(0.0) as u32).min(n - 1);
+    let (xs, ys) = (cell(lo.x - reach, t.origin.x, t.width)..=cell(hi.x + reach, t.origin.x, t.width), cell(lo.y - reach, t.origin.y, t.height)..=cell(hi.y + reach, t.origin.y, t.height));
+    let (spacing, origin, reference, width) = (t.spacing_m, t.origin, t.reference_m, t.width);
+    for (x, y) in ys.flat_map(|y| xs.clone().map(move |x| (x, y))) {
+        let p = Vec2::new(origin.x + x as f32 * spacing, origin.y + y as f32 * spacing);
+        let (d, i) = line.iter().enumerate().map(|(i, q)| ((q.x - p.x).hypot(q.y - p.y), i)).fold((f32::MAX, 0), |a, b| if b.0 < a.0 { b } else { a });
+        if d > reach || m.roads.iter().chain(&m.alleys).any(|w| crate::streets::within(w, p)) || m.areas.iter().any(|a| a.kind.street() && a.contains(p)) { continue }
+        let roof = m.buildings.iter().find(|b| point_in_polygon(p, &b.footprint)).map_or(f32::MAX, |b| b.base_m - DOOR_DROP_M);
+        let share = 1.0 - ((d - GRADE_M) / GRADE_FADE_M).clamp(0.0, 1.0);
+        let z = &mut t.elevations_m[(y * width + x) as usize];
+        *z = z.map(|z| z + (reference + level[i].min(roof) - z) * share);
+    }
+    m.terrain = Some(t);
+}
+
+fn straight(grid: &WalkGrid, line: &[Vec2]) -> Vec<Vec2> {
+    let clear = |a: Vec2, b: Vec2| {
+        let n = ((b.x - a.x).hypot(b.y - a.y) / 0.2).ceil().max(1.0) as usize;
+        (0..=n).all(|k| { let t = k as f32 / n as f32; line.iter().any(|q| (q.x - a.x - (b.x - a.x) * t).hypot(q.y - a.y - (b.y - a.y) * t) < 0.6) || grid.walkable(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)) })
+    };
+    let mut out = vec![line[0]];
+    let mut k = 0;
+    while k + 1 < line.len() {
+        let mut j = line.len() - 1;
+        while j > k + 1 && !clear(line[k], line[j]) { j -= 1 }
+        out.push(line[j]);
+        k = j;
+    }
+    out
+}
+
+fn clear_way(m: &mut MapData, a: Vec2, b: Vec2) {
+    let n = ((b.x - a.x).hypot(b.y - a.y) / 0.4).ceil().max(1.0) as usize;
+    let spots: Vec<Vec2> = (0..=n).map(|k| Vec2::new(a.x + (b.x - a.x) * k as f32 / n as f32, a.y + (b.y - a.y) * k as f32 / n as f32)).collect();
+    let close = |o: &[Vec2]| spots.iter().any(|p| point_in_polygon(*p, o) || dist_to_boundary(o, *p) < 0.45);
+    m.yard_objects.retain(|y| !movable(y) || !close(&y.outline));
+    if m.props.iter().any(|p| light(p.kind) && dist_seg(p.pos, a, b) < 1.1) {
+        crate::features::retain_props(m, |p| !light(p.kind) || dist_seg(p.pos, a, b) >= if p.kind == PropKind::Hedge { 1.1 } else { 0.7 });
+    }
+    for fi in 0..m.fences.len() {
+        let mut s = 0.0;
+        let points = m.fences[fi].points.clone();
+        for w in points.windows(2) {
+            let l = (w[1].x - w[0].x).hypot(w[1].y - w[0].y);
+            if let Some(hit) = crate::gamify::drivable::seg_cross(a, b, w[0], w[1]) { open_gate(m, fi, s + hit * l); }
+            s += l;
+        }
+    }
+}
+
+pub fn absorb_openings(m: &mut MapData, fi: usize, s0: f32, s1: f32) -> (f32, f32) {
+    let high = m.fences[fi].height;
+    let touches = |o: &Opening| o.fence as usize == fi && o.s1 >= s0 && o.s0 <= s1;
+    let (lo, hi) = m.openings.iter().filter(|o| touches(o) && o.human_passable(high)).fold((s0, s1), |(a, b), o| (a.min(o.s0), b.max(o.s1)));
+    m.openings.retain(|o| !touches(o));
+    (lo, hi)
+}
+
+pub fn open_gate(m: &mut MapData, fi: usize, at: f32) {
+    let (total, high, hedge) = (m.fences[fi].length(), m.fences[fi].height, m.fences[fi].material == FenceMaterial::Hedge);
+    let half = (DOOR_WALK_M * 0.5 + 0.15).min(total * 0.5);
+    let at = at.clamp(half, total - half);
+    let (s0, s1) = (at - half, at + half);
+    if m.openings.iter().any(|o| o.fence as usize == fi && o.human_passable(high) && o.s0 <= at + 0.1 && o.s1 >= at - 0.1) { return }
+    let (s0, s1) = absorb_openings(m, fi, s0, s1);
+    m.openings.push(Opening { source: Source::Generated, fence: fi as u32, s0, s1, bottom_cm: 0.0, top_cm: high * 100.0, kind: if hedge { OpeningKind::Gap } else { OpeningKind::Gate } });
 }
 
 pub fn connect_yards(m: &mut MapData) -> usize {
@@ -179,7 +416,7 @@ mod tests {
         m.paths.clear();
         m.roads = vec![sim::map::Way::new(vec![Vec2::new(0.0, 10.0), Vec2::new(90.0, 10.0)], 10.0)];
         let polygon = vec![Vec2::new(20.0, 15.0), Vec2::new(60.0, 15.0), Vec2::new(60.0, 70.0), Vec2::new(20.0, 70.0)];
-        m.areas = vec![sim::map::Area { kind: AreaKind::Yard, polygon: polygon.clone() }];
+        m.areas = vec![sim::map::Area::new(AreaKind::Yard, polygon.clone())];
         let mut ring = polygon;
         ring.push(ring[0]);
         m.fences = vec![sim::map::Fence::new(ring, 1.8), sim::map::Fence::new(vec![Vec2::new(20.0, 40.0), Vec2::new(60.0, 40.0)], 1.8)];

@@ -10,7 +10,7 @@ fn spec(seed: u64) -> GameSpec {
 #[test]
 fn every_command_round_trips_through_its_words() {
     let all = [
-        "move 10 -20 run", "jump", "skip", "use", "collect", "deposit", "join", "leave", "task 3", "drop", "join_op 1", "lead_op 1", "role 7 lookout", "role 7 -", "start_op",
+        "move 10 -20 run", "steer 10 -20 run h 0 0 walk jh -5 5 sneak -", "jump", "skip", "use", "collect", "deposit", "join", "leave", "task 3", "drop", "join_op 1", "lead_op 1", "role 7 lookout", "role 7 -", "start_op",
         "sabotage lawn 4", "lead_initiative food", "relinquish", "lead_squad", "post intel 120 340", "assign 2 9", "cancel 2", "post_op bin_run 120 340", "delegate 9", "invite 1",
         "cancel_op 0", "allocate 9 territory", "appoint diplomacy 9", "quota sabotage 3", "feed 9", "recruit 9", "bite 9", "claw 9", "gift", "propose alliance 1", "propose merge 1",
         "call follow 9 10 20", "call warn - 0 0", "call attack 9 10 20",

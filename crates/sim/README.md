@@ -50,7 +50,7 @@ let w = sim.world();
 
 | Command | Meaning | Limits |
 |---|---|---|
-| `Move { x, y, gait }` | What the player's body is asked: permille axes, +x east, +y north (longer than 1000 is normalised); the controller climbs, steers along walls and squeezes as the body can | One per tick, axes within ±1000 |
+| `Steer { strides, manual }` | What the player's body is asked for each of the tick's three 60 Hz steps: permille axes, +x east, +y north (longer than 1000 is normalised), gait, jump pressed, jump held. `manual` hands the climb to the player: push up, pull down, let go to hang, jump to hop off | One per tick, axes within ±1000 |
 | `Jump` | Crouch, then jump in the move's direction | One per tick |
 | `Eat { thing }`, `StopEating` | Eat the seeds (then the plant) in a pot or bed; a start is journaled as `EatStarted` | One each per tick; the thing exists |
 | `Job { thing, kind }` | Dig, lift a lid, rummage (`humans::JobKind`) | One per tick; the thing exists |
@@ -128,7 +128,7 @@ gate and cannot climb; a cat climbs, a dog does not. `roster()` is the sandbox's
 ### The rules: judge (`judge.rs`)
 
 Every map feature asks the body one question: `fn(&Traits, &Feature) -> Verdict`, with `margin = ability / demand`.
-A margin of 1.15 or more is `Clear`. From 1.00 to 1.15 it is `Stretch`: allowed, with 0.8 s to recover. Under 1.00
+A margin of 1.15 or more is `Clear`. From 1.00 to 1.15 it is `Stretch`: allowed, with 0.35 s to recover, sliding to rest. Under 1.00
 it is `No`. `explain` turns a verdict into words.
 
 - **Jump** over a gap with height change `dz`: search the launch angle over 15-45°, with
@@ -143,7 +143,8 @@ it is `No`. `explain` turns a verdict into words.
   - a fence side (chain link is slow);
   - a pitched roof up to 40° (`Stretch` to 50°).
 
-  Climbing runs at 0.4 of run speed on walls and trees, 0.25 on pipes.
+  Climbing runs at 0.4 of run speed on walls and trees, 0.25 on pipes, held to 0.4-0.8 m/s; the last 0.62 of a
+  body length is a mantle over the top.
 - **Squeeze** through an opening `w × h` cm: `margin = min(w / squeeze_cm, h / (1.3 squeeze_cm))`.
 - **Fence top** is walkable when `top_width_cm ≥ 0.08 length_cm`. Mounting it needs `hop ≥ height - 0.25` or a
   climb.
@@ -151,10 +152,20 @@ it is `No`. `explain` turns a verdict into words.
 
 ### The world, movement and reach (`world.rs`, `body.rs`, `reach.rs`, `indoors.rs`, `course.rs`)
 
-* `World3D::build(&MapData)` takes every standing height from `map::surface_height`. It adds tree canopies
-  (walkable discs at 0.6 × height), the cuts openings make in fences, and roof links.
-* `step_body` moves one body one frame. Every limit comes from `judge`. After each call the body is on or above
-  its surface and outside every wall.
+* **One definition of every object's real size**: `MapData::solids()` (`map/solids.rs`, `map/fronts.rs`,
+  `map/roof_pieces.rs`, `map/car.rs`, `map/fixture_solids.rs`, `map/play_solids.rs`); the client draws from the same items. Each object is a few upright prisms (disc, rectangle or polygon, with a bottom and a top, or a
+  sloped top): a bench is a seat, a back and two legs; a fence is its posts, rails, pickets and cap; a car is its
+  body profile and wheels; a hedge its whole thickness. Kerbs and steps in the street are the ground itself
+  (`MapData::stand`). Foliage of tree crowns is not solid.
+* **A body is its real volume** (`Shape`, per species, from the drawn animals): a capsule along the heading, with a
+  height, a squeezed width and a crouched height. People are upright discs of their own height.
+* **One blocking rule** (`Scene::press`): a solid, a wall, a room or another body blocks where it overlaps the body's
+  capsule between the feet (plus one stride) and the back. The capsule leans with the ground under its two ends.
+  `Scene::floor` is the highest thing to stand on within reach; narrow tops do not hold wide animals.
+* `step_among` moves one body one frame: it slides along what it touches, squeezes only where it is pinched from both
+  sides or from above, vaults onto ledges it can step up, hops off edges clear of them, slips off what it cannot land
+  on, and pushes out of anything that moved into it.
+* `Around` is what changes: the other bodies, and solids that come and go (cars, things knocked over).
 * `coverage` floods reach from a start point. `indoors` walks an interior's rooms, passages and shafts.
 * `course::add_course` adds a 19 × 11 m test patch: two garage roofs, a capped fence with a hole, a drainpipe and a
   tree.
@@ -162,9 +173,15 @@ it is `No`. `explain` turns a verdict into words.
 ### The controller (`drive.rs`)
 
 `Driver::tick(Input, 1/60 s)` turns a direction, run, sneak and jump into body intents:
-* a jump starts with a crouch;
-* a push stalled 0.12 s against something climbable mounts it;
-* a push held by a wall turns along it by the smallest free turn.
+* a turn that would swing the body into something pushes it clear, and where there is no room it backs out instead;
+* the body goes where it faces: it turns at 360°/s at a walk and 206°/s at a run, slows to turn, gains and sheds
+  12.5 m/s² (less while cornering), and brakes for what it cannot step onto;
+* a step above 0.22 of body length is a vault (`Mode::Vault`), which is also how a ledge is grabbed and a climb ends;
+* a jump starts with a 0.05-0.07 s crouch, keeps the run's speed, steers at 4 m/s² and is cut short when the key is
+  let go;
+* afloat it swims at up to 1.25 m/s (`World3D::afloat`, `wet`);
+* a push stalled 0.25 s (0.45 s by hand) against something climbable mounts it;
+* a push held by a wall turns along it by the smallest free turn, at most 15° by hand.
 
 Transitions are logged (`quiet` drivers keep no log). `Driver::one` and `Driver::with_traits` make
 single-individual drivers. `Movers::toward` is the input that takes a body to a point without overshooting.
@@ -207,7 +224,8 @@ distance, pet reactions, tricks, regard), with named errors. `ron.rs` parses the
   - acts run in order, each waiting for its time: `Walk` a path, `Stay`, `Sit`, open or close garage doors, get in
     or out of a car, `Drive` a route, `Away`;
   - the week repeats;
-  - out of doors the body walks the path, and a body that makes no headway for 3 s is set down at its next waypoint;
+  - out of doors the body walks the path, and one that makes no headway for 3 s plans its way again;
+  - a driven car stops for a body in its way, and after 6 s creeps and nudges it along;
   - indoors it slides along the path with the body parked;
   - `settle` puts everyone where the plan has them after a skip.
 * **Senses** (`senses.rs`), with no randomness:
@@ -272,9 +290,10 @@ how that place builds, not through one generic look.
   cross-section, on the same rigs as before: a quadruped's torso runs from rump through a tucked waist and deep chest
   up the neck; its head from cranium to muzzle and nose; ears are thin cupped shells; legs taper from muscled tops
   to paws; each tail kind is one shape. Coats are countershaded (darker back, paler belly) with the markings
-  (masks, socks, saddles, stripes, tabby bars, ringed tails) painted into them. People have a shaped torso, a face
-  with small dark eyes, and clean edges where clothes change (`with_cuts`). Cars (`world_mesh::car`) are rounded
-  bodies with a raked glasshouse, glazed screens, lights and wheels with rims.
+  (masks, socks, saddles, stripes, tabby bars, ringed tails) painted into them. People are the client's `people/`.
+* **Cars** (`map/car.rs`): 16 forms by size, with each country's share of them. `CarForm::cut` is the body as one
+  surface; the client's `car/` meshes it, `car_solids` fills it with blocks, `car_pose` stands it on the ground, and
+  mapgen parks cars of those sizes (`car_sized`).
 * **`source`**: models are id strings resolved by a registry. Animals are `animal:<species>:<bcs>:<age>`, people
   `person:<look>:<age>:<height_cm>`.
 * **`anim`**: `LocoIntent` becomes a pose. `intent_of_body` gives any sim body's intent, so every animal is
@@ -305,7 +324,7 @@ how that place builds, not through one generic look.
   heads elsewhere.
 * **Cars**: real car paint and tinted glass. A car at the kerb faces the way traffic runs; one in a drive or car
   park faces the nearest building (`world_mesh::car_front`).
-* **Stores**: each store gets its own shop unit (`world_mesh::shop_units`).
+* **Stores**: each store gets its own shop unit (`sim::map::shop_slots`).
   - The anchor store gets a wide centre unit with a canopy, glass and cart corrals. Every other store gets an 8 m
     unit, filled outwards from the entrance and then along the other open walls.
   - A unit has its shopfront (`world_mesh::shop_unit`): pilasters carrying a fascia and cornice, a stall riser, a

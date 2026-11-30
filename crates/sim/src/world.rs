@@ -8,8 +8,8 @@ use crate::core::ids::{EntityId, IdGen};
 use crate::core::rng::Rng;
 use crate::core::Event;
 use crate::humans::HumansState;
-use crate::map::{MapData, Vec2};
-use crate::motion::{Driver, Input, Mode, World3D, TICK};
+use crate::map::{MapData, Solid, Vec2};
+use crate::motion::{Around, Driver, Input, Layer, Mode, Other, World3D, TICK};
 use crate::species::{Species, SpeciesState};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -31,8 +31,12 @@ pub const MOTION_SUBSTEPS: u32 = 3;
 pub struct Movers {
     pub world: Arc<World3D>,
     pub drivers: BTreeMap<EntityId, Driver>,
-    inputs: BTreeMap<EntityId, Input>,
+    inputs: BTreeMap<EntityId, [Input; MOTION_SUBSTEPS as usize]>,
     parked: BTreeMap<EntityId, bool>,
+    pub seated: Vec<Other>,
+    pub fixed: Arc<Layer>,
+    fixed_key: u64,
+    moving: Arc<Layer>,
 }
 
 impl std::fmt::Debug for Movers {
@@ -43,15 +47,20 @@ impl std::fmt::Debug for Movers {
 
 impl Movers {
     pub fn new(map: &MapData) -> Movers {
-        Movers { world: Arc::new(World3D::build(map)), drivers: BTreeMap::new(), inputs: BTreeMap::new(), parked: BTreeMap::new() }
+        Movers { world: Arc::new(World3D::build(map)), drivers: BTreeMap::new(), inputs: BTreeMap::new(), parked: BTreeMap::new(), seated: Vec::new(), fixed: Default::default(), fixed_key: 0, moving: Default::default() }
     }
 
     pub fn steer(&mut self, id: EntityId, input: Input) {
-        self.inputs.insert(id, input);
+        let held = Input { jump: false, ..input };
+        self.drive(id, [input, held, held]);
+    }
+
+    pub fn drive(&mut self, id: EntityId, inputs: [Input; MOTION_SUBSTEPS as usize]) {
+        self.inputs.insert(id, inputs);
     }
 
     pub fn input(&self, id: EntityId) -> Option<Input> {
-        self.inputs.get(&id).copied()
+        self.inputs.get(&id).map(|i| i[0])
     }
 
     pub fn park(&mut self, id: EntityId) {
@@ -64,35 +73,48 @@ impl Movers {
 
     pub fn place(&mut self, id: EntityId, at: Vec2) -> Result<Vec2, String> {
         self.parked.remove(&id);
+        let around = self.around();
         let d = self.drivers.get_mut(&id).ok_or_else(|| format!("no body for entity {}", id.0))?;
-        if d.teleport(at).is_ok() {
-            return Ok(at);
+        d.around = around;
+        if d.teleport(at).is_err() {
+            self.parked.insert(id, true);
+            return Err(format!("entity {}: nowhere to stand near ({:.1}, {:.1})", id.0, at.x, at.y));
         }
-        for r in [0.3_f32, 0.6, 1.0, 1.5, 2.0, 3.0] {
-            for k in 0..12 {
-                let a = k as f32 * std::f32::consts::TAU / 12.0;
-                let q = Vec2::new(at.x + r * a.cos(), at.y + r * a.sin());
-                if d.teleport(q).is_ok() {
-                    return Ok(q);
-                }
-            }
+        Ok(d.pos())
+    }
+
+    pub fn set_fixed(&mut self, key: u64, solids: impl FnOnce() -> Vec<Solid>) {
+        if key != self.fixed_key {
+            self.fixed_key = key;
+            self.fixed = Arc::new(Layer::new(solids()));
         }
-        self.parked.insert(id, true);
-        Err(format!("entity {}: nowhere to stand near ({:.1}, {:.1})", id.0, at.x, at.y))
+    }
+
+    pub fn set_moving(&mut self, solids: Vec<Solid>) {
+        self.moving = Arc::new(Layer::new(solids));
+    }
+
+    fn around(&self) -> Arc<Around> {
+        let moving = self.drivers.iter().filter(|(id, _)| !self.is_parked(**id)).map(|(id, d)| {
+            let o = d.other();
+            Other { id: id.0, at: crate::motion::Vec3::new(o.at.x + d.vel.x * TICK, o.at.y + d.vel.y * TICK, o.at.z), ..o }
+        });
+        Arc::new(Around::new(moving.chain(self.seated.iter().copied()).collect(), [self.fixed.clone(), self.moving.clone()]))
     }
 
     pub fn step(&mut self, bodies: &mut BTreeMap<EntityId, Body>) {
         let inputs = std::mem::take(&mut self.inputs);
-        for (id, d) in self.drivers.iter_mut() {
-            if self.parked.get(id).copied().unwrap_or(false) {
-                continue;
+        for k in 0..MOTION_SUBSTEPS as usize {
+            let around = self.around();
+            for (id, d) in self.drivers.iter_mut().filter(|(id, _)| !self.parked.get(id).copied().unwrap_or(false)) {
+                d.me = id.0;
+                d.around = around.clone();
+                d.tick(inputs.get(id).copied().unwrap_or_default()[k], TICK);
             }
-            let input = inputs.get(id).copied().unwrap_or_default();
-            for _ in 0..MOTION_SUBSTEPS {
-                d.tick(input, TICK);
-            }
+        }
+        for (id, d) in &mut self.drivers {
             d.take_new_lines();
-            if let Some(b) = bodies.get_mut(id) {
+            if let Some(b) = bodies.get_mut(id).filter(|_| !self.parked.get(id).copied().unwrap_or(false)) {
                 b.pos = d.pos();
                 b.z = d.body.pos.z;
                 b.heading = Vec2::new(d.body.heading.cos(), d.body.heading.sin());
@@ -100,17 +122,23 @@ impl Movers {
         }
     }
 
+    pub fn gap(&self, a: EntityId, b: EntityId) -> Option<f32> {
+        let (x, y) = (self.drivers.get(&a)?.other(), self.drivers.get(&b)?.other());
+        let (nose, tail) = x.ends();
+        Some(y.gap(nose, tail).d - x.fit.r)
+    }
+
+    pub fn in_road(&self, from: Vec2, dir: Vec2, half: f32, reach: f32) -> Option<f32> {
+        let ahead = |o: &Other| {
+            let (dx, dy) = (o.at.x - from.x, o.at.y - from.y);
+            let (s, l) = (dx * dir.x + dy * dir.y, dy * dir.x - dx * dir.y);
+            (s > 0.0 && l.abs() < half + o.fit.r + 0.1).then_some(s - o.fit.r - o.fit.ahead)
+        };
+        self.drivers.iter().filter(|(id, _)| !self.is_parked(**id)).filter_map(|(_, d)| ahead(&d.other())).filter(|s| *s < reach).min_by(f32::total_cmp)
+    }
+
     pub fn toward(d: &Driver, to: Vec2, run: bool, sneak: bool) -> Input {
-        let here = d.pos();
-        let (dx, dy) = (to.x - here.x, to.y - here.y);
-        let l = dx.hypot(dy);
-        if l < 1e-3 {
-            return Input::default();
-        }
-        let t = d.traits();
-        let v = if run { t.run_ms } else { t.walk_ms } * if sneak { crate::motion::body::SNEAK_FACTOR } else { 1.0 };
-        let k = (l / (v * TICK * MOTION_SUBSTEPS as f32).max(1e-4)).min(1.0);
-        Input { dir: Vec2::new(dx / l * k, dy / l * k), run, sneak, jump: false }
+        d.toward(to, run, sneak, TICK * MOTION_SUBSTEPS as f32)
     }
 }
 
@@ -143,12 +171,11 @@ impl World {
     pub fn new(seed: u64, species: Species, map: &MapData, clock: Clock) -> Result<World, String> {
         let mut ids = IdGen::new();
         let player = ids.alloc();
-        let spawn = map.spawn;
         let mut bodies = BTreeMap::new();
         let mut movers = Movers::new(map);
-        let mut driver = Driver::one(movers.world.clone(), species.data_id(), "you", 1, spawn)?;
+        let mut driver = Driver::one(movers.world.clone(), species.data_id(), "you", 1, map.spawn)?;
         driver.quiet = true;
-        bodies.insert(player, Body { z: driver.body.pos.z, ..Body::at(spawn, Vec2::new(0.0, 1.0)) });
+        bodies.insert(player, Body { z: driver.body.pos.z, ..Body::at(driver.pos(), Vec2::new(0.0, 1.0)) });
         movers.drivers.insert(player, driver);
         Ok(World {
             shared: Shared { tick: 0, rng: Rng::new(seed), ids, clock, species, player, bodies, movers, journal: Vec::new() },
@@ -181,6 +208,8 @@ impl World {
             h.write_f32(d.body.pos.y);
             h.write_f32(d.body.pos.z);
             h.write_f32(d.body.heading);
+            h.write_f32(d.vel.x);
+            h.write_f32(d.vel.y);
             h.write_u8(match d.body.mode {
                 Mode::Ground => 0,
                 Mode::Climbing { .. } => 1,

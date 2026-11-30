@@ -10,9 +10,13 @@ never owner names.
 
 ## Worldwide and multi-country
 
-- **OpenStreetMap (Overpass; OSM API as fallback)**: buildings, ways, water, parks, `barrier=*` (fences, walls,
-  hedges, retaining walls), `natural=tree` / `tree_row`, `leisure=swimming_pool`, `footway=sidewalk`, shops and
-  amenities with `brand`, `opening_hours`. One JSON query per 300 m square. Global; US suburbs map few fences or trees.
+- **OpenStreetMap (Overpass; OSM API as fallback)** [read whole]: one request per square for every tagged node, every
+  way and every multipolygon or building relation, with inner rings. Streets (class, width, lanes, speed, surface,
+  smoothness, steps, parking, sidewalks), ground (parks, grass, pitches with sport, playgrounds, beds, car parks, bays,
+  platforms), buildings (parts, courtyards, entrances, `start_date`, flats, solar panels, purpose), barriers, kerbs,
+  wires, watercourses with culverts, trees with species, and 60 kinds of street furniture, plus shops. Servers:
+  `maps.mail.ru/osm/tools/overpass`, then `overpass.private.coffee`, then the OSM API `map` call. `overpass-api.de`
+  answers 406 to generic clients and is not asked.
 - **Overture buildings** (PMTiles `https://tiles.overturemaps.org/{release}/buildings.pmtiles`, or GeoParquet on S3):
   OSM conflated with Microsoft and Google ML footprints. Many tiles carry roof shape, roof height, roof material and
   floor counts (Munich: roof shape on 102 of 119 buildings). Coverage is uneven: 15 outlines in a 300 m square of
@@ -61,7 +65,9 @@ never owner names.
 ## United States
 
 **Buildings**
-- **USACE National Structure Inventory 2022** [live]:
+- **USACE National Structure Inventory 2022** [live, read]: only `source=P` rows (from the parcel record) are used, for
+  storeys where no register gave them, dwelling units, basement and the frame class. `bldgtype` is what carries the
+  house, not its facing (Tucson's stuccoed adobe rows are `W` or `M`), so it fills `frame`, never `wall`.
   `https://nsi.sec.usace.army.mil/nsiapi/structures?bbox=<closed lon,lat ring>&fmt=fc`, keyless, 0.4 s and 187 kB
   for 211 structures in a 400 m square; per-state GeoPackages also exist. Points with `bldgtype` (W wood, M masonry,
   S steel, C concrete, H manufactured), `found_type`, `found_ht`, `num_story`, `bldheight`, `occtype` (Hazus:
@@ -113,6 +119,21 @@ never owner names.
 No open statewide layer with year built was found for TX, WA, VA, IN or AR (geometry, some land use). PA, OH, MI,
 IL, GA and AZ have county services only; find the county's own service. The Livermore city parcel service no longer
 answers.
+
+Read since: San Francisco parcels (ODC PDDL), Cook County 2020 parcels (public domain), Washington Current Parcels (the
+Geoportal's informational-use terms). Not read, no open licence
+stated: Virginia VGIN parcels and centrelines (VDOT: for the Commonwealth's official business), Fairfax County layers
+(all rights reserved beyond personal use), St. Louis BASEMAP and tree inventory, Chicago's ArcGIS kerbs, Cook assessor
+characteristics, King County, Tucson.
+
+**Ground and streets**
+- **NOAA C-CAP high-resolution impervious** (public domain) [live, read]: 1 m, coastal US, by ImageServer export;
+  includes ground under trees. Gives kerb-to-kerb widths, verges and sidewalks, and which yard paving is real. All zero
+  inland (Virginia, Tucson, St. Louis).
+- **City layers read** (`layers.rs`): San Francisco kerbs, signs, catch basins, kerb ramps, stops, speed limits, assessor
+  roll and street trees (ODC PDDL); NYC kerbs, sidewalks and trees; Chicago building footprints (city terms of use);
+  Fresno lights and hydrants. San Francisco's sidewalk widths are policy minima, not measurements, and are not read;
+  nor are its 2013 canopy and kerb-zone rules.
 
 **Imagery**
 - **NAIP** from USDA's own image service [live]
@@ -186,11 +207,27 @@ answers.
 
 - **Environment Agency LiDAR composite 1 m DSM and DTM** (WCS 2.0.1, `environment.data.gov.uk/spatialdata/...`),
   almost all of England. Shows every roof where OSM and Overture have no outline (Harrow).
-- **Environment Agency Vegetation Object Model** (1 m tree and shrub height, OGL) [unverified product URL].
+- **Environment Agency Vegetation Object Model 2022** (1 m canopy height, OGL) [live, read]: WCS 2.0.1
+  `environment.data.gov.uk/spatialdata/vegetation-object-model/wcs`, coverage
+  `ecae3bef-1e1d-4051-887b-9dc613c928ec__Vegetation_Object_Model_Elevation_2022`, EPSG:27700. A cloud tree it has no
+  canopy for is dropped, unless it doubts over 15 % of a square's trees (Heckmondwike: it is older than the flight).
+- **Trees Outside Woodland v2, Forest Research** (OGL) [live, read]: OGC API per English region,
+  `environment.data.gov.uk/spatialdata/national-trees-outside-woodland-map-v2/ogc/features/v1/collections/FR_TOW_V2_<Region>`.
+  Lone trees (crown outline, heights), groups, small woods.
+- **OS OpenMap Local and OS Open Greenspace** (OGL) [live, read]: building outlines, woodland and water; parks, pitches,
+  greens, play spaces. OSM is moved onto the OpenMap outlines where the two differ as a whole (Cambridge: 1.0 m east,
+  2.5 m south; the point cloud then needs no shift at all).
+- **Scottish Public Sector LiDAR** (OGL) [live, read]: LAZ by 1 km tile on `srsp-open-data.s3.eu-west-2.amazonaws.com`,
+  phases 1-6, newest first, listed by prefix.
+- **Welsh Government LiDAR 2020-23** [live, read]: 1 m DSM and DTM GeoTIFFs by 1 km tile, links from the WFS catalogue
+  `geonode:welsh_government_lidar_tile_catalogue_2020_2023` on `datamap.gov.wales` (OGL).
+  **NRW Urban Trees 2018** points (OGL) from the same server.
+- **EA AIMS channels** (OGL) [live, read]: main rivers with their culverts.
+- **Not read**: NaPTAN (OSM had the same stops in all four places), planning.data.gov.uk, Cambridgeshire street lights
+  (no licence named), RoS parcels (image only; the GML sits behind a terms page), Panoramax (photos, no facts).
 - **Imagery**: no keyless 0.5 m England-wide photo (APGB is licensed); Esri World Imagery as a fallback.
-- **HM Land Registry INSPIRE Index Polygons** (freehold extents = lot lines, England and Wales): per-council GML zips
-  in British grid via `https://use-land-property-data.service.gov.uk/`, **KEY** (free account). Scotland: RoS
-  [unverified].
+- **HM Land Registry INSPIRE Index Polygons** (freehold extents = lot lines, England and Wales) [live, read]:
+  per-council GML zips in British grid via `https://use-land-property-data.service.gov.uk/`, no account.
 - **EPC register, England and Wales**: `https://get-energy-performance-data.communities.gov.uk/`, bulk CSV per local
   authority or API, **KEY** (GOV.UK One Login). Per address: `PROPERTY_TYPE`, `BUILT_FORM` (detached, semi, mid- and
   end-terrace), `CONSTRUCTION_AGE_BAND`, `WALLS_DESCRIPTION`, `ROOF_DESCRIPTION`, `TOTAL_FLOOR_AREA`, `TENURE`,
@@ -209,6 +246,11 @@ answers.
 ## France
 
 - **IGN Parcellaire Express** (WFS `data.geopf.fr/wfs/ows`): lot lines.
+- **IGN CoSIA 2024-2026** [live, read] (WMS `IGNF_COSIA_2024-2026`, Licence Ouverte): ground cover at 20 cm by colour:
+  building, paved, pervious mineral, bare, water, pool, conifer, broadleaf, shrub, lawn. It decides the ground instead
+  of the photo classes, gives public grass and gravel, and each tree its leaf type.
+- **IGN BD TOPO roads, vegetation, walls, sports grounds, car parks** [live, read]. Its `Haie` polygons are 3 m strips
+  that cross roofs and are not read.
 - **IGN BD ORTHO** 20 cm with IRC (WMS `data.geopf.fr/wms-r/wms`).
 - **IGN high-resolution MNS and RGE ALTI** (WMS GeoTIFF): surface and terrain.
 - **BDNB open API** [live]: `https://api.bdnb.io/v1/bdnb/donnees/batiment_groupe_complet/bbox?xmin=..&ymin=..&xmax=..&ymax=..`
@@ -242,16 +284,27 @@ answers.
   (party-wall area, a terrace/semi signal), `oorspronkelijkbouwjaar`. Large boxes can return server errors; page in
   small boxes.
 - **BAG** (`api.pdok.nl/kadaster/bag/ogc/v2/collections/pand`): use per dwelling, floor area, year built.
-- **BGT** (`api.pdok.nl/lv/bgt/ogc/v1/collections`): `scheiding_lijn` / `scheiding_vlak` (walls), `overigescheiding`
-  (fences, hedges), `vegetatieobject_*` (trees, hedges), `begroeidterreindeel` (grass, shrubs, garden),
-  `onbegroeidterreindeel` (paved, `erf` yards), `wegdeel` (incl. driveways). The only national open source of fences,
-  hedges and paved-vs-green per lot.
+- **BGT** (`api.pdok.nl/lv/bgt/ogc/v1/collections`, CC0) [read]: `wegdeel` (carriageway, footway, cycleway, bays, humps,
+  with surface), `begroeidterreindeel`, `onbegroeidterreindeel`, `waterdeel`, walls and fences, trees, lamp posts,
+  manholes, bins, cabinets, furniture, canopies, culverts. Half the rows are superseded versions: `eind_registratie`
+  and `termination_date` must be empty. Public ground is complete, private yards (`erf`) are one piece.
+- **AHN5 point cloud** (CC0) [live, read]: `geotiles.citg.tudelft.nl/AHN5_T/<sheet>_<01-25>.LAZ`, 1 x 1.25 km, about
+  300 MB; sheets from `service.pdok.nl/rws/ahn/atom/downloads/dsm_05m/kaartbladindex.json`, tiles numbered from the
+  north-west.
+- **Rotterdam Bomen** (public domain on data.overheid.nl) [read]: species, height class, crown, trunk. The other
+  `SB_Infra` layers (lights, gullies, signs, markings, benches) state no licence.
 - **CBS wijken en buurten** (`api.pdok.nl/cbs/wijken-en-buurten-2023/ogc/v1`): per neighbourhood owner share,
   single-family share, built before/after 2000, income, density, WOZ value. Filter the `-99997` no-figure code. CBS
   100 m and 500 m squares on PDOK.
 
 ## Germany
 
+- **Sachsen (GeoSN, dl-de/by-2-0)** [live, read]: ALKIS vereinfacht WFS
+  (`geodienste.sachsen.de/aaa/public_alkis/vereinf/wfs`, box and CRS in EPSG:25833 only), LoD2 CityGML, DOM1 and DGM1 in
+  2 km zips on `geocloud.landesvermessung.sachsen.de`, DOP20 RGB and CIR WMS.
+- **Dresden (dl-de/by-2-0)** [live, read]: OGC API `kommisdd.dresden.de/net4/public/ogcapi/collections/`: `L1261` trees
+  (species, age, height, crown, trunk), `L1512` buildings with storeys. Roof facets (`L1544`) and playgrounds (`L229`)
+  are not read: LoD2 and OSM say the same.
 - **Hessen**: DOP20 + CIR orthophotos (WMS `gds-srv.hessen.de/.../ogc-free-images.ows`); DOM1 + DGM1 (WCS
   `inspire-hessen.de/raster/dom1/ows`, `.../dgm1/ows`); ALKIS parcels answer in GML only.
 - **State LoD2 building models** (CityGML, free bulk per state, 1–2 km tiles): `roofType` (1000 flat, 2100 shed,
@@ -348,7 +401,6 @@ answers.
 | Source | What it gives | What is needed |
 |---|---|---|
 | England and Wales EPC | age band, built form, wall and roof type, tenure for ~2/3 of homes | GOV.UK One Login account (free) |
-| HM Land Registry INSPIRE polygons | lot lines in England and Wales | Use land and property data account (free) |
 | Denmark BBR (Datafordeler) | year, wall and roof material, use per building | user and API key (free) |
 | Sweden Lantmäteriet (Geotorget) | building purpose, parcels | Geotorget account (free under HVD) |
 | LINZ Data Service (NZ) | building outlines, parcels | account and API key (free) |

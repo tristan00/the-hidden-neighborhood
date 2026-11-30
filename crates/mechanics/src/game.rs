@@ -3,16 +3,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::crew::dist;
-use crate::dens;
 use crate::ops::{Phase, Stage};
 use crate::squad::{Task, TaskKind};
-use crate::{ActionLog, Command, Gait, Play, Recorder, Rng, SimConfig};
+use crate::{ActionLog, Command, Gait, Play, Recorder, SimConfig};
 use place::{PlaceSpec, PlanSpec};
 use sim::map::{MapData, Vec2};
 use sim::motion::Paths;
 use sim::species::Species;
 
 pub const ARRIVE_M: f32 = 0.8;
+pub const DEN_MOUTH_M: f32 = 1.5;
 const WAYPOINT_M: f32 = 0.6;
 const DOOR_M: f32 = 0.25;
 const HOP_M: f32 = 0.2;
@@ -24,6 +24,7 @@ const SIDESTEPS: [f32; 8] = [0.0, 0.0, 60.0, -60.0, 100.0, -100.0, 150.0, 0.0];
 const STUCK_GIVE_UP: u32 = 240;
 const REPLAN_TICKS: u64 = 400;
 const GOAL_SNAP_M: f32 = 6.0;
+const REPLAY_REPORT: usize = 500;
 const PROGRESS_M: f32 = 0.15;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -54,6 +55,10 @@ impl GameSpec {
         })
     }
 
+    pub fn slot(&self) -> String {
+        format!("{}_{}_{}_{}", self.place.to_arg().replace([':', ',', '.'], "-"), self.size_m, self.species.name(), self.seed)
+    }
+
     fn plan_spec(&self) -> PlanSpec {
         PlanSpec { residents: self.residents, ..PlanSpec::life_at(self.species.active_hours().start_hour()) }
     }
@@ -69,11 +74,6 @@ impl GameSpec {
             preset => place::level(preset, self.seed, &plan)?,
         };
         map.build_index();
-        let mut rng = Rng::new(self.seed ^ 0x5BA3_0000_0000_0003);
-        let grid = &g.plan.grid;
-        if let Some(p) = (0..400).map(|_| Vec2::new(rng.unit_f32() * map.width, rng.unit_f32() * map.height)).find(|p| grid.walkable(*p) && grid.domain_at(*p) == 0) {
-            map.spawn = p;
-        }
         Ok((map, g.plan))
     }
 }
@@ -202,12 +202,12 @@ impl Game {
 
     pub fn in_shelter(&self) -> bool {
         let p = self.play();
-        let claimed = dens::site_at(p.map(), self.me(), p.rules()).and_then(|s| p.modules.dens.den_at_site(s.key)).is_some_and(|d| d.is_usable());
-        claimed || p.modules.squads.at_own_hq(&p.world().shared)
+        let dens = p.modules.dens.dens.iter().filter(|d| d.is_usable()).map(|d| d.mouth);
+        dens.chain(p.modules.squads.my_squad().map(|s| s.hq)).any(|at| dist(at, self.me()) <= DEN_MOUTH_M)
     }
 
     pub fn frozen(&self) -> bool {
-        self.paused || self.play().is_over() || (self.in_shelter() && self.drive == Drive::Idle && self.queue.is_empty())
+        self.paused || self.play().is_over()
     }
 
     pub fn act(&mut self, words: &str) -> Result<(), String> {
@@ -244,12 +244,16 @@ impl Game {
 
     fn paths(&mut self) -> Arc<Paths> {
         let sh = &self.rec.sim().world().shared;
-        let made = || Arc::new(Paths::build(&sh.movers.world, sh.movers.drivers[&sh.player].traits()));
+        let d = &sh.movers.drivers[&sh.player];
+        let made = || Arc::new(Paths::build(&sh.movers.world, d.traits(), &d.body.shape, &sh.movers.fixed));
         self.paths.get_or_insert_with(made).clone()
     }
 
     fn steer(&mut self) -> Option<Command> {
         let (me, tick) = (self.me(), self.play().tick());
+        if matches!(self.drive, Drive::Goto { stuck, .. } if (stuck + 1) % (STUCK_JUMP * 2) == 0) {
+            self.paths = None;
+        }
         let paths = matches!(self.drive, Drive::Goto { .. }).then(|| self.paths());
         let Game { drive, rec, nav, queue, .. } = self;
         match drive {
@@ -318,7 +322,7 @@ impl Game {
             }
         }
         let resting = cmds.contains(&Command::SkipToActive);
-        let moved = typed.iter().any(|c| matches!(c, Command::Move { .. }));
+        let moved = typed.iter().any(|c| c.steers());
         if moved {
             self.drive = Drive::Idle;
             self.nav = Nav::Idle;
@@ -326,7 +330,7 @@ impl Game {
         let steered = self.steer().filter(|_| !moved);
         for c in typed.iter().copied().chain(steered) {
             let same = cmds.iter().any(|d| std::mem::discriminant(d) == std::mem::discriminant(&c));
-            if !same && !(resting && matches!(c, Command::Move { .. })) && (self.is_active() || !matches!(c, Command::Move { .. })) {
+            if !same && !((resting || !self.is_active()) && c.steers()) {
                 cmds.push(c);
             }
         }
@@ -340,16 +344,16 @@ impl Game {
     pub fn kind_text(&self, kind: TaskKind) -> String {
         let p = self.play();
         match kind {
-            TaskKind::Forage { source } => format!("Bring food from the {} to the stash", p.modules.survival.food[source as usize].kind.name()),
-            TaskKind::Observe { household } => format!("Watch household {household} from nearby without being noticed"),
-            TaskKind::Survey { household } => format!("Get inside household {household}, see {} of its rooms and get out unseen", crate::indoors::SURVEY_ROOMS),
-            TaskKind::Larder { household } => format!("Get inside household {household}, take food from the kitchen and bring it to the stash"),
-            TaskKind::Sabotage { kind, household } => format!("{} at household {household}", kind.label()),
-            TaskKind::Gather { prop } => format!("Fetch bedding from the {:?} for headquarters", p.map().props[prop as usize].kind).to_lowercase().replacen('f', "F", 1),
-            TaskKind::Watch { .. } => "Hold the lookout post for a while".into(),
-            TaskKind::Claim { source } => format!("Stand your ground at the {} until it is ours", p.modules.survival.food[source as usize].kind.name()),
-            TaskKind::Envoy { squad } => format!("Carry food to the {} as a gift", p.modules.squads.squads[squad as usize].name),
-            TaskKind::Recruit { who } => format!("Win over {} and recruit it", p.modules.crew.animal(who).map_or("the loner", |a| a.name.as_str())),
+            TaskKind::Forage { source } => format!("Forage: {}", p.modules.survival.food[source as usize].kind.name()),
+            TaskKind::Observe { household } => format!("Watch house {household}"),
+            TaskKind::Survey { household } => format!("Survey house {household}: {} rooms", crate::indoors::SURVEY_ROOMS),
+            TaskKind::Larder { household } => format!("Raid the kitchen of house {household}"),
+            TaskKind::Sabotage { kind, household } => format!("{}: house {household}", kind.label()),
+            TaskKind::Gather { prop } => format!("Bedding: {}", format!("{:?}", p.map().props[prop as usize].kind).to_lowercase()),
+            TaskKind::Watch { .. } => "Hold the lookout".into(),
+            TaskKind::Claim { source } => format!("Claim: {}", p.modules.survival.food[source as usize].kind.name()),
+            TaskKind::Envoy { squad } => format!("Gift to {}", p.modules.squads.squads[squad as usize].name),
+            TaskKind::Recruit { who } => format!("Recruit {}", p.modules.crew.animal(who).map_or("the loner", |a| a.name.as_str())),
         }
     }
 
@@ -358,17 +362,17 @@ impl Game {
         let (m, sh) = (&p.modules, &p.world().shared);
         if !self.is_active() && !p.is_over() {
             let home = m.squads.my_squad().map(|s| s.hq);
-            return (format!("Your active hours are over until {}:00. Get to shelter and sleep through the day.", sh.species.active_hours().start_hour()), home);
+            return (format!("Shelter until {:02}:00", sh.species.active_hours().start_hour()), home);
         }
         let Some(squad) = m.squads.my_squad() else {
             let text = if p.is_over() {
-                "Your run is over."
+                "Over"
             } else if m.survival.hunger >= 0.5 || m.survival.thirst >= 0.5 {
-                "Find something to eat and drink: bins, fruit trees, gardens, ponds."
+                "Find food and water"
             } else if !m.dens.dens.iter().any(|d| d.is_usable()) {
-                "Find shelter. Shelters with animals around them are squad headquarters; interact there to join."
+                "Find shelter"
             } else {
-                "Survive on your own, or look for a squad headquarters and interact there to join."
+                "Explore"
             };
             return (text.into(), None);
         };
@@ -376,23 +380,23 @@ impl Game {
             let name = &op.template().name;
             let part = op.part(sh.player);
             return match (op.phase, part.map(|x| x.stage)) {
-                (Phase::Planned, _) if op.leader == sh.player => (format!("{name}: assign roles to your squad mates, then start the operation."), Some(squad.hq)),
-                (Phase::Planned, _) => (format!("{name}: wait at headquarters for the start."), Some(squad.hq)),
-                (_, Some(Stage::Hauling)) => (format!("{name}: carry your share back to headquarters and hand it in."), Some(squad.hq)),
-                (_, Some(Stage::Heading)) => (format!("{name}: get to your {} post.", part.expect("has a part").role.word()), op.post_of(p.map(), sh.player)),
-                (_, Some(_)) => (format!("{name}: hold your {} post.", part.expect("has a part").role.word()), op.post_of(p.map(), sh.player)),
-                (_, None) => (format!("{name}: watch over your squad; call escape to pull out early."), Some(op.target)),
+                (Phase::Planned, _) if op.leader == sh.player => (format!("{name}: assign roles"), Some(squad.hq)),
+                (Phase::Planned, _) => (format!("{name}: wait at home"), Some(squad.hq)),
+                (_, Some(Stage::Hauling)) => (format!("{name}: haul it home"), Some(squad.hq)),
+                (_, Some(Stage::Heading)) => (format!("{name}: take your {} post", part.expect("has a part").role.word()), op.post_of(p.map(), sh.player)),
+                (_, Some(_)) => (format!("{name}: hold your {} post", part.expect("has a part").role.word()), op.post_of(p.map(), sh.player)),
+                (_, None) => (format!("{name}: oversee"), Some(op.target)),
             };
         }
         match m.squads.my_task() {
-            Some(t) if t.progress > 0 && m.squads.me.cargo.is_some() => (format!("{}: hand it in at headquarters.", self.task_text(t)), Some(squad.hq)),
-            Some(t) => (format!("{}.", self.task_text(t)), Some(t.place)),
-            None if m.squads.me.cargo.is_some() => ("Hand in what you carry at headquarters.".into(), Some(squad.hq)),
-            None => ("Take a task at headquarters.".into(), Some(squad.hq)),
+            Some(t) if t.progress > 0 && m.squads.me.cargo.is_some() => (format!("{}: hand it in", self.task_text(t)), Some(squad.hq)),
+            Some(t) => (self.task_text(t), Some(t.place)),
+            None if m.squads.me.cargo.is_some() => ("Hand in at home".into(), Some(squad.hq)),
+            None => ("Take a task at home".into(), Some(squad.hq)),
         }
     }
 
-    fn save_dir() -> PathBuf {
+    pub fn save_dir() -> PathBuf {
         area_describer::data_dir().join("saves")
     }
 
@@ -477,6 +481,9 @@ impl Game {
         let mut game = Game::start(GameSpec::parse(&read("spec")?)?)?;
         let mut next = 0;
         for (t, hash) in log.hashes.iter().enumerate() {
+            if t % REPLAY_REPORT == 0 {
+                sim::progress::at(sim::progress::Phase::Replay, t as f32 / log.hashes.len() as f32);
+            }
             let end = next + log.commands[next..].iter().take_while(|(at, _)| *at == t as u64).count();
             let cmds: Vec<Command> = log.commands[next..end].iter().map(|(_, c)| *c).collect();
             next = end;

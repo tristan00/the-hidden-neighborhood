@@ -13,7 +13,6 @@ pub const SOURCE: &str = "MassGIS 2025 aerial imagery (15 cm, leaf-off): Massach
 pub const COVERS: (f64, f64, f64, f64) = (41.18, -73.51, 42.89, -69.85);
 pub const RGB_QUALITY: u8 = 90;
 pub const NIR_QUALITY: u8 = 85;
-const WORKERS: usize = 6;
 
 pub fn covers(lat: f64, lon: f64) -> bool {
     let (s, w, n, e) = COVERS;
@@ -150,24 +149,7 @@ impl Mosaic {
 }
 
 fn fetch_tiles(service: &str, z: u32, tiles: &[(u32, u32)]) -> Vec<Result<Vec<u8>, String>> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Mutex;
-    let next = AtomicUsize::new(0);
-    let out: Mutex<Vec<Option<Result<Vec<u8>, String>>>> = Mutex::new(vec![None; tiles.len()]);
-    std::thread::scope(|sc| {
-        for _ in 0..WORKERS {
-            sc.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::SeqCst);
-                if i >= tiles.len() {
-                    break;
-                }
-                let (x, y) = tiles[i];
-                let r = net::get_retry(&tile_url(service, z, x, y), 60, 3);
-                out.lock().unwrap()[i] = Some(r);
-            });
-        }
-    });
-    out.into_inner().unwrap().into_iter().map(|r| r.unwrap_or_else(|| Err("not fetched".into()))).collect()
+    tiles.iter().map(|&(x, y)| net::get_retry(&tile_url(service, z, x, y), 60, 3)).collect()
 }
 
 pub fn encode_jpeg(w: usize, h: usize, px: &[u8], channels: usize, quality: u8) -> Result<Vec<u8>, String> {

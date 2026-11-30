@@ -1,9 +1,9 @@
 
-use sim::map::{nearest_on_boundary, outset, pitched_roof, MapData, Vec2};
+use sim::map::{MapData, Vec2};
 
-use crate::world_mesh::{roof_boxes, PARAPET_OUT, PARAPET_RISE};
 pub use sim::motion::drive::{Input, Member, Place, TICK, VERDICT_SHOWN_S};
-use sim::motion::{Mode, World3D};
+use sim::humans::{ActKind, Car, Parking, Resident, StartPosture, TownPlan};
+use sim::motion::{Around, Layer, Mode, Other, Shape, World3D};
 
 #[derive(bevy::prelude::Resource, Clone)]
 pub struct Driver(pub sim::motion::Driver);
@@ -25,42 +25,63 @@ impl Driver {
     pub fn new(map: &MapData, start: Vec2, name: Option<&str>, species: &str) -> Result<Driver, String> {
         sim::motion::Driver::new(map, start, name, species).map(Driver)
     }
+}
 
-    pub fn climb_surface(&self) -> Option<(Vec2, crate::engine::gait::Surface)> {
-        use crate::engine::gait::Surface;
-        let p = self.body.pos.xy();
-        let r = sim::motion::body::CLIMB_REACH_M + 0.15;
-        let mut best: Option<(f32, Vec2, Surface)> = None;
-        let mut offer = |c: Vec2, radius: f32, pipe: bool, thick: f32| {
-            let (dx, dy) = (c.x - p.x, c.y - p.y);
-            let d = dx.hypot(dy);
-            if d < 1e-4 {
-                return;
-            }
-            let dist = (d - radius - thick).max(0.02);
-            let s = if pipe { Surface::Pipe { dist, radius } } else { Surface::Wall { dist } };
-            if best.as_ref().is_none_or(|b| dist < b.0) {
-                best = Some((dist, Vec2::new(dx / d, dy / d), s));
-            }
-        };
-        for d in self.world.pipes_near(p, r) {
-            offer(d.pos, d.diameter_cm * 0.005, true, 0.0);
+pub fn town_cars<'a>(map: &'a MapData, plan: &'a TownPlan) -> impl Iterator<Item = (usize, &'a Car)> {
+    plan.cars.iter().enumerate().filter(move |(_, c)| match c.parking {
+        Parking::Garage { .. } => false,
+        Parking::Driveway { .. } => true,
+        Parking::Street { pos, .. } => map.roads.iter().any(|w| (sim::map::dist_to_way(pos, w) - (w.width - c.width_m) * 0.5).abs() < 0.9),
+    })
+}
+
+pub fn town_people<'a>(map: &MapData, plan: &'a TownPlan) -> Vec<(usize, &'a Resident)> {
+    let mut out: Vec<(usize, &Resident)> = Vec::new();
+    for (i, r) in plan.residents.iter().enumerate().filter(|(_, r)| r.start_inside.is_none() && r.start_posture != StartPosture::Away) {
+        let on_road = map.roads.iter().any(|w| sim::map::dist_to_way(r.start_pos, w) < w.width * 0.5);
+        if !on_road && !map.is_blocked(r.start_pos) && out.iter().all(|(_, t)| (t.start_pos.x - r.start_pos.x).hypot(t.start_pos.y - r.start_pos.y) > 0.7) {
+            out.push((i, r));
         }
-        for t in self.world.trees_near(p, r) {
-            offer(t.pos, t.trunk_radius_m, true, 0.0);
-        }
-        for (_, q) in self.world.walls_near(p, r) {
-            offer(q, 0.0, false, 0.0);
-        }
-        for (fi, q) in self.world.fences_near(p, r) {
-            offer(q, 0.0, false, self.world.fence(fi).top_width_cm * 0.005);
-        }
-        best.map(|b| (b.1, b.2))
+    }
+    out
+}
+
+pub fn line_length(line: &[Vec2]) -> f32 {
+    line.windows(2).map(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y)).sum()
+}
+
+const WALKERS: usize = 140;
+
+pub fn town_walkers(plan: &TownPlan) -> impl Iterator<Item = (usize, &Resident, &Vec<Vec2>)> {
+    let step = 1 + plan.residents.len() / WALKERS;
+    plan.residents.iter().enumerate().step_by(step).filter(|(_, r)| r.start_posture == StartPosture::Away).filter_map(|(i, r)| {
+        let path = r.plan.iter().filter_map(|a| if let ActKind::Walk { path, inside: None } = &a.kind { Some(path) } else { None }).max_by_key(|p| p.len())?;
+        (line_length(path) > 25.0).then_some((i, r, path))
+    })
+}
+
+pub fn standing(map: &MapData, i: usize, r: &Resident) -> Other {
+    Other {
+        id: 1 + i as u32,
+        at: sim::motion::Vec3::at(r.start_pos, map.walking_height(r.start_pos)),
+        heading: r.start_facing.y.atan2(r.start_facing.x),
+        fit: Shape::of("human", &sim::humans::person_traits(r)).stretched(1.0),
     }
 }
 
+pub fn standing_town(map: &MapData, plan: &TownPlan, things: bool) -> Around {
+    let mut solids = Vec::new();
+    for (i, c) in town_cars(map, plan) {
+        sim::map::car_solids(map, sim::map::Owner::Car(i as u32), c.parking.pos(), c.parking.heading(), (c.length_m, c.width_m), c.look, &mut solids);
+    }
+    let people = town_people(map, plan);
+    let seat = |i: usize| people.iter().any(|(_, r)| matches!(r.start_posture, StartPosture::Sitting { seat } if seat as usize == i));
+    for (i, t) in plan.things.iter().enumerate().filter(|(i, _)| things || seat(*i)) {
+        sim::map::thing_solids(i as u32, t, map.thing_base(t), false, &mut solids);
+    }
+    Around::new(people.into_iter().map(|(i, r)| standing(map, i, r)).collect(), [std::sync::Arc::new(Layer::new(solids)), Default::default()])
+}
 
-pub const CAM_MARGIN: f32 = 0.1;
 const PARTITION_M: f32 = 0.16;
 
 thread_local! {
@@ -85,59 +106,24 @@ pub fn solids_over(w: &World3D, xy: Vec2) -> Vec<(f32, f32)> {
     let open = OPEN.with(|o| o.get());
     for bi in w.buildings_near(xy) {
         let b = &w.map().buildings[bi as usize];
-        let in_walls = sim::motion::world::point_in_polygon(xy, &b.footprint);
-        let open_inside = open == Some(bi) && in_walls && sim::map::dist_to_boundary(&b.footprint, xy) >= sim::map::OUTER_WALL_M;
-        let levels: Vec<(f32, f32)> = match w.interior(bi) {
-            Some(it) if open_inside => it.levels.iter().map(|l| (l.floor_z, it.ceiling(b, l, xy))).filter(|(f, c)| c - f > 0.3).collect(),
-            _ => Vec::new(),
-        };
-        if !levels.is_empty() {
-            let it = w.interior(bi).expect("it has levels");
-            for (li, l) in it.levels.iter().enumerate() {
-                let doorway = it.passages.iter().any(|p| p.kind == sim::map::PassageKind::Doorway && (p.bottom_z - l.floor_z).abs() < 0.3 && sim::map::dist_seg(xy, p.a, p.b) < p.half_width_m);
-                if !doorway && it.walls.iter().any(|x| x.level as usize == li && sim::map::dist_seg(xy, x.a, x.b) < PARTITION_M) {
-                    out.push((l.floor_z, it.ceiling(b, l, xy)));
-                }
-            }
-            let top = sim::map::roof_height(b, xy);
-            let mut lo = f32::NEG_INFINITY;
-            for (f, c) in &levels {
-                out.push((lo, *f));
-                lo = *c;
-            }
-            out.push((lo, top));
-            for (c, size) in roof_boxes(b, bi as usize) {
-                let (dx, dz) = ((xy.x - c.x).abs(), (-xy.y - c.z).abs());
-                if dx <= size.x * 0.5 && dz <= size.z * 0.5 {
-                    out.push((c.y - size.y * 0.5, c.y + size.y * 0.5));
-                }
-            }
+        if !sim::motion::world::point_in_polygon(xy, &b.footprint) {
             continue;
         }
-        match pitched_roof(b) {
-            Some(r) => {
-                if in_walls {
-                    out.push((f32::NEG_INFINITY, r.height_at(xy)));
-                } else if sim::motion::world::point_in_polygon(xy, &r.corners) {
-                    out.push((r.eave - 0.12, r.height_at(xy).max(r.eave) + 0.08));
-                }
+        let open_inside = open == Some(bi) && sim::map::dist_to_boundary(&b.footprint, xy) >= sim::map::OUTER_WALL_M;
+        let mut lo = f32::NEG_INFINITY;
+        for (li, l) in w.interior(bi).into_iter().filter(|_| open_inside).flat_map(|it| it.levels.iter().enumerate()) {
+            let it = w.interior(bi).expect("it has levels");
+            let ceiling = it.ceiling(b, l, xy);
+            let doorway = it.passages.iter().any(|p| p.kind == sim::map::PassageKind::Doorway && (p.bottom_z - l.floor_z).abs() < 0.3 && sim::map::dist_seg(xy, p.a, p.b) < p.half_width_m);
+            if !doorway && it.walls.iter().any(|x| x.level as usize == li && sim::map::dist_seg(xy, x.a, x.b) < PARTITION_M) {
+                out.push((l.floor_z, ceiling));
             }
-            None => {
-                if in_walls {
-                    out.push((f32::NEG_INFINITY, b.height));
-                }
-                let near_edge = nearest_on_boundary(&b.footprint, xy).1 <= PARAPET_OUT + 0.02;
-                if near_edge && (in_walls || sim::motion::world::point_in_polygon(xy, &outset(&b.footprint, PARAPET_OUT))) {
-                    out.push((b.height, b.height + PARAPET_RISE));
-                }
+            if ceiling - l.floor_z > 0.3 {
+                out.push((lo, l.floor_z));
+                lo = ceiling;
             }
         }
-        for (c, size) in roof_boxes(b, bi as usize) {
-            let (dx, dz) = ((xy.x - c.x).abs(), (-xy.y - c.z).abs());
-            if dx <= size.x * 0.5 && dz <= size.z * 0.5 {
-                out.push((c.y - size.y * 0.5, c.y + size.y * 0.5));
-            }
-        }
+        out.push((lo, sim::map::roof_height(b, xy)));
     }
     out
 }
@@ -146,35 +132,11 @@ pub fn inside_building(w: &World3D, p: bevy::prelude::Vec3) -> bool {
     solids_over(w, Vec2::new(p.x, -p.z)).iter().any(|&(lo, hi)| p.y >= lo && p.y < hi)
 }
 
-fn roof_top(w: &World3D, p: bevy::prelude::Vec3, margin: f32) -> Option<f32> {
-    let solids = solids_over(w, Vec2::new(p.x, -p.z));
-    let mut y = p.y;
-    for _ in 0..8 {
-        match solids.iter().filter(|&&(lo, hi)| y >= lo - margin && y < hi + margin).map(|&(_, hi)| hi + margin).reduce(f32::max) {
-            Some(top) => y = top,
-            None => break,
-        }
-    }
-    (y > p.y).then_some(y)
-}
-
-pub fn ease_offset(prev: bevy::prelude::Vec3, want: bevy::prelude::Vec3, k: f32) -> bevy::prelude::Vec3 {
-    use bevy::prelude::Quat;
-    let (lp, lw) = (prev.length(), want.length());
-    if lp < 1e-4 || lw < 1e-4 {
-        return prev.lerp(want, k);
-    }
-    let turn = Quat::IDENTITY.slerp(Quat::from_rotation_arc(prev / lp, want / lw), k);
-    turn * (prev / lp) * (lp + (lw - lp) * k)
-}
-
 pub const CAM_CLEARANCE: f32 = 0.2;
-const SIGHT_STEPS: u32 = 24;
-const OPEN_SHARE: f32 = 0.8;
-const TURN_STEP: f32 = std::f32::consts::PI / 12.0;
-
-pub const MANTLE_BAND_M: f32 = 0.6;
-const MIN_VIEW_M: f32 = 0.9;
+const CAM_SKIN: f32 = 0.07;
+const SIGHT_STEP_M: f32 = 0.12;
+const MIN_ROOM_M: f32 = 0.1;
+const MAX_LIFT: f32 = 0.8;
 
 pub fn near_wall(w: &World3D, p: bevy::prelude::Vec3, margin: f32) -> bool {
     use bevy::prelude::Vec3;
@@ -185,47 +147,36 @@ pub fn near_wall(w: &World3D, p: bevy::prelude::Vec3, margin: f32) -> bool {
         })
 }
 
-pub fn near_scenery(w: &World3D, p: bevy::prelude::Vec3, target: bevy::prelude::Vec3, margin: f32) -> bool {
-    use bevy::prelude::Vec3;
-    inside_scenery(w, p, target)
-        || (0..8).any(|k| {
-            let a = k as f32 * std::f32::consts::FRAC_PI_4;
-            inside_scenery(w, p + Vec3::new(a.cos(), 0.0, a.sin()) * margin, target)
-        })
+fn is_car(map: &MapData, s: &sim::map::Solid) -> bool {
+    match s.owner {
+        sim::map::Owner::Car(_) => true,
+        sim::map::Owner::Yard(i) => map.yard_objects[i as usize].kind == sim::map::YardKind::Car,
+        _ => false,
+    }
 }
 
-pub fn inside_scenery(w: &World3D, p: bevy::prelude::Vec3, target: bevy::prelude::Vec3) -> bool {
+fn in_solid(d: &sim::motion::Driver, p: bevy::prelude::Vec3, of: impl Fn(&sim::map::Solid) -> bool) -> bool {
+    let (w, xy, mut hit) = (&d.world, Vec2::new(p.x, -p.z), false);
+    let mut test = |s: &sim::map::Solid| {
+        if !hit && s.form.gap(xy, xy).d < CAM_SKIN && of(s) {
+            let (lo, hi) = s.span(w.map(), xy);
+            hit = p.y > lo - CAM_SKIN && p.y < hi + CAM_SKIN;
+        }
+    };
+    w.map().solids_near(xy, &mut |_, s| test(s));
+    d.around.solids(xy).for_each(test);
+    hit
+}
+
+pub fn inside_scenery(d: &sim::motion::Driver, p: bevy::prelude::Vec3, target: bevy::prelude::Vec3) -> bool {
+    let w = &d.world;
     let (xy, txy) = (Vec2::new(p.x, -p.z), Vec2::new(target.x, -target.z));
-    if p.y < w.map().ground_height(xy) + 0.1 { return true; }
     let d2 = |a: Vec2, b: Vec2| (a.x - b.x).hypot(a.y - b.y);
-    for (fi, on) in w.fences_near(xy, 0.5) {
-        let f = w.fence(fi);
-        let half = match f.material {
-            sim::map::FenceMaterial::Hedge => 0.45,
-            sim::map::FenceMaterial::Brick | sim::map::FenceMaterial::Stone => 0.15,
-            _ => 0.07,
-        };
-        let top = f.height + w.map().ground_height(on);
-        let holds_target = w.fences_near(txy, half).any(|(fj, _)| fj == fi) && target.y < top + 0.05;
-        if d2(xy, on) <= half && p.y < top + 0.05 && (!holds_target || d2(xy, txy) > 0.7) {
-            return true;
-        }
-    }
-    let s = w.map().surface_at(xy);
-    if matches!(s.kind, sim::map::SurfaceKind::Object | sim::map::SurfaceKind::Deck) && p.y < s.height + 0.05 {
-        let car = w.under_car_floor(xy);
-        let open_under_car = car.is_some_and(|g| p.y < g + sim::map::CAR_CLEARANCE_M);
-        let same = car.is_none() && d2(xy, txy) < 0.6 && target.y < s.height + 0.05;
-        if !open_under_car && !same {
-            return true;
-        }
+    if p.y < w.map().ground_height(xy) + 0.1 || in_solid(d, p, |_| true) {
+        return true;
     }
     for t in w.trees_near(xy, 14.0) {
-        let d = d2(xy, t.pos);
         let canopy = t.canopy_z();
-        if d < t.trunk_radius_m + 0.08 && p.y < t.base_m + t.height_m * 0.85 {
-            return true;
-        }
         let low = t.base_m + t.lowest_branch_m;
         let lower = (canopy - (canopy - low) * 0.75).max(low);
         let in_crown = |q: Vec2, y: f32| d2(q, t.pos) < t.crown_radius_m * 0.85 && y > lower && y < canopy - 0.05;
@@ -236,105 +187,46 @@ pub fn inside_scenery(w: &World3D, p: bevy::prelude::Vec3, target: bevy::prelude
     false
 }
 
-fn open_fraction(w: &World3D, target: bevy::prelude::Vec3, offset: bevy::prelude::Vec3) -> f32 {
-    for i in 1..=SIGHT_STEPS {
-        let p = target + offset * (i as f32 / SIGHT_STEPS as f32);
-        if inside_building(w, p) || inside_scenery(w, p, target) {
-            return (i - 1) as f32 / SIGHT_STEPS as f32;
-        }
+fn clear_until(far: f32, blocked: impl Fn(f32) -> bool) -> f32 {
+    let n = (far / SIGHT_STEP_M).ceil().max(1.0);
+    let Some(i) = (1..=n as u32).find(|i| blocked(*i as f32 / n * far)) else { return far };
+    let (mut open, mut shut) = ((i - 1) as f32 / n * far, i as f32 / n * far);
+    for _ in 0..6 {
+        let mid = 0.5 * (open + shut);
+        if blocked(mid) { shut = mid } else { open = mid }
     }
-    1.0
+    open
 }
 
-pub fn clear_camera(w: &World3D, target: bevy::prelude::Vec3, desired: bevy::prelude::Vec3) -> bevy::prelude::Vec3 {
-    with_open(w, target, || clear_camera_in(w, target, desired))
+pub fn pitch_over_ground(w: &World3D, target: bevy::prelude::Vec3, away: bevy::prelude::Vec3, far: f32) -> f32 {
+    let n = (far / 0.2).ceil().max(1.0) as u32;
+    let rise = |i: u32| {
+        let d = i as f32 / n as f32 * far;
+        let p = target + away * d;
+        ((w.map().ground_height(Vec2::new(p.x, -p.z)) + 0.15 - target.y) / d).atan()
+    };
+    (3..=n).map(rise).fold(-1.0, f32::max).min(MAX_LIFT)
 }
 
-fn clear_camera_in(w: &World3D, target: bevy::prelude::Vec3, desired: bevy::prelude::Vec3) -> bevy::prelude::Vec3 {
-    use bevy::prelude::Quat;
-    let offset = desired - target;
-    let mut best = (open_fraction(w, target, offset), offset);
-    if best.0 < OPEN_SHARE {
-        for k in 1..=(std::f32::consts::PI / TURN_STEP) as u32 {
-            for sign in [1.0_f32, -1.0] {
-                let turned = Quat::from_rotation_y(sign * k as f32 * TURN_STEP) * offset;
-                let f = open_fraction(w, target, turned);
-                if f >= OPEN_SHARE {
-                    best = (f, turned);
-                    break;
-                }
-                if f > best.0 {
-                    best = (f, turned);
-                }
-            }
-            if best.0 >= OPEN_SHARE {
-                break;
-            }
-        }
+pub fn camera_room(d: &sim::motion::Driver, target: bevy::prelude::Vec3, dir: bevy::prelude::Vec3, far: f32) -> (f32, f32) {
+    let w = &d.world;
+    let wall = |r: f32| {
+        let p = target + dir * r;
+        inside_building(w, p) || p.y < w.map().ground_height(Vec2::new(p.x, -p.z)) + 0.05 || in_solid(d, p, |s| is_car(w.map(), s))
+    };
+    let least = MIN_ROOM_M.min(far);
+    let pull = |free: f32| if free < far { (free - CAM_CLEARANCE).max(least) } else { far };
+    let walls = pull(clear_until(far, wall));
+    let mut view = walls;
+    while view > least && (near_wall(w, target + dir * view, 0.08) || inside_scenery(d, target + dir * view, target)) {
+        view = (view - SIGHT_STEP_M).max(least);
     }
-    let len = offset.length();
-    if best.0 * len < MIN_VIEW_M && len > 0.01 {
-        let dir = best.1.normalize();
-        for lift in [0.35_f32, 0.55, 0.75, 0.9] {
-            let up = (dir * (1.0 - lift) + bevy::prelude::Vec3::Y * lift).normalize() * len;
-            let f = open_fraction(w, target, up);
-            if f * len > best.0 * len + 0.2 {
-                best = (f, up);
-            }
-            if best.0 * len >= MIN_VIEW_M {
-                break;
-            }
-        }
-    }
-    let (mut f, offset) = best;
-    while f > 0.0 && (near_wall(w, target + offset * f, CAM_CLEARANCE) || near_scenery(w, target + offset * f, target, CAM_CLEARANCE)) {
-        f = (f - 1.0 / SIGHT_STEPS as f32).max(0.0);
-    }
-    let mut cam = target + offset * f;
-    if (cam - target).length() < 0.35 && OPEN.with(|o| o.get()).is_none() {
-        let away = bevy::prelude::Vec3::new(offset.x, 0.0, offset.z).normalize_or_zero();
-        for (h, s) in [(1.6_f32, 0.45_f32), (1.6, 0.25), (1.25, 0.35), (0.95, 0.3), (0.7, 0.25)] {
-            let p = target + bevy::prelude::Vec3::Y * h + away * s;
-            if near_wall(w, p, CAM_CLEARANCE * 0.5) {
-                continue;
-            }
-            let over = solids_over(w, Vec2::new(p.x, -p.z)).iter().any(|&(lo, hi)| p.y > lo - CAM_MARGIN && p.y < hi + CAM_MARGIN);
-            let clear_line = (1..=8).all(|i| {
-                let q = target + (p - target) * (i as f32 / 8.0);
-                !inside_building(w, q) && !inside_scenery(w, q, target)
-            });
-            if !over && clear_line {
-                return p;
-            }
-        }
-    }
-    if let Some(bi) = OPEN.with(|o| o.get()) {
-        let xy = Vec2::new(cam.x, -cam.z);
-        let b = &w.map().buildings[bi as usize];
-        if let Some(it) = w.interior(bi) {
-            if sim::motion::world::point_in_polygon(xy, &b.footprint) {
-                let txy = Vec2::new(target.x, -target.z);
-                if let Some(l) = it.level_at(b, txy, target.y - 0.05).map(|li| it.levels[li]) {
-                    let ceil = it.ceiling(b, &l, xy);
-                    cam.y = cam.y.clamp(l.floor_z + 0.12, (ceil - 0.12).max(l.floor_z + 0.12));
-                    return cam;
-                }
-            }
-        }
-    }
-    let solids = solids_over(w, Vec2::new(cam.x, -cam.z));
-    if let Some(&(lo, _)) = solids.iter().filter(|&&(lo, hi)| cam.y >= lo - CAM_MARGIN && cam.y < hi + CAM_MARGIN).min_by(|a, b| a.0.total_cmp(&b.0)) {
-        if lo.is_finite() && target.y < lo - MANTLE_BAND_M && lo - CAM_MARGIN > 0.3 {
-            cam.y = lo - CAM_MARGIN;
-            return cam;
-        }
-    }
-    if let Some(top) = roof_top(w, cam, CAM_MARGIN) {
-        cam.y = top;
-    }
-    cam
+    (walls, view)
 }
 
+pub fn veiled(d: &sim::motion::Driver, target: bevy::prelude::Vec3, dir: bevy::prelude::Vec3, far: f32) -> bool {
+    (1..=(far / SIGHT_STEP_M) as u32).any(|i| inside_scenery(d, target + dir * (i as f32 * SIGHT_STEP_M), target))
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Leg {
@@ -522,10 +414,6 @@ impl Script {
                 }
                 continue;
             }
-            let t = d.traits();
-            let base = if leg.run { t.run_ms } else { t.walk_ms } * if leg.sneak { sim::motion::body::SNEAK_FACTOR } else { 1.0 };
-            let mag = (dist / (base * TICK).max(1e-4)).min(1.0);
-            let dir = if dist > 1e-5 { Vec2::new(dx / dist * mag, dy / dist * mag) } else { Vec2::default() };
             let mut jump = false;
             if let Some(w) = leg.jump_within {
                 if self.jumped_at.is_none() && dist <= w && d.body.mode == Mode::Ground {
@@ -533,7 +421,7 @@ impl Script {
                     self.jumped_at = Some(self.leg_time);
                 }
             }
-            return Some(Input { dir, run: leg.run, sneak: leg.sneak, jump });
+            return Some(Input { jump, ..d.toward(leg.to, leg.run, leg.sneak, TICK) });
         }
     }
 

@@ -29,8 +29,10 @@ both drive a `Game`, so they share all rules and validation.
   initiative from a leader with less cred; 70 cred and at least the leader's let you take the squad.
 * **Territory** (`territory.rs`), **diplomacy** (`diplomacy.rs`), **combat** (`combat.rs`), **human attention**
   (`awareness.rs`) and **rewilding** (`sabotage.rs`) are described below.
-* Time is one to one with real time (20 ticks a second). It freezes in a claimed den, at your headquarters and in
-  the squad menu; waiting or sleeping through the day advances it.
+* Time is one to one with real time (20 ticks a second). It freezes only while the shelter menu is open at a den
+  mouth or a claimed den; sleeping through the day advances it.
+* **Discovery**: `SquadsState::known` holds the squads the player has found, by coming within 12 m of a den or
+  through a finished intelligence task of its own squad.
 
 ## Play (`lib.rs`)
 
@@ -51,7 +53,7 @@ The words are the log format, the API's `act` vocabulary and what the client's m
 
 | Words | Does | Needs |
 |---|---|---|
-| `move X Y GAIT`, `jump`, `eat T`, `stop_eating`, `job KIND T`, `knock T`, `chatter`, `skip` | the sim's own commands | |
+| `move X Y GAIT`, `steer` and three of `X Y GAIT FLAGS` (`j` jump, `h` held, `-` neither), `jump`, `eat T`, `stop_eating`, `job KIND T`, `knock T`, `chatter`, `skip` | the sim's own commands | |
 | `use` | eat or drink at a source; else eat what you carry or from the stash | hungry or thirsty |
 | `collect` | take a portion of food (or bedding, on a gather task) into your carry | room to carry |
 | `deposit` | hand in what you carry | at your headquarters |

@@ -429,6 +429,20 @@ impl Interior {
         !self.walls.iter().any(|w| w.level == l && dist_seg(p, w.a, w.b) < INNER_WALL_HALF_M)
     }
 
+    pub fn within(&self, p: Vec2, reach: f32) -> Interior {
+        let near = |f: &&Furniture| Furniture { half: Vec2::new(f.half.x + reach, f.half.y + reach), ..**f }.covers(p);
+        Interior {
+            building: self.building,
+            levels: self.levels.clone(),
+            walls: self.walls.iter().filter(|w| dist_seg(p, w.a, w.b) < INNER_WALL_HALF_M + reach).copied().collect(),
+            passages: self.passages.iter().filter(|x| dist_seg(p, x.a, x.b) < x.half_width_m + reach + EPS).cloned().collect(),
+            furniture: self.furniture.iter().filter(near).copied().collect(),
+            rooms: Vec::new(),
+            stashes: Vec::new(),
+            windows: Vec::new(),
+        }
+    }
+
     pub fn furniture_at(&self, li: usize, p: Vec2) -> Option<&Furniture> {
         self.furniture.iter().find(|f| f.level as usize == li && f.covers(p))
     }

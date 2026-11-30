@@ -1,14 +1,143 @@
-use super::{dist_to_boundary, point_in_polygon, MapData, Vec2};
-use std::collections::VecDeque;
+use super::{point_in_polygon, MapData, Vec2};
+use std::collections::{BTreeMap, VecDeque};
+
+const LEVEL_M: f32 = 8.0;
+const BED_M: f32 = 0.35;
+const DOOR_M: f32 = 1.4;
+const SEEN_M: f32 = 0.4;
+const SILL_M: f32 = 0.04;
+const FINE_M: f32 = 1.0;
+const GRADE_STEP_M: f32 = 2.0;
+const GRADE_WINDOW: usize = 4;
+const TRACK_WINDOW: usize = 16;
+const TRACK_HALF_M: f32 = 2.2;
+const GRADE_BLEND_M: f32 = 3.0;
+const NEAREST_WAY: i32 = 4;
+
+fn shore_level(t: &area::Terrain, shore: &[Vec2], p: Vec2) -> f32 {
+    let mut near: Vec<(f32, f32)> = shore.iter().filter_map(|q| Some(((q.x - p.x).hypot(q.y - p.y), t.sample(area::Vec2::new(q.x, q.y))?))).collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let n = near.iter().filter(|q| q.0 <= LEVEL_M).count().max(2).min(near.len());
+    near[..n].iter().map(|q| q.1).sum::<f32>() / n.max(1) as f32
+}
+
+fn refine(t: &area::Terrain) -> area::Terrain {
+    let k = (t.spacing_m / FINE_M).round().max(1.0);
+    let (w, h) = ((t.width - 1) * k as u32 + 1, (t.height - 1) * k as u32 + 1);
+    let spacing_m = t.spacing_m / k;
+    let at = |x: u32, y: u32| t.sample(area::Vec2::new(t.origin.x + x as f32 * spacing_m, t.origin.y + y as f32 * spacing_m)).map(|z| z + t.reference_m);
+    area::Terrain { width: w, height: h, spacing_m, elevations_m: (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| at(x, y)).collect(), ..t.clone() }
+}
 
 impl MapData {
+    pub fn is_pool(&self, outline: &[Vec2]) -> bool {
+        self.yard_objects.iter().any(|y| matches!(y.kind, super::YardKind::Pool | super::YardKind::HotTub) && y.outline == outline)
+    }
+
     pub fn ground_height(&self, p: Vec2) -> f32 {
-        self.terrain.as_ref().and_then(|t| t.sample(area::Vec2::new(p.x, p.y))).unwrap_or(0.0)
+        self.terrain_height(p) + self.street_lift(p)
+    }
+
+    pub fn terrain_height(&self, p: Vec2) -> f32 {
+        let Some(t) = &self.terrain else { return 0.0 };
+        let at = |p: Vec2| t.sample(area::Vec2::new(p.x, p.y)).unwrap_or(0.0);
+        let Some((a, b)) = self.wall_at(p) else { return at(p) };
+        let side = |q: Vec2| (b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x);
+        let own = side(p);
+        let (x, y) = (((p.x - t.origin.x) / t.spacing_m).floor() * t.spacing_m + t.origin.x, ((p.y - t.origin.y) / t.spacing_m).floor() * t.spacing_m + t.origin.y);
+        let corners = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|(i, j)| Vec2::new(x + i * t.spacing_m, y + j * t.spacing_m));
+        let mine = corners.map(|c| side(c) * own >= 0.0);
+        let same = mine.iter().filter(|s| **s).count();
+        if same == 0 {
+            let l = (b.x - a.x).hypot(b.y - a.y).max(1e-3) * own.signum();
+            return at(Vec2::new(p.x - (b.y - a.y) / l * t.spacing_m, p.y + (b.x - a.x) / l * t.spacing_m));
+        }
+        let mean = (0..4).filter(|&k| mine[k]).map(|k| at(corners[k])).sum::<f32>() / same as f32;
+        let z = std::array::from_fn::<f32, 4, _>(|k| if mine[k] { at(corners[k]) } else { mean });
+        let (u, v) = ((p.x - x) / t.spacing_m, (p.y - y) / t.spacing_m);
+        if u + v <= 1.0 { z[0] + (z[1] - z[0]) * u + (z[2] - z[0]) * v } else { z[3] + (z[2] - z[3]) * (1.0 - u) + (z[1] - z[3]) * (1.0 - v) }
     }
 
     pub fn yard_base(&self, outline: &[Vec2]) -> f32 {
         if outline.is_empty() { return 0.0 }
         self.ground_height(Vec2::new(outline.iter().map(|p| p.x).sum::<f32>() / outline.len() as f32, outline.iter().map(|p| p.y).sum::<f32>() / outline.len() as f32))
+    }
+
+    pub fn water_level(&self, shore: &[Vec2], p: Vec2) -> f32 {
+        self.terrain.as_ref().map_or(0.0, |t| shore_level(t, shore, p))
+    }
+
+    fn dig_beds(&self, t: &mut area::Terrain) {
+        let (w, h) = (t.width as usize, t.height as usize);
+        let before = t.clone();
+        for a in self.areas.iter().filter(|a| a.kind == super::AreaKind::Water && !self.is_pool(&a.polygon)) {
+            let (lo, hi) = super::bbox(&a.polygon);
+            let cell = |v: f32, o: f32, n: usize| (((v - o) / t.spacing_m).max(0.0) as usize).min(n - 1);
+            let (xs, ys) = (cell(lo.x, t.origin.x, w)..=cell(hi.x, t.origin.x, w), cell(lo.y, t.origin.y, h)..=cell(hi.y, t.origin.y, h));
+            for (x, y) in ys.flat_map(|y| xs.clone().map(move |x| (x, y))) {
+                let p = Vec2::new(t.origin.x + x as f32 * t.spacing_m, t.origin.y + y as f32 * t.spacing_m);
+                if point_in_polygon(p, &a.polygon) {
+                    let bed = t.reference_m + shore_level(&before, &a.polygon, p) - BED_M;
+                    t.elevations_m[y * w + x] = t.elevations_m[y * w + x].map(|z| z.min(bed));
+                }
+            }
+        }
+    }
+
+    fn grade_ways(&self, t: &mut area::Terrain) -> Vec<f32> {
+        let (w, h) = (t.width as usize, t.height as usize);
+        let before = t.clone();
+        let mut graded: Vec<(f32, f32, f32)> = vec![(0.0, 0.0, 0.0); w * h];
+        for (way, half, window) in self.roads.iter().chain(&self.alleys).map(|r| (r, r.outer_half() + 0.5)).chain(self.paths.iter().filter(|p| p.foot_access != Some(super::FootAccess::Private)).map(|p| (p, p.width * 0.5 + 0.5))).map(|(r, half)| (r, half, GRADE_WINDOW)).chain(self.railways.iter().map(|r| (r, TRACK_HALF_M, TRACK_WINDOW))).filter(|(r, _, _)| !r.is_bridge()) {
+            let total = way.along_to(way.points.len() - 1);
+            let n = (total / GRADE_STEP_M).ceil().max(1.0) as usize;
+            let spots: Vec<Vec2> = (0..=n).map(|i| way.at(total * i as f32 / n as f32).0).collect();
+            let raw: Vec<f32> = spots.iter().map(|p| before.sample(area::Vec2::new(p.x, p.y)).unwrap_or(0.0)).collect();
+            let smooth: Vec<f32> = (0..=n).map(|i| {
+                let r = window.min(i).min(n - i);
+                raw[i - r..=i + r].iter().sum::<f32>() / (2 * r + 1) as f32
+            }).collect();
+            let cell = |v: f32, o: f32, n: usize| (((v - o) / t.spacing_m).max(0.0) as usize).min(n - 1);
+            let mut near: BTreeMap<usize, (f32, f32)> = BTreeMap::new();
+            for (i, s) in spots.windows(2).enumerate() {
+                let (dx, dy) = (s[1].x - s[0].x, s[1].y - s[0].y);
+                let heads = [if i == 0 { way.turn_start_m } else { 0.0 }, if i + 2 == spots.len() { way.turn_end_m } else { 0.0 }];
+                let reach = half.max(heads[0]).max(heads[1]) + GRADE_BLEND_M;
+                let (lo, hi) = super::bbox(s);
+                for y in cell(lo.y - reach, t.origin.y, h)..=cell(hi.y + reach + t.spacing_m, t.origin.y, h) {
+                    for x in cell(lo.x - reach, t.origin.x, w)..=cell(hi.x + reach + t.spacing_m, t.origin.x, w) {
+                        let p = Vec2::new(t.origin.x + x as f32 * t.spacing_m, t.origin.y + y as f32 * t.spacing_m);
+                        let u = (((p.x - s[0].x) * dx + (p.y - s[0].y) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
+                        let off = (p.x - s[0].x - dx * u).hypot(p.y - s[0].y - dy * u) - if u == 0.0 { half.max(heads[0]) } else if u == 1.0 { half.max(heads[1]) } else { half };
+                        if off >= GRADE_BLEND_M { continue }
+                        let z = smooth[i] + (smooth[i + 1] - smooth[i]) * u;
+                        near.entry(y * w + x).and_modify(|n| if off < n.0 { *n = (off, z) }).or_insert((off, z));
+                    }
+                }
+            }
+            for (i, (off, z)) in near {
+                let weight = 1.0 - (off / GRADE_BLEND_M).clamp(0.0, 1.0);
+                let g = &mut graded[i];
+                let k = weight.powi(NEAREST_WAY);
+                *g = (g.0 + z * k, g.1 + k, g.2.max(weight));
+            }
+        }
+        for (z, (sum, k, weight)) in t.elevations_m.iter_mut().zip(&graded) {
+            if *k > 0.0 { *z = z.map(|z| z + (t.reference_m + sum / k - z) * weight); }
+        }
+        graded.into_iter().map(|g| g.2).collect()
+    }
+
+    pub fn seat_building(&mut self, bi: usize, base: f32) {
+        let b = &mut self.buildings[bi];
+        let delta = base - b.base_m;
+        b.base_m = base;
+        if let Some(it) = self.interiors.iter_mut().find(|it| it.building as usize == bi) {
+            for l in &mut it.levels { l.floor_z += delta; l.ceiling_z += delta; }
+            for p in &mut it.passages { p.bottom_z += delta; }
+            for s in &mut it.stashes { s.z += delta; }
+            for w in &mut it.windows { w.sill_z += delta; w.top_z += delta; }
+        }
     }
 
     pub fn place_on_terrain(&mut self) {
@@ -39,31 +168,27 @@ impl MapData {
             }
             if change < 0.005 { break }
         }
-        for (bi, b) in self.buildings.iter_mut().enumerate() {
-            let p = area::Vec2::new(b.footprint.iter().map(|p| p.x).sum::<f32>() / b.footprint.len() as f32, b.footprint.iter().map(|p| p.y).sum::<f32>() / b.footprint.len() as f32);
-            let base = b.ground_elevation_m.filter(|z| z.is_finite()).map_or_else(|| t.sample(p).unwrap_or(0.0), |z| z - t.reference_m);
-            let delta = base - b.base_m;
-            b.base_m = base;
-            if let Some(it) = self.interiors.iter_mut().find(|it| it.building as usize == bi) {
-                for l in &mut it.levels { l.floor_z += delta; l.ceiling_z += delta; }
-                for p in &mut it.passages { p.bottom_z += delta; }
-                for s in &mut it.stashes { s.z += delta; }
-                for w in &mut it.windows { w.sill_z += delta; w.top_z += delta; }
-            }
+        let mut t = refine(&t);
+        let graded = self.grade_ways(&mut t);
+        let (w, h) = (t.width as usize, t.height as usize);
+        let cell = |v: f32, o: f32, n: usize| (((v - o) / FINE_M).max(0.0) as usize).min(n - 1);
+        let height = |p: Vec2| t.sample(area::Vec2::new(p.x, p.y)).unwrap_or(0.0);
+        for bi in 0..self.buildings.len() {
+            let b = &self.buildings[bi];
+            let n = b.footprint.len() as f32;
+            let c = Vec2::new(b.footprint.iter().map(|p| p.x).sum::<f32>() / n, b.footprint.iter().map(|p| p.y).sum::<f32>() / n);
+            let mut around: Vec<f32> = super::outset(&b.footprint, DOOR_M).into_iter().map(height).collect();
+            around.sort_by(f32::total_cmp);
+            let (low, high) = (around[around.len() / 10], around[around.len() * 9 / 10]);
+            let seen = b.ground_elevation_m.filter(|z| z.is_finite()).map_or_else(|| height(c), |z| z - t.reference_m);
+            let door = super::door_of(b, &self.roads).map(|d| Vec2::new(d.at.x + d.out.x * DOOR_M, d.at.y + d.out.y * DOOR_M));
+            let paved = |p: Vec2| graded[cell(p.y, t.origin.y, h) * w + cell(p.x, t.origin.x, w)] > 0.9 || self.areas.iter().any(|a| a.kind.street() && a.contains(p));
+            let sill = door.filter(|p| paved(*p)).map(height);
+            let base = seen.clamp(low - SEEN_M, high + SEEN_M);
+            let base = sill.map_or(base, |g| if base - g < SEEN_M { g + SILL_M } else { base });
+            self.seat_building(bi, base);
         }
-        for b in &self.buildings {
-            let (lo, hi) = super::bbox(&b.footprint);
-            let x0 = (((lo.x - t.origin.x - 1.0) / t.spacing_m).floor().max(0.0) as usize).min(w - 1);
-            let y0 = (((lo.y - t.origin.y - 1.0) / t.spacing_m).floor().max(0.0) as usize).min(h - 1);
-            let x1 = (((hi.x - t.origin.x + 1.0) / t.spacing_m).ceil().max(0.0) as usize).min(w - 1);
-            let y1 = (((hi.y - t.origin.y + 1.0) / t.spacing_m).ceil().max(0.0) as usize).min(h - 1);
-            for y in y0..=y1 { for x in x0..=x1 {
-                let p = Vec2::new(t.origin.x + x as f32 * t.spacing_m, t.origin.y + y as f32 * t.spacing_m);
-                if point_in_polygon(p, &b.footprint) || dist_to_boundary(&b.footprint, p) <= 0.5 {
-                    t.elevations_m[y * w + x] = Some(t.reference_m + b.base_m);
-                }
-            } }
-        }
+        self.dig_beds(&mut t);
         self.terrain = Some(t);
         self.roof_links = super::derive_roof_links(self);
     }

@@ -18,8 +18,8 @@ pub struct Geo {
     col: Vec<[f32; 4]>,
     uv: Vec<[f32; 2]>,
     idx: Vec<u32>,
-    cur: [f32; 4],
-    cur_uv: [f32; 2],
+    pub cur: [f32; 4],
+    pub cur_uv: [f32; 2],
 }
 
 impl Default for Geo {
@@ -31,6 +31,30 @@ impl Default for Geo {
 impl Geo {
     pub fn mark(&self) -> usize {
         self.pos.len()
+    }
+
+    pub fn tris_since(&self, start: usize) -> Vec<([Vec3; 3], u8)> {
+        let own = |t: &&[u32]| t[0] as usize >= start;
+        self.idx.chunks_exact(3).rev().take_while(own).map(|t| ([0, 1, 2].map(|k| Vec3::from(self.pos[t[k] as usize])), self.uv[t[0] as usize][0] as u8)).collect()
+    }
+
+    pub fn vertex(&mut self, p: Vec3, n: Vec3, linear: Vec3) -> u32 {
+        self.pos.push(p.to_array());
+        self.norm.push(n.to_array());
+        self.col.push([linear.x, linear.y, linear.z, 1.0]);
+        self.uv.push([0.0; 2]);
+        self.pos.len() as u32 - 1
+    }
+
+    pub fn face(&mut self, f: [u32; 3]) {
+        self.idx.extend(f);
+    }
+
+    pub fn tint_from(&mut self, start: usize, shade: impl Fn(Vec3) -> f32) {
+        for (c, p) in self.col[start..].iter_mut().zip(&self.pos[start..]) {
+            let k = shade(Vec3::from(*p));
+            c[..3].iter_mut().for_each(|v| *v *= k);
+        }
     }
 
     pub fn translate_from(&mut self, start: usize, height: f32) {
@@ -53,14 +77,15 @@ impl Geo {
             }
             out
         }
-        let triangles: Vec<[V; 3]> = self.idx.as_chunks::<3>().0.iter().filter(|t| t[0] as usize >= start).map(|t| {
+        let first = self.idx.iter().rposition(|&i| (i as usize) < start).map_or(0, |i| i + 1);
+        let triangles: Vec<[V; 3]> = self.idx[first..].as_chunks::<3>().0.iter().map(|t| {
             [t[0], t[1], t[2]].map(|i| { let i = i as usize; (self.pos[i], self.col[i], self.uv[i]) })
         }).collect();
         self.pos.truncate(start);
         self.norm.truncate(start);
         self.col.truncate(start);
         self.uv.truncate(start);
-        self.idx.retain(|&i| (i as usize) < start);
+        self.idx.truncate(first);
         let cell = |v: f32, origin: f32, n: u32| (((v - origin) / t.spacing_m).floor() as i32).clamp(-1, n as i32 - 1);
         for v in triangles {
             let (minx, maxx) = (v.iter().map(|v| v.0[0]).fold(f32::INFINITY, f32::min), v.iter().map(|v| v.0[0]).fold(f32::NEG_INFINITY, f32::max));
@@ -92,6 +117,10 @@ impl Geo {
                 }
             }
         }
+    }
+
+    pub fn faces(&self) -> impl Iterator<Item = ([Vec3; 3], [f32; 4], f32)> + '_ {
+        self.idx.chunks_exact(3).map(|t| (std::array::from_fn(|k| Vec3::from(self.pos[t[k] as usize])), self.col[t[0] as usize], self.uv[t[0] as usize][0]))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -226,50 +255,6 @@ impl Geo {
         }
     }
 
-    pub fn capsule(&mut self, a: Vec3, b: Vec3, ra: f32, rb: f32, half_rings: usize, sides: usize) {
-        let axis = a - b;
-        let y = if axis.length_squared() > 1e-12 { axis.normalize() } else { Vec3::Y };
-        let x = if y.x.abs() < 0.9 { Vec3::X.cross(y).normalize() } else { Vec3::Z.cross(y).normalize() };
-        let z = x.cross(y);
-        let h = half_rings.max(1);
-        let base = self.pos.len() as u32;
-        let mut rings = 0;
-        for (c, r, from, to) in [(a, ra, 0.0, 0.5), (b, rb, 0.5, 1.0)] {
-            for k in 0..=h {
-                let phi = (from + (to - from) * k as f32 / h as f32) * std::f32::consts::PI;
-                for sd in 0..sides {
-                    let th = sd as f32 / sides as f32 * std::f32::consts::TAU;
-                    let u = x * (phi.sin() * th.cos()) + y * phi.cos() + z * (phi.sin() * th.sin());
-                    self.pos.push((c + u * r).to_array());
-                    self.norm.push(u.to_array());
-                    self.col.push(self.cur);
-                    self.uv.push(self.cur_uv);
-                }
-                rings += 1;
-            }
-        }
-        for r in 0..rings - 1 {
-            for sd in 0..sides {
-                let s1 = (sd + 1) % sides;
-                let at = |r: usize, s: usize| base + (r * sides + s) as u32;
-                let (p, q, m, n) = (at(r, sd), at(r, s1), at(r + 1, s1), at(r + 1, sd));
-                for t in [[p, m, q], [p, n, m]] {
-                    let v = |i: u32| Vec3::from(self.pos[i as usize]);
-                    let face = (v(t[1]) - v(t[0])).cross(v(t[2]) - v(t[0]));
-                    if face.length_squared() < 1e-14 {
-                        continue;
-                    }
-                    let nsum: Vec3 = t.iter().map(|&i| Vec3::from(self.norm[i as usize])).sum();
-                    if face.dot(nsum) >= 0.0 {
-                        self.idx.extend(t);
-                    } else {
-                        self.idx.extend([t[0], t[2], t[1]]);
-                    }
-                }
-            }
-        }
-    }
-
     pub fn taper(&mut self, from: Vec3, dir: Vec3, len: f32, r0: f32, r1: f32, sides: usize) {
         let dir = dir.normalize_or_zero();
         let up = if dir.y.abs() > 0.95 { Vec3::X } else { Vec3::Y };
@@ -293,6 +278,75 @@ impl Geo {
         }
     }
 
+    pub fn point(&mut self, p: Vec3, n: Vec3) -> u32 {
+        self.pos.push(p.to_array());
+        self.norm.push(n.to_array());
+        self.col.push(self.cur);
+        self.uv.push(self.cur_uv);
+        self.pos.len() as u32 - 1
+    }
+
+    pub fn tri_ids(&mut self, [a, b, c]: [u32; 3]) {
+        let p = |i: u32| Vec3::from(self.pos[i as usize]);
+        let n = |i: u32| Vec3::from(self.norm[i as usize]);
+        let face = (p(b) - p(a)).cross(p(c) - p(a));
+        if face.length_squared() > 1e-16 {
+            self.idx.extend(if face.dot(n(a) + n(b) + n(c)) >= 0.0 { [a, b, c] } else { [a, c, b] });
+        }
+    }
+
+    pub fn quad_ids(&mut self, [a, b, c, d]: [u32; 4]) {
+        self.tri_ids([a, b, c]);
+        self.tri_ids([a, c, d]);
+    }
+
+    pub fn tube(&mut self, path: &[(Vec3, f32)], sides: usize) {
+        let m = path.len();
+        let mut x = Vec3::ZERO;
+        let base = self.pos.len() as u32;
+        for i in 0..m {
+            let t = (path[(i + 1).min(m - 1)].0 - path[i.saturating_sub(1)].0).normalize_or(Vec3::Y);
+            x = if i == 0 { t.any_orthonormal_vector() } else { (x - t * x.dot(t)).normalize_or(t.any_orthonormal_vector()) };
+            let y = t.cross(x);
+            for k in 0..sides {
+                let (s, c) = (k as f32 / sides as f32 * std::f32::consts::TAU).sin_cos();
+                let n = x * c + y * s;
+                self.pos.push((path[i].0 + n * path[i].1).to_array());
+                self.norm.push(n.to_array());
+                self.col.push(self.cur);
+                self.uv.push(self.cur_uv);
+            }
+        }
+        let s = sides as u32;
+        for i in 0..m as u32 - 1 {
+            for k in 0..s {
+                let (a, b) = (base + i * s + k, base + i * s + (k + 1) % s);
+                self.idx.extend([a, b, b + s, a, b + s, a + s]);
+            }
+        }
+        for (i, out) in [(0, path[0].0 - path[1].0), (m - 1, path[m - 1].0 - path[m - 2].0)] {
+            if path[i].1 > 0.004 {
+                let ring: Vec<Vec3> = (0..sides).map(|k| Vec3::from(self.pos[base as usize + i * sides + k])).collect();
+                for k in 1..sides - 1 {
+                    self.tri(ring[0], ring[k], ring[k + 1], out);
+                }
+            }
+        }
+    }
+
+    pub fn beam(&mut self, a: Vec3, b: Vec3, wide: f32, tall: f32) {
+        let d = (b - a).normalize_or(Vec3::X);
+        let x = d.cross(Vec3::Y).normalize_or(Vec3::Z) * wide * 0.5;
+        let y = x.cross(d).normalize_or(Vec3::Y) * tall * 0.5;
+        let y = if y.y < 0.0 { -y } else { y };
+        for (p, q) in [(x, y), (-x, y), (y, x), (-y, x)] {
+            self.quad(a + p + q, b + p + q, b + p - q, a + p - q, p);
+        }
+        for (c, out) in [(a, -d), (b, d)] {
+            self.quad(c + x + y, c + x - y, c - x - y, c - x + y, out);
+        }
+    }
+
     pub fn tri(&mut self, a: Vec3, b: Vec3, c: Vec3, facing: Vec3) {
         let mut n = (b - a).cross(c - a);
         let (b, c) = if n.dot(facing) < 0.0 {
@@ -310,6 +364,12 @@ impl Geo {
             self.uv.push(self.cur_uv);
         }
         self.idx.extend([base, base + 1, base + 2]);
+    }
+
+    pub fn level_tri(&mut self, [a, b, c]: [Vec3; 3]) {
+        let before = self.norm.len();
+        self.tri(a, b, c, Vec3::Y);
+        self.norm[before..].fill(Vec3::Y.to_array());
     }
 
     pub fn tri_graded(&mut self, v: [(Vec3, Color); 3]) {
@@ -467,33 +527,6 @@ impl Geo {
         }
     }
 
-    pub fn patch(&mut self, rings: usize, sides: usize, reverse: bool, sample: &dyn Fn(f32, f32) -> (Vec3, Color)) {
-        let base = self.pos.len() as u32;
-        let sign = if reverse { -1.0 } else { 1.0 };
-        for i in 0..=rings {
-            let r = i as f32 / rings as f32;
-            for j in 0..sides {
-                let a = j as f32 / sides as f32 * std::f32::consts::TAU;
-                let (p, c) = sample(r, a);
-                let dr = sample((r + 0.001).min(1.0), a).0 - sample((r - 0.001).max(0.0), a).0;
-                let da = sample(r.max(0.001), a + 0.001).0 - sample(r.max(0.001), a - 0.001).0;
-                self.pos.push(p.to_array());
-                self.norm.push((dr.cross(da).normalize_or(Vec3::NEG_Z) * sign).to_array());
-                self.col.push(c.to_linear().to_f32_array());
-                self.uv.push(self.cur_uv);
-            }
-        }
-        for i in 0..rings {
-            for j in 0..sides {
-                let at = |i: usize, j: usize| base + (i * sides + j % sides) as u32;
-                let (a, b, c, d) = (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
-                for [a, b, c] in [[a, b, c], [a, c, d]] {
-                    self.idx.extend(if reverse { [a, c, b] } else { [a, b, c] });
-                }
-            }
-        }
-    }
-
     pub fn into_mesh(self) -> Mesh {
         Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
@@ -513,10 +546,6 @@ pub struct Ring {
 }
 
 impl Ring {
-    pub fn new(c: Vec3, rx: f32, ry: f32) -> Ring {
-        Ring { c, rx, ry, n: 2.0 }
-    }
-
     pub fn boxy(c: Vec3, rx: f32, ry: f32, n: f32) -> Ring {
         Ring { c, rx, ry, n }
     }

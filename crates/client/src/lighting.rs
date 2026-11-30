@@ -4,7 +4,7 @@ use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 
 use crate::camera::FollowCamera;
-use crate::engine::{ActiveStyle, MatRole, StyleRole};
+use crate::engine::{MatRole, StyleRole};
 use crate::geom::Geo;
 use crate::scene::{Lamps, SceneMats};
 use crate::Settings;
@@ -80,11 +80,11 @@ pub fn sky(hour: f32) -> Sky {
     let moon = Vec3::new(-0.5, 0.75, 0.45);
     let to_light = moon.normalize().lerp(sun.normalize(), d).normalize();
     let height = smooth(0.0, 0.5, elevation.sin());
-    let sun_colour = mix(Color::srgb(1.0, 0.6, 0.3), Color::srgb(1.0, 0.95, 0.88), height);
+    let sun_colour = mix(Color::srgb(1.0, 0.6, 0.3), Color::srgb(1.0, 0.93, 0.83), height);
     let dusk = 4.0 * d * (1.0 - d) + d * (1.0 - smooth(0.0, 0.25, elevation.sin())) * 0.6;
     let grey = Color::srgb(0.66, 0.69, 0.72);
-    let zenith = mix(mix(Color::srgb(0.08, 0.32, 0.78), Color::srgb(0.24, 0.34, 0.6), dusk), grey, overcast * 0.9);
-    let horizon = mix(mix(Color::srgb(0.52, 0.69, 0.92), Color::srgb(0.98, 0.70, 0.46), dusk * 0.8), grey, overcast * 0.85);
+    let zenith = mix(mix(Color::srgb(0.17, 0.38, 0.75), Color::srgb(0.24, 0.34, 0.6), dusk), grey, overcast * 0.9);
+    let horizon = mix(mix(Color::srgb(0.68, 0.79, 0.92), Color::srgb(0.98, 0.70, 0.46), dusk * 0.8), grey, overcast * 0.85);
     let night = Color::srgb(0.030, 0.040, 0.095);
     let gloom = 1.0 - 0.3 * overcast;
     Sky {
@@ -93,23 +93,16 @@ pub fn sky(hour: f32) -> Sky {
         sun_dir: sun.normalize(),
         moon_dir: moon.normalize(),
         light_colour: mix(Color::srgb(0.62, 0.72, 1.0), mix(sun_colour, Color::srgb(0.92, 0.94, 0.98), overcast), d),
-        illuminance: 1700.0 + (3500.0 + 10500.0 * height - 1700.0) * d * (1.0 - 0.8 * overcast),
+        illuminance: 1500.0 + (3400.0 + 11600.0 * height - 1500.0) * d * (1.0 - 0.8 * overcast),
         ambient_colour: mix(Color::srgb(0.50, 0.62, 1.0), mix(Color::srgb(0.78, 0.88, 1.0), Color::srgb(1.0, 0.86, 0.72), (1.0 - height) * 0.45 * (1.0 - overcast)), d),
-        ambient: 90.0 + (1100.0 - 90.0) * d * (0.6 + 0.4 * height) * (1.0 + 0.45 * overcast),
+        ambient: 420.0 + (110.0 - 420.0) * d,
         clear: mix(night, crate::paint::shade(horizon, gloom), d),
         zenith: mix(night, crate::paint::shade(zenith, gloom), d),
         cloud,
-        fog_visibility: (95.0 + 505.0 * d) * (1.0 - 0.3 * overcast),
+        fog_visibility: (170.0 + 1000.0 * d) * (1.0 - 0.3 * overcast),
         window_glow: 0.3 + (2.4 - 0.3) * (1.0 - d),
         lamp_glow: 0.35 + (3.2 - 0.35) * (1.0 - d),
         lamp_intensity: 950_000.0 * smooth(0.0, 0.7, 1.0 - d),
-    }
-}
-
-fn styled(hour: f32, style: Option<&ActiveStyle>) -> Sky {
-    match style {
-        Some(st) => crate::engine::style::styled_sky(sky(hour), &st.0),
-        None => sky(hour),
     }
 }
 
@@ -128,13 +121,13 @@ impl Plugin for LightingPlugin {
         bevy::asset::embedded_asset!(app, "sky.wesl");
         let hour = app.world().resource::<Settings>().hour;
         app.init_resource::<TimeOfDay>()
-            .insert_resource(DirectionalLightShadowMap { size: 2048 })
+            .insert_resource(DirectionalLightShadowMap { size: 4096 })
             .insert_resource(ClearColor(Color::srgb(0.03, 0.04, 0.095)))
             .insert_resource(GlobalAmbientLight::default())
             .insert_resource(PinnedHour(hour))
             .add_plugins(MaterialPlugin::<SkyMaterial>::default())
             .add_systems(Startup, (spawn_lights, spawn_sky))
-            .add_systems(Update, (advance_time, apply_sky, move_lamp_pool, update_sky).chain());
+            .add_systems(Update, (advance_time, apply_sky, move_lamp_pool, update_sky, crate::skylight::light_sky).chain());
     }
 }
 
@@ -146,11 +139,11 @@ pub struct PinnedHour(pub Option<f32>);
 fn spawn_lights(mut commands: Commands) {
     commands.spawn((
         Sun,
-        DirectionalLight { shadow_maps_enabled: true, ..default() },
+        DirectionalLight { shadow_maps_enabled: true, contact_shadows_enabled: true, ..default() },
         CascadeShadowConfigBuilder {
-            num_cascades: 3,
-            first_cascade_far_bound: 7.0,
-            maximum_distance: 90.0,
+            num_cascades: 4,
+            first_cascade_far_bound: 5.0,
+            maximum_distance: 110.0,
             ..default()
         }
         .build(),
@@ -209,26 +202,14 @@ struct SkyMats {
 }
 
 const DOME_RADIUS: f32 = 900.0;
-const SKY_GAIN: f32 = 3.0;
+pub const SKY_GAIN: f32 = 1.7;
 
 fn spawn_sky(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut skies: ResMut<Assets<SkyMaterial>>,
-    style: Option<Res<ActiveStyle>>,
-    mut ledger: Option<ResMut<crate::engine::StyleLedger>>,
 ) {
-    let style = style.map_or_else(|| ActiveStyle::default().0, |s| s.0.clone());
-    let mut sky_mat = |mats: &mut Assets<StandardMaterial>, base: Color| {
-        let mut m = crate::engine::style::make_material(&style, MatRole::Sky);
-        m.base_color = base;
-        let h = mats.add(m);
-        if let Some(l) = ledger.as_mut() {
-            l.made.insert(h.id(), (style.id, MatRole::Sky));
-        }
-        h
-    };
     let dome = skies.add(SkyMaterial::default());
     let mut g = Geo::default();
     g.lathe(Vec3::ZERO, &(0..=12).map(|i| { let a = -0.3 + i as f32 / 12.0 * (std::f32::consts::FRAC_PI_2 + 0.3); (DOME_RADIUS * a.cos(), DOME_RADIUS * a.sin()) }).collect::<Vec<_>>(), 32);
@@ -237,7 +218,7 @@ fn spawn_sky(
         ix.chunks_mut(3).for_each(|t| t.swap(1, 2));
     }
     commands.spawn((SkyDome, NotShadowCaster, Mesh3d(meshes.add(dome_mesh)), MeshMaterial3d(dome.clone()), Transform::default()));
-    let moon = sky_mat(&mut mats, Color::WHITE);
+    let moon = mats.add(crate::engine::style::make_material(MatRole::Sky));
     commands.spawn((MoonDisc, NotShadowCaster, Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap())), MeshMaterial3d(moon.clone()), StyleRole(MatRole::Sky), Transform::default()));
     let mut st = Geo::default();
     st.colour(Color::WHITE);
@@ -249,7 +230,7 @@ fn spawn_sky(
         let c = dir * (DOME_RADIUS * 0.95);
         st.tri(c - u - v, c + u - v, c + v, -dir);
     }
-    let stars = sky_mat(&mut mats, Color::BLACK);
+    let stars = mats.add(crate::engine::style::make_material(MatRole::Sky));
     commands.spawn((Stars, NotShadowCaster, Mesh3d(meshes.add(st.into_mesh())), MeshMaterial3d(stars.clone()), StyleRole(MatRole::Sky), Transform::default()));
     commands.insert_resource(SkyMats { dome, moon, stars });
 }
@@ -264,10 +245,9 @@ fn update_sky(
     mut dome: Query<&mut Transform, (With<SkyDome>, Without<MoonDisc>, Without<Stars>)>,
     mut moon: Query<(&mut Transform, &mut Visibility), (With<MoonDisc>, Without<SkyDome>, Without<Stars>)>,
     mut stars: Query<(&mut Transform, &mut Visibility), (With<Stars>, Without<SkyDome>, Without<MoonDisc>)>,
-    style: Option<Res<ActiveStyle>>,
 ) {
     let (Some(h), Ok(cam)) = (handles, cam.single()) else { return };
-    let s = styled(tod.hour, style.as_deref());
+    let s = sky(tod.hour);
     let at = cam.translation;
     if let Ok(mut t) = dome.single_mut() {
         t.translation = at;
@@ -289,8 +269,8 @@ fn update_sky(
             horizon: v(s.clear, SKY_GAIN),
             sun: s.sun_dir.extend(s.daylight * (1.0 - 0.7 * smooth(0.6, 1.0, s.cloud))),
             sun_colour: Vec4::new(lit.red, lit.green, lit.blue, 1.0) * 2.0,
-            cloud: Vec4::new(s.cloud, 0.0, (day_of_year() * 3.7) % 40.0, (crate::season::latitude() * 1.3) % 40.0),
-            cloud_colour: v(mix(Color::srgb(0.95, 0.95, 0.96), s.light_colour, 0.25), k),
+            cloud: Vec4::new(s.cloud, tod.hour * 60.0, (day_of_year() * 3.7) % 40.0, (crate::season::latitude() * 1.3) % 40.0),
+            cloud_colour: v(mix(Color::srgb(0.97, 0.97, 0.98), s.light_colour, 0.25), k * 1.25),
         };
     }
     if let (Ok((mut t, mut v)), Some(mut m)) = (moon.single_mut(), assets.get_mut(&h.moon)) {
@@ -319,12 +299,10 @@ fn apply_sky(
     mut sun: Query<(&mut DirectionalLight, &mut Transform), With<Sun>>,
     mut ambient: ResMut<GlobalAmbientLight>,
     mut clear: ResMut<ClearColor>,
-    mut fog: Query<&mut DistanceFog, With<FollowCamera>>,
-    style: Option<Res<ActiveStyle>>,
+    mut cam: Query<(&mut DistanceFog, &mut bevy::render::view::ColorGrading), With<FollowCamera>>,
 ) {
-    let s = styled(tod.hour, style.as_deref());
+    let s = sky(tod.hour);
     if let Ok((mut light, mut t)) = sun.single_mut() {
-        light.shadow_maps_enabled = style.as_ref().is_none_or(|st| st.0.lighting.shadows);
         light.color = s.light_colour;
         light.illuminance = s.illuminance;
         *t = Transform::from_translation(s.to_light * 100.0).looking_at(Vec3::ZERO, Vec3::Y);
@@ -332,7 +310,8 @@ fn apply_sky(
     ambient.color = s.ambient_colour;
     ambient.brightness = s.ambient;
     clear.0 = s.clear;
-    if let Ok(mut f) = fog.single_mut() {
+    if let Ok((mut f, mut grade)) = cam.single_mut() {
+        grade.global.exposure = 0.5 - 1.16 * s.daylight;
         f.color = mix(Color::srgb(0.075, 0.10, 0.20), s.clear, s.daylight);
         f.falloff = FogFalloff::from_visibility_squared(s.fog_visibility);
     }

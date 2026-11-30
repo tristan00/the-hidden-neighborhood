@@ -94,7 +94,7 @@ pub fn kerb_of(map: &MapData, door: Vec2) -> Vec2 {
     }
 }
 
-fn entries(map: &MapData, b: u32) -> Vec<(Vec2, Vec2, PassageKind)> {
+pub fn entries(map: &MapData, b: u32) -> Vec<(Vec2, Vec2, PassageKind)> {
     let Some(it) = map.interiors.iter().find(|i| i.building == b) else { return Vec::new() };
     it.passages
         .iter()
@@ -130,9 +130,7 @@ fn garage_of(map: &MapData, b: u32) -> Option<Garage> {
     })
 }
 
-fn street_cells(_map: &MapData, grid: &WalkGrid) -> Vec<bool> { grid.public.clone() }
-
-fn street_from(grid: &WalkGrid, streets: &[bool], p: Vec2) -> Option<Vec2> {
+fn street_from(grid: &WalkGrid, p: Vec2) -> Option<Vec2> {
     let start = grid.cell_of(grid.nearest_walkable(p, 1.0)?)?;
     let owner = grid.domain_at(grid.centre(start));
     let mut seen = std::collections::HashSet::new();
@@ -140,7 +138,7 @@ fn street_from(grid: &WalkGrid, streets: &[bool], p: Vec2) -> Option<Vec2> {
     seen.insert(start);
     queue.push_back(start);
     while let Some(c) = queue.pop_front() {
-        if streets[(c.1 * grid.w + c.0) as usize] {
+        if grid.public[(c.1 * grid.w + c.0) as usize] {
             return Some(grid.centre(c));
         }
         if seen.len() > 20_000 {
@@ -158,6 +156,23 @@ fn street_from(grid: &WalkGrid, streets: &[bool], p: Vec2) -> Option<Vec2> {
         }
     }
     None
+}
+
+pub fn leads_out(grid: &WalkGrid, door: Vec2) -> bool {
+    let Some(start) = grid.nearest_walkable(door, 1.0).and_then(|p| grid.cell_of(p)) else { return false };
+    let owner = grid.domain_at(grid.centre(start));
+    let mut seen = std::collections::HashSet::from([start]);
+    let mut queue = std::collections::VecDeque::from([start]);
+    while let Some(c) = queue.pop_front() {
+        if grid.public[(c.1 * grid.w + c.0) as usize] || c.0 == 0 || c.1 == 0 || c.0 + 1 == grid.w || c.1 + 1 == grid.h { return true }
+        for (dx, dy) in [(1i64, 0i64), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            let (nx, ny) = (c.0 as i64 + dx, c.1 as i64 + dy);
+            if nx < 0 || ny < 0 || nx >= grid.w as i64 || ny >= grid.h as i64 { continue }
+            let n = (nx as u32, ny as u32);
+            if [0, owner].contains(&grid.domain_at(grid.centre(n))) && grid.can_step(c, n) && seen.insert(n) { queue.push_back(n); }
+        }
+    }
+    false
 }
 
 fn clip_half(poly: &[Vec2], m: Vec2, n: Vec2) -> Vec<Vec2> {
@@ -236,9 +251,11 @@ pub fn lot_of(map: &MapData, c: Vec2) -> Option<usize> {
 }
 
 pub fn homes(map: &MapData, grid: &WalkGrid, real_lots: usize) -> Vec<Home> {
-    let mut out = Vec::new();
-    let streets = street_cells(map, grid);
-    for bi in (0..map.buildings.len()).filter(|&i| is_home(&map.buildings[i])) {
+    let lived: Vec<usize> = (0..map.buildings.len()).filter(|&i| is_home(&map.buildings[i])).collect();
+    crate::par::map(&lived, |&bi| home(map, grid, real_lots, bi)).into_iter().flatten().collect()
+}
+
+fn home(map: &MapData, grid: &WalkGrid, real_lots: usize, bi: usize) -> Option<Home> {
         let b = &map.buildings[bi];
         let c = centroid(&b.footprint);
         let lot = lot_of(map, c);
@@ -268,22 +285,20 @@ pub fn homes(map: &MapData, grid: &WalkGrid, real_lots: usize) -> Vec<Home> {
         let mut doors_by: Vec<(Vec2, Vec2)> = people_doors.iter().map(|d| (d.0, d.1)).collect();
         doors_by.sort_by(|a, b| dist(a.0, toward).total_cmp(&dist(b.0, toward)));
         let open = |p: Vec2| grid.nearest_walkable(p, 1.0).is_some();
-        let to_street = |p: Vec2| street_from(grid, &streets, p).is_some();
+        let to_street = |p: Vec2| street_from(grid, p).is_some();
         let front = doors_by
             .iter()
             .copied()
             .find(|d| open(d.0) && to_street(d.0))
             .or_else(|| doors_by.iter().copied().find(|d| open(d.0)))
             .or_else(|| doors_by.first().copied());
-        let Some((front_door, front_in)) = front else {
-            continue;
-        };
+        let (front_door, front_in) = front?;
         let kerb = {
             let k = kerb_of(map, front_door);
             if grid.find_path(front_door, k, 30.0, 60_000).is_some_and(|q| q.last().is_some_and(|e| dist(*e, k) < 3.0)) {
                 k
             } else {
-                street_from(grid, &streets, front_door).unwrap_or(k)
+                street_from(grid, front_door).unwrap_or(k)
             }
         };
         let back = people_doors
@@ -419,9 +434,7 @@ pub fn homes(map: &MapData, grid: &WalkGrid, real_lots: usize) -> Vec<Home> {
             hints,
         };
         home.prop.score = score(&home);
-        out.push(home);
-    }
-    out
+        Some(home)
 }
 
 pub fn score(h: &Home) -> f32 {

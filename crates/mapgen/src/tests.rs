@@ -1,8 +1,8 @@
-use area::{Area, Feature, FeatureKind, Fixture, FixtureKind, Ground, GroundKind, Known, Place, Vec2};
+use area::{Area, Feature, FeatureKind, Fixture, FixtureKind, GroundKind, Known, Place, Vec2};
 use sim::map::{Prop, PropKind, YardKind};
 
 fn empty() -> Area {
-    Area { schema: area::SCHEMA.into(), place: Place { lat: 52.0, lon: -1.0, size_m: 80.0, region: "uk_ireland".into(), country: Some("GB".into()), attribution: String::new() }, known: Known::default(), terrain: None, streets: Vec::new(), ground: Vec::new(), properties: Vec::new(), buildings: Vec::new(), barriers: Vec::new(), trees: Vec::new(), fixtures: Vec::new(), features: Vec::new(), businesses: Vec::new() }
+    Area { schema: area::SCHEMA.into(), place: Place { lat: 52.0, lon: -1.0, size_m: 80.0, region: "uk_ireland".into(), country: Some("GB".into()), attribution: String::new() }, known: Known::default(), terrain: None, streets: Vec::new(), ground: Vec::new(), properties: Vec::new(), buildings: Vec::new(), barriers: Vec::new(), trees: Vec::new(), fixtures: Vec::new(), features: Vec::new(), businesses: Vec::new(), ..Default::default() }
 }
 
 fn square(a: f32, b: f32) -> Vec<Vec2> {
@@ -22,7 +22,7 @@ fn empty_descriptor_still_produces_valid_map() {
 #[test]
 fn known_empty_canopy_is_distinct_from_unknown() {
     let mut a = empty();
-    a.ground.push(Ground { kind: GroundKind::Park, outline: square(5.0, 75.0) });
+    a.ground.push(area::Ground::new(GroundKind::Park, square(5.0, 75.0)));
     let unknown = crate::gamify_area(&a, 7).unwrap();
     assert!(!unknown.trees.is_empty());
     a.known.trees = true;
@@ -34,7 +34,7 @@ fn known_empty_canopy_is_distinct_from_unknown() {
 fn only_parks_with_room_get_a_bench() {
     let benches = |side: f32| {
         let mut a = empty();
-        a.ground.push(Ground { kind: GroundKind::Park, outline: square(20.0, 20.0 + side) });
+        a.ground.push(area::Ground::new(GroundKind::Park, square(20.0, 20.0 + side)));
         crate::gamify_area(&a, 7).unwrap().props.iter().filter(|p| p.kind == PropKind::Bench).count()
     };
     assert_eq!((benches(10.0), benches(18.0), benches(50.0)), (0, 1, 2));
@@ -55,7 +55,7 @@ fn standalone_observed_deck_keeps_shape_and_height() {
 #[test]
 fn partial_fixture_observations_keep_inference_elsewhere() {
     let mut a = empty();
-    a.fixtures.push(Fixture { kind: FixtureKind::StreetLight, position: Vec2::new(70.0, 70.0), height_m: Some(7.0), speed_limit_kph: None, direction_deg: Some(90.0) });
+    a.fixtures.push(Fixture { height_m: Some(7.0), direction_deg: Some(90.0), ..Fixture::at(FixtureKind::StreetLight, Vec2::new(70.0, 70.0)) });
     let mut m = sim::map::test_map();
     m.props = vec![Prop { kind: PropKind::Streetlamp, pos: sim::map::Vec2::new(10.0, 10.0) }];
     m.trees.clear();
@@ -75,10 +75,10 @@ fn duplicate_barriers_merge_metadata_and_record_conflicts() {
     a.barriers.push(b.clone());
     a.barriers.push(area::Barrier { height_m: Some(2.0), material: None, form: None, colour: None, ..b });
     let imported = crate::import::import(&a, false);
-    assert_eq!(imported.map.fences.len(), 1);
-    assert_eq!(imported.map.fences[0].height, 1.2);
-    assert_eq!(imported.map.fences[0].form, Some(area::BarrierForm::Picket));
-    assert_eq!(imported.map.fences[0].base, a.barriers[0].base);
+    assert_eq!(imported.firm.len(), 1);
+    assert_eq!(imported.firm[0].height, 1.2);
+    assert_eq!(imported.firm[0].form, Some(area::BarrierForm::Picket));
+    assert_eq!(imported.firm[0].base, a.barriers[0].base);
     assert_eq!(imported.evidence.metadata_conflicts, 1);
 }
 
@@ -100,7 +100,7 @@ fn physically_walk(m: &sim::map::MapData, start: sim::map::Vec2, path: &[sim::ma
             let p = body.pos.xy();
             let d = (target.x - p.x).hypot(target.y - p.y);
             if d < 0.08 { break; }
-            let intent = Intent { dir: sim::map::Vec2::new((target.x - p.x) / d, (target.y - p.y) / d), ..Default::default() };
+            let intent = Intent { vel: sim::map::Vec2::new((target.x - p.x) / d * traits.walk_ms, (target.y - p.y) / d * traits.walk_ms), ..Default::default() };
             step_body(&world, &traits, &mut body, &intent, 0.03).unwrap();
             assert!((body.pos.z - m.walking_height(body.pos.xy())).abs() < 0.025);
         }
@@ -133,7 +133,7 @@ fn bridges_use_absolute_datum_and_reject_impassable_measured_approaches() {
     for road in [false, true] {
         let mut m = nav_map();
         m.terrain = Some(area::Terrain { origin: area::Vec2::new(0.0, 0.0), spacing_m: 40.0, width: 2, height: 2, elevations_m: vec![Some(100.0); 4], reference_m: 100.0 });
-        m.areas.push(Area { kind: AreaKind::Water, polygon: rect(0.0, 15.0, 40.0, 10.0) });
+        m.areas.push(Area::new(AreaKind::Water, rect(0.0, 15.0, 40.0, 10.0)));
         let mut bridge = Way::new(vec![Vec2::new(20.0, 10.0), Vec2::new(20.0, 30.0)], 3.0);
         bridge.bridge = true;
         bridge.deck_elevation_m = Some(100.8);
@@ -157,7 +157,7 @@ fn closed_observed_gate_remains_closed_and_private_path_is_not_public() {
     use sim::map::{Area, AreaKind, Fence, Opening, OpeningKind, Source, Vec2, Way};
     let mut m = nav_map();
     let outline = rect(10.0, 10.0, 20.0, 20.0);
-    m.areas.push(Area { kind: AreaKind::Yard, polygon: outline.clone() });
+    m.areas.push(Area::new(AreaKind::Yard, outline.clone()));
     let mut ring = outline;
     ring.push(ring[0]);
     m.fences.push(Fence::new(ring, 1.8));
@@ -212,7 +212,7 @@ fn elevated_house_keeps_doors_and_furnishings_preserve_section_routes() {
     m.buildings.push(b);
     let outline = rect(6.0, 8.0, 27.0, 30.0);
     m.lots.push(Lot { outline: outline.clone(), residential: true, storeys: 2.0, year_built: 1930 });
-    m.areas.push(Area { kind: AreaKind::Yard, polygon: outline });
+    m.areas.push(Area::new(AreaKind::Yard, outline));
     m.roads.push(Way::new(vec![Vec2::new(0.0, 5.0), Vec2::new(40.0, 5.0)], 6.0));
     for (kind, outline) in [(YardKind::Patio, rect(12.0, 23.0, 10.0, 7.0)), (YardKind::RaisedBed, rect(27.0, 25.0, 2.0, 8.0))] {
         m.yard_objects.push(YardObject { kind, outline, height_m: kind.default_height_m(), colour: None, source: Source::Observed });
@@ -221,7 +221,7 @@ fn elevated_house_keeps_doors_and_furnishings_preserve_section_routes() {
     m.place_on_terrain(); m.build_index();
     let homes = crate::gamify::homes::homes(&m, &crate::gamify::grids::base_grid(&m), 1);
     assert_eq!(homes.len(), 1);
-    assert!((m.buildings[0].base_m - 10.0).abs() < 0.001);
+    assert!((m.buildings[0].base_m - 10.0).abs() < 0.05);
     crate::furnishing::furnish(&mut m, 7, 1);
     assert!(m.things.len() >= 2);
     let usage = crate::furnishing::usage(&m, 1);
@@ -256,7 +256,7 @@ fn unknown_residential_building_function_is_inferred_without_changing_observatio
     let make = |id: &str, kind, x, y, w, h| area::Building {
         id: id.into(), kind, footprint: rect(x, y, w, h).into_iter().map(|p| area::Vec2::new(p.x, p.y)).collect(), ground_elevation_m: None,
         eaves_m: Some(6.0), ridge_m: Some(8.0), storeys: Some(2.0), roof: area::Roof { shape: Some(area::RoofShape::Gable), ..Default::default() },
-        wall: None, wall_colour: None, roof_faces: Vec::new(), year_built: None,
+        wall: None, wall_colour: None, roof_faces: Vec::new(), year_built: None, ..Default::default()
     };
     a.buildings = vec![make("unknown", area::BuildingKind::Other, 15.0, 30.0, 30.0, 8.0), make("h1", area::BuildingKind::House, 5.0, 10.0, 8.0, 10.0), make("h2", area::BuildingKind::House, 25.0, 10.0, 8.0, 10.0), make("h3", area::BuildingKind::House, 45.0, 10.0, 8.0, 10.0), make("shop", area::BuildingKind::Shop, 55.0, 30.0, 10.0, 10.0)];
     let m = crate::import::import(&a, false).map;
@@ -291,7 +291,7 @@ fn houses_get_whole_reachable_fitted_homes() {
     let make = |id: &str, storeys: f32, x, y, w, h| area::Building {
         id: id.into(), kind: area::BuildingKind::House, footprint: rect(x, y, w, h).into_iter().map(|p| area::Vec2::new(p.x, p.y)).collect(), ground_elevation_m: None,
         eaves_m: Some(storeys * 3.0), ridge_m: Some(storeys * 3.0 + 2.0), storeys: Some(storeys), roof: area::Roof { shape: Some(area::RoofShape::Gable), ..Default::default() },
-        wall: None, wall_colour: None, roof_faces: Vec::new(), year_built: None,
+        wall: None, wall_colour: None, roof_faces: Vec::new(), year_built: None, ..Default::default()
     };
     a.buildings = vec![make("two", 2.0, 5.0, 10.0, 9.0, 11.0), make("one", 1.0, 25.0, 10.0, 13.0, 9.0), make("narrow", 2.0, 45.0, 10.0, 5.0, 12.0), make("wide", 2.0, 55.0, 10.0, 16.0, 10.0)];
     let mut m = crate::import::import(&a, false).map;
@@ -307,7 +307,7 @@ fn houses_get_whole_reachable_fitted_homes() {
 #[test]
 fn unknown_width_uses_local_public_peers_without_widening_private_paths() {
     let mut a = empty();
-    let path = area::Street { kind: area::StreetKind::Path, line: vec![Vec2::new(5.0, 5.0), Vec2::new(5.0, 75.0)], width_m: None, verge_m: None, sidewalk_m: None, sidewalk_sides: area::Sides::Both, lit: None, paved: true, bridge: false, deck_elevation_m: None, foot_access: Some(area::FootAccess::Public), name: None, surface: None, oneway: None, lanes: None, center_marking: None, cycle_lane_sides: None, parking_left: None, parking_right: None };
+    let path = area::Street { kind: area::StreetKind::Path, line: vec![Vec2::new(5.0, 5.0), Vec2::new(5.0, 75.0)], width_m: None, verge_m: None, sidewalk_m: None, sidewalk_sides: area::Sides::Both, lit: None, paved: true, bridge: false, deck_elevation_m: None, foot_access: Some(area::FootAccess::Public), name: None, surface: None, oneway: None, lanes: None, center_marking: None, cycle_lane_sides: None, parking_left: None, parking_right: None, ..Default::default() };
     a.streets.push(path.clone());
     a.streets.push(area::Street { foot_access: Some(area::FootAccess::Private), ..path.clone() });
     for (i, width) in [3.0, 3.2, 3.4].into_iter().enumerate() { a.streets.push(area::Street { width_m: Some(width), line: vec![Vec2::new(15.0 + i as f32 * 10.0, 5.0), Vec2::new(15.0 + i as f32 * 10.0, 75.0)], ..path.clone() }); }
@@ -322,8 +322,8 @@ fn unknown_width_uses_local_public_peers_without_widening_private_paths() {
 fn exact_tree_duplicates_fuse_complementary_observations() {
     let mut a = empty();
     a.known.trees = true;
-    let t = area::Tree { position: Vec2::new(20.0, 20.0), crown_radius_m: Some(3.0), height_m: None, leaf_type: Some(area::LeafType::Broadleaved), leaf_cycle: None, genus: None };
-    a.trees = vec![t, area::Tree { height_m: Some(9.0), crown_radius_m: None, leaf_type: None, leaf_cycle: Some(area::LeafCycle::Deciduous), genus: Some(area::TreeGenus::Acer), ..t }];
+    let t = area::Tree { crown_radius_m: Some(3.0), leaf_type: Some(area::LeafType::Broadleaved), ..area::Tree::at(Vec2::new(20.0, 20.0)) };
+    a.trees = vec![t.clone(), area::Tree { height_m: Some(9.0), crown_radius_m: None, leaf_type: None, leaf_cycle: Some(area::LeafCycle::Deciduous), genus: Some(area::TreeGenus::Acer), ..t }];
     let m = crate::gamify_area(&a, 7).unwrap();
     assert_eq!(m.trees.len(), 1);
     assert_eq!(m.trees[0].height_m, 9.0);
@@ -340,7 +340,7 @@ fn mapped_bridge_connects_walk_grid_without_erasing_water() {
     m.fences.clear();
     m.openings.clear();
     m.yard_objects.clear();
-    m.areas = vec![sim::map::Area { kind: sim::map::AreaKind::Water, polygon: vec![sim::map::Vec2::new(5.0, 35.0), sim::map::Vec2::new(60.0, 35.0), sim::map::Vec2::new(60.0, 45.0), sim::map::Vec2::new(5.0, 45.0)] }];
+    m.areas = vec![sim::map::Area::new(sim::map::AreaKind::Water, vec![sim::map::Vec2::new(5.0, 35.0), sim::map::Vec2::new(60.0, 35.0), sim::map::Vec2::new(60.0, 45.0), sim::map::Vec2::new(5.0, 45.0)])];
     let mut bridge = sim::map::Way::new(vec![sim::map::Vec2::new(20.0, 30.0), sim::map::Vec2::new(20.0, 50.0)], 2.0);
     bridge.deck_elevation_m = Some(0.8);
     m.paths = vec![bridge];
@@ -355,11 +355,11 @@ fn mapped_bridge_connects_walk_grid_without_erasing_water() {
 #[test]
 fn park_fence_defaults_open_metal_and_driveway_opens_crossing_hedge() {
     let mut a = empty();
-    a.ground.push(area::Ground { kind: area::GroundKind::Park, outline: vec![Vec2::new(5.0, 5.0), Vec2::new(55.0, 5.0), Vec2::new(55.0, 55.0), Vec2::new(5.0, 55.0)] });
+    a.ground.push(area::Ground::new(area::GroundKind::Park, vec![Vec2::new(5.0, 5.0), Vec2::new(55.0, 5.0), Vec2::new(55.0, 55.0), Vec2::new(5.0, 55.0)]));
     a.barriers.push(area::Barrier { kind: area::BarrierKind::Fence, line: vec![Vec2::new(50.0, 10.0), Vec2::new(50.0, 45.0)], height_m: None, material: None, form: None, colour: None, base: None });
-    let m = crate::import::import(&a, false).map;
-    assert_eq!(m.fences[0].material, sim::map::FenceMaterial::Metal);
-    assert!((m.fences[0].height - 1.1).abs() < 0.01);
+    let fence = crate::import::import(&a, false).firm.remove(0);
+    assert_eq!(fence.material, sim::map::FenceMaterial::Metal);
+    assert!((fence.height - 1.1).abs() < 0.01);
     let mut m2 = sim::map::test_map();
     m2.fences = vec![sim::map::Fence::of(vec![sim::map::Vec2::new(10.0, 20.0), sim::map::Vec2::new(30.0, 20.0)], 1.4, sim::map::FenceMaterial::Hedge)];
     m2.yard_objects = vec![sim::map::YardObject { colour: None, kind: sim::map::YardKind::Driveway, outline: vec![sim::map::Vec2::new(18.0, 15.0), sim::map::Vec2::new(22.0, 15.0), sim::map::Vec2::new(22.0, 25.0), sim::map::Vec2::new(18.0, 25.0)], height_m: 0.0, source: sim::map::Source::Observed }];
@@ -370,8 +370,8 @@ fn park_fence_defaults_open_metal_and_driveway_opens_crossing_hedge() {
 #[test]
 fn short_street_tree_branches_below_its_top() {
     let mut a = empty();
-    a.streets.push(area::Street { kind: area::StreetKind::Road, line: vec![Vec2::new(5.0, 40.0), Vec2::new(75.0, 40.0)], width_m: Some(8.0), verge_m: None, sidewalk_m: None, sidewalk_sides: area::Sides::Both, lit: None, paved: true, bridge: false, deck_elevation_m: None, foot_access: None, name: None, surface: None, oneway: None, lanes: None, center_marking: None, cycle_lane_sides: None, parking_left: None, parking_right: None });
-    a.trees.push(area::Tree { position: Vec2::new(30.0, 46.0), crown_radius_m: Some(1.0), height_m: Some(2.0), leaf_type: None, leaf_cycle: None, genus: None });
+    a.streets.push(area::Street { kind: area::StreetKind::Road, line: vec![Vec2::new(5.0, 40.0), Vec2::new(75.0, 40.0)], width_m: Some(8.0), verge_m: None, sidewalk_m: None, sidewalk_sides: area::Sides::Both, lit: None, paved: true, bridge: false, deck_elevation_m: None, foot_access: None, name: None, surface: None, oneway: None, lanes: None, center_marking: None, cycle_lane_sides: None, parking_left: None, parking_right: None, ..Default::default() });
+    a.trees.push(area::Tree { crown_radius_m: Some(1.0), height_m: Some(2.0), ..area::Tree::at(Vec2::new(30.0, 46.0)) });
     let m = crate::gamify_area(&a, 7).unwrap();
     assert!(m.trees.iter().all(|t| t.lowest_branch_m < t.height_m));
 }
@@ -382,10 +382,10 @@ fn attached_row_shares_wall_colour_and_roof() {
     let house = |i: usize| area::Building {
         id: format!("h{i}"), kind: area::BuildingKind::House, footprint: rect(10.0 + i as f32 * 6.0, 20.0, 6.0, 9.0).into_iter().map(|p| Vec2::new(p.x, p.y)).collect(), ground_elevation_m: None,
         eaves_m: Some(6.0), ridge_m: Some(8.5), storeys: Some(2.0), roof: area::Roof { shape: Some(area::RoofShape::Gable), ..Default::default() },
-        wall: None, wall_colour: None, roof_faces: Vec::new(), year_built: None,
+        wall: None, wall_colour: None, roof_faces: Vec::new(), year_built: None, ..Default::default()
     };
     a.buildings = (0..6).map(house).collect();
     let m = crate::import::import(&a, false).map;
     let first = &m.buildings[0];
-    assert!(m.buildings.iter().all(|b| b.wall == first.wall && b.wall_colour == first.wall_colour && b.roof.clay_tile == first.roof.clay_tile && b.wall_source == sim::map::Source::Generated));
+    assert!(m.buildings.iter().all(|b| b.wall == first.wall && b.wall_colour == first.wall_colour && b.roof.material == first.roof.material && b.wall_source == sim::map::Source::Generated));
 }

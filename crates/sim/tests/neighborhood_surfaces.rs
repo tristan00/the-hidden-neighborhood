@@ -30,7 +30,11 @@ fn terrain_completion_preserves_observations_and_absolute_surfaces() {
     let before = m.terrain.clone().unwrap();
     m.place_on_terrain();
     let after = m.terrain.as_ref().unwrap();
-    for (a, b) in before.elevations_m.iter().zip(&after.elevations_m) { if a.is_some() { assert_eq!(a, b); } }
+    for (i, a) in before.elevations_m.iter().enumerate() {
+        let Some(a) = a else { continue };
+        let at = area::Vec2::new(before.origin.x + (i as u32 % before.width) as f32 * before.spacing_m, before.origin.y + (i as u32 / before.width) as f32 * before.spacing_m);
+        assert!((after.sample(at).unwrap() + after.reference_m - a).abs() < 0.0001);
+    }
     assert!((m.ground_height(Vec2::new(10.0, 10.0)) - 1.5).abs() < 0.01);
     assert!((m.surface_height(Vec2::new(4.0, 7.0)) - 0.75 - map::GRASS_TOP).abs() < 0.001);
 }
@@ -56,7 +60,7 @@ fn locomotion_and_collision_follow_world_ground_elevation() {
     let t = Traits { length_cm: 50.0, mass_kg: 4.0, girth_mult: 1.0, lean: 1.0, vigor: 1.0, squeeze_cm: 8.0, take_off_ms: 4.0, run_up_ms: 1.0, walk_ms: 1.0, run_ms: 3.0, abilities: vec![] };
     let mut b = Body::new(&w, &t, Vec2::new(2.0, 2.0)).unwrap();
     let start = b.pos;
-    for _ in 0..20 { step_body(&w, &t, &mut b, &Intent { dir: Vec2::new(1.0, 0.0), ..Intent::default() }, 0.05).unwrap(); }
+    for _ in 0..20 { step_body(&w, &t, &mut b, &Intent { vel: Vec2::new(t.walk_ms, 0.0), ..Intent::default() }, 0.05).unwrap(); }
     assert!(b.pos.x > start.x + 0.8);
     assert!(b.pos.z > start.z + 0.08);
     assert!((b.pos.z - w.surface_height(b.pos.xy())).abs() < 0.001);
@@ -101,9 +105,9 @@ fn terrain_offsets_fences_gates_trees_and_observed_fixture_heights() {
     let mut m = bare();
     m.fences.push(map::Fence::new(vec![Vec2::new(5.0, 0.0), Vec2::new(5.0, 15.0)], 1.5));
     m.props.push(map::Prop { kind: map::PropKind::Tree, pos: Vec2::new(2.0, 2.0) });
-    m.trees.push(map::Tree { prop: 0, height_m: 6.0, trunk_radius_m: 0.2, crown_radius_m: 2.0, lowest_branch_m: 1.0, palm: false, source: map::Source::Osm, height_measured: true, leaf_type: None, leaf_cycle: None, genus: None });
+    m.trees.push(map::Tree { prop: 0, height_m: 6.0, trunk_radius_m: 0.2, crown_radius_m: 2.0, lowest_branch_m: 1.0, palm: false, source: map::Source::Osm, height_measured: true, leaf_type: None, leaf_cycle: None, genus: None, species: None });
     m.props.push(map::Prop { kind: map::PropKind::Streetlamp, pos: Vec2::new(10.0, 2.0) });
-    m.fixture_details.push(map::FixtureDetail { prop: 1, height_m: Some(8.0), speed_limit_kph: None });
+    m.fixture_details.push(map::FixtureDetail { prop: 1, height_m: Some(8.0), ..Default::default() });
     m.place_on_terrain();
     let w = World3D::build(&m);
     assert!((w.surface_height(Vec2::new(5.0, 5.0)) - 2.25).abs() < 0.001);
@@ -183,7 +187,7 @@ fn masonry_base_blocks_lower_gaps_but_preserves_upper_apertures_and_gates() {
     assert!(w.inside_wall(Vec3::new(5.0, 5.0, 0.3)));
     assert!(!w.inside_wall(Vec3::new(5.0, 5.0, 0.9)));
     assert!(!w.see_through_fits(&t, &m.fences[0]));
-    assert!((w.stand_height(&t, Vec2::new(5.0, 5.0), 0.9) - 0.7).abs() < 0.001);
+    assert!((w.stand_height(&t, Vec2::new(5.0, 5.0), 0.9) - 0.6).abs() < 0.001);
     m.openings.push(map::Opening { source: map::Source::Generated, fence: 0, s0: 4.0, s1: 6.0, bottom_cm: 0.0, top_cm: 180.0, kind: map::OpeningKind::Gap });
     assert!(!World3D::build(&m).inside_wall(Vec3::new(5.0, 5.0, 0.3)));
 }
@@ -246,7 +250,7 @@ fn a_body_under_a_floor_cannot_step_up_through_it() {
     let mut body = Body::new(&w, &t, Vec2::new(3.5, 6.5)).unwrap();
     let mut under = false;
     for k in 0..300 {
-        step_body(&w, &t, &mut body, &Intent { dir: Vec2::new(1.0, 0.0), ..Intent::default() }, 1.0 / 60.0).unwrap();
+        step_body(&w, &t, &mut body, &Intent { vel: Vec2::new(t.walk_ms, 0.0), ..Intent::default() }, 1.0 / 60.0).unwrap();
         under |= body.pos.x > 5.6;
         assert!(body.pos.x < 5.2 || body.pos.z < 0.2, "the body came up through the shed floor at {:?} after {k} steps", body.pos);
     }
@@ -267,7 +271,7 @@ fn a_jumping_body_cannot_get_through_a_house_wall_or_a_closed_door() {
     for y in [8.0, 10.0] {
         let mut body = Body::new(&w, &t, Vec2::new(3.0, y)).unwrap();
         for k in 0..240 {
-            step_body(&w, &t, &mut body, &Intent { dir: Vec2::new(1.0, 0.0), run: true, jump: k % 6 == 0, ..Intent::default() }, 1.0 / 60.0).unwrap();
+            step_body(&w, &t, &mut body, &Intent { vel: Vec2::new(t.run_ms, 0.0), dir: Vec2::new(1.0, 0.0), run: true, jump: k % 6 == 0, ..Intent::default() }, 1.0 / 60.0).unwrap();
             assert!(body.pos.x < 5.25 || body.pos.z > 5.0, "the body is inside the house at {:?} after {k} steps", body.pos);
         }
     }

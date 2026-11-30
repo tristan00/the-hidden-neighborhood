@@ -75,11 +75,14 @@ impl Gbdt {
     }
 
     pub fn predict_raw(&self, row: &[f32]) -> Vec<f64> {
-        let x: Vec<f32> = self.features.iter().map(|n| FEATURES.iter().position(|f| f == n).map_or(f32::NAN, |i| row[i])).collect();
+        self.scores(&self.features.iter().map(|n| FEATURES.iter().position(|f| f == n).map_or(f32::NAN, |i| row[i])).collect::<Vec<f32>>())
+    }
+
+    pub fn scores(&self, x: &[f32]) -> Vec<f64> {
         let mut out = self.baseline.clone();
         for it in &self.trees {
             for (k, t) in it.iter().enumerate() {
-                out[k] += t.eval(&x);
+                out[k] += t.eval(x);
             }
         }
         out
@@ -616,108 +619,3 @@ pub fn dump(rows: &[(Vec<Vec2>, BuildingKind, Vec<f32>)]) {
     let _ = std::fs::write(dir.join("buildings.jsonl"), s);
 }
 
-
-pub const SURF_MPP: f64 = 0.4;
-pub const SURF_IN: usize = 9;
-
-pub struct Ndsm {
-    ox: f32,
-    oy: f32,
-    cell: f32,
-    w: usize,
-    h: usize,
-    v: Vec<f32>,
-}
-
-impl Ndsm {
-    pub fn of(cloud: &Cloud, m: &crate::scene::Scene) -> Ndsm {
-        let g0 = Grids::new(cloud);
-        let houses: Vec<&[Vec2]> = m.buildings.iter().filter(|b| !matches!(b.kind, BuildingKind::Shed)).map(|b| b.footprint.as_slice()).collect();
-        let shift = crate::lidar::registration(&g0, &houses, 3.0);
-        let mut c = cloud.clone();
-        c.translate(Vec2::new(-shift.x, -shift.y));
-        let g = Grids::new(&c);
-        Ndsm { ox: g.ox, oy: g.oy, cell: g.cell, w: g.w, h: g.h, v: g.ndsm }
-    }
-    pub fn at(&self, x: f32, y: f32) -> f32 {
-        let i = ((x - self.ox) / self.cell).floor();
-        let j = ((y - self.oy) / self.cell).floor();
-        if i < 0.0 || j < 0.0 || i as usize >= self.w || j as usize >= self.h {
-            return 0.0;
-        }
-        self.v[j as usize * self.w + i as usize]
-    }
-}
-pub const SURF_CLASSES: [&str; 4] = ["paved", "pervious", "water", "bare"];
-
-pub fn surface_input(a: &crate::aerial::Aerial, bmask: &[bool], wmask: &[bool], water: &[bool], ndsm: Option<&Ndsm>) -> (usize, usize, Vec<u8>) {
-    let mpp = a.m_per_px();
-    let n = (a.size / SURF_MPP).round() as usize;
-    let mut out = vec![0u8; SURF_IN * n * n];
-    let nir = a.has_nir();
-    let plane = |i: usize, k: usize| -> f32 {
-        match k {
-            0..=2 => a.rgb[i * 3 + k] as f32,
-            3 => a.nir[i] as f32,
-            4 => if nir { 255.0 } else { 0.0 },
-            5 => if bmask[i] { 255.0 } else { 0.0 },
-            6 => if wmask[i] { 255.0 } else { 0.0 },
-            7 if water[i] => { 255.0 },
-            _ => 0.0,
-        }
-    };
-    let (w, h) = (a.w, a.h);
-    for j in 0..n {
-        for i in 0..n {
-            let mut acc = [0f32; SURF_IN];
-            if mpp <= SURF_MPP {
-                let (x0, x1) = (i as f64 * SURF_MPP, (i + 1) as f64 * SURF_MPP);
-                let (y0, y1) = (j as f64 * SURF_MPP, (j + 1) as f64 * SURF_MPP);
-                let (c0, c1) = (((x0 / mpp) - 0.5).ceil().max(0.0) as usize, (((x1 / mpp) - 0.5).ceil().max(0.0) as usize).min(w));
-                let (r0, r1) = (((y0 / mpp) - 0.5).ceil().max(0.0) as usize, (((y1 / mpp) - 0.5).ceil().max(0.0) as usize).min(h));
-                let mut cnt = 0f32;
-                for r in r0..r1.max(r0 + 1).min(h) {
-                    for c in c0..c1.max(c0 + 1).min(w) {
-                        let px = r * w + c;
-                        for (k, v) in acc.iter_mut().enumerate() {
-                            *v += plane(px, k);
-                        }
-                        cnt += 1.0;
-                    }
-                }
-                for v in &mut acc {
-                    *v /= cnt.max(1.0);
-                }
-            } else {
-                let (fx, fy) = (((i as f64 + 0.5) * SURF_MPP / mpp - 0.5).max(0.0), ((j as f64 + 0.5) * SURF_MPP / mpp - 0.5).max(0.0));
-                let (c0, r0) = ((fx.floor() as usize).min(w - 1), (fy.floor() as usize).min(h - 1));
-                let (c1, r1) = ((c0 + 1).min(w - 1), (r0 + 1).min(h - 1));
-                let (tx, ty) = ((fx - c0 as f64) as f32, (fy - r0 as f64) as f32);
-                for (k, v) in acc.iter_mut().enumerate() {
-                    let top = plane(r0 * w + c0, k) * (1.0 - tx) + plane(r0 * w + c1, k) * tx;
-                    let bot = plane(r1 * w + c0, k) * (1.0 - tx) + plane(r1 * w + c1, k) * tx;
-                    *v = top * (1.0 - ty) + bot * ty;
-                }
-            }
-            if let Some(nd) = ndsm {
-                acc[8] = nd.at(((i as f64 + 0.5) * SURF_MPP) as f32, (a.size - (j as f64 + 0.5) * SURF_MPP) as f32) * 20.0;
-            }
-            for (k, v) in acc.iter().enumerate() {
-                out[k * n * n + j * n + i] = v.round().clamp(0.0, 255.0) as u8;
-            }
-        }
-    }
-    (n, n, out)
-}
-
-pub fn dump_surface(a: &crate::aerial::Aerial, n: usize, input: &[u8], shift_m: (f64, f64)) {
-    let Some(dir) = std::env::var_os("AREA_DESCRIBER_DUMP").filter(|d| !d.is_empty()) else { return };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let meta = format!(
-        "{{\"n\":{n},\"planes\":{SURF_IN},\"mpp\":{SURF_MPP},\"size\":{},\"photo_mpp\":{},\"shift_m\":[{},{}],\"date\":\"{}\"}}",
-        a.size, a.m_per_px(), shift_m.0, shift_m.1, a.date
-    );
-    let _ = std::fs::write(dir.join("surface.json"), meta);
-    let _ = std::fs::write(dir.join("surface.bin"), input);
-}

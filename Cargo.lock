@@ -5626,11 +5626,13 @@ dependencies = [
  "area",
  "area_describer",
  "bevy",
+ "image",
  "mapgen",
  "mechanics",
  "place",
  "rodio",
  "sim",
+ "windows",
 ]
 
 [[package]]

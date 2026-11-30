@@ -4,13 +4,14 @@ use sim::map::{MapData, Prop, PropKind, Vec2, Way};
 use crate::street_furniture::free;
 
 const REPLACE_M: f32 = 25.0;
+const TWIN_M: f32 = 14.0;
 const ON_ROAD_M: f32 = 3.0;
 
 fn dist(a: Vec2, b: Vec2) -> f32 {
     (a.x - b.x).hypot(a.y - b.y)
 }
 
-fn nearest(m: &MapData, p: Vec2) -> Option<(usize, usize, f32, Vec2, Vec2)> {
+pub fn nearest(m: &MapData, p: Vec2) -> Option<(usize, usize, f32, Vec2, Vec2)> {
     let mut best: Option<(usize, usize, f32, Vec2, Vec2)> = None;
     for (ri, r) in m.roads.iter().enumerate().filter(|(_, r)| !r.service) {
         for (si, s) in r.points.windows(2).enumerate() {
@@ -38,11 +39,11 @@ fn along(w: &Way, si: usize, q: Vec2) -> f32 {
 pub fn add_mapped(m: &mut MapData, a: &area::Area) {
     let left_hand = matches!(m.region.as_str(), "uk_ireland" | "au_east" | "au_south" | "nz");
     let at = |f: &area::Fixture| Vec2::new(f.position.x, f.position.y);
-    let signs: Vec<(area::FixtureKind, Vec2)> = a.fixtures.iter().filter(|f| f.kind.is_signage()).map(|f| (f.kind, at(f))).collect();
+    let signs: Vec<(area::FixtureKind, Vec2)> = a.fixtures.iter().filter(|f| f.kind.is_signage() && f.kind != area::FixtureKind::Crossing).map(|f| (f.kind, at(f))).collect();
     if signs.is_empty() {
         return;
     }
-    let controls: Vec<Vec2> = signs.iter().filter(|(k, _)| !matches!(k, area::FixtureKind::Crossing)).map(|(_, p)| *p).collect();
+    let controls: Vec<Vec2> = signs.iter().map(|(_, p)| *p).collect();
     let dropped: Vec<Vec2> = m.props.iter().filter(|p| p.kind == PropKind::StopSign && controls.iter().any(|c| dist(*c, p.pos) < REPLACE_M)).map(|p| p.pos).collect();
     m.props.retain(|p| !(p.kind == PropKind::StopSign && dropped.contains(&p.pos)));
     m.prop_facing.retain(|(p, _)| !dropped.contains(p));
@@ -54,9 +55,10 @@ pub fn add_mapped(m: &mut MapData, a: &area::Area) {
         let side = if left_hand { -1.0 } else { 1.0 };
         let right = Vec2::new(heading.y * side, -heading.x * side);
         for flip in [1.0f32, -1.0] {
-            for off in [w.width * 0.5 + (w.verge_m * 0.5).max(0.5), w.width * 0.5 + w.verge_m + w.walk_m + 0.4, w.width * 0.5 + 0.35] {
+            for off in [crate::streets::kit(w, true).max(crate::streets::kit(w, false)), w.outer_half() + 0.4, w.width * 0.5 + 0.35] {
                 for back in [0.0f32, -1.5, 1.5, -3.0, 3.0, -4.5, 4.5] {
                     let p = Vec2::new(q.x + right.x * off * flip - heading.x * back, q.y + right.y * off * flip - heading.y * back);
+                    if facing.iter().any(|(o, f): &(Vec2, Vec2)| dist(*o, p) < TWIN_M && f.x * heading.x + f.y * heading.y < -0.5 && placed.iter().any(|q| q.pos == *o && q.kind == kind)) { return true }
                     if free(m, p, placed) {
                         placed.push(Prop { kind, pos: p });
                         facing.push((p, Vec2::new(-heading.x, -heading.y)));
@@ -75,6 +77,14 @@ pub fn add_mapped(m: &mut MapData, a: &area::Area) {
         match kind {
             area::FixtureKind::SpeedLimit | area::FixtureKind::SpeedZone => {
                 stand(m, &mut placed, if kind == area::FixtureKind::SpeedLimit { PropKind::SpeedLimitSign } else { PropKind::SpeedZoneSign }, ri, q, u);
+            }
+            area::FixtureKind::StopSign | area::FixtureKind::GiveWay if junctions.iter().any(|(c, _)| dist(*c, p) < 4.0) => {
+                let pk = if kind == area::FixtureKind::StopSign { PropKind::StopSign } else { PropKind::GiveWaySign };
+                let (c, arms) = junctions.iter().min_by(|x, y| dist(x.0, p).total_cmp(&dist(y.0, p))).unwrap();
+                let back = arms.iter().map(|(r, _)| m.roads[*r].width).fold(0.0, f32::max) * 0.5 + 4.0;
+                for (r, dir) in arms.iter().filter(|(r, _)| !m.roads[*r].service) {
+                    stand(m, &mut placed, pk, *r, Vec2::new(c.x + dir.x * back, c.y + dir.y * back), Vec2::new(-dir.x, -dir.y));
+                }
             }
             area::FixtureKind::StopSign | area::FixtureKind::GiveWay => {
                 let s = along(&m.roads[ri], si, q);
@@ -112,11 +122,6 @@ pub fn add_mapped(m: &mut MapData, a: &area::Area) {
                     }
                 }
             }
-            area::FixtureKind::Crossing
-                if d <= m.roads[ri].width * 0.5 + 0.5 && !m.crossings.iter().any(|c| dist(c.at, q) < 3.0) => {
-                    let zebra = !matches!(m.region.as_str(), "na_east" | "na_west");
-                    m.crossings.push(sim::map::Crossing { at: q, along: u, width: m.roads[ri].width, zebra });
-                }
             _ => {}
         }
     }

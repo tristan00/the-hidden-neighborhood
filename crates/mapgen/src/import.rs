@@ -1,9 +1,9 @@
 
 use crate::priors;
-use area::{Area, BarrierKind, BarrierMaterial, FeatureKind, GroundKind, RoofMaterial, StreetKind};
+use area::{Area, BarrierKind, BarrierMaterial, FeatureKind, GroundKind};
 use sim::map::{
     dist_seg, Area as MapArea, AreaKind, Building, BuildingKind, Fence, FenceMaterial, Hours, Lot, MapData, Prop, PropKind, Roof, RoofShape, Source, Store,
-    StoreCategory, Vec2, WalkSides, WallKind, Way, YardKind, YardObject,
+    StoreCategory, Vec2, WallKind, YardKind, YardObject,
 };
 
 fn v(p: area::Vec2) -> Vec2 {
@@ -14,6 +14,9 @@ fn ring(ps: &[area::Vec2]) -> Vec<Vec2> {
     ps.iter().map(|&p| v(p)).collect()
 }
 
+const FIRM_M: f32 = 30.0;
+const CANOPY_FLOOR_M: f32 = 0.06;
+
 pub struct Evidence {
     pub sides: Vec<Vec<area::Side>>,
     pub elevation: bool,
@@ -22,61 +25,10 @@ pub struct Evidence {
     pub metadata_conflicts: usize,
 }
 
-impl Evidence {
-    fn along(&self, lot: usize, a: Vec2, b: Vec2) -> Vec<(Vec2, Vec2, &area::Side)> {
-        let len = (b.x - a.x).hypot(b.y - a.y);
-        if len < 1e-3 {
-            return Vec::new();
-        }
-        let t_of = |p: Vec2| ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / (len * len);
-        let at = |t: f32| Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
-        let mut out = Vec::new();
-        for s in self.sides.get(lot).into_iter().flatten() {
-            for w in s.line.windows(2) {
-                let (p, q) = (v(w[0]), v(w[1]));
-                if dist_seg(p, a, b) > 0.1 || dist_seg(q, a, b) > 0.1 {
-                    continue;
-                }
-                let (tp, tq) = (t_of(p).clamp(0.0, 1.0), t_of(q).clamp(0.0, 1.0));
-                let (t0, t1) = (tp.min(tq), tp.max(tq));
-                if (t1 - t0) * len > 0.05 {
-                    out.push((at(t0), at(t1), s));
-                }
-            }
-        }
-        out
-    }
-
-    pub fn runs(&self, lot: usize, a: Vec2, b: Vec2) -> Vec<(Vec2, Vec2, f32, bool)> {
-        self.along(lot, a, b).into_iter().filter_map(|(p, q, s)| s.barrier.map(|x| (p, q, x.height_m, x.kind == BarrierKind::Hedge))).collect()
-    }
-
-    pub fn seen(&self, lot: usize, a: Vec2, b: Vec2) -> Option<(f32, bool)> {
-        let parts = self.along(lot, a, b);
-        let total: f32 = parts.iter().map(|(p, q, _)| (q.x - p.x).hypot(q.y - p.y)).sum();
-        let with = parts.iter().filter(|(_, _, s)| s.barrier.is_some());
-        let covered: f32 = with.clone().map(|(p, q, _)| (q.x - p.x).hypot(q.y - p.y)).sum();
-        if total <= 0.0 || covered < 0.5 * total {
-            return None;
-        }
-        let best = with.max_by(|x, y| (x.1.x - x.0.x).hypot(x.1.y - x.0.y).total_cmp(&(y.1.x - y.0.x).hypot(y.1.y - y.0.y)))?;
-        best.2.barrier.map(|x| (x.height_m, x.kind == BarrierKind::Hedge))
-    }
-
-    pub fn canopy(&self, lot: usize, a: Vec2, b: Vec2) -> f32 {
-        let parts = self.along(lot, a, b);
-        let (mut w, mut c) = (0.0, 0.0);
-        for (p, q, s) in &parts {
-            let l = (q.x - p.x).hypot(q.y - p.y);
-            w += l;
-            c += l * s.canopy.unwrap_or(0.0);
-        }
-        if w > 0.0 { c / w } else { 0.0 }
-    }
-}
-
 pub struct Imported {
     pub map: MapData,
+    pub firm: Vec<Fence>,
+    pub loose: Vec<Fence>,
     pub evidence: Evidence,
     pub crowns: Vec<(Vec2, f32, f32)>,
 }
@@ -97,6 +49,7 @@ pub fn import(a: &Area, walled: bool) -> Imported {
         railways: Vec::new(),
         region: a.place.region.clone(),
         country: a.place.country.clone().unwrap_or_default(),
+        kerb_m: 0.0,
         lat_lon: (lat, lon),
         attribution: a.place.attribution.clone(),
         areas: Vec::new(),
@@ -113,56 +66,19 @@ pub fn import(a: &Area, walled: bool) -> Imported {
         sign_names: Vec::new(),
         prop_facing: Vec::new(),
         crossings: Vec::new(),
+        marks: Vec::new(),
+        walls: Vec::new(),
         fixture_details: Vec::new(),
         things: Vec::new(),
         index: Default::default(),
     };
-    for s in &a.streets {
-        let mut w = Way::new(ring(&s.line), street_width(a, s));
-        if matches!(s.kind, StreetKind::Road | StreetKind::Service | StreetKind::Alley) {
-            w.verge_m = s.verge_m.unwrap_or(0.0);
-            if let Some(walk) = s.sidewalk_m {
-                w.walk_m = walk;
-            }
-            w.walk_sides = match s.sidewalk_sides {
-                area::Sides::Both => WalkSides::Both,
-                area::Sides::Left => WalkSides::Left,
-                area::Sides::Right => WalkSides::Right,
-            };
-        }
-        w.service = s.kind == StreetKind::Service;
-        w.lit = s.lit == Some(true);
-        w.unlit = s.lit == Some(false);
-        w.unpaved = !s.paved;
-        w.deck_elevation_m = s.deck_elevation_m;
-        w.bridge = s.bridge;
-        w.foot_access = s.foot_access;
-        w.name = s.name.clone();
-        w.surface = s.surface;
-        w.oneway = s.oneway;
-        w.lanes = s.lanes;
-        w.center_marking = s.center_marking;
-        w.cycle_lane_sides = s.cycle_lane_sides;
-        w.parking_left = s.parking_left;
-        w.parking_right = s.parking_right;
-        match s.kind {
-            StreetKind::Road | StreetKind::Service => m.roads.push(w),
-            StreetKind::Alley => m.alleys.push(w),
-            StreetKind::Path => m.paths.push(w),
-            StreetKind::Rail => m.railways.push(w),
-        }
+    crate::streets::import(a, &mut m);
+    for g in &a.ground { m.areas.extend(ground(g, size)); }
+    if !sim::map::desert_at(m.lat_lon.0, m.lat_lon.1) {
+        for a in m.areas.iter_mut().filter(|a| a.kind == AreaKind::Bare && a.surface.is_none() && sim::map::signed_area(&a.polygon).abs() > WASTE_M2) { a.kind = AreaKind::Field; }
     }
-    for g in &a.ground {
-        let kind = match g.kind {
-            GroundKind::Park => AreaKind::Park,
-            GroundKind::Water => AreaKind::Water,
-            GroundKind::Field => AreaKind::Field,
-            GroundKind::Wood => AreaKind::Wood,
-            GroundKind::Paved => AreaKind::Paved,
-            GroundKind::Garden => AreaKind::Yard,
-        };
-        m.areas.push(MapArea { kind, polygon: ring(&g.outline) });
-    }
+    m.areas.sort_by(|x, y| sim::map::signed_area(&y.polygon).abs().total_cmp(&sim::map::signed_area(&x.polygon).abs()));
+    crate::streets::drawn(a, &mut m);
     let mut order: Vec<usize> = (0..a.properties.len()).collect();
     order.sort_by_key(|&i| !a.properties[i].lot.surveyed);
     let mut ids: Vec<(String, u32)> = Vec::new();
@@ -201,9 +117,13 @@ pub fn import(a: &Area, walled: bool) -> Imported {
     for b in &a.buildings {
         add_building(&mut m, &mut ids, b);
     }
+    crate::streets::sections(a, &mut m);
     let (barriers, metadata_conflicts) = merge_barriers(a);
+    let (mut firm, mut loose) = (Vec::new(), Vec::new());
     for b in &barriers {
-        barrier(&mut m, b, walled);
+        if b.kind == BarrierKind::RetainingWall && b.line.len() > 1 { m.walls.push(ring(&b.line)); continue }
+        let Some(f) = barrier(&m, &firm, b, walled) else { continue };
+        if mapped(b) || b.colour.is_some() || b.base.is_some() || f.length() >= FIRM_M { firm.push(f) } else { loose.push(Fence { source: Source::Lidar, ..f }) }
     }
     for f in &a.features {
         feature(&mut m, f);
@@ -231,27 +151,45 @@ pub fn import(a: &Area, walled: bool) -> Imported {
     priors::materials(&mut m, &walls, &roofs);
     let surveyed_lots = a.properties.iter().filter(|p| p.lot.surveyed).count();
     let evidence = Evidence { sides, elevation: a.known.elevation.is_some(), dense: a.known.barriers_seen(), surveyed_lots, metadata_conflicts };
-    Imported { map: m, evidence, crowns }
+    Imported { map: m, firm, loose, evidence, crowns }
 }
 
-fn street_width(a: &Area, s: &area::Street) -> f32 {
-    if let Some(width) = s.width_m.filter(|w| w.is_finite() && *w > 0.0) { return width; }
-    let c = area::geom::centroid(&s.line);
-    let public = |w: &area::Street| !matches!(w.foot_access, Some(area::FootAccess::Private | area::FootAccess::Destination | area::FootAccess::No));
-    let mut nearby: Vec<_> = a.streets.iter().filter(|w| w.kind == s.kind && public(w) == public(s)).filter_map(|w| w.width_m.filter(|v| v.is_finite() && *v > 0.0).filter(|_| area::geom::dist_to_line(c, &w.line) < 150.0)).collect();
-    nearby.sort_by(f32::total_cmp);
-    if nearby.len() >= 3 && nearby.last().unwrap() / nearby[0] < 1.7 { return nearby[nearby.len() / 2]; }
-    if matches!(s.kind, StreetKind::Road | StreetKind::Service | StreetKind::Alley) {
-        if let Some(lanes) = s.lanes.filter(|n| *n > 0) {
-            let parking: f32 = [s.parking_left, s.parking_right].into_iter().flatten().map(sim::map::parking_depth).sum();
-            return lanes as f32 * 3.0 + parking;
-        }
-    }
-    match s.kind { StreetKind::Road => 6.5, StreetKind::Service => 4.0, StreetKind::Alley => 3.0, StreetKind::Path => 1.5, StreetKind::Rail => 4.0 }
+fn ground(g: &area::Ground, size: f32) -> Option<MapArea> {
+    let closed = |r: &[area::Vec2]| {
+        let mut p: Vec<Vec2> = r.iter().map(|q| Vec2::new(q.x.clamp(0.0, size), q.y.clamp(0.0, size))).collect();
+        p.push(p[0]);
+        let mut p = crate::streets::simplify(p, 0.04);
+        p.pop();
+        p
+    };
+    let mut out = MapArea::new(match g.kind {
+        GroundKind::Park => AreaKind::Park,
+        GroundKind::Water => AreaKind::Water,
+        GroundKind::Field => AreaKind::Field,
+        GroundKind::Wood | GroundKind::Shrubs => AreaKind::Wood,
+        GroundKind::Paved => AreaKind::Paved,
+        GroundKind::CarPark => AreaKind::CarPark,
+        GroundKind::Garden => AreaKind::Yard,
+        GroundKind::Carriageway => AreaKind::Carriageway,
+        GroundKind::Footway | GroundKind::Platform => AreaKind::Footway,
+        GroundKind::Cycleway => AreaKind::Cycleway,
+        GroundKind::ParkingBay => AreaKind::Bay,
+        GroundKind::SpeedHump => AreaKind::Hump,
+        GroundKind::Grass => AreaKind::Grass,
+        GroundKind::Planting => AreaKind::Planting,
+        GroundKind::Bare => AreaKind::Bare,
+        GroundKind::Pitch => AreaKind::Pitch,
+        GroundKind::Playground => AreaKind::Playground,
+    }, closed(&g.outline));
+    out.holes = g.holes.iter().map(|h| closed(h)).filter(|h| h.len() > 2).collect();
+    out.surface = g.surface;
+    out.sport = g.sport.clone();
+    (out.polygon.len() > 2).then_some(out)
 }
 
 fn building(b: &area::Building) -> Building {
     let kind = match b.kind {
+        area::BuildingKind::House | area::BuildingKind::Terrace if sim::map::signed_area(&b.footprint.iter().map(|p| Vec2::new(p.x, p.y)).collect::<Vec<_>>()).abs() > BLOCK_M2 => BuildingKind::Apartments,
         area::BuildingKind::House => BuildingKind::House,
         area::BuildingKind::Terrace => BuildingKind::Terrace,
         area::BuildingKind::Apartments => BuildingKind::Apartments,
@@ -280,12 +218,6 @@ fn building(b: &area::Building) -> Building {
         _ => 0.0,
     };
     let ridge_dir = b.roof.ridge_bearing_deg.map_or(Vec2::new(0.0, 0.0), |d| Vec2::new(d.to_radians().sin(), d.to_radians().cos()));
-    let (clay_tile, metal) = match b.roof.material {
-        Some(RoofMaterial::ClayTile) => (true, false),
-        Some(RoofMaterial::Metal) => (false, true),
-        Some(RoofMaterial::Other) => (false, false),
-        None => (false, false),
-    };
     let source = if shape == RoofShape::Auto && b.roof_faces.is_empty() { Source::Generated } else { Source::Observed };
     let mut out = Building {
         kind,
@@ -299,10 +231,14 @@ fn building(b: &area::Building) -> Building {
         wall_colour: b.wall_colour,
         roof_faces: b.roof_faces.clone(),
         roof_completion: Vec::new(),
-        roof: Roof { shape, rise_m, ridge_dir, source, clay_tile, metal, colour: b.roof.colour },
+        roof: Roof { shape, rise_m, ridge_dir, source, material: b.roof.material, colour: b.roof.colour },
         storeys: b.storeys.unwrap_or(0.0),
         entrance: None,
         year: b.year_built,
+        purpose: b.purpose.clone(),
+        units: b.units.unwrap_or(0),
+        frame: b.frame,
+        solar: b.solar == Some(true),
     };
     if let Some(ridge) = b.ridge_m.filter(|z| b.eaves_m.is_none() && z.is_finite() && *z > 0.0) {
         let rise = sim::map::pitched_roof(&out).map_or(0.0, |r| r.ridge - out.height).min(ridge * 0.4);
@@ -368,7 +304,7 @@ pub(crate) fn yard_kind(kind: FeatureKind) -> YardKind {
         FeatureKind::PlaySet => YardKind::PlaySet,
         FeatureKind::Woodpile => YardKind::Woodpile,
         FeatureKind::Car => YardKind::Car,
-        FeatureKind::Porch => YardKind::Porch,
+        FeatureKind::Porch | FeatureKind::Canopy => YardKind::Porch,
         FeatureKind::Greenhouse => YardKind::Greenhouse,
         FeatureKind::Shrub => YardKind::Shrub,
     }
@@ -377,17 +313,21 @@ pub(crate) fn yard_kind(kind: FeatureKind) -> YardKind {
 fn feature(m: &mut MapData, f: &area::Feature) {
     let kind = yard_kind(f.kind);
     if matches!(kind, YardKind::Pool | YardKind::HotTub) {
-        m.areas.push(MapArea { kind: AreaKind::Water, polygon: ring(&f.outline) });
+        m.areas.push(MapArea::new(AreaKind::Water, ring(&f.outline)));
     }
-    m.yard_objects.push(YardObject { colour: f.colour, kind, outline: ring(&f.outline), height_m: f.height_m.unwrap_or(kind.default_height_m()), source: Source::Observed });
+    m.yard_objects.push(YardObject { colour: f.colour, kind, outline: ring(&f.outline), height_m: if f.kind == FeatureKind::Canopy { CANOPY_FLOOR_M } else { f.height_m.unwrap_or(kind.default_height_m()) }, source: Source::Observed });
 }
 
-fn barrier(m: &mut MapData, b: &area::Barrier, walled: bool) {
+const WASTE_M2: f32 = 500.0;
+const BLOCK_M2: f32 = 850.0;
+const LOW_WALL_M: f32 = 0.6;
+
+fn barrier(m: &MapData, laid: &[Fence], b: &area::Barrier, walled: bool) -> Option<Fence> {
     let line = ring(&b.line);
     let hedge = b.kind == BarrierKind::Hedge;
     let mid = line[line.len() / 2];
-    let front = m.roads.iter().any(|w| sim::map::dist_to_way(mid, w) < w.width * 0.5 + w.verge_m + w.walk_m + 7.0);
-    let in_park = m.areas.iter().any(|a| a.kind == AreaKind::Park && (sim::map::point_in_polygon(mid, &a.polygon) || sim::map::dist_to_boundary(&a.polygon, mid) < 1.5))
+    let front = m.roads.iter().any(|w| sim::map::dist_to_way(mid, w) < w.outer_half() + 7.0);
+    let in_park = m.areas.iter().any(|a| a.kind.green() && (a.contains(mid) || a.edge_distance(mid) < 1.5))
         && !m.lots.iter().any(|l| l.residential && sim::map::point_in_polygon(mid, &l.outline));
     let material = match (b.kind, b.material) {
         (BarrierKind::Hedge, _) => FenceMaterial::Hedge,
@@ -396,34 +336,22 @@ fn barrier(m: &mut MapData, b: &area::Barrier, walled: bool) {
         (_, Some(BarrierMaterial::ChainLink)) => FenceMaterial::ChainLink,
         (_, Some(BarrierMaterial::Brick)) => FenceMaterial::Brick,
         (_, Some(BarrierMaterial::Stone)) => FenceMaterial::Stone,
-        (BarrierKind::Wall, None) => if walled { FenceMaterial::Stone } else { FenceMaterial::Brick },
+        (BarrierKind::Wall | BarrierKind::RetainingWall, None) => if walled { FenceMaterial::Stone } else { FenceMaterial::Brick },
+        (BarrierKind::GuardRail, None) => FenceMaterial::Metal,
         (BarrierKind::Fence, None) if in_park => FenceMaterial::Metal,
         (BarrierKind::Fence, None) => priors::fence_material(&m.region, b.height_m.unwrap_or(1.5), front, walled),
     };
-    let h = b.height_m.unwrap_or(if in_park && material == FenceMaterial::Metal { 1.1 } else { priors::barrier_height(material) });
-    let on = |p: Vec2| m.fences.iter().filter(|f| (f.material == FenceMaterial::Hedge) == hedge && f.material == material && f.form == b.form && f.colour == b.colour && f.base == b.base && (f.height - h).abs() < 0.25).any(|f| f.points.windows(2).any(|w| dist_seg(p, w[0], w[1]) <= 0.3));
-    if line.windows(2).flat_map(|w| (0..=4).map(move |k| Vec2::new(w[0].x + (w[1].x - w[0].x) * k as f32 / 4.0, w[0].y + (w[1].y - w[0].y) * k as f32 / 4.0))).all(on) { return; }
+    let public = !m.lots.iter().any(|l| l.residential && (sim::map::point_in_polygon(mid, &l.outline) || sim::map::dist_to_boundary(&l.outline, mid) < 1.5));
+    let h = b.height_m.unwrap_or(if b.kind == BarrierKind::Wall && public { LOW_WALL_M } else if in_park && material == FenceMaterial::Metal { 1.1 } else { priors::barrier_height(material) });
+    let on = |p: Vec2| laid.iter().filter(|f| (f.material == FenceMaterial::Hedge) == hedge && f.material == material && f.form == b.form && f.colour == b.colour && f.base == b.base && (f.height - h).abs() < 0.25).any(|f| f.points.windows(2).any(|w| dist_seg(p, w[0], w[1]) <= 0.3));
+    if line.windows(2).flat_map(|w| (0..=4).map(move |k| Vec2::new(w[0].x + (w[1].x - w[0].x) * k as f32 / 4.0, w[0].y + (w[1].y - w[0].y) * k as f32 / 4.0))).all(on) { return None; }
     let mut f = Fence::of(line.clone(), if material == FenceMaterial::Hedge { h.max(1.0) } else { h }, material);
     f.form = b.form;
     f.colour = b.colour;
     f.base = b.base;
     f.source = Source::Observed;
-    if material == FenceMaterial::Hedge {
-        f.top_width_cm = 0.0;
-        hedge_markers(m, &line);
-    }
-    m.fences.push(f);
-}
-
-pub fn hedge_markers(m: &mut MapData, line: &[Vec2]) {
-    for w in line.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let n = ((b.x - a.x).hypot(b.y - a.y) / 1.8).ceil().max(1.0) as usize;
-        for k in 0..n {
-            let t = (k as f32 + 0.5) / n as f32;
-            m.props.push(Prop { kind: PropKind::Hedge, pos: Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t) });
-        }
-    }
+    if material == FenceMaterial::Hedge { f.top_width_cm = 0.0; }
+    Some(f)
 }
 
 fn tree(m: &mut MapData, crowns: &mut Vec<(Vec2, f32, f32)>, t: &area::Tree) {
@@ -434,6 +362,10 @@ fn tree(m: &mut MapData, crowns: &mut Vec<(Vec2, f32, f32)>, t: &area::Tree) {
     }
     m.props.push(Prop { kind: PropKind::Tree, pos: v(t.position) });
     crowns.push((v(t.position), t.crown_radius_m.unwrap_or(0.0), t.height_m.unwrap_or(0.0)));
+}
+
+pub fn mapped(b: &area::Barrier) -> bool {
+    b.material.is_some() || b.form.is_some() || b.height_m.is_none()
 }
 
 fn merge_barriers(a: &Area) -> (Vec<area::Barrier>, usize) {

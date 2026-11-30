@@ -6,13 +6,14 @@ use crate::profile::Domain;
 use crate::sabotage::SabotageKind;
 use sim::humans::JobKind;
 use sim::{EntityId, SimError};
-pub use sim::{Gait, AXIS_MAX};
+pub use sim::{Gait, Stride, AXIS_MAX};
 
 pub const MAX_PLACE_DM: i32 = 100_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Move { x: i16, y: i16, gait: Gait },
+    Steer { strides: [Stride; 3] },
     Jump,
     Eat { thing: u32 },
     StopEating,
@@ -56,7 +57,8 @@ pub enum Command {
 impl Command {
     pub fn to_sim(self) -> Option<sim::Command> {
         Some(match self {
-            Command::Move { x, y, gait } => sim::Command::Move { x, y, gait },
+            Command::Move { x, y, gait } => sim::Command::Steer { strides: [Stride::going(x, y, gait); 3], manual: false },
+            Command::Steer { strides } => sim::Command::Steer { strides, manual: true },
             Command::Jump => sim::Command::Jump,
             Command::Eat { thing } => sim::Command::Eat { thing },
             Command::StopEating => sim::Command::StopEating,
@@ -68,15 +70,17 @@ impl Command {
         })
     }
 
+    pub fn steers(self) -> bool {
+        matches!(self, Command::Move { .. } | Command::Steer { .. })
+    }
+
     pub fn is_action(self) -> bool {
         self.to_sim().is_none() && !matches!(self, Command::Interact | Command::Call { .. })
     }
 
     pub fn validate(&self) -> Result<(), SimError> {
         match *self {
-            Command::Move { x, y, .. } if x.abs() > AXIS_MAX || y.abs() > AXIS_MAX => {
-                Err(SimError::InvalidCommand(format!("move axes must be within +-{AXIS_MAX}, got ({x}, {y})")))
-            }
+            Command::Move { .. } | Command::Steer { .. } => self.to_sim().map_or(Ok(()), |c| c.validate()),
             Command::Call { kind, who, x_dm, y_dm } => {
                 let bad = |m: &str| Err(SimError::InvalidCommand(format!("call {}: {m}", kind.word())));
                 if kind == CallKind::Send(Errand::Scheme) {
@@ -100,6 +104,7 @@ impl Command {
     pub fn words(&self) -> String {
         match *self {
             Command::Move { x, y, gait } => format!("move {x} {y} {}", gait.as_str()),
+            Command::Steer { strides } => strides.iter().fold("steer".into(), |w, s| format!("{w} {} {} {} {}", s.x, s.y, s.gait.as_str(), ["-", "j", "h", "jh"][s.jump as usize + 2 * s.hold as usize])),
             Command::Jump => "jump".into(),
             Command::Eat { thing } => format!("eat {thing}"),
             Command::StopEating => "stop_eating".into(),
@@ -147,6 +152,14 @@ impl Command {
         }
         Some(match *words {
             ["move", x, y, g] => Command::Move { x: n(x)?, y: n(y)?, gait: Gait::parse(g)? },
+            ["steer", ref rest @ ..] => {
+                let one = |w: &[&str]| match *w {
+                    [x, y, g, flags] => Some(Stride { x: n(x)?, y: n(y)?, gait: Gait::parse(g)?, jump: flags.contains('j'), hold: flags.contains('h') }),
+                    _ => None,
+                };
+                let strides: Option<Vec<Stride>> = rest.chunks(4).map(one).collect();
+                Command::Steer { strides: strides?.try_into().ok()? }
+            }
             ["jump"] => Command::Jump,
             ["eat", t] => Command::Eat { thing: n(t)? },
             ["stop_eating"] => Command::StopEating,

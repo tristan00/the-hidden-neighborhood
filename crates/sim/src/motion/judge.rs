@@ -4,7 +4,7 @@ use crate::species::Ability;
 
 pub const G: f32 = 9.81;
 pub const CLEAR_MARGIN: f32 = 1.15;
-pub const STRETCH_RECOVER_S: f32 = 0.8;
+pub const STRETCH_RECOVER_S: f32 = 0.35;
 pub const RUN_UP_M: f32 = 3.0;
 pub const MAX_WALL_CLIMB_KG: f32 = 15.0;
 pub const FENCE_TOP_RATIO: f32 = 0.08;

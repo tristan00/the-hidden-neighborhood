@@ -1,5 +1,5 @@
 
-use crate::{aerial, atp, brands, build, fetch, lidar, ortho, overture, parcels, Error, Sources};
+use crate::{aerial, atp, brands, build, fetch, lidar, net, ortho, overture, parcels, Sources};
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +23,18 @@ impl Kind {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Waiting,
+    Loading,
+    Loaded,
+    Cached,
+    Unavailable,
+    Skipped,
+}
+
+pub type Report<'a> = dyn FnMut(&str, Status) + 'a;
+
 #[derive(Clone, Debug)]
 pub struct Note {
     pub kind: Kind,
@@ -31,10 +43,8 @@ pub struct Note {
     pub detail: String,
 }
 
+#[derive(Default)]
 pub struct Gathered {
-    pub lat: f64,
-    pub lon: f64,
-    pub size: f64,
     pub overpass: String,
     pub parcels: Option<Vec<parcels::Parcel>>,
     pub aerial: Option<aerial::Aerial>,
@@ -42,14 +52,14 @@ pub struct Gathered {
     pub lidar: Option<lidar::Cloud>,
     pub places: Option<Vec<brands::Place>>,
     pub buildings: Option<Vec<overture::Footprint>>,
-    pub street_points: Option<Vec<(crate::scene::PropKind, crate::osm::LatLon)>>,
+    pub layers: Vec<crate::found::Found>,
+    pub cover: Option<crate::cover::Cover>,
+    pub canopy: Option<crate::regional::Canopy>,
     pub fr_buildings: Option<Vec<crate::fr_buildings::FrBuilding>>,
     pub ch: Option<crate::swiss::Registers>,
     pub de: Option<crate::de::Registers>,
     pub lod2: Option<Vec<crate::scene::Building>>,
     pub british_buildings: Option<Vec<overture::Footprint>>,
-    pub curbs: Option<Vec<crate::curbs::Curb>>,
-    pub sidewalks: Option<Vec<crate::curbs::Curb>>,
     pub notes: Vec<Note>,
 }
 
@@ -63,28 +73,15 @@ impl Gathered {
             fine: self.fine.as_ref(),
             places: self.places.as_deref(),
             buildings: self.buildings.as_deref(),
-            street_points: self.street_points.as_deref(),
+            layers: &self.layers,
+            cover: self.cover.as_ref(),
+            canopy: self.canopy.as_ref(),
             fr_buildings: self.fr_buildings.as_deref(),
             ch: self.ch.as_ref(),
             de: self.de.as_ref(),
             lod2: self.lod2.as_deref(),
             british_buildings: self.british_buildings.as_deref(),
-            curbs: self.curbs.as_deref(),
-            sidewalks: self.sidewalks.as_deref(),
         }
-    }
-
-    pub fn coverage(&self) -> Vec<(Kind, bool, String)> {
-        [Kind::Map, Kind::Lots, Kind::Imagery, Kind::Elevation, Kind::Places]
-            .into_iter()
-            .map(|k| {
-                let mine: Vec<&Note> = self.notes.iter().filter(|n| n.kind == k).collect();
-                match mine.iter().find(|n| n.ok) {
-                    Some(n) => (k, true, format!("{}: {}", n.source, n.detail)),
-                    None => (k, false, mine.iter().map(|n| format!("{}: {}", n.source, n.detail)).collect::<Vec<_>>().join("; ")),
-                }
-            })
-            .collect()
     }
 
     fn note(&mut self, kind: Kind, source: &str, r: Result<String, String>) {
@@ -92,251 +89,251 @@ impl Gathered {
             Ok(d) => (true, d),
             Err(e) => (false, e),
         };
-        if !ok {
-            eprintln!("area_describer: {} from {source}: none ({detail})", kind.name());
-        }
+        eprintln!("area_describer: {} {source}: {}{detail}", kind.name(), if ok { "" } else { "none, " });
         self.notes.push(Note { kind, source: source.to_string(), ok, detail });
     }
 }
 
-pub fn gather(lat: f64, lon: f64, size: f64, cache_dir: &Path) -> Result<Gathered, Error> {
-    gather_with(lat, lon, size, cache_dir, true)
+struct Source<'a> {
+    kind: Kind,
+    name: &'static str,
+    needed: fn(&Gathered) -> bool,
+    run: Box<dyn FnOnce(&mut Gathered) -> Result<String, String> + 'a>,
 }
 
-pub fn gather_with(lat: f64, lon: f64, size: f64, cache_dir: &Path, point_clouds: bool) -> Result<Gathered, Error> {
-    let overpass = fetch::fetch_cached_sized(lat, lon, size, cache_dir).and_then(|text| crate::osm::parse(&text).map(|_| text));
-    let mut g = Gathered { lat, lon, size, overpass: overpass.as_ref().cloned().unwrap_or_default(), parcels: None, aerial: None, fine: None, lidar: None, places: None, buildings: None, street_points: None, fr_buildings: None, ch: None, de: None, lod2: None, british_buildings: None, curbs: None, sidewalks: None, notes: Vec::new() };
-    if crate::bavaria::covers(lat, lon) {
-        match crate::bavaria::fetch(&build::Projection::with_size(lat, lon, size), cache_dir) {
-            Ok(v) => { g.note(Kind::Map, "Bavaria LoD2", Ok(format!("{} building models", v.len()))); g.lod2 = Some(v); }
-            Err(e) => g.note(Kind::Map, "Bavaria LoD2", Err(e)),
-        }
+struct Plan<'a>(Vec<Source<'a>>);
+
+impl<'a> Plan<'a> {
+    fn add(&mut self, kind: Kind, name: &'static str, run: impl FnOnce(&mut Gathered) -> Result<String, String> + 'a) {
+        self.add_if(|_| true, kind, name, run);
     }
-    g.note(Kind::Map, "OpenStreetMap", overpass.map(|text| osm_counts(&text)));
-    let proj = build::Projection::with_size(lat, lon, size);
-    let sq = proj.bbox();
-    if crate::curbs::covers(lat, lon) {
-        match crate::curbs::fetch_cached(&proj, cache_dir, false) {
-            Ok(v) => { g.note(Kind::Map, "NYC OTI 2022 Curbs", Ok(format!("{} surveyed curb lines", v.len()))); g.curbs = Some(v); }
-            Err(e) => g.note(Kind::Map, "NYC OTI 2022 Curbs", Err(e)),
-        }
-        match crate::curbs::fetch_cached(&proj, cache_dir, true) {
-            Ok(v) => { g.note(Kind::Map, "NYC OTI 2022 Sidewalks", Ok(format!("{} surveyed pavement polygons", v.len()))); g.sidewalks = Some(v); }
-            Err(e) => g.note(Kind::Map, "NYC OTI 2022 Sidewalks", Err(e)),
-        }
+
+    fn add_if(&mut self, needed: fn(&Gathered) -> bool, kind: Kind, name: &'static str, run: impl FnOnce(&mut Gathered) -> Result<String, String> + 'a) {
+        self.0.push(Source { kind, name, needed, run: Box::new(run) });
     }
-    if crate::bag3d::covers(lat, lon) {
-        match crate::bag3d::fetch(&proj, cache_dir) {
-            Ok(v) => { g.note(Kind::Map, "3DBAG LoD2", Ok(format!("{} building models", v.len()))); g.lod2 = Some(v); }
-            Err(e) => g.note(Kind::Map, "3DBAG LoD2", Err(e)),
-        }
+}
+
+fn photo_detail(a: &aerial::Aerial) -> String {
+    format!("{} at {:.2} m/px{}", a.date, a.m_per_px(), if a.has_nir() { ", with near-infrared" } else { "" })
+}
+
+fn plan<'a>(lat: f64, lon: f64, proj: &'a build::Projection, cache: &'a Path) -> Plan<'a> {
+    let (sq, size) = (proj.bbox(), proj.size);
+    let in_us = in_us(lat, lon);
+    let mut plan = Plan(Vec::new());
+    plan.add(Kind::Map, "OpenStreetMap", move |g| {
+        let text = fetch::fetch_cached(lat, lon, size, cache)?;
+        let pois = brands::pois(&crate::osm::parse(&text)?);
+        g.note(Kind::Places, "OSM shops and amenities", Ok(format!("{} places", pois.len())));
+        g.places = Some(pois);
+        g.overpass = text;
+        Ok(osm_counts(&g.overpass))
+    });
+    type Models = fn(&build::Projection, &Path) -> Result<Vec<crate::scene::Building>, String>;
+    let models: [(&str, fn(f64, f64) -> bool, Models); 3] = [
+        ("Bavaria LoD2", crate::bavaria::covers, crate::bavaria::fetch),
+        ("Saxony LoD2", crate::regional::in_saxony, crate::regional::saxon_models),
+        ("3DBAG LoD2", crate::bag3d::covers, crate::bag3d::fetch),
+    ];
+    for (name, _, fetch) in models.into_iter().filter(|m| m.1(lat, lon)) {
+        plan.add(Kind::Map, name, move |g| {
+            let v = g.lod2.insert(fetch(proj, cache)?);
+            Ok(format!("{} building models", v.len()))
+        });
     }
     if crate::os_openmap::covers(lat, lon) {
-        match crate::os_openmap::fetch(&proj, cache_dir) {
-            Ok(v) => { g.note(Kind::Map, "OS OpenMap Local", Ok(format!("{} generalised building outlines", v.len()))); g.british_buildings = Some(v); }
-            Err(e) => g.note(Kind::Map, "OS OpenMap Local", Err(e)),
-        }
+        plan.add(Kind::Map, "OS OpenMap Local", move |g| {
+            let v = g.british_buildings.insert(crate::os_openmap::fetch(proj, cache)?);
+            Ok(format!("{} generalised building outlines", v.len()))
+        });
+        plan.add(Kind::Map, "OS OpenMap Local and Open Greenspace", move |g| {
+            let f = crate::os_openmap::ground(proj, cache)?;
+            let counts = f.counts();
+            g.layers.push(f);
+            Ok(counts)
+        });
     }
-    match overture::fetch_buildings(sq, cache_dir) {
-        Ok(v) => {
-            let ml = v.iter().filter(|f| !f.source.contains("OpenStreetMap")).count();
-            g.note(Kind::Map, "Overture buildings", Ok(format!("{} footprints ({} not from OSM)", v.len(), ml)));
-            g.buildings = Some(v);
-        }
-        Err(e) => g.note(Kind::Map, "Overture buildings", Err(e)),
+    plan.add(Kind::Map, "Overture buildings", move |g| {
+        let v = g.buildings.insert(overture::fetch_buildings(sq, cache)?);
+        let ml = v.iter().filter(|f| !f.source.contains("OpenStreetMap")).count();
+        Ok(format!("{} footprints ({ml} not from OSM)", v.len()))
+    });
+    if in_us {
+        plan.add(Kind::Map, "FEMA USA Structures", move |g| {
+            let v = crate::us_structures::fetch_cached(sq, cache)?;
+            let detail = format!("{} footprints", v.len());
+            g.buildings.get_or_insert_with(Vec::new).extend(v);
+            Ok(detail)
+        });
     }
-    if in_us(lat, lon) {
-        match crate::us_structures::fetch_cached(sq, cache_dir) {
-            Ok(v) => {
-                g.note(Kind::Map, "FEMA USA Structures", Ok(format!("{} footprints", v.len())));
-                g.buildings.get_or_insert_with(Vec::new).extend(v);
+    for p in parcels::providers_for(lat, lon) {
+        plan.add_if(|g| g.parcels.is_none(), Kind::Lots, p.title, move |g| {
+            let v = parcels::parse(p, &parcels::fetch_cached(p, sq, cache)?);
+            if v.is_empty() {
+                return Err("no parcels in the square".into());
             }
-            Err(e) => g.note(Kind::Map, "FEMA USA Structures", Err(e)),
-        }
+            let extra: Vec<&str> = [v.iter().any(|q| q.storeys.is_some()).then_some("storeys"), v.iter().any(|q| q.year_built.is_some()).then_some("year built")].into_iter().flatten().collect();
+            let extra = if extra.is_empty() { String::new() } else { format!(", with {}", extra.join(" and ")) };
+            Ok(format!("{} parcels{extra}", g.parcels.insert(v).len()))
+        });
     }
-
-    let services = parcels::providers_for(lat, lon);
-    if services.is_empty() {
-        g.note(Kind::Lots, "parcel services", Err("no lot-line service covers this place".into()));
+    if crate::ea_lidar::covers(lat, lon) {
+        plan.add_if(|g| g.parcels.is_none(), Kind::Lots, "HMLR INSPIRE freehold index", move |g| {
+            let v = g.parcels.insert(crate::hmlr::fetch(proj, cache)?);
+            Ok(format!("{} indicative polygons, not surveyed physical boundaries", v.len()))
+        });
     }
-    for p in services {
-        let r = parcels::fetch_cached(p, sq, cache_dir).and_then(|t| parcels::parse(p, &t));
-        match r {
-            Ok(v) if !v.is_empty() => {
-                let extra = [v.iter().any(|q| q.storeys.is_some()).then_some("storeys"), v.iter().any(|q| q.year_built.is_some()).then_some("year built")]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>();
-                let extra = if extra.is_empty() { String::new() } else { format!(", with {}", extra.join(" and ")) };
-                g.note(Kind::Lots, p.title, Ok(format!("{} parcels{extra}", v.len())));
-                g.parcels = Some(v);
-                break;
-            }
-            Ok(_) => g.note(Kind::Lots, p.title, Err("no parcels in the square".into())),
-            Err(e) => g.note(Kind::Lots, p.title, Err(e)),
-        }
-    }
-
-    if g.parcels.is_none() && crate::ea_lidar::covers(lat, lon) {
-        match crate::hmlr::fetch(&proj, cache_dir) {
-            Ok(v) => { g.note(Kind::Lots, "HMLR INSPIRE freehold index", Ok(format!("{} indicative polygons, not surveyed physical boundaries", v.len()))); g.parcels = Some(v); }
-            Err(e) => g.note(Kind::Lots, "HMLR INSPIRE freehold index", Err(e)),
-        }
-    }
-
     if crate::fr_buildings::covers(lat, lon) {
-        match crate::fr_buildings::fetch_cached(sq, cache_dir) {
-            Ok(v) => {
-                g.note(Kind::Map, "IGN BD TOPO buildings", Ok(format!("{} buildings, {} with wall material", v.len(), v.iter().filter(|b| b.wall.is_some()).count())));
-                g.fr_buildings = Some(v);
-            }
-            Err(e) => g.note(Kind::Map, "IGN BD TOPO buildings", Err(e)),
-        }
+        plan.add(Kind::Map, "IGN BD TOPO buildings", move |g| {
+            let v = g.fr_buildings.insert(crate::fr_buildings::fetch_cached(sq, cache)?);
+            Ok(format!("{} buildings, {} with wall material", v.len(), v.iter().filter(|b| b.wall.is_some()).count()))
+        });
     }
-
     if crate::swiss::covers(lat, lon) {
-        match crate::swiss::fetch_registers(sq, cache_dir) {
-            Ok(r) => {
-                g.note(Kind::Map, "AV cadastral survey and GWR", Ok(format!("{} buildings, {} pools, {} shelters, {} register entries", r.buildings.len(), r.pools.len(), r.shelters.len(), r.gwr.len())));
-                g.ch = Some(r);
-            }
-            Err(e) => g.note(Kind::Map, "AV cadastral survey and GWR", Err(e)),
-        }
+        plan.add(Kind::Map, "AV cadastral survey and GWR", move |g| {
+            let r = g.ch.insert(crate::swiss::fetch_registers(sq, cache)?);
+            Ok(format!("{} buildings, {} pools, {} shelters, {} register entries", r.buildings.len(), r.pools.len(), r.shelters.len(), r.gwr.len()))
+        });
     }
-
     if let Some(st) = crate::de::state_at(lat, lon) {
-        match crate::de::fetch_registers(st, sq, cache_dir) {
-            Ok(r) if !r.buildings.is_empty() || !r.parcels.is_empty() => {
-                g.note(Kind::Map, "ALKIS vereinfacht", Ok(format!("{} parcels, {} buildings, {} land-use pieces", r.parcels.len(), r.buildings.len(), r.land_use.len())));
-                if g.parcels.is_none() && !r.parcels.is_empty() {
-                    g.note(Kind::Lots, "ALKIS vereinfacht", Ok(format!("{} parcels", r.parcels.len())));
-                    g.parcels = Some(crate::de::parcels(&r));
-                }
-                g.de = Some(r);
+        plan.add(Kind::Map, "ALKIS vereinfacht", move |g| {
+            let r = crate::de::fetch_registers(st, proj, cache)?;
+            if r.buildings.is_empty() && r.parcels.is_empty() {
+                return Err("no cadastre features in the square".into());
             }
-            Ok(_) => g.note(Kind::Map, "ALKIS vereinfacht", Err("no cadastre features in the square".into())),
-            Err(e) => g.note(Kind::Map, "ALKIS vereinfacht", Err(e)),
-        }
-    }
-
-    for l in crate::city_points::layers_for(lat, lon) {
-        match crate::city_points::fetch_cached(l, sq, cache_dir) {
-            Ok(v) => {
-                g.note(Kind::Map, l.title, Ok(format!("{} points", v.len())));
-                g.street_points.get_or_insert_with(Vec::new).extend(v.into_iter().map(|p| (l.kind, p)));
+            if g.parcels.is_none() && !r.parcels.is_empty() {
+                g.note(Kind::Lots, "ALKIS vereinfacht", Ok(format!("{} parcels", r.parcels.len())));
+                g.parcels = Some(crate::de::parcels(&r));
             }
-            Err(e) => g.note(Kind::Map, l.title, Err(e)),
-        }
+            let r = g.de.insert(r);
+            Ok(format!("{} parcels, {} buildings, {} land-use pieces", r.parcels.len(), r.buildings.len(), r.land_use.len()))
+        });
     }
-
-    let in_us = in_us(lat, lon);
-    let photo = if in_us { aerial::fetch_cached(sq, size, cache_dir) } else { Err("NAIP covers the US only".into()) };
-    g.note(Kind::Imagery, "NAIP", photo.as_ref().map(|a| format!("{} at {:.2} m/px{}", a.date, a.m_per_px(), if a.has_nir() { ", with near-infrared" } else { "" })).map_err(|e| e.clone()));
-    g.aerial = photo.ok();
-    if g.aerial.is_none() && crate::ea_lidar::covers(lat, lon) {
-        match crate::ea_aerial::fetch_cached(sq, &proj, cache_dir) {
-            Ok(a) => { g.note(Kind::Imagery, "Environment Agency Vertical Aerial Photography", Ok(format!("{} at {:.2} m/px, RGB only", a.date, a.m_per_px()))); g.aerial = Some(a); }
-            Err(e) => g.note(Kind::Imagery, "Environment Agency Vertical Aerial Photography", Err(e)),
-        }
+    for l in crate::layers::LAYERS.iter().filter(|l| (l.covers)(lat, lon)) {
+        let shared = crate::layers::LAYERS.iter().filter(|o| o.title == l.title).count() > 1;
+        plan.add(Kind::Map, if shared { l.id } else { l.title }, move |g| {
+            let f = crate::layers::read(l, sq, proj, cache)?;
+            let counts = f.counts();
+            g.layers.push(f);
+            Ok(counts)
+        });
     }
-    if g.aerial.is_none() {
-        match crate::imagery::fetch_any(lat, lon, sq, size, cache_dir) {
-            Ok((mut a, p)) => {
-                if p.name.starts_with("SWISSIMAGE") {
-                    match crate::swiss::photo_year(lat, lon, cache_dir) {
-                        Ok(y) => a.date = y,
-                        Err(e) => eprintln!("area_describer: {e}"),
-                    }
-                }
-                if p.name.starts_with("NRW DOP") {
-                    if let Some(st) = crate::de::state_at(lat, lon) {
-                        match crate::de::photo_date(st, lat, lon, cache_dir) {
-                            Ok(d) => a.date = d,
-                            Err(e) => eprintln!("area_describer: {e}"),
-                        }
-                    }
-                }
-                g.note(Kind::Imagery, p.name, Ok(format!("{} at {:.2} m/px{}", a.date, a.m_per_px(), if a.has_nir() { ", with near-infrared" } else { "" })));
-                g.aerial = Some(a);
+    if in_us || crate::fr_buildings::covers(lat, lon) {
+        plan.add(Kind::Map, "Ground cover", move |g| Ok(g.cover.insert(crate::cover::fetch(lat, lon, proj, cache)?).title.into()));
+    }
+    if crate::ea_lidar::covers(lat, lon) && !crate::regional::in_wales(lat, lon) && !crate::regional::in_scotland(lat, lon) {
+        plan.add(Kind::Elevation, "EA Vegetation Object Model 2022", move |g| {
+            g.canopy = Some(crate::regional::canopy(proj, cache)?);
+            Ok("canopy height".into())
+        });
+    }
+    if in_us {
+        plan.add(Kind::Imagery, "NAIP", move |g| Ok(photo_detail(g.aerial.insert(aerial::fetch_cached(sq, size, cache)?))));
+    }
+    if crate::ea_lidar::covers(lat, lon) {
+        plan.add_if(|g| g.aerial.is_none(), Kind::Imagery, "Environment Agency Vertical Aerial Photography", move |g| {
+            Ok(format!("{}, RGB only", photo_detail(g.aerial.insert(crate::ea_aerial::fetch_cached(sq, proj, cache)?))))
+        });
+    }
+    for p in crate::imagery::providers_for(lat, lon) {
+        plan.add_if(|g| g.aerial.is_none(), Kind::Imagery, p.name, move |g| {
+            let mut a = crate::imagery::fetch(p, sq, size, cache)?;
+            let dated = match crate::de::state_at(lat, lon) {
+                _ if p.name.starts_with("SWISSIMAGE") => Some(crate::swiss::photo_year(lat, lon, cache)),
+                Some(st) if p.name.starts_with("NRW DOP") => Some(crate::de::photo_date(st, lat, lon, cache)),
+                _ => None,
+            };
+            match dated {
+                Some(Ok(d)) => a.date = d,
+                Some(Err(e)) => eprintln!("area_describer: {e}"),
+                None => {}
             }
-            Err(e) => g.note(Kind::Imagery, "orthophoto services", Err(e)),
-        }
+            Ok(photo_detail(g.aerial.insert(a)))
+        });
     }
     if ortho::covers(lat, lon) {
-        let fine = ortho::fetch_cached(sq, size, cache_dir);
-        g.note(Kind::Imagery, "MassGIS 15 cm", fine.as_ref().map(|a| format!("{} at {:.2} m/px", a.date, a.m_per_px())).map_err(|e| e.clone()));
-        g.fine = fine.ok();
+        plan.add(Kind::Imagery, "MassGIS 15 cm", move |g| Ok(photo_detail(g.fine.insert(ortho::fetch_cached(sq, size, cache)?))));
     }
-
-    let cloud = if !point_clouds {
-        Err("skipped (survey without point clouds)".into())
-    } else if in_us {
-        lidar::fetch_cached(sq, &proj, cache_dir)
+    type Cloud<'a> = Box<dyn FnOnce() -> Result<lidar::Cloud, String> + 'a>;
+    let cloud: Option<(&str, Cloud<'a>)> = if in_us {
+        Some(("USGS 3DEP LiDAR", Box::new(move || lidar::fetch_cached(sq, proj, cache))))
     } else if crate::ign_lidar::covers(lat, lon) {
-        crate::ign_lidar::fetch_cached(sq, &proj, cache_dir)
+        Some(("IGN LiDAR HD", Box::new(move || crate::ign_lidar::fetch_cached(sq, proj, cache))))
     } else if crate::swiss::covers(lat, lon) {
-        crate::swiss::fetch_cached(sq, &proj, cache_dir)
+        Some(("swissSURFACE3D", Box::new(move || crate::swiss::fetch_cached(sq, proj, cache))))
     } else if let Some(st) = crate::de::state_at(lat, lon).filter(|s| s.lidar_tile.is_some()) {
-        crate::de::fetch_cached(st, sq, &proj, cache_dir)
-    } else if crate::ea_lidar::covers(lat, lon) {
-        crate::ea_lidar::fetch_cached(sq, &proj, cache_dir)
+        Some(("3D-Messdaten (Geobasis NRW)", Box::new(move || crate::de::fetch_cached(st, sq, proj, cache))))
+    } else if crate::regional::in_scotland(lat, lon) {
+        Some(("Scottish Public Sector LiDAR", Box::new(move || crate::regional::scotland(proj, cache))))
+    } else if crate::bag3d::covers(lat, lon) {
+        Some(("AHN5", Box::new(move || crate::regional::ahn5(proj, cache))))
+    } else if crate::ea_lidar::covers(lat, lon) && !crate::regional::in_wales(lat, lon) {
+        Some(("Environment Agency National LIDAR Programme", Box::new(move || crate::ea_lidar::fetch_cached(sq, proj, cache))))
     } else {
-        Err("no national point cloud is read here (3DEP in the US, IGN LiDAR HD in France, swissSURFACE3D in Switzerland)".into())
+        None
     };
-    g.note(
-        Kind::Elevation,
-        if crate::ign_lidar::covers(lat, lon) {
-            "IGN LiDAR HD"
-        } else if crate::swiss::covers(lat, lon) {
-            "swissSURFACE3D"
-        } else if crate::de::state_at(lat, lon).is_some_and(|s| s.lidar_tile.is_some()) {
-            "3D-Messdaten (Geobasis NRW)"
-        } else if crate::ea_lidar::covers(lat, lon) {
-            "Environment Agency National LIDAR Programme"
-        } else {
-            "USGS 3DEP LiDAR"
-        },
-        cloud.as_ref().map(|c| format!("{} ({}), {} points kept of {}", c.work_unit, c.year, c.points.len(), c.raw_points)).map_err(|e| e.clone()),
-    );
-    g.lidar = cloud.ok();
-    if g.lidar.is_none() && crate::bavaria::covers(lat, lon) {
-        match crate::bavaria::elevation(&proj, cache_dir) {
-            Ok(c) => { g.note(Kind::Elevation, "Bavaria DOM20/DGM1", Ok(format!("{} samples", c.points.len()))); g.lidar = Some(c); }
-            Err(e) => g.note(Kind::Elevation, "Bavaria DOM20/DGM1", Err(e)),
-        }
+    if let Some((name, fetch)) = cloud {
+        plan.add(Kind::Elevation, name, move |g| {
+            let c = g.lidar.insert(fetch()?);
+            Ok(format!("{} ({}), {} points kept of {}", c.work_unit, c.year, c.points.len(), c.raw_points))
+        });
     }
-    if g.lidar.is_none() && (point_clouds || !in_us) {
-        match crate::elevation::fetch_cloud(lat, lon, &proj, cache_dir) {
-            Ok((c, p)) => {
-                g.note(Kind::Elevation, p.name, Ok(format!("surface + terrain rasters ({} m cells, {}), {} points", p.cell_m, p.year, c.points.len())));
-                g.lidar = Some(c);
-            }
-            Err(e) => g.note(Kind::Elevation, "surface/terrain rasters", Err(e)),
-        }
+    type Surface = fn(&build::Projection, &Path) -> Result<lidar::Cloud, String>;
+    let surfaces: [(&str, fn(f64, f64) -> bool, Surface); 3] = [
+        ("Bavaria DOM20/DGM1", crate::bavaria::covers, crate::bavaria::elevation),
+        ("Saxony DOM1/DGM1", crate::regional::in_saxony, crate::regional::saxony),
+        ("Welsh Government LiDAR 1 m", crate::regional::in_wales, crate::regional::wales),
+    ];
+    for (name, _, fetch) in surfaces.into_iter().filter(|s| s.1(lat, lon)) {
+        plan.add_if(|g| g.lidar.is_none(), Kind::Elevation, name, move |g| Ok(format!("{} samples", g.lidar.insert(fetch(proj, cache)?).points.len())));
     }
+    for p in crate::elevation::providers_for(lat, lon) {
+        plan.add_if(|g| g.lidar.is_none(), Kind::Elevation, p.name, move |g| {
+            let c = g.lidar.insert(crate::elevation::fetch_cloud(p, proj, cache)?);
+            Ok(format!("surface + terrain rasters ({} m cells, {}), {} points", p.cell_m, p.year, c.points.len()))
+        });
+    }
+    type Places = fn((f64, f64, f64, f64), &Path) -> Result<Vec<atp::BrandPoint>, String>;
+    let places: [(&str, Places); 2] = [("AllThePlaces", atp::fetch_cached), ("Overture places", overture::fetch_cached)];
+    for (name, fetch) in places {
+        plan.add(Kind::Places, name, move |g| {
+            let points: Vec<brands::Place> = fetch(sq, cache)?.iter().filter_map(brands::from_brand_point).collect();
+            let detail = format!("{} chain points", points.len());
+            g.places.get_or_insert_with(Vec::new).extend(points);
+            Ok(detail)
+        });
+    }
+    plan
+}
 
-    let mut places = match brands::fetch_pois_cached(sq, cache_dir).and_then(|t| brands::parse_pois(&t)) {
-        Ok(p) => {
-            g.note(Kind::Places, "OSM shops and amenities", Ok(format!("{} places", p.len())));
-            Some(p)
-        }
-        Err(e) => {
-            g.note(Kind::Places, "OSM shops and amenities", Err(e));
-            None
-        }
-    };
-    for (name, fetched) in [("AllThePlaces", atp::fetch_cached(sq, cache_dir)), ("Overture places", overture::fetch_cached(sq, cache_dir))] {
-        match fetched {
-            Ok(v) => {
-                let pts: Vec<brands::Place> = v.iter().filter_map(brands::from_brand_point).collect();
-                g.note(Kind::Places, name, Ok(format!("{} chain points", pts.len())));
-                places.get_or_insert_with(Vec::new).extend(pts);
-            }
-            Err(e) => g.note(Kind::Places, name, Err(e)),
+pub fn step<T>(report: &mut Report, name: &str, run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    report(name, Status::Loading);
+    let before = net::requests();
+    let result = run();
+    report(name, match &result {
+        Err(_) => Status::Unavailable,
+        Ok(_) if net::requests() > before => Status::Loaded,
+        Ok(_) => Status::Cached,
+    });
+    result
+}
+
+pub fn gather(lat: f64, lon: f64, size: f64, cache_dir: &Path, report: &mut Report) -> Gathered {
+    let proj = build::Projection::with_size(lat, lon, size);
+    let plan = plan(lat, lon, &proj, cache_dir).0;
+    for name in plan.iter().map(|s| s.name).chain(crate::ENRICHMENTS.map(|e| e.0)) {
+        report(name, Status::Waiting);
+    }
+    let mut g = Gathered::default();
+    for Source { kind, name, needed, run } in plan {
+        if needed(&g) {
+            let result = step(report, name, || run(&mut g));
+            g.note(kind, name, result);
+        } else {
+            report(name, Status::Skipped);
         }
     }
-    g.places = places;
-    Ok(g)
+    g
 }
 
 pub fn in_us(lat: f64, lon: f64) -> bool {
@@ -368,4 +365,21 @@ fn osm_counts(text: &str) -> String {
         c("\"natural\": \"tree\"") + c("\"natural\":\"tree\""),
         c("\"swimming_pool\""),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_planned_source_has_its_own_name() {
+        for p in crate::presets::PRESETS {
+            let proj = build::Projection::with_size(p.lat, p.lon, 600.0);
+            let mut names: Vec<&str> = plan(p.lat, p.lon, &proj, Path::new("")).0.iter().map(|s| s.name).chain(crate::ENRICHMENTS.map(|e| e.0)).collect();
+            let all = names.len();
+            names.sort();
+            names.dedup();
+            assert_eq!(names.len(), all, "{}", p.name);
+        }
+    }
 }

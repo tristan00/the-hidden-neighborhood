@@ -2,18 +2,27 @@
 pub mod audit;
 pub mod access;
 pub mod bays;
+pub mod boundaries;
+pub mod drainage;
+pub mod enclosure;
 pub mod features;
 pub mod fixtures;
 pub mod floorplan;
 pub mod furnishing;
 pub mod fill;
 pub mod gamify;
+pub mod grading;
+pub mod grounds;
 pub mod import;
 pub mod interior;
 pub mod lots;
 pub mod parking;
+pub mod parks;
 pub mod passages;
+pub mod paving;
+pub mod placing;
 pub mod planting;
+pub mod plots;
 pub mod png;
 pub mod porches;
 pub mod roof_completion;
@@ -23,10 +32,13 @@ pub mod stores;
 pub mod signage;
 pub mod steps;
 pub mod street_furniture;
+pub mod streets;
 
 #[cfg(test)]
 mod tests;
 
+use sim::par;
+use sim::progress::{self, Phase};
 use sim::map::{MapData, Source, Vec2};
 use std::fmt;
 
@@ -53,37 +65,40 @@ impl std::error::Error for Error {}
 pub fn gamify_area(a: &area::Area, seed: u64) -> Result<MapData, Error> {
     let (lat, lon) = (a.place.lat, a.place.lon);
     let walled = fill::walled_at(lat, lon, a.place.country.as_deref());
-    let import::Imported { mut map, evidence, crowns } = import::import(a, walled);
+    progress::at(Phase::Streets, 0.0);
+    let import::Imported { mut map, firm, loose, evidence, crowns } = import::import(a, walled);
     let envelopes: Vec<Vec<Vec2>> = map.buildings.iter().map(|b| b.footprint.clone()).chain(map.areas.iter().filter(|a| a.kind == sim::map::AreaKind::Water).map(|a| a.polygon.clone())).collect();
     let origins: Vec<(Vec2, Source)> = crowns.iter().map(|&(p, _, _)| (p, Source::Observed)).collect();
+    streets::islands(&mut map);
+    drainage::watercourses(&mut map, a);
+    let barriers: Vec<(Vec2, Vec2)> = firm.iter().chain(&loose).flat_map(|f| f.points.windows(2).map(|s| (s[0], s[1]))).chain(evidence.sides.iter().flatten().filter(|s| s.barrier.is_some()).flat_map(|s| s.line.windows(2).map(|w| (Vec2::new(w[0].x, w[0].y), Vec2::new(w[1].x, w[1].y))))).collect();
+    plots::complete(a, &mut map, &barriers);
+    plots::entrances(a, &mut map);
+    let seen = paving::interpret(&mut map);
     porches::add_porches(&mut map, seed);
+    let sites = plots::sites(&map);
     lots::alley_aprons(&mut map);
-    lots::street_drives(&mut map);
+    paving::drives(&mut map, &seen, &sites);
     lots::connect_drives(&mut map);
-    let generated_from = map.buildings.len();
-    let opts = fill::FillOptions {
-        observed: a.known.yards,
-        trees_observed: a.known.trees,
-        evidence: Some(&evidence),
-        walled,
-        hedged: fill::hedged_at(lat, lon),
-        desert: fill::desert_at(lat, lon),
-        privacy_fenced: fill::privacy_fenced_at(lat, lon),
-    };
-    fill::fill_with(&mut map, seed, &opts);
-    lots::garage_drives(&mut map, generated_from);
-    fill::drop_fences_in_hedges(&mut map);
-    fill::open_driveways(&mut map);
-    fill::cut_fences_in_buildings(&mut map);
-    fill::cut_fences_on_carriageways(&mut map);
-    lots::front_boundaries_with(&mut map, seed, Some(&evidence), walled);
-    fill::add_measured_sides(&mut map, &evidence, walled);
-    let before: Vec<Vec<Vec2>> = map.buildings.iter().map(|b| b.footprint.clone()).collect();
+    lots::garage_drives(&mut map);
+    lots::connect_drives(&mut map);
+    lots::drop_stranded(&mut map);
+    paving::patios(&mut map, &seen, &sites);
+    paving::walks(&mut map);
+    let options = enclosure::Options { walled, hedged: fill::hedged_at(lat, lon), desert: fill::desert_at(lat, lon), privacy_fenced: fill::privacy_fenced_at(lat, lon), old_rows: streets::old(&map) };
+    enclosure::enclose(&mut map, &evidence, &sites, firm, loose, &options);
+    if !plots::cadastral(a) {
+        let laid: Vec<(Vec2, Vec2)> = map.fences.iter().flat_map(|f| f.points.windows(2).map(|s| (s[0], s[1]))).collect();
+        plots::onto_barriers(&mut map, &laid, 0);
+    }
+    progress::at(Phase::Yards, 0.0);
+    grounds::forecourts(&mut map);
+    grounds::yards(&mut map);
+    grounds::allotments(&mut map);
+    grounds::aisles(&mut map);
+    fill::fill_with(&mut map, seed, &fill::FillOptions { observed: a.known.yards, trees_observed: a.known.trees, elevation: evidence.elevation }, &sites);
     passages::open_passages(&mut map, &envelopes);
     passages::open_houses(&mut map, &envelopes);
-    fill::heal_fences(&mut map, &before);
-    fill::continue_lot_line_fences(&mut map);
-    fill::join_fence_ends(&mut map);
     priors::dress_fences(&mut map);
     stores::set_store_entrances(&mut map);
     stores::add_dumpsters(&mut map);
@@ -95,6 +110,7 @@ pub fn gamify_area(a: &area::Area, seed: u64) -> Result<MapData, Error> {
             t.leaf_type = t.leaf_type.or(observed.leaf_type);
             t.leaf_cycle = t.leaf_cycle.or(observed.leaf_cycle);
             t.genus = t.genus.or(observed.genus);
+            t.species = t.species.take().or_else(|| observed.species.clone());
         }
     }
     priors::evergreens(&mut map);
@@ -104,16 +120,32 @@ pub fn gamify_area(a: &area::Area, seed: u64) -> Result<MapData, Error> {
     planting::add_planting(&mut map, seed);
     street_furniture::add_street_furniture(&mut map, seed);
     stores::add_benches(&mut map, seed);
+    fixtures::crossings(&mut map, a);
     signage::add_mapped(&mut map, a);
     fixtures::add_observed(&mut map, a);
+    parks::furnish(&mut map, seed);
+    grounds::pools(&mut map);
+    drainage::drains(&mut map, a);
     parking::park(&mut map, seed);
     fixtures::details(&mut map, a);
     interior::add_interiors(&mut map, seed);
+    lots::doorless_garages(&mut map);
+    progress::at(Phase::Doors, 0.0);
     map.place_on_terrain();
+    grading::grade(&mut map);
     steps::add_steps(&mut map);
-    features::ensure_entrances(&mut map, seed);
+    progress::at(Phase::Doors, 0.2);
+    features::ensure_entrances(&mut map);
+    grounds::clear(&mut map);
+    progress::at(Phase::Doors, 0.9);
+    boundaries::prune_gates(&mut map);
+    boundaries::prune_stubs(&mut map);
+    placing::trees(&mut map, a);
+    placing::settle(&mut map);
+    progress::at(Phase::Rooms, 0.0);
     furnishing::furnish(&mut map, seed, surveyed_lots(a));
     map.spawn = open_ground_spawn(&map);
+    grounds::closed_off(&mut map);
     map.validate().map_err(|e| Error::Invalid(format!("{e:?}")))?;
     Ok(map)
 }
@@ -173,7 +205,7 @@ pub fn open_ground_spawn(map: &MapData) -> Vec2 {
             if label[idx(x, y)] == big {
                 let p = centre(x, y);
                 let d = (p.x - cx).powi(2) + (p.y - cy).powi(2);
-                if best.is_none_or(|(bd, _)| d < bd) {
+                if best.is_none_or(|(bd, _)| d < bd) && m.buildings.iter().all(|b| sim::map::dist_to_boundary(&b.footprint, p) > 1.0) {
                     best = Some((d, p));
                 }
             }

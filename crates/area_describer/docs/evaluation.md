@@ -14,7 +14,9 @@ Truth per attribute: roof shape from swissBUILDINGS3D faces, NRW LoD2 codes and 
 storeys from GWR (CH); ridge height from LoD2, swissBUILDINGS3D and 3D BAG (CH, DE, NL); yard surface per 0.2 m
 pixel from C-CAP 2016, AV land cover, CoSIA and BGT (US, CH, FR, NL); pools from CoSIA (FR); lot-line barriers from
 BGT fences, walls and hedges and AV walls, recall only (NL, CH); carports from BGT "overkapping" (NL); public trees
-from BGT tree points, recall only (NL). Yard objects no source maps get counts only; `compare.py sheet --cls <class>`
+from BGT tree points, recall only (NL). BGT, CoSIA and C-CAP are now read (`layers.rs`, `cover.rs`), so in Zeist, Balma and US coastal places those rows no
+longer withhold anything; use Lexington (inland of C-CAP's high-resolution cover), Winterthur and Paderborn for
+independent scores. Yard objects no source maps get counts only; `compare.py sheet --cls <class>`
 makes a blind spot-check sheet, and `compare/judged_<class>.json` adds a precision.
 
 ## Results
@@ -30,9 +32,9 @@ alone" is the describer before its learned models (`AREA_DESCRIBER_NO_MODELS=1`)
 | roof shape, exact | LoD2 (Paderborn), swissBUILDINGS3D (Winterthur) | **68, 86 %** | 57, 75 % | 69, 90 % |
 | storeys (Winterthur, 351) | GWR | **53 % exact, 95 % within 1** | 37 %, 91 % | 53 %, 93 % |
 | roof height MAE | 3D BAG p70 (Zeist), LoD2 ridge (Paderborn), swissBUILDINGS3D (Winterthur) | 1.14, 0.96, 0.75 m | 1.14, 0.96, 0.74 m | 1.10, 0.87, 0.56 m |
-| yard ground per 0.2 m pixel | C-CAP (Lexington), BGT (Zeist), AV (Winterthur), CoSIA (Balma) | **83, 77, 83, 91 %** | 71, 68, 70, 72 % | 88, 82, 86, 93 % |
-| water in yards, IoU | same | 0.14, 0.51, 0.39, 0.60 | 0.15, 0.52, 0.39, 0.60 | 0.50, 0.06, 0.00, 0.56 |
-| pools (Balma, 73) | CoSIA | precision 72 %, recall 82 % | 72 %, 77 % | 86 %, 69 % |
+| yard ground per 0.2 m pixel | C-CAP (Lexington), BGT (Zeist), AV (Winterthur), CoSIA (Balma) | 71, 68, 70, 72 % | same | 88, 82, 86, 93 % |
+| water in yards, IoU | same | 0.15, 0.52, 0.39, 0.60 | same | 0.50, 0.06, 0.00, 0.56 |
+| pools (Balma, 73) | CoSIA | precision 72 %, recall 77 % | same | 86 %, 69 % |
 | walls and fences found | BGT (Zeist, 4.8 km), AV walls (Winterthur, 3.8 km) | 0.3 % (claims 0.2 km), 54 % (claims 20 km) | same | 26 % (48 km), 46 % (26 km) |
 | public trees found (Zeist, 926) | BGT | 52 % | same | 29 % |
 | carports (Zeist, 249) | BGT | none (no carport kind) | same | 6 % |
@@ -41,10 +43,10 @@ Yard ground: a lot is lawn but for its features and paved ground, as the gamifie
 reports only the barriers it measures (the BGT walls are mostly off lot lines, and the cloud there is a raster); the
 generated ones are the gamifier's.
 
-## The learned models (`models.rs`, `surface.rs`)
+## The learned models (`models.rs`)
 
 Trained on describer dumps of 25 squares, five 800 m squares in each training place (`common.PLACES`), by
-`tools/property/describer_models.py` and `describer_surface.py`. Validation is inside the training places; the
+`tools/property/describer_models.py`. Validation is inside the training places; the
 novel places above are the test.
 
 **Roof shape** (gradient boosting, 75 features of the footprint, the surface model, the plane fit and the roof
@@ -56,23 +58,20 @@ returns' normals).
 - Country flags changed nothing and are left out.
 - Not used on a raster surface model. On AHN (Zeist), flat vs sloped fell from 81 % to 75 % with it.
 
-**Storeys** (gradient boosting, the same features plus the eave, the place's one-storey cut, the rule's answer, kind,
-country). Held-out south halves: Uster 57 % exact (eave rule 35 %), Needham 56 % (57 %), Tournefeuille 78 % (76 %).
-Most of the Swiss gain is GWR counting the attic: the rule read 3-storey houses as 2.
-
-**Ground surface** (U-Net, 0.4 m: photo, NIR, masks, height above ground). Held-out squares: Needham 87 %, Houten
-87 %, Uster 91 %, Tournefeuille 96 % of known ground cells. The Python pipeline's network: 86, 85, 90, 94 % on its
-test quadrants. On the novel places the network alone gets 86.5 % of Winterthur's yard pixels right, more than the
-Python pipeline's description (85.5 %). What is lost on the way to the description, and the gaps that remain:
-- **Winterthur, Balma (2-3 points behind).** A yard's ground is said through features (driveways, patios, beds, pools)
-  and paved ground, and about 2 % more of the yards is under the describer's footprints than under the pipeline's
-  (`says_something` 95 % against 97.5 %).
-- **Lexington (4 points).** The network reads 0.6 m NAIP; the pipeline used the 15 cm leaf-off MassGIS photo. The
-  network alone gets 83.7 %.
-- **Zeist (5 points).** The Dutch training truth (BGT in Houten) leaves private yards unknown, so the network has
-  seen few Dutch yards. The network alone gets 74.5 %.
-- Without the height plane: the same within a point on Needham and Tournefeuille, 0.7 points lower on Houten and
-  0.4 lower on Uster, with Uster's water IoU 0.46 against 0.61.
+**Storeys** (gradient boosting, the same features plus the eave, the place's one-storey cut, kind, country; used only in
+Switzerland, France and Germany). Whole held-out places, exact, model / rule: Winterthur 70 / 47 % (GWR), Balma 78 / 75 %
+(BD TOPO), Paderborn 84 / 69 % (OSM levels). With its country absent from training it loses to the rule (41 / 47, 58 / 75,
+44 / 69 %), hence the gate. Most of the Swiss gain is GWR counting the attic: the rule read 3-storey houses as 2.
 
 A roof the rules cannot measure has no shape and counts as wrong. The model gives a shape to every footprint with roof
 returns.
+
+## Roles (`tools/lots`)
+
+Trained and scored on whole areas apart (`tools/lots/areas.txt`), home / garage / shed / other, exact, model / rule: mean of
+12 OSM-tagged test areas 0.900 / 0.799; register truth in Zeist, Winterthur, Paderborn and Balma 0.966, 0.842, 0.852, 0.970
+/ 0.911, 0.770, 0.634, 0.906.
+
+Lots, street sections and yard ground come from sources and, without one, from rules (`lots::synth_lots`,
+`streets::measure`, the colour classes of `detect`). The lot rule's panoptic quality against parcel registers is 0.36 in
+Breda, 0.47 in Cesson, 0.41 in Figtree and 0.33 in Zeist: an estimated lot is a guess at the boundary.

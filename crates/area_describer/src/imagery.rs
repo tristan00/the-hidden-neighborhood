@@ -53,6 +53,16 @@ pub const PROVIDERS: &[Provider] = &[
         attribution: "DOP10, Geobasis NRW (dl-de/zero-2-0)",
     },
     Provider {
+        name: "Saxony DOP20 (GeoSN)",
+        covers: (50.4, 11.87, 51.69, 15.04),
+        rgb: Request::Wms13 { url: "https://geodienste.sachsen.de/wms_geosn_dop-rgb/guest", layer: "sn_dop_020" },
+        cir: Some(Request::Wms13 { url: "https://geodienste.sachsen.de/wms_geosn_dop-cir/guest", layer: "sn_dop_020_cir" }),
+        m_per_px: 0.2,
+        max_px: 2000,
+        date: "latest",
+        attribution: "DOP20, Landesamt fuer Geobasisinformation Sachsen (dl-de/by-2-0)",
+    },
+    Provider {
         name: "Hessen DOP20 (HVBG)",
         covers: (49.39, 7.77, 51.66, 10.24),
         rgb: Request::Wms13 { url: "https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows", layer: "he_dop20_rgb" },
@@ -273,19 +283,4 @@ pub fn resample(src: &[u8], w: usize, h: usize, ch: usize, side: usize) -> Vec<u
         }
     }
     out
-}
-
-pub fn fetch_any(lat: f64, lon: f64, bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Path) -> Result<(Aerial, &'static Provider), String> {
-    let ps = providers_for(lat, lon);
-    if ps.is_empty() {
-        return Err("no orthophoto service covers this place".into());
-    }
-    let mut errs = Vec::new();
-    for p in ps {
-        match fetch(p, bbox, size, cache_dir) {
-            Ok(a) => return Ok((a, p)),
-            Err(e) => errs.push(e),
-        }
-    }
-    Err(errs.join("; "))
 }

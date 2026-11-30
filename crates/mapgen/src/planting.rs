@@ -18,10 +18,10 @@ struct Rates {
 
 fn rates(region: &str) -> Rates {
     match region {
-        "na_east" | "na_west" => Rates { front: 0.95, street_side: 0.75, side: 0.35, back: 0.1, flower_box: 0.1, row: 0.95 },
-        "uk_ireland" => Rates { front: 0.55, street_side: 0.35, side: 0.12, back: 0.08, flower_box: 0.12, row: 0.85 },
-        "europe_central" => Rates { front: 0.45, street_side: 0.3, side: 0.12, back: 0.08, flower_box: 0.06, row: 0.85 },
-        _ => Rates { front: 0.7, street_side: 0.45, side: 0.2, back: 0.1, flower_box: 0.08, row: 0.85 },
+        "na_east" | "na_west" => Rates { front: 0.95, street_side: 0.75, side: 0.35, back: 0.1, flower_box: 0.1, row: 0.7 },
+        "uk_ireland" => Rates { front: 0.55, street_side: 0.35, side: 0.12, back: 0.08, flower_box: 0.12, row: 0.6 },
+        "europe_central" => Rates { front: 0.45, street_side: 0.3, side: 0.12, back: 0.08, flower_box: 0.06, row: 0.6 },
+        _ => Rates { front: 0.7, street_side: 0.45, side: 0.2, back: 0.1, flower_box: 0.08, row: 0.6 },
     }
 }
 
@@ -48,7 +48,7 @@ impl Obstacles<'_> {
         self.m.fences.iter().any(|f| f.points.windows(2).any(|s| dist_seg(p, s[0], s[1]) < r))
     }
     fn near_way(&self, p: Vec2, pad: f32) -> bool {
-        self.m.roads.iter().chain(&self.m.alleys).any(|w| dist_to_way(p, w) <= w.width * 0.5 + w.verge_m + w.walk_m + pad)
+        self.m.roads.iter().chain(&self.m.alleys).any(|w| dist_to_way(p, w) <= w.outer_half() + pad)
             || self.m.paths.iter().any(|w| dist_to_way(p, w) <= w.width * 0.5 + pad)
     }
     fn fits(&self, c: Vec2, r: f32, own: usize) -> bool {

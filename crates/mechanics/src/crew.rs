@@ -273,13 +273,13 @@ fn forage_spots(map: &MapData) -> Vec<Spot> {
         }
         match a.kind {
             AreaKind::Park | AreaKind::Field | AreaKind::Wood => add(centroid(&a.polygon), PARK),
-            AreaKind::Paved => {}
             AreaKind::Yard => add(centroid(&a.polygon), YARD),
             AreaKind::Water => {
                 for p in &a.polygon {
                     add(*p, SHORE);
                 }
             }
+            _ => {}
         }
     }
     for b in &map.buildings {
@@ -506,10 +506,10 @@ fn walk_body(a: &mut CrewAnimal, grid: &WalkGrid, movers: &mut crate::world::Mov
     a.stuck += 1;
     if a.stuck >= STUCK_TICKS {
         a.stuck = 0;
-        let hop = if dist(pos, target) <= HOP_M { target } else { goal };
-        if movers.place(a.id, hop).is_err() {
-            let _ = movers.place(a.id, goal);
+        if dist(pos, target) <= HOP_M && movers.place(a.id, target).is_ok() {
+            return Walk::Arrived;
         }
+        let _ = movers.place(a.id, goal);
     }
     Walk::Moving
 }

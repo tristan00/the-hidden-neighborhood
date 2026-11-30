@@ -20,6 +20,10 @@ impl Terrain {
             && self.elevations_m.iter().flatten().all(|v| v.is_finite())
     }
 
+    pub fn cell(&self, p: Vec2) -> (i32, i32) {
+        (((p.x - self.origin.x) / self.spacing_m).floor() as i32, ((p.y - self.origin.y) / self.spacing_m).floor() as i32)
+    }
+
     pub fn sample(&self, p: Vec2) -> Option<f32> {
         if self.width < 2 || self.height < 2 || self.spacing_m <= 0.0 { return None }
         let x = ((p.x - self.origin.x) / self.spacing_m).clamp(0.0, (self.width - 1) as f32);

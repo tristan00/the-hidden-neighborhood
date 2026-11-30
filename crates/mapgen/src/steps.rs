@@ -1,12 +1,37 @@
-use sim::map::{dist_seg, dist_to_boundary, dist_to_way, point_in_polygon, signed_area, MapData, Source, Vec2, YardKind, YardObject};
+use sim::map::{bbox, dist_seg, dist_to_boundary, dist_to_way, point_in_polygon, signed_area, MapData, Source, Vec2, YardKind, YardObject};
+
+const SILL_M: f32 = 0.06;
+const DECK_RISE_M: f32 = 0.3;
+
+fn level_porches(m: &mut MapData) {
+    for i in 0..m.yard_objects.len() {
+        let y = &m.yard_objects[i];
+        if !matches!(y.kind, YardKind::Porch | YardKind::Deck) || y.source != Source::Generated { continue }
+        let Some(b) = m.buildings.iter().find(|b| y.outline.iter().any(|p| dist_to_boundary(&b.footprint, *p) < 0.3)) else { continue };
+        let rise = b.base_m + SILL_M - m.yard_base(&y.outline);
+        let kind = if y.kind == YardKind::Deck && rise < DECK_RISE_M { YardKind::Patio } else { y.kind };
+        m.yard_objects[i].height_m = if kind == YardKind::Patio { kind.default_height_m() } else { rise.clamp(0.12, 2.5) };
+        m.yard_objects[i].kind = kind;
+    }
+}
+
+const REACH_M: f32 = 14.0;
 
 pub fn add_steps(m: &mut MapData) -> usize {
+    level_porches(m);
     let mut added = Vec::new();
     for (yi, deck) in m.yard_objects.iter().enumerate().filter(|(_, y)| matches!(y.kind, YardKind::Deck | YardKind::Porch) && y.height_m > 0.2) {
         let top = m.yard_base(&deck.outline) + deck.height_m;
         if m.yard_objects.iter().chain(&added).any(|y: &YardObject| y.kind == YardKind::Steps && y.outline.iter().skip(2).all(|p| dist_to_boundary(&deck.outline, *p) < 0.2)) { continue; }
         let centre = Vec2::new(deck.outline.iter().map(|p| p.x).sum::<f32>() / deck.outline.len() as f32, deck.outline.iter().map(|p| p.y).sum::<f32>() / deck.outline.len() as f32);
         let own = m.lots.iter().find(|l| point_in_polygon(centre, &l.outline));
+        let (lo, hi) = bbox(&deck.outline);
+        let near = |o: &[Vec2], r: f32| { let (a, b) = bbox(o); a.x - r < hi.x && b.x + r > lo.x && a.y - r < hi.y && b.y + r > lo.y };
+        let rails: Vec<&[Vec2]> = m.fences.iter().flat_map(|f| f.points.windows(2)).filter(|s| near(s, REACH_M)).collect();
+        let ways: Vec<_> = m.roads.iter().chain(&m.alleys).filter(|w| near(&w.points, REACH_M + w.outer_half())).collect();
+        let walls: Vec<_> = m.buildings.iter().filter(|b| near(&b.footprint, REACH_M)).collect();
+        let yard: Vec<_> = m.yard_objects.iter().enumerate().filter(|(i, y)| *i != yi && !matches!(y.kind, YardKind::Patio | YardKind::Driveway) && !crate::access::movable(y) && near(&y.outline, REACH_M)).map(|(_, y)| y).collect();
+        let props: Vec<_> = m.props.iter().filter(|q| near(&[q.pos], REACH_M)).collect();
         let mut candidates = Vec::new();
         let sign = signed_area(&deck.outline).signum();
         for i in 0..deck.outline.len() {
@@ -31,17 +56,17 @@ pub fn add_steps(m: &mut MapData) -> usize {
                 if !(0.2..=4.0).contains(&steps.height_m) { continue; }
                 let low = Vec2::new((steps.outline[0].x + steps.outline[1].x) * 0.5, (steps.outline[0].y + steps.outline[1].y) * 0.5);
                 if (high.x - low.x).hypot(high.y - low.y) / (steps.step_count() as f32) < 0.25 { continue; }
-                if m.fences.iter().any(|f| f.points.windows(2).any(|s| point_in_polygon(s[0], &steps.outline) || point_in_polygon(s[1], &steps.outline)
-                    || (0..4).any(|i| crate::gamify::drivable::seg_cross(s[0], s[1], steps.outline[i], steps.outline[(i + 1) % 4]).is_some()))) { continue; }
+                if rails.iter().any(|s| point_in_polygon(s[0], &steps.outline) || point_in_polygon(s[1], &steps.outline)
+                    || (0..4).any(|i| crate::gamify::drivable::seg_cross(s[0], s[1], steps.outline[i], steps.outline[(i + 1) % 4]).is_some())) { continue; }
                 let fits = (0..=12).all(|j| (0..=4).all(|k| {
                     let t = j as f32 / 12.0;
                     let p = Vec2::new(low.x + (high.x - low.x) * t + u.x * width * (k as f32 / 4.0 - 0.5), low.y + (high.y - low.y) * t + u.y * width * (k as f32 / 4.0 - 0.5));
                     m.in_bounds(p) && own.is_none_or(|l| point_in_polygon(p, &l.outline) || dist_to_boundary(&l.outline, p) < 0.05)
-                        && !m.is_blocked(p) && !m.roads.iter().chain(&m.alleys).any(|r| dist_to_way(p, r) < r.outer_half() + 0.2)
-                        && !m.buildings.iter().any(|b| dist_to_boundary(&b.footprint, p) < 0.25)
-                        && !m.fences.iter().any(|f| f.points.windows(2).any(|s| dist_seg(p, s[0], s[1]) < 0.2))
-                        && !m.yard_objects.iter().enumerate().filter(|(i, _)| *i != yi).map(|(_, y)| y).chain(&added).any(|y| !matches!(y.kind, YardKind::Patio | YardKind::Driveway) && point_in_polygon(p, &y.outline))
-                        && !m.props.iter().any(|q| {
+                        && !m.is_blocked(p) && !ways.iter().any(|r| dist_to_way(p, r) < r.outer_half() + 0.2)
+                        && !walls.iter().any(|b| dist_to_boundary(&b.footprint, p) < 0.25)
+                        && !rails.iter().any(|s| dist_seg(p, s[0], s[1]) < 0.2)
+                        && !yard.iter().copied().chain(&added).any(|y| point_in_polygon(p, &y.outline))
+                        && !props.iter().any(|q| {
                             let radius = match q.kind { sim::map::PropKind::Tree => Some(0.4), sim::map::PropKind::Hedge => Some(0.8), _ => q.kind.solid_box().map(|(w, d, _)| w.max(d) * 0.5) };
                             radius.is_some_and(|r| (q.pos.x - p.x).hypot(q.pos.y - p.y) < r + 0.2)
                         })
@@ -54,6 +79,11 @@ pub fn add_steps(m: &mut MapData) -> usize {
         if let Some((_, steps)) = candidates.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)) { added.push(steps); }
     }
     let count = added.len();
+    for y in m.yard_objects.iter_mut().filter(|y| y.kind == YardKind::Deck && y.source == Source::Generated && y.height_m > 0.2) {
+        if added.iter().any(|s| s.outline.iter().skip(2).all(|p| dist_to_boundary(&y.outline, *p) < 0.2)) { continue }
+        (y.kind, y.height_m) = (YardKind::Patio, YardKind::Patio.default_height_m());
+    }
+    m.yard_objects.retain(|y| !crate::access::movable(y) || !added.iter().any(|s| s.outline.iter().any(|p| point_in_polygon(*p, &y.outline)) || y.outline.iter().any(|p| point_in_polygon(*p, &s.outline))));
     m.yard_objects.extend(added);
     count
 }

@@ -1,8 +1,7 @@
 
 use crate::build::Projection;
-use crate::json::{self, Json};
+use crate::osm::{LatLon, Osm};
 use crate::scene::{point_in_polygon, BuildingKind, Hours, Scene, Source, Store, StoreCategory, Vec2};
-use std::path::{Path, PathBuf};
 
 pub const MATCH_M: f32 = 20.0;
 pub const SAME_M: f32 = 60.0;
@@ -46,78 +45,38 @@ pub fn from_brand_point(p: &crate::atp::BrandPoint) -> Option<Place> {
     })
 }
 
-pub fn poi_query((s, w, n, e): (f64, f64, f64, f64)) -> String {
-    let bb = format!("{s:.6},{w:.6},{n:.6},{e:.6}");
-    format!(
-        "[out:json][timeout:60];(nwr[\"shop\"]({bb});\
-nwr[\"amenity\"~\"^(restaurant|fast_food|cafe|pub|bar|biergarten|ice_cream|pharmacy|bank|fuel|food_court|veterinary)$\"]({bb});\
-nwr[\"brand\"]({bb}););out center tags;"
-    )
-}
-
-pub fn pois_cache_path(dir: &Path, (s, w, n, e): (f64, f64, f64, f64)) -> PathBuf {
-    dir.join(format!("pois_{s:.5}_{w:.5}_{n:.5}_{e:.5}.json"))
-}
-
-pub fn fetch_pois_cached(bbox: (f64, f64, f64, f64), dir: &Path) -> Result<String, String> {
-    let path = pois_cache_path(dir, bbox);
-    let b = crate::net::cached(&path, || {
-        crate::fetch::overpass(&poi_query(bbox)).or_else(|e| {
-            let (s, w, n, ea) = bbox;
-            let url = format!("https://api.openstreetmap.org/api/0.6/map?bbox={w:.6},{s:.6},{ea:.6},{n:.6}");
-            let xml = crate::net::get(&url, 120).map_err(|e2| format!("{e}; OSM API: {e2}"))?;
-            crate::osmxml::to_poi_json(&String::from_utf8_lossy(&xml))
-        }).map(|t| t.into_bytes())
-    })?;
-    String::from_utf8(b).map_err(|e| e.to_string())
-}
-
-fn tag<'a>(tags: &'a Json, k: &str) -> &'a str {
-    tags.get(k).and_then(|v| v.as_str()).unwrap_or("")
-}
-
-pub fn parse_pois(text: &str) -> Result<Vec<Place>, String> {
-    let j = json::parse(text)?;
-    let els = j.get("elements").and_then(|e| e.as_arr()).ok_or("no elements")?;
+pub fn pois(osm: &Osm) -> Vec<Place> {
+    let middle = |g: &[LatLon]| (g.iter().map(|p| p.0).sum::<f64>() / g.len().max(1) as f64, g.iter().map(|p| p.1).sum::<f64>() / g.len().max(1) as f64);
+    let nodes = osm.nodes.iter().map(|n| (&n.tags, n.pos));
+    let ways = osm.ways.iter().filter(|w| !w.geom.is_empty()).map(|w| (&w.tags, middle(&w.geom)));
+    let relations = osm.relations.iter().filter(|r| !r.outers.is_empty()).map(|r| (&r.tags, middle(&r.outers[0])));
     let mut out = Vec::new();
-    for e in els {
-        let Some(tags) = e.get("tags") else { continue };
-        let pos = e.get("center").unwrap_or(e);
-        let (Some(lat), Some(lon)) = (pos.get("lat").and_then(|v| v.as_f64()), pos.get("lon").and_then(|v| v.as_f64())) else { continue };
-        let (shop, amenity) = (tag(tags, "shop"), tag(tags, "amenity"));
-        let listed = matches!(amenity, "restaurant" | "fast_food" | "cafe" | "pub" | "bar" | "biergarten" | "ice_cream" | "pharmacy" | "bank" | "fuel" | "food_court" | "veterinary" | "post_office");
-        let other_purpose = !amenity.is_empty() || ["office", "tourism", "leisure", "healthcare", "man_made", "craft", "club", "vending", "emergency", "public_transport"].iter().any(|k| !tag(tags, k).is_empty());
-        if shop.is_empty() && !listed && other_purpose {
-            continue;
-        }
-        if matches!(shop, "vacant" | "no") {
-            continue;
-        }
-        let category = if !shop.is_empty() {
-            format!("shop={shop}")
-        } else if !amenity.is_empty() {
-            format!("amenity={amenity}")
-        } else {
-            if tag(tags, "brand").is_empty() {
-                continue;
-            }
-            String::from("shop=yes")
+    for (tags, (lat, lon)) in nodes.chain(ways).chain(relations) {
+        let tag = |k: &str| tags.get(k).map_or("", String::as_str);
+        let (shop, amenity) = (tag("shop"), tag("amenity"));
+        let category = match (shop, amenity) {
+            ("vacant" | "no", _) => continue,
+            ("", "") if tag("brand").is_empty() => continue,
+            ("", "") => "shop=yes".to_string(),
+            ("", v) => format!("amenity={v}"),
+            (v, _) => format!("shop={v}"),
         };
-        if matches!(amenity, "atm" | "vending_machine" | "parking" | "charging_station" | "bicycle_parking") {
+        let other_purpose = ["office", "tourism", "leisure", "healthcare", "man_made", "craft", "club", "vending", "emergency", "public_transport"].iter().any(|k| !tag(k).is_empty());
+        if !is_store_tag(&category) || shop.is_empty() && amenity.is_empty() && other_purpose {
             continue;
         }
         out.push(Place {
             lat,
             lon,
-            name: tag(tags, "name").to_string(),
-            brand: tag(tags, "brand").to_string(),
-            brand_wikidata: tag(tags, "brand:wikidata").to_string(),
+            name: tag("name").to_string(),
+            brand: tag("brand").to_string(),
+            brand_wikidata: tag("brand:wikidata").to_string(),
             category,
-            opening_hours: tag(tags, "opening_hours").to_string(),
+            opening_hours: tag("opening_hours").to_string(),
             source: Source::Osm,
         });
     }
-    Ok(out)
+    out
 }
 
 fn day_index(s: &str) -> Option<usize> {
@@ -264,7 +223,7 @@ pub fn apply(m: &mut Scene, places: &[Place], proj: &Projection) {
         match b.kind {
             BuildingKind::Apartments | BuildingKind::School => {}
             _ => {
-                b.kind = if food { BuildingKind::Restaurant } else { BuildingKind::Shop };
+                b.retype(if food { BuildingKind::Restaurant } else { BuildingKind::Shop });
             }
         }
     }

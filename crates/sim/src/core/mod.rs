@@ -42,7 +42,7 @@ impl fmt::Display for SimError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             SimError::InvalidMap(m) => write!(f, "invalid map: {m}"),
-            SimError::InvalidCommand(m) => write!(f, "invalid command: {m}"),
+            SimError::InvalidCommand(m) => write!(f, "{m}"),
             SimError::NotInactive => write!(f, "cannot skip: species is in its active hours"),
             SimError::RunOver => write!(f, "the run is over"),
             SimError::InvalidData(m) => write!(f, "invalid data: {m}"),

@@ -38,27 +38,35 @@ fn fbm(p: vec2<f32>) -> f32 {
     return s / 0.984;
 }
 
+fn cloud(uv: vec2<f32>) -> f32 {
+    let warp = vec2<f32>(fbm(uv * 0.9 + 3.1), fbm(uv * 0.9 + 8.3)) - 0.5;
+    return fbm(uv * 0.55 + warp * 0.5) * 0.72 + fbm(uv * 2.3 + warp) * 0.28;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let d = normalize(in.world_position.xyz - view.world_position);
     let up = clamp(d.y, 0.0, 1.0);
-    var c = mix(sky.horizon.rgb, sky.zenith.rgb, pow(up, 0.38));
+    let haze = exp(-up * 5.5);
+    var c = mix(sky.zenith.rgb, sky.horizon.rgb, 0.22 * exp(-up * 1.6) + 0.78 * haze);
     let s = normalize(sky.sun.xyz);
     let mu = max(dot(d, s), 0.0);
-    c = c + sky.sun_colour.rgb * (pow(mu, 5.0) * 0.22 + pow(mu, 48.0) * 0.4) * sky.sun.w;
+    c = c + sky.sun_colour.rgb * (pow(mu, 6.0) * 0.1 + pow(mu, 60.0) * 0.3) * sky.sun.w;
     let cover = sky.cloud.x;
     var dens = 0.0;
-    if (d.y > 0.0 && cover > 0.01) {
-        let uv = d.xz / (d.y + 0.15) * 1.5 + sky.cloud.zw;
-        let n = fbm(uv + vec2<f32>(fbm(uv * 0.7 + 3.1), fbm(uv * 0.7 + 8.3)) * 0.8);
-        let edge = 0.95 - cover * 0.98;
-        dens = smoothstep(edge, edge + 0.07 + cover * 0.25, n) * smoothstep(0.0, 0.2, d.y);
-        let lit = clamp(0.8 + (n - fbm(uv + s.xz * 0.15)) * 3.0, 0.5, 1.15);
-        var cc = sky.cloud_colour.rgb * mix(lit, 0.78 + 0.3 * n, smoothstep(0.6, 1.0, cover));
-        cc = cc + sky.sun_colour.rgb * pow(mu, 10.0) * 0.6 * sky.sun.w * (1.0 - cover);
-        let far = smoothstep(0.0, 0.35, d.y);
-        c = mix(c, mix(sky.horizon.rgb, cc, 0.55 + 0.45 * far), dens);
+    if (d.y > 0.01 && cover > 0.01) {
+        let uv = d.xz / (d.y + 0.09) * 1.15 + sky.cloud.zw + vec2<f32>(0.0035, 0.0021) * sky.cloud.y;
+        let n = cloud(uv);
+        let edge = mix(0.6, 0.2, smoothstep(0.0, 1.0, cover));
+        dens = smoothstep(edge, edge + 0.13 + cover * 0.1, n);
+        let thick = smoothstep(edge, edge + 0.3, n);
+        let lit = clamp(0.72 + (n - cloud(uv + normalize(s.xz + vec2<f32>(0.001, 0.0)) * 0.13)) * 3.4 - thick * 0.22, 0.4, 1.12);
+        var cc = sky.cloud_colour.rgb * mix(vec3<f32>(0.66, 0.72, 0.82), vec3<f32>(1.0), lit) * lit;
+        cc = cc * mix(1.0, 0.86, smoothstep(0.6, 1.0, cover));
+        cc = cc + sky.sun_colour.rgb * pow(mu, 12.0) * (1.0 - thick) * 0.5 * sky.sun.w;
+        dens = dens * smoothstep(0.01, 0.16, d.y);
+        c = mix(c, mix(cc, sky.horizon.rgb, 0.55 * haze), dens * 0.96);
     }
-    c = c + sky.sun_colour.rgb * smoothstep(0.99975, 0.99988, mu) * 24.0 * sky.sun.w * (1.0 - dens);
+    c = c + sky.sun_colour.rgb * smoothstep(0.99975, 0.99988, mu) * 16.0 * sky.sun.w * (1.0 - dens);
     return vec4<f32>(c, 1.0);
 }

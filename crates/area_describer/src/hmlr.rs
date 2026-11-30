@@ -18,6 +18,7 @@ fn download_name(catalog: &str, authority: &str) -> Option<String> {
 
 fn public_session(dir: &Path) -> Result<String, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    net::turn(SITE)?;
     let cookies = dir.join("public-session.txt");
     let output = Command::new("curl").args(["-sSfL", "--connect-timeout", "10", "-m", "45", "-A", net::USER_AGENT, "-b"]).arg(&cookies).arg("-c").arg(&cookies)
         .arg(format!("{SITE}/datasets/inspire/download?back=true")).output().map_err(|e| e.to_string())?;

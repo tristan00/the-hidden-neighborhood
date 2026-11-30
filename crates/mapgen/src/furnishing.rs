@@ -54,7 +54,8 @@ pub(crate) struct Corridors(std::collections::HashMap<(i32, i32), Vec<(Vec2, Vec
 impl Corridors {
     pub(crate) fn new(map: &MapData, homes: &[homes::Home], grid: &sim::humans::WalkGrid) -> Self {
         let mut bins: std::collections::HashMap<(i32, i32), Vec<(Vec2, Vec2)>> = Default::default();
-        for (a, b) in homes.iter().flat_map(|h| corridors(map, h, grid)) {
+        let walks = map.paths.iter().flat_map(|w| w.points.windows(2).map(|s| (s[0], s[1])));
+        for (a, b) in crate::par::map(homes, |h| corridors(map, h, grid)).into_iter().flatten().chain(walks) {
             for y in (a.y.min(b.y) / 8.0).floor() as i32..=(a.y.max(b.y) / 8.0).floor() as i32 {
                 for x in (a.x.min(b.x) / 8.0).floor() as i32..=(a.x.max(b.x) / 8.0).floor() as i32 { bins.entry((x, y)).or_default().push((a, b)); }
             }
@@ -185,10 +186,10 @@ pub fn furnish(map: &mut MapData, seed: u64, surveyed_lots: usize) {
             }
         }
         let pots = (model.pots as f32 * (0.5 + h.back_garden_m2.min(200.0) / 200.0) * (0.4 + rng.unit_f32() * 1.2)).round().min(5.0) as usize;
-        for i in 0..pots + 2 {
+        for i in 0..pots + 3 {
             let candidate = if i < 2 {
                 let p = add(add(h.prop.front_door, side, if i == 0 { 1.1 } else { -1.1 }), h.front_dir, 0.3);
-                fits(p, 0.2, &taken).then_some(p)
+                (fits(p, 0.2, &taken) && point_in_polygon(add(p, h.front_dir, 1.0), &h.prop.outline)).then_some(p)
             } else {
                 back_spot(h, &grid, reach, &taken, add(patio, side, (i as f32 - 3.0) * 0.7), 0.2, &route_clear)
             };
@@ -213,5 +214,16 @@ pub fn furnish(map: &mut MapData, seed: u64, surveyed_lots: usize) {
     }
     let mut it = keep.into_iter();
     things.retain(|_| it.next().unwrap_or(false));
+    for h in homes.iter().filter(|h| h.kind != super::gamify::people::HomeKind::Flat && h.back_garden_m2 >= 6.0) {
+        let behind = |p: Vec2| point_in_polygon(p, &h.prop.outline) && (p.x - h.centre.x) * h.front_dir.x + (p.y - h.centre.y) * h.front_dir.y < 0.0;
+        if things.iter().any(|t| behind(t.pos)) { continue }
+        let from = h.prop.back_door.unwrap_or(h.prop.front_door);
+        let anywhere = || (2..30).flat_map(|r| (0..16).map(move |k| (r as f32 * 0.5, k as f32 * std::f32::consts::FRAC_PI_8))).map(|(r, a)| Vec2::new(from.x + a.cos() * r, from.y + a.sin() * r)).find(|p| behind(*p) && grid.walkable(*p) && routes.clear(*p, 0.2));
+        if let Some(p) = back_spot(h, &grid, &h.reachable, &taken, from, 0.2, &|_, _| true).or_else(anywhere) {
+            let mut t = make(ThingKind::Pot, p, h.front_dir, 0.2, 0.4, 0);
+            t.growing = Growing::Plant;
+            things.push(t);
+        }
+    }
     map.things = things;
 }

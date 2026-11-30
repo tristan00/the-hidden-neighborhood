@@ -29,7 +29,10 @@ pub enum BuildingKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Building {
     pub kind: BuildingKind,
+    pub untyped: bool,
     pub footprint: Vec<Vec2>,
+    pub holes: Vec<Vec<Vec2>>,
+    pub purpose: Option<String>,
     pub height: f32,
     pub height_measured: bool,
     pub observed_ridge_m: Option<f32>,
@@ -46,7 +49,15 @@ pub struct Building {
 
 impl Building {
     pub fn new(kind: BuildingKind, footprint: Vec<Vec2>, height: f32) -> Building {
-        Building { kind, footprint, height, height_measured: false, observed_ridge_m: None, ground_elevation_m: None, year_built: None, wall: None, wall_colour: None, roof_faces: Vec::new(), roof: Roof::default(), storeys: 0, observed_storeys: None, source: Source::Osm }
+        Building { kind, untyped: false, footprint, holes: Vec::new(), purpose: None, height, height_measured: false, observed_ridge_m: None, ground_elevation_m: None, year_built: None, wall: None, wall_colour: None, roof_faces: Vec::new(), roof: Roof::default(), storeys: 0, observed_storeys: None, source: Source::Osm }
+    }
+
+    pub fn retype(&mut self, kind: BuildingKind) {
+        if self.untyped && kind != self.kind && self.observed_ridge_m.is_none() && self.observed_storeys.is_none() {
+            self.height = crate::build::default_height(kind);
+        }
+        self.kind = kind;
+        self.untyped = false;
     }
 }
 
@@ -70,15 +81,13 @@ pub struct Roof {
     pub rise_m: f32,
     pub ridge_dir: Vec2,
     pub source: Source,
-    pub clay_tile: bool,
-    pub metal: bool,
-    pub seen: bool,
+    pub material: Option<area::RoofMaterial>,
     pub colour: Option<[u8; 3]>,
 }
 
 impl Default for Roof {
     fn default() -> Roof {
-        Roof { shape: RoofShape::Auto, rise_m: 0.0, ridge_dir: Vec2::new(0.0, 0.0), source: Source::Estimated, clay_tile: false, metal: false, seen: false, colour: None }
+        Roof { shape: RoofShape::Auto, rise_m: 0.0, ridge_dir: Vec2::new(0.0, 0.0), source: Source::Estimated, material: None, colour: None }
     }
 }
 
@@ -117,6 +126,13 @@ pub struct Way {
     pub parking_left: Option<area::ParkingKind>,
     pub parking_right: Option<area::ParkingKind>,
     pub width_measured: bool,
+    pub class: Option<area::StreetClass>,
+    pub speed_limit_kph: Option<u16>,
+    pub smoothness: Option<area::Smoothness>,
+    pub sidewalk_surface: Option<area::StreetSurface>,
+    pub handrail: Option<bool>,
+    pub steps: bool,
+    pub walk_tagged: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -131,7 +147,7 @@ pub const DEFAULT_WALK_M: f32 = 1.5;
 
 impl Way {
     pub fn new(points: Vec<Vec2>, width: f32) -> Way {
-        Way { points, width, verge_m: 0.0, walk_m: DEFAULT_WALK_M, walk_measured: false, walk_sides: WalkSides::Both, service: false, unlit: false, lit: false, unpaved: false, bridge: false, deck_elevation_m: None, foot_access: None, name: None, surface: None, oneway: None, lanes: None, center_marking: None, cycle_lane_sides: None, parking_left: None, parking_right: None, width_measured: false }
+        Way { points, width, verge_m: 0.0, walk_m: DEFAULT_WALK_M, walk_measured: false, walk_sides: WalkSides::Both, service: false, unlit: false, lit: false, unpaved: false, bridge: false, deck_elevation_m: None, foot_access: None, name: None, surface: None, oneway: None, lanes: None, center_marking: None, cycle_lane_sides: None, parking_left: None, parking_right: None, width_measured: false, class: None, speed_limit_kph: None, smoothness: None, sidewalk_surface: None, handrail: None, steps: false, walk_tagged: false }
     }
 }
 
@@ -150,9 +166,23 @@ pub enum AreaKind {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Watercourse {
+    pub lines: Vec<Vec<Vec2>>,
+    pub width: f32,
+    pub quads: Vec<Vec<Vec2>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Area {
     pub kind: AreaKind,
     pub polygon: Vec<Vec2>,
+    pub ground: Option<Box<area::Ground>>,
+}
+
+impl Area {
+    pub fn new(kind: AreaKind, polygon: Vec<Vec2>) -> Area {
+        Area { kind, polygon, ground: None }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -175,6 +205,8 @@ pub enum FenceMaterial {
     Stone,
     Hedge,
     Wall,
+    Retaining,
+    GuardRail,
     Unknown,
 }
 
@@ -294,6 +326,9 @@ pub struct Scene {
     pub alleys: Vec<Way>,
     pub railways: Vec<Way>,
     pub areas: Vec<Area>,
+    pub bare: Vec<area::Ground>,
+    pub covered: Vec<area::Ground>,
+    pub watercourses: Vec<Watercourse>,
     pub fences: Vec<Fence>,
     pub props: Vec<Prop>,
     pub observed_trees: Vec<area::Tree>,

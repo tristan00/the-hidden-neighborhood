@@ -1,0 +1,483 @@
+use crate::found::{BuildingFact, Found};
+use area::geom::{bbox, centroid, dist_seg, dist_to_boundary, line_length, point_in_polygon, signed_area};
+use area::{Barrier, BarrierKind, Building, Entrance, Fixture, FixtureKind, Ground, GroundKind, Kerb, Tree, Vec2, Watercourse};
+
+pub struct Cover {
+    n: usize,
+    cell: f32,
+    pub of: Vec<u16>,
+}
+
+impl Cover {
+    pub fn new(size: f32, cell: f32) -> Cover {
+        let n = (size / cell).ceil() as usize;
+        Cover { n, cell, of: vec![0; n * n] }
+    }
+
+    pub fn each(&self, outline: &[Vec2], holes: &[Vec<Vec2>], mut f: impl FnMut(usize)) {
+        if outline.len() < 3 {
+            return;
+        }
+        let (lo, hi) = bbox(outline);
+        let index = |v: f32| (v / self.cell).max(0.0) as usize;
+        for j in index(lo.y)..(index(hi.y) + 1).min(self.n) {
+            for i in index(lo.x)..(index(hi.x) + 1).min(self.n) {
+                let p = Vec2::new((i as f32 + 0.5) * self.cell, (j as f32 + 0.5) * self.cell);
+                if point_in_polygon(p, outline) && !holes.iter().any(|h| point_in_polygon(p, h)) {
+                    f(j * self.n + i);
+                }
+            }
+        }
+    }
+
+    pub fn stamp(&mut self, outline: &[Vec2], holes: &[Vec<Vec2>], mark: u16) {
+        let mut cells = Vec::new();
+        self.each(outline, holes, |c| cells.push(c));
+        for c in cells {
+            self.of[c] = mark;
+        }
+    }
+
+    pub fn at(&self, p: Vec2) -> u16 {
+        if p.x < 0.0 || p.y < 0.0 {
+            return 0;
+        }
+        let (i, j) = ((p.x / self.cell) as usize, (p.y / self.cell) as usize);
+        if i < self.n && j < self.n { self.of[j * self.n + i] } else { 0 }
+    }
+
+    pub fn share(&self, outline: &[Vec2], holes: &[Vec<Vec2>], hit: impl Fn(u16) -> bool) -> f32 {
+        let (mut all, mut n) = (0usize, 0usize);
+        self.each(outline, holes, |c| {
+            all += 1;
+            n += hit(self.of[c]) as usize;
+        });
+        if all == 0 { 0.0 } else { n as f32 / all as f32 }
+    }
+}
+
+pub fn is_use(k: GroundKind) -> bool {
+    matches!(k, GroundKind::Park | GroundKind::Pitch | GroundKind::Playground | GroundKind::Field | GroundKind::Garden | GroundKind::CarPark | GroundKind::Wood)
+}
+
+const WATER: u16 = GroundKind::Water as u16 + 1;
+
+fn cut_out(list: &mut [Ground]) {
+    for i in 0..list.len() {
+        let g = &list[i];
+        let m2 = signed_area(&g.outline).abs();
+        let holes: Vec<Vec<Vec2>> = list.iter().enumerate()
+            .filter(|(j, o)| *j != i && signed_area(&o.outline).abs() < 0.8 * m2)
+            .filter(|(_, o)| o.outline.iter().all(|p| point_in_polygon(*p, &g.outline) && !g.holes.iter().any(|h| point_in_polygon(*p, h))))
+            .map(|(_, o)| o.outline.clone())
+            .collect();
+        list[i].holes.extend(holes);
+    }
+}
+
+pub fn mean_width(g: &[Vec2]) -> f32 {
+    let perimeter: f32 = (0..g.len()).map(|i| (g[(i + 1) % g.len()].x - g[i].x).hypot(g[(i + 1) % g.len()].y - g[i].y)).sum();
+    2.0 * signed_area(g).abs() / perimeter.max(0.01)
+}
+
+pub fn ground(layers: &mut [Found], mapped: Vec<Ground>, seen: Vec<Ground>, size: f32) -> (Vec<Ground>, Cover) {
+    let mut cover = Cover::new(size, 0.5);
+    let mut uses: Vec<Ground> = Vec::new();
+    let mut out: Vec<Ground> = Vec::new();
+    let lists = layers.iter_mut().map(|l| std::mem::take(&mut l.ground)).chain([mapped]);
+    for list in lists {
+        let mut fresh = Vec::new();
+        for g in list {
+            if is_use(g.kind) {
+                let same = |o: &&Ground| o.kind == g.kind && overlap(&g.outline, &o.outline) > 0.6 && overlap(&o.outline, &g.outline) > 0.6;
+                match uses.iter_mut().find(|o| same(&&**o)) {
+                    Some(o) => {
+                        o.name = o.name.take().or(g.name);
+                        o.sport = o.sport.take().or(g.sport);
+                        o.surface = o.surface.or(g.surface);
+                        o.capacity = o.capacity.or(g.capacity);
+                    }
+                    None => uses.push(g),
+                }
+            } else if cover.share(&g.outline, &g.holes, |c| c > 0 && (g.kind != GroundKind::Water || c == WATER)) <= 0.5 {
+                fresh.push(g);
+            }
+        }
+        cut_out(&mut fresh);
+        for g in &fresh {
+            cover.stamp(&g.outline, &g.holes, g.kind as u16 + 1);
+        }
+        out.extend(fresh);
+    }
+    let mut pitches = Cover::new(size, 0.5);
+    for g in uses.iter().filter(|g| matches!(g.kind, GroundKind::Pitch | GroundKind::Playground | GroundKind::CarPark)) {
+        pitches.stamp(&g.outline, &g.holes, 1);
+    }
+    out.extend(seen.into_iter().filter(|g| {
+        let thin = g.kind == GroundKind::Paved && (mean_width(&g.outline) < 0.8 || signed_area(&g.outline).abs() < 6.0);
+        if g.kind == GroundKind::Water {
+            return cover.share(&g.outline, &g.holes, |c| c == WATER) <= 0.5;
+        }
+        !thin && cover.share(&g.outline, &g.holes, |c| c > 0) <= 0.35 && (g.kind != GroundKind::Paved || pitches.share(&g.outline, &g.holes, |c| c > 0) <= 0.35)
+    }));
+    uses.extend(out);
+    (uses, cover)
+}
+
+pub fn overlap(a: &[Vec2], b: &[Vec2]) -> f32 {
+    let (lo, hi) = bbox(a);
+    let (mut inside, mut shared) = (0, 0);
+    for y in 0..9 {
+        for x in 0..9 {
+            let p = Vec2::new(lo.x + (hi.x - lo.x) * (x as f32 + 0.5) / 9.0, lo.y + (hi.y - lo.y) * (y as f32 + 0.5) / 9.0);
+            if point_in_polygon(p, a) {
+                inside += 1;
+                shared += point_in_polygon(p, b) as usize;
+            }
+        }
+    }
+    if inside == 0 { 0.0 } else { shared as f32 / inside as f32 }
+}
+
+fn fill_tree(t: &mut Tree, o: &Tree) {
+    t.height_m = t.height_m.or(o.height_m);
+    t.crown_radius_m = t.crown_radius_m.or(o.crown_radius_m);
+    t.leaf_type = t.leaf_type.or(o.leaf_type);
+    t.leaf_cycle = t.leaf_cycle.or(o.leaf_cycle);
+    t.genus = t.genus.or(o.genus);
+    t.species = t.species.take().or_else(|| o.species.clone());
+    t.trunk_diameter_m = t.trunk_diameter_m.or(o.trunk_diameter_m);
+}
+
+pub fn trees(lists: Vec<Vec<Tree>>) -> Vec<Tree> {
+    let mut out: Vec<Tree> = Vec::new();
+    for list in lists {
+        let known = out.len();
+        let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
+        for (j, t) in list.iter().enumerate() {
+            for (i, o) in out.iter().enumerate() {
+                let d = (t.position.x - o.position.x).hypot(t.position.y - o.position.y);
+                if d < (0.7 * o.crown_radius_m.or(t.crown_radius_m).unwrap_or(3.0)).clamp(1.5, 4.5) {
+                    pairs.push((d, i, j));
+                }
+            }
+        }
+        pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (mut held, mut used) = (vec![false; known], vec![false; list.len()]);
+        for (_, i, j) in pairs {
+            if !held[i] && !used[j] {
+                held[i] = true;
+                used[j] = true;
+                fill_tree(&mut out[i], &list[j]);
+            }
+        }
+        for (j, t) in list.into_iter().enumerate() {
+            let crowded = out.iter().enumerate().any(|(i, o)| (t.position.x - o.position.x).hypot(t.position.y - o.position.y) < if i < known { (0.6 * o.crown_radius_m.unwrap_or(0.0)).clamp(1.2, 4.0) } else { 1.2 });
+            if !used[j] && !crowded {
+                out.push(t);
+            }
+        }
+    }
+    out
+}
+
+fn reach(k: FixtureKind) -> f32 {
+    use FixtureKind::*;
+    match k {
+        BusStop | TramStop => 8.0,
+        Crossing | UnmarkedCrossing => 5.0,
+        StreetLight | TrafficSignals | Shelter | TurningCircle | TrafficCalming => 4.0,
+        UtilityPole | Bench | CycleStand | Transformer | Cabinet | Gate => 2.0,
+        Manhole | Drain | TrafficSign | Bollard | KerbRamp => 0.8,
+        _ => 1.5,
+    }
+}
+
+fn alike(a: &Fixture, b: &Fixture) -> bool {
+    let crossings = |k| matches!(k, FixtureKind::Crossing | FixtureKind::UnmarkedCrossing);
+    let near = (a.position.x - b.position.x).hypot(a.position.y - b.position.y) < reach(a.kind);
+    near && (a.kind == b.kind && (a.kind != FixtureKind::TrafficSign || a.text == b.text) || crossings(a.kind) && crossings(b.kind))
+}
+
+pub fn fixtures(lists: Vec<Vec<Fixture>>) -> Vec<Fixture> {
+    let mut out: Vec<Fixture> = Vec::new();
+    for list in lists {
+        let known = out.len();
+        for f in list {
+            let pool = if matches!(f.kind, FixtureKind::Crossing | FixtureKind::UnmarkedCrossing) { out.len() } else { known };
+            match out[..pool].iter_mut().find(|o| alike(o, &f)) {
+                Some(o) => {
+                    if f.kind == FixtureKind::Crossing {
+                        o.kind = f.kind;
+                        o.crossing = o.crossing.filter(|c| c.markings.is_some()).or(f.crossing);
+                    }
+                    o.height_m = o.height_m.or(f.height_m);
+                    o.direction_deg = o.direction_deg.or(f.direction_deg);
+                    o.speed_limit_kph = o.speed_limit_kph.or(f.speed_limit_kph);
+                    o.model = o.model.take().or(f.model);
+                    o.text = o.text.take().or(f.text);
+                }
+                None => out.push(f),
+            }
+        }
+    }
+    out
+}
+
+fn along(p: Vec2, dir: (f32, f32), line: &[Vec2], tol: f32) -> bool {
+    line.windows(2).any(|w| {
+        let (dx, dy) = (w[1].x - w[0].x, w[1].y - w[0].y);
+        let l = dx.hypot(dy);
+        let t = (p.x - w[0].x) * dx + (p.y - w[0].y) * dy;
+        l > 0.05 && (dir.0 * dx + dir.1 * dy).abs() >= 0.93 * l && t > -0.3 * l && t < l * (l + 0.3) && dist_seg(p, w[0], w[1]) < tol
+    })
+}
+
+fn uncovered(line: &[Vec2], covered: impl Fn(Vec2, (f32, f32)) -> bool, least: f32) -> Vec<Vec<Vec2>> {
+    let mut runs: Vec<Vec<Vec2>> = Vec::new();
+    let mut cur: Vec<Vec2> = Vec::new();
+    for w in line.windows(2) {
+        let (dx, dy) = (w[1].x - w[0].x, w[1].y - w[0].y);
+        let l = dx.hypot(dy);
+        if l < 1e-3 {
+            continue;
+        }
+        let dir = (dx / l, dy / l);
+        let n = (l / 0.5).ceil() as usize;
+        let at = |t: f32| Vec2::new(w[0].x + dx * t, w[0].y + dy * t);
+        for k in 0..n {
+            if covered(at((k as f32 + 0.5) / n as f32), dir) {
+                if cur.len() > 1 {
+                    runs.push(std::mem::take(&mut cur));
+                }
+                cur.clear();
+                continue;
+            }
+            if cur.is_empty() {
+                cur.push(at(k as f32 / n as f32));
+            }
+            let end = at((k + 1) as f32 / n as f32);
+            if k > 0 && cur.len() > 1 {
+                *cur.last_mut().unwrap() = end;
+            } else {
+                cur.push(end);
+            }
+        }
+    }
+    if cur.len() > 1 {
+        runs.push(cur);
+    }
+    runs.retain(|r| line_length(r) >= least);
+    runs
+}
+
+pub fn barriers(lists: Vec<Vec<Barrier>>) -> Vec<Barrier> {
+    let last = lists.len().saturating_sub(1);
+    let mut out: Vec<Barrier> = Vec::new();
+    for (rank, mut list) in lists.into_iter().enumerate() {
+        list.sort_by(|a, b| line_length(&b.line).total_cmp(&line_length(&a.line)));
+        let known = out.len();
+        for b in list {
+            let hedge = b.kind == BarrierKind::Hedge;
+            let covers = |i: usize, o: &Barrier, p: Vec2, d: (f32, f32)| {
+                let tol = if i >= known { 0.6 } else if rank == last { 1.5 } else { 1.0 };
+                (rank == last && i < known || (o.kind == BarrierKind::Hedge) == hedge) && along(p, d, &o.line, tol)
+            };
+            let total = line_length(&b.line);
+            let runs = uncovered(&b.line, |p, d| out.iter().enumerate().any(|(i, o)| covers(i, o, p, d)), if total < 2.0 { 0.5 } else { 1.5 });
+            let left: f32 = runs.iter().map(|r| line_length(r)).sum();
+            if left < total - 0.5 {
+                for o in out.iter_mut() {
+                    let off: f32 = uncovered(&o.line, |p, d| along(p, d, &b.line, 1.5), 0.0).iter().map(|r| line_length(r)).sum();
+                    if off < 0.5 * line_length(&o.line) {
+                        o.height_m = o.height_m.or(b.height_m);
+                        o.material = o.material.or(b.material);
+                        o.form = o.form.or(b.form);
+                        o.colour = o.colour.or(b.colour);
+                    }
+                }
+            }
+            out.extend(runs.into_iter().map(|line| Barrier { line, ..b.clone() }));
+        }
+    }
+    out
+}
+
+pub fn kerbs(lists: Vec<Vec<Kerb>>) -> Vec<Kerb> {
+    let mut out: Vec<Kerb> = Vec::new();
+    for list in lists {
+        let known = out.len();
+        for k in list {
+            let runs = uncovered(&k.line, |p, d| out[..known].iter().any(|o| along(p, d, &o.line, 0.8)), 1.0);
+            out.extend(runs.into_iter().map(|line| Kerb { line, kind: k.kind }));
+        }
+    }
+    out
+}
+
+pub fn watercourses(lists: Vec<Vec<Watercourse>>) -> Vec<Watercourse> {
+    let mut out: Vec<Watercourse> = Vec::new();
+    for list in lists {
+        let known = out.len();
+        for w in list {
+            let runs = uncovered(&w.line, |p, d| out[..known].iter().any(|o| along(p, d, &o.line, 6.0)), 4.0);
+            out.extend(runs.into_iter().map(|line| Watercourse { line, ..w.clone() }));
+        }
+    }
+    out
+}
+
+fn building_of(buildings: &[Building], fact: &BuildingFact) -> Vec<usize> {
+    let c = centroid(&fact.at);
+    if fact.at.len() >= 3 {
+        return (0..buildings.len()).filter(|&i| {
+            let f = &buildings[i].footprint;
+            point_in_polygon(centroid(f), &fact.at) && overlap(f, &fact.at) > 0.5 || point_in_polygon(c, f) && overlap(&fact.at, f) > 0.5
+        }).collect();
+    }
+    let holder = (0..buildings.len()).find(|&i| point_in_polygon(c, &buildings[i].footprint));
+    let nearest = || {
+        (0..buildings.len())
+            .filter(|&i| !buildings[i].kind.is_outbuilding())
+            .map(|i| (dist_to_boundary(&buildings[i].footprint, c), i))
+            .filter(|(d, _)| *d < 8.0)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|p| p.1)
+    };
+    holder.or_else(nearest).into_iter().collect()
+}
+
+fn retype(b: &mut Building) {
+    use area::BuildingKind::*;
+    let m2 = signed_area(&b.footprint).abs();
+    if b.kind == House && b.storeys.is_some_and(|s| s >= 4.0) {
+        b.kind = Apartments;
+    } else if b.kind == Garage && m2 >= 25.0 && b.eaves_m.is_some_and(|e| e >= 4.5) {
+        b.kind = House;
+    }
+}
+
+pub fn buildings(buildings: &mut [Building], registered: &[bool], layers: &[Found]) {
+    for l in layers {
+        for fact in &l.buildings {
+            let matches = building_of(buildings, fact);
+            let point = fact.at.len() < 3;
+            for i in matches {
+                let b = &mut buildings[i];
+                if fact.part.is_some() {
+                    b.parts.extend(fact.part.clone());
+                    continue;
+                }
+                b.solar = b.solar.or(fact.solar);
+                if b.kind.is_outbuilding() || point && fact.units.is_some_and(|u| u > 1) && b.units.is_some() {
+                    continue;
+                }
+                if !registered[i] {
+                    b.storeys = fact.storeys.or(b.storeys);
+                }
+                b.frame = b.frame.or(fact.frame);
+                b.year_built = b.year_built.or(fact.year);
+                b.wall = b.wall.or(fact.wall);
+                b.roof.material = fact.roof.or(b.roof.material);
+                b.units = b.units.or(fact.units);
+                b.basement = b.basement.or(fact.basement);
+                b.purpose = b.purpose.take().or_else(|| fact.purpose.clone());
+            }
+        }
+        for e in &l.entrances {
+            let near = buildings.iter().enumerate().map(|(i, b)| (dist_to_boundary(&b.footprint, e.position), i)).filter(|(d, _)| *d < 1.5).min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, i)) = near {
+                add_entrance(&mut buildings[i].entrances, *e);
+            }
+        }
+    }
+    buildings.iter_mut().for_each(retype);
+}
+
+fn street_fact<'a>(line: &[Vec2], layers: &'a [Found]) -> Option<&'a crate::found::StreetFact> {
+    let share = |f: &crate::found::StreetFact| {
+        let off: f32 = uncovered(line, |p, d| along(p, d, &f.line, 6.0), 0.0).iter().map(|r| line_length(r)).sum();
+        1.0 - off / line_length(line).max(0.1)
+    };
+    layers.iter().flat_map(|l| &l.streets).map(|f| (share(f), f)).filter(|(s, _)| *s > 0.5).max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, f)| f)
+}
+
+pub fn widths(m: &mut crate::scene::Scene, layers: &[Found]) {
+    for w in m.roads.iter_mut().chain(&mut m.alleys).filter(|w| !w.width_measured) {
+        if let Some(width) = street_fact(&w.points, layers).and_then(|f| f.width_m) {
+            (w.width, w.width_measured) = (width, true);
+        }
+    }
+}
+
+pub fn streets(streets: &mut [area::Street], layers: &[Found]) {
+    for s in streets.iter_mut().filter(|s| matches!(s.kind, area::StreetKind::Road | area::StreetKind::Service | area::StreetKind::Alley)) {
+        if let Some(f) = street_fact(&s.line, layers) {
+            s.lanes = s.lanes.or(f.lanes);
+            s.speed_limit_kph = s.speed_limit_kph.or(f.speed_limit_kph);
+            s.name = s.name.take().or_else(|| f.name.clone());
+        }
+    }
+}
+
+fn add_entrance(list: &mut Vec<Entrance>, e: Entrance) {
+    match list.iter_mut().find(|o| (o.position.x - e.position.x).hypot(o.position.y - e.position.y) < 0.8) {
+        Some(o) => o.main |= e.main,
+        None => list.push(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(y: f32, x0: f32, x1: f32) -> Vec<Vec2> {
+        vec![Vec2::new(x0, y), Vec2::new(x1, y)]
+    }
+
+    fn fence(y: f32, x0: f32, x1: f32, height_m: Option<f32>) -> Barrier {
+        Barrier { kind: BarrierKind::Fence, line: line(y, x0, x1), height_m, material: None, form: None, colour: None, base: None }
+    }
+
+    fn square(x: f32, y: f32, s: f32) -> Vec<Vec2> {
+        vec![Vec2::new(x, y), Vec2::new(x + s, y), Vec2::new(x + s, y + s), Vec2::new(x, y + s)]
+    }
+
+    #[test]
+    fn a_parallel_copy_gives_its_height_and_only_its_uncovered_run_survives() {
+        let out = barriers(vec![vec![fence(10.0, 0.0, 20.0, None)], vec![fence(10.9, 0.0, 30.0, Some(1.8))]]);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].height_m, Some(1.8));
+        assert!((line_length(&out[1].line) - 10.0).abs() < 1.0 && out[1].line[0].x > 19.0);
+    }
+
+    #[test]
+    fn the_registered_tree_keeps_its_place_and_takes_measured_dimensions() {
+        let mut recorded = Tree::at(Vec2::new(10.0, 10.0));
+        recorded.genus = Some(area::TreeGenus::Acer);
+        let mut seen = Tree::at(Vec2::new(11.5, 10.0));
+        (seen.height_m, seen.crown_radius_m) = (Some(9.0), Some(3.0));
+        let mut other = Tree::at(Vec2::new(16.0, 10.0));
+        other.height_m = Some(6.0);
+        let out = trees(vec![vec![recorded], vec![seen, other]]);
+        assert_eq!(out.len(), 2);
+        assert_eq!((out[0].position.x, out[0].height_m, out[0].genus), (10.0, Some(9.0), Some(area::TreeGenus::Acer)));
+    }
+
+    #[test]
+    fn registered_ground_drops_the_photo_paving_over_it() {
+        let mut layer = Found { ground: vec![Ground::new(GroundKind::Grass, square(0.0, 0.0, 20.0))], ..Default::default() };
+        let seen = vec![Ground::new(GroundKind::Paved, square(5.0, 5.0, 10.0)), Ground::new(GroundKind::Paved, square(30.0, 30.0, 10.0))];
+        let (out, _) = ground(std::slice::from_mut(&mut layer), Vec::new(), seen, 60.0);
+        assert_eq!(out.iter().map(|g| g.kind).collect::<Vec<_>>(), vec![GroundKind::Grass, GroundKind::Paved]);
+        assert_eq!(out[1].outline[0].x, 30.0);
+    }
+
+    #[test]
+    fn a_marked_crossing_replaces_its_unmarked_copy() {
+        let mut marked = Fixture::at(FixtureKind::Crossing, Vec2::new(10.0, 10.0));
+        marked.crossing = Some(area::Crossing { markings: Some(area::CrossingMarkings::Zebra), ..Default::default() });
+        let out = fixtures(vec![vec![Fixture::at(FixtureKind::UnmarkedCrossing, Vec2::new(12.0, 10.0)), marked, Fixture::at(FixtureKind::Bench, Vec2::new(12.0, 10.0)), Fixture::at(FixtureKind::Bench, Vec2::new(13.0, 10.0))]]);
+        assert_eq!(out.iter().map(|f| f.kind).collect::<Vec<_>>(), vec![FixtureKind::Crossing, FixtureKind::Bench, FixtureKind::Bench]);
+    }
+}

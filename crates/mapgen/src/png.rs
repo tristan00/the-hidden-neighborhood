@@ -151,10 +151,8 @@ fn plan(m: &MapData) -> Canvas {
     let poly = |pts: &[Vec2]| -> Vec<(f64, f64)> {
         pts.iter().map(|p| (p.x as f64 * SCALE, (m.height as f64 - p.y as f64) * SCALE)).collect()
     };
-    for kind in [AreaKind::Field, AreaKind::Wood, AreaKind::Paved, AreaKind::Park, AreaKind::Yard, AreaKind::Water] {
-        for a in m.areas.iter().filter(|a| a.kind == kind) {
-            c.fill_poly(&poly(&a.polygon), match kind { AreaKind::Park | AreaKind::Field | AreaKind::Wood => 1, AreaKind::Yard => 2, AreaKind::Water => 3, AreaKind::Paved => 4 });
-        }
+    for a in &m.areas {
+        c.fill_poly(&poly(&a.polygon), match a.kind { AreaKind::Yard => 2, AreaKind::Water => 3, k if k.carriage() || k.lot() => 4, AreaKind::Footway => 6, _ => 1 });
     }
     for wy in &m.railways {
         c.line(&wy.points, wy.width, 7);
@@ -167,6 +165,7 @@ fn plan(m: &MapData) -> Canvas {
     }
     for wy in &m.roads {
         c.line(&wy.points, wy.width, 4);
+        for (p, r) in [(wy.points[0], wy.turn_start_m), (wy.points[wy.points.len() - 1], wy.turn_end_m)] { c.disc(p, r as f64, 4); }
     }
     let yard_colour = |k: YardKind| match k {
         YardKind::Pool => 26,

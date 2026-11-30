@@ -40,7 +40,7 @@ pub use crate::command::Command;
 pub use crate::event::{Event, EventKind};
 pub use crate::log::{ActionLog, LogError, Recorder};
 pub use crate::survival::Rules;
-pub use sim::{Body, EntityId, Gait, Hasher, Knack, Movers, Rng, SimConfig, SimError, StateHash, World, DT, MOTION_SUBSTEPS, TICKS_PER_SECOND};
+pub use sim::{Body, EntityId, Gait, Hasher, Knack, Movers, Rng, SimConfig, SimError, StateHash, Stride, World, DT, MOTION_SUBSTEPS, TICKS_PER_SECOND};
 
 use crate::awareness::step_awareness;
 use crate::calls::{step_calls, CallKind};
@@ -88,6 +88,13 @@ pub struct Modules {
     pub awareness: awareness::AwarenessState,
     pub combat: combat::CombatState,
     pub indoors: indoors::IndoorsState,
+}
+
+impl Modules {
+    fn paced(&self, s: Stride, rules: &Rules) -> Stride {
+        let load = self.squads.me.load_speed(squad::def_of(rules.species).carry_kg);
+        Stride { gait: self.survival.effective_gait(s.gait, rules), ..s.scaled(self.survival.speed_factor(rules) * load) }
+    }
 }
 
 #[derive(Clone)]
@@ -302,6 +309,10 @@ impl Play {
         m.squads.check_post(&w.shared, domain, place(x_dm, y_dm), &options)
     }
 
+    pub fn stride(&self, s: Stride) -> sim::motion::Input {
+        self.modules.paced(s, &self.rules).scaled(1.0).input(true)
+    }
+
     pub fn step(&mut self, commands: &[Command]) -> Result<u64, SimError> {
         if self.is_over() {
             return Err(SimError::RunOver);
@@ -324,15 +335,9 @@ impl Play {
             let at = shared.bodies[&player].pos;
             if let Some(g) = o.gait {
                 let g = m.survival.effective_gait(g, rules);
-                let factor = m.survival.speed_factor(rules) * m.squads.me.load_speed(carry_kg);
                 for c in o.low.iter_mut() {
-                    if let sim::Command::Move { x, y, gait } = c {
-                        let (fx, fy) = (*x as f32, *y as f32);
-                        let len = fx.hypot(fy).max(1.0);
-                        let k = factor * (AXIS_F / len).min(1.0);
-                        *x = (fx * k).round() as i16;
-                        *y = (fy * k).round() as i16;
-                        *gait = g;
+                    if let sim::Command::Steer { strides, .. } = c {
+                        *strides = strides.map(|s| m.paced(s, rules));
                     }
                 }
                 o.gait = Some(g);
@@ -480,8 +485,8 @@ impl Play {
         for c in commands {
             self.check(c)?;
             if let Some(low) = c.to_sim() {
-                if let sim::Command::Move { gait, .. } = low {
-                    o.gait = Some(gait);
+                if let sim::Command::Steer { strides, manual } = low {
+                    o.gait = strides.iter().find(|s| s.moves() || !manual).map(|s| s.gait);
                 }
                 o.low.push(low);
             } else if *c == Command::Interact {
@@ -499,8 +504,6 @@ impl Play {
         Ok(o)
     }
 }
-
-const AXIS_F: f32 = sim::AXIS_MAX as f32;
 
 fn place(x_dm: i32, y_dm: i32) -> sim::map::Vec2 {
     sim::map::Vec2::new(x_dm as f32 / 10.0, y_dm as f32 / 10.0)

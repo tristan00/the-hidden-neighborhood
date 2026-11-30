@@ -7,23 +7,35 @@ use crate::osm::LatLon;
 use std::path::Path;
 
 pub struct State {
-    pub covers: (f64, f64, f64, f64),
+    pub covers: fn(f64, f64) -> bool,
     pub alkis_wfs: &'static str,
     pub lidar_tile: Option<fn(u32, u32) -> String>,
     pub utm_zone: u32,
-    pub dop_info: Option<(&'static str, &'static str)>,
+    pub dop_info: Option<(&'static str, &'static str, &'static str)>,
+    pub title: &'static str,
 }
 
-pub const STATES: &[State] = &[State {
-    covers: (50.32, 5.86, 52.53, 9.46),
-    alkis_wfs: "https://www.wfs.nrw.de/geobasis/wfs_nw_alkis_vereinfacht",
-    lidar_tile: Some(|e, n| format!("https://www.opengeodata.nrw.de/produkte/geobasis/hm/3dm_l_las/3dm_l_las/3dm_32_{e}_{n}_1_nw.laz")),
-    utm_zone: 32,
-    dop_info: Some(("https://www.wms.nrw.de/geobasis/wms_nw_dop", "nw_dop_utm_info")),
-}];
+pub const STATES: &[State] = &[
+    State {
+        covers: |lat, lon| (50.32..=52.53).contains(&lat) && (5.86..=9.46).contains(&lon),
+        alkis_wfs: "https://www.wfs.nrw.de/geobasis/wfs_nw_alkis_vereinfacht",
+        lidar_tile: Some(|e, n| format!("https://www.opengeodata.nrw.de/produkte/geobasis/hm/3dm_l_las/3dm_l_las/3dm_32_{e}_{n}_1_nw.laz")),
+        utm_zone: 32,
+        dop_info: Some(("https://www.wms.nrw.de/geobasis/wms_nw_dop", "nw_dop_utm_info", "Bildflugdatum")),
+        title: "ALKIS, Geobasis NRW (dl-de/zero-2-0)",
+    },
+    State {
+        covers: crate::regional::in_saxony,
+        alkis_wfs: "https://geodienste.sachsen.de/aaa/public_alkis/vereinf/wfs",
+        lidar_tile: None,
+        utm_zone: 33,
+        dop_info: None,
+        title: "ALKIS, Landesamt fuer Geobasisinformation Sachsen (dl-de/by-2-0)",
+    },
+];
 
 pub fn state_at(lat: f64, lon: f64) -> Option<&'static State> {
-    STATES.iter().find(|s| s.covers.0 <= lat && lat <= s.covers.2 && s.covers.1 <= lon && lon <= s.covers.3)
+    STATES.iter().find(|s| (s.covers)(lat, lon))
 }
 
 pub fn utm(lat: f64, lon: f64, zone: u32) -> (f64, f64) {
@@ -62,9 +74,6 @@ fn asprs(c: u8) -> Option<u8> {
 
 pub fn fetch_full(state: &State, bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &Path) -> Result<Cloud, String> {
     let tile_url = state.lidar_tile.ok_or("no open point cloud in this state yet")?;
-    if state.utm_zone != 32 {
-        return Err("only UTM zone 32 is read".into());
-    }
     let aff = Affine::with(proj, utm32);
     let b = lidar::BUFFER_M;
     let (x0, y0, x1, y1) = (-b, -b, proj.size + b, proj.size + b);
@@ -128,7 +137,7 @@ pub fn fetch_cached(state: &State, bbox: (f64, f64, f64, f64), proj: &Projection
 }
 
 pub fn photo_date(state: &State, lat: f64, lon: f64, cache_dir: &Path) -> Result<String, String> {
-    let (url, layer) = state.dop_info.ok_or("no orthophoto info layer")?;
+    let (url, layer, field) = state.dop_info.ok_or("no orthophoto info layer")?;
     let path = cache_dir.join(format!("de_dop_date_{lat:.3}_{lon:.3}.txt"));
     let q = format!(
         "{url}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS={layer}&QUERY_LAYERS={layer}&STYLES=&CRS=EPSG:4326&BBOX={:.6},{:.6},{:.6},{:.6}&WIDTH=101&HEIGHT=101&I=50&J=50&INFO_FORMAT=text/plain",
@@ -139,7 +148,7 @@ pub fn photo_date(state: &State, lat: f64, lon: f64, cache_dir: &Path) -> Result
     );
     let b = net::cached(&path, || net::get_retry(&q, 60, 3))?;
     let text = String::from_utf8_lossy(&b);
-    let d = text.lines().find_map(|l| l.split_once("Bildflugdatum").map(|(_, r)| r.trim_matches(|c: char| c == ' ' || c == '=' || c == '\'').to_string())).ok_or("no flight date in the tile info")?;
+    let d = text.lines().find_map(|l| l.split_once(field).map(|(_, r)| r.trim_matches(|c: char| c == ' ' || c == '=' || c == '\'').to_string())).ok_or("no flight date in the tile info")?;
     let p: Vec<&str> = d.split('.').collect();
     match p.as_slice() {
         [dd, mm, yy] => Ok(format!("{yy}-{mm}-{dd}")),
@@ -162,6 +171,7 @@ impl Feature {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Registers {
+    pub title: &'static str,
     pub parcels: Vec<Feature>,
     pub buildings: Vec<Feature>,
     pub land_use: Vec<Feature>,
@@ -219,11 +229,16 @@ pub fn parse_gml(text: &str) -> Vec<Feature> {
     out
 }
 
-fn layer(state: &State, name: &str, (s, w, n, e): (f64, f64, f64, f64), cache_dir: &Path) -> Result<Vec<Feature>, String> {
-    let path = cache_dir.join(format!("de_alkis_{name}_{s:.5}_{w:.5}_{n:.5}_{e:.5}.gml"));
+fn layer(state: &State, name: &str, proj: &Projection, cache_dir: &Path) -> Result<Vec<Feature>, String> {
+    let grid: fn(f64, f64) -> (f64, f64) = if state.utm_zone == 32 { utm32 } else { |lat, lon| utm(lat, lon, 33) };
+    let affine = Affine::with(proj, grid);
+    let (a, z) = (affine.to_l93(0.0, 0.0), affine.to_l93(proj.size, proj.size));
+    let (s, w, n, e) = proj.bbox();
+    let path = cache_dir.join(format!("de_alkis{}_{name}_{s:.5}_{w:.5}_{n:.5}_{e:.5}.gml", state.utm_zone));
+    let crs = format!("urn:ogc:def:crs:EPSG::258{}", state.utm_zone);
     let url = format!(
-        "{}?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=ave:{name}&SRSNAME=urn:ogc:def:crs:EPSG::4326&BBOX={s:.6},{w:.6},{n:.6},{e:.6},urn:ogc:def:crs:EPSG::4326&COUNT=5000",
-        state.alkis_wfs
+        "{}?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=ave:{name}&SRSNAME={crs}&BBOX={:.1},{:.1},{:.1},{:.1},{crs}&COUNT=5000",
+        state.alkis_wfs, a.0 - 5.0, a.1 - 5.0, z.0 + 5.0, z.1 + 5.0
     );
     let b = net::cached(&path, || {
         let b = net::get_retry(&url, 120, 3)?;
@@ -232,11 +247,16 @@ fn layer(state: &State, name: &str, (s, w, n, e): (f64, f64, f64, f64), cache_di
         }
         Ok(b)
     })?;
-    Ok(parse_gml(&String::from_utf8_lossy(&b)))
+    let mut features = parse_gml(&String::from_utf8_lossy(&b));
+    for p in features.iter_mut().flat_map(|f| &mut f.ring) {
+        let (x, y) = affine.to_map(p.0, p.1);
+        *p = proj.unproject(x, y);
+    }
+    Ok(features)
 }
 
-pub fn fetch_registers(state: &State, bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<Registers, String> {
-    Ok(Registers { parcels: layer(state, "Flurstueck", bbox, cache_dir)?, buildings: layer(state, "GebaeudeBauwerk", bbox, cache_dir)?, land_use: layer(state, "Nutzung", bbox, cache_dir)? })
+pub fn fetch_registers(state: &State, proj: &Projection, cache_dir: &Path) -> Result<Registers, String> {
+    Ok(Registers { title: state.title, parcels: layer(state, "Flurstueck", proj, cache_dir)?, buildings: layer(state, "GebaeudeBauwerk", proj, cache_dir)?, land_use: layer(state, "Nutzung", proj, cache_dir)? })
 }
 
 pub fn osm_class(funktion: &str, area_m2: f64) -> Option<&'static str> {
@@ -324,7 +344,7 @@ pub fn apply_to_osm(osm: &mut crate::osm::Osm, r: &Registers) {
         let Some(b) = r.buildings.iter().find(|b| inside(c, &b.ring)) else { continue };
         let Some(want) = osm_class(b.field("funktion"), ring_area_m2(&b.ring)) else { continue };
         let fits = match want {
-            "house" => matches!(tag.as_str(), "house" | "detached" | "semidetached_house" | "terrace"),
+            "house" => matches!(tag.as_str(), "house" | "detached" | "semidetached_house" | "terrace" | "apartments" | "residential"),
             "apartments" => matches!(tag.as_str(), "apartments" | "residential"),
             "residential" => matches!(tag.as_str(), "residential" | "apartments" | "house"),
             w2 => tag == w2,
@@ -372,6 +392,6 @@ pub fn parcels(r: &Registers) -> Vec<crate::parcels::Parcel> {
     let homes: Vec<LatLon> = r.buildings.iter().filter(|b| matches!(osm_class(b.field("funktion"), ring_area_m2(&b.ring)), Some("house" | "apartments" | "residential"))).map(|b| centroid(&b.ring)).collect();
     r.parcels
         .iter()
-        .map(|p| crate::parcels::Parcel { ring: p.ring.clone(), storeys: None, year_built: None, residential: homes.iter().any(|h| inside(*h, &p.ring)), surveyed: true, source: "ALKIS vereinfacht (Geobasis NRW)".into() })
+        .map(|p| crate::parcels::Parcel { ring: p.ring.clone(), storeys: None, year_built: None, residential: homes.iter().any(|h| inside(*h, &p.ring)), surveyed: true, source: r.title.into() })
         .collect()
 }

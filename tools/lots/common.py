@@ -1,8 +1,6 @@
-
 import hashlib
 import math
 import os
-import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,53 +8,26 @@ from pathlib import Path
 import requests
 
 DATA = Path(os.environ.get("LOCALAPPDATA", ".")) / "urban_life" / "lots"
+PROPERTY = DATA.parent / "property"
 RES = 0.5
-SIZE = 3000
-CHUNK = 1000
-PX = int(SIZE / RES)
-CPX = int(CHUNK / RES)
-
-UA = {"User-Agent": "urban-life-lots-experiment/0.1 (research prototype)"}
-
-AREAS = [
-    ("nl", "amersfoort", 52.1700, 5.4100, "train"),
-    ("nl", "almere_buiten", 52.3900, 5.2650, "train"),
-    ("nl", "eindhoven_woensel", 51.4700, 5.4700, "train"),
-    ("nl", "zwolle_stadshagen", 52.5300, 6.0600, "train"),
-    ("nl", "apeldoorn", 52.1950, 6.0000, "val"),
-    ("nl", "breda", 51.6100, 4.7600, "test"),
-    ("fr", "colomiers", 43.6100, 1.3300, "train"),
-    ("fr", "reze", 47.1850, -1.5500, "train"),
-    ("fr", "merignac", 44.8350, -0.6600, "train"),
-    ("fr", "villeneuve_dascq", 50.6300, 3.1600, "train"),
-    ("fr", "olivet", 47.8650, 1.9000, "val"),
-    ("fr", "cesson_sevigne", 48.1200, -1.6000, "test"),
-    ("us", "framingham", 42.3000, -71.4400, "train"),
-    ("us", "brockton", 42.0800, -71.0300, "train"),
-    ("us", "quincy", 42.2600, -71.0100, "train"),
-    ("us", "chicopee", 42.1600, -72.5900, "train"),
-    ("us", "chelmsford", 42.6000, -71.3500, "val"),
-    ("us", "shrewsbury", 42.2900, -71.7100, "test"),
-    ("au", "blacktown", -33.7700, 150.9100, "train"),
-    ("au", "penrith", -33.7600, 150.6900, "train"),
-    ("au", "hornsby", -33.7050, 151.0950, "train"),
-    ("au", "miranda", -34.0350, 151.1000, "train"),
-    ("au", "lambton", -32.9150, 151.7050, "val"),
-    ("au", "figtree", -34.4350, 150.8600, "test"),
-]
+GAP_S = 1.05
+KY = 6371008.8 * math.pi / 180
 
 
 @dataclass
 class Area:
-    region: str
-    name: str
+    id: str
     lat: float
     lon: float
+    size: int
     split: str
+    parcels: str
+    photo: str
+    elev: str
 
     @property
-    def id(self):
-        return f"{self.region}_{self.name}"
+    def px(self):
+        return int(self.size / RES)
 
     @property
     def dir(self) -> Path:
@@ -65,86 +36,81 @@ class Area:
         return d
 
     @property
-    def ky(self):
-        return 111_132.0
+    def place(self) -> Path:
+        return PROPERTY / "places" / self.id
 
     @property
     def kx(self):
-        return 111_320.0 * math.cos(math.radians(self.lat))
+        return KY * math.cos(math.radians(self.lat))
+
+    @property
+    def old(self):
+        return self.size == 3000 or self.photo == "property"
 
     def ll(self, x, y):
-        return self.lat + (y - SIZE / 2) / self.ky, self.lon + (x - SIZE / 2) / self.kx
+        return self.lat + (y - self.size / 2) / KY, self.lon + (x - self.size / 2) / self.kx
 
     def to_local(self, lon, lat):
-        return (lon - self.lon) * self.kx + SIZE / 2, (lat - self.lat) * self.ky + SIZE / 2
+        return (lon - self.lon) * self.kx + self.size / 2, (lat - self.lat) * KY + self.size / 2
 
-    def bbox(self, x0=0, y0=0, x1=SIZE, y1=SIZE):
+    def bbox(self, x0=0, y0=0, x1=None, y1=None):
         s, w = self.ll(x0, y0)
-        n, e = self.ll(x1, y1)
+        n, e = self.ll(self.size if x1 is None else x1, self.size if y1 is None else y1)
         return s, w, n, e
 
-    def chunks(self):
-        k = SIZE // CHUNK
+    def chunks(self, size=1000):
+        k = self.size // size
         for r in range(k):
             for c in range(k):
-                y1 = SIZE - r * CHUNK
-                yield c, r, self.bbox(c * CHUNK, y1 - CHUNK, (c + 1) * CHUNK, y1)
+                y1 = self.size - r * size
+                yield c, r, self.bbox(c * size, y1 - size, (c + 1) * size, y1)
 
 
-def areas(split=None, region=None):
-    out = [Area(*a) for a in AREAS]
-    return [a for a in out if (split is None or a.split == split) and (region is None or a.region == region)]
+def areas(split=None, only=None):
+    out = []
+    for line in (Path(__file__).parent / "areas.txt").read_text().split("\n"):
+        f = line.split()
+        if f:
+            out.append(Area(f[0], float(f[1]), float(f[2]), int(f[3]), *f[4:]))
+    return [a for a in out if (split is None or a.split in split.split(",")) and (only is None or a.id in only.split(","))]
 
 
-def to_px(x, y):
-    return x / RES, (SIZE - y) / RES
+_last = [0.0]
+_session = requests.Session()
+_session.headers.update({"User-Agent": "Mozilla/5.0"})
 
 
-_tls = threading.local()
-
-
-def _ok(check, b):
-    if check is None:
-        return True
-    try:
-        check(b)
-        return True
-    except Exception:
-        return False
-
-
-def get(url, params=None, timeout=120, tries=3, check=None):
-    key = hashlib.sha1((url + "|" + repr(sorted((params or {}).items()))).encode()).hexdigest()
+def get(url, params=None, timeout=180, tries=3, check=None, data=None, headers=None):
+    tag = url + "|" + repr(sorted((params or {}).items())) + (repr(data) + repr(headers) if data or headers else "")
+    key = hashlib.sha1(tag.encode()).hexdigest()
     path = DATA / "cache" / key[:2] / key
     if path.exists():
-        b = path.read_bytes()
-        if _ok(check, b):
-            return b
-        path.unlink()
-    s = getattr(_tls, "s", None)
-    if s is None:
-        s = _tls.s = requests.Session()
-        s.headers.update(UA)
+        return path.read_bytes()
     last = None
     for i in range(tries):
+        wait = _last[0] + GAP_S * (1 + 6 * i) - time.time()
+        if wait > 0:
+            time.sleep(wait)
         try:
-            r = s.get(url, params=params, timeout=(15, timeout))
-            if r.status_code in (400, 429, 500, 502, 503, 504) and i < tries - 1:
-                last = f"HTTP {r.status_code}"
-                time.sleep(2 + 3 * i)
-                continue
+            r = _session.request("POST" if data else "GET", url, params=params, data=data, headers=headers, timeout=(15, timeout))
+            _last[0] = time.time()
+            if r.status_code in (403, 406, 429):
+                raise SystemExit(f"{url[:80]} answered {r.status_code}: stop and ask the publisher")
             if r.status_code >= 400:
-                raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
-            if not _ok(check, r.content):
-                last = f"bad answer: {r.content[:80]!r}"
-                time.sleep(2 + 3 * i)
+                last = f"HTTP {r.status_code}: {r.text[:120]}"
                 continue
+            if check is not None:
+                try:
+                    check(r.content)
+                except Exception as e:
+                    last = f"bad answer ({type(e).__name__}): {r.content[:100]!r}"
+                    continue
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp = path.with_suffix(f".{os.getpid()}.tmp")
             tmp.write_bytes(r.content)
             os.replace(tmp, path)
             return r.content
         except requests.RequestException as e:
+            _last[0] = time.time()
             last = type(e).__name__
-            time.sleep(2 + 3 * i)
     raise RuntimeError(f"{url[:80]}: {last}")

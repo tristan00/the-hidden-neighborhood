@@ -77,7 +77,7 @@ impl Plugin for ReachViewPlugin {
     fn build(&self, app: &mut App) {
         let on = app.world().resource::<crate::Settings>().reach;
         app.insert_resource(ReachState { on, ..default() })
-            .add_systems(Update, (reach_keys, update_layer, update_ledger).chain().after(crate::sandbox::drive_player));
+            .add_systems(Update, (reach_keys.run_if(crate::devlevel::not_playing), update_layer, update_ledger).chain().after(crate::sandbox::drive_player));
     }
 }
 

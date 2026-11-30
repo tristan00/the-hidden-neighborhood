@@ -1,8 +1,9 @@
 
 use super::judge::{judge, Grip, LinkKind};
 use super::traits::Traits;
-use super::world::{point_in_polygon, World3D};
-use crate::map::{pitched_roof, AreaKind, BuildingKind, MapData, OpeningKind, Vec2};
+use super::shape::Shape;
+use super::world::{point_in_polygon, Layer, World3D, WALL_SKIN_M};
+use crate::map::{pitched_roof, AreaKind, Building, BuildingKind, Form, MapData, Opening, OpeningKind, Owner, Solid, Vec2, NEVER};
 use std::collections::VecDeque;
 
 pub const CELL_M: f32 = 0.5;
@@ -198,6 +199,8 @@ impl GroundReach<'_> {
     }
 }
 
+const LEAF_OFF_M: f32 = 0.2;
+
 pub struct Paths {
     w: usize,
     h: usize,
@@ -208,18 +211,20 @@ pub struct Paths {
 }
 
 impl Paths {
-    pub fn build(world: &World3D, t: &Traits) -> Paths {
+    pub fn build(world: &World3D, t: &Traits, shape: &Shape, fixed: &Layer) -> Paths {
         let grid = Grid::build(world);
         let map = world.map();
         let climbs = climbable_fences(world, t);
+        let slack = |o: &Opening| if o.s1 - o.s0 >= 2.0 * shape.r + CELL_M { -shape.r } else { OPENING_SLACK_M };
         let walks = |fi: usize, s: f32| {
             world.see_through_fits(t, &map.fences[fi])
-                || map.openings.iter().any(|o| o.fence == fi as u32 && o.s0 - OPENING_SLACK_M <= s && s <= o.s1 + OPENING_SLACK_M && (o.kind == OpeningKind::Gap || world.opening_passable(t, o)))
+                || map.openings.iter().any(|o| o.fence == fi as u32 && o.s0 - slack(o) <= s && s <= o.s1 + slack(o) && (o.kind == OpeningKind::Gap || world.opening_passable(t, o)))
         };
         let (w, h) = (grid.w, grid.h);
         let (mut shut, mut over) = (vec![false; w * h * 2], vec![0.0f32; w * h * 2]);
-        for &(key, fi, _) in grid.cuts.iter().filter(|c| !walks(c.1 as usize, c.2)) {
-            shut[key as usize] |= !climbs[fi as usize];
+        let long: Vec<f32> = map.fences.iter().map(|f| f.points.windows(2).map(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y)).sum()).collect();
+        for &(key, fi, s) in grid.cuts.iter().filter(|c| !walks(c.1 as usize, c.2)) {
+            shut[key as usize] |= !climbs[fi as usize] || s.min(long[fi as usize] - s) < shape.front;
             over[key as usize] = over[key as usize].max(map.fences[fi as usize].height);
         }
         let mut free = grid.free;
@@ -231,6 +236,26 @@ impl Paths {
                 free[y * w + x] &= ((x as f32 + 0.5) * CELL_M - p.x).hypot((y as f32 + 0.5) * CELL_M - p.y) > r;
             }
         }
+        let mut close = |s: &Solid| {
+            let (lo, hi) = s.form.bounds();
+            let cells = |a: f32, b: f32, n: usize| ((a - shape.r - WALL_SKIN_M) / CELL_M).max(0.0) as usize..=(((b + shape.r + WALL_SKIN_M) / CELL_M).max(0.0) as usize).min(n - 1);
+            for (x, y) in cells(lo.y, hi.y, h).flat_map(|y| cells(lo.x, hi.x, w).map(move |x| (x, y))) {
+                let c = Vec2::new((x as f32 + 0.5) * CELL_M, (y as f32 + 0.5) * CELL_M);
+                let (bottom, top) = s.span(map, c);
+                let ground = map.ground_height(c);
+                free[y * w + x] &= top <= ground + t.step_up_m() || bottom >= ground + shape.height || s.form.gap(c, c).d >= shape.r + WALL_SKIN_M;
+            }
+        };
+        let wall = |b: &Building| Solid { owner: Owner::Building(0), form: Form::Poly(b.footprint.clone()), lo: -NEVER, hi: NEVER, draped: false, stand_cm: 0.0, pass_cm: 0.0, roof: None };
+        map.buildings.iter().map(wall).for_each(|s| close(&s));
+        let on_line = |s: &&Solid| {
+            let Owner::Fence(fi) = s.owner else { return false };
+            let (lo, hi) = s.form.bounds();
+            let c = Vec2::new((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5);
+            map.fences[fi as usize].points.windows(2).any(|w| crate::map::dist_seg(c, w[0], w[1]) < LEAF_OFF_M)
+        };
+        map.solids().iter().filter(|s| !on_line(s)).for_each(&mut close);
+        fixed.solids.iter().for_each(&mut close);
         let solid = |x: i64, y: i64| x < 0 || y < 0 || x >= w as i64 || y >= h as i64 || !free[y as usize * w + x as usize];
         let tight = (0..w * h).map(|i| [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dy)| solid((i % w) as i64 + dx, (i / w) as i64 + dy))).collect();
         Paths { w, h, free, tight, shut, over }

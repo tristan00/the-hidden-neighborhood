@@ -1,64 +1,65 @@
-
 #![allow(deprecated)]
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::mpsc::{channel, Receiver};
-use std::sync::{Mutex};
+use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use area::store::Key as Square;
+use area_describer::gather::Status;
+use area_describer::geocode::{self, Hit};
+use area_describer::tiles::{self, View};
 use bevy::app::AppExit;
 use bevy::asset::RenderAssetUsages;
+use bevy::clipboard::Clipboard;
 use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::ui::RelativeCursorPosition;
-use area_describer::geocode::{self, Hit};
-use place::{PlaceSpec, RunNote};
-use area_describer::tiles::{self, View};
+use mechanics::game::{Game, GameSpec};
+use place::PlaceSpec;
+use sim::progress::Phase;
 use sim::species::{Species, SpeciesDef};
 
 use crate::models::species_db;
+use crate::ui::settings::{SettingsPlugin, SettingsUi};
 use crate::ui::style::*;
+use crate::ui::widgets::*;
 use crate::Settings;
 
 const NIGHT: Color = Color::srgb(0.045, 0.055, 0.095);
-const BTN: Color = Color::srgba(0.22, 0.17, 0.12, 0.92);
-const BTN_HOVER: Color = Color::srgba(0.34, 0.25, 0.15, 0.96);
-const BTN_OFF: Color = Color::srgba(0.14, 0.12, 0.10, 0.7);
-const AMBER: Color = Color::srgb(0.85, 0.62, 0.30);
-const AMBER_HOVER: Color = Color::srgb(0.95, 0.72, 0.38);
-const DARK_INK: Color = Color::srgb(0.12, 0.08, 0.05);
-const FIELD_BG: Color = Color::srgba(0.07, 0.06, 0.05, 0.9);
-const GOOD: Color = Color::srgb(0.55, 0.78, 0.66);
-const PREVIEW_PX: usize = 400;
-const MAP_PX: f32 = 520.0;
-const BOX_M: f64 = crate::sandbox::DEFAULT_MAP_SIZE_M as f64;
+const PIN: Color = Color::srgb(0.80, 0.16, 0.16);
+const PIN_PX: f32 = 16.0;
+const MAP_PX: f32 = 700.0;
+const SIDE_PX: f32 = 460.0;
+const FIELD_CHARS: usize = 34;
+const MAX_SEARCH: usize = 120;
+const PAGE_SAVES: usize = 8;
+const SOURCE_ROWS: usize = 18;
+const SOURCE_PX: f32 = 372.0;
+const STEP_PX: f32 = 340.0;
+const BAR_PX: f32 = 720.0;
+const PREVIEW_PX: f32 = 340.0;
+const SIZE_STEP_M: f64 = 50.0;
 const STEP_M: f64 = 50.0;
 const BIG_STEP_M: f64 = 200.0;
 const M_PER_DEG: f64 = 111_195.0;
-
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Screen {
     Title,
     Start,
-    Replays,
+    Saves,
     Loading,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Field {
-    Search,
-    LogPath,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
-    Sandbox,
     Main,
+    Sandbox,
 }
 
 #[derive(Component, Clone, Debug, PartialEq)]
@@ -66,22 +67,23 @@ enum Action {
     Go(Screen),
     PickHit(usize),
     Search,
-    Focus(Field),
+    Resize(f64),
     PickSpecies(Species),
     SetMode(Mode),
     Start,
-    PlayLog(usize),
-    OpenLogPath,
+    Load(usize),
+    Forget(usize),
+    Page(usize),
+    Cancel,
+    Retry,
+    Settings,
     Quit,
 }
 
-#[derive(Clone, Debug)]
-struct LogEntry {
-    path: PathBuf,
-    species: String,
-    seconds: u64,
-    place: String,
-    problem: Option<String>,
+struct Save {
+    name: String,
+    title: String,
+    detail: Result<String, String>,
 }
 
 type Rx<T> = Mutex<Receiver<T>>;
@@ -90,97 +92,189 @@ fn poll<T>(rx: &Rx<T>) -> Option<T> {
     rx.lock().ok()?.try_recv().ok()
 }
 
-struct Thumb {
-    w: usize,
-    h: usize,
-    rgba: Vec<u8>,
+enum BuildMsg {
+    Source(String, Status),
+    Done,
+    Failed(String),
 }
 
-enum BuildMsg {
-    Stage(String),
-    Done { hash: u64, thumb: Thumb },
-    Failed(String),
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    Data,
+    Run(Phase),
+}
+
+impl Step {
+    fn label(self) -> &'static str {
+        match self {
+            Step::Data => "Map data",
+            Step::Run(Phase::Streets) => "Streets, lots and fences",
+            Step::Run(Phase::Yards) => "Yards and gardens",
+            Step::Run(Phase::Doors) => "Slopes, doors and gates",
+            Step::Run(Phase::Rooms) => "Rooms and furniture",
+            Step::Run(Phase::People) => "Residents and animals",
+            Step::Run(Phase::Replay) => "Your progress",
+            Step::Run(Phase::World) => "Buildings and plants",
+            Step::Run(Phase::Window) => "Opening the game",
+        }
+    }
+
+    fn weight(self) -> f32 {
+        match self {
+            Step::Data => 12.0,
+            Step::Run(Phase::Doors | Phase::World) => 8.0,
+            Step::Run(Phase::Streets | Phase::People | Phase::Replay | Phase::Window) => 4.0,
+            Step::Run(Phase::Yards | Phase::Rooms) => 2.0,
+        }
+    }
 }
 
 struct Launch {
     title: String,
-    stages: Vec<String>,
+    args: Vec<String>,
+    save: Option<String>,
+    steps: Vec<Step>,
+    took: Vec<f32>,
+    share: f32,
+    sources: Vec<(String, Status)>,
     build: Option<Rx<BuildMsg>>,
     child: Option<Child>,
     ready: PathBuf,
-    stderr_file: PathBuf,
-    started: Instant,
-    map_hash: Option<u64>,
     preview: Option<Handle<Image>>,
-    error: Option<String>,
-    args: Vec<String>,
+    error: Option<(&'static str, PathBuf)>,
+    started: Instant,
 }
 
-struct City {
+impl Launch {
+    fn new(title: String, args: Vec<String>, save: Option<String>, build: Option<Receiver<BuildMsg>>) -> Launch {
+        let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        let skipped = if save.is_some() { Step::Data } else { Step::Run(Phase::Replay) };
+        Launch {
+            title,
+            args,
+            save,
+            steps: [Step::Data].into_iter().chain(Phase::ALL.map(Step::Run)).filter(|s| *s != skipped).collect(),
+            took: Vec::new(),
+            share: 0.0,
+            sources: Vec::new(),
+            build: build.map(Mutex::new),
+            child: None,
+            ready: std::env::temp_dir().join(format!("urban-life-ready-{}-{ms}", std::process::id())),
+            preview: None,
+            error: None,
+            started: Instant::now(),
+        }
+    }
+
+    fn step(&self) -> Step {
+        self.steps[self.took.len().min(self.steps.len() - 1)]
+    }
+
+    fn reach(&mut self, step: Step, share: f32) -> bool {
+        let Some(at) = self.steps.iter().position(|s| *s == step) else { return false };
+        let moved = at > self.took.len();
+        while self.took.len() < at {
+            let spent = self.started.elapsed().as_secs_f32() - self.took.iter().sum::<f32>();
+            self.took.push(spent);
+        }
+        self.share = share;
+        moved
+    }
+
+    fn done(&self) -> f32 {
+        let share = match self.step() {
+            Step::Data => self.sources.iter().filter(|s| !matches!(s.1, Status::Waiting | Status::Loading)).count() as f32 / self.sources.len().max(1) as f32,
+            Step::Run(_) => self.share,
+        };
+        let passed: f32 = self.steps[..self.took.len()].iter().map(|s| s.weight()).sum();
+        (passed + share * self.step().weight()) / self.steps.iter().map(|s| s.weight()).sum::<f32>()
+    }
+
+    fn stderr_file(&self) -> PathBuf {
+        self.ready.with_extension("err")
+    }
+
+    fn fail(&mut self, why: &'static str, detail: &str) {
+        let dir = area_describer::data_dir().join("logs");
+        let log = dir.join(self.ready.with_extension("txt").file_name().unwrap_or_default());
+        let text = format!("{}\n{why}\nwhile: {}\nargs: {}\n\n{detail}\n", self.title, self.step().label(), self.args.join(" "));
+        if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&log, text)) {
+            eprintln!("urban_life: launch log: {e}");
+        }
+        self.error = Some((why, log));
+        self.tidy();
+    }
+
+    fn tidy(&self) {
+        for f in [self.ready.clone(), self.stderr_file(), crate::boot::step_file(&self.ready), crate::boot::preview_file(&self.ready)] {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+}
+
+struct Spot {
+    hit: usize,
     name: String,
     lat: f64,
     lon: f64,
     view: View,
     tiles: Vec<Option<Handle<Image>>>,
-    failed: Option<String>,
+    failed: bool,
 }
 
-impl City {
+impl Spot {
     fn loading(&self) -> bool {
-        self.failed.is_none() && self.tiles.iter().any(Option::is_none)
+        !self.failed && self.tiles.iter().any(Option::is_none)
     }
 }
 
-type TileMsg = (u64, usize, Result<Vec<u8>, String>);
+type TileMsg = (usize, Result<Vec<u8>, String>);
 
 #[derive(Resource)]
 struct Menu {
     screen: Screen,
-    city: Option<City>,
+    spot: Option<Spot>,
     box_at: (f64, f64),
+    size_m: f64,
     grab: Option<(f64, f64)>,
     mode: Mode,
     seed: u64,
     species: Option<Species>,
-    focus: Option<Field>,
     search: String,
-    log_path: String,
+    searched: String,
     hits: Vec<Hit>,
-    status: Option<(String, bool)>,
-    searching: bool,
+    problem: Option<String>,
+    sure: Option<usize>,
+    page: usize,
     dirty: bool,
     cache_dir: PathBuf,
-    log_dir: PathBuf,
-    logs: Vec<LogEntry>,
-    city_gen: u64,
+    saves: Vec<Save>,
     tile_rx: Option<Rx<TileMsg>>,
-    search_rx: Option<Rx<Result<(Vec<Hit>, bool), String>>>,
+    search_rx: Option<Rx<Result<Vec<Hit>, String>>>,
     launch: Option<Launch>,
 }
 
 impl Menu {
     fn new(settings: &Settings) -> Menu {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(7, |d| d.subsec_nanos() as u64 ^ d.as_secs());
-        let log_dir = area_describer::data_dir().join("saves");
         Menu {
             screen: Screen::Title,
-            city: None,
+            spot: None,
             box_at: (0.0, 0.0),
+            size_m: area_describer::DEFAULT_SIZE_M,
             grab: None,
-            mode: Mode::Sandbox,
+            mode: Mode::Main,
             seed: nanos % 100_000,
             species: None,
-            focus: None,
             search: String::new(),
-            log_path: String::new(),
-            hits: Vec::new(),
-            status: None,
-            searching: false,
+            searched: String::new(),
+            hits: presets(),
+            problem: None,
+            sure: None,
+            page: 0,
             dirty: true,
             cache_dir: settings.cache_dir.clone(),
-            log_dir,
-            logs: Vec::new(),
-            city_gen: 0,
+            saves: scan_saves(),
             tile_rx: None,
             search_rx: None,
             launch: None,
@@ -189,43 +283,38 @@ impl Menu {
 
     fn goto(&mut self, s: Screen) {
         self.screen = s;
-        self.focus = if s == Screen::Start && self.city.is_none() { Some(Field::Search) } else { None };
-        self.status = None;
+        self.saves = scan_saves();
+        (self.sure, self.page) = (None, 0);
         self.dirty = true;
-        if s == Screen::Replays {
-            self.logs = scan_logs(&self.log_dir);
-        }
     }
 
-    fn region(&self) -> Option<&'static str> {
-        self.city.as_ref().map(|c| area_describer::region::region_code(c.lat, c.lon))
-    }
-
-    fn city_name(&self) -> String {
-        self.city.as_ref().map_or_else(|| "no city yet".into(), |c| c.name.clone())
+    fn eligible(&self) -> Vec<(Species, &'static SpeciesDef)> {
+        self.spot.as_ref().map_or_else(Vec::new, |c| eligible_species(area_describer::region::region_code(c.lat, c.lon)))
     }
 
     fn busy(&self) -> bool {
-        self.searching || (self.screen == Screen::Start && self.city.as_ref().is_some_and(City::loading))
+        self.search_rx.is_some() || (self.screen == Screen::Start && self.spot.as_ref().is_some_and(Spot::loading))
     }
 
-    fn bbox(&self) -> (f64, f64, f64, f64) {
-        area_describer::square_bbox(self.box_at.0, self.box_at.1, BOX_M)
+    fn centre_box(&mut self, lat: f64, lon: f64) {
+        if let Some(c) = &self.spot {
+            self.box_at = c.view.clamp_centre(lat, lon, self.size_m);
+        }
     }
 }
 
 pub fn run(settings: &Settings) -> ExitCode {
     let exit = App::new()
-        .add_plugins((crate::screen::plugins("Urban Life", settings), crate::screen::ScreenPlugin))
+        .insert_resource(settings.clone())
+        .add_plugins((crate::screen::plugins("Urban Life", settings), crate::screen::ScreenPlugin, SettingsPlugin))
         .insert_resource(ClearColor(NIGHT))
         .insert_resource(Menu::new(settings))
-        .insert_resource(settings.clone())
         .add_systems(Startup, |mut c: Commands| {
             c.spawn(Camera2d);
         })
         .add_systems(
             Update,
-            (script, typing, clicks, hover, collect_search, collect_tiles, drag_box, update_box, drive_launch, tour, rebuild).chain(),
+            (navigation, script, typing, clicks, collect_search, collect_tiles, drag_box, update_box, drive_launch, tour, rebuild, crate::shots::single_shot).chain(),
         )
         .run();
     match exit {
@@ -234,10 +323,15 @@ pub fn run(settings: &Settings) -> ExitCode {
     }
 }
 
+fn navigation(menu: Res<Menu>, settings: Res<SettingsUi>, mut covered: ResMut<crate::prefs::Covered>, mut nav: ResMut<Nav>) {
+    covered.0 = true;
+    nav.arrows = menu.screen != Screen::Start || settings.open;
+    nav.tab = true;
+}
 
-fn exec_step(m: &mut Menu, step: &str, time: &Time, exit: &mut MessageWriter<AppExit>, keys: &mut MessageWriter<KeyboardInput>, window: Entity) -> Result<(), String> {
+fn exec_step(m: &mut Menu, step: &str, exit: &mut MessageWriter<AppExit>, keys: &mut MessageWriter<KeyboardInput>, window: Entity) -> Result<(), String> {
     let step = step.trim();
-    if m.screen == Screen::Title && matches!(step.split(' ').next(), Some("search" | "pick" | "move" | "key" | "drag" | "animal" | "mode" | "start")) {
+    if m.screen == Screen::Title && matches!(step.split(' ').next(), Some("search" | "pick" | "move" | "size" | "key" | "drag" | "animal" | "mode" | "start")) {
         return Err(format!("'{step}' needs the start screen: begin the script with 'screen start'"));
     }
     let (cmd, rest) = step.split_once(' ').map_or((step, ""), |(c, r)| (c, r.trim()));
@@ -245,15 +339,15 @@ fn exec_step(m: &mut Menu, step: &str, time: &Time, exit: &mut MessageWriter<App
     match cmd {
         "screen" => match rest {
             "title" => m.goto(Screen::Title),
-            "start" => apply(m, Action::Go(Screen::Start), time, exit),
-            "replays" => m.goto(Screen::Replays),
+            "start" => apply(m, Action::Go(Screen::Start), exit),
+            "saves" => m.goto(Screen::Saves),
             _ => return Err(format!("unknown screen '{rest}'")),
         },
         "search" => {
             m.search = rest.to_string();
-            apply(m, Action::Search, time, exit);
+            apply(m, Action::Search, exit);
         }
-        "pick" => apply(m, Action::PickHit(rest.parse().map_err(|_| format!("bad hit number in '{step}'"))?), time, exit),
+        "pick" => apply(m, Action::PickHit(rest.parse().map_err(|_| format!("bad hit number in '{step}'"))?), exit),
         "move" => {
             let (e, n) = rest.split_once(' ').ok_or("move needs EAST_M NORTH_M")?;
             move_box_m(m, num(e)?, num(n)?);
@@ -275,7 +369,7 @@ fn exec_step(m: &mut Menu, step: &str, time: &Time, exit: &mut MessageWriter<App
         "drag" => {
             let (dx, dy) = rest.split_once(' ').ok_or("drag needs DX DY")?;
             let (dx, dy) = (num(dx)?, num(dy)?);
-            let Some(c) = &m.city else { return Err("drag: no city picked".into()) };
+            let Some(c) = &m.spot else { return Err("drag: no place picked".into()) };
             let size = c.view.size_px();
             let (bx, by) = c.view.px_of(m.box_at.0, m.box_at.1);
             let k = size / MAP_PX as f64;
@@ -285,21 +379,24 @@ fn exec_step(m: &mut Menu, step: &str, time: &Time, exit: &mut MessageWriter<App
         }
         "animal" => {
             let sp = Species::parse(rest).or_else(|| individual_named(rest).and_then(|i| Species::ALL.into_iter().find(|s| s.data_id() == i.species))).ok_or(format!("unknown animal '{rest}'"))?;
-            let region = m.region().ok_or("animal: no city picked")?;
-            if !eligible_species(region).iter().any(|(s, _)| *s == sp) {
-                return Err(format!("{rest} does not live around {}", m.city_name()));
+            if !m.eligible().iter().any(|(s, _)| *s == sp) {
+                return Err(format!("{rest} does not live here"));
             }
-            apply(m, Action::PickSpecies(sp), time, exit);
+            apply(m, Action::PickSpecies(sp), exit);
+        }
+        "size" => {
+            let by = num(rest)? - m.size_m;
+            apply(m, Action::Resize(by), exit);
         }
         "mode" => match rest {
-            "sandbox" => apply(m, Action::SetMode(Mode::Sandbox), time, exit),
-            "main" | "game" => apply(m, Action::SetMode(Mode::Main), time, exit),
+            "sandbox" => apply(m, Action::SetMode(Mode::Sandbox), exit),
+            "main" => apply(m, Action::SetMode(Mode::Main), exit),
             _ => return Err(format!("unknown mode '{rest}'")),
         },
         "start" => {
-            apply(m, Action::Start, time, exit);
+            apply(m, Action::Start, exit);
             if m.launch.is_none() {
-                return Err("start: pick a city and an animal first".into());
+                return Err("start: pick a place and an animal first".into());
             }
         }
         _ => return Err(format!("unknown step '{step}'")),
@@ -332,8 +429,8 @@ fn script(
     let Ok(window) = windows.single() else { return };
     let now = time.elapsed_secs();
     if run.done {
-        if menu.launch.as_ref().is_some_and(|l| l.error.is_some()) {
-            eprintln!("menu script: the launch failed: {}", menu.launch.as_ref().and_then(|l| l.error.clone()).unwrap_or_default());
+        if let Some((why, log)) = menu.launch.as_ref().and_then(|l| l.error.as_ref()) {
+            eprintln!("menu script: the launch failed: {why} ({})", log.display());
             exit.write(AppExit::Error(std::num::NonZeroU8::new(1).unwrap()));
         }
         return;
@@ -350,26 +447,26 @@ fn script(
         return;
     };
     println!("menu script: {step}");
-    if let Err(e) = exec_step(&mut menu, &step, &time, &mut exit, &mut keys, window) {
+    if let Err(e) = exec_step(&mut menu, &step, &mut exit, &mut keys, window) {
         eprintln!("menu script: {e}");
         exit.write(AppExit::Error(std::num::NonZeroU8::new(1).unwrap()));
-    }
-    if let Some(c) = &menu.city {
-        let (e, n) = offset_m(c, menu.box_at);
-        println!("menu script:   box is {e:.0} m east, {n:.0} m north of the middle of the city");
     }
     run.next += 1;
     run.step_at = now;
 }
 
-
 const TOUR: &[(&str, &[&str])] = &[
     ("menu-title", &["screen title"]),
-    ("menu-search", &["screen start", "search guelph"]),
-    ("menu-map", &["pick 0"]),
-    ("menu-modes", &["move 330 -140", "animal raccoon", "mode main"]),
-    ("menu-replays", &["screen replays"]),
+    ("menu-start", &["screen start"]),
+    ("menu-address", &["search 29 hancock st, lexington, ma 02420"]),
+    ("menu-street", &["search 1500 n lamar blvd austin tx", "mode sandbox"]),
+    ("menu-missing", &["search zzzzqqqq"]),
+    ("menu-saves", &["screen saves"]),
+    ("settings-controls", &["screen title", "settings controls"]),
+    ("settings-camera", &["settings camera"]),
+    ("settings-display", &["settings display"]),
     ("menu-loading", &[]),
+    ("menu-failed", &[]),
 ];
 
 #[derive(Default)]
@@ -385,6 +482,7 @@ fn tour(
     settings: Res<Settings>,
     time: Res<Time>,
     mut menu: ResMut<Menu>,
+    mut panel: ResMut<SettingsUi>,
     mut run: Local<TourRun>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
@@ -403,35 +501,26 @@ fn tour(
         let _ = std::fs::create_dir_all(dir);
         let _ = std::fs::remove_file(&path);
         run.started = time.elapsed_secs();
+        panel.hide();
         for s in *steps {
-            if let Err(e) = exec_step(&mut menu, s, &time, &mut exit, &mut keys, window) {
+            if let Some(page) = s.strip_prefix("settings ") {
+                panel.show();
+                panel.page(page);
+            } else if let Err(e) = exec_step(&mut menu, s, &mut exit, &mut keys, window) {
                 eprintln!("tour: {e}");
                 exit.write(AppExit::Error(std::num::NonZeroU8::new(1).unwrap()));
             }
         }
-        if *name == "menu-replays" {
-            menu.log_dir = dir.join("logs");
-            menu.goto(Screen::Replays);
-        }
         if *name == "menu-loading" {
             menu.goto(Screen::Loading);
-            menu.launch = Some(Launch {
-                title: "Raccoon in Guelph (main game)".into(),
-                stages: vec![
-                    "Reading the OpenStreetMap data saved on this machine...".into(),
-                    "Laying the streets, buildings and yards".into(),
-                    "Filling in bins, fences, sheds and drains where the map runs out (412 buildings, 530 props)".into(),
-                ],
-                build: None,
-                child: None,
-                ready: PathBuf::new(),
-                stderr_file: PathBuf::new(),
-                started: Instant::now(),
-                map_hash: Some(0x1234_5678_9abc_def0),
-                preview: None,
-                error: None,
-                args: vec![],
-            });
+            let (tx, rx) = channel();
+            for (name, status) in [("OpenStreetMap", Status::Cached), ("Overture buildings", Status::Loaded), ("MassGIS 15 cm", Status::Unavailable), ("USGS 3DEP LiDAR", Status::Loading), ("Surface rasters", Status::Skipped), ("AllThePlaces", Status::Waiting)] {
+                let _ = tx.send(BuildMsg::Source(name.into(), status));
+            }
+            menu.launch = Some(Launch::new("Biscuit, 29 Hancock Street".into(), vec![], None, Some(rx)));
+        }
+        if let Some(l) = menu.launch.as_mut().filter(|_| *name == "menu-failed") {
+            l.fail("A map could not be made here. Try moving the box or changing its size.", "tour");
         }
         menu.dirty = true;
     }
@@ -454,49 +543,6 @@ fn tour(
     }
 }
 
-
-fn words(s: &str) -> String {
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if c == '_' {
-            out.push(' ');
-        } else if c.is_uppercase() && i > 0 {
-            out.push(' ');
-            out.extend(c.to_lowercase());
-        } else {
-            out.extend(c.to_lowercase());
-        }
-    }
-    out
-}
-
-fn clock_12h(h: u32) -> String {
-    match h % 24 {
-        0 => "midnight".into(),
-        12 => "noon".into(),
-        h if h < 12 => format!("{h} am"),
-        h => format!("{} pm", h - 12),
-    }
-}
-
-fn active_phrase(start: u32, end: u32) -> String {
-    let kind = if (5..=12).contains(&start) { "a day animal" } else { "a night animal" };
-    format!("Out from {} to {} - {kind}", clock_12h(start), clock_12h(end))
-}
-
-fn list(items: impl IntoIterator<Item = String>) -> String {
-    let v: Vec<String> = items.into_iter().collect();
-    if v.is_empty() { "nothing in particular".into() } else { v.join(", ") }
-}
-
-fn played(seconds: u64) -> String {
-    if seconds < 90 { format!("{seconds} s") } else { format!("{} min", seconds / 60) }
-}
-
-fn short_region(name: &str) -> &str {
-    name.split(" (").next().unwrap_or(name)
-}
-
 fn sim_species(def: &SpeciesDef) -> Option<Species> {
     Species::ALL.into_iter().find(|s| s.data_id() == def.id)
 }
@@ -516,53 +562,69 @@ fn eligible_species(region: &str) -> Vec<(Species, &'static SpeciesDef)> {
         .unwrap_or_default()
 }
 
-fn region_name(code: &str) -> String {
-    species_db().regions.iter().find(|r| r.code == code).map_or(code.to_string(), |r| r.name.clone())
+fn species_name(sp: Species) -> String {
+    species_db().get(sp.data_id()).map_or_else(|| sp.name().to_string(), |d| d.name.clone())
 }
 
-fn clip(s: &str, n: usize) -> String {
-    if s.chars().count() <= n {
-        s.to_string()
-    } else {
-        let t: String = s.chars().take(n.saturating_sub(3)).collect();
-        format!("{t}...")
+fn animal_name(sp: Species) -> String {
+    individual_of(sp).map_or_else(|| species_name(sp), |i| i.name)
+}
+
+fn newest(m: &Menu) -> Option<usize> {
+    m.saves.iter().position(|s| s.detail.is_ok())
+}
+
+fn presets() -> Vec<Hit> {
+    area_describer::presets::PRESETS.iter().map(|p| Hit { name: p.title.to_string(), lat: p.lat, lon: p.lon }).collect()
+}
+
+fn ago(at: SystemTime) -> String {
+    let mins = at.elapsed().map_or(0, |d| d.as_secs() / 60);
+    match mins {
+        0..=59 => format!("{mins} min ago"),
+        60..=1439 => format!("{} h ago", mins / 60),
+        _ => format!("{} days ago", mins / 1440),
     }
 }
 
+fn split_name(name: &str) -> (String, String) {
+    let parts: Vec<&str> = name.split(", ").collect();
+    let numbered = parts.len() > 2 && !parts[0].contains(' ') && parts[0].starts_with(|c: char| c.is_ascii_digit());
+    let head = if numbered { 2 } else { 1 };
+    (parts[..head].join(" "), parts[head..].join(", "))
+}
 
-fn scan_logs(dir: &Path) -> Vec<LogEntry> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+fn scan_saves() -> Vec<Save> {
+    let Ok(rd) = std::fs::read_dir(Game::save_dir()) else { return Vec::new() };
     let mut files: Vec<(SystemTime, PathBuf)> = rd
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "log"))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
     files.sort_by(|a, b| b.0.cmp(&a.0));
-    files.into_iter().take(9).map(|(_, p)| log_entry(&p)).collect()
-}
-
-fn log_entry(path: &Path) -> LogEntry {
-    let mut e = LogEntry { path: path.to_path_buf(), species: "?".into(), seconds: 0, place: String::new(), problem: None };
-    match std::fs::read_to_string(path) {
-        Err(err) => e.problem = Some(err.to_string()),
-        Ok(text) => match mechanics::ActionLog::parse(&text) {
-            Err(err) => e.problem = Some(err.to_string()),
-            Ok(log) => {
-                e.species = log.species.name().into();
-                e.seconds = log.ticks() / sim::TICKS_PER_SECOND as u64;
-                e.place = match RunNote::read_for(path) {
-                    Some(n) => n.place.title(),
-                    None => "place found by map hash".into(),
-                };
+    files
+        .into_iter()
+        .map(|(at, p)| {
+            let name = p.file_stem().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            match save_detail(&p) {
+                Ok((title, detail)) => Save { name, title, detail: Ok(format!("{detail}, {}", ago(at))) },
+                Err(e) => Save { title: name.clone(), name, detail: Err(e) },
             }
-        },
-    }
-    e
+        })
+        .collect()
 }
 
-fn image_from_rgba(w: usize, h: usize, rgba: Vec<u8>) -> Image {
+fn save_detail(log: &Path) -> Result<(String, String), String> {
+    let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| e.to_string());
+    let spec = GameSpec::parse(&read(&log.with_extension("spec"))?)?;
+    let minutes = mechanics::ActionLog::parse(&read(log)?).map_err(|e| e.to_string())?.ticks() / sim::TICKS_PER_SECOND as u64 / 60;
+    let place = read(&log.with_extension("name")).unwrap_or_else(|_| spec.place.title());
+    Ok((format!("{}, {place}", species_name(spec.species)), format!("{minutes} min played")))
+}
+
+fn image_from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Image {
     Image::new(
-        Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
+        Extent3d { width, height, depth_or_array_layers: 1 },
         TextureDimension::D2,
         rgba,
         TextureFormat::Rgba8UnormSrgb,
@@ -570,90 +632,44 @@ fn image_from_rgba(w: usize, h: usize, rgba: Vec<u8>) -> Image {
     )
 }
 
-fn thumbnail(map: &sim::map::MapData) -> Thumb {
-    let (w, h, px) = mapgen::png::render_rgba(map);
-    let f = (w / PREVIEW_PX).max(1);
-    let (tw, th) = (w / f, h / f);
-    let mut out = Vec::with_capacity(tw * th * 4);
-    for ty in 0..th {
-        for tx in 0..tw {
-            let mut acc = [0u32; 3];
-            for dy in 0..f {
-                for dx in 0..f {
-                    let i = ((ty * f + dy) * w + tx * f + dx) * 4;
-                    for c in 0..3 {
-                        acc[c] += px[i + c] as u32;
-                    }
-                }
-            }
-            let n = (f * f) as u32;
-            out.extend_from_slice(&[(acc[0] / n) as u8, (acc[1] / n) as u8, (acc[2] / n) as u8, 255]);
-        }
-    }
-    Thumb { w: tw, h: th, rgba: out }
-}
-
-
-fn offset_m(city: &City, at: (f64, f64)) -> (f64, f64) {
-    ((at.1 - city.lon) * M_PER_DEG * city.lat.to_radians().cos(), (at.0 - city.lat) * M_PER_DEG)
-}
-
-fn offset_phrase(city: &City, at: (f64, f64)) -> String {
-    let (e, n) = offset_m(city, at);
-    let part = |v: f64, pos: &str, neg: &str| (v.abs() >= 5.0).then(|| format!("{:.0} m {}", v.abs(), if v >= 0.0 { pos } else { neg }));
-    let parts: Vec<String> = [part(e, "east", "west"), part(n, "north", "south")].into_iter().flatten().collect();
-    let short = city.name.split(',').next().unwrap_or(&city.name).trim();
-    if parts.is_empty() {
-        format!("centred on the middle of {short}")
-    } else {
-        format!("{} of the middle of {short}", parts.join(" and "))
-    }
-}
-
 fn move_box_m(m: &mut Menu, east: f64, north: f64) {
-    let Some(c) = &m.city else { return };
     let (lat, lon) = m.box_at;
-    let (nlat, nlon) = (lat + north / M_PER_DEG, lon + east / (M_PER_DEG * lat.to_radians().cos()));
-    m.box_at = c.view.clamp_centre(nlat, nlon, BOX_M);
+    m.centre_box(lat + north / M_PER_DEG, lon + east / (M_PER_DEG * lat.to_radians().cos()));
 }
 
 fn pointer(m: &mut Menu, fx: f64, fy: f64, press: bool) {
-    let Some(c) = &m.city else { return };
+    let Some(c) = &m.spot else { return };
     let size = c.view.size_px();
     let (px, py) = (fx * size, fy * size);
     if press {
         let (bx, by) = c.view.px_of(m.box_at.0, m.box_at.1);
-        let half = BOX_M / 2.0 / tiles::metres_per_px(m.box_at.0, c.view.zoom);
+        let half = m.size_m / 2.0 / tiles::metres_per_px(m.box_at.0, c.view.zoom);
         m.grab = Some(if (px - bx).abs() <= half && (py - by).abs() <= half { (bx - px, by - py) } else { (0.0, 0.0) });
     }
     let (ox, oy) = m.grab.unwrap_or((0.0, 0.0));
     let (lat, lon) = c.view.latlon_of(px + ox, py + oy);
-    m.box_at = c.view.clamp_centre(lat, lon, BOX_M);
+    m.centre_box(lat, lon);
 }
 
-fn box_rect(m: &Menu, size_m: f64) -> Option<(f32, f32, f32)> {
-    let c = m.city.as_ref()?;
+fn box_rect(m: &Menu) -> Option<(f32, f32, f32)> {
+    let c = m.spot.as_ref()?;
     let k = MAP_PX as f64 / c.view.size_px();
     let (x, y) = c.view.px_of(m.box_at.0, m.box_at.1);
-    let side = size_m / tiles::metres_per_px(m.box_at.0, c.view.zoom) * k;
-    Some((((x * k) - side / 2.0) as f32, ((y * k) - side / 2.0) as f32, side as f32))
+    let side = m.size_m / tiles::metres_per_px(m.box_at.0, c.view.zoom) * k;
+    Some(((x * k - side / 2.0) as f32, (y * k - side / 2.0) as f32, side as f32))
 }
 
 #[derive(Component)]
 struct MapSurface;
 #[derive(Component)]
 struct BoxMarker;
-#[derive(Component)]
-struct InnerMarker;
-#[derive(Component)]
-struct BoxInfo;
 
 fn drag_box(mouse: Res<ButtonInput<MouseButton>>, surf: Query<&RelativeCursorPosition, With<MapSurface>>, mut menu: ResMut<Menu>) {
     if menu.screen != Screen::Start {
         return;
     }
     if mouse.just_released(MouseButton::Left) {
-        menu.grab = None;
+        menu.dirty |= menu.grab.take().is_some();
     }
     let Ok(rel) = surf.single() else { return };
     let Some(n) = rel.normalized else { return };
@@ -664,11 +680,11 @@ fn drag_box(mouse: Res<ButtonInput<MouseButton>>, surf: Query<&RelativeCursorPos
     pointer(&mut menu, n.x as f64 + 0.5, n.y as f64 + 0.5, press);
 }
 
-fn place_box<F: bevy::ecs::query::QueryFilter>(q: &mut Query<&mut Node, F>, r: Option<(f32, f32, f32)>) {
-    let Some((l, t, s)) = r else { return };
-    for mut n in q.iter_mut() {
+fn update_box(menu: Res<Menu>, mut boxes: Query<&mut Node, With<BoxMarker>>) {
+    let Some((l, t, s)) = box_rect(&menu) else { return };
+    for mut n in &mut boxes {
         let (l, t, s) = (Val::Px(l), Val::Px(t), Val::Px(s));
-        if n.left != l || n.top != t || n.width != s {
+        if n.left != l || n.top != t {
             n.left = l;
             n.top = t;
             n.width = s;
@@ -677,70 +693,28 @@ fn place_box<F: bevy::ecs::query::QueryFilter>(q: &mut Query<&mut Node, F>, r: O
     }
 }
 
-fn update_box(
-    menu: Res<Menu>,
-    mut outer: Query<&mut Node, (With<BoxMarker>, Without<InnerMarker>)>,
-    mut inner: Query<&mut Node, (With<InnerMarker>, Without<BoxMarker>)>,
-    mut info: Query<&mut Text, With<BoxInfo>>,
-) {
-    if menu.screen != Screen::Start {
-        return;
-    }
-    place_box(&mut outer, box_rect(&menu, BOX_M));
-    place_box(&mut inner, box_rect(&menu, area_describer::DEFAULT_SIZE_M));
-    if let Some(c) = &menu.city {
-        let line = format!("{:.0} m box, {}", BOX_M, offset_phrase(c, menu.box_at));
-        for mut t in &mut info {
-            if t.0 != line {
-                t.0 = line.clone();
-            }
-        }
+fn type_text(m: &mut Menu, s: &str) {
+    if m.screen == Screen::Start {
+        m.search = m.search.chars().chain(s.chars().map(|c| if c.is_control() { ' ' } else { c })).take(MAX_SEARCH).collect();
+        m.dirty = true;
     }
 }
 
-
-fn focused_text(m: &mut Menu) -> Option<&mut String> {
-    match m.focus? {
-        Field::Search => Some(&mut m.search),
-        Field::LogPath => Some(&mut m.log_path),
-    }
-}
-
-fn typing(
-    mut keys: MessageReader<KeyboardInput>,
-    held: Res<ButtonInput<KeyCode>>,
-    mut menu: ResMut<Menu>,
-    time: Res<Time>,
-    mut exit: MessageWriter<AppExit>,
-    mut act: Local<Vec<Action>>,
-) {
-    let mut actions = std::mem::take(&mut *act);
-    for ev in keys.read() {
-        if !ev.state.is_pressed() {
-            continue;
-        }
-        let focus = menu.focus;
+fn typing(mut keys: MessageReader<KeyboardInput>, settings: Res<SettingsUi>, nav: Res<Nav>, held: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, mut clipboard: ResMut<Clipboard>, mut exit: MessageWriter<AppExit>) {
+    let ctrl = held.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let alt = held.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    for ev in keys.read().filter(|ev| ev.state.is_pressed() && !settings.open) {
         match &ev.logical_key {
             Key::Escape => {
-                if focus.is_some() && !(menu.screen == Screen::Start && menu.city.is_none()) {
-                    menu.focus = None;
-                } else {
-                    match menu.screen {
-                        Screen::Title => {
-                            exit.write(AppExit::Success);
-                        }
-                        Screen::Start | Screen::Replays => menu.goto(Screen::Title),
-                        Screen::Loading => {
-                            if menu.launch.as_ref().is_some_and(|l| l.error.is_some() || l.child.is_none()) {
-                                cancel_launch(&mut menu);
-                            }
-                        }
-                    }
-                }
-                menu.dirty = true;
+                let a = match menu.screen {
+                    Screen::Title => Action::Quit,
+                    Screen::Start | Screen::Saves => Action::Go(Screen::Title),
+                    Screen::Loading => Action::Cancel,
+                };
+                apply(&mut menu, a, &mut exit);
             }
-            Key::ArrowDown | Key::ArrowUp | Key::ArrowLeft | Key::ArrowRight if focus.is_none() && menu.screen == Screen::Start => {
-                let step = if held.pressed(KeyCode::ShiftLeft) || held.pressed(KeyCode::ShiftRight) { BIG_STEP_M } else { STEP_M };
+            Key::ArrowDown | Key::ArrowUp | Key::ArrowLeft | Key::ArrowRight if menu.screen == Screen::Start => {
+                let step = if held.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) { BIG_STEP_M } else { STEP_M };
                 let (e, n) = match ev.logical_key {
                     Key::ArrowLeft => (-step, 0.0),
                     Key::ArrowRight => (step, 0.0),
@@ -749,164 +723,117 @@ fn typing(
                 };
                 move_box_m(&mut menu, e, n);
             }
-            Key::Tab => {
-                let next = match (menu.screen, focus) {
-                    (Screen::Start, None) => Some(Field::Search),
-                    (Screen::Start, Some(_)) => None,
-                    (Screen::Replays, None) => Some(Field::LogPath),
-                    _ => None,
+            Key::Enter if !ev.repeat && !alt && nav.at.is_none() => {
+                let a = match menu.screen {
+                    Screen::Title => newest(&menu).map_or(Action::Go(Screen::Start), Action::Load),
+                    Screen::Start if menu.search != menu.searched => Action::Search,
+                    Screen::Start if menu.search_rx.is_none() && menu.problem.is_none() => Action::Start,
+                    Screen::Loading if menu.launch.as_ref().is_some_and(|l| l.error.is_some()) => Action::Retry,
+                    _ => continue,
                 };
-                menu.focus = next;
+                apply(&mut menu, a, &mut exit);
+            }
+            Key::Backspace if menu.screen == Screen::Start => {
+                if ctrl {
+                    menu.search.clear();
+                } else {
+                    menu.search.pop();
+                }
                 menu.dirty = true;
             }
-            Key::Enter => match focus {
-                Some(Field::Search) => actions.push(Action::Search),
-                Some(Field::LogPath) => actions.push(Action::OpenLogPath),
-                None => match menu.screen {
-                    Screen::Title => actions.push(Action::Go(Screen::Start)),
-                    Screen::Start if menu.city.is_some() && menu.species.is_some() => actions.push(Action::Start),
-                    _ => {}
-                },
-            },
-            Key::Backspace => {
-                if let Some(t) = focused_text(&mut menu) {
-                    t.pop();
-                    menu.dirty = true;
-                }
-            }
-            Key::Space | Key::Character(_) => {
-                let ch: String = match &ev.logical_key {
-                    Key::Space => " ".into(),
-                    Key::Character(c) => c.to_string(),
-                    _ => unreachable!(),
-                };
-                let Some(f) = focus else { continue };
-                let max = if f == Field::Search { 80 } else { 260 };
-                if let Some(t) = focused_text(&mut menu) {
-                    for c in ch.chars().filter(|c| !c.is_control()) {
-                        if t.chars().count() < max {
-                            t.push(c);
-                        }
+            Key::Character(c) if ctrl && !alt => {
+                if c.eq_ignore_ascii_case("v") {
+                    if let Some(Ok(s)) = clipboard.fetch_text().poll_result() {
+                        type_text(&mut menu, s.trim());
                     }
                 }
-                menu.dirty = true;
             }
+            Key::Space => type_text(&mut menu, " "),
+            Key::Character(c) => type_text(&mut menu, c),
             _ => {}
         }
     }
-    for a in actions {
-        apply(&mut menu, a, &time, &mut exit);
+}
+
+fn clicks(q: Query<(&Interaction, &Action), Changed<Interaction>>, mut settings: ResMut<SettingsUi>, mut menu: ResMut<Menu>, mut exit: MessageWriter<AppExit>) {
+    for a in pressed(&q) {
+        match a {
+            Action::Settings => settings.show(),
+            a => apply(&mut menu, a, &mut exit),
+        }
     }
 }
 
-#[derive(Component)]
-#[require(Interaction, bevy::ui::FocusPolicy = bevy::ui::FocusPolicy::Block)]
-struct Btn {
-    base: Color,
-    hover: Color,
-    enabled: bool,
-}
-
-fn clicks(
-    q: Query<(&Interaction, &Action), (Changed<Interaction>, With<Action>)>,
-    mut menu: ResMut<Menu>,
-    time: Res<Time>,
-    mut exit: MessageWriter<AppExit>,
-) {
-    let pressed: Vec<Action> = q.iter().filter(|(i, _)| **i == Interaction::Pressed).map(|(_, a)| a.clone()).collect();
-    for a in pressed {
-        apply(&mut menu, a, &time, &mut exit);
-    }
-}
-
-fn hover(mut q: Query<(&Interaction, &Btn, &mut BackgroundColor), Changed<Interaction>>) {
-    for (i, b, mut bg) in &mut q {
-        bg.0 = if !b.enabled {
-            BTN_OFF
-        } else if *i == Interaction::None {
-            b.base
-        } else {
-            b.hover
-        };
-    }
-}
-
-fn apply(m: &mut Menu, a: Action, time: &Time, exit: &mut MessageWriter<AppExit>) {
-    let _ = time;
+fn apply(m: &mut Menu, a: Action, exit: &mut MessageWriter<AppExit>) {
     m.dirty = true;
     match a {
         Action::Quit => {
             exit.write(AppExit::Success);
         }
         Action::Go(s) => m.goto(s),
-        Action::Focus(f) => m.focus = Some(f),
-        Action::PickHit(i) => {
-            if let Some(h) = m.hits.get(i).cloned() {
-                pick_city(m, &h);
-            }
-        }
-        Action::Search => {
-            if m.searching {
-                return;
-            }
-            let q = m.search.clone();
-            if geocode::normalise(&q).len() < 2 {
-                m.status = Some(("Type a city name first.".into(), true));
-                return;
-            }
-            let dir = m.cache_dir.clone();
-            let (tx, rx) = channel();
-            std::thread::spawn(move || {
-                let _ = tx.send(geocode::search(&q, &dir));
-            });
-            m.search_rx = Some(Mutex::new(rx));
-            m.searching = true;
-            m.status = Some(("Searching OpenStreetMap's place names (one request a second, answers are kept)...".into(), false));
-        }
+        Action::PickHit(i) => pick_spot(m, i),
+        Action::Search => start_search(m),
         Action::PickSpecies(s) => m.species = Some(s),
         Action::SetMode(mode) => m.mode = mode,
         Action::Start => start_run(m),
-        Action::PlayLog(i) => {
-            if let Some(e) = m.logs.get(i).cloned() {
-                start_replay(m, e.path);
+        Action::Load(i) => {
+            if let Some(name) = m.saves.get(i).map(|s| s.name.clone()) {
+                load_save(m, name);
             }
         }
-        Action::OpenLogPath => {
-            let p = PathBuf::from(m.log_path.trim().trim_matches('"'));
-            if p.as_os_str().is_empty() {
-                m.status = Some(("Type the path of an action log.".into(), true));
-            } else if !p.is_file() {
-                m.status = Some((format!("No file at {}", p.display()), true));
-            } else {
-                let e = log_entry(&p);
-                match e.problem {
-                    Some(why) => m.status = Some((format!("Not a usable action log: {why}"), true)),
-                    None => start_replay(m, p),
+        Action::Forget(i) if m.sure == Some(i) => {
+            if let Some(Save { name, .. }) = m.saves.get(i) {
+                for kind in ["log", "spec", "fog", "name"] {
+                    let _ = std::fs::remove_file(Game::save_dir().join(format!("{name}.{kind}")));
                 }
             }
+            m.goto(Screen::Saves);
         }
+        Action::Forget(i) => m.sure = Some(i),
+        Action::Page(p) => m.page = p,
+        Action::Cancel => cancel_launch(m),
+        Action::Retry => match m.launch.take() {
+            Some(Launch { save: Some(name), .. }) => load_save(m, name),
+            _ => start_run(m),
+        },
+        Action::Resize(by) => {
+            m.size_m = (m.size_m + by).clamp(area_describer::MIN_SIZE_M, area_describer::MAX_SIZE_M);
+            m.centre_box(m.box_at.0, m.box_at.1);
+        }
+        Action::Settings => {}
     }
 }
 
-fn pick_city(m: &mut Menu, h: &Hit) {
-    let view = View::city(h.lat, h.lon);
-    let city = City { name: clip(&h.name, 70), lat: h.lat, lon: h.lon, view, tiles: vec![None; view.tiles().len()], failed: None };
-    m.box_at = view.clamp_centre(h.lat, h.lon, BOX_M);
+fn start_search(m: &mut Menu) {
+    if m.search_rx.is_some() || geocode::normalise(&m.search).len() < 2 {
+        return;
+    }
+    let (q, dir) = (m.search.clone(), m.cache_dir.clone());
+    m.searched = q.clone();
+    m.problem = None;
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(geocode::search(&q, &dir));
+    });
+    m.search_rx = Some(Mutex::new(rx));
+}
+
+fn pick_spot(m: &mut Menu, hit: usize) {
+    let Some(Hit { name, lat, lon }) = m.hits.get(hit).cloned() else { return };
+    let view = View::city(lat, lon);
+    m.spot = Some(Spot { hit, name: split_name(&name).0, lat, lon, view, tiles: vec![None; view.tiles().len()], failed: false });
+    m.centre_box(lat, lon);
+    m.problem = None;
     m.grab = None;
-    let region = area_describer::region::region_code(h.lat, h.lon);
-    let elig = eligible_species(region);
+    let elig = m.eligible();
     if !m.species.is_some_and(|sp| elig.iter().any(|(s, _)| *s == sp)) {
         m.species = elig.first().map(|(s, _)| *s);
     }
-    m.city = Some(city);
-    m.focus = None;
-    m.status = None;
-    m.city_gen += 1;
-    let (gen, dir) = (m.city_gen, m.cache_dir.clone());
+    let dir = m.cache_dir.clone();
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         for (i, (x, y)) in view.tiles().into_iter().enumerate() {
-            if tx.send((gen, i, tiles::fetch_tile(&dir, view.zoom, x, y))).is_err() {
+            if tx.send((i, tiles::fetch_tile(&dir, view.zoom, x, y))).is_err() {
                 return;
             }
         }
@@ -914,187 +841,92 @@ fn pick_city(m: &mut Menu, h: &Hit) {
     m.tile_rx = Some(Mutex::new(rx));
 }
 
-
 fn collect_tiles(mut menu: ResMut<Menu>, mut images: ResMut<Assets<Image>>) {
-    let mut got = Vec::new();
-    if let Some(rx) = &menu.tile_rx {
-        while let Some(t) = poll(rx) {
-            got.push(t);
+    let m = &mut *menu;
+    let (Some(rx), Some(c)) = (&m.tile_rx, &mut m.spot) else { return };
+    while let Some((i, res)) = poll(rx) {
+        let img = res.ok().and_then(|png| {
+            Image::from_buffer(&png, ImageType::Extension("png"), CompressedImageFormats::NONE, true, ImageSampler::linear(), RenderAssetUsages::default()).ok()
+        });
+        match img {
+            Some(img) => c.tiles[i] = Some(images.add(img)),
+            None => c.failed = true,
         }
-    }
-    let gen = menu.city_gen;
-    for (g, i, res) in got {
-        if g != gen {
-            continue;
-        }
-        let Some(c) = menu.city.as_mut() else { continue };
-        match res.and_then(|png| {
-            Image::from_buffer(&png, ImageType::Extension("png"), CompressedImageFormats::NONE, true, ImageSampler::linear(), RenderAssetUsages::default())
-                .map_err(|e| e.to_string())
-        }) {
-            Ok(img) => {
-                if let Some(slot) = c.tiles.get_mut(i) {
-                    *slot = Some(images.add(img));
-                }
-            }
-            Err(e) => c.failed = Some(e),
-        }
-        menu.dirty = true;
+        m.dirty = true;
     }
 }
 
 fn collect_search(mut menu: ResMut<Menu>) {
-    let Some(rx) = &menu.search_rx else { return };
-    let Some(res) = poll(rx) else { return };
+    let Some(res) = menu.search_rx.as_ref().and_then(poll) else { return };
     menu.search_rx = None;
-    menu.searching = false;
     menu.dirty = true;
     match res {
-        Ok((hits, cached)) => {
-            menu.status = Some(if hits.is_empty() {
-                ("No place by that name. Try a bigger area or another spelling.".into(), true)
-            } else {
-                (format!("{} found{}. Pick one.", hits.len(), if cached { " (from the saved answers)" } else { "" }), false)
-            });
+        Ok(hits) if hits.is_empty() => menu.problem = Some(format!("No match for {}", clip(&menu.searched, 40))),
+        Ok(hits) => {
+            let q = geocode::normalise(&menu.searched);
+            let missed = geocode::house_number(&q).is_some_and(|n| !hits.iter().any(|h| geocode::has_house(n, &h.name)));
             menu.hits = hits;
+            pick_spot(&mut menu, 0);
+            menu.problem = missed.then(|| "House not found, showing the street".into());
         }
-        Err(e) => {
-            menu.hits.clear();
-            menu.status = Some((e, true));
-        }
+        Err(e) => menu.problem = Some(e),
     }
 }
 
-type MapJob = Box<dyn FnOnce() -> Result<sim::map::MapData, String> + Send>;
-
 fn start_run(m: &mut Menu) {
-    let (Some(city), Some(species)) = (&m.city, m.species) else { return };
-    let (cache, seed) = (m.cache_dir.clone(), m.seed);
-    let bbox = m.bbox();
-    let (offset_e, offset_n) = offset_m(city, m.box_at);
-    let (kind, args, job, first_stage): (&str, Vec<String>, MapJob, &str) = match m.mode {
+    let (Some(spot), Some(species)) = (&m.spot, m.species) else { return };
+    let (cache, (lat, lon), size) = (m.cache_dir.clone(), m.box_at, m.size_m);
+    let mut args: Vec<String> = vec!["--species".into(), species.name().into()];
+    let square = match m.mode {
         Mode::Sandbox => {
-            println!(
-                "menu: start sandbox, box {:.6},{:.6},{:.6},{:.6} (centre {:.0} m from the middle of {})",
-                bbox.0, bbox.1, bbox.2, bbox.3, offset_e.hypot(offset_n), city.name
-            );
-            (
-                "sandbox",
-                vec![
-                    "--sandbox".into(),
-                    "--bbox".into(),
-                    format!("{:.6},{:.6},{:.6},{:.6}", bbox.0, bbox.1, bbox.2, bbox.3),
-                    "--species".into(),
-                    species.name().into(),
-                    "--animal".into(),
-                    individual_of(species).map_or_else(|| species.name().to_string(), |i| i.name),
-                ],
-                Box::new(move || {
-                    place::describe_if_new(place::box_square(bbox)?, &cache)?;
-                    place::in_box(bbox, mapgen::DEFAULT_SEED)
-                }),
-                "Describing the place (only the first time a place is picked; it can take a few minutes online)...",
-            )
+            let bbox = area_describer::square_bbox(lat, lon, size);
+            let text = format!("{:.6},{:.6},{:.6},{:.6}", bbox.0, bbox.1, bbox.2, bbox.3);
+            println!("menu: start sandbox, box {text}");
+            args.extend(["--sandbox".into(), "--bbox".into(), text, "--animal".into(), animal_name(species)]);
+            place::box_square(bbox)
         }
         Mode::Main => {
-            let place = PlaceSpec::LatLon { lat: m.box_at.0, lon: m.box_at.1 };
-            println!("menu: start main game at {} (centre {:.0} m from the middle of {})", place.to_arg(), offset_e.hypot(offset_n), city.name);
-            (
-                "main game",
-                vec![
-                    "--place".into(),
-                    place.to_arg(),
-                    "--seed".into(),
-                    seed.to_string(),
-                    "--species".into(),
-                    species.name().into(),
-                ],
-                Box::new(move || {
-                    let (lat, lon) = place.coordinates().ok_or("the place has no coordinates")?;
-                    place::describe_if_new(area::store::Key::new(lat, lon, area_describer::DEFAULT_SIZE_M), &cache)?;
-                    place.build(seed)
-                }),
-                "Describing the place (only the first time a place is picked; it can take a few minutes online)...",
-            )
+            let place = PlaceSpec::LatLon { lat, lon }.to_arg();
+            println!("menu: start main game at {place}");
+            let spec = GameSpec { place: PlaceSpec::parse(&place).expect("a place parses back"), size_m: size, seed: m.seed, species, residents: None };
+            let named = std::fs::create_dir_all(Game::save_dir()).and_then(|()| std::fs::write(Game::save_dir().join(format!("{}.name", spec.slot())), &spot.name));
+            if let Err(e) = named {
+                eprintln!("urban_life: save name: {e}");
+            }
+            args.extend(["--place".into(), place, "--size".into(), size.to_string(), "--seed".into(), m.seed.to_string()]);
+            Ok(Square::new(lat, lon, size))
         }
     };
-    let title = format!("{} in {} ({kind})", individual_of(species).map_or_else(|| species_db().get(species.data_id()).map_or(species.name().to_string(), |d| d.name.clone()), |i| i.name), city.name.split(',').next().unwrap_or(&city.name));
     let (tx, rx) = channel();
+    m.launch = Some(Launch::new(format!("{}, {}", animal_name(species), spot.name), args, None, Some(rx)));
     std::thread::spawn(move || {
-        let _ = tx.send(BuildMsg::Stage("Laying the streets, buildings and yards".into()));
-        match job() {
-            Ok(map) => {
-                let _ = tx.send(BuildMsg::Stage(format!(
-                    "Filling in bins, fences, sheds and drains where the map runs out ({} buildings, {} props)",
-                    map.buildings.len(),
-                    map.props.len()
-                )));
-                let thumb = thumbnail(&map);
-                let _ = tx.send(BuildMsg::Done { hash: map.content_hash(), thumb });
-            }
-            Err(e) => {
-                let _ = tx.send(BuildMsg::Failed(e));
-            }
-        }
-    });
-    m.launch = Some(Launch {
-        title,
-        stages: vec![first_stage.to_string()],
-        build: Some(Mutex::new(rx)),
-        child: None,
-        ready: ready_path(),
-        stderr_file: ready_path().with_extension("err"),
-        started: Instant::now(),
-        map_hash: None,
-        preview: None,
-        error: None,
-        args,
+        let described = square.and_then(|s| place::describe_if_new(s, &cache, &mut |name, status| {
+            let _ = tx.send(BuildMsg::Source(name.into(), status));
+        }));
+        let _ = tx.send(described.map_or_else(BuildMsg::Failed, |()| BuildMsg::Done));
     });
     m.goto(Screen::Loading);
-}
-
-fn start_replay(m: &mut Menu, path: PathBuf) {
-    let entry = log_entry(&path);
-    let title = format!("Saved game as {} ({})", entry.species, path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()));
-    let args = vec!["--load".into(), path.file_stem().map_or_else(String::new, |n| n.to_string_lossy().into_owned())];
-    m.launch = Some(Launch {
-        title,
-        stages: vec![
-            "Reading the save...".into(),
-            "Finding the map it was recorded on and rebuilding it...".into(),
-        ],
-        build: None,
-        child: None,
-        ready: ready_path(),
-        stderr_file: ready_path().with_extension("err"),
-        started: Instant::now(),
-        map_hash: None,
-        preview: None,
-        error: None,
-        args,
-    });
-    m.goto(Screen::Loading);
-}
-
-fn ready_path() -> PathBuf {
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    std::env::temp_dir().join(format!("urban-life-ready-{}-{secs}", std::process::id()))
 }
 
 fn cancel_launch(m: &mut Menu) {
-    if let Some(mut l) = m.launch.take() {
-        if let Some(c) = l.child.as_mut() {
-            let _ = c.kill();
-        }
+    let Some(mut l) = m.launch.take() else { return };
+    if let Some(c) = l.child.as_mut() {
+        let _ = c.kill();
     }
-    let back = if m.city.is_some() && m.species.is_some() { Screen::Start } else { Screen::Title };
-    m.goto(back);
+    l.tidy();
+    m.goto(if l.save.is_some() { Screen::Saves } else { Screen::Start });
+}
+
+fn load_save(m: &mut Menu, name: String) {
+    let title = m.saves.iter().find(|s| s.name == name).map_or_else(|| name.clone(), |s| s.title.clone());
+    m.launch = Some(Launch::new(title, vec!["--load".into(), name.clone()], Some(name), None));
+    m.goto(Screen::Loading);
 }
 
 fn spawn_game(settings: &Settings, l: &mut Launch) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&l.ready);
-    let err = std::fs::File::create(&l.stderr_file).map_err(|e| e.to_string())?;
+    let err = std::fs::File::create(l.stderr_file()).map_err(|e| e.to_string())?;
     let child = Command::new(exe)
         .args(&l.args)
         .arg("--cache-dir")
@@ -1111,88 +943,75 @@ fn spawn_game(settings: &Settings, l: &mut Launch) -> Result<(), String> {
 
 fn drive_launch(mut menu: ResMut<Menu>, settings: Res<Settings>, mut images: ResMut<Assets<Image>>, mut exit: MessageWriter<AppExit>) {
     let m = &mut *menu;
-    let Some(l) = m.launch.as_mut() else { return };
-    if m.screen != Screen::Loading || l.error.is_some() {
+    let Some(l) = m.launch.as_mut().filter(|l| l.error.is_none()) else { return };
+    while let Some(msg) = l.build.as_ref().and_then(poll) {
+        m.dirty = true;
+        match msg {
+            BuildMsg::Source(name, status) => match l.sources.iter_mut().find(|s| s.0 == name) {
+                Some(s) => s.1 = status,
+                None => l.sources.push((name, status)),
+            },
+            BuildMsg::Done => l.build = None,
+            BuildMsg::Failed(e) => {
+                l.fail("The map data for this place could not be prepared.", &e);
+                return;
+            }
+        }
+    }
+    if l.build.is_some() {
         return;
     }
-    let mut changed = false;
-    let mut msgs = Vec::new();
-    if let Some(rx) = &l.build {
-        while let Some(msg) = poll(rx) {
-            msgs.push(msg);
-        }
-    }
-    for msg in msgs {
-        changed = true;
-        match msg {
-            BuildMsg::Stage(s) => {
-                l.stages.truncate(l.stages.len().min(3));
-                l.stages.push(s);
-            }
-            BuildMsg::Done { hash, thumb } => {
-                l.map_hash = Some(hash);
-                l.preview = Some(images.add(image_from_rgba(thumb.w, thumb.h, thumb.rgba)));
-                l.build = None;
-                if let Err(e) = spawn_game(&settings, l) {
-                    l.error = Some(e);
-                }
-            }
-            BuildMsg::Failed(e) => {
-                l.error = Some(format!("The map could not be built: {e}"));
-                l.build = None;
-            }
-        }
-    }
-    if l.build.is_none() && l.child.is_none() && l.error.is_none() && l.map_hash.is_none() && l.args.first().is_some_and(|a| a == "--load") {
+    if l.child.is_none() {
+        l.reach(Step::Run(Phase::Streets), 0.0);
         if let Err(e) = spawn_game(&settings, l) {
-            l.error = Some(e);
+            l.fail("The game could not be started.", &e);
         }
-        changed = true;
+        m.dirty = true;
+        return;
     }
-    if let Some(c) = l.child.as_mut() {
-        if l.ready.exists() {
-            let _ = std::fs::remove_file(&l.ready);
-            exit.write(AppExit::Success);
-        } else if let Ok(Some(status)) = c.try_wait() {
-            let why = std::fs::read_to_string(&l.stderr_file).unwrap_or_default();
-            let why = why.lines().rev().find(|x| !x.trim().is_empty()).unwrap_or("").to_string();
-            l.error = Some(if why.is_empty() { format!("The game closed straight away ({status}).") } else { why });
-            changed = true;
-        } else if l.started.elapsed().as_secs() > 180 {
-            let _ = c.kill();
-            l.error = Some("The game window did not appear within three minutes.".into());
-            changed = true;
+    if let Some((phase, share)) = crate::boot::read(&l.ready) {
+        m.dirty |= l.reach(Step::Run(phase), share);
+    }
+    if l.preview.is_none() {
+        if let Some((w, h, rgba)) = crate::boot::read_preview(&l.ready) {
+            l.preview = Some(images.add(image_from_rgba(w, h, rgba)));
+            m.dirty = true;
         }
     }
-    if changed {
+    if l.ready.exists() {
+        l.tidy();
+        exit.write(AppExit::Success);
+    } else if let Some(Ok(Some(status))) = l.child.as_mut().map(Child::try_wait) {
+        let log = std::fs::read_to_string(l.stderr_file()).unwrap_or_default();
+        let why = match l.step() {
+            Step::Run(Phase::World | Phase::Window) => "The game stopped while opening this place.",
+            _ if l.save.is_some() => "This save could not be opened.",
+            _ => "A map could not be made here. Try moving the box or changing its size.",
+        };
+        l.fail(why, &format!("{status}\n{log}"));
         m.dirty = true;
     }
 }
 
-
 #[derive(Component)]
 struct MenuRoot;
 #[derive(Component)]
-struct LoadingDots;
+struct Clock;
+#[derive(Component)]
+struct Bar;
 
-fn root_node() -> Node {
-    Node {
-        position_type: PositionType::Absolute,
-        width: Val::Percent(100.0),
-        height: Val::Percent(100.0),
-        flex_direction: FlexDirection::Column,
-        align_items: AlignItems::Center,
-        padding: UiRect::axes(Val::Px(36.0), Val::Px(24.0)),
-        row_gap: Val::Px(12.0),
-        ..default()
-    }
+fn clock(l: &Launch) -> String {
+    let secs = l.started.elapsed().as_secs();
+    format!("Step {} of {}: {}  {}:{:02}", l.took.len() + 1, l.steps.len(), l.step().label(), secs / 60, secs % 60)
 }
 
-fn rebuild(mut commands: Commands, mut menu: ResMut<Menu>, roots: Query<Entity, With<MenuRoot>>, time: Res<Time>, mut dots: Query<&mut Text, With<LoadingDots>>) {
-    if menu.screen == Screen::Loading && !menu.dirty {
-        let n = (time.elapsed_secs() * 2.0) as usize % 4;
-        for mut t in &mut dots {
-            t.0 = ".".repeat(n);
+fn rebuild(mut commands: Commands, mut menu: ResMut<Menu>, roots: Query<Entity, With<MenuRoot>>, mut clocks: Query<&mut Text, With<Clock>>, mut bars: Query<&mut Node, With<Bar>>) {
+    if let Some(l) = &menu.launch {
+        for mut t in &mut clocks {
+            t.set_if_neq(Text(clock(l)));
+        }
+        for mut n in &mut bars {
+            n.width = Val::Percent(l.done() * 100.0);
         }
     }
     if !menu.dirty {
@@ -1203,89 +1022,25 @@ fn rebuild(mut commands: Commands, mut menu: ResMut<Menu>, roots: Query<Entity, 
         commands.entity(e).despawn();
     }
     let m = &*menu;
-    commands.spawn((MenuRoot, root_node())).with_children(|root| match m.screen {
-        Screen::Title => title_screen(root),
-        Screen::Start => start_screen(root, m),
-        Screen::Replays => replays_screen(root, m),
-        Screen::Loading => loading_screen(root, m),
-    });
-    commands.spawn((
-        MenuRoot,
-        Node { position_type: PositionType::Absolute, bottom: Val::Px(8.0), width: Val::Percent(100.0), justify_content: JustifyContent::Center, ..default() },
-        Text::new(area_describer::OSM_ATTRIBUTION.replace('\u{a9}', "(c)")),
-        text(12.0, INK_DIM),
-    ));
-}
-
-type Kids<'a> = ChildSpawnerCommands<'a>;
-
-fn heading(p: &mut Kids, big: &str, small: &str) {
-    p.spawn((Text::new(big), text(34.0, INK)));
-    if !small.is_empty() {
-        p.spawn((Text::new(small), text(TEXT_SIZE - 2.0, INK_DIM)));
-    }
-}
-
-fn button(p: &mut Kids, label: &str, a: Action, primary: bool, enabled: bool) {
-    let (base, hov, ink) = if !enabled {
-        (BTN_OFF, BTN_OFF, INK_DIM)
-    } else if primary {
-        (AMBER, AMBER_HOVER, DARK_INK)
-    } else {
-        (BTN, BTN_HOVER, INK)
-    };
-    let mut e = p.spawn((
-        Node { padding: UiRect::axes(Val::Px(18.0), Val::Px(9.0)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
-        BackgroundColor(base),
-        Btn { base, hover: hov, enabled },
-    ));
-    if enabled {
-        e.insert(a);
-    }
-    e.with_children(|b| {
-        b.spawn((Text::new(label), text(TEXT_SIZE, ink)));
-    });
-}
-
-fn field(p: &mut Kids, m: &Menu, f: Field, label: &str, value: &str, placeholder: &str, width: f32) {
-    let focused = m.focus == Some(f);
-    p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), ..default() }).with_children(|c| {
-        if !label.is_empty() {
-            c.spawn((Text::new(label), text(SMALL_SIZE - 1.0, INK_DIM)));
+    commands.spawn((MenuRoot, cover())).with_children(|root| {
+        match m.screen {
+            Screen::Title => title_screen(root, m),
+            Screen::Start => start_screen(root, m),
+            Screen::Saves => saves_screen(root, m),
+            Screen::Loading => loading_screen(root, m),
         }
-        c.spawn((
-                Action::Focus(f),
-            Btn { base: FIELD_BG, hover: FIELD_BG, enabled: true },
-            Node { width: Val::Px(width), padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)), border: UiRect::all(Val::Px(2.0)), ..default() },
-            BackgroundColor(FIELD_BG),
-            BorderColor::all(if focused { AMBER } else { INK_DIM }),
-        ))
-        .with_children(|b| {
-            let shown = if value.is_empty() && !focused { placeholder.to_string() } else if focused { format!("{value}|") } else { value.to_string() };
-            b.spawn((Text::new(shown), text(TEXT_SIZE - 2.0, if value.is_empty() && !focused { INK_DIM } else { INK })));
-        });
+        if m.screen == Screen::Title {
+            return;
+        }
+        root.spawn((
+            Node { position_type: PositionType::Absolute, bottom: Val::Px(10.0), right: Val::Px(14.0), ..default() },
+            Text::new(area_describer::OSM_ATTRIBUTION.replace('\u{a9}', "(c)")),
+            text(11.0, INK_DIM),
+        ));
     });
 }
 
-fn note_panel(width: f32) -> Node {
-    Node {
-        width: Val::Px(width),
-        padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
-        flex_direction: FlexDirection::Column,
-        row_gap: Val::Px(5.0),
-        border: UiRect::left(Val::Px(3.0)),
-        ..default()
-    }
-}
-
-fn status_line(p: &mut Kids, m: &Menu) {
-    if let Some((msg, err)) = &m.status {
-        p.spawn((Text::new(msg.clone()), text(SMALL_SIZE, if *err { WARN } else { INK_DIM })));
-    }
-}
-
-
-fn title_screen(root: &mut Kids) {
+fn title_screen(root: &mut Kids, m: &Menu) {
     root.spawn((
         Node { position_type: PositionType::Absolute, right: Val::Px(150.0), top: Val::Px(60.0), width: Val::Px(84.0), height: Val::Px(84.0), border_radius: BorderRadius::MAX, ..default() },
         BackgroundColor(Color::srgb(0.86, 0.86, 0.78)),
@@ -1323,232 +1078,217 @@ fn title_screen(root: &mut Kids) {
             });
         }
     });
-    root.spawn(Node { height: Val::Px(70.0), ..default() });
-    root.spawn((Text::new("URBAN LIFE"), text(92.0, INK)));
-    root.spawn((Text::new("Small, hungry, and very much not supposed to be here."), text(TEXT_SIZE + 2.0, AMBER)));
-    root.spawn(Node { height: Val::Px(14.0), ..default() });
-    root.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), width: Val::Px(300.0), ..default() }).with_children(|c| {
-        button(c, "New run", Action::Go(Screen::Start), true, true);
-        button(c, "Continue a saved game", Action::Go(Screen::Replays), false, true);
-        button(c, "Quit", Action::Quit, false, true);
-    });
-    root.spawn(Node { height: Val::Px(6.0), ..default() });
-    root.spawn((note_panel(560.0), BackgroundColor(Color::srgba(0.13, 0.10, 0.08, 0.96)), panel_border())).with_children(|n| {
-        n.spawn((Text::new("Type a city. Put the box where you want to be. Pick an animal that really lives there. Learn the bins, the dogs, the porch lights."), text(SMALL_SIZE, INK)));
-        n.spawn((Text::new("Nobody is ever hurt. \"The Hendersons put a brick on the bin lid.\""), text(SMALL_SIZE, INK_DIM)));
+    root.spawn((Node { margin: UiRect::bottom(Val::Px(16.0)), ..default() }, Text::new("URBAN LIFE"), text(92.0, INK)));
+    root.spawn(Node { width: Val::Px(260.0), margin: UiRect::bottom(Val::Px(180.0)), ..column(10.0) }).with_children(|c| {
+        let newest = newest(m);
+        button(c, "Continue", Action::Load(newest.unwrap_or(0)), newest.is_some(), newest.is_some(), 0.0);
+        button(c, "New game", Action::Go(Screen::Start), newest.is_none(), true, 0.0);
+        button(c, "Load game", Action::Go(Screen::Saves), false, !m.saves.is_empty(), 0.0);
+        button(c, "Settings", Action::Settings, false, true, 0.0);
+        button(c, "Quit", Action::Quit, false, true, 0.0);
     });
 }
-
 
 fn map_panel(p: &mut Kids, m: &Menu) {
-    p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), ..default() }).with_children(|left| {
-        left.spawn((
-            MapSurface,
-            RelativeCursorPosition::default(),
-            Node { width: Val::Px(MAP_PX), height: Val::Px(MAP_PX), flex_wrap: FlexWrap::Wrap, overflow: Overflow::clip(), justify_content: JustifyContent::Center, align_items: AlignItems::Center, border: UiRect::all(Val::Px(2.0)), ..default() },
-            BackgroundColor(Color::srgb(0.10, 0.09, 0.08)),
-            BorderColor::all(INK_DIM),
-        ))
-        .with_children(|map| {
-            let Some(c) = &m.city else {
-                map.spawn((Text::new("Search for a city and its map appears here."), text(SMALL_SIZE, INK_DIM)));
-                return;
-            };
-            let tile = (MAP_PX - 4.0) / c.view.n as f32;
-            map.spawn(Node { position_type: PositionType::Absolute, left: Val::Px(0.0), top: Val::Px(0.0), width: Val::Px(MAP_PX - 4.0), height: Val::Px(MAP_PX - 4.0), flex_wrap: FlexWrap::Wrap, ..default() })
-                .with_children(|grid| {
-                    for t in &c.tiles {
-                        let mut e = grid.spawn(Node { width: Val::Px(tile), height: Val::Px(tile), flex_shrink: 0.0, ..default() });
-                        match t {
-                            Some(h) => {
-                                e.insert(ImageNode::new(h.clone()));
-                            }
-                            None => {
-                                e.insert(BackgroundColor(Color::srgb(0.14, 0.13, 0.11)));
-                            }
-                        }
-                    }
-                });
-            if let Some(why) = &c.failed {
-                map.spawn((Text::new(clip(&format!("The map could not be loaded: {why}"), 120)), text(SMALL_SIZE, WARN)));
+    p.spawn((
+        MapSurface,
+        RelativeCursorPosition::default(),
+        Node { width: Val::Px(MAP_PX), height: Val::Px(MAP_PX), overflow: Overflow::clip(), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
+        BackgroundColor(BTN_OFF),
+    ))
+    .with_children(|map| {
+        let Some(c) = &m.spot else {
+            map.spawn((Text::new("Search for an address, or pick a place on the right"), text(SMALL_SIZE, INK_DIM)));
+            return;
+        };
+        let tile = MAP_PX / c.view.n as f32;
+        let at = |l: f32, t: f32, s: f32| Node { position_type: PositionType::Absolute, left: Val::Px(l), top: Val::Px(t), width: Val::Px(s), height: Val::Px(s), ..default() };
+        for (i, t) in c.tiles.iter().enumerate() {
+            if let Some(h) = t {
+                let n = c.view.n as usize;
+                map.spawn((at((i % n) as f32 * tile, (i / n) as f32 * tile, tile + 2.0), ImageNode::new(h.clone())));
             }
-            let at = |r: Option<(f32, f32, f32)>| {
-                let (l, t, s) = r.unwrap_or((0.0, 0.0, 0.0));
-                Node { position_type: PositionType::Absolute, left: Val::Px(l), top: Val::Px(t), width: Val::Px(s), height: Val::Px(s), ..default() }
-            };
-            map.spawn((
-                BoxMarker,
-                Node { border: UiRect::all(Val::Px(3.0)), ..at(box_rect(m, BOX_M)) },
-                BackgroundColor(Color::srgba(0.85, 0.62, 0.30, 0.16)),
-                BorderColor::all(AMBER),
-            ));
-            map.spawn((
-                InnerMarker,
-                Node { display: if m.mode == Mode::Main { Display::Flex } else { Display::None }, border: UiRect::all(Val::Px(1.0)), ..at(box_rect(m, area_describer::DEFAULT_SIZE_M)) },
-                BorderColor::all(Color::srgb(0.95, 0.95, 0.9)),
-            ));
-        });
-        left.spawn((Text::new("Map: (c) OpenStreetMap contributors (openstreetmap.org/copyright)"), text(SMALL_SIZE - 3.0, INK_DIM)));
+        }
+        if c.failed {
+            map.spawn((Text::new("Map unavailable"), text(SMALL_SIZE, WARN)));
+        }
+        let border = UiRect::all(Val::Px(3.0));
+        let (l, t, s) = box_rect(m).unwrap_or_default();
+        map.spawn((BoxMarker, Node { border, ..at(l, t, s) }, BackgroundColor(AMBER.with_alpha(0.16)), BorderColor::all(AMBER)));
+        let k = MAP_PX as f64 / c.view.size_px();
+        let (x, y) = c.view.px_of(c.lat, c.lon);
+        map.spawn((
+            Node { border, border_radius: BorderRadius::MAX, ..at((x * k) as f32 - PIN_PX / 2.0, (y * k) as f32 - PIN_PX / 2.0, PIN_PX) },
+            BackgroundColor(PIN),
+            BorderColor::all(Color::WHITE),
+        ));
+        map.spawn((
+            Node { position_type: PositionType::Absolute, bottom: Val::Px(8.0), padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)), border_radius: round(), ..default() },
+            BackgroundColor(NIGHT.with_alpha(0.85)),
+            children![(Text::new("Drag the box, or move it with the arrow keys"), text(13.0, INK))],
+        ));
     });
 }
 
-fn mode_card(p: &mut Kids, mode: Mode, selected: bool, title: &str, line: &str) {
-    p.spawn((
-        Action::SetMode(mode),
-        Btn { base: if selected { BTN_HOVER } else { BTN }, hover: BTN_HOVER, enabled: true },
-        Node { width: Val::Px(282.0), flex_direction: FlexDirection::Column, padding: UiRect::axes(Val::Px(12.0), Val::Px(7.0)), border: UiRect::left(Val::Px(4.0)), ..default() },
-        BackgroundColor(if selected { BTN_HOVER } else { BTN }),
-        BorderColor::all(if selected { AMBER } else { Color::NONE }),
-    ))
-    .with_children(|b| {
-        b.spawn((Text::new(title), text(TEXT_SIZE, INK)));
-        b.spawn((Text::new(line), text(SMALL_SIZE - 1.0, INK_DIM)));
+fn search_row(p: &mut Kids, m: &Menu) {
+    p.spawn(row(8.0)).with_children(|r| {
+        let (shown, ink) = if m.search.is_empty() { ("|Address, city or coordinates".to_string(), INK_DIM) } else { (m.search.chars().skip(m.search.chars().count().saturating_sub(FIELD_CHARS)).chain(['|']).collect(), INK) };
+        r.spawn((
+            Node {
+                flex_grow: 1.0,
+                padding: UiRect::axes(Val::Px(12.0), Val::Px(10.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(4.0)),
+                ..default()
+            },
+            BackgroundColor(BTN_OFF),
+            BorderColor::all(AMBER),
+        ))
+        .with_child((Text::new(shown), text(15.0, ink)));
+        let searching = m.search_rx.is_some();
+        button(r, if searching { "..." } else { "Search" }, Action::Search, m.spot.is_none(), !searching, 0.0);
     });
+}
+
+fn heading(p: &mut Kids, words: &str) {
+    p.spawn((Text::new(words), text(13.0, AMBER)));
 }
 
 fn start_screen(root: &mut Kids, m: &Menu) {
-    root.spawn((Text::new("Where do you want to play?"), text(30.0, INK)));
-    root.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(24.0), align_items: AlignItems::FlexStart, ..default() }).with_children(|cols| {
+    root.spawn(row(24.0)).with_children(|cols| {
         map_panel(cols, m);
-        cols.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(7.0), width: Val::Px(590.0), ..default() }).with_children(|right| {
-            right.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), align_items: AlignItems::FlexEnd, ..default() }).with_children(|r| {
-                field(r, m, Field::Search, "City", &m.search, "e.g. Guelph", 440.0);
-                button(r, if m.searching { "Searching..." } else { "Search" }, Action::Search, false, !m.searching);
-            });
-            status_line(right, m);
-            for (i, h) in m.hits.iter().take(4).enumerate() {
-                let sel = m.city.as_ref().is_some_and(|c| c.name == clip(&h.name, 70));
-                right
-                    .spawn((
-                        Action::PickHit(i),
-                        Btn { base: if sel { BTN_HOVER } else { BTN }, hover: BTN_HOVER, enabled: true },
-                        Node { padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)), border: UiRect::left(Val::Px(4.0)), ..default() },
-                        BackgroundColor(if sel { BTN_HOVER } else { BTN }),
-                        BorderColor::all(if sel { AMBER } else { Color::NONE }),
-                    ))
-                    .with_children(|b| {
-                        b.spawn((Text::new(clip(&h.name, 66)), text(SMALL_SIZE - 1.0, INK)));
-                    });
-            }
-            right.spawn((note_panel(590.0), BackgroundColor(PANEL_BG), panel_border())).with_children(|n| match &m.city {
-                None => {
-                    n.spawn((Text::new("Pick a city from the list."), text(TEXT_SIZE, INK_DIM)));
+        cols.spawn(Node { width: Val::Px(SIDE_PX), height: Val::Px(MAP_PX), justify_content: JustifyContent::SpaceBetween, ..column(0.0) }).with_children(|side| {
+            side.spawn(column(5.0)).with_children(|top| {
+                heading(top, "1. Choose a place");
+                search_row(top, m);
+                if let Some(why) = &m.problem {
+                    top.spawn((Text::new(why), text(SMALL_SIZE, WARN)));
                 }
-                Some(c) => {
-                    n.spawn((Text::new(c.name.clone()), text(TEXT_SIZE, INK)));
-                    n.spawn((Text::new(""), text(SMALL_SIZE, AMBER), BoxInfo));
-                    n.spawn((Text::new("Drag the box on the map, or press the arrow keys (Shift: bigger steps)."), text(SMALL_SIZE - 1.0, INK_DIM)));
+                for (i, h) in m.hits.iter().enumerate() {
+                    let (title, detail) = split_name(&h.name);
+                    let picked = m.spot.as_ref().is_some_and(|s| s.hit == i);
+                    choice(top, Some(Action::PickHit(i)), picked, Val::Percent(100.0), &clip(&format!("{title}, {detail}"), 44), "");
                 }
             });
-            if let Some(region) = m.region() {
-                let elig = eligible_species(region);
-                right.spawn((Text::new(format!("You are ({} live around here)", short_region(&region_name(region)))), text(SMALL_SIZE - 1.0, INK_DIM)));
-                right.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(6.0), row_gap: Val::Px(6.0), ..default() }).with_children(|row| {
-                    for (sp, def) in &elig {
-                        let sel = m.species == Some(*sp);
-                        row.spawn((
-                            Action::PickSpecies(*sp),
-                            Btn { base: if sel { BTN_HOVER } else { BTN }, hover: BTN_HOVER, enabled: true },
-                            Node { padding: UiRect::axes(Val::Px(12.0), Val::Px(5.0)), border: UiRect::bottom(Val::Px(3.0)), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..default() },
-                            BackgroundColor(if sel { BTN_HOVER } else { BTN }),
-                            BorderColor::all(if sel { AMBER } else { Color::NONE }),
-                        ))
-                        .with_children(|b| {
-                            let who = individual_of(*sp).map_or_else(|| def.name.clone(), |i| i.name);
-                            b.spawn((Text::new(who), text(SMALL_SIZE + 1.0, INK)));
-                            b.spawn((Text::new(def.name.clone()), text(SMALL_SIZE - 2.0, INK_DIM)));
-                        });
+            side.spawn(column(8.0)).with_children(|bottom| {
+                heading(bottom, "2. Choose the map size");
+                bottom.spawn(Node { align_items: AlignItems::Center, ..row(8.0) }).with_children(|r| {
+                    button(r, "-", Action::Resize(-SIZE_STEP_M), false, m.size_m > area_describer::MIN_SIZE_M, 0.0);
+                    r.spawn((Node { width: Val::Px(90.0), justify_content: JustifyContent::Center, ..default() }, children![(Text::new(format!("{:.0} m", m.size_m)), text(TEXT_SIZE, INK))]));
+                    button(r, "+", Action::Resize(SIZE_STEP_M), false, m.size_m < area_describer::MAX_SIZE_M, 0.0);
+                    r.spawn((Text::new("Bigger takes longer"), text(SMALL_SIZE, INK_DIM)));
+                });
+                heading(bottom, "3. Choose your animal");
+                let half = Val::Px((SIDE_PX - 6.0) / 2.0);
+                bottom.spawn(Node { flex_wrap: FlexWrap::Wrap, ..row(6.0) }).with_children(|r| {
+                    for (sp, def) in m.eligible() {
+                        choice(r, Some(Action::PickSpecies(sp)), m.species == Some(sp), half, &animal_name(sp), &def.name);
                     }
                 });
-                if let Some(def) = m.species.and_then(|s| species_db().get(s.data_id())) {
-                    right.spawn((Text::new(active_phrase(def.active.start_hour(), def.active.end_hour())), text(SMALL_SIZE - 1.0, INK_DIM)));
-                    right.spawn((
-                        Text::new(clip(&format!("Eats {}. Tricks: {}.", list(def.diet.iter().map(|d| words(&format!("{d:?}")))), list(def.tricks.iter().map(|t| words(t)))), 100)),
-                        text(SMALL_SIZE - 2.0, INK_DIM),
-                    ));
-                }
-            }
-            right.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), ..default() }).with_children(|row| {
-                mode_card(row, Mode::Sandbox, m.mode == Mode::Sandbox, "Sandbox", "Only you, on the whole 800 m box. Wander and look.");
-                mode_card(row, Mode::Main, m.mode == Mode::Main, "Main game", "The full game on the middle 600 m (white square).");
-            });
-            right.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(12.0), ..default() }).with_children(|r| {
-                button(r, "Back", Action::Go(Screen::Title), false, true);
-                button(r, if m.mode == Mode::Sandbox { "Start the sandbox" } else { "Start the main game" }, Action::Start, true, m.city.is_some() && m.species.is_some());
+                bottom.spawn(row(6.0)).with_children(|r| {
+                    for (mode, title) in [(Mode::Main, "Full game"), (Mode::Sandbox, "Sandbox")] {
+                        choice(r, Some(Action::SetMode(mode)), m.mode == mode, half, title, "");
+                    }
+                });
+                let play = m.spot.as_ref().and(m.species);
+                let note = match play {
+                    Some(_) if area_describer::store().contains(Square::new(m.box_at.0, m.box_at.1, m.size_m)) => "Map data is saved on this computer.",
+                    Some(_) => "Map data will be downloaded first.",
+                    None => "Choose a place to continue.",
+                };
+                bottom.spawn((Text::new(note), text(SMALL_SIZE, INK_DIM)));
+                bottom.spawn(row(8.0)).with_children(|r| {
+                    button(r, "Back", Action::Go(Screen::Title), false, true, 0.0);
+                    button(r, &play.map_or_else(|| "Play".into(), |sp| format!("Play as {}", animal_name(sp))), Action::Start, true, play.is_some(), 1.0);
+                });
             });
         });
     });
 }
 
-
-fn replays_screen(root: &mut Kids, m: &Menu) {
-    heading(root, "Continue a saved game", &format!("Saves found in {} (newest first; F5 in the game saves). Loading re-simulates the save tick for tick, so long games take a while.", m.log_dir.display()));
-    root.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), width: Val::Px(760.0), ..default() }).with_children(|col| {
-        if m.logs.is_empty() {
-            col.spawn((Text::new("No saved runs yet. Play one and quit; its log is saved automatically."), text(TEXT_SIZE, INK_DIM)));
+fn saves_screen(root: &mut Kids, m: &Menu) {
+    root.spawn(Node { width: Val::Px(SIDE_PX + 120.0), ..column(8.0) }).with_children(|col| {
+        col.spawn((Text::new("Load game"), text(30.0, INK)));
+        if m.saves.is_empty() {
+            col.spawn((Text::new("No saved games"), text(TEXT_SIZE, INK_DIM)));
         }
-        for (i, e) in m.logs.iter().enumerate() {
-            let ok = e.problem.is_none();
-            let name = e.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            let mut row = col.spawn((
-                        Btn { base: BTN, hover: BTN_HOVER, enabled: ok },
-                Node { flex_direction: FlexDirection::Column, padding: UiRect::axes(Val::Px(12.0), Val::Px(5.0)), ..default() },
-                BackgroundColor(if ok { BTN } else { BTN_OFF }),
-            ));
-            if ok {
-                row.insert(Action::PlayLog(i));
-            }
-            row.with_children(|b| {
-                b.spawn((Text::new(name), text(TEXT_SIZE - 1.0, if ok { INK } else { INK_DIM })));
-                let detail = match &e.problem {
-                    None => format!("{} | {} | {} played", e.species, e.place, played(e.seconds)),
-                    Some(p) => format!("cannot be replayed: {}", clip(p, 90)),
-                };
-                b.spawn((Text::new(detail), text(SMALL_SIZE - 1.0, if ok { INK_DIM } else { WARN })));
+        for (i, s) in m.saves.iter().enumerate().skip(m.page * PAGE_SAVES).take(PAGE_SAVES) {
+            col.spawn(row(8.0)).with_children(|r| {
+                r.spawn(Node { flex_grow: 1.0, ..default() }).with_children(|c| match &s.detail {
+                    Ok(d) => choice(c, Some(Action::Load(i)), false, Val::Percent(100.0), &s.title, d),
+                    Err(e) => choice(c, None::<Action>, false, Val::Percent(100.0), &s.title, &clip(&format!("Unreadable: {e}"), 54)),
+                });
+                button(r, if m.sure == Some(i) { "Sure?" } else { "Delete" }, Action::Forget(i), false, true, 0.0);
             });
         }
-    });
-    root.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(8.0), align_items: AlignItems::FlexEnd, ..default() }).with_children(|r| {
-        field(r, m, Field::LogPath, "Or a log file somewhere else", &m.log_path, "path\\to\\session.log", 560.0);
-        button(r, "Load it", Action::OpenLogPath, false, true);
-    });
-    status_line(root, m);
-    root.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(12.0), ..default() }).with_children(|r| {
-        button(r, "Back", Action::Go(Screen::Title), false, true);
+        col.spawn(row(8.0)).with_children(|r| {
+            button(r, "Back", Action::Go(Screen::Title), false, true, 1.0);
+            if m.saves.len() > PAGE_SAVES {
+                button(r, "<", Action::Page(m.page.saturating_sub(1)), false, m.page > 0, 0.0);
+                button(r, ">", Action::Page(m.page + 1), false, (m.page + 1) * PAGE_SAVES < m.saves.len(), 0.0);
+            }
+        });
     });
 }
 
+fn status_row(p: &mut Kids, name: &str, label: &str, ink: Color) {
+    p.spawn(Node { justify_content: JustifyContent::SpaceBetween, ..row(8.0) }).with_children(|line| {
+        line.spawn((Text::new(name), text(SMALL_SIZE, ink)));
+        line.spawn((Text::new(label), text(SMALL_SIZE, ink)));
+    });
+}
 
 fn loading_screen(root: &mut Kids, m: &Menu) {
     let Some(l) = &m.launch else { return };
-    root.spawn(Node { height: Val::Px(40.0), ..default() });
-    root.spawn((Text::new(if l.error.is_some() { "That did not work" } else { "Building the neighbourhood" }), text(40.0, INK)));
-    root.spawn((Text::new(l.title.clone()), text(TEXT_SIZE + 2.0, AMBER)));
-    root.spawn((note_panel(640.0), BackgroundColor(PANEL_BG), panel_border())).with_children(|n| {
-        match &l.error {
-            Some(e) => {
-                n.spawn((Text::new(clip(e, 300)), text(TEXT_SIZE - 2.0, WARN)));
-                n.spawn((Text::new("Check the place and try again. Esc goes back."), text(SMALL_SIZE, INK_DIM)));
+    let faint = INK_DIM.with_alpha(0.5);
+    root.spawn((Text::new(&l.title), text(30.0, INK)));
+    match &l.error {
+        Some((why, log)) => {
+            root.spawn((Text::new(*why), text(TEXT_SIZE, WARN)));
+            root.spawn((Text::new(format!("Details saved in {}", log.display())), text(SMALL_SIZE, INK_DIM)));
+        }
+        None => {
+            root.spawn((Text::new(clock(l)), text(TEXT_SIZE, AMBER), Clock));
+            root.spawn((Node { width: Val::Px(BAR_PX), height: Val::Px(10.0), border_radius: BorderRadius::MAX, overflow: Overflow::clip(), ..default() }, BackgroundColor(BTN)))
+                .with_child((Bar, Node { width: Val::Percent(l.done() * 100.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(AMBER)));
+        }
+    }
+    root.spawn(row(28.0)).with_children(|r| {
+        r.spawn(Node { width: Val::Px(STEP_PX), ..column(6.0) }).with_children(|c| {
+            for (i, step) in l.steps.iter().enumerate() {
+                let (label, ink) = match l.took.get(i) {
+                    Some(s) => (format!("Done, {s:.0} s"), INK),
+                    None if i > l.took.len() => ("Waiting".into(), faint),
+                    None if l.error.is_some() => ("Failed".into(), WARN),
+                    None => ("Working".into(), AMBER),
+                };
+                status_row(c, step.label(), &label, ink);
             }
-            None => {
-                for (i, s) in l.stages.iter().enumerate() {
-                    let last = i + 1 == l.stages.len();
-                    n.spawn((Text::new(format!("{} {s}", if last { ">" } else { "-" })), text(SMALL_SIZE, if last { INK } else { INK_DIM })));
+        });
+        if let Some(h) = &l.preview {
+            r.spawn((Node { width: Val::Px(PREVIEW_PX), height: Val::Px(PREVIEW_PX), ..default() }, ImageNode::new(h.clone())));
+            return;
+        }
+        for part in l.sources.chunks(SOURCE_ROWS) {
+            r.spawn(Node { width: Val::Px(SOURCE_PX), ..column(4.0) }).with_children(|c| {
+                for (name, status) in part {
+                    let (label, ink) = match status {
+                        Status::Waiting => ("Waiting", faint),
+                        Status::Loading => ("Loading", AMBER),
+                        Status::Loaded => ("Loaded", INK),
+                        Status::Cached => ("Cached", INK),
+                        Status::Unavailable => ("Unavailable", WARN),
+                        Status::Skipped => ("Not needed", faint),
+                    };
+                    status_row(c, &clip(&name.split(" (").next().unwrap_or(name).replace('_', " "), 28), label, ink);
                 }
-                if let Some(h) = l.map_hash {
-                    n.spawn((Text::new(format!("Map ready (fingerprint {h:016x}). Opening the game window")), text(SMALL_SIZE, GOOD)));
-                }
-                n.spawn((Text::new(""), text(TEXT_SIZE, AMBER), LoadingDots));
-            }
+            });
         }
     });
-    if let Some(h) = &l.preview {
-        root.spawn((Node { width: Val::Px(300.0), height: Val::Px(300.0), ..default() }, ImageNode::new(h.clone())));
-    }
-    if l.error.is_some() {
-        root.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(12.0), ..default() }).with_children(|r| {
-            button(r, "Back", Action::Go(if m.species.is_some() && m.city.is_some() { Screen::Start } else { Screen::Title }), true, true);
-        });
-    }
+    root.spawn(row(8.0)).with_children(|r| {
+        if l.error.is_some() {
+            button(r, "Try again", Action::Retry, true, true, 0.0);
+        }
+        button(r, if l.error.is_some() { "Back" } else { "Cancel" }, Action::Cancel, false, true, 0.0);
+    });
 }
-

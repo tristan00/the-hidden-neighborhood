@@ -1,5 +1,6 @@
 
-use area_describer::{presets, region};
+use area_describer::gather::{Report, Status};
+use area_describer::presets;
 use sim::map::MapData;
 use area::store::Key;
 use std::path::Path;
@@ -25,11 +26,12 @@ pub fn in_box(bbox: (f64, f64, f64, f64), seed: u64) -> Result<MapData, String> 
     at(k.lat, k.lon, k.size_m, seed).map(|(m, _)| m)
 }
 
-pub fn describe_if_new(key: Key, cache_dir: &Path) -> Result<(), String> {
+pub fn describe_if_new(key: Key, cache_dir: &Path, report: &mut Report) -> Result<(), String> {
     if area_describer::store().contains(key) {
+        report("Saved map data", Status::Cached);
         return Ok(());
     }
-    area_describer::describe_into_store(key.lat, key.lon, key.size_m, cache_dir).map(|_| ()).map_err(|e| e.to_string())
+    area_describer::describe_into_store(key.lat, key.lon, key.size_m, cache_dir, report).map(|_| ()).map_err(|e| e.to_string())
 }
 
 pub fn load(name: &str, seed: u64) -> Result<MapData, String> {
@@ -85,86 +87,12 @@ impl PlaceSpec {
         }
     }
 
-    pub fn coordinates(&self) -> Option<(f64, f64)> {
-        match self {
-            PlaceSpec::Preset(n) => presets::find(n).map(|p| (p.lat, p.lon)),
-            PlaceSpec::LatLon { lat, lon } => Some((*lat, *lon)),
-        }
-    }
-
-    pub fn region(&self) -> Option<&'static str> {
-        self.coordinates().map(|(la, lo)| region::region_code(la, lo))
-    }
-
     pub fn title(&self) -> String {
         match self {
             PlaceSpec::Preset(n) => presets::find(n).map_or(n.clone(), |p| p.title.to_string()),
             PlaceSpec::LatLon { lat, lon } => format!("{lat:.4}, {lon:.4}"),
         }
     }
-
-    pub fn build(&self, seed: u64) -> Result<MapData, String> {
-        match self {
-            PlaceSpec::Preset(n) => load_sized(n, seed, area_describer::DEFAULT_SIZE_M),
-            PlaceSpec::LatLon { lat, lon } => at(*lat, *lon, area_describer::DEFAULT_SIZE_M, seed).map(|(m, _)| m),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct RunNote {
-    pub place: PlaceSpec,
-    pub seed: u64,
-}
-
-impl RunNote {
-    pub fn to_text(&self) -> String {
-        format!("urban-life-run 1\nplace {}\nseed {}\n", self.place.to_arg(), self.seed)
-    }
-
-    pub fn parse(text: &str) -> Result<RunNote, String> {
-        let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
-        if lines.next() != Some("urban-life-run 1") {
-            return Err("not a run note".into());
-        }
-        let (mut place, mut seed) = (None, None);
-        for l in lines {
-            match l.split_once(' ') {
-                Some(("place", v)) => place = Some(PlaceSpec::parse(v.trim())?),
-                Some(("seed", v)) => seed = Some(v.trim().parse::<u64>().map_err(|_| "bad seed")?),
-                _ => return Err(format!("unexpected line '{l}'")),
-            }
-        }
-        Ok(RunNote { place: place.ok_or("missing place")?, seed: seed.ok_or("missing seed")? })
-    }
-
-    pub fn path_for(log: &Path) -> std::path::PathBuf {
-        let mut s = log.as_os_str().to_owned();
-        s.push(".run");
-        s.into()
-    }
-
-    pub fn read_for(log: &Path) -> Option<RunNote> {
-        std::fs::read_to_string(Self::path_for(log)).ok().and_then(|t| RunNote::parse(&t).ok())
-    }
-}
-
-pub fn map_for_log(note: Option<&RunNote>, log_seed: u64, map_hash: u64) -> Result<(MapData, PlaceSpec), String> {
-    if let Some(n) = note {
-        let m = n.place.build(n.seed)?;
-        return Ok((m, n.place.clone()));
-    }
-    let mut names = vec![TEST_MAP_NAME.to_string()];
-    names.extend(presets::PRESETS.iter().map(|p| p.name.to_string()));
-    for name in names {
-        for seed in [log_seed, DEFAULT_SEED] {
-            let m = load_sized(&name, seed, area_describer::DEFAULT_SIZE_M)?;
-            if m.content_hash() == map_hash {
-                return Ok((m, PlaceSpec::Preset(name)));
-            }
-        }
-    }
-    Err(format!("the map this log was recorded on ({map_hash:016x}): no matching place found and no .run note beside the log"))
 }
 
 #[derive(Clone, Debug, PartialEq)]

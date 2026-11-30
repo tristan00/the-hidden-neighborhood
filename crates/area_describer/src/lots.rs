@@ -1,4 +1,4 @@
-
+use area::geom::centroid;
 use crate::scene::{dist_to_way, door_of, point_in_polygon, BuildingKind, Lot, Scene, Vec2};
 
 fn homes(m: &Scene) -> Vec<usize> {
@@ -34,8 +34,7 @@ pub fn synth_lots(m: &mut Scene) -> usize {
     let na = matches!(m.region.as_str(), "na_east" | "na_west");
     let all = homes(m);
     let lot_of: Vec<Option<usize>> = all.iter().map(|&i| {
-        let c = crate::scene::bbox(&m.buildings[i].footprint);
-        let c = Vec2::new((c.0.x + c.1.x) * 0.5, (c.0.y + c.1.y) * 0.5);
+        let c = centroid(&m.buildings[i].footprint);
         m.lots.iter().position(|l| point_in_polygon(c, &l.outline))
     }).collect();
     let mut shared = vec![0usize; m.lots.len()];
@@ -58,7 +57,13 @@ pub fn synth_lots(m: &mut Scene) -> usize {
     let mut lots = Vec::new();
     for (hi, &i) in hs.iter().enumerate() {
         let b = &m.buildings[i];
-        let inside = |p: Vec2| within[hi].as_ref().is_none_or(|o| point_in_polygon(p, o));
+        let inside = |p: Vec2| match &within[hi] {
+            Some(o) => point_in_polygon(p, o),
+            None => !m.lots.iter().chain(&lots).any(|l| point_in_polygon(p, &l.outline)),
+        };
+        if lots.iter().any(|l: &Lot| point_in_polygon(centroid(&b.footprint), &l.outline)) {
+            continue;
+        }
         let Some(d) = door_of(b, &m.roads) else { continue };
         let mut own = vec![i];
         for (k, o) in m.buildings.iter().enumerate() {
@@ -82,7 +87,8 @@ pub fn synth_lots(m: &mut Scene) -> usize {
         let mut front = t1 + 3.0;
         let mut t = t1 + 0.3;
         while t < t1 + 12.0 {
-            if on_way(at((s0 + s1) * 0.5, t), 0.0) {
+            let p = at((s0 + s1) * 0.5, t);
+            if on_way(p, 0.0) || !inside(p) {
                 front = t - 0.2;
                 break;
             }
@@ -110,9 +116,6 @@ pub fn synth_lots(m: &mut Scene) -> usize {
                 dd += 0.5;
             }
             back = back.min(reach);
-        }
-        if back < 2.0 {
-            continue;
         }
         let side = |dir: f32, from: f32| -> f32 {
             let mut best: f32 = 2.5;
@@ -148,4 +151,26 @@ pub fn synth_lots(m: &mut Scene) -> usize {
     keep.extend(lots);
     m.lots = keep;
     n
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::{Building, Way};
+
+    fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<Vec2> {
+        vec![Vec2::new(x0, y0), Vec2::new(x1, y0), Vec2::new(x1, y1), Vec2::new(x0, y1)]
+    }
+
+    #[test]
+    fn a_rule_lot_stops_at_a_source_lot() {
+        let mut m = Scene { width: 100.0, height: 100.0, region: "na_east".into(), ..Default::default() };
+        m.roads.push(Way::new(vec![Vec2::new(0.0, 10.0), Vec2::new(100.0, 10.0)], 8.0));
+        m.buildings = vec![Building::new(BuildingKind::House, rect(30.0, 20.0, 40.0, 30.0), 7.0), Building::new(BuildingKind::House, rect(44.0, 20.0, 54.0, 30.0), 7.0)];
+        let surveyed = Lot { outline: rect(42.0, 16.0, 60.0, 50.0), storeys: 0.0, year_built: 0, residential: true, surveyed: true };
+        m.lots.push(surveyed.clone());
+        assert_eq!(synth_lots(&mut m), 1);
+        assert_eq!(m.lots[0], surveyed);
+        assert!(m.lots[1].outline.iter().all(|p| p.x <= 42.3), "{:?}", m.lots[1].outline);
+    }
 }

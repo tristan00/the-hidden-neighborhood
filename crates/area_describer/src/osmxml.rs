@@ -25,20 +25,6 @@ fn attrs(tag: &str) -> (String, Attrs, bool) {
     (t[..name_end].to_string(), a, selfclose)
 }
 
-fn wanted(t: &Attrs) -> bool {
-    let v = |k: &str| t.get(k).map(String::as_str);
-    t.contains_key("building")
-        || t.contains_key("highway")
-        || t.contains_key("railway")
-        || v("natural") == Some("water")
-        || t.contains_key("waterway")
-        || t.contains_key("leisure")
-        || t.contains_key("barrier")
-        || t.contains_key("landuse")
-        || matches!(v("natural"), Some("wood" | "scrub" | "grassland" | "heath" | "tree_row"))
-        || v("amenity") == Some("parking")
-}
-
 fn esc(s: &str) -> String {
     let mut o = String::new();
     for c in s.chars() {
@@ -69,67 +55,6 @@ struct RelRec {
 fn tags_json(t: &Attrs) -> String {
     let body: Vec<String> = t.iter().map(|(k, v)| format!("\"{}\":\"{}\"", esc(k), esc(v))).collect();
     format!("{{{}}}", body.join(","))
-}
-
-pub fn to_poi_json(xml: &str) -> Result<String, String> {
-    let mut nodes: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
-    let mut out: Vec<String> = Vec::new();
-    let mut cur: Option<(&'static str, i64, Option<(f64, f64)>, Vec<i64>, Attrs)> = None;
-    let flush = |c: (&'static str, i64, Option<(f64, f64)>, Vec<i64>, Attrs), nodes: &BTreeMap<i64, (f64, f64)>, out: &mut Vec<String>| {
-        let (kind, id, pos, refs, tags) = c;
-        if tags.is_empty() {
-            return;
-        }
-        let at = pos.or_else(|| {
-            let pts: Vec<(f64, f64)> = refs.iter().filter_map(|r| nodes.get(r).copied()).collect();
-            (!pts.is_empty()).then(|| (pts.iter().map(|p| p.0).sum::<f64>() / pts.len() as f64, pts.iter().map(|p| p.1).sum::<f64>() / pts.len() as f64))
-        });
-        if let Some((lat, lon)) = at {
-            let key = if kind == "node" { "" } else { "center" };
-            let place = if key.is_empty() { format!(r#""lat":{lat},"lon":{lon}"#) } else { format!(r#""center":{{"lat":{lat},"lon":{lon}}}"#) };
-            out.push(format!(r#"{{"type":"{kind}","id":{id},{place},"tags":{}}}"#, tags_json(&tags)));
-        }
-    };
-    for piece in xml.split('<').skip(1) {
-        let Some(end) = piece.find('>') else { continue };
-        let (name, a, selfclose) = attrs(&piece[..end]);
-        let num = |k: &str| a.get(k).and_then(|v| v.parse::<i64>().ok());
-        match name.as_str() {
-            "node" | "way" => {
-                let id = num("id").unwrap_or(0);
-                let pos = match (a.get("lat").and_then(|v| v.parse().ok()), a.get("lon").and_then(|v| v.parse().ok())) {
-                    (Some(la), Some(lo)) => {
-                        nodes.insert(id, (la, lo));
-                        Some((la, lo))
-                    }
-                    _ => None,
-                };
-                let kind = if name == "node" { "node" } else { "way" };
-                if selfclose {
-                    cur = None;
-                } else {
-                    cur = Some((kind, id, pos, Vec::new(), Attrs::new()));
-                }
-            }
-            "nd" => {
-                if let (Some(c), Some(r)) = (cur.as_mut(), num("ref")) {
-                    c.3.push(r);
-                }
-            }
-            "tag" => {
-                if let (Some(c), Some(k), Some(v)) = (cur.as_mut(), a.get("k"), a.get("v")) {
-                    c.4.insert(k.clone(), v.clone());
-                }
-            }
-            "/node" | "/way" => {
-                if let Some(c) = cur.take() {
-                    flush(c, &nodes, &mut out);
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(format!(r#"{{"version":0.6,"generator":"osm api map (pois)","elements":[{}]}}"#, out.join(",")))
 }
 
 pub fn to_overpass_json(xml: &str) -> Result<String, String> {
@@ -215,15 +140,12 @@ pub fn to_overpass_json(xml: &str) -> Result<String, String> {
         }
     }
     for (id, w) in &ways {
-        if wanted(&w.tags) {
+        if !w.tags.is_empty() {
             els.push(format!("{{\"type\":\"way\",\"id\":{id},\"geometry\":{},\"tags\":{}}}", geom(&w.refs), tags_json(&w.tags)));
         }
     }
     for (id, r) in &rels {
-        let wanted_rel = r.tags.contains_key("building")
-            || r.tags.get("natural").map(String::as_str) == Some("water")
-            || matches!(r.tags.get("leisure").map(String::as_str), Some("park" | "garden" | "common"));
-        if !wanted_rel {
+        if !matches!(r.tags.get("type").map(String::as_str), Some("multipolygon" | "building")) {
             continue;
         }
         let members: Vec<String> = r
@@ -237,7 +159,7 @@ pub fn to_overpass_json(xml: &str) -> Result<String, String> {
         els.push(format!("{{\"type\":\"relation\",\"id\":{id},\"members\":[{}],\"tags\":{}}}", members.join(","), tags_json(&r.tags)));
     }
     Ok(format!(
-        "{{\"version\":0.6,\"generator\":\"OSM API 0.6 map call, complete geometry and tagged nodes v2\",\"elements\":[{}]}}",
+        "{{\"version\":0.6,\"generator\":\"OSM API 0.6 map call\",\"elements\":[{}]}}",
         els.join(",")
     ))
 }

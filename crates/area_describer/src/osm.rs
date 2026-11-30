@@ -17,6 +17,7 @@ pub struct OsmRelation {
     pub id: i64,
     pub tags: Tags,
     pub outers: Vec<Vec<LatLon>>,
+    pub inners: Vec<Vec<LatLon>>,
 }
 
 #[derive(Clone, Debug)]
@@ -71,22 +72,22 @@ pub fn parse(text: &str) -> Result<Osm, String> {
             }
             Some("way") => osm.ways.push(OsmWay { id, tags: tags(e), geom: geometry(e.get("geometry")) }),
             Some("relation") => {
-                let mut outers = Vec::new();
+                let (mut outers, mut inners) = (Vec::new(), Vec::new());
                 for m in e.get("members").and_then(Json::as_arr).unwrap_or(&[]) {
                     if m.get("type").and_then(Json::as_str) != Some("way") {
                         continue;
                     }
-                    match m.get("role").and_then(Json::as_str) {
-                        Some("outer") | Some("") => {
-                            let g = geometry(m.get("geometry"));
-                            if g.len() >= 2 {
-                                outers.push(g);
-                            }
-                        }
-                        _ => {}
+                    let list = match m.get("role").and_then(Json::as_str) {
+                        Some("outer" | "outline" | "") => &mut outers,
+                        Some("inner") => &mut inners,
+                        _ => continue,
+                    };
+                    let g = geometry(m.get("geometry"));
+                    if g.len() >= 2 {
+                        list.push(g);
                     }
                 }
-                osm.relations.push(OsmRelation { id, tags: tags(e), outers });
+                osm.relations.push(OsmRelation { id, tags: tags(e), outers, inners });
             }
             _ => {}
         }

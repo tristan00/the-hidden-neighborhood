@@ -1,7 +1,7 @@
 use crate::build::{metres, tag};
 use crate::osm::Tags;
 use crate::scene::{Vec2, WalkSides, Way};
-use area::{LeafCycle, LeafType, ParkingKind, Sides, StreetSurface, Tree, TreeGenus};
+use area::{LeafCycle, LeafType, ParkingKind, Sides, Smoothness, StreetSurface, Tree, TreeGenus};
 
 pub fn colour(value: &str) -> Option<[u8; 3]> {
     let v = value.trim().to_ascii_lowercase();
@@ -23,28 +23,122 @@ pub fn colour(value: &str) -> Option<[u8; 3]> {
 }
 
 pub fn genus(value: &str) -> Option<TreeGenus> {
+    use TreeGenus::*;
     Some(match value.split_whitespace().next()?.to_ascii_lowercase().as_str() {
-        "acer" => TreeGenus::Acer, "betula" => TreeGenus::Betula, "platanus" => TreeGenus::Platanus,
-        "quercus" => TreeGenus::Quercus, "populus" => TreeGenus::Populus, "salix" => TreeGenus::Salix,
-        "pinus" => TreeGenus::Pinus, "picea" => TreeGenus::Picea, "abies" => TreeGenus::Abies,
-        "prunus" => TreeGenus::Prunus, "tilia" => TreeGenus::Tilia, "fraxinus" => TreeGenus::Fraxinus,
-        "ulmus" => TreeGenus::Ulmus, "aesculus" => TreeGenus::Aesculus, "cupressus" => TreeGenus::Cupressus,
-        "liquidambar" => TreeGenus::Liquidambar, "magnolia" => TreeGenus::Magnolia, "robinia" => TreeGenus::Robinia,
-        "fagus" => TreeGenus::Fagus, "cedrus" => TreeGenus::Cedrus, "thuja" => TreeGenus::Thuja,
-        "sequoia" => TreeGenus::Sequoia, "carpinus" => TreeGenus::Carpinus, "sorbus" => TreeGenus::Sorbus,
+        "acer" => Acer,
+        "betula" => Betula,
+        "platanus" => Platanus,
+        "quercus" => Quercus,
+        "populus" => Populus,
+        "salix" => Salix,
+        "pinus" => Pinus,
+        "picea" => Picea,
+        "abies" => Abies,
+        "prunus" => Prunus,
+        "tilia" => Tilia,
+        "fraxinus" => Fraxinus,
+        "ulmus" => Ulmus,
+        "aesculus" => Aesculus,
+        "cupressus" => Cupressus,
+        "liquidambar" => Liquidambar,
+        "magnolia" => Magnolia,
+        "robinia" => Robinia,
+        "fagus" => Fagus,
+        "cedrus" => Cedrus,
+        "thuja" => Thuja,
+        "sequoia" => Sequoia,
+        "carpinus" => Carpinus,
+        "sorbus" => Sorbus,
+        "gleditsia" => Gleditsia,
+        "crataegus" => Crataegus,
+        "malus" => Malus,
+        "pyrus" => Pyrus,
+        "corylus" => Corylus,
+        "ginkgo" => Ginkgo,
+        "celtis" => Celtis,
+        "alnus" => Alnus,
+        "juglans" => Juglans,
+        "ailanthus" => Ailanthus,
+        "ficus" => Ficus,
+        "eucalyptus" => Eucalyptus,
+        "cornus" => Cornus,
+        "cercis" => Cercis,
+        "zelkova" => Zelkova,
+        "koelreuteria" => Koelreuteria,
+        "paulownia" => Paulownia,
+        "catalpa" => Catalpa,
+        "larix" => Larix,
+        "taxus" => Taxus,
+        "ilex" => Ilex,
+        "olea" => Olea,
+        "prosopis" => Prosopis,
+        "parkinsonia" => Parkinsonia,
+        "washingtonia" => Washingtonia,
+        "phoenix" => Phoenix,
         _ => return None,
     })
 }
 
-pub fn tree(t: &Tags, position: Vec2) -> Tree {
-    Tree {
-        position,
-        height_m: tag(t, "height").and_then(metres).filter(|h| *h <= 120.0).map(|h| h as f32),
-        crown_radius_m: tag(t, "diameter_crown").and_then(metres).filter(|d| *d <= 80.0).map(|d| d as f32 * 0.5),
-        leaf_type: match tag(t, "leaf_type") { Some("broadleaved") => Some(LeafType::Broadleaved), Some("needleleaved") => Some(LeafType::Needleleaved), _ => None },
-        leaf_cycle: match tag(t, "leaf_cycle") { Some("deciduous") => Some(LeafCycle::Deciduous), Some("evergreen") => Some(LeafCycle::Evergreen), _ => None },
-        genus: tag(t, "genus").or_else(|| tag(t, "species")).and_then(genus),
+pub fn leaf(g: TreeGenus) -> (LeafType, Option<LeafCycle>) {
+    use TreeGenus::*;
+    match g {
+        Pinus | Picea | Abies | Cupressus | Cedrus | Thuja | Sequoia | Taxus => (LeafType::Needleleaved, Some(LeafCycle::Evergreen)),
+        Larix => (LeafType::Needleleaved, Some(LeafCycle::Deciduous)),
+        Eucalyptus | Olea | Ilex | Washingtonia | Phoenix => (LeafType::Broadleaved, Some(LeafCycle::Evergreen)),
+        Quercus | Magnolia | Prunus | Ficus | Cornus => (LeafType::Broadleaved, None),
+        _ => (LeafType::Broadleaved, Some(LeafCycle::Deciduous)),
     }
+}
+
+pub fn named(t: &mut Tree, species: &str) {
+    let species = species.trim();
+    if species.is_empty() {
+        return;
+    }
+    t.genus = genus(species);
+    t.species = Some(species.to_string());
+    if let Some((kind, cycle)) = t.genus.map(leaf) {
+        t.leaf_type = t.leaf_type.or(Some(kind));
+        t.leaf_cycle = t.leaf_cycle.or(cycle);
+    }
+}
+
+pub fn tree(t: &Tags, position: Vec2) -> Tree {
+    let mut out = Tree::at(position);
+    out.height_m = tag(t, "height").and_then(metres).filter(|h| *h <= 120.0).map(|h| h as f32);
+    out.crown_radius_m = tag(t, "diameter_crown").and_then(metres).filter(|d| *d <= 80.0).map(|d| d as f32 * 0.5);
+    out.trunk_diameter_m = tag(t, "circumference").and_then(metres).filter(|c| *c <= 20.0).map(|c| c as f32 / std::f32::consts::PI);
+    out.leaf_type = match tag(t, "leaf_type") { Some("broadleaved") => Some(LeafType::Broadleaved), Some("needleleaved") => Some(LeafType::Needleleaved), _ => None };
+    out.leaf_cycle = match tag(t, "leaf_cycle") { Some("deciduous") => Some(LeafCycle::Deciduous), Some("evergreen") => Some(LeafCycle::Evergreen), _ => None };
+    if let Some(species) = tag(t, "species").or_else(|| tag(t, "genus")) {
+        named(&mut out, species);
+    }
+    out
+}
+
+pub fn surface(v: &str) -> Option<StreetSurface> {
+    Some(match v {
+        "asphalt" | "chipseal" | "paved" => StreetSurface::Asphalt,
+        "concrete" | "concrete:plates" | "concrete:lanes" => StreetSurface::Concrete,
+        "paving_stones" | "paving_stones:30" | "paving_stones:20" | "bricks" | "brick" => StreetSurface::PavingStones,
+        "sett" | "cobblestone" | "unhewn_cobblestone" | "cobblestone:flattened" => StreetSurface::Sett,
+        "gravel" | "fine_gravel" | "pebblestone" | "compacted" => StreetSurface::Gravel,
+        "dirt" | "earth" | "ground" | "mud" => StreetSurface::Dirt,
+        "sand" => StreetSurface::Sand,
+        "grass" | "grass_paver" => StreetSurface::Grass,
+        "tartan" | "rubber" | "rubbercrumb" => StreetSurface::Rubber,
+        "artificial_turf" => StreetSurface::ArtificialTurf,
+        "woodchips" | "bark" => StreetSurface::Woodchips,
+        "wood" => StreetSurface::Wood,
+        "clay" => StreetSurface::Clay,
+        _ => return None,
+    })
+}
+
+fn speed(v: &str) -> Option<u16> {
+    let n = v.split([' ', ':', ';']).find_map(|w| w.trim_start_matches(|c: char| c.is_ascii_alphabetic()).parse::<f32>().ok())?;
+    let kph = (if v.contains("mph") { n * 1.609344 } else { n }).round() as u16;
+    (kph > 0 && kph <= 160).then_some(kph)
 }
 
 fn parking(t: &Tags, side: &str) -> Option<ParkingKind> {
@@ -71,15 +165,15 @@ pub fn road_tags(w: &mut Way, t: &Tags) {
         w.width = width as f32;
         w.width_measured = true;
     }
-    w.surface = match tag(t, "surface") {
-        Some("asphalt" | "chipseal") => Some(StreetSurface::Asphalt),
-        Some("concrete" | "concrete:plates" | "concrete:lanes") => Some(StreetSurface::Concrete),
-        Some("paving_stones" | "paving_stones:30" | "paving_stones:20") => Some(StreetSurface::PavingStones),
-        Some("sett" | "cobblestone" | "unhewn_cobblestone" | "cobblestone:flattened") => Some(StreetSurface::Sett),
-        Some("gravel" | "fine_gravel" | "pebblestone" | "compacted") => Some(StreetSurface::Gravel),
-        Some("dirt" | "earth" | "ground" | "sand" | "mud") => Some(StreetSurface::Dirt),
-        Some("grass" | "grass_paver") => Some(StreetSurface::Grass), _ => None,
+    w.surface = tag(t, "surface").and_then(surface);
+    w.sidewalk_surface = ["both", "left", "right"].iter().find_map(|s| tag(t, &format!("sidewalk:{s}:surface"))).or_else(|| tag(t, "sidewalk:surface")).and_then(surface);
+    w.smoothness = match tag(t, "smoothness") {
+        Some("excellent" | "good") => Some(Smoothness::Good),
+        Some("intermediate") => Some(Smoothness::Intermediate),
+        Some("bad" | "very_bad" | "horrible" | "very_horrible" | "impassable") => Some(Smoothness::Bad),
+        _ => None,
     };
+    w.speed_limit_kph = tag(t, "maxspeed").and_then(speed);
     w.oneway = match tag(t, "oneway") { Some("yes" | "1" | "true" | "-1") => Some(true), Some("no" | "0" | "false") => Some(false), _ => None };
     w.lanes = tag(t, "lanes").and_then(|v| v.parse::<u8>().ok()).filter(|v| *v > 0 && *v <= 20);
     w.center_marking = match tag(t, "centreline").or_else(|| tag(t, "centerline")) { Some("no") => Some(false), Some("yes") => Some(true), _ if tag(t, "lane_markings") == Some("no") => Some(false), _ => None };

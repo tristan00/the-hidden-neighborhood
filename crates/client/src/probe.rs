@@ -169,5 +169,5 @@ impl Probe {
 }
 
 fn away_from_wall(d: &Driver) -> f32 {
-    d.climb_surface().map_or(0.0, |(toward, _)| (-toward.y).atan2(-toward.x))
+    crate::engine::track::climb_surface(d, d.pos()).map_or(0.0, |(toward, _)| (-toward.y).atan2(-toward.x))
 }

@@ -1,8 +1,7 @@
-use crate::core::command::{Command, Gait, AXIS_MAX};
+use crate::core::command::{Command, Gait, Stride};
 use crate::core::{Event, EventKind, SimError};
 use crate::humans::{step_humans, TownPlan};
 use crate::map::MapData;
-use crate::motion::Input;
 use crate::species::Species;
 use crate::world::{Shared, World};
 
@@ -73,10 +72,10 @@ impl Sim {
             shared.journal.push(Event { tick: shared.tick, kind: EventKind::DaySkipped { from_day, to_day: shared.clock.day, ticks: n } });
         }
         let jump = acts.iter().any(|c| matches!(c, Command::Jump));
-        if let Some((x, y, g)) = mv {
-            steer_player(shared, x, y, g, jump);
-        } else if jump {
-            steer_player(shared, 0, 0, Gait::Walk, true);
+        let (mut strides, manual) = mv.unwrap_or(([Stride::going(0, 0, Gait::Walk); 3], false));
+        strides[0].jump |= jump;
+        if mv.is_some() || jump {
+            shared.movers.drive(shared.player, strides.map(|s| s.scaled(1.0).input(manual)));
         }
         let player = shared.player;
         for c in &acts {
@@ -101,6 +100,7 @@ impl Sim {
             }
         }
         step_humans(&mut modules.humans, shared, map);
+        modules.humans.stand_in(&mut shared.movers, &shared.bodies, map);
         let Shared { movers, bodies, .. } = &mut *shared;
         movers.step(bodies);
         shared.clock.advance();
@@ -109,16 +109,16 @@ impl Sim {
     }
 
     #[allow(clippy::type_complexity)]
-    fn validate_commands(&self, commands: &[Command]) -> Result<(Option<(i16, i16, Gait)>, bool, Vec<Command>), SimError> {
+    fn validate_commands(&self, commands: &[Command]) -> Result<(Option<([Stride; 3], bool)>, bool, Vec<Command>), SimError> {
         let mut mv = None;
         let mut skip = false;
         let mut acts: Vec<Command> = Vec::new();
         for c in commands {
             c.validate()?;
             match *c {
-                Command::Move { x, y, gait } => {
-                    if mv.replace((x, y, gait)).is_some() {
-                        return Err(SimError::InvalidCommand("more than one Move in a tick".into()));
+                Command::Steer { strides, manual } => {
+                    if mv.replace((strides, manual)).is_some() {
+                        return Err(SimError::InvalidCommand("more than one Steer in a tick".into()));
                     }
                 }
                 Command::SkipToActive => {
@@ -146,12 +146,4 @@ impl Sim {
         }
         Ok((mv, skip, acts))
     }
-}
-
-fn steer_player(shared: &mut Shared, x: i16, y: i16, gait: Gait, jump: bool) {
-    let (fx, fy) = (x as f32 / AXIS_MAX as f32, y as f32 / AXIS_MAX as f32);
-    let len = (fx * fx + fy * fy).sqrt();
-    let k = if len > 1.0 { 1.0 / len } else { 1.0 };
-    let input = Input { dir: crate::map::Vec2::new(fx * k, fy * k), run: gait == Gait::Run, sneak: gait == Gait::Sneak, jump };
-    shared.movers.steer(shared.player, input);
 }

@@ -1,305 +1,322 @@
-
 import argparse
-import logging
-import warnings
 import io
 import json
 import pickle
+import re
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from shapely import wkb as swkb
 from shapely.geometry import shape
 from shapely.ops import transform
 
-from common import CPX, PX, SIZE, Area, areas, get
+sys.path.insert(0, str(Path(__file__).parent))
+import guard
+import overture
+from common import RES, areas, get
 
-PARCELS = {
-    "nl": ("wfs", "https://service.pdok.nl/kadaster/kadastralekaart/wfs/v5_0", "kadastralekaart:Perceel", 1000),
-    "fr": ("wfs", "https://data.geopf.fr/wfs/ows", "CADASTRALPARCELS.PARCELLAIRE_EXPRESS:parcelle", 1000),
-    "us": ("arcgis", "https://services1.arcgis.com/hGdibHYSPO59RG1h/arcgis/rest/services/Massachusetts_Property_Tax_Parcels/FeatureServer/0", "USE_CODE", 2000),
-    "au": ("arcgis", "https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Land_Parcel_Property_Theme/FeatureServer/8", "classsubtype", 2000),
+Image.MAX_IMAGE_PIXELS = None
+STAC = "https://planetarycomputer.microsoft.com/api/stac/v1/search"
+CROP = "https://planetarycomputer.microsoft.com/api/data/v1/item/bbox"
+
+ARCGIS = {
+    "us_ct": ("https://services3.arcgis.com/3FL1kr7L4LvwA2Kb/arcgis/rest/services/Connecticut_CAMA_and_Parcel_Layer_2025/FeatureServer/0", "OBJECTID"),
+    "us_ut": ("https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Parcels_Utah_LIR/FeatureServer/0", "PROP_CLASS"),
+    "us_saltlake": ("https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Parcels_SaltLake_LIR/FeatureServer/0", "PROP_CLASS"),
+    "us_washington": ("https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Parcels_Washington_LIR/FeatureServer/0", "PROP_CLASS"),
+    "us_navajo": ("https://services.arcgis.com/cghC2lEIpJ2TRrs5/arcgis/rest/services/Parcels/FeatureServer/0", "OBJECTID"),
+    "us_adams": ("https://services3.arcgis.com/4PNQOtAivErR7nbT/arcgis/rest/services/Parcels/FeatureServer/0", "OBJECTID"),
+    "us_siouxfalls": ("https://gis.siouxfalls.gov/arcgis/rest/services/Data/Property/MapServer/1", "OBJECTID"),
+    "us_johnscreek": ("https://services1.arcgis.com/bqfNVPUK3HOnCFmA/arcgis/rest/services/Parcels/FeatureServer/0", "OBJECTID"),
+    "us_manteca": ("https://services5.arcgis.com/apvcu8kifKuj4Ua8/arcgis/rest/services/Parcels/FeatureServer/21", "OBJECTID"),
+    "nz": ("https://services.arcgis.com/xdsHIIxuCWByZiCB/arcgis/rest/services/LINZ_NZ_Primary_Parcels/FeatureServer/0", "parcel_intent"),
+    "ie": ("https://services-eu1.arcgis.com/FH5XCsx8rYXqnjF5/arcgis/rest/services/Cadastral_Parcels_Freehold/FeatureServer/12", "OBJECTID"),
+    "dc": ("https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Property_and_Land_WebMercator/FeatureServer/40", "OBJECTID"),
+    "ca_bc": ("https://maps.gov.bc.ca/arcgis/rest/services/whse/bcgw_pub_whse_cadastre/MapServer/0", "PARCEL_CLASS"),
+    "ca_toronto": ("https://gis.toronto.ca/arcgis/rest/services/cot_geospatial27/MapServer/36", "FEATURE_TYPE"),
+    "au_nsw": ("https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Land_Parcel_Property_Theme/FeatureServer/8", "classsubtype"),
+    "au_qld": ("https://spatial-gis.information.qld.gov.au/arcgis/rest/services/PlanningCadastre/LandParcelPropertyFramework/MapServer/8", "parcel_typ"),
+    "au_vic": ("https://services-ap1.arcgis.com/P744lA0wf4LlBZ84/arcgis/rest/services/Vicmap_Parcel/FeatureServer/0", "parcel_road"),
 }
+SOCRATA = {
+    "us_denver": ("data.colorado.gov/resource/tsdg-z9uy", "the_geom"),
+    "us_batonrouge": ("data.brla.gov/resource/ei2c-krsr", "the_geom"),
+    "us_dallas": ("www.dallasopendata.com/resource/77mr-n8tf", "the_geom"),
+    "us_la": ("data.lacity.org/resource/qyra-qm2s", "the_geom"),
+    "us_cambridge": ("data.cambridgema.gov/resource/c392-hjk3", "the_geom"),
+    "us_cook": ("datacatalog.cookcountyil.gov/resource/2yvh-uwrw", "the_geom"),
+    "us_sf": ("data.sfgov.org/resource/acdm-wktn", "shape", "active = true"),
+    "ca_winnipeg": ("data.winnipeg.ca/resource/d4mq-wa44", "geometry"),
+}
+WFS = {
+    "nl": ("https://service.pdok.nl/kadaster/kadastralekaart/wfs/v5_0", "kadastralekaart:Perceel", "application/json"),
+    "fr": ("https://data.geopf.fr/wfs/ows", "CADASTRALPARCELS.PARCELLAIRE_EXPRESS:parcelle", "application/json"),
+    "be": ("https://geo.api.vlaanderen.be/GRB/wfs", "GRB:ADP", "application/json"),
+    "ee": ("https://gsavalik.envir.ee/geoserver/kataster/ows", "kataster:ky_kehtiv", "application/json"),
+    "lu": ("https://wms.inspire.geoportail.lu/geoserver/cp/wfs", "cp:CP.CadastralParcel", "application/json"),
+    "ch": ("https://wfs.geodienste.ch/av_0/deu", "RESF", "application/json; subtype=geojson"),
+    "de_nw": ("https://www.wfs.nrw.de/geobasis/wfs_nw_alkis_vereinfacht", "ave:Flurstueck", None),
+    "es": ("https://ovc.catastro.meh.es/INSPIRE/wfsCP.aspx", "cp:CadastralParcel", None),
+}
+KEEP = ("classsubtype", "FEATURE_TYPE", "parcel_typ", "parcel_road", "parcel_intent")
 
 
-def _parcel_pages(region, bbox):
-    kind, url, what, page = PARCELS[region]
-    s, w, n, e = bbox
+def _pages(src, bb):
+    s, w, n, e = bb
+    if src in ARCGIS:
+        url, field = ARCGIS[src]
+        off = 0
+        while True:
+            q = {"where": "1=1", "geometry": f"{w:.6},{s:.6},{e:.6},{n:.6}", "geometryType": "esriGeometryEnvelope", "inSR": 4326,
+                 "spatialRel": "esriSpatialRelIntersects", "outFields": field, "outSR": 4326, "geometryPrecision": 7, "resultOffset": off,
+                 "resultRecordCount": 1000, "f": "geojson"}
+            q["geometry"] = f"{w:.6f},{s:.6f},{e:.6f},{n:.6f}"
+            j = json.loads(get(url + "/query", q, check=_features))
+            fs = j["features"]
+            yield fs
+            if not fs or not (j.get("exceededTransferLimit") or (j.get("properties") or {}).get("exceededTransferLimit") or len(fs) >= 1000):
+                return
+            off += len(fs)
+    if src in SOCRATA:
+        path, geom, *more = SOCRATA[src]
+        ring = ", ".join(f"{x:.6f} {y:.6f}" for x, y in ((w, s), (e, s), (e, n), (w, n), (w, s)))
+        where = " AND ".join([f"intersects({geom}, 'POLYGON (({ring}))')", *more])
+        for off in range(0, 100_000, 5000):
+            fs = json.loads(get(f"https://{path}.geojson", {"$select": geom, "$where": where, "$order": ":id", "$limit": 5000, "$offset": off}, check=_features))["features"]
+            yield fs
+            if len(fs) < 5000:
+                return
+    url, typ, fmt = WFS[src]
     off = 0
     while True:
-        if kind == "wfs":
-            params = {"SERVICE": "WFS", "VERSION": "2.0.0", "REQUEST": "GetFeature", "TYPENAMES": what, "OUTPUTFORMAT": "application/json",
-                      "SRSNAME": "EPSG:4326", "BBOX": f"{s:.6},{w:.6},{n:.6},{e:.6},urn:ogc:def:crs:EPSG::4326", "COUNT": page, "STARTINDEX": off}
-            j = json.loads(get(url, params, check=json.loads))
-        else:
-            params = {"where": "1=1", "geometry": f"{w:.6},{s:.6},{e:.6},{n:.6}", "geometryType": "esriGeometryEnvelope", "inSR": 4326,
-                      "spatialRel": "esriSpatialRelIntersects", "outFields": what, "outSR": 4326, "geometryPrecision": 7,
-                      "resultOffset": off, "resultRecordCount": page, "orderByFields": "OBJECTID", "f": "geojson"}
-            j = json.loads(get(url + "/query", params, check=json.loads))
-            if "error" in j:
-                raise RuntimeError(str(j["error"])[:200])
-        feats = j.get("features") or []
-        yield feats
-        more = j.get("exceededTransferLimit") or (j.get("properties") or {}).get("exceededTransferLimit") or (kind == "wfs" and len(feats) >= page)
-        if not feats or not more:
+        q = {"SERVICE": "WFS", "VERSION": "2.0.0", "REQUEST": "GetFeature", "TYPENAMES": typ, "SRSNAME": "EPSG:4326",
+             "BBOX": f"{s:.6f},{w:.6f},{n:.6f},{e:.6f},urn:ogc:def:crs:EPSG::4326", "COUNT": 1000, "STARTINDEX": off}
+        if fmt is None:
+            if src != "es":
+                q = {**q, "SRSNAME": "urn:ogc:def:crs:EPSG::4326", "COUNT": 5000}
+            t = get(url, q, check=lambda b: b.index(b"FeatureCollection")).decode("latin-1")
+            out = []
+            for m in re.finditer(r"<gml:exterior>.*?<gml:posList[^>]*>([^<]+)<", t, re.S):
+                v = [float(x) for x in m.group(1).split()]
+                k = int(abs(v[0] - s) < 0.1)
+                if len(v) >= 8:
+                    out.append({"geometry": {"type": "Polygon", "coordinates": [[(v[i + k], v[i + 1 - k]) for i in range(0, len(v), 2)]]}, "properties": {}})
+            yield out
             return
-        off += len(feats)
+        q["OUTPUTFORMAT"] = fmt
+        fs = json.loads(get(url, q, check=_features))["features"]
+        yield fs
+        if len(fs) < 1000:
+            return
+        off += len(fs)
 
 
-def fetch_parcels(a: Area):
-    out = a.dir / "parcels.pkl"
-    if out.exists():
-        return "cached"
+def _features(b):
+    if "features" not in json.loads(b):
+        raise ValueError("no features")
+
+
+def fetch_parcels(a):
+    refetch = a.old and a.parcels == "nl"
+    out = a.dir / ("parcels_full.pkl" if a.parcels in WFS else "parcels.pkl")
+    if out.exists() or a.old and not refetch:
+        return "have"
     seen, polys = set(), []
-    for _, _, bbox in a.chunks():
-        for feats in _parcel_pages(a.region, bbox):
-            for f in feats:
+    for _, _, bb in a.chunks(250 if a.parcels in WFS else 1000):
+        for fs in _pages(a.parcels, bb):
+            for f in fs:
                 if not f.get("geometry"):
                     continue
                 g = shape(f["geometry"])
-                key = g.wkb
-                if key in seen:
+                if g.is_empty or g.wkb in seen:
                     continue
-                seen.add(key)
-                g = transform(lambda x, y, z=None: a.to_local(x, y), g)
-                if not g.is_valid:
-                    g = g.buffer(0)
-                polys.append((g, {k: v for k, v in (f.get("properties") or {}).items() if k in ("USE_CODE", "classsubtype")}))
+                seen.add(g.wkb)
+                g = transform(lambda x, y, z=None: a.to_local(x, y), g if g.is_valid else g.buffer(0))
+                if g.is_empty:
+                    continue
+                polys.append((g, {k: v for k, v in (f.get("properties") or {}).items() if k in KEEP}))
+    inside = sum(1 for g, _ in polys if not g.is_empty and 0 <= g.centroid.x <= a.size and 0 <= g.centroid.y <= a.size)
+    if inside < 100:
+        raise RuntimeError(f"only {inside} parcels inside")
     pickle.dump(polys, open(out, "wb"))
     return f"{len(polys)} parcels"
 
 
-def _img(b):
-    im = Image.open(io.BytesIO(b)).convert("RGB")
-    if im.size != (CPX, CPX):
-        im = im.resize((CPX, CPX), Image.BILINEAR)
-    return np.asarray(im)
-
-
-def _wms13(url, layer, bbox, fmt="image/jpeg", style=""):
-    s, w, n, e = bbox
-    return get(url, {"SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": layer, "STYLES": style, "CRS": "EPSG:4326",
-                     "BBOX": f"{s:.7},{w:.7},{n:.7},{e:.7}", "WIDTH": CPX, "HEIGHT": CPX, "FORMAT": fmt})
-
-
-def _naip(bbox):
-    s, w, n, e = bbox
-    j = json.loads(get("https://planetarycomputer.microsoft.com/api/stac/v1/search", {"collections": "naip", "bbox": f"{w:.6},{s:.6},{e:.6},{n:.6}", "limit": 100}))
-    items = j.get("features") or []
-    if not items:
-        raise RuntimeError("no NAIP item")
-    year = max(i["properties"]["datetime"][:4] for i in items)
-    img = np.zeros((CPX, CPX, 3), np.uint8)
-    for it in [i for i in items if i["properties"]["datetime"][:4] == year]:
-        b = get(f"https://planetarycomputer.microsoft.com/api/data/v1/item/bbox/{w:.7},{s:.7},{e:.7},{n:.7}/{CPX}x{CPX}.jpg",
-                {"collection": "naip", "item": it["id"], "assets": "image", "asset_bidx": "image|1,2,3"})
-        x = _img(b)
-        hole = img.sum(2) < 10
-        img[hole] = x[hole]
-    return img
-
-
-def _nsw(bbox):
-    s, w, n, e = bbox
-    h = CPX // 2
-    img = np.zeros((CPX, CPX, 3), np.uint8)
-    for qr in range(2):
-        for qc in range(2):
-            qs, qn = n - (qr + 1) * (n - s) / 2, n - qr * (n - s) / 2
-            qw, qe = w + qc * (e - w) / 2, w + (qc + 1) * (e - w) / 2
-            wpx = max(1, round(h * (qe - qw) / (qn - qs)))
-            b = get("https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Imagery/MapServer/export",
-                    {"bbox": f"{qw:.7},{qs:.7},{qe:.7},{qn:.7}", "bboxSR": 4326, "imageSR": 4326, "size": f"{wpx},{h}", "format": "jpg", "f": "image"},
-                    tries=6, check=_is_img)
-            im = Image.open(io.BytesIO(b)).convert("RGB").resize((h, h), Image.BILINEAR)
-            img[qr * h:(qr + 1) * h, qc * h:(qc + 1) * h] = np.asarray(im)
-    return img
+def _img(b, n, mode="RGB"):
+    im = Image.open(io.BytesIO(b)).convert(mode)
+    return np.asarray(im if im.size == (n, n) else im.resize((n, n), Image.BILINEAR))
 
 
 def _is_img(b):
     Image.open(io.BytesIO(b)).verify()
 
 
-PHOTO = {
-    "nl": lambda bb: _img(_wms13("https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0", "Actueel_orthoHR", bb)),
-    "fr": lambda bb: _img(_wms13("https://data.geopf.fr/wms-r/wms", "ORTHOIMAGERY.ORTHOPHOTOS", bb)),
-    "us": _naip,
-    "au": _nsw,
+def _wms(url, layer, bb, n, fmt="image/jpeg", style="", ver="1.3.0"):
+    s, w, nn, e = bb
+    return get(url, {"SERVICE": "WMS", "VERSION": ver, "REQUEST": "GetMap", "LAYERS": layer, "STYLES": style, "CRS": "EPSG:4326",
+                     "BBOX": f"{s:.7f},{w:.7f},{nn:.7f},{e:.7f}", "WIDTH": n, "HEIGHT": n, "FORMAT": fmt}, check=_is_img if "tif" not in fmt else None)
+
+
+def _stac(coll, bb):
+    s, w, n, e = bb
+    j = json.loads(get(STAC, {"collections": coll, "bbox": f"{w:.6f},{s:.6f},{e:.6f},{n:.6f}", "limit": 100}, check=_features))
+    return j["features"]
+
+
+def _naip(bb, n):
+    s, w, nn, e = bb
+    items = _stac("naip", bb)
+    year = max(i["properties"]["datetime"][:4] for i in items)
+    img = np.zeros((n, n, 4), np.uint8)
+    for it in [i for i in items if i["properties"]["datetime"][:4] == year]:
+        url = f"{CROP}/{w:.7f},{s:.7f},{e:.7f},{nn:.7f}/{n}x{n}.jpg"
+        q = {"collection": "naip", "item": it["id"], "assets": "image"}
+        rgb = _img(get(url, {**q, "asset_bidx": "image|1,2,3"}, check=_is_img), n)
+        nir = _img(get(url, {**q, "asset_bidx": "image|4"}, check=_is_img), n, "L")
+        x = np.dstack([rgb, nir])
+        hole = img[..., :3].sum(2) < 10
+        img[hole] = x[hole]
+        if (img[..., :3].sum(2) >= 10).all():
+            break
+    return img
+
+
+def _arc(url, bb, n, bands=None):
+    s, w, nn, e = bb
+    server = "ImageServer" in url
+    wpx = max(1, round(n * (e - w) / (nn - s)))
+    q = {"bbox": f"{w:.7f},{s:.7f},{e:.7f},{nn:.7f}", "bboxSR": 4326, "imageSR": 4326, "size": f"{wpx},{n}", "format": "jpg", "f": "image"}
+    if bands:
+        q["bandIds"] = bands
+    return get(url + ("/exportImage" if server else "/export"), q, check=_is_img)
+
+
+ONT = "https://ws.geoservices.lrc.gov.on.ca/arcgis5/rest/services/AerialImagery/GEO_Imagery_Data_Service_2023to2027/ImageServer"
+WMS = {
+    "nl": (("https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0", "Actueel_orthoHR"), ("https://service.pdok.nl/hwh/luchtfotocir/wms/v1_0", "Actueel_orthoHRIR")),
+    "fr": (("https://data.geopf.fr/wms-r/wms", "ORTHOIMAGERY.ORTHOPHOTOS"), ("https://data.geopf.fr/wms-r/wms", "ORTHOIMAGERY.ORTHOPHOTOS.IRC")),
+    "nw": (("https://www.wms.nrw.de/geobasis/wms_nw_dop", "nw_dop_rgb"), ("https://www.wms.nrw.de/geobasis/wms_nw_dop", "nw_dop_cir")),
+    "ch": (("https://wms.geo.admin.ch/", "ch.swisstopo.swissimage"), None),
+    "be": (("https://geo.api.vlaanderen.be/OMWRGBMRVL/wms", "Ortho"), None),
+    "es": (("https://www.ign.es/wms-inspire/pnoa-ma", "OI.OrthoimageCoverage"), None),
+    "ee": (("https://kaart.maaamet.ee/wms/fotokaart", "EESTIFOTO"), None),
+    "lu": (("https://wmsinspire.geoportail.lu/geoserver/oi/wms", "ortho_2023"), None),
 }
 
 
-def _nsw_tiles(a: Area):
-    import math
-
-    import cv2
-
-    z = 18
-    n = 2 ** z
-    mx = lambda lon: (lon + 180) / 360 * n * 256
-    my = lambda lat: (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n * 256
-    s, w, nn, e = a.bbox()
-    x0, x1 = int(mx(w) // 256), int(mx(e) // 256)
-    y0, y1 = int(my(nn) // 256), int(my(s) // 256)
-    mosaic = np.zeros(((y1 - y0 + 1) * 256, (x1 - x0 + 1) * 256, 3), np.uint8)
-    url = "https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Imagery/MapServer/tile/{}/{}/{}"
-
-    def one(tx, ty):
-        b = get(url.format(z, ty, tx), tries=6, check=_is_img)
-        return tx, ty, np.asarray(Image.open(io.BytesIO(b)).convert("RGB"))
-
-    with ThreadPoolExecutor(8) as ex:
-        for tx, ty, im in ex.map(lambda t: one(*t), [(tx, ty) for ty in range(y0, y1 + 1) for tx in range(x0, x1 + 1)]):
-            mosaic[(ty - y0) * 256:(ty - y0 + 1) * 256, (tx - x0) * 256:(tx - x0 + 1) * 256] = im
-    cols = (np.arange(PX) + 0.5) * (SIZE / PX)
-    rows = SIZE - (np.arange(PX) + 0.5) * (SIZE / PX)
-    lon = a.lon + (cols - SIZE / 2) / a.kx
-    lat = a.lat + (rows - SIZE / 2) / a.ky
-    mapx = (np.array([mx(v) for v in lon], np.float64) - x0 * 256).astype(np.float32)
-    mapy = (np.array([my(v) for v in lat], np.float64) - y0 * 256).astype(np.float32)
-    MX = np.broadcast_to(mapx[None, :], (PX, PX)).astype(np.float32)
-    MY = np.broadcast_to(mapy[:, None], (PX, PX)).astype(np.float32)
-    return cv2.remap(mosaic, MX, MY, cv2.INTER_LINEAR)
+def _photo(a, bb, n):
+    if a.photo == "naip":
+        return _naip(bb, n)
+    if a.photo == "on":
+        return np.dstack([_img(_arc(ONT, bb, n, "0,1,2"), n), _img(_arc(ONT, bb, n, "3,0,1"), n)[..., :1]])
+    rgb, cir = WMS[a.photo]
+    x = np.zeros((n, n, 3), np.uint8) if a.old else _img(_wms(*rgb, bb, n), n)
+    nir = _img(_wms(*cir, bb, n), n)[..., :1] if cir else np.zeros((n, n, 1), np.uint8)
+    return np.dstack([x, nir])
 
 
-def fetch_photo(a: Area):
-    out = a.dir / "photo.npy"
-    if out.exists():
-        return "cached"
-    if a.region == "au":
-        img = _nsw_tiles(a)
-        np.save(out, img)
-        return f"photo mean {img.mean():.0f} (tiles)"
-    img = np.zeros((PX, PX, 3), np.uint8)
+def fetch_photo(a):
+    out = a.dir / "rgbn.npy"
+    if out.exists() or a.photo in ("-", "property"):
+        return "have"
+    img = np.zeros((a.px, a.px, 4), np.uint8)
+    k = int(1000 / RES)
     for c, r, bb in a.chunks():
-        img[r * CPX:(r + 1) * CPX, c * CPX:(c + 1) * CPX] = PHOTO[a.region](bb)
+        img[r * k:(r + 1) * k, c * k:(c + 1) * k] = _photo(a, bb, k)
     np.save(out, img)
-    return f"photo mean {img.mean():.0f}"
+    return f"photo mean {img[..., :3].mean():.0f} nir {img[..., 3].mean():.0f}"
 
 
 def _tiff(b):
     import tifffile
 
-    if not b[:4] in (b"II*\x00", b"MM\x00*"):
-        raise RuntimeError(f"not a TIFF: {b[:120]!r}")
     v = tifffile.imread(io.BytesIO(b)).astype(np.float32)
     if v.ndim == 3:
         v = v[..., 0] if v.shape[-1] < v.shape[0] else v[0]
     v[(v < -1000) | (v > 10000)] = np.nan
-    if v.shape != (CPX, CPX):
-        v = np.asarray(Image.fromarray(v).resize((CPX, CPX), Image.BILINEAR))
     return v
 
 
-def _ahn(cov, bbox):
-    s, w, n, e = bbox
-    url = ("https://service.pdok.nl/rws/ahn/wcs/v1_0?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=" + cov +
-           f"&FORMAT=image/tiff&SUBSET=x({w:.7},{e:.7})&SUBSET=y({s:.7},{n:.7})&SUBSETTINGCRS=http://www.opengis.net/def/crs/EPSG/0/4326"
-           "&OUTPUTCRS=http://www.opengis.net/def/crs/EPSG/0/3857")
-    return _tiff(get(url))
-
-
-ELEV = {
-    "nl": lambda bb: (_ahn("dsm_05m", bb), _ahn("dtm_05m", bb)),
-    "fr": lambda bb: (_tiff(_wms13("https://data.geopf.fr/wms-r/wms", "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES.MNS", bb, "image/geotiff", "normal")),
-                      _tiff(_wms13("https://data.geopf.fr/wms-r/wms", "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES", bb, "image/geotiff", "normal"))),
-}
-
-
-def fetch_elev(a: Area):
-    if a.region not in ELEV:
-        return "no source"
-    out = a.dir / "ndsm.npy"
-    if out.exists():
-        return "cached"
-    nd = np.full((PX, PX), np.nan, np.float32)
-    for c, r, bb in a.chunks():
-        dsm, dtm = ELEV[a.region](bb)
-        gap = ~np.isfinite(dtm)
-        if gap.any() and not gap.all():
-            from scipy.ndimage import distance_transform_edt
-
-            idx = distance_transform_edt(gap, return_distances=False, return_indices=True)
-            dtm = dtm[tuple(idx)]
-        nd[r * CPX:(r + 1) * CPX, c * CPX:(c + 1) * CPX] = dsm - dtm
+def fetch_elev(a):
+    out = a.dir / "hag.npy"
+    if out.exists() or a.elev in ("-", "property", "nl", "fr"):
+        return "have"
+    n = int(a.size / 2)
+    bb = a.bbox()
+    s, w, nn, e = bb
+    if a.elev == "ca":
+        v = []
+        for ident in ("dsm", "dtm"):
+            b = get("https://datacube.services.geo.ca/wrapper/ogc/elevation-hrdem-mosaic", {
+                "SERVICE": "WCS", "VERSION": "1.1.1", "REQUEST": "GetCoverage", "FORMAT": "image/geotiff", "IDENTIFIER": ident,
+                "BOUNDINGBOX": f"{s:.7f},{w:.7f},{nn:.7f},{e:.7f},urn:ogc:def:crs:EPSG::4326", "GRIDBASECRS": "urn:ogc:def:crs:EPSG::4326",
+                "GRIDCS": "urn:ogc:def:crs:EPSG::4326", "GRIDTYPE": "urn:ogc:def:method:WCS:1.1:2dSimpleGrid", "GRIDORIGIN": f"{nn:.7f},{w:.7f}",
+                "GRIDOFFSETS": f"{-(nn - s) / n:.9f},{(e - w) / n:.9f}"})
+            i = b.find(b"II*\x00")
+            v.append(np.asarray(Image.fromarray(_tiff(b[i:])).resize((n, n), Image.BILINEAR)))
+        nd = v[0] - v[1]
+    else:
+        nd = np.full((n, n), np.nan, np.float32)
+        items = sorted(_stac("3dep-lidar-hag", bb), key=lambda i: i["properties"].get("datetime") or i["properties"].get("end_datetime") or "", reverse=True)
+        for it in items:
+            if np.isfinite(nd).mean() > 0.97:
+                break
+            try:
+                v = _tiff(get(f"{CROP}/{w:.7f},{s:.7f},{e:.7f},{nn:.7f}/{n}x{n}.tif", {"collection": "3dep-lidar-hag", "item": it["id"], "assets": "data"}, tries=2, check=_tiff))
+            except RuntimeError:
+                continue
+            k = ~np.isfinite(nd) & np.isfinite(v) & (v != -9999)
+            nd[k] = v[k]
+    if not np.isfinite(nd).any():
+        return "none"
     np.save(out, nd.astype(np.float16))
-    return f"ndsm valid {np.isfinite(nd).mean():.0%}, mean {np.nanmean(nd):.1f} m"
+    return f"hag valid {np.isfinite(nd).mean():.0%} p90 {np.nanpercentile(nd, 90):.1f}"
 
 
-_ov = {}
 
-
-def _overture():
-    import threading
-
-    import duckdb
-
-    if "files" not in _ov:
-        rel = json.loads(get("https://stac.overturemaps.org/catalog.json"))["latest"]
-        d = duckdb.connect()
-        d.sql("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2'; SET enable_http_metadata_cache=true;")
-        _ov["rel"] = rel
-        _ov["files"] = d.sql(f"SELECT collection, bbox, assets.aws.alternate.s3.href FROM read_parquet('https://stac.overturemaps.org/{rel}/collections.parquet')").fetchall()
-        _ov["db"] = d
-        _ov["lock"] = threading.Lock()
-    return _ov
-
-
-def fetch_vectors(a: Area):
-    out = a.dir / "vectors.pkl"
+def fetch_buildings(a):
+    out = a.dir / "overture.json"
     if out.exists():
-        return "cached"
-    ov = _overture()
-    s, w, n, e = a.bbox(-50, -50, SIZE + 50, SIZE + 50)
-    queries = {
-        "buildings": ("building", "sources[1].dataset", ""),
-        "segments": ("segment", "subtype, class", ""),
-        "barriers": ("infrastructure", "class", "AND subtype = 'barrier'"),
-        "land_use": ("land_use", "subtype, class", ""),
-    }
-    res = {}
-    loc = lambda g: transform(lambda x, y, z=None: a.to_local(x, y), g)
-    for key, (coll, cols, extra) in queries.items():
-        files = [h for c, b, h in ov["files"] if c == coll and b["xmin"] <= e and b["xmax"] >= w and b["ymin"] <= n and b["ymax"] >= s]
-        if not files:
-            res[key] = []
-            continue
-        with ov["lock"]:
-            cur = ov["db"].cursor()
-        rows = cur.execute(f"SELECT geometry, {cols} FROM read_parquet({files!r}) WHERE bbox.xmin < {e} AND bbox.xmax > {w} AND bbox.ymin < {n} AND bbox.ymax > {s} {extra}").fetchall()
-        res[key] = [(loc(swkb.loads(bytes(g))),) + tuple(rest) for g, *rest in rows]
-    pickle.dump(res, open(out, "wb"))
-    return ", ".join(f"{k} {len(v)}" for k, v in res.items())
+        return "have"
+    v = overture.buildings(a)
+    json.dump(v, open(out, "w"))
+    return f"{len(v)} buildings"
 
 
-STEPS = {"parcels": fetch_parcels, "photo": fetch_photo, "elev": fetch_elev, "vectors": fetch_vectors}
+def fetch_vectors(a):
+    out = a.dir / "osm.json"
+    if out.exists():
+        return "have"
+    v = overture.vectors(a)
+    json.dump(v, open(out, "w"), separators=(",", ":"))
+    return f"{len(v['elements'])} ways"
+
+
+STEPS = {"parcels": fetch_parcels, "photo": fetch_photo, "elev": fetch_elev, "buildings": fetch_buildings, "vectors": fetch_vectors}
 
 
 def main():
-    warnings.filterwarnings("ignore", category=DeprecationWarning)
-    logging.getLogger("tifffile").setLevel(logging.ERROR)
     ap = argparse.ArgumentParser()
-    ap.add_argument("step", choices=list(STEPS) + ["all"])
+    ap.add_argument("steps")
     ap.add_argument("--area")
-    ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--split")
     args = ap.parse_args()
-    todo = [a for a in areas() if args.area is None or a.id == args.area or a.region == args.area]
-    steps = list(STEPS) if args.step == "all" else [args.step]
-    jobs = [(st, a) for st in steps for a in todo]
-    t0 = time.time()
-    with ThreadPoolExecutor(args.workers) as ex:
-        futs = {ex.submit(STEPS[st], a): (st, a) for st, a in jobs}
-        for f in as_completed(futs):
-            st, a = futs[f]
+    steps = list(STEPS) if args.steps == "all" else args.steps.split(",")
+    for a in sorted(areas(args.split, args.area), key=lambda a: a.old):
+        if not guard.clear(a.lat, a.lon, a.size / 2):
+            print("skipped, near a held-out square:", a.id, flush=True)
+            continue
+        for st in steps:
+            t = time.time()
             try:
-                msg = f.result()
+                msg = STEPS[st](a)
             except Exception as e:
-                msg = f"FAILED {type(e).__name__}: {str(e)[:200]}"
-            print(f"{time.time() - t0:6.0f}s {st:8s} {a.id:28s} {msg}", flush=True)
+                msg = f"FAILED {type(e).__name__}: {str(e)[:160]}"
+            if msg != "have":
+                print(f"{a.id:22s} {st:9s} {time.time() - t:5.0f}s {msg}", flush=True)
 
 
 if __name__ == "__main__":
-    sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent))
     main()

@@ -1,36 +1,62 @@
 
 mod backdrop;
+mod bike;
+mod boot;
+mod buildings;
 mod camera;
+mod capture;
+mod car;
+mod collision;
+mod controls;
+mod creature;
 mod devlevel;
 mod drive;
+mod hud;
+mod prefs;
 mod engine;
 mod explore;
+mod fences;
+mod fixtures;
+mod flora;
 mod furnishings;
 mod geom;
+mod ground;
 mod indoor;
+mod kit;
 mod lighting;
 mod menu;
+mod objects;
 mod models;
+#[cfg(windows)]
+mod mp4;
 mod paint;
+mod people;
 mod probe;
+mod props;
 mod reach_view;
-mod roof_dress;
 mod route_markers;
 mod sandbox;
 mod scene;
 mod season;
 mod screen;
 mod play;
+mod playground;
 mod pointer;
 mod minimap;
 mod signs;
+mod skylight;
+mod studio;
 mod surface;
+mod tex;
+mod tour;
+mod trace;
 mod vernacular;
 mod shots;
 mod marks;
 mod views;
 mod ui;
 mod world_mesh;
+mod yard;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -77,11 +103,15 @@ pub struct Settings {
     pub fixed_camera: Option<(f32, f32, f32)>,
     pub cam_yaw: Option<f32>,
     pub no_vsync: bool,
-    pub style: Option<String>,
     pub view: Option<String>,
     pub stress: usize,
     pub shots: Vec<(PathBuf, f32)>,
-    pub presses: Vec<(f32, KeyCode)>,
+    pub presses: Vec<sandbox::Press>,
+    pub trace: Option<PathBuf>,
+    pub gaitlab: Option<PathBuf>,
+    pub collision: Option<PathBuf>,
+    pub crowd: Option<u32>,
+    pub fps: Option<f32>,
     pub animal: Option<String>,
     pub script: Option<String>,
     pub spots: Vec<probe::Spot>,
@@ -93,11 +123,13 @@ pub struct Settings {
     pub when: Option<String>,
     pub residents_cap: Option<usize>,
     pub size_given: bool,
+    pub studio: Option<PathBuf>,
+    pub objects: Option<PathBuf>,
 }
 
 impl Settings {
     pub fn scripted(&self) -> bool {
-        self.quit_after.is_some() || self.screenshot.is_some() || !self.shots.is_empty() || self.script.is_some() || self.menu_script.is_some()
+        self.quit_after.is_some() || self.screenshot.is_some() || !self.shots.is_empty() || self.script.is_some() || self.menu_script.is_some() || self.studio.is_some() || self.objects.is_some()
     }
 }
 
@@ -139,11 +171,15 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         fixed_camera: None,
         cam_yaw: None,
         no_vsync: false,
-        style: None,
         view: None,
         stress: 0,
         shots: Vec::new(),
         presses: Vec::new(),
+        trace: None,
+        gaitlab: None,
+        collision: None,
+        crowd: None,
+        fps: None,
         animal: None,
         script: None,
         spots: Vec::new(),
@@ -155,6 +191,8 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         when: None,
         residents_cap: None,
         size_given: false,
+        studio: None,
+        objects: None,
     };
     let mut it = it.peekable();
     s.menu = it.peek().is_none();
@@ -191,6 +229,8 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
             "--ready-file" => s.ready_file = Some(PathBuf::from(val("--ready-file")?)),
             "--menu" => s.menu = true,
             "--sandbox" => s.sandbox = true,
+            "--studio" => s.studio = Some(PathBuf::from(val("--studio")?)),
+            "--objects" => s.objects = Some(PathBuf::from(val("--objects")?)),
             "--free-cam" => s.cam = sandbox::CamMode::Free,
             "--cam" => {
                 let v = val("--cam")?;
@@ -236,7 +276,6 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
                 s.fixed_camera = Some((v[0], v[1], v[2]));
             }
             "--no-vsync" => s.no_vsync = true,
-            "--style" => s.style = Some(val("--style")?),
             "--view" => {
                 let v = val("--view")?;
                 if !views::NAMES.contains(&v.as_str()) {
@@ -250,24 +289,12 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
                 let (f, t) = v.rsplit_once('@').ok_or("--shot needs FILE.png@SECS")?;
                 s.shots.push((PathBuf::from(f), t.parse().map_err(|_| "bad --shot time")?));
             }
-            "--press" => {
-                let v = val("--press")?;
-                let (t, k) = v.split_once(':').ok_or("--press needs SECS:KEY")?;
-                let key = match k {
-                    "V" => KeyCode::KeyV,
-                    "F" => KeyCode::KeyF,
-                    "F3" => KeyCode::F3,
-                    "TAB" => KeyCode::Tab,
-                    "G" => KeyCode::KeyG,
-                    "L" => KeyCode::KeyL,
-                    "O" => KeyCode::KeyO,
-                    "SPACE" => KeyCode::Space,
-                    "C" => KeyCode::KeyC,
-                    "M" => KeyCode::KeyM,
-                    _ => return Err(format!("--press: key '{k}' is not one of V, F, C, M, F3, TAB, G, L, O, SPACE")),
-                };
-                s.presses.push((t.parse().map_err(|_| "bad --press time")?, key));
-            }
+            "--press" => s.presses.push(sandbox::Press::parse(&val("--press")?)?),
+            "--gaitlab" => s.gaitlab = Some(PathBuf::from(val("--gaitlab")?)),
+            "--collision" => s.collision = Some(PathBuf::from(val("--collision")?)),
+            "--crowd" => s.crowd = Some(val("--crowd")?.parse().map_err(|_| "bad --crowd")?),
+            "--trace" => s.trace = Some(PathBuf::from(val("--trace")?)),
+            "--fps" => s.fps = Some(val("--fps")?.parse().map_err(|_| "bad --fps")?),
             "--animal" => s.animal = Some(val("--animal")?),
             "--dev-level" => {
                 s.dev_level = Some(val("--dev-level")?);
@@ -292,8 +319,8 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
             }
             "--script" => {
                 let v = val("--script")?;
-                if !["course", "walk", "run", "sneak", "jump", "climb", "balance", "probe", "route", "explore"].contains(&v.as_str()) {
-                    return Err(format!("--script: '{v}' is not a script (course, walk, run, sneak, jump, climb, balance, probe, route, explore)"));
+                if !["course", "walk", "run", "sneak", "jump", "climb", "balance", "probe", "route", "explore", "tour"].contains(&v.as_str()) {
+                    return Err(format!("--script: '{v}' is not a script (course, walk, run, sneak, jump, climb, balance, probe, route, explore, tour)"));
                 }
                 s.script = Some(v);
             }
@@ -334,22 +361,22 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
             other => return Err(format!("unknown argument '{other}'")),
         }
     }
-    s.game = !s.menu && !s.sandbox;
-    s.sandbox |= s.game;
+    s.game = !s.menu && !s.sandbox && s.studio.is_none() && s.objects.is_none();
+    s.sandbox |= s.game || s.studio.is_some() || s.objects.is_some();
     if s.fixed_camera.is_some() && (!s.heading.is_finite() || s.cam_pitch.is_some_and(|p| !p.is_finite() || !(-90.0..=90.0).contains(&p))) { return Err("fixed-camera heading must be finite and pitch must be in -90..90".into()); }
     if (s.cam != sandbox::CamMode::Third || !s.cam_at.is_empty() || !s.route.is_empty() || s.debug || s.size != sandbox::DEFAULT_MAP_SIZE_M || s.at.is_some() || s.heading != 0.0 || s.bbox.is_some()
-        || s.style.is_some() || s.view.is_some() || s.cam_pitch.is_some() || s.cam_fov.is_some() || s.cam_eye.is_some() || s.fixed_camera.is_some() || s.cam_yaw.is_some() || s.no_vsync || s.stress > 0 || !s.shots.is_empty() || !s.presses.is_empty()
+        || s.view.is_some() || s.cam_pitch.is_some() || s.cam_fov.is_some() || s.cam_eye.is_some() || s.fixed_camera.is_some() || s.cam_yaw.is_some() || s.no_vsync || s.stress > 0 || !s.shots.is_empty() || !s.presses.is_empty()
         || s.animal.is_some() || s.script.is_some() || !s.spots.is_empty() || s.reach || !s.shots_on.is_empty())
         && !s.sandbox
     {
-        return Err("--free-cam, --cam, --cam-at, --route, --debug, --size, --at, --heading, --bbox, --cam-pitch, --cam-eye, --cam-yaw, --no-vsync, --style, --view, --stress, --shot, --press, --animal, --script, --spot, --reach and --shot-on only apply with --sandbox".into());
+        return Err("--free-cam, --cam, --cam-at, --route, --debug, --size, --at, --heading, --bbox, --cam-pitch, --cam-eye, --cam-yaw, --no-vsync, --view, --stress, --shot, --press, --animal, --script, --spot, --reach and --shot-on only apply with --sandbox".into());
     }
     if s.sandbox && !s.game && s.dev_level.is_none() && (s.headless || s.place.is_some()) {
         return Err("--sandbox cannot be combined with --headless or --place".into());
     }
-    match (s.script.as_deref() == Some("probe"), s.spots.is_empty()) {
-        (true, true) => return Err("--script probe needs at least one --spot X,Y[@DEG]".into()),
-        (false, false) => return Err("--spot only applies with --script probe".into()),
+    match (matches!(s.script.as_deref(), Some("probe" | "tour")), s.spots.is_empty()) {
+        (true, true) => return Err("--script probe and tour need at least one --spot X,Y[@DEG]".into()),
+        (false, false) => return Err("--spot only applies with --script probe or tour".into()),
         _ => {}
     }
     match (s.script.as_deref() == Some("route"), s.route.len()) {
@@ -382,8 +409,8 @@ fn signal_ready(settings: Res<Settings>, mut frames: Local<u32>) {
     }
 }
 
-fn record_frame_time(time: Res<Time<Real>>, mut stats: ResMut<FrameStats>) {
-    if time.elapsed_secs() > 2.0 {
+fn record_frame_time(time: Res<Time<Real>>, shown: Res<screen::Shown>, mut stats: ResMut<FrameStats>) {
+    if shown.ready() {
         stats.ms.push(time.delta_secs() * 1000.0);
     }
 }
@@ -396,8 +423,9 @@ fn report_frame_times(mut exits: MessageReader<AppExit>, stats: Res<FrameStats>)
     v.sort_by(f32::total_cmp);
     let avg = v.iter().sum::<f32>() / v.len() as f32;
     println!(
-        "frame time over {} frames: avg {avg:.2} ms, p99 {:.2} ms, max {:.2} ms",
+        "frame time over {} frames: avg {avg:.2} ms, median {:.2} ms, p99 {:.2} ms, max {:.2} ms",
         v.len(),
+        v[v.len() / 2],
         v[(v.len() * 99 / 100).min(v.len() - 1)],
         v[v.len() - 1]
     );
@@ -413,6 +441,18 @@ fn main() -> ExitCode {
     };
     lighting::set_day_of_year(settings.day_of_year);
     season::set_weather(settings.snow, settings.clouds);
+    if settings.game || settings.bbox.is_some() {
+        boot::report(&settings);
+    }
+    if settings.studio.is_some() {
+        return studio::run(settings);
+    }
+    if settings.objects.is_some() {
+        return objects::run(settings);
+    }
+    if let Some(out) = &settings.gaitlab {
+        return engine::lab::run(out);
+    }
     if settings.menu {
         return menu::run(&settings);
     }

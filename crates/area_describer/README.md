@@ -18,25 +18,24 @@ area_describer sources LAT LON [SIZE]                    one line per source: ki
 
 | library | does |
 |---|---|
-| `describe(lat, lon, size, cache_dir)` | `gather`, `describe_from`, then signage, brands and brand colours; failed sources or enrichment steps are logged and available data is retained |
+| `describe(lat, lon, size, cache_dir, report)` | `gather`, `describe_from`, then brands and brand colours; failed sources or enrichment steps are logged and available data is retained |
 | `describe_from(lat, lon, size, &Sources)` | `observe` then `export::export`, from sources already in hand |
-| `describe_into_store(lat, lon, size, cache_dir)` | `describe`, then saves the finished description in the store: the only way one gets there |
+| `describe_into_store(lat, lon, size, cache_dir, report)` | `describe`, then saves the finished description in the store: the only way one gets there |
 | `store()` | the store of finished descriptions (`area::store::Store` over `<data_dir>/areas`); everything else only reads it |
-| `add_signage(area, cache_dir)` | the mapped stop and give-way signs, signals and marked crossings as `fixtures` |
 | `add_brands(area, cache_dir)` | refreshes `place.country` from the coordinates, then gives each business without a `brand_wikidata` a brand where its name is a known chain (`nsi.rs`, below) |
 | `add_brand_colours(area, cache_dir)` | each business's `brand_colour` from its brand's Commons logo |
-| `gather::gather` / `gather_with(.., point_clouds)` | fetch every source; `point_clouds: false` skips the 3DEP cloud (minutes per square), raster models are still read |
+| `gather::gather(.., report)` | plan the sources that cover the square, then fetch each; `report(name, Status)` hears every source as waiting, then loading, then loaded (a request went out), cached, unavailable or skipped (an earlier source gave the same) |
 | `data_dir()` | `URBAN_LIFE_DATA` if set, else `%LOCALAPPDATA%\urban_life`, `$XDG_DATA_HOME/urban_life` or `~/.local/share/urban_life` |
 | `cache_dir()`, `areas_dir()` | `<data_dir>/cache`, `<data_dir>/areas` |
-| `square_bbox`, `bbox_square`; `presets`, `geocode`, `tiles`, `region` | square <-> degree box; named places, Nominatim, menu tiles, region codes |
+| `square_bbox`, `bbox_square`; `presets`, `geocode`, `tiles`, `region` | square <-> degree box; named places, address search (Nominatim, US Census), menu tiles, region codes |
 
 ## Data folder
 
 The repository holds no data. Everything lives under `data_dir()`:
 
 - `cache/`: raw downloads, one file per request and square, reused forever. Names carry the square's box
-  (`_{s}_{w}_{n}_{e}`, 5 decimals): `overpass4_<lat>_<lon>_<size>.json` (an `overpass4_area_S_W_N_E.json` extract that
-  contains the square is used instead), `pois_*`, `parcels_<provider>_*`, `aerial_naip*`, `ortho_<tag>_*`,
+  (`_{s}_{w}_{n}_{e}`, 5 decimals): `osm_<lat>_<lon>_<size>.json`, `layer_<id>_*`, `parcels_<provider>_*`, `cosia_*`,
+  `ccap_*`, `vom_*`, `aerial_naip*`, `ortho_<tag>_*`,
   `ortho_massgis2025_*`, `elev_<tag>_{dsm,dtm}_*.tif`, `lidar_*.bin` + `.txt` (compact cloud), `lidar_raw/` (EPT nodes,
   `ign/`, `ch/`, `de/` tiles), `atp/<run>/` and `overture/<release>/` (PMTiles byte ranges), `ch_*`, `de_*`,
   `bdtopo_*`, `fema_structures_*`, `points_*`, `nominatim_*`, `tiles/`.
@@ -54,18 +53,18 @@ return 0.4-3 m up (the fence band), the lowest raised return per cell, then the 
 ## Coverage
 
 Each source is tried wherever it could cover the place and fails on its own; a failure only leaves its part unknown.
-Missing or malformed OSM does not block other sources. Failed OSM tiles do not discard successful tiles, and partial
-downloads are not cached as complete responses. Even an area with no source data is saved. Invalid coordinates or
+Missing or malformed OSM does not block other sources. Requests go out one at a time, at most one a second per host; a
+host that answers 406 or 429 is not asked again in that run. Even an area with no source data is saved. Invalid coordinates or
 sizes and output-store write failures still return errors.
 
 | kind | sources (module) |
 |---|---|
-| map | OSM Overpass, OSM API XML fallback (`fetch`, `osmxml`); Overture buildings worldwide (`overture`); FEMA USA Structures (`us_structures`); Swiss AV + GWR (`swiss`); NRW ALKIS (`de`); IGN BD TOPO (`fr_buildings`) |
-| lots | US county and state parcel services (Fulton GA, MassGIS, Wisconsin, Salt Lake, Ramsey, Travis, Denver, Collin, Santa Clara, Alameda, Minnesota, Colorado, California), NSW, Queensland, Toronto, Mississauga, London ON, Swiss AV, Dutch Kadaster, IGN Parcellaire Express (`parcels`); ALKIS parcels where no service had any |
-| imagery | NAIP in the US (`aerial`); SWISSIMAGE 10 cm, NRW DOP10, Hessen DOP20, PDOK, IGN BD ORTHO, Ontario, Quebec, NSW, Queensland (`imagery`); MassGIS 15 cm leaf-off in Massachusetts (`ortho`) |
-| elevation | clouds: USGS 3DEP (`lidar`), IGN LiDAR HD (`ign_lidar`), swissSURFACE3D (`swiss`), NRW 3D-Messdaten (`de`); rasters: Hessen DOM1/DGM1, AHN, Environment Agency 1 m, IGN surface/terrain, NRCan HRDEM (`elevation`) |
+| map | OSM Overpass, OSM API XML fallback (`fetch`, `osmxml`); the layer table (`layers`: BGT, Trees Outside Woodland, BD TOPO, Dresden, Rotterdam, San Francisco, NYC, Chicago, NSI, ...); ground cover rasters (`cover`: CoSIA, C-CAP); OS OpenMap and Open Greenspace (`os_openmap`); LoD2 (`bavaria`, `regional`: Saxony; `bag3d`); Overture buildings worldwide (`overture`); FEMA USA Structures (`us_structures`); Swiss AV + GWR (`swiss`); ALKIS in NRW and Saxony (`de`); IGN BD TOPO (`fr_buildings`) |
+| lots | US county and state parcel services (Fulton GA, MassGIS, Wisconsin, Salt Lake, Ramsey, Travis, Denver, Collin, Santa Clara, Alameda, Minnesota, Colorado, California), NSW, Queensland, Toronto, Mississauga, London ON, San Francisco, Cook County, Washington, Swiss AV, Dutch Kadaster, IGN Parcellaire Express (`parcels`); ALKIS parcels where no service had any |
+| imagery | NAIP in the US (`aerial`); SWISSIMAGE 10 cm, NRW DOP10, Hessen DOP20, Saxony DOP20, PDOK, IGN BD ORTHO, Ontario, Quebec, NSW, Queensland (`imagery`); MassGIS 15 cm leaf-off in Massachusetts (`ortho`) |
+| elevation | clouds: USGS 3DEP (`lidar`), IGN LiDAR HD (`ign_lidar`), swissSURFACE3D (`swiss`), NRW 3D-Messdaten (`de`), EA National LIDAR (`ea_lidar`), Scotland and AHN5 (`regional`); rasters: Wales and Saxony (`regional`), Hessen DOM1/DGM1, AHN, Environment Agency 1 m, IGN surface/terrain, NRCan HRDEM (`elevation`) |
 | places | OSM shops and amenities (`brands`), AllThePlaces (`atp`), Overture places (`overture`) |
-| fixtures | Fresno street lights and hydrants, Bordeaux street lights (`city_points`) |
+| fixtures | OSM (`found`) and the layer table |
 
 ### Brands (`nsi.rs`)
 
@@ -111,11 +110,13 @@ square's metre grid. Every item carries a `scene::Source` (`Osm`, `Parcels`, `Ae
 `Estimated`), so a later stage can confirm, correct or drop what an earlier one put there. `observe` runs, in order:
 
 1. **Checks.** Size within 200-800 m, lat within +-85, lon within +-180. `osm::parse` reads the Overpass JSON.
+   `align::to_register` moves all of OSM by one offset (up to 7 m) where that puts its buildings clearly better on a
+   national outline register's; `found::osm` then reads everything that is not a building, way or area.
 2. **Registers on the OSM import.** `swiss::apply_to_osm` (GWR classes retype buildings, AV pools added, small OSM
    pieces of one AV building dropped) and `de::apply_to_osm` (ALKIS functions retype generic buildings, land use added
    where OSM has none). Then `overture::add_missing_buildings` adds register footprints, then Overture and FEMA ones,
-   each only where no building already covers it (centroid in, or holding the other's centroid).
-3. **Roofs no map has** (`roof_homes`), not where a Swiss or German cadastre outlines every building.
+   each only where no building already covers it (centroid in, or holding the other's centroid) and no road runs through it.
+3. **Roofs no map has** (`roof_homes`), not where a national register outlines every building.
 4. **OSM -> Scene** (`build::build_scene`), then `real::drop_duplicate_buildings` (a building 70 %+ inside a bigger
    one is a second copy).
 5. **Businesses** (`brands::apply`): a place belongs to the building holding it, else the nearest non-house building
@@ -125,9 +126,37 @@ square's metre grid. Every item carries a `scene::Source` (`Osm`, `Parcels`, `Ae
    `real::split_rows`, `real::join_home_halves`), then **estimated lots** (`lots::synth_lots`).
 7. **Photo** (`real::apply_aerial`): only a photo of exactly the square (size within 0.5 m).
 8. **Elevation** (`real::apply_lidar`, `real::retype_common_outbuildings`, `porches::measure_porches`).
-9. **Streets** (`streets::from_osm_sidewalks`, `streets::measure`).
-10. **Lot sides** (`sides::lot_sides`), the elevation kind, and city fixtures (a city's points replace every
-    generated one of that kind).
+9. **Streets** (`curbs::sections` from registered surfaces, `streets::measure` from the photo, then
+   `streets::from_osm_sidewalks`).
+10. **Lot sides** (`sides::lot_sides`) and the elevation kind.
+
+`curbs::apply` (registered kerbs, carriageways and footways), `reconcile::widths` (a register's carriageway width) and
+`curbs::from_cover` (a cover raster's paving) give street widths, verges and sidewalks before the photo fills the rest.
+
+### One thing once (`reconcile.rs`)
+
+`export` reconciles the layers, OSM and what was detected, in that order of authority:
+- **trees** pair one to one with the nearest within 0.7 of the crown (1.5-4.5 m): the registered position stays and takes
+  the measured height and crown; a detection inside 0.6 of a registered crown is the same tree;
+- **barriers**: a detection along a registered or mapped line (1.0-1.5 m, 20 degrees) gives its height and only its
+  uncovered runs of 1.5 m+ stay; copies within 0.6 m in one source merge; kerbs and watercourses likewise;
+- **ground**: covers from a lower source go where over half is already covered, photo paving where over 35 % is (or over
+  a mapped pitch, playground or car park); slivers under 6 m2 or 0.8 m wide go; uses merge where they are the same shape;
+- **yard features** and detected outbuildings over registered public ground go;
+- **fixtures** of one kind within a kind's own distance (manholes 0.8 m, lights 4 m, stops 8 m) are one; a marked
+  crossing replaces its unmarked copy;
+- **buildings** take storeys where no register or tag gave them, year, frame, units, basement, purpose, entrances, parts;
+  a house of 4+ storeys is flats; a "garage" with eaves of 4.5 m+ is a house;
+- **streets** take lanes, speed and name from a register line along half their length.
+
+A machine-learned or register outline with no height in the cloud is dropped (a register's only where the photo shows
+plants there too); so is a learned outline a newer photo shows as lawn.
+
+### The layer table (`layers.rs`)
+
+One row per source: an id, a title (the credit), where it covers, an `Endpoint` (ArcGIS, Socrata, OGC API Features, WFS
+or a GeoJSON template, paged) and a function reading one feature into a `Found`. Adding a city's trees is one row.
+Only sources with stated terms that allow reuse are in it.
 
 `export::export` makes one property per lot. A building, feature or tree belongs to the lot holding its centre; a
 barrier to the lot within 1 m of its middle point. Buildings are sorted largest first. Pools and hot tubs are yard
@@ -138,9 +167,9 @@ the centimetre. Sources are dropped.
 
 Equirectangular projection about the centre (R = 6 371 008.8 m), x east and y north from the SW corner, rounded to
 1 cm. Polygons are clipped to the square (Sutherland-Hodgman); pieces under 3 points or 4 m2 go. Multipolygon outers
-are joined by endpoints; inner rings are ignored. Building kind from `building`, `shop`, `amenity`; an untagged
+are joined by endpoints; inner rings become holes. Building kind from `building`, `shop`, `amenity`; an untagged
 `building=yes` from the place's smallest home size (`home_minimums`) to 300 m2, 3 levels or fewer and no
-amenity/office/tourism tag is a house. Height: `height`, else `building:levels x 3 + 1`, else a per-kind default.
+amenity/office/tourism tag is a house; up to 3 levels and without such a tag the role model decides instead. Height: `height`, else `building:levels x 3 + 1`, else a per-kind default.
 Road width: `width`, else lanes x 3.3 (+ cycle lanes, +2 m if divided), else per class. Waterway lines are buffered
 (river 12 m, canal 8 m, stream 2.5 m, ditch 1.5 m unless `width`). OSM roof shapes, wall materials and barriers
 are read where tagged.
@@ -163,7 +192,7 @@ city records in full). A lot with `surveyed: false` was estimated.
 
 ## Measurement methods
 
-**Photo classes and objects** (`detect.rs`; the ground classes from a learned model, below). The whole photo is shifted (up to 6 m)
+**Photo classes and objects** (`detect.rs`). The whole photo is shifted (up to 6 m)
 to put the most non-vegetation under the footprints; each roof's lean (up to 2.4 m) is masked so roof edges do not
 become paving. Pixel classes (`Px`) come from NDVI, brightness, saturation and texture: pool water, lawn, canopy,
 paving, soil/mulch/timber, dark objects, shadow; map buildings, ways and water are masked. Roofs and paving are as
@@ -176,7 +205,8 @@ beds and trampolines need 0.45 m/px or finer. Trees are crown maxima of the smoo
 near-infrared in canopy. Then `apply_aerial`: patios of 15 m2+ within 3 m of a road edge are driveways; a driveway
 that does not reach a road or alley within 1 m is a patio; nothing in orchards or fields; a mapped object wins; a
 photo tree within 2.5 m of a known one is skipped; 2 m cells 70 %+ paved off home lots, in pieces of 400 m2+, are
-paved ground. Roof colour (30 %+ of the roof seen): terracotta is clay tile; where tile is common
+paved ground (with a cover raster: 1 m cells, 50 %, 4 m2+, home lots too). A complete cover raster gives every ground
+pixel; an impervious one gives the paving, and paving it lacks is not paving. Roof colour (30 %+ of the roof seen): terracotta is clay tile; where tile is common
 (`build::tile_roofs_common`), the place's roofs are split by red minus green (two-means, groups 6+ apart) and the
 redder group is tile; green or blue seams on roofs of 80 m2+ are metal.
 
@@ -200,13 +230,14 @@ with a median height under 0.6 m are dropped.
   Ridge under 0.3 m above eave is flat. Then the roof model (below) sets the shape on every footprint with roof
   returns, except on a raster surface model.
 - *Storeys*: `storey_cut` splits the place's home eaves (2.2-9 m, 8 or more) by two-means; the cut holds when the
-  groups are 1.8 m+ apart, it lies at 3.6-6 m and a tenth of eaves or fewer sit within 0.4 m of it; else 5.55 m.
+  groups are 1.8 m+ apart, it lies at 3.6-6 m and a tenth of eaves or fewer sit within 0.4 m of it; else 5.55 m (4.6 m
+  outside the countries the storeys model learned, where the rule is used alone).
   Under the cut 1 storey, else `round((eave - 1.2) / 2.9)`. Only where no assessor gave storeys. A home with no roof
   fit and a median height of 2.2-9 m gets 1 storey under 5.5 m, else 2.
 - *Trees* (`trees`): smoothed canopy maxima 3 m+ tall, 2.5 m apart, off roofs. Each top takes the nearest photo crown
   within max(0.75 x radius, 5 m) and moves it onto the trunk. A crown no top claims is dropped as part of another
-  crown or as something low; kept with the canopy height where that is 4 m+; kept as a young tree of unknown height
-  when the photo is 3+ years newer than the flight. Unclaimed tops add trees.
+  crown or as something low; kept with the canopy height where that is 4 m+; kept without a height
+  when the photo is 3+ years newer than the flight and the crown is 2.5 m+ in radius. Unclaimed tops add trees.
 - *Fences and hedges* (`fences`): returns 0.6-2.6 m up, off roofs; Hough lines on 12 m tiles; a fence is thin, alone,
   continuous and level-topped; a hedge is a 0.6-3 m band of split pulses with no canopy over it. Lines snap to a lot
   line within 2.5 m and 15 deg; hedges off lot lines and lines in fields go; none from a raster model (most were
@@ -229,7 +260,7 @@ with a median height under 0.6 m are dropped.
 - *Outbuildings and decks* (4+ returns per m2, not raster): flat roofs 1.8-4.5 m up of 4-40 m2 are sheds or garages
   (not when a quarter is on a mapped building); level platforms 0.3-1.2 m up of 3-40 m2 against a home are decks; a
   round platform 0.7-1.6 m up of 7-45 m2 over water or dark pixels is an above-ground pool.
-- *Woods*: canopy over 10 m on 60 %+ of 4 m cells, in pieces of 400 m2+, off home lots, buildings and roads.
+- *Woods*: canopy over 10 m on 60 %+ of 4 m cells, in pieces of 400 m2+, off lots, mapped ground, buildings and roads.
 - *Bridges*: a bridge path's deck height is the median 2-20 m over the ground along its middle half.
 - *Porches* (`porches.rs`): low roof cells 2.0-4.5 m up, 0.3-4 m out from the door wall, at least 3 m2 and 1.5 m along.
 
@@ -242,11 +273,12 @@ height; a hedge where the survey classes half the returns vegetation, else where
 as on it. A sparser cloud (2+ per m2) says per edge whether a third of it stands at that height. `canopy` is the share
 of pixels within 0.8 m classed canopy or shadow.
 
-**Street widths** (`streets.rs`). OSM sidewalks first: a footway parallel to a road, 1-9 m beyond its kerb on both
-sides, is its sidewalk, and the strip between is verge. Then profiles every 4 m, out to 14 m, classify samples as
-asphalt, concrete, vegetation or other; kerb, verge and sidewalk are where each stops. Profiles under trees, within
-9 m of another road or over a driveway are dropped; 6 good profiles are needed, and the medians are kept. The 15 cm
-leaf-off photo is used where there is one (summer canopy hides streets in NAIP).
+**Street cross-sections** (`streets.rs`). Profiles every 4 m, out to 14 m, classify the photo as asphalt, concrete,
+vegetation or other; kerb, verge and sidewalk are where each stops. Profiles under trees, within 9 m of another road or
+over a driveway are dropped; 6 good profiles are needed, 3 a side, and the medians are kept; a width only where a side's
+spread is 0.3 m or a tenth. The 15 cm leaf-off photo is used where there is one. A tagged or registered width, a
+registered sidewalk and a tagged sidewalk side are kept. A footway parallel to a road, 1-9 m beyond its kerb on both
+sides, is its sidewalk, so the road itself then has none measured.
 
 **Roofs from the survey** (`roof_homes.rs`). Roof cells more than 1.2 m from every mapped footprint form blocks
 (4-connected, 14 m2+). Not within 4 m of a railway. On a raster model, cells the photo shows as plants are not roof.
@@ -261,14 +293,14 @@ parcel are one home. `retype_common_outbuildings`: on a lot of 4+ homes, a small
 block or clubhouse. Registers mark parcels with no home as not residential.
 
 **Estimated lots** (`lots::synth_lots`). For every home without a lot, and outside North America for each home of a
-residential parcel holding 3 or more: front to the back of the pavement (at most 12 m out from the door wall); back
-along three rays to halfway to the home behind, to an alley's edge or to the parcel edge (at most 30 m); sides
-halfway to the next building within 8 m, else 2.5 m. Garages and sheds do not stop a lot. Marked `surveyed: false`.
+residential parcel holding 3 or more houses: front to the back of the pavement (at most 12 m out from the door wall); back
+along three rays to halfway to the home behind, to an alley's edge, to another lot or to the parcel edge (at most 30 m);
+sides halfway to the next building or to the next lot within 8 m, else 2.5 m. Garages and sheds do not stop a lot, and a
+home inside one already made gets none. Marked `surveyed: false`.
 
-## Learned models (`models.rs`, `surface.rs`, `models/`)
+## Learned models (`models.rs`, `roles.rs`, `models/`)
 
-Three models, trained on the describer's own dumps from the five training places (never the novel places they are
-scored on), are compiled in. Each fills only what no source gives.
+Trained on places the describer is never scored on, and compiled in. Each fills only what no source gives.
 - **Roof shape.** A gradient-boosted classifier (flat, gable, hip, shed, complex) on 75 per-building features
   (`models::features`): the footprint's shape; the surface model's height percentiles and slopes; the plane fit's
   shape, planes, eave, ridge, pitch and cover; and the roof returns' normals (12 nearest), where the slopes face
@@ -276,37 +308,32 @@ scored on), are compiled in. Each fills only what no source gives.
   runs on every footprint with roof returns, except on a raster surface model (two points per cell: it learned from
   point clouds).
 - **Storeys.** A gradient-boosted regressor (rounded) on the same features plus the settled eave, the place's
-  one-storey cut, the rule's answer, the building kind and the country. Labels: GWR (Uster), the Massachusetts
-  assessor (Needham), BD TOPO (Tournefeuille). It replaces the eave rule wherever the rules set the storeys.
-- **Ground surface.** A small U-Net (`surface.rs`; widths 16-32-48-64, about 230 k weights). It runs on the CPU in
-  512-cell tiles with 64-cell margins, about 4 s per 800 m square. Input: the registered photo on a 0.4 m grid
-  (RGB, NIR and a NIR flag), the building, way and water masks, and the height above ground from the registered
-  cloud. Output: paved, pervious, water, bare. Truth: C-CAP (Needham), AV land cover (Uster), CoSIA (Tournefeuille),
-  BGT (Houten). Its class decides the ground pixels in `detect::classes`; colours refine it within a class (canopy,
-  shadow and lawn are pervious; a pool is water). Then:
-  - irregular paved pieces keep their traced outline, not their hull;
-  - paving no driveway, patio or pool covers becomes paved ground at 1 m in every lot;
-  - dark pieces by a way stop being driveways.
-
-`AREA_DESCRIBER_NO_MODELS=1` turns all three off (the rules alone). `AREA_DESCRIBER_DUMP=DIR` writes the training
-input: `buildings.jsonl` (footprint, kind, feature row), and `surface.json` plus `surface.bin` (the ground model's
-input planes); with the ground model on, also `surface_pred.bin`, its classes. Retraining:
+  one-storey cut, the building kind and the country. Labels: GWR (Uster), BD TOPO (Tournefeuille), OSM levels (Hiltrup).
+  It replaces the eave rule in Switzerland, France and Germany only: elsewhere it has no labels and loses to the rule.
+- **Building roles.** Gradient boosting on 22 features of the outline, its neighbours and the streets
+  (`roles::features`), labelled by OSM building tags: home, garage, carport, shed, other (in Britain and Ireland, not in its
+  training, a "shed" of 18 m2+ is a garage, the rule's answer). Only for an
+  outline tagged plain `building=yes`, up to 3 levels, with no amenity, shop, office or tourism tag, whose land
+  (allotments, parks, schools, industry), business or BD TOPO use does not already say.
+`AREA_DESCRIBER_NO_MODELS=1` turns all of them off (or a list of `roof`, `storeys`, `roles`).
+`AREA_DESCRIBER_DUMP=DIR` writes the roof and storeys training input, `buildings.jsonl`. Retraining:
 
 ```
-python tools/property/describer_models.py dump      describe the 25 training squares with dumps (models off)
-python tools/property/describer_models.py train     roof and storeys: validation, then models/roof.json, storeys.json
-python tools/property/describer_surface.py train    ground: validation, then models/surface.bin, surface.json
+python tools/property/describer_models.py dump|train   roof.json
+python tools/lots/fetch.py buildings,vectors            Overture tiles (areas.txt)
+python tools/lots/harness.py                            the crate's own features for every area
+python tools/lots/roles.py, storeys.py                  training and validation; roles_check.py against registers
 ```
 
-The JSON trees are checked against scikit-learn on export (identical). The Rust U-Net agrees with PyTorch on 99.99 %
-of cells. How the models score is in [docs/evaluation.md](docs/evaluation.md).
+The JSON trees are checked against scikit-learn on export (identical). How the models score is in
+[docs/evaluation.md](docs/evaluation.md).
 
 ## Module map
 
 | file | role |
 |---|---|
 | `lib.rs`, `main.rs` | `Sources`, `observe`, `describe*`, data folders, attribution; the CLI |
-| `gather.rs` | fetch every source, one `Note` per source |
+| `gather.rs` | plan and fetch every source, one `Note` per source |
 | `scene.rs`, `export.rs` | the working scene with `Source` tags and door finding; scene -> `area::Area` |
 | `build.rs`, `osm.rs`, `osmxml.rs`, `fetch.rs` | projection and OSM import; Overpass JSON parsing, the OSM API fallback, the cached Overpass fetch |
 | `net.rs`, `json.rs`, `crs.rs`, `borders.rs`, `region.rs` | curl helpers and disk cache, JSON parser, national grids, country outlines, region codes |
@@ -315,10 +342,13 @@ of cells. How the models score is in [docs/evaluation.md](docs/evaluation.md).
 | `aerial.rs`, `imagery.rs`, `ortho.rs` | NAIP, national orthophotos, MassGIS 15 cm mosaics |
 | `lidar.rs`, `ign_lidar.rs`, `elevation.rs` | 3DEP fetch, compact cloud, grids, roofs, trees, fences; IGN LiDAR HD; DSM/DTM rasters as clouds |
 | `detect.rs`, `detect_fine.rs`, `real.rs` | photo classes and yard objects; 15 cm detectors and merge; parcels, photo and cloud applied to the scene |
-| `roof_homes.rs`, `lots.rs`, `porches.rs`, `streets.rs`, `sides.rs` | survey roofs, estimated lots, porches, street widths, lot sides |
-| `brands.rs`, `atp.rs`, `city_points.rs` | businesses and their matching, AllThePlaces, city fixtures |
+| `roof_homes.rs`, `porches.rs`, `streets.rs`, `sides.rs` | survey roofs, porches, street cross-sections, lot sides |
+| `lots.rs`, `models.rs`, `roles.rs` | estimated lots, roof and storeys models, building roles |
+| `found.rs`, `layers.rs`, `reconcile.rs` | what a source found, OSM's furniture and details, the layer table, reconciliation |
+| `cover.rs`, `curbs.rs`, `align.rs`, `regional.rs` | cover rasters; street widths from kerbs, surfaces and cover; OSM onto a register; Saxony, Wales, Scotland, AHN5, EA canopy |
+| `brands.rs`, `atp.rs` | businesses and their matching, AllThePlaces |
 | `nsi.rs`, `brand_colour.rs` | brands for unbranded businesses (Name Suggestion Index, Wikidata chains), brand colours from logos |
-| `presets.rs`, `geocode.rs`, `tiles.rs` | named places, Nominatim, menu map tiles |
+| `presets.rs`, `geocode.rs`, `tiles.rs` | named places, address search, menu map tiles |
 
 ## Conventions
 
@@ -330,8 +360,9 @@ of cells. How the models score is in [docs/evaluation.md](docs/evaluation.md).
   (`BTreeMap`, no `HashMap`).
 - **Caching**: every download goes through `net::cached` or a source's own cache file and is never fetched twice.
   ATP's run id and Overture's release are cached for a day.
-- **HTTP**: the system `curl` (`net.rs`), User-Agent `urban-life-mapgen/0.1`, retries with growing waits. Only
+- **HTTP**: the system `curl` (`net.rs`), User-Agent `urban-life-mapgen/0.1`, one at a time and one a second per host, `Retry-After` honoured, no retry on
+  a 4xx. Only
   coordinates and boxes are sent.
 - **Dependencies**: pure Rust and few: `jpeg-decoder`, `jpeg-encoder`, `laz`, `miniz_oxide`, `tiff`, and `area`. No
-  HTTP stack, no Parquet or Arrow, no ML runtime (the roof model is evaluated in plain Rust).
+  HTTP stack, no Parquet or Arrow, no ML runtime (the models run in plain Rust).
 - **Attribution**: `lib.rs::attribution` builds `place.attribution` from the sources used.

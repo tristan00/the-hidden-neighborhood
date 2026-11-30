@@ -432,7 +432,7 @@ def raid_a_larder(api):
     api.stage(f"map {squad['id']} {den['id']}")
     until_asleep(api)
     task = post(api, "food", den["pos"])
-    assert "inside household" in task["text"], f"posting at a mapped home with a way in made no indoor task: {task}"
+    assert "kitchen" in task["text"], f"posting at a mapped home with a way in made no indoor task: {task}"
     home(api)
     api.do(f"task {task['id']}")
     floor = [s for s in den["stashes"] if s["kind"] in ("pantry", "petfood", "kitchenbin")]
@@ -904,11 +904,9 @@ def territory_map(api):
     assert mine and mine[0][2] == squad["id"], f"a squad does not hold the cell its headquarters stands in: {mine}"
     assert len({c[2] for c in t["cells"]}) >= 2, "only one squad has any influence"
     here = api.observe()
-    assert here["territory_here"]["squad"] == squad["id"] and here["time"]["frozen"], "at headquarters you are on your own ground and time is frozen"
-    api.act("go 1 0 walk")
-    api.step(2)
-    assert api.attached or not api.observe()["time"]["frozen"], "time should run while you move"
-    return f"{len(t['cells'])} cells held by {len({c[2] for c in t['cells']})} squads; time freezes at headquarters"
+    assert here["territory_here"]["squad"] == squad["id"], "at headquarters you are on your own ground"
+    assert api.attached or not here["time"]["frozen"], "time runs unless a shelter menu is open"
+    return f"{len(t['cells'])} cells held by {len({c[2] for c in t['cells']})} squads"
 
 
 def delegate_an_operation(api):
@@ -1024,9 +1022,9 @@ def full_progression(api, max_ticks=600_000):
                 spots = [s for s in dbg["targets"] if s["kind"] == t["target"]]
                 if spots and tried("post_op {} {} {}".format(t["id"], *[round(v * 10) for v in nearest(spots, hq)["pos"]])):
                     return
-        open_tasks = [t for t in view["tasks"] if not t["taken_by"] and plan["skip"].get(t["id"], 0) <= tick and t["action"] != "recruit" and "inside household" not in t["text"] and "kitchen" not in t["text"]]
+        open_tasks = [t for t in view["tasks"] if not t["taken_by"] and plan["skip"].get(t["id"], 0) <= tick and t["action"] != "recruit" and "Survey house" not in t["text"] and "kitchen" not in t["text"]]
         if open_tasks:
-            first = min(open_tasks, key=lambda t: (t["action"] == "sabotage" or "household" in t["text"], dist(t["place"], hq)))
+            first = min(open_tasks, key=lambda t: (t["action"] == "sabotage" or "house " in t["text"], dist(t["place"], hq)))
             if tried(f"task {first['id']}"):
                 plan.update(task=first["id"], since=tick, blocked=False)
             return
@@ -1044,7 +1042,7 @@ def full_progression(api, max_ticks=600_000):
             elif not cargo and go(task["place"], 2) and not tried("collect"):
                 plan["blocked"] = True
         elif action == "stay":
-            watch = "Watch household" in task["text"]
+            watch = "Watch house" in task["text"]
             go(toward(task["place"], hq, 15) if watch else task["place"], 3 if watch else 2.5)
         elif action == "sabotage":
             if go(toward(task["place"], hq, 10), 3):

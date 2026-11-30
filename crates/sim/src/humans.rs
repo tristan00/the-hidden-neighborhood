@@ -353,11 +353,14 @@ impl Default for TownPlan {
     }
 }
 
+const SEATED_SHARE: f32 = 0.75;
+const CAR_ROOM_M: f32 = 0.15;
+
 pub fn person_traits(r: &Resident) -> Traits {
     let child = r.age < 13;
     Traits {
         length_cm: if child { 30.0 } else { 40.0 },
-        mass_kg: if child { 30.0 } else { 75.0 },
+        mass_kg: crate::motion::shape::PERSON_KG_M3 * r.height_m.powi(3),
         girth_mult: 1.0,
         lean: 1.0,
         vigor: 1.0,
@@ -390,6 +393,41 @@ pub fn pet_traits(p: &Pet0) -> Traits {
 pub type Pet0 = plan::PetPlan;
 
 impl HumansState {
+    pub fn stand_in(&self, movers: &mut crate::world::Movers, bodies: &BTreeMap<EntityId, Body>, map: &MapData) {
+        let car = |i: usize, out: &mut Vec<crate::map::Solid>| {
+            let (c, p) = (&self.cars[i], &self.plan.cars[i]);
+            crate::map::car_solids(map, crate::map::Owner::Car(i as u32), c.pos, c.heading, (p.length_m, p.width_m), p.look, out);
+        };
+        let mut h = Hasher::new();
+        for t in &self.things {
+            h.write_u8(t.knocked as u8);
+        }
+        for c in &self.cars {
+            h.write_u8(c.away as u8 | (c.speed > 0.0) as u8 * 2);
+            if c.speed <= 0.0 {
+                h.write_f32(c.pos.x);
+                h.write_f32(c.pos.y);
+            }
+        }
+        movers.set_fixed(h.finish(), || {
+            let mut out = Vec::new();
+            for (i, t) in self.plan.things.iter().enumerate() {
+                crate::map::thing_solids(i as u32, t, map.thing_base(t), self.things[i].knocked, &mut out);
+            }
+            (0..self.cars.len()).filter(|i| !self.cars[*i].away && self.cars[*i].speed <= 0.0).for_each(|i| car(i, &mut out));
+            out
+        });
+        let mut moving = Vec::new();
+        (0..self.cars.len()).filter(|i| !self.cars[*i].away && self.cars[*i].speed > 0.0).for_each(|i| car(i, &mut moving));
+        movers.set_moving(moving);
+        movers.seated = self.humans.iter().filter(|p| matches!(p.life.posture, Posture::Sitting { .. })).filter_map(|p| {
+            let (r, b) = (&self.plan.residents[p.resident as usize], bodies.get(&p.id)?);
+            let shape = crate::motion::Shape::of("human", &person_traits(r));
+            let fit = crate::motion::shape::Fit { height: SEATED_SHARE * r.height_m, ..shape.stretched(1.0) };
+            Some(crate::motion::Other { id: p.id.0, at: crate::motion::Vec3::at(b.pos, b.z), heading: 0.0, fit })
+        }).collect();
+    }
+
     pub fn populate(map: &MapData, plan: TownPlan, shared: &mut Shared) -> HumansState {
         let mut st = HumansState { plan, ..Default::default() };
         let plan = &st.plan;
@@ -425,7 +463,8 @@ impl HumansState {
             let who = Individual { name: r.name.clone(), species: "human".into(), age: if r.age < 13 { AgeStage::Juvenile } else { AgeStage::Adult }, bcs: 5, seed: i as u64, size: Some(1.0) };
             let traits = person_traits(r);
             shared.bodies.insert(id, Body { z: run::standing_height(map, r.start_pos, r.start_inside), ..Body::at(r.start_pos, run::norm(r.start_facing)) });
-            if let Some(mut d) = body_near(&world, &who, &traits, r.start_pos).or_else(|| Driver::with_traits(world.clone(), who.clone(), traits.clone(), map.spawn).ok()) {
+            let body = |at| Driver::with_traits(world.clone(), who.clone(), traits.clone(), at);
+            if let Ok(mut d) = body(r.start_pos).or_else(|_| body(map.spawn)) {
                 d.quiet = true;
                 shared.movers.drivers.insert(id, d);
             }
@@ -441,7 +480,8 @@ impl HumansState {
             let who = Individual { name: p.name.clone(), species: p.kind.name().into(), age: AgeStage::Adult, bcs: 5, seed: 1000 + i as u64, size: Some(1.0) };
             let traits = pet_traits(p);
             shared.bodies.insert(id, Body { z: run::standing_height(map, p.start_pos, p.start_inside), ..Body::at(p.start_pos, run::norm(p.start_facing)) });
-            if let Some(mut d) = body_near(&world, &who, &traits, p.start_pos).or_else(|| Driver::with_traits(world.clone(), who.clone(), traits.clone(), map.spawn).ok()) {
+            let body = |at| Driver::with_traits(world.clone(), who.clone(), traits.clone(), at);
+            if let Ok(mut d) = body(p.start_pos).or_else(|_| body(map.spawn)) {
                 d.quiet = true;
                 shared.movers.drivers.insert(id, d);
             }
@@ -453,6 +493,21 @@ impl HumansState {
             st.pets.push(Pet { id, pet: i as u32, household: p.household as usize, kind: p.kind, presence, mind: Mind::default(), life });
         }
         let plan = &st.plan;
+        let mut grid = plan.grid.clone();
+        let parked = plan.cars.iter().filter(|c| !matches!(c.parking, Parking::Garage { .. }));
+        for (c, form) in parked.map(|c| (c.parking.pos(), crate::map::Form::Rect { c: c.parking.pos(), u: run::norm(c.parking.heading()), half: Vec2::new(c.length_m * 0.5 + CAR_ROOM_M, c.width_m * 0.5 + CAR_ROOM_M) })) {
+            let reach = (4.0 / CELL_M) as i64;
+            let Some(mid) = grid.cell_of(c) else { continue };
+            for (x, y) in (-reach..=reach).flat_map(|dy| (-reach..=reach).map(move |dx| (mid.0 as i64 + dx, mid.1 as i64 + dy))) {
+                let inside = x >= 0 && y >= 0 && x < grid.w as i64 && y < grid.h as i64;
+                if inside && form.covers(grid.centre((x as u32, y as u32))) {
+                    grid.set_blocked((x as u32, y as u32), true);
+                }
+            }
+        }
+        if !plan.cars.is_empty() {
+            grid.rebuild_components();
+        }
         st.cars = plan.cars.iter().map(|c| CarState { pos: c.parking.pos(), heading: run::norm(c.parking.heading()), speed: 0.0, away: false, driver: None, seg: 0 }).collect();
         for (i, r) in plan.residents.iter().enumerate() {
             match r.start_posture {
@@ -488,6 +543,7 @@ impl HumansState {
                 },
             })
             .collect();
+        st.plan.grid = grid;
         st
     }
 
@@ -716,20 +772,4 @@ impl StateHash for HumansState {
         h.write_u64(self.events.len() as u64);
         defence::hash_into(self, h);
     }
-}
-
-fn body_near(world: &std::sync::Arc<crate::motion::World3D>, who: &Individual, traits: &Traits, at: Vec2) -> Option<Driver> {
-    if let Ok(d) = Driver::with_traits(world.clone(), who.clone(), traits.clone(), at) {
-        return Some(d);
-    }
-    for r in [0.5_f32, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0] {
-        for k in 0..12 {
-            let a = k as f32 * std::f32::consts::TAU / 12.0;
-            let q = Vec2::new(at.x + r * a.cos(), at.y + r * a.sin());
-            if let Ok(d) = Driver::with_traits(world.clone(), who.clone(), traits.clone(), q) {
-                return Some(d);
-            }
-        }
-    }
-    None
 }

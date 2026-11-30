@@ -35,8 +35,7 @@ pub struct LotHints {
     pub parking: bool,
 }
 
-fn pick_size(c: &Census, s: &mut Stream) -> usize {
-    let r = s.next();
+fn pick_size(c: &Census, r: f32, s: &mut Stream) -> usize {
     let mut acc = 0.0;
     for (i, w) in c.size.iter().enumerate() {
         acc += w;
@@ -96,8 +95,8 @@ pub fn tendencies(age: u8, role: Role, garden: f32, s: &mut Stream) -> Tendencie
     Tendencies { watchful, territorial, curious, gardener, tidy, chronotype_min }
 }
 
-pub fn draw(c: &Census, kind: HomeKind, hints: LotHints, force_senior: bool, garden: f32, s: &mut Stream) -> Makeup {
-    let n = pick_size(c, s);
+pub fn draw(c: &Census, kind: HomeKind, hints: LotHints, force_senior: bool, garden: f32, place: f32, s: &mut Stream) -> Makeup {
+    let n = pick_size(c, place, s);
     let i = n.min(5) - 1;
     let senior = force_senior || s.next() < senior_odds(c)[i];
     let kids_p = if hints.play { 0.9f32.max(child_odds(c)[i]) } else { child_odds(c)[i] };

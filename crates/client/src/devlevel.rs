@@ -8,15 +8,14 @@ use mechanics::calls::{CallKind, Errand};
 use sim::humans::{PeopleEvent, Reaction};
 use sim::map::{MapData, Vec2};
 use sim::species::Species;
-use sim::{EntityId, Gait, SimConfig};
-use mechanics::game::{Game, GameSpec};
+use sim::{EntityId, Gait, SimConfig, Stride, AXIS_MAX, MOTION_SUBSTEPS as SUB};
+use mechanics::game::{Game, GameSpec, Nav};
 use mechanics::{Command, Play};
 
 use crate::drive::{Driver, Input, TICK};
 use crate::Settings;
 use script::DevScript;
 
-const SUB: u32 = 3;
 const SPECIES: &str = "grey_squirrel";
 
 #[derive(Clone, Debug)]
@@ -35,10 +34,10 @@ pub struct DevWorld {
     pub script: Option<DevScript>,
     pub pending: Vec<Command>,
     pub playing: bool,
-    pub waiting: bool,
+    pub resting: bool,
     sub: u32,
-    held: Input,
-    jumped: bool,
+    strides: [Stride; SUB as usize],
+    led: Option<Input>,
     pub clock: f32,
     pub log: Vec<String>,
     fresh: usize,
@@ -51,11 +50,8 @@ fn dist(a: Vec2, b: Vec2) -> f32 {
     (a.x - b.x).hypot(a.y - b.y)
 }
 
-pub fn move_of(i: &Input) -> Option<Command> {
+pub fn stride_of(i: &Input) -> Stride {
     let m = i.dir.x.hypot(i.dir.y);
-    if m < 1e-3 {
-        return None;
-    }
     let gait = if i.sneak {
         Gait::Sneak
     } else if i.run {
@@ -63,13 +59,17 @@ pub fn move_of(i: &Input) -> Option<Command> {
     } else {
         Gait::Walk
     };
-    let k = 1000.0 / m.max(1.0);
-    Some(Command::Move { x: (i.dir.x * k).round().clamp(-1000.0, 1000.0) as i16, y: (i.dir.y * k).round().clamp(-1000.0, 1000.0) as i16, gait })
+    let k = AXIS_MAX as f32 / m.max(1.0);
+    Stride { x: (i.dir.x * k).round() as i16, y: (i.dir.y * k).round() as i16, gait, jump: i.jump, hold: !i.cut }
+}
+
+pub fn not_playing(w: Option<bevy::prelude::Res<DevWorld>>) -> bool {
+    !w.is_some_and(|w| w.playing)
 }
 
 impl DevWorld {
     pub fn new(game: Game, stage: Option<Stage>, mate: Option<EntityId>, script: Option<DevScript>) -> DevWorld {
-        DevWorld { game, stage, mate, script, pending: Vec::new(), playing: false, waiting: false, sub: 0, held: Input::default(), jumped: false, clock: 0.0, log: Vec::new(), fresh: 0, seen_events: 0, seen_journal: 0, show_sight: false }
+        DevWorld { game, stage, mate, script, pending: Vec::new(), playing: false, resting: false, sub: 0, strides: [Stride::going(0, 0, Gait::Walk); SUB as usize], led: None, clock: 0.0, log: Vec::new(), fresh: 0, seen_events: 0, seen_journal: 0, show_sight: false }
     }
 
     pub fn sim(&self) -> &Play {
@@ -88,38 +88,49 @@ impl DevWorld {
         self.sim().world().shared.bodies.get(&id).map_or(Vec2::new(0.0, 0.0), |b| b.pos)
     }
 
-    pub fn tick(&mut self, d: &mut Driver, typed: Input) {
+    pub fn tick(&mut self, d: &mut Driver, typed: Input) -> (u32, u32) {
         self.clock += TICK;
-        self.held = typed;
-        self.jumped |= typed.jump;
-        self.sub += 1;
-        if self.sub < SUB {
-            return;
-        }
-        self.sub = 0;
-        let idle = move_of(&typed).is_none() && !self.jumped && self.pending.is_empty() && !self.waiting;
-        if self.playing && (self.game.paused || (idle && self.game.frozen())) {
-            return;
-        }
-        self.step_sim();
-        d.0 = self.player_driver().clone();
-    }
-
-    pub fn step_sim(&mut self) {
-        let mut input = Input { jump: std::mem::take(&mut self.jumped), ..self.held };
-        if let (Some(s), Some(stage), Some(mate)) = (self.script.as_mut(), &self.stage, self.mate) {
-            if !s.finished() {
+        let (k, sub) = (self.sub, self.sub as usize);
+        if k == 0 {
+            if let (Some(s), Some(stage), Some(mate)) = (self.script.as_mut().filter(|s| !s.finished()), &self.stage, self.mate) {
                 let (i, cmds) = s.step(self.game.play(), stage, mate, TICK * SUB as f32);
-                input = i;
+                self.led = Some(i);
                 self.pending.extend(cmds);
             }
         }
-        let mut cmds = std::mem::take(&mut self.pending);
-        if let Some(m) = move_of(&input) {
-            cmds.push(m);
+        let typed = self.led.map_or(typed, |i| Input { jump: i.jump && k == 0, ..i });
+        self.strides[sub] = stride_of(&typed);
+        self.sub = (k + 1) % SUB;
+        if self.playing && (self.resting || self.game.frozen()) {
+            return (0, 0);
         }
-        if input.jump {
-            cmds.push(Command::Jump);
+        if self.game.is_active() {
+            let own = self.game.play().stride(self.strides[sub]);
+            let run = d.gait == Gait::Run;
+            let k = 1.0 / d.traits().gait_ms(run, d.gait == Gait::Sneak).max(0.1);
+            let along = Input { dir: Vec2::new(d.vel.x * k, d.vel.y * k), run, sneak: d.gait == Gait::Sneak, ..Input::default() };
+            d.tick(if self.going() && !self.strides[sub].moves() { along } else { own }, TICK);
+        }
+        if self.sub != 0 {
+            return (1, 0);
+        }
+        self.step_sim();
+        d.0 = self.player_driver().clone();
+        (1, SUB)
+    }
+
+    fn going(&self) -> bool {
+        self.game.nav() == Nav::Moving
+    }
+
+    pub fn step_sim(&mut self) {
+        self.led = None;
+        let mut cmds = std::mem::take(&mut self.pending);
+        let strides = self.strides;
+        let me = self.player_driver();
+        let afoot = me.body.on_ground() && me.windup.is_none() || self.going();
+        if !afoot || strides.iter().any(|s| s.moves() || s.jump) {
+            cmds.push(Command::Steer { strides });
         }
         let mut now = Vec::new();
         for c in cmds {

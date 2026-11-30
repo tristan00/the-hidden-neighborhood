@@ -14,6 +14,11 @@ use super::{dist, Alert, EatJob, HumansState, JobKind, Life, Mind, Posture, Pres
 pub const NOTICE: f32 = 0.35;
 pub const SPOT: f32 = 1.0;
 pub const CATCH_M: f32 = 0.75;
+const CATCH_GAP_M: f32 = 0.2;
+const ROAD_LOOK_M: f32 = 14.0;
+const ROAD_STOP_M: f32 = 0.6;
+const ROAD_WAIT_S: f32 = 6.0;
+const ROAD_CREEP_MS: f32 = 0.4;
 pub const REACH_Z_M: f32 = 1.4;
 pub const EAT_NOISE_M: f32 = 1.0;
 pub const NIBBLE_NOISE_M: f32 = 0.7;
@@ -978,7 +983,8 @@ fn react(st: &mut HumansState, shared: &mut Shared, map: &MapData, w: Who, anima
                 }
             }
             let reach = k.rx.reach_z_m;
-            let caught = tgt.is_some_and(|a| dist(a.pos, me) <= CATCH_M && a.z <= reach.min(1.0));
+            let near = |a: &Animal| dist(a.pos, me) <= CATCH_M || shared.movers.gap(k.id, a.id).is_some_and(|g| g <= CATCH_GAP_M);
+            let caught = tgt.is_some_and(|a| near(&a) && a.z <= reach.min(1.0));
             let lost = (tick - last_seen) as f32 * DT > k.rx.chase_lost_s;
             let too_long = (tick - began) as f32 * DT > k.rx.chase_max_s;
             let too_far = dist(me, origin) > k.rx.chase_max_m;
@@ -1262,6 +1268,11 @@ fn routine(st: &mut HumansState, shared: &mut Shared, map: &MapData, w: Who) {
         ActKind::Drive { car, ref route, end } => {
             let first = life(st, w).act_t == 0.0;
             life_mut(st, w).act_t += DT;
+            let (half, long) = { let p = &st.plan.cars[car as usize]; (p.width_m * 0.5, p.length_m * 0.5) };
+            let c = &st.cars[car as usize];
+            let room = if c.away { None } else { shared.movers.in_road(c.pos, c.heading, half, long + ROAD_LOOK_M).map(|s| (s - long - ROAD_STOP_M).max(0.0)) };
+            let waited = life(st, w).stuck_s;
+            life_mut(st, w).stuck_s = if room.is_some_and(|r| r < 0.3) { waited + DT } else { 0.0 };
             let c = &mut st.cars[car as usize];
             c.away = false;
             if first {
@@ -1274,6 +1285,7 @@ fn routine(st: &mut HumansState, shared: &mut Shared, map: &MapData, w: Who) {
                 let v_cap = tgt.v_max.max(1.0);
                 let stop_v = (2.0 * 2.5 * d).sqrt().max(1.0);
                 let want = if c.seg + 1 == route.len() { v_cap.min(stop_v) } else { v_cap.min(route[c.seg + 1].v_max.max(1.0).max(stop_v.min(v_cap))) };
+                let want = room.map_or(want, |r| want.min(if waited > ROAD_WAIT_S { ROAD_CREEP_MS } else { (2.0 * 2.5 * r).sqrt() }));
                 c.speed = if c.speed < want { (c.speed + 2.5 * DT).min(want) } else { (c.speed - 4.0 * DT).max(want) };
                 let mut step = c.speed * DT;
                 while step > 0.0 && c.seg < route.len() {
@@ -1460,7 +1472,7 @@ mod tests {
     #[test]
     fn blocked_person_replans_without_teleporting_and_keeps_world_height() {
         let start = Vec2::new(5.0, 10.0);
-        let map = MapData { width: 20.0, height: 20.0, spawn: start, terrain: Some(area::Terrain { origin: area::Vec2::new(0.0, 0.0), spacing_m: 20.0, width: 2, height: 2, elevations_m: vec![Some(110.0); 4], reference_m: 100.0 }), ..Default::default() };
+        let map = MapData { width: 20.0, height: 20.0, spawn: Vec2::new(2.0, 3.0), terrain: Some(area::Terrain { origin: area::Vec2::new(0.0, 0.0), spacing_m: 20.0, width: 2, height: 2, elevations_m: vec![Some(110.0); 4], reference_m: 100.0 }), ..Default::default() };
         let mut world = crate::World::new(1, crate::species::Species::Raccoon, &map, crate::clock::Clock::starting_at_hour(12)).unwrap();
         let mut grid = WalkGrid::open(20.0, 20.0);
         for y in 0..grid.h { grid.set_blocked((20, y), true); }

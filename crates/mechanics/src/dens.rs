@@ -120,6 +120,7 @@ pub struct Den {
     pub site: SiteKey,
     pub shelter: Shelter,
     pub pos: Vec2,
+    pub mouth: Vec2,
     pub household: Option<usize>,
     pub state: DenState,
     pub claimed_day: u32,
@@ -178,6 +179,16 @@ fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     dist(p, Vec2::new(a.x + dx * t, a.y + dy * t))
 }
 
+fn edge_point(p: Vec2, poly: &[Vec2]) -> Vec2 {
+    let on = |i: usize| {
+        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
+        Vec2::new(a.x + dx * t, a.y + dy * t)
+    };
+    (0..poly.len()).map(on).min_by(|a, b| dist(*a, p).total_cmp(&dist(*b, p))).unwrap_or(p)
+}
+
 fn edge_distance(p: Vec2, poly: &[Vec2]) -> f32 {
     (0..poly.len()).map(|i| seg_dist(p, poly[i], poly[(i + 1) % poly.len()])).fold(f32::MAX, f32::min)
 }
@@ -201,8 +212,8 @@ pub fn candidates_area(kind: AreaKind) -> &'static [Shelter] {
     match kind {
         AreaKind::Yard => &[Shelter::Hedge, Shelter::Compost],
         AreaKind::Park | AreaKind::Field | AreaKind::Wood => &[Shelter::Burrow, Shelter::Hedge],
-        AreaKind::Paved => &[],
-        AreaKind::Water => &[],
+        AreaKind::Planting => &[Shelter::Hedge],
+        _ => &[],
     }
 }
 
@@ -267,6 +278,7 @@ impl DensState {
         humans: &HumansState,
         rules: &Rules,
         site: Site,
+        mouth: Vec2,
     ) -> Result<u32, SimError> {
         if !rules.shelters.contains(&site.shelter) {
             return Err(SimError::InvalidCommand(format!(
@@ -277,18 +289,18 @@ impl DensState {
         }
         let idx = site.key.index as usize;
         let missing = |what: &str| SimError::InvalidCommand(format!("no {what} {idx}"));
-        let (pos, cands): (Vec2, &[Shelter]) = match site.key.kind {
+        let (pos, mouth, cands): (Vec2, Vec2, &[Shelter]) = match site.key.kind {
             SiteKind::Building => {
                 let b = map.buildings.get(idx).ok_or_else(|| missing("building"))?;
-                (centroid(&b.footprint), candidates_building(b.kind))
+                (centroid(&b.footprint), edge_point(mouth, &b.footprint), candidates_building(b.kind))
             }
             SiteKind::Prop => {
                 let p = map.props.get(idx).ok_or_else(|| missing("prop"))?;
-                (p.pos, candidates_prop(p.kind))
+                (p.pos, p.pos, candidates_prop(p.kind))
             }
             SiteKind::Area => {
                 let a = map.areas.get(idx).ok_or_else(|| missing("area"))?;
-                (centroid(&a.polygon), candidates_area(a.kind))
+                (centroid(&a.polygon), edge_point(mouth, &a.polygon), candidates_area(a.kind))
             }
         };
         if !cands.contains(&site.shelter) {
@@ -305,6 +317,7 @@ impl DensState {
             site: site.key,
             shelter: site.shelter,
             pos,
+            mouth,
             household,
             state: DenState::Owned,
             claimed_day: day,
@@ -320,7 +333,7 @@ impl DensState {
         Ok(id)
     }
 
-    pub fn adopt_vacant(&mut self, journal: &mut Vec<Event>, tick: u64, day: u32, building: usize, pos: Vec2) -> u32 {
+    pub fn adopt_vacant(&mut self, journal: &mut Vec<Event>, tick: u64, day: u32, building: usize, pos: Vec2, mouth: Vec2) -> u32 {
         let key = SiteKey { kind: SiteKind::Building, index: building as u32 };
         if let Some(d) = self.dens.iter_mut().find(|d| d.site == key) {
             d.state = DenState::Owned;
@@ -339,6 +352,7 @@ impl DensState {
             site: key,
             shelter: Shelter::Attic,
             pos,
+            mouth,
             household: None,
             state: DenState::Owned,
             claimed_day: day,
@@ -387,6 +401,8 @@ impl StateHash for DensState {
             h.write_u8(d.shelter as u8);
             h.write_f32(d.pos.x);
             h.write_f32(d.pos.y);
+            h.write_f32(d.mouth.x);
+            h.write_f32(d.mouth.y);
             h.write_u64(d.household.map_or(u64::MAX, |x| x as u64));
             h.write_u8(d.state as u8);
             h.write_u32(d.claimed_day);
@@ -453,7 +469,7 @@ pub fn step_dens(
                     state.claim_progress = None;
                     let day = shared.clock.day;
                     state
-                        .claim(shared.journal, tick, day, map, humans, rules, s)
+                        .claim(shared.journal, tick, day, map, humans, rules, s, player_pos)
                         .expect("a candidate site can be claimed");
                     if slept {
                         state.dens.last_mut().expect("just claimed").used_today = true;

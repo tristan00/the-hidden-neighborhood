@@ -152,7 +152,7 @@ pub fn surface_noise(map: &crate::map::MapData, p: Vec2) -> f32 {
     use crate::map::SurfaceKind as S;
     match map.surface_at(p).kind {
         S::Ground => 0.7,
-        S::Pavement | S::Road | S::Path | S::Kerb | S::Step | S::Rail => 1.0,
+        S::Pavement | S::Road | S::Path | S::Step | S::Rail => 1.0,
         S::Deck => 1.5,
         S::FenceTop => 0.8,
         S::Roof => 1.7,

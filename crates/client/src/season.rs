@@ -25,6 +25,12 @@ pub struct Season {
     pub cloud: f32,
 }
 
+impl Season {
+    pub fn wet(&self) -> f32 {
+        smooth(0.86, 0.98, self.cloud) * (1.0 - self.snow)
+    }
+}
+
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -78,7 +84,8 @@ fn at(c: &Climate, day: f32, snow: Option<f32>, cloud: Option<f32>) -> Season {
     let temp = |d: f32| c.mean - c.swing * phase(d).cos();
     let (t, lagged, warming) = (temp(day), temp(day - 14.0), phase(day).sin() > 0.0);
     let leaves = if warming { smooth(6.5, 12.0, lagged) } else { smooth(5.5, 11.0, lagged) };
-    let autumn = if warming { 0.0 } else { smooth(16.0, 10.0, t) };
+    let late = day.rem_euclid(365.0);
+    let autumn = if warming { 0.0 } else { smooth(16.0, 10.0, t) * if late < 30.0 { 1.0 } else { smooth(240.0, 280.0, late) } };
     let cold = smooth(6.0, 1.0, c.mean - c.swing) * smooth(7.5, 11.5, c.swing);
     let wobble = (sim::map::vary(c.lat * 10.0, c.lon * 10.0, day as u32) % 1000) as f32 / 1000.0 - 0.5;
     let summer = smooth(8.0, 16.0, t);
@@ -104,7 +111,7 @@ mod tests {
         let sf = climate(37.8, -122.4, "na_west", 0.0);
         assert!(at(&charleston, 287.0, None, None).autumn < 0.05 && at(&charleston, 287.0, None, None).leaves > 0.95);
         assert!(at(&queens, 362.0, None, None).leaves < 0.05 && at(&queens, 362.0, None, None).dormant > 0.6);
-        assert!(at(&queens, 305.0, None, None).autumn > 0.5);
+        assert!(at(&queens, 305.0, None, None).autumn > 0.5 && at(&climate(56.0, -4.0, "uk_ireland", 0.0), 220.0, None, None).autumn == 0.0);
         assert!(at(&london, 45.0, None, None).dormant < 0.3 && at(&london, 180.0, None, None).leaves > 0.95);
         assert!(at(&sf, 182.0, None, None).dry > 0.5 && at(&london, 182.0, None, None).dry == 0.0);
         assert!(at(&climate(-33.9, 151.2, "au_east", 0.0), 10.0, None, None).leaves > 0.95);

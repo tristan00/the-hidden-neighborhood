@@ -1,7 +1,7 @@
 
 use crate::core::hash::Hasher;
 use crate::core::SimError;
-pub use area::{BarrierBase, BarrierForm, FootAccess, LeafCycle, LeafType, ParkingKind, RoofFace, Sides, StreetSurface, TreeGenus};
+pub use area::{BarrierBase, BarrierForm, CrossingMarkings, FixtureKind, FootAccess, LeafCycle, LeafType, ParkingKind, RoofFace, Sides, StreetClass, StreetSurface, TreeGenus};
 mod terrain;
 
 mod interior;
@@ -13,11 +13,23 @@ mod stores;
 pub use stores::{Hours, Store, StoreCategory};
 mod roofs;
 pub use roofs::{bbox, derive_roof_links, nearest_on_boundary, MAX_ROOF_DZ_M, MAX_ROOF_GAP_M};
+mod car;
+pub use car::{car_pick, car_pose, car_solids, car_stir, smax, car_sized, CarForm, BED_M, CAR_FORMS};
+mod fixture_solids;
+pub use fixture_solids::{cabinet_size, gym_kind, model_key};
+mod fronts;
+pub use fronts::{dense_core, era, front_of, porch_floors, porch_steps, shop_slots, style, Era, Front, ShopSlot, Style, BAY, PORCH_DEEP, PORCH_FLOOR};
+mod ground;
+pub use ground::{Cover, Ground, BANK_M, GRASS_TOP, KERB_M};
+mod play_solids;
+mod roof_pieces;
+pub use roof_pieces::{roof_pieces, PieceKind, RoofPiece};
+mod solids;
+pub use solids::{car_front, centroid, poly_gap, seg_gap, thing_solids, tree_stem, trunk_flare, Form, Gap, Owner, Solid, FENCE_CAP, GATE_SWING, hedge_half, HEDGE_REACH, PIER, COPING, NEVER, PARAPET_OUT, PARAPET_RISE, POOL_APRON, POOL_RIM, PORCH_HEAD, low_signs, porch_turned, retaining, sign_plates, yard_axes, SignPlate};
 mod surface;
 pub use surface::{
-    dist_to_way, door_of, is_rectangle, kerb_runs, longest_edge_dir, yard_is_surface, outset, pitched_roof, prop_yaw, roof_height, signed_area, surface_height, vary, Door,
-    PitchedRoof, RoofForm, Surface, SurfaceKind, WayKind, ASPHALT_TOP, DECK_SIZE, DECK_TOP, FENCE_TOP_HALF_WIDTH, GRASS_TOP, KERB_HALF_WIDTH,
-    KERB_TOP, PATH_EDGE_EXTRA, PATH_EDGE_TOP, PATH_TOP, PAVEMENT_EXTRA, PAVEMENT_TOP, RAIL_MIN_WIDTH, RAIL_TOP, ROOF_EAVE_DROP,
+    dist_to_way, door_of, is_rectangle, longest_edge_dir, outset, pitched_roof, prop_yaw, roof_height, signed_area, surface_height, vary, Door,
+    PitchedRoof, RoofForm, Surface, SurfaceKind, WayKind, SOLID_REACH_M, DECK_SIZE, DECK_TOP, FENCE_TOP_HALF_WIDTH, RAIL_MIN_WIDTH, ROOF_EAVE_DROP,
     ROOF_OVERHANG, STEP_HALF_ALONG, STEP_HALF_OUT, STEP_OUT, STEP_TOP,
 };
 
@@ -64,6 +76,10 @@ pub struct Building {
     pub storeys: f32,
     pub entrance: Option<u32>,
     pub year: Option<u16>,
+    pub purpose: Option<String>,
+    pub units: u16,
+    pub frame: Option<area::Frame>,
+    pub solar: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,14 +102,13 @@ pub struct Roof {
     pub rise_m: f32,
     pub ridge_dir: Vec2,
     pub source: Source,
-    pub clay_tile: bool,
-    pub metal: bool,
+    pub material: Option<area::RoofMaterial>,
     pub colour: Option<[u8; 3]>,
 }
 
 impl Default for Roof {
     fn default() -> Roof {
-        Roof { shape: RoofShape::Auto, rise_m: 0.0, ridge_dir: Vec2::new(0.0, 0.0), source: Source::Generated, clay_tile: false, metal: false, colour: None }
+        Roof { shape: RoofShape::Auto, rise_m: 0.0, ridge_dir: Vec2::new(0.0, 0.0), source: Source::Generated, material: None, colour: None }
     }
 }
 
@@ -127,7 +142,7 @@ impl BuildingKind {
 
 impl Building {
     pub fn new(kind: BuildingKind, footprint: Vec<Vec2>, height: f32) -> Building {
-        Building { kind, kind_source: Source::Generated, footprint, height, base_m: 0.0, ground_elevation_m: None, wall: kind.default_wall(), wall_source: Source::Generated, wall_colour: None, roof_faces: Vec::new(), roof_completion: Vec::new(), roof: Roof::default(), storeys: 0.0, entrance: None, year: None }
+        Building { kind, kind_source: Source::Generated, footprint, height, base_m: 0.0, ground_elevation_m: None, wall: kind.default_wall(), wall_source: Source::Generated, wall_colour: None, roof_faces: Vec::new(), roof_completion: Vec::new(), roof: Roof::default(), storeys: 0.0, entrance: None, year: None, purpose: None, units: 0, frame: None, solar: false }
     }
 
     pub fn storey_count(&self) -> u8 {
@@ -143,9 +158,12 @@ impl Building {
 pub struct Way {
     pub points: Vec<Vec2>,
     pub width: f32,
-    pub verge_m: f32,
-    pub walk_m: f32,
-    pub walk_sides: WalkSides,
+    pub edges: [Edge; 2],
+    pub drawn: bool,
+    pub steps: bool,
+    pub class: Option<StreetClass>,
+    pub turn_start_m: f32,
+    pub turn_end_m: f32,
     pub service: bool,
     pub unlit: bool,
     pub lit: bool,
@@ -163,15 +181,27 @@ pub struct Way {
     pub parking_right: Option<ParkingKind>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum WalkSides {
-    #[default]
-    Both,
-    Left,
-    Right,
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Edge {
+    pub kerb_m: f32,
+    pub verge_m: f32,
+    pub walk_m: f32,
 }
 
-pub const DEFAULT_WALK_M: f32 = PAVEMENT_EXTRA * 0.5;
+impl Edge {
+    pub fn reach(&self) -> f32 {
+        self.verge_m + self.walk_m
+    }
+    pub fn max(self, o: Edge) -> Edge {
+        let walk = if self.walk_m >= o.walk_m { self } else { o };
+        Edge { kerb_m: self.kerb_m.max(o.kerb_m), ..walk }
+    }
+    pub fn holds(&self, d: f32) -> bool {
+        self.walk_m > 0.0 && d >= self.verge_m && d <= self.reach()
+    }
+}
+
+pub const DEFAULT_WALK_M: f32 = 1.8;
 pub const PARKED_CAR_LENGTH_M: f32 = 4.6;
 pub const PARKED_CAR_WIDTH_M: f32 = 1.85;
 pub const CYCLE_LANE_WIDTH_M: f32 = 1.6;
@@ -188,17 +218,37 @@ pub fn parking_depth(kind: ParkingKind) -> f32 {
 
 impl Way {
     pub fn new(points: Vec<Vec2>, width: f32) -> Way {
-        Way { points, width, verge_m: 0.0, walk_m: DEFAULT_WALK_M, walk_sides: WalkSides::Both, service: false, unlit: false, lit: false, unpaved: false, bridge: false, deck_elevation_m: None, foot_access: None, name: None, surface: None, oneway: None, lanes: None, center_marking: None, cycle_lane_sides: None, parking_left: None, parking_right: None }
+        Way { points, width, edges: [Edge { kerb_m: KERB_M, verge_m: 0.0, walk_m: DEFAULT_WALK_M }; 2], drawn: true, steps: false, class: None, turn_start_m: 0.0, turn_end_m: 0.0, service: false, unlit: false, lit: false, unpaved: false, bridge: false, deck_elevation_m: None, foot_access: None, name: None, surface: None, oneway: None, lanes: None, center_marking: None, cycle_lane_sides: None, parking_left: None, parking_right: None }
     }
     pub fn is_bridge(&self) -> bool { self.bridge || self.deck_elevation_m.is_some() }
     pub fn along_to(&self, seg: usize) -> f32 {
         self.points.windows(2).take(seg).map(|s| (s[1].x - s[0].x).hypot(s[1].y - s[0].y)).sum()
     }
-    pub fn walk_on(&self, left: bool) -> f32 {
-        match (self.walk_sides, left) {
-            (WalkSides::Both, _) | (WalkSides::Left, true) | (WalkSides::Right, false) => self.walk_m,
-            _ => 0.0,
+    pub fn at(&self, along: f32) -> (Vec2, Vec2) {
+        let mut left = along;
+        let mut out = (self.points[0], Vec2::new(1.0, 0.0));
+        for s in self.points.windows(2) {
+            let len = (s[1].x - s[0].x).hypot(s[1].y - s[0].y);
+            if len < 1e-3 { continue }
+            let u = Vec2::new((s[1].x - s[0].x) / len, (s[1].y - s[0].y) / len);
+            let t = left.clamp(0.0, len);
+            out = (Vec2::new(s[0].x + u.x * t, s[0].y + u.y * t), u);
+            if left <= len { break }
+            left -= len;
         }
+        out
+    }
+    pub fn edge(&self, left: bool) -> Edge {
+        self.edges[usize::from(!left)]
+    }
+    pub fn kerbed(&self) -> bool {
+        self.edges.iter().any(|e| e.kerb_m > 0.0)
+    }
+    pub fn walked(&self) -> bool {
+        self.edges.iter().any(|e| e.walk_m > 0.0)
+    }
+    pub fn turns(&self) -> f32 {
+        self.turn_start_m + self.turn_end_m
     }
     pub fn cycle_width(&self, left: bool) -> f32 {
         if matches!((self.cycle_lane_sides, left), (Some(Sides::Both), _) | (Some(Sides::Left), true) | (Some(Sides::Right), false)) { CYCLE_LANE_WIDTH_M } else { 0.0 }
@@ -210,7 +260,7 @@ impl Way {
         (-self.width * 0.5 + self.reserve_width(false), self.width * 0.5 - self.reserve_width(true))
     }
     pub fn outer_half(&self) -> f32 {
-        self.width * 0.5 + self.verge_m + self.walk_m
+        self.width * 0.5 + self.edges[0].reach().max(self.edges[1].reach())
     }
 }
 
@@ -222,12 +272,70 @@ pub enum AreaKind {
     Field,
     Wood,
     Paved,
+    Carriageway,
+    Bay,
+    Cycleway,
+    Footway,
+    Hump,
+    Grass,
+    Planting,
+    Bare,
+    Pitch,
+    Playground,
+    CarPark,
+    Forecourt,
+    Apron,
+    Pit,
+}
+
+pub fn desert_at(lat: f64, lon: f64) -> bool {
+    (31.0..37.6).contains(&lat) && (-118.0..-104.0).contains(&lon) && !(lon < -117.0 && lat < 34.3)
+}
+
+impl AreaKind {
+    pub fn lot(self) -> bool {
+        matches!(self, AreaKind::Paved | AreaKind::CarPark)
+    }
+    pub fn carriage(self) -> bool {
+        matches!(self, AreaKind::Carriageway | AreaKind::Bay | AreaKind::Cycleway | AreaKind::Hump)
+    }
+    pub fn street(self) -> bool {
+        self.carriage() || self == AreaKind::Footway
+    }
+    pub fn green(self) -> bool {
+        matches!(self, AreaKind::Park | AreaKind::Field | AreaKind::Wood | AreaKind::Grass | AreaKind::Pitch | AreaKind::Playground)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Area {
     pub kind: AreaKind,
     pub polygon: Vec<Vec2>,
+    pub holes: Vec<Vec<Vec2>>,
+    pub surface: Option<StreetSurface>,
+    pub sport: Option<String>,
+}
+
+const PLAY_LAWN_M2: f32 = 400.0;
+const COMPACT: f32 = 24.0;
+
+impl Area {
+    pub fn play_lawn(&self) -> bool {
+        let n = self.polygon.len();
+        let rim: f32 = (0..n).map(|i| { let (a, b) = (self.polygon[i], self.polygon[(i + 1) % n]); (b.x - a.x).hypot(b.y - a.y) }).sum();
+        let area = signed_area(&self.polygon).abs();
+        self.kind == AreaKind::Playground && self.surface.is_none() && area > PLAY_LAWN_M2 && rim * rim < COMPACT * area
+    }
+
+    pub fn new(kind: AreaKind, polygon: Vec<Vec2>) -> Area {
+        Area { kind, polygon, holes: Vec::new(), surface: None, sport: None }
+    }
+    pub fn contains(&self, p: Vec2) -> bool {
+        point_in_polygon(p, &self.polygon) && !self.holes.iter().any(|h| point_in_polygon(p, h))
+    }
+    pub fn edge_distance(&self, p: Vec2) -> f32 {
+        self.holes.iter().map(|h| dist_to_boundary(h, p)).fold(dist_to_boundary(&self.polygon, p), f32::min)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -285,6 +393,14 @@ impl From<area::BarrierMaterial> for FenceMaterial {
 }
 
 impl Fence {
+    pub fn post_spacing(&self) -> f32 {
+        match self.material {
+            FenceMaterial::Brick | FenceMaterial::Stone if self.height < 1.2 => f32::MAX,
+            FenceMaterial::Brick | FenceMaterial::Stone | FenceMaterial::ChainLink => 3.0,
+            _ => 2.0,
+        }
+    }
+
     pub fn resolved_form(&self) -> BarrierForm {
         self.form.unwrap_or(match self.material {
             FenceMaterial::ChainLink => BarrierForm::ChainLink,
@@ -334,9 +450,6 @@ impl Fence {
         }
         if y < top { bands.push((y, top, width)); }
         bands
-    }
-    pub fn gap_cm_at(&self, height_m: f32) -> f32 {
-        self.aperture_bands().into_iter().find(|&(lo, hi, _)| height_m >= lo && height_m < hi).map_or(0.0, |(_, _, width)| width)
     }
     pub fn material_at(&self, height_m: f32) -> FenceMaterial {
         self.base.filter(|b| height_m < b.height_m).map_or(if self.resolved_form() == BarrierForm::ChainLink { FenceMaterial::ChainLink } else { self.material }, |b| b.material.into())
@@ -408,7 +521,7 @@ impl Drainpipe {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Tree {
     pub prop: u32,
     pub height_m: f32,
@@ -421,6 +534,7 @@ pub struct Tree {
     pub leaf_type: Option<LeafType>,
     pub leaf_cycle: Option<LeafCycle>,
     pub genus: Option<TreeGenus>,
+    pub species: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -454,25 +568,130 @@ pub enum PropKind {
     TrafficLight,
     SpeedLimitSign,
     SpeedZoneSign,
+    Fixture(FixtureKind),
 }
 
 impl PropKind {
+    pub fn fixture(self) -> Option<FixtureKind> {
+        Some(match self {
+            PropKind::Fixture(k) => k,
+            PropKind::Bench => FixtureKind::Bench,
+            PropKind::Streetlamp => FixtureKind::StreetLight,
+            PropKind::Drain => FixtureKind::Drain,
+            PropKind::Hydrant => FixtureKind::Hydrant,
+            PropKind::PostBox => FixtureKind::PostBox,
+            PropKind::UtilityPole => FixtureKind::UtilityPole,
+            PropKind::StreetSign => FixtureKind::StreetNameSign,
+            PropKind::StopSign => FixtureKind::StopSign,
+            PropKind::GiveWaySign => FixtureKind::GiveWay,
+            PropKind::SpeedLimitSign => FixtureKind::SpeedLimit,
+            PropKind::SpeedZoneSign => FixtureKind::SpeedZone,
+            PropKind::TrafficLight => FixtureKind::TrafficSignals,
+            PropKind::Bin | PropKind::Dumpster | PropKind::Compost | PropKind::Mailbox | PropKind::Tree | PropKind::Deck | PropKind::Hedge => return None,
+        })
+    }
     pub fn solid_box(self) -> Option<(f32, f32, f32)> {
         match self {
-            PropKind::Bin => Some((0.62, 0.7, 1.0)),
-            PropKind::Dumpster => Some((3.0, 1.4, 1.3)),
-            PropKind::Compost => Some((1.0, 1.0, 0.8)),
-            PropKind::Bench => Some((1.6, 0.5, 0.48)),
-            PropKind::Hydrant => Some((0.32, 0.32, 0.8)),
-            PropKind::Mailbox => Some((0.2, 0.2, 1.2)),
-            PropKind::PostBox => Some((0.55, 0.55, 1.6)),
-            PropKind::UtilityPole => Some((0.3, 0.3, 9.0)),
-            PropKind::StreetSign | PropKind::StopSign | PropKind::GiveWaySign | PropKind::SpeedLimitSign | PropKind::SpeedZoneSign => Some((0.08, 0.08, 2.6)),
-            PropKind::TrafficLight => Some((0.16, 0.16, 3.4)),
-            PropKind::Streetlamp => Some((0.25, 0.25, 4.6)),
-            PropKind::Tree | PropKind::Drain | PropKind::Deck | PropKind::Hedge => None,
+            PropKind::Bin => Some((0.64, 0.8, 1.03)),
+            PropKind::Dumpster => Some((3.2, 1.46, 1.42)),
+            PropKind::Compost => Some((1.04, 1.04, 0.8)),
+            PropKind::Mailbox => Some((0.22, 0.46, 1.2)),
+            k => fixture_size(k.fixture()?, None),
         }
     }
+    fn code(self) -> u8 {
+        match self {
+            PropKind::Bin => 0,
+            PropKind::Dumpster => 1,
+            PropKind::Bench => 2,
+            PropKind::Tree => 3,
+            PropKind::Streetlamp => 4,
+            PropKind::Drain => 5,
+            PropKind::Compost => 6,
+            PropKind::Deck => 7,
+            PropKind::Hedge => 8,
+            PropKind::Hydrant => 9,
+            PropKind::Mailbox => 10,
+            PropKind::PostBox => 11,
+            PropKind::UtilityPole => 12,
+            PropKind::StreetSign => 13,
+            PropKind::StopSign => 14,
+            PropKind::GiveWaySign => 15,
+            PropKind::TrafficLight => 16,
+            PropKind::SpeedLimitSign => 17,
+            PropKind::SpeedZoneSign => 18,
+            PropKind::Fixture(k) => 64 + k as u8,
+        }
+    }
+}
+
+pub fn fixture_size(kind: FixtureKind, detail: Option<&FixtureDetail>) -> Option<(f32, f32, f32)> {
+    use FixtureKind::*;
+    let model = detail.and_then(|d| d.model.as_deref()).unwrap_or("");
+    let (l, w, h) = match kind {
+        Manhole | Drain | UnmarkedCrossing | KerbRamp | TrafficCalming | TurningCircle | MiniRoundabout => return None,
+        StreetLight => (0.26, 0.26, 4.6),
+        UtilityPole => (0.3, 0.3, 9.0),
+        TrafficSignals => (0.32, 0.32, 3.4),
+        Pole | TrafficSign | StreetNameSign | StopSign | GiveWay | SpeedLimit | SpeedZone | Crossing => (0.08, 0.08, 2.6),
+        Flagpole => (0.14, 0.14, 8.0),
+        Mast => (0.7, 0.7, 18.0),
+        Camera => (0.24, 0.24, 4.6),
+        Bollard => (0.2, 0.2, 1.0),
+        Gate if model == "kissing_gate" => (2.0, 1.1, 1.35),
+        Gate => (2.8, 0.16, 1.35),
+        LiftGate => (4.2, 0.4, 1.15),
+        CycleBarrier => (2.4, 1.5, 1.05),
+        BusStop | TramStop => (0.3, 0.16, 2.8),
+        Shelter => (3.6, 1.5, 2.45),
+        Bench => (1.7, 0.6, 0.48),
+        PicnicTable => (1.8, 1.74, 0.77),
+        WasteBin => (0.6, 0.6, 1.1),
+        Recycling => (4.2, 1.1, 1.6),
+        GritBin => (1.04, 0.72, 0.85),
+        PostBox => (0.56, 0.5, 1.45),
+        Hydrant => (0.36, 0.32, 0.8),
+        PhoneBox => (0.9, 0.9, 2.5),
+        CycleStand if model == "locker" => (3.26, 2.0, 1.3),
+        CycleStand => (1.7, 0.6, 0.85),
+        ChargingPoint => (0.4, 0.36, 1.55),
+        TicketMachine => (0.34, 0.3, 2.0),
+        ParkingMeter => (0.18, 0.14, 1.4),
+        InformationBoard if model.contains("guidepost") => (0.1, 0.1, 2.4),
+        InformationBoard => (1.5, 0.12, 2.3),
+        VendingMachine => (1.0, 0.86, 1.86),
+        DrinkingFountain => (0.64, 0.64, 1.0),
+        Fountain => (4.4, 4.4, 0.6),
+        Memorial if model == "stolperstein" => return None,
+        Memorial if model.contains("war") => (2.2, 2.2, 4.0),
+        Artwork | Memorial => (1.0, 1.0, 2.2),
+        Cabinet => (0.96, 0.5, 1.3),
+        Transformer => (2.7, 2.3, 2.2),
+        Defibrillator => (0.44, 0.26, 1.9),
+        Planter => (1.14, 1.14, 0.56),
+        Toilets => (3.4, 2.4, 2.9),
+        FitnessEquipment => (2.4, 1.1, 1.7),
+        PlayEquipment => match model {
+            "swing" => (4.0, 2.0, 2.4),
+            "basket_swing" => (3.2, 2.0, 2.6),
+            "slide" => (0.8, 3.9, 2.2),
+            "climbing_frame" => (4.4, 3.2, 2.6),
+            "seesaw" => (3.0, 0.64, 0.9),
+            "springer" => (1.2, 0.56, 1.0),
+            "roundabout" => (2.04, 2.04, 0.85),
+            "sandpit" => (4.2, 3.7, 0.28),
+            "zipline" => (14.6, 2.6, 3.0),
+            "skate_ramp" => (8.0, 3.6, 1.2),
+            "goal" => (5.1, 1.4, 2.1),
+            "basketball_hoop" => (0.3, 2.3, 3.6),
+            "table_tennis" => (2.74, 1.6, 0.8),
+            "bandstand" => (7.0, 7.0, 1.0),
+            "balance_beam" => (2.8, 0.2, 0.44),
+            _ => (4.4, 3.2, 2.6),
+        },
+    };
+    let (l, w) = detail.and_then(|d| d.size).map_or((l, w), |s| (s.x, s.y));
+    Some((l, w, detail.and_then(|d| d.height_m).unwrap_or(h)))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -481,11 +700,18 @@ pub struct Prop {
     pub pos: Vec2,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FixtureDetail {
     pub prop: u32,
     pub height_m: Option<f32>,
     pub speed_limit_kph: Option<u16>,
+    pub model: Option<String>,
+    pub text: Option<String>,
+    pub crossing: Option<area::Crossing>,
+    pub colour: Option<[u8; 3]>,
+    pub size: Option<Vec2>,
+    pub facing: Option<Vec2>,
+    pub recorded: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -493,7 +719,46 @@ pub struct Crossing {
     pub at: Vec2,
     pub along: Vec2,
     pub width: f32,
-    pub zebra: bool,
+    pub marks: Option<CrossingMarkings>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mark {
+    pub a: Vec2,
+    pub b: Vec2,
+    pub width: f32,
+}
+
+pub const WATER_RISE: f32 = 0.03;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Land {
+    Us,
+    Gb,
+    Nl,
+    De,
+    Fr,
+}
+
+pub fn land(country: &str) -> Land {
+    match country {
+        "US" | "CA" => Land::Us,
+        "GB" | "IE" | "AU" | "NZ" => Land::Gb,
+        "NL" | "BE" => Land::Nl,
+        "FR" => Land::Fr,
+        _ => Land::De,
+    }
+}
+
+pub fn country(map: &MapData) -> &str {
+    match map.region.as_str() {
+        _ if !map.country.is_empty() => map.country.as_str(),
+        "uk_ireland" => "GB",
+        "na_east" | "na_west" => "US",
+        "au_east" | "au_south" => "AU",
+        "nz" => "NZ",
+        _ => "",
+    }
 }
 
 impl MapData {
@@ -564,8 +829,6 @@ impl YardKind {
     }
 }
 
-pub const CAR_CLEARANCE_M: f32 = 0.2;
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct YardObject {
     pub kind: YardKind,
@@ -595,6 +858,7 @@ pub struct MapData {
     pub railways: Vec<Way>,
     pub region: String,
     pub country: String,
+    pub kerb_m: f32,
     pub lat_lon: (f64, f64),
     pub attribution: String,
     pub areas: Vec<Area>,
@@ -613,10 +877,12 @@ pub struct MapData {
     pub sign_names: Vec<(Vec2, String, Vec2)>,
     pub prop_facing: Vec<(Vec2, Vec2)>,
     pub crossings: Vec<Crossing>,
+    pub marks: Vec<Mark>,
+    pub walls: Vec<Vec<Vec2>>,
     pub index: ObstacleIndex,
 }
 
-const GRID_CELL_M: f32 = 8.0;
+const GRID_CELL_M: f32 = 4.0;
 
 #[derive(Debug)]
 pub struct ObstacleGrid {
@@ -625,8 +891,9 @@ pub struct ObstacleGrid {
     cells: Vec<Vec<u32>>,
     buildings: usize,
     areas: usize,
-    other_counts: [usize; 8],
+    other_counts: [usize; 10],
     surf: surface::SurfaceGrid,
+    solids: std::sync::OnceLock<surface::SolidGrid>,
 }
 
 const LAKE_BIT: u32 = 1 << 31;
@@ -662,11 +929,11 @@ impl ObstacleGrid {
                 add(LAKE_BIT | i as u32, &a.polygon);
             }
         }
-        ObstacleGrid { w, h, cells, buildings: map.buildings.len(), areas: map.areas.len(), other_counts: Self::counts(map), surf: surface::SurfaceGrid::build(map, GRID_CELL_M, w, h) }
+        ObstacleGrid { w, h, cells, buildings: map.buildings.len(), areas: map.areas.len(), other_counts: Self::counts(map), surf: surface::SurfaceGrid::build(map, GRID_CELL_M, w, h), solids: Default::default() }
     }
 
-    fn counts(map: &MapData) -> [usize; 8] {
-        [map.roads.len(), map.paths.len(), map.alleys.len(), map.railways.len(), map.fences.len(), map.props.len(), map.yard_objects.len(), map.things.len()]
+    fn counts(map: &MapData) -> [usize; 10] {
+        [map.roads.len(), map.paths.len(), map.alleys.len(), map.railways.len(), map.fences.len(), map.props.len(), map.yard_objects.len(), map.things.len(), map.crossings.len(), map.walls.len()]
     }
 
     fn matches(&self, map: &MapData) -> bool {
@@ -693,6 +960,10 @@ impl ObstacleIndex {
     fn surface_grid(&self, map: &MapData) -> Option<&surface::SurfaceGrid> {
         self.0.as_ref().filter(|g| g.matches(map)).map(|g| &g.surf)
     }
+
+    fn solid_grid(&self, map: &MapData) -> Option<&surface::SolidGrid> {
+        self.0.as_ref().filter(|g| g.matches(map)).map(|g| g.solids.get_or_init(|| surface::SolidGrid::build(map)))
+    }
 }
 
 impl PartialEq for ObstacleIndex {
@@ -715,6 +986,17 @@ pub fn point_in_polygon(p: Vec2, poly: &[Vec2]) -> bool {
 }
 
 impl MapData {
+    pub fn detail_of(&self, prop: usize) -> Option<&FixtureDetail> {
+        self.fixture_details.iter().find(|d| d.prop as usize == prop)
+    }
+
+    pub fn prop_size(&self, prop: usize) -> Option<(f32, f32, f32)> {
+        match self.props[prop].kind {
+            PropKind::Fixture(k) => fixture_size(k, self.detail_of(prop)),
+            k => k.solid_box(),
+        }
+    }
+
     pub fn interior_of(&self, bi: usize) -> Option<&Interior> {
         self.interiors.binary_search_by_key(&(bi as u32), |it| it.building).ok().map(|k| &self.interiors[k])
     }
@@ -743,6 +1025,11 @@ impl MapData {
         !self.in_bounds(p)
             || self.buildings.iter().any(|b| point_in_polygon(p, &b.footprint))
             || self.areas.iter().any(|a| a.kind == AreaKind::Water && point_in_polygon(p, &a.polygon)) && !self.on_bridge(p)
+    }
+
+    pub fn water_at(&self, p: Vec2) -> Option<f32> {
+        let a = self.areas.iter().find(|a| a.kind == AreaKind::Water && point_in_polygon(p, &a.polygon))?;
+        (!self.on_bridge(p) && !self.is_pool(&a.polygon)).then(|| self.water_level(&a.polygon, p) + WATER_RISE)
     }
 
     pub fn on_bridge(&self, p: Vec2) -> bool {
@@ -786,13 +1073,13 @@ impl MapData {
                 if !(w.width.is_finite() && w.width > 0.0) {
                     return bad(format!("{what} {i}: width must be positive"));
                 }
-                if !(w.verge_m.is_finite() && w.verge_m >= 0.0 && w.walk_m.is_finite() && w.walk_m >= 0.0) {
-                    return bad(format!("{what} {i}: verge and sidewalk must be >= 0"));
+                if !w.edges.iter().flat_map(|e| [e.kerb_m, e.verge_m, e.walk_m]).chain([w.turn_start_m, w.turn_end_m]).all(|v| v.is_finite() && v >= 0.0) {
+                    return bad(format!("{what} {i}: verge, sidewalk, kerb and turning radius must be >= 0"));
                 }
             }
         }
         for (i, a) in self.areas.iter().enumerate() {
-            if a.polygon.len() < 3 || !a.polygon.iter().all(ok_pt) {
+            if a.holes.iter().chain([&a.polygon]).any(|r| r.len() < 3 || !r.iter().all(ok_pt)) {
                 return bad(format!("area {i}: needs >= 3 in-bounds points"));
             }
         }
@@ -917,6 +1204,7 @@ impl MapData {
         h.write_u8(0);
         h.write_bytes(self.country.as_bytes());
         h.write_u8(0);
+        h.write_f32(self.kerb_m);
         h.write_u64(self.lat_lon.0.to_bits());
         h.write_u64(self.lat_lon.1.to_bits());
         h.write_bytes(self.attribution.as_bytes());
@@ -960,7 +1248,7 @@ impl MapData {
             h.write_u64(b.year.map_or(0, |y| y as u64 + 1));
             h.write_u8(b.roof.shape as u8);
             h.write_f32(b.roof.rise_m);
-            h.write_u8(b.roof.clay_tile as u8 | (b.roof.metal as u8) << 1);
+            h.write_u8(b.roof.material.map_or(0, |v| v as u8 + 1));
             if let Some(c) = b.roof.colour {
                 h.write_u8(0xC0);
                 h.write_bytes(&c);
@@ -968,6 +1256,8 @@ impl MapData {
             pt(&mut h, &b.roof.ridge_dir);
             h.write_u8(b.roof.source as u8);
             h.write_f32(b.storeys);
+            h.write_bytes(b.purpose.as_deref().unwrap_or("").as_bytes());
+            h.write_u64(b.units as u64 | (b.solar as u64) << 16 | b.frame.map_or(0, |f| f as u64 + 1) << 17);
             h.write_u64(b.footprint.len() as u64);
             b.footprint.iter().for_each(|p| pt(&mut h, p));
         }
@@ -975,8 +1265,9 @@ impl MapData {
             h.write_u64(ways.len() as u64);
             for w in ways {
                 h.write_f32(w.width);
-                h.write_f32(w.verge_m);
-                h.write_f32(w.walk_m);
+                for v in w.edges.iter().flat_map(|e| [e.kerb_m, e.verge_m, e.walk_m]).chain([w.turn_start_m, w.turn_end_m]) { h.write_f32(v); }
+                h.write_u8(w.drawn as u8 | (w.steps as u8) << 1);
+                h.write_u8(w.class.map_or(0, |v| v as u8 + 1));
                 h.write_u8(w.surface.map_or(0, |v| v as u8 + 1));
                 h.write_u8(w.oneway.map_or(0, |v| v as u8 + 1));
                 h.write_u8(w.lanes.unwrap_or(0));
@@ -984,9 +1275,6 @@ impl MapData {
                 h.write_u8(w.cycle_lane_sides.map_or(0, |v| v as u8 + 1));
                 h.write_u8(w.parking_left.map_or(0, |v| v as u8 + 1));
                 h.write_u8(w.parking_right.map_or(0, |v| v as u8 + 1));
-                if w.walk_sides != WalkSides::Both {
-                    h.write_u8(w.walk_sides as u8);
-                }
                 if w.unlit || w.unpaved || w.lit {
                     h.write_u8(0x40 | (w.unlit as u8) | ((w.unpaved as u8) << 1) | ((w.lit as u8) << 2));
                 }
@@ -1006,7 +1294,10 @@ impl MapData {
         for a in &self.areas {
             h.write_u8(a.kind as u8);
             h.write_u64(a.polygon.len() as u64);
-            a.polygon.iter().for_each(|p| pt(&mut h, p));
+            a.holes.iter().chain([&a.polygon]).flatten().for_each(|p| pt(&mut h, p));
+            h.write_u64(a.holes.len() as u64);
+            h.write_u8(a.surface.map_or(0, |s| s as u8 + 1));
+            h.write_bytes(a.sport.as_deref().unwrap_or_default().as_bytes());
         }
         h.write_u64(self.fences.len() as u64);
         for f in &self.fences {
@@ -1027,7 +1318,7 @@ impl MapData {
         }
         h.write_u64(self.props.len() as u64);
         for p in &self.props {
-            h.write_u8(p.kind as u8);
+            h.write_u8(p.kind.code());
             pt(&mut h, &p.pos);
         }
         h.write_u64(self.openings.len() as u64);
@@ -1036,6 +1327,10 @@ impl MapData {
             h.write_u64(f.prop as u64);
             h.write_f32(f.height_m.unwrap_or(0.0));
             h.write_u64(f.speed_limit_kph.unwrap_or(0) as u64);
+            for t in [&f.model, &f.text] { h.write_bytes(t.as_deref().unwrap_or_default().as_bytes()); h.write_u8(0); }
+            h.write_bytes(&f.colour.unwrap_or_default());
+            for v in [f.size, f.facing] { pt(&mut h, &v.unwrap_or_default()); }
+            h.write_u8(f.crossing.and_then(|c| c.markings).map_or(0, |m| m as u8 + 1));
         }
         h.write_u64(self.things.len() as u64);
         for t in &self.things {
@@ -1066,6 +1361,7 @@ impl MapData {
             h.write_u8(t.leaf_type.map_or(0, |v| v as u8 + 1));
             h.write_u8(t.leaf_cycle.map_or(0, |v| v as u8 + 1));
             h.write_u8(t.genus.map_or(0, |v| v as u8 + 1));
+            h.write_bytes(t.species.as_deref().unwrap_or("").as_bytes());
         }
         h.write_u64(self.roof_links.len() as u64);
         for r in &self.roof_links {
@@ -1180,7 +1476,15 @@ impl MapData {
             pt(&mut h, &c.at);
             pt(&mut h, &c.along);
             h.write_f32(c.width);
-            h.write_u8(c.zebra as u8);
+            h.write_u8(c.marks.map_or(0, |m| m as u8 + 1));
+        }
+        h.write_u64(self.walls.len() as u64);
+        for p in self.walls.iter().flatten() { pt(&mut h, p); }
+        h.write_u64(self.marks.len() as u64);
+        for k in &self.marks {
+            pt(&mut h, &k.a);
+            pt(&mut h, &k.b);
+            h.write_f32(k.width);
         }
         h.finish()
     }
@@ -1231,7 +1535,7 @@ fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<Vec2> {
 
 pub fn test_map() -> MapData {
     let house = |x0, y0, x1, y1| Building::new(BuildingKind::House, rect(x0, y0, x1, y1), 7.0);
-    let yard = |x0, y0, x1, y1| Area { kind: AreaKind::Yard, polygon: rect(x0, y0, x1, y1) };
+    let yard = |x0, y0, x1, y1| Area::new(AreaKind::Yard, rect(x0, y0, x1, y1));
     let bin = |x, y| Prop { kind: PropKind::Bin, pos: Vec2::new(x, y) };
     MapData {
         terrain: None,
@@ -1260,6 +1564,7 @@ pub fn test_map() -> MapData {
         railways: Vec::new(),
         region: String::new(),
         country: String::new(),
+        kerb_m: KERB_M,
         lat_lon: (43.67, -79.40),
         attribution: String::new(),
         areas: vec![
@@ -1267,16 +1572,8 @@ pub fn test_map() -> MapData {
             yard(126.0, 40.0, 148.0, 68.0),
             yard(16.0, 132.0, 62.0, 150.0),
             yard(126.0, 132.0, 148.0, 150.0),
-            Area { kind: AreaKind::Park, polygon: rect(70.0, 10.0, 125.0, 38.0) },
-            Area {
-                kind: AreaKind::Water,
-                polygon: vec![
-                    Vec2::new(90.0, 18.0),
-                    Vec2::new(105.0, 16.0),
-                    Vec2::new(108.0, 26.0),
-                    Vec2::new(95.0, 30.0),
-                ],
-            },
+            Area::new(AreaKind::Park, rect(70.0, 10.0, 125.0, 38.0)),
+            Area::new(AreaKind::Water, vec![Vec2::new(90.0, 18.0), Vec2::new(105.0, 16.0), Vec2::new(108.0, 26.0), Vec2::new(95.0, 30.0)]),
         ],
         fences: vec![
             Fence::new(vec![Vec2::new(16.0, 40.0), Vec2::new(62.0, 40.0), Vec2::new(62.0, 68.0)], 1.8),
@@ -1294,6 +1591,8 @@ pub fn test_map() -> MapData {
         sign_names: Vec::new(),
         prop_facing: Vec::new(),
         crossings: Vec::new(),
+        marks: Vec::new(),
+        walls: Vec::new(),
         props: vec![
             bin(36.0, 72.0),
             bin(60.0, 72.0),

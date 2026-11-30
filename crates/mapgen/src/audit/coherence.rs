@@ -78,8 +78,8 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
         }
         let crossings: Vec<sim::map::Vec2> = mapped(K::Crossing).filter(|p| m.roads.iter().filter(|w| !w.service).any(|w| sim::map::dist_to_way(*p, w) <= w.width * 0.5 + 0.5)).collect();
         let painted = crossings.iter().filter(|p| m.crossings.iter().any(|c| d2(c.at, **p) <= 3.5)).count();
-        let along_road = m
-            .prop_facing
+        let signs: Vec<_> = m.prop_facing.iter().filter(|(p, _)| m.props.iter().any(|q| matches!(q.kind, P::StopSign | P::GiveWaySign | P::SpeedLimitSign | P::SpeedZoneSign | P::TrafficLight) && d2(q.pos, *p) < 0.05)).collect();
+        let along_road = signs
             .iter()
             .filter(|(p, f)| {
                 m.roads.iter().filter(|w| !w.service).any(|w| {
@@ -94,8 +94,8 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
         check(
             out,
             "mapped stop and give-way signs and signals placed / marked crossings painted / signs facing along a road",
-            format!("{} / {} / {}", super::pct(got, want), super::pct(painted, crossings.len()), super::pct(along_road, m.prop_facing.len())),
-            got * 10 >= want * 8 && painted * 10 >= crossings.len() * 9 && along_road * 10 >= m.prop_facing.len() * 9,
+            format!("{} / {} / {}", super::pct(got, want), super::pct(painted, crossings.len()), super::pct(along_road, signs.len())),
+            got * 10 >= want * 8 && painted * 10 >= crossings.len() * 9 && along_road * 10 >= signs.len() * 9,
             true,
         );
     }
@@ -269,7 +269,7 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
     let mut no_path: Vec<String> = Vec::new();
     let mut path_ok = 0;
     for h in &hs {
-        let ok = p.grid.find_path(h.prop.front_door, h.prop.kerb, 120.0, 2_000_000).is_some_and(|q| q.last().is_some_and(|e| homes::dist(*e, h.prop.kerb) < 3.0));
+        let ok = homes::leads_out(&p.grid, h.prop.front_door);
         path_ok += ok as usize;
         if !ok && no_path.len() < 3 {
             no_path.push(format!("({:.0},{:.0})", h.prop.front_door.x, h.prop.front_door.y));
@@ -309,6 +309,7 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
             (&y.outline, ax)
         })
         .collect();
+    let sites = crate::plots::sites(m);
     let (mut fenced_lots, mut gappy) = (0usize, 0usize);
     let mut gap_eg: Vec<String> = Vec::new();
     for (li, lot) in m.lots.iter().enumerate() {
@@ -334,7 +335,7 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
                 at.push(q);
                 let mut fenced = false;
                 for &(fi, f0, f1, s0) in fences.near(q) {
-                    let reach = if m.fences[fi as usize].material == sim::map::FenceMaterial::Hedge { 0.8 } else { 0.35 };
+                    let reach = if m.fences[fi as usize].material == sim::map::FenceMaterial::Hedge { 0.6 } else { 0.35 };
                     if dist_seg(q, f0, f1) <= reach {
                         let fl = (f1.x - f0.x).hypot(f1.y - f0.y).max(1e-6);
                         let s = s0 + (((q.x - f0.x) * (f1.x - f0.x) + (q.y - f0.y) * (f1.y - f0.y)) / fl).clamp(0.0, fl);
@@ -359,7 +360,8 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
                 let water = m.areas.iter().any(|w| w.kind == AreaKind::Water && point_in_polygon(q, &w.polygon));
                 let on_side = |s: &area::Side| s.line.windows(2).any(|w| dist_seg(q, Vec2::new(w[0].x, w[0].y), Vec2::new(w[1].x, w[1].y)) < 0.3);
                 let measured_open = sides.is_some_and(|ss| ss.iter().any(|s| on_side(s) && ((dense_or_survey && s.barrier.is_none()) || s.canopy.is_some_and(|c| c > 0.65))));
-                marks.push(if by_road || by_wall || crossing_drive || water || measured_open { b'X' } else { b'O' });
+                let ahead = sites.iter().any(|s| s.lot == li && s.frame.uv(q).1 > s.back);
+                marks.push(if ahead || by_road || by_wall || crossing_drive || water || measured_open { b'X' } else { b'O' });
             }
         }
         let nf = marks.iter().filter(|&&c| c == b'F').count();

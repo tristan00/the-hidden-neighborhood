@@ -21,6 +21,7 @@ const RUGS: [Rgb; 5] = [(140, 72, 60), (78, 96, 116), (176, 160, 132), (100, 114
 
 struct Pen<'a> {
     g: &'a mut Geo,
+    panes: &'a mut Geo,
     c: MapVec2,
     u: MapVec2,
     v: MapVec2,
@@ -89,7 +90,7 @@ pub(super) fn facing(h: &House, f: &Furniture) -> (MapVec2, f32, f32) {
     }
 }
 
-pub(super) fn furniture(g: &mut Geo, h: &House, f: &Furniture, fi: usize, level: &Level) {
+pub(super) fn furniture(g: &mut Geo, panes: &mut Geo, h: &House, f: &Furniture, fi: usize, level: &Level) {
     let (v, hx, hy) = facing(h, f);
     let (l, d, top, li) = (hx * 2.0, hy * 2.0, f.kind.top_m(), f.level as usize);
     let u = MapVec2::new(v.y, -v.x);
@@ -102,7 +103,7 @@ pub(super) fn furniture(g: &mut Geo, h: &House, f: &Furniture, fi: usize, level:
     let clear = level.ceiling_z - level.floor_z;
     let rect = |s: f32, t: f32, w: f32, deep: f32| [(-w, -deep), (w, -deep), (w, deep), (-w, deep)].map(|(x, y)| step(step(f.centre, u, s + x * 0.5), v, t + y * 0.5));
     let rug = |k: usize| (shade(c3(RUGS[k]), 0.62), c3(RUGS[k]));
-    let mut p = Pen { g, c: f.centre, u, v, floor: level.floor_z };
+    let mut p = Pen { g, panes, c: f.centre, u, v, floor: level.floor_z };
     let picture = |p: &mut Pen, y: f32, w: f32, tall: f32, glass: bool| {
         let art = c3(ACCENTS[own(5, 5)]);
         p.ink(if glass { candy(196, 168, 96) } else { shade(wood, 0.7) }).bx(0.0, wall + 0.012, y, w, 0.024, tall);
@@ -295,9 +296,7 @@ pub(super) fn furniture(g: &mut Geo, h: &House, f: &Furniture, fi: usize, level:
             p.ink(dark).turned(0.0, 0.0, top - 0.1, &[(hx - 0.02, 0.0), (hx - 0.02, 0.04), (hx - 0.1, 0.1)]).bx(0.0, hy - 0.04, 0.0, 0.1, 0.07, 0.03);
         }
         F::Car => {
-            let from = p.g.mark();
-            crate::world_mesh::car(p.g, f.centre, f.along, l.max(d), l.min(d), sim::map::vary(f.centre.x, f.centre.y, 3));
-            p.g.translate_from(from, level.floor_z);
+            crate::car::parked(p.g, p.panes, crate::geom::to_bevy(f.centre, level.floor_z), f.along, l.max(d), l.min(d), sim::map::vary(f.centre.x, f.centre.y, 3));
         }
     }
 }

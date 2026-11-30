@@ -56,7 +56,7 @@ pub fn add_course(map: &mut MapData, origin: Vec2) -> Course {
 
     let tree_prop = map.props.len() as u32;
     map.props.push(Prop { kind: PropKind::Tree, pos: Vec2::new(origin.x + 14.0, origin.y + 7.4) });
-    map.trees.push(Tree { prop: tree_prop, height_m: 9.0, trunk_radius_m: 0.15, crown_radius_m: 3.15, lowest_branch_m: 2.0, palm: false, source: crate::map::Source::Generated, height_measured: false, leaf_type: None, leaf_cycle: None, genus: None });
+    map.trees.push(Tree { prop: tree_prop, height_m: 9.0, trunk_radius_m: 0.15, crown_radius_m: 3.15, lowest_branch_m: 2.0, palm: false, source: crate::map::Source::Generated, height_measured: false, leaf_type: None, leaf_cycle: None, genus: None, species: None });
     Course { origin, garage_a, garage_b, fence, pipe, tree_prop }
 }
 

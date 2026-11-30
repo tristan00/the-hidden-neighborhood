@@ -39,49 +39,15 @@ mapgen props AREA.json [KIND]
 | promise | check |
 |---|---|
 | valid, deterministic | every seed passes `MapData::validate`; the same seed twice gives the same hash; different seeds differ; lots identical across seeds |
-| keeps what the area says | every area building on the map (footprint within 0.5 m and 5 %; a piece carved for a passage counts), its measured eave (0.25 m), storeys and roof shape; every lot; 90 %+ of each listed barrier's length within 0.3 m of a fence, leaving out stretches through or within 0.7 m of a wall or across a driveway (the fill cuts those); yard features by kind; 99 %+ of trees within 0.5 m |
+| keeps what the area says | every area building on the map (footprint within 0.5 m and 5 %), its measured eave (0.25 m), storeys and roof shape; mapped barriers of known make (90 % of length within 0.5 m), yard features other than photo paving (95 %) and register plots; 99 %+ of trees within 0.5 m (a tree known only by its crown, whose middle lies over hard ground, within the crown: no trunk stands in a lane or a walk). Mapped retaining walls count as laid in `MapData::walls`. Untagged barrier fragments, photo paving and plots no register gives are evidence, not kept as drawn |
+| what a walker sees (`audit/ground.rs`, whole map) | no short fence alone in open ground (0.5 %); every fence, whoever made it, ends on a fence, wall, drive, way or plot corner (98 %); no carriageway above its verge and no kerb over 16 cm; drives meet the carriageway flush and reach it; no street tilted over 12 % (98 %); no paving in a photo's pixel outline; every home has a plot or stands on an estate's register plot; no made plot over a street; front doors have a walk, drive or pavement before them (98 %); home walls not buried by over 50 cm (98 %) nor clear of the ground by over 70 cm (95 %) |
+| objects (`audit/objects.rs`, every made object) | none in a building, a carriageway, a walking line, before a front door, through a fence or in another object; no bed, patio or porch over a street; no car on a crossing, drive, junction, motorway or at a hydrant, and 2.5 m left to pass; an inlet within 75 m on kerbed streets, all in the gutter; a sidewalk on town street sides fronted by homes; no garden ground over 50 degrees without a wall (99.7 %); a gate wherever a path meets a fence; no fence over a street, sidewalk or water |
 | playable | every yard's open ground joins the spawn's; no garden (a yard with open ground: a lot its building covers whole is none) fenced all round with no opening |
 | coherent (`audit/coherence.rs`: phase 2 with its defaults on the first seed) | every lived-in home (house or terrace of 30 m2 or more, block of flats) has a household; people per household within 10 % of the country's census row; no car route over lawn, path or building, nor across a fence line (0 m); no car parked off a driveway, garage, paving or street; 90 %+ of garages (12 m2 or more) open onto a drive that joins a road or alley; 98 %+ of homes have a walkable path from the front door to the street; no missing fence panel (a gap with no leaf, outside hedges); at most 5 % of fenced house lots with an unexplained gap (open, with no gate, no drive crossing, no wall, road or path, no woodland edge and no survey that measured it open); every garden act (watering, weeding, mowing, sitting out) on the actor's own lot; back yards hold at least 80 % of the regional yard model's count for their size, and at most 5 % of those with room are empty; every lived-in house has something an animal can meddle with; street-name signs at named streets say their real names (90 %+), every name on one a street within 25 m; mapped stop and give-way signs and signals on a public road placed near their spot (80 %+), marked crossings on a road painted (90 %+), and 90 %+ of signs with a facing facing along a road |
 
-Reported, not failed:
-- sheds lost whole to a passage;
-- real buildings and measured fences across seeds (generated sheds change which courtyards passages open, so which real buildings are carved);
-- generated fence on lines a dense cloud shows open (`front_boundaries_with` walls a whole front where half of it was seen);
-- the share of unlisted lot lines fenced, against the regional odds behind houses (over all lines, so lower by design);
-- yards with fewer than `MIN_ENTRANCES` ways in;
-- gardens boxed in by buildings (courtyards, entered through the house: nothing to hang a gate on);
-- households with children, with someone 65+, with a dog, with a cat, against the census row (within 6 points);
-- cars kept more than 30 m from their own front door (the kerb near flats fills up);
-- fence stubs (pieces under 1.5 m with a free end) and gates;
-- houses with three or more things;
-- how far a garden act's spot lies from the nearest thing or bed of its lot.
-
-Results on the five stored novel places (Zeist, Winterthur, Lexington, Paderborn, Balma; 3 seeds), 2026-11-25:
-- Valid, deterministic and seed-stable lots everywhere. Measured eaves, storeys, roof shapes, lots, yard features and
-  trees are kept everywhere; 96-99.5 % of listed barriers' length.
-- **Coherence**, before (phase 2 peopled 5 homes, one person each) and now:
-  - households in lived-in homes: 0.3-1.7 % before, 100 % now (295-2824 households; 1.98-2.54 people each, within
-    3 % of the census row; the shares with children, someone 65+, a dog and a cat within 6 points of it);
-  - car routes over lawn, paths and buildings: 64-463 m for 5 cars before; 0 m and no fence line crossed now (379-1527
-    cars);
-  - garages (12 m2+) opening onto a drive that joins a street: 15-57 % before, 94-99 % now;
-  - homes with a walkable way from the front door to the street: 88-97 % before, 98.9-100 % now;
-  - missing fence panels: 33-188 before, none now (gates hang leaves); fenced house lots with an unexplained gap:
-    0-3.5 % before, 0-3.2 % now;
-  - things per back yard: 0.8-2.4 against a prior of 5.8-7.0 before (16-41 % of yards with room empty), 5.3-8.5 now
-    (0.2-3.3 % empty); every lived-in house has things animals can meddle with (7.7-10.3 each; 5 houses in all had
-    any before).
-- **Open:**
-  - fixed since: a passage no longer removes homes (it removed a row of three 34 m2 terraces in Zeist whole), and no
-    garden is fenced shut (5 were: 4 in Zeist, 1 in Balma). What is left without a way in is 0-4 courtyards a place
-    boxed in by buildings (or a wall with a building right behind it), entered through the house;
-  - 1-7 garages a place have no drive: hemmed in by buildings, their street off the map, or carved by a passage after
-    their drive was laid;
-  - up to 1.1 % of homes (Zeist) open onto courtyards that buildings, or two fences in a row, close off: their people
-    walk through;
-  - 9 fenced lots in Paderborn keep an open stretch the audit cannot put down to a gate, drive, wall, road or survey;
-  - near blocks of flats the kerb fills up: up to 38 % of cars (Zeist) are kept more than 30 m from their door, and a
-    household whose car finds no place within reach goes without one.
+Reported, not failed: dead ends with no turning head; real buildings and measured fences across seeds; yards with
+fewer than `MIN_ENTRANCES` ways in; gardens boxed in by buildings; households against the census row; cars kept more
+than 30 m from their own door.
 
 **Library.**
 - `gamify_area(&Area, seed) -> Result<MapData, Error>`: the whole map (`Error::Area`: unreadable area;
@@ -95,8 +61,8 @@ Results on the five stored novel places (Zeist, Winterthur, Lexington, Paderborn
   Call it before building the traversal world.
 
 **Callers.** `crates/place` is the glue: `place::at(lat, lon, size, seed)` reads the stored description
-(`area_describer::store()`), an error if the square was never described, then calls `gamify_area`; `in_box`, `load`
-(`test-map`, presets) and `map_for_log` build on it. Only the menu describes a new square, as its own step
+(`area_describer::store()`), an error if the square was never described, then calls `gamify_area`; `in_box` and `load`
+(`test-map`, presets) build on it. Only the menu describes a new square, as its own step
 (`place::describe_if_new`). The client and replay use `place`; the describer and mapgen never call each other.
 
 ## Stage order of `gamify_area`
@@ -105,27 +71,70 @@ Each step works on what the previous ones left. Fence cuts come before openings,
 
 | # | Step | Module |
 |---|---|---|
-| 1 | Regional flags (`walled_at`, `hedged_at`, `desert_at`, `privacy_fenced_at`); import, `Evidence`, crowns | `fill.rs`, `import.rs`, `priors.rs` |
-| 2 | Porches (North America, Australia, New Zealand) where none is recorded | `porches.rs` |
-| 3 | Alley aprons, street drives, then drives carried on to the street | `lots.rs` |
-| 4 | The fill: lot fences, yards and their contents, outbuildings, bins, street and park props | `fill.rs` |
-| 5 | A drive for every garage (the fill's back garages too) | `lots.rs` |
-| 6 | Fence cleanup: fences inside hedges, across driveways, through buildings, across carriageways | `fill.rs` |
-| 7 | Front boundaries with garden gates; measured lot sides the fill left | `lots.rs`, `fill.rs` |
-| 8 | Passages through sealed blocks, then a way in to every sealed house; fence holes they left closed; fence ends put onto the fence or wall they stop short of; then the regional look of every barrier the data leaves undescribed (`dress_fences`) | `passages.rs`, `fill.rs`, `priors.rs` |
-| 9 | Dumpsters behind stores; after street furniture, benches by takeaway shops | `stores.rs` |
-| 10 | Fence openings, garden entrances, drainpipes, tree records, roof links | `features.rs` |
-| 11 | Palms; parked cars, bay windows, foundation planting, street furniture, mapped signage | `lots.rs`, `parking.rs`, `bays.rs`, `planting.rs`, `street_furniture.rs`, `signage.rs` |
-| 12 | Recorded fixtures replace generated ones of their kind; interiors of every building | `lib.rs`, `interior.rs` |
-| 13 | Spawn (walkable spot nearest the centre in the largest open patch), then `validate` | `lib.rs` |
+| 1 | Import: streets joined, rounded and given a section per side; recorded ground; `Evidence`, crowns | `import.rs`, `streets.rs`, `priors.rs` |
+| 2 | Watercourses; plots (lines shared, laid on measured barriers) and front doors | `drainage.rs`, `plots.rs` |
+| 3 | Photo paving read as evidence; porches; drives, garage drives, patios, front walks | `paving.rs`, `porches.rs`, `lots.rs` |
+| 4 | Who encloses what: garden and front boundaries, gates, railway fences; doubled lines dropped; forecourts, shop and works yards, allotments, parking aisles | `enclosure.rs`, `boundaries.rs`, `grounds.rs` |
+| 5 | The fill: yards and their contents, outbuildings, bins, trees, ponds | `fill.rs` |
+| 6 | Passages through sealed blocks; the regional look of every barrier | `passages.rs`, `priors.rs` |
+| 7 | Dumpsters, openings, garden entrances, drainpipes, trees, palms, bays, planting | `stores.rs`, `features.rs`, `lots.rs`, `bays.rs`, `planting.rs` |
+| 8 | Crossings, street furniture, mapped signage, recorded fixtures, play and sport equipment, inlets and manholes, parked cars | `fixtures.rs`, `street_furniture.rs`, `signage.rs`, `parks.rs`, `drainage.rs`, `parking.rs` |
+| 9 | Interiors; terrain at 1 m, graded under streets (`sim::map::terrain`); every plot graded and terraced; steps; a way out of every front door; spare gates taken out; trees rooted; objects settled; `validate` | `interior.rs`, `grading.rs`, `steps.rs`, `access.rs`, `boundaries.rs`, `placing.rs`, `lib.rs` |
+
+### Streets, plots, paving and enclosure
+
+- **Streets** (`streets.rs`): OSM pieces of one street are joined at plain nodes and bends rounded. Each side has its own
+  kerb, verge and sidewalk (`Way::edges`). A sidewalk mapped beside the street gives the side its verge and width and is
+  absorbed into it; else what the describer measured on any piece of the street; else what homes fronting that side
+  have in that country. A US walk under 1.9 m with no verge outside row-house streets is the gutter pan. Verges also
+  come from the right of way and rows of street trees. Motorways, service ways and living streets get none.
+- **Recorded ground**: carriageways, footways, bays, humps, cycleways, grass, planting, pitches and playgrounds are map
+  areas with holes and surfaces. Where the describer knows the street surfaces, ways the recorded ground covers are
+  not drawn (`Way::drawn`) and only guide routing.
+- **Ground** (`sim::map::ground`): `footing(p)` gives the one cover and height at a point, from the nearest segment of
+  each way, corner arcs, heads and recorded areas. Carriageways lie a kerb below the verge with a 2.5 % crossfall;
+  kerbs drop at drives, crossings, paths and corner ramps; sidewalks run across service ways and alleys; steep walks
+  are steps. The walking surface and the client's ground mesh (`client/src/ground.rs`) both read it.
+- **Grading** (`grading.rs`): plots and the ground round buildings are not left as the survey's bumps. The surface is the
+  smoothest one that meets the streets, keeps a level pad at every wall, porch and patio, and stays near the surveyed
+  ground (0.5 m on the flat, up to 2.2 m on a hillside). Pitches and playgrounds are planes; car parks and paved yards follow the ground averaged over 8 m
+  and are not raised at walls. A house sits no more than 0.3 m above the ground its front door can have. Where a lot
+  line parts plots on a hill, or a front yard stands above the street, the two sides are solved apart and a retaining
+  wall (`MapData::walls`) stands on the line; `terrain_height` breaks there. Fences on a wall stand on its upper side. A house terrace more than 0.9 m above the
+  ground beyond gets a wall too, and no free slope is steeper than 35 degrees (`ease`).
+- **Forecourts, yards and pits** (`grounds.rs`, `placing.rs`): pavement runs on to a house wall, a front fence or a lot
+  line close behind the walk (not in North America, but for walls within 1.4 m). Shops, schools, works and the centre
+  of a town stand in paved plots (`AreaKind::Paved`, with an `Apron` that only fills open ground round it). Where a
+  colony of huts is found (seven or more within 60 m) each gets a parcel cut back from lanes and split with its
+  neighbours: low hedge or fence, a gate to the lane, beds. Parking aisles get bays. A recorded tree in a
+  carriageway, walk or car park stands in a kerbed `Pit`; a tree known by its crown alone moves to soft ground under
+  that crown.
+- **Railways**: fenced both sides (1.8 m chain-link) at the top of the cutting; nobody's way out crosses one.
+- **Ways out** (`access.rs`): every home's door is routed to public ground through its own plot (a neighbour's only as a
+  last resort, which makes a shared passage). Gates are cut where the route meets a fence, small made objects are
+  cleared, and a route too steep to walk is graded into steps.
+- **Lines** (`boundaries.rs`): a plot that a public path runs through is fenced at the path's edge; where the register
+  leaves a sliver between two plots the fence stands in its middle; fences stop either side of a public path.
+- **Gates** (`boundaries.rs`): of the generated gates only those that a path needs or that join a yard part not yet
+  reached are kept.
+- **Settling** (`placing.rs`): the audit's own fault test moves or drops every made object that stands wrongly.
+- **Plots** (`plots.rs`): register parcels (outlines that share corners) are kept; otherwise each home gets a plot cut
+  from its neighbours, streets, paths and parks, and rear homes share the front home's. A `Site` is a home on a plot
+  with its frame. A front door that faces a neighbour or a wall moves to a wall that reaches the street.
+- **Paving** (`paving.rs`): pixel-outlined photo paving is never drawn; it is evidence for where a drive, patio or car
+  park is, each then made as a rectangle. Drives go beside or in front of the house, straight to the street, by the
+  country's odds; front walks go from the door to the drive or pavement, round obstacles if needed.
+- **Enclosure** (`enclosure.rs`): each plot is enclosed or not as a whole (measured barriers on 22 % of its back, else
+  the regional habit), in one street-wide style; each edge takes a measured height or hedge; the run returns to the
+  house wall with a side gate. Fronts follow what was measured, else `priors::front`. Tagged barriers are laid as they
+  are; untagged fragments stay only where they hold on to something. Public paths and front walks get gates.
 
 ### Import and priors (`import.rs`, `priors.rs`)
 
 - Streets become roads, alleys, paths and railways with their widths, verge, sidewalk, lighting, paving and deck.
   Ground becomes map areas (`garden` is `AreaKind::Yard`). Businesses become `Store`s, with the category's default
   hours where none are recorded. Pools and hot tubs also add a `Water` area (blocks walking, holds water).
-- A barrier listed twice on a shared line is imported once. Observed yard features retain their kind, footprint and
-  supplied height, including front decks and features outside registered properties.
+- A barrier listed twice on a shared line is imported once.
 - Surveyed lots come first; map lot `i` is property `i` in that order. A lot takes its storeys and year from its
   main building.
 - A value the area gives always wins. For a missing one, `priors.rs` gives the regional habit:
@@ -154,47 +163,16 @@ Each step works on what the previous ones left. Fence cuts come before openings,
     material is chosen by region, height and whether it faces a road (`fence_material`); where lots are walled,
     every fence is stone. Unknown heights: hedge 1.4 m, chain link and metal 1.2 m, others 1.5 m.
 - A hedge is a fence record (at least 1 m, `top_width_cm = 0`: no top to walk on) that stops a body, plus a `Hedge`
-  prop every 1.8 m that the client draws.
-- `Evidence` keeps each lot's measured sides for the fill: `runs` (stretches with a barrier), `seen` (what stands
-  along most of a line, if anything covers half of it), `canopy` (share under trees), and whether the survey was a
-  cloud (`elevation`) or a dense cloud (`dense`: a side with nothing measured has nothing).
+  marker every 1.8 m clear of its gaps.
+- `Evidence` keeps each lot's measured sides and whether the survey was a cloud (`elevation`) or a dense one (`dense`).
 
 ### The fill (`fill.rs`)
 
-The fill works on a 1 m occupancy grid. Buildings, water, roads, paths and railways block it. Real yard objects,
-trees and fences are soft: a yard may cover them, but nothing generated is put on them. Existing yards are kept.
-Measured fence fragments preserve their extents, gaps, height transitions and hedge transitions. Generated
-fragments on a lot line may bridge gaps up to 4 m when they cover a quarter of the side or form at least three pieces;
-buildings, water, roads, paths and driveways prevent such joins. Observed fragments do not imply a continuous enclosure.
-A generated fence goes only where no fence or hedge stands within 0.35 m (neighbours fencing a shared side, a
-measured hedge on the line): the covered stretches are left out, uncovered pieces of 0.8 m or more are laid; measured
-lot-side barriers likewise go in once for a side two lots share.
-`Style` gives the regional rates: yard depth, fence height, hedge, shed, deck, garage, compost and woodpile odds,
-bins per house, front or back bins, dumpsters or bin rows, lamp spacing, lot-fence odds, chain-link share.
+The fill works on a 1 m occupancy grid. Buildings, water, roads, paths and railways block it; yard objects, trees and
+fences are soft: a yard may cover them, but nothing generated is put on them.
 
-**A house on a real lot.** The lot is the yard (where two homes share a lot, each takes its own part of it, split
-along the bisector of their middles, and is treated as below). Its back and side lines behind the house's front are
-fenced in runs, never along a road, never where a fence already stands, never twice on a shared line. Whether the back
-garden is enclosed, and whether by a hedge, is decided **once for the lot**, so its back and sides are one run of one
-material:
-- A **dense cloud** decides alone: a line is bounded where something was measured on it, as a
-  hedge where it is vegetation, at its measured height (0.8-2.4 m), and a line with nothing measured is open. A
-  bounded fragment keeps its measured extent. Unmeasured gaps and height or material transitions remain distinct.
-- Otherwise a measured barrier along most of a line is fenced at its height; a hedge reads as a hedge, a tall one
-  (1.45 m or more) as boards (or stone where walled). A measured fence on any of the lot's lines makes it enclosed
-  (95 %).
-- A lot a cloud covered but showed nothing on is enclosed with only the `lidar_silent` share of the regional
-  `lot_fence_back` odds (0.15 in eastern North America, 0.95 in the West; at most 0.3 with a dense cloud); with no
-  survey, the regional odds apply. An enclosed lot fences every line in the lot's material (or hedge); an open one
-  none.
-- A line under trees (canopy over 0.65) is often left open as a woodland edge (the one gap such a run may have).
-  Canopy over the lot's lines raises the hedge odds.
-- A measured wall a few metres inside the lot, parallel to the line, is the real boundary: no second fence.
-
-The lot's material is chosen once per garden: boards or chain link; where walled, a 1.9 m rendered wall (92 % in the
-desert) or wire mesh. **Region flags:** `walled_at` (France but Flanders and the Rhine border, Iberia, Italy, not
-Switzerland; the desert), `hedged_at` (Denmark, southern Scandinavia: 70 % hedges where nothing was measured),
-`desert_at` (block walls), `privacy_fenced_at` (Texas, Oklahoma: boards on 95-97 % of lines, even unseen ones).
+Beds, raised beds, sheds, greenhouses and woodpiles stand along a lot line, and a small house behind another that no
+way reaches (under 75 m2, one low storey) is its outbuilding.
 
 **Contents** (`yard_model`: per region, the chance of each kind in a back yard with room for it). Each lot is looked
 at on its own: a kind the photo or cloud shows on that lot is not added again. Paving or a deck (North America and
@@ -205,58 +183,17 @@ a narrow British front, else beside the house toward the back). Trees only where
 photo or cloud shows nothing on at all; crowns are what they see best). Phase 2 adds what belongs to the household
 (see below). `yard_prior` is the count the model expects for a yard of a given size (what `audit` holds yards to).
 
-**Other homes.** A lot with three or more homes is a common (a townhouse or condo development's shared parcel): its
-edge is fenced like a back line, the whole lot is lawn (the shared green), and each home gets a patio of its own; in
-phase 2 each home's share of the lot is kept within 5 m of its walls (`homes::PRIVATE_PATIO_M`), so a household's
-chairs, barbecue and pets stay on its patio and entry, not across the shared green. A lot with two homes is split between them (above); another home-like building on a lot (a garage tagged as
-a house) gets no yard. A house with no lot gets a back yard (front toward the nearest street,
-shrunk to free ground; a footprint over 12 m wide is cut into ~7 m plots) with its fence or hedge and contents by
-the regional odds. Shops, schools and flats get bins or dumpsters.
+A lot with three or more homes is a common: the whole lot is lawn and in phase 2 each home's share is kept within 5 m
+of its walls (`homes::PRIVATE_PATIO_M`). Shops, schools and flats get bins or dumpsters.
 
-**Streets and parks.** Lamps at the regional spacing (not on service or unlit ways, nor paths in woods or fields),
-kerb drains every 28 m where there is a sidewalk, street trees on roads 5 m or wider without a photo. A park of
-200 m2 or more gets a bench per 1500 m2 or part of it, six at most (and trees and a pond without a photo). A wood no survey covered gets a tree every 8 m.
+### Lots (`lots.rs`)
 
-The fill never moves or removes buildings, roads, water or ground (only `passages.rs` cuts buildings and water).
-Fences are **cut**, measured lines too, before the openings are added:
-- `drop_fences_in_hedges`: a fence within 0.6 m inside a hedge over its whole length (the same boundary twice).
-- `open_driveways`: fence across a driveway (or within 0.8 m of its end) for 2 m or more is removed and the fence
-  split; a fence alongside a drive (a side line, or on its edge) stays.
-- `cut_fences_in_buildings`: fence, wall or hedge passing through a building is removed there (and within 0.6 m
-  along a wall).
-- `cut_fences_on_carriageways`: a line drawn across a street or alley is cut to the kerb and 0.4 m past it; one
-  along the kerb stays.
-
-After the passages, `heal_fences` closes the holes nothing explains any more: two ends of one kind facing each other
-along a line are joined where the stretch between is clear (no wall within 0.6 m, water, carriageway, path or drive)
-and both fragments are generated with a gap under 1.5 m, or the gap lay along a building the passages took away. New pieces are appended, so openings keep
-their fences. Then `join_fence_ends` puts generated fence ends that stop short of another fence or a wall (within 1 m, with
-no road, path, drive or water between) onto it: each step above lays fence only where none stands within 0.3-0.35 m and cuts at
-walls on a 0.2 m step (or 0.6 m off a wall it runs along), so without it no corner, T or wall joint closed.
-
-### Lots: drives, fronts, palms (`lots.rs`)
-
-- `alley_aprons` (North America): a house whose back faces an alley within 15 m gets a driveway from the alley to a
-  rear corner (a parking pad), unless the photo already shows one there.
-- `street_drives` (North America, Australia): a detached house with no drive gets one from the garage end of its
-  front to the kerb, 3.2 m wide (5.6 m for a house over 14 m), unless something is in the way.
-- `connect_drives`: a drive that stops short of the street (a photo drive ending at the lot line) is carried on to
-  the carriageway or alley, straight out or straight to the nearest carriageway (within 20 m, nothing solid in the
-  way), else round what is in the way (within 30 m).
-- `garage_drives` (after the fill): every garage of 12 m2 or more that no drive meets in front of a wall gets the
-  shortest drive (2.6 m wide) from one of its walls to a street or alley, round anything solid, within 150 m; a car
-  squeezes straight out between neighbours first (a garage in a row). A garage the fill made that no drive reaches
-  becomes a shed. `garage_door_of` puts the garage door on the wall whose ground in front is that drive (or the
-  street it stands on); the interior hangs it there.
-- `front_boundaries_with`: the front line is the lot edge the door's way out crosses. `priors::front` gives the
-  odds: walled countries 95 % (a 1.6 m wall, or a hedge), American historic rows 50 % (railings), other American
-  homes 13 % (a 1 m picket or chain link), British terraces 90 % (a 0.8 m brick wall, or a hedge), other British
-  homes 73 % (brick wall, hedge or picket), the Low Countries 60 % (a hedge or a 0.5 m brick wall), Australia and
-  New Zealand 55 %, German-speaking countries 75 % (railings, hedge or picket). A dense cloud decides instead, as on
-  the back lines. A front stops 0.3 m short of driveways (pieces under 1.5 m are left out); none is built through a
-  building, in the street (a parcel drawn to the road's middle), where a fence stands, or on a front under 2.5 m. The
-  piece the door's path crosses has a 1.1 m gate there (`OpeningKind::Gate`, a hung leaf): 60 % shut (a 9 cm gap
-  under it), else standing open; where the path is less than 0.7 m from the piece's end, that piece is left out.
+- `alley_aprons` (North America): a house whose back faces an alley within 15 m gets a parking pad from it.
+- `connect_drives`: a drive that reaches no street is carried on to one (20 m straight, 18 m round obstacles); drives
+  that touch share one connection; one that cannot reach is dropped, or a patio where it touches the house.
+- `garage_drives`: every garage of 12 m2 or more gets the shortest drive, straight from a wall if it can, else round
+  obstacles within 45 m, at most 2.5 m over a neighbour's plot. A garage no drive reaches, or in a park, is a shed.
+  `garage_door_of` puts the garage door on the wall whose ground in front is that drive.
 - `make_palms`: Florida and coastal southern California (55 % of street trees, 30 % of yard trees), the desert,
   the Gulf coast and southern Iberia (40 % and 18 %).
 
@@ -311,10 +248,11 @@ be gone, so the search for the shortest cut routes round it, through sheds, gara
   A brick wall takes its house's brick; a front railing stands on a low kerb.
 - `stores.rs`: dumpsters beside the back wall of every store building, unless one stands within 4 m; a bench by
   the door of half the takeaway shops (fast food, cafe, bakery, ice cream).
-- `parking.rs`: explicit parking sides and orientation override width priors; no-parking is honored, and traffic
+- `parking.rs` (none inferred on one-way streets nothing fronts, nor on marked through roads): explicit parking sides and orientation override width priors; no-parking is honored, and traffic
   lanes and cycle lanes keep their space. Unknown roads infer two sides from 9.5 m or one from 7.2 m (5.2 m one-way);
   where most homes along a road (flats count per unit) have no drive or garage, from 8 m and 6 m. Each kerb slot is
-  taken 20 % of the time plus 65 % times that share of homes without off-street parking.
+  taken 8 % of the time plus 62 % times that share of homes without off-street parking. `parking::kerb` gives the legal
+  kerb spaces; the households' cars (phase 2) use the same ones.
   Oriented car footprints and kerb access avoid mapped crossings, driveways, buildings, paths, hydrants and transverse
   junctions. Observed cars are kept.
 - `bays.rs` (Britain and Ireland, 80 % of homes): a canted bay beside the door, 0.75 m deep. Narrow fronts mostly
@@ -528,9 +466,9 @@ the front wall, inward from it). Interiors only add `MapData::interiors`.
 - **Pets** (`week::pet_week`): dogs are let out into the back garden first and last thing and walked on the street
   with their walker (the same path, at the same time); cats go out in the morning, roam their own yard and the
   neighbours' (within 45 m, over the fences) and are shut in at dusk. An animal shut indoors is `Away`.
-- **Grids** (`grids.rs`, 0.5 m cells): walk (walls, water, fences but gates and full-height gaps, hedges, shrubs,
-  beds, pools, sheds, cars, things) and cover height (solid barriers, shrubs, cars, bins, pots; not chain link or
-  railings).
+- **Grids** (`grids.rs`, 0.5 m cells): walk (walls, water, beds, pools, and every solid of `MapData::solids()` from
+  0.3 m over the floor to head height within a body's 0.2 m; front porches are walked over) and cover height (wide
+  solids and closed fences; not chain link or railings).
 - **Stage:** `Life`, or `GardenSit` (the gardener is in the chair at the start, whatever the routine; the report
   notes winter or darkness; it fails when no home has room for the chair).
 
@@ -541,6 +479,7 @@ the front wall, inward from it). Interiors only add `MapData::interiors`.
 | `lib.rs`, `main.rs` | `gamify_area` stage order, `test_map`, `surveyed_lots`, `open_ground_spawn`; the CLI |
 | `import.rs`, `priors.rs` | Area to MapData's real parts, `Evidence`, crowns; regional habits for unknown values |
 | `fill.rs` | Yards, lot fences, outbuildings, bins, street and park props; region flags; fence cuts |
+| `grading.rs`, `grounds.rs`, `boundaries.rs` | Plot grading and retaining walls; forecourts, paved yards, allotments, bays, pools; railway fences, doubled fences, spare gates |
 | `lots.rs` | Alley aprons, street drives, front boundaries and gates, palms |
 | `passages.rs` | Ground patches; archways and footbridges into sealed blocks and houses |
 | `features.rs` | Gates, holes, small gaps, hedgehog highways, entrances, drainpipes, tree records, roof links |

@@ -2,9 +2,11 @@ use bevy::prelude::*;
 use sim::map::{AreaKind, MapData, PropKind, Vec2 as MapVec2};
 
 use crate::geom::{signed_area, to_bevy, Geo};
-use crate::paint::{candy, mix, shade};
+use crate::flora::tree::{evergreen, home, tree_look, Key};
+use crate::flora::Stand;
+use crate::paint::{candy, shade};
 use crate::surface::Surface;
-use crate::world_mesh::{centroid, vary};
+use sim::map::{centroid, vary};
 
 const BAND_M: f32 = 60.0;
 const REACH_M: f32 = 650.0;
@@ -26,6 +28,7 @@ struct Edge {
     footprint: f32,
     trees: f32,
     tree_h: f32,
+    looks: Vec<crate::flora::tree::TreeLook>,
     wood: f32,
 }
 
@@ -64,6 +67,7 @@ fn edges(map: &MapData) -> Vec<Edge> {
         if let Some(p) = map.props.get(t.prop as usize).filter(|p| near(p.pos)) {
             let k = side(map, p.pos).0;
             e[k].tree_h += t.height_m;
+            e[k].looks.push(tree_look(Some(t), home(map), vary(p.pos.x, p.pos.y, 5) >> 3));
         }
     }
     for a in map.areas.iter().filter(|a| a.kind == AreaKind::Wood && a.polygon.len() > 2) {
@@ -105,7 +109,7 @@ fn ground_height(map: &MapData, far: f32, p: MapVec2) -> f32 {
     edge + (far - edge) * t * t * (3.0 - 2.0 * t)
 }
 
-pub fn build(map: &MapData, g: &mut Geo, ground: Color, surface: Surface) {
+pub fn build(map: &MapData, g: &mut Geo, stands: &mut Vec<Stand>, ground: Color, surface: Surface) {
     let rim: Vec<f32> = (0..40).map(|k| {
         let t = k as f32 / 40.0 * 4.0;
         let (s, f) = (t.floor() as usize, t.fract());
@@ -132,7 +136,6 @@ pub fn build(map: &MapData, g: &mut Geo, ground: Color, surface: Surface) {
     }
     let edges = edges(map);
     let season = crate::season::now();
-    let leaf = mix(mix(candy(74, 96, 52), candy(170, 120, 60), season.autumn * 0.7), candy(132, 120, 110), 1.0 - season.leaves);
     let ang = grid_angle(map);
     let (u, v) = (MapVec2::new(ang.cos(), ang.sin()), MapVec2::new(-ang.sin(), ang.cos()));
     let centre = MapVec2::new(map.width * 0.5, map.height * 0.5);
@@ -151,6 +154,15 @@ pub fn build(map: &MapData, g: &mut Geo, ground: Color, surface: Surface) {
             let street = a.rem_euclid(7) == 0 || b.rem_euclid(4) == 0;
             let base = h(p);
             let roll = unit(hash >> 5);
+            if street && out < 300.0 {
+                let along = if a.rem_euclid(7) == 0 { v } else { u };
+                let (dx, dy) = (along.x * CELL_M * 0.52, along.y * CELL_M * 0.52);
+                let (nx, ny) = (-along.y * 2.8, along.x * 2.8);
+                let mid = MapVec2::new(centre.x + u.x * a as f32 * CELL_M + v.x * b as f32 * CELL_M, centre.y + u.y * a as f32 * CELL_M + v.y * b as f32 * CELL_M);
+                let at = |s: f32, t: f32| { let q = MapVec2::new(mid.x + dx * s + nx * t, mid.y + dy * s + ny * t); to_bevy(q, h(q) + 0.04) };
+                g.paint(candy(96, 96, 98), Surface::Asphalt, 0.0);
+                g.quad(at(-1.0, -1.0), at(1.0, -1.0), at(1.0, 1.0), at(-1.0, 1.0), Vec3::Y);
+            }
             let house_p = (e.built * CELL_M * CELL_M / e.footprint.max(40.0)).min(0.9);
             if !street && roll < house_p && !e.houses.is_empty() {
                 let hs = &e.houses[(hash >> 13) as usize % e.houses.len()];
@@ -158,7 +170,7 @@ pub fn build(map: &MapData, g: &mut Geo, ground: Color, surface: Surface) {
                 let q = Quat::from_rotation_y(ang);
                 let c = to_bevy(p, base);
                 let corner = |x: f32, z: f32, y: f32| c + q * Vec3::new(x * len * 0.5, y, z * wid * 0.5);
-                g.colour(shade(hs.wall, 0.95));
+                g.paint(shade(hs.wall, 0.95), Surface::Render, 0.0);
                 for (x0, z0, x1, z1) in [(-1.0, -1.0, 1.0, -1.0), (1.0, -1.0, 1.0, 1.0), (1.0, 1.0, -1.0, 1.0), (-1.0, 1.0, -1.0, -1.0)] {
                     let out = q * Vec3::new(x0 + x1, 0.0, z0 + z1);
                     g.quad(corner(x0, z0, -0.5), corner(x1, z1, -0.5), corner(x1, z1, hs.height), corner(x0, z0, hs.height), out);
@@ -166,7 +178,19 @@ pub fn build(map: &MapData, g: &mut Geo, ground: Color, surface: Surface) {
                         g.tri(corner(x0, z0, hs.height), corner(x1, z1, hs.height), corner(0.0, z0, hs.height + hs.rise), out);
                     }
                 }
-                g.colour(hs.roof);
+                if out < 260.0 {
+                    g.paint(candy(34, 40, 46), Surface::Glass, 0.1);
+                    let rows = (hs.height / 2.8).floor().max(1.0) as i32;
+                    let cols = (len / 2.6).floor().max(1.0) as i32;
+                    for i in 0..rows * cols {
+                        let (x, y) = (((i / rows) as f32 + 0.5) / cols as f32 * 2.0 - 1.0, (i % rows) as f32 * 2.8 + 0.9);
+                        for z in [-1.0f32, 1.0] {
+                            let o = q * Vec3::Z * z * 0.03;
+                            g.quad(corner(x - 1.0 / len, z, y) + o, corner(x + 1.0 / len, z, y) + o, corner(x + 1.0 / len, z, y + 1.4) + o, corner(x - 1.0 / len, z, y + 1.4) + o, q * Vec3::Z * z);
+                        }
+                    }
+                }
+                g.paint(hs.roof, Surface::Shingle, 0.0);
                 if hs.rise > 0.0 {
                     for z in [-1.0f32, 1.0] {
                         g.quad(corner(-1.08, z * 1.08, hs.height - 0.1), corner(1.08, z * 1.08, hs.height - 0.1), corner(1.08, 0.0, hs.height + hs.rise), corner(-1.08, 0.0, hs.height + hs.rise), q * Vec3::new(0.0, 1.0, z));
@@ -182,18 +206,36 @@ pub fn build(map: &MapData, g: &mut Geo, ground: Color, surface: Surface) {
                 let th = vary(p.x + t as f32, p.y, 77);
                 let tp = MapVec2::new(p.x + (unit(th) - 0.5) * CELL_M * 0.7, p.y + (unit(th >> 9) - 0.5) * CELL_M * 0.7);
                 let ht = e.tree_h * (0.7 + 0.6 * unit(th >> 4));
-                let (r, ry) = (ht * 0.3, ht * 0.32);
-                let c = to_bevy(tp, h(tp) + ht - ry);
-                g.colour(candy(90, 80, 72));
-                g.taper(to_bevy(tp, h(tp) - 0.2), Vec3::Y, ht - ry, ht * 0.02, ht * 0.01, 3);
-                g.paint(shade(leaf, 0.85 + 0.3 * unit(th >> 12)), Surface::Foliage, 0.0);
-                let ph = unit(th >> 7) * 6.0;
-                g.patch(4, 7, false, &|t, a| {
-                    let phi = t * std::f32::consts::PI;
-                    let bump = 0.85 + 0.15 * (a * 3.0 + ph).cos();
-                    (c + Vec3::new(a.cos() * r * phi.sin() * bump, -ry * phi.cos(), a.sin() * r * phi.sin() * bump), shade(leaf, 0.8 + 0.25 * t))
-                });
+                let look = e.looks.get((th >> 14) as usize % e.looks.len().max(1)).copied().unwrap_or_else(|| tree_look(None, home(map), th >> 14));
+                let r = ht * if look.spire() { 0.22 } else { 0.36 };
+                let key = Key::new(look, ht * 0.85, r, if evergreen(None, look) { (1.0, 0.0) } else { (season.leaves, season.autumn) }, th);
+                let (tall, rad) = key.dims();
+                let base = to_bevy(tp, h(tp));
+                g.paint(candy(96, 84, 70), Surface::Bark, 0.1);
+                g.taper(base - Vec3::Y * 0.3, Vec3::Y, ht * 0.5, ht * 0.022, ht * 0.012, 5);
+                stands.push(Stand { key, at: base + Vec3::Y * ht * 0.15, yaw: unit(th >> 6) * 6.28, scale: Vec3::new(r / rad, ht * 0.85 / tall, r / rad), foot: Vec2::ZERO, far: true });
             }
+        }
+    }
+    let wooded: f32 = edges.iter().map(|e| e.trees + e.wood * 0.02).sum::<f32>() / 4.0;
+    let leafy = crate::paint::mix(shade(crate::paint::grass(0.5), 0.55), candy(96, 84, 70), 1.0 - season.leaves);
+    for (ring, reach) in [REACH_M * 0.95, REACH_M * 1.35, REACH_M * 1.9].into_iter().enumerate() {
+        let n = 220;
+        let rough = |i: i32, k: f32, s: u32| {
+            let x = i.rem_euclid(n) as f32 * k;
+            let (f, e) = (x.fract(), |c: f32| unit(vary(c, ring as f32, s)));
+            e(x.floor()) + (e(x.floor() + 1.0) - e(x.floor())) * f * f * (3.0 - 2.0 * f)
+        };
+        let point = |i: i32| {
+            let t = i as f32 / n as f32 * std::f32::consts::TAU;
+            let tall = (4.0 + 10.0 * rough(i, 0.1, 3) + 5.0 * rough(i, 0.5, 5) + 3.0 * rough(i, 1.0, 7)) * (0.5 + (wooded * 60.0).min(0.9)) * (1.0 + ring as f32 * 0.45);
+            (to_bevy(MapVec2::new(centre.x + t.cos() * (reach + map.width * 0.5), centre.y + t.sin() * (reach + map.width * 0.5)), far), tall)
+        };
+        g.paint(leafy, Surface::Foliage, 0.0);
+        for i in 0..n {
+            let ((a, ha), (b, hb)) = (point(i), point(i + 1));
+            let out = to_bevy(centre, far) - (a + b) * 0.5 + Vec3::Y * reach * 0.6;
+            g.quad(a - Vec3::Y * 4.0, b - Vec3::Y * 4.0, b + Vec3::Y * hb, a + Vec3::Y * ha, out);
         }
     }
 }

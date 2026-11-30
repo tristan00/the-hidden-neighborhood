@@ -332,6 +332,14 @@ pub fn add_missing_buildings(osm: &mut crate::osm::Osm, fps: &[Footprint]) -> us
             existing.push((o.clone(), bbox(o), centroid(o)));
         }
     }
+    let roads: Vec<LatLon> = osm.ways.iter()
+        .filter(|w| w.tags.get("highway").is_some_and(|h| matches!(h.trim_end_matches("_link"), "motorway" | "trunk" | "primary" | "secondary" | "tertiary" | "residential" | "unclassified" | "living_street")) && !w.tags.contains_key("tunnel"))
+        .flat_map(|w| w.geom.windows(2).flat_map(|s| {
+            let n = ((s[1].0 - s[0].0).hypot(s[1].1 - s[0].1) / 3e-5).ceil().max(1.0) as usize;
+            let (a, b) = (s[0], s[1]);
+            (0..n).map(move |k| (a.0 + (b.0 - a.0) * k as f64 / n as f64, a.1 + (b.1 - a.1) * k as f64 / n as f64))
+        }))
+        .collect();
     let mut next_id = -1i64;
     let mut added = 0;
     for fp in fps {
@@ -341,7 +349,8 @@ pub fn add_missing_buildings(osm: &mut crate::osm::Osm, fps: &[Footprint]) -> us
             let overlap = b.0 <= fb.2 && fb.0 <= b.2 && b.1 <= fb.3 && fb.1 <= b.3;
             overlap && (inside(c, r) || inside(*ec, &fp.ring))
         });
-        if covered {
+        let on_road = || roads.iter().filter(|p| inside(**p, &fp.ring)).count() >= 4;
+        if covered || on_road() {
             continue;
         }
         let mut tags = crate::osm::Tags::new();

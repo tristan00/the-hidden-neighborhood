@@ -85,6 +85,7 @@ pub fn fetch_session(url: &str, wanted: &[String], cache: &Path, cookies: Option
         }
     }
     if missing.is_empty() { return Ok(found) }
+    crate::net::turn(url)?;
     let mut command = Command::new("curl");
     command.args(["-sSfL", "--connect-timeout", "10", "--max-time", "180", "-A", crate::net::USER_AGENT]);
     if let Some(path) = cookies { command.arg("-b").arg(path).arg("-c").arg(path); }

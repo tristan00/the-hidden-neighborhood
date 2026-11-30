@@ -395,7 +395,7 @@ impl SurvivalState {
                     stock: UNLIMITED,
                     max: UNLIMITED,
                 }),
-                AreaKind::Park | AreaKind::Field | AreaKind::Wood | AreaKind::Paved => {}
+                _ => {}
             }
         }
         let mut bowled = Vec::new();

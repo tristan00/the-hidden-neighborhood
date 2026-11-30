@@ -1,7 +1,13 @@
 
 use bevy::pbr::{DistanceFog, FogFalloff};
+use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
+use bevy::anti_alias::taa::TemporalAntiAliasing;
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::light::ShadowFilteringMethod;
+use bevy::pbr::ScreenSpaceAmbientOcclusion;
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
+use bevy::render::view::{ColorGrading, ColorGradingGlobal, Msaa};
 
 use crate::Settings;
 
@@ -30,8 +36,15 @@ pub(crate) fn spawn_camera(mut commands: Commands, settings: Res<Settings>) {
             falloff: FogFalloff::from_visibility_squared(260.0),
             ..default()
         },
-        Bloom { intensity: 0.12, ..Bloom::NATURAL },
-        bevy::render::view::ColorGrading::default(),
+        Bloom { intensity: 0.06, ..Bloom::NATURAL },
+        Tonemapping::AcesFitted,
+        ColorGrading { global: ColorGradingGlobal { post_saturation: 0.98, ..default() }, ..default() },
+        Msaa::Off,
+        TemporalAntiAliasing::default(),
+        ContrastAdaptiveSharpening { enabled: true, sharpening_strength: 0.35, ..default() },
+        ShadowFilteringMethod::Temporal,
+        ScreenSpaceAmbientOcclusion { radius: 0.9, ..default() },
+        bevy::pbr::ContactShadows { linear_steps: 12, thickness: 0.12, length: 0.28 },
         FollowCamera,
     ));
 }

@@ -60,6 +60,10 @@ impl Cloud {
             "swissSURFACE3D" => "swissSURFACE3D, swisstopo (Open Government Data)",
             "NRW_3D_Messdaten" => "3D-Messdaten, Geobasis NRW (dl-de/zero-2-0)",
             "Bavaria_DOM20_DGM1" => "DOM20/DGM1, Bayerische Vermessungsverwaltung (CC BY 4.0)",
+            "Scottish_Public_Sector_LiDAR" => "Scottish Public Sector LiDAR (Open Government Licence v3)",
+            "AHN5" => "AHN5 point cloud via GeoTiles.nl (CC0)",
+            "Welsh_Government_LiDAR" => "Welsh Government LiDAR 2020-23 (Open Government Licence v3)",
+            "Saxony_DOM1_DGM1" => "DOM1 and DGM1, Landesamt fuer Geobasisinformation Sachsen (dl-de/by-2-0)",
             "EA_National_LIDAR" => "Environment Agency National LIDAR Programme (Open Government Licence v3; OSGB36/ODN)",
             _ => ATTRIBUTION,
         }
@@ -475,24 +479,7 @@ fn read_resource(res: &Resource, bbox: (f64, f64, f64, f64), proj: &Projection, 
     }
     let nodes = nodes_touching(&info.bounds, q, &get)?;
     let keys: Vec<Key> = nodes.iter().map(|n| n.0).collect();
-    let files: Vec<Result<Vec<u8>, String>> = {
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        type Slot = std::sync::Mutex<Option<Result<Vec<u8>, String>>>;
-        let slots: Vec<Slot> = keys.iter().map(|_| std::sync::Mutex::new(None)).collect();
-        std::thread::scope(|sc| {
-            for _ in 0..8 {
-                sc.spawn(|| loop {
-                    let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    if i >= keys.len() {
-                        break;
-                    }
-                    let r = get(&format!("ept-data/{}.laz", keys[i].name()));
-                    *slots[i].lock().unwrap() = Some(r);
-                });
-            }
-        });
-        slots.into_iter().map(|m| m.into_inner().unwrap().unwrap_or(Err("not fetched".into()))).collect()
-    };
+    let files: Vec<Result<Vec<u8>, String>> = keys.iter().map(|k| get(&format!("ept-data/{}.laz", k.name()))).collect();
     let (bs, bw, bn, be) = buffered(bbox, BUFFER_M);
     let mut pts = Vec::new();
     let mut bytes = 0u64;
@@ -1480,10 +1467,10 @@ pub fn storeys_from_eave(eave_m: f32) -> u8 {
     ((eave_m - 1.2) / 2.9).round().clamp(1.0, 60.0) as u8
 }
 
-pub fn storey_cut(eaves: &[f32]) -> f32 {
+pub fn storey_cut(eaves: &[f32], usual: f32) -> f32 {
     let mut s: Vec<f32> = eaves.iter().copied().filter(|e| (2.2..=9.0).contains(e)).collect();
     if s.len() < 8 {
-        return 5.55;
+        return usual;
     }
     s.sort_by(|a, b| a.total_cmp(b));
     let n = s.len();
@@ -1497,14 +1484,14 @@ pub fn storey_cut(eaves: &[f32]) -> f32 {
             best = Some((sse, k));
         }
     }
-    let Some((_, k)) = best else { return 5.55 };
+    let Some((_, k)) = best else { return usual };
     let (ml, mh) = (s[..k].iter().sum::<f32>() / k as f32, s[k..].iter().sum::<f32>() / (n - k) as f32);
     let cut = (s[k - 1] + s[k]) / 2.0;
     let near = s.iter().filter(|e| (cut - 0.4..cut + 0.4).contains(*e)).count();
     if mh - ml >= 1.8 && (3.6..=6.0).contains(&cut) && near * 10 <= n {
         cut
     } else {
-        5.55
+        usual
     }
 }
 

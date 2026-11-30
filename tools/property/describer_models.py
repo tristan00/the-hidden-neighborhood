@@ -28,7 +28,6 @@ OFFSETS = [(0, 0), (-500, -500), (500, -500), (-500, 500), (500, 500)]
 ROOF_CLASSES = ["flat", "gable", "hip", "shed", "complex"]
 ROOF_MAP = {"flat": "flat", "gable": "gable", "hip": "hip", "half_hip": "hip", "pyramid": "hip", "shed": "shed", "complex": "complex", "mansard": "complex"}
 ROOF_TRUTH = {"hiltrup_de", "uster_ch"}
-FLOOR_SRC = {"gwr", "ma_assessor", "bdtopo"}
 NOT_ROOF = {"is_us", "is_ch", "is_fr", "is_de", "is_nl", "eave", "storey_cut", "storeys_rule"}
 
 
@@ -148,12 +147,6 @@ def fit_roof(X, y, seed=0):
                                           random_state=seed).fit(X, y)
 
 
-def fit_storeys(X, y, seed=0):
-    from sklearn.ensemble import HistGradientBoostingRegressor
-
-    return HistGradientBoostingRegressor(max_iter=300, learning_rate=0.05, max_leaf_nodes=31, l2_regularization=1.0, random_state=seed).fit(X, y)
-
-
 def rule_roof(f):
     if f["fit_ok"] != 1:
         return None
@@ -191,31 +184,6 @@ def train():
     doc = export(m, rf, MODELS / "roof.json", m.classes_)
     chk = np.abs(eval_doc(doc, Xr[:200]) - m._raw_predict(Xr[:200])).max()
     print(f"  roof.json: {len(doc['trees'])} iterations x {len(doc['classes'])} classes, export check max |diff| {chk:.2e}")
-
-    so = [r for r in R if r[6].get("floors_src") in FLOOR_SRC and r[6].get("floors") and r[4] not in ("Shed", "Garage")]
-    Xs = np.array([[r[5][k] for k in names] for r in so], float)
-    ys = np.array([float(r[6]["floors"]) for r in so])
-    ps = np.array([r[0] for r in so])
-    north = np.array([r[3] >= SIZE / 2 for r in so])
-    rule = np.array([r[5]["storeys_rule"] for r in so])
-    print("\nstoreys:", dict(Counter(ps)))
-
-    def rep(name, p, y, rl):
-        ok = ~np.isnan(rl)
-        print(f"  {name}: n={len(y)} model exact {np.mean(np.round(p) == y):.1%} within 1 {np.mean(np.abs(np.round(p) - y) <= 1):.1%} MAE {np.mean(np.abs(np.round(p) - y)):.2f}; "
-              f"rule exact {np.mean(rl[ok] == y[ok]):.1%} (n={ok.sum()})")
-
-    for test in sorted(set(ps)):
-        tr, te = ps != test, ps == test
-        rep(f"leave out {test}", fit_storeys(Xs[tr], ys[tr]).predict(Xs[te]), ys[te], rule[te])
-    m = fit_storeys(Xs[north], ys[north])
-    for pid in sorted(set(ps)):
-        te = (~north) & (ps == pid)
-        rep(f"north half -> south half, {pid}", m.predict(Xs[te]), ys[te], rule[te])
-    m = fit_storeys(Xs, ys)
-    doc = export(m, names, MODELS / "storeys.json")
-    chk = np.abs(eval_doc(doc, Xs[:200])[:, 0] - m.predict(Xs[:200])).max()
-    print(f"  storeys.json: {len(doc['trees'])} iterations, export check max |diff| {chk:.2e}")
 
 
 if __name__ == "__main__":

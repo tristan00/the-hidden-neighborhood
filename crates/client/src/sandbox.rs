@@ -2,32 +2,32 @@
 use std::process::ExitCode;
 
 use bevy::app::AppExit;
-use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 use sim::map::{MapData, Vec2 as MapVec2};
 use sim::species::Species;
-use sim::Gait;
 use sim::motion::course::Course;
 
 use crate::camera::FollowCamera;
+use crate::controls::Controls;
 use crate::drive::{self, Driver, Input, Place, Script, TICK};
-use crate::engine::{self, Crowd, LocoIntent, LocoState, ModelRegistry, SpawnCx};
+use crate::engine::track::{Behind, Track};
+use crate::engine::{self, Crowd, LocoIntent, ModelRegistry, SpawnCx};
 use crate::geom::to_bevy;
+use crate::drive::line_length;
 use crate::models;
+use crate::people::{Act, Doing};
 use crate::ui::style::{panel, panel_border, text, INK, INK_DIM, PANEL_BG, SMALL_SIZE, TEXT_SIZE, WARN};
 use crate::Settings;
 
 pub const DEFAULT_MAP_SIZE_M: f32 = area_describer::DEFAULT_SIZE_M as f32;
 
-const BODY_RADIUS: f32 = 0.15;
 const MIN_DISTANCE: f32 = 0.45;
 const MAX_DISTANCE: f32 = 40.0;
 const OVERHEAD_MAX_DISTANCE: f32 = 400.0;
 const OVERHEAD_DEFAULT_DISTANCE: f32 = 90.0;
-const MAX_PITCH: f32 = 1.35;
-const LOOK_RATE: f32 = 0.0035;
+const MAX_PITCH: f32 = 1.3;
+const MIN_PITCH: f32 = -0.45;
 const OVERHEAD_PITCH: f32 = 1.5;
-pub const MAX_STEP_UP: f32 = 0.35;
 const FREE_SPEED: f32 = 6.0;
 const FREE_START_BACK: f32 = 7.0;
 const FREE_START_UP: f32 = 9.0;
@@ -57,28 +57,76 @@ fn when(day_of_year: u16, hour: f32) -> String {
     format!("2023-{month:02}-{day:02}T{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
-fn spawn_town(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, registry: Res<ModelRegistry>, town: Option<Res<SandboxTown>>, map: Res<SandboxMap>, settings: Res<Settings>) {
+#[derive(Component)]
+struct Stroll {
+    path: Vec<MapVec2>,
+    at: f32,
+    pace: f32,
+    side: f32,
+}
+
+#[derive(Component)]
+struct Standing(sim::motion::Other);
+
+fn crowd_around(mut driver: ResMut<Driver>, walkers: Query<(), With<Stroll>>, people: Query<(&Standing, &Transform)>) {
+    if !walkers.is_empty() {
+        let others = people.iter().map(|(s, tf)| {
+            let to = tf.rotation * Vec3::NEG_Z;
+            sim::motion::Other { at: sim::motion::Vec3::at(MapVec2::new(tf.translation.x, -tf.translation.z), tf.translation.y), heading: (-to.z).atan2(to.x), ..s.0.clone() }
+        }).collect();
+        driver.around = std::sync::Arc::new(driver.around.with(others));
+    }
+}
+
+fn stroll(time: Res<Time>, map: Res<SandboxMap>, mut q: Query<(&mut Stroll, &mut Transform)>) {
+    let dt = time.delta_secs();
+    for (mut s, mut tf) in &mut q {
+        let whole = line_length(&s.path);
+        s.at = (s.at + s.pace * dt).rem_euclid(whole * 2.0);
+        let back = s.at > whole;
+        let mut left = if back { 2.0 * whole - s.at } else { s.at };
+        let Some(w) = s.path.windows(2).find(|w| {
+            let l = line_length(w);
+            let here = left <= l;
+            if !here {
+                left -= l;
+            }
+            here
+        }) else { continue };
+        let l = line_length(w).max(1e-4);
+        let (dx, dy) = ((w[1].x - w[0].x) / l, (w[1].y - w[0].y) / l);
+        let p = MapVec2::new(w[0].x + dx * left - dy * s.side, w[0].y + dy * left + dx * s.side);
+        let (dx, dy) = if back { (-dx, -dy) } else { (dx, dy) };
+        let k = 1.0 - (-6.0 * dt).exp();
+        let to = to_bevy(p, map.0.walking_height(p));
+        tf.translation = if tf.translation.distance(to) > 3.0 { to } else { tf.translation.lerp(to, k) };
+        tf.rotation = tf.rotation.slerp(Quat::from_rotation_y((-dx).atan2(dy)), k);
+    }
+}
+
+fn spawn_town(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, registry: Res<ModelRegistry>, town: Option<Res<SandboxTown>>, map: Res<SandboxMap>, settings: Res<Settings>, mut fleet: ResMut<crate::car::Fleet>, world: Res<crate::scene::IndoorMat>) {
     let Some(town) = town else { return };
     let away = |p: MapVec2, r: f32| settings.fixed_camera.is_none_or(|(x, y, _)| (p.x - x).hypot(p.y - y) > r);
-    let mut g = crate::geom::Geo::default();
-    for c in &town.0.cars {
-        if let sim::humans::Parking::Driveway { pos, heading } | sim::humans::Parking::Street { pos, heading } = c.parking {
-            let kerbside = |w: &sim::map::Way| (sim::map::dist_to_way(pos, w) - (w.width - c.width_m) * 0.5).abs() < 0.9;
-            if !away(pos, c.length_m * 0.5 + 6.0) || matches!(c.parking, sim::humans::Parking::Street { .. }) && !map.0.roads.iter().any(kerbside) {
-                continue;
-            }
-            let start = g.mark();
-            crate::world_mesh::car(&mut g, pos, heading, c.length_m, c.width_m, c.look);
-            g.translate_from(start, map.0.ground_height(pos));
-        }
+    for (_, c) in crate::drive::town_cars(&map.0, &town.0).filter(|(_, c)| away(c.parking.pos(), c.length_m * 0.5 + 6.0)) {
+        let parked = crate::car::Parked::new(&map.0, c.parking.pos(), c.parking.heading(), c.length_m, c.width_m, c.look);
+        fleet.spawn(&mut commands, &mut meshes, &parked);
     }
-    let lit = mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.6, ..default() });
-    commands.spawn((Mesh3d(meshes.add(g.into_mesh())), MeshMaterial3d(lit)));
     let mut outside = 0;
-    for r in town.0.residents.iter().filter(|r| r.start_inside.is_none() && !map.0.is_blocked(r.start_pos) && away(r.start_pos, 6.0) && !map.0.roads.iter().any(|w| sim::map::dist_to_way(r.start_pos, w) < w.width * 0.5)) {
+    let people = crate::drive::town_people(&map.0, &town.0).into_iter().filter(|(_, r)| away(r.start_pos, 6.0)).map(|(i, r)| (i, r, None));
+    for (i, r, path) in people.chain(crate::drive::town_walkers(&town.0).map(|(i, r, path)| (i, r, Some(path.clone())))) {
         let at = Transform::from_translation(to_bevy(r.start_pos, map.0.walking_height(r.start_pos))).with_rotation(Quat::from_rotation_y((-r.start_facing.x).atan2(r.start_facing.y)));
+        if let sim::humans::StartPosture::Sitting { seat } = r.start_posture {
+            let chair = &town.0.things[seat as usize];
+            commands.spawn((Mesh3d(meshes.add(crate::furnishings::mesh(chair, 0, 0.0).0.into_mesh())), MeshMaterial3d(world.world.clone()), crate::furnishings::transform(chair, &map.0, false)));
+        }
         let mut cx = SpawnCx { commands: &mut commands, meshes: &mut meshes, mats: &mut mats };
-        outside += usize::from(registry.spawn(&mut cx, &models::person_model_id(r.look, r.age, r.height_m), r.height_m, at, &r.name).is_some());
+        let Some(e) = registry.spawn(&mut cx, &crate::people::model_id(r.look, r.age, r.height_m), r.height_m, at, &r.name) else { continue };
+        outside += 1;
+        cx.commands.entity(e).insert(Standing(crate::drive::standing(&map.0, i, r)));
+        match path {
+            Some(path) => cx.commands.entity(e).insert(Stroll { at: line_length(&path) * ((r.look * 37 % 100) as f32 / 100.0), pace: r.walk_mps * (0.9 + (r.look % 20) as f32 * 0.01), side: ((r.look % 9) as f32 - 4.0) * 0.05, path }),
+            None => cx.commands.entity(e).insert(Doing { act: r.plan.get(r.start_act).map_or(Act::Stand, |a| crate::people::act_for(a, r.age)), gaze: 0.0 }),
+        };
     }
     println!("sandbox: phase 2: {} residents ({outside} outdoors), {} cars", town.0.residents.len(), town.0.cars.len());
 }
@@ -103,14 +151,8 @@ pub struct SandboxPlayer {
     pub pos: MapVec2,
     pub heading: MapVec2,
     pub speed: f32,
-    pub gait: Gait,
-    stride: f32,
     pub feet: f32,
     who: usize,
-    last: sim::motion::Vec3,
-    was_climbing: bool,
-    vis_off: Vec3,
-    clear: MapVec2,
 }
 
 #[derive(Resource, Default)]
@@ -132,6 +174,8 @@ pub struct SandboxView {
     pub yaw: f32,
     pub pitch: f32,
     pub distance: f32,
+    pub zoom: f32,
+    pub recentring: bool,
     pub max_distance: f32,
     pub max_pitch: f32,
     pub eye: f32,
@@ -172,10 +216,11 @@ impl CamMode {
         }
     }
 
-    pub fn next(self) -> CamMode {
+    pub fn next(self, playing: bool) -> CamMode {
         match self {
             CamMode::Third => CamMode::First,
-            CamMode::First => CamMode::Free,
+            CamMode::First if !playing => CamMode::Free,
+            CamMode::First => CamMode::Third,
             CamMode::Free => CamMode::Third,
         }
     }
@@ -192,8 +237,7 @@ impl CamMode {
 const FP_EYE_SHARE: f32 = 0.42;
 const FP_AHEAD_SHARE: f32 = 0.42;
 const FP_CLIMB_PITCH: f32 = 0.75;
-const FP_FOV: f32 = 1.2;
-const FOLLOW_FOV: f32 = 1.0;
+const FP_WIDER: f32 = 0.15;
 const FP_TURN_RATE: f32 = 7.0;
 const CHASE_TURN_RATE: f32 = 2.2;
 
@@ -221,33 +265,6 @@ enum HudLine {
     Verdict,
     Keys,
     Legend,
-}
-
-#[allow(dead_code)]
-pub fn step_controller(map: &MapData, pos: MapVec2, dir: MapVec2, speed: f32, dt: f32) -> MapVec2 {
-    let len = (dir.x * dir.x + dir.y * dir.y).sqrt();
-    if len < 1e-4 || speed <= 0.0 || dt <= 0.0 {
-        return pos;
-    }
-    let (dx, dy) = (dir.x / len * speed * dt, dir.y / len * speed * dt);
-    let probes = [(0.0, 0.0), (BODY_RADIUS, 0.0), (-BODY_RADIUS, 0.0), (0.0, BODY_RADIUS), (0.0, -BODY_RADIUS)];
-    let free = |from: MapVec2, to: MapVec2| {
-        let here = map.surface_height(from);
-        probes.iter().all(|(ox, oy)| {
-            let q = MapVec2::new(to.x + ox, to.y + oy);
-            !map.is_blocked(q) && map.surface_height(q) - here <= MAX_STEP_UP
-        })
-    };
-    let mut p = pos;
-    let tx = MapVec2::new(p.x + dx, p.y);
-    if free(p, tx) {
-        p = tx;
-    }
-    let ty = MapVec2::new(p.x, p.y + dy);
-    if free(p, ty) {
-        p = ty;
-    }
-    p
 }
 
 pub fn course_origin(map: &MapData) -> Option<MapVec2> {
@@ -309,6 +326,8 @@ pub fn run(mut settings: Settings) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    crate::boot::write_preview(&settings, &map);
+    let area_spec = area.as_ref().map(|(k, _)| *k);
     let town = area.and_then(|(k, a)| {
         let spec = place::PlanSpec { when: when(settings.day_of_year, settings.hour.unwrap_or(crate::lighting::DEFAULT_HOUR)), residents: None, stage: "life".into(), days: 1 };
         match place::plan(&mut map, k.lat, k.lon, mapgen::surveyed_lots(&a), &spec, settings.seed) {
@@ -319,7 +338,7 @@ pub fn run(mut settings: Settings) -> ExitCode {
             }
         }
     });
-    let probing = settings.script.as_deref() == Some("probe");
+    let probing = matches!(settings.script.as_deref(), Some("probe" | "tour"));
     let routing = matches!(settings.script.as_deref(), Some("route" | "explore"));
     let course_script = settings.script.is_some() && !probing && !routing;
     let course = if course_script || settings.map == mapgen::TEST_MAP_NAME && settings.bbox.is_none() && !probing && !routing {
@@ -340,6 +359,14 @@ pub fn run(mut settings: Settings) -> ExitCode {
     let hour = settings.hour.unwrap_or(crate::lighting::DEFAULT_HOUR);
     mapgen::stores::apply_hours(&mut map, 2, (hour * 60.0) as u16);
     map.build_index();
+    if let Some(minutes) = settings.crowd {
+        let spec = area_spec.expect("--crowd needs --bbox");
+        println!("crowd: {}", crate::collision::crowd(mechanics::game::GameSpec { place: place::PlaceSpec::LatLon { lat: spec.lat, lon: spec.lon }, size_m: spec.size_m, seed: settings.seed, species: settings.species, residents: None }, minutes));
+        return ExitCode::SUCCESS;
+    }
+    if let Some(out) = &settings.collision {
+        return crate::collision::run(out, map, town);
+    }
     println!("sandbox: map {:.0} m built in {:.0} ms", map.width, started.elapsed().as_secs_f64() * 1000.0);
     if let Some(name) = settings.view.clone() {
         let Some(p) = crate::views::resolve(&map, &name) else {
@@ -360,16 +387,9 @@ pub fn run(mut settings: Settings) -> ExitCode {
     if let Some(t) = town {
         app.insert_resource(SandboxTown(t));
     }
-    let style = settings.style.clone();
     configure(&mut app, map, settings);
     if let Some(c) = course {
         app.insert_resource(SandboxCourse(c));
-    }
-    if let Some(id) = style {
-        if let Err(e) = engine::select_style(&mut app, &id) {
-            eprintln!("urban_life: --style: {e}");
-            return ExitCode::FAILURE;
-        }
     }
     let exit = app.run();
     match exit {
@@ -384,7 +404,14 @@ pub(crate) fn configure(app: &mut App, mut map: MapData, settings: Settings) {
         map.yard_objects.retain(|o| if o.kind == sim::map::YardKind::Car { o.outline.iter().all(|p| (p.x - x).hypot(p.y - y) > 8.0) } else { o.source != sim::map::Source::Generated || !sim::map::point_in_polygon(cam, &o.outline) });
         map.build_index();
     }
-    app.insert_resource(SandboxMap(map))
+    if let Some(fps) = settings.fps {
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(1.0 / fps)));
+    }
+    if settings.trace.is_some() {
+        app.add_plugins(crate::trace::TracePlugin);
+    }
+    app.insert_resource(crate::scene::Ahead(Some(crate::scene::prepare(&map))))
+        .insert_resource(SandboxMap(map))
         .insert_resource(settings)
         .add_plugins((engine::EnginePlugin, crate::lighting::LightingPlugin, SandboxPlugin, crate::reach_view::ReachViewPlugin, crate::marks::MarksPlugin))
         .add_plugins((crate::screen::ScreenPlugin, crate::pointer::PointerPlugin, crate::minimap::MinimapPlugin))
@@ -396,6 +423,14 @@ pub(crate) fn configure(app: &mut App, mut map: MapData, settings: Settings) {
         .add_systems(Last, crate::report_frame_times);
 }
 
+pub fn follow_distance(size: f32) -> f32 {
+    (size * 2.9).clamp(0.8, 4.5)
+}
+
+pub fn follow_eye(size: f32) -> f32 {
+    (size * 0.55).clamp(0.12, 0.6)
+}
+
 pub struct SandboxPlugin;
 
 impl Plugin for SandboxPlugin {
@@ -404,14 +439,16 @@ impl Plugin for SandboxPlugin {
         let size = models::species_length_m(s.species.data_id());
         let view = SandboxView {
             yaw: -s.heading.to_radians() + s.cam_yaw.unwrap_or(0.0).to_radians(),
-            pitch: if s.overhead { OVERHEAD_PITCH } else { s.cam_pitch.map_or(0.22, |d| d.to_radians().clamp(0.02, 1.35)) },
+            pitch: if s.overhead { OVERHEAD_PITCH } else { s.cam_pitch.map_or(DEFAULT_PITCH, |d| d.to_radians().clamp(MIN_PITCH, MAX_PITCH)) },
             max_distance: if s.overhead { OVERHEAD_MAX_DISTANCE } else { MAX_DISTANCE },
             max_pitch: if s.overhead { OVERHEAD_PITCH } else { MAX_PITCH },
             distance: s
                 .cam_distance
-                .unwrap_or(if s.overhead { OVERHEAD_DEFAULT_DISTANCE } else { (size * 5.5).clamp(1.4, 4.5) })
+                .unwrap_or(if s.overhead { OVERHEAD_DEFAULT_DISTANCE } else { follow_distance(size) })
                 .clamp(MIN_DISTANCE, if s.overhead { OVERHEAD_MAX_DISTANCE } else { MAX_DISTANCE }),
-            eye: s.cam_eye.unwrap_or((size * 0.65).clamp(0.2, 0.6)),
+            zoom: 0.0,
+            recentring: false,
+            eye: s.cam_eye.unwrap_or(follow_eye(size)),
             mode: s.cam,
             ground_mode: if s.cam == CamMode::Free { CamMode::Third } else { s.cam },
             look_pitch: -0.08,
@@ -421,14 +458,16 @@ impl Plugin for SandboxPlugin {
             .init_resource::<crate::indoor::IndoorShown>()
             .init_resource::<BelowSurface>()
             .init_resource::<CameraAudit>()
-            .add_systems(Startup, (spawn_world, spawn_town))
+            .init_resource::<Controls>()
+            .add_systems(Startup, (spawn_world, spawn_town).chain())
+            .add_systems(PreUpdate, inject_presses.after(bevy::input::InputSystems).before(bevy::ui::UiSystems::Focus))
             .add_systems(
                 Update,
                 (
-                    inject_presses,
+                    crate::controls::read,
                     toggles,
                     scheduled_cams,
-                    engine::style::cycle_style_on_key,
+                    crate::tour::tour,
                     drive_player,
                     swap_model,
                     animate_player.before(engine::anim::drive_animation).before(engine::gait::drive_gait),
@@ -441,7 +480,7 @@ impl Plugin for SandboxPlugin {
                 )
                     .chain(),
             )
-            .add_systems(Update, (models::animate_creatures.after(engine::anim::drive_animation), extra_shots, report_crowd))
+            .add_systems(Update, (models::animate_creatures.after(engine::anim::drive_animation), (stroll, crowd_around.run_if(resource_exists::<Driver>)).chain().before(engine::gait::drive_gait), extra_shots, report_crowd))
             .add_systems(PostUpdate, fixed_capture_ui.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
             .add_systems(Last, (report_below_surface, report_run));
     }
@@ -452,8 +491,8 @@ fn fixed_capture_ui(settings: Res<Settings>, mut roots: Query<&mut Visibility, (
     for mut visibility in &mut roots { *visibility = Visibility::Hidden; }
 }
 
-const KEYS_LINE: &str = "Mouse look  WASD move  Shift run  Ctrl/RMB sneak  Space/LMB jump  Wheel zoom (all in: first person)
-Esc free cursor, click ground or map to walk there  M map  Tab switch  G reach  L ledger  F3 detail  F4 mark  F11 fullscreen";
+const KEYS_LINE: &str = "Mouse look  WASD move  Shift run  Ctrl sneak  Space jump or climb  Wheel zoom (all in: first person)  Middle click behind
+Esc free cursor  M map, click it to walk there  Tab switch  G reach  L ledger  F3 detail  F4 mark  F10 video  F11 fullscreen  F12 screenshot";
 
 fn hud_node() -> Node {
     let mut n = panel();
@@ -479,19 +518,12 @@ fn spawn_animal(
         let mut cx = SpawnCx { commands, meshes, mats };
         registry.spawn(&mut cx, id, size, at, "player animal")?
     };
-    commands.entity(root).insert(LocoIntent::default()).insert(engine::gait::IndividualTraits(m.traits.clone())).insert(SandboxPlayer {
-        pos: d.pos(),
-        heading,
-        speed: 0.0,
-        gait: Gait::Walk,
-        stride: 3.0 / size.max(0.15),
-        feet: d.body.pos.z,
-        who: d.who,
-        last: d.body.pos,
-        was_climbing: false,
-        vis_off: Vec3::ZERO,
-        clear: MapVec2::new(0.0, 0.0),
-    });
+    commands.entity(root).insert((
+        LocoIntent::default(),
+        Track::default(),
+        engine::gait::IndividualTraits(m.traits.clone()),
+        SandboxPlayer { pos: d.pos(), heading, speed: 0.0, feet: d.body.pos.z, who: d.who },
+    ));
     Some(root)
 }
 
@@ -502,17 +534,17 @@ pub(crate) fn spawn_world(
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut surf: ResMut<Assets<crate::surface::SurfaceMaterial>>,
     mut images: ResMut<Assets<Image>>,
-    map: Res<SandboxMap>,
+    (map, textures, leaf): (Res<SandboxMap>, Res<crate::tex::Textures>, Res<crate::flora::leaves::LeafMat>),
     settings: Res<Settings>,
     mut view: ResMut<SandboxView>,
     registry: Res<ModelRegistry>,
     mut crowd: ResMut<Crowd>,
     course: Option<Res<SandboxCourse>>,
-    style: Res<engine::ActiveStyle>,
-    mut ledger: ResMut<engine::StyleLedger>,
-    mut preset: Option<ResMut<PresetDriver>>,
+    (mut preset, mut ahead): (Option<ResMut<PresetDriver>>, ResMut<crate::scene::Ahead>),
+    (mut grass, mut waters): (ResMut<Assets<crate::flora::grass::GrassMaterial>>, ResMut<Assets<crate::surface::WaterMaterial>>),
+    town: Option<Res<SandboxTown>>,
 ) {
-    crate::scene::spawn_map(&mut commands, &mut meshes, &mut mats, &mut surf, &mut images, &mut ledger, &style.0, &map.0);
+    crate::scene::spawn_map(&mut commands, &mut meshes, &mut mats, &mut surf, &mut images, (&textures, &leaf), ahead.0.take().expect("the prepared scene"), (&mut grass, &mut waters));
     if settings.overhead {
         let n = crate::route_markers::spawn(&mut commands, &mut meshes, &mut mats, &map.0);
         println!("sandbox: overhead route markers: {n:?}");
@@ -538,7 +570,10 @@ pub(crate) fn spawn_world(
             return;
         }
     };
-    driver.body.heading = if routing {
+    if let Some(t) = &town {
+        driver.around = std::sync::Arc::new(crate::drive::standing_town(&map.0, &t.0, false));
+    }
+    driver.face_to(if routing {
         let to = settings.route.get(1).map_or(start, |r| r.at);
         (to.y - start.y).atan2(to.x - start.x)
     } else if scripted.is_some() {
@@ -546,11 +581,11 @@ pub(crate) fn spawn_world(
     } else {
         let deg = settings.heading.to_radians();
         deg.cos().atan2(deg.sin())
-    };
+    });
     let size = driver.me().traits.length_m();
-    view.eye = (size * 0.65).clamp(0.2, 0.6);
+    view.eye = follow_eye(size);
     if settings.cam_distance.is_none() && !settings.overhead {
-        view.distance = (size * 5.5).clamp(1.4, 4.5);
+        view.distance = follow_distance(size);
     }
     let Some(_) = spawn_animal(&mut commands, &mut meshes, &mut mats, &registry, &driver) else {
         eprintln!("urban_life: no model for species '{}'", driver.me().who.species);
@@ -653,7 +688,7 @@ const STRESS_RADIUS_M: f32 = 55.0;
 
 pub fn stress_crowd(crowd: &mut Crowd, reg: &ModelRegistry, map: &MapData, start: MapVec2, n: usize) {
     let mut ids: Vec<String> = models::species_db().species.iter().map(|s| s.id.clone()).collect();
-    ids.extend(["human:resident", "human:child", "pet:labrador", "pet:tabby-cat"].map(String::from));
+    ids.extend(["person:7:41:178", "person:20:8:124", "pet:labrador", "pet:tabby-cat"].map(String::from));
     ids.retain(|id| reg.has(id));
     let mut state = 0x9E37_79B9_7F4A_7C15_u64;
     let mut next = move || {
@@ -681,23 +716,51 @@ pub fn stress_crowd(crowd: &mut Crowd, reg: &ModelRegistry, map: &MapData, start
     }
 }
 
-fn inject_presses(
-    time: Res<Time>,
-    settings: Res<Settings>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut done: Local<Vec<usize>>,
-    mut held: Local<Vec<KeyCode>>,
-) {
-    for k in held.drain(..) {
-        keys.release(k);
+#[derive(Clone, Debug)]
+pub struct Press {
+    from: f32,
+    to: f32,
+    keys: Vec<KeyCode>,
+    look: Vec2,
+}
+
+impl Press {
+    pub fn parse(v: &str) -> Result<Press, String> {
+        let bad = || format!("--press '{v}': expected SECS[-SECS]:KEY[+KEY...], KEY a letter, F3, TAB, SPACE, SHIFT, CONTROL, ESCAPE, ARROWUP... or LOOKx,y in pixels a second");
+        let (at, names) = v.split_once(':').ok_or_else(bad)?;
+        let (from, to) = at.split_once('-').unwrap_or((at, at));
+        let mut p = Press { from: from.parse().map_err(|_| bad())?, to: to.parse().map_err(|_| bad())?, keys: Vec::new(), look: Vec2::ZERO };
+        for k in names.split('+') {
+            if let Some((x, y)) = k.strip_prefix("LOOK").and_then(|l| l.split_once(',')) {
+                p.look = Vec2::new(x.parse().map_err(|_| bad())?, y.parse().map_err(|_| bad())?);
+                continue;
+            }
+            let name = |c: &KeyCode| format!("{c:?}").trim_start_matches("Key").trim_end_matches("Left").to_uppercase();
+            let extra = [KeyCode::Escape, KeyCode::Enter, KeyCode::F3, KeyCode::F4];
+            p.keys.push(crate::prefs::KEYS.iter().chain(&extra).copied().find(|c| name(c) == k).ok_or_else(bad)?);
+        }
+        Ok(p)
     }
-    for (i, (t, k)) in settings.presses.iter().enumerate() {
-        if time.elapsed_secs() >= *t && !done.contains(&i) {
-            done.push(i);
-            keys.press(*k);
-            held.push(*k);
+}
+
+fn inject_presses(time: Res<Time>, settings: Res<Settings>, mut keys: ResMut<ButtonInput<KeyCode>>, mut motion: ResMut<bevy::input::mouse::AccumulatedMouseMotion>, mut held: Local<Vec<KeyCode>>, mut done: Local<Vec<bool>>) {
+    let now = time.elapsed_secs();
+    done.resize(settings.presses.len(), false);
+    let mut down: Vec<KeyCode> = Vec::new();
+    for (p, done) in settings.presses.iter().zip(done.iter_mut()) {
+        if now >= p.from && (now < p.to || !*done) {
+            down.extend(p.keys.iter().copied());
+            motion.delta += p.look * time.delta_secs();
+            *done = true;
         }
     }
+    for k in held.iter().filter(|k| !down.contains(k)) {
+        keys.release(*k);
+    }
+    for k in &down {
+        keys.press(*k);
+    }
+    *held = down;
 }
 
 fn scheduled_cams(
@@ -753,13 +816,14 @@ fn facing(h: MapVec2) -> Quat {
     Quat::from_rotation_y((-h.x).atan2(h.y))
 }
 
-fn toggles(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, mut view: ResMut<SandboxView>, dev: Option<Res<crate::devlevel::DevWorld>>) {
-    if keys.just_pressed(KeyCode::KeyF) && !dev.is_some_and(|d| d.playing) {
+fn toggles(binds: Option<crate::prefs::Binds>, keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<SandboxView>, dev: Option<Res<crate::devlevel::DevWorld>>) {
+    let playing = dev.is_some_and(|d| d.playing);
+    if keys.just_pressed(KeyCode::KeyF) && !playing {
         let m = if view.free_cam() { view.ground_mode } else { CamMode::Free };
         view.set_mode(m);
     }
-    if keys.just_pressed(KeyCode::KeyC) || mouse.just_pressed(MouseButton::Middle) {
-        let m = view.mode.next();
+    if !playing && keys.just_pressed(KeyCode::KeyC) || binds.is_some_and(|b| b.open() && b.just_pressed(crate::prefs::Act::View)) {
+        let m = view.mode.next(playing);
         view.set_mode(m);
     }
     if keys.just_pressed(KeyCode::F3) {
@@ -782,7 +846,7 @@ const ROSTER_KEYS: [KeyCode; 9] = [
 #[allow(clippy::too_many_arguments)]
 pub fn drive_player(
     keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    controls: Res<Controls>,
     mut pointer: ResMut<crate::pointer::Pointer>,
     time: Res<Time>,
     mut view: ResMut<SandboxView>,
@@ -790,6 +854,7 @@ pub fn drive_player(
     mut script: Option<ResMut<ScriptRun>>,
     mut probe: Option<ResMut<ProbeRun>>,
     mut exit: MessageWriter<AppExit>,
+    mut behind: ResMut<Behind>,
     mut acc: Local<f32>,
     mut jump: Local<bool>,
     mut dev: Option<ResMut<crate::devlevel::DevWorld>>,
@@ -804,32 +869,20 @@ pub fn drive_player(
             driver.switch_to(i);
         }
     }
-    if keys.just_pressed(KeyCode::Space) || (pointer.captured && mouse.just_pressed(MouseButton::Left)) {
-        *jump = true;
-    }
+    *jump |= controls.jump && !view.free_cam();
     let scripted = script.as_ref().is_some_and(|s| !s.script.finished);
-    let axis = |pos: KeyCode, neg: KeyCode| keys.pressed(pos) as i32 as f32 - keys.pressed(neg) as i32 as f32;
-    let (fwd, side) = if view.free_cam() { (0.0, 0.0) } else { (axis(KeyCode::KeyW, KeyCode::KeyS), axis(KeyCode::KeyD, KeyCode::KeyA)) };
-    let (sy, cy) = view.yaw.sin_cos();
-    let mut dir = MapVec2::new(-sy * fwd + cy * side, cy * fwd + sy * side);
-    let m = dir.x.hypot(dir.y);
-    if m > 1.0 {
-        dir = MapVec2::new(dir.x / m, dir.y / m);
-    }
-    let mut run = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    if m > 0.0 || view.free_cam() {
+    let moving = controls.wish != Vec2::ZERO || view.free_cam();
+    if moving {
         pointer.goal = None;
-    } else if let Some((to, fast)) = pointer.steer(driver.pos(), time.delta_secs()) {
-        dir = to;
-        run |= fast;
     }
-    let typed = Input {
-        dir,
-        run,
-        sneak: (keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) || (pointer.captured && mouse.pressed(MouseButton::Right))) && !view.free_cam(),
-        jump: false,
+    let goal = pointer.steer(driver.pos(), time.delta_secs());
+    let typed = match goal {
+        Some((dir, run)) => Input { dir, run, sneak: controls.sneak, ..Input::default() },
+        None if view.free_cam() => Input::default(),
+        None => Input { dir: controls.heading(view.yaw), run: controls.run, sneak: controls.sneak, jump: false, cut: !controls.jump_held, manual: true },
     };
     *acc = (*acc + time.delta_secs().min(0.1)).min(6.0 * TICK);
+    let mut ticks = (0, 0);
     while *acc >= TICK {
         *acc -= TICK;
         let input = match (probe.as_mut(), script.as_mut()) {
@@ -844,11 +897,16 @@ pub fn drive_player(
             _ => Some(Input { jump: std::mem::take(&mut *jump), ..typed }),
         };
         let input = input.unwrap_or_default();
-        match dev.as_mut() {
+        let passed = match dev.as_mut() {
             Some(dw) => dw.tick(&mut driver, input),
-            None => driver.tick(input, TICK),
-        }
+            None => {
+                driver.tick(input, TICK);
+                (1, 1)
+            }
+        };
+        ticks = (ticks.0 + passed.0, ticks.1 + passed.1);
     }
+    behind.pass(time.delta_secs(), ticks);
     for line in driver.take_new_lines() {
         println!("sandbox: {line}");
     }
@@ -901,177 +959,28 @@ fn swap_model(
         eprintln!("urban_life: no model for species '{}'", driver.me().who.species);
     }
     let size = driver.me().traits.length_m();
-    view.eye = (size * 0.65).clamp(0.2, 0.6);
+    view.eye = follow_eye(size);
     if settings.cam_distance.is_none() && !settings.overhead {
-        view.distance = (size * 5.5).clamp(1.4, 4.5);
+        view.distance = follow_distance(size);
     }
 }
 
-fn animate_player(time: Res<Time>, driver: Res<Driver>, mut q: Query<(&mut Transform, &mut SandboxPlayer, &mut LocoIntent)>) {
-    let Ok((mut t, mut p, mut intent)) = q.single_mut() else { return };
-    let dt = time.delta_secs().max(1e-4);
-    let b = &driver.body;
-    p.pos = b.pos.xy();
-    p.feet = b.pos.z;
-    p.heading = MapVec2::new(b.heading.cos(), b.heading.sin());
+fn animate_player(time: Res<Time>, driver: Res<Driver>, behind: Res<Behind>, mut q: Query<(&mut Transform, &mut SandboxPlayer, &mut Track, &mut LocoIntent)>) {
+    let Ok((mut t, mut p, mut track, mut intent)) = q.single_mut() else { return };
+    *intent = track.follow(&driver, behind.me, time.delta_secs(), &mut t);
+    p.pos = driver.pos();
+    p.feet = driver.body.pos.z;
+    p.heading = MapVec2::new(driver.body.heading.cos(), driver.body.heading.sin());
     p.speed = driver.speed;
-    p.gait = driver.gait;
-    let climbing = matches!(b.mode, sim::motion::Mode::Climbing { .. });
-    let on_fence = driver.place == crate::drive::Place::Fence;
-    let plank = engine::gait::Surface::Plank { half_width: sim::map::FENCE_TOP_HALF_WIDTH };
-    let mut look = p.heading;
-    let mut li = LocoIntent::default();
-    li.stride = p.stride;
-    let (state, speed) = match b.mode {
-        sim::motion::Mode::Climbing { speed, .. } => {
-            if let Some((dir, s)) = driver.climb_surface() {
-                look = dir;
-                li.surface = s;
-            } else {
-                li.surface = engine::gait::Surface::Wall { dist: 0.2 };
-            }
-            (LocoState::Climb, speed)
-        }
-        sim::motion::Mode::Airborne { vel, .. } => {
-            li.vz = vel.z;
-            li.vh = vel.x.hypot(vel.y);
-            (LocoState::Airborne, driver.speed)
-        }
-        sim::motion::Mode::Recovering { left_s } => {
-            li.progress = (left_s / 0.8).clamp(0.0, 1.0);
-            (LocoState::Recovering, 0.0)
-        }
-        sim::motion::Mode::Ground if driver.squeezing => (LocoState::Squeeze, driver.speed),
-        sim::motion::Mode::Ground => match driver.windup {
-            Some((el, len)) => {
-                li.progress = (el / len.max(1e-3)).clamp(0.0, 1.0);
-                (LocoState::Anticipate, driver.speed)
-            }
-            None if on_fence => (if p.speed < 0.05 { LocoState::Idle } else { LocoState::Balance }, p.speed),
-            None => (LocoState::ground(p.gait, p.speed), p.speed),
-        },
-    };
-    if on_fence && !climbing {
-        li.surface = plank;
-    }
-    if p.was_climbing && !climbing {
-        let old = to_bevy(MapVec2::new(p.last.x, p.last.y), p.last.z);
-        p.vis_off = old - to_bevy(p.pos, p.feet);
-    }
-    p.was_climbing = climbing;
-    p.last = b.pos;
-    p.vis_off *= (-9.0 * dt).exp();
-    if p.vis_off.length() < 1e-3 {
-        p.vis_off = Vec3::ZERO;
-    }
-    let mut clear = if matches!(b.mode, sim::motion::Mode::Ground) && !driver.squeezing { body_clearance(&driver, p.pos, p.feet, look) } else { MapVec2::new(0.0, 0.0) };
-    if climbing {
-        if let Some((off, face)) = climb_clearance(&driver, p.pos, p.feet) {
-            clear = off;
-            look = face;
-        }
-    }
-    p.clear = MapVec2::new(p.clear.x + (clear.x - p.clear.x) * (1.0 - (-20.0 * dt).exp()), p.clear.y + (clear.y - p.clear.y) * (1.0 - (-20.0 * dt).exp()));
-    t.translation = to_bevy(MapVec2::new(p.pos.x + p.clear.x, p.pos.y + p.clear.y), p.feet + crate::indoor::stair_lift(driver.world.map(), p.pos, p.feet)) + p.vis_off;
-    if !climbing && p.vis_off.y < 0.0 {
-        let floor = driver.world.stand_height(driver.traits(), p.pos, p.feet);
-        t.translation.y = t.translation.y.max(floor);
-    }
-    let target = facing(look);
-    t.rotation = t.rotation.slerp(target, 1.0 - (-16.0 * dt).exp());
-    li.state = state;
-    li.speed = speed;
-    *intent = li;
-}
-
-fn climb_clearance(driver: &Driver, pos: MapVec2, feet: f32) -> Option<(MapVec2, MapVec2)> {
-    let w = &driver.world;
-    if driver.world.pipes_near(pos, 0.3).next().is_some() || driver.world.trees_near(pos, 0.6).next().is_some() {
-        return None;
-    }
-    let depth = (driver.me().traits.length_m() * 0.16).max(0.04) + 0.02;
-    let (bi, q) = w.walls_near(pos, 0.6).min_by(|a, b| ((a.1.x - pos.x).hypot(a.1.y - pos.y)).total_cmp(&(b.1.x - pos.x).hypot(b.1.y - pos.y)))?;
-    let b = &w.map().buildings[bi as usize];
-    if feet >= sim::map::roof_height(b, q) - 0.05 {
-        return None;
-    }
-    let inside = sim::motion::world::point_in_polygon(pos, &b.footprint);
-    let (dx, dy) = (q.x - pos.x, q.y - pos.y);
-    let d = dx.hypot(dy);
-    let n = if d > 1e-3 {
-        if inside { MapVec2::new(dx / d, dy / d) } else { MapVec2::new(-dx / d, -dy / d) }
-    } else {
-        let fp = &b.footprint;
-        let k = (0..fp.len()).min_by(|&i, &j| {
-            let di = sim::map::dist_seg(q, fp[i], fp[(i + 1) % fp.len()]);
-            let dj = sim::map::dist_seg(q, fp[j], fp[(j + 1) % fp.len()]);
-            di.total_cmp(&dj)
-        })?;
-        let (a, c) = (fp[k], fp[(k + 1) % fp.len()]);
-        let l = (c.x - a.x).hypot(c.y - a.y).max(1e-4);
-        let s = if sim::map::signed_area(fp) > 0.0 { 1.0 } else { -1.0 };
-        MapVec2::new((c.y - a.y) / l * s, -(c.x - a.x) / l * s)
-    };
-    let target = MapVec2::new(q.x + n.x * depth, q.y + n.y * depth);
-    Some((MapVec2::new(target.x - pos.x, target.y - pos.y), MapVec2::new(-n.x, -n.y)))
-}
-
-fn body_clearance(driver: &Driver, pos: MapVec2, feet: f32, heading: MapVec2) -> MapVec2 {
-    let w = &driver.world;
-    let len = driver.me().traits.length_m();
-    let (hl, hw) = (len * 0.5, (len * 0.16).max(0.03));
-    let (fx, fy) = (heading.x, heading.y);
-    let (sx, sy) = (-fy, fx);
-    let mut push = MapVec2::new(0.0, 0.0);
-    let mut deepest = 0.0f32;
-    for (a, s) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (0.6, 0.8), (0.6, -0.8), (-0.6, 0.8), (-0.6, -0.8)] {
-        let q = MapVec2::new(pos.x + fx * hl * a + sx * hw * s, pos.y + fy * hl * a + sy * hw * s);
-        if let Some(bi) = w.building_at(q) {
-            if w.building_at(pos) != Some(bi) && feet < sim::map::roof_height(&w.map().buildings[bi as usize], q) - 0.05 {
-                if let Some((_, edge)) = w.walls_near(q, 3.0).filter(|(k, _)| *k == bi).min_by(|x, y| ((x.1.x - q.x).hypot(x.1.y - q.y)).total_cmp(&(y.1.x - q.x).hypot(y.1.y - q.y))) {
-                    let d = (edge.x - q.x).hypot(edge.y - q.y) + 0.01;
-                    if d > deepest {
-                        deepest = d;
-                        let l = d.max(1e-4);
-                        push = MapVec2::new((edge.x - q.x) / l * d, (edge.y - q.y) / l * d);
-                    }
-                }
-            }
-        }
-        for (fi, on) in w.fences_near(q, 0.2) {
-            let f = w.fence(fi);
-            if f.material == sim::map::FenceMaterial::Hedge || feet >= f.height - 0.05 || w.opening_at(q).is_some() {
-                continue;
-            }
-            let half = if matches!(f.material, sim::map::FenceMaterial::Brick | sim::map::FenceMaterial::Stone) { 0.12 } else { 0.04 };
-            let d = (q.x - on.x).hypot(q.y - on.y);
-            let (cx, cy) = (pos.x - on.x, pos.y - on.y);
-            let (nx, ny) = if d > 1e-4 { ((q.x - on.x) / d, (q.y - on.y) / d) } else { (cx, cy) };
-            let same_side = nx * cx + ny * cy >= 0.0;
-            let depth = if same_side { half - d } else { half + d };
-            if depth > 0.0 && depth > deepest {
-                deepest = depth;
-                let (ux, uy) = { let l = cx.hypot(cy).max(1e-4); (cx / l, cy / l) };
-                let _ = (nx, ny);
-                push = MapVec2::new(ux * depth, uy * depth);
-            }
-        }
-    }
-    let m = push.x.hypot(push.y);
-    if m > hl {
-        MapVec2::new(push.x / m * hl, push.y / m * hl)
-    } else {
-        push
-    }
 }
 
 fn check_feet(driver: Res<Driver>, mut below: ResMut<BelowSurface>, q: Query<(&Transform, &SandboxPlayer)>) {
     let Ok((t, p)) = q.single() else { return };
-    if matches!(driver.body.mode, sim::motion::Mode::Climbing { .. }) {
+    if matches!(driver.body.mode, sim::motion::Mode::Climbing { .. } | sim::motion::Mode::Vault { .. }) {
         return;
     }
     let surface = driver.world.stand_height(driver.traits(), p.pos, t.translation.y);
-    if t.translation.y < surface - 1e-3 {
+    if t.translation.y < surface - 0.02 {
         below.frames += 1;
         if below.frames <= 5 {
             eprintln!(
@@ -1100,13 +1009,29 @@ fn report_run(mut exits: MessageReader<AppExit>, driver: Option<Res<Driver>>, au
     }
 }
 
+#[derive(Default)]
+struct Chase {
+    mode: Option<CamMode>,
+    pivot: Vec3,
+    up: engine::chain::Spring,
+    rise: f32,
+    feet: f32,
+    room: f32,
+    pitch: f32,
+    tight: f32,
+    unlooked: f32,
+    glide: f32,
+    lift: engine::chain::Spring,
+    widen: engine::chain::Spring,
+    cut: Vec4,
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn camera(
-    keys: Res<ButtonInput<KeyCode>>,
-    pointer: Res<crate::pointer::Pointer>,
-    scroll: Res<AccumulatedMouseScroll>,
+    controls: Res<Controls>,
     time: Res<Time>,
     mut view: ResMut<SandboxView>,
+    prefs: Res<crate::prefs::Prefs>,
     settings: Res<Settings>,
     driver: Res<Driver>,
     script: Option<Res<ScriptRun>>,
@@ -1115,73 +1040,64 @@ fn camera(
     mut audit: ResMut<CameraAudit>,
     mut player: Query<(&Transform, &SandboxPlayer, &mut Visibility), Without<FollowCamera>>,
     mut cam: Query<(&mut Transform, &mut Projection), With<FollowCamera>>,
-    mut last: Local<Option<CamMode>>,
-    mut placed: Local<bool>,
+    mut surfaces: ResMut<Assets<crate::surface::SurfaceMaterial>>,
+    mut chase: Local<Chase>,
 ) {
     let (Ok((p, sp, mut model_vis)), Ok((mut t, mut proj))) = (player.single_mut(), cam.single_mut()) else { return };
+    let entered = chase.mode.replace(view.mode) != Some(view.mode);
     if let Some(pose) = crate::camera::fixed_pose(&settings, driver.world.map()) {
         *t = pose;
         *model_vis = Visibility::Hidden;
         if let Projection::Perspective(pp) = proj.as_mut() { pp.fov = settings.cam_fov.map_or(1.0, f32::to_radians); }
-        if !*placed {
+        if entered {
             println!("cam-trace fixed: cam ({:.2},{:.2},{:.2}) ground-relative eye {:.2}; vertical FOV {:.3}deg; actor-follow and collision correction disabled", t.translation.x, -t.translation.z, t.translation.y, settings.fixed_camera.unwrap().2, settings.cam_fov.unwrap_or(1.0f32.to_degrees()));
-            *placed = true;
         }
         return;
     }
     let p = *p;
     let dt = time.delta_secs();
-    let look = pointer.look;
+    let k = |rate: f32| 1.0 - (-rate * dt).exp();
     match view.mode {
-        CamMode::Third if scroll.delta.y > 0.0 && view.distance <= MIN_DISTANCE + 1e-3 => view.set_mode(CamMode::First),
-        CamMode::First if scroll.delta.y < 0.0 => {
+        CamMode::Third if controls.zoom > 0.0 && view.distance <= MIN_DISTANCE * 1.1 => view.set_mode(CamMode::First),
+        CamMode::First if controls.zoom < 0.0 => {
             view.set_mode(CamMode::Third);
-            view.distance = MIN_DISTANCE + 0.5;
+            view.zoom = (MIN_DISTANCE + 0.8) / view.distance;
         }
         _ => {}
     }
-    let target = p.translation + Vec3::Y * view.eye;
-    let stay_out = |at: Vec3| drive::clear_camera(&driver.world, target, at);
-    if !*placed {
-        *t = follow_pose(&view, p.translation);
-        t.translation = stay_out(t.translation);
-        *placed = true;
-    }
-    let entered = *last != Some(view.mode);
-    *last = Some(view.mode);
-    let want_vis = if view.mode == CamMode::First { Visibility::Hidden } else { Visibility::Inherited };
+    let want_vis = if view.mode == CamMode::First || view.mode == CamMode::Third && chase.room <= HIDE_M && !entered { Visibility::Hidden } else { Visibility::Inherited };
     if *model_vis != want_vis {
         *model_vis = want_vis;
     }
     if let Projection::Perspective(pp) = proj.as_mut() {
-        let fov = settings.cam_fov.map(f32::to_radians).unwrap_or(if view.mode == CamMode::First { FP_FOV } else { FOLLOW_FOV });
+        let fov = settings.cam_fov.map(f32::to_radians).unwrap_or(prefs.fov.to_radians() + if view.mode == CamMode::First { FP_WIDER } else { 0.0 });
         if pp.fov != fov {
             pp.fov = fov;
         }
     }
     let steered = script.as_ref().is_some_and(|s| !s.script.finished) || probe.as_ref().is_some_and(|p| !p.probe.finished()) || dev.as_ref().is_some_and(|d| d.script.as_ref().is_some_and(|s| !s.finished()));
     let heading_yaw = yaw_for_heading(sp.heading);
+    let (feet, fresh) = (p.translation.y, entered || (p.translation - chase.pivot).length() > 4.0);
+    if fresh {
+        (chase.pivot, chase.up, chase.rise, chase.glide) = (p.translation, engine::chain::Spring { x: feet, v: 0.0 }, 0.0, 0.0);
+    } else {
+        chase.rise += ((feet - chase.feet) / dt.max(1e-4) - chase.rise).clamp(-4.0, 4.0) * k(5.0);
+    }
+    chase.feet = feet;
+    chase.up.x += chase.rise * dt;
+    let y = chase.up.to(feet, 10.0, dt);
+    chase.pivot = chase.pivot.lerp(p.translation, k(24.0)).with_y(y);
     match view.mode {
         CamMode::Free => {
             if entered {
                 let mut at = free_start_pose(view.yaw, p.translation).translation;
                 at.y = at.y.max(roofs_near(driver.world.map(), MapVec2::new(at.x, -at.z), FREE_ROOF_RADIUS_M) + FREE_ROOF_CLEAR_M);
-                for _ in 0..60 {
-                    if !drive::inside_building(&driver.world, at) {
-                        break;
-                    }
-                    at.y += 1.0;
-                }
                 *t = Transform::from_translation(at).looking_at(p.translation, Vec3::Y);
             }
-            let (mut yaw, mut pitch, _) = t.rotation.to_euler(EulerRot::YXZ);
-            yaw -= look.x * LOOK_RATE;
-            pitch = (pitch - look.y * LOOK_RATE).clamp(-1.5, 1.5);
-            t.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
-            let axis = |pos: KeyCode, neg: KeyCode| keys.pressed(pos) as i32 as f32 - keys.pressed(neg) as i32 as f32;
-            let fast = if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) { 4.0 } else { 1.0 };
-            let step = Vec3::new(axis(KeyCode::KeyD, KeyCode::KeyA), axis(KeyCode::Space, KeyCode::ControlLeft), -axis(KeyCode::KeyW, KeyCode::KeyS));
-            let moved = t.rotation * Vec3::new(step.x, 0.0, step.z) + Vec3::Y * step.y;
+            let (yaw, pitch, _) = t.rotation.to_euler(EulerRot::YXZ);
+            t.rotation = Quat::from_euler(EulerRot::YXZ, yaw + controls.look.x, (pitch + controls.look.y).clamp(-1.5, 1.5), 0.0);
+            let fast = if controls.run { 4.0 } else { 1.0 };
+            let moved = t.rotation * Vec3::new(controls.wish.x, 0.0, -controls.wish.y) + Vec3::Y * (controls.jump_held as i32 - controls.sneak as i32) as f32;
             t.translation += moved * FREE_SPEED * fast * dt;
             t.translation.y = t.translation.y.max(0.1);
             return;
@@ -1189,27 +1105,21 @@ fn camera(
         CamMode::First => {
             let climbing = matches!(driver.body.mode, sim::motion::Mode::Climbing { .. });
             if steered {
-                let k = if entered { 1.0 } else { 1.0 - (-FP_TURN_RATE * dt).exp() };
-                view.yaw = ease_angle(view.yaw, heading_yaw, k);
+                view.yaw = ease_angle(view.yaw, heading_yaw, if entered { 1.0 } else { k(FP_TURN_RATE) });
                 let want_pitch = if climbing { FP_CLIMB_PITCH } else { -0.08 };
-                view.look_pitch += (want_pitch - view.look_pitch) * (1.0 - (-4.0 * dt).exp());
+                view.look_pitch += (want_pitch - view.look_pitch) * k(4.0);
             } else {
-                view.yaw += (keys.pressed(KeyCode::KeyQ) as i32 - keys.pressed(KeyCode::KeyE) as i32) as f32 * 1.8 * dt;
-                view.yaw -= look.x * LOOK_RATE;
-                view.look_pitch = (view.look_pitch - look.y * LOOK_RATE).clamp(-1.3, 1.3);
+                view.yaw += controls.look.x;
+                view.look_pitch = (view.look_pitch + controls.look.y).clamp(-1.3, 1.3);
             }
             let len = driver.me().traits.length_m();
-            let eye_h = (len * FP_EYE_SHARE).clamp(0.05, 0.9);
-            let fwd = Vec3::new(-view.yaw.sin(), 0.0, -view.yaw.cos());
-            let body = p.translation + Vec3::Y * eye_h;
-            let head = body + fwd * len * FP_AHEAD_SHARE;
-            let blocked = drive::with_open(&driver.world, body, || drive::inside_building(&driver.world, head));
-            t.translation = if blocked { drive::clear_camera(&driver.world, body, head) } else { head };
+            let body = chase.pivot + Vec3::Y * (len * FP_EYE_SHARE).clamp(0.05, 0.9);
+            let ahead = Vec3::new(-view.yaw.sin(), 0.0, -view.yaw.cos());
+            let room = drive::with_open(&driver.world, body, || drive::camera_room(&driver, body, ahead, len * FP_AHEAD_SHARE));
+            t.translation = body + ahead * room.0;
             t.rotation = Quat::from_euler(EulerRot::YXZ, view.yaw, view.look_pitch, 0.0);
             audit.frames += 1;
-            if drive::with_open(&driver.world, body, || drive::inside_building(&driver.world, t.translation)) {
-                audit.inside += 1;
-            }
+            audit.inside += drive::with_open(&driver.world, body, || drive::inside_building(&driver.world, t.translation)) as u32;
             return;
         }
         CamMode::Third => {}
@@ -1218,52 +1128,86 @@ fn camera(
         view.yaw += 0.35 * dt;
     }
     if steered && matches!(settings.script.as_deref(), Some("route" | "explore")) && sp.speed > 0.2 {
-        view.yaw = ease_angle(view.yaw, heading_yaw, 1.0 - (-CHASE_TURN_RATE * dt).exp());
+        view.yaw = ease_angle(view.yaw, heading_yaw, k(CHASE_TURN_RATE));
     }
-    view.yaw += (keys.pressed(KeyCode::KeyE) as i32 - keys.pressed(KeyCode::KeyQ) as i32) as f32 * 1.8 * dt;
-    view.yaw -= look.x * LOOK_RATE;
-    view.pitch = (view.pitch + look.y * LOOK_RATE).clamp(0.02, view.max_pitch);
-    view.distance = (view.distance * (1.0 - scroll.delta.y * 0.12)).clamp(MIN_DISTANCE, view.max_distance);
-    let orbit = follow_pose(&view, p.translation).translation;
-    let want = stay_out(orbit);
-    let k = if entered { 1.0 } else { 1.0 - (-14.0 * dt).exp() };
-    let eased = target + drive::ease_offset(t.translation - target, want - target, k);
-    t.translation = stay_out(eased);
-    t.look_at(target, Vec3::Y);
-    audit.frames += 1;
-    if want != orbit || t.translation != eased {
-        audit.adjusted += 1;
+    chase.unlooked = if controls.look == Vec2::ZERO && sp.speed > ASSIST_FROM_MS { chase.unlooked + dt } else { 0.0 };
+    let astray = ease_angle(0.0, heading_yaw - view.yaw, 1.0);
+    let glide = if prefs.follow && settings.cam_yaw.is_none() && !steered && chase.unlooked > ASSIST_AFTER_S { (1.2 * astray).clamp(-ASSIST_RATE, ASSIST_RATE) } else { 0.0 };
+    chase.glide += (glide - chase.glide) * k(3.0);
+    view.yaw += chase.glide * dt;
+    view.recentring = (view.recentring || controls.recentre) && controls.look == Vec2::ZERO && astray.abs() > 0.02;
+    if view.recentring {
+        view.yaw = ease_angle(view.yaw, heading_yaw, k(9.0));
+        view.pitch += (DEFAULT_PITCH - view.pitch) * k(9.0);
     }
-    if let Some((a, b)) = std::env::var("UL_CAM_TRACE").ok().and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?)))) {
-        if (a..b).contains(&audit.frames) && audit.frames.is_multiple_of(5) {
-            let xy = MapVec2::new(t.translation.x, -t.translation.z);
-            let fs: Vec<String> = driver.world.fences_near(xy, 1.0).map(|(fi, on)| format!("{:?} h{:.1} d{:.2}", driver.world.fence(fi).material, driver.world.fence(fi).height, (on.x - xy.x).hypot(on.y - xy.y))).collect();
-            eprintln!("cam-trace {}: cam ({:.2},{:.2},{:.2}) target ({:.2},{:.2},{:.2}) want ({:.2},{:.2},{:.2}) fences {:?}", audit.frames, xy.x, xy.y, t.translation.y, target.x, -target.z, target.y, want.x, -want.z, want.y, fs);
+    view.yaw += controls.look.x;
+    view.pitch = (view.pitch - controls.look.y).clamp(MIN_PITCH, view.max_pitch);
+    let base = if view.zoom > 0.0 { view.zoom } else { 1.0 };
+    let goal = (view.distance * base * (1.0 - controls.zoom)).clamp(MIN_DISTANCE, view.max_distance);
+    let eased = view.distance + (goal - view.distance) * k(12.0);
+    view.zoom = goal / eased.max(MIN_DISTANCE);
+    view.distance = eased;
+    let hung = matches!(driver.body.mode, sim::motion::Mode::Climbing { .. });
+    let afloat = driver.world.afloat(driver.traits(), driver.pos()).is_some();
+    let lift = chase.lift.to(if hung { 0.5 * driver.traits().length_m() } else { 0.0 }, 4.0, dt);
+    let widen = 1.0 + chase.widen.to(if hung || afloat { 0.3 } else { 0.0 }, 3.0, dt);
+    let target = chase.pivot + Vec3::Y * (view.eye + lift);
+    let far = view.distance * widen;
+    let w = &driver.world;
+    let need = drive::pitch_over_ground(w, target - Vec3::Y * 0.7 * view.eye, Vec3::new(view.yaw.sin(), 0.0, view.yaw.cos()), far).max(view.pitch);
+    chase.pitch = if fresh { need } else { chase.pitch + (need - chase.pitch) * k(if need > chase.pitch { 12.0 } else { 3.0 }) }.max(view.pitch);
+    let back = |yaw: f32, pitch: f32| Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());
+    let (pitch, hard, soft) = drive::with_open(w, target, || {
+        let (_, plain) = drive::camera_room(&driver, target, back(view.yaw, chase.pitch), far);
+        let cramped = ((CRAMPED_M - plain) / (CRAMPED_M - HIDE_M)).clamp(0.0, 1.0);
+        chase.tight = if fresh { cramped } else { chase.tight + (cramped - chase.tight) * k(5.0) };
+        let pitch = chase.pitch + (CRAMPED_PITCH - chase.pitch).max(0.0) * chase.tight;
+        let (hard, mut soft) = drive::camera_room(&driver, target, back(view.yaw, pitch), far);
+        for (turn, trust) in [(0.15, 0.7), (0.35, 0.4), (0.6, 0.2)] {
+            for side in [-1.0, 1.0] {
+                let (_, room) = drive::camera_room(&driver, target, back(view.yaw + side * turn, pitch), far);
+                soft = soft.min(far + (room - far) * trust);
+            }
         }
-    }
-    let (inside, close) = drive::with_open(&driver.world, target, || {
-        (drive::inside_building(&driver.world, t.translation), drive::near_wall(&driver.world, t.translation, drive::CAM_CLEARANCE * 0.5))
+        (pitch, hard, soft)
     });
-    if inside {
-        audit.inside += 1;
-        if audit.inside % 20 == 1 && std::env::var("UL_CAM_DEBUG").is_ok() {
-            let bs: Vec<u32> = driver.world.buildings_near(MapVec2::new(t.translation.x, -t.translation.z)).collect();
-            eprintln!("cam-debug: inside at ({:.1},{:.1},{:.1}) target ({:.1},{:.1},{:.1}) want ({:.1},{:.1},{:.1}) mode {:?} buildings {:?}", t.translation.x, -t.translation.z, t.translation.y, target.x, -target.z, target.y, want.x, -want.z, want.y, driver.body.mode, bs);
+    let rate = if soft < chase.room { 8.0 } else { 2.5 };
+    let eased = chase.room + ((soft - chase.room) * k(rate)).max(-PULL_MS * dt);
+    chase.room = if fresh { hard } else { eased.min(hard) };
+    let eye = |room: f32| target + back(view.yaw, pitch) * room;
+    let veiled = drive::with_open(w, target, || {
+        let clear = |r: f32| !drive::inside_scenery(&driver, eye(r), target);
+        let out = (0..).map(|k| chase.room + 0.01 * k as f32).take_while(|r| *r <= soft.min(hard) + 1e-3);
+        let closer = (1..).map(|k| chase.room - 0.01 * k as f32).take_while(|r| *r > 0.12);
+        chase.room = out.chain(closer).find(|r| clear(*r)).unwrap_or(0.15f32.min(chase.room));
+        drive::veiled(&driver, target, back(view.yaw, pitch), chase.room)
+    });
+    t.translation = eye(chase.room);
+    let size = driver.traits().length_m();
+    let cut = if veiled { Vec4::new((chase.room * 10.0).round() / 10.0, 0.9 * size, 0.8 * size, 0.0) } else { Vec4::ZERO };
+    if chase.cut != cut {
+        chase.cut = cut;
+        for (_, m) in surfaces.iter_mut() {
+            m.extension.cut = cut;
         }
     }
-    if close {
-        audit.close += 1;
-    }
-    if drive::inside_scenery(&driver.world, t.translation, target) {
-        audit.in_scenery += 1;
-        if audit.in_scenery % 10 == 1 && std::env::var("UL_CAM_DEBUG").is_ok() {
-            let xy = MapVec2::new(t.translation.x, -t.translation.z);
-            let fs: Vec<(u32, String)> = driver.world.fences_near(xy, 0.5).map(|(fi, _)| (fi, format!("{:?} h {:.1}", driver.world.fence(fi).material, driver.world.fence(fi).height))).collect();
-            eprintln!("cam-debug: in scenery at ({:.2},{:.2},{:.2}) target ({:.2},{:.2},{:.2}) fences {:?} surface {:?}", xy.x, xy.y, t.translation.y, target.x, -target.z, target.y, fs, driver.world.map().surface_at(xy).kind);
-        }
-    }
+    t.rotation = Quat::from_euler(EulerRot::YXZ, view.yaw, -pitch, 0.0);
+    audit.frames += 1;
+    audit.adjusted += (chase.room < far - 0.02) as u32;
+    let (inside, close) = drive::with_open(w, target, || (drive::inside_building(w, t.translation), drive::near_wall(w, t.translation, drive::CAM_CLEARANCE * 0.5)));
+    audit.inside += inside as u32;
+    audit.close += close as u32;
+    audit.in_scenery += drive::inside_scenery(&driver, t.translation, target) as u32;
 }
 
+const DEFAULT_PITCH: f32 = 0.22;
+const ASSIST_AFTER_S: f32 = 0.8;
+const ASSIST_FROM_MS: f32 = 0.3;
+const ASSIST_RATE: f32 = 0.6;
+const PULL_MS: f32 = 3.0;
+const HIDE_M: f32 = 0.3;
+const CRAMPED_M: f32 = 1.2;
+const CRAMPED_PITCH: f32 = 1.0;
 const FREE_ROOF_CLEAR_M: f32 = 6.0;
 const FREE_ROOF_RADIUS_M: f32 = 10.0;
 
@@ -1301,15 +1245,6 @@ fn show_indoors(
     let (Ok(p), Some(m)) = (player.single(), mat) else { return };
     let mats = crate::indoor::Mats { surfaces: &mut surfaces, indoor: &m.indoor, world: &m.world, glass: &m.glass, glazed: &m.glazed };
     crate::indoor::update_indoor(&mut commands, &mut meshes, mats, &mut shown, &map.0, p.pos, p.feet, crate::lighting::sky(tod.hour).daylight);
-}
-
-fn follow_pose(view: &SandboxView, animal: Vec3) -> Transform {
-    let target = animal + Vec3::Y * view.eye;
-    let offset =
-        Vec3::new(view.yaw.sin() * view.pitch.cos(), view.pitch.sin(), view.yaw.cos() * view.pitch.cos()) * view.distance;
-    let mut at = target + offset;
-    at.y = at.y.max(animal.y.min(0.0) + 0.15);
-    Transform::from_translation(at).looking_at(target, Vec3::Y)
 }
 
 const FREE_CAM_BANNER: &str = "FREE CAMERA  -  WASD fly, Space/Ctrl up/down, F returns, C cycles";

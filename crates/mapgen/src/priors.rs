@@ -219,6 +219,17 @@ fn clay_tile_country(lat: f64, lon: f64) -> bool {
     california || southwest || texas || florida
 }
 
+fn framed(b: &sim::map::Building, usual: WallKind) -> WallKind {
+    use area::Frame;
+    match (b.frame, usual) {
+        (Some(Frame::Masonry), WallKind::Wood | WallKind::Metal) => WallKind::Brick,
+        (Some(Frame::Wood), WallKind::Stone | WallKind::Concrete | WallKind::Metal) => WallKind::Wood,
+        (Some(Frame::Manufactured), _) => WallKind::Metal,
+        (Some(Frame::Concrete), WallKind::Wood) => WallKind::Concrete,
+        _ => usual,
+    }
+}
+
 fn clay_tile(wall: WallKind, s: Setting, r: f64) -> bool {
     if clay_tile_country(s.lat, s.lon) {
         return wall == WallKind::Plaster && r >= 0.33;
@@ -299,7 +310,7 @@ const STREET_COHERENCE: f64 = 0.75;
 
 pub fn rural(m: &MapData) -> bool {
     let homes = m.buildings.iter().filter(|b| matches!(b.kind, BuildingKind::House | BuildingKind::Terrace)).count();
-    let open: f32 = m.areas.iter().filter(|a| matches!(a.kind, sim::map::AreaKind::Park | sim::map::AreaKind::Wood | sim::map::AreaKind::Water | sim::map::AreaKind::Field)).map(|a| sim::map::signed_area(&a.polygon).abs()).sum();
+    let open: f32 = m.areas.iter().filter(|a| a.kind.green() || a.kind == sim::map::AreaKind::Water).map(|a| sim::map::signed_area(&a.polygon).abs()).sum();
     let built: f32 = m.buildings.iter().map(|b| sim::map::signed_area(&b.footprint).abs()).sum();
     homes < 15 || built < 0.12 * (m.width * m.height - open).max(1.0)
 }
@@ -333,7 +344,7 @@ pub fn materials(m: &mut MapData, wall_known: &[bool], roof_known: &[bool]) {
         let majority = |v: &[WallKind]| v.iter().copied().find(|w| v.iter().filter(|o| *o == w).count() * 4 >= v.len() * 3);
         let wall = majority(&seen).filter(|_| !seen.is_empty())
             .or_else(|| (nearby.len() >= 3).then(|| majority(&nearby)).flatten())
-            .unwrap_or_else(|| wall(kind, s, year, r));
+            .unwrap_or_else(|| framed(&m.buildings[lead], wall(kind, s, year, r)));
         let colour = members.iter().find_map(|&i| m.buildings[i].wall_colour.filter(|_| m.buildings[i].wall == wall || !wall_known[i])).or_else(|| match wall {
             WallKind::Brick if grouped => brick_colour(s, era(year), r_street),
             WallKind::Stone if grouped => Some(stone_colour(r_street)),
@@ -344,7 +355,7 @@ pub fn materials(m: &mut MapData, wall_known: &[bool], roof_known: &[bool]) {
             let b = &mut m.buildings[i];
             let own = home(b) || (grouped && !matches!(b.kind, BuildingKind::Greenhouse));
             if !wall_known[i] {
-                b.wall = if own { wall } else { self::wall(b.kind, s, year, r) };
+                b.wall = if own { wall } else { framed(b, self::wall(b.kind, s, year, r)) };
                 if matches!(b.wall, WallKind::Brick | WallKind::Stone) && b.wall_colour.is_none() && grouped {
                     b.wall_colour = colour.filter(|_| b.wall == wall);
                 }
@@ -353,7 +364,8 @@ pub fn materials(m: &mut MapData, wall_known: &[bool], roof_known: &[bool]) {
                 b.year = Some(year);
             }
             if !roof_known[i] && b.roof.shape != RoofShape::Flat {
-                b.roof.clay_tile = if own { clay } else { clay_tile(b.wall, s, unit(spot(centroid(&b.footprint), 811))) };
+                let tiled = if own { clay } else { clay_tile(b.wall, s, unit(spot(centroid(&b.footprint), 811))) };
+                b.roof.material = tiled.then_some(area::RoofMaterial::ClayTile);
             }
         }
     }
@@ -366,10 +378,10 @@ pub fn front(cc: &str, walled: bool, terrace: bool, historic: bool, roll: f64) -
     };
     match cc {
         _ if walled => pick(&[(0.85, FenceMaterial::Stone, 1.6), (0.1, FenceMaterial::Hedge, 1.5)]),
-        "US" | "CA" if terrace && historic => pick(&[(0.5, FenceMaterial::Metal, 1.1)]),
-        "US" | "CA" => pick(&[(0.1, FenceMaterial::Wood, 1.0), (0.03, FenceMaterial::ChainLink, 1.2)]),
+        "US" | "CA" if historic => pick(&[(if terrace { 0.5 } else { 0.25 }, FenceMaterial::Metal, 1.1)]),
+        "US" | "CA" => pick(&[(0.04, FenceMaterial::Wood, 1.0)]),
         "GB" | "IE" if terrace => pick(&[(0.8, FenceMaterial::Brick, 0.8), (0.1, FenceMaterial::Hedge, 1.0)]),
-        "GB" | "IE" => pick(&[(0.45, FenceMaterial::Brick, 0.8), (0.2, FenceMaterial::Hedge, 1.0), (0.08, FenceMaterial::Wood, 1.0)]),
+        "GB" | "IE" => pick(&[(0.5, FenceMaterial::Brick, 0.8), (0.24, FenceMaterial::Hedge, 1.0), (0.1, FenceMaterial::Wood, 1.0)]),
         "NL" | "BE" | "DK" => pick(&[(0.45, FenceMaterial::Hedge, 0.9), (0.15, FenceMaterial::Brick, 0.5)]),
         "AU" | "NZ" => pick(&[(0.4, FenceMaterial::Brick, 0.9), (0.15, FenceMaterial::Wood, 1.0)]),
         "DE" | "AT" | "CH" | "LI" | "CZ" | "PL" => pick(&[(0.35, FenceMaterial::Metal, 1.1), (0.25, FenceMaterial::Hedge, 1.1), (0.15, FenceMaterial::Wood, 1.0)]),
@@ -386,6 +398,7 @@ pub fn dress_fences(m: &mut MapData) {
     let cc = country(lat, lon, &m.country);
     let base = |material, height_m, colour| Some(sim::map::BarrierBase { height_m, material, colour });
     let rural = rural(m);
+    let old = crate::streets::old(m);
     for fi in 0..m.fences.len() {
         let f = &m.fences[fi];
         if f.form.is_some() || f.colour.is_some() || f.base.is_some() || f.points.len() < 2 {
@@ -393,7 +406,7 @@ pub fn dress_fences(m: &mut MapData) {
         }
         let (a, b) = (f.points[(f.points.len() - 1) / 2], f.points[(f.points.len() - 1) / 2 + 1]);
         let mid = Vec2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
-        let front = m.roads.iter().any(|w| sim::map::dist_to_way(mid, w) < w.width * 0.5 + w.verge_m + w.walk_m + 7.0);
+        let front = m.roads.iter().any(|w| sim::map::dist_to_way(mid, w) < w.outer_half() + 7.0);
         let lot = m.lots.iter().position(|l| sim::map::point_in_polygon(mid, &l.outline) || sim::map::dist_to_boundary(&l.outline, mid) < 0.5).unwrap_or(fi) as u64;
         let r = unit(street_key(m, mid) ^ lot.wrapping_mul(0x2545_F491_4F6C_DD1D));
         let r2 = unit(lot ^ 0x0F3D);
@@ -402,7 +415,10 @@ pub fn dress_fences(m: &mut MapData) {
         let us = matches!(cc.as_str(), "US" | "CA");
         let f = &mut m.fences[fi];
         match f.material {
-            FenceMaterial::Wood if us && (front || f.height < 1.3) => {
+            FenceMaterial::Wood | FenceMaterial::ChainLink if us && old && front && f.height < 1.5 => {
+                *f = sim::map::Fence { source: f.source, ..sim::map::Fence::of(std::mem::take(&mut f.points), f.height, FenceMaterial::Metal) };
+            }
+            FenceMaterial::Wood if us && f.height < 1.3 => {
                 f.form = Some(sim::map::BarrierForm::Picket);
                 f.colour = (r < 0.75).then_some([236, 236, 230]);
             }

@@ -1,20 +1,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::Command;
 
 use crate::json::Json;
 
 pub(crate) fn sparql(query: &str) -> Result<String, String> {
-    let out = Command::new("curl")
-        .args(["-s", "-f", "-G", "-m", "60", "-A", crate::fetch::USER_AGENT, "-H", "Accept: application/sparql-results+json", "--data-urlencode"])
-        .arg(format!("query={query}"))
-        .arg("https://query.wikidata.org/sparql")
-        .output()
-        .map_err(|e| format!("cannot run curl: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("Wikidata query failed: {}", out.status));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    let out = crate::net::get_with(&["-G", "-m", "60", "-H", "Accept: application/sparql-results+json", "--data-urlencode", &format!("query={query}")], "https://query.wikidata.org/sparql")?;
+    Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
 fn logo_urls(qids: &[String]) -> Result<BTreeMap<String, String>, String> {
@@ -39,12 +30,7 @@ fn logo_urls(qids: &[String]) -> Result<BTreeMap<String, String>, String> {
 
 fn fetch_thumbnail(url: &str, path: &Path) -> bool {
     let url = format!("{}?width=96", url.replacen("http://", "https://", 1));
-    Command::new("curl")
-        .args(["-s", "-f", "-L", "-m", "30", "--retry", "3", "--retry-delay", "2", "-A", crate::fetch::USER_AGENT, "-o"])
-        .arg(path)
-        .arg(url)
-        .status()
-        .is_ok_and(|s| s.success())
+    crate::net::get_retry(&url, 30, 3).is_ok_and(|b| std::fs::write(path, b).is_ok())
 }
 
 fn decode_rgba(bytes: &[u8]) -> Option<Vec<[u8; 4]>> {

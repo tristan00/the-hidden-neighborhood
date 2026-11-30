@@ -15,8 +15,12 @@ area_describer = { path = "../area_describer" }
 place = { path = "../place" }
 area = { path = "../area" }
 mechanics = { path = "../mechanics" }
-bevy = "0.20.1"
+bevy = { version = "0.20.1", features = ["system_clipboard"] }
 rodio = { version = "0.22", default-features = false }
 ab_glyph = "0.2.32"
+
+[target.'cfg(windows)'.dependencies]
+image = { version = "0.25", default-features = false }
+windows = { version = "0.62", features = ["Win32_Media_MediaFoundation", "Win32_System_Com"] }
 
 [dev-dependencies]

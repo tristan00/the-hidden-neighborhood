@@ -6,7 +6,7 @@ const SALT: u64 = 0x9012_C400_0000_0007;
 
 fn free_ground(m: &MapData, p: Vec2) -> bool {
     !m.is_blocked_scan(p)
-        && !m.roads.iter().chain(&m.alleys).any(|w| sim::map::dist_to_way(p, w) <= w.width * 0.5 + w.verge_m + w.walk_m + 0.3)
+        && !m.roads.iter().chain(&m.alleys).any(|w| sim::map::dist_to_way(p, w) <= w.outer_half() + 0.3)
         && !m.yard_objects.iter().any(|y| point_in_polygon(p, &y.outline))
         && !m.fences.iter().any(|f| f.points.windows(2).any(|s| sim::map::dist_seg(p, s[0], s[1]) < 0.3))
 }

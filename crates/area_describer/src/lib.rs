@@ -1,5 +1,6 @@
 
 mod aerial;
+mod align;
 mod atp;
 mod bavaria;
 mod bag3d;
@@ -7,8 +8,8 @@ mod borders;
 mod brand_colour;
 mod brands;
 mod build;
-mod city_points;
 mod curbs;
+mod cover;
 mod crs;
 mod de;
 mod detect;
@@ -19,6 +20,7 @@ mod ea_aerial;
 mod ecw;
 mod export;
 mod fetch;
+mod found;
 mod fr_buildings;
 mod hmlr;
 pub mod gather;
@@ -26,6 +28,7 @@ pub mod geocode;
 mod ign_lidar;
 mod imagery;
 mod json;
+mod layers;
 mod lidar;
 mod lots;
 mod models;
@@ -41,7 +44,10 @@ mod parcels;
 mod porches;
 pub mod presets;
 mod real;
+pub mod reconcile;
 pub mod region;
+mod regional;
+mod roles;
 mod roof_homes;
 mod roof_audit;
 pub use roof_audit::audit as audit_roof_heights;
@@ -49,15 +55,15 @@ pub use roof_audit::canopy as audit_canopy;
 mod scene;
 mod sides;
 mod streets;
-mod surface;
+mod streams;
 mod terrain;
-mod tree_inventory;
 mod swiss;
 pub mod tiles;
 mod us_structures;
 mod zip_stream;
 
-use scene::{Scene, Source, Vec2};
+use gather::Report;
+use scene::{Scene, Vec2};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -92,28 +98,30 @@ pub struct Sources<'a> {
     pub fine: Option<&'a aerial::Aerial>,
     pub places: Option<&'a [brands::Place]>,
     pub buildings: Option<&'a [overture::Footprint]>,
-    pub street_points: Option<&'a [(scene::PropKind, osm::LatLon)]>,
+    pub layers: &'a [found::Found],
+    pub cover: Option<&'a cover::Cover>,
+    pub canopy: Option<&'a regional::Canopy>,
     pub fr_buildings: Option<&'a [fr_buildings::FrBuilding]>,
     pub ch: Option<&'a swiss::Registers>,
     pub de: Option<&'a de::Registers>,
     pub lod2: Option<&'a [scene::Building]>,
     pub british_buildings: Option<&'a [overture::Footprint]>,
-    pub curbs: Option<&'a [curbs::Curb]>,
-    pub sidewalks: Option<&'a [curbs::Curb]>,
 }
 
-pub fn describe(lat: f64, lon: f64, size: f64, cache_dir: &Path) -> Result<area::Area, Error> {
-    let g = gather::gather(lat, lon, size, cache_dir)?;
+pub fn describe(lat: f64, lon: f64, size: f64, cache_dir: &Path, report: &mut Report) -> Result<area::Area, Error> {
+    let g = gather::gather(lat, lon, size, cache_dir, report);
     let mut a = describe_from(lat, lon, size, &g.sources())?;
-    enrich(&mut a, cache_dir, &[("signage", add_signage), ("brands", add_brands), ("brand colours", add_brand_colours), ("tree inventory", tree_inventory::enrich)]);
+    enrich(&mut a, cache_dir, &ENRICHMENTS, report);
     Ok(a)
 }
 
 type Enrichment = fn(&mut area::Area, &Path) -> Result<usize, String>;
 
-fn enrich(a: &mut area::Area, cache_dir: &Path, steps: &[(&str, Enrichment)]) {
-    for (name, step) in steps {
-        if let Err(e) = step(a, cache_dir) {
+const ENRICHMENTS: [(&str, Enrichment); 2] = [("Name Suggestion Index", add_brands), ("Wikidata brand colours", add_brand_colours)];
+
+fn enrich(a: &mut area::Area, cache_dir: &Path, steps: &[(&str, Enrichment)], report: &mut Report) {
+    for (name, run) in steps {
+        if let Err(e) = gather::step(report, name, || run(a, cache_dir)) {
             eprintln!("area_describer: {name}: {e}; keeping available data");
         }
     }
@@ -123,15 +131,15 @@ pub fn store() -> area::store::Store {
     area::store::Store::at(areas_dir())
 }
 
-pub fn describe_into_store(lat: f64, lon: f64, size: f64, cache_dir: &Path) -> Result<area::Area, Error> {
-    let a = describe(lat, lon, size, cache_dir)?;
+pub fn describe_into_store(lat: f64, lon: f64, size: f64, cache_dir: &Path, report: &mut Report) -> Result<area::Area, Error> {
+    let a = describe(lat, lon, size, cache_dir, report)?;
     store().put(&a).map_err(Error::Store)?;
     Ok(a)
 }
 
 pub fn describe_from(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<area::Area, Error> {
     let o = observe(lat, lon, size, src)?;
-    Ok(export::export(&o, lat, lon, size))
+    Ok(export::export(&o, lat, lon, size, src.layers))
 }
 
 pub struct Observed {
@@ -140,8 +148,8 @@ pub struct Observed {
     pub sides: Vec<Vec<sides::SideRun>>,
     pub photo: bool,
     pub elevation: Option<area::Elevation>,
-    pub recorded: Vec<area::FixtureKind>,
-    pub fixtures: Vec<area::Fixture>,
+    pub leaves: Vec<(Vec2, area::LeafType)>,
+    pub osm: found::Found,
     pub terrain: Option<area::Terrain>,
     pub trees_seen: bool,
 }
@@ -157,6 +165,8 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
         eprintln!("area_describer: OSM: {e}; continuing with other sources");
         osm::Osm::default()
     });
+    let proj = build::Projection::with_size(lat, lon, size);
+    let moved = align::to_register(&mut osm, src.british_buildings.unwrap_or(&[]), &proj);
     if let Some(r) = src.ch {
         swiss::apply_to_osm(&mut osm, r);
         overture::add_missing_buildings(&mut osm, &swiss::footprints(r));
@@ -167,26 +177,28 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
     }
     if let Some(buildings) = src.british_buildings { overture::add_missing_buildings(&mut osm, buildings); }
     if let Some(fps) = src.buildings {
-        overture::add_missing_buildings(&mut osm, fps);
+        let mut fps = fps.to_vec();
+        for p in fps.iter_mut().filter(|f| f.source.contains("OpenStreetMap")).flat_map(|f| &mut f.ring) {
+            *p = (p.0 + moved.0, p.1 + moved.1);
+        }
+        overture::add_missing_buildings(&mut osm, &fps);
     }
-    let proj = build::Projection::with_size(lat, lon, size);
     let region = region::region_code(lat, lon);
-    let grids_raw = src.lidar.filter(|_| src.ch.is_none() && src.de.is_none() && src.lod2.is_none()).map(lidar::Grids::new);
+    let grids_raw = src.lidar.filter(|_| src.ch.is_none() && src.de.is_none() && src.lod2.is_none() && src.british_buildings.is_none() && src.fr_buildings.is_none()).map(lidar::Grids::new);
     if let (Some(g), Some(c)) = (&grids_raw, src.lidar) {
         let veg = src.aerial.filter(|a| c.raster && (a.size - size).abs() < 0.5).map(|a| detect::veg_cells(g, a));
         roof_homes::add_roof_homes(&mut osm, g, &proj, region, veg.as_deref());
     }
     drop(grids_raw);
+    let details = found::osm(&osm, &proj);
     let mut m = build::build_scene(&osm, &proj, region, &attribution(src, lat, lon));
-    if let Some(lines) = src.curbs {
-        if curbs::apply(&mut m, lines, false) > 0 { m.attribution.push_str("; curb-to-curb street widths from NYC OTI 2022 Planimetric Curbs (NYC Open Data)"); }
-    }
-    if let Some(lines) = src.sidewalks {
-        if curbs::apply(&mut m, lines, true) > 0 { m.attribution.push_str("; mapped footway widths from NYC OTI 2022 Sidewalks (NYC Open Data; small planting openings omitted by source)"); }
-    }
+    curbs::apply(&mut m, src.layers);
+    reconcile::widths(&mut m, src.layers);
     if let Some(models) = src.lod2 { bavaria::apply(&mut m, models); }
+    if let Some(c) = src.cover.filter(|c| !c.complete) {
+        curbs::from_cover(&mut m, &|p| c.at(p.x as f64, p.y as f64) == cover::Kind::Paved);
+    }
     real::drop_duplicate_buildings(&mut m);
-    let mut tree_origins: Vec<(Vec2, Source)> = trees_of(&m).into_iter().map(|p| (p, Source::Osm)).collect();
     if let Some(p) = src.places {
         brands::apply(&mut m, p, &proj);
     }
@@ -204,22 +216,24 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
             let n = m.lots.len();
             swiss::mark_lots(&mut m, ch, &proj, n);
         }
-        if src.ch.is_none() && p.iter().any(|p| p.surveyed) {
+    }
+    roles::apply(&mut m);
+    build::mark_terraces(&mut m);
+    if src.parcels.is_some_and(|p| p.iter().any(|p| p.surveyed)) {
+        if src.ch.is_none() {
             real::split_rows(&mut m);
         }
-        if p.iter().any(|p| p.surveyed) { real::join_home_halves(&mut m); }
+        real::join_home_halves(&mut m);
     }
-    lots::synth_lots(&mut m);
     let photo = src.aerial.filter(|a| (a.size - size).abs() < 0.5);
+    lots::synth_lots(&mut m);
     let (classes, mut crowns) = match photo {
         Some(a) => {
-            let ndsm = src.lidar.map(|c| models::Ndsm::of(c, &m));
-            let (c, t) = real::apply_aerial(&mut m, a, src.fine.filter(|f| (f.size - size).abs() < 0.5), build::tile_roofs_common(lat, lon), ndsm.as_ref());
+            let (c, t) = real::apply_aerial(&mut m, a, src.fine.filter(|f| (f.size - size).abs() < 0.5), build::tile_roofs_common(lat, lon), src.cover);
             (Some(c), t)
         }
         None => (None, Vec::new()),
     };
-    note_new(&mut tree_origins, trees_of(&m), Source::Aerial);
     let country = if src.ch.is_some() {
         models::Country::Ch
     } else if src.de.is_some() {
@@ -234,18 +248,27 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
         models::Country::Other
     };
     let grids = src.lidar.map(|c| real::apply_lidar(&mut m, c, &mut crowns, classes.as_ref(), country));
+    if let Some(c) = src.canopy {
+        let mapped: Vec<Vec2> = m.observed_trees.iter().map(|t| t.position).collect();
+        let doubted: Vec<Vec2> = trees_of(&m).into_iter().filter(|p| !mapped.iter().any(|q| (q.x - p.x).hypot(q.y - p.y) < 0.1) && !c.holds_tree(*p)).collect();
+        if doubted.len() * 100 <= trees_of(&m).len() * 15 {
+            m.props.retain(|p| p.kind != scene::PropKind::Tree || !doubted.contains(&p.pos));
+        }
+    }
     real::retype_common_outbuildings(&mut m);
-    note_new(&mut tree_origins, trees_of(&m), Source::Lidar);
     if let Some(g) = &grids {
         porches::measure_porches(&mut m, g);
     }
-    let mapped = streets::from_osm_sidewalks(&mut m);
-    let fit = m.photo.clone();
-    match (src.fine, fit.fine_shift_m, photo) {
-        (Some(f), Some(shift), _) => streets::measure(&mut m, f, shift, &mapped),
-        (_, _, Some(a)) => streets::measure(&mut m, a, fit.shift_m, &mapped),
+    curbs::sections(&mut m, src.layers);
+    match (src.fine, m.photo.fine_shift_m, photo) {
+        (Some(f), Some(shift), _) => streets::measure(&mut m, f, shift),
+        (_, _, Some(a)) => {
+            let shift = m.photo.shift_m;
+            streets::measure(&mut m, a, shift);
+        }
         _ => {}
     }
+    streets::from_osm_sidewalks(&mut m);
     let sides = sides::lot_sides(&m, grids.as_ref(), classes.as_ref());
     let feature_image = match (src.fine, m.photo.fine_shift_m) { (Some(image), Some(shift)) => Some((image, shift)), _ => photo.map(|image| (image, m.photo.shift_m)) };
     if let Some((image, shift)) = feature_image {
@@ -262,38 +285,18 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
             area::Elevation::Cloud
         }
     });
-    let mut recorded = Vec::new();
-    let mut fixtures = Vec::new();
-    if let Some(pts) = src.street_points {
-        for (kind, ll) in pts {
-            let k = match kind {
-                scene::PropKind::Streetlamp => area::FixtureKind::StreetLight,
-                scene::PropKind::Hydrant => area::FixtureKind::Hydrant,
-                _ => continue,
-            };
-            let (x, y) = proj.project(*ll);
-            let p = Vec2::new(x as f32, y as f32);
-            if m.in_bounds(p) {
-                fixtures.push(area::Fixture { kind: k, position: p, height_m: None, speed_limit_kph: None, direction_deg: None });
-                if !recorded.contains(&k) {
-                    recorded.push(k);
-                }
-            }
-        }
-    }
+    let leaves = src.cover.filter(|c| c.complete);
+    let shift = m.photo.shift_m;
+    let leaf = |p: Vec2| leaves.and_then(|c| c.leaf(Vec2::new(p.x - shift.0 as f32, p.y - shift.1 as f32)));
+    let leaves: Vec<(Vec2, area::LeafType)> = trees_of(&m).into_iter().filter_map(|p| Some((p, leaf(p)?))).collect();
     let terrain = src.lidar.and_then(terrain::observed);
+    streams::lay(&mut m, terrain.as_ref());
     let trees_seen = src.lidar.is_some_and(terrain::trees_seen) || photo.is_some_and(|p| p.has_nir() && aerial::nodata_share(p) < 0.01);
-    Ok(Observed { scene: m, crowns, sides, photo: photo.is_some(), elevation, recorded, fixtures, terrain, trees_seen })
+    Ok(Observed { scene: m, crowns, sides, photo: photo.is_some(), elevation, leaves, osm: details, terrain, trees_seen })
 }
 
 fn trees_of(m: &Scene) -> Vec<Vec2> {
     m.props.iter().filter(|p| p.kind == scene::PropKind::Tree).map(|p| p.pos).collect()
-}
-
-fn note_new(origins: &mut Vec<(Vec2, Source)>, now: Vec<Vec2>, src: Source) {
-    let known = |origins: &Vec<(Vec2, Source)>, p: &Vec2| origins.iter().any(|(q, _)| (q.x - p.x).abs() < 0.01 && (q.y - p.y).abs() < 0.01);
-    let fresh: Vec<Vec2> = now.into_iter().filter(|p| !known(origins, p)).collect();
-    origins.extend(fresh.into_iter().map(|p| (p, src)));
 }
 
 fn attribution(src: &Sources, lat: f64, lon: f64) -> String {
@@ -304,8 +307,8 @@ fn attribution(src: &Sources, lat: f64, lon: f64) -> String {
     if src.ch.is_some() {
         a.push_str("; buildings, pools and building classes: Amtliche Vermessung (geodienste.ch) and GWR (Federal Statistical Office)");
     }
-    if src.de.is_some() {
-        a.push_str("; buildings, parcels and land use: ALKIS, Geobasis NRW (dl-de/zero-2-0)");
+    if let Some(r) = src.de {
+        a.push_str(&format!("; buildings, parcels and land use: {}", r.title));
     }
     if let Some(p) = src.parcels.and_then(|v| v.first()) {
         a.push_str(&format!("; lot lines: {}", p.source));
@@ -317,14 +320,26 @@ fn attribution(src: &Sources, lat: f64, lon: f64) -> String {
             None => a.push_str(&format!("; yards from NAIP imagery {} (USDA FPAC, public domain)", ph.date)),
         }
     }
+    if let Some(c) = src.cover {
+        a.push_str(&format!("; {}", c.title));
+    }
     if let Some(f) = src.fine {
         a.push_str(&format!("; yard details from MassGIS 15 cm imagery {} (courtesy of MassGIS)", f.date));
     }
     if let Some(c) = src.lidar {
         a.push_str(&format!("; elevation observations from {}", c.attribution()));
     }
+    if src.canopy.is_some() {
+        a.push_str("; canopy from the Vegetation Object Model 2022, Environment Agency (Open Government Licence v3)");
+    }
     if src.lod2.is_some() {
-        a.push_str(if bag3d::covers(lat, lon) { "; building and roof geometry from 3DBAG (3D geoinformation TU Delft/3DGI; CC BY4), BAG construction year, AHN elevations in NAP" } else { "; roof heights and outlines from LoD2, Bayerische Vermessungsverwaltung (CC BY4)" });
+        a.push_str(if bag3d::covers(lat, lon) {
+            "; building and roof geometry from 3DBAG (3D geoinformation TU Delft/3DGI; CC BY4), BAG construction year, AHN elevations in NAP"
+        } else if regional::in_saxony(lat, lon) {
+            "; roof heights and outlines from LoD2, Landesamt fuer Geobasisinformation Sachsen (dl-de/by-2-0)"
+        } else {
+            "; roof heights and outlines from LoD2, Bayerische Vermessungsverwaltung (CC BY4)"
+        });
     }
     if src.british_buildings.is_some() { a.push_str("; generalised building outlines from OS OpenMap Local, Crown copyright and database right, Ordnance Survey (Open Government Licence v3); OSTN15 transformation"); }
     a
@@ -366,41 +381,6 @@ pub fn bbox_square((s, w, n, e): (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
     ((lat), lon, (n - s) / (ky.2 - ky.0), (e - w) / (ky.3 - ky.1))
 }
 
-pub fn add_signage(a: &mut area::Area, cache_dir: &std::path::Path) -> Result<usize, String> {
-    let (lat, lon, size) = (a.place.lat, a.place.lon, a.place.size_m as f64);
-    let text = fetch::fetch_signage_cached(lat, lon, size, cache_dir)?;
-    let osm = osm::parse(&text)?;
-    let proj = build::Projection::with_size(lat, lon, size);
-    a.fixtures.retain(|f| !f.kind.is_signage());
-    for n in &osm.nodes {
-        let tag = |k: &str| n.tags.get(k).map(String::as_str);
-        let sign = observations::speed_sign(&n.tags);
-        let kind = match tag("highway") {
-            Some("stop") => area::FixtureKind::StopSign,
-            Some("give_way") => area::FixtureKind::GiveWay,
-            Some("traffic_signals") => area::FixtureKind::TrafficSignals,
-            Some("crossing") if matches!(tag("crossing"), Some("marked" | "zebra" | "uncontrolled" | "traffic_signals")) || matches!(tag("crossing_ref"), Some("zebra")) => area::FixtureKind::Crossing,
-            Some("street_lamp") => area::FixtureKind::StreetLight,
-            _ if tag("power") == Some("pole") => area::FixtureKind::UtilityPole,
-            _ if tag("emergency") == Some("fire_hydrant") => area::FixtureKind::Hydrant,
-            _ if sign.is_some() => sign.unwrap().0,
-            _ => continue,
-        };
-        let (x, y) = proj.project(n.pos);
-        let (x, y) = (x as f32, y as f32);
-        if x < 0.0 || y < 0.0 || x > size as f32 || y > size as f32 {
-            continue;
-        }
-        let position = area::Vec2::new(x, y);
-        if a.fixtures.iter().any(|f| f.kind == kind && (f.position.x - x).hypot(f.position.y - y) < 1.0) { continue; }
-        let height_m = tag("height").and_then(build::metres).filter(|h| *h < 100.0).map(|h| h as f32);
-        let direction_deg = tag("direction").and_then(|s| s.parse::<f32>().ok()).filter(|d| d.is_finite()).map(|d| d.rem_euclid(360.0));
-        a.fixtures.push(area::Fixture { kind, position, height_m, speed_limit_kph: sign.map(|s| s.1), direction_deg });
-        if !a.known.fixtures.contains(&kind) { a.known.fixtures.push(kind); }
-    }
-    Ok(a.fixtures.iter().filter(|f| f.kind.is_signage()).count())
-}
-
 pub fn add_brands(a: &mut area::Area, cache_dir: &std::path::Path) -> Result<usize, String> {
     if let Some(c) = export::country(a.place.lat, a.place.lon) {
         a.place.country = Some(c);
@@ -418,7 +398,7 @@ mod tests {
     use super::*;
 
     fn sources(overpass: &str) -> Sources<'_> {
-        Sources { overpass, parcels: None, aerial: None, lidar: None, fine: None, places: None, buildings: None, street_points: None, fr_buildings: None, ch: None, de: None, lod2: None, british_buildings: None, curbs: None, sidewalks: None }
+        Sources { overpass, parcels: None, aerial: None, lidar: None, fine: None, places: None, buildings: None, layers: &[], cover: None, canopy: None, fr_buildings: None, ch: None, de: None, lod2: None, british_buildings: None }
     }
 
     #[test]
@@ -436,9 +416,9 @@ mod tests {
 
     #[test]
     fn malformed_osm_keeps_independent_source_data() {
-        let points = [(scene::PropKind::Streetlamp, (51.0, 0.0))];
+        let layers = [found::Found { fixtures: vec![area::Fixture::at(area::FixtureKind::StreetLight, area::Vec2::new(100.0, 100.0))], complete: vec![area::FixtureKind::StreetLight], ..Default::default() }];
         let mut src = sources("{broken");
-        src.street_points = Some(&points);
+        src.layers = &layers;
         let a = describe_from(51.0, 0.0, 200.0, &src).unwrap();
         assert_eq!(a.fixtures.len(), 1);
         assert_eq!(a.fixtures[0].kind, area::FixtureKind::StreetLight);
@@ -474,16 +454,19 @@ mod tests {
     #[test]
     fn enrichment_failures_keep_partial_work_and_run_later_steps() {
         let mut a = describe_from(51.0, 0.0, 200.0, &sources(r#"{"elements":[]}"#)).unwrap();
+        let mut seen = Vec::new();
         enrich(&mut a, Path::new("."), &[
             ("failed", |a, _| {
-                a.fixtures.push(area::Fixture { kind: area::FixtureKind::StopSign, position: area::Vec2::new(10.0, 20.0), height_m: None, speed_limit_kph: None, direction_deg: None });
+                a.fixtures.push(area::Fixture::at(area::FixtureKind::StopSign, area::Vec2::new(10.0, 20.0)));
                 Err("source unavailable".into())
             }),
             ("later", |a, _| {
-                a.fixtures.push(area::Fixture { kind: area::FixtureKind::Crossing, position: area::Vec2::new(30.0, 40.0), height_m: None, speed_limit_kph: None, direction_deg: None });
+                a.fixtures.push(area::Fixture::at(area::FixtureKind::Crossing, area::Vec2::new(30.0, 40.0)));
                 Ok(1)
             }),
-        ]);
+            ("fetching", |_, _| net::turn("http://example.invalid").map(|()| 0)),
+        ], &mut |name, status| seen.push(format!("{name} {status:?}")));
+        assert_eq!(seen, ["failed Loading", "failed Unavailable", "later Loading", "later Cached", "fetching Loading", "fetching Loaded"]);
         assert_eq!(a.fixtures.iter().map(|f| f.kind).collect::<Vec<_>>(), vec![area::FixtureKind::StopSign, area::FixtureKind::Crossing]);
         assert!(area::Area::from_json(&a.to_json()).is_ok());
     }

@@ -354,7 +354,7 @@ impl SabotageState {
         push(shared, SabotageEvent::MovedOut { household: i, people, pets });
         let hh = &humans.households[i];
         let tick = shared.tick;
-        let den = dens.adopt_vacant(shared.journal, tick, day, hh.building, hh.center);
+        let den = dens.adopt_vacant(shared.journal, tick, day, hh.building, hh.center, hh.door);
         push(shared, SabotageEvent::Overgrown { household: i, den });
     }
 

@@ -37,8 +37,8 @@ else {
     $d = [math]::Sqrt([math]::Pow(($lat - $clat) * 111195, 2) + [math]::Pow(($lon - $clon) * 111195 * [math]::Cos($clat * [math]::PI / 180), 2))
     $side = ($b[2] - $b[0]) * 111195
     if ($d -ge 300) { Pass ("box centre is {0:N0} m from the city centre (>= 300 m)" -f $d) } else { Fail ("box centre only {0:N0} m from the city centre" -f $d) }
-    if ([math]::Abs($side - 800) -lt 1) { Pass ("box is {0:N0} m a side (the default map size)" -f $side) } else { Fail "box side $side m" }
-    if ($r.Text -match 'sandbox: map 800 m built') { Pass "sandbox built its 800 m map from that box" } else { Fail "sandbox map not built`n$($r.Text)" }
+    if ([math]::Abs($side - 600) -lt 1) { Pass ("box is {0:N0} m a side (the default map size)" -f $side) } else { Fail "box side $side m" }
+    if ($r.Text -match 'sandbox: map 600 m built') { Pass "sandbox built its 600 m map from that box" } else { Fail "sandbox map not built`n$($r.Text)" }
 }
 
 $r2 = Run-Menu "screen start;search guelph;pick 0;key ArrowLeft 3;animal raccoon;mode main;start" "main"

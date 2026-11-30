@@ -849,6 +849,8 @@ pub fn step_ops(state: &mut OpsState, cx: &mut Ctx) {
                 fill_roles(r, cx, &busy);
                 if r.has_raider() {
                     launch(r, cx);
+                } else if r.part(cx.shared.player).is_some() {
+                    finish(r, Phase::Aborted(AbortReason::Expired), cx);
                 } else {
                     r.posted = cx.shared.tick;
                 }

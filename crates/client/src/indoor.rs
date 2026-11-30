@@ -519,7 +519,7 @@ fn interior_geo(map: &MapData, bi: usize, glazed: &dyn Fn(usize) -> bool) -> Bui
             .filter(|p| !it.passages.iter().any(|g| g.kind == PassageKind::GarageDoorGap && len(g.a, p.a) < 0.1))
             .map(|p| {
                 let (i, at, u, inward) = h.edge(p.b);
-                (p, i, at, u, inward, crate::world_mesh::DOORWAY_HALF.min(len(h.inner[i], h.inner[(i + 1) % n]) * 0.5))
+                (p, i, at, u, inward, crate::buildings::DOORWAY_HALF.min(len(h.inner[i], h.inner[(i + 1) % n]) * 0.5))
             })
             .collect();
         let mut holes = vec![Vec::new(); n];
@@ -636,7 +636,9 @@ fn interior_geo(map: &MapData, bi: usize, glazed: &dyn Fn(usize) -> bool) -> Bui
             }
         }
         for (fi, f) in it.furniture.iter().enumerate().filter(|(_, f)| f.level as usize == li) {
-            furniture::furniture(out.within(h.near(li, f.centre), None), &h, f, fi, l);
+            let mut panes = std::mem::take(&mut out.glass);
+            furniture::furniture(out.within(h.near(li, f.centre), None), &mut panes, &h, f, fi, l);
+            out.glass = panes;
         }
         for s in it.stashes.iter().filter(|s| s.level as usize == li) {
             let at = |dy: f32| to_bevy(s.pos, s.z + dy);
@@ -664,7 +666,7 @@ fn interior_geo(map: &MapData, bi: usize, glazed: &dyn Fn(usize) -> bool) -> Bui
             }
         }
         for &(ps, _, at, u, inward, half) in &outer {
-            let (room, front) = (h.near(li, ps.b), crate::world_mesh::front_door(b, bi));
+            let (room, front) = (h.near(li, ps.b), crate::buildings::front_door(b, bi));
             let g = out.within(room, None);
             if ps.kind == PassageKind::OpenDoor {
                 let (hinge, swing) = (step(at, u, -half), MapVec2::new(u.x * 0.26 + inward.x * 0.966, u.y * 0.26 + inward.y * 0.966));

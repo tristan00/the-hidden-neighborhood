@@ -97,8 +97,8 @@ pub fn apply_hours(m: &mut MapData, day: usize, minute: u16) {
 }
 
 pub fn set_store_entrances(m: &mut MapData) -> usize {
-    use sim::map::{point_in_polygon, AreaKind, YardKind};
-    let paved: Vec<&Vec<Vec2>> = m.areas.iter().filter(|a| a.kind == AreaKind::Paved).map(|a| &a.polygon).collect();
+    use sim::map::{point_in_polygon, YardKind};
+    let paved: Vec<&Vec<Vec2>> = m.areas.iter().filter(|a| a.kind.lot()).map(|a| &a.polygon).collect();
     let drives: Vec<&Vec<Vec2>> = m.yard_objects.iter().filter(|y| y.kind == YardKind::Driveway).map(|y| &y.outline).collect();
     let mut set: Vec<(usize, u32)> = Vec::new();
     for bi in 0..m.buildings.len() {

@@ -27,19 +27,14 @@ fn main() {
         return;
     }
     if sources {
-        match area_describer::gather::gather(lat, lon, size, &cache) {
-            Ok(g) => {
-                for n in &g.notes {
-                    println!("{:9} {:42} {} {}", n.kind.name(), n.source, if n.ok { "ok" } else { "--" }, n.detail);
-                }
-            }
-            Err(e) => fail(e),
+        for n in area_describer::gather::gather(lat, lon, size, &cache, &mut |_, _| ()).notes {
+            println!("{:9} {:42} {} {}", n.kind.name(), n.source, if n.ok { "ok" } else { "--" }, n.detail);
         }
         return;
     }
     let out = a.iter().skip(2).find(|s| num(s).is_none());
     let t = std::time::Instant::now();
-    match area_describer::describe_into_store(lat, lon, size, &cache) {
+    match area_describer::describe_into_store(lat, lon, size, &cache, &mut |_, _| ()) {
         Ok(area) => {
             if let Some(out) = out {
                 if let Err(e) = std::fs::write(out, area.to_json()) {

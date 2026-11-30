@@ -1,7 +1,7 @@
 
 use std::collections::HashMap;
 
-use sim::map::{dist_seg, point_in_polygon, AreaKind, BuildingKind, MapData, OpeningKind, Vec2, YardKind};
+use sim::map::{dist_seg, point_in_polygon, BuildingKind, MapData, OpeningKind, Vec2, YardKind};
 
 pub const CELL: f32 = 0.5;
 pub const DRIVE: u8 = 1;
@@ -41,7 +41,7 @@ impl Ground {
     pub fn build(m: &MapData) -> Ground {
         let (w, h) = ((m.width / CELL).ceil() as i32, (m.height / CELL).ceil() as i32);
         let mut g = Ground { w, h, bits: vec![0; (w * h) as usize] };
-        let ways = m.roads.iter().map(|r| (r, r.outer_half() + 0.3)).chain(m.alleys.iter().map(|r| (r, r.width * 0.5 + 0.6)));
+        let ways = m.roads.iter().map(|r| (r, r.width * 0.5 + 0.3)).chain(m.alleys.iter().map(|r| (r, r.width * 0.5 + 0.6)));
         for (r, half) in ways {
             for s in r.points.windows(2) {
                 let lo = Vec2::new(s[0].x.min(s[1].x) - half, s[0].y.min(s[1].y) - half);
@@ -54,10 +54,9 @@ impl Ground {
             let o = &y.outline;
             g.stamp(Vec2::new(lo.x - 0.4, lo.y - 0.4), Vec2::new(hi.x + 0.4, hi.y + 0.4), DRIVE, &|c| point_in_polygon(c, o) || sim::map::dist_to_boundary(o, c) < 0.4);
         }
-        for a in m.areas.iter().filter(|a| a.kind == AreaKind::Paved) {
+        for a in m.areas.iter().filter(|a| a.kind.lot() || a.kind.carriage()) {
             let (lo, hi) = sim::map::bbox(&a.polygon);
-            let o = &a.polygon;
-            g.stamp(lo, hi, DRIVE, &|c| point_in_polygon(c, o));
+            g.stamp(lo, hi, if a.kind.carriage() { DRIVE | ROAD } else { DRIVE }, &|c| a.contains(c));
         }
         for b in &m.buildings {
             let (lo, hi) = sim::map::bbox(&b.footprint);

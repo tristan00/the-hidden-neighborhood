@@ -1,5 +1,6 @@
 
 use crate::osm::{assemble_rings, LatLon, Osm, Tags};
+use area::{GroundKind, RoofMaterial};
 use crate::scene::{Area, AreaKind, Building, BuildingKind, Fence, FenceMaterial, Scene, Prop, PropKind, RoofShape, Source, Vec2, WallKind, Way, YardKind, YardObject};
 
 const EARTH_R: f64 = 6_371_008.8;
@@ -99,7 +100,7 @@ fn clip_polygon(poly: &[Pt], size: f64) -> Vec<Pt> {
     cur
 }
 
-fn clip_line(line: &[Pt], size: f64) -> Vec<Vec<Pt>> {
+pub(crate) fn clip_line(line: &[Pt], size: f64) -> Vec<Vec<Pt>> {
     let mut pieces: Vec<Vec<Pt>> = Vec::new();
     let mut cur: Vec<Pt> = Vec::new();
     for w in line.windows(2) {
@@ -153,7 +154,7 @@ fn clip_line(line: &[Pt], size: f64) -> Vec<Vec<Pt>> {
     pieces
 }
 
-fn v2(p: Pt) -> Vec2 {
+pub(crate) fn v2(p: Pt) -> Vec2 {
     Vec2::new(p.0 as f32, p.1 as f32)
 }
 
@@ -171,38 +172,25 @@ fn point_in_poly(p: Pt, poly: &[Pt]) -> bool {
 }
 
 
-fn guessed_homes_on_other_land(m: &mut Scene, guessed: &[bool], polys: &[(&Tags, Vec<Pt>)]) -> usize {
-    let centre = |f: &[Vec2]| Vec2::new(f.iter().map(|p| p.x).sum::<f32>() / f.len() as f32, f.iter().map(|p| p.y).sum::<f32>() / f.len() as f32);
-    let other_land: Vec<&Vec<Pt>> = polys
-        .iter()
-        .filter(|(t, _)| {
-            !t.contains_key("building")
-                && (is(t, "landuse", &["industrial", "commercial", "retail", "railway", "forest", "farmland", "orchard", "vineyard"]) || is(t, "natural", &["wood", "scrub"]))
-        })
-        .map(|(_, r)| r)
-        .collect();
-    let homeish: Vec<Vec2> = m
-        .buildings
-        .iter()
-        .filter(|b| matches!(b.kind, BuildingKind::House | BuildingKind::Terrace | BuildingKind::Apartments) && crate::scene::signed_area(&b.footprint).abs() >= 35.0)
-        .map(|b| centre(&b.footprint))
-        .collect();
-    let mut n = 0;
-    for (i, b) in m.buildings.iter_mut().enumerate() {
-        if !guessed.get(i).copied().unwrap_or(false) || b.kind != BuildingKind::House {
-            continue;
-        }
-        let c = centre(&b.footprint);
-        let cp = (c.x as f64, c.y as f64);
-        let on_other = other_land.iter().any(|r| point_in_poly(cp, r));
-        let area = crate::scene::signed_area(&b.footprint).abs();
-        let lone = area < 80.0 && !homeish.iter().any(|h| (h.x - c.x).hypot(h.y - c.y) > 0.5 && (h.x - c.x).hypot(h.y - c.y) < 80.0);
-        if on_other || lone {
-            b.kind = BuildingKind::Other;
-            n += 1;
+fn kinds_from_land(m: &mut Scene, polys: &[(&Tags, Vec<Pt>)]) {
+    let land = |keys: &[(&str, &[&str])]| -> Vec<&Vec<Pt>> { polys.iter().filter(|(t, _)| !t.contains_key("building") && keys.iter().any(|(k, v)| is(t, k, v))).map(|(_, r)| r).collect() };
+    let plots = land(&[("landuse", &["allotments"])]);
+    let other = land(&[
+        ("landuse", &["industrial", "commercial", "retail", "railway", "forest", "farmland", "orchard", "vineyard", "cemetery", "recreation_ground"]),
+        ("natural", &["wood", "scrub"]),
+        ("leisure", &["park", "playground", "pitch", "sports_centre", "golf_course"]),
+        ("amenity", &["school", "kindergarten", "college", "university", "hospital"]),
+    ]);
+    for b in &mut m.buildings {
+        let c = area::geom::centroid(&b.footprint);
+        let on = |rings: &[&Vec<Pt>]| rings.iter().any(|r| point_in_poly((c.x as f64, c.y as f64), r));
+        let small = crate::scene::signed_area(&b.footprint).abs() < 60.0;
+        if small && (b.untyped || matches!(b.kind, BuildingKind::Garage | BuildingKind::House)) && on(&plots) {
+            b.retype(BuildingKind::Shed);
+        } else if b.untyped && on(&other) {
+            b.retype(if b.kind == BuildingKind::House { BuildingKind::Other } else { b.kind });
         }
     }
-    n
 }
 
 pub fn home_minimums(osm_home_areas: &[f64], region: &str) -> (f64, f64) {
@@ -215,46 +203,46 @@ pub fn home_minimums(osm_home_areas: &[f64], region: &str) -> (f64, f64) {
     if matches!(region, "na_east" | "na_west" | "") { (50.0, 40.0) } else { (35.0, 25.0) }
 }
 
-pub fn classify_building_with(t: &Tags, footprint_m2: f64, (min_home, min_tagged_home): (f64, f64)) -> (BuildingKind, bool) {
+pub fn classify_building_with(t: &Tags, footprint_m2: f64, (min_home, min_tagged_home): (f64, f64)) -> BuildingKind {
     let b = tag(t, "building").unwrap_or("yes");
     let levels = tag(t, "building:levels").and_then(|v| v.parse::<f64>().ok());
     if is(t, "amenity", &["school", "kindergarten", "college", "university"])
         || is(t, "building", &["school", "kindergarten", "college", "university"])
     {
-        return (BuildingKind::School, false);
+        return BuildingKind::School;
     }
     if is(t, "amenity", &["restaurant", "cafe", "fast_food", "pub", "bar", "food_court"])
         || b == "restaurant"
     {
-        return (BuildingKind::Restaurant, false);
+        return BuildingKind::Restaurant;
     }
     if t.contains_key("shop") || is(t, "building", &["retail", "commercial", "supermarket", "kiosk", "shop"]) {
-        return (BuildingKind::Shop, false);
+        return BuildingKind::Shop;
     }
     match b {
         "house" | "detached" | "bungalow" if footprint_m2 < min_tagged_home && levels.is_none_or(|l| l <= 1.0) => {
-            if footprint_m2 >= 18.0 { (BuildingKind::Garage, true) } else { (BuildingKind::Shed, true) }
+            if footprint_m2 >= 18.0 { BuildingKind::Garage } else { BuildingKind::Shed }
         }
-        "house" | "detached" | "semidetached_house" | "bungalow" | "villa" => (BuildingKind::House, false),
-        "terrace" | "terraced_house" if footprint_m2 < 25.0 => (BuildingKind::Shed, true),
-        "terrace" | "terraced_house" => (BuildingKind::Terrace, false),
-        "residential" if footprint_m2 <= 220.0 && levels.is_none_or(|l| l <= 3.0) => (BuildingKind::House, true),
-        "apartments" | "flats" if footprint_m2 < 30.0 => (BuildingKind::Other, true),
-        "apartments" | "residential" | "dormitory" | "flats" => (BuildingKind::Apartments, false),
-        "greenhouse" => (BuildingKind::Greenhouse, false),
-        "shed" | "hut" | "cabin" | "garden_shed" | "service" | "barn" => (BuildingKind::Shed, false),
-        "garage" | "garages" | "carport" => (BuildingKind::Garage, false),
-        "yes" | "" if levels.is_some_and(|l| l >= 5.0) => (BuildingKind::Apartments, false),
+        "house" | "detached" | "semidetached_house" | "bungalow" | "villa" => BuildingKind::House,
+        "terrace" | "terraced_house" if footprint_m2 < 25.0 => BuildingKind::Shed,
+        "terrace" | "terraced_house" => BuildingKind::Terrace,
+        "residential" if footprint_m2 <= 220.0 && levels.is_none_or(|l| l <= 3.0) => BuildingKind::House,
+        "apartments" | "flats" if footprint_m2 < 30.0 => BuildingKind::Other,
+        "apartments" | "residential" | "dormitory" | "flats" => BuildingKind::Apartments,
+        "greenhouse" => BuildingKind::Greenhouse,
+        "shed" | "hut" | "cabin" | "garden_shed" | "service" | "barn" => BuildingKind::Shed,
+        "garage" | "garages" | "carport" => BuildingKind::Garage,
+        "yes" | "" if levels.is_some_and(|l| l >= 5.0) => BuildingKind::Apartments,
         "yes" if (min_home..=300.0).contains(&footprint_m2) && levels.is_none_or(|l| l <= 3.0)
             && !t.contains_key("amenity") && !t.contains_key("office") && !t.contains_key("tourism") =>
         {
-            (BuildingKind::House, true)
+            BuildingKind::House
         }
         "yes" if (18.0..min_home).contains(&footprint_m2) && levels.is_none_or(|l| l <= 1.0) && !t.contains_key("amenity") && !t.contains_key("shop") => {
-            (BuildingKind::Garage, true)
+            BuildingKind::Garage
         }
-        "yes" if footprint_m2 < 18.0 && levels.is_none_or(|l| l <= 1.0) && !t.contains_key("amenity") && !t.contains_key("shop") => (BuildingKind::Shed, true),
-        _ => (BuildingKind::Other, false),
+        "yes" if footprint_m2 < 18.0 && levels.is_none_or(|l| l <= 1.0) && !t.contains_key("amenity") && !t.contains_key("shop") => BuildingKind::Shed,
+        _ => BuildingKind::Other,
     }
 }
 
@@ -265,6 +253,10 @@ fn building_height(t: &Tags, kind: BuildingKind) -> f32 {
     if let Some(l) = tag(t, "building:levels").and_then(|v| v.parse::<f64>().ok()).filter(|l| *l > 0.0) {
         return (l * 3.0 + 1.0).clamp(2.0, 300.0) as f32;
     }
+    default_height(kind)
+}
+
+pub fn default_height(kind: BuildingKind) -> f32 {
     match kind {
         BuildingKind::House => 7.0,
         BuildingKind::Terrace => 9.0,
@@ -285,19 +277,15 @@ pub fn osm_roof(t: &Tags, b: &mut Building) {
         b.observed_storeys = Some(l as f32);
     }
     match tag(t, "roof:material") {
-        Some("metal" | "tin" | "zinc" | "copper" | "steel" | "metal_sheet" | "aluminium") => {
-            b.roof.metal = true;
-            b.roof.clay_tile = false;
-            b.roof.seen = true;
-        }
-        Some("roof_tiles" | "tile" | "clay" | "terracotta") => {
-            b.roof.clay_tile = true;
-            b.roof.seen = true;
-        }
-        Some("slate" | "asphalt" | "asphalt_shingle" | "tar_paper" | "concrete" | "glass" | "grass" | "plants" | "eternit") => {
-            b.roof.clay_tile = false;
-            b.roof.seen = true;
-        }
+        Some("metal" | "tin" | "zinc" | "copper" | "steel" | "metal_sheet" | "aluminium") => b.roof.material = Some(RoofMaterial::Metal),
+        Some("roof_tiles" | "tile" | "clay" | "terracotta") => b.roof.material = Some(RoofMaterial::ClayTile),
+        Some("slate") => b.roof.material = Some(RoofMaterial::Slate),
+        Some("asphalt" | "asphalt_shingle" | "shingle") => b.roof.material = Some(RoofMaterial::Shingle),
+        Some("tar_paper" | "bitumen" | "gravel" | "roofing_felt") => b.roof.material = Some(RoofMaterial::Bitumen),
+        Some("wood" | "thatch") => b.roof.material = Some(RoofMaterial::Wood),
+        Some("glass") => b.roof.material = Some(RoofMaterial::Glass),
+        Some("grass" | "plants") => b.roof.material = Some(RoofMaterial::Green),
+        Some("concrete" | "eternit" | "stone") => b.roof.material = Some(RoofMaterial::Other),
         _ => {}
     }
     let shape = match tag(t, "roof:shape") {
@@ -343,9 +331,12 @@ pub fn classify_barrier(t: &Tags) -> Option<(FenceMaterial, f32)> {
         "wall" if stone => (FenceMaterial::Stone, h),
         "wall" if brick => (FenceMaterial::Brick, h),
         "wall" => (FenceMaterial::Wall, h),
-        "city_wall" | "retaining_wall" => (FenceMaterial::Stone, h),
+        "city_wall" => (FenceMaterial::Stone, h),
+        "retaining_wall" => (FenceMaterial::Retaining, h),
+        "jersey_barrier" => (FenceMaterial::Wall, h),
+        "handrail" => (FenceMaterial::Metal, h),
         "hedge" => (FenceMaterial::Hedge, h),
-        "guard_rail" => (FenceMaterial::Metal, h),
+        "guard_rail" => (FenceMaterial::GuardRail, h),
         _ => return None,
     })
 }
@@ -380,11 +371,11 @@ enum Linear {
 }
 
 fn classify_linear(t: &Tags) -> Option<Linear> {
-    if is(t, "tunnel", &["yes", "building_passage", "culvert"]) && tag(t, "layer").is_none_or(|l| l.starts_with('-')) {
+    if is(t, "tunnel", &["yes", "culvert"]) && tag(t, "layer").is_none_or(|l| l.starts_with('-')) {
         return None;
     }
     if let Some(h) = tag(t, "highway") {
-        if is(t, "area", &["yes"]) || is(t, "highway", &["proposed", "construction", "platform", "bus_stop", "services", "rest_area", "elevator", "corridor"]) {
+        if is(t, "area", &["yes"]) || is(t, "highway", &["proposed", "construction", "razed", "abandoned", "platform", "bus_stop", "services", "rest_area", "elevator", "corridor"]) {
             return None;
         }
         let w = tag(t, "width").and_then(metres);
@@ -401,7 +392,6 @@ fn classify_linear(t: &Tags) -> Option<Linear> {
             "service" => match tag(t, "service") {
                 Some("alley") => Linear::Alley(w.unwrap_or(3.5).clamp(1.5, 8.0)),
                 Some("driveway") => Linear::Driveway(w.unwrap_or(3.0).clamp(1.5, 8.0)),
-                Some("parking_aisle") | Some("drive-through") | Some("emergency_access") => return None,
                 _ => match road(4.5) {
                     Linear::Road(wd) => Linear::ServiceRoad(wd),
                     other => other,
@@ -427,31 +417,100 @@ fn classify_linear(t: &Tags) -> Option<Linear> {
     None
 }
 
-fn classify_area(t: &Tags) -> Option<AreaKind> {
-    if is(t, "natural", &["water"]) || t.contains_key("water") || is(t, "waterway", &["riverbank", "dock"])
-        || is(t, "landuse", &["reservoir", "basin"])
-    {
-        return Some(AreaKind::Water);
+pub(crate) fn classify_ground(t: &Tags) -> Option<GroundKind> {
+    use GroundKind::*;
+    if is(t, "natural", &["water"]) || t.contains_key("water") || is(t, "waterway", &["riverbank", "dock"]) || is(t, "landuse", &["reservoir", "basin"]) {
+        return Some(Water);
+    }
+    if let Some(v) = tag(t, "area:highway") {
+        return Some(match v {
+            "footway" | "pedestrian" | "sidewalk" | "path" => Footway,
+            "cycleway" => Cycleway,
+            "steps" => return None,
+            _ => Carriageway,
+        });
+    }
+    if is(t, "area", &["yes"]) && t.contains_key("highway") {
+        return Some(if is(t, "highway", &["pedestrian", "footway", "path", "living_street"]) { Footway } else { Paved });
+    }
+    if is(t, "highway", &["platform"]) || is(t, "railway", &["platform"]) || is(t, "public_transport", &["platform"]) {
+        return Some(Platform);
     }
     if is(t, "leisure", &["garden"]) && (is(t, "access", &["private"]) || is(t, "garden:type", &["residential"])) {
-        return Some(AreaKind::Yard);
+        return Some(Garden);
     }
-    if is(t, "landuse", &["forest"]) || is(t, "natural", &["wood", "scrub"]) {
-        return Some(AreaKind::Wood);
+    if is(t, "barrier", &["hedge"]) && is(t, "area", &["yes"]) || is(t, "natural", &["scrub", "shrubbery"]) {
+        return Some(Shrubs);
+    }
+    if is(t, "landuse", &["forest"]) || is(t, "natural", &["wood"]) {
+        return Some(Wood);
+    }
+    if is(t, "amenity", &["parking_space"]) || is(t, "parking", &["street_side", "lane", "on_kerb", "half_on_kerb"]) && is(t, "amenity", &["parking"]) {
+        return Some(ParkingBay);
     }
     if is(t, "amenity", &["parking"]) && !is(t, "parking", &["underground", "multi-storey", "rooftop"]) {
-        return Some(AreaKind::Paved);
+        return Some(CarPark);
     }
-    if is(t, "leisure", &["park", "garden", "common", "playground", "pitch", "recreation_ground", "dog_park", "nature_reserve"])
-        || is(t, "landuse", &["grass", "recreation_ground", "village_green", "meadow", "cemetery", "allotments"])
-        || is(t, "natural", &["grassland", "heath"])
+    if is(t, "leisure", &["pitch", "track"]) {
+        return Some(Pitch);
+    }
+    if is(t, "leisure", &["playground"]) {
+        return Some(Playground);
+    }
+    if is(t, "leisure", &["park", "garden", "common", "recreation_ground", "dog_park", "nature_reserve"])
+        || is(t, "landuse", &["recreation_ground", "village_green", "cemetery", "allotments"])
     {
-        return Some(AreaKind::Park);
+        return Some(Park);
     }
-    if is(t, "landuse", &["orchard", "vineyard", "farmland", "plant_nursery", "greenhouse_horticulture"]) {
-        return Some(AreaKind::Field);
+    if is(t, "landuse", &["grass", "meadow"]) || is(t, "natural", &["grassland", "heath"]) {
+        return Some(Grass);
     }
-    None
+    if is(t, "landuse", &["flowerbed"]) {
+        return Some(Planting);
+    }
+    if is(t, "natural", &["sand", "beach", "bare_rock", "scree", "shingle"]) || is(t, "landuse", &["brownfield", "construction"]) {
+        return Some(Bare);
+    }
+    is(t, "landuse", &["orchard", "vineyard", "farmland", "plant_nursery", "greenhouse_horticulture"]).then_some(Field)
+}
+
+fn area_kind(g: GroundKind) -> Option<AreaKind> {
+    Some(match g {
+        GroundKind::Water => AreaKind::Water,
+        GroundKind::Field => AreaKind::Field,
+        GroundKind::Wood | GroundKind::Shrubs => AreaKind::Wood,
+        GroundKind::Garden | GroundKind::Planting => AreaKind::Yard,
+        GroundKind::Park | GroundKind::Grass | GroundKind::Pitch | GroundKind::Playground => AreaKind::Park,
+        GroundKind::Bare => return None,
+        _ => AreaKind::Paved,
+    })
+}
+
+fn street_class(t: &Tags) -> Option<area::StreetClass> {
+    use area::StreetClass::*;
+    let footway = match tag(t, "footway").or_else(|| tag(t, "path")) {
+        Some("sidewalk") => Some(Sidewalk),
+        Some("crossing") => Some(Crossing),
+        _ => None,
+    };
+    Some(match tag(t, "highway") {
+        Some("motorway" | "motorway_link" | "trunk" | "trunk_link") => Motorway,
+        Some("primary" | "primary_link" | "secondary" | "secondary_link") => Arterial,
+        Some("tertiary" | "tertiary_link") => Collector,
+        Some("residential" | "unclassified") => Residential,
+        Some("living_street") => LivingStreet,
+        Some("service") if is(t, "service", &["parking_aisle"]) => ParkingAisle,
+        Some("pedestrian") => Pedestrian,
+        Some("footway" | "path" | "steps") => footway.unwrap_or(Footway),
+        Some("cycleway") => footway.filter(|f| *f == Crossing).unwrap_or(Cycleway),
+        Some("track") => Track,
+        Some("bridleway") => Bridleway,
+        Some(_) => return None,
+        None => match tag(t, "railway")? {
+            "tram" => Tram,
+            _ => Railway,
+        },
+    })
 }
 
 fn waterway_width(t: &Tags) -> Option<f64> {
@@ -501,6 +560,16 @@ pub fn tile_roofs_common(lat: f64, lon: f64) -> bool {
     let europe = (35.0..61.0).contains(&lat) && (-11.0..25.0).contains(&lon);
     let australia = (-45.0..-10.0).contains(&lat) && (110.0..155.0).contains(&lon);
     clay_tile_country(lat, lon) || europe || australia
+}
+
+fn year(v: &str) -> Option<u16> {
+    let digits: String = v.trim_start_matches(|c: char| !c.is_ascii_digit()).chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok().filter(|y| (1000..=2100).contains(y))
+}
+
+fn purpose(t: &Tags) -> Option<String> {
+    let building = tag(t, "building").filter(|v| !matches!(*v, "yes" | "house" | "detached" | "semidetached_house" | "terrace" | "apartments" | "residential" | "garage" | "garages" | "shed" | "bungalow" | "roof"));
+    ["amenity", "tourism", "leisure", "office", "healthcare", "emergency", "religion"].iter().find_map(|k| tag(t, k)).or(building).filter(|v| *v != "yes").map(str::to_string)
 }
 
 pub fn tagged_wall(t: &Tags) -> Option<WallKind> {
@@ -597,6 +666,7 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
     };
 
     let mut polys: Vec<(&Tags, Vec<Pt>)> = Vec::new();
+    let mut holes: Vec<Vec<Vec<Pt>>> = Vec::new();
     for w in &osm.ways {
         if w.geom.len() >= 4 && w.geom.first() == w.geom.last() {
             let mut r = pj(&w.geom);
@@ -605,14 +675,17 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
             }
             if r.len() >= 3 {
                 polys.push((&w.tags, r));
+                holes.push(Vec::new());
             }
         }
     }
     for r in &osm.relations {
         if is(&r.tags, "type", &["multipolygon"]) || r.tags.contains_key("building") {
+            let inner: Vec<Vec<Pt>> = assemble_rings(&r.inners).iter().map(|g| pj(g)).filter(|g| g.len() >= 3).collect();
             for ring in assemble_rings(&r.outers) {
                 let ring = pj(&ring);
                 if ring.len() >= 3 {
+                    holes.push(inner.iter().filter(|g| point_in_poly(g[0], &ring) || point_in_poly(g[g.len() / 2], &ring)).cloned().collect());
                     polys.push((&r.tags, ring));
                 }
             }
@@ -625,24 +698,34 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
         .map(|(_, r)| area_m2(&clip_polygon(r, proj.size)))
         .collect();
     let minimums = home_minimums(&home_areas, region);
-    let mut guessed_home: Vec<bool> = Vec::new();
-    for (t, ring) in &polys {
-        let (is_building, area_kind) = (
+    for ((t, ring), holes) in polys.iter().zip(&holes) {
+        let holes: Vec<Vec<Vec2>> = holes.iter().filter_map(|h| crate::found::clip_ring(h, proj.size)).collect();
+        let (is_building, ground) = (
             t.contains_key("building") && !is(t, "building", &["no"]) && !is(t, "location", &["underground"]),
-            classify_area(t),
+            classify_ground(t),
         );
         if is_building {
             let clipped = clip_polygon(ring, proj.size);
             if clipped.len() < 3 || area_m2(&clipped) < 4.0 {
                 continue;
             }
-            let (kind, guessed) = classify_building_with(t, area_m2(&clipped), minimums);
-            guessed_home.push(guessed && kind == BuildingKind::House && is(t, "building", &["yes"]));
+            let kind = classify_building_with(t, area_m2(&clipped), minimums);
+            let kind = if kind == BuildingKind::House && is(t, "house", &["terraced", "terrace", "semi-detached", "semi", "end_of_terrace"]) { BuildingKind::Terrace } else { kind };
             let mut b = Building::new(kind, clipped.iter().map(|&p| v2(p)).collect(), building_height(t, kind));
+            let storeys = tag(t, "building:levels").and_then(|v| v.parse::<f64>().ok());
+            b.untyped = is(t, "building", &["yes"]) && storeys.is_none_or(|l| l <= 3.0) && ["amenity", "shop", "office", "tourism"].iter().all(|k| !t.contains_key(*k));
             if area_m2(&clipped) < 20.0 && tag(t, "height").is_none() && tag(t, "building:levels").is_none() {
                 b.height = b.height.min(3.0);
             }
+            b.source = match tag(t, "source").filter(|s| s.starts_with("Overture (")) {
+                Some(s) if ["Microsoft", "Google", "FEMA"].iter().any(|m| s.contains(m)) => Source::Aerial,
+                Some(s) if !s.contains("OpenStreetMap") => Source::Parcels,
+                _ => Source::Osm,
+            };
             b.wall = tagged_wall(t);
+            b.holes = holes;
+            b.year_built = tag(t, "start_date").or_else(|| tag(t, "construction_date")).and_then(year);
+            b.purpose = purpose(t);
             b.wall_colour = tag(t, "building:colour").or_else(|| tag(t, "building:color")).and_then(crate::observations::colour);
             if kind == BuildingKind::Greenhouse {
                 b.wall = Some(WallKind::Glass);
@@ -656,21 +739,26 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
             let a = area_m2(&clipped);
             if clipped.len() >= 3 && a >= 2.0 {
                 let poly: Vec<Vec2> = clipped.iter().map(|&p| v2(p)).collect();
-                m.areas.push(Area { kind: AreaKind::Water, polygon: poly.clone() });
+                m.areas.push(Area::new(AreaKind::Water, poly.clone()));
                 if a <= 400.0 {
                     let kind = if a < 7.5 { YardKind::HotTub } else { YardKind::Pool };
                     m.yard_objects.push(YardObject { kind, outline: poly, height_m: kind.default_height_m(), source: Source::Osm, colour: None });
                 }
             }
-        } else if let Some(kind) = area_kind {
+        } else if let Some(kind) = ground {
             let clipped = clip_polygon(ring, proj.size);
             if clipped.len() >= 3 && area_m2(&clipped) >= 4.0 {
-                m.areas.push(Area { kind, polygon: clipped.iter().map(|&p| v2(p)).collect() });
+                let kind = if kind == GroundKind::ParkingBay && is(t, "amenity", &["parking_space"]) && area_m2(&clipped) > 60.0 { GroundKind::CarPark } else { kind };
+                let mut g = area::Ground::new(kind, clipped.iter().map(|&p| v2(p)).collect());
+                crate::found::describe_ground(&mut g, t);
+                g.holes = holes;
+                match area_kind(kind) {
+                    Some(k) => m.areas.push(Area { kind: k, polygon: g.outline.clone(), ground: Some(Box::new(g)) }),
+                    None => m.bare.push(g),
+                }
             }
         }
     }
-
-    guessed_homes_on_other_land(&mut m, &guessed_home, &polys);
 
     let mut street_walk: std::collections::BTreeMap<(String, String), Option<String>> = std::collections::BTreeMap::new();
     for w in osm.ways.iter() {
@@ -685,20 +773,17 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
         if line.len() < 2 {
             continue;
         }
-        let closed = w.geom.first() == w.geom.last() && w.geom.len() >= 4;
         if let Some(width) = waterway_width(&w.tags) {
             let pts: Vec<Vec2> = line.iter().map(|&p| v2(p)).collect();
             let clear = m.buildings.iter().flat_map(|b| b.footprint.iter()).map(|p| area::geom::dist_to_line(*p, &pts) as f64).fold(f64::MAX, f64::min);
             let width = if tag(&w.tags, "width").is_none() { width.min((2.0 * (clear - 3.0)).max(2.5)) } else { width };
-            for quad in buffer_line(&line, width) {
-                let c = clip_polygon(&quad, proj.size);
-                if c.len() >= 3 {
-                    m.areas.push(Area { kind: AreaKind::Water, polygon: c.iter().map(|&p| v2(p)).collect() });
-                }
-            }
+            let quads: Vec<Vec<Vec2>> = buffer_line(&line, width).iter().map(|q| clip_polygon(q, proj.size)).filter(|c| c.len() >= 3).map(|c| c.iter().map(|&p| v2(p)).collect()).collect();
+            m.areas.extend(quads.iter().map(|q| Area::new(AreaKind::Water, q.clone())));
+            let lines = clip_line(&line, proj.size).iter().map(|p| p.iter().map(|&p| v2(p)).collect()).collect();
+            m.watercourses.push(crate::scene::Watercourse { lines, width: width as f32, quads });
             continue;
         }
-        if let Some((material, height)) = classify_barrier(&w.tags) {
+        if let Some((material, height)) = classify_barrier(&w.tags).filter(|_| !is(&w.tags, "area", &["yes"])) {
             for p in clip_line(&line, proj.size) {
                 let mut fence = Fence::of(p.iter().map(|&q| v2(q)).collect(), height, material);
                 fence.form = crate::observations::barrier_form(&w.tags);
@@ -716,7 +801,6 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
             continue;
         }
         let Some(lin) = classify_linear(&w.tags) else { continue };
-        let _ = closed;
         let pieces = clip_line(&line, proj.size);
         if let Linear::Driveway(wd) = lin {
             for p in &pieces {
@@ -770,9 +854,13 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
             way.lit = is(t, "lit", &["yes", "24/7", "automatic", "limited", "interval", "sunset-sunrise"]);
             way.name = tag(t, "name").filter(|n| !n.trim().is_empty()).map(str::to_string);
             way.unpaved = unpaved;
+            way.class = street_class(t);
+            way.steps = is(t, "highway", &["steps"]);
+            way.handrail = tag(t, "handrail").map(|v| v != "no");
             if matches!(lin, Linear::Alley(_)) {
                 way.walk_m = 0.0;
             }
+            way.walk_tagged = sides.is_some();
             match sides {
                 Some((false, false)) => way.walk_m = 0.0,
                 Some((true, false)) => way.walk_sides = crate::scene::WalkSides::Left,
@@ -798,6 +886,9 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
         }
     }
 
+    kinds_from_land(&mut m, &polys);
+    let bridges: Vec<Way> = m.roads.iter().filter(|w| w.bridge).cloned().collect();
+    m.buildings.retain(|b| !b.untyped || !bridges.iter().any(|w| crate::scene::dist_to_way(area::geom::centroid(&b.footprint), w) < w.width * 0.5));
     mark_terraces(&mut m);
     m
 }

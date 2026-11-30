@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::core::{Event, EventKind, SimError};
 use crate::crew::{self, dist, Activity, CrewState, Walk};
@@ -16,6 +16,7 @@ use sim::map::{MapData, PropKind, Vec2};
 use sim::species::{species_db, Species, SpeciesDef};
 
 pub const HQ_REACH_M: f32 = 4.0;
+const FIND_M: f32 = 12.0;
 pub const COLLECT_REACH_M: f32 = 3.0;
 pub const RANGE_M: f32 = 150.0;
 pub const PORTION_KG: f32 = 0.25;
@@ -192,6 +193,7 @@ pub enum TaskFail {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SquadEvent {
     Joined { squad: u32 },
+    Found { squad: u32 },
     Left { squad: u32 },
     TaskTaken { task: u32, who: EntityId },
     TaskDone { task: u32, who: EntityId, domain: Domain },
@@ -232,6 +234,7 @@ pub struct SquadsState {
     pub holds: BTreeMap<Loc, (u32, u32)>,
     pub influence: BTreeMap<(i32, i32), (u32, f32)>,
     pub ways: Option<Vec<Vec<u16>>>,
+    pub known: BTreeSet<u32>,
     pub(crate) day: u32,
     jobs: Vec<Job>,
     next_task: u32,
@@ -254,6 +257,7 @@ impl Default for SquadsState {
             holds: BTreeMap::new(),
             influence: BTreeMap::new(),
             ways: None,
+            known: BTreeSet::new(),
             day: 0,
             jobs: Vec::new(),
             next_task: 0,
@@ -331,6 +335,9 @@ impl StateHash for SquadsState {
             h.write_u32(t.progress);
         }
         self.me.hash_into(h);
+        for s in &self.known {
+            h.write_u32(*s);
+        }
         h.write_u32(self.mine.unwrap_or(u32::MAX));
         h.write_u32(self.task.unwrap_or(u32::MAX));
         h.write_u64(self.jobs.len() as u64);
@@ -518,6 +525,12 @@ impl SquadsState {
         self.jobs.iter().any(|j| j.who == who)
     }
 
+    fn learn(&mut self, shared: &mut Shared, squad: u32) {
+        if self.known.insert(squad) {
+            push(shared, SquadEvent::Found { squad });
+        }
+    }
+
     pub fn squad_at(&self, pos: Vec2) -> Option<&Squad> {
         self.squads.iter().filter(|s| s.is_live() && dist(s.hq, pos) <= HQ_REACH_M).min_by(|a, b| dist(a.hq, pos).total_cmp(&dist(b.hq, pos)))
     }
@@ -658,6 +671,13 @@ impl SquadsState {
             }
         }
         push(shared, SquadEvent::TaskDone { task: id, who, domain });
+        if domain == Domain::Intel && self.mine == Some(t.squad) {
+            let hq = self.squads[t.squad as usize].hq;
+            let next = self.squads.iter().filter(|s| s.is_live() && !self.known.contains(&s.id)).min_by(|a, b| dist(a.hq, hq).total_cmp(&dist(b.hq, hq))).map(|s| s.id);
+            if let Some(next) = next {
+                self.learn(shared, next);
+            }
+        }
     }
 
     fn collect_target(&self, shared: &sim::Shared, map: &MapData, survival: &SurvivalState, rules: &Rules) -> Result<(Cargo, Option<usize>), SimError> {
@@ -1095,6 +1115,10 @@ pub fn step_squads(state: &mut SquadsState, cx: &mut Cx, busy: &dyn Fn(EntityId)
 
     let player = cx.shared.player;
     let me = cx.shared.bodies[&player].pos;
+    let found: Vec<u32> = state.squads.iter().filter(|s| s.is_live() && (state.mine == Some(s.id) || dist(s.hq, me) <= FIND_M)).map(|s| s.id).collect();
+    for id in found {
+        state.learn(cx.shared, id);
+    }
     let Some(t) = state.task.and_then(|id| state.tasks.iter_mut().find(|t| t.id == id)) else { return };
     let (id, squad) = (t.id, t.squad);
     let near = |m: f32| dist(me, t.place) <= m;

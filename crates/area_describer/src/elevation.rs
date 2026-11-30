@@ -142,6 +142,7 @@ pub fn decode_tiff(bytes: &[u8]) -> Result<Raster, String> {
     let v: Vec<f64> = match img {
         DecodingResult::F32(v) => v.into_iter().map(f64::from).collect(),
         DecodingResult::F64(v) => v,
+        DecodingResult::U8(v) => v.into_iter().map(f64::from).collect(),
         DecodingResult::I16(v) => v.into_iter().map(f64::from).collect(),
         DecodingResult::U16(v) => v.into_iter().map(f64::from).collect(),
         DecodingResult::I32(v) => v.into_iter().map(f64::from).collect(),
@@ -189,7 +190,7 @@ pub fn fetch_pair(p: &Provider, proj: &Projection, cache_dir: &Path) -> Result<(
     Ok((dsm, dtm))
 }
 
-pub(crate) fn sample(r: &Raster, fx: f32, fy: f32) -> f32 {
+fn sample(r: &Raster, fx: f32, fy: f32) -> f32 {
     let fx = fx.clamp(0.0, (r.w - 1) as f32);
     let fy = fy.clamp(0.0, (r.h - 1) as f32);
     let (x0, y0) = (fx.floor() as usize, fy.floor() as usize);
@@ -207,6 +208,61 @@ pub(crate) fn sample(r: &Raster, fx: f32, fy: f32) -> f32 {
         s / wsum
     } else {
         r.v[(fy.round() as usize).min(r.h - 1) * r.w + (fx.round() as usize).min(r.w - 1)]
+    }
+}
+
+pub struct Georaster {
+    raster: Raster,
+    transform: [f64; 4],
+}
+
+pub fn geotiff(bytes: &[u8]) -> Result<Georaster, String> {
+    use tiff::{decoder::Decoder, tags::Tag};
+    let mut d = Decoder::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let mut tag = |t| d.get_tag_f64_vec(t).unwrap_or_default();
+    let (scale, tie, matrix) = (tag(Tag::ModelPixelScaleTag), tag(Tag::ModelTiepointTag), tag(Tag::ModelTransformationTag));
+    let transform = if scale.len() >= 2 && tie.len() >= 6 {
+        [tie[3] - tie[0] * scale[0], tie[4] + tie[1] * scale[1], scale[0], scale[1]]
+    } else if matrix.len() >= 8 {
+        [matrix[3], matrix[7], matrix[0], -matrix[5]]
+    } else {
+        return Err("elevation tile: no GeoTIFF georeferencing".into());
+    };
+    if transform[2] <= 0.0 || transform[3] <= 0.0 {
+        return Err("elevation tile: invalid GeoTIFF georeferencing".into());
+    }
+    Ok(Georaster { raster: decode_tiff(bytes)?, transform })
+}
+
+impl Georaster {
+    pub fn at(&self, e: f64, n: f64) -> f32 {
+        let t = self.transform;
+        sample(&self.raster, ((e - t[0]) / t[2] - 0.5) as f32, ((t[1] - n) / t[3] - 0.5) as f32)
+    }
+
+    fn holds(&self, e: f64, n: f64) -> bool {
+        let t = self.transform;
+        let (c, r) = ((e - t[0]) / t[2], (t[1] - n) / t[3]);
+        c >= 0.0 && r > 0.0 && c < self.raster.w as f64 && r <= self.raster.h as f64
+    }
+}
+
+pub fn add_tile(points: &mut Vec<Point>, proj: &Projection, grid: fn(f64, f64) -> (f64, f64), dsm: &Georaster, dtm: &Georaster) {
+    let affine = crate::ign_lidar::Affine::with(proj, grid);
+    let side = ((proj.size + 2.0 * lidar::BUFFER_M) / lidar::CELL as f64).ceil() as usize;
+    for k in 0..side * side {
+        let (x, y) = (((k % side) as f64 + 0.5) * lidar::CELL as f64 - lidar::BUFFER_M, ((k / side) as f64 + 0.5) * lidar::CELL as f64 - lidar::BUFFER_M);
+        let (e, n) = affine.to_l93(x, y);
+        if !dsm.holds(e, n) {
+            continue;
+        }
+        let (top, ground) = (dsm.at(e, n), dtm.at(e, n));
+        if ground.is_finite() {
+            points.push(Point { x: x as f32, y: y as f32, z: ground, class: class::GROUND, ret: 1, nret: 1 });
+        }
+        if top.is_finite() {
+            points.push(Point { x: x as f32, y: y as f32, z: top.max(ground), class: class::UNCLASSIFIED, ret: 1, nret: 1 });
+        }
     }
 }
 
@@ -236,20 +292,11 @@ pub fn raster_cloud(dsm: &Raster, dtm: &Raster, size: f64, work_unit: &str, year
     Cloud { points, size, work_unit: work_unit.to_string(), year, date: String::new(), raw_points: raw, raster: true }
 }
 
-pub fn fetch_cloud(lat: f64, lon: f64, proj: &Projection, cache_dir: &Path) -> Result<(Cloud, &'static Provider), String> {
-    let ps = providers_for(lat, lon);
-    if ps.is_empty() {
-        return Err("no surface/terrain raster service covers this place".into());
+pub fn fetch_cloud(p: &Provider, proj: &Projection, cache_dir: &Path) -> Result<Cloud, String> {
+    let (dsm, dtm) = fetch_pair(p, proj, cache_dir)?;
+    if dsm.valid_share() > 0.9 && dtm.valid_share() > 0.5 {
+        Ok(raster_cloud(&dsm, &dtm, proj.size, p.name, p.year))
+    } else {
+        Err(format!("only {:.0} % / {:.0} % of the square has data", dsm.valid_share() * 100.0, dtm.valid_share() * 100.0))
     }
-    let mut errs = Vec::new();
-    for p in ps {
-        match fetch_pair(p, proj, cache_dir) {
-            Ok((dsm, dtm)) if dsm.valid_share() > 0.9 && dtm.valid_share() > 0.5 => {
-                return Ok((raster_cloud(&dsm, &dtm, proj.size, p.name, p.year), p));
-            }
-            Ok((dsm, dtm)) => errs.push(format!("{}: only {:.0} % / {:.0} % of the square has data", p.name, dsm.valid_share() * 100.0, dtm.valid_share() * 100.0)),
-            Err(e) => errs.push(e),
-        }
-    }
-    Err(errs.join("; "))
 }

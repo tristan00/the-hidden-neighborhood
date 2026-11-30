@@ -1,12 +1,11 @@
-
 use crate::aerial::Aerial;
 use crate::scene::{dist_seg, dist_to_way, point_in_polygon, Scene, Vec2, YardKind};
 
 const JUNCTION_M: f32 = 9.0;
 
-pub const STEP_M: f32 = 4.0;
+const STEP_M: f32 = 4.0;
 const REACH_M: f32 = 14.0;
-pub const MIN_PROFILES: usize = 6;
+const MIN_PROFILES: usize = 6;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum S {
@@ -119,8 +118,7 @@ fn median(v: &mut [f32]) -> f32 {
     }
 }
 
-pub fn from_osm_sidewalks(m: &mut Scene) -> Vec<bool> {
-    let mut done = vec![false; m.roads.len()];
+pub fn from_osm_sidewalks(m: &mut Scene) {
     let paths = m.paths.clone();
     for (wi, w) in m.roads.clone().iter().enumerate() {
         let (mut hits, mut n) = ([0usize; 2], 0usize);
@@ -166,16 +164,11 @@ pub fn from_osm_sidewalks(m: &mut Scene) -> Vec<bool> {
         if n < 3 || hits[0] * 2 < n || hits[1] * 2 < n {
             continue;
         }
-        let r = &mut m.roads[wi];
-        r.verge_m = 0.0;
-        r.walk_m = 0.0;
-        r.walk_measured = true;
-        done[wi] = true;
+        m.roads[wi].walk_measured = false;
     }
-    done
 }
 
-pub fn measure(m: &mut Scene, a: &Aerial, shift: (f64, f64), skip: &[bool]) {
+pub fn measure(m: &mut Scene, a: &Aerial, shift: (f64, f64)) {
     let ph = Photo { a, shift, nir: a.has_nir() };
     let step = (a.m_per_px() as f32 * 0.6).clamp(0.08, 0.3);
     let drives: Vec<Vec<Vec2>> = m.yard_objects.iter().filter(|y| y.kind == YardKind::Driveway).map(|y| y.outline.clone()).collect();
@@ -275,10 +268,12 @@ pub fn measure(m: &mut Scene, a: &Aerial, shift: (f64, f64), skip: &[bool]) {
                 median(&mut deviations) <= (med * 0.1).max(0.3)
             });
         }
-        r.verge_m = (verge * 10.0).round() / 10.0;
-        if !skip.get(wi).copied().unwrap_or(false) {
+        if walk > 0.0 && !r.walk_measured && !(w.walk_tagged && w.walk_m <= 0.0) {
+            r.verge_m = (verge * 10.0).round() / 10.0;
             r.walk_m = (walk * 10.0).round() / 10.0;
-            r.walk_sides = walk_sides;
+            if !w.walk_tagged {
+                r.walk_sides = walk_sides;
+            }
             r.walk_measured = true;
         }
     }
@@ -308,9 +303,30 @@ mod tests {
     #[test]
     fn separate_sidewalk_geometry_does_not_claim_grass() {
         let mut m = Scene::default();
-        m.roads.push(Way::new(vec![Vec2::new(10.0, 20.0), Vec2::new(90.0, 20.0)], 8.0));
+        m.roads.push(Way { walk_measured: true, ..Way::new(vec![Vec2::new(10.0, 20.0), Vec2::new(90.0, 20.0)], 8.0) });
         for y in [10.0, 30.0] { m.paths.push(Way::new(vec![Vec2::new(10.0, y), Vec2::new(90.0, y)], 1.5)); }
-        assert_eq!(from_osm_sidewalks(&mut m), vec![true]);
-        assert_eq!((m.roads[0].verge_m, m.roads[0].walk_m), (0.0, 0.0));
+        from_osm_sidewalks(&mut m);
+        assert!(!m.roads[0].walk_measured);
+    }
+
+    #[test]
+    fn a_source_width_and_a_tagged_missing_sidewalk_are_kept() {
+        let mut rgb = Vec::new();
+        for y in 0..400 {
+            let d = ((y as f32 - 200.0) * 0.1).abs();
+            for _ in 0..400 {
+                rgb.extend(if d < 3.0 { [80, 80, 80] } else if d < 5.0 { [190, 190, 190] } else { [40, 160, 40] });
+            }
+        }
+        let a = Aerial { w: 400, h: 400, size: 40.0, rgb, nir: vec![0; 160000], date: String::new(), items: String::new() };
+        let road = Way::new(vec![Vec2::new(2.0, 20.0), Vec2::new(38.0, 20.0)], 5.0);
+        let mut m = Scene { width: 40.0, height: 40.0, roads: vec![road.clone()], ..Default::default() };
+        measure(&mut m, &a, (0.0, 0.0));
+        let w = &m.roads[0];
+        assert!(w.width_measured && (w.width - 6.0).abs() < 0.5 && (w.walk_m - 2.0).abs() < 0.4, "{w:?}");
+        m.roads[0] = Way { width: 9.0, width_measured: true, walk_tagged: true, walk_m: 0.0, ..road };
+        measure(&mut m, &a, (0.0, 0.0));
+        let w = &m.roads[0];
+        assert!(w.width == 9.0 && w.walk_m == 0.0 && !w.walk_measured);
     }
 }

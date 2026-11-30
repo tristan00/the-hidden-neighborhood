@@ -1,8 +1,13 @@
 
-use sim::map::{FenceMaterial, MapData, PropKind, Vec2, YardKind};
+use sim::humans::grid::MAX_WALK_RISER_M;
 use sim::humans::{Thing, WalkGrid, CELL_M};
+use sim::map::{Form, MapData, Owner, Solid, Vec2, YardKind};
 
 use super::homes::centroid;
+
+const BODY_M: f32 = 0.2;
+const HEAD_M: f32 = 1.75;
+const PORCH_RAIL_M: f32 = 1.4;
 
 thread_local! {
     static SURFACES: std::cell::RefCell<Option<(u64, std::sync::Arc<MapData>, Vec<u8>)>> = const { std::cell::RefCell::new(None) };
@@ -72,6 +77,61 @@ fn fill_disc(g: &mut WalkGrid, c: Vec2, r: f32, block: bool, cover: f32) {
     }
 }
 
+fn gateways(g: &WalkGrid, map: &MapData) -> std::collections::HashSet<(u32, u32)> {
+    let mut out = std::collections::HashSet::new();
+    for o in map.openings.iter().filter(|o| o.human_passable(map.fences[o.fence as usize].height)) {
+        let mut s = 0.0;
+        for w in map.fences[o.fence as usize].points.windows(2) {
+            let (dx, dy) = (w[1].x - w[0].x, w[1].y - w[0].y);
+            let len = dx.hypot(dy).max(1e-3);
+            let (from, to) = ((o.s0 - s).max(0.0), (o.s1 - s).min(len));
+            for i in 0..=((to - from) / 0.1).max(-1.0) as i32 {
+                let t = from + i as f32 * 0.1;
+                let at = |k: f32| Vec2::new(w[0].x + dx / len * t - dy / len * k, w[0].y + dy / len * t + dx / len * k);
+                out.extend((-6..=6).filter_map(|k| g.cell_of(at(k as f32 * 0.1))));
+            }
+            s += len;
+        }
+    }
+    out
+}
+
+fn solid_cells(g: &WalkGrid, gates: &std::collections::HashSet<(u32, u32)>, map: &MapData, s: &Solid) -> Vec<((u32, u32), f32)> {
+    let mut cells = Vec::new();
+    let (lo, hi) = s.form.bounds();
+    let cell = |v: f32, n: u32| ((v / CELL_M).floor().max(0.0) as u32).min(n.saturating_sub(1));
+    let spine = match &s.form {
+        Form::Rect { c, u, half } => Some((*c, *u, half.x)),
+        _ => None,
+    };
+    let wide = match &s.form {
+        Form::Rect { half, .. } => half.x.min(half.y),
+        Form::Disc { r, .. } => *r,
+        Form::Poly(_) => f32::MAX,
+    };
+    for y in cell(lo.y - BODY_M, g.h)..=cell(hi.y + BODY_M, g.h) {
+        for x in cell(lo.x - BODY_M, g.w)..=cell(hi.x + BODY_M, g.w) {
+            let p = g.centre((x, y));
+            let near = s.form.gap(p, p).d < BODY_M || spine.is_some_and(|(c, u, half)| {
+                let t = ((p.x - c.x) * u.x + (p.y - c.y) * u.y).clamp(-half, half);
+                let q = Vec2::new(c.x + u.x * t, c.y + u.y * t);
+                half > CELL_M && (q.x - p.x).abs() <= CELL_M * 0.5 && (q.y - p.y).abs() <= CELL_M * 0.5
+            });
+            if !near || matches!(s.owner, Owner::Fence(_)) && gates.contains(&(x, y)) {
+                continue;
+            }
+            let (floor, (lo, hi)) = (g.height_at(p), s.span(map, p));
+            let step = if matches!(s.owner, Owner::Building(_)) { PORCH_RAIL_M } else { MAX_WALK_RISER_M + 0.08 };
+            if hi - floor < step || lo - floor > HEAD_M {
+                continue;
+            }
+            let covers = lo - floor < 0.3 && (wide > 0.2 || matches!(s.owner, Owner::Fence(_)) && s.pass_cm == 0.0 && s.stand_cm > 0.0);
+            cells.push(((x, y), if covers { hi - floor } else { 0.0 }));
+        }
+    }
+    cells
+}
+
 pub fn base_grid(map: &MapData) -> WalkGrid {
     let mut g = WalkGrid::open(map.width, map.height);
     for b in &map.buildings {
@@ -94,59 +154,6 @@ pub fn base_grid(map: &MapData) -> WalkGrid {
             if sim::map::dist_to_way(p, path) <= half && !map.buildings.iter().any(|b| sim::map::point_in_polygon(p, &b.footprint) || sim::map::dist_to_boundary(&b.footprint, p) < 0.2) { g.set_blocked((x, y), false); }
         } }
     }
-    for (fi, f) in map.fences.iter().enumerate() {
-        let solid = f.see_through_cm <= 0.0 || f.material == FenceMaterial::Hedge;
-        let cover = if solid { f.height } else { 0.0 };
-        let gaps: Vec<(f32, f32)> = map
-            .openings
-            .iter()
-            .filter(|o| o.fence == fi as u32 && o.human_passable(f.height))
-            .map(|o| (o.s0, o.s1))
-            .collect();
-        let mut s = 0.0;
-        for w in f.points.windows(2) {
-            let len = (w[1].x - w[0].x).hypot(w[1].y - w[0].y);
-            let n = (len / (CELL_M * 0.4)).ceil().max(1.0) as u32;
-            for i in 0..=n {
-                let t = i as f32 / n as f32;
-                let at = s + len * t;
-                let open = gaps.iter().any(|&(a, b)| at >= a - 0.05 && at <= b + 0.05);
-                let p = Vec2::new(w[0].x + (w[1].x - w[0].x) * t, w[0].y + (w[1].y - w[0].y) * t);
-                if let Some(c) = g.cell_of(p) {
-                    if !open {
-                        g.set_blocked(c, true);
-                        if cover > 0.0 {
-                            g.raise_cover(c, cover);
-                        }
-                    }
-                }
-            }
-            s += len;
-        }
-    }
-    for y in &map.yard_objects {
-        let h = y.height_m;
-        let (block, cover) = match y.kind {
-            YardKind::Patio | YardKind::Driveway | YardKind::Deck | YardKind::Porch | YardKind::Steps => (false, 0.0),
-            YardKind::GardenBed => (true, 0.0),
-            YardKind::Pool => (true, 0.0),
-            YardKind::Car => (true, h.max(1.4)),
-            YardKind::Shrub | YardKind::Greenhouse | YardKind::Woodpile | YardKind::Bay | YardKind::HotTub => (true, h),
-            YardKind::RaisedBed => (true, h),
-            YardKind::Trampoline | YardKind::PlaySet => (true, 0.0),
-        };
-        fill_poly(&mut g, &y.outline, 0.15, block, cover);
-    }
-    for p in &map.props {
-        match p.kind {
-            PropKind::Tree => fill_disc(&mut g, p.pos, 0.3, true, 0.0),
-            PropKind::Hedge => fill_disc(&mut g, p.pos, 0.9, true, 1.6),
-            PropKind::Bin | PropKind::Compost => fill_disc(&mut g, p.pos, 0.4, true, 1.1),
-            PropKind::Dumpster => fill_disc(&mut g, p.pos, 1.1, true, 1.4),
-            PropKind::Hydrant | PropKind::Mailbox | PropKind::PostBox | PropKind::UtilityPole | PropKind::Streetlamp => fill_disc(&mut g, p.pos, 0.2, true, 0.0),
-            _ => {}
-        }
-    }
     let snapshot = map.walking_snapshot();
     let hash = snapshot.content_hash();
     SURFACES.with(|cache| {
@@ -159,6 +166,17 @@ pub fn base_grid(map: &MapData) -> WalkGrid {
             *cache = Some((hash, g.surface.as_ref().unwrap().clone(), g.transitions.clone()));
         }
     });
+    for y in map.yard_objects.iter().filter(|y| matches!(y.kind, YardKind::GardenBed | YardKind::RaisedBed | YardKind::Pool | YardKind::Car)) {
+        fill_poly(&mut g, &y.outline, 0.15, true, if y.kind == YardKind::Car { y.height_m } else { 0.0 });
+    }
+    let ground = g.surface.clone().expect("a surface");
+    let gates = gateways(&g, map);
+    let car = |s: &&Solid| matches!(s.owner, Owner::Yard(i) if map.yard_objects[i as usize].kind == YardKind::Car);
+    let solids: Vec<Solid> = map.solids().into_iter().filter(|s| !car(&s)).collect();
+    for (cell, cover) in crate::par::map(&solids, |s| solid_cells(&g, &gates, &ground, s)).into_iter().flatten() {
+        g.set_blocked(cell, true);
+        g.raise_cover(cell, cover);
+    }
     crate::access::assign_domains(map, &mut g);
     g.rebuild_components();
     g

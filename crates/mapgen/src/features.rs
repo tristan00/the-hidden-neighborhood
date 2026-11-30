@@ -421,12 +421,16 @@ impl Maker<'_> {
                 };
             }
             let lowest_branch_m = (if street { STREET_TREE_BRANCH_M } else { GARDEN_TREE_BRANCH_M }).min(height_m * 0.4);
-            self.m.trees.push(Tree { prop: pi as u32, height_m, trunk_radius_m: 0.05 + 0.01 * height_m, crown_radius_m, lowest_branch_m, palm: false, source, height_measured, leaf_type: None, leaf_cycle: None, genus: None });
+            self.m.trees.push(Tree { prop: pi as u32, height_m, trunk_radius_m: 0.05 + 0.01 * height_m, crown_radius_m, lowest_branch_m, palm: false, source, height_measured, leaf_type: None, leaf_cycle: None, genus: None, species: None });
         }
     }
 }
 
-pub fn ensure_entrances(map: &mut MapData, _seed: u64) {
+pub fn ensure_entrances(map: &mut MapData) {
+    map.build_index();
+    crate::boundaries::clear_doors(map);
+    crate::access::open_doors(map);
+    crate::enclosure::path_gates(map);
     map.build_index();
     crate::access::connect_yards(map);
     map.build_index();

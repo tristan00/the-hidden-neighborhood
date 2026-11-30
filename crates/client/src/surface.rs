@@ -4,6 +4,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 
+use crate::tex::{rows, Textures, KINDS};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 #[allow(dead_code)]
@@ -38,6 +40,20 @@ pub enum Surface {
     Ceramic = 27,
     Glow = 28,
     Sky = 29,
+    Timber = 30,
+    Paint = 31,
+    Chrome = 32,
+    Galvanised = 33,
+    Rubber = 34,
+    Plastic = 35,
+    Fabric = 36,
+    Chips = 37,
+    Sand = 38,
+    Safety = 39,
+    Litter = 40,
+    Glass = 41,
+    Petal = 42,
+    Enamel = 43,
 }
 
 pub fn along(dx: f32, dy: f32) -> f32 {
@@ -55,7 +71,7 @@ pub struct Lamp {
     pub beyond: Vec4,
 }
 
-#[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub struct SurfaceExt {
     #[uniform(100)]
     pub weather: Vec4,
@@ -63,6 +79,15 @@ pub struct SurfaceExt {
     pub lamps: [Lamp; LAMPS],
     #[uniform(102)]
     pub well: [Vec4; 2],
+    #[uniform(103)]
+    pub cut: Vec4,
+    #[uniform(104)]
+    pub kinds: [[Vec4; 2]; KINDS],
+    #[texture(105, dimension = "2d_array")]
+    #[sampler(106)]
+    pub tone: Handle<Image>,
+    #[texture(107, dimension = "2d_array")]
+    pub detail: Handle<Image>,
 }
 
 impl MaterialExtension for SurfaceExt {
@@ -75,6 +100,17 @@ impl MaterialExtension for SurfaceExt {
     }
 }
 
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
+pub struct WaterExt {}
+
+impl MaterialExtension for WaterExt {
+    fn fragment_shader() -> ShaderRef {
+        ShaderRef::Path(AssetPath::from_path_buf(embedded_path!("water.wesl")).with_source("embedded"))
+    }
+}
+
+pub type WaterMaterial = ExtendedMaterial<StandardMaterial, WaterExt>;
+
 pub type SurfaceMaterial = ExtendedMaterial<StandardMaterial, SurfaceExt>;
 
 pub struct SurfacePlugin;
@@ -82,19 +118,22 @@ pub struct SurfacePlugin;
 impl Plugin for SurfacePlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "surface.wesl");
-        app.add_plugins(MaterialPlugin::<SurfaceMaterial>::default());
+        embedded_asset!(app, "water.wesl");
+        app.add_plugins((MaterialPlugin::<SurfaceMaterial>::default(), MaterialPlugin::<WaterMaterial>::default())).init_resource::<Textures>().add_plugins((crate::flora::leaves::LeafPlugin, crate::flora::grass::GrassPlugin));
     }
 }
 
-pub fn world_material(roughness: f32) -> SurfaceMaterial {
+pub fn world_material(textures: &Textures) -> SurfaceMaterial {
     ExtendedMaterial {
-        base: StandardMaterial { base_color: Color::WHITE, perceptual_roughness: roughness, reflectance: 0.35, ..default() },
-        extension: SurfaceExt { weather: Vec4::new(crate::season::now().snow, 0.0, 0.0, 0.0), ..default() },
+        base: StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.9, reflectance: 0.4, ..default() },
+        extension: SurfaceExt { weather: Vec4::new(crate::season::now().snow, 0.0, 0.0, crate::season::now().wet()), lamps: default(), well: default(), cut: Vec4::ZERO, kinds: rows(), tone: textures.tone.clone(), detail: textures.detail.clone() },
     }
 }
 
-pub fn indoor_material() -> SurfaceMaterial {
-    ExtendedMaterial { extension: SurfaceExt { weather: Vec4::new(0.0, INDOOR_SHADE, 0.0, 1.0), ..default() }, ..world_material(0.8) }
+pub fn indoor_material(textures: &Textures) -> SurfaceMaterial {
+    let mut m = world_material(textures);
+    m.extension.weather = Vec4::new(0.0, INDOOR_SHADE, 0.0, 1.0);
+    m
 }
 
 const INDOOR_SHADE: f32 = 0.7;

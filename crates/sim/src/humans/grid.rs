@@ -1,10 +1,11 @@
 
-use crate::map::{MapData, SurfaceKind, Vec2};
+use crate::map::{MapData, Surface, SurfaceKind, Vec2};
 use std::sync::Arc;
 
 pub const CELL_M: f32 = 0.5;
 pub const MAX_WALK_RISER_M: f32 = 0.22;
 pub const MAX_WALK_GRADE: f32 = 0.5;
+const BANDS: u32 = 16;
 const DIRECTIONS: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -34,19 +35,23 @@ impl WalkGrid {
         self.transitions.fill(0);
         if map.terrain.is_none() && map.buildings.iter().all(|b| b.base_m.abs() < 0.001) && map.yard_objects.iter().all(|y| y.height_m <= MAX_WALK_RISER_M || !matches!(y.kind, crate::map::YardKind::Deck | crate::map::YardKind::Porch | crate::map::YardKind::Steps))
             && !map.paths.iter().chain(&map.roads).chain(&map.alleys).any(|w| w.is_bridge()) { return; }
-        for y in 0..self.h { for x in 0..self.w {
-            let c = (x, y);
-            for bit in [0usize, 2, 4, 5] {
+        let this = &*self;
+        let shut = |y: u32| (0..this.w).map(|x| [0usize, 2, 4, 5].map(|bit| {
+            let (dx, dy) = DIRECTIONS[bit];
+            let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+            nx >= 0 && ny >= 0 && nx < this.w as i32 && ny < this.h as i32 && !this.height_clear(this.centre((x, y)), this.centre((nx as u32, ny as u32)))
+        })).collect::<Vec<_>>();
+        let bands: Vec<u32> = (0..=BANDS).map(|k| this.h * k / BANDS).collect();
+        let rows: Vec<Vec<[bool; 4]>> = std::thread::scope(|s| {
+            let jobs: Vec<_> = bands.windows(2).map(|r| { let (r0, r1, shut) = (r[0], r[1], &shut); s.spawn(move || (r0..r1).map(shut).collect::<Vec<_>>()) }).collect();
+            jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+        });
+        for (y, row) in rows.into_iter().enumerate() { for (x, cell) in row.into_iter().enumerate() {
+            for (bit, back) in [(0usize, 1), (2, 3), (4, 7), (5, 6)].into_iter().zip(cell).filter(|(_, shut)| *shut).map(|(b, _)| b) {
                 let (dx, dy) = DIRECTIONS[bit];
-                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
-                if nx < 0 || ny < 0 || nx >= self.w as i32 || ny >= self.h as i32 { continue; }
-                let n = (nx as u32, ny as u32);
-                if !self.height_clear(self.centre(c), self.centre(n)) {
-                    let i = self.idx(c);
-                    self.transitions[i] |= 1 << bit;
-                    let j = self.idx(n);
-                    self.transitions[j] |= 1 << match bit { 0 => 1, 2 => 3, 4 => 7, _ => 6 };
-                }
+                let (i, j) = (self.idx((x as u32, y as u32)), self.idx(((x as i32 + dx) as u32, (y as i32 + dy) as u32)));
+                self.transitions[i] |= 1 << bit;
+                self.transitions[j] |= 1 << back;
             }
         } }
     }
@@ -56,11 +61,14 @@ impl WalkGrid {
     pub fn height_clear(&self, a: Vec2, b: Vec2) -> bool {
         let Some(map) = &self.surface else { return true; };
         let d = (b.x - a.x).hypot(b.y - a.y);
+        let at = |t: f32| map.walking_surface(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
+        let mut before = at(0.0);
+        let even = |p: &(Surface, u32), q: &(Surface, u32)| p.1 == q.1 && p.0.kind == q.0.kind && p.0.kind != SurfaceKind::Step && (p.0.height - q.0.height).abs() < MAX_WALK_GRADE * d * 0.25;
+        let middle = at(0.5);
+        if even(&before, &middle) && even(&middle, &at(1.0)) { return true }
         let n = (d / 0.08).ceil().max(1.0) as u32;
-        let mut before = map.walking_surface(a);
         for i in 1..=n {
-            let t = i as f32 / n as f32;
-            let here = map.walking_surface(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
+            let here = at(i as f32 / n as f32);
             let dz = (here.0.height - before.0.height).abs();
             if dz > MAX_WALK_RISER_M + 0.001 || (here.1 == before.1 && here.0.kind == before.0.kind && here.0.kind != SurfaceKind::Step && dz > MAX_WALK_GRADE * d / n as f32 + 0.001) { return false; }
             before = here;
@@ -68,14 +76,18 @@ impl WalkGrid {
         true
     }
 
+    pub fn level_step(&self, a: (u32, u32), b: (u32, u32)) -> bool {
+        let delta = (b.0 as i32 - a.0 as i32, b.1 as i32 - a.1 as i32);
+        DIRECTIONS.iter().position(|d| *d == delta).is_some_and(|bit| self.transitions.get(self.idx(a)).is_none_or(|v| v & (1 << bit) == 0))
+    }
+
     pub fn can_step(&self, a: (u32, u32), b: (u32, u32)) -> bool {
         if a.0 >= self.w || b.0 >= self.w || a.1 >= self.h || b.1 >= self.h || self.is_blocked_cell(a) || self.is_blocked_cell(b) { return false; }
         let (da, db) = (self.domains[self.idx(a)], self.domains[self.idx(b)]);
         if da != 0 && db != 0 && da != db { return false; }
-        let delta = (b.0 as i32 - a.0 as i32, b.1 as i32 - a.1 as i32);
         if a == b { return true; }
-        if delta.0 != 0 && delta.1 != 0 && (self.is_blocked_cell((a.0, b.1)) || self.is_blocked_cell((b.0, a.1))) { return false; }
-        DIRECTIONS.iter().position(|d| *d == delta).is_some_and(|bit| self.transitions.get(self.idx(a)).is_none_or(|v| v & (1 << bit) == 0))
+        if a.0 != b.0 && a.1 != b.1 && (self.is_blocked_cell((a.0, b.1)) || self.is_blocked_cell((b.0, a.1))) { return false; }
+        self.level_step(a, b)
     }
 
     pub fn cell_of(&self, p: Vec2) -> Option<(u32, u32)> {

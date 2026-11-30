@@ -1,7 +1,7 @@
 use std::path::Path;
 
 pub fn canopy(lat: f64, lon: f64, size: f64, cache: &Path) -> Result<String, String> {
-    let gathered = crate::gather::gather(lat, lon, size, cache).map_err(|e| e.to_string())?;
+    let gathered = crate::gather::gather(lat, lon, size, cache, &mut |_, _| ());
     let observed = crate::observe(lat, lon, size, &gathered.sources()).map_err(|e| e.to_string())?;
     let photo = gathered.aerial.as_ref().ok_or("no imagery")?;
     let cloud = gathered.lidar.as_ref().ok_or("no elevation observations")?;
@@ -11,8 +11,7 @@ pub fn canopy(lat: f64, lon: f64, size: f64, cache: &Path) -> Result<String, Str
     let shift = crate::lidar::registration(&grid, &footprints, 3.0);
     cloud.translate(crate::scene::Vec2::new(-shift.x, -shift.y));
     let grid = crate::lidar::Grids::new(&cloud);
-    let ndsm = crate::models::Ndsm::of(&cloud, &observed.scene);
-    let detected = crate::detect::detect(photo, &observed.scene, Some(&ndsm));
+    let detected = crate::detect::detect(photo, &observed.scene, gathered.cover.as_ref());
     let mut rows = Vec::new();
     for row in 0..8 {
         for col in 0..8 {
@@ -30,7 +29,7 @@ pub fn canopy(lat: f64, lon: f64, size: f64, cache: &Path) -> Result<String, Str
 }
 
 pub fn audit(lat: f64, lon: f64, size: f64, cache: &Path) -> Result<String, String> {
-    let gathered = crate::gather::gather(lat, lon, size, cache).map_err(|e| e.to_string())?;
+    let gathered = crate::gather::gather(lat, lon, size, cache, &mut |_, _| ());
     let cloud = gathered.lidar.as_ref().ok_or("no elevation observations")?;
     let reference = gathered.lod2.is_some();
     let observed = if reference { None } else { Some(crate::observe(lat, lon, size, &gathered.sources()).map_err(|e| e.to_string())?) };

@@ -154,8 +154,8 @@ pub fn resolve(map: &MapData, name: &str) -> Option<Pose> {
         }
         "shop" => {
             for bi in 0..map.buildings.len() {
-                for u in crate::world_mesh::shop_units(map, bi) {
-                    if u.anchor || u.store.name.trim().is_empty() {
+                for u in sim::map::shop_slots(map, bi) {
+                    if u.anchor || u.store.is_none_or(|s| s.name.trim().is_empty()) {
                         continue;
                     }
                     let stand = at(u.centre, u.out, 5.5);

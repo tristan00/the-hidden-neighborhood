@@ -74,6 +74,9 @@ pub struct Traits {
     pub abilities: Vec<Ability>,
 }
 
+const UPRIGHT_KG_M3: f32 = 120.0;
+const STRIDE_SHARE: f32 = 0.22;
+
 fn roll(seed: u64, salt: u64) -> f32 {
     let mut z = seed.wrapping_add(salt.wrapping_mul(0x9E37_79B9_7F4A_7C15)).wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -132,6 +135,10 @@ impl Traits {
         })
     }
 
+    pub fn gait_ms(&self, run: bool, sneak: bool) -> f32 {
+        (if run { self.run_ms } else { self.walk_ms }) * if sneak { super::body::SNEAK_FACTOR } else { 1.0 }
+    }
+
     pub fn length_m(&self) -> f32 {
         self.length_cm / 100.0
     }
@@ -142,6 +149,14 @@ impl Traits {
 
     pub fn hop_up_m(&self) -> f32 {
         self.take_off_ms * self.take_off_ms / (2.0 * super::judge::G) + 0.7 * self.length_m()
+    }
+
+    pub fn upright(&self) -> bool {
+        self.mass_kg > UPRIGHT_KG_M3 * self.length_m().powi(3)
+    }
+
+    pub fn stride_up_m(&self) -> f32 {
+        if self.upright() { self.step_up_m() } else { STRIDE_SHARE * self.length_m() }
     }
 
     pub fn step_up_m(&self) -> f32 {

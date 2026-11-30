@@ -1,52 +1,7 @@
-use crate::{build::Projection, json::{self, Json}, net, scene::{Scene, Vec2, Way}};
-use std::path::Path;
-
-const SOURCE: &str = "https://services6.arcgis.com/yG5s3afENB5iO9fj/ArcGIS/rest/services/Curb_2022/FeatureServer/4/query";
-const SIDEWALKS: &str = "https://services6.arcgis.com/yG5s3afENB5iO9fj/ArcGIS/rest/services/Sidewalk_2022/FeatureServer/22/query";
-
-pub struct Curb {
-    pub source_id: u64,
-    pub points: Vec<Vec2>,
-}
-
-pub fn covers(lat: f64, lon: f64) -> bool {
-    (40.47..=40.93).contains(&lat) && (-74.27..=-73.68).contains(&lon)
-}
-
-fn parse(text: &str, proj: &Projection, sidewalks: bool) -> Result<Vec<Curb>, String> {
-    let j = json::parse(text)?;
-    if j.get("exceededTransferLimit") == Some(&Json::Bool(true)) { return Err("NYC curb response exceeds feature budget".into()); }
-    let features = j.get("features").and_then(Json::as_arr).ok_or("NYC curb response has no features")?;
-    if features.is_empty() { return Err("no NYC 2022 curbs over square".into()); }
-    if j.get("spatialReference").and_then(|r| r.get("wkid")).and_then(Json::as_f64) != Some(4326.0) { return Err("NYC curb response is not WGS84".into()); }
-    let mut lines = Vec::new();
-    for f in features {
-        let id = f.get("attributes").and_then(|a| a.get("SOURCE_ID")).and_then(Json::as_f64).unwrap_or(0.0) as u64;
-        let Some(paths) = f.get("geometry").and_then(|g| g.get(if sidewalks { "rings" } else { "paths" })).and_then(Json::as_arr) else { continue };
-        for path in paths {
-            let Some(points) = path.as_arr() else { continue };
-            let points: Option<Vec<_>> = points.iter().map(|p| {
-                let p = p.as_arr()?;
-                let (lon, lat) = (p.first()?.as_f64()?, p.get(1)?.as_f64()?);
-                if !covers(lat, lon) { return None; }
-                let (x, y) = proj.project((lat, lon));
-                Some(Vec2::new(x as f32, y as f32))
-            }).collect();
-            if let Some(points) = points.filter(|p| p.len() >= 2) { lines.push(Curb { source_id: id, points }); }
-        }
-    }
-    if lines.is_empty() { return Err("no NYC 2022 curbs over square".into()); }
-    Ok(lines)
-}
-
-pub fn fetch_cached(proj: &Projection, cache: &Path, sidewalks: bool) -> Result<Vec<Curb>, String> {
-    let (s, w, n, e) = crate::lidar::buffered(proj.bbox(), 35.0);
-    let (source, filter, name) = if sidewalks { (SIDEWALKS, "SUB_FEATURE_CODE%3D380000", "nyc_sidewalks_2022") } else { (SOURCE, "1%3D1", "nyc_curbs_2022") };
-    let path = cache.join(name).join(format!("{s:.5}_{w:.5}_{n:.5}_{e:.5}.json"));
-    let url = format!("{source}?f=json&where={filter}&geometry={w:.7},{s:.7},{e:.7},{n:.7}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=SOURCE_ID&returnGeometry=true&resultRecordCount=2000");
-    let bytes = net::cached(&path, || net::get_retry(&url, 45, 2))?;
-    parse(&String::from_utf8_lossy(&bytes), proj, sidewalks)
-}
+use crate::found::Found;
+use crate::reconcile::Cover;
+use crate::scene::{Scene, Vec2, WalkSides, Way};
+use area::{GroundKind, ParkingKind, Sides};
 
 fn cross(a: Vec2, b: Vec2) -> f32 { a.x * b.y - a.y * b.x }
 fn sub(a: Vec2, b: Vec2) -> Vec2 { Vec2::new(a.x - b.x, a.y - b.y) }
@@ -55,38 +10,30 @@ fn median(values: &mut [f32]) -> f32 {
     (values[(values.len() - 1) / 2] + values[values.len() / 2]) * 0.5
 }
 
-struct Station {
-    width: f32,
-    offset: f32,
-    sources: [u64; 2],
-}
-
-fn station(q: Vec2, u: Vec2, curbs: &[Curb], sidewalks: bool) -> Option<Station> {
+fn station(q: Vec2, u: Vec2, edges: &[Vec<Vec2>], walks: bool) -> Option<f32> {
     let normal = Vec2::new(-u.y, u.x);
-    let mut left = (f32::INFINITY, 0);
-    let mut right = (f32::NEG_INFINITY, 0);
-    for curb in curbs {
-        if sidewalks && !crate::detect::inside(q, &curb.points) { continue; }
-        for segment in curb.points.windows(2) {
+    let (mut left, mut right) = (f32::INFINITY, f32::NEG_INFINITY);
+    for edge in edges {
+        if walks && !crate::detect::inside(q, edge) { continue; }
+        for segment in edge.windows(2) {
             let v = sub(segment[1], segment[0]);
             if (u.x * v.x + u.y * v.y).abs() < 0.75 * v.x.hypot(v.y) { continue; }
             let denominator = cross(normal, v);
             if denominator.abs() < 1e-6 { continue; }
             let delta = sub(segment[0], q);
             let (distance, along) = (cross(delta, v) / denominator, cross(delta, normal) / denominator);
-            if !(0.0..=1.0).contains(&along) || !(if sidewalks { 0.05..=8.0 } else { 0.5..=35.0 }).contains(&distance.abs()) { continue; }
-            if distance > 0.0 && distance < left.0 { left = (distance, curb.source_id); }
-            if distance < 0.0 && distance > right.0 { right = (distance, curb.source_id); }
+            if !(0.0..=1.0).contains(&along) || !(if walks { 0.05..=8.0 } else { 0.5..=35.0 }).contains(&distance.abs()) { continue; }
+            if distance > 0.0 { left = left.min(distance); } else { right = right.max(distance); }
         }
     }
-    let width = left.0 - right.0;
-    let offset = (left.0 + right.0) * 0.5;
-    let centered = offset.abs() <= if sidewalks { (width * 0.15).max(0.3) } else { (width * 0.2).max(2.0) };
-    ((if sidewalks { 0.5..=8.0 } else { 2.0..=50.0 }).contains(&width) && centered).then_some(Station { width, offset, sources: [left.1, right.1] })
+    let width = left - right;
+    let offset = (left + right) * 0.5;
+    let centered = offset.abs() <= if walks { (width * 0.15).max(0.3) } else { (width * 0.2).max(2.0) };
+    ((if walks { 0.5..=8.0 } else { 2.0..=50.0 }).contains(&width) && centered).then_some(width)
 }
 
-fn measure(way: &Way, others: &[Way], curbs: &[Curb], sidewalks: bool) -> Option<(f32, Vec<Station>)> {
-    let mut stations = Vec::new();
+fn measure(way: &Way, others: &[Way], edges: &[Vec<Vec2>], walks: bool) -> Option<f32> {
+    let mut widths = Vec::new();
     for segment in way.points.windows(2) {
         let v = sub(segment[1], segment[0]);
         let length = v.x.hypot(v.y);
@@ -100,42 +47,187 @@ fn measure(way: &Way, others: &[Way], curbs: &[Curb], sidewalks: bool) -> Option
                 let d = sub(s[1], s[0]);
                 cross(u, d).abs() > 0.35 * d.x.hypot(d.y) && crate::scene::dist_seg(q, s[0], s[1]) < 10.0
             });
-            if !junction {
-                if let Some(station) = station(q, u, curbs, sidewalks) { stations.push(station); }
+            if !junction { widths.extend(station(q, u, edges, walks)); }
+        }
+    }
+    if widths.len() < 3 { return None; }
+    let count = widths.len();
+    let width = median(&mut widths);
+    widths.retain(|w| (w - width).abs() <= (width * 0.08).max(0.6));
+    (widths.len() >= 3 && widths.len() * 5 >= count * 3).then(|| median(&mut widths))
+}
+
+fn closed(ring: &[Vec2]) -> Vec<Vec2> {
+    ring.iter().chain(ring.first()).copied().collect()
+}
+
+pub fn apply(scene: &mut Scene, layers: &[Found]) {
+    let rings = |kind| layers.iter().flat_map(|l| &l.ground).filter(move |g| g.kind == kind).map(|g| closed(&g.outline));
+    let kerbs: Vec<Vec<Vec2>> = layers.iter().flat_map(|l| &l.kerbs).map(|k| k.line.clone()).chain(rings(GroundKind::Carriageway)).collect();
+    let walks: Vec<Vec<Vec2>> = rings(GroundKind::Footway).collect();
+    let roads = scene.roads.clone();
+    for (ways, edges, walk) in [(&mut scene.roads, &kerbs, false), (&mut scene.paths, &walks, true)] {
+        for way in ways.iter_mut().filter(|w| !w.bridge) {
+            if let Some(width) = measure(way, &roads, edges, walk).filter(|w| *w <= if walk { 8.0 } else if way.service { 12.0 } else { 30.0 }) {
+                way.width = (width * 100.0).round() / 100.0;
+                way.width_measured = true;
             }
         }
     }
-    if stations.len() < 3 { return None; }
-    let width = median(&mut stations.iter().map(|s| s.width).collect::<Vec<_>>());
-    let count = stations.len();
-    stations.retain(|s| (s.width - width).abs() <= (width * 0.08).max(0.6));
-    if stations.len() < 3 || stations.len() * 5 < count * 3 { return None; }
-    let width = median(&mut stations.iter().map(|s| s.width).collect::<Vec<_>>());
-    Some((width, stations))
 }
 
-pub fn apply(scene: &mut Scene, curbs: &[Curb], sidewalks: bool) -> usize {
+fn paved_runs(c: Vec2, n: Vec2, paved: &dyn Fn(Vec2) -> bool) -> Option<(f32, f32, f32)> {
+    const STEP: f32 = 0.5;
+    let at = |k: usize| paved(Vec2::new(c.x + n.x * k as f32 * STEP, c.y + n.y * k as f32 * STEP));
+    let mut edge = 0;
+    while edge < 30 && (at(edge) || at(edge + 1)) {
+        edge += 1;
+    }
+    if !(4..24).contains(&edge) {
+        return None;
+    }
+    let walk = (edge..edge + 14).find(|&k| at(k));
+    let Some(walk) = walk else { return Some((edge as f32 * STEP, 0.0, 0.0)) };
+    let run = (walk..walk + 12).take_while(|&k| at(k)).count();
+    let strip = (2..=6).contains(&run);
+    Some((edge as f32 * STEP, if strip { (walk - edge) as f32 * STEP } else { 0.0 }, if strip { run as f32 * STEP } else { 0.0 }))
+}
+
+pub fn from_cover(scene: &mut Scene, paved: &dyn Fn(Vec2) -> bool) {
     let roads = scene.roads.clone();
-    let ways = if sidewalks { &mut scene.paths } else { &mut scene.roads };
-    let mut measurements = Vec::new();
-    for (index, road) in ways.iter_mut().enumerate() {
-        if road.bridge { continue; }
-        if let Some((width, stations)) = measure(road, &roads, curbs, sidewalks) {
-            let previous = road.width;
-            road.width = (width * 100.0).round() / 100.0;
-            road.width_measured = true;
-            let offset = median(&mut stations.iter().map(|s| s.offset).collect::<Vec<_>>());
-            let pairs = stations.iter().map(|s| format!("[{},{}]", s.sources[0], s.sources[1])).collect::<Vec<_>>().join(",");
-            measurements.push(format!("{{\"road_index\":{index},\"previous_width_m\":{previous},\"width_m\":{},\"median_center_offset_m\":{offset},\"stations\":{},\"source_pairs\":[{pairs}]}}", road.width, stations.len()));
+    for (wi, way) in scene.roads.iter_mut().enumerate().filter(|(_, w)| !w.bridge && !w.service) {
+        let mut sides: [Vec<(f32, f32, f32)>; 2] = [Vec::new(), Vec::new()];
+        let mut stations = 0;
+        for segment in roads[wi].points.windows(2) {
+            let v = sub(segment[1], segment[0]);
+            let length = v.x.hypot(v.y);
+            let u = Vec2::new(v.x / length.max(0.01), v.y / length.max(0.01));
+            let mut along = 2.0;
+            while along < length {
+                let c = Vec2::new(segment[0].x + u.x * along, segment[0].y + u.y * along);
+                along += 4.0;
+                if roads.iter().enumerate().any(|(k, o)| k != wi && crate::scene::dist_to_way(c, o) < 14.0) {
+                    continue;
+                }
+                stations += 1;
+                sides[0].extend(paved_runs(c, Vec2::new(-u.y, u.x), paved));
+                sides[1].extend(paved_runs(c, Vec2::new(u.y, -u.x), paved));
+            }
+        }
+        if sides.iter().any(|s| s.len() < 4 || s.len() * 2 < stations) {
+            continue;
+        }
+        let edge = |s: &[(f32, f32, f32)]| {
+            let mut edges: Vec<f32> = s.iter().map(|r| r.0).collect();
+            let mid = median(&mut edges);
+            (edges.iter().filter(|e| (**e - mid).abs() <= 1.0).count() * 5 >= edges.len() * 3).then_some(mid)
+        };
+        let (Some(left), Some(right)) = (edge(&sides[0]), edge(&sides[1])) else { continue };
+        if !way.width_measured && (4.0..=24.0).contains(&(left + right)) {
+            way.width = left + right;
+            way.width_measured = true;
+        }
+        if way.width_measured && (way.width - left - right).abs() > 2.0 {
+            continue;
+        }
+        let walks: Vec<Option<(f32, f32)>> = sides.iter().map(|s| {
+            let seen: Vec<_> = s.iter().filter(|r| r.2 > 0.0).collect();
+            (seen.len() * 5 >= s.len() * 2).then(|| (median(&mut seen.iter().map(|r| r.1).collect::<Vec<_>>()), median(&mut seen.iter().map(|r| r.2).collect::<Vec<_>>())))
+        }).collect();
+        let seen: Vec<(f32, f32)> = walks.iter().flatten().copied().collect();
+        if seen.is_empty() {
+            continue;
+        }
+        way.walk_measured = true;
+        way.walk_sides = match (walks[0], walks[1]) { (Some(_), None) => WalkSides::Left, (None, Some(_)) => WalkSides::Right, _ => WalkSides::Both };
+        way.verge_m = seen.iter().map(|s| s.0).sum::<f32>() / seen.len() as f32;
+        way.walk_m = seen.iter().map(|s| s.1).sum::<f32>() / seen.len() as f32;
+    }
+}
+
+struct Side {
+    verge: Vec<f32>,
+    walk: Vec<f32>,
+    bays: Vec<f32>,
+    cycle: usize,
+    stations: usize,
+}
+
+fn profile(cover: &Cover, c: Vec2, n: Vec2, side: &mut Side) {
+    const STEP: f32 = 0.25;
+    let kind = |d: f32| cover.at(Vec2::new(c.x + n.x * d, c.y + n.y * d));
+    let road = |k: u16| k == GroundKind::Carriageway as u16 + 1 || k == GroundKind::SpeedHump as u16 + 1;
+    let Some(edge) = (0..60).map(|k| k as f32 * STEP).find(|&d| !road(kind(d))).filter(|d| *d > 0.9) else { return };
+    let (mut verge, mut walk, mut bays, mut cycle) = (0.0, 0.0, 0.0, 0.0);
+    for k in 0..36 {
+        let g = kind(edge + k as f32 * STEP);
+        let is = |want: GroundKind| g == want as u16 + 1;
+        if is(GroundKind::Footway) {
+            walk += STEP;
+        } else if walk > 0.0 {
+            break;
+        } else if is(GroundKind::ParkingBay) {
+            bays += STEP;
+        } else if is(GroundKind::Cycleway) {
+            cycle += STEP;
+        } else if is(GroundKind::Grass) || is(GroundKind::Planting) || is(GroundKind::Shrubs) {
+            verge += STEP;
+        } else {
+            break;
         }
     }
-    if let Some(dir) = std::env::var_os("AREA_DESCRIBER_DUMP").filter(|s| !s.is_empty()) {
-        let dir = Path::new(&dir);
-        let _ = std::fs::create_dir_all(dir);
-        let name = if sidewalks { "sidewalk-widths" } else { "curb-widths" };
-        let _ = std::fs::write(dir.join(format!("{name}.json")), format!("{{\"source\":\"NYC OTI 2022 {name}\",\"index_kind\":\"{}\",\"measurements\":[{}]}}", if sidewalks { "path" } else { "road" }, measurements.join(",")));
+    side.stations += 1;
+    side.verge.push(if walk > 0.0 { verge } else { 0.0 });
+    side.walk.push(walk);
+    side.cycle += (cycle >= 1.0) as usize;
+    if bays > 0.0 {
+        side.bays.push(bays);
     }
-    measurements.len()
+}
+
+pub fn sections(scene: &mut Scene, layers: &[Found]) {
+    if !layers.iter().any(|l| l.street_surfaces) {
+        return;
+    }
+    let mut cover = Cover::new(scene.width, 0.25);
+    for g in layers.iter().flat_map(|l| &l.ground) {
+        cover.stamp(&g.outline, &g.holes, g.kind as u16 + 1);
+    }
+    let roads = scene.roads.clone();
+    for (wi, way) in scene.roads.iter_mut().enumerate().filter(|(_, w)| !w.bridge) {
+        let mut sides = [0, 1].map(|_| Side { verge: Vec::new(), walk: Vec::new(), bays: Vec::new(), cycle: 0, stations: 0 });
+        for segment in roads[wi].points.windows(2) {
+            let v = sub(segment[1], segment[0]);
+            let length = v.x.hypot(v.y);
+            let u = Vec2::new(v.x / length.max(0.01), v.y / length.max(0.01));
+            let mut along = 2.0;
+            while along < length {
+                let c = Vec2::new(segment[0].x + u.x * along, segment[0].y + u.y * along);
+                along += 4.0;
+                if roads.iter().enumerate().any(|(k, o)| k != wi && crate::scene::dist_to_way(c, o) < 9.0) {
+                    continue;
+                }
+                profile(&cover, c, Vec2::new(-u.y, u.x), &mut sides[0]);
+                profile(&cover, c, Vec2::new(u.y, -u.x), &mut sides[1]);
+            }
+        }
+        if sides.iter().any(|s| s.stations < 3) {
+            continue;
+        }
+        let depth = |s: &mut Side| (s.bays.len() * 2 >= s.stations).then(|| median(&mut s.bays)).map(|d| if d < 3.4 { ParkingKind::Parallel } else { ParkingKind::Perpendicular });
+        let [left, right] = &mut sides;
+        way.parking_left = way.parking_left.or(depth(left));
+        way.parking_right = way.parking_right.or(depth(right));
+        let cycle = |s: &Side| s.cycle * 2 > s.stations;
+        way.cycle_lane_sides = way.cycle_lane_sides.or(match (cycle(left), cycle(right)) { (true, true) => Some(Sides::Both), (true, false) => Some(Sides::Left), (false, true) => Some(Sides::Right), _ => None });
+        let walks = |s: &mut Side| (s.walk.iter().filter(|w| **w >= 0.7).count() * 2 > s.stations).then(|| (median(&mut s.walk), median(&mut s.verge)));
+        let found = [walks(left), walks(right)];
+        way.walk_measured = true;
+        way.walk_sides = match found { [Some(_), None] => WalkSides::Left, [None, Some(_)] => WalkSides::Right, _ => WalkSides::Both };
+        let seen: Vec<(f32, f32)> = found.into_iter().flatten().collect();
+        let mean = |f: fn(&(f32, f32)) -> f32| if seen.is_empty() { 0.0 } else { (seen.iter().map(f).sum::<f32>() / seen.len() as f32 * 10.0).round() / 10.0 };
+        (way.walk_m, way.verge_m) = (mean(|s| s.0), mean(|s| s.1));
+    }
 }
 
 #[cfg(test)]
@@ -145,30 +237,44 @@ mod tests {
     #[test]
     fn paired_curbs_preserve_full_paved_width_and_exclude_crossing_junctions() {
         let way = Way::new(vec![Vec2::new(0.0, 20.0), Vec2::new(100.0, 20.0)], 8.0);
-        let curbs = vec![Curb { source_id: 1, points: vec![Vec2::new(0.0, 13.0), Vec2::new(100.0, 13.0)] }, Curb { source_id: 2, points: vec![Vec2::new(0.0, 27.0), Vec2::new(100.0, 27.0)] }];
+        let curbs = vec![vec![Vec2::new(0.0, 13.0), Vec2::new(100.0, 13.0)], vec![Vec2::new(0.0, 27.0), Vec2::new(100.0, 27.0)]];
         let crossing = Way::new(vec![Vec2::new(50.0, 0.0), Vec2::new(50.0, 40.0)], 10.0);
-        let (width, stations) = measure(&way, &[crossing], &curbs, false).unwrap();
-        assert!((width - 14.0).abs() < 0.001);
-        assert!(stations.len() >= 10 && stations.len() < 20);
-        assert!(stations.iter().all(|s| s.offset == 0.0 && s.sources == [2, 1]));
+        assert!((measure(&way, &[crossing], &curbs, false).unwrap() - 14.0).abs() < 0.001);
         assert!(measure(&way, &[], &curbs[..1], false).is_none());
+    }
+
+    #[test]
+    fn registered_surfaces_give_the_side_strips_beyond_the_kerb() {
+        let strip = |kind, lo: f32, hi: f32| area::Ground::new(kind, vec![Vec2::new(0.0, lo), Vec2::new(100.0, lo), Vec2::new(100.0, hi), Vec2::new(0.0, hi)]);
+        let ground = vec![strip(GroundKind::Carriageway, 47.0, 53.0), strip(GroundKind::ParkingBay, 53.0, 55.0), strip(GroundKind::Footway, 55.0, 57.0), strip(GroundKind::Grass, 45.0, 47.0)];
+        let layer = Found { ground, street_surfaces: true, ..Default::default() };
+        let mut scene = Scene { width: 100.0, height: 100.0, roads: vec![Way::new(vec![Vec2::new(0.0, 50.0), Vec2::new(100.0, 50.0)], 6.0)], ..Default::default() };
+        sections(&mut scene, &[layer]);
+        let w = &scene.roads[0];
+        assert_eq!((w.walk_m, w.walk_sides, w.parking_left, w.parking_right), (2.0, WalkSides::Left, Some(ParkingKind::Parallel), None));
+    }
+
+    #[test]
+    fn a_cover_raster_gives_kerb_to_kerb_width_verge_and_sidewalk() {
+        let mut scene = Scene { width: 200.0, height: 100.0, roads: vec![Way::new(vec![Vec2::new(0.0, 50.0), Vec2::new(200.0, 50.0)], 6.5)], ..Default::default() };
+        from_cover(&mut scene, &|p| (45.0..55.0).contains(&p.y) || (58.0..60.0).contains(&p.y));
+        let w = &scene.roads[0];
+        assert!(w.width_measured && (w.width - 10.0).abs() <= 1.0, "{}", w.width);
+        assert!(w.walk_sides == WalkSides::Left && (w.verge_m - 3.0).abs() <= 1.0 && (w.walk_m - 2.0).abs() <= 1.0, "{} {}", w.verge_m, w.walk_m);
     }
 
     #[test]
     fn skewed_or_partial_curb_evidence_does_not_invent_width() {
         let way = Way::new(vec![Vec2::new(0.0, 20.0), Vec2::new(100.0, 20.0)], 8.0);
-        let curbs = vec![Curb { source_id: 1, points: vec![Vec2::new(0.0, 19.0), Vec2::new(100.0, 19.0)] }, Curb { source_id: 2, points: vec![Vec2::new(0.0, 40.0), Vec2::new(100.0, 40.0)] }];
+        let curbs = vec![vec![Vec2::new(0.0, 19.0), Vec2::new(100.0, 19.0)], vec![Vec2::new(0.0, 40.0), Vec2::new(100.0, 40.0)]];
         assert!(measure(&way, &[], &curbs, false).is_none());
-        assert!(parse(r#"{"spatialReference":{"wkid":2263},"features":[]}"#, &Projection::with_size(40.7, -73.9, 200.0), false).is_err());
     }
 
     #[test]
     fn sidewalk_width_requires_contained_centered_repeated_sections() {
         let way = Way::new(vec![Vec2::new(2.0, 20.0), Vec2::new(98.0, 20.0)], 1.5);
-        let outline = Curb { source_id: 7, points: vec![Vec2::new(0.0, 18.5), Vec2::new(100.0, 18.5), Vec2::new(100.0, 21.5), Vec2::new(0.0, 21.5), Vec2::new(0.0, 18.5)] };
-        let (width, _) = measure(&way, &[], &[outline], true).unwrap();
-        assert!((width - 3.0).abs() < 0.001);
-        let outside = Curb { source_id: 8, points: vec![Vec2::new(0.0, 22.0), Vec2::new(100.0, 22.0), Vec2::new(100.0, 25.0), Vec2::new(0.0, 25.0), Vec2::new(0.0, 22.0)] };
-        assert!(measure(&way, &[], &[outside], true).is_none());
+        let ring = |lo: f32, hi: f32| closed(&[Vec2::new(0.0, lo), Vec2::new(100.0, lo), Vec2::new(100.0, hi), Vec2::new(0.0, hi)]);
+        assert!((measure(&way, &[], &[ring(18.5, 21.5)], true).unwrap() - 3.0).abs() < 0.001);
+        assert!(measure(&way, &[], &[ring(22.0, 25.0)], true).is_none());
     }
 }

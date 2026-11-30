@@ -16,8 +16,8 @@ The game shows the credit in-game; every description carries it in its place's `
 
 Overpass queries are made politely: one request per place, cached on disk.
 
-The start menu's city map is OpenStreetMap's standard raster tiles (tile.openstreetmap.org), shown with the credit
-"Map: (c) OpenStreetMap contributors" under the map and the ODbL line on every menu screen. Tiles are fetched with an
+The start menu's map is OpenStreetMap's standard raster tiles (tile.openstreetmap.org), shown with the ODbL credit.
+Its search uses Nominatim, then the US Census Geocoder (public domain) for US house numbers Nominatim lacks. Tiles are fetched with an
 identifying User-Agent, at most 16 per city, and cached on disk for good (`<cache>/tiles/`); the committed
 `fixtures/city/` (Guelph: tiles, a Nominatim answer and an Overpass extract) is the offline copy used by the menu checks
 and is covered by the same licence and credit.
@@ -30,9 +30,54 @@ and is covered by the same licence and credit.
   2025 aerial imagery ("No restrictions apply"; acknowledgement given here and in `MapData::attribution`).
 * Elevation point clouds: USGS 3D Elevation Program (3DEP) LiDAR (public domain), from the `usgs-lidar-public` bucket.
 * Lot lines and assessor records: MassGIS Property Tax Parcels; Wisconsin Statewide Parcel Map (V12).
+* Lot lines: San Francisco Parcels (ODC PDDL); Cook County parcels 2020 (public domain); Washington State Current Parcels
+  (Washington Geoportal, informational use).
+* San Francisco kerbs, signs, inlets, kerb ramps, stops, speed limits, assessor roll and street trees: City and County of
+  San Francisco (ODC PDDL). NYC kerbs, sidewalks and trees: NYC Open Data.
+* Building Footprints: City of Chicago. This uses data that has been modified for use from its original source,
+  www.cityofchicago.org, the official website of the City of Chicago. The City of Chicago makes no claims as to the
+  content, accuracy, timeliness, or completeness of any of the data provided; it is subject to change at any time and is
+  used at one's own risk.
+* National Structure Inventory 2022: US Army Corps of Engineers. Impervious cover: NOAA C-CAP high-resolution land cover
+  (public domain).
+* Lot lines, other: NYC Department of City Planning MapPLUTO; Fulton County (Georgia); UGRC Land Information Records, Salt
+  Lake County; Ramsey County and MnGeo open parcels (Minnesota); Travis and Collin Central Appraisal Districts (Texas);
+  City and County of Denver; Colorado public parcels (OIT); Santa Clara County; Alameda County; California statewide
+  parcels (CAL FIRE).
+* Buildings: FEMA USA Structures. City of Fresno street lights and hydrants.
+* Brands: name-suggestion-index; Wikidata.
 * Chain-store points: AllThePlaces (alltheplaces.xyz), released under
   the CC-0 waiver; Overture Maps Foundation places (overturemaps.org), per source CDLA Permissive 2.0 (Meta, Microsoft,
   BrightQuery, Uberall, ...), Apache 2.0 (Foursquare) or CC0 (AllThePlaces), see docs.overturemaps.org/attribution.
+
+## European map sources
+
+* Netherlands: BGT via PDOK (CC0); AHN5 point cloud, GeoTiles.nl, TU Delft (CC0); Bomen Rotterdam, Gemeente Rotterdam
+  (public domain); Luchtfoto, 3DBAG, Kadastrale kaart as before.
+* Germany: ALKIS, LoD2, DOM1, DGM1 and DOP20, Landesamt fuer Geobasisinformation Sachsen (dl-de/by-2-0); Stadtbaeume and
+  Gebaeude, Landeshauptstadt Dresden (dl-de/by-2-0).
+* France: CoSIA and BD TOPO, IGN (Licence Ouverte 2.0).
+* England: Trees Outside Woodland v2, Forest Research; Vegetation Object Model 2022 and AIMS, Environment Agency. Great
+  Britain: OS OpenMap Local and OS Open Greenspace, Crown copyright and database right. Scotland: Scottish Public Sector
+  LiDAR. Wales: Welsh Government LiDAR 2020-23, Urban Trees 2018, Natural Resources Wales. All Open Government Licence v3.
+
+* Netherlands: Actueel Hoogtebestand Nederland, Rijkswaterstaat via PDOK (CC0). France: BD ORTHO, RGE ALTI and MNS, LiDAR HD and Parcellaire
+  Express, IGN (Licence Ouverte 2.0); Bordeaux Metropole street lights. England: National LIDAR Programme, LiDAR
+  Composite and Vertical Aerial Photography, Environment Agency; INSPIRE index polygons, HM Land Registry, Crown copyright
+  and database rights (Open Government Licence v3); local authority districts, ONS.
+* Germany: 3D-Messdaten, ALKIS and DOP10, Geobasis NRW (dl-de/zero-2-0); DOP20, DOM20, DGM1 and LoD2, Bayerische
+  Vermessungsverwaltung (CC BY 4.0); DOP20, DOM1 and DGM1, Hessische Verwaltung fuer Bodenmanagement und
+  Geoinformation (DOP20: dl-de/zero-2-0).
+* Switzerland: swissSURFACE3D and SWISSIMAGE, swisstopo (Open Government Data); building register (GWR), Federal
+  Statistical Office; Amtliche Vermessung, cantons via geodienste.ch.
+
+## Canadian and Australian map sources
+
+* Canada: HRDEM, Natural Resources Canada (Open Government Licence - Canada); imagery, Ontario Ministry of Natural
+  Resources (Open Government Licence - Ontario) and Imagerie continue, Gouvernement du Quebec; property boundaries, City of
+  Toronto and City of Mississauga (their Open Government Licences); parcels, City of London (Ontario).
+* Australia: NSW Imagery and NSW Land Parcel and Property Theme, NSW Spatial Services (CC BY 4.0); Land Parcel Property
+  Framework and imagery, includes material (c) State of Queensland (CC BY 4.0).
 
 The describer's cache keeps saved copies of these (cropped, resampled or thinned).
 
@@ -45,7 +90,7 @@ third-party to credit beyond the map data above and the engine.
   seeded noise and envelopes. The four adaptive music layers (night bed, tension drone, heartbeat pulse, chase),
   the bin lid, dog bark, cat hiss, sprinkler, screen door, porch-light click, human shouts, stingers and the
   near-miss and caught sounds are all original synthesis. `urban_life --dump-audio DIR` writes them out as WAV files.
-* **Models, textures and colours** (`models.rs`, `world_mesh.rs`, `ui/humans.rs`): generated procedurally from
+* **Models, textures and colours** (`creature/`, `people/`, `car/`, `bike.rs`, `flora/`, `world_mesh.rs`, `tex/`): generated procedurally from
   primitives; there are no image, mesh or texture files.
 * **UI notes** use the font that ships with Bevy's `default_font` feature (Fira Mono, SIL Open Font Licence 1.1,
   bundled by the Bevy engine, MIT/Apache-2.0).
@@ -57,3 +102,17 @@ third-party to credit beyond the map data above and the engine.
 * **Floor-plan statistics**: the mapgen audit quotes summary figures (median room sizes, the share of en-suite
   bathrooms, bedrooms entered through a bedroom) measured on the 432 house plans of ResPlan (M. Abouagour and
   E. Garyfallidis, CC BY 4.0 by its LICENSE file). No plan data is stored or shipped.
+
+## Training data of the describer's models
+
+The describer ships three models, `crates/area_describer/models/{roof,storeys,roles}.json`; none of the data below is
+redistributed.
+
+* `roof.json` (`tools/property/describer_models.py`): roof labels from LoD2, Geobasis NRW (dl-de/zero-2-0; Hiltrup) and
+  swissBUILDINGS3D, swisstopo (Open Government Data; Uster); outlines from OpenStreetMap (ODbL) and the registers; heights
+  from 3D-Messdaten, Geobasis NRW (dl-de/zero-2-0) and swissSURFACE3D, swisstopo (Open Government Data).
+* `storeys.json` (`tools/lots/storeys.py`): storeys from the building register GWR, Federal Statistical Office (free use,
+  source named; Uster), BD TOPO, IGN (Licence Ouverte 2.0; Tournefeuille) and OpenStreetMap (ODbL; Hiltrup); heights from
+  swissSURFACE3D, swisstopo, LiDAR HD, IGN (Licence Ouverte 2.0) and 3D-Messdaten, Geobasis NRW (dl-de/zero-2-0).
+* `roles.json` (`tools/lots/roles.py`): building outlines and tags, roads and land use from Overture Maps and OpenStreetMap
+  contributors (ODbL), in the training areas of `tools/lots/areas.txt`.

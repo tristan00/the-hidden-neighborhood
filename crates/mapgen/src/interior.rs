@@ -8,6 +8,8 @@ use sim::map::{
 
 const SALT: u64 = 0x1A7E_4105_0000_0011;
 const HALL_W: f32 = 1.1;
+const WEDGE: f32 = 0.75;
+const STAIR_ROOM_M: f32 = 2.2;
 const STAIR_W: f32 = 0.9;
 const STAIR_SLOPE: f32 = 0.72;
 const DOOR_W: f32 = 0.84;
@@ -283,11 +285,17 @@ pub fn add_interiors(map: &mut MapData, seed: u64) {
                     && p.gap_w_cm > 0.0
                     && p.gap_h_cm > 0.0
             });
+            let doors: Vec<(f32, [Vec2; 3])> = it.passages.iter().filter(|p| matches!(p.kind, PassageKind::Doorway | PassageKind::InnerDoorGap | PassageKind::DoorGap | PassageKind::OpenDoor)).map(|p| (p.bottom_z, [p.a, p.b, p.centre()])).collect();
+            let floors: Vec<f32> = it.levels.iter().map(|l| l.floor_z).collect();
+            it.furniture.retain(|f| f.kind.open_under() || !doors.iter().any(|(z, at)| (floors[f.level as usize] - z).abs() < 0.3 && at.iter().any(|q| f.covers(*q))));
             out.push(it);
         }
     }
     map.interiors = out;
 }
+
+const FLAT_KITCHEN_W: f32 = 5.0;
+const LOW_EAVE_M: f32 = 2.9;
 
 fn year_built(map: &MapData, b: &Building) -> u16 {
     let c = centroid(&b.footprint);
@@ -350,7 +358,7 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
     let year = year_built(map, b);
     let small = matches!(b.kind, BuildingKind::Shed | BuildingKind::Garage) || signed_area(&b.footprint).abs() < 25.0;
     let home = matches!(b.kind, BuildingKind::House | BuildingKind::Terrace);
-    let found = if small {
+    let found = if home && b.height < LOW_EAVE_M { Found::Slab } else if small {
         if b.kind == BuildingKind::Shed && r.chance(0.7) { Found::Skids } else { Found::Slab }
     } else if b.kind == BuildingKind::Apartments || !home {
         if r.chance(h.basement.max(0.3)) { Found::Basement } else { Found::Slab }
@@ -438,6 +446,8 @@ impl<'a> B<'a> {
         } else {
             self.b.storey_count().max(1) as usize
         };
+        let wedge = self.b.footprint.len() < 6 && signed_area(&self.b.footprint).abs() < WEDGE * self.inner.d() * self.inner.w();
+        let want = if wedge || self.inner.d().min(self.inner.w()) < STAIR_ROOM_M { 1 } else { want };
         let room_for = |n: usize| ground + n as f32 * (base_clear + SLAB_M) - SLAB_M + 0.15;
         let mut n = want;
         let mut clear = base_clear;
@@ -596,8 +606,10 @@ impl<'a> B<'a> {
         let starts = |run: f32| (0..).map(move |i| hall.t0 + head + i as f32 * 0.3).take_while(move |t| *t == hall.t0 + head || t + run + STAIR_CLEAR <= hall.t1);
         let beside = [(hall.s0 - STAIR_W * 0.5 - STAIR_ASIDE, None), (hall.s1 + STAIR_W * 0.5 + STAIR_ASIDE, None)];
         let tries = |lanes: [(f32, Option<f32>); 2]| runs.clone().flat_map(move |run| starts(run).flat_map(move |t| lanes.map(|lane| (lane, t, run)))).find(|(lane, t, run)| clear(*lane, *t, *run));
+        let inn = self.inner;
+        let anywhere = || runs.clone().flat_map(|run| (0..((inn.d() - run) / 0.4).max(0.0) as usize).rev().flat_map(move |i| (0..(inn.w() / 0.3) as usize).map(move |j| ((inn.s0 + 0.5 + j as f32 * 0.3, None), inn.t0 + 0.4 + i as f32 * 0.4, run)))).find(|(lane, t, run)| clear(*lane, *t, *run));
         let inside = tries(lanes);
-        let ((lane, _), t_lo, room) = inside.or_else(|| tries(beside)).unwrap_or((lanes[0], hall.t0 + head, most));
+        let ((lane, _), t_lo, room) = inside.or_else(|| tries(beside)).or_else(anywhere).unwrap_or((lanes[0], hall.t0 + head, most));
         let mut longest = 0.0f32;
         for f in flights {
             let run = (f.3 / STAIR_SLOPE).min(room).max(1.5);
@@ -752,6 +764,8 @@ impl<'a> B<'a> {
                     spots[i].kind = if size[i] < 9.0 && washes < 2 && bedrooms >= 4 { Bathroom } else if size[i] < 7.0 { Storage } else { [Office, Living][n % 2] };
                 }
             }
+            let wanted = [(!upper, Living), (!upper, Kitchen), (upper || self.storeys == 1, Bedroom), (upper || self.storeys == 1, Bathroom)];
+            for (_, want) in wanted.into_iter().filter(|w| w.0) { self.ensure(&mut spots, want); }
             for i in 0..spots.len() {
                 spots[i].ensuite &= spots.iter().any(|o| o.kind == Bedroom && shared(&o.rc, &spots[i].rc).is_some());
             }
@@ -763,6 +777,23 @@ impl<'a> B<'a> {
             }
             self.todo.extend(spots.iter().zip(used).filter(|(_, u)| *u).map(|(sp, _)| (li, sp.kind, sp.rc)));
         }
+    }
+
+    fn ensure(&self, spots: &mut Vec<Spot>, want: RoomKind) {
+        use RoomKind::*;
+        if spots.iter().any(|s| s.kind == want) { return }
+        let least = if want == Bathroom { 2.6 } else { 5.0 };
+        let wide = |rc: &Rect| rc.w().min(rc.d()) >= MIN_FITTED_W;
+        let spare = |s: &Spot| matches!(s.kind, Storage | Utility | Office | Dining) || s.kind != Hall && spots.iter().filter(|o| o.kind == s.kind).count() > 1;
+        let pick = (0..spots.len()).filter(|&i| spare(&spots[i]) && wide(&spots[i].rc) && self.usable(spots[i].rc) >= least).max_by(|&a, &b| self.usable(spots[a].rc).total_cmp(&self.usable(spots[b].rc)));
+        if let Some(i) = pick { (spots[i].kind, spots[i].ensuite) = (want, false); return }
+        let Some(i) = (0..spots.len()).filter(|&i| spots[i].kind != Hall).max_by(|&a, &b| self.usable(spots[a].rc).total_cmp(&self.usable(spots[b].rc))) else { return };
+        let rc = spots[i].rc;
+        let (a, b) = if rc.w() > rc.d() { let s = (rc.s0 + rc.s1) * 0.5; (Rect { s1: s, ..rc }, Rect { s0: s, ..rc }) } else { let t = (rc.t0 + rc.t1) * 0.5; (Rect { t1: t, ..rc }, Rect { t0: t, ..rc }) };
+        let (a, b) = if self.usable(a) >= self.usable(b) { (a, b) } else { (b, a) };
+        if self.usable(b) < least || !wide(&a) || !wide(&b) { return }
+        spots[i].rc = a;
+        spots.push(Spot { kind: want, rc: b, ensuite: false });
     }
 
     fn door_spot(&self, seg: Seg, zone: Option<(f32, f32, f32)>, w: f32, r: &mut R) -> Option<f32> {
@@ -1183,7 +1214,7 @@ impl<'a> B<'a> {
         }
         let inn = self.inner;
         let hall = Rect { s0: inn.s1 - HALL_W - 0.1, s1: inn.s1, t0: inn.t0 + inn.d() * 0.75, t1: inn.t1 };
-        self.stairs_simple(hall);
+        self.stairs_simple(hall, Rect { t0: inn.t0, ..hall });
         let big = inn.w() * inn.d() > 600.0;
         for k in 1..self.storeys {
             let li = self.storey(k);
@@ -1209,7 +1240,7 @@ impl<'a> B<'a> {
         }
     }
 
-    fn stairs_simple(&mut self, hall: Rect) {
+    fn stairs_simple(&mut self, hall: Rect, landing: Rect) {
         let s = (hall.s0 + hall.s1) * 0.5;
         for k in 0..self.storeys.saturating_sub(1) {
             let (from, to) = (self.storey(k), self.storey(k + 1));
@@ -1230,7 +1261,7 @@ impl<'a> B<'a> {
             }
         }
         for k in 0..self.storeys {
-            self.room(self.storey(k), RoomKind::Hall, hall);
+            self.room(self.storey(k), RoomKind::Hall, if k == 0 { hall } else { landing });
         }
     }
 
@@ -1244,15 +1275,24 @@ impl<'a> B<'a> {
         let bsplit = back.s0 + back.w() * 0.6;
         let bed = Rect { s1: bsplit, ..back };
         let bath = Rect { s0: bsplit, ..back };
+        let s_wall = if (hall.s0 - area.s1).abs() < 0.2 { area.s1 } else { area.s0 };
+        let apart = living.w() >= FLAT_KITCHEN_W && living.d() >= MIN_FITTED_W;
+        let cook = if !apart { living.s0 } else if s_wall == area.s1 { area.s0 + area.w() * 0.4 } else { area.s0 + area.w() * 0.6 };
+        let (kitchen, living) = if s_wall == area.s1 { (Rect { s1: cook, ..living }, Rect { s0: cook, ..living }) } else { (Rect { s0: cook, ..living }, Rect { s1: cook, ..living }) };
+        let (kitchen, living) = if apart { (kitchen, living) } else { let whole = Rect { t1: split, ..area }; (Rect { s1: whole.s0 + (whole.w() * 0.5).max(1.6), ..whole }, whole) };
         self.room(li, RoomKind::Living, living);
+        if apart { self.room(li, RoomKind::Kitchen, kitchen); }
         self.room(li, RoomKind::Bedroom, bed);
         self.room(li, RoomKind::Bathroom, bath);
-        let s_wall = if (hall.s0 - area.s1).abs() < 0.2 { area.s1 } else { area.s0 };
         self.wall_with_door(li, (s_wall, area.t0), (s_wall, area.t1), r.chance(0.15), r);
-        self.wall_with_door(li, (area.s0, split), (area.s1, split), true, r);
+        let (d0, d1) = if apart { (living.s0, bsplit.min(living.s1)) } else { (area.s0, area.s1) };
+        if d0 > area.s0 + 0.05 { self.wall(li, (area.s0, split), (d0, split)); }
+        self.wall_with_door(li, (d0, split), (d1, split), true, r);
+        if d1 < area.s1 - 0.05 { self.wall(li, (d1, split), (area.s1, split)); }
+        if apart { self.wall_with_door(li, (cook, area.t0), (cook, split), true, r); }
         self.wall_with_door(li, (bsplit, split), (bsplit, area.t1), r.chance(0.6), r);
         self.furnish(li, RoomKind::Living, living, r);
-        self.furnish(li, RoomKind::Kitchen, Rect { s0: living.s0, s1: living.s0 + (living.w() * 0.5).max(1.6), t0: living.t0, t1: living.t1 }, r);
+        self.furnish(li, RoomKind::Kitchen, kitchen, r);
         self.furnish(li, RoomKind::Bedroom, bed, r);
         self.furnish(li, RoomKind::Bathroom, bath, r);
     }
@@ -1262,7 +1302,7 @@ impl<'a> B<'a> {
         let hw = if self.below().is_some() { 2.2 } else { 1.4 };
         let hs = inn.s0 + (inn.w() - hw) * 0.5;
         let hall = Rect { s0: hs, s1: hs + hw, t0: inn.t0, t1: inn.t1 };
-        self.stairs_simple(hall);
+        self.stairs_simple(hall, hall);
         for k in 0..self.storeys {
             let li = self.storey(k);
             for side in [Rect { s1: hall.s0, ..inn }, Rect { s0: hall.s1, ..inn }] {
@@ -1287,7 +1327,7 @@ impl<'a> B<'a> {
         let hall = if along_s { Rect { s0: inn.s0, s1: inn.s0 + 2.4, t0: corridor.t0, t1: corridor.t1 } } else { Rect { s0: corridor.s0, s1: corridor.s1, t0: inn.t0, t1: inn.t0 + 2.4 } };
         if self.storeys > 1 {
             let stair_hall = Rect { s0: hall.s0, s1: hall.s1, t0: hall.t0, t1: hall.t1.max(hall.t0 + 5.0).min(inn.t1) };
-            self.stairs_simple(stair_hall);
+            self.stairs_simple(stair_hall, stair_hall);
         }
         let big = inn.w().max(inn.d()) < 8.0 && inn.w().min(inn.d()) < 6.0;
         for k in 0..self.storeys {
