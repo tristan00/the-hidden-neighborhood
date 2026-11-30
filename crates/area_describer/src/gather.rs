@@ -254,6 +254,14 @@ fn plan<'a>(lat: f64, lon: f64, proj: &'a build::Projection, cache: &'a Path) ->
     if ortho::covers(lat, lon) {
         plan.add(Kind::Imagery, "MassGIS 15 cm", move |g| Ok(photo_detail(g.fine.insert(ortho::fetch_cached(sq, size, cache)?))));
     }
+    for p in crate::imagery::sharp_for(lat, lon) {
+        plan.add_if(|g| g.fine.is_none(), Kind::Imagery, p.name, move |g| {
+            let mut a = crate::imagery::fetch(p, sq, size, cache)?;
+            if let Some(n) = g.aerial.as_ref().filter(|n| !a.has_nir() && n.has_nir()) { a.nir = crate::imagery::resample(&n.nir, n.w, n.h, 1, a.w); }
+            a.items = p.attribution.into();
+            Ok(photo_detail(g.fine.insert(a)))
+        });
+    }
     type Cloud<'a> = Box<dyn FnOnce() -> Result<lidar::Cloud, String> + 'a>;
     let cloud: Option<(&str, Cloud<'a>)> = if in_us {
         Some(("USGS 3DEP LiDAR", Box::new(move || lidar::fetch_cached(sq, proj, cache))))

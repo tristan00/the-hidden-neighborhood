@@ -320,6 +320,8 @@ pub struct Building {
     pub basement: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub solar: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub garage: Option<GarageRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entrances: Vec<Entrance>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -340,6 +342,12 @@ pub enum Frame {
 pub struct Entrance {
     pub position: Vec2,
     pub main: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GarageRecord {
+    pub cars: u8,
+    pub attached: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

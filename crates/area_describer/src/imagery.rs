@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 pub enum Request {
     Wms13 { url: &'static str, layer: &'static str },
     ArcGis { url: &'static str, image_server: bool, extra: &'static str },
+    Tiles { url: &'static str, z: u32 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -20,6 +21,139 @@ pub struct Provider {
     pub date: &'static str,
     pub attribution: &'static str,
 }
+
+pub const SHARP: &[Provider] = &[
+    Provider {
+        name: "Fairfax County 3 inch 2024",
+        covers: (38.6, -77.54, 39.06, -77.04),
+        rgb: Request::ArcGis { url: "https://www.fairfaxcounty.gov/gisimagery/rest/services/AerialPhotography/2024AerialPhotography3inch/ImageServer", image_server: true, extra: "" },
+        cir: None,
+        m_per_px: 0.15,
+        max_px: 2000,
+        date: "2024",
+        attribution: "Fairfax County 2024 aerial photography",
+    },
+    Provider {
+        name: "Dane County 3 inch 2024",
+        covers: (42.84, -89.84, 43.3, -89.0),
+        rgb: Request::ArcGis { url: "https://dcimapapps.danecounty.gov/arcgisimg/rest/services/ColorOrtho3Inch2024Web/ImageServer", image_server: true, extra: "&bandIds=0%2C1%2C2" },
+        cir: Some(Request::ArcGis { url: "https://dcimapapps.danecounty.gov/arcgisimg/rest/services/ColorOrtho3Inch2024Web/ImageServer", image_server: true, extra: "&bandIds=3%2C0%2C1" }),
+        m_per_px: 0.15,
+        max_px: 2000,
+        date: "2024",
+        attribution: "Dane County 2024 orthophotography",
+    },
+    Provider {
+        name: "Connecticut 3 inch 2023",
+        covers: (40.95, -73.74, 42.06, -71.78),
+        rgb: Request::ArcGis { url: "https://cteco.uconn.edu/ctraster/rest/services/images/Ortho_2023/ImageServer", image_server: true, extra: "&bandIds=0%2C1%2C2" },
+        cir: Some(Request::ArcGis { url: "https://cteco.uconn.edu/ctraster/rest/services/images/Ortho_2023/ImageServer", image_server: true, extra: "&bandIds=3%2C0%2C1" }),
+        m_per_px: 0.15,
+        max_px: 2000,
+        date: "2023",
+        attribution: "Connecticut 2023 orthophotography, CT ECO / CT GIS Office",
+    },
+    Provider {
+        name: "Rhode Island 6 inch 2020",
+        covers: (41.1, -71.91, 42.02, -71.1),
+        rgb: Request::ArcGis { url: "https://maps.edc.uri.edu/rigis/rest/services/IMG/RI_202004_RGBI_6in_web/ImageServer", image_server: true, extra: "&bandIds=0%2C1%2C2" },
+        cir: Some(Request::ArcGis { url: "https://maps.edc.uri.edu/rigis/rest/services/IMG/RI_202004_RGBI_6in_web/ImageServer", image_server: true, extra: "&bandIds=3%2C0%2C1" }),
+        m_per_px: 0.15,
+        max_px: 2000,
+        date: "2020",
+        attribution: "Rhode Island 2020 orthophotography, RIGIS",
+    },
+    Provider {
+        name: "New Hampshire 6 inch 2021-22",
+        covers: (42.69, -72.56, 45.31, -70.6),
+        rgb: Request::ArcGis { url: "https://nhgeodata.unh.edu/image/rest/services/ImageServices/NH_2021_2022_6in_RGB/ImageServer", image_server: true, extra: "&bandIds=0%2C1%2C2" },
+        cir: Some(Request::ArcGis { url: "https://nhgeodata.unh.edu/image/rest/services/ImageServices/NH_2021_2022_6in_RGB/ImageServer", image_server: true, extra: "&bandIds=3%2C0%2C1" }),
+        m_per_px: 0.15,
+        max_px: 2000,
+        date: "2021",
+        attribution: "New Hampshire 2021-22 orthophotography, USGS / NH GRANIT",
+    },
+    Provider {
+        name: "New York State orthos",
+        covers: (40.49, -79.77, 45.02, -71.85),
+        rgb: Request::ArcGis { url: "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer", image_server: false, extra: "" },
+        cir: Some(Request::ArcGis { url: "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest_cir/MapServer", image_server: false, extra: "" }),
+        m_per_px: 0.15,
+        max_px: 2000,
+        date: "latest",
+        attribution: "New York State orthoimagery, NYS ITS",
+    },
+    Provider {
+        name: "New Jersey orthos 2020",
+        covers: (38.92, -75.57, 41.36, -73.89),
+        rgb: Request::ArcGis { url: "https://maps.nj.gov/arcgis/rest/services/Basemap/Orthos_Natural_2020_NJ_WM/MapServer", image_server: false, extra: "" },
+        cir: None,
+        m_per_px: 0.15,
+        max_px: 2000,
+        date: "2020",
+        attribution: "New Jersey 2020 orthoimagery, NJOGIS",
+    },
+    Provider {
+        name: "Virginia VBMP orthos",
+        covers: (36.54, -83.68, 39.47, -75.24),
+        rgb: Request::ArcGis { url: "https://vginmaps.vdem.virginia.gov/arcgis/rest/services/VBMP_Imagery/MostRecentImagery_WGS/MapServer", image_server: false, extra: "" },
+        cir: None,
+        m_per_px: 0.15,
+        max_px: 2000,
+        date: "latest",
+        attribution: "Virginia Base Mapping Program orthoimagery, VGIN",
+    },
+    Provider {
+        name: "North Carolina orthos",
+        covers: (33.84, -84.33, 36.59, -75.45),
+        rgb: Request::ArcGis { url: "https://services.nconemap.gov/secure/rest/services/Imagery/Orthoimagery_Latest/ImageServer", image_server: true, extra: "" },
+        cir: None,
+        m_per_px: 0.15,
+        max_px: 2000,
+        date: "latest",
+        attribution: "North Carolina orthoimagery, NC OneMap",
+    },
+    Provider {
+        name: "Wisconsin WROC 2025",
+        covers: (42.49, -92.89, 47.31, -86.25),
+        rgb: Request::ArcGis { url: "https://dotmaps.wi.gov/arcgis/rest/services/cache/dbmWROCCYmsC/MapServer", image_server: false, extra: "" },
+        cir: None,
+        m_per_px: 0.15,
+        max_px: 2000,
+        date: "2025",
+        attribution: "Wisconsin Regional Orthophotography Consortium 2025",
+    },
+    Provider {
+        name: "Oregon OSIP 2024",
+        covers: (41.99, -124.6, 46.3, -116.46),
+        rgb: Request::ArcGis { url: "https://imagery.oregonexplorer.info/arcgis/rest/services/OSIP_2024/OSIP_2024_WM/ImageServer", image_server: true, extra: "&bandIds=0%2C1%2C2" },
+        cir: Some(Request::ArcGis { url: "https://imagery.oregonexplorer.info/arcgis/rest/services/OSIP_2024/OSIP_2024_WM/ImageServer", image_server: true, extra: "&bandIds=3%2C0%2C1" }),
+        m_per_px: 0.3,
+        max_px: 2000,
+        date: "2024",
+        attribution: "Oregon Statewide Imagery Program 2024",
+    },
+    Provider {
+        name: "South Carolina 6 inch 2023",
+        covers: (32.03, -83.36, 35.22, -78.5),
+        rgb: Request::Tiles { url: "https://tiles.arcgis.com/tiles/RvqSyw3diI7dTKo5/arcgis/rest/services/SC_2023_RGB/MapServer", z: 20 },
+        cir: None,
+        m_per_px: 0.15,
+        max_px: 4000,
+        date: "2023",
+        attribution: "South Carolina 2023 orthoimagery",
+    },
+    Provider {
+        name: "Franklin County 3 inch 2025",
+        covers: (39.79, -83.27, 40.16, -82.75),
+        rgb: Request::Tiles { url: "https://tiles.arcgis.com/tiles/7r2Wl09a1Apy459r/arcgis/rest/services/2025_Leaf_On_Imagery_RGB_Tile_Package/MapServer", z: 20 },
+        cir: None,
+        m_per_px: 0.15,
+        max_px: 4000,
+        date: "2025",
+        attribution: "Franklin County (Ohio) 2025 orthophotography",
+    },
+];
 
 pub const PROVIDERS: &[Provider] = &[
     Provider {
@@ -155,9 +289,13 @@ pub fn providers_for(lat: f64, lon: f64) -> Vec<&'static Provider> {
         .collect()
 }
 
+pub fn sharp_for(lat: f64, lon: f64) -> impl Iterator<Item = &'static Provider> {
+    SHARP.iter().filter(move |p| p.covers.0 <= lat && lat <= p.covers.2 && p.covers.1 <= lon && lon <= p.covers.3)
+}
+
 fn request_url(r: &Request) -> &'static str {
     match r {
-        Request::Wms13 { url, .. } | Request::ArcGis { url, .. } => url,
+        Request::Wms13 { url, .. } | Request::ArcGis { url, .. } | Request::Tiles { url, .. } => url,
     }
 }
 
@@ -172,6 +310,7 @@ fn url_for(r: &Request, (s, w, n, e): (f64, f64, f64, f64), px: usize) -> String
             if *image_server { "exportImage" } else { "export" },
             crate::elevation::degree_width((s, w, n, e), px)
         ),
+        Request::Tiles { url, z } => format!("{url}/{z}"),
     }
 }
 
@@ -219,9 +358,12 @@ pub fn fetch(p: &Provider, bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Pa
                 nn - (nn - s) * tr as f64 / n as f64,
                 w + (e - w) * (tc + 1) as f64 / n as f64,
             );
-            let bytes = get_jpeg(p, "rgb", &p.rgb, tb, t, cache_dir)?;
-            let (iw, ih, px) = crate::aerial::decode(&bytes, 3)?;
-            let sq = resample(&px, iw, ih, 3, t);
+            let sq = if let Request::Tiles { url, z } = p.rgb {
+                crate::ortho::square(url, z, tb, t, &cache_path(cache_dir, p, "rgb", tb))?
+            } else {
+                let (iw, ih, px) = crate::aerial::decode(&get_jpeg(p, "rgb", &p.rgb, tb, t, cache_dir)?, 3)?;
+                resample(&px, iw, ih, 3, t)
+            };
             let ir = if have_nir {
                 match p.cir.as_ref().map(|r| get_jpeg(p, "cir", r, tb, t, cache_dir)) {
                     Some(Ok(b)) => {

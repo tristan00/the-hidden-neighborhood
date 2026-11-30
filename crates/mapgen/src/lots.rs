@@ -333,7 +333,7 @@ pub fn attached_garages(m: &mut MapData, sites: &[crate::plots::Site]) {
         let b = &m.buildings[s.building];
         if !matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) { continue }
         let lot = &m.lots[s.lot].outline;
-        if m.buildings.iter().any(|g| g.kind == BuildingKind::Garage && point_in_polygon(crate::plots::centroid(&g.footprint), lot)) { continue }
+        if b.garage.is_none_or(|g| g.attached != Some(true)) && m.buildings.iter().any(|g| g.kind == BuildingKind::Garage && point_in_polygon(crate::plots::centroid(&g.footprint), lot)) { continue }
         let wall = |u0: f32, u1: f32| (0..=8).map(|k| u0 + (u1 - u0) * k as f32 / 8.0).map(|u| {
             let mut v = s.front;
             while v > s.back && !point_in_polygon(s.frame.p(u, v), &b.footprint) { v -= 0.1; }

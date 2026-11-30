@@ -381,6 +381,7 @@ pub fn buildings(buildings: &mut [Building], registered: &[bool], layers: &[Foun
                 b.roof.material = fact.roof.or(b.roof.material);
                 b.units = b.units.or(fact.units);
                 b.basement = b.basement.or(fact.basement);
+                b.garage = b.garage.or(fact.garage);
                 b.purpose = b.purpose.take().or_else(|| fact.purpose.clone());
             }
         }

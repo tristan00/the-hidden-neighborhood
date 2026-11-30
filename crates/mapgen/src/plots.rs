@@ -293,6 +293,7 @@ pub fn complete(a: &area::Area, m: &mut MapData, barriers: &[(Vec2, Vec2)]) {
     let real = cadastral(a);
     if real { occupy(m); }
     for li in 0..m.lots.len() {
+        if real && m.buildings.iter().any(|b| is_home(b) && point_in_polygon(centroid(&b.footprint), &m.lots[li].outline)) { continue }
         let inside = spots(&m.lots[li].outline);
         let green = inside.iter().filter(|p| m.areas.iter().any(|a| a.kind.green() && a.contains(**p))).count();
         if inside.len() > 600 && green * 5 > inside.len() * 2 { m.lots[li].residential = false; }

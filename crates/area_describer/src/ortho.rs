@@ -75,6 +75,17 @@ pub fn fetch_cached(bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Path) -> 
     Aerial::from_jpegs(size, &rgb_jpg, nir_jpg.as_deref(), DATE, SOURCE)
 }
 
+pub fn square(service: &str, z: u32, bbox: (f64, f64, f64, f64), px: usize, path: &Path) -> Result<Vec<u8>, String> {
+    if let Ok(b) = std::fs::read(path) {
+        let (w, h, rgb) = aerial::decode(&b, 3)?;
+        return Ok(crate::imagery::resample(&rgb, w, h, 3, px));
+    }
+    let rgb = Mosaic::fetch(service, z, bbox, 3)?.resample(bbox, px);
+    if let Some(dir) = path.parent() { std::fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
+    std::fs::write(path, encode_jpeg(px, px, &rgb, 3, RGB_QUALITY)?).map_err(|e| e.to_string())?;
+    Ok(rgb)
+}
+
 struct Mosaic {
     z: u32,
     tx0: u32,

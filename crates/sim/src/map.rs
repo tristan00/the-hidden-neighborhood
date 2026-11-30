@@ -81,6 +81,7 @@ pub struct Building {
     pub units: u16,
     pub frame: Option<area::Frame>,
     pub solar: bool,
+    pub garage: Option<area::GarageRecord>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,7 +144,7 @@ impl BuildingKind {
 
 impl Building {
     pub fn new(kind: BuildingKind, footprint: Vec<Vec2>, height: f32) -> Building {
-        Building { kind, kind_source: Source::Generated, footprint, height, base_m: 0.0, ground_elevation_m: None, wall: kind.default_wall(), wall_source: Source::Generated, wall_colour: None, roof_faces: Vec::new(), roof_completion: Vec::new(), roof: Roof::default(), storeys: 0.0, entrance: None, entrance_t: None, year: None, purpose: None, units: 0, frame: None, solar: false }
+        Building { kind, kind_source: Source::Generated, footprint, height, base_m: 0.0, ground_elevation_m: None, wall: kind.default_wall(), wall_source: Source::Generated, wall_colour: None, roof_faces: Vec::new(), roof_completion: Vec::new(), roof: Roof::default(), storeys: 0.0, entrance: None, entrance_t: None, year: None, purpose: None, units: 0, frame: None, solar: false, garage: None }
     }
 
     pub fn storey_count(&self) -> u8 {

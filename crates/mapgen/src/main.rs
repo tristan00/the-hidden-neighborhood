@@ -40,6 +40,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         println!("wrote {out}: buildings {homes:?}");
         return Ok(());
     }
+    if args.first().is_some_and(|a| a == "homes") {
+        let usage = "usage: mapgen homes AREA.json OUT.json";
+        let [path, out] = &args[1..] else { return Err(usage.into()) };
+        let m = mapgen::gamify_area(&area::Area::from_json(&std::fs::read_to_string(path)?)?, DEFAULT_SEED)?;
+        let rows: Vec<String> = (0..m.buildings.len()).filter(|&i| mapgen::plots::is_home(&m.buildings[i])).map(|i| {
+            let b = &m.buildings[i];
+            let k = b.footprint.len() as f32;
+            let c = b.footprint.iter().fold((0.0, 0.0), |c, p| (c.0 + p.x / k, c.1 + p.y / k));
+            let word = |v: String| if v == "Some(ClayTile)" { "\"clay_tile\"".into() } else { v.strip_prefix("Some(").map_or("null".into(), |w| format!("\"{}\"", w.trim_end_matches(')').to_lowercase())) };
+            let garage = sim::map::front_of(&m, i).iter().any(|f| f.garage.is_some()) || b.garage.is_some_and(|g| g.attached == Some(false));
+            format!("{{\"at\":[{:.1},{:.1}],\"wall\":\"{}\",\"year\":{},\"roof\":{},\"storeys\":{},\"garage\":{garage}}}", c.0, c.1, format!("{:?}", b.wall).to_lowercase(), b.year.map_or("null".into(), |y| y.to_string()), word(format!("{:?}", b.roof.material)), b.storeys)
+        }).collect();
+        std::fs::write(out, format!("[{}]", rows.join(",")))?;
+        return Ok(());
+    }
     if args.first().is_some_and(|a| a == "cover") {
         let usage = "usage: mapgen cover AREA.json OUT.bin";
         let [path, out] = &args[1..] else { return Err(usage.into()) };

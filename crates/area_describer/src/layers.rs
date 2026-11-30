@@ -2,7 +2,7 @@ use crate::build::Projection;
 use crate::found::{clip_path, clip_ring, BuildingFact, Found, StreetFact};
 use crate::json::{self, Json};
 use crate::{net, observations};
-use area::{Barrier, BarrierKind, BarrierMaterial, Feature, FeatureKind, Fixture, FixtureKind, Ground, GroundKind, Kerb, StreetSurface, Tree, Vec2, Watercourse, WatercourseKind};
+use area::{Barrier, BarrierKind, BarrierMaterial, Feature, FeatureKind, Fixture, FixtureKind, GarageRecord, Ground, GroundKind, Kerb, StreetSurface, Tree, Vec2, Watercourse, WatercourseKind};
 use std::path::Path;
 
 pub type Bbox = (f64, f64, f64, f64);
@@ -13,6 +13,7 @@ pub enum Endpoint {
     Ogc { url: &'static str },
     Wfs { url: &'static str, types: &'static str, format: &'static str },
     GeoJson { template: &'static str },
+    Joined { parcels: &'static Endpoint, key: &'static str, table: &'static str, column: &'static str, extra: &'static str },
 }
 
 impl Endpoint {
@@ -36,6 +37,7 @@ impl Endpoint {
             Endpoint::Wfs { url, types, format } => format!(
                 "{url}?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES={types}&OUTPUTFORMAT={format}&SRSNAME=EPSG:4326&BBOX={s:.6},{w:.6},{n:.6},{e:.6},urn:ogc:def:crs:EPSG::4326&COUNT=1000&STARTINDEX={offset}"
             ),
+            Endpoint::Joined { parcels, .. } => parcels.url((s, w, n, e), offset),
             Endpoint::GeoJson { template } => ["{s}", "{w}", "{n}", "{e}"].iter().zip([s, w, n, e]).fold(template.to_string(), |t, (k, v)| t.replace(k, &format!("{v:.6}"))),
         }
     }
@@ -69,7 +71,42 @@ fn next_link(j: &Json) -> Option<String> {
     link.get("href")?.as_str().map(str::to_string)
 }
 
+const JOIN_KEYS: usize = 60;
+
+fn join(name: &str, parcels: &Endpoint, key: &str, (table, column, extra): (&str, &str, &str), bbox: Bbox, cache_dir: &Path) -> Result<Json, String> {
+    let mut j = fetch(&format!("{name}_parcels"), parcels, bbox, cache_dir)?;
+    let Json::Obj(top) = &mut j else { return Err(format!("{name}: not an object")) };
+    let Some((_, Json::Arr(features))) = top.iter_mut().find(|(k, _)| k == "features") else { return Err(format!("{name}: no features")) };
+    let of = |f: &Json| f.get("properties").and_then(|p| p.get(key)).and_then(Json::as_str).map(str::to_string);
+    let keys: Vec<String> = features.iter().filter_map(of).collect();
+    let mut rows: std::collections::BTreeMap<String, Json> = Default::default();
+    for (n, batch) in keys.chunks(JOIN_KEYS).enumerate() {
+        let list = batch.iter().map(|k| format!("'{}'", k.replace('\'', ""))).collect::<Vec<_>>().join(",");
+        let test = net::enc(&format!("{column} in ({list}){extra}"));
+        let arcgis = table.ends_with("/query");
+        let url = if arcgis { format!("{table}?where={test}&outFields=*&returnGeometry=false&f=json") } else { format!("{table}?$limit=5000&$where={test}") };
+        let (s, w, north, e) = bbox;
+        let body = net::cached(&cache_dir.join(format!("{name}_{s:.5}_{w:.5}_{north:.5}_{e:.5}_{n}.json")), || net::get_retry(&url, 90, 2))?;
+        let answer = json::parse(&String::from_utf8_lossy(&body))?;
+        let found = if arcgis { answer.get("features").and_then(Json::as_arr) } else { answer.as_arr() };
+        for row in found.ok_or_else(|| format!("{name}: no rows"))? {
+            let row = row.get("attributes").unwrap_or(row);
+            if let Some(k) = row.get(column).and_then(Json::as_str) { rows.insert(k.to_string(), row.clone()); }
+        }
+    }
+    for f in features.iter_mut() {
+        let Some(Json::Obj(row)) = of(f).and_then(|k| rows.get(&k).cloned()) else { continue };
+        if let Json::Obj(f) = f {
+            if let Some((_, Json::Obj(props))) = f.iter_mut().find(|(k, _)| k == "properties") { props.extend(row); }
+        }
+    }
+    Ok(j)
+}
+
 pub fn fetch(name: &str, endpoint: &Endpoint, bbox: Bbox, cache_dir: &Path) -> Result<Json, String> {
+    if let Endpoint::Joined { parcels, key, table, column, extra } = endpoint {
+        return join(name, parcels, key, (table, column, extra), bbox, cache_dir);
+    }
     let (s, w, n, e) = bbox;
     let path = cache_dir.join(format!("{name}_{s:.5}_{w:.5}_{n:.5}_{e:.5}.json"));
     let bytes = net::cached(&path, || {
@@ -233,6 +270,10 @@ fn san_francisco(lat: f64, lon: f64) -> bool { within(lat, lon, (37.70, -122.52,
 fn chicago(lat: f64, lon: f64) -> bool { within(lat, lon, (41.64, -87.95, 42.03, -87.52)) }
 fn fresno(lat: f64, lon: f64) -> bool { within(lat, lon, (36.65, -119.95, 36.92, -119.64)) }
 fn bordeaux(lat: f64, lon: f64) -> bool { within(lat, lon, (44.70, -0.80, 45.00, -0.40)) }
+fn new_jersey(lat: f64, lon: f64) -> bool { within(lat, lon, (38.92, -75.57, 41.36, -73.89)) }
+fn philadelphia(lat: f64, lon: f64) -> bool { within(lat, lon, (39.86, -75.29, 40.14, -74.95)) }
+fn cook(lat: f64, lon: f64) -> bool { within(lat, lon, (41.46, -88.27, 42.16, -87.52)) }
+fn fairfax(lat: f64, lon: f64) -> bool { within(lat, lon, (38.60, -77.54, 39.06, -77.04)) }
 fn rotterdam(lat: f64, lon: f64) -> bool { within(lat, lon, (51.85, 4.35, 52.00, 4.62)) }
 fn dresden(lat: f64, lon: f64) -> bool { within(lat, lon, (50.97, 13.57, 51.18, 13.97)) }
 
@@ -266,6 +307,30 @@ macro_rules! sf {
 const BGT: &str = "Basisregistratie Grootschalige Topografie via PDOK (CC0)";
 
 pub const LAYERS: &[Layer] = &[
+    layer("nj_modiv", "New Jersey MOD-IV building records (NJOGIS)", new_jersey, Endpoint::ArcGis { url: "https://services2.arcgis.com/XVOqAjTOJ5P6ngMu/arcgis/rest/services/Parcels_Composite_NJ_WM/FeatureServer/0", filter: "1=1", fields: "BLDG_DESC,YR_CONSTR" }, |i, o| {
+        let (storeys, wall, garage) = modiv(i.str("BLDG_DESC"));
+        o.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), storeys, wall, garage, year: i.year("YR_CONSTR"), ..Default::default() }));
+    }),
+    layer("pa_phila", "Philadelphia building records (PWD)", philadelphia, Endpoint::ArcGis { url: "https://services.arcgis.com/fLeGjb7u4uXqeF9q/arcgis/rest/services/PWD_PARCELS/FeatureServer/0", filter: "1=1", fields: "bldg_desc" }, |i, o| {
+        let d = i.str("bldg_desc");
+        let storeys = d.find(" STY").or_else(|| d.find("STY")).and_then(|k| d[..k].chars().next_back()).and_then(|c| c.to_digit(10)).map(|n| n as f32);
+        o.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), storeys, wall: siding(d), garage: d.contains("GAR").then_some(GarageRecord { cars: 1, attached: None }), ..Default::default() }));
+    }),
+    layer("cook_assessor", "Cook County Assessor improvement characteristics", cook, Endpoint::Joined {
+        parcels: &Endpoint::Soda { url: "https://datacatalog.cookcountyil.gov/resource/2yvh-uwrw", geometry: "the_geom", filter: "" },
+        key: "name", table: "https://datacatalog.cookcountyil.gov/resource/x54s-btds.json", column: "pin", extra: " AND year='2025'",
+    }, |i, o| {
+        let cars = i.str("char_gar1_size").split('.').next().and_then(|v| v.trim().split(' ').next()?.parse().ok()).filter(|n| *n > 0);
+        let garage = cars.map(|cars| GarageRecord { cars, attached: match i.str("char_gar1_att") { "Yes" => Some(true), "No" => Some(false), _ => None } });
+        o.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), storeys: floors(i.str("char_type_resd")), year: i.year("char_yrblt"), wall: siding(i.str("char_ext_wall")), roof: covering(i.str("char_roof_cnst")), garage, ..Default::default() }));
+    }),
+    layer("fairfax_dwellings", "Fairfax County real estate dwelling data", fairfax, Endpoint::Joined {
+        parcels: &Endpoint::ArcGis { url: "https://vginmaps.vdem.virginia.gov/arcgis/rest/services/VA_Base_Layers/VA_Parcels/FeatureServer/0", filter: "LOCALITY='Fairfax County'", fields: "PTM_ID" },
+        key: "PTM_ID", table: "https://services1.arcgis.com/ioennV6PpG5Xodq0/arcgis/rest/services/Tax_Administration_Real_Estate_Dwelling_Data/FeatureServer/0/query", column: "PARID", extra: "",
+    }, |i, o| {
+        let garage = i.num("BSMTCAR").filter(|n| *n >= 1.0).map(|n| GarageRecord { cars: n as u8, attached: Some(true) });
+        o.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), storeys: floors(i.str("STYLE_DESC")), year: i.year("YRBLT"), wall: siding(i.str("EXTWALL_DESC")), roof: covering(i.str("USER13_DESC")), garage, ..Default::default() }));
+    }),
     bgt!("wegdeel", bgt_road),
     bgt!("ondersteunendwegdeel", bgt_roadside),
     bgt!("begroeidterreindeel", bgt_planted),
@@ -625,6 +690,39 @@ fn sf_sign(i: &Item, o: &mut Found) {
     }
 }
 
+fn siding(text: &str) -> Option<area::Wall> {
+    use area::Wall::*;
+    let t = text.to_ascii_lowercase();
+    [("vinyl", Wood), ("alum", Wood), ("wood", Wood), ("frame", Wood), ("cedar", Wood), ("shingle", Wood), ("hardi", Wood), ("fiber", Wood), ("asbestos", Wood), ("siding", Wood), ("stucco", Plaster), ("eifs", Plaster), ("dryvit", Plaster), ("brick", Brick), ("masonry", Brick), ("stone", Stone), ("concrete", Concrete), ("metal", Metal)]
+        .into_iter().filter_map(|(k, w)| t.find(k).map(|at| (at, w))).min_by_key(|f| f.0).map(|f| f.1)
+}
+
+fn covering(text: &str) -> Option<area::RoofMaterial> {
+    use area::RoofMaterial::*;
+    let t = text.to_ascii_lowercase();
+    [("tile", ClayTile), ("slate", Slate), ("shake", Wood), ("metal", Metal), ("tin", Metal), ("tar", Bitumen), ("built", Bitumen), ("membrane", Bitumen), ("shingle", Shingle), ("asphalt", Shingle)].into_iter().find(|(k, _)| t.contains(k)).map(|f| f.1)
+}
+
+fn floors(text: &str) -> Option<f32> {
+    let n: f32 = text.split(' ').next()?.parse().ok()?;
+    Some(n + if text.contains("1/2") || text.contains(".5") && n.fract() == 0.0 { 0.5 } else { 0.0 })
+}
+
+fn modiv(text: &str) -> (Option<f32>, Option<area::Wall>, Option<GarageRecord>) {
+    use area::Wall::*;
+    let t: String = text.to_ascii_uppercase().chars().filter(|c| !c.is_whitespace()).collect();
+    let end = t.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(t.len());
+    let storeys = t[..end].parse::<f32>().ok().filter(|n| (1.0..=60.0).contains(n) && t[end..].starts_with('S'));
+    let rest = if storeys.is_some() { &t[end + 1..] } else { "" };
+    let wall = [("AL", Wood), ("CB", Concrete), ("RC", Concrete), ("ST", Stone), ("B", Brick), ("F", Wood), ("M", Metal), ("S", Plaster), ("W", Wood)].into_iter().find(|(k, _)| rest.starts_with(k)).map(|f| f.1);
+    let garage = [("AG", true), ("BG", true), ("DG", false)].into_iter().find_map(|(k, attached)| {
+        let at = t.find(k)?;
+        let cars = t[..at].chars().next_back()?.to_digit(10).filter(|n| (1..=6).contains(n))? as u8;
+        Some(GarageRecord { cars, attached: Some(attached) })
+    });
+    (storeys, wall, garage)
+}
+
 fn nsi(i: &Item, o: &mut Found) {
     if i.str("source") != "P" {
         return;
@@ -654,6 +752,19 @@ mod tests {
     use super::*;
 
     const PROJ: (f64, f64, f64) = (51.9632, 4.4914, 400.0);
+
+    #[test]
+    fn assessor_codes_read() {
+        let g = |cars, attached| Some(GarageRecord { cars, attached: Some(attached) });
+        assert_eq!(modiv("2S F L 2AG"), (Some(2.0), Some(area::Wall::Wood), g(2, true)));
+        assert_eq!(modiv("1.5SB1DG"), (Some(1.5), Some(area::Wall::Brick), g(1, false)));
+        assert_eq!(modiv(""), (None, None, None));
+        assert_eq!(siding("Vinyl w/brick Trim"), Some(area::Wall::Wood));
+        assert_eq!(siding("Masonry"), Some(area::Wall::Brick));
+        assert_eq!(covering("Shingle + Asphalt"), Some(area::RoofMaterial::Shingle));
+        assert_eq!(floors("1 1/2 Story"), Some(1.5));
+        assert_eq!(floors("Split Foyer"), None);
+    }
 
     fn read_text(read: fn(&Item, &mut Found), features: &str) -> Found {
         let proj = Projection::with_size(PROJ.0, PROJ.1, PROJ.2);

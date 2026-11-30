@@ -50,6 +50,7 @@ pub struct BuildingFact {
     pub frame: Option<area::Frame>,
     pub basement: Option<bool>,
     pub solar: Option<bool>,
+    pub garage: Option<area::GarageRecord>,
     pub purpose: Option<String>,
     pub part: Option<area::BuildingPart>,
 }

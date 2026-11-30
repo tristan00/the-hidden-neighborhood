@@ -184,7 +184,7 @@ pub fn main() {
             let nir: Vec<u8> = (0..n * n).map(|i| px(3, i)).collect();
             let aerial = crate::aerial::Aerial { w: n, h: n, size: sq, rgb, nir, date: String::new(), items: String::new() };
             let photo = aerial.rgb.iter().any(|v| *v > 0);
-            let src = crate::Sources { overpass: &text, parcels: None, aerial: photo.then_some(&aerial), lidar: None, fine: None, places: None, buildings: Some(&rings), street_points: None, fr_buildings: None, ch: None, de: None, lod2: None, british_buildings: None, curbs: None, sidewalks: None };
+            let src = crate::Sources { overpass: &text, parcels: None, aerial: photo.then_some(&aerial), lidar: None, fine: None, places: None, buildings: Some(&rings), fr_buildings: None, ch: None, de: None, lod2: None, british_buildings: None, layers: &[], cover: None, canopy: None };
             let t = std::time::Instant::now();
             let area = crate::describe_from(la, lo, sq, &src).unwrap();
             eprintln!("{:.1} s; {} properties, {} with a home, {} surveyed, {} buildings outside lots, known lot lines {}", t.elapsed().as_secs_f32(), area.properties.len(), area.properties.iter().filter(|p| p.lot.residential).count(), area.properties.iter().filter(|p| p.lot.surveyed).count(), area.buildings.len(), area.known.lot_lines);
@@ -275,7 +275,7 @@ pub fn main() {
                     let registered = crate::detect::register(&aerial, &m).0;
                     let (gn, planes) = crate::planes::input(&m, Some(&registered), Some(&ndsm));
                     let ground = crate::ground::classify(gn, &planes);
-                    let d = crate::detect::detect(&aerial, &m, ground.as_ref());
+                    let d = crate::detect::detect(&aerial, &m, ground.as_ref(), None);
                     for y in 0..n {
                         for x in 0..n {
                             let p = Vec2::new((x as f32 + 0.5) * 0.5, sq as f32 - (y as f32 + 0.5) * 0.5);

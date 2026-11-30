@@ -233,7 +233,8 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
     }
     let photo = src.aerial.filter(|a| (a.size - size).abs() < 0.5);
     let ndsm = src.lidar.map(|c| models::Ndsm::of(c, &m));
-    let registered = photo.map(|a| detect::register(a, &m).0);
+    let sharp = src.fine.filter(|f| (f.size - size).abs() < 0.5);
+    let registered = sharp.or(photo).map(|a| detect::register(a, &m).0);
     let (n, planes) = planes::input(&m, registered.as_ref(), ndsm.as_ref());
     lot_net::fill_lots(&mut m, n, &planes);
     let ground = photo.and_then(|_| ground::classify(n, &planes));
@@ -335,7 +336,7 @@ fn attribution(src: &Sources, lat: f64, lon: f64) -> String {
         a.push_str(&format!("; {}", c.title));
     }
     if let Some(f) = src.fine {
-        a.push_str(&format!("; yard details from MassGIS 15 cm imagery {} (courtesy of MassGIS)", f.date));
+        a.push_str(&format!("; yard details from {} ({})", f.items, f.date));
     }
     if let Some(c) = src.lidar {
         a.push_str(&format!("; elevation observations from {}", c.attribution()));

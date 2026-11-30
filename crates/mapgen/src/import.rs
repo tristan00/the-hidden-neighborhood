@@ -240,6 +240,7 @@ fn building(b: &area::Building) -> Building {
         units: b.units.unwrap_or(0),
         frame: b.frame,
         solar: b.solar == Some(true),
+        garage: b.garage,
     };
     if let Some(ridge) = b.ridge_m.filter(|z| b.eaves_m.is_none() && z.is_finite() && *z > 0.0) {
         let rise = sim::map::pitched_roof(&out).map_or(0.0, |r| r.ridge - out.height).min(ridge * 0.4);
