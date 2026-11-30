@@ -456,6 +456,18 @@ fn safe(name: &str) -> String {
 
 type ResourceRead = (Vec<Point>, (f64, f64), u64, usize);
 
+fn utm_zone(epsg: Option<u32>) -> Option<u32> {
+    match epsg {
+        None | Some(3857) => Some(0),
+        Some(e @ 26901..=26923) => Some(e - 26900),
+        Some(e @ 6330..=6348) => Some(e - 6329),
+        Some(e @ 3708..=3726) => Some(e - 3707),
+        Some(e @ 3740..=3749) => Some(e - 3730),
+        Some(e @ 32601..=32660) => Some(e - 32600),
+        _ => None,
+    }
+}
+
 fn read_resource(res: &Resource, bbox: (f64, f64, f64, f64), proj: &Projection, raw: &Path) -> Result<ResourceRead, String> {
     let dir = raw.join(safe(&res.name));
     let base = res.url.trim_end_matches("ept.json").to_string();
@@ -464,15 +476,18 @@ fn read_resource(res: &Resource, bbox: (f64, f64, f64, f64), proj: &Projection, 
         net::cached(&p, || net::get_retry(&format!("{base}{rel}"), 300, 4))
     };
     let info = parse_ept(&String::from_utf8_lossy(&get("ept.json")?))?;
-    if info.srs_epsg.is_some_and(|e| e != 3857) {
-        return Err(format!("{}: SRS EPSG:{} (only 3857 is handled)", res.name, info.srs_epsg.unwrap()));
-    }
+    let Some(zone) = utm_zone(info.srs_epsg) else {
+        return Err(format!("{}: SRS EPSG:{:?} is not handled", res.name, info.srs_epsg));
+    };
+    let plan = |lat: f64, lon: f64| if zone == 0 { latlon_to_merc(lat, lon) } else { crate::de::utm(lat, lon, zone) };
+    let affine = crate::ign_lidar::Affine::with(proj, plan);
     if !info.data_type.is_empty() && info.data_type != "laszip" && info.data_type != "laz" {
         return Err(format!("{}: EPT data type {} (only laszip is handled)", res.name, info.data_type));
     }
     let (s, w, n, e) = buffered(bbox, BUFFER_M);
-    let (x0, y0) = latlon_to_merc(s, w);
-    let (x1, y1) = latlon_to_merc(n, e);
+    let corners = [(s, w), (s, e), (n, w), (n, e)].map(|(a, b)| plan(a, b));
+    let (x0, y0) = corners.iter().fold((f64::MAX, f64::MAX), |a, c| (a.0.min(c.0), a.1.min(c.1)));
+    let (x1, y1) = corners.iter().fold((f64::MIN, f64::MIN), |a, c| (a.0.max(c.0), a.1.max(c.1)));
     let q = (x0, y0, x1, y1);
     if !touches_xy(&info.bounds_conforming, q) {
         return Ok((Vec::new(), (0.0, 0.0), 0, 0));
@@ -492,11 +507,15 @@ fn read_resource(res: &Resource, bbox: (f64, f64, f64, f64), proj: &Projection, 
             if !(r.x >= x0 && r.x <= x1 && r.y >= y0 && r.y <= y1) {
                 continue;
             }
-            let (lat, lon) = merc_to_latlon(r.x, r.y);
-            if lat < bs || lat > bn || lon < bw || lon > be {
-                continue;
-            }
-            let (mx, my) = proj.project((lat, lon));
+            let (mx, my) = if zone == 0 {
+                let (lat, lon) = merc_to_latlon(r.x, r.y);
+                if lat < bs || lat > bn || lon < bw || lon > be {
+                    continue;
+                }
+                proj.project((lat, lon))
+            } else {
+                affine.to_map(r.x, r.y)
+            };
             if r.gps != 0.0 {
                 gps_all.push(r.gps);
             }
@@ -550,7 +569,9 @@ pub fn fetch_full(bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &Pat
     let t0 = std::time::Instant::now();
     let raw = raw_dir(cache_dir);
     let index = net::cached(&raw.join("resources.geojson"), || net::get_retry(INDEX_URL, 300, 3))?;
-    let cands = parse_index(&String::from_utf8_lossy(&index), bbox)?;
+    let mut cands = parse_index(&String::from_utf8_lossy(&index), bbox)?;
+    cands.extend(parse_index(include_str!("../models/noaa_lidar.json"), bbox)?);
+    cands.sort_by_key(|c| std::cmp::Reverse(c.year));
     if cands.is_empty() {
         return Err(format!("no USGS 3DEP LiDAR work unit in the index touches {bbox:?}"));
     }

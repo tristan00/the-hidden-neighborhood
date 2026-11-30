@@ -47,7 +47,7 @@ impl Affine {
     fn new(proj: &Projection) -> Affine {
         Affine::with(proj, crate::crs::lambert93)
     }
-    pub(crate) fn with(proj: &Projection, grid: fn(f64, f64) -> (f64, f64)) -> Affine {
+    pub(crate) fn with(proj: &Projection, grid: impl Fn(f64, f64) -> (f64, f64)) -> Affine {
         let l = |x: f64, y: f64| {
             let (lat, lon) = proj.unproject(x, y);
             grid(lat, lon)

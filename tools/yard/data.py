@@ -2,6 +2,7 @@ import io
 import json
 import math
 import pickle
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -173,6 +174,20 @@ def naip(s):
     return f"mean {x[..., :3].mean():.0f} nir {x[..., 3].mean():.0f} moved {dx / 2:.1f},{dy / 2:.1f} m, strength {sure:.2f}"
 
 
+def lidar(s):
+    f = s.dir / "hag.npy"
+    if f.exists():
+        return "have"
+    out = s.dir / "height.bin"
+    done = subprocess.run([str(Path(__file__).resolve().parents[2] / "target/release/area_describer.exe"), "heights", str(s.lat), str(s.lon), str(SIZE), str(out)], capture_output=True, text=True)
+    if not out.exists():
+        return f"none {done.stderr[-80:]}"
+    h = np.fromfile(out, np.float32).reshape(SIZE * 2, SIZE * 2)
+    out.unlink()
+    np.save(f, np.nan_to_num(h).reshape(SIZE // 2, 4, SIZE // 2, 4).max((1, 3)).astype(np.float16))
+    return f"{(h > 2).mean():.0%} above 2 m"
+
+
 def features(url, fields, s, where="1=1"):
     out, off = [], 0
     so, w, no, e = s.bbox()
@@ -227,7 +242,7 @@ def labels(s):
     return {k: len(z[k]) for k in todo if k in z} | ({"FAILED": failed} if failed else {})
 
 
-STEPS = {"labels": labels, "photo": photo, "naip": naip, "elev": lots_fetch.fetch_elev, "buildings": lots_fetch.fetch_buildings, "vectors": lots_fetch.fetch_vectors}
+STEPS = {"labels": labels, "photo": photo, "naip": naip, "lidar": lidar, "elev": lots_fetch.fetch_elev, "buildings": lots_fetch.fetch_buildings, "vectors": lots_fetch.fetch_vectors}
 
 
 def main():

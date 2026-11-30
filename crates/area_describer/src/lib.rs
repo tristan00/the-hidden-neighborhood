@@ -393,6 +393,13 @@ pub fn areas_dir() -> PathBuf {
     data_dir().join("areas")
 }
 
+pub fn heights(lat: f64, lon: f64, size: f64, cache_dir: &Path, cell: f64) -> Result<Vec<f32>, String> {
+    let proj = build::Projection::with_size(lat, lon, size);
+    let nd = models::Ndsm::of(&lidar::fetch_cached(proj.bbox(), &proj, cache_dir)?, &Scene::default());
+    let n = (size / cell).round() as usize;
+    Ok((0..n * n).map(|i| nd.at(((i % n) as f64 * cell + cell * 0.5) as f32, (size - (i / n) as f64 * cell - cell * 0.5) as f32)).collect())
+}
+
 pub fn square_bbox(lat: f64, lon: f64, size: f64) -> (f64, f64, f64, f64) {
     build::Projection::with_size(lat, lon, size).bbox()
 }

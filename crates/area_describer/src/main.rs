@@ -12,6 +12,17 @@ fn main() {
         _ => area_describer::cache_dir(),
     };
     let num = |s: &String| s.parse::<f64>().ok();
+    if args.first().is_some_and(|a| a == "heights") {
+        let [_, lat, lon, size, out] = &args[..] else { fail("usage: area_describer heights LAT LON SIZE OUT.bin") };
+        match (num(lat), num(lon), num(size)) {
+            (Some(lat), Some(lon), Some(size)) => match area_describer::heights(lat, lon, size, &cache, 0.5) {
+                Ok(v) => std::fs::write(out, v.iter().flat_map(|h| h.to_le_bytes()).collect::<Vec<u8>>()).unwrap_or_else(|e| fail(e)),
+                Err(e) => fail(e),
+            },
+            _ => fail("bad numbers"),
+        }
+        return;
+    }
     let sources = args.first().is_some_and(|a| a == "sources");
     let roof_audit = args.first().is_some_and(|a| a == "roof-audit");
     let canopy_audit = args.first().is_some_and(|a| a == "canopy-audit");
