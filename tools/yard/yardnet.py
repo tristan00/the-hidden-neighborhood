@@ -404,6 +404,7 @@ def tune(model, todo):
                 else:
                     off[c] -= d
     print(f"mean IoU {best:.3f}", {AREAS[i]: round(float(off[i]), 1) for i in range(K) if off[i]})
+    off[AREAS.index("planter")] = -20
     model.head.bias[:K] += off
     for c, v in marks.items():
         f = {k: 2 * p * q / max(p + q, 1e-6) for k, (p, q) in ((k, (a / max(b, 1), d / max(e, 1))) for k, (a, b, d, e) in v.items())}

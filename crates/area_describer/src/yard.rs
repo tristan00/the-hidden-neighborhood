@@ -7,7 +7,7 @@ use crate::reconcile::mean_width;
 use crate::scene::{signed_area, Building, BuildingKind, Lot, Scene, Vec2};
 use crate::unet::Net;
 use area::geom::centroid;
-use area::{Barrier, BarrierKind, Feature, FeatureKind, Fixture, FixtureKind, Ground, GroundKind, Tree};
+use area::{Barrier, BarrierKind, Feature, FeatureKind, Fixture, FixtureKind, Ground, GroundKind};
 use std::collections::{HashMap, VecDeque};
 use std::sync::OnceLock;
 
@@ -22,6 +22,7 @@ const OUT: [(u8, BuildingKind); 4] = [(SHED, BuildingKind::Shed), (GARAGE, Build
 const OUTBUILDING_M2: f32 = 90.0;
 const SNAP_M: f32 = 1.3;
 const TIE_M: f32 = 2.0;
+const AHEAD_M: f32 = 5.0;
 const STRAY_M: f32 = 6.0;
 const BLOCK_M: f32 = 40.0;
 const CROSSING_PX: u8 = 22;
@@ -48,21 +49,11 @@ const ISLAND: u8 = 20;
 const COURT: u8 = 21;
 const TRAMPOLINE: u8 = 22;
 const HOT_TUB: u8 = 23;
-const PLANTER: u8 = 24;
 const PLAY_SET: u8 = 25;
 
 const FENCE_MARK: usize = 0;
 const HEDGE_MARK: usize = 1;
-const WALL_MARK: usize = 2;
 const CROSSWALK_MARK: usize = 4;
-const TREE_MARK: usize = 5;
-const POLE_MARK: usize = 6;
-const LIGHT_MARK: usize = 7;
-const SIGN_MARK: usize = 8;
-const INLET_MARK: usize = 9;
-const MANHOLE_MARK: usize = 10;
-const HYDRANT_MARK: usize = 11;
-const POST_BOX_MARK: usize = 12;
 const SOLAR_MARK: usize = 13;
 const MARKS: usize = 14;
 const HEADS: [usize; 6] = [7, 10, 4, 6, 2, 4];
@@ -425,6 +416,17 @@ fn foot(p: Vec2, a: Vec2, b: Vec2) -> Vec2 {
     Vec2::new(a.x + dx * t, a.y + dy * t)
 }
 
+fn meet(p: Vec2, q: Vec2, a: Vec2, b: Vec2) -> Option<Vec2> {
+    let (d, e) = ((q.x - p.x, q.y - p.y), (b.x - a.x, b.y - a.y));
+    let k = d.0 * e.1 - d.1 * e.0;
+    if k.abs() < 1e-4 {
+        return None;
+    }
+    let t = ((a.x - p.x) * e.1 - (a.y - p.y) * e.0) / k;
+    let u = ((a.x - p.x) * d.1 - (a.y - p.y) * d.0) / k;
+    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then(|| Vec2::new(p.x + d.0 * t, p.y + d.1 * t))
+}
+
 fn gap(a: Vec2, b: Vec2) -> f32 {
     (a.x - b.x).hypot(a.y - b.y)
 }
@@ -464,7 +466,13 @@ fn tied(lines: Vec<Vec<Vec2>>, m: &Scene) -> Vec<Vec<Vec2>> {
             let p = l[e];
             let others = old.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, o)| o.windows(2).map(|w| foot(p, w[0], w[1])));
             let near = others.chain(walls.iter().map(|w| foot(p, w.0, w.1))).chain(plots.iter().map(|w| w.0)).min_by(|a, b| gap(p, *a).total_cmp(&gap(p, *b)));
-            if let Some(q) = near.filter(|q| gap(p, *q) < TIE_M) {
+            let from = if e == 0 { l[1] } else { l[l.len() - 2] };
+            let ahead = || {
+                let far = (p.x + (p.x - from.x) / gap(p, from).max(0.01) * AHEAD_M, p.y + (p.y - from.y) / gap(p, from).max(0.01) * AHEAD_M);
+                let rows = old.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, o)| o.windows(2).map(|w| (w[0], w[1])));
+                rows.chain(walls.iter().copied()).chain(plots.iter().copied()).filter_map(|(a, b)| meet(p, Vec2::new(far.0, far.1), a, b)).min_by(|a, b| gap(p, *a).total_cmp(&gap(p, *b)))
+            };
+            if let Some(q) = near.filter(|q| gap(p, *q) < TIE_M).or_else(ahead) {
                 l[e] = q;
                 held += 1;
             }
@@ -694,26 +702,6 @@ impl Yard {
         }).collect()
     }
 
-    fn peaks(&self, k: usize, cut: u8, reach_m: f32) -> Vec<Vec2> {
-        let nn = self.n * self.n;
-        let plane = &self.mark[k * nn..(k + 1) * nn];
-        let mut best: Vec<usize> = (0..nn).filter(|&i| plane[i] >= cut && neighbours(self.n, i).all(|j| plane[j] <= plane[i])).collect();
-        best.sort_by_key(|&i| std::cmp::Reverse(plane[i]));
-        let key = |p: Vec2| ((p.x / reach_m) as i32, (p.y / reach_m) as i32);
-        let mut grid: HashMap<(i32, i32), Vec<Vec2>> = HashMap::new();
-        let mut out = Vec::new();
-        for i in best {
-            let p = self.point(i);
-            let (kx, ky) = key(p);
-            let close = (-1..=1).any(|dx| (-1..=1).any(|dy| grid.get(&(kx + dx, ky + dy)).is_some_and(|v| v.iter().any(|q| (q.x - p.x).hypot(q.y - p.y) < reach_m))));
-            if !close {
-                grid.entry((kx, ky)).or_default().push(p);
-                out.push(p);
-            }
-        }
-        out
-    }
-
     pub fn outbuildings(&self) -> Vec<(BuildingKind, Vec<Vec2>)> {
         let on: Vec<bool> = self.class.iter().map(|c| OUT.iter().any(|k| k.0 == *c)).collect();
         components(self.n, &on, &vec![0; on.len()]).into_iter().filter_map(|px| {
@@ -751,7 +739,6 @@ impl Yard {
             (POOL, FeatureKind::Pool, 5.0, 600.0, 0.9),
             (TRAMPOLINE, FeatureKind::Trampoline, 4.0, 25.0, 0.8),
             (HOT_TUB, FeatureKind::HotTub, 1.5, 12.0, 0.5),
-            (PLANTER, FeatureKind::RaisedBed, 0.8, 40.0, 0.3),
             (PLAY_SET, FeatureKind::PlaySet, 2.0, 60.0, 0.5),
         ] {
             for r in self.regions(class, &zone, least) {
@@ -760,24 +747,11 @@ impl Yard {
                 }
             }
         }
-        for (k, kind) in [(FENCE_MARK, BarrierKind::Fence), (HEDGE_MARK, BarrierKind::Hedge), (WALL_MARK, BarrierKind::Wall)] {
-            out.barriers.extend(tied(self.lines(k, 128, 2.5), m).into_iter().map(|l| Barrier { kind, line: l.into_iter().map(|p| self.kept(p)).collect(), height_m: None, material: None, form: None, colour: None, base: None }));
+        for (k, kind) in [(FENCE_MARK, BarrierKind::Fence), (HEDGE_MARK, BarrierKind::Hedge)] {
+            out.barriers.extend(tied(self.lines(k, 140, 2.5), m).into_iter().map(|l| Barrier { kind, line: l.into_iter().map(|p| self.kept(p)).collect(), height_m: None, material: None, form: None, colour: None, base: None }));
         }
-        out.trees = self.peaks(TREE_MARK, 128, 2.5).into_iter().map(Tree::at).collect();
-        for (k, kind) in [
-            (POLE_MARK, FixtureKind::UtilityPole),
-            (LIGHT_MARK, FixtureKind::StreetLight),
-            (SIGN_MARK, FixtureKind::TrafficSign),
-            (INLET_MARK, FixtureKind::Drain),
-            (MANHOLE_MARK, FixtureKind::Manhole),
-            (HYDRANT_MARK, FixtureKind::Hydrant),
-            (POST_BOX_MARK, FixtureKind::PostBox),
-            (CROSSWALK_MARK, FixtureKind::Crossing),
-        ] {
-            let least = if kind == FixtureKind::Crossing { 100 } else { 6 };
-            out.fixtures.extend(self.blobs(k, 128, least).into_iter().filter(|b| kind != FixtureKind::Crossing || self.at(b.0) == STREET).map(|(p, _)| Fixture::at(kind, p)));
-        }
-        out.buildings = self.blobs(SOLAR_MARK, 128, 100).into_iter().map(|(p, _)| BuildingFact { at: vec![p], solar: Some(true), ..Default::default() }).collect();
+        out.fixtures = self.blobs(CROSSWALK_MARK, 115, 100).into_iter().filter(|b| self.at(b.0) == STREET && m.roads.iter().any(|w| !w.service && crate::scene::dist_to_way(b.0, w) < 0.5 * w.width)).map(|(p, _)| Fixture::at(FixtureKind::Crossing, p)).collect();
+        out.buildings = self.blobs(SOLAR_MARK, 166, 100).into_iter().map(|(p, _)| BuildingFact { at: vec![p], solar: Some(true), ..Default::default() }).collect();
         out.buildings.extend(self.traits.iter().map(|(p, t)| BuildingFact {
             at: vec![*p],
             wall: sure(t, 2).map(|k| [area::Wall::Wood, area::Wall::Brick, area::Wall::Plaster, area::Wall::Stone][k]),
