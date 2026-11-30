@@ -6,6 +6,9 @@ Goal: a described place matches reality and the generated map is a cohesive neig
 The project is exploratory: licences block nothing. Never delete data, models, checkpoints or features without the user's yes.
 Places the user tests (TEST_PLACES in pick_test_places.py, and any address the user names) are never used to build or tune.
 A source or model counts only when its values are measured in the finished map (reality.py, survival.py).
+Any score above 50% is suspect until checked (user, 2026-11-30): state it per county, beside the score of guessing the
+commonest answer, one match per object at half overlap, false finds on unlabelled ground counted, and where possible
+against a source the model never saw. tools/yard/audit.py and tools/roofs.py do this.
 
 1. **Detection from sharp aerial photos.** Serious computer vision: decks, sheds, driveways, raised beds, bushes, lawns,
    garages, patios, pools, fences, trees and so on. Scored per object on places never trained on, then carried to the map.
@@ -22,8 +25,7 @@ Each is detected only where a source labels it. `labels` names the survey used t
 |---|---|---|
 | house outline, wings | Cape Cod, Fairfax, Connecticut, King buildings | area |
 | building height, storeys | Fairfax TOP/GROUND_ELEV, records, LiDAR | number |
-| roof form: gable, gable/hip, hip, flat, gambrel, saltbox, shed, mansard | Connecticut CAMA | class |
-| dormers | Fairfax USER7_DESC | class |
+| roof surface: every face, ridge, hip, valley, wing, dormer and drop | LiDAR planes; checked against published 3D models | 3D faces |
 | house style: colonial, ranch, cape, split level, raised ranch, bungalow ... | Connecticut, MassGIS, Fairfax records | class |
 | roof cover, wall material | Connecticut, Fairfax records | class |
 | solar installation | Cape Cod | area |
