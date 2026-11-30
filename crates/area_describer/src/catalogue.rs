@@ -78,7 +78,7 @@ pub fn read(r: &Row, bbox: Bbox, proj: &Projection, cache_dir: &Path) -> Result<
             year: year.parse::<f64>().ok().filter(|y| (1700.0..=2100.0).contains(y)).map(|y| y as u16),
             wall: layers::siding(&wall),
             roof: layers::covering(&roof),
-            garage: garage(&cars),
+            garage: Some(&cars).filter(|c| !c.is_empty()).and_then(|c| garage(&format!("{c} {}", r.fields[2]))),
             ..Default::default()
         };
         out.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), ..fact.clone() }));
@@ -97,6 +97,8 @@ mod tests {
         assert_eq!(garage("Attached Garage"), Some(GarageRecord { cars: 1, attached: Some(true) }));
         assert_eq!(garage("0"), None);
         assert_eq!(garage("None"), None);
+        assert_eq!(garage("420 AttGarSF"), Some(GarageRecord { cars: 2, attached: Some(true) }));
+        assert_eq!(garage("0 AttGarSF"), None);
     }
 
     #[test]
