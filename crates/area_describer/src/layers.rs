@@ -699,14 +699,14 @@ fn sf_sign(i: &Item, o: &mut Found) {
 pub fn siding(text: &str) -> Option<area::Wall> {
     use area::Wall::*;
     let t = text.to_ascii_lowercase();
-    [("vinyl", Wood), ("alum", Wood), ("wood", Wood), ("frame", Wood), ("cedar", Wood), ("shingle", Wood), ("hardi", Wood), ("fiber", Wood), ("asbestos", Wood), ("siding", Wood), ("stucco", Plaster), ("eifs", Plaster), ("dryvit", Plaster), ("brick", Brick), ("masonry", Brick), ("stone", Stone), ("concrete", Concrete), ("metal", Metal)]
+    [("vinyl", Wood), ("alum", Wood), ("wood", Wood), ("frame", Wood), ("cedar", Wood), ("shingle", Wood), ("hardi", Wood), ("fiber", Wood), ("asbestos", Wood), ("siding", Wood), ("clap", Wood), ("shin", Wood), ("stucco", Plaster), ("eifs", Plaster), ("dryvit", Plaster), ("brick", Brick), ("masonry", Brick), ("stone", Stone), ("concrete", Concrete), ("metal", Metal)]
         .into_iter().filter_map(|(k, w)| t.find(k).map(|at| (at, w))).min_by_key(|f| f.0).map(|f| f.1)
 }
 
 pub fn covering(text: &str) -> Option<area::RoofMaterial> {
     use area::RoofMaterial::*;
     let t = text.to_ascii_lowercase();
-    [("tile", ClayTile), ("slate", Slate), ("shake", Wood), ("metal", Metal), ("tin", Metal), ("tar", Bitumen), ("built", Bitumen), ("membrane", Bitumen), ("shingle", Shingle), ("asphalt", Shingle)].into_iter().find(|(k, _)| t.contains(k)).map(|f| f.1)
+    [("tile", ClayTile), ("slate", Slate), ("shake", Wood), ("metal", Metal), ("tin", Metal), ("tar", Bitumen), ("built", Bitumen), ("membrane", Bitumen), ("wood", Wood), ("shingle", Shingle), ("asph", Shingle), ("shngl", Shingle), ("rubber", Bitumen)].into_iter().find(|(k, _)| t.contains(k)).map(|f| f.1)
 }
 
 fn floors(text: &str) -> Option<f32> {
@@ -767,6 +767,9 @@ mod tests {
         assert_eq!(modiv(""), (None, None, None));
         assert_eq!(siding("Vinyl w/brick Trim"), Some(area::Wall::Wood));
         assert_eq!(siding("Masonry"), Some(area::Wall::Brick));
+        assert_eq!(siding("Clapboards"), Some(area::Wall::Wood));
+        assert_eq!(covering("Asph/F Gls/Cmp"), Some(area::RoofMaterial::Shingle));
+        assert_eq!(covering("Wood Shingle"), Some(area::RoofMaterial::Wood));
         assert_eq!(covering("Shingle + Asphalt"), Some(area::RoofMaterial::Shingle));
         assert_eq!(floors("1 1/2 Story"), Some(1.5));
         assert_eq!(floors("Split Foyer"), None);
