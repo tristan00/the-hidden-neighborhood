@@ -132,7 +132,9 @@ pub struct Way {
     pub sidewalk_surface: Option<area::StreetSurface>,
     pub handrail: Option<bool>,
     pub steps: bool,
+    pub width_modelled: bool,
     pub walk_tagged: bool,
+    pub walk_modelled: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -147,7 +149,7 @@ pub const DEFAULT_WALK_M: f32 = 1.5;
 
 impl Way {
     pub fn new(points: Vec<Vec2>, width: f32) -> Way {
-        Way { points, width, verge_m: 0.0, walk_m: DEFAULT_WALK_M, walk_measured: false, walk_sides: WalkSides::Both, service: false, unlit: false, lit: false, unpaved: false, bridge: false, deck_elevation_m: None, foot_access: None, name: None, surface: None, oneway: None, lanes: None, center_marking: None, cycle_lane_sides: None, parking_left: None, parking_right: None, width_measured: false, class: None, speed_limit_kph: None, smoothness: None, sidewalk_surface: None, handrail: None, steps: false, walk_tagged: false }
+        Way { points, width, verge_m: 0.0, walk_m: DEFAULT_WALK_M, walk_measured: false, walk_sides: WalkSides::Both, service: false, unlit: false, lit: false, unpaved: false, bridge: false, deck_elevation_m: None, foot_access: None, name: None, surface: None, oneway: None, lanes: None, center_marking: None, cycle_lane_sides: None, parking_left: None, parking_right: None, width_measured: false, class: None, speed_limit_kph: None, smoothness: None, sidewalk_surface: None, handrail: None, steps: false, width_modelled: false, walk_tagged: false, walk_modelled: false }
     }
 }
 

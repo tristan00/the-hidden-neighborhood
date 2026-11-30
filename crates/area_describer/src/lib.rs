@@ -10,6 +10,7 @@ mod brands;
 mod build;
 mod curbs;
 mod cover;
+mod cross;
 mod crs;
 mod de;
 mod detect;
@@ -22,6 +23,7 @@ mod export;
 mod fetch;
 mod found;
 mod fr_buildings;
+mod ground;
 mod hmlr;
 pub mod gather;
 pub mod geocode;
@@ -30,7 +32,7 @@ mod imagery;
 mod json;
 mod layers;
 mod lidar;
-mod lots;
+mod lot_net;
 mod models;
 mod net;
 mod nsi;
@@ -41,6 +43,8 @@ mod osm;
 mod osmxml;
 mod overture;
 mod parcels;
+mod partition;
+mod planes;
 mod porches;
 pub mod presets;
 mod real;
@@ -57,6 +61,7 @@ mod sides;
 mod streets;
 mod streams;
 mod terrain;
+mod unet;
 mod swiss;
 pub mod tiles;
 mod us_structures;
@@ -70,6 +75,7 @@ use std::path::{Path, PathBuf};
 pub const MIN_SIZE_M: f64 = 200.0;
 pub const MAX_SIZE_M: f64 = 800.0;
 pub const DEFAULT_SIZE_M: f64 = 600.0;
+const FINE_MPP: f64 = 0.25;
 
 pub const OSM_ATTRIBUTION: &str =
     "Map data \u{a9} OpenStreetMap contributors, available under the Open Database Licence (ODbL) - openstreetmap.org/copyright";
@@ -226,10 +232,14 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
         real::join_home_halves(&mut m);
     }
     let photo = src.aerial.filter(|a| (a.size - size).abs() < 0.5);
-    lots::synth_lots(&mut m);
+    let ndsm = src.lidar.map(|c| models::Ndsm::of(c, &m));
+    let registered = photo.map(|a| detect::register(a, &m).0);
+    let (n, planes) = planes::input(&m, registered.as_ref(), ndsm.as_ref());
+    lot_net::fill_lots(&mut m, n, &planes);
+    let ground = photo.and_then(|_| ground::classify(n, &planes));
     let (classes, mut crowns) = match photo {
         Some(a) => {
-            let (c, t) = real::apply_aerial(&mut m, a, src.fine.filter(|f| (f.size - size).abs() < 0.5), build::tile_roofs_common(lat, lon), src.cover);
+            let (c, t) = real::apply_aerial(&mut m, a, src.fine.filter(|f| (f.size - size).abs() < 0.5), build::tile_roofs_common(lat, lon), ground.as_ref(), src.cover);
             (Some(c), t)
         }
         None => (None, Vec::new()),
@@ -260,9 +270,10 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
         porches::measure_porches(&mut m, g);
     }
     curbs::sections(&mut m, src.layers);
-    match (src.fine, m.photo.fine_shift_m, photo) {
-        (Some(f), Some(shift), _) => streets::measure(&mut m, f, shift),
-        (_, _, Some(a)) => {
+    match (&ground, src.fine, m.photo.fine_shift_m, photo) {
+        (Some(g), _, _, Some(a)) if a.m_per_px() <= FINE_MPP => cross::apply(&mut m, g),
+        (_, Some(f), Some(shift), _) => streets::measure(&mut m, f, shift),
+        (_, _, _, Some(a)) => {
             let shift = m.photo.shift_m;
             streets::measure(&mut m, a, shift);
         }

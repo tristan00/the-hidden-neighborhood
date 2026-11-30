@@ -72,6 +72,24 @@ Trained and scored on whole areas apart (`tools/lots/areas.txt`), home / garage 
 12 OSM-tagged test areas 0.900 / 0.799; register truth in Zeist, Winterthur, Paderborn and Balma 0.966, 0.842, 0.852, 0.970
 / 0.911, 0.770, 0.634, 0.906.
 
-Lots, street sections and yard ground come from sources and, without one, from rules (`lots::synth_lots`,
-`streets::measure`, the colour classes of `detect`). The lot rule's panoptic quality against parcel registers is 0.36 in
-Breda, 0.47 in Cesson, 0.41 in Figtree and 0.33 in Zeist: an estimated lot is a guess at the boundary.
+## Lots, ground and streets (`tools/lots`)
+
+Trained on 48 areas of 2-3 km in 10 countries (ground: 21 areas in 8), scored on whole areas that are in no training set
+and at least 8 km from one. The rule is what each model replaced, run on the same input.
+
+| | held-out areas | model | rule |
+|---|---|---|---|
+| lots: panoptic quality | 16 | **0.654** | 0.343 |
+| lots: boundary F1 at 1 m | 16 | **0.623** | 0.328 |
+| lots: homes whose lot has IoU 0.75 or more | 16 | **0.642** | 0.160 |
+| carriageway width MAE | Zeist, Breda, New York | **0.9, 1.0, 1.0 m** | 3.2, 2.8, 2.4 m (class default 1.9, 1.9, 3.2 m) |
+| sidewalk present or not | Zeist, Breda, New York | **92, 88, 100 %** | 17, 39, 2 % |
+| sidewalk width MAE | Zeist, Breda, New York | **0.9, 0.8, 0.9 m** | 0.9, 1.1, 1.6 m on the few it measures |
+| yard ground right (`detect::classes`) | Zeist, Shrewsbury, Winterthur, Balma | **79, 88**, 67, 90 % | 68, 77, **68, 92** % |
+
+Lots win in all 16 areas (0.49-0.76 against 0.02-0.59 PQ); weakest in Baltimore's 4 m rows and in Mechelen's old town. Without
+height they lose 0.006 PQ, without photo and height 0.06; photo alone, with no map, still gives 0.47. Not shipped: roof shape
+from the photo (flat or sloped 0.82 in Zeist, where always sloped is 0.90; 0.89 in Winterthur against 0.66), storeys from
+the footprint (exact share within 0.03 of always two in most areas and 0.23 below it in Washington).
+The yard scores count unclassified pixels (shadow) as wrong and bare soil as pervious; pools in Balma lose a little (water IoU
+0.64 against 0.71) because the new planes are 0.5 m instead of 0.4 m.

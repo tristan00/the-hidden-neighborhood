@@ -105,8 +105,8 @@ third-party to credit beyond the map data above and the engine.
 
 ## Training data of the describer's models
 
-The describer ships three models, `crates/area_describer/models/{roof,storeys,roles}.json`; none of the data below is
-redistributed.
+The describer ships five models, `crates/area_describer/models/{roof,storeys,roles}.json` and `{lots,ground}.w8`; none of the
+data below is redistributed.
 
 * `roof.json` (`tools/property/describer_models.py`): roof labels from LoD2, Geobasis NRW (dl-de/zero-2-0; Hiltrup) and
   swissBUILDINGS3D, swisstopo (Open Government Data; Uster); outlines from OpenStreetMap (ODbL) and the registers; heights
@@ -116,3 +116,8 @@ redistributed.
   swissSURFACE3D, swisstopo, LiDAR HD, IGN (Licence Ouverte 2.0) and 3D-Messdaten, Geobasis NRW (dl-de/zero-2-0).
 * `roles.json` (`tools/lots/roles.py`): building outlines and tags, roads and land use from Overture Maps and OpenStreetMap
   contributors (ODbL), in the training areas of `tools/lots/areas.txt`.
+* `lots.w8`, `ground.w8` (`tools/lots/net.py`, `ground_net.py`; ImageNet start): parcels from Kadaster, IGN, swisstopo cantons
+  (geodienste.ch), Geobasis NRW, Digitaal Vlaanderen, Maa- ja Ruumiamet, GUGiK, NSW and Queensland Spatial Services, Vicmap, City
+  of Toronto and US state, county and city services (Pima County, Philadelphia and Colorado among them); imagery from PDOK
+  Beeldmateriaal, IGN BD ORTHO, SWISSIMAGE, NRW DOP, Digitaal Vlaanderen, PNOA, GUGiK, NSW, Queensland and NAIP; heights from
+  AHN, IGN and USGS 3DEP; ground from BGT, Amtliche Vermessung, CoSIA, NOAA C-CAP and DC planimetrics; Overture Maps (ODbL).

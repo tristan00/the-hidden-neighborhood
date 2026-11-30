@@ -11,7 +11,11 @@ pub fn canopy(lat: f64, lon: f64, size: f64, cache: &Path) -> Result<String, Str
     let shift = crate::lidar::registration(&grid, &footprints, 3.0);
     cloud.translate(crate::scene::Vec2::new(-shift.x, -shift.y));
     let grid = crate::lidar::Grids::new(&cloud);
-    let detected = crate::detect::detect(photo, &observed.scene, gathered.cover.as_ref());
+    let ndsm = crate::models::Ndsm::of(&cloud, &observed.scene);
+    let registered = crate::detect::register(photo, &observed.scene).0;
+    let (n, planes) = crate::planes::input(&observed.scene, Some(&registered), Some(&ndsm));
+    let ground = crate::ground::classify(n, &planes);
+    let detected = crate::detect::detect(photo, &observed.scene, ground.as_ref(), gathered.cover.as_ref());
     let mut rows = Vec::new();
     for row in 0..8 {
         for col in 0..8 {

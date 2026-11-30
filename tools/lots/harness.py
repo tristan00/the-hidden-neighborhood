@@ -2,6 +2,7 @@ import os
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -35,5 +36,16 @@ def run(cmd, a, *extra):
     subprocess.run([str(EXE), cmd, str(a.dir), str(a.lat), str(a.lon), str(a.size), *map(str, extra)], check=True)
 
 
+def vec(todo, workers=8):
+    with ThreadPoolExecutor(workers) as ex:
+        list(ex.map(lambda a: run("vec", a), todo))
+
+
 if __name__ == "__main__":
-    build()
+    if sys.argv[1] == "build":
+        build()
+    else:
+        only = sys.argv[2] if len(sys.argv) > 2 else None
+        todo = [a for a in areas(None, only) if (a.dir / "osm.json").exists() and (a.dir / "overture.json").exists() and not (a.dir / "vec.bin").exists()]
+        print("vec", len(todo))
+        vec(todo)

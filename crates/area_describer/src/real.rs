@@ -139,8 +139,8 @@ pub fn register_lots(m: &mut Scene, n: usize, cloud: &crate::lidar::Cloud) -> (f
     (d.x, d.y)
 }
 
-pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_country: bool, cover: Option<&crate::cover::Cover>) -> (ClassMap, Vec<(Vec2, f32, f32)>) {
-    let mut d = detect::detect(a, m, cover);
+pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_country: bool, ground: Option<&crate::ground::Ground>, cover: Option<&crate::cover::Cover>) -> (ClassMap, Vec<(Vec2, f32, f32)>) {
+    let mut d = detect::detect(a, m, ground, cover);
     let seen: Vec<f32> = d.roof_rgb.iter().flatten().filter(|(_, sh)| *sh >= 0.3).map(|(c, _)| c[0] as f32 - c[1] as f32).collect();
     let red_cut = two_groups_cut(&seen);
     for (bi, rc) in d.roof_rgb.iter().enumerate() {
@@ -212,10 +212,10 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
         b.source = Source::Aerial;
         m.buildings.push(b);
     }
-    let sourced = cover.is_some();
+    let model = ground.is_some();
     {
         let cm = &d.classes;
-        let cell = if sourced { 1.0f32 } else { 2.0f32 };
+        let cell = if model { 1.0f32 } else { 2.0f32 };
         let size = m.width;
 
         let (w, h) = ((m.width / cell).ceil() as usize, (m.height / cell).ceil() as usize);
@@ -241,7 +241,7 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
         for b in &m.buildings {
             stamp(&b.footprint);
         }
-        if sourced {
+        if model {
             for o in m.yard_objects.iter().filter(|o| matches!(o.kind, YardKind::Driveway | YardKind::Patio | YardKind::Pool | YardKind::HotTub | YardKind::Deck)) {
                 stamp(&o.outline);
             }
@@ -275,7 +275,7 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
                             hits += (cm.px[r * cm.w + cc] == want) as usize;
                         }
                     }
-                    mask[j * w + i] = n > 0 && hits as f32 >= if sourced { 0.5 } else { 0.7 } * n as f32;
+                    mask[j * w + i] = n > 0 && hits as f32 >= if model { 0.5 } else { 0.7 } * n as f32;
                 }
             }
             let rings = mask_rects(&mask, w, h, cell, Vec2::new(0.0, 0.0), least);
@@ -294,9 +294,9 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
         let surveyed = m.lots.iter().any(|l| l.surveyed);
         let plots: Vec<&[Vec2]> = m.lots.iter().filter(|l| l.residential || !m.roads.iter().flat_map(|w| &w.points).any(|p| inside(*p, &l.outline))).map(|l| l.outline.as_slice()).collect();
         let street = |c: Vec2| surveyed && m.roads.iter().any(|w| !w.service && crate::scene::dist_to_way(c, w) <= w.width * 0.5 + 8.0) && !plots.iter().any(|l| inside(c, l));
-        let least = if sourced { 4.0 } else { 400.0 };
+        let least = if model { 4.0 } else { 400.0 };
         let walks = pieces(detect::Px::Paved, least, &|c| !street(c));
-        let paved = pieces(detect::Px::Paved, least, &|c| street(c) || !sourced && in_home_lot(m, c) || in_field(m, c));
+        let paved = pieces(detect::Px::Paved, least, &|c| street(c) || !model && in_home_lot(m, c) || in_field(m, c));
         bare.extend(walks.into_iter().map(|r| area::Ground::new(area::GroundKind::Footway, r)));
         let edging = |r: &Vec<Vec2>| crate::reconcile::mean_width(r) < 1.3 && {
             let at_wall = r.iter().filter(|p| m.buildings.iter().any(|b| crate::scene::dist_to_boundary(&b.footprint, **p) < 1.6)).count();
@@ -964,7 +964,7 @@ fn apply_models(m: &mut Scene, cloud: &crate::lidar::Cloud, g: &crate::lidar::Gr
             b.roof.source = Source::Lidar;
         }
     }
-    if let Some(sm) = models::storeys_model().filter(|_| matches!(country, models::Country::Ch | models::Country::Fr | models::Country::De)) {
+    if let Some(sm) = models::storeys_model().filter(|_| country != crate::models::Country::Other) {
         for (bi, b) in m.buildings.iter_mut().enumerate() {
             if !rule_storeys[bi] || !rows[bi][fi("h50")].is_finite() {
                 continue;

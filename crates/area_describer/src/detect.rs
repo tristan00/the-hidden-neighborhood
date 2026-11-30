@@ -1,6 +1,7 @@
 
 use crate::aerial::Aerial;
 use crate::cover::{Cover, Kind};
+use crate::ground::{self, Ground};
 use crate::scene::{Lot, Scene, Source, Vec2, YardKind, YardObject};
 
 pub const MAX_SHIFT_M: f64 = 6.0;
@@ -417,7 +418,7 @@ fn neutral(a: &Aerial, way: &[bool], nir: bool) -> [f32; 3] {
     if n < 200 || grey <= 0.0 { [1.0; 3] } else { sum.map(|v| (grey / v.max(1.0)).clamp(0.7, 1.4) as f32) }
 }
 
-fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), cover: Option<&Cover>) -> (ClassMap, Vec<f32>) {
+fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ground: Option<&Ground>, cover: Option<&Cover>) -> (ClassMap, Vec<f32>) {
     let rs = Raster { w: a.w, h: a.h, mpp: a.m_per_px(), size: a.size };
     let n = a.w * a.h;
     let (mut bmask, mut wmask, mut water) = (vec![false; n], vec![false; n], vec![false; n]);
@@ -485,6 +486,26 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), cover: Option<&Cover>) -> (
             }
         };
     }
+    if let Some(g) = ground {
+        let cell = crate::planes::MPP as f64;
+        for r in 0..a.h {
+            let j = ((r as f64 + 0.5) * rs.mpp / cell) as usize;
+            for c in 0..a.w {
+                let i = r * a.w + c;
+                if matches!(px[i], Px::Building | Px::Way | Px::Water) || (a.rgb[i * 3] as u32 + a.rgb[i * 3 + 1] as u32 + a.rgb[i * 3 + 2] as u32) < 6 {
+                    continue;
+                }
+                px[i] = match (g.cover(((c as f64 + 0.5) * rs.mpp / cell) as usize, j), px[i]) {
+                    (ground::Cover::Paved, k) if matches!(k, Px::Pool | Px::Lawn | Px::Canopy | Px::Shadow) || cover.is_some_and(|v| v.at((c as f64 + 0.5) * rs.mpp, a.size - (r as f64 + 0.5) * rs.mpp) != Kind::Paved) => k,
+                    (ground::Cover::Paved, _) => Px::Paved,
+                    (ground::Cover::Pervious, Px::Paved | Px::Unknown | Px::Pool) => Px::Lawn,
+                    (ground::Cover::Water, Px::Pool | Px::Unknown | Px::Paved | Px::Dark) => Px::Pool,
+                    (ground::Cover::Bare, Px::Paved | Px::Unknown | Px::Lawn | Px::Pool) => Px::Soil,
+                    (_, k) => k,
+                };
+            }
+        }
+    }
     let mpp = rs.mpp;
     if let Some(cover) = cover {
         let near_wall = if cover.complete { Vec::new() } else { grown(&bmask, a.w, a.h, (1.0 / mpp).round() as usize) };
@@ -504,9 +525,7 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), cover: Option<&Cover>) -> (
                     Kind::Lawn => Px::Lawn,
                     Kind::Shrub | Kind::Broadleaf | Kind::Conifer => Px::Canopy,
                 };
-            } else if cover.at(x, y) != Kind::Paved {
-                px[i] = if px[i] == Px::Paved { Px::Unknown } else { px[i] };
-            } else if !near_wall[i] && px[i] != Px::Pool {
+            } else if cover.at(x, y) == Kind::Paved && !near_wall[i] && px[i] != Px::Pool {
                 px[i] = Px::Paved;
             }
         }
@@ -816,13 +835,13 @@ pub fn warm_roof(rgb: [u8; 3]) -> bool {
     r - b >= 25 && r >= g + 8 && r > 70
 }
 
-pub fn detect(a: &Aerial, m: &Scene, cover: Option<&Cover>) -> Detections {
+pub fn detect(a: &Aerial, m: &Scene, ground: Option<&Ground>, cover: Option<&Cover>) -> Detections {
     let (reg, shift) = register(a, m);
-    let (cm, tex_src) = classes(&reg, m, shift, cover);
+    let (cm, tex_src) = classes(&reg, m, shift, ground, cover);
     let size = cm.size;
     let px_m2 = cm.mpp * cm.mpp;
     let fine = cm.mpp <= 0.45;
-    let sourced = cover.is_some();
+    let model = ground.is_some();
     let mut objects = Vec::new();
     let mut sheds = Vec::new();
     let obj = |kind: YardKind, outline: Vec<Vec2>| YardObject { kind, outline, height_m: kind.default_height_m(), source: Source::Aerial, colour: None };
@@ -847,7 +866,7 @@ pub fn detect(a: &Aerial, m: &Scene, cover: Option<&Cover>) -> Detections {
         if !residential_or_none(s.centre) || s.area > 400.0 {
             continue;
         }
-        let ol = if sourced && s.fill < 0.72 { traced(&cm, &p, size) } else { outline(&s, size) };
+        let ol = if model && s.fill < 0.72 { traced(&cm, &p, size) } else { outline(&s, size) };
         if s.rect.1 < 1.5 || (p.by_building > 0.25 && s.area < 12.0) || (p.by_building > 0.08 && s.area > 30.0 && s.fill > 0.7) {
             continue;
         }
@@ -890,7 +909,7 @@ pub fn detect(a: &Aerial, m: &Scene, cover: Option<&Cover>) -> Detections {
         let roundness = s.area / (std::f64::consts::PI * (s.rect.2 / 2.0).powi(2)).max(1e-9);
         if fine && (6.0..=24.0).contains(&s.area) && roundness >= 0.6 && s.rect.2 / s.rect.1.max(0.1) < 1.35 && !p.by_way {
             objects.push(obj(YardKind::Trampoline, circle(s.centre, r_eq as f32, size)));
-        } else if p.by_way && s.area >= 12.0 && s.area <= 300.0 && cover.is_none() {
+        } else if p.by_way && s.area >= 12.0 && s.area <= 300.0 && ground.is_none() {
             objects.push(obj(YardKind::Driveway, outline(&s, size)));
         }
     }

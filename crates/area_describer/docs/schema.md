@@ -8,7 +8,7 @@ other data, or hand-edit it before gamifying. The types are in `crates/area/src/
 
 - Every value is a fact about the place, never a guess made for play. What no source shows is `null`.
 - `known` says which surveys covered the place, and so what an empty list means:
-  - `lot_lines`: lot lines come from a parcel register (a lot with `surveyed: false` was estimated from the
+  - `lot_lines`: lot lines come from a parcel register (a lot with `surveyed: false` was modelled from the
     photo, heights, buildings and streets);
   - `yards`: an aerial photo showed the yards, so a yard with no features has none;
   - `elevation`: `raster`, `cloud` or `dense_cloud`. With a dense cloud, a lot side with no barrier has none;
@@ -69,7 +69,8 @@ other data, or hand-edit it before gamifying. The types are in `crates/area/src/
 
 **Streets.**
 - `kind`: `road`, `service` (parking aisles, private access), `alley`, `path` or `rail`.
-- `width_m`: kerb to kerb.
+- `width_m`: kerb to kerb. `width_modelled: true` when the ground model read it from the photo, `sidewalk_modelled: true`
+  for verge and sidewalk likewise; both are left out when false.
 - `verge_m` and `sidewalk_m` where a photo or the map measured them (0 = none). `sidewalk_sides` says which side
   of the line's direction has the sidewalk.
 - `deck_elevation_m`: a bridge deck's height. `bridge`: it is one.

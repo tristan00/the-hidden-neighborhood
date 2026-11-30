@@ -306,7 +306,9 @@ fn streets(m: &Scene) -> Vec<area::Street> {
             out.push(area::Street {
                 kind,
                 line: w.points.clone(),
-                width_m: w.width_measured.then_some(w.width),
+                width_m: (w.width_measured || w.width_modelled).then_some(w.width),
+                width_modelled: w.width_modelled,
+                sidewalk_modelled: w.walk_modelled,
                 verge_m: (road && w.walk_measured).then_some(w.verge_m),
                 sidewalk_m: (road && w.walk_measured).then_some(w.walk_m),
                 sidewalk_sides: match w.walk_sides {

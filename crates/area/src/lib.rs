@@ -80,6 +80,10 @@ pub struct Street {
     pub line: Vec<Vec2>,
     #[serde(default)]
     pub width_m: Option<f32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub width_modelled: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sidewalk_modelled: bool,
     pub verge_m: Option<f32>,
     pub sidewalk_m: Option<f32>,
     pub sidewalk_sides: Sides,

@@ -123,15 +123,15 @@ square's metre grid. Every item carries a `scene::Source` (`Osm`, `Parcels`, `Ae
    within 20 m; same brand within 60 m is one store (OSM's record wins); no building near, dropped. The building
    becomes a shop or restaurant unless it is flats or a school.
 6. **Lots from parcels** (`real::apply_lots`, `register_lots`, `fr_buildings::apply`, `swiss::mark_lots`,
-   `real::split_rows`, `real::join_home_halves`), then **estimated lots** (`lots::synth_lots`).
+   `real::split_rows`, `real::join_home_halves`), then **modelled lots** (`lot_net::fill_lots`).
 7. **Photo** (`real::apply_aerial`): only a photo of exactly the square (size within 0.5 m).
 8. **Elevation** (`real::apply_lidar`, `real::retype_common_outbuildings`, `porches::measure_porches`).
-9. **Streets** (`curbs::sections` from registered surfaces, `streets::measure` from the photo, then
-   `streets::from_osm_sidewalks`).
+9. **Streets** (`curbs::sections` from registered surfaces, `cross::apply` on photos of 0.25 m or finer, else `streets::measure`,
+   then `streets::from_osm_sidewalks`).
 10. **Lot sides** (`sides::lot_sides`) and the elevation kind.
 
 `curbs::apply` (registered kerbs, carriageways and footways), `reconcile::widths` (a register's carriageway width) and
-`curbs::from_cover` (a cover raster's paving) give street widths, verges and sidewalks before the photo fills the rest.
+`curbs::from_cover` (a cover raster's paving) give street widths, verges and sidewalks before the models fill the rest.
 
 ### One thing once (`reconcile.rs`)
 
@@ -192,7 +192,7 @@ city records in full). A lot with `surveyed: false` was estimated.
 
 ## Measurement methods
 
-**Photo classes and objects** (`detect.rs`). The whole photo is shifted (up to 6 m)
+**Photo classes and objects** (`detect.rs`; the ground classes from a learned model, below). The whole photo is shifted (up to 6 m)
 to put the most non-vegetation under the footprints; each roof's lean (up to 2.4 m) is masked so roof edges do not
 become paving. Pixel classes (`Px`) come from NDVI, brightness, saturation and texture: pool water, lawn, canopy,
 paving, soil/mulch/timber, dark objects, shadow; map buildings, ways and water are masked. Roofs and paving are as
@@ -205,8 +205,7 @@ beds and trampolines need 0.45 m/px or finer. Trees are crown maxima of the smoo
 near-infrared in canopy. Then `apply_aerial`: patios of 15 m2+ within 3 m of a road edge are driveways; a driveway
 that does not reach a road or alley within 1 m is a patio; nothing in orchards or fields; a mapped object wins; a
 photo tree within 2.5 m of a known one is skipped; 2 m cells 70 %+ paved off home lots, in pieces of 400 m2+, are
-paved ground (with a cover raster: 1 m cells, 50 %, 4 m2+, home lots too). A complete cover raster gives every ground
-pixel; an impervious one gives the paving, and paving it lacks is not paving. Roof colour (30 %+ of the roof seen): terracotta is clay tile; where tile is common
+paved ground. Roof colour (30 %+ of the roof seen): terracotta is clay tile; where tile is common
 (`build::tile_roofs_common`), the place's roofs are split by red minus green (two-means, groups 6+ apart) and the
 redder group is tile; green or blue seams on roofs of 80 m2+ are metal.
 
@@ -273,12 +272,14 @@ height; a hedge where the survey classes half the returns vegetation, else where
 as on it. A sparser cloud (2+ per m2) says per edge whether a third of it stands at that height. `canopy` is the share
 of pixels within 0.8 m classed canopy or shadow.
 
-**Street cross-sections** (`streets.rs`). Profiles every 4 m, out to 14 m, classify the photo as asphalt, concrete,
-vegetation or other; kerb, verge and sidewalk are where each stops. Profiles under trees, within 9 m of another road or
-over a driveway are dropped; 6 good profiles are needed, 3 a side, and the medians are kept; a width only where a side's
-spread is 0.3 m or a tenth. The 15 cm leaf-off photo is used where there is one. A tagged or registered width, a
-registered sidewalk and a tagged sidewalk side are kept. A footway parallel to a road, 1-9 m beyond its kerb on both
-sides, is its sidewalk, so the road itself then has none measured.
+**Street cross-sections** (`streets.rs`, `cross.rs`). OSM sidewalks first: a footway parallel to a road, 1-9 m beyond
+its kerb on both sides, is its sidewalk, and the strip between is verge. Then `cross::section` walks the ground model's
+classes (below) out from the centre line every 3 m, away from junctions: carriageway to the kerb, green before the
+sidewalk is verge, the sidewalk stops at a lot. Medians over the stations give width, verge, sidewalk and its sides. A
+tagged, registered or surveyed width, a registered or mapped sidewalk, and a tagged sidewalk side are kept; a value from the model sets
+`width_modelled` or `sidewalk_modelled`. A photo coarser than 0.25 m gives none of these: on NAIP the model's
+kerbs are 3 m too far apart against 35 registered US widths and verge and walk run together. `streets::measure` reads
+colour profiles there instead: 6 good ones, 3 a side, medians kept, a width only where a side's spread is 0.3 m or a tenth.
 
 **Roofs from the survey** (`roof_homes.rs`). Roof cells more than 1.2 m from every mapped footprint form blocks
 (4-connected, 14 m2+). Not within 4 m of a railway. On a raster model, cells the photo shows as plants are not roof.
@@ -292,15 +293,20 @@ along the lot lines; a long low row in one common lot every 7 m. `join_home_halv
 parcel are one home. `retype_common_outbuildings`: on a lot of 4+ homes, a small one-storey building is a garage
 block or clubhouse. Registers mark parcels with no home as not residential.
 
-**Estimated lots** (`lots::synth_lots`). For every home without a lot, and outside North America for each home of a
-residential parcel holding 3 or more houses: front to the back of the pavement (at most 12 m out from the door wall); back
-along three rays to halfway to the home behind, to an alley's edge, to another lot or to the parcel edge (at most 30 m);
-sides halfway to the next building or to the next lot within 8 m, else 2.5 m. Garages and sheds do not stop a lot, and a
-home inside one already made gets none. Marked `surveyed: false`.
+**Modelled lots** (`lot_net`, `unet`, `planes`, `partition`). Runs when a home has no lot, or outside North America
+when a residential parcel holds 3 or more houses and no flats. `planes::input` draws 20 planes at 0.5 m: registered photo and
+near-infrared, height above ground, a flag for each of those three, and the map (footprints, their outlines, roads,
+service roads, paths, rail, water, parks and fields, woods, parking, barriers, homes). A ResNet-34 U-Net
+(`models/lots.w8`, int8, 24 MB, trained with every source dropped at random) gives the lot mask, the lot line and the
+distance to it. `partition::lots` floods basins from the line map (a basin joins its neighbour when the saddle is
+shallow), joins basins without a building across a weak line, drops what still has none, and fits each shared arc once
+with straight segments, so neighbours share the same corners. Pixels of a source lot are closed to it; a divided parcel
+is divided inside its own outline. Marked `surveyed: false`. About 3 s per 400 m square on 24 threads.
 
-## Learned models (`models.rs`, `roles.rs`, `models/`)
+## Learned models (`models.rs`, `ground.rs`, `lot_net.rs`, `roles.rs`, `models/`)
 
-Trained on places the describer is never scored on, and compiled in. Each fills only what no source gives.
+Trained on places the describer is never scored on, and compiled in (53 MB). Each fills only what no source gives. Lots
+are described under *Modelled lots* above.
 - **Roof shape.** A gradient-boosted classifier (flat, gable, hip, shed, complex) on 75 per-building features
   (`models::features`): the footprint's shape; the surface model's height percentiles and slopes; the plane fit's
   shape, planes, eave, ridge, pitch and cover; and the roof returns' normals (12 nearest), where the slopes face
@@ -310,23 +316,33 @@ Trained on places the describer is never scored on, and compiled in. Each fills 
 - **Storeys.** A gradient-boosted regressor (rounded) on the same features plus the settled eave, the place's
   one-storey cut, the building kind and the country. Labels: GWR (Uster), BD TOPO (Tournefeuille), OSM levels (Hiltrup).
   It replaces the eave rule in Switzerland, France and Germany only: elsewhere it has no labels and loses to the rule.
+- **Ground.** The same network shape and the same 20 planes as the lot model (`models/ground.w8`), 13 classes:
+  carriageway, parking, sidewalk, cycleway, other paving, green, water, bare; and on buildings flat, gable, hip, shed,
+  complex roofs. Labels may be sets ("paved", "any roof"): BGT, AV land cover, DC planimetrics, CoSIA, C-CAP, OSM roof
+  tags, swissBUILDINGS3D, LoD2. Its cover decides the ground pixels in `detect::classes` where no complete cover raster
+  does; colours refine it within a class, a visibly vegetated pixel stays so, and where an impervious raster exists its
+  paving must be in it. The roof classes only tell buildings from ground: as roof shapes they lose to "always sloped"
+  outside Germany and Switzerland. Needs a photo.
 - **Building roles.** Gradient boosting on 22 features of the outline, its neighbours and the streets
   (`roles::features`), labelled by OSM building tags: home, garage, carport, shed, other (in Britain and Ireland, not in its
   training, a "shed" of 18 m2+ is a garage, the rule's answer). Only for an
   outline tagged plain `building=yes`, up to 3 levels, with no amenity, shop, office or tourism tag, whose land
   (allotments, parks, schools, industry), business or BD TOPO use does not already say.
-`AREA_DESCRIBER_NO_MODELS=1` turns all of them off (or a list of `roof`, `storeys`, `roles`).
+`AREA_DESCRIBER_NO_MODELS=1` turns all of them off (or a list of `roof`, `storeys`, `lots`, `ground`, `roles`).
 `AREA_DESCRIBER_DUMP=DIR` writes the roof and storeys training input, `buildings.jsonl`. Retraining:
 
 ```
 python tools/property/describer_models.py dump|train   roof.json
-python tools/lots/fetch.py buildings,vectors            Overture tiles (areas.txt)
-python tools/lots/harness.py                            the crate's own features for every area
-python tools/lots/roles.py, storeys.py                  training and validation; roles_check.py against registers
+python tools/lots/fetch.py, ground.py fetch            parcels, photos, heights, Overture tiles, ground registers (areas.txt)
+python tools/lots/harness.py build, vec                the crate's own planes for every area
+python tools/lots/labels.py, ground.py truth           targets
+python tools/lots/net.py, ground_net.py, roles.py, storeys.py   training and validation
+python tools/lots/export.py RUN models/X.w8 OUTPUTS    int8 weights
+python tools/lots/score.py, streets.py, roofs.py, surface.py   held-out scores
 ```
 
-The JSON trees are checked against scikit-learn on export (identical). How the models score is in
-[docs/evaluation.md](docs/evaluation.md).
+The JSON trees are checked against scikit-learn on export (identical). The int8 Rust U-Net gives the same
+lot scores as PyTorch within 0.006. How the models score is in [docs/evaluation.md](docs/evaluation.md).
 
 ## Module map
 
@@ -342,8 +358,9 @@ The JSON trees are checked against scikit-learn on export (identical). How the m
 | `aerial.rs`, `imagery.rs`, `ortho.rs` | NAIP, national orthophotos, MassGIS 15 cm mosaics |
 | `lidar.rs`, `ign_lidar.rs`, `elevation.rs` | 3DEP fetch, compact cloud, grids, roofs, trees, fences; IGN LiDAR HD; DSM/DTM rasters as clouds |
 | `detect.rs`, `detect_fine.rs`, `real.rs` | photo classes and yard objects; 15 cm detectors and merge; parcels, photo and cloud applied to the scene |
-| `roof_homes.rs`, `porches.rs`, `streets.rs`, `sides.rs` | survey roofs, porches, street cross-sections, lot sides |
-| `lots.rs`, `models.rs`, `roles.rs` | estimated lots, roof and storeys models, building roles |
+| `roof_homes.rs`, `porches.rs`, `streets.rs`, `sides.rs` | survey roofs, porches, mapped sidewalks, lot sides |
+| `planes.rs`, `unet.rs`, `lot_net.rs`, `partition.rs` | network input planes, int8 U-Net, modelled lots, lot partition and shared edges |
+| `ground.rs`, `cross.rs`, `roles.rs` | ground and roof classes, modelled street cross-sections, building roles |
 | `found.rs`, `layers.rs`, `reconcile.rs` | what a source found, OSM's furniture and details, the layer table, reconciliation |
 | `cover.rs`, `curbs.rs`, `align.rs`, `regional.rs` | cover rasters; street widths from kerbs, surfaces and cover; OSM onto a register; Saxony, Wales, Scotland, AHN5, EA canopy |
 | `brands.rs`, `atp.rs` | businesses and their matching, AllThePlaces |

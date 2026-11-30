@@ -619,3 +619,33 @@ pub fn dump(rows: &[(Vec<Vec2>, BuildingKind, Vec<f32>)]) {
     let _ = std::fs::write(dir.join("buildings.jsonl"), s);
 }
 
+
+
+pub struct Ndsm {
+    ox: f32,
+    oy: f32,
+    cell: f32,
+    w: usize,
+    h: usize,
+    v: Vec<f32>,
+}
+
+impl Ndsm {
+    pub fn of(cloud: &Cloud, m: &crate::scene::Scene) -> Ndsm {
+        let g0 = Grids::new(cloud);
+        let houses: Vec<&[Vec2]> = m.buildings.iter().filter(|b| !matches!(b.kind, BuildingKind::Shed)).map(|b| b.footprint.as_slice()).collect();
+        let shift = crate::lidar::registration(&g0, &houses, 3.0);
+        let mut c = cloud.clone();
+        c.translate(Vec2::new(-shift.x, -shift.y));
+        let g = Grids::new(&c);
+        Ndsm { ox: g.ox, oy: g.oy, cell: g.cell, w: g.w, h: g.h, v: g.ndsm }
+    }
+    pub fn at(&self, x: f32, y: f32) -> f32 {
+        let i = ((x - self.ox) / self.cell).floor();
+        let j = ((y - self.oy) / self.cell).floor();
+        if i < 0.0 || j < 0.0 || i as usize >= self.w || j as usize >= self.h {
+            return 0.0;
+        }
+        self.v[j as usize * self.w + i as usize]
+    }
+}
