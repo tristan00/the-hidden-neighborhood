@@ -15,6 +15,8 @@ const JOIN_M: f32 = 0.65;
 const BORDER_M: f32 = 0.8;
 const MAX_LINES: usize = 36;
 const FLAT: f64 = 0.06;
+const WELD_M: f64 = 0.5;
+const LEVEL_M: f32 = 1.2;
 const SCRAP_M2: f32 = 2.2;
 
 type P3 = (f64, f64, f64);
@@ -531,14 +533,28 @@ pub fn build(points: &[P3], footprint: &[Vec2]) -> Option<Vec<RoofFace>> {
         }
     }
     settled(&cells, &mut of, &planes, SCRAP_M2.min(0.08 * m2));
+    let mut meets: HashMap<(i32, i32), Vec<f64>> = HashMap::new();
+    for (c, k) in cells.iter().zip(&of) {
+        for p in c {
+            meets.entry(knot(*p)).or_default().push(at(&planes[*k as usize], p.x as f64, p.y as f64));
+        }
+    }
+    let level = |k: usize, p: Vec2| {
+        let z = at(&planes[k], p.x as f64, p.y as f64);
+        let Some(all) = meets.get(&knot(p)) else { return z };
+        let mut v = all.clone();
+        v.sort_by(f64::total_cmp);
+        let part = v.chunk_by(|a, b| b - a < WELD_M).find(|c| c[0] - 1e-9 <= z && z <= c[c.len() - 1] + 1e-9);
+        part.filter(|c| c[c.len() - 1] - c[0] < 2.0 * WELD_M).map_or(z, |c| c.iter().sum::<f64>() / c.len() as f64)
+    };
     let world = |p: Vec2, z: f64| [p.x * u.0 - p.y * u.1, p.x * u.1 + p.y * u.0, z as f32];
     let mut out = Vec::new();
-    for (k, plane) in planes.iter().enumerate() {
+    for k in 0..planes.len() {
         let mine: Vec<Vec<Vec2>> = cells.iter().zip(&of).filter(|(_, o)| **o as usize == k).map(|(c, _)| c.clone()).collect();
         for g in groups(&mine) {
             let part: Vec<Vec<Vec2>> = g.iter().map(|&i| mine[i].clone()).collect();
             let rings = joined(&part).unwrap_or(part);
-            out.extend(rings.into_iter().map(|r| RoofFace { vertices: r.iter().map(|p| world(*p, at(plane, p.x as f64, p.y as f64))).collect() }));
+            out.extend(rings.into_iter().map(|r| RoofFace { vertices: r.iter().map(|p| world(*p, level(k, *p))).collect() }));
         }
     }
     let (low, high) = out.iter().flat_map(|f| &f.vertices).fold((f32::MAX, f32::MIN), |(a, z), v| (a.min(v[2]), z.max(v[2])));
@@ -550,7 +566,7 @@ pub fn build(points: &[P3], footprint: &[Vec2]) -> Option<Vec<RoofFace>> {
         for e in 0..c.len() {
             let (a, b) = (c[e], c[(e + 1) % c.len()]);
             let Some(j) = (0..cells.len()).find(|&j| j > i && of[j] != of[i] && (0..cells[j].len()).any(|f| knot(cells[j][f]) == knot(b) && knot(cells[j][(f + 1) % cells[j].len()]) == knot(a))) else { continue };
-            let z = |k: u8, p: Vec2| at(&planes[k as usize], p.x as f64, p.y as f64);
+            let z = |k: u8, p: Vec2| level(k as usize, p);
             let (d0, d1) = (z(of[i], a) - z(of[j], a), z(of[i], b) - z(of[j], b));
             if d0.abs().max(d1.abs()) > STEP_M as f64 && (a.x - b.x).hypot(a.y - b.y) > 0.1 {
                 drops.push(RoofFace { vertices: vec![world(a, z(of[i], a)), world(b, z(of[i], b)), world(b, z(of[j], b)), world(a, z(of[j], a))] });
@@ -562,18 +578,31 @@ pub fn build(points: &[P3], footprint: &[Vec2]) -> Option<Vec<RoofFace>> {
 }
 
 pub fn eave(faces: &[RoofFace], footprint: &[Vec2]) -> f32 {
-    let mut z: Vec<(f32, f32)> = Vec::new();
+    let mut z: Vec<f32> = Vec::new();
     for i in 0..footprint.len() {
         let (a, b) = (footprint[i], footprint[(i + 1) % footprint.len()]);
-        let low = faces.iter().filter(|f| f.plane().is_some()).flat_map(|f| &f.vertices).filter(|v| dist_seg(Vec2::new(v[0], v[1]), a, b) < 0.1).map(|v| v[2]).fold(f32::MAX, f32::min);
-        if low < f32::MAX {
-            z.push((low, (a.x - b.x).hypot(a.y - b.y)));
-        }
+        let n = ((b.x - a.x).hypot(b.y - a.y) / 0.5).ceil().max(1.0) as usize;
+        z.extend((0..n).filter_map(|k| {
+            let t = (k as f32 + 0.5) / n as f32;
+            let p = Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+            faces.iter().filter_map(|f| f.height_at(p)).max_by(f32::total_cmp)
+        }));
     }
-    z.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let half = z.iter().map(|v| v.1).sum::<f32>() * 0.5;
-    let mut run = 0.0;
-    z.iter().find(|v| { run += v.1; run >= half }).map_or(0.0, |v| v.0)
+    z.sort_by(f32::total_cmp);
+    z.get(z.len() * 2 / 5).copied().unwrap_or(0.0)
+}
+
+pub fn parted(faces: &[RoofFace], footprint: &[Vec2]) -> Vec<Vec2> {
+    let ends: Vec<Vec2> = faces.iter().filter(|f| f.plane().is_none() && f.vertices.len() == 4).flat_map(|f| [(0, 3), (1, 2)].map(|(i, j)| (f.vertices[i], f.vertices[j])))
+        .filter(|(p, q)| (p[2] - q[2]).abs() > LEVEL_M).map(|(p, _)| Vec2::new(p[0], p[1])).collect();
+    (0..footprint.len()).flat_map(|i| {
+        let (a, b) = (footprint[i], footprint[(i + 1) % footprint.len()]);
+        let from = |p: &Vec2| (p.x - a.x).hypot(p.y - a.y);
+        let mut on: Vec<Vec2> = ends.iter().copied().filter(|p| dist_seg(*p, a, b) < 0.04 && from(p) > 0.6 && (p.x - b.x).hypot(p.y - b.y) > 0.6).collect();
+        on.sort_by(|p, q| from(p).total_cmp(&from(q)));
+        on.dedup_by(|p, q| (p.x - q.x).hypot(p.y - q.y) < 0.6);
+        std::iter::once(a).chain(on)
+    }).collect()
 }
 
 #[cfg(test)]

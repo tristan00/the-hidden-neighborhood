@@ -361,6 +361,7 @@ fn give_faces(m: &mut Scene, fits: &[Option<crate::lidar::RoofFit>]) {
             crate::scene::RoofShape::Flat | crate::scene::RoofShape::Auto => crate::scene::RoofShape::Complex,
             s => s,
         };
+        b.footprint = crate::roof_faces::parted(&faces, &b.footprint);
         b.roof_faces = faces;
         given += 1;
     }
