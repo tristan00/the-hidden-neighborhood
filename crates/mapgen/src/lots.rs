@@ -327,6 +327,31 @@ pub fn garage_drives(m: &mut MapData) {
 const GARAGE_WALL_M: f32 = 2.4;
 const GARAGE_GAP_M: f32 = 6.0;
 const DOOR_ROOM_M: f32 = 1.5;
+const APRON_M: f32 = 5.0;
+
+fn garage_apron(m: &MapData, s: &crate::plots::Site, width: f32) -> Option<Vec<Vec2>> {
+    let b = &m.buildings[s.building];
+    let lot = &m.lots[s.lot].outline;
+    let door = sim::map::door_of(b, &m.roads);
+    let sgn = if sim::map::signed_area(&b.footprint) >= 0.0 { 1.0 } else { -1.0 };
+    let drives: Vec<&Vec<Vec2>> = m.yard_objects.iter().filter(|y| y.kind == sim::map::YardKind::Driveway && point_in_polygon(crate::plots::centroid(&y.outline), lot)).map(|y| &y.outline).collect();
+    let n = b.footprint.len();
+    (0..n).flat_map(|i| {
+        let (a, q) = (b.footprint[i], b.footprint[(i + 1) % n]);
+        let len = (q.x - a.x).hypot(q.y - a.y).max(1e-3);
+        let u = Vec2::new((q.x - a.x) / len, (q.y - a.y) / len);
+        let out = Vec2::new(u.y * sgn, -u.x * sgn);
+        let shut = door.filter(|d| d.edge == i).map(|d| (d.at.x - a.x) * u.x + (d.at.y - a.y) * u.y);
+        [width, 2.9].into_iter().flat_map(move |w| [w * 0.5 + 0.3, len * 0.5, len - w * 0.5 - 0.3].map(|t| (w, t))).filter(move |(w, t)| t - w * 0.5 >= 0.2 && t + w * 0.5 <= len - 0.2 && shut.is_none_or(|d| (d - t).abs() > w * 0.5 + 0.8))
+            .map(move |(w, t)| { let at = |s: f32, o: f32| Vec2::new(a.x + u.x * (t + s) + out.x * o, a.y + u.y * (t + s) + out.y * o); (w, vec![at(-w * 0.5, 0.05), at(w * 0.5, 0.05), at(w * 0.5, APRON_M), at(-w * 0.5, APRON_M)], at(0.0, APRON_M)) })
+    }).filter(|(_, o, _)| o.iter().all(|p| m.in_bounds(*p) && point_in_polygon(*p, lot)) && !m.buildings.iter().any(|g| o.iter().skip(2).any(|p| point_in_polygon(*p, &g.footprint)) || g.footprint.iter().any(|p| point_in_polygon(*p, o)))
+        && !m.yard_objects.iter().any(|y| matches!(y.kind, sim::map::YardKind::Pool | sim::map::YardKind::HotTub | sim::map::YardKind::Deck | sim::map::YardKind::Porch) && o.iter().any(|p| point_in_polygon(*p, &y.outline))))
+        .map(|(w, o, end)| {
+            let near = drives.iter().map(|d| if point_in_polygon(end, d) { 0.0 } else { sim::map::dist_to_boundary(d, end) }).fold(f32::MAX, f32::min);
+            let street = nearest_carriageway(m, end).map_or(f32::MAX, |q| (q.x - end.x).hypot(q.y - end.y));
+            (near.min(street) + (width - w) * 2.0, o)
+        }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|f| f.1)
+}
 
 pub fn attached_garages(m: &mut MapData, sites: &[crate::plots::Site]) {
     for s in sites {
@@ -351,7 +376,12 @@ pub fn attached_garages(m: &mut MapData, sites: &[crate::plots::Site]) {
             let w = wall(u0, u1);
             (v0 - w < GARAGE_GAP_M).then_some((u0, u1, v0, w))
         }).min_by(|a, b| (a.2 - a.3).total_cmp(&(b.2 - b.3)));
-        let Some((u0, u1, v0, w)) = found else { continue };
+        let Some((u0, u1, v0, w)) = found else {
+            if let Some(outline) = b.garage.filter(|g| g.attached == Some(true)).and_then(|g| garage_apron(m, s, if g.cars > 1 { 5.0 } else { 2.9 })) {
+                m.yard_objects.push(sim::map::YardObject { colour: None, kind: sim::map::YardKind::Driveway, outline, height_m: sim::map::YardKind::Driveway.default_height_m(), source: sim::map::Source::Generated });
+            }
+            continue
+        };
         let strip = (v0 - w > 0.2).then(|| s.frame.rect(u0, u1, w + 0.05, v0 + 0.3));
         if let Some(o) = &strip {
             let hit = m.buildings.iter().enumerate().any(|(i, g)| i != s.building && o.iter().any(|p| point_in_polygon(*p, &g.footprint)))

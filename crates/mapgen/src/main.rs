@@ -49,7 +49,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let k = b.footprint.len() as f32;
             let c = b.footprint.iter().fold((0.0, 0.0), |c, p| (c.0 + p.x / k, c.1 + p.y / k));
             let word = |v: String| if v == "Some(ClayTile)" { "\"clay_tile\"".into() } else { v.strip_prefix("Some(").map_or("null".into(), |w| format!("\"{}\"", w.trim_end_matches(')').to_lowercase())) };
-            let garage = sim::map::front_of(&m, i).iter().any(|f| f.garage.is_some()) || b.garage.is_some_and(|g| g.attached == Some(false));
+            let garage = sim::map::front_of(&m, i).iter().any(|f| f.garage.is_some()) || m.lots.iter().filter(|l| sim::map::point_in_polygon(sim::map::centroid(&b.footprint), &l.outline)).any(|l| m.buildings.iter().any(|g| g.kind == sim::map::BuildingKind::Garage && sim::map::point_in_polygon(sim::map::centroid(&g.footprint), &l.outline)));
             format!("{{\"at\":[{:.1},{:.1}],\"wall\":\"{}\",\"year\":{},\"roof\":{},\"storeys\":{},\"garage\":{garage}}}", c.0, c.1, format!("{:?}", b.wall).to_lowercase(), b.year.map_or("null".into(), |y| y.to_string()), word(format!("{:?}", b.roof.material)), b.storeys)
         }).collect();
         std::fs::write(out, format!("[{}]", rows.join(",")))?;

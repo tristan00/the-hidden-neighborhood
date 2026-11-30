@@ -82,6 +82,7 @@ pub fn gamify_area(a: &area::Area, seed: u64) -> Result<MapData, Error> {
     lots::garage_drives(&mut map);
     lots::connect_drives(&mut map);
     lots::attached_garages(&mut map, &sites);
+    lots::connect_drives(&mut map);
     lots::drop_stranded(&mut map);
     porches::add_porches(&mut map, seed);
     paving::patios(&mut map, &seen, &sites);

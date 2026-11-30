@@ -166,7 +166,7 @@ fn plan<'a>(lat: f64, lon: f64, proj: &'a build::Projection, cache: &'a Path) ->
             Ok(detail)
         });
     }
-    for p in parcels::providers_for(lat, lon) {
+    for p in parcels::providers_for(lat, lon).into_iter().chain(crate::catalogue::covering(lat, lon).map(|r| &r.provider)) {
         plan.add_if(|g| g.parcels.is_none(), Kind::Lots, p.title, move |g| {
             let v = parcels::parse(p, &parcels::fetch_cached(p, sq, cache)?);
             if v.is_empty() {
@@ -213,6 +213,14 @@ fn plan<'a>(lat: f64, lon: f64, proj: &'a build::Projection, cache: &'a Path) ->
         let shared = crate::layers::LAYERS.iter().filter(|o| o.title == l.title).count() > 1;
         plan.add(Kind::Map, if shared { l.id } else { l.title }, move |g| {
             let f = crate::layers::read(l, sq, proj, cache)?;
+            let counts = f.counts();
+            g.layers.push(f);
+            Ok(counts)
+        });
+    }
+    for r in crate::catalogue::covering(lat, lon) {
+        plan.add(Kind::Map, r.provider.id, move |g| {
+            let f = crate::catalogue::read(r, sq, proj, cache)?;
             let counts = f.counts();
             g.layers.push(f);
             Ok(counts)

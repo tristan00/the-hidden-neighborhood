@@ -13,7 +13,7 @@ pub enum Endpoint {
     Ogc { url: &'static str },
     Wfs { url: &'static str, types: &'static str, format: &'static str },
     GeoJson { template: &'static str },
-    Joined { parcels: &'static Endpoint, key: &'static str, table: &'static str, column: &'static str, extra: &'static str },
+    Joined { parcels: &'static Endpoint, key: &'static str, table: &'static str, column: &'static str, extra: &'static str, select: &'static str },
 }
 
 impl Endpoint {
@@ -73,7 +73,7 @@ fn next_link(j: &Json) -> Option<String> {
 
 const JOIN_KEYS: usize = 60;
 
-fn join(name: &str, parcels: &Endpoint, key: &str, (table, column, extra): (&str, &str, &str), bbox: Bbox, cache_dir: &Path) -> Result<Json, String> {
+fn join(name: &str, parcels: &Endpoint, key: &str, (table, column, extra, select): (&str, &str, &str, &str), bbox: Bbox, cache_dir: &Path) -> Result<Json, String> {
     let mut j = fetch(&format!("{name}_parcels"), parcels, bbox, cache_dir)?;
     let Json::Obj(top) = &mut j else { return Err(format!("{name}: not an object")) };
     let Some((_, Json::Arr(features))) = top.iter_mut().find(|(k, _)| k == "features") else { return Err(format!("{name}: no features")) };
@@ -84,7 +84,7 @@ fn join(name: &str, parcels: &Endpoint, key: &str, (table, column, extra): (&str
         let list = batch.iter().map(|k| format!("'{}'", k.replace('\'', ""))).collect::<Vec<_>>().join(",");
         let test = net::enc(&format!("{column} in ({list}){extra}"));
         let arcgis = table.ends_with("/query");
-        let url = if arcgis { format!("{table}?where={test}&outFields=*&returnGeometry=false&f=json") } else { format!("{table}?$limit=5000&$where={test}") };
+        let url = if arcgis { format!("{table}?where={test}&outFields={column},{select}&returnGeometry=false&f=json") } else { format!("{table}?$limit=5000&$select={column},{select}&$where={test}") };
         let (s, w, north, e) = bbox;
         let body = net::cached(&cache_dir.join(format!("{name}_{s:.5}_{w:.5}_{north:.5}_{e:.5}_{n}.json")), || net::get_retry(&url, 90, 2))?;
         let answer = json::parse(&String::from_utf8_lossy(&body))?;
@@ -104,8 +104,8 @@ fn join(name: &str, parcels: &Endpoint, key: &str, (table, column, extra): (&str
 }
 
 pub fn fetch(name: &str, endpoint: &Endpoint, bbox: Bbox, cache_dir: &Path) -> Result<Json, String> {
-    if let Endpoint::Joined { parcels, key, table, column, extra } = endpoint {
-        return join(name, parcels, key, (table, column, extra), bbox, cache_dir);
+    if let Endpoint::Joined { parcels, key, table, column, extra, select } = endpoint {
+        return join(name, parcels, key, (table, column, extra, select), bbox, cache_dir);
     }
     let (s, w, n, e) = bbox;
     let path = cache_dir.join(format!("{name}_{s:.5}_{w:.5}_{n:.5}_{e:.5}.json"));
@@ -188,7 +188,7 @@ impl Item<'_> {
         })
     }
 
-    fn areas(&self) -> impl Iterator<Item = (&Vec<Vec2>, &Vec<Vec<Vec2>>)> {
+    pub fn areas(&self) -> impl Iterator<Item = (&Vec<Vec2>, &Vec<Vec<Vec2>>)> {
         self.shapes.iter().filter_map(|s| match s {
             Shape::Area(o, h) => Some((o, h)),
             _ => None,
@@ -318,15 +318,21 @@ pub const LAYERS: &[Layer] = &[
     }),
     layer("cook_assessor", "Cook County Assessor improvement characteristics", cook, Endpoint::Joined {
         parcels: &Endpoint::Soda { url: "https://datacatalog.cookcountyil.gov/resource/2yvh-uwrw", geometry: "the_geom", filter: "" },
-        key: "name", table: "https://datacatalog.cookcountyil.gov/resource/x54s-btds.json", column: "pin", extra: " AND year='2025'",
+        key: "name", table: "https://datacatalog.cookcountyil.gov/resource/x54s-btds.json", column: "pin", extra: " AND year='2025'", select: "char_ext_wall,char_roof_cnst,char_gar1_size,char_gar1_att,char_type_resd,char_yrblt",
     }, |i, o| {
         let cars = i.str("char_gar1_size").split('.').next().and_then(|v| v.trim().split(' ').next()?.parse().ok()).filter(|n| *n > 0);
         let garage = cars.map(|cars| GarageRecord { cars, attached: match i.str("char_gar1_att") { "Yes" => Some(true), "No" => Some(false), _ => None } });
         o.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), storeys: floors(i.str("char_type_resd")), year: i.year("char_yrblt"), wall: siding(i.str("char_ext_wall")), roof: covering(i.str("char_roof_cnst")), garage, ..Default::default() }));
     }),
+    layer("ct_cama", "Connecticut CAMA 2026 (CT OPM)", |lat, lon| within(lat, lon, (40.95, -73.74, 42.06, -71.78)), Endpoint::Joined {
+        parcels: &Endpoint::ArcGis { url: "https://services3.arcgis.com/3FL1kr7L4LvwA2Kb/arcgis/rest/services/Connecticut_CAMA_and_Parcel_Layer_2025/FeatureServer/0", filter: "1=1", fields: "CAMA_Link" },
+        key: "CAMA_Link", table: "https://data.ct.gov/resource/ibe8-9i3q.json", column: "link", extra: "", select: "stories,roof_cover_description,ext_wall1_description,ayb",
+    }, |i, o| {
+        o.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), storeys: i.positive("stories").or_else(|| floors(i.str("stories"))), year: i.year("ayb"), wall: siding(i.str("ext_wall1_description")), roof: covering(i.str("roof_cover_description")), ..Default::default() }));
+    }),
     layer("fairfax_dwellings", "Fairfax County real estate dwelling data", fairfax, Endpoint::Joined {
         parcels: &Endpoint::ArcGis { url: "https://vginmaps.vdem.virginia.gov/arcgis/rest/services/VA_Base_Layers/VA_Parcels/FeatureServer/0", filter: "LOCALITY='Fairfax County'", fields: "PTM_ID" },
-        key: "PTM_ID", table: "https://services1.arcgis.com/ioennV6PpG5Xodq0/arcgis/rest/services/Tax_Administration_Real_Estate_Dwelling_Data/FeatureServer/0/query", column: "PARID", extra: "",
+        key: "PTM_ID", table: "https://services1.arcgis.com/ioennV6PpG5Xodq0/arcgis/rest/services/Tax_Administration_Real_Estate_Dwelling_Data/FeatureServer/0/query", column: "PARID", extra: "", select: "EXTWALL_DESC,USER13_DESC,STYLE_DESC,YRBLT,BSMTCAR",
     }, |i, o| {
         let garage = i.num("BSMTCAR").filter(|n| *n >= 1.0).map(|n| GarageRecord { cars: n as u8, attached: Some(true) });
         o.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), storeys: floors(i.str("STYLE_DESC")), year: i.year("YRBLT"), wall: siding(i.str("EXTWALL_DESC")), roof: covering(i.str("USER13_DESC")), garage, ..Default::default() }));
@@ -690,14 +696,14 @@ fn sf_sign(i: &Item, o: &mut Found) {
     }
 }
 
-fn siding(text: &str) -> Option<area::Wall> {
+pub fn siding(text: &str) -> Option<area::Wall> {
     use area::Wall::*;
     let t = text.to_ascii_lowercase();
     [("vinyl", Wood), ("alum", Wood), ("wood", Wood), ("frame", Wood), ("cedar", Wood), ("shingle", Wood), ("hardi", Wood), ("fiber", Wood), ("asbestos", Wood), ("siding", Wood), ("stucco", Plaster), ("eifs", Plaster), ("dryvit", Plaster), ("brick", Brick), ("masonry", Brick), ("stone", Stone), ("concrete", Concrete), ("metal", Metal)]
         .into_iter().filter_map(|(k, w)| t.find(k).map(|at| (at, w))).min_by_key(|f| f.0).map(|f| f.1)
 }
 
-fn covering(text: &str) -> Option<area::RoofMaterial> {
+pub fn covering(text: &str) -> Option<area::RoofMaterial> {
     use area::RoofMaterial::*;
     let t = text.to_ascii_lowercase();
     [("tile", ClayTile), ("slate", Slate), ("shake", Wood), ("metal", Metal), ("tin", Metal), ("tar", Bitumen), ("built", Bitumen), ("membrane", Bitumen), ("shingle", Shingle), ("asphalt", Shingle)].into_iter().find(|(k, _)| t.contains(k)).map(|f| f.1)

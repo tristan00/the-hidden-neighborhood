@@ -8,6 +8,7 @@ mod borders;
 mod brand_colour;
 mod brands;
 mod build;
+mod catalogue;
 mod curbs;
 mod cover;
 mod cross;
