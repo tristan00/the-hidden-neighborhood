@@ -179,7 +179,7 @@ def lidar(s):
     if f.exists():
         return "have"
     out = s.dir / "height.bin"
-    done = subprocess.run([str(Path(__file__).resolve().parents[2] / "target/release/area_describer.exe"), "heights", str(s.lat), str(s.lon), str(SIZE), str(out)], capture_output=True, text=True)
+    done = subprocess.run([str(ROOT / "bin" / "heights.exe"), "heights", str(s.lat), str(s.lon), str(SIZE), str(out)], capture_output=True, text=True)
     if not out.exists():
         return f"none {done.stderr[-80:]}"
     h = np.fromfile(out, np.float32).reshape(SIZE * 2, SIZE * 2)

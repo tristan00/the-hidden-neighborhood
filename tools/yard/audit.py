@@ -8,8 +8,6 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).parent))
 import yardnet as net
-from data import N
-from records import HEADS
 from targets import A, AREAS
 
 THINGS = {"house": 45, "outbuilding": 4, "driveway": 8, "parking": 30, "walk": 4, "patio": 4, "deck": 4, "pool": 5}
@@ -41,14 +39,17 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
     ap.add_argument("--split", default="test")
+    ap.add_argument("--naip", action="store_true")
     a = ap.parse_args()
     model = net.UNet().to(net.DEV)
     model.load_state_dict(torch.load(net.RUNS / a.name / "tuned.pt"))
     model.eval()
-    rows, votes, loose = {}, {}, {}
+    rows, loose = {}, {}
     for s in net.ready(a.split):
         g = s.id[:2]
-        x, y = net.planes(s)
+        if a.naip and not (s.dir / "naip.npy").exists():
+            continue
+        x, y = net.planes(s, a.naip)
         for way in ("all inputs", "no outlines"):
             q = x.copy()
             if way == "no outlines":
@@ -64,14 +65,10 @@ def main():
                 judged = (t > 0) & (true | ((t & bit) == 0))
                 r = rows.setdefault((c, way, g), np.zeros(3))
                 r += matched(mine & judged, true, THINGS[c])
-            if way == "all inputs":
-                votes.setdefault(g, []).append(net.house_votes(o, y))
-                if g == "os":
-                    for c in ("shed", "garage"):
-                        mine = p == AREAS.index(c)
-                        made = len(pieces(mine, 4)[2])
-                        seen = len(pieces(mine & (t > 0), 4)[2])
-                        loose[c] = (made, seen)
+            if way == "all inputs" and g == "os":
+                for c in ("shed", "garage"):
+                    mine = p == AREAS.index(c)
+                    loose[c] = (len(pieces(mine, 4)[2]), len(pieces(mine & (t > 0), 4)[2]))
             del o
     print("one match per object, half overlap (found / right)")
     for c in THINGS:
@@ -80,16 +77,6 @@ def main():
             if by:
                 f = lambda r: f"{r[0] / max(r[1], 1):4.0%}/{r[0] / max(r[2], 1):4.0%}"
                 print(f"{c:12s} {way:12s} all {f(sum(by.values()))}   " + "  ".join(f"{g} {f(r)} of {int(r[1])}" for g, r in by.items()))
-    print("attributes: right / always the county's commonest / average over classes")
-    for g, v in votes.items():
-        v, at, names = np.concatenate(v), 0, list(HEADS)
-        for i, k in enumerate(names):
-            got, want = v[:, at:at + len(HEADS[k])].argmax(1), v[:, i - len(names)].astype(int)
-            at += len(HEADS[k])
-            ok = want >= 0
-            if ok.sum() >= 20:
-                each = [(got[want == j] == j).mean() for j in range(len(HEADS[k])) if (want == j).sum() >= 5]
-                print(f"{g} {k:8s} {(got[ok] == want[ok]).mean():.0%} / {np.bincount(want[ok]).max() / ok.sum():.0%} / {np.mean(each):.0%}  classes {len(each)}  n {ok.sum()}")
     for c, (made, seen) in loose.items():
         print(f"{c}: {made} made, of which only {seen} stand on labelled ground")
 

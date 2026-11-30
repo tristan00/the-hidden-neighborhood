@@ -13,7 +13,6 @@ import torchvision
 
 sys.path.insert(0, str(Path(__file__).parent))
 from data import N, ROOT, Site, sites
-from records import HEADS
 from targets import A, AREAS, LINES, POINTS
 
 DEV = "cuda"
@@ -22,7 +21,7 @@ MEAN = [0.45, 0.45, 0.42, 0.45, 0.10, 0.5, 0.5, 0.15, 0.1]
 STD = [0.2, 0.2, 0.2, 0.2, 0.17, 0.5, 0.5, 0.35, 0.3]
 MARKS = LINES + POINTS
 K, M = len(AREAS), len(MARKS)
-NOUT = K + M + sum(map(len, HEADS.values()))
+NOUT = K + M
 PULL = torch.tensor([6.0] * len(LINES) + [30.0] * (len(POINTS) - 1) + [6.0])
 RUNS = ROOT / "runs"
 OUT = [AREAS.index(c) for c in ("shed", "garage", "carport", "greenhouse")]
@@ -113,7 +112,7 @@ class Data:
         for s in todo:
             x = pack(s)
             z, y = np.load(s.dir / "pack_meta.npz"), np.load(s.dir / "y.npz")
-            self.items.append(dict(id=s.id, x=x, naip=np.load(s.dir / "naip.npy") if (s.dir / "naip.npy").exists() else None, values=torch.from_numpy(z["values"]).to(DEV), attr=torch.from_numpy(y["attr"].astype(np.int64)).to(DEV), flags=(float(z["nir"]), float(z["height"])),
+            self.items.append(dict(id=s.id, x=x, naip=np.load(s.dir / "naip.npy") if (s.dir / "naip.npy").exists() else None, values=torch.from_numpy(z["values"]).to(DEV), flags=(float(z["nir"]), float(z["height"])),
                                    known=torch.tensor([float(k in set(y["known"].tolist())) for k in MARKS])))
         groups = {}
         for it in self.items:
@@ -142,7 +141,7 @@ class Data:
         self.queue.append(self.pool.submit(self.load, self.seen))
         self.seen += 1
         c = self.crop
-        X, T, Y, W, H = [], [], [], [], []
+        X, T, Y, W = [], [], [], []
         for i, raw, coarse in self.queue.pop(0).result():
             it = self.items[i]
             k = int(torch.randint(0, 8, (1,), generator=gen))
@@ -156,7 +155,6 @@ class Data:
             x[7], x[8] = (p[5] & 1) * 255.0, (p[5] >> 1) * 255.0
             t = it["values"][p[6].long()]
             m = torch.stack([(p[7 + j // 8] >> (7 - j % 8)) & 1 for j in range(M)]).bool()
-            h = it["attr"][p[9].long() + 256 * p[10].long()]
             u = torch.rand(8, generator=gen).tolist()
             if u[0] < 0.35 and not coarse:
                 f = 1.5 if u[1] < 0.6 else 3.0
@@ -178,17 +176,10 @@ class Data:
             T.append(t)
             Y.append(m)
             W.append(it["known"])
-            H.append(h)
-        return torch.stack(X), torch.stack(T), torch.stack(Y), torch.stack(W).to(DEV), torch.stack(H)
-
-    def weights(self):
-        a = torch.cat([it["attr"][1:] for it in self.items])
-        counts = [torch.bincount(a[:, i][a[:, i] >= 0], minlength=len(v)).float() for i, v in enumerate(HEADS.values())]
-        self.common = [int(n.argmax()) for n in counts]
-        return [(n.sum() / n.clamp_min(1) / max(1, (n > 0).sum())).pow(0.5).clamp(0.3, 4) for n in counts]
+        return torch.stack(X), torch.stack(T), torch.stack(Y), torch.stack(W).to(DEV)
 
 
-def loss_fn(o, t, m, known, house, weights):
+def loss_fn(o, t, m, known):
     o = o.float()
     logp = o[:, :K].log_softmax(1)
     bits = torch.stack([(t >> i) & 1 for i in range(K)], 1).bool()
@@ -207,7 +198,7 @@ def loss_fn(o, t, m, known, house, weights):
     size_a = ((q + sole) * judged).sum((0, 2, 3))
     here = sole.sum((0, 2, 3)) > 50
     area = area + (1 - (2 * (q * sole).sum((0, 2, 3)) + 50) / (size_a + 50))[here].mean()
-    z = o[:, K:K + M]
+    z = o[:, K:]
     y = m.float()
     bce = F.binary_cross_entropy_with_logits(z, y, reduction="none")
     p = z.sigmoid()
@@ -218,12 +209,7 @@ def loss_fn(o, t, m, known, house, weights):
     size = ((p + y) * kk).sum((0, 2, 3))
     seen = (y * kk).sum((0, 2, 3)) > 0
     dice = (1 - (2 * inter + 1) / (size + 1))[seen].mean() if seen.any() else area * 0
-    at, attr = K + M, area * 0
-    for i, v in enumerate(HEADS.values()):
-        if (house[..., i] >= 0).any():
-            attr = attr + F.cross_entropy(o[:, at:at + len(v)], house[..., i], weight=weights[i], ignore_index=-1, label_smoothing=0.05)
-        at += len(v)
-    return area + 20 * mark + 0.5 * dice + 0.1 * attr
+    return area + 20 * mark + 0.5 * dice
 
 
 class Ema:
@@ -248,7 +234,7 @@ def predict(model, x, win=1280, ov=160):
         for c in starts:
             with torch.autocast("cuda", dtype=torch.bfloat16):
                 o = model(torch.from_numpy(x[None, :, r:r + win, c:c + win]).to(DEV).float()).float()
-            o = torch.cat([o[:, :K].softmax(1), o[:, K:K + M].sigmoid(), o[:, K + M:].clamp(-20, 20)], 1)[0]
+            o = torch.cat([o[:, :K].softmax(1), o[:, K:].sigmoid()], 1)[0]
             a = ov // 2
             t, l = (a if r else 0), (a if c else 0)
             out[:, r + t:r + win, c + l:c + win] += o[:, t:, l:].half()
@@ -280,9 +266,9 @@ SURE = {"cc": set(AREAS), "fx": {"house", "driveway", "parking", "deck", "patio"
         "kc": {"house", "outbuilding", "driveway", "parking", "deck", "patio", "pool", "walk", "street", "shrub", "canopy"}}
 
 
-def evaluate(model, todo, low=0, common=None, naip=False):
+def evaluate(model, todo, low=0, naip=False):
     model.eval()
-    total, guess = {}, []
+    total = {}
     for s in todo:
         x, y = planes(s, naip)
         if low:
@@ -305,7 +291,6 @@ def evaluate(model, todo, low=0, common=None, naip=False):
             if c in OBJECTS:
                 for k, v in enumerate(object_scores(mine & judged, tc, OBJECTS[c])):
                     row[2 + k] += v
-        guess.append(house_votes(o, y))
         known = set(y["known"].tolist())
         l, p = np.unpackbits(y["lines"], axis=0)[:len(LINES)], np.unpackbits(y["points"], axis=0)[:8]
         m = np.concatenate([l, p, y["solar"][None]])
@@ -323,29 +308,7 @@ def evaluate(model, todo, low=0, common=None, naip=False):
         if c in total:
             a, b, hit, n, good, made = total[c]
             print(f"  {c:12s} " + (f"IoU {a / max(b, 1):.2f}  " if b else "          ") + (f"found {hit / max(n, 1):4.0%} of {n if c in A else ''}  right {good / max(made, 1):4.0%}" if n else ""), flush=True)
-    houses(np.concatenate(guess), common)
     model.train()
-
-
-def house_votes(o, y):
-    n = len(y["attr"])
-    idx = torch.from_numpy(y["house"].astype(np.int64)).to(DEV).flatten()
-    on = idx > 0
-    votes = torch.zeros(n, NOUT - K - M, device=DEV).index_add_(0, idx[on], o[K + M:].flatten(1)[:, on].T.float())
-    return np.concatenate([votes.cpu().numpy(), y["attr"]], 1)[1:]
-
-
-def houses(v, common):
-    at, names = 0, list(HEADS)
-    for i, k in enumerate(names):
-        p, t = v[:, at:at + len(HEADS[k])].argmax(1), v[:, i - len(names)].astype(int)
-        at += len(HEADS[k])
-        ok = t >= 0
-        if ok.sum() < 20:
-            continue
-        base = np.bincount(t[ok]).argmax() if common is None else common[i]
-        each = " ".join(f"{c} {(p[t == j] == j).mean():.2f}({(t == j).sum()})" for j, c in enumerate(HEADS[k]) if (t == j).sum() >= 8)
-        print(f"  {k:8s} right {(p[ok] == t[ok]).mean():.2f}  always-{HEADS[k][base]} {(t[ok] == base).mean():.2f}  n {ok.sum()} | {each}", flush=True)
 
 
 def cuts(o, y, total):
@@ -429,21 +392,21 @@ def train(a):
     torch.manual_seed(0)
     gen = torch.Generator().manual_seed(0)
     data = Data(ready("train,house"), a.crop, a.bs)
-    weights = data.weights()
     print(len(data.items), "sites", [it["id"] for it in data.items], flush=True)
     model = UNet(pretrained=True).to(DEV).to(memory_format=torch.channels_last)
     if a.init:
-        model.load_state_dict(torch.load(RUNS / a.init / "model.pt"))
+        old = torch.load(RUNS / a.init / "model.pt")
+        model.load_state_dict({k: v[:NOUT] if k.startswith("head.") else v for k, v in old.items()})
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-2)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=a.steps, pct_start=0.05)
     out = RUNS / a.name
     out.mkdir(parents=True, exist_ok=True)
     ema, t0, tot = Ema(model), time.time(), 0.0
     for step in range(1, a.steps + 1):
-        x, t, m, k, h = data.batch(gen)
+        x, t, m, k = data.batch(gen)
         with torch.autocast("cuda", dtype=torch.bfloat16):
             o = model(x.contiguous(memory_format=torch.channels_last))
-        loss = loss_fn(o, t, m, k, h, weights)
+        loss = loss_fn(o, t, m, k)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
@@ -456,8 +419,8 @@ def train(a):
             tot = 0.0
         if step % a.every == 0 or step == a.steps:
             torch.save(ema.m.state_dict(), out / "model.pt")
-            evaluate(ema.m, ready("val"), common=data.common)
-            evaluate(ema.m, [s for s in ready("val") if (s.dir / "naip.npy").exists()], common=data.common, naip=True)
+            evaluate(ema.m, ready("val"))
+            evaluate(ema.m, [s for s in ready("val") if (s.dir / "naip.npy").exists()], naip=True)
 
 
 if __name__ == "__main__":
