@@ -68,6 +68,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         std::fs::write(out, format!("[{}]", rows.join(",")))?;
         return Ok(());
     }
+    if args.first().is_some_and(|a| a == "roofs") {
+        let usage = "usage: mapgen roofs AREA.json X,Y;X,Y;... (read from a file)";
+        let [path, points] = &args[1..] else { return Err(usage.into()) };
+        let m = mapgen::gamify_area(&area::Area::from_json(&std::fs::read_to_string(path)?)?, DEFAULT_SEED)?;
+        for l in std::fs::read_to_string(points)?.lines() {
+            let v: Vec<f32> = l.split(',').filter_map(|s| s.parse().ok()).collect();
+            let p = sim::map::Vec2::new(v[0], v[1]);
+            match m.buildings.iter().position(|b| sim::map::point_in_polygon(p, &b.footprint)) {
+                Some(i) => println!("{i},{:.3},{}", sim::map::roof_height(&m.buildings[i], p) - m.buildings[i].base_m, m.buildings[i].roof_faces.iter().filter(|f| f.plane().is_some()).count()),
+                None => println!("-1,0,0"),
+            }
+        }
+        return Ok(());
+    }
     if args.first().is_some_and(|a| a == "cover") {
         let usage = "usage: mapgen cover AREA.json OUT.bin";
         let [path, out] = &args[1..] else { return Err(usage.into()) };

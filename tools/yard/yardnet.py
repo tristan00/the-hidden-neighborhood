@@ -78,8 +78,8 @@ def height(s):
     return np.clip(cv2.resize(h, (N, N), interpolation=cv2.INTER_LINEAR) * 10, 0, 255).astype(np.uint8), 255
 
 
-def planes(s):
-    p = np.load(s.dir / "photo.npy")
+def planes(s, naip=False):
+    p = cv2.resize(np.load(s.dir / "naip.npy"), (N, N), interpolation=cv2.INTER_LINEAR) if naip else np.load(s.dir / "photo.npy")
     y = np.load(s.dir / "y.npz")
     h, hf = height(s)
     nir = 255 if p[..., 3].any() else 0
@@ -113,7 +113,7 @@ class Data:
         for s in todo:
             x = pack(s)
             z, y = np.load(s.dir / "pack_meta.npz"), np.load(s.dir / "y.npz")
-            self.items.append(dict(id=s.id, x=x, values=torch.from_numpy(z["values"]).to(DEV), attr=torch.from_numpy(y["attr"].astype(np.int64)).to(DEV), flags=(float(z["nir"]), float(z["height"])),
+            self.items.append(dict(id=s.id, x=x, naip=np.load(s.dir / "naip.npy") if (s.dir / "naip.npy").exists() else None, values=torch.from_numpy(z["values"]).to(DEV), attr=torch.from_numpy(y["attr"].astype(np.int64)).to(DEV), flags=(float(z["nir"]), float(z["height"])),
                                    known=torch.tensor([float(k in set(y["known"].tolist())) for k in MARKS])))
         groups = {}
         for it in self.items:
@@ -128,8 +128,14 @@ class Data:
         rng, c = np.random.default_rng(seed), self.crop
         out = []
         for i in rng.choice(len(self.items), self.bs, p=self.w):
-            r, q = rng.integers(0, N - c + 1, 2)
-            out.append((i, torch.from_numpy(np.array(self.items[i]["x"][r:r + c, q:q + c]))))
+            it = self.items[i]
+            r, q = rng.integers(0, (N - c) // 5 + 1, 2) * 5
+            x = np.array(it["x"][r:r + c, q:q + c])
+            coarse = it["naip"] is not None and rng.random() < 0.4
+            if coarse:
+                a, b, k = r * 2 // 5, q * 2 // 5, c * 2 // 5
+                x[..., :4] = cv2.resize(it["naip"][a:a + k, b:b + k], (c, c), interpolation=cv2.INTER_LINEAR)
+            out.append((i, torch.from_numpy(x), coarse))
         return out
 
     def batch(self, gen):
@@ -137,7 +143,7 @@ class Data:
         self.seen += 1
         c = self.crop
         X, T, Y, W, H = [], [], [], [], []
-        for i, raw in self.queue.pop(0).result():
+        for i, raw, coarse in self.queue.pop(0).result():
             it = self.items[i]
             k = int(torch.randint(0, 8, (1,), generator=gen))
             p = raw.to(DEV, non_blocking=True).permute(2, 0, 1)
@@ -145,12 +151,14 @@ class Data:
             x = torch.empty(IN, c, c, device=DEV)
             x[:5] = p[:5]
             x[5], x[6] = it["flags"]
+            if coarse:
+                x[5] = 255
             x[7], x[8] = (p[5] & 1) * 255.0, (p[5] >> 1) * 255.0
             t = it["values"][p[6].long()]
             m = torch.stack([(p[7 + j // 8] >> (7 - j % 8)) & 1 for j in range(M)]).bool()
             h = it["attr"][p[9].long() + 256 * p[10].long()]
             u = torch.rand(8, generator=gen).tolist()
-            if u[0] < 0.35:
+            if u[0] < 0.35 and not coarse:
                 f = 1.5 if u[1] < 0.6 else 3.0
                 low = F.interpolate(x[None, :4], scale_factor=1 / f, mode="area")
                 x[:4] = F.interpolate(low, size=(c, c), mode="bilinear", align_corners=False)[0]
@@ -272,11 +280,11 @@ SURE = {"cc": set(AREAS), "fx": {"house", "driveway", "parking", "deck", "patio"
         "kc": {"house", "outbuilding", "driveway", "parking", "deck", "patio", "pool", "walk", "street", "shrub", "canopy"}}
 
 
-def evaluate(model, todo, low=0, common=None):
+def evaluate(model, todo, low=0, common=None, naip=False):
     model.eval()
     total, guess = {}, []
     for s in todo:
-        x, y = planes(s)
+        x, y = planes(s, naip)
         if low:
             for i in range(4):
                 small = cv2.resize(x[i], None, fx=1 / low, fy=1 / low, interpolation=cv2.INTER_AREA)
@@ -404,7 +412,6 @@ def tune(model, todo):
                 else:
                     off[c] -= d
     print(f"mean IoU {best:.3f}", {AREAS[i]: round(float(off[i]), 1) for i in range(K) if off[i]})
-    off[AREAS.index("planter")] = -20
     model.head.bias[:K] += off
     for c, v in marks.items():
         f = {k: 2 * p * q / max(p + q, 1e-6) for k, (p, q) in ((k, (a / max(b, 1), d / max(e, 1))) for k, (a, b, d, e) in v.items())}
@@ -450,6 +457,7 @@ def train(a):
         if step % a.every == 0 or step == a.steps:
             torch.save(ema.m.state_dict(), out / "model.pt")
             evaluate(ema.m, ready("val"), common=data.common)
+            evaluate(ema.m, [s for s in ready("val") if (s.dir / "naip.npy").exists()], common=data.common, naip=True)
 
 
 if __name__ == "__main__":
@@ -464,6 +472,7 @@ if __name__ == "__main__":
     ap.add_argument("--lr", type=float, default=6e-4)
     ap.add_argument("--split", default="val")
     ap.add_argument("--low", type=float, default=0)
+    ap.add_argument("--naip", action="store_true")
     a = ap.parse_args()
     if a.step == "train":
         train(a)
@@ -479,4 +488,4 @@ if __name__ == "__main__":
 
             export(model.eval(), Path(__file__).resolve().parents[2] / "crates/area_describer/models/yard.w8")
         else:
-            evaluate(model, ready(a.split), a.low)
+            evaluate(model, ready(a.split), a.low, naip=a.naip)

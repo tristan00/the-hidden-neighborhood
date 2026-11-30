@@ -51,13 +51,20 @@ fn pieces(b: &Building, bi: usize) -> Vec<RoofPiece> {
     let cen = centroid(&b.footprint);
     let seed = hash(cen.x, cen.y, 17 + bi as u32);
     let mut out: Vec<RoofPiece> = Vec::new();
-    if !b.roof_faces.is_empty() || b.kind == BuildingKind::Greenhouse {
+    if b.kind == BuildingKind::Greenhouse || !b.roof_faces.is_empty() && b.kind != BuildingKind::House {
         return out;
     }
     let piece = |kind, at: Vec2, (x, h, y): (f32, f32, f32), lift: f32, yaw: f32| {
         let lo = roof_height(b, at) + lift;
         RoofPiece { kind, at, half: Vec2::new(x * 0.5, y * 0.5), lo, hi: lo + h, yaw }
     };
+    let ridge = b.roof_faces.iter().flat_map(|f| &f.vertices).max_by(|a, b| a[2].total_cmp(&b[2]));
+    if let Some(v) = ridge {
+        let top = Vec2::new(v[0], v[1]);
+        let spots = [0.12, 0.3, 0.5, 0.75].map(|t| Vec2::new(top.x + (cen.x - top.x) * t, top.y + (cen.y - top.y) * t));
+        out.extend(spots.into_iter().find(|p| point_in_polygon(*p, &b.footprint) && nearest_on_boundary(&b.footprint, *p).1 >= 0.45).map(|q| piece(PieceKind::Chimney, q, (0.6, 1.5, 0.6), -0.45, 0.0)));
+        return out;
+    }
     let area = signed_area(&b.footprint).abs();
     if let Some(r) = pitched_roof(b) {
         let (r0, r1) = if matches!(r.form, RoofForm::Hip | RoofForm::HalfHip | RoofForm::Mansard | RoofForm::Pyramid) { r.hip_ridge() } else { r.ridge_ends() };

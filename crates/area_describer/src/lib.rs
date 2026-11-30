@@ -55,6 +55,7 @@ mod regional;
 mod roles;
 mod roof_homes;
 mod roof_audit;
+mod roof_faces;
 pub use roof_audit::audit as audit_roof_heights;
 pub use roof_audit::canopy as audit_canopy;
 mod scene;

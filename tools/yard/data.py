@@ -154,6 +154,25 @@ def photo(s):
     return f"mean {x[..., :3].mean():.0f} nir {x[..., 3].mean():.0f} black {(x[..., :3].sum(2) == 0).mean():.1%}"
 
 
+def edges(g):
+    g = cv2.GaussianBlur(g.astype(np.float32), (0, 0), 1.5)
+    return cv2.magnitude(cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1))
+
+
+def naip(s):
+    f = s.dir / "naip.npy"
+    if f.exists() or not (s.dir / "photo.npy").exists():
+        return "have"
+    x = lots_fetch._naip(s.bbox(), SIZE * 2)
+    sharp = cv2.resize(np.load(s.dir / "photo.npy")[..., :3].mean(2).astype(np.float32), (SIZE * 2, SIZE * 2), interpolation=cv2.INTER_AREA)
+    (dx, dy), sure = cv2.phaseCorrelate(edges(sharp), edges(x[..., :3].mean(2)), cv2.createHanningWindow((SIZE * 2, SIZE * 2), cv2.CV_32F))
+    if max(abs(dx), abs(dy)) > 10:
+        dx = dy = 0.0
+    x = cv2.warpAffine(x, np.float32([[1, 0, -dx], [0, 1, -dy]]), (SIZE * 2, SIZE * 2), flags=cv2.INTER_LINEAR)
+    np.save(f, x)
+    return f"mean {x[..., :3].mean():.0f} nir {x[..., 3].mean():.0f} moved {dx / 2:.1f},{dy / 2:.1f} m, strength {sure:.2f}"
+
+
 def features(url, fields, s, where="1=1"):
     out, off = [], 0
     so, w, no, e = s.bbox()
@@ -208,7 +227,7 @@ def labels(s):
     return {k: len(z[k]) for k in todo if k in z} | ({"FAILED": failed} if failed else {})
 
 
-STEPS = {"labels": labels, "photo": photo, "elev": lots_fetch.fetch_elev, "buildings": lots_fetch.fetch_buildings, "vectors": lots_fetch.fetch_vectors}
+STEPS = {"labels": labels, "photo": photo, "naip": naip, "elev": lots_fetch.fetch_elev, "buildings": lots_fetch.fetch_buildings, "vectors": lots_fetch.fetch_vectors}
 
 
 def main():

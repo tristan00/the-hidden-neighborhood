@@ -328,6 +328,48 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
     (d.classes, crowns)
 }
 
+const CHECK_EVERY: usize = 5;
+
+fn give_faces(m: &mut Scene, fits: &[Option<crate::lidar::RoofFit>]) {
+    let dump = std::env::var("AREA_DESCRIBER_ROOF_CHECK").ok();
+    let mut rows = String::new();
+    let mut given = 0;
+    for (b, fit) in m.buildings.iter_mut().zip(fits) {
+        let Some(fit) = fit.as_ref().filter(|_| b.roof_faces.is_empty()) else { continue };
+        let local: Vec<Vec2> = b.footprint.iter().map(|p| Vec2::new(p.x - fit.centre.x, p.y - fit.centre.y)).collect();
+        let used = |i: usize| dump.is_none() || i % CHECK_EVERY != 0;
+        let pts: Vec<_> = fit.cloud.iter().enumerate().filter(|(i, _)| used(*i)).map(|(_, p)| *p).collect();
+        if dump.is_some() {
+            let held: Vec<String> = fit.cloud.iter().enumerate().filter(|(i, _)| !used(*i)).map(|(_, p)| format!("[{:.2},{:.2},{:.2}]", p.0 + fit.centre.x as f64, p.1 + fit.centre.y as f64, p.2)).collect();
+            rows.push_str(&format!("{{\"points\":[{}]}}
+", held.join(",")));
+        }
+        let Some(mut faces) = crate::roof_faces::build(&pts, &local) else { continue };
+        for v in faces.iter_mut().flat_map(|f| &mut f.vertices) {
+            v[0] += fit.centre.x;
+            v[1] += fit.centre.y;
+        }
+        let eave = crate::roof_faces::eave(&faces, &b.footprint);
+        let top = faces.iter().flat_map(|f| &f.vertices).map(|v| v[2]).fold(f32::MIN, f32::max);
+        if eave < 1.8 {
+            continue;
+        }
+        (b.height, b.height_measured, b.roof.rise_m, b.observed_ridge_m) = (eave, true, (top - eave).max(0.0), Some(top));
+        let flat = faces.iter().filter_map(|f| f.plane()).all(|p| p[0].hypot(p[1]) < 0.09);
+        b.roof.shape = match b.roof.shape {
+            _ if flat => crate::scene::RoofShape::Flat,
+            crate::scene::RoofShape::Flat | crate::scene::RoofShape::Auto => crate::scene::RoofShape::Complex,
+            s => s,
+        };
+        b.roof_faces = faces;
+        given += 1;
+    }
+    eprintln!("area_describer: roof faces built for {given} of {} buildings", m.buildings.len());
+    if let Some(path) = dump {
+        let _ = std::fs::write(path, rows);
+    }
+}
+
 pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, crowns: &mut Vec<(Vec2, f32, f32)>, classes: Option<&ClassMap>, country: crate::models::Country) -> crate::lidar::Grids {
     use crate::lidar::{self, RoofShape as L};
     use crate::scene::{Fence, FenceMaterial, RoofShape, Source};
@@ -449,6 +491,9 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, crowns: &mut Vec<
         m.buildings[bi].storeys = lidar::storeys_from_eave_cut(e, cut);
     }
     apply_models(m, &cloud, &g, &fits, &used_eave, &rule_storeys, cut, country);
+    if !g.raster {
+        give_faces(m, &fits);
+    }
     plausible_buildings(m);
     let fps: Vec<&[Vec2]> = m.buildings.iter().map(|b| b.footprint.as_slice()).collect();
     let tops = lidar::trees(&g, &fps);

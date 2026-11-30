@@ -1461,6 +1461,8 @@ pub struct RoofFit {
     pub plane_envelope: bool,
     pub boundary_support: f32,
     pub eave_support: f32,
+    pub cloud: Vec<(f64, f64, f64)>,
+    pub centre: Vec2,
 }
 
 pub fn storeys_from_eave(eave_m: f32) -> u8 {
@@ -1933,6 +1935,7 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
     }
     let support = roof_boundary_support(&major.iter().map(|p| p.0).collect::<Vec<_>>(), &fp, ctr, &pts, eave);
     Some(RoofFit {
+        centre: Vec2::new(ctr.x - shift.x, ctr.y - shift.y),
         plane_envelope: envelope.is_some(),
         boundary_support: support.0,
         eave_support: support.1,
@@ -1946,12 +1949,13 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
         ridge_dir,
         ridge_azimuth_deg: ridge_az,
         storeys: storeys_from_eave(eave),
-        points: pts.len(),
         fit_rms_m: rms,
         cover: major.iter().map(|p| p.0.share).sum(),
         planes: major.into_iter().map(|p| p.0).collect(),
         shift,
         ground_z,
+        points: pts.len(),
+        cloud: pts,
         mask_cover,
     })
 }

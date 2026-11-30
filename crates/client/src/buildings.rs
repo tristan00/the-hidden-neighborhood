@@ -701,6 +701,14 @@ fn piece(g: &mut Geo, p: &RoofPiece, brick: Color) {
     }
 }
 
+fn wall_top(b: &Building, a: MapVec2, e: MapVec2) -> f32 {
+    if b.roof_faces.is_empty() {
+        return b.height;
+    }
+    let n = ((e.x - a.x).hypot(e.y - a.y) / 0.4).ceil().max(2.0) as usize;
+    (1..n).map(|k| roof_height(b, lerp2(a, e, k as f32 / n as f32))).fold(b.height, f32::min).max(0.5)
+}
+
 fn upper_walls(g: &mut Geo, b: &Building) {
     let poly = &b.footprint;
     let s = signed_area(poly).signum();
@@ -708,11 +716,12 @@ fn upper_walls(g: &mut Geo, b: &Building) {
         let (a, e) = (poly[i], poly[(i + 1) % poly.len()]);
         let (dx, dy) = (e.x - a.x, e.y - a.y);
         let n = (dx.hypot(dy) / 0.4).ceil() as usize;
+        let from = wall_top(b, a, e);
         for k in 0..n {
             let (p, q) = (lerp2(a, e, k as f32 / n as f32), lerp2(a, e, (k + 1) as f32 / n as f32));
             let (hp, hq) = (roof_height(b, p), roof_height(b, q));
-            if hp.max(hq) > b.height + 0.02 {
-                g.quad(to_bevy(p, b.height), to_bevy(q, b.height), to_bevy(q, hq.max(b.height)), to_bevy(p, hp.max(b.height)), Vec3::new(dy * s, 0.0, dx * s));
+            if hp.max(hq) > from + 0.02 {
+                g.quad(to_bevy(p, from), to_bevy(q, from), to_bevy(q, hq.max(from)), to_bevy(p, hp.max(from)), Vec3::new(dy * s, 0.0, dx * s));
             }
         }
     }
@@ -759,6 +768,8 @@ pub fn building(l: &mut Layers, pools: &mut Geo, glazed: &mut BTreeSet<(usize, u
     for i in 0..n {
         let e = Edge::of(poly, i);
         let (a, b) = (e.a, e.at(e.len, 0.0));
+        let h = wall_top(bd, a, b);
+        let split = split.min(h);
         let is_door = !outbuilding && door_at.is_some_and(|d| d.edge == i);
         let door_s = door_at.filter(|_| is_door).map_or(e.len * 0.5, |d| e.along(d.at));
         let face = fronts.iter().find(|f| f.edge == i);
@@ -791,7 +802,7 @@ pub fn building(l: &mut Layers, pools: &mut Geo, glazed: &mut BTreeSet<(usize, u
                 wins.extend((0..cols).filter(|k| (2 * k + 1 - cols).abs() <= 1).map(|k| Win { d: e.len * (k as f32 + 0.5) / cols as f32, y: h + 0.9, w: fa.win_w.min(0.95), h: fa.win_h.min(1.1), row: storeys, id: None, raised: 0.0 }));
             }
             wins.retain(|w| {
-                let limit = if w.row == storeys { [-0.5, 0.0, 0.5].into_iter().map(|s| roof_height(bd, e.at(w.d + w.w * s, -0.02))).fold(f32::INFINITY, f32::min) } else { h };
+                let limit = if w.row == storeys || !bd.roof_faces.is_empty() { [-0.5, 0.0, 0.5].into_iter().map(|s| roof_height(bd, e.at(w.d + w.w * s, -0.02))).fold(f32::INFINITY, f32::min) } else { h };
                 w.y + w.h * 0.5 <= limit - 0.25
                     && !(is_door && w.row == 0 && (w.d - door_s).abs() < w.w * 0.5 + 0.7)
                     && !(w.row == 0 && garage.is_some_and(|(g0, g1)| w.d > g0 - 0.7 && w.d < g1 + 0.7))
@@ -800,7 +811,7 @@ pub fn building(l: &mut Layers, pools: &mut Geo, glazed: &mut BTreeSet<(usize, u
                     && !map.buildings.iter().enumerate().any(|(bi, o)| bi != idx && o.base_m + o.height > base + w.y && point_in_polygon(e.at(w.d, 0.3), &o.footprint))
             });
         }
-        let cuts: Vec<Cut> = wins.iter().filter(|w| w.row < storeys).map(Win::cut).chain(ajar.iter().copied()).collect();
+        let cuts: Vec<Cut> = wins.iter().filter(|w| w.row < storeys && w.y + w.h * 0.5 < h).map(Win::cut).chain(ajar.iter().copied()).collect();
         {
             let k = &mut e.kit(&mut l.solid);
             paint_as(k, wall);
@@ -932,9 +943,15 @@ pub fn building(l: &mut Layers, pools: &mut Geo, glazed: &mut BTreeSet<(usize, u
     let g = &mut l.solid;
     let cover: Skin = (roof_c, if sloped { vernacular::pitched_roof(bd, map) } else { S::Membrane }, 0.0);
     if !bd.roof_faces.is_empty() {
-        let faces: Vec<Vec<Vec3>> = bd.roof_faces.iter().chain(&bd.roof_completion).map(|f| f.vertices.iter().map(|v| to_bevy(MapVec2::new(v[0], v[1]), v[2])).collect()).collect();
-        roof(g, &faces, cover, trim, sloped);
+        let (faces, drops): (Vec<_>, Vec<_>) = bd.roof_faces.iter().chain(&bd.roof_completion).partition(|f| f.plane().is_some());
+        let placed = |f: &area::RoofFace| -> Vec<Vec3> { f.vertices.iter().map(|v| to_bevy(MapVec2::new(v[0], v[1]), v[2])).collect() };
+        roof(g, &faces.into_iter().map(placed).collect::<Vec<_>>(), cover, trim, sloped);
         paint_as(&mut Kit::new(g, Vec3::ZERO, 0.0), top_skin);
+        for d in drops.into_iter().map(placed).filter(|d| d.len() == 4) {
+            let n = (d[1] - d[0]).cross(Vec3::Y).normalize_or(Vec3::X);
+            g.quad(d[0], d[1], d[2], d[3], n);
+            g.quad(d[3], d[2], d[1], d[0], -n);
+        }
         upper_walls(g, bd);
     } else if let Some(r) = pitched_roof(bd) {
         let over = outset(poly, sim::map::ROOF_OVERHANG);
@@ -965,7 +982,7 @@ pub fn building(l: &mut Layers, pools: &mut Geo, glazed: &mut BTreeSet<(usize, u
     if bd.solar {
         panels(g, &solar_faces(bd));
     }
-    if bd.roof_faces.is_empty() {
+    {
         let brick = if wall.1 == S::Brick { shade(wall_c, 0.92) } else { candy(150, 92, 76) };
         for p in &roof_pieces(bd, idx) {
             piece(g, p, brick);
