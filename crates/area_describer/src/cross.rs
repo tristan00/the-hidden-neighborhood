@@ -105,7 +105,7 @@ pub fn apply(m: &mut Scene, g: &Ground) {
     let mut class = g.classes();
     let mut lot = vec![0u8; class.len()];
     for l in &m.lots {
-        planes::fill(g.n, &l.outline, &mut lot, 1);
+        planes::fill(g.n, planes::MPP, &l.outline, &mut lot, 1);
     }
     for (c, _) in class.iter_mut().zip(&lot).filter(|(c, l)| **l > 0 && matches!(**c, SIDEWALK | CYCLEWAY)) {
         *c = PAVED;

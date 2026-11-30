@@ -10,7 +10,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PIL import Image
-from shapely.geometry import shape
+from shapely.geometry import Polygon, shape
 from shapely.ops import transform
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "lots"))
@@ -38,10 +38,14 @@ LAYERS = {
                 "record": ((VA_LOTS, "PTM_ID"), (FX + "Tax_Administration_Real_Estate_Dwelling_Data/FeatureServer/0/query", "PARID", "EXTWALL_DESC,USER13_DESC,USER7_DESC,STYLE_DESC,YRBLT"))},
     "ct": {"cover": (CT, "CateTitle"), "record": ((CT_LOTS, "CAMA_Link"), ("https://data.ct.gov/resource/ibe8-9i3q.json", "link", "roof_structure_description,roof_cover_description,ext_wall1_description,style_desc,stories,ayb"))},
     "easton": {"record": (MASS_LOTS, "STYLE,STORIES,YEAR_BUILT,USE_CODE"), "line": ("https://services2.arcgis.com/G6TP4SnXQoFs2r0T/arcgis/rest/services/Planimetry_2017/FeatureServer/6", "Type")},
+    "osm": {},
     "king": {"cover": ("https://services.arcgis.com/Ej0PsM5Aw677QF1W/arcgis/rest/services/2023_Land_Cover_Feature_Service/FeatureServer/0", "Category")},
 }
+for _layers in LAYERS.values():
+    _layers["osm"] = ("osm", "building")
 ARC = {"fairfax": "https://www.fairfaxcounty.gov/gisimagery/rest/services/AerialPhotography/2024AerialPhotography3inch/ImageServer",
-       "ct": "https://cteco.uconn.edu/ctraster/rest/services/images/Ortho_2023/ImageServer"}
+       "ct": "https://cteco.uconn.edu/ctraster/rest/services/images/Ortho_2023/ImageServer",
+       "virginia": "https://vginmaps.vdem.virginia.gov/arcgis/rest/services/VBMP_Imagery/MostRecentImagery_WGS/MapServer"}
 MASS = "https://tiles.arcgis.com/tiles/hGdibHYSPO59RG1h/arcgis/rest/services/Massachusetts_Aerial_Imagery_2025"
 TILES = {"mass": (MASS + "/MapServer", MASS + "_CIR/MapServer"),
          "king": ("https://gismaps.kingcounty.gov/arcgis/rest/services/BaseMaps/KingCo_Aerial_2023/MapServer", None)}
@@ -109,7 +113,7 @@ def arc_photo(s):
         q = {"bbox": f"{w:.8f},{so:.8f},{e:.8f},{no:.8f}", "bboxSR": 4326, "imageSR": 4326, "size": f"{k},{k}", "format": "jpgpng", "f": "image", "adjustAspectRatio": "false"}
         sets = [("0,1,2", (0, 1, 2))] + ([("3,0,1", (3,))] if s.photo == "ct" else [])
         for bands, to in sets:
-            b = get(url + "/exportImage", {**q, "bandIds": bands}, check=is_image)
+            b = get(url + ("/export" if url.endswith("MapServer") else "/exportImage"), {**q, "format": "png24" if url.endswith("MapServer") else q["format"], "bandIds": bands}, check=is_image)
             im = np.asarray(Image.open(io.BytesIO(b)).convert("RGB").resize((k, k)))
             for i, t in enumerate(to):
                 out[r * k:(r + 1) * k, c * k:(c + 1) * k, t] = im[..., i]
@@ -180,6 +184,13 @@ def joined(parcels, table, s):
     return [(g, rows[p[key]]) for g, p in lots if p.get(key) in rows]
 
 
+def osm(tag, s):
+    so, w, no, e = s.bbox()
+    q = f'[out:json][timeout:120];way["{tag}"]({so:.6f},{w:.6f},{no:.6f},{e:.6f});out tags geom;'
+    j = json.loads(get("https://overpass-api.de/api/interpreter", data={"data": q}, headers={"User-Agent": "map-research/1.0", "Accept": "application/json"}, check=lambda b: json.loads(b)["elements"]))
+    return [(Polygon([s.to_local(p["lon"], p["lat"]) for p in v["geometry"]]), v["tags"]) for v in j["elements"] if len(v["geometry"]) > 3]
+
+
 def labels(s):
     f = s.dir / "labels.pkl"
     z = pickle.load(open(f, "rb")) if f.exists() else {}
@@ -190,8 +201,8 @@ def labels(s):
     for k in todo:
         u, v, *more = LAYERS[s.labels][k]
         try:
-            z[k] = joined(u, v, s) if isinstance(u, tuple) else features(u, v, s, *more)
-        except RuntimeError as e:
+            z[k] = joined(u, v, s) if isinstance(u, tuple) else osm(v, s) if u == "osm" else features(u, v, s, *more)
+        except (RuntimeError, SystemExit) as e:
             failed.append(f"{k}: {str(e)[-60:]}")
     pickle.dump(z, open(f, "wb"))
     return {k: len(z[k]) for k in todo if k in z} | ({"FAILED": failed} if failed else {})

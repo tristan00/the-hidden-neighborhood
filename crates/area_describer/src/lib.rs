@@ -67,6 +67,7 @@ mod swiss;
 pub mod tiles;
 mod us_structures;
 mod zip_stream;
+mod yard;
 
 use gather::Report;
 use scene::{Scene, Vec2};
@@ -157,6 +158,7 @@ pub struct Observed {
     pub elevation: Option<area::Elevation>,
     pub leaves: Vec<(Vec2, area::LeafType)>,
     pub osm: found::Found,
+    pub yard: Option<found::Found>,
     pub terrain: Option<area::Terrain>,
     pub trees_seen: bool,
 }
@@ -238,10 +240,15 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
     let registered = sharp.or(photo).map(|a| detect::register(a, &m).0);
     let (n, planes) = planes::input(&m, registered.as_ref(), ndsm.as_ref());
     lot_net::fill_lots(&mut m, n, &planes);
+    let yard = registered.as_ref().filter(|_| gather::in_us(lat, lon)).and_then(|a| yard::classify(&m, a, ndsm.as_ref()));
+    if let Some(y) = &yard {
+        m.yard_objects.retain(|o| o.kind != scene::YardKind::Driveway);
+        eprintln!("area_describer: yard model redrew {} of {} buildings", y.redraw(&mut m.buildings), m.buildings.len());
+    }
     let ground = photo.and_then(|_| ground::classify(n, &planes));
     let (classes, mut crowns) = match photo {
         Some(a) => {
-            let (c, t) = real::apply_aerial(&mut m, a, src.fine.filter(|f| (f.size - size).abs() < 0.5), build::tile_roofs_common(lat, lon), ground.as_ref(), src.cover);
+            let (c, t) = real::apply_aerial(&mut m, a, src.fine.filter(|f| (f.size - size).abs() < 0.5), build::tile_roofs_common(lat, lon), ground.as_ref(), src.cover, yard.as_ref());
             (Some(c), t)
         }
         None => (None, Vec::new()),
@@ -305,7 +312,8 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
     let terrain = src.lidar.and_then(terrain::observed);
     streams::lay(&mut m, terrain.as_ref());
     let trees_seen = src.lidar.is_some_and(terrain::trees_seen) || photo.is_some_and(|p| p.has_nir() && aerial::nodata_share(p) < 0.01);
-    Ok(Observed { scene: m, crowns, sides, photo: photo.is_some(), elevation, leaves, osm: details, terrain, trees_seen })
+    let yard = yard.map(|y| y.found(&m.lots));
+    Ok(Observed { scene: m, crowns, sides, photo: photo.is_some(), elevation, leaves, osm: details, yard, terrain, trees_seen })
 }
 
 fn trees_of(m: &Scene) -> Vec<Vec2> {

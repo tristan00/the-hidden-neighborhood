@@ -25,6 +25,7 @@ pub struct Seen {
     h: usize,
     cells: Vec<bool>,
     pub any: bool,
+    pub sure: bool,
 }
 
 impl Seen {
@@ -96,22 +97,22 @@ fn object(kind: YardKind, outline: Vec<Vec2>, source: Source) -> YardObject {
     YardObject { colour: None, kind, outline, height_m: kind.default_height_m(), source }
 }
 
-pub fn interpret(m: &mut MapData) -> Seen {
+pub fn interpret(m: &mut MapData, sure: bool) -> Seen {
     let (w, h) = ((m.width / CELL).ceil() as usize, (m.height / CELL).ceil() as usize);
-    let mut seen = Seen { w, h, cells: vec![false; w * h], any: false };
-    let kept: Vec<bool> = m.areas.iter().map(|a| match a.kind { AreaKind::Paved => drawn(m, &a.polygon), AreaKind::CarPark => true, AreaKind::Footway => a.surface.is_some() || !ragged(&a.polygon), _ => true }).collect();
+    let mut seen = Seen { w, h, cells: vec![false; w * h], any: false, sure };
+    let kept: Vec<bool> = m.areas.iter().map(|a| match a.kind { AreaKind::Paved => drawn(m, &a.polygon), AreaKind::CarPark => true, AreaKind::Footway => sure || a.surface.is_some() || !ragged(&a.polygon), _ => true }).collect();
     for (a, _) in m.areas.iter().zip(&kept).filter(|(_, k)| !**k) { seen.stamp(&a.polygon); }
-    let evidence = |y: &YardObject| matches!(y.kind, YardKind::Driveway | YardKind::Patio) && ragged(&y.outline) || y.kind == YardKind::Driveway && slim(&y.outline);
+    let evidence = |y: &YardObject| !sure && (matches!(y.kind, YardKind::Driveway | YardKind::Patio) && ragged(&y.outline) || y.kind == YardKind::Driveway && slim(&y.outline));
     for y in m.yard_objects.iter().filter(|y| evidence(y)) { seen.stamp(&y.outline); }
     let mut kept = kept.into_iter();
     m.areas.retain(|_| kept.next().unwrap());
-    let streetside: Vec<bool> = m.yard_objects.iter().map(|y| evidence(y) || y.kind == YardKind::Driveway && {
+    let streetside: Vec<bool> = m.yard_objects.iter().map(|y| evidence(y) || !sure && y.kind == YardKind::Driveway && {
         let (a, b, _) = lots::drive_ends(&y.outline);
         plots::nearest_road(m, a).is_some_and(|(w, d)| { let e = dist_to_way(b, w); len2(a, b) > STRIP_M && (d - e).abs() < STRIP_SKEW_M && d.max(e) < w.outer_half() + STRIP_REACH_M })
     }).collect();
     let mut streetside = streetside.into_iter();
     m.yard_objects.retain(|_| !streetside.next().unwrap());
-    for y in m.yard_objects.iter_mut().filter(|y| matches!(y.kind, YardKind::Deck | YardKind::Porch | YardKind::RaisedBed) && ragged(&y.outline)) {
+    for y in m.yard_objects.iter_mut().filter(|y| !sure && matches!(y.kind, YardKind::Deck | YardKind::Porch | YardKind::RaisedBed) && ragged(&y.outline)) {
         let Some(rect) = snug(&hull(&mut y.outline.clone())) else { continue };
         let (c, k) = (plots::centroid(&rect), (signed_area(&y.outline) / signed_area(&rect)).abs().sqrt().min(1.0));
         y.outline = rect.into_iter().map(|p| Vec2::new(c.x + (p.x - c.x) * k, c.y + (p.y - c.y) * k)).collect();
@@ -268,6 +269,7 @@ pub fn drives(m: &mut MapData, seen: &Seen, sites: &[Site]) {
         let odds = match () {
             _ if alley => 0.0,
             _ if b.garage.is_some() => 1.0,
+            _ if seen.sure => 0.0,
             _ if row && !wide && !british => 0.0,
             _ if share >= SEEN_DRIVE => 1.0,
             _ if wide && row => if b.year.unwrap_or(m.lots[s.lot].year_built) >= 1950 { 0.6 } else { 0.0 },

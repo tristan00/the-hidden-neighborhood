@@ -30,6 +30,7 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
         known: area::Known {
             lot_lines: m.lots.iter().any(|l| l.surveyed),
             yards: o.photo,
+            objects: o.yard.is_some(),
             elevation: o.elevation,
             fixtures: Vec::new(),
             trees: o.trees_seen,
@@ -52,6 +53,11 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
     };
     let mut layers: Vec<Found> = layers.to_vec();
     layers.push(o.osm.clone());
+    let surveyed: Vec<Vec<Vec2>> = layers.iter().flat_map(|l| &l.features).map(|f| f.outline.clone()).collect();
+    layers.extend(o.yard.clone());
+    if let Some(y) = o.yard.as_ref().and(layers.last_mut()) {
+        y.features.retain(|f| !surveyed.iter().any(|s| reconcile::overlap(&f.outline, s) > 0.4));
+    }
     let public: Vec<&area::Ground> = layers.iter().filter(|l| l.street_surfaces).flat_map(|l| &l.ground).filter(|g| !reconcile::is_use(g.kind) && g.kind != area::GroundKind::Paved).collect();
     let on_street = |b: &scene::Building| b.kind_is_outbuilding() && b.source != scene::Source::Osm && {
         let c = centroid(&b.footprint);

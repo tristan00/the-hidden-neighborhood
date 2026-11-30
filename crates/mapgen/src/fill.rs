@@ -11,6 +11,7 @@ const SOFT: u32 = u32::MAX - 1;
 #[derive(Default)]
 pub struct FillOptions {
     pub observed: bool,
+    pub objects: bool,
     pub trees_observed: bool,
     pub elevation: bool,
 }
@@ -371,7 +372,7 @@ impl Filler<'_> {
             }
             f.m.yard_objects.push(YardObject { colour: None, kind, outline: poly.iter().map(|&q| pt(q)).collect(), height_m: kind.default_height_m(), source: Source::Generated });
         };
-        if !shown(&[YardKind::Patio, YardKind::Deck]) && pmax - pmin >= 3.0 && self.chance(model.patio) {
+        if !self.opts.objects && !shown(&[YardKind::Patio, YardKind::Deck]) && pmax - pmin >= 3.0 && self.chance(model.patio) {
             let half = ((pmax - pmin) * 0.5 - 0.3).min(2.8);
             let depth = if back_m2 > 60.0 { 3.2 } else { 2.4 };
             'patio: for h in [half, 1.2] {
@@ -384,7 +385,7 @@ impl Filler<'_> {
                 }
             }
         }
-        if !shed_here && back_m2 >= ROOM_SHED_M2 && self.chance(model.shed) {
+        if !self.opts.objects && !shed_here && back_m2 >= ROOM_SHED_M2 && self.chance(model.shed) {
             for _ in 0..4 {
                 let Some(line) = self.along(&lot, fr, fmin - 4.0, 2.8, 0.6, 3.0) else { break; };
                 if self.outbuilding(&line, BuildingKind::Shed, 0.0, 1.8, 2.8, 2.4, 2.4) { break; }

@@ -139,7 +139,7 @@ pub fn register_lots(m: &mut Scene, n: usize, cloud: &crate::lidar::Cloud) -> (f
     (d.x, d.y)
 }
 
-pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_country: bool, ground: Option<&crate::ground::Ground>, cover: Option<&crate::cover::Cover>) -> (ClassMap, Vec<(Vec2, f32, f32)>) {
+pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_country: bool, ground: Option<&crate::ground::Ground>, cover: Option<&crate::cover::Cover>, yard: Option<&crate::yard::Yard>) -> (ClassMap, Vec<(Vec2, f32, f32)>) {
     let mut d = detect::detect(a, m, ground, cover);
     let seen: Vec<f32> = d.roof_rgb.iter().flatten().filter(|(_, sh)| *sh >= 0.3).map(|(c, _)| c[0] as f32 - c[1] as f32).collect();
     let red_cut = two_groups_cut(&seen);
@@ -166,6 +166,11 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
             }
         }
     }
+    if yard.is_some() {
+        d.objects.retain(|o| !matches!(o.kind, YardKind::Pool | YardKind::Patio | YardKind::Driveway | YardKind::Deck));
+    }
+    let by_size = |s: Vec<Vec2>| (if crate::scene::signed_area(&s).abs() >= 18.0 { BuildingKind::Garage } else { BuildingKind::Shed }, s);
+    let sheds = yard.map_or_else(|| std::mem::take(&mut d.sheds).into_iter().map(by_size).collect(), |y| y.outbuildings());
     m.photo.date = a.date.clone();
     m.photo.shift_m = d.classes.shift_m;
     eprintln!("area_describer: imagery registration {:.2},{:.2} m", m.photo.shift_m.0, m.photo.shift_m.1);
@@ -197,7 +202,7 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
         }
         m.yard_objects.push(o);
     }
-    for s in d.sheds {
+    for (kind, s) in sheds {
         let c = centroid(&s);
         if in_field(m, c) {
             continue;
@@ -206,14 +211,12 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
         if clash {
             continue;
         }
-        let area = crate::scene::signed_area(&s).abs();
-        let (kind, h) = if area >= 18.0 { (BuildingKind::Garage, 3.0) } else { (BuildingKind::Shed, 2.4) };
-        let mut b = Building::new(kind, s, h);
+        let mut b = Building::new(kind, s, if kind == BuildingKind::Garage { 3.0 } else { 2.4 });
         b.source = Source::Aerial;
         m.buildings.push(b);
     }
     let model = ground.is_some();
-    {
+    if yard.is_none() {
         let cm = &d.classes;
         let cell = if model { 1.0f32 } else { 2.0f32 };
         let size = m.width;

@@ -55,6 +55,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         std::fs::write(out, format!("[{}]", rows.join(",")))?;
         return Ok(());
     }
+    if args.first().is_some_and(|a| a == "objects") {
+        let usage = "usage: mapgen objects AREA.json OUT.json";
+        let [path, out] = &args[1..] else { return Err(usage.into()) };
+        let m = mapgen::gamify_area(&area::Area::from_json(&std::fs::read_to_string(path)?)?, DEFAULT_SEED)?;
+        let row = |kind: String, pts: &[sim::map::Vec2]| format!("{{\"kind\":\"{}\",\"points\":{:?}}}", kind.to_lowercase(), pts.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>());
+        let rows: Vec<String> = m.yard_objects.iter().map(|y| row(format!("{:?}", y.kind), &y.outline))
+            .chain(m.buildings.iter().map(|b| row(format!("{:?}", b.kind), &b.footprint)))
+            .chain(m.fences.iter().map(|f| row(format!("{}_line", if f.material == sim::map::FenceMaterial::Hedge { "hedge" } else { "fence" }), &f.points)))
+            .chain(m.trees.iter().map(|t| row("tree".into(), &[m.props[t.prop as usize].pos])))
+            .collect();
+        std::fs::write(out, format!("[{}]", rows.join(",")))?;
+        return Ok(());
+    }
     if args.first().is_some_and(|a| a == "cover") {
         let usage = "usage: mapgen cover AREA.json OUT.bin";
         let [path, out] = &args[1..] else { return Err(usage.into()) };

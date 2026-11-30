@@ -132,7 +132,7 @@ fn merge(n: usize, lab: &mut [u32], zone: &[u32], line: &[f32], m: &Scene) {
         .filter(|b| !matches!(b.kind, BuildingKind::Shed | BuildingKind::Greenhouse))
         .map(|b| {
             mask.fill(0);
-            planes::fill(n, &b.footprint, &mut mask, 1);
+            planes::fill(n, planes::MPP, &b.footprint, &mut mask, 1);
             (0..(n * n) as u32).filter(|&i| mask[i as usize] > 0).collect()
         })
         .collect();

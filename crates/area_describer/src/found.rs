@@ -53,6 +53,7 @@ pub struct BuildingFact {
     pub garage: Option<area::GarageRecord>,
     pub purpose: Option<String>,
     pub part: Option<area::BuildingPart>,
+    pub guess: bool,
 }
 
 #[derive(Clone, Debug, Default)]

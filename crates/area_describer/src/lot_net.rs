@@ -65,7 +65,7 @@ fn place(m: &mut Scene, n: usize, prob: &[f32], split: &[bool]) -> usize {
     let mut mask = vec![0u8; n * n];
     for (l, lot) in m.lots.iter().enumerate() {
         mask.fill(0);
-        planes::fill(n, &lot.outline, &mut mask, 1);
+        planes::fill(n, planes::MPP, &lot.outline, &mut mask, 1);
         let v = if split[l] { l as u32 + 2 } else { 0 };
         for (z, _) in zone.iter_mut().zip(&mask).filter(|(_, k)| **k > 0) {
             *z = v;

@@ -74,7 +74,7 @@ pub fn gamify_area(a: &area::Area, seed: u64) -> Result<MapData, Error> {
     let barriers: Vec<(Vec2, Vec2)> = firm.iter().chain(&loose).flat_map(|f| f.points.windows(2).map(|s| (s[0], s[1]))).chain(evidence.sides.iter().flatten().filter(|s| s.barrier.is_some()).flat_map(|s| s.line.windows(2).map(|w| (Vec2::new(w[0].x, w[0].y), Vec2::new(w[1].x, w[1].y))))).collect();
     plots::complete(a, &mut map, &barriers);
     plots::entrances(a, &mut map);
-    let seen = paving::interpret(&mut map);
+    let seen = paving::interpret(&mut map, a.known.objects);
     let sites = plots::sites(&map);
     lots::alley_aprons(&mut map);
     paving::drives(&mut map, &seen, &sites);
@@ -98,7 +98,7 @@ pub fn gamify_area(a: &area::Area, seed: u64) -> Result<MapData, Error> {
     grounds::yards(&mut map, &seen);
     grounds::allotments(&mut map);
     grounds::aisles(&mut map);
-    fill::fill_with(&mut map, seed, &fill::FillOptions { observed: a.known.yards, trees_observed: a.known.trees, elevation: evidence.elevation }, &sites);
+    fill::fill_with(&mut map, seed, &fill::FillOptions { observed: a.known.yards, objects: a.known.objects, trees_observed: a.known.trees, elevation: evidence.elevation }, &sites);
     passages::open_passages(&mut map, &envelopes);
     passages::open_houses(&mut map, &envelopes);
     priors::dress_fences(&mut map);

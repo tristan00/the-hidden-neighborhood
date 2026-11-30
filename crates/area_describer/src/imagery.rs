@@ -1,7 +1,9 @@
 
+use crate::json::{self, Json};
 use crate::aerial::Aerial;
 use crate::net;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Request {
@@ -146,12 +148,22 @@ pub const SHARP: &[Provider] = &[
     Provider {
         name: "Franklin County 3 inch 2025",
         covers: (39.79, -83.27, 40.16, -82.75),
-        rgb: Request::Tiles { url: "https://tiles.arcgis.com/tiles/7r2Wl09a1Apy459r/arcgis/rest/services/2025_Leaf_On_Imagery_RGB_Tile_Package/MapServer", z: 20 },
+        rgb: Request::Tiles { url: "https://tiles.arcgis.com/tiles/7r2Wl09a1Apy459r/arcgis/rest/services/2025_Leaf_On_Imagery_RGB_Tile_Package/MapServer", z: 19 },
         cir: None,
         m_per_px: 0.15,
         max_px: 4000,
         date: "2025",
         attribution: "Franklin County (Ohio) 2025 orthophotography",
+    },
+    Provider {
+        name: "King County 2023",
+        covers: (47.08, -122.54, 47.79, -121.06),
+        rgb: Request::Tiles { url: "https://gismaps.kingcounty.gov/arcgis/rest/services/BaseMaps/KingCo_Aerial_2023/MapServer", z: 19 },
+        cir: None,
+        m_per_px: 0.2,
+        max_px: 4000,
+        date: "2023",
+        attribution: "King County 2023 aerial photos",
     },
 ];
 
@@ -289,8 +301,34 @@ pub fn providers_for(lat: f64, lon: f64) -> Vec<&'static Provider> {
         .collect()
 }
 
+fn catalogue() -> &'static [Provider] {
+    static C: OnceLock<Vec<Provider>> = OnceLock::new();
+    C.get_or_init(|| {
+        let j = json::parse(include_str!("../models/photos.json")).expect("the photo catalogue is JSON");
+        j.as_arr().unwrap_or(&[]).iter().filter_map(listed).collect()
+    })
+}
+
+fn listed(j: &Json) -> Option<Provider> {
+    let r = j.as_arr()?;
+    let s = |k: usize| r.get(k).and_then(Json::as_str).map(|v| crate::catalogue::leak(v.to_string()));
+    let f = |k: usize| r.get(k).and_then(Json::as_f64);
+    let url = s(5)?;
+    let image_server = url.ends_with("ImageServer");
+    Some(Provider {
+        name: s(0)?,
+        covers: (f(1)?, f(2)?, f(3)?, f(4)?),
+        rgb: Request::ArcGis { url, image_server, extra: if image_server { "&bandIds=0,1,2" } else { "" } },
+        cir: None,
+        m_per_px: f(6)?,
+        max_px: 2000,
+        date: s(7)?,
+        attribution: s(0)?,
+    })
+}
+
 pub fn sharp_for(lat: f64, lon: f64) -> impl Iterator<Item = &'static Provider> {
-    SHARP.iter().filter(move |p| p.covers.0 <= lat && lat <= p.covers.2 && p.covers.1 <= lon && lon <= p.covers.3)
+    SHARP.iter().chain(catalogue()).filter(move |p| p.covers.0 <= lat && lat <= p.covers.2 && p.covers.1 <= lon && lon <= p.covers.3)
 }
 
 fn request_url(r: &Request) -> &'static str {
@@ -397,7 +435,7 @@ pub fn fetch(p: &Provider, bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Pa
     let lum: Vec<u8> = a.rgb.as_chunks::<3>().0.iter().map(|c| ((c[0] as u16 + c[1] as u16 + c[2] as u16) / 3) as u8).collect();
     let mean = lum.iter().map(|&v| v as f64).sum::<f64>() / lum.len().max(1) as f64;
     let var = lum.iter().map(|&v| (v as f64 - mean).powi(2)).sum::<f64>() / lum.len().max(1) as f64;
-    if var < 4.0 {
+    if var < 4.0 || crate::aerial::nodata_share(&a) > 0.5 {
         return Err(format!("{}: blank image (no coverage here)", p.name));
     }
     Ok(a)

@@ -50,6 +50,8 @@ pub struct Known {
     pub lot_lines: bool,
     pub yards: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub objects: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub trees: bool,
     pub elevation: Option<Elevation>,
     pub fixtures: Vec<FixtureKind>,

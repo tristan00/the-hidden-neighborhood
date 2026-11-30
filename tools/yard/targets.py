@@ -11,13 +11,19 @@ sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parents[1] / "lots"))
 from data import N, RES, SIZE, sites
 from ground import even_odd
+from records import HEADS, homes
 
-AREAS = ["street", "driveway", "parking", "walk", "patio", "deck", "steps", "pool", "house", "outbuilding", "lawn", "shrub", "canopy", "grassland", "bare", "water", "wetland", "island", "court"]
+AREAS = ["street", "driveway", "parking", "walk", "patio", "deck", "steps", "pool", "house", "shed", "garage", "carport", "greenhouse", "lawn", "shrub", "canopy", "grassland", "bare", "water", "wetland", "island", "court", "trampoline", "hottub", "planter", "playset"]
 LINES = ["fence", "hedge", "wall", "curb", "crosswalk"]
 POINTS = ["tree", "pole", "light", "sign", "inlet", "manhole", "hydrant", "postbox", "solar"]
 A = {c: 1 << i for i, c in enumerate(AREAS)}
-GREEN = A["lawn"] | A["shrub"] | A["canopy"] | A["grassland"] | A["bare"]
+A["outbuilding"] = A["shed"] | A["garage"] | A["carport"] | A["greenhouse"]
+GREEN = A["lawn"] | A["shrub"] | A["canopy"] | A["grassland"] | A["bare"] | A["trampoline"] | A["planter"] | A["playset"]
 SMALL_M2 = 45.0
+LARGE_M2 = 80.0
+AISLE_M2 = 350.0
+TAGGED = {"shed": "shed", "garage": "garage", "garages": "garage", "carport": "carport", "greenhouse": "greenhouse"}
+HOMES = ("house", "detached", "residential", "semidetached_house", "terrace", "apartments", "bungalow")
 SHIFT = 4
 
 
@@ -59,7 +65,7 @@ def dots(t, rows, r):
 
 
 def building(g):
-    return A["outbuilding"] if g.area < SMALL_M2 else A["house"]
+    return A["outbuilding"] if g.area < SMALL_M2 else A["house"] if g.area > LARGE_M2 else A["house"] | A["outbuilding"]
 
 
 def cape(z):
@@ -93,7 +99,7 @@ def ct(z):
     t = np.full((N, N), GREEN | A["water"] | A["wetland"] | A["deck"] | A["steps"], np.int32)
     name = {"pavement": A["street"], "road": A["street"], "bridge": A["street"], "parking": A["parking"], "driveway": A["driveway"], "sidewalk": A["walk"], "swimming_pool": A["pool"], "paved_sport_ground": A["court"]}
     for k in ("pavement", "road", "bridge", "parking", "driveway", "sidewalk", "paved_sport_ground", "swimming_pool"):
-        paint(t, [(g, name[k] if k != "pavement" or g.area > 900 else A["patio"] | A["court"] | A["parking"]) for g, p in z["cover"] if p["CateTitle"] == k])
+        paint(t, [(g, A["patio"] | A["court"] | A["parking"] if k == "pavement" and g.area <= 900 else A["driveway"] | A["parking"] | A["street"] if k == "driveway" and g.area > AISLE_M2 else name[k]) for g, p in z["cover"] if p["CateTitle"] == k])
     paint(t, [(g, building(g)) for g, p in z["cover"] if p["CateTitle"] == "building"])
     return t
 
@@ -122,8 +128,8 @@ def marks(s, z):
         draw(lines[3], [g for g, p in z.get("edge", []) if p["SURFUSE"] in ("Curb", "Curb Cut")], 0.4)
         draw(lines[4], [g for g, p in z.get("paint", []) if p["MARKTYPE"] == "Crosswalk"], 0.6)
         use = lambda *k: [g for g, p in z.get("pole", []) if p["POLEUSE"] in k]
-        for i, (rows, r) in enumerate(((z.get("tree", []), 1.0), (use("Utility Pole w/o Light", "Utility Pole w/ Light"), 0.6), (use("Street Light"), 0.6), (use("Sign"), 0.5), (z.get("inlet", []), 0.5), (z.get("manhole", []), 0.5),
-                                       (z.get("hydrant", []), 0.4), ([q for q in z.get("item", []) if q[1]["FURNTYPE"] == "Post Box"], 0.4))):
+        for i, (rows, r) in enumerate(((z.get("tree", []), 1.5), (use("Utility Pole w/o Light", "Utility Pole w/ Light"), 1.0), (use("Street Light"), 1.0), (use("Sign"), 0.8), (z.get("inlet", []), 0.8), (z.get("manhole", []), 0.8),
+                                       (z.get("hydrant", []), 0.8), ([q for q in z.get("item", []) if q[1]["FURNTYPE"] == "Post Box"], 0.8))):
             dots(points[i], [q[0] if isinstance(q, tuple) else q for q in rows], r)
         t = np.zeros((N, N), np.int32)
         paint(t, [(g, 1) for g, p in z.get("site", []) if p["FCODE"] == "Solar Facility"])
@@ -135,7 +141,15 @@ def marks(s, z):
 def one(s):
     try:
         z = pickle.load(open(s.dir / "labels.pkl", "rb"))
-        t = {"cape": cape, "fairfax": fairfax, "ct": ct, "king": king}[s.labels](z) if s.labels != "easton" else np.zeros((N, N), np.int32)
+        t = {"cape": cape, "fairfax": fairfax, "ct": ct, "king": king}[s.labels](z) if s.labels not in ("easton", "osm") else np.zeros((N, N), np.int32)
+        tagged = [(g, p["building"]) for g, p in z.get("osm", []) if not g.is_empty]
+        if s.labels in ("easton", "osm"):
+            paint(t, [(g, A["house"]) for g, b in tagged if b in HOMES])
+        paint(t, [(g, A[TAGGED[b]]) for g, b in tagged if b in TAGGED])
+        house, attr = np.zeros((N, N), np.int32), [[-1] * len(HEADS)]
+        for g, v in homes(s, z, even_odd):
+            paint(house, [(g, len(attr))])
+            attr.append(v)
         l, p, known = marks(s, z)
         b = np.zeros((N, N), np.uint8)
         roads = np.zeros((N, N), np.uint8)
@@ -151,7 +165,7 @@ def one(s):
                 g = w.get("geometry") or []
                 if (w.get("tags") or {}).get("highway") and len(g) > 1 and w["tags"]["highway"] not in ("footway", "path", "steps", "cycleway"):
                     draw(roads, [LineString([s.to_local(q["lon"], q["lat"]) for q in g])], 4.0)
-        np.savez_compressed(s.dir / "y.npz", t=t, lines=np.packbits(l, axis=0), points=np.packbits(p[:8], axis=0), solar=p[8], building=b, road=roads, known=np.array(known))
+        np.savez_compressed(s.dir / "y.npz", t=t, lines=np.packbits(l, axis=0), points=np.packbits(p[:8], axis=0), solar=p[8], building=b, road=roads, house=house.astype(np.uint16), attr=np.array(attr, np.int8), known=np.array(known))
         share = {c: f"{(t == v).mean():.1%}" for c, v in A.items() if (t == v).mean() > 0.0005}
         return f"{s.id} {share} marks {dict((k, int(l[i].sum())) for i, k in enumerate(LINES) if l[i].any())} {dict((k, int(p[i].sum())) for i, k in enumerate(POINTS) if p[i].any())}"
     except Exception as e:

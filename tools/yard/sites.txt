@@ -75,3 +75,14 @@ h_kingstowne 38.7650 -77.1400 house fairfax fairfax
 h_fallschurch 38.8700 -77.2050 house fairfax fairfax
 h_oakton 38.8800 -77.3000 house fairfax fairfax
 h_westsprings 38.7900 -77.2250 house fairfax fairfax
+os_lynn 42.4620 -70.9800 train osm mass
+os_swampscott 42.4710 -70.9680 train osm mass
+os_melrose 42.4710 -71.0640 train osm mass
+os_winchester 42.4710 -71.1480 train osm mass
+os_everett 42.4080 -71.0400 val osm mass
+os_middletown 41.5440 -72.6480 train osm ct
+os_westhaven 41.2110 -73.0200 train osm ct
+os_mansfield 41.7330 -72.1800 train osm ct
+os_norfolk 36.8280 -76.3440 train osm virginia
+os_norfolk2 36.8190 -76.3800 train osm virginia
+os_arlington 38.8710 -77.1240 train osm virginia

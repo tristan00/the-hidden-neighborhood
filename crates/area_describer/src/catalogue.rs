@@ -12,7 +12,7 @@ pub struct Row {
     fields: [&'static str; 5],
 }
 
-fn leak(s: String) -> &'static str {
+pub fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
 
