@@ -63,7 +63,7 @@ pub struct Known {
 
 impl Known {
     pub fn barriers_seen(&self) -> bool {
-        self.elevation == Some(Elevation::DenseCloud)
+        self.objects || self.elevation == Some(Elevation::DenseCloud)
     }
 }
 

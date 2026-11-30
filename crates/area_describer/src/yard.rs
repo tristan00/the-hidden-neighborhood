@@ -20,8 +20,12 @@ const OVERLAP: usize = 128;
 const APRON_M: f32 = 12.0;
 const OUT: [(u8, BuildingKind); 4] = [(SHED, BuildingKind::Shed), (GARAGE, BuildingKind::Garage), (CARPORT, BuildingKind::Garage), (GREENHOUSE, BuildingKind::Greenhouse)];
 const OUTBUILDING_M2: f32 = 90.0;
+const SNAP_M: f32 = 1.3;
+const TIE_M: f32 = 2.0;
+const STRAY_M: f32 = 6.0;
 const BLOCK_M: f32 = 40.0;
 const CROSSING_PX: u8 = 22;
+const GOOD_IOU: f32 = 0.85;
 const EAVE_M: f32 = 8.0;
 const JOG_M: f32 = 1.1;
 const NONE: u8 = u8::MAX;
@@ -165,6 +169,7 @@ pub fn classify(m: &Scene, photo: &Aerial, ndsm: Option<&Ndsm>) -> Option<Yard> 
             }
         }
     }
+    y.settle(&owner);
     y.traits = m.buildings.iter().zip(votes).filter(|(_, v)| v.1 > 0.0).map(|(b, v)| (centroid(&b.footprint), v.0.map(|t| t / v.1))).collect();
     Some(y)
 }
@@ -414,6 +419,64 @@ fn squared(cells: &[(i32, i32)], least: f32) -> Vec<(f32, f32)> {
     (0..m).map(|i| if i % 2 == 0 { (offs[i], offs[(i + 1) % m]) } else { (offs[(i + 1) % m], offs[i]) }).collect()
 }
 
+fn foot(p: Vec2, a: Vec2, b: Vec2) -> Vec2 {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
+    Vec2::new(a.x + dx * t, a.y + dy * t)
+}
+
+fn gap(a: Vec2, b: Vec2) -> f32 {
+    (a.x - b.x).hypot(a.y - b.y)
+}
+
+fn edges(ring: &[Vec2]) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
+    (0..ring.len()).map(|i| (ring[i], ring[(i + 1) % ring.len()]))
+}
+
+fn onto_plots(line: &mut [Vec2], plots: &[(Vec2, Vec2)]) {
+    let old = line.to_vec();
+    for (i, p) in line.iter_mut().enumerate() {
+        for w in [i.checked_sub(1).map(|j| (old[j], old[i])), old.get(i + 1).map(|q| (old[i], *q))].into_iter().flatten() {
+            let along = |e: &&(Vec2, Vec2)| ((w.1.x - w.0.x) * (e.1.x - e.0.x) + (w.1.y - w.0.y) * (e.1.y - e.0.y)).abs() > 0.96 * gap(w.0, w.1) * gap(e.0, e.1);
+            let near = plots.iter().filter(along).map(|e| foot(old[i], e.0, e.1)).min_by(|a, b| gap(old[i], *a).total_cmp(&gap(old[i], *b)));
+            if let Some(q) = near.filter(|q| gap(old[i], *q) < SNAP_M) {
+                *p = foot(*p, q, Vec2::new(q.x + w.1.x - w.0.x, q.y + w.1.y - w.0.y));
+                if gap(*p, q) > SNAP_M {
+                    *p = q;
+                }
+            }
+        }
+    }
+}
+
+fn tied(lines: Vec<Vec<Vec2>>, m: &Scene) -> Vec<Vec<Vec2>> {
+    let plots: Vec<(Vec2, Vec2)> = m.lots.iter().flat_map(|l| edges(&l.outline)).collect();
+    let walls: Vec<(Vec2, Vec2)> = m.buildings.iter().flat_map(|b| edges(&b.footprint)).collect();
+    let mut lines = lines;
+    for l in &mut lines {
+        onto_plots(l, &plots);
+    }
+    let old = lines.clone();
+    let mut kept = Vec::new();
+    for (i, mut l) in lines.into_iter().enumerate() {
+        let mut held = 0;
+        for e in [0, l.len() - 1] {
+            let p = l[e];
+            let others = old.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, o)| o.windows(2).map(|w| foot(p, w[0], w[1])));
+            let near = others.chain(walls.iter().map(|w| foot(p, w.0, w.1))).chain(plots.iter().map(|w| w.0)).min_by(|a, b| gap(p, *a).total_cmp(&gap(p, *b)));
+            if let Some(q) = near.filter(|q| gap(p, *q) < TIE_M) {
+                l[e] = q;
+                held += 1;
+            }
+        }
+        l.dedup_by(|a, b| gap(*a, *b) < 0.05);
+        if l.len() >= 2 && area::geom::line_length(&l) >= [STRAY_M, 0.6 * STRAY_M, 1.5][held] {
+            kept.push(l);
+        }
+    }
+    kept
+}
+
 impl Yard {
     pub fn redraw(&self, buildings: &mut [Building]) -> usize {
         let on: Vec<bool> = self.class.iter().map(|c| matches!(*c, HOUSE | SHED | GARAGE | CARPORT)).collect();
@@ -442,7 +505,7 @@ impl Yard {
             let Some(px) = parts.get(&(i as u32 + 1)) else { continue };
             let (seen, known) = (px.len() as f32 * MPP * MPP, signed_area(&b.footprint).abs());
             let held = px.iter().filter(|&&p| seed[p] > 0).count() as f32 * MPP * MPP;
-            if !(0.6..1.8).contains(&(seen / known)) || held < 0.6 * known.min(seen) {
+            if held > GOOD_IOU * (seen + known - held) || !(0.6..1.8).contains(&(seen / known)) || held < 0.6 * known.min(seen) {
                 continue;
             }
             let out: Vec<(BuildingKind, usize)> = OUT.iter().map(|k| (k.1, px.iter().filter(|&&i| self.class[i] == k.0).count())).collect();
@@ -492,6 +555,31 @@ impl Yard {
 
     fn point(&self, i: usize) -> Vec2 {
         Vec2::new(((i % self.n) as f32 + 0.5) * MPP, self.n as f32 * MPP - ((i / self.n) as f32 + 0.5) * MPP)
+    }
+
+    fn settle(&mut self, footprints: &[u32]) {
+        let n = self.n as i32;
+        let spots: Vec<(i32, i32)> = (0..footprints.len()).step_by(3).filter(|&i| footprints[i] > 0).map(|i| (i as i32 / n, i as i32 % n)).collect();
+        let hits = |(dr, dc): (i32, i32)| spots.iter().filter(|(r, c)| {
+            let (r, c) = (r + dr, c + dc);
+            r >= 0 && c >= 0 && r < n && c < n && matches!(self.class[(r * n + c) as usize], HOUSE | SHED | GARAGE)
+        }).count();
+        let around = |(r, c): (i32, i32), reach: i32, step: i32| (-reach..=reach).flat_map(move |y| (-reach..=reach).map(move |x| (r + y * step, c + x * step)));
+        let coarse = around((0, 0), 6, 3).max_by_key(|&d| (hits(d), -d.0.abs() - d.1.abs())).unwrap();
+        let (dr, dc) = around(coarse, 2, 1).max_by_key(|&d| (hits(d), -d.0.abs() - d.1.abs())).unwrap();
+        if (dr, dc) == (0, 0) || hits((dr, dc)) * 50 < hits((0, 0)) * 51 {
+            return;
+        }
+        eprintln!("area_describer: yard model moved {:.1},{:.1} m onto the buildings", -dc as f32 * MPP, dr as f32 * MPP);
+        let (class, mark, nn) = (self.class.clone(), self.mark.clone(), self.n * self.n);
+        for i in 0..nn {
+            let (r, c) = (i as i32 / n + dr, i as i32 % n + dc);
+            let from = (r >= 0 && c >= 0 && r < n && c < n).then(|| (r * n + c) as usize);
+            self.class[i] = from.map_or(NONE, |j| class[j]);
+            for k in 0..MARKS {
+                self.mark[k * nn + i] = from.map_or(0, |j| mark[k * nn + j]);
+            }
+        }
     }
 
     fn kept(&self, p: Vec2) -> Vec2 {
@@ -634,8 +722,8 @@ impl Yard {
         }).collect()
     }
 
-    pub fn found(&self, lots: &[Lot]) -> Found {
-        let zone = self.zones(lots);
+    pub fn found(&self, m: &Scene) -> Found {
+        let zone = self.zones(&m.lots);
         let mut out = Found { title: "objects read from the aerial photo".into(), street_surfaces: true, ..Default::default() };
         for (class, kind, least) in [
             (STREET, GroundKind::Carriageway, 20.0),
@@ -669,7 +757,7 @@ impl Yard {
             }
         }
         for (k, kind) in [(FENCE_MARK, BarrierKind::Fence), (HEDGE_MARK, BarrierKind::Hedge), (WALL_MARK, BarrierKind::Wall)] {
-            out.barriers.extend(self.lines(k, 128, 2.5).into_iter().map(|line| Barrier { kind, line, height_m: None, material: None, form: None, colour: None, base: None }));
+            out.barriers.extend(tied(self.lines(k, 128, 2.5), m).into_iter().map(|l| Barrier { kind, line: l.into_iter().map(|p| self.kept(p)).collect(), height_m: None, material: None, form: None, colour: None, base: None }));
         }
         out.trees = self.peaks(TREE_MARK, 128, 2.5).into_iter().map(Tree::at).collect();
         for (k, kind) in [

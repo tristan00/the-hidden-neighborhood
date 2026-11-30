@@ -340,12 +340,36 @@ def houses(v, common):
         print(f"  {k:8s} right {(p[ok] == t[ok]).mean():.2f}  always-{HEADS[k][base]} {(t[ok] == base).mean():.2f}  n {ok.sum()} | {each}", flush=True)
 
 
+def cuts(o, y, total):
+    known = set(y["known"].tolist())
+    l, p = np.unpackbits(y["lines"], axis=0)[:len(LINES)], np.unpackbits(y["points"], axis=0)[:8]
+    m = np.concatenate([l, p, y["solar"][None]])
+    ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
+    for i, c in enumerate(MARKS):
+        if c not in known or m[i].sum() < 50:
+            continue
+        real = m[i].astype(np.uint8)
+        near, (n, lab) = cv2.dilate(real, ker), cv2.connectedComponents(real)
+        for k in (0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75):
+            q = (o[K + i] > k).cpu().numpy().astype(np.uint8)
+            row = total.setdefault(c, {}).setdefault(k, [0, 0, 0, 0])
+            if c in LINES or c == "solar":
+                add = (int((real & cv2.dilate(q, ker)).sum()), int(real.sum()), int((q & near).sum()), int(q.sum()))
+            else:
+                nq, lq = cv2.connectedComponents(q)
+                add = (len(np.unique(lab[cv2.dilate(q, ker) > 0])) - 1, n - 1, len(np.unique(lq[near > 0])) - 1, nq - 1)
+            for j, v in enumerate(add):
+                row[j] += max(v, 0)
+
+
 @torch.no_grad()
 def tune(model, todo):
-    kept = []
+    kept, marks = [], {}
     for s in todo:
         x, y = planes(s)
-        o = predict(model, x)[:K]
+        o = predict(model, x)
+        cuts(o, y, marks)
+        o = o[:K]
         t = torch.from_numpy(y["t"]).to(DEV)
         sure = [A[c] for c in SURE.get(s.id[:2], ())]
         ok = torch.zeros_like(t, dtype=torch.bool)
@@ -381,6 +405,11 @@ def tune(model, todo):
                     off[c] -= d
     print(f"mean IoU {best:.3f}", {AREAS[i]: round(float(off[i]), 1) for i in range(K) if off[i]})
     model.head.bias[:K] += off
+    for c, v in marks.items():
+        f = {k: 2 * p * q / max(p + q, 1e-6) for k, (p, q) in ((k, (a / max(b, 1), d / max(e, 1))) for k, (a, b, d, e) in v.items())}
+        k = max(f, key=f.get)
+        a, b, d, e = v[k]
+        print(f"  {c:10s} cut {k:.2f}  found {a / max(b, 1):4.0%}  right {d / max(e, 1):4.0%}")
 
 
 def ready(split):

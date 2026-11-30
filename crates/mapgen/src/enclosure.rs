@@ -173,6 +173,8 @@ pub fn enclose(m: &mut MapData, ev: &Evidence, sites: &[Site], firm: Vec<Fence>,
     crate::fill::cut_fences_in_buildings(m);
     crate::fill::cut_fences_on_streets(m);
     tie_ends(m);
+    let (w, h) = (m.width, m.height);
+    for p in m.fences.iter_mut().flat_map(|f| &mut f.points) { *p = Vec2::new(p.x.clamp(0.0, w), p.y.clamp(0.0, h)); }
     for (at, shut) in layer.gates {
         let Some((fi, s, total)) = m.fences.iter().enumerate().find_map(|(fi, f)| {
             let mut s = 0.0;

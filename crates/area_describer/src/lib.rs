@@ -312,7 +312,7 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
     let terrain = src.lidar.and_then(terrain::observed);
     streams::lay(&mut m, terrain.as_ref());
     let trees_seen = src.lidar.is_some_and(terrain::trees_seen) || photo.is_some_and(|p| p.has_nir() && aerial::nodata_share(p) < 0.01);
-    let yard = yard.map(|y| y.found(&m.lots));
+    let yard = yard.map(|y| y.found(&m));
     Ok(Observed { scene: m, crowns, sides, photo: photo.is_some(), elevation, leaves, osm: details, yard, terrain, trees_seen })
 }
 
