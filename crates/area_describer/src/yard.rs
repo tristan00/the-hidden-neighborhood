@@ -557,6 +557,10 @@ impl Yard {
         Vec2::new(((i % self.n) as f32 + 0.5) * MPP, self.n as f32 * MPP - ((i / self.n) as f32 + 0.5) * MPP)
     }
 
+    fn at(&self, p: Vec2) -> u8 {
+        self.class[((self.n as f32 - p.y / MPP) as usize).min(self.n - 1) * self.n + ((p.x / MPP) as usize).min(self.n - 1)]
+    }
+
     fn settle(&mut self, footprints: &[u32]) {
         let n = self.n as i32;
         let spots: Vec<(i32, i32)> = (0..footprints.len()).step_by(3).filter(|&i| footprints[i] > 0).map(|i| (i as i32 / n, i as i32 % n)).collect();
@@ -770,7 +774,8 @@ impl Yard {
             (POST_BOX_MARK, FixtureKind::PostBox),
             (CROSSWALK_MARK, FixtureKind::Crossing),
         ] {
-            out.fixtures.extend(self.blobs(k, 128, 6).into_iter().map(|(p, _)| Fixture::at(kind, p)));
+            let least = if kind == FixtureKind::Crossing { 100 } else { 6 };
+            out.fixtures.extend(self.blobs(k, 128, least).into_iter().filter(|b| kind != FixtureKind::Crossing || self.at(b.0) == STREET).map(|(p, _)| Fixture::at(kind, p)));
         }
         out.buildings = self.blobs(SOLAR_MARK, 128, 100).into_iter().map(|(p, _)| BuildingFact { at: vec![p], solar: Some(true), ..Default::default() }).collect();
         out.buildings.extend(self.traits.iter().map(|(p, t)| BuildingFact {

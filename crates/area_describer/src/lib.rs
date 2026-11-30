@@ -228,23 +228,23 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
     }
     roles::apply(&mut m);
     build::mark_terraces(&mut m);
+    let photo = src.aerial.filter(|a| (a.size - size).abs() < 0.5);
+    let ndsm = src.lidar.map(|c| models::Ndsm::of(c, &m));
+    let sharp = src.fine.filter(|f| (f.size - size).abs() < 0.5);
+    let registered = sharp.or(photo).map(|a| detect::register(a, &m).0);
+    let yard = registered.as_ref().filter(|_| gather::in_us(lat, lon)).and_then(|a| yard::classify(&m, a, ndsm.as_ref()));
+    if let Some(y) = &yard {
+        m.yard_objects.retain(|o| o.kind != scene::YardKind::Driveway);
+        eprintln!("area_describer: yard model redrew {} of {} buildings", y.redraw(&mut m.buildings), m.buildings.len());
+    }
     if src.parcels.is_some_and(|p| p.iter().any(|p| p.surveyed)) {
         if src.ch.is_none() {
             real::split_rows(&mut m);
         }
         real::join_home_halves(&mut m);
     }
-    let photo = src.aerial.filter(|a| (a.size - size).abs() < 0.5);
-    let ndsm = src.lidar.map(|c| models::Ndsm::of(c, &m));
-    let sharp = src.fine.filter(|f| (f.size - size).abs() < 0.5);
-    let registered = sharp.or(photo).map(|a| detect::register(a, &m).0);
     let (n, planes) = planes::input(&m, registered.as_ref(), ndsm.as_ref());
     lot_net::fill_lots(&mut m, n, &planes);
-    let yard = registered.as_ref().filter(|_| gather::in_us(lat, lon)).and_then(|a| yard::classify(&m, a, ndsm.as_ref()));
-    if let Some(y) = &yard {
-        m.yard_objects.retain(|o| o.kind != scene::YardKind::Driveway);
-        eprintln!("area_describer: yard model redrew {} of {} buildings", y.redraw(&mut m.buildings), m.buildings.len());
-    }
     let ground = photo.and_then(|_| ground::classify(n, &planes));
     let (classes, mut crowns) = match photo {
         Some(a) => {

@@ -23,6 +23,8 @@ fn inside(p: Vec2, poly: &[Vec2]) -> bool {
     c
 }
 
+const REMAINDER_LOTS: usize = 20;
+
 pub fn apply_lots(m: &mut Scene, parcels: &[Parcel], proj: &Projection) {
     for p in parcels {
         let ring: Vec<(f64, f64)> = p.ring.iter().map(|&q| proj.project(q)).collect();
@@ -39,6 +41,8 @@ pub fn apply_lots(m: &mut Scene, parcels: &[Parcel], proj: &Projection) {
         let residential = (p.residential || home) && area < 20_000.0 && !m.areas.iter().any(|a| matches!(a.kind, AreaKind::Park | AreaKind::Water | AreaKind::Wood | AreaKind::Field) && inside(centroid(&outline), &a.polygon));
         m.lots.push(Lot { outline, storeys: p.storeys.unwrap_or(0.0), year_built: p.year_built.unwrap_or(0), residential, surveyed: p.surveyed });
     }
+    let centres: Vec<Vec2> = m.lots.iter().map(|l| centroid(&l.outline)).collect();
+    m.lots.retain(|l| centres.iter().filter(|c| inside(**c, &l.outline)).count() < REMAINDER_LOTS);
     for li in 0..m.lots.len() {
         let lot = &m.lots[li];
         if lot.storeys <= 0.0 {
