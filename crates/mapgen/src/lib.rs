@@ -75,14 +75,15 @@ pub fn gamify_area(a: &area::Area, seed: u64) -> Result<MapData, Error> {
     plots::complete(a, &mut map, &barriers);
     plots::entrances(a, &mut map);
     let seen = paving::interpret(&mut map);
-    porches::add_porches(&mut map, seed);
     let sites = plots::sites(&map);
     lots::alley_aprons(&mut map);
     paving::drives(&mut map, &seen, &sites);
     lots::connect_drives(&mut map);
     lots::garage_drives(&mut map);
     lots::connect_drives(&mut map);
+    lots::attached_garages(&mut map, &sites);
     lots::drop_stranded(&mut map);
+    porches::add_porches(&mut map, seed);
     paving::patios(&mut map, &seen, &sites);
     paving::walks(&mut map);
     let options = enclosure::Options { walled, hedged: fill::hedged_at(lat, lon), desert: fill::desert_at(lat, lon), privacy_fenced: fill::privacy_fenced_at(lat, lon), old_rows: streets::old(&map) };
@@ -93,7 +94,7 @@ pub fn gamify_area(a: &area::Area, seed: u64) -> Result<MapData, Error> {
     }
     progress::at(Phase::Yards, 0.0);
     grounds::forecourts(&mut map);
-    grounds::yards(&mut map);
+    grounds::yards(&mut map, &seen);
     grounds::allotments(&mut map);
     grounds::aisles(&mut map);
     fill::fill_with(&mut map, seed, &fill::FillOptions { observed: a.known.yards, trees_observed: a.known.trees, elevation: evidence.elevation }, &sites);

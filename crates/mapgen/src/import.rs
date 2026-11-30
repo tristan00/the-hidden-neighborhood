@@ -234,6 +234,7 @@ fn building(b: &area::Building) -> Building {
         roof: Roof { shape, rise_m, ridge_dir, source, material: b.roof.material, colour: b.roof.colour },
         storeys: b.storeys.unwrap_or(0.0),
         entrance: None,
+        entrance_t: None,
         year: b.year_built,
         purpose: b.purpose.clone(),
         units: b.units.unwrap_or(0),

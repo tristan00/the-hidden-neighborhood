@@ -58,6 +58,6 @@ if __name__ == "__main__":
     from net import RUNS, UNet
 
     name, out = sys.argv[1:3]
-    m = UNet(int(sys.argv[3]) if len(sys.argv) > 3 else 3)
+    m = UNet(int(sys.argv[3]) if len(sys.argv) > 3 else 3, pretrained=False)
     m.load_state_dict(torch.load(RUNS / name / "model.pt", map_location="cpu"))
     print(export(m.eval(), out) / 1e6, "MB")

@@ -22,13 +22,14 @@ from labels import fill, polys
 
 CLASSES = ["carriageway", "parking", "sidewalk", "cycleway", "other_paved", "green", "water", "bare"]
 ROOFS = ["flat", "gable", "hip", "shed", "complex"]
-C = {c: 1 << i for i, c in enumerate(CLASSES + ROOFS)}
+NAMES = CLASSES + ROOFS + ["driveway"]
+C = {c: 1 << i for i, c in enumerate(NAMES)}
 ANY_ROOF = sum(C[r] for r in ROOFS)
 SHAPE = {"flat": "flat", "gabled": "gable", "saltbox": "gable", "hipped": "hip", "half_hipped": "hip", "pyramidal": "hip", "skillion": "shed", "gambrel": "complex", "mansard": "complex",
          "gable": "gable", "hip": "hip", "shed": "shed", "half_hip": "hip", "pyramid": "hip", "complex": "complex"}
 REGISTER = ["flat", "shed", "gable", "hip", "half_hip", "mansard", "pyramid", "complex"]
 ROADWAY = C["carriageway"] | C["parking"] | C["cycleway"]
-PAVED = ROADWAY | C["sidewalk"] | C["other_paved"]
+PAVED = ROADWAY | C["sidewalk"] | C["other_paved"] | C["driveway"]
 BGT = "https://api.pdok.nl/lv/bgt/ogc/v1"
 WEGDEEL = {"rijbaan lokale weg": C["carriageway"], "rijbaan regionale weg": C["carriageway"], "rijbaan autoweg": C["carriageway"], "rijbaan autosnelweg": C["carriageway"],
            "woonerf": C["carriageway"], "parkeervlak": C["parking"], "voetpad": C["sidewalk"], "voetpad op trap": C["sidewalk"], "voetgangersgebied": C["sidewalk"] | C["other_paved"],
@@ -43,8 +44,12 @@ COSIA = {(166, 170, 183): PAVED, (152, 119, 82): C["green"], (140, 215, 106): C[
          (181, 195, 53): C["green"], (187, 176, 150): C["bare"], (98, 208, 255): C["water"], (51, 117, 161): C["water"]}
 DC = "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Planimetrics_2023/MapServer"
 CT = "https://services3.arcgis.com/3FL1kr7L4LvwA2Kb/arcgis/rest/services/Impervious_Surface_Land_Connecticut_2023/FeatureServer/1"
-ARC = {"dc": {"roads": (DC + "/10", "DESCRIPTION"), "walks": (DC + "/11", "DESCRIPTION"), "water": (DC + "/14", "DESCRIPTION")}, "us_ct": {"cover": (CT, "CateTitle")}}
-COVER = {"driveway": C["other_paved"], "parking": C["parking"], "paved_sport_ground": C["other_paved"], "pavement": C["other_paved"], "road": C["carriageway"], "bridge": C["carriageway"],
+NYC = "https://services6.arcgis.com/yG5s3afENB5iO9fj/ArcGIS/rest/services"
+ARC = {"dc": {"roads": (DC + "/10", "DESCRIPTION"), "walks": (DC + "/11", "DESCRIPTION"), "water": (DC + "/14", "DESCRIPTION")}, "us_ct": {"cover": (CT, "CateTitle")},
+       "nyc": {"roadbed": (NYC + "/Roadbed_2022/FeatureServer/20", "OBJECTID"), "sidewalk": (NYC + "/Sidewalk_2022/FeatureServer/22", "OBJECTID")}}
+CCAP = "https://gis.eea.mass.gov/imgsvr/rest/services/Hosted/Massachusetts_C_CAP_Land_Cover_High_Res_2016/ImageServer/exportImage"
+CCAP_MAP = {2: PAVED, 5: C["green"], 6: C["green"], 7: C["green"], 8: C["green"], 20: C["bare"], 21: C["water"]}
+COVER = {"driveway": C["driveway"], "parking": C["parking"], "paved_sport_ground": C["other_paved"], "pavement": C["other_paved"], "road": C["carriageway"], "bridge": C["carriageway"],
          "sidewalk": C["sidewalk"], "swimming_pool": C["water"], "unpaved_sportsground": C["green"] | C["bare"]}
 
 
@@ -104,6 +109,12 @@ def fetch(a):
                     if len(j["features"]) < 1000 and not (j.get("properties") or {}).get("exceededTransferLimit"):
                         break
                     off += len(j["features"])
+    elif a.parcels == "us_ma":
+        s, w, n, e = a.bbox()
+        m = int(a.size)
+        b = get(CCAP, {"bbox": f"{w:.7f},{s:.7f},{e:.7f},{n:.7f}", "bboxSR": 4326, "imageSR": 4326, "size": f"{round(m * (e - w) / (n - s))},{m}", "format": "tiff", "pixelType": "U8",
+                       "interpolation": "RSP_NearestNeighbor", "f": "image"}, check=lambda b: Image.open(io.BytesIO(b)).verify())
+        rows["ccap"] = np.asarray(Image.open(io.BytesIO(b))).astype(np.uint8)
     else:
         return "have"
     pickle.dump(rows, open(f, "wb"))
@@ -164,15 +175,27 @@ def truth(a):
         elif "lcsf" in z:
             paint(t, a, [(g, AV.get(k, 0)) for g, k in z["lcsf"]])
         elif "roads" in z:
-            kind = {"Road": C["carriageway"], "Intersection": C["carriageway"], "Crosswalk": C["carriageway"], "Parking Lot": C["parking"] | C["other_paved"], "Paved Drive": C["other_paved"],
+            kind = {"Road": C["carriageway"], "Intersection": C["carriageway"], "Crosswalk": C["carriageway"], "Parking Lot": C["parking"] | C["other_paved"], "Paved Drive": C["other_paved"] | C["driveway"],
                     "Alley": C["other_paved"] | C["carriageway"], "Sidewalk": C["sidewalk"], "Paved Median Island": C["sidewalk"] | C["other_paved"], "Paved Traffic Island": C["sidewalk"] | C["other_paved"],
                     "Unpaved Traffic Island": C["green"] | C["bare"], "Unpaved Median Island": C["green"] | C["bare"]}
             paint(t, a, [(g, C["water"]) for g, _ in z["water"]] + [(g, kind.get(k, 0)) for g, k in z["walks"] + z["roads"]])
+        elif "roadbed" in z:
+            paint(t, a, [(g, C["carriageway"]) for g, _ in z["roadbed"]] + [(g, C["sidewalk"]) for g, _ in z["sidewalk"]])
         elif "cover" in z:
             t[:] = C["green"] | C["bare"] | C["water"]
             paint(t, a, [(even_odd(g), COVER.get(k, 0)) for g, k in z["cover"]])
+            _, lab = cv2.connectedComponents(fill(a.size, [(even_odd(g), 1) for g, k in z["cover"] if k == "pavement"]).astype(np.uint8))
+            street = np.unique(lab[np.asarray(np.load(a.dir / "x.npy", mmap_mode="r")[10]) > 0])
+            t[np.isin(lab, street[street > 0]) & (t == C["other_paved"])] = C["carriageway"]
             t[(t == C["sidewalk"]) & (np.load(a.dir / "y.npz")["lot"] > 0)] = C["other_paved"]
             t[fill(a.size, [(g, 1) for g, k in z["cover"] if k == "building"]) > 0] = 0
+        elif "ccap" in z:
+            raw = cv2.resize(z["ccap"], (n, n), interpolation=cv2.INTER_NEAREST)
+            lut = np.zeros(256, np.uint16)
+            for k, v in CCAP_MAP.items():
+                lut[k] = v
+            t = lut[raw]
+            t[cv2.morphologyEx(raw, cv2.MORPH_GRADIENT, np.ones((5, 5), np.uint8)) > 0] = 0
         elif "cosia" in z:
             pal, val = np.array(list(COSIA), np.int16), np.array(list(COSIA.values()), np.uint16)
             px = z["cosia"].reshape(-1, 3).astype(np.int16)
@@ -201,7 +224,7 @@ def truth(a):
         m = (fill(a.size, [(g, 1) for g, q in items if q == k and not g.is_empty]) > 0) & (reg == 0)
         t[m] = C[k]
     high = (np.asarray(x[4]) > 30) & (np.asarray(x[7]) > 0)
-    return t, high & (t < 256)
+    return t, high & ((t & ANY_ROOF) == 0)
 
 
 def one(a):
@@ -212,7 +235,7 @@ def one(a):
             return ""
         t, high = truth(a)
         np.savez_compressed(a.dir / "g.npz", t=t, high=high)
-        return a.id + " " + " ".join(f"{c} {((t == v)).mean():.1%}" for c, v in C.items()) + f" partial {((t > 0) & (t < 256) & ((t & (t - 1)) > 0)).mean():.0%} tagged roofs {tagged}"
+        return a.id + " " + " ".join(f"{c} {((t == v)).mean():.1%}" for c, v in C.items()) + f" partial {((t > 0) & ((t & ANY_ROOF) == 0) & ((t & (t - 1)) > 0)).mean():.0%} tagged roofs {tagged}"
     except Exception as e:
         return f"{a.id} FAILED {type(e).__name__} {e}"
 

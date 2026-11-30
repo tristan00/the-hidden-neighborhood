@@ -22,6 +22,28 @@ STAC = "https://planetarycomputer.microsoft.com/api/stac/v1/search"
 CROP = "https://planetarycomputer.microsoft.com/api/data/v1/item/bbox"
 
 ARCGIS = {
+    "us_ma": ("https://services1.arcgis.com/hGdibHYSPO59RG1h/arcgis/rest/services/Massachusetts_Property_Tax_Parcels/FeatureServer/0", "USE_CODE"),
+    "us_wa": ("https://services.arcgis.com/jsIt88o09Q0r1j8h/arcgis/rest/services/Current_Parcels/FeatureServer/0", "LANDUSE_CD"),
+    "us_fl": ("https://services9.arcgis.com/Gh9awoU677aKree0/arcgis/rest/services/Florida_Statewide_Cadastral/FeatureServer/0", "DOR_UC"),
+    "us_nc": ("https://services.nconemap.gov/secure/rest/services/NC1Map_Parcels/MapServer/1", "objectid"),
+    "us_nj": ("https://services2.arcgis.com/XVOqAjTOJ5P6ngMu/arcgis/rest/services/Parcels_Composite_NJ_WM/FeatureServer/0", "PROP_CLASS"),
+    "us_va": ("https://vginmaps.vdem.virginia.gov/arcgis/rest/services/VA_Base_Layers/VA_Parcels/FeatureServer/0", "OBJECTID"),
+    "us_maricopa": ("https://gis.mcassessor.maricopa.gov/arcgis/rest/services/Parcels/MapServer/0", "OBJECTID"),
+    "us_pima": ("https://gisdata.pima.gov/arcgis1/rest/services/GISOpenData/LandRecords/MapServer/12", "OBJECTID"),
+    "us_oh": ("https://gis.franklincountyohio.gov/hosting/rest/services/ParcelFeatures/Parcel_Features/MapServer/0", "OBJECTID"),
+    "us_phila": ("https://services.arcgis.com/fLeGjb7u4uXqeF9q/arcgis/rest/services/PWD_PARCELS/FeatureServer/0", "objectid"),
+    "us_allegheny": ("https://gisdata.alleghenycounty.us/arcgis/rest/services/OPENDATA/Parcels/MapServer/0", "OBJECTID"),
+    "us_or": ("https://services2.arcgis.com/McQ0OlIABe29rJJy/arcgis/rest/services/Taxlots_(Public)/FeatureServer/3", "LANDUSE"),
+    "us_in": ("https://gisdata.in.gov/server/rest/services/Hosted/Parcel_Boundaries_of_Indiana_Current/FeatureServer/0", "objectid"),
+    "us_ca": ("https://bz1uwWPKUInZBK94.svcs5.arcgis.com/bz1uwWPKUInZBK94/arcgis/rest/services/CA_Statewide_Parcels_Public_view/FeatureServer/0", "OBJECTID"),
+    "us_tx_collin": ("https://services2.arcgis.com/uXyoacYrZTPTKD3R/arcgis/rest/services/CCAD_Parcel_Feature_Set/FeatureServer/4", "imprvClassCd"),
+    "us_tx_travis": ("https://taxmaps.traviscountytx.gov/arcgis/rest/services/Parcels/FeatureServer/0", "land_state_cd"),
+    "us_co": ("https://gis.colorado.gov/public/rest/services/Address_and_Parcel/Colorado_Public_Parcels/FeatureServer/0", "landUseDsc"),
+    "us_mn": ("https://gis.ramseycountymn.gov/server/rest/services/Cadastral/CAD_AttributedParcelPoly_ViewOnly/FeatureServer/0", "LandUseCode"),
+    "us_wi": ("https://services3.arcgis.com/n6uYoouQZW75n5WI/arcgis/rest/services/Wisconsin_Statewide_Parcels_DB/FeatureServer/0", "PROPCLASS"),
+    "us_clark": ("https://maps.clarkcountynv.gov/arcgis/rest/services/GISMO/AssessorMap/MapServer/1", "PARCELTYPE"),
+    "us_md": ("https://mdgeodata.md.gov/imap/rest/services/PlanningCadastre/MD_ParcelBoundaries/MapServer/0", "OBJECTID"),
+    "ca_london": ("https://maps.london.ca/server/rest/services/OpenData/OpenData_BaseMaps/MapServer/53", "GIS_ID"),
     "us_ct": ("https://services3.arcgis.com/3FL1kr7L4LvwA2Kb/arcgis/rest/services/Connecticut_CAMA_and_Parcel_Layer_2025/FeatureServer/0", "OBJECTID"),
     "us_ut": ("https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Parcels_Utah_LIR/FeatureServer/0", "PROP_CLASS"),
     "us_saltlake": ("https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Parcels_SaltLake_LIR/FeatureServer/0", "PROP_CLASS"),
@@ -58,9 +80,10 @@ WFS = {
     "lu": ("https://wms.inspire.geoportail.lu/geoserver/cp/wfs", "cp:CP.CadastralParcel", "application/json"),
     "ch": ("https://wfs.geodienste.ch/av_0/deu", "RESF", "application/json; subtype=geojson"),
     "de_nw": ("https://www.wfs.nrw.de/geobasis/wfs_nw_alkis_vereinfacht", "ave:Flurstueck", None),
+    "pl": ("https://mapy.geoportal.gov.pl/wss/service/PZGIK/EGIB/WFS/UslugaZbiorcza", "ms:dzialki", "application/json"),
     "es": ("https://ovc.catastro.meh.es/INSPIRE/wfsCP.aspx", "cp:CadastralParcel", None),
 }
-KEEP = ("classsubtype", "FEATURE_TYPE", "parcel_typ", "parcel_road", "parcel_intent")
+KEEP = ("USE_CODE", "classsubtype", "FEATURE_TYPE", "parcel_typ", "parcel_road", "parcel_intent", "PARCELTYPE", "DOR_UC", "LANDUSE")
 
 
 def _pages(src, bb):
@@ -121,7 +144,7 @@ def _features(b):
 def fetch_parcels(a):
     refetch = a.old and a.parcels == "nl"
     out = a.dir / ("parcels_full.pkl" if a.parcels in WFS else "parcels.pkl")
-    if out.exists() or a.old and not refetch:
+    if out.exists() or a.old and not refetch or a.parcels == "nyc":
         return "have"
     seen, polys = set(), []
     for _, _, bb in a.chunks(250 if a.parcels in WFS else 1000):
@@ -194,6 +217,7 @@ def _arc(url, bb, n, bands=None):
 
 
 ONT = "https://ws.geoservices.lrc.gov.on.ca/arcgis5/rest/services/AerialImagery/GEO_Imagery_Data_Service_2023to2027/ImageServer"
+QLD = "https://spatial-img.information.qld.gov.au/arcgis/rest/services/Basemaps/LatestStateProgram_AllUsers/ImageServer"
 WMS = {
     "nl": (("https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0", "Actueel_orthoHR"), ("https://service.pdok.nl/hwh/luchtfotocir/wms/v1_0", "Actueel_orthoHRIR")),
     "fr": (("https://data.geopf.fr/wms-r/wms", "ORTHOIMAGERY.ORTHOPHOTOS"), ("https://data.geopf.fr/wms-r/wms", "ORTHOIMAGERY.ORTHOPHOTOS.IRC")),
@@ -201,6 +225,7 @@ WMS = {
     "ch": (("https://wms.geo.admin.ch/", "ch.swisstopo.swissimage"), None),
     "be": (("https://geo.api.vlaanderen.be/OMWRGBMRVL/wms", "Ortho"), None),
     "es": (("https://www.ign.es/wms-inspire/pnoa-ma", "OI.OrthoimageCoverage"), None),
+    "pl": (("https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMS/StandardResolution", "Raster"), None),
     "ee": (("https://kaart.maaamet.ee/wms/fotokaart", "EESTIFOTO"), None),
     "lu": (("https://wmsinspire.geoportail.lu/geoserver/oi/wms", "ortho_2023"), None),
 }
@@ -209,6 +234,8 @@ WMS = {
 def _photo(a, bb, n):
     if a.photo == "naip":
         return _naip(bb, n)
+    if a.photo == "qld":
+        return np.dstack([_img(_arc(QLD, bb, n), n), np.zeros((n, n, 1), np.uint8)])
     if a.photo == "on":
         return np.dstack([_img(_arc(ONT, bb, n, "0,1,2"), n), _img(_arc(ONT, bb, n, "3,0,1"), n)[..., :1]])
     rgb, cir = WMS[a.photo]
@@ -219,7 +246,7 @@ def _photo(a, bb, n):
 
 def fetch_photo(a):
     out = a.dir / "rgbn.npy"
-    if out.exists() or a.photo in ("-", "property"):
+    if out.exists() or a.photo in ("-", "property", "nsw"):
         return "have"
     img = np.zeros((a.px, a.px, 4), np.uint8)
     k = int(1000 / RES)
@@ -312,7 +339,7 @@ def main():
             t = time.time()
             try:
                 msg = STEPS[st](a)
-            except Exception as e:
+            except (Exception, SystemExit) as e:
                 msg = f"FAILED {type(e).__name__}: {str(e)[:160]}"
             if msg != "have":
                 print(f"{a.id:22s} {st:9s} {time.time() - t:5.0f}s {msg}", flush=True)

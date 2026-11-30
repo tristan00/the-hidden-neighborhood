@@ -51,6 +51,21 @@ impl Seen {
             y += 1.0;
         }
     }
+    pub fn over(&self, poly: &[Vec2]) -> f32 {
+        let (lo, hi) = sim::map::bbox(poly);
+        let (mut hits, mut all) = (0, 0);
+        let mut y = lo.y + CELL * 0.5;
+        while y < hi.y {
+            let mut x = lo.x + CELL * 0.5;
+            while x < hi.x {
+                let p = Vec2::new(x, y);
+                if point_in_polygon(p, poly) { all += 1; hits += usize::from(self.at(p)); }
+                x += CELL * 2.0;
+            }
+            y += CELL * 2.0;
+        }
+        hits as f32 / all.max(1) as f32
+    }
     fn share(&self, s: &Site, u: (f32, f32), v: (f32, f32)) -> f32 {
         let (nu, nv) = (((u.1 - u.0) / CELL).ceil().max(1.0) as usize, ((v.1 - v.0) / CELL).ceil().max(1.0) as usize);
         let hits = (0..nu).flat_map(|i| (0..nv).map(move |j| (i, j))).filter(|&(i, j)| self.at(s.frame.p(u.0 + (u.1 - u.0) * (i as f32 + 0.5) / nu as f32, v.0 + (v.1 - v.0) * (j as f32 + 0.5) / nv as f32))).count();

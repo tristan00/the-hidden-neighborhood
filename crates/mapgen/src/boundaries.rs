@@ -9,6 +9,7 @@ const STUB_M: f32 = 3.0;
 const LONE_M: f32 = 1.6;
 const DOOR_HALF_M: f32 = 0.8;
 const DOOR_AHEAD_M: f32 = 0.8;
+const JOG_M: f32 = 0.6;
 const SPIKE_M: f32 = 1.2;
 const SPIKE: f32 = -0.3;
 const SLIVER_M: f32 = 0.3;
@@ -170,6 +171,15 @@ pub fn straighten(m: &mut MapData) {
             let (l, r) = (len(a, p), len(p, b));
             l.min(r) < SPIKE_M && (l.min(r) < 0.05 || ((p.x - a.x) * (b.x - p.x) + (p.y - a.y) * (b.y - p.y)) / (l * r) < SPIKE)
         }) { f.points.remove(i); }
+        while let Some(i) = (1..f.points.len().saturating_sub(2)).find(|&i| {
+            let (a, b, c, d) = (f.points[i - 1], f.points[i], f.points[i + 1], f.points[i + 2]);
+            let turn = |p: Vec2, q: Vec2, r: Vec2| ((q.x - p.x) * (r.y - q.y) - (q.y - p.y) * (r.x - q.x)) / (len(p, q) * len(q, r)).max(1e-6);
+            let (t0, t1) = (turn(a, b, c), turn(b, c, d));
+            len(b, c) < JOG_M && t0 * t1 < 0.0 && t0.abs().min(t1.abs()) > 0.3
+        }) {
+            let (ab, cd) = (len(f.points[i - 1], f.points[i]), len(f.points[i + 1], f.points[i + 2]));
+            f.points.remove(if ab <= cd { i } else { i + 1 });
+        }
     }
 }
 
@@ -313,8 +323,14 @@ pub fn prune_gates(m: &mut MapData) {
         f.points.windows(2).find_map(|s| { let l = len(s[0], s[1]); if left <= l { Some(lerp(s[0], s[1], left / l.max(1e-6))) } else { left -= l; None } }).unwrap_or(f.points[0])
     };
     let spots: Vec<Option<Vec2>> = m.openings.iter().map(|o| o.human_passable(m.fences[o.fence as usize].height).then(|| at(o))).collect();
+    let mut own = vec![false; m.openings.len()];
+    for (i, _, (rank, _)) in &gates { own[*i] = *rank < 2; }
     for a in m.areas.iter().filter(|a| a.kind == AreaKind::Yard) {
         let near = |i: usize| spots[i].is_some_and(|p| crate::features::near_boundary(p, &a.polygon, 1.0));
+        let mine = |i: usize| own[i] && spots[i].is_some_and(|p| sim::map::point_in_polygon(p, &a.polygon) || crate::features::near_boundary(p, &a.polygon, 1.0));
+        if !(0..drop.len()).any(|i| !drop[i] && mine(i)) {
+            if let Some(i) = (0..drop.len()).find(|&i| drop[i] && mine(i)) { drop[i] = false; }
+        }
         if (0..drop.len()).any(|i| !drop[i] && near(i)) { continue }
         if let Some(i) = (0..drop.len()).find(|&i| drop[i] && near(i)) { drop[i] = false; }
     }

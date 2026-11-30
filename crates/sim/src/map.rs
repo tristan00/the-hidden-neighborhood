@@ -75,6 +75,7 @@ pub struct Building {
     pub roof: Roof,
     pub storeys: f32,
     pub entrance: Option<u32>,
+    pub entrance_t: Option<f32>,
     pub year: Option<u16>,
     pub purpose: Option<String>,
     pub units: u16,
@@ -142,7 +143,7 @@ impl BuildingKind {
 
 impl Building {
     pub fn new(kind: BuildingKind, footprint: Vec<Vec2>, height: f32) -> Building {
-        Building { kind, kind_source: Source::Generated, footprint, height, base_m: 0.0, ground_elevation_m: None, wall: kind.default_wall(), wall_source: Source::Generated, wall_colour: None, roof_faces: Vec::new(), roof_completion: Vec::new(), roof: Roof::default(), storeys: 0.0, entrance: None, year: None, purpose: None, units: 0, frame: None, solar: false }
+        Building { kind, kind_source: Source::Generated, footprint, height, base_m: 0.0, ground_elevation_m: None, wall: kind.default_wall(), wall_source: Source::Generated, wall_colour: None, roof_faces: Vec::new(), roof_completion: Vec::new(), roof: Roof::default(), storeys: 0.0, entrance: None, entrance_t: None, year: None, purpose: None, units: 0, frame: None, solar: false }
     }
 
     pub fn storey_count(&self) -> u8 {

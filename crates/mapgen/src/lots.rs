@@ -324,6 +324,58 @@ pub fn garage_drives(m: &mut MapData) {
     m.yard_objects.extend(added);
 }
 
+const GARAGE_WALL_M: f32 = 2.4;
+const GARAGE_GAP_M: f32 = 6.0;
+const DOOR_ROOM_M: f32 = 1.5;
+
+pub fn attached_garages(m: &mut MapData, sites: &[crate::plots::Site]) {
+    for s in sites {
+        let b = &m.buildings[s.building];
+        if !matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) { continue }
+        let lot = &m.lots[s.lot].outline;
+        if m.buildings.iter().any(|g| g.kind == BuildingKind::Garage && point_in_polygon(crate::plots::centroid(&g.footprint), lot)) { continue }
+        let wall = |u0: f32, u1: f32| (0..=8).map(|k| u0 + (u1 - u0) * k as f32 / 8.0).map(|u| {
+            let mut v = s.front;
+            while v > s.back && !point_in_polygon(s.frame.p(u, v), &b.footprint) { v -= 0.1; }
+            v
+        }).fold(f32::MIN, f32::max);
+        let found = m.yard_objects.iter().filter(|y| y.kind == sim::map::YardKind::Driveway && point_in_polygon(crate::plots::centroid(&y.outline), lot)).filter_map(|y| {
+            let uv: Vec<(f32, f32)> = y.outline.iter().map(|p| s.frame.uv(*p)).collect();
+            let span = |f: fn(&(f32, f32)) -> f32| uv.iter().map(f).fold((f32::MAX, f32::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
+            let ((u0, u1), (v0, v1)) = (span(|p| p.0), span(|p| p.1));
+            let (u0, u1) = (u0.max(s.u0 + 0.2), u1.min(s.u1 - 0.2));
+            if u1 - u0 < GARAGE_WALL_M || v1 < s.front { return None }
+            let mid = (u0 + u1) * 0.5;
+            let half = ((u1 - u0) * 0.5).min(2.7);
+            let (u0, u1) = (mid - half, mid + half);
+            let w = wall(u0, u1);
+            (v0 - w < GARAGE_GAP_M).then_some((u0, u1, v0, w))
+        }).min_by(|a, b| (a.2 - a.3).total_cmp(&(b.2 - b.3)));
+        let Some((u0, u1, v0, w)) = found else { continue };
+        let strip = (v0 - w > 0.2).then(|| s.frame.rect(u0, u1, w + 0.05, v0 + 0.3));
+        if let Some(o) = &strip {
+            let hit = m.buildings.iter().enumerate().any(|(i, g)| i != s.building && o.iter().any(|p| point_in_polygon(*p, &g.footprint)))
+                || m.yard_objects.iter().any(|y| matches!(y.kind, sim::map::YardKind::Pool | sim::map::YardKind::HotTub | sim::map::YardKind::Porch | sim::map::YardKind::Deck) && (y.outline.iter().any(|p| point_in_polygon(*p, o)) || o.iter().any(|p| point_in_polygon(*p, &y.outline))));
+            if hit || !o.iter().all(|p| m.in_bounds(*p) && point_in_polygon(*p, lot)) { continue }
+        }
+        let door = sim::map::door_of(b, &m.roads).and_then(|d| {
+            let at = s.frame.uv(d.at);
+            if at.0 < u0 - 0.9 || at.0 > u1 + 0.9 { return None }
+            let (p, q) = (b.footprint[d.edge], b.footprint[(d.edge + 1) % b.footprint.len()]);
+            let (a, z) = (s.frame.uv(p).0, s.frame.uv(q).0);
+            let (lo, hi) = (a.min(z), a.max(z));
+            let (left, right) = (u0 - lo, hi - u1);
+            if left.max(right) < DOOR_ROOM_M { return None }
+            let u = if left >= right { lo + (left - 0.75).min(left * 0.6).max(0.65) } else { hi - (right - 0.75).min(right * 0.6).max(0.65) };
+            Some((d.edge as u32, (u - a) / (z - a)))
+        });
+        if let Some((e, t)) = door { (m.buildings[s.building].entrance, m.buildings[s.building].entrance_t) = (Some(e), Some(t)); }
+        if let Some(outline) = strip {
+            m.yard_objects.push(sim::map::YardObject { colour: None, kind: sim::map::YardKind::Driveway, outline, height_m: sim::map::YardKind::Driveway.default_height_m(), source: sim::map::Source::Generated });
+        }
+    }
+}
+
 pub fn joined(m: &MapData, drives: &[&Vec<Vec2>]) -> Vec<bool> {
     let touch = |a: &[Vec2], b: &[Vec2]| a.iter().any(|p| point_in_polygon(*p, b) || sim::map::dist_to_boundary(b, *p) < 0.8) || b.iter().any(|p| point_in_polygon(*p, a) || sim::map::dist_to_boundary(a, *p) < 0.8);
     let mut joined: Vec<bool> = drives.iter().map(|o| o.iter().any(|p| crate::streets::on_carriage(m, *p, 0.4)) || m.roads.iter().chain(&m.alleys).any(|w| w.points.iter().any(|p| point_in_polygon(*p, o)))).collect();

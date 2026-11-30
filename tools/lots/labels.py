@@ -160,16 +160,18 @@ def images(a, solid):
 
 def one(a):
     warnings.filterwarnings("ignore")
-    if (a.dir / "y.npz").exists() and (a.dir / "x.npy").exists():
+    if ((a.dir / "y.npz").exists() or a.parcels == "nyc") and (a.dir / "x.npy").exists():
         return ""
     try:
         bld = buildings(a)
         solid = fill(a.size, [(g, 1) for g in bld]).astype(np.uint8)
-        lot, void, off, bare = labels(a, bld, solid)
+        lots = a.parcels != "nyc"
+        lot, void, off, bare = labels(a, bld, solid) if lots else (np.zeros((a.px, a.px), np.int32), np.zeros((a.px, a.px), bool), 0, 0)
         x, sh = images(a, solid)
         vec = np.fromfile(a.dir / "vec.bin", np.uint8).reshape(-1, a.px, a.px)
         np.save(a.dir / "x.npy", np.concatenate([x, vec]))
-        np.savez_compressed(a.dir / "y.npz", lot=lot, void=void)
+        if lots:
+            np.savez_compressed(a.dir / "y.npz", lot=lot, void=void)
         return (f"{a.id:22s} lots {len(np.unique(lot)) - 1:6d} unmapped {bare} cover {(lot > 0).mean():.0%} void {void.mean():.1%} parcels {off} {sh} "
                 f"photo {x[5].any()} nir {x[6].any()} ndsm {x[7].any()}")
     except Exception as e:

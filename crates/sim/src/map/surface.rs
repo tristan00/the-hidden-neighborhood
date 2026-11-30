@@ -414,13 +414,16 @@ pub fn door_of(b: &Building, roads: &[Way]) -> Option<Door> {
     };
     let chosen = b.entrance.map(|e| e as usize).filter(|&e| e < n && len2(poly[e], poly[(e + 1) % n]) >= 2.4);
     let edge = chosen.unwrap_or_else(|| (0..n).max_by(|&i, &j| score(i).partial_cmp(&score(j)).unwrap()).unwrap_or(0));
+    let placed = b.entrance_t.filter(|_| chosen.is_some());
     let (a, b) = (poly[edge], poly[(edge + 1) % n]);
     let len = len2(a, b);
     if len < 2.4 {
         return None;
     }
     let (ux, uy) = ((b.x - a.x) / len, (b.y - a.y) / len);
-    let t = if (4.0..7.5).contains(&len) && matches!(kind, BuildingKind::House | BuildingKind::Terrace) {
+    let t = if let Some(t) = placed {
+        t
+    } else if (4.0..7.5).contains(&len) && matches!(kind, BuildingKind::House | BuildingKind::Terrace) {
         let m = lerp2(a, b, 0.5);
         if ((m.x * 0.37).floor() as i64 + (m.y * 0.37).floor() as i64).rem_euclid(2) == 0 { 0.24 } else { 0.76 }
     } else {
@@ -449,6 +452,7 @@ impl MapData {
                 let mut wall = Building::new(b.kind, b.footprint.clone(), b.height);
                 wall.base_m = b.base_m;
                 wall.entrance = b.entrance;
+                wall.entrance_t = b.entrance_t;
                 wall
             }).collect(),
             props: self.props.iter().filter(|p| p.kind == PropKind::Deck).cloned().collect(),

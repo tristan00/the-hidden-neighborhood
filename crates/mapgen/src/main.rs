@@ -40,6 +40,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         println!("wrote {out}: buildings {homes:?}");
         return Ok(());
     }
+    if args.first().is_some_and(|a| a == "cover") {
+        let usage = "usage: mapgen cover AREA.json OUT.bin";
+        let [path, out] = &args[1..] else { return Err(usage.into()) };
+        let mut m = mapgen::gamify_area(&area::Area::from_json(&std::fs::read_to_string(path)?)?, DEFAULT_SEED)?;
+        m.build_index();
+        let n = (m.width * 2.0).round() as usize;
+        let bytes: Vec<u8> = (0..n * n).map(|k| {
+            let p = sim::map::Vec2::new((k % n) as f32 * 0.5 + 0.25, (k / n) as f32 * 0.5 + 0.25);
+            if m.buildings.iter().any(|b| sim::map::point_in_polygon(p, &b.footprint)) { return 100 }
+            if m.areas.iter().any(|a| a.kind == sim::map::AreaKind::Water && a.contains(p)) { return 101 }
+            m.footing(p).cover as u8
+        }).collect();
+        std::fs::write(out, bytes)?;
+        return Ok(());
+    }
     if args.first().is_some_and(|a| a == "probe") {
         let path = args.iter().find(|a| a.ends_with(".json")).ok_or("usage: mapgen probe AREA.json X,Y [X,Y ...] [--r R]")?;
         let area = area::Area::from_json(&std::fs::read_to_string(path)?)?;

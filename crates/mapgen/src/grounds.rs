@@ -97,7 +97,7 @@ pub fn forecourts(m: &mut MapData) {
     m.areas.extend(made.into_iter().flatten());
 }
 
-pub fn yards(m: &mut MapData) {
+pub fn yards(m: &mut MapData, seen: &crate::paving::Seen) {
     let na = streets::america(m);
     let core = |b: &Building| {
         let c = plots::centroid(&b.footprint);
@@ -117,7 +117,7 @@ pub fn yards(m: &mut MapData) {
         let c = plots::centroid(&b.footprint);
         let others: Vec<&[Vec2]> = m.buildings.iter().filter(|o| !std::ptr::eq(*o, b) && !plots::outbuilding(o)).map(|o| o.footprint.as_slice()).filter(|o| { let q = plots::centroid(o); (q.x - c.x).hypot(q.y - c.y) < plots::NEIGHBOUR_M }).collect();
         let polygon = [1.0, 0.7, 0.45, 0.3].into_iter().filter_map(|k| plots::plot(m, &b.footprint, &f, plots::Reach { side: 11.0 * k * reach, front: 40.0 * k * reach, back: 18.0 * k * reach }, &others)).find(|p| {
-            if crate::paving::ragged(p) { return false }
+            if crate::paving::ragged(p) || na && seen.any && seen.over(p) < PAVED_SEEN { return false }
             let spots = plots::spots(p);
             spots.iter().filter(|q| green(**q)).count() as f32 <= spots.len() as f32 * GREEN_SHARE
         });
@@ -135,6 +135,8 @@ pub fn yards(m: &mut MapData) {
     }
     m.areas.extend(made);
 }
+
+const PAVED_SEEN: f32 = 0.4;
 
 pub fn aisles(m: &mut MapData) {
     let mut made: Vec<Area> = Vec::new();

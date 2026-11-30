@@ -36,11 +36,14 @@ class Up(nn.Module):
 
 
 class UNet(nn.Module):
-    def __init__(self, n_out, dec=(192, 128, 64, 40, 24), full=16):
+    def __init__(self, n_out, enc="resnet34", pretrained=True, dec=(192, 128, 64, 40, 24), full=16):
         super().__init__()
-        m = torchvision.models.resnet34()
-        m.conv1 = nn.Conv2d(IN, 64, 7, 2, 3, bias=False)
-        nn.init.kaiming_normal_(m.conv1.weight, mode="fan_out", nonlinearity="relu")
+        m = getattr(torchvision.models, enc)(weights="DEFAULT" if pretrained else None)
+        w = m.conv1.weight.data
+        conv = nn.Conv2d(IN, 64, 7, 2, 3, bias=False)
+        conv.weight.data = w.mean(1, keepdim=True).repeat(1, IN, 1, 1) * 0.3
+        conv.weight.data[:, :3] = w
+        m.conv1 = conv
         self.stem = nn.Sequential(m.conv1, m.bn1, m.relu)
         self.pool = m.maxpool
         self.l1, self.l2, self.l3, self.l4 = m.layer1, m.layer2, m.layer3, m.layer4
@@ -321,7 +324,9 @@ def train(args):
     val = [a for a in areas("val") if (a.dir / "x.npy").exists()]
     data = Data(ready, args.crop)
     print(f"{len(data.items)} training areas", flush=True)
-    model = UNet(3).to(DEV).to(memory_format=torch.channels_last)
+    model = UNet(3, args.enc).to(DEV).to(memory_format=torch.channels_last)
+    if args.init:
+        model.load_state_dict(torch.load(RUNS / args.init / "model.pt"))
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-2)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, args.lr, total_steps=args.steps, pct_start=0.05)
     out = RUNS / args.name
@@ -354,6 +359,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("step", choices=["train", "eval"])
     ap.add_argument("--name", required=True)
+    ap.add_argument("--enc", default="resnet34")
+    ap.add_argument("--init")
     ap.add_argument("--crop", type=int, default=512)
     ap.add_argument("--bs", type=int, default=12)
     ap.add_argument("--steps", type=int, default=12000)
@@ -365,7 +372,7 @@ if __name__ == "__main__":
     if args.step == "train":
         train(args)
     else:
-        model = UNet(3).to(DEV)
+        model = UNet(3, args.enc, False).to(DEV)
         model.load_state_dict(torch.load(RUNS / args.name / "model.pt"))
         todo = [a for a in areas(args.split) if (a.dir / "x.npy").exists() and (a.dir / "y.npz").exists()]
         score.table(evaluate(model, todo, flips=2))

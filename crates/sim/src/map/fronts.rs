@@ -163,7 +163,8 @@ pub fn front_of(map: &MapData, bi: usize) -> Vec<Front> {
             f.garage = Some((len * 0.5 - w * 0.5, len * 0.5 + w * 0.5));
         }
         if home && b.height >= 2.5 {
-            f.garage = garage_span(map, &f, len).filter(|&(g0, g1)| !(here.is_some() && g0 < len * 0.5 + 0.9 && g1 > len * 0.5 - 0.9));
+            let door = here.map(|d| (d.at.x - a.x) * u.x + (d.at.y - a.y) * u.y);
+            f.garage = garage_span(map, &f, len).filter(|&(g0, g1)| door.is_none_or(|d| g1 < d - 0.7 || g0 > d + 0.7));
         }
         if let Some(d) = here.filter(|_| !shed) {
             let door = (d.at.x - a.x) * u.x + (d.at.y - a.y) * u.y;

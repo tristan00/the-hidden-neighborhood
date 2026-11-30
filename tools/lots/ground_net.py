@@ -8,11 +8,11 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).parent))
 from common import areas
-from ground import ANY_ROOF, CLASSES, ROOFS
+from ground import ANY_ROOF, C, NAMES
 from net import DEV, RUNS, Data, Ema, UNet
 
-K = len(CLASSES) + len(ROOFS)
-RARE = [1.0, 2.0, 2.0, 2.0, 1.0, 1.0, 2.0, 2.0, 1.5, 1.0, 2.0, 4.0, 3.0]
+K = len(NAMES)
+RARE = [1.0, 2.0, 2.0, 2.0, 1.0, 1.0, 2.0, 2.0, 1.5, 1.0, 2.0, 4.0, 3.0, 3.0]
 
 
 def loss_fn(out, t, high):
@@ -50,22 +50,23 @@ def evaluate(model, todo, drop=()):
         pr = predict(model, x).cpu().numpy()
         g = np.load(a.dir / "g.npz")
         t = g["t"]
-        k = (t > 0) & (t < 256) & ~g["high"]
+        k = (t > 0) & ((t & ANY_ROOF) == 0) & ~g["high"]
         hit = ((t >> pr) & 1) > 0
         row = [f"acc {hit[k].mean():.3f}"]
-        coarse = np.array([0, 0, 0, 0, 0, 1, 2, 3, 4, 4, 4, 4, 4])[pr]
+        coarse = np.array([0, 0, 0, 0, 0, 1, 2, 3, 4, 4, 4, 4, 4, 0])[pr]
         ct = np.full(t.shape, 255, np.uint8)
-        ct[(t > 0) & ((t & ~np.uint16(31)) == 0)] = 0
+        ct[(t > 0) & ((t & ~np.uint16(31 | C["driveway"])) == 0)] = 0
         for i in (5, 6, 7):
             ct[t == 1 << i] = i - 4
         kc = k & (ct != 255)
         row.append(f"paved/green/water/bare {(coarse[kc] == ct[kc]).mean():.3f}")
-        for i, c in enumerate(CLASSES):
+        for c in NAMES[:8] + NAMES[13:]:
+            i = NAMES.index(c)
             tc = (t == 1 << i) & k
             single = k & ((t & (t - 1)) == 0)
             if tc.mean() > 0.0005:
                 row.append(f"{c} {(tc & (pr == i)).sum() / max(1, ((tc | (pr == i)) & single).sum()):.2f}")
-        rk = (t >= 256) & ((t & (t - 1)) == 0)
+        rk = ((t & ANY_ROOF) > 0) & ((t & (t - 1)) == 0)
         if rk.sum() > 5000:
             row.append(f"roof px {((t[rk] >> pr[rk]) & 1).mean():.3f}")
         print(f"  {a.split:5s} {a.id:20s} " + " ".join(row), flush=True)
@@ -128,6 +129,6 @@ if __name__ == "__main__":
     if args.step == "train":
         train(args)
     else:
-        model = UNet(K).to(DEV)
+        model = UNet(K, pretrained=False).to(DEV)
         model.load_state_dict(torch.load(RUNS / args.name / "model.pt"))
         evaluate(model, [a for a in areas(args.split) if (a.dir / "g.npz").exists()])

@@ -22,13 +22,13 @@ def probabilities(model, x, win=800):
             p = [(32 - s % 32) % 32 for s in xx.shape[-2:]]
             xx = torch.nn.functional.pad(xx, (0, p[1], 0, p[0]))
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                o = model(xx).float().softmax(1)[0, len(CLASSES):]
+                o = model(xx).float().softmax(1)[0, len(CLASSES):len(CLASSES) + len(ROOFS)]
             out[:, r:r + win, c:c + win] = o[:, :H - r if H - r < win else win, :H - c if H - c < win else win].cpu()
     return out.numpy()
 
 
 if __name__ == "__main__":
-    model = UNet(K).to(DEV)
+    model = UNet(K, pretrained=False).to(DEV)
     model.load_state_dict(torch.load(RUNS / sys.argv[1] / "model.pt"))
     model.eval()
     for a in areas(sys.argv[2]):

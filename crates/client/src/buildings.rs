@@ -767,6 +767,9 @@ pub fn building(l: &mut Layers, pools: &mut Geo, glazed: &mut BTreeSet<(usize, u
             let (d, low) = (e.along(p.a), p.bottom_z - base);
             Cut { d0: d - DOORWAY_HALF, d1: d + DOORWAY_HALF, y0: low, y1: (low + 2.0).min(split - 0.05) }
         }).collect();
+        let backs: Vec<f32> = map.interior_of(idx).filter(|_| home).into_iter().flat_map(|it| &it.passages)
+            .filter(|p| p.kind == PassageKind::DoorGap && sim::map::dist_seg(p.a, a, b) < 0.05 && door_at.is_none_or(|d| (d.at.x - p.a.x).hypot(d.at.y - p.a.y) > 1.2))
+            .map(|p| e.along(p.a)).filter(|d| *d > 0.6 && *d < e.len - 0.6 && garage.is_none_or(|(g0, g1)| *d < g0 - 0.6 || *d > g1 + 0.6)).collect();
         let cols = (e.len / fa.bay_w).floor().max(1.0) as i32;
         let mut wins: Vec<Win> = Vec::new();
         if e.len >= 2.4 && !outbuilding {
@@ -807,7 +810,7 @@ pub fn building(l: &mut Layers, pools: &mut Geo, glazed: &mut BTreeSet<(usize, u
             let plinth: Skin = if matches!(wall.1, S::Weatherboard | S::Boards | S::Metal) { (candy(150, 146, 138), S::Concrete, 0.0) } else if wall.1 == S::Render { (shade(wall_c, 0.72), S::Render, 0.0) } else { (shade(wall_c, 0.85), wall.1, wall.2) };
             paint_as(k, plinth);
             let foot = if outbuilding { 0.12 } else { 0.32 };
-            let high: Vec<Cut> = cuts.iter().map(|c| Cut { y1: c.y1, ..*c }).chain(garage.map(|(g0, g1)| Cut { d0: g0, d1: g1, y0: 0.0, y1: 2.2 })).chain(is_door.then_some(Cut { d0: door_s - 0.5, d1: door_s + 0.5, y0: 0.0, y1: 2.1 })).collect();
+            let high: Vec<Cut> = cuts.iter().map(|c| Cut { y1: c.y1, ..*c }).chain(garage.map(|(g0, g1)| Cut { d0: g0, d1: g1, y0: 0.0, y1: 2.2 })).chain(is_door.then_some(Cut { d0: door_s - 0.5, d1: door_s + 0.5, y0: 0.0, y1: 2.1 })).chain(backs.iter().map(|d| Cut { d0: d - 0.5, d1: d + 0.5, y0: 0.0, y1: 2.1 })).collect();
             let from = k.g.mark();
             pierced(k, -0.03, e.len + 0.03, -1.6, foot, 0.03, &high);
             k.g.tint_from(from, |_| 0.8);
@@ -883,6 +886,12 @@ pub fn building(l: &mut Layers, pools: &mut Geo, glazed: &mut BTreeSet<(usize, u
             let p = e.at(w.d, 0.0);
             let skin = if w.y >= split { top_skin } else { wall };
             window(l, pools, &e, w, &Look { fa: &fa, wall: skin, trim, cased, shutter, seed }, vary(p.x, p.y + w.y, 31 + idx as u32));
+        }
+        for &d in &backs {
+            let k = &mut e.kit(&mut l.solid);
+            door(k, d, trim, trim, seed.rotate_left(7));
+            k.paint(tone(&look::CONCRETE, 1.1), S::Concrete, 0.0);
+            k.boxed(Vec3::new(d, STEP_TOP * 0.5, STEP_OUT), Vec3::new(STEP_HALF_ALONG * 2.0, STEP_TOP, STEP_HALF_OUT * 2.0));
         }
         if is_door {
             let k = &mut e.kit(&mut l.solid);

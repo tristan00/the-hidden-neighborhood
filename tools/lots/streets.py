@@ -16,7 +16,7 @@ from net import DEV, RUNS, UNet
 def lots_of(a):
     import net
 
-    m = UNet(3).to(DEV)
+    m = UNet(3, pretrained=False).to(DEV)
     m.load_state_dict(torch.load(RUNS / "lot_c" / "model.pt"))
     m.eval()
     return net.predict(m, torch.from_numpy(np.load(a.dir / "x.npy")), flips=1)[0].cpu().numpy() > 0.5
@@ -50,7 +50,7 @@ def table(name, rows):
 
 
 if __name__ == "__main__":
-    model = UNet(K).to(DEV)
+    model = UNet(K, pretrained=False).to(DEV)
     model.load_state_dict(torch.load(RUNS / sys.argv[1] / "model.pt"))
     model.eval()
     for a in areas(sys.argv[2]):

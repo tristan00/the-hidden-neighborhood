@@ -4,6 +4,7 @@ import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
 
@@ -76,6 +77,7 @@ def areas(split=None, only=None):
 
 
 _last = [0.0]
+_refused = set()
 _session = requests.Session()
 _session.headers.update({"User-Agent": "Mozilla/5.0"})
 
@@ -86,6 +88,8 @@ def get(url, params=None, timeout=180, tries=3, check=None, data=None, headers=N
     path = DATA / "cache" / key[:2] / key
     if path.exists():
         return path.read_bytes()
+    if urlsplit(url).netloc in _refused:
+        raise SystemExit(f"{url[:80]} refused earlier in this run")
     last = None
     for i in range(tries):
         wait = _last[0] + GAP_S * (1 + 6 * i) - time.time()
@@ -95,7 +99,8 @@ def get(url, params=None, timeout=180, tries=3, check=None, data=None, headers=N
             r = _session.request("POST" if data else "GET", url, params=params, data=data, headers=headers, timeout=(15, timeout))
             _last[0] = time.time()
             if r.status_code in (403, 406, 429):
-                raise SystemExit(f"{url[:80]} answered {r.status_code}: stop and ask the publisher")
+                _refused.add(urlsplit(url).netloc)
+                raise SystemExit(f"{url[:80]} answered {r.status_code}")
             if r.status_code >= 400:
                 last = f"HTTP {r.status_code}: {r.text[:120]}"
                 continue
