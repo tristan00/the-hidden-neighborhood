@@ -6,7 +6,6 @@ use crate::planes;
 use crate::reconcile::mean_width;
 use crate::scene::{signed_area, Building, BuildingKind, Lot, Scene, Vec2};
 use crate::unet::Net;
-use area::geom::centroid;
 use area::{Barrier, BarrierKind, Feature, FeatureKind, Fixture, FixtureKind, Ground, GroundKind};
 use std::collections::{HashMap, VecDeque};
 use std::sync::OnceLock;
@@ -56,15 +55,11 @@ const HEDGE_MARK: usize = 1;
 const CROSSWALK_MARK: usize = 4;
 const SOLAR_MARK: usize = 13;
 const MARKS: usize = 14;
-const HEADS: [usize; 6] = [7, 10, 4, 6, 2, 4];
-const TRAITS: usize = 33;
-const SURE: f32 = 0.7;
 
 pub struct Yard {
     n: usize,
     class: Vec<u8>,
     mark: Vec<u8>,
-    traits: Vec<(Vec2, [f32; TRAITS])>,
 }
 
 pub struct Region {
@@ -120,8 +115,7 @@ pub fn classify(m: &Scene, photo: &Aerial, ndsm: Option<&Ndsm>) -> Option<Yard> 
     let net = net()?;
     let n = (m.width / MPP).round() as usize;
     let x = input(n, m, photo, ndsm);
-    let mut y = Yard { n, class: vec![NONE; n * n], mark: vec![0; MARKS * n * n], traits: Vec::new() };
-    let mut votes = vec![([0.0; TRAITS], 0.0); m.buildings.len()];
+    let mut y = Yard { n, class: vec![NONE; n * n], mark: vec![0; MARKS * n * n] };
     let mut owner = vec![0u32; n * n];
     for (i, b) in m.buildings.iter().enumerate().filter(|(_, b)| b.footprint.len() >= 3) {
         planes::fill(n, MPP, &b.footprint, &mut owner, i as u32 + 1);
@@ -146,13 +140,6 @@ pub fn classify(m: &Scene, photo: &Aerial, ndsm: Option<&Ndsm>) -> Option<Yard> 
                         continue;
                     }
                     y.class[j] = (0..AREAS).max_by(|&a, &b| o[a * win * win + i].total_cmp(&o[b * win * win + i])).unwrap() as u8;
-                    if owner[j] > 0 {
-                        let v = &mut votes[owner[j] as usize - 1];
-                        v.1 += 1.0;
-                        for k in 0..TRAITS {
-                            v.0[k] += o[(AREAS + MARKS + k) * win * win + i];
-                        }
-                    }
                     for k in 0..MARKS {
                         y.mark[k * n * n + j] = (255.0 / (1.0 + (-o[(AREAS + k) * win * win + i]).exp())).round() as u8;
                     }
@@ -161,16 +148,7 @@ pub fn classify(m: &Scene, photo: &Aerial, ndsm: Option<&Ndsm>) -> Option<Yard> 
         }
     }
     y.settle(&owner);
-    y.traits = m.buildings.iter().zip(votes).filter(|(_, v)| v.1 > 0.0).map(|(b, v)| (centroid(&b.footprint), v.0.map(|t| t / v.1))).collect();
     Some(y)
-}
-
-fn sure(t: &[f32; TRAITS], head: usize) -> Option<usize> {
-    let from = HEADS[..head].iter().sum::<usize>();
-    let t = &t[from..from + HEADS[head]];
-    let top = t.iter().copied().fold(f32::MIN, f32::max);
-    let all: f32 = t.iter().map(|v| (v - top).exp()).sum();
-    (1.0 / all >= SURE).then(|| t.iter().position(|v| *v == top).unwrap())
 }
 
 fn neighbours(n: usize, i: usize) -> impl Iterator<Item = usize> {
@@ -752,14 +730,6 @@ impl Yard {
         }
         out.fixtures = self.blobs(CROSSWALK_MARK, 115, 100).into_iter().filter(|b| self.at(b.0) == STREET && m.roads.iter().any(|w| !w.service && crate::scene::dist_to_way(b.0, w) < 0.5 * w.width)).map(|(p, _)| Fixture::at(FixtureKind::Crossing, p)).collect();
         out.buildings = self.blobs(SOLAR_MARK, 166, 100).into_iter().map(|(p, _)| BuildingFact { at: vec![p], solar: Some(true), ..Default::default() }).collect();
-        out.buildings.extend(self.traits.iter().map(|(p, t)| BuildingFact {
-            at: vec![*p],
-            wall: sure(t, 2).map(|k| [area::Wall::Wood, area::Wall::Brick, area::Wall::Plaster, area::Wall::Stone][k]),
-            roof: sure(t, 3).map(|k| [area::RoofMaterial::Shingle, area::RoofMaterial::Bitumen, area::RoofMaterial::Wood, area::RoofMaterial::Slate, area::RoofMaterial::Metal, area::RoofMaterial::ClayTile][k]),
-            storeys: sure(t, 5).map(|k| [1.0, 1.5, 2.0, 3.0][k]),
-            guess: true,
-            ..Default::default()
-        }));
         out
     }
 }
@@ -771,7 +741,7 @@ mod tests {
     const LAWN: u8 = 13;
 
     fn yard(n: usize, paint: impl Fn(usize, usize) -> u8) -> Yard {
-        Yard { n, class: (0..n * n).map(|i| paint(i / n, i % n)).collect(), mark: vec![0; MARKS * n * n], traits: Vec::new() }
+        Yard { n, class: (0..n * n).map(|i| paint(i / n, i % n)).collect(), mark: vec![0; MARKS * n * n] }
     }
 
     #[test]

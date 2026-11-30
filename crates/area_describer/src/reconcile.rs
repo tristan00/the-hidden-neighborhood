@@ -373,12 +373,12 @@ pub fn buildings(buildings: &mut [Building], registered: &[bool], layers: &[Foun
                     continue;
                 }
                 if !registered[i] {
-                    b.storeys = if fact.guess { b.storeys.or(fact.storeys) } else { fact.storeys.or(b.storeys) };
+                    b.storeys = fact.storeys.or(b.storeys);
                 }
                 b.frame = b.frame.or(fact.frame);
                 b.year_built = b.year_built.or(fact.year);
                 b.wall = b.wall.or(fact.wall);
-                b.roof.material = if fact.guess { b.roof.material.filter(|m| *m != area::RoofMaterial::Other).or(fact.roof).or(b.roof.material) } else { fact.roof.or(b.roof.material) };
+                b.roof.material = fact.roof.or(b.roof.material);
                 b.units = b.units.or(fact.units);
                 b.basement = b.basement.or(fact.basement);
                 b.garage = b.garage.or(fact.garage);
