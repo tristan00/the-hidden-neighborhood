@@ -21,6 +21,7 @@ pub enum Px {
     Dark = 9,
     Shadow = 10,
     Gravel = 11,
+    Drive = 12,
 }
 
 pub struct ClassMap {
@@ -495,6 +496,10 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ground: Option<&Ground>, co
                 if matches!(px[i], Px::Building | Px::Way | Px::Water) || (a.rgb[i * 3] as u32 + a.rgb[i * 3 + 1] as u32 + a.rgb[i * 3 + 2] as u32) < 6 {
                     continue;
                 }
+                if g.drive(((c as f64 + 0.5) * rs.mpp / cell) as usize, j) {
+                    px[i] = Px::Drive;
+                    continue;
+                }
                 px[i] = match (g.cover(((c as f64 + 0.5) * rs.mpp / cell) as usize, j), px[i]) {
                     (ground::Cover::Paved, k) if matches!(k, Px::Pool | Px::Lawn | Px::Canopy | Px::Shadow) || cover.is_some_and(|v| v.at((c as f64 + 0.5) * rs.mpp, a.size - (r as f64 + 0.5) * rs.mpp) != Kind::Paved) => k,
                     (ground::Cover::Paved, _) => Px::Paved,
@@ -525,7 +530,7 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ground: Option<&Ground>, co
                     Kind::Lawn => Px::Lawn,
                     Kind::Shrub | Kind::Broadleaf | Kind::Conifer => Px::Canopy,
                 };
-            } else if cover.at(x, y) == Kind::Paved && !near_wall[i] && px[i] != Px::Pool {
+            } else if cover.at(x, y) == Kind::Paved && !near_wall[i] && !matches!(px[i], Px::Pool | Px::Drive) {
                 px[i] = Px::Paved;
             }
         }
@@ -575,6 +580,8 @@ fn zones(cm: &ClassMap, lots: &[Lot]) -> Vec<u32> {
     }
     out
 }
+
+const DRIVE_EDGE_M: f32 = 1.0;
 
 fn pieces(cm: &ClassMap, zone: &[u32], want: &[Px], min_px: usize) -> Vec<Piece> {
     let (w, h) = (cm.w, cm.h);
@@ -859,6 +866,14 @@ pub fn detect(a: &Aerial, m: &Scene, ground: Option<&Ground>, cover: Option<&Cov
         }
         let kind = if tub { YardKind::HotTub } else { YardKind::Pool };
         objects.push(obj(kind, outline(&s, size)));
+    }
+
+    for p in pieces(&cm, &zone, &[Px::Drive], (8.0 / px_m2).ceil() as usize) {
+        let s = shape(&cm, &p);
+        if residential_or_none(s.centre) && s.area <= 600.0 && s.rect.1 >= 1.8 {
+            let ring = if s.fill >= 0.8 { outline(&s, size) } else { crate::real::simplify_ring(&traced(&cm, &p, size), DRIVE_EDGE_M) };
+            if ring.len() >= 4 { objects.push(obj(YardKind::Driveway, ring)); }
+        }
     }
 
     for p in pieces(&cm, &zone, &[Px::Paved], (4.0 / px_m2).ceil() as usize) {

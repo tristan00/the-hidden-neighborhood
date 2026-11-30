@@ -139,7 +139,7 @@ mod tests {
     #[test]
     fn sources_of_width_and_sidewalk_are_kept() {
         let n = 160;
-        let logits: Vec<f32> = (0..13 * n * n)
+        let logits: Vec<f32> = (0..14 * n * n)
             .map(|i| {
                 let (c, y) = (i / (n * n), (i % (n * n)) / n);
                 let want = match (80 - y as i32).abs() {

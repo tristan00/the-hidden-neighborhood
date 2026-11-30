@@ -16,7 +16,7 @@ pub const NIR_QUALITY: u8 = 85;
 
 pub fn covers(lat: f64, lon: f64) -> bool {
     let (s, w, n, e) = COVERS;
-    (s..=n).contains(&lat) && (w..=e).contains(&lon)
+    (s..=n).contains(&lat) && (w..=e).contains(&lon) && (lat > 42.03 || lon > -71.39)
 }
 
 pub fn tile_url(service: &str, z: u32, x: u32, y: u32) -> String {

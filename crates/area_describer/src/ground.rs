@@ -8,7 +8,8 @@ pub const SIDEWALK: u8 = 2;
 pub const CYCLEWAY: u8 = 3;
 pub const PAVED: u8 = 4;
 pub const GREEN: u8 = 5;
-const CLASSES: usize = 13;
+const DRIVEWAY: u8 = 13;
+const CLASSES: usize = 14;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cover {
@@ -17,6 +18,8 @@ pub enum Cover {
     Water,
     Bare,
 }
+
+const DRIVE_SURE: f32 = 0.45;
 
 pub struct Ground {
     pub n: usize,
@@ -61,8 +64,14 @@ impl Ground {
     pub fn cover(&self, col: usize, row: usize) -> Cover {
         let k = self.n * self.n;
         let at = |c: usize| self.prob[c * k + row.min(self.n - 1) * self.n + col.min(self.n - 1)];
-        let paved: f32 = (0..5).map(at).sum();
+        let paved: f32 = (0..5).map(at).sum::<f32>() + at(DRIVEWAY as usize);
         [(paved, Cover::Paved), (at(5), Cover::Pervious), (at(6), Cover::Water), (at(7), Cover::Bare)].into_iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap().1
+    }
+}
+
+impl Ground {
+    pub fn drive(&self, col: usize, row: usize) -> bool {
+        self.prob[DRIVEWAY as usize * self.n * self.n + row.min(self.n - 1) * self.n + col.min(self.n - 1)] > DRIVE_SURE
     }
 }
 
@@ -72,7 +81,7 @@ mod tests {
 
     #[test]
     fn paving_kinds_add_up_to_paved_cover() {
-        let g = Ground::of(1, &[1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        let g = Ground::of(1, &[1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
         assert_eq!(g.cover(0, 0), Cover::Paved);
         assert_eq!(g.classes(), [GREEN]);
     }

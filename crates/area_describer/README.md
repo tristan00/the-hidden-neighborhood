@@ -316,8 +316,8 @@ are described under *Modelled lots* above.
 - **Storeys.** A gradient-boosted regressor (rounded) on the same features plus the settled eave, the place's
   one-storey cut, the building kind and the country. Labels: GWR (Uster), BD TOPO (Tournefeuille), OSM levels (Hiltrup).
   It replaces the eave rule in Switzerland, France and Germany only: elsewhere it has no labels and loses to the rule.
-- **Ground.** The same network shape and the same 20 planes as the lot model (`models/ground.w8`), 13 classes:
-  carriageway, parking, sidewalk, cycleway, other paving, green, water, bare; and on buildings flat, gable, hip, shed,
+- **Ground.** The same network shape and the same 20 planes as the lot model (`models/ground.w8`), 14 classes:
+  carriageway, parking, sidewalk, cycleway, other paving, driveway, green, water, bare; and on buildings flat, gable, hip, shed,
   complex roofs. Labels may be sets ("paved", "any roof"): BGT, AV land cover, DC planimetrics, CoSIA, C-CAP, OSM roof
   tags, swissBUILDINGS3D, LoD2. Its cover decides the ground pixels in `detect::classes` where no complete cover raster
   does; colours refine it within a class, a visibly vegetated pixel stays so, and where an impervious raster exists its

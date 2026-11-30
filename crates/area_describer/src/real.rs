@@ -1666,7 +1666,7 @@ fn trace_outline(comp: &[usize], w: usize, cell: f32, origin: Vec2) -> Option<Ve
     (simple.len() >= 3 && crate::scene::signed_area(&simple).abs() > cell * cell).then_some(simple)
 }
 
-fn simplify_ring(pts: &[Vec2], eps: f32) -> Vec<Vec2> {
+pub(crate) fn simplify_ring(pts: &[Vec2], eps: f32) -> Vec<Vec2> {
     if pts.len() < 4 {
         return pts.to_vec();
     }
