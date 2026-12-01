@@ -2,14 +2,27 @@ use crate::build::Projection;
 use crate::found::{BuildingFact, Found};
 use crate::json::{self, Json};
 use crate::layers::{self, Bbox, Endpoint, Item};
+use crate::observations;
 use crate::parcels::Provider;
-use area::GarageRecord;
+use area::{Barrier, BarrierKind, Fixture, FixtureKind, GarageRecord, Ground, GroundKind, Kerb, Tree};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::OnceLock;
 
 pub struct Row {
     pub provider: Provider,
     fields: [&'static str; 5],
+}
+
+pub struct Asset {
+    pub id: &'static str,
+    pub kind: &'static str,
+    pub title: &'static str,
+    pub covers: Bbox,
+    pub endpoint: Endpoint,
+    species: &'static str,
+    dbh: &'static str,
+    text: &'static str,
 }
 
 pub fn leak(s: String) -> &'static str {
@@ -86,6 +99,127 @@ pub fn read(r: &Row, bbox: Bbox, proj: &Projection, cache_dir: &Path) -> Result<
     Ok(out)
 }
 
+fn assets() -> &'static [Asset] {
+    static A: OnceLock<Vec<Asset>> = OnceLock::new();
+    A.get_or_init(|| {
+        let j = json::parse(include_str!("../models/assets.json")).expect("the asset catalogue is JSON");
+        j.as_arr().unwrap_or(&[]).iter().filter_map(asset_row).collect()
+    })
+}
+
+fn asset_row(j: &Json) -> Option<Asset> {
+    let s = |k: &str| leak(j.get(k).and_then(Json::as_str).unwrap_or("").to_string());
+    let b: Vec<f64> = j.get("bbox")?.as_arr()?.iter().filter_map(Json::as_f64).collect();
+    let &[south, west, north, east] = &b[..] else { return None };
+    let (species, dbh, text) = (s("species"), s("dbh"), s("text"));
+    let mut cols = vec!["OBJECTID"];
+    for c in [species, dbh, text] {
+        if !c.is_empty() {
+            cols.push(c);
+        }
+    }
+    let filter = j.get("filter").and_then(Json::as_str).unwrap_or("1=1");
+    Some(Asset {
+        id: leak(format!("asset_{}", j.get("id")?.as_str()?)),
+        kind: s("kind"),
+        title: s("title"),
+        covers: (south, west, north, east),
+        endpoint: Endpoint::ArcGis { url: s("url"), filter: leak(filter.to_string()), fields: leak(cols.join(",")) },
+        species,
+        dbh,
+        text,
+    })
+}
+
+pub fn assets_covering(lat: f64, lon: f64) -> Vec<&'static Asset> {
+    let mut hit: Vec<&'static Asset> = assets().iter().filter(|a| {
+        let (s, w, n, e) = a.covers;
+        (s..=n).contains(&lat) && (w..=e).contains(&lon)
+    }).collect();
+    hit.sort_by(|a, b| ((a.covers.2 - a.covers.0) * (a.covers.3 - a.covers.1)).total_cmp(&((b.covers.2 - b.covers.0) * (b.covers.3 - b.covers.1))));
+    let mut seen: HashMap<&'static str, usize> = HashMap::new();
+    hit.retain(|a| {
+        let n = seen.entry(a.kind).or_insert(0);
+        *n += 1;
+        *n <= 2
+    });
+    hit
+}
+
+fn sign_of(raw: &str) -> (FixtureKind, Option<u16>) {
+    let t = raw.to_ascii_uppercase();
+    if t.contains("STOP") || t.starts_with("R1-1") {
+        (FixtureKind::StopSign, None)
+    } else if t.contains("YIELD") || t.starts_with("R1-2") {
+        (FixtureKind::GiveWay, None)
+    } else if t.contains("SPEED") || t.starts_with("R2-1") {
+        let mph = t.split(|c: char| !c.is_ascii_digit()).filter_map(|w| w.parse::<f32>().ok()).find(|n| (5.0..=85.0).contains(n));
+        (FixtureKind::SpeedLimit, mph.map(|n| (n * 1.609344).round() as u16))
+    } else if t.contains("STREET NAME") || t.starts_with("D3-") {
+        (FixtureKind::StreetNameSign, None)
+    } else {
+        (FixtureKind::TrafficSign, None)
+    }
+}
+
+pub fn read_asset(a: &Asset, bbox: Bbox, proj: &Projection, cache_dir: &Path) -> Result<Found, String> {
+    let j = layers::fetch(a.id, &a.endpoint, bbox, cache_dir)?;
+    let mut out = Found { title: a.title.to_string(), ..Default::default() };
+    let fixed = match a.kind {
+        "hydrant" => Some(FixtureKind::Hydrant),
+        "light" => Some(FixtureKind::StreetLight),
+        "drain" => Some(FixtureKind::Drain),
+        "manhole" => Some(FixtureKind::Manhole),
+        "pole" => Some(FixtureKind::UtilityPole),
+        "bench" => Some(FixtureKind::Bench),
+        "postbox" => Some(FixtureKind::PostBox),
+        "signal" => Some(FixtureKind::TrafficSignals),
+        _ => None,
+    };
+    for i in &layers::items(&j, proj) {
+        if let Some(k) = fixed {
+            out.fixtures.extend(i.places().into_iter().map(|p| Fixture::at(k, p)));
+        } else if a.kind == "sign" {
+            let label = if a.text.is_empty() { String::new() } else { text(i, a.text) };
+            let (k, speed) = sign_of(&label);
+            out.fixtures.extend(i.places().into_iter().map(|p| Fixture {
+                speed_limit_kph: speed,
+                text: (!label.is_empty() && k != FixtureKind::StopSign).then(|| label.clone()),
+                ..Fixture::at(k, p)
+            }));
+        } else if a.kind == "tree" {
+            let sp = if a.species.is_empty() { "" } else { i.str(a.species) };
+            let dbh = (!a.dbh.is_empty()).then(|| i.num(a.dbh)).flatten().filter(|d| *d > 0.0).map(|d| (if d <= 80.0 { d * 0.0254 } else { d * 0.01 }) as f32);
+            out.public_trees = true;
+            for p in i.points() {
+                let mut t = Tree::at(p);
+                observations::named(&mut t, sp);
+                t.trunk_diameter_m = dbh;
+                out.trees.push(t);
+            }
+        } else if a.kind == "curb" {
+            out.kerbs.extend(i.lines().map(|l| Kerb { line: l.clone(), kind: None }));
+        } else if a.kind == "wall" || a.kind == "fence" {
+            let k = if a.kind == "wall" { BarrierKind::RetainingWall } else { BarrierKind::Fence };
+            out.barriers.extend(i.lines().map(|l| Barrier { kind: k, line: l.clone(), height_m: None, material: None, form: None, colour: None, base: None }));
+        } else if a.kind == "sidewalk" {
+            for (o, h) in i.areas() {
+                let mut g = Ground::new(GroundKind::Footway, o.clone());
+                g.holes = h.clone();
+                out.ground.push(g);
+            }
+        }
+    }
+    if out.fixtures.len() >= 8 {
+        if let Some(k) = fixed {
+            out.complete = vec![k];
+        } else if a.kind == "sign" {
+            out.complete = vec![FixtureKind::StopSign];
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,5 +238,8 @@ mod tests {
     #[test]
     fn the_catalogue_reads() {
         assert!(rows().iter().all(|r| r.provider.id.len() > 2 && r.provider.covers.0 < r.provider.covers.2));
+        assert!(assets().iter().all(|a| a.id.len() > 6 && a.covers.0 < a.covers.2 && a.covers.1 < a.covers.3));
+        assert_eq!(sign_of("R1-1 STOP"), (FixtureKind::StopSign, None));
+        assert_eq!(sign_of("SPEED LIMIT 25"), (FixtureKind::SpeedLimit, Some(40)));
     }
 }

@@ -2653,6 +2653,133 @@ pub fn fences(cloud: &Cloud, g: &Grids, buildings: &[&[Vec2]]) -> Vec<FenceLine>
     out
 }
 
+pub fn retaining_walls(g: &Grids, buildings: &[&[Vec2]]) -> Vec<(Vec<Vec2>, f32)> {
+    if g.raster || g.density < 2.0 {
+        return Vec::new();
+    }
+    let mut excl = poly_mask(g, buildings, 2);
+    let b = dilate(&g.building, g.w, g.h, 2);
+    for c in 0..excl.len() {
+        excl[c] |= b[c];
+    }
+    let (w, h) = (g.w, g.h);
+    let sample = |x: f32, y: f32| -> Option<f32> {
+        let (i, j) = (x.round() as isize, y.round() as isize);
+        if i < 0 || j < 0 || i as usize >= w || j as usize >= h {
+            return None;
+        }
+        let c = j as usize * w + i as usize;
+        (!excl[c] && g.ground_seen[c] && g.dtm[c].is_finite()).then_some(g.dtm[c])
+    };
+    let mut grad = vec![0.0f32; w * h];
+    let mut drop_m = vec![0.0f32; w * h];
+    let mut step_dir = vec![(0.0f32, 0.0f32); w * h];
+    for j in 4..h.saturating_sub(4) {
+        for i in 4..w.saturating_sub(4) {
+            let c = j * w + i;
+            if excl[c] || !g.ground_seen[c] {
+                continue;
+            }
+            let (Some(xm), Some(xp), Some(ym), Some(yp)) = (sample(i as f32 - 1.0, j as f32), sample(i as f32 + 1.0, j as f32), sample(i as f32, j as f32 - 1.0), sample(i as f32, j as f32 + 1.0)) else {
+                continue;
+            };
+            let (gx, gy) = (xp - xm, yp - ym);
+            let mag = gx.hypot(gy);
+            if !(0.65..=4.5).contains(&mag) {
+                continue;
+            }
+            let (ux, uy) = (gx / mag, gy / mag);
+            let (Some(hi1), Some(hi2), Some(lo1), Some(lo2)) = (
+                sample(i as f32 + ux * 2.0, j as f32 + uy * 2.0),
+                sample(i as f32 + ux * 4.0, j as f32 + uy * 4.0),
+                sample(i as f32 - ux * 2.0, j as f32 - uy * 2.0),
+                sample(i as f32 - ux * 4.0, j as f32 - uy * 4.0),
+            ) else {
+                continue;
+            };
+            let d = hi1 - lo1;
+            if (0.75..=4.5).contains(&d) && (hi2 - hi1).abs() < 0.25 * d && (lo1 - lo2).abs() < 0.25 * d {
+                grad[c] = mag;
+                drop_m[c] = d;
+                step_dir[c] = (ux, uy);
+            }
+        }
+    }
+    let mut ridge = vec![false; w * h];
+    for j in 4..h.saturating_sub(4) {
+        for i in 4..w.saturating_sub(4) {
+            let c = j * w + i;
+            if grad[c] <= 0.0 {
+                continue;
+            }
+            let (ux, uy) = step_dir[c];
+            let (di, dj) = (ux.round() as isize, uy.round() as isize);
+            let a = (j as isize + dj) as usize * w + (i as isize + di) as usize;
+            let b = (j as isize - dj) as usize * w + (i as isize - di) as usize;
+            if grad[c] >= grad[a] && grad[c] > grad[b] {
+                ridge[c] = true;
+            }
+        }
+    }
+    let size = w as f32 * g.cell - 2.0 * BUFFER_M as f32;
+    let mut seen = vec![false; w * h];
+    let mut out = Vec::new();
+    for s in 0..w * h {
+        if !ridge[s] || seen[s] {
+            continue;
+        }
+        let mut stack = vec![s];
+        let mut comp = Vec::new();
+        seen[s] = true;
+        let dir0 = step_dir[s];
+        while let Some(c) = stack.pop() {
+            comp.push(c);
+            let (i, j) = (c % w, c / w);
+            for dj in -1isize..=1 {
+                for di in -1isize..=1 {
+                    if di == 0 && dj == 0 {
+                        continue;
+                    }
+                    let nb = (j as isize + dj) as usize * w + (i as isize + di) as usize;
+                    let d = step_dir[nb];
+                    if ridge[nb] && !seen[nb] && dir0.0 * d.0 + dir0.1 * d.1 > 0.85 {
+                        seen[nb] = true;
+                        stack.push(nb);
+                    }
+                }
+            }
+        }
+        if comp.len() < 6 {
+            continue;
+        }
+        let pts: Vec<Vec2> = comp.iter().map(|&c| g.centre(c)).collect();
+        let mean = pts.iter().fold(Vec2::new(0.0, 0.0), |a, p| Vec2::new(a.x + p.x, a.y + p.y));
+        let mean = Vec2::new(mean.x / pts.len() as f32, mean.y / pts.len() as f32);
+        let (sxx, sxy, syy) = pts.iter().fold((0.0f32, 0.0f32, 0.0f32), |a, p| {
+            let (dx, dy) = (p.x - mean.x, p.y - mean.y);
+            (a.0 + dx * dx, a.1 + dx * dy, a.2 + dy * dy)
+        });
+        let th = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+        let (ux, uy) = (th.cos(), th.sin());
+        let mut ordered: Vec<(f32, Vec2)> = pts.iter().map(|&p| ((p.x - mean.x) * ux + (p.y - mean.y) * uy, p)).collect();
+        ordered.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let len = ordered.last().unwrap().0 - ordered[0].0;
+        let perp_rms = (pts.iter().map(|p| (-(p.x - mean.x) * uy + (p.y - mean.y) * ux).powi(2)).sum::<f32>() / pts.len() as f32).sqrt();
+        if len < 3.0 || perp_rms > 0.6 {
+            continue;
+        }
+        let a = Vec2::new(mean.x + ux * ordered[0].0, mean.y + uy * ordered[0].0);
+        let b = Vec2::new(mean.x + ux * ordered.last().unwrap().0, mean.y + uy * ordered.last().unwrap().0);
+        if a.x < 0.0 || a.y < 0.0 || b.x < 0.0 || b.y < 0.0 || a.x > size || a.y > size || b.x > size || b.y > size {
+            continue;
+        }
+        let mut hs: Vec<f32> = comp.iter().map(|&c| drop_m[c]).collect();
+        let height = median(&mut hs).unwrap_or(1.0).clamp(0.75, 4.0);
+        out.push((vec![a, b], height));
+    }
+    out
+}
+
 #[cfg(test)]
 mod roof_tests {
     use super::*;
@@ -2714,6 +2841,26 @@ mod roof_tests {
         assert!((complete.ridge_m - partial.ridge_m).abs() < 0.2);
         assert!(complete.eave_support > 0.8 && complete.boundary_support > 0.8);
         assert!(partial.eave_support < 0.2 && partial.boundary_support < 0.2);
+    }
+
+    #[test]
+    fn retaining_wall_step_detected_while_smooth_slope_rejected() {
+        let mut pts_wall = Vec::new();
+        let mut pts_hill = Vec::new();
+        for j in 0..80 {
+            for i in 0..80 {
+                let (x, y) = ((i as f32 + 0.5) * 0.5, (j as f32 + 0.5) * 0.5);
+                let zw = if x >= 20.0 && (10.0..=30.0).contains(&y) { 101.4 } else { 100.0 };
+                pts_wall.push(Point { x, y, z: zw, class: class::GROUND, ret: 1, nret: 1 });
+                pts_hill.push(Point { x, y, z: 100.0 + x * 0.85, class: class::GROUND, ret: 1, nret: 1 });
+            }
+        }
+        let gw = Grids::new(&Cloud { raw_points: pts_wall.len() as u64, points: pts_wall, size: 40.0, work_unit: String::new(), year: 2022, date: String::new(), raster: false });
+        let gh = Grids::new(&Cloud { raw_points: pts_hill.len() as u64, points: pts_hill, size: 40.0, work_unit: String::new(), year: 2022, date: String::new(), raster: false });
+        let walls = retaining_walls(&gw, &[]);
+        assert_eq!(walls.len(), 3, "{walls:?}");
+        assert!(walls.iter().all(|w| (w.1 - 1.4).abs() < 0.2), "{walls:?}");
+        assert!(retaining_walls(&gh, &[]).is_empty());
     }
 
 }

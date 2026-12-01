@@ -226,6 +226,22 @@ fn plan<'a>(lat: f64, lon: f64, proj: &'a build::Projection, cache: &'a Path) ->
             Ok(counts)
         });
     }
+    for a in crate::catalogue::assets_covering(lat, lon) {
+        plan.add(Kind::Map, a.id, move |g| {
+            let f = crate::catalogue::read_asset(a, sq, proj, cache)?;
+            let counts = f.counts();
+            g.layers.push(f);
+            Ok(counts)
+        });
+    }
+    if let Some(tok) = crate::streetlevel::token() {
+        plan.add(Kind::Map, "Mapillary street-level features", move |g| {
+            let f = crate::streetlevel::fetch(sq, proj, cache, &tok)?;
+            let counts = f.counts();
+            g.layers.push(f);
+            Ok(counts)
+        });
+    }
     if in_us || crate::fr_buildings::covers(lat, lon) {
         plan.add(Kind::Map, "Ground cover", move |g| Ok(g.cover.insert(crate::cover::fetch(lat, lon, proj, cache)?).title.into()));
     }

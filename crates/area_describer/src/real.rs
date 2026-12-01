@@ -630,6 +630,15 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, crowns: &mut Vec<
             m.fences.push(Fence { points: vec![a, b], height: h, material: FenceMaterial::Unknown, source: Source::Lidar, form: None, colour: None, base: None });
         }
     }
+    for (pts, h) in lidar::retaining_walls(&g, &fps) {
+        let (a, b) = (pts[0], pts[pts.len() - 1]);
+        let mid = Vec2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+        let wet = m.areas.iter().any(|ar| ar.kind == AreaKind::Water && crate::scene::dist_to_boundary(&ar.polygon, mid) < 3.0);
+        let on_road = m.roads.iter().any(|w| crate::scene::dist_to_way(mid, w) < w.width * 0.5 + 1.0);
+        if !wet && !on_road && !m.fences.iter().any(|f| f.points.windows(2).any(|w| along_line(a, b, w[0], w[1]))) {
+            m.fences.push(Fence { points: pts, height: h, material: FenceMaterial::Retaining, source: Source::Lidar, form: None, colour: None, base: None });
+        }
+    }
     if g.density >= 2.0 {
         m.yard_objects.retain(|y| {
             if y.source != Source::Aerial || !matches!(y.kind, YardKind::HotTub | YardKind::Deck) {

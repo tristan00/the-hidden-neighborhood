@@ -60,6 +60,7 @@ pub use roof_audit::audit as audit_roof_heights;
 pub use roof_audit::canopy as audit_canopy;
 mod scene;
 mod sides;
+mod streetlevel;
 mod streets;
 mod streams;
 mod terrain;

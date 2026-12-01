@@ -8,8 +8,9 @@ from urllib.parse import urlsplit
 
 import requests
 
-DATA = Path(os.environ.get("LOCALAPPDATA", ".")) / "urban_life" / "lots"
-PROPERTY = DATA.parent / "property"
+ROOT = Path(os.environ.get("URBAN_LIFE_DATA") or Path(os.environ.get("LOCALAPPDATA", ".")) / "urban_life")
+DATA = ROOT / "lots"
+PROPERTY = ROOT / "property"
 RES = 0.5
 GAP_S = 1.05
 KY = 6371008.8 * math.pi / 180

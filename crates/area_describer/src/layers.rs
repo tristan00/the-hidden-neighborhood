@@ -174,14 +174,14 @@ impl Item<'_> {
         self.props.get(k).is_none_or(|v| *v == Json::Null)
     }
 
-    fn points(&self) -> impl Iterator<Item = Vec2> + '_ {
+    pub fn points(&self) -> impl Iterator<Item = Vec2> + '_ {
         self.shapes.iter().filter_map(|s| match s {
             Shape::Point(p) => Some(*p),
             _ => None,
         })
     }
 
-    fn lines(&self) -> impl Iterator<Item = &Vec<Vec2>> {
+    pub fn lines(&self) -> impl Iterator<Item = &Vec<Vec2>> {
         self.shapes.iter().filter_map(|s| match s {
             Shape::Line(l) => Some(l),
             _ => None,
@@ -195,7 +195,7 @@ impl Item<'_> {
         })
     }
 
-    fn places(&self) -> Vec<Vec2> {
+    pub fn places(&self) -> Vec<Vec2> {
         self.points().chain(self.areas().map(|(o, _)| area::geom::centroid(o))).collect()
     }
 }
@@ -416,6 +416,8 @@ pub const LAYERS: &[Layer] = &[
         o.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), storeys: i.positive("stories"), year: i.year("year_built"), units: i.num("no_of_unit").filter(|u| *u >= 1.0).map(|u| u as u16), ..Default::default() }));
     }),
     layer("nsi", "National Structure Inventory 2022, US Army Corps of Engineers", crate::gather::in_us, Endpoint::GeoJson { template: "https://nsi.sec.usace.army.mil/nsiapi/structures?bbox={w},{s},{e},{s},{e},{n},{w},{n},{w},{s}&fmt=fc" }, nsi),
+    layer("nhd_flowlines", "USGS National Hydrography Dataset Flowlines", crate::gather::in_us, Endpoint::ArcGis { url: "https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/6", filter: "1=1", fields: "GNIS_NAME,FTYPE,FCODE" }, nhd_flowline),
+    layer("nhd_waterbodies", "USGS National Hydrography Dataset Waterbodies", crate::gather::in_us, Endpoint::ArcGis { url: "https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/12", filter: "1=1", fields: "GNIS_NAME,FTYPE" }, nhd_waterbody),
     full(layer("fresno_lights", "City of Fresno street lights", fresno, Endpoint::ArcGis { url: "https://services2.arcgis.com/WkBUojyNPhsWOk1W/arcgis/rest/services/DPW_STREETLIGHTS_5G/FeatureServer/19", filter: "1=1", fields: "OBJECTID" }, |i, o| fixture(i, o, FixtureKind::StreetLight, None)), &[FixtureKind::StreetLight]),
     full(layer("fresno_hydrants", "City of Fresno fire hydrants", fresno, Endpoint::ArcGis { url: "https://services2.arcgis.com/WkBUojyNPhsWOk1W/arcgis/rest/services/Fire_Hydrants_by_Zone/FeatureServer/18", filter: "1=1", fields: "OBJECTID" }, |i, o| fixture(i, o, FixtureKind::Hydrant, None)), &[FixtureKind::Hydrant]),
     full(layer("bordeaux_lights", "Bordeaux Metropole street lights", bordeaux, Endpoint::GeoJson { template: "https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/bor_ptlum/exports/geojson?where=in_bbox(geometrie,{s},{w},{n},{e})" }, |i, o| fixture(i, o, FixtureKind::StreetLight, None)), &[FixtureKind::StreetLight]),
@@ -677,6 +679,28 @@ fn bdtopo_vegetation(i: &Item, o: &mut Found) {
         let leaf = if nature.contains("feuillus") { Some(area::LeafType::Broadleaved) } else if nature.contains("conif") { Some(area::LeafType::Needleleaved) } else { None };
         ground(i, o, GroundKind::Wood, |g| g.leaf_type = leaf);
     }
+}
+
+fn nhd_flowline(i: &Item, o: &mut Found) {
+    let ftype = i.num("FTYPE").or_else(|| i.num("ftype")).unwrap_or(0.0) as u32;
+    let (kind, culvert) = match ftype {
+        460 | 558 => (WatercourseKind::Stream, false),
+        336 => (WatercourseKind::Ditch, false),
+        428 => (WatercourseKind::Stream, true),
+        334 => (WatercourseKind::Canal, false),
+        _ => return,
+    };
+    let name = [i.str("GNIS_NAME"), i.str("gnis_name")].into_iter().find(|s| !s.is_empty()).map(str::to_string);
+    o.watercourses.extend(i.lines().map(|l| Watercourse { kind, line: l.clone(), culvert, width_m: None, name: name.clone() }));
+}
+
+fn nhd_waterbody(i: &Item, o: &mut Found) {
+    let ftype = i.num("FTYPE").or_else(|| i.num("ftype")).unwrap_or(0.0) as u32;
+    if !matches!(ftype, 390 | 436) {
+        return;
+    }
+    let name = [i.str("GNIS_NAME"), i.str("gnis_name")].into_iter().find(|s| !s.is_empty()).map(str::to_string);
+    ground(i, o, GroundKind::Water, |g| g.name = name.clone());
 }
 
 fn sf_sign(i: &Item, o: &mut Found) {

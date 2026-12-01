@@ -11,7 +11,7 @@ _spec = _ilu.spec_from_file_location("lots_common", Path(__file__).parent.parent
 _lots = _ilu.module_from_spec(_spec)
 _spec.loader.exec_module(_lots)
 
-DATA = Path(os.environ.get("LOCALAPPDATA", ".")) / "urban_life" / "property"
+DATA = _lots.PROPERTY
 _lots.DATA = DATA
 get = _lots.get
 
