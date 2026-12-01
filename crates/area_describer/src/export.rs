@@ -30,7 +30,7 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
         known: area::Known {
             lot_lines: m.lots.iter().any(|l| l.surveyed),
             yards: o.photo,
-            objects: o.yard.is_some(),
+            objects: o.objects_seen,
             elevation: o.elevation,
             fixtures: Vec::new(),
             trees: o.trees_seen,
@@ -64,12 +64,20 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
         let c = centroid(&b.footprint);
         public.iter().any(|g| point_in_polygon(c, &g.outline) && !g.holes.iter().any(|h| point_in_polygon(c, h)))
     };
-    let mut buildings: Vec<area::Building> = m.buildings.iter().enumerate().filter(|(_, b)| !on_street(b)).map(|(i, b)| {
+    let mut buildings: Vec<area::Building> = Vec::new();
+    let mut registered: Vec<bool> = Vec::new();
+    let mut roof_rgb: Vec<[f32; 3]> = Vec::new();
+    for (i, b) in m.buildings.iter().enumerate() {
+        if on_street(b) {
+            continue;
+        }
         let year = lot_of(centroid(&b.footprint)).map(|l| m.lots[l].year_built).filter(|&y| y > 0 && !b.kind_is_outbuilding());
-        building(i, b, year)
-    }).collect();
-    let registered: Vec<bool> = m.buildings.iter().filter(|b| !on_street(b)).map(|b| b.observed_storeys.is_some()).collect();
+        buildings.push(building(i, b, year));
+        registered.push(b.observed_storeys.is_some());
+        roof_rgb.push(o.roof_rgb.get(i).copied().unwrap_or([f32::NAN; 3]));
+    }
     reconcile::buildings(&mut buildings, &registered, &layers);
+    crate::priors::fill_buildings(&mut buildings, m, &roof_rgb, out.place.country.as_deref() == Some("US"));
     reconcile::streets(&mut out.streets, &layers);
     for b in buildings {
         match lot_of(centroid(&b.footprint)) {
@@ -443,7 +451,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let obs = Observed { scene, crowns: Vec::new(), sides: Vec::new(), photo: true, elevation: None, leaves: Vec::new(), osm: Found::default(), yard: Some(yard), terrain: None, trees_seen: false };
+        let obs = Observed { scene, crowns: Vec::new(), sides: Vec::new(), photo: true, elevation: None, leaves: Vec::new(), osm: Found::default(), yard: Some(yard), objects_seen: true, terrain: None, trees_seen: false, roof_rgb: Vec::new() };
         let a = export(&obs, 41.0, -70.0, 100.0, &[]);
         assert_eq!(a.buildings.len(), 1);
         let kinds: Vec<area::FeatureKind> = a.features.iter().map(|f| f.kind).collect();

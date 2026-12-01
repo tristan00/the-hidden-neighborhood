@@ -129,17 +129,14 @@ fn model() -> Option<&'static Gbdt> {
 
 pub fn apply(m: &mut Scene) {
     let Some(g) = model() else { return };
-    let least = if m.region.starts_with("na_") { 40.0 } else { 25.0 };
-    let uk = m.region == "uk_ireland";
     for (i, x) in features(m).into_iter().enumerate().filter(|(i, _)| m.buildings[*i].untyped).collect::<Vec<_>>() {
         let s = g.scores(&x);
         let k = (0..s.len()).max_by(|&a, &b| s[a].total_cmp(&s[b])).unwrap_or(0);
         let kind = match g.classes[k].as_str() {
             "home" if x[0] > 600.0 => BuildingKind::Apartments,
-            "home" if x[0] < least => BuildingKind::Garage,
+            "home" if x[0] < 25.0 => BuildingKind::Garage,
             "home" => BuildingKind::House,
             "garage" | "carport" => BuildingKind::Garage,
-            "shed" if uk && x[0] >= 18.0 => BuildingKind::Garage,
             "shed" => BuildingKind::Shed,
             _ => BuildingKind::Other,
         };

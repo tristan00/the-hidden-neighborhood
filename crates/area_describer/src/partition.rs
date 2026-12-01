@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 const PERSIST: f32 = 0.06;
 const MASK: f32 = 0.5;
 const WEAK: f32 = 0.3;
-const HOME_PX: u32 = 100;
+const HOME_PX: u32 = 80;
 const WHOLE_PX: usize = 1600;
-const MIN_PX: usize = 240;
+const MIN_PX: usize = 160;
 const TOL: f32 = 1.1;
-const TOL_SHARED: f32 = 2.4;
+const TOL_SHARED: f32 = 1.6;
 const TOL_SIZE: f32 = 0.06;
 const WINDOW: usize = 1;
 const PASSES: usize = 2;
@@ -316,7 +316,7 @@ fn meet(at: (f32, f32), fits: &[Fit]) -> (f32, f32) {
     if det.abs() < 1e-6 {
         return at;
     }
-    held(((bx * yy - by * xy) / det, (by * xx - bx * xy) / det), at, 4.0)
+    held(((bx * yy - by * xy) / det, (by * xx - bx * xy) / det), at, 2.4)
 }
 
 fn tolerance(n: usize, lab: &[u32], area: &BTreeMap<u32, usize>, a: P, b: P) -> f32 {
@@ -401,7 +401,7 @@ fn outlines(n: usize, lab: &[u32]) -> Vec<Vec<Vec2>> {
                 let at = (raw.0 as f32, raw.1 as f32);
                 v.push(match cross(w[0], w[1]) {
                     _ if raw_arc || edge(raw) => at,
-                    Some(p) => held(p, at, 4.0),
+                    Some(p) => held(p, at, 2.4),
                     None => {
                         let (a, b) = (onto(at, w[0]), onto(at, w[1]));
                         ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)

@@ -136,11 +136,13 @@ pub fn input(m: &Scene, photo: Option<&Aerial>, ndsm: Option<&Ndsm>) -> (usize, 
         let size = n as f32 * MPP;
         for r in 0..n {
             for c in 0..n {
-                let h = nd.at((c as f32 + 0.5) * MPP, size - (r as f32 + 0.5) * MPP);
-                out[4 * k + r * n + c] = height_byte(h);
+                let (wx, wy) = ((c as f32 + 0.5) * MPP, size - (r as f32 + 0.5) * MPP);
+                if nd.seen(wx, wy) {
+                    out[4 * k + r * n + c] = height_byte(nd.at(wx, wy));
+                    out[7 * k + r * n + c] = 255;
+                }
             }
         }
-        out[7 * k..8 * k].fill(255);
     }
     out.extend(vec);
     (n, out)

@@ -56,8 +56,7 @@ fn shared_lots(m: &Scene) -> Vec<bool> {
             if b.kind == BuildingKind::Apartments { held[l].1 += 1 } else { held[l].0 += 1 }
         }
     }
-    let na = m.region.starts_with("na_");
-    m.lots.iter().zip(held).map(|(l, (houses, flats))| !na && l.residential && houses >= 3 && flats == 0).collect()
+    m.lots.iter().zip(held).map(|(l, (houses, flats))| l.residential && houses >= 3 && flats == 0).collect()
 }
 
 fn place(m: &mut Scene, n: usize, prob: &[f32], split: &[bool]) -> usize {

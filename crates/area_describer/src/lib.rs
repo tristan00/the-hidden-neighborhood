@@ -48,6 +48,7 @@ mod partition;
 mod planes;
 mod porches;
 pub mod presets;
+mod priors;
 mod real;
 pub mod reconcile;
 pub mod region;
@@ -161,8 +162,10 @@ pub struct Observed {
     pub leaves: Vec<(Vec2, area::LeafType)>,
     pub osm: found::Found,
     pub yard: Option<found::Found>,
+    pub objects_seen: bool,
     pub terrain: Option<area::Terrain>,
     pub trees_seen: bool,
+    pub roof_rgb: Vec<[f32; 3]>,
 }
 
 pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed, Error> {
@@ -234,23 +237,22 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
     let ndsm = src.lidar.map(|c| models::Ndsm::of(c, &m));
     let sharp = src.fine.filter(|f| (f.size - size).abs() < 0.5);
     let registered = sharp.or(photo).map(|a| detect::register(a, &m).0);
-    let yard = registered.as_ref().filter(|_| gather::in_us(lat, lon)).and_then(|a| yard::classify(&m, a, ndsm.as_ref()));
+    let yard = registered.as_ref().and_then(|a| yard::classify(&m, a, ndsm.as_ref()));
     if let Some(y) = &yard {
         m.yard_objects.retain(|o| o.kind != scene::YardKind::Driveway);
         eprintln!("area_describer: yard model redrew {} of {} buildings", y.redraw(&mut m.buildings), m.buildings.len());
     }
     if src.parcels.is_some_and(|p| p.iter().any(|p| p.surveyed)) {
-        if src.ch.is_none() {
-            real::split_rows(&mut m);
-        }
+        real::split_rows(&mut m);
         real::join_home_halves(&mut m);
     }
     let (n, planes) = planes::input(&m, registered.as_ref(), ndsm.as_ref());
     lot_net::fill_lots(&mut m, n, &planes);
-    let ground = photo.and_then(|_| ground::classify(n, &planes));
+    let yard = yard.or_else(|| yard::classify_coarse(&m, registered.as_ref(), ndsm.as_ref()));
+    let ground = registered.as_ref().and_then(|_| ground::classify(n, &planes));
     let (classes, mut crowns) = match photo {
         Some(a) => {
-            let (c, t) = real::apply_aerial(&mut m, a, src.fine.filter(|f| (f.size - size).abs() < 0.5), build::tile_roofs_common(lat, lon), ground.as_ref(), src.cover, yard.as_ref());
+            let (c, t) = real::apply_aerial(&mut m, a, src.fine.filter(|f| (f.size - size).abs() < 0.5), build::tile_roofs_common(lat, lon), ground.as_ref(), src.cover, yard.as_ref().filter(|y| y.is_sharp()));
             (Some(c), t)
         }
         None => (None, Vec::new()),
@@ -282,7 +284,7 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
     }
     curbs::sections(&mut m, src.layers);
     match (&ground, src.fine, m.photo.fine_shift_m, photo) {
-        (Some(g), _, _, Some(a)) if a.m_per_px() <= FINE_MPP => cross::apply(&mut m, g),
+        (Some(g), _, _, _) if registered.as_ref().is_some_and(|a| a.m_per_px() <= FINE_MPP) => cross::apply(&mut m, g),
         (_, Some(f), Some(shift), _) => streets::measure(&mut m, f, shift),
         (_, _, _, Some(a)) => {
             let shift = m.photo.shift_m;
@@ -291,6 +293,7 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
         _ => {}
     }
     streets::from_osm_sidewalks(&mut m);
+    priors::fill_streets(&mut m, gather::in_us(lat, lon));
     let sides = sides::lot_sides(&m, grids.as_ref(), classes.as_ref());
     let feature_image = match (src.fine, m.photo.fine_shift_m) { (Some(image), Some(shift)) => Some((image, shift)), _ => photo.map(|image| (image, m.photo.shift_m)) };
     if let Some((image, shift)) = feature_image {
@@ -314,8 +317,10 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
     let terrain = src.lidar.and_then(terrain::observed);
     streams::lay(&mut m, terrain.as_ref());
     let trees_seen = src.lidar.is_some_and(terrain::trees_seen) || photo.is_some_and(|p| p.has_nir() && aerial::nodata_share(p) < 0.01);
+    let roof_rgb = priors::sample_roof_rgb(registered.as_ref(), &m.buildings);
+    let objects_seen = yard.as_ref().is_some_and(yard::Yard::is_sharp);
     let yard = yard.map(|y| y.found(&m));
-    Ok(Observed { scene: m, crowns, sides, photo: photo.is_some(), elevation, leaves, osm: details, yard, terrain, trees_seen })
+    Ok(Observed { scene: m, crowns, sides, photo: photo.is_some(), elevation, leaves, osm: details, yard, objects_seen, terrain, trees_seen, roof_rgb })
 }
 
 fn trees_of(m: &Scene) -> Vec<Vec2> {
@@ -469,18 +474,25 @@ mod tests {
             let text = format!(r#"{{"elements":[{{"type":"way","id":1,"tags":{{"building":"house",{tags}}},"geometry":[{{"lat":51.0,"lon":0.0}},{{"lat":51.0001,"lon":0.0}},{{"lat":51.0001,"lon":0.0002}},{{"lat":51.0,"lon":0.0002}},{{"lat":51.0,"lon":0.0}}]}}]}}"#);
             let a = describe_from(51.0, 0.0, 200.0, &sources(&text)).unwrap();
             let b = a.buildings.iter().chain(a.properties.iter().flat_map(|p| &p.buildings)).next().unwrap();
-            assert_eq!((b.eaves_m, b.ridge_m, b.roof.shape), (eave, ridge, shape));
+            assert_eq!(b.ridge_m, ridge);
+            if let Some(e) = eave { assert_eq!(b.eaves_m, Some(e)); } else { assert!(b.eaves_m.is_some_and(|v| ridge.is_none_or(|r| v < r))); }
+            if let Some(s) = shape { assert_eq!(b.roof.shape, Some(s)); } else { assert!(b.roof.shape.is_some()); }
             if tags.contains("building:levels") { assert_eq!(b.storeys, Some(2.5)); }
         }
     }
 
     #[test]
-    fn unmapped_width_is_unknown_and_numeric_width_survives_roundtrip() {
-        for (tag, expected) in [("", None), (",\"width\":\"8.25\"", Some(8.25))] {
+    fn unmapped_width_is_modelled_and_numeric_width_survives_roundtrip() {
+        for (tag, expected, modelled) in [("", None, true), (",\"width\":\"8.25\"", Some(8.25), false)] {
             let text = format!(r#"{{"elements":[{{"type":"way","id":1,"tags":{{"highway":"residential"{tag}}},"geometry":[{{"lat":51.0,"lon":-0.0002}},{{"lat":51.0,"lon":0.0002}}]}}]}}"#);
             let a = describe_from(51.0, 0.0, 200.0, &sources(&text)).unwrap();
-            assert_eq!(a.streets[0].width_m, expected);
-            assert_eq!(area::Area::from_json(&a.to_json()).unwrap().streets[0].width_m, expected);
+            assert_eq!(a.streets[0].width_modelled, modelled);
+            if let Some(w) = expected {
+                assert_eq!(a.streets[0].width_m, Some(w));
+            } else {
+                assert!(a.streets[0].width_m.is_some_and(|w| (2.5..=20.0).contains(&w)));
+            }
+            assert_eq!(area::Area::from_json(&a.to_json()).unwrap().streets[0].width_m, a.streets[0].width_m);
         }
     }
 

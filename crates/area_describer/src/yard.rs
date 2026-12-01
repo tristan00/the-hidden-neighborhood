@@ -11,11 +11,15 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::OnceLock;
 
 const MPP: f32 = 0.2;
+const COARSE_MPP: f32 = 0.4;
 const COARSEST_MPP: f64 = 0.35;
 const IN: usize = 9;
+const COARSE_IN: usize = 11;
 const AREAS: usize = 26;
 const WIN: usize = 768;
 const OVERLAP: usize = 128;
+const COARSE_WIN: usize = 512;
+const COARSE_OVERLAP: usize = 64;
 const APRON_M: f32 = 12.0;
 const OUT: [(u8, BuildingKind); 4] = [(SHED, BuildingKind::Shed), (GARAGE, BuildingKind::Garage), (CARPORT, BuildingKind::Garage), (GREENHOUSE, BuildingKind::Greenhouse)];
 const OUTBUILDING_M2: f32 = 90.0;
@@ -59,8 +63,17 @@ const CROSSWALK_MARK: usize = 4;
 const SOLAR_MARK: usize = 13;
 const MARKS: usize = 14;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tier {
+    Sharp,
+    CoarsePhoto,
+    ZeroPhoto,
+}
+
 pub struct Yard {
     n: usize,
+    mpp: f32,
+    tier: Tier,
     class: Vec<u8>,
     mark: Vec<u8>,
 }
@@ -82,9 +95,26 @@ fn net() -> Option<&'static Net> {
     .as_ref()
 }
 
+fn coarse_net() -> Option<&'static Net> {
+    static M: OnceLock<Option<Net>> = OnceLock::new();
+    M.get_or_init(|| {
+        if cfg!(test) || crate::models::disabled("yard_coarse") {
+            return None;
+        }
+        Net::parse(include_bytes!("../models/yard_coarse.w8")).map_err(|e| eprintln!("area_describer: coarse yard model: {e}; not used")).ok()
+    })
+    .as_ref()
+}
+
 fn norm(c: usize, v: f32) -> f32 {
     const MEAN: [f32; IN] = [0.45, 0.45, 0.42, 0.45, 0.10, 0.5, 0.5, 0.15, 0.1];
     const STD: [f32; IN] = [0.2, 0.2, 0.2, 0.2, 0.17, 0.5, 0.5, 0.35, 0.3];
+    (v / 255.0 - MEAN[c]) / STD[c]
+}
+
+fn coarse_norm(c: usize, v: f32) -> f32 {
+    const MEAN: [f32; COARSE_IN] = [0.45, 0.45, 0.42, 0.45, 0.10, 0.5, 0.5, 0.15, 0.1, 0.5, 0.05];
+    const STD: [f32; COARSE_IN] = [0.2, 0.2, 0.2, 0.2, 0.17, 0.5, 0.5, 0.35, 0.3, 0.5, 0.25];
     (v / 255.0 - MEAN[c]) / STD[c]
 }
 
@@ -114,6 +144,45 @@ fn input(n: usize, m: &Scene, photo: &Aerial, ndsm: Option<&Ndsm>) -> Vec<u8> {
     x
 }
 
+fn coarse_input(n: usize, m: &Scene, photo: Option<&Aerial>, ndsm: Option<&Ndsm>) -> Vec<u8> {
+    let k = n * n;
+    let mut x = match photo {
+        Some(a) => planes::photo_planes(n, COARSE_MPP, a),
+        None => vec![0u8; 4 * k],
+    };
+    x.resize(COARSE_IN * k, 0);
+    if let Some(nd) = ndsm {
+        let size = n as f32 * COARSE_MPP;
+        for i in 0..k {
+            let (wx, wy) = (((i % n) as f32 + 0.5) * COARSE_MPP, size - ((i / n) as f32 + 0.5) * COARSE_MPP);
+            if nd.seen(wx, wy) {
+                x[4 * k + i] = planes::height_byte(nd.at(wx, wy));
+                x[6 * k + i] = 255;
+            }
+        }
+    }
+    if let Some(a) = photo {
+        x[9 * k..10 * k].fill(255);
+        if a.has_nir() {
+            x[5 * k..6 * k].fill(255);
+        }
+    }
+    for b in m.buildings.iter().filter(|b| b.footprint.len() >= 3) {
+        planes::fill(n, COARSE_MPP, &b.footprint, &mut x[7 * k..8 * k], 255);
+    }
+    for w in m.roads.iter().chain(&m.alleys) {
+        planes::line(n, COARSE_MPP, &w.points, 2.0, &mut x[8 * k..9 * k]);
+    }
+    for l in &m.lots {
+        if l.outline.len() >= 3 {
+            let mut ring = l.outline.clone();
+            ring.push(l.outline[0]);
+            planes::line(n, COARSE_MPP, &ring, 0.8, &mut x[10 * k..]);
+        }
+    }
+    x
+}
+
 pub fn classify(m: &Scene, photo: &Aerial, ndsm: Option<&Ndsm>) -> Option<Yard> {
     if photo.m_per_px() > COARSEST_MPP {
         return None;
@@ -121,7 +190,7 @@ pub fn classify(m: &Scene, photo: &Aerial, ndsm: Option<&Ndsm>) -> Option<Yard> 
     let net = net()?;
     let n = (m.width / MPP).round() as usize;
     let x = input(n, m, photo, ndsm);
-    let mut y = Yard { n, class: vec![NONE; n * n], mark: vec![0; MARKS * n * n] };
+    let mut y = Yard { n, mpp: MPP, tier: Tier::Sharp, class: vec![NONE; n * n], mark: vec![0; MARKS * n * n] };
     let mut owner = vec![0u32; n * n];
     for (i, b) in m.buildings.iter().enumerate().filter(|(_, b)| b.footprint.len() >= 3) {
         planes::fill(n, MPP, &b.footprint, &mut owner, i as u32 + 1);
@@ -154,6 +223,45 @@ pub fn classify(m: &Scene, photo: &Aerial, ndsm: Option<&Ndsm>) -> Option<Yard> 
         }
     }
     y.settle(&owner);
+    Some(y)
+}
+
+pub fn classify_coarse(m: &Scene, photo: Option<&Aerial>, ndsm: Option<&Ndsm>) -> Option<Yard> {
+    if photo.is_none() && m.buildings.is_empty() && m.roads.is_empty() {
+        return None;
+    }
+    let net = coarse_net()?;
+    let n = (m.width / COARSE_MPP).round() as usize;
+    if n < 32 {
+        return None;
+    }
+    let x = coarse_input(n, m, photo, ndsm);
+    let tier = if photo.is_some() { Tier::CoarsePhoto } else { Tier::ZeroPhoto };
+    let mut y = Yard { n, mpp: COARSE_MPP, tier, class: vec![NONE; n * n], mark: Vec::new() };
+    let win = COARSE_WIN.min(n);
+    let mut starts: Vec<usize> = (0..n - win).step_by(COARSE_WIN - COARSE_OVERLAP).collect();
+    starts.push(n - win);
+    for &r0 in &starts {
+        for &c0 in &starts {
+            let mut part = Vec::with_capacity(COARSE_IN * win * win);
+            for p in 0..COARSE_IN {
+                for r in r0..r0 + win {
+                    part.extend_from_slice(&x[(p * n + r) * n + c0..(p * n + r) * n + c0 + win]);
+                }
+            }
+            let o = net.run(win, &part, coarse_norm);
+            let keep = |s: usize| if s == 0 { 0 } else { COARSE_OVERLAP / 2 };
+            for r in keep(r0)..win {
+                for c in keep(c0)..win {
+                    let (i, j) = (r * win + c, (r0 + r) * n + c0 + c);
+                    if photo.is_some() && (0..3).all(|b| x[b * n * n + j] == 0) {
+                        continue;
+                    }
+                    y.class[j] = (0..AREAS).max_by(|&a, &b| o[a * win * win + i].total_cmp(&o[b * win * win + i])).unwrap() as u8;
+                }
+            }
+        }
+    }
     Some(y)
 }
 
@@ -546,11 +654,11 @@ impl Yard {
     }
 
     fn point(&self, i: usize) -> Vec2 {
-        Vec2::new(((i % self.n) as f32 + 0.5) * MPP, self.n as f32 * MPP - ((i / self.n) as f32 + 0.5) * MPP)
+        Vec2::new(((i % self.n) as f32 + 0.5) * self.mpp, self.n as f32 * self.mpp - ((i / self.n) as f32 + 0.5) * self.mpp)
     }
 
     fn at(&self, p: Vec2) -> u8 {
-        self.class[((self.n as f32 - p.y / MPP) as usize).min(self.n - 1) * self.n + ((p.x / MPP) as usize).min(self.n - 1)]
+        self.class[((self.n as f32 - p.y / self.mpp) as usize).min(self.n - 1) * self.n + ((p.x / self.mpp) as usize).min(self.n - 1)]
     }
 
     fn settle(&mut self, footprints: &[u32]) {
@@ -566,7 +674,7 @@ impl Yard {
         if (dr, dc) == (0, 0) || hits((dr, dc)) * 50 < hits((0, 0)) * 51 {
             return;
         }
-        eprintln!("area_describer: yard model moved {:.1},{:.1} m onto the buildings", -dc as f32 * MPP, dr as f32 * MPP);
+        eprintln!("area_describer: yard model moved {:.1},{:.1} m onto the buildings", -dc as f32 * self.mpp, dr as f32 * self.mpp);
         let (class, mark, nn) = (self.class.clone(), self.mark.clone(), self.n * self.n);
         for i in 0..nn {
             let (r, c) = (i as i32 / n + dr, i as i32 % n + dc);
@@ -579,18 +687,18 @@ impl Yard {
     }
 
     fn kept(&self, p: Vec2) -> Vec2 {
-        let far = self.n as f32 * MPP - 0.01;
+        let far = self.n as f32 * self.mpp - 0.01;
         Vec2::new(p.x.clamp(0.01, far), p.y.clamp(0.01, far))
     }
 
     fn corner(&self, (c, r): (i32, i32)) -> Vec2 {
-        Vec2::new(c as f32 * MPP, self.n as f32 * MPP - r as f32 * MPP)
+        Vec2::new(c as f32 * self.mpp, self.n as f32 * self.mpp - r as f32 * self.mpp)
     }
 
     fn zones(&self, lots: &[Lot]) -> Vec<u32> {
         let mut out = vec![0u32; self.n * self.n];
         for (li, l) in lots.iter().enumerate() {
-            planes::fill(self.n, MPP, &l.outline, &mut out, li as u32 + 1);
+            planes::fill(self.n, self.mpp, &l.outline, &mut out, li as u32 + 1);
         }
         out
     }
@@ -600,9 +708,9 @@ impl Yard {
         let mut queue: VecDeque<(usize, f32)> = (0..on.len()).filter(|&i| on[i] && zone[i] > 0).map(|i| (i, 0.0)).collect();
         while let Some((i, d)) = queue.pop_front() {
             for j in neighbours(self.n, i) {
-                if on[j] && out[j] == 0 && d + MPP <= reach_m {
+                if on[j] && out[j] == 0 && d + self.mpp <= reach_m {
                     out[j] = out[i];
-                    queue.push_back((j, d + MPP));
+                    queue.push_back((j, d + self.mpp));
                 }
             }
         }
@@ -610,11 +718,12 @@ impl Yard {
     }
 
     fn steps(&self, from: u8) -> Vec<u8> {
+        let lim = ((CROSSING_PX as f32 * MPP / self.mpp).round() as u8).max(1);
         let mut out: Vec<u8> = self.class.iter().map(|&c| if c == from { 0 } else { NONE }).collect();
         let mut queue: VecDeque<usize> = (0..out.len()).filter(|&i| out[i] == 0).collect();
         while let Some(i) = queue.pop_front() {
             for j in neighbours(self.n, i) {
-                if out[i] < CROSSING_PX && out[j] == NONE && self.class[j] != HOUSE {
+                if out[i] < lim && out[j] == NONE && self.class[j] != HOUSE {
                     out[j] = out[i] + 1;
                     queue.push_back(j);
                 }
@@ -624,20 +733,21 @@ impl Yard {
     }
 
     fn driveways(&self) -> Vec<bool> {
+        let lim = ((CROSSING_PX as f32 * MPP / self.mpp).round() as u8).max(1);
         let (drive, street) = (self.steps(DRIVEWAY), self.steps(STREET));
-        drive.iter().zip(&street).map(|(&d, &s)| d == 0 || d != NONE && s != NONE && s > 0 && d + s <= CROSSING_PX).collect()
+        drive.iter().zip(&street).map(|(&d, &s)| d == 0 || d != NONE && s != NONE && s > 0 && d + s <= lim).collect()
     }
 
     fn regions(&self, class: u8, zone: &[u32], least_m2: f32) -> Vec<Region> {
         let apron = class == DRIVEWAY;
         let on: Vec<bool> = if apron { self.driveways() } else { self.class.iter().map(|&c| c == class).collect() };
-        let side = (BLOCK_M / MPP) as usize;
+        let side = (BLOCK_M / self.mpp) as usize;
         let blocked = matches!(class, STREET | LAWN | CANOPY);
         let zone = if apron { self.spread(zone, &on, APRON_M) } else { (0..on.len()).map(|i| if blocked { (i / self.n / side * self.n + i % self.n / side) as u32 } else { 0 }).collect() };
-        components(self.n, &on, &zone).into_iter().filter(|px| px.iter().filter(|&&i| self.class[i] == class).count() as f32 * MPP * MPP >= least_m2).filter_map(|px| {
+        components(self.n, &on, &zone).into_iter().filter(|px| px.iter().filter(|&&i| self.class[i] == class).count() as f32 * self.mpp * self.mpp >= least_m2).filter_map(|px| {
             let mut rings: Vec<Vec<Vec2>> = loops(self.n, &px).iter().map(|r| r.iter().map(|&p| self.corner(p)).collect()).collect();
             rings.sort_by(|a: &Vec<Vec2>, b| signed_area(b).abs().total_cmp(&signed_area(a).abs()));
-            let area = px.len() as f32 * MPP * MPP;
+            let area = px.len() as f32 * self.mpp * self.mpp;
             let mut it = rings.into_iter();
             let outer = it.next()?;
             let rect = min_rect(&hull(outer.iter().map(|p| (p.x as f64, p.y as f64)).collect()));
@@ -699,40 +809,81 @@ impl Yard {
         }).collect()
     }
 
+    pub fn is_sharp(&self) -> bool {
+        self.tier == Tier::Sharp
+    }
+
     pub fn found(&self, m: &Scene) -> Found {
         let zone = self.zones(&m.lots);
-        let mut out = Found { title: "objects read from the aerial photo".into(), street_surfaces: true, ..Default::default() };
-        for (class, kind, least) in [
-            (STREET, GroundKind::Carriageway, 20.0),
-            (PARKING, GroundKind::CarPark, 40.0),
-            (WALK, GroundKind::Footway, 3.0),
-            (LAWN, GroundKind::Grass, 6.0),
-            (SHRUB, GroundKind::Shrubs, 3.0),
-            (CANOPY, GroundKind::Wood, 25.0),
-            (GRASSLAND, GroundKind::Field, 20.0),
-            (BARE, GroundKind::Bare, 4.0),
-            (ISLAND, GroundKind::Planting, 3.0),
-            (COURT, GroundKind::Pitch, 60.0),
-            (WATER, GroundKind::Water, 30.0),
-            (WETLAND, GroundKind::Wetland, 30.0),
-        ] {
+        let mut out = Found {
+            title: match self.tier {
+                Tier::Sharp => "objects read from the aerial photo".into(),
+                Tier::CoarsePhoto => "surfaces inferred from coarse imagery".into(),
+                Tier::ZeroPhoto => "surfaces inferred from map layout".into(),
+            },
+            street_surfaces: self.tier == Tier::Sharp,
+            ..Default::default()
+        };
+        let surfaces: &[(u8, GroundKind, f32)] = match self.tier {
+            Tier::Sharp => &[
+                (STREET, GroundKind::Carriageway, 20.0),
+                (PARKING, GroundKind::CarPark, 40.0),
+                (WALK, GroundKind::Footway, 3.0),
+                (LAWN, GroundKind::Grass, 6.0),
+                (SHRUB, GroundKind::Shrubs, 3.0),
+                (CANOPY, GroundKind::Wood, 25.0),
+                (GRASSLAND, GroundKind::Field, 20.0),
+                (BARE, GroundKind::Bare, 4.0),
+                (ISLAND, GroundKind::Planting, 3.0),
+                (COURT, GroundKind::Pitch, 60.0),
+                (WATER, GroundKind::Water, 30.0),
+                (WETLAND, GroundKind::Wetland, 30.0),
+            ],
+            Tier::CoarsePhoto => &[
+                (STREET, GroundKind::Carriageway, 30.0),
+                (PARKING, GroundKind::CarPark, 60.0),
+                (LAWN, GroundKind::Grass, 12.0),
+                (CANOPY, GroundKind::Wood, 35.0),
+                (GRASSLAND, GroundKind::Field, 35.0),
+                (WATER, GroundKind::Water, 40.0),
+                (WETLAND, GroundKind::Wetland, 40.0),
+            ],
+            Tier::ZeroPhoto => &[
+                (STREET, GroundKind::Carriageway, 30.0),
+                (PARKING, GroundKind::CarPark, 60.0),
+                (LAWN, GroundKind::Grass, 16.0),
+                (CANOPY, GroundKind::Wood, 40.0),
+            ],
+        };
+        for &(class, kind, least) in surfaces {
             for r in self.regions(class, &zone, least) {
                 let mut g = Ground::new(kind, r.outer);
                 g.holes = r.holes;
                 out.ground.push(g);
             }
         }
-        for (class, kind, least, most, wide) in [
-            (DRIVEWAY, FeatureKind::Driveway, 8.0, 2000.0, 0.9),
-            (PATIO, FeatureKind::Patio, 4.0, 400.0, 0.7),
-            (DECK, FeatureKind::Deck, 4.0, 200.0, 0.7),
-            (POOL, FeatureKind::Pool, 5.0, 600.0, 0.9),
-        ] {
+        let features: &[(u8, FeatureKind, f32, f32, f32)] = match self.tier {
+            Tier::Sharp => &[
+                (DRIVEWAY, FeatureKind::Driveway, 8.0, 2000.0, 0.9),
+                (PATIO, FeatureKind::Patio, 4.0, 400.0, 0.7),
+                (DECK, FeatureKind::Deck, 4.0, 200.0, 0.7),
+                (POOL, FeatureKind::Pool, 5.0, 600.0, 0.9),
+            ],
+            Tier::CoarsePhoto => &[
+                (DRIVEWAY, FeatureKind::Driveway, 12.0, 2000.0, 1.2),
+                (POOL, FeatureKind::Pool, 8.0, 600.0, 1.2),
+            ],
+            Tier::ZeroPhoto => &[],
+        };
+        for &(class, kind, least, most, wide) in features {
             for r in self.regions(class, &zone, least) {
                 if r.area <= most && mean_width(&r.outer) >= wide {
                     out.features.push(Feature { kind, outline: r.outer, height_m: None, colour: None });
                 }
             }
+        }
+        if self.tier != Tier::Sharp {
+            return out;
         }
         for (k, kind) in [(FENCE_MARK, BarrierKind::Fence), (HEDGE_MARK, BarrierKind::Hedge)] {
             out.barriers.extend(tied(self.lines(k, 140, 2.5), m).into_iter().map(|l| Barrier { kind, line: l.into_iter().map(|p| self.kept(p)).collect(), height_m: None, material: None, form: None, colour: None, base: None }));
@@ -749,7 +900,7 @@ mod tests {
     use super::*;
 
     fn yard(n: usize, paint: impl Fn(usize, usize) -> u8) -> Yard {
-        Yard { n, class: (0..n * n).map(|i| paint(i / n, i % n)).collect(), mark: vec![0; MARKS * n * n] }
+        Yard { n, mpp: MPP, tier: Tier::Sharp, class: (0..n * n).map(|i| paint(i / n, i % n)).collect(), mark: vec![0; MARKS * n * n] }
     }
 
     #[test]
@@ -821,5 +972,25 @@ mod tests {
         for want in [GroundKind::Grass, GroundKind::Bare, GroundKind::Wood, GroundKind::Wetland] {
             assert!(kinds.contains(&want), "missing {want:?} in {kinds:?}");
         }
+    }
+
+    #[test]
+    fn coarse_and_zero_photo_tiers_export_only_gated_classes() {
+        let paint = |r: usize, c: usize| match (r < 25, c < 25) {
+            (true, true) => LAWN,
+            (true, false) => POOL,
+            (false, true) => DECK,
+            (false, false) => STREET,
+        };
+        let coarse = Yard { n: 50, mpp: COARSE_MPP, tier: Tier::CoarsePhoto, class: (0..2500).map(|i| paint(i / 50, i % 50)).collect(), mark: Vec::new() };
+        let f_c = coarse.found(&Scene::default());
+        assert!(!f_c.street_surfaces);
+        assert!(f_c.features.iter().any(|f| f.kind == FeatureKind::Pool));
+        assert!(!f_c.features.iter().any(|f| f.kind == FeatureKind::Deck));
+        let zero = Yard { tier: Tier::ZeroPhoto, ..coarse };
+        let f_z = zero.found(&Scene::default());
+        assert!(f_z.features.is_empty());
+        assert!(f_z.ground.iter().any(|g| g.kind == GroundKind::Grass));
+        assert!(f_z.ground.iter().any(|g| g.kind == GroundKind::Carriageway));
     }
 }

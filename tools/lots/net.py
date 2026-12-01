@@ -105,7 +105,7 @@ class Data:
             w.append(1.0 / math.sqrt(len(region[k])))
         self.w = torch.tensor(w)
 
-    def batch(self, bs, gen, aug=True):
+    def batch(self, bs, gen, aug=True, drop_photo=0.45, drop_lidar=0.50):
         c = self.crop
         X, L, V = [], [], []
         ang = torch.rand(bs, generator=gen)
@@ -140,13 +140,13 @@ class Data:
             fl3 = torch.tensor(it["flags"], dtype=torch.float32, device=DEV).view(3, 1, 1).expand(3, c, c) * 255
             x = torch.cat([img[0], fl3, vec])
             u = torch.rand(8, generator=gen).tolist()
-            if u[0] < 0.2:
+            if u[0] < drop_photo:
                 x[:4] = 0
                 x[5:7] = 0
             elif u[1] < 0.35:
                 x[3] = 0
                 x[6] = 0
-            if u[2] < 0.35:
+            if u[2] < drop_lidar:
                 x[4] = 0
                 x[7] = 0
             if u[3] < 0.25:
@@ -306,36 +306,45 @@ class Ema:
     def __init__(self, model, decay=0.999):
         import copy
 
-        self.m, self.d = copy.deepcopy(model).eval(), decay
+        self.m, self.d, self.n = copy.deepcopy(model).eval(), decay, 0
 
     @torch.no_grad()
     def step(self, model):
+        self.n += 1
+        d = min(self.d, self.n / (self.n + 10.0))
         for a, b in zip(self.m.state_dict().values(), model.state_dict().values()):
             if a.dtype.is_floating_point:
-                a.lerp_(b, 1 - self.d)
+                a.lerp_(b, 1.0 - d)
             else:
                 a.copy_(b)
+
+
+def mean_pq(res):
+    return float(np.mean([t.out()["pq"] for t in res.values()]))
 
 
 def train(args):
     torch.manual_seed(args.seed)
     gen = torch.Generator().manual_seed(args.seed)
     ready = [a for a in areas("train") if (a.dir / "x.npy").exists() and (a.dir / "y.npz").exists()]
-    val = [a for a in areas("val") if (a.dir / "x.npy").exists()]
+    val = [a for a in areas("val") if (a.dir / "x.npy").exists() and (a.dir / "y.npz").exists()]
     data = Data(ready, args.crop)
-    print(f"{len(data.items)} training areas", flush=True)
+    print(f"{len(data.items)} training areas, {len(val)} val areas, drop_photo={args.drop_photo}, drop_lidar={args.drop_lidar}", flush=True)
     model = UNet(3, args.enc).to(DEV).to(memory_format=torch.channels_last)
     if args.init:
-        model.load_state_dict(torch.load(RUNS / args.init / "model.pt"))
+        p = RUNS / args.init / "best.pt"
+        if not p.exists():
+            p = RUNS / args.init / "model.pt"
+        model.load_state_dict(torch.load(p, map_location=DEV, weights_only=True))
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-2)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, args.lr, total_steps=args.steps, pct_start=0.05)
     out = RUNS / args.name
     out.mkdir(parents=True, exist_ok=True)
-    t0, tot = time.time(), np.zeros(4)
+    t0, tot, best = time.time(), np.zeros(4), -1.0
     model.train()
     ema = Ema(model)
     for step in range(1, args.steps + 1):
-        x, lot, void = data.batch(args.bs, gen)
+        x, lot, void = data.batch(args.bs, gen, drop_photo=args.drop_photo, drop_lidar=args.drop_lidar)
         with torch.autocast("cuda", dtype=torch.bfloat16):
             o = model(x.contiguous(memory_format=torch.channels_last))
         loss, parts = loss_fn(o, lot, void)
@@ -351,7 +360,17 @@ def train(args):
             tot[:] = 0
         if step % args.every == 0 or step == args.steps:
             torch.save(ema.m.state_dict(), out / "model.pt")
-            score.table(evaluate(ema.m, val))
+            r_all = evaluate(ema.m, val)
+            r_vec = evaluate(ema.m, val, drop=(0, 1, 2, 3, 4, 5, 6, 7))
+            print(f"--- val all_inputs @ {step} ---", flush=True)
+            score.table(r_all)
+            print(f"--- val no_photo_no_lidar @ {step} ---", flush=True)
+            score.table(r_vec)
+            comb = 0.5 * mean_pq(r_all) + 0.5 * mean_pq(r_vec)
+            print(f"combined PQ: {comb:.4f} (all {mean_pq(r_all):.4f}, vec {mean_pq(r_vec):.4f}, best {best:.4f})", flush=True)
+            if comb > best + 1e-4:
+                best = comb
+                torch.save(ema.m.state_dict(), out / "best.pt")
             sys.stdout.flush()
 
 
@@ -366,6 +385,8 @@ if __name__ == "__main__":
     ap.add_argument("--steps", type=int, default=12000)
     ap.add_argument("--every", type=int, default=4000)
     ap.add_argument("--lr", type=float, default=6e-4)
+    ap.add_argument("--drop_photo", type=float, default=0.45)
+    ap.add_argument("--drop_lidar", type=float, default=0.50)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--split", default="test")
     args = ap.parse_args()
@@ -373,7 +394,10 @@ if __name__ == "__main__":
         train(args)
     else:
         model = UNet(3, args.enc, False).to(DEV)
-        model.load_state_dict(torch.load(RUNS / args.name / "model.pt"))
+        p = RUNS / args.name / "best.pt"
+        if not p.exists():
+            p = RUNS / args.name / "model.pt"
+        model.load_state_dict(torch.load(p, map_location=DEV, weights_only=True))
         todo = [a for a in areas(args.split) if (a.dir / "x.npy").exists() and (a.dir / "y.npz").exists()]
         score.table(evaluate(model, todo, flips=2))
         score.table(polygons(model, todo, args.name))

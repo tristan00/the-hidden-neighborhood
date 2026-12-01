@@ -67,15 +67,19 @@ impl Gbdt {
             }
             trees.push(per);
         }
-        let outputs = if classes.is_empty() { 1 } else { classes.len() };
+        let outputs = if classes.is_empty() || (classes.len() == 2 && baseline.len() == 1) { 1 } else { classes.len() };
         if baseline.len() != outputs || trees.iter().any(|t| t.len() != outputs) {
             return Err(format!("{} outputs, baseline {}, trees per iteration {:?}", outputs, baseline.len(), trees.first().map(|t| t.len())));
         }
         Ok(Gbdt { features, classes, baseline, trees })
     }
 
+    pub fn predict_with(&self, names: &[&str], row: &[f32]) -> Vec<f64> {
+        self.scores(&self.features.iter().map(|n| names.iter().position(|f| f == n).map_or(f32::NAN, |i| row[i])).collect::<Vec<f32>>())
+    }
+
     pub fn predict_raw(&self, row: &[f32]) -> Vec<f64> {
-        self.scores(&self.features.iter().map(|n| FEATURES.iter().position(|f| f == n).map_or(f32::NAN, |i| row[i])).collect::<Vec<f32>>())
+        self.predict_with(FEATURES, row)
     }
 
     pub fn scores(&self, x: &[f32]) -> Vec<f64> {
@@ -88,12 +92,20 @@ impl Gbdt {
         out
     }
 
-    pub fn predict_proba(&self, row: &[f32]) -> Vec<f64> {
-        let z = self.predict_raw(row);
+    pub fn proba_with(&self, names: &[&str], row: &[f32]) -> Vec<f64> {
+        let z = self.predict_with(names, row);
+        if z.len() == 1 && self.classes.len() == 2 {
+            let p = 1.0 / (1.0 + (-z[0]).exp());
+            return vec![1.0 - p, p];
+        }
         let m = z.iter().cloned().fold(f64::MIN, f64::max);
         let e: Vec<f64> = z.iter().map(|v| (v - m).exp()).collect();
         let s: f64 = e.iter().sum();
         e.into_iter().map(|v| v / s).collect()
+    }
+
+    pub fn predict_proba(&self, row: &[f32]) -> Vec<f64> {
+        self.proba_with(FEATURES, row)
     }
 }
 
@@ -101,13 +113,13 @@ pub(crate) fn disabled(name: &str) -> bool {
     std::env::var("AREA_DESCRIBER_NO_MODELS").is_ok_and(|v| matches!(v.trim(), "1" | "true" | "all") || v.split(',').any(|v| v.trim() == name))
 }
 
-fn load(name: &str, text: &str) -> Option<Gbdt> {
+pub(crate) fn load_with(name: &str, text: &str, names: &[&str]) -> Option<Gbdt> {
     if text.trim() == "{}" || disabled(name) {
         return None;
     }
     match Gbdt::from_json(text) {
         Ok(m) => {
-            let unknown: Vec<&String> = m.features.iter().filter(|f| !FEATURES.contains(&f.as_str())).collect();
+            let unknown: Vec<&String> = m.features.iter().filter(|f| !names.contains(&f.as_str())).collect();
             if !unknown.is_empty() {
                 eprintln!("area_describer: model {name} reads unknown features {unknown:?}; not used");
                 return None;
@@ -123,12 +135,12 @@ fn load(name: &str, text: &str) -> Option<Gbdt> {
 
 pub fn roof_model() -> Option<&'static Gbdt> {
     static M: OnceLock<Option<Gbdt>> = OnceLock::new();
-    M.get_or_init(|| load("roof", include_str!("../models/roof.json"))).as_ref()
+    M.get_or_init(|| load_with("roof", include_str!("../models/roof.json"), FEATURES)).as_ref()
 }
 
 pub fn storeys_model() -> Option<&'static Gbdt> {
     static M: OnceLock<Option<Gbdt>> = OnceLock::new();
-    M.get_or_init(|| load("storeys", include_str!("../models/storeys.json"))).as_ref()
+    M.get_or_init(|| load_with("storeys", include_str!("../models/storeys.json"), FEATURES)).as_ref()
 }
 
 
@@ -177,7 +189,7 @@ fn dist_boundary(p: Vec2, poly: &[Vec2]) -> f32 {
     best
 }
 
-fn min_rect(fp: &[Vec2]) -> (Vec2, Vec2, f32, f32) {
+pub(crate) fn min_rect(fp: &[Vec2]) -> (Vec2, Vec2, f32, f32) {
     let mut best = (f32::MAX, Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), 0.0, 0.0);
     for i in 0..fp.len() {
         let (a, b) = (fp[i], fp[(i + 1) % fp.len()]);

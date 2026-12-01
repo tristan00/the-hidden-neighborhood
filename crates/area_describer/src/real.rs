@@ -487,7 +487,7 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, crowns: &mut Vec<
         fits[bi] = Some(fit);
     }
     let home_eaves: Vec<f32> = eaves.iter().filter(|(bi, _)| matches!(m.buildings[*bi].kind, BuildingKind::House | BuildingKind::Terrace | BuildingKind::Apartments)).map(|(_, e)| *e).collect();
-    let cut = lidar::storey_cut(&home_eaves, if country == crate::models::Country::Other { 4.6 } else { 5.55 });
+    let cut = lidar::storey_cut(&home_eaves, 5.55);
     for (bi, e) in eaves {
         m.buildings[bi].storeys = lidar::storeys_from_eave_cut(e, cut);
     }
@@ -1001,11 +1001,11 @@ fn apply_models(m: &mut Scene, cloud: &crate::lidar::Cloud, g: &crate::lidar::Gr
         models::features(cloud, g, &b.footprint, fits[bi].as_ref(), Context { country, kind: b.kind, eave: used_eave[bi], cut })
     }).collect();
     models::dump(&m.buildings.iter().zip(&rows).map(|(b, r)| (b.footprint.clone(), b.kind, r.clone())).collect::<Vec<_>>());
-    if let Some(rm) = models::roof_model().filter(|_| !g.raster) {
+    if let Some(rm) = models::roof_model() {
         for (bi, b) in m.buildings.iter_mut().enumerate() {
             if !b.roof_faces.is_empty() || b.roof.source == Source::Osm && b.roof.shape != RoofShape::Auto || fits[bi].as_ref().is_some_and(|fit| fit.plane_envelope) { continue; }
             let row = &rows[bi];
-            if !row[fi("n_pts")].is_finite() && fits[bi].is_none() {
+            if !row[fi("n_pts")].is_finite() && !row[fi("h50")].is_finite() && fits[bi].is_none() {
                 continue;
             }
             let p = rm.predict_proba(row);
@@ -1026,7 +1026,7 @@ fn apply_models(m: &mut Scene, cloud: &crate::lidar::Cloud, g: &crate::lidar::Gr
             b.roof.source = Source::Lidar;
         }
     }
-    if let Some(sm) = models::storeys_model().filter(|_| country != crate::models::Country::Other) {
+    if let Some(sm) = models::storeys_model() {
         for (bi, b) in m.buildings.iter_mut().enumerate() {
             if !rule_storeys[bi] || !rows[bi][fi("h50")].is_finite() {
                 continue;
