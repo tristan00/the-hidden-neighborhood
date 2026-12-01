@@ -130,8 +130,10 @@ fn recast(spots: &mut [Spot], size: &[f32], want: RoomKind, from: &[RoomKind]) {
     if spots.iter().any(|sp| sp.kind == want) {
         return;
     }
+    let habitable = matches!(want, RoomKind::Living | RoomKind::Kitchen | RoomKind::Dining | RoomKind::Bedroom | RoomKind::Office);
     let fit = |i: &usize| from.contains(&spots[*i].kind) && !spots[*i].ensuite && size[*i] >= if want == RoomKind::Bathroom { 2.5 } else { 4.0 };
-    let by_size = |a: &usize, b: &usize| size[*a].total_cmp(&size[*b]);
+    let good = |i: &usize| !habitable || { let (s, l) = (spots[*i].rc.w().min(spots[*i].rc.d()), spots[*i].rc.w().max(spots[*i].rc.d())); s >= 2.1 && l <= s * 3.1 };
+    let by_size = |a: &usize, b: &usize| good(a).cmp(&good(b)).then(size[*a].total_cmp(&size[*b]));
     let pick = if want == RoomKind::Bathroom { (0..spots.len()).filter(fit).min_by(by_size) } else { (0..spots.len()).filter(fit).max_by(by_size) };
     if let Some(i) = pick {
         spots[i].kind = want;
@@ -735,6 +737,20 @@ impl<'a> B<'a> {
                 sp.rc = self.trim(sp.rc);
             }
             spots.retain(|sp| self.usable(sp.rc) >= 1.5 && sp.rc.w().min(sp.rc.d()) >= 0.9);
+            let mut si = 0;
+            while si < spots.len() {
+                let (k, rc) = (spots[si].kind, spots[si].rc);
+                let (w, d) = (rc.w(), rc.d());
+                if matches!(k, Living | Kitchen | Dining | Bedroom | Office) && w.max(d) > w.min(d) * 2.8 && w.max(d) >= 5.0 {
+                    let (a, b) = if w > d { let s = (rc.s0 + rc.s1) * 0.5; (self.trim(Rect { s1: s, ..rc }), self.trim(Rect { s0: s, ..rc })) } else { let t = (rc.t0 + rc.t1) * 0.5; (self.trim(Rect { t1: t, ..rc }), self.trim(Rect { t0: t, ..rc })) };
+                    if self.usable(a) >= 4.0 && self.usable(b) >= 4.0 {
+                        spots[si].rc = a;
+                        spots.push(Spot { kind: match k { Kitchen => Dining, Living | Dining => Office, _ => k }, rc: b, ensuite: false });
+                        continue;
+                    }
+                }
+                si += 1;
+            }
             let size: Vec<f32> = spots.iter().map(|sp| self.usable(sp.rc)).collect();
             for (sp, m2) in spots.iter_mut().zip(&size) {
                 let least = match sp.kind {
@@ -745,7 +761,9 @@ impl<'a> B<'a> {
                     _ => 0.0,
                 };
                 let whole = if sp.kind == Bathroom { 0.6 } else { 0.45 };
-                if *m2 < least || least > 0.0 && (*m2 < whole * sp.rc.area() || sp.rc.w().min(sp.rc.d()) < MIN_FITTED_W) {
+                let habitable = matches!(sp.kind, Living | Kitchen | Dining | Bedroom | Office);
+                let (short, long) = (sp.rc.w().min(sp.rc.d()), sp.rc.w().max(sp.rc.d()));
+                if *m2 < least || least > 0.0 && (*m2 < whole * sp.rc.area() || short < if habitable { 2.1 } else { MIN_FITTED_W } || habitable && long > short * 3.1) {
                     sp.kind = if upper || inn.t1 - sp.rc.t1 > 0.05 { Storage } else { Utility };
                 }
             }

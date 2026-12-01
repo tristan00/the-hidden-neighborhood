@@ -179,7 +179,7 @@ pub(crate) fn home(bd: &Building) -> bool {
 
 pub(crate) fn building_paint(bd: &Building, idx: usize, map: &MapData) -> (Color, Color, bool) {
     let seed = building_seed(centroid(&bd.footprint), idx);
-    let wall_c = bd.wall_colour.map(rgb3).or_else(|| vernacular::wall_colour(bd, map, seed >> 14)).unwrap_or_else(|| {
+    let wall_c = bd.wall_colour.map(|rgb| paint::wall_rgb(rgb, bd.wall)).or_else(|| vernacular::wall_colour(bd, map, seed >> 14)).unwrap_or_else(|| {
         if home(bd) { paint::facade(bd.wall, &map.region, seed >> 14, unit(seed >> 3)) } else { paint::commercial(bd.wall, &map.region, seed >> 14, unit(seed >> 3)) }
     });
     let sloped = pitched_roof(bd).is_some() || !bd.roof_faces.is_empty() && bd.roof.shape != sim::map::RoofShape::Flat;
@@ -664,12 +664,26 @@ fn yard_object(c: &mut Chunks, pools: &mut Geo, y: &sim::map::YardObject, i: u32
             l.solid.paint(shade(tone, 0.8), Surface::Timber, 0.9);
             l.solid.walls(o, (y.height_m - 0.2).max(0.0), y.height_m - 0.04);
             let planks = (len / 0.15).round().max(1.0) as i32;
+            let v = MapVec2::new(-u.y, u.x);
             for k in 0..planks {
                 let s = len * ((k as f32 + 0.5) / planks as f32 - 0.5);
                 let p = MapVec2::new(center.x + u.x * s, center.y + u.y * s);
-                if inside_poly(p, o) {
-                    l.solid.paint(shade(tone, 0.85 + 0.2 * unit(vary(p.x, p.y, seed))), Surface::Timber, 0.1);
-                    l.solid.cuboid(to_bevy(p, y.height_m - 0.017), Vec3::new(len / planks as f32 - 0.008, 0.034, wid + 0.06), u.y.atan2(u.x));
+                let mut ts: Vec<f32> = (0..o.len()).filter_map(|i| {
+                    let (a, b) = (o[i], o[(i + 1) % o.len()]);
+                    let (sa, sb) = ((a.x - p.x) * u.x + (a.y - p.y) * u.y, (b.x - p.x) * u.x + (b.y - p.y) * u.y);
+                    ((sa <= 0.0 && sb > 0.0) || (sb <= 0.0 && sa > 0.0)).then(|| {
+                        let f = sa / (sa - sb);
+                        let q = lerp2(a, b, f);
+                        (q.x - p.x) * v.x + (q.y - p.y) * v.y
+                    })
+                }).collect();
+                ts.sort_by(f32::total_cmp);
+                for seg in ts.chunks_exact(2) {
+                    let w = seg[1] - seg[0];
+                    if w < 0.05 { continue; }
+                    let mid = MapVec2::new(p.x + v.x * (seg[0] + seg[1]) * 0.5, p.y + v.y * (seg[0] + seg[1]) * 0.5);
+                    l.solid.paint(shade(tone, 0.85 + 0.2 * unit(vary(mid.x, mid.y, seed))), Surface::Timber, 0.1);
+                    l.solid.cuboid(to_bevy(mid, y.height_m - 0.017), Vec3::new(len / planks as f32 - 0.008, 0.034, w), u.y.atan2(u.x));
                 }
             }
             l.solid.walls(&outset(o, -0.25), 0.0, y.height_m);

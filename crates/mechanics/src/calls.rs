@@ -462,7 +462,7 @@ pub fn step_calls(state: &mut CallsState, shared: &mut Shared, map: &MapData, cr
                     a.clear_path();
                 }
                 None
-            } else if crew::threatened(a.def(), a.profile.attr(crate::profile::Attr::Nerve), pos, shared, humans) && !matches!(o.kind, CallKind::Send(Errand::Stay | Errand::Follow | Errand::Decoy)) {
+            } else if crew::threatened(a.def(), a.profile.attr(crate::profile::Attr::Nerve), pos, shared, humans) && !matches!(o.kind, CallKind::Send(Errand::Stay | Errand::Follow | Errand::Decoy | Errand::Scout)) {
                 set_fleeing(a);
                 Some(dropped(DropReason::Scared))
             } else if tick < o.start {
@@ -565,7 +565,7 @@ const FOLLOW_PATH_M: f32 = 12.0;
 const DECOY_CALL_EVERY_S: f32 = 1.5;
 const DECOY_QUIET_S: f32 = 2.0;
 const DECOY_EVADE_M: f32 = 7.0;
-const DECOY_CLIMB_AT_M: f32 = 6.0;
+const DECOY_CLIMB_AT_M: f32 = 7.0;
 const DECOY_WATCH_M: f32 = 12.0;
 
 pub fn clear_run(map: &MapData, a: Vec2, b: Vec2, allow: Option<usize>) -> bool {
@@ -712,7 +712,7 @@ fn step_decoy(o: &Order, a: &mut CrewAnimal, map: &MapData, shared: &mut Shared,
         .filter_map(|c| shared.bodies.get(&c).map(|b| (c, dist(b.pos, pos))))
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(c, _)| c);
-    let z = shared.bodies.get(&o.who).map_or(0.0, |b| b.z);
+    let z = shared.bodies.get(&o.who).map_or(0.0, |b| (b.z - map.ground_height(pos)).max(0.0));
     let secs = |t: u64| (tick.saturating_sub(t)) as f32 / crate::TICKS_PER_SECOND as f32;
     match o.phase {
         DecoyPhase::ToLure => {
@@ -778,6 +778,15 @@ fn step_decoy(o: &Order, a: &mut CrewAnimal, map: &MapData, shared: &mut Shared,
             }
             if dist(pos, o.flee_to) <= 2.5 {
                 let chaser_d = chaser.map_or(f32::MAX, |c| dist(c, pos));
+                if chaser_d <= 4.0 && z <= 0.3 && dist(pos, o.flee_to) <= 1.2 && !near.is_empty() {
+                    let c = near[0];
+                    let d = dist(pos, c).max(1e-3);
+                    o.flee_to = Vec2::new(pos.x + (pos.x - c.x) / d * 12.0, pos.y + (pos.y - c.y) / d * 12.0);
+                    o.since = 0;
+                    a.head_straight(o.flee_to);
+                    let _ = crew::walk(a, map, &humans.plan.grid, &mut shared.movers, o.flee_to, true, &mut here, heading);
+                    return (o, None);
+                }
                 let hold = chased.is_some() && z <= 0.3 && chaser_d > DECOY_CLIMB_AT_M;
                 if let Some(d) = shared.movers.drivers.get(&o.who) {
                     let input = if hold { sim::motion::Input::default() } else { crate::world::Movers::toward(d, o.flee_to, true, false) };
@@ -796,8 +805,10 @@ fn step_decoy(o: &Order, a: &mut CrewAnimal, map: &MapData, shared: &mut Shared,
                 }
             } else {
                 o.since = 0;
-                a.head_straight(target);
-                    let _ = crew::walk(a, map, &humans.plan.grid, &mut shared.movers, target, true, &mut here, heading);
+                if target != o.flee_to || dist(pos, o.flee_to) <= 3.5 {
+                    a.head_straight(target);
+                }
+                let _ = crew::walk(a, map, &humans.plan.grid, &mut shared.movers, target, true, &mut here, heading);
             }
         }
         DecoyPhase::LyingLow => {

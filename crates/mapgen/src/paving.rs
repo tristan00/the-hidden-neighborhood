@@ -346,12 +346,12 @@ pub fn walks(m: &mut MapData) {
             (strayed <= MAX_STRAY_M).then_some(run)
         };
         let Some(mut best) = runs.into_iter().min_by(|a, b| len(a).total_cmp(&len(b))).or_else(detour) else {
-            let pad = d.rect(-0.75, 0.75, 0.1, 1.6);
-            if pad.iter().all(|p| m.in_bounds(*p) && !m.is_blocked_scan(*p) && !street(*p)) { pads.push(object(YardKind::Patio, pad, Source::Generated)); }
+            let pad = [(0.75, 1.6), (0.6, 1.1), (0.45, 0.9)].into_iter().map(|(w, h)| d.rect(-w, w, 0.1, h)).find(|r| r.iter().all(|p| m.in_bounds(*p) && !m.is_blocked_scan(*p) && !street(*p)));
+            if let Some(pad) = pad { pads.push(object(YardKind::Patio, pad, Source::Generated)); }
             continue
         };
         best.dedup_by(|a, b| (a.x - b.x).hypot(a.y - b.y) < 0.05);
-        if best.len() < 2 || len(&best) < 1.2 || best.iter().any(|p| !m.in_bounds(*p)) { continue }
+        if best.len() < 2 || len(&best) < 0.5 || best.iter().any(|p| !m.in_bounds(*p)) { continue }
         let mut w = Way::new(best, WALK_W);
         (w.edges, w.unlit, w.foot_access) = (Default::default(), true, Some(FootAccess::Private));
         w.surface = Some(if streets::america(m) { StreetSurface::Concrete } else { StreetSurface::PavingStones });

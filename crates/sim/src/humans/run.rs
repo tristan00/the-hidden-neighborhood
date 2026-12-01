@@ -368,7 +368,7 @@ fn animals(st: &HumansState, shared: &Shared) -> Vec<Animal> {
             if *id == shared.player && st.knows(*id, Knack::FreezeStill) && motion == Motion::Still {
                 motion = Motion::Frozen;
             }
-            Animal { id: *id, pos: b.pos, z: b.z, length_m, height_m: length_m * 0.6, motion, player: *id == shared.player }
+            Animal { id: *id, pos: b.pos, z: (b.z - st.plan.grid.height_at(b.pos)).max(0.0), length_m, height_m: length_m * 0.6, motion, player: *id == shared.player }
         })
         .collect()
 }
@@ -483,14 +483,14 @@ fn step_eating(st: &mut HumansState, shared: &Shared, noises: &mut Vec<super::No
             st.eating.remove(&id);
             continue;
         };
-        if dist(b.pos, job.at) > 0.5 {
+        let ti = job.thing as usize;
+        let pos = st.plan.things[ti].pos;
+        if dist(b.pos, pos) > st.plan.things[ti].radius_m + 1.0 {
             st.eating.remove(&id);
             continue;
         }
         job.t += DT;
         job.noise_t += DT;
-        let ti = job.thing as usize;
-        let pos = st.plan.things[ti].pos;
         if let Some(hh) = st.household_of_thing(job.thing) {
             if st.defences.has(hh, Defence::Trap) && job.t >= TRAP_S {
                 st.eating.remove(&id);

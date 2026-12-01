@@ -219,7 +219,7 @@ pub fn furnish(map: &mut MapData, seed: u64, surveyed_lots: usize) {
         if things.iter().any(|t| behind(t.pos)) { continue }
         let from = h.prop.back_door.unwrap_or(h.prop.front_door);
         let anywhere = || (2..30).flat_map(|r| (0..16).map(move |k| (r as f32 * 0.5, k as f32 * std::f32::consts::FRAC_PI_8))).map(|(r, a)| Vec2::new(from.x + a.cos() * r, from.y + a.sin() * r)).find(|p| behind(*p) && grid.walkable(*p) && routes.clear(*p, 0.2));
-        if let Some(p) = back_spot(h, &grid, &h.reachable, &taken, from, 0.2, &|_, _| true).or_else(anywhere) {
+        if let Some(p) = back_spot(h, &grid, &h.reachable, &taken, from, 0.2, &|p, r| routes.clear(p, r)).or_else(anywhere) {
             let mut t = make(ThingKind::Pot, p, h.front_dir, 0.2, 0.4, 0);
             t.growing = Growing::Plant;
             things.push(t);

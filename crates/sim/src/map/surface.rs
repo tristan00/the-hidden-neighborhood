@@ -412,12 +412,12 @@ pub fn door_of(b: &Building, roads: &[Way]) -> Option<Door> {
             -roads.iter().map(|w| dist_to_way(m, w)).fold(f32::MAX, f32::min)
         }
     };
-    let chosen = b.entrance.map(|e| e as usize).filter(|&e| e < n && len2(poly[e], poly[(e + 1) % n]) >= 2.4);
+    let chosen = b.entrance.map(|e| e as usize).filter(|&e| e < n && len2(poly[e], poly[(e + 1) % n]) >= 1.0);
     let edge = chosen.unwrap_or_else(|| (0..n).max_by(|&i, &j| score(i).partial_cmp(&score(j)).unwrap()).unwrap_or(0));
     let placed = b.entrance_t.filter(|_| chosen.is_some());
     let (a, b) = (poly[edge], poly[(edge + 1) % n]);
     let len = len2(a, b);
-    if len < 2.4 {
+    if len < if chosen.is_some() { 1.0 } else { 2.4 } {
         return None;
     }
     let (ux, uy) = ((b.x - a.x) / len, (b.y - a.y) / len);

@@ -209,6 +209,7 @@ impl WalkGrid {
         if d < 1e-3 {
             return true;
         }
+        let (z0, z1) = (self.height_at(eye) + eye_z, self.height_at(target) + target_z);
         let step = CELL_M * 0.5;
         let n = (d / step).ceil() as u32;
         (1..n).all(|i| {
@@ -218,7 +219,7 @@ impl WalkGrid {
             }
             let t = s / d;
             let p = Vec2::new(eye.x + (target.x - eye.x) * t, eye.y + (target.y - eye.y) * t);
-            self.cover_at(p) <= eye_z + (target_z - eye_z) * t
+            self.height_at(p) + self.cover_at(p) <= z0 + (z1 - z0) * t
         })
     }
 

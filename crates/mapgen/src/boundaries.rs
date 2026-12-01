@@ -300,7 +300,8 @@ pub fn prune_gates(m: &mut MapData) {
         let owners = [access.owner(a), access.owner(b)];
         let own = passes && (owners[0] == owners[1] || owners.contains(&Some(0)));
         let sides = [a, b].map(|p| access.node(p));
-        let walked = crossed.iter().any(|(fi, s)| *fi == o.fence as usize && (o.s0 - 0.4..o.s1 + 0.4).contains(s));
+        let walked = crossed.iter().any(|(fi, s)| *fi == o.fence as usize && (o.s0 - 0.4..o.s1 + 0.4).contains(s))
+            || ways.iter().any(|(p, q)| dist_seg(lerp(at.0, at.1, left / l), *p, *q) < 0.7);
         let rank = if walked { 0 } else { 1 };
         (i, sides, (if own { rank } else { rank + 2 }, ((o.s1 - o.s0) * 100.0) as u32))
     }).collect();

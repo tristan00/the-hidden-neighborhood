@@ -507,6 +507,14 @@ pub fn tie_ends(m: &mut MapData) {
             let h = Holds { m, skip: fi };
             let mut f = m.fences[fi].clone();
             let mut loose = 0;
+            let clear_ray = |p: Vec2, target: Vec2| {
+                let d = len(p, target);
+                let n = (d / 0.25).ceil().max(1.0) as usize;
+                (1..n).all(|k| {
+                    let c = lerp(p, target, k as f32 / n as f32);
+                    !crate::streets::on_carriage(m, c, 0.0) && !m.roads.iter().any(|w| crate::streets::in_walk(w, c)) && !m.areas.iter().any(|a| a.kind == sim::map::AreaKind::Water && a.contains(c)) && !m.buildings.iter().any(|b| point_in_polygon(c, &b.footprint))
+                })
+            };
             for back in [true, false] {
                 if back { f.points.reverse(); }
                 let n = f.points.len();
@@ -516,15 +524,25 @@ pub fn tie_ends(m: &mut MapData) {
                 if !h.at(p) {
                     let reach = [(1.0, 0.0), (0.0, 1.0), (0.0, -1.0)].into_iter().filter_map(|(a, b)| {
                         let d = Vec2::new(u.x * a - u.y * b, u.y * a + u.x * b);
+                        let limit = if a > 0.0 { 8.0 } else { TIE_M };
                         let mut t = 0.2;
-                        while t < TIE_M {
+                        while t < limit {
                             let c = Vec2::new(p.x + d.x * t, p.y + d.y * t);
                             if crate::streets::on_carriage(m, c, 0.0) || m.roads.iter().any(|w| crate::streets::in_walk(w, c)) || m.areas.iter().any(|a| a.kind == sim::map::AreaKind::Water && a.contains(c)) { return None }
                             if h.at(c) { return Some((t + if a == 0.0 { 1.0 } else { 0.0 }, c)) }
                             t += 0.2;
                         }
                         None
-                    }).min_by(|a, b| a.0.total_cmp(&b.0));
+                    }).min_by(|a, b| a.0.total_cmp(&b.0)).or_else(|| {
+                        let bld = m.buildings.iter().map(|b| sim::map::nearest_on_boundary(&b.footprint, p).0);
+                        let fen = m.fences.iter().enumerate().filter(|(i, _)| *i != fi).flat_map(|(_, g)| g.points.windows(2).map(|s| onto(p, s[0], s[1])));
+                        let drv = m.yard_objects.iter().filter(|y| y.kind == YardKind::Driveway).map(|y| sim::map::nearest_on_boundary(&y.outline, p).0);
+                        let crn = m.lots.iter().flat_map(|l| l.outline.iter().copied());
+                        bld.chain(fen).chain(drv).chain(crn)
+                            .map(|c| (len(p, c), c))
+                            .filter(|(d, c)| *d > 0.05 && *d <= TIE_M && clear_ray(p, *c))
+                            .min_by(|a, b| a.0.total_cmp(&b.0))
+                    });
                     match reach {
                         Some((_, c)) => f.points.push(c),
                         None => loose += 1,
@@ -532,7 +550,10 @@ pub fn tie_ends(m: &mut MapData) {
                 }
                 if back { f.points.reverse(); }
             }
-            (loose == 0 || f.source == Source::Observed || loose == 1 && f.length() >= 2.0 * STRAY_M).then_some(f)
+            let mid = f.points[f.points.len() / 2];
+            let res = m.lots.iter().any(|l| l.residential && point_in_polygon(mid, &l.outline));
+            let stray = f.material != FenceMaterial::Hedge && f.length() < STRAY_M && (loose == 2 || loose == 1 && !res);
+            (!stray && (loose == 0 || f.source == Source::Observed || loose == 1 && f.length() >= 2.0 * STRAY_M)).then_some(f)
         };
         match kept {
             Some(f) => { m.fences[fi] = f; fi += 1; }

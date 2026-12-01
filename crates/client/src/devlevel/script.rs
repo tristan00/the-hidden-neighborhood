@@ -110,11 +110,12 @@ pub fn lure_point(map: &MapData, sim: &Play, eye: Vec2, look: Vec2, player: Vec2
 
 fn hiding_spot(map: &MapData, g: &WalkGrid, chair: Vec2, face: Vec2, near: Vec2) -> Option<Vec2> {
     let mut best: Option<(f32, Vec2)> = None;
+    let side = Vec2::new(-face.y, face.x);
     for k in 0..48 {
         let a = k as f32 * 7.5;
-        for r in [4.0_f32, 5.5, 7.0, 9.0, 11.0, 14.0, 18.0] {
+        for r in [7.0_f32, 9.0, 11.0, 14.0, 18.0] {
             let p = add(chair, rot(face, a), r);
-            if !g.walkable(p) || g.sight_clear(chair, 1.6, p, 0.3, 0.4) || !mechanics::calls::clear_run(map, near, p, None) {
+            if !g.walkable(p) || g.sight_clear(chair, 1.6, p, 0.3, 0.4) || g.sight_clear(add(chair, side, 6.0), 1.6, p, 0.3, 0.4) || !mechanics::calls::clear_run(map, near, p, None) {
                 continue;
             }
             let behind = -((p.x - chair.x) * face.x + (p.y - chair.y) * face.y) / r;
@@ -223,9 +224,9 @@ impl DevScript {
                 let order_at = steps.len();
                 steps.push(go(wait, false, true, true, "creep to the waiting spot", 60.0));
                 steps.push(Step::Decoy { wait });
-                steps.push(Step::Until { cond: Cond::MateChasedAway { min_m: 3.0 }, timeout: 45.0, label: "wait for the chase" });
+                steps.push(Step::Until { cond: Cond::MateChasedAway { min_m: 0.5 }, timeout: 45.0, label: "wait for the chase" });
                 steps.push(go(round, true, false, false, "round the side", 8.0));
-                for t in front {
+                for t in front.into_iter().take(1) {
                     steps.push(go(stand_at(sim, c, t), true, false, false, "to a pot in front", 6.0));
                     steps.push(Step::Eat { thing: t, careful: false, max_s: 10.0, bail: true });
                 }
@@ -252,7 +253,7 @@ impl DevScript {
         let d = &w.shared.movers.drivers[&me];
         let len = d.traits().length_m();
         let p = d.pos();
-        let z = d.body.pos.z;
+        let z = (d.body.pos.z - sim.map().ground_height(p)).max(0.0);
         let seen = sim::humans::senses::Seen { pos: p, mid_z: z + len * 0.3, top_z: z + len * 0.6, length_m: len, motion: sim::humans::Motion::Sneak };
         let clock_s = w.shared.clock.seconds_of_day();
         (0..h.humans.len()).any(|r| {
@@ -273,10 +274,10 @@ impl DevScript {
         let h = &w.modules.humans;
         let Some(p) = h.humans.iter().find(|p| p.resident == g) else { return false };
         let chair = stage.chair.map_or(Vec2::new(0.0, 0.0), |c| h.plan.things[c as usize].pos);
-        let near = w.shared.bodies.get(&p.id).is_some_and(|b| dist(b.pos, chair) < 9.0);
+        let near = w.shared.bodies.get(&p.id).is_some_and(|b| dist(b.pos, chair) < 18.0);
         let done = match &p.life.reaction {
             Reaction::Return { .. } | Reaction::Routine | Reaction::Look { .. } | Reaction::Investigate { .. } => true,
-            Reaction::Shoo { until, .. } => (*until as f32 - sim.tick() as f32) / 20.0 < 1.2,
+            Reaction::Shoo { .. } => false,
             Reaction::Chase { target, .. } => *target != mate,
         };
         (done && near) || Self::watched(sim)
@@ -407,7 +408,12 @@ impl DevScript {
                         self.next(here, "stuck");
                         continue;
                     }
-                    return (sim::Movers::toward(d, to, run, sneak), cmds);
+                    let aim = if !h.plan.grid.clear_walk(here, to) || d.stalled > 0.2 {
+                        h.plan.grid.find_path(here, to, 12.0, 8000).and_then(|p| p.into_iter().find(|q| dist(here, *q) > 0.35)).unwrap_or(to)
+                    } else {
+                        to
+                    };
+                    return (sim::Movers::toward(d, aim, run, sneak), cmds);
                 }
                 Step::Eat { thing, careful, max_s, bail } => {
                     let st = &h.things[thing as usize];

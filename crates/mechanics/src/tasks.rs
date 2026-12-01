@@ -548,7 +548,8 @@ pub fn seed_raid(l: &Level, gait: Gait, squad: bool) -> Option<Run> {
                 let me_id = me(&sim);
                 let refused: Vec<String> = h.events_since(tt).filter_map(|(_, e)| if let PeopleEvent::Refused { animal, why } = e { (*animal == me_id).then(|| why.clone()) } else { None }).collect();
                 let aware: Vec<String> = h.humans.iter().filter(|p| p.mind.awareness_of(me_id) >= 0.2).map(|p| format!("{} {:.2}", h.name_of(p.id), p.mind.awareness_of(me_id))).collect();
-                println!("      squad eat pot {t}: {} s, seeds {}, refused {refused:?}, aware of the player {aware:?}", (sim.tick() - tt) as f32 / 20.0, s0.saturating_sub(h.things[t as usize].seeds));
+                let caught: Vec<String> = h.events_since(tt).filter_map(|(et, e)| match e { PeopleEvent::Caught { who, animal } | PeopleEvent::Spotted { who, animal } if *animal == me_id => Some(format!("{:.1}s {e:?} {}", (*et - tt) as f32 / 20.0, h.name_of(*who))), _ => None }).collect();
+                println!("      squad eat pot {t}: {} s, seeds {}, refused {refused:?}, aware {aware:?}, ev {caught:?}", (sim.tick() - tt) as f32 / 20.0, s0.saturating_sub(h.things[t as usize].seeds));
             }
             if sim.world().modules.humans.humans.iter().any(|p| p.presence == Presence::Outside && p.mind.awareness_of(me(&sim)) >= sim::humans::NOTICE) {
                 break;
@@ -604,14 +605,59 @@ pub fn mapgen_start(l: &Level, c: Vec2, f: Vec2) -> Vec2 {
     add(c, Vec2::new(-f.x, -f.y), 3.0)
 }
 
+fn approach_thing(l: &Level, ti: u32, from: Vec2) -> (Vec2, Vec2) {
+    let plan = &l.g.plan;
+    let t = &plan.things[ti as usize];
+    let solids = l.map.solids();
+    let free = |p: Vec2| plan.grid.walkable(p) && !l.map.is_blocked(p) && !l.map.buildings.iter().any(|b| sim::map::point_in_polygon(p, &b.footprint));
+    let clear = |a: Vec2, b: Vec2| {
+        let d = norm(Vec2::new(b.x - a.x, b.y - a.y));
+        let side = Vec2::new(-d.y, d.x);
+        let grid_ok = [-0.3f32, 0.0, 0.3].into_iter().all(|s| {
+            let (p, q) = (add(a, side, s), add(b, side, s));
+            free(p) && free(q) && plan.grid.clear_walk(p, q)
+        });
+        if !grid_ok || (l.map.ground_height(a) - l.map.ground_height(b)).abs() >= 0.15 {
+            return false;
+        }
+        let mid = Vec2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+        let z = l.map.ground_height(mid);
+        let hit_solid = solids.iter().any(|s| {
+            if s.form.gap(a, b).d >= 0.3 { return false; }
+            let (lo, hi) = s.span(&l.map, mid);
+            hi > z + 0.1 && lo < z + 0.5
+        });
+        let hit_thing = plan.things.iter().enumerate().any(|(i, th)| i as u32 != ti && sim::map::dist_seg(th.pos, a, b) < th.radius_m + 0.3);
+        !hit_solid && !hit_thing
+    };
+    let mut cands: Vec<(Vec2, Vec2)> = (0..16)
+        .filter_map(|k| {
+            let dir = rot(Vec2::new(1.0, 0.0), k as f32 * 22.5);
+            let at = add(t.pos, dir, t.radius_m + 0.25);
+            if !free(at) { return None; }
+            let start = [1.4f32, 1.0, 0.7].into_iter().map(|r| add(at, dir, r)).find(|p| clear(at, *p))?;
+            Some((at, start))
+        })
+        .collect();
+    cands.sort_by(|a, b| dist(a.0, from).total_cmp(&dist(b.0, from)));
+    if let Some(pair) = cands.into_iter().next() {
+        return pair;
+    }
+    let at = (0..16)
+        .map(|k| add(t.pos, rot(Vec2::new(1.0, 0.0), k as f32 * 22.5), t.radius_m + 0.25))
+        .filter(|p| free(*p))
+        .min_by(|a, b| dist(*a, from).total_cmp(&dist(*b, from)))
+        .unwrap_or_else(|| stand_at(l, ti, from));
+    (at, at)
+}
+
 pub fn bin_raid(l: &Level, tip: bool) -> Option<Run> {
     let plan = &l.g.plan;
     let (bi, bin) = plan.things.iter().enumerate().find(|(_, t)| t.kind == ThingKind::TrashCan && t.property.is_some())?;
     let prop = &plan.properties[bin.property? as usize];
-    let approach = add(bin.pos, norm(Vec2::new(prop.kerb.x - bin.pos.x, prop.kerb.y - bin.pos.y)), 2.5);
+    let (at, approach) = approach_thing(l, bi as u32, prop.kerb);
     let mut sim = sim_of(l, Species::Raccoon, approach).ok()?;
     let t0 = sim.tick();
-    let at = stand_at(l, bi as u32, prop.kerb);
     if !go(&mut sim, at, Gait::Sneak, 30.0, false) {
         return Some(score(&sim, t0, bin.pos, 30.0, false, 0, 0.0));
     }
@@ -638,23 +684,35 @@ pub fn bed_dig(l: &Level) -> Option<Run> {
     let keen = plan
         .residents
         .iter()
-        .filter_map(|r| {
-            r.plan
-                .iter()
-                .find(|a| (m0..m1).contains(&(a.at_s as i64)) && matches!(a.kind, sim::humans::ActKind::Stay { inside: None, .. } | sim::humans::ActKind::Sit { .. }))
-                .map(|a| (a.at_s, r.property))
+        .flat_map(|r| {
+            r.plan.iter().filter(|a| (m0..m1).contains(&(a.at_s as i64))).filter_map(move |a| {
+                let p = match a.kind {
+                    sim::humans::ActKind::Stay { pos, inside: None, .. } => pos,
+                    sim::humans::ActKind::Sit { seat, .. } => plan.things.get(seat as usize)?.pos,
+                    _ => return None,
+                };
+                Some((a.at_s, r.property, p))
+            })
         })
-        .filter(|(_, p)| plan.things.iter().any(|t| t.property == Some(*p) && matches!(t.kind, ThingKind::RaisedBed | ThingKind::Pot | ThingKind::Compost)))
-        .min()
-        .map(|(_, p)| p);
-    let bed = |k: ThingKind, own: bool| plan.things.iter().enumerate().find(|(_, t)| t.kind == k && t.property.is_some() && (!own || t.property == keen));
-    let (ti, t) = bed(ThingKind::RaisedBed, true).or_else(|| bed(ThingKind::Pot, true)).or_else(|| bed(ThingKind::Compost, true)).or_else(|| bed(ThingKind::RaisedBed, false)).or_else(|| bed(ThingKind::Pot, false))?;
+        .filter_map(|(at_s, prop, p)| {
+            plan.things
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.property == Some(prop) && matches!(t.kind, ThingKind::RaisedBed | ThingKind::Pot | ThingKind::Compost))
+                .map(|(i, t)| (dist(t.pos, p), i, t))
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(d, i, t)| ((d > 10.0, at_s, (d * 10.0) as u32), i, t))
+        })
+        .min_by_key(|x| x.0)
+        .map(|(_, i, t)| (i, t));
+    let bed = |k: ThingKind| plan.things.iter().enumerate().find(|(_, t)| t.kind == k && t.property.is_some());
+    let (ti, t) = keen.or_else(|| bed(ThingKind::RaisedBed)).or_else(|| bed(ThingKind::Pot))?;
     let prop = &plan.properties[t.property? as usize];
     let from = prop.back_door.unwrap_or(prop.front_door);
-    let at = stand_at(l, ti as u32, from);
+    let (at, start) = approach_thing(l, ti as u32, from);
     let out = norm(Vec2::new(at.x - t.pos.x, at.y - t.pos.y));
     if trace() {
-        println!("      bed: thing {ti} ({}) on property {:?} (planned-out lot {keen:?}) at {:.1},{:.1}", t.kind.name(), t.property, t.pos.x, t.pos.y);
+        println!("      bed: thing {ti} ({}) on property {:?} (planned-out {:?}) at {:.1},{:.1}", t.kind.name(), t.property, keen.map(|x| x.0), t.pos.x, t.pos.y);
         for r in plan.residents.iter().filter(|r| Some(r.property) == t.property) {
             for a in r.plan.iter().filter(|a| (a.at_s as i64) > 0 && matches!(a.kind, sim::humans::ActKind::Stay { inside: None, .. } | sim::humans::ActKind::Sit { .. })) {
                 if let sim::humans::ActKind::Stay { pos, .. } = a.kind {
@@ -663,10 +721,14 @@ pub fn bed_dig(l: &Level) -> Option<Run> {
             }
         }
     }
-    let mut sim = sim_of(l, Species::Squirrel, add(at, out, 2.0)).ok()?;
+    let mut sim = sim_of(l, Species::Squirrel, start).ok()?;
     let t0 = sim.tick();
     go(&mut sim, at, Gait::Sneak, 20.0, false);
     let (done, food, _) = work(&mut sim, ti as u32, JobKind::Dig, 15.0, false);
+    if !done {
+        let secs = (sim.tick() - t0) as f32 / 20.0;
+        return Some(score(&sim, t0, t.pos, secs, false, 0, food));
+    }
     go(&mut sim, add(at, out, 12.0), Gait::Run, 15.0, false);
     for _ in 0..(20 * 3600) {
         let s = &sim.world().shared;
@@ -878,17 +940,23 @@ pub fn squad_bin_run(l: &Level) -> Option<OpRun> {
 
 pub fn thing_raid(l: &Level, kind: ThingKind, job: JobKind, species: Species) -> Option<Run> {
     let plan = &l.g.plan;
-    let (ti, t) = plan.things.iter().enumerate().find(|(_, t)| t.kind == kind && t.property.is_some())?;
-    let prop = &plan.properties[t.property? as usize];
-    let from = prop.back_door.unwrap_or(prop.front_door);
-    let ring = |r: f32| (0..16).map(move |k| add(t.pos, rot(Vec2::new(1.0, 0.0), k as f32 * 22.5), r));
-    let at = ring(t.radius_m + 0.25)
-        .filter(|p| plan.grid.walkable(*p) && !l.map.buildings.iter().any(|b| sim::map::point_in_polygon(*p, &b.footprint)))
-        .min_by(|a, b| dist(*a, from).total_cmp(&dist(*b, from)))
-        .unwrap_or_else(|| stand_at(l, ti as u32, from));
+    let cands: Vec<(usize, &sim::humans::Thing)> = plan.things.iter().enumerate().filter(|(_, t)| t.kind == kind && t.property.is_some()).collect();
+    if cands.is_empty() { return None; }
+    let mut picked = None;
+    for &(ti, t) in &cands {
+        let prop = &plan.properties[t.property? as usize];
+        let from = prop.back_door.unwrap_or(prop.front_door);
+        let (at, start) = approach_thing(l, ti as u32, from);
+        if let Ok(sim) = sim_of(l, species, start) {
+            let close = dist(pos(&sim, me(&sim)), start) <= 0.6;
+            if close || picked.is_none() {
+                picked = Some((ti, t, at, start, sim));
+                if close { break; }
+            }
+        }
+    }
+    let (ti, t, at, _, mut sim) = picked?;
     let out = norm(Vec2::new(at.x - t.pos.x, at.y - t.pos.y));
-    let start = [3.0, 2.0, 1.2].into_iter().map(|k| add(at, out, k)).find(|p| plan.grid.walkable(*p) && plan.grid.clear_walk(at, *p)).unwrap_or(at);
-    let mut sim = sim_of(l, species, start).ok()?;
     let t0 = sim.tick();
     go(&mut sim, at, Gait::Sneak, 20.0, true);
     let arrived = dist(pos(&sim, me(&sim)), at) <= 0.6;
@@ -955,7 +1023,7 @@ pub fn bungee_trick(night: &Level, ck: &mut Checks) {
     };
     let prop = &plan.properties[bin.property.unwrap() as usize];
     let out = norm(Vec2::new(prop.kerb.x - bin.pos.x, prop.kerb.y - bin.pos.y));
-    let near = add(bin.pos, out, 2.5);
+    let (at, near) = approach_thing(&l, bi as u32, prop.kerb);
     let bins: Vec<Vec2> = l.map.props.iter().filter(|q| q.kind == sim::map::PropKind::Bin).map(|q| q.pos).collect();
     let away = (8..=40)
         .flat_map(|r| (0..16).map(move |k| add(bin.pos, rot(out, k as f32 * 22.5), r as f32)))
@@ -963,7 +1031,6 @@ pub fn bungee_trick(night: &Level, ck: &mut Checks) {
         .unwrap_or(near);
     let Ok(mut sim) = sim_of(&l, Species::Raccoon, near) else { return };
     let bi = bi as u32;
-    let at = stand_at(&l, bi, prop.kerb);
     let hh = sim.world().modules.humans.household_of_thing(bi);
     let corded = |sim: &Play| hh.is_some_and(|h| sim.world().modules.humans.defences.has(h, sim::humans::defence::Defence::BinBungee));
     let mut nights = 0;

@@ -618,8 +618,28 @@ impl World3D {
 
     pub fn roof_pitch_deg(&self, b: u32) -> f32 {
         let b = &self.map.buildings[b as usize];
-        b.roof_faces.iter().chain(&b.roof_completion).filter_map(|f| f.plane()).map(|p| p[0].hypot(p[1]).atan().to_degrees()).max_by(f32::total_cmp)
-            .unwrap_or_else(|| map::pitched_roof(b).map_or(0.0, |r| r.pitch_deg()))
+        let mut slopes: Vec<(f32, f32)> = b.roof_faces.iter().chain(&b.roof_completion).filter_map(|f| {
+            let p = f.plane()?;
+            let deg = p[0].hypot(p[1]).atan().to_degrees();
+            let area: f32 = (0..f.vertices.len()).map(|i| {
+                let (a, c) = (f.vertices[i], f.vertices[(i + 1) % f.vertices.len()]);
+                a[0] * c[1] - c[0] * a[1]
+            }).sum::<f32>().abs() * 0.5;
+            (area > 0.05).then_some((deg, area))
+        }).collect();
+        if slopes.is_empty() {
+            return map::pitched_roof(b).map_or(0.0, |r| r.pitch_deg());
+        }
+        slopes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let half = slopes.iter().map(|s| s.1).sum::<f32>() * 0.5;
+        let mut acc = 0.0;
+        for (deg, area) in slopes {
+            acc += area;
+            if acc >= half {
+                return deg;
+            }
+        }
+        0.0
     }
 
     pub fn interior(&self, bi: u32) -> Option<&Interior> {

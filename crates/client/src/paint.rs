@@ -109,6 +109,20 @@ pub fn commercial(wall: sim::map::WallKind, region: &str, n: u32, v: f32) -> Col
     }
 }
 
+pub fn wall_rgb(rgb: [u8; 3], wall: sim::map::WallKind) -> Color {
+    let (r, g, b) = (rgb[0] as f32, rgb[1] as f32, rgb[2] as f32);
+    let l = 0.3 * r + 0.59 * g + 0.11 * b;
+    let chroma = r.max(g).max(b) - r.min(g).min(b);
+    let max_c = match wall {
+        sim::map::WallKind::Brick | sim::map::WallKind::Stone | sim::map::WallKind::Concrete => 78.0,
+        _ => 88.0,
+    };
+    let scale = if chroma > max_c { max_c / chroma } else { 1.0 };
+    let target = l.clamp(68.0, 224.0);
+    let f = |c: f32| (target + (c - l) * scale).clamp(40.0, 240.0) as u8;
+    candy(f(r), f(g), f(b))
+}
+
 pub fn photo_roof(rgb: [u8; 3]) -> Color {
     let (r, g, b) = (rgb[0] as f32, rgb[1] as f32, rgb[2] as f32);
     let l = 0.3 * r + 0.59 * g + 0.11 * b;

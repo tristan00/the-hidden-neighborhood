@@ -39,11 +39,11 @@ pub fn add_dumpsters(m: &mut MapData) {
             let t = (k as f32 + 1.0) / (want as f32 + 1.0);
             let p = Vec2::new(a.x + (c.x - a.x) * t + o.x * 1.6, a.y + (c.y - a.y) * t + o.y * 1.6);
             let _ = len;
-            let near = m.props.iter().any(|q| q.kind == PropKind::Dumpster && (q.pos.x - p.x).hypot(q.pos.y - p.y) < 4.0);
+            let near = m.props.iter().any(|q| (q.kind == PropKind::Dumpster && (q.pos.x - p.x).hypot(q.pos.y - p.y) < 4.0) || (q.kind == PropKind::Tree && (q.pos.x - p.x).hypot(q.pos.y - p.y) < 2.2));
             if near || m.is_blocked(p) || !m.in_bounds(p) || (p.x - m.spawn.x).hypot(p.y - m.spawn.y) < 2.0 {
                 continue;
             }
-            if m.roads.iter().any(|w| sim::map::dist_to_way(p, w) < w.width * 0.5 + 0.5) {
+            if m.roads.iter().any(|w| sim::map::dist_to_way(p, w) < w.outer_half() + 0.5) {
                 continue;
             }
             add.push(Prop { kind: PropKind::Dumpster, pos: p });
@@ -121,6 +121,9 @@ pub fn set_store_entrances(m: &mut MapData) -> usize {
             }
             let (ux, uy) = ((c.x - a.x) / len, (c.y - a.y) / len);
             let out = Vec2::new(uy * s, -ux * s);
+            if ![0.5, 1.0, 1.5].into_iter().all(|d| { let p = Vec2::new((a.x + c.x) * 0.5 + out.x * d, (a.y + c.y) * 0.5 + out.y * d); m.in_bounds(p) && !m.is_blocked_scan(p) }) {
+                continue;
+            }
             let mut hits = 0u32;
             let steps = (len / 3.0).ceil() as usize;
             for k in 0..steps {

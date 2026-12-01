@@ -130,7 +130,7 @@ fn garage_of(map: &MapData, b: u32) -> Option<Garage> {
     })
 }
 
-fn street_from(grid: &WalkGrid, p: Vec2) -> Option<Vec2> {
+pub fn street_from(grid: &WalkGrid, p: Vec2) -> Option<Vec2> {
     let start = grid.cell_of(grid.nearest_walkable(p, 1.0)?)?;
     let owner = grid.domain_at(grid.centre(start));
     let mut seen = std::collections::HashSet::new();

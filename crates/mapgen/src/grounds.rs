@@ -246,9 +246,10 @@ pub fn allotments(m: &mut MapData) {
 pub fn closed_off(m: &mut MapData) {
     let mut grid = m.clone();
     grid.build_index();
-    let (w, h) = (m.width as usize * 2, m.height as usize * 2);
-    let centre = |i: usize| Vec2::new((i % w) as f32 * 0.5 + 0.25, (i / w) as f32 * 0.5 + 0.25);
-    let cell = |p: Vec2| (p.y * 2.0) as usize * w + (p.x * 2.0) as usize;
+    let (w, h) = (m.width.floor() as usize, m.height.floor() as usize);
+    if w == 0 || h == 0 { return }
+    let centre = |i: usize| Vec2::new((i % w) as f32 + 0.5, (i / w) as f32 + 0.5);
+    let cell = |p: Vec2| (p.y.floor() as usize).min(h - 1) * w + (p.x.floor() as usize).min(w - 1);
     let mut seen = vec![false; w * h];
     let mut stack = vec![cell(m.spawn)];
     seen[stack[0]] = true;
@@ -258,8 +259,13 @@ pub fn closed_off(m: &mut MapData) {
             if a < w && b < h && !seen[b * w + a] && !grid.is_blocked(centre(b * w + a)) { seen[b * w + a] = true; stack.push(b * w + a); }
         }
     }
-    let rim = |o: &[Vec2]| o.iter().any(|p| p.x < 2.0 || p.y < 2.0 || p.x > m.width - 2.0 || p.y > m.height - 2.0);
-    let keep: Vec<bool> = m.areas.iter().map(|a| a.kind != AreaKind::Yard || !rim(&a.polygon) || (0..w * h).any(|i| seen[i] && a.contains(centre(i)))).collect();
+    let keep: Vec<bool> = m.areas.iter().map(|a| {
+        if a.kind != AreaKind::Yard { return true }
+        let (lo, hi) = bbox(&a.polygon);
+        let (x0, y0) = (lo.x.floor().max(0.0) as usize, lo.y.floor().max(0.0) as usize);
+        let (x1, y1) = ((hi.x.ceil() as usize).min(w), (hi.y.ceil() as usize).min(h));
+        (y0..y1).any(|y| (x0..x1).any(|x| seen[y * w + x] && a.contains(centre(y * w + x))))
+    }).collect();
     let mut k = 0;
     m.areas.retain(|_| { k += 1; keep[k - 1] });
 }

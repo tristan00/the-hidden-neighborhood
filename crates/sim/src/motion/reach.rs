@@ -341,6 +341,34 @@ pub fn reachable_roofs(world: &World3D, t: &Traits, ground: &GroundReach) -> Vec
             }
         }
     }
+    let boxes: Vec<(Vec2, Vec2)> = map.buildings.iter().map(|b| crate::map::bbox(&b.footprint)).collect();
+    let mut abutting: Vec<(usize, usize, f32)> = Vec::new();
+    for i in 0..n {
+        for j in i + 1..n {
+            let (ba, bb) = (&boxes[i], &boxes[j]);
+            if (ba.0.x - bb.1.x).max(bb.0.x - ba.1.x) > 0.35 || (ba.0.y - bb.1.y).max(bb.0.y - ba.1.y) > 0.35 {
+                continue;
+            }
+            let mut best: Option<(f32, Vec2, Vec2)> = None;
+            let pa = &map.buildings[i].footprint;
+            for k in 0..pa.len() {
+                let (u, v) = (pa[k], pa[(k + 1) % pa.len()]);
+                let steps = ((v.x - u.x).hypot(v.y - u.y) / 0.5).ceil().max(1.0) as usize;
+                for s in 0..steps {
+                    let f = s as f32 / steps as f32;
+                    let p = Vec2::new(u.x + (v.x - u.x) * f, u.y + (v.y - u.y) * f);
+                    let (q, d) = crate::map::nearest_on_boundary(&map.buildings[j].footprint, p);
+                    if d <= 0.35 && best.is_none_or(|b| d < b.0) {
+                        best = Some((d, p, q));
+                    }
+                }
+            }
+            if let Some((_, p, q)) = best {
+                let dz = crate::map::roof_height(&map.buildings[j], q) - crate::map::roof_height(&map.buildings[i], p);
+                abutting.push((i, j, dz));
+            }
+        }
+    }
     let mut changed = true;
     while changed {
         changed = false;
@@ -348,6 +376,14 @@ pub fn reachable_roofs(world: &World3D, t: &Traits, ground: &GroundReach) -> Vec
             for (from, to, dz) in [(l.a, l.b, l.dz), (l.b, l.a, -l.dz)] {
                 if on[from as usize] && !on[to as usize] && walkable(to as usize) && judge(t, &LinkKind::Jump { gap_m: l.gap_m, dz, run_up: true }).allowed() {
                     on[to as usize] = true;
+                    changed = true;
+                }
+            }
+        }
+        for &(a, b, dz) in &abutting {
+            for (from, to, dz) in [(a, b, dz), (b, a, -dz)] {
+                if on[from] && !on[to] && walkable(to) && judge(t, &LinkKind::Jump { gap_m: 0.0, dz, run_up: true }).allowed() {
+                    on[to] = true;
                     changed = true;
                 }
             }

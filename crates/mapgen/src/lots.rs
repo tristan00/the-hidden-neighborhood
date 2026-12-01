@@ -319,7 +319,7 @@ pub fn garage_drives(m: &mut MapData) {
             None => cut_off.push(gi),
         }
     }
-    for gi in cut_off { m.buildings[gi].kind = BuildingKind::Shed; }
+    for gi in cut_off { m.buildings[gi].kind = if m.buildings[gi].height >= 4.0 { BuildingKind::Other } else { BuildingKind::Shed }; }
     clamp_to_map(m, &mut added);
     m.yard_objects.extend(added);
 }
@@ -426,7 +426,7 @@ pub fn drop_stranded(m: &mut MapData) {
 pub fn doorless_garages(m: &mut MapData) {
     let shut: Vec<usize> = (0..m.buildings.len()).filter(|&i| m.buildings[i].kind == BuildingKind::Garage && sim::map::signed_area(&m.buildings[i].footprint).abs() >= MIN_GARAGE_M2)
         .filter(|&i| garage_door_of(m, &m.buildings[i]).is_none() || !m.interiors.iter().any(|it| it.building as usize == i && it.passages.iter().any(|p| p.kind == sim::map::PassageKind::GarageDoorGap))).collect();
-    for i in shut { m.buildings[i].kind = BuildingKind::Shed; }
+    for i in shut { m.buildings[i].kind = if m.buildings[i].height >= 4.0 { BuildingKind::Other } else { BuildingKind::Shed }; }
 }
 
 pub fn garage_door_of(m: &MapData, b: &sim::map::Building) -> Option<sim::map::Door> {

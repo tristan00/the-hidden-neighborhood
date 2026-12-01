@@ -814,7 +814,7 @@ fn ground_cover(c: &mut Chunks, map: &MapData) {
                 let weed = h >> 13 & 7 == 0 && (k as f32) < len * 2.6;
                 let off = side * (w.width * 0.5 + if weed { -0.04 } else { -0.5 * unit(h >> 16).powi(2) - 0.04 });
                 let p = MapVec2::new(s[0].x + dx * t - dy / len * off, s[0].y + dy * t + dx / len * off);
-                if drift < 0.35 || !weed && shed < 0.2 && h >> 20 & 7 != 0 || weed && map.kerb_edge(p) < -0.35 || map.roads.iter().any(|o| !std::ptr::eq(o, w) && sim::map::dist_to_way(p, o) < o.width * 0.5 + 0.2) {
+                if drift < 0.35 || !weed && shed < 0.2 && h >> 20 & 7 != 0 || weed && (map.kerb_edge(p) < -0.35 || map.areas.iter().any(|a| (a.kind.street() || matches!(a.kind, AreaKind::CarPark | AreaKind::Forecourt | AreaKind::Apron)) && a.contains(p))) || map.roads.iter().any(|o| !std::ptr::eq(o, w) && sim::map::dist_to_way(p, o) < o.width * 0.5 + 0.2) {
                     continue;
                 }
                 let leaf = &mut c.at(p).leaf;

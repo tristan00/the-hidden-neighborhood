@@ -79,9 +79,10 @@ pub fn add_steps(m: &mut MapData) -> usize {
         if let Some((_, steps)) = candidates.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)) { added.push(steps); }
     }
     let count = added.len();
-    for y in m.yard_objects.iter_mut().filter(|y| y.kind == YardKind::Deck && y.source == Source::Generated && y.height_m > 0.2) {
+    for y in m.yard_objects.iter_mut().filter(|y| y.kind == YardKind::Deck && y.height_m > 0.2) {
         if added.iter().any(|s| s.outline.iter().skip(2).all(|p| dist_to_boundary(&y.outline, *p) < 0.2)) { continue }
-        (y.kind, y.height_m) = (YardKind::Patio, YardKind::Patio.default_height_m());
+        if y.source == Source::Generated { (y.kind, y.height_m) = (YardKind::Patio, YardKind::Patio.default_height_m()); }
+        else if y.height_m <= 0.75 { y.height_m = 0.18; }
     }
     m.yard_objects.retain(|y| !crate::access::movable(y) || !added.iter().any(|s| s.outline.iter().any(|p| point_in_polygon(*p, &y.outline)) || y.outline.iter().any(|p| point_in_polygon(*p, &s.outline))));
     m.yard_objects.extend(added);

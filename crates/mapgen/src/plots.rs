@@ -347,42 +347,63 @@ pub fn entrances(a: &area::Area, m: &mut MapData) {
     let opens = |p: Vec2, own: Option<&Vec<Vec2>>| m.in_bounds(p) && !m.is_blocked_scan(p) && own.is_none_or(|o| point_in_polygon(p, o) || !m.lots.iter().any(|l| l.residential && point_in_polygon(p, &l.outline)));
     let recorded: Vec<Vec2> = a.all_buildings().flat_map(|b| &b.entrances).filter(|e| e.main).map(|e| Vec2::new(e.position.x, e.position.y)).collect();
     let lanes = !crate::streets::america(m);
-    let chosen: Vec<(usize, u32)> = m.buildings.iter().enumerate().filter(|(_, b)| !outbuilding(b)).filter_map(|(bi, b)| {
+    let chosen: Vec<(usize, u32, Option<f32>)> = m.buildings.iter().enumerate().filter(|(_, b)| !outbuilding(b)).filter_map(|(bi, b)| {
         let n = b.footprint.len();
         let edge = |i: usize| (b.footprint[i], b.footprint[(i + 1) % n]);
-        let known = recorded.iter().flat_map(|e| (0..n).map(move |i| (i, e))).map(|(i, e)| (i, sim::map::dist_seg(*e, edge(i).0, edge(i).1))).filter(|e| e.1 < 1.0 && { let (p, q) = edge(e.0); (q.x - p.x).hypot(q.y - p.y) >= 2.4 }).min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((i, _)) = known { return Some((bi, i as u32)) }
-        let d = door_of(b, &m.roads)?;
+        let s = if signed_area(&b.footprint) > 0.0 { 1.0 } else { -1.0 };
         let own = m.lots.iter().filter(|l| l.residential).find(|l| point_in_polygon(centroid(&b.footprint), &l.outline)).map(|l| &l.outline);
-        let shares = held(m, &b.footprint);
-        let row = shares.iter().filter(|s| s.1.len() * 5 < spots(&b.footprint).len() * 3).count() > 1;
-        if !is_home(b) { return None }
-        let near = |p: Vec2| m.roads.iter().map(|w| dist_to_way(p, w) - w.width * 0.5).chain(m.alleys.iter().filter(|_| lanes).map(|w| dist_to_way(p, w) - w.width * 0.5 + 4.0)).fold(f32::MAX, f32::min);
-        let reach = |at: Vec2, out: Vec2| {
-            let mut t = 0.6;
+        let reach = |at: Vec2, out: Vec2, lot: Option<&Vec<Vec2>>| {
+            let mut t = 0.3;
             while t < FRONT_M {
                 let p = Vec2::new(at.x + out.x * t, at.y + out.y * t);
-                if m.roads.iter().any(|w| dist_to_way(p, w) < w.outer_half()) || m.paths.iter().chain(m.alleys.iter().filter(|_| lanes)).any(|w| dist_to_way(p, w) < w.width * 0.5) { return FRONT_M }
-                if !opens(p, own) { break }
+                if !m.in_bounds(p) { return if t < ROOMY_M { 0.0 } else { t } }
+                if m.roads.iter().any(|w| dist_to_way(p, w) < w.outer_half()) || m.paths.iter().chain(m.alleys.iter().filter(|_| lanes)).any(|w| dist_to_way(p, w) < w.width * 0.5) || m.areas.iter().any(|a| a.kind.street() && a.contains(p)) { return FRONT_M }
+                if !opens(p, lot) { break }
                 t += 0.4;
             }
             t
         };
-        let s = if signed_area(&b.footprint) > 0.0 { 1.0 } else { -1.0 };
-        let faces: Vec<(u32, f32, f32)> = (0..n).filter_map(|i| {
-            let (p, q) = edge(i);
+        let known = recorded.iter().flat_map(|e| (0..n).map(move |i| (i, e))).map(|(i, e)| (i, sim::map::dist_seg(*e, edge(i).0, edge(i).1))).filter(|e| {
+            let (p, q) = edge(e.0);
             let l = (q.x - p.x).hypot(q.y - p.y);
             let c = Vec2::new((p.x + q.x) * 0.5, (p.y + q.y) * 0.5);
-            if l < 2.4 { return None }
-            let r = reach(c, Vec2::new((q.y - p.y) / l * s, -(q.x - p.x) / l * s));
-            (r > TIGHT_M).then(|| (i as u32, r, near(c)))
-        }).collect();
-        let best = faces.into_iter().min_by(|a, b| (b.1 >= FRONT_M).cmp(&(a.1 >= FRONT_M)).then((b.1 > ROOMY_M).cmp(&(a.1 > ROOMY_M))).then(a.2.total_cmp(&b.2)))?;
-        if row && reach(d.at, d.out) > TIGHT_M { return None }
-        let stays = reach(d.at, d.out) >= FRONT_M && near(d.at) < best.2 + 4.0;
-        (!stays).then_some((bi, best.0))
+            let o = Vec2::new((q.y - p.y) / l.max(1e-3) * s, -(q.x - p.x) / l.max(1e-3) * s);
+            e.1 < 1.0 && l >= 2.4 && reach(c, o, None) > TIGHT_M
+        }).min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, _)) = known { return Some((bi, i as u32, None)) }
+        let d = door_of(b, &m.roads)?;
+        let shares = held(m, &b.footprint);
+        let row = shares.iter().filter(|s| s.1.len() * 5 < spots(&b.footprint).len() * 3).count() > 1;
+        if !is_home(b) { return None }
+        let near = |p: Vec2| m.roads.iter().map(|w| dist_to_way(p, w) - w.width * 0.5).chain(m.alleys.iter().filter(|_| lanes).map(|w| dist_to_way(p, w) - w.width * 0.5 + 4.0)).fold(f32::MAX, f32::min);
+        let gather = |lot: Option<&Vec<Vec2>>| -> Vec<(u32, Option<f32>, f32, f32, bool)> {
+            (0..n).flat_map(|i| {
+                let (p, q) = edge(i);
+                let l = (q.x - p.x).hypot(q.y - p.y);
+                let out = Vec2::new((q.y - p.y) / l.max(1e-3) * s, -(q.x - p.x) / l.max(1e-3) * s);
+                let ts: &[f32] = if l >= 4.0 { &[0.5, 0.25, 0.75] } else { &[0.5] };
+                ts.iter().filter_map(move |&f| {
+                    if l < 1.5 { return None }
+                    let c = Vec2::new(p.x + (q.x - p.x) * f, p.y + (q.y - p.y) * f);
+                    let r = reach(c, out, lot);
+                    (r > TIGHT_M).then(|| (i as u32, Some(f), r, near(c), l >= 2.4))
+                }).collect::<Vec<_>>()
+            }).collect()
+        };
+        let mut faces = gather(own);
+        let lot = if !faces.iter().any(|f| f.2 >= FRONT_M) {
+            let open = gather(None);
+            if open.iter().any(|f| f.2 >= FRONT_M) || faces.is_empty() { faces = open; None } else { own }
+        } else {
+            own
+        };
+        let best = faces.into_iter().min_by(|a, b| (b.2 >= FRONT_M).cmp(&(a.2 >= FRONT_M)).then((b.2 > ROOMY_M).cmp(&(a.2 > ROOMY_M))).then(b.4.cmp(&a.4)).then(a.3.total_cmp(&b.3)))?;
+        let dr = reach(d.at, d.out, lot);
+        if row && dr >= ROOMY_M { return None }
+        let stays = dr >= FRONT_M && near(d.at) < best.3 + 4.0;
+        (!stays).then_some((bi, best.0, best.1))
     }).collect();
-    for (bi, e) in chosen { m.buildings[bi].entrance = Some(e); }
+    for (bi, e, t) in chosen { m.buildings[bi].entrance = Some(e); m.buildings[bi].entrance_t = t; }
 }
 
 pub fn nearest_road(m: &MapData, p: Vec2) -> Option<(&Way, f32)> {

@@ -430,7 +430,7 @@ pub(crate) enum Walk {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn walk(a: &mut CrewAnimal, map: &MapData, grid: &WalkGrid, movers: &mut crate::world::Movers, target: Vec2, run: bool, pos: &mut Vec2, heading: &mut Vec2) -> Walk {
     if movers.drivers.contains_key(&a.id) {
-        return walk_body(a, grid, movers, target, run, *pos);
+        return walk_body(a, grid, movers, target, run, pos);
     }
     let def = a.def();
     let far = dist(*pos, target);
@@ -482,28 +482,28 @@ pub(crate) fn walk(a: &mut CrewAnimal, map: &MapData, grid: &WalkGrid, movers: &
     }
 }
 
-fn walk_body(a: &mut CrewAnimal, grid: &WalkGrid, movers: &mut crate::world::Movers, target: Vec2, run: bool, pos: Vec2) -> Walk {
+fn walk_body(a: &mut CrewAnimal, grid: &WalkGrid, movers: &mut crate::world::Movers, target: Vec2, run: bool, pos: &mut Vec2) -> Walk {
     a.airborne = false;
     if movers.is_parked(a.id) {
-        let _ = movers.place(a.id, pos);
+        let _ = movers.place(a.id, *pos);
     }
-    if dist(pos, target) <= ARRIVE_M {
+    if dist(*pos, target) <= ARRIVE_M {
         a.path.clear();
         a.stuck = 0;
         return Walk::Arrived;
     }
     if a.path.last() != Some(&target) {
         a.best = f32::MAX;
-        a.path = grid.find_path(pos, target, PATH_MARGIN_M, PATH_NODES).filter(|p| !p.is_empty()).unwrap_or_default();
+        a.path = grid.find_path(*pos, target, PATH_MARGIN_M, PATH_NODES).filter(|p| !p.is_empty()).unwrap_or_default();
         a.path.push(target);
     }
-    while a.path.len() > 1 && dist(pos, a.path[0]) <= ARRIVE_M {
+    while a.path.len() > 1 && dist(*pos, a.path[0]) <= ARRIVE_M {
         a.path.remove(0);
     }
     let goal = a.path[0];
     let input = movers.drivers.get(&a.id).map(|d| crate::world::Movers::toward(d, goal, run, false)).unwrap_or_default();
     movers.steer(a.id, input);
-    let left = dist(pos, target);
+    let left = dist(*pos, target);
     if left < a.best - 0.5 {
         a.best = left;
         a.stuck = 0;
@@ -511,10 +511,13 @@ fn walk_body(a: &mut CrewAnimal, grid: &WalkGrid, movers: &mut crate::world::Mov
     a.stuck += 1;
     if a.stuck >= STUCK_TICKS {
         a.stuck = 0;
-        if dist(pos, target) <= HOP_M && movers.place(a.id, target).is_ok() {
+        if dist(*pos, target) <= HOP_M && movers.place(a.id, target).is_ok() {
+            *pos = target;
             return Walk::Arrived;
         }
-        let _ = movers.place(a.id, goal);
+        if movers.place(a.id, goal).is_ok() {
+            *pos = goal;
+        }
     }
     Walk::Moving
 }

@@ -45,7 +45,6 @@ pub struct Gamified {
     pub report: Vec<String>,
 }
 
-const GOLDEN: f32 = 0.618_034;
 const KERB_REACH_M: f32 = 72.0;
 const POTS: [(f32, f32, &str); 8] = [
     (0.0, 1.5, "front"),
@@ -305,12 +304,19 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
     }
 
     let taste = people::garden_taste(&map.region);
+    let total_hh: usize = homes.iter().map(|h| h.flats as usize).sum();
+    let mut ranks: Vec<usize> = (0..total_hh).collect();
+    let mut rs = Stream::new(o.seed ^ 0x512E_0001);
+    for i in (1..ranks.len()).rev() {
+        let j = rs.pick(i + 1);
+        ranks.swap(i, j);
+    }
     let mut makeups: Vec<(usize, u32, Makeup)> = Vec::new();
     for (hi, h) in homes.iter().enumerate() {
         for f in 0..h.flats {
             let mut s = Stream::new(o.seed ^ (h.prop.home as u64).wrapping_mul(0x9E37_79B9) ^ ((f as u64) << 40) ^ 0x4855_5348);
             let force = garden.is_some_and(|(gi, _)| gi == hi) && f == 0;
-            let place = (makeups.len() as f32 * GOLDEN + (o.seed % 1000) as f32 / 1000.0).fract();
+            let place = (ranks[makeups.len()] as f32 + 0.5) / total_hh.max(1) as f32;
             makeups.push((hi, f, people::draw(census, h.kind, h.hints, force, taste, place, &mut s)));
         }
     }
@@ -384,16 +390,16 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
             w
         };
         let off_way = |p: Vec2| way.windows(2).all(|s| sim::map::dist_seg(p, s[0], s[1]) > 0.9) && dist(p, h.prop.front_door) > 0.9;
+        let clear_way = |p: Vec2| off_way(p) && routes.clear(p, 0.32);
         if ex.bins.is_empty() && h.kind != HomeKind::Flat {
             let cands = [add(add(h.prop.front_door, side, 2.2), h.front_dir, -0.4), add(add(h.prop.front_door, side, -2.2), h.front_dir, -0.4), add(h.prop.front_door, h.front_dir, 1.6), add(add(h.prop.front_door, side, 3.2), h.front_dir, 0.6)];
             let ring = |own: bool| {
                 (1..=10).flat_map(|k| (0..12).map(move |i| (k, i))).map(|(k, i)| add(h.prop.front_door, rot(Vec2::new(1.0, 0.0), 30.0 * i as f32), 0.5 * k as f32)).find(|p| {
-                    base.walkable(*p) && off_way(*p) && (!own || sim::map::point_in_polygon(*p, &h.prop.outline)) && [0.0f32, 90.0, 180.0, 270.0].iter().all(|&a| base.walkable(add(*p, rot(Vec2::new(1.0, 0.0), a), 0.4)))
+                    base.walkable(*p) && clear_way(*p) && (!own || sim::map::point_in_polygon(*p, &h.prop.outline)) && [0.0f32, 90.0, 180.0, 270.0].iter().all(|&a| base.walkable(add(*p, rot(Vec2::new(1.0, 0.0), a), 0.4)))
                 })
             };
-            let spot = cands.iter().copied().find(|p| base.walkable(*p) && sim::map::point_in_polygon(*p, &h.prop.outline) && off_way(*p)).or_else(|| ring(true)).or_else(|| ring(false)).or_else(|| {
-                (1..=20).flat_map(|k| (0..16).map(move |i| (k, i))).map(|(k, i)| add(h.prop.front_door, rot(Vec2::new(1.0, 0.0), 22.5 * i as f32), 0.5 * k as f32)).find(|p| base.walkable(*p) && off_way(*p))
-            });
+            let far = |strict: bool| (1..=20).flat_map(|k| (0..16).map(move |i| (k, i))).map(|(k, i)| add(h.prop.front_door, rot(Vec2::new(1.0, 0.0), 22.5 * i as f32), 0.5 * k as f32)).find(|p| base.walkable(*p) && if strict { clear_way(*p) } else { off_way(*p) });
+            let spot = cands.iter().copied().find(|p| base.walkable(*p) && sim::map::point_in_polygon(*p, &h.prop.outline) && clear_way(*p)).or_else(|| ring(true)).or_else(|| ring(false)).or_else(|| far(true)).or_else(|| far(false));
             if let Some(p) = spot {
                 let id = thing(&mut things, new_thing(ThingKind::TrashCan, p, h.front_dir, 0.32, 1.05, pi, s.pick(1000) as u32));
                 h.prop.things.push(id);
@@ -607,7 +613,12 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
         let bays: Vec<(Vec2, Vec2)> = crate::parking::stalls(map).into_iter().map(|s| (s.at, s.heading)).filter(|(p, _)| ground.drivable(*p) && !street_taken.iter().any(|t| dist(*t, *p) < 2.0)).collect();
         let blocked = |p: Vec2, u: Vec2| crate::parking::rectangle(p, u, 4.5, 1.8).iter().any(|q| ground_map.buildings.iter().any(|b| sim::map::point_in_polygon(*q, &b.footprint)));
         let mut bay_taken = vec![false; bays.len()];
-        let kerbs = crate::parking::kerb(map, &mut |_| true);
+        let kerb_spots: Vec<(Vec2, Vec2, Option<u32>)> = crate::parking::kerb(map, &mut |_| true).into_iter().map(|k| (k.at, k.heading, None)).chain(
+            map.yard_objects.iter().enumerate().filter(|(yi, y)| y.kind == YardKind::Car && y.source == Source::Generated && !extras.iter().any(|e| e.photo_cars.contains(&(*yi as u32)))).filter_map(|(yi, y)| {
+                let c = centroid(&y.outline);
+                (ground.drivable(c) && ground.at(c) & drivable::ROAD != 0).then(|| (c, long_axis(&y.outline), Some(yi as u32)))
+            })
+        ).collect();
         let mut no_car = 0usize;
         for (k, (hi, _, mk)) in makeups.iter().enumerate() {
             if mk.cars == 0 {
@@ -677,17 +688,27 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                     used.push(x.0);
                     Some(x)
                 } else {
-                    let Some((q, _, _)) = graph.snap_road(h.prop.kerb) else { break };
-                    let mut near: Vec<&crate::parking::Stall> = kerbs.iter().filter(|k| dist(k.at, q) < KERB_REACH_M).collect();
-                    near.sort_by(|x, y| dist(x.at, q).total_cmp(&dist(y.at, q)));
+                    let mut cands: Vec<(f32, Option<usize>, Vec2, Vec2, Option<u32>)> = Vec::new();
+                    if let Some((q, _, _)) = graph.snap_road(h.prop.kerb) {
+                        for &(p, u, yi) in kerb_spots.iter().filter(|(p, _, yi)| dist(*p, q) < KERB_REACH_M && yi.is_none_or(|id| !cars_gone.contains(&id))) {
+                            cands.push((dist(p, h.prop.front_door), None, p, u, yi));
+                        }
+                    }
+                    for (i, &(p, heading)) in bays.iter().enumerate().filter(|(i, b)| !bay_taken[*i] && dist(b.0, h.prop.front_door) < 120.0 && !blocked(b.0, b.1)) {
+                        cands.push((dist(p, h.prop.front_door), Some(i), p, heading, None));
+                    }
+                    cands.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
                     let mut spot = None;
-                    for (p, u) in near.into_iter().take(16).map(|k| (k.at, k.heading)) {
-                        if street_taken.iter().any(|t| dist(*t, p) < 5.6) || !ground.drivable(p) || ground.at(p) & drivable::ROAD == 0 { continue }
-                        let left = homes::nearest_road(map, p).is_some_and(|r| (r.0.x - p.x) * -u.y + (r.0.y - p.y) * u.x < 0.0);
-                        let heading = if left == graph.left { u } else { Vec2::new(-u.x, -u.y) };
-                        let parking = Parking::Street { pos: p, heading };
-                        let ahead = add(p, heading, 6.0);
-                        let Some((q2, a2, b2)) = graph.snap_road(ahead) else { continue };
+                    for (_, bi, p, u, yi) in cands.into_iter().take(36) {
+                        let (parking, snap_at) = if bi.is_some() {
+                            (Parking::Driveway { pos: p, heading: u }, p)
+                        } else {
+                            if street_taken.iter().any(|t| dist(*t, p) < 5.6 && (yi.is_none() || dist(*t, p) > 0.2)) || !ground.drivable(p) || ground.at(p) & drivable::ROAD == 0 { continue }
+                            let left = homes::nearest_road(map, p).is_some_and(|r| (r.0.x - p.x) * -u.y + (r.0.y - p.y) * u.x < 0.0);
+                            let heading = if left == graph.left { u } else { Vec2::new(-u.x, -u.y) };
+                            (Parking::Street { pos: p, heading }, add(p, heading, 6.0))
+                        };
+                        let Some((q2, a2, b2)) = graph.snap_road(snap_at) else { continue };
                         let Some(centre) = graph.to_exit(q2, a2, b2) else { continue };
                         let road_out = graph.lane(&centre);
                         let road_in = roads::reversed(graph, &centre);
@@ -699,36 +720,13 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                         let mut back: Vec<Vec2> = vec![join_in];
                         back.extend(in_local.iter().map(|r| r.p));
                         if clean(&whole) && clean(&back) {
-                            spot = Some((parking, out_local, in_local, road_out, road_in));
+                            if let Some(i) = bi { bay_taken[i] = true; }
+                            spot = Some((parking, out_local, in_local, road_out, road_in, yi));
                             break;
                         }
                     }
-                    let spot = spot.or_else(|| {
-                        let mut near: Vec<(f32, usize)> = bays.iter().enumerate().filter(|(i, b)| !bay_taken[*i] && dist(b.0, h.prop.front_door) < 120.0 && !blocked(b.0, b.1)).map(|(i, b)| (dist(b.0, h.prop.front_door), i)).collect();
-                        near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-                        for (_, i) in near.into_iter().take(12) {
-                            let (p, heading) = bays[i];
-                            let Some((q2, a2, b2)) = graph.snap_road(p) else { continue };
-                            let Some(centre) = graph.to_exit(q2, a2, b2) else { continue };
-                            let road_out = graph.lane(&centre);
-                            let road_in = roads::reversed(graph, &centre);
-                            let join_out = road_out[0].p;
-                            let join_in = road_in.last().map_or(join_out, |r| r.p);
-                            let parking = Parking::Driveway { pos: p, heading };
-                            let (out_local, in_local) = week::local_routes(&parking, join_out, join_in, None, &[]);
-                            let mut whole: Vec<Vec2> = vec![p];
-                            whole.extend(out_local.iter().map(|r| r.p));
-                            let mut back: Vec<Vec2> = vec![join_in];
-                            back.extend(in_local.iter().map(|r| r.p));
-                            if clean(&whole) && clean(&back) {
-                                bay_taken[i] = true;
-                                return Some((parking, out_local, in_local, road_out, road_in));
-                            }
-                        }
-                        None
-                    });
-                    let Some((parking, out_local, in_local, road_out, road_in)) = spot else { break };
-                    Some((usize::MAX, parking, None, out_local, in_local, road_out, road_in, None))
+                    let Some((parking, out_local, in_local, road_out, road_in, yi)) = spot else { break };
+                    Some((usize::MAX, parking, None, out_local, in_local, road_out, road_in, yi))
                 };
                 let Some((_, parking, gfront, out_local, in_local, road_out, road_in, photo)) = found else { break };
                 if let Parking::Street { pos, .. } = parking {
@@ -862,8 +860,9 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
         mk.members.iter().enumerate().map(|(mi, m)| {
             let car_plan = drivers.iter().position(|&d| d == mi).and_then(|pos| hh_cars[k].get(pos)).and_then(|&c| car_plans.iter().find(|p| p.car == c));
             let is_gardener = ex.chair.is_some() && *flat == 0 && m.role == Role::Retiree && mk.members[..mi].iter().all(|b| b.role != Role::Retiree);
+            let quiet_stage = o.stage == Stage::GardenSit && ex.chair.is_some() && !is_gardener;
             let force_sit = (is_gardener && o.stage == Stage::GardenSit).then(|| (start_abs.saturating_sub(120), start_abs + 3 * 3600));
-            let duties = Duties { school_run: runner == Some(mi), dog_walks: walks[mi].clone(), bins: tidiest == Some(mi) && h.kind != HomeKind::Flat };
+            let duties = Duties { school_run: runner == Some(mi), dog_walks: walks[mi].clone(), bins: !quiet_stage && tidiest == Some(mi) && h.kind != HomeKind::Flat };
             let cx = Ctx {
                 grid: &grid,
                 paths: &paths,
@@ -871,10 +870,10 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                 home_index: *hi as u32,
                 car: car_plan,
                 chair: if is_gardener { ex.chair } else { None },
-                tend: ex.tend.clone(),
-                front_pots: ex.front_pots.clone(),
-                bins: ex.bins.clone(),
-                play: ex.play.clone(),
+                tend: if quiet_stage { Vec::new() } else { ex.tend.clone() },
+                front_pots: if quiet_stage { Vec::new() } else { ex.front_pots.clone() },
+                bins: if quiet_stage { Vec::new() } else { ex.bins.clone() },
+                play: if quiet_stage { Vec::new() } else { ex.play.clone() },
                 season: cal.season,
                 daylight: daylight.clone(),
                 weekday: cal.weekday,

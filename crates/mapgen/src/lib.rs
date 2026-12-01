@@ -144,6 +144,7 @@ pub fn gamify_area(a: &area::Area, seed: u64) -> Result<MapData, Error> {
     boundaries::prune_stubs(&mut map);
     placing::trees(&mut map, a);
     placing::settle(&mut map);
+    access::open_remaining(&mut map);
     progress::at(Phase::Rooms, 0.0);
     furnishing::furnish(&mut map, seed, surveyed_lots(a));
     map.spawn = open_ground_spawn(&map);

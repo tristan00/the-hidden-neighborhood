@@ -738,7 +738,7 @@ pub fn building(l: &mut Layers, pools: &mut Geo, glazed: &mut BTreeSet<(usize, u
     }
     let (wall_c, roof_c, sloped) = building_paint(bd, idx, map);
     let home = home(bd);
-    let outbuilding = matches!(bd.kind, BuildingKind::Shed | BuildingKind::Garage);
+    let outbuilding = bd.kind == BuildingKind::Garage || bd.kind == BuildingKind::Shed && bd.height < 4.0;
     let h = bd.height;
     let (wall_s, bond) = vernacular::wall(bd.wall, map);
     let wall: Skin = if bd.kind == BuildingKind::Shed && bd.wall == WallKind::Wood { (shade(wall_c, 0.95), S::Boards, 0.4) } else { (wall_c, wall_s, bond) };
@@ -937,7 +937,7 @@ pub fn building(l: &mut Layers, pools: &mut Geo, glazed: &mut BTreeSet<(usize, u
         }
         let street = map.roads.iter().chain(&map.alleys).chain(&map.paths).any(|w| w.width > 2.5 && dist_to_way(e.at(e.len * 0.5, 9.0), w) < w.width * 0.5 + 4.0);
         if is_door || street {
-            extras(l, pools, &Extra { bd, map, e: &e, front: face, look: Look { fa: &fa, wall: top_skin, trim, cased, shutter, seed }, roof: (roof_c, vernacular::pitched_roof(bd, map), 0.0), cols });
+            extras(l, pools, &Extra { bd, idx, h, map, e: &e, front: face, look: Look { fa: &fa, wall: top_skin, trim, cased, shutter, seed }, roof: (roof_c, vernacular::pitched_roof(bd, map), 0.0), cols });
         }
     }
     let g = &mut l.solid;
@@ -1038,6 +1038,8 @@ fn outbuilding_front(l: &mut Layers, bd: &Building, e: &Edge, trim: Color, wall:
 
 struct Extra<'a> {
     bd: &'a Building,
+    idx: usize,
+    h: f32,
     map: &'a MapData,
     e: &'a Edge,
     look: Look<'a>,
@@ -1068,12 +1070,17 @@ fn extras(l: &mut Layers, pools: &mut Geo, f: &Extra) {
                 continue;
             }
             let y = row as f32 * fa.storey_h;
+            if y + 1.2 > f.h {
+                continue;
+            }
             for c in 0..f.cols {
                 if !iron && (c + (f.look.seed & 1) as i32) % 2 == 1 {
                     continue;
                 }
                 let (d, wide, deep) = (col(c), (fa.win_w + if iron { 0.5 } else { 1.0 }).min(e.len / f.cols as f32), if iron { 0.45 } else { 1.2 });
-                if !iron && !clear(d, deep + 0.2) {
+                let (a, b) = (e.at(d - wide * 0.5, 0.0), e.at(d + wide * 0.5, 0.0));
+                let hit = f.map.buildings.iter().enumerate().any(|(bi, o)| bi != f.idx && o.base_m + o.height > f.bd.base_m + y && point_in_polygon(e.at(d, 0.3), &o.footprint));
+                if hit || d - wide * 0.5 < 0.15 || d + wide * 0.5 > e.len - 0.15 || wall_top(f.bd, a, b) < y + 1.2 || !clear(d, deep + 0.2) {
                     continue;
                 }
                 k.paint(tone(&look::CONCRETE, 1.1), S::Concrete, 0.0);
