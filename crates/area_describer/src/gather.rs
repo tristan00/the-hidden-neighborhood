@@ -1,6 +1,8 @@
 
 use crate::{aerial, atp, brands, build, fetch, lidar, net, ortho, overture, parcels, Sources};
+use std::collections::VecDeque;
 use std::path::Path;
+use std::sync::{mpsc, Mutex};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -92,24 +94,50 @@ impl Gathered {
         eprintln!("area_describer: {} {source}: {}{detail}", kind.name(), if ok { "" } else { "none, " });
         self.notes.push(Note { kind, source: source.to_string(), ok, detail });
     }
+    fn merge(&mut self, other: Gathered) {
+        if !other.overpass.is_empty() { self.overpass = other.overpass; }
+        if other.parcels.is_some() { self.parcels = other.parcels; }
+        if other.aerial.is_some() { self.aerial = other.aerial; }
+        if other.fine.is_some() { self.fine = other.fine; }
+        if other.lidar.is_some() { self.lidar = other.lidar; }
+        if let Some(p) = other.places { self.places.get_or_insert_with(Vec::new).extend(p); }
+        if let Some(b) = other.buildings { self.buildings.get_or_insert_with(Vec::new).extend(b); }
+        self.layers.extend(other.layers);
+        if other.cover.is_some() { self.cover = other.cover; }
+        if other.canopy.is_some() { self.canopy = other.canopy; }
+        if other.fr_buildings.is_some() { self.fr_buildings = other.fr_buildings; }
+        if other.ch.is_some() { self.ch = other.ch; }
+        if other.de.is_some() { self.de = other.de; }
+        if other.lod2.is_some() { self.lod2 = other.lod2; }
+        if other.british_buildings.is_some() { self.british_buildings = other.british_buildings; }
+        self.notes.extend(other.notes);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Chain {
+    Parcels,
+    Aerial,
+    Fine,
+    Elevation,
 }
 
 struct Source<'a> {
     kind: Kind,
     name: &'static str,
-    needed: fn(&Gathered) -> bool,
-    run: Box<dyn FnOnce(&mut Gathered) -> Result<String, String> + 'a>,
+    chain: Option<Chain>,
+    run: Box<dyn FnOnce(&mut Gathered) -> Result<String, String> + Send + 'a>,
 }
 
 struct Plan<'a>(Vec<Source<'a>>);
 
 impl<'a> Plan<'a> {
-    fn add(&mut self, kind: Kind, name: &'static str, run: impl FnOnce(&mut Gathered) -> Result<String, String> + 'a) {
-        self.add_if(|_| true, kind, name, run);
+    fn add(&mut self, kind: Kind, name: &'static str, run: impl FnOnce(&mut Gathered) -> Result<String, String> + Send + 'a) {
+        self.0.push(Source { kind, name, chain: None, run: Box::new(run) });
     }
 
-    fn add_if(&mut self, needed: fn(&Gathered) -> bool, kind: Kind, name: &'static str, run: impl FnOnce(&mut Gathered) -> Result<String, String> + 'a) {
-        self.0.push(Source { kind, name, needed, run: Box::new(run) });
+    fn add_chain(&mut self, chain: Chain, kind: Kind, name: &'static str, run: impl FnOnce(&mut Gathered) -> Result<String, String> + Send + 'a) {
+        self.0.push(Source { kind, name, chain: Some(chain), run: Box::new(run) });
     }
 }
 
@@ -167,7 +195,7 @@ fn plan<'a>(lat: f64, lon: f64, proj: &'a build::Projection, cache: &'a Path) ->
         });
     }
     for p in parcels::providers_for(lat, lon).into_iter().chain(crate::catalogue::covering(lat, lon).map(|r| &r.provider)) {
-        plan.add_if(|g| g.parcels.is_none(), Kind::Lots, p.title, move |g| {
+        plan.add_chain(Chain::Parcels, Kind::Lots, p.title, move |g| {
             let v = parcels::parse(p, &parcels::fetch_cached(p, sq, cache)?);
             if v.is_empty() {
                 return Err("no parcels in the square".into());
@@ -178,7 +206,7 @@ fn plan<'a>(lat: f64, lon: f64, proj: &'a build::Projection, cache: &'a Path) ->
         });
     }
     if crate::ea_lidar::covers(lat, lon) {
-        plan.add_if(|g| g.parcels.is_none(), Kind::Lots, "HMLR INSPIRE freehold index", move |g| {
+        plan.add_chain(Chain::Parcels, Kind::Lots, "HMLR INSPIRE freehold index", move |g| {
             let v = g.parcels.insert(crate::hmlr::fetch(proj, cache)?);
             Ok(format!("{} indicative polygons, not surveyed physical boundaries", v.len()))
         });
@@ -200,10 +228,6 @@ fn plan<'a>(lat: f64, lon: f64, proj: &'a build::Projection, cache: &'a Path) ->
             let r = crate::de::fetch_registers(st, proj, cache)?;
             if r.buildings.is_empty() && r.parcels.is_empty() {
                 return Err("no cadastre features in the square".into());
-            }
-            if g.parcels.is_none() && !r.parcels.is_empty() {
-                g.note(Kind::Lots, "ALKIS vereinfacht", Ok(format!("{} parcels", r.parcels.len())));
-                g.parcels = Some(crate::de::parcels(&r));
             }
             let r = g.de.insert(r);
             Ok(format!("{} parcels, {} buildings, {} land-use pieces", r.parcels.len(), r.buildings.len(), r.land_use.len()))
@@ -252,15 +276,15 @@ fn plan<'a>(lat: f64, lon: f64, proj: &'a build::Projection, cache: &'a Path) ->
         });
     }
     if in_us {
-        plan.add(Kind::Imagery, "NAIP", move |g| Ok(photo_detail(g.aerial.insert(aerial::fetch_cached(sq, size, cache)?))));
+        plan.add_chain(Chain::Aerial, Kind::Imagery, "NAIP", move |g| Ok(photo_detail(g.aerial.insert(aerial::fetch_cached(sq, size, cache)?))));
     }
     if crate::ea_lidar::covers(lat, lon) {
-        plan.add_if(|g| g.aerial.is_none(), Kind::Imagery, "Environment Agency Vertical Aerial Photography", move |g| {
+        plan.add_chain(Chain::Aerial, Kind::Imagery, "Environment Agency Vertical Aerial Photography", move |g| {
             Ok(format!("{}, RGB only", photo_detail(g.aerial.insert(crate::ea_aerial::fetch_cached(sq, proj, cache)?))))
         });
     }
     for p in crate::imagery::providers_for(lat, lon) {
-        plan.add_if(|g| g.aerial.is_none(), Kind::Imagery, p.name, move |g| {
+        plan.add_chain(Chain::Aerial, Kind::Imagery, p.name, move |g| {
             let mut a = crate::imagery::fetch(p, sq, size, cache)?;
             let dated = match crate::de::state_at(lat, lon) {
                 _ if p.name.starts_with("SWISSIMAGE") => Some(crate::swiss::photo_year(lat, lon, cache)),
@@ -276,17 +300,16 @@ fn plan<'a>(lat: f64, lon: f64, proj: &'a build::Projection, cache: &'a Path) ->
         });
     }
     if ortho::covers(lat, lon) {
-        plan.add(Kind::Imagery, "MassGIS 15 cm", move |g| Ok(photo_detail(g.fine.insert(ortho::fetch_cached(sq, size, cache)?))));
+        plan.add_chain(Chain::Fine, Kind::Imagery, "MassGIS 15 cm", move |g| Ok(photo_detail(g.fine.insert(ortho::fetch_cached(sq, size, cache)?))));
     }
     for p in crate::imagery::sharp_for(lat, lon) {
-        plan.add_if(|g| g.fine.is_none(), Kind::Imagery, p.name, move |g| {
+        plan.add_chain(Chain::Fine, Kind::Imagery, p.name, move |g| {
             let mut a = crate::imagery::fetch(p, sq, size, cache)?;
-            if let Some(n) = g.aerial.as_ref().filter(|n| !a.has_nir() && n.has_nir()) { a.nir = crate::imagery::resample(&n.nir, n.w, n.h, 1, a.w); }
             a.items = p.attribution.into();
             Ok(photo_detail(g.fine.insert(a)))
         });
     }
-    type Cloud<'a> = Box<dyn FnOnce() -> Result<lidar::Cloud, String> + 'a>;
+    type Cloud<'a> = Box<dyn FnOnce() -> Result<lidar::Cloud, String> + Send + 'a>;
     let cloud: Option<(&str, Cloud<'a>)> = if in_us {
         Some(("USGS 3DEP LiDAR", Box::new(move || lidar::fetch_cached(sq, proj, cache))))
     } else if crate::ign_lidar::covers(lat, lon) {
@@ -305,7 +328,7 @@ fn plan<'a>(lat: f64, lon: f64, proj: &'a build::Projection, cache: &'a Path) ->
         None
     };
     if let Some((name, fetch)) = cloud {
-        plan.add(Kind::Elevation, name, move |g| {
+        plan.add_chain(Chain::Elevation, Kind::Elevation, name, move |g| {
             let c = g.lidar.insert(fetch()?);
             Ok(format!("{} ({}), {} points kept of {}", c.work_unit, c.year, c.points.len(), c.raw_points))
         });
@@ -317,10 +340,10 @@ fn plan<'a>(lat: f64, lon: f64, proj: &'a build::Projection, cache: &'a Path) ->
         ("Welsh Government LiDAR 1 m", crate::regional::in_wales, crate::regional::wales),
     ];
     for (name, _, fetch) in surfaces.into_iter().filter(|s| s.1(lat, lon)) {
-        plan.add_if(|g| g.lidar.is_none(), Kind::Elevation, name, move |g| Ok(format!("{} samples", g.lidar.insert(fetch(proj, cache)?).points.len())));
+        plan.add_chain(Chain::Elevation, Kind::Elevation, name, move |g| Ok(format!("{} samples", g.lidar.insert(fetch(proj, cache)?).points.len())));
     }
     for p in crate::elevation::providers_for(lat, lon) {
-        plan.add_if(|g| g.lidar.is_none(), Kind::Elevation, p.name, move |g| {
+        plan.add_chain(Chain::Elevation, Kind::Elevation, p.name, move |g| {
             let c = g.lidar.insert(crate::elevation::fetch_cloud(p, proj, cache)?);
             Ok(format!("surface + terrain rasters ({} m cells, {}), {} points", p.cell_m, p.year, c.points.len()))
         });
@@ -356,14 +379,86 @@ pub fn gather(lat: f64, lon: f64, size: f64, cache_dir: &Path, report: &mut Repo
     for name in plan.iter().map(|s| s.name).chain(crate::ENRICHMENTS.map(|e| e.0)) {
         report(name, Status::Waiting);
     }
-    let mut g = Gathered::default();
-    for Source { kind, name, needed, run } in plan {
-        if needed(&g) {
-            let result = step(report, name, || run(&mut g));
-            g.note(kind, name, result);
-        } else {
-            report(name, Status::Skipped);
+    let mut g = run_plan(plan, report);
+    if g.parcels.is_none() {
+        if let Some(r) = g.de.as_ref().filter(|r| !r.parcels.is_empty()) {
+            let n = r.parcels.len();
+            g.parcels = Some(crate::de::parcels(r));
+            g.note(Kind::Lots, "ALKIS vereinfacht", Ok(format!("{n} parcels")));
         }
+    }
+    if let (Some(a), Some(f)) = (&g.aerial, &mut g.fine) {
+        if !f.has_nir() && a.has_nir() {
+            f.nir = crate::imagery::resample(&a.nir, a.w, a.h, 1, f.w);
+        }
+    }
+    g
+}
+
+fn run_plan(plan: Vec<Source<'_>>, report: &mut Report) -> Gathered {
+    let total = plan.len();
+    let mut units: Vec<Vec<(usize, Source)>> = Vec::new();
+    let mut chain_slot: [Option<usize>; 4] = [None; 4];
+    for (idx, src) in plan.into_iter().enumerate() {
+        match src.chain {
+            None => units.push(vec![(idx, src)]),
+            Some(c) => {
+                let slot = c as usize;
+                let u = *chain_slot[slot].get_or_insert_with(|| {
+                    units.push(Vec::new());
+                    units.len() - 1
+                });
+                units[u].push((idx, src));
+            }
+        }
+    }
+    enum Event {
+        Status(&'static str, Status),
+        Done(usize, Kind, &'static str, Result<String, String>, Gathered),
+    }
+    let workers = units.len().min(12);
+    let queue = Mutex::new(VecDeque::from(units));
+    let mut done: Vec<Option<(Kind, &'static str, Result<String, String>, Gathered)>> = (0..total).map(|_| None).collect();
+    std::thread::scope(|s| {
+        let (tx, rx) = mpsc::channel::<Event>();
+        for _ in 0..workers {
+            let tx = tx.clone();
+            let queue = &queue;
+            s.spawn(move || loop {
+                let Some(unit) = queue.lock().unwrap().pop_front() else { break };
+                let mut filled = false;
+                for (idx, src) in unit {
+                    if src.chain.is_some() && filled {
+                        let _ = tx.send(Event::Status(src.name, Status::Skipped));
+                        continue;
+                    }
+                    let _ = tx.send(Event::Status(src.name, Status::Loading));
+                    let before = net::requests();
+                    let mut local = Gathered::default();
+                    let result = (src.run)(&mut local);
+                    let status = match &result {
+                        Err(_) => Status::Unavailable,
+                        Ok(_) if net::requests() > before => Status::Loaded,
+                        Ok(_) => Status::Cached,
+                    };
+                    if result.is_ok() { filled = true; }
+                    let _ = tx.send(Event::Status(src.name, status));
+                    let _ = tx.send(Event::Done(idx, src.kind, src.name, result, local));
+                }
+            });
+        }
+        drop(tx);
+        for ev in rx {
+            match ev {
+                Event::Status(name, status) => report(name, status),
+                Event::Done(idx, kind, name, result, local) => done[idx] = Some((kind, name, result, local)),
+            }
+        }
+    });
+    let mut g = Gathered::default();
+    for (kind, name, result, local) in done.into_iter().flatten() {
+        g.merge(local);
+        g.note(kind, name, result);
     }
     g
 }
@@ -413,5 +508,28 @@ mod tests {
             names.dedup();
             assert_eq!(names.len(), all, "{}", p.name);
         }
+    }
+
+    #[test]
+    fn independent_sources_run_in_parallel_while_fallbacks_stay_ordered() {
+        use std::sync::{Arc, Barrier};
+        let barrier = Arc::new(Barrier::new(2));
+        let b1 = barrier.clone();
+        let b2 = barrier.clone();
+        let mut p = Plan(Vec::new());
+        p.add(Kind::Map, "first", move |_| {
+            b1.wait();
+            Ok("one".into())
+        });
+        p.add_chain(Chain::Parcels, Kind::Lots, "lot-a", move |_| {
+            b2.wait();
+            Ok("primary".into())
+        });
+        p.add_chain(Chain::Parcels, Kind::Lots, "lot-b", |_| Ok("fallback".into()));
+        let mut statuses = Vec::new();
+        let g = run_plan(p.0, &mut |name, status| statuses.push((name.to_string(), status)));
+        let names: Vec<&str> = g.notes.iter().map(|n| n.source.as_str()).collect();
+        assert_eq!(names, ["first", "lot-a"]);
+        assert!(statuses.contains(&("lot-b".into(), Status::Skipped)));
     }
 }

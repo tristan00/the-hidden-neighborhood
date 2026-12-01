@@ -1,15 +1,17 @@
 use crate::{build::Projection, found::Found, ign_lidar::Affine, json::{self, Json}, net, overture::Footprint};
 use area::{Ground, GroundKind, StreetSurface, Vec2};
 use proj4rs::{Proj, transform::transform};
-use std::{path::Path, sync::OnceLock};
+use std::{path::Path, sync::{Mutex, OnceLock}};
 
 static CRS: OnceLock<(Proj, Proj)> = OnceLock::new();
+static INIT: Mutex<()> = Mutex::new(());
 
 pub fn covers(lat: f64, lon: f64) -> bool {
     (49.7..=61.0).contains(&lat) && (-8.7..=2.0).contains(&lon)
 }
 
 pub(crate) fn initialize(cache: &Path) -> Result<(), String> {
+    let _guard = INIT.lock().unwrap();
     if CRS.get().is_some() { return Ok(()); }
     let bytes = net::cached(&cache.join("os_openmap/ostn15.gsb"), || {
         let archive = net::get_retry("https://www.ordnancesurvey.co.uk/documents/resources/OSTN15-NTv2.zip", 120, 2)?;

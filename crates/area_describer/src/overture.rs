@@ -3,12 +3,15 @@ use crate::atp::{self, BrandPoint, FetchInfo, Run};
 use crate::json::{self, Json};
 use crate::net;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::{Instant, SystemTime};
 
 pub const CATALOG_URL: &str = "https://stac.overturemaps.org/catalog.json";
 pub const MIN_CONFIDENCE: f64 = 0.5;
+static CATALOG_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn latest_release(cache_dir: &Path) -> Result<String, String> {
+    let _guard = CATALOG_LOCK.lock().unwrap();
     let path = cache_dir.join("overture").join("catalog.json");
     let fresh = std::fs::metadata(&path)
         .and_then(|m| m.modified())
@@ -20,8 +23,7 @@ pub fn latest_release(cache_dir: &Path) -> Result<String, String> {
             Ok(b) => {
                 let text = String::from_utf8(b).map_err(|e| e.to_string())?;
                 let rel = parse_catalog(&text)?;
-                std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-                std::fs::write(&path, &text).map_err(|e| e.to_string())?;
+                net::write_atomic(&path, text.as_bytes())?;
                 return Ok(rel);
             }
             Err(e) if !path.exists() => return Err(e),

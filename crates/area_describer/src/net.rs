@@ -2,15 +2,16 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const USER_AGENT: &str = "urban-life-mapgen/0.1";
 const GAP: Duration = Duration::from_millis(1050);
 
-static LAST: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
-static IN_FLIGHT: Mutex<()> = Mutex::new(());
+static HOSTS: Mutex<BTreeMap<String, Arc<Mutex<Option<Instant>>>>> = Mutex::new(BTreeMap::new());
 static REFUSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     static REQUESTS: Cell<usize> = const { Cell::new(0) };
@@ -25,18 +26,27 @@ fn host(url: &str) -> &str {
     rest.split(['/', '?']).next().unwrap_or(rest)
 }
 
-pub fn turn(url: &str) -> Result<(), String> {
-    let h = host(url).to_string();
-    if REFUSED.lock().unwrap().contains(&h) {
+fn host_lock(h: &str) -> Arc<Mutex<Option<Instant>>> {
+    HOSTS.lock().unwrap().entry(h.to_string()).or_insert_with(|| Arc::new(Mutex::new(None))).clone()
+}
+
+fn pace(last: &mut Option<Instant>, h: &str) -> Result<(), String> {
+    if REFUSED.lock().unwrap().iter().any(|r| r == h) {
         return Err(format!("{h} refused an earlier request of this run"));
     }
     REQUESTS.set(REQUESTS.get() + 1);
-    let mut last = LAST.lock().unwrap();
-    if let Some(wait) = last.get(&h).and_then(|t| GAP.checked_sub(t.elapsed())) {
+    if let Some(wait) = last.and_then(|t| GAP.checked_sub(t.elapsed())) {
         std::thread::sleep(wait);
     }
-    last.insert(h, Instant::now());
+    *last = Some(Instant::now());
     Ok(())
+}
+
+pub fn turn(url: &str) -> Result<(), String> {
+    let h = host(url);
+    let lock = host_lock(h);
+    let mut last = lock.lock().unwrap();
+    pace(&mut last, h)
 }
 
 struct Failure {
@@ -45,8 +55,10 @@ struct Failure {
 }
 
 fn run(args: &[&str], url: &str) -> Result<Vec<u8>, Failure> {
-    let _one = IN_FLIGHT.lock().unwrap();
-    turn(url).map_err(|message| Failure { message, retry: None })?;
+    let h = host(url);
+    let lock = host_lock(h);
+    let mut last = lock.lock().unwrap();
+    pace(&mut last, h).map_err(|message| Failure { message, retry: None })?;
     let out: Output = Command::new("curl")
         .args(["-s", "-f", "-L", "--connect-timeout", "10", "-A", USER_AGENT, "-w", "%{stderr}%{http_code} %header{retry-after}"])
         .args(args)
@@ -55,7 +67,8 @@ fn run(args: &[&str], url: &str) -> Result<Vec<u8>, Failure> {
         .stdin(Stdio::null())
         .output()
         .map_err(|e| Failure { message: format!("cannot run curl: {e}"), retry: None })?;
-    LAST.lock().unwrap().insert(host(url).to_string(), Instant::now());
+    *last = Some(Instant::now());
+    drop(last);
     if out.status.success() {
         return Ok(out.stdout);
     }
@@ -63,7 +76,7 @@ fn run(args: &[&str], url: &str) -> Result<Vec<u8>, Failure> {
     let mut words = note.split_whitespace();
     let code: u16 = words.next().and_then(|w| w.parse().ok()).unwrap_or(0);
     if matches!(code, 406 | 429) {
-        REFUSED.lock().unwrap().push(host(url).to_string());
+        REFUSED.lock().unwrap().push(h.to_string());
     }
     let retry = match code {
         400..=499 => None,
@@ -116,6 +129,22 @@ pub fn enc(s: &str) -> String {
     o
 }
 
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("part.{}.{seq}", std::process::id()));
+    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    if std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        if !path.is_file() {
+            std::fs::write(path, bytes).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 pub fn cached(path: &Path, make: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
     if let Ok(b) = std::fs::read(path) {
         if !b.is_empty() {
@@ -123,9 +152,23 @@ pub fn cached(path: &Path, make: impl FnOnce() -> Result<Vec<u8>, String>) -> Re
         }
     }
     let b = make()?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(path, &b).map_err(|e| e.to_string())?;
+    write_atomic(path, &b)?;
     Ok(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distinct_hosts_do_not_block_each_other() {
+        let t0 = Instant::now();
+        std::thread::scope(|s| {
+            let a = s.spawn(|| turn("https://alpha.example.invalid/a"));
+            let b = s.spawn(|| turn("https://beta.example.invalid/b"));
+            a.join().unwrap().unwrap();
+            b.join().unwrap().unwrap();
+        });
+        assert!(t0.elapsed() < GAP / 2);
+    }
 }
