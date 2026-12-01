@@ -370,7 +370,7 @@ impl Filler<'_> {
             } else {
                 f.g.soften_poly(&poly);
             }
-            f.m.yard_objects.push(YardObject { colour: None, kind, outline: poly.iter().map(|&q| pt(q)).collect(), height_m: kind.default_height_m(), source: Source::Generated });
+            f.m.yard_objects.push(YardObject { colour: None, surface: None, kind, outline: poly.iter().map(|&q| pt(q)).collect(), height_m: kind.default_height_m(), source: Source::Generated });
         };
         if !self.opts.objects && !shown(&[YardKind::Patio, YardKind::Deck]) && pmax - pmin >= 3.0 && self.chance(model.patio) {
             let half = ((pmax - pmin) * 0.5 - 0.3).min(2.8);
@@ -559,7 +559,7 @@ pub fn fill_with(m: &mut MapData, seed: u64, opts: &FillOptions, sites: &[crate:
     for (i, b) in m.buildings.iter().enumerate() {
         g.stamp_poly(&b.footprint.iter().map(|&v| fp(v)).collect::<Vec<_>>(), i as u32 + 1);
     }
-    for a in m.areas.iter().filter(|a| a.kind == AreaKind::Water) {
+    for a in m.areas.iter().filter(|a| matches!(a.kind, AreaKind::Water | AreaKind::Wetland)) {
         g.stamp_poly(&a.polygon.iter().map(|&v| fp(v)).collect::<Vec<_>>(), BLOCK);
     }
     for a in m.areas.iter().filter(|a| a.kind == AreaKind::Yard || a.kind.green()) {

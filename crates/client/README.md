@@ -16,8 +16,7 @@ urban_life --load SAVE_NAME [--api PORT]
   the map once and reports each `sim::progress` phase through `boot.rs`. A failed start says what to try, offers
   another go, and leaves the details in `<data_dir>/logs`.
 * `--api PORT` serves the mechanics API on `127.0.0.1:PORT` from inside the window. Requests act on the game you
-  are looking at, alongside the keyboard. `python tools/scenarios.py --attach --port PORT` runs the scenario suite
-  against it.
+  are looking at, alongside the keyboard.
 
 ## Playing
 

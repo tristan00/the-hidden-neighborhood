@@ -356,9 +356,9 @@ pub fn materials(m: &mut MapData, wall_known: &[bool], roof_known: &[bool]) {
             let own = home(b) || (grouped && !matches!(b.kind, BuildingKind::Greenhouse));
             if !wall_known[i] {
                 b.wall = if own { wall } else { framed(b, self::wall(b.kind, s, year, r)) };
-                if matches!(b.wall, WallKind::Brick | WallKind::Stone) && b.wall_colour.is_none() && grouped {
-                    b.wall_colour = colour.filter(|_| b.wall == wall);
-                }
+            }
+            if matches!(b.wall, WallKind::Brick | WallKind::Stone) && b.wall_colour.is_none() && grouped {
+                b.wall_colour = colour.filter(|_| b.wall == wall);
             }
             if b.year.is_none() && year > 0 && grouped {
                 b.year = Some(year);

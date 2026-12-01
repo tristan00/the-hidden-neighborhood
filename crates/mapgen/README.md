@@ -336,8 +336,8 @@ the front wall, inward from it). Interiors only add `MapData::interiors`.
   reached from the front door (97 %), front doors into a hall or living room (90 %), no bathroom off a kitchen or
   bedroom through another (one house in ten), room proportions (90 %), fittings (90 %), nothing standing in a
   door. All seven real areas the audit is run on pass every check. A further line compares median room sizes,
-  en-suite bathrooms and bedrooms entered only through a bedroom with ResPlan's 432 house plans (CC BY 4.0;
-  single-floor South Asian villas with no halls, dining or utility rooms labelled, so only the rule that a
+  en-suite bathrooms and bedrooms entered only through a bedroom with ResPlan's 432 house plans
+  (single-floor South Asian villas with no halls, dining or utility rooms labelled, so only the rule that a
   bedroom is not a passage to another is enforced; the sizes and the 57 % of bathrooms en suite are reported,
   not matched).
 - **Stashes:** pantry, fridge, fruit, kitchen bin, pet bowl (35 % of kitchens), feed sacks, shop and restaurant stock.

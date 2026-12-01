@@ -3,7 +3,7 @@ use sim::core::hash::{Hasher, StateHash};
 use crate::core::{Event, EventKind, SimError};
 use sim::humans::defence::Place;
 use sim::humans::{HumansState, Presence};
-use sim::map::{AreaKind, BuildingKind, MapData, PropKind, Vec2};
+use sim::map::{AreaKind, BuildingKind, MapData, PropKind, Vec2, YardKind};
 use sim::species::Shelter;
 use crate::survival::Rules;
 use crate::world::Shared;
@@ -29,6 +29,7 @@ pub enum SiteKind {
     Building,
     Prop,
     Area,
+    Yard,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,9 +196,9 @@ fn edge_distance(p: Vec2, poly: &[Vec2]) -> f32 {
 
 pub fn candidates_building(kind: BuildingKind) -> &'static [Shelter] {
     match kind {
-        BuildingKind::Shed => &[Shelter::UnderShed],
+        BuildingKind::Shed | BuildingKind::Greenhouse => &[Shelter::UnderShed],
         BuildingKind::Garage => &[Shelter::Garage, Shelter::Vehicle],
-        BuildingKind::House => &[Shelter::UnderDeck, Shelter::Attic, Shelter::RoofVoid, Shelter::Chimney],
+        BuildingKind::House | BuildingKind::Terrace => &[Shelter::UnderDeck, Shelter::Attic, Shelter::RoofVoid, Shelter::Chimney],
         _ => &[],
     }
 }
@@ -205,13 +206,25 @@ pub fn candidates_prop(kind: PropKind) -> &'static [Shelter] {
     match kind {
         PropKind::Drain => &[Shelter::Drain, Shelter::Culvert],
         PropKind::Tree => &[Shelter::HollowTree, Shelter::Drey, Shelter::Treetop],
+        PropKind::Compost => &[Shelter::Compost],
+        PropKind::Deck => &[Shelter::UnderDeck],
+        PropKind::Hedge => &[Shelter::Hedge],
+        _ => &[],
+    }
+}
+pub fn candidates_yard(kind: YardKind) -> &'static [Shelter] {
+    match kind {
+        YardKind::Deck | YardKind::Porch => &[Shelter::UnderDeck],
+        YardKind::Woodpile | YardKind::Greenhouse => &[Shelter::UnderShed, Shelter::Burrow],
+        YardKind::Shrub => &[Shelter::Hedge],
+        YardKind::Car => &[Shelter::Vehicle],
         _ => &[],
     }
 }
 pub fn candidates_area(kind: AreaKind) -> &'static [Shelter] {
     match kind {
         AreaKind::Yard => &[Shelter::Hedge, Shelter::Compost],
-        AreaKind::Park | AreaKind::Field | AreaKind::Wood => &[Shelter::Burrow, Shelter::Hedge],
+        AreaKind::Park | AreaKind::Field | AreaKind::Wood | AreaKind::Wetland => &[Shelter::Burrow, Shelter::Hedge],
         AreaKind::Planting => &[Shelter::Hedge],
         _ => &[],
     }
@@ -231,6 +244,15 @@ pub fn site_at(map: &MapData, pos: Vec2, rules: &Rules) -> Option<Site> {
         if let Some(s) = pick(candidates_prop(p.kind)) {
             if dist(p.pos, pos) <= reach + 0.5 {
                 return Some(Site { key: SiteKey { kind: SiteKind::Prop, index: i as u32 }, shelter: s });
+            }
+        }
+    }
+    for (i, y) in map.yard_objects.iter().enumerate() {
+        if !y.outline.is_empty() {
+            if let Some(s) = pick(candidates_yard(y.kind)) {
+                if edge_distance(pos, &y.outline) <= reach {
+                    return Some(Site { key: SiteKey { kind: SiteKind::Yard, index: i as u32 }, shelter: s });
+                }
             }
         }
     }
@@ -301,6 +323,10 @@ impl DensState {
             SiteKind::Area => {
                 let a = map.areas.get(idx).ok_or_else(|| missing("area"))?;
                 (centroid(&a.polygon), edge_point(mouth, &a.polygon), candidates_area(a.kind))
+            }
+            SiteKind::Yard => {
+                let y = map.yard_objects.get(idx).ok_or_else(|| missing("yard object"))?;
+                (centroid(&y.outline), edge_point(mouth, &y.outline), candidates_yard(y.kind))
             }
         };
         if !cands.contains(&site.shelter) {

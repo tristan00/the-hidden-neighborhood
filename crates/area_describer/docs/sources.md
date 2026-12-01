@@ -31,12 +31,12 @@ never owner names.
   Overture.
 - **Meta / WRI 1 m canopy height** [live]:
   `https://dataforgood-fb-data.s3.amazonaws.com/forests/v1/alsgedi_global_v6_float/chm/<quadkey>.tif`, about 20 MB
-  per zoom-9 tile, keyless, CC BY 4.0; tile index at `.../alsgedi_global_v6_float/tiles.geojson`. Canopy presence and
+  per zoom-9 tile, keyless; tile index at `.../alsgedi_global_v6_float/tiles.geojson`. Canopy presence and
   height at 1 m from 2018–2020 Maxar imagery; underestimates tall trees. Needs a reader that fetches only the part
   over a square.
 - **JRC Digital Building Stock Model R2025** (EU-27, not CH, NO or UK) [live]:
   `https://jeodpp.jrc.ec.europa.eu/ftp/public/JRC-OpenData/DBSM/DBSM_Europe_R2025/per-country/dbsm-<country>-R2025.gpkg`,
-  ODbL. Per building: `height`, `epoch`, `use`, `floor_area_m2`, `area`, source flags. Epoch and use are partly
+  Per building: `height`, `epoch`, `use`, `floor_area_m2`, `area`, source flags. Epoch and use are partly
   modelled. Sizes: IE 1.8 GB, PT 3.2, DK 3.2, SE 3.5, AT 3.9, ES 10.9, FI 11.9, IT 25, DE 43 GB. HTTP range requests
   work, so a GeoPackage R-tree lookup can read one spot. Code lists in report JRC142133.
 - **Sentinel-2 L2A** [live] (Planetary Computer STAC `sentinel-2-l2a` plus its crop service, keyless; also
@@ -45,15 +45,14 @@ never owner names.
   scenes, shows an in-ground pool of about 35 m2 or more and the year it appeared. Fresno, 2021-2026, 300 scenes: a
   37 m2 pool at +0.12 to +0.14 from 2022, none in 2021. A 19 m2 above-ground pool never showed, even while present.
 - **Satellogic EarthView** [live] (`https://satellogic-earthview.s3.us-west-2.amazonaws.com/stac/catalog.json`,
-  keyless, CC BY 4.0): 1 m RGB and near-infrared, July-December 2022 only, scattered regions on five continents.
+  keyless): 1 m RGB and near-infrared, July-December 2022 only, scattered regions on five continents.
 - **Street-level imagery**: Mapillary (KEY: free client token; Fresno County publishes its own captures there),
   KartaView (KEY), Panoramax (`https://api.panoramax.xyz/api/search?bbox=...`, keyless [live]; no photos in the
-  Fresno or Livermore squares in November 2026). Shows front walls, fences, storeys and street furniture. Google
-  Street View is not licensed for this.
+  Fresno or Livermore squares in November 2026). Shows front walls, fences, storeys and street furniture.
 - **ESA WorldCover 10 m** (tree, built, grass classes; AWS and Planetary Computer, keyless) and **GHSL** built-up
   surface and height (10–100 m): coarse covariates.
 - **GlobalBuildingAtlas** (TUM, Dec 2025, mediaTUM 1782307): 2.7 billion LoD1 buildings, heights from PlanetScope at
-  3 m. Licence not confirmed.
+  3 m.
 - **EUBUCCO v0.1**: European building stock; superseded by DBSM, which embeds it.
 - **Eurostat GEOSTAT 2021 grid**: 1 km population only.
 - **Open-Meteo climate API** (`https://climate-api.open-meteo.com/v1/climate`, keyless): 1991–2020 daily normals
@@ -73,8 +72,8 @@ never owner names.
   S steel, C concrete, H manufactured), `found_type`, `found_ht`, `num_story`, `bldheight`, `occtype` (Hazus:
   `RES1-<n>S<NB|WB>` single family by storeys and basement, `RES2` manufactured, `RES3A` duplex, `RES3B` 3–4 units,
   ...), `resunits`, `sqft`, `ftprntsqft`, `med_yr_blt`, `usastrucid`, `cbfips`, `source`. Caveats: `med_yr_blt` is
-  the census-block median; `source=H` records are modelled; points must be joined to footprints. Check terms before
-  redistributing raw records. `source=P` points carry the parcel record per unit: in Livermore's Chateau Common a
+  the census-block median; `source=H` records are modelled; points must be joined to footprints.
+  `source=P` points carry the parcel record per unit: in Livermore's Chateau Common a
   row's 906 sqft end units are 1 storey and its 1,305 and 1,385 sqft middle units 2, as listings and the LiDAR say.
 - **FEMA / ORNL USA Structures**
   (`https://services2.arcgis.com/FiaPA4ga0iQKduv3/arcgis/rest/services/USA_Structures_View/FeatureServer/0`, public
@@ -82,7 +81,7 @@ never owner names.
   queries timed out at 55 s; with an encoded geometry it matched 93 of 94 Austin homes. Per-state GDBs of hundreds
   of MB to GBs.
 - **NREL ResStock housing characteristics** [live]:
-  `https://github.com/NREL/resstock/tree/develop/project_national/housing_characteristics` (160 TSVs, CC BY 4.0).
+  `https://github.com/NREL/resstock/tree/develop/project_national/housing_characteristics` (160 TSVs).
   Distributions by state and vintage: `Geometry Wall Exterior Finish.tsv` (brick light / medium-dark, vinyl, stucco,
   wood, fibre-cement, aluminium, each with colour), `Geometry Wall Type.tsv`, `Roof Material.tsv`, `Geometry Garage.tsv`,
   `Geometry Foundation Type.tsv`, `Geometry Stories.tsv`, `Geometry Building Type RECS.tsv`, `Vintage.tsv`. Per-sample
@@ -120,18 +119,16 @@ No open statewide layer with year built was found for TX, WA, VA, IN or AR (geom
 IL, GA and AZ have county services only; find the county's own service. The Livermore city parcel service no longer
 answers.
 
-Read since: San Francisco parcels (ODC PDDL), Cook County 2020 parcels (public domain), Washington Current Parcels (the
-Geoportal's informational-use terms). Not read, no open licence
-stated: Virginia VGIN parcels and centrelines (VDOT: for the Commonwealth's official business), Fairfax County layers
-(all rights reserved beyond personal use), St. Louis BASEMAP and tree inventory, Chicago's ArcGIS kerbs, Cook assessor
+Read since: San Francisco parcels, Cook County 2020 parcels, Washington Current Parcels. Listed here as not read:
+Virginia VGIN parcels and centrelines, Fairfax County layers, St. Louis BASEMAP and tree inventory, Chicago's ArcGIS kerbs, Cook assessor
 characteristics, King County, Tucson.
 
 **Ground and streets**
-- **NOAA C-CAP high-resolution impervious** (public domain) [live, read]: 1 m, coastal US, by ImageServer export;
+- **NOAA C-CAP high-resolution impervious** [live, read]: 1 m, coastal US, by ImageServer export;
   includes ground under trees. Gives kerb-to-kerb widths, verges and sidewalks, and which yard paving is real. All zero
   inland (Virginia, Tucson, St. Louis).
 - **City layers read** (`layers.rs`): San Francisco kerbs, signs, catch basins, kerb ramps, stops, speed limits, assessor
-  roll and street trees (ODC PDDL); NYC kerbs, sidewalks and trees; Chicago building footprints (city terms of use);
+  roll and street trees; NYC kerbs, sidewalks and trees; Chicago building footprints;
   Fresno lights and hydrants. San Francisco's sidewalk widths are policy minima, not measurements, and are not read;
   nor are its 2013 canopy and kerb-zone rules.
 
@@ -164,7 +161,7 @@ characteristics, King County, Tucson.
 **Other**
 - **USGS NHD** (one ArcGIS query): creeks and channels.
 - **NLCD Tree Canopy Cover and fractional impervious** (30 m; MRLC WMS/WCS at `https://www.mrlc.gov/data-services-page`,
-  CONUS zips, USGS S3; public domain) [docs]: neighbourhood-level canopy and impervious share. Clamp values outside
+  CONUS zips, USGS S3) [docs]: neighbourhood-level canopy and impervious share. Clamp values outside
   0–100.
 - **ACS 5-year** via Census Reporter (`https://api.censusreporter.org/1.0/data/show/latest?table_ids=...&geo_ids=...`,
   keyless) with tract and ZIP from the Census geocoder
@@ -179,17 +176,17 @@ characteristics, King County, Tucson.
     `WetUtilities/WaterMainsStructures` (hydrants), `CommunityDevelopment/YearBuilt`, `Lotlines`, `Buildings`
     [listed; timed out 2026-11-23].
 - **Esri World Imagery Wayback** (dated releases of World Imagery, 0.3 m in most US cities): pick a release whose
-  capture date suits (leaf-off, not a drought year); use for checking, the licence is not open data.
+  capture date suits (leaf-off, not a drought year).
 
 ## Canada
 
 - **City parcels**: Toronto (`gis.toronto.ca/.../cot_geospatial27/MapServer/36`), Mississauga
   (`services6.arcgis.com/hM5ymMLbxIyWTjn2/.../Parcel/FeatureServer/0`), London ON
   (`maps.london.ca/.../OpenData_BaseMaps/MapServer/53`). Ontario province-wide parcels are Teranet (paid). BC
-  ParcelMap BC is an open WFS. Québec's cadastre answers keyless but states no open licence.
+  ParcelMap BC is an open WFS. Québec's cadastre answers keyless.
 - **Québec rôle d'évaluation foncière géoréférencé** [docs]:
   `https://www.donneesquebec.ca/recherche/dataset/roles-d-evaluation-fonciere-du-quebec`, yearly, GPKG / GeoJSON,
-  CC BY 4.0, owners redacted. Per unit: year built (`RL0307A`), storeys, detached / semi / row, dwellings, land use,
+  owners redacted. Per unit: year built (`RL0307A`), storeys, detached / semi / row, dwellings, land use,
   lot area.
 - **Municipal assessments** [unverified 2026 URLs]: Montréal (`annee_construction`, `etage_hors_sol`,
   `nombre_logement`), Vancouver (`YEAR_BUILT`), Calgary (year of construction), Toronto 3D massing (heights).
@@ -207,31 +204,31 @@ characteristics, King County, Tucson.
 
 - **Environment Agency LiDAR composite 1 m DSM and DTM** (WCS 2.0.1, `environment.data.gov.uk/spatialdata/...`),
   almost all of England. Shows every roof where OSM and Overture have no outline (Harrow).
-- **Environment Agency Vegetation Object Model 2022** (1 m canopy height, OGL) [live, read]: WCS 2.0.1
+- **Environment Agency Vegetation Object Model 2022** (1 m canopy height) [live, read]: WCS 2.0.1
   `environment.data.gov.uk/spatialdata/vegetation-object-model/wcs`, coverage
   `ecae3bef-1e1d-4051-887b-9dc613c928ec__Vegetation_Object_Model_Elevation_2022`, EPSG:27700. A cloud tree it has no
   canopy for is dropped, unless it doubts over 15 % of a square's trees (Heckmondwike: it is older than the flight).
-- **Trees Outside Woodland v2, Forest Research** (OGL) [live, read]: OGC API per English region,
+- **Trees Outside Woodland v2, Forest Research** [live, read]: OGC API per English region,
   `environment.data.gov.uk/spatialdata/national-trees-outside-woodland-map-v2/ogc/features/v1/collections/FR_TOW_V2_<Region>`.
   Lone trees (crown outline, heights), groups, small woods.
-- **OS OpenMap Local and OS Open Greenspace** (OGL) [live, read]: building outlines, woodland and water; parks, pitches,
+- **OS OpenMap Local and OS Open Greenspace** [live, read]: building outlines, woodland and water; parks, pitches,
   greens, play spaces. OSM is moved onto the OpenMap outlines where the two differ as a whole (Cambridge: 1.0 m east,
   2.5 m south; the point cloud then needs no shift at all).
-- **Scottish Public Sector LiDAR** (OGL) [live, read]: LAZ by 1 km tile on `srsp-open-data.s3.eu-west-2.amazonaws.com`,
+- **Scottish Public Sector LiDAR** [live, read]: LAZ by 1 km tile on `srsp-open-data.s3.eu-west-2.amazonaws.com`,
   phases 1-6, newest first, listed by prefix.
 - **Welsh Government LiDAR 2020-23** [live, read]: 1 m DSM and DTM GeoTIFFs by 1 km tile, links from the WFS catalogue
-  `geonode:welsh_government_lidar_tile_catalogue_2020_2023` on `datamap.gov.wales` (OGL).
-  **NRW Urban Trees 2018** points (OGL) from the same server.
-- **EA AIMS channels** (OGL) [live, read]: main rivers with their culverts.
-- **Not read**: NaPTAN (OSM had the same stops in all four places), planning.data.gov.uk, Cambridgeshire street lights
-  (no licence named), RoS parcels (image only; the GML sits behind a terms page), Panoramax (photos, no facts).
-- **Imagery**: no keyless 0.5 m England-wide photo (APGB is licensed); Esri World Imagery as a fallback.
+  `geonode:welsh_government_lidar_tile_catalogue_2020_2023` on `datamap.gov.wales`.
+  **NRW Urban Trees 2018** points from the same server.
+- **EA AIMS channels** [live, read]: main rivers with their culverts.
+- **Not read**: NaPTAN (OSM had the same stops in all four places), planning.data.gov.uk, Cambridgeshire street lights,
+  RoS parcels (image only), Panoramax (photos, no facts).
+- **Imagery**: no keyless 0.5 m England-wide photo; Esri World Imagery as a fallback.
 - **HM Land Registry INSPIRE Index Polygons** (freehold extents = lot lines, England and Wales) [live, read]:
   per-council GML zips in British grid via `https://use-land-property-data.service.gov.uk/`, no account.
 - **EPC register, England and Wales**: `https://get-energy-performance-data.communities.gov.uk/`, bulk CSV per local
   authority or API, **KEY** (GOV.UK One Login). Per address: `PROPERTY_TYPE`, `BUILT_FORM` (detached, semi, mid- and
   end-terrace), `CONSTRUCTION_AGE_BAND`, `WALLS_DESCRIPTION`, `ROOF_DESCRIPTION`, `TOTAL_FLOOR_AREA`, `TENURE`,
-  `MAIN_FUEL`; about two thirds of dwellings. Geolocate with OS Open UPRN (OGL, keyless). Scotland's EPC is separate.
+  `MAIN_FUEL`; about two thirds of dwellings. Geolocate with OS Open UPRN (keyless). Scotland's EPC is separate.
 - **Census 2021, Output Areas** [live]: Nomis API
   `https://www.nomisweb.co.uk/api/v01/dataset/<table>.data.csv?date=latest&geography=<code>&measures=20100`, keyless,
   0.6 s: `NM_2062_1` (TS044 accommodation type), `NM_2072_1` (TS054 tenure), TS006 density. Area codes for a point
@@ -246,7 +243,7 @@ characteristics, King County, Tucson.
 ## France
 
 - **IGN Parcellaire Express** (WFS `data.geopf.fr/wfs/ows`): lot lines.
-- **IGN CoSIA 2024-2026** [live, read] (WMS `IGNF_COSIA_2024-2026`, Licence Ouverte): ground cover at 20 cm by colour:
+- **IGN CoSIA 2024-2026** [live, read] (WMS `IGNF_COSIA_2024-2026`): ground cover at 20 cm by colour:
   building, paved, pervious mineral, bare, water, pool, conifer, broadleaf, shrub, lawn. It decides the ground instead
   of the photo classes, gives public grass and gravel, and each tree its leaf type.
 - **IGN BD TOPO roads, vegetation, walls, sports grounds, car parks** [live, read]. Its `Haie` polygons are 3 m strips
@@ -256,8 +253,8 @@ characteristics, King County, Tucson.
 - **BDNB open API** [live]: `https://api.bdnb.io/v1/bdnb/donnees/batiment_groupe_complet/bbox?xmin=..&ymin=..&xmax=..&ymax=..`
   (Lambert-93 box), keyless, ~1.4 s. `annee_construction`, `mat_mur_txt`, `mat_toit_txt`, `nb_niveau`, `nb_log`,
   `usage_niveau_1_txt`, `hauteur_mean`, `surface_emprise_sol`. Open fields often empty (11 of 84 homes in Sceaux).
-  Licence Ouverte 2.0; "Open Plus" tier is paid. Bulk per département on data.gouv.fr.
-- **IGN BD TOPO bâtiment WFS** [live]: `TYPENAMES=BDTOPO_V3:batiment` on `data.geopf.fr/wfs/ows`, 0.8 s, Etalab 2.0.
+  "Open Plus" tier is paid. Bulk per département on data.gouv.fr.
+- **IGN BD TOPO bâtiment WFS** [live]: `TYPENAMES=BDTOPO_V3:batiment` on `data.geopf.fr/wfs/ows`, 0.8 s.
   `usage_1`, `nature`, `nombre_d_etages`, `nombre_de_logements`, `materiaux_des_murs`, `materiaux_de_la_toiture`
   (roof 1 tile, 2 slate, 3 zinc/metal, 4 concrete/flat; walls 1 stone, 2 millstone, 3 concrete, 4 brick, 5 block,
   6 wood, 0 unknown), `date_d_apparition`, `hauteur`, roof altitudes. Sceaux fill rates: height 98%, storeys 55%,
@@ -276,33 +273,33 @@ characteristics, King County, Tucson.
 ## Netherlands [live]
 
 - **Kadaster BRK parcels** (WFS `service.pdok.nl/kadaster/kadastralekaart/wfs/v5_0`, or OGC API
-  `api.pdok.nl/kadaster/brk-kadastrale-kaart/ogc/v1/collections/perceel/items`, 0.5 s, CC0).
+  `api.pdok.nl/kadaster/brk-kadastrale-kaart/ogc/v1/collections/perceel/items`, 0.5 s).
 - **PDOK Luchtfoto** 8 cm RGB and CIR (`service.pdok.nl/hwh/luchtfotorgb/wms/v1_0`, `.../luchtfotocir/wms/v1_0`).
 - **AHN** 0.5 m DSM and DTM (WCS `service.pdok.nl/rws/ahn/wcs/v1_0`).
-- **3D BAG** (`https://api.3dbag.nl/collections/pand/items?bbox=<RD box>`, CC BY 4.0; tiles and WFS for bulk):
+- **3D BAG** (`https://api.3dbag.nl/collections/pand/items?bbox=<RD box>`; tiles and WFS for bulk):
   `b3_dak_type`, roof heights (`b3_h_dak_*`, `b3_h_nok`), flat vs pitched roof area, `b3_opp_scheidingsmuur`
   (party-wall area, a terrace/semi signal), `oorspronkelijkbouwjaar`. Large boxes can return server errors; page in
   small boxes.
 - **BAG** (`api.pdok.nl/kadaster/bag/ogc/v2/collections/pand`): use per dwelling, floor area, year built.
-- **BGT** (`api.pdok.nl/lv/bgt/ogc/v1/collections`, CC0) [read]: `wegdeel` (carriageway, footway, cycleway, bays, humps,
+- **BGT** (`api.pdok.nl/lv/bgt/ogc/v1/collections`) [read]: `wegdeel` (carriageway, footway, cycleway, bays, humps,
   with surface), `begroeidterreindeel`, `onbegroeidterreindeel`, `waterdeel`, walls and fences, trees, lamp posts,
   manholes, bins, cabinets, furniture, canopies, culverts. Half the rows are superseded versions: `eind_registratie`
   and `termination_date` must be empty. Public ground is complete, private yards (`erf`) are one piece.
-- **AHN5 point cloud** (CC0) [live, read]: `geotiles.citg.tudelft.nl/AHN5_T/<sheet>_<01-25>.LAZ`, 1 x 1.25 km, about
+- **AHN5 point cloud** [live, read]: `geotiles.citg.tudelft.nl/AHN5_T/<sheet>_<01-25>.LAZ`, 1 x 1.25 km, about
   300 MB; sheets from `service.pdok.nl/rws/ahn/atom/downloads/dsm_05m/kaartbladindex.json`, tiles numbered from the
   north-west.
-- **Rotterdam Bomen** (public domain on data.overheid.nl) [read]: species, height class, crown, trunk. The other
-  `SB_Infra` layers (lights, gullies, signs, markings, benches) state no licence.
+- **Rotterdam Bomen** (data.overheid.nl) [read]: species, height class, crown, trunk. Other
+  `SB_Infra` layers: lights, gullies, signs, markings, benches.
 - **CBS wijken en buurten** (`api.pdok.nl/cbs/wijken-en-buurten-2023/ogc/v1`): per neighbourhood owner share,
   single-family share, built before/after 2000, income, density, WOZ value. Filter the `-99997` no-figure code. CBS
   100 m and 500 m squares on PDOK.
 
 ## Germany
 
-- **Sachsen (GeoSN, dl-de/by-2-0)** [live, read]: ALKIS vereinfacht WFS
+- **Sachsen (GeoSN)** [live, read]: ALKIS vereinfacht WFS
   (`geodienste.sachsen.de/aaa/public_alkis/vereinf/wfs`, box and CRS in EPSG:25833 only), LoD2 CityGML, DOM1 and DGM1 in
   2 km zips on `geocloud.landesvermessung.sachsen.de`, DOP20 RGB and CIR WMS.
-- **Dresden (dl-de/by-2-0)** [live, read]: OGC API `kommisdd.dresden.de/net4/public/ogcapi/collections/`: `L1261` trees
+- **Dresden** [live, read]: OGC API `kommisdd.dresden.de/net4/public/ogcapi/collections/`: `L1261` trees
   (species, age, height, crown, trunk), `L1512` buildings with storeys. Roof facets (`L1544`) and playgrounds (`L229`)
   are not read: LoD2 and OSM say the same.
 - **Hessen**: DOP20 + CIR orthophotos (WMS `gds-srv.hessen.de/.../ogc-free-images.ows`); DOM1 + DGM1 (WCS
@@ -311,17 +308,17 @@ characteristics, King County, Tucson.
   3100 gable, 3200 hip, 3300 half-hip, 3400 mansard, 3500 pyramid), `measuredHeight`, ALKIS `function`; storeys often
   empty; no year built. NRW (opengeodata.nrw.de), Berlin, Bayern (geodaten.bayern.de), Hessen, Niedersachsen,
   Sachsen-Anhalt, Rheinland-Pfalz, Saarland, Bremen, Schleswig-Holstein, Hamburg; Brandenburg, Sachsen, Thüringen,
-  Mecklenburg-Vorpommern [unverified licence]; Baden-Württemberg unclear. BKG's national LoD2-DE is not public.
+  Mecklenburg-Vorpommern [unverified]; Baden-Württemberg unclear. BKG's national LoD2-DE is not public.
 - **ALKIS parcels (Flurstücke)**: open in most states via WFS or bulk [unverified per state].
 - **Zensus 2022 grid** [docs]: 100 m / 1 km CSV zips at zensus2022.de; population, owner share, buildings by
   construction-year class, rent, heating, building size classes. Keyless bulk.
-- Other state orthophotos and DSMs: search each state's geoportal (most publish DOP20 and DOM1 under open licences).
+- Other state orthophotos and DSMs: search each state's geoportal (most publish DOP20 and DOM1).
 
 ## Belgium, Luxembourg, Switzerland, Austria
 
 - **Flanders GRB** [live]: WFS `https://geo.api.vlaanderen.be/GRB/wfs`, layers `GRB:GBG` (buildings), `GRB:ADP`
   (parcels), `GRB:GBA` (annexes), `GRB:WGO` / `WBN` (roads); keyless. 3D GRB roof heights in bulk. Brussels UrbIS
-  (CC BY, with 3D). Wallonia PICC and federal CadGIS parcels [unverified].
+  (with 3D). Wallonia PICC and federal CadGIS parcels [unverified].
 - **Statbel** [docs]: building stock by statistical sector (closed / half-open / open, flats, construction period),
   income by sector.
 - **Swiss GWR** [live]: `https://api3.geo.admin.ch/rest/services/ech/MapServer/identify?...&layers=all:ch.bfs.gebaeude_wohnungs_register`
@@ -347,7 +344,7 @@ characteristics, King County, Tucson.
   ground level). Its building outlines replace OSM's where they differ (IoU under 0.8) and fill buildings OSM lacks.
 - **Stadt Bern tree register** (Baumkataster WFS at map.bern.ch): answers scripted clients with an access-denied
   page; not used.
-- **Austria**: BEV Katastralmappe parcels (CC BY 4.0, GPKG at data.bev.gv.at) [docs]; building age and use via DBSM
+- **Austria**: BEV Katastralmappe parcels (GPKG at data.bev.gv.at) [docs]; building age and use via DBSM
   Austria or Vienna open data; Statistik Austria grids [unverified].
 - **Luxembourg**: geoportail.lu open data (buildings, cadastre, LiDAR) [unverified].
 
@@ -361,7 +358,7 @@ characteristics, King County, Tucson.
   LiDAR: PNOA (CNIG) [unverified access].
 - **Portugal**: INE BGRI 2021 census subsections (keyless GPKG: buildings by period, floors, residential use,
   tenure) [docs]; cadastre partly digital (BUPi); DBSM Portugal.
-- **Italy**: Agenzia delle Entrate cadastral cartography (CC BY 4.0; bulk GML of parcels and buildings per region
+- **Italy**: Agenzia delle Entrate cadastral cartography (bulk GML of parcels and buildings per region
   since Feb 2025, plus a parcel WFS) [docs]; ISTAT census sections (buildings by material, epoch, floors) [docs];
   regional topographic databases (Lombardia DBT, Piemonte BDTRE, Emilia-Romagna) with building use and height; DBSM
   Italy.
@@ -374,7 +371,7 @@ characteristics, King County, Tucson.
 - **Sweden**: Lantmäteriet building vectors with purpose (detached, linked, terraced, flats), open under EU HVD rules,
   via Geotorget **KEY** [docs]. SCB PxWeb API (keyless): DeSO tenure, dwelling type, income.
 - **Norway**: Kartverket Matrikkelen building points (`bygningstype`: 111 detached, 121 two-dwelling, 131 terraced,
-  142 block) and Eiendomskart Teig parcels via Geonorge [unverified licence]. FKB-Bygning is restricted. SSB grids
+  142 block) and Eiendomskart Teig parcels via Geonorge [unverified]. FKB-Bygning is restricted. SSB grids
   keyless.
 - **Finland**: Statistics Finland Paavo postal-area data (WFS `geo.stat.fi/geoserver/postialue/wfs`, keyless) [live]:
   income, tenure, dwelling type, building age. MML topographic database (use class, storeys) **KEY**; Helsinki HSY
@@ -384,7 +381,7 @@ characteristics, King County, Tucson.
 
 - **Parcels**: NSW cadastre (`portal.spatial.nsw.gov.au/.../NSW_Land_Parcel_Property_Theme/FeatureServer/8`),
   Queensland (`spatial-gis.information.qld.gov.au/.../LandParcelPropertyFramework/MapServer/8`); Vicmap Property via
-  `opendata.maps.vic.gov.au` WFS (CC BY) [unverified layer]; South Australia via data.sa.gov.au (not open data); WA
+  `opendata.maps.vic.gov.au` WFS [unverified layer]; South Australia via data.sa.gov.au; WA
   Landgate SLIP **KEY**.
 - **Imagery**: NSW 7 cm (`maps.six.nsw.gov.au/.../NSW_Imagery/MapServer`), Queensland 10 cm
   (`spatial-img.information.qld.gov.au/.../LatestStateProgram_AllUsers/ImageServer`), both RGB only.
@@ -393,7 +390,7 @@ characteristics, King County, Tucson.
   Data API `https://data.api.abs.gov.au/rest/data/C21_G36_SA2/...` (dwelling structure, tenure, income), SA2 and above
   only; SA1 in the keyless DataPacks. No dwelling age.
 - **Geoscape Buildings** (age, roof material, pools): paid.
-- **New Zealand**: LINZ `nz-imagery` and `nz-elevation` public S3 buckets (CC BY 4.0 COGs, keyless) [live]; LINZ Data
+- **New Zealand**: LINZ `nz-imagery` and `nz-elevation` public S3 buckets (COGs, keyless) [live]; LINZ Data
   Service building outlines and parcels **KEY**; Stats NZ Aotearoa Data Explorer **KEY**, bulk CSVs [unverified].
 
 ## Accounts and keys to ask the user about

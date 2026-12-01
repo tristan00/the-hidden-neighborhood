@@ -3,7 +3,7 @@
 Order is fixed. A stage starts only when the one before it is done properly.
 
 Goal: a described place matches reality and the generated map is a cohesive neighbourhood. The sim's look is good enough.
-The project is exploratory: licences block nothing. Never delete data, models, checkpoints or features without the user's yes.
+The project is exploratory. Never delete data, models, checkpoints or features without the user's yes.
 Places the user tests (TEST_PLACES in pick_test_places.py, and any address the user names) are never used to build or tune.
 A source or model counts only when its values are measured in the finished map (reality.py, survival.py).
 Any score above 50% is suspect until checked (user, 2026-11-30): state it per county, beside the score of guessing the

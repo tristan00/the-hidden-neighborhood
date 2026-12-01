@@ -6,7 +6,7 @@ use sim::core::rng::Rng;
 use crate::core::{Event, EventKind, SimError};
 use crate::dens::DensState;
 use sim::humans::{HumansState, NoiseSource, Presence};
-use sim::map::{point_in_polygon, AreaKind, MapData, PropKind, Vec2};
+use sim::map::{point_in_polygon, AreaKind, MapData, PropKind, Vec2, YardKind};
 use sim::species::{DietItem, Shelter, Species, SpeciesDb};
 use crate::tuning::{SpeciesRates, Tuning};
 use crate::world::Shared;
@@ -364,6 +364,7 @@ impl SurvivalState {
             let (kind, radius, stock) = match p.kind {
                 PropKind::Bin => (FoodKind::Bin, 0.5, src.bin_stock),
                 PropKind::Dumpster => (FoodKind::Dumpster, 1.0, src.dumpster_stock),
+                PropKind::Compost => (FoodKind::Garden, 0.8, src.bin_stock),
                 PropKind::Tree => (FoodKind::Tree, 1.0, src.tree_stock),
                 PropKind::Bench => (FoodKind::Takeaway, 0.5, src.takeaway_stock),
                 PropKind::Drain => {
@@ -375,27 +376,18 @@ impl SurvivalState {
             food.push(FoodSource { kind, pos: p.pos, radius, stock, max: stock });
         }
         for (i, a) in map.areas.iter().enumerate() {
-            match a.kind {
-                AreaKind::Yard => {
-                    let c = centroid(&a.polygon);
-                    let half = a.polygon.iter().map(|q| dist(*q, c)).fold(0.0_f32, f32::max);
-                    food.push(FoodSource {
-                        kind: FoodKind::Garden,
-                        pos: c,
-                        radius: (half * 0.6).clamp(3.0, 8.0),
-                        stock: src.garden_stock,
-                        max: src.garden_stock,
-                    });
-                }
-                AreaKind::Water => water.push(WaterSource {
-                    kind: WaterKind::Pond,
-                    pos: centroid(&a.polygon),
-                    radius: 0.0,
-                    area: Some(i),
-                    stock: UNLIMITED,
-                    max: UNLIMITED,
-                }),
-                _ => {}
+            if matches!(a.kind, AreaKind::Yard | AreaKind::Wetland) {
+                let c = centroid(&a.polygon);
+                let half = a.polygon.iter().map(|q| dist(*q, c)).fold(0.0_f32, f32::max);
+                food.push(FoodSource { kind: FoodKind::Garden, pos: c, radius: (half * 0.6).clamp(3.0, 8.0), stock: src.garden_stock, max: src.garden_stock });
+            }
+            if matches!(a.kind, AreaKind::Water | AreaKind::Wetland) {
+                water.push(WaterSource { kind: WaterKind::Pond, pos: centroid(&a.polygon), radius: 0.0, area: Some(i), stock: UNLIMITED, max: UNLIMITED });
+            }
+        }
+        for y in &map.yard_objects {
+            if matches!(y.kind, YardKind::GardenBed | YardKind::RaisedBed | YardKind::Greenhouse) && !y.outline.is_empty() {
+                food.push(FoodSource { kind: FoodKind::Garden, pos: centroid(&y.outline), radius: 1.4, stock: src.garden_stock, max: src.garden_stock });
             }
         }
         let mut bowled = Vec::new();

@@ -165,7 +165,8 @@ fn ground(g: &area::Ground, size: f32) -> Option<MapArea> {
     let mut out = MapArea::new(match g.kind {
         GroundKind::Park => AreaKind::Park,
         GroundKind::Water => AreaKind::Water,
-        GroundKind::Field | GroundKind::Wetland => AreaKind::Field,
+        GroundKind::Wetland => AreaKind::Wetland,
+        GroundKind::Field => AreaKind::Field,
         GroundKind::Wood | GroundKind::Shrubs => AreaKind::Wood,
         GroundKind::Paved => AreaKind::Paved,
         GroundKind::CarPark => AreaKind::CarPark,
@@ -236,9 +237,11 @@ fn building(b: &area::Building) -> Building {
         entrance: None,
         entrance_t: None,
         year: b.year_built,
+        style: b.style,
         purpose: b.purpose.clone(),
         units: b.units.unwrap_or(0),
         frame: b.frame,
+        basement: b.basement,
         solar: b.solar == Some(true),
         garage: b.garage,
     };
@@ -317,7 +320,7 @@ fn feature(m: &mut MapData, f: &area::Feature) {
     if matches!(kind, YardKind::Pool | YardKind::HotTub) {
         m.areas.push(MapArea::new(AreaKind::Water, ring(&f.outline)));
     }
-    m.yard_objects.push(YardObject { colour: f.colour, kind, outline: ring(&f.outline), height_m: if f.kind == FeatureKind::Canopy { CANOPY_FLOOR_M } else { f.height_m.unwrap_or(kind.default_height_m()) }, source: Source::Observed });
+    m.yard_objects.push(YardObject { colour: f.colour, surface: f.surface, kind, outline: ring(&f.outline), height_m: if f.kind == FeatureKind::Canopy { CANOPY_FLOOR_M } else { f.height_m.unwrap_or(kind.default_height_m()) }, source: Source::Observed });
 }
 
 const WASTE_M2: f32 = 500.0;

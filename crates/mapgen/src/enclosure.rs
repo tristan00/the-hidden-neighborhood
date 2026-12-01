@@ -53,6 +53,7 @@ struct Seg {
     b: Vec2,
     height: f32,
     hedge: bool,
+    wall: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -64,7 +65,7 @@ struct Spot {
     shut: bool,
     gap: bool,
     laid: bool,
-    seen: Option<(f32, bool)>,
+    seen: Option<(f32, bool, bool)>,
 }
 
 struct Layer {
@@ -125,10 +126,10 @@ impl Layer {
 pub fn enclose(m: &mut MapData, ev: &Evidence, sites: &[Site], firm: Vec<Fence>, loose: Vec<Fence>, o: &Options) {
     let h = habit(m, o);
     let mut segs: Vec<Seg> = Vec::new();
-    for f in firm.iter().chain(&loose) { segs.extend(f.points.windows(2).map(|s| Seg { a: s[0], b: s[1], height: f.height, hedge: f.material == FenceMaterial::Hedge })); }
+    for f in firm.iter().chain(&loose) { segs.extend(f.points.windows(2).map(|s| Seg { a: s[0], b: s[1], height: f.height, hedge: f.material == FenceMaterial::Hedge, wall: matches!(f.material, FenceMaterial::Stone | FenceMaterial::Brick) })); }
     for s in ev.sides.iter().flatten() {
         let Some(bar) = s.barrier else { continue };
-        segs.extend(s.line.windows(2).map(|w| Seg { a: Vec2::new(w[0].x, w[0].y), b: Vec2::new(w[1].x, w[1].y), height: bar.height_m, hedge: bar.kind == area::BarrierKind::Hedge }));
+        segs.extend(s.line.windows(2).map(|w| Seg { a: Vec2::new(w[0].x, w[0].y), b: Vec2::new(w[1].x, w[1].y), height: bar.height_m, hedge: bar.kind == area::BarrierKind::Hedge, wall: matches!(bar.kind, area::BarrierKind::Wall | area::BarrierKind::RetainingWall) }));
     }
     let mut layer = Layer { segs: Vec::new(), out: Vec::new(), gates: Vec::new() };
     for f in &firm { layer.lay(f.points.clone(), f); }
@@ -256,7 +257,7 @@ fn ring(m: &MapData, s: &Site, segs: &[Seg], firm: &[(Vec2, Vec2)]) -> Vec<Spot>
                 && !m.yard_objects.iter().any(|y| y.kind == YardKind::Driveway && along_drive(&y.outline, p, dir));
             let beside = m.paths.iter().filter(|w| w.foot_access == Some(FootAccess::Private)).flat_map(|w| w.points.windows(2)).any(|q| dist_seg(p, q[0], q[1]) < 0.8 && parallel(dir, q[0], q[1]));
             let gap = gap || beside;
-            let seen = near.iter().filter(|g| dist_seg(p, g.a, g.b) < SEEN_M && parallel(dir, g.a, g.b)).min_by(|x, y| dist_seg(p, x.a, x.b).total_cmp(&dist_seg(p, y.a, y.b))).map(|g| (g.height, g.hedge));
+            let seen = near.iter().filter(|g| dist_seg(p, g.a, g.b) < SEEN_M && parallel(dir, g.a, g.b)).min_by(|x, y| dist_seg(p, x.a, x.b).total_cmp(&dist_seg(p, y.a, y.b))).map(|g| (g.height, g.hedge, g.wall));
             let laid = firm.iter().any(|&(a, b)| dist_seg(p, a, b) < SEEN_M && parallel(dir, a, b));
             out.push(Spot { p, dir, corner: k == 0, uv: s.frame.uv(p), shut: at_edge || way || wall, gap, laid, seen });
         }
@@ -295,16 +296,19 @@ fn garden_fence(m: &MapData, s: &Site, h: &Habit, o: &Options) -> Fence {
 }
 
 fn dressed(style: &Fence, edge: &[Spot]) -> Fence {
-    let seen: Vec<(f32, bool)> = edge.iter().filter_map(|q| q.seen).collect();
+    let seen: Vec<(f32, bool, bool)> = edge.iter().filter_map(|q| q.seen).collect();
     if seen.len() * 10 < edge.len() * 4 { return style.clone() }
     let hedge = seen.iter().filter(|s| s.1).count() * 2 > seen.len();
-    let mut hs: Vec<f32> = seen.iter().filter(|s| s.1 == hedge).map(|s| s.0).collect();
+    let wall = !hedge && seen.iter().filter(|s| s.2).count() * 2 > seen.len();
+    let mut hs: Vec<f32> = seen.iter().filter(|s| s.1 == hedge && (!wall || s.2)).map(|s| s.0).collect();
     hs.sort_by(f32::total_cmp);
     let high = hs[hs.len() / 2];
-    let mut f = match (hedge, style.material) {
-        (true, _) => Fence::of(Vec::new(), high.clamp(1.1, 1.9), FenceMaterial::Hedge),
-        (false, FenceMaterial::Hedge) => Fence::of(Vec::new(), high.clamp(0.9, 2.1), FenceMaterial::Wood),
-        (false, FenceMaterial::ChainLink) if high > 1.5 => Fence::of(Vec::new(), 1.8, FenceMaterial::Wood),
+    let mut f = match (hedge, wall, style.material) {
+        (true, _, _) => Fence::of(Vec::new(), high.clamp(1.1, 1.9), FenceMaterial::Hedge),
+        (false, true, FenceMaterial::Brick) => Fence::of(Vec::new(), high.clamp(0.7, 2.2), FenceMaterial::Brick),
+        (false, true, _) => Fence::of(Vec::new(), high.clamp(0.7, 2.2), FenceMaterial::Stone),
+        (false, false, FenceMaterial::Hedge) => Fence::of(Vec::new(), high.clamp(0.9, 2.1), FenceMaterial::Wood),
+        (false, false, FenceMaterial::ChainLink) if high > 1.5 => Fence::of(Vec::new(), 1.8, FenceMaterial::Wood),
         _ => Fence { height: high.clamp(style.height - 0.4, style.height + 0.4), ..style.clone() },
     };
     f.height = (f.height * 10.0).round() / 10.0;
@@ -385,7 +389,7 @@ fn front(m: &MapData, layer: &mut Layer, ev: &Evidence, s: &Site, ring: &[Spot],
     let ahead: Vec<Vec<Spot>> = runs(ring, |q| q.uv.1 > flank && !q.shut);
     let spots: Vec<&Spot> = ahead.iter().flatten().collect();
     if spots.len() < 8 { return }
-    let seen: Vec<(f32, bool)> = spots.iter().filter_map(|q| q.seen).collect();
+    let seen: Vec<(f32, bool, bool)> = spots.iter().filter_map(|q| q.seen).collect();
     let share = seen.len() as f32 / spots.len() as f32;
     let cc = crate::priors::country(m.lat_lon.0, m.lat_lon.1, &m.country);
     let year = b.year.unwrap_or(m.lots[s.lot].year_built);
@@ -396,11 +400,14 @@ fn front(m: &MapData, layer: &mut Layer, ev: &Evidence, s: &Site, ring: &[Spot],
     let usual = crate::priors::front(&cc, o.walled, terrace, historic, r as f64);
     let style = if share >= FRONTED {
         let hedge = seen.iter().filter(|s| s.1).count() * 2 > seen.len();
+        let wall = !hedge && seen.iter().filter(|s| s.2).count() * 2 > seen.len();
         let mut hs: Vec<f32> = seen.iter().map(|s| s.0).collect();
         hs.sort_by(f32::total_cmp);
         let high = hs[hs.len() / 2];
         match usual {
             _ if hedge => Fence::of(Vec::new(), high.clamp(0.7, 1.4), FenceMaterial::Hedge),
+            Some((FenceMaterial::Brick, _)) if wall => Fence::of(Vec::new(), high.clamp(0.6, 1.9), FenceMaterial::Brick),
+            _ if wall => Fence::of(Vec::new(), high.clamp(0.6, 1.9), FenceMaterial::Stone),
             Some((mat, _)) if mat != FenceMaterial::Hedge => Fence::of(Vec::new(), high.clamp(0.6, 1.9), mat),
             _ if matches!(cc.as_str(), "US" | "CA") => Fence::of(Vec::new(), high.clamp(0.6, 1.1), FenceMaterial::Hedge),
             _ => Fence::of(Vec::new(), high.clamp(0.8, 1.9), if high > 1.5 || !matches!(cc.as_str(), "GB" | "IE") { FenceMaterial::Wood } else { FenceMaterial::Brick }),
@@ -488,7 +495,8 @@ impl Holds<'_> {
             || m.buildings.iter().any(|b| point_in_polygon(p, &b.footprint) || dist_to_boundary(&b.footprint, p) < HOLD_M)
             || m.yard_objects.iter().any(|y| y.kind == YardKind::Driveway && (point_in_polygon(p, &y.outline) || dist_to_boundary(&y.outline, p) < 0.9))
             || m.roads.iter().chain(&m.alleys).chain(&m.paths).any(|w| dist_to_way(p, w) < w.outer_half() + 0.8)
-            || m.areas.iter().any(|a| (a.kind.street() || a.kind.lot() || a.kind == sim::map::AreaKind::Water) && (a.contains(p) || a.edge_distance(p) < 0.8))
+            || m.lots.iter().any(|l| l.outline.iter().any(|q| len(*q, p) < 1.0))
+            || m.areas.iter().any(|a| (a.kind.street() || a.kind == sim::map::AreaKind::Water) && (a.contains(p) || a.edge_distance(p) < 0.8))
     }
 }
 
@@ -511,8 +519,8 @@ pub fn tie_ends(m: &mut MapData) {
                         let mut t = 0.2;
                         while t < TIE_M {
                             let c = Vec2::new(p.x + d.x * t, p.y + d.y * t);
+                            if crate::streets::on_carriage(m, c, 0.0) || m.roads.iter().any(|w| crate::streets::in_walk(w, c)) || m.areas.iter().any(|a| a.kind == sim::map::AreaKind::Water && a.contains(c)) { return None }
                             if h.at(c) { return Some((t + if a == 0.0 { 1.0 } else { 0.0 }, c)) }
-                            if crate::streets::on_carriage(m, c, 0.0) { return None }
                             t += 0.2;
                         }
                         None

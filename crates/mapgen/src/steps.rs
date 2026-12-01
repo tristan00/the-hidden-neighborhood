@@ -45,7 +45,7 @@ pub fn add_steps(m: &mut MapData) -> usize {
                 let s = (len * fraction).clamp(width * 0.5 + 0.1, len - width * 0.5 - 0.1);
                 let high = Vec2::new(a.x + u.x * s, a.y + u.y * s);
                 let mut run = (deck.height_m / 0.18).ceil() * 0.28;
-                let mut steps = YardObject { kind: YardKind::Steps, outline: Vec::new(), height_m: deck.height_m, colour: deck.colour, source: Source::Generated };
+                let mut steps = YardObject { kind: YardKind::Steps, outline: Vec::new(), height_m: deck.height_m, colour: deck.colour, surface: None, source: Source::Generated };
                 for _ in 0..3 {
                     let low = Vec2::new(high.x + outward.x * run, high.y + outward.y * run);
                     let offset = |p: Vec2, side: f32| Vec2::new(p.x + u.x * width * 0.5 * side, p.y + u.y * width * 0.5 * side);
@@ -103,7 +103,7 @@ mod tests {
         m.roads.clear();
         m.alleys.clear();
         m.paths.clear();
-        let deck = YardObject { kind: YardKind::Deck, outline: vec![Vec2::new(20.0, 20.0), Vec2::new(25.0, 20.0), Vec2::new(25.0, 25.0), Vec2::new(20.0, 25.0)], height_m: 1.4, colour: Some([180, 120, 100]), source: Source::Observed };
+        let deck = YardObject { kind: YardKind::Deck, outline: vec![Vec2::new(20.0, 20.0), Vec2::new(25.0, 20.0), Vec2::new(25.0, 25.0), Vec2::new(20.0, 25.0)], height_m: 1.4, colour: Some([180, 120, 100]), surface: None, source: Source::Observed };
         m.yard_objects = vec![deck.clone()];
         m.build_index();
         assert_eq!(add_steps(&mut m), 1);

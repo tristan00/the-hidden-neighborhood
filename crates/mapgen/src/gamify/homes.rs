@@ -282,14 +282,24 @@ fn home(map: &MapData, grid: &WalkGrid, real_lots: usize, bi: usize) -> Option<H
         let doors = entries(map, bi as u32);
         let people_doors: Vec<&(Vec2, Vec2, PassageKind)> = doors.iter().filter(|d| d.2 != PassageKind::GarageDoorGap).collect();
         let toward = road.map_or(c, |r| r.0);
+        let clear = |p: Vec2| !map.buildings.iter().enumerate().any(|(j, ob)| j != bi && point_in_polygon(p, &ob.footprint));
         let mut doors_by: Vec<(Vec2, Vec2)> = people_doors.iter().map(|d| (d.0, d.1)).collect();
+        if let Some(d) = sim::map::door_of(b, &map.roads) {
+            let front = Vec2::new(d.at.x + d.out.x * 0.55, d.at.y + d.out.y * 0.55);
+            let inn = Vec2::new(d.at.x - d.out.x * 0.4, d.at.y - d.out.y * 0.4);
+            if clear(front) && !doors_by.iter().any(|x| dist(x.0, front) < 0.8) {
+                doors_by.push((front, inn));
+            }
+        }
         doors_by.sort_by(|a, b| dist(a.0, toward).total_cmp(&dist(b.0, toward)));
         let open = |p: Vec2| grid.nearest_walkable(p, 1.0).is_some();
         let to_street = |p: Vec2| street_from(grid, p).is_some();
         let front = doors_by
             .iter()
             .copied()
-            .find(|d| open(d.0) && to_street(d.0))
+            .find(|d| clear(d.0) && open(d.0) && to_street(d.0))
+            .or_else(|| doors_by.iter().copied().find(|d| open(d.0) && to_street(d.0)))
+            .or_else(|| doors_by.iter().copied().find(|d| clear(d.0) && open(d.0)))
             .or_else(|| doors_by.iter().copied().find(|d| open(d.0)))
             .or_else(|| doors_by.first().copied());
         let (front_door, front_in) = front?;

@@ -122,7 +122,7 @@ fn terrain_offsets_fences_gates_trees_and_observed_fixture_heights() {
 #[test]
 fn furniture_support_uses_decks_without_self_stacking() {
     let mut m = bare();
-    m.yard_objects.push(map::YardObject { kind: map::YardKind::Deck, outline: vec![Vec2::new(4.0, 4.0), Vec2::new(8.0, 4.0), Vec2::new(8.0, 8.0), Vec2::new(4.0, 8.0)], height_m: 0.5, colour: None, source: map::Source::Generated });
+    m.yard_objects.push(map::YardObject { kind: map::YardKind::Deck, outline: vec![Vec2::new(4.0, 4.0), Vec2::new(8.0, 4.0), Vec2::new(8.0, 8.0), Vec2::new(4.0, 8.0)], height_m: 0.5, colour: None, surface: None, source: map::Source::Generated });
     let t = sim::humans::Thing { kind: sim::humans::ThingKind::Pot, pos: Vec2::new(6.0, 6.0), facing: Vec2::new(1.0, 0.0), radius_m: 0.2, height_m: 0.4, property: None, seeds: 0, growing: sim::humans::Growing::Plant, from_prop: None, from_yard: None, look: 0 };
     let support = m.thing_base(&t);
     m.things.push(t.clone());
@@ -275,4 +275,21 @@ fn a_jumping_body_cannot_get_through_a_house_wall_or_a_closed_door() {
             assert!(body.pos.x < 5.25 || body.pos.z > 5.0, "the body is inside the house at {:?} after {k} steps", body.pos);
         }
     }
+}
+
+#[test]
+fn wetland_and_yard_surfaces_affect_cover_and_noise() {
+    let mut m = bare();
+    m.terrain = None;
+    m.areas.push(map::Area::new(map::AreaKind::Wetland, vec![Vec2::new(0.0, 0.0), Vec2::new(8.0, 0.0), Vec2::new(8.0, 8.0), Vec2::new(0.0, 8.0)]));
+    m.yard_objects.push(map::YardObject { kind: map::YardKind::Driveway, outline: vec![Vec2::new(10.0, 0.0), Vec2::new(16.0, 0.0), Vec2::new(16.0, 6.0), Vec2::new(10.0, 6.0)], height_m: 0.0, source: map::Source::Observed, colour: None, surface: Some(area::StreetSurface::Gravel) });
+    m.yard_objects.push(map::YardObject { kind: map::YardKind::Driveway, outline: vec![Vec2::new(20.0, 0.0), Vec2::new(26.0, 0.0), Vec2::new(26.0, 6.0), Vec2::new(20.0, 6.0)], height_m: 0.0, source: map::Source::Observed, colour: None, surface: Some(area::StreetSurface::Concrete) });
+    m.build_index();
+    let wet = Vec2::new(4.0, 4.0);
+    let gravel = Vec2::new(13.0, 3.0);
+    let concrete = Vec2::new(23.0, 3.0);
+    assert_eq!(m.footing(wet).cover, map::Cover::Wetland);
+    assert!(map::Cover::Wetland.soft());
+    assert!(sim::humans::senses::surface_noise(&m, wet) > 1.0);
+    assert!(sim::humans::senses::surface_noise(&m, gravel) > sim::humans::senses::surface_noise(&m, concrete));
 }

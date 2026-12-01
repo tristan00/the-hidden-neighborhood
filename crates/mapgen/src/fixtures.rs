@@ -35,7 +35,10 @@ fn at(f: &area::Fixture) -> Vec2 {
 }
 
 pub fn crossings(m: &mut MapData, a: &Area) {
-    for f in &a.fixtures {
+    let rank = |k: FixtureKind| match k { FixtureKind::Crossing => 0, FixtureKind::UnmarkedCrossing => 1, FixtureKind::KerbRamp => 2, _ => 3 };
+    let mut list: Vec<&area::Fixture> = a.fixtures.iter().collect();
+    list.sort_by_key(|f| rank(f.kind));
+    for f in list {
         let Some((ri, _, d, q, u)) = signage::nearest(m, at(f)) else { continue };
         let w = &m.roads[ri];
         if d > w.width * 0.5 + if f.kind == FixtureKind::KerbRamp { w.outer_half() } else { 1.0 } { continue }

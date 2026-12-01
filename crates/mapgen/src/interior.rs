@@ -360,6 +360,10 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
     let home = matches!(b.kind, BuildingKind::House | BuildingKind::Terrace);
     let found = if home && b.height < LOW_EAVE_M { Found::Slab } else if small {
         if b.kind == BuildingKind::Shed && r.chance(0.7) { Found::Skids } else { Found::Slab }
+    } else if b.basement == Some(true) {
+        Found::Basement
+    } else if b.basement == Some(false) {
+        if home && r.chance(h.crawl) { Found::Crawl } else { Found::Slab }
     } else if b.kind == BuildingKind::Apartments || !home {
         if r.chance(h.basement.max(0.3)) { Found::Basement } else { Found::Slab }
     } else {
@@ -816,9 +820,11 @@ impl<'a> B<'a> {
 
     fn floor(&mut self, li: usize, spots: &mut [Spot], open_plan: bool, zone: Option<(f32, f32, f32)>, r: &mut R) -> Vec<bool> {
         use RoomKind::*;
+        if spots.is_empty() { return Vec::new(); }
         let is = |spots: &[Spot], i: usize, j: usize, a: RoomKind, b: RoomKind| (spots[i].kind, spots[j].kind) == (a, b) || (spots[i].kind, spots[j].kind) == (b, a);
         let pairs: Vec<(usize, usize, Seg)> = (0..spots.len()).flat_map(|i| (i + 1..spots.len()).map(move |j| (i, j))).filter_map(|(i, j)| shared(&spots[i].rc, &spots[j].rc).map(|s| (i, j, s))).collect();
         let merged = |spots: &[Spot], i: usize, j: usize| open_plan && is(spots, i, j, Kitchen, Dining);
+        let stair_room = |rc: &Rect| zone.is_some_and(|(zs, za, zb)| (rc.s0 - 0.1..=rc.s1 + 0.1).contains(&zs) && rc.t0 < zb && rc.t1 > za);
         let mut reached = vec![false; spots.len()];
         reached[0] = true;
         let mut doors: Vec<(usize, f32, bool, f32)> = Vec::new();
@@ -842,7 +848,7 @@ impl<'a> B<'a> {
                 (Kitchen, Bathroom) if spots.iter().filter(|sp| sp.kind == Bathroom).count() > 1 => spots[to].kind = Utility,
                 _ => {}
             }
-            doors.push((pi, at, kind_open(spots[to].kind, r), w));
+            doors.push((pi, at, stair_room(&spots[from].rc) || stair_room(&spots[to].rc) || kind_open(spots[to].kind, r), w));
         }
         for (pi, (i, j, seg)) in pairs.iter().enumerate() {
             let extra = is(spots, *i, *j, Kitchen, Dining) || is(spots, *i, *j, Living, Dining) && r.chance(0.5);
@@ -1201,7 +1207,9 @@ impl<'a> B<'a> {
             let (sm, t) = ((unit.s0 + unit.s1) * 0.5, inn.t0);
             let a = self.f.w(sm, t - OUTER_WALL_M - 0.15);
             let bq = self.f.w(sm, t + 0.12);
-            self.it.passages.push(Passage { kind: PassageKind::DoorGap, a, b: bq, half_width_m: 0.6, bottom_z: floor, rise_m: 0.0, headroom_m: 0.015, gap_w_cm: 120.0, gap_h_cm: 1.5 });
+            if inside(bq, &self.b.footprint) && !inside(a, &self.b.footprint) {
+                self.it.passages.push(Passage { kind: PassageKind::DoorGap, a, b: bq, half_width_m: 0.6, bottom_z: floor, rise_m: 0.0, headroom_m: 0.015, gap_w_cm: 120.0, gap_h_cm: 1.5 });
+            }
             s0 = unit.s1;
         }
         self.inner = self.inner_full;
@@ -1797,6 +1805,7 @@ impl<'a> B<'a> {
 
 fn kind_open(kind: RoomKind, r: &mut R) -> bool {
     let p = match kind {
+        RoomKind::Hall => return true,
         RoomKind::Bedroom => 0.55,
         RoomKind::Bathroom => 0.45,
         RoomKind::Utility | RoomKind::Storage => 0.5,

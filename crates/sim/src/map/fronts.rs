@@ -82,7 +82,7 @@ pub fn style(b: &Building, map: &MapData, seed: u32) -> Style {
     let storeys = b.storey_count();
     let measured = (b.height - 0.3) / storeys.max(1) as f32;
     let old = matches!(e, Era::Historic | Era::Interwar);
-    Style {
+    let mut s = Style {
         era: e,
         storey_h: if b.storeys >= 1.0 && (2.5..4.5).contains(&measured) { measured } else { storey },
         bay_w: bay_w * (0.92 + (seed % 5) as f32 * 0.04),
@@ -93,7 +93,21 @@ pub fn style(b: &Building, map: &MapData, seed: u32) -> Style {
             _ => 0,
         },
         dormers: house && b.roof.rise_m >= 2.6 && matches!(c, "GB" | "IE" | "US" | "CA" | "FR" | "DE" | "NL" | "BE" | "CH" | "AT") && seed >> 11 & 3 != 0,
+    };
+    if let Some(hs) = b.style {
+        use area::HouseStyle as H;
+        match hs {
+            H::Cape => { s.dormers = b.roof.rise_m >= 1.8; s.bay_w = s.bay_w.min(2.5); s.bay_storeys = 0; }
+            H::Colonial => { s.bay_w = s.bay_w.min(2.45); s.bay_storeys = 0; }
+            H::Ranch => { s.dormers = false; s.bay_storeys = 0; s.bay_w *= 1.15; s.porch &= seed >> 7 & 3 == 0; }
+            H::RaisedRanch | H::SplitLevel => { s.dormers = false; s.bay_storeys = 0; s.porch = false; s.bay_w *= 1.12; }
+            H::Contemporary => { s.dormers = false; s.bay_storeys = 0; s.porch = false; s.bay_w *= 1.22; }
+            H::Bungalow => { s.porch = b.kind == BuildingKind::House; s.bay_storeys = 0; }
+            H::Townhouse => { s.bay_w = s.bay_w.min(2.35); s.porch = false; }
+            H::MultiFamily | H::Conventional => {}
+        }
     }
+    s
 }
 
 fn garage_span(map: &MapData, f: &Front, len: f32) -> Option<(f32, f32)> {
@@ -212,7 +226,7 @@ pub fn front_of(map: &MapData, bi: usize) -> Vec<Front> {
 
 pub fn porch_floors(map: &MapData, bi: usize) -> Vec<YardObject> {
     front_of(map, bi).iter().filter_map(|f| Some((f, f.porch?))).flat_map(|(f, (c0, w, door, _))| {
-        let slab = move |d: f32, half: f32, o0: f32, o1: f32, height_m: f32| YardObject { kind: YardKind::Deck, outline: vec![f.at(d - half, o0), f.at(d + half, o0), f.at(d + half, o1), f.at(d - half, o1)], height_m, colour: None, source: super::Source::Generated };
+        let slab = move |d: f32, half: f32, o0: f32, o1: f32, height_m: f32| YardObject { kind: YardKind::Deck, outline: vec![f.at(d - half, o0), f.at(d + half, o0), f.at(d + half, o1), f.at(d - half, o1)], height_m, colour: None, surface: None, source: super::Source::Generated };
         std::iter::once(slab(c0, w * 0.5, 0.0, PORCH_DEEP, PORCH_FLOOR)).chain(porch_steps(PORCH_FLOOR).map(move |(out, top)| slab(door, 0.7, PORCH_DEEP + out - 0.155, PORCH_DEEP + out + 0.155, top)))
     }).collect()
 }

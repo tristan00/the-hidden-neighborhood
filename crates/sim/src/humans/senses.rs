@@ -149,10 +149,28 @@ pub const WINDOW_LIGHT: f32 = 0.45;
 pub const WINDOW_LIGHT_M: f32 = 6.0;
 
 pub fn surface_noise(map: &crate::map::MapData, p: Vec2) -> f32 {
-    use crate::map::SurfaceKind as S;
+    use crate::map::{Cover as C, StreetSurface as St, SurfaceKind as S};
+    let paving = |s: Option<St>, base: f32| match s {
+        Some(St::Gravel) => 1.45,
+        Some(St::Wood | St::Woodchips) => 1.35,
+        Some(St::Grass | St::Dirt | St::Sand | St::ArtificialTurf) => 0.7,
+        _ => base,
+    };
     match map.surface_at(p).kind {
-        S::Ground => 0.7,
-        S::Pavement | S::Road | S::Path | S::Step | S::Rail => 1.0,
+        S::Ground => if map.footing(p).cover == C::Wetland { 1.15 } else { 0.7 },
+        S::Pavement | S::Road | S::Path => {
+            let g = map.footing(p);
+            let s = match g.cover {
+                C::Drive | C::Patio => map.yard_objects.get(g.of as usize).and_then(|y| y.surface),
+                C::Path => map.paths.get(g.of as usize).and_then(|w| w.surface),
+                C::Sidewalk => map.roads.get(g.of as usize).and_then(|w| w.sidewalk_surface),
+                C::Street => map.roads.get(g.of as usize).and_then(|w| w.surface),
+                C::Alley => map.alleys.get(g.of as usize).and_then(|w| w.surface),
+                _ => None,
+            };
+            paving(s, 1.0)
+        }
+        S::Step | S::Rail => 1.0,
         S::Deck => 1.5,
         S::FenceTop => 0.8,
         S::Roof => 1.7,

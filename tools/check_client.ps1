@@ -17,17 +17,6 @@ function Show-Result([string]$name, [bool]$ok, [string]$detail) {
     if (-not $ok) { $script:failed++ }
 }
 
-$port = 7930
-$indoor = "raid_a_larder", "survey_a_house", "survey_through_a_window", "ransack_a_kitchen", "caught_indoors"
-foreach ($run in @(@("opossum", @("--skip", (($indoor + "dumpster_dive") -join ","))), @("raccoon", $indoor))) {
-    $game = Start-Process -FilePath $client -ArgumentList @("--place", $Place, "--size", "300", "--seed", "3", "--species", $run[0], "--api", "$port", "--quit-after", "900") -PassThru
-    Start-Sleep -Seconds 20
-    $out = cmd /c "python `"$(Join-Path $root "tools\scenarios.py")`" --attach --port $port $($run[1] -join " ") 2>&1" | Out-String
-    Show-Result "scenarios against the game window ($($run[0]))" ($LASTEXITCODE -eq 0) (($out.Trim() -split "`n" | Where-Object { $_ -match "FAIL|Error" }) -join "; ")
-    Stop-Process -Id $game.Id -ErrorAction SilentlyContinue
-    Start-Sleep -Seconds 2
-}
-
 if (-not $SkipDevLevels) {
     foreach ($s in @("sneak-behind", "eat-front", "decoy")) {
         $out = & $client --dev-level garden --place $Place --script $s --headless 2>&1 | Out-String

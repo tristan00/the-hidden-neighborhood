@@ -68,7 +68,7 @@ pub fn add_bays(m: &mut MapData, seed: u64) -> usize {
         if height < 2.4 {
             continue;
         }
-        added.push(YardObject { colour: None, kind: YardKind::Bay, outline, height_m: height, source: Source::Generated });
+        added.push(YardObject { colour: None, surface: None, kind: YardKind::Bay, outline, height_m: height, source: Source::Generated });
     }
     let n = added.len();
     m.yard_objects.extend(added);

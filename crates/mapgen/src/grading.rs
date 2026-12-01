@@ -191,7 +191,7 @@ fn nodes(m: &MapData, t: &area::Terrain) -> Nodes {
         for i in g.within(&b.footprint, BY_WALL_M) { by_wall[i] |= point_in_polygon(g.at(i), &b.footprint) || dist_to_boundary(&b.footprint, g.at(i)) < BY_WALL_M; }
         for i in g.within(&b.footprint, REACH_M) { if g.hold[i] == Hold::Fixed && (point_in_polygon(g.at(i), &b.footprint) || dist_to_boundary(&b.footprint, g.at(i)) < REACH_M) { g.hold[i] = Hold::Free; } }
     }
-    for a in m.areas.iter().filter(|a| matches!(a.kind, AreaKind::Wood | AreaKind::Field)) {
+    for a in m.areas.iter().filter(|a| matches!(a.kind, AreaKind::Wood | AreaKind::Field | AreaKind::Wetland)) {
         for i in g.within(&a.polygon, 0.0) { if g.zone[i] == 0 && !by_wall[i] && a.contains(g.at(i)) { g.hold[i] = Hold::Fixed; } }
     }
     for a in m.areas.iter().filter(|a| matches!(a.kind, AreaKind::Pitch | AreaKind::Playground | AreaKind::Bare)) { g.level(a); }

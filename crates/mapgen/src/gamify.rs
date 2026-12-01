@@ -520,7 +520,7 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
                             let (u, v) = (side, back);
                             vec![add(add(c, u, -half), v, -1.0), add(add(c, u, half), v, -1.0), add(add(c, u, half), v, 1.0), add(add(c, u, -half), v, 1.0)]
                         };
-                        new_yard.push(YardObject { colour: None, kind, outline, height_m: kind.default_height_m(), source: Source::Generated });
+                        new_yard.push(YardObject { colour: None, surface: None, kind, outline, height_m: kind.default_height_m(), source: Source::Generated });
                         ex.play.push(add(c, norm(Vec2::new(h.centre.x - c.x, h.centre.y - c.y)), half + 0.6));
                         taken.push((c, half + 0.4));
                         added.push(if kind == YardKind::Trampoline { "trampoline" } else { "play set" });

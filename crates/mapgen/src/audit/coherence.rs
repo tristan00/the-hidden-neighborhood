@@ -77,7 +77,7 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
             }
         }
         let crossings: Vec<sim::map::Vec2> = mapped(K::Crossing).filter(|p| m.roads.iter().filter(|w| !w.service).any(|w| sim::map::dist_to_way(*p, w) <= w.width * 0.5 + 0.5)).collect();
-        let painted = crossings.iter().filter(|p| m.crossings.iter().any(|c| d2(c.at, **p) <= 3.5)).count();
+        let painted = crossings.iter().filter(|p| m.crossings.iter().any(|c| c.marks.is_some() && d2(c.at, **p) <= (c.width * 0.5 + 1.0).max(3.5))).count();
         let signs: Vec<_> = m.prop_facing.iter().filter(|(p, _)| m.props.iter().any(|q| matches!(q.kind, P::StopSign | P::GiveWaySign | P::SpeedLimitSign | P::SpeedZoneSign | P::TrafficLight) && d2(q.pos, *p) < 0.05)).collect();
         let along_road = signs
             .iter()

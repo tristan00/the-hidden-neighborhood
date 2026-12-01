@@ -199,7 +199,7 @@ fn cut(map: &mut MapData, a: Vec2, b: Vec2, envelopes: &[Vec<Vec2>]) -> (usize, 
                 if home && area(&rest.iter().map(|v| (v.x, v.y)).collect::<Vec<_>>()) < 25.0 {
                     continue;
                 }
-                extra.push(Building { kind, kind_source: bd.kind_source, footprint: rest, height: bd.height, base_m: bd.base_m, ground_elevation_m: bd.ground_elevation_m, wall: bd.wall, wall_source: bd.wall_source, wall_colour: bd.wall_colour, roof_faces: Vec::new(), roof_completion: Vec::new(), roof: bd.roof, storeys: bd.storeys, entrance: None, entrance_t: None, year: bd.year, purpose: bd.purpose.clone(), units: 0, frame: bd.frame, solar: false, garage: None });
+                extra.push(Building { kind, kind_source: bd.kind_source, footprint: rest, height: bd.height, base_m: bd.base_m, ground_elevation_m: bd.ground_elevation_m, wall: bd.wall, wall_source: bd.wall_source, wall_colour: bd.wall_colour, roof_faces: Vec::new(), roof_completion: Vec::new(), roof: bd.roof, storeys: bd.storeys, entrance: None, entrance_t: None, year: bd.year, purpose: bd.purpose.clone(), units: 0, frame: bd.frame, solar: false, garage: None, basement: bd.basement, style: bd.style });
             }
         }
     }

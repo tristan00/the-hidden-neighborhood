@@ -468,9 +468,36 @@ pub fn facade(b: &Building, map: &MapData, wall_c: Color, seed: u32) -> Facade {
     let proportion = 0.92 + (seed % 5) as f32 * 0.04;
     f.win_w *= proportion;
     f.shutters |= c == "FR" && b.storey_count() < 4 && matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) && matches!(e, Era::Historic | Era::Interwar);
+    dress(&mut f, b, map, e, wall_c, seed);
+    if let Some(hs) = b.style {
+        use area::HouseStyle as H;
+        match hs {
+            H::Contemporary => {
+                (f.win_w, f.win_h, f.panes) = (f.win_w.max(1.8), f.win_h.max(1.7), (1, 1));
+                (f.frame, f.shutters, f.hood, f.entry, f.eaves) = (dark_frame, false, Hood::None, Entry::Slab, Eaves::Plain);
+            }
+            H::Ranch | H::RaisedRanch | H::SplitLevel => {
+                (f.win_w, f.panes) = ((f.win_w * 1.25).min(2.1), (2, 1));
+                if !matches!(hs, H::Ranch) { f.shutters = false; }
+                f.entry = Entry::Gable;
+            }
+            H::Colonial => {
+                (f.win_w, f.panes, f.shutters, f.entry) = (f.win_w.min(1.1), (3, 2), b.wall != WallKind::Plaster, Entry::Portal);
+            }
+            H::Cape => {
+                (f.win_w, f.panes, f.shutters) = (f.win_w.min(1.05), (2, 2), b.wall != WallKind::Plaster);
+            }
+            H::Bungalow => {
+                (f.panes, f.eaves, f.entry) = ((3, 2), Eaves::Rafters, Entry::Gable);
+            }
+            H::Townhouse => {
+                (f.win_w, f.entry) = (f.win_w.min(1.1), Entry::Portal);
+            }
+            H::MultiFamily | H::Conventional => {}
+        }
+    }
     if f.shutters { f.win_w = f.win_w.min(1.25); }
     f.sill0 = (f.storey_h - f.win_h) * 0.55;
-    dress(&mut f, b, map, e, wall_c, seed);
     fit(&mut f, b);
     f
 }

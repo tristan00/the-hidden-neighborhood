@@ -30,7 +30,15 @@ pub fn add_porches(m: &mut MapData, seed: u64) {
         let at = |s: f32, o: f32| Vec2::new(d.at.x + d.along.x * s + d.out.x * o, d.at.y + d.along.y * s + d.out.y * o);
         let half_wall = d.wall_len * 0.5;
         let year = b.year.unwrap_or_else(|| m.lots.iter().find(|l| point_in_polygon(d.at, &l.outline)).map_or(0, |l| l.year_built));
-        let p = if year >= 1950 { new } else { old } * if b.kind == BuildingKind::Terrace { 0.4 } else { 1.0 };
+        let base_p = match b.style {
+            Some(area::HouseStyle::Bungalow) => 0.85,
+            Some(area::HouseStyle::Colonial | area::HouseStyle::Conventional) => 0.55,
+            Some(area::HouseStyle::Cape) => 0.25,
+            Some(area::HouseStyle::Ranch) => 0.2,
+            Some(area::HouseStyle::Contemporary | area::HouseStyle::RaisedRanch | area::HouseStyle::SplitLevel) => 0.0,
+            _ => if year >= 1950 { new } else { old },
+        };
+        let p = base_p * if b.kind == BuildingKind::Terrace { 0.4 } else { 1.0 };
         if roll >= p {
             continue;
         }
@@ -54,7 +62,7 @@ pub fn add_porches(m: &mut MapData, seed: u64) {
         if clash {
             continue;
         }
-        added.push(YardObject { colour: None, kind: YardKind::Porch, outline, height_m: YardKind::Porch.default_height_m(), source: Source::Generated });
+        added.push(YardObject { colour: None, surface: None, kind: YardKind::Porch, outline, height_m: YardKind::Porch.default_height_m(), source: Source::Generated });
     }
     m.yard_objects.extend(added);
 }

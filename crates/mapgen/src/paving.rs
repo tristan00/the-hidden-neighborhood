@@ -94,7 +94,7 @@ fn drawn(m: &MapData, poly: &[Vec2]) -> bool {
 }
 
 fn object(kind: YardKind, outline: Vec<Vec2>, source: Source) -> YardObject {
-    YardObject { colour: None, kind, outline, height_m: kind.default_height_m(), source }
+    YardObject { colour: None, surface: None, kind, outline, height_m: kind.default_height_m(), source }
 }
 
 pub fn interpret(m: &mut MapData, sure: bool) -> Seen {

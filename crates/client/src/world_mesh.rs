@@ -1041,7 +1041,7 @@ mod neighborhood_render_tests {
     #[test]
     fn rendered_step_treads_match_shared_physical_profile() {
         let map = sim::map::test_map();
-        let steps = sim::map::YardObject { kind: YardKind::Steps, outline: vec![MapVec2::new(0.0, 0.0), MapVec2::new(1.0, 0.0), MapVec2::new(1.0, 1.5), MapVec2::new(0.0, 1.5)], height_m: 0.9, colour: None, source: sim::map::Source::Generated };
+        let steps = sim::map::YardObject { kind: YardKind::Steps, outline: vec![MapVec2::new(0.0, 0.0), MapVec2::new(1.0, 0.0), MapVec2::new(1.0, 1.5), MapVec2::new(0.0, 1.5)], height_m: 0.9, colour: None, surface: None, source: sim::map::Source::Generated };
         let mut chunks = Chunks(BTreeMap::new());
         yard_object(&mut chunks, &mut Geo::default(), &steps, 0, &map);
         let mesh = chunks.0.into_values().next().unwrap().solid.into_mesh();

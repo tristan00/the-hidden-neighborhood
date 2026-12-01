@@ -96,7 +96,7 @@ pub fn alley_aprons(m: &mut MapData) -> usize {
         if clash {
             continue;
         }
-        added.push(sim::map::YardObject { colour: None, kind: sim::map::YardKind::Driveway, outline, height_m: sim::map::YardKind::Driveway.default_height_m(), source: sim::map::Source::Generated });
+        added.push(sim::map::YardObject { colour: None, surface: None, kind: sim::map::YardKind::Driveway, outline, height_m: sim::map::YardKind::Driveway.default_height_m(), source: sim::map::Source::Generated });
     }
     let n = added.len();
     m.yard_objects.extend(added);
@@ -205,14 +205,14 @@ pub fn connect_drives(m: &mut MapData) -> usize {
     let obs = Obstacles::new(m);
     let mut added = Vec::new();
     let mut grid: Option<DriveGrid> = None;
-    let drives: Vec<&Vec<Vec2>> = m.yard_objects.iter().filter(|y| y.kind == sim::map::YardKind::Driveway).map(|y| &y.outline).collect();
+    let drives: Vec<(&Vec<Vec2>, Option<sim::map::StreetSurface>)> = m.yard_objects.iter().filter(|y| y.kind == sim::map::YardKind::Driveway).map(|y| (&y.outline, y.surface)).collect();
     let touch = |a: &[Vec2], b: &[Vec2]| a.iter().any(|p| point_in_polygon(*p, b) || sim::map::dist_to_boundary(b, *p) < 0.6) || b.iter().any(|p| point_in_polygon(*p, a) || sim::map::dist_to_boundary(a, *p) < 0.6);
-    let mut joined: Vec<bool> = drives.iter().map(|o| { let (a, b, _) = drive_ends(o); crate::streets::on_carriage(m, a, 0.4) || crate::streets::on_carriage(m, b, 0.4) || o.iter().any(|p| crate::streets::on_carriage(m, *p, 0.4)) }).collect();
+    let mut joined: Vec<bool> = drives.iter().map(|(o, _)| { let (a, b, _) = drive_ends(o); crate::streets::on_carriage(m, a, 0.4) || crate::streets::on_carriage(m, b, 0.4) || o.iter().any(|p| crate::streets::on_carriage(m, *p, 0.4)) }).collect();
     let mut adrift = Vec::new();
-    while let Some(i) = (0..drives.len()).filter(|&i| !joined[i]).min_by(|&i, &j| { let near = |k: usize| drives[k].iter().filter_map(|p| nearest_carriageway(m, *p).map(|q| (q.x - p.x).hypot(q.y - p.y))).fold(f32::MAX, f32::min); near(i).total_cmp(&near(j)) }) {
+    while let Some(i) = (0..drives.len()).filter(|&i| !joined[i]).min_by(|&i, &j| { let near = |k: usize| drives[k].0.iter().filter_map(|p| nearest_carriageway(m, *p).map(|q| (q.x - p.x).hypot(q.y - p.y))).fold(f32::MAX, f32::min); near(i).total_cmp(&near(j)) }) {
         joined[i] = true;
-        let reached = (0..drives.len()).any(|j| joined[j] && j != i && !adrift.contains(&j) && touch(drives[i], drives[j]));
-        let (a, b, w) = drive_ends(drives[i]);
+        let reached = (0..drives.len()).any(|j| joined[j] && j != i && !adrift.contains(&j) && touch(drives[i].0, drives[j].0));
+        let (a, b, w) = drive_ends(drives[i].0);
         if reached { continue }
         let width = w.clamp(2.6, 3.5);
         let mut best: Option<(f32, Vec2, Vec2)> = None;
@@ -230,13 +230,13 @@ pub fn connect_drives(m: &mut MapData) -> usize {
             }
         }
         if let Some((d, end, dir)) = best {
-            added.push(sim::map::YardObject { colour: None, kind: sim::map::YardKind::Driveway, outline: strip(end, dir, d + 0.2, width), height_m: sim::map::YardKind::Driveway.default_height_m(), source: sim::map::Source::Generated });
+            added.push(sim::map::YardObject { colour: None, surface: drives[i].1, kind: sim::map::YardKind::Driveway, outline: strip(end, dir, d + 0.2, width), height_m: sim::map::YardKind::Driveway.default_height_m(), source: sim::map::Source::Generated });
         } else {
             let grid = grid.get_or_insert_with(|| DriveGrid::new(m, 1.3));
             let near = |p: Vec2| nearest_carriageway(m, p).map_or(f32::MAX, |q| (q.x - p.x).hypot(q.y - p.y));
             let end = if near(a) <= near(b) { a } else { b };
             match grid.route(end, DETOUR_M) {
-                Some(route) => added.extend(drive_strips(&route, 2.6)),
+                Some(route) => added.extend(drive_strips(&route, 2.6, drives[i].1)),
                 None => adrift.push(i),
             }
         }
@@ -315,7 +315,7 @@ pub fn garage_drives(m: &mut MapData) {
             }
         }
         match best {
-            Some((_, line)) => added.extend(drive_strips(&line, WIDTH)),
+            Some((_, line)) => added.extend(drive_strips(&line, WIDTH, None)),
             None => cut_off.push(gi),
         }
     }
@@ -378,7 +378,7 @@ pub fn attached_garages(m: &mut MapData, sites: &[crate::plots::Site]) {
         }).min_by(|a, b| (a.2 - a.3).total_cmp(&(b.2 - b.3)));
         let Some((u0, u1, v0, w)) = found else {
             if let Some(outline) = b.garage.filter(|g| g.attached == Some(true)).and_then(|g| garage_apron(m, s, if g.cars > 1 { 5.0 } else { 2.9 })) {
-                m.yard_objects.push(sim::map::YardObject { colour: None, kind: sim::map::YardKind::Driveway, outline, height_m: sim::map::YardKind::Driveway.default_height_m(), source: sim::map::Source::Generated });
+                m.yard_objects.push(sim::map::YardObject { colour: None, surface: None, kind: sim::map::YardKind::Driveway, outline, height_m: sim::map::YardKind::Driveway.default_height_m(), source: sim::map::Source::Generated });
             }
             continue
         };
@@ -401,7 +401,7 @@ pub fn attached_garages(m: &mut MapData, sites: &[crate::plots::Site]) {
         });
         if let Some((e, t)) = door { (m.buildings[s.building].entrance, m.buildings[s.building].entrance_t) = (Some(e), Some(t)); }
         if let Some(outline) = strip {
-            m.yard_objects.push(sim::map::YardObject { colour: None, kind: sim::map::YardKind::Driveway, outline, height_m: sim::map::YardKind::Driveway.default_height_m(), source: sim::map::Source::Generated });
+            m.yard_objects.push(sim::map::YardObject { colour: None, surface: None, kind: sim::map::YardKind::Driveway, outline, height_m: sim::map::YardKind::Driveway.default_height_m(), source: sim::map::Source::Generated });
         }
     }
 }
@@ -635,7 +635,7 @@ impl DriveGrid {
     }
 }
 
-fn drive_strips(line: &[Vec2], width: f32) -> Vec<sim::map::YardObject> {
+fn drive_strips(line: &[Vec2], width: f32, surface: Option<sim::map::StreetSurface>) -> Vec<sim::map::YardObject> {
     line.windows(2)
         .filter(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y) > 0.05)
         .enumerate()
@@ -644,7 +644,7 @@ fn drive_strips(line: &[Vec2], width: f32) -> Vec<sim::map::YardObject> {
             let lead = if k == 0 { 0.0 } else { width * 0.5 };
             let start = Vec2::new(w[0].x - dir.x * lead, w[0].y - dir.y * lead);
             let len = (w[1].x - w[0].x).hypot(w[1].y - w[0].y) + lead + width * 0.5;
-            sim::map::YardObject { colour: None, kind: sim::map::YardKind::Driveway, outline: strip(start, dir, len, width), height_m: sim::map::YardKind::Driveway.default_height_m(), source: sim::map::Source::Generated }
+            sim::map::YardObject { colour: None, surface, kind: sim::map::YardKind::Driveway, outline: strip(start, dir, len, width), height_m: sim::map::YardKind::Driveway.default_height_m(), source: sim::map::Source::Generated }
         })
         .collect()
 }

@@ -238,16 +238,6 @@ steers by hand and `stop` ends either.
 
 ## Checks
 
-* `python tools/scenarios.py` starts `serve` and plays 29 scenarios through the API: survival, walking, joining
-  and foraging, every task kind, the indoor tasks walked from headquarters (a larder raid, a survey by the cat
-  flap and one by an open window, a kitchen ransack, being caught), leading and joining operations (the
-  six-animal one, a dumpster dive on a map that has dumpsters, compost and bench), initiative and squad
-  leadership, alliance and absorption, a joint operation, hostile ground, combat, death, cameras and animal
-  control, rewilding, save and restore, and NPC squads left to themselves. `--attach --port N` runs them against
-  a running client; it stops with an error if the port is not answering.
-* `python tools/scenarios.py full_progression` plays one unstaged game from spawn to squad leader. On the test
-  map it finishes on seeds 3, 5 and 7 (107,460, 112,300 and 513,220 ticks). On seed 11 it becomes squad leader
-  unhurt but neither operation it leads comes off in 600,000 ticks: its rats lose their nerve and bail.
 * `cargo run -p mechanics --release --bin mechanics -- AREA.json...` (`tasks.rs`): stealth against the people's
   senses, the mischief tasks, errands, sabotage, a player-led bin run, a trick.
 * `cargo run -p mechanics --release --bin reach -- AREA.json...`: every garden and house reached by some animal.

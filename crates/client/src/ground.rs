@@ -114,9 +114,9 @@ impl Sheet<'_> {
         match g.cover {
             Cover::Street if plain(&self.map.roads[g.of as usize]) => (Cover::Street, u32::MAX),
             Cover::Alley if plain(&self.map.alleys[g.of as usize]) => (Cover::Street, u32::MAX),
-            Cover::Sidewalk if self.streets.pavement.0 == Surface::Asphalt => (Cover::Sidewalk, u32::MAX),
+            Cover::Sidewalk if self.streets.pavement.0 == Surface::Asphalt && self.map.roads[g.of as usize].sidewalk_surface.is_none() => (Cover::Sidewalk, u32::MAX),
             Cover::Carriageway | Cover::Bay | Cover::Cycleway | Cover::Hump | Cover::Footway => (g.cover, self.map.areas[g.of as usize].surface.map_or(u32::MAX, |s| s as u32)),
-            Cover::Park | Cover::Field | Cover::Wood | Cover::Grass | Cover::Planting | Cover::Bank | Cover::Paved | Cover::Open => (g.cover, u32::MAX),
+            Cover::Park | Cover::Field | Cover::Wood | Cover::Wetland | Cover::Grass | Cover::Planting | Cover::Bank | Cover::Paved | Cover::Open => (g.cover, u32::MAX),
             c => (c, g.of),
         }
     }
@@ -159,12 +159,19 @@ impl Sheet<'_> {
                 let (s, c) = vernacular::road(w, map);
                 (c, s, along(&w.points))
             }
-            Cover::Sidewalk => (self.streets.pavement.1, self.streets.pavement.0, if of == u32::MAX { 0.0 } else { along(&map.roads[of as usize].points) }),
+            Cover::Sidewalk => {
+                let (s, c) = if of == u32::MAX {
+                    self.streets.pavement
+                } else {
+                    map.roads[of as usize].sidewalk_surface.and_then(vernacular::paving).unwrap_or(self.streets.pavement)
+                };
+                (c, s, if of == u32::MAX { 0.0 } else { along(&map.roads[of as usize].points) })
+            }
             Cover::Path | Cover::Stair => {
                 let w = &map.paths[of as usize];
                 let (s, c) = match w.surface {
                     Some(StreetSurface::Concrete) => self.streets.pavement,
-                    None if !w.unpaved && map.areas.iter().any(|a| matches!(a.kind, AreaKind::Park | AreaKind::Field | AreaKind::Wood) && inside_poly(at, &a.polygon)) => (Surface::Asphalt, candy(104, 103, 101)),
+                    None if !w.unpaved && map.areas.iter().any(|a| matches!(a.kind, AreaKind::Park | AreaKind::Field | AreaKind::Wetland | AreaKind::Wood) && inside_poly(at, &a.polygon)) => (Surface::Asphalt, candy(104, 103, 101)),
                     None if !w.unpaved => self.streets.pavement,
                     _ => vernacular::road(w, map),
                 };
@@ -172,12 +179,21 @@ impl Sheet<'_> {
             }
             Cover::Drive => {
                 let (y, dir, seed) = yard(of);
-                let (s, c) = vernacular::drive(map, seed);
+                let (s, c) = match y.surface {
+                    Some(StreetSurface::PavingStones) => (Surface::BrickPaving, candy(134, 112, 98)),
+                    Some(st) => vernacular::paving(st).unwrap_or_else(|| vernacular::drive(map, seed)),
+                    None => vernacular::drive(map, seed),
+                };
                 (y.colour.map_or(c, |[r, g, b]| candy(r, g, b)), s, dir)
             }
             Cover::Patio => {
                 let (y, dir, _) = yard(of);
-                (y.colour.map_or(tone(&look::CONCRETE, 1.02), |[r, g, b]| candy(r, g, b)), Surface::Flags, dir)
+                let (s, c) = match y.surface {
+                    Some(StreetSurface::PavingStones) => (Surface::Flags, tone(&look::CONCRETE, 1.02)),
+                    Some(st) => vernacular::paving(st).unwrap_or((Surface::Flags, tone(&look::CONCRETE, 1.02))),
+                    None => (Surface::Flags, tone(&look::CONCRETE, 1.02)),
+                };
+                (y.colour.map_or(c, |[r, g, b]| candy(r, g, b)), s, dir)
             }
             Cover::Bed => (candy(78, 58, 44), Surface::Chips, 0.0),
             Cover::Bank => (mix(tone(&look::FENCE_WOOD, 0.35), grass(0.4), 0.6), Surface::Soil, 0.0),
@@ -187,6 +203,7 @@ impl Sheet<'_> {
             Cover::Yard => (grass(0.95 + t(3)), Surface::Grass, 0.0),
             Cover::Park => (grass(0.92), Surface::Grass, 0.0),
             Cover::Field => (grass(0.82), Surface::Grass, 0.0),
+            Cover::Wetland => (mix(grass(0.55), candy(74, 82, 58), 0.55), Surface::Soil, 0.0),
             Cover::Wood => (mix(grass(0.5), tone(&look::FENCE_WOOD, 0.5), 0.6), Surface::Litter, 0.0),
             Cover::Open => (self.open.0, self.open.1, 0.0),
         }
@@ -797,7 +814,7 @@ fn ground_cover(c: &mut Chunks, map: &MapData) {
                 let weed = h >> 13 & 7 == 0 && (k as f32) < len * 2.6;
                 let off = side * (w.width * 0.5 + if weed { -0.04 } else { -0.5 * unit(h >> 16).powi(2) - 0.04 });
                 let p = MapVec2::new(s[0].x + dx * t - dy / len * off, s[0].y + dy * t + dx / len * off);
-                if drift < 0.35 || !weed && shed < 0.2 && h >> 20 & 7 != 0 || map.roads.iter().any(|o| !std::ptr::eq(o, w) && sim::map::dist_to_way(p, o) < o.width * 0.5 + 0.2) {
+                if drift < 0.35 || !weed && shed < 0.2 && h >> 20 & 7 != 0 || weed && map.kerb_edge(p) < -0.35 || map.roads.iter().any(|o| !std::ptr::eq(o, w) && sim::map::dist_to_way(p, o) < o.width * 0.5 + 0.2) {
                     continue;
                 }
                 let leaf = &mut c.at(p).leaf;
@@ -817,20 +834,21 @@ fn ground_cover(c: &mut Chunks, map: &MapData) {
                 let t = unit(h >> 3);
                 let o = 0.06 + 0.12 * unit(h >> 12);
                 let p = MapVec2::new(a.x + dx * t + dy / len * sign * o, a.y + dy * t - dx / len * sign * o);
-                if unit(vary((p.x / 2.5).floor(), (p.y / 2.5).floor(), 71)) < 0.45 || map.is_blocked(p) {
+                if unit(vary((p.x / 2.5).floor(), (p.y / 2.5).floor(), 71)) < 0.45 || map.is_blocked(p) || map.yard_objects.iter().any(|y| matches!(y.kind, sim::map::YardKind::Porch | sim::map::YardKind::Deck) && inside_poly(p, &y.outline)) {
                     continue;
                 }
                 clump(&mut c.at(p).leaf, if h >> 6 & 3 == 0 { Plant::Fern } else { Plant::Herb }, to_bevy(p, 0.02), 0.08 + 0.16 * unit(h >> 17), 0, h);
             }
         }
     }
-    for (ai, a) in map.areas.iter().enumerate().filter(|(_, a)| matches!(a.kind, AreaKind::Field | AreaKind::Wood | AreaKind::Planting) && a.polygon.len() > 2) {
+    for (ai, a) in map.areas.iter().enumerate().filter(|(_, a)| matches!(a.kind, AreaKind::Field | AreaKind::Wood | AreaKind::Planting | AreaKind::Wetland) && a.polygon.len() > 2) {
         let (lo, hi) = sim::map::bbox(&a.polygon);
-        let n = (((hi.x - lo.x) * (hi.y - lo.y) * 0.35) as usize).min(4000);
+        let density = if a.kind == AreaKind::Wetland { 0.8 } else { 0.35 };
+        let n = (((hi.x - lo.x) * (hi.y - lo.y) * density) as usize).min(4000);
         for k in 0..n {
             let h = vary(lo.x + k as f32 * 3.7, lo.y + ai as f32, 101 + k as u32);
             let p = MapVec2::new(lo.x + unit(h) * (hi.x - lo.x), lo.y + unit(h >> 11) * (hi.y - lo.y));
-            if !inside_poly(p, &a.polygon) || map.is_blocked(p) || !matches!(map.footing(p).cover, Cover::Field | Cover::Wood | Cover::Planting) {
+            if !inside_poly(p, &a.polygon) || map.is_blocked(p) || !matches!(map.footing(p).cover, Cover::Field | Cover::Wood | Cover::Planting | Cover::Wetland) {
                 continue;
             }
             let kind = match (a.kind, h >> 7 & 7) {
@@ -839,11 +857,14 @@ fn ground_cover(c: &mut Chunks, map: &MapData) {
                 (AreaKind::Wood, _) => Plant::Herb,
                 (AreaKind::Planting, 0..=3) => Plant::Lavender,
                 (AreaKind::Planting, _) => Plant::Herb,
+                (AreaKind::Wetland, 0..=5) => Plant::Reed,
+                (AreaKind::Wetland, _) => Plant::Herb,
                 (_, 0) => Plant::Daisy,
                 (_, 1) => Plant::Herb,
                 _ => Plant::Reed,
             };
-            clump(&mut c.at(p).leaf, kind, to_bevy(p, 0.0), (0.25 + unit(h >> 5) * 0.35) * leaves, (h >> 9) as u8 % 5, h);
+            let scale = if a.kind == AreaKind::Wetland { 0.55 + unit(h >> 5) * 0.5 } else { 0.25 + unit(h >> 5) * 0.35 };
+            clump(&mut c.at(p).leaf, kind, to_bevy(p, 0.0), scale * leaves, (h >> 9) as u8 % 5, h);
         }
     }
 }

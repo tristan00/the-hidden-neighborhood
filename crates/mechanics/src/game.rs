@@ -137,15 +137,16 @@ fn plan(p: &Play, paths: &Paths, me: Vec2, to: Vec2, level: Option<usize>) -> Op
         Some(sim::motion::indoors::route(&w.shared.movers.world, d.traits(), b, from, goal)?.into_iter().map(|(at, z)| Way { at, up: Some(z), fine: true }).collect::<Vec<_>>())
     };
     match (here, there) {
-        (Some((a, la)), Some((b, lb))) if a == b => route(a, Some((me, la)), Some((to, lb))),
+        (Some((a, la)), Some((b, lb))) if a == b => route(a, Some((me, la)), Some((to, lb))).or_else(|| route(a, Some((me, la)), None)),
         (Some((a, la)), _) => route(a, Some((me, la)), None).or_else(|| outdoors(to)),
         (None, Some((b, lb))) => route(b, None, Some((to, lb))).and_then(|r| Some(outdoors(r[0].at)?.into_iter().chain(r).collect())),
         (None, None) => outdoors(to),
     }
 }
 
-fn left(me: Vec2, path: &[Way]) -> f32 {
-    path.first().map_or(0.0, |w| dist(me, w.at)) + path.windows(2).map(|w| dist(w[0].at, w[1].at)).sum::<f32>()
+fn left(me: Vec2, z: f32, path: &[Way]) -> f32 {
+    path.first().map_or(0.0, |w| dist(me, w.at) + w.up.filter(|_| w.fine).map_or(0.0, |u| (u - z).abs()))
+        + path.windows(2).map(|w| dist(w[0].at, w[1].at)).sum::<f32>()
 }
 
 fn axes(from: Vec2, to: Vec2) -> (i16, i16) {
@@ -275,20 +276,20 @@ impl Game {
                 if *stuck % STUCK_JUMP == 0 {
                     queue.push_back(Command::Jump);
                 }
-                let reached = |path: &[Way]| path.first().is_some_and(|w| dist(me, w.at) <= if w.fine { DOOR_M } else { WAYPOINT_M });
+                let z = rec.sim().world().shared.bodies[&rec.sim().world().shared.player].z;
+                let reached = |path: &[Way]| path.first().is_some_and(|w| dist(me, w.at) <= if w.fine { DOOR_M } else { WAYPOINT_M } && w.up.is_none_or(|up| !w.fine || (up - z).abs() <= 0.7));
                 if path.is_empty() || tick >= *planned + REPLAN_TICKS || *stuck % (STUCK_JUMP * 2) == 0 || path.len() == 1 && reached(path) {
                     *planned = tick;
                     *path = plan(rec.sim(), &paths.expect("made for a goto"), me, *to, *level).filter(|p| !p.is_empty()).unwrap_or_else(|| vec![Way { at: *to, up: None, fine: false }]);
-                    *best = left(me, path);
+                    *best = left(me, z, path);
                 }
                 while path.len() > 1 && reached(path) {
                     path.remove(0);
                 }
-                if left(me, path) < *best - PROGRESS_M {
-                    *best = left(me, path);
+                if left(me, z, path) < *best - PROGRESS_M {
+                    *best = left(me, z, path);
                     *stuck = 0;
                 }
-                let z = rec.sim().world().shared.bodies[&rec.sim().world().shared.player].z;
                 if path[0].up.is_some_and(|up| up - z > HOP_M && dist(me, path[0].at) <= HOP_FROM_M) && tick % HOP_EVERY == 0 {
                     queue.push_back(Command::Jump);
                 }

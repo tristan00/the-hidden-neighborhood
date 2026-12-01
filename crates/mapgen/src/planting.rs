@@ -151,7 +151,7 @@ pub fn add_planting(m: &mut MapData, seed: u64) {
                     let corner = |sa: f32, so: f32| Vec2::new(cb.x + u.x * sa + out.x * so, cb.y + u.y * sa + out.y * so);
                     let outline = vec![corner(-hl, -hw), corner(hl, -hw), corner(hl, hw), corner(-hl, hw)];
                     if outline.iter().all(|p| obs.fits(*p, 0.05, bi) && !clash_new(*p, 0.1)) && obs.fits(cb, 0.2, bi) {
-                        added.push(YardObject { colour: None, kind: YardKind::RaisedBed, outline, height_m: 0.3, source: Source::Generated });
+                        added.push(YardObject { colour: None, surface: None, kind: YardKind::RaisedBed, outline, height_m: 0.3, source: Source::Generated });
                     }
                     continue;
                 }
@@ -159,7 +159,7 @@ pub fn add_planting(m: &mut MapData, seed: u64) {
                     continue;
                 }
                 let h = 0.55 + 0.5 * rng.unit_f32();
-                added.push(YardObject { colour: None, kind: YardKind::Shrub, outline: octagon(c, r), height_m: h, source: Source::Generated });
+                added.push(YardObject { colour: None, surface: None, kind: YardKind::Shrub, outline: octagon(c, r), height_m: h, source: Source::Generated });
             }
         }
     }

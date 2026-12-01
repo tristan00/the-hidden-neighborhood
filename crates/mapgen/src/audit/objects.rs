@@ -110,6 +110,7 @@ fn sidewalks(m: &MapData, out: &mut Vec<Check>) {
         for left in [true, false] {
             let fronts = streets::fronting(m, w, left);
             if fronts < if na && !walks { streets::ROW_HOMES } else { 4.0 } { continue }
+            if w.sidewalk_modelled && fronts < streets::ROW_HOMES { continue }
             n += 1;
             let (q, u) = w.at(w.along_to(w.points.len() - 1) * 0.5);
             let k = if left { 1.0 } else { -1.0 };

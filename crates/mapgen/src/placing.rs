@@ -188,8 +188,10 @@ pub fn settle(m: &mut MapData) {
         if y.kind != YardKind::Car || over(&y.outline) == 0 || m.footing(plots::centroid(&y.outline)).cover.carriageway() { return Some(y.outline.clone()) }
         let c = plots::centroid(&y.outline);
         let u = sim::map::longest_edge_dir(&y.outline);
-        (0..=16).flat_map(|k| [1.0, -1.0].map(|s| k as f32 * 0.25 * s)).map(|d| y.outline.iter().map(|p| Vec2::new(p.x + u.x * d, p.y + u.y * d)).collect::<Vec<_>>())
-            .find(|o| over(o) == 0 && !m.footing(Vec2::new(c.x + o[0].x - y.outline[0].x, c.y + o[0].y - y.outline[0].y)).cover.soft() && !o.iter().any(|p| m.buildings.iter().any(|b| point_in_polygon(*p, &b.footprint))))
+        let lim = if y.source == Source::Generated { 16 } else { 5 };
+        let slid = (0..=lim).flat_map(|k| [1.0, -1.0].map(|s| k as f32 * 0.25 * s)).map(|d| y.outline.iter().map(|p| Vec2::new(p.x + u.x * d, p.y + u.y * d)).collect::<Vec<_>>())
+            .find(|o| over(o) == 0 && !m.footing(Vec2::new(c.x + o[0].x - y.outline[0].x, c.y + o[0].y - y.outline[0].y)).cover.soft() && !o.iter().any(|p| m.buildings.iter().any(|b| point_in_polygon(*p, &b.footprint))));
+        if y.source == Source::Generated { slid } else { slid.or_else(|| Some(y.outline.clone())) }
     }).collect();
     let mut drawn_in = drawn_in.into_iter();
     m.yard_objects.retain_mut(|y| drawn_in.next().unwrap().map(|o| y.outline = o).is_some());

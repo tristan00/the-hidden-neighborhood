@@ -63,6 +63,8 @@ pub fn import(a: &Area, m: &mut MapData) {
         w.foot_access = s.foot_access;
         w.name = s.name.clone();
         w.surface = s.surface;
+        w.sidewalk_surface = s.sidewalk_surface;
+        w.sidewalk_modelled = s.sidewalk_modelled;
         w.oneway = s.oneway;
         w.lanes = s.lanes;
         w.center_marking = s.center_marking;
@@ -110,6 +112,8 @@ fn join(mut ways: Vec<Way>) -> Vec<Way> {
                 out.name = out.name.or_else(|| ways[i].name.clone()).or(b.name);
                 out.width = ways[i].width.max(b.width);
                 out.class = out.class.or(b.class);
+                out.sidewalk_surface = out.sidewalk_surface.or(b.sidewalk_surface);
+                out.sidewalk_modelled = ways[i].sidewalk_modelled || b.sidewalk_modelled;
                 out.edges = [0, 1].map(|k| ways[i].edges[k].max(b.edges[k]));
                 ways[i] = out;
                 ways.remove(j);
@@ -434,6 +438,7 @@ pub fn sections(a: &Area, m: &mut MapData) {
     m.kerb_m = kerb;
     let sidewalked = sidewalked(m);
     for w in m.roads.iter_mut().filter(|_| na && !sidewalked) {
+        if w.sidewalk_modelled { continue }
         for k in 0..2 {
             if w.edges[k].walk_m <= 0.0 || w.edges[k].verge_m >= 0.3 { continue }
             w.edges[k] = Edge::default();
@@ -481,7 +486,13 @@ pub fn sections(a: &Area, m: &mut MapData) {
             let e = w.edge(left);
             let fronts = fronting(m, w, left);
             let fronted = fronts >= SIDE_HOMES;
-            let default = !plain && if na { fronted && (sidewalked || old || density[i] >= 2.0 * ROW_HOMES || fronts >= ROW_HOMES) } else { town && (fronted || walks_usual || built_up) || fronts >= SIDE_HOMES * 2.0 };
+            let default = !plain && if w.sidewalk_modelled && e.walk_m <= 0.0 {
+                fronts >= ROW_HOMES
+            } else if na {
+                fronted && (sidewalked || old || density[i] >= 2.0 * ROW_HOMES || fronts >= ROW_HOMES)
+            } else {
+                town && (fronted || walks_usual || built_up) || fronts >= SIDE_HOMES * 2.0
+            };
             let kerb_m = if !plain && !shared(w) && (built_up && (wide(m) || density[i] >= 2.0) || e.walk_m > 0.0 || default) { kerb } else { 0.0 };
             match flanks[i][usize::from(!left)] {
                 Some((off, width)) if !plain => {

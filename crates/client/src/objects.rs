@@ -72,7 +72,7 @@ impl Hall {
         let c = self.place(format!("{kind:?}{note}"), w, h.max(0.3));
         let sides = if matches!(kind, YardKind::Shrub | YardKind::Trampoline | YardKind::HotTub) { 14 } else { 4 };
         let outline = if sides == 4 { rect(c.x - w * 0.5, c.y - d * 0.5, c.x + w * 0.5, c.y + d * 0.5) } else { (0..sides).map(|k| { let a = k as f32 * std::f32::consts::TAU / sides as f32; Vec2::new(c.x + a.cos() * w * 0.5, c.y + a.sin() * d * 0.5) }).collect() };
-        self.map.yard_objects.push(YardObject { kind, outline, height_m: h, colour: None, source: Source::Osm });
+        self.map.yard_objects.push(YardObject { kind, outline, height_m: h, colour: None, surface: None, source: Source::Osm });
     }
 
     fn fence(&mut self, material: FenceMaterial, form: Option<BarrierForm>, h: f32, base: Option<BarrierBase>, gate: bool) {
@@ -189,7 +189,7 @@ fn gallery(country: &str) -> (MapData, Vec<Exhibit>, Vec<(Vec2, String, f32)>) {
     for (k, x, w, deep, h) in [(YardKind::Porch, 0.0, 3.6, 2.0, 0.6), (YardKind::Bay, -2.6, 2.4, 0.9, 2.7), (YardKind::Deck, 0.0, 5.0, 3.0, 0.45)] {
         l.house(&format!("{k:?}OnHouse"), K::House, 9.0, 7.0, 5.6, W::Brick, R::Gabled, 1962, false);
         let c = l.shows.last().expect("a house").at;
-        l.map.yard_objects.push(YardObject { kind: k, outline: rect(c.x + x - w * 0.5, c.y - 3.5 - deep, c.x + x + w * 0.5, c.y - 3.5), height_m: h, colour: None, source: Source::Osm });
+        l.map.yard_objects.push(YardObject { kind: k, outline: rect(c.x + x - w * 0.5, c.y - 3.5 - deep, c.x + x + w * 0.5, c.y - 3.5), height_m: h, colour: None, surface: None, source: Source::Osm });
     }
     use TreeGenus as G;
     for (n, g, p, h, r, low) in [("TreeOak", Some(G::Quercus), false, 13.0, 5.5, 2.4), ("TreeLinden", Some(G::Tilia), false, 15.0, 4.4, 2.4), ("TreeElm", Some(G::Zelkova), false, 13.0, 5.0, 2.6), ("TreeAsh", Some(G::Fraxinus), false, 14.0, 4.6, 3.0), ("TreeChestnut", Some(G::Aesculus), false, 15.0, 5.2, 2.2), ("TreeFruit", Some(G::Malus), false, 5.0, 2.4, 1.4), ("TreeGum", Some(G::Eucalyptus), false, 19.0, 5.0, 5.0), ("TreeOlive", Some(G::Olea), false, 6.0, 2.8, 1.5), ("TreeMesquite", Some(G::Prosopis), false, 6.0, 4.0, 1.4), ("TreeMaple", Some(G::Acer), false, 11.0, 4.2, 2.0), ("TreeBirch", Some(G::Betula), false, 12.0, 2.8, 2.4), ("TreePlane", Some(G::Platanus), false, 18.0, 6.5, 3.5), ("TreePine", Some(G::Pinus), false, 15.0, 3.6, 6.0), ("TreeCedar", Some(G::Cedrus), false, 16.0, 6.0, 2.0), ("TreeSpruce", Some(G::Picea), false, 14.0, 3.0, 1.2), ("TreeRedwood", Some(G::Sequoia), false, 28.0, 4.0, 4.0), ("TreeCypress", Some(G::Cupressus), false, 9.0, 1.1, 0.5), ("TreePoplar", Some(G::Populus), false, 16.0, 2.2, 1.6), ("TreeWillow", Some(G::Salix), false, 10.0, 4.6, 1.8), ("TreeCherry", Some(G::Prunus), false, 6.0, 2.8, 1.6), ("TreePalm", None, true, 12.0, 2.6, 8.0), ("TreeYoung", None, false, 4.0, 1.2, 1.5)] {

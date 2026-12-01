@@ -77,9 +77,11 @@ pub struct Building {
     pub entrance: Option<u32>,
     pub entrance_t: Option<f32>,
     pub year: Option<u16>,
+    pub style: Option<area::HouseStyle>,
     pub purpose: Option<String>,
     pub units: u16,
     pub frame: Option<area::Frame>,
+    pub basement: Option<bool>,
     pub solar: bool,
     pub garage: Option<area::GarageRecord>,
 }
@@ -144,7 +146,7 @@ impl BuildingKind {
 
 impl Building {
     pub fn new(kind: BuildingKind, footprint: Vec<Vec2>, height: f32) -> Building {
-        Building { kind, kind_source: Source::Generated, footprint, height, base_m: 0.0, ground_elevation_m: None, wall: kind.default_wall(), wall_source: Source::Generated, wall_colour: None, roof_faces: Vec::new(), roof_completion: Vec::new(), roof: Roof::default(), storeys: 0.0, entrance: None, entrance_t: None, year: None, purpose: None, units: 0, frame: None, solar: false, garage: None }
+        Building { kind, kind_source: Source::Generated, footprint, height, base_m: 0.0, ground_elevation_m: None, wall: kind.default_wall(), wall_source: Source::Generated, wall_colour: None, roof_faces: Vec::new(), roof_completion: Vec::new(), roof: Roof::default(), storeys: 0.0, entrance: None, entrance_t: None, year: None, style: None, purpose: None, units: 0, frame: None, basement: None, solar: false, garage: None }
     }
 
     pub fn storey_count(&self) -> u8 {
@@ -175,6 +177,8 @@ pub struct Way {
     pub foot_access: Option<FootAccess>,
     pub name: Option<String>,
     pub surface: Option<StreetSurface>,
+    pub sidewalk_surface: Option<StreetSurface>,
+    pub sidewalk_modelled: bool,
     pub oneway: Option<bool>,
     pub lanes: Option<u8>,
     pub center_marking: Option<bool>,
@@ -220,7 +224,7 @@ pub fn parking_depth(kind: ParkingKind) -> f32 {
 
 impl Way {
     pub fn new(points: Vec<Vec2>, width: f32) -> Way {
-        Way { points, width, edges: [Edge { kerb_m: KERB_M, verge_m: 0.0, walk_m: DEFAULT_WALK_M }; 2], drawn: true, steps: false, class: None, turn_start_m: 0.0, turn_end_m: 0.0, service: false, unlit: false, lit: false, unpaved: false, bridge: false, deck_elevation_m: None, foot_access: None, name: None, surface: None, oneway: None, lanes: None, center_marking: None, cycle_lane_sides: None, parking_left: None, parking_right: None }
+        Way { points, width, edges: [Edge { kerb_m: KERB_M, verge_m: 0.0, walk_m: DEFAULT_WALK_M }; 2], drawn: true, steps: false, class: None, turn_start_m: 0.0, turn_end_m: 0.0, service: false, unlit: false, lit: false, unpaved: false, bridge: false, deck_elevation_m: None, foot_access: None, name: None, surface: None, sidewalk_surface: None, sidewalk_modelled: false, oneway: None, lanes: None, center_marking: None, cycle_lane_sides: None, parking_left: None, parking_right: None }
     }
     pub fn is_bridge(&self) -> bool { self.bridge || self.deck_elevation_m.is_some() }
     pub fn along_to(&self, seg: usize) -> f32 {
@@ -271,6 +275,7 @@ pub enum AreaKind {
     Yard,
     Park,
     Water,
+    Wetland,
     Field,
     Wood,
     Paved,
@@ -305,7 +310,7 @@ impl AreaKind {
         self.carriage() || self == AreaKind::Footway
     }
     pub fn green(self) -> bool {
-        matches!(self, AreaKind::Park | AreaKind::Field | AreaKind::Wood | AreaKind::Grass | AreaKind::Pitch | AreaKind::Playground)
+        matches!(self, AreaKind::Park | AreaKind::Wetland | AreaKind::Field | AreaKind::Wood | AreaKind::Grass | AreaKind::Pitch | AreaKind::Playground)
     }
 }
 
@@ -837,6 +842,7 @@ pub struct YardObject {
     pub outline: Vec<Vec2>,
     pub height_m: f32,
     pub colour: Option<[u8; 3]>,
+    pub surface: Option<StreetSurface>,
     pub source: Source,
 }
 
@@ -1258,6 +1264,8 @@ impl MapData {
             pt(&mut h, &b.roof.ridge_dir);
             h.write_u8(b.roof.source as u8);
             h.write_f32(b.storeys);
+            h.write_u8(b.style.map_or(0, |v| v as u8 + 1));
+            h.write_u8(b.basement.map_or(0, |v| u8::from(v) + 1));
             h.write_bytes(b.purpose.as_deref().unwrap_or("").as_bytes());
             h.write_u64(b.units as u64 | (b.solar as u64) << 16 | b.frame.map_or(0, |f| f as u64 + 1) << 17);
             h.write_u64(b.footprint.len() as u64);
@@ -1271,6 +1279,8 @@ impl MapData {
                 h.write_u8(w.drawn as u8 | (w.steps as u8) << 1);
                 h.write_u8(w.class.map_or(0, |v| v as u8 + 1));
                 h.write_u8(w.surface.map_or(0, |v| v as u8 + 1));
+                h.write_u8(w.sidewalk_surface.map_or(0, |v| v as u8 + 1));
+                h.write_u8(w.sidewalk_modelled as u8);
                 h.write_u8(w.oneway.map_or(0, |v| v as u8 + 1));
                 h.write_u8(w.lanes.unwrap_or(0));
                 h.write_u8(w.center_marking.map_or(0, |v| v as u8 + 1));
@@ -1388,6 +1398,7 @@ impl MapData {
             h.write_u8(y.source as u8);
             h.write_f32(y.height_m);
             if let Some(c) = y.colour { h.write_u8(0xC3); h.write_bytes(&c); }
+            h.write_u8(y.surface.map_or(0, |v| v as u8 + 1));
             h.write_u64(y.outline.len() as u64);
             y.outline.iter().for_each(|p| pt(&mut h, p));
         }

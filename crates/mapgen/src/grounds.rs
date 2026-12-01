@@ -213,7 +213,7 @@ pub fn allotments(m: &mut MapData) {
         let along = lane.map_or_else(|| sim::map::longest_edge_dir(h), |s| { let l = (s[1].x - s[0].x).hypot(s[1].y - s[0].y).max(1e-3); Vec2::new((s[1].x - s[0].x) / l, (s[1].y - s[0].y) / l) });
         let f = plots::Frame { at: c, along, out: Vec2::new(-along.y, along.x) };
         let others: Vec<&[Vec2]> = own.iter().filter(|o| { let d = apart(h, o); d > 0.01 && d < PARCEL_M * 3.0 }).map(|o| o.as_slice()).collect();
-        let fits = |p: &Vec<Vec2>| { let s = plots::spots(p); s.iter().filter(|q| colony(**q)).count() * 10 >= s.len() * 8 && s.iter().all(|q| !m.lots.iter().any(|l| l.residential && point_in_polygon(*q, &l.outline))) && p.iter().chain(&s).all(|q| !m.roads.iter().any(|w| dist_to_way(*q, w) < w.outer_half())) };
+        let fits = |p: &Vec<Vec2>| { let s = plots::spots(p); s.iter().filter(|q| colony(**q)).count() * 10 >= s.len() * 8 && s.iter().all(|q| !m.lots.iter().any(|l| l.residential && point_in_polygon(*q, &l.outline))) && p.iter().chain(&s).all(|q| !m.roads.iter().any(|w| dist_to_way(*q, w) < w.outer_half()) && !m.areas.iter().any(|a| (a.kind.street() || a.kind == AreaKind::Water) && a.contains(*q))) };
         let Some(parcel) = [PARCEL_M, PARCEL_M * 0.6, PARCEL_M * 0.4].into_iter().find_map(|r| plots::plot(m, h, &f, plots::Reach { side: r, front: r, back: r }, &others).filter(&fits)) else { continue };
         let hedge = sim::map::vary(c.x, c.y, 91) % 10 < 6;
         let mut ring = parcel.clone();
@@ -222,7 +222,7 @@ pub fn allotments(m: &mut MapData) {
         for (u, v) in [(0.0, PARCEL_M * 0.5), (0.0, -PARCEL_M * 0.5), (PARCEL_M * 0.5, 0.0), (-PARCEL_M * 0.5, 0.0)] {
             let bed = f.rect(u - 1.8, u + 1.8, v - 0.6, v + 0.6);
             let fits = bed.iter().all(|p| point_in_polygon(*p, &parcel) && dist_to_boundary(&parcel, *p) > 0.5) && !huts.iter().any(|h| bed.iter().any(|p| point_in_polygon(*p, h) || dist_to_boundary(h, *p) < 0.5));
-            if fits { m.yard_objects.push(sim::map::YardObject { colour: None, kind: YardKind::GardenBed, outline: bed, height_m: YardKind::GardenBed.default_height_m(), source: sim::map::Source::Generated }); }
+            if fits { m.yard_objects.push(sim::map::YardObject { colour: None, surface: None, kind: YardKind::GardenBed, outline: bed, height_m: YardKind::GardenBed.default_height_m(), source: sim::map::Source::Generated }); }
         }
         parcels.push(parcel);
     }

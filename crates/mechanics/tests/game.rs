@@ -108,3 +108,54 @@ fn snapshots_restore_exactly() {
     g.restore("snapshot").expect("restore");
     assert_eq!(g.play().state_hash(), before);
 }
+
+#[test]
+fn wetland_compost_and_yard_features_provide_food_water_and_dens() {
+    use mechanics::dens::{site_at, SiteKind};
+    use mechanics::survival::{FoodKind, Rules, SurvivalState, WaterKind};
+    use sim::core::rng::Rng;
+    use sim::humans::HumansState;
+    use sim::map::{Area, AreaKind, Building, BuildingKind, Prop, PropKind, Source, Vec2, YardKind, YardObject};
+    use sim::species::{Shelter, Species};
+
+    let mut m = sim::map::test_map();
+    m.buildings.clear();
+    m.props.clear();
+    m.areas.clear();
+    m.yard_objects.clear();
+    let sq = |x: f32, y: f32, s: f32| vec![Vec2::new(x, y), Vec2::new(x + s, y), Vec2::new(x + s, y + s), Vec2::new(x, y + s)];
+    m.buildings.push(Building::new(BuildingKind::Terrace, sq(5.0, 5.0, 6.0), 6.0));
+    m.areas.push(Area::new(AreaKind::Wetland, sq(25.0, 5.0, 10.0)));
+    m.props.push(Prop { kind: PropKind::Compost, pos: Vec2::new(45.0, 10.0) });
+    m.yard_objects.push(YardObject { kind: YardKind::GardenBed, outline: sq(55.0, 5.0, 4.0), height_m: 0.3, source: Source::Observed, colour: None, surface: None });
+    m.yard_objects.push(YardObject { kind: YardKind::Deck, outline: sq(65.0, 5.0, 4.0), height_m: 0.5, source: Source::Observed, colour: None, surface: None });
+    m.yard_objects.push(YardObject { kind: YardKind::Woodpile, outline: sq(75.0, 5.0, 3.0), height_m: 1.0, source: Source::Observed, colour: None, surface: None });
+    m.yard_objects.push(YardObject { kind: YardKind::Car, outline: sq(85.0, 5.0, 4.0), height_m: 1.5, source: Source::Observed, colour: None, surface: None });
+    m.build_index();
+
+    let mut rng = Rng::new(7);
+    let humans = HumansState::default();
+    let tuning = mechanics::tuning::Tuning::bundled();
+    let raccoon = Rules::new(tuning.clone(), Species::Raccoon).unwrap();
+    let fox = Rules::new(tuning.clone(), Species::Fox).unwrap();
+    let rat = Rules::new(tuning.clone(), Species::Rat).unwrap();
+    let marten = Rules::new(tuning, Species::Marten).unwrap();
+    let surv = SurvivalState::with_sources(&m, &humans, &raccoon, &mut rng, 1);
+    assert!(surv.water.iter().any(|w| w.kind == WaterKind::Pond));
+    assert!(surv.food.iter().filter(|f| f.kind == FoodKind::Garden).count() >= 3);
+
+    let terrace = site_at(&m, Vec2::new(8.0, 4.8), &raccoon).unwrap();
+    assert_eq!(terrace.key.kind, SiteKind::Building);
+    let wetland = site_at(&m, Vec2::new(25.2, 10.0), &fox).unwrap();
+    assert_eq!(wetland.key.kind, SiteKind::Area);
+    let compost = site_at(&m, Vec2::new(45.0, 10.0), &rat).unwrap();
+    assert_eq!(compost.key.kind, SiteKind::Prop);
+    let deck = site_at(&m, Vec2::new(67.0, 4.8), &raccoon).unwrap();
+    assert_eq!(deck.key.kind, SiteKind::Yard);
+    assert_eq!(deck.shelter, Shelter::UnderDeck);
+    let woodpile = site_at(&m, Vec2::new(76.5, 4.8), &fox).unwrap();
+    assert_eq!(woodpile.key.kind, SiteKind::Yard);
+    let car = site_at(&m, Vec2::new(87.0, 4.8), &marten).unwrap();
+    assert_eq!(car.key.kind, SiteKind::Yard);
+    assert_eq!(car.shelter, Shelter::Vehicle);
+}

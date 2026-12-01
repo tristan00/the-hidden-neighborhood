@@ -140,6 +140,8 @@ pub fn base_grid(map: &MapData) -> WalkGrid {
     for a in &map.areas {
         if a.kind == sim::map::AreaKind::Water {
             fill_poly(&mut g, &a.polygon, 0.0, true, 0.0);
+        } else if a.kind == sim::map::AreaKind::Wetland {
+            fill_poly(&mut g, &a.polygon, 0.0, false, 0.85);
         }
     }
     for path in map.paths.iter().chain(&map.roads).chain(&map.alleys).filter(|p| p.is_bridge()) {

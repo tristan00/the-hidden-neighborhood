@@ -77,7 +77,9 @@ pub fn stalls(m: &MapData) -> Vec<Stall> {
                 let c = at(s0 + (long - count * pitch) * 0.5 + (k as f32 + 0.5) * pitch, t);
                 let heading = if parallel { u } else { n };
                 let o = rectangle(c, heading, CAR_LEN_M, CAR_W_M);
-                let fits = o.iter().all(|p| m.in_bounds(*p) && (a.contains(*p) || a.edge_distance(*p) < if bay { 0.6 } else { 0.1 }));
+                let cover = m.footing(c).cover;
+                let fits = a.contains(c) && (matches!(cover, sim::map::Cover::Bay | sim::map::Cover::Paved | sim::map::Cover::Drive) || cover.carriageway())
+                    && o.iter().all(|p| m.in_bounds(*p) && (a.contains(*p) || a.edge_distance(*p) < if bay { 0.6 } else { 0.1 }));
                 let clear = !m.buildings.iter().any(|b| overlaps(&o, &b.footprint)) && (bay || !m.roads.iter().chain(&m.alleys).any(|w| o.iter().any(|p| sim::map::dist_to_way(*p, w) < w.width * 0.5 + 0.2)))
                     && !m.props.iter().any(|p| !matches!(p.kind, PropKind::Drain | PropKind::Fixture(area::FixtureKind::Manhole)) && (point_in_polygon(p.pos, &o) || sim::map::dist_to_boundary(&o, p.pos) < 0.3));
                 if fits && clear { out.push(Stall { at: c, heading, marked: !parallel, out: Vec2::new(0.0, 0.0), room: STALL_ROOM_M }); }
@@ -111,10 +113,11 @@ fn car(m: &MapData, s: &Stall) -> YardObject {
     let (long, wide) = sim::map::car_sized(sim::map::country(m), s.room, sim::map::vary(s.at.x, s.at.y, 7));
     let over = (wide - CAR_W_M).max(0.0) * 0.5;
     let at = Vec2::new(s.at.x + s.out.x * over, s.at.y + s.out.y * over);
-    YardObject { colour: None, kind: YardKind::Car, outline: rectangle(at, s.heading, long, wide), height_m: YardKind::Car.default_height_m(), source: Source::Generated }
+    YardObject { colour: None, surface: None, kind: YardKind::Car, outline: rectangle(at, s.heading, long, wide), height_m: YardKind::Car.default_height_m(), source: Source::Generated }
 }
 
 pub fn park(m: &mut MapData, seed: u64) {
+    m.build_index();
     let mut rng = Rng::new(seed ^ SALT);
     let demand = kerbside_demand(m);
     let na = crate::streets::america(m);
@@ -181,7 +184,12 @@ pub fn kerb(m: &MapData, take: &mut dyn FnMut(usize) -> bool) -> Vec<Stall> {
                 let outline = rectangle(c, heading, CAR_LEN_M, CAR_W_M);
                 let clearance = rectangle(c, heading, CAR_LEN_M + 0.8, CAR_W_M + 0.4);
                 let access = rectangle(Vec2::new(c.x + n.x * side, c.y + n.y * side), u, along + 1.0, across + 2.0 + cycle);
-                let across_drive = drives.iter().any(|d| overlaps(&access, d));
+                let room = if kind == ParkingKind::Parallel { KERB_ROOM_M } else { CAR_LEN_M };
+                let stall = Stall { at: c, heading, marked: false, out: Vec2::new(n.x * side, n.y * side), room };
+                let body = car(m, &stall).outline;
+                let body_c = Vec2::new(body.iter().map(|p| p.x).sum::<f32>() * 0.25, body.iter().map(|p| p.y).sum::<f32>() * 0.25);
+                let off_road = !m.footing(body_c).cover.carriageway();
+                let across_drive = drives.iter().any(|d| overlaps(&access, d) || body.iter().any(|p| point_in_polygon(*p, d) || sim::map::dist_to_boundary(d, *p) < 0.25));
                 let taken = cars.iter().any(|o| overlaps(&clearance, o));
                 let obstructed = crossings.iter().any(|x| overlaps(&clearance, x))
                     || m.buildings.iter().any(|b| overlaps(&clearance, &b.footprint))
@@ -198,15 +206,14 @@ pub fn kerb(m: &MapData, take: &mut dyn FnMut(usize) -> bool) -> Vec<Stall> {
                     }
                     best < PASS_M
                 });
-                if elsewhere || tight || junction || across_drive || taken || obstructed || dist_seg(m.spawn, c, c) < 4.0 {
+                if off_road || elsewhere || tight || junction || across_drive || taken || obstructed || dist_seg(m.spawn, c, c) < 4.0 {
                     continue;
                 }
                 if !outline.iter().all(|p| inb(*p)) {
                     continue;
                 }
                 cars.push(outline);
-                let room = if kind == ParkingKind::Parallel { KERB_ROOM_M } else { CAR_LEN_M };
-                out.push(Stall { at: c, heading, marked: false, out: Vec2::new(n.x * side, n.y * side), room });
+                out.push(stall);
             }
         }
     }
@@ -226,7 +233,7 @@ mod tests {
         m.buildings.clear();
         m.props.clear();
         m.paths.clear();
-        m.yard_objects = vec![YardObject { colour: None, kind: YardKind::Driveway, outline: rectangle(Vec2::new(80.0, 48.0), Vec2::new(0.0, 1.0), 10.0, 3.0), height_m: 0.02, source: Source::Lidar }];
+        m.yard_objects = vec![YardObject { colour: None, surface: None, kind: YardKind::Driveway, outline: rectangle(Vec2::new(80.0, 48.0), Vec2::new(0.0, 1.0), 10.0, 3.0), height_m: 0.02, source: Source::Lidar }];
         m.crossings = vec![sim::map::Crossing { at: Vec2::new(40.0, 40.0), along: Vec2::new(1.0, 0.0), width: 10.0, marks: Some(sim::map::CrossingMarkings::Zebra) }];
         for seed in 0..16 {
             let mut trial = m.clone();

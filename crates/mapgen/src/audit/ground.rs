@@ -35,6 +35,7 @@ fn fences(m: &MapData, out: &mut Vec<Check>) {
             || m.buildings.iter().any(|b| point_in_polygon(p, &b.footprint) || dist_to_boundary(&b.footprint, p) < HELD_M)
             || m.yard_objects.iter().any(|y| y.kind == YardKind::Driveway && (point_in_polygon(p, &y.outline) || dist_to_boundary(&y.outline, p) < 1.2))
             || m.roads.iter().chain(&m.alleys).chain(&m.paths).any(|w| dist_to_way(p, w) < w.outer_half() + 1.5)
+            || m.areas.iter().any(|a| (a.kind.street() || a.kind == AreaKind::Water) && (a.contains(p) || a.edge_distance(p) < 1.2))
             || m.lots.iter().any(|l| l.outline.iter().any(|q| (q.x - p.x).hypot(q.y - p.y) < 1.0))
     };
     let (mut lone, mut free) = (Vec::new(), Vec::new());

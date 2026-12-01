@@ -49,11 +49,12 @@ pub enum Cover {
     Hump,
     Carriageway,
     Street,
+    Wetland,
 }
 
 impl Cover {
     pub fn soft(self) -> bool {
-        matches!(self, Cover::Open | Cover::Yard | Cover::Park | Cover::Field | Cover::Wood | Cover::Grass | Cover::Planting | Cover::Bare | Cover::Bank | Cover::Bed)
+        matches!(self, Cover::Open | Cover::Yard | Cover::Park | Cover::Field | Cover::Wetland | Cover::Wood | Cover::Grass | Cover::Planting | Cover::Bare | Cover::Bank | Cover::Bed)
     }
     pub fn carriageway(self) -> bool {
         matches!(self, Cover::Street | Cover::Alley | Cover::Cycleway | Cover::Bay | Cover::Hump | Cover::Carriageway)
@@ -65,6 +66,7 @@ impl Cover {
         match kind {
             AreaKind::Yard => Cover::Yard,
             AreaKind::Park => Cover::Park,
+            AreaKind::Wetland => Cover::Wetland,
             AreaKind::Field => Cover::Field,
             AreaKind::Wood => Cover::Wood,
             AreaKind::Paved | AreaKind::CarPark | AreaKind::Apron => Cover::Paved,
@@ -84,7 +86,7 @@ impl Cover {
     fn tier(self) -> u8 {
         match self {
             Cover::Open => 0,
-            Cover::Park | Cover::Field | Cover::Wood | Cover::Grass | Cover::Planting | Cover::Bare | Cover::Yard | Cover::Pitch | Cover::Playground => 1,
+            Cover::Park | Cover::Field | Cover::Wetland | Cover::Wood | Cover::Grass | Cover::Planting | Cover::Bare | Cover::Yard | Cover::Pitch | Cover::Playground => 1,
             c => c as u8,
         }
     }

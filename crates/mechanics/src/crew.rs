@@ -272,7 +272,7 @@ fn forage_spots(map: &MapData) -> Vec<Spot> {
             continue;
         }
         match a.kind {
-            AreaKind::Park | AreaKind::Field | AreaKind::Wood => add(centroid(&a.polygon), PARK),
+            AreaKind::Park | AreaKind::Field | AreaKind::Wood | AreaKind::Wetland => add(centroid(&a.polygon), PARK),
             AreaKind::Yard => add(centroid(&a.polygon), YARD),
             AreaKind::Water => {
                 for p in &a.polygon {
@@ -295,6 +295,11 @@ fn forage_spots(map: &MapData) -> Vec<Spot> {
                 }
             }
             _ => {}
+        }
+    }
+    for y in &map.yard_objects {
+        if matches!(y.kind, sim::map::YardKind::GardenBed | sim::map::YardKind::RaisedBed | sim::map::YardKind::Greenhouse) && !y.outline.is_empty() {
+            add(centroid(&y.outline), YARD);
         }
     }
     for w in &map.alleys {
