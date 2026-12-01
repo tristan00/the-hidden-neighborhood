@@ -180,7 +180,8 @@ class Data:
 
 
 def loss_fn(o, t, m, known):
-    o = o.float()
+    i, j = torch.randint(0, 2, (2,)).tolist()
+    o, t, m = o[..., i::2, j::2].float(), t[..., i::2, j::2], m[..., i::2, j::2]
     logp = o[:, :K].log_softmax(1)
     bits = torch.stack([(t >> i) & 1 for i in range(K)], 1).bool()
     n = bits.sum(1)
@@ -196,8 +197,8 @@ def loss_fn(o, t, m, known):
     sole = torch.cat([sole, out[:, None]], 1)
     judged = ok[:, None] & (sole | ~torch.cat([bits, bits[:, OUT].any(1, keepdim=True)], 1))
     size_a = ((q + sole) * judged).sum((0, 2, 3))
-    here = sole.sum((0, 2, 3)) > 50
-    area = area + (1 - (2 * (q * sole).sum((0, 2, 3)) + 50) / (size_a + 50))[here].mean()
+    here = sole.sum((0, 2, 3)) > 12
+    area = area + (1 - (2 * (q * sole).sum((0, 2, 3)) + 12) / (size_a + 12))[here].mean()
     z = o[:, K:]
     y = m.float()
     bce = F.binary_cross_entropy_with_logits(z, y, reduction="none")
@@ -390,6 +391,7 @@ def ready(split):
 
 def train(a):
     torch.manual_seed(0)
+    torch.backends.cudnn.benchmark = True
     gen = torch.Generator().manual_seed(0)
     data = Data(ready("train,house"), a.crop, a.bs)
     print(len(data.items), "sites", [it["id"] for it in data.items], flush=True)
