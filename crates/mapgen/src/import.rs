@@ -165,7 +165,7 @@ fn ground(g: &area::Ground, size: f32) -> Option<MapArea> {
     let mut out = MapArea::new(match g.kind {
         GroundKind::Park => AreaKind::Park,
         GroundKind::Water => AreaKind::Water,
-        GroundKind::Field => AreaKind::Field,
+        GroundKind::Field | GroundKind::Wetland => AreaKind::Field,
         GroundKind::Wood | GroundKind::Shrubs => AreaKind::Wood,
         GroundKind::Paved => AreaKind::Paved,
         GroundKind::CarPark => AreaKind::CarPark,

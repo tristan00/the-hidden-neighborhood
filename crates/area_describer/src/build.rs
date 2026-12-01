@@ -422,6 +422,9 @@ pub(crate) fn classify_ground(t: &Tags) -> Option<GroundKind> {
     if is(t, "natural", &["water"]) || t.contains_key("water") || is(t, "waterway", &["riverbank", "dock"]) || is(t, "landuse", &["reservoir", "basin"]) {
         return Some(Water);
     }
+    if is(t, "natural", &["wetland"]) {
+        return Some(Wetland);
+    }
     if let Some(v) = tag(t, "area:highway") {
         return Some(match v {
             "footway" | "pedestrian" | "sidewalk" | "path" => Footway,
@@ -477,7 +480,7 @@ pub(crate) fn classify_ground(t: &Tags) -> Option<GroundKind> {
 fn area_kind(g: GroundKind) -> Option<AreaKind> {
     Some(match g {
         GroundKind::Water => AreaKind::Water,
-        GroundKind::Field => AreaKind::Field,
+        GroundKind::Field | GroundKind::Wetland => AreaKind::Field,
         GroundKind::Wood | GroundKind::Shrubs => AreaKind::Wood,
         GroundKind::Garden | GroundKind::Planting => AreaKind::Yard,
         GroundKind::Park | GroundKind::Grass | GroundKind::Pitch | GroundKind::Playground => AreaKind::Park,

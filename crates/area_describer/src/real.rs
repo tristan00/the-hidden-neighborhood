@@ -171,7 +171,7 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
         }
     }
     if yard.is_some() {
-        d.objects.retain(|o| !matches!(o.kind, YardKind::Pool | YardKind::Patio | YardKind::Driveway | YardKind::Deck | YardKind::Trampoline | YardKind::PlaySet | YardKind::HotTub));
+        d.objects.retain(|o| !matches!(o.kind, YardKind::Pool | YardKind::Patio | YardKind::Driveway | YardKind::Deck));
     }
     let by_size = |s: Vec<Vec2>| (if crate::scene::signed_area(&s).abs() >= 18.0 { BuildingKind::Garage } else { BuildingKind::Shed }, s);
     let sheds = yard.map_or_else(|| std::mem::take(&mut d.sheds).into_iter().map(by_size).collect(), |y| y.outbuildings());

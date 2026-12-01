@@ -58,7 +58,8 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
     if let Some(y) = o.yard.as_ref().and(layers.last_mut()) {
         y.features.retain(|f| !surveyed.iter().any(|s| reconcile::overlap(&f.outline, s) > 0.4));
     }
-    let public: Vec<&area::Ground> = layers.iter().filter(|l| l.street_surfaces).flat_map(|l| &l.ground).filter(|g| !reconcile::is_use(g.kind) && g.kind != area::GroundKind::Paved).collect();
+    let street_surface = |k: area::GroundKind| matches!(k, area::GroundKind::Carriageway | area::GroundKind::Footway | area::GroundKind::Cycleway | area::GroundKind::ParkingBay | area::GroundKind::SpeedHump | area::GroundKind::Platform);
+    let public: Vec<&area::Ground> = layers.iter().filter(|l| l.street_surfaces).flat_map(|l| &l.ground).filter(|g| street_surface(g.kind)).collect();
     let on_street = |b: &scene::Building| b.kind_is_outbuilding() && b.source != scene::Source::Osm && {
         let c = centroid(&b.footprint);
         public.iter().any(|g| point_in_polygon(c, &g.outline) && !g.holes.iter().any(|h| point_in_polygon(c, h)))
@@ -103,11 +104,30 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
     }
     let (ground, cover) = reconcile::ground(&mut layers, mapped, seen, size as f32);
     out.ground = ground;
+    const BLOCKING: [u16; 8] = [
+        area::GroundKind::Water as u16 + 1,
+        area::GroundKind::Wetland as u16 + 1,
+        area::GroundKind::Carriageway as u16 + 1,
+        area::GroundKind::Footway as u16 + 1,
+        area::GroundKind::Cycleway as u16 + 1,
+        area::GroundKind::ParkingBay as u16 + 1,
+        area::GroundKind::SpeedHump as u16 + 1,
+        area::GroundKind::Platform as u16 + 1,
+    ];
+    let claimed: Vec<&area::Feature> = layers.iter().flat_map(|l| &l.features).collect();
     for y in &m.yard_objects {
-        if cover.share(&y.outline, &[], |c| c > 0) > 0.5 {
+        if cover.share(&y.outline, &[], |c| BLOCKING.contains(&c)) > 0.5 {
             continue;
         }
-        let f = area::Feature { kind: feature_kind(y.kind), outline: y.outline.clone(), height_m: (y.source == scene::Source::Lidar).then_some(r2(y.height_m)), colour: y.colour };
+        let kind = feature_kind(y.kind);
+        let clashes = claimed.iter().any(|f| {
+            let allow = kind == area::FeatureKind::HotTub && matches!(f.kind, area::FeatureKind::Deck | area::FeatureKind::Patio);
+            !allow && reconcile::overlap(&y.outline, &f.outline) > 0.5
+        });
+        if clashes {
+            continue;
+        }
+        let f = area::Feature { kind, outline: y.outline.clone(), height_m: (y.source == scene::Source::Lidar).then_some(r2(y.height_m)), colour: y.colour };
         if let Some(l) = lot_of(centroid(&y.outline)) {
             props[l].yard.features.push(f);
         } else {
@@ -387,4 +407,48 @@ pub(crate) fn country(lat: f64, lon: f64) -> Option<String> {
         return None;
     };
     Some(c.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<Vec2> {
+        vec![Vec2::new(x0, y0), Vec2::new(x1, y0), Vec2::new(x1, y1), Vec2::new(x0, y1)]
+    }
+
+    #[test]
+    fn yard_objects_survive_on_lawn_and_bare_but_not_on_carriageway_or_driveway() {
+        let mut scene = Scene { width: 100.0, height: 100.0, ..Default::default() };
+        scene.buildings.push(scene::Building { source: scene::Source::Aerial, ..scene::Building::new(BuildingKind::Shed, rect(12.0, 12.0, 16.0, 16.0), 2.4) });
+        for (kind, poly) in [
+            (YardKind::RaisedBed, rect(20.0, 20.0, 23.0, 22.0)),
+            (YardKind::Trampoline, rect(30.0, 20.0, 33.0, 23.0)),
+            (YardKind::HotTub, rect(42.0, 22.0, 44.0, 24.0)),
+            (YardKind::RaisedBed, rect(52.0, 22.0, 55.0, 24.0)),
+            (YardKind::RaisedBed, rect(62.0, 22.0, 65.0, 24.0)),
+        ] {
+            scene.yard_objects.push(scene::YardObject { kind, outline: poly, height_m: 0.4, source: scene::Source::Aerial, colour: None });
+        }
+        let yard = Found {
+            street_surfaces: true,
+            ground: vec![
+                area::Ground::new(area::GroundKind::Grass, rect(0.0, 0.0, 35.0, 35.0)),
+                area::Ground::new(area::GroundKind::Bare, rect(35.0, 0.0, 50.0, 35.0)),
+                area::Ground::new(area::GroundKind::Carriageway, rect(50.0, 0.0, 60.0, 35.0)),
+            ],
+            features: vec![
+                area::Feature { kind: area::FeatureKind::Deck, outline: rect(40.0, 20.0, 46.0, 26.0), height_m: None, colour: None },
+                area::Feature { kind: area::FeatureKind::Driveway, outline: rect(60.0, 20.0, 68.0, 26.0), height_m: None, colour: None },
+            ],
+            ..Default::default()
+        };
+        let obs = Observed { scene, crowns: Vec::new(), sides: Vec::new(), photo: true, elevation: None, leaves: Vec::new(), osm: Found::default(), yard: Some(yard), terrain: None, trees_seen: false };
+        let a = export(&obs, 41.0, -70.0, 100.0, &[]);
+        assert_eq!(a.buildings.len(), 1);
+        let kinds: Vec<area::FeatureKind> = a.features.iter().map(|f| f.kind).collect();
+        assert_eq!(kinds.iter().filter(|&&k| k == area::FeatureKind::RaisedBed).count(), 1);
+        assert!(kinds.contains(&area::FeatureKind::Trampoline));
+        assert!(kinds.contains(&area::FeatureKind::HotTub));
+    }
 }

@@ -42,13 +42,15 @@ const SHED: u8 = 9;
 const GARAGE: u8 = 10;
 const CARPORT: u8 = 11;
 const GREENHOUSE: u8 = 12;
+const LAWN: u8 = 13;
 const SHRUB: u8 = 14;
+const CANOPY: u8 = 15;
+const GRASSLAND: u8 = 16;
+const BARE: u8 = 17;
 const WATER: u8 = 18;
+const WETLAND: u8 = 19;
 const ISLAND: u8 = 20;
 const COURT: u8 = 21;
-const TRAMPOLINE: u8 = 22;
-const HOT_TUB: u8 = 23;
-const PLAY_SET: u8 = 25;
 
 const FENCE_MARK: usize = 0;
 const HEDGE_MARK: usize = 1;
@@ -630,7 +632,8 @@ impl Yard {
         let apron = class == DRIVEWAY;
         let on: Vec<bool> = if apron { self.driveways() } else { self.class.iter().map(|&c| c == class).collect() };
         let side = (BLOCK_M / MPP) as usize;
-        let zone = if apron { self.spread(zone, &on, APRON_M) } else { (0..on.len()).map(|i| if class == STREET { (i / self.n / side * self.n + i % self.n / side) as u32 } else { 0 }).collect() };
+        let blocked = matches!(class, STREET | LAWN | CANOPY);
+        let zone = if apron { self.spread(zone, &on, APRON_M) } else { (0..on.len()).map(|i| if blocked { (i / self.n / side * self.n + i % self.n / side) as u32 } else { 0 }).collect() };
         components(self.n, &on, &zone).into_iter().filter(|px| px.iter().filter(|&&i| self.class[i] == class).count() as f32 * MPP * MPP >= least_m2).filter_map(|px| {
             let mut rings: Vec<Vec<Vec2>> = loops(self.n, &px).iter().map(|r| r.iter().map(|&p| self.corner(p)).collect()).collect();
             rings.sort_by(|a: &Vec<Vec2>, b| signed_area(b).abs().total_cmp(&signed_area(a).abs()));
@@ -638,7 +641,7 @@ impl Yard {
             let mut it = rings.into_iter();
             let outer = it.next()?;
             let rect = min_rect(&hull(outer.iter().map(|p| (p.x as f64, p.y as f64)).collect()));
-            let boxy = !matches!(class, STREET | WALK) && area as f64 >= 0.85 * rect.1 * rect.2 && rect.0.len() == 4;
+            let boxy = !matches!(class, STREET | WALK | LAWN | CANOPY | GRASSLAND | BARE | WETLAND) && area as f64 >= 0.85 * rect.1 * rect.2 && rect.0.len() == 4;
             let outer = if boxy { rect.0.iter().map(|p| self.kept(Vec2::new(p.0 as f32, p.1 as f32))).collect() } else { smooth_ring(&outer, if apron { 0.6 } else { 0.35 }) };
             let outer: Vec<Vec2> = outer.into_iter().map(|p| self.kept(p)).collect();
             let holes = it.filter(|h| signed_area(h).abs() >= 2.0).map(|h| smooth_ring(&h, 0.35)).filter(|h| h.len() >= 3).collect();
@@ -703,10 +706,15 @@ impl Yard {
             (STREET, GroundKind::Carriageway, 20.0),
             (PARKING, GroundKind::CarPark, 40.0),
             (WALK, GroundKind::Footway, 3.0),
+            (LAWN, GroundKind::Grass, 6.0),
             (SHRUB, GroundKind::Shrubs, 3.0),
+            (CANOPY, GroundKind::Wood, 25.0),
+            (GRASSLAND, GroundKind::Field, 20.0),
+            (BARE, GroundKind::Bare, 4.0),
             (ISLAND, GroundKind::Planting, 3.0),
             (COURT, GroundKind::Pitch, 60.0),
             (WATER, GroundKind::Water, 30.0),
+            (WETLAND, GroundKind::Wetland, 30.0),
         ] {
             for r in self.regions(class, &zone, least) {
                 let mut g = Ground::new(kind, r.outer);
@@ -719,9 +727,6 @@ impl Yard {
             (PATIO, FeatureKind::Patio, 4.0, 400.0, 0.7),
             (DECK, FeatureKind::Deck, 4.0, 200.0, 0.7),
             (POOL, FeatureKind::Pool, 5.0, 600.0, 0.9),
-            (TRAMPOLINE, FeatureKind::Trampoline, 4.0, 25.0, 0.8),
-            (HOT_TUB, FeatureKind::HotTub, 1.5, 12.0, 0.5),
-            (PLAY_SET, FeatureKind::PlaySet, 2.0, 60.0, 0.5),
         ] {
             for r in self.regions(class, &zone, least) {
                 if r.area <= most && mean_width(&r.outer) >= wide {
@@ -742,8 +747,6 @@ impl Yard {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const LAWN: u8 = 13;
 
     fn yard(n: usize, paint: impl Fn(usize, usize) -> u8) -> Yard {
         Yard { n, class: (0..n * n).map(|i| paint(i / n, i % n)).collect(), mark: vec![0; MARKS * n * n] }
@@ -804,5 +807,19 @@ mod tests {
         let f = y.found(&Scene::default());
         assert_eq!(f.kerbs.len(), 1);
         assert!((area::geom::line_length(&f.kerbs[0].line) - 12.0).abs() < 1.5);
+    }
+
+    #[test]
+    fn observed_floor_surfaces_export_their_ground_kinds() {
+        let y = yard(100, |r, c| match (r < 50, c < 50) {
+            (true, true) => LAWN,
+            (true, false) => BARE,
+            (false, true) => CANOPY,
+            (false, false) => WETLAND,
+        });
+        let kinds: Vec<GroundKind> = y.found(&Scene::default()).ground.into_iter().map(|g| g.kind).collect();
+        for want in [GroundKind::Grass, GroundKind::Bare, GroundKind::Wood, GroundKind::Wetland] {
+            assert!(kinds.contains(&want), "missing {want:?} in {kinds:?}");
+        }
     }
 }
