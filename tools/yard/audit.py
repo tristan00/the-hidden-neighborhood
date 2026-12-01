@@ -8,43 +8,25 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).parent))
 import yardnet as net
-from targets import A, AREAS
-
-THINGS = {"house": 45, "outbuilding": 4, "driveway": 8, "parking": 30, "walk": 4, "patio": 4, "deck": 4, "pool": 5}
-
-
-def pieces(mask, least):
-    n, lab, st, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=4)
-    return lab, st, [i for i in range(1, n) if st[i, 4] * 0.04 >= least]
-
-
-def matched(pred, true, least):
-    lp, sp, ip = pieces(pred, least)
-    lt, st, it = pieces(true, least)
-    hit = 0
-    for i in it:
-        x, y, w, h, a = st[i]
-        box = (slice(y, y + h), slice(x, x + w))
-        mine = lt[box] == i
-        under = np.bincount(lp[box][mine], minlength=1)
-        under[0] = 0
-        if len(under) > 1 and under.max():
-            j = under.argmax()
-            hit += under[j] / (a + sp[j, 4] - under[j]) >= 0.5
-    return hit, len(it), len(ip)
+from targets import A, LINES
 
 
 @torch.no_grad()
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
+    ap.add_argument("--ckpt", default="best.pt")
     ap.add_argument("--split", default="test")
     ap.add_argument("--naip", action="store_true")
     a = ap.parse_args()
     model = net.UNet().to(net.DEV)
-    model.load_state_dict(torch.load(net.RUNS / a.name / "tuned.pt"))
+    p = next((net.RUNS / a.name / n for n in (a.ckpt, "tuned.pt", "model.pt") if (net.RUNS / a.name / n).exists()), net.RUNS / a.name / a.ckpt)
+    state = torch.load(p, map_location=net.DEV, weights_only=True)
+    model.load_state_dict({k: v[:net.NOUT] if k.startswith("head.") else v for k, v in state.items()})
     model.eval()
-    rows, loose = {}, {}
+    rows = {}
+    marks = {}
+    ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
     for s in net.ready(a.split):
         g = s.id[:2]
         if a.naip and not (s.dir / "naip.npy").exists():
@@ -55,30 +37,41 @@ def main():
             if way == "no outlines":
                 q[7] = 0
             o = net.predict(model, q)
-            p, t = o[:net.K].argmax(0).cpu().numpy(), y["t"]
-            for c in THINGS:
+            pr, t = o[:net.K].argmax(0).cpu().numpy(), y["t"]
+            for c in net.OBJECTS:
                 if c not in net.SURE.get(g, ()):
                     continue
                 bit = A[c]
                 true = (t > 0) & ((t & ~bit) == 0)
-                mine = np.isin(p, [i for i in range(net.K) if bit >> i & 1])
+                mine = np.isin(pr, [i for i in range(net.K) if (bit >> i) & 1])
                 judged = (t > 0) & (true | ((t & bit) == 0))
-                r = rows.setdefault((c, way, g), np.zeros(3))
-                r += matched(mine & judged, true, THINGS[c])
-            if way == "all inputs" and g == "os":
-                for c in ("shed", "garage"):
-                    mine = p == AREAS.index(c)
-                    loose[c] = (len(pieces(mine, 4)[2]), len(pieces(mine & (t > 0), 4)[2]))
+                r = rows.setdefault((c, way, g), np.zeros(3, dtype=np.int64))
+                r += net.strict_matched(mine & judged, true, net.OBJECTS[c])
+            if way == "all inputs":
+                known = set(y["known"].tolist())
+                l, pts = np.unpackbits(y["lines"], axis=0)[:len(LINES)], np.unpackbits(y["points"], axis=0)[:8]
+                m = np.concatenate([l, pts, y["solar"][None]])
+                for i, c in enumerate(net.MARKS):
+                    if c not in net.ACTIVE_MARKS or c not in known or m[i].sum() < 50:
+                        continue
+                    pred_m = (o[net.K + i] > 0.5).cpu().numpy().astype(np.uint8)
+                    row = marks.setdefault(c, [0, 0, 0, 0])
+                    row[0] += int((m[i] & cv2.dilate(pred_m, ker)).sum())
+                    row[1] += int(m[i].sum())
+                    row[2] += int((pred_m & cv2.dilate(m[i].astype(np.uint8), ker)).sum())
+                    row[3] += int(pred_m.sum())
             del o
-    print("one match per object, half overlap (found / right)")
-    for c in THINGS:
+    print(f"strict audit ({a.name}/{p.name}, split={a.split}, one match per object, >=50% IoU, found/right):")
+    for c in net.OBJECTS:
         for way in ("all inputs", "no outlines"):
             by = {g: r for (k, w, g), r in rows.items() if k == c and w == way}
             if by:
-                f = lambda r: f"{r[0] / max(r[1], 1):4.0%}/{r[0] / max(r[2], 1):4.0%}"
-                print(f"{c:12s} {way:12s} all {f(sum(by.values()))}   " + "  ".join(f"{g} {f(r)} of {int(r[1])}" for g, r in by.items()))
-    for c, (made, seen) in loose.items():
-        print(f"{c}: {made} made, of which only {seen} stand on labelled ground")
+                fmt = lambda r: f"{r[0] / max(r[1], 1):4.0%}/{r[0] / max(r[2], 1):4.0%}"
+                print(f"  {c:12s} {way:12s} all {fmt(sum(by.values()))}   " + "  ".join(f"{g} {fmt(r)} of {int(r[1])}" for g, r in sorted(by.items())))
+    for c in net.ACTIVE_MARKS:
+        if c in marks:
+            h, n, g, made = marks[c]
+            print(f"  mark {c:10s} found {h / max(n, 1):4.0%}  right {g / max(made, 1):4.0%}")
 
 
 if __name__ == "__main__":

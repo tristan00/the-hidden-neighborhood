@@ -628,6 +628,7 @@ pub struct Ndsm {
     w: usize,
     h: usize,
     v: Vec<f32>,
+    seen: Vec<bool>,
 }
 
 impl Ndsm {
@@ -638,14 +639,24 @@ impl Ndsm {
         let mut c = cloud.clone();
         c.translate(Vec2::new(-shift.x, -shift.y));
         let g = Grids::new(&c);
-        Ndsm { ox: g.ox, oy: g.oy, cell: g.cell, w: g.w, h: g.h, v: g.ndsm }
+        let (w, h) = (g.w, g.h);
+        let seen: Vec<bool> = (0..w * h).map(|i| {
+            let (x, y) = ((i % w) as isize, (i / w) as isize);
+            (-1..=1).any(|dy| (-1..=1).any(|dx| {
+                let (a, b) = (x + dx, y + dy);
+                a >= 0 && b >= 0 && (a as usize) < w && (b as usize) < h && g.returns[b as usize * w + a as usize] > 0
+            }))
+        }).collect();
+        Ndsm { ox: g.ox, oy: g.oy, cell: g.cell, w, h, v: g.ndsm, seen }
+    }
+    fn cell_of(&self, x: f32, y: f32) -> Option<usize> {
+        let (i, j) = (((x - self.ox) / self.cell).floor(), ((y - self.oy) / self.cell).floor());
+        (i >= 0.0 && j >= 0.0 && (i as usize) < self.w && (j as usize) < self.h).then(|| j as usize * self.w + i as usize)
     }
     pub fn at(&self, x: f32, y: f32) -> f32 {
-        let i = ((x - self.ox) / self.cell).floor();
-        let j = ((y - self.oy) / self.cell).floor();
-        if i < 0.0 || j < 0.0 || i as usize >= self.w || j as usize >= self.h {
-            return 0.0;
-        }
-        self.v[j as usize * self.w + i as usize]
+        self.cell_of(x, y).map_or(0.0, |c| self.v[c])
+    }
+    pub fn seen(&self, x: f32, y: f32) -> bool {
+        self.cell_of(x, y).is_some_and(|c| self.seen[c])
     }
 }

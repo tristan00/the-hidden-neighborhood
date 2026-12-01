@@ -398,7 +398,10 @@ pub fn heights(lat: f64, lon: f64, size: f64, cache_dir: &Path, cell: f64) -> Re
     let proj = build::Projection::with_size(lat, lon, size);
     let nd = models::Ndsm::of(&lidar::fetch_cached(proj.bbox(), &proj, cache_dir)?, &Scene::default());
     let n = (size / cell).round() as usize;
-    Ok((0..n * n).map(|i| nd.at(((i % n) as f64 * cell + cell * 0.5) as f32, (size - (i / n) as f64 * cell - cell * 0.5) as f32)).collect())
+    Ok((0..n * n).map(|i| {
+        let (x, y) = (((i % n) as f64 * cell + cell * 0.5) as f32, (size - (i / n) as f64 * cell - cell * 0.5) as f32);
+        if nd.seen(x, y) { nd.at(x, y) } else { f32::NAN }
+    }).collect())
 }
 
 pub fn square_bbox(lat: f64, lon: f64, size: f64) -> (f64, f64, f64, f64) {

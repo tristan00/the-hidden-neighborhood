@@ -184,8 +184,8 @@ def lidar(s):
         return f"none {done.stderr[-80:]}"
     h = np.fromfile(out, np.float32).reshape(SIZE * 2, SIZE * 2)
     out.unlink()
-    np.save(f, np.nan_to_num(h).reshape(SIZE // 2, 4, SIZE // 2, 4).max((1, 3)).astype(np.float16))
-    return f"{(h > 2).mean():.0%} above 2 m"
+    np.save(f, h.astype(np.float16))
+    return f"{(np.nan_to_num(h) > 2).mean():.0%} above 2 m, {np.isnan(h).mean():.0%} missing"
 
 
 def features(url, fields, s, where="1=1"):

@@ -6,13 +6,13 @@ cc_harwich 41.6800 -70.0700 train cape mass
 cc_mashpee 41.6150 -70.4900 train cape mass
 cc_sandwich 41.7450 -70.4950 train cape mass
 cc_brewster 41.7550 -70.0800 train cape mass
-cc_bourne 41.7350 -70.5950 train cape mass
+cc_bourne 41.7350 -70.5950 val cape mass
 cc_orleans 41.7850 -69.9850 val cape mass
 cc_chatham 41.6850 -69.9650 test cape mass
 fx_burke 38.7900 -77.2700 train fairfax fairfax
 fx_vienna 38.9000 -77.2650 train fairfax fairfax
 fx_reston 38.9480 -77.3450 train fairfax fairfax
-fx_springfield 38.7750 -77.1900 train fairfax fairfax
+fx_springfield 38.7750 -77.1900 val fairfax fairfax
 fx_annandale 38.8300 -77.2000 train fairfax fairfax
 fx_centreville 38.8400 -77.4300 train fairfax fairfax
 fx_mclean 38.9350 -77.1800 train fairfax fairfax
@@ -23,7 +23,7 @@ ct_norwalk 41.1300 -73.4150 train ct ct
 ct_waterbury 41.5650 -73.0600 train ct ct
 ct_danbury 41.4000 -73.4700 train ct ct
 ct_groton 41.3500 -72.0500 train ct ct
-ct_milford 41.2300 -73.0600 train ct ct
+ct_milford 41.2300 -73.0600 val ct ct
 ct_westhartford 41.7600 -72.7500 train ct ct
 ct_manchester 41.7750 -72.5350 val ct ct
 ct_hamden 41.3650 -72.9250 test ct ct
@@ -79,7 +79,7 @@ os_lynn 42.4620 -70.9800 train osm mass
 os_swampscott 42.4710 -70.9680 train osm mass
 os_melrose 42.4710 -71.0640 train osm mass
 os_winchester 42.4710 -71.1480 train osm mass
-os_everett 42.4080 -71.0400 val osm mass
+os_everett 42.4080 -71.0400 osm_val osm mass
 os_middletown 41.5440 -72.6480 train osm ct
 os_westhaven 41.2110 -73.0200 train osm ct
 os_mansfield 41.7330 -72.1800 train osm ct
@@ -88,7 +88,7 @@ os_norfolk2 36.8190 -76.3800 train osm virginia
 os_arlington 38.8710 -77.1240 train osm virginia
 cc_x1 41.6900 -70.0200 train cape mass
 cc_x2 41.5650 -70.4680 train cape mass
-cc_x3 41.7400 -70.1480 train cape mass
+cc_x3 41.7400 -70.1480 val cape mass
 cc_x4 41.7150 -70.0840 train cape mass
 cc_x5 41.8150 -69.9880 train cape mass
 cc_x6 41.6900 -70.5000 train cape mass
@@ -100,12 +100,12 @@ cc_x11 41.6900 -70.1160 train cape mass
 cc_x13 41.7150 -70.0200 train cape mass
 cc_x14 41.5900 -70.5960 train cape mass
 kc_auburn 47.2850 -122.1900 train king king
-kc_redmond 47.6900 -122.1000 train king king
+kc_redmond 47.6900 -122.1000 val king king
 kc_woodinville 47.7550 -122.1000 train king king
 kc_kenmore 47.7550 -122.2450 train king king
 kc_maplevalley 47.3750 -122.0300 train king king
 kc_covington 47.3600 -122.1000 train king king
-kc_newcastle 47.5350 -122.1650 train king king
+kc_newcastle 47.5350 -122.1650 val king king
 kc_mercer 47.5650 -122.2250 train king king
 kc_enumclaw 47.2050 -121.9900 train king king
 kc_duvall 47.7400 -121.9850 train king king

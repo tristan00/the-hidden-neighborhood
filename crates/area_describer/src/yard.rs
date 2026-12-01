@@ -6,12 +6,12 @@ use crate::planes;
 use crate::reconcile::mean_width;
 use crate::scene::{signed_area, Building, BuildingKind, Lot, Scene, Vec2};
 use crate::unet::Net;
-use area::{Barrier, BarrierKind, Feature, FeatureKind, Fixture, FixtureKind, Ground, GroundKind};
+use area::{Barrier, BarrierKind, Feature, FeatureKind, Fixture, FixtureKind, Ground, GroundKind, Kerb};
 use std::collections::{HashMap, VecDeque};
 use std::sync::OnceLock;
 
 const MPP: f32 = 0.2;
-const COARSEST_MPP: f64 = 0.65;
+const COARSEST_MPP: f64 = 0.35;
 const IN: usize = 9;
 const AREAS: usize = 26;
 const WIN: usize = 768;
@@ -52,6 +52,7 @@ const PLAY_SET: u8 = 25;
 
 const FENCE_MARK: usize = 0;
 const HEDGE_MARK: usize = 1;
+const CURB_MARK: usize = 3;
 const CROSSWALK_MARK: usize = 4;
 const SOLAR_MARK: usize = 13;
 const MARKS: usize = 14;
@@ -91,10 +92,13 @@ fn input(n: usize, m: &Scene, photo: &Aerial, ndsm: Option<&Ndsm>) -> Vec<u8> {
     x.resize(IN * k, 0);
     if let Some(nd) = ndsm {
         let size = n as f32 * MPP;
-        for (i, v) in x[4 * k..5 * k].iter_mut().enumerate() {
-            *v = planes::height_byte(nd.at(((i % n) as f32 + 0.5) * MPP, size - ((i / n) as f32 + 0.5) * MPP));
+        for i in 0..k {
+            let (wx, wy) = (((i % n) as f32 + 0.5) * MPP, size - ((i / n) as f32 + 0.5) * MPP);
+            if nd.seen(wx, wy) {
+                x[4 * k + i] = planes::height_byte(nd.at(wx, wy));
+                x[6 * k + i] = 255;
+            }
         }
-        x[6 * k..7 * k].fill(255);
     }
     if photo.has_nir() {
         x[5 * k..6 * k].fill(255);
@@ -728,6 +732,7 @@ impl Yard {
         for (k, kind) in [(FENCE_MARK, BarrierKind::Fence), (HEDGE_MARK, BarrierKind::Hedge)] {
             out.barriers.extend(tied(self.lines(k, 140, 2.5), m).into_iter().map(|l| Barrier { kind, line: l.into_iter().map(|p| self.kept(p)).collect(), height_m: None, material: None, form: None, colour: None, base: None }));
         }
+        out.kerbs = self.lines(CURB_MARK, 140, 3.0).into_iter().map(|l| Kerb { line: l.into_iter().map(|p| self.kept(p)).collect(), kind: None }).collect();
         out.fixtures = self.blobs(CROSSWALK_MARK, 115, 100).into_iter().filter(|b| self.at(b.0) == STREET && m.roads.iter().any(|w| !w.service && crate::scene::dist_to_way(b.0, w) < 0.5 * w.width)).map(|(p, _)| Fixture::at(FixtureKind::Crossing, p)).collect();
         out.buildings = self.blobs(SOLAR_MARK, 166, 100).into_iter().map(|(p, _)| BuildingFact { at: vec![p], solar: Some(true), ..Default::default() }).collect();
         out
@@ -786,5 +791,18 @@ mod tests {
         let l = y.lines(FENCE_MARK, 128, 1.5);
         let total: f32 = l.iter().map(|l| area::geom::line_length(l)).sum();
         assert!((total - 24.0).abs() < 2.0, "{total} {l:?}");
+    }
+
+    #[test]
+    fn a_curb_band_exports_a_kerb_line() {
+        let mut y = yard(100, |_, _| LAWN);
+        for c in 15..75 {
+            for r in 40..43 {
+                y.mark[CURB_MARK * 10000 + r * 100 + c] = 220;
+            }
+        }
+        let f = y.found(&Scene::default());
+        assert_eq!(f.kerbs.len(), 1);
+        assert!((area::geom::line_length(&f.kerbs[0].line) - 12.0).abs() < 1.5);
     }
 }
