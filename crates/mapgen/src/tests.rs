@@ -43,7 +43,7 @@ fn only_parks_with_room_get_a_bench() {
 #[test]
 fn standalone_observed_deck_keeps_shape_and_height() {
     let mut a = empty();
-    a.features.push(Feature { kind: FeatureKind::Deck, outline: square(20.0, 30.0), height_m: Some(1.4), colour: Some([180, 120, 100]) });
+    a.features.push(Feature { kind: FeatureKind::Deck, outline: square(20.0, 30.0), height_m: Some(1.4), colour: Some([180, 120, 100]), surface: None });
     let m = crate::gamify_area(&a, 7).unwrap();
     let deck = m.yard_objects.iter().find(|o| o.kind == YardKind::Deck).unwrap();
     assert_eq!(deck.height_m, 1.4);

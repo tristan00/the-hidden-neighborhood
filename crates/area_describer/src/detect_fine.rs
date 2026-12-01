@@ -558,7 +558,7 @@ impl<'a> Ctx<'a> {
 }
 
 fn obj(kind: YardKind, outline: Vec<Vec2>) -> YardObject {
-    YardObject { kind, outline, height_m: kind.default_height_m(), source: Source::Aerial, colour: None }
+    YardObject { kind, outline, height_m: kind.default_height_m(), source: Source::Aerial, colour: None, surface: None }
 }
 
 fn cars(cx: &mut Ctx) -> Vec<YardObject> {

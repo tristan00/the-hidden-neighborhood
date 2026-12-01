@@ -50,7 +50,7 @@ pub fn measure_porches(m: &mut Scene, g: &crate::lidar::Grids) -> usize {
         if clash {
             continue;
         }
-        added.push(YardObject { kind: YardKind::Porch, outline, height_m: YardKind::Porch.default_height_m(), source, colour: None });
+        added.push(YardObject { kind: YardKind::Porch, outline, height_m: YardKind::Porch.default_height_m(), source, colour: None, surface: None });
     }
     let n = added.len();
     m.yard_objects.extend(added);

@@ -745,7 +745,7 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
                 m.areas.push(Area::new(AreaKind::Water, poly.clone()));
                 if a <= 400.0 {
                     let kind = if a < 7.5 { YardKind::HotTub } else { YardKind::Pool };
-                    m.yard_objects.push(YardObject { kind, outline: poly, height_m: kind.default_height_m(), source: Source::Osm, colour: None });
+                    m.yard_objects.push(YardObject { kind, outline: poly, height_m: kind.default_height_m(), source: Source::Osm, colour: None, surface: tag(t, "surface").and_then(crate::observations::surface) });
                 }
             }
         } else if let Some(kind) = ground {
@@ -817,7 +817,7 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
                     let n = Vec2::new(-(b.y - a.y) / l * h, (b.x - a.x) / l * h);
                     let poly = vec![Vec2::new(a.x + n.x, a.y + n.y), Vec2::new(b.x + n.x, b.y + n.y), Vec2::new(b.x - n.x, b.y - n.y), Vec2::new(a.x - n.x, a.y - n.y)];
                     if poly.iter().all(|q| q.x >= 0.0 && q.y >= 0.0 && q.x <= proj.size as f32 && q.y <= proj.size as f32) {
-                        m.yard_objects.push(YardObject { kind: YardKind::Driveway, outline: poly, height_m: YardKind::Driveway.default_height_m(), source: Source::Osm, colour: None });
+                        m.yard_objects.push(YardObject { kind: YardKind::Driveway, outline: poly, height_m: YardKind::Driveway.default_height_m(), source: Source::Osm, colour: None, surface: tag(&w.tags, "surface").and_then(crate::observations::surface) });
                     }
                 }
             }

@@ -202,7 +202,7 @@ def augment_crop(raw, has_nir, values, known, gen, dev, blur_p=0.25):
 
 
 class Data:
-    def __init__(self, todo, crop, bs, fg_p=0.75, dev=DEV, start_seen=0):
+    def __init__(self, todo, crop, bs, fg_p=0.75, dev=DEV, start_seen=0, eu=False):
         self.crop, self.bs, self.fg_p, self.dev, self.items = crop, bs, fg_p, dev, []
         for s in todo:
             x, z = pack(s)
@@ -214,6 +214,17 @@ class Data:
                 nir=float(z["nir"]),
                 known=torch.tensor([float(c in kn and c in ACTIVE_MARKS) for c in MARKS]),
             ))
+        if eu:
+            from eu_data import EU_TRAIN, pack_eu_sharp
+            for name in EU_TRAIN:
+                x, z = pack_eu_sharp(name)
+                kn = set(z["known"].tolist())
+                self.items.append(dict(
+                    id=name, group="eu", x=x, fg=z["fg"],
+                    values=torch.from_numpy(z["values"]).to(dev),
+                    nir=float(z["nir"]),
+                    known=torch.tensor([float(c in kn and c in ACTIVE_MARKS) for c in MARKS]),
+                ))
         groups = {}
         for it in self.items:
             groups.setdefault(it["group"], []).append(it)
@@ -230,13 +241,14 @@ class Data:
         out = []
         for i in rng.choice(len(self.items), self.bs, p=self.w):
             it = self.items[i]
+            h = it["x"].shape[0]
             fg = it["fg"]
             if len(fg) > 0 and rng.random() < self.fg_p:
                 cy, cx = fg[int(rng.integers(0, len(fg)))]
-                r = int(np.clip(int(cy) - c // 2 + int(rng.integers(-c // 3, c // 3 + 1)), 0, N - c))
-                q = int(np.clip(int(cx) - c // 2 + int(rng.integers(-c // 3, c // 3 + 1)), 0, N - c))
+                r = int(np.clip(int(cy) - c // 2 + int(rng.integers(-c // 3, c // 3 + 1)), 0, h - c))
+                q = int(np.clip(int(cx) - c // 2 + int(rng.integers(-c // 3, c // 3 + 1)), 0, h - c))
             else:
-                r, q = int(rng.integers(0, N - c + 1)), int(rng.integers(0, N - c + 1))
+                r, q = int(rng.integers(0, h - c + 1)), int(rng.integers(0, h - c + 1))
             out.append((i, torch.from_numpy(np.array(it["x"][r:r + c, q:q + c]))))
         return out
 
@@ -541,7 +553,7 @@ def train(a):
         gen.set_state(z["gen_rng"].cpu())
         if torch.cuda.is_available() and "cuda_rng" in z:
             torch.cuda.set_rng_state_all([s.cpu() for s in z["cuda_rng"]])
-    data = Data(train_sites, a.crop, a.bs, fg_p=a.fg_p, dev=DEV, start_seen=start_seen)
+    data = Data(train_sites, a.crop, a.bs, fg_p=a.fg_p, dev=DEV, start_seen=start_seen, eu=a.eu)
     print(f"train={len(train_sites)} val={len(val_sites)} bs={a.bs} crop={a.crop} lr={a.lr} enc={a.lr * a.backbone_mult} mark_w={a.mark_w} pull={a.pull} start={start}", flush=True)
     t0 = time.time()
     acc = {"loss": 0.0, "area_ce": 0.0, "area_dice": 0.0, "mark_focal": 0.0, "mark_dice": 0.0, "gn": 0.0, "n": 0}
@@ -626,6 +638,7 @@ if __name__ == "__main__":
     ap.add_argument("--split", default="val")
     ap.add_argument("--low", type=float, default=0)
     ap.add_argument("--naip", action="store_true")
+    ap.add_argument("--eu", action="store_true")
     a = ap.parse_args()
     if a.step == "sanity":
         sanity(a)

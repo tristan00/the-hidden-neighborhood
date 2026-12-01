@@ -193,11 +193,16 @@ def augment_c(raw, has_nir, values, gen, dev):
 
 
 class DataC:
-    def __init__(self, todo, crop, bs, dev=DEV):
+    def __init__(self, todo, crop, bs, dev=DEV, eu=False):
         self.crop, self.bs, self.dev, self.items = crop, bs, dev, []
         for s in todo:
             x, z = pack_c(s)
             self.items.append(dict(id=s.id, group=COUNTY[s.labels], x=x, fg=z["fg"], values=torch.from_numpy(z["values"]).to(dev), nir=float(z["nir"])))
+        if eu:
+            from eu_data import EU_TRAIN, pack_eu_coarse
+            for name in EU_TRAIN:
+                x, z = pack_eu_coarse(name)
+                self.items.append(dict(id=name, group="eu", x=x, fg=z["fg"], values=torch.from_numpy(z["values"]).to(dev), nir=float(z["nir"])))
         groups = {}
         for it in self.items:
             groups.setdefault(it["group"], []).append(it)
@@ -213,13 +218,14 @@ class DataC:
         out = []
         for i in rng.choice(len(self.items), self.bs, p=self.w):
             it = self.items[i]
+            h = it["x"].shape[0]
             fg = it["fg"]
             if len(fg) > 0 and rng.random() < 0.7:
                 cy, cx = fg[int(rng.integers(0, len(fg)))]
-                r = int(np.clip(int(cy) - c // 2 + int(rng.integers(-c // 3, c // 3 + 1)), 0, N_C - c))
-                q = int(np.clip(int(cx) - c // 2 + int(rng.integers(-c // 3, c // 3 + 1)), 0, N_C - c))
+                r = int(np.clip(int(cy) - c // 2 + int(rng.integers(-c // 3, c // 3 + 1)), 0, h - c))
+                q = int(np.clip(int(cx) - c // 2 + int(rng.integers(-c // 3, c // 3 + 1)), 0, h - c))
             else:
-                r, q = int(rng.integers(0, N_C - c + 1)), int(rng.integers(0, N_C - c + 1))
+                r, q = int(rng.integers(0, h - c + 1)), int(rng.integers(0, h - c + 1))
             out.append((i, torch.from_numpy(np.array(it["x"][r:r + c, q:q + c]))))
         return out
 
@@ -357,8 +363,10 @@ def train(args):
     tr = ready_c("train")
     va = ready_c("val")
     print(f"yard_coarse: {len(tr)} train, {len(va)} val sites @ {RES_C} m/px", flush=True)
-    data = DataC(tr, args.crop, args.bs)
+    data = DataC(tr, args.crop, args.bs, eu=args.eu)
     model = UNetCoarse(K, pretrained=True).to(DEV)
+    if args.init:
+        model.load_state_dict(torch.load(RUNS / args.init / "best.pt", map_location=DEV, weights_only=True))
     ema = Ema(model)
     opt = make_optimizer(model, args.lr, 0.25, 1e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, args.steps, eta_min=args.lr * 0.05)
@@ -426,6 +434,8 @@ def main():
     tr.add_argument("--bs", type=int, default=12)
     tr.add_argument("--lr", type=float, default=4e-4)
     tr.add_argument("--seed", type=int, default=0)
+    tr.add_argument("--init")
+    tr.add_argument("--eu", action="store_true")
     ev = sub.add_parser("eval")
     ev.add_argument("--name", default="yard_coarse")
     ev.add_argument("--split", default="test")

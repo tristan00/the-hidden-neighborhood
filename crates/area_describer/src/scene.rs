@@ -290,6 +290,7 @@ pub struct YardObject {
     pub height_m: f32,
     pub source: Source,
     pub colour: Option<[u8; 3]>,
+    pub surface: Option<area::StreetSurface>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

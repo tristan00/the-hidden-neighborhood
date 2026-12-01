@@ -718,7 +718,7 @@ fn add_low_woody(m: &mut Scene, g: &crate::lidar::Grids, cloud: &crate::lidar::C
         let mut heights: Vec<_> = cells.iter().map(|c| g.ndsm[*c]).collect();
         heights.sort_unstable_by(f32::total_cmp);
         let height_m = heights[heights.len() * 3 / 4];
-        m.yard_objects.push(crate::scene::YardObject { kind: YardKind::Shrub, outline, height_m, source: crate::scene::Source::Lidar, colour: None });
+        m.yard_objects.push(crate::scene::YardObject { kind: YardKind::Shrub, outline, height_m, source: crate::scene::Source::Lidar, colour: None, surface: None });
     }
 }
 
@@ -916,7 +916,7 @@ fn add_lidar_outbuildings(m: &mut Scene, g: &crate::lidar::Grids, classes: Optio
             }
             m.yard_objects.retain(|y| !(y.source == crate::scene::Source::Aerial && inside(c, &y.outline)));
             m.areas.push(Area::new(AreaKind::Water, pool.clone()));
-            m.yard_objects.push(crate::scene::YardObject { kind: YardKind::Pool, outline: pool, height_m: z.clamp(0.7, 1.6), source: crate::scene::Source::Lidar, colour: None });
+            m.yard_objects.push(crate::scene::YardObject { kind: YardKind::Pool, outline: pool, height_m: z.clamp(0.7, 1.6), source: crate::scene::Source::Lidar, colour: None, surface: None });
             continue;
         }
         if let (true, Some(cl), true) = (photo_newer, classes, z >= 0.8) {
@@ -936,7 +936,7 @@ fn add_lidar_outbuildings(m: &mut Scene, g: &crate::lidar::Grids, classes: Optio
             continue;
         }
         m.yard_objects.retain(|y| !flat_guess(y));
-        m.yard_objects.push(crate::scene::YardObject { kind: YardKind::Deck, outline: poly, height_m: z.clamp(0.3, 1.2), source: crate::scene::Source::Lidar, colour: None });
+        m.yard_objects.push(crate::scene::YardObject { kind: YardKind::Deck, outline: poly, height_m: z.clamp(0.3, 1.2), source: crate::scene::Source::Lidar, colour: None, surface: None });
     }
 }
 

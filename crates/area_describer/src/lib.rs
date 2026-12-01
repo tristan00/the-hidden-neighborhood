@@ -250,9 +250,10 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
     lot_net::fill_lots(&mut m, n, &planes);
     let yard = yard.or_else(|| yard::classify_coarse(&m, registered.as_ref(), ndsm.as_ref()));
     let ground = registered.as_ref().and_then(|_| ground::classify(n, &planes));
-    let (classes, mut crowns) = match photo {
+    let (classes, mut crowns) = match photo.or(sharp) {
         Some(a) => {
-            let (c, t) = real::apply_aerial(&mut m, a, src.fine.filter(|f| (f.size - size).abs() < 0.5), build::tile_roofs_common(lat, lon), ground.as_ref(), src.cover, yard.as_ref().filter(|y| y.is_sharp()));
+            let fine = sharp.or_else(|| photo.filter(|p| p.m_per_px() <= 0.35));
+            let (c, t) = real::apply_aerial(&mut m, a, fine, build::tile_roofs_common(lat, lon), ground.as_ref(), src.cover, yard.as_ref().filter(|y| y.is_sharp()));
             (Some(c), t)
         }
         None => (None, Vec::new()),
@@ -295,12 +296,6 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
     streets::from_osm_sidewalks(&mut m);
     priors::fill_streets(&mut m, gather::in_us(lat, lon));
     let sides = sides::lot_sides(&m, grids.as_ref(), classes.as_ref());
-    let feature_image = match (src.fine, m.photo.fine_shift_m) { (Some(image), Some(shift)) => Some((image, shift)), _ => photo.map(|image| (image, m.photo.shift_m)) };
-    if let Some((image, shift)) = feature_image {
-        for feature in m.yard_objects.iter_mut().filter(|f| matches!(f.kind, scene::YardKind::Pool | scene::YardKind::Patio | scene::YardKind::Deck)) {
-            feature.colour = observations::feature_colour(image, &feature.outline, shift);
-        }
-    }
     let elevation = grids.as_ref().map(|g| {
         if g.raster {
             area::Elevation::Raster
@@ -316,11 +311,12 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
     let leaves: Vec<(Vec2, area::LeafType)> = trees_of(&m).into_iter().filter_map(|p| Some((p, leaf(p)?))).collect();
     let terrain = src.lidar.and_then(terrain::observed);
     streams::lay(&mut m, terrain.as_ref());
-    let trees_seen = src.lidar.is_some_and(terrain::trees_seen) || photo.is_some_and(|p| p.has_nir() && aerial::nodata_share(p) < 0.01);
+    let trees_seen = src.lidar.is_some_and(terrain::trees_seen) || photo.or(sharp).is_some_and(|p| p.has_nir() && aerial::nodata_share(p) < 0.01);
     let roof_rgb = priors::sample_roof_rgb(registered.as_ref(), &m.buildings);
     let objects_seen = yard.as_ref().is_some_and(yard::Yard::is_sharp);
-    let yard = yard.map(|y| y.found(&m));
-    Ok(Observed { scene: m, crowns, sides, photo: photo.is_some(), elevation, leaves, osm: details, yard, objects_seen, terrain, trees_seen, roof_rgb })
+    let mut yard = yard.map(|y| y.found(&m));
+    priors::enrich_aerial_surfaces(registered.as_ref(), &mut m.yard_objects, yard.as_mut());
+    Ok(Observed { scene: m, crowns, sides, photo: photo.or(sharp).is_some(), elevation, leaves, osm: details, yard, objects_seen, terrain, trees_seen, roof_rgb })
 }
 
 fn trees_of(m: &Scene) -> Vec<Vec2> {

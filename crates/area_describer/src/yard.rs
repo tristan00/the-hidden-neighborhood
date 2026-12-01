@@ -58,6 +58,7 @@ const COURT: u8 = 21;
 
 const FENCE_MARK: usize = 0;
 const HEDGE_MARK: usize = 1;
+const WALL_MARK: usize = 2;
 const CURB_MARK: usize = 3;
 const CROSSWALK_MARK: usize = 4;
 const SOLAR_MARK: usize = 13;
@@ -878,15 +879,15 @@ impl Yard {
         for &(class, kind, least, most, wide) in features {
             for r in self.regions(class, &zone, least) {
                 if r.area <= most && mean_width(&r.outer) >= wide {
-                    out.features.push(Feature { kind, outline: r.outer, height_m: None, colour: None });
+                    out.features.push(Feature { kind, outline: r.outer, height_m: None, colour: None, surface: None });
                 }
             }
         }
         if self.tier != Tier::Sharp {
             return out;
         }
-        for (k, kind) in [(FENCE_MARK, BarrierKind::Fence), (HEDGE_MARK, BarrierKind::Hedge)] {
-            out.barriers.extend(tied(self.lines(k, 140, 2.5), m).into_iter().map(|l| Barrier { kind, line: l.into_iter().map(|p| self.kept(p)).collect(), height_m: None, material: None, form: None, colour: None, base: None }));
+        for (k, kind, cut) in [(FENCE_MARK, BarrierKind::Fence, 140), (HEDGE_MARK, BarrierKind::Hedge, 140), (WALL_MARK, BarrierKind::Wall, 190)] {
+            out.barriers.extend(tied(self.lines(k, cut, 2.5), m).into_iter().map(|l| Barrier { kind, line: l.into_iter().map(|p| self.kept(p)).collect(), height_m: None, material: None, form: None, colour: None, base: None }));
         }
         out.kerbs = self.lines(CURB_MARK, 140, 3.0).into_iter().map(|l| Kerb { line: l.into_iter().map(|p| self.kept(p)).collect(), kind: None }).collect();
         out.fixtures = self.blobs(CROSSWALK_MARK, 115, 100).into_iter().filter(|b| self.at(b.0) == STREET && m.roads.iter().any(|w| !w.service && crate::scene::dist_to_way(b.0, w) < 0.5 * w.width)).map(|(p, _)| Fixture::at(FixtureKind::Crossing, p)).collect();
@@ -948,16 +949,18 @@ mod tests {
     }
 
     #[test]
-    fn a_curb_band_exports_a_kerb_line() {
+    fn a_curb_and_wall_band_export_kerb_and_wall() {
         let mut y = yard(100, |_, _| LAWN);
         for c in 15..75 {
             for r in 40..43 {
                 y.mark[CURB_MARK * 10000 + r * 100 + c] = 220;
+                y.mark[WALL_MARK * 10000 + (r + 20) * 100 + c] = 220;
             }
         }
         let f = y.found(&Scene::default());
         assert_eq!(f.kerbs.len(), 1);
         assert!((area::geom::line_length(&f.kerbs[0].line) - 12.0).abs() < 1.5);
+        assert!(f.barriers.iter().any(|b| b.kind == BarrierKind::Wall));
     }
 
     #[test]

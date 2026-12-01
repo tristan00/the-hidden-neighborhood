@@ -135,7 +135,7 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
         if clashes {
             continue;
         }
-        let f = area::Feature { kind, outline: y.outline.clone(), height_m: (y.source == scene::Source::Lidar).then_some(r2(y.height_m)), colour: y.colour };
+        let f = area::Feature { kind, outline: y.outline.clone(), height_m: (y.source == scene::Source::Lidar).then_some(r2(y.height_m)), colour: y.colour, surface: y.surface };
         if let Some(l) = lot_of(centroid(&y.outline)) {
             props[l].yard.features.push(f);
         } else {
@@ -436,7 +436,7 @@ mod tests {
             (YardKind::RaisedBed, rect(52.0, 22.0, 55.0, 24.0)),
             (YardKind::RaisedBed, rect(62.0, 22.0, 65.0, 24.0)),
         ] {
-            scene.yard_objects.push(scene::YardObject { kind, outline: poly, height_m: 0.4, source: scene::Source::Aerial, colour: None });
+            scene.yard_objects.push(scene::YardObject { kind, outline: poly, height_m: 0.4, source: scene::Source::Aerial, colour: None, surface: None });
         }
         let yard = Found {
             street_surfaces: true,
@@ -446,8 +446,8 @@ mod tests {
                 area::Ground::new(area::GroundKind::Carriageway, rect(50.0, 0.0, 60.0, 35.0)),
             ],
             features: vec![
-                area::Feature { kind: area::FeatureKind::Deck, outline: rect(40.0, 20.0, 46.0, 26.0), height_m: None, colour: None },
-                area::Feature { kind: area::FeatureKind::Driveway, outline: rect(60.0, 20.0, 68.0, 26.0), height_m: None, colour: None },
+                area::Feature { kind: area::FeatureKind::Deck, outline: rect(40.0, 20.0, 46.0, 26.0), height_m: None, colour: None, surface: None },
+                area::Feature { kind: area::FeatureKind::Driveway, outline: rect(60.0, 20.0, 68.0, 26.0), height_m: None, colour: None, surface: None },
             ],
             ..Default::default()
         };

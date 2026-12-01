@@ -314,6 +314,8 @@ pub struct Building {
     pub roof_faces: Vec<RoofFace>,
     pub year_built: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<HouseStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub units: Option<u16>,
@@ -428,6 +430,21 @@ pub enum RoofMaterial {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum HouseStyle {
+    Colonial,
+    Ranch,
+    Cape,
+    RaisedRanch,
+    SplitLevel,
+    Contemporary,
+    Conventional,
+    Townhouse,
+    MultiFamily,
+    Bungalow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Wall {
     Brick,
     Stone,
@@ -452,6 +469,8 @@ pub struct Feature {
     pub height_m: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colour: Option<[u8; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<StreetSurface>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

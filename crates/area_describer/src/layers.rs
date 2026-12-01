@@ -326,16 +326,16 @@ pub const LAYERS: &[Layer] = &[
     }),
     layer("ct_cama", "Connecticut CAMA 2026 (CT OPM)", |lat, lon| within(lat, lon, (40.95, -73.74, 42.06, -71.78)), Endpoint::Joined {
         parcels: &Endpoint::ArcGis { url: "https://services3.arcgis.com/3FL1kr7L4LvwA2Kb/arcgis/rest/services/Connecticut_CAMA_and_Parcel_Layer_2025/FeatureServer/0", filter: "1=1", fields: "CAMA_Link" },
-        key: "CAMA_Link", table: "https://data.ct.gov/resource/ibe8-9i3q.json", column: "link", extra: "", select: "stories,roof_cover_description,ext_wall1_description,ayb",
+        key: "CAMA_Link", table: "https://data.ct.gov/resource/ibe8-9i3q.json", column: "link", extra: "", select: "stories,roof_cover_description,ext_wall1_description,style_desc,ayb",
     }, |i, o| {
-        o.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), storeys: i.positive("stories").or_else(|| floors(i.str("stories"))), year: i.year("ayb"), wall: siding(i.str("ext_wall1_description")), roof: covering(i.str("roof_cover_description")), ..Default::default() }));
+        o.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), storeys: i.positive("stories").or_else(|| floors(i.str("stories"))), year: i.year("ayb"), wall: siding(i.str("ext_wall1_description")), roof: covering(i.str("roof_cover_description")), style: house_style(i.str("style_desc")), ..Default::default() }));
     }),
     layer("fairfax_dwellings", "Fairfax County real estate dwelling data", fairfax, Endpoint::Joined {
         parcels: &Endpoint::ArcGis { url: "https://vginmaps.vdem.virginia.gov/arcgis/rest/services/VA_Base_Layers/VA_Parcels/FeatureServer/0", filter: "LOCALITY='Fairfax County'", fields: "PTM_ID" },
         key: "PTM_ID", table: "https://services1.arcgis.com/ioennV6PpG5Xodq0/arcgis/rest/services/Tax_Administration_Real_Estate_Dwelling_Data/FeatureServer/0/query", column: "PARID", extra: "", select: "EXTWALL_DESC,USER13_DESC,STYLE_DESC,YRBLT,BSMTCAR",
     }, |i, o| {
         let garage = i.num("BSMTCAR").filter(|n| *n >= 1.0).map(|n| GarageRecord { cars: n as u8, attached: Some(true) });
-        o.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), storeys: floors(i.str("STYLE_DESC")), year: i.year("YRBLT"), wall: siding(i.str("EXTWALL_DESC")), roof: covering(i.str("USER13_DESC")), garage, ..Default::default() }));
+        o.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), storeys: floors(i.str("STYLE_DESC")), year: i.year("YRBLT"), wall: siding(i.str("EXTWALL_DESC")), roof: covering(i.str("USER13_DESC")), style: house_style(i.str("STYLE_DESC")), garage, ..Default::default() }));
     }),
     bgt!("wegdeel", bgt_road),
     bgt!("ondersteunendwegdeel", bgt_roadside),
@@ -622,7 +622,7 @@ fn bgt_point(i: &Item, o: &mut Found, default: &str) {
 
 fn bgt_canopy(i: &Item, o: &mut Found) {
     if i.missing("eind_registratie") && i.str("plus_type") == "luifel" {
-        o.features.extend(i.areas().map(|(r, _)| Feature { kind: FeatureKind::Canopy, outline: r.clone(), height_m: None, colour: None }));
+        o.features.extend(i.areas().map(|(r, _)| Feature { kind: FeatureKind::Canopy, outline: r.clone(), height_m: None, colour: None, surface: None }));
     }
 }
 
@@ -731,6 +731,13 @@ pub fn covering(text: &str) -> Option<area::RoofMaterial> {
     use area::RoofMaterial::*;
     let t = text.to_ascii_lowercase();
     [("tile", ClayTile), ("slate", Slate), ("shake", Wood), ("metal", Metal), ("tin", Metal), ("tar", Bitumen), ("built", Bitumen), ("membrane", Bitumen), ("wood", Wood), ("shingle", Shingle), ("asph", Shingle), ("shngl", Shingle), ("rubber", Bitumen)].into_iter().find(|(k, _)| t.contains(k)).map(|f| f.1)
+}
+
+pub fn house_style(text: &str) -> Option<area::HouseStyle> {
+    use area::HouseStyle::*;
+    let t = text.to_ascii_lowercase();
+    [("raised ranch", RaisedRanch), ("split", SplitLevel), ("bi-level", SplitLevel), ("ranch", Ranch), ("cape", Cape), ("colonial", Colonial), ("contemp", Contemporary), ("modern", Contemporary), ("townh", Townhouse), ("condo", Townhouse), ("family", MultiFamily), ("bungalow", Bungalow), ("convention", Conventional), ("old style", Conventional)]
+        .into_iter().find(|(k, _)| t.contains(k)).map(|f| f.1)
 }
 
 fn floors(text: &str) -> Option<f32> {

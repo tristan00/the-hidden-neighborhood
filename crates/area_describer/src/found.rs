@@ -46,6 +46,7 @@ pub struct BuildingFact {
     pub year: Option<u16>,
     pub wall: Option<area::Wall>,
     pub roof: Option<area::RoofMaterial>,
+    pub style: Option<area::HouseStyle>,
     pub units: Option<u16>,
     pub frame: Option<area::Frame>,
     pub basement: Option<bool>,

@@ -219,7 +219,7 @@ def load_property():
             out.append({
                 "split": split, "site": name, "X": X[i],
                 "height": ht, "storeys": fl, "roof_shape": rf,
-                "wall": None, "year": yr,
+                "wall": None, "style": None, "roof_material": None, "year": yr,
             })
     return out
 
@@ -283,10 +283,12 @@ def load_yard():
             w = a["wall"]
             if w == "siding":
                 w = "wood"
+            cov = a["cover"]
+            cov_map = {"asphalt": "shingle", "tar": "bitumen", "wood": "wood", "slate": "slate", "metal": "metal", "tile": "clay_tile"}
             out.append({
                 "split": split, "site": s.id[:2] + "_" + s.split, "site_raw": s.id, "X": X[bi],
                 "height": np.nan, "storeys": fl, "roof_shape": rf,
-                "wall": w, "year": yr,
+                "wall": w, "style": a["style"], "roof_material": cov_map.get(cov), "year": yr,
             })
     return out
 
@@ -389,6 +391,8 @@ def main():
     run_reg(rows, "storeys", "storeys_prior.json" if do_export else None)
     run_cls(rows, "roof_shape", "roof_prior.json" if do_export else None)
     run_cls(rows, "wall", "wall_prior.json" if do_export else None)
+    run_cls(rows, "style", "style_prior.json" if do_export else None)
+    run_cls(rows, "roof_material", "roof_material_prior.json" if do_export else None)
 
 
 if __name__ == "__main__":

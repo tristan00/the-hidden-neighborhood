@@ -379,6 +379,7 @@ pub fn buildings(buildings: &mut [Building], registered: &[bool], layers: &[Foun
                 b.year_built = b.year_built.or(fact.year);
                 b.wall = b.wall.or(fact.wall);
                 b.roof.material = fact.roof.or(b.roof.material);
+                b.style = b.style.or(fact.style);
                 b.units = b.units.or(fact.units);
                 b.basement = b.basement.or(fact.basement);
                 b.garage = b.garage.or(fact.garage);

@@ -30,6 +30,30 @@ fn wall_model() -> Option<&'static Gbdt> {
     M.get_or_init(|| load_with("wall_prior", include_str!("../models/wall_prior.json"), FEATS)).as_ref()
 }
 
+fn style_model() -> Option<&'static Gbdt> {
+    static M: OnceLock<Option<Gbdt>> = OnceLock::new();
+    M.get_or_init(|| load_with("style_prior", include_str!("../models/style_prior.json"), FEATS)).as_ref()
+}
+
+fn roof_material_model() -> Option<&'static Gbdt> {
+    static M: OnceLock<Option<Gbdt>> = OnceLock::new();
+    M.get_or_init(|| load_with("roof_material_prior", include_str!("../models/roof_material_prior.json"), FEATS)).as_ref()
+}
+
+pub const SURFACE_FEATS: &[&str] = &[
+    "mean_r", "mean_g", "mean_b",
+    "med_r", "med_g", "med_b",
+    "std_r", "std_g", "std_b",
+    "lum_mean", "lum_std", "sat_mean",
+    "rg_diff", "rb_diff", "grad_mean",
+    "area", "mean_width", "is_walk",
+];
+
+fn surface_model() -> Option<&'static Gbdt> {
+    static M: OnceLock<Option<Gbdt>> = OnceLock::new();
+    M.get_or_init(|| load_with("surface_prior", include_str!("../models/surface_prior.json"), SURFACE_FEATS)).as_ref()
+}
+
 pub fn sample_roof_rgb(aerial: Option<&Aerial>, buildings: &[crate::scene::Building]) -> Vec<[f32; 3]> {
     let Some(a) = aerial else { return Vec::new() };
     buildings.iter().map(|b| {
@@ -87,13 +111,55 @@ fn wall_kind(c: &str) -> Option<area::Wall> {
     })
 }
 
+fn house_style_kind(c: &str) -> Option<area::HouseStyle> {
+    use area::HouseStyle::*;
+    Some(match c {
+        "colonial" => Colonial,
+        "ranch" => Ranch,
+        "cape" => Cape,
+        "raised_ranch" => RaisedRanch,
+        "split" => SplitLevel,
+        "contemporary" => Contemporary,
+        "conventional" => Conventional,
+        "townhouse" => Townhouse,
+        "multi_family" => MultiFamily,
+        "bungalow" => Bungalow,
+        _ => return None,
+    })
+}
+
+fn roof_material_kind(c: &str) -> Option<area::RoofMaterial> {
+    use area::RoofMaterial::*;
+    Some(match c {
+        "shingle" => Shingle,
+        "bitumen" => Bitumen,
+        "wood" => Wood,
+        "slate" => Slate,
+        "metal" => Metal,
+        "clay_tile" => ClayTile,
+        _ => return None,
+    })
+}
+
+fn surface_kind(c: &str) -> Option<area::StreetSurface> {
+    use area::StreetSurface::*;
+    Some(match c {
+        "asphalt" => Asphalt,
+        "concrete" => Concrete,
+        "gravel" => Gravel,
+        "paving_stones" => PavingStones,
+        "dirt" => Dirt,
+        _ => return None,
+    })
+}
+
 pub fn fill_buildings(buildings: &mut [area::Building], scene: &Scene, roof_rgb: &[[f32; 3]], is_us: bool) {
     let n = buildings.len();
-    if n == 0 || !buildings.iter().any(|b| b.eaves_m.is_none() || b.storeys.is_none() || b.roof.shape.is_none() || (b.wall.is_none() && !b.kind.is_outbuilding())) {
+    if n == 0 || !buildings.iter().any(|b| b.eaves_m.is_none() || b.storeys.is_none() || b.roof.shape.is_none() || b.roof.material.is_none() || b.style.is_none() || (b.wall.is_none() && !b.kind.is_outbuilding())) {
         return;
     }
-    let (hm, sm, rm, wm) = (height_model(), storeys_model(), roof_model(), wall_model());
-    if hm.is_none() && sm.is_none() && rm.is_none() && wm.is_none() {
+    let (hm, sm, rm, wm, stm, rmm) = (height_model(), storeys_model(), roof_model(), wall_model(), style_model(), roof_material_model());
+    if hm.is_none() && sm.is_none() && rm.is_none() && wm.is_none() && stm.is_none() && rmm.is_none() {
         return;
     }
     let areas: Vec<f32> = buildings.iter().map(|b| signed_area(&b.footprint).abs()).collect();
@@ -155,7 +221,9 @@ pub fn fill_buildings(buildings: &mut [area::Building], scene: &Scene, roof_rgb:
         let need_s = buildings[i].storeys.is_none() && sm.is_some();
         let need_r = buildings[i].roof.shape.is_none() && rm.is_some();
         let need_w = buildings[i].wall.is_none() && !buildings[i].kind.is_outbuilding() && wm.is_some();
-        if !(need_h || need_s || need_r || need_w) {
+        let need_st = buildings[i].style.is_none() && matches!(buildings[i].kind, area::BuildingKind::House | area::BuildingKind::Terrace | area::BuildingKind::Apartments) && stm.is_some();
+        let need_rm = buildings[i].roof.material.is_none() && rmm.is_some();
+        if !(need_h || need_s || need_r || need_w || need_st || need_rm) {
             continue;
         }
         let c = cents[i];
@@ -238,6 +306,133 @@ pub fn fill_buildings(buildings: &mut [area::Building], scene: &Scene, roof_rgb:
                 let k = (0..p.len()).max_by(|&a, &b| p[a].total_cmp(&p[b])).unwrap_or(0);
                 buildings[i].wall = wall_kind(&m.classes[k]);
             }
+        }
+        if need_st {
+            if let Some(m) = stm {
+                let p = m.proba_with(FEATS, &row);
+                let k = (0..p.len()).max_by(|&a, &b| p[a].total_cmp(&p[b])).unwrap_or(0);
+                buildings[i].style = house_style_kind(&m.classes[k]);
+            }
+        }
+        if need_rm {
+            if let Some(m) = rmm {
+                let p = m.proba_with(FEATS, &row);
+                let k = (0..p.len()).max_by(|&a, &b| p[a].total_cmp(&p[b])).unwrap_or(0);
+                buildings[i].roof.material = roof_material_kind(&m.classes[k]);
+            }
+        }
+        if buildings[i].roof.shape == Some(area::RoofShape::Flat) && buildings[i].ridge_m.is_none() {
+            buildings[i].ridge_m = buildings[i].eaves_m;
+        }
+    }
+}
+
+pub fn predict_surface(image: &Aerial, outline: &[Vec2], shift: (f64, f64), is_walk: bool) -> Option<area::StreetSurface> {
+    let m = surface_model()?;
+    if outline.len() < 3 {
+        return None;
+    }
+    let area = signed_area(outline).abs();
+    let perim: f32 = (0..outline.len()).map(|i| {
+        let (p, q) = (outline[i], outline[(i + 1) % outline.len()]);
+        (q.x - p.x).hypot(q.y - p.y)
+    }).sum();
+    if area < 4.0 || perim < 1.0 {
+        return None;
+    }
+    let mw = 2.0 * area / perim;
+    let (lo, hi) = bbox(outline);
+    let step = (image.m_per_px() as f32).max(0.2);
+    let inset = (image.m_per_px() as f32).max(0.2);
+    let mut rs = Vec::new();
+    let mut gs = Vec::new();
+    let mut bs = Vec::new();
+    let mut lums = Vec::new();
+    let mut sat_sum = 0.0f32;
+    let mut grad_sum = 0.0f32;
+    let mut total = 0usize;
+    let mut y = lo.y + step * 0.5;
+    while y < hi.y {
+        let mut x = lo.x + step * 0.5;
+        while x < hi.x {
+            let p = Vec2::new(x, y);
+            if point_in_polygon(p, outline) && dist_to_boundary(outline, p) >= inset {
+                total += 1;
+                if let Some((col, row)) = image.px(x as f64 - shift.0, y as f64 - shift.1) {
+                    if col >= 1 && row >= 1 && col + 1 < image.w && row + 1 < image.h {
+                        let px = image.rgb_at(col, row);
+                        let (r, g, b) = (px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0);
+                        let lum = (r + g + b) / 3.0;
+                        if (18.0 / 255.0..=238.0 / 255.0).contains(&lum) {
+                            rs.push(r);
+                            gs.push(g);
+                            bs.push(b);
+                            lums.push(lum);
+                            let mx = r.max(g).max(b);
+                            let mn = r.min(g).min(b);
+                            sat_sum += (mx - mn) / mx.max(1e-4);
+                            let gray = |c: usize, r0: usize| {
+                                let q = image.rgb_at(c, r0);
+                                (q[0] as f32 + q[1] as f32 + q[2] as f32) / (3.0 * 255.0)
+                            };
+                            let gx = (gray(col + 1, row) - gray(col - 1, row)).abs();
+                            let gy = (gray(col, row + 1) - gray(col, row - 1)).abs();
+                            grad_sum += 0.5 * (gx + gy);
+                        }
+                    }
+                }
+            }
+            x += step;
+        }
+        y += step;
+    }
+    let n = rs.len();
+    if n < 9 || n * 2 < total {
+        return None;
+    }
+    let nf = n as f32;
+    let stat = |v: &mut [f32]| -> (f32, f32, f32) {
+        let mean = v.iter().sum::<f32>() / nf;
+        let std = (v.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / nf).sqrt();
+        (mean, median(v), std)
+    };
+    let (mr, dr, sr) = stat(&mut rs);
+    let (mg, dg, sg) = stat(&mut gs);
+    let (mb, db, sb) = stat(&mut bs);
+    let (ml, _, sl) = stat(&mut lums);
+    let row = [
+        mr, mg, mb, dr, dg, db, sr, sg, sb,
+        ml, sl, sat_sum / nf,
+        mr - mg, mr - mb, grad_sum / nf,
+        area, mw, if is_walk { 1.0 } else { 0.0 },
+    ];
+    let p = m.proba_with(SURFACE_FEATS, &row);
+    let k = (0..p.len()).max_by(|&a, &b| p[a].total_cmp(&p[b])).unwrap_or(0);
+    surface_kind(&m.classes[k])
+}
+
+pub fn enrich_aerial_surfaces(registered: Option<&Aerial>, yard_objects: &mut [crate::scene::YardObject], yard: Option<&mut crate::found::Found>) {
+    let Some(img) = registered else { return };
+    for o in yard_objects.iter_mut() {
+        if matches!(o.kind, crate::scene::YardKind::Pool | crate::scene::YardKind::Patio | crate::scene::YardKind::Deck | crate::scene::YardKind::Driveway) && o.colour.is_none() {
+            o.colour = crate::observations::feature_colour(img, &o.outline, (0.0, 0.0));
+        }
+        if matches!(o.kind, crate::scene::YardKind::Driveway | crate::scene::YardKind::Patio) && o.surface.is_none() {
+            o.surface = predict_surface(img, &o.outline, (0.0, 0.0), o.kind == crate::scene::YardKind::Patio);
+        }
+    }
+    let Some(found) = yard else { return };
+    for f in &mut found.features {
+        if matches!(f.kind, area::FeatureKind::Pool | area::FeatureKind::Patio | area::FeatureKind::Deck | area::FeatureKind::Driveway) && f.colour.is_none() {
+            f.colour = crate::observations::feature_colour(img, &f.outline, (0.0, 0.0));
+        }
+        if matches!(f.kind, area::FeatureKind::Driveway | area::FeatureKind::Patio) && f.surface.is_none() {
+            f.surface = predict_surface(img, &f.outline, (0.0, 0.0), f.kind == area::FeatureKind::Patio);
+        }
+    }
+    for g in &mut found.ground {
+        if matches!(g.kind, area::GroundKind::Footway | area::GroundKind::CarPark | area::GroundKind::Paved) && g.surface.is_none() {
+            g.surface = predict_surface(img, &g.outline, (0.0, 0.0), g.kind == area::GroundKind::Footway);
         }
     }
 }
@@ -432,13 +627,36 @@ mod tests {
         assert!(b_missing.eaves_m.is_some_and(|h| (2.2..=40.0).contains(&h)));
         assert!(b_missing.storeys.is_some_and(|s| (1.0..=15.0).contains(&s)));
         assert!(b_missing.roof.shape.is_some());
+        assert!(b_missing.roof.material.is_some());
+        assert!(b_missing.style.is_some());
         assert!(b_missing.wall.is_some());
         assert_eq!(b_observed.eaves_m, Some(7.25));
+        assert_eq!(b_observed.ridge_m, Some(7.25));
         assert_eq!(b_observed.storeys, Some(3.0));
         assert_eq!(b_observed.roof.shape, Some(area::RoofShape::Flat));
         assert_eq!(b_observed.wall, Some(area::Wall::Stone));
         assert!(b_shed.eaves_m.is_none());
         assert!(b_shed.wall.is_none());
+        assert!(b_shed.style.is_none());
+    }
+
+    #[test]
+    fn surface_classifier_enriches_yard_features_and_ground_without_overwriting() {
+        let img = Aerial { w: 100, h: 100, size: 20.0, rgb: [85, 88, 92].repeat(10000), nir: Vec::new(), date: String::new(), items: String::new() };
+        let mut yard = crate::found::Found {
+            features: vec![
+                area::Feature { kind: area::FeatureKind::Driveway, outline: rect(2.0, 2.0, 12.0, 6.0), height_m: None, colour: None, surface: None },
+                area::Feature { kind: area::FeatureKind::Driveway, outline: rect(2.0, 10.0, 12.0, 14.0), height_m: None, colour: Some([1, 2, 3]), surface: Some(area::StreetSurface::Gravel) },
+            ],
+            ground: vec![area::Ground::new(area::GroundKind::Footway, rect(14.0, 2.0, 18.0, 16.0))],
+            ..Default::default()
+        };
+        enrich_aerial_surfaces(Some(&img), &mut [], Some(&mut yard));
+        assert_eq!(yard.features[0].colour, Some([85, 88, 92]));
+        assert!(yard.features[0].surface.is_some());
+        assert_eq!(yard.features[1].colour, Some([1, 2, 3]));
+        assert_eq!(yard.features[1].surface, Some(area::StreetSurface::Gravel));
+        assert!(yard.ground[0].surface.is_some());
     }
 
     #[test]

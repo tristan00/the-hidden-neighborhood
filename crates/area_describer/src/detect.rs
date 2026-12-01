@@ -851,7 +851,7 @@ pub fn detect(a: &Aerial, m: &Scene, ground: Option<&Ground>, cover: Option<&Cov
     let model = ground.is_some();
     let mut objects = Vec::new();
     let mut sheds = Vec::new();
-    let obj = |kind: YardKind, outline: Vec<Vec2>| YardObject { kind, outline, height_m: kind.default_height_m(), source: Source::Aerial, colour: None };
+    let obj = |kind: YardKind, outline: Vec<Vec2>| YardObject { kind, outline, height_m: kind.default_height_m(), source: Source::Aerial, colour: None, surface: None };
     let residential_or_none = |c: Vec2| m.lots.is_empty() || lot_of(&m.lots, c).is_some_and(|l| l.residential);
 
     let zone = zones(&cm, &m.lots);
