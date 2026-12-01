@@ -1,4 +1,5 @@
 import argparse
+import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -23,6 +24,7 @@ MARKS = LINES + POINTS
 K, M = len(AREAS), len(MARKS)
 NOUT = K + M
 PULL = torch.tensor([6.0] * len(LINES) + [30.0] * (len(POINTS) - 1) + [6.0])
+SAVE_EVERY = 250
 RUNS = ROOT / "runs"
 OUT = [AREAS.index(c) for c in ("shed", "garage", "carport", "greenhouse")]
 RARE = torch.tensor([1.0, 1.5, 1.5, 2.0, 3.0, 3.0, 4.0, 4.0, 1.0, 4.0, 4.0, 4.0, 4.0, 1.0, 2.0, 1.0, 1.0, 1.5, 1.0, 1.0, 3.0, 3.0, 4.0, 4.0, 4.0, 4.0])
@@ -403,8 +405,13 @@ def train(a):
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=a.steps, pct_start=0.05)
     out = RUNS / a.name
     out.mkdir(parents=True, exist_ok=True)
-    ema, t0, tot = Ema(model), time.time(), 0.0
-    for step in range(1, a.steps + 1):
+    ema, t0, tot, start = Ema(model), time.time(), 0.0, 0
+    if a.resume:
+        z = torch.load(out / "last.pt")
+        for k, v in (("model", model), ("ema", ema.m), ("opt", opt), ("sched", sched)):
+            v.load_state_dict(z[k])
+        start, ema.n = z["step"], z["step"]
+    for step in range(start + 1, a.steps + 1):
         x, t, m, k = data.batch(gen)
         with torch.autocast("cuda", dtype=torch.bfloat16):
             o = model(x.contiguous(memory_format=torch.channels_last))
@@ -416,6 +423,9 @@ def train(a):
         sched.step()
         ema.step(model)
         tot += float(loss.detach())
+        if step % SAVE_EVERY == 0:
+            torch.save({"step": step, "model": model.state_dict(), "ema": ema.m.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict()}, out / "last.tmp")
+            os.replace(out / "last.tmp", out / "last.pt")
         if step % 500 == 0:
             print(f"step {step} loss {tot / 500:.3f} {time.time() - t0:.0f}s", flush=True)
             tot = 0.0
@@ -430,6 +440,7 @@ if __name__ == "__main__":
     ap.add_argument("step", choices=["train", "eval", "tune", "export"])
     ap.add_argument("--name", required=True)
     ap.add_argument("--init")
+    ap.add_argument("--resume", action="store_true")
     ap.add_argument("--crop", type=int, default=640)
     ap.add_argument("--bs", type=int, default=12)
     ap.add_argument("--steps", type=int, default=20000)
