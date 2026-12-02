@@ -7,8 +7,10 @@ import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).parents[1]))
 from common import areas
 from ground import ANY_ROOF, C, NAMES
+from holdout_guard import is_train_clean
 from net import DEV, RUNS, Data, Ema, UNet
 
 K = len(NAMES)
@@ -76,7 +78,7 @@ def evaluate(model, todo, drop=()):
 def train(args):
     torch.manual_seed(0)
     gen = torch.Generator().manual_seed(0)
-    ready = [a for a in areas("train") if (a.dir / "g.npz").exists()]
+    ready = [a for a in areas("train") if (a.dir / "g.npz").exists() and is_train_clean(a.lat, a.lon)]
     data = Data(ready, args.crop, ground=True)
     print(len(data.items), "areas", flush=True)
     model = UNet(K).to(DEV).to(memory_format=torch.channels_last)
@@ -90,7 +92,7 @@ def train(args):
         model.load_state_dict(own)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-2)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, args.lr, total_steps=args.steps, pct_start=0.05)
-    out = RUNS / args.name
+    out = Path(args.out_dir) / args.name if args.out_dir else RUNS / args.name
     out.mkdir(parents=True, exist_ok=True)
     ema = Ema(model)
     t0, tot = time.time(), 0.0
@@ -125,6 +127,7 @@ if __name__ == "__main__":
     ap.add_argument("--every", type=int, default=4000)
     ap.add_argument("--lr", type=float, default=5e-4)
     ap.add_argument("--split", default="test")
+    ap.add_argument("--out_dir")
     args = ap.parse_args()
     if args.step == "train":
         train(args)

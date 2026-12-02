@@ -5,6 +5,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pyarrow.parquet as pq
 from shapely import wkb
@@ -13,8 +14,10 @@ from shapely.strtree import STRtree
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tools" / "yard"))
 from data import SIZE as YSIZE, sites as yard_sites
+from holdout_guard import is_train_clean
 from house import attributes
 
 PROP_DIR = Path(r"D:\urban_life_data\property\places")
@@ -29,10 +32,12 @@ BASE_FEATS = [
     "shared_walls", "row_len", "near_30m", "near_area_med", "near_elong_med",
     "dist_road", "lot_area", "lot_cover", "roof_r", "roof_g", "roof_b",
     "lat", "lon", "abs_lat", "is_us", "is_eu",
+    "cc_ch", "cc_nl", "cc_fr", "cc_de", "cc_gb",
 ]
 
 CHAIN_FEATS = [
-    "obs_height", "obs_storeys", "roof_is_flat", "roof_is_gable", "roof_is_hip",
+    "obs_height", "obs_ridge", "obs_rise", "obs_storeys",
+    "roof_is_flat", "roof_is_gable", "roof_is_hip",
     "nbr_h_med", "nbr_st_med",
     "nbr_roof_flat", "nbr_roof_gable", "nbr_roof_hip",
     "nbr_wall_brick", "nbr_wall_wood", "nbr_wall_stucco",
@@ -43,19 +48,20 @@ FEATS = BASE_FEATS + CHAIN_FEATS
 N_BASE = len(BASE_FEATS)
 
 STAGE_EXTRA = {
-    "height": ["obs_storeys", "nbr_h_med"],
-    "storeys": ["obs_height", "nbr_st_med"],
+    "eaves": ["obs_storeys", "roof_is_flat", "roof_is_gable", "roof_is_hip", "nbr_h_med"],
+    "rise": ["obs_height", "obs_storeys", "roof_is_gable", "roof_is_hip", "nbr_h_med"],
+    "storeys": ["obs_height", "obs_ridge", "obs_rise", "roof_is_flat", "roof_is_gable", "roof_is_hip", "nbr_h_med", "nbr_st_med"],
     "roof_shape": ["obs_height", "obs_storeys", "nbr_roof_flat", "nbr_roof_gable", "nbr_roof_hip"],
-    "roof_material": ["obs_height", "obs_storeys", "roof_is_flat", "roof_is_gable", "roof_is_hip", "nbr_rm_tile", "nbr_rm_shingle"],
-    "wall": ["obs_height", "obs_storeys", "roof_is_flat", "roof_is_gable", "roof_is_hip", "nbr_wall_brick", "nbr_wall_wood", "nbr_wall_stucco"],
-    "style": ["obs_height", "obs_storeys", "roof_is_flat", "roof_is_gable", "roof_is_hip"],
+    "roof_material": ["obs_height", "obs_ridge", "obs_rise", "obs_storeys", "roof_is_flat", "roof_is_gable", "roof_is_hip", "nbr_rm_tile", "nbr_rm_shingle"],
+    "wall": ["obs_height", "obs_ridge", "obs_rise", "obs_storeys", "roof_is_flat", "roof_is_gable", "roof_is_hip", "nbr_wall_brick", "nbr_wall_wood", "nbr_wall_stucco"],
+    "style": ["obs_height", "obs_ridge", "obs_rise", "obs_storeys", "roof_is_flat", "roof_is_gable", "roof_is_hip"],
 }
 
 EU_CC = {"GB", "IE", "FR", "DE", "NL", "BE", "LU", "CH", "AT", "IT", "ES", "PT", "PL", "SE", "FI", "NO", "DK", "CZ", "EE"}
 
 ROOF_MAP = {
     "flat": "flat", "gable": "gable", "gabled": "gable", "hip": "hip", "hipped": "hip",
-    "half_hipped": "hip", "half-hipped": "hip", "pyramidal": "hip",
+    "half_hipped": "hip", "half-hipped": "hip", "pyramidal": "hip", "half_hip": "hip", "pyramid": "hip",
     "shed": "shed", "skillion": "shed", "lean_to": "shed",
     "complex": "complex", "mansard": "complex", "gambrel": "complex", "saltbox": "complex",
     "dome": "complex", "round": "complex", "sawtooth": "complex", "cross_gabled": "complex",
@@ -77,6 +83,13 @@ ROOF_MAT_MAP = {
     "tar_paper": "bitumen", "bitumen": "bitumen", "gravel": "bitumen", "plastic": "bitumen", "asphalt": "bitumen", "glass": "bitumen",
     "shingle": "shingle", "shingles": "shingle",
     "wood": "wood", "grass": "bitumen",
+}
+
+NEEDHAM_STYLE_MAP = {
+    "CL": "colonial", "GR": "colonial", "CP": "cape", "RR": "raised_ranch", "RN": "ranch",
+    "SL": "split", "2F": "multi_family", "DX": "multi_family", "TH": "townhouse",
+    "CO": "contemporary", "CN": "contemporary", "BN": "bungalow",
+    "OS": "conventional", "VT": "conventional", "C2": "conventional",
 }
 
 
@@ -116,11 +129,15 @@ def eval_doc(doc, X):
     return out
 
 
-def geo_vec(lat, lon, is_us, is_eu):
-    return [float(lat), float(lon), abs(float(lat)), float(is_us), float(is_eu)]
+def geo_vec(lat, lon, is_us, is_eu, cc=""):
+    cc = (cc or "").upper()
+    return [
+        float(lat), float(lon), abs(float(lat)), float(is_us), float(is_eu),
+        float(cc == "CH"), float(cc == "NL"), float(cc == "FR"), float(cc == "DE"), float(cc == "GB"),
+    ]
 
 
-def geom_feats(polys, roads, lots, rgb_fn, lat, lon, is_us, is_eu):
+def geom_feats(polys, roads, lots, rgb_fn, lat, lon, is_us, is_eu, cc=""):
     n = len(polys)
     if n == 0:
         return np.zeros((0, N_BASE), float)
@@ -165,7 +182,7 @@ def geom_feats(polys, roads, lots, rgb_fn, lat, lon, is_us, is_eu):
                     q.append(v)
         for u in seen:
             comp[u] = len(seen)
-    gv = geo_vec(lat, lon, is_us, is_eu)
+    gv = geo_vec(lat, lon, is_us, is_eu, cc)
     X = np.full((n, N_BASE), np.nan, float)
     for i, p in enumerate(polys):
         ext = p.exterior.coords
@@ -221,6 +238,42 @@ def sample_rgb(img, size, poly):
     return float(m[0]), float(m[1]), float(m[2])
 
 
+def sample_ndsm_heights(dsm, dtm, size, poly, is_flat=False):
+    H, W = dsm.shape[:2]
+    mpp = size / W
+    minx, miny, maxx, maxy = poly.bounds
+    c0, c1 = max(0, int(minx / mpp)), min(W, int(maxx / mpp) + 1)
+    r0, r1 = max(0, int((size - maxy) / mpp)), min(H, int((size - miny) / mpp) + 1)
+    if c1 <= c0 + 1 or r1 <= r0 + 1:
+        return np.nan, np.nan
+    mask = np.zeros((r1 - r0, c1 - c0), np.uint8)
+    xy = np.asarray(poly.exterior.coords, np.float32)
+    pts = np.stack([np.round(xy[:, 0] / mpp) - c0, np.round((size - xy[:, 1]) / mpp) - r0], 1).astype(np.int32)
+    cv2.fillPoly(mask, [pts], 1)
+    k = 5 if mpp <= 0.35 else 3
+    if mask.shape[0] > k and mask.shape[1] > k:
+        er = cv2.erode(mask, np.ones((k, k), np.uint8))
+        if er.sum() >= (20 if mpp <= 0.35 else 4):
+            mask = er
+    ys, xs = np.nonzero(mask)
+    if len(ys) < (12 if mpp <= 0.35 else 3):
+        return np.nan, np.nan
+    patch = dsm[r0:r1, c0:c1][ys, xs].astype(np.float32)
+    if dtm is not None:
+        patch = patch - dtm[r0:r1, c0:c1][ys, xs].astype(np.float32)
+    v = patch[np.isfinite(patch) & (patch > 1.5) & (patch < 50.0)]
+    if len(v) < (10 if mpp <= 0.35 else 3):
+        return np.nan, np.nan
+    if is_flat:
+        h = float(np.percentile(v, 70))
+        return h, h
+    eave = float(np.percentile(v, 25))
+    ridge = float(np.percentile(v, 95))
+    if ridge < eave:
+        ridge = eave
+    return eave, ridge
+
+
 def area_coords():
     out = {}
     for ln in (ROOT / "tools" / "lots" / "areas.txt").read_text().splitlines():
@@ -228,6 +281,14 @@ def area_coords():
         if len(p) >= 4:
             out[p[0]] = (float(p[1]), float(p[2]), float(p[3]))
     return out
+
+
+def parse_ign_rm(raw):
+    if not raw:
+        return None
+    s = str(raw).strip().lower()
+    fd = next((c for c in s if c.isdigit() and c != "0"), None)
+    return {"1": "clay_tile", "2": "slate", "3": "metal", "4": "bitumen"}.get(fd)
 
 
 def load_property():
@@ -243,17 +304,19 @@ def load_property():
         raw = [(max(getattr(g, "geoms", [g]), key=lambda q: q.area) if g.geom_type != "Polygon" else g, t) for g, t in raw if g.is_valid and not g.is_empty and g.area >= 35.0]
         polys = [g for g, _ in raw]
         lots = [g for g, _ in z.get("lots", []) if g is not None and not g.is_empty] if z.get("lots") else []
-        lat0, lon0, size = coords.get(name, (48.0, 6.0, 2000.0))
+        lat0, lon0, size = coords.get(name, (42.283, -71.240, 2000.0) if name == "needham_us" else (42.444, -71.228, 2000.0) if name == "lexington_us" else (48.0, 6.0, 2000.0))
         ky = 111320.0
         kx = ky * math.cos(math.radians(lat0))
         roads = osm_roads(d / "osm.json", lambda lo, la: ((lo - lon0) * kx + size / 2.0, (la - lat0) * ky + size / 2.0))
         rgb_fn = None
-        lx = Path(r"D:\urban_life_data\lots\areas") / name / "x.npy"
-        if lx.exists():
-            im = np.moveaxis(np.load(lx, mmap_mode="r")[:3], 0, -1)
+        if (d / "photo.npy").exists():
+            im = np.load(d / "photo.npy", mmap_mode="r")
             rgb_fn = lambda p, im=im, size=size: sample_rgb(im, size, p)
-        is_us = name.endswith("_us")
-        X = geom_feats(polys, roads, lots, rgb_fn, lat0, lon0, is_us=is_us, is_eu=not is_us)
+        dsm = np.load(d / "dsm.npy", mmap_mode="r") if (d / "dsm.npy").exists() else None
+        dtm = np.load(d / "dtm.npy", mmap_mode="r") if (d / "dtm.npy").exists() else None
+        cc = name.split("_")[-1].upper()
+        is_us = cc == "US"
+        X = geom_feats(polys, roads, lots, rgb_fn, lat0, lon0, is_us=is_us, is_eu=not is_us, cc=cc)
         split = "train" if name in PROP_TRAIN else "test"
         for i, (p, t) in enumerate(raw):
             fl = t.get("floors")
@@ -263,6 +326,10 @@ def load_property():
                     fl = np.nan
             except (TypeError, ValueError):
                 fl = np.nan
+            rf = ROOF_MAP.get(t.get("roof"))
+            eave_m, ridge_m = (np.nan, np.nan)
+            if dsm is not None and dtm is not None:
+                eave_m, ridge_m = sample_ndsm_heights(dsm, dtm, size, p, is_flat=(rf == "flat"))
             ht = t.get("height")
             try:
                 ht = float(ht)
@@ -270,11 +337,23 @@ def load_property():
                     ht = np.nan
             except (TypeError, ValueError):
                 ht = np.nan
-            rf = ROOF_MAP.get(t.get("roof"))
+            if name in ("tournefeuille_fr", "balma_fr") and np.isfinite(ht):
+                eave_m = ht
+                if np.isfinite(ridge_m) and ridge_m < eave_m:
+                    ridge_m = eave_m
+            elif name in ("hiltrup_de", "paderborn_de", "uster_ch", "winterthur_ch") and np.isfinite(ht):
+                ridge_m = ht
+                if rf == "flat":
+                    eave_m = ht
+                elif np.isfinite(eave_m) and eave_m > ridge_m:
+                    eave_m = max(2.2, ridge_m - 0.5)
+            rise_m = (0.0 if rf == "flat" else max(0.0, ridge_m - eave_m)) if (np.isfinite(eave_m) and np.isfinite(ridge_m)) else np.nan
+            rm_v = parse_ign_rm(t.get("roof_material"))
+            sty_v = NEEDHAM_STYLE_MAP.get(str(t.get("style") or "").strip().upper()) if name == "needham_us" else None
             out.append({
                 "split": split, "site": name, "X": X[i], "xy": (p.centroid.x, p.centroid.y),
-                "height": ht, "storeys": fl, "roof_shape": rf,
-                "wall": None, "style": None, "roof_material": None,
+                "eaves": eave_m, "ridge": ridge_m, "rise": rise_m, "storeys": fl,
+                "roof_shape": rf, "wall": None, "style": sty_v, "roof_material": rm_v,
             })
     return out
 
@@ -283,12 +362,22 @@ def load_yard():
     out = []
     todo = yard_sites("train") + yard_sites("house") + yard_sites("val") + yard_sites("test")
     for s in todo:
-        if s.labels not in ("ct", "fairfax", "cape") or not (s.dir / "labels.pkl").exists():
+        if s.labels not in ("ct", "fairfax", "cape", "king") or not (s.dir / "labels.pkl").exists():
+            continue
+        split = "train" if s.split in ("train", "house") else s.split
+        if split == "train" and not is_train_clean(s.lat, s.lon):
             continue
         z = pickle.load(open(s.dir / "labels.pkl", "rb"))
         if not z.get("record"):
             continue
-        key = {"ct": ("cover", lambda p: p["CateTitle"] == "building"), "fairfax": ("imp", lambda p: p["IMPERVIOUS_TYPE"] == "Building"), "cape": ("bld", lambda p: True)}[s.labels]
+        key = {
+            "ct": ("cover", lambda p: p["CateTitle"] == "building"),
+            "fairfax": ("imp", lambda p: p["IMPERVIOUS_TYPE"] == "Building"),
+            "cape": ("bld", lambda p: True),
+            "king": ("bld", lambda p: True),
+        }[s.labels]
+        if key[0] not in z:
+            continue
         bld = [g.buffer(0) for g, p in z[key[0]] if key[1](p) and g is not None and not g.is_empty]
         bld = [max(getattr(g, "geoms", [g]), key=lambda q: q.area) if g.geom_type != "Polygon" else g for g in bld if not g.is_empty and g.area >= 40.0]
         if not bld:
@@ -311,11 +400,11 @@ def load_yard():
         if (s.dir / "naip.npy").exists():
             im = np.load(s.dir / "naip.npy", mmap_mode="r")
             rgb_fn = lambda p, im=im: sample_rgb(im, float(YSIZE), p)
-        X = geom_feats(bld, roads, lots, rgb_fn, s.lat, s.lon, is_us=True, is_eu=False)
-        split = "train" if s.split in ("train", "house") else s.split
+        hag = np.load(s.dir / "hag.npy", mmap_mode="r") if (s.dir / "hag.npy").exists() else None
+        X = geom_feats(bld, roads, lots, rgb_fn, s.lat, s.lon, is_us=True, is_eu=False, cc="US")
         for bi, r in rec_by_b.items():
             a = attributes(s, r)
-            st_raw = r.get("stories") or r.get("STORIES")
+            st_raw = r.get("stories") or r.get("STORIES") or r.get("Stories")
             if st_raw is None and r.get("STYLE_DESC"):
                 tok = str(r["STYLE_DESC"]).split(" ")[0]
                 st_raw = tok + (".5" if "1/2" in str(r["STYLE_DESC"]) else "")
@@ -332,11 +421,15 @@ def load_yard():
             if w == "siding":
                 w = "wood"
             cov_map = {"asphalt": "shingle", "tar": "bitumen", "wood": "wood", "slate": "slate", "metal": "metal", "tile": "clay_tile"}
+            eave_m, ridge_m = (np.nan, np.nan)
+            if hag is not None:
+                eave_m, ridge_m = sample_ndsm_heights(hag, None, float(YSIZE), bld[bi], is_flat=(rf == "flat"))
+            rise_m = (0.0 if rf == "flat" else max(0.0, ridge_m - eave_m)) if (np.isfinite(eave_m) and np.isfinite(ridge_m)) else np.nan
             out.append({
-                "split": split, "site": s.id[:2] + "_" + s.split, "X": X[bi],
+                "split": split, "site": s.id, "X": X[bi],
                 "xy": (bld[bi].centroid.x, bld[bi].centroid.y),
-                "height": np.nan, "storeys": fl, "roof_shape": rf,
-                "wall": w, "style": a["style"], "roof_material": cov_map.get(a["cover"]),
+                "eaves": eave_m, "ridge": ridge_m, "rise": rise_m, "storeys": fl,
+                "roof_shape": rf, "wall": w, "style": a["style"], "roof_material": cov_map.get(a["cover"]),
             })
     return out
 
@@ -357,6 +450,8 @@ def load_overture():
         split = tb["split"][0].as_py()
         lat0 = float(tb["lat"][0].as_py())
         lon0 = float(tb["lon"][0].as_py())
+        if split == "train" and not is_train_clean(lat0, lon0):
+            continue
         ky = 111320.0
         kx = ky * math.cos(math.radians(lat0))
         roads = []
@@ -403,7 +498,7 @@ def load_overture():
                 continue
         if not polys:
             continue
-        X = geom_feats(polys, roads, [], None, lat0, lon0, is_us=(cc == "US"), is_eu=(cc in EU_CC))
+        X = geom_feats(polys, roads, [], None, lat0, lon0, is_us=(cc == "US"), is_eu=(cc in EU_CC), cc=cc)
         for i, (ht, fl, rs, rm, fm) in enumerate(meta):
             h_v = float(ht) if ht is not None and 2.0 <= float(ht) <= 45.0 else np.nan
             f_v = float(fl) if fl is not None and 1.0 <= float(fl) <= 20.0 else np.nan
@@ -412,17 +507,19 @@ def load_overture():
             wm_v = WALL_MAP.get((fm or "").lower())
             if not (np.isfinite(h_v) or np.isfinite(f_v) or rs_v or rm_v or wm_v):
                 continue
+            eave_v = h_v if rs_v == "flat" else np.nan
+            ridge_v = h_v if np.isfinite(h_v) else np.nan
             out.append({
                 "split": split, "site": cid, "X": X[i], "xy": (polys[i].centroid.x, polys[i].centroid.y),
-                "height": h_v, "storeys": f_v, "roof_shape": rs_v,
-                "wall": wm_v, "style": None, "roof_material": rm_v,
+                "eaves": eave_v, "ridge": ridge_v, "rise": np.nan, "storeys": f_v,
+                "roof_shape": rs_v, "wall": wm_v, "style": None, "roof_material": rm_v,
             })
     return out
 
 
 def load_bdtopo_and_cama():
     out = []
-    bp = EXP_DIR / "bdtopo_fr.parquet"
+    bp = EXP_DIR / "v2" / "bdtopo_fr_clean.parquet"
     if bp.exists():
         tb = pq.read_table(bp)
         n = tb.num_rows
@@ -433,41 +530,47 @@ def load_bdtopo_and_cama():
         splits = tb["split"].to_pylist()
         lats = tb["lat"].to_pylist()
         lons = tb["lon"].to_pylist()
-        hts = tb["height"].to_pylist()
+        hts = tb["eaves_m"].to_pylist()
         fls = tb["storeys"].to_pylist()
         ws = tb["wall"].to_pylist()
         rms = tb["roof_material"].to_pylist()
         for i in range(n):
+            if splits[i] == "train" and not is_train_clean(lats[i], lons[i]):
+                continue
             x = np.full(N_BASE, np.nan, float)
             x[:14] = mat[i]
-            x[19:24] = geo_vec(lats[i], lons[i], False, True)
+            x[19:N_BASE] = geo_vec(lats[i], lons[i], False, True, "FR")
             out.append({
                 "split": splits[i], "site": cities[i] + "_bd", "X": x, "xy": None,
-                "height": float(hts[i]) if hts[i] is not None and np.isfinite(hts[i]) else np.nan,
+                "eaves": float(hts[i]) if hts[i] is not None and np.isfinite(hts[i]) else np.nan,
+                "ridge": np.nan, "rise": np.nan,
                 "storeys": float(fls[i]) if fls[i] is not None and np.isfinite(fls[i]) else np.nan,
                 "roof_shape": None, "wall": ws[i], "style": None, "roof_material": rms[i],
             })
-    cp = EXP_DIR / "us_cama_extra.parquet"
-    if cp.exists():
+    for cp in (EXP_DIR / "us_cama_extra.parquet", EXP_DIR / "v2" / "us_cama_diverse.parquet"):
+        if not cp.exists():
+            continue
         tc = pq.read_table(cp)
         cities = tc["city"].to_pylist()
         splits = tc["split"].to_pylist()
         lats = tc["lat"].to_pylist()
         lons = tc["lon"].to_pylist()
-        aols = tc["area_or_lot"].to_pylist()
+        aols = tc["area_or_lot"].to_pylist() if "area_or_lot" in tc.column_names else tc["area"].to_pylist()
         fls = tc["storeys"].to_pylist()
         ws = tc["wall"].to_pylist()
         rms = tc["roof_material"].to_pylist()
         for i in range(tc.num_rows):
+            if splits[i] == "train" and not is_train_clean(lats[i], lons[i]):
+                continue
             x = np.full(N_BASE, np.nan, float)
-            if cities[i] == "us_cook_il" and aols[i] is not None and np.isfinite(aols[i]):
+            if cities[i] in ("us_cook_il", "us_sf_ca") and aols[i] is not None and np.isfinite(aols[i]):
                 x[0] = float(aols[i])
             elif aols[i] is not None and np.isfinite(aols[i]):
                 x[14] = float(aols[i])
-            x[19:24] = geo_vec(lats[i], lons[i], True, False)
+            x[19:N_BASE] = geo_vec(lats[i], lons[i], True, False, "US")
             out.append({
                 "split": splits[i], "site": cities[i], "X": x, "xy": None,
-                "height": np.nan,
+                "eaves": np.nan, "ridge": np.nan, "rise": np.nan,
                 "storeys": float(fls[i]) if fls[i] is not None and np.isfinite(fls[i]) else np.nan,
                 "roof_shape": None, "wall": ws[i], "style": None, "roof_material": rms[i],
             })
@@ -483,7 +586,7 @@ def attach_chain_feats(rows):
         has_xy = not any(p is None for p in pts)
         if has_xy:
             xy = np.array(pts, float)
-            hs = np.array([rows[i]["height"] for i in idxs], float)
+            hs = np.array([rows[i]["eaves"] for i in idxs], float)
             sts = np.array([rows[i]["storeys"] for i in idxs], float)
             rfs = [rows[i]["roof_shape"] for i in idxs]
             ws = [rows[i]["wall"] for i in idxs]
@@ -491,12 +594,14 @@ def attach_chain_feats(rows):
         for k, i in enumerate(idxs):
             r = rows[i]
             c = np.full(len(CHAIN_FEATS), np.nan, float)
-            c[0] = r["height"]
-            c[1] = r["storeys"]
+            c[0] = r["eaves"]
+            c[1] = r["ridge"]
+            c[2] = r["rise"]
+            c[3] = r["storeys"]
             if r["roof_shape"] is not None:
-                c[2] = float(r["roof_shape"] == "flat")
-                c[3] = float(r["roof_shape"] == "gable")
-                c[4] = float(r["roof_shape"] == "hip")
+                c[4] = float(r["roof_shape"] == "flat")
+                c[5] = float(r["roof_shape"] == "gable")
+                c[6] = float(r["roof_shape"] == "hip")
             if has_xy:
                 d2 = (xy[:, 0] - xy[k, 0]) ** 2 + (xy[:, 1] - xy[k, 1]) ** 2
                 near = np.where((d2 > 0) & (d2 <= 3600.0))[0]
@@ -504,25 +609,25 @@ def attach_chain_feats(rows):
                     nh = hs[near]
                     nh = nh[np.isfinite(nh)]
                     if len(nh):
-                        c[5] = float(np.median(nh))
+                        c[7] = float(np.median(nh))
                     ns = sts[near]
                     ns = ns[np.isfinite(ns)]
                     if len(ns):
-                        c[6] = float(np.median(ns))
+                        c[8] = float(np.median(ns))
                     nr = [rfs[j] for j in near if rfs[j] is not None]
                     if nr:
-                        c[7] = sum(x == "flat" for x in nr) / len(nr)
-                        c[8] = sum(x == "gable" for x in nr) / len(nr)
-                        c[9] = sum(x == "hip" for x in nr) / len(nr)
+                        c[9] = sum(x == "flat" for x in nr) / len(nr)
+                        c[10] = sum(x == "gable" for x in nr) / len(nr)
+                        c[11] = sum(x == "hip" for x in nr) / len(nr)
                     nw = [ws[j] for j in near if ws[j] is not None]
                     if nw:
-                        c[10] = sum(x == "brick" for x in nw) / len(nw)
-                        c[11] = sum(x == "wood" for x in nw) / len(nw)
-                        c[12] = sum(x == "stucco" for x in nw) / len(nw)
+                        c[12] = sum(x == "brick" for x in nw) / len(nw)
+                        c[13] = sum(x == "wood" for x in nw) / len(nw)
+                        c[14] = sum(x == "stucco" for x in nw) / len(nw)
                     nrm = [rms[j] for j in near if rms[j] is not None]
                     if nrm:
-                        c[13] = sum(x == "clay_tile" for x in nrm) / len(nrm)
-                        c[14] = sum(x == "shingle" for x in nrm) / len(nrm)
+                        c[15] = sum(x == "clay_tile" for x in nrm) / len(nrm)
+                        c[16] = sum(x == "shingle" for x in nrm) / len(nrm)
             r["X_full"] = np.concatenate([r["X"], c])
 
 
@@ -531,14 +636,21 @@ def stage_cols(key):
     return list(range(N_BASE)) + [idx[f] for f in STAGE_EXTRA[key]]
 
 
-def augment_stage(X, n_base=N_BASE):
+def augment_stage(X, scols):
+    names = [FEATS[i] for i in scols]
+    nbr_cols = [k for k, n in enumerate(names) if n.startswith("nbr_")]
+    obs_cols = [k for k, n in enumerate(names) if n.startswith("obs_") or n.startswith("roof_is_")]
     X1 = X.copy()
     X2 = X.copy()
-    X2[:, 14:19] = np.nan
-    X2[:, n_base:] = np.nan
+    if nbr_cols:
+        X2[:, nbr_cols] = np.nan
     X3 = X.copy()
-    X3[:, n_base:] = np.nan
-    return np.vstack([X1, X2, X3])
+    if obs_cols:
+        X3[:, obs_cols] = np.nan
+    X4 = X.copy()
+    X4[:, 14:19] = np.nan
+    X4[:, N_BASE:] = np.nan
+    return np.vstack([X1, X2, X3, X4]), 4
 
 
 def cap_per_site(rows, limit=2500):
@@ -556,16 +668,20 @@ def cap_per_site(rows, limit=2500):
     return out
 
 
-def run_reg(rows, key, out_name):
-    tr = cap_per_site([r for r in rows if r["split"] == "train" and np.isfinite(r[key])])
-    te = [r for r in rows if r["split"] == "test" and np.isfinite(r[key])]
+def run_reg(rows, key, out_name, l2=2.5, min_leaf=20, min_target=None, lidar_boost=1.0):
+    tr = cap_per_site([r for r in rows if r["split"] == "train" and np.isfinite(r[key]) and (min_target is None or r[key] >= min_target)])
+    te = [r for r in rows if r["split"] == "test" and np.isfinite(r[key]) and (min_target is None or r[key] >= min_target)]
     scols = stage_cols(key)
     Xraw = np.stack([r["X_full"][scols] for r in tr])
-    Xtr = augment_stage(Xraw)
+    Xtr, reps = augment_stage(Xraw, scols)
     cols_pos = [k for k in range(Xtr.shape[1]) if len(np.unique(Xtr[np.isfinite(Xtr[:, k]), k])) >= 2]
     feat_names = [FEATS[scols[k]] for k in cols_pos]
-    ytr = np.tile(np.array([r[key] for r in tr], float), 3)
-    m = HistGradientBoostingRegressor(max_iter=220, learning_rate=0.05, max_leaf_nodes=31, l2_regularization=2.0, random_state=0).fit(Xtr[:, cols_pos], ytr)
+    ytr = np.tile(np.array([r[key] for r in tr], float), reps)
+    sw = None
+    if lidar_boost > 1.0:
+        w0 = np.array([lidar_boost if (np.isfinite(r["eaves"]) and np.isfinite(r["ridge"])) else 1.0 for r in tr], float)
+        sw = np.tile(w0, reps)
+    m = HistGradientBoostingRegressor(max_iter=260, learning_rate=0.05, max_leaf_nodes=31, min_samples_leaf=min_leaf, l2_regularization=l2, random_state=0).fit(Xtr[:, cols_pos], ytr, sample_weight=sw)
     med = float(np.median([r[key] for r in tr]))
     by = {}
     for r in te:
@@ -587,16 +703,21 @@ def run_reg(rows, key, out_name):
         print(f"  exported {out_name}: {len(doc['trees'])} trees, {len(feat_names)} feats, max|diff|={chk:.2e}", flush=True)
 
 
-def run_clf(rows, key, out_name):
+def run_clf(rows, key, out_name, balance_pow=0.0, l2=3.0, min_leaf=20):
     tr = cap_per_site([r for r in rows if r["split"] == "train" and r[key] is not None])
     te = [r for r in rows if r["split"] == "test" and r[key] is not None]
     scols = stage_cols(key)
     Xraw = np.stack([r["X_full"][scols] for r in tr])
-    Xtr = augment_stage(Xraw)
+    Xtr, reps = augment_stage(Xraw, scols)
     cols_pos = [k for k in range(Xtr.shape[1]) if len(np.unique(Xtr[np.isfinite(Xtr[:, k]), k])) >= 2]
     feat_names = [FEATS[scols[k]] for k in cols_pos]
-    ytr = np.tile(np.array([r[key] for r in tr]), 3)
-    m = HistGradientBoostingClassifier(max_iter=220, learning_rate=0.05, max_leaf_nodes=31, l2_regularization=2.0, random_state=0).fit(Xtr[:, cols_pos], ytr)
+    ytr = np.tile(np.array([r[key] for r in tr]), reps)
+    sw = None
+    if balance_pow > 0.0:
+        cnt = Counter(ytr)
+        tot = len(ytr)
+        sw = np.array([(tot / (len(cnt) * cnt[c])) ** balance_pow for c in ytr], float)
+    m = HistGradientBoostingClassifier(max_iter=260, learning_rate=0.05, max_leaf_nodes=31, min_samples_leaf=min_leaf, l2_regularization=l2, random_state=0).fit(Xtr[:, cols_pos], ytr, sample_weight=sw)
     common = Counter(ytr).most_common(1)[0][0]
     by = {}
     for r in te:
@@ -629,12 +750,13 @@ def main():
     rows = p_rows + y_rows + o_rows + e_rows
     attach_chain_feats(rows)
     print(f"loaded total={len(rows)} (prop={len(p_rows)}, yard={len(y_rows)}, overture={len(o_rows)}, bdtopo+cama={len(e_rows)})", flush=True)
-    run_reg(rows, "height", "height_prior.json" if do_export else None)
-    run_reg(rows, "storeys", "storeys_prior.json" if do_export else None)
+    run_reg(rows, "eaves", "height_prior.json" if do_export else None)
+    run_reg(rows, "rise", "rise_prior.json" if do_export else None, min_target=0.3)
+    run_reg(rows, "storeys", "storeys_prior.json" if do_export else None, l2=2.0, min_leaf=15, lidar_boost=3.0)
     run_clf(rows, "roof_shape", "roof_prior.json" if do_export else None)
     run_clf(rows, "roof_material", "roof_material_prior.json" if do_export else None)
-    run_clf(rows, "wall", "wall_prior.json" if do_export else None)
-    run_clf(rows, "style", "style_prior.json" if do_export else None)
+    run_clf(rows, "wall", "wall_prior.json" if do_export else None, balance_pow=0.25, l2=3.5)
+    run_clf(rows, "style", "style_prior.json" if do_export else None, l2=4.0, min_leaf=20)
 
 
 if __name__ == "__main__":

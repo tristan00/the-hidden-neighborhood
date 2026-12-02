@@ -15,7 +15,9 @@ import torch.nn.functional as F
 import torchvision
 
 sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).parents[1]))
 from data import N, RES, ROOT, sites
+from holdout_guard import is_train_clean
 from targets import A, AREAS, LINES, POINTS
 
 DEV = "cuda" if torch.cuda.is_available() else "cpu"
@@ -201,6 +203,17 @@ def augment_crop(raw, has_nir, values, known, gen, dev, blur_p=0.25):
     return x, t, m, known
 
 
+def fix_bgt_road(raw, rad_px=10):
+    arr = np.array(raw)
+    rd = ((arr[..., 5] >> 1) & 1).astype(np.uint8)
+    dist = cv2.distanceTransform(rd, cv2.DIST_L2, 5)
+    ridge = ((dist > 0) & (dist >= cv2.dilate(dist, np.ones((5, 5), np.uint8)) - 0.5)).astype(np.uint8)
+    k = 2 * rad_px + 1
+    stripe = (cv2.dilate(ridge, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))) > 0).astype(np.uint8)
+    arr[..., 5] = (arr[..., 5] & ~np.uint8(2)) | (stripe << 1)
+    return arr
+
+
 class Data:
     def __init__(self, todo, crop, bs, fg_p=0.75, dev=DEV, start_seen=0, eu=False):
         self.crop, self.bs, self.fg_p, self.dev, self.items = crop, bs, fg_p, dev, []
@@ -234,7 +247,7 @@ class Data:
                     z = np.load(mf)
                     if str(z.get("split", "")) != "train":
                         continue
-                    x = np.load(pf, mmap_mode="r")
+                    x = fix_bgt_road(np.load(pf, mmap_mode="r"), rad_px=10)
                     kn = set(z["known"].tolist())
                     self.items.append(dict(
                         id=d.name, group="bgt_eu", x=x, fg=z["fg"],
@@ -472,7 +485,7 @@ COUNTY = {"cape": "cc", "easton": "cc", "fairfax": "fx", "ct": "ct", "king": "kc
 
 def ready(split):
     todo = sites("train") + sites("house") if split == "train" else sites(split)
-    return [s for s in todo if s.labels in COUNTY and (s.dir / "y.npz").exists() and (s.dir / "photo.npy").exists()]
+    return [s for s in todo if s.labels in COUNTY and (s.dir / "y.npz").exists() and (s.dir / "photo.npy").exists() and (split != "train" or is_train_clean(s.lat, s.lon))]
 
 
 def make_optimizer(model, lr, backbone_mult, wd):
@@ -547,7 +560,7 @@ def train(a):
         torch.cuda.manual_seed_all(a.seed)
     torch.backends.cudnn.benchmark = True
     gen = torch.Generator().manual_seed(a.seed)
-    out = RUNS / a.name
+    out = Path(a.out_dir) / a.name if a.out_dir else RUNS / a.name
     out.mkdir(parents=True, exist_ok=True)
     train_sites = ready("train")
     val_sites = ready("val")
@@ -656,6 +669,7 @@ if __name__ == "__main__":
     ap.add_argument("--low", type=float, default=0)
     ap.add_argument("--naip", action="store_true")
     ap.add_argument("--eu", action="store_true")
+    ap.add_argument("--out_dir")
     a = ap.parse_args()
     if a.step == "sanity":
         sanity(a)
@@ -663,7 +677,8 @@ if __name__ == "__main__":
         train(a)
     else:
         model = UNet().to(DEV)
-        ckpt_path = next((RUNS / a.name / n for n in (a.ckpt, "model.pt") if (RUNS / a.name / n).exists()), RUNS / a.name / a.ckpt)
+        base = Path(a.out_dir) if a.out_dir else RUNS
+        ckpt_path = next((base / a.name / n for n in (a.ckpt, "model.pt") if (base / a.name / n).exists()), base / a.name / a.ckpt)
         state = torch.load(ckpt_path, map_location=DEV, weights_only=True)
         model.load_state_dict({k: v[:NOUT] if k.startswith("head.") else v for k, v in state.items()})
         if a.step == "export":

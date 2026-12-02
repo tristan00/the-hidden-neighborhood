@@ -183,8 +183,12 @@ pub fn road_tags(w: &mut Way, t: &Tags) {
 }
 
 pub fn reverse(w: &mut Way) {
+    let flip = |s| match s { WalkSides::Left => WalkSides::Right, WalkSides::Right => WalkSides::Left, s => s };
     w.points.reverse();
-    w.walk_sides = match w.walk_sides { WalkSides::Left => WalkSides::Right, WalkSides::Right => WalkSides::Left, s => s };
+    w.walk_sides = flip(w.walk_sides);
+    if let Some(crate::authority::SidewalkClaim::Present { sides, .. }) = &mut w.walk_claim.value {
+        *sides = flip(*sides);
+    }
     w.cycle_lane_sides = w.cycle_lane_sides.map(|s| match s { Sides::Left => Sides::Right, Sides::Right => Sides::Left, s => s });
     std::mem::swap(&mut w.parking_left, &mut w.parking_right);
 }

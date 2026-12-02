@@ -79,22 +79,18 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
         }
         let year = lot_of(centroid(&b.footprint)).map(|l| m.lots[l].year_built).filter(|&y| y > 0 && !b.kind_is_outbuilding());
         buildings.push(building(i, b, year));
-        let src = if b.observed_storeys.is_some() {
-            SourceKind::Register
-        } else {
-            match b.source {
-                scene::Source::Parcels => SourceKind::Register,
-                scene::Source::Lidar => SourceKind::Sensor,
-                scene::Source::Osm | scene::Source::Places => SourceKind::Osm,
-                scene::Source::Aerial => SourceKind::FineModel,
-                scene::Source::Estimated => SourceKind::Prior,
-            }
+        let src = match b.source {
+            scene::Source::Parcels => SourceKind::Register,
+            scene::Source::Lidar => SourceKind::Sensor,
+            scene::Source::Osm | scene::Source::Places => SourceKind::Osm,
+            scene::Source::Aerial => SourceKind::FineModel,
+            scene::Source::Estimated => SourceKind::Prior,
         };
         initial_src.push(src);
         roof_rgb.push(o.roof_rgb.get(i).copied().unwrap_or([f32::NAN; 3]));
     }
     reconcile::buildings(&mut buildings, &initial_src, &layers);
-    crate::priors::fill_buildings(&mut buildings, m, &roof_rgb, lat, lon, out.place.country.as_deref() == Some("US"));
+    crate::priors::fill_buildings(&mut buildings, m, &roof_rgb, lat, lon, out.place.country.as_deref());
     reconcile::streets(&mut out.streets, &layers);
     for b in buildings {
         match lot_of(centroid(&b.footprint)) {
@@ -165,11 +161,17 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
             None => out.features.push(f),
         }
     }
-    let take = |layers: &mut Vec<Found>| layers.iter_mut().map(|l| std::mem::take(&mut l.barriers)).collect::<Vec<_>>();
-    let mut lists = take(&mut layers);
-    for osm in [true, false] {
-        lists.push(m.fences.iter().filter(|f| (f.source == scene::Source::Osm) == osm).filter_map(barrier).collect());
+    let mut lists: Vec<Vec<area::Barrier>> = Vec::new();
+    let osm_fences: Vec<area::Barrier> = m.fences.iter().filter(|f| f.source == scene::Source::Osm).filter_map(barrier).collect();
+    let other_fences: Vec<area::Barrier> = m.fences.iter().filter(|f| f.source != scene::Source::Osm).filter_map(barrier).collect();
+    for l in layers.iter_mut().filter(|l| !l.source.is_modelled()) {
+        lists.push(std::mem::take(&mut l.barriers));
     }
+    lists.push(osm_fences);
+    for l in layers.iter_mut().filter(|l| l.source.is_modelled()) {
+        lists.push(std::mem::take(&mut l.barriers));
+    }
+    lists.push(other_fences);
     for b in reconcile::barriers(lists) {
         match lot_near(b.line[b.line.len() / 2]) {
             Some(l) => props[l].yard.barriers.push(b),
@@ -258,12 +260,20 @@ pub(crate) fn roof(b: &scene::Building) -> (area::Roof, Option<f32>, Option<f32>
     let d = b.roof.ridge_dir;
     let bearing = (shape.is_some_and(|s| s != area::RoofShape::Flat) && d.x.hypot(d.y) > 0.1).then(|| (d.x.atan2(d.y).to_degrees().rem_euclid(180.0) * 10.0).round() / 10.0);
     let eaves = b.height_measured.then_some(r2(b.height));
-    let ridge = b.observed_ridge_m.map(r2).or_else(|| match (eaves, shape) {
-        (Some(e), Some(_)) if b.roof.rise_m > 0.0 => Some(r2(e + b.roof.rise_m)),
-        (Some(e), Some(area::RoofShape::Flat)) => Some(e),
-        _ => None,
-    });
-    let material = b.roof.material.map(|m| if m == area::RoofMaterial::ClayTile && shape == Some(area::RoofShape::Flat) { area::RoofMaterial::Other } else { m });
+    let ridge = match shape {
+        Some(area::RoofShape::Flat) => eaves.or(b.observed_ridge_m.map(r2)),
+        _ => b.observed_ridge_m.map(r2).or_else(|| match (eaves, shape) {
+            (Some(e), Some(_)) if b.roof.rise_m > 0.0 => Some(r2(e + b.roof.rise_m)),
+            _ => None,
+        }),
+    };
+    let (eaves, ridge) = match (eaves, ridge, shape) {
+        (Some(e), Some(_), Some(area::RoofShape::Flat)) => (Some(e), Some(e)),
+        (Some(e), Some(r), _) if r < e => (Some(e), Some(e)),
+        (None, Some(r), Some(area::RoofShape::Flat)) => (Some(r), Some(r)),
+        _ => (eaves, ridge),
+    };
+    let material = b.roof.material.and_then(|m| if m == area::RoofMaterial::ClayTile && shape == Some(area::RoofShape::Flat) { None } else { Some(m) });
     (area::Roof { shape, ridge_bearing_deg: bearing, material, colour: b.roof.colour }, eaves, ridge)
 }
 

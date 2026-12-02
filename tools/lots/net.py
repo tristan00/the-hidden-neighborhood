@@ -12,8 +12,10 @@ import torch.nn.functional as F
 import torchvision
 
 sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).parents[1]))
 import score
 from common import DATA, RES, areas
+from holdout_guard import is_train_clean
 
 DEV = "cuda"
 IMG, VEC = 8, 12
@@ -326,7 +328,7 @@ def mean_pq(res):
 def train(args):
     torch.manual_seed(args.seed)
     gen = torch.Generator().manual_seed(args.seed)
-    ready = [a for a in areas("train") if (a.dir / "x.npy").exists() and (a.dir / "y.npz").exists()]
+    ready = [a for a in areas("train") if (a.dir / "x.npy").exists() and (a.dir / "y.npz").exists() and is_train_clean(a.lat, a.lon)]
     val = [a for a in areas("val") if (a.dir / "x.npy").exists() and (a.dir / "y.npz").exists()]
     data = Data(ready, args.crop)
     print(f"{len(data.items)} training areas, {len(val)} val areas, drop_photo={args.drop_photo}, drop_lidar={args.drop_lidar}", flush=True)
@@ -338,7 +340,7 @@ def train(args):
         model.load_state_dict(torch.load(p, map_location=DEV, weights_only=True))
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-2)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, args.lr, total_steps=args.steps, pct_start=0.05)
-    out = RUNS / args.name
+    out = Path(args.out_dir) / args.name if args.out_dir else RUNS / args.name
     out.mkdir(parents=True, exist_ok=True)
     t0, tot, best = time.time(), np.zeros(4), -1.0
     model.train()
@@ -389,6 +391,7 @@ if __name__ == "__main__":
     ap.add_argument("--drop_lidar", type=float, default=0.50)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--split", default="test")
+    ap.add_argument("--out_dir")
     args = ap.parse_args()
     if args.step == "train":
         train(args)

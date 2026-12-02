@@ -15,10 +15,12 @@ import torch.nn.functional as F
 import torchvision
 
 sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lots"))
 from data import N, RES, ROOT, SIZE, sites
+from holdout_guard import is_train_clean
 from targets import A, AREAS
-from yardnet import BASE_RARE, CORE_OBJS, COUNTY, DEV, K, OBJECTS, OUT, RUNS, SURE, Ema, Up, f1_of, make_optimizer, shifts_on
+from yardnet import BASE_RARE, CORE_OBJS, COUNTY, DEV, K, OBJECTS, OUT, RUNS, SURE, Ema, Up, f1_of, fix_bgt_road, make_optimizer, shifts_on
 
 RES_C = 0.4
 N_C = N // 2
@@ -226,7 +228,7 @@ class DataC:
                         np.savez(cmf, values=z["values"], nir=z["nir"], fg=fg)
                         np.save(cf, out)
                     cz = np.load(cmf)
-                    self.items.append(dict(id=d.name, group="bgt_eu", x=np.load(cf, mmap_mode="r"), fg=cz["fg"], values=torch.from_numpy(cz["values"]).to(dev), nir=float(cz["nir"])))
+                    self.items.append(dict(id=d.name, group="bgt_eu", x=fix_bgt_road(np.load(cf, mmap_mode="r"), rad_px=5), fg=cz["fg"], values=torch.from_numpy(cz["values"]).to(dev), nir=float(cz["nir"])))
         groups = {}
         for it in self.items:
             groups.setdefault(it["group"], []).append(it)
@@ -378,11 +380,11 @@ def evaluate_c(model, todo, zero_photo=False, drop_lidar=False, drop_lots=False,
 
 def ready_c(split):
     todo = sites("train") + sites("house") if split == "train" else sites(split)
-    return [s for s in todo if s.labels in COUNTY and (s.dir / "y.npz").exists() and (s.dir / "naip.npy").exists()]
+    return [s for s in todo if s.labels in COUNTY and (s.dir / "y.npz").exists() and (s.dir / "naip.npy").exists() and (split != "train" or is_train_clean(s.lat, s.lon))]
 
 
 def train(args):
-    out = RUNS / args.name
+    out = Path(args.out_dir) / args.name if args.out_dir else RUNS / args.name
     out.mkdir(parents=True, exist_ok=True)
     tr = ready_c("train")
     va = ready_c("val")
@@ -436,8 +438,9 @@ def do_eval(args):
 
 def do_export(args):
     from export import export, quantised
+    base = Path(args.out_dir) if args.out_dir else RUNS
     m = UNetCoarse(K, pretrained=False)
-    m.load_state_dict(torch.load(RUNS / args.name / "best.pt", map_location="cpu", weights_only=True))
+    m.load_state_dict(torch.load(base / args.name / "best.pt", map_location="cpu", weights_only=True))
     m.eval()
     mb = export(m, args.out) / 1e6
     print(f"exported {args.out}: {mb:.2f} MB", flush=True)
@@ -460,11 +463,13 @@ def main():
     tr.add_argument("--seed", type=int, default=0)
     tr.add_argument("--init")
     tr.add_argument("--eu", action="store_true")
+    tr.add_argument("--out_dir")
     ev = sub.add_parser("eval")
     ev.add_argument("--name", default="yard_coarse")
     ev.add_argument("--split", default="test")
     ex = sub.add_parser("export")
     ex.add_argument("--name", default="yard_coarse")
+    ex.add_argument("--out_dir")
     ex.add_argument("--out", default=str(Path(__file__).resolve().parents[2] / "crates" / "area_describer" / "models" / "yard_coarse.w8"))
     args = ap.parse_args()
     {"train": train, "eval": do_eval, "export": do_export}[args.cmd](args)

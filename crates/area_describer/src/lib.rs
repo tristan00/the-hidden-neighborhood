@@ -251,12 +251,13 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
         overture::add_missing_buildings(&mut osm, &fps);
     }
     let region = region::region_code(lat, lon);
-    let grids_raw = src.lidar.filter(|_| src.ch.is_none() && src.de.is_none() && src.lod2.is_none() && src.british_buildings.is_none() && src.fr_buildings.is_none()).map(lidar::Grids::new);
-    if let (Some(g), Some(c)) = (&grids_raw, src.lidar) {
-        let veg = src.aerial.filter(|a| c.raster && (a.size - size).abs() < 0.5).map(|a| detect::veg_cells(g, a));
-        roof_homes::add_roof_homes(&mut osm, g, &proj, region, veg.as_deref());
+    let grids_raw = src.lidar.map(lidar::Grids::new);
+    if src.ch.is_none() && src.de.is_none() && src.lod2.is_none() && src.british_buildings.is_none() && src.fr_buildings.is_none() {
+        if let (Some(g), Some(c)) = (&grids_raw, src.lidar) {
+            let veg = src.aerial.filter(|a| c.raster && (a.size - size).abs() < 0.5).map(|a| detect::veg_cells(g, a));
+            roof_homes::add_roof_homes(&mut osm, g, &proj, region, veg.as_deref());
+        }
     }
-    drop(grids_raw);
     let details = found::osm(&osm, &proj);
     let mut m = build::build_scene(&osm, &proj, region, &attribution(src, lat, lon));
     curbs::apply(&mut m, src.layers);
@@ -277,9 +278,9 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
     }
     if let Some(p) = src.parcels {
         real::apply_lots(&mut m, p, &proj);
-        if let Some(c) = src.lidar.filter(|_| p.iter().any(|p| p.surveyed)) {
+        if let Some(g) = grids_raw.as_ref().filter(|_| p.iter().any(|p| p.surveyed)) {
             let n = m.lots.len();
-            real::register_lots(&mut m, n, c);
+            real::register_lots(&mut m, n, g);
         }
         if let Some(fr) = src.fr_buildings {
             let n = m.lots.len();
@@ -293,7 +294,20 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
     roles::apply(&mut m);
     build::mark_terraces(&mut m);
     let photo = src.aerial.filter(|a| (a.size - size).abs() < 0.5);
-    let ndsm = src.lidar.map(|c| models::Ndsm::of(c, &m));
+    let aligned_lidar = src.lidar.zip(grids_raw).map(|(c, g0)| {
+        let houses: Vec<&[Vec2]> = m.buildings.iter().filter(|b| !matches!(b.kind, scene::BuildingKind::Shed)).map(|b| b.footprint.as_slice()).collect();
+        let shift = lidar::registration(&g0, &houses, 3.0);
+        eprintln!("area_describer: elevation registration {:.2},{:.2} m", shift.x, shift.y);
+        let mut cloud = c.clone();
+        if shift.x == 0.0 && shift.y == 0.0 {
+            (cloud, g0)
+        } else {
+            cloud.translate(Vec2::new(-shift.x, -shift.y));
+            let g = lidar::Grids::new(&cloud);
+            (cloud, g)
+        }
+    });
+    let ndsm = aligned_lidar.as_ref().map(|(_, g)| models::Ndsm::from_grids(g));
     let sharp = src.fine.filter(|f| (f.size - size).abs() < 0.5);
     let registered = sharp.or(photo).map(|a| detect::register(a, &m).0);
     let yard = registered.as_ref().and_then(|a| yard::classify(&m, a, ndsm.as_ref()));
@@ -309,19 +323,17 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
     lot_net::fill_lots(&mut m, n, &planes);
     let ground = registered.as_ref().and_then(|_| ground::classify(n, &planes));
     curbs::sections(&mut m, src.layers);
-    match (&ground, src.fine, m.photo.fine_shift_m, photo) {
-        (Some(g), _, _, _) if registered.as_ref().is_some_and(|a| a.m_per_px() <= FINE_MPP) => cross::apply(&mut m, g),
-        (_, Some(f), Some(shift), _) => streets::measure(&mut m, f, shift),
-        (_, _, _, Some(a)) => {
-            let shift = m.photo.shift_m;
-            streets::measure(&mut m, a, shift);
+    let sections = match (&ground, &registered) {
+        (Some(g), Some(a)) if a.m_per_px() <= FINE_MPP => cross::measure(&m, g),
+        (_, Some(a)) => {
+            streets::measure(&mut m, a, (0.0, 0.0));
+            Vec::new()
         }
-        _ => {}
-    }
+        _ => Vec::new(),
+    };
     streets::from_osm_sidewalks(&mut m);
-    priors::fill_streets(&mut m, lat, lon, gather::in_us(lat, lon));
+    priors::fill_streets(&mut m, &sections, lat, lon, gather::in_us(lat, lon));
     stage(Stage::Buildings);
-    let roof_rgb = priors::sample_roof_rgb(registered.as_ref(), &m.buildings);
     let (classes, mut crowns) = match photo.or(sharp) {
         Some(a) => {
             let fine = sharp.or_else(|| photo.filter(|p| p.m_per_px() <= 0.35));
@@ -330,24 +342,28 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
         }
         None => (None, Vec::new()),
     };
-    let country = if src.ch.is_some() {
-        models::Country::Ch
-    } else if src.de.is_some() {
-        models::Country::De
-    } else if src.fr_buildings.is_some() {
-        models::Country::Fr
-    } else if borders::in_netherlands(lat, lon) {
-        models::Country::Nl
-    } else if gather::in_us(lat, lon) {
-        models::Country::Us
-    } else {
-        models::Country::Other
+    let country = match export::country(lat, lon).as_deref() {
+        Some("CH") => models::Country::Ch,
+        Some("DE") => models::Country::De,
+        Some("FR") => models::Country::Fr,
+        Some("NL") => models::Country::Nl,
+        Some("US") => models::Country::Us,
+        _ if src.ch.is_some() => models::Country::Ch,
+        _ if src.de.is_some() => models::Country::De,
+        _ if src.fr_buildings.is_some() => models::Country::Fr,
+        _ if borders::in_netherlands(lat, lon) => models::Country::Nl,
+        _ if gather::in_us(lat, lon) => models::Country::Us,
+        _ => models::Country::Other,
     };
-    let grids = src.lidar.map(|c| real::apply_lidar(&mut m, c, &mut crowns, classes.as_ref(), country));
+    let grids = aligned_lidar.as_ref().map(|(c, g)| {
+        real::apply_lidar(&mut m, c, g, &mut crowns, classes.as_ref(), country);
+        g
+    });
     real::retype_common_outbuildings(&mut m);
-    if let Some(g) = &grids {
+    if let Some(g) = grids {
         porches::measure_porches(&mut m, g);
     }
+    let roof_rgb = priors::sample_roof_rgb(registered.as_ref(), &m.buildings);
     stage(Stage::YardsAndGround);
     let yard = yard.or_else(|| yard::classify_coarse(&m, registered.as_ref(), ndsm.as_ref()));
     if let Some(c) = src.canopy {
@@ -357,8 +373,8 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
             m.props.retain(|p| p.kind != scene::PropKind::Tree || !doubted.contains(&p.pos));
         }
     }
-    let sides = sides::lot_sides(&m, grids.as_ref(), classes.as_ref());
-    let elevation = grids.as_ref().map(|g| {
+    let sides = sides::lot_sides(&m, grids, classes.as_ref());
+    let elevation = grids.map(|g| {
         if g.raster {
             area::Elevation::Raster
         } else if g.density >= 6.0 {
@@ -531,7 +547,7 @@ mod tests {
             let text = format!(r#"{{"elements":[{{"type":"way","id":1,"tags":{{"building":"house",{tags}}},"geometry":[{{"lat":51.0,"lon":0.0}},{{"lat":51.0001,"lon":0.0}},{{"lat":51.0001,"lon":0.0002}},{{"lat":51.0,"lon":0.0002}},{{"lat":51.0,"lon":0.0}}]}}]}}"#);
             let a = describe_from(51.0, 0.0, 200.0, &sources(&text)).unwrap();
             let b = a.buildings.iter().chain(a.properties.iter().flat_map(|p| &p.buildings)).next().unwrap();
-            assert_eq!(b.ridge_m, ridge);
+            if let Some(r) = ridge { assert_eq!(b.ridge_m, Some(r)); } else { assert!(b.ridge_m.is_some_and(|r| b.eaves_m.is_none_or(|e| r >= e))); }
             if let Some(e) = eave { assert_eq!(b.eaves_m, Some(e)); } else { assert!(b.eaves_m.is_some_and(|v| ridge.is_none_or(|r| v < r))); }
             if let Some(s) = shape { assert_eq!(b.roof.shape, Some(s)); } else { assert!(b.roof.shape.is_some()); }
             if tags.contains("building:levels") { assert_eq!(b.storeys, Some(2.5)); }

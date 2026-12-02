@@ -396,6 +396,26 @@ impl Scene {
     pub fn is_blocked(&self, p: Vec2) -> bool {
         self.buildings.iter().any(|b| point_in_polygon(p, &b.footprint)) || self.areas.iter().any(|a| a.kind == AreaKind::Water && point_in_polygon(p, &a.polygon))
     }
+    pub fn on_road(&self, p: Vec2) -> bool {
+        self.roads.iter().chain(&self.alleys).any(|w| dist_to_way(p, w) < w.width * 0.5)
+    }
+    pub fn retain_buildings(&mut self, keep: &[bool]) {
+        let mut remap = vec![None; self.buildings.len()];
+        let mut next = 0u32;
+        for (i, &k) in keep.iter().enumerate() {
+            if k {
+                remap[i] = Some(next);
+                next += 1;
+            }
+        }
+        let mut it = keep.iter();
+        self.buildings.retain(|_| *it.next().unwrap_or(&true));
+        self.stores.retain_mut(|s| {
+            let Some(n) = remap.get(s.building as usize).and_then(|v| *v) else { return false };
+            s.building = n;
+            true
+        });
+    }
 }
 
 pub struct Door {
