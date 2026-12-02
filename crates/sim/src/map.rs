@@ -1412,6 +1412,18 @@ impl MapData {
             if let Some(c) = st.brand_colour {
                 h.write_bytes(&c);
             }
+            if let Some(c) = st.secondary_colour {
+                h.write_u8(0xC4);
+                h.write_bytes(&c);
+            }
+            if let Some(c) = &st.cuisine {
+                h.write_bytes(c.as_bytes());
+                h.write_u8(0);
+            }
+            if let Some(p) = &st.entrance {
+                pt(&mut h, p);
+            }
+            h.write_u8((st.drive_through as u8) | ((st.outdoor_seating as u8) << 1) | ((st.takeaway as u8) << 2));
             h.write_u8(st.category as u8);
             for (o, c) in st.hours.days {
                 h.write_u64(((o as u64) << 16) | c as u64);

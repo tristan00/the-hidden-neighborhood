@@ -15,6 +15,7 @@ pub mod grading;
 pub mod grounds;
 pub mod import;
 pub mod interior;
+pub mod interior_model;
 pub mod lots;
 pub mod parking;
 pub mod parks;

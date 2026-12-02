@@ -152,4 +152,10 @@ pub struct Store {
     pub hours_known: bool,
     pub source: Source,
     pub brand_colour: Option<[u8; 3]>,
+    pub secondary_colour: Option<[u8; 3]>,
+    pub cuisine: Option<String>,
+    pub entrance: Option<super::Vec2>,
+    pub drive_through: bool,
+    pub outdoor_seating: bool,
+    pub takeaway: bool,
 }

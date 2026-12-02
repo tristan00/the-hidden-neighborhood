@@ -56,13 +56,27 @@ pub fn add_benches(m: &mut MapData, seed: u64) {
     let mut rng = Rng::new(seed ^ BENCH_SALT);
     let mut add: Vec<Prop> = Vec::new();
     for bi in 0..m.buildings.len() {
-        let takeaway = m.stores_in(bi).iter().any(|s| matches!(s.category, StoreCategory::FastFood | StoreCategory::Cafe | StoreCategory::Bakery | StoreCategory::IceCream));
-        if !takeaway || rng.unit_f32() >= 0.5 {
+        let stores = m.stores_in(bi);
+        let seating = stores.iter().any(|s| s.outdoor_seating);
+        let takeaway = stores.iter().any(|s| s.takeaway || matches!(s.category, StoreCategory::FastFood | StoreCategory::Cafe | StoreCategory::Bakery | StoreCategory::IceCream));
+        if !seating && (!takeaway || rng.unit_f32() >= 0.5) {
             continue;
         }
         let Some(d) = door_of(&m.buildings[bi], &m.roads) else { continue };
         let beside = |s: f32| Vec2::new(d.at.x + d.out.x * 0.9 + d.along.x * s, d.at.y + d.out.y * 0.9 + d.along.y * s);
-        add.extend([2.0, -2.0, 3.5, -3.5].into_iter().map(beside).find(|p| crate::street_furniture::free(m, *p, &add)).map(|pos| Prop { kind: PropKind::Bench, pos }));
+        let slots: &[f32] = if seating { &[2.0, -2.0, 3.8, -3.8] } else { &[2.0, -2.0, 3.5, -3.5] };
+        let want = if seating { 2 } else { 1 };
+        let mut placed = 0;
+        for &s in slots {
+            let p = beside(s);
+            if crate::street_furniture::free(m, p, &add) {
+                add.push(Prop { kind: PropKind::Bench, pos: p });
+                placed += 1;
+                if placed >= want {
+                    break;
+                }
+            }
+        }
     }
     m.props.extend(add);
 }
@@ -108,10 +122,37 @@ pub fn set_store_entrances(m: &mut MapData) -> usize {
         let b = &m.buildings[bi];
         let poly = &b.footprint;
         let n = poly.len();
-        if n < 3 || sim::map::signed_area(poly).abs() < 400.0 {
+        if n < 3 {
             continue;
         }
         let s = if sim::map::signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
+        if let Some(ent) = m.stores_in(bi).iter().find_map(|st| st.entrance) {
+            let by_poi = (0..n)
+                .filter(|&e| {
+                    let (a, c) = (poly[e], poly[(e + 1) % n]);
+                    let len = (c.x - a.x).hypot(c.y - a.y);
+                    if len < 3.0 {
+                        return false;
+                    }
+                    let out = Vec2::new((c.y - a.y) / len * s, -(c.x - a.x) / len * s);
+                    [0.5, 1.0, 1.5].into_iter().all(|d| {
+                        let p = Vec2::new((a.x + c.x) * 0.5 + out.x * d, (a.y + c.y) * 0.5 + out.y * d);
+                        m.in_bounds(p) && !m.is_blocked_scan(p)
+                    })
+                })
+                .min_by(|&e1, &e2| {
+                    let d1 = sim::map::dist_seg(ent, poly[e1], poly[(e1 + 1) % n]);
+                    let d2 = sim::map::dist_seg(ent, poly[e2], poly[(e2 + 1) % n]);
+                    d1.total_cmp(&d2)
+                });
+            if let Some(e) = by_poi {
+                set.push((bi, e as u32));
+                continue;
+            }
+        }
+        if sim::map::signed_area(poly).abs() < 400.0 {
+            continue;
+        }
         let mut best: Option<(usize, u32)> = None;
         for e in 0..n {
             let (a, c) = (poly[e], poly[(e + 1) % n]);

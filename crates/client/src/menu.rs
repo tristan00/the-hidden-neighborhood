@@ -93,6 +93,7 @@ fn poll<T>(rx: &Rx<T>) -> Option<T> {
 }
 
 enum BuildMsg {
+    Stage(area_describer::Stage),
     Source(String, Status),
     Done,
     Failed(String),
@@ -100,14 +101,14 @@ enum BuildMsg {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Step {
-    Data,
+    Describe(area_describer::Stage),
     Run(Phase),
 }
 
 impl Step {
     fn label(self) -> &'static str {
         match self {
-            Step::Data => "Map data",
+            Step::Describe(s) => s.label(),
             Step::Run(Phase::Streets) => "Streets, lots and fences",
             Step::Run(Phase::Yards) => "Yards and gardens",
             Step::Run(Phase::Doors) => "Slopes, doors and gates",
@@ -121,7 +122,10 @@ impl Step {
 
     fn weight(self) -> f32 {
         match self {
-            Step::Data => 12.0,
+            Step::Describe(area_describer::Stage::FetchData) => 8.0,
+            Step::Describe(area_describer::Stage::StreetsAndLots | area_describer::Stage::YardsAndGround) => 4.0,
+            Step::Describe(area_describer::Stage::Buildings) => 3.0,
+            Step::Describe(area_describer::Stage::Businesses) => 2.0,
             Step::Run(Phase::Doors | Phase::World) => 8.0,
             Step::Run(Phase::Streets | Phase::People | Phase::Replay | Phase::Window) => 4.0,
             Step::Run(Phase::Yards | Phase::Rooms) => 2.0,
@@ -146,14 +150,25 @@ struct Launch {
 }
 
 impl Launch {
-    fn new(title: String, args: Vec<String>, save: Option<String>, build: Option<Receiver<BuildMsg>>) -> Launch {
+    fn new(title: String, args: Vec<String>, save: Option<String>, build: Option<Receiver<BuildMsg>>, cached: bool) -> Launch {
         let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
-        let skipped = if save.is_some() { Step::Data } else { Step::Run(Phase::Replay) };
+        let has_save = save.is_some();
+        let describe: Vec<Step> = if has_save {
+            Vec::new()
+        } else if cached {
+            vec![Step::Describe(area_describer::Stage::FetchData)]
+        } else {
+            area_describer::Stage::ALL.into_iter().map(Step::Describe).collect()
+        };
+        let steps: Vec<Step> = describe
+            .into_iter()
+            .chain(Phase::ALL.into_iter().filter(|p| has_save || *p != Phase::Replay).map(Step::Run))
+            .collect();
         Launch {
             title,
             args,
             save,
-            steps: [Step::Data].into_iter().chain(Phase::ALL.map(Step::Run)).filter(|s| *s != skipped).collect(),
+            steps,
             took: Vec::new(),
             share: 0.0,
             sources: Vec::new(),
@@ -183,8 +198,8 @@ impl Launch {
 
     fn done(&self) -> f32 {
         let share = match self.step() {
-            Step::Data => self.sources.iter().filter(|s| !matches!(s.1, Status::Waiting | Status::Loading)).count() as f32 / self.sources.len().max(1) as f32,
-            Step::Run(_) => self.share,
+            Step::Describe(area_describer::Stage::FetchData) => self.sources.iter().filter(|s| !matches!(s.1, Status::Waiting | Status::Loading)).count() as f32 / self.sources.len().max(1) as f32,
+            Step::Describe(_) | Step::Run(_) => self.share,
         };
         let passed: f32 = self.steps[..self.took.len()].iter().map(|s| s.weight()).sum();
         (passed + share * self.step().weight()) / self.steps.iter().map(|s| s.weight()).sum::<f32>()
@@ -517,7 +532,7 @@ fn tour(
             for (name, status) in [("OpenStreetMap", Status::Cached), ("Overture buildings", Status::Loaded), ("MassGIS 15 cm", Status::Unavailable), ("USGS 3DEP LiDAR", Status::Loading), ("Surface rasters", Status::Skipped), ("AllThePlaces", Status::Waiting)] {
                 let _ = tx.send(BuildMsg::Source(name.into(), status));
             }
-            menu.launch = Some(Launch::new("Biscuit, 29 Hancock Street".into(), vec![], None, Some(rx)));
+            menu.launch = Some(Launch::new("Biscuit, 29 Hancock Street".into(), vec![], None, Some(rx), false));
         }
         if let Some(l) = menu.launch.as_mut().filter(|_| *name == "menu-failed") {
             l.fail("A map could not be made here. Try moving the box or changing its size.", "tour");
@@ -897,12 +912,18 @@ fn start_run(m: &mut Menu) {
             Ok(Square::new(lat, lon, size))
         }
     };
+    let cached = square.as_ref().is_ok_and(|k| area_describer::store().contains(*k));
     let (tx, rx) = channel();
-    m.launch = Some(Launch::new(format!("{}, {}", animal_name(species), spot.name), args, None, Some(rx)));
+    m.launch = Some(Launch::new(format!("{}, {}", animal_name(species), spot.name), args, None, Some(rx), cached));
     std::thread::spawn(move || {
+        let tx_stage = tx.clone();
+        area_describer::listen_stage(move |s| {
+            let _ = tx_stage.send(BuildMsg::Stage(s));
+        });
         let described = square.and_then(|s| place::describe_if_new(s, &cache, &mut |name, status| {
             let _ = tx.send(BuildMsg::Source(name.into(), status));
         }));
+        area_describer::clear_stage_listener();
         let _ = tx.send(described.map_or_else(BuildMsg::Failed, |()| BuildMsg::Done));
     });
     m.goto(Screen::Loading);
@@ -919,7 +940,7 @@ fn cancel_launch(m: &mut Menu) {
 
 fn load_save(m: &mut Menu, name: String) {
     let title = m.saves.iter().find(|s| s.name == name).map_or_else(|| name.clone(), |s| s.title.clone());
-    m.launch = Some(Launch::new(title, vec!["--load".into(), name.clone()], Some(name), None));
+    m.launch = Some(Launch::new(title, vec!["--load".into(), name.clone()], Some(name), None, true));
     m.goto(Screen::Loading);
 }
 
@@ -947,6 +968,9 @@ fn drive_launch(mut menu: ResMut<Menu>, settings: Res<Settings>, mut images: Res
     while let Some(msg) = l.build.as_ref().and_then(poll) {
         m.dirty = true;
         match msg {
+            BuildMsg::Stage(stage) => {
+                l.reach(Step::Describe(stage), 0.0);
+            }
             BuildMsg::Source(name, status) => match l.sources.iter_mut().find(|s| s.0 == name) {
                 Some(s) => s.1 = status,
                 None => l.sources.push((name, status)),

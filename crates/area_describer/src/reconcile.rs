@@ -1,3 +1,4 @@
+use crate::authority::{rank, Attr, Claim, SourceKind};
 use crate::found::{BuildingFact, Found};
 use area::geom::{bbox, centroid, dist_seg, dist_to_boundary, line_length, point_in_polygon, signed_area};
 use area::{Barrier, BarrierKind, Building, Entrance, Fixture, FixtureKind, Ground, GroundKind, Kerb, Tree, Vec2, Watercourse};
@@ -357,8 +358,32 @@ fn retype(b: &mut Building) {
     }
 }
 
-pub fn buildings(buildings: &mut [Building], registered: &[bool], layers: &[Found]) {
-    for l in layers {
+fn merge_opt<T>(slot: &mut Option<T>, src: &mut SourceKind, attr: Attr, next_src: SourceKind, next: Option<T>) {
+    let Some(val) = next else { return };
+    let mut c = Claim { value: slot.take(), source: *src };
+    c.set(attr, next_src, val);
+    *slot = c.value;
+    *src = c.source;
+}
+
+pub fn buildings(buildings: &mut [Building], initial: &[SourceKind], layers: &[Found]) {
+    let n = buildings.len();
+    let mut st_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].storeys.is_some() { initial[i] } else { SourceKind::Default }).collect();
+    let mut fr_src = vec![SourceKind::Default; n];
+    let mut yr_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].year_built.is_some() { initial[i] } else { SourceKind::Default }).collect();
+    let mut wl_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].wall.is_some() { initial[i] } else { SourceKind::Default }).collect();
+    let mut rm_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].roof.material.is_some() { initial[i] } else { SourceKind::Default }).collect();
+    let mut sy_src = vec![SourceKind::Default; n];
+    let mut un_src = vec![SourceKind::Default; n];
+    let mut bs_src = vec![SourceKind::Default; n];
+    let mut gr_src = vec![SourceKind::Default; n];
+    let mut pr_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].purpose.is_some() { initial[i] } else { SourceKind::Default }).collect();
+    let mut sl_src = vec![SourceKind::Default; n];
+    let mut order: Vec<usize> = (0..layers.len()).collect();
+    order.sort_by(|&a, &b| rank(layers[b].source, Attr::Geometry).cmp(&rank(layers[a].source, Attr::Geometry)));
+    for li in order {
+        let l = &layers[li];
+        let src = l.source;
         for fact in &l.buildings {
             let matches = building_of(buildings, fact);
             let point = fact.at.len() < 3;
@@ -368,22 +393,20 @@ pub fn buildings(buildings: &mut [Building], registered: &[bool], layers: &[Foun
                     b.parts.extend(fact.part.clone());
                     continue;
                 }
-                b.solar = b.solar.or(fact.solar);
+                merge_opt(&mut b.solar, &mut sl_src[i], Attr::BuildingSolar, src, fact.solar);
                 if b.kind.is_outbuilding() || point && fact.units.is_some_and(|u| u > 1) && b.units.is_some() {
                     continue;
                 }
-                if !registered[i] {
-                    b.storeys = fact.storeys.or(b.storeys);
-                }
-                b.frame = b.frame.or(fact.frame);
-                b.year_built = b.year_built.or(fact.year);
-                b.wall = b.wall.or(fact.wall);
-                b.roof.material = fact.roof.or(b.roof.material);
-                b.style = b.style.or(fact.style);
-                b.units = b.units.or(fact.units);
-                b.basement = b.basement.or(fact.basement);
-                b.garage = b.garage.or(fact.garage);
-                b.purpose = b.purpose.take().or_else(|| fact.purpose.clone());
+                merge_opt(&mut b.storeys, &mut st_src[i], Attr::BuildingStoreys, src, fact.storeys);
+                merge_opt(&mut b.frame, &mut fr_src[i], Attr::BuildingFrame, src, fact.frame);
+                merge_opt(&mut b.year_built, &mut yr_src[i], Attr::BuildingYear, src, fact.year);
+                merge_opt(&mut b.wall, &mut wl_src[i], Attr::BuildingWall, src, fact.wall);
+                merge_opt(&mut b.roof.material, &mut rm_src[i], Attr::RoofMaterial, src, fact.roof);
+                merge_opt(&mut b.style, &mut sy_src[i], Attr::BuildingStyle, src, fact.style);
+                merge_opt(&mut b.units, &mut un_src[i], Attr::BuildingUnits, src, fact.units);
+                merge_opt(&mut b.basement, &mut bs_src[i], Attr::BuildingBasement, src, fact.basement);
+                merge_opt(&mut b.garage, &mut gr_src[i], Attr::BuildingGarage, src, fact.garage);
+                merge_opt(&mut b.purpose, &mut pr_src[i], Attr::BuildingPurpose, src, fact.purpose.clone());
             }
         }
         for e in &l.entrances {
@@ -396,25 +419,32 @@ pub fn buildings(buildings: &mut [Building], registered: &[bool], layers: &[Foun
     buildings.iter_mut().for_each(retype);
 }
 
-fn street_fact<'a>(line: &[Vec2], layers: &'a [Found]) -> Option<&'a crate::found::StreetFact> {
+fn street_fact<'a>(line: &[Vec2], layers: &'a [Found], attr: Attr) -> Option<(SourceKind, &'a crate::found::StreetFact)> {
     let share = |f: &crate::found::StreetFact| {
         let off: f32 = uncovered(line, |p, d| along(p, d, &f.line, 6.0), 0.0).iter().map(|r| line_length(r)).sum();
         1.0 - off / line_length(line).max(0.1)
     };
-    layers.iter().flat_map(|l| &l.streets).map(|f| (share(f), f)).filter(|(s, _)| *s > 0.5).max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, f)| f)
+    layers.iter()
+        .flat_map(|l| l.streets.iter().map(move |f| (l.source, f)))
+        .map(|(src, f)| (rank(src, attr), share(f), src, f))
+        .filter(|(_, s, _, _)| *s > 0.5)
+        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)))
+        .map(|(_, _, src, f)| (src, f))
 }
 
 pub fn widths(m: &mut crate::scene::Scene, layers: &[Found]) {
-    for w in m.roads.iter_mut().chain(&mut m.alleys).filter(|w| !w.width_measured) {
-        if let Some(width) = street_fact(&w.points, layers).and_then(|f| f.width_m) {
-            (w.width, w.width_measured) = (width, true);
+    for w in m.roads.iter_mut().chain(&mut m.alleys) {
+        if let Some((src, f)) = street_fact(&w.points, layers, Attr::RoadWidth) {
+            if let Some(width) = f.width_m {
+                w.set_width(src, width);
+            }
         }
     }
 }
 
 pub fn streets(streets: &mut [area::Street], layers: &[Found]) {
     for s in streets.iter_mut().filter(|s| matches!(s.kind, area::StreetKind::Road | area::StreetKind::Service | area::StreetKind::Alley)) {
-        if let Some(f) = street_fact(&s.line, layers) {
+        if let Some((_, f)) = street_fact(&s.line, layers, Attr::RoadMeta) {
             s.lanes = s.lanes.or(f.lanes);
             s.speed_limit_kph = s.speed_limit_kph.or(f.speed_limit_kph);
             s.name = s.name.take().or_else(|| f.name.clone());
@@ -481,5 +511,49 @@ mod tests {
         marked.crossing = Some(area::Crossing { markings: Some(area::CrossingMarkings::Zebra), ..Default::default() });
         let out = fixtures(vec![vec![Fixture::at(FixtureKind::UnmarkedCrossing, Vec2::new(12.0, 10.0)), marked, Fixture::at(FixtureKind::Bench, Vec2::new(12.0, 10.0)), Fixture::at(FixtureKind::Bench, Vec2::new(13.0, 10.0))]]);
         assert_eq!(out.iter().map(|f| f.kind).collect::<Vec<_>>(), vec![FixtureKind::Crossing, FixtureKind::Bench, FixtureKind::Bench]);
+    }
+
+    #[test]
+    fn building_reconciliation_is_independent_of_layer_order() {
+        let fp = square(10.0, 10.0, 12.0);
+        let base = area::Building {
+            id: "b0".into(),
+            kind: area::BuildingKind::House,
+            footprint: fp.clone(),
+            eaves_m: Some(5.0),
+            ..Default::default()
+        };
+        let reg = Found {
+            source: SourceKind::Register,
+            buildings: vec![crate::found::BuildingFact {
+                at: vec![Vec2::new(16.0, 16.0)],
+                storeys: Some(2.0),
+                year: Some(1964),
+                wall: Some(area::Wall::Brick),
+                roof: Some(area::RoofMaterial::ClayTile),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let osm = Found {
+            source: SourceKind::Osm,
+            buildings: vec![crate::found::BuildingFact {
+                at: vec![Vec2::new(16.0, 16.0)],
+                storeys: Some(3.0),
+                year: Some(1970),
+                wall: Some(area::Wall::Wood),
+                roof: Some(area::RoofMaterial::Shingle),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let (mut a, mut b) = (vec![base.clone()], vec![base]);
+        buildings(&mut a, &[SourceKind::Prior], &[reg.clone(), osm.clone()]);
+        buildings(&mut b, &[SourceKind::Prior], &[osm, reg]);
+        assert_eq!(a, b);
+        assert_eq!(a[0].storeys, Some(2.0));
+        assert_eq!(a[0].year_built, Some(1964));
+        assert_eq!(a[0].wall, Some(area::Wall::Brick));
+        assert_eq!(a[0].roof.material, Some(area::RoofMaterial::ClayTile));
     }
 }

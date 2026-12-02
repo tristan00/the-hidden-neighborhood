@@ -810,6 +810,18 @@ pub struct Business {
     pub hours: Option<[[u16; 2]; 7]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brand_colour: Option<[u8; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secondary_colour: Option<[u8; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cuisine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entrance: Option<Vec2>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub drive_through: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outdoor_seating: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub takeaway: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

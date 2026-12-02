@@ -1,4 +1,5 @@
 
+use crate::authority::{Attr, Claim, SidewalkClaim, SourceKind};
 pub use area::geom::{bbox, dist_seg, dist_to_boundary, point_in_polygon, signed_area};
 pub use area::{Category as StoreCategory, Vec2};
 
@@ -108,7 +109,6 @@ pub struct Way {
     pub width: f32,
     pub verge_m: f32,
     pub walk_m: f32,
-    pub walk_measured: bool,
     pub walk_sides: WalkSides,
     pub service: bool,
     pub unlit: bool,
@@ -125,16 +125,14 @@ pub struct Way {
     pub cycle_lane_sides: Option<area::Sides>,
     pub parking_left: Option<area::ParkingKind>,
     pub parking_right: Option<area::ParkingKind>,
-    pub width_measured: bool,
     pub class: Option<area::StreetClass>,
     pub speed_limit_kph: Option<u16>,
     pub smoothness: Option<area::Smoothness>,
     pub sidewalk_surface: Option<area::StreetSurface>,
     pub handrail: Option<bool>,
     pub steps: bool,
-    pub width_modelled: bool,
-    pub walk_tagged: bool,
-    pub walk_modelled: bool,
+    pub width_claim: Claim<f32>,
+    pub walk_claim: Claim<SidewalkClaim>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -149,7 +147,45 @@ pub const DEFAULT_WALK_M: f32 = 1.5;
 
 impl Way {
     pub fn new(points: Vec<Vec2>, width: f32) -> Way {
-        Way { points, width, verge_m: 0.0, walk_m: DEFAULT_WALK_M, walk_measured: false, walk_sides: WalkSides::Both, service: false, unlit: false, lit: false, unpaved: false, bridge: false, deck_elevation_m: None, foot_access: None, name: None, surface: None, oneway: None, lanes: None, center_marking: None, cycle_lane_sides: None, parking_left: None, parking_right: None, width_measured: false, class: None, speed_limit_kph: None, smoothness: None, sidewalk_surface: None, handrail: None, steps: false, width_modelled: false, walk_tagged: false, walk_modelled: false }
+        Way { points, width, verge_m: 0.0, walk_m: DEFAULT_WALK_M, walk_sides: WalkSides::Both, service: false, unlit: false, lit: false, unpaved: false, bridge: false, deck_elevation_m: None, foot_access: None, name: None, surface: None, oneway: None, lanes: None, center_marking: None, cycle_lane_sides: None, parking_left: None, parking_right: None, class: None, speed_limit_kph: None, smoothness: None, sidewalk_surface: None, handrail: None, steps: false, width_claim: Claim::default(), walk_claim: Claim::default() }
+    }
+
+    pub fn set_width(&mut self, source: SourceKind, width: f32) -> bool {
+        if self.width_claim.set(Attr::RoadWidth, source, width) {
+            self.width = width;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_sidewalk(&mut self, source: SourceKind, claim: SidewalkClaim) -> bool {
+        if !self.walk_claim.apply_sidewalk(source, claim) {
+            return false;
+        }
+        match self.walk_claim.value {
+            Some(SidewalkClaim::Present { walk_m, verge_m, sides }) => {
+                self.walk_m = walk_m.unwrap_or(DEFAULT_WALK_M);
+                self.verge_m = verge_m.unwrap_or(0.0);
+                self.walk_sides = sides;
+            }
+            Some(SidewalkClaim::Absent) => {
+                self.walk_m = 0.0;
+                self.verge_m = 0.0;
+            }
+            Some(SidewalkClaim::SeparatePaths) | None => {}
+        }
+        true
+    }
+
+    pub fn export_sidewalk(&self) -> (Option<f32>, Option<f32>, WalkSides, bool) {
+        match self.walk_claim.value {
+            Some(SidewalkClaim::Present { walk_m, verge_m, sides }) => {
+                (Some(verge_m.unwrap_or(0.0)), Some(walk_m.unwrap_or(DEFAULT_WALK_M)), sides, self.walk_claim.is_modelled())
+            }
+            Some(SidewalkClaim::Absent) => (Some(0.0), Some(0.0), self.walk_sides, self.walk_claim.is_modelled()),
+            Some(SidewalkClaim::SeparatePaths) | None => (None, None, self.walk_sides, false),
+        }
     }
 }
 
@@ -315,6 +351,11 @@ pub struct Store {
     pub hours: Hours,
     pub hours_known: bool,
     pub source: Source,
+    pub cuisine: Option<String>,
+    pub entrance: Option<Vec2>,
+    pub drive_through: bool,
+    pub outdoor_seating: bool,
+    pub takeaway: bool,
 }
 
 #[derive(Clone, Debug, Default)]

@@ -203,6 +203,30 @@ class DataC:
             for name in EU_TRAIN:
                 x, z = pack_eu_coarse(name)
                 self.items.append(dict(id=name, group="eu", x=x, fg=z["fg"], values=torch.from_numpy(z["values"]).to(dev), nir=float(z["nir"])))
+            bgt_root = Path(r"D:\urban_life_data\expanded\bgt_yard")
+            if bgt_root.exists():
+                for d in sorted(bgt_root.iterdir()):
+                    pf, mf = d / "yard_pack_sharp.npy", d / "yard_pack_sharp_meta.npz"
+                    if not (pf.exists() and mf.exists()):
+                        continue
+                    z = np.load(mf)
+                    if str(z.get("split", "")) != "train":
+                        continue
+                    cf, cmf = d / "yard_pack_coarse.npy", d / "yard_pack_coarse_meta.npz"
+                    if not (cf.exists() and cmf.exists()):
+                        raw = np.load(pf, mmap_mode="r")
+                        h2, w2 = raw.shape[0] // 2, raw.shape[1] // 2
+                        out = np.empty((h2, w2, 7), np.uint8)
+                        out[..., :4] = cv2.resize(np.asarray(raw[..., :4]), (w2, h2), interpolation=cv2.INTER_AREA)
+                        out[..., 4] = cv2.resize(np.asarray(raw[..., 4]), (w2, h2), interpolation=cv2.INTER_LINEAR)
+                        b5 = np.asarray(raw[..., 5]).reshape(h2, 2, w2, 2)
+                        out[..., 5] = (b5 & 1).max((1, 3)) | (((b5 >> 1) & 1).max((1, 3)) << 1) | (((b5 >> 2) & 1).max((1, 3)) << 2)
+                        out[..., 6] = np.asarray(raw[::2, ::2, 6])
+                        fg = (z["fg"] // 2).astype(np.uint16) if len(z["fg"]) else z["fg"]
+                        np.savez(cmf, values=z["values"], nir=z["nir"], fg=fg)
+                        np.save(cf, out)
+                    cz = np.load(cmf)
+                    self.items.append(dict(id=d.name, group="bgt_eu", x=np.load(cf, mmap_mode="r"), fg=cz["fg"], values=torch.from_numpy(cz["values"]).to(dev), nir=float(cz["nir"])))
         groups = {}
         for it in self.items:
             groups.setdefault(it["group"], []).append(it)

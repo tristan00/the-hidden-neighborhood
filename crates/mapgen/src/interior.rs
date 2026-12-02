@@ -189,9 +189,9 @@ fn way_rank(from: &Spot, to: &Spot) -> Option<u8> {
         return (from.kind == Bedroom).then_some(0);
     }
     match (from.kind, to.kind) {
-        (Bathroom, _) => None,
+        (Bathroom | GarageBay, _) => None,
         (Hall, _) => Some(0),
-        (Kitchen, Utility) | (Kitchen | Living | Dining, Kitchen | Living | Dining | Office) => Some(1),
+        (Kitchen, Utility) | (Utility, GarageBay) | (Kitchen | Living | Dining, Kitchen | Living | Dining | Office) => Some(1),
         (Bedroom, _) => Some(4),
         (Kitchen, Bathroom) => Some(5),
         _ => Some(2),
@@ -323,6 +323,7 @@ struct B<'a> {
     inner_full: Rect,
     todo: Vec<(usize, RoomKind, Rect)>,
     back_door: Option<Vec2>,
+    garage_door: Option<Vec2>,
     stair_cut: Option<(f32, f32, f32)>,
 }
 
@@ -358,8 +359,24 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
         return None;
     }
     let year = year_built(map, b);
-    let small = matches!(b.kind, BuildingKind::Shed | BuildingKind::Garage) || signed_area(&b.footprint).abs() < 25.0;
+    let fp_m2 = signed_area(&b.footprint).abs();
+    let small = matches!(b.kind, BuildingKind::Shed | BuildingKind::Garage) || fp_m2 < 25.0;
     let home = matches!(b.kind, BuildingKind::House | BuildingKind::Terrace);
+    let surr = crate::interior_model::surroundings(map, bi, f.o, f.u, f.v, w, d);
+    let is_us = map.country == "US" || map.region.starts_with("na");
+    let est_storeys = (b.storey_count() as usize).max(1);
+    let pred = crate::interior_model::predict(
+        fp_m2 * est_storeys as f32,
+        fp_m2,
+        est_storeys,
+        surr.lot_m2,
+        year,
+        map.lat_lon.0 as f32,
+        map.lat_lon.1 as f32,
+        is_us,
+        b.kind,
+    );
+    let p_base = if home && is_us { pred.map_or(h.basement, |p| p.p_basement) } else { h.basement };
     let found = if home && b.height < LOW_EAVE_M { Found::Slab } else if small {
         if b.kind == BuildingKind::Shed && r.chance(0.7) { Found::Skids } else { Found::Slab }
     } else if b.basement == Some(true) {
@@ -370,16 +387,16 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
         if r.chance(h.basement.max(0.3)) { Found::Basement } else { Found::Slab }
     } else {
         let p = r.0.unit_f32();
-        if p < h.basement {
+        if p < p_base {
             Found::Basement
-        } else if p < h.basement + h.crawl {
+        } else if p < p_base + h.crawl * (1.0 - p_base) {
             Found::Crawl
         } else {
             Found::Slab
         }
     };
     let roof = pitched_roof(b);
-    let mut bld = B { b, f, inner, it: Interior { building: bi as u32, levels: Vec::new(), rooms: Vec::new(), walls: Vec::new(), passages: Vec::new(), furniture: Vec::new(), stashes: Vec::new(), windows: Vec::new() }, g: 0, storeys: 0, inner_full: inner, todo: Vec::new(), back_door: None, stair_cut: None };
+    let mut bld = B { b, f, inner, it: Interior { building: bi as u32, levels: Vec::new(), rooms: Vec::new(), walls: Vec::new(), passages: Vec::new(), furniture: Vec::new(), stashes: Vec::new(), windows: Vec::new() }, g: 0, storeys: 0, inner_full: inner, todo: Vec::new(), back_door: None, garage_door: None, stair_cut: None };
     bld.levels(found, roof.map(|r| r.ridge), r);
     if bld.storeys == 0 {
         return None;
@@ -403,7 +420,7 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
         }
         BuildingKind::Apartments => bld.apartments(r),
         BuildingKind::School | BuildingKind::Other => bld.hall_building(b.kind == BuildingKind::School, r),
-        BuildingKind::House | BuildingKind::Terrace => bld.house(door.map(|d| d.at), year, r),
+        BuildingKind::House | BuildingKind::Terrace => bld.house(door.map(|d| d.at), year, pred, surr, r),
     }
     bld.below_and_above(found, r);
     bld.windows_and_entries(map, door.map(|d| d.at), h, year, found, r);
@@ -660,7 +677,8 @@ impl<'a> B<'a> {
         }
     }
 
-    fn house(&mut self, door_at: Option<Vec2>, year: u16, r: &mut R) {
+    fn house(&mut self, door_at: Option<Vec2>, year: u16, pred: Option<crate::interior_model::Prediction>, surr: crate::interior_model::Surroundings, r: &mut R) {
+        use crate::interior_model::Side;
         let inn = self.inner;
         let d = inn.d();
         let basement = self.below().is_some_and(|l| self.level(l).kind == LevelKind::Basement);
@@ -688,11 +706,43 @@ impl<'a> B<'a> {
         if lone {
             sides.push((inn, true));
         }
-        let open_plan = year >= 1985 || r.chance(0.35);
         let floor_m2 = self.usable(inn) * self.storeys as f32;
         let roomy = floor_m2 >= 170.0;
-        let bedrooms = 1 + [70.0, 110.0, 190.0, 280.0].iter().filter(|m2| floor_m2 >= **m2).count();
+        let bedrooms = pred.map_or_else(|| 1 + [70.0, 110.0, 190.0, 280.0].iter().filter(|m2| floor_m2 >= **m2).count(), |p| p.bedrooms);
+        let target_baths = pred.map_or(if bedrooms >= 4 { 2 } else { 1 }, |p| p.bathrooms);
+        let explicit_attached = self.b.garage.is_some_and(|g| g.attached != Some(false));
+        let drive_hits = surr.driveway_side.is_some() && !surr.has_detached_garage;
+        let want_garage = self.b.kind == BuildingKind::House
+            && inn.w() >= 7.5
+            && inn.d() >= 6.0
+            && !lone
+            && (explicit_attached || drive_hits || (!surr.has_detached_garage && pred.is_some_and(|p| p.p_garage > 0.68 && r.chance(p.p_garage))));
+        let tpl = crate::interior_model::pick_template(inn.w() / inn.d().max(1.0), bedrooms, want_garage, false, r.0.below(3) as usize);
+        let open_rate = pred.map_or(0.35, |p| p.open_plan_rate);
+        let open_plan = tpl.is_some_and(|t| t.open_plan) || year >= 1985 || r.chance(open_rate);
         let snug = self.storeys == 1 && sides.len() == 2 && self.usable(sides[1].0) < SNUG_M2;
+        let garage_bay = if want_garage {
+            let cars = self.b.garage.map_or(if inn.w() >= 11.0 { 2.0 } else { 1.0 }, |g| g.cars.clamp(1, 3) as f32);
+            let want_left = match surr.driveway_side {
+                Some(Side::Left) => true,
+                Some(Side::Right) => false,
+                _ => sides.iter().find(|(_, hr)| *hr).map_or(false, |(rc, _)| rc.w() >= 3.4),
+            };
+            sides
+                .iter()
+                .position(|(rc, hr)| *hr == want_left && rc.w() >= 3.2 && rc.d() >= 5.2)
+                .or_else(|| sides.iter().position(|(rc, _)| rc.w() >= 3.2 && rc.d() >= 5.2))
+                .map(|si| {
+                    let (rc, hr) = sides[si];
+                    let gw = (cars * 2.8 + 0.5).clamp(3.2, rc.w().min(6.4));
+                    let gd = 5.8f32.min(rc.d());
+                    let grc = if hr { Rect { s0: rc.s0, s1: rc.s0 + gw, t0: rc.t0, t1: rc.t0 + gd } } else { Rect { s0: rc.s1 - gw, s1: rc.s1, t0: rc.t0, t1: rc.t0 + gd } };
+                    (si, self.trim(grc))
+                })
+                .filter(|(_, grc)| grc.w() >= 2.8 && grc.d() >= 4.5 && self.usable(*grc) >= 13.0)
+        } else {
+            None
+        };
         use RoomKind::*;
         for k in 0..self.storeys {
             let li = self.storey(k);
@@ -702,6 +752,24 @@ impl<'a> B<'a> {
                 spots.push(Spot { kind: Bathroom, rc: Rect { t0: landing.t1, ..hall }, ensuite: false });
             }
             for (i, (side, hall_right)) in sides.iter().enumerate() {
+                let mut side = *side;
+                if !upper {
+                    if let Some((gi, grc)) = garage_bay {
+                        if gi == i {
+                            spots.push(Spot { kind: GarageBay, rc: grc, ensuite: false });
+                            self.garage_door = Some(self.f.w((grc.s0 + grc.s1) * 0.5, grc.t0 - OUTER_WALL_M));
+                            let rem_d = Rect { t0: grc.t1, ..side };
+                            let rem_s = if *hall_right { Rect { s0: grc.s1, ..side } } else { Rect { s1: grc.s0, ..side } };
+                            if rem_d.d() >= 2.2 {
+                                side = self.trim(rem_d);
+                            } else if rem_s.w() >= 2.2 {
+                                side = self.trim(rem_s);
+                            } else {
+                                continue;
+                            }
+                        }
+                    }
+                }
                 let bath = if upper { bath_d == 0.0 && i + 1 == sides.len() } else { true };
                 let beds = upper || self.storeys == 1 && i > 0 && !snug;
                 let d = side.d();
@@ -709,7 +777,7 @@ impl<'a> B<'a> {
                 if wide && !beds && d >= WING_D {
                     let near = (side.w() * 0.45).clamp(4.2, 7.5);
                     let cut = if *hall_right { side.s1 - near } else { side.s0 + near };
-                    let (day, far) = if *hall_right { (Rect { s0: cut, ..*side }, Rect { s1: cut, ..*side }) } else { (Rect { s1: cut, ..*side }, Rect { s0: cut, ..*side }) };
+                    let (day, far) = if *hall_right { (Rect { s0: cut, ..side }, Rect { s1: cut, ..side }) } else { (Rect { s1: cut, ..side }, Rect { s0: cut, ..side }) };
                     let night = self.storeys == 1 && sides.len() == 1;
                     spots.extend(self.column(day, *hall_right, &living(d, day.w(), i == 0, sides.len() == 1, self.storeys > 1)));
                     spots.extend(match (far.w() >= WING_W, night) {
@@ -722,7 +790,7 @@ impl<'a> B<'a> {
                 let cells = if snug && i > 0 {
                     vec![part(1.0, &[Utility])]
                 } else if wide && (GALLERY_D..WING_D).contains(&d) || beds && side.w() >= WING_W && d >= WING_D {
-                    spots.extend(wing(*side, *hall_right, bath, if beds { &[Bedroom] } else if i == 0 { &[Living, Kitchen, Dining, Office] } else { &[Dining, Office, Utility, Storage] }));
+                    spots.extend(wing(side, *hall_right, bath, if beds { &[Bedroom] } else if i == 0 { &[Living, Kitchen, Dining, Office] } else { &[Dining, Office, Utility, Storage] }));
                     continue;
                 } else if beds {
                     sleeping(d, i == 0, bath, upper && roomy && side.w() >= 3.2)
@@ -731,7 +799,7 @@ impl<'a> B<'a> {
                 } else {
                     cottage(d, !lone && side.w() >= SPLIT_W)
                 };
-                spots.extend(self.column(*side, *hall_right, &cells));
+                spots.extend(self.column(side, *hall_right, &cells));
             }
             for sp in &mut spots {
                 sp.rc = self.trim(sp.rc);
@@ -783,7 +851,7 @@ impl<'a> B<'a> {
                 let spare = beds.len().saturating_sub(bedrooms.div_ceil(self.storeys.saturating_sub(1).max(1)));
                 for (n, i) in beds.into_iter().take(spare).enumerate() {
                     let washes = spots.iter().filter(|sp| sp.kind == Bathroom).count();
-                    spots[i].kind = if size[i] < 9.0 && washes < 2 && bedrooms >= 4 { Bathroom } else if size[i] < 7.0 { Storage } else { [Office, Living][n % 2] };
+                    spots[i].kind = if size[i] < 9.0 && washes < target_baths { Bathroom } else if size[i] < 7.0 { Storage } else { [Office, Living][n % 2] };
                 }
             }
             let wanted = [(!upper, Living), (!upper, Kitchen), (upper || self.storeys == 1, Bedroom), (upper || self.storeys == 1, Bathroom)];
@@ -793,9 +861,48 @@ impl<'a> B<'a> {
             }
             let used = self.floor(li, &mut spots, open_plan, zone, r);
             if !upper {
-                let rank = |k: RoomKind| [Utility, Kitchen, Hall, Dining, Living].iter().position(|x| *x == k);
-                let back = spots.iter().filter(|sp| inn.t1 - sp.rc.t1 < 0.05 && sp.rc.w() >= 1.1).filter_map(|sp| rank(sp.kind).map(|n| (n, sp.rc))).min_by_key(|(n, _)| *n);
-                self.back_door = back.map(|(_, rc)| self.f.w(r.range(rc.s0 + 0.55, (rc.s1 - 0.55).max(rc.s0 + 0.56)), inn.t1 + OUTER_WALL_M));
+                let rank = |k: RoomKind| [Utility, Kitchen, Hall, Dining, Living, Office, Storage, Bedroom].iter().position(|x| *x == k);
+                let anchor_local = surr.backyard_anchor.map(|p| self.f.local(p));
+                let mut pick_on = |side: Side| -> Option<Vec2> {
+                    match side {
+                        Side::Rear => spots
+                            .iter()
+                            .filter(|sp| inn.t1 - sp.rc.t1 < 0.08 && sp.rc.w() >= 1.1)
+                            .filter_map(|sp| rank(sp.kind).map(|n| (n, sp.rc)))
+                            .min_by_key(|(n, _)| *n)
+                            .map(|(_, rc)| {
+                                let s = anchor_local
+                                    .map(|a| a.0.clamp(rc.s0 + 0.55, (rc.s1 - 0.55).max(rc.s0 + 0.56)))
+                                    .unwrap_or_else(|| r.range(rc.s0 + 0.55, (rc.s1 - 0.55).max(rc.s0 + 0.56)));
+                                self.f.w(s, inn.t1 + OUTER_WALL_M)
+                            }),
+                        Side::Left => spots
+                            .iter()
+                            .filter(|sp| sp.rc.s0 - inn.s0 < 0.08 && sp.rc.d() >= 1.1)
+                            .filter_map(|sp| rank(sp.kind).map(|n| (n, sp.rc)))
+                            .min_by_key(|(n, _)| *n)
+                            .map(|(_, rc)| {
+                                let t = anchor_local
+                                    .map(|a| a.1.clamp(rc.t0 + 0.55, (rc.t1 - 0.55).max(rc.t0 + 0.56)))
+                                    .unwrap_or_else(|| r.range(rc.t0 + 0.55, (rc.t1 - 0.55).max(rc.t0 + 0.56)));
+                                self.f.w(inn.s0 - OUTER_WALL_M, t)
+                            }),
+                        Side::Right => spots
+                            .iter()
+                            .filter(|sp| inn.s1 - sp.rc.s1 < 0.08 && sp.rc.d() >= 1.1)
+                            .filter_map(|sp| rank(sp.kind).map(|n| (n, sp.rc)))
+                            .min_by_key(|(n, _)| *n)
+                            .map(|(_, rc)| {
+                                let t = anchor_local
+                                    .map(|a| a.1.clamp(rc.t0 + 0.55, (rc.t1 - 0.55).max(rc.t0 + 0.56)))
+                                    .unwrap_or_else(|| r.range(rc.t0 + 0.55, (rc.t1 - 0.55).max(rc.t0 + 0.56)));
+                                self.f.w(inn.s1 + OUTER_WALL_M, t)
+                            }),
+                        Side::Front => None,
+                    }
+                };
+                let pref = surr.backyard_side.unwrap_or(Side::Rear);
+                self.back_door = pick_on(pref).or_else(|| pick_on(Side::Rear));
             }
             self.todo.extend(spots.iter().zip(used).filter(|(_, u)| *u).map(|(sp, _)| (li, sp.kind, sp.rc)));
         }
@@ -1585,6 +1692,11 @@ impl<'a> B<'a> {
             if home && r.chance(h.cat_flap) {
                 self.through_wall(PassageKind::CatFlap, e, s, 0.18, gfloor + 0.1, 0.19, gfloor);
             }
+        }
+        if let Some(gp) = self.garage_door {
+            let (e, s) = self.edge_of(gp);
+            let gap = if r.chance(0.2) { r.range(4.0, 9.0) } else { r.range(1.0, 3.5) };
+            self.through_wall(PassageKind::GarageDoorGap, e, s, 2.6, gfloor, gap / 100.0, gfloor);
         }
         match self.b.kind {
             BuildingKind::Garage => {

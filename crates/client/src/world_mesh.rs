@@ -271,19 +271,41 @@ pub(crate) fn shop_look(map: &MapData, b: &Building) -> ShopLook {
     ShopLook { blade_signs: matches!(c, "GB" | "IE" | "NL" | "BE" | "DE" | "AT" | "FR" | "CH"), traditional: old }
 }
 
-fn fascia_paint(st: Option<&sim::map::Store>) -> ([u8; 3], [u8; 3]) {
+fn luma(c: [u8; 3]) -> f32 {
+    0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32
+}
+
+fn fascia_paint(st: Option<&sim::map::Store>) -> ([u8; 3], [u8; 3], Option<[u8; 3]>) {
     match st {
         Some(s) if s.brand_colour.is_some() => {
             let bg = s.brand_colour.expect("checked");
-            (bg, crate::signs::ink_for(bg))
+            let sec = s.secondary_colour;
+            let fg = sec
+                .filter(|&c| {
+                    let (a, b) = (luma(bg) + 12.0, luma(c) + 12.0);
+                    a.max(b) / a.min(b) >= 2.6
+                })
+                .unwrap_or_else(|| crate::signs::ink_for(bg));
+            (bg, fg, sec)
         }
-        Some(s) => crate::signs::traditional(if s.brand.is_empty() { &s.name } else { &s.brand }),
-        None => ([40, 40, 42], [240, 236, 226]),
+        Some(s) => {
+            let (bg, fg) = crate::signs::traditional(if s.brand.is_empty() { &s.name } else { &s.brand });
+            (bg, fg, s.secondary_colour)
+        }
+        None => ([40, 40, 42], [240, 236, 226], None),
     }
 }
 
 fn sign_text(st: Option<&sim::map::Store>) -> String {
-    st.map_or(String::new(), |s| if s.brand.trim().is_empty() { s.name.trim().to_string() } else { s.brand.trim().to_string() })
+    st.map_or(String::new(), |s| {
+        if !s.brand.trim().is_empty() {
+            s.brand.trim().to_string()
+        } else if !s.name.trim().is_empty() {
+            s.name.trim().to_string()
+        } else {
+            s.cuisine.clone().unwrap_or_default()
+        }
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -311,7 +333,8 @@ pub(crate) fn shop_unit(l: &mut Layers, slot: &sim::map::ShopSlot, look: ShopLoo
     let yaw = along.y.atan2(along.x);
     let at = |d: f32, o: f32| MapVec2::new(centre.x + along.x * d + out.x * o, centre.y + along.y * d + out.y * o);
     let p3 = |d: f32, o: f32, y: f32| to_bevy(at(d, o), y);
-    let (bg, fg) = fascia_paint(st);
+    let (bg, fg, sec) = fascia_paint(st);
+    let accent = sec.map(rgb3).unwrap_or_else(|| candy(236, 232, 220));
     let text = sign_text(st);
     let cat = st.map_or(C::Other, |s| s.category);
     let serif = look.traditional && !matches!(cat, C::Supermarket | C::Pharmacy | C::FastFood | C::Fuel | C::Electronics | C::Department | C::Bank)
@@ -322,12 +345,38 @@ pub(crate) fn shop_unit(l: &mut Layers, slot: &sim::map::ShopSlot, look: ShopLoo
             l.signs.push(sign_face(at(d, o), out, y, w, h, &text, bg, fg, serif, caps));
         }
     };
+    if cat == C::Fuel {
+        let (cw, cd, cy) = (width.clamp(6.0, 12.0), 5.6f32, (sign_y + 1.1).max(4.2));
+        let off = 2.0 + cd * 0.5;
+        l.solid.colour(rgb3(bg));
+        l.solid.cuboid(p3(0.0, off, cy), Vec3::new(cw, 0.72, cd), yaw);
+        l.solid.colour(accent);
+        l.solid.cuboid(p3(0.0, off, cy - 0.24), Vec3::new(cw + 0.08, 0.16, cd + 0.08), yaw);
+        face(l, 0.0, off + cd * 0.5 + 0.06, cy + 0.04, cw * 0.75, 0.48);
+        l.lit.colour(paint::raw(252, 248, 235));
+        l.lit.cuboid(p3(0.0, off, cy - 0.38), Vec3::new(cw - 1.2, 0.04, cd - 1.4), yaw);
+        l.solid.colour(candy(218, 220, 224));
+        for sx in [-1.0f32, 1.0] {
+            for sz in [-1.0f32, 1.0] {
+                l.solid.cuboid(p3(sx * (cw * 0.36), off + sz * (cd * 0.32), (cy - 0.36) * 0.5), Vec3::new(0.28, cy - 0.36, 0.28), yaw);
+            }
+            l.solid.colour(candy(60, 62, 66));
+            l.solid.cuboid(p3(sx * (cw * 0.22), off, 0.75), Vec3::new(0.75, 1.5, 0.5), yaw);
+            l.solid.colour(rgb3(bg));
+            l.solid.cuboid(p3(sx * (cw * 0.22), off, 1.55), Vec3::new(0.8, 0.25, 0.55), yaw);
+            l.solid.colour(candy(218, 220, 224));
+        }
+    }
     if anchor {
         let (pw, pd) = (10.0f32.min(width * 0.5), 3.0f32);
         l.solid.paint(tone(&look::CONCRETE, 1.08), Surface::Concrete, 0.0);
         l.solid.cuboid(p3(0.0, pd * 0.5, (sign_y + 0.6) * 0.5), Vec3::new(pw, sign_y + 0.6, pd), yaw);
         l.solid.colour(rgb3(bg));
         l.solid.cuboid(p3(0.0, pd * 0.5, sign_y + 0.6), Vec3::new(pw + 0.1, 1.4, pd + 0.1), yaw);
+        if sec.is_some() {
+            l.solid.colour(accent);
+            l.solid.cuboid(p3(0.0, pd * 0.5, sign_y - 0.14), Vec3::new(pw + 0.16, 0.14, pd + 0.16), yaw);
+        }
         face(l, 0.0, pd + 0.16, sign_y + 0.6, pw * 0.92, 1.15);
         let wide = (width * 0.8).min(26.0);
         if wide > pw + 4.0 {
@@ -407,7 +456,7 @@ pub(crate) fn shop_unit(l: &mut Layers, slot: &sim::map::ShopSlot, look: ShopLoo
         l.solid.colour(frame);
         l.solid.cuboid(p3(0.0, 0.06, top_of_window * 0.5), Vec3::new(door_w + 0.12, top_of_window, 0.06), yaw);
     }
-    if cat.serves_food() {
+    if cat.serves_food() || st.is_some_and(|s| s.outdoor_seating) {
         let aw = w - 0.3;
         let (y0, y1, reach) = (top_of_window + 0.05, top_of_window - 0.55, 1.5);
         let canvas = rgb3(bg);
@@ -416,7 +465,7 @@ pub(crate) fn shop_unit(l: &mut Layers, slot: &sim::map::ShopSlot, look: ShopLoo
         let stripes = (aw / 0.45).round().max(2.0) as i32;
         for j in 0..stripes {
             let (f0, f1) = (j as f32 / stripes as f32, (j + 1) as f32 / stripes as f32);
-            let c = if j % 2 == 0 { canvas } else { candy(236, 232, 220) };
+            let c = if j % 2 == 0 { canvas } else { accent };
             l.solid.colour(c);
             let (q0, q1, q2, q3) = (a0.lerp(a1, f0), a0.lerp(a1, f1), b0.lerp(b1, f1), b0.lerp(b1, f0));
             l.solid.quad(q0, q1, q2, q3, Vec3::Y);
@@ -435,6 +484,38 @@ pub(crate) fn shop_unit(l: &mut Layers, slot: &sim::map::ShopSlot, look: ShopLoo
                 l.signs.push(sign_face(at(bx + sgn * 0.035, 0.55), n, y, 0.74, 0.54, &text, bg, fg, serif, caps));
             }
         }
+    }
+    if st.is_some_and(|s| s.outdoor_seating) && w >= 4.0 {
+        let count = ((w - 2.0) / 2.2).floor().clamp(1.0, 3.0) as i32;
+        for k in 0..count {
+            let dx = if count == 1 { 1.6 * door_side } else { -w * 0.35 + w * 0.7 * k as f32 / (count - 1) as f32 };
+            if dx.abs() < 1.1 {
+                continue;
+            }
+            l.solid.colour(candy(54, 52, 50));
+            l.solid.cuboid(p3(dx, 2.05, 0.38), Vec3::new(0.08, 0.76, 0.08), yaw);
+            l.solid.colour(candy(214, 198, 174));
+            l.solid.cuboid(p3(dx, 2.05, 0.78), Vec3::new(0.85, 0.06, 0.85), yaw);
+            l.solid.colour(candy(68, 62, 58));
+            for cs in [-0.62f32, 0.62] {
+                l.solid.cuboid(p3(dx + cs, 2.05, 0.24), Vec3::new(0.38, 0.48, 0.38), yaw);
+            }
+            l.solid.colour(candy(80, 78, 76));
+            l.solid.cuboid(p3(dx, 2.05, 1.55), Vec3::new(0.05, 1.5, 0.05), yaw);
+            l.solid.colour(rgb3(bg));
+            l.solid.cuboid(p3(dx, 2.05, 2.28), Vec3::new(1.5, 0.14, 1.5), yaw);
+        }
+    }
+    if st.is_some_and(|s| s.drive_through) {
+        let dx = door_side * (w * 0.5 - 1.2).max(1.4);
+        l.solid.colour(rgb3(bg));
+        l.solid.cuboid(p3(dx, 1.45, top_of_window + 0.18), Vec3::new(2.6, 0.22, 2.7), yaw);
+        l.solid.colour(accent);
+        l.solid.cuboid(p3(dx, 1.45, top_of_window + 0.05), Vec3::new(2.64, 0.08, 2.74), yaw);
+        l.solid.colour(candy(44, 46, 50));
+        l.solid.cuboid(p3(dx + door_side * 1.6, 2.2, 1.15), Vec3::new(0.18, 1.7, 1.3), yaw);
+        l.lit.colour(paint::raw(245, 240, 215));
+        l.lit.cuboid(p3(dx + door_side * 1.5, 2.2, 1.25), Vec3::new(0.04, 1.2, 1.05), yaw);
     }
 }
 

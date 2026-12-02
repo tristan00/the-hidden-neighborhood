@@ -162,8 +162,7 @@ pub fn road_tags(w: &mut Way, t: &Tags) {
         _ => None,
     };
     if let Some(width) = tag(t, "width").and_then(metres).filter(|v| v.is_finite() && *v > 0.0 && *v <= 100.0) {
-        w.width = width as f32;
-        w.width_measured = true;
+        w.set_width(crate::authority::SourceKind::Osm, width as f32);
     }
     w.surface = tag(t, "surface").and_then(surface);
     w.sidewalk_surface = ["both", "left", "right"].iter().find_map(|s| tag(t, &format!("sidewalk:{s}:surface"))).or_else(|| tag(t, "sidewalk:surface")).and_then(surface);

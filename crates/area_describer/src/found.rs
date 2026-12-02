@@ -1,3 +1,4 @@
+use crate::authority::SourceKind;
 use crate::build::{clip_line, clip_polygon_pub, metres, tag, v2, Projection};
 use crate::osm::{assemble_rings, Osm, Tags};
 use area::{Barrier, Crossing, CrossingMarkings, Entrance, Fixture, FixtureKind, Ground, GroundKind, Kerb, KerbKind, Tree, Vec2, Watercourse, WatercourseKind, Wire, WireKind};
@@ -5,6 +6,7 @@ use area::{Barrier, Crossing, CrossingMarkings, Entrance, Fixture, FixtureKind, 
 #[derive(Clone, Debug, Default)]
 pub struct Found {
     pub title: String,
+    pub source: SourceKind,
     pub ground: Vec<Ground>,
     pub barriers: Vec<Barrier>,
     pub trees: Vec<Tree>,
@@ -237,7 +239,7 @@ fn overhead(t: &Tags) -> Option<WireKind> {
 }
 
 pub fn osm(osm: &Osm, proj: &Projection) -> Found {
-    let mut out = Found::default();
+    let mut out = Found { source: SourceKind::Osm, ..Default::default() };
     let size = proj.size as f32;
     let inside = |p: &Vec2| p.x >= 0.0 && p.y >= 0.0 && p.x <= size && p.y <= size;
     for n in &osm.nodes {

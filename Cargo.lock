@@ -3738,6 +3738,8 @@ name = "mapgen"
 version = "0.1.0"
 dependencies = [
  "area",
+ "serde",
+ "serde_json",
  "sim",
 ]
 

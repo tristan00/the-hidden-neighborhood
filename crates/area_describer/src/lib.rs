@@ -2,6 +2,7 @@
 mod aerial;
 mod align;
 mod atp;
+pub mod authority;
 mod bavaria;
 mod bag3d;
 mod borders;
@@ -119,9 +120,60 @@ pub struct Sources<'a> {
     pub british_buildings: Option<&'a [overture::Footprint]>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    FetchData,
+    StreetsAndLots,
+    Buildings,
+    YardsAndGround,
+    Businesses,
+}
+
+impl Stage {
+    pub const ALL: [Stage; 5] = [
+        Stage::FetchData,
+        Stage::StreetsAndLots,
+        Stage::Buildings,
+        Stage::YardsAndGround,
+        Stage::Businesses,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Stage::FetchData => "Map data",
+            Stage::StreetsAndLots => "Consolidating streets and lots",
+            Stage::Buildings => "Consolidating buildings and roofs",
+            Stage::YardsAndGround => "Consolidating yards and surfaces",
+            Stage::Businesses => "Consolidating businesses and brands",
+        }
+    }
+}
+
+thread_local! {
+    static STAGE_SINK: std::cell::RefCell<Option<Box<dyn Fn(Stage)>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn listen_stage(sink: impl Fn(Stage) + 'static) {
+    STAGE_SINK.set(Some(Box::new(sink)));
+}
+
+pub fn clear_stage_listener() {
+    STAGE_SINK.set(None);
+}
+
+pub(crate) fn stage(s: Stage) {
+    STAGE_SINK.with_borrow(|f| {
+        if let Some(f) = f {
+            f(s);
+        }
+    });
+}
+
 pub fn describe(lat: f64, lon: f64, size: f64, cache_dir: &Path, report: &mut Report) -> Result<area::Area, Error> {
+    stage(Stage::FetchData);
     let g = gather::gather(lat, lon, size, cache_dir, report);
     let mut a = describe_from(lat, lon, size, &g.sources())?;
+    stage(Stage::Businesses);
     enrich(&mut a, cache_dir, &ENRICHMENTS, report);
     Ok(a)
 }
@@ -175,6 +227,7 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
     if !(lat.is_finite() && lon.is_finite() && (-85.0..=85.0).contains(&lat) && (-180.0..=180.0).contains(&lon)) {
         return Err(Error::BadPlace(format!("lat/lon out of range: {lat}, {lon}")));
     }
+    stage(Stage::StreetsAndLots);
     let mut osm = osm::parse(src.overpass).unwrap_or_else(|e| {
         eprintln!("area_describer: OSM: {e}; continuing with other sources");
         osm::Osm::default()
@@ -213,8 +266,14 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
         curbs::from_cover(&mut m, &|p| c.at(p.x as f64, p.y as f64) == cover::Kind::Paved);
     }
     real::drop_duplicate_buildings(&mut m);
-    if let Some(p) = src.places {
-        brands::apply(&mut m, p, &proj);
+    match src.places {
+        Some(p) => brands::apply(&mut m, p, &proj),
+        None => {
+            let p = brands::pois(&osm);
+            if !p.is_empty() {
+                brands::apply(&mut m, &p, &proj);
+            }
+        }
     }
     if let Some(p) = src.parcels {
         real::apply_lots(&mut m, p, &proj);
@@ -248,8 +307,21 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
     }
     let (n, planes) = planes::input(&m, registered.as_ref(), ndsm.as_ref());
     lot_net::fill_lots(&mut m, n, &planes);
-    let yard = yard.or_else(|| yard::classify_coarse(&m, registered.as_ref(), ndsm.as_ref()));
     let ground = registered.as_ref().and_then(|_| ground::classify(n, &planes));
+    curbs::sections(&mut m, src.layers);
+    match (&ground, src.fine, m.photo.fine_shift_m, photo) {
+        (Some(g), _, _, _) if registered.as_ref().is_some_and(|a| a.m_per_px() <= FINE_MPP) => cross::apply(&mut m, g),
+        (_, Some(f), Some(shift), _) => streets::measure(&mut m, f, shift),
+        (_, _, _, Some(a)) => {
+            let shift = m.photo.shift_m;
+            streets::measure(&mut m, a, shift);
+        }
+        _ => {}
+    }
+    streets::from_osm_sidewalks(&mut m);
+    priors::fill_streets(&mut m, lat, lon, gather::in_us(lat, lon));
+    stage(Stage::Buildings);
+    let roof_rgb = priors::sample_roof_rgb(registered.as_ref(), &m.buildings);
     let (classes, mut crowns) = match photo.or(sharp) {
         Some(a) => {
             let fine = sharp.or_else(|| photo.filter(|p| p.m_per_px() <= 0.35));
@@ -272,6 +344,12 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
         models::Country::Other
     };
     let grids = src.lidar.map(|c| real::apply_lidar(&mut m, c, &mut crowns, classes.as_ref(), country));
+    real::retype_common_outbuildings(&mut m);
+    if let Some(g) = &grids {
+        porches::measure_porches(&mut m, g);
+    }
+    stage(Stage::YardsAndGround);
+    let yard = yard.or_else(|| yard::classify_coarse(&m, registered.as_ref(), ndsm.as_ref()));
     if let Some(c) = src.canopy {
         let mapped: Vec<Vec2> = m.observed_trees.iter().map(|t| t.position).collect();
         let doubted: Vec<Vec2> = trees_of(&m).into_iter().filter(|p| !mapped.iter().any(|q| (q.x - p.x).hypot(q.y - p.y) < 0.1) && !c.holds_tree(*p)).collect();
@@ -279,22 +357,6 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
             m.props.retain(|p| p.kind != scene::PropKind::Tree || !doubted.contains(&p.pos));
         }
     }
-    real::retype_common_outbuildings(&mut m);
-    if let Some(g) = &grids {
-        porches::measure_porches(&mut m, g);
-    }
-    curbs::sections(&mut m, src.layers);
-    match (&ground, src.fine, m.photo.fine_shift_m, photo) {
-        (Some(g), _, _, _) if registered.as_ref().is_some_and(|a| a.m_per_px() <= FINE_MPP) => cross::apply(&mut m, g),
-        (_, Some(f), Some(shift), _) => streets::measure(&mut m, f, shift),
-        (_, _, _, Some(a)) => {
-            let shift = m.photo.shift_m;
-            streets::measure(&mut m, a, shift);
-        }
-        _ => {}
-    }
-    streets::from_osm_sidewalks(&mut m);
-    priors::fill_streets(&mut m, gather::in_us(lat, lon));
     let sides = sides::lot_sides(&m, grids.as_ref(), classes.as_ref());
     let elevation = grids.as_ref().map(|g| {
         if g.raster {
@@ -312,10 +374,9 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
     let terrain = src.lidar.and_then(terrain::observed);
     streams::lay(&mut m, terrain.as_ref());
     let trees_seen = src.lidar.is_some_and(terrain::trees_seen) || photo.or(sharp).is_some_and(|p| p.has_nir() && aerial::nodata_share(p) < 0.01);
-    let roof_rgb = priors::sample_roof_rgb(registered.as_ref(), &m.buildings);
     let objects_seen = yard.as_ref().is_some_and(yard::Yard::is_sharp);
     let mut yard = yard.map(|y| y.found(&m));
-    priors::enrich_aerial_surfaces(registered.as_ref(), &mut m.yard_objects, yard.as_mut());
+    priors::enrich_aerial_surfaces(registered.as_ref(), &mut m.yard_objects, yard.as_mut(), lat, lon, gather::in_us(lat, lon));
     Ok(Observed { scene: m, crowns, sides, photo: photo.or(sharp).is_some(), elevation, leaves, osm: details, yard, objects_seen, terrain, trees_seen, roof_rgb })
 }
 
@@ -510,5 +571,37 @@ mod tests {
         assert_eq!(seen, ["failed Loading", "failed Unavailable", "later Loading", "later Cached", "fetching Loading", "fetching Loaded"]);
         assert_eq!(a.fixtures.iter().map(|f| f.kind).collect::<Vec<_>>(), vec![area::FixtureKind::StopSign, area::FixtureKind::Crossing]);
         assert!(area::Area::from_json(&a.to_json()).is_ok());
+    }
+
+    #[test]
+    fn stage_listener_reports_consolidation_order() {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = seen.clone();
+        listen_stage(move |s| sink.borrow_mut().push(s));
+        let _ = describe_from(51.0, 0.0, 200.0, &sources(r#"{"elements":[]}"#)).unwrap();
+        clear_stage_listener();
+        assert_eq!(*seen.borrow(), vec![Stage::StreetsAndLots, Stage::Buildings, Stage::YardsAndGround]);
+    }
+
+    #[test]
+    fn business_osm_tags_and_palette_roundtrip() {
+        let text = r#"{"elements":[
+            {"type":"way","id":1,"tags":{"building":"commercial"},"geometry":[{"lat":51.0,"lon":0.0},{"lat":51.0001,"lon":0.0},{"lat":51.0001,"lon":0.0002},{"lat":51.0,"lon":0.0002},{"lat":51.0,"lon":0.0}]},
+            {"type":"node","id":2,"lat":51.00005,"lon":0.0001,"tags":{"amenity":"fast_food","name":"Mario's","cuisine":"pizza;pasta","drive_through":"yes","outdoor_seating":"yes","takeaway":"only"}}
+        ]}"#;
+        let mut a = describe_from(51.0, 0.0, 200.0, &sources(text)).unwrap();
+        assert_eq!(a.businesses.len(), 1);
+        let b = &mut a.businesses[0];
+        assert_eq!(b.cuisine.as_deref(), Some("pizza"));
+        assert!(b.drive_through && b.outdoor_seating && b.takeaway);
+        assert!(b.entrance.is_some());
+        let mut px = vec![[220, 30, 30, 255]; 40];
+        px.extend(vec![[250, 210, 20, 255]; 25]);
+        let (p, s) = brand_colour::palette(&px).unwrap();
+        b.brand_colour = Some(p);
+        b.secondary_colour = s;
+        assert!(b.secondary_colour.is_some());
+        let rt = area::Area::from_json(&a.to_json()).unwrap();
+        assert_eq!(rt.businesses[0], a.businesses[0]);
     }
 }

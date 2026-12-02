@@ -1,4 +1,5 @@
 
+use crate::authority::{rank, Attr, SourceKind};
 use crate::scene::{self, point_in_polygon, AreaKind, BuildingKind, FenceMaterial, PropKind, RoofShape, Scene, Vec2, WalkSides, WallKind, YardKind};
 use crate::{found::Found, reconcile, Observed};
 use area::geom::{centroid, dist_to_boundary, line_length, signed_area};
@@ -53,10 +54,15 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
     };
     let mut layers: Vec<Found> = layers.to_vec();
     layers.push(o.osm.clone());
-    let surveyed: Vec<Vec<Vec2>> = layers.iter().flat_map(|l| &l.features).map(|f| f.outline.clone()).collect();
     layers.extend(o.yard.clone());
-    if let Some(y) = o.yard.as_ref().and(layers.last_mut()) {
-        y.features.retain(|f| !surveyed.iter().any(|s| reconcile::overlap(&f.outline, s) > 0.4));
+    layers.sort_by(|a, b| rank(b.source, Attr::Geometry).cmp(&rank(a.source, Attr::Geometry)));
+    let surveyed: Vec<Vec<Vec2>> = layers.iter()
+        .filter(|l| !l.source.is_modelled())
+        .flat_map(|l| &l.features)
+        .map(|f| f.outline.clone())
+        .collect();
+    for l in layers.iter_mut().filter(|l| l.source.is_modelled()) {
+        l.features.retain(|f| !surveyed.iter().any(|s| reconcile::overlap(&f.outline, s) > 0.4));
     }
     let street_surface = |k: area::GroundKind| matches!(k, area::GroundKind::Carriageway | area::GroundKind::Footway | area::GroundKind::Cycleway | area::GroundKind::ParkingBay | area::GroundKind::SpeedHump | area::GroundKind::Platform);
     let public: Vec<&area::Ground> = layers.iter().filter(|l| l.street_surfaces).flat_map(|l| &l.ground).filter(|g| street_surface(g.kind)).collect();
@@ -65,7 +71,7 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
         public.iter().any(|g| point_in_polygon(c, &g.outline) && !g.holes.iter().any(|h| point_in_polygon(c, h)))
     };
     let mut buildings: Vec<area::Building> = Vec::new();
-    let mut registered: Vec<bool> = Vec::new();
+    let mut initial_src: Vec<SourceKind> = Vec::new();
     let mut roof_rgb: Vec<[f32; 3]> = Vec::new();
     for (i, b) in m.buildings.iter().enumerate() {
         if on_street(b) {
@@ -73,11 +79,22 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
         }
         let year = lot_of(centroid(&b.footprint)).map(|l| m.lots[l].year_built).filter(|&y| y > 0 && !b.kind_is_outbuilding());
         buildings.push(building(i, b, year));
-        registered.push(b.observed_storeys.is_some());
+        let src = if b.observed_storeys.is_some() {
+            SourceKind::Register
+        } else {
+            match b.source {
+                scene::Source::Parcels => SourceKind::Register,
+                scene::Source::Lidar => SourceKind::Sensor,
+                scene::Source::Osm | scene::Source::Places => SourceKind::Osm,
+                scene::Source::Aerial => SourceKind::FineModel,
+                scene::Source::Estimated => SourceKind::Prior,
+            }
+        };
+        initial_src.push(src);
         roof_rgb.push(o.roof_rgb.get(i).copied().unwrap_or([f32::NAN; 3]));
     }
-    reconcile::buildings(&mut buildings, &registered, &layers);
-    crate::priors::fill_buildings(&mut buildings, m, &roof_rgb, out.place.country.as_deref() == Some("US"));
+    reconcile::buildings(&mut buildings, &initial_src, &layers);
+    crate::priors::fill_buildings(&mut buildings, m, &roof_rgb, lat, lon, out.place.country.as_deref() == Some("US"));
     reconcile::streets(&mut out.streets, &layers);
     for b in buildings {
         match lot_of(centroid(&b.footprint)) {
@@ -197,6 +214,12 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
             category: s.category,
             hours: s.hours_known.then(|| s.hours.days.map(|(a, b)| [a, b])),
             brand_colour: None,
+            secondary_colour: None,
+            cuisine: s.cuisine.clone(),
+            entrance: s.entrance,
+            drive_through: s.drive_through,
+            outdoor_seating: s.outdoor_seating,
+            takeaway: s.takeaway,
         });
     }
     out.properties = props;
@@ -337,15 +360,20 @@ fn streets(m: &Scene) -> Vec<area::Street> {
                 k => k,
             };
             let road = matches!(kind, area::StreetKind::Road | area::StreetKind::Service | area::StreetKind::Alley);
+            let (verge_m, sidewalk_m, walk_sides, sidewalk_modelled) = if road {
+                w.export_sidewalk()
+            } else {
+                (None, None, w.walk_sides, false)
+            };
             out.push(area::Street {
                 kind,
                 line: w.points.clone(),
-                width_m: (w.width_measured || w.width_modelled).then_some(w.width),
-                width_modelled: w.width_modelled,
-                sidewalk_modelled: w.walk_modelled,
-                verge_m: (road && w.walk_measured).then_some(w.verge_m),
-                sidewalk_m: (road && w.walk_measured).then_some(w.walk_m),
-                sidewalk_sides: match w.walk_sides {
+                width_m: w.width_claim.value,
+                width_modelled: w.width_claim.is_modelled(),
+                sidewalk_modelled,
+                verge_m,
+                sidewalk_m,
+                sidewalk_sides: match walk_sides {
                     WalkSides::Both => area::Sides::Both,
                     WalkSides::Left => area::Sides::Left,
                     WalkSides::Right => area::Sides::Right,

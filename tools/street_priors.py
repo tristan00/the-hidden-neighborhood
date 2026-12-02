@@ -5,6 +5,8 @@ from collections import Counter
 from pathlib import Path
 
 import numpy as np
+import pyarrow.parquet as pq
+from shapely import wkb
 from shapely.geometry import LineString, Point, Polygon
 from shapely.strtree import STRtree
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
@@ -14,13 +16,16 @@ sys.path.insert(0, str(ROOT / "tools" / "lots"))
 from common import areas
 
 MODELS = ROOT / "crates" / "area_describer" / "models"
+EXP_DIR = Path(r"D:\urban_life_data\expanded")
 
 FEATS = [
     "cls", "default_w", "lanes", "oneway", "speed", "lit", "unpaved", "road_len",
     "junc_deg", "has_sep_foot",
     "bld_left_med", "bld_right_med", "bld_corridor", "bld_near_15m", "bld_density",
-    "is_us",
+    "lat", "lon", "abs_lat", "is_us", "is_eu",
 ]
+
+EU_CC = {"GB", "IE", "FR", "DE", "NL", "BE", "LU", "CH", "AT", "IT", "ES", "PT", "PL", "SE", "FI", "NO", "DK", "CZ", "EE"}
 
 HW_CLS = {
     "motorway": (0, 14.0), "motorway_link": (0, 10.0), "trunk": (0, 14.0), "trunk_link": (0, 10.0),
@@ -38,9 +43,14 @@ def export(m, feats, path, classes=None):
         for pr in it:
             n = pr.nodes
             leaf = n["is_leaf"].astype(bool)
-            per.append({"f": np.where(leaf, -1, n["feature_idx"]).astype(int).tolist(), "t": [float(np.clip(v, -1e30, 1e30)) if not np.isnan(v) else 0.0 for v in n["num_threshold"]],
-                        "m": n["missing_go_to_left"].astype(int).tolist(), "l": n["left"].astype(int).tolist(), "r": n["right"].astype(int).tolist(),
-                        "v": [float(v) for v in n["value"]]})
+            per.append({
+                "f": np.where(leaf, -1, n["feature_idx"]).astype(int).tolist(),
+                "t": [float(np.clip(v, -1e30, 1e30)) if not np.isnan(v) else 0.0 for v in n["num_threshold"]],
+                "m": n["missing_go_to_left"].astype(int).tolist(),
+                "l": n["left"].astype(int).tolist(),
+                "r": n["right"].astype(int).tolist(),
+                "v": [float(v) for v in n["value"]],
+            })
         trees.append(per)
     base = np.asarray(m._baseline_prediction, float).ravel().tolist()
     doc = {"features": feats, "classes": [str(c) for c in classes] if classes is not None else [], "baseline": base, "trees": trees}
@@ -156,17 +166,13 @@ def load_area(a):
     ftree = STRtree(foots) if foots else None
     btree = STRtree(blds) if blds else None
     is_us = 1.0 if a.id.startswith("us_") or a.id.endswith("_us") else 0.0
+    is_eu = 1.0 - is_us
     rows = []
     for idx, (line, tags, (cls_id, def_w)) in enumerate(roads):
         coords = list(line.coords)
         length = line.length
         p0, p1 = Point(coords[0]), Point(coords[-1])
-        deg = 0
-        for j in rtree.query(line.buffer(5.0)):
-            if j != idx:
-                oj = roads[j][0]
-                if p0.distance(oj) < 5.0 or p1.distance(oj) < 5.0:
-                    deg += 1
+        deg = sum(1 for j in rtree.query(line.buffer(5.0)) if j != idx and (p0.distance(roads[j][0]) < 5.0 or p1.distance(roads[j][0]) < 5.0))
         sep_foot = 0.0
         if ftree is not None:
             for j in ftree.query(line.buffer(10.0)):
@@ -223,8 +229,6 @@ def load_area(a):
         tw = float(np.median([p[0] for p in left_t]) + np.median([p[0] for p in right_t]))
         has_l = sum(p[2] > 0 for p in left_t) * 2 >= len(left_t)
         has_r = sum(p[2] > 0 for p in right_t) * 2 >= len(right_t)
-        walks = [p[2] for p in (left_t if has_l else []) + (right_t if has_r else []) if p[2] > 0]
-        twalk = float(np.median(walks)) if walks else 0.0
         lanes = parse_float(tags.get("lanes"))
         if np.isfinite(lanes) and not (1 <= lanes <= 12):
             lanes = np.nan
@@ -244,12 +248,113 @@ def load_area(a):
         bn15 = (near15_hits / near15_tot) if near15_tot else 0.0
         rows.append({
             "split": a.split, "site": a.id, "default_w": def_w,
-            "width": tw, "has_walk": int(has_l or has_r), "walk_m": twalk,
+            "width": tw, "has_walk": int(has_l or has_r),
             "X": np.array([
                 float(cls_id), float(def_w), lanes, oneway, spd, lit, unp, float(length),
-                float(deg), sep_foot, blm, brm, bcor, bn15, bld_dens, is_us,
+                float(deg), sep_foot, blm, brm, bcor, bn15, bld_dens,
+                float(a.lat), float(a.lon), abs(float(a.lat)), is_us, is_eu,
             ], float),
         })
+    return rows
+
+
+def load_overture_roads():
+    rdir = EXP_DIR / "overture_r"
+    bdir = EXP_DIR / "overture_b"
+    if not rdir.exists():
+        return []
+    rows = []
+    for pf in sorted(rdir.glob("*.parquet")):
+        tr = pq.read_table(pf)
+        if tr.num_rows == 0:
+            continue
+        cid = pf.stem
+        cc = tr["cc"][0].as_py()
+        split = tr["split"][0].as_py()
+        lat0 = float(tr["lat"][0].as_py())
+        lon0 = float(tr["lon"][0].as_py())
+        is_us = 1.0 if cc == "US" else 0.0
+        is_eu = 1.0 if cc in EU_CC else 0.0
+        ky = 111320.0
+        kx = ky * math.cos(math.radians(lat0))
+        roads, foots, sw_segs = [], [], []
+        for cls, sub, wm, surf, spv, spu, flg, gw in zip(
+            tr["class"].to_pylist(), tr["subclass"].to_pylist(), tr["width_m"].to_pylist(),
+            tr["surface"].to_pylist(), tr["speed_v"].to_pylist(), tr["speed_u"].to_pylist(),
+            tr["flags_s"].to_pylist(), tr["geom_wkb"].to_pylist(),
+        ):
+            try:
+                g = wkb.loads(gw)
+                if g.geom_type != "LineString":
+                    continue
+                ln = LineString([((x - lon0) * kx, (y - lat0) * ky) for x, y in g.coords])
+            except Exception:
+                continue
+            if cls in HW_CLS and ln.length >= 20.0:
+                roads.append((ln, HW_CLS[cls], wm, surf, spv, spu, flg))
+            elif cls in ("footway", "path", "cycleway", "pedestrian") and ln.length >= 10.0:
+                foots.append(ln)
+                if sub == "sidewalk":
+                    sw_segs.append(ln)
+        if not roads:
+            continue
+        blds = []
+        bf = bdir / pf.name
+        if bf.exists():
+            tb = pq.read_table(bf, columns=["geom_wkb"])
+            for gw in tb["geom_wkb"].to_pylist()[:8000]:
+                try:
+                    g = wkb.loads(gw)
+                    if g.geom_type == "MultiPolygon":
+                        g = max(g.geoms, key=lambda q: q.area)
+                    if g.geom_type == "Polygon":
+                        p = Polygon([((x - lon0) * kx, (y - lat0) * ky) for x, y in g.exterior.coords])
+                        if p.is_valid and p.area >= 20.0:
+                            blds.append(p)
+                except Exception:
+                    pass
+        city_has_sw_map = len(sw_segs) >= 120
+        rtree = STRtree([r[0] for r in roads])
+        ftree = STRtree(foots) if foots else None
+        swtree = STRtree(sw_segs) if sw_segs else None
+        btree = STRtree(blds) if blds else None
+        for i, (ln, (cls_id, def_w), wm, surf, spv, spu, flg) in enumerate(roads):
+            w_ok = wm is not None and 2.5 <= float(wm) <= 35.0
+            has_sw = -1
+            if city_has_sw_map and swtree is not None:
+                near_sw = any(ln.distance(sw_segs[j]) <= 12.0 and sw_segs[j].length >= 12.0 for j in swtree.query(ln.buffer(12.0)))
+                has_sw = 1 if near_sw else 0
+            if not w_ok and has_sw < 0:
+                continue
+            coords = list(ln.coords)
+            p0, p1 = Point(coords[0]), Point(coords[-1])
+            deg = sum(1 for j in rtree.query(ln.buffer(5.0)) if j != i and (p0.distance(roads[j][0]) < 5.0 or p1.distance(roads[j][0]) < 5.0))
+            sep_foot = 0.0
+            if ftree is not None:
+                for j in ftree.query(ln.buffer(10.0)):
+                    if ln.distance(foots[j]) <= 10.0 and foots[j].length >= 12.0:
+                        sep_foot = 1.0
+                        break
+            near_blds = [blds[j] for j in btree.query(ln.buffer(45.0))] if btree is not None else []
+            bld_cnt40 = sum(1 for b in near_blds if ln.distance(b) <= 40.0)
+            bld_dens = bld_cnt40 / max(ln.length / 100.0, 0.5)
+            spd = np.nan
+            if spv is not None:
+                v = float(spv) * (1.60934 if spu == "mph" else 1.0)
+                if 5.0 <= v <= 140.0:
+                    spd = v
+            unp = 1.0 if surf in ("unpaved", "gravel", "dirt", "ground", "grass", "sand") else 0.0
+            oneway = 1.0 if (flg and "is_oneway" in flg) else np.nan
+            rows.append({
+                "split": split, "site": cid + "_ov", "default_w": def_w,
+                "width": float(wm) if w_ok else np.nan,
+                "has_walk": has_sw,
+                "X": np.array([
+                    float(cls_id), float(def_w), np.nan, oneway, spd, np.nan, unp, float(ln.length),
+                    float(deg), sep_foot, np.nan, np.nan, np.nan, np.nan, bld_dens,
+                    lat0, lon0, abs(lat0), is_us, is_eu,
+                ], float),
+            })
     return rows
 
 
@@ -257,62 +362,75 @@ def active_cols(X):
     return [j for j in range(X.shape[1]) if len(np.unique(X[np.isfinite(X[:, j]), j])) >= 2]
 
 
+def cap_site(rows, limit=1200):
+    rng = np.random.default_rng(3)
+    by = {}
+    for r in rows:
+        by.setdefault(r["site"], []).append(r)
+    out = []
+    for _, lst in sorted(by.items()):
+        if len(lst) > limit:
+            idx = rng.choice(len(lst), limit, replace=False)
+            out.extend(lst[i] for i in idx)
+        else:
+            out.extend(lst)
+    return out
+
+
 def run_width(rows, out_name):
-    tr = [r for r in rows if r["split"] in ("train", "val")]
-    te = [r for r in rows if r["split"] == "test"]
+    tr = cap_site([r for r in rows if r["split"] in ("train", "val") and np.isfinite(r["width"])])
+    te = [r for r in rows if r["split"] == "test" and np.isfinite(r["width"])]
     Xtr = np.stack([r["X"] for r in tr])
     cols = active_cols(Xtr)
     ytr = np.array([r["width"] for r in tr], float)
-    m = HistGradientBoostingRegressor(max_iter=150, learning_rate=0.05, max_leaf_nodes=23, l2_regularization=1.5, random_state=0).fit(Xtr[:, cols], ytr)
-    print(f"\n=== street width_m (train={len(tr)}, test={len(te)}) ===", flush=True)
+    m = HistGradientBoostingRegressor(max_iter=200, learning_rate=0.05, max_leaf_nodes=31, l2_regularization=2.0, random_state=0).fit(Xtr[:, cols], ytr)
     by = {}
     for r in te:
         by.setdefault(r["site"], []).append(r)
     ms, ds = [], []
+    print(f"\n=== street width_m (train={len(tr)} sites={len(set(r['site'] for r in tr))}, test={len(te)} sites={len(by)}) ===", flush=True)
     for s, lst in sorted(by.items()):
+        if len(lst) < 10:
+            continue
         X = np.stack([r["X"] for r in lst])
         y = np.array([r["width"] for r in lst], float)
         d = np.array([r["default_w"] for r in lst], float)
         p = m.predict(X[:, cols])
-        mae_m = float(np.mean(np.abs(p - y)))
-        mae_d = float(np.mean(np.abs(d - y)))
-        ms.append(mae_m)
-        ds.append(mae_d)
-        print(f"    {s:16s} n={len(y):4d}  MAE={mae_m:5.2f} m  vs OSM-default={mae_d:5.2f} m", flush=True)
-    print(f"  mean MAE={np.mean(ms):.2f} m vs OSM-default={np.mean(ds):.2f} m", flush=True)
+        ms.append(float(np.mean(np.abs(p - y))))
+        ds.append(float(np.mean(np.abs(d - y))))
+    print(f"  out-of-city mean MAE={np.mean(ms):.2f} m vs OSM-default={np.mean(ds):.2f} m", flush=True)
     if out_name:
         doc = export(m, [FEATS[j] for j in cols], MODELS / out_name)
         chk = np.abs(eval_doc(doc, Xtr[:200, cols])[:, 0] - m.predict(Xtr[:200, cols])).max()
-        print(f"  exported {out_name}: {len(doc['trees'])} trees, max|diff|={chk:.2e}", flush=True)
+        print(f"  exported {out_name}: {len(doc['trees'])} trees, {len(cols)} feats, max|diff|={chk:.2e}", flush=True)
 
 
 def run_sidewalk(rows, out_name):
-    tr = [r for r in rows if r["split"] in ("train", "val")]
-    te = [r for r in rows if r["split"] == "test"]
+    tr = cap_site([r for r in rows if r["split"] in ("train", "val") and r["has_walk"] in (0, 1)])
+    te = [r for r in rows if r["split"] == "test" and r["has_walk"] in (0, 1)]
     Xtr = np.stack([r["X"] for r in tr])
     cols = active_cols(Xtr)
     ytr = np.array(["yes" if r["has_walk"] else "no" for r in tr])
-    m = HistGradientBoostingClassifier(max_iter=150, learning_rate=0.05, max_leaf_nodes=23, l2_regularization=1.5, random_state=0).fit(Xtr[:, cols], ytr)
+    m = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.05, max_leaf_nodes=31, l2_regularization=2.0, random_state=0).fit(Xtr[:, cols], ytr)
     common = Counter(ytr).most_common(1)[0][0]
-    print(f"\n=== street has_sidewalk (train={len(tr)}, test={len(te)}) ===", flush=True)
     by = {}
     for r in te:
         by.setdefault(r["site"], []).append(r)
     ms, bs = [], []
+    print(f"\n=== street has_sidewalk (train={len(tr)} sites={len(set(r['site'] for r in tr))}, test={len(te)} sites={len(by)}) ===", flush=True)
     for s, lst in sorted(by.items()):
+        if len(lst) < 10:
+            continue
         X = np.stack([r["X"] for r in lst])
         y = np.array(["yes" if r["has_walk"] else "no" for r in lst])
         p = m.predict(X[:, cols])
-        acc = float(np.mean(p == y))
-        bacc = float(np.mean(y == common))
-        ms.append(acc)
-        bs.append(bacc)
-        print(f"    {s:16s} n={len(y):4d}  acc={acc:5.1%}  vs global-{common}={bacc:5.1%}", flush=True)
-    print(f"  mean acc={np.mean(ms):.1%} vs global={np.mean(bs):.1%}", flush=True)
+        ms.append(float(np.mean(p == y)))
+        bs.append(float(np.mean(y == common)))
+    print(f"  out-of-city mean acc={np.mean(ms):.1%} vs global-{common}={np.mean(bs):.1%}", flush=True)
     if out_name:
         doc = export(m, [FEATS[j] for j in cols], MODELS / out_name, m.classes_)
         chk = np.abs(eval_doc(doc, Xtr[:200, cols]) - m._raw_predict(Xtr[:200, cols])).max()
-        print(f"  exported {out_name}: {len(doc['trees'])} trees, max|diff|={chk:.2e}", flush=True)
+        print(f"  exported {out_name}: {len(doc['trees'])} trees, {len(cols)} feats, max|diff|={chk:.2e}", flush=True)
 
 
 def main():
@@ -323,7 +441,9 @@ def main():
             rs = load_area(a)
             if rs:
                 rows.extend(rs)
-    print(f"total roads: {len(rows)}", flush=True)
+    ov_rows = load_overture_roads()
+    print(f"loaded roads: g.npz={len(rows)}, overture={len(ov_rows)}", flush=True)
+    rows.extend(ov_rows)
     run_width(rows, "street_width.json" if do_export else None)
     run_sidewalk(rows, "street_sidewalk.json" if do_export else None)
 

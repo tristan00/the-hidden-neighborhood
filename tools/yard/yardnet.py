@@ -225,6 +225,23 @@ class Data:
                     nir=float(z["nir"]),
                     known=torch.tensor([float(c in kn and c in ACTIVE_MARKS) for c in MARKS]),
                 ))
+            bgt_root = Path(r"D:\urban_life_data\expanded\bgt_yard")
+            if bgt_root.exists():
+                for d in sorted(bgt_root.iterdir()):
+                    pf, mf = d / "yard_pack_sharp.npy", d / "yard_pack_sharp_meta.npz"
+                    if not (pf.exists() and mf.exists()):
+                        continue
+                    z = np.load(mf)
+                    if str(z.get("split", "")) != "train":
+                        continue
+                    x = np.load(pf, mmap_mode="r")
+                    kn = set(z["known"].tolist())
+                    self.items.append(dict(
+                        id=d.name, group="bgt_eu", x=x, fg=z["fg"],
+                        values=torch.from_numpy(z["values"]).to(dev),
+                        nir=float(z["nir"]),
+                        known=torch.tensor([float(c in kn and c in ACTIVE_MARKS) for c in MARKS]),
+                    ))
         groups = {}
         for it in self.items:
             groups.setdefault(it["group"], []).append(it)

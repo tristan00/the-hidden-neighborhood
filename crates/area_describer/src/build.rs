@@ -841,7 +841,9 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
             (Some(n), Some(h)) => street_walk.get(&(n.to_string(), h.to_string())).cloned().flatten(),
             _ => None,
         };
-        let sides = match (tag(t, "sidewalk").or(street_tag.as_deref()), side("sidewalk:left").or(side("sidewalk:both")), side("sidewalk:right").or(side("sidewalk:both"))) {
+        let sw_raw = tag(t, "sidewalk").or(street_tag.as_deref());
+        let sw_separate = sw_raw == Some("separate") || tag(t, "sidewalk:both") == Some("separate") || (tag(t, "sidewalk:left") == Some("separate") && tag(t, "sidewalk:right") == Some("separate"));
+        let sides = match (sw_raw, side("sidewalk:left").or(side("sidewalk:both")), side("sidewalk:right").or(side("sidewalk:both"))) {
             (Some("no" | "none" | "separate"), _, _) => Some((false, false)),
             (Some("left"), _, _) => Some((true, false)),
             (Some("right"), _, _) => Some((false, true)),
@@ -863,12 +865,21 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
             if matches!(lin, Linear::Alley(_)) {
                 way.walk_m = 0.0;
             }
-            way.walk_tagged = sides.is_some();
             match sides {
-                Some((false, false)) => way.walk_m = 0.0,
-                Some((true, false)) => way.walk_sides = crate::scene::WalkSides::Left,
-                Some((false, true)) => way.walk_sides = crate::scene::WalkSides::Right,
-                Some(_) => {}
+                Some((false, false)) if sw_separate => {
+                    way.set_sidewalk(crate::authority::SourceKind::Osm, crate::authority::SidewalkClaim::SeparatePaths);
+                }
+                Some((false, false)) => {
+                    way.set_sidewalk(crate::authority::SourceKind::Osm, crate::authority::SidewalkClaim::Absent);
+                }
+                Some((l, r)) => {
+                    let s = match (l, r) {
+                        (true, false) => crate::scene::WalkSides::Left,
+                        (false, true) => crate::scene::WalkSides::Right,
+                        _ => crate::scene::WalkSides::Both,
+                    };
+                    way.set_sidewalk(crate::authority::SourceKind::Osm, crate::authority::SidewalkClaim::Present { walk_m: None, verge_m: None, sides: s });
+                }
                 None if service || unpaved => way.walk_m = 0.0,
                 None => {}
             }

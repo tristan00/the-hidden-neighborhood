@@ -144,6 +144,12 @@ pub fn import(a: &Area, walled: bool) -> Imported {
             hours_known: s.hours.is_some(),
             source: Source::Places,
             brand_colour: s.brand_colour,
+            secondary_colour: s.secondary_colour,
+            cuisine: s.cuisine.clone(),
+            entrance: s.entrance.map(v),
+            drive_through: s.drive_through,
+            outdoor_seating: s.outdoor_seating,
+            takeaway: s.takeaway,
         });
     }
     m.stores.sort_by(|x, y| x.building.cmp(&y.building).then(x.name.cmp(&y.name)));
