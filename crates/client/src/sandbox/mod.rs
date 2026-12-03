@@ -4,8 +4,6 @@ mod hud;
 mod town;
 
 use std::process::ExitCode;
-use std::sync::mpsc::Receiver;
-use std::sync::Mutex;
 
 use bevy::app::AppExit;
 use bevy::prelude::*;
@@ -41,7 +39,6 @@ pub struct BuiltWorld {
     pub driver: Option<Driver>,
     pub dev: Option<crate::devlevel::DevWorld>,
     pub fog: Option<crate::minimap::Fog>,
-    pub api: Option<(u16, Mutex<Receiver<mechanics::api::Request>>)>,
 }
 
 #[derive(Resource, Default)]
@@ -150,7 +147,7 @@ pub(crate) fn build_world(pipe: &place::Pipeline, mut settings: Settings, on_pre
     }
     (settings.menu, settings.game, settings.sandbox) = (false, false, true);
     let prepared = prepare_map(&mut map, &settings);
-    Ok(BuiltWorld { settings, map, prepared, town, course, driver: None, dev: None, fog: None, api: None })
+    Ok(BuiltWorld { settings, map, prepared, town, course, driver: None, dev: None, fog: None })
 }
 
 pub fn run(settings: Settings) -> ExitCode {
@@ -203,8 +200,9 @@ fn make_view(s: &Settings) -> SandboxView {
         eye: s.cam_eye.unwrap_or(follow_eye(size)),
         mode: s.cam,
         ground_mode: if s.cam == CamMode::Free { CamMode::Third } else { s.cam },
-        look_pitch: -0.08,
+        look_pitch: 0.0,
         debug: s.debug,
+        jolt: 0.0,
     }
 }
 
@@ -235,7 +233,6 @@ fn enter_world(world: &mut World) {
     if let Some(c) = b.course { world.insert_resource(SandboxCourse(c)); }
     if let Some(d) = b.dev { world.insert_resource(d); }
     if let Some(f) = b.fog { world.insert_resource(f); }
-    if let Some((port, rx)) = b.api { println!("game: api listening on 127.0.0.1:{port}"); world.insert_resource(crate::play::ApiPort(rx)); }
 }
 
 fn exit_world(world: &mut World) {
@@ -264,7 +261,6 @@ fn exit_world(world: &mut World) {
     world.remove_resource::<crate::devlevel::DevWorld>();
     world.remove_resource::<ScriptRun>();
     world.remove_resource::<ProbeRun>();
-    world.remove_resource::<crate::play::ApiPort>();
     world.remove_resource::<crate::scene::Ahead>();
     world.remove_resource::<crate::scene::SceneMats>();
     world.remove_resource::<crate::scene::Lamps>();

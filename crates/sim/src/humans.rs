@@ -17,7 +17,7 @@ pub mod senses;
 
 pub use grid::{WalkGrid, CELL_M};
 pub use plan::*;
-pub use run::{step_humans, ChaseEnd, PeopleEvent, Reaction, BARK_NOISE_M, CATCH_M, CHATTER_NOISE_M, EAT_NOISE_M, KNOCK_NOISE_M, NOTICE, REACH_M, REACH_Z_M, SEED_S, SPOT};
+pub use run::{step_humans, ChaseEnd, PeopleEvent, Reaction, StrikeStage, BARK_NOISE_M, CATCH_M, CHATTER_NOISE_M, EAT_NOISE_M, KNOCK_NOISE_M, NOTICE, REACH_M, REACH_Z_M, SEED_S, SPOT};
 pub use senses::{Motion, Sighting};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -118,7 +118,7 @@ pub struct Life {
     pub(crate) act_t: f32,
     pub(crate) lap: u32,
     pub reaction: Reaction,
-    pub(crate) anchor: Vec2,
+    pub anchor: Vec2,
     pub speed: f32,
     pub(crate) rise_left: f32,
     pub(crate) vigilant_until: u64,
@@ -202,6 +202,25 @@ impl Human {
 
 pub use plan::PetKind;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DefenseKind {
+    #[default]
+    None,
+    Curled,
+    PlayingDead,
+    Spraying,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DroppedFood {
+    pub pos: Vec2,
+    pub z: f32,
+    pub kg: f32,
+    pub dropped_at: u64,
+    pub inside: Option<u32>,
+    pub claimed_by: Option<EntityId>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pet {
     pub id: EntityId,
@@ -211,11 +230,20 @@ pub struct Pet {
     pub presence: Presence,
     pub mind: Mind,
     pub life: Life,
+    pub nerve: f32,
+    pub trust: f32,
+    pub stun_until: u64,
+    pub last_threat: u64,
+    pub last_hostile: u64,
 }
 
 impl Pet {
     pub fn tell(&self) -> Tell {
         self.life.tell
+    }
+
+    pub fn friendly(&self) -> bool {
+        self.trust >= 0.4
     }
 }
 
@@ -323,6 +351,8 @@ pub struct HumansState {
     pub events: Vec<(u64, PeopleEvent)>,
     pub knacks: BTreeMap<EntityId, std::collections::BTreeSet<Knack>>,
     pub lit: Vec<(Vec2, u64)>,
+    pub dropped_food: Vec<DroppedFood>,
+    pub player_defense: DefenseKind,
     pub route_replans: u32,
     pub(crate) plan_tick: u64,
 }
@@ -351,16 +381,16 @@ pub fn pet_traits(p: &Pet0) -> Traits {
     let cat = p.kind == PetKind::Cat;
     Traits {
         length_cm: p.length_m * 100.0,
-        mass_kg: if cat { 4.5 } else { 20.0 * (p.length_m / 0.8).powi(3) },
+        mass_kg: if cat { (4.5 * (p.length_m / 0.48).powi(3)).clamp(2.5, 7.5) } else { (20.0 * (p.length_m / 0.8).powi(3)).clamp(4.0, 42.0) },
         girth_mult: 1.0,
         lean: 1.0,
         vigor: 1.0,
-        squeeze_cm: if cat { 10.0 } else { 25.0 * p.length_m / 0.8 },
-        take_off_ms: if cat { 4.5 } else { 3.5 },
+        squeeze_cm: if cat { (9.5 * p.length_m / 0.48).clamp(8.0, 11.5) } else { (24.0 * p.length_m / 0.8).clamp(11.0, 32.0) },
+        take_off_ms: if cat { 4.8 } else if p.length_m < 0.6 { 3.2 } else { 3.8 },
         run_up_ms: 1.0,
         walk_ms: p.walk_mps,
         run_ms: p.run_mps,
-        abilities: if cat { vec![Ability::Climb, Ability::Squeeze] } else { vec![Ability::Squeeze] },
+        abilities: if cat { vec![Ability::Climb, Ability::Squeeze] } else { vec![Ability::Squeeze, Ability::Swim] },
     }
 }
 
@@ -455,7 +485,12 @@ impl HumansState {
         for (i, p) in plan.pets.iter().enumerate() {
             let who = Individual { name: p.name.clone(), species: p.kind.name().into(), age: AgeStage::Adult, bcs: 5, seed: 1000 + i as u64, size: Some(1.0) };
             let (id, presence, life) = spawn(who, pet_traits(p), p.start_pos, p.start_facing, Posture::Standing, p.start_inside, p.start_act);
-            st.pets.push(Pet { id, pet: i as u32, household: p.household as usize, kind: p.kind, presence, mind: Mind::default(), life });
+            let nerve = if p.kind == PetKind::Cat {
+                (0.48 + 0.30 * p.tendencies.territorial).clamp(0.40, 0.82)
+            } else {
+                (0.68 + 0.25 * p.tendencies.territorial).clamp(0.60, 0.95)
+            };
+            st.pets.push(Pet { id, pet: i as u32, household: p.household as usize, kind: p.kind, presence, mind: Mind::default(), life, nerve, trust: 0.0, stun_until: 0, last_threat: 0, last_hostile: 0 });
         }
         let plan = &st.plan;
         let mut grid = plan.grid.clone();
@@ -588,6 +623,45 @@ impl HumansState {
         let pos = shared.bodies.get(&p.id).map_or(Vec2::ZERO, |b| b.pos);
         (pos, z, p.life.facing.rot(p.life.head_deg.to_radians()))
     }
+
+    pub fn drop_food(&mut self, map: &MapData, pos: Vec2, z: f32, kg: f32, tick: u64) {
+        if self.dropped_food.len() >= 24 {
+            self.dropped_food.remove(0);
+        }
+        let inside = map.buildings.iter().position(|b| crate::map::point_in_polygon(pos, &b.footprint)).map(|i| i as u32);
+        self.dropped_food.push(DroppedFood { pos, z, kg, dropped_at: tick, inside, claimed_by: None });
+    }
+
+    pub fn take_dropped_food(&mut self, pos: Vec2, z: f32, reach: f32) -> Option<f32> {
+        let idx = self
+            .dropped_food
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| dist(f.pos, pos) <= reach && (f.z - z).abs() <= 0.85)
+            .min_by(|(_, a), (_, b)| dist(a.pos, pos).total_cmp(&dist(b.pos, pos)))
+            .map(|(i, _)| i)?;
+        Some(self.dropped_food.remove(idx).kg)
+    }
+
+    pub fn player_swipe(&mut self, shared: &mut Shared, map: &MapData, dir: Vec2, power: f32) -> Option<(EntityId, bool, bool)> {
+        run::player_swipe(self, shared, map, dir, power)
+    }
+
+    pub fn player_threaten(&mut self, shared: &mut Shared, map: &MapData, intimidate: f32) -> Vec<(EntityId, bool)> {
+        run::player_threaten(self, shared, map, intimidate)
+    }
+
+    pub fn player_spray(&mut self, shared: &mut Shared, map: &MapData) -> Vec<EntityId> {
+        run::player_spray(self, shared, map)
+    }
+
+    pub fn player_greet(&mut self, shared: &mut Shared, map: &MapData) -> Option<EntityId> {
+        run::player_greet(self, shared, map)
+    }
+
+    pub fn clear_between(&self, map: &MapData, a: Vec2, az: f32, b: Vec2, bz: f32, max_dz: f32) -> bool {
+        run::clear_between(map, a, az, b, bz, max_dz)
+    }
 }
 
 fn hash_reflexes(h: &mut Hasher, r: &Reflexes) {
@@ -648,12 +722,39 @@ impl StateHash for HumansState {
             h.write_f32(l.head_deg);
             h.write_usize(l.route.len());
             for &p in l.route_goal.iter().chain(&l.route) { h.write_vec2(p); }
-            h.write_u8(match l.reaction { Reaction::Routine => 0, Reaction::Look { .. } => 1, Reaction::Investigate { .. } => 2, Reaction::Chase { .. } => 3, Reaction::Shoo { .. } => 4, Reaction::Return { .. } => 5 });
+            h.write_u8(match l.reaction {
+                Reaction::Routine => 0,
+                Reaction::Look { .. } => 1,
+                Reaction::Investigate { .. } => 2,
+                Reaction::Chase { .. } => 3,
+                Reaction::Shoo { .. } => 4,
+                Reaction::Return { .. } => 5,
+                Reaction::Stalk { .. } => 6,
+                Reaction::Posture { .. } => 7,
+                Reaction::Strike { stage: StrikeStage::Windup, .. } => 8,
+                Reaction::Strike { stage: StrikeStage::Lunge, .. } => 9,
+                Reaction::Strike { stage: StrikeStage::Recover, .. } => 10,
+                Reaction::Flee { .. } => 11,
+                Reaction::Feed { .. } => 12,
+                Reaction::Greet { .. } => 13,
+            });
             h.write_u8(match l.posture { Posture::Standing => 0, Posture::Sitting { .. } => 1, Posture::InCar { .. } => 2, Posture::Away => 3 });
             h.write_btreemap(&m.awareness);
         };
         h.write_slice(&self.humans, |h, p| life(h, p.id, &p.life, &p.mind));
-        h.write_slice(&self.pets, |h, p| life(h, p.id, &p.life, &p.mind));
+        h.write_slice(&self.pets, |h, p| {
+            life(h, p.id, &p.life, &p.mind);
+            h.write_f32(p.nerve);
+            h.write_f32(p.trust);
+            h.write_u64(p.stun_until);
+            h.write_u64(p.last_hostile);
+        });
+        for f in &self.dropped_food {
+            h.write_vec2(f.pos);
+            h.write_f32(f.kg);
+            h.write_u8(f.claimed_by.is_some() as u8);
+        }
+        h.write_u8(self.player_defense as u8);
         for c in &self.cars { h.write_vec2(c.pos); h.write_bool(c.away); }
         for d in &self.doors { h.write_f32(d.0); }
         for t in &self.things {

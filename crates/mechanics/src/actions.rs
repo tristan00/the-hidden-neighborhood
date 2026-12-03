@@ -1,13 +1,8 @@
-use crate::combat::Strike;
-use crate::diplomacy::Deal;
-use crate::features::thing_food_kind;
-use crate::profile::Cargo;
-use crate::squad::{SquadsState, TaskKind};
-use crate::survival::{Rules, SurvivalState, UseTarget};
-use crate::tuning::tuning;
+use sim::humans::Presence;
+
+use crate::survival::Cargo;
+use crate::tuning::REACH_M;
 use crate::{Command, Play};
-use sim::humans::{HumansState, JobKind, ThingKind};
-use sim::map::MapData;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionSlot {
@@ -15,212 +10,129 @@ pub enum ActionSlot {
     Disrupt,
     Carry,
     Vocal,
-    Bite,
-    Claw,
-    Feed,
-    Recruit,
+    Swipe,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorldAction {
     pub slot: ActionSlot,
     pub command: Command,
-    pub label: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum InteractPlan {
-    World(UseTarget),
-    Squad,
-}
-
-impl InteractPlan {
-    fn label(self) -> String {
-        match self {
-            InteractPlan::World(UseTarget::Food(k)) => format!("Eat: {}", k.name()),
-            InteractPlan::World(UseTarget::Water(k)) => format!("Drink: {}", k.name()),
-            InteractPlan::Squad => "Eat".into(),
-        }
-    }
-}
-
-pub(crate) fn interact_plan(map: &MapData, rules: &Rules, humans: &HumansState, sh: &sim::Shared, sv: &SurvivalState, squads: &SquadsState) -> Option<InteractPlan> {
-    if sv.ended.is_some() {
-        return None;
-    }
-    let me = sh.bodies.get(&sh.player)?.pos;
-    if let Ok(target) = sv.preview_use(map, rules, humans, me) {
-        return Some(InteractPlan::World(target));
-    }
-    squads.can_eat(sh, sv, rules).then_some(InteractPlan::Squad)
-}
-
-fn nearby_thing_job(play: &Play) -> Option<(Command, String)> {
-    let sh = &play.world().shared;
-    let h = &play.world().modules.humans;
-    let sv = &play.modules.survival;
-    let rules = play.rules();
-    let player = sh.player;
-    let me = sh.bodies.get(&player)?.pos;
-    let hungry = sv.hunger >= rules.tuning.sources.full_below;
-    let mut best: Option<(f32, Command, String)> = None;
-    for (i, t) in h.plan.things.iter().enumerate() {
-        if !thing_food_kind(t.kind).is_some_and(|k| rules.can_eat(k)) {
-            continue;
-        }
-        let d = me.dist(t.pos);
-        if d > t.radius_m + sim::humans::REACH_M {
-            continue;
-        }
-        let tid = i as u32;
-        if !sv.food.iter().find(|s| s.thing == Some(tid)).is_none_or(|s| s.stock > 0) {
-            continue;
-        }
-        let ok = |k: JobKind| h.check_job(sh, player, tid, k).is_ok();
-        let picked = match t.kind {
-            ThingKind::TrashCan if !h.things[i].open && ok(JobKind::Lift) => Some((Command::Job { thing: tid, kind: JobKind::Lift }, "Lift bin lid".into())),
-            ThingKind::TrashCan if hungry && ok(JobKind::Rummage) => Some((Command::Job { thing: tid, kind: JobKind::Rummage }, "Rummage bin".into())),
-            ThingKind::Dumpster if hungry && ok(JobKind::Rummage) => Some((Command::Job { thing: tid, kind: JobKind::Rummage }, "Rummage dumpster".into())),
-            ThingKind::Compost if hungry && ok(JobKind::Dig) => Some((Command::Job { thing: tid, kind: JobKind::Dig }, "Dig compost".into())),
-            ThingKind::Compost if hungry && ok(JobKind::Rummage) => Some((Command::Job { thing: tid, kind: JobKind::Rummage }, "Rummage compost".into())),
-            ThingKind::Bbq if hungry && ok(JobKind::Rummage) => Some((Command::Job { thing: tid, kind: JobKind::Rummage }, "Scavenge grill".into())),
-            ThingKind::PetBowl if hungry && ok(JobKind::Eat) => Some((Command::Job { thing: tid, kind: JobKind::Eat }, "Eat pet bowl".into())),
-            ThingKind::RaisedBed | ThingKind::Pot if hungry && ok(JobKind::Dig) => Some((Command::Job { thing: tid, kind: JobKind::Dig }, format!("Dig {}", t.kind.name()))),
-            ThingKind::RaisedBed | ThingKind::Pot if hungry && ok(JobKind::Eat) => Some((Command::Eat { thing: tid }, format!("Eat {}", t.kind.name()))),
-            _ => None,
-        };
-        if let Some((cmd, label)) = picked {
-            if best.as_ref().is_none_or(|b| d < b.0) {
-                best = Some((d, cmd, label));
-            }
-        }
-    }
-    best.map(|(_, c, l)| (c, l))
-}
-
-pub fn can_interact(play: &Play) -> Option<String> {
-    let (m, w) = (&play.modules, play.world());
-    interact_plan(play.map(), play.rules(), &w.modules.humans, &w.shared, &m.survival, &m.squads).map(InteractPlan::label)
-}
-
-fn resolve_primary(play: &Play) -> Option<(Command, String)> {
-    let (m, w) = (&play.modules, play.world());
-    let (sh, humans) = (&w.shared, &w.modules.humans);
-    let me = sh.bodies.get(&sh.player)?.pos;
-    let here = m.squads.squad_at(me);
-    for (cmd, label) in [(Command::Join, here.map_or_else(String::new, |s| format!("Join {}", s.name))), (Command::Deposit, "Hand in".into()), (Command::Gift, "Give food".into())] {
-        if play.check(&cmd).is_ok() {
-            return Some((cmd, label));
-        }
-    }
-    let plan = interact_plan(play.map(), play.rules(), humans, sh, &m.survival, &m.squads);
-    if matches!(plan, Some(InteractPlan::World(UseTarget::Water(_)))) && m.survival.thirst > m.survival.hunger && m.survival.thirst >= play.rules().tuning.sources.full_below {
-        return Some((Command::Interact, plan.unwrap().label()));
-    }
-    if let Some(job) = nearby_thing_job(play) {
-        return Some(job);
-    }
-    if let Some(plan) = plan {
-        return Some((Command::Interact, plan.label()));
-    }
-    if let Some(s) = here {
-        for (deal, label) in [(Deal::Alliance, "Propose alliance"), (Deal::Merge, "Propose merger")] {
-            let cmd = Command::Propose { deal, squad: s.id };
-            if play.check(&cmd).is_ok() {
-                return Some((cmd, label.into()));
-            }
-        }
-    }
-    None
-}
-
-fn resolve_disrupt(play: &Play) -> Option<(Command, String)> {
-    let sh = &play.world().shared;
-    let h = &play.world().modules.humans;
-    let player = sh.player;
-    let me = sh.bodies.get(&player)?.pos;
-    if let Some((_, i, label)) = h
-        .plan
-        .things
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| h.check_knock(sh, player, *i as u32).is_ok())
-        .map(|(i, t)| (me.dist(t.pos), i as u32, format!("Tip {}", t.kind.name())))
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-    {
-        return Some((Command::Knock { thing: i }, label));
-    }
-    let preferred = play.modules.squads.my_task().and_then(|t| match t.kind {
-        TaskKind::Sabotage { kind, household } => Some((kind, household)),
-        _ => None,
-    });
-    let (kind, household) = play.modules.sabotage.best_for_player(sh, play.map(), h, &play.modules.indoors, preferred)?;
-    Some((Command::Sabotage { kind, household }, kind.label().into()))
-}
-
-fn resolve_carry(play: &Play) -> Option<(Command, String)> {
-    let (m, sh) = (&play.modules, &play.world().shared);
-    if m.indoors.check_take(sh, play.map(), &m.squads).is_ok() {
-        return Some((Command::Collect, "Take pantry food".into()));
-    }
-    let label = match m.squads.collect_target(sh, play.map(), &m.survival, play.rules()).ok()? {
-        (Cargo::Material, _, _) => "Carry bedding".into(),
-        (Cargo::Food, Some(i), _) => format!("Carry: {}", m.survival.food[i].kind.name()),
-        (Cargo::Food, None, _) => "Carry food".into(),
-    };
-    Some((Command::Collect, label))
-}
-
-fn resolve_aimed(play: &Play, slot: ActionSlot) -> Option<(Command, String)> {
-    let (m, sh, t) = (&play.modules, &play.world().shared, tuning());
-    let me = sh.bodies.get(&sh.player)?.pos;
-    let reach = match slot {
-        ActionSlot::Bite | ActionSlot::Claw => t.combat.reach_m,
-        ActionSlot::Feed | ActionSlot::Recruit => t.lead.near_m,
-        _ => return None,
-    };
-    let who = m.crew.nearest(sh, me, reach, |a| match slot {
-        ActionSlot::Recruit => a.squad.is_none(),
-        ActionSlot::Bite | ActionSlot::Claw => !m.squads.mine.zip(a.squad).is_some_and(|(mine, theirs)| m.squads.allied(mine, theirs)),
-        _ => true,
-    })?.id;
-    let (cmd, label) = match slot {
-        ActionSlot::Bite => (Command::Attack { strike: Strike::Bite, who }, "Bite"),
-        ActionSlot::Claw => (Command::Attack { strike: Strike::Claw, who }, "Claw"),
-        ActionSlot::Feed => (Command::Feed { who }, "Feed"),
-        ActionSlot::Recruit => (Command::Recruit { who }, "Recruit"),
-        _ => return None,
-    };
-    play.check(&cmd).is_ok().then(|| (cmd, label.into()))
+    pub key_hint: &'static str,
 }
 
 pub fn resolve(play: &Play, slot: ActionSlot) -> Option<WorldAction> {
     if play.is_over() {
         return None;
     }
-    let (command, label) = match slot {
-        ActionSlot::Primary => resolve_primary(play)?,
-        ActionSlot::Disrupt => resolve_disrupt(play)?,
-        ActionSlot::Carry => resolve_carry(play)?,
-        ActionSlot::Vocal => (Command::Chatter, "Chatter".into()),
-        ActionSlot::Bite | ActionSlot::Claw | ActionSlot::Feed | ActionSlot::Recruit => resolve_aimed(play, slot)?,
+    let sh = &play.world().shared;
+    let humans = &play.world().modules.humans;
+    let m = &play.modules;
+    let body = sh.bodies.get(&sh.player)?;
+    let me = body.pos;
+    let map = play.map();
+    let near_pet = |max_d: f32, want_friendly: Option<bool>| {
+        humans.pets.iter().any(|pet| {
+            pet.presence != Presence::Away
+                && want_friendly.is_none_or(|f| pet.friendly() == f)
+                && sh.bodies.get(&pet.id).is_some_and(|b| b.pos.dist(me) <= max_d && humans.clear_between(map, me, body.z, b.pos, b.z, 1.2))
+        })
     };
-    Some(WorldAction { slot, command, label })
+    let near_dropped = humans.dropped_food.iter().any(|f| f.pos.dist(me) <= REACH_M && (f.z - body.z).abs() <= 0.85);
+
+    let (command, key_hint) = match slot {
+        ActionSlot::Primary => {
+            if matches!(m.survival.cargo, Some((Cargo::Food, _))) && near_pet(5.0, None) {
+                (Command::DropCargo, "Toss")
+            } else if near_pet(2.2, Some(true)) {
+                (Command::Greet, "Sniff")
+            } else if let Some(bin) = crate::survival::SurvivalState::nearest_closed_bin(humans, me, REACH_M + 0.4) {
+                (Command::Open { thing: bin }, "Open")
+            } else if m.indoors.nearest_stash(map, me, body.z).is_some() {
+                if m.survival.hunger > 0.4 || m.survival.cargo.is_some() {
+                    (Command::Eat, "Eat")
+                } else {
+                    (Command::Grab, "Grab")
+                }
+            } else if near_dropped || m.survival.nearest_food(sh.species, humans, me, REACH_M).is_some() {
+                (Command::Eat, "Eat")
+            } else {
+                return None;
+            }
+        }
+        ActionSlot::Carry => {
+            if m.survival.cargo.is_some() {
+                (Command::DropCargo, "Drop")
+            } else if near_dropped
+                || m.indoors.nearest_stash(map, me, body.z).is_some()
+                || m.survival.nearest_food(sh.species, humans, me, REACH_M).is_some()
+                || humans.plan.things.iter().any(|t| {
+                    matches!(t.kind, sim::humans::ThingKind::Pot | sim::humans::ThingKind::RaisedBed | sim::humans::ThingKind::Compost)
+                        && t.pos.dist(me) - t.radius_m <= REACH_M
+                })
+            {
+                (Command::Grab, "Grab")
+            } else {
+                return None;
+            }
+        }
+        ActionSlot::Disrupt => {
+            let thing = humans
+                .plan
+                .things
+                .iter()
+                .enumerate()
+                .filter(|(i, t)| t.kind.knockable() && !humans.things[*i].knocked && t.pos.dist(me) - t.radius_m <= REACH_M + 0.4)
+                .min_by(|a, b| a.1.pos.dist(me).total_cmp(&b.1.pos.dist(me)))
+                .map(|(i, _)| i as u32)?;
+            (Command::Knock { thing }, "Knock")
+        }
+        ActionSlot::Vocal => {
+            let label = match sh.species {
+                sim::species::Species::Hedgehog => "Curl",
+                sim::species::Species::Opossum => "Feign",
+                sim::species::Species::Skunk => {
+                    let tick = sh.tick;
+                    let primed = m.survival.spray_cd <= 0.0
+                        && humans.pets.iter().any(|pet| {
+                            pet.presence != Presence::Away
+                                && !pet.friendly()
+                                && sh.bodies.get(&pet.id).is_some_and(|b| {
+                                    let d = b.pos.dist(me);
+                                    d <= 4.5
+                                        && humans.clear_between(map, me, body.z, b.pos, b.z, 1.6)
+                                        && (d <= 2.8 || (pet.last_threat > 0 && tick < pet.last_threat + 6 * sim::TICKS_PER_SECOND as u64))
+                                })
+                        });
+                    if primed { "Spray" } else { "Stomp" }
+                }
+                sim::species::Species::Badger | sim::species::Species::Fox => "Growl",
+                _ => "Hiss",
+            };
+            (Command::Chatter, label)
+        }
+        ActionSlot::Swipe => (Command::Swipe { x: 0, y: 0 }, "Swipe"),
+    };
+    Some(WorldAction { slot, command, key_hint })
 }
 
-pub fn prompts(play: &Play) -> Vec<WorldAction> {
+pub fn hostile_pet_near(play: &Play) -> bool {
+    pet_within(play, 1.85, 0.9)
+}
+
+pub fn pet_standoff_near(play: &Play) -> bool {
+    pet_within(play, 5.0, 1.6)
+}
+
+fn pet_within(play: &Play, max_d: f32, max_dz: f32) -> bool {
     if play.is_over() {
-        return Vec::new();
+        return false;
     }
-    let (m, sh) = (&play.modules, &play.world().shared);
-    let me = sh.bodies.get(&sh.player).map(|b| b.pos);
-    let has_foe = me.is_some_and(|pos| {
-        m.crew.nearest(sh, pos, tuning().combat.reach_m, |a| m.squads.hostile(m.squads.mine, a.squad) || m.combat.fights.iter().any(|f| f.who == a.id)).is_some()
-    });
-    let mut slots = vec![ActionSlot::Primary, ActionSlot::Disrupt, ActionSlot::Carry];
-    if has_foe {
-        slots.extend([ActionSlot::Bite, ActionSlot::Claw]);
-    }
-    slots.extend([ActionSlot::Feed, ActionSlot::Recruit]);
-    slots.into_iter().filter_map(|s| resolve(play, s)).collect()
+    let sh = &play.world().shared;
+    let humans = &play.world().modules.humans;
+    let Some(body) = sh.bodies.get(&sh.player) else { return false };
+    humans.pets.iter().any(|pet| {
+        pet.presence != Presence::Away
+            && !pet.friendly()
+            && sh.bodies.get(&pet.id).is_some_and(|b| b.pos.dist(body.pos) <= max_d && humans.clear_between(play.map(), body.pos, body.z, b.pos, b.z, max_dz))
+    })
 }

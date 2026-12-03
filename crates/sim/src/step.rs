@@ -125,10 +125,6 @@ impl Sim {
                     if skip {
                         return Err(SimError::InvalidCommand("more than one SkipToActive in a tick".into()));
                     }
-                    let sh = &self.world.shared;
-                    if sh.clock.is_active(sh.species.active_hours()) {
-                        return Err(SimError::NotInactive);
-                    }
                     skip = true;
                 }
                 Command::Jump | Command::Eat { .. } | Command::StopEating | Command::Knock { .. } | Command::Chatter | Command::Job { .. } => {

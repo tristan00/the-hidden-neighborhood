@@ -67,6 +67,7 @@ pub struct Settings {
     pub seed: u64,
     pub species: Species,
     pub map: String,
+    pub scenario: Option<String>,
     pub load: Option<String>,
     pub quit_after: Option<f32>,
     pub headless: bool,
@@ -122,7 +123,7 @@ pub struct Settings {
 impl Settings {
     pub fn default_for_launch(quit_after: Option<f32>) -> Self {
         Settings {
-            seed: 1, species: Species::Raccoon, map: mapgen::TEST_MAP_NAME.to_string(), load: None, quit_after, headless: false,
+            seed: 1, species: Species::Raccoon, map: mapgen::TEST_MAP_NAME.to_string(), scenario: None, load: None, quit_after, headless: false,
             screenshot: None, screenshot_at: 5.0, cam_distance: None, hour: None, day_of_year: 136, snow: None, clouds: None,
             game: false, api_port: None, overhead: false, place: None, menu: false, sandbox: false, cam: sandbox::CamMode::Third,
             cam_at: Vec::new(), route: Vec::new(), explore_secs: 300.0, debug: false, size: sandbox::DEFAULT_MAP_SIZE_M, at: None,
@@ -147,6 +148,7 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
         match flag.as_str() {
             "--seed" => s.seed = val("--seed")?.parse().map_err(|_| "bad --seed")?,
             "--map" => s.map = val("--map")?,
+            "--scenario" => s.scenario = Some(val("--scenario")?),
             "--load" => s.load = Some(val("--load")?),
             "--quit-after" => s.quit_after = Some(val("--quit-after")?.parse().map_err(|_| "bad --quit-after")?),
             "--species" => { let v = val("--species")?; s.species = Species::parse(&v).ok_or(format!("unknown species '{v}'"))?; }
@@ -309,11 +311,11 @@ mod tests {
 
     #[test]
     fn cli_script_order_and_menu_flags() {
-        let a = parse(&["--script", "decoy", "--dev-level", "garden"]).unwrap();
-        let b = parse(&["--dev-level", "garden", "--script", "decoy"]).unwrap();
+        let a = parse(&["--script", "sneak-behind", "--dev-level", "garden"]).unwrap();
+        let b = parse(&["--dev-level", "garden", "--script", "sneak-behind"]).unwrap();
         assert_eq!(a.script, b.script);
         assert_eq!(a.dev_level, b.dev_level);
-        assert!(parse(&["--script", "decoy"]).is_err());
+        assert!(parse(&["--script", "sneak-behind"]).is_err());
 
         let m = parse(&["--menu", "--shot", "out.png@3", "--press", "1:ESCAPE", "--no-vsync"]).unwrap();
         assert!(m.menu && !m.game && !m.sandbox);

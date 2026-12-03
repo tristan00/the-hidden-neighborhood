@@ -1,26 +1,21 @@
-
 pub mod script;
 pub mod view;
 
 use std::process::ExitCode;
 
-use mechanics::calls::{CallKind, Errand};
+use mechanics::game::{Game, GameSpec, Nav};
+use mechanics::{Command, Play};
 use sim::humans::{PeopleEvent, Reaction};
 use sim::map::{MapData, Vec2};
 use sim::species::Species;
 use sim::{EntityId, Gait, SimConfig, Stride, AXIS_MAX, MOTION_SUBSTEPS as SUB};
-use mechanics::game::{Game, GameSpec, Nav};
-use mechanics::{Command, Play};
 
 use crate::drive::{Driver, Input, TICK};
 use crate::Settings;
 use script::DevScript;
 
-const SPECIES: &str = "grey_squirrel";
-
 #[derive(Clone, Debug)]
 pub struct Stage {
-    pub gardener: Option<u32>,
     pub chair: Option<u32>,
     pub pots: Vec<(u32, &'static str)>,
     pub start: Vec2,
@@ -30,7 +25,6 @@ pub struct Stage {
 pub struct DevWorld {
     pub game: Game,
     pub stage: Option<Stage>,
-    pub mate: Option<EntityId>,
     pub script: Option<DevScript>,
     pub pending: Vec<Command>,
     pub playing: bool,
@@ -42,12 +36,7 @@ pub struct DevWorld {
     pub log: Vec<String>,
     fresh: usize,
     seen_events: usize,
-    seen_journal: usize,
     pub show_sight: bool,
-}
-
-fn dist(a: Vec2, b: Vec2) -> f32 {
-    (a.x - b.x).hypot(a.y - b.y)
 }
 
 pub fn stride_of(i: &Input) -> Stride {
@@ -68,8 +57,8 @@ pub fn not_playing(w: Option<bevy::prelude::Res<DevWorld>>) -> bool {
 }
 
 impl DevWorld {
-    pub fn new(game: Game, stage: Option<Stage>, mate: Option<EntityId>, script: Option<DevScript>) -> DevWorld {
-        DevWorld { game, stage, mate, script, pending: Vec::new(), playing: false, resting: false, sub: 0, strides: [Stride::going(0, 0, Gait::Walk); SUB as usize], led: None, clock: 0.0, log: Vec::new(), fresh: 0, seen_events: 0, seen_journal: 0, show_sight: false }
+    pub fn new(game: Game, stage: Option<Stage>, script: Option<DevScript>) -> DevWorld {
+        DevWorld { game, stage, script, pending: Vec::new(), playing: false, resting: false, sub: 0, strides: [Stride::going(0, 0, Gait::Walk); SUB as usize], led: None, clock: 0.0, log: Vec::new(), fresh: 0, seen_events: 0, show_sight: false }
     }
 
     pub fn sim(&self) -> &Play {
@@ -93,7 +82,6 @@ impl DevWorld {
         self.sub = 0;
         self.led = None;
         self.seen_events = self.sim().world().modules.humans.events.len();
-        self.seen_journal = self.sim().journal().len();
     }
 
     pub fn tick(&mut self, d: &mut Driver, typed: Input) -> (u32, u32) {
@@ -103,8 +91,8 @@ impl DevWorld {
         self.clock += TICK;
         let (k, sub) = (self.sub, self.sub as usize);
         if k == 0 {
-            if let (Some(s), Some(stage), Some(mate)) = (self.script.as_mut().filter(|s| !s.finished()), &self.stage, self.mate) {
-                let (i, cmds) = s.step(self.game.play(), stage, mate, TICK * SUB as f32);
+            if let (Some(s), Some(stage)) = (self.script.as_mut().filter(|s| !s.finished()), &self.stage) {
+                let (i, cmds) = s.step(self.game.play(), stage, TICK * SUB as f32);
                 self.led = Some(i);
                 self.pending.extend(cmds);
             }
@@ -112,13 +100,11 @@ impl DevWorld {
         let typed = self.led.map_or(typed, |i| Input { jump: i.jump && k == 0, ..i });
         self.strides[sub] = stride_of(&typed);
         self.sub = (k + 1) % SUB;
-        if self.game.is_active() {
-            let own = self.game.play().stride(self.strides[sub]);
-            let run = d.gait == Gait::Run;
-            let k = 1.0 / d.traits().gait_ms(run, d.gait == Gait::Sneak).max(0.1);
-            let along = Input { dir: Vec2::new(d.vel.x * k, d.vel.y * k), run, sneak: d.gait == Gait::Sneak, ..Input::default() };
-            d.tick(if self.going() && !self.strides[sub].moves() { along } else { own }, TICK);
-        }
+        let own = self.game.play().stride(self.strides[sub]);
+        let run = d.gait == Gait::Run;
+        let k = 1.0 / d.traits().gait_ms(run, d.gait == Gait::Sneak).max(0.1);
+        let along = Input { dir: Vec2::new(d.vel.x * k, d.vel.y * k), run, sneak: d.gait == Gait::Sneak, ..Input::default() };
+        d.tick(if self.going() && !self.strides[sub].moves() { along } else { own }, TICK);
         if self.sub != 0 {
             return (1, 0);
         }
@@ -165,25 +151,6 @@ impl DevWorld {
                 self.log.push(format!("[{:7.2}s {label}] {line}", tick as f32 / 20.0));
             }
         }
-        let journal = &self.sim().journal();
-        let mut lines = Vec::new();
-        for e in &journal[self.seen_journal.min(journal.len())..] {
-            match &e.kind {
-                mechanics::EventKind::CallReceived { who, kind, outcome, .. } if Some(*who) == self.mate => lines.push(format!("squad mate {} the call to {}", if *outcome == mechanics::calls::CallOutcome::Heeded { "heeded" } else { "slept through" }, kind.name())),
-                mechanics::EventKind::CallDone { who, kind, .. } if Some(*who) == self.mate => lines.push(format!("squad mate is done ({}) and comes back", kind.name())),
-                mechanics::EventKind::CallDropped { who, kind, why } if Some(*who) == self.mate => lines.push(format!("squad mate gave up '{}': {why:?}", kind.name())),
-                mechanics::EventKind::LookoutAlarm { who, distance_m, .. } if Some(*who) == self.mate => lines.push(format!("squad mate on watch: someone {distance_m:.0} m away!")),
-                mechanics::EventKind::DefenceAdded { household, defence, .. } => lines.push(format!("household {household} put up {}", defence.label())),
-                mechanics::EventKind::CallFailed { why } => lines.push(format!("call failed: {}", why.note())),
-                mechanics::EventKind::CallMade { kind, recipients, .. } => lines.push(format!("call made: {} ({recipients} will hear it)", kind.name())),
-                mechanics::EventKind::Captured { cause, days, .. } => lines.push(format!("CAPTURED ({cause:?}): woke {days} days later in a bin")),
-                _ => {}
-            }
-        }
-        self.seen_journal = journal.len();
-        for l in lines {
-            self.log.push(format!("[{:7.2}s {label}] {l}", self.clock));
-        }
     }
 
     pub fn take_new_lines(&mut self) -> Vec<String> {
@@ -204,8 +171,6 @@ impl DevWorld {
     fn animal_name(&self, a: EntityId) -> &'static str {
         if a == self.player() {
             "the player"
-        } else if Some(a) == self.mate {
-            "the squad mate"
         } else {
             "an animal"
         }
@@ -228,6 +193,17 @@ impl DevWorld {
             PeopleEvent::Caught { who: w, animal } => format!("{} CAUGHT {}", who(w), self.animal_name(*animal)),
             PeopleEvent::Shooing { who: w, .. } => format!("{} shoos it off", who(w)),
             PeopleEvent::Barked { .. } | PeopleEvent::Hissed { .. } => return None,
+            PeopleEvent::PetTelegraph { who: w, .. } => format!("{} coils to strike", who(w)),
+            PeopleEvent::PetLunge { who: w, .. } => format!("{} lunges", who(w)),
+            PeopleEvent::PetStruck { who: w, target, .. } => format!("{} struck {}", who(w), self.animal_name(*target)),
+            PeopleEvent::PetWhiffed { who: w, .. } => format!("{} missed", who(w)),
+            PeopleEvent::PetHit { who: w, counter, fled } => format!("player hit {}{}{}", who(w), if *counter { " (counter!)" } else { "" }, if *fled { " -> fled" } else { "" }),
+            PeopleEvent::PetQuilled { who: w } => format!("{} recoils from quills", who(w)),
+            PeopleEvent::PetSprayed { who: w } => format!("{} is sprayed and flees", who(w)),
+            PeopleEvent::PetLostInterest { who: w } => format!("{} loses interest", who(w)),
+            PeopleEvent::PetFled { who: w } => format!("{} bolts away", who(w)),
+            PeopleEvent::PetFed { who: w } => format!("{} eats the dropped food", who(w)),
+            PeopleEvent::PetGreeted { who: w } => format!("{} greets peacefully", who(w)),
             PeopleEvent::BackToRoutine { who: w } => format!("{} goes back to what they were doing", who(w)),
             PeopleEvent::AteSeed { .. } => return None,
             PeopleEvent::Nibbled { animal, thing: t } => format!("{} nibbles the plant in the {}", self.animal_name(*animal), thing(*t)),
@@ -249,23 +225,9 @@ impl DevWorld {
         self.sim().world().modules.humans.things_in_reach(p).first().copied()
     }
 
-    pub fn decoy_call(&self, map: &MapData, player: Vec2) -> Option<Command> {
-        let h = &self.sim().world().modules.humans;
-        let sh = &self.sim().world().shared;
-        let r = (0..h.humans.len()).filter(|&r| h.humans[r].presence == sim::humans::Presence::Outside).min_by(|&a, &b| dist(self.pos_of(h.humans[a].id), player).total_cmp(&dist(self.pos_of(h.humans[b].id), player)))?;
-        let (eye, _, look) = h.eye(sh, r);
-        let mate = self.mate?;
-        let lure = script::lure_point(map, self.sim(), eye, look, player, self.pos_of(mate))?;
-        Some(call(CallKind::Send(Errand::Decoy), mate, lure))
-    }
-
     pub fn finished(&self) -> bool {
         self.script.as_ref().is_some_and(|s| s.finished())
     }
-}
-
-pub fn call(kind: CallKind, who: EntityId, at: Vec2) -> Command {
-    Command::Call { kind, who: Some(who), x_dm: (at.x * 10.0).round() as i32, y_dm: (at.y * 10.0).round() as i32 }
 }
 
 pub struct Built {
@@ -300,22 +262,19 @@ pub fn build_with(pipe: &place::Pipeline, settings: &Settings) -> Result<Built, 
     let chair = g.chair.ok_or("phase 2 made no garden chair")?;
     let (c, f) = (g.plan.things[chair as usize].pos, g.plan.things[chair as usize].facing);
     let start = settings.at.map(|(x, y)| Vec2::new(x, y)).unwrap_or_else(|| script::approach_start(&g.plan.grid, c, f));
-    let stage = Stage { gardener: g.gardener, chair: g.chair, pots: g.pots.clone(), start };
+    let stage = Stage { chair: g.chair, pots: g.pots.clone(), start };
     map.spawn = start;
     let species = Species::Squirrel;
-    let mut sim = Play::new(SimConfig { seed: settings.seed, species }, map.clone(), g.plan.clone()).map_err(|e| e.to_string())?;
-    let side = Vec2::new(-f.y, f.x);
-    let mate_at = [0.9_f32, -0.9, 1.6, -1.6].iter().map(|k| Vec2::new(start.x + side.x * k, start.y + side.y * k)).find(|p| g.plan.grid.walkable(*p)).unwrap_or(start);
-    let mate = sim.recruit_squad_mate(SPECIES, mate_at).map_err(|e| e.to_string())?;
+    let sim = Play::new(SimConfig { seed: settings.seed, species }, map.clone(), g.plan.clone()).map_err(|e| e.to_string())?;
     let script = match settings.script.as_deref() {
-        Some(name) => Some(DevScript::build(name, &map, &sim, &stage)?),
+        Some(name) => Some(DevScript::build(name, &sim, &stage)?),
         None => None,
     };
     let people = &sim.world().modules.humans;
-    report.push(format!("people: {} in {} households, {} pets, {} cars; player starts at {:.1},{:.1}; squad mate at {:.1},{:.1}; gardener's chair at {:.1},{:.1}", people.humans.len(), people.households.len(), people.pets.len(), people.cars.len(), start.x, start.y, mate_at.x, mate_at.y, c.x, c.y));
+    report.push(format!("people: {} in {} households, {} pets, {} cars; player starts at {:.1},{:.1}; gardener's chair at {:.1},{:.1}", people.humans.len(), people.households.len(), people.pets.len(), people.cars.len(), start.x, start.y, c.x, c.y));
     let player = Driver(sim.world().shared.movers.drivers[&sim.world().shared.player].clone());
     let spec = GameSpec { place: place::PlaceSpec::LatLon { lat, lon }, size_m: size, seed: settings.seed, species, residents: settings.residents_cap };
-    let world = DevWorld::new(Game::of(spec, sim)?, Some(stage), Some(mate), script);
+    let world = DevWorld::new(Game::of(spec, sim)?, Some(stage), script);
     Ok(Built { map, world, player, report })
 }
 
@@ -346,7 +305,7 @@ pub fn run(mut settings: Settings) -> ExitCode {
     settings.hour = Some(built.world.sim().world().shared.clock.hour_f32());
     let Built { mut map, world, player, .. } = built;
     let prepared = crate::sandbox::prepare_map(&mut map, &settings);
-    let bw = crate::sandbox::BuiltWorld { settings: settings.clone(), map, prepared, town: None, course: None, driver: Some(player), dev: Some(world), fog: None, api: None };
+    let bw = crate::sandbox::BuiltWorld { settings: settings.clone(), map, prepared, town: None, course: None, driver: Some(player), dev: Some(world), fog: None };
     crate::sandbox::run_app(settings, Some(bw))
 }
 
@@ -359,19 +318,27 @@ pub fn run_headless(mut b: Built, max_s: f32) -> ExitCode {
         steps += 1;
         if trace && steps.is_multiple_of(15) {
             let w = &b.world;
-            let mate = w.mate.expect("the dev level has a squad mate");
             let h = &w.sim().world().modules.humans;
             let d = w.player_driver();
             let mut line = format!("trace {:6.2}s player {:.1},{:.1} z{:.2}", w.clock, d.pos().x, d.pos().y, d.body.pos.z);
-            let m = w.pos_of(mate);
-            let order = w.sim().modules.calls.order_of(mate).map(|o| format!("{} ({})", o.kind.name(), o.status()));
-            let mz = w.sim().world().shared.bodies.get(&mate).map_or(0.0, |b| b.z);
-            line.push_str(&format!(" | mate {:.1},{:.1} z{mz:.2} {order:?}", m.x, m.y));
             for p in &h.humans {
                 if p.presence == sim::humans::Presence::Outside {
                     let at = w.pos_of(p.id);
-                    let tag = match &p.life.reaction { Reaction::Routine => "routine", Reaction::Look { .. } => "look", Reaction::Investigate { .. } => "investigate", Reaction::Chase { .. } => "chase", Reaction::Shoo { .. } => "shoo", Reaction::Return { .. } => "return" };
-                    line.push_str(&format!(" | {} {:.1},{:.1} {tag} aw {:.2}/{:.2}", h.name_of(p.id), at.x, at.y, p.mind.awareness_of(w.player()), p.mind.awareness_of(mate)));
+                    let tag = match &p.life.reaction {
+                        Reaction::Routine => "routine",
+                        Reaction::Look { .. } => "look",
+                        Reaction::Investigate { .. } => "investigate",
+                        Reaction::Chase { .. } => "chase",
+                        Reaction::Shoo { .. } => "shoo",
+                        Reaction::Stalk { .. } => "stalk",
+                        Reaction::Posture { .. } => "posture",
+                        Reaction::Strike { .. } => "strike",
+                        Reaction::Flee { .. } => "flee",
+                        Reaction::Feed { .. } => "feed",
+                        Reaction::Greet { .. } => "greet",
+                        Reaction::Return { .. } => "return",
+                    };
+                    line.push_str(&format!(" | {} {:.1},{:.1} {tag} aw {:.2}", h.name_of(p.id), at.x, at.y, p.mind.awareness_of(w.player())));
                 }
             }
             println!("{line}");

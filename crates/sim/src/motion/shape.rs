@@ -45,7 +45,7 @@ impl Shape {
         let [front, back, r, height] = MAMMALS.iter().find(|m| m.0 == species).map_or(QUADRUPED, |m| m.1);
         let (r, height) = (r * l * t.girth_mult, height * l);
         let slim = 0.005 * t.squeeze_cm;
-        Shape { front: front * l, back: back * l, r, height, slim: slim.min(r), crouch: (2.6 * slim).min(height) }
+        Shape { front: front * l, back: back * l, r, height, slim: slim.min(r), crouch: (2.0 * slim).min(height) }
     }
 
     pub fn stretched(&self, curl: f32) -> Fit {

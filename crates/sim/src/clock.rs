@@ -84,11 +84,9 @@ impl Clock {
     }
 
     pub fn ticks_until_active(&self, hours: ActiveHours) -> u32 {
-        if self.is_active(hours) {
-            return 0;
-        }
         let start = hours.start_hour() * TICKS_PER_HOUR;
-        (start + TICKS_PER_DAY - self.tick_of_day) % TICKS_PER_DAY
+        let d = (start + TICKS_PER_DAY - self.tick_of_day) % TICKS_PER_DAY;
+        if d == 0 { TICKS_PER_DAY } else { d }
     }
 
     pub fn skip_to_active(&mut self, hours: ActiveHours) -> u32 {

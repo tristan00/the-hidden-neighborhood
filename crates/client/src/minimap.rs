@@ -238,7 +238,7 @@ fn arrow_pixels() -> Vec<u8> {
     px
 }
 
-fn spawn(mut commands: Commands, mut images: ResMut<Assets<Image>>, map: Res<SandboxMap>) {
+fn spawn(mut commands: Commands, mut images: ResMut<Assets<Image>>, map: Res<SandboxMap>, args: Res<crate::Settings>) {
     let (w, h, idx) = mapgen::png::plan_pixels(&map.0);
     let rgba = idx.iter().flat_map(|&i| {
         let c = PALETTE[(i as usize).min(PALETTE.len() - 1)];
@@ -254,12 +254,15 @@ fn spawn(mut commands: Commands, mut images: ResMut<Assets<Image>>, map: Res<San
         panel_border(),
         RelativeCursorPosition::default(),
         GlobalZIndex(20),
+        if args.game { Visibility::Hidden } else { Visibility::Inherited },
         children![
-            (MapImage, ImageNode::new(plan), Node { position_type: PositionType::Absolute, ..default() }, children![(FogImage, ImageNode::default(), Node { width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, Visibility::Hidden)]),
+            (MapImage, ImageNode::new(plan), Node { position_type: PositionType::Absolute, ..default() }, children![
+                (FogImage, ImageNode::default(), Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, Visibility::Hidden)
+            ]),
             (GoalDot, Node { border_radius: BorderRadius::MAX, ..abs(9.0) }, BackgroundColor(Color::srgb(1.0, 0.85, 0.3)), Visibility::Hidden),
             (Arrow, ImageNode::new(arrow), abs(ARROW_PX as f32), UiTransform::default()),
             (Node::default(), Children::spawn(SpawnIter((0..MARKS).map(|i| (Mark(i), Node { position_type: PositionType::Absolute, width: Val::Px(MARK_PX), height: Val::Px(MARK_PX), ..default() }, ImageNode::default(), Visibility::Hidden))))),
-            (Node { position_type: PositionType::Absolute, top: Val::Px(2.0), left: Val::Percent(50.0), margin: UiRect::left(Val::Px(-5.0)), ..default() }, Text::new("N"), text(SMALL_SIZE, INK)),
+            (Node { position_type: PositionType::Absolute, top: Val::Px(4.0), left: Val::Percent(50.0), margin: UiRect::left(Val::Px(-5.0)), ..default() }, Text::new("N"), text(SMALL_SIZE, INK)),
         ],
     ));
 }
@@ -307,9 +310,16 @@ fn click(
     pointer.go(at, keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]));
 }
 
-fn fog(mut fog: ResMut<Fog>, driver: Res<Driver>, mut images: ResMut<Assets<Image>>, mut q: Query<(&mut ImageNode, &mut Visibility), With<FogImage>>) {
+fn fog(
+    mm: Res<Minimap>,
+    args: Res<crate::Settings>,
+    mut fog: ResMut<Fog>,
+    driver: Res<Driver>,
+    mut images: ResMut<Assets<Image>>,
+    mut q: Query<(&mut ImageNode, &mut Visibility), With<FogImage>>,
+) {
     fog.look(driver.pos());
-    if !fog.dirty {
+    if (args.game && !mm.big) || !fog.dirty {
         return;
     }
     fog.dirty = false;
@@ -333,7 +343,10 @@ fn fog(mut fog: ResMut<Fog>, driver: Res<Driver>, mut images: ResMut<Assets<Imag
 }
 
 #[allow(clippy::too_many_arguments)]
-fn marks(mm: Res<Minimap>, fog: Option<Res<Fog>>, map: Res<SandboxMap>, driver: Res<Driver>, scale: Res<UiScale>, list: Res<MapMarks>, icons: Res<Icons>, window: Query<&Window, With<PrimaryWindow>>, mut q: Query<(&Mark, &mut Node, &mut ImageNode, &mut Visibility)>) {
+fn marks(mm: Res<Minimap>, args: Res<crate::Settings>, fog: Option<Res<Fog>>, map: Res<SandboxMap>, driver: Res<Driver>, scale: Res<UiScale>, list: Res<MapMarks>, icons: Res<Icons>, window: Query<&Window, With<PrimaryWindow>>, mut q: Query<(&Mark, &mut Node, &mut ImageNode, &mut Visibility)>) {
+    if args.game && !mm.big {
+        return;
+    }
     let Ok(w) = window.single() else { return };
     let (size, ppm, centre) = view(&mm, &map, fog.as_deref(), w.size() / scale.0, driver.pos());
     for (m, mut n, mut img, mut v) in &mut q {
@@ -367,18 +380,24 @@ fn set_val(dst: &mut Val, v: Val) {
 #[allow(clippy::type_complexity)]
 fn layout(
     mm: Res<Minimap>,
+    args: Res<crate::Settings>,
     fog: Option<Res<Fog>>,
     map: Res<SandboxMap>,
     driver: Res<Driver>,
     pointer: Res<Pointer>,
     scale: Res<UiScale>,
     window: Query<&Window, With<PrimaryWindow>>,
-    mut frame: Query<&mut Node, (With<Frame>, Without<MapImage>, Without<Arrow>, Without<GoalDot>)>,
+    mut frame: Query<(&mut Node, &mut Visibility), (With<Frame>, Without<MapImage>, Without<Arrow>, Without<GoalDot>)>,
     mut img: Query<&mut Node, (With<MapImage>, Without<Arrow>, Without<GoalDot>)>,
     mut arrow: Query<(&mut Node, &mut UiTransform), (With<Arrow>, Without<GoalDot>)>,
     mut dot: Query<(&mut Node, &mut Visibility), With<GoalDot>>,
 ) {
-    let (Ok(w), Ok(mut f), Ok(mut i), Ok((mut a, mut turn)), Ok((mut d, mut dv))) = (window.single(), frame.single_mut(), img.single_mut(), arrow.single_mut(), dot.single_mut()) else { return };
+    let (Ok(w), Ok((mut f, mut fv)), Ok(mut i), Ok((mut a, mut turn)), Ok((mut d, mut dv))) = (window.single(), frame.single_mut(), img.single_mut(), arrow.single_mut(), dot.single_mut()) else { return };
+    let show = !args.game || mm.big;
+    fv.set_if_neq(if show { Visibility::Inherited } else { Visibility::Hidden });
+    if !show {
+        return;
+    }
     let me = driver.pos();
     let room = w.size() / scale.0;
     let (size, ppm, centre) = view(&mm, &map, fog.as_deref(), room, me);

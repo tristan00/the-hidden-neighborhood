@@ -98,7 +98,7 @@ pub struct Sun;
 #[derive(Component)]
 pub struct LampLight;
 
-const LAMP_POOL: usize = 12;
+const LAMP_POOL: usize = 8;
 
 pub struct LightingPlugin;
 
@@ -107,7 +107,7 @@ impl Plugin for LightingPlugin {
         bevy::asset::embedded_asset!(app, "sky.wesl");
         let hour = app.world().resource::<Settings>().hour;
         app.init_resource::<TimeOfDay>()
-            .insert_resource(DirectionalLightShadowMap { size: 4096 })
+            .insert_resource(DirectionalLightShadowMap { size: 2048 })
             .insert_resource(ClearColor(Color::srgb(0.03, 0.04, 0.095)))
             .insert_resource(GlobalAmbientLight::default())
             .insert_resource(PinnedHour(hour))
@@ -125,11 +125,11 @@ pub struct PinnedHour(pub Option<f32>);
 fn spawn_lights(mut commands: Commands) {
     commands.spawn((
         Sun,
-        DirectionalLight { shadow_maps_enabled: true, contact_shadows_enabled: true, ..default() },
+        DirectionalLight { shadow_maps_enabled: true, contact_shadows_enabled: false, ..default() },
         CascadeShadowConfigBuilder {
-            num_cascades: 4,
-            first_cascade_far_bound: 5.0,
-            maximum_distance: 110.0,
+            num_cascades: 3,
+            first_cascade_far_bound: 7.0,
+            maximum_distance: 80.0,
             ..default()
         }
         .build(),

@@ -977,7 +977,7 @@ pub fn build_observed(map: &MapData, seen: &mut dyn FnMut(Owner, Drawn)) -> Stat
     for (i, t) in map.things.iter().enumerate() {
         let marks = chunks.mark();
         let plant = if t.growing == sim::humans::Growing::Nothing { 0.0 } else { 1.0 };
-        let (mesh, leaf) = crate::furnishings::mesh(t, t.seeds, plant);
+        let (mesh, leaf) = crate::furnishings::mesh(t, t.seeds, plant, false);
         let pose = crate::furnishings::transform(t, map, false);
         let l = chunks.at(t.pos);
         l.solid.append_transformed(&mesh, &pose);
@@ -1025,6 +1025,25 @@ pub fn build_observed(map: &MapData, seen: &mut dyn FnMut(Owner, Drawn)) -> Stat
             let look = flora::tree::tree_look(record[pi], flora::tree::home(map), vary(p.pos.x, p.pos.y, 5) >> 3);
             let leaves = if flora::tree::evergreen(record[pi], look) { (1.0, 0.0) } else { foliage() };
             tree(&mut chunks, p.pos, h, trunk, crown, low, look, leaves);
+            if sim::map::is_fruit_tree(map, pi) {
+                let l = chunks.at(p.pos);
+                let mut k = Kit::new(&mut l.solid, to_bevy(p.pos, 0.0), 0.0);
+                let seed = vary(p.pos.x, p.pos.y, 19);
+                let col = [candy(196, 48, 38), candy(218, 146, 36), candy(152, 54, 118)][(seed % 3) as usize];
+                k.paint(col, Surface::Plain, 0.25);
+                let r_base = (trunk + 0.45).min(crown * 0.65);
+                for j in 0..7u32 {
+                    let a = j as f32 * 2.399 + (seed & 15) as f32;
+                    let d = r_base + (j as f32 * 0.14);
+                    k.ball(Vec3::new(a.cos() * d, 0.045, a.sin() * d), Vec3::splat(0.055));
+                }
+                for j in 0..10u32 {
+                    let a = j as f32 * 1.97 + ((seed >> 4) & 15) as f32;
+                    let d = (crown * (0.45 + 0.35 * ((j % 3) as f32 / 2.0))).max(0.5);
+                    let y = low + 0.35 + (j % 4) as f32 * 0.35;
+                    k.ball(Vec3::new(a.cos() * d, y, a.sin() * d), Vec3::splat(0.065));
+                }
+            }
         } else if p.kind == PropKind::StreetSign {
             street_sign(&mut chunks, map, p.pos);
         } else if p.kind != PropKind::Hedge {

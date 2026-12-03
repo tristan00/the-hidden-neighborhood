@@ -33,7 +33,6 @@ pub enum EventKind {
 pub enum SimError {
     InvalidMap(String),
     InvalidCommand(String),
-    NotInactive,
     RunOver,
     InvalidData(String),
 }
@@ -43,7 +42,6 @@ impl fmt::Display for SimError {
         match self {
             SimError::InvalidMap(m) => write!(f, "invalid map: {m}"),
             SimError::InvalidCommand(m) => write!(f, "{m}"),
-            SimError::NotInactive => write!(f, "cannot skip: species is in its active hours"),
             SimError::RunOver => write!(f, "the run is over"),
             SimError::InvalidData(m) => write!(f, "invalid data: {m}"),
         }

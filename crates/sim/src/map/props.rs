@@ -1,4 +1,37 @@
-use super::{FixtureKind, LeafCycle, LeafType, MapData, Source, TreeGenus, Vec2};
+use super::{AreaKind, Cover, FixtureKind, LeafCycle, LeafType, MapData, Source, TreeGenus, Vec2};
+
+pub fn is_fruit_tree(map: &MapData, prop_idx: usize) -> bool {
+    let Some(prop) = map.props.get(prop_idx) else { return false };
+    if prop.kind != PropKind::Tree {
+        return false;
+    }
+    let rec = map.trees.iter().find(|t| t.prop as usize == prop_idx);
+    if let Some(t) = rec {
+        if t.palm || t.leaf_type == Some(LeafType::Needleleaved) {
+            return false;
+        }
+        if let Some(g) = t.genus {
+            return matches!(g, TreeGenus::Prunus | TreeGenus::Sorbus);
+        }
+        if t.height_m > 10.5 {
+            return false;
+        }
+    }
+    let c = map.footing(prop.pos).cover;
+    if c.carriageway() || matches!(c, Cover::Sidewalk | Cover::Paved | Cover::Drive | Cover::Bay) {
+        return false;
+    }
+    let in_garden = map.areas.iter().any(|a| matches!(a.kind, AreaKind::Yard | AreaKind::Park | AreaKind::Wood) && a.contains(prop.pos));
+    if !in_garden {
+        return false;
+    }
+    let qx = (prop.pos.x * 2.0).round() as i32 as u32;
+    let qy = (prop.pos.y * 2.0).round() as i32 as u32;
+    let mut h = qx.wrapping_mul(0x9E37_79B1) ^ qy.wrapping_mul(0x85EB_CA77);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    (h >> 16) % 100 < 16
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tree {

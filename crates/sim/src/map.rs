@@ -7,7 +7,7 @@ pub use area::{
 mod fence;
 pub use fence::{Fence, FenceMaterial, Opening, OpeningKind};
 mod props;
-pub use props::{fixture_size, FixtureDetail, Prop, PropKind, Tree};
+pub use props::{fixture_size, is_fruit_tree, FixtureDetail, Prop, PropKind, Tree};
 mod index;
 pub use index::{ObstacleGrid, ObstacleIndex};
 mod mutate;
@@ -142,7 +142,11 @@ pub enum WallKind {
 
 impl WallKind {
     pub fn is_rough(self) -> bool {
-        matches!(self, WallKind::Brick | WallKind::Stone | WallKind::Wood | WallKind::Plaster)
+        matches!(self, WallKind::Brick | WallKind::Stone | WallKind::Wood)
+    }
+
+    pub fn is_wood(self) -> bool {
+        self == WallKind::Wood
     }
 }
 
@@ -381,6 +385,10 @@ impl Drainpipe {
             PipeMaterial::Pvc => 8.0,
             PipeMaterial::CastIron => 40.0,
         }
+    }
+
+    pub fn is_smooth(&self) -> bool {
+        self.material == PipeMaterial::Pvc
     }
 }
 

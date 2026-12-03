@@ -1,29 +1,24 @@
-
 use std::process::ExitCode;
 
 use bevy::app::AppExit;
 use bevy::prelude::*;
-use sim::map::Vec2 as MapVec2;
-use mechanics::calls::{CallKind, Errand};
-use sim::humans::{Alert, PetKind, Posture, Presence, Reaction};
+use mechanics::crew::Activity;
+use mechanics::survival::Cargo;
 use mechanics::Command;
+use sim::humans::{PetKind, Posture, Presence, Reaction, StrikeStage};
+use sim::map::Vec2 as MapVec2;
 
-use super::{call, DevWorld};
-use crate::camera::FollowCamera;
+use super::DevWorld;
 use crate::engine::gait::IndividualTraits;
 use crate::engine::track::{Behind, Track};
-use crate::engine::{LocoIntent, LocoState, ModelRegistry};
+use crate::engine::{LocoIntent, ModelRegistry};
 use crate::geom::{rgb, to_bevy, Geo};
 use crate::people::{self, Act, Doing};
-use crate::ui::style::{panel, panel_border, text, INK, PANEL_BG, SMALL_SIZE, TEXT_SIZE};
+use crate::ui::style::{panel, panel_border, text, INK, PANEL_BG, SMALL_SIZE};
 use crate::Settings;
 
 const LINGER_S: f32 = 2.5;
-const FLIGHT_M: f32 = 6.0;
-const SIGHT_STEPS: u32 = 40;
-const DEN_SIDES: usize = 18;
-const DEN_BACK_M: f32 = 1.0;
-const DEN_SCALE: f32 = 0.75;
+const PERSON_WALK_MS: f32 = 1.4;
 
 #[derive(Component)]
 struct PersonView(sim::EntityId);
@@ -32,11 +27,11 @@ struct CarView(usize, usize);
 #[derive(Component)]
 struct DoorView(usize);
 #[derive(Component)]
-struct CrewView(sim::EntityId);
+pub(crate) struct CrewView(pub(crate) sim::EntityId);
 #[derive(Component)]
-struct PetView(sim::EntityId);
+pub(crate) struct PetView(pub(crate) sim::EntityId);
 #[derive(Component)]
-struct Chip(sim::EntityId);
+struct DroppedFoodView(usize);
 #[derive(Component)]
 struct DevPanel;
 
@@ -46,51 +41,41 @@ struct Ending {
 }
 
 #[derive(Component)]
-struct DenView(MapVec2);
+struct CargoView(bool);
 
-fn sync_dens(mut commands: Commands, w: Res<DevWorld>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, q: Query<(Entity, &DenView)>) {
-    let live: Vec<MapVec2> = w.sim().modules.squads.squads.iter().filter(|s| s.is_live()).map(|s| s.hq).collect();
-    for (e, _) in q.iter().filter(|(_, d)| !live.contains(&d.0)) {
-        commands.entity(e).despawn();
+fn sync_cargo(
+    mut commands: Commands,
+    w: Res<DevWorld>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    player: Query<&Transform, (With<crate::sandbox::SandboxPlayer>, Without<CargoView>)>,
+    mut bundles: Query<(Entity, &CargoView, &mut Transform, &mut Visibility)>,
+) {
+    let p = w.sim();
+    let want = if let (Some((cargo, _)), Ok(tf)) = (p.modules.survival.cargo, player.single()) {
+        let len = p.world().shared.movers.drivers.get(&p.world().shared.player).map_or(0.5, |d| d.traits().length_m());
+        let fwd = tf.rotation * Vec3::NEG_Z;
+        let at = tf.translation + fwd * (len * 0.56) + Vec3::Y * (len * 0.28);
+        Some((cargo == Cargo::Bedding, Transform::from_translation(at).with_rotation(tf.rotation).with_scale(Vec3::splat((len * 0.32).clamp(0.08, 0.24)))))
+    } else {
+        None
+    };
+    for (e, cv, ..) in &bundles {
+        if want.is_none_or(|(is_mat, _)| cv.0 != is_mat) {
+            commands.entity(e).despawn();
+        }
     }
-    for at in live.into_iter().filter(|at| !q.iter().any(|(_, d)| d.0 == *at)) {
-        let mut earth = Geo::default();
-        earth.colour(rgb(92, 70, 48));
-        let ring = |r: f32, h: f32, k: usize| {
-            let a = k as f32 / DEN_SIDES as f32 * std::f32::consts::TAU;
-            let lump = 1.0 + (0.12 * (a * 3.0 + at.x).sin() + 0.08 * (a * 5.0 + at.y).cos()) * (1.0 - a.sin().max(0.0)) * (r / 0.95);
-            Vec3::new(a.cos() * r * lump, h * lump, a.sin() * r * lump)
-        };
-        let rings = [(1.0, -0.6), (0.95, -0.1), (0.8, 0.16), (0.55, 0.36), (0.25, 0.46), (0.0, 0.48)];
-        for pair in rings.windows(2) {
-            for k in 0..DEN_SIDES {
-                let (a, b, c, d) = (ring(pair[0].0, pair[0].1, k), ring(pair[0].0, pair[0].1, k + 1), ring(pair[1].0, pair[1].1, k + 1), ring(pair[1].0, pair[1].1, k));
-                earth.quad(a, b, c, d, (a + c) * 0.5 + Vec3::Y * 0.4);
-            }
+    if let Some((is_mat, tf)) = want {
+        if let Some((_, _, mut cur, mut vis)) = bundles.iter_mut().find(|(_, cv, ..)| cv.0 == is_mat) {
+            *cur = tf;
+            vis.set_if_neq(Visibility::Inherited);
+        } else {
+            let mut g = Geo::default();
+            g.colour(if is_mat { rgb(118, 138, 70) } else { rgb(208, 152, 78) });
+            g.cuboid(Vec3::ZERO, Vec3::new(0.9, 0.55, 0.65), 0.0);
+            let mat = mats.add(StandardMaterial { perceptual_roughness: 0.85, ..default() });
+            commands.spawn((CargoView(is_mat), Mesh3d(meshes.add(g.into_mesh())), MeshMaterial3d(mat), tf));
         }
-        earth.colour(rgb(12, 10, 9));
-        let face = |x: f32, y: f32| ((if y > 0.16 { 0.8 - 1.25 * (y - 0.16) } else { 0.8 + 0.577 * (0.16 - y) }).powi(2) - x * x).sqrt() + 0.015;
-        for k in 0..DEN_SIDES {
-            let p = |k: usize| {
-                let a = k as f32 / DEN_SIDES as f32 * std::f32::consts::TAU;
-                let (x, y) = (a.cos() * 0.2, 0.18 + a.sin() * 0.14);
-                Vec3::new(x, y, face(x, y))
-            };
-            earth.tri(Vec3::new(0.0, 0.18, face(0.0, 0.18)), p(k), p(k + 1), Vec3::new(0.0, 0.6, 0.8));
-        }
-        let map = w.sim().map();
-        let spot = |k: u32| {
-            let a = k as f32 * std::f32::consts::FRAC_PI_4;
-            (a, MapVec2::new(at.x + a.cos() * DEN_BACK_M, at.y + a.sin() * DEN_BACK_M))
-        };
-        let worth = |p: MapVec2| {
-            let crowd = map.props.iter().filter(|q| (q.pos.x - p.x).hypot(q.pos.y - p.y) < 1.0).count() + map.fences.iter().filter(|f| sim::map::dist_to_boundary(&f.points, p) < 0.9).count();
-            (map.is_blocked(p) as u32 * 10 + crowd as u32 * 3) as f32 + (map.walking_height(p) - map.walking_height(at)).abs()
-        };
-        let (a, back) = (0..8).map(spot).min_by(|x, y| worth(x.1).total_cmp(&worth(y.1))).expect("eight ways");
-        let placed = Transform::from_translation(to_bevy(back, map.walking_height(back))).with_rotation(Quat::from_rotation_y(a - std::f32::consts::FRAC_PI_2)).with_scale(Vec3::splat(DEN_SCALE));
-        let mat = mats.add(StandardMaterial { perceptual_roughness: 1.0, ..default() });
-        commands.spawn((DenView(at), Mesh3d(meshes.add(earth.into_mesh())), MeshMaterial3d(mat), placed));
     }
 }
 
@@ -102,8 +87,11 @@ impl Plugin for LiveViewPlugin {
             .add_systems(
                 Update,
                 (
-                    sync_dens,
-                    (sync_people, sync_pets, sync_cars, sync_doors, crate::furnishings::sync, roster, sync_crew, chips).chain().after(crate::sandbox::drive_player).before(crate::engine::gait::drive_gait),
+                    sync_dropped_food,
+                    (sync_people, sync_pets, sync_cars, sync_doors, crate::furnishings::sync, roster, sync_crew, sync_cargo)
+                        .chain()
+                        .after(crate::sandbox::drive_player)
+                        .before(crate::engine::gait::drive_gait),
                 )
                     .run_if(in_state(crate::screen::AppPhase::World))
                     .run_if(resource_exists::<DevWorld>),
@@ -179,16 +167,6 @@ fn spawn_town(
         commands.spawn((Mesh3d(meshes.add(g.into_mesh())), MeshMaterial3d(lit.clone()), Transform::default(), DoorView(i), Name::new(format!("garage door {i}"))));
     }
     crate::furnishings::spawn(&mut commands, &mut meshes, &made, &leaf, w.sim());
-    for id in h.humans.iter().map(|p| p.id).chain(h.pets.iter().map(|p| p.id)) {
-        commands.spawn((
-            Chip(id),
-            Node { position_type: PositionType::Absolute, padding: UiRect::axes(Val::Px(7.0), Val::Px(2.0)), ..default() },
-            BackgroundColor(Color::srgb(0.95, 0.8, 0.2)),
-            Visibility::Hidden,
-            children![(Text::new(""), text(TEXT_SIZE, Color::srgb(0.1, 0.06, 0.04)))],
-        ));
-    }
-    println!("dev: drawn: {} people, {} pets, {} cars, {} garage doors, {} things", h.humans.len(), h.pets.len(), h.plan.cars.len(), h.plan.garage_doors.len(), h.plan.things.len());
 }
 
 fn spawn_panel(mut commands: Commands, mut ending: ResMut<Ending>) {
@@ -213,9 +191,9 @@ fn roster(mut commands: Commands, registry: Res<ModelRegistry>, w: Res<DevWorld>
         let driver = world.shared.movers.drivers.get(&a.id);
         let (id, length) = match driver {
             Some(d) => (crate::engine::source::individual_model_id(&d.me().who), d.me().traits.length_m()),
-            None => (a.def().id.clone(), crate::models::species_length_m(&a.def().id)),
+            None => (a.species.data_id().to_string(), crate::models::species_length_m(a.species.data_id())),
         };
-        let label = if Some(a.id) == w.mate { "squad mate".to_string() } else { a.name.clone() };
+        let label = a.name.clone();
         if let Some(e) = registry.spawn(&mut commands, &id, length, Transform::from_translation(to_bevy(body.pos, body.z)), &label) {
             commands.entity(e).insert((CrewView(a.id), LocoIntent::default(), Track::default()));
             if let Some(d) = driver {
@@ -225,39 +203,21 @@ fn roster(mut commands: Commands, registry: Res<ModelRegistry>, w: Res<DevWorld>
     }
 }
 
-fn keys(input: Res<ButtonInput<KeyCode>>, mut w: ResMut<DevWorld>, map: Res<crate::sandbox::SandboxMap>) {
+fn keys(input: Res<ButtonInput<KeyCode>>, mut w: ResMut<DevWorld>) {
     let me = w.player();
     let p = w.pos_of(me);
     if input.just_pressed(KeyCode::KeyT) {
-        if w.sim().world().modules.humans.eating(me).is_some() {
-            w.pending.push(Command::StopEating);
-        } else if let Some(t) = w.reachable_thing(p) {
-            w.pending.push(Command::Eat { thing: t });
-        } else {
-            w.log.push("nothing to eat in reach".into());
-        }
+        w.pending.push(Command::Eat);
     }
     if input.just_pressed(KeyCode::KeyK) {
-        match w.reachable_thing(p) {
-            Some(t) => w.pending.push(Command::Knock { thing: t }),
-            None => w.log.push("nothing to knock over in reach".into()),
+        if let Some(t) = w.reachable_thing(p) {
+            w.pending.push(Command::Knock { thing: t });
         }
-    }
-    if input.just_pressed(KeyCode::KeyZ) {
-        match w.decoy_call(&map.0, p) {
-            Some(c) => w.pending.push(c),
-            None => w.log.push("nobody outside to draw off".into()),
-        }
-    }
-    if let (true, Some(mate)) = (input.just_pressed(KeyCode::KeyX), w.mate) {
-        w.pending.push(call(CallKind::Send(Errand::Follow), mate, p));
     }
     if input.just_pressed(KeyCode::KeyB) {
         w.show_sight = !w.show_sight;
     }
 }
-
-const PERSON_WALK_MS: f32 = 1.4;
 
 fn walk_of(t: Option<&IndividualTraits>) -> f32 {
     t.map_or(1.0, |t| t.0.walk_ms)
@@ -289,15 +249,20 @@ fn sync_people(time: Res<Time>, w: Res<DevWorld>, mut shown: ResMut<crate::indoo
     }
     for (pv, mut tf, mut vis, mut track, mut doing) in &mut q {
         let Some(p) = h.humans.iter().find(|p| p.id == pv.0) else {
-            *vis = Visibility::Hidden;
+            vis.set_if_neq(Visibility::Hidden);
             continue;
         };
         let s = &p.life;
         let spot = home.iter().position(|q| q.id == p.id).map(|k| spots[k]);
-        *vis = if p.presence == Presence::Outside || spot.is_some() { Visibility::Inherited } else { Visibility::Hidden };
+        vis.set_if_neq(if p.presence == Presence::Outside || spot.is_some() { Visibility::Inherited } else { Visibility::Hidden });
         let b = world.shared.bodies.get(&p.id);
-        let target = spot.map_or_else(|| to_bevy(b.map_or(MapVec2::new(0.0, 0.0), |b| b.pos), b.map_or(0.0, |b| b.z)), |s| s.0);
-        let bed = spot.and_then(|s| s.1);
+        let reacting = !matches!(s.reaction, Reaction::Routine);
+        let target = if reacting || spot.is_none() {
+            to_bevy(b.map_or(MapVec2::new(0.0, 0.0), |b| b.pos), b.map_or(0.0, |b| b.z))
+        } else {
+            spot.expect("checked").0
+        };
+        let bed = if reacting { None } else { spot.and_then(|s| s.1) };
         match bed {
             Some(feet) => *tf = Transform::from_translation(target).with_rotation(yaw_of(feet) * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
             None => {
@@ -317,42 +282,99 @@ fn sync_people(time: Res<Time>, w: Res<DevWorld>, mut shown: ResMut<crate::indoo
     }
 }
 
-fn sync_pets(time: Res<Time>, w: Res<DevWorld>, behind: Res<Behind>, shown: Res<crate::indoor::IndoorShown>, mut q: Query<(&PetView, &mut Transform, &mut Visibility, &mut LocoIntent, &mut Track, Option<&IndividualTraits>)>) {
+fn sync_pets(time: Res<Time>, w: Res<DevWorld>, behind: Res<Behind>, shown: Res<crate::indoor::IndoorShown>, mut q: Query<(&PetView, &mut Transform, &mut Visibility, &mut LocoIntent, &mut Track, Option<&IndividualTraits>, Option<&mut crate::models::ActionAnim>)>) {
     let dt = time.delta_secs();
     let world = w.sim().world();
     let h = &world.modules.humans;
     let home: Vec<&sim::humans::Pet> = h.pets.iter().filter(|p| p.presence == Presence::Indoors && p.life.inside.is_some() && p.life.inside == shown.building.map(|b| b as u32)).collect();
     let who: Vec<(MapVec2, Option<&str>, bool, f32)> = home.iter().map(|p| (w.pos_of(p.id), None, false, 0.0)).collect();
     let spots = shown.building.map_or(Vec::new(), |bi| crate::indoor::spots(w.sim().map(), bi, &who));
-    for (pv, mut tf, mut vis, mut li, mut track, traits) in &mut q {
+    for (pv, mut tf, mut vis, mut li, mut track, traits, mut anim) in &mut q {
         let Some(p) = h.pets.iter().find(|p| p.id == pv.0) else {
-            *vis = Visibility::Hidden;
+            vis.set_if_neq(Visibility::Hidden);
             continue;
         };
         let spot = home.iter().position(|q| q.id == p.id).map(|k| spots[k].0);
-        *vis = if p.presence == Presence::Outside || spot.is_some() { Visibility::Inherited } else { Visibility::Hidden };
-        match world.shared.movers.drivers.get(&p.id).filter(|_| spot.is_none() && !world.shared.movers.is_parked(p.id)) {
+        vis.set_if_neq(if p.presence == Presence::Outside || spot.is_some() { Visibility::Inherited } else { Visibility::Hidden });
+        let reacting = !matches!(p.life.reaction, Reaction::Routine);
+        match world.shared.movers.drivers.get(&p.id).filter(|_| (spot.is_none() || reacting) && !world.shared.movers.is_parked(p.id)) {
             Some(d) => *li = track.follow(d, behind.rest, dt, &mut tf),
             None => {
-                let at = spot.or_else(|| world.shared.bodies.get(&p.id).map(|b| to_bevy(b.pos, b.z))).unwrap_or(tf.translation);
+                let at = if reacting {
+                    world.shared.bodies.get(&p.id).map(|b| to_bevy(b.pos, b.z))
+                } else {
+                    spot.or_else(|| world.shared.bodies.get(&p.id).map(|b| to_bevy(b.pos, b.z)))
+                }
+                .unwrap_or(tf.translation);
                 *li = track.ease(&mut tf, at, yaw_of(p.life.facing), walk_of(traits), dt);
+            }
+        }
+        if let Some(ref mut an) = anim {
+            let tick = world.shared.tick;
+            if tick < p.stun_until {
+                an.hold(crate::models::Gesture::Flinch);
+            } else {
+                match &p.life.reaction {
+                    Reaction::Stalk { .. } => an.hold(crate::models::Gesture::Crouch),
+                    Reaction::Posture { .. } | Reaction::Shoo { .. } => {
+                        an.hold(if p.kind == PetKind::Cat { crate::models::Gesture::Hiss } else { crate::models::Gesture::Growl });
+                    }
+                    Reaction::Strike { stage: StrikeStage::Windup, .. } => an.hold(crate::models::Gesture::Coil),
+                    Reaction::Strike { stage: StrikeStage::Lunge, .. } => {
+                        an.hold(if p.kind == PetKind::Cat { crate::models::Gesture::Swipe } else { crate::models::Gesture::Bite });
+                    }
+                    Reaction::Strike { stage: StrikeStage::Recover, .. } => an.hold(crate::models::Gesture::Recover),
+                    Reaction::Flee { .. } => an.hold(crate::models::Gesture::Flee),
+                    Reaction::Feed { eating: true, .. } => an.hold(crate::models::Gesture::Eat),
+                    Reaction::Greet { .. } => an.hold(crate::models::Gesture::Friendly),
+                    _ => {}
+                }
             }
         }
     }
 }
 
-fn sync_crew(time: Res<Time>, w: Res<DevWorld>, behind: Res<Behind>, mut q: Query<(&CrewView, &mut Transform, &mut Visibility, &mut LocoIntent, &mut Track, Option<&IndividualTraits>)>) {
+fn sync_dropped_food(
+    mut commands: Commands,
+    w: Res<DevWorld>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    mut q: Query<(Entity, &DroppedFoodView, &mut Transform)>,
+) {
+    let list = &w.sim().world().modules.humans.dropped_food;
+    for (e, v, _) in &q {
+        if v.0 >= list.len() {
+            commands.entity(e).despawn();
+        }
+    }
+    for (i, f) in list.iter().enumerate() {
+        let tf = Transform::from_translation(to_bevy(f.pos, f.z + 0.06));
+        if let Some((_, _, mut cur)) = q.iter_mut().find(|(_, v, _)| v.0 == i) {
+            *cur = tf;
+        } else {
+            let mut g = Geo::default();
+            g.colour(rgb(218, 162, 74));
+            g.cuboid(Vec3::ZERO, Vec3::new(0.22, 0.11, 0.18), 0.0);
+            let mat = mats.add(StandardMaterial { perceptual_roughness: 0.85, ..default() });
+            commands.spawn((DroppedFoodView(i), Mesh3d(meshes.add(g.into_mesh())), MeshMaterial3d(mat), tf));
+        }
+    }
+}
+
+fn sync_crew(time: Res<Time>, w: Res<DevWorld>, behind: Res<Behind>, mut q: Query<(&CrewView, &mut Transform, &mut Visibility, &mut LocoIntent, &mut Track, Option<&IndividualTraits>, Option<&mut crate::models::ActionAnim>)>) {
     let world = w.sim().world();
     let dt = time.delta_secs();
-    for (cv, mut tf, mut vis, mut li, mut track, traits) in &mut q {
+    for (cv, mut tf, mut vis, mut li, mut track, traits, anim) in &mut q {
         if let Some(d) = world.shared.movers.drivers.get(&cv.0) {
-            *vis = if world.shared.movers.is_parked(cv.0) { Visibility::Hidden } else { Visibility::Inherited };
+            vis.set_if_neq(if world.shared.movers.is_parked(cv.0) { Visibility::Hidden } else { Visibility::Inherited });
             *li = track.follow(d, behind.rest, dt, &mut tf);
-        } else if let (Some(b), Some(a)) = (world.shared.bodies.get(&cv.0), w.sim().modules.crew.animal(cv.0)) {
-            let height = if a.airborne { FLIGHT_M } else { w.sim().map().walking_height(b.pos) };
+        } else if let Some(b) = world.shared.bodies.get(&cv.0) {
+            let height = w.sim().map().walking_height(b.pos);
             *li = track.ease(&mut tf, to_bevy(b.pos, height), yaw_of(b.heading), walk_of(traits), dt);
-            if a.airborne {
-                li.state = LocoState::Airborne;
+        }
+        if let (Some(mut an), Some(a)) = (anim, w.sim().modules.crew.animal(cv.0)) {
+            if matches!(a.activity, Activity::Foraging) {
+                an.hold(crate::models::Gesture::Eat);
             }
         }
     }
@@ -364,10 +386,12 @@ fn sync_cars(w: Res<DevWorld>, mut q: Query<(&CarView, &mut Transform, &mut Visi
         let c = &cars[cv.0];
         match (!c.away).then_some((c.pos, c.heading)) {
             Some((p, h)) => {
-                *vis = Visibility::Inherited;
+                vis.set_if_neq(Visibility::Inherited);
                 *tf = crate::car::pose(w.sim().map(), cv.1, p, h);
             }
-            None => *vis = Visibility::Hidden,
+            None => {
+                vis.set_if_neq(Visibility::Hidden);
+            }
         }
     }
 }
@@ -386,89 +410,18 @@ fn sync_doors(w: Res<DevWorld>, mut q: Query<(&DoorView, &mut Transform)>) {
     }
 }
 
-fn chips(
-    w: Res<DevWorld>,
-    people: Query<(&PersonView, &Transform, &Visibility), Without<Chip>>,
-    pets: Query<(&PetView, &Transform, &Visibility), Without<Chip>>,
-    camera: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
-    mut q: Query<(&Chip, &mut Node, &mut Visibility, &mut BackgroundColor, &Children)>,
-    mut texts: Query<&mut Text>,
-    scale: Res<UiScale>,
-    driver: Res<crate::drive::Driver>,
-    covered: Option<Res<crate::prefs::Covered>>,
-    mm: Res<crate::minimap::Minimap>,
-) {
-    let Ok((cam, cam_tf)) = camera.single() else { return };
-    let h = &w.sim().world().modules.humans;
-    for (chip, mut node, mut vis, mut bg, children) in &mut q {
-        *vis = Visibility::Hidden;
-        let person = h.humans.iter().find(|p| p.id == chip.0).map(|p| (p.mind.alert, 2.1));
-        let Some((alert, up)) = person.or_else(|| h.pets.iter().find(|p| p.id == chip.0).map(|p| (p.mind.alert, 0.9))) else { continue };
-        let seen = people.iter().find(|(p, ..)| p.0 == chip.0).map(|(_, tf, v)| (tf.translation, *v)).or_else(|| pets.iter().find(|(p, ..)| p.0 == chip.0).map(|(_, tf, v)| (tf.translation, *v)));
-        let Some((at, Visibility::Inherited)) = seen else { continue };
-        let (glyph, col) = match alert {
-            Alert::Unaware => continue,
-            Alert::Curious => ("?", Color::srgb(0.98, 0.85, 0.25)),
-            Alert::Searching => ("??", Color::srgb(0.98, 0.6, 0.2)),
-            Alert::Chasing => ("!", Color::srgb(0.95, 0.25, 0.2)),
-        };
-        let (eye, head) = (cam_tf.translation(), at + Vec3::Y * up);
-        let walled = (1..SIGHT_STEPS).any(|k| crate::drive::near_wall(&driver.world, eye.lerp(head, k as f32 / SIGHT_STEPS as f32), 0.0));
-        if walled || covered.as_ref().is_some_and(|c| c.0) || mm.big {
-            continue;
-        }
-        let Ok(p) = cam.world_to_viewport(cam_tf, head) else { continue };
-        node.left = Val::Px(p.x / scale.0 - 10.0);
-        node.top = Val::Px(p.y / scale.0 - 20.0);
-        bg.0 = col;
-        *vis = Visibility::Inherited;
-        for c in children.iter() {
-            if let Ok(mut t) = texts.get_mut(c) {
-                **t = glyph.to_string();
-            }
-        }
-    }
-}
-
 fn panel_text(w: Res<DevWorld>, q: Query<&Children, With<DevPanel>>, mut texts: Query<&mut Text>) {
     let world = w.sim().world();
     let h = &world.modules.humans;
     let me = w.player();
     let here = w.pos_of(me);
-    let mut s = format!("{}   (real time: {:.0} s)\n", w.clock_label(), w.clock);
-    let indoors = h.humans.iter().filter(|p| p.presence == Presence::Indoors).count();
-    let away = h.humans.iter().filter(|p| p.presence == Presence::Away).count();
-    s.push_str(&format!("{} people in {} homes: {} indoors, {} away, out of doors:\n", h.humans.len(), h.households.len(), indoors, away));
+    let mut s = format!("{}   ({:.0} s)\n", w.clock_label(), w.clock);
     let mut out: Vec<usize> = (0..h.humans.len()).filter(|&i| h.humans[i].presence == Presence::Outside || !matches!(h.humans[i].life.reaction, Reaction::Routine)).collect();
     out.sort_by(|a, b| dist(w.pos_of(h.humans[*a].id), here).total_cmp(&dist(w.pos_of(h.humans[*b].id), here)));
     for &i in out.iter().take(6) {
         let p = &h.humans[i];
         let r = &h.plan.residents[p.resident as usize];
-        let doing = match &p.life.reaction {
-            Reaction::Routine => r.plan.get(p.life.act).map_or("-".to_string(), |a| if a.why.is_empty() { a.kind.label().to_string() } else { a.why.clone() }),
-            Reaction::Look { .. } => "looking round".into(),
-            Reaction::Investigate { .. } => "going to look".into(),
-            Reaction::Chase { target, .. } => format!("CHASING {}", if *target == me { "YOU" } else if Some(*target) == w.mate { "the squad mate" } else { "an animal" }),
-            Reaction::Shoo { .. } => "shooing".into(),
-            Reaction::Return { .. } => "going back".into(),
-        };
-        s.push_str(&format!("  {} ({}, {:.0} m): {doing}  [noticed you {:.0}%]\n", r.name, r.role.name(), dist(w.pos_of(p.id), here), (p.mind.awareness_of(me) * 100.0).min(150.0)));
-    }
-    let pets_out = h.pets.iter().filter(|p| p.presence == Presence::Outside).count();
-    s.push_str(&format!("{} pets, {} out\n", h.pets.len(), pets_out));
-    let order = w.mate.and_then(|mate| w.sim().modules.calls.order_of(mate));
-    s.push_str(&format!("squad mate: {}\n", order.map_or("its own business", |o| o.status())));
-    if let Some(t) = h.eating(me) {
-        s.push_str(&format!("eating from the {} ({} seeds left)\n", h.plan.things[t as usize].kind.name(), h.things[t as usize].seeds));
-    } else if let Some(t) = w.reachable_thing(here) {
-        let st = &h.things[t as usize];
-        s.push_str(&format!("in reach: {} ({} seeds)  T eat  K knock over\n", h.plan.things[t as usize].kind.name(), st.seeds));
-    }
-    s.push_str("Z decoy   X recall   B what they see\n");
-    for l in w.log.iter().rev().take(6).rev() {
-        let text = l.split_once("] ").map_or(l.as_str(), |(_, t)| t);
-        let time = l.split(", ").next().and_then(|a| a.rsplit(' ').next()).unwrap_or("");
-        s.push_str(&format!("{time} {}\n", text.chars().take(64).collect::<String>()));
+        s.push_str(&format!("  {} ({:.0} m): {:?} [{:.0}%]\n", r.name, dist(w.pos_of(p.id), here), p.life.reaction, (p.mind.awareness_of(me) * 100.0).min(150.0)));
     }
     for children in &q {
         for c in children.iter() {

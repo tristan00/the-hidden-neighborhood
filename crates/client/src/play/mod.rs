@@ -2,19 +2,12 @@
 
 mod actions;
 mod feed;
-mod shelter;
 
-use std::collections::BTreeMap;
 use std::process::ExitCode;
-use std::sync::mpsc::Receiver;
-use std::sync::Mutex;
 
 use bevy::app::AppExit;
 use bevy::prelude::*;
-use mechanics::api::Request;
-use mechanics::calls::CallKind;
 use mechanics::game::{Game, GameSpec};
-use mechanics::Command;
 use sim::map::{MapData, Vec2 as MapVec2};
 
 use crate::devlevel::DevWorld;
@@ -23,37 +16,41 @@ use crate::minimap::Fog;
 use crate::prefs::{Act, Binds};
 use crate::screen::{AppPhase, SharedPipeline};
 use crate::ui::settings::SettingsUi;
-use crate::ui::widgets::{pressed, Btn, Nav};
+use crate::ui::style::{panel_border, text, INK, INK_DIM, PANEL_BG};
+use crate::ui::widgets::{button, column, cover, pressed, Btn, Nav};
 use crate::Settings;
 
-pub use actions::prompts;
-pub use feed::refresh;
-
-const TOAST_SECS: f32 = 5.0;
-const NOTICE_M: f32 = 40.0;
-const AT_HOME_M: f32 = 6.0;
-const ORDERS: [(Act, &str); 5] = [(Act::Follow, "follow"), (Act::Stay, "stay"), (Act::Attack, "attack"), (Act::Decoy, "decoy"), (Act::Escape, "escape")];
-const AIMED: [(Act, &str); 4] = [(Act::Bite, "bite"), (Act::Claw, "claw"), (Act::Feed, "feed"), (Act::Recruit, "recruit")];
+pub use actions::{hostile_pet_near, pet_standoff_near, primary_hint, vocal_hint};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Overlay { #[default] None, Pause, Shelter, Dead }
+enum Overlay {
+    #[default]
+    None,
+    Pause,
+    Dead,
+}
+
 #[derive(Component, Clone, Debug)]
-enum Press { Resume, Settings, Save, Load, MainMenu, Quit, Tab(usize), Row(usize), Turn(usize, i32), Page(i32) }
+enum Press {
+    Resume,
+    Settings,
+    Save,
+    Load,
+    MainMenu,
+    Quit,
+}
+
+#[derive(Component)]
+struct OverlayRoot;
 
 #[derive(Resource, Default)]
 pub struct PlayUi {
     overlay: Overlay,
-    tab: usize,
-    page: usize,
-    picks: BTreeMap<String, usize>,
-    sure: Option<Command>,
-    tabs: Vec<(&'static str, Vec<shelter::Row>)>,
     seen: usize,
-    pub(super) last_tick: Option<u64>,
+    pub(super) seen_people: usize,
+    pub hurt_flash: f32,
     ui_paused: bool,
     dirty: bool,
-    pub senses: bool,
-    pub toasts: Vec<(String, f32)>,
 }
 
 impl PlayUi {
@@ -61,60 +58,46 @@ impl PlayUi {
         self.overlay != Overlay::None
     }
 
-    fn open(&mut self, o: Overlay) {
-        *self = PlayUi {
-            overlay: o,
-            seen: self.seen,
-            last_tick: self.last_tick,
-            ui_paused: self.ui_paused,
-            dirty: true,
-            senses: self.senses,
-            toasts: std::mem::take(&mut self.toasts),
-            ..default()
-        };
-    }
-
-    fn say(&mut self, what: impl Into<String>, now: f32) {
-        self.toasts.push((what.into(), now + TOAST_SECS));
+    fn set(&mut self, o: Overlay) {
+        if self.overlay != o {
+            self.overlay = o;
+            self.dirty = true;
+        }
     }
 }
 
-#[derive(Resource)]
-pub(crate) struct ApiPort(pub Mutex<Receiver<Request>>);
-
 pub(crate) fn build_world(pipe: &place::Pipeline, mut settings: Settings, on_preview: &mut dyn FnMut(&MapData)) -> Result<crate::sandbox::BuiltWorld, String> {
-    let (place, size) = match (&settings.place, settings.bbox) {
-        (Some(p), _) => (p.clone(), area::DEFAULT_SIZE_M),
-        (None, Some(b)) => {
-            let (lat, lon, h, _) = area_describer::bbox_square(b);
-            (place::PlaceSpec::LatLon { lat, lon }, h)
+    let game = match (&settings.scenario, &settings.load) {
+        (Some(sc), _) => Game::start_scenario(sc)?,
+        (None, Some(name)) => Game::load_with(name, pipe)?,
+        (None, None) => {
+            let place = settings.place.clone().ok_or("--place is required")?;
+            let size = if settings.size_given { settings.size as f64 } else { area::DEFAULT_SIZE_M };
+            let spec = GameSpec { place, size_m: size, seed: settings.seed, species: settings.species, residents: settings.residents_cap };
+            Game::start_with(spec, pipe)?
         }
-        (None, None) => (place::PlaceSpec::Preset(settings.map.clone()), area::DEFAULT_SIZE_M),
     };
-    let spec = GameSpec { place, size_m: if settings.size_given { settings.size as f64 } else { size }, seed: settings.seed, species: settings.species, residents: settings.residents_cap };
-    let game = settings.load.as_deref().map_or_else(|| Game::start_with(spec, pipe), |n| Game::load_with(n, pipe))?;
-    settings.species = game.spec.species;
+    let mut map = game.play().map().clone();
+    on_preview(&map);
+    let prepared = crate::sandbox::prepare_map(&mut map, &settings);
+    let driver = Driver(game.play().world().shared.movers.drivers[&game.play().world().shared.player].clone());
+    let me = game.me();
+    let fog = Some(Fog::load(&map, settings.load.as_deref()));
     settings.menu = false;
     settings.game = true;
-    settings.sandbox = true;
-    let sh = &game.play().world().shared;
-    let (mut map, player, at) = (game.play().map().clone(), Driver(sh.movers.drivers[&sh.player].clone()), game.me());
-    settings.at = Some((at.x, at.y));
-    on_preview(&map);
-    println!("game: {} at {:.0},{:.0} on a {:.0} m map; {} squads", settings.species.name(), at.x, at.y, map.width, game.play().modules.squads.squads.len());
-    let api = settings.api_port.map(|port| mechanics::api::listen(port).map(|rx| (port, Mutex::new(rx)))).transpose().map_err(|e| format!("--api: {e}"))?;
-    let mut world = DevWorld::new(game, None, None, None);
+    settings.species = game.spec.species;
+    settings.at = Some((me.x, me.y));
+    settings.hour = Some(game.play().world().shared.clock.hour_f32());
+    let mut world = DevWorld::new(game, None, None);
     world.playing = true;
-    let fog = Fog::load(&map, settings.load.as_deref());
-    let prepared = crate::sandbox::prepare_map(&mut map, &settings);
-    Ok(crate::sandbox::BuiltWorld { settings, map, prepared, town: None, course: None, driver: Some(player), dev: Some(world), fog: Some(fog), api })
+    Ok(crate::sandbox::BuiltWorld { settings, map, prepared, town: None, course: None, driver: Some(driver), dev: Some(world), fog })
 }
 
 pub fn run(settings: Settings) -> ExitCode {
     match build_world(&place::Pipeline::default(), settings, &mut |_| {}) {
         Ok(b) => crate::sandbox::run_app(b.settings.clone(), Some(b)),
         Err(e) => {
-            eprintln!("urban_life: new game: {e}");
+            eprintln!("urban_life: {e}");
             ExitCode::FAILURE
         }
     }
@@ -125,30 +108,26 @@ pub struct PlayPlugin;
 impl Plugin for PlayPlugin {
     fn build(&self, app: &mut App) {
         let playing = |s: Res<Settings>| s.game;
-        app.init_resource::<PlayUi>()
-            .add_plugins(crate::hud::HudPlugin)
+        app.add_plugins(crate::hud::HudPlugin)
             .add_systems(
                 Update,
                 (
-                    serve_api.run_if(playing).run_if(resource_exists::<DevWorld>).run_if(resource_exists::<Driver>),
-                    pause_key,
+                    pause_key.run_if(playing),
                     keys.run_if(playing).run_if(resource_exists::<DevWorld>).run_if(resource_exists::<Driver>),
-                    clicks,
-                    shade,
+                    clicks.run_if(playing),
+                    shade.run_if(playing),
+                    sync_overlay.run_if(playing),
                 )
                     .chain()
-                    .before(crate::pointer::grab)
-                    .before(crate::controls::read)
-                    .before(crate::minimap::toggle)
+                    .before(crate::sandbox::drive_player)
                     .run_if(in_state(AppPhase::World)),
             )
             .add_systems(
                 Update,
-                (
-                    (feed::refresh, feed::draw_senses).chain().run_if(playing).run_if(resource_exists::<DevWorld>).run_if(resource_exists::<Driver>),
-                    shelter::sync_overlay,
-                )
+                (feed::refresh, feed::draw_world_cues)
                     .chain()
+                    .run_if(playing)
+                    .run_if(resource_exists::<DevWorld>)
                     .after(crate::sandbox::drive_player)
                     .run_if(in_state(AppPhase::World)),
             );
@@ -160,140 +139,90 @@ pub fn dist(a: MapVec2, b: MapVec2) -> f32 {
 }
 
 fn can_load(game: &Game) -> bool {
-    Game::save_dir().join(format!("{}.log", game.spec.slot())).is_file()
+    Game::save_dir().join(format!("{}.log", game.spec.slot())).exists()
 }
 
-fn save_or_load(w: &mut DevWorld, ui: &mut PlayUi, driver: &mut Driver, fog: &mut Fog, pipe: &place::Pipeline, save: bool, now: f32) -> bool {
-    let name = w.game.spec.slot();
-    let note = if save { w.game.save(&name).map(|_| "Saved") } else { w.game.restore_with(&name, pipe).map(|_| "Loaded") };
-    let ok = note.is_ok();
-    if ok {
-        if save {
-            fog.save(&name);
-        } else {
-            w.on_restore();
-            *fog = Fog::load(w.sim().map(), Some(&name));
-            ui.seen = w.sim().journal().len();
+fn save_or_load(w: &mut DevWorld, driver: &mut Driver, fog: &mut Fog, pipe: &place::Pipeline, save: bool) -> bool {
+    let slot = w.game.spec.slot();
+    if save {
+        let ok = w.game.save(&slot).is_ok();
+        if ok {
+            fog.save(&slot);
         }
+        ok
+    } else if w.game.restore_with(&slot, pipe).is_ok() {
+        w.on_restore();
         driver.0 = w.player_driver().clone();
-        ui.dirty = true;
+        *fog = Fog::load(w.sim().map(), Some(&slot));
+        true
+    } else {
+        false
     }
-    ui.say(note.map_or_else(|e| e, str::to_string), now);
-    ok
 }
 
-fn pause_key(input: Res<ButtonInput<KeyCode>>, args: Res<Settings>, settings: Res<SettingsUi>, mm: Res<crate::minimap::Minimap>, w: Option<Res<DevWorld>>, mut ui: ResMut<PlayUi>) {
-    if args.game && w.as_deref().is_some_and(|w| w.sim().is_over()) && ui.overlay != Overlay::Dead {
-        ui.open(Overlay::Dead);
+fn pause_key(
+    input: Res<ButtonInput<KeyCode>>,
+    settings: Res<SettingsUi>,
+    mm: Res<crate::minimap::Minimap>,
+    w: Option<Res<DevWorld>>,
+    mut ui: ResMut<PlayUi>,
+) {
+    if w.as_ref().is_some_and(|w| w.sim().is_over()) {
+        ui.set(Overlay::Dead);
+        return;
     }
-    if !settings.open && input.just_pressed(KeyCode::Escape) && ui.overlay != Overlay::Dead && !mm.big && (args.game || !args.scripted()) {
-        let next = if ui.covered() { Overlay::None } else { Overlay::Pause };
-        ui.open(next);
+    if settings.open || mm.big || !input.just_pressed(KeyCode::Escape) {
+        return;
+    }
+    match ui.overlay {
+        Overlay::None => ui.set(Overlay::Pause),
+        Overlay::Pause => ui.set(Overlay::None),
+        Overlay::Dead => {}
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn keys(
     binds: Binds,
-    time: Res<Time>,
-    settings: Res<SettingsUi>,
+    pointer: Res<crate::pointer::Pointer>,
+    view: Option<Res<crate::sandbox::SandboxView>>,
     mm: Res<crate::minimap::Minimap>,
     pipe: Res<SharedPipeline>,
     mut w: ResMut<DevWorld>,
-    mut ui: ResMut<PlayUi>,
+    ui: Res<PlayUi>,
     mut driver: ResMut<Driver>,
     mut fog: ResMut<Fog>,
 ) {
-    let now = time.elapsed_secs();
-    if !settings.open && binds.just_pressed(Act::Shelter) && !mm.big && matches!(ui.overlay, Overlay::None | Overlay::Shelter) {
-        match (ui.overlay, w.game.in_shelter()) {
-            (Overlay::Shelter, _) => ui.open(Overlay::None),
-            (_, true) => ui.open(Overlay::Shelter),
-            _ => ui.say("Only in a shelter", now),
-        }
-    }
-    if ui.overlay == Overlay::Shelter && !w.game.in_shelter() {
-        ui.open(Overlay::None);
-    }
-    if settings.open || ui.covered() || mm.big {
+    if ui.covered() || mm.big || !binds.open() {
         return;
     }
-    if binds.just_pressed(Act::Sense) {
-        ui.senses = !ui.senses;
-        let msg = if ui.senses { "Animal senses: on" } else { "Animal senses: off" };
-        ui.say(msg, now);
+    if binds.just_pressed(Act::Save) {
+        save_or_load(&mut w, &mut driver, &mut fog, &pipe.0, true);
+        return;
     }
-    if binds.just_pressed(Act::Use) {
-        match actions::resolve_act(&w.game, Act::Use) {
-            Some(a) => actions::act_cmd(&mut w, &mut ui, a.command, now),
-            None => ui.say("Nothing here", now),
-        }
+    if binds.just_pressed(Act::Load) {
+        save_or_load(&mut w, &mut driver, &mut fog, &pipe.0, false);
+        return;
     }
-    if binds.just_pressed(Act::Knock) {
-        match actions::resolve_act(&w.game, Act::Knock) {
-            Some(a) => {
-                actions::act_cmd(&mut w, &mut ui, a.command, now);
-                if matches!(a.command, Command::Sabotage { .. }) {
-                    ui.say(a.label, now);
-                }
-            }
-            None => ui.say("Nothing to tip or sabotage here", now),
-        }
-    }
-    if binds.just_pressed(Act::Call) {
-        if let Some(a) = actions::resolve_act(&w.game, Act::Call) {
-            actions::act_cmd(&mut w, &mut ui, a.command, now);
-        }
-    }
-    if binds.just_pressed(Act::Carry) {
-        match actions::resolve_act(&w.game, Act::Carry) {
-            Some(a) => actions::act_cmd(&mut w, &mut ui, a.command, now),
-            None => ui.say("Nothing to carry", now),
-        }
-    }
-    for (key, verb) in AIMED {
-        if binds.just_pressed(key) {
-            match actions::resolve_act(&w.game, key) {
-                Some(a) => actions::act_cmd(&mut w, &mut ui, a.command, now),
-                None if matches!(key, Act::Feed | Act::Recruit) => ui.say(format!("No one to {verb}"), now),
-                None => {}
-            }
-        }
-    }
-    for (key, call) in ORDERS {
-        if !binds.just_pressed(key) {
+    for act in [Act::Use, Act::Carry, Act::Knock, Act::Call, Act::Swipe] {
+        if act == Act::Swipe && !pointer.captured {
             continue;
         }
-        let kind = CallKind::parse(call).expect("order keys name calls");
-        let me = w.game.me();
-        let who = actions::nearest_squadmate(&w.game, mechanics::tuning::tuning().calls.voice_m).filter(|_| kind.is_directed());
-        let place = if kind.has_place() {
-            let target = if key == Act::Decoy {
-                let h = &w.sim().world().modules.humans;
-                h.humans
-                    .iter()
-                    .filter(|p| p.life.inside.is_none())
-                    .filter_map(|p| w.sim().world().shared.bodies.get(&p.id).map(|b| (b.pos, dist(b.pos, me))))
-                    .filter(|(_, d)| *d <= 45.0)
-                    .min_by(|a, b| a.1.total_cmp(&b.1))
-                    .map_or(me, |(p, _)| p)
-            } else {
-                let yaw = driver.0.body.heading;
-                let ahead = MapVec2::new(me.x + yaw.cos() * 7.0, me.y + yaw.sin() * 7.0);
-                if w.sim().map().in_bounds(ahead) { ahead } else { me }
-            };
-            ((target.x * 10.0) as i32, (target.y * 10.0) as i32)
-        } else {
-            (0, 0)
-        };
-        match (kind.is_directed(), who) {
-            (true, None) => ui.say("No squad mate in earshot", now),
-            _ => actions::act_cmd(&mut w, &mut ui, Command::Call { kind, who, x_dm: place.0, y_dm: place.1 }, now),
-        }
-    }
-    for (key, save) in [(Act::Save, true), (Act::Load, false)] {
-        if binds.just_pressed(key) {
-            save_or_load(&mut w, &mut ui, &mut driver, &mut fog, &pipe.0, save, now);
+        if binds.just_pressed(act) {
+            if let Some(a) = actions::resolve_act(&w.game, act) {
+                let cmd = if act == Act::Swipe {
+                    if let Some(v) = &view {
+                        let (s, c) = v.yaw.sin_cos();
+                        let scale = sim::AXIS_MAX as f32;
+                        mechanics::Command::Swipe { x: (-s * scale).round() as i16, y: (c * scale).round() as i16 }
+                    } else {
+                        a.command
+                    }
+                } else {
+                    a.command
+                };
+                actions::act_cmd(&mut w, cmd);
+            }
         }
     }
 }
@@ -301,80 +230,57 @@ fn keys(
 #[allow(clippy::too_many_arguments)]
 fn clicks(
     q: Query<(&Interaction, &Btn, &Press), Changed<Interaction>>,
-    time: Res<Time>,
-    args: Res<Settings>,
     pipe: Res<SharedPipeline>,
-    mut settings: ResMut<SettingsUi>,
     mut w: Option<ResMut<DevWorld>>,
-    mut ui: ResMut<PlayUi>,
     mut driver: Option<ResMut<Driver>>,
     mut fog: Option<ResMut<Fog>>,
-    mut nav: ResMut<Nav>,
-    mut next_phase: ResMut<NextState<AppPhase>>,
+    mut ui: ResMut<PlayUi>,
+    mut settings: ResMut<SettingsUi>,
+    mut next: ResMut<NextState<AppPhase>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let now = time.elapsed_secs();
-    if settings.open {
-        return;
-    }
-    for a in pressed(&q) {
-        match a {
-            Press::Resume => ui.open(Overlay::None),
+    for p in pressed(&q) {
+        match p {
+            Press::Resume => ui.set(Overlay::None),
             Press::Settings => settings.show(),
             Press::Save => {
                 if let (Some(w), Some(d), Some(f)) = (w.as_deref_mut(), driver.as_deref_mut(), fog.as_deref_mut()) {
-                    save_or_load(w, &mut ui, d, f, &pipe.0, true, now);
+                    if save_or_load(w, d, f, &pipe.0, true) {
+                        ui.set(Overlay::None);
+                    }
                 }
             }
             Press::Load => {
                 if let (Some(w), Some(d), Some(f)) = (w.as_deref_mut(), driver.as_deref_mut(), fog.as_deref_mut()) {
-                    if save_or_load(w, &mut ui, d, f, &pipe.0, false, now) {
-                        ui.open(Overlay::None);
+                    if save_or_load(w, d, f, &pipe.0, false) {
+                        ui.set(Overlay::None);
                     }
                 }
             }
-            Press::MainMenu | Press::Quit => {
-                if args.game {
-                    if let (Some(w), Some(d), Some(f)) = (w.as_deref_mut(), driver.as_deref_mut(), fog.as_deref_mut()) {
-                        if !w.sim().is_over() && !save_or_load(w, &mut ui, d, f, &pipe.0, true, now) {
-                            continue;
-                        }
-                    }
-                }
-                if matches!(a, Press::MainMenu) {
-                    next_phase.set(AppPhase::Menu);
-                } else {
-                    exit.write(AppExit::Success);
-                }
+            Press::MainMenu => {
+                ui.set(Overlay::None);
+                next.set(AppPhase::Menu);
             }
-            Press::Tab(i) => (ui.tab, ui.page, ui.sure, ui.dirty) = (i, 0, None, true),
-            Press::Row(slot) => {
-                if let Some(w) = w.as_deref_mut() {
-                    if shelter::choose(w, &mut ui, slot, now) {
-                        nav.at = None;
-                    }
-                }
+            Press::Quit => {
+                exit.write(AppExit::Success);
             }
-            Press::Turn(slot, d) => {
-                if let Some(i) = shelter::row_index(&ui, slot) {
-                    let tab = ui.tab.min(ui.tabs.len().saturating_sub(1));
-                    let key = ui.tabs.get(tab).and_then(|t| t.1.get(i)).map(|r| (r.key(), r.options.len()));
-                    if let Some((title, n)) = key {
-                        let at = ui.picks.entry(title).or_insert(0);
-                        *at = (*at as i32 + d).rem_euclid(n.max(1) as i32) as usize;
-                        (ui.sure, ui.dirty) = (None, true);
-                    }
-                }
-            }
-            Press::Page(d) => (ui.page, ui.dirty) = ((ui.page as i32 + d).max(0) as usize, true),
         }
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn shade(mut ui: ResMut<PlayUi>, settings: Res<SettingsUi>, mm: Res<crate::minimap::Minimap>, args: Res<Settings>, mut w: Option<ResMut<DevWorld>>, window: Query<&Window>, mut pointer: ResMut<crate::pointer::Pointer>, mut covered: ResMut<crate::prefs::Covered>, mut nav: ResMut<Nav>) {
+fn shade(
+    mut ui: ResMut<PlayUi>,
+    settings: Res<SettingsUi>,
+    mm: Res<crate::minimap::Minimap>,
+    args: Res<Settings>,
+    mut w: Option<ResMut<DevWorld>>,
+    window: Query<&Window>,
+    mut pointer: ResMut<crate::pointer::Pointer>,
+    mut covered: ResMut<crate::prefs::Covered>,
+    mut nav: ResMut<Nav>,
+) {
     if let Some(mut w) = w.take().filter(|_| args.game) {
-        w.resting = ui.overlay == Overlay::Shelter;
         let want_pause = ui.overlay == Overlay::Pause || settings.open;
         if want_pause {
             w.game.paused = true;
@@ -397,11 +303,58 @@ fn shade(mut ui: ResMut<PlayUi>, settings: Res<SettingsUi>, mm: Res<crate::minim
     }
 }
 
-fn serve_api(port: Option<Res<ApiPort>>, mut w: ResMut<DevWorld>, mut driver: ResMut<Driver>) {
-    let Some(port) = port else { return };
-    let requests: Vec<Request> = port.0.lock().map(|rx| rx.try_iter().collect()).unwrap_or_default();
-    for (line, reply) in requests {
-        let _ = reply.send(mechanics::api::handle_running(&mut w.game, &line));
-        driver.0 = w.player_driver().clone();
+fn sync_overlay(
+    mut commands: Commands,
+    w: Option<Res<DevWorld>>,
+    args: Res<Settings>,
+    mut ui: ResMut<PlayUi>,
+    roots: Query<Entity, With<OverlayRoot>>,
+) {
+    if !ui.dirty {
+        return;
     }
+    ui.dirty = false;
+    for e in &roots {
+        commands.entity(e).despawn();
+    }
+    if !ui.covered() {
+        return;
+    }
+    let game = w.as_deref().filter(|_| args.game).map(|w| &w.game);
+    let dead = ui.overlay == Overlay::Dead;
+    commands
+        .spawn((
+            OverlayRoot,
+            cover(),
+            GlobalZIndex(40),
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
+            bevy::ui::FocusPolicy::Block,
+        ))
+        .with_children(|root| {
+            root.spawn((
+                Node { width: Val::Px(320.0), padding: UiRect::all(Val::Px(22.0)), ..column(10.0) },
+                BackgroundColor(PANEL_BG),
+                panel_border(),
+            ))
+            .with_children(|p| {
+                p.spawn((Text::new(if dead { "Out of health" } else { "Paused" }), text(24.0, INK)));
+                if let Some(g) = game {
+                    let clk = &g.play().world().shared.clock;
+                    let mins = (clk.seconds_of_day() / 60) % 60;
+                    p.spawn((Text::new(format!("Day {}  {:02}:{:02}", clk.day + 1, clk.hour(), mins)), text(13.0, INK_DIM)));
+                }
+                if !dead {
+                    button(p, "Resume", Press::Resume, true, true, 0.0);
+                    button(p, "Save", Press::Save, false, game.is_some(), 0.0);
+                }
+                if game.is_some_and(can_load) {
+                    button(p, "Load last save", Press::Load, dead, true, 0.0);
+                }
+                if !dead {
+                    button(p, "Settings", Press::Settings, false, true, 0.0);
+                }
+                button(p, "Main menu", Press::MainMenu, false, true, 0.0);
+                button(p, "Quit", Press::Quit, false, true, 0.0);
+            });
+        });
 }

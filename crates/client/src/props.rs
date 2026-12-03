@@ -23,7 +23,7 @@ fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
-pub fn wheelie(k: &mut Kit, tall: f32, col: Color, lid: Color) {
+pub fn wheelie(k: &mut Kit, tall: f32, col: Color, lid: Color, open: bool) {
     let s = tall / 1.04;
     let rings: Vec<crate::geom::Ring> = (0..=4).map(|i| { let t = i as f32 / 4.0; crate::geom::Ring::boxy(k.p(v(0.0, 0.08 + 0.82 * t, 0.0) * s), (0.23 + 0.05 * t) * s, (0.25 + 0.08 * t) * s, 9.0) }).collect();
     let up = k.q * Vec3::NEG_Z;
@@ -32,9 +32,12 @@ pub fn wheelie(k: &mut Kit, tall: f32, col: Color, lid: Color) {
     for x in [-0.14, 0.14] {
         k.turned(v(x, 0.5, 0.31) * s, v(0.03, 0.6, 0.02) * s, Quat::from_rotation_x(0.1));
     }
+    let hinge = v(0.0, 0.94, -0.36) * s;
+    let lid_rot = if open { Quat::from_rotation_x(-1.85) } else { Quat::from_rotation_x(0.04) };
+    let put_lid = |off: Vec3| if open { hinge + lid_rot * (off * s - hinge) } else { off * s };
     k.paint(lid, S::Plastic, 0.45)
-        .round(v(0.0, 0.965, 0.02) * s, v(0.64, 0.07, 0.76) * s, 0.03, Quat::from_rotation_x(0.04))
-        .round(v(0.0, 1.0, 0.0) * s, v(0.46, 0.05, 0.5) * s, 0.02, Quat::from_rotation_x(0.04))
+        .round(put_lid(v(0.0, 0.965, 0.02)), v(0.64, 0.07, 0.76) * s, 0.03, lid_rot)
+        .round(put_lid(v(0.0, 1.0, 0.0)), v(0.46, 0.05, 0.5) * s, 0.02, lid_rot)
         .paint(DARK, S::Plastic, 0.6).rod(v(-0.24, 0.93, -0.41) * s, v(0.24, 0.93, -0.41) * s, 0.016 * s);
     for x in [-0.24, 0.24] {
         k.rod(v(x, 0.93, -0.41) * s, v(x, 0.88, -0.33) * s, 0.018 * s)
@@ -365,7 +368,7 @@ pub fn prop(k: &mut Kit, m: &mut Marks, kind: PropKind, st: &Street) {
                 _ => charcoal,
             };
             let lid = if region == "europe_central" { pick(&[candy(232, 180, 30), candy(40, 84, 150), candy(96, 66, 48), charcoal], seed >> 9) } else { shade(col, 0.85) };
-            return wheelie(k, 1.04, col, lid);
+            return wheelie(k, 1.04, col, lid, false);
         }
         PropKind::Dumpster => return dumpster(k, v(3.0, 1.4, 1.4), pick(&[candy(48, 92, 62), candy(52, 82, 122), candy(92, 96, 92)], seed >> 5)),
         PropKind::Compost => return compost(k, 1.0, 0.8),

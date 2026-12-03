@@ -37,6 +37,7 @@ pub(super) enum BuildMsg {
 pub(super) enum Target {
     Main { place: PlaceSpec, size: f64, seed: u64, species: Species },
     Sandbox { bbox: (f64, f64, f64, f64), species: Species, animal: String },
+    Scenario(String),
     Save(String),
 }
 
@@ -89,11 +90,13 @@ pub(super) struct Launch {
 impl Launch {
     pub fn new(title: String, target: Option<Target>, rx: Option<Receiver<BuildMsg>>, cancelled: Arc<AtomicBool>) -> Launch {
         let save = matches!(target, Some(Target::Save(_)));
-        let steps = (!save).then_some(Stage::ALL).into_iter().flatten().map(Step::Describe).chain(Phase::ALL.into_iter().filter(|p| save || *p != Phase::Replay).map(Step::Run)).collect();
+        let skip_describe = matches!(target, Some(Target::Save(_) | Target::Scenario(_)));
+        let steps = (!skip_describe).then_some(Stage::ALL).into_iter().flatten().map(Step::Describe).chain(Phase::ALL.into_iter().filter(|p| save || *p != Phase::Replay).map(Step::Run)).collect();
         Launch { title, target, steps, took: Vec::new(), share: 0.0, sources: Vec::new(), rx: rx.map(Mutex::new), cancelled, preview: None, error: None, started: Instant::now() }
     }
 
     pub fn is_save(&self) -> bool { matches!(self.target, Some(Target::Save(_))) }
+    pub fn is_scenario(&self) -> bool { matches!(self.target, Some(Target::Scenario(_))) }
     pub fn step(&self) -> Step { self.steps[self.took.len().min(self.steps.len() - 1)] }
 
     pub fn reach(&mut self, step: Step, share: f32) -> bool {
@@ -170,15 +173,16 @@ fn launch_target(m: &mut Menu, title: String, target: Target, base: &Settings, p
     let mut settings = launch_settings(base);
     let run_target = target.clone();
     let pipe_bg = Arc::clone(pipe);
+    let use_cache = m.use_cache;
     std::thread::spawn(move || {
         let described = match &run_target {
-            Target::Main { place, size, .. } => place.coords().and_then(|(lat, lon)| pipe_bg.describe(Square::new(lat, lon, *size), &mut |ev| {
+            Target::Main { place, size, .. } => place.coords().and_then(|(lat, lon)| pipe_bg.describe_with_cache(Square::new(lat, lon, *size), use_cache, &mut |ev| {
                 let _ = tx.send(match ev { Event::Stage(s) => BuildMsg::Stage(s), Event::Source(n, st) => BuildMsg::Source(n.into(), st) });
             })),
-            Target::Sandbox { bbox, .. } => place::box_square(*bbox).and_then(|sq| pipe_bg.describe(sq, &mut |ev| {
+            Target::Sandbox { bbox, .. } => place::box_square(*bbox).and_then(|sq| pipe_bg.describe_with_cache(sq, use_cache, &mut |ev| {
                 let _ = tx.send(match ev { Event::Stage(s) => BuildMsg::Stage(s), Event::Source(n, st) => BuildMsg::Source(n.into(), st) });
             })),
-            Target::Save(_) => Ok(()),
+            Target::Save(_) | Target::Scenario(_) => Ok(()),
         };
         if let Err(e) = described { let _ = tx.send(BuildMsg::Failed(e)); return; }
         if flag.load(Ordering::Relaxed) { return; }
@@ -189,6 +193,7 @@ fn launch_target(m: &mut Menu, title: String, target: Target, base: &Settings, p
             let mut prev = |map: &MapData| { let (w, h, rgba) = preview_rgba(map); let _ = tx_prev.send(BuildMsg::Preview(w, h, rgba)); };
             match run_target {
                 Target::Main { place, size, seed, species } => { (settings.place, settings.size, settings.size_given, settings.seed, settings.species) = (Some(place), size as f32, true, seed, species); crate::play::build_world(&pipe_bg, settings, &mut prev) }
+                Target::Scenario(id) => { settings.scenario = Some(id); crate::play::build_world(&pipe_bg, settings, &mut prev) }
                 Target::Save(name) => { settings.load = Some(name); crate::play::build_world(&pipe_bg, settings, &mut prev) }
                 Target::Sandbox { bbox, species, animal } => { (settings.bbox, settings.species, settings.animal) = (Some(bbox), species, Some(animal)); crate::sandbox::build_world(&pipe_bg, settings, &mut prev) }
             }
@@ -224,6 +229,10 @@ pub(super) fn start_run(m: &mut Menu, settings: &Settings, pipe: &Arc<place::Pip
     launch_target(m, title, target, settings, pipe);
 }
 
+pub(super) fn start_scenario(m: &mut Menu, id: String, title: String, settings: &Settings, pipe: &Arc<place::Pipeline>) {
+    launch_target(m, title, Target::Scenario(id), settings, pipe);
+}
+
 pub(super) fn load_save(m: &mut Menu, name: String, settings: &Settings, pipe: &Arc<place::Pipeline>) {
     let title = m.saves.as_slice().iter().find(|s| s.name == name).map_or_else(|| name.clone(), |s| s.title.clone());
     launch_target(m, title, Target::Save(name), settings, pipe);
@@ -232,7 +241,7 @@ pub(super) fn load_save(m: &mut Menu, name: String, settings: &Settings, pipe: &
 pub(super) fn cancel_launch(m: &mut Menu, pipe: &Arc<place::Pipeline>) {
     let Some(l) = m.launch.take() else { return };
     l.cancelled.store(true, Ordering::Relaxed);
-    m.goto(if l.is_save() { Screen::Saves } else { Screen::Start }, pipe);
+    m.goto(if l.is_save() { Screen::Saves } else if l.is_scenario() { Screen::Scenarios } else { Screen::Start }, pipe);
 }
 
 pub(super) fn retry_launch(m: &mut Menu, settings: &Settings, pipe: &Arc<place::Pipeline>) {

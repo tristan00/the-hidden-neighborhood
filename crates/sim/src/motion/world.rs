@@ -4,7 +4,7 @@ use std::sync::Arc;
 use area::grid::SpatialGrid;
 
 use super::body::Body;
-use super::judge::{judge, Grip, LinkKind, Verdict, FENCE_TOP_RATIO, ROOF_SLIDE_DEG};
+use super::judge::{judge, Grip, LinkKind, Verdict, ROOF_SLIDE_DEG};
 use super::shape::{Fit, Shape};
 use super::traits::Traits;
 use crate::map::{self, Drainpipe, Fence, FenceMaterial, Gap, Interior, MapData, Opening, Owner, Passage, PropKind, RoofLink, Solid, Vec2, FENCE_TOP_HALF_WIDTH, NEVER, ROOF_THICK_M};
@@ -33,9 +33,20 @@ pub const DEFAULT_TREE: (f32, f32, f32, f32) = (9.0, 0.15, 3.15, 2.0);
 
 pub fn fence_grip(material: FenceMaterial) -> Grip {
     match material {
-        FenceMaterial::Wood | FenceMaterial::Metal => Grip::Rails,
+        FenceMaterial::Wood => Grip::Rails,
+        FenceMaterial::Metal => Grip::Smooth,
         FenceMaterial::ChainLink | FenceMaterial::Hedge => Grip::Mesh,
         FenceMaterial::Brick | FenceMaterial::Stone => Grip::Rough,
+    }
+}
+
+pub fn wall_grip(wall: crate::map::WallKind) -> Grip {
+    if wall.is_wood() {
+        Grip::Rails
+    } else if wall.is_rough() {
+        Grip::Rough
+    } else {
+        Grip::Smooth
     }
 }
 
@@ -703,6 +714,6 @@ impl World3D {
 
     pub fn top_ok(&self, t: &Traits, f: &Fence) -> bool {
         let top = f.walkable_top_cm();
-        top > 0.0 && judge(t, &LinkKind::FenceTop { width_cm: top }).allowed() && top >= FENCE_TOP_RATIO * t.length_cm
+        top > 0.0 && judge(t, &LinkKind::FenceTop { width_cm: top }).allowed()
     }
 }

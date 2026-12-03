@@ -108,7 +108,7 @@ pub(super) fn spawn_town(
         let at = Transform::from_translation(to_bevy(r.start_pos, map.0.walking_height(r.start_pos))).with_rotation(Quat::from_rotation_y((-r.start_facing.x).atan2(r.start_facing.y)));
         if let sim::humans::StartPosture::Sitting { seat } = r.start_posture {
             let chair = &town.0.things[seat as usize];
-            commands.spawn((Mesh3d(meshes.add(crate::furnishings::mesh(chair, 0, 0.0).0.into_mesh())), MeshMaterial3d(world.world.clone()), crate::furnishings::transform(chair, &map.0, false)));
+            commands.spawn((Mesh3d(meshes.add(crate::furnishings::mesh(chair, 0, 0.0, false).0.into_mesh())), MeshMaterial3d(world.world.clone()), crate::furnishings::transform(chair, &map.0, false)));
         }
         let Some(e) = registry.spawn(&mut commands, &crate::people::model_id(r.look, r.age, r.height_m), r.height_m, at, &r.name) else { continue };
         outside += 1;

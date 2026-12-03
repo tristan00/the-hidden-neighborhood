@@ -962,7 +962,7 @@ fn fence(map: &MapData, fi: usize, out: &mut Vec<Solid>) {
                         let top = y1.max(y0 + 0.3);
                         let half = hedge_half(top);
                         put(Form::wall(p, q, half * 0.98), if y0 <= 0.0 { -0.3 } else { y0 }, top - 0.06, 0.0, 14.0);
-                        put(Form::wall(p, q, half * 0.6), y0, top, 0.0, 14.0);
+                        put(Form::wall(p, q, half * 0.6), y0, top, f.walkable_top_cm(), 14.0);
                     }
                     BarrierForm::Rail | BarrierForm::Slat => rails(&mut put, 0.035, 0.0),
                     BarrierForm::ChainLink => put(strip(0.012), lo, y1, 0.0, f.upper_gap_cm()),
@@ -1038,9 +1038,9 @@ fn fence(map: &MapData, fi: usize, out: &mut Vec<Solid>) {
             if hedge {
                 continue;
             }
-            let wide = if masonry { 0.16 } else if chain || f.material == FenceMaterial::Metal { 0.025 } else { 0.05 };
-            for (s0, s1) in cap_runs.into_iter().filter(|(s0, s1)| s1 - s0 > 1e-3 && !low_picket && !matches!(form, BarrierForm::Rail | BarrierForm::Slat)) {
-                put(Form::wall(at(s0), at(s1), wide), body, f.height, f.top_width_cm, 0.0);
+            let wide = if masonry { 0.16 } else if chain || f.material == FenceMaterial::Metal || low_picket { 0.025 } else { 0.05 };
+            for (s0, s1) in cap_runs.into_iter().filter(|(s0, s1)| s1 - s0 > 1e-3 && !matches!(form, BarrierForm::Rail | BarrierForm::Slat)) {
+                put(Form::wall(at(s0), at(s1), wide), body, f.height, f.walkable_top_cm(), 0.0);
             }
             let half = match f.material {
                 FenceMaterial::ChainLink | FenceMaterial::Metal => Vec2::new(0.03, 0.03),

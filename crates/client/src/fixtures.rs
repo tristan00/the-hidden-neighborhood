@@ -622,7 +622,7 @@ fn recycling(k: &mut Kit, m: &mut Marks, st: &Street) {
         k.within(Vec3::X * (i as f32 - (set.len() - 1) as f32 * 0.5) * gap, FRONT, |k| match l {
             Land::Nl => underground(k, m, word, *bg),
             Land::Us => {
-                props::wheelie(k, 1.08, col(*bg), shade(col(*bg), 0.9));
+                props::wheelie(k, 1.08, col(*bg), shade(col(*bg), 0.9), false);
                 say(k, m, v(0.0, 0.66, 0.325), Quat::from_rotation_x(-0.09), (0.27, 0.085), word, *bg, WHITE);
             }
             _ => bottle_bank(k, m, word, *bg),

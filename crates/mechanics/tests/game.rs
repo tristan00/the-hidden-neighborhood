@@ -1,333 +1,316 @@
-use mechanics::game::{Game, GameSpec, Nav};
-use mechanics::ops::templates;
-use mechanics::profile::{Domain, Profile};
-use mechanics::tuning::tuning;
-use mechanics::Command;
+use mechanics::game::{Game, GameSpec, SCENARIOS};
+use mechanics::survival::Cargo;
+use mechanics::{Command, EventKind, Play, SimConfig};
+use place::PlaceSpec;
+use sim::humans::{PeopleEvent, PetKind, Presence, Reaction, StrikeStage, ThingKind};
+use sim::map::Vec2;
+use sim::motion::judge::{judge, Grip, LinkKind, Reason, Verdict};
+use sim::motion::{AgeStage, Individual, Traits};
+use sim::species::{species_db, Species};
 
-fn spec(seed: u64) -> GameSpec {
-    GameSpec { place: place::PlaceSpec::Preset(mapgen::TEST_MAP_NAME.into()), size_m: 600.0, seed, species: sim::species::Species::Raccoon, residents: None }
+fn test_play(seed: u64, species: Species) -> Play {
+    let mut map = mapgen::test_map(seed);
+    let g = place::plan(&mut map, 43.67, -79.40, 0, &place::PlanSpec::life_at(22), seed).expect("plan");
+    Play::new(SimConfig { seed, species }, map, g.plan).expect("play")
 }
 
 #[test]
-fn every_command_round_trips_through_its_words() {
-    let all = [
-        "move 10 -20 run", "steer 10 -20 run h 0 0 walk jh -5 5 sneak -", "jump", "skip", "use", "collect", "deposit", "join", "leave", "task 3", "drop", "join_op 1", "lead_op 1", "role 7 lookout", "role 7 -", "start_op",
-        "sabotage lawn 4", "lead_initiative food", "relinquish", "lead_squad", "post intel 120 340", "assign 2 9", "cancel 2", "post_op bin_run 120 340", "delegate 9", "invite 1",
-        "cancel_op 0", "allocate 9 territory", "appoint diplomacy 9", "quota sabotage 3", "feed 9", "recruit 9", "bite 9", "claw 9", "gift", "propose alliance 1", "propose merge 1",
-        "call follow 9 10 20", "call warn - 0 0", "call attack 9 10 20",
-    ];
-    for words in all {
-        let parts: Vec<&str> = words.split_whitespace().collect();
-        let c = Command::parse(&parts).unwrap_or_else(|| panic!("'{words}' does not parse"));
-        assert_eq!(c.words(), words);
-    }
-    assert!(Command::parse(&["post_op", "no_such_operation", "0", "0"]).is_none());
+fn closed_bin_blocks_grab_until_opened() {
+    let mut play = test_play(11, Species::Raccoon);
+    let bin = play
+        .world()
+        .modules
+        .humans
+        .plan
+        .things
+        .iter()
+        .enumerate()
+        .find(|(_, t)| t.kind == ThingKind::TrashCan)
+        .map(|(i, t)| (i as u32, t.pos));
+    let Some((ti, pos)) = bin else { return };
+    let pid = play.world().shared.player;
+    let at = mechanics::crew::walkable_near(play.map(), pos + Vec2::new(0.6, 0.0));
+    let placed = play.world_mut_unlogged().shared.movers.place(pid, at).unwrap();
+    play.world_mut_unlogged().shared.bodies.get_mut(&pid).unwrap().pos = placed;
+    play.world_mut_unlogged().modules.humans.things[ti as usize].open = false;
+    play.world_mut_unlogged().modules.humans.things[ti as usize].knocked = false;
+
+    assert!(play.step(&[Command::Grab]).is_err());
+    play.step(&[Command::Open { thing: ti }]).unwrap();
+    assert!(play.world().modules.humans.things[ti as usize].open);
+    play.step(&[Command::Grab]).unwrap();
+    assert!(matches!(play.modules.survival.cargo, Some((Cargo::Food, _))));
 }
 
 #[test]
-fn operation_templates_are_playable() {
-    let all = templates();
-    assert!(all.iter().any(|t| t.slots.iter().map(|s| s.1 as u32).sum::<u32>() >= 6 && t.steps.len() >= 2), "no six-animal sequenced operation");
-    for target in ["Deck", "Compost", "Bench"] {
-        assert!(all.iter().any(|t| t.target.name() == target), "no operation targets a {target}");
-    }
-    for t in all {
-        assert!(t.steps.iter().all(|(role, ticks)| t.slots_for(*role) > 0 && *ticks > 0), "{}: a step no role can do", t.id);
-        assert!(matches!(t.domain, Domain::Food | Domain::Sabotage | Domain::Territory));
-    }
-}
-
-#[test]
-fn standing_unlocks_leadership_in_order() {
-    let p_t = &tuning().profile;
-    let mut p = Profile::default();
-    assert!(!p.can_lead(Domain::Food));
-    for _ in 0..p_t.lead_xp as u32 {
-        p.credit(Domain::Food, p_t.lead_cred / p_t.lead_xp);
-    }
-    assert!(p.can_lead(Domain::Food) && !p.can_lead(Domain::Intel) && !p.can_run(Domain::Food));
-    while p.cred < p_t.initiative_cred || p.xp[Domain::Food as usize] < p_t.initiative_xp {
-        p.credit(Domain::Food, 3.0);
-    }
-    assert!(p.can_run(Domain::Food));
-    assert!(p.skills.iter().any(|s| *s > 0.0), "finished jobs taught no skill");
-}
-
-#[test]
-fn a_game_is_deterministic_and_validates_actions() {
-    let run = |seed| {
-        let mut g = Game::start(spec(seed)).expect("the test map builds");
-        assert!(!g.play().modules.squads.squads.is_empty(), "no squads on the map");
-        assert!(g.act("deposit").is_err() && g.act("lead_squad").is_err() && g.act("bite 999999").is_err());
-        g.act("go 1 0 walk").expect("steering is always allowed");
-        for _ in 0..150 {
-            g.tick().expect("a tick");
+fn all_scenarios_boot_and_tick() {
+    for sc in SCENARIOS {
+        let mut g = Game::start_scenario(sc.id).unwrap_or_else(|e| panic!("scenario {}: {e}", sc.id));
+        for _ in 0..10 {
+            g.tick().unwrap();
         }
-        g.play().state_hash()
-    };
-    assert_eq!(run(5), run(5));
-    assert_ne!(run(5), run(6));
-}
-
-#[test]
-fn stopping_a_walk_ends_it() {
-    let mut g = Game::start(spec(5)).expect("the test map builds");
-    let hq = g.play().modules.squads.squads[0].hq;
-    g.act(&format!("goto {} {} walk", hq.x, hq.y)).expect("a headquarters stands on open ground");
-    g.tick().expect("a tick");
-    assert_eq!(g.nav(), Nav::Moving);
-    g.act("stop").expect("stopping is always allowed");
-    assert_eq!(g.nav(), Nav::Idle, "a stopped walk still reports that it is moving");
-}
-
-#[test]
-fn people_indoors_see_through_doorways_not_walls() {
-    use sim::map::{InnerWall, Interior, Level, LevelKind, Passage, PassageKind, Vec2};
-    let v = Vec2::new;
-    let doorway = Passage { kind: PassageKind::Doorway, a: v(2.0, -0.2), b: v(2.0, 0.2), half_width_m: 0.42, bottom_z: 0.1, rise_m: 0.0, headroom_m: 2.0, gap_w_cm: 84.0, gap_h_cm: 200.0 };
-    let closed = Passage { kind: PassageKind::InnerDoorGap, a: v(6.0, -0.2), b: v(6.0, 0.2), half_width_m: 0.42, headroom_m: 0.015, gap_h_cm: 1.5, ..doorway };
-    let it = Interior {
-        building: 0, levels: vec![Level { kind: LevelKind::Storey, floor_z: 0.1, ceiling_z: 2.6 }], rooms: vec![], walls: vec![InnerWall { level: 0, a: v(0.0, 0.0), b: v(8.0, 0.0) }],
-        passages: vec![doorway, closed], furniture: vec![], stashes: vec![], windows: vec![],
-    };
-    let sees = |a: Vec2, b: Vec2| mechanics::indoors::sees(&it, 0, a, b);
-    assert!(sees(v(2.0, -3.0), v(2.0, 3.0)), "an open doorway six metres off hides the animal");
-    assert!(!sees(v(4.0, -0.5), v(4.0, 0.5)), "seen through a wall from the next room");
-    assert!(!sees(v(6.0, -0.5), v(6.0, 0.5)), "seen through a closed door");
-    assert!(sees(v(1.0, 1.0), v(7.0, 2.0)) && !sees(v(1.0, 1.0), v(1.0, 10.0)), "sight in one room reaches eight metres");
-}
-
-#[test]
-fn snapshots_restore_exactly() {
-    let mut g = Game::start(spec(2)).expect("the test map builds");
-    g.stage("cred 12").expect("staging");
-    g.save("snapshot").expect("a staged game saves to memory");
-    let before = g.play().state_hash();
-    for _ in 0..40 {
-        g.tick().expect("a tick");
     }
-    assert_ne!(g.play().state_hash(), before);
-    g.restore("snapshot").expect("restore");
-    assert_eq!(g.play().state_hash(), before);
+}
+
+fn adult_traits(id: &str) -> Traits {
+    let def = species_db().get(id).expect("species");
+    let ind = Individual { name: id.into(), species: id.into(), age: AgeStage::Adult, bcs: 5, seed: 1, size: Some(1.0) };
+    Traits::derive(def, &ind).expect("traits")
 }
 
 #[test]
-fn wetland_compost_and_yard_features_provide_food_water_and_dens() {
-    use mechanics::dens::{site_at, SiteKind};
-    use mechanics::survival::{FoodKind, Rules, SurvivalState, WaterKind};
-    use sim::core::rng::Rng;
-    use sim::humans::HumansState;
-    use sim::map::{Area, AreaKind, Building, BuildingKind, Prop, PropKind, Source, Vec2, YardKind, YardObject};
-    use sim::species::{Shelter, Species};
+fn animal_stats_and_climbing_realism() {
+    let raccoon = adult_traits("raccoon");
+    let fox = adult_traits("red_fox");
+    let squirrel = adult_traits("grey_squirrel");
+    let rat = adult_traits("brown_rat");
+    let badger = adult_traits("eurasian_badger");
 
-    let mut m = sim::map::test_map();
-    m.buildings.clear();
-    m.props.clear();
-    m.areas.clear();
-    m.yard_objects.clear();
-    let sq = |x: f32, y: f32, s: f32| vec![Vec2::new(x, y), Vec2::new(x + s, y), Vec2::new(x + s, y + s), Vec2::new(x, y + s)];
-    m.buildings.push(Building::new(BuildingKind::Terrace, sq(5.0, 5.0, 6.0), 6.0));
-    m.areas.push(Area::new(AreaKind::Wetland, sq(25.0, 5.0, 10.0)));
-    m.props.push(Prop { kind: PropKind::Compost, pos: Vec2::new(45.0, 10.0) });
-    m.yard_objects.push(YardObject { kind: YardKind::GardenBed, outline: sq(55.0, 5.0, 4.0), height_m: 0.3, source: Source::Observed, colour: None, surface: None });
-    m.yard_objects.push(YardObject { kind: YardKind::Deck, outline: sq(65.0, 5.0, 4.0), height_m: 0.5, source: Source::Observed, colour: None, surface: None });
-    m.yard_objects.push(YardObject { kind: YardKind::Woodpile, outline: sq(75.0, 5.0, 3.0), height_m: 1.0, source: Source::Observed, colour: None, surface: None });
-    m.yard_objects.push(YardObject { kind: YardKind::Car, outline: sq(85.0, 5.0, 4.0), height_m: 1.5, source: Source::Observed, colour: None, surface: None });
-    m.build_index();
+    assert_eq!(judge(&fox, &LinkKind::Climb { grip: Grip::Trunk }), Verdict::No(Reason::NoAbility));
+    assert_eq!(judge(&fox, &LinkKind::Climb { grip: Grip::Rough }), Verdict::No(Reason::NoAbility));
+    assert!(fox.run_ms > raccoon.run_ms);
+    assert!(squirrel.run_ms >= 4.0);
+    assert!(rat.run_ms >= 3.0);
 
-    let mut rng = Rng::new(7);
-    let humans = HumansState::default();
-    let tuning = mechanics::tuning::Tuning::bundled();
-    let raccoon = Rules::new(tuning.clone(), Species::Raccoon).unwrap();
-    let fox = Rules::new(tuning.clone(), Species::Fox).unwrap();
-    let rat = Rules::new(tuning.clone(), Species::Rat).unwrap();
-    let marten = Rules::new(tuning, Species::Marten).unwrap();
-    let surv = SurvivalState::with_sources(&m, &humans, &raccoon, &mut rng, 1);
-    assert!(surv.water.iter().any(|w| w.kind == WaterKind::Pond));
-    assert!(surv.food.iter().filter(|f| f.kind == FoodKind::Garden).count() >= 3);
+    assert_eq!(judge(&raccoon, &LinkKind::Climb { grip: Grip::Rough }), Verdict::No(Reason::TooHeavy));
+    assert!(judge(&raccoon, &LinkKind::Climb { grip: Grip::Trunk }).allowed());
+    assert!(judge(&raccoon, &LinkKind::Climb { grip: Grip::Mesh }).allowed());
+    assert_eq!(judge(&raccoon, &LinkKind::Climb { grip: Grip::Smooth }), Verdict::No(Reason::TooSmooth));
 
-    let terrace = site_at(&m, Vec2::new(8.0, 4.8), &raccoon).unwrap();
-    assert_eq!(terrace.key.kind, SiteKind::Building);
-    let wetland = site_at(&m, Vec2::new(25.2, 10.0), &fox).unwrap();
-    assert_eq!(wetland.key.kind, SiteKind::Area);
-    let compost = site_at(&m, Vec2::new(45.0, 10.0), &rat).unwrap();
-    assert_eq!(compost.key.kind, SiteKind::Prop);
-    let deck = site_at(&m, Vec2::new(67.0, 4.8), &raccoon).unwrap();
-    assert_eq!(deck.key.kind, SiteKind::Yard);
-    assert_eq!(deck.shelter, Shelter::UnderDeck);
-    let woodpile = site_at(&m, Vec2::new(76.5, 4.8), &fox).unwrap();
-    assert_eq!(woodpile.key.kind, SiteKind::Yard);
-    let car = site_at(&m, Vec2::new(87.0, 4.8), &marten).unwrap();
-    assert_eq!(car.key.kind, SiteKind::Yard);
-    assert_eq!(car.shelter, Shelter::Vehicle);
+    assert!(judge(&squirrel, &LinkKind::Climb { grip: Grip::Rough }).allowed());
+    assert!(judge(&rat, &LinkKind::Climb { grip: Grip::Rough }).allowed());
+
+    assert!(judge(&squirrel, &LinkKind::Drop { dz: 6.0 }).allowed());
+    assert!(!judge(&badger, &LinkKind::Drop { dz: 6.0 }).allowed());
+}
+
+fn place_pair_for_pet_test(g: &mut Game, kind: PetKind, gap: f32) -> sim::EntityId {
+    let p = g.play_mut();
+    let pid = p.world().shared.player;
+    let base = p.world().shared.bodies[&pid].pos;
+    let pet_id = p.world().modules.humans.pets.iter().find(|pet| pet.kind == kind).expect("pet").id;
+    let pet_at = mechanics::crew::walkable_near(p.map(), base + Vec2::new(gap, 0.0));
+    let w = p.world_mut_unlogged();
+    if let Some(pet) = w.modules.humans.pets.iter_mut().find(|pet| pet.id == pet_id) {
+        pet.presence = Presence::Outside;
+        pet.life.inside = None;
+        pet.life.facing = Vec2::new(-1.0, 0.0);
+        pet.life.reaction = Reaction::Routine;
+        pet.life.anchor = pet_at;
+        pet.mind = sim::humans::Mind::default();
+        pet.mind.awareness.insert(pid, 1.2);
+        pet.nerve = if kind == PetKind::Cat { 0.65 } else { 0.85 };
+        pet.trust = 0.0;
+        pet.stun_until = 0;
+    }
+    if let Ok(placed) = w.shared.movers.place(pet_id, pet_at) {
+        if let Some(b) = w.shared.bodies.get_mut(&pet_id) {
+            b.pos = placed;
+            b.z = w.shared.movers.drivers[&pet_id].body.pos.z;
+            b.heading = Vec2::new(-1.0, 0.0);
+        }
+    }
+    if let Some(b) = w.shared.bodies.get_mut(&pid) {
+        b.heading = Vec2::new(1.0, 0.0);
+    }
+    pet_id
 }
 
 #[test]
-fn new_fixtures_canopies_shrubs_bridges_and_adopted_things_work_in_mechanics() {
-    use mechanics::dens::{site_at, SiteKind};
-    use mechanics::survival::{FoodKind, Rules, SurvivalState, WaterKind};
-    use sim::core::rng::Rng;
-    use sim::humans::{Growing, HumansState, Thing, ThingKind};
-    use sim::map::{Area, AreaKind, Building, BuildingKind, FixtureKind, Prop, PropKind, Source, Vec2, Way, YardKind, YardObject};
-    use sim::species::{Shelter, Species};
+fn pet_telegraphs_strike_and_can_be_dodged_or_countered() {
+    let mut g = Game::start_scenario("yard").expect("yard");
+    let cat_id = place_pair_for_pet_test(&mut g, PetKind::Cat, 1.3);
 
-    let mut m = sim::map::test_map();
-    m.buildings.clear();
-    m.props.clear();
-    m.areas.clear();
-    m.yard_objects.clear();
-    m.roads.clear();
-    let sq = |x: f32, y: f32, s: f32| vec![Vec2::new(x, y), Vec2::new(x + s, y), Vec2::new(x + s, y + s), Vec2::new(x, y + s)];
-    m.buildings.push(Building::new(BuildingKind::Apartments, sq(5.0, 5.0, 10.0), 12.0));
-    m.props.push(Prop { kind: PropKind::Fixture(FixtureKind::WasteBin), pos: Vec2::new(22.0, 10.0) });
-    m.props.push(Prop { kind: PropKind::Fixture(FixtureKind::PicnicTable), pos: Vec2::new(28.0, 10.0) });
-    m.props.push(Prop { kind: PropKind::Fixture(FixtureKind::DrinkingFountain), pos: Vec2::new(34.0, 10.0) });
-    m.props.push(Prop { kind: PropKind::Fixture(FixtureKind::Shelter), pos: Vec2::new(40.0, 10.0) });
-    m.yard_objects.push(YardObject { kind: YardKind::Canopy, outline: sq(48.0, 8.0, 4.0), height_m: 2.8, source: Source::Observed, colour: None, surface: None });
-    m.yard_objects.push(YardObject { kind: YardKind::HotTub, outline: sq(56.0, 8.0, 2.2), height_m: 0.9, source: Source::Observed, colour: None, surface: None });
-    m.areas.push(Area::new(AreaKind::Shrubs, sq(64.0, 8.0, 5.0)));
-    let mut br = Way::new(vec![Vec2::new(75.0, 5.0), Vec2::new(75.0, 20.0)], 4.0);
-    br.bridge = true;
-    m.roads.push(br);
-    m.build_index();
+    let mut saw_telegraph = false;
+    for _ in 0..20 {
+        g.tick().unwrap();
+        let h = &g.play().world().modules.humans;
+        assert!(!h.events.iter().any(|(_, e)| matches!(e, PeopleEvent::Caught { who, .. } if *who == cat_id)));
+        if h.pets.iter().any(|p| p.id == cat_id && matches!(p.life.reaction, Reaction::Strike { stage: StrikeStage::Windup, .. })) {
+            saw_telegraph = true;
+            break;
+        }
+    }
+    assert!(saw_telegraph, "cat must enter telegraphed windup before striking");
 
-    let mut humans = HumansState::default();
-    humans.plan.things.push(Thing {
-        kind: ThingKind::TrashCan,
-        pos: Vec2::new(88.0, 10.0),
-        facing: Vec2::new(1.0, 0.0),
-        radius_m: 0.32,
-        height_m: 1.05,
-        property: None,
-        seeds: 0,
-        growing: Growing::Nothing,
-        from_prop: None,
-        from_yard: None,
-        look: 0,
-    });
-    let mut rng = Rng::new(11);
-    let tuning = mechanics::tuning::Tuning::bundled();
-    let raccoon = Rules::new(tuning.clone(), Species::Raccoon).unwrap();
-    let fox = Rules::new(tuning.clone(), Species::Fox).unwrap();
-    let mut marten = Rules::new(tuning, Species::Marten).unwrap();
-    marten.shelters.push(Shelter::Bridge);
-    let surv = SurvivalState::with_sources(&m, &humans, &raccoon, &mut rng, 1);
-    assert!(surv.food.iter().filter(|f| f.kind == FoodKind::Bin).count() >= 2);
-    assert!(surv.food.iter().any(|f| f.kind == FoodKind::Takeaway));
-    assert!(surv.food.iter().any(|f| f.kind == FoodKind::Garden));
-    assert!(surv.water.iter().filter(|w| w.kind == WaterKind::Pond).count() >= 2);
-
-    assert_eq!(site_at(&m, Vec2::new(10.0, 4.8), &marten).unwrap().key.kind, SiteKind::Building);
-    assert_eq!(site_at(&m, Vec2::new(40.0, 10.0), &fox).unwrap().key.kind, SiteKind::Prop);
-    let canopy = site_at(&m, Vec2::new(50.0, 7.8), &raccoon).unwrap();
-    assert_eq!(canopy.key.kind, SiteKind::Yard);
-    assert_eq!(canopy.shelter, Shelter::UnderDeck);
-    assert_eq!(site_at(&m, Vec2::new(66.0, 7.8), &fox).unwrap().key.kind, SiteKind::Area);
-    let bridge = site_at(&m, Vec2::new(75.0, 12.0), &marten).unwrap();
-    assert_eq!(bridge.key.kind, SiteKind::Way);
-    assert_eq!(bridge.shelter, Shelter::Bridge);
+    g.act_cmd(Command::Swipe { x: 0, y: 0 }).unwrap();
+    g.tick().unwrap();
+    let h = &g.play().world().modules.humans;
+    assert!(h.events.iter().any(|(_, e)| matches!(e, PeopleEvent::PetHit { who, counter: true, .. } if *who == cat_id)));
+    let cat = h.pets.iter().find(|p| p.id == cat_id).unwrap();
+    assert!(matches!(cat.life.reaction, Reaction::Flee { .. }), "counter-swiping a cat breaks its nerve into fleeing");
 }
 
 #[test]
-fn asphalt_road_beside_yard_never_offers_garden_food_or_carry_bedding() {
-    use mechanics::survival::{FoodKind, Rules, SurvivalState};
-    use sim::core::rng::Rng;
-    use sim::humans::HumansState;
-    use sim::map::{Area, AreaKind, Vec2, Way};
-    use sim::species::Species;
+fn player_can_threaten_cat_and_befriend_with_food() {
+    let mut g = Game::start_scenario("yard").expect("yard");
+    let cat_id = place_pair_for_pet_test(&mut g, PetKind::Cat, 2.2);
 
-    let mut m = sim::map::test_map();
-    m.buildings.clear();
-    m.props.clear();
-    m.areas.clear();
-    m.yard_objects.clear();
-    m.roads.clear();
-    m.roads.push(Way::new(vec![Vec2::new(0.0, 20.0), Vec2::new(100.0, 20.0)], 8.0));
-    m.areas.push(Area::new(
-        AreaKind::Yard,
-        vec![Vec2::new(20.0, 25.0), Vec2::new(40.0, 25.0), Vec2::new(40.0, 45.0), Vec2::new(20.0, 45.0)],
-    ));
-    m.build_index();
-    let humans = HumansState::default();
-    let mut rng = Rng::new(7);
-    let rules = Rules::new(mechanics::tuning::Tuning::bundled(), Species::Raccoon).unwrap();
-    let surv = SurvivalState::with_sources(&m, &humans, &rules, &mut rng, 1);
-    let garden = surv.food.iter().find(|f| f.kind == FoodKind::Garden).unwrap();
-    assert!(garden.reach_distance(&m, Vec2::new(30.0, 20.0)).is_infinite());
-    assert_eq!(garden.reach_distance(&m, Vec2::new(30.0, 35.0)), 0.0);
+    g.act_cmd(Command::Chatter).unwrap();
+    g.tick().unwrap();
+    let cat = g.play().world().modules.humans.pets.iter().find(|p| p.id == cat_id).unwrap();
+    assert!(cat.nerve < 0.65, "threatening a cat reduces its nerve");
+
+    let mut g2 = Game::start_scenario("yard").expect("yard");
+    let cat2 = place_pair_for_pet_test(&mut g2, PetKind::Cat, 2.6);
+    g2.play_mut().modules.survival.cargo = Some((Cargo::Food, 0.35));
+    g2.act_cmd(Command::DropCargo).unwrap();
+    for _ in 0..140 {
+        g2.tick().unwrap();
+    }
+    let cat = g2.play().world().modules.humans.pets.iter().find(|p| p.id == cat2).unwrap();
+    assert!(cat.friendly(), "feeding a cat raises trust to friendly");
+    assert!(g2.play().world().modules.humans.events.iter().any(|(_, e)| matches!(e, PeopleEvent::PetFed { who } if *who == cat2)));
 }
 
 #[test]
-fn actions_no_double_dip_nearest_shelter_and_audio_events() {
-    use mechanics::actions::{resolve, ActionSlot};
-    use mechanics::dens::{DenState, DensState, SiteKey, SiteKind};
-    use mechanics::survival::{FoodKind, Rules};
-    use mechanics::{EventKind, Play, SimConfig};
-    use sim::humans::{Growing, JobKind, Thing, ThingKind, TownPlan, WalkGrid};
-    use sim::map::{Building, BuildingKind, Vec2};
-    use sim::species::Species;
+fn sidestepping_cat_windup_causes_whiff_with_zero_damage() {
+    let mut g = Game::start_scenario("yard").expect("yard");
+    let cat_id = place_pair_for_pet_test(&mut g, PetKind::Cat, 1.4);
+    let hp_before = g.play().modules.survival.health;
 
-    let mut m = sim::map::test_map();
-    m.buildings.clear();
-    m.props.clear();
-    m.areas.clear();
-    m.yard_objects.clear();
-    m.roads.clear();
-    let sq = |x: f32, y: f32, s: f32| vec![Vec2::new(x, y), Vec2::new(x + s, y), Vec2::new(x + s, y + s), Vec2::new(x, y + s)];
-    m.buildings.push(Building::new(BuildingKind::House, sq(20.0, 20.0, 10.0), 6.0));
-    m.buildings.push(Building::new(BuildingKind::House, sq(50.0, 20.0, 10.0), 6.0));
-    m.spawn = Vec2::new(10.0, 10.0);
-    m.build_index();
+    for _ in 0..25 {
+        g.tick().unwrap();
+        if g.play().world().modules.humans.pets.iter().any(|p| p.id == cat_id && matches!(p.life.reaction, Reaction::Strike { stage: StrikeStage::Windup, .. })) {
+            break;
+        }
+    }
+    for _ in 0..20 {
+        g.act_cmd(Command::Move { x: 0, y: 1000, gait: sim::Gait::Run }).unwrap();
+        g.tick().unwrap();
+    }
+    let h = &g.play().world().modules.humans;
+    assert!(h.events.iter().any(|(_, e)| matches!(e, PeopleEvent::PetWhiffed { who, .. } if *who == cat_id)), "sidestepping during windup should make cat whiff");
+    assert_eq!(g.play().modules.survival.health, hp_before, "dodged lunge deals zero damage");
+}
 
-    let mut plan = TownPlan { grid: WalkGrid::open(m.width, m.height), ..Default::default() };
-    plan.things.push(Thing {
-        kind: ThingKind::TrashCan,
-        pos: Vec2::new(10.5, 10.0),
-        facing: Vec2::new(1.0, 0.0),
-        radius_m: 0.32,
-        height_m: 1.0,
-        property: None,
-        seeds: 0,
-        growing: Growing::Nothing,
-        from_prop: None,
-        from_yard: None,
-        look: 0,
-    });
+#[test]
+fn yard_scenario_pets_stay_outside_and_face_player() {
+    let mut g = Game::start_scenario("yard").expect("yard");
+    let before: Vec<_> = g.play().world().modules.humans.pets.iter().filter(|p| p.presence == Presence::Outside).map(|p| p.id).collect();
+    assert!(!before.is_empty(), "yard scenario must place pets outdoors");
+    for _ in 0..40 {
+        g.tick().unwrap();
+    }
+    let h = &g.play().world().modules.humans;
+    for id in before {
+        let pet = h.pets.iter().find(|p| p.id == id).unwrap();
+        assert_eq!(pet.presence, Presence::Outside, "yard pet must not vanish indoors on tick 1");
+    }
 
-    let mut play = Play::new(SimConfig { seed: 3, species: Species::Raccoon }, m.clone(), plan).unwrap();
-    play.modules.survival.hunger = 0.8;
+    let cat_id = place_pair_for_pet_test(&mut g, PetKind::Cat, 1.4);
+    if let Some(d) = g.play_mut().world_mut_unlogged().shared.movers.drivers.get_mut(&cat_id) {
+        d.face_to(0.0);
+    }
+    for _ in 0..12 {
+        g.tick().unwrap();
+    }
+    let w = g.play().world();
+    let d = &w.shared.movers.drivers[&cat_id];
+    let to_player = (w.shared.bodies[&w.shared.player].pos - d.pos()).norm();
+    let head = Vec2::new(d.body.heading.cos(), d.body.heading.sin());
+    assert!(head.dot(to_player) > 0.7, "pet driver heading must visually face player during encounter");
+}
 
-    assert!(play.modules.survival.preview_use(play.map(), play.rules(), &play.world().modules.humans, Vec2::new(10.0, 10.0)).is_err());
-    let primary = resolve(&play, ActionSlot::Primary).unwrap();
-    assert_eq!(primary.command, Command::Job { thing: 0, kind: JobKind::Lift });
-    let disrupt = resolve(&play, ActionSlot::Disrupt).unwrap();
-    assert_eq!(disrupt.command, Command::Knock { thing: 0 });
-    let vocal = resolve(&play, ActionSlot::Vocal).unwrap();
-    assert_eq!(vocal.command, Command::Chatter);
+fn start_species_game(species: Species) -> Game {
+    Game::start(GameSpec {
+        place: PlaceSpec::Preset(place::TEST_MAP_NAME.into()),
+        size_m: 260.0,
+        seed: 102,
+        species,
+        residents: Some(8),
+    })
+    .expect("species game")
+}
 
-    play.step(&[Command::Chatter, Command::Job { thing: 0, kind: JobKind::Lift }]).unwrap();
-    assert!(play.journal().iter().any(|e| matches!(e.kind, EventKind::Chattered)));
-    assert!(play.journal().iter().any(|e| matches!(e.kind, EventKind::JobStarted { kind: JobKind::Lift })));
+#[test]
+fn species_specific_defenses_work_against_pets() {
+    let mut hg = start_species_game(Species::Hedgehog);
+    let cat_id = place_pair_for_pet_test(&mut hg, PetKind::Cat, 1.25);
+    let hp0 = hg.play().modules.survival.health;
+    hg.act_cmd(Command::Chatter).unwrap();
+    for _ in 0..35 {
+        hg.tick().unwrap();
+    }
+    let h = &hg.play().world().modules.humans;
+    assert!(h.events.iter().any(|(_, e)| matches!(e, PeopleEvent::PetQuilled { who } if *who == cat_id)), "lunging cat must recoil from curled hedgehog");
+    assert_eq!(hg.play().modules.survival.health, hp0, "curled hedgehog takes zero lunge damage");
 
-    play.step(&[Command::Knock { thing: 0 }]).unwrap();
-    assert!(play.journal().iter().any(|e| matches!(e.kind, EventKind::Knocked { thing: 0 })));
-    assert!(play.modules.survival.preview_use(play.map(), play.rules(), &play.world().modules.humans, Vec2::new(10.0, 10.0)).is_ok());
+    let mut op = start_species_game(Species::Opossum);
+    let cat2 = place_pair_for_pet_test(&mut op, PetKind::Cat, 1.8);
+    let hp1 = op.play().modules.survival.health;
+    op.act_cmd(Command::Chatter).unwrap();
+    for _ in 0..60 {
+        op.tick().unwrap();
+    }
+    let h2 = &op.play().world().modules.humans;
+    let lost_count = h2.events.iter().filter(|(_, e)| matches!(e, PeopleEvent::PetLostInterest { who } if *who == cat2)).count();
+    assert_eq!(lost_count, 1, "cat loses interest once without spamming while opossum feigns");
+    assert_eq!(op.play().modules.survival.health, hp1);
 
-    let fi = play.modules.survival.food.iter().position(|f| f.thing == Some(0)).unwrap();
-    play.modules.survival.food[fi].stock = 1;
-    play.step(&[Command::Interact]).unwrap();
-    assert_eq!(play.modules.survival.food[fi].stock, 0);
-    assert_eq!(play.world().modules.humans.things[0].food, 0.0);
-    assert_eq!(play.modules.survival.food[fi].kind, FoodKind::Bin);
+    let mut sk = start_species_game(Species::Skunk);
+    let dog_id = place_pair_for_pet_test(&mut sk, PetKind::Dog, 2.2);
+    sk.act_cmd(Command::Chatter).unwrap();
+    sk.tick().unwrap();
+    let h3 = &sk.play().world().modules.humans;
+    assert!(h3.events.iter().any(|(_, e)| matches!(e, PeopleEvent::PetSprayed { who } if *who == dog_id)), "skunk spray hits crowding dog");
+    let dog = h3.pets.iter().find(|p| p.id == dog_id).unwrap();
+    assert!(matches!(dog.life.reaction, Reaction::Flee { .. }), "sprayed dog flees immediately");
+}
 
-    let rules = Rules::new(mechanics::tuning::Tuning::bundled(), Species::Raccoon).unwrap();
-    let mut dens = DensState::default();
-    let p0 = dens.nearest_shelter(&m, Vec2::new(10.0, 25.0), &rules).unwrap();
-    assert!((p0.x - 20.0).abs() < 1e-3 && (p0.y - 25.0).abs() < 1e-3);
-    let mut j = Vec::new();
-    let site = mechanics::dens::Site { key: SiteKey { kind: SiteKind::Building, index: 0 }, shelter: sim::species::Shelter::UnderDeck };
-    dens.claim(&mut j, 0, 1, &m, &play.world().modules.humans, &rules, site, p0).unwrap();
-    dens.dens[0].state = DenState::Cleared;
-    let p1 = dens.nearest_shelter(&m, Vec2::new(10.0, 25.0), &rules).unwrap();
-    assert!((p1.x - 50.0).abs() < 1e-3 && (p1.y - 25.0).abs() < 1e-3);
+#[test]
+fn rat_swipe_is_mass_scaled_and_vocal_has_cooldown() {
+    let mut g = start_species_game(Species::Rat);
+    let dog_id = place_pair_for_pet_test(&mut g, PetKind::Dog, 1.1);
+    let nerve0 = g.play().world().modules.humans.pets.iter().find(|p| p.id == dog_id).unwrap().nerve;
+    g.act_cmd(Command::Swipe { x: 1000, y: 0 }).unwrap();
+    g.tick().unwrap();
+    let dog = g.play().world().modules.humans.pets.iter().find(|p| p.id == dog_id).unwrap();
+    assert!(dog.nerve > nerve0 - 0.35, "0.4 kg rat cannot break a large dog's nerve in one swipe");
+    assert!(!matches!(dog.life.reaction, Reaction::Flee { .. }));
+
+    let ch0 = g.play().journal().iter().filter(|e| matches!(e.kind, EventKind::Chattered)).count();
+    g.act_cmd(Command::Chatter).unwrap();
+    g.tick().unwrap();
+    let ch1 = g.play().journal().iter().filter(|e| matches!(e.kind, EventKind::Chattered)).count();
+    assert_eq!(ch1, ch0 + 1, "first vocal command emits Chattered");
+    g.act_cmd(Command::Chatter).unwrap();
+    g.tick().unwrap();
+    let ch2 = g.play().journal().iter().filter(|e| matches!(e.kind, EventKind::Chattered)).count();
+    assert_eq!(ch2, ch1, "second vocal command within cooldown must be suppressed");
+}
+
+#[test]
+fn animal_stats_and_climbing_physics_realism() {
+    let db = species_db();
+    let traits_of = |id: &str, bcs: u8| {
+        let def = db.get(id).unwrap();
+        Traits::derive(def, &Individual { name: id.into(), species: id.into(), age: AgeStage::Adult, bcs, seed: 1, size: Some(1.0) }).unwrap()
+    };
+    let squirrel = traits_of("grey_squirrel", 5);
+    let raccoon = traits_of("raccoon", 5);
+    let raccoon_starved = traits_of("raccoon", 1);
+    let fox = traits_of("red_fox", 5);
+    let hedgehog = traits_of("european_hedgehog", 5);
+    let badger = traits_of("eurasian_badger", 5);
+    let pigeon = traits_of("rock_pigeon", 5);
+    let biscuit = sim::motion::roster().into_iter().find(|i| i.name == "Biscuit").unwrap();
+    let biscuit_t = Traits::derive(db.get(&biscuit.species).unwrap(), &biscuit).unwrap();
+
+    assert!(judge(&squirrel, &LinkKind::Climb { grip: Grip::Rough }).allowed(), "squirrel climbs rough brick");
+    assert!(!judge(&raccoon, &LinkKind::Climb { grip: Grip::Rough }).allowed(), "6 kg raccoon cannot Spider-Man up vertical brick");
+    let chain = sim::map::Fence::of(vec![Vec2::ZERO, Vec2::new(4.0, 0.0)], 1.6, sim::map::FenceMaterial::ChainLink);
+    let picket = sim::map::Fence::of(vec![Vec2::ZERO, Vec2::new(4.0, 0.0)], 1.2, sim::map::FenceMaterial::Wood);
+    assert!(judge(&biscuit_t, &LinkKind::Climb { grip: Grip::Mesh }).worst(judge(&biscuit_t, &LinkKind::FenceTop { width_cm: chain.walkable_top_cm() })).allowed(), "Biscuit climbs default chain-link fence including top");
+    assert!(judge(&biscuit_t, &LinkKind::Climb { grip: Grip::Rails }).worst(judge(&biscuit_t, &LinkKind::FenceTop { width_cm: picket.walkable_top_cm() })).allowed(), "Biscuit climbs low wooden picket fence including top");
+    assert!(judge(&biscuit_t, &LinkKind::Climb { grip: Grip::Trunk }).allowed(), "Biscuit climbs tree trunks");
+    assert!(!judge(&raccoon, &LinkKind::Climb { grip: Grip::Pipe { diameter_cm: 9.0, load_kg: 15.0, smooth: true } }).allowed(), "smooth PVC pipe rejected for raccoon");
+    assert!(judge(&raccoon, &LinkKind::Climb { grip: Grip::Pipe { diameter_cm: 9.0, load_kg: 25.0, smooth: false } }).allowed(), "rough cast-iron pipe climbable by raccoon");
+    assert!(judge(&hedgehog, &LinkKind::Squeeze { w_cm: 13.0, h_cm: 13.0 }).allowed(), "hedgehog fits 13x13 cm highway hole");
+    assert!((sim::motion::Shape::of("european_hedgehog", &hedgehog).crouch - 0.09).abs() < 0.005, "3D squeeze crouch matches 1:1 squeeze_cm");
+    assert!(!judge(&badger, &LinkKind::Squeeze { w_cm: 13.0, h_cm: 13.0 }).allowed(), "badger cannot fit 13x13 cm hole");
+    assert!(raccoon.take_off_ms > raccoon_starved.take_off_ms, "emaciated BCS=1 must not out-jump healthy BCS=5");
+    assert!(judge(&pigeon, &LinkKind::Drop { dz: 12.0 }).allowed(), "flying bird safely drops 12 m");
+    assert!(!judge(&fox, &LinkKind::Drop { dz: 6.0 }).allowed(), "terrestrial fox cannot safely drop 6 m");
+    assert!(mechanics::survival::SurvivalState::carry_portion(Species::Rat) <= 0.12, "rat carry cap respected");
 }

@@ -11,6 +11,7 @@ mod ai;
 mod schedule;
 mod things;
 
+pub(crate) use ai::{clear_between, player_greet, player_spray, player_swipe, player_threaten};
 pub(crate) use schedule::{presence_of, settle};
 pub(super) use schedule::standing_height;
 
@@ -38,6 +39,13 @@ const WAYPOINT_M: f32 = 0.35;
 const STUCK_S: f32 = 3.0;
 pub const TRAP_S: f32 = 2.0;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StrikeStage {
+    Windup,
+    Lunge,
+    Recover,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reaction {
     Routine,
@@ -45,6 +53,12 @@ pub enum Reaction {
     Investigate { at: Vec2, path: Vec<Vec2>, arrived: Option<u64> },
     Chase { target: EntityId, began: u64, origin: Vec2, last_seen: u64, last_pos: Vec2, path: Vec<Vec2>, replan: u64 },
     Shoo { at: Vec2, until: u64, target: EntityId },
+    Stalk { target: EntityId, until: u64, side: f32 },
+    Posture { target: EntityId, until: u64, side: f32, cycles: u8 },
+    Strike { target: EntityId, dir: Vec2, stage: StrikeStage, until: u64, hit: bool },
+    Flee { from: Vec2, until: u64 },
+    Feed { pos: Vec2, until: u64, eating: bool },
+    Greet { target: EntityId, until: u64 },
     Return { path: Vec<Vec2> },
 }
 
@@ -71,6 +85,17 @@ pub enum PeopleEvent {
     Shooing { who: EntityId, animal: EntityId },
     Barked { who: EntityId },
     Hissed { who: EntityId },
+    PetTelegraph { who: EntityId, target: EntityId, dir: Vec2 },
+    PetLunge { who: EntityId, target: EntityId, dir: Vec2 },
+    PetStruck { who: EntityId, target: EntityId, heavy: bool },
+    PetWhiffed { who: EntityId, target: EntityId },
+    PetHit { who: EntityId, counter: bool, fled: bool },
+    PetQuilled { who: EntityId },
+    PetSprayed { who: EntityId },
+    PetLostInterest { who: EntityId },
+    PetFled { who: EntityId },
+    PetFed { who: EntityId },
+    PetGreeted { who: EntityId },
     BackToRoutine { who: EntityId },
     AteSeed { animal: EntityId, thing: u32, left: u8 },
     JobDone { animal: EntityId, thing: u32, kind: JobKind, food: f32 },
@@ -185,6 +210,8 @@ pub fn step_humans(st: &mut HumansState, shared: &mut Shared, map: &MapData) {
     for (hh, on) in st.households.iter_mut().zip(lit) {
         hh.lights_on = on;
     }
+    let expire_before = tick.saturating_sub(secs(180.0));
+    st.dropped_food.retain(|f| f.dropped_at >= expire_before);
     let order: Vec<Who> = (0..st.humans.len()).map(Who::Person).chain((0..st.pets.len()).map(Who::Pet)).collect();
     for w in order {
         life_mut(st, w).shouting = false;
@@ -207,9 +234,10 @@ pub fn step_humans(st: &mut HumansState, shared: &mut Shared, map: &MapData) {
         }
         let aware = mind(st, w).awareness.values().any(|a| *a >= NOTICE);
         let alert = match &life(st, w).reaction {
-            Reaction::Chase { .. } | Reaction::Shoo { .. } => Alert::Chasing,
+            Reaction::Chase { .. } | Reaction::Shoo { .. } | Reaction::Posture { .. } | Reaction::Strike { .. } => Alert::Chasing,
             Reaction::Investigate { .. } => Alert::Searching,
-            Reaction::Look { .. } => Alert::Curious,
+            Reaction::Look { .. } | Reaction::Stalk { .. } => Alert::Curious,
+            Reaction::Flee { .. } | Reaction::Feed { .. } | Reaction::Greet { .. } => Alert::Unaware,
             _ if aware => Alert::Curious,
             _ => Alert::Unaware,
         };

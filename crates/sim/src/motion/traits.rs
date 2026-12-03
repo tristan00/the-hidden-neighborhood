@@ -119,7 +119,8 @@ impl Traits {
         let girth_mult = 1.0 + 0.08 * cond;
         let lean = (1.0 / mass_mult).clamp(0.6, 1.05);
         let vigor = who.age.vigor() * (1.0 + vigor_roll);
-        let power = lean.sqrt() * vigor;
+        let fit = if cond < -1.0 { (1.0 + 0.14 * (cond + 1.0)).max(0.55) } else { lean.sqrt() };
+        let power = fit * vigor;
         Ok(Traits {
             length_cm: def.length_cm * size,
             mass_kg: def.mass_kg * size.powi(3) * mass_mult,
@@ -148,7 +149,8 @@ impl Traits {
     }
 
     pub fn hop_up_m(&self) -> f32 {
-        self.take_off_ms * self.take_off_ms / (2.0 * super::judge::G) + 0.7 * self.length_m()
+        let reach = if self.can(Ability::Climb) || self.take_off_ms >= 3.5 { 0.55 } else { 0.30 };
+        self.take_off_ms * self.take_off_ms / (2.0 * super::judge::G) + reach * self.length_m()
     }
 
     pub fn upright(&self) -> bool {
@@ -160,7 +162,11 @@ impl Traits {
     }
 
     pub fn step_up_m(&self) -> f32 {
-        0.5 * self.hop_up_m()
+        if self.upright() {
+            0.45
+        } else {
+            (0.55 * self.length_m()).min(0.45 * self.hop_up_m()).max(0.08)
+        }
     }
 }
 

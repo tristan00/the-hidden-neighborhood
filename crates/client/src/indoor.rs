@@ -801,9 +801,26 @@ pub struct Mats<'a> {
     pub glazed: &'a std::collections::BTreeSet<(usize, usize)>,
 }
 
+pub fn near_or_inside(map: &MapData, p: MapVec2, z: f32) -> Option<(usize, usize)> {
+    if let Some(hit) = inside_of(map, p, z) {
+        return Some(hit);
+    }
+    let mut best: Option<(f32, usize, usize)> = None;
+    for it in &map.interiors {
+        let bi = it.building as usize;
+        let b = &map.buildings[bi];
+        let d = sim::map::dist_to_boundary(&b.footprint, p);
+        if d <= 14.0 && best.is_none_or(|cur| d < cur.0) {
+            let li = it.levels.iter().position(|l| l.kind == LevelKind::Storey).unwrap_or(0);
+            best = Some((d, bi, li));
+        }
+    }
+    best.map(|(_, bi, li)| (bi, li))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn update_indoor(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: Mats, shown: &mut IndoorShown, map: &MapData, p: MapVec2, z: f32, daylight: f32) {
-    let here = inside_of(map, p, z);
+    let here = near_or_inside(map, p, z);
     if here.map(|h| h.0) != shown.building {
         if let Some(e) = shown.entity.take() {
             commands.entity(e).despawn();
@@ -857,7 +874,7 @@ pub fn update_indoor(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: M
     }
     let glow = |l: &&Lamp| (ChildOf(root), PointLight { color: l.colour, intensity: l.lumens, range: l.range, shadow_maps_enabled: false, ..default() }, Transform::from_translation(l.at));
     let near = |l: &&&Lamp| l.level == li && state.3.is_none_or(|me| l.room == me || shown.doors.iter().any(|d| d.rooms.contains(&me) && d.rooms.contains(&l.room)));
-    let lights: Vec<Entity> = lamps.iter().filter(near).map(|l| commands.spawn(glow(l)).id()).collect();
+    let lights: Vec<Entity> = lamps.iter().filter(near).take(4).map(|l| commands.spawn(glow(l)).id()).collect();
     let room = state.3.map_or("no room", |r| it.rooms[r].kind.name());
     println!("sandbox: inside building {bi} ({:?}), level {li} ({:?}), {room}; lit by {} of {} lamps in {:.2} ms", map.buildings[bi].kind, it.levels[li].kind, lights.len(), lamps.len(), began.elapsed().as_secs_f32() * 1000.0);
     for e in std::mem::replace(&mut shown.lights, lights) {

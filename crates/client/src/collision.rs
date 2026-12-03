@@ -295,7 +295,7 @@ impl Drawn {
         for (i, t) in plan.things.iter().enumerate() {
             let id = d.own(Owner::Thing(i), "household thing");
             let mut g = crate::geom::Geo::default();
-            g.append_transformed(&crate::furnishings::mesh(t, t.seeds, 0.0).0, &crate::furnishings::transform(t, map, false));
+            g.append_transformed(&crate::furnishings::mesh(t, t.seeds, 0.0, false).0, &crate::furnishings::transform(t, map, false));
             for (t, _) in g.tris_since(0) {
                 d.solid(t, id);
                 d.stand(t);

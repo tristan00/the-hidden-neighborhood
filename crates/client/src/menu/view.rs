@@ -51,6 +51,7 @@ fn spawn_title(root: &mut Kids, menu: &Menu) {
     root.spawn(Node { width: Val::Px(260.0), margin: UiRect::bottom(Val::Px(180.0)), ..column(10.0) }).with_children(|c| {
         button(c, "Continue", Action::Load(newest.unwrap_or(0)), newest.is_some(), newest.is_some(), 0.0);
         button(c, "New game", Action::Go(Screen::Start), newest.is_none(), true, 0.0);
+        button(c, "Scenarios", Action::Go(Screen::Scenarios), false, true, 0.0);
         button(c, "Load game", Action::Go(Screen::Saves), false, !menu.saves.as_slice().is_empty(), 0.0);
         button(c, "Settings", Action::Settings, false, true, 0.0);
         button(c, "Quit", Action::Quit, false, true, 0.0);
@@ -120,13 +121,38 @@ fn spawn_start_side(side: &mut Kids, menu: &Menu) {
                 choice(r, half, Action::SetMode(mode), menu.mode == mode, true, title, None);
             }
         });
+        bottom.spawn(row(6.0)).with_children(|r| {
+            choice(r, half, Action::SetCache(true), menu.use_cache, true, "Cache: ON", Some("Load saved area"));
+            choice(r, half, Action::SetCache(false), !menu.use_cache, true, "Cache: OFF", Some("Fetch fresh data"));
+        });
         let play = menu.spot.as_ref().and(menu.species);
-        let note = if play.is_none() { "Choose a place to continue." } else if menu.cached_fresh { "Saved locally - instant load." } else { "Map data will be downloaded." };
+        let note = if play.is_none() {
+            "Choose a place to continue."
+        } else if !menu.use_cache {
+            "Cache OFF - fresh map data will be fetched."
+        } else if menu.cached_fresh {
+            "Saved locally - instant load."
+        } else {
+            "Map data will be downloaded and cached."
+        };
         bottom.spawn((Text::new(note), text(SMALL_SIZE, INK_DIM)));
         let label = play.map_or_else(|| "Play".into(), |sp| format!("Play as {}", species_name(sp)));
         bottom.spawn(row(8.0)).with_children(|r| {
             button(r, "Back", Action::Go(Screen::Title), false, true, 0.0);
             button(r, &label, Action::Start, true, play.is_some(), 1.0);
+        });
+    });
+}
+
+fn spawn_scenarios(root: &mut Kids) {
+    root.spawn(Node { width: Val::Px(SIDE_PX + 140.0), ..column(8.0) }).with_children(|col| {
+        col.spawn((Text::new("Scenarios"), text(30.0, INK)));
+        col.spawn((Text::new("Instant presets on the built-in test neighborhood."), text(SMALL_SIZE, INK_DIM)));
+        for (i, sc) in mechanics::game::SCENARIOS.iter().enumerate() {
+            choice(col, Val::Percent(100.0), Action::Scenario(i), false, true, sc.name, Some(sc.summary));
+        }
+        col.spawn(row(8.0)).with_children(|r| {
+            button(r, "Back", Action::Go(Screen::Title), false, true, 1.0);
         });
     });
 }
@@ -204,7 +230,18 @@ fn spawn_loading(root: &mut Kids, l: &Launch) {
     });
 }
 
-pub(super) fn sync_ui(mut commands: Commands, mut menu: ResMut<Menu>, roots: Query<Entity, With<MenuRoot>>, sides: Query<Entity, With<StartSide>>, mut rendered: Local<Option<Screen>>) {
+pub(super) fn sync_ui(
+    mut commands: Commands,
+    mut menu: ResMut<Menu>,
+    settings_ui: Res<crate::ui::settings::SettingsUi>,
+    mut roots: Query<(Entity, &mut Visibility), With<MenuRoot>>,
+    sides: Query<Entity, With<StartSide>>,
+    mut rendered: Local<Option<Screen>>,
+) {
+    let want_vis = if settings_ui.open { Visibility::Hidden } else { Visibility::Inherited };
+    for (_, mut v) in &mut roots {
+        v.set_if_neq(want_vis);
+    }
     if roots.is_empty() { *rendered = None; }
     let screen = menu.screen;
     let changed = *rendered != Some(screen);
@@ -217,11 +254,12 @@ pub(super) fn sync_ui(mut commands: Commands, mut menu: ResMut<Menu>, roots: Que
         }
     }
     *rendered = Some(screen);
-    for e in &roots { commands.entity(e).despawn(); }
-    commands.spawn((MenuRoot, cover())).with_children(|root| {
+    for (e, _) in &roots { commands.entity(e).despawn(); }
+    commands.spawn((MenuRoot, cover(), want_vis)).with_children(|root| {
         match screen {
             Screen::Title => spawn_title(root, &menu),
             Screen::Start => { spawn_start_shell(root); menu.dirty_map = true; }
+            Screen::Scenarios => spawn_scenarios(root),
             Screen::Saves => spawn_saves(root, &menu),
             Screen::Loading => if let Some(l) = &menu.launch { spawn_loading(root, l); },
         }

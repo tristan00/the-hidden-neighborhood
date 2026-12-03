@@ -9,7 +9,7 @@ use crate::props;
 use crate::surface::Surface;
 
 #[derive(Component)]
-pub(crate) struct ThingView { i: usize, leaves: Entity, shown: (u8, u8, bool) }
+pub(crate) struct ThingView { i: usize, leaves: Entity, shown: (u8, u8, bool, bool) }
 
 pub fn transform(t: &sim::humans::Thing, map: &sim::map::MapData, knocked: bool) -> Transform {
     let mut pose = Transform::from_translation(crate::geom::to_bevy(t.pos, map.thing_base(t))).with_rotation(Quat::from_rotation_y(t.facing.x.atan2(-t.facing.y)));
@@ -24,12 +24,12 @@ pub fn spawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, world: &crate::
     let h = &play.world().modules.humans;
     for (i, t) in h.plan.things.iter().enumerate() {
         let state = &h.things[i];
-        let (shape, growth) = mesh(t, state.seeds, state.plant);
+        let (shape, growth) = mesh(t, state.seeds, state.plant, state.open);
         let leaves = commands.spawn((MeshMaterial3d(leaf.0.clone()), Transform::default(), Visibility::default())).id();
         if !growth.is_empty() {
             commands.entity(leaves).insert(Mesh3d(meshes.add(growth.into_mesh())));
         }
-        commands.spawn((Mesh3d(meshes.add(shape.into_mesh())), MeshMaterial3d(world.world.clone()), transform(t, play.map(), state.knocked), ThingView { i, leaves, shown: (state.seeds, (state.plant * 4.0).ceil() as u8, state.knocked) })).add_child(leaves);
+        commands.spawn((Mesh3d(meshes.add(shape.into_mesh())), MeshMaterial3d(world.world.clone()), transform(t, play.map(), state.knocked), ThingView { i, leaves, shown: (state.seeds, (state.plant * 4.0).ceil() as u8, state.knocked, state.open) })).add_child(leaves);
     }
 }
 
@@ -38,10 +38,10 @@ pub fn sync(mut commands: Commands, dev: Option<Res<crate::devlevel::DevWorld>>,
     let h = &play.world().modules.humans;
     for (mut view, handle, mut pose) in &mut query {
         let (thing, state) = (&h.plan.things[view.i], &h.things[view.i]);
-        let next = (state.seeds, (state.plant * 4.0).ceil() as u8, state.knocked);
+        let next = (state.seeds, (state.plant * 4.0).ceil() as u8, state.knocked, state.open);
         if next == view.shown { continue; }
-        if next.0 != view.shown.0 || next.1 != view.shown.1 {
-            let (shape, growth) = mesh(thing, state.seeds, state.plant);
+        if next.0 != view.shown.0 || next.1 != view.shown.1 || next.3 != view.shown.3 {
+            let (shape, growth) = mesh(thing, state.seeds, state.plant, state.open);
             let _ = meshes.insert(handle.0.id(), shape.into_mesh());
             if growth.is_empty() {
                 commands.entity(view.leaves).remove::<Mesh3d>();
@@ -54,7 +54,7 @@ pub fn sync(mut commands: Commands, dev: Option<Res<crate::devlevel::DevWorld>>,
     }
 }
 
-pub fn mesh(t: &sim::humans::Thing, seeds: u8, plant: f32) -> (Geo, LeafGeo) {
+pub fn mesh(t: &sim::humans::Thing, seeds: u8, plant: f32, open: bool) -> (Geo, LeafGeo) {
     let (mut g, mut leaf) = (Geo::default(), LeafGeo::default());
     let mut k = Kit::new(&mut g, Vec3::ZERO, 0.0);
     let (r, h) = (t.radius_m, t.height_m);
@@ -84,7 +84,7 @@ pub fn mesh(t: &sim::humans::Thing, seeds: u8, plant: f32) -> (Geo, LeafGeo) {
         ThingKind::RaisedBed => {}
         ThingKind::TrashCan => {
             let col = [candy(44, 78, 54), candy(58, 60, 62), candy(38, 70, 122), candy(96, 68, 46)][(t.look % 4) as usize];
-            props::wheelie(&mut k, h, col, crate::paint::shade(col, 0.8));
+            props::wheelie(&mut k, h, col, crate::paint::shade(col, 0.8), open);
         }
         ThingKind::Compost => props::compost(&mut k, r * 1.6, h),
         ThingKind::Dumpster => props::dumpster(&mut k, Vec3::new(r * 2.0, h, r * 1.1), candy(52, 92, 62)),

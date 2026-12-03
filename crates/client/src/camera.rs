@@ -29,7 +29,7 @@ pub(crate) fn spawn_camera(mut commands: Commands, settings: Res<Settings>) {
             depth_texture_usages: (bevy::render::render_resource::TextureUsages::RENDER_ATTACHMENT | bevy::render::render_resource::TextureUsages::TEXTURE_BINDING).into(),
             ..default()
         },
-        Projection::Perspective(PerspectiveProjection { fov: settings.cam_fov.map_or(1.0, f32::to_radians), near: 0.05, ..default() }),
+        Projection::Perspective(PerspectiveProjection { fov: settings.cam_fov.map_or(1.0, f32::to_radians), near: 0.02, ..default() }),
         Transform::from_xyz(100.0, 1.0, -50.0),
         DistanceFog {
             color: Color::srgb(0.03, 0.04, 0.095),

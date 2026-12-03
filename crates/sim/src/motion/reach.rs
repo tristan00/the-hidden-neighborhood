@@ -349,12 +349,12 @@ pub fn reachable_roofs(world: &World3D, t: &Traits, ground: &GroundReach) -> Vec
     let n = map.buildings.len();
     let walkable = |bi: usize| judge(t, &LinkKind::Roof { pitch_deg: world.roof_pitch_deg(bi as u32) }).allowed();
     let mut on: Vec<bool> = map.buildings.iter().enumerate().map(|(bi, b)| {
-        let grip = if b.wall.is_rough() { Grip::Rough } else { Grip::Smooth };
+        let grip = super::world::wall_grip(b.wall);
         walkable(bi) && judge(t, &LinkKind::Climb { grip }).allowed() && ground.near_polygon_edge(&b.footprint, WALL_REACH_M)
     }).collect();
     for d in &map.drainpipes {
         let bi = d.building as usize;
-        let link = LinkKind::Climb { grip: Grip::Pipe { diameter_cm: d.diameter_cm, load_kg: d.load_kg() } };
+        let link = LinkKind::Climb { grip: Grip::Pipe { diameter_cm: d.diameter_cm, load_kg: d.load_kg(), smooth: d.is_smooth() } };
         if walkable(bi) && judge(t, &link).allowed() && ground.near(d.pos, PIPE_FOOT_M) {
             on[bi] = true;
         }
@@ -489,13 +489,13 @@ pub fn coverage(map: &MapData, roster: &[Traits]) -> Coverage {
             roofs = reachable_roofs(&world, t, &ground);
             let mut down = Vec::new();
             for (_, b) in map.buildings.iter().enumerate().filter(|(bi, _)| roofs[*bi]) {
-                let grip = if b.wall.is_rough() { Grip::Rough } else { Grip::Smooth };
+                let grip = super::world::wall_grip(b.wall);
                 if judge(t, &LinkKind::Climb { grip }).allowed() {
                     ground.free_near_polygon_edge(&b.footprint, WALL_REACH_M, &mut down);
                 }
             }
             for d in map.drainpipes.iter().filter(|d| roofs[d.building as usize]) {
-                let link = LinkKind::Climb { grip: Grip::Pipe { diameter_cm: d.diameter_cm, load_kg: d.load_kg() } };
+                let link = LinkKind::Climb { grip: Grip::Pipe { diameter_cm: d.diameter_cm, load_kg: d.load_kg(), smooth: d.is_smooth() } };
                 if judge(t, &link).allowed() {
                     ground.free_near_point(d.pos, PIPE_FOOT_M, &mut down);
                 }

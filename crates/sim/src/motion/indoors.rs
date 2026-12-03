@@ -35,7 +35,7 @@ fn graph(world: &World3D, t: &Traits, bi: usize, it: &Interior) -> (Vec<Vec<usiz
     let mut adj = vec![Vec::new(); n];
     let fits: Vec<bool> = it.passages.iter().map(|ps| world.passage_fits(t, ps)).collect();
     let hop = t.hop_up_m();
-    let climbs = judge(t, &LinkKind::Climb { grip: Grip::Rough }).allowed();
+    let climbs = judge(t, &LinkKind::Climb { grip: Grip::Trunk }).allowed();
     let samp: Vec<Vec<(Vec2, f32)>> = it.passages.iter().map(samples).collect();
     for (ri, rm) in it.rooms.iter().enumerate() {
         let l = it.levels[rm.level as usize];
@@ -160,8 +160,8 @@ fn climb_of<'a>(world: &'a World3D, it: &'a Interior) -> impl Fn(usize) -> u32 +
 
 fn doors(world: &World3D, t: &Traits, it: &Interior, adj: &[Vec<usize>], fits: &[bool]) -> Vec<usize> {
     let (map, nr) = (world.map(), it.rooms.len());
-    let wall = &map.buildings[it.building as usize].wall;
-    let climbs = judge(t, &LinkKind::Climb { grip: if wall.is_rough() { Grip::Rough } else { Grip::Smooth } }).allowed();
+    let wall = map.buildings[it.building as usize].wall;
+    let climbs = judge(t, &LinkKind::Climb { grip: super::world::wall_grip(wall) }).allowed();
     let ground = |ps: &Passage| ps.kind.is_entry() && !ps.kind.is_shaft() && (climbs || ps.bottom_z - map.ground_height(ps.a) - GRASS_TOP <= t.step_up_m() + 1e-3);
     (0..it.passages.len()).filter(|pi| fits[*pi] && ground(&it.passages[*pi]) && adj[..nr].iter().any(|a| a.contains(&(nr + pi)))).map(|pi| nr + pi).collect()
 }

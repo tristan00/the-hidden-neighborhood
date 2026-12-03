@@ -8,7 +8,7 @@ use super::widgets::*;
 use crate::prefs::{Act, Binds, Prefs, ACTS};
 
 const WIDE: f32 = 860.0;
-const TALL: f32 = 746.0;
+const TALL: f32 = 660.0;
 const TRACK: f32 = 240.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -81,7 +81,7 @@ impl Plugin for SettingsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(NavPlugin)
             .init_resource::<SettingsUi>()
-            .add_systems(PostUpdate, (capture, clicks, slide, sync_ui, sync_sliders).chain().before(bevy::ui::UiSystems::Prepare));
+            .add_systems(Update, (capture, clicks, slide, sync_ui, sync_sliders).chain());
     }
 }
 
@@ -150,8 +150,8 @@ fn slide(mouse: Res<ButtonInput<MouseButton>>, nav: Res<Nav>, q: Query<(Entity, 
 }
 
 fn line(p: &mut Kids, label: &str, control: impl FnOnce(&mut Kids)) {
-    p.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, min_height: Val::Px(33.0), ..default() }).with_children(|r| {
-        r.spawn((Text::new(label), text(16.0, INK)));
+    p.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, min_height: Val::Px(28.0), ..default() }).with_children(|r| {
+        r.spawn((Text::new(label), text(15.0, INK)));
         control(r);
     });
 }
@@ -181,17 +181,17 @@ fn switch(p: &mut Kids, prefs: &Prefs, label: &str, f: Flag) {
 
 fn keys_page(p: &mut Kids, ui: &SettingsUi, prefs: &Prefs) {
     p.spawn(Node { justify_content: JustifyContent::SpaceBetween, ..row(36.0) }).with_children(|cols| {
-        for groups in [&["Move", "Squad orders"][..], &["Act", "Interface"]] {
+        for groups in [&["Move", "Act"][..], &["Interface"]] {
             cols.spawn(Node { flex_grow: 1.0, flex_basis: Val::Px(0.0), ..column(1.0) }).with_children(|c| {
                 for g in groups {
-                    c.spawn((Node { margin: UiRect::top(Val::Px(6.0)), ..default() }, Text::new(*g), text(13.0, AMBER)));
+                    c.spawn((Node { margin: UiRect::top(Val::Px(4.0)), ..default() }, Text::new(*g), text(12.0, AMBER)));
                     for (act, label, ..) in ACTS.iter().filter(|a| a.2 == *g) {
                         let listening = ui.waiting == Some(*act);
                         let base = if listening { AMBER } else if ui.swapped == Some(*act) { BTN_PICKED } else { BTN };
                         let caption = if listening { if ui.refused { "Not this key" } else { "Press a key" }.into() } else { prefs.bind(*act).label() };
                         line(c, label, |c| {
-                            c.spawn((Press::Rebind(*act), Btn { base, hover: if listening { AMBER } else { BTN_HOVER }, live: true }, Node { width: Val::Px(124.0), padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)), justify_content: JustifyContent::Center, border_radius: round(), ..default() }, BackgroundColor(base)))
-                                .with_child((Text::new(caption), text(14.0, if listening { Color::BLACK } else { INK })));
+                            c.spawn((Press::Rebind(*act), Btn { base, hover: if listening { AMBER } else { BTN_HOVER }, live: true }, Node { width: Val::Px(116.0), padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)), justify_content: JustifyContent::Center, border_radius: round(), ..default() }, BackgroundColor(base)))
+                                .with_child((Text::new(caption), text(13.0, if listening { Color::BLACK } else { INK })));
                         });
                     }
                 }

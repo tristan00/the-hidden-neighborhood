@@ -21,7 +21,6 @@ const TURN_ACCEL: f32 = 55.0;
 const GRIP_MS2: f32 = 12.5;
 const CORNER_MS2: f32 = 16.0;
 const SWIM_MS2: f32 = 2.2;
-const SWIM_MS: f32 = 1.25;
 const SPLASH_MS2: f32 = 9.0;
 const WADE_DRAG: f32 = 0.45;
 const CRAB: f32 = 0.4;
@@ -174,6 +173,9 @@ pub struct Driver {
     failed: bool,
     pending: Vec<String>,
     pub quiet: bool,
+    pub climb_allowed: bool,
+    pub look_dir: Option<Vec2>,
+    pub last_drop: Option<(f32, Verdict)>,
 }
 
 fn cos_between(a: Vec2, b: Vec2) -> f32 {
@@ -279,6 +281,9 @@ impl Driver {
             failed: false,
             pending: Vec::new(),
             quiet: false,
+            climb_allowed: true,
+            look_dir: None,
+            last_drop: None,
         };
         d.settle();
         Ok(d)
@@ -427,11 +432,15 @@ impl Driver {
             Mode::Vault { from, to, .. } => (to.xy() - from.xy()) * 50.0,
             _ => Vec2::default(),
         };
-        let to = match () {
-            _ if air.len() > 0.3 => air,
-            _ if matches!(self.body.mode, Mode::Climbing { .. }) => self.grip,
-            _ if self.sliding && self.vel.len() > 0.2 && cos_between(self.vel, self.wish) > 0.5 => self.vel,
-            _ => self.wish,
+        let to = if let Some(look) = self.look_dir {
+            look
+        } else {
+            match () {
+                _ if air.len() > 0.3 => air,
+                _ if matches!(self.body.mode, Mode::Climbing { .. }) => self.grip,
+                _ if self.sliding && self.vel.len() > 0.2 && cos_between(self.vel, self.wish) > 0.5 => self.vel,
+                _ => self.wish,
+            }
         };
         let fast = ((self.vel.len() - TURN_SLOW.0) / (TURN_FAST.0 - TURN_SLOW.0)).clamp(0.0, 1.0);
         let most = TURN_SLOW.1 + (TURN_FAST.1 - TURN_SLOW.1) * fast;
@@ -455,10 +464,11 @@ impl Driver {
     fn accelerate(&mut self, t: &Traits, input: &Input, dt: f32) {
         let (m, p, speed) = (input.dir.len(), self.body.pos, self.vel.len());
         let wet = self.world.wet(t, p.xy());
-        let drag = if self.vel.len() > SWIM_MS { SPLASH_MS2 } else { SWIM_MS2 };
+        let swim_ms = (0.35 + 1.15 * t.length_m()).clamp(0.45, 1.55);
+        let drag = if self.vel.len() > swim_ms { SPLASH_MS2 } else { SWIM_MS2 };
         let grip = GRIP_MS2 + (drag - GRIP_MS2) * wet;
         let pace = t.gait_ms(input.run, input.sneak) * (1.0 - WADE_DRAG * wet);
-        let top = if wet > AFLOAT { pace.min(SWIM_MS) } else { pace };
+        let top = if wet > AFLOAT { pace.min(swim_ms) } else { pace };
         let off = if m > 0.01 { wrap(input.dir.y.atan2(input.dir.x) - self.body.heading) } else { 0.0 };
         let turned = ((off.abs() - 0.5) / 1.4).clamp(0.0, 1.0);
         let mut want = top * m.min(1.0) * (1.0 + (PIVOT - 1.0) * turned);
@@ -480,6 +490,12 @@ impl Driver {
         let spare = grip * (1.0 - (speed * self.turn / CORNER_MS2).powi(2)).max(0.15).sqrt();
         let next = speed + (want - speed).clamp(-spare * dt, spare * dt);
         let loose = CRAB * (1.0 - ((next - TURN_SLOW.0) / (TURN_FAST.0 - TURN_SLOW.0)).clamp(0.0, 1.0));
+        if self.look_dir.is_some() && m > 0.01 && self.place != Place::Fence {
+            let guard_want = top * 0.72 * m.min(1.0);
+            let guard_next = speed + (guard_want - speed).clamp(-spare * dt, spare * dt);
+            self.vel = input.dir.norm() * guard_next;
+            return;
+        }
         if self.hemmed > 0.0 && off.abs() > CRAB && m > 0.01 {
             let way = if off.abs() > std::f32::consts::FRAC_PI_2 { -heading_of(self.body.heading) } else { input.dir.norm() };
             self.vel = way * (HEMMED_SHARE * t.walk_ms.min(pace));
@@ -551,7 +567,7 @@ impl Driver {
                 _ => self.steer = None,
             }
         }
-        let climb = grounded && self.clock >= self.no_mount_until && (grab || pushing && self.stalled >= if input.manual { MOUNT_PUSH_S } else { MOUNT_AFTER_S });
+        let climb = self.climb_allowed && grounded && self.clock >= self.no_mount_until && (grab || pushing && self.stalled >= if input.manual { MOUNT_PUSH_S } else { MOUNT_AFTER_S });
         let mut slack = 0.0;
         match self.body.mode {
             Mode::Ground => {
@@ -572,7 +588,12 @@ impl Driver {
                 self.vel = Vec2::default();
                 let toward = if pushing { cos_between(asked, self.grip) } else { 0.0 };
                 self.letting_go = if toward < -0.5 { self.letting_go + dt } else { 0.0 };
-                if input.manual {
+                if !self.climb_allowed {
+                    let away = self.grip.norm() * -0.6;
+                    let vel = super::Vec3::new(away.x, away.y, 0.2);
+                    self.body.mode = Mode::Airborne { vel, origin: self.body.pos, peak_z: self.body.pos.z, winded: true };
+                    self.no_mount_until = self.clock + 0.6;
+                } else if input.manual {
                     slack = if toward > 0.3 { 0.0 } else if toward < -0.3 { 2.0 } else { 1.0 };
                     if self.jump_buffer > 0.0 {
                         let away = self.grip.norm() * -HOP_OFF.0;
@@ -674,6 +695,9 @@ impl Driver {
     }
 
     fn note(&mut self, t: &Traits, link: LinkKind, v: Verdict) {
+        if let LinkKind::Drop { dz } = link {
+            self.last_drop = Some((dz, v));
+        }
         let allowed = v.allowed();
         let line = match v {
             Verdict::No(super::judge::Reason::TopTooNarrow) => "the top is too narrow to stand on".to_string(),
@@ -758,6 +782,46 @@ impl Driver {
 
     pub fn next_member(&self) -> usize {
         (self.who + 1) % self.roster.len()
+    }
+
+    pub fn take_drop(&mut self) -> Option<(f32, Verdict)> {
+        self.last_drop.take()
+    }
+
+    pub fn face_dir(&mut self, dir: Vec2, dt: f32) {
+        if dir.len() < 1e-4 {
+            return;
+        }
+        let unit = dir.norm();
+        self.look_dir = Some(unit);
+        let aim = unit.y.atan2(unit.x);
+        let off = wrap(aim - self.body.heading);
+        let step = (TURN_SLOW.1 * 1.6) * dt.max(TICK);
+        self.body.heading = wrap(self.body.heading + off.clamp(-step, step));
+    }
+
+    pub fn impulse(&mut self, dir: Vec2, speed: f32, lift: f32) {
+        let m = dir.len();
+        if m < 1e-4 || !speed.is_finite() || !lift.is_finite() {
+            return;
+        }
+        let v = (dir / m) * speed;
+        self.vel = v;
+        match &mut self.body.mode {
+            Mode::Airborne { vel, .. } => {
+                vel.x = v.x;
+                vel.y = v.y;
+                vel.z = vel.z.min(0.3).max(lift);
+            }
+            Mode::Ground | Mode::Recovering { .. } | Mode::Climbing { .. } => {
+                if lift > 0.05 {
+                    self.body.mode = Mode::Airborne { vel: super::Vec3::new(v.x, v.y, lift), origin: self.body.pos, peak_z: self.body.pos.z, winded: false };
+                } else {
+                    self.body.mode = Mode::Recovering { left_s: 0.18 };
+                }
+            }
+            Mode::Vault { .. } => {}
+        }
     }
 }
 

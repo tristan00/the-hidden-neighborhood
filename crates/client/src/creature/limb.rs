@@ -117,9 +117,13 @@ impl Reach {
         Quat::from_rotation_x(-raise) * self.meta + Vec3::Y * self.ball.y
     }
 
+    fn min_d(&self) -> f32 {
+        (self.l1 * self.l1 + self.l2 * self.l2 - 2.0 * self.l1 * self.l2 * 0.78).max(1e-6).sqrt()
+    }
+
     fn bend(&self, ball: Vec3, foot: Quat) -> (Quat, Quat, f32) {
         let v = ball + foot * self.meta - self.hip;
-        let d = v.length().clamp((self.l1 - self.l2).abs() + 1e-3, self.full() * 0.9995);
+        let d = v.length().clamp(self.min_d(), self.full() * 0.9995);
         let q0 = Quat::from_rotation_arc(Vec3::NEG_Y, v.normalize_or(Vec3::NEG_Y));
         let a = ((self.l1 * self.l1 + d * d - self.l2 * self.l2) / (2.0 * self.l1 * d)).clamp(-1.0, 1.0).acos();
         let a2 = (self.l1 * a.sin()).atan2(d - self.l1 * a.cos());
@@ -166,7 +170,7 @@ impl Reach {
         let (hip, knee, d) = leg.bend(ball, f);
         let want = ball + f * self.meta;
         let dir = (want - leg.hip).normalize_or(Vec3::NEG_Y);
-        let held = leg.hip + dir * d.min(full * 0.9995);
+        let held = leg.hip + dir * d.clamp(self.min_d(), full * 0.9995);
         let hip = Quat::from_axis_angle(dir, swivel) * hip;
         let ankle = (hip * knee).inverse() * f;
         let half = |q: Quat, rest: Quat| rest.slerp(q, 0.5);

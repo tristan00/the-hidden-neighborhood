@@ -203,9 +203,9 @@ pub fn pitch_over_ground(w: &World3D, target: bevy::prelude::Vec3, away: bevy::p
     let rise = |i: u32| {
         let d = i as f32 / n as f32 * far;
         let p = target + away * d;
-        ((w.map().ground_height(Vec2::new(p.x, -p.z)) + 0.15 - target.y) / d).atan()
+        ((w.map().ground_height(Vec2::new(p.x, -p.z)) + 0.12 - target.y) / d).atan()
     };
-    (3..=n).map(rise).fold(-1.0, f32::max).min(MAX_LIFT)
+    (3.min(n)..=n).map(rise).fold(-1.0, f32::max).min(MAX_LIFT)
 }
 
 pub fn camera_room(d: &sim::motion::Driver, target: bevy::prelude::Vec3, dir: bevy::prelude::Vec3, far: f32) -> (f32, f32) {

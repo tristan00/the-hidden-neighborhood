@@ -114,6 +114,7 @@ impl Movers {
         }
         for (id, d) in &mut self.drivers {
             d.take_new_lines();
+            d.look_dir = None;
             if let Some(b) = bodies.get_mut(id).filter(|_| !self.parked.get(id).copied().unwrap_or(false)) {
                 b.pos = d.pos();
                 b.z = d.body.pos.z;
@@ -139,6 +140,20 @@ impl Movers {
 
     pub fn toward(d: &Driver, to: Vec2, run: bool, sneak: bool) -> Input {
         d.toward(to, run, sneak, TICK * MOTION_SUBSTEPS as f32)
+    }
+
+    pub fn impulse(&mut self, id: EntityId, dir: Vec2, speed: f32, lift: f32) {
+        if !self.is_parked(id) {
+            if let Some(d) = self.drivers.get_mut(&id) {
+                d.impulse(dir, speed, lift);
+            }
+        }
+    }
+
+    pub fn face(&mut self, id: EntityId, dir: Vec2, dt: f32) {
+        if let Some(d) = self.drivers.get_mut(&id) {
+            d.face_dir(dir, dt);
+        }
     }
 }
 

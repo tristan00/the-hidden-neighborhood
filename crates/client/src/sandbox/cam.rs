@@ -14,14 +14,14 @@ pub(super) const MAX_DISTANCE: f32 = 40.0;
 pub(super) const OVERHEAD_MAX_DISTANCE: f32 = 400.0;
 pub(super) const OVERHEAD_DEFAULT_DISTANCE: f32 = 90.0;
 pub(super) const MAX_PITCH: f32 = 1.3;
-pub(super) const MIN_PITCH: f32 = -0.45;
+pub(super) const MIN_PITCH: f32 = -0.75;
 pub(super) const OVERHEAD_PITCH: f32 = 1.5;
 pub(super) const DEFAULT_PITCH: f32 = 0.22;
 
 const FREE_SPEED: f32 = 6.0;
 const FREE_START_BACK: f32 = 7.0;
 const FREE_START_UP: f32 = 9.0;
-const FP_EYE_SHARE: f32 = 0.42;
+const FP_EYE_SHARE: f32 = 0.85;
 const FP_AHEAD_SHARE: f32 = 0.42;
 const FP_CLIMB_PITCH: f32 = 0.75;
 const FP_WIDER: f32 = 0.15;
@@ -60,6 +60,7 @@ pub struct SandboxView {
     pub ground_mode: CamMode,
     pub look_pitch: f32,
     pub debug: bool,
+    pub jolt: f32,
 }
 
 impl SandboxView {
@@ -116,7 +117,16 @@ pub fn follow_distance(size: f32) -> f32 {
 }
 
 pub fn follow_eye(size: f32) -> f32 {
-    (size * 0.55).clamp(0.12, 0.6)
+    (size * 0.55).clamp(0.14, 0.6)
+}
+
+fn cramped_factor(plain: f32, far: f32) -> f32 {
+    let tight = (far * 0.75).min(CRAMPED_M);
+    ((tight - plain) / (tight - HIDE_M.min(tight * 0.5)).max(0.1)).clamp(0.0, 1.0)
+}
+
+fn look_pitch(view_pitch: f32, chase_pitch: f32, orbit_pitch: f32) -> f32 {
+    view_pitch.min(0.0) + (orbit_pitch - chase_pitch.min(0.0))
 }
 
 pub fn yaw_for_heading(h: MapVec2) -> f32 {
@@ -246,18 +256,21 @@ pub(super) fn camera(
             let climbing = matches!(driver.body.mode, sim::motion::Mode::Climbing { .. });
             if steered {
                 view.yaw = ease_angle(view.yaw, heading_yaw, if entered { 1.0 } else { k(FP_TURN_RATE) });
-                let want_pitch = if climbing { FP_CLIMB_PITCH } else { -0.08 };
+                let want_pitch = if climbing { FP_CLIMB_PITCH } else { 0.0 };
                 view.look_pitch += (want_pitch - view.look_pitch) * k(4.0);
             } else {
                 view.yaw += controls.look.x;
                 view.look_pitch = (view.look_pitch + controls.look.y).clamp(-1.3, 1.3);
             }
             let len = driver.me().traits.length_m();
-            let body = chase.pivot + Vec3::Y * (len * FP_EYE_SHARE).clamp(0.05, 0.9);
+            let body = chase.pivot + Vec3::Y * (driver.body.shape.height * FP_EYE_SHARE).clamp(0.09, 0.9);
             let ahead = Vec3::new(-view.yaw.sin(), 0.0, -view.yaw.cos());
             let room = drive::with_open(&driver.world, body, || drive::camera_room(&driver, body, ahead, len * FP_AHEAD_SHARE));
             t.translation = body + ahead * room.0;
-            t.rotation = Quat::from_euler(EulerRot::YXZ, view.yaw, view.look_pitch, 0.0);
+            let j = view.jolt;
+            let (jy, jp) = if j > 0.001 { ((time.elapsed_secs() * 52.0).sin() * 0.045 * j, (time.elapsed_secs() * 41.0).cos() * 0.055 * j) } else { (0.0, 0.0) };
+            view.jolt = (j - dt * 4.5).max(0.0);
+            t.rotation = Quat::from_euler(EulerRot::YXZ, view.yaw + jy, view.look_pitch + jp, jy * 0.8);
             audit.frames += 1;
             audit.inside += drive::with_open(&driver.world, body, || drive::inside_building(&driver.world, t.translation)) as u32;
             return;
@@ -291,12 +304,12 @@ pub(super) fn camera(
     let target = chase.pivot + Vec3::Y * (view.eye + lift);
     let far = view.distance * widen;
     let w = &driver.world;
-    let need = drive::pitch_over_ground(w, target - Vec3::Y * 0.7 * view.eye, Vec3::new(view.yaw.sin(), 0.0, view.yaw.cos()), far).max(view.pitch);
+    let need = drive::pitch_over_ground(w, target, Vec3::new(view.yaw.sin(), 0.0, view.yaw.cos()), far).max(view.pitch);
     chase.pitch = if fresh { need } else { chase.pitch + (need - chase.pitch) * k(if need > chase.pitch { 12.0 } else { 3.0 }) }.max(view.pitch);
     let back = |yaw: f32, pitch: f32| Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());
     let (pitch, hard, soft) = drive::with_open(w, target, || {
         let (_, plain) = drive::camera_room(&driver, target, back(view.yaw, chase.pitch), far);
-        let cramped = ((CRAMPED_M - plain) / (CRAMPED_M - HIDE_M)).clamp(0.0, 1.0);
+        let cramped = cramped_factor(plain, far);
         chase.tight = if fresh { cramped } else { chase.tight + (cramped - chase.tight) * k(5.0) };
         let pitch = chase.pitch + (CRAMPED_PITCH - chase.pitch).max(0.0) * chase.tight;
         let (hard, mut soft) = drive::camera_room(&driver, target, back(view.yaw, pitch), far);
@@ -328,11 +341,48 @@ pub(super) fn camera(
             m.extension.cut = cut;
         }
     }
-    t.rotation = Quat::from_euler(EulerRot::YXZ, view.yaw, -pitch, 0.0);
+    let j = view.jolt;
+    let (jy, jp) = if j > 0.001 { ((time.elapsed_secs() * 52.0).sin() * 0.03 * j, (time.elapsed_secs() * 41.0).cos() * 0.035 * j) } else { (0.0, 0.0) };
+    view.jolt = (j - dt * 4.5).max(0.0);
+    let look = look_pitch(view.pitch, chase.pitch, pitch);
+    t.rotation = Quat::from_euler(EulerRot::YXZ, view.yaw + jy, -look + jp, jy * 0.6);
     audit.frames += 1;
     audit.adjusted += (chase.room < far - 0.02) as u32;
     let (inside, close) = drive::with_open(w, target, || (drive::inside_building(w, t.translation), drive::near_wall(w, t.translation, drive::CAM_CLEARANCE * 0.5)));
     audit.inside += inside as u32;
     audit.close += close as u32;
     audit.in_scenery += drive::inside_scenery(&driver, t.translation, target) as u32;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_animals_are_not_cramped_in_open_space() {
+        for length_m in [0.15, 0.21, 0.22, 0.25, 0.26, 0.32, 0.40, 0.60, 0.68, 0.75] {
+            let far = follow_distance(length_m);
+            assert_eq!(cramped_factor(far, far), 0.0);
+            assert!(cramped_factor(HIDE_M * 0.5, far) > 0.9);
+        }
+        assert_eq!(cramped_factor(MIN_DISTANCE, MIN_DISTANCE), 0.0);
+    }
+
+    #[test]
+    fn small_animals_can_look_ahead_and_up_over_flat_ground() {
+        let map = sim::map::test_map();
+        let w = sim::motion::World3D::build(&map);
+        let at = w.map().spawn;
+        let g = w.map().ground_height(at);
+        for length_m in [0.15, 0.22, 0.26, 0.40, 0.68] {
+            let eye = follow_eye(length_m);
+            let far = follow_distance(length_m);
+            let target = Vec3::new(at.x, g + eye, -at.y);
+            let need = drive::pitch_over_ground(&w, target, Vec3::Z, far);
+            assert!(need <= 0.0, "len {length_m}: need {need}");
+            let arm = need.max(MIN_PITCH);
+            assert!((look_pitch(MIN_PITCH, arm, arm) - MIN_PITCH).abs() < 1e-5);
+            assert!((look_pitch(DEFAULT_PITCH, DEFAULT_PITCH, DEFAULT_PITCH) - DEFAULT_PITCH).abs() < 1e-5);
+        }
+    }
 }

@@ -19,7 +19,7 @@ use crate::ui::settings::SettingsUi;
 use crate::ui::widgets::{clip, pressed, Btn, Nav};
 use crate::Settings;
 
-use super::launch::{cancel_launch, load_save, retry_launch, start_run, Launch};
+use super::launch::{cancel_launch, load_save, retry_launch, start_run, start_scenario, Launch};
 use super::saves::{start_scan, Save, SavesState};
 use super::tiles::{move_box_m, pick_spot, pointer, refresh_fresh, Spot, TileState};
 
@@ -38,11 +38,11 @@ pub(super) type Rx<T> = Mutex<Receiver<T>>;
 pub(super) fn poll<T>(rx: &Rx<T>) -> Option<T> { rx.lock().ok()?.try_recv().ok() }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Screen { Title, Start, Saves, Loading }
+pub(super) enum Screen { Title, Start, Scenarios, Saves, Loading }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Mode { Main, Sandbox }
 #[derive(Component, Clone, Debug, PartialEq)]
-pub(super) enum Action { Go(Screen), PickHit(usize), FocusSearch, Search, Resize(f64), PickSpecies(Species), SetMode(Mode), Start, Load(usize), Forget(usize), Page(usize), Cancel, Retry, Settings, Quit }
+pub(super) enum Action { Go(Screen), PickHit(usize), FocusSearch, Search, Resize(f64), PickSpecies(Species), SetMode(Mode), SetCache(bool), Start, Scenario(usize), Load(usize), Forget(usize), Page(usize), Cancel, Retry, Settings, Quit }
 
 #[derive(Resource)]
 pub(super) struct Menu {
@@ -52,6 +52,7 @@ pub(super) struct Menu {
     pub size_m: f64,
     pub grab: Option<(f64, f64)>,
     pub mode: Mode,
+    pub use_cache: bool,
     pub seed: u64,
     pub species: Option<Species>,
     pub search: String,
@@ -76,7 +77,7 @@ impl Menu {
     pub fn new() -> Menu {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(7, |d| d.subsec_nanos() as u64 ^ d.as_secs());
         Menu {
-            screen: Screen::Title, spot: None, box_at: (0.0, 0.0), size_m: area::DEFAULT_SIZE_M, grab: None, mode: Mode::Main,
+            screen: Screen::Title, spot: None, box_at: (0.0, 0.0), size_m: area::DEFAULT_SIZE_M, grab: None, mode: Mode::Main, use_cache: true,
             seed: nanos % 100_000, species: None, search: String::new(), searched: String::new(), search_focused: false,
             hits: presets(), problem: None, sure: None, page: 0, cached_fresh: false, fresh_key: None, dirty_ui: true, dirty_map: true,
             saves: SavesState::Loading, saves_rx: None, tiles: TileState::default(), search_rx: None, launch: None,
@@ -158,7 +159,7 @@ pub(super) fn typing(mut keys: MessageReader<KeyboardInput>, settings_ui: Res<Se
         match &ev.logical_key {
             Key::Escape => {
                 if menu.screen == Screen::Start && menu.search_focused { (menu.search_focused, menu.dirty_ui) = (false, true); continue; }
-                let a = match menu.screen { Screen::Title => Action::Quit, Screen::Start | Screen::Saves => Action::Go(Screen::Title), Screen::Loading => Action::Cancel };
+                let a = match menu.screen { Screen::Title => Action::Quit, Screen::Start | Screen::Scenarios | Screen::Saves => Action::Go(Screen::Title), Screen::Loading => Action::Cancel };
                 apply(&mut menu, a, &settings, &pipe.0, &mut exit);
             }
             Key::ArrowDown | Key::ArrowUp | Key::ArrowLeft | Key::ArrowRight if menu.screen == Screen::Start && !menu.search_focused => {
@@ -207,7 +208,9 @@ pub(super) fn apply(m: &mut Menu, a: Action, settings: &Settings, pipe: &Arc<pla
         Action::Search => { m.search_focused = false; start_search(m, pipe); m.dirty_ui = true; }
         Action::PickSpecies(s) => (m.species, m.dirty_ui) = (Some(s), true),
         Action::SetMode(mode) => (m.mode, m.dirty_ui) = (mode, true),
+        Action::SetCache(on) => (m.use_cache, m.dirty_ui) = (on, true),
         Action::Start => start_run(m, settings, pipe),
+        Action::Scenario(i) => if let Some(sc) = mechanics::game::SCENARIOS.get(i) { start_scenario(m, sc.id.into(), sc.name.into(), settings, pipe); },
         Action::Load(i) => if let Some(name) = m.saves.as_slice().get(i).map(|s| s.name.clone()) { load_save(m, name, settings, pipe); },
         Action::Forget(i) if m.sure == Some(i) => {
             if let Some(Save { name, .. }) = m.saves.as_slice().get(i) {
@@ -265,7 +268,7 @@ pub(super) fn exec_step(m: &mut Menu, step: &str, settings: &Settings, pipe: &Ar
     let (cmd, rest) = step.split_once(' ').map_or((step, ""), |(c, r)| (c, r.trim()));
     let num = |s: &str| s.trim().parse::<f64>().map_err(|_| format!("'{s}' is not a number in step '{step}'"));
     match cmd {
-        "screen" => match rest { "title" => m.goto(Screen::Title, pipe), "start" => apply(m, Action::Go(Screen::Start), settings, pipe, exit), "saves" => m.goto(Screen::Saves, pipe), _ => return Err(format!("unknown screen '{rest}'")) },
+        "screen" => match rest { "title" => m.goto(Screen::Title, pipe), "start" => apply(m, Action::Go(Screen::Start), settings, pipe, exit), "scenarios" => m.goto(Screen::Scenarios, pipe), "saves" => m.goto(Screen::Saves, pipe), _ => return Err(format!("unknown screen '{rest}'")) },
         "search" => { m.search = rest.to_string(); apply(m, Action::Search, settings, pipe, exit); }
         "pick" => apply(m, Action::PickHit(rest.parse().map_err(|_| format!("bad hit number in '{step}'"))?), settings, pipe, exit),
         "move" => { let (e, n) = rest.split_once(' ').ok_or("move needs EAST_M NORTH_M")?; move_box_m(m, num(e)?, num(n)?, pipe); }

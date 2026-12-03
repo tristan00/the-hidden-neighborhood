@@ -31,7 +31,8 @@ impl FenceMaterial {
             FenceMaterial::Wood => 9.0,
             FenceMaterial::Brick | FenceMaterial::Stone => 22.0,
             FenceMaterial::Metal => 3.0,
-            FenceMaterial::ChainLink | FenceMaterial::Hedge => 0.0,
+            FenceMaterial::ChainLink => 5.5,
+            FenceMaterial::Hedge => 16.0,
         }
     }
 
@@ -137,14 +138,14 @@ impl Fence {
 
     pub fn walkable_top_cm(&self) -> f32 {
         let form = self.resolved_form();
-        if self.material == FenceMaterial::Hedge {
-            0.0
-        } else if self.material == FenceMaterial::Wood && form == BarrierForm::Picket && self.height < 1.35 {
-            4.5
+        if self.material == FenceMaterial::Wood && form == BarrierForm::Picket && self.height < 1.35 {
+            5.5
         } else if matches!(form, BarrierForm::Rail | BarrierForm::Slat) {
             self.top_width_cm.min(7.0)
-        } else {
+        } else if self.top_width_cm > 0.0 {
             self.top_width_cm
+        } else {
+            self.material.default_top_width_cm()
         }
     }
 }

@@ -1,6 +1,6 @@
-use area::store::{Key, Store};
+use area::store::{Key, Store, StorePolicy};
 use area_describer::gather::Status;
-use area_describer::net::{HttpClient, NetPolicy};
+use area_describer::net::{CacheMode, HttpClient, NetPolicy};
 use area_describer::{presets, Event, EventSink};
 use sim::map::MapData;
 
@@ -24,6 +24,16 @@ impl Pipeline {
         Self { http, store }
     }
 
+    pub fn with_cache(enabled: bool) -> Self {
+        let mut net = NetPolicy::default();
+        net.cache = if enabled { CacheMode::ReadWrite } else { CacheMode::Disabled };
+        let store = Store::with_policy(
+            area::areas_dir(),
+            StorePolicy { enabled, min_version: area::DESCRIBER_VERSION },
+        );
+        Self { http: HttpClient::new(net), store }
+    }
+
     pub fn describe(&self, key: Key, on_event: &mut EventSink<'_>) -> Result<(), String> {
         if self.store.is_fresh(key) {
             on_event(Event::Source("Saved map data", Status::Loaded));
@@ -32,6 +42,14 @@ impl Pipeline {
         area_describer::describe_into_store_with(&self.http, &self.store, key.lat, key.lon, key.size_m, on_event)
             .map(|_| ())
             .map_err(|e| e.to_string())
+    }
+
+    pub fn describe_with_cache(&self, key: Key, use_cache: bool, on_event: &mut EventSink<'_>) -> Result<(), String> {
+        if use_cache {
+            self.describe(key, on_event)
+        } else {
+            Pipeline::with_cache(false).describe(key, on_event)
+        }
     }
 
     pub fn at(&self, lat: f64, lon: f64, size: f64, seed: u64) -> Result<(MapData, area::Area), String> {

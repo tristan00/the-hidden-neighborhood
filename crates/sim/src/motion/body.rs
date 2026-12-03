@@ -1,7 +1,7 @@
 use super::judge::{best_jump, judge, Grip, LinkKind, Reason, Verdict, G, RUN_UP_M, STRETCH_RECOVER_S};
 use super::shape::{Fit, Shape};
 use super::traits::Traits;
-use super::world::{fence_grip, nearest_on_boundary, point_in_polygon, Around, Contact, Scene, Vec3, World3D, SLOP_M};
+use super::world::{fence_grip, nearest_on_boundary, point_in_polygon, wall_grip, Around, Contact, Scene, Vec3, World3D, SLOP_M};
 use crate::map::{FenceMaterial, Owner, Vec2};
 
 pub const SUB_M: f32 = 0.04;
@@ -14,7 +14,7 @@ const VAULT_S: f32 = 0.18;
 const VAULT_S_PER_M: f32 = 1.1;
 const MANTLE_S: f32 = 0.6;
 const MANTLE_REACH: f32 = 0.62;
-const CLIMB_MS: (f32, f32) = (0.4, 0.8);
+const CLIMB_MS: (f32, f32) = (0.35, 3.2);
 const LEAP_LIFT: f32 = 0.95;
 const LEAP_PUSH_MS: f32 = 0.4;
 const EDGE_TURNS: u32 = 7;
@@ -495,7 +495,7 @@ fn shaft_targets(w: &World3D, t: &Traits, bi: u32, p: Vec2, z: f32, down: bool, 
             continue;
         }
         let link = LinkKind::Squeeze { w_cm: ps.gap_w_cm, h_cm: ps.gap_h_cm };
-        let verdict = judge(t, &link).worst(judge(t, &LinkKind::Climb { grip: Grip::Rough }));
+        let verdict = judge(t, &link).worst(judge(t, &LinkKind::Climb { grip: Grip::Trunk }));
         out.push(ClimbTarget { d: 0.0, link, verdict, to: Vec3::at(p, target), speed_factor: 0.3, hold: p });
     }
 }
@@ -516,7 +516,7 @@ fn climb_targets(c: &Scene, b: &Body, down: bool) -> Vec<ClimbTarget> {
     let beside = |q: Vec2, gap: f32| q + (p - q) * (gap / p.dist(q).max(1e-4));
     let arrival = |v: Verdict, bi: u32, q: Vec2| if v.allowed() { roof_arrival(c, bi, q) } else { Some(Vec3::at(q, f32::MAX)) };
     for d in w.pipes_near(p, near) {
-        let link = LinkKind::Climb { grip: Grip::Pipe { diameter_cm: d.diameter_cm, load_kg: d.load_kg() } };
+        let link = LinkKind::Climb { grip: Grip::Pipe { diameter_cm: d.diameter_cm, load_kg: d.load_kg(), smooth: d.is_smooth() } };
         let verdict = judge(t, &link);
         if let Some(to) = arrival(verdict, d.building, d.pos) {
             out.push(ClimbTarget { d: off(d.pos), link, verdict, to, speed_factor: 0.25, hold: beside(d.pos, 0.01 * d.diameter_cm + 0.04 + hug) });
@@ -530,7 +530,7 @@ fn climb_targets(c: &Scene, b: &Body, down: bool) -> Vec<ClimbTarget> {
     }
     for (bi, q) in w.walls_near(p, near) {
         let wall = &w.map().buildings[bi as usize];
-        let link = LinkKind::Climb { grip: if wall.wall.is_rough() { Grip::Rough } else { Grip::Smooth } };
+        let link = LinkKind::Climb { grip: wall_grip(wall.wall) };
         let verdict = judge(t, &link).worst(judge(t, &LinkKind::Roof { pitch_deg: w.roof_pitch_deg(bi) }));
         if let Some(to) = arrival(verdict, bi, q).filter(|to| to.z > z) {
             out.push(ClimbTarget { d: off(q), link, verdict, to, speed_factor: 0.4, hold: beside(q, hug) });
@@ -562,8 +562,7 @@ fn climb_targets(c: &Scene, b: &Body, down: bool) -> Vec<ClimbTarget> {
         let grip = match s.owner {
             Owner::Wall(_) => Grip::Rough,
             Owner::Yard(yi) => match map.yard_objects[yi as usize].kind {
-                crate::map::YardKind::Woodpile => Grip::Rough,
-                crate::map::YardKind::PlaySet | crate::map::YardKind::Trampoline => Grip::Rails,
+                crate::map::YardKind::Woodpile | crate::map::YardKind::PlaySet | crate::map::YardKind::Trampoline => Grip::Rails,
                 crate::map::YardKind::Greenhouse | crate::map::YardKind::Car | crate::map::YardKind::Canopy => Grip::Smooth,
                 _ => return,
             },
@@ -585,7 +584,7 @@ fn climb_targets(c: &Scene, b: &Body, down: bool) -> Vec<ClimbTarget> {
             return;
         }
         let link = LinkKind::Climb { grip };
-        let stand_ok = if s.stand_cm >= crate::map::NEVER || s.stand_cm <= 0.0 { Verdict::Clear { margin: 1.0 } } else { judge(t, &LinkKind::FenceTop { width_cm: s.stand_cm }) };
+        let stand_ok = if s.stand_cm >= crate::map::NEVER { Verdict::Clear { margin: 1.0 } } else { judge(t, &LinkKind::FenceTop { width_cm: if s.stand_cm <= 0.0 { 18.0 } else { s.stand_cm } }) };
         let verdict = judge(t, &link).worst(stand_ok);
         out.push(ClimbTarget { d: g.d.max(0.0), link, verdict, to: Vec3::at(q, hi), speed_factor: 0.35, hold: q + g.n * (hug + 0.05) });
     });
@@ -611,7 +610,9 @@ fn try_climb(s: &Scene, b: &mut Body, i: &Intent, rep: &mut StepReport) {
         }
         v => {
             let winded = matches!(v, Verdict::Stretch { .. });
-            b.mode = Mode::Climbing { to: pick.to, speed: (pick.speed_factor * s.t.run_ms).clamp(CLIMB_MS.0, CLIMB_MS.1), winded, hold: pick.hold };
+            let agility = (1.15 / s.t.mass_kg.max(0.25).powf(0.45)).clamp(0.22, 2.2);
+            let speed = (pick.speed_factor * s.t.run_ms * agility).clamp(CLIMB_MS.0, CLIMB_MS.1);
+            b.mode = Mode::Climbing { to: pick.to, speed, winded, hold: pick.hold };
             b.run_up_m = 0.0;
         }
     }
@@ -679,7 +680,11 @@ fn launch(w: &World3D, t: &Traits, b: &mut Body, i: &Intent, rep: &mut StepRepor
     let judged = t.take_off_ms * theta.cos() + if run_up { t.run_up_ms } else { 0.0 };
     let vel = match target {
         Some(_) => Vec3::at(unit * judged, t.take_off_ms * theta.sin()),
-        None if moving => Vec3::at(i.vel + unit * LEAP_PUSH_MS, LEAP_LIFT * t.take_off_ms),
+        None if moving => {
+            let horiz = (i.vel.len() + LEAP_PUSH_MS).min((t.take_off_ms * 0.72 + t.run_up_ms).max(i.vel.len()));
+            let lift = (LEAP_LIFT - 0.30 * (horiz / (t.run_ms + 0.5)).clamp(0.0, 1.0)).max(0.62);
+            Vec3::at(unit * horiz, lift * t.take_off_ms)
+        }
         None => Vec3::new(0.0, 0.0, t.take_off_ms),
     };
     let winded = matches!(verdict, Some((_, Verdict::Stretch { .. })));
