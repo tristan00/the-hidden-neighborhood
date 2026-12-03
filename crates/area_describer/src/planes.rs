@@ -7,46 +7,11 @@ pub const VEC: usize = 12;
 pub const IN: usize = 5 + 3 + VEC;
 
 pub fn fill<T: Copy>(n: usize, mpp: f32, ring: &[Vec2], out: &mut [T], v: T) {
-    let size = n as f32 * mpp;
-    let (lo, hi) = ring.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.y), b.max(p.y)));
-    let r0 = ((size - hi) / mpp).floor().max(0.0) as usize;
-    let r1 = (((size - lo) / mpp).ceil().max(0.0) as usize).min(n);
-    for r in r0..r1 {
-        let y = size - (r as f32 + 0.5) * mpp;
-        let mut xs: Vec<f32> = Vec::new();
-        for i in 0..ring.len() {
-            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-            if (a.y > y) != (b.y > y) {
-                xs.push(a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y));
-            }
-        }
-        xs.sort_by(f32::total_cmp);
-        for w in xs.as_chunks::<2>().0 {
-            let at = |x: f32| ((x / mpp - 0.5).ceil().max(0.0) as usize).min(n);
-            if at(w[0]) < at(w[1]) {
-                out[r * n + at(w[0])..r * n + at(w[1])].fill(v);
-            }
-        }
-    }
+    crate::raster::fill_poly(n, n, mpp, n as f32 * mpp, true, ring, out, v);
 }
 
 pub fn line(n: usize, mpp: f32, pts: &[Vec2], half: f32, out: &mut [u8]) {
-    let size = n as f32 * mpp;
-    for w in pts.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let c0 = ((a.x.min(b.x) - half) / mpp - 0.5).floor().max(0.0) as usize;
-        let c1 = (((a.x.max(b.x) + half) / mpp + 0.5).ceil().max(0.0) as usize).min(n);
-        let r0 = ((size - a.y.max(b.y) - half) / mpp - 0.5).floor().max(0.0) as usize;
-        let r1 = (((size - a.y.min(b.y) + half) / mpp + 0.5).ceil().max(0.0) as usize).min(n);
-        for r in r0..r1 {
-            for c in c0..c1 {
-                let p = Vec2::new((c as f32 + 0.5) * mpp, size - (r as f32 + 0.5) * mpp);
-                if crate::scene::dist_seg(p, a, b) <= half {
-                    out[r * n + c] = 255;
-                }
-            }
-        }
-    }
+    crate::raster::fill_way(n, n, mpp, n as f32 * mpp, true, pts, half, out, 255);
 }
 
 pub fn vectors(m: &Scene) -> (usize, Vec<u8>) {
@@ -91,28 +56,20 @@ pub fn vectors(m: &Scene) -> (usize, Vec<u8>) {
 pub fn photo_planes(n: usize, cell: f32, a: &Aerial) -> Vec<u8> {
     let k = n * n;
     let mut out = vec![0u8; 4 * k];
-    let mpp = a.m_per_px() as f32;
-    let sub = (cell / mpp).ceil().max(1.0) as usize;
+    let mpp = a.m_per_px();
+    let sub = (cell as f64 / mpp).ceil().max(1.0) as usize;
+    let d = (sub * sub) as f32;
     for r in 0..n {
         for c in 0..n {
             let mut acc = [0f32; 4];
             for sr in 0..sub {
+                let fy = (r as f64 + (sr as f64 + 0.5) / sub as f64) * cell as f64 / mpp - 0.5;
                 for sc in 0..sub {
-                    let fx = (((c as f32 + (sc as f32 + 0.5) / sub as f32) * cell) / mpp - 0.5).clamp(0.0, (a.w - 1) as f32);
-                    let fy = (((r as f32 + (sr as f32 + 0.5) / sub as f32) * cell) / mpp - 0.5).clamp(0.0, (a.h - 1) as f32);
-                    let (c0, r0) = (fx as usize, fy as usize);
-                    let (c1, r1) = ((c0 + 1).min(a.w - 1), (r0 + 1).min(a.h - 1));
-                    let (tx, ty) = (fx - c0 as f32, fy - r0 as f32);
-                    for (pr, pc, w) in [(r0, c0, (1.0 - tx) * (1.0 - ty)), (r0, c1, tx * (1.0 - ty)), (r1, c0, (1.0 - tx) * ty), (r1, c1, tx * ty)] {
-                        let i = pr * a.w + pc;
-                        for (b, v) in acc.iter_mut().enumerate().take(3) {
-                            *v += w * a.rgb[i * 3 + b] as f32;
-                        }
-                        acc[3] += w * a.nir[i] as f32;
-                    }
+                    let fx = (c as f64 + (sc as f64 + 0.5) / sub as f64) * cell as f64 / mpp - 0.5;
+                    crate::raster::sample_u8_add(&a.rgb, a.w, a.h, 3, fx, fy, &mut acc[..3]);
+                    crate::raster::sample_u8_add(&a.nir, a.w, a.h, 1, fx, fy, &mut acc[3..4]);
                 }
             }
-            let d = (sub * sub) as f32;
             for (b, v) in acc.iter().enumerate() {
                 out[b * k + r * n + c] = (v / d).round() as u8;
             }

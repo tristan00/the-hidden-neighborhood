@@ -422,3 +422,60 @@ fn area_describer_fields_carry_through_import_and_gamify() {
     assert!(m.roads.iter().any(|r| r.sidewalk_modelled && !r.walked() && r.sidewalk_surface == Some(area::StreetSurface::PavingStones)));
     assert!(m.fences.iter().any(|f| matches!(f.material, sim::map::FenceMaterial::Stone | sim::map::FenceMaterial::Brick)));
 }
+
+#[test]
+fn boundary_features_and_ragged_shapes_stay_valid() {
+    let mut a = empty();
+    a.features.push(area::Feature {
+        kind: area::FeatureKind::Pool,
+        outline: vec![Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), Vec2::new(4.0, 2.0), Vec2::new(2.0, 2.0), Vec2::new(2.0, 4.0), Vec2::new(0.0, 4.0)],
+        height_m: Some(-1.0),
+        colour: None,
+        surface: None,
+    });
+    a.features.push(area::Feature {
+        kind: area::FeatureKind::Deck,
+        outline: vec![Vec2::new(1.0, 1.0), Vec2::new(2.0, 1.0)],
+        height_m: None,
+        colour: None,
+        surface: None,
+    });
+    a.ground.push(area::Ground::new(area::GroundKind::Paved, vec![Vec2::new(0.0, 0.0), Vec2::new(20.0, 0.0), Vec2::new(20.0, 20.0), Vec2::new(0.0, 20.0)]));
+    let m = crate::gamify_area(&a, 1).unwrap();
+    assert!(m.validate().is_ok());
+}
+
+#[test]
+fn sanitize_yard_objects_drops_out_of_bounds_generated_and_clamps_observed() {
+    let mut m = sim::map::test_map();
+    let before = m.yard_objects.len();
+    m.yard_objects.push(sim::map::YardObject {
+        kind: sim::map::YardKind::Patio,
+        outline: vec![
+            sim::map::Vec2::new(-0.5, 10.0),
+            sim::map::Vec2::new(2.0, 10.0),
+            sim::map::Vec2::new(2.0, 12.0),
+            sim::map::Vec2::new(-0.5, 12.0),
+        ],
+        height_m: 0.05,
+        colour: None,
+        surface: None,
+        source: sim::map::Source::Generated,
+    });
+    m.yard_objects.push(sim::map::YardObject {
+        kind: sim::map::YardKind::Deck,
+        outline: vec![
+            sim::map::Vec2::new(-0.2, 20.0),
+            sim::map::Vec2::new(3.0, 20.0),
+            sim::map::Vec2::new(3.0, 23.0),
+            sim::map::Vec2::new(-0.2, 23.0),
+        ],
+        height_m: 0.5,
+        colour: None,
+        surface: None,
+        source: sim::map::Source::Observed,
+    });
+    crate::placing::sanitize_yard_objects(&mut m);
+    assert_eq!(m.yard_objects.len(), before + 1);
+    assert!(m.validate().is_ok());
+}

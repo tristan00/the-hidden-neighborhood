@@ -13,11 +13,10 @@ fn section_targets(map: &MapData, h: &homes::Home, grid: &sim::humans::WalkGrid,
         let mut candidates = vec![centre];
         for i in 0..y.outline.len() {
             let (a, b) = (y.outline[i], y.outline[(i + 1) % y.outline.len()]);
-            let len = homes::dist(a, b).max(0.01);
             let k = if walkable { -0.4 } else { 0.65 };
-            candidates.push(Vec2::new((a.x + b.x) * 0.5 + (b.y - a.y) / len * sign * k, (a.y + b.y) * 0.5 - (b.x - a.x) / len * sign * k));
+            candidates.push(a.lerp(b, 0.5) - ((b - a) / a.dist(b).max(0.01)).perp() * (sign * k));
         }
-        let score = |p: Vec2| (!grid.cell_of(p).is_some_and(|c| reach.contains(&c)), homes::dist(p, h.prop.front_door));
+        let score = |p: Vec2| (!grid.cell_of(p).is_some_and(|c| reach.contains(&c)), p.dist(h.prop.front_door));
         if let Some(p) = candidates.into_iter().filter(|p| grid.walkable(*p) && point_in_polygon(*p, &h.prop.outline)).min_by(|a, b| score(*a).partial_cmp(&score(*b)).unwrap()) { out.push((format!("{:?}:{:?}", y.kind, y.source), p)); }
     }
     for it in map.interiors.iter().filter(|i| h.prop.outline.len() >= 3 && matches!(map.buildings[i.building as usize].kind, sim::map::BuildingKind::Shed | sim::map::BuildingKind::Garage)) {
@@ -35,10 +34,10 @@ fn corridors(map: &MapData, h: &homes::Home, grid: &sim::humans::WalkGrid) -> Ve
     for target in section_targets(map, h, grid, reach).into_iter().map(|(_, p)| p).chain(std::iter::once(h.prop.kerb)) {
         out.push((target, target));
         let mut starts = roots.clone();
-        starts.sort_by(|a, b| homes::dist(*a, target).total_cmp(&homes::dist(*b, target)));
+        starts.sort_by(|a, b| a.dist(target).total_cmp(&b.dist(target)));
         for start in starts {
             let Some(start) = grid.nearest_walkable(start, 1.5) else { continue; };
-            if homes::dist(start, target) < 0.5 { continue; }
+            if start.dist(target) < 0.5 { continue; }
             if let Some(path) = grid.find_path(start, target, 30.0, 30_000) {
                 let mut previous = start;
                 for p in path { out.push((previous, p)); previous = p; }
@@ -49,35 +48,29 @@ fn corridors(map: &MapData, h: &homes::Home, grid: &sim::humans::WalkGrid) -> Ve
     out
 }
 
-pub(crate) struct Corridors(std::collections::HashMap<(i32, i32), Vec<(Vec2, Vec2)>>);
+pub(crate) struct Corridors(area::grid::SpatialGrid<(Vec2, Vec2)>);
 
 impl Corridors {
     pub(crate) fn new(map: &MapData, homes: &[homes::Home], grid: &sim::humans::WalkGrid) -> Self {
-        let mut bins: std::collections::HashMap<(i32, i32), Vec<(Vec2, Vec2)>> = Default::default();
+        let mut bins = area::grid::SpatialGrid::from_size(map.width.max(1.0), map.height.max(1.0), 8.0);
         let walks = map.paths.iter().flat_map(|w| w.points.windows(2).map(|s| (s[0], s[1])));
-        for (a, b) in crate::par::map(homes, |h| corridors(map, h, grid)).into_iter().flatten().chain(walks) {
-            for y in (a.y.min(b.y) / 8.0).floor() as i32..=(a.y.max(b.y) / 8.0).floor() as i32 {
-                for x in (a.x.min(b.x) / 8.0).floor() as i32..=(a.x.max(b.x) / 8.0).floor() as i32 { bins.entry((x, y)).or_default().push((a, b)); }
-            }
+        for (a, b) in sim::par::map(homes, |h| corridors(map, h, grid)).into_iter().flatten().chain(walks) {
+            bins.insert_segment(a, b, 0.0, (a, b));
         }
         Self(bins)
     }
 
     pub(crate) fn clear(&self, p: Vec2, radius: f32) -> bool {
         let r = radius + 0.6;
-        for y in ((p.y - r) / 8.0).floor() as i32..=((p.y + r) / 8.0).floor() as i32 {
-            for x in ((p.x - r) / 8.0).floor() as i32..=((p.x + r) / 8.0).floor() as i32 {
-                if self.0.get(&(x, y)).is_some_and(|lines| lines.iter().any(|(a, b)| sim::map::dist_seg(p, *a, *b) <= r)) { return false; }
-            }
-        }
-        true
+        let mut hit = false;
+        self.0.query_radius(p, r, |(a, b)| if !hit && sim::map::dist_seg(p, a, b) <= r { hit = true; });
+        !hit
     }
 }
 
+#[cfg(test)]
 pub struct Usage {
-    pub home: u32,
     pub kind: String,
-    pub at: Vec2,
     pub baseline: bool,
     pub reachable: bool,
 }
@@ -91,12 +84,13 @@ fn thing_reachable(t: &Thing, grid: &sim::humans::WalkGrid, reach: &std::collect
     }))
 }
 
+#[cfg(test)]
 pub fn usage(map: &MapData, surveyed_lots: usize) -> Vec<Usage> {
     let base = grids::base_grid(map);
     let homes = homes::homes(map, &base, surveyed_lots);
     let mut final_grid = base.clone();
     grids::add_things(&mut final_grid, &map.things);
-    let owners: Vec<_> = map.things.iter().map(|t| homes.iter().filter(|h| point_in_polygon(t.pos, &h.prop.outline)).min_by(|a, b| homes::dist(a.centre, t.pos).total_cmp(&homes::dist(b.centre, t.pos))).map(|h| h.prop.home)).collect();
+    let owners: Vec<_> = map.things.iter().map(|t| homes.iter().filter(|h| point_in_polygon(t.pos, &h.prop.outline)).min_by(|a, b| a.centre.dist(t.pos).total_cmp(&b.centre.dist(t.pos))).map(|h| h.prop.home)).collect();
     let mut out = Vec::new();
     for h in &homes {
         let roots: Vec<_> = std::iter::once(h.prop.front_door).chain(h.prop.back_door).collect();
@@ -105,12 +99,12 @@ pub fn usage(map: &MapData, surveyed_lots: usize) -> Vec<Usage> {
         for (kind, at) in section_targets(map, h, &base, before) {
             let reachable = |cells: &std::collections::HashSet<(u32, u32)>| base.cell_of(at).is_some_and(|c| cells.contains(&c));
             let baseline = reachable(before);
-            let available = reachable(&after) || baseline && final_grid.walkable(at) && roots.iter().any(|p| final_grid.find_path(*p, at, 30.0, 30_000).is_some_and(|path| path.last().is_some_and(|last| homes::dist(*last, at) < 0.01)));
-            out.push(Usage { home: h.prop.home, kind, at, baseline, reachable: available });
+            let available = reachable(&after) || baseline && final_grid.walkable(at) && roots.iter().any(|p| final_grid.find_path(*p, at, 30.0, 30_000).is_some_and(|path| path.last().is_some_and(|last| last.dist(at) < 0.01)));
+            out.push(Usage { kind, baseline, reachable: available });
         }
         for (t, owner) in map.things.iter().zip(&owners) {
             if *owner != Some(h.prop.home) { continue; }
-            out.push(Usage { home: h.prop.home, kind: format!("Furniture:{:?}", t.kind), at: t.pos, baseline: true, reachable: thing_reachable(t, &final_grid, &after) });
+            out.push(Usage { kind: format!("Furniture:{:?}", t.kind), baseline: true, reachable: thing_reachable(t, &final_grid, &after) });
         }
     }
     out
@@ -123,7 +117,7 @@ pub(crate) fn make(kind: ThingKind, pos: Vec2, facing: Vec2, radius_m: f32, heig
 pub(crate) fn reserved(map: &MapData) -> Vec<(Vec2, f32)> {
     map.yard_objects.iter().filter(|y| y.kind == YardKind::Steps).map(|y| {
         let c = homes::centroid(&y.outline);
-        (c, y.outline.iter().map(|p| homes::dist(c, *p)).fold(0.0, f32::max))
+        (c, y.outline.iter().map(|p| c.dist(*p)).fold(0.0, f32::max))
     }).collect()
 }
 
@@ -138,45 +132,41 @@ pub fn furnish(map: &mut MapData, seed: u64, surveyed_lots: usize) {
     for h in homes.iter().filter(|h| h.kind != super::gamify::people::HomeKind::Flat) {
         let mut rng = Rng::new(seed ^ (h.prop.home as u64).wrapping_mul(0x51_7CC1_B727) ^ 0x5941_5244);
         let from = h.prop.back_door.unwrap_or(h.prop.front_door);
-        let back = Vec2::new(-h.front_dir.x, -h.front_dir.y);
-        let side = Vec2::new(-h.front_dir.y, h.front_dir.x);
-        let add = |p: Vec2, u: Vec2, r: f32| Vec2::new(p.x + u.x * r, p.y + u.y * r);
+        let back = -h.front_dir;
+        let side = h.front_dir.perp();
         let reach = &h.reachable;
-        let route_clear = |p, radius| routes.clear(p, radius)
-            && homes.iter().filter(|h| point_in_polygon(p, &h.prop.outline)).min_by(|a, b| homes::dist(a.centre, p).total_cmp(&homes::dist(b.centre, p))).is_some_and(|owner| owner.prop.home == h.prop.home)
+        let route_clear = |p: Vec2, radius: f32| routes.clear(p, radius)
+            && homes.iter().filter(|h| point_in_polygon(p, &h.prop.outline)).min_by(|a, b| a.centre.dist(p).total_cmp(&b.centre.dist(p))).is_some_and(|owner| owner.prop.home == h.prop.home)
             && (0..16).any(|k| {
-                let a = k as f32 * std::f32::consts::TAU / 16.0;
-                let q = Vec2::new(p.x + (radius + 0.4) * a.cos(), p.y + (radius + 0.4) * a.sin());
+                let q = p + Vec2::new(1.0, 0.0).rot(k as f32 * std::f32::consts::TAU / 16.0) * (radius + 0.4);
                 grid.cell_of(q).is_some_and(|c| reach.contains(&c)) && grid.height_clear(q, p)
             });
         let fits = |p: Vec2, radius: f32, taken: &[(Vec2, f32)]| {
             (0..8).all(|k| {
-                let a = k as f32 * std::f32::consts::FRAC_PI_4;
-                let q = Vec2::new(p.x + radius * a.cos(), p.y + radius * a.sin());
+                let q = p + Vec2::new(1.0, 0.0).rot(k as f32 * std::f32::consts::FRAC_PI_4) * radius;
                 grid.walkable(q) && point_in_polygon(q, &h.prop.outline)
-            }) && route_clear(p, radius) && grid.cell_of(p).is_some_and(|c| reach.contains(&c)) && taken.iter().all(|&(q, r)| homes::dist(p, q) > radius + r + 0.5)
+            }) && route_clear(p, radius) && grid.cell_of(p).is_some_and(|c| reach.contains(&c)) && taken.iter().all(|&(q, r)| p.dist(q) > radius + r + 0.5)
         };
         let patio = h.prop.yard_objects.iter().map(|i| &map.yard_objects[*i as usize]).filter(|y| matches!(y.kind, YardKind::Patio | YardKind::Deck))
-            .map(|y| (homes::centroid(&y.outline), homes::area(&y.outline))).filter(|(p, _)| (p.x - h.centre.x) * back.x + (p.y - h.centre.y) * back.y > 0.0)
-            .max_by(|a, b| a.1.total_cmp(&b.1)).map_or_else(|| add(from, back, 2.2), |(p, _)| p);
+            .map(|y| (homes::centroid(&y.outline), homes::area(&y.outline))).filter(|(p, _)| (*p - h.centre).dot(back) > 0.0)
+            .max_by(|a, b| a.1.total_cmp(&b.1)).map_or_else(|| from + back * 2.2, |(p, _)| p);
         if h.back_garden_m2 >= 6.0 && rng.unit_f32() < model.furniture as f32 {
             if let Some(p) = back_spot(h, &grid, reach, &taken, patio, 1.0, &route_clear) {
-                let face = homes::norm(Vec2::new(h.centre.x - p.x, h.centre.y - p.y));
                 let look = rng.below(1000);
-                things.push(make(ThingKind::GardenTable, p, face, 0.4, 0.72, look));
+                things.push(make(ThingKind::GardenTable, p, homes::norm(h.centre - p), 0.4, 0.72, look));
                 taken.push((p, 0.4));
                 for sign in [1.0f32, -1.0] {
-                    let c = add(p, side, sign * 0.95);
+                    let c = p + side * (sign * 0.95);
                     if fits(c, 0.3, &taken) {
-                        things.push(make(ThingKind::GardenChair, c, homes::norm(Vec2::new(p.x - c.x, p.y - c.y)), 0.3, 0.9, look));
+                        things.push(make(ThingKind::GardenChair, c, homes::norm(p - c), 0.3, 0.9, look));
                         taken.push((c, 0.3));
                     }
                 }
             }
         }
         for (kind, rate, radius, height, prefer) in [
-            (ThingKind::Bbq, model.bbq, 0.4, 1.0, add(patio, side, 2.0)),
-            (ThingKind::WashingLine, if h.back_garden_m2 >= crate::fill::ROOM_WASHING_M2 { model.washing } else { 0.0 }, 1.3, 1.9, add(from, back, 6.0)),
+            (ThingKind::Bbq, model.bbq, 0.4, 1.0, patio + side * 2.0),
+            (ThingKind::WashingLine, if h.back_garden_m2 >= crate::fill::ROOM_WASHING_M2 { model.washing } else { 0.0 }, 1.3, 1.9, from + back * 6.0),
         ] {
             if h.back_garden_m2 >= 6.0 && rng.unit_f32() < rate as f32 {
                 if let Some(p) = back_spot(h, &grid, reach, &taken, prefer, radius, &route_clear) {
@@ -188,10 +178,10 @@ pub fn furnish(map: &mut MapData, seed: u64, surveyed_lots: usize) {
         let pots = (model.pots as f32 * (0.5 + h.back_garden_m2.min(200.0) / 200.0) * (0.4 + rng.unit_f32() * 1.2)).round().min(5.0) as usize;
         for i in 0..pots + 3 {
             let candidate = if i < 2 {
-                let p = add(add(h.prop.front_door, side, if i == 0 { 1.1 } else { -1.1 }), h.front_dir, 0.3);
-                (fits(p, 0.2, &taken) && point_in_polygon(add(p, h.front_dir, 1.0), &h.prop.outline)).then_some(p)
+                let p = h.prop.front_door + side * if i == 0 { 1.1 } else { -1.1 } + h.front_dir * 0.3;
+                (fits(p, 0.2, &taken) && point_in_polygon(p + h.front_dir, &h.prop.outline)).then_some(p)
             } else {
-                back_spot(h, &grid, reach, &taken, add(patio, side, (i as f32 - 3.0) * 0.7), 0.2, &route_clear)
+                back_spot(h, &grid, reach, &taken, patio + side * ((i as f32 - 3.0) * 0.7), 0.2, &route_clear)
             };
             if let Some(p) = candidate {
                 let mut t = make(ThingKind::Pot, p, h.front_dir, 0.2, 0.4, rng.below(1000));
@@ -203,7 +193,7 @@ pub fn furnish(map: &mut MapData, seed: u64, surveyed_lots: usize) {
     }
     let mut final_grid = grid.clone();
     grids::add_things(&mut final_grid, &things);
-    let owners: Vec<_> = things.iter().map(|t| homes.iter().filter(|h| point_in_polygon(t.pos, &h.prop.outline)).min_by(|a, b| homes::dist(a.centre, t.pos).total_cmp(&homes::dist(b.centre, t.pos))).map(|h| h.prop.home)).collect();
+    let owners: Vec<_> = things.iter().map(|t| homes.iter().filter(|h| point_in_polygon(t.pos, &h.prop.outline)).min_by(|a, b| a.centre.dist(t.pos).total_cmp(&b.centre.dist(t.pos))).map(|h| h.prop.home)).collect();
     let mut keep = vec![true; things.len()];
     for h in &homes {
         let roots: Vec<_> = std::iter::once(h.prop.front_door).chain(h.prop.back_door).collect();
@@ -215,14 +205,40 @@ pub fn furnish(map: &mut MapData, seed: u64, surveyed_lots: usize) {
     let mut it = keep.into_iter();
     things.retain(|_| it.next().unwrap_or(false));
     for h in homes.iter().filter(|h| h.kind != super::gamify::people::HomeKind::Flat && h.back_garden_m2 >= 6.0) {
-        let behind = |p: Vec2| point_in_polygon(p, &h.prop.outline) && (p.x - h.centre.x) * h.front_dir.x + (p.y - h.centre.y) * h.front_dir.y < 0.0;
-        if things.iter().any(|t| behind(t.pos)) { continue }
+        let foot = &map.buildings[h.prop.home as usize].footprint;
+        let behind = |p: Vec2| point_in_polygon(p, &h.prop.outline) && (p - h.centre).dot(h.front_dir) < 0.0 && !point_in_polygon(p, foot);
+        let existing = things.iter().filter(|t| behind(t.pos)).count()
+            + h.prop.yard_objects.iter().filter(|&&i| {
+                let y = &map.yard_objects[i as usize];
+                !matches!(y.kind, YardKind::Driveway | YardKind::Car | YardKind::Porch | YardKind::Shrub | YardKind::Bay) && behind(homes::centroid(&y.outline))
+            }).count();
+        let floor = (crate::fill::yard_prior(&map.region, h.back_garden_m2) * 0.85).ceil().clamp(2.0, 6.0) as usize;
+        if existing >= floor { continue }
         let from = h.prop.back_door.unwrap_or(h.prop.front_door);
-        let anywhere = || (2..30).flat_map(|r| (0..16).map(move |k| (r as f32 * 0.5, k as f32 * std::f32::consts::FRAC_PI_8))).map(|(r, a)| Vec2::new(from.x + a.cos() * r, from.y + a.sin() * r)).find(|p| behind(*p) && grid.walkable(*p) && routes.clear(*p, 0.2));
-        if let Some(p) = back_spot(h, &grid, &h.reachable, &taken, from, 0.2, &|p, r| routes.clear(p, r)).or_else(anywhere) {
-            let mut t = make(ThingKind::Pot, p, h.front_dir, 0.2, 0.4, 0);
-            t.growing = Growing::Plant;
-            things.push(t);
+        let (lo, hi) = sim::map::bbox(&h.prop.outline);
+        let need = floor - existing;
+        for step in 0..need {
+            let scan = |mode: u8| {
+                let (nx, ny) = (((hi.x - lo.x) / 0.5).ceil() as usize, ((hi.y - lo.y) / 0.5).ceil() as usize);
+                (0..ny).flat_map(|iy| (0..nx).map(move |ix| Vec2::new(lo.x + 0.25 + ix as f32 * 0.5, lo.y + 0.25 + iy as f32 * 0.5)))
+                    .filter(|&p| behind(p) && taken.iter().all(|&(q, r)| p.dist(q) > r + if mode == 0 { 0.55 } else { 0.3 }) && match mode {
+                        0 => grid.walkable(p) && routes.clear(p, 0.25),
+                        1 => grid.walkable(p),
+                        _ => !map.is_blocked(p),
+                    })
+                    .min_by(|a, b| a.dist(from).total_cmp(&b.dist(from)))
+            };
+            if let Some(p) = back_spot(h, &grid, &h.reachable, &taken, from, 0.25, &|p, r| routes.clear(p, r)).or_else(|| scan(0)).or_else(|| scan(1)).or_else(|| scan(2)) {
+                let t = if step == 0 && existing == 0 {
+                    make(ThingKind::GardenChair, p, h.front_dir, 0.3, 0.9, 0)
+                } else {
+                    let mut pot = make(ThingKind::Pot, p, h.front_dir, 0.2, 0.4, step as u32);
+                    pot.growing = Growing::Plant;
+                    pot
+                };
+                taken.push((p, t.radius_m));
+                things.push(t);
+            }
         }
     }
     map.things = things;

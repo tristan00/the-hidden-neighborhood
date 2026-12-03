@@ -1,4 +1,5 @@
-use super::{bbox, dist_seg, outset, pitched_roof, point_in_polygon, prop_yaw, signed_area, vary, BarrierForm, BuildingKind, FenceMaterial, MapData, OpeningKind, PitchedRoof, PropKind, RoofForm, RoofShape, Vec2, YardKind};
+use area::geom::{nearest_on_polyline, nearest_on_segment, obb_axes, seg_intersect};
+use super::{bbox, centroid, dist_seg, outset, pitched_roof, point_in_polygon, prop_yaw, signed_area, vary, BarrierForm, FenceMaterial, MapData, OpeningKind, PitchedRoof, PropKind, RoofForm, RoofShape, Vec2, YardKind};
 use crate::humans::{Thing, ThingKind};
 
 pub const PARAPET_RISE: f32 = 0.35;
@@ -26,6 +27,7 @@ pub enum Owner {
     Prop(u32),
     Thing(u32),
     Yard(u32),
+    Wire(u32),
     Bridge,
     Car(u32),
     Body(u32),
@@ -45,57 +47,42 @@ pub struct Gap {
     pub at: Vec2,
 }
 
-fn sub(a: Vec2, b: Vec2) -> Vec2 {
-    Vec2::new(a.x - b.x, a.y - b.y)
-}
-
-fn along(a: Vec2, d: Vec2, k: f32) -> Vec2 {
-    Vec2::new(a.x + d.x * k, a.y + d.y * k)
-}
-
-fn dot(a: Vec2, b: Vec2) -> f32 {
-    a.x * b.x + a.y * b.y
-}
-
 fn unit(v: Vec2) -> Vec2 {
-    let l = v.x.hypot(v.y);
-    if l > 1e-6 { Vec2::new(v.x / l, v.y / l) } else { Vec2::new(1.0, 0.0) }
+    let l = v.len();
+    if l > 1e-6 { v / l } else { Vec2::new(1.0, 0.0) }
 }
 
-fn nearest(p: Vec2, a: Vec2, b: Vec2) -> Vec2 {
-    let d = sub(b, a);
-    let t = (dot(sub(p, a), d) / dot(d, d).max(1e-12)).clamp(0.0, 1.0);
-    along(a, d, t)
+pub fn ring_poly(c: Vec2, r: f32, n: usize) -> Vec<Vec2> {
+    (0..n)
+        .map(|k| {
+            let (s, cs) = (k as f32 * std::f32::consts::TAU / n as f32).sin_cos();
+            c + Vec2::new(r * cs, r * s)
+        })
+        .collect()
 }
 
 fn between(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> (Vec2, Vec2, bool) {
-    let (ab, cd, ac) = (sub(b, a), sub(d, c), sub(c, a));
-    let den = ab.x * cd.y - ab.y * cd.x;
-    if den.abs() > 1e-9 {
-        let (t, u) = ((ac.x * cd.y - ac.y * cd.x) / den, (ac.x * ab.y - ac.y * ab.x) / den);
-        if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) {
-            let p = along(a, ab, t);
-            return (p, p, true);
-        }
+    if let Some((t, _)) = seg_intersect(a, b, c, d) {
+        let p = a.lerp(b, t);
+        return (p, p, true);
     }
-    let far = |p: &(Vec2, Vec2)| (p.0.x - p.1.x).hypot(p.0.y - p.1.y);
-    let pairs = [(a, nearest(a, c, d)), (b, nearest(b, c, d)), (nearest(c, a, b), c), (nearest(d, a, b), d)];
-    let (p, q) = pairs.into_iter().min_by(|x, y| far(x).total_cmp(&far(y))).expect("four pairs");
+    let pairs = [(a, nearest_on_segment(a, c, d)), (b, nearest_on_segment(b, c, d)), (nearest_on_segment(c, a, b), c), (nearest_on_segment(d, a, b), d)];
+    let (p, q) = pairs.into_iter().min_by(|x, y| x.0.dist(x.1).total_cmp(&y.0.dist(y.1))).expect("four pairs");
     (p, q, false)
 }
 
 impl Form {
     pub fn wall(a: Vec2, b: Vec2, half: f32) -> Form {
-        let l = (b.x - a.x).hypot(b.y - a.y);
-        Form::Rect { c: along(a, sub(b, a), 0.5), u: unit(sub(b, a)), half: Vec2::new(l * 0.5, half) }
+        let d = b - a;
+        Form::Rect { c: a.lerp(b, 0.5), u: unit(d), half: Vec2::new(d.len() * 0.5, half) }
     }
 
     pub fn bounds(&self) -> (Vec2, Vec2) {
         match self {
             Form::Disc { c, r } => (Vec2::new(c.x - r, c.y - r), Vec2::new(c.x + r, c.y + r)),
             Form::Rect { c, u, half } => {
-                let (x, y) = (u.x.abs() * half.x + u.y.abs() * half.y, u.y.abs() * half.x + u.x.abs() * half.y);
-                (Vec2::new(c.x - x, c.y - y), Vec2::new(c.x + x, c.y + y))
+                let ext = Vec2::new(u.x.abs() * half.x + u.y.abs() * half.y, u.y.abs() * half.x + u.x.abs() * half.y);
+                (*c - ext, *c + ext)
             }
             Form::Poly(p) => bbox(p),
         }
@@ -103,10 +90,10 @@ impl Form {
 
     pub fn covers(&self, p: Vec2) -> bool {
         match self {
-            Form::Disc { c, r } => (p.x - c.x).hypot(p.y - c.y) <= *r,
+            Form::Disc { c, r } => p.dist(*c) <= *r,
             Form::Rect { c, u, half } => {
-                let d = sub(p, *c);
-                dot(d, *u).abs() <= half.x && (d.y * u.x - d.x * u.y).abs() <= half.y
+                let d = p - *c;
+                d.dot(*u).abs() <= half.x && d.dot(u.perp()).abs() <= half.y
             }
             Form::Poly(q) => point_in_polygon(p, q),
         }
@@ -115,9 +102,9 @@ impl Form {
     pub fn gap(&self, a: Vec2, b: Vec2) -> Gap {
         match self {
             Form::Disc { c, r } => {
-                let q = nearest(*c, a, b);
-                let d = sub(q, *c);
-                Gap { d: d.x.hypot(d.y) - r, n: unit(d), at: q }
+                let q = nearest_on_segment(*c, a, b);
+                let d = q - *c;
+                Gap { d: d.len() - r, n: unit(d), at: q }
             }
             Form::Rect { c, u, half } => rect_gap(*c, *u, *half, a, b),
             Form::Poly(p) => poly_gap(p, a, b),
@@ -126,35 +113,34 @@ impl Form {
 }
 
 fn rect_gap(c: Vec2, u: Vec2, half: Vec2, a: Vec2, b: Vec2) -> Gap {
-    let local = |p: Vec2| Vec2::new(dot(sub(p, c), u), (p.y - c.y) * u.x - (p.x - c.x) * u.y);
-    let out = |v: Vec2| Vec2::new(v.x * u.x - v.y * u.y, v.x * u.y + v.y * u.x);
+    let v = u.perp();
+    let local = |p: Vec2| { let d = p - c; Vec2::new(d.dot(u), d.dot(v)) };
+    let out = |w: Vec2| u * w.x + v * w.y;
     let (p, q) = (local(a), local(b));
-    let m = unit(Vec2::new(p.y - q.y, q.x - p.x));
+    let m = unit((q - p).perp());
     let mut best = (f32::MAX, Vec2::new(1.0, 0.0));
-    for n in [Vec2::new(1.0, 0.0), Vec2::new(-1.0, 0.0), Vec2::new(0.0, 1.0), Vec2::new(0.0, -1.0), m, Vec2::new(-m.x, -m.y)] {
-        let over = half.x * n.x.abs() + half.y * n.y.abs() - dot(p, n).min(dot(q, n));
+    for n in [Vec2::new(1.0, 0.0), Vec2::new(-1.0, 0.0), Vec2::new(0.0, 1.0), Vec2::new(0.0, -1.0), m, -m] {
+        let over = half.x * n.x.abs() + half.y * n.y.abs() - p.dot(n).min(q.dot(n));
         if over < best.0 {
             best = (over, n);
         }
     }
     if best.0 > 0.0 {
-        let deep = |v: Vec2| dot(v, best.1);
-        let at = if (deep(p) - deep(q)).abs() < 1e-4 { along(a, sub(b, a), 0.5) } else if deep(p) < deep(q) { a } else { b };
+        let (dp, dq) = (p.dot(best.1), q.dot(best.1));
+        let at = if (dp - dq).abs() < 1e-4 { a.lerp(b, 0.5) } else if dp < dq { a } else { b };
         return Gap { d: -best.0, n: out(best.1), at };
     }
-    let clamp = |v: Vec2| Vec2::new(v.x.clamp(-half.x, half.x), v.y.clamp(-half.y, half.y));
+    let clamp = |w: Vec2| Vec2::new(w.x.clamp(-half.x, half.x), w.y.clamp(-half.y, half.y));
     let corner = |x: f32, y: f32| Vec2::new(x * half.x, y * half.y);
-    let pairs = [(p, clamp(p)), (q, clamp(q))].into_iter().chain([(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| (nearest(corner(x, y), p, q), corner(x, y))));
-    let far = |x: &(Vec2, Vec2)| (x.0.x - x.1.x).hypot(x.0.y - x.1.y);
-    let (s, t) = pairs.min_by(|x, y| far(x).total_cmp(&far(y))).expect("six pairs");
-    let at = out(s);
-    Gap { d: far(&(s, t)), n: out(unit(sub(s, t))), at: Vec2::new(c.x + at.x, c.y + at.y) }
+    let pairs = [(p, clamp(p)), (q, clamp(q))].into_iter().chain([(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| (nearest_on_segment(corner(x, y), p, q), corner(x, y))));
+    let (s, t) = pairs.min_by(|x, y| x.0.dist(x.1).total_cmp(&y.0.dist(y.1))).expect("six pairs");
+    Gap { d: s.dist(t), n: out(unit(s - t)), at: c + out(s) }
 }
 
 pub fn seg_gap(a: Vec2, b: Vec2, nose: Vec2, tail: Vec2) -> Gap {
     let (p, q, _) = between(nose, tail, a, b);
-    let d = sub(p, q);
-    Gap { d: d.x.hypot(d.y), n: unit(d), at: p }
+    let d = p - q;
+    Gap { d: d.len(), n: unit(d), at: p }
 }
 
 pub fn poly_gap(poly: &[Vec2], a: Vec2, b: Vec2) -> Gap {
@@ -170,16 +156,15 @@ pub fn poly_gap(poly: &[Vec2], a: Vec2, b: Vec2) -> Gap {
         }
         let (p, q, hit) = between(a, b, v, w);
         crossed |= hit;
-        let d = sub(p, q);
-        let l = d.x.hypot(d.y);
+        let d = p - q;
+        let l = d.len();
         if !hit && l < best.d {
             best = Gap { d: l, n: unit(d), at: p };
         }
     }
-    let mid = along(a, sub(b, a), 0.5);
-    let deepest = [a, mid, b].into_iter().filter(|p| point_in_polygon(*p, poly)).map(|p| {
+    let deepest = [a, a.lerp(b, 0.5), b].into_iter().filter(|p| point_in_polygon(*p, poly)).map(|p| {
         let (q, d) = super::nearest_on_boundary(poly, p);
-        Gap { d: -d, n: unit(sub(q, p)), at: p }
+        Gap { d: -d, n: unit(q - p), at: p }
     }).min_by(|x, y| x.d.total_cmp(&y.d));
     match deepest {
         Some(g) => g,
@@ -201,6 +186,30 @@ pub struct Solid {
 }
 
 impl Solid {
+    pub fn new(owner: Owner, form: Form, lo: f32, hi: f32) -> Self {
+        Self { owner, form, lo, hi, draped: false, stand_cm: 0.0, pass_cm: 0.0, roof: None }
+    }
+
+    pub fn draped(mut self) -> Self {
+        self.draped = true;
+        self
+    }
+
+    pub fn stand(mut self, cm: f32) -> Self {
+        self.stand_cm = cm;
+        self
+    }
+
+    pub fn pass(mut self, cm: f32) -> Self {
+        self.pass_cm = cm;
+        self
+    }
+
+    pub fn roof(mut self, r: PitchedRoof) -> Self {
+        self.roof = Some(Box::new(r));
+        self
+    }
+
     pub fn span(&self, map: &MapData, at: Vec2) -> (f32, f32) {
         if let Some(r) = &self.roof {
             return (self.lo, r.height_at(at));
@@ -217,14 +226,13 @@ const WALL_LIP_M: f32 = 0.06;
 pub fn retaining(map: &MapData, line: &[Vec2]) -> Vec<(Vec2, Vec2, f32, f32)> {
     let mut pts = vec![line[0]];
     for s in line.windows(2) {
-        let v = sub(s[1], s[0]);
-        let n = (v.x.hypot(v.y) / WALL_STEP_M).ceil().max(1.0) as usize;
-        pts.extend((1..=n).map(|k| along(s[0], v, k as f32 / n as f32)));
+        let n = (s[0].dist(s[1]) / WALL_STEP_M).ceil().max(1.0) as usize;
+        pts.extend((1..=n).map(|k| s[0].lerp(s[1], k as f32 / n as f32)));
     }
     let n = pts.len();
     let mut rows: Vec<(Vec2, Vec2, f32, f32)> = (0..n).map(|i| {
-        let u = unit(sub(pts[(i + 1).min(n - 1)], pts[i.saturating_sub(1)]));
-        let side = |d: f32| Vec2::new(pts[i].x - u.y * d, pts[i].y + u.x * d);
+        let perp = unit(pts[(i + 1).min(n - 1)] - pts[i.saturating_sub(1)]).perp();
+        let side = |d: f32| pts[i] + perp * d;
         let z = [-0.3, 0.3].map(|d| map.terrain_height(side(d)));
         (side(-WALL_HALF_M), side(WALL_HALF_M), z[0].min(z[1]) - 0.4, z[0].max(z[1]) + WALL_LIP_M)
     }).collect();
@@ -235,8 +243,7 @@ pub fn retaining(map: &MapData, line: &[Vec2]) -> Vec<(Vec2, Vec2, f32, f32)> {
 
 fn retaining_wall(map: &MapData, wi: usize, out: &mut Vec<Solid>) {
     for r in retaining(map, &map.walls[wi]).windows(2) {
-        let mid = |r: &(Vec2, Vec2, f32, f32)| along(r.0, sub(r.1, r.0), 0.5);
-        out.push(Solid { owner: Owner::Wall(wi as u32), form: Form::wall(mid(&r[0]), mid(&r[1]), WALL_HALF_M), lo: r[0].2.min(r[1].2), hi: r[0].3.max(r[1].3), draped: false, stand_cm: 200.0 * WALL_HALF_M, pass_cm: 0.0, roof: None });
+        out.push(Solid::new(Owner::Wall(wi as u32), Form::wall(r[0].0.lerp(r[0].1, 0.5), r[1].0.lerp(r[1].1, 0.5), WALL_HALF_M), r[0].2.min(r[1].2), r[0].3.max(r[1].3)).stand(200.0 * WALL_HALF_M));
     }
 }
 
@@ -253,36 +260,20 @@ pub fn trunk_flare(stem: f32, y: f32) -> f32 {
 }
 
 pub fn car_front(map: &MapData, cen: Vec2, u: Vec2) -> Vec2 {
-    let flip = Vec2::new(-u.x, -u.y);
     let left_hand = matches!(map.region.as_str(), "uk_ireland" | "au_east" | "au_south" | "nz");
     let kerbside = map.roads.iter().chain(&map.alleys).filter(|w| !w.service).map(|w| (w, super::dist_to_way(cen, w))).filter(|(w, d)| *d <= w.width * 0.5 + 0.8).min_by(|a, b| a.1.total_cmp(&b.1));
     if let Some((w, _)) = kerbside {
-        let near = w.points.windows(2).map(|s| (nearest(cen, s[0], s[1]), unit(sub(s[1], s[0])))).min_by(|a, b| (a.0.x - cen.x).hypot(a.0.y - cen.y).total_cmp(&(b.0.x - cen.x).hypot(b.0.y - cen.y)));
-        if let Some((q, d)) = near {
-            let on_right = dot(sub(cen, q), Vec2::new(d.y, -d.x)) >= 0.0;
-            return if (dot(u, d) >= 0.0) == (on_right != left_hand) { u } else { flip };
-        }
+        let (_, _, q, d) = nearest_on_polyline(&w.points, cen);
+        let on_right = (cen - q).dot(Vec2::new(d.y, -d.x)) >= 0.0;
+        return if (u.dot(d) >= 0.0) == (on_right != left_hand) { u } else { -u };
     }
-    let home = map.buildings.iter().map(|b| (centroid(&b.footprint), super::dist_to_boundary(&b.footprint, cen))).filter(|(_, d)| *d <= 14.0).min_by(|a, b| a.1.total_cmp(&b.1));
-    if home.is_some_and(|(c, _)| dot(sub(c, cen), u) < 0.0) { flip } else { u }
+    let home = nearest_building(map, cen).filter(|(_, d)| *d <= 14.0);
+    if home.is_some_and(|(b, _)| (centroid(&b.footprint) - cen).dot(u) < 0.0) { -u } else { u }
 }
 
 pub fn yard_axes(o: &[Vec2]) -> (Vec2, Vec2, f32, f32) {
-    let n = o.len();
-    let edge = |i: usize| sub(o[(i + 1) % n], o[i]);
-    let u = unit((0..n).map(edge).max_by(|a, b| a.x.hypot(a.y).total_cmp(&b.x.hypot(b.y))).expect("an outline"));
-    let mut b = [f32::MAX, f32::MIN, f32::MAX, f32::MIN];
-    for p in o {
-        let (s, t) = (dot(*p, u), p.y * u.x - p.x * u.y);
-        b = [b[0].min(s), b[1].max(s), b[2].min(t), b[3].max(t)];
-    }
-    let (s, t) = ((b[0] + b[1]) * 0.5, (b[2] + b[3]) * 0.5);
-    (Vec2::new(u.x * s - u.y * t, u.y * s + u.x * t), u, b[1] - b[0], b[3] - b[2])
-}
-
-pub fn centroid(poly: &[Vec2]) -> Vec2 {
-    let n = poly.len().max(1) as f32;
-    Vec2::new(poly.iter().map(|p| p.x).sum::<f32>() / n, poly.iter().map(|p| p.y).sum::<f32>() / n)
+    let (c, u, _, l, w) = obb_axes(o);
+    (c, u, l, w)
 }
 
 pub(super) struct Parts<'a> {
@@ -295,16 +286,15 @@ pub(super) struct Parts<'a> {
 
 impl Parts<'_> {
     pub fn at(&self, s: f32, t: f32) -> Vec2 {
-        Vec2::new(self.c.x + self.u.x * s - self.u.y * t, self.c.y + self.u.y * s + self.u.x * t)
+        self.c + self.u * s + self.u.perp() * t
     }
 
     pub fn put(&mut self, form: Form, lo: f32, hi: f32, stand_cm: f32) {
-        self.out.push(Solid { owner: self.owner, form, lo: self.base + lo, hi: self.base + hi, draped: false, stand_cm, pass_cm: 0.0, roof: None });
+        self.out.push(Solid::new(self.owner, form, self.base + lo, self.base + hi).stand(stand_cm));
     }
 
     pub fn slab(&mut self, (s, t): (f32, f32), half: (f32, f32), lo: f32, hi: f32) {
-        let form = Form::Rect { c: self.at(s, t), u: self.u, half: Vec2::new(half.0, half.1) };
-        self.put(form, lo, hi, 200.0 * half.0.min(half.1));
+        self.put(Form::Rect { c: self.at(s, t), u: self.u, half: Vec2::new(half.0, half.1) }, lo, hi, 200.0 * half.0.min(half.1));
     }
 
     pub fn disc(&mut self, (s, t): (f32, f32), r: f32, lo: f32, hi: f32) {
@@ -313,18 +303,14 @@ impl Parts<'_> {
 
     pub fn ramp(&mut self, (s, t): (f32, f32), half: (f32, f32), lo: f32, ends: (f32, f32)) {
         let corner = |x: f32, y: f32| self.at(s + x * half.0, t + y * half.1);
-        let corners = [corner(-1.0, -1.0), corner(-1.0, 1.0), corner(1.0, 1.0), corner(1.0, -1.0)];
-        self.roofed(corners, lo, ends, RoofForm::Skillion);
+        self.roofed([corner(-1.0, -1.0), corner(-1.0, 1.0), corner(1.0, 1.0), corner(1.0, -1.0)], lo, ends, RoofForm::Skillion);
     }
 
     fn roofed(&mut self, corners: [Vec2; 4], lo: f32, (eave, ridge): (f32, f32), form: RoofForm) {
         let roof = PitchedRoof { corners, eave: self.base + eave, ridge: self.base + ridge, form };
-        let c = Vec2::new((corners[0].x + corners[2].x) * 0.5, (corners[0].y + corners[2].y) * 0.5);
-        let across = sub(corners[1], corners[0]);
-        let deep = sub(corners[2], corners[1]);
-        let half = Vec2::new(0.5 * across.x.hypot(across.y), 0.5 * deep.x.hypot(deep.y));
-        let shape = Form::Rect { c, u: unit(across), half };
-        self.out.push(Solid { owner: self.owner, form: shape, lo: self.base + lo, hi: self.base + eave.max(ridge), draped: false, stand_cm: NEVER, pass_cm: 0.0, roof: Some(Box::new(roof)) });
+        let across = corners[1] - corners[0];
+        let shape = Form::Rect { c: corners[0].lerp(corners[2], 0.5), u: unit(across), half: Vec2::new(0.5 * across.len(), 0.5 * corners[2].dist(corners[1])) };
+        self.out.push(Solid::new(self.owner, shape, self.base + lo, self.base + eave.max(ridge)).stand(NEVER).roof(roof));
     }
 
     pub fn poly(&mut self, outline: Vec<Vec2>, lo: f32, hi: f32) {
@@ -351,10 +337,10 @@ impl Parts<'_> {
                 self.block((x * 0.5 * w, 0.08, z * 0.5 * d), (0.1, 0.16, 0.16));
             }
         }
-        let (c, u) = (self.c, self.u);
+        let u = self.u;
         self.u = Vec2::new(u.y, -u.x);
         self.ramp((0.0, 0.0), (0.5 * d + 0.05, 0.5 * w + 0.03), 0.7 * h, (0.99 * h + 0.03, 0.85 * h + 0.03));
-        (self.c, self.u) = (c, u);
+        self.u = u;
     }
 
     fn compost(&mut self, size: f32, h: f32) {
@@ -392,23 +378,33 @@ impl Parts<'_> {
         }
         self.block((0.0, top + 0.05, 0.44 * wid), (len + 0.1, 0.22, 0.2));
         let rise = (0.2 * wid).min(0.45);
-        let (c, u) = (self.c, self.u);
+        let u = self.u;
         self.u = Vec2::new(u.y, -u.x);
-        let half = 0.5 * wid + 0.18;
-        let slope = rise / wid;
+        let (half, slope) = (0.5 * wid + 0.18, rise / wid);
         self.ramp((0.06, 0.0), (half, 0.5 * len + 0.18), top + 0.13, (top + 0.22 + rise * 0.5 + slope * half, top + 0.22 + rise * 0.5 - slope * half));
-        (self.c, self.u) = (c, u);
+        self.u = u;
     }
+}
 
-    fn leaves(&mut self, r: f32, lo: f32, hi: f32) {
-        self.put(Form::Disc { c: self.c, r }, lo, hi, 0.0);
+impl MapData {
+    pub fn nearest_road_segment(&self, p: Vec2) -> Option<(f32, Vec2, Vec2)> {
+        self.roads
+            .iter()
+            .filter(|w| w.points.len() >= 2)
+            .map(|w| {
+                let (_, d, q, t) = nearest_on_polyline(&w.points, p);
+                (d, q, t)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 }
 
 fn prop(map: &MapData, pi: usize, out: &mut Vec<Solid>) {
     let p = &map.props[pi];
     let detail = map.detail_of(pi);
-    let yaw = map.facing_of(p.pos).map_or_else(|| prop_yaw(p.pos), |f| f.x.atan2(-f.y));
+    let axial = matches!(p.kind, PropKind::UtilityPole | PropKind::Fixture(area::FixtureKind::UtilityPole | area::FixtureKind::TrafficCalming));
+    let facing = map.facing_of(p.pos).or_else(|| axial.then(|| map.nearest_road_segment(p.pos).map(|(_, _, u)| u)).flatten());
+    let yaw = facing.map_or_else(|| prop_yaw(p.pos), |f| f.x.atan2(-f.y));
     let mut g = Parts { owner: Owner::Prop(pi as u32), c: p.pos, u: Vec2::new(yaw.cos(), yaw.sin()), base: map.ground_height(p.pos), out };
     match p.kind {
         PropKind::Bin => g.wheelie(0.0, 1.04),
@@ -430,14 +426,14 @@ fn prop(map: &MapData, pi: usize, out: &mut Vec<Solid>) {
         PropKind::StreetSign => {
             let plates = sign_plates(map, p.pos);
             if !low_signs(map) {
-                g.disc((0.0, 0.0), 0.035, 0.0, 2.69 - 0.18 * plates.len() as f32);
+                g.disc((0.0, 0.0), 0.042, 0.0, 3.0 - 0.24 * plates.len() as f32);
                 return;
             }
             for n in plates {
                 (g.c, g.u) = (n.at, n.along);
-                g.block((0.0, 0.78, 0.0), (n.w, 0.26, 0.03));
+                g.block((0.0, 0.82, 0.0), (n.w, 0.28, 0.03));
                 for k in [-1.0, 1.0] {
-                    g.block((k * (n.w * 0.5 + 0.025), 0.45, 0.0), (0.05, 0.9, 0.05));
+                    g.block((k * (n.w * 0.5 + 0.025), 0.47, 0.0), (0.05, 0.94, 0.05));
                 }
             }
         }
@@ -472,21 +468,21 @@ pub fn low_signs(map: &MapData) -> bool {
 pub fn sign_plates(map: &MapData, pos: Vec2) -> Vec<SignPlate> {
     let yaw = prop_yaw(pos);
     let blank = (pos, String::new(), Vec2::new(yaw.cos(), yaw.sin()));
-    let mut named: Vec<&(Vec2, String, Vec2)> = map.sign_names.iter().filter(|(q, ..)| (q.x - pos.x).hypot(q.y - pos.y) < 0.05).collect();
+    let mut named: Vec<&(Vec2, String, Vec2)> = map.sign_names.iter().filter(|(q, ..)| q.dist(pos) < 0.25).collect();
     if named.is_empty() {
         named.push(&blank);
     }
     named.into_iter().map(|(_, text, d)| {
-        let w = (0.3 + 0.07 * text.chars().count() as f32).clamp(0.7, 1.6);
+        let w = (0.42 + 0.085 * text.chars().count() as f32).clamp(0.85, 1.85);
         let shifts = if low_signs(map) { [w * 0.5 + 0.2, -w * 0.5 - 0.2, 0.0] } else { [0.0, w * 0.5, -w * 0.5] };
-        let s = shifts.into_iter().find(|s| !map.is_blocked(along(pos, *d, s - w * 0.5)) && !map.is_blocked(along(pos, *d, s + w * 0.5))).unwrap_or(shifts[0]);
-        SignPlate { at: along(pos, *d, s), along: *d, text: text.clone(), w }
+        let s = shifts.into_iter().find(|&s| !map.is_blocked(pos + *d * (s - w * 0.5)) && !map.is_blocked(pos + *d * (s + w * 0.5))).unwrap_or(shifts[0]);
+        SignPlate { at: pos + *d * s, along: *d, text: text.clone(), w }
     }).collect()
 }
 
 pub fn thing_solids(i: u32, t: &Thing, base: f32, knocked: bool, out: &mut Vec<Solid>) {
     let f = unit(t.facing);
-    let mut g = Parts { owner: Owner::Thing(i), c: t.pos, u: Vec2::new(-f.y, f.x), base, out };
+    let mut g = Parts { owner: Owner::Thing(i), c: t.pos, u: f.perp(), base, out };
     let (r, h) = (t.radius_m, t.height_m);
     if knocked {
         g.slab((0.0, -0.5 * h), (r, 0.5 * h), 0.0, 1.8 * r);
@@ -549,8 +545,8 @@ pub fn thing_solids(i: u32, t: &Thing, base: f32, knocked: bool, out: &mut Vec<S
             let eave = 0.64 * h;
             g.block((0.0, 0.5 * eave, 0.02), (w, eave, 1.25 * w + 0.04));
             let rise = h - eave;
-            let run = (0.5 * w).hypot(rise) + 0.1;
-            let k = run / (0.5 * w).hypot(rise);
+            let base_run = (0.5 * w).hypot(rise);
+            let k = (base_run + 0.1) / base_run;
             let corner = |x: f32, z: f32| g.at(x * 0.5 * w * k, z * (0.625 * w + 0.09));
             g.roofed([corner(-1.0, -1.0), corner(-1.0, 1.0), corner(1.0, 1.0), corner(1.0, -1.0)], eave - 0.06, (h + 0.03 - rise * k, h + 0.03), RoofForm::Gable);
         }
@@ -564,8 +560,7 @@ pub fn thing_solids(i: u32, t: &Thing, base: f32, knocked: bool, out: &mut Vec<S
                 g.rod(a, b, 0.01);
                 if i < 3 {
                     let at = |t: f32| g.at(a.0 + (b.0 - a.0) * t, -a.2 - (b.2 - a.2) * t);
-                    let form = Form::wall(at(0.235), at(0.765), 0.012);
-                    g.put(form, 0.95 * h - 0.59, 0.95 * h - 0.01, 0.0);
+                    g.put(Form::wall(at(0.235), at(0.765), 0.012), 0.95 * h - 0.59, 0.95 * h - 0.01, 0.0);
                 }
             }
         }
@@ -586,13 +581,12 @@ fn yard(map: &MapData, yi: usize, out: &mut Vec<Solid>) {
         YardKind::Patio | YardKind::Driveway | YardKind::GardenBed => {}
         YardKind::Pool if h > 0.5 => {
             g.put(Form::Poly(o.clone()), -1.0, h - 0.1, 0.0);
-            let rim: Vec<Form> = (0..o.len()).map(|i| Form::wall(o[i], o[(i + 1) % o.len()], 0.08)).collect();
-            for form in rim {
-                g.put(form, -1.0, h + 0.02, 16.0);
+            for i in 0..o.len() {
+                g.put(Form::wall(o[i], o[(i + 1) % o.len()], 0.08), -1.0, h + 0.02, 16.0);
             }
             let (a, b) = (o[0], o[1]);
             let k = if signed_area(o) < 0.0 { -1.0 } else { 1.0 };
-            (g.c, g.u) = (along(a, sub(b, a), 0.5), unit(Vec2::new((b.x - a.x) * k, (b.y - a.y) * k)));
+            (g.c, g.u) = (a.lerp(b, 0.5), unit((b - a) * k));
             for x in [-0.22, 0.22] {
                 g.rod((x, 0.0, 0.5), (x, h + 0.1, 0.12), 0.02);
                 g.rod((x, h + 0.1, 0.12), (x, h + 0.5, 0.06), 0.02);
@@ -605,11 +599,11 @@ fn yard(map: &MapData, yi: usize, out: &mut Vec<Solid>) {
             }
         }
         YardKind::Pool => {
-            let mid = outset(o, 0.5 * POOL_RIM);
+            let rim = outset(o, 0.5 * POOL_RIM);
             let apron = outset(o, 0.5 * (POOL_RIM + POOL_APRON));
-            for i in 0..mid.len() {
-                let j = (i + 1) % mid.len();
-                g.put(Form::wall(mid[i], mid[j], 0.5 * POOL_RIM), -1.0, h.max(0.08), NEVER);
+            for i in 0..rim.len() {
+                let j = (i + 1) % rim.len();
+                g.put(Form::wall(rim[i], rim[j], 0.5 * POOL_RIM), -1.0, h.max(0.08), NEVER);
                 g.put(Form::wall(apron[i], apron[j], 0.5 * (POOL_APRON - POOL_RIM)), -1.0, 0.012, NEVER);
             }
             if len > 3.0 && wid > 2.0 {
@@ -623,7 +617,11 @@ fn yard(map: &MapData, yi: usize, out: &mut Vec<Solid>) {
         }
         YardKind::HotTub => {
             (g.c, g.u) = (mid, Vec2::new(1.0, 0.0));
-            g.drum((0.0, 0.0), &[(round, -1.0, h - 0.08), (round + 0.03, h - 0.08, h)]);
+            let ring = ring_poly(mid, (round - 0.05).max(0.45), 16);
+            for i in 0..16 {
+                g.put(Form::wall(ring[i], ring[(i + 1) % 16], 0.1), -1.0, h, 20.0);
+            }
+            g.drum((0.0, 0.0), &[((round - 0.12).max(0.3), -1.0, (h - 0.7).max(0.05))]);
             for (z, y) in [(0.34, 0.18), (0.14, 0.36)] {
                 g.block((0.0, 0.5 * y, round + z), (0.7, y, 0.26));
             }
@@ -638,7 +636,7 @@ fn yard(map: &MapData, yi: usize, out: &mut Vec<Solid>) {
         YardKind::Steps => {
             if o.len() == 4 {
                 let n = y.step_count();
-                let edge = |k: f32| (along(o[0], sub(o[3], o[0]), k), along(o[1], sub(o[2], o[1]), k));
+                let edge = |k: f32| (o[0].lerp(o[3], k), o[1].lerp(o[2], k));
                 g.base = map.step_base(y);
                 for k in 0..n {
                     let ((a, b), (d, e)) = (edge(k as f32 / n as f32), edge((k + 1) as f32 / n as f32));
@@ -650,14 +648,13 @@ fn yard(map: &MapData, yi: usize, out: &mut Vec<Solid>) {
             g.c = mid;
             let (r, h) = (round.max(0.2), h.max(0.3));
             for (lo, hi, k) in [(0.0, 0.17, 0.85), (0.17, 0.5, 1.0), (0.5, 0.67, 0.95), (0.67, 0.83, 0.8), (0.83, 1.0, 0.55)] {
-                g.leaves(r * k, h * lo, h * hi);
+                g.out.push(Solid::new(g.owner, Form::Disc { c: g.c, r: r * k }, g.base + h * lo, g.base + h * hi).pass(18.0));
             }
         }
         YardKind::Trampoline => {
             (g.c, g.u) = (mid, Vec2::new(1.0, 0.0));
             let (r, h) = (round, 0.9);
-            let ring = |g: &Parts, r: f32| (0..16).map(|k| { let (s, c) = (k as f32 * std::f32::consts::TAU / 16.0).sin_cos(); g.at(r * c, r * s) }).collect::<Vec<_>>();
-            let (edge, net) = (ring(&g, r * 0.98), ring(&g, r));
+            let (edge, net) = (ring_poly(mid, r * 0.98, 16), ring_poly(mid, r, 16));
             g.poly(edge, h - 0.06, h + 0.03);
             for i in 0..16 {
                 g.put(Form::wall(net[i], net[(i + 1) % 16], 0.015), h, h + 1.6, 0.0);
@@ -732,9 +729,19 @@ fn yard(map: &MapData, yi: usize, out: &mut Vec<Solid>) {
         }
         YardKind::Bay => g.poly(outset(o, 0.07), -0.5, h + 0.14),
         YardKind::Porch => {
-            let flip = porch_turned(map, mid, u);
-            (g.c, g.u) = (mid, if flip { Vec2::new(-u.x, -u.y) } else { u });
-            g.porch(len, wid, h, h + PORCH_HEAD, 0.0);
+            let pu = if porch_turned(map, mid, u) { -u } else { u };
+            (g.c, g.u) = (mid, pu);
+            g.porch(len, wid, h, h + PORCH_HEAD, porch_door(map, mid, pu, len));
+        }
+        YardKind::Canopy => {
+            let top = h.max(2.2);
+            let (hx, hz) = ((0.5 * len - 0.12).max(0.1), (0.5 * wid - 0.12).max(0.1));
+            for x in [-hx, hx] {
+                for z in [-hz, hz] {
+                    g.drum((x, z), &[(0.07, -0.3, top)]);
+                }
+            }
+            g.poly(o.clone(), top - 0.14, top);
         }
         YardKind::Car => {
             super::car_solids(map, Owner::Yard(yi as u32), mid, car_front(map, mid, u), (len, wid), vary(mid.x, mid.y, yi as u32), out);
@@ -742,14 +749,23 @@ fn yard(map: &MapData, yi: usize, out: &mut Vec<Solid>) {
     }
 }
 
+fn nearest_building(map: &MapData, mid: Vec2) -> Option<(&super::Building, f32)> {
+    map.buildings.iter().map(|b| (b, super::dist_to_boundary(&b.footprint, mid))).min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
 pub fn porch_turned(map: &MapData, mid: Vec2, u: Vec2) -> bool {
-    let near = map.buildings.iter().min_by(|a, b| super::dist_to_boundary(&a.footprint, mid).total_cmp(&super::dist_to_boundary(&b.footprint, mid)));
-    near.is_some_and(|b| { let d = sub(centroid(&b.footprint), mid); d.x * u.y - d.y * u.x > 0.0 })
+    nearest_building(map, mid).is_some_and(|(b, _)| (centroid(&b.footprint) - mid).cross(u) > 0.0)
+}
+
+pub fn porch_door(map: &MapData, mid: Vec2, u: Vec2, len: f32) -> f32 {
+    let Some(d) = nearest_building(map, mid).and_then(|(b, _)| super::door_of(b, &map.roads)) else { return 0.0 };
+    let lim = (len * 0.5 - 0.85).max(0.0);
+    (d.at - mid).dot(u).clamp(-lim, lim)
 }
 
 fn building(map: &MapData, bi: usize, out: &mut Vec<Solid>) {
     let b = &map.buildings[bi];
-    let mut g = Parts { owner: Owner::Building(bi as u32), c: Vec2::new(0.0, 0.0), u: Vec2::new(1.0, 0.0), base: 0.0, out };
+    let mut g = Parts { owner: Owner::Building(bi as u32), c: Vec2::ZERO, u: Vec2::new(1.0, 0.0), base: 0.0, out };
     for p in super::roof_pieces(b, bi) {
         (g.c, g.u) = (p.at, Vec2::new(p.yaw.cos(), p.yaw.sin()));
         let (w, d) = (2.0 * p.half.x, 2.0 * p.half.y);
@@ -764,19 +780,21 @@ fn building(map: &MapData, bi: usize, out: &mut Vec<Solid>) {
             _ => g.slab((0.0, 0.0), (p.half.x, p.half.y), p.lo, p.hi + 0.04),
         }
     }
-    if b.kind == BuildingKind::Greenhouse && b.roof_faces.is_empty() {
-        return;
+    for part in &b.parts {
+        if part.outline.len() >= 3 && part.top_m > part.base_m + 0.05 {
+            g.out.push(Solid::new(g.owner, Form::Poly(part.outline.clone()), b.base_m + part.base_m, b.base_m + part.top_m).stand(NEVER));
+        }
     }
     if let Some(r) = pitched_roof(b) {
         let edge = outset(&b.footprint, super::ROOF_OVERHANG);
         for (i, &p) in edge.iter().enumerate() {
             let q = edge[(i + 1) % edge.len()];
-            let level = |t: f32| (r.height_at(along(p, sub(q, p), t)) - r.eave).abs() < 0.05;
-            if (q.x - p.x).hypot(q.y - p.y) > 0.6 && level(0.25) && level(0.5) {
+            let level = |t: f32| (r.height_at(p.lerp(q, t)) - r.eave).abs() < 0.05;
+            if p.dist(q) > 0.6 && level(0.25) && level(0.5) {
                 g.put(Form::wall(p, q, GUTTER_HALF), r.eave, r.eave + 0.055, 200.0 * GUTTER_HALF);
             }
         }
-        g.out.push(Solid { owner: g.owner, form: Form::Poly(edge), lo: r.eave - EAVE_THICK, hi: r.ridge, draped: false, stand_cm: NEVER, pass_cm: 0.0, roof: Some(Box::new(r)) });
+        g.out.push(Solid::new(g.owner, Form::Poly(edge), r.eave - EAVE_THICK, r.ridge).stand(NEVER).roof(r));
     } else if b.roof_faces.is_empty() && b.roof.shape != RoofShape::Complex {
         let top = b.base_m + b.height;
         let over = outset(&b.footprint, PARAPET_OUT - 0.1);
@@ -788,18 +806,37 @@ fn building(map: &MapData, bi: usize, out: &mut Vec<Solid>) {
     let riser = if super::era(b, map) == super::Era::Historic { 0.55 } else { 0.3 } + 0.045;
     let ways: Vec<Vec2> = map.interior_of(bi).into_iter().flat_map(|it| &it.passages).filter(|p| p.kind.is_entry()).map(|p| p.a).collect();
     for x in super::shop_slots(map, bi) {
-        g.c = x.centre;
-        g.u = x.along;
-        let t = if x.out.x * -x.along.y + x.out.y * x.along.x > 0.0 { 1.0 } else { -1.0 };
+        (g.c, g.u) = (x.centre, x.along);
+        let t = if x.out.dot(x.along.perp()) > 0.0 { 1.0 } else { -1.0 };
         let (w, top) = (x.width.max(2.0), x.sign_y + 0.45);
-        let doors: Vec<f32> = ways.iter().map(|p| sub(*p, x.centre)).filter(|d| dot(*d, x.out).abs() < 1.0).map(|d| dot(d, x.along)).collect();
-        if !x.anchor && x.store.as_ref().is_some_and(|s| s.category.serves_food()) {
+        let doors: Vec<f32> = ways.iter().map(|&p| p - x.centre).filter(|d| d.dot(x.out).abs() < 1.0).map(|d| d.dot(x.along)).collect();
+        if !x.anchor && x.store.as_ref().is_some_and(|s| s.category.serves_food() || s.outdoor_seating) {
             let y = x.sign_y - if super::era(b, map) == super::Era::Historic { 0.44 } else { 0.53 };
             let u = g.u;
-            g.c = Vec2::new(x.centre.x + x.out.x * 0.9, x.centre.y + x.out.y * 0.9);
-            g.u = x.out;
+            (g.c, g.u) = (x.centre + x.out * 0.9, x.out);
             g.ramp((0.0, 0.0), (0.6, w * 0.5 - 0.15), y - 0.84, (y + 0.05, y - 0.55));
             (g.c, g.u) = (x.centre, u);
+        }
+        let door_side = if vary(x.centre.x, x.centre.y, 61) & 1 == 0 { 1.0f32 } else { -1.0 };
+        if !x.anchor && x.store.as_ref().is_some_and(|s| s.outdoor_seating) && w >= 4.0 {
+            let count = ((w - 2.0) / 2.2).floor().clamp(1.0, 3.0) as i32;
+            for k in 0..count {
+                let dx = if count == 1 { 1.6 * door_side } else { -w * 0.35 + w * 0.7 * k as f32 / (count - 1) as f32 };
+                if dx.abs() < 1.1 { continue }
+                g.slab((dx, t * 2.05), (0.425, 0.425), 0.75, 0.81);
+                g.slab((dx, t * 2.05), (0.04, 0.04), 0.0, 0.76);
+                for cs in [-0.62f32, 0.62] {
+                    g.slab((dx + cs, t * 2.05), (0.19, 0.19), 0.0, 0.48);
+                }
+                g.slab((dx, t * 2.05), (0.025, 0.025), 0.8, 2.3);
+                g.slab((dx, t * 2.05), (0.75, 0.75), 2.21, 2.35);
+            }
+        }
+        if !x.anchor && x.store.as_ref().is_some_and(|s| s.drive_through) {
+            let dx = door_side * (w * 0.5 - 1.2).max(1.4);
+            let win_top = x.sign_y - 0.5;
+            g.slab((dx, t * 1.45), (1.3, 1.35), win_top + 0.01, win_top + 0.29);
+            g.slab((dx + door_side * 1.6, t * 2.2), (0.09, 0.65), 0.3, 2.0);
         }
         let mut band = |s: f32, half: f32, out: f32, hi: f32| {
             let mut runs = vec![(s - half, s + half)];
@@ -827,10 +864,11 @@ fn building(map: &MapData, bi: usize, out: &mut Vec<Solid>) {
         }
     }
     for f in super::front_of(map, bi) {
-        g.u = f.u;
-        g.c = f.a;
+        (g.u, g.c) = (f.u, f.a);
         if let Some((g0, g1)) = f.garage {
-            g.block(((g0 + g1) * 0.5, 1.1, 0.03), (g1 - g0 + 0.3, 2.3, 0.1));
+            let gc = f.at((g0 + g1) * 0.5, 0.0);
+            let gap = map.interior_of(bi).and_then(|it| it.passages.iter().filter(|p| p.kind == super::PassageKind::GarageDoorGap && dist_seg(gc, p.a, p.b) < (g1 - g0) * 0.5 + 1.0).map(|p| p.gap_h_cm / 100.0).max_by(f32::total_cmp)).unwrap_or(0.0);
+            g.slab(((g0 + g1) * 0.5, -0.03), ((g1 - g0 + 0.3) * 0.5, 0.05), if gap > 0.01 { gap } else { -0.05 }, 2.25);
         }
         if let Some((c0, w, door, top)) = f.porch {
             g.c = f.at(c0, super::PORCH_DEEP * 0.5);
@@ -853,9 +891,12 @@ fn building(map: &MapData, bi: usize, out: &mut Vec<Solid>) {
         }
         let Some(door) = f.door else { continue };
         g.slab((door, -super::STEP_OUT), (super::STEP_HALF_ALONG, super::STEP_HALF_OUT), -0.5, super::STEP_TOP);
-        let open = map.interior_of(bi).is_some_and(|it| it.passages.iter().any(|p| p.kind == super::PassageKind::OpenDoor && dist_seg(f.at(door, 0.0), p.a, p.b) < 1.0));
-        if !open {
-            g.slab((door, 0.0), (0.86, DOOR_OUT), -0.5, 2.4);
+        let entry_at = f.at(door, 0.0);
+        let door_pass = map.interior_of(bi).and_then(|it| it.passages.iter().find(|p| matches!(p.kind, super::PassageKind::OpenDoor | super::PassageKind::DoorGap | super::PassageKind::CatFlap) && dist_seg(entry_at, p.a, p.b) < 1.0));
+        match door_pass {
+            Some(p) if p.kind == super::PassageKind::OpenDoor => {}
+            Some(p) => g.slab((door, 0.0), (0.86, DOOR_OUT), (p.bottom_z - b.base_m).max(0.0) + p.gap_h_cm / 100.0, 2.4),
+            None => g.slab((door, 0.0), (0.86, DOOR_OUT), -0.5, 2.4),
         }
     }
 }
@@ -870,34 +911,32 @@ fn fence(map: &MapData, fi: usize, out: &mut Vec<Solid>) {
     let chain = form == BarrierForm::ChainLink;
     let mut put = |form: Form, lo: f32, hi: f32, stand_cm: f32, pass_cm: f32| {
         if hi - lo > 1e-3 {
-            out.push(Solid { owner, form, lo, hi, draped: true, stand_cm, pass_cm, roof: None });
+            out.push(Solid::new(owner, form, lo, hi).draped().stand(stand_cm).pass(pass_cm));
         }
     };
     let mut s_base = 0.0;
     for seg in f.points.windows(2) {
         let (a, b) = (seg[0], seg[1]);
-        let len = (b.x - a.x).hypot(b.y - a.y);
+        let len = a.dist(b);
         if len < 1e-3 {
             continue;
         }
-        let at = |s: f32| along(a, sub(b, a), ((s - s_base) / len).clamp(0.0, 1.0));
+        let u = (b - a) / len;
+        let right = Vec2::new(u.y, -u.x);
+        let at = |s: f32| a.lerp(b, ((s - s_base) / len).clamp(0.0, 1.0));
         let chunks = (len / 25.0).ceil().max(1.0) as usize;
         for k in 0..chunks {
             let (sa, sb) = (s_base + len * k as f32 / chunks as f32, s_base + len * (k + 1) as f32 / chunks as f32);
             let mut cuts: Vec<_> = map.openings.iter().filter(|o| o.fence == fi as u32 && o.s1 > sa && o.s0 < sb).map(|o| (o.s0.max(sa), o.s1.min(sb), o)).collect();
             cuts.sort_by(|x, y| x.0.total_cmp(&y.0));
-            let mut panel = |s0: f32, s1: f32, y0: f32, y1: f32| {
+            let mut panel = |s0: f32, s1: f32, mut y0: f32, y1: f32| {
                 if s1 - s0 < 1e-3 || y1 - y0 < 1e-3 {
                     return;
                 }
-                let low = if y0 <= 0.0 { -0.3 } else { y0 };
-                let run = Form::wall(at(s0), at(s1), 0.0);
-                let side = |p: Vec2, z: f32| Vec2::new(p.x + (b.y - a.y) / len * z, p.y - (b.x - a.x) / len * z);
+                let mut lo = if y0 <= 0.0 { -0.3 } else { y0 };
                 let strip = |half: f32| Form::wall(at(s0), at(s1), half);
-                let mut y0 = y0;
-                let mut lo = low;
                 if let Some(base) = f.base {
-                    put(strip(0.12), low, y1.min(base.height_m), 24.0, 0.0);
+                    put(strip(0.12), lo, y1.min(base.height_m), 24.0, 0.0);
                     put(strip(0.145), base.height_m - 0.05, y1.min(base.height_m), 29.0, 0.0);
                     y0 = y0.max(base.height_m);
                     lo = y0;
@@ -907,25 +946,23 @@ fn fence(map: &MapData, fi: usize, out: &mut Vec<Solid>) {
                 }
                 let rails = |put: &mut dyn FnMut(Form, f32, f32, f32, f32), half: f32, z: f32| {
                     for (l, h) in f.horizontal_members() {
-                        put(Form::wall(side(at(s0), z), side(at(s1), z), half), l.max(y0), h.min(y1), 200.0 * half, 0.0);
+                        put(Form::wall(at(s0) + right * z, at(s1) + right * z, half), l.max(y0), h.min(y1), 200.0 * half, 0.0);
                     }
                 };
                 let pickets = |put: &mut dyn FnMut(Form, f32, f32, f32, f32), pitch: f32, half: Vec2| {
                     let n = ((s1 - s0) / pitch + if f.material == FenceMaterial::Wood { 0.5 } else { 0.0 }).floor().max(1.0) as i32;
-                    let Form::Rect { u, .. } = run else { return };
                     for j in 0..n {
-                        let c = at(s0 + (s1 - s0) * (j as f32 + 0.5) / n as f32);
-                        put(Form::Rect { c, u, half }, lo, y1, 0.0, 0.0);
+                        put(Form::Rect { c: at(s0 + (s1 - s0) * (j as f32 + 0.5) / n as f32), u, half }, lo, y1, 0.0, 0.0);
                     }
                 };
                 match form {
                     _ if hedge => {
                         let reach = |s: f32| if (s - s_base).abs() < 1e-3 || (s - s_base - len).abs() < 1e-3 { HEDGE_REACH } else { 0.0 };
-                        let (u, r0, r1) = (unit(sub(b, a)), reach(s0), reach(s1));
-                        let (p, q) = (along(at(s0), u, -r0), along(at(s1), u, r1));
-                        let (top, half) = (y1.max(y0 + 0.3), hedge_half(y1.max(y0 + 0.3)));
-                        put(Form::wall(p, q, half * 0.98), low, top - 0.06, 0.0, 0.0);
-                        put(Form::wall(p, q, half * 0.6), y0, top, 0.0, 0.0);
+                        let (p, q) = (at(s0) - u * reach(s0), at(s1) + u * reach(s1));
+                        let top = y1.max(y0 + 0.3);
+                        let half = hedge_half(top);
+                        put(Form::wall(p, q, half * 0.98), if y0 <= 0.0 { -0.3 } else { y0 }, top - 0.06, 0.0, 14.0);
+                        put(Form::wall(p, q, half * 0.6), y0, top, 0.0, 14.0);
                     }
                     BarrierForm::Rail | BarrierForm::Slat => rails(&mut put, 0.035, 0.0),
                     BarrierForm::ChainLink => put(strip(0.012), lo, y1, 0.0, f.upper_gap_cm()),
@@ -947,11 +984,8 @@ fn fence(map: &MapData, fi: usize, out: &mut Vec<Solid>) {
                     }
                 }
             };
-            let mut cursor = sa;
-            let mut solid_runs = Vec::new();
-            let mut cap_runs = Vec::new();
-            let mut cap_from = sa;
-            let mut leaves = Vec::new();
+            let (mut cursor, mut cap_from) = (sa, sa);
+            let (mut solid_runs, mut cap_runs, mut leaves) = (Vec::new(), Vec::new(), Vec::new());
             for &(c0, c1, o) in &cuts {
                 if c0 > cursor {
                     panel(cursor, c0, 0.0, body);
@@ -963,8 +997,7 @@ fn fence(map: &MapData, fi: usize, out: &mut Vec<Solid>) {
                     let (p, mut q) = (at(c0), at(c1));
                     let open = o.kind == OpeningKind::Gate && hi >= body - 0.05;
                     if open {
-                        let (d, (sn, cs)) = (sub(q, p), GATE_SWING.sin_cos());
-                        q = Vec2::new(p.x + d.x * cs - d.y * sn, p.y + d.x * sn + d.y * cs);
+                        q = p + (q - p).rot(GATE_SWING);
                     }
                     let foot = if open { 0.05 } else { hi };
                     leaves.push((p, q, foot, (f.height - 0.05).max(foot + 0.3)));
@@ -983,15 +1016,15 @@ fn fence(map: &MapData, fi: usize, out: &mut Vec<Solid>) {
                 solid_runs.push((cursor, sb));
             }
             cap_runs.push((cap_from, sb));
-            let low_picket = f.material == FenceMaterial::Wood && form == BarrierForm::Picket && f.height < 1.35;
             let wood = f.material == FenceMaterial::Wood;
+            let low_picket = wood && form == BarrierForm::Picket && f.height < 1.35;
             for (p, q, lo, hi) in leaves {
-                let (u, long) = (unit(sub(q, p)), (q.x - p.x).hypot(q.y - p.y) - 0.04);
-                let shift = if wood { Vec2::new(u.y * -0.03, u.x * 0.03) } else { Vec2::default() };
-                let on = |d: f32| along(p, u, 0.02 + d);
+                let (lu, long) = (unit(q - p), p.dist(q) - 0.04);
+                let shift = if wood { Vec2::new(lu.y * -0.03, lu.x * 0.03) } else { Vec2::ZERO };
+                let on = |d: f32| p + lu * (0.02 + d);
                 let rails = if wood { vec![(lo + 0.14, 0.045), (hi - 0.16, 0.045)] } else { vec![(lo + 0.05, 0.02), ((lo + hi) * 0.5, 0.02), (hi - 0.04, 0.02)] };
                 for (y, half) in rails {
-                    put(Form::wall(along(on(0.0), shift, 1.0), along(on(long), shift, 1.0), 0.0175), y - half, y + half, 0.0, 0.0);
+                    put(Form::wall(on(0.0) + shift, on(long) + shift, 0.0175), y - half, y + half, 0.0, 0.0);
                 }
                 if wood && !low_picket || chain {
                     put(Form::wall(on(0.0), on(long), 0.012), lo, hi, 0.0, 0.0);
@@ -999,7 +1032,7 @@ fn fence(map: &MapData, fi: usize, out: &mut Vec<Solid>) {
                 }
                 let n = if wood { (long / 0.12).round().max(2.0) } else { (long / 0.12).floor().max(1.0) };
                 for j in 0..n as i32 {
-                    put(Form::Rect { c: on(long * (j as f32 + 0.5) / n), u, half: Vec2::new(if wood { 0.0425 } else { 0.01 }, 0.01) }, lo, hi, 0.0, 0.0);
+                    put(Form::Rect { c: on(long * (j as f32 + 0.5) / n), u: lu, half: Vec2::new(if wood { 0.0425 } else { 0.01 }, 0.01) }, lo, hi, 0.0, 0.0);
                 }
             }
             if hedge {
@@ -1010,12 +1043,10 @@ fn fence(map: &MapData, fi: usize, out: &mut Vec<Solid>) {
                 put(Form::wall(at(s0), at(s1), wide), body, f.height, f.top_width_cm, 0.0);
             }
             let half = match f.material {
-                FenceMaterial::ChainLink => Vec2::new(0.03, 0.03),
-                FenceMaterial::Metal => Vec2::new(0.03, 0.03),
+                FenceMaterial::ChainLink | FenceMaterial::Metal => Vec2::new(0.03, 0.03),
                 FenceMaterial::Brick | FenceMaterial::Stone => Vec2::new(PIER * 0.5, PIER * 0.5),
                 _ => Vec2::new(0.05, 0.05),
             };
-            let u = unit(sub(b, a));
             let off = if masonry || chain || f.material == FenceMaterial::Metal { 0.0 } else { -0.03 };
             let top = if masonry { f.height + 0.06 } else { f.height + 0.02 };
             let spacing = f.post_spacing();
@@ -1024,7 +1055,7 @@ fn fence(map: &MapData, fi: usize, out: &mut Vec<Solid>) {
                 (0..=m).map(move |j| s0 + (s1 - s0) * j as f32 / m as f32)
             }).chain(cuts.iter().flat_map(|c| [c.0, c.1]));
             for s in posts {
-                put(Form::Rect { c: along(at(s), Vec2::new(u.y, -u.x), off), u, half }, -0.3, top, if masonry { PIER * 100.0 } else { 0.0 }, 0.0);
+                put(Form::Rect { c: at(s) + right * off, u, half }, -0.3, top, if masonry { PIER * 100.0 } else { 0.0 }, 0.0);
                 if masonry {
                     put(Form::Rect { c: at(s), u, half: Vec2::new(COPING * 0.5, COPING * 0.5) }, f.height + 0.055, f.height + 0.14, COPING * 100.0, 0.0);
                 }
@@ -1040,27 +1071,69 @@ fn bridges(map: &MapData, out: &mut Vec<Solid>) {
         let mut run = 0.0;
         for seg in w.points.windows(2) {
             let (a, b) = (seg[0], seg[1]);
-            let len = (b.x - a.x).hypot(b.y - a.y);
+            let len = a.dist(b);
             if len < 1e-3 {
                 continue;
             }
-            let u = unit(sub(b, a));
+            let u = (b - a) / len;
             let k = (len / 0.5).ceil().max(1.0) as usize;
             for i in 0..k {
                 let (s0, s1) = (len * i as f32 / k as f32, len * (i + 1) as f32 / k as f32);
                 let (h0, h1) = (map.bridge_height(w, run + s0), map.bridge_height(w, run + s1));
-                let mut g = Parts { owner: Owner::Bridge, c: along(a, u, (s0 + s1) * 0.5), u, base: 0.0, out: &mut *out };
+                let mut g = Parts { owner: Owner::Bridge, c: a + u * ((s0 + s1) * 0.5), u, base: 0.0, out: &mut *out };
                 g.ramp((0.0, 0.0), ((s1 - s0) * 0.5 + 0.01, half), h0.min(h1) - 0.2, (h0, h1));
                 for side in [-1.0f32, 1.0] {
-                    let edge = |s: f32| along(along(a, u, s), Vec2::new(-u.y, u.x), side * half);
-                    let mut put = |form: Form, lo: f32, hi: f32| out.push(Solid { owner: Owner::Bridge, form, lo, hi, draped: false, stand_cm: 7.0, pass_cm: 0.0, roof: None });
-                    put(Form::Rect { c: edge(s0), u, half: Vec2::new(0.03, 0.03) }, h0 - 0.1, h0 + 1.1);
+                    let edge = |s: f32| a + u * s + u.perp() * (side * half);
+                    out.push(Solid::new(Owner::Bridge, Form::Rect { c: edge(s0), u, half: Vec2::new(0.03, 0.03) }, h0 - 0.1, h0 + 1.1).stand(7.0));
                     for y in [0.55, 1.1] {
-                        put(Form::wall(edge(s0), edge(s1), 0.035), h0.min(h1) + y - 0.035, h0.max(h1) + y + 0.035);
+                        out.push(Solid::new(Owner::Bridge, Form::wall(edge(s0), edge(s1), 0.035), h0.min(h1) + y - 0.035, h0.max(h1) + y + 0.035).stand(7.0));
                     }
                 }
             }
             run += len;
+        }
+    }
+}
+
+fn step_handrails(map: &MapData, out: &mut Vec<Solid>) {
+    for w in map.paths.iter().filter(|w| w.steps && w.handrail && !w.is_bridge()) {
+        let half = w.width * 0.5;
+        for seg in w.points.windows(2) {
+            let (a, b) = (seg[0], seg[1]);
+            let len = a.dist(b);
+            if len < 0.2 { continue }
+            let n = ((b - a) / len).perp();
+            for side in [-1.0f32, 1.0] {
+                let (p, q) = (a + n * (side * half), b + n * (side * half));
+                let (za, zb) = (map.ground_height(p), map.ground_height(q));
+                out.push(Solid::new(Owner::Bridge, Form::wall(p, q, 0.03), za.min(zb) + 0.85, za.max(zb) + 0.95).stand(6.0));
+            }
+        }
+    }
+}
+
+fn crossing_islands(map: &MapData, out: &mut Vec<Solid>) {
+    for c in map.crossings.iter().filter(|c| c.island) {
+        let z = map.ground_height(c.at);
+        out.push(Solid::new(Owner::Bridge, Form::Rect { c: c.at, u: unit(c.along), half: Vec2::new(0.65, (c.width * 0.22).clamp(0.7, 1.4)) }, z - 0.1, z + 0.12).stand(NEVER));
+    }
+}
+
+fn wire_solids(map: &MapData, out: &mut Vec<Solid>) {
+    for (wi, w) in map.wires.iter().enumerate() {
+        let z0 = if w.height_m > 0.5 { w.height_m } else { 8.5 };
+        for seg in w.points.windows(2) {
+            let (a, b) = (seg[0], seg[1]);
+            let len = a.dist(b);
+            if len < 0.5 { continue }
+            let k = (len / 4.0).ceil().clamp(1.0, 8.0) as usize;
+            let (za, zb) = (map.ground_height(a) + z0, map.ground_height(b) + z0);
+            let sag = 0.25 + len * 0.006;
+            let pt = |t: f32| (a.lerp(b, t), za * (1.0 - t) + zb * t - 4.0 * t * (1.0 - t) * sag);
+            for i in 0..k {
+                let ((p0, h0), (p1, h1)) = (pt(i as f32 / k as f32), pt((i + 1) as f32 / k as f32));
+                out.push(Solid::new(Owner::Wire(wi as u32), Form::wall(p0, p1, 0.02), h0.min(h1) - 0.02, h0.max(h1) + 0.02).stand(4.0));
+            }
         }
     }
 }
@@ -1081,13 +1154,15 @@ impl MapData {
         for (i, d) in self.drainpipes.iter().enumerate() {
             let b = &self.buildings[d.building as usize];
             let (q, _) = super::nearest_on_boundary(&b.footprint, d.pos);
-            let inside = point_in_polygon(d.pos, &b.footprint);
-            let n = unit(if inside { sub(q, d.pos) } else { sub(d.pos, q) });
+            let n = unit(if point_in_polygon(d.pos, &b.footprint) { q - d.pos } else { d.pos - q });
             let r = d.diameter_cm / 200.0;
-            let mut g = Parts { owner: Owner::Pipe(i as u32), c: along(d.pos, n, r + 0.02), u: n, base: b.base_m, out: &mut out };
+            let mut g = Parts { owner: Owner::Pipe(i as u32), c: d.pos + n * (r + 0.02), u: n, base: b.base_m, out: &mut out };
             g.disc((0.0, 0.0), r + 0.02, -0.5, d.top_m);
         }
         bridges(self, &mut out);
+        step_handrails(self, &mut out);
+        crossing_islands(self, &mut out);
+        wire_solids(self, &mut out);
         out
     }
 }

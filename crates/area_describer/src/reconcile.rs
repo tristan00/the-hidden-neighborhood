@@ -126,18 +126,7 @@ pub fn ground(layers: &mut [Found], mapped: Vec<Ground>, seen: Vec<Ground>, size
 }
 
 pub fn overlap(a: &[Vec2], b: &[Vec2]) -> f32 {
-    let (lo, hi) = bbox(a);
-    let (mut inside, mut shared) = (0, 0);
-    for y in 0..9 {
-        for x in 0..9 {
-            let p = Vec2::new(lo.x + (hi.x - lo.x) * (x as f32 + 0.5) / 9.0, lo.y + (hi.y - lo.y) * (y as f32 + 0.5) / 9.0);
-            if point_in_polygon(p, a) {
-                inside += 1;
-                shared += point_in_polygon(p, b) as usize;
-            }
-        }
-    }
-    if inside == 0 { 0.0 } else { shared as f32 / inside as f32 }
+    area::geom::overlap_ratio(a, b, 9)
 }
 
 fn fill_tree(t: &mut Tree, o: &Tree) {

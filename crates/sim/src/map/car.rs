@@ -1,19 +1,32 @@
-use std::sync::OnceLock;
+use std::collections::BTreeMap;
+use std::sync::{LazyLock, OnceLock};
+
+use serde::{Deserialize, Deserializer};
 
 use super::solids::{Owner, Parts, Solid};
 use super::{country, land, Land, MapData, Vec2};
 
 type Line = &'static [(f32, f32)];
 
-#[derive(Clone, Copy)]
+fn de_line<'de, D: Deserializer<'de>>(d: D) -> Result<Line, D::Error> {
+    Ok(Box::leak(Vec::<(f32, f32)>::deserialize(d)?.into_boxed_slice()))
+}
+
+#[derive(Clone, Copy, Deserialize)]
 pub struct CarForm {
+    #[serde(skip)]
     pub name: &'static str,
     pub len: f32,
     pub wide: f32,
+    #[serde(deserialize_with = "de_line")]
     pub bonnet: Line,
+    #[serde(deserialize_with = "de_line")]
     pub roof: Line,
+    #[serde(deserialize_with = "de_line")]
     pub nose: Line,
+    #[serde(deserialize_with = "de_line")]
     pub tail: Line,
+    #[serde(deserialize_with = "de_line")]
     pub side: Line,
     pub shoulder: (f32, f32),
     pub belt: (f32, f32),
@@ -40,408 +53,58 @@ pub struct CarForm {
     pub windows: ((f32, f32), (f32, f32)),
 }
 
-const SIDE: Line = &[(-0.75, 0.2), (-0.66, 0.1), (-0.58, 0.055), (-0.42, 0.02), (-0.25, 0.004), (-0.1, 0.012), (-0.02, 0.003), (0.0, 0.0), (0.012, 0.012), (0.06, 0.03), (0.14, 0.055), (0.3, 0.13)];
-const SLAB: Line = &[(-0.95, 0.2), (-0.86, 0.1), (-0.78, 0.05), (-0.6, 0.015), (-0.35, 0.0), (-0.06, 0.0), (0.0, 0.0), (0.02, 0.012), (0.1, 0.026), (0.3, 0.06)];
+#[derive(Deserialize)]
+struct CarsFile {
+    cars: Vec<CarEntry>,
+    markets: BTreeMap<String, Vec<(String, u32)>>,
+}
 
-const HATCH: CarForm = CarForm {
-    name: "hatch",
-    len: 4.28,
-    wide: 1.79,
-    rails: false,
-    head: 1.93,
-    windows: ((1.3, 0.0), (3.4, -0.28)),
-    bonnet: &[(0.0, 0.71), (0.06, 0.765), (0.25, 0.842), (0.6, 0.905), (1.0, 0.952), (1.25, 0.975), (1.6, 0.99), (3.0, 1.01), (4.28, 1.0)],
-    roof: &[(0.9, 0.79), (1.18, 0.965), (1.55, 1.195), (1.9, 1.385), (2.05, 1.435), (2.3, 1.465), (2.7, 1.47), (3.2, 1.448), (3.6, 1.395), (3.88, 1.345), (4.3, 1.25)],
-    nose: &[(0.16, 0.16), (0.22, 0.07), (0.3, 0.025), (0.42, 0.0), (0.55, 0.0), (0.66, 0.02), (0.74, 0.05), (0.8, 0.1)],
-    tail: &[(0.18, 0.14), (0.26, 0.06), (0.36, 0.015), (0.5, 0.0), (0.66, 0.0), (0.76, 0.025), (0.92, 0.05), (1.0, 0.095), (1.2, 0.25), (1.34, 0.365), (1.45, 0.46)],
-    side: SIDE,
-    shoulder: (0.79, 0.9),
-    belt: (0.9, 1.0),
-    plan: [(0.13, 1.0), (0.06, 0.8)],
-    bow: (0.1, 0.07),
-    corner: (0.16, 0.14),
-    edge: 0.07,
-    lean: (0.06, 0.34, 0.25),
-    boat: (0.03, 0.07),
-    wrap: (0.18, 0.1),
-    crown: (0.06, 0.045),
-    rail: 0.16,
-    axles: (0.86, 3.495),
-    r: 0.316,
-    gap: 0.036,
-    flare: 0.012,
-    scoop: 0.022,
-    floor: 0.16,
-    hood: (1.215, 0.735),
-    dome: 0.016,
-    bed: None,
-};
+#[derive(Deserialize)]
+struct CarEntry {
+    id: String,
+    hull: CarForm,
+}
 
-const SUPERMINI: CarForm = CarForm {
-    name: "supermini",
-    len: 4.06,
-    wide: 1.75,
-    head: 1.78,
-    windows: ((1.16, 0.0), (3.2, -0.35)),
-    bonnet: &[(0.0, 0.7), (0.06, 0.765), (0.25, 0.85), (0.6, 0.915), (0.95, 0.955), (1.15, 0.975), (1.6, 0.99), (4.06, 1.0)],
-    roof: &[(0.78, 0.78), (1.05, 0.96), (1.42, 1.18), (1.76, 1.37), (1.9, 1.42), (2.2, 1.448), (2.55, 1.45), (3.1, 1.42), (3.45, 1.372), (3.72, 1.322), (4.1, 1.23)],
-    tail: &[(0.18, 0.12), (0.26, 0.05), (0.36, 0.012), (0.5, 0.0), (0.7, 0.0), (0.8, 0.025), (0.95, 0.06), (1.05, 0.12), (1.22, 0.25), (1.34, 0.345), (1.45, 0.43)],
-    shoulder: (0.78, 0.93),
-    belt: (0.9, 1.02),
-    axles: (0.8, 3.36),
-    r: 0.306,
-    hood: (1.085, 0.74),
-    dome: 0.02,
-    ..HATCH
-};
+struct CarDb {
+    forms: Vec<CarForm>,
+    markets: [Vec<(usize, u32)>; 5],
+}
 
-const CITY: CarForm = CarForm {
-    name: "city",
-    len: 3.6,
-    wide: 1.645,
-    head: 1.48,
-    windows: ((0.92, 0.0), (3.2, -0.3)),
-    bonnet: &[(0.0, 0.73), (0.05, 0.8), (0.2, 0.885), (0.5, 0.955), (0.8, 1.0), (1.0, 1.015), (3.6, 1.03)],
-    roof: &[(0.52, 0.8), (0.8, 0.99), (1.15, 1.22), (1.46, 1.405), (1.6, 1.455), (1.9, 1.485), (2.5, 1.49), (2.95, 1.47), (3.3, 1.43), (3.65, 1.37)],
-    nose: &[(0.16, 0.12), (0.22, 0.05), (0.3, 0.015), (0.45, 0.0), (0.6, 0.0), (0.7, 0.015), (0.78, 0.05), (0.85, 0.1)],
-    tail: &[(0.18, 0.08), (0.26, 0.03), (0.4, 0.0), (0.7, 0.0), (0.9, 0.015), (1.05, 0.04), (1.25, 0.1), (1.38, 0.16), (1.47, 0.21)],
-    shoulder: (0.8, 0.92),
-    belt: (0.93, 1.02),
-    plan: [(0.12, 0.8), (0.07, 0.7)],
-    corner: (0.18, 0.16),
-    axles: (0.585, 3.005),
-    r: 0.288,
-    flare: 0.016,
-    hood: (0.845, 0.76),
-    ..HATCH
-};
+fn load_db() -> CarDb {
+    let raw: CarsFile = serde_json::from_str(include_str!("../../../../assets/data/cars.json")).expect("valid assets/data/cars.json");
+    let forms: Vec<CarForm> = raw
+        .cars
+        .into_iter()
+        .map(|mut e| {
+            e.hull.name = Box::leak(e.id.into_boxed_str());
+            e.hull
+        })
+        .collect();
+    let markets = ["US", "GB", "NL", "FR", "DE"].map(|c| {
+        raw.markets[c].iter().filter_map(|(id, w)| Some((forms.iter().position(|f| f.name == id)?, *w))).collect()
+    });
+    CarDb { forms, markets }
+}
 
-const OLDHATCH: CarForm = CarForm {
-    name: "oldhatch",
-    len: 4.02,
-    wide: 1.695,
-    head: 1.75,
-    windows: ((1.22, 0.0), (3.2, -0.25)),
-    bonnet: &[(0.0, 0.73), (0.06, 0.785), (0.3, 0.845), (0.8, 0.905), (1.1, 0.94), (1.5, 0.955), (4.02, 0.97)],
-    roof: &[(0.85, 0.77), (1.12, 0.93), (1.45, 1.15), (1.74, 1.325), (1.87, 1.375), (2.2, 1.413), (2.7, 1.418), (3.2, 1.395), (3.55, 1.355), (3.8, 1.315), (4.1, 1.25)],
-    nose: &[(0.18, 0.09), (0.26, 0.03), (0.34, 0.0), (0.54, 0.0), (0.57, 0.02), (0.6, 0.035), (0.72, 0.045), (0.84, 0.075)],
-    tail: &[(0.2, 0.07), (0.3, 0.015), (0.4, 0.0), (0.55, 0.0), (0.6, 0.035), (0.85, 0.045), (0.95, 0.07), (1.15, 0.18), (1.3, 0.27), (1.4, 0.33)],
-    side: &[(-0.7, 0.14), (-0.62, 0.06), (-0.5, 0.025), (-0.32, 0.008), (-0.15, 0.0), (-0.01, 0.0), (0.0, 0.0), (0.01, 0.01), (0.06, 0.03), (0.2, 0.07)],
-    shoulder: (0.77, 0.83),
-    belt: (0.88, 0.95),
-    plan: [(0.08, 0.8), (0.05, 0.7)],
-    bow: (0.05, 0.04),
-    corner: (0.11, 0.1),
-    edge: 0.05,
-    lean: (0.05, 0.32, 0.12),
-    wrap: (0.12, 0.06),
-    rail: 0.12,
-    axles: (0.83, 3.305),
-    r: 0.292,
-    gap: 0.045,
-    flare: 0.006,
-    scoop: 0.008,
-    hood: (1.165, 0.745),
-    dome: 0.0,
-    ..HATCH
-};
+static DB: LazyLock<CarDb> = LazyLock::new(load_db);
 
-const COMPACT: CarForm = CarForm {
-    name: "compact",
-    len: 4.71,
-    wide: 1.83,
-    head: 2.16,
-    windows: ((1.56, 0.0), (4.12, -0.85)),
-    bonnet: &[(0.0, 0.69), (0.06, 0.755), (0.3, 0.84), (0.7, 0.905), (1.2, 0.96), (1.5, 0.985), (1.9, 1.0), (3.3, 1.02), (3.8, 1.055), (4.25, 1.07), (4.6, 1.065), (4.71, 1.05)],
-    roof: &[(1.1, 0.78), (1.43, 0.98), (1.8, 1.185), (2.12, 1.34), (2.28, 1.39), (2.6, 1.432), (2.95, 1.437), (3.35, 1.41), (3.7, 1.345), (4.0, 1.235), (4.3, 1.09), (4.6, 0.93)],
-    nose: &[(0.15, 0.15), (0.2, 0.07), (0.28, 0.02), (0.4, 0.0), (0.56, 0.0), (0.66, 0.025), (0.72, 0.06), (0.8, 0.14)],
-    tail: &[(0.18, 0.18), (0.26, 0.08), (0.36, 0.02), (0.5, 0.0), (0.68, 0.0), (0.8, 0.03), (0.94, 0.045), (1.03, 0.035), (1.1, 0.04)],
-    shoulder: (0.79, 0.94),
-    belt: (0.9, 1.01),
-    plan: [(0.15, 1.15), (0.1, 1.1)],
-    bow: (0.12, 0.1),
-    corner: (0.14, 0.14),
-    lean: (0.06, 0.38, 0.25),
-    boat: (0.04, 0.12),
-    wrap: (0.2, 0.16),
-    axles: (0.79, 3.64),
-    r: 0.328,
-    gap: 0.03,
-    floor: 0.15,
-    hood: (1.455, 0.715),
-    dome: 0.018,
-    ..HATCH
-};
+pub static CAR_FORMS: LazyLock<&'static [CarForm]> = LazyLock::new(|| DB.forms.as_slice());
 
-const SALOON: CarForm = CarForm {
-    name: "saloon",
-    len: 4.88,
-    wide: 1.84,
-    head: 2.36,
-    windows: ((1.64, 0.0), (4.3, -0.9)),
-    bonnet: &[(0.0, 0.67), (0.06, 0.735), (0.3, 0.825), (0.8, 0.905), (1.3, 0.955), (1.55, 0.975), (2.0, 0.99), (3.6, 1.02), (4.1, 1.06), (4.5, 1.075), (4.78, 1.065), (4.88, 1.045)],
-    roof: &[(1.2, 0.77), (1.52, 0.965), (1.95, 1.19), (2.3, 1.345), (2.48, 1.395), (2.8, 1.438), (3.15, 1.442), (3.55, 1.41), (3.95, 1.325), (4.3, 1.2), (4.6, 1.07), (4.85, 0.95)],
-    tail: &[(0.18, 0.16), (0.26, 0.07), (0.36, 0.015), (0.5, 0.0), (0.7, 0.0), (0.82, 0.04), (0.95, 0.06), (1.04, 0.045), (1.1, 0.05)],
-    shoulder: (0.78, 0.95),
-    belt: (0.9, 1.02),
-    axles: (0.97, 3.795),
-    r: 0.335,
-    hood: (1.565, 0.7),
-    dome: 0.02,
-    ..COMPACT
-};
-
-const ESTATE: CarForm = CarForm {
-    name: "estate",
-    len: 4.69,
-    wide: 1.82,
-    rails: true,
-    head: 2.0,
-    windows: ((1.38, 0.0), (4.22, -0.35)),
-    bonnet: &[(0.0, 0.7), (0.06, 0.765), (0.25, 0.845), (0.6, 0.905), (1.0, 0.95), (1.3, 0.975), (1.7, 0.99), (4.69, 1.02)],
-    roof: &[(0.96, 0.77), (1.26, 0.96), (1.62, 1.18), (1.98, 1.375), (2.12, 1.425), (2.4, 1.46), (2.8, 1.475), (3.6, 1.465), (4.1, 1.435), (4.45, 1.4), (4.7, 1.36)],
-    tail: &[(0.18, 0.15), (0.26, 0.07), (0.36, 0.015), (0.5, 0.0), (0.66, 0.0), (0.78, 0.025), (0.95, 0.045), (1.04, 0.075), (1.22, 0.17), (1.36, 0.26), (1.46, 0.33)],
-    axles: (0.9, 3.59),
-    r: 0.322,
-    hood: (1.305, 0.73),
-    ..HATCH
-};
-
-const CROSSOVER: CarForm = CarForm {
-    name: "crossover",
-    len: 4.45,
-    wide: 1.84,
-    rails: true,
-    head: 1.86,
-    windows: ((1.3, 0.0), (3.85, -0.45)),
-    bonnet: &[(0.0, 0.83), (0.06, 0.9), (0.25, 0.98), (0.6, 1.04), (1.0, 1.08), (1.2, 1.095), (1.6, 1.11), (4.45, 1.14)],
-    roof: &[(0.85, 0.9), (1.15, 1.085), (1.5, 1.315), (1.84, 1.51), (1.98, 1.56), (2.3, 1.605), (2.75, 1.618), (3.3, 1.6), (3.8, 1.555), (4.1, 1.51), (4.45, 1.45)],
-    nose: &[(0.2, 0.16), (0.28, 0.07), (0.38, 0.02), (0.5, 0.0), (0.7, 0.0), (0.82, 0.025), (0.9, 0.07), (0.98, 0.14)],
-    tail: &[(0.22, 0.14), (0.3, 0.06), (0.42, 0.01), (0.6, 0.0), (0.8, 0.0), (0.95, 0.025), (1.08, 0.06), (1.2, 0.12), (1.4, 0.23), (1.52, 0.31), (1.6, 0.36)],
-    shoulder: (0.9, 1.04),
-    belt: (1.04, 1.14),
-    lean: (0.06, 0.32, 0.2),
-    axles: (0.9, 3.57),
-    r: 0.345,
-    gap: 0.045,
-    flare: 0.018,
-    scoop: 0.026,
-    floor: 0.2,
-    hood: (1.185, 0.865),
-    dome: 0.026,
-    ..HATCH
-};
-
-const SUV: CarForm = CarForm {
-    name: "suv",
-    len: 5.05,
-    wide: 2.0,
-    head: 1.97,
-    windows: ((1.5, 0.0), (4.62, -0.2)),
-    bonnet: &[(0.0, 0.97), (0.05, 1.04), (0.25, 1.095), (0.7, 1.135), (1.2, 1.165), (1.4, 1.175), (1.8, 1.18), (5.05, 1.2)],
-    roof: &[(1.05, 0.98), (1.36, 1.17), (1.66, 1.41), (1.95, 1.62), (2.08, 1.675), (2.4, 1.73), (2.9, 1.755), (3.8, 1.75), (4.5, 1.715), (4.85, 1.68), (5.1, 1.64)],
-    nose: &[(0.24, 0.12), (0.32, 0.05), (0.42, 0.01), (0.55, 0.0), (0.85, 0.0), (0.95, 0.02), (1.03, 0.06), (1.1, 0.12)],
-    tail: &[(0.26, 0.11), (0.36, 0.03), (0.5, 0.0), (0.9, 0.0), (1.1, 0.02), (1.25, 0.05), (1.5, 0.13), (1.68, 0.2), (1.76, 0.24)],
-    side: SLAB,
-    shoulder: (1.02, 1.09),
-    belt: (1.14, 1.19),
-    plan: [(0.1, 1.0), (0.05, 0.8)],
-    bow: (0.09, 0.05),
-    corner: (0.14, 0.12),
-    edge: 0.06,
-    lean: (0.07, 0.24, 0.16),
-    crown: (0.05, 0.04),
-    rail: 0.14,
-    axles: (0.93, 3.96),
-    r: 0.395,
-    gap: 0.05,
-    flare: 0.02,
-    floor: 0.27,
-    hood: (1.385, 0.985),
-    ..CROSSOVER
-};
-
-const PICKUP: CarForm = CarForm {
-    name: "pickup",
-    len: 5.36,
-    wide: 1.94,
-    rails: false,
-    head: 2.0,
-    windows: ((1.55, 0.0), (3.36, -0.05)),
-    bonnet: &[(0.0, 1.0), (0.05, 1.07), (0.25, 1.12), (0.8, 1.155), (1.3, 1.18), (1.5, 1.19), (3.5, 1.2), (5.36, 1.21)],
-    roof: &[(1.08, 0.98), (1.4, 1.18), (1.72, 1.44), (1.98, 1.635), (2.12, 1.7), (2.4, 1.76), (2.8, 1.775), (3.2, 1.765), (3.38, 1.73), (3.47, 1.6), (3.56, 1.27), (3.62, 1.0)],
-    nose: &[(0.3, 0.14), (0.36, 0.06), (0.43, 0.0), (0.6, 0.0), (0.64, 0.04), (0.8, 0.045), (0.95, 0.06), (1.05, 0.09), (1.12, 0.14)],
-    tail: &[(0.4, 0.06), (0.46, 0.0), (0.64, 0.0), (0.67, 0.055), (0.9, 0.06), (1.15, 0.06), (1.22, 0.07)],
-    shoulder: (1.04, 1.1),
-    belt: (1.15, 1.2),
-    plan: [(0.09, 0.9), (0.02, 0.6)],
-    bow: (0.07, 0.02),
-    corner: (0.1, 0.06),
-    edge: 0.06,
-    lean: (0.08, 0.24, 0.16),
-    boat: (0.03, 0.02),
-    crown: (0.04, 0.04),
-    axles: (0.93, 4.18),
-    r: 0.4,
-    gap: 0.075,
-    flare: 0.026,
-    floor: 0.32,
-    hood: (1.435, 1.02),
-    bed: Some((3.68, 5.27, 0.075)),
-    ..SUV
-};
-
-const VAN: CarForm = CarForm {
-    name: "van",
-    len: 4.97,
-    wide: 1.99,
-    rails: false,
-    head: 1.46,
-    windows: ((0.98, 0.0), (1.98, 0.0)),
-    bonnet: &[(0.0, 0.86), (0.06, 0.94), (0.25, 1.04), (0.5, 1.11), (0.75, 1.16), (1.0, 1.185), (1.4, 1.19), (4.97, 1.2)],
-    roof: &[(0.5, 0.96), (0.8, 1.17), (1.15, 1.49), (1.43, 1.735), (1.56, 1.82), (1.85, 1.905), (2.2, 1.945), (3.0, 1.97), (4.3, 1.965), (4.95, 1.94)],
-    nose: &[(0.2, 0.14), (0.28, 0.05), (0.36, 0.01), (0.5, 0.0), (0.66, 0.005), (0.8, 0.03), (0.92, 0.07), (1.0, 0.12)],
-    tail: &[(0.25, 0.06), (0.36, 0.0), (0.55, 0.0), (0.6, 0.03), (0.9, 0.035), (1.2, 0.045), (1.6, 0.075), (1.95, 0.11)],
-    side: &[(-1.0, 0.16), (-0.9, 0.07), (-0.8, 0.035), (-0.6, 0.012), (-0.3, 0.0), (-0.05, 0.0), (0.0, 0.0), (0.02, 0.012), (0.1, 0.022), (0.3, 0.045)],
-    shoulder: (1.04, 1.1),
-    belt: (1.1, 1.14),
-    plan: [(0.13, 1.0), (0.03, 0.6)],
-    bow: (0.14, 0.02),
-    corner: (0.16, 0.06),
-    lean: (0.045, 0.14, 0.07),
-    boat: (0.02, 0.01),
-    wrap: (0.22, 0.03),
-    crown: (0.07, 0.035),
-    rail: 0.16,
-    axles: (0.93, 3.86),
-    r: 0.335,
-    gap: 0.05,
-    flare: 0.014,
-    scoop: 0.01,
-    floor: 0.2,
-    hood: (0.825, 0.9),
-    dome: 0.012,
-    ..SUV
-};
-
-const SMALLVAN: CarForm = CarForm {
-    name: "smallvan",
-    len: 4.4,
-    wide: 1.85,
-    head: 1.62,
-    windows: ((1.1, 0.0), (4.1, -0.05)),
-    bonnet: &[(0.0, 0.83), (0.06, 0.91), (0.25, 1.0), (0.55, 1.06), (0.85, 1.105), (1.05, 1.12), (4.4, 1.14)],
-    roof: &[(0.64, 0.92), (0.94, 1.11), (1.3, 1.41), (1.58, 1.63), (1.72, 1.7), (2.0, 1.76), (2.4, 1.79), (3.2, 1.8), (4.0, 1.79), (4.4, 1.765)],
-    tail: &[(0.22, 0.08), (0.34, 0.01), (0.5, 0.0), (0.7, 0.0), (0.75, 0.025), (1.0, 0.03), (1.15, 0.04), (1.5, 0.08), (1.78, 0.13)],
-    shoulder: (0.98, 1.06),
-    belt: (1.07, 1.12),
-    axles: (0.87, 3.655),
-    r: 0.322,
-    lean: (0.05, 0.17, 0.1),
-    hood: (0.975, 0.87),
-    ..VAN
-};
-
-const MPV: CarForm = CarForm {
-    name: "mpv",
-    len: 4.53,
-    wide: 1.83,
-    rails: true,
-    head: 1.66,
-    windows: ((0.98, 0.0), (4.12, -0.35)),
-    bonnet: &[(0.0, 0.74), (0.06, 0.82), (0.25, 0.925), (0.55, 1.005), (0.9, 1.06), (1.1, 1.08), (1.5, 1.09), (4.53, 1.1)],
-    roof: &[(0.5, 0.84), (0.85, 1.06), (1.25, 1.3), (1.62, 1.49), (1.8, 1.555), (2.15, 1.62), (2.6, 1.648), (3.2, 1.64), (3.8, 1.6), (4.2, 1.555), (4.55, 1.5)],
-    tail: &[(0.2, 0.12), (0.28, 0.05), (0.4, 0.01), (0.6, 0.0), (0.8, 0.0), (0.95, 0.025), (1.08, 0.05), (1.2, 0.09), (1.4, 0.18), (1.55, 0.26), (1.63, 0.31)],
-    shoulder: (0.86, 0.98),
-    belt: (0.99, 1.08),
-    lean: (0.06, 0.27, 0.18),
-    axles: (0.9, 3.69),
-    r: 0.322,
-    floor: 0.17,
-    hood: (0.865, 0.79),
-    ..HATCH
-};
-
-const MINIVAN: CarForm = CarForm {
-    name: "minivan",
-    len: 5.16,
-    wide: 1.99,
-    head: 2.03,
-    windows: ((1.36, 0.0), (4.78, -0.3)),
-    bonnet: &[(0.0, 0.8), (0.06, 0.87), (0.25, 0.96), (0.6, 1.03), (1.0, 1.08), (1.3, 1.105), (1.7, 1.12), (5.16, 1.14)],
-    roof: &[(0.85, 0.9), (1.2, 1.09), (1.62, 1.34), (2.0, 1.545), (2.18, 1.61), (2.55, 1.675), (3.1, 1.71), (4.0, 1.71), (4.6, 1.685), (4.95, 1.655), (5.2, 1.62)],
-    tail: &[(0.2, 0.12), (0.28, 0.05), (0.4, 0.01), (0.6, 0.0), (0.85, 0.0), (1.0, 0.025), (1.15, 0.05), (1.4, 0.14), (1.58, 0.22), (1.7, 0.28)],
-    shoulder: (0.92, 1.03),
-    belt: (1.03, 1.12),
-    lean: (0.07, 0.25, 0.16),
-    axles: (1.0, 4.0),
-    r: 0.348,
-    hood: (1.235, 0.83),
-    ..MPV
-};
-
-const COUPE: CarForm = CarForm {
-    name: "coupe",
-    len: 4.6,
-    wide: 1.88,
-    head: 2.27,
-    windows: ((1.74, 0.0), (3.72, -1.2)),
-    bonnet: &[(0.0, 0.64), (0.06, 0.71), (0.3, 0.8), (0.8, 0.88), (1.4, 0.93), (1.65, 0.945), (2.0, 0.95), (3.4, 0.97), (3.9, 1.0), (4.3, 1.015), (4.5, 1.0), (4.6, 0.975)],
-    roof: &[(1.3, 0.76), (1.62, 0.935), (1.98, 1.11), (2.3, 1.25), (2.48, 1.3), (2.75, 1.338), (3.0, 1.34), (3.35, 1.295), (3.75, 1.19), (4.1, 1.075), (4.4, 0.96)],
-    nose: &[(0.14, 0.16), (0.2, 0.06), (0.27, 0.01), (0.38, 0.0), (0.5, 0.01), (0.6, 0.04), (0.67, 0.09), (0.74, 0.18)],
-    tail: &[(0.18, 0.2), (0.26, 0.09), (0.36, 0.02), (0.5, 0.0), (0.7, 0.01), (0.82, 0.05), (0.92, 0.06), (0.99, 0.04), (1.05, 0.04)],
-    shoulder: (0.74, 0.88),
-    belt: (0.86, 0.95),
-    plan: [(0.17, 1.2), (0.11, 1.0)],
-    bow: (0.13, 0.1),
-    lean: (0.09, 0.42, 0.3),
-    boat: (0.04, 0.16),
-    crown: (0.06, 0.05),
-    axles: (0.88, 3.5),
-    r: 0.336,
-    gap: 0.026,
-    flare: 0.028,
-    scoop: 0.026,
-    floor: 0.13,
-    hood: (1.665, 0.665),
-    dome: 0.03,
-    ..COMPACT
-};
-
-const ELECTRIC: CarForm = CarForm {
-    name: "electric",
-    len: 4.5,
-    wide: 1.85,
-    head: 1.82,
-    windows: ((1.12, 0.0), (3.85, -0.6)),
-    bonnet: &[(0.0, 0.74), (0.06, 0.815), (0.25, 0.91), (0.55, 0.98), (0.9, 1.03), (1.1, 1.05), (1.5, 1.06), (4.5, 1.08)],
-    roof: &[(0.6, 0.82), (0.95, 1.03), (1.4, 1.28), (1.78, 1.455), (1.96, 1.51), (2.35, 1.56), (2.75, 1.565), (3.3, 1.53), (3.8, 1.46), (4.12, 1.4), (4.5, 1.31)],
-    tail: &[(0.2, 0.13), (0.28, 0.05), (0.4, 0.01), (0.56, 0.0), (0.74, 0.0), (0.88, 0.02), (1.0, 0.04), (1.1, 0.09), (1.3, 0.24), (1.42, 0.35), (1.52, 0.44)],
-    shoulder: (0.84, 0.99),
-    belt: (0.98, 1.08),
-    axles: (0.84, 3.62),
-    r: 0.352,
-    gap: 0.034,
-    flare: 0.016,
-    scoop: 0.03,
-    floor: 0.17,
-    hood: (0.995, 0.79),
-    dome: 0.01,
-    ..HATCH
-};
-
-pub static CAR_FORMS: [CarForm; 16] = [CITY, SUPERMINI, OLDHATCH, HATCH, COMPACT, SALOON, ESTATE, CROSSOVER, SUV, PICKUP, VAN, SMALLVAN, MPV, MINIVAN, COUPE, ELECTRIC];
+pub fn car_forms() -> &'static [CarForm] {
+    &DB.forms
+}
 
 const FLEET: u32 = 40;
 
-fn market(l: Land) -> &'static [(&'static str, u32)] {
-    match l {
-        Land::Us => &[("saloon", 24), ("pickup", 26), ("suv", 22), ("crossover", 20), ("compact", 6), ("minivan", 7), ("coupe", 6), ("hatch", 6), ("van", 4), ("electric", 5), ("oldhatch", 3)],
-        Land::Gb => &[("supermini", 24), ("hatch", 20), ("crossover", 16), ("city", 12), ("estate", 8), ("compact", 8), ("smallvan", 5), ("van", 6), ("mpv", 5), ("coupe", 2), ("electric", 4), ("oldhatch", 5), ("suv", 3)],
-        Land::Nl => &[("supermini", 20), ("hatch", 17), ("city", 18), ("crossover", 14), ("estate", 12), ("mpv", 5), ("smallvan", 4), ("van", 5), ("electric", 10), ("compact", 4), ("oldhatch", 4)],
-        Land::Fr => &[("supermini", 28), ("hatch", 16), ("crossover", 14), ("city", 10), ("mpv", 8), ("smallvan", 9), ("van", 5), ("estate", 5), ("oldhatch", 6), ("electric", 5)],
-        Land::De => &[("hatch", 20), ("estate", 17), ("supermini", 14), ("crossover", 14), ("compact", 10), ("mpv", 7), ("van", 6), ("city", 7), ("smallvan", 4), ("suv", 4), ("coupe", 2), ("electric", 5), ("oldhatch", 5)],
-    }
+fn market(l: Land) -> &'static [(usize, u32)] {
+    let i = match l {
+        Land::Us => 0,
+        Land::Gb => 1,
+        Land::Nl => 2,
+        Land::Fr => 3,
+        Land::De => 4,
+    };
+    &DB.markets[i]
 }
 
 pub fn car_stir(seed: u32, n: u32) -> u32 {
@@ -563,32 +226,46 @@ impl CarForm {
 fn fleet(country: &str) -> Vec<(usize, u32)> {
     let shares = market(land(country));
     let total: u32 = shares.iter().map(|s| s.1).sum();
-    (0..FLEET).filter_map(|n| {
-        let mut pick = (2 * n + 1) * total / (2 * FLEET);
-        let name = shares.iter().find(|s| { let hit = pick < s.1; pick = pick.wrapping_sub(s.1); hit })?.0;
-        Some((CAR_FORMS.iter().position(|f| f.name == name)?, car_stir(n, 21)))
-    }).collect()
+    (0..FLEET)
+        .filter_map(|n| {
+            let mut pick = (2 * n + 1) * total / (2 * FLEET);
+            let idx = shares.iter().find(|s| {
+                let hit = pick < s.1;
+                pick = pick.wrapping_sub(s.1);
+                hit
+            })?.0;
+            Some((idx, car_stir(n, 21)))
+        })
+        .collect()
 }
 
 pub fn car_sized(country: &str, room: f32, seed: u32) -> (f32, f32) {
-    let held: Vec<&CarForm> = fleet(country).into_iter().map(|k| &CAR_FORMS[k.0]).filter(|f| f.len <= room).collect();
+    let forms = car_forms();
+    let held: Vec<&CarForm> = fleet(country).into_iter().map(|k| &forms[k.0]).filter(|f| f.len <= room).collect();
     let f = held[car_stir(seed, 31) as usize % held.len()];
     (f.len, f.wide)
 }
 
 pub fn car_pick(country: &str, len: f32, wide: f32, seed: u32) -> (usize, u32) {
+    let forms = car_forms();
     let pool = fleet(country);
-    if let Some(i) = CAR_FORMS.iter().position(|f| (f.len - len).abs() < 0.004 && (f.wide - wide).abs() < 0.004) {
+    if let Some(i) = forms.iter().position(|f| (f.len - len).abs() < 0.004 && (f.wide - wide).abs() < 0.004) {
         let looks: Vec<u32> = pool.iter().filter(|k| k.0 == i).map(|k| k.1).collect();
         return (i, looks.get(seed as usize % looks.len().max(1)).copied().unwrap_or(car_stir(seed % 4, 21)));
     }
     let fit = |i: usize| {
-        let d = CAR_FORMS[i].len - len;
-        if !(-1.05..=0.02).contains(&d) || CAR_FORMS[i].wide > wide + 0.08 { 0.0 } else { (-(d / 1.1) * (d / 1.1)).exp() }
+        let d = forms[i].len - len;
+        if !(-1.05..=0.02).contains(&d) || forms[i].wide > wide + 0.08 { 0.0 } else { (-(d / 1.1) * (d / 1.1)).exp() }
     };
     let held: Vec<((usize, u32), f32)> = pool.into_iter().map(|k| (k, fit(k.0))).filter(|k| k.1 > 0.0).collect();
     let mut at = held.iter().map(|k| k.1).sum::<f32>() * (car_stir(seed, 31) % 10_000) as f32 / 10_000.0;
-    held.iter().find(|k| { at -= k.1; at <= 0.0 }).map_or_else(|| ((0..CAR_FORMS.len()).min_by(|a, b| (CAR_FORMS[*a].len - len).abs().total_cmp(&(CAR_FORMS[*b].len - len).abs())).unwrap_or(0), seed), |k| k.0)
+    held.iter().find(|k| {
+        at -= k.1;
+        at <= 0.0
+    }).map_or_else(
+        || ((0..forms.len()).min_by(|a, b| (forms[*a].len - len).abs().total_cmp(&(forms[*b].len - len).abs())).unwrap_or(0), seed),
+        |k| k.0,
+    )
 }
 
 pub struct CarPose {
@@ -598,7 +275,7 @@ pub struct CarPose {
 }
 
 pub fn car_pose(map: &MapData, form: usize, at: Vec2, heading: Vec2) -> CarPose {
-    let f = &CAR_FORMS[form];
+    let f = &car_forms()[form];
     let high = |x: f32, t: f32| map.terrain_height(Vec2::new(at.x + heading.x * x - heading.y * t, at.y + heading.y * x + heading.x * t));
     let (a, b, w) = (f.x(f.axles.0), f.x(f.axles.1), f.wide * 0.4);
     let [fl, fr, bl, br] = [(a, w), (a, -w), (b, w), (b, -w)].map(|(x, t)| high(x, t));
@@ -678,10 +355,11 @@ pub const BED_M: f32 = 0.48;
 
 pub fn car_solids(map: &MapData, owner: Owner, c: Vec2, u: Vec2, (len, wid): (f32, f32), look: u32, out: &mut Vec<Solid>) {
     static BLOCKS: OnceLock<Vec<Vec<Block>>> = OnceLock::new();
+    let forms = car_forms();
     let form = car_pick(country(map), len, wid, look).0;
-    let (f, pose) = (&CAR_FORMS[form], car_pose(map, form, c, u));
+    let (f, pose) = (&forms[form], car_pose(map, form, c, u));
     let mut p = Parts { owner, c, u, base: pose.height, out };
-    for b in &BLOCKS.get_or_init(|| CAR_FORMS.iter().map(CarForm::blocks).collect())[form] {
+    for b in &BLOCKS.get_or_init(|| forms.iter().map(CarForm::blocks).collect())[form] {
         let (x0, x1, half) = (f.x(b.s.1), f.x(b.s.0), (b.s.1 - b.s.0) * 0.5);
         let tall = (b.top.0 + b.top.1) * 0.5;
         let lean = -pose.pitch * (b.lo + tall) * 0.5;
@@ -700,7 +378,7 @@ mod tests {
 
     #[test]
     fn solids_follow_the_body_of_every_car() {
-        for f in &CAR_FORMS {
+        for f in car_forms() {
             let blocks = f.blocks();
             let solid = |s: f32, y: f32, z: f32| blocks.iter().any(|b| b.s.0 <= s && s <= b.s.1 && b.z.0 <= z && z <= b.z.1 && b.lo <= y && y <= b.top.0 + (b.top.1 - b.top.0) * (s - b.s.0) / (b.s.1 - b.s.0));
             let (mut missing, mut inside) = (0, 0);

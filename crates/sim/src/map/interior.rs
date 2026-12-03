@@ -1,5 +1,5 @@
 
-use super::{point_in_polygon, roof_height, Building, Vec2};
+use super::{dist_seg, dist_to_boundary, point_in_polygon, roof_height, Building, Vec2};
 
 pub const OUTER_WALL_M: f32 = 0.25;
 pub const INNER_WALL_HALF_M: f32 = 0.06;
@@ -177,35 +177,23 @@ pub struct Passage {
 
 impl Passage {
     fn frame(&self) -> (Vec2, f32) {
-        let (dx, dy) = (self.b.x - self.a.x, self.b.y - self.a.y);
-        let len = dx.hypot(dy).max(1e-6);
-        (Vec2::new(dx / len, dy / len), len)
+        let d = self.b - self.a;
+        let len = d.len().max(1e-6);
+        (d / len, len)
     }
     pub fn along(&self, p: Vec2) -> Option<f32> {
         let (u, len) = self.frame();
-        let (dx, dy) = (p.x - self.a.x, p.y - self.a.y);
-        let s = dx * u.x + dy * u.y;
-        let lat = -dx * u.y + dy * u.x;
+        let d = p - self.a;
+        let (s, lat) = (d.dot(u), u.cross(d));
         (s >= -EPS && s <= len + EPS && lat.abs() <= self.half_width_m + EPS).then(|| (s / len).clamp(0.0, 1.0))
     }
-    pub fn floor_at(&self, t: f32) -> f32 {
-        self.bottom_z + self.rise_m * t
-    }
-    pub fn top_z(&self) -> f32 {
-        self.bottom_z + self.rise_m.max(0.0) + self.headroom_m
-    }
+    pub fn floor_at(&self, t: f32) -> f32 { self.bottom_z + self.rise_m * t }
+    pub fn top_z(&self) -> f32 { self.bottom_z + self.rise_m.max(0.0) + self.headroom_m }
     pub fn contains(&self, p: Vec2, z: f32) -> bool {
-        self.along(p).is_some_and(|t| {
-            let f = self.floor_at(t);
-            z >= f - 0.02 && z <= f + self.headroom_m + EPS
-        })
+        self.along(p).is_some_and(|t| { let f = self.floor_at(t); z >= f - 0.02 && z <= f + self.headroom_m + EPS })
     }
-    pub fn centre(&self) -> Vec2 {
-        Vec2::new((self.a.x + self.b.x) * 0.5, (self.a.y + self.b.y) * 0.5)
-    }
-    pub fn length(&self) -> f32 {
-        self.frame().1
-    }
+    pub fn centre(&self) -> Vec2 { (self.a + self.b) * 0.5 }
+    pub fn length(&self) -> f32 { self.frame().1 }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -321,15 +309,12 @@ pub struct Furniture {
 
 impl Furniture {
     pub fn covers(&self, p: Vec2) -> bool {
-        let (dx, dy) = (p.x - self.centre.x, p.y - self.centre.y);
-        let s = dx * self.along.x + dy * self.along.y;
-        let l = -dx * self.along.y + dy * self.along.x;
-        s.abs() <= self.half.x + EPS && l.abs() <= self.half.y + EPS
+        let d = p - self.centre;
+        d.dot(self.along).abs() <= self.half.x + EPS && self.along.cross(d).abs() <= self.half.y + EPS
     }
     pub fn corners(&self) -> [Vec2; 4] {
-        let (u, v) = (self.along, Vec2::new(-self.along.y, self.along.x));
-        let c = |a: f32, b: f32| Vec2::new(self.centre.x + u.x * a * self.half.x + v.x * b * self.half.y, self.centre.y + u.y * a * self.half.x + v.y * b * self.half.y);
-        [c(-1.0, -1.0), c(1.0, -1.0), c(1.0, 1.0), c(-1.0, 1.0)]
+        let (u, v) = (self.along * self.half.x, self.along.perp() * self.half.y);
+        [self.centre - u - v, self.centre + u - v, self.centre + u + v, self.centre - u + v]
     }
 }
 
@@ -389,18 +374,6 @@ pub struct Interior {
     pub windows: Vec<Window>,
 }
 
-pub fn dist_seg(p: Vec2, a: Vec2, b: Vec2) -> f32 {
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
-    let l2 = dx * dx + dy * dy;
-    let t = if l2 < 1e-12 { 0.0 } else { (((p.x - a.x) * dx + (p.y - a.y) * dy) / l2).clamp(0.0, 1.0) };
-    (p.x - a.x - t * dx).hypot(p.y - a.y - t * dy)
-}
-
-pub fn dist_to_boundary(poly: &[Vec2], p: Vec2) -> f32 {
-    let n = poly.len();
-    (0..n).map(|i| dist_seg(p, poly[i], poly[(i + 1) % n])).fold(f32::INFINITY, f32::min)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Spot {
     Room { level: usize, floor: f32 },
@@ -447,10 +420,6 @@ impl Interior {
         self.furniture.iter().find(|f| f.level as usize == li && f.covers(p))
     }
 
-    pub fn room_at(&self, li: usize, p: Vec2) -> Option<&Room> {
-        self.rooms.iter().find(|r| r.level as usize == li && point_in_polygon(p, &r.outline))
-    }
-
     pub fn floors_at(&self, b: &Building, p: Vec2, z: f32, reach: f32, fits: &dyn Fn(usize) -> bool, out: &mut Vec<(f32, Spot)>) {
         for (li, l) in self.levels.iter().enumerate() {
             let ceil = self.ceiling(b, l, p);
@@ -465,69 +434,38 @@ impl Interior {
                 continue;
             }
             let floor = match self.furniture_at(li, p) {
-                Some(f) if f.kind.open_under() => {
-                    let top = l.floor_z + f.kind.top_m();
-                    if z >= top - 0.05 {
-                        top
-                    } else {
-                        l.floor_z
-                    }
-                }
-                Some(f) => l.floor_z + f.kind.top_m(),
-                None => l.floor_z,
+                Some(f) if !f.kind.open_under() || z >= l.floor_z + f.kind.top_m() - 0.05 => l.floor_z + f.kind.top_m(),
+                _ => l.floor_z,
             };
             out.push((floor, Spot::Room { level: li, floor }));
         }
         for (i, ps) in self.passages.iter().enumerate() {
-            let Some(t) = ps.along(p) else { continue };
-            if !fits(i) {
-                continue;
-            }
+            let Some(t) = ps.along(p).filter(|_| fits(i)) else { continue };
             let f0 = ps.floor_at(t);
-            if ps.kind.is_shaft() {
-                let mut best = f0;
-                for l in &self.levels {
-                    if l.floor_z > best && l.floor_z <= z + reach && l.floor_z <= f0 + ps.headroom_m {
-                        best = l.floor_z;
-                    }
-                }
-                if z >= f0 - reach && z <= f0 + ps.headroom_m + EPS {
-                    out.push((best, Spot::Passage { i, floor: best }));
-                }
-            } else if z >= f0 - reach && z <= f0 + ps.headroom_m + EPS {
-                out.push((f0, Spot::Passage { i, floor: f0 }));
-            }
+            if z < f0 - reach || z > f0 + ps.headroom_m + EPS { continue; }
+            let floor = if ps.kind.is_shaft() {
+                self.levels.iter().map(|l| l.floor_z).filter(|&fz| fz > f0 && fz <= z + reach && fz <= f0 + ps.headroom_m).fold(f0, f32::max)
+            } else {
+                f0
+            };
+            out.push((floor, Spot::Passage { i, floor }));
         }
     }
 
     pub fn in_stairwell(&self, li: usize, p: Vec2) -> bool {
-        let Some(l) = self.levels.get(li) else { return false };
-        self.passages.iter().any(|s| {
-            s.kind == PassageKind::Stair
-                && (s.floor_at(1.0) - l.floor_z).abs() < 0.05
-                && s.along(p).is_some_and(|t| t < 0.85)
+        self.levels.get(li).is_some_and(|l| {
+            self.passages.iter().any(|s| s.kind == PassageKind::Stair && (s.floor_at(1.0) - l.floor_z).abs() < 0.05 && s.along(p).is_some_and(|t| t < 0.85))
         })
     }
 
     pub fn is_free(&self, b: &Building, p: Vec2, z: f32, fits: &dyn Fn(&Passage) -> bool) -> bool {
-        if let Some(li) = self.level_at(b, p, z) {
-            if self.on_floor(b, li, p) {
-                let l = &self.levels[li];
-                match self.furniture_at(li, p) {
-                    Some(f) if !f.kind.open_under() => {
-                        if z >= l.floor_z + f.kind.top_m() - EPS {
-                            return true;
-                        }
-                    }
-                    Some(f) => {
-                        let top = l.floor_z + f.kind.top_m();
-                        if z < top - 0.06 || z >= top - EPS {
-                            return true;
-                        }
-                    }
-                    None => return true,
-                }
-            }
+        if let Some(li) = self.level_at(b, p, z).filter(|&li| self.on_floor(b, li, p)) {
+            let l = &self.levels[li];
+            let clear = self.furniture_at(li, p).is_none_or(|f| {
+                let top = l.floor_z + f.kind.top_m();
+                z >= top - EPS || (f.kind.open_under() && z < top - 0.06)
+            });
+            if clear { return true; }
         }
         self.passages.iter().any(|ps| ps.contains(p, z) && fits(ps))
     }

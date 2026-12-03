@@ -154,10 +154,7 @@ pub enum Kind {
     Swim,
 }
 
-pub fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
+pub use crate::geom::smooth;
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
@@ -317,6 +314,12 @@ struct Foot {
     swivel: f32,
 }
 
+impl Default for Foot {
+    fn default() -> Self {
+        Foot { planted: true, pos: Vec3::ZERO, n: Vec3::Y, yaw: 0.0, from: Vec3::ZERO, to: Vec3::ZERO, to_n: Vec3::Y, t: 0.0, span: 1.0, hurry: 0.0, beat: 0.0, lift: 0.0, load: 1.0, tilt: 0.0, swivel: 0.0 }
+    }
+}
+
 struct Frame {
     o: Vec3,
     q: Quat,
@@ -354,8 +357,9 @@ pub struct Input<'a> {
     pub ground: &'a dyn Fn(Vec3) -> f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 enum Act {
+    #[default]
     Stand,
     Sniff,
     Sit,
@@ -371,30 +375,15 @@ struct Plan {
     feet: [(Vec3, Quat, bool); 4],
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Audit {
     pub belly: f32,
     pub inside: u32,
     pub reach: [f32; 4],
 }
 
-#[derive(Clone, Debug)]
-pub struct Motion {
-    pub sk: Skeleton,
-    pub gp: GaitParams,
-    seed: f32,
-    phase: f32,
-    feet: [Foot; 4],
-    started: bool,
-    kind: Kind,
-    moving: bool,
-    state: LocoState,
-    state_t: f32,
-    at: Vec3,
-    yaw: f32,
-    vel: Vec3,
-    speed: f32,
-    rise: f32,
+#[derive(Clone, Copy, Debug, Default)]
+struct Springs {
     turned: Spring,
     push: Spring,
     beat: Spring,
@@ -414,6 +403,24 @@ pub struct Motion {
     pitch: Spring,
     sway: Spring,
     frame: [Spring; 4],
+    spine: [Spring; 3],
+    head: [Spring; 3],
+    sniff: Spring,
+    slink: Spring,
+    sit: Spring,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Track {
+    phase: f32,
+    started: bool,
+    moving: bool,
+    state_t: f32,
+    at: Vec3,
+    yaw: f32,
+    vel: Vec3,
+    speed: f32,
+    rise: f32,
     frame_o: Vec3,
     frame_p: f32,
     sq: f32,
@@ -421,21 +428,28 @@ pub struct Motion {
     fall: f32,
     wet: f32,
     air_from: [Vec3; 4],
-    hips: [Vec3; 4],
-    bare: [[f32; 2]; 4],
     off_pos: Vec3,
     off_rot: Quat,
-    spine: [Spring; 3],
     beatwise: Vec3,
-    head: [Spring; 3],
     glance: Vec2,
-    sniff: Spring,
-    slink: Spring,
     act: Act,
     act_t: f32,
-    act_until: f32,
     acts: u32,
-    sit: Spring,
+}
+
+#[derive(Clone, Debug)]
+pub struct Motion {
+    pub sk: Skeleton,
+    pub gp: GaitParams,
+    seed: f32,
+    feet: [Foot; 4],
+    kind: Kind,
+    state: LocoState,
+    sp: Springs,
+    st: Track,
+    hips: [Vec3; 4],
+    bare: [[f32; 2]; 4],
+    act_until: f32,
     chain: Chain,
     ear: [Lag; 2],
     pub last: Option<Pose>,
@@ -456,73 +470,36 @@ fn bump(t: f32, a: f32, b: f32) -> f32 {
 
 impl Motion {
     pub fn new(sk: Skeleton, gp: GaitParams, seed: u32) -> Motion {
-        let foot = Foot { planted: true, pos: Vec3::ZERO, n: Vec3::Y, yaw: 0.0, from: Vec3::ZERO, to: Vec3::ZERO, to_n: Vec3::Y, t: 0.0, span: 1.0, hurry: 0.0, beat: 0.0, lift: 0.0, load: 1.0, tilt: 0.0, swivel: 0.0 };
-        let s = Spring::default();
         Motion {
             sk,
             gp,
             seed: seed as f32 * 0.37,
-            phase: 0.0,
-            feet: [foot; 4],
-            started: false,
+            feet: [Foot::default(); 4],
             kind: Kind::Walk,
-            moving: false,
             state: LocoState::Idle,
-            state_t: 0.0,
-            at: Vec3::ZERO,
-            yaw: 0.0,
-            vel: Vec3::ZERO,
-            speed: 0.0,
-            rise: 0.0,
-            turned: s,
-            push: s,
-            beat: Spring { x: 2.0, v: 0.0 },
-            duty: Spring { x: 0.62, v: 0.0 },
-            go: s,
-            trot: s,
-            gallop: s,
-            drop: s,
-            crouch: s,
-            amp: s,
-            ends: [s; 2],
-            press: [s; 2],
-            lack: [s; 3],
-            incline: s,
-            tilt: s,
-            lean: s,
-            pitch: s,
-            sway: s,
-            frame: [s; 4],
-            frame_o: Vec3::ZERO,
-            frame_p: 0.0,
-            sq: 0.0,
-            sqv: 0.0,
-            fall: 0.0,
-            wet: 0.0,
-            air_from: [Vec3::ZERO; 4],
+            sp: Springs { beat: Spring { x: 2.0, v: 0.0 }, duty: Spring { x: 0.62, v: 0.0 }, ..Default::default() },
+            st: Track::default(),
             hips: sk.legs.map(|l| l.hip),
             bare: sk.legs.map(|l| {
                 let bind = l.solve(Vec3::ZERO, l.ball * FLAT, Quat::IDENTITY, 1.0, 0.0, 0.0, 0.0);
                 [bind.knee, bind.ankle].map(|p| (sk.depth(p) - 0.05).min(1.0))
             }),
-            off_pos: Vec3::ZERO,
-            off_rot: Quat::IDENTITY,
-            spine: [s; 3],
-            beatwise: Vec3::ZERO,
-            head: [s; 3],
-            glance: Vec2::ZERO,
-            sniff: s,
-            slink: s,
-            act: Act::Stand,
-            act_t: 0.0,
             act_until: 1.0 + 1.5 * noise(1.0, seed as f32),
-            acts: 0,
-            sit: s,
             chain: Chain::new(&sk.tail),
             ear: [Lag::default(); 2],
             last: None,
-            audit: Audit { belly: 0.0, inside: 0, reach: [0.0; 4] },
+            audit: Audit::default(),
         }
+    }
+
+    fn body_mid(&self) -> Vec3 {
+        0.5 * (self.sk.legs[LF].hip + self.sk.legs[LH].hip) * Vec3::new(0.0, 1.0, 1.0)
+    }
+
+    fn clear_stance(&mut self, height: f32) {
+        self.sp.ends = [Spring { x: height, v: 0.0 }; 2];
+        self.st.beatwise = Vec3::ZERO;
+        self.hips = [Vec3::ZERO; 4];
     }
 
     fn offsets(trot: f32, gallop: f32) -> [f32; 4] {
@@ -536,37 +513,37 @@ impl Motion {
             Surface::Plank { half_width, .. } => hip.signum() * hip.abs().min(0.35 * half_width),
             Surface::Wall { .. } if i.state == LocoState::Climb => hip + 0.35 * hip.signum() * self.sk.hip_h(),
             Surface::Pipe { radius, .. } if i.state == LocoState::Climb => hip.signum() * hip.abs().min(0.8 * radius),
-            _ => self.gp.stance(&self.sk, idx) * mix(1.0, 0.92, self.gallop.x.clamp(0.0, 1.0)),
+            _ => self.gp.stance(&self.sk, idx) * mix(1.0, 0.92, self.sp.gallop.x.clamp(0.0, 1.0)),
         }
     }
 
     pub fn update(&mut self, i: &Input) -> Pose {
         let dt = i.dt.clamp(1e-4, 0.1);
         let k = |rate: f32| 1.0 - (-rate * dt).exp();
-        let moved = i.at - self.at;
+        let moved = i.at - self.st.at;
         let aloft = i.state == LocoState::Airborne;
         let climbing = i.state == LocoState::Climb;
-        if !self.started || moved.length() > 1.5 {
-            self.started = true;
+        if !self.st.started || moved.length() > 1.5 {
+            self.st.started = true;
             self.settle(i);
         } else {
-            self.rise += ((moved.y / dt).clamp(-2.5, 2.5) - self.rise) * k(10.0);
-            for e in self.ends.iter_mut().filter(|_| !aloft && !climbing) {
-                e.x -= moved.y - self.rise * dt;
+            self.st.rise += ((moved.y / dt).clamp(-2.5, 2.5) - self.st.rise) * k(10.0);
+            for e in self.sp.ends.iter_mut().filter(|_| !aloft && !climbing) {
+                e.x -= moved.y - self.st.rise * dt;
             }
         }
-        let turned = self.turned.to(wrap(i.yaw - self.yaw) / dt, 70.0, dt);
+        let turned = self.sp.turned.to(wrap(i.yaw - self.st.yaw) / dt, 70.0, dt);
         let turn = Quat::from_rotation_y(i.yaw);
         let ahead = turn * Vec3::NEG_Z;
-        let gain = if aloft || climbing { 0.0 } else { ((i.vel - self.vel) / dt * FLAT).dot(ahead) };
-        self.push.to((gain / G).clamp(-2.0, 2.0), 22.0, dt);
-        (self.at, self.yaw, self.vel) = (i.at, i.yaw, i.vel);
+        let gain = if aloft || climbing { 0.0 } else { ((i.vel - self.st.vel) / dt * FLAT).dot(ahead) };
+        self.sp.push.to((gain / G).clamp(-2.0, 2.0), 22.0, dt);
+        (self.st.at, self.st.yaw, self.st.vel) = (i.at, i.yaw, i.vel);
         let was = self.state == LocoState::Airborne;
         if i.state != self.state {
-            self.state_t = 0.0;
+            self.st.state_t = 0.0;
             self.state = i.state;
         }
-        self.state_t += dt;
+        self.st.state_t += dt;
         let hung = climbing || i.vault.is_some_and(|v| v.wall);
         let (fo, fp) = match (hung, i.vault) {
             (true, Some(v)) => {
@@ -577,23 +554,23 @@ impl Motion {
             _ => (Vec3::ZERO, 0.0),
         };
         let ease = if i.vault.is_some() { 45.0 } else { 9.0 };
-        let [x, y, z, p] = &mut self.frame;
-        self.frame_o = Vec3::new(x.to(fo.x, ease, dt), y.to(fo.y, ease, dt), z.to(fo.z, ease, dt));
-        self.frame_p = p.to(fp, ease, dt);
-        if (fo - self.frame_o).length() < 1e-4 && (fp - self.frame_p).abs() < 1e-4 {
-            (self.frame_o, self.frame_p) = (fo, fp);
+        let [x, y, z, p] = &mut self.sp.frame;
+        self.st.frame_o = Vec3::new(x.to(fo.x, ease, dt), y.to(fo.y, ease, dt), z.to(fo.z, ease, dt));
+        self.st.frame_p = p.to(fp, ease, dt);
+        if (fo - self.st.frame_o).length() < 1e-4 && (fp - self.st.frame_p).abs() < 1e-4 {
+            (self.st.frame_o, self.st.frame_p) = (fo, fp);
         }
-        let f = Frame { o: i.at + turn * self.frame_o, q: turn * Quat::from_rotation_x(self.frame_p) };
+        let f = Frame { o: i.at + turn * self.st.frame_o, q: turn * Quat::from_rotation_x(self.st.frame_p) };
         if aloft && !was {
-            self.air_from = self.feet.map(|l| f.local(l.pos));
+            self.st.air_from = self.feet.map(|l| f.local(l.pos));
         }
         if was && !aloft {
             self.land(&f, i);
         }
         let (_, freq, zeta) = self.gp.landing(&self.sk, 0.0);
         let w = TAU * freq;
-        self.sqv += (-w * w * self.sq - 2.0 * zeta * w * self.sqv) * dt;
-        self.sq += self.sqv * dt;
+        self.st.sqv += (-w * w * self.st.sq - 2.0 * zeta * w * self.st.sqv) * dt;
+        self.st.sq += self.st.sqv * dt;
         self.perform(i, dt);
         let plan = match () {
             _ if aloft => self.air(i, &f, dt),
@@ -601,26 +578,26 @@ impl Motion {
             _ => self.ground(i, &f, turned, dt),
         };
         if let Some(last) = self.last.filter(|_| was != aloft) {
-            self.off_pos = last.body_pos - plan.pos;
-            self.off_rot = last.body_rot * plan.rot.inverse();
+            self.st.off_pos = last.body_pos - plan.pos;
+            self.st.off_rot = last.body_rot * plan.rot.inverse();
         }
-        self.off_pos *= 1.0 - k(11.0);
-        self.off_rot = self.off_rot.slerp(Quat::IDENTITY, k(11.0));
+        self.st.off_pos *= 1.0 - k(11.0);
+        self.st.off_rot = self.st.off_rot.slerp(Quat::IDENTITY, k(11.0));
         let pose = self.pose(i, &f, &plan, turned, dt);
         self.last = Some(pose);
         pose
     }
 
     fn settle(&mut self, i: &Input) {
-        (self.at, self.yaw, self.vel) = (i.at, i.yaw, i.vel);
+        (self.st.at, self.st.yaw, self.st.vel) = (i.at, i.yaw, i.vel);
         let f = Frame { o: i.at, q: Quat::from_rotation_y(i.yaw) };
-        self.ends = [Spring::default(); 2];
+        self.sp.ends = [Spring::default(); 2];
         self.chain.settle(i.yaw);
         for k in 0..4 {
             let g = self.sk.legs[k];
             let (pos, n) = project(i, &f, Vec3::new(self.home_x(k, i), 0.0, g.ball.z), 0.0);
             self.feet[k] = Foot { planted: true, pos, n, yaw: i.yaw, load: 1.0, ..self.feet[k] };
-            self.ends[k / 2].x += 0.5 * f.local(pos).y;
+            self.sp.ends[k / 2].x += 0.5 * f.local(pos).y;
         }
     }
 
@@ -629,22 +606,22 @@ impl Motion {
     }
 
     fn land(&mut self, f: &Frame, i: &Input) {
-        let (peak, freq, zeta) = self.gp.landing(&self.sk, self.fall);
+        let (peak, freq, zeta) = self.gp.landing(&self.sk, self.st.fall);
         let w = TAU * freq;
         let wd = (w * (1.0 - zeta * zeta).sqrt()).max(1e-3);
         let t_p = wd.atan2(zeta * w) / wd;
         let denom = (-zeta * w * t_p).exp() * (wd * t_p).sin() / wd;
-        self.sq = 0.0;
-        self.sqv = if denom > 1e-4 { peak / denom } else { 0.0 };
-        self.ends = [Spring::default(); 2];
+        self.st.sq = 0.0;
+        self.st.sqv = if denom > 1e-4 { peak / denom } else { 0.0 };
+        self.sp.ends = [Spring::default(); 2];
         for k in 0..4 {
             let g = self.sk.legs[k];
-            let (to, _) = project(i, f, g.ball * FLAT, self.frame_p);
-            self.ends[k / 2].x += 0.5 * f.local(to).y;
+            let (to, _) = project(i, f, g.ball * FLAT, self.st.frame_p);
+            self.sp.ends[k / 2].x += 0.5 * f.local(to).y;
             let foot = &mut self.feet[k];
             *foot = Foot { planted: false, from: foot.pos, t: 0.0, span: 1.0, hurry: if k < 2 { 40.0 } else { 11.0 }, lift: 0.0, ..*foot };
         }
-        self.phase = -Self::offsets(0.0, 1.0)[LF];
+        self.st.phase = -Self::offsets(0.0, 1.0)[LF];
     }
 
     fn band(&self, speed: f32) -> Kind {
@@ -658,40 +635,40 @@ impl Motion {
 
     fn ground(&mut self, i: &Input, f: &Frame, turned: f32, dt: f32) -> Plan {
         let (sk, gp) = (self.sk, self.gp);
-        let hung = self.frame_p > 0.6;
+        let hung = self.st.frame_p > 0.6;
         let vel = (f.q.inverse() * i.vel) * FLAT;
         let turned = if hung { 0.0 } else { turned };
         let pace = vel.length();
         let spin = 0.5 * turned.abs() * sk.body_len;
         let busy = pace.max(spin);
-        self.moving = i.vault.is_none() && busy > if self.moving { 0.05 } else { 0.1 };
-        let moving = self.moving;
-        self.speed += (busy - self.speed) * (1.0 - (-28.0 * dt).exp());
+        self.st.moving = i.vault.is_none() && busy > if self.st.moving { 0.05 } else { 0.1 };
+        let moving = self.st.moving;
+        self.st.speed += (busy - self.st.speed) * (1.0 - (-28.0 * dt).exp());
         self.kind = match i.state {
             LocoState::Climb => Kind::Climb,
             LocoState::Sneak | LocoState::Squeeze => Kind::Sneak,
             LocoState::Balance => Kind::Balance,
             _ if matches!(i.surface, Surface::Plank { .. }) => Kind::Balance,
-            _ => self.band(self.speed),
+            _ => self.band(self.st.speed),
         };
         let kind = self.kind;
-        let grade = if hung { 0.0 } else { (self.ends[0].x - self.ends[1].x) / sk.body_len };
-        let cy = gp.cycle(&sk, self.speed.max(0.12), kind, grade.abs().min(0.5));
+        let grade = if hung { 0.0 } else { (self.sp.ends[0].x - self.sp.ends[1].x) / sk.body_len };
+        let cy = gp.cycle(&sk, self.st.speed.max(0.12), kind, grade.abs().min(0.5));
         if !moving {
-            (self.beat.x, self.duty.x, self.beat.v, self.duty.v) = (cy.freq, cy.duty, 0.0, 0.0);
+            (self.sp.beat.x, self.sp.duty.x, self.sp.beat.v, self.sp.duty.v) = (cy.freq, cy.duty, 0.0, 0.0);
         }
-        self.beat.x = self.beat.x.max(0.85 * cy.freq);
-        let (freq, duty) = (self.beat.to(cy.freq, 14.0, dt).max(0.4), self.duty.to(cy.duty, 14.0, dt).clamp(0.2, 0.9));
+        self.sp.beat.x = self.sp.beat.x.max(0.85 * cy.freq);
+        let (freq, duty) = (self.sp.beat.to(cy.freq, 14.0, dt).max(0.4), self.sp.duty.to(cy.duty, 14.0, dt).clamp(0.2, 0.9));
         let on = |k: &[Kind]| k.contains(&kind) as u8 as f32;
-        let trot = self.trot.to(on(&[Kind::Trot, Kind::Gallop]), 8.0, dt);
-        let gallop = self.gallop.to(on(&[Kind::Gallop]), 8.0, dt);
-        let go = self.go.to(moving as u8 as f32, if moving { 12.0 } else { 7.0 }, dt).clamp(0.0, 1.0);
+        let trot = self.sp.trot.to(on(&[Kind::Trot, Kind::Gallop]), 8.0, dt);
+        let gallop = self.sp.gallop.to(on(&[Kind::Gallop]), 8.0, dt);
+        let go = self.sp.go.to(moving as u8 as f32, if moving { 12.0 } else { 7.0 }, dt).clamp(0.0, 1.0);
         let off = Self::offsets(trot, gallop);
         if moving {
             if go < 0.08 && self.feet.iter().all(|l| l.planted) {
-                self.phase = duty - off[LH] + 0.001;
+                self.st.phase = duty - off[LH] + 0.001;
             }
-            self.phase = (self.phase + freq * dt).rem_euclid(1.0);
+            self.st.phase = (self.st.phase + freq * dt).rem_euclid(1.0);
         }
         let turn = Quat::from_rotation_y(i.yaw);
         let hip = sk.hip_h();
@@ -705,7 +682,7 @@ impl Motion {
                 _ => 0.16,
             };
         let girdle = GaitParams::girdle(kind).map(|g| g * hip * go);
-        let across = self.tilt.x.clamp(-0.5, 0.5);
+        let across = self.sp.tilt.x.clamp(-0.5, 0.5);
         let steep = ((grade.abs() + across.abs() - 0.02) / 0.12).clamp(0.0, 1.0);
         let mut swinging = self.feet.iter().filter(|l| !l.planted).count();
         let mut feet = [(Vec3::ZERO, Quat::IDENTITY, true); 4];
@@ -716,12 +693,12 @@ impl Motion {
         for idx in 0..4 {
             let g = sk.legs[idx];
             let x = self.home_x(idx, i);
-            let p = (self.phase + off[idx]).rem_euclid(1.0);
+            let p = (self.st.phase + off[idx]).rem_euclid(1.0);
             beats[idx] = (p - 0.5 * duty) * TAU;
             let rest = Vec3::new(x + 0.6 * across * g.hip.y, 0.0, g.ball.z - 0.6 * grade * g.hip.y);
             let v = vel + Vec3::new(turned * rest.z, 0.0, -turned * rest.x);
             let lead = v * (cy.share[idx / 2] * duty / freq * go);
-            let high = self.hips[idx].y - self.ends[idx / 2].x * !hung as u8 as f32;
+            let high = self.hips[idx].y - self.sp.ends[idx / 2].x * !hung as u8 as f32;
             let wide = (x - g.hip.x).abs();
             let far = [ahead(&g, high, wide), behind(&g, high, wide)].map(|r| r + girdle[idx / 2]);
             let from = rest.z - g.hip.z;
@@ -751,17 +728,17 @@ impl Motion {
             } else if foot.hurry < 0.0 {
                 *foot = Foot { planted: true, pos: foot.to, n: Vec3::Y, yaw: i.yaw, hurry: 0.0, ..*foot };
             }
-            let act = self.act == Act::Paw && idx == RF || self.act == Act::Scratch && idx == RH;
+            let act = self.st.act == Act::Paw && idx == RF || self.st.act == Act::Scratch && idx == RH;
             if foot.planted {
                 let away = ((here - rest) * FLAT).length();
                 let due = moving && p >= duty && p < 0.93 && !crouched && (i.state != LocoState::Climb || swinging < 2);
-                let wander = !moving && away > 0.2 * hip && swinging == 0 && self.act == Act::Stand;
+                let wander = !moving && away > 0.2 * hip && swinging == 0 && self.st.act == Act::Stand;
                 let twisted = wrap(foot.yaw - i.yaw).abs() > 0.5 && swinging < 2;
                 if i.vault.is_none() && (due || strain && (i.state != LocoState::Climb || swinging < 2) || wander || twisted) {
                     let span = if moving { (1.0 - p).max(0.04) } else { 1.0 };
                     *foot = Foot { planted: false, from: foot.pos, t: 0.0, span, hurry: if strain && i.state == LocoState::Climb { 7.0 } else { 0.0 }, lift: if moving { lift } else { 0.5 * lift }, ..*foot };
                     swinging += 1;
-                    let aim = project(i, f, rest + lead + v * left, self.frame_p).0;
+                    let aim = project(i, f, rest + lead + v * left, self.st.frame_p).0;
                     if !hung {
                         let edge = |s: f32| (i.ground)(foot.from.lerp(aim, s)) - (foot.from.y + (aim.y - foot.from.y) * s);
                         foot.lift += [0.15, 0.35, 0.6, 0.85].map(edge).into_iter().fold(0.0, f32::max).min(0.7 * hip);
@@ -772,7 +749,7 @@ impl Motion {
                 let paced = if moving && foot.hurry == 0.0 { 1.0 - (1.0 - p) / foot.span } else { foot.t + dt * if foot.hurry > 0.0 { foot.hurry } else { 4.6 } };
                 foot.t = foot.t.max(paced);
                 let ahead = if foot.hurry > 0.0 { v * ((1.0 - foot.t).max(0.0) / foot.hurry) } else { v * left };
-                (foot.to, foot.to_n) = project(i, f, rest + lead + ahead, self.frame_p);
+                (foot.to, foot.to_n) = project(i, f, rest + lead + ahead, self.st.frame_p);
                 if let Surface::Plank { half_width, across } = i.surface {
                     let off = (foot.to - i.at).dot(across);
                     foot.to -= across * (off - off.clamp(-0.7 * half_width, 0.7 * half_width));
@@ -812,8 +789,8 @@ impl Motion {
             level[idx] = (level[idx] - grade * (g.hip.z - here.z)).clamp(-0.6 * sk.body_len, 0.7 * sk.body_len);
             let mut planted = foot.planted;
             if act && !moving {
-                let k = bump(self.act_t / self.act_until.max(0.1), 0.25, 0.75);
-                let reach = match self.act {
+                let k = bump(self.st.act_t / self.act_until.max(0.1), 0.25, 0.75);
+                let reach = match self.st.act {
                     Act::Paw => Vec3::new(0.3 * g.hip.x, 0.42 * hip, g.hip.z - 0.45 * hip),
                     _ => Vec3::new(1.9 * x, 0.62 * hip + 0.05 * hip * (i.t * 42.0).sin(), g.hip.z - 0.9 * hip),
                 };
@@ -836,10 +813,10 @@ impl Motion {
         };
         let deepest = (sk.belly() - 0.4 * hip).max(0.03 * hip);
         let deep = if i.state == LocoState::Squeeze { hip } else { GaitParams::deepest(&sk) };
-        let drop = self.drop.to(cy.drop * go + GaitParams::deepest(&sk).min(0.0) * (1.0 - go), 18.0, dt);
-        let crouch = self.crouch.to(squat, if crouched { 30.0 } else { 12.0 }, dt);
-        let sunk = (drop + crouch + self.sq.max(-0.04 * hip)).min(deep.max(crouch));
-        let amp = self.amp.to(
+        let drop = self.sp.drop.to(cy.drop * go + GaitParams::deepest(&sk).min(0.0) * (1.0 - go), 18.0, dt);
+        let crouch = self.sp.crouch.to(squat, if crouched { 30.0 } else { 12.0 }, dt);
+        let sunk = (drop + crouch + self.st.sq.max(-0.04 * hip)).min(deep.max(crouch));
+        let amp = self.sp.amp.to(
             hip * go
                 * match kind {
                     Kind::Walk => -0.09,
@@ -850,18 +827,18 @@ impl Motion {
             8.0,
             dt,
         );
-        self.sniff.to((self.act == Act::Sniff) as u8 as f32, 7.0, dt);
-        let sit = self.sit.to((self.act == Act::Sit || self.act == Act::Scratch) as u8 as f32, 5.0, dt);
+        self.sp.sniff.to((self.st.act == Act::Sniff) as u8 as f32, 7.0, dt);
+        let sit = self.sp.sit.to((self.st.act == Act::Sit || self.st.act == Act::Scratch) as u8 as f32, 5.0, dt);
         let breath = (i.t * 2.2 + self.seed).sin();
         let idle = 1.0 - go;
-        let shift = self.sway.to(idle * 0.055 * hip * ((i.t * 0.5 + self.seed).sin() + 0.6 * (i.t * 0.83 + self.seed * 2.0).sin()) * (1.0 - sit), 4.0, dt);
-        let vaulted = i.vault.filter(|_| self.frame_p < 0.6).map(|v| {
+        let shift = self.sp.sway.to(idle * 0.055 * hip * ((i.t * 0.5 + self.seed).sin() + 0.6 * (i.t * 0.83 + self.seed * 2.0).sin()) * (1.0 - sit), 4.0, dt);
+        let vaulted = i.vault.filter(|_| self.st.frame_p < 0.6).map(|v| {
             let rise = |t: f32| mix(v.from.y, v.to.y, t) - f.o.y;
             [rise(smooth(0.0, 0.5, v.t)), rise(smooth(0.42, 1.0, v.t))]
         });
-        let stride = (self.phase + off[LH]) * TAU;
+        let stride = (self.st.phase + off[LH]) * TAU;
         let walkish = go * (1.0 - trot.max(gallop)).clamp(0.0, 1.0);
-        let slink = self.slink.to(on(&[Kind::Sneak]), 8.0, dt);
+        let slink = self.sp.slink.to(on(&[Kind::Sneak]), 8.0, dt);
         for idx in 0..4 {
             let mid = sk.legs[idx].ball.z + (0.5 - cy.share[idx / 2]) * cy.reach;
             let rel = (f.local(self.feet[idx].pos).z - mid) / (0.5 * cy.reach).max(0.05);
@@ -872,7 +849,7 @@ impl Motion {
         let mut tops = [0.0; 2];
         for (end, top) in tops.iter_mut().enumerate() {
             let (a, b) = (2 * end, 2 * end + 1);
-            let stand = sk.legs[a].hip.y - sunk + if end == 1 { -0.85 * sk.belly() * sit } else { 0.06 * hip * sit - 0.34 * hip * self.sniff.x };
+            let stand = sk.legs[a].hip.y - sunk + if end == 1 { -0.85 * sk.belly() * sit } else { 0.06 * hip * sit - 0.34 * hip * self.sp.sniff.x };
             let pair = 0.5 * (beats[a].cos() + beats[b].cos());
             let twice = 0.5 * ((2.0 * beats[a]).cos() + (2.0 * beats[b]).cos());
             let bounce = -amp * mix(0.5 * twice, pair + 0.3 * twice, gallop) - walkish * 0.02 * hip * (2.0 * stride).cos();
@@ -885,21 +862,21 @@ impl Motion {
                 }
             }
             let held = natural.min(most - bounce).max(natural - (0.06 + 0.08 * steep) * hip);
-            let held = self.ends[end].x + (held - self.ends[end].x).clamp(-0.22 * hip, 0.22 * hip);
-            let eased = self.ends[end].to(held, if held < self.ends[end].x { 26.0 } else { 18.0 }, dt);
-            let floor = if sit.max(self.sniff.x) > 0.05 { f32::MIN } else { natural + sk.legs[a].hip.y - deepest.max(squat) };
+            let held = self.sp.ends[end].x + (held - self.sp.ends[end].x).clamp(-0.22 * hip, 0.22 * hip);
+            let eased = self.sp.ends[end].to(held, if held < self.sp.ends[end].x { 26.0 } else { 18.0 }, dt);
+            let floor = if sit.max(self.sp.sniff.x) > 0.05 { f32::MIN } else { natural + sk.legs[a].hip.y - deepest.max(squat) };
             let free = (eased + stand + bounce + 0.004 * hip * breath).max(floor);
             let press = (most + stand - free).clamp(-(0.06 + 0.08 * steep) * hip, 0.0);
-            *top = free + self.press[end].to(press, 45.0, dt);
+            *top = free + self.sp.press[end].to(press, 45.0, dt);
         }
         if !hung {
             for (k, (z, end)) in [(sk.trunk[1][0], 0), (0.5 * (sk.trunk[2][0] + sk.trunk[3][0]), 2), (sk.trunk[4][0], 1)].into_iter().enumerate() {
                 let [y, _, ry] = sk.trunk_at(z).unwrap_or([hip, 0.0, 0.5 * hip]);
                 let t = ((z - sk.legs[LF].hip.z) / sk.body_len).clamp(0.0, 1.0);
                 let low = mix(tops[0] - sk.legs[LF].hip.y, tops[1] - sk.legs[LH].hip.y, t) + y - ry;
-                let high = [0.0, 0.08].map(|s| (i.ground)(f.out(Vec3::new(0.0, 0.0, z) + vel * s)) - self.rise * s).into_iter().fold(f32::MIN, f32::max);
+                let high = [0.0, 0.08].map(|s| (i.ground)(f.out(Vec3::new(0.0, 0.0, z) + vel * s)) - self.st.rise * s).into_iter().fold(f32::MIN, f32::max);
                 let lack = (high - f.o.y + 0.14 * hip - low).clamp(0.0, 0.5 * hip) * (1.0 - sit);
-                let lack = self.lack[k].to(lack, 35.0, dt);
+                let lack = self.sp.lack[k].to(lack, 35.0, dt);
                 if end != 1 {
                     tops[0] += lack;
                 }
@@ -909,46 +886,46 @@ impl Motion {
             }
         }
         let (front, hind) = (sk.legs[LF].hip, sk.legs[LH].hip);
-        let incline = self.incline.to((((tops[0] - front.y) - (tops[1] - hind.y)) / sk.body_len).clamp(-0.75, 0.75).asin(), 36.0, dt);
-        let push = self.push.x;
+        let incline = self.sp.incline.to((((tops[0] - front.y) - (tops[1] - hind.y)) / sk.body_len).clamp(-0.75, 0.75).asin(), 36.0, dt);
+        let push = self.sp.push.x;
         let launch = if push > 0.0 { 0.085 * push } else { 0.105 * push };
-        let extra = self.pitch.to(
+        let extra = self.sp.pitch.to(
             match i.state {
                 LocoState::Anticipate => 0.16 * smooth(0.0, 1.0, i.progress),
                 LocoState::Recovering => -0.06 * i.progress,
                 _ => launch.clamp(-0.14, 0.14),
-            } - 0.3 * (self.sq / hip).clamp(-0.4, 0.4),
+            } - 0.3 * (self.st.sq / hip).clamp(-0.4, 0.4),
             20.0,
             dt,
         );
         let width = (feet[RF].0.x - feet[LF].0.x).abs().max(0.4 * hip);
         let bank = if hung { 0.0 } else { ((level[RF] + level[RH] - level[LF] - level[LH]) * 0.5 / width).clamp(-0.6, 0.6) };
-        let tilt = self.tilt.to(0.85 * bank.atan(), 16.0, dt);
-        let lean = self.lean.to((0.62 * (-vel.z * turned / G).atan()).clamp(-0.38, 0.38), 60.0, dt);
+        let tilt = self.sp.tilt.to(0.85 * bank.atan(), 16.0, dt);
+        let lean = self.sp.lean.to((0.62 * (-vel.z * turned / G).atan()).clamp(-0.38, 0.38), 60.0, dt);
         let waddle = walkish * 0.05 * stride.sin();
         let side = walkish * 0.055 * hip * (stride - 0.6).sin();
         let wobble = if kind == Kind::Balance { 0.05 * (i.t * 2.3 + self.seed).sin() + 0.12 * (turned * 0.2).clamp(-1.0, 1.0) } else { 0.0 };
         let roll = tilt + lean + waddle * 0.5 + wobble + shift / hip * 0.5;
         let idling = idle * 0.03 * (i.t * 0.37 + self.seed).sin();
         let rot = Quat::from_euler(EulerRot::YXZ, idling, incline + extra, roll);
-        let mid = 0.5 * (front + hind) * Vec3::new(0.0, 1.0, 1.0);
+        let mid = self.body_mid();
         let base = Vec3::new(shift + side - 0.3 * mid.y * lean.sin(), 0.5 * (tops[0] + tops[1]), mid.z);
         let pos = base - rot * mid;
 
-        let middle = if hung { 0.0 } else { (i.ground)(f.out(mid * Vec3::Z)) - f.o.y - 0.5 * (self.ends[0].x + self.ends[1].x) };
-        self.spine[0].to((0.13 * turned + 0.2 * i.look).clamp(-0.55, 0.55), 14.0, dt);
-        self.spine[1].to((1.6 * middle / sk.body_len).clamp(-0.25, 0.25) - 0.12 * push.clamp(-1.0, 1.0) + 0.25 * sit + vaulted.map_or(0.0, |_| 0.2), 20.0, dt);
-        self.spine[2].to(0.4 * (shift / hip), 20.0, dt);
-        self.beatwise = Vec3::new(walkish * 0.06 * stride.cos(), gallop * go * 0.36 * (beats[LH] + 0.25 * TAU).cos() + walkish * 0.04 * (2.0 * stride).cos(), walkish * 0.085 * stride.sin());
+        let middle = if hung { 0.0 } else { (i.ground)(f.out(mid * Vec3::Z)) - f.o.y - 0.5 * (self.sp.ends[0].x + self.sp.ends[1].x) };
+        self.sp.spine[0].to((0.13 * turned + 0.2 * i.look).clamp(-0.55, 0.55), 14.0, dt);
+        self.sp.spine[1].to((1.6 * middle / sk.body_len).clamp(-0.25, 0.25) - 0.12 * push.clamp(-1.0, 1.0) + 0.25 * sit + vaulted.map_or(0.0, |_| 0.2), 20.0, dt);
+        self.sp.spine[2].to(0.4 * (shift / hip), 20.0, dt);
+        self.st.beatwise = Vec3::new(walkish * 0.06 * stride.cos(), gallop * go * 0.36 * (beats[LH] + 0.25 * TAU).cos() + walkish * 0.04 * (2.0 * stride).cos(), walkish * 0.085 * stride.sin());
         Plan { pos, rot, feet }
     }
 
     pub fn shedding(&self) -> f32 {
-        if self.act == Act::Shake { self.wet * bump(self.act_t / self.act_until.max(0.1), 0.2, 0.7) } else { 0.0 }
+        if self.st.act == Act::Shake { self.st.wet * bump(self.st.act_t / self.act_until.max(0.1), 0.2, 0.7) } else { 0.0 }
     }
 
     pub fn resting(&self) -> bool {
-        self.act == Act::Stand && self.sit.x < 0.02
+        self.st.act == Act::Stand && self.sp.sit.x < 0.02
     }
 
     fn tallest(&self, idx: usize, paw: Vec3, shift: f32) -> f32 {
@@ -965,17 +942,17 @@ impl Motion {
 
     fn air(&mut self, i: &Input, f: &Frame, dt: f32) -> Plan {
         let (sk, gp) = (self.sk, self.gp);
-        self.fall = (-i.vel.y).max(0.0);
+        self.st.fall = (-i.vel.y).max(0.0);
         self.kind = Kind::Gallop;
         let up0 = gp.take_off_ms.max(0.5) * 0.9;
         let u = (0.5 - i.vel.y / (2.0 * up0)).clamp(0.0, 1.15);
         let steep = (0.8 * i.vel.y.atan2(i.vel.xz().length().max(2.2))).clamp(-0.2, 0.5);
-        let pitch = self.pitch.to(steep, 22.0, dt);
+        let pitch = self.sp.pitch.to(steep, 22.0, dt);
         let rot = Quat::from_rotation_x(pitch);
-        let mid = 0.5 * (sk.legs[LF].hip + sk.legs[LH].hip) * Vec3::new(0.0, 1.0, 1.0);
+        let mid = self.body_mid();
         let pos = mid - rot * mid;
         let near = i.at.y - (i.ground)(i.at);
-        let on = smooth(0.0, 0.11, self.state_t);
+        let on = smooth(0.0, 0.11, self.st.state_t);
         let mut feet = [(Vec3::ZERO, Quat::IDENTITY, false); 4];
         for idx in 0..4 {
             let g = sk.legs[idx];
@@ -990,21 +967,17 @@ impl Motion {
             if i.vel.y < 0.0 {
                 to.y = to.y.max(-near);
             }
-            let paw = self.air_from[idx].lerp(to, on);
+            let paw = self.st.air_from[idx].lerp(to, on);
             let foot = &mut self.feet[idx];
             *foot = Foot { planted: false, pos: f.out(paw), n: Vec3::Y, yaw: i.yaw, load: 0.0, beat: 0.0, ..*foot };
             feet[idx] = (paw, sole, false);
         }
-        self.lean.to(0.0, 8.0, dt);
-        self.tilt.to(0.0, 8.0, dt);
-        self.spine[0].to(0.2 * i.look, 12.0, dt);
-        self.spine[1].to(mix(-0.3, 0.2, smooth(0.0, 0.5, u)), 16.0, dt);
-        self.spine[2].to(0.0, 12.0, dt);
-        self.beatwise = Vec3::ZERO;
-        self.hips = [Vec3::ZERO; 4];
-        for e in &mut self.ends {
-            *e = Spring::default();
-        }
+        self.sp.lean.to(0.0, 8.0, dt);
+        self.sp.tilt.to(0.0, 8.0, dt);
+        self.sp.spine[0].to(0.2 * i.look, 12.0, dt);
+        self.sp.spine[1].to(mix(-0.3, 0.2, smooth(0.0, 0.5, u)), 16.0, dt);
+        self.sp.spine[2].to(0.0, 12.0, dt);
+        self.clear_stance(0.0);
         Plan { pos, rot, feet }
     }
 
@@ -1013,26 +986,26 @@ impl Motion {
         let vel = (f.q.inverse() * i.vel) * FLAT;
         let pace = vel.length();
         self.kind = Kind::Swim;
-        self.moving = true;
-        self.speed += (pace - self.speed) * (1.0 - (-8.0 * dt).exp());
-        self.beat.to(1.3 + 0.7 * smooth(0.0, 1.0, self.speed), 8.0, dt);
-        self.phase = (self.phase + self.beat.x * dt).rem_euclid(1.0);
+        self.st.moving = true;
+        self.st.speed += (pace - self.st.speed) * (1.0 - (-8.0 * dt).exp());
+        self.sp.beat.to(1.3 + 0.7 * smooth(0.0, 1.0, self.st.speed), 8.0, dt);
+        self.st.phase = (self.st.phase + self.sp.beat.x * dt).rem_euclid(1.0);
         let hip = sk.hip_h();
         let level = i.water.unwrap_or(i.at.y) - f.o.y;
         let [y, _, ry] = sk.trunk_at(0.0).unwrap_or([hip, 0.0, 0.4 * hip]);
         let bob = 0.02 * hip * (i.t * 3.1 + self.seed).sin();
         let height = level - (y + 0.25 * ry) + bob;
-        let pitch = self.pitch.to(0.14 + 0.02 * (self.phase * 2.0 * TAU).sin(), 6.0, dt);
-        let lean = self.lean.to((0.25 * turned).clamp(-0.3, 0.3), 8.0, dt);
-        let rot = Quat::from_euler(EulerRot::YXZ, 0.04 * (self.phase * TAU).sin(), pitch, lean + 0.05 * (self.phase * TAU).sin());
-        let mid = 0.5 * (sk.legs[LF].hip + sk.legs[LH].hip) * Vec3::new(0.0, 1.0, 1.0);
+        let pitch = self.sp.pitch.to(0.14 + 0.02 * (self.st.phase * 2.0 * TAU).sin(), 6.0, dt);
+        let lean = self.sp.lean.to((0.25 * turned).clamp(-0.3, 0.3), 8.0, dt);
+        let rot = Quat::from_euler(EulerRot::YXZ, 0.04 * (self.st.phase * TAU).sin(), pitch, lean + 0.05 * (self.st.phase * TAU).sin());
+        let mid = self.body_mid();
         let pos = mid + Vec3::Y * height - rot * mid;
         let mut feet = [(Vec3::ZERO, Quat::IDENTITY, false); 4];
         for idx in 0..4 {
             let g = sk.legs[idx];
-            let a = (self.phase + [0.0, 0.5, 0.5, 0.0][idx]) * TAU;
+            let a = (self.st.phase + [0.0, 0.5, 0.5, 0.0][idx]) * TAU;
             let long = g.full();
-            let strength = 0.6 + 0.4 * smooth(0.05, 0.6, self.speed);
+            let strength = 0.6 + 0.4 * smooth(0.05, 0.6, self.st.speed);
             let ankle = g.hip + Vec3::new(0.15 * g.hip.x, -(0.74 + 0.16 * a.cos()) * long, (0.34 * a.sin() * strength - 0.08) * long);
             let raise = 0.5 + 0.5 * a.cos();
             let sole = rot * Quat::IDENTITY;
@@ -1041,54 +1014,52 @@ impl Motion {
             *foot = Foot { planted: false, pos: f.out(paw), from: f.out(paw), n: Vec3::Y, yaw: i.yaw, load: 0.0, t: 0.0, span: 1.0, hurry: 7.0, beat: 0.0, ..*foot };
             feet[idx] = (paw, sole, false);
         }
-        self.wet = 1.0;
-        self.ends = [Spring { x: height, v: 0.0 }; 2];
-        self.beatwise = Vec3::ZERO;
-        self.hips = [Vec3::ZERO; 4];
-        self.spine[0].to((0.2 * turned).clamp(-0.4, 0.4) + 0.08 * (self.phase * TAU).sin(), 8.0, dt);
-        self.spine[1].to(-0.05, 8.0, dt);
-        self.spine[2].to(0.04 * (self.phase * TAU).sin(), 8.0, dt);
-        self.push.to(0.0, 10.0, dt);
+        self.st.wet = 1.0;
+        self.clear_stance(height);
+        self.sp.spine[0].to((0.2 * turned).clamp(-0.4, 0.4) + 0.08 * (self.st.phase * TAU).sin(), 8.0, dt);
+        self.sp.spine[1].to(-0.05, 8.0, dt);
+        self.sp.spine[2].to(0.04 * (self.st.phase * TAU).sin(), 8.0, dt);
+        self.sp.push.to(0.0, 10.0, dt);
         Plan { pos, rot, feet }
     }
 
     fn perform(&mut self, i: &Input, dt: f32) {
-        let calm = matches!(i.state, LocoState::Idle) && i.vel.length() < 0.06 && self.speed < 0.1;
+        let calm = matches!(i.state, LocoState::Idle) && i.vel.length() < 0.06 && self.st.speed < 0.1;
         if !calm {
-            (self.act, self.act_t, self.act_until, self.acts) = (Act::Stand, 0.0, 2.2, self.acts & !7);
+            (self.st.act, self.st.act_t, self.act_until, self.st.acts) = (Act::Stand, 0.0, 2.2, self.st.acts & !7);
             return;
         }
-        self.act_t += dt;
-        if self.wet > 0.5 && self.act != Act::Shake && self.act_t > 0.4 {
-            (self.act, self.act_t, self.act_until) = (Act::Shake, 0.0, 1.3);
+        self.st.act_t += dt;
+        if self.st.wet > 0.5 && self.st.act != Act::Shake && self.st.act_t > 0.4 {
+            (self.st.act, self.st.act_t, self.act_until) = (Act::Shake, 0.0, 1.3);
         }
-        if self.act_t < self.act_until {
+        if self.st.act_t < self.act_until {
             return;
         }
-        if self.act == Act::Shake {
-            self.wet = 0.0;
+        if self.st.act == Act::Shake {
+            self.st.wet = 0.0;
         }
-        self.acts += 1;
-        let r = noise(self.acts as f32, self.seed + 3.0);
-        let (act, long) = match (self.act, r) {
+        self.st.acts += 1;
+        let r = noise(self.st.acts as f32, self.seed + 3.0);
+        let (act, long) = match (self.st.act, r) {
             (Act::Stand, r) if r < 0.3 => (Act::Sniff, 2.4),
             (Act::Stand, r) if r < 0.48 => (Act::Paw, 1.8),
             (Act::Stand, r) if r < 0.66 => (Act::Shake, 1.2),
-            (Act::Stand, r) if r < 0.8 || self.acts & 7 < 4 => (Act::Scratch, 2.4),
+            (Act::Stand, r) if r < 0.8 || self.st.acts & 7 < 4 => (Act::Scratch, 2.4),
             (Act::Stand, _) => (Act::Sit, 3.5),
             _ => (Act::Stand, 0.8 + 1.4 * r),
         };
-        (self.act, self.act_t, self.act_until) = (act, 0.0, long);
-        let look = noise(self.acts as f32, self.seed + 5.0);
-        self.glance = if act == Act::Stand { Vec2::new((look - 0.5) * 1.3, (noise(self.acts as f32, self.seed + 6.0) - 0.4) * 0.3) } else { Vec2::ZERO };
+        (self.st.act, self.st.act_t, self.act_until) = (act, 0.0, long);
+        let look = noise(self.st.acts as f32, self.seed + 5.0);
+        self.st.glance = if act == Act::Stand { Vec2::new((look - 0.5) * 1.3, (noise(self.st.acts as f32, self.seed + 6.0) - 0.4) * 0.3) } else { Vec2::ZERO };
     }
 
     fn pose(&mut self, i: &Input, f: &Frame, plan: &Plan, turned: f32, dt: f32) -> Pose {
         let (sk, gp) = (self.sk, self.gp);
         let hip = sk.hip_h();
-        let shaking = self.act == Act::Shake;
-        let quake = if shaking { bump(self.act_t / self.act_until.max(0.1), 0.2, 0.7) * (i.t * 38.0).sin() } else { 0.0 };
-        let (body_pos, body_rot) = (plan.pos + self.off_pos, self.off_rot * plan.rot * Quat::from_rotation_z(0.05 * quake));
+        let shaking = self.st.act == Act::Shake;
+        let quake = if shaking { bump(self.st.act_t / self.act_until.max(0.1), 0.2, 0.7) * (i.t * 38.0).sin() } else { 0.0 };
+        let (body_pos, body_rot) = (plan.pos + self.st.off_pos, self.st.off_rot * plan.rot * Quat::from_rotation_z(0.05 * quake));
         let inv = body_rot.inverse();
         let mut inside = 0;
         let legs = std::array::from_fn(|idx| {
@@ -1149,9 +1120,9 @@ impl Motion {
 
         let still = i.vel.length() < 0.06 && i.state == LocoState::Idle;
         let (body_yaw, body_pitch, body_roll) = body_rot.to_euler(EulerRot::YXZ);
-        let hung = self.frame_p > 0.6;
-        let act = bump(self.act_t / self.act_until.max(0.1), 0.25, 0.75);
-        let sniff = self.sniff.x;
+        let hung = self.st.frame_p > 0.6;
+        let act = bump(self.st.act_t / self.act_until.max(0.1), 0.25, 0.75);
+        let sniff = self.sp.sniff.x;
         let aim = match i.state {
             LocoState::Anticipate => 0.18 * smooth(0.0, 1.0, i.progress),
             LocoState::Recovering => -0.2 * i.progress,
@@ -1161,22 +1132,22 @@ impl Motion {
             LocoState::Balance => -0.06,
             _ => 0.1 + ((sk.trunk[1][1] - sk.nose.y) / (sk.nose - sk.neck).length()).clamp(0.0, 0.6),
         };
-        let sitting = self.sit.x;
+        let sitting = self.sp.sit.x;
         let steady = if hung { 0.0 } else { (0.95 * body_pitch).clamp(-0.6, 0.6) };
-        let look = if still { self.glance.x * 0.7 } else { (0.75 * i.look + 0.04 * turned).clamp(-0.6, 0.6) };
-        let rock = (self.spine[1].x + self.beatwise.y) * 0.3;
-        let yaw = self.head[0].to(look - body_yaw - 0.4 * self.spine[0].x + 0.35 * quake, if shaking { 60.0 } else { 11.0 }, dt);
-        let pitch = self.head[1].to(aim - 0.95 * sniff + if still { self.glance.y } else { 0.0 } + 0.1 * sitting, 20.0, dt) - steady - rock + sniff * 0.07 * (i.t * 13.0).sin();
-        let roll = self.head[2].to(-0.8 * body_roll + if self.act == Act::Scratch { 0.35 * act } else { 0.0 } + 0.5 * quake, if shaking { 60.0 } else { 16.0 }, dt);
+        let look = if still { self.st.glance.x * 0.7 } else { (0.75 * i.look + 0.04 * turned).clamp(-0.6, 0.6) };
+        let rock = (self.sp.spine[1].x + self.st.beatwise.y) * 0.3;
+        let yaw = self.sp.head[0].to(look - body_yaw - 0.4 * self.sp.spine[0].x + 0.35 * quake, if shaking { 60.0 } else { 11.0 }, dt);
+        let pitch = self.sp.head[1].to(aim - 0.95 * sniff + if still { self.st.glance.y } else { 0.0 } + 0.1 * sitting, 20.0, dt) - steady - rock + sniff * 0.07 * (i.t * 13.0).sin();
+        let roll = self.sp.head[2].to(-0.8 * body_roll + if self.st.act == Act::Scratch { 0.35 * act } else { 0.0 } + 0.5 * quake, if shaking { 60.0 } else { 16.0 }, dt);
         if still {
-            self.spine[0].x += (0.3 * self.glance.x - self.spine[0].x) * (1.0 - (-3.0 * dt).exp());
+            self.sp.spine[0].x += (0.3 * self.st.glance.x - self.sp.spine[0].x) * (1.0 - (-3.0 * dt).exp());
         }
 
         let flick = |side: f32| {
             let slot = i.t * 0.7 + self.seed + 10.0 * side;
             if noise(slot, self.seed + side) > 0.7 { -0.5 * ((slot.fract() * 8.0).min(1.0) * PI).sin() } else { 0.0 }
         };
-        let back = -0.3 * self.gallop.x * self.go.x - if i.state == LocoState::Airborne { 0.3 } else { 0.0 };
+        let back = -0.3 * self.sp.gallop.x * self.sp.go.x - if i.state == LocoState::Airborne { 0.3 } else { 0.0 };
         let ears = [0, 1].map(|s| self.ear[s].to(flick(s as f32) + back + 0.4 * quake, 30.0, 0.5, dt));
 
         let high = match i.state {
@@ -1185,30 +1156,30 @@ impl Motion {
             LocoState::Swim => 0.05,
             LocoState::Balance => 0.1,
             LocoState::Airborne => 0.1 - 0.5 * (i.vel.y / gp.take_off_ms.max(0.5)).clamp(-0.6, 0.6),
-            _ => mix(self.chain.droop, mix(-0.08, 0.12, self.gallop.x.clamp(0.0, 1.0)), self.go.x.clamp(0.0, 1.0)),
-        } - 0.5 * self.push.x.clamp(-1.0, 0.6) * (1.0 - hung as u8 as f32) - 0.3 * sitting + 0.4 * self.sqv.clamp(-0.5, 0.5);
-        let counter = if self.kind == Kind::Balance { -3.2 * body_roll } else { -0.8 * self.lean.x };
-        let pelvis = body_pitch + self.frame_p + 0.7 * (self.spine[1].x + self.beatwise.y);
+            _ => mix(self.chain.droop, mix(-0.08, 0.12, self.sp.gallop.x.clamp(0.0, 1.0)), self.sp.go.x.clamp(0.0, 1.0)),
+        } - 0.5 * self.sp.push.x.clamp(-1.0, 0.6) * (1.0 - hung as u8 as f32) - 0.3 * sitting + 0.4 * self.st.sqv.clamp(-0.5, 0.5);
+        let counter = if self.kind == Kind::Balance { -3.2 * body_roll } else { -0.8 * self.sp.lean.x };
+        let pelvis = body_pitch + self.st.frame_p + 0.7 * (self.sp.spine[1].x + self.st.beatwise.y);
         let wave = |k: usize| {
             let lag = 0.8 * k as f32;
-            let calm = (1.0 - self.go.x.clamp(0.0, 1.0)) * 0.12 * (i.t * 1.7 + self.seed - lag).sin() * (0.5 + 0.5 * (i.t * 0.23 + self.seed).sin());
-            calm + self.go.x * 0.06 * (self.phase * TAU - lag).sin() + 0.5 * quake * ((i.t * 38.0 - lag).sin())
+            let calm = (1.0 - self.sp.go.x.clamp(0.0, 1.0)) * 0.12 * (i.t * 1.7 + self.seed - lag).sin() * (0.5 + 0.5 * (i.t * 0.23 + self.seed).sin());
+            calm + self.sp.go.x * 0.06 * (self.st.phase * TAU - lag).sin() + 0.5 * quake * ((i.t * 38.0 - lag).sin())
         };
-        let bob = self.go.x * 0.05 * (2.0 * self.phase * TAU).sin();
+        let bob = self.sp.go.x * 0.05 * (2.0 * self.st.phase * TAU).sin();
         let tail = self.chain.update(i.yaw + body_yaw, high + bob, counter, pelvis, wave, dt);
         Pose {
-            frame_origin: self.frame_o,
-            frame_pitch: self.frame_p,
+            frame_origin: self.st.frame_o,
+            frame_pitch: self.st.frame_p,
             body_pos,
             body_rot,
             legs,
-            spine: Vec3::new(self.spine[0].x, self.spine[1].x, self.spine[2].x + 0.3 * quake) + self.beatwise,
-            breath: 0.03 * (i.t * 2.2 + self.seed).sin() * mix(1.0, 1.6, self.go.x.clamp(0.0, 1.0)),
+            spine: Vec3::new(self.sp.spine[0].x, self.sp.spine[1].x, self.sp.spine[2].x + 0.3 * quake) + self.st.beatwise,
+            breath: 0.03 * (i.t * 2.2 + self.seed).sin() * mix(1.0, 1.6, self.sp.go.x.clamp(0.0, 1.0)),
             head: Vec3::new(yaw, pitch, roll),
             ears,
             tail,
             kind: self.kind,
-            cycle: Cycle { freq: self.beat.x, duty: self.duty.x, drop: self.drop.x, reach: 0.0, share: AHEAD },
+            cycle: Cycle { freq: self.sp.beat.x, duty: self.sp.duty.x, drop: self.sp.drop.x, reach: 0.0, share: AHEAD },
             beats: self.feet.map(|l| l.beat),
         }
     }

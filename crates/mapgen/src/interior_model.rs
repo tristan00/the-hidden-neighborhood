@@ -1,5 +1,7 @@
 use serde::Deserialize;
-use sim::map::{point_in_polygon as inside, AreaKind, BuildingKind, MapData, RoomKind, Vec2, YardKind};
+#[cfg(test)]
+use sim::map::RoomKind;
+use sim::map::{centroid, point_in_polygon as inside, AreaKind, BuildingKind, MapData, Vec2, YardKind};
 use std::sync::OnceLock;
 
 #[derive(Deserialize)]
@@ -61,12 +63,10 @@ struct Models {
     bedrooms: Gbdt,
     bathrooms: Gbdt,
     has_basement: Gbdt,
-    has_garage: Gbdt,
 }
 
 #[derive(Deserialize)]
 struct Stats {
-    back_door_rate: f32,
     open_plan_rate: f32,
 }
 
@@ -83,6 +83,7 @@ pub struct Template {
     pub bedrooms: usize,
     pub has_garage: bool,
     pub open_plan: bool,
+    #[cfg(test)]
     pub rooms: Vec<(RoomKind, f32, f32, f32, f32)>,
 }
 
@@ -93,6 +94,7 @@ struct RawTemplate {
     bedrooms: usize,
     has_garage: bool,
     open_plan: bool,
+    #[cfg(test)]
     rooms: Vec<(String, f32, f32, f32, f32)>,
 }
 
@@ -101,6 +103,7 @@ struct TemplatesDoc {
     templates: Vec<RawTemplate>,
 }
 
+#[cfg(test)]
 fn parse_room_kind(s: &str) -> RoomKind {
     match s {
         "Hall" => RoomKind::Hall,
@@ -136,6 +139,7 @@ fn templates() -> &'static [Template] {
                 bedrooms: r.bedrooms,
                 has_garage: r.has_garage,
                 open_plan: r.open_plan,
+                #[cfg(test)]
                 rooms: r.rooms.into_iter().map(|(k, a, b, c, d)| (parse_room_kind(&k), a, b, c, d)).collect(),
             })
             .collect()
@@ -147,9 +151,7 @@ pub struct Prediction {
     pub bedrooms: usize,
     pub bathrooms: usize,
     pub p_basement: f32,
-    pub p_garage: f32,
     pub open_plan_rate: f32,
-    pub back_door_rate: f32,
 }
 
 pub fn predict(
@@ -186,14 +188,11 @@ pub fn predict(
     let beds = doc.models.bedrooms.reg(&row).round().clamp(1.0, 6.0) as usize;
     let baths = doc.models.bathrooms.reg(&row).round().clamp(1.0, 5.0) as usize;
     let p_basement = doc.models.has_basement.prob_yes(&row).clamp(0.02, 0.95);
-    let p_garage = doc.models.has_garage.prob_yes(&row).clamp(0.02, 0.95);
     Some(Prediction {
         bedrooms: beds,
         bathrooms: baths,
         p_basement,
-        p_garage,
         open_plan_rate: doc.stats.open_plan_rate,
-        back_door_rate: doc.stats.back_door_rate,
     })
 }
 
@@ -228,7 +227,9 @@ pub enum Side {
 #[derive(Clone, Copy, Debug)]
 pub struct Surroundings {
     pub lot_m2: Option<f32>,
+    #[cfg(test)]
     pub has_detached_garage: bool,
+    #[cfg(test)]
     pub driveway_side: Option<Side>,
     pub backyard_side: Option<Side>,
     pub backyard_anchor: Option<Vec2>,
@@ -236,42 +237,42 @@ pub struct Surroundings {
 
 pub fn surroundings(map: &MapData, bi: usize, o: Vec2, u: Vec2, v: Vec2, w: f32, d: f32) -> Surroundings {
     let b = &map.buildings[bi];
-    let n = b.footprint.len().max(1) as f32;
-    let c = Vec2::new(b.footprint.iter().map(|q| q.x).sum::<f32>() / n, b.footprint.iter().map(|q| q.y).sum::<f32>() / n);
+    let c = centroid(&b.footprint);
     let lot = map.lots.iter().find(|l| inside(c, &l.outline));
     let lot_m2 = lot.map(|l| sim::map::signed_area(&l.outline).abs());
+    #[cfg(test)]
     let has_detached_garage = lot.is_some_and(|l| {
         map.buildings
             .iter()
             .enumerate()
-            .any(|(j, ob)| j != bi && ob.kind == BuildingKind::Garage && {
-                let on = ob.footprint.len().max(1) as f32;
-                let oc = Vec2::new(ob.footprint.iter().map(|q| q.x).sum::<f32>() / on, ob.footprint.iter().map(|q| q.y).sum::<f32>() / on);
-                inside(oc, &l.outline)
-            })
+            .any(|(j, ob)| j != bi && ob.kind == BuildingKind::Garage && inside(centroid(&ob.footprint), &l.outline))
     });
-    let to_world = |s: f32, t: f32| Vec2::new(o.x + u.x * s + v.x * t, o.y + u.y * s + v.y * t);
+    let to_world = |s: f32, t: f32| o + u * s + v * t;
     let side_probes = [
-        (Side::Front, to_world(w * 0.5, -1.2), Vec2::new(-v.x, -v.y)),
+        (Side::Front, to_world(w * 0.5, -1.2), -v),
         (Side::Rear, to_world(w * 0.5, d + 1.2), v),
-        (Side::Left, to_world(-1.2, d * 0.5), Vec2::new(-u.x, -u.y)),
+        (Side::Left, to_world(-1.2, d * 0.5), -u),
         (Side::Right, to_world(w + 1.2, d * 0.5), u),
     ];
-    let mut driveway_side = None;
-    let mut best_drive = f32::INFINITY;
-    for y in map.yard_objects.iter().filter(|y| y.kind == YardKind::Driveway) {
-        for &(side, p, _) in &side_probes {
-            let dd = if inside(p, &y.outline) {
-                0.0
-            } else {
-                y.outline.iter().map(|q| (q.x - p.x).hypot(q.y - p.y)).fold(f32::INFINITY, f32::min)
-            };
-            if dd < 3.5 && dd < best_drive {
-                best_drive = dd;
-                driveway_side = Some(side);
+    #[cfg(test)]
+    let driveway_side = {
+        let mut driveway_side = None;
+        let mut best_drive = f32::INFINITY;
+        for y in map.yard_objects.iter().filter(|y| y.kind == YardKind::Driveway) {
+            for &(side, p, _) in &side_probes {
+                let dd = if inside(p, &y.outline) {
+                    0.0
+                } else {
+                    y.outline.iter().map(|q| q.dist(p)).fold(f32::INFINITY, f32::min)
+                };
+                if dd < 3.5 && dd < best_drive {
+                    best_drive = dd;
+                    driveway_side = Some(side);
+                }
             }
         }
-    }
+        driveway_side
+    };
     let mut backyard_side = None;
     let mut backyard_anchor = None;
     let mut best_yard = 0.0f32;
@@ -282,7 +283,7 @@ pub fn surroundings(map: &MapData, bi: usize, o: Vec2, u: Vec2, v: Vec2, w: f32,
         let mut score = if side == Side::Rear { 1.5 } else { 0.6 };
         let mut open = 0.0f32;
         for step in [1.2f32, 2.5, 4.0, 6.0] {
-            let q = Vec2::new(base.x + out.x * (step - 1.2), base.y + out.y * (step - 1.2));
+            let q = base + out * (step - 1.2);
             let in_other_bld = map.buildings.iter().enumerate().any(|(j, ob)| j != bi && inside(q, &ob.footprint));
             if in_other_bld {
                 break;
@@ -294,7 +295,7 @@ pub fn surroundings(map: &MapData, bi: usize, o: Vec2, u: Vec2, v: Vec2, w: f32,
         score += open * 1.2;
         let mut patio_pt = None;
         for y in map.yard_objects.iter().filter(|y| matches!(y.kind, YardKind::Patio | YardKind::Deck | YardKind::Pool | YardKind::Porch)) {
-            let near = inside(base, &y.outline) || y.outline.iter().any(|q| (q.x - base.x).hypot(q.y - base.y) < 3.0);
+            let near = inside(base, &y.outline) || y.outline.iter().any(|q| q.dist(base) < 3.0);
             if near {
                 score += match y.kind {
                     YardKind::Patio | YardKind::Deck => 6.0,
@@ -302,8 +303,7 @@ pub fn surroundings(map: &MapData, bi: usize, o: Vec2, u: Vec2, v: Vec2, w: f32,
                     _ => 1.5,
                 };
                 if matches!(y.kind, YardKind::Patio | YardKind::Deck) && patio_pt.is_none() {
-                    let pn = y.outline.len().max(1) as f32;
-                    patio_pt = Some(Vec2::new(y.outline.iter().map(|q| q.x).sum::<f32>() / pn, y.outline.iter().map(|q| q.y).sum::<f32>() / pn));
+                    patio_pt = Some(centroid(&y.outline));
                 }
             }
         }
@@ -320,7 +320,15 @@ pub fn surroundings(map: &MapData, bi: usize, o: Vec2, u: Vec2, v: Vec2, w: f32,
             }
         }
     }
-    Surroundings { lot_m2, has_detached_garage, driveway_side, backyard_side, backyard_anchor }
+    Surroundings {
+        lot_m2,
+        #[cfg(test)]
+        has_detached_garage,
+        #[cfg(test)]
+        driveway_side,
+        backyard_side,
+        backyard_anchor,
+    }
 }
 
 #[cfg(test)]

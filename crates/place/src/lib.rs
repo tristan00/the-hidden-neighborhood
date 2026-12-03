@@ -1,16 +1,76 @@
-
-use area_describer::gather::{Report, Status};
-use area_describer::presets;
+use area::store::{Key, Store};
+use area_describer::gather::Status;
+use area_describer::net::{HttpClient, NetPolicy};
+use area_describer::{presets, Event, EventSink};
 use sim::map::MapData;
-use area::store::Key;
-use std::path::Path;
 
 pub use mapgen::{DEFAULT_SEED, TEST_MAP_NAME};
 
+const TEST_MAP_LAT_LON: (f64, f64) = (43.67, -79.40);
+
+pub struct Pipeline {
+    pub http: HttpClient,
+    pub store: Store,
+}
+
+impl Default for Pipeline {
+    fn default() -> Self {
+        Self { http: HttpClient::new(NetPolicy::default()), store: Store::default_areas() }
+    }
+}
+
+impl Pipeline {
+    pub fn new(http: HttpClient, store: Store) -> Self {
+        Self { http, store }
+    }
+
+    pub fn describe(&self, key: Key, on_event: &mut EventSink<'_>) -> Result<(), String> {
+        if self.store.is_fresh(key) {
+            on_event(Event::Source("Saved map data", Status::Loaded));
+            return Ok(());
+        }
+        area_describer::describe_into_store_with(&self.http, &self.store, key.lat, key.lon, key.size_m, on_event)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn at(&self, lat: f64, lon: f64, size: f64, seed: u64) -> Result<(MapData, area::Area), String> {
+        let a = self.store.load(Key::new(lat, lon, size))?;
+        let m = mapgen::gamify_area(&a, seed).map_err(|e| e.to_string())?;
+        Ok((m, a))
+    }
+
+    pub fn load_sized(&self, name: &str, seed: u64, size: f64) -> Result<MapData, String> {
+        if name == TEST_MAP_NAME {
+            return Ok(mapgen::test_map(seed));
+        }
+        if let Ok(PlaceSpec::LatLon { lat, lon }) = PlaceSpec::parse(name) {
+            return self.at(lat, lon, size, seed).map(|(m, _)| m);
+        }
+        let p = presets::find(name).ok_or_else(|| {
+            let names: Vec<&str> = presets::all().iter().map(|p| p.name.as_str()).collect();
+            format!("unknown map '{name}' (available: {TEST_MAP_NAME}, {})", names.join(", "))
+        })?;
+        self.at(p.lat, p.lon, size, seed).map(|(m, _)| m)
+    }
+
+    pub fn level(&self, place: &PlaceSpec, size_m: f64, seed: u64, spec: &PlanSpec) -> Result<(MapData, mapgen::gamify::Gamified), String> {
+        let (mut map, lat, lon, lots) = match place {
+            PlaceSpec::Preset(n) if n == TEST_MAP_NAME => (mapgen::test_map(seed), TEST_MAP_LAT_LON.0, TEST_MAP_LAT_LON.1, 0),
+            _ => {
+                let (lat, lon) = place.coords()?;
+                let (m, a) = self.at(lat, lon, size_m, seed)?;
+                (m, lat, lon, mapgen::surveyed_lots(&a))
+            }
+        };
+        let g = plan(&mut map, lat, lon, lots, spec, seed)?;
+        map.build_index();
+        Ok((map, g))
+    }
+}
+
 pub fn at(lat: f64, lon: f64, size: f64, seed: u64) -> Result<(MapData, area::Area), String> {
-    let a = area_describer::store().load(Key::new(lat, lon, size))?;
-    let m = mapgen::gamify_area(&a, seed).map_err(|e| e.to_string())?;
-    Ok((m, a))
+    Pipeline::default().at(lat, lon, size, seed)
 }
 
 pub fn box_square(bbox: (f64, f64, f64, f64)) -> Result<Key, String> {
@@ -21,35 +81,12 @@ pub fn box_square(bbox: (f64, f64, f64, f64)) -> Result<Key, String> {
     Ok(Key::new(lat, lon, h.round()))
 }
 
-pub fn in_box(bbox: (f64, f64, f64, f64), seed: u64) -> Result<MapData, String> {
-    let k = box_square(bbox)?;
-    at(k.lat, k.lon, k.size_m, seed).map(|(m, _)| m)
-}
-
-pub fn describe_if_new(key: Key, cache_dir: &Path, report: &mut Report) -> Result<(), String> {
-    if area_describer::store().contains(key) {
-        report("Saved map data", Status::Cached);
-        return Ok(());
-    }
-    area_describer::describe_into_store(key.lat, key.lon, key.size_m, cache_dir, report).map(|_| ()).map_err(|e| e.to_string())
-}
-
-pub fn load(name: &str, seed: u64) -> Result<MapData, String> {
-    load_sized(name, seed, area_describer::DEFAULT_SIZE_M)
+pub fn describe(key: Key, on_event: &mut EventSink<'_>) -> Result<(), String> {
+    Pipeline::default().describe(key, on_event)
 }
 
 pub fn load_sized(name: &str, seed: u64, size: f64) -> Result<MapData, String> {
-    if name == TEST_MAP_NAME {
-        return Ok(mapgen::test_map(seed));
-    }
-    if let Ok(PlaceSpec::LatLon { lat, lon }) = PlaceSpec::parse(name) {
-        return at(lat, lon, size, seed).map(|(m, _)| m);
-    }
-    let p = presets::find(name).ok_or_else(|| {
-        let names: Vec<&str> = presets::PRESETS.iter().map(|p| p.name).collect();
-        format!("unknown map '{name}' (available: {TEST_MAP_NAME}, {})", names.join(", "))
-    })?;
-    at(p.lat, p.lon, size, seed).map(|(m, _)| m)
+    Pipeline::default().load_sized(name, seed, size)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -80,6 +117,13 @@ impl PlaceSpec {
         }
     }
 
+    pub fn coords(&self) -> Result<(f64, f64), String> {
+        match self {
+            PlaceSpec::LatLon { lat, lon } => Ok((*lat, *lon)),
+            PlaceSpec::Preset(n) => presets::find(n).map(|p| (p.lat, p.lon)).ok_or_else(|| format!("unknown map '{n}'")),
+        }
+    }
+
     pub fn to_arg(&self) -> String {
         match self {
             PlaceSpec::Preset(n) => format!("preset:{n}"),
@@ -89,7 +133,7 @@ impl PlaceSpec {
 
     pub fn title(&self) -> String {
         match self {
-            PlaceSpec::Preset(n) => presets::find(n).map_or(n.clone(), |p| p.title.to_string()),
+            PlaceSpec::Preset(n) => presets::find(n).map_or(n.clone(), |p| p.title.clone()),
             PlaceSpec::LatLon { lat, lon } => format!("{lat:.4}, {lon:.4}"),
         }
     }
@@ -144,21 +188,38 @@ pub fn plan(map: &mut MapData, lat: f64, lon: f64, surveyed_lots: usize, spec: &
     Ok(g)
 }
 
-pub const TEST_MAP_LAT_LON: (f64, f64) = (43.67, -79.40);
+pub fn level(place: &PlaceSpec, size_m: f64, seed: u64, spec: &PlanSpec) -> Result<(MapData, mapgen::gamify::Gamified), String> {
+    Pipeline::default().level(place, size_m, seed, spec)
+}
 
-pub fn level(place: &PlaceSpec, seed: u64, spec: &PlanSpec) -> Result<(MapData, mapgen::gamify::Gamified), String> {
-    let (mut map, lat, lon, lots) = match place {
-        PlaceSpec::Preset(n) if n == TEST_MAP_NAME => (mapgen::test_map(seed), TEST_MAP_LAT_LON.0, TEST_MAP_LAT_LON.1, 0),
-        PlaceSpec::Preset(n) => {
-            let p = presets::find(n).ok_or_else(|| format!("unknown map '{n}'"))?;
-            let (m, a) = at(p.lat, p.lon, area_describer::DEFAULT_SIZE_M, seed)?;
-            (m, p.lat, p.lon, mapgen::surveyed_lots(&a))
-        }
-        PlaceSpec::LatLon { lat, lon } => {
-            let (m, a) = at(*lat, *lon, area_describer::DEFAULT_SIZE_M, seed)?;
-            (m, *lat, *lon, mapgen::surveyed_lots(&a))
-        }
-    };
-    let g = plan(&mut map, lat, lon, lots, spec, seed)?;
-    Ok((map, g))
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use area::store::StorePolicy;
+    use area_describer::net::CacheMode;
+
+    #[test]
+    fn pipeline_respects_injected_store_and_http_policy() {
+        let dir = std::env::temp_dir().join(format!("urban_life_pipeline_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut net = NetPolicy::default();
+        net.cache = CacheMode::Disabled;
+        let store = Store::with_policy(&dir, StorePolicy { enabled: true, min_version: 1 });
+        let mut a = area::Area::default();
+        a.schema = area::SCHEMA.into();
+        a.describer_version = 1;
+        a.place.lat = 43.67;
+        a.place.lon = -79.40;
+        a.place.size_m = 400.0;
+        store.put(&a).unwrap();
+        let pipe = Pipeline::new(HttpClient::new(net), store);
+        let mut saw_saved = false;
+        pipe.describe(Key::new(43.67, -79.40, 400.0), &mut |ev| {
+            if matches!(ev, Event::Source("Saved map data", Status::Loaded)) {
+                saw_saved = true;
+            }
+        }).unwrap();
+        assert!(saw_saved);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

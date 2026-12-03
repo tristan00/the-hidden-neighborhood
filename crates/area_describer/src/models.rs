@@ -1,9 +1,29 @@
 
-use crate::json::{self, Json};
 use crate::lidar::{Cloud, Grids, RoofFit, RoofShape};
-use crate::scene::{point_in_polygon, signed_area, BuildingKind, Vec2};
+use crate::scene::{dist_to_boundary, point_in_polygon, signed_area, BuildingKind, Vec2};
+use serde::Deserialize;
 use std::sync::OnceLock;
 
+#[derive(Deserialize)]
+struct RawTree {
+    f: Vec<i32>,
+    t: Vec<f64>,
+    m: Vec<f64>,
+    l: Vec<u32>,
+    r: Vec<u32>,
+    v: Vec<f64>,
+}
+
+#[derive(Deserialize)]
+struct RawGbdt {
+    #[serde(default)]
+    features: Vec<String>,
+    #[serde(default)]
+    classes: Vec<String>,
+    #[serde(default)]
+    baseline: Vec<f64>,
+    trees: Vec<Vec<RawTree>>,
+}
 
 struct Tree {
     feat: Vec<i32>,
@@ -36,42 +56,26 @@ pub struct Gbdt {
     trees: Vec<Vec<Tree>>,
 }
 
-fn nums(j: Option<&Json>) -> Vec<f64> {
-    j.and_then(Json::as_arr).map_or(Vec::new(), |a| a.iter().filter_map(Json::as_f64).collect())
-}
-
 impl Gbdt {
     pub fn from_json(text: &str) -> Result<Gbdt, String> {
-        let j = json::parse(text)?;
-        let strs = |k: &str| -> Vec<String> { j.get(k).and_then(Json::as_arr).map_or(Vec::new(), |a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()) };
-        let features = strs("features");
-        let classes = strs("classes");
-        let baseline = nums(j.get("baseline"));
-        let mut trees = Vec::new();
-        for it in j.get("trees").and_then(Json::as_arr).ok_or("no trees")? {
-            let mut per = Vec::new();
-            for t in it.as_arr().ok_or("bad iteration")? {
-                let tree = Tree {
-                    feat: nums(t.get("f")).into_iter().map(|v| v as i32).collect(),
-                    thr: nums(t.get("t")),
-                    missing_left: nums(t.get("m")).into_iter().map(|v| v != 0.0).collect(),
-                    left: nums(t.get("l")).into_iter().map(|v| v as u32).collect(),
-                    right: nums(t.get("r")).into_iter().map(|v| v as u32).collect(),
-                    value: nums(t.get("v")),
-                };
-                let n = tree.feat.len();
-                if n == 0 || [tree.thr.len(), tree.missing_left.len(), tree.left.len(), tree.right.len(), tree.value.len()].iter().any(|&l| l != n) {
+        let raw: RawGbdt = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let mut trees = Vec::with_capacity(raw.trees.len());
+        for it in raw.trees {
+            let mut per = Vec::with_capacity(it.len());
+            for t in it {
+                let n = t.f.len();
+                if n == 0 || [t.t.len(), t.m.len(), t.l.len(), t.r.len(), t.v.len()].iter().any(|&l| l != n) {
                     return Err("tree arrays differ in length".into());
                 }
-                per.push(tree);
+                per.push(Tree { feat: t.f, thr: t.t, missing_left: t.m.into_iter().map(|v| v != 0.0).collect(), left: t.l, right: t.r, value: t.v });
             }
             trees.push(per);
         }
-        let outputs = if classes.is_empty() || (classes.len() == 2 && baseline.len() == 1) { 1 } else { classes.len() };
-        if baseline.len() != outputs || trees.iter().any(|t| t.len() != outputs) {
-            return Err(format!("{} outputs, baseline {}, trees per iteration {:?}", outputs, baseline.len(), trees.first().map(|t| t.len())));
+        let outputs = if raw.classes.is_empty() || (raw.classes.len() == 2 && raw.baseline.len() == 1) { 1 } else { raw.classes.len() };
+        if raw.baseline.len() != outputs || trees.iter().any(|t| t.len() != outputs) {
+            return Err(format!("{} outputs, baseline {}, trees per iteration {:?}", outputs, raw.baseline.len(), trees.first().map(|t| t.len())));
         }
-        Ok(Gbdt { features, classes, baseline, trees })
+        Ok(Gbdt { features: raw.features, classes: raw.classes, baseline: raw.baseline, trees })
     }
 
     pub fn predict_with(&self, names: &[&str], row: &[f32]) -> Vec<f64> {
@@ -168,44 +172,10 @@ fn pct(sorted: &[f32], q: f32) -> f32 {
     sorted[((sorted.len() - 1) as f32 * q).round() as usize]
 }
 
-fn dist_boundary(p: Vec2, poly: &[Vec2]) -> f32 {
-    let mut best = f32::MAX;
-    for i in 0..poly.len() {
-        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
-        let (dx, dy) = (b.x - a.x, b.y - a.y);
-        let l2 = dx * dx + dy * dy;
-        let t = if l2 > 0.0 { (((p.x - a.x) * dx + (p.y - a.y) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-        best = best.min((p.x - a.x - t * dx).hypot(p.y - a.y - t * dy));
-    }
-    best
-}
-
 pub(crate) fn min_rect(fp: &[Vec2]) -> (Vec2, Vec2, f32, f32) {
-    let mut best = (f32::MAX, Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), 0.0, 0.0);
-    for i in 0..fp.len() {
-        let (a, b) = (fp[i], fp[(i + 1) % fp.len()]);
-        let l = (b.x - a.x).hypot(b.y - a.y);
-        if l < 0.2 {
-            continue;
-        }
-        let d = Vec2::new((b.x - a.x) / l, (b.y - a.y) / l);
-        let n = Vec2::new(-d.y, d.x);
-        let (mut u0, mut u1, mut v0, mut v1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
-        for p in fp {
-            let (u, v) = (p.x * d.x + p.y * d.y, p.x * n.x + p.y * n.y);
-            u0 = u0.min(u);
-            u1 = u1.max(u);
-            v0 = v0.min(v);
-            v1 = v1.max(v);
-        }
-        let area = (u1 - u0) * (v1 - v0);
-        if area < best.0 {
-            let (uc, vc) = ((u0 + u1) / 2.0, (v0 + v1) / 2.0);
-            let c = Vec2::new(uc * d.x + vc * n.x, uc * d.y + vc * n.y);
-            best = if u1 - u0 >= v1 - v0 { (area, c, d, (u1 - u0) / 2.0, (v1 - v0) / 2.0) } else { (area, c, n, (v1 - v0) / 2.0, (u1 - u0) / 2.0) };
-        }
-    }
-    (best.1, best.2, best.3, best.4)
+    area::geom::min_rect(fp).map_or((Vec2::ZERO, Vec2::new(1.0, 0.0), 0.0, 0.0), |(c, l, s, ang)| {
+        ((c[0] + c[2]) * 0.5, Vec2::new(ang.cos(), ang.sin()), l * 0.5, s * 0.5)
+    })
 }
 
 fn eig3_min(m: [[f64; 3]; 3]) -> ([f64; 3], [f64; 3]) {
@@ -247,31 +217,6 @@ fn eig3_min(m: [[f64; 3]; 3]) -> ([f64; 3], [f64; 3]) {
     let w = [a[idx[0]][idx[0]], a[idx[1]][idx[1]], a[idx[2]][idx[2]]];
     let k = idx[0];
     (w, [v[0][k], v[1][k], v[2][k]])
-}
-
-fn component_sizes(cells: &[(i32, i32)]) -> Vec<usize> {
-    use std::collections::HashSet;
-    let set: HashSet<(i32, i32)> = cells.iter().copied().collect();
-    let mut seen: HashSet<(i32, i32)> = HashSet::new();
-    let mut out = Vec::new();
-    for &c in &set {
-        if !seen.insert(c) {
-            continue;
-        }
-        let mut stack = vec![c];
-        let mut n = 0;
-        while let Some((x, y)) = stack.pop() {
-            n += 1;
-            for d in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                let q = (x + d.0, y + d.1);
-                if set.contains(&q) && seen.insert(q) {
-                    stack.push(q);
-                }
-            }
-        }
-        out.push(n);
-    }
-    out
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -362,7 +307,7 @@ pub fn features(cloud: &Cloud, g: &Grids, footprint: &[Vec2], fit: Option<&RoofF
     let eroded = area - perim * 0.5 >= 6.0;
     let inner = |p: Vec2| -> bool {
         let q = local(p);
-        point_in_polygon(q, footprint) && (!eroded || dist_boundary(q, footprint) >= 0.5)
+        point_in_polygon(q, footprint) && (!eroded || dist_to_boundary(footprint, q) >= 0.5)
     };
     let in_cells: Vec<usize> = cells.iter().copied().filter(|&c| inner(g.centre(c))).collect();
     let in_cells = if in_cells.len() >= 4 { in_cells } else { cells.clone() };
@@ -543,7 +488,7 @@ pub fn features(cloud: &Cloud, g: &Grids, footprint: &[Vec2], fit: Option<&RoofF
             let mut uniq = cells;
             uniq.sort();
             uniq.dedup();
-            sizes.extend(component_sizes(&uniq));
+            sizes.extend(crate::raster::components_sparse(&uniq));
         }
         let tot_c: usize = sizes.iter().sum();
         let min = (0.05 * tot_c as f32).max(4.0);

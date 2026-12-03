@@ -187,6 +187,7 @@ fn category(map: &MapData, o: Owner) -> &'static str {
             YardKind::Greenhouse => "greenhouse",
             YardKind::Shrub => "shrub",
             YardKind::Bay => "bay window",
+            YardKind::Canopy => "canopy",
         },
         Owner::Thing(_) => "household thing",
         Owner::Building(_) => "building",

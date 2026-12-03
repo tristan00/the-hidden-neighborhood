@@ -35,6 +35,7 @@ struct Toast;
 fn spawn_toast(mut commands: Commands) {
     commands.spawn((
         Toast,
+        crate::screen::Persistent,
         Node { position_type: PositionType::Absolute, top: Val::Px(12.0), left: Val::Percent(30.0), max_width: Val::Percent(60.0), padding: UiRect::all(Val::Px(8.0)), ..default() },
         BackgroundColor(Color::srgba(0.05, 0.08, 0.12, 0.85)),
         Visibility::Hidden,
@@ -54,7 +55,7 @@ fn show_notice(time: Res<Time<Real>>, notice: Res<Notice>, mut until: Local<f32>
 }
 
 fn new_file(kind: &str, extension: &str) -> Result<PathBuf, String> {
-    let dir = area_describer::data_dir().join("captures");
+    let dir = area::data_dir().join("captures");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
     Ok(dir.join(format!("{kind}-{ms}.{extension}")))

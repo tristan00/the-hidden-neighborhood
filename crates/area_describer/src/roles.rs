@@ -20,28 +20,7 @@ fn gap(a: &[Vec2], b: &[Vec2]) -> f32 {
 }
 
 fn sides(p: &[Vec2]) -> (f32, f32) {
-    let mut best = (f32::MAX, 0.0, 0.0);
-    for i in 0..p.len() {
-        let (a, b) = (p[i], p[(i + 1) % p.len()]);
-        let l = (b.x - a.x).hypot(b.y - a.y);
-        if l < 0.3 {
-            continue;
-        }
-        let (u, v) = ((b.x - a.x) / l, (b.y - a.y) / l);
-        let (mut s0, mut s1, mut t0, mut t1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
-        for q in p {
-            let (s, t) = (q.x * u + q.y * v, q.y * u - q.x * v);
-            s0 = s0.min(s);
-            s1 = s1.max(s);
-            t0 = t0.min(t);
-            t1 = t1.max(t);
-        }
-        let (w, h) = (s1 - s0, t1 - t0);
-        if w * h < best.0 {
-            best = (w * h, w.max(h), w.min(h));
-        }
-    }
-    (best.1, best.2)
+    area::geom::min_rect(p).map_or((0.0, 0.0), |(_, l, s, _)| (l, s))
 }
 
 pub fn features(m: &Scene) -> Vec<Vec<f32>> {

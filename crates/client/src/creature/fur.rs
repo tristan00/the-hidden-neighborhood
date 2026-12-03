@@ -1,9 +1,10 @@
 use bevy::prelude::*;
+use serde::Deserialize;
 
 use super::pelt::*;
 use super::sdf::{Part, Site};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Deserialize)]
 pub struct Guard {
     pub cover: f32,
     pub len: f32,
@@ -11,14 +12,16 @@ pub struct Guard {
     pub lift: f32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Deserialize)]
 pub struct Fleece {
     pub cover: f32,
     pub width: f32,
     pub rough: f32,
     pub clump: f32,
     pub shade: f32,
+    #[serde(default)]
     pub sag: f32,
+    #[serde(default)]
     pub guard: Option<Guard>,
 }
 

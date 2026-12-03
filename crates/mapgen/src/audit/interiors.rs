@@ -1,10 +1,6 @@
 use super::{check, pct, Check};
 use sim::map::{door_of, point_in_polygon, BuildingKind, FurnitureKind, Interior, LevelKind, MapData, PassageKind, RoomKind, Vec2};
 
-fn dist(a: Vec2, b: Vec2) -> f32 {
-    (a.x - b.x).hypot(a.y - b.y)
-}
-
 fn room_of(it: &Interior, z: f32, p: Vec2) -> Option<usize> {
     let li = it.levels.iter().position(|l| (l.floor_z - z).abs() < 0.3)?;
     it.rooms.iter().position(|r| r.level as usize == li && point_in_polygon(p, &r.outline))
@@ -48,12 +44,12 @@ pub fn interiors(m: &MapData, out: &mut Vec<Check>) {
         let ways = doors(it);
         let next = |i: usize| ways.iter().filter(move |(a, b)| *a == i || *b == i).map(move |(a, b)| if *a == i { *b } else { *a });
         let front = door_of(b, &m.roads).and_then(|d| {
-            let nearest = it.passages.iter().filter(|p| matches!(p.kind, PassageKind::DoorGap | PassageKind::OpenDoor)).min_by(|p, q| dist(p.centre(), d.at).total_cmp(&dist(q.centre(), d.at)))?;
+            let nearest = it.passages.iter().filter(|p| matches!(p.kind, PassageKind::DoorGap | PassageKind::OpenDoor)).min_by(|p, q| p.centre().dist(d.at).total_cmp(&q.centre().dist(d.at)))?;
             room_of(it, nearest.bottom_z, nearest.b)
         });
         if let Some(f) = front {
             fronts += 1;
-            front_ok += matches!(it.rooms[f].kind, Hall | Living) as usize;
+            front_ok += (matches!(it.rooms[f].kind, Hall | Living) || it.rooms[f].kind == Public && !m.stores_in(it.building as usize).is_empty()) as usize;
         }
         let mut seen = vec![false; it.rooms.len()];
         let mut queue: Vec<usize> = front.or_else(|| it.rooms.iter().position(&storey)).into_iter().collect();

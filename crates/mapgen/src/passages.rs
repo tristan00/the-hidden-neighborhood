@@ -19,11 +19,11 @@ pub struct Patches {
 }
 
 pub fn small_home(b: &Building) -> bool {
-    matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) && area(&b.footprint.iter().map(|v| (v.x, v.y)).collect::<Vec<_>>()) < 60.0
+    matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) && sim::map::signed_area(&b.footprint).abs() < 60.0
 }
 
 fn edge_free(map: &MapData, a: Vec2, b: Vec2) -> bool {
-    [0.25f32, 0.5, 0.75].iter().all(|t| !map.is_blocked(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)))
+    [0.25f32, 0.5, 0.75].iter().all(|&t| !map.is_blocked(a.lerp(b, t)))
 }
 
 impl Patches {
@@ -115,66 +115,32 @@ pub fn food_sources(map: &MapData) -> Vec<(Vec2, f32)> {
         })
         .collect();
     for a in map.areas.iter().filter(|a| a.kind == AreaKind::Yard && !a.polygon.is_empty()) {
-        let n = a.polygon.len() as f32;
-        let c = Vec2::new(a.polygon.iter().map(|q| q.x).sum::<f32>() / n, a.polygon.iter().map(|q| q.y).sum::<f32>() / n);
-        let half = a.polygon.iter().map(|q| ((q.x - c.x).powi(2) + (q.y - c.y).powi(2)).sqrt()).fold(0.0_f32, f32::max);
+        let c = sim::map::centroid(&a.polygon);
+        let half = a.polygon.iter().map(|q| q.dist(c)).fold(0.0_f32, f32::max);
         v.push((c, (half * 0.6).clamp(3.0, 8.0)));
     }
     v
 }
 
-type P = (f32, f32);
-
-fn clip(poly: &[P], f: &dyn Fn(P) -> f32) -> Vec<P> {
-    let mut out = Vec::new();
-    for i in 0..poly.len() {
-        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
-        let (fa, fb) = (f(a), f(b));
-        if fa >= 0.0 {
-            out.push(a);
-        }
-        if (fa >= 0.0) != (fb >= 0.0) {
-            let t = fa / (fa - fb);
-            out.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
-        }
-    }
-    out
-}
-
-fn area(p: &[P]) -> f32 {
-    if p.len() < 3 {
-        return 0.0;
-    }
-    (0..p.len()).map(|i| p[i].0 * p[(i + 1) % p.len()].1 - p[(i + 1) % p.len()].0 * p[i].1).sum::<f32>().abs() / 2.0
-}
-
-fn to_vec(p: Vec<P>) -> Vec<Vec2> {
-    p.into_iter().map(|(x, y)| Vec2::new(x, y)).collect()
-}
-
 fn carve(poly: &[Vec2], a: Vec2, b: Vec2) -> Option<Vec<Vec<Vec2>>> {
-    let len = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt().max(1e-3);
-    let (dx, dy) = ((b.x - a.x) / len, (b.y - a.y) / len);
-    let t = move |p: P| (p.0 - a.x) * dx + (p.1 - a.y) * dy;
-    let s = move |p: P| -(p.0 - a.x) * dy + (p.1 - a.y) * dx;
-    let pts: Vec<P> = poly.iter().map(|v| (v.x, v.y)).collect();
-    let (lo, hi) = (-OVERRUN_M, len + OVERRUN_M);
-    let touches = |q: &[P]| {
-        let band = clip(&clip(q, &|p| s(p) + HALF_WIDTH), &|p| HALF_WIDTH - s(p));
-        area(&clip(&clip(&band, &|p| t(p) - lo), &|p| hi - t(p))) >= 0.05
-    };
-    if !touches(&pts) {
+    use area::geom::{clip_half_plane as clip, signed_area};
+    let len = a.dist(b).max(1e-3);
+    let u = (b - a) / len;
+    let n = u.perp();
+    let (lo, hi) = (a - u * OVERRUN_M, a + u * (len + OVERRUN_M));
+    let band = clip(&clip(poly, a - n * HALF_WIDTH, n), a + n * HALF_WIDTH, -n);
+    if signed_area(&clip(&clip(&band, lo, u), hi, -u)).abs() < 0.05 {
         return None;
     }
-    let mut pieces: Vec<Vec<P>> = Vec::new();
-    let band = clip(&clip(&pts, &|p| s(p) + HALF_WIDTH), &|p| HALF_WIDTH - s(p));
-    pieces.push(clip(&pts, &|p| -HALF_WIDTH - s(p)));
-    pieces.push(clip(&pts, &|p| s(p) - HALF_WIDTH));
-    pieces.push(clip(&band, &|p| lo - t(p)));
-    pieces.push(clip(&band, &|p| t(p) - hi));
-    pieces.retain(|p| area(p) >= MIN_PIECE_M2);
-    pieces.sort_by(|p, q| area(q).total_cmp(&area(p)));
-    Some(pieces.into_iter().map(to_vec).collect())
+    let mut pieces = vec![
+        clip(poly, a - n * HALF_WIDTH, -n),
+        clip(poly, a + n * HALF_WIDTH, n),
+        clip(&band, lo, -u),
+        clip(&band, hi, u),
+    ];
+    pieces.retain(|p| signed_area(p).abs() >= MIN_PIECE_M2);
+    pieces.sort_by(|p, q| signed_area(q).abs().total_cmp(&signed_area(p).abs()));
+    Some(pieces)
 }
 
 fn cut(map: &mut MapData, a: Vec2, b: Vec2, envelopes: &[Vec<Vec2>]) -> (usize, usize) {
@@ -196,45 +162,36 @@ fn cut(map: &mut MapData, a: Vec2, b: Vec2, envelopes: &[Vec<Vec2>]) -> (usize, 
             let kind = if bd.kind == BuildingKind::House { BuildingKind::Terrace } else { bd.kind };
             let home = matches!(bd.kind, BuildingKind::House | BuildingKind::Terrace);
             for rest in it {
-                if home && area(&rest.iter().map(|v| (v.x, v.y)).collect::<Vec<_>>()) < 25.0 {
+                if home && sim::map::signed_area(&rest).abs() < 25.0 {
                     continue;
                 }
-                extra.push(Building { kind, kind_source: bd.kind_source, footprint: rest, height: bd.height, base_m: bd.base_m, ground_elevation_m: bd.ground_elevation_m, wall: bd.wall, wall_source: bd.wall_source, wall_colour: bd.wall_colour, roof_faces: Vec::new(), roof_completion: Vec::new(), roof: bd.roof, storeys: bd.storeys, entrance: None, entrance_t: None, year: bd.year, purpose: bd.purpose.clone(), units: 0, frame: bd.frame, solar: false, garage: None, basement: bd.basement, style: bd.style });
+                extra.push(Building { kind, kind_source: bd.kind_source, footprint: rest, holes: Vec::new(), parts: Vec::new(), height: bd.height, base_m: bd.base_m, ground_elevation_m: bd.ground_elevation_m, wall: bd.wall, wall_source: bd.wall_source, wall_colour: bd.wall_colour, roof_faces: Vec::new(), roof_completion: Vec::new(), roof: bd.roof, storeys: bd.storeys, entrance: None, entrance_t: None, secondary_entrances: Vec::new(), year: bd.year, purpose: bd.purpose.clone(), units: 0, frame: bd.frame, solar: false, garage: None, basement: bd.basement, style: bd.style });
             }
         }
     }
-    let gone_centres: Vec<(usize, Vec2)> = gone.iter().map(|&i| {
-        let f = &map.buildings[i].footprint;
-        let n = f.len().max(1) as f32;
-        (i, Vec2::new(f.iter().map(|q| q.x).sum::<f32>() / n, f.iter().map(|q| q.y).sum::<f32>() / n))
+    let gone_centres: Vec<(usize, Vec2)> = gone.iter().map(|&i| (i, sim::map::centroid(&map.buildings[i].footprint))).collect();
+    let orphaned: Vec<(Vec2, sim::map::Store)> = map.stores.iter().filter_map(|st| {
+        gone_centres.iter().find(|(g, _)| *g == st.building as usize).map(|(_, c)| (*c, st.clone()))
     }).collect();
-    for i in gone.iter().copied().rev() {
-        map.buildings.remove(i);
+    if !gone.is_empty() {
+        map.retain_buildings(|i, _| !gone.contains(&i));
     }
     let first_extra = map.buildings.len();
     map.buildings.extend(extra);
-    if !gone_centres.is_empty() {
-        let shift = |old: usize| old - gone_centres.iter().filter(|(g, _)| *g < old).count();
+    if !orphaned.is_empty() {
         let nearest = |c: Vec2, map: &MapData| {
             (first_extra..map.buildings.len()).min_by(|&x, &y| {
                 let d = |k: usize| sim::map::dist_to_boundary(&map.buildings[k].footprint, c);
                 d(x).total_cmp(&d(y))
             })
         };
-        let mut stores = std::mem::take(&mut map.stores);
-        for st in stores.iter_mut() {
-            let old = st.building as usize;
-            match gone_centres.iter().find(|(g, _)| *g == old) {
-                Some((_, c)) => {
-                    if let Some(k) = nearest(*c, map) {
-                        st.building = k as u32;
-                    }
-                }
-                None => st.building = shift(old) as u32,
+        for (c, mut st) in orphaned {
+            if let Some(k) = nearest(c, map) {
+                st.building = k as u32;
+                map.stores.push(st);
             }
         }
-        stores.sort_by(|x, y| x.building.cmp(&y.building).then(x.name.cmp(&y.name)));
-        map.stores = stores;
+        map.stores.sort_by(|x, y| x.building.cmp(&y.building).then(x.name.cmp(&y.name)));
     }
     let mut extra_water: Vec<Area> = Vec::new();
     let mut gone: Vec<usize> = Vec::new();
@@ -418,11 +375,8 @@ fn is_house(b: &Building) -> bool {
 fn wall_touches(patches: &Patches, foot: &[Vec2], label: u32) -> bool {
     (0..foot.len()).any(|i| {
         let (a, b) = (foot[i], foot[(i + 1) % foot.len()]);
-        let n = (((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt() / 0.5).ceil().max(1.0) as usize;
-        (0..=n).any(|k| {
-            let t = k as f32 / n as f32;
-            patches.touches(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), WALL_REACH_M, label)
-        })
+        let n = (a.dist(b) / 0.5).ceil().max(1.0) as usize;
+        (0..=n).any(|k| patches.touches(a.lerp(b, k as f32 / n as f32), WALL_REACH_M, label))
     })
 }
 

@@ -1,15 +1,16 @@
 use bevy::prelude::*;
+use serde::Deserialize;
 
 use super::pelt::*;
 use super::sdf::*;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Deserialize)]
 pub enum Pupil {
     Round(f32),
     Slit,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize)]
 pub struct Eye {
     pub at: [f32; 3],
     pub yaw: f32,

@@ -232,7 +232,9 @@ pub struct LeafPlugin;
 impl Plugin for LeafPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "leaf.wesl");
-        app.add_plugins(MaterialPlugin::<LeafMaterial>::default()).init_resource::<LeafMat>().add_systems(Update, super::tend.run_if(resource_exists::<super::Grove>));
+        app.add_plugins(MaterialPlugin::<LeafMaterial>::default())
+            .init_resource::<LeafMat>()
+            .add_systems(Update, super::tend.run_if(in_state(crate::screen::AppPhase::World)).run_if(resource_exists::<super::Grove>).run_if(resource_exists::<super::TendState>));
     }
 }
 

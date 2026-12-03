@@ -1,10 +1,9 @@
 use crate::build::Projection;
 use crate::found::Found;
-use crate::json::{self, Json};
 use crate::layers::Bbox;
 use crate::net;
 use area::{Crossing, CrossingMarkings, Fixture, FixtureKind};
-use std::path::Path;
+use serde_json::Value;
 
 const VALUES: &str = "object--fire-hydrant,object--street-light,object--manhole,object--catch-basin,object--mailbox,object--bench,object--trash-can,object--bike-rack,object--support--utility-pole,object--junction-box,object--traffic-light--general-single,object--traffic-light--general-upright,object--traffic-light--general-horizontal,marking--discrete--crosswalk-zebra,regulatory--stop--g1,regulatory--yield--g1,regulatory--maximum-speed-limit-*";
 
@@ -42,14 +41,14 @@ fn map_kind(v: &str) -> Option<(FixtureKind, Option<u16>, Option<Crossing>)> {
 }
 
 pub fn parse(text: &str, proj: &Projection) -> Result<Found, String> {
-    let j = json::parse(text)?;
-    let rows = j.get("data").and_then(Json::as_arr).ok_or("mapillary: missing data array")?;
+    let j: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let rows = j.get("data").and_then(Value::as_array).ok_or("mapillary: missing data array")?;
     let mut out = Found { title: "Mapillary street-level map features".into(), source: crate::authority::SourceKind::Mapillary, ..Default::default() };
     for r in rows {
-        let Some(v) = r.get("object_value").and_then(Json::as_str) else { continue };
+        let Some(v) = r.get("object_value").and_then(Value::as_str) else { continue };
         let Some((kind, speed, crossing)) = map_kind(v) else { continue };
-        let Some(coords) = r.get("geometry").and_then(|g| g.get("coordinates")).and_then(Json::as_arr) else { continue };
-        let (Some(lon), Some(lat)) = (coords.first().and_then(Json::as_f64), coords.get(1).and_then(Json::as_f64)) else { continue };
+        let Some(coords) = r.get("geometry").and_then(|g| g.get("coordinates")).and_then(Value::as_array) else { continue };
+        let (Some(lon), Some(lat)) = (coords.first().and_then(Value::as_f64), coords.get(1).and_then(Value::as_f64)) else { continue };
         let (x, y) = proj.project((lat, lon));
         if x < 0.0 || y < 0.0 || x > proj.size || y > proj.size {
             continue;
@@ -59,15 +58,14 @@ pub fn parse(text: &str, proj: &Projection) -> Result<Found, String> {
     Ok(out)
 }
 
-pub fn fetch(bbox: Bbox, proj: &Projection, cache_dir: &Path, tok: &str) -> Result<Found, String> {
+pub fn fetch(http: &net::HttpClient, bbox: Bbox, proj: &Projection, tok: &str) -> Result<Found, String> {
     let (s, w, n, e) = bbox;
-    let path = cache_dir.join(format!("mapillary_{s:.5}_{w:.5}_{n:.5}_{e:.5}.json"));
     let url = format!(
         "https://graph.mapillary.com/map_features?access_token={}&bbox={w:.6},{s:.6},{e:.6},{n:.6}&fields=id,object_value,geometry&object_values={}",
         net::enc(tok),
         net::enc(VALUES),
     );
-    let body = net::cached(&path, || net::get_retry(&url, 60, 2).map_err(|_| "mapillary request failed".into()))?;
+    let body = http.get_retry(&url, 60, 2).map_err(|_| "mapillary request failed".to_string())?;
     parse(&String::from_utf8_lossy(&body), proj)
 }
 

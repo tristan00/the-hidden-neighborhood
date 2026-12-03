@@ -1,10 +1,10 @@
 
+use area::geom::{centroid, obb_axes, seg_intersect};
 use sim::core::rng::Rng;
-use sim::map::{BuildingKind, dist_seg, longest_edge_dir, parking_angle as angle, point_in_polygon, AreaKind, MapData, Mark, ParkingKind, PropKind, StreetClass, Source, Vec2, YardKind, YardObject, PARKED_CAR_LENGTH_M as CAR_LEN_M, PARKED_CAR_WIDTH_M as CAR_W_M};
+use sim::map::{BuildingKind, dist_seg, parking_angle as angle, point_in_polygon, AreaKind, MapData, Mark, ParkingKind, PropKind, StreetClass, Source, Vec2, YardKind, YardObject, PARKED_CAR_LENGTH_M as CAR_LEN_M, PARKED_CAR_WIDTH_M as CAR_W_M};
 
 pub const PARK_BOTH_M: f32 = 9.5;
 pub const PARK_ONE_M: f32 = 7.2;
-pub const JUNCTION_M: f32 = 11.0;
 const TAKEN: f32 = 0.08;
 const TAKEN_NO_DRIVE: f32 = 0.62;
 pub const PARK_BUSY_BOTH_M: f32 = 8.0;
@@ -13,29 +13,27 @@ const SALT: u64 = 0x57EE_7000_0000_0005;
 
 fn overlaps(a: &[Vec2], b: &[Vec2]) -> bool {
     a.iter().any(|p| point_in_polygon(*p, b)) || b.iter().any(|p| point_in_polygon(*p, a))
-        || (0..a.len()).any(|i| (0..b.len()).any(|j| crate::gamify::drivable::seg_cross(a[i], a[(i + 1) % a.len()], b[j], b[(j + 1) % b.len()]).is_some()))
+        || (0..a.len()).any(|i| (0..b.len()).any(|j| seg_intersect(a[i], a[(i + 1) % a.len()], b[j], b[(j + 1) % b.len()]).is_some()))
 }
 
 pub(crate) fn rectangle(c: Vec2, u: Vec2, length: f32, width: f32) -> Vec<Vec2> {
-    [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].into_iter()
-        .map(|(a, b)| Vec2::new(c.x + u.x * a * length * 0.5 - u.y * b * width * 0.5, c.y + u.y * a * length * 0.5 + u.x * b * width * 0.5)).collect()
+    let n = u.perp();
+    [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].into_iter().map(|(a, b)| c + u * (a * length * 0.5) + n * (b * width * 0.5)).collect()
 }
 
 fn kerbside_demand(m: &MapData) -> Vec<Option<f32>> {
     let mut homes = vec![(0.0f32, 0.0f32); m.roads.len()];
     for b in m.buildings.iter().filter(|b| !crate::plots::outbuilding(b)) {
-        let c = b.footprint.iter().fold(Vec2::new(0.0, 0.0), |a, p| Vec2::new(a.x + p.x / b.footprint.len() as f32, a.y + p.y / b.footprint.len() as f32));
+        let c = centroid(&b.footprint);
         let Some((ri, d)) = m.roads.iter().enumerate().filter(|(_, w)| !w.service).map(|(i, w)| (i, sim::map::dist_to_way(c, w))).min_by(|a, b| a.1.total_cmp(&b.1)) else { continue };
-        if d > 40.0 {
-            continue;
-        }
+        if d > 40.0 { continue; }
         let near = |o: &[Vec2], r: f32| o.iter().any(|p| point_in_polygon(*p, &b.footprint) || sim::map::dist_to_boundary(&b.footprint, *p) < r);
         let off_street = b.kind == BuildingKind::House && (m.yard_objects.iter().any(|y| y.kind == YardKind::Driveway && near(&y.outline, 6.0)) || m.buildings.iter().any(|g| g.kind == BuildingKind::Garage && near(&g.footprint, 8.0)));
         let units = if b.kind == BuildingKind::Apartments { b.storeys.max(2.0) * 2.0 } else { 1.0 };
         homes[ri].0 += units;
         homes[ri].1 += if off_street { 0.0 } else { units };
     }
-    homes.into_iter().map(|(n, without)| if n > 0.0 { Some(without / n) } else { None }).collect()
+    homes.into_iter().map(|(n, without)| (n > 0.0).then(|| without / n)).collect()
 }
 
 #[derive(Clone, Copy)]
@@ -56,33 +54,29 @@ const KERB_STALL_L: f32 = 5.6;
 pub fn stalls(m: &MapData) -> Vec<Stall> {
     let mut out: Vec<Stall> = Vec::new();
     for a in m.areas.iter().filter(|a| matches!(a.kind, AreaKind::Bay | AreaKind::CarPark)) {
-        let u = longest_edge_dir(&a.polygon);
-        let n = Vec2::new(-u.y, u.x);
-        let span = |d: Vec2| a.polygon.iter().map(|p| p.x * d.x + p.y * d.y).fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
-        let ((s0, s1), (t0, t1)) = (span(u), span(n));
-        let at = |s: f32, t: f32| Vec2::new(u.x * s + n.x * t, u.y * s + n.y * t);
-        let (long, deep) = (s1 - s0, t1 - t0);
+        let (center, u, n, long, deep) = obb_axes(&a.polygon);
+        let at = |s: f32, t: f32| center + u * s + n * t;
         let bay = a.kind == AreaKind::Bay;
         let parallel = bay && deep < 3.6;
         let pitch = if parallel { KERB_STALL_L } else { STALL_W };
-        let rows: Vec<f32> = if bay && deep < 8.0 { vec![(t0 + t1) * 0.5] } else {
+        let rows: Vec<f32> = if bay && deep < 8.0 { vec![0.0] } else {
             let mut rows = Vec::new();
-            let mut t = t0 + STALL_L * 0.5 + 0.2;
-            while t + STALL_L * 0.5 <= t1 { rows.push(t); t += if rows.len() % 2 == 1 { STALL_L + AISLE_M } else { STALL_L }; }
+            let mut t = -deep * 0.5 + STALL_L * 0.5 + 0.2;
+            while t + STALL_L * 0.5 <= deep * 0.5 { rows.push(t); t += if rows.len() % 2 == 1 { STALL_L + AISLE_M } else { STALL_L }; }
             rows
         };
         let count = (long / pitch).floor().max(1.0);
         for t in rows {
             for k in 0..count as usize {
-                let c = at(s0 + (long - count * pitch) * 0.5 + (k as f32 + 0.5) * pitch, t);
+                let c = at(-count * pitch * 0.5 + (k as f32 + 0.5) * pitch, t);
                 let heading = if parallel { u } else { n };
                 let o = rectangle(c, heading, CAR_LEN_M, CAR_W_M);
                 let cover = m.footing(c).cover;
                 let fits = a.contains(c) && (matches!(cover, sim::map::Cover::Bay | sim::map::Cover::Paved | sim::map::Cover::Drive) || cover.carriageway())
                     && o.iter().all(|p| m.in_bounds(*p) && (a.contains(*p) || a.edge_distance(*p) < if bay { 0.6 } else { 0.1 }));
                 let clear = !m.buildings.iter().any(|b| overlaps(&o, &b.footprint)) && (bay || !m.roads.iter().chain(&m.alleys).any(|w| o.iter().any(|p| sim::map::dist_to_way(*p, w) < w.width * 0.5 + 0.2)))
-                    && !m.props.iter().any(|p| !matches!(p.kind, PropKind::Drain | PropKind::Fixture(area::FixtureKind::Manhole)) && (point_in_polygon(p.pos, &o) || sim::map::dist_to_boundary(&o, p.pos) < 0.3));
-                if fits && clear { out.push(Stall { at: c, heading, marked: !parallel, out: Vec2::new(0.0, 0.0), room: STALL_ROOM_M }); }
+                    && !m.props.iter().any(|p| !matches!(p.kind, PropKind::Drain | PropKind::Fixture(area::FixtureKind::Manhole)) && (point_in_polygon(p.pos, &o) || sim::map::dist_to_boundary(&o, p.pos) < 0.35));
+                if fits && clear { out.push(Stall { at: c, heading, marked: !parallel, out: Vec2::ZERO, room: STALL_ROOM_M }); }
             }
         }
     }
@@ -93,16 +87,21 @@ fn fill_stalls(m: &mut MapData, rng: &mut Rng) {
     let stalls = stalls(m);
     for s in &stalls {
         if s.marked {
-            let n = Vec2::new(-s.heading.y, s.heading.x);
+            let n = s.heading.perp();
             for k in [-0.5, 0.5] {
-                let e = |d: f32| Vec2::new(s.at.x + n.x * STALL_W * k + s.heading.x * d, s.at.y + n.y * STALL_W * k + s.heading.y * d);
-                let (a, b) = (e(-STALL_L * 0.5), e(STALL_L * 0.5));
-                if !m.marks.iter().any(|q| ((q.a.x + q.b.x - a.x - b.x) * 0.5).hypot((q.a.y + q.b.y - a.y - b.y) * 0.5) < 0.2) { m.marks.push(Mark { a, b, width: 0.08 }); }
+                let (a, b) = (s.at + n * (STALL_W * k) - s.heading * (STALL_L * 0.5), s.at + n * (STALL_W * k) + s.heading * (STALL_L * 0.5));
+                if !m.marks.iter().any(|q| q.a.lerp(q.b, 0.5).dist(a.lerp(b, 0.5)) < 0.2) { m.marks.push(Mark { a, b, width: 0.08 }); }
             }
         }
         let bay = m.areas.iter().any(|a| a.kind == AreaKind::Bay && a.contains(s.at));
         if rng.unit_f32() >= if bay { 0.6 } else { 0.35 } { continue }
-        m.yard_objects.push(car(m, s));
+        let c = car(m, s);
+        let cov = m.footing(s.at).cover;
+        let valid_cover = matches!(cov, sim::map::Cover::Bay | sim::map::Cover::Paved | sim::map::Cover::Drive)
+            || c.outline.iter().all(|p| m.footing(*p).cover.carriageway());
+        if c.outline.iter().all(|p| m.in_bounds(*p)) && valid_cover {
+            m.yard_objects.push(c);
+        }
     }
 }
 
@@ -112,7 +111,7 @@ pub const KERB_ROOM_M: f32 = 5.4;
 fn car(m: &MapData, s: &Stall) -> YardObject {
     let (long, wide) = sim::map::car_sized(sim::map::country(m), s.room, sim::map::vary(s.at.x, s.at.y, 7));
     let over = (wide - CAR_W_M).max(0.0) * 0.5;
-    let at = Vec2::new(s.at.x + s.out.x * over, s.at.y + s.out.y * over);
+    let at = s.at - s.out * over;
     YardObject { colour: None, surface: None, kind: YardKind::Car, outline: rectangle(at, s.heading, long, wide), height_m: YardKind::Car.default_height_m(), source: Source::Generated }
 }
 
@@ -141,7 +140,11 @@ pub fn park(m: &mut MapData, seed: u64) {
         }
     }
     let found = kerb(m, &mut |wi| rng.unit_f32() < TAKEN + TAKEN_NO_DRIVE * demand[wi].unwrap_or(0.3));
-    let cars: Vec<YardObject> = found.iter().map(|s| car(m, s)).collect();
+    let cars: Vec<YardObject> = found
+        .iter()
+        .map(|s| car(m, s))
+        .filter(|c| c.outline.iter().all(|p| m.in_bounds(*p) && m.footing(*p).cover.carriageway()))
+        .collect();
     m.yard_objects.extend(cars);
     fill_stalls(m, &mut rng);
 }
@@ -171,48 +174,62 @@ pub fn kerb(m: &MapData, take: &mut dyn FnMut(usize) -> bool) -> Vec<Stall> {
             let mut s = 1.0 + along * 0.5;
             while s + along * 0.5 < total - 1.0 {
                 let (q, u) = w.at(s);
-                let n = Vec2::new(-u.y, u.x);
-                let heading = Vec2::new(u.x * angle.cos() - u.y * angle.sin(), u.x * angle.sin() + u.y * angle.cos());
-                let c = Vec2::new(q.x + n.x * side * off, q.y + n.y * side * off);
+                let n = u.perp();
+                let heading = u.rot(angle);
+                let c = q + n * (side * off);
                 s += along + 1.4;
                 if !take(wi) { continue }
                 let junction = roads.iter().enumerate().any(|(k, o)| k != wi && o.points.windows(2).any(|p| {
-                    let dx = p[1].x - p[0].x;
-                    let dy = p[1].y - p[0].y;
-                    (u.x * dy - u.y * dx).abs() > 0.3 * dx.hypot(dy) && dist_seg(c, p[0], p[1]) < JUNCTION_M.max(o.width * 0.5 + 3.0)
-                }));
-                let outline = rectangle(c, heading, CAR_LEN_M, CAR_W_M);
-                let clearance = rectangle(c, heading, CAR_LEN_M + 0.8, CAR_W_M + 0.4);
-                let access = rectangle(Vec2::new(c.x + n.x * side, c.y + n.y * side), u, along + 1.0, across + 2.0 + cycle);
+                    let d = p[1] - p[0];
+                    u.cross(d).abs() > 0.15 * d.len() && dist_seg(c, p[0], p[1]) < 11.0_f32.max(o.width * 0.5 + 3.0)
+                })) || m.alleys.iter().any(|o| o.points.windows(2).any(|p| dist_seg(c, p[0], p[1]) < o.width * 0.5 + 3.5));
                 let room = if kind == ParkingKind::Parallel { KERB_ROOM_M } else { CAR_LEN_M };
-                let stall = Stall { at: c, heading, marked: false, out: Vec2::new(n.x * side, n.y * side), room };
+                let stall = Stall { at: c, heading, marked: false, out: n * side, room };
                 let body = car(m, &stall).outline;
-                let body_c = Vec2::new(body.iter().map(|p| p.x).sum::<f32>() * 0.25, body.iter().map(|p| p.y).sum::<f32>() * 0.25);
-                let off_road = !m.footing(body_c).cover.carriageway();
+                let body_c = centroid(&body);
+                let body_w = body[1].dist(body[2]).max(CAR_W_M);
+                let clearance = rectangle(body_c, heading, CAR_LEN_M + 0.8, body_w + 0.4);
+                let access = rectangle(c + n * side, u, along + 1.0, across + 2.0 + cycle);
+                let off_road = !m.footing(body_c).cover.carriageway() || body.iter().any(|p| !m.footing(*p).cover.carriageway());
                 let across_drive = drives.iter().any(|d| overlaps(&access, d) || body.iter().any(|p| point_in_polygon(*p, d) || sim::map::dist_to_boundary(d, *p) < 0.25));
                 let taken = cars.iter().any(|o| overlaps(&clearance, o));
                 let obstructed = crossings.iter().any(|x| overlaps(&clearance, x))
                     || m.buildings.iter().any(|b| overlaps(&clearance, &b.footprint))
                     || m.paths.iter().any(|p| p.foot_access != Some(sim::map::FootAccess::Private) && p.points.iter().any(|q| point_in_polygon(*q, &access)))
-                    || m.props.iter().any(|p| match p.kind { PropKind::Hydrant => dist_seg(p.pos, c, c) < CAR_LEN_M * 0.5 + 4.0, PropKind::Fixture(area::FixtureKind::BusStop | area::FixtureKind::Shelter) => dist_seg(p.pos, c, c) < 14.0, _ => false });
+                    || m.props.iter().enumerate().any(|(pi, p)| match p.kind {
+                        PropKind::Hydrant => p.pos.dist(body_c) < CAR_LEN_M * 0.5 + 4.0,
+                        PropKind::Fixture(area::FixtureKind::BusStop | area::FixtureKind::Shelter) => p.pos.dist(body_c) < 14.0,
+                        PropKind::Drain | PropKind::Fixture(area::FixtureKind::Manhole) => false,
+                        PropKind::Tree => point_in_polygon(p.pos, &body) || sim::map::dist_to_boundary(&body, p.pos) < 0.8,
+                        _ if m.prop_size(pi).is_some() => point_in_polygon(p.pos, &body) || sim::map::dist_to_boundary(&body, p.pos) < 0.35,
+                        _ => false,
+                    });
                 let inb = |p: Vec2| p.x > 1.0 && p.y > 1.0 && p.x < m.width - 1.0 && p.y < m.height - 1.0;
-                let elsewhere = roads.iter().enumerate().any(|(k, o)| k != wi && !o.service && o.drawn && outline.iter().any(|p| sim::map::dist_to_way(*p, o) < o.width * 0.5 - 0.1));
+                let elsewhere = roads.iter().enumerate().any(|(k, o)| k != wi && o.drawn && body.iter().any(|p| sim::map::dist_to_way(*p, o) < o.width * 0.5 - 0.1));
                 let tight = [-CAR_LEN_M * 0.5, 0.0, CAR_LEN_M * 0.5].iter().any(|d| {
-                    let at = |t: f32| Vec2::new(q.x + u.x * d + n.x * t, q.y + u.y * d + n.y * t);
+                    let at = |t: f32| q + u * *d + n * t;
                     let (mut free, mut best, mut t) = (0.0_f32, 0.0_f32, -w.width * 0.5);
                     while t <= w.width * 0.5 {
-                        if point_in_polygon(at(t), &outline) || cars.iter().any(|c| point_in_polygon(at(t), c)) { free = 0.0 } else { free += 0.2; best = best.max(free) }
+                        if point_in_polygon(at(t), &body) || cars.iter().any(|c| point_in_polygon(at(t), c)) { free = 0.0 } else { free += 0.2; best = best.max(free) }
                         t += 0.2;
                     }
                     best < PASS_M
                 });
-                if off_road || elsewhere || tight || junction || across_drive || taken || obstructed || dist_seg(m.spawn, c, c) < 4.0 {
+                let median = w.oneway == Some(true) && roads.iter().enumerate().any(|(k, o)| {
+                    k != wi && o.drawn && o.oneway == Some(true) && o.points.windows(2).any(|s| {
+                        let opp = u.dot((s[1] - s[0]).norm()) < -0.7;
+                        let side_of = (s[0] - q).dot(n * side);
+                        opp && side_of > 0.0 && side_of < w.width * 0.5 + o.width * 0.5 + 8.0 && dist_seg(c, s[0], s[1]) < o.width * 0.5 + 8.0
+                    })
+                });
+                let kerb_d = m.kerb_edge(body_c);
+                let min_kerb = -(across.max(body_w) * 0.5 + 0.08);
+                let in_cycle = cycle > 0.0 && body.iter().any(|&p| (p - q).dot(n) * side < w.width * 0.5 - across - 0.26);
+                let floating = kerb_d < -(across + 0.85) || kerb_d > min_kerb || in_cycle;
+                if off_road || floating || median || elsewhere || tight || junction || across_drive || taken || obstructed || m.spawn.dist(body_c) < 4.0 || !body.iter().all(|p| inb(*p)) {
                     continue;
                 }
-                if !outline.iter().all(|p| inb(*p)) {
-                    continue;
-                }
-                cars.push(outline);
+                cars.push(body);
                 out.push(stall);
             }
         }
@@ -234,7 +251,7 @@ mod tests {
         m.props.clear();
         m.paths.clear();
         m.yard_objects = vec![YardObject { colour: None, surface: None, kind: YardKind::Driveway, outline: rectangle(Vec2::new(80.0, 48.0), Vec2::new(0.0, 1.0), 10.0, 3.0), height_m: 0.02, source: Source::Lidar }];
-        m.crossings = vec![sim::map::Crossing { at: Vec2::new(40.0, 40.0), along: Vec2::new(1.0, 0.0), width: 10.0, marks: Some(sim::map::CrossingMarkings::Zebra) }];
+        m.crossings = vec![sim::map::Crossing { at: Vec2::new(40.0, 40.0), along: Vec2::new(1.0, 0.0), width: 10.0, marks: Some(sim::map::CrossingMarkings::Zebra), signals: false, island: false, tactile: false, kerb: None }];
         for seed in 0..16 {
             let mut trial = m.clone();
             park(&mut trial, seed);

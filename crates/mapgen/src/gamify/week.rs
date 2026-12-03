@@ -3,7 +3,7 @@ use sim::map::RoomKind;
 use sim::map::Vec2;
 use sim::humans::{Act, ActKind, Daylight, DriveEnd, Glance, Parking, PetKind, Role, RoutePoint, Season, Tendencies, WalkGrid, DAY_S};
 
-use super::homes::{dist, norm, Home};
+use super::homes::{norm, Home};
 use super::people::HomeKind;
 use super::roads::{DRIVEWAY_V, GARAGE_V};
 
@@ -198,12 +198,9 @@ impl<'a> Builder<'a> {
     fn stay_in_raw(&mut self, t: u32, rooms: &[RoomKind], why: &str) {
         let h = self.cx.home;
         if !self.inside {
-            let back = match h.prop.back_door {
-                Some(b) => dist(self.pos, b) < dist(self.pos, h.prop.front_door),
-                None => false,
-            };
+            let back = h.prop.back_door.is_some_and(|b| self.pos.dist(b) < self.pos.dist(h.prop.front_door));
             let (dout, din) = if back { (h.prop.back_door.unwrap_or(h.prop.front_door), h.back_in.unwrap_or(h.front_in)) } else { (h.prop.front_door, h.front_in) };
-            if dist(self.pos, dout) > 0.3 {
+            if self.pos.dist(dout) > 0.3 {
                 self.walk_out(t, dout);
             }
             self.push(t, ActKind::Walk { path: vec![din], inside: Some(h.prop.home) }, "");
@@ -211,21 +208,19 @@ impl<'a> Builder<'a> {
             self.inside = true;
         }
         let to = self.room(rooms);
-        if dist(self.pos, to) > 0.2 {
+        if self.pos.dist(to) > 0.2 {
             self.push(t, ActKind::Walk { path: vec![to], inside: Some(h.prop.home) }, "");
             self.pos = to;
         }
-        let facing = norm(Vec2::new(h.centre.x - to.x + 0.01, h.centre.y - to.y));
+        let facing = norm(h.centre - to + Vec2::new(0.01, 0.0));
         let name = rooms.first().map(|r| r.name().to_string());
         self.push(t, ActKind::Stay { pos: to, facing, inside: Some(h.prop.home), room: name }, why);
     }
 
     fn stay_out(&mut self, t: u32, at: Vec2, facing: Vec2, back: bool, why: &str) {
-        if !self.gate(t) {
-            return;
-        }
+        if !self.gate(t) { return; }
         self.out_door(t, back);
-        if dist(self.pos, at) > 0.3 {
+        if self.pos.dist(at) > 0.3 {
             self.walk_out(t, at);
         }
         self.push(t, ActKind::Stay { pos: at, facing, inside: None, room: None }, why);
@@ -287,7 +282,7 @@ impl<'a> Builder<'a> {
         }
         self.out_door(t, false);
         let kerb = self.cx.walk_off[0];
-        if dist(self.pos, kerb) > 0.3 {
+        if self.pos.dist(kerb) > 0.3 {
             self.walk_out(t, kerb);
         }
         self.push(t, ActKind::Walk { path: self.cx.walk_off[1..].to_vec(), inside: None }, why);
@@ -328,7 +323,7 @@ impl<'a> Builder<'a> {
         self.out_door(t_out, false);
         let kerb = self.cx.home.prop.kerb;
         self.walk_out(t_out, kerb);
-        let face = norm(Vec2::new(kerb.x - self.cx.home.centre.x, kerb.y - self.cx.home.centre.y));
+        let face = norm(kerb - self.cx.home.centre);
         self.push(t_out, ActKind::Stay { pos: kerb, facing: face, inside: None, room: None }, "waiting for the school bus");
         self.push(t_bus, ActKind::Away, "on the school bus");
     }
@@ -390,8 +385,8 @@ pub fn week(cx: &Ctx, role: Role, s: &mut Stream) -> (Vec<(u32, Act)>, u32, Vec<
         let garden = garden_weather(cx.season) && cx.home.back_garden_m2 > 6.0;
         let warm = matches!(cx.season, Season::Spring | Season::Summer);
         let tend = |s: &mut Stream| -> Option<Vec2> { (!cx.tend.is_empty()).then(|| cx.tend[s.pick(cx.tend.len())]) };
-        let tend_facing = |at: Vec2| norm(Vec2::new(cx.home.centre.x - at.x, cx.home.centre.y - at.y));
-        let mut garden_today = |s: &mut Stream, p: f32| garden && s.next() < (g * p).min(0.95);
+        let tend_facing = |at: Vec2| norm(cx.home.centre - at);
+        let garden_today = |s: &mut Stream, p: f32| garden && s.next() < (g * p).min(0.95);
         if day == 0 {
             b.stay_in(0, &[RoomKind::Bedroom], "asleep");
         }
@@ -426,7 +421,7 @@ pub fn week(cx: &Ctx, role: Role, s: &mut Stream) -> (Vec<(u32, Act)>, u32, Vec<
                     b.stay_in(hm(day, 20.6 + ch + j(s)), &[RoomKind::Living], "watching television");
                     b.stay_in(hm(day, 22.8 + ch + j(s)), &[RoomKind::Bedroom], "asleep");
                 } else {
-                    weekend_day(&mut b, cx, s, day, wd, ch, light_until, early_walk, &late_walks, &mut garden_today);
+                    b.weekend_day(s, day, wd, ch, light_until, garden, early_walk, &late_walks);
                 }
             }
             Role::Retiree => {
@@ -498,7 +493,7 @@ pub fn week(cx: &Ctx, role: Role, s: &mut Stream) -> (Vec<(u32, Act)>, u32, Vec<
                     b.stay_in(hm(day, 20.3 + ch + j(s)), &[RoomKind::Living], "watching television");
                     b.stay_in(hm(day, 23.0 + ch + j(s)), &[RoomKind::Bedroom], "asleep");
                 } else {
-                    weekend_day(&mut b, cx, s, day, wd, ch, light_until, None, &late_walks, &mut garden_today);
+                    b.weekend_day(s, day, wd, ch, light_until, garden, None, &late_walks);
                 }
             }
             Role::ShiftWorker => {
@@ -615,9 +610,8 @@ pub fn week(cx: &Ctx, role: Role, s: &mut Stream) -> (Vec<(u32, Act)>, u32, Vec<
         }
         if cx.duties.bins && !cx.bins.is_empty() {
             let bin = cx.bins[0];
-            let face = norm(Vec2::new(cx.home.prop.kerb.x - bin.x, cx.home.prop.kerb.y - bin.y));
-            let next_wd = wd % 7 + 1;
-            if next_wd == cx.bin_day {
+            let face = norm(cx.home.prop.kerb - bin);
+            if wd % 7 + 1 == cx.bin_day {
                 let at = if t.tidy > 0.6 { 19.6 } else { 21.2 };
                 b.stay_out(hm(day, at + j(s) * 0.5), bin, face, false, "bins out");
                 b.stay_in(hm(day, at + 0.15), &[RoomKind::Living], "back in");
@@ -630,43 +624,44 @@ pub fn week(cx: &Ctx, role: Role, s: &mut Stream) -> (Vec<(u32, Act)>, u32, Vec<
         }
     }
     b.finish();
-    let straight = b.straight;
-    let dog = b.dog_walks;
-    let mut acts = b.acts;
+    clamp_monotonic(&mut b.acts);
+    (b.acts, b.straight, b.dog_walks)
+}
+
+fn clamp_monotonic(acts: &mut [(u32, Act)]) {
     let mut t = 0;
     for a in acts.iter_mut() {
         a.0 = a.0.max(t);
         a.1.at_s = a.0;
         t = a.0;
     }
-    (acts, straight, dog)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn weekend_day(b: &mut Builder, cx: &Ctx, s: &mut Stream, day: u32, wd: u8, ch: f32, light_until: f32, early_walk: Option<f32>, late_walks: &[f32], garden_today: &mut dyn FnMut(&mut Stream, f32) -> bool) {
-    let j = |s: &mut Stream| s.range(-0.15, 0.15);
-    let g = cx.tend_of.gardener;
-    let tend_facing = |at: Vec2| norm(Vec2::new(cx.home.centre.x - at.x, cx.home.centre.y - at.y));
-    if let Some(h) = early_walk {
-        b.dog_walk(hm(day, h + 1.0 + ch + j(s) * 0.3));
+impl Builder<'_> {
+    fn weekend_day(&mut self, s: &mut Stream, day: u32, wd: u8, ch: f32, light_until: f32, garden: bool, early_walk: Option<f32>, late_walks: &[f32]) {
+        let j = |s: &mut Stream| s.range(-0.15, 0.15);
+        let g = self.cx.tend_of.gardener;
+        if let Some(h) = early_walk {
+            self.dog_walk(hm(day, h + 1.0 + ch + j(s) * 0.3));
+        }
+        self.stay_in(hm(day, 8.5 + ch + j(s)), &[RoomKind::Kitchen], "a late breakfast");
+        if wd == 6 {
+            self.away_and_back(hm(day, 10.0 + j(s)), hm(day, 11.6 + j(s)), "shopping");
+            self.stay_in(hm(day, 11.9), &[RoomKind::Kitchen], "putting the shopping away");
+        }
+        if light_until > 15.0 && garden && s.next() < (g * 1.8).min(0.95) && !self.cx.tend.is_empty() {
+            let at = self.cx.tend[s.pick(self.cx.tend.len())];
+            let why = if self.cx.season == Season::Autumn { "raking leaves" } else if s.next() < 0.5 { "weeding" } else { "mowing" };
+            self.stay_out(hm(day, 13.0 + j(s)), at, norm(self.cx.home.centre - at), true, why);
+            self.stay_in(hm(day, 13.0 + 0.6 + 2.0 * g), &[RoomKind::Living], "reading");
+        }
+        for &h in late_walks {
+            self.dog_walk(hm(day, h + j(s) * 0.3));
+        }
+        self.stay_in(hm(day, 18.0 + j(s)), &[RoomKind::Kitchen], "cooking dinner");
+        self.stay_in(hm(day, 19.5 + ch + j(s)), &[RoomKind::Living], "watching a film");
+        self.stay_in(hm(day, 23.3 + ch + j(s)), &[RoomKind::Bedroom], "asleep");
     }
-    b.stay_in(hm(day, 8.5 + ch + j(s)), &[RoomKind::Kitchen], "a late breakfast");
-    if wd == 6 {
-        b.away_and_back(hm(day, 10.0 + j(s)), hm(day, 11.6 + j(s)), "shopping");
-        b.stay_in(hm(day, 11.9), &[RoomKind::Kitchen], "putting the shopping away");
-    }
-    if light_until > 15.0 && garden_today(s, 1.8) && !cx.tend.is_empty() {
-        let at = cx.tend[s.pick(cx.tend.len())];
-        let why = if cx.season == Season::Autumn { "raking leaves" } else if s.next() < 0.5 { "weeding" } else { "mowing" };
-        b.stay_out(hm(day, 13.0 + j(s)), at, tend_facing(at), true, why);
-        b.stay_in(hm(day, 13.0 + 0.6 + 2.0 * g), &[RoomKind::Living], "reading");
-    }
-    for &h in late_walks {
-        b.dog_walk(hm(day, h + j(s) * 0.3));
-    }
-    b.stay_in(hm(day, 18.0 + j(s)), &[RoomKind::Kitchen], "cooking dinner");
-    b.stay_in(hm(day, 19.5 + ch + j(s)), &[RoomKind::Living], "watching a film");
-    b.stay_in(hm(day, 23.3 + ch + j(s)), &[RoomKind::Bedroom], "asleep");
 }
 
 pub struct PetCtx<'a> {
@@ -686,8 +681,7 @@ pub fn pet_week(cx: &PetCtx, s: &mut Stream) -> Vec<(u32, Act)> {
     push(&mut acts, 0, ActKind::Away, "indoors");
     let mut walks = cx.walks.clone();
     walks.sort_by_key(|w| w.0);
-    let flat = cx.home.kind == HomeKind::Flat;
-    for day in 0..if flat { 0 } else { cx.days } {
+    for day in 0..if cx.home.kind == HomeKind::Flat { 0 } else { cx.days } {
         let dl = cx.daylight.get(day as usize).or(cx.daylight.last()).copied().unwrap_or(Daylight { sunrise_s: 6 * 3600, sunset_s: 20 * 3600 });
         match cx.kind {
             PetKind::Dog => {
@@ -695,18 +689,16 @@ pub fn pet_week(cx: &PetCtx, s: &mut Stream) -> Vec<(u32, Act)> {
                     if let Some(&spot) = cx.garden.get(s.pick(cx.garden.len().max(1))) {
                         let t = hm(day, h);
                         push(&mut acts, t, ActKind::Walk { path: vec![door, spot], inside: None }, "let out into the garden");
-                        push(&mut acts, t, ActKind::Stay { pos: spot, facing: norm(Vec2::new(door.x - spot.x, door.y - spot.y)), inside: None, room: None }, "sniffing round the garden");
+                        push(&mut acts, t, ActKind::Stay { pos: spot, facing: norm(door - spot), inside: None, room: None }, "sniffing round the garden");
                         let back = t + (mins * 60.0) as u32;
                         push(&mut acts, back, ActKind::Walk { path: vec![door], inside: None }, "called in");
                         push(&mut acts, back, ActKind::Away, "indoors");
                     }
                 }
-                let _ = dl;
             }
             PetKind::Cat => {
-                let out = hm(day, 7.3 + s.range(-0.3, 0.6));
+                let mut t = hm(day, 7.3 + s.range(-0.3, 0.6));
                 let home_by = (dl.sunset_s + (s.range(0.2, 1.2) * 3600.0) as u32).min(22 * 3600) + day * DAY_S;
-                let mut t = out;
                 let mut at = door;
                 push(&mut acts, t, ActKind::Walk { path: vec![door], inside: None }, "let out");
                 while t + 1800 < home_by {
@@ -715,7 +707,7 @@ pub fn pet_week(cx: &PetCtx, s: &mut Stream) -> Vec<(u32, Act)> {
                     let Some(&spot) = pool.get(s.pick(pool.len().max(1))) else { break };
                     push(&mut acts, t, ActKind::Walk { path: vec![spot], inside: None }, if own { "prowling its yard" } else { "visiting the neighbours' yard" });
                     let stay = s.range(0.5, 2.5);
-                    push(&mut acts, t, ActKind::Stay { pos: spot, facing: norm(Vec2::new(at.x - spot.x + 0.01, at.y - spot.y)), inside: None, room: None }, if s.next() < 0.5 { "lying in the sun" } else { "watching" });
+                    push(&mut acts, t, ActKind::Stay { pos: spot, facing: norm(at - spot + Vec2::new(0.01, 0.0)), inside: None, room: None }, if s.next() < 0.5 { "lying in the sun" } else { "watching" });
                     at = spot;
                     t += (stay * 3600.0) as u32;
                 }
@@ -724,48 +716,27 @@ pub fn pet_week(cx: &PetCtx, s: &mut Stream) -> Vec<(u32, Act)> {
             }
         }
     }
-    for (t, path) in walks {
-        if path.len() < 2 {
-            continue;
-        }
+    for (t, path) in walks.into_iter().filter(|(_, p)| p.len() >= 2) {
         push(&mut acts, t, ActKind::Walk { path: path[1..].to_vec(), inside: None }, "out for a walk");
         push(&mut acts, t, ActKind::Away, "indoors");
     }
     acts.sort_by_key(|a| a.0);
-    let mut t = 0;
-    for a in acts.iter_mut() {
-        a.0 = a.0.max(t);
-        a.1.at_s = a.0;
-        t = a.0;
-    }
+    clamp_monotonic(&mut acts);
     acts
 }
 
 pub fn local_routes(parking: &Parking, join_out: Vec2, join_in: Vec2, garage_front: Option<Vec2>, drive: &[Vec2]) -> (Vec<RoutePoint>, Vec<RoutePoint>) {
     let rp = |p: Vec2, v: f32| RoutePoint { p, v_max: v };
     match *parking {
-        Parking::Garage { pos, .. } => {
-            let front = garage_front.unwrap_or(pos);
-            let mut out = vec![rp(front, GARAGE_V)];
-            out.extend(drive.iter().map(|&p| rp(p, DRIVEWAY_V)));
+        Parking::Street { pos, heading } => (vec![rp(pos + heading * 6.0, DRIVEWAY_V), rp(join_out, DRIVEWAY_V)], vec![rp(join_in, DRIVEWAY_V), rp(pos, DRIVEWAY_V)]),
+        Parking::Garage { pos, .. } | Parking::Driveway { pos, .. } => {
+            let gar = matches!(parking, Parking::Garage { .. }).then(|| garage_front.unwrap_or(pos));
+            let mut out: Vec<RoutePoint> = gar.into_iter().map(|f| rp(f, GARAGE_V)).chain(drive.iter().map(|&p| rp(p, DRIVEWAY_V))).collect();
             out.push(rp(join_out, DRIVEWAY_V));
-            let mut inn = vec![rp(join_in, DRIVEWAY_V)];
-            inn.extend(drive.iter().rev().map(|&p| rp(p, DRIVEWAY_V)));
-            inn.push(rp(front, GARAGE_V));
-            inn.push(rp(pos, GARAGE_V));
+            let mut inn: Vec<RoutePoint> = std::iter::once(rp(join_in, DRIVEWAY_V)).chain(drive.iter().rev().map(|&p| rp(p, DRIVEWAY_V))).collect();
+            if let Some(f) = gar { inn.push(rp(f, GARAGE_V)); }
+            inn.push(rp(pos, if gar.is_some() { GARAGE_V } else { DRIVEWAY_V }));
             (out, inn)
-        }
-        Parking::Driveway { pos, .. } => {
-            let mut out: Vec<RoutePoint> = drive.iter().map(|&p| rp(p, DRIVEWAY_V)).collect();
-            out.push(rp(join_out, DRIVEWAY_V));
-            let mut inn = vec![rp(join_in, DRIVEWAY_V)];
-            inn.extend(drive.iter().rev().map(|&p| rp(p, DRIVEWAY_V)));
-            inn.push(rp(pos, DRIVEWAY_V));
-            (out, inn)
-        }
-        Parking::Street { pos, heading } => {
-            let ahead = Vec2::new(pos.x + heading.x * 6.0, pos.y + heading.y * 6.0);
-            (vec![rp(ahead, DRIVEWAY_V), rp(join_out, DRIVEWAY_V)], vec![rp(join_in, DRIVEWAY_V), rp(pos, DRIVEWAY_V)])
         }
     }
 }

@@ -2,11 +2,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 
 use crate::camera::FollowCamera;
 use crate::engine::gait::{IndividualTraits, Surface};
-use crate::engine::{LocoIntent, LocoState, ModelRegistry, SpawnCx};
+use crate::engine::{LocoIntent, LocoState, ModelRegistry};
 use crate::models::{self, Pet};
 use crate::people::{self, Act, Doing, Figure};
 use crate::Settings;
@@ -96,6 +95,7 @@ pub fn run(settings: Settings) -> ExitCode {
     let floor_y = driver.world.stand_height(driver.traits(), sim::map::Vec2::new(0.0, 0.0), 0.0);
     App::new()
         .add_plugins(crate::screen::plugins("Urban Life - studio", &settings))
+        .insert_state(crate::screen::AppPhase::World)
         .insert_resource(settings)
         .insert_resource(driver)
         .add_plugins((crate::engine::EnginePlugin, crate::lighting::LightingPlugin))
@@ -122,8 +122,6 @@ fn sitting(
     places: Query<&GlobalTransform>,
     mut s: ResMut<Studio>,
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
     mut registry: ResMut<ModelRegistry>,
     mut cam: Query<(&mut Transform, &mut Projection), With<FollowCamera>>,
     mut subjects: Query<&mut Transform, (With<models::Rig>, Without<FollowCamera>)>,
@@ -149,8 +147,7 @@ fn sitting(
         let p = baked.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
         let (lo, hi) = p.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(Vec3::from(*p)), b.max(Vec3::from(*p))));
         println!("studio: {id}: far mesh {} vertices, built in {:.0} ms", p.len(), began.elapsed().as_secs_f32() * 1000.0);
-        let mut cx = SpawnCx { commands: &mut commands, meshes: &mut meshes, mats: &mut mats };
-        let e = registry.spawn(&mut cx, &id, size, Transform::default(), &id).expect("a model");
+        let e = registry.spawn(&mut commands, &id, size, Transform::default(), &id).expect("a model");
         let def = models::species_db().species.iter().find(|d| id.contains(d.id.as_str()));
         let traits = def.map_or_else(|| pet_traits(&id, size), |d| {
             let who = sim::motion::Individual { name: id.clone(), species: d.id.clone(), age: sim::motion::AgeStage::Adult, bcs: 5, seed: 1, size: None };
@@ -240,8 +237,7 @@ fn sitting(
         s.frame = 0;
     }
     if s.frame == 5 {
-        let path = s.out.join(format!("{}-{}.png", id.trim_start_matches("pet:").replace(':', "_"), shot.name));
-        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+        crate::shots::capture(&mut commands, s.out.join(format!("{}-{}.png", id.trim_start_matches("pet:").replace(':', "_"), shot.name)));
     }
     if s.frame == 8 {
         s.frame = 0;
@@ -279,8 +275,6 @@ fn lineup(
     studio: Res<Studio>,
     mut l: Local<Lineup>,
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
     registry: Res<ModelRegistry>,
     rigs: Query<&models::Rig>,
     mut cam: Query<(&mut Transform, &mut Projection), With<FollowCamera>>,
@@ -289,7 +283,6 @@ fn lineup(
     if l.roots.is_empty() {
         let mut ids: Vec<String> = models::species_db().species.iter().map(|s| s.id.clone()).collect();
         ids.extend(Pet::ALL.map(|p| format!("pet:{}", p.label().replace(' ', "-"))));
-        let mut cx = SpawnCx { commands: &mut commands, meshes: &mut meshes, mats: &mut mats };
         for birds in [false, true] {
             let mut row: Vec<(f32, &String)> = ids.iter().filter(|id| flies(id) == birds).map(|id| (registry.natural_size_m(id).unwrap_or(0.5), id)).collect();
             row.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -297,11 +290,11 @@ fn lineup(
             for (size, id) in row {
                 let at = Transform::from_xyz(x + size * 0.95, studio.floor, if birds { 2.2 } else { 0.0 }).with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
                 x += size * if birds { 1.25 } else { 1.75 } + 0.12;
-                l.roots.extend(registry.spawn(&mut cx, id, size, at, id));
+                l.roots.extend(registry.spawn(&mut commands, id, size, at, id));
             }
             l.width = l.width.max(x);
         }
-        registry.spawn(&mut cx, "person:7:35:180", 1.8, Transform::from_xyz(0.4, studio.floor, 0.0), "person");
+        registry.spawn(&mut commands, "person:7:35:180", 1.8, Transform::from_xyz(0.4, studio.floor, 0.0), "person");
         return;
     }
     let (mut t, mut lens) = cam.single_mut().expect("the camera");
@@ -314,7 +307,7 @@ fn lineup(
         l.wait += 1;
     }
     if l.wait == 60 {
-        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(studio.out.join("_scale.png")));
+        crate::shots::capture(&mut commands, studio.out.join("_scale.png"));
     }
     if l.wait > 120 {
         exit.write(AppExit::Success);
@@ -387,7 +380,7 @@ fn parade(time: Res<Time>, studio: Res<Studio>, mut p: Local<Parade>, mut comman
     let wait = match shot { 0 => 9.0, 13..=17 | 19..=21 => 0.22, _ => 0.6 };
     if p.since > wait {
         p.since = 0.0;
-        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(studio.out.join(format!("{shot:02}.png"))));
+        crate::shots::capture(&mut commands, studio.out.join(format!("{shot:02}.png")));
         p.shot += 1;
         if p.shot == 26 {
             exit.write(AppExit::Success);

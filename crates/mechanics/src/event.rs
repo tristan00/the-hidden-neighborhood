@@ -7,6 +7,9 @@ pub struct Event {
 #[derive(Clone, Debug, PartialEq)]
 pub enum EventKind {
     EatStarted { who: sim::EntityId, thing: u32 },
+    Knocked { thing: u32 },
+    JobStarted { kind: sim::humans::JobKind },
+    Chattered,
     DaySkipped { from_day: u32, to_day: u32, ticks: u32 },
     AlertChanged { who: sim::EntityId, to: sim::humans::Alert },
     PlayerCaught { by: sim::EntityId },

@@ -1,120 +1,24 @@
 
 use crate::aerial::Aerial;
-use crate::detect::{dist_poly, hull, inside, lean_mask_upto, local_std, min_rect, ndvi, register_veg, simplify, Raster};
+use crate::detect::{box_sum, lean_mask_upto, local_std, ndvi, register_veg, simplify, Raster};
+use crate::raster::{close_box as close, dilate_box, open_box as open};
 use crate::scene::{AreaKind, Lot, Scene, Source, Vec2, YardKind, YardObject};
-
-#[derive(Clone, Debug)]
-pub struct FineDetections {
-    pub objects: Vec<YardObject>,
-    pub outbuildings: Vec<(Vec<Vec2>, bool)>,
-    pub shift_m: (f64, f64),
-}
-
-
-fn grow(m: &[bool], w: usize, h: usize, k: usize) -> Vec<bool> {
-    if k == 0 {
-        return m.to_vec();
-    }
-    let mut tmp = vec![false; w * h];
-    for r in 0..h {
-        let row = &m[r * w..(r + 1) * w];
-        let mut cnt = 0i32;
-        for c in 0..(k.min(w)) {
-            cnt += row[c] as i32;
-        }
-        for c in 0..w {
-            if c + k < w {
-                cnt += row[c + k] as i32;
-            }
-            if c > k {
-                cnt -= row[c - k - 1] as i32;
-            }
-            tmp[r * w + c] = cnt > 0;
-        }
-    }
-    let mut out = vec![false; w * h];
-    for c in 0..w {
-        let mut cnt = 0i32;
-        for r in 0..(k.min(h)) {
-            cnt += tmp[r * w + c] as i32;
-        }
-        for r in 0..h {
-            if r + k < h {
-                cnt += tmp[(r + k) * w + c] as i32;
-            }
-            if r > k {
-                cnt -= tmp[(r - k - 1) * w + c] as i32;
-            }
-            out[r * w + c] = cnt > 0;
-        }
-    }
-    out
-}
-
-fn shrink(m: &[bool], w: usize, h: usize, k: usize) -> Vec<bool> {
-    let inv: Vec<bool> = m.iter().map(|&v| !v).collect();
-    grow(&inv, w, h, k).into_iter().map(|v| !v).collect()
-}
-
-fn open(m: &[bool], w: usize, h: usize, k: usize) -> Vec<bool> {
-    grow(&shrink(m, w, h, k), w, h, k)
-}
-
-fn close(m: &[bool], w: usize, h: usize, k: usize) -> Vec<bool> {
-    shrink(&grow(m, w, h, k), w, h, k)
-}
+use area::geom::{bbox, centroid, convex_hull, dist_to_boundary, dist_to_polygon, min_rect, overlap_ratio, point_in_polygon, signed_area};
 
 fn blobs(m: &[bool], w: usize, h: usize, min_px: usize) -> Vec<Vec<usize>> {
-    let mut seen = vec![false; w * h];
-    let mut out = Vec::new();
-    let mut stack = Vec::new();
-    for s in 0..w * h {
-        if seen[s] || !m[s] {
-            continue;
-        }
-        seen[s] = true;
-        stack.push(s);
-        let mut px = Vec::new();
-        while let Some(i) = stack.pop() {
-            px.push(i);
-            let (c, r) = ((i % w) as i64, (i / w) as i64);
-            for dy in -1..=1i64 {
-                for dx in -1..=1i64 {
-                    let (cc, rr) = (c + dx, r + dy);
-                    if cc < 0 || rr < 0 || cc as usize >= w || rr as usize >= h {
-                        continue;
-                    }
-                    let j = rr as usize * w + cc as usize;
-                    if !seen[j] && m[j] {
-                        seen[j] = true;
-                        stack.push(j);
-                    }
-                }
-            }
-        }
-        if px.len() >= min_px {
-            px.sort_unstable();
-            out.push(px);
-        }
-    }
-    out
-}
-
-fn centroid(p: &[Vec2]) -> Vec2 {
-    let n = p.len().max(1) as f32;
-    Vec2::new(p.iter().map(|q| q.x).sum::<f32>() / n, p.iter().map(|q| q.y).sum::<f32>() / n)
+    crate::raster::components(w, h, m, None, true, min_px)
 }
 
 #[derive(Clone, Debug)]
 struct Geo {
     area: f64,
     centre: Vec2,
-    rect: Vec<(f64, f64)>,
+    rect: Vec<Vec2>,
     short: f64,
     long: f64,
     axis: (f64, f64),
     fill: f64,
-    hull: Vec<(f64, f64)>,
+    hull: Vec<Vec2>,
 }
 
 impl Geo {
@@ -125,11 +29,13 @@ impl Geo {
         self.area / (std::f64::consts::PI * (self.long / 2.0).powi(2)).max(1e-9)
     }
     fn rect_v(&self, size: f64) -> Vec<Vec2> {
-        self.rect.iter().map(|&(x, y)| Vec2::new(x.clamp(0.0, size) as f32, y.clamp(0.0, size) as f32)).collect()
+        let lim = size as f32;
+        self.rect.iter().map(|p| Vec2::new(p.x.clamp(0.0, lim), p.y.clamp(0.0, lim))).collect()
     }
     fn outline(&self, size: f64) -> Vec<Vec2> {
         let src = if self.fill >= 0.75 { self.rect.clone() } else { simplify(self.hull.clone(), 16) };
-        src.iter().map(|&(x, y)| Vec2::new(x.clamp(0.0, size) as f32, y.clamp(0.0, size) as f32)).collect()
+        let lim = size as f32;
+        src.into_iter().map(|p| Vec2::new(p.x.clamp(0.0, lim), p.y.clamp(0.0, lim))).collect()
     }
 }
 
@@ -171,26 +77,6 @@ const BG_M: f64 = 6.0;
 const BG_IN_M: f64 = 2.5;
 const PAVE_BG_M: f64 = 5.0;
 const PAVE_BG_IN_M: f64 = 2.6;
-
-fn box_sum(v: &[f32], w: usize, h: usize, k: usize) -> Vec<f32> {
-    let mut s = vec![0f64; (w + 1) * (h + 1)];
-    for r in 0..h {
-        let mut row = 0f64;
-        for c in 0..w {
-            row += v[r * w + c] as f64;
-            s[(r + 1) * (w + 1) + c + 1] = s[r * (w + 1) + c + 1] + row;
-        }
-    }
-    let mut out = vec![0f32; w * h];
-    for r in 0..h {
-        let (r0, r1) = (r.saturating_sub(k), (r + k + 1).min(h));
-        for c in 0..w {
-            let (c0, c1) = (c.saturating_sub(k), (c + k + 1).min(w));
-            out[r * w + c] = (s[r1 * (w + 1) + c1] - s[r0 * (w + 1) + c1] - s[r1 * (w + 1) + c0] + s[r0 * (w + 1) + c0]) as f32;
-        }
-    }
-    out
-}
 
 fn masked_mean(a: &Aerial, keep: &[bool], k_out: usize, k_in: usize) -> [Vec<f32>; 3] {
     let (w, h) = (a.w, a.h);
@@ -235,8 +121,8 @@ fn robust_mean(a: &Aerial, keep: &[bool], k_out: usize, k_in: usize, tol: f32) -
 }
 
 impl<'a> Ctx<'a> {
-    fn new(photo: &Aerial, m: &'a Scene) -> (Ctx<'a>, (i64, i64)) {
-        let (a, shift) = register_veg(photo, m, ROOF_NDVI);
+    fn new(photo: &Aerial, m: &'a Scene) -> Ctx<'a> {
+        let (a, _) = register_veg(photo, m, ROOF_NDVI);
         let (w, h) = (a.w, a.h);
         let n = w * h;
         let mpp = a.m_per_px();
@@ -248,7 +134,7 @@ impl<'a> Ctx<'a> {
         let mut bld = vec![false; n];
         let mut foot = vec![false; n];
         for b in m.buildings.iter().filter(|b| b.footprint.len() >= 3) {
-            rs.fill_poly(&mut foot, &b.footprint, 0.0);
+            rs.fill_poly(&mut foot, &b.footprint);
         }
         for b in &m.buildings {
             lean_mask_upto(&rs, &mut bld, &b.footprint, &veg, LEAN_M);
@@ -260,19 +146,11 @@ impl<'a> Ctx<'a> {
             }
         }
         for ar in m.areas.iter().filter(|a| a.kind == AreaKind::Water) {
-            rs.fill_poly(&mut way, &ar.polygon, 0.0);
+            rs.fill_poly(&mut way, &ar.polygon);
         }
         let mut lot = vec![-1i32; n];
-        for (li, l) in m.lots.iter().enumerate().filter(|(_, l)| l.residential) {
-            let (lo, hi) = crate::scene::bbox(&l.outline);
-            let (c0, c1, r0, r1) = rs.span(lo, hi, mpp);
-            for r in r0..r1 {
-                for c in c0..c1 {
-                    if lot[r * w + c] < 0 && inside(rs.pt(c, r), &l.outline) {
-                        lot[r * w + c] = li as i32;
-                    }
-                }
-            }
+        for (li, l) in m.lots.iter().enumerate().rev().filter(|(_, l)| l.residential) {
+            crate::raster::fill_poly(w, h, mpp as f32, size as f32, true, &l.outline, &mut lot, li as i32);
         }
         let br: Vec<f32> = (0..n).map(|i| (a.rgb[i * 3] as f32 + a.rgb[i * 3 + 1] as f32 + a.rgb[i * 3 + 2] as f32) / 3.0).collect();
         let tex = local_std(&br, w, h, 2);
@@ -288,7 +166,7 @@ impl<'a> Ctx<'a> {
         let pave_bg = robust_mean(&a, &pave, (PAVE_BG_M / mpp).round() as usize, (PAVE_BG_IN_M / mpp).round() as usize, 75.0);
         let mut cx = Ctx { m, a, w, h, mpp, size, br, ndvi: nd, tex, bg, pave_bg, bld, foot, way, lot, taken: vec![false; n], shadow: (0.0, 1.0) };
         cx.shadow = cx.shadow_direction();
-        (cx, shift)
+        cx
     }
 
     fn rgb(&self, i: usize) -> [f32; 3] {
@@ -330,44 +208,37 @@ impl<'a> Ctx<'a> {
     }
 
     fn geo(&self, px: &[usize]) -> Geo {
-        let half = self.mpp / 2.0;
+        let half = (self.mpp / 2.0) as f32;
         let mut pts = Vec::with_capacity(px.len() * 4);
-        let (mut sx, mut sy) = (0.0, 0.0);
+        let (mut sx, mut sy) = (0.0f64, 0.0f64);
         for &i in px {
             let q = self.pt(i);
-            let (x, y) = (q.x as f64, q.y as f64);
-            sx += x;
-            sy += y;
-            pts.extend_from_slice(&[(x - half, y - half), (x + half, y - half), (x + half, y + half), (x - half, y + half)]);
+            sx += q.x as f64;
+            sy += q.y as f64;
+            pts.extend_from_slice(&[Vec2::new(q.x - half, q.y - half), Vec2::new(q.x + half, q.y - half), Vec2::new(q.x + half, q.y + half), Vec2::new(q.x - half, q.y + half)]);
         }
         let n = px.len().max(1) as f64;
         let area = n * self.mpp * self.mpp;
-        let hl = hull(pts);
-        let (rect, short, long) = min_rect(&hl);
-        let (e1, e2) = if rect.len() == 4 {
-            let d1 = ((rect[1].0 - rect[0].0), (rect[1].1 - rect[0].1));
-            let d2 = ((rect[2].0 - rect[1].0), (rect[2].1 - rect[1].1));
-            (d1, d2)
-        } else {
-            ((1.0, 0.0), (0.0, 1.0))
-        };
-        let (l1, l2) = (e1.0.hypot(e1.1), e2.0.hypot(e2.1));
-        let axis = if l1 >= l2 { (e1.0 / l1.max(1e-9), e1.1 / l1.max(1e-9)) } else { (e2.0 / l2.max(1e-9), e2.1 / l2.max(1e-9)) };
+        let hl = convex_hull(&pts);
+        let (rect, short, long, axis) = min_rect(&hl).map_or_else(
+            || (hl.clone(), 0.0, 0.0, (1.0, 0.0)),
+            |(c, l, s, ang)| (c.to_vec(), s as f64, l as f64, (ang.cos() as f64, ang.sin() as f64)),
+        );
         Geo { area, centre: Vec2::new((sx / n) as f32, (sy / n) as f32), fill: area / (short * long).max(1e-9), rect, short, long, axis, hull: hl }
     }
 
     fn ring(&self, poly: &[Vec2], d0: f32, d1: f32) -> Vec<usize> {
         let rs = Raster { w: self.w, h: self.h, mpp: self.mpp, size: self.size };
-        let (lo, hi) = crate::scene::bbox(poly);
+        let (lo, hi) = bbox(poly);
         let (c0, c1, r0, r1) = rs.span(lo, hi, d1 as f64 + self.mpp);
         let mut out = Vec::new();
         for r in r0..r1 {
             for c in c0..c1 {
                 let p = rs.pt(c, r);
-                if inside(p, poly) {
+                if point_in_polygon(p, poly) {
                     continue;
                 }
-                let d = dist_poly(p, poly);
+                let d = dist_to_polygon(p, poly);
                 if d > d0 && d <= d1 {
                     out.push(r * self.w + c);
                 }
@@ -378,12 +249,12 @@ impl<'a> Ctx<'a> {
 
     fn inner(&self, poly: &[Vec2]) -> Vec<usize> {
         let rs = Raster { w: self.w, h: self.h, mpp: self.mpp, size: self.size };
-        let (lo, hi) = crate::scene::bbox(poly);
+        let (lo, hi) = bbox(poly);
         let (c0, c1, r0, r1) = rs.span(lo, hi, self.mpp);
         let mut out = Vec::new();
         for r in r0..r1 {
             for c in c0..c1 {
-                if inside(rs.pt(c, r), poly) {
+                if point_in_polygon(rs.pt(c, r), poly) {
                     out.push(r * self.w + c);
                 }
             }
@@ -400,7 +271,7 @@ impl<'a> Ctx<'a> {
     fn shadow_direction(&self) -> (f64, f64) {
         let mut sum = [0f64; 16];
         let mut cnt = [0usize; 16];
-        for b in self.m.buildings.iter().filter(|b| crate::scene::signed_area(&b.footprint).abs() >= 40.0) {
+        for b in self.m.buildings.iter().filter(|b| signed_area(&b.footprint).abs() >= 40.0) {
             let c = centroid(&b.footprint);
             for (k, (s, n)) in sum.iter_mut().zip(cnt.iter_mut()).enumerate() {
                 let t = std::f64::consts::TAU * k as f64 / 16.0;
@@ -503,13 +374,12 @@ impl<'a> Ctx<'a> {
         let c = centroid(poly);
         let Some(lot) = self.lot_of(c) else { return f32::MAX };
         let Some(f) = crate::detect::main_building(self.m, lot) else { return f32::MAX };
-        poly.iter().map(|q| dist_poly(*q, f)).fold(f32::MAX, f32::min)
+        poly.iter().map(|q| dist_to_polygon(*q, f)).fold(f32::MAX, f32::min)
     }
 
     fn to_lot_line(&self, p: Vec2) -> f32 {
         let Some(lot) = self.lot_of(p) else { return f32::MAX };
-        let o = &lot.outline;
-        (0..o.len()).map(|k| crate::detect::dist_seg(p, o[k], o[(k + 1) % o.len()])).fold(f32::MAX, f32::min)
+        dist_to_boundary(&lot.outline, p)
     }
 
     fn core(&self, px: &[usize], k: usize) -> Vec<usize> {
@@ -586,8 +456,6 @@ fn cars(cx: &mut Ctx) -> Vec<YardObject> {
         let mut label = vec![u32::MAX; n];
         let mut raw_geo: Vec<(f64, f64)> = Vec::new();
         for (k, px) in blobs(&raw, w, h, 1).into_iter().enumerate() {
-            let (lo, hi) = px.iter().fold((usize::MAX, 0), |(a, b), &i| (a.min(i % w).min(i / w * 0), b));
-            let _ = (lo, hi);
             let g = if px.len() > 20 { let g = cx.geo(&px); (g.long, g.area) } else { (0.0, px.len() as f64 * cx.mpp * cx.mpp) };
             for i in px {
                 label[i] = k as u32;
@@ -636,7 +504,7 @@ fn cars(cx: &mut Ctx) -> Vec<YardObject> {
             for r in rects {
                 let o = to_v(&r, cx.size);
                 let oc = centroid(&o);
-                if out.iter().any(|q| inside(oc, &q.outline) || inside(centroid(&q.outline), &o) || iou(&q.outline, &o) > 0.25) {
+                if out.iter().any(|q| point_in_polygon(oc, &q.outline) || point_in_polygon(centroid(&q.outline), &o) || iou(&q.outline, &o) > 0.25) {
                     continue;
                 }
                 let ring = cx.ring(&o, 0.3, 1.5);
@@ -707,60 +575,16 @@ fn trampolines(cx: &mut Ctx) -> Vec<YardObject> {
     out
 }
 
-fn covered_pools(cx: &mut Ctx) -> Vec<YardObject> {
-    let (w, h) = (cx.w, cx.h);
-    let base: Vec<bool> = (0..w * h)
-        .map(|i| {
-            if !cx.yard(i) || cx.ndvi[i] > -0.06 || cx.tex[i] > 9.0 {
-                return false;
-            }
-            let p = cx.rgb(i);
-            cx.br[i] < 115.0 || (p[2] > p[0] + 15.0) || (p[1] > p[0] + 15.0 && cx.ndvi[i] < -0.05)
-        })
-        .collect();
-    let mask = open(&close(&base, w, h, cx.k(0.3)), w, h, cx.k(0.45));
-    let mut out = Vec::new();
-    for px in blobs(&mask, w, h, cx.min_px(14.0)) {
-        let g = cx.geo(&px);
-        if !(14.0..=110.0).contains(&g.area) || g.short < 2.8 || g.fill < 0.62 || g.aspect() > 3.0 {
-            continue;
-        }
-        if cx.near_mask(&px, &cx.way, cx.k(1.0) as i64) || cx.share(&px, |i| cx.tex[i] < 5.0) < 0.6 {
-            continue;
-        }
-        let shaded = cx.building_shadow(&px);
-        if shaded > 0.3 {
-            continue;
-        }
-        let o = g.outline(cx.size);
-        let mean: [f32; 3] = [0, 1, 2].map(|k| cx.mean(&px, |i| cx.rgb(i)[k]));
-        let ring = cx.ring(&o, 0.3, 1.0);
-        let distinct = cx.share(&ring, |i| {
-            let p = cx.rgb(i);
-            (0..3).map(|k| (p[k] - mean[k]).abs()).sum::<f32>() > 45.0
-        });
-        if distinct < 0.7 {
-            continue;
-        }
-        cx.claim(&o);
-        out.push(obj(YardKind::Pool, o));
-    }
-    out
-}
-
-fn boxes(cx: &mut Ctx) -> (Vec<YardObject>, Vec<(Vec<Vec2>, bool)>) {
+fn boxes(cx: &mut Ctx) -> Vec<YardObject> {
     let (w, h) = (cx.w, cx.h);
     let base: Vec<bool> = (0..w * h).map(|i| cx.yard(i) && cx.ndvi[i] < 0.02 && cx.tex[i] < 12.0 && cx.cd(i) > 50.0).collect();
     let mask = open(&close(&base, w, h, 1), w, h, 1);
-    let (mut objs, mut sheds) = (Vec::new(), Vec::new());
+    let mut objs = Vec::new();
     for px in blobs(&mask, w, h, cx.min_px(0.8)) {
         let g = cx.geo(&px);
         let (short, long) = (g.short + 0.3, g.long + 0.3);
         let area = short * long;
-        if area > 90.0 || g.fill < 0.78 || long / short > 3.0 {
-            continue;
-        }
-        if cx.near_mask(&px, &cx.way, cx.k(0.4) as i64) {
+        if area > 40.0 || g.fill < 0.78 || long / short > 3.0 || cx.near_mask(&px, &cx.way, cx.k(0.4) as i64) || cx.near_mask(&px, &cx.bld, cx.k(0.5) as i64) {
             continue;
         }
         let o = to_v(&rect_at((g.centre.x as f64, g.centre.y as f64), g.axis, long, short), cx.size);
@@ -770,28 +594,15 @@ fn boxes(cx: &mut Ctx) -> (Vec<YardObject>, Vec<(Vec<Vec2>, bool)>) {
         let tex = cx.mean(&px, |i| cx.tex[i]);
         let house = cx.to_house(&o);
         let shade = cx.shadow_ratio(&o);
-        let by_bld = cx.near_mask(&px, &cx.bld, cx.k(0.5) as i64);
-        if by_bld {
-            continue;
-        }
         if (1.6..=2.9).contains(&short) && long <= 3.1 && long / short <= 1.35 && house < 10.0 && mean_br < bg - 10.0 && shade < 0.92 {
             cx.claim(&o);
             objs.push(obj(YardKind::HotTub, o));
         } else if (2.0..=40.0).contains(&area) && short >= 1.2 && mean_br > 185.0 && sat < 45.0 && house >= 1.5 && tex >= 4.0 && shade < 0.95 {
             cx.claim(&o);
             objs.push(obj(YardKind::Greenhouse, o));
-        } else if (3.5..=90.0).contains(&area) && short >= 1.6 && g.fill >= 0.85 && house >= 2.0 && shade < 0.85 {
-            cx.claim(&o);
-            let garage = area >= 18.0 && (cx.near_mask(&px, &cx.way, cx.k(4.0) as i64) || driveway_next_to(cx, &o));
-            sheds.push((o, garage));
         }
     }
-    (objs, sheds)
-}
-
-fn driveway_next_to(cx: &Ctx, o: &[Vec2]) -> bool {
-    let ring = cx.ring(o, 0.1, 1.2);
-    cx.share(&ring, |i| cx.ndvi[i] < 0.03 && cx.sat(i) < 25.0 && cx.br[i] > 70.0 && cx.tex[i] < 12.0) > 0.25
+    objs
 }
 
 fn play_sets(cx: &mut Ctx) -> Vec<YardObject> {
@@ -871,7 +682,7 @@ fn raised_beds(cx: &mut Ctx) -> Vec<YardObject> {
         }
         cands.push((g, px));
     }
-    let near_all = grow(&all, w, h, 3);
+    let near_all = dilate_box(&all, w, h, 3);
     let mut out = Vec::new();
     for k in 0..cands.len() {
         let g = &cands[k].0;
@@ -947,98 +758,18 @@ fn woodpiles(cx: &mut Ctx) -> Vec<YardObject> {
     out
 }
 
-fn paving(cx: &mut Ctx) -> (Vec<YardObject>, Vec<(Vec<Vec2>, bool)>) {
-    let mut sheds = Vec::new();
-    let (w, h) = (cx.w, cx.h);
-    let n = w * h;
-    let mut out = Vec::new();
-    let wood: Vec<bool> = (0..n)
-        .map(|i| {
-            if !cx.yard(i) || cx.ndvi[i] > 0.02 {
-                return false;
-            }
-            let p = cx.rgb(i);
-            p[0] > p[2] + 8.0 && cx.br[i] > 75.0 && cx.br[i] < 185.0 && cx.br[i] > cx.bg_br(i) - 8.0 && cx.tex[i] < 16.0
-        })
-        .collect();
-    let wood = open(&close(&wood, w, h, 1), w, h, cx.k(0.3));
-    for px in blobs(&wood, w, h, cx.min_px(4.0)) {
-        let g = cx.geo(&px);
-        if !(4.0..=70.0).contains(&g.area) || g.fill < 0.78 || g.short < 2.0 {
-            continue;
-        }
-        let o = g.rect_v(cx.size);
-        if !cx.near_mask(&px, &cx.bld, cx.k(0.6) as i64) || cx.near_mask(&px, &cx.way, 2) {
-            continue;
-        }
-        let shade = cx.shadow_ratio(&o);
-        if shade > 0.9 {
-            continue;
-        }
-        cx.claim(&o);
-        out.push(obj(YardKind::Deck, o));
-    }
-    let pave: Vec<bool> = (0..n)
-        .map(|i| {
-            let p = cx.rgb(i);
-            cx.yard(i) && cx.ndvi[i] < -0.03 && p[0] - p[2] < 16.0 && cx.sat(i) < 26.0 && cx.br[i] > 85.0 && cx.tex[i] < 14.0
-        })
-        .collect();
-    let pave = open(&close(&pave, w, h, 1), w, h, cx.k(0.45));
-    let way_g = grow(&cx.way, w, h, cx.k(2.5));
-    for px in blobs(&pave, w, h, cx.min_px(3.0)) {
-        let g = cx.geo(&px);
-        if g.area > 400.0 || g.short < 1.2 {
-            continue;
-        }
-        let by_way = px.iter().any(|&i| way_g[i]);
-        let by_bld = cx.share(&px, |i| {
-            let (c, r) = (i % w, i / w);
-            (c > 0 && cx.bld[i - 1]) || (c + 1 < w && cx.bld[i + 1]) || (r > 0 && cx.bld[i - w]) || (r + 1 < h && cx.bld[i + w])
-        });
-        if (by_bld > 0.06 && g.area > 30.0 && g.fill > 0.8) || (by_bld > 0.25 && g.area < 10.0) {
-            continue;
-        }
-        if g.fill >= 0.8 && (4.0..=90.0).contains(&g.area) && g.aspect() <= 2.5 && g.short >= 1.6 {
-            let r = g.rect_v(cx.size);
-            let shade = cx.shadow_ratio(&r);
-            if shade < 0.85 && cx.to_house(&r) >= 2.0 && by_bld < 0.02 {
-                cx.claim(&r);
-                let garage = g.area >= 18.0 && by_way;
-                sheds.push((r, garage));
-                continue;
-            }
-        }
-        let o = g.outline(cx.size);
-        if by_way && g.area >= 8.0 {
-            cx.claim(&o);
-            out.push(obj(YardKind::Driveway, o));
-        } else if !by_way && {
-            let core = cx.core(&px, 2);
-            let ring = cx.ring(&o, 0.45, 2.5);
-            cx.mean(&core, |i| cx.tex[i]) > 6.0 || cx.mean(&ring, |i| cx.tex[i]) > 10.0
-        } {
-        } else if !by_way && cx.mean(&px, |i| cx.br[i]) < 110.0 && cx.building_shadow(&px) > 0.5 {
-        } else if !by_way && g.area >= 4.0 && g.short >= 1.5 && g.fill >= 0.5 && cx.to_house(&o) < 8.0 {
-            cx.claim(&o);
-            out.push(obj(YardKind::Patio, o));
-        }
-    }
-    (out, sheds)
-}
-
 fn garden_beds(cx: &mut Ctx) -> Vec<YardObject> {
     let (w, h) = (cx.w, cx.h);
     let base = soil_mask(cx);
     let mask = open(&close(&base, w, h, cx.k(0.3)), w, h, cx.k(0.3));
-    let near_base = grow(&mask, w, h, 3);
+    let near_base = dilate_box(&mask, w, h, 3);
     let mut out = Vec::new();
     for px in blobs(&mask, w, h, cx.min_px(2.0)) {
         let g = cx.geo(&px);
         if !(2.0..=60.0).contains(&g.area) || g.short < 0.9 {
             continue;
         }
-        let hull_area = crate::scene::signed_area(&to_v(&g.hull, cx.size)).abs() as f64;
+        let hull_area = signed_area(&g.hull).abs() as f64;
         let solidity = g.area / hull_area.max(1e-6);
         let contrast = cx.mean(&px, |i| cx.bg_br(i) - cx.br[i]);
         let core = cx.core(&px, 2);
@@ -1064,29 +795,18 @@ fn garden_beds(cx: &mut Ctx) -> Vec<YardObject> {
     out
 }
 
-pub fn detect(photo: &Aerial, m: &Scene) -> FineDetections {
-    let (mut cx, shift) = Ctx::new(photo, m);
+pub fn detect(photo: &Aerial, m: &Scene) -> Vec<YardObject> {
+    let mut cx = Ctx::new(photo, m);
     let mut objects = Vec::new();
     objects.extend(cars(&mut cx));
     objects.extend(trampolines(&mut cx));
-    objects.extend(covered_pools(&mut cx));
-    let (bx, outbuildings) = boxes(&mut cx);
-    objects.extend(bx);
+    objects.extend(boxes(&mut cx));
     objects.extend(play_sets(&mut cx));
     objects.extend(raised_beds(&mut cx));
     objects.extend(woodpiles(&mut cx));
-    let (pv, more_sheds) = paving(&mut cx);
-    objects.extend(pv);
-    let mut outbuildings = outbuildings;
-    outbuildings.extend(more_sheds);
     objects.extend(garden_beds(&mut cx));
-    objects.retain(|o| o.outline.len() >= 3 && crate::scene::signed_area(&o.outline).abs() > 0.2);
-    let mpp = cx.mpp;
-    FineDetections {
-        objects,
-        outbuildings,
-        shift_m: (-shift.0 as f64 * mpp, shift.1 as f64 * mpp),
-    }
+    objects.retain(|o| o.outline.len() >= 3 && signed_area(&o.outline).abs() > 0.2);
+    objects
 }
 
 
@@ -1108,37 +828,14 @@ fn group(k: YardKind) -> Group {
 }
 
 pub fn iou(a: &[Vec2], b: &[Vec2]) -> f64 {
-    let (alo, ahi) = crate::scene::bbox(a);
-    let (blo, bhi) = crate::scene::bbox(b);
-    let (x0, y0) = (alo.x.min(blo.x), alo.y.min(blo.y));
-    let (x1, y1) = (ahi.x.max(bhi.x), ahi.y.max(bhi.y));
-    if alo.x > bhi.x || blo.x > ahi.x || alo.y > bhi.y || blo.y > ahi.y {
-        return 0.0;
-    }
-    let step = 0.2f32;
-    let (mut i, mut u) = (0usize, 0usize);
-    let mut y = y0 + step / 2.0;
-    while y < y1 {
-        let mut x = x0 + step / 2.0;
-        while x < x1 {
-            let p = Vec2::new(x, y);
-            let (ia, ib) = (inside(p, a), inside(p, b));
-            i += (ia && ib) as usize;
-            u += (ia || ib) as usize;
-            x += step;
-        }
-        y += step;
-    }
-    if u == 0 {
-        0.0
-    } else {
-        i as f64 / u as f64
-    }
+    let (aa, ab) = (signed_area(a).abs(), signed_area(b).abs());
+    let inter = overlap_ratio(a, b, 12) * aa;
+    (inter / (aa + ab - inter).max(1e-6)) as f64
 }
 
 fn same_thing(a: &YardObject, b: &YardObject) -> bool {
     let (ca, cb) = (centroid(&a.outline), centroid(&b.outline));
-    let overlap = inside(ca, &b.outline) || inside(cb, &a.outline) || iou(&a.outline, &b.outline) >= 0.2;
+    let overlap = point_in_polygon(ca, &b.outline) || point_in_polygon(cb, &a.outline) || iou(&a.outline, &b.outline) >= 0.2;
     overlap && (a.kind == b.kind || (group(a.kind) == group(b.kind) && group(a.kind) != Group::Thing))
 }
 
@@ -1154,13 +851,13 @@ pub fn merge(naip: Vec<YardObject>, fine: Vec<YardObject>) -> Vec<YardObject> {
             if f.kind == YardKind::Car {
                 return true;
             }
-            !naip_water.iter().any(|w| inside(centroid(&f.outline), &w.outline) && !same_thing(w, f))
+            !naip_water.iter().any(|w| point_in_polygon(centroid(&f.outline), &w.outline) && !same_thing(w, f))
         })
         .collect();
     for n in naip {
         let replaced = fine.iter().any(|f| same_thing(&n, f));
         let covered = matches!(group(n.kind), Group::Bed | Group::Ground)
-            && fine.iter().any(|f| group(f.kind) == Group::Thing && f.kind != YardKind::Car && (inside(centroid(&n.outline), &f.outline) || iou(&n.outline, &f.outline) > 0.3));
+            && fine.iter().any(|f| group(f.kind) == Group::Thing && f.kind != YardKind::Car && (point_in_polygon(centroid(&n.outline), &f.outline) || iou(&n.outline, &f.outline) > 0.3));
         if !replaced && !covered {
             out.push(n);
         }

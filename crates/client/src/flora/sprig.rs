@@ -1,4 +1,8 @@
+use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
+use std::sync::LazyLock;
+
+use serde::Deserialize;
 
 use crate::tex::canvas::Rng;
 use crate::tex::noise::{cells, fbm, hash, lerp, smooth, value};
@@ -9,7 +13,7 @@ const BIG: usize = N * 2;
 
 macro_rules! sprigs {
     ($($name:ident),* $(,)?) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
         #[repr(u8)]
         pub enum Sprig { $($name),* }
         const ALL: &[Sprig] = &[$(Sprig::$name),*];
@@ -22,33 +26,129 @@ sprigs!(
     Frond, Fan, Daisy, Tulip, Salvia, Lavender, Herb, Fern, Reed, Hosta, Agave, Wire, Fallen, CanopyBroad, CanopyFine, CanopyNeedle, CanopyDrape, CanopyBloom, Thicket, Furrow, Plate, Smooth, White, Mottle, Fibre, Ringed, Skin,
 );
 
+#[derive(Deserialize)]
+struct SprigsFile {
+    sprigs: HashMap<Sprig, SprigSpec>,
+}
+
+#[derive(Deserialize)]
+struct SprigSpec {
+    #[serde(default = "default_span")]
+    span: f32,
+    #[serde(default = "default_canopy")]
+    canopy: Sprig,
+    #[serde(default)]
+    recipe: Option<Recipe>,
+}
+
+fn default_span() -> f32 {
+    0.5
+}
+
+fn default_canopy() -> Sprig {
+    Sprig::CanopyFine
+}
+
+fn default_veins() -> f32 {
+    7.0
+}
+
+fn default_vein() -> f32 {
+    0.2
+}
+
+fn default_bend() -> f32 {
+    0.1
+}
+
+#[derive(Clone, Copy, Deserialize)]
+enum MeadowKind {
+    Daisy,
+    Herb,
+    Lavender,
+    Tulip,
+    Salvia,
+}
+
+#[derive(Deserialize)]
+enum Recipe {
+    Spray {
+        #[serde(default)]
+        twig: Twig,
+        len: [f32; 2],
+        form: Form,
+        #[serde(default)]
+        stalk: Option<[f32; 2]>,
+        #[serde(default = "default_veins")]
+        veins: f32,
+        #[serde(default = "default_vein")]
+        vein: f32,
+        #[serde(default = "default_bend")]
+        bend: f32,
+        #[serde(default)]
+        tone_z: f32,
+        #[serde(default)]
+        bract: bool,
+    },
+    Pinnate {
+        #[serde(default)]
+        twig: Twig,
+        len: [f32; 2],
+        pairs: usize,
+        leaf_len: f32,
+        form: Form,
+        #[serde(default = "default_veins")]
+        veins: f32,
+        #[serde(default = "default_vein")]
+        vein: f32,
+    },
+    Canopy {
+        tufts: usize,
+        per: usize,
+        long: f32,
+        form: Form,
+        #[serde(default)]
+        hang: bool,
+        #[serde(default)]
+        bloom: f32,
+    },
+    Drape {
+        count: usize,
+        step: usize,
+        len: [f32; 2],
+        wide: f32,
+        bend: f32,
+    },
+    Comb {
+        rows: usize,
+        step: usize,
+        stalk: [f32; 3],
+        spread: [f32; 2],
+        len: [f32; 2],
+        wide: f32,
+    },
+    Meadow {
+        blades: usize,
+        blade_len: [f32; 2],
+        blade_form: Form,
+        heads: usize,
+        spread: f32,
+        kind: MeadowKind,
+    },
+    Fallen(Vec<Form>),
+}
+
+static SPRIGS: LazyLock<HashMap<Sprig, SprigSpec>> = LazyLock::new(|| {
+    serde_json::from_str::<SprigsFile>(include_str!("../../../../assets/data/flora.json")).expect("flora.json").sprigs
+});
+
 impl Sprig {
     pub fn span(self) -> f32 {
-        match self {
-            Sprig::Oak | Sprig::Magnolia | Sprig::Cherry | Sprig::Blossom => 0.52,
-            Sprig::Willow | Sprig::Gum => 0.55,
-            Sprig::Maple | Sprig::Linden | Sprig::Plane | Sprig::Ash => 0.48,
-            Sprig::Rhodo | Sprig::Bloom | Sprig::Chestnut => 0.58,
-            Sprig::Fir | Sprig::Cedar => 0.7,
-            Sprig::Elm | Sprig::Beech | Sprig::Poplar | Sprig::Ginkgo | Sprig::Locust | Sprig::Mesquite => 0.45,
-            Sprig::Birch | Sprig::Pine | Sprig::Cypress | Sprig::Hydrangea => 0.4,
-            Sprig::Olive | Sprig::Yew => 0.32,
-            Sprig::Privet | Sprig::Hawthorn | Sprig::Rose | Sprig::Ivy => 0.3,
-            Sprig::Box => 0.2,
-            Sprig::Twigs => 0.8,
-            _ => 0.5,
-        }
+        SPRIGS.get(&self).map_or(0.5, |s| s.span)
     }
 
     pub fn canopy(self) -> Sprig {
-        match self {
-            Sprig::Oak | Sprig::Maple | Sprig::Plane | Sprig::Chestnut | Sprig::Magnolia | Sprig::Linden | Sprig::Rhodo => Sprig::CanopyBroad,
-            Sprig::Pine | Sprig::Cedar | Sprig::Fir | Sprig::Cypress | Sprig::Yew => Sprig::CanopyNeedle,
-            Sprig::Willow | Sprig::Gum => Sprig::CanopyDrape,
-            Sprig::Blossom | Sprig::Bloom | Sprig::Hydrangea | Sprig::Rose => Sprig::CanopyBloom,
-            Sprig::Twigs => Sprig::Twigs,
-            _ => Sprig::CanopyFine,
-        }
+        SPRIGS.get(&self).map_or(Sprig::CanopyFine, |s| s.canopy)
     }
 }
 
@@ -65,7 +165,7 @@ struct Sheet {
     r: Rng,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Deserialize)]
 enum Form {
     Oval { wide: f32, peak: f32, teeth: f32 },
     Lobed,
@@ -73,11 +173,6 @@ enum Form {
     Palm { floor: f32, width: f32, lobes: [f32; 3] },
     Wedge,
 }
-
-const MAPLE: Form = Form::Palm { floor: 0.36, width: 0.6, lobes: [1.0, 0.95, 0.6] };
-const PLANE: Form = Form::Palm { floor: 0.5, width: 0.62, lobes: [1.0, 0.95, 0.7] };
-const IVY: Form = Form::Palm { floor: 0.46, width: 0.8, lobes: [1.0, 0.72, 0.5] };
-const HAW: Form = Form::Palm { floor: 0.34, width: 0.5, lobes: [1.0, 0.85, 0.4] };
 
 #[derive(Clone, Copy)]
 struct Leaf {
@@ -98,6 +193,8 @@ const fn oval(wide: f32, peak: f32, teeth: f32) -> Form {
 const OVATE: Leaf = Leaf { len: 0.13, form: oval(0.26, 0.8, 0.0), veins: 7.0, tone: 1.0, vein: 0.2, bend: 0.1, z: 0.0, petal: 0.0 };
 const PETAL: Leaf = Leaf { veins: 0.0, tone: 1.05, vein: 0.0, petal: 1.0, ..OVATE };
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(default)]
 struct Twig {
     shoots: usize,
     per: usize,
@@ -108,6 +205,12 @@ struct Twig {
 }
 
 const TWIG: Twig = Twig { shoots: 6, per: 3, arc: 0.95, reach: 0.4, paired: false, stalk: [0.62, 0.5, 0.34] };
+
+impl Default for Twig {
+    fn default() -> Self {
+        TWIG
+    }
+}
 
 fn sides(paired: bool, k: usize) -> &'static [f32] {
     if paired { &[-1.0, 1.0] } else if k.is_multiple_of(2) { &[-1.0] } else { &[1.0] }
@@ -341,55 +444,125 @@ fn dashes(u: f32, v: f32) -> f32 {
     smooth(0.66, 0.8, value(u * 9.0, v * 74.0, 9, 74, 12)) * smooth(0.35, 0.6, fbm(u, v, 5, 7, 2, 33))
 }
 
-fn draw(s: Sprig, sh: &mut Sheet) {
-    let stalk = [0.62, 0.7, 0.4];
-    let wood = [0.5, 0.42, 0.34];
-    match s {
-        Sprig::Oak => sh.spray(Twig { reach: 0.34, ..TWIG }, |sh, p, a, z| {
-            let len = sh.r.within(0.17, 0.25);
-            sh.leaf(p, a, Leaf { len, form: Form::Lobed, veins: 5.0, vein: 0.24, z, ..OVATE });
-        }),
-        Sprig::Maple | Sprig::Plane => sh.spray(Twig { shoots: if s == Sprig::Maple { 5 } else { 4 }, per: 2, reach: 0.4, paired: true, ..TWIG }, |sh, p, a, z| {
-            let (len, stalk) = (sh.r.within(0.105, 0.15) * if s == Sprig::Plane { 1.15 } else { 1.0 }, sh.r.within(0.04, 0.09));
-            sh.held(p, a, stalk, Leaf { len, form: if s == Sprig::Maple { MAPLE } else { PLANE }, vein: 0.22, z, ..OVATE });
-        }),
-        Sprig::Linden => sh.spray(Twig { reach: 0.38, ..TWIG }, |sh, p, a, z| {
-            let len = sh.r.within(0.12, 0.165);
-            sh.held(p, a, 0.035, Leaf { len, form: Form::Heart, vein: 0.2, z, ..OVATE });
-            if z > 0.86 {
+fn run_recipe(r: &Recipe, sh: &mut Sheet, stalk: [f32; 3]) {
+    match *r {
+        Recipe::Spray { twig, len, form, stalk: petiole, veins, vein, bend, tone_z, bract } => sh.spray(twig, |sh, p, a, z| {
+            let l = sh.r.within(len[0], len[1]);
+            let leaf = Leaf { len: l, form, veins, vein, bend, tone: if tone_z > 0.0 { 0.8 + tone_z * z } else { 1.0 }, z, ..OVATE };
+            if let Some([s0, s1]) = petiole {
+                let s = if s0 == s1 { s0 } else { sh.r.within(s0, s1) };
+                sh.held(p, a, s, leaf);
+            } else {
+                sh.leaf(p, a, leaf);
+            }
+            if bract && z > 0.86 {
                 let b = sh.r.within(-0.5, 0.5);
                 sh.leaf(p, a + b, Leaf { len: 0.1, form: oval(0.14, 1.0, 0.0), veins: 0.0, tone: 1.35, z: z + 0.1, ..OVATE });
             }
         }),
-        Sprig::Elm | Sprig::Beech => sh.spray(Twig { shoots: 8, per: 5, arc: 0.9, ..TWIG }, |sh, p, a, z| {
-            let len = sh.r.within(0.12, 0.17);
-            let form = if s == Sprig::Elm { oval(0.25, 0.9, 13.0) } else { oval(0.31, 0.95, 0.0) };
-            sh.leaf(p, a, Leaf { len, form, veins: 11.0, vein: 0.26, bend: 0.05, z, ..OVATE });
+        Recipe::Pinnate { twig, len, pairs, leaf_len, form, veins, vein } => sh.spray(twig, |sh, p, a, z| {
+            let l = sh.r.within(len[0], len[1]);
+            sh.pinnate(p, a, l, pairs, Leaf { len: leaf_len, form, veins, vein, z, ..OVATE });
         }),
-        Sprig::Birch => sh.spray(Twig { shoots: 8, per: 4, reach: 0.42, arc: 0.75, ..TWIG }, |sh, p, a, z| {
-            let len = sh.r.within(0.1, 0.14);
-            sh.held(p, a, 0.03, Leaf { len, form: oval(0.36, 0.6, 9.0), z, ..OVATE });
-        }),
-        Sprig::Poplar => sh.spray(Twig { shoots: 7, reach: 0.38, arc: 0.75, ..TWIG }, |sh, p, a, z| {
-            let len = sh.r.within(0.12, 0.16);
-            sh.held(p, a, 0.05, Leaf { len, form: oval(0.44, 0.52, 11.0), veins: 5.0, z, ..OVATE });
-        }),
-        Sprig::Ginkgo => sh.spray(Twig { shoots: 7, reach: 0.36, ..TWIG }, |sh, p, a, z| {
-            let len = sh.r.within(0.12, 0.16);
-            sh.held(p, a, 0.05, Leaf { len, form: Form::Wedge, vein: 0.12, z, ..OVATE });
-        }),
-        Sprig::Ash => sh.spray(Twig { shoots: 3, per: 1, reach: 0.22, paired: true, ..TWIG }, |sh, p, a, z| {
-            let len = sh.r.within(0.26, 0.34);
-            sh.pinnate(p, a, len, 4, Leaf { len: 0.115, form: oval(0.19, 0.85, 10.0), z, ..OVATE });
-        }),
-        Sprig::Locust => sh.spray(Twig { shoots: 5, per: 2, reach: 0.24, ..TWIG }, |sh, p, a, z| {
-            let len = sh.r.within(0.24, 0.34);
-            sh.pinnate(p, a, len, 9, Leaf { len: 0.06, form: oval(0.26, 1.0, 0.0), veins: 0.0, vein: 0.15, z, ..OVATE });
-        }),
-        Sprig::Mesquite => sh.spray(Twig { shoots: 7, reach: 0.34, ..TWIG }, |sh, p, a, z| {
-            let len = sh.r.within(0.12, 0.2);
-            sh.pinnate(p, a, len, 10, Leaf { len: 0.034, form: oval(0.14, 1.0, 0.0), veins: 0.0, z, ..OVATE });
-        }),
+        Recipe::Canopy { tufts, per, long, form, hang, bloom } => sh.canopy(tufts, per, long, form, hang, bloom),
+        Recipe::Drape { count, step, len, wide, bend } => {
+            for k in 0..count {
+                let x = 0.14 + 0.72 * (k as f32 + sh.r.f() * 0.6) / count as f32;
+                let (drift, end) = (sh.r.within(-0.08, 0.08), sh.r.within(0.12, 0.3));
+                let path = sh.stem([lerp(0.5, x, 0.55), 0.99], [x + drift, end], drift, 0.005, 0.0018, [0.8, 0.72, 0.42], 0.0);
+                for (i, p) in path.iter().enumerate().skip(4).step_by(step) {
+                    let side = if i % 4 == 0 { 1.0 } else { -1.0 };
+                    let (a, z, l) = (-PI / 2.0 + side * sh.r.within(0.2, 0.8), sh.r.f(), sh.r.within(len[0], len[1]));
+                    sh.leaf(*p, a, Leaf { len: l, form: oval(wide, 0.9, 0.0), veins: 0.0, bend, z, ..OVATE });
+                }
+            }
+        }
+        Recipe::Comb { rows, step, stalk: sc, spread, len, wide } => {
+            let spine = sh.stem([0.5, 0.99], [0.5, 0.06], 0.02, 0.011, 0.004, [0.52, 0.4, 0.26], 0.2);
+            for i in 0..rows {
+                let t = i as f32 / rows as f32;
+                let p = spine[(2.0 + t * 44.0) as usize];
+                for side in [-1.0f32, 1.0] {
+                    let (span, dir) = ((1.0 - t * 0.8) * sh.r.within(0.34, 0.46), sh.r.within(0.72, 0.95));
+                    let a = -PI / 2.0 + side * dir;
+                    let twig = sh.stem(p, [p[0] + a.cos() * span, p[1] + a.sin() * span + span * 0.1], -0.06 * side, 0.005, 0.0025, sc, 0.1);
+                    for (j, q) in twig.iter().enumerate().skip(1).step_by(step) {
+                        for b in [-1.0f32, 1.0] {
+                            let (turn, z) = (a + b * sh.r.within(spread[0], spread[1]), sh.r.f() * 0.5);
+                            let l = sh.r.within(len[0], len[1]) * (1.0 - j as f32 / 90.0);
+                            let fresh = if j > 38 { 1.25 } else { 1.0 };
+                            sh.leaf(*q, turn, Leaf { len: l, form: oval(wide, 1.0, 0.0), veins: 0.0, vein: 0.3, tone: fresh * (0.82 + 0.4 * z), z, ..OVATE });
+                        }
+                    }
+                }
+            }
+        }
+        Recipe::Meadow { blades, blade_len, blade_form, heads, spread, kind } => {
+            for _ in 0..blades {
+                let (x, a, z) = (sh.r.within(0.25, 0.75), -PI / 2.0 + sh.r.within(-1.0, 1.0), sh.r.f() * 0.5);
+                let len = sh.r.within(blade_len[0], blade_len[1]);
+                sh.leaf([x, 0.985], a, Leaf { len, form: blade_form, vein: 0.25, tone: 0.75 + 0.5 * z, z, ..OVATE });
+            }
+            for k in 0..heads {
+                let off = k as f32 - (heads - 1) as f32 * 0.5;
+                if matches!(kind, MeadowKind::Herb) {
+                    let (x, a, len) = (sh.r.within(0.35, 0.65), -PI / 2.0 + sh.r.within(-0.6, 0.6), sh.r.within(0.3, 0.6));
+                    let path = sh.stem([x, 0.98], [x + a.cos() * len, 0.98 + a.sin() * len], 0.05, 0.004, 0.002, stalk, 0.5);
+                    for i in (12..48).step_by(7) {
+                        for side in [-1.0f32, 1.0] {
+                            let z = 0.5 + sh.r.f() * 0.5;
+                            sh.leaf(path[i], a + side * 0.9, Leaf { len: 0.11, form: oval(0.24, 0.8, 9.0), veins: 5.0, tone: 0.8 + 0.3 * z, z, ..OVATE });
+                        }
+                    }
+                    continue;
+                }
+                let top = [0.5 + off * spread + sh.r.within(-0.02, 0.02), sh.r.within(0.08, 0.34) + 0.004 * off * off];
+                let sag = sh.r.within(-0.05, 0.05);
+                sh.stem([0.5 + off * spread * 0.45, 0.98], top, sag, 0.0045, 0.003, stalk, 0.6);
+                match kind {
+                    MeadowKind::Daisy => {
+                        let (r, turn) = (sh.r.within(0.05, 0.072), sh.r.f() * TAU);
+                        sh.star(top, turn, r, 13.0, 0.35, Leaf { z: 1.0, ..PETAL });
+                        sh.disc(top, r * 0.32, [1.1, 0.7, 0.16], 0.6, 1.1);
+                    }
+                    MeadowKind::Tulip => for j in 0..5 {
+                        let tone = 1.0 - 0.12 * (j as f32 - 2.0).abs();
+                        sh.leaf([top[0], top[1] + 0.1], -PI / 2.0 + (j as f32 - 2.0) * 0.2, Leaf { len: 0.13, form: oval(0.28, 0.9, 0.0), tone, z: 1.0 + 0.1 * tone, ..PETAL });
+                    },
+                    MeadowKind::Salvia | MeadowKind::Lavender => {
+                        let (n, w, gap) = if matches!(kind, MeadowKind::Salvia) { (22, 0.026, 0.014) } else { (12, 0.016, 0.013) };
+                        for j in 0..n {
+                            for side in [-1.0f32, 1.0] {
+                                let (half, tone, z) = (w * (0.35 + 0.65 * j as f32 / n as f32) * sh.r.within(0.7, 1.1), sh.r.within(0.75, 1.15), 1.0 + sh.r.f() * 0.1);
+                                sh.leaf([top[0], top[1] + j as f32 * gap], -PI / 2.0 + side, Leaf { len: half * 1.5, form: oval(0.4, 1.0, 0.0), tone, z, ..PETAL });
+                            }
+                        }
+                    }
+                    MeadowKind::Herb => {}
+                }
+            }
+        }
+        Recipe::Fallen(ref forms) => {
+            for (k, &form) in forms.iter().enumerate() {
+                let (x, y) = ((k % 4) as f32 * 0.25 + 0.125, (k / 4) as f32 * 0.25 + 0.125);
+                let polar = matches!(form, Form::Heart | Form::Palm { .. } | Form::Wedge);
+                let a = -PI / 2.0 + sh.r.within(-0.2, 0.2);
+                let from = if polar { [x, y + 0.03] } else { [x, y + 0.085] };
+                sh.stem([x, y + 0.115], from, 0.08, 0.0035, 0.003, [0.8, 0.7, 0.5], 0.0);
+                sh.leaf(from, a, Leaf { len: if polar { 0.12 } else { 0.19 }, form, veins: 6.0, vein: 0.3, z: 0.5, ..OVATE });
+            }
+        }
+    }
+}
+
+fn draw(s: Sprig, sh: &mut Sheet) {
+    let stalk = [0.62, 0.7, 0.4];
+    let wood = [0.5, 0.42, 0.34];
+    if let Some(recipe) = SPRIGS.get(&s).and_then(|sp| sp.recipe.as_ref()) {
+        run_recipe(recipe, sh, stalk);
+        return;
+    }
+    match s {
         Sprig::Chestnut => sh.spray(Twig { shoots: 3, per: 1, reach: 0.22, paired: true, ..TWIG }, |sh, p, a, z| {
             let stalk = sh.r.within(0.05, 0.1);
             let c = [p[0] + a.cos() * stalk, p[1] + a.sin() * stalk];
@@ -398,10 +571,6 @@ fn draw(s: Sprig, sh: &mut Sheet) {
                 let off = k.abs() as f32;
                 sh.leaf(c, a + k as f32 * 0.55, Leaf { len: 0.2 * (1.0 - 0.13 * off), form: oval(0.19, 1.6, 14.0), veins: 12.0, vein: 0.24, z: z - off * 0.03, ..OVATE });
             }
-        }),
-        Sprig::Cherry => sh.spray(Twig { per: 4, reach: 0.38, ..TWIG }, |sh, p, a, z| {
-            let len = sh.r.within(0.16, 0.22);
-            sh.held(p, a, 0.02, Leaf { len, form: oval(0.23, 1.0, 14.0), veins: 8.0, vein: 0.24, z, ..OVATE });
         }),
         Sprig::Blossom => sh.spray(Twig { shoots: 7, per: 4, reach: 0.38, ..TWIG }, |sh, p, a, z| {
             for _ in 0..4 {
@@ -414,50 +583,6 @@ fn draw(s: Sprig, sh: &mut Sheet) {
                 sh.leaf(p, a, Leaf { len: 0.1, z, ..OVATE });
             }
         }),
-        Sprig::Magnolia => sh.spray(Twig { shoots: 5, reach: 0.32, ..TWIG }, |sh, p, a, z| {
-            let len = sh.r.within(0.2, 0.28);
-            sh.leaf(p, a, Leaf { len, form: oval(0.24, 1.0, 0.0), veins: 9.0, vein: 0.28, z, ..OVATE });
-        }),
-        Sprig::Olive => sh.spray(Twig { shoots: 8, per: 5, reach: 0.42, arc: 0.7, paired: true, ..TWIG }, |sh, p, a, z| {
-            let len = sh.r.within(0.1, 0.15);
-            sh.leaf(p, a, Leaf { len, form: oval(0.12, 1.0, 0.0), veins: 0.0, vein: 0.3, z, ..OVATE });
-        }),
-        Sprig::Gum | Sprig::Willow => {
-            let slim = s == Sprig::Willow;
-            let count = if slim { 9 } else { 6 };
-            for k in 0..count {
-                let x = 0.14 + 0.72 * (k as f32 + sh.r.f() * 0.6) / count as f32;
-                let (drift, end) = (sh.r.within(-0.08, 0.08), sh.r.within(0.12, 0.3));
-                let path = sh.stem([lerp(0.5, x, 0.55), 0.99], [x + drift, end], drift, 0.005, 0.0018, [0.8, 0.72, 0.42], 0.0);
-                for (i, p) in path.iter().enumerate().skip(4).step_by(if slim { 2 } else { 4 }) {
-                    let side = if i % 4 == 0 { 1.0 } else { -1.0 };
-                    let (a, z, len) = (-PI / 2.0 + side * sh.r.within(0.2, 0.8), sh.r.f(), if slim { sh.r.within(0.08, 0.13) } else { sh.r.within(0.18, 0.28) });
-                    sh.leaf(*p, a, Leaf { len, form: oval(if slim { 0.1 } else { 0.085 }, 0.9, 0.0), veins: 0.0, bend: if slim { 0.06 } else { 0.22 }, z, ..OVATE });
-                }
-            }
-        }
-        Sprig::Fir | Sprig::Yew => {
-            let flat = s == Sprig::Yew;
-            let spine = sh.stem([0.5, 0.99], [0.5, 0.06], 0.02, 0.011, 0.004, [0.52, 0.4, 0.26], 0.2);
-            let rows = if flat { 9 } else { 13 };
-            for i in 0..rows {
-                let t = i as f32 / rows as f32;
-                let p = spine[(2.0 + t * 44.0) as usize];
-                for side in [-1.0f32, 1.0] {
-                    let (len, dir) = ((1.0 - t * 0.8) * sh.r.within(0.34, 0.46), sh.r.within(0.72, 0.95));
-                    let a = -PI / 2.0 + side * dir;
-                    let twig = sh.stem(p, [p[0] + a.cos() * len, p[1] + a.sin() * len + len * 0.1], -0.06 * side, 0.005, 0.0025, if flat { [0.6, 0.75, 0.4] } else { [0.55, 0.42, 0.26] }, 0.1);
-                    for (j, q) in twig.iter().enumerate().skip(1).step_by(if flat { 2 } else { 1 }) {
-                        for b in [-1.0f32, 1.0] {
-                            let (turn, z) = (a + b * if flat { sh.r.within(0.8, 1.1) } else { sh.r.within(0.35, 1.0) }, sh.r.f() * 0.5);
-                            let l = if flat { sh.r.within(0.055, 0.07) } else { sh.r.within(0.026, 0.036) } * (1.0 - j as f32 / 90.0);
-                            let fresh = if j > 38 { 1.25 } else { 1.0 };
-                            sh.leaf(*q, turn, Leaf { len: l, form: oval(if flat { 0.085 } else { 0.1 }, 1.0, 0.0), veins: 0.0, vein: 0.3, tone: fresh * (0.82 + 0.4 * z), z, ..OVATE });
-                        }
-                    }
-                }
-            }
-        }
         Sprig::Pine => sh.spray(Twig { per: 2, reach: 0.34, stalk: wood, ..TWIG }, |sh, p, a, z| {
             let at = [p[0] + a.cos() * 0.02, p[1] + a.sin() * 0.02];
             for _ in 0..30 {
@@ -487,18 +612,6 @@ fn draw(s: Sprig, sh: &mut Sheet) {
                 }
             }
         }
-        Sprig::Box => sh.spray(Twig { shoots: 9, per: 4, paired: true, ..TWIG }, |sh, p, a, z| {
-            let len = sh.r.within(0.09, 0.125);
-            sh.leaf(p, a, Leaf { len, form: oval(0.3, 0.95, 0.0), veins: 0.0, vein: 0.3, tone: 0.8 + 0.35 * z, z, ..OVATE });
-        }),
-        Sprig::Privet => sh.spray(Twig { shoots: 8, per: 4, arc: 0.7, paired: true, ..TWIG }, |sh, p, a, z| {
-            let len = sh.r.within(0.12, 0.17);
-            sh.leaf(p, a, Leaf { len, form: oval(0.2, 1.0, 0.0), veins: 0.0, vein: 0.3, z, ..OVATE });
-        }),
-        Sprig::Hawthorn => sh.spray(Twig { shoots: 9, per: 4, ..TWIG }, |sh, p, a, z| {
-            let len = sh.r.within(0.1, 0.14);
-            sh.leaf(p, a, Leaf { len, form: HAW, vein: 0.25, z, ..OVATE });
-        }),
         Sprig::Rhodo | Sprig::Bloom => sh.spray(Twig { shoots: 5, per: 0, reach: 0.38, ..TWIG }, |sh, p, a, z| {
             for k in 0..9 {
                 let len = sh.r.within(0.15, 0.21);
@@ -535,10 +648,6 @@ fn draw(s: Sprig, sh: &mut Sheet) {
                 sh.pinnate(p, a, 0.16, 2, Leaf { len: 0.1, form: oval(0.28, 0.9, 12.0), veins: 6.0, z, ..OVATE });
             }
         }),
-        Sprig::Ivy => sh.spray(Twig { per: 4, reach: 0.42, arc: 1.1, stalk: wood, ..TWIG }, |sh, p, a, z| {
-            let len = sh.r.within(0.1, 0.16);
-            sh.held(p, a, 0.04, Leaf { len, form: IVY, vein: 0.5, z, ..OVATE });
-        }),
         Sprig::Twigs => {
             for k in 0..7 {
                 let off = k as f32 - 3.0;
@@ -570,56 +679,6 @@ fn draw(s: Sprig, sh: &mut Sheet) {
                     let len = 0.48 * (1.0 - (t - 0.35).abs().powf(1.4) * 1.1) * sh.r.within(0.9, 1.04);
                     let a = -PI / 2.0 + side * lerp(1.25, 0.5, t) + sh.r.within(-0.07, 0.07);
                     sh.leaf(p, a, Leaf { len: len.max(0.08), form: oval(0.032, 1.0, 0.0), veins: 0.0, z: t, ..OVATE });
-                }
-            }
-        }
-        Sprig::Daisy | Sprig::Herb | Sprig::Lavender | Sprig::Tulip | Sprig::Salvia => {
-            for _ in 0..match s { Sprig::Herb => 40, Sprig::Tulip => 12, _ => 34 } {
-                let (x, a, z) = (sh.r.within(0.25, 0.75), -PI / 2.0 + sh.r.within(-1.0, 1.0), sh.r.f() * 0.5);
-                let (len, form) = match s {
-                    Sprig::Tulip => (sh.r.within(0.35, 0.6), oval(0.085, 0.8, 0.0)),
-                    Sprig::Lavender => (sh.r.within(0.2, 0.45), oval(0.03, 1.0, 0.0)),
-                    Sprig::Herb => (sh.r.within(0.16, 0.38), oval(0.2, 0.9, 11.0)),
-                    _ => (sh.r.within(0.16, 0.38), oval(0.13, 1.1, 9.0)),
-                };
-                sh.leaf([x, 0.985], a, Leaf { len, form, vein: 0.25, tone: 0.75 + 0.5 * z, z, ..OVATE });
-            }
-            let (heads, spread) = match s { Sprig::Herb => (16, 0.0), Sprig::Tulip => (6, 0.1), Sprig::Salvia => (10, 0.05), Sprig::Lavender => (16, 0.05), _ => (12, 0.062) };
-            for k in 0..heads {
-                let off = k as f32 - (heads - 1) as f32 * 0.5;
-                if s == Sprig::Herb {
-                    let (x, a, len) = (sh.r.within(0.35, 0.65), -PI / 2.0 + sh.r.within(-0.6, 0.6), sh.r.within(0.3, 0.6));
-                    let path = sh.stem([x, 0.98], [x + a.cos() * len, 0.98 + a.sin() * len], 0.05, 0.004, 0.002, stalk, 0.5);
-                    for i in (12..48).step_by(7) {
-                        for side in [-1.0f32, 1.0] {
-                            let z = 0.5 + sh.r.f() * 0.5;
-                            sh.leaf(path[i], a + side * 0.9, Leaf { len: 0.11, form: oval(0.24, 0.8, 9.0), veins: 5.0, tone: 0.8 + 0.3 * z, z, ..OVATE });
-                        }
-                    }
-                    continue;
-                }
-                let top = [0.5 + off * spread + sh.r.within(-0.02, 0.02), sh.r.within(0.08, 0.34) + 0.004 * off * off];
-                let sag = sh.r.within(-0.05, 0.05);
-                sh.stem([0.5 + off * spread * 0.45, 0.98], top, sag, 0.0045, 0.003, stalk, 0.6);
-                match s {
-                    Sprig::Daisy => {
-                        let (r, turn) = (sh.r.within(0.05, 0.072), sh.r.f() * TAU);
-                        sh.star(top, turn, r, 13.0, 0.35, Leaf { z: 1.0, ..PETAL });
-                        sh.disc(top, r * 0.32, [1.1, 0.7, 0.16], 0.6, 1.1);
-                    }
-                    Sprig::Tulip => for j in 0..5 {
-                        let tone = 1.0 - 0.12 * (j as f32 - 2.0).abs();
-                        sh.leaf([top[0], top[1] + 0.1], -PI / 2.0 + (j as f32 - 2.0) * 0.2, Leaf { len: 0.13, form: oval(0.28, 0.9, 0.0), tone, z: 1.0 + 0.1 * tone, ..PETAL });
-                    },
-                    _ => {
-                        let (n, w, gap) = if s == Sprig::Salvia { (22, 0.026, 0.014) } else { (12, 0.016, 0.013) };
-                        for j in 0..n {
-                            for side in [-1.0f32, 1.0] {
-                                let (half, tone, z) = (w * (0.35 + 0.65 * j as f32 / n as f32) * sh.r.within(0.7, 1.1), sh.r.within(0.75, 1.15), 1.0 + sh.r.f() * 0.1);
-                                sh.leaf([top[0], top[1] + j as f32 * gap], -PI / 2.0 + side, Leaf { len: half * 1.5, form: oval(0.4, 1.0, 0.0), tone, z, ..PETAL });
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -680,27 +739,12 @@ fn draw(s: Sprig, sh: &mut Sheet) {
                 }
             }
         }
-        Sprig::Fallen => {
-            let forms = [MAPLE, Form::Lobed, Form::Heart, oval(0.26, 0.9, 13.0), PLANE, oval(0.36, 0.6, 9.0), Form::Lobed, oval(0.2, 1.0, 12.0), MAPLE, oval(0.31, 0.95, 0.0), Form::Heart, Form::Wedge, oval(0.3, 0.9, 0.0), Form::Lobed, HAW, oval(0.14, 1.0, 0.0)];
-            for (k, form) in forms.into_iter().enumerate() {
-                let (x, y) = ((k % 4) as f32 * 0.25 + 0.125, (k / 4) as f32 * 0.25 + 0.125);
-                let polar = matches!(form, Form::Heart | Form::Palm { .. } | Form::Wedge);
-                let a = -PI / 2.0 + sh.r.within(-0.2, 0.2);
-                let from = if polar { [x, y + 0.03] } else { [x, y + 0.085] };
-                sh.stem([x, y + 0.115], from, 0.08, 0.0035, 0.003, [0.8, 0.7, 0.5], 0.0);
-                sh.leaf(from, a, Leaf { len: if polar { 0.12 } else { 0.19 }, form, veins: 6.0, vein: 0.3, z: 0.5, ..OVATE });
-            }
-        }
-        Sprig::CanopyBroad => sh.canopy(36, 16, 0.085, oval(0.4, 0.9, 5.0), false, 0.0),
-        Sprig::CanopyFine => sh.canopy(46, 24, 0.058, oval(0.33, 0.9, 0.0), false, 0.0),
         Sprig::CanopyNeedle => {
             for k in 0..60 {
                 let (a, d, z) = (k as f32 * 2.399963, (k as f32 / 60.0).sqrt() * 0.38, sh.r.f());
                 sh.tuft([0.5 + a.cos() * d, 0.5 + a.sin() * d], 26, 0.085, 0.045, z);
             }
         }
-        Sprig::CanopyDrape => sh.canopy(40, 22, 0.12, oval(0.14, 1.0, 0.0), true, 0.0),
-        Sprig::CanopyBloom => sh.canopy(40, 22, 0.075, oval(0.3, 1.0, 0.0), false, 0.3),
         Sprig::Thicket => {
             sh.fill(|u, v| Dot { c: [0.3 + 0.2 * fbm(u, v, 9, 9, 3, 4); 3], n: [0.0; 2], petal: 0.0, z: -1.0 });
             for _ in 0..1500 {
@@ -766,6 +810,7 @@ fn draw(s: Sprig, sh: &mut Sheet) {
             },
             0.5,
         ),
+        _ => {}
     }
 }
 

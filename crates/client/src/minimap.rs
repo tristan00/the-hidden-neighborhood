@@ -7,8 +7,8 @@ use sim::map::Vec2 as MapVec2;
 
 use crate::drive::Driver;
 use crate::pointer::Pointer;
-use crate::sandbox::SandboxMap;
 use crate::prefs::{Act, Binds};
+use crate::sandbox::SandboxMap;
 use crate::ui::icons::{Icon, Icons};
 use crate::ui::style::{panel_border, text, INK, SMALL_SIZE};
 
@@ -96,6 +96,7 @@ pub struct Fog {
     h: usize,
     seen: Vec<bool>,
     dirty: bool,
+    bounds_cache: Option<(MapVec2, MapVec2)>,
 }
 
 fn fog_file(save: &str) -> std::path::PathBuf {
@@ -106,11 +107,29 @@ impl Fog {
     pub fn load(map: &sim::map::MapData, save: Option<&str>) -> Fog {
         let (w, h) = ((map.width / FOG_M).ceil() as usize, (map.height / FOG_M).ceil() as usize);
         let bytes = save.and_then(|s| std::fs::read(fog_file(s)).ok()).filter(|b| b.len() == w * h);
-        Fog { w, h, seen: bytes.map_or_else(|| vec![false; w * h], |b| b.iter().map(|v| *v != 0).collect()), dirty: true }
+        let seen: Vec<bool> = bytes.map_or_else(|| vec![false; w * h], |b| b.iter().map(|v| *v != 0).collect());
+        let mut fog = Fog { w, h, seen, dirty: true, bounds_cache: None };
+        fog.recompute_bounds();
+        fog
     }
 
     pub fn save(&self, name: &str) {
         let _ = std::fs::write(fog_file(name), self.seen.iter().map(|v| *v as u8).collect::<Vec<_>>());
+    }
+
+    fn recompute_bounds(&mut self) {
+        let mut b: Option<(MapVec2, MapVec2)> = None;
+        for (i, &s) in self.seen.iter().enumerate() {
+            if !s {
+                continue;
+            }
+            let p = MapVec2::new((i % self.w) as f32 * FOG_M, (i / self.w) as f32 * FOG_M);
+            b = Some(match b {
+                None => (p, p),
+                Some((lo, hi)) => (MapVec2::new(lo.x.min(p.x), lo.y.min(p.y)), MapVec2::new(hi.x.max(p.x), hi.y.max(p.y))),
+            });
+        }
+        self.bounds_cache = b;
     }
 
     fn look(&mut self, at: MapVec2) {
@@ -119,28 +138,47 @@ impl Fog {
         for y in (cy - r).max(0)..(cy + r + 1).min(self.h as i32) {
             for x in (cx - r).max(0)..(cx + r + 1).min(self.w as i32) {
                 if (x - cx).pow(2) + (y - cy).pow(2) <= r * r {
-                    self.dirty |= !std::mem::replace(&mut self.seen[(y * self.w as i32 + x) as usize], true);
+                    if !std::mem::replace(&mut self.seen[(y * self.w as i32 + x) as usize], true) {
+                        self.dirty = true;
+                        let p = MapVec2::new(x as f32 * FOG_M, y as f32 * FOG_M);
+                        self.bounds_cache = Some(match self.bounds_cache {
+                            None => (p, p),
+                            Some((lo, hi)) => (MapVec2::new(lo.x.min(p.x), lo.y.min(p.y)), MapVec2::new(hi.x.max(p.x), hi.y.max(p.y))),
+                        });
+                    }
                 }
             }
         }
     }
 
     fn bounds(&self) -> Option<(MapVec2, MapVec2)> {
-        let seen = || self.seen.iter().enumerate().filter(|s| *s.1).map(|(i, _)| ((i % self.w) as f32 * FOG_M, (i / self.w) as f32 * FOG_M));
-        seen().next()?;
-        let fold = |f: fn(f32, f32) -> f32, from: f32| seen().fold((from, from), |a, p| (f(a.0, p.0), f(a.1, p.1)));
-        let (lo, hi) = (fold(f32::min, f32::MAX), fold(f32::max, f32::MIN));
-        Some((MapVec2::new(lo.0, lo.1), MapVec2::new(hi.0, hi.1)))
+        self.bounds_cache
     }
 
-    fn image(&self) -> Image {
+    fn write_rgba(&self, data: &mut [u8]) {
         let dark = |x: usize, y: usize| {
             let near = (y.saturating_sub(2)..(y + 3).min(self.h)).flat_map(|j| (x.saturating_sub(2)..(x + 3).min(self.w)).map(move |i| j * self.w + i));
             let (hidden, all) = near.fold((0, 0), |(a, b), i| (a + !self.seen[i] as u32, b + 1));
             (hidden * 255 / all) as u8
         };
-        let px = (0..self.h).rev().flat_map(|y| (0..self.w).flat_map(move |x| [14, 16, 24, dark(x, y)])).collect();
-        let mut img = image(self.w, self.h, px);
+        for (row_idx, y) in (0..self.h).rev().enumerate() {
+            for x in 0..self.w {
+                let i = (row_idx * self.w + x) * 4;
+                data[i..i + 4].copy_from_slice(&[14, 16, 24, dark(x, y)]);
+            }
+        }
+    }
+
+    fn image(&self) -> Image {
+        let mut px = vec![0u8; self.w * self.h * 4];
+        self.write_rgba(&mut px);
+        let mut img = Image::new(
+            Extent3d { width: self.w as u32, height: self.h as u32, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            px,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        );
         img.sampler = bevy::image::ImageSampler::linear();
         img
     }
@@ -153,8 +191,13 @@ impl Plugin for MinimapPlugin {
         app.init_resource::<Minimap>()
             .init_resource::<MapMarks>()
             .init_resource::<Icons>()
-            .add_systems(Startup, spawn)
-            .add_systems(Update, (toggle, click.before(crate::sandbox::drive_player).run_if(crate::devlevel::not_playing), (layout, fog.run_if(resource_exists::<Fog>), marks).chain().after(crate::sandbox::drive_player)).run_if(resource_exists::<Driver>));
+            .add_systems(OnEnter(crate::screen::AppPhase::World), spawn.in_set(crate::sandbox::WorldEnter::After))
+            .add_systems(
+                Update,
+                (toggle, click.before(crate::sandbox::drive_player).run_if(crate::devlevel::not_playing), (layout, fog.run_if(resource_exists::<Fog>), marks).chain().after(crate::sandbox::drive_player))
+                    .run_if(in_state(crate::screen::AppPhase::World))
+                    .run_if(resource_exists::<Driver>),
+            );
     }
 }
 
@@ -270,9 +313,22 @@ fn fog(mut fog: ResMut<Fog>, driver: Res<Driver>, mut images: ResMut<Assets<Imag
         return;
     }
     fog.dirty = false;
+    let expect = fog.w * fog.h * 4;
     for (mut n, mut v) in &mut q {
-        n.image = images.add(fog.image());
-        *v = Visibility::Inherited;
+        let updated = if let Some(mut img) = images.get_mut(&n.image) {
+            if let Some(data) = img.data.as_mut().filter(|d| d.len() == expect) {
+                fog.write_rgba(data);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if !updated {
+            n.image = images.add(fog.image());
+        }
+        v.set_if_neq(Visibility::Inherited);
     }
 }
 
@@ -286,14 +342,25 @@ fn marks(mm: Res<Minimap>, fog: Option<Res<Fog>>, map: Res<SandboxMap>, driver: 
             continue;
         };
         let edge = size - MARK_PX;
-        let put = |d: f32| (size / 2.0 + d * ppm - MARK_PX / 2.0).clamp(2.0, edge - 4.0);
-        n.left = Val::Px(put(at.x - centre.x));
-        n.top = Val::Px(put(centre.y - at.y));
+        let put = |d: f32| Val::Px((size / 2.0 + d * ppm - MARK_PX / 2.0).clamp(2.0, edge - 4.0));
+        let (l, t) = (put(at.x - centre.x), put(centre.y - at.y));
+        if n.left != l {
+            n.left = l;
+        }
+        if n.top != t {
+            n.top = t;
+        }
         let want = icons.node(icon, colour);
         if img.image != want.image || img.color != want.color {
             *img = want;
         }
         v.set_if_neq(Visibility::Inherited);
+    }
+}
+
+fn set_val(dst: &mut Val, v: Val) {
+    if *dst != v {
+        *dst = v;
     }
 }
 
@@ -315,23 +382,29 @@ fn layout(
     let me = driver.pos();
     let room = w.size() / scale.0;
     let (size, ppm, centre) = view(&mm, &map, fog.as_deref(), room, me);
-    f.width = Val::Px(size);
-    f.height = Val::Px(size);
-    (f.left, f.top, f.right) = if mm.big { (Val::Px((room.x - size) / 2.0), Val::Px((room.y - size) / 2.0), Val::Auto) } else { (Val::Auto, Val::Px(18.0), Val::Px(18.0)) };
+    set_val(&mut f.width, Val::Px(size));
+    set_val(&mut f.height, Val::Px(size));
+    let (fl, ft, fr) = if mm.big { (Val::Px((room.x - size) / 2.0), Val::Px((room.y - size) / 2.0), Val::Auto) } else { (Val::Auto, Val::Px(18.0), Val::Px(18.0)) };
+    set_val(&mut f.left, fl);
+    set_val(&mut f.top, ft);
+    set_val(&mut f.right, fr);
     let px = |p: MapVec2| Vec2::new(size / 2.0 + (p.x - centre.x) * ppm, size / 2.0 - (p.y - centre.y) * ppm);
     let origin = px(MapVec2::new(0.0, map.0.height));
-    i.left = Val::Px(origin.x);
-    i.top = Val::Px(origin.y);
-    i.width = Val::Px(map.0.width * ppm);
-    i.height = Val::Px(map.0.height * ppm);
+    set_val(&mut i.left, Val::Px(origin.x));
+    set_val(&mut i.top, Val::Px(origin.y));
+    set_val(&mut i.width, Val::Px(map.0.width * ppm));
+    set_val(&mut i.height, Val::Px(map.0.height * ppm));
     let at = px(me);
-    a.left = Val::Px(at.x - ARROW_PX as f32 / 2.0);
-    a.top = Val::Px(at.y - ARROW_PX as f32 / 2.0);
-    turn.rotation = Rot2::radians(std::f32::consts::FRAC_PI_2 - driver.body.heading);
-    *dv = if pointer.goal.is_some() { Visibility::Inherited } else { Visibility::Hidden };
+    set_val(&mut a.left, Val::Px(at.x - ARROW_PX as f32 / 2.0));
+    set_val(&mut a.top, Val::Px(at.y - ARROW_PX as f32 / 2.0));
+    let rot = Rot2::radians(std::f32::consts::FRAC_PI_2 - driver.body.heading);
+    if turn.rotation != rot {
+        turn.rotation = rot;
+    }
+    dv.set_if_neq(if pointer.goal.is_some() { Visibility::Inherited } else { Visibility::Hidden });
     if let Some(g) = pointer.goal {
         let at = px(g.at);
-        d.left = Val::Px(at.x - 4.5);
-        d.top = Val::Px(at.y - 4.5);
+        set_val(&mut d.left, Val::Px(at.x - 4.5));
+        set_val(&mut d.top, Val::Px(at.y - 4.5));
     }
 }

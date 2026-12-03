@@ -253,21 +253,7 @@ fn building_height(t: &Tags, kind: BuildingKind) -> f32 {
     if let Some(l) = tag(t, "building:levels").and_then(|v| v.parse::<f64>().ok()).filter(|l| *l > 0.0) {
         return (l * 3.0 + 1.0).clamp(2.0, 300.0) as f32;
     }
-    default_height(kind)
-}
-
-pub fn default_height(kind: BuildingKind) -> f32 {
-    match kind {
-        BuildingKind::House => 7.0,
-        BuildingKind::Terrace => 9.0,
-        BuildingKind::Apartments => 15.0,
-        BuildingKind::Shop => 5.0,
-        BuildingKind::Restaurant => 5.0,
-        BuildingKind::School => 9.0,
-        BuildingKind::Shed | BuildingKind::Greenhouse => 2.5,
-        BuildingKind::Garage => 3.0,
-        BuildingKind::Other => 6.0,
-    }
+    kind.default_height()
 }
 
 pub fn osm_roof(t: &Tags, b: &mut Building) {

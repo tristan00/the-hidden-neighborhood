@@ -1,3 +1,4 @@
+use area::geom::{nearest_on_segment, simplify_line};
 use sim::map::{dist_to_boundary, dist_to_way, door_of, point_in_polygon, signed_area, AreaKind, Building, BuildingKind, Lot, MapData, Vec2, Way};
 
 pub const NEIGHBOUR_M: f32 = 70.0;
@@ -34,11 +35,11 @@ impl Frame {
         Some(Frame { at: d.at, along: d.along, out: d.out })
     }
     pub fn uv(&self, p: Vec2) -> (f32, f32) {
-        let (dx, dy) = (p.x - self.at.x, p.y - self.at.y);
-        (dx * self.along.x + dy * self.along.y, dx * self.out.x + dy * self.out.y)
+        let d = p - self.at;
+        (d.dot(self.along), d.dot(self.out))
     }
     pub fn p(&self, u: f32, v: f32) -> Vec2 {
-        Vec2::new(self.at.x + self.along.x * u + self.out.x * v, self.at.y + self.along.y * u + self.out.y * v)
+        self.at + self.along * u + self.out * v
     }
     pub fn rect(&self, u0: f32, u1: f32, v0: f32, v1: f32) -> Vec<Vec2> {
         vec![self.p(u0, v0), self.p(u1, v0), self.p(u1, v1), self.p(u0, v1)]
@@ -62,10 +63,8 @@ pub struct Site {
     pub front: f32,
 }
 
-pub fn centroid(p: &[Vec2]) -> Vec2 {
-    let k = p.len().max(1) as f32;
-    Vec2::new(p.iter().map(|q| q.x).sum::<f32>() / k, p.iter().map(|q| q.y).sum::<f32>() / k)
-}
+pub use area::geom::clip_half_plane as clip;
+pub use sim::map::centroid;
 
 pub fn is_home(b: &Building) -> bool {
     matches!(b.kind, BuildingKind::House | BuildingKind::Terrace | BuildingKind::Apartments)
@@ -75,22 +74,8 @@ pub fn outbuilding(b: &Building) -> bool {
     matches!(b.kind, BuildingKind::Shed | BuildingKind::Garage | BuildingKind::Greenhouse)
 }
 
-pub fn clip(poly: &[Vec2], at: Vec2, n: Vec2) -> Vec<Vec2> {
-    let d = |p: Vec2| (p.x - at.x) * n.x + (p.y - at.y) * n.y;
-    let mut out = Vec::new();
-    for i in 0..poly.len() {
-        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
-        let (da, db) = (d(a), d(b));
-        if da >= 0.0 { out.push(a); }
-        if (da >= 0.0) != (db >= 0.0) {
-            let t = da / (da - db);
-            out.push(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
-        }
-    }
-    out
-}
-
 pub fn cadastral(a: &area::Area) -> bool {
+    if a.known.lot_lines { return true }
     let lots: Vec<&Vec<area::Vec2>> = a.properties.iter().map(|p| &p.lot.boundary).collect();
     let key = |p: &area::Vec2| ((p.x * 5.0).round() as i32, (p.y * 5.0).round() as i32);
     let mut seen = std::collections::BTreeMap::new();
@@ -145,22 +130,19 @@ pub fn sites(m: &MapData) -> Vec<Site> {
 }
 
 fn divide(a: &[Vec2], b: &[Vec2]) -> (Vec2, Vec2) {
-    let span = |poly: &[Vec2], n: Vec2| poly.iter().map(|p| p.x * n.x + p.y * n.y).fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    let span = |poly: &[Vec2], n: Vec2| poly.iter().map(|p| p.dot(n)).fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
     let (ca, cb) = (centroid(a), centroid(b));
-    let l = (ca.x - cb.x).hypot(ca.y - cb.y).max(1e-3);
+    let axis = (ca - cb) / ca.dist(cb).max(1e-3);
     let mut best = (f32::MIN, ca, Vec2::new(1.0, 0.0));
     let edges = [a, b].into_iter().flat_map(|p| (0..p.len()).map(move |i| (p[i], p[(i + 1) % p.len()])));
-    let normals = edges.filter_map(|(p, q)| { let l = (q.x - p.x).hypot(q.y - p.y); (l > 1.5).then(|| Vec2::new((q.y - p.y) / l, -(q.x - p.x) / l)) });
-    for n in normals.chain([Vec2::new((ca.x - cb.x) / l, (ca.y - cb.y) / l)]) {
-        for n in [n, Vec2::new(-n.x, -n.y)] {
+    let normals = edges.filter_map(|(p, q)| { let l = p.dist(q); (l > 1.5).then(|| -((q - p) / l).perp()) });
+    for n in normals.chain([axis]) {
+        for n in [n, -n] {
             let (near, far) = (span(a, n).0, span(b, n).1);
-            if near - far > best.0 {
-                let mid = (near + far) * 0.5;
-                best = (near - far, Vec2::new(n.x * mid, n.y * mid), n);
-            }
+            if near - far > best.0 { best = (near - far, n * ((near + far) * 0.5), n); }
         }
     }
-    if best.0 < -1.5 { (Vec2::new((ca.x + cb.x) * 0.5, (ca.y + cb.y) * 0.5), Vec2::new((ca.x - cb.x) / l, (ca.y - cb.y) / l)) } else { (best.1, best.2) }
+    if best.0 < -1.5 { (ca.lerp(cb, 0.5), axis) } else { (best.1, best.2) }
 }
 
 pub struct Reach {
@@ -183,32 +165,49 @@ pub fn plot(m: &MapData, home: &[Vec2], f: &Frame, reach: Reach, others: &[&[Vec
         let s = if signed_area(o) > 0.0 { 1.0 } else { -1.0 };
         let cut = (0..o.len()).filter_map(|i| {
             let (a, b) = (o[i], o[(i + 1) % o.len()]);
-            let l = (b.x - a.x).hypot(b.y - a.y).max(1e-3);
-            let n = Vec2::new((b.y - a.y) / l * s, -(b.x - a.x) / l * s);
-            home.iter().all(|p| (p.x - a.x) * n.x + (p.y - a.y) * n.y > 0.2).then(|| clip(&poly, Vec2::new(a.x + n.x * 0.3, a.y + n.y * 0.3), n))
+            let n = -((b - a) / a.dist(b).max(1e-3)).perp() * s;
+            home.iter().all(|&p| (p - a).dot(n) > 0.2).then(|| clip(&poly, a + n * 0.3, n))
         }).filter(|p| p.len() >= 3).max_by(|a, b| signed_area(a).abs().total_cmp(&signed_area(b).abs()));
         if let Some(p) = cut { poly = p; }
     }
     let edges = m.roads.iter().map(|w| (w, w.outer_half().max(w.width * 0.5 + if na && !w.service { STRIP_M } else { 0.2 }) + 0.1)).chain(m.alleys.iter().map(|w| (w, w.width * 0.5 + 0.4))).chain(m.paths.iter().map(|w| (w, w.width * 0.5 + 0.4))).chain(m.railways.iter().map(|w| (w, 4.0)));
     for (w, reach) in edges {
         for s in w.points.windows(2) {
-            let (dx, dy) = (s[1].x - s[0].x, s[1].y - s[0].y);
-            let l = dx.hypot(dy);
+            let l = s[0].dist(s[1]);
             if l < 0.2 || poly.len() < 3 || sim::map::dist_seg(c, s[0], s[1]) > NEIGHBOUR_M { continue }
-            let n = (l / 1.0).ceil() as usize;
-            let meets = (0..=n).any(|i| {
-                let q = Vec2::new(s[0].x + dx * i as f32 / n as f32, s[0].y + dy * i as f32 / n as f32);
-                point_in_polygon(q, &poly) || dist_to_boundary(&poly, q) < reach - 0.02
-            });
-            if !meets { continue }
-            let side = if (c.y - s[0].y) * dx - (c.x - s[0].x) * dy >= 0.0 { 1.0 } else { -1.0 };
-            let normal = Vec2::new(-dy / l * side, dx / l * side);
-            let at = Vec2::new(s[0].x + normal.x * reach, s[0].y + normal.y * reach);
-            let cut = clip(&poly, at, normal);
-            if home.iter().all(|p| (p.x - at.x) * normal.x + (p.y - at.y) * normal.y > -0.5) { poly = cut; }
+            let n = l.ceil() as usize;
+            if !(0..=n).any(|i| { let q = s[0].lerp(s[1], i as f32 / n as f32); point_in_polygon(q, &poly) || dist_to_boundary(&poly, q) < reach - 0.02 }) { continue }
+            let u = (s[1] - s[0]) / l;
+            let normal = u.perp() * if u.cross(c - s[0]) >= 0.0 { 1.0 } else { -1.0 };
+            let at = s[0] + normal * reach;
+            if home.iter().all(|&p| (p - at).dot(normal) > -0.5) {
+                poly = clip(&poly, at, normal);
+            } else {
+                let tight = s[0] + normal * (w.width * 0.5 + 0.1);
+                if home.iter().all(|&p| (p - tight).dot(normal) > -0.2) {
+                    poly = clip(&poly, tight, normal);
+                } else if (c - s[0]).dot(normal) > 0.5 {
+                    poly = clip(&poly, s[0] + normal * 0.1, normal);
+                }
+            }
         }
     }
-    for (at, n) in [(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)), (Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0)), (Vec2::new(m.width, m.height), Vec2::new(-1.0, 0.0)), (Vec2::new(m.width, m.height), Vec2::new(0.0, -1.0))] { poly = clip(&poly, at, n); }
+    for a in m.areas.iter().filter(|a| matches!(a.kind, AreaKind::Water | AreaKind::Carriageway) && !a.contains(c) && a.edge_distance(c) < NEIGHBOUR_M) {
+        let o = &a.polygon;
+        let sgn = if signed_area(o) > 0.0 { 1.0 } else { -1.0 };
+        let best = (0..o.len()).filter_map(|i| {
+            let (p, q) = (o[i], o[(i + 1) % o.len()]);
+            let l = p.dist(q);
+            if l < 0.5 { return None }
+            let n = -((q - p) / l).perp() * sgn;
+            ((c - p).dot(n) > 0.0 && home.iter().all(|&h| (h - p).dot(n) > -0.1)).then(|| (sim::map::dist_seg(c, p, q), p + n * 0.2, n))
+        }).min_by(|x, y| x.0.total_cmp(&y.0));
+        if let Some((_, at, n)) = best {
+            let cut = clip(&poly, at, n);
+            if cut.len() >= 3 && signed_area(&cut).abs() > MIN_PLOT_M2 { poly = cut; }
+        }
+    }
+    for (at, n) in [(Vec2::ZERO, Vec2::new(1.0, 0.0)), (Vec2::ZERO, Vec2::new(0.0, 1.0)), (Vec2::new(m.width, m.height), Vec2::new(-1.0, 0.0)), (Vec2::new(m.width, m.height), Vec2::new(0.0, -1.0))] { poly = clip(&poly, at, n); }
     for p in &mut poly { *p = Vec2::new(p.x.clamp(0.0, m.width), p.y.clamp(0.0, m.height)); }
     (poly.len() >= 3 && signed_area(&poly).abs() > MIN_PLOT_M2).then_some(poly)
 }
@@ -218,8 +217,7 @@ fn lodges(m: &mut MapData) {
     let homes: Vec<Vec2> = m.buildings.iter().filter(|b| is_home(b)).map(|b| centroid(&b.footprint)).collect();
     for b in m.buildings.iter_mut().filter(|b| is_home(b)) {
         let c = centroid(&b.footprint);
-        let alone = homes.iter().filter(|h| (h.x - c.x).hypot(h.y - c.y) < LODGE_M).count() < 2;
-        if alone && parks.iter().any(|a| a.contains(c)) { b.kind = BuildingKind::Other; }
+        if homes.iter().filter(|h| h.dist(c) < LODGE_M).count() < 2 && parks.iter().any(|a| a.contains(c)) { b.kind = BuildingKind::Other; }
     }
 }
 
@@ -229,7 +227,7 @@ fn outhouses(m: &mut MapData) {
     let behind: Vec<usize> = homes.iter().filter(|(i, c, size, road)| {
         let b = &m.buildings[*i];
         b.kind == BuildingKind::House && *size < OUTHOUSE_M2 && b.height < OUTHOUSE_EAVE_M && b.storeys <= 1.0
-            && homes.iter().any(|(j, q, s, r)| i != j && *s >= size * 0.9 && *r < road - BEHIND_M && (q.x - c.x).hypot(q.y - c.y) < LODGE_M)
+            && homes.iter().any(|(j, q, s, r)| i != j && *s >= size * 0.9 && *r < road - BEHIND_M && q.dist(*c) < LODGE_M)
             && far(b, &mut m.roads.iter().chain(&m.alleys).chain(m.paths.iter().filter(|w| w.foot_access != Some(sim::map::FootAccess::Private)))) > OUTHOUSE_WAY_M
     }).map(|h| h.0).collect();
     for i in behind { m.buildings[i].kind = BuildingKind::Shed; }
@@ -241,20 +239,20 @@ pub fn onto_barriers(m: &mut MapData, barriers: &[(Vec2, Vec2)], first: usize) {
         let mut out = Vec::new();
         for k in 0..n {
             let (p, q) = (l.outline[k], l.outline[(k + 1) % n]);
-            let len = (q.x - p.x).hypot(q.y - p.y);
+            let len = p.dist(q);
             if len < 0.1 { continue }
-            let u = Vec2::new((q.x - p.x) / len, (q.y - p.y) / len);
-            let near: Vec<&(Vec2, Vec2)> = barriers.iter().filter(|(a, b)| { let l = (b.x - a.x).hypot(b.y - a.y).max(1e-3); ((b.x - a.x) * u.x + (b.y - a.y) * u.y).abs() / l > 0.95 }).collect();
+            let u = (q - p) / len;
+            let near: Vec<&(Vec2, Vec2)> = barriers.iter().filter(|(a, b)| a.dist(*b) > 1e-3 && (*b - *a).norm().dot(u).abs() > 0.95).collect();
             let steps = (len / LINE_STEP_M).ceil() as usize;
             for i in 0..steps {
-                let c = Vec2::new(p.x + (q.x - p.x) * i as f32 / steps as f32, p.y + (q.y - p.y) * i as f32 / steps as f32);
-                let hit = near.iter().map(|(a, b)| { let l2 = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).max(1e-6); let t = (((c.x - a.x) * (b.x - a.x) + (c.y - a.y) * (b.y - a.y)) / l2).clamp(0.0, 1.0); Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t) }).min_by(|a, b| (a.x - c.x).hypot(a.y - c.y).total_cmp(&(b.x - c.x).hypot(b.y - c.y)));
-                out.push(hit.filter(|h| (h.x - c.x).hypot(h.y - c.y) < LINE_M).unwrap_or(c));
+                let c = p.lerp(q, i as f32 / steps as f32);
+                let hit = near.iter().map(|&&(a, b)| nearest_on_segment(c, a, b)).min_by(|a, b| a.dist(c).total_cmp(&b.dist(c)));
+                out.push(hit.filter(|h| h.dist(c) < LINE_M).unwrap_or(c));
             }
         }
         if out.len() < 3 { continue }
         out.push(out[0]);
-        let mut out = crate::streets::simplify(out, 0.05);
+        let mut out = simplify_line(&out, 0.05);
         out.pop();
         for p in &mut out { *p = Vec2::new(p.x.clamp(0.0, m.width), p.y.clamp(0.0, m.height)); }
         if out.len() >= 3 && signed_area(&out).abs() > MIN_PLOT_M2 { l.outline = out; }
@@ -269,20 +267,23 @@ fn share_lines(m: &mut MapData, first: usize) {
         for k in 0..outline.len() {
             let (p, q) = (outline[k], outline[(k + 1) % outline.len()]);
             dense.push(p);
-            let corners = m.lots.iter().enumerate().filter(|(j, l)| *j != i && l.residential).flat_map(|(_, l)| l.outline.iter().copied()).filter(|c| sim::map::dist_seg(*c, p, q) < LINE_M && (c.x - p.x).hypot(c.y - p.y) > LINE_M && (c.x - q.x).hypot(c.y - q.y) > LINE_M);
-            let mut cuts: Vec<Vec2> = corners.collect();
-            cuts.sort_by(|a, b| (a.x - p.x).hypot(a.y - p.y).total_cmp(&(b.x - p.x).hypot(b.y - p.y)));
+            let mut cuts: Vec<Vec2> = m.lots.iter().enumerate().filter(|(j, l)| *j != i && l.residential).flat_map(|(_, l)| l.outline.iter().copied()).filter(|c| sim::map::dist_seg(*c, p, q) < LINE_M && c.dist(p) > LINE_M && c.dist(q) > LINE_M).collect();
+            cuts.sort_by(|a, b| a.dist(p).total_cmp(&b.dist(p)));
             dense.extend(cuts);
         }
         let home: Vec<&Building> = m.buildings.iter().filter(|b| point_in_polygon(centroid(&b.footprint), &outline)).collect();
         for p in &mut dense {
-            let near = (0..m.lots.len()).filter(|&j| j != i && (j < first || j < i) && m.lots[j].residential).map(|j| { let (q, d) = sim::map::nearest_on_boundary(&m.lots[j].outline, *p); let c = m.lots[j].outline.iter().copied().min_by(|a, b| (a.x - p.x).hypot(a.y - p.y).total_cmp(&(b.x - p.x).hypot(b.y - p.y))).unwrap(); if (c.x - p.x).hypot(c.y - p.y) < LINE_M { (c, (c.x - p.x).hypot(c.y - p.y)) } else { (q, d) } }).min_by(|a, b| a.1.total_cmp(&b.1));
+            let near = (0..m.lots.len()).filter(|&j| j != i && (j < first || j < i) && m.lots[j].residential).map(|j| {
+                let (q, d) = sim::map::nearest_on_boundary(&m.lots[j].outline, *p);
+                let c = m.lots[j].outline.iter().copied().min_by(|a, b| a.dist(*p).total_cmp(&b.dist(*p))).unwrap();
+                if c.dist(*p) < LINE_M { (c, c.dist(*p)) } else { (q, d) }
+            }).min_by(|a, b| a.1.total_cmp(&b.1));
             let Some((q, d)) = near.filter(|n| n.1 > 0.02 && n.1 < LINE_M) else { continue };
-            let c = Vec2::new((p.x + q.x) * 0.5, (p.y + q.y) * 0.5);
+            let c = p.lerp(q, 0.5);
             let parted = m.roads.iter().any(|w| dist_to_way(c, w) < w.outer_half()) || m.paths.iter().chain(&m.alleys).any(|w| dist_to_way(c, w) < w.width * 0.5);
             if !parted && d > 0.0 && !home.iter().any(|b| point_in_polygon(q, &b.footprint) && dist_to_boundary(&b.footprint, q) > 0.4) { *p = q; }
         }
-        dense.dedup_by(|a, b| (a.x - b.x).hypot(a.y - b.y) < 0.05);
+        dense.dedup_by(|a, b| a.dist(*b) < 0.05);
         if dense.len() >= 3 && signed_area(&dense).abs() > MIN_PLOT_M2 { m.lots[i].outline = dense; }
     }
 }
@@ -306,7 +307,7 @@ pub fn complete(a: &area::Area, m: &mut MapData, barriers: &[(Vec2, Vec2)]) {
         let n = if b.kind == BuildingKind::Terrace { ((u1 - u0) / UNIT_M).floor().max(1.0) as usize } else { 1 };
         for k in 0..n {
             let (a, z) = (u0 + (u1 - u0) * k as f32 / n as f32, u0 + (u1 - u0) * (k + 1) as f32 / n as f32);
-            let piece = clip(&clip(&b.footprint, f.p(a, 0.0), f.along), f.p(z, 0.0), Vec2::new(-f.along.x, -f.along.y));
+            let piece = clip(&clip(&b.footprint, f.p(a, 0.0), f.along), f.p(z, 0.0), -f.along);
             if piece.len() >= 3 { units.push((bi, f, piece)); }
         }
     }
@@ -314,7 +315,7 @@ pub fn complete(a: &area::Area, m: &mut MapData, barriers: &[(Vec2, Vec2)]) {
         let b = &m.buildings[*bi];
         if !matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) || signed_area(&b.footprint).abs() < 30.0 || real && (taken.contains(bi) || !held(m, &b.footprint).is_empty()) { return None }
         let c = centroid(piece);
-        let others: Vec<&[Vec2]> = units.iter().enumerate().filter(|(j, o)| *j != i && { let q = centroid(&o.2); (q.x - c.x).hypot(q.y - c.y) < NEIGHBOUR_M }).map(|(_, o)| o.2.as_slice()).collect();
+        let others: Vec<&[Vec2]> = units.iter().enumerate().filter(|(j, o)| *j != i && centroid(&o.2).dist(c) < NEIGHBOUR_M).map(|(_, o)| o.2.as_slice()).collect();
         let yard = || sim::map::outset(piece, YARD_M).into_iter().map(|p| Vec2::new(p.x.clamp(0.0, m.width), p.y.clamp(0.0, m.height))).collect();
         Some((*bi, plot(m, piece, f, Reach { side: SIDE_M, front: FRONT_M, back: BACK_M }, &others).unwrap_or_else(yard)))
     }).collect();
@@ -345,17 +346,19 @@ pub fn complete(a: &area::Area, m: &mut MapData, barriers: &[(Vec2, Vec2)]) {
 
 pub fn entrances(a: &area::Area, m: &mut MapData) {
     let opens = |p: Vec2, own: Option<&Vec<Vec2>>| m.in_bounds(p) && !m.is_blocked_scan(p) && own.is_none_or(|o| point_in_polygon(p, o) || !m.lots.iter().any(|l| l.residential && point_in_polygon(p, &l.outline)));
-    let recorded: Vec<Vec2> = a.all_buildings().flat_map(|b| &b.entrances).filter(|e| e.main).map(|e| Vec2::new(e.position.x, e.position.y)).collect();
+    let by_building: Vec<(Vec2, Vec<area::Entrance>)> = a.all_buildings().filter(|b| !b.entrances.is_empty()).map(|b| (centroid(&b.footprint), b.entrances.clone())).collect();
     let lanes = !crate::streets::america(m);
+    let mut secondary: Vec<(usize, Vec<(u32, f32)>)> = Vec::new();
     let chosen: Vec<(usize, u32, Option<f32>)> = m.buildings.iter().enumerate().filter(|(_, b)| !outbuilding(b)).filter_map(|(bi, b)| {
         let n = b.footprint.len();
         let edge = |i: usize| (b.footprint[i], b.footprint[(i + 1) % n]);
         let s = if signed_area(&b.footprint) > 0.0 { 1.0 } else { -1.0 };
-        let own = m.lots.iter().filter(|l| l.residential).find(|l| point_in_polygon(centroid(&b.footprint), &l.outline)).map(|l| &l.outline);
+        let bc = centroid(&b.footprint);
+        let own = m.lots.iter().filter(|l| l.residential).find(|l| point_in_polygon(bc, &l.outline)).map(|l| &l.outline);
         let reach = |at: Vec2, out: Vec2, lot: Option<&Vec<Vec2>>| {
             let mut t = 0.3;
             while t < FRONT_M {
-                let p = Vec2::new(at.x + out.x * t, at.y + out.y * t);
+                let p = at + out * t;
                 if !m.in_bounds(p) { return if t < ROOMY_M { 0.0 } else { t } }
                 if m.roads.iter().any(|w| dist_to_way(p, w) < w.outer_half()) || m.paths.iter().chain(m.alleys.iter().filter(|_| lanes)).any(|w| dist_to_way(p, w) < w.width * 0.5) || m.areas.iter().any(|a| a.kind.street() && a.contains(p)) { return FRONT_M }
                 if !opens(p, lot) { break }
@@ -363,14 +366,22 @@ pub fn entrances(a: &area::Area, m: &mut MapData) {
             }
             t
         };
-        let known = recorded.iter().flat_map(|e| (0..n).map(move |i| (i, e))).map(|(i, e)| (i, sim::map::dist_seg(*e, edge(i).0, edge(i).1))).filter(|e| {
-            let (p, q) = edge(e.0);
-            let l = (q.x - p.x).hypot(q.y - p.y);
-            let c = Vec2::new((p.x + q.x) * 0.5, (p.y + q.y) * 0.5);
-            let o = Vec2::new((q.y - p.y) / l.max(1e-3) * s, -(q.x - p.x) / l.max(1e-3) * s);
-            e.1 < 1.0 && l >= 2.4 && reach(c, o, None) > TIGHT_M
-        }).min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((i, _)) = known { return Some((bi, i as u32, None)) }
+        let proj = |pos: Vec2| {
+            (0..n).filter_map(|i| {
+                let (p, q) = edge(i);
+                let l = p.dist(q);
+                if l < 1.2 { return None }
+                let t = (nearest_on_segment(pos, p, q).dist(p) / l).clamp(0.15, 0.85);
+                let on = p.lerp(q, t);
+                let d = pos.dist(on);
+                let o = -((q - p) / l).perp() * s;
+                (d < 1.2 && reach(on, o, None) > TIGHT_M).then_some((i as u32, t, d))
+            }).min_by(|x, y| x.2.total_cmp(&y.2))
+        };
+        let mine: Vec<area::Entrance> = by_building.iter().filter(|(c, _)| c.dist(bc) < 1.0).flat_map(|(_, es)| es.iter().copied()).collect();
+        let secs: Vec<(u32, f32)> = mine.iter().filter(|e| !e.main).filter_map(|e| proj(e.position).map(|(i, t, _)| (i, t))).collect();
+        if !secs.is_empty() { secondary.push((bi, secs)); }
+        if let Some((i, t, _)) = mine.iter().filter(|e| e.main).filter_map(|e| proj(e.position)).min_by(|x, y| x.2.total_cmp(&y.2)) { return Some((bi, i, Some(t))) }
         let d = door_of(b, &m.roads)?;
         let shares = held(m, &b.footprint);
         let row = shares.iter().filter(|s| s.1.len() * 5 < spots(&b.footprint).len() * 3).count() > 1;
@@ -379,12 +390,12 @@ pub fn entrances(a: &area::Area, m: &mut MapData) {
         let gather = |lot: Option<&Vec<Vec2>>| -> Vec<(u32, Option<f32>, f32, f32, bool)> {
             (0..n).flat_map(|i| {
                 let (p, q) = edge(i);
-                let l = (q.x - p.x).hypot(q.y - p.y);
-                let out = Vec2::new((q.y - p.y) / l.max(1e-3) * s, -(q.x - p.x) / l.max(1e-3) * s);
+                let l = p.dist(q);
+                let out = -((q - p) / l.max(1e-3)).perp() * s;
                 let ts: &[f32] = if l >= 4.0 { &[0.5, 0.25, 0.75] } else { &[0.5] };
                 ts.iter().filter_map(move |&f| {
                     if l < 1.5 { return None }
-                    let c = Vec2::new(p.x + (q.x - p.x) * f, p.y + (q.y - p.y) * f);
+                    let c = p.lerp(q, f);
                     let r = reach(c, out, lot);
                     (r > TIGHT_M).then(|| (i as u32, Some(f), r, near(c), l >= 2.4))
                 }).collect::<Vec<_>>()
@@ -404,6 +415,7 @@ pub fn entrances(a: &area::Area, m: &mut MapData) {
         (!stays).then_some((bi, best.0, best.1))
     }).collect();
     for (bi, e, t) in chosen { m.buildings[bi].entrance = Some(e); m.buildings[bi].entrance_t = t; }
+    for (bi, secs) in secondary { m.buildings[bi].secondary_entrances = secs; }
 }
 
 pub fn nearest_road(m: &MapData, p: Vec2) -> Option<(&Way, f32)> {

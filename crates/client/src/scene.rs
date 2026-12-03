@@ -122,17 +122,20 @@ pub fn spawn_map(
     commands.insert_resource(stats);
 }
 
+#[derive(Resource, Default)]
+pub(crate) struct BudgetReported(pub bool);
+
 pub(crate) fn report_budget(
     time: Res<Time>,
     stats: Option<Res<SceneStats>>,
     all: Query<(Has<StaticMap>, &ViewVisibility), With<Mesh3d>>,
-    mut done: Local<bool>,
+    mut done: ResMut<BudgetReported>,
 ) {
-    if *done || time.elapsed_secs() < 4.0 {
+    if done.0 || time.elapsed_secs() < 4.0 {
         return;
     }
     let Some(stats) = stats else { return };
-    *done = true;
+    done.0 = true;
     let seen = |want_static: bool| all.iter().filter(|(s, v)| *s == want_static && v.get()).count();
     let dynamic_all = all.iter().filter(|(s, _)| !*s).count();
     let (vs, vd) = (seen(true), seen(false));

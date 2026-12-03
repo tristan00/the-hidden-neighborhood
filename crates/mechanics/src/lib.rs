@@ -1,3 +1,4 @@
+pub mod actions;
 pub mod api;
 pub mod awareness;
 pub mod calls;
@@ -7,6 +8,7 @@ pub mod crew;
 pub mod dens;
 pub mod diplomacy;
 pub mod event;
+pub mod features;
 pub mod game;
 pub mod indoors;
 pub mod lead;
@@ -16,23 +18,10 @@ pub mod pacing;
 pub mod profile;
 pub mod sabotage;
 pub mod squad;
-pub mod tasks;
 pub mod survival;
 pub mod territory;
 pub mod tricks;
 pub mod tuning;
-
-pub mod core {
-    pub use crate::command;
-    pub use crate::event::{Event, EventKind};
-    pub use crate::log;
-    pub use sim::core::*;
-}
-
-pub mod world {
-    pub use crate::Shared;
-    pub use sim::{Body, Movers, World, MOTION_SUBSTEPS};
-}
 
 use std::ops::{Deref, DerefMut};
 
@@ -52,10 +41,47 @@ use crate::sabotage::step_sabotage;
 use crate::squad::step_squads;
 use crate::survival::{resolve_captures, step_survival};
 use crate::tricks::{step_tricks, Interaction};
-use crate::tuning::Tuning;
+use crate::tuning::{tuning, Tuning};
 use sim::humans::{NoiseSource, PeopleEvent, TownPlan};
 use sim::map::MapData;
 use sim::Sim;
+
+macro_rules! named {
+    ($name:ident { $($var:ident => $word:literal),+ $(,)? }) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+        pub enum $name { $($var),+ }
+        impl $name {
+            pub const ALL: &'static [$name] = &[$($name::$var),+];
+            pub fn word(self) -> &'static str { match self { $($name::$var => $word),+ } }
+            pub fn parse(s: &str) -> Option<$name> { $name::ALL.iter().copied().find(|v| v.word() == s) }
+        }
+    };
+}
+pub(crate) use named;
+
+macro_rules! hash_fields {
+    ($h:expr, $($v:expr),+ $(,)?) => { { $($h.write_hash(&$v);)+ } };
+}
+pub(crate) use hash_fields;
+
+pub(crate) fn bad<T>(m: impl Into<String>) -> Result<T, SimError> {
+    Err(SimError::InvalidCommand(m.into()))
+}
+
+pub(crate) fn emit(shared: &mut Shared, kind: EventKind) {
+    let tick = shared.tick;
+    shared.journal.push(Event { tick, kind });
+}
+
+pub(crate) fn remove_animal(shared: &mut sim::Shared, crew: &mut crew::CrewState, squads: &mut squad::SquadsState, calls: &mut calls::CallsState, ops: &mut ops::OpsState, combat: &mut combat::CombatState, who: EntityId) {
+    crew.animals.retain(|x| x.id != who);
+    shared.bodies.remove(&who);
+    shared.movers.drivers.remove(&who);
+    squads.remove(who);
+    calls.forget(who);
+    ops.drop_part(who);
+    combat.fights.retain(|f| f.who != who && f.foe != who);
+}
 
 pub struct Shared<'a> {
     pub sim: &'a mut sim::Shared,
@@ -64,15 +90,11 @@ pub struct Shared<'a> {
 
 impl Deref for Shared<'_> {
     type Target = sim::Shared;
-    fn deref(&self) -> &sim::Shared {
-        self.sim
-    }
+    fn deref(&self) -> &sim::Shared { self.sim }
 }
 
 impl DerefMut for Shared<'_> {
-    fn deref_mut(&mut self) -> &mut sim::Shared {
-        self.sim
-    }
+    fn deref_mut(&mut self) -> &mut sim::Shared { self.sim }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -126,11 +148,7 @@ const LOAD_NOISE_EVERY: u64 = 20;
 
 impl Play {
     pub fn new(config: SimConfig, map: MapData, plan: TownPlan) -> Result<Play, SimError> {
-        Play::with_tuning(config, map, plan, Tuning::bundled())
-    }
-
-    pub fn with_tuning(config: SimConfig, map: MapData, plan: TownPlan, tuning: Tuning) -> Result<Play, SimError> {
-        let rules = Rules::new(tuning, config.species)?;
+        let rules = Rules::new(Tuning::bundled(), config.species)?;
         let seed = config.seed;
         let mut sim = Sim::new(config, map, plan)?;
         let mut journal = Vec::new();
@@ -139,7 +157,7 @@ impl Play {
             let (world, map) = sim.parts();
             let World { shared: sh, modules: sm } = world;
             let mut shared = Shared { sim: sh, journal: &mut journal };
-            modules.crew = crew::CrewState::new(map, seed, shared.species);
+            modules.crew = crew::CrewState::new(map, &sm.humans, seed, shared.species);
             modules.squads = squad::SquadsState::populate(map, seed, &mut shared, &mut modules.crew, &sm.humans.plan.grid);
             modules.calls = calls::CallsState::new(seed);
             modules.combat = combat::CombatState::new(seed);
@@ -195,39 +213,17 @@ impl Play {
         sm.humans.prev_player = sh.bodies.get(&sh.player).map(|b| b.pos);
     }
 
-    pub fn rules(&self) -> &Rules {
-        &self.rules
-    }
-    pub fn is_over(&self) -> bool {
-        self.modules.survival.ended.is_some()
-    }
-    pub fn sim(&self) -> &Sim {
-        &self.sim
-    }
-    pub fn world(&self) -> &World {
-        self.sim.world()
-    }
-    pub fn world_mut_unlogged(&mut self) -> &mut World {
-        self.sim.world_mut()
-    }
-    pub fn journal(&self) -> &[Event] {
-        &self.journal
-    }
-    pub fn map(&self) -> &MapData {
-        self.sim.map()
-    }
-    pub fn map_hash(&self) -> u64 {
-        self.sim.map_hash()
-    }
-    pub fn plan_hash(&self) -> u64 {
-        self.sim.plan_hash()
-    }
-    pub fn seed(&self) -> u64 {
-        self.sim.seed()
-    }
-    pub fn tick(&self) -> u64 {
-        self.sim.tick()
-    }
+    pub fn rules(&self) -> &Rules { &self.rules }
+    pub fn is_over(&self) -> bool { self.modules.survival.ended.is_some() }
+    pub fn sim(&self) -> &Sim { &self.sim }
+    pub fn world(&self) -> &World { self.sim.world() }
+    pub fn world_mut_unlogged(&mut self) -> &mut World { self.sim.world_mut() }
+    pub fn journal(&self) -> &[Event] { &self.journal }
+    pub fn map(&self) -> &MapData { self.sim.map() }
+    pub fn map_hash(&self) -> u64 { self.sim.map_hash() }
+    pub fn plan_hash(&self) -> u64 { self.sim.plan_hash() }
+    pub fn seed(&self) -> u64 { self.sim.seed() }
+    pub fn tick(&self) -> u64 { self.sim.tick() }
 
     pub fn can_order(&self, who: EntityId) -> bool {
         let m = &self.modules;
@@ -236,36 +232,26 @@ impl Play {
 
     pub fn state_hash(&self) -> u64 {
         let mut h = Hasher::new();
-        h.write_u64(self.sim.state_hash());
-        h.write_u64(self.journal.len() as u64);
         let m = &self.modules;
-        m.survival.hash_into(&mut h);
-        m.dens.hash_into(&mut h);
-        m.crew.hash_into(&mut h);
-        m.calls.hash_into(&mut h);
-        m.squads.hash_into(&mut h);
-        m.ops.hash_into(&mut h);
-        m.sabotage.hash_into(&mut h);
-        m.tricks.hash_into(&mut h);
-        m.awareness.hash_into(&mut h);
-        m.combat.hash_into(&mut h);
-        m.indoors.hash_into(&mut h);
+        hash_fields!(
+            h, self.sim.state_hash(), self.journal.len(),
+            m.survival, m.dens, m.crew, m.calls, m.squads, m.ops, m.sabotage, m.tricks, m.awareness, m.combat, m.indoors
+        );
         h.finish()
     }
 
     pub fn check(&self, c: &Command) -> Result<(), SimError> {
         c.validate()?;
-        let m = &self.modules;
-        let w = self.sim.world();
+        let (m, w) = (&self.modules, self.sim.world());
         let sh = &w.shared;
         match *c {
             Command::Call { kind, who, x_dm, y_dm } => {
-                let (at, map) = (place(x_dm, y_dm), self.sim.map());
-                if kind.has_place() && !map.in_bounds(at) {
-                    return Err(SimError::InvalidCommand(format!("call {}: place ({:.1}, {:.1}) is outside the map", kind.word(), at.x, at.y)));
+                let at = place(x_dm, y_dm);
+                if kind.has_place() && !self.sim.map().in_bounds(at) {
+                    return bad(format!("call {}: place ({:.1}, {:.1}) is outside the map", kind.word(), at.x, at.y));
                 }
                 match who.map(|w| m.calls.check(sh, &m.crew, self.can_order(w), w)) {
-                    Some(Err(why)) => Err(SimError::InvalidCommand(why.note().into())),
+                    Some(Err(why)) => bad(why.note()),
                     _ => Ok(()),
                 }
             }
@@ -325,7 +311,10 @@ impl Play {
         let Play { sim, modules: m, journal, rules, merged } = self;
         let carry_kg = squad::def_of(rules.species).carry_kg;
         let captures = m.survival.captures;
+        let tick_before = sim.tick();
         let seen_people;
+        let started_job;
+        let chattered = o.low.iter().any(|c| matches!(c, sim::Command::Chatter));
         {
             let (world, map) = sim.parts();
             let World { shared: sh, modules: sm } = world;
@@ -335,7 +324,7 @@ impl Play {
             let at = shared.bodies[&player].pos;
             if let Some(g) = o.gait {
                 let g = m.survival.effective_gait(g, rules);
-                for c in o.low.iter_mut() {
+                for c in &mut o.low {
                     if let sim::Command::Steer { strides, .. } = c {
                         *strides = strides.map(|s| m.paced(s, rules));
                     }
@@ -359,12 +348,13 @@ impl Play {
                 Some(Command::LeadOp { id }) => m.ops.lead(&mut shared, &m.squads, id).expect(done),
                 Some(Command::AssignRole { who, role }) => m.ops.assign(&mut shared, &m.crew, who, role).expect(done),
                 Some(Command::Sabotage { kind, household }) => {
-                    m.sabotage.sabotage(&mut shared, humans, &mut m.dens, kind, household).expect(done);
+                    let in_kitchen = m.indoors.in_kitchen(map, household);
+                    m.sabotage.sabotage(&mut shared, humans, &mut m.dens, kind, household, in_kitchen).expect(done);
                     let radius = sabotage::SabotageState::noise_m(kind) * (1.0 - 0.5 * m.squads.me.skill(Skill::Sabotage));
                     let _ = humans.emit_noise_by(at, radius, NoiseSource::Player, Some(player));
                     m.squads.sabotaged(&mut shared, &mut m.crew, kind, household);
                     if kind.indoor() {
-                        m.indoors.disturb(household, indoors::RANSACK_STIR);
+                        m.indoors.disturb(household, tuning().indoors.ransack_stir);
                     }
                 }
                 Some(Command::LeadInitiative { domain }) => m.squads.lead_initiative(&mut shared, &m.crew, domain).expect(done),
@@ -388,15 +378,18 @@ impl Play {
                 Some(Command::Propose { deal, squad }) => m.squads.propose(&mut shared, &mut m.crew, &mut m.ops, deal, squad).expect(done),
                 _ => {}
             }
-            if o.interact && !(m.survival.preview_use(map, rules, at).is_err() && m.squads.eat(&mut shared, &mut m.survival, rules)) {
-                m.survival.interact(&mut shared, map, rules, humans);
+            if o.interact {
+                match actions::interact_plan(map, rules, humans, &shared, &m.survival, &m.squads) {
+                    Some(actions::InteractPlan::Squad) => { m.squads.eat(&mut shared, &mut m.survival, rules); }
+                    _ => m.survival.interact(&mut shared, map, rules, humans),
+                }
             }
             if let Some(Command::Call { kind, who, x_dm, y_dm }) = o.call {
                 let mates: Vec<EntityId> = m.crew.animals.iter().map(|a| a.id).filter(|id| m.squads.can_order(&shared, &m.crew, &m.ops, *id)).collect();
                 m.calls.call(&mut shared, map, &m.crew, m.squads.mine, &|who| mates.contains(&who), kind, who, (x_dm, y_dm));
             }
             let hq = m.squads.den_quality(&shared);
-            step_survival(&mut m.survival, &mut shared, map, rules, &m.dens, hq, o.gait);
+            step_survival(&mut m.survival, &mut shared, map, rules, humans, &m.dens, hq, o.gait);
             let knacks: std::collections::BTreeSet<Knack> = KNACKS.iter().filter(|(i, _)| m.tricks.can(*i)).map(|(_, k)| *k).collect();
             humans.knacks.insert(player, knacks);
             step_crew(&mut m.crew, &mut shared, map, humans, &|who| m.calls.has_order(who) || m.squads.has_job(who) || m.combat.fighting(who) || m.ops.at_post(who));
@@ -428,7 +421,7 @@ impl Play {
             for (household, stage) in step_sabotage(&mut m.sabotage, &mut shared) {
                 sabotage::rewild(&humans.households[household], stage, &mut m.survival, &mut m.squads, &mut m.awareness);
             }
-            step_tricks(&mut m.tricks, &mut shared, map, &m.crew);
+            step_tricks(&mut m.tricks, &mut shared, map, &m.crew, humans);
             if step_awareness(&mut m.awareness, &mut shared, humans, &mut m.crew, &mut m.squads.me, m.survival.sheltered()) {
                 survival::capture_player(&mut m.survival, &mut shared, map, rules, humans, survival::CaptureCause::PestControl);
             }
@@ -442,6 +435,10 @@ impl Play {
                 survival::capture_player(&mut m.survival, &mut shared, map, rules, humans, survival::CaptureCause::Human);
             }
             seen_people = humans.events.len();
+            started_job = o.low.iter().find_map(|c| match *c {
+                sim::Command::Job { thing, kind } if humans.check_job(&shared, player, thing, kind).is_ok() => Some(kind),
+                _ => None,
+            });
         }
         sim.step(&o.low)?;
         let (world, map) = sim.parts();
@@ -454,21 +451,25 @@ impl Play {
         for e in &fresh {
             shared.journal.push(Event { tick: e.tick, kind: EventKind::from_sim(&e.kind) });
         }
+        if let Some(kind) = started_job {
+            shared.journal.push(Event { tick: tick_before, kind: EventKind::JobStarted { kind } });
+        }
+        if chattered {
+            shared.journal.push(Event { tick: tick_before, kind: EventKind::Chattered });
+        }
         let hq = m.squads.den_quality(&shared);
         for e in &fresh {
-            match e.kind {
-                sim::EventKind::EatStarted { who, .. } if who == player => m.survival.eat_seeds(rules),
-                sim::EventKind::DaySkipped { from_day, ticks, .. } => {
-                    m.survival.sleep(&mut shared, map, rules, humans, &m.dens, hq, ticks, from_day);
-                }
-                _ => {}
+            if let sim::EventKind::DaySkipped { from_day, ticks, .. } = e.kind {
+                m.survival.sleep(&mut shared, map, rules, humans, &m.dens, hq, ticks, from_day);
             }
         }
-        for (_, e) in &humans.events[seen_people..] {
-            if let PeopleEvent::JobDone { animal, food, .. } = e {
-                if *animal == player && *food > 0.0 {
-                    m.survival.hunger = (m.survival.hunger - food).max(0.0);
-                }
+        for &(t, ref e) in &humans.events[seen_people..] {
+            match *e {
+                PeopleEvent::JobDone { animal, thing, food, .. } if animal == player => m.survival.on_thing_eaten(&mut shared, rules, humans, thing, food),
+                PeopleEvent::AteSeed { animal, thing, .. } if animal == player => m.survival.on_thing_eaten(&mut shared, rules, humans, thing, 0.02),
+                PeopleEvent::Nibbled { animal, thing, .. } if animal == player => m.survival.on_thing_eaten(&mut shared, rules, humans, thing, 0.04),
+                PeopleEvent::Knocked { animal, thing } if animal == player => shared.journal.push(Event { tick: t, kind: EventKind::Knocked { thing } }),
+                _ => {}
             }
         }
         resolve_captures(&mut m.survival, &mut shared, map, rules, humans);
@@ -481,7 +482,7 @@ impl Play {
 
     fn orders(&self, commands: &[Command]) -> Result<Orders, SimError> {
         let mut o = Orders { low: Vec::new(), gait: None, interact: false, call: None, action: None };
-        let twice = |what: &str| Err(SimError::InvalidCommand(format!("more than one {what} in a tick")));
+        let twice = |what: &str| bad(format!("more than one {what} in a tick"));
         for c in commands {
             self.check(c)?;
             if let Some(low) = c.to_sim() {
@@ -490,13 +491,9 @@ impl Play {
                 }
                 o.low.push(low);
             } else if *c == Command::Interact {
-                if std::mem::replace(&mut o.interact, true) {
-                    return twice("Interact");
-                }
+                if std::mem::replace(&mut o.interact, true) { return twice("Interact"); }
             } else if matches!(c, Command::Call { .. }) {
-                if o.call.replace(*c).is_some() {
-                    return twice("Call");
-                }
+                if o.call.replace(*c).is_some() { return twice("Call"); }
             } else if o.action.replace(*c).is_some() {
                 return twice("squad action");
             }

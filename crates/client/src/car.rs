@@ -116,10 +116,6 @@ fn plates(k: &mut Kit, l: Land, key: Key, seed: u32) {
     }
 }
 
-pub fn sizes() -> impl Iterator<Item = (&'static str, f32, f32, f32)> {
-    FORMS.iter().map(|f| (f.name, f.len, f.wide, f.high()))
-}
-
 impl Parked {
     pub fn new(map: &MapData, at: MapVec2, heading: MapVec2, len: f32, wid: f32, seed: u32) -> Parked {
         let l = land(sim::map::country(map));
@@ -242,7 +238,7 @@ impl Fleet {
         }
         let m = &self.models[&p.key];
         let f = &FORMS[p.key.form as usize];
-        let span = |a: f32, b: f32| VisibilityRange { start_margin: a * 0.92..a, end_margin: b * 0.92..b, use_aabb: false };
+        let span = |a: f32, b: f32| VisibilityRange::abrupt(a, b);
         let mut tag = Geo::default();
         plates(&mut Kit::new(&mut tag, Vec3::ZERO, 0.0), [Land::Us, Land::Gb, Land::Nl, Land::De, Land::Fr][p.land as usize], p.key, p.seed);
         commands.spawn((p.pose, Visibility::default())).with_children(|c| {

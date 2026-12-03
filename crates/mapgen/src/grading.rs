@@ -1,3 +1,4 @@
+use area::geom::{line_length, seg_intersect, simplify_line};
 use sim::map::{bbox, dist_seg, dist_to_boundary, dist_to_way, point_in_polygon, signed_area, AreaKind, Cover, FootAccess, MapData, StreetClass, Vec2, YardKind};
 
 const REACH_M: f32 = 12.0;
@@ -7,12 +8,12 @@ const YARD_PLAY_M: f32 = 0.5;
 const TERRACE_M: f32 = 6.0;
 const MAX_PLAY_M: f32 = 2.2;
 const BASE_PLAY_M: f32 = 0.15;
-const PAD_M: f32 = 0.9;
-const PAD_PLAY_M: f32 = 0.8;
+const PAD_M: f32 = 1.05;
+const PAD_PLAY_M: f32 = 1.1;
 const DOOR_M: f32 = 1.6;
 const STOOP_M: f32 = 0.3;
 const KERB_REACH_M: f32 = 2.5;
-const KERB_SLOPE: f32 = 0.3;
+const KERB_SLOPE: f32 = 0.55;
 const PLINTH_M: f32 = 0.06;
 const KEEP_M: f32 = 0.75;
 const LOT_SOFT_M: f32 = 8.0;
@@ -30,8 +31,8 @@ const STAND_M: f32 = 0.4;
 const CORRIDOR_M: f32 = 1.3;
 const ESTATE_M2: f32 = 6000.0;
 const SWEEPS: usize = 120;
-const EASE_SWEEPS: usize = 40;
-const BANK: f32 = 0.7;
+const EASE_SWEEPS: usize = 80;
+const BANK: f32 = 0.78;
 const PULL: f32 = 1.5;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -117,8 +118,24 @@ impl Nodes {
                 let over = dz.abs() - BANK * self.step;
                 if over <= 0.0 || self.cut[i][d] || !free_i && !free_j { continue }
                 let share = over * dz.signum() / (u8::from(free_i) + u8::from(free_j)) as f32;
-                if free_i { self.z[i] = (self.z[i] + share).min(self.hi[i].max(self.z[i])); }
-                if free_j { self.z[j] -= share; }
+                if free_i { self.z[i] = (self.z[i] + share).clamp(self.lo[i].min(self.z[i]), self.hi[i].max(self.z[i])); }
+                if free_j { self.z[j] = (self.z[j] - share).clamp(self.lo[j].min(self.z[j]), self.hi[j].max(self.z[j])); }
+            }
+        }
+    }
+
+    fn relax(&mut self, max_step: f32, sweeps: usize) {
+        for _ in 0..sweeps {
+            for (i, j, d) in self.links() {
+                if self.cut[i][d] { continue }
+                let (fi, fj) = (self.hold[i] == Hold::Free, self.hold[j] == Hold::Free);
+                if !fi && !fj { continue }
+                let dz = self.z[j] - self.z[i];
+                let over = dz.abs() - max_step;
+                if over <= 0.0 { continue }
+                let share = over * dz.signum() / (u8::from(fi) + u8::from(fj)) as f32;
+                if fi { self.z[i] += share; }
+                if fj { self.z[j] -= share; }
             }
         }
     }
@@ -138,8 +155,7 @@ impl Nodes {
     fn side(&self, p: Vec2, zone: u32, own: bool) -> Option<f32> {
         let (mut sum, mut weight) = (0.0, 0.0);
         for i in self.within(&[p], 1.5) {
-            let q = self.at(i);
-            let d = (q.x - p.x).hypot(q.y - p.y);
+            let d = self.at(i).dist(p);
             if (self.zone[i] == zone) != own || d > 1.5 { continue }
             sum += self.z[i] / (d + 0.2);
             weight += 1.0 / (d + 0.2);
@@ -208,7 +224,7 @@ fn nodes(m: &MapData, t: &area::Terrain) -> Nodes {
         for i in g.within(pts, reach) { if inside(g.at(i)) { (g.hold[i], g.z[i]) = (Hold::Fixed, raw[i]); } }
     };
     for w in m.roads.iter().chain(&m.alleys).filter(|w| !w.is_bridge()) {
-        let head = |p: Vec2| [(w.points[0], w.turn_start_m), (w.points[w.points.len() - 1], w.turn_end_m)].iter().any(|(q, r)| *r > 0.0 && (q.x - p.x).hypot(q.y - p.y) < *r + 0.3);
+        let head = |p: Vec2| [(w.points[0], w.turn_start_m), (w.points[w.points.len() - 1], w.turn_end_m)].iter().any(|(q, r)| *r > 0.0 && q.dist(p) < *r + 0.3);
         keep(&w.points, w.outer_half().max(w.turn_start_m).max(w.turn_end_m) + 1.0, &|p| dist_to_way(p, w) < w.outer_half() + KEEP_M || head(p));
     }
     for w in m.paths.iter().filter(|w| w.foot_access != Some(FootAccess::Private) && !w.is_bridge()) { keep(&w.points, w.width + KEEP_M, &|p| dist_to_way(p, w) < w.width * 0.5 + KEEP_M); }
@@ -240,31 +256,53 @@ fn nodes(m: &MapData, t: &area::Terrain) -> Nodes {
 fn seat(m: &mut MapData, g: &mut Nodes) {
     for bi in 0..m.buildings.len() {
         let foot = m.buildings[bi].footprint.clone();
-        let outer: Vec<usize> = g.within(&foot, PAD_M + g.step).filter(|&i| !point_in_polygon(g.at(i), &foot) && dist_to_boundary(&foot, g.at(i)) < PAD_M).collect();
+        let pad = PAD_M.max(g.step * 0.9);
+        let outer: Vec<usize> = g.within(&foot, pad + g.step).filter(|&i| !point_in_polygon(g.at(i), &foot) && dist_to_boundary(&foot, g.at(i)) < pad).collect();
         if outer.is_empty() { continue }
         let mut z: Vec<f32> = outer.iter().map(|&i| if g.hold[i] == Hold::Fixed { g.z[i] } else { g.soft[i] }).collect();
         z.sort_by(f32::total_cmp);
-        let street = outer.iter().filter(|i| g.hold[**i] == Hold::Fixed).map(|i| g.z[*i]).fold(f32::MIN, f32::max);
+        let fixed_z: Vec<f32> = outer.iter().filter(|i| g.hold[**i] == Hold::Fixed).map(|i| g.z[*i]).collect();
+        let (street_lo, street_hi) = fixed_z.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+        let street_floor = if street_hi > f32::MIN {
+            if street_hi - street_lo > 1.05 { (street_lo + street_hi) * 0.5 + 0.1 } else { street_hi + PLINTH_M * 0.5 }
+        } else {
+            f32::MIN
+        };
         let hard: Vec<bool> = outer.iter().map(|&i| g.hold[i] != Hold::Fixed && { let c = m.footing(g.at(i)).cover; matches!(c, Cover::Footway | Cover::Paved | Cover::Bay) || c.carriageway() }).collect();
         let paved = hard.iter().filter(|h| **h).count() * 2 > hard.len();
         let low = if paved { z[z.len() * 8 / 10] + PLINTH_M } else { z[z.len() / 4] - BASE_PLAY_M };
-        let base = m.buildings[bi].base_m.clamp(low, (z[z.len() * 7 / 10] + BASE_PLAY_M).max(low)).max(street + PLINTH_M * 0.5);
+        let base = m.buildings[bi].base_m.clamp(low, (z[z.len() * 7 / 10] + BASE_PLAY_M).max(low)).max(street_floor);
         let hard_at = |i: usize| outer.iter().position(|o| *o == i).is_some_and(|k| hard[k]);
         let cap = |g: &Nodes, i: usize| {
             let p = g.at(i);
-            let kerb = g.within(&[p], KERB_REACH_M).filter(|&j| g.hold[j] == Hold::Fixed).map(|j| { let q = g.at(j); g.z[j] + KERB_SLOPE * (q.x - p.x).hypot(q.y - p.y) }).fold(f32::MAX, f32::min);
+            let kerb = g.within(&[p], KERB_REACH_M).filter(|&j| g.hold[j] == Hold::Fixed).map(|j| g.z[j] + KERB_SLOPE * g.at(j).dist(p)).fold(f32::MAX, f32::min);
             if g.hold[i] == Hold::Fixed { g.z[i] } else { (if hard_at(i) { g.soft[i] + BASE_PLAY_M } else { g.hi[i] + PAD_PLAY_M }).min(kerb) }
         };
-        let door = crate::plots::Frame::of(m, &m.buildings[bi]).filter(|_| crate::plots::is_home(&m.buildings[bi])).map(|f| f.p(0.0, 0.5));
-        let sill = door.map_or(f32::MAX, |d| outer.iter().filter(|&&i| { let p = g.at(i); (p.x - d.x).hypot(p.y - d.y) < DOOR_M }).map(|&i| cap(g, i)).fold(f32::MAX, f32::min));
-        let base = if sill < f32::MAX { base.min(sill + STOOP_M) } else { base };
+        let door = crate::plots::Frame::of(m, &m.buildings[bi]).filter(|_| crate::gamify::homes::is_home(&m.buildings[bi])).map(|f| f.p(0.0, 0.5));
+        let sill = door.map_or(f32::MAX, |d| outer.iter().filter(|&&i| g.at(i).dist(d) < DOOR_M).map(|&i| cap(g, i)).fold(f32::MAX, f32::min));
+        let base = if sill < f32::MAX { base.min(sill + STOOP_M).max(if street_hi > f32::MIN { street_hi - 0.45 } else { f32::MIN }) } else { base };
+        let base = if street_lo < f32::MAX && street_hi - street_lo <= 1.05 { base.min(street_lo + 0.65).max(street_hi - 0.45) } else { base };
         m.seat_building(bi, base);
         let floors: Vec<usize> = m.yard_objects.iter().filter(|_| crate::plots::is_home(&m.buildings[bi])).filter(|y| matches!(y.kind, YardKind::Porch | YardKind::Deck | YardKind::Patio) && y.outline.iter().any(|p| dist_to_boundary(&foot, *p) < 0.5)).flat_map(|y| g.within(&y.outline, 0.5).filter(|&i| { let p = g.at(i); (point_in_polygon(p, &y.outline) || dist_to_boundary(&y.outline, p) < 0.5) && !point_in_polygon(p, &foot) }).collect::<Vec<_>>()).collect();
         for &i in outer.iter().chain(&floors) {
-            if g.hold[i] == Hold::Fixed { continue }
-            g.hi[i] = cap(g, i).min(base - PLINTH_M);
-            g.lo[i] = g.lo[i].min(g.hi[i]);
-            if hard_at(i) { g.z[i] = g.z[i].min(g.hi[i]); continue }
+            if g.hold[i] == Hold::Fixed {
+                let p = g.at(i);
+                let on_road = m.roads.iter().chain(&m.alleys).any(|w| dist_to_way(p, w) <= w.width * 0.5 + 0.35);
+                if !on_road && dist_to_boundary(&foot, p) < 0.85 {
+                    g.z[i] = g.z[i].clamp(base - 0.62, base + 0.42);
+                }
+                continue;
+            }
+            let top = cap(g, i).min(base - PLINTH_M);
+            let hi = top.max(base - 0.58).min(base - PLINTH_M);
+            let lo = g.lo[i].max(base - 0.58).min(hi);
+            if g.hold[i] == Hold::Pad {
+                g.z[i] = ((g.z[i] + (base - PLINTH_M).clamp(lo, hi)) * 0.5).clamp(base - 0.62, base + 0.42);
+                continue;
+            }
+            g.hi[i] = hi;
+            g.lo[i] = lo;
+            if hard_at(i) { g.z[i] = g.z[i].clamp(g.lo[i], g.hi[i]); g.hold[i] = Hold::Pad; continue }
             g.z[i] = (base - PLINTH_M).clamp(g.lo[i], g.hi[i]);
             g.hold[i] = Hold::Pad;
         }
@@ -276,15 +314,14 @@ fn seat(m: &mut MapData, g: &mut Nodes) {
 }
 
 fn walls(m: &MapData, g: &Nodes) -> Vec<Vec<Vec2>> {
-    let length = |r: &[Vec2]| r.windows(2).map(|s| (s[1].x - s[0].x).hypot(s[1].y - s[0].y)).sum::<f32>();
     let mut out: Vec<Vec<Vec2>> = Vec::new();
     for (li, l) in m.lots.iter().enumerate().filter(|(_, l)| divided(l)) {
         let mut runs = vec![Vec::new()];
         for k in 0..l.outline.len() {
             let (a, b) = (l.outline[k], l.outline[(k + 1) % l.outline.len()]);
-            let n = ((b.x - a.x).hypot(b.y - a.y) / 0.5).ceil().max(1.0) as usize;
+            let n = (a.dist(b) / 0.5).ceil().max(1.0) as usize;
             for i in 0..=n {
-                let p = Vec2::new(a.x + (b.x - a.x) * i as f32 / n as f32, a.y + (b.y - a.y) * i as f32 / n as f32);
+                let p = a.lerp(b, i as f32 / n as f32);
                 let step = g.side(p, li as u32 + 1, true).zip(g.side(p, li as u32 + 1, false)).map_or(0.0, |(i, o)| (i - o).abs());
                 let clear = step > if runs.last().is_some_and(|r| !r.is_empty()) && crate::streets::america(m) { KEEP_STEP_M } else { MIN_STEP_M } && m.in_bounds(p) && !g.within(&[p], 0.0).any(|i| g.corridor[i])
                     && !m.buildings.iter().any(|b| point_in_polygon(p, &b.footprint) || dist_to_boundary(&b.footprint, p) < 0.15)
@@ -293,15 +330,15 @@ fn walls(m: &MapData, g: &Nodes) -> Vec<Vec<Vec2>> {
                 if clear { runs.last_mut().unwrap().push(p) } else if !runs[runs.len() - 1].is_empty() { runs.push(Vec::new()) }
             }
         }
-        out.extend(runs.into_iter().filter(|r| length(r) > MIN_WALL_M).map(|r| crate::streets::simplify(r, 0.03)));
+        out.extend(runs.into_iter().filter(|r| line_length(r) > MIN_WALL_M).map(|r| simplify_line(&r, 0.03)));
     }
     for b in m.buildings.iter().filter(|b| crate::plots::is_home(b)) {
         let sign = signed_area(&b.footprint).signum();
         for k in 0..b.footprint.len() {
             let (a, c) = (b.footprint[k], b.footprint[(k + 1) % b.footprint.len()]);
-            let l = (c.x - a.x).hypot(c.y - a.y);
-            let u = Vec2::new((c.x - a.x) / l.max(1e-3), (c.y - a.y) / l.max(1e-3));
-            let at = |s: f32, d: f32| Vec2::new(a.x + u.x * s + u.y * sign * d, a.y + u.y * s - u.x * sign * d);
+            let l = a.dist(c);
+            let u = (c - a) / l.max(1e-3);
+            let at = |s: f32, d: f32| a + u * s - u.perp() * (sign * d);
             let mut runs = vec![Vec::new()];
             for i in 0..=(l / 0.5) as usize {
                 let (near, p, far) = (at(i as f32 * 0.5, 0.5), at(i as f32 * 0.5, TERRACE_EDGE_M), at(i as f32 * 0.5, TERRACE_EDGE_M + 1.2));
@@ -311,7 +348,7 @@ fn walls(m: &MapData, g: &Nodes) -> Vec<Vec<Vec2>> {
                     && !out.iter().any(|w| w.windows(2).any(|s| dist_seg(p, s[0], s[1]) < 0.7));
                 if clear { runs.last_mut().unwrap().push(p) } else if !runs[runs.len() - 1].is_empty() { runs.push(Vec::new()) }
             }
-            out.extend(runs.into_iter().filter(|r| length(r) > MIN_WALL_M).map(|r| crate::streets::simplify(r, 0.03)));
+            out.extend(runs.into_iter().filter(|r| line_length(r) > MIN_WALL_M).map(|r| simplify_line(&r, 0.03)));
         }
     }
     out
@@ -320,8 +357,8 @@ fn walls(m: &MapData, g: &Nodes) -> Vec<Vec<Vec2>> {
 fn dense(w: &[Vec2]) -> Vec<Vec2> {
     let mut out = vec![w[0]];
     for s in w.windows(2) {
-        let n = ((s[1].x - s[0].x).hypot(s[1].y - s[0].y) / 0.5).ceil().max(1.0) as usize;
-        out.extend((1..=n).map(|k| Vec2::new(s[0].x + (s[1].x - s[0].x) * k as f32 / n as f32, s[0].y + (s[1].y - s[0].y) * k as f32 / n as f32)));
+        let n = (s[0].dist(s[1]) / 0.5).ceil().max(1.0) as usize;
+        out.extend((1..=n).map(|k| s[0].lerp(s[1], k as f32 / n as f32)));
     }
     out
 }
@@ -330,16 +367,16 @@ fn onto_walls(m: &mut MapData) {
     m.build_index();
     let segs: Vec<(Vec2, Vec2)> = m.walls.iter().flat_map(|w| w.windows(2).map(|s| (s[0], s[1]))).collect();
     let moved: Vec<Vec<Vec2>> = m.fences.iter().map(|f| {
-        if !f.points.windows(2).any(|s| segs.iter().any(|(a, b)| dist_seg(*a, s[0], s[1]) < STAND_M || dist_seg(*b, s[0], s[1]) < STAND_M || dist_seg(s[0], *a, *b) < STAND_M)) { return f.points.clone() }
-        crate::streets::simplify(dense(&f.points).into_iter().map(|p| {
+        if matches!(f.source, sim::map::Source::Observed | sim::map::Source::Lidar) || !f.points.windows(2).any(|s| segs.iter().any(|(a, b)| dist_seg(*a, s[0], s[1]) < STAND_M || dist_seg(*b, s[0], s[1]) < STAND_M || dist_seg(s[0], *a, *b) < STAND_M)) { return f.points.clone() }
+        let moved_pts: Vec<Vec2> = dense(&f.points).into_iter().map(|p| {
             let Some((a, b)) = segs.iter().filter(|(a, b)| dist_seg(p, *a, *b) < STAND_M).min_by(|x, y| dist_seg(p, x.0, x.1).total_cmp(&dist_seg(p, y.0, y.1))) else { return p };
-            let l = (b.x - a.x).hypot(b.y - a.y).max(1e-3);
-            let n = Vec2::new(-(b.y - a.y) / l, (b.x - a.x) / l);
-            let off = (p.x - a.x) * n.x + (p.y - a.y) * n.y;
-            let at = |d: f32| Vec2::new(p.x + n.x * (d - off), p.y + n.y * (d - off));
-            let q = if m.terrain_height(at(STAND_M)) > m.terrain_height(at(-STAND_M)) { at(STAND_M) } else { at(-STAND_M) };
-            if m.in_bounds(q) && m.footing(q).cover.soft() { q } else { p }
-        }).collect(), 0.03)
+            let n = (*b - *a).norm().perp();
+            let off = (p - *a).dot(n);
+            let at = |d: f32| p + n * (d - off);
+            let q = if m.terrain_height(at(0.28)) >= m.terrain_height(at(-0.28)) { at(0.28) } else { at(-0.28) };
+            if m.in_bounds(q) && !m.footing(q).cover.carriageway() && !m.is_blocked(q) { q } else { p }
+        }).collect();
+        area::geom::simplify_line(&moved_pts, 0.03)
     }).collect();
     for (fi, points) in moved.into_iter().enumerate() {
         let before = m.fences[fi].length();
@@ -355,8 +392,16 @@ pub fn breach(m: &mut MapData, line: &[Vec2]) {
     for w in walls {
         let pts = dense(&w);
         if !pts.iter().any(near) { m.walls.push(w); continue }
-        m.walls.extend(pts.split(near).filter(|r| r.len() > 2).map(|r| crate::streets::simplify(r.to_vec(), 0.03)));
+        m.walls.extend(pts.split(near).filter(|r| r.len() > 2).map(|r| area::geom::simplify_line(r, 0.03)));
     }
+}
+
+fn wall_mids(fp: &[Vec2]) -> Vec<Vec2> {
+    let s = signed_area(fp).signum();
+    (0..fp.len()).map(|i| {
+        let (p, q) = (fp[i], fp[(i + 1) % fp.len()]);
+        p.lerp(q, 0.5) - ((q - p) / p.dist(q).max(1e-3)).perp() * (s * 0.6)
+    }).collect()
 }
 
 pub fn grade(m: &mut MapData) {
@@ -372,14 +417,53 @@ pub fn grade(m: &mut MapData) {
     for s in m.walls.iter().flat_map(|w| w.windows(2)) {
         for i in g.within(s, g.step) {
             for (d, j) in [(0, i + 1), (1, i + g.w)] {
-                if j < g.z.len() && (d > 0 || (i + 1) % g.w > 0) && crate::gamify::drivable::seg_cross(g.at(i), g.at(j), s[0], s[1]).is_some() { g.cut[i][d] = true; }
+                if j < g.z.len() && (d > 0 || (i + 1) % g.w > 0) && seg_intersect(g.at(i), g.at(j), s[0], s[1]).is_some() { g.cut[i][d] = true; }
             }
         }
     }
     g.solve(SWEEPS / 2);
     g.ease();
+    g.relax(0.88 * g.step, 45);
     t.elevations_m = g.z.iter().map(|z| Some(z + t.reference_m)).collect();
     m.terrain = Some(t);
+    m.build_index();
+    for bi in 0..m.buildings.len() {
+        if !crate::gamify::homes::is_home(&m.buildings[bi]) { continue }
+        let zs: Vec<f32> = wall_mids(&m.buildings[bi].footprint).into_iter().filter(|&p| !m.is_blocked(p)).map(|p| m.terrain_height(p)).collect();
+        if zs.is_empty() { continue }
+        let cur = m.buildings[bi].base_m;
+        let bad = |b: f32| zs.iter().filter(|&&z| z - b > 0.5 || z - b < -0.7).count();
+        if bad(cur) == 0 { continue }
+        let (lo, hi) = zs.iter().fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+        let best = (0..=24).map(|k| lo - 0.1 + (hi - lo + 0.8) * k as f32 / 24.0)
+            .min_by(|&a, &b| bad(a).cmp(&bad(b)).then((a - cur).abs().total_cmp(&(b - cur).abs())))
+            .unwrap_or(cur);
+        if bad(best) < bad(cur) { m.seat_building(bi, best); }
+    }
+    if let Some(mut t) = m.terrain.take() {
+        for b in m.buildings.iter().filter(|b| crate::gamify::homes::is_home(b)) {
+            for out in wall_mids(&b.footprint) {
+                let on_road = |p: Vec2| m.roads.iter().chain(&m.alleys).any(|w| dist_to_way(p, w) <= w.width * 0.5 + 0.35);
+                if on_road(out) || m.is_blocked(out) { continue }
+                let z = t.sample(out).unwrap_or(b.base_m);
+                if z > b.base_m + 0.45 || z < b.base_m - 0.65 {
+                    let (lo_cap, hi_cap) = (b.base_m - 0.55, b.base_m + 0.35);
+                    for gi in g.within(&[out], g.step * 1.1) {
+                        let gp = g.at(gi);
+                        if !on_road(gp) && gp.dist(out) <= g.step * 1.1 {
+                            if z > b.base_m + 0.45 && g.z[gi] > hi_cap { g.z[gi] = hi_cap; }
+                            if z < b.base_m - 0.65 && g.z[gi] < lo_cap && !m.buildings.iter().any(|ob| !std::ptr::eq(ob, b) && crate::plots::is_home(ob) && dist_to_boundary(&ob.footprint, gp) < 1.2 && ob.base_m + 0.35 < lo_cap) {
+                                g.z[gi] = lo_cap;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        g.relax(0.72 * g.step, 45);
+        t.elevations_m = g.z.iter().map(|z| Some(z + t.reference_m)).collect();
+        m.terrain = Some(t);
+    }
     m.roof_links = sim::map::derive_roof_links(m);
     onto_walls(m);
 }

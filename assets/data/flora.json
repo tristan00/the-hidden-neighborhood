@@ -1,0 +1,1635 @@
+{
+  "usual": {
+    "arid": [
+      "Desert",
+      "Desert",
+      "Desert",
+      "Olive",
+      "Ash"
+    ],
+    "us_sw": [
+      "Olive",
+      "Gum",
+      "Plane",
+      "Zelkova",
+      "LiveOak",
+      "Fruit",
+      "Magnolia"
+    ],
+    "us_nw": [
+      "Maple",
+      "Fir",
+      "Maple",
+      "Oak",
+      "Birch",
+      "Fir"
+    ],
+    "us": [
+      "Oak",
+      "Maple",
+      "Linden",
+      "Oak",
+      "Maple",
+      "Elm",
+      "Locust",
+      "Ash"
+    ],
+    "gb": [
+      "Linden",
+      "Oak",
+      "Ash",
+      "Maple",
+      "Birch",
+      "Chestnut",
+      "Beech",
+      "Plane"
+    ],
+    "nl": [
+      "Linden",
+      "Elm",
+      "Ash",
+      "Plane",
+      "Birch",
+      "Willow",
+      "Maple",
+      "Linden"
+    ],
+    "eu_south": [
+      "Plane",
+      "Chestnut",
+      "Linden",
+      "Maple",
+      "Ash",
+      "Plane"
+    ],
+    "default": [
+      "Linden",
+      "Maple",
+      "Oak",
+      "Chestnut",
+      "Birch",
+      "Ash",
+      "Beech"
+    ]
+  },
+  "named": [
+    [
+      "LiveOak",
+      [
+        "Quercus ilex",
+        "Quercus agrifolia",
+        "Quercus virginiana",
+        "Quercus suber"
+      ]
+    ],
+    [
+      "Olive",
+      [
+        "Pittosporum",
+        "Arbutus",
+        "Melaleuca",
+        "Tristaniopsis",
+        "Syzygium",
+        "Callistemon",
+        "Acacia",
+        "Schinus",
+        "Laurus",
+        "Photinia"
+      ]
+    ],
+    [
+      "Fruit",
+      [
+        "Amelanchier",
+        "Cotoneaster",
+        "Lagerstroemia",
+        "Parrotia"
+      ]
+    ]
+  ],
+  "species": {
+    "Oak": {
+      "sprig": "Oak",
+      "habit": {
+        "a": 0.4,
+        "b": 0.42,
+        "cluster": 0.25,
+        "count": 70,
+        "leader": 0.42,
+        "gaps": 0.2
+      },
+      "tint": [
+        [88, 116, 52],
+        [96, 120, 56],
+        [80, 108, 50]
+      ]
+    },
+    "Beech": {
+      "sprig": "Beech",
+      "habit": {
+        "a": 0.36,
+        "count": 84,
+        "flat": 0.4,
+        "lift": 0.05,
+        "roll": 0.45,
+        "lai": 4.8,
+        "gaps": 0.08
+      },
+      "bark": [
+        [138, 134, 124],
+        "Smooth",
+        0.9
+      ],
+      "tint": [
+        [96, 126, 54],
+        [88, 118, 50],
+        [92, 44, 48]
+      ]
+    },
+    "Linden": {
+      "sprig": "Linden",
+      "habit": {
+        "a": 0.34,
+        "b": 0.66,
+        "cluster": 0.2,
+        "count": 88,
+        "leader": 0.82,
+        "lift": -0.15,
+        "lai": 4.8,
+        "gaps": 0.06
+      },
+      "bark": [
+        [112, 102, 90],
+        "Furrow",
+        0.45
+      ],
+      "fall": [
+        [220, 180, 60],
+        [206, 168, 66],
+        [196, 152, 50]
+      ]
+    },
+    "Elm": {
+      "sprig": "Elm",
+      "habit": {
+        "a": 0.9,
+        "b": 0.36,
+        "cluster": 0.22,
+        "count": 80,
+        "flat": 0.58,
+        "droop": 0.25,
+        "leader": 0.35,
+        "lift": -0.15,
+        "roll": 0.5,
+        "gaps": 0.2
+      },
+      "fall": [
+        [220, 180, 60],
+        [206, 168, 66],
+        [196, 152, 50]
+      ]
+    },
+    "Zelkova": {
+      "sprig": "Elm",
+      "habit": {
+        "a": 1.25,
+        "b": 0.3,
+        "cluster": 0.22,
+        "count": 76,
+        "flat": 0.6,
+        "leader": 0.25,
+        "stems": 3,
+        "lift": 0.3,
+        "roll": 0.5,
+        "gaps": 0.12
+      },
+      "bark": [
+        [122, 112, 100],
+        "Smooth",
+        0.6
+      ],
+      "fall": [
+        [176, 80, 46],
+        [198, 120, 48],
+        [160, 66, 44]
+      ]
+    },
+    "Ash": {
+      "sprig": "Ash",
+      "habit": {
+        "a": 0.6,
+        "cluster": 0.21,
+        "count": 66,
+        "flat": 0.55,
+        "lai": 3.2,
+        "gaps": 0.28
+      },
+      "fall": [
+        [220, 180, 60],
+        [206, 168, 66],
+        [196, 152, 50]
+      ],
+      "tint": [
+        [98, 126, 58],
+        [106, 130, 62],
+        [90, 118, 56]
+      ]
+    },
+    "Locust": {
+      "sprig": "Locust",
+      "habit": {
+        "a": 0.7,
+        "b": 0.45,
+        "count": 60,
+        "flat": 0.52,
+        "lai": 3.2,
+        "leader": 0.5,
+        "lift": 0.0,
+        "roll": 0.5,
+        "gaps": 0.3
+      },
+      "bark": [
+        [120, 110, 98],
+        "Furrow",
+        0.6
+      ],
+      "fall": [
+        [220, 180, 60],
+        [206, 168, 66],
+        [196, 152, 50]
+      ],
+      "tint": [
+        [122, 146, 66],
+        [134, 152, 72],
+        [112, 138, 62]
+      ]
+    },
+    "Chestnut": {
+      "sprig": "Chestnut",
+      "habit": {
+        "a": 0.3,
+        "b": 0.52,
+        "cluster": 0.24,
+        "count": 76,
+        "flat": 0.7,
+        "leader": 0.7,
+        "lai": 5.0,
+        "lift": 0.0,
+        "roll": 0.6,
+        "gaps": 0.05
+      },
+      "tint": [
+        [78, 112, 48]
+      ]
+    },
+    "Fruit": {
+      "sprig": "Cherry",
+      "habit": {
+        "a": 0.6,
+        "cluster": 0.27,
+        "count": 54,
+        "leader": 0.3,
+        "stems": 2,
+        "lai": 3.8
+      },
+      "bark": [
+        [122, 112, 100],
+        "Smooth",
+        0.6
+      ],
+      "fall": [
+        [196, 92, 44],
+        [172, 60, 42],
+        [206, 134, 52]
+      ]
+    },
+    "Hawthorn": {
+      "sprig": "Hawthorn",
+      "habit": {
+        "a": 0.6,
+        "cluster": 0.27,
+        "count": 54,
+        "leader": 0.3,
+        "stems": 2,
+        "lai": 3.8
+      },
+      "bark": [
+        [122, 112, 100],
+        "Smooth",
+        0.6
+      ],
+      "fall": [
+        [196, 92, 44],
+        [172, 60, 42],
+        [206, 134, 52]
+      ]
+    },
+    "Magnolia": {
+      "sprig": "Magnolia",
+      "habit": {
+        "a": 0.34,
+        "b": 0.6,
+        "cluster": 0.24,
+        "count": 64,
+        "leader": 0.75,
+        "lift": 0.4,
+        "lai": 4.4
+      },
+      "bark": [
+        [122, 112, 100],
+        "Smooth",
+        0.6
+      ],
+      "tint": [
+        [74, 106, 46]
+      ]
+    },
+    "Gum": {
+      "sprig": "Gum",
+      "habit": {
+        "a": 0.8,
+        "b": 0.55,
+        "cluster": 0.22,
+        "count": 30,
+        "flat": 0.6,
+        "lai": 2.0,
+        "droop": 0.25,
+        "leader": 0.6,
+        "lift": -0.9,
+        "gaps": 0.2
+      },
+      "bark": [
+        [188, 176, 152],
+        "Mottle",
+        1.1
+      ],
+      "tint": [
+        [118, 136, 100],
+        [108, 126, 88],
+        [122, 136, 108]
+      ],
+      "evergreen": true
+    },
+    "Olive": {
+      "sprig": "Olive",
+      "habit": {
+        "a": 0.5,
+        "b": 0.45,
+        "cluster": 0.24,
+        "count": 54,
+        "lai": 3.4,
+        "stems": 2,
+        "leader": 0.35,
+        "lift": 0.3,
+        "gaps": 0.2
+      },
+      "bark": [
+        [104, 94, 82],
+        "Furrow",
+        0.4
+      ],
+      "tint": [
+        [118, 130, 98],
+        [106, 122, 84],
+        [124, 132, 104]
+      ],
+      "evergreen": true
+    },
+    "LiveOak": {
+      "sprig": "Oak",
+      "habit": {
+        "a": 0.5,
+        "b": 0.4,
+        "cluster": 0.25,
+        "count": 70,
+        "flat": 0.55,
+        "lai": 5.0,
+        "stems": 2,
+        "leader": 0.35,
+        "gaps": 0.1
+      },
+      "tint": [
+        [74, 100, 52],
+        [82, 104, 58],
+        [68, 94, 50]
+      ],
+      "evergreen": true
+    },
+    "Desert": {
+      "sprig": "Mesquite",
+      "habit": {
+        "a": 0.9,
+        "b": 0.36,
+        "cluster": 0.24,
+        "count": 64,
+        "flat": 0.45,
+        "lai": 2.4,
+        "droop": 0.25,
+        "stems": 3,
+        "leader": 0.2,
+        "lift": -0.1,
+        "gaps": 0.22
+      },
+      "bark": [
+        [104, 94, 82],
+        "Furrow",
+        0.4
+      ],
+      "tint": [
+        [126, 142, 76],
+        [116, 134, 82],
+        [136, 148, 78]
+      ]
+    },
+    "Maple": {
+      "sprig": "Maple",
+      "habit": {
+        "b": 0.6,
+        "count": 84,
+        "leader": 0.6,
+        "lift": 0.0,
+        "roll": 0.6,
+        "lai": 4.8,
+        "gaps": 0.08
+      },
+      "bark": [
+        [112, 102, 90],
+        "Furrow",
+        0.45
+      ],
+      "fall": [
+        [208, 92, 36],
+        [188, 54, 36],
+        [218, 150, 48]
+      ],
+      "tint": [
+        [88, 120, 54],
+        [82, 112, 52],
+        [100, 126, 60]
+      ]
+    },
+    "Birch": {
+      "sprig": "Birch",
+      "habit": {
+        "a": 0.4,
+        "b": 0.8,
+        "count": 72,
+        "flat": 0.8,
+        "lai": 3.6,
+        "droop": 0.6,
+        "leader": 0.92,
+        "lift": -0.8,
+        "gaps": 0.2
+      },
+      "bark": [
+        [200, 195, 184],
+        "White",
+        1.25
+      ],
+      "fall": [
+        [220, 180, 60],
+        [206, 168, 66],
+        [196, 152, 50]
+      ],
+      "tint": [
+        [112, 136, 62],
+        [100, 128, 60],
+        [116, 138, 70]
+      ]
+    },
+    "Plane": {
+      "sprig": "Plane",
+      "habit": {
+        "a": 0.55,
+        "b": 0.48,
+        "count": 76,
+        "flat": 0.55,
+        "leader": 0.5,
+        "lai": 3.8,
+        "gaps": 0.2
+      },
+      "bark": [
+        [168, 160, 132],
+        "Mottle",
+        0.8
+      ],
+      "tint": [
+        [106, 132, 62],
+        [96, 124, 58],
+        [112, 134, 66]
+      ]
+    },
+    "Ginkgo": {
+      "sprig": "Ginkgo",
+      "habit": {
+        "a": 0.4,
+        "b": 0.7,
+        "cluster": 0.24,
+        "count": 52,
+        "flat": 0.6,
+        "leader": 0.85,
+        "lift": 0.4,
+        "lai": 3.2,
+        "gaps": 0.24
+      },
+      "bark": [
+        [120, 110, 98],
+        "Furrow",
+        0.6
+      ],
+      "fall": [
+        [220, 180, 60],
+        [206, 168, 66],
+        [196, 152, 50]
+      ],
+      "tint": [
+        [128, 152, 74]
+      ]
+    },
+    "Pine": {
+      "sprig": "Pine",
+      "habit": {
+        "low": 0.12,
+        "a": 0.6,
+        "b": 0.4,
+        "cluster": 0.24,
+        "count": 46,
+        "flat": 0.45,
+        "lai": 3.4,
+        "leader": 0.82,
+        "lift": 0.5,
+        "roll": 1.2,
+        "gaps": 0.28
+      },
+      "bark": [
+        [140, 98, 72],
+        "Plate",
+        0.7
+      ],
+      "tint": [
+        [84, 108, 62]
+      ],
+      "evergreen": true
+    },
+    "Cedar": {
+      "sprig": "Cedar",
+      "habit": {
+        "low": 0.1,
+        "a": 0.45,
+        "b": 0.55,
+        "cluster": 0.28,
+        "count": 62,
+        "flat": 0.2,
+        "lai": 4.0,
+        "leader": 0.88,
+        "lift": 0.1,
+        "roll": 0.35,
+        "gaps": 0.16
+      },
+      "bark": [
+        [104, 90, 78],
+        "Plate",
+        0.45
+      ],
+      "tint": [
+        [94, 118, 94],
+        [86, 112, 74],
+        [98, 120, 98]
+      ],
+      "evergreen": true
+    },
+    "Fir": {
+      "sprig": "Fir",
+      "bark": [
+        [104, 90, 78],
+        "Plate",
+        0.45
+      ],
+      "tint": [
+        [74, 98, 58],
+        [88, 108, 78],
+        [66, 92, 60]
+      ],
+      "evergreen": true
+    },
+    "Redwood": {
+      "sprig": "Yew",
+      "bark": [
+        [130, 82, 58],
+        "Fibre",
+        0.7
+      ],
+      "tint": [
+        [80, 106, 58]
+      ],
+      "evergreen": true
+    },
+    "Cypress": {
+      "sprig": "Cypress",
+      "bark": [
+        [114, 84, 64],
+        "Fibre",
+        0.45
+      ],
+      "tint": [
+        [78, 102, 58],
+        [84, 108, 74],
+        [70, 98, 54]
+      ],
+      "evergreen": true
+    },
+    "Yew": {
+      "sprig": "Yew",
+      "bark": [
+        [114, 84, 64],
+        "Fibre",
+        0.45
+      ],
+      "tint": [
+        [72, 98, 50]
+      ],
+      "evergreen": true
+    },
+    "Poplar": {
+      "sprig": "Poplar",
+      "habit": {
+        "low": 0.02,
+        "a": 0.26,
+        "b": 0.42,
+        "cluster": 0.4,
+        "count": 84,
+        "flat": 1.3,
+        "leader": 0.95,
+        "lift": 0.8,
+        "gaps": 0.04
+      },
+      "bark": [
+        [120, 110, 98],
+        "Furrow",
+        0.6
+      ],
+      "fall": [
+        [220, 180, 60],
+        [206, 168, 66],
+        [196, 152, 50]
+      ],
+      "tint": [
+        [112, 136, 62],
+        [100, 128, 60],
+        [116, 138, 70]
+      ]
+    },
+    "Willow": {
+      "sprig": "Willow",
+      "habit": {
+        "a": 0.6,
+        "b": 0.45,
+        "cluster": 0.26,
+        "count": 52,
+        "lai": 3.6,
+        "droop": 0.5,
+        "leader": 0.4,
+        "lift": -0.9,
+        "gaps": 0.1
+      },
+      "tint": [
+        [128, 150, 76]
+      ]
+    },
+    "Blossom": {
+      "sprig": "Cherry",
+      "habit": {
+        "a": 0.8,
+        "b": 0.42,
+        "cluster": 0.26,
+        "count": 60,
+        "leader": 0.25,
+        "lift": 0.1,
+        "lai": 3.8
+      },
+      "bark": [
+        [108, 78, 66],
+        "Smooth",
+        0.45
+      ],
+      "spring_sprig": "Blossom",
+      "fall": [
+        [196, 92, 44],
+        [172, 60, 42],
+        [206, 134, 52]
+      ]
+    },
+    "Palm": {
+      "sprig": "Frond",
+      "bark": [
+        [142, 126, 104],
+        "Ringed",
+        0.9
+      ],
+      "tint": [
+        [98, 124, 60]
+      ],
+      "evergreen": true
+    },
+    "FanPalm": {
+      "sprig": "Fan",
+      "bark": [
+        [142, 126, 104],
+        "Ringed",
+        0.9
+      ],
+      "tint": [
+        [98, 124, 60]
+      ],
+      "evergreen": true
+    },
+    "Bush": {
+      "sprig": "Privet",
+      "bark": [
+        [112, 94, 74],
+        "Smooth",
+        0.3
+      ],
+      "tint": [
+        [86, 114, 54],
+        [104, 126, 60],
+        [72, 100, 56]
+      ]
+    },
+    "Boxwood": {
+      "sprig": "Box",
+      "bark": [
+        [112, 94, 74],
+        "Smooth",
+        0.3
+      ],
+      "tint": [
+        [74, 102, 44],
+        [84, 110, 50],
+        [66, 96, 42]
+      ]
+    },
+    "Laurel": {
+      "sprig": "Magnolia",
+      "bark": [
+        [112, 94, 74],
+        "Smooth",
+        0.3
+      ],
+      "tint": [
+        [74, 106, 46]
+      ]
+    },
+    "Rosebush": {
+      "sprig": "Privet",
+      "bark": [
+        [112, 94, 74],
+        "Smooth",
+        0.3
+      ],
+      "leafy_sprig": "Rose",
+      "tint": [
+        [76, 106, 54]
+      ]
+    },
+    "Flowering": {
+      "sprig": "Rhodo",
+      "bark": [
+        [112, 94, 74],
+        "Smooth",
+        0.3
+      ],
+      "leafy_sprig": "Bloom",
+      "tint": [
+        [76, 106, 54]
+      ]
+    },
+    "Hydrangea": {
+      "sprig": "Rhodo",
+      "bark": [
+        [112, 94, 74],
+        "Smooth",
+        0.3
+      ],
+      "leafy_sprig": "Hydrangea",
+      "tint": [
+        [92, 126, 58]
+      ]
+    },
+    "Juniper": {
+      "sprig": "Cypress",
+      "bark": [
+        [114, 84, 64],
+        "Fibre",
+        0.45
+      ],
+      "tint": [
+        [78, 102, 58],
+        [84, 108, 74],
+        [70, 98, 54]
+      ]
+    },
+    "Agave": {
+      "sprig": "Agave",
+      "tint": [
+        [134, 152, 134]
+      ],
+      "evergreen": true
+    },
+    "Saguaro": {
+      "sprig": "Agave",
+      "bark": [
+        [104, 126, 78],
+        "Skin",
+        0.9
+      ],
+      "tint": [
+        [104, 126, 78]
+      ],
+      "evergreen": true
+    },
+    "HedgePrivet": {
+      "sprig": "Privet",
+      "tint": [
+        [86, 114, 54],
+        [104, 126, 60],
+        [72, 100, 56]
+      ]
+    },
+    "HedgeBox": {
+      "sprig": "Box",
+      "tint": [
+        [74, 102, 44],
+        [84, 110, 50],
+        [66, 96, 42]
+      ]
+    },
+    "HedgeLaurel": {
+      "sprig": "Magnolia",
+      "tint": [
+        [74, 106, 46]
+      ]
+    },
+    "HedgeYew": {
+      "sprig": "Yew",
+      "tint": [
+        [72, 98, 50]
+      ]
+    },
+    "HedgeBeech": {
+      "sprig": "Beech",
+      "tint": [
+        [98, 128, 54]
+      ]
+    },
+    "HedgeHawthorn": {
+      "sprig": "Hawthorn"
+    }
+  },
+  "sprigs": {
+    "Ash": {
+      "span": 0.48,
+      "recipe": {
+        "Pinnate": {
+          "twig": {
+            "shoots": 3,
+            "per": 1,
+            "reach": 0.22,
+            "paired": true
+          },
+          "len": [0.26, 0.34],
+          "pairs": 4,
+          "leaf_len": 0.115,
+          "form": {
+            "Oval": {
+              "wide": 0.19,
+              "peak": 0.85,
+              "teeth": 10.0
+            }
+          }
+        }
+      }
+    },
+    "Beech": {
+      "span": 0.45,
+      "recipe": {
+        "Spray": {
+          "twig": {
+            "shoots": 8,
+            "per": 5,
+            "arc": 0.9
+          },
+          "len": [0.12, 0.17],
+          "form": {
+            "Oval": {
+              "wide": 0.31,
+              "peak": 0.95,
+              "teeth": 0.0
+            }
+          },
+          "veins": 11.0,
+          "vein": 0.26,
+          "bend": 0.05
+        }
+      }
+    },
+    "Birch": {
+      "span": 0.4,
+      "recipe": {
+        "Spray": {
+          "twig": {
+            "shoots": 8,
+            "per": 4,
+            "reach": 0.42,
+            "arc": 0.75
+          },
+          "len": [0.1, 0.14],
+          "form": {
+            "Oval": {
+              "wide": 0.36,
+              "peak": 0.6,
+              "teeth": 9.0
+            }
+          },
+          "stalk": [0.03, 0.03]
+        }
+      }
+    },
+    "Bloom": {
+      "span": 0.58,
+      "canopy": "CanopyBloom"
+    },
+    "Blossom": {
+      "span": 0.52,
+      "canopy": "CanopyBloom"
+    },
+    "Box": {
+      "span": 0.2,
+      "recipe": {
+        "Spray": {
+          "twig": {
+            "shoots": 9,
+            "per": 4,
+            "paired": true
+          },
+          "len": [0.09, 0.125],
+          "form": {
+            "Oval": {
+              "wide": 0.3,
+              "peak": 0.95,
+              "teeth": 0.0
+            }
+          },
+          "veins": 0.0,
+          "vein": 0.3,
+          "tone_z": 0.35
+        }
+      }
+    },
+    "CanopyBloom": {
+      "recipe": {
+        "Canopy": {
+          "tufts": 40,
+          "per": 22,
+          "long": 0.075,
+          "form": {
+            "Oval": {
+              "wide": 0.3,
+              "peak": 1.0,
+              "teeth": 0.0
+            }
+          },
+          "bloom": 0.3
+        }
+      }
+    },
+    "CanopyBroad": {
+      "recipe": {
+        "Canopy": {
+          "tufts": 36,
+          "per": 16,
+          "long": 0.085,
+          "form": {
+            "Oval": {
+              "wide": 0.4,
+              "peak": 0.9,
+              "teeth": 5.0
+            }
+          }
+        }
+      }
+    },
+    "CanopyDrape": {
+      "recipe": {
+        "Canopy": {
+          "tufts": 40,
+          "per": 22,
+          "long": 0.12,
+          "form": {
+            "Oval": {
+              "wide": 0.14,
+              "peak": 1.0,
+              "teeth": 0.0
+            }
+          },
+          "hang": true
+        }
+      }
+    },
+    "CanopyFine": {
+      "recipe": {
+        "Canopy": {
+          "tufts": 46,
+          "per": 24,
+          "long": 0.058,
+          "form": {
+            "Oval": {
+              "wide": 0.33,
+              "peak": 0.9,
+              "teeth": 0.0
+            }
+          }
+        }
+      }
+    },
+    "Cedar": {
+      "span": 0.7,
+      "canopy": "CanopyNeedle"
+    },
+    "Cherry": {
+      "span": 0.52,
+      "recipe": {
+        "Spray": {
+          "twig": {
+            "per": 4,
+            "reach": 0.38
+          },
+          "len": [0.16, 0.22],
+          "form": {
+            "Oval": {
+              "wide": 0.23,
+              "peak": 1.0,
+              "teeth": 14.0
+            }
+          },
+          "stalk": [0.02, 0.02],
+          "veins": 8.0,
+          "vein": 0.24
+        }
+      }
+    },
+    "Chestnut": {
+      "span": 0.58,
+      "canopy": "CanopyBroad"
+    },
+    "Cypress": {
+      "span": 0.4,
+      "canopy": "CanopyNeedle"
+    },
+    "Daisy": {
+      "recipe": {
+        "Meadow": {
+          "blades": 34,
+          "blade_len": [0.16, 0.38],
+          "blade_form": {
+            "Oval": {
+              "wide": 0.13,
+              "peak": 1.1,
+              "teeth": 9.0
+            }
+          },
+          "heads": 12,
+          "spread": 0.062,
+          "kind": "Daisy"
+        }
+      }
+    },
+    "Elm": {
+      "span": 0.45,
+      "recipe": {
+        "Spray": {
+          "twig": {
+            "shoots": 8,
+            "per": 5,
+            "arc": 0.9
+          },
+          "len": [0.12, 0.17],
+          "form": {
+            "Oval": {
+              "wide": 0.25,
+              "peak": 0.9,
+              "teeth": 13.0
+            }
+          },
+          "veins": 11.0,
+          "vein": 0.26,
+          "bend": 0.05
+        }
+      }
+    },
+    "Fallen": {
+      "recipe": {
+        "Fallen": [
+          {
+            "Palm": {
+              "floor": 0.36,
+              "width": 0.6,
+              "lobes": [1.0, 0.95, 0.6]
+            }
+          },
+          "Lobed",
+          "Heart",
+          {
+            "Oval": {
+              "wide": 0.26,
+              "peak": 0.9,
+              "teeth": 13.0
+            }
+          },
+          {
+            "Palm": {
+              "floor": 0.5,
+              "width": 0.62,
+              "lobes": [1.0, 0.95, 0.7]
+            }
+          },
+          {
+            "Oval": {
+              "wide": 0.36,
+              "peak": 0.6,
+              "teeth": 9.0
+            }
+          },
+          "Lobed",
+          {
+            "Oval": {
+              "wide": 0.2,
+              "peak": 1.0,
+              "teeth": 12.0
+            }
+          },
+          {
+            "Palm": {
+              "floor": 0.36,
+              "width": 0.6,
+              "lobes": [1.0, 0.95, 0.6]
+            }
+          },
+          {
+            "Oval": {
+              "wide": 0.31,
+              "peak": 0.95,
+              "teeth": 0.0
+            }
+          },
+          "Heart",
+          "Wedge",
+          {
+            "Oval": {
+              "wide": 0.3,
+              "peak": 0.9,
+              "teeth": 0.0
+            }
+          },
+          "Lobed",
+          {
+            "Palm": {
+              "floor": 0.34,
+              "width": 0.5,
+              "lobes": [1.0, 0.85, 0.4]
+            }
+          },
+          {
+            "Oval": {
+              "wide": 0.14,
+              "peak": 1.0,
+              "teeth": 0.0
+            }
+          }
+        ]
+      }
+    },
+    "Fir": {
+      "span": 0.7,
+      "canopy": "CanopyNeedle",
+      "recipe": {
+        "Comb": {
+          "rows": 13,
+          "step": 1,
+          "flat": false,
+          "stalk": [0.55, 0.42, 0.26],
+          "spread": [0.35, 1.0],
+          "len": [0.026, 0.036],
+          "wide": 0.1
+        }
+      }
+    },
+    "Ginkgo": {
+      "span": 0.45,
+      "recipe": {
+        "Spray": {
+          "twig": {
+            "shoots": 7,
+            "reach": 0.36
+          },
+          "len": [0.12, 0.16],
+          "form": "Wedge",
+          "stalk": [0.05, 0.05],
+          "vein": 0.12
+        }
+      }
+    },
+    "Gum": {
+      "span": 0.55,
+      "canopy": "CanopyDrape",
+      "recipe": {
+        "Drape": {
+          "count": 6,
+          "step": 4,
+          "len": [0.18, 0.28],
+          "wide": 0.085,
+          "bend": 0.22
+        }
+      }
+    },
+    "Hawthorn": {
+      "span": 0.3,
+      "recipe": {
+        "Spray": {
+          "twig": {
+            "shoots": 9,
+            "per": 4
+          },
+          "len": [0.1, 0.14],
+          "form": {
+            "Palm": {
+              "floor": 0.34,
+              "width": 0.5,
+              "lobes": [1.0, 0.85, 0.4]
+            }
+          },
+          "vein": 0.25
+        }
+      }
+    },
+    "Herb": {
+      "recipe": {
+        "Meadow": {
+          "blades": 40,
+          "blade_len": [0.16, 0.38],
+          "blade_form": {
+            "Oval": {
+              "wide": 0.2,
+              "peak": 0.9,
+              "teeth": 11.0
+            }
+          },
+          "heads": 16,
+          "spread": 0.0,
+          "kind": "Herb"
+        }
+      }
+    },
+    "Hydrangea": {
+      "span": 0.4,
+      "canopy": "CanopyBloom"
+    },
+    "Ivy": {
+      "span": 0.3,
+      "recipe": {
+        "Spray": {
+          "twig": {
+            "per": 4,
+            "reach": 0.42,
+            "arc": 1.1,
+            "stalk": [0.5, 0.42, 0.34]
+          },
+          "len": [0.1, 0.16],
+          "form": {
+            "Palm": {
+              "floor": 0.46,
+              "width": 0.8,
+              "lobes": [1.0, 0.72, 0.5]
+            }
+          },
+          "stalk": [0.04, 0.04],
+          "vein": 0.5
+        }
+      }
+    },
+    "Lavender": {
+      "recipe": {
+        "Meadow": {
+          "blades": 34,
+          "blade_len": [0.2, 0.45],
+          "blade_form": {
+            "Oval": {
+              "wide": 0.03,
+              "peak": 1.0,
+              "teeth": 0.0
+            }
+          },
+          "heads": 16,
+          "spread": 0.05,
+          "kind": "Lavender"
+        }
+      }
+    },
+    "Linden": {
+      "span": 0.48,
+      "canopy": "CanopyBroad",
+      "recipe": {
+        "Spray": {
+          "twig": {
+            "reach": 0.38
+          },
+          "len": [0.12, 0.165],
+          "form": "Heart",
+          "stalk": [0.035, 0.035],
+          "vein": 0.2,
+          "bract": true
+        }
+      }
+    },
+    "Locust": {
+      "span": 0.45,
+      "recipe": {
+        "Pinnate": {
+          "twig": {
+            "shoots": 5,
+            "per": 2,
+            "reach": 0.24
+          },
+          "len": [0.24, 0.34],
+          "pairs": 9,
+          "leaf_len": 0.06,
+          "form": {
+            "Oval": {
+              "wide": 0.26,
+              "peak": 1.0,
+              "teeth": 0.0
+            }
+          },
+          "veins": 0.0,
+          "vein": 0.15
+        }
+      }
+    },
+    "Magnolia": {
+      "span": 0.52,
+      "canopy": "CanopyBroad",
+      "recipe": {
+        "Spray": {
+          "twig": {
+            "shoots": 5,
+            "reach": 0.32
+          },
+          "len": [0.2, 0.28],
+          "form": {
+            "Oval": {
+              "wide": 0.24,
+              "peak": 1.0,
+              "teeth": 0.0
+            }
+          },
+          "veins": 9.0,
+          "vein": 0.28
+        }
+      }
+    },
+    "Maple": {
+      "span": 0.48,
+      "canopy": "CanopyBroad",
+      "recipe": {
+        "Spray": {
+          "twig": {
+            "shoots": 5,
+            "per": 2,
+            "reach": 0.4,
+            "paired": true
+          },
+          "len": [0.105, 0.15],
+          "form": {
+            "Palm": {
+              "floor": 0.36,
+              "width": 0.6,
+              "lobes": [1.0, 0.95, 0.6]
+            }
+          },
+          "stalk": [0.04, 0.09],
+          "vein": 0.22
+        }
+      }
+    },
+    "Mesquite": {
+      "span": 0.45,
+      "recipe": {
+        "Pinnate": {
+          "twig": {
+            "shoots": 7,
+            "reach": 0.34
+          },
+          "len": [0.12, 0.2],
+          "pairs": 10,
+          "leaf_len": 0.034,
+          "form": {
+            "Oval": {
+              "wide": 0.14,
+              "peak": 1.0,
+              "teeth": 0.0
+            }
+          },
+          "veins": 0.0
+        }
+      }
+    },
+    "Oak": {
+      "span": 0.52,
+      "canopy": "CanopyBroad",
+      "recipe": {
+        "Spray": {
+          "twig": {
+            "reach": 0.34
+          },
+          "len": [0.17, 0.25],
+          "form": "Lobed",
+          "veins": 5.0,
+          "vein": 0.24
+        }
+      }
+    },
+    "Olive": {
+      "span": 0.32,
+      "recipe": {
+        "Spray": {
+          "twig": {
+            "shoots": 8,
+            "per": 5,
+            "reach": 0.42,
+            "arc": 0.7,
+            "paired": true
+          },
+          "len": [0.1, 0.15],
+          "form": {
+            "Oval": {
+              "wide": 0.12,
+              "peak": 1.0,
+              "teeth": 0.0
+            }
+          },
+          "veins": 0.0,
+          "vein": 0.3
+        }
+      }
+    },
+    "Pine": {
+      "span": 0.4,
+      "canopy": "CanopyNeedle"
+    },
+    "Plane": {
+      "span": 0.48,
+      "canopy": "CanopyBroad",
+      "recipe": {
+        "Spray": {
+          "twig": {
+            "shoots": 4,
+            "per": 2,
+            "reach": 0.4,
+            "paired": true
+          },
+          "len": [0.12075, 0.1725],
+          "form": {
+            "Palm": {
+              "floor": 0.5,
+              "width": 0.62,
+              "lobes": [1.0, 0.95, 0.7]
+            }
+          },
+          "stalk": [0.04, 0.09],
+          "vein": 0.22
+        }
+      }
+    },
+    "Poplar": {
+      "span": 0.45,
+      "recipe": {
+        "Spray": {
+          "twig": {
+            "shoots": 7,
+            "reach": 0.38,
+            "arc": 0.75
+          },
+          "len": [0.12, 0.16],
+          "form": {
+            "Oval": {
+              "wide": 0.44,
+              "peak": 0.52,
+              "teeth": 11.0
+            }
+          },
+          "stalk": [0.05, 0.05],
+          "veins": 5.0
+        }
+      }
+    },
+    "Privet": {
+      "span": 0.3,
+      "recipe": {
+        "Spray": {
+          "twig": {
+            "shoots": 8,
+            "per": 4,
+            "arc": 0.7,
+            "paired": true
+          },
+          "len": [0.12, 0.17],
+          "form": {
+            "Oval": {
+              "wide": 0.2,
+              "peak": 1.0,
+              "teeth": 0.0
+            }
+          },
+          "veins": 0.0,
+          "vein": 0.3
+        }
+      }
+    },
+    "Rhodo": {
+      "span": 0.58,
+      "canopy": "CanopyBroad"
+    },
+    "Rose": {
+      "span": 0.3,
+      "canopy": "CanopyBloom"
+    },
+    "Salvia": {
+      "recipe": {
+        "Meadow": {
+          "blades": 34,
+          "blade_len": [0.16, 0.38],
+          "blade_form": {
+            "Oval": {
+              "wide": 0.13,
+              "peak": 1.1,
+              "teeth": 9.0
+            }
+          },
+          "heads": 10,
+          "spread": 0.05,
+          "kind": "Salvia"
+        }
+      }
+    },
+    "Tulip": {
+      "recipe": {
+        "Meadow": {
+          "blades": 12,
+          "blade_len": [0.35, 0.6],
+          "blade_form": {
+            "Oval": {
+              "wide": 0.085,
+              "peak": 0.8,
+              "teeth": 0.0
+            }
+          },
+          "heads": 6,
+          "spread": 0.1,
+          "kind": "Tulip"
+        }
+      }
+    },
+    "Twigs": {
+      "span": 0.8,
+      "canopy": "Twigs"
+    },
+    "Willow": {
+      "span": 0.55,
+      "canopy": "CanopyDrape",
+      "recipe": {
+        "Drape": {
+          "count": 9,
+          "step": 2,
+          "len": [0.08, 0.13],
+          "wide": 0.1,
+          "bend": 0.06
+        }
+      }
+    },
+    "Yew": {
+      "span": 0.32,
+      "canopy": "CanopyNeedle",
+      "recipe": {
+        "Comb": {
+          "rows": 9,
+          "step": 2,
+          "flat": true,
+          "stalk": [0.6, 0.75, 0.4],
+          "spread": [0.8, 1.1],
+          "len": [0.055, 0.07],
+          "wide": 0.085
+        }
+      }
+    }
+  }
+}

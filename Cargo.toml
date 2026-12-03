@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/sim", "crates/area", "crates/area_describer", "crates/mapgen", "crates/place", "crates/client", "crates/shotcheck", "crates/mechanics"]
+members = ["crates/sim", "crates/area", "crates/area_describer", "crates/mapgen", "crates/place", "crates/client", "crates/mechanics"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,4 +11,7 @@ publish = false
 opt-level = 1
 
 [profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.area_describer]
 opt-level = 3

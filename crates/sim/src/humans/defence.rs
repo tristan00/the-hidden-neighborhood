@@ -24,9 +24,6 @@ impl Place {
             Place::Den => "den",
         }
     }
-    fn code(self) -> u8 {
-        self as u8
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -53,9 +50,6 @@ impl Defence {
             Defence::PestControl => "pest control",
             Defence::DenCleared => "the den cleared out",
         }
-    }
-    fn code(self) -> u8 {
-        self as u8
     }
 }
 
@@ -101,18 +95,16 @@ impl Defences {
 pub const BIN_RAID_RADIUS: f32 = 2.5;
 
 pub(super) fn hash_into(st: &HumansState, h: &mut Hasher) {
-    h.write_u64(st.memory.counts.len() as u64);
-    for ((hi, place, sp), n) in &st.memory.counts {
-        h.write_u64(*hi as u64);
-        h.write_u8(place.code());
-        h.write_u8(*sp);
-        h.write_u32(*n);
-    }
-    h.write_u64(st.defences.built.len() as u64);
-    for (hi, d) in &st.defences.built {
-        h.write_u64(*hi as u64);
-        h.write_u8(d.code());
-    }
+    h.write_map(&st.memory.counts, |h, &(hi, place, sp), &n| {
+        h.write_usize(hi);
+        h.write_u8(place as u8);
+        h.write_u8(sp);
+        h.write_u32(n);
+    });
+    h.write_slice(&st.defences.built, |h, &(hi, d)| {
+        h.write_usize(hi);
+        h.write_u8(d as u8);
+    });
 }
 
 impl HumansState {

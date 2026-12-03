@@ -1,6 +1,9 @@
+use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
+use std::sync::LazyLock;
 
 use bevy::prelude::*;
+use serde::Deserialize;
 use sim::map::{LeafCycle, LeafType, TreeGenus};
 
 use super::leaves::{Card, LeafGeo};
@@ -8,7 +11,7 @@ use super::sprig::Sprig;
 use crate::paint::{candy, mix, shade};
 use crate::tex::canvas::Rng;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 pub enum TreeLook {
     Oak,
     Beech,
@@ -59,6 +62,48 @@ pub enum TreeLook {
 
 use TreeLook as T;
 
+#[derive(Deserialize)]
+struct FloraFile {
+    usual: HashMap<String, Vec<TreeLook>>,
+    named: Vec<(TreeLook, Vec<String>)>,
+    species: HashMap<TreeLook, Species>,
+}
+
+#[derive(Deserialize)]
+struct Species {
+    #[serde(default)]
+    habit: Habit,
+    #[serde(default = "default_bark")]
+    bark: ([u8; 3], Sprig, f32),
+    sprig: Sprig,
+    #[serde(default)]
+    leafy_sprig: Option<Sprig>,
+    #[serde(default)]
+    spring_sprig: Option<Sprig>,
+    #[serde(default = "default_fall")]
+    fall: [[u8; 3]; 3],
+    #[serde(default = "default_tint")]
+    tint: Vec<[u8; 3]>,
+    #[serde(default)]
+    evergreen: bool,
+}
+
+fn default_bark() -> ([u8; 3], Sprig, f32) {
+    ([102, 90, 76], Sprig::Furrow, 0.55)
+}
+
+fn default_fall() -> [[u8; 3]; 3] {
+    [[168, 112, 54], [186, 134, 60], [142, 88, 48]]
+}
+
+fn default_tint() -> Vec<[u8; 3]> {
+    vec![[88, 120, 54], [98, 126, 60], [80, 110, 54]]
+}
+
+static FLORA: LazyLock<FloraFile> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../../assets/data/flora.json")).expect("flora.json")
+});
+
 #[derive(Clone, Copy)]
 pub struct Home<'a> {
     pub country: &'a str,
@@ -76,16 +121,17 @@ impl Home<'_> {
 
     fn usual(&self, seed: u32) -> TreeLook {
         let (lat, lon) = self.lat_lon;
-        let list: &[TreeLook] = match self.country {
-            "US" | "CA" if self.arid() => &[T::Desert, T::Desert, T::Desert, T::Olive, T::Ash],
-            "US" | "CA" if lat < 40.0 && lon < -118.0 => &[T::Olive, T::Gum, T::Plane, T::Zelkova, T::LiveOak, T::Fruit, T::Magnolia],
-            "US" | "CA" if lon < -116.0 => &[T::Maple, T::Fir, T::Maple, T::Oak, T::Birch, T::Fir],
-            "US" | "CA" => &[T::Oak, T::Maple, T::Linden, T::Oak, T::Maple, T::Elm, T::Locust, T::Ash],
-            "GB" | "IE" => &[T::Linden, T::Oak, T::Ash, T::Maple, T::Birch, T::Chestnut, T::Beech, T::Plane],
-            "NL" | "BE" => &[T::Linden, T::Elm, T::Ash, T::Plane, T::Birch, T::Willow, T::Maple, T::Linden],
-            "FR" | "ES" | "IT" => &[T::Plane, T::Chestnut, T::Linden, T::Maple, T::Ash, T::Plane],
-            _ => &[T::Linden, T::Maple, T::Oak, T::Chestnut, T::Birch, T::Ash, T::Beech],
+        let key = match self.country {
+            "US" | "CA" if self.arid() => "arid",
+            "US" | "CA" if lat < 40.0 && lon < -118.0 => "us_sw",
+            "US" | "CA" if lon < -116.0 => "us_nw",
+            "US" | "CA" => "us",
+            "GB" | "IE" => "gb",
+            "NL" | "BE" => "nl",
+            "FR" | "ES" | "IT" => "eu_south",
+            _ => "default",
         };
+        let list = &FLORA.usual[key];
         list[seed as usize % list.len()]
     }
 }
@@ -93,21 +139,16 @@ impl Home<'_> {
 pub fn tree_look(t: Option<&sim::map::Tree>, home: Home, seed: u32) -> TreeLook {
     use TreeGenus as G;
     let Some(t) = t else { return home.usual(seed) };
-    let named = |words: &[&str]| t.species.as_deref().is_some_and(|s| words.iter().any(|w| s.contains(w)));
     if t.palm {
         return if t.genus == Some(G::Washingtonia) || t.genus.is_none() && seed & 1 == 0 { T::FanPalm } else { T::Palm };
     }
-    if named(&["astigiat", "olumnar", "yramidal"]) && t.leaf_type != Some(LeafType::Needleleaved) {
-        return T::Poplar;
-    }
-    if named(&["Quercus ilex", "Quercus agrifolia", "Quercus virginiana", "Quercus suber"]) {
-        return T::LiveOak;
-    }
-    if named(&["Pittosporum", "Arbutus", "Melaleuca", "Tristaniopsis", "Syzygium", "Callistemon", "Acacia", "Schinus", "Laurus", "Photinia"]) {
-        return T::Olive;
-    }
-    if named(&["Amelanchier", "Cotoneaster", "Lagerstroemia", "Parrotia"]) {
-        return T::Fruit;
+    if let Some(s) = t.species.as_deref() {
+        if ["astigiat", "olumnar", "yramidal"].iter().any(|w| s.contains(w)) && t.leaf_type != Some(LeafType::Needleleaved) {
+            return T::Poplar;
+        }
+        if let Some((look, _)) = FLORA.named.iter().find(|(_, words)| words.iter().any(|w| s.contains(w.as_str()))) {
+            return *look;
+        }
     }
     let evergreen = t.leaf_cycle == Some(LeafCycle::Evergreen);
     match t.genus {
@@ -148,11 +189,11 @@ pub fn tree_look(t: Option<&sim::map::Tree>, home: Home, seed: u32) -> TreeLook 
 }
 
 pub fn evergreen(t: Option<&sim::map::Tree>, look: TreeLook) -> bool {
-    let usual = matches!(look, T::Pine | T::Cedar | T::Fir | T::Redwood | T::Cypress | T::Yew | T::Palm | T::FanPalm | T::Olive | T::LiveOak | T::Gum | T::Saguaro | T::Agave);
-    t.and_then(|t| t.leaf_cycle).map_or(usual, |c| c == LeafCycle::Evergreen)
+    t.and_then(|t| t.leaf_cycle).map_or(FLORA.species[&look].evergreen, |c| c == LeafCycle::Evergreen)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Deserialize)]
+#[serde(default)]
 struct Habit {
     low: f32,
     a: f32,
@@ -169,7 +210,11 @@ struct Habit {
     gaps: f32,
 }
 
-const DOME: Habit = Habit { low: 0.06, a: 0.42, b: 0.5, cluster: 0.23, count: 74, flat: 0.62, lai: 4.2, droop: 0.0, stems: 1, leader: 0.55, lift: 0.15, roll: 0.9, gaps: 0.14 };
+impl Default for Habit {
+    fn default() -> Self {
+        Habit { low: 0.06, a: 0.42, b: 0.5, cluster: 0.23, count: 74, flat: 0.62, lai: 4.2, droop: 0.0, stems: 1, leader: 0.55, lift: 0.15, roll: 0.9, gaps: 0.14 }
+    }
+}
 
 impl TreeLook {
     pub fn palm(self) -> bool {
@@ -184,114 +229,37 @@ impl TreeLook {
         matches!(self, T::Fir | T::Redwood | T::Cypress | T::Poplar | T::Yew | T::Saguaro)
     }
 
+    fn spec(self) -> &'static Species {
+        &FLORA.species[&self]
+    }
+
     fn habit(self) -> Habit {
-        match self {
-            T::Oak => Habit { a: 0.4, b: 0.42, cluster: 0.25, count: 70, leader: 0.42, gaps: 0.2, ..DOME },
-            T::Beech => Habit { a: 0.36, b: 0.5, count: 84, flat: 0.4, lift: 0.05, roll: 0.45, lai: 4.8, gaps: 0.08, ..DOME },
-            T::Linden => Habit { a: 0.34, b: 0.66, cluster: 0.2, count: 88, leader: 0.82, lift: -0.15, lai: 4.8, gaps: 0.06, ..DOME },
-            T::Elm => Habit { a: 0.9, b: 0.36, cluster: 0.22, count: 80, flat: 0.58, droop: 0.25, leader: 0.35, lift: -0.15, roll: 0.5, gaps: 0.2, ..DOME },
-            T::Zelkova => Habit { a: 1.25, b: 0.3, cluster: 0.22, count: 76, flat: 0.6, leader: 0.25, stems: 3, lift: 0.3, roll: 0.5, gaps: 0.12, ..DOME },
-            T::Ash => Habit { a: 0.6, b: 0.5, cluster: 0.21, count: 66, flat: 0.55, lai: 3.2, gaps: 0.28, ..DOME },
-            T::Locust => Habit { a: 0.7, b: 0.45, cluster: 0.23, count: 60, flat: 0.52, lai: 3.2, leader: 0.5, lift: 0.0, roll: 0.5, gaps: 0.3, ..DOME },
-            T::Chestnut => Habit { a: 0.3, b: 0.52, cluster: 0.24, count: 76, flat: 0.7, leader: 0.7, lai: 5.0, lift: 0.0, roll: 0.6, gaps: 0.05, ..DOME },
-            T::Fruit | T::Hawthorn => Habit { a: 0.6, b: 0.5, cluster: 0.27, count: 54, leader: 0.3, stems: 2, lai: 3.8, ..DOME },
-            T::Magnolia => Habit { a: 0.34, b: 0.6, cluster: 0.24, count: 64, leader: 0.75, lift: 0.4, lai: 4.4, ..DOME },
-            T::Gum => Habit { a: 0.8, b: 0.55, cluster: 0.22, count: 30, flat: 0.6, lai: 2.0, droop: 0.25, leader: 0.6, lift: -0.9, gaps: 0.2, ..DOME },
-            T::Olive => Habit { a: 0.5, b: 0.45, cluster: 0.24, count: 54, lai: 3.4, stems: 2, leader: 0.35, lift: 0.3, gaps: 0.2, ..DOME },
-            T::LiveOak => Habit { a: 0.5, b: 0.4, cluster: 0.25, count: 70, flat: 0.55, lai: 5.0, stems: 2, leader: 0.35, gaps: 0.1, ..DOME },
-            T::Desert => Habit { a: 0.9, b: 0.36, cluster: 0.24, count: 64, flat: 0.45, lai: 2.4, droop: 0.25, stems: 3, leader: 0.2, lift: -0.1, gaps: 0.22, ..DOME },
-            T::Maple => Habit { a: 0.42, b: 0.6, cluster: 0.23, count: 84, leader: 0.6, lift: 0.0, roll: 0.6, lai: 4.8, gaps: 0.08, ..DOME },
-            T::Birch => Habit { a: 0.4, b: 0.8, cluster: 0.23, count: 72, flat: 0.8, lai: 3.6, droop: 0.6, leader: 0.92, lift: -0.8, gaps: 0.2, ..DOME },
-            T::Plane => Habit { a: 0.55, b: 0.48, cluster: 0.23, count: 76, flat: 0.55, leader: 0.5, lai: 3.8, gaps: 0.2, ..DOME },
-            T::Ginkgo => Habit { a: 0.4, b: 0.7, cluster: 0.24, count: 52, flat: 0.6, leader: 0.85, lift: 0.4, lai: 3.2, gaps: 0.24, ..DOME },
-            T::Pine => Habit { low: 0.12, a: 0.6, b: 0.4, cluster: 0.24, count: 46, flat: 0.45, lai: 3.4, leader: 0.82, lift: 0.5, roll: 1.2, gaps: 0.28, ..DOME },
-            T::Cedar => Habit { low: 0.1, a: 0.45, b: 0.55, cluster: 0.28, count: 62, flat: 0.2, lai: 4.0, leader: 0.88, lift: 0.1, roll: 0.35, gaps: 0.16, ..DOME },
-            T::Poplar => Habit { low: 0.02, a: 0.26, b: 0.42, cluster: 0.4, count: 84, flat: 1.3, lai: 4.2, leader: 0.95, lift: 0.8, gaps: 0.04, ..DOME },
-            T::Willow => Habit { a: 0.6, b: 0.45, cluster: 0.26, count: 52, lai: 3.6, droop: 0.5, leader: 0.4, lift: -0.9, gaps: 0.1, ..DOME },
-            T::Blossom => Habit { a: 0.8, b: 0.42, cluster: 0.26, count: 60, leader: 0.25, lift: 0.1, lai: 3.8, ..DOME },
-            _ => DOME,
-        }
+        self.spec().habit
     }
 
     pub fn bark(self) -> (Vec3, Sprig, f32) {
-        let (c, layer, tile) = match self {
-            T::Birch => (candy(200, 195, 184), Sprig::White, 1.25),
-            T::Plane => (candy(168, 160, 132), Sprig::Mottle, 0.8),
-            T::Gum => (candy(188, 176, 152), Sprig::Mottle, 1.1),
-            T::Pine => (candy(140, 98, 72), Sprig::Plate, 0.7),
-            T::Redwood => (candy(130, 82, 58), Sprig::Fibre, 0.7),
-            T::Cedar | T::Fir => (candy(104, 90, 78), Sprig::Plate, 0.45),
-            T::Cypress | T::Yew | T::Juniper => (candy(114, 84, 64), Sprig::Fibre, 0.45),
-            T::Beech => (candy(138, 134, 124), Sprig::Smooth, 0.9),
-            T::Blossom => (candy(108, 78, 66), Sprig::Smooth, 0.45),
-            T::Zelkova | T::Magnolia | T::Fruit | T::Hawthorn => (candy(122, 112, 100), Sprig::Smooth, 0.6),
-            T::Poplar | T::Ginkgo | T::Locust => (candy(120, 110, 98), Sprig::Furrow, 0.6),
-            T::Linden | T::Maple => (candy(112, 102, 90), Sprig::Furrow, 0.45),
-            T::Olive | T::Desert => (candy(104, 94, 82), Sprig::Furrow, 0.4),
-            T::Palm | T::FanPalm => (candy(142, 126, 104), Sprig::Ringed, 0.9),
-            T::Saguaro => (candy(104, 126, 78), Sprig::Skin, 0.9),
-            T::Boxwood | T::Bush | T::Laurel | T::Rosebush | T::Flowering | T::Hydrangea => (candy(112, 94, 74), Sprig::Smooth, 0.3),
-            _ => (candy(102, 90, 76), Sprig::Furrow, 0.55),
-        };
-        (c.to_linear().to_vec3(), layer, tile)
+        let ([r, g, b], layer, tile) = self.spec().bark;
+        (candy(r, g, b).to_linear().to_vec3(), layer, tile)
     }
 
     pub fn sprig(self) -> Sprig {
-        let leafy = crate::season::now().leaves > 0.6;
-        match self {
-            T::Oak | T::LiveOak => Sprig::Oak,
-            T::Beech => Sprig::Beech,
-            T::Linden => Sprig::Linden,
-            T::Elm | T::Zelkova => Sprig::Elm,
-            T::Ash => Sprig::Ash,
-            T::Locust => Sprig::Locust,
-            T::Chestnut => Sprig::Chestnut,
-            T::Maple => Sprig::Maple,
-            T::Plane => Sprig::Plane,
-            T::Birch => Sprig::Birch,
-            T::Poplar => Sprig::Poplar,
-            T::Ginkgo => Sprig::Ginkgo,
-            T::Desert => Sprig::Mesquite,
-            T::Pine => Sprig::Pine,
-            T::Cedar => Sprig::Cedar,
-            T::Fir => Sprig::Fir,
-            T::Redwood | T::Yew => Sprig::Yew,
-            T::Cypress | T::Juniper => Sprig::Cypress,
-            T::Hawthorn => Sprig::Hawthorn,
-            T::Fruit => Sprig::Cherry,
-            T::Blossom if (80.0..125.0).contains(&crate::lighting::day_of_year()) => Sprig::Blossom,
-            T::Blossom => Sprig::Cherry,
-            T::Magnolia | T::Laurel => Sprig::Magnolia,
-            T::Olive => Sprig::Olive,
-            T::Gum => Sprig::Gum,
-            T::Willow => Sprig::Willow,
-            T::Palm => Sprig::Frond,
-            T::FanPalm => Sprig::Fan,
-            T::Boxwood | T::HedgeBox => Sprig::Box,
-            T::HedgePrivet => Sprig::Privet,
-            T::HedgeLaurel => Sprig::Magnolia,
-            T::HedgeYew => Sprig::Yew,
-            T::HedgeBeech => Sprig::Beech,
-            T::HedgeHawthorn => Sprig::Hawthorn,
-            T::Bush => Sprig::Privet,
-            T::Rosebush if leafy => Sprig::Rose,
-            T::Flowering if leafy => Sprig::Bloom,
-            T::Hydrangea if leafy => Sprig::Hydrangea,
-            T::Rosebush => Sprig::Privet,
-            T::Flowering | T::Hydrangea => Sprig::Rhodo,
-            T::Agave | T::Saguaro => Sprig::Agave,
+        let s = self.spec();
+        if let Some(spring) = s.spring_sprig {
+            if (80.0..125.0).contains(&crate::lighting::day_of_year()) {
+                return spring;
+            }
         }
+        if let Some(leafy) = s.leafy_sprig {
+            if crate::season::now().leaves > 0.6 {
+                return leafy;
+            }
+        }
+        s.sprig
     }
 
     fn fall(self, variant: u32) -> Color {
-        let of = |list: [Color; 3]| list[variant as usize % 3];
-        match self {
-            T::Maple => of([candy(208, 92, 36), candy(188, 54, 36), candy(218, 150, 48)]),
-            T::Fruit | T::Blossom | T::Hawthorn => of([candy(196, 92, 44), candy(172, 60, 42), candy(206, 134, 52)]),
-            T::Birch | T::Poplar | T::Elm | T::Linden | T::Ash | T::Locust | T::Ginkgo => of([candy(220, 180, 60), candy(206, 168, 66), candy(196, 152, 50)]),
-            T::Zelkova => of([candy(176, 80, 46), candy(198, 120, 48), candy(160, 66, 44)]),
-            _ => of([candy(168, 112, 54), candy(186, 134, 60), candy(142, 88, 48)]),
-        }
+        let [r, g, b] = self.spec().fall[variant as usize % 3];
+        candy(r, g, b)
     }
 
     pub fn litter(self, seed: u32) -> Vec3 {
@@ -305,39 +273,9 @@ impl TreeLook {
     }
 
     fn tint(self, variant: u32) -> Color {
-        let of = |list: [Color; 3]| list[variant as usize % 3];
-        match self {
-            T::Pine => candy(84, 108, 62),
-            T::Cedar => of([candy(94, 118, 94), candy(86, 112, 74), candy(98, 120, 98)]),
-            T::Fir => of([candy(74, 98, 58), candy(88, 108, 78), candy(66, 92, 60)]),
-            T::Redwood => candy(80, 106, 58),
-            T::Yew | T::HedgeYew => candy(72, 98, 50),
-            T::Cypress | T::Juniper => of([candy(78, 102, 58), candy(84, 108, 74), candy(70, 98, 54)]),
-            T::Laurel | T::Magnolia | T::HedgeLaurel => candy(74, 106, 46),
-            T::Boxwood | T::HedgeBox => of([candy(74, 102, 44), candy(84, 110, 50), candy(66, 96, 42)]),
-            T::Bush | T::HedgePrivet => of([candy(86, 114, 54), candy(104, 126, 60), candy(72, 100, 56)]),
-            T::Rosebush | T::Flowering => candy(76, 106, 54),
-            T::Hydrangea => candy(92, 126, 58),
-            T::Birch | T::Poplar => of([candy(112, 136, 62), candy(100, 128, 60), candy(116, 138, 70)]),
-            T::Ash => of([candy(98, 126, 58), candy(106, 130, 62), candy(90, 118, 56)]),
-            T::Locust => of([candy(122, 146, 66), candy(134, 152, 72), candy(112, 138, 62)]),
-            T::Ginkgo => candy(128, 152, 74),
-            T::Desert => of([candy(126, 142, 76), candy(116, 134, 82), candy(136, 148, 78)]),
-            T::Olive => of([candy(118, 130, 98), candy(106, 122, 84), candy(124, 132, 104)]),
-            T::LiveOak => of([candy(74, 100, 52), candy(82, 104, 58), candy(68, 94, 50)]),
-            T::Gum => of([candy(118, 136, 100), candy(108, 126, 88), candy(122, 136, 108)]),
-            T::Willow => candy(128, 150, 76),
-            T::Chestnut => candy(78, 112, 48),
-            T::HedgeBeech => candy(98, 128, 54),
-            T::Beech => of([candy(96, 126, 54), candy(88, 118, 50), candy(92, 44, 48)]),
-            T::Oak => of([candy(88, 116, 52), candy(96, 120, 56), candy(80, 108, 50)]),
-            T::Plane => of([candy(106, 132, 62), candy(96, 124, 58), candy(112, 134, 66)]),
-            T::Maple => of([candy(88, 120, 54), candy(82, 112, 52), candy(100, 126, 60)]),
-            T::Agave => candy(134, 152, 134),
-            T::Saguaro => candy(104, 126, 78),
-            T::Palm | T::FanPalm => candy(98, 124, 60),
-            _ => of([candy(88, 120, 54), candy(98, 126, 60), candy(80, 110, 54)]),
-        }
+        let list = &self.spec().tint;
+        let [r, g, b] = list[variant as usize % list.len()];
+        candy(r, g, b)
     }
 }
 

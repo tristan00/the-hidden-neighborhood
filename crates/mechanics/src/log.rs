@@ -3,9 +3,8 @@
 use std::fmt;
 
 use crate::command::Command;
-use crate::core::SimError;
+use crate::{Play, SimError};
 use sim::species::Species;
-use crate::Play;
 
 pub const LOG_VERSION: u32 = 3;
 const MAGIC: &str = "urban-life-log";

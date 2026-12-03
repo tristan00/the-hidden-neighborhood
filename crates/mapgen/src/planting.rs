@@ -26,10 +26,7 @@ fn rates(region: &str) -> Rates {
 }
 
 fn octagon(c: Vec2, r: f32) -> Vec<Vec2> {
-    (0..8).map(|k| {
-        let a = std::f32::consts::TAU * (k as f32 + 0.5) / 8.0;
-        Vec2::new(c.x + r * a.cos(), c.y + r * a.sin())
-    }).collect()
+    (0..8).map(|k| c + Vec2::new(1.0, 0.0).rot(std::f32::consts::TAU * (k as f32 + 0.5) / 8.0) * r).collect()
 }
 
 struct Obstacles<'a> {
@@ -54,112 +51,71 @@ impl Obstacles<'_> {
     fn fits(&self, c: Vec2, r: f32, own: usize) -> bool {
         let m = self.m;
         let ring = octagon(c, r + 0.1);
-        let pts = std::iter::once(c).chain(ring.iter().copied());
-        for p in pts {
-            if m.is_blocked_scan(p) || self.in_object(p, 0.15) || self.near_way(p, 0.2) {
-                return false;
-            }
-        }
-        if (c.x - m.spawn.x).hypot(c.y - m.spawn.y) < 2.0 || self.near_fence(c, r + 0.45) {
-            return false;
-        }
-        if m.drainpipes.iter().any(|d| (d.pos.x - c.x).hypot(d.pos.y - c.y) < r + 0.6) {
-            return false;
-        }
-        if self.trunks.iter().any(|(t, tr)| (t.x - c.x).hypot(t.y - c.y) < r + tr + 0.3) {
-            return false;
-        }
-        m.buildings.iter().enumerate().all(|(k, b)| k == own || sim::map::dist_to_boundary(&b.footprint, c) > r + 1.2)
+        std::iter::once(c).chain(ring).all(|p| !m.is_blocked_scan(p) && !self.in_object(p, 0.15) && !self.near_way(p, 0.2))
+            && c.dist(m.spawn) >= 2.0
+            && !self.near_fence(c, r + 0.45)
+            && !m.drainpipes.iter().any(|d| d.pos.dist(c) < r + 0.6)
+            && !self.trunks.iter().any(|(t, tr)| t.dist(c) < r + tr + 0.3)
+            && m.buildings.iter().enumerate().all(|(k, b)| k == own || sim::map::dist_to_boundary(&b.footprint, c) > r + 1.2)
     }
 }
 
 pub fn add_planting(m: &mut MapData, seed: u64) {
     let rates = rates(&m.region);
     let mut rng = Rng::new(seed ^ SALT);
-    let trunks: Vec<(Vec2, f32)> = m
-        .trees
-        .iter()
+    let trunks: Vec<(Vec2, f32)> = m.trees.iter()
         .filter_map(|t| m.props.get(t.prop as usize).map(|p| (p.pos, t.trunk_radius_m)))
         .chain(m.props.iter().filter(|p| p.kind == sim::map::PropKind::Tree).map(|p| (p.pos, 0.3)))
         .chain(m.openings.iter().filter_map(|o| {
             let f = m.fences.get(o.fence as usize)?;
-            let (a, b) = (f.points[0], *f.points.get(1)?);
-            let t = (o.s0 + o.s1) * 0.5 / (b.x - a.x).hypot(b.y - a.y).max(1e-6);
-            (t <= 1.0).then(|| (Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), (o.s1 - o.s0) * 0.5 + 0.5))
+            (f.points.len() >= 2).then(|| (area::geom::polyline_at(&f.points, (o.s0 + o.s1) * 0.5), (o.s1 - o.s0) * 0.5 + 0.5))
         }))
         .collect();
+    let boxes: Vec<(Vec2, Vec2)> = m.yard_objects.iter().map(|y| sim::map::bbox(&y.outline)).collect();
+    let obs = Obstacles { m, boxes, trunks };
     let mut added: Vec<YardObject> = Vec::new();
     for bi in 0..m.buildings.len() {
         let b = &m.buildings[bi];
-        if !matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) && !(b.kind == BuildingKind::Apartments && b.storeys <= 4.0) {
-            continue;
-        }
+        if !matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) && !(b.kind == BuildingKind::Apartments && b.storeys <= 4.0) { continue; }
         let door = door_of(b, &m.roads);
-        let poly = b.footprint.clone();
-        let n = poly.len();
-        let ccw = sim::map::signed_area(&poly) > 0.0;
-        for i in 0..n {
-            let (a, e) = (poly[i], poly[(i + 1) % n]);
-            let len = (e.x - a.x).hypot(e.y - a.y);
-            if len < 3.5 {
-                continue;
-            }
-            let u = Vec2::new((e.x - a.x) / len, (e.y - a.y) / len);
-            let out = if ccw { Vec2::new(u.y, -u.x) } else { Vec2::new(-u.y, u.x) };
-            let mid = Vec2::new((a.x + e.x) * 0.5, (a.y + e.y) * 0.5);
+        let poly = &b.footprint;
+        let sgn = if sim::map::signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
+        for i in 0..poly.len() {
+            let (a, e) = (poly[i], poly[(i + 1) % poly.len()]);
+            let len = a.dist(e);
+            if len < 3.5 { continue; }
+            let u = (e - a) / len;
+            let out = -u.perp() * sgn;
+            let mid = a.lerp(e, 0.5);
             let road_d = |p: Vec2| m.roads.iter().map(|w| dist_to_way(p, w) - w.width * 0.5).fold(f32::INFINITY, f32::min);
             let is_door = door.is_some_and(|d| d.edge == i);
-            let faces_street = road_d(Vec2::new(mid.x + out.x * 8.0, mid.y + out.y * 8.0)) < road_d(mid) - 5.0;
-            let back = door.is_some_and(|d| d.out.x * out.x + d.out.y * out.y < -0.5);
-            let p_keep = if is_door {
-                rates.front
-            } else if faces_street {
-                rates.street_side
-            } else if back {
-                rates.back
-            } else {
-                rates.side
-            };
-            if rng.unit_f32() >= p_keep.min(0.95) + 0.05 {
-                continue;
-            }
+            let faces_street = road_d(mid + out * 8.0) < road_d(mid) - 5.0;
+            let back = door.is_some_and(|d| d.out.dot(out) < -0.5);
+            let p_keep = if is_door { rates.front.min(0.62) } else if faces_street { rates.street_side.min(0.62) } else if back { rates.back } else { rates.side };
+            if rng.unit_f32() >= p_keep { continue; }
             let slots = ((len - 1.2) / SLOT_M).floor().max(1.0) as usize;
-            let obs = Obstacles { m, boxes: m.yard_objects.iter().chain(&added).map(|y| sim::map::bbox(&y.outline)).collect(), trunks: trunks.clone() };
+            let cluster_a = rng.unit_f32() * len;
+            let cluster_b = if len > 8.0 { rng.unit_f32() * len } else { -100.0 };
             for k in 0..slots {
-                let s = (len - (slots - 1) as f32 * SLOT_M) * 0.5 + k as f32 * SLOT_M;
-                if let Some(d) = door.filter(|_| is_door) {
-                    let ds = (a.x + u.x * s - d.at.x) * u.x + (a.y + u.y * s - d.at.y) * u.y;
-                    if ds.abs() < 1.5 {
-                        continue;
-                    }
-                }
-                let roll = rng.unit_f32();
-                if roll > rates.row {
-                    continue;
-                }
+                let base_s = (len - (slots - 1) as f32 * SLOT_M) * 0.5 + k as f32 * SLOT_M;
+                let s = (base_s + (rng.unit_f32() * 2.0 - 1.0) * 0.35).clamp(0.6, (len - 0.6).max(0.6));
+                if (s - cluster_a).abs() > 2.6 && (s - cluster_b).abs() > 2.2 { continue; }
+                if door.filter(|_| is_door).is_some_and(|d| (a + u * s - d.at).dot(u).abs() < 1.5) || rng.unit_f32() > rates.row { continue; }
                 let flower_box = (is_door || faces_street) && rng.unit_f32() < rates.flower_box;
-                let r = 0.4 + 0.22 * rng.unit_f32();
-                let c = Vec2::new(a.x + u.x * s + out.x * (OUT_M + (r - 0.5).max(0.0)), a.y + u.y * s + out.y * (OUT_M + (r - 0.5).max(0.0)));
-                let beyond = Vec2::new(a.x + u.x * s + out.x * PASSAGE_M, a.y + u.y * s + out.y * PASSAGE_M);
-                if m.is_blocked_scan(beyond) || obs.near_fence(beyond, 0.3) {
-                    continue;
-                }
+                let r = 0.35 + 0.35 * rng.unit_f32();
+                let c = a + u * s + out * (OUT_M + (rng.unit_f32() - 0.5) * 0.25 + (r - 0.5).max(0.0));
+                let beyond = a + u * s + out * PASSAGE_M;
+                if m.is_blocked_scan(beyond) || obs.near_fence(beyond, 0.3) { continue; }
                 let clash_new = |p: Vec2, pad: f32| added.iter().any(|y| point_in_polygon(p, &y.outline) || sim::map::dist_to_boundary(&y.outline, p) < pad);
                 if flower_box {
-                    let (hl, hw) = (0.7, 0.28);
-                    let cb = Vec2::new(a.x + u.x * s + out.x * 0.55, a.y + u.y * s + out.y * 0.55);
-                    let corner = |sa: f32, so: f32| Vec2::new(cb.x + u.x * sa + out.x * so, cb.y + u.y * sa + out.y * so);
-                    let outline = vec![corner(-hl, -hw), corner(hl, -hw), corner(hl, hw), corner(-hl, hw)];
+                    let cb = a + u * s + out * 0.55;
+                    let outline = [(-0.7, -0.28), (0.7, -0.28), (0.7, 0.28), (-0.7, 0.28)].map(|(sa, so)| cb + u * sa + out * so).to_vec();
                     if outline.iter().all(|p| obs.fits(*p, 0.05, bi) && !clash_new(*p, 0.1)) && obs.fits(cb, 0.2, bi) {
                         added.push(YardObject { colour: None, surface: None, kind: YardKind::RaisedBed, outline, height_m: 0.3, source: Source::Generated });
                     }
-                    continue;
+                } else if obs.fits(c, r, bi) && !clash_new(c, r + 0.05) {
+                    added.push(YardObject { colour: None, surface: None, kind: YardKind::Shrub, outline: octagon(c, r), height_m: 0.55 + 0.5 * rng.unit_f32(), source: Source::Generated });
                 }
-                if !obs.fits(c, r, bi) || clash_new(c, r + 0.05) {
-                    continue;
-                }
-                let h = 0.55 + 0.5 * rng.unit_f32();
-                added.push(YardObject { colour: None, surface: None, kind: YardKind::Shrub, outline: octagon(c, r), height_m: h, source: Source::Generated });
             }
         }
     }

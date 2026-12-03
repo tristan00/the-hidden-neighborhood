@@ -1,21 +1,13 @@
 
 use super::{check, Check};
+use area::geom::{line_length, longest_edge_dir, nearest_on_segment};
 use crate::gamify::{self, census, homes};
 use crate::gamify::drivable::{opening_at, Fences, Ground, BUILDING, DRIVE, ROAD};
 use sim::map::{dist_seg, dist_to_way, point_in_polygon, AreaKind, BuildingKind, MapData, OpeningKind, PassageKind, PropKind, Vec2, YardKind};
 use sim::humans::{ActKind, TownPlan};
 
-fn area(poly: &[Vec2]) -> f32 {
-    sim::map::signed_area(poly).abs()
-}
-
 pub fn lived_in(m: &MapData) -> Vec<usize> {
-    (0..m.buildings.len())
-        .filter(|&i| {
-            let b = &m.buildings[i];
-            (matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) && area(&b.footprint) >= 30.0) || b.kind == BuildingKind::Apartments
-        })
-        .collect()
+    (0..m.buildings.len()).filter(|&i| homes::is_home(&m.buildings[i])).collect()
 }
 
 pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
@@ -42,15 +34,11 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
     let m = &mm;
 
     {
-        let named_road_near = |p: sim::map::Vec2, r: f32| m.roads.iter().filter(|w| w.name.is_some() && !w.service).any(|w| sim::map::dist_to_way(p, w) <= r);
-        let signs: Vec<sim::map::Vec2> = m.props.iter().filter(|p| p.kind == sim::map::PropKind::StreetSign).map(|p| p.pos).collect();
+        let named_road_near = |p: Vec2, r: f32| m.roads.iter().filter(|w| w.name.is_some() && !w.service).any(|w| dist_to_way(p, w) <= r);
+        let signs: Vec<Vec2> = m.props.iter().filter(|p| p.kind == PropKind::StreetSign).map(|p| p.pos).collect();
         let at_named = signs.iter().filter(|p| named_road_near(**p, 15.0)).count();
-        let with_words = signs.iter().filter(|p| named_road_near(**p, 15.0) && m.sign_names.iter().any(|(q, ..)| (q.x - p.x).hypot(q.y - p.y) < 0.05)).count();
-        let true_words = m
-            .sign_names
-            .iter()
-            .filter(|(q, n, _)| m.roads.iter().any(|w| w.name.as_ref() == Some(n) && sim::map::dist_to_way(*q, w) <= 25.0))
-            .count();
+        let with_words = signs.iter().filter(|p| named_road_near(**p, 15.0) && m.sign_names.iter().any(|(q, ..)| q.dist(**p) < 0.05)).count();
+        let true_words = m.sign_names.iter().filter(|(q, n, _)| m.roads.iter().any(|w| w.name.as_ref() == Some(n) && dist_to_way(*q, w) <= 25.0)).count();
         let named_streets = a.streets.iter().filter(|s| s.name.is_some()).count();
         check(
             out,
@@ -63,12 +51,10 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
 
     {
         use area::FixtureKind as K;
-        use sim::map::PropKind as P;
-        let d2 = |a: sim::map::Vec2, b: sim::map::Vec2| (a.x - b.x).hypot(a.y - b.y);
-        let on_road = |p: sim::map::Vec2| m.roads.iter().filter(|w| !w.service).any(|w| sim::map::dist_to_way(p, w) <= w.width * 0.5 + 3.0);
-        let at = |f: &area::Fixture| sim::map::Vec2::new(f.position.x, f.position.y);
-        let mapped = |k: K| a.fixtures.iter().filter(move |f| f.kind == k).map(at).filter(|p| on_road(*p));
-        let placed_near = |k: P, p: sim::map::Vec2, r: f32| m.props.iter().any(|q| q.kind == k && d2(q.pos, p) <= r);
+        use PropKind as P;
+        let on_road = |p: Vec2| m.roads.iter().filter(|w| !w.service).any(|w| dist_to_way(p, w) <= w.width * 0.5 + 3.0);
+        let mapped = |k: K| a.fixtures.iter().filter(move |f| f.kind == k).map(|f| f.position).filter(|p| on_road(*p));
+        let placed_near = |k: P, p: Vec2, r: f32| m.props.iter().any(|q| q.kind == k && q.pos.dist(p) <= r);
         let (mut want, mut got) = (0, 0);
         for (k, pk, r) in [(K::StopSign, P::StopSign, 15.0), (K::GiveWay, P::GiveWaySign, 15.0), (K::TrafficSignals, P::TrafficLight, 25.0)] {
             for p in mapped(k) {
@@ -76,21 +62,14 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
                 got += placed_near(pk, p, r) as usize;
             }
         }
-        let crossings: Vec<sim::map::Vec2> = mapped(K::Crossing).filter(|p| m.roads.iter().filter(|w| !w.service).any(|w| sim::map::dist_to_way(*p, w) <= w.width * 0.5 + 0.5)).collect();
-        let painted = crossings.iter().filter(|p| m.crossings.iter().any(|c| c.marks.is_some() && d2(c.at, **p) <= (c.width * 0.5 + 1.0).max(3.5))).count();
-        let signs: Vec<_> = m.prop_facing.iter().filter(|(p, _)| m.props.iter().any(|q| matches!(q.kind, P::StopSign | P::GiveWaySign | P::SpeedLimitSign | P::SpeedZoneSign | P::TrafficLight) && d2(q.pos, *p) < 0.05)).collect();
-        let along_road = signs
-            .iter()
-            .filter(|(p, f)| {
-                m.roads.iter().filter(|w| !w.service).any(|w| {
-                    w.points.windows(2).any(|s| {
-                        let (dx, dy) = (s[1].x - s[0].x, s[1].y - s[0].y);
-                        let l = dx.hypot(dy).max(1e-3);
-                        sim::map::dist_seg(*p, s[0], s[1]) <= w.width * 0.5 + 8.0 && ((dx * f.x + dy * f.y) / l).abs() >= 0.7
-                    })
-                })
+        let crossings: Vec<Vec2> = mapped(K::Crossing).filter(|p| m.roads.iter().filter(|w| !w.service).any(|w| dist_to_way(*p, w) <= w.width * 0.5 + 0.5)).collect();
+        let painted = crossings.iter().filter(|p| m.crossings.iter().any(|c| c.marks.is_some() && c.at.dist(**p) <= (c.width * 0.5 + 1.0).max(3.5))).count();
+        let signs: Vec<_> = m.prop_facing.iter().filter(|(p, _)| m.props.iter().any(|q| matches!(q.kind, P::StopSign | P::GiveWaySign | P::SpeedLimitSign | P::SpeedZoneSign | P::TrafficLight) && q.pos.dist(*p) < 0.05)).collect();
+        let along_road = signs.iter().filter(|(p, f)| {
+            m.roads.iter().filter(|w| !w.service).any(|w| {
+                w.points.windows(2).any(|s| dist_seg(*p, s[0], s[1]) <= w.width * 0.5 + 8.0 && (s[1] - s[0]).norm().dot(*f).abs() >= 0.7)
             })
-            .count();
+        }).count();
         check(
             out,
             "mapped stop and give-way signs and signals placed / marked crossings painted / signs facing along a road",
@@ -176,7 +155,7 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
     let mut bad_cars: Vec<u32> = Vec::new();
     let mut bad_eg: Vec<String> = Vec::new();
     for (car, line) in &routes {
-        total += line.windows(2).map(|w| homes::dist(w[0], w[1])).sum::<f32>();
+        total += line_length(line);
         let (l, i, c, at) = gamify::drivable::measure_at(m, &ground, &fences, line);
         if let (Some(q), true) = (at, bad_eg.len() < 3) {
             bad_eg.push(format!("car {car} ({}) at ({:.0},{:.0})", p.cars[*car as usize].parking.name(), q.x, q.y));
@@ -204,7 +183,7 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
         parked_off == 0,
         true,
     );
-    let far = p.cars.iter().filter(|c| p.properties.get(c.property as usize).is_none_or(|pr| homes::dist(pr.front_door, c.parking.pos()) > 30.0)).count();
+    let far = p.cars.iter().filter(|c| p.properties.get(c.property as usize).is_none_or(|pr| pr.front_door.dist(c.parking.pos()) > 30.0)).count();
     check(out, "cars kept more than 30 m from their own front door", format!("{far} of {}", p.cars.len()), far == 0, false);
 
     let (mut n_gar, mut door_ok, mut joined) = (0usize, 0usize, 0usize);
@@ -212,14 +191,13 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
     for (bi, b) in m.buildings.iter().enumerate() {
         let it = m.interiors.iter().find(|i| i.building == bi as u32);
         let doors: Vec<&sim::map::Passage> = it.map_or(Vec::new(), |i| i.passages.iter().filter(|q| q.kind == PassageKind::GarageDoorGap).collect());
-        if (b.kind != BuildingKind::Garage && doors.is_empty()) || area(&b.footprint) < crate::lots::MIN_GARAGE_M2 {
+        if (b.kind != BuildingKind::Garage && doors.is_empty()) || homes::area(&b.footprint) < crate::lots::MIN_GARAGE_M2 {
             continue;
         }
         n_gar += 1;
         let Some(d) = doors.first() else { continue };
         let (outp, inn) = if !point_in_polygon(d.a, &b.footprint) { (d.a, d.b) } else { (d.b, d.a) };
-        let o = homes::norm(Vec2::new(outp.x - inn.x, outp.y - inn.y));
-        let front = Vec2::new(outp.x + o.x * 1.2, outp.y + o.y * 1.2);
+        let front = outp + homes::norm(outp - inn) * 1.2;
         if ground.at(front) & DRIVE == 0 || ground.at(front) & BUILDING != 0 {
             if lost.len() < 3 {
                 lost.push(format!("door at ({:.0},{:.0}) onto lawn", front.x, front.y));
@@ -228,30 +206,12 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
         }
         door_ok += 1;
         let Some(start) = ground.cell(front) else { continue };
-        let mut seen = std::collections::HashSet::new();
-        let mut stack = vec![start];
-        seen.insert(start);
-        let mut ok = false;
-        while let Some(i) = stack.pop() {
-            if ground.bits[i] & ROAD != 0 {
-                ok = true;
-                break;
-            }
-            if seen.len() > 40_000 {
-                break;
-            }
-            let (x, y) = ((i as i32) % ground.w, (i as i32) / ground.w);
-            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                let (nx, ny) = (x + dx, y + dy);
-                if nx < 0 || ny < 0 || nx >= ground.w || ny >= ground.h {
-                    continue;
-                }
-                let j = (ny * ground.w + nx) as usize;
-                if ground.bits[j] & DRIVE != 0 && ground.bits[j] & BUILDING == 0 && seen.insert(j) {
-                    stack.push(j);
-                }
-            }
-        }
+        let (gw, gh) = (ground.w as usize, ground.h as usize);
+        let fill = area::geom::flood_fill(gw, gh, |x, y| {
+            let b = ground.bits[y * gw + x];
+            b & DRIVE != 0 && b & BUILDING == 0
+        }, (start % gw, start / gw));
+        let ok = fill.iter().enumerate().any(|(i, &hit)| hit && ground.bits[i] & ROAD != 0);
         joined += ok as usize;
         if !ok && lost.len() < 3 {
             lost.push(format!("drive at ({:.0},{:.0}) reaches no road", front.x, front.y));
@@ -266,20 +226,45 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
     );
 
     let hs = homes::homes(m, &p.grid, crate::surveyed_lots(a));
+    let flat_grid = {
+        let mut bare = m.clone();
+        bare.replace_fences(Vec::new());
+        bare.clear_walls();
+        bare.terrain = None;
+        bare.retain_props(|_, _| false);
+        bare.retain_yard_objects(|_, _| false);
+        crate::gamify::grids::base_grid(&bare)
+    };
+    let boxed_in = |bi: usize| {
+        let fp = &m.buildings[bi].footprint;
+        let s = if sim::map::signed_area(fp) > 0.0 { 1.0 } else { -1.0 };
+        !(0..fp.len()).any(|i| {
+            let (p0, q0) = (fp[i], fp[(i + 1) % fp.len()]);
+            let on = -((q0 - p0) / p0.dist(q0).max(1e-3)).perp() * s;
+            [0.25, 0.5, 0.75].iter().any(|&t| homes::leads_out(&flat_grid, p0.lerp(q0, t) + on * 0.65))
+        })
+    };
     let mut no_path: Vec<String> = Vec::new();
-    let mut path_ok = 0;
+    let (mut path_ok, mut open_homes, mut boxed) = (0, 0, 0);
     for h in &hs {
-        let ok = homes::leads_out(&p.grid, h.prop.front_door);
-        path_ok += ok as usize;
-        if !ok && no_path.len() < 3 {
-            no_path.push(format!("({:.0},{:.0})", h.prop.front_door.x, h.prop.front_door.y));
+        if homes::leads_out(&p.grid, h.prop.front_door) {
+            path_ok += 1;
+            open_homes += 1;
+        } else if boxed_in(h.prop.home as usize) {
+            boxed += 1;
+        } else {
+            open_homes += 1;
+            if no_path.len() < 3 {
+                no_path.push(format!("({:.0},{:.0})", h.prop.front_door.x, h.prop.front_door.y));
+            }
         }
     }
+    let box_note = if boxed > 0 { format!("; {boxed} boxed in by buildings") } else { String::new() };
     check(
         out,
         "homes with a walkable path from the front door to the street",
-        format!("{}{}", super::pct(path_ok, hs.len()), if no_path.is_empty() { String::new() } else { format!("; e.g. {}", no_path.join(" ")) }),
-        path_ok * 50 >= hs.len() * 49,
+        format!("{}{box_note}{}", super::pct(path_ok, open_homes), if no_path.is_empty() { String::new() } else { format!("; e.g. {}", no_path.join(" ")) }),
+        path_ok * 50 >= open_homes * 49,
         true,
     );
 
@@ -299,52 +284,32 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
     let gates = m.openings.iter().filter(|o| o.kind != OpeningKind::Gap && o.kind != OpeningKind::Hole).count();
     check(out, "fence stubs (under 1.5 m, a free end) / missing panels (Gap, not hedge) / gates", format!("{frags} of {} / {full_gaps} / {gates}", m.fences.len()), full_gaps == 0, true);
     let dense_or_survey = a.known.elevation.is_some();
-    let drives: Vec<(&Vec<Vec2>, Vec2)> = m
-        .yard_objects
-        .iter()
-        .filter(|y| y.kind == YardKind::Driveway)
-        .map(|y| {
-            let n = y.outline.len();
-            let ax = (0..n).map(|i| (y.outline[i], y.outline[(i + 1) % n])).max_by(|p, q| homes::dist(p.0, p.1).total_cmp(&homes::dist(q.0, q.1))).map_or(Vec2::new(1.0, 0.0), |(p, q)| homes::norm(Vec2::new(q.x - p.x, q.y - p.y)));
-            (&y.outline, ax)
-        })
-        .collect();
+    let drives: Vec<(&Vec<Vec2>, Vec2)> = m.yard_objects.iter().filter(|y| y.kind == YardKind::Driveway).map(|y| (&y.outline, longest_edge_dir(&y.outline))).collect();
     let sites = crate::plots::sites(m);
     let (mut fenced_lots, mut gappy) = (0usize, 0usize);
     let mut gap_eg: Vec<String> = Vec::new();
     for (li, lot) in m.lots.iter().enumerate() {
-        if !lot.residential {
-            continue;
-        }
+        if !lot.residential { continue; }
         let has_house = m.buildings.iter().any(|b| matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) && point_in_polygon(homes::centroid(&b.footprint), &lot.outline));
-        if !has_house {
-            continue;
-        }
+        if !has_house { continue; }
         let sides = a.properties.get(li).map(|pp| &pp.lot.sides);
         let o = &lot.outline;
         let mut marks: Vec<u8> = Vec::new();
         let mut at: Vec<Vec2> = Vec::new();
         for i in 0..o.len() {
             let (p0, p1) = (o[i], o[(i + 1) % o.len()]);
-            let len = homes::dist(p0, p1);
-            let dir = homes::norm(Vec2::new(p1.x - p0.x, p1.y - p0.y));
-            let k = (len / 0.5).ceil().max(1.0) as usize;
+            let dir = homes::norm(p1 - p0);
+            let k = (p0.dist(p1) / 0.5).ceil().max(1.0) as usize;
             for j in 0..k {
-                let t = (j as f32 + 0.5) / k as f32;
-                let q = Vec2::new(p0.x + (p1.x - p0.x) * t, p0.y + (p1.y - p0.y) * t);
+                let q = p0.lerp(p1, (j as f32 + 0.5) / k as f32);
                 at.push(q);
-                let mut fenced = false;
-                for &(fi, f0, f1, s0) in fences.near(q) {
-                    let reach = if m.fences[fi as usize].material == sim::map::FenceMaterial::Hedge { 0.6 } else { 0.35 };
-                    if dist_seg(q, f0, f1) <= reach {
-                        let fl = (f1.x - f0.x).hypot(f1.y - f0.y).max(1e-6);
-                        let s = s0 + (((q.x - f0.x) * (f1.x - f0.x) + (q.y - f0.y) * (f1.y - f0.y)) / fl).clamp(0.0, fl);
-                        if opening_at(m, fi, s, 0.5) != Some(OpeningKind::Gap) || m.fences[fi as usize].material == sim::map::FenceMaterial::Hedge {
-                            fenced = true;
-                            break;
-                        }
+                let fenced = fences.near(q).iter().any(|&(fi, f0, f1, s0)| {
+                    let reach = if m.fences[fi as usize].material == sim::map::FenceMaterial::Hedge { 0.6 } else if m.fences[fi as usize].source != sim::map::Source::Generated { 1.35 } else { 0.35 };
+                    dist_seg(q, f0, f1) <= reach && {
+                        let s = s0 + nearest_on_segment(q, f0, f1).dist(f0);
+                        opening_at(m, fi, s, 0.5) != Some(OpeningKind::Gap) || m.fences[fi as usize].material == sim::map::FenceMaterial::Hedge
                     }
-                }
+                });
                 if fenced {
                     marks.push(b'F');
                     continue;
@@ -354,14 +319,13 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
                     let (lo, hi) = sim::map::bbox(&b.footprint);
                     q.x >= lo.x - 0.9 && q.y >= lo.y - 0.9 && q.x <= hi.x + 0.9 && q.y <= hi.y + 0.9 && (point_in_polygon(q, &b.footprint) || sim::map::dist_to_boundary(&b.footprint, q) < 0.9)
                 });
-                let crossing_drive = drives.iter().any(|(d, ax)| {
-                    (point_in_polygon(q, d) || sim::map::dist_to_boundary(d, q) < 0.3) && (dir.x * ax.x + dir.y * ax.y).abs() < 0.8
-                });
+                let crossing_drive = drives.iter().any(|(d, ax)| (point_in_polygon(q, d) || sim::map::dist_to_boundary(d, q) < 0.3) && dir.dot(*ax).abs() < 0.8);
                 let water = m.areas.iter().any(|w| w.kind == AreaKind::Water && point_in_polygon(q, &w.polygon));
-                let on_side = |s: &area::Side| s.line.windows(2).any(|w| dist_seg(q, Vec2::new(w[0].x, w[0].y), Vec2::new(w[1].x, w[1].y)) < 0.3);
+                let on_side = |s: &area::Side| s.line.windows(2).any(|w| dist_seg(q, w[0], w[1]) < 0.3);
                 let measured_open = sides.is_some_and(|ss| ss.iter().any(|s| on_side(s) && ((dense_or_survey && s.barrier.is_none()) || s.canopy.is_some_and(|c| c > 0.65))));
+                let at_edge = q.x < 0.5 || q.y < 0.5 || q.x > m.width - 0.5 || q.y > m.height - 0.5;
                 let ahead = sites.iter().any(|s| s.lot == li && s.frame.uv(q).1 > s.back);
-                marks.push(if ahead || by_road || by_wall || crossing_drive || water || measured_open { b'X' } else { b'O' });
+                marks.push(if at_edge || ahead || by_road || by_wall || crossing_drive || water || measured_open { b'X' } else { b'O' });
             }
         }
         let nf = marks.iter().filter(|&&c| c == b'F').count();
@@ -436,7 +400,7 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
             acts_n += 1;
             let mine = point_in_polygon(pos, &pr.outline);
             acts_own += mine as usize;
-            let d = marks.iter().map(|q| homes::dist(*q, pos)).fold(f32::MAX, f32::min);
+            let d = marks.iter().map(|q| q.dist(pos)).fold(f32::MAX, f32::min);
             if d < f32::MAX {
                 far = far.max(d);
             }
@@ -457,7 +421,7 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
     let mut roomy: Vec<bool> = Vec::new();
     let mut prior = 0.0f32;
     for h in hs.iter().filter(|h| m.buildings[h.prop.home as usize].kind != BuildingKind::Apartments && h.prop.lot.is_some()) {
-        let behind = |q: Vec2| point_in_polygon(q, &h.prop.outline) && (q.x - h.centre.x) * h.front_dir.x + (q.y - h.centre.y) * h.front_dir.y < 0.0 && !point_in_polygon(q, &m.buildings[h.prop.home as usize].footprint);
+        let behind = |q: Vec2| point_in_polygon(q, &h.prop.outline) && (q - h.centre).dot(h.front_dir) < 0.0 && !point_in_polygon(q, &m.buildings[h.prop.home as usize].footprint);
         let mut n = 0;
         n += m
             .yard_objects

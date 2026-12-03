@@ -1,5 +1,6 @@
 
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{LazyLock, OnceLock};
 
 use ab_glyph::{point, Font, FontVec, PxScale, ScaleFont};
 use bevy::asset::RenderAssetUsages;
@@ -7,6 +8,23 @@ use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerD
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct ShopNames {
+    restaurant: Vec<String>,
+    shop: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct SignData {
+    store: HashMap<String, Vec<[[u8; 3]; 3]>>,
+    shop_names: HashMap<String, ShopNames>,
+}
+
+static SIGN_DATA: LazyLock<SignData> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../assets/data/palettes.json")).expect("palettes.json")
+});
 
 #[derive(Clone, Debug)]
 pub struct SignFace {
@@ -66,18 +84,29 @@ pub fn ink_for(bg: [u8; 3]) -> [u8; 3] {
     }
 }
 
-pub fn traditional(key: &str) -> ([u8; 3], [u8; 3]) {
-    const PAINTS: [([u8; 3], [u8; 3]); 7] = [
-        ([30, 52, 40], [226, 200, 130]),
-        ([26, 32, 54], [244, 240, 228]),
-        ([22, 22, 24], [222, 190, 110]),
-        ([98, 28, 32], [240, 228, 200]),
-        ([234, 228, 212], [36, 36, 38]),
-        ([62, 76, 92], [244, 240, 228]),
-        ([118, 92, 56], [246, 238, 216]),
-    ];
-    let h = key.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
-    PAINTS[h as usize % PAINTS.len()]
+pub fn store_palette(cat: sim::map::StoreCategory, key: &str, country: &str) -> ([u8; 3], [u8; 3], [u8; 3]) {
+    use sim::map::StoreCategory as C;
+    let h = key.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619)) as usize;
+    let group = match cat {
+        C::Bakery | C::Cafe | C::IceCream => "bakery",
+        C::Pharmacy => "pharmacy",
+        C::Bar | C::Restaurant | C::Alcohol => "bar",
+        C::Hardware | C::Electronics | C::Sports | C::Fuel => "hardware",
+        C::Supermarket | C::Convenience | C::Department => "supermarket",
+        C::Clothing | C::Books | C::Furniture | C::PetStore => "clothing",
+        C::Bank => "bank",
+        _ => match country { "FR" => "fr", "GB" | "IE" => "gb", _ => "default" },
+    };
+    let list = &SIGN_DATA.store[group];
+    let [bg, fg, accent] = list[h % list.len()];
+    (bg, fg, accent)
+}
+
+pub fn local_shop_name(country: &str, restaurant: bool, seed: u32) -> &'static str {
+    let key = match country { "FR" => "fr", "DE" | "AT" | "CH" => "de", "NL" | "BE" => "nl", "GB" | "IE" => "gb", _ => "default" };
+    let names = &SIGN_DATA.shop_names[key];
+    let list = if restaurant { &names.restaurant } else { &names.shop };
+    &list[seed as usize % list.len()]
 }
 
 fn blend(px: &mut [u8], c: [u8; 3], a: f32) {

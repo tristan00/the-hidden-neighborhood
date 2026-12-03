@@ -19,13 +19,11 @@ fn at(v: Vec<Vec2>) -> Vec<(Vec2, String)> {
     v.into_iter().map(|p| (p, String::new())).collect()
 }
 
-pub fn ground(a: &area::Area, map: &MapData, out: &mut Vec<Check>) {
-    let mut m = map.clone();
-    m.build_index();
-    fences(&m, out);
-    ways(&m, out);
-    plots_and_drives(a, &m, out);
-    super::objects::objects(&m, out);
+pub fn ground(a: &area::Area, m: &MapData, out: &mut Vec<Check>) {
+    fences(m, out);
+    ways(m, out);
+    plots_and_drives(a, m, out);
+    super::objects::objects(m, out);
 }
 
 fn fences(m: &MapData, out: &mut Vec<Check>) {
@@ -36,7 +34,7 @@ fn fences(m: &MapData, out: &mut Vec<Check>) {
             || m.yard_objects.iter().any(|y| y.kind == YardKind::Driveway && (point_in_polygon(p, &y.outline) || dist_to_boundary(&y.outline, p) < 1.2))
             || m.roads.iter().chain(&m.alleys).chain(&m.paths).any(|w| dist_to_way(p, w) < w.outer_half() + 1.5)
             || m.areas.iter().any(|a| (a.kind.street() || a.kind == AreaKind::Water) && (a.contains(p) || a.edge_distance(p) < 1.2))
-            || m.lots.iter().any(|l| l.outline.iter().any(|q| (q.x - p.x).hypot(q.y - p.y) < 1.0))
+            || m.lots.iter().any(|l| l.outline.iter().any(|q| q.dist(p) < 1.0))
     };
     let (mut lone, mut free) = (Vec::new(), Vec::new());
     for (i, f) in m.fences.iter().enumerate() {
@@ -46,6 +44,31 @@ fn fences(m: &MapData, out: &mut Vec<Check>) {
     }
     limit(out, "fences standing alone in open ground (short, both ends free)", at(lone), m.fences.len(), 0.005);
     limit(out, "fences that stop at nothing (fence, wall, drive, way or plot corner)", at(free), m.fences.len() * 2, 0.02);
+    let mut blocked_garages = Vec::new();
+    let mut garages = 0;
+    for it in &m.interiors {
+        let Some(b) = m.buildings.get(it.building as usize) else { continue };
+        for d in it.passages.iter().filter(|q| q.kind == sim::map::PassageKind::GarageDoorGap) {
+            garages += 1;
+            let (outp, inn) = if !point_in_polygon(d.a, &b.footprint) { (d.a, d.b) } else { (d.b, d.a) };
+            let front = outp + (outp - inn) * (2.2 / outp.dist(inn).max(1e-3));
+            let cut = m.fences.iter().enumerate().any(|(fi, f)| {
+                let mut s = 0.0;
+                f.points.windows(2).any(|seg| {
+                    let sl = seg[0].dist(seg[1]);
+                    let hit = area::geom::seg_intersect(outp, front, seg[0], seg[1]).map(|(_, u)| u);
+                    let bad = hit.is_some_and(|h| {
+                        let at = s + h * sl;
+                        !m.openings.iter().any(|o| o.fence as usize == fi && o.kind != sim::map::OpeningKind::Hole && o.s0 - 0.3 < at && o.s1 + 0.3 > at)
+                    });
+                    s += sl;
+                    bad
+                })
+            });
+            if cut { blocked_garages.push(outp); }
+        }
+    }
+    limit(out, "fences cutting across a garage door apron", at(blocked_garages), garages, 0.0);
 }
 
 fn ways(m: &MapData, out: &mut Vec<Check>) {
@@ -115,9 +138,9 @@ fn plots_and_drives(a: &area::Area, m: &MapData, out: &mut Vec<Check>) {
     for b in m.buildings.iter().filter(|b| plots::is_home(b)) {
         for i in 0..b.footprint.len() {
             let (p, q) = (b.footprint[i], b.footprint[(i + 1) % b.footprint.len()]);
-            let c = Vec2::new((p.x + q.x) * 0.5, (p.y + q.y) * 0.5);
+            let c = p.lerp(q, 0.5);
             walls += 1;
-            let out = { let l = (q.x - p.x).hypot(q.y - p.y).max(1e-3); let s = sim::map::signed_area(&b.footprint).signum(); Vec2::new(c.x + (q.y - p.y) / l * s * 0.6, c.y - (q.x - p.x) / l * s * 0.6) };
+            let out = c - (q - p).perp() * (sim::map::signed_area(&b.footprint).signum() * 0.6 / p.dist(q).max(1e-3));
             if m.is_blocked(out) { continue }
             let rise = m.terrain_height(out) - b.base_m;
             if rise > BURIED_M { off.push(c); }

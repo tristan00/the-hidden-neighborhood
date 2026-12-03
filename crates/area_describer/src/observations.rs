@@ -2,6 +2,25 @@ use crate::build::{metres, tag};
 use crate::osm::Tags;
 use crate::scene::{Vec2, WalkSides, Way};
 use area::{LeafCycle, LeafType, ParkingKind, Sides, Smoothness, StreetSurface, Tree, TreeGenus};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+#[derive(Deserialize)]
+struct TagMaps {
+    overture_categories: HashMap<String, String>,
+    colours: HashMap<String, [u8; 3]>,
+    tree_genera: HashMap<String, TreeGenus>,
+}
+
+fn tag_maps() -> &'static TagMaps {
+    static M: OnceLock<TagMaps> = OnceLock::new();
+    M.get_or_init(|| serde_json::from_str(include_str!("../models/tag_maps.json")).expect("tag_maps.json is valid JSON"))
+}
+
+pub(crate) fn overture_categories() -> &'static HashMap<String, String> {
+    &tag_maps().overture_categories
+}
 
 pub fn colour(value: &str) -> Option<[u8; 3]> {
     let v = value.trim().to_ascii_lowercase();
@@ -12,71 +31,12 @@ pub fn colour(value: &str) -> Option<[u8; 3]> {
             _ => None,
         };
     }
-    Some(match v.as_str() {
-        "white" => [255, 255, 255], "black" => [0, 0, 0], "grey" | "gray" => [128, 128, 128],
-        "lightgrey" | "lightgray" => [211, 211, 211], "darkgrey" | "darkgray" => [169, 169, 169],
-        "red" => [255, 0, 0], "brown" => [165, 42, 42], "beige" => [245, 245, 220], "yellow" => [255, 255, 0],
-        "green" => [0, 128, 0], "blue" => [0, 0, 255], "pink" => [255, 192, 203], "orange" => [255, 165, 0],
-        "ivory" => [255, 255, 240], "silver" => [192, 192, 192], "maroon" => [128, 0, 0],
-        _ => return None,
-    })
+    tag_maps().colours.get(v.as_str()).copied()
 }
 
 pub fn genus(value: &str) -> Option<TreeGenus> {
-    use TreeGenus::*;
-    Some(match value.split_whitespace().next()?.to_ascii_lowercase().as_str() {
-        "acer" => Acer,
-        "betula" => Betula,
-        "platanus" => Platanus,
-        "quercus" => Quercus,
-        "populus" => Populus,
-        "salix" => Salix,
-        "pinus" => Pinus,
-        "picea" => Picea,
-        "abies" => Abies,
-        "prunus" => Prunus,
-        "tilia" => Tilia,
-        "fraxinus" => Fraxinus,
-        "ulmus" => Ulmus,
-        "aesculus" => Aesculus,
-        "cupressus" => Cupressus,
-        "liquidambar" => Liquidambar,
-        "magnolia" => Magnolia,
-        "robinia" => Robinia,
-        "fagus" => Fagus,
-        "cedrus" => Cedrus,
-        "thuja" => Thuja,
-        "sequoia" => Sequoia,
-        "carpinus" => Carpinus,
-        "sorbus" => Sorbus,
-        "gleditsia" => Gleditsia,
-        "crataegus" => Crataegus,
-        "malus" => Malus,
-        "pyrus" => Pyrus,
-        "corylus" => Corylus,
-        "ginkgo" => Ginkgo,
-        "celtis" => Celtis,
-        "alnus" => Alnus,
-        "juglans" => Juglans,
-        "ailanthus" => Ailanthus,
-        "ficus" => Ficus,
-        "eucalyptus" => Eucalyptus,
-        "cornus" => Cornus,
-        "cercis" => Cercis,
-        "zelkova" => Zelkova,
-        "koelreuteria" => Koelreuteria,
-        "paulownia" => Paulownia,
-        "catalpa" => Catalpa,
-        "larix" => Larix,
-        "taxus" => Taxus,
-        "ilex" => Ilex,
-        "olea" => Olea,
-        "prosopis" => Prosopis,
-        "parkinsonia" => Parkinsonia,
-        "washingtonia" => Washingtonia,
-        "phoenix" => Phoenix,
-        _ => return None,
-    })
+    let first = value.split_whitespace().next()?.to_ascii_lowercase();
+    tag_maps().tree_genera.get(first.as_str()).copied()
 }
 
 pub fn leaf(g: TreeGenus) -> (LeafType, Option<LeafCycle>) {

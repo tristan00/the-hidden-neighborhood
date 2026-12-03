@@ -67,7 +67,7 @@ impl MaterialExtension for GrassExt {
 pub type GrassMaterial = ExtendedMaterial<StandardMaterial, GrassExt>;
 
 #[derive(Resource)]
-struct Meadow {
+pub(crate) struct Meadow {
     blades: [Handle<Mesh>; 3],
     mat: Handle<GrassMaterial>,
     grown: Vec<bool>,
@@ -82,7 +82,8 @@ pub struct GrassPlugin;
 impl Plugin for GrassPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "grass.wesl");
-        app.add_plugins(MaterialPlugin::<GrassMaterial>::default()).add_systems(Update, (grow, tread).run_if(resource_exists::<Meadow>));
+        app.add_plugins(MaterialPlugin::<GrassMaterial>::default())
+            .add_systems(Update, (grow, tread).run_if(in_state(crate::screen::AppPhase::World)).run_if(resource_exists::<Meadow>));
     }
 }
 

@@ -1,13 +1,10 @@
 
 use std::fmt::Write as _;
 
+use area::geom::line_length;
 use sim::map::{dist_seg, point_in_polygon, signed_area, MapData, Vec2};
 
 use crate::gamify;
-
-fn d2(a: Vec2, b: Vec2) -> f32 {
-    (a.x - b.x).hypot(a.y - b.y)
-}
 
 fn to_poly(p: Vec2, poly: &[Vec2]) -> f32 {
     if point_in_polygon(p, poly) {
@@ -17,16 +14,12 @@ fn to_poly(p: Vec2, poly: &[Vec2]) -> f32 {
     }
 }
 
-fn av(v: &[area::Vec2]) -> Vec<Vec2> {
-    v.iter().map(|q| Vec2::new(q.x, q.y)).collect()
-}
-
 pub fn probe(a: &area::Area, m: &MapData, plan: Option<&sim::humans::plan::TownPlan>, points: &[Vec2], r: f32) -> String {
     let mut s = String::new();
     for &p in points {
         let _ = writeln!(s, "\n=== {:.1}, {:.1} ===", p.x, p.y);
         let _ = writeln!(s, "-- description");
-        let mut near: Vec<(usize, f32)> = a.properties.iter().enumerate().map(|(i, pr)| (i, to_poly(p, &av(&pr.lot.boundary)))).filter(|(_, d)| *d <= r).collect();
+        let mut near: Vec<(usize, f32)> = a.properties.iter().enumerate().map(|(i, pr)| (i, to_poly(p, &pr.lot.boundary))).filter(|(_, d)| *d <= r).collect();
         near.sort_by(|x, y| x.1.total_cmp(&y.1));
         for (i, d) in near.iter().take(4) {
             let pr = &a.properties[*i];
@@ -46,27 +39,23 @@ pub fn probe(a: &area::Area, m: &MapData, plan: Option<&sim::humans::plan::TownP
             );
             if *d == 0.0 {
                 for b in &pr.buildings {
-                    let f = av(&b.footprint);
-                    let _ = writeln!(s, "  building {} {:?}: {:.0} m2, eaves {:?} m, {:?} storeys, {:.1} m off", b.id, b.kind, signed_area(&f).abs(), b.eaves_m, b.storeys, to_poly(p, &f));
+                    let _ = writeln!(s, "  building {} {:?}: {:.0} m2, eaves {:?} m, {:?} storeys, {:.1} m off", b.id, b.kind, signed_area(&b.footprint).abs(), b.eaves_m, b.storeys, to_poly(p, &b.footprint));
                 }
                 for f in &pr.yard.features {
-                    let o = av(&f.outline);
-                    let _ = writeln!(s, "  feature {:?}: {:.0} m2, {:.1} m off", f.kind, signed_area(&o).abs(), to_poly(p, &o));
+                    let _ = writeln!(s, "  feature {:?}: {:.0} m2, {:.1} m off", f.kind, signed_area(&f.outline).abs(), to_poly(p, &f.outline));
                 }
                 for b in &pr.yard.barriers {
-                    let l = av(&b.line);
-                    let len: f32 = l.windows(2).map(|w| d2(w[0], w[1])).sum();
-                    let dd = l.windows(2).map(|w| dist_seg(p, w[0], w[1])).fold(f32::MAX, f32::min);
+                    let len = line_length(&b.line);
+                    let dd = b.line.windows(2).map(|w| dist_seg(p, w[0], w[1])).fold(f32::MAX, f32::min);
                     let _ = writeln!(s, "  barrier {:?} {:.1} m high, {len:.1} m long, {dd:.1} m off", b.kind, b.height_m.unwrap_or(0.0), );
                 }
                 for (k, side) in pr.lot.sides.iter().enumerate() {
-                    let l = av(&side.line);
-                    let len: f32 = l.windows(2).map(|w| d2(w[0], w[1])).sum();
+                    let len = line_length(&side.line);
                     let _ = writeln!(s, "  side {k}: {len:.1} m, barrier {}", side.barrier.as_ref().map_or("none".to_string(), |b| format!("{:?} {:.1} m", b.kind, b.height_m)));
                 }
             }
         }
-        let ground: Vec<String> = a.ground.iter().filter(|g| point_in_polygon(p, &av(&g.outline))).map(|g| format!("{:?}", g.kind)).collect();
+        let ground: Vec<String> = a.ground.iter().filter(|g| point_in_polygon(p, &g.outline)).map(|g| format!("{:?}", g.kind)).collect();
         let _ = writeln!(s, "ground here: {}", if ground.is_empty() { "none".into() } else { ground.join(", ") });
         let _ = writeln!(s, "-- map");
         let areas: Vec<String> = m.areas.iter().filter(|x| point_in_polygon(p, &x.polygon)).map(|x| format!("{:?} {:.0} m2", x.kind, signed_area(&x.polygon).abs())).collect();
@@ -86,14 +75,14 @@ pub fn probe(a: &area::Area, m: &MapData, plan: Option<&sim::humans::plan::TownP
         fs.sort_by(|x, y| x.1.total_cmp(&y.1));
         for (i, d) in fs.iter().take(10) {
             let f = &m.fences[*i];
-            let len: f32 = f.points.windows(2).map(|w| d2(w[0], w[1])).sum();
+            let len = line_length(&f.points);
             let ends = format!("({:.1},{:.1})-({:.1},{:.1})", f.points[0].x, f.points[0].y, f.points[f.points.len() - 1].x, f.points[f.points.len() - 1].y);
             let _ = writeln!(s, "fence #{i}: {d:.1} m off, {:?} {:.1} m high, {len:.1} m long {ends}, from {:?}", f.material, f.height, f.source);
         }
         for y in m.yard_objects.iter().filter(|y| to_poly(p, &y.outline) <= r) {
             let _ = writeln!(s, "yard object {:?}: {:.0} m2, {:.1} m off, from {:?}", y.kind, signed_area(&y.outline).abs(), to_poly(p, &y.outline), y.source);
         }
-        let props: Vec<String> = m.props.iter().filter(|q| d2(q.pos, p) <= r.min(8.0)).map(|q| format!("{:?} {:.1} m", q.kind, d2(q.pos, p))).collect();
+        let props: Vec<String> = m.props.iter().filter(|q| q.pos.dist(p) <= r.min(8.0)).map(|q| format!("{:?} {:.1} m", q.kind, q.pos.dist(p))).collect();
         let _ = writeln!(s, "props within {:.0} m: {}", r.min(8.0), if props.is_empty() { "none".into() } else { props.join("; ") });
         if let Some(plan) = plan {
             let _ = writeln!(s, "-- town plan");

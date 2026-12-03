@@ -1,6 +1,7 @@
 use mechanics::game::{Game, GameSpec, Nav};
 use mechanics::ops::templates;
-use mechanics::profile::{Domain, Profile, INITIATIVE_CRED, INITIATIVE_XP, LEAD_CRED, LEAD_XP};
+use mechanics::profile::{Domain, Profile};
+use mechanics::tuning::tuning;
 use mechanics::Command;
 
 fn spec(seed: u64) -> GameSpec {
@@ -38,13 +39,14 @@ fn operation_templates_are_playable() {
 
 #[test]
 fn standing_unlocks_leadership_in_order() {
+    let p_t = &tuning().profile;
     let mut p = Profile::default();
     assert!(!p.can_lead(Domain::Food));
-    for _ in 0..LEAD_XP as u32 {
-        p.credit(Domain::Food, LEAD_CRED / LEAD_XP);
+    for _ in 0..p_t.lead_xp as u32 {
+        p.credit(Domain::Food, p_t.lead_cred / p_t.lead_xp);
     }
     assert!(p.can_lead(Domain::Food) && !p.can_lead(Domain::Intel) && !p.can_run(Domain::Food));
-    while p.cred < INITIATIVE_CRED || p.xp[Domain::Food as usize] < INITIATIVE_XP {
+    while p.cred < p_t.initiative_cred || p.xp[Domain::Food as usize] < p_t.initiative_xp {
         p.credit(Domain::Food, 3.0);
     }
     assert!(p.can_run(Domain::Food));
@@ -158,4 +160,174 @@ fn wetland_compost_and_yard_features_provide_food_water_and_dens() {
     let car = site_at(&m, Vec2::new(87.0, 4.8), &marten).unwrap();
     assert_eq!(car.key.kind, SiteKind::Yard);
     assert_eq!(car.shelter, Shelter::Vehicle);
+}
+
+#[test]
+fn new_fixtures_canopies_shrubs_bridges_and_adopted_things_work_in_mechanics() {
+    use mechanics::dens::{site_at, SiteKind};
+    use mechanics::survival::{FoodKind, Rules, SurvivalState, WaterKind};
+    use sim::core::rng::Rng;
+    use sim::humans::{Growing, HumansState, Thing, ThingKind};
+    use sim::map::{Area, AreaKind, Building, BuildingKind, FixtureKind, Prop, PropKind, Source, Vec2, Way, YardKind, YardObject};
+    use sim::species::{Shelter, Species};
+
+    let mut m = sim::map::test_map();
+    m.buildings.clear();
+    m.props.clear();
+    m.areas.clear();
+    m.yard_objects.clear();
+    m.roads.clear();
+    let sq = |x: f32, y: f32, s: f32| vec![Vec2::new(x, y), Vec2::new(x + s, y), Vec2::new(x + s, y + s), Vec2::new(x, y + s)];
+    m.buildings.push(Building::new(BuildingKind::Apartments, sq(5.0, 5.0, 10.0), 12.0));
+    m.props.push(Prop { kind: PropKind::Fixture(FixtureKind::WasteBin), pos: Vec2::new(22.0, 10.0) });
+    m.props.push(Prop { kind: PropKind::Fixture(FixtureKind::PicnicTable), pos: Vec2::new(28.0, 10.0) });
+    m.props.push(Prop { kind: PropKind::Fixture(FixtureKind::DrinkingFountain), pos: Vec2::new(34.0, 10.0) });
+    m.props.push(Prop { kind: PropKind::Fixture(FixtureKind::Shelter), pos: Vec2::new(40.0, 10.0) });
+    m.yard_objects.push(YardObject { kind: YardKind::Canopy, outline: sq(48.0, 8.0, 4.0), height_m: 2.8, source: Source::Observed, colour: None, surface: None });
+    m.yard_objects.push(YardObject { kind: YardKind::HotTub, outline: sq(56.0, 8.0, 2.2), height_m: 0.9, source: Source::Observed, colour: None, surface: None });
+    m.areas.push(Area::new(AreaKind::Shrubs, sq(64.0, 8.0, 5.0)));
+    let mut br = Way::new(vec![Vec2::new(75.0, 5.0), Vec2::new(75.0, 20.0)], 4.0);
+    br.bridge = true;
+    m.roads.push(br);
+    m.build_index();
+
+    let mut humans = HumansState::default();
+    humans.plan.things.push(Thing {
+        kind: ThingKind::TrashCan,
+        pos: Vec2::new(88.0, 10.0),
+        facing: Vec2::new(1.0, 0.0),
+        radius_m: 0.32,
+        height_m: 1.05,
+        property: None,
+        seeds: 0,
+        growing: Growing::Nothing,
+        from_prop: None,
+        from_yard: None,
+        look: 0,
+    });
+    let mut rng = Rng::new(11);
+    let tuning = mechanics::tuning::Tuning::bundled();
+    let raccoon = Rules::new(tuning.clone(), Species::Raccoon).unwrap();
+    let fox = Rules::new(tuning.clone(), Species::Fox).unwrap();
+    let mut marten = Rules::new(tuning, Species::Marten).unwrap();
+    marten.shelters.push(Shelter::Bridge);
+    let surv = SurvivalState::with_sources(&m, &humans, &raccoon, &mut rng, 1);
+    assert!(surv.food.iter().filter(|f| f.kind == FoodKind::Bin).count() >= 2);
+    assert!(surv.food.iter().any(|f| f.kind == FoodKind::Takeaway));
+    assert!(surv.food.iter().any(|f| f.kind == FoodKind::Garden));
+    assert!(surv.water.iter().filter(|w| w.kind == WaterKind::Pond).count() >= 2);
+
+    assert_eq!(site_at(&m, Vec2::new(10.0, 4.8), &marten).unwrap().key.kind, SiteKind::Building);
+    assert_eq!(site_at(&m, Vec2::new(40.0, 10.0), &fox).unwrap().key.kind, SiteKind::Prop);
+    let canopy = site_at(&m, Vec2::new(50.0, 7.8), &raccoon).unwrap();
+    assert_eq!(canopy.key.kind, SiteKind::Yard);
+    assert_eq!(canopy.shelter, Shelter::UnderDeck);
+    assert_eq!(site_at(&m, Vec2::new(66.0, 7.8), &fox).unwrap().key.kind, SiteKind::Area);
+    let bridge = site_at(&m, Vec2::new(75.0, 12.0), &marten).unwrap();
+    assert_eq!(bridge.key.kind, SiteKind::Way);
+    assert_eq!(bridge.shelter, Shelter::Bridge);
+}
+
+#[test]
+fn asphalt_road_beside_yard_never_offers_garden_food_or_carry_bedding() {
+    use mechanics::survival::{FoodKind, Rules, SurvivalState};
+    use sim::core::rng::Rng;
+    use sim::humans::HumansState;
+    use sim::map::{Area, AreaKind, Vec2, Way};
+    use sim::species::Species;
+
+    let mut m = sim::map::test_map();
+    m.buildings.clear();
+    m.props.clear();
+    m.areas.clear();
+    m.yard_objects.clear();
+    m.roads.clear();
+    m.roads.push(Way::new(vec![Vec2::new(0.0, 20.0), Vec2::new(100.0, 20.0)], 8.0));
+    m.areas.push(Area::new(
+        AreaKind::Yard,
+        vec![Vec2::new(20.0, 25.0), Vec2::new(40.0, 25.0), Vec2::new(40.0, 45.0), Vec2::new(20.0, 45.0)],
+    ));
+    m.build_index();
+    let humans = HumansState::default();
+    let mut rng = Rng::new(7);
+    let rules = Rules::new(mechanics::tuning::Tuning::bundled(), Species::Raccoon).unwrap();
+    let surv = SurvivalState::with_sources(&m, &humans, &rules, &mut rng, 1);
+    let garden = surv.food.iter().find(|f| f.kind == FoodKind::Garden).unwrap();
+    assert!(garden.reach_distance(&m, Vec2::new(30.0, 20.0)).is_infinite());
+    assert_eq!(garden.reach_distance(&m, Vec2::new(30.0, 35.0)), 0.0);
+}
+
+#[test]
+fn actions_no_double_dip_nearest_shelter_and_audio_events() {
+    use mechanics::actions::{resolve, ActionSlot};
+    use mechanics::dens::{DenState, DensState, SiteKey, SiteKind};
+    use mechanics::survival::{FoodKind, Rules};
+    use mechanics::{EventKind, Play, SimConfig};
+    use sim::humans::{Growing, JobKind, Thing, ThingKind, TownPlan, WalkGrid};
+    use sim::map::{Building, BuildingKind, Vec2};
+    use sim::species::Species;
+
+    let mut m = sim::map::test_map();
+    m.buildings.clear();
+    m.props.clear();
+    m.areas.clear();
+    m.yard_objects.clear();
+    m.roads.clear();
+    let sq = |x: f32, y: f32, s: f32| vec![Vec2::new(x, y), Vec2::new(x + s, y), Vec2::new(x + s, y + s), Vec2::new(x, y + s)];
+    m.buildings.push(Building::new(BuildingKind::House, sq(20.0, 20.0, 10.0), 6.0));
+    m.buildings.push(Building::new(BuildingKind::House, sq(50.0, 20.0, 10.0), 6.0));
+    m.spawn = Vec2::new(10.0, 10.0);
+    m.build_index();
+
+    let mut plan = TownPlan { grid: WalkGrid::open(m.width, m.height), ..Default::default() };
+    plan.things.push(Thing {
+        kind: ThingKind::TrashCan,
+        pos: Vec2::new(10.5, 10.0),
+        facing: Vec2::new(1.0, 0.0),
+        radius_m: 0.32,
+        height_m: 1.0,
+        property: None,
+        seeds: 0,
+        growing: Growing::Nothing,
+        from_prop: None,
+        from_yard: None,
+        look: 0,
+    });
+
+    let mut play = Play::new(SimConfig { seed: 3, species: Species::Raccoon }, m.clone(), plan).unwrap();
+    play.modules.survival.hunger = 0.8;
+
+    assert!(play.modules.survival.preview_use(play.map(), play.rules(), &play.world().modules.humans, Vec2::new(10.0, 10.0)).is_err());
+    let primary = resolve(&play, ActionSlot::Primary).unwrap();
+    assert_eq!(primary.command, Command::Job { thing: 0, kind: JobKind::Lift });
+    let disrupt = resolve(&play, ActionSlot::Disrupt).unwrap();
+    assert_eq!(disrupt.command, Command::Knock { thing: 0 });
+    let vocal = resolve(&play, ActionSlot::Vocal).unwrap();
+    assert_eq!(vocal.command, Command::Chatter);
+
+    play.step(&[Command::Chatter, Command::Job { thing: 0, kind: JobKind::Lift }]).unwrap();
+    assert!(play.journal().iter().any(|e| matches!(e.kind, EventKind::Chattered)));
+    assert!(play.journal().iter().any(|e| matches!(e.kind, EventKind::JobStarted { kind: JobKind::Lift })));
+
+    play.step(&[Command::Knock { thing: 0 }]).unwrap();
+    assert!(play.journal().iter().any(|e| matches!(e.kind, EventKind::Knocked { thing: 0 })));
+    assert!(play.modules.survival.preview_use(play.map(), play.rules(), &play.world().modules.humans, Vec2::new(10.0, 10.0)).is_ok());
+
+    let fi = play.modules.survival.food.iter().position(|f| f.thing == Some(0)).unwrap();
+    play.modules.survival.food[fi].stock = 1;
+    play.step(&[Command::Interact]).unwrap();
+    assert_eq!(play.modules.survival.food[fi].stock, 0);
+    assert_eq!(play.world().modules.humans.things[0].food, 0.0);
+    assert_eq!(play.modules.survival.food[fi].kind, FoodKind::Bin);
+
+    let rules = Rules::new(mechanics::tuning::Tuning::bundled(), Species::Raccoon).unwrap();
+    let mut dens = DensState::default();
+    let p0 = dens.nearest_shelter(&m, Vec2::new(10.0, 25.0), &rules).unwrap();
+    assert!((p0.x - 20.0).abs() < 1e-3 && (p0.y - 25.0).abs() < 1e-3);
+    let mut j = Vec::new();
+    let site = mechanics::dens::Site { key: SiteKey { kind: SiteKind::Building, index: 0 }, shelter: sim::species::Shelter::UnderDeck };
+    dens.claim(&mut j, 0, 1, &m, &play.world().modules.humans, &rules, site, p0).unwrap();
+    dens.dens[0].state = DenState::Cleared;
+    let p1 = dens.nearest_shelter(&m, Vec2::new(10.0, 25.0), &rules).unwrap();
+    assert!((p1.x - 50.0).abs() < 1e-3 && (p1.y - 25.0).abs() < 1e-3);
 }

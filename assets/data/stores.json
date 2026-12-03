@@ -1,0 +1,235 @@
+[
+  {
+    "category": "Supermarket",
+    "name": "supermarket",
+    "serves_food": false,
+    "sells_food": true,
+    "dumpsters": 3,
+    "hours": [420, 1320],
+    "tags": {
+      "shop": ["supermarket", "grocery", "greengrocer", "butcher", "deli", "wholesale", "food", "health_food", "frozen_food", "seafood"]
+    }
+  },
+  {
+    "category": "Convenience",
+    "name": "convenience store",
+    "serves_food": false,
+    "sells_food": true,
+    "dumpsters": 1,
+    "hours": [360, 1380],
+    "tags": {
+      "shop": ["convenience", "kiosk", "newsagent", "variety_store", "general"]
+    }
+  },
+  {
+    "category": "FastFood",
+    "name": "fast food",
+    "serves_food": true,
+    "sells_food": false,
+    "dumpsters": 2,
+    "hours": [360, 1380],
+    "tags": {
+      "amenity": ["fast_food", "food_court"]
+    }
+  },
+  {
+    "category": "Restaurant",
+    "name": "restaurant",
+    "serves_food": true,
+    "sells_food": false,
+    "dumpsters": 2,
+    "hours": [660, 1320],
+    "tags": {
+      "amenity": ["restaurant"]
+    }
+  },
+  {
+    "category": "Cafe",
+    "name": "cafe",
+    "serves_food": true,
+    "sells_food": false,
+    "dumpsters": 1,
+    "hours": [360, 1080],
+    "tags": {
+      "amenity": ["cafe"]
+    }
+  },
+  {
+    "category": "Bakery",
+    "name": "bakery",
+    "serves_food": true,
+    "sells_food": false,
+    "dumpsters": 2,
+    "hours": [360, 1080],
+    "tags": {
+      "shop": ["bakery", "pastry", "confectionery", "chocolate", "doughnut"]
+    }
+  },
+  {
+    "category": "IceCream",
+    "name": "ice cream",
+    "serves_food": true,
+    "sells_food": false,
+    "dumpsters": 1,
+    "hours": [720, 1320],
+    "tags": {
+      "amenity": ["ice_cream"],
+      "shop": ["ice_cream"]
+    }
+  },
+  {
+    "category": "Bar",
+    "name": "bar",
+    "serves_food": true,
+    "sells_food": false,
+    "dumpsters": 1,
+    "hours": [960, 1560],
+    "tags": {
+      "amenity": ["bar", "pub", "biergarten", "nightclub"]
+    }
+  },
+  {
+    "category": "Alcohol",
+    "name": "liquor store",
+    "serves_food": false,
+    "sells_food": true,
+    "dumpsters": 1,
+    "hours": [600, 1260],
+    "tags": {
+      "shop": ["alcohol", "wine", "beverages"]
+    }
+  },
+  {
+    "category": "Pharmacy",
+    "name": "pharmacy",
+    "serves_food": false,
+    "sells_food": false,
+    "dumpsters": 1,
+    "hours": [600, 1260],
+    "tags": {
+      "shop": ["chemist", "pharmacy", "nutrition_supplements", "cosmetics", "medical_supply"],
+      "amenity": ["pharmacy"]
+    }
+  },
+  {
+    "category": "Hardware",
+    "name": "hardware store",
+    "serves_food": false,
+    "sells_food": false,
+    "dumpsters": 1,
+    "hours": [600, 1260],
+    "tags": {
+      "shop": ["hardware", "doityourself", "garden_centre", "trade", "paint", "building_materials", "tool_hire", "car_parts", "tyres"]
+    }
+  },
+  {
+    "category": "PetStore",
+    "name": "pet store",
+    "serves_food": false,
+    "sells_food": false,
+    "dumpsters": 1,
+    "hours": [600, 1260],
+    "tags": {
+      "shop": ["pet", "pet_grooming"],
+      "amenity": ["veterinary"]
+    }
+  },
+  {
+    "category": "Clothing",
+    "name": "clothing store",
+    "serves_food": false,
+    "sells_food": false,
+    "dumpsters": 1,
+    "hours": [600, 1260],
+    "tags": {
+      "shop": ["clothes", "shoes", "fashion", "boutique", "jewelry", "bag", "fabric", "tailor", "bridal"]
+    }
+  },
+  {
+    "category": "Department",
+    "name": "department store",
+    "serves_food": false,
+    "sells_food": false,
+    "dumpsters": 1,
+    "hours": [600, 1260],
+    "tags": {
+      "shop": ["department_store", "mall", "second_hand", "charity", "gift", "houseware", "interior_decoration", "toys", "craft", "party"]
+    }
+  },
+  {
+    "category": "Electronics",
+    "name": "electronics store",
+    "serves_food": false,
+    "sells_food": false,
+    "dumpsters": 1,
+    "hours": [600, 1260],
+    "tags": {
+      "shop": ["electronics", "mobile_phone", "computer", "telecommunication", "hifi", "appliance", "video_games"]
+    }
+  },
+  {
+    "category": "Furniture",
+    "name": "furniture store",
+    "serves_food": false,
+    "sells_food": false,
+    "dumpsters": 1,
+    "hours": [600, 1260],
+    "tags": {
+      "shop": ["furniture", "bed", "kitchen", "carpet", "lighting"]
+    }
+  },
+  {
+    "category": "Books",
+    "name": "bookshop",
+    "serves_food": false,
+    "sells_food": false,
+    "dumpsters": 1,
+    "hours": [600, 1260],
+    "tags": {
+      "shop": ["books", "stationery", "copyshop", "music", "musical_instrument", "art"]
+    }
+  },
+  {
+    "category": "Sports",
+    "name": "sports store",
+    "serves_food": false,
+    "sells_food": false,
+    "dumpsters": 1,
+    "hours": [600, 1260],
+    "tags": {
+      "shop": ["sports", "outdoor", "bicycle", "golf", "fishing"]
+    }
+  },
+  {
+    "category": "Bank",
+    "name": "bank",
+    "serves_food": false,
+    "sells_food": false,
+    "dumpsters": 0,
+    "days": [[540, 1020], [540, 1020], [540, 1020], [540, 1020], [540, 1020], [540, 780], [0, 0]],
+    "tags": {
+      "amenity": ["bank", "bureau_de_change"]
+    }
+  },
+  {
+    "category": "Fuel",
+    "name": "gas station",
+    "serves_food": false,
+    "sells_food": true,
+    "dumpsters": 1,
+    "hours": [360, 1380],
+    "tags": {
+      "amenity": ["fuel"],
+      "shop": ["gas"]
+    }
+  },
+  {
+    "category": "Other",
+    "name": "shop",
+    "serves_food": false,
+    "sells_food": false,
+    "dumpsters": 1,
+    "hours": [600, 1260],
+    "tags": {}
+  }
+]

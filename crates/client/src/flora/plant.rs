@@ -6,6 +6,7 @@ use super::leaves::{Card, LeafGeo};
 use super::sprig::Sprig;
 use super::tree::{Key, TreeLook};
 use super::Stand;
+use crate::geom::unit;
 use crate::paint::candy;
 use crate::tex::canvas::Rng;
 
@@ -13,10 +14,6 @@ pub const HEDGE: f32 = 0.7;
 
 fn lin(r: u8, g: u8, b: u8) -> Vec3 {
     candy(r, g, b).to_linear().to_vec3()
-}
-
-fn unit(h: u32) -> f32 {
-    (h % 1000) as f32 / 1000.0
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

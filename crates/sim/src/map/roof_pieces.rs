@@ -1,4 +1,4 @@
-use super::{nearest_on_boundary, pitched_roof, point_in_polygon, roof_height, signed_area, solids::centroid, Building, BuildingKind, RoofForm, Vec2};
+use super::{centroid, nearest_on_boundary, pitched_roof, point_in_polygon, roof_height, signed_area, Building, BuildingKind, RoofForm, Vec2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PieceKind {

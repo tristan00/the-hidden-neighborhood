@@ -4,24 +4,7 @@ use crate::build::{clip_polygon_pub, Projection};
 use crate::detect::{self, ClassMap};
 use crate::parcels::Parcel;
 use crate::scene::{Area, AreaKind, Building, BuildingKind, Lot, Scene, Prop, PropKind, Source, Vec2, YardKind};
-
-fn centroid(p: &[Vec2]) -> Vec2 {
-    let n = p.len().max(1) as f32;
-    Vec2::new(p.iter().map(|q| q.x).sum::<f32>() / n, p.iter().map(|q| q.y).sum::<f32>() / n)
-}
-
-fn inside(p: Vec2, poly: &[Vec2]) -> bool {
-    let mut c = false;
-    let mut j = poly.len() - 1;
-    for i in 0..poly.len() {
-        let (a, b) = (poly[i], poly[j]);
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            c = !c;
-        }
-        j = i;
-    }
-    c
-}
+use area::geom::{bbox, centroid, clip_half_plane, convex_hull, dist_seg, dist_to_boundary, nearest_on_segment, point_in_polygon, signed_area, simplify_ring};
 
 const REMAINDER_LOTS: usize = 20;
 
@@ -33,16 +16,16 @@ pub fn apply_lots(m: &mut Scene, parcels: &[Parcel], proj: &Projection) {
             continue;
         }
         let outline: Vec<Vec2> = clipped.iter().map(|&(x, y)| Vec2::new(x as f32, y as f32)).collect();
-        let area = crate::scene::signed_area(&outline).abs();
+        let area = signed_area(&outline).abs();
         if area < 20.0 {
             continue;
         }
-        let home = !p.surveyed && m.buildings.iter().any(|b| matches!(b.kind, BuildingKind::House | BuildingKind::Terrace | BuildingKind::Apartments) && inside(centroid(&b.footprint), &outline));
-        let residential = (p.residential || home) && area < 20_000.0 && !m.areas.iter().any(|a| matches!(a.kind, AreaKind::Park | AreaKind::Water | AreaKind::Wood | AreaKind::Field) && inside(centroid(&outline), &a.polygon));
+        let home = !p.surveyed && m.buildings.iter().any(|b| matches!(b.kind, BuildingKind::House | BuildingKind::Terrace | BuildingKind::Apartments) && point_in_polygon(centroid(&b.footprint), &outline));
+        let residential = (p.residential || home) && area < 20_000.0 && !m.areas.iter().any(|a| matches!(a.kind, AreaKind::Park | AreaKind::Water | AreaKind::Wood | AreaKind::Field) && point_in_polygon(centroid(&outline), &a.polygon));
         m.lots.push(Lot { outline, storeys: p.storeys.unwrap_or(0.0), year_built: p.year_built.unwrap_or(0), residential, surveyed: p.surveyed });
     }
     let centres: Vec<Vec2> = m.lots.iter().map(|l| centroid(&l.outline)).collect();
-    m.lots.retain(|l| centres.iter().filter(|c| inside(**c, &l.outline)).count() < REMAINDER_LOTS);
+    m.lots.retain(|l| centres.iter().filter(|c| point_in_polygon(**c, &l.outline)).count() < REMAINDER_LOTS);
     for li in 0..m.lots.len() {
         let lot = &m.lots[li];
         if lot.storeys <= 0.0 {
@@ -50,8 +33,8 @@ pub fn apply_lots(m: &mut Scene, parcels: &[Parcel], proj: &Projection) {
         }
         let main = (0..m.buildings.len())
             .filter(|&bi| !matches!(m.buildings[bi].kind, BuildingKind::Shed | BuildingKind::Garage))
-            .filter(|&bi| inside(centroid(&m.buildings[bi].footprint), &lot.outline))
-            .max_by(|&a, &b| crate::scene::signed_area(&m.buildings[a].footprint).abs().total_cmp(&crate::scene::signed_area(&m.buildings[b].footprint).abs()));
+            .filter(|&bi| point_in_polygon(centroid(&m.buildings[bi].footprint), &lot.outline))
+            .max_by(|&a, &b| signed_area(&m.buildings[a].footprint).abs().total_cmp(&signed_area(&m.buildings[b].footprint).abs()));
         if let Some(bi) = main {
             if m.buildings[bi].observed_storeys.is_none() {
                 m.buildings[bi].observed_storeys = Some(lot.storeys);
@@ -151,7 +134,7 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
             if *share >= 0.3 {
                 let warm = detect::warm_roof(*rgb) && red_cut.is_none_or(|cut| rgb[0] as f32 - rgb[1] as f32 >= cut);
                 let tile = tile_country && (detect::terracotta(*rgb) || warm);
-                let metal = detect::metal_roof(*rgb) && signed_area_abs(&b.footprint) >= 80.0;
+                let metal = detect::metal_roof(*rgb) && signed_area(&b.footprint).abs() >= 80.0;
                 b.roof.colour = Some(*rgb);
                 if tile {
                     b.roof.material = b.roof.material.or(Some(area::RoofMaterial::ClayTile));
@@ -163,27 +146,20 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
     }
     if let Some(f) = fine {
         let fd = crate::detect_fine::detect(f, m);
-        m.photo.fine_shift_m = Some(fd.shift_m);
         let naip = std::mem::take(&mut d.objects);
-        d.objects = crate::detect_fine::merge(naip, fd.objects);
-        for (o, _garage) in fd.outbuildings {
-            let c = centroid(&o);
-            if !d.sheds.iter().any(|s| inside(c, s) || s.iter().any(|q| inside(*q, &o))) {
-                d.sheds.push(o);
-            }
-        }
+        d.objects = crate::detect_fine::merge(naip, fd);
     }
     if yard.is_some() {
         d.objects.retain(|o| !matches!(o.kind, YardKind::Pool | YardKind::Patio | YardKind::Driveway | YardKind::Deck));
     }
-    let by_size = |s: Vec<Vec2>| (if crate::scene::signed_area(&s).abs() >= 18.0 { BuildingKind::Garage } else { BuildingKind::Shed }, s);
+    let by_size = |s: Vec<Vec2>| (if signed_area(&s).abs() >= 18.0 { BuildingKind::Garage } else { BuildingKind::Shed }, s);
     let sheds = yard.map_or_else(|| std::mem::take(&mut d.sheds).into_iter().map(by_size).collect(), |y| y.outbuildings());
     m.photo.date = a.date.clone();
     m.photo.shift_m = d.classes.shift_m;
     eprintln!("area_describer: imagery registration {:.2},{:.2} m", m.photo.shift_m.0, m.photo.shift_m.1);
     let front = if m.lots.iter().any(|l| l.surveyed) { 6.0 } else { 0.0 };
     for o in d.objects.iter_mut() {
-        if o.kind == YardKind::Patio && crate::scene::signed_area(&o.outline).abs() >= 15.0 {
+        if o.kind == YardKind::Patio && signed_area(&o.outline).abs() >= 15.0 {
             let near_road = m.roads.iter().chain(&m.alleys).any(|w| o.outline.iter().any(|p| crate::scene::dist_to_way(*p, w) <= w.width * 0.5 + w.verge_m + w.walk_m + 3.0 + front));
             if near_road {
                 o.kind = YardKind::Driveway;
@@ -201,7 +177,7 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
         if in_field(m, c) {
             continue;
         }
-        if m.yard_objects.iter().any(|y| y.kind == o.kind && (inside(c, &y.outline) || inside(centroid(&y.outline), &o.outline))) {
+        if m.yard_objects.iter().any(|y| y.kind == o.kind && (point_in_polygon(c, &y.outline) || point_in_polygon(centroid(&y.outline), &o.outline))) {
             continue;
         }
         if matches!(o.kind, YardKind::Pool | YardKind::HotTub) {
@@ -214,7 +190,7 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
         if in_field(m, c) {
             continue;
         }
-        let clash = m.buildings.iter().any(|b| inside(c, &b.footprint) || s.iter().any(|q| inside(*q, &b.footprint)) || b.footprint.iter().any(|q| inside(*q, &s)));
+        let clash = m.buildings.iter().any(|b| point_in_polygon(c, &b.footprint) || s.iter().any(|q| point_in_polygon(*q, &b.footprint)) || b.footprint.iter().any(|q| point_in_polygon(*q, &s)));
         if clash {
             continue;
         }
@@ -232,41 +208,17 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
         let mut mask = vec![false; w * h];
         let per = ((cell as f64 / cm.mpp).round() as usize).max(1);
         let mut blocked = vec![false; w * h];
-        let mut stamp = |poly: &[Vec2]| {
-            let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-            for q in poly {
-                x0 = x0.min(q.x);
-                y0 = y0.min(q.y);
-                x1 = x1.max(q.x);
-                y1 = y1.max(q.y);
-            }
-            for j in ((y0 / cell).floor().max(0.0) as usize)..((y1 / cell).ceil().max(0.0) as usize).min(h) {
-                for i in ((x0 / cell).floor().max(0.0) as usize)..((x1 / cell).ceil().max(0.0) as usize).min(w) {
-                    if inside(Vec2::new((i as f32 + 0.5) * cell, (j as f32 + 0.5) * cell), poly) {
-                        blocked[j * w + i] = true;
-                    }
-                }
-            }
-        };
         for b in &m.buildings {
-            stamp(&b.footprint);
+            crate::raster::fill_poly(w, h, cell, m.height, false, &b.footprint, &mut blocked, true);
         }
         if model {
             for o in m.yard_objects.iter().filter(|o| matches!(o.kind, YardKind::Driveway | YardKind::Patio | YardKind::Pool | YardKind::HotTub | YardKind::Deck)) {
-                stamp(&o.outline);
+                crate::raster::fill_poly(w, h, cell, m.height, false, &o.outline, &mut blocked, true);
             }
         }
         for way in m.roads.iter().chain(m.alleys.iter()) {
             let reach = way.width * 0.5 + way.verge_m + way.walk_m + 0.5;
-            let (lo, hi) = way.points.iter().fold((Vec2::new(f32::MAX, f32::MAX), Vec2::new(f32::MIN, f32::MIN)), |(lo, hi), p| (Vec2::new(lo.x.min(p.x), lo.y.min(p.y)), Vec2::new(hi.x.max(p.x), hi.y.max(p.y))));
-            for j in (((lo.y - reach) / cell).floor().max(0.0) as usize)..(((hi.y + reach) / cell).ceil().max(0.0) as usize).min(h) {
-                for i in (((lo.x - reach) / cell).floor().max(0.0) as usize)..(((hi.x + reach) / cell).ceil().max(0.0) as usize).min(w) {
-                    let c = Vec2::new((i as f32 + 0.5) * cell, (j as f32 + 0.5) * cell);
-                    if crate::scene::dist_to_way(c, way) <= reach {
-                        blocked[j * w + i] = true;
-                    }
-                }
-            }
+            crate::raster::fill_way(w, h, cell, m.height, false, &way.points, reach, &mut blocked, true);
         }
         let mut pieces = |want: detect::Px, least: f32, skip: &dyn Fn(Vec2) -> bool| {
             for j in 0..h {
@@ -288,12 +240,12 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
                     mask[j * w + i] = n > 0 && hits as f32 >= if model { 0.5 } else { 0.7 } * n as f32;
                 }
             }
-            let rings = mask_rects(&mask, w, h, cell, Vec2::new(0.0, 0.0), least);
+            let rings = mask_rects(&mask, w, h, cell, Vec2::ZERO, least);
             rings.into_iter().map(|r| r.into_iter().map(|p| Vec2::new(p.x.clamp(0.01, size - 0.01), p.y.clamp(0.01, size - 0.01))).collect::<Vec<Vec2>>()).collect::<Vec<_>>()
         };
         let mut bare = Vec::new();
         if cover.is_some_and(|c| c.complete) {
-            let off_lots = |c: Vec2| m.lots.iter().any(|l| inside(c, &l.outline));
+            let off_lots = |c: Vec2| m.lots.iter().any(|l| point_in_polygon(c, &l.outline));
             for r in pieces(detect::Px::Gravel, 8.0, &|_| false) {
                 let mut g = area::Ground::new(area::GroundKind::Bare, r);
                 g.surface = Some(area::StreetSurface::Gravel);
@@ -302,14 +254,14 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
             bare.extend(pieces(detect::Px::Lawn, 12.0, &off_lots).into_iter().map(|r| area::Ground::new(area::GroundKind::Grass, r)));
         }
         let surveyed = m.lots.iter().any(|l| l.surveyed);
-        let plots: Vec<&[Vec2]> = m.lots.iter().filter(|l| l.residential || !m.roads.iter().flat_map(|w| &w.points).any(|p| inside(*p, &l.outline))).map(|l| l.outline.as_slice()).collect();
-        let street = |c: Vec2| surveyed && m.roads.iter().any(|w| !w.service && crate::scene::dist_to_way(c, w) <= w.width * 0.5 + 8.0) && !plots.iter().any(|l| inside(c, l));
+        let plots: Vec<&[Vec2]> = m.lots.iter().filter(|l| l.residential || !m.roads.iter().flat_map(|w| &w.points).any(|p| point_in_polygon(*p, &l.outline))).map(|l| l.outline.as_slice()).collect();
+        let street = |c: Vec2| surveyed && m.roads.iter().any(|w| !w.service && crate::scene::dist_to_way(c, w) <= w.width * 0.5 + 8.0) && !plots.iter().any(|l| point_in_polygon(c, l));
         let least = if model { 4.0 } else { 400.0 };
         let walks = pieces(detect::Px::Paved, least, &|c| !street(c));
         let paved = pieces(detect::Px::Paved, least, &|c| street(c) || !model && in_home_lot(m, c) || in_field(m, c));
         bare.extend(walks.into_iter().map(|r| area::Ground::new(area::GroundKind::Footway, r)));
         let edging = |r: &Vec<Vec2>| crate::reconcile::mean_width(r) < 1.3 && {
-            let at_wall = r.iter().filter(|p| m.buildings.iter().any(|b| crate::scene::dist_to_boundary(&b.footprint, **p) < 1.6)).count();
+            let at_wall = r.iter().filter(|p| m.buildings.iter().any(|b| dist_to_boundary(&b.footprint, **p) < 1.6)).count();
             at_wall * 5 >= r.len() * 3
         };
         let paved: Vec<Vec<Vec2>> = paved.into_iter().filter(|r| !edging(r)).collect();
@@ -319,11 +271,11 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
     let mut crowns = Vec::new();
     let existing: Vec<Vec2> = m.props.iter().filter(|p| p.kind == PropKind::Tree).map(|p| p.pos).collect();
     for (p, r) in d.trees {
-        if existing.iter().any(|q| (q.x - p.x).hypot(q.y - p.y) < 2.5) {
+        if existing.iter().any(|q| q.dist(p) < 2.5) {
             continue;
         }
-        if m.buildings.iter().any(|b| inside(p, &b.footprint))
-            || m.areas.iter().any(|ar| ar.kind == AreaKind::Water && inside(p, &ar.polygon))
+        if m.buildings.iter().any(|b| point_in_polygon(p, &b.footprint))
+            || m.areas.iter().any(|ar| ar.kind == AreaKind::Water && point_in_polygon(p, &ar.polygon))
             || m.on_road(p)
         {
             continue;
@@ -334,23 +286,12 @@ pub fn apply_aerial(m: &mut Scene, a: &Aerial, fine: Option<&Aerial>, tile_count
     (d.classes, crowns)
 }
 
-const CHECK_EVERY: usize = 5;
-
 fn give_faces(m: &mut Scene, fits: &[Option<crate::lidar::RoofFit>]) {
-    let dump = std::env::var("AREA_DESCRIBER_ROOF_CHECK").ok();
-    let mut rows = String::new();
     let mut given = 0;
     for (b, fit) in m.buildings.iter_mut().zip(fits) {
         let Some(fit) = fit.as_ref().filter(|_| b.roof_faces.is_empty()) else { continue };
         let local: Vec<Vec2> = b.footprint.iter().map(|p| Vec2::new(p.x - fit.centre.x, p.y - fit.centre.y)).collect();
-        let used = |i: usize| dump.is_none() || i % CHECK_EVERY != 0;
-        let pts: Vec<_> = fit.cloud.iter().enumerate().filter(|(i, _)| used(*i)).map(|(_, p)| *p).collect();
-        if dump.is_some() {
-            let held: Vec<String> = fit.cloud.iter().enumerate().filter(|(i, _)| !used(*i)).map(|(_, p)| format!("[{:.2},{:.2},{:.2}]", p.0 + fit.centre.x as f64, p.1 + fit.centre.y as f64, p.2)).collect();
-            rows.push_str(&format!("{{\"points\":[{}]}}
-", held.join(",")));
-        }
-        let Some(mut faces) = crate::roof_faces::build(&pts, &local) else { continue };
+        let Some(mut faces) = crate::roof_faces::build(&fit.cloud, &local) else { continue };
         for v in faces.iter_mut().flat_map(|f| &mut f.vertices) {
             v[0] += fit.centre.x;
             v[1] += fit.centre.y;
@@ -376,9 +317,6 @@ fn give_faces(m: &mut Scene, fits: &[Option<crate::lidar::RoofFit>]) {
         given += 1;
     }
     eprintln!("area_describer: roof faces built for {given} of {} buildings", m.buildings.len());
-    if let Some(path) = dump {
-        let _ = std::fs::write(path, rows);
-    }
 }
 
 pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, g: &crate::lidar::Grids, crowns: &mut Vec<(Vec2, f32, f32)>, classes: Option<&ClassMap>, country: crate::models::Country) {
@@ -388,15 +326,15 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, g: &crate::lidar:
     let photo_newer = cloud.year > 0 && photo_year >= cloud.year + 3;
     let mut drop = vec![false; m.buildings.len()];
     for (bi, b) in m.buildings.iter().enumerate() {
-        let area_m2 = signed_area_abs(&b.footprint);
+        let area_m2 = signed_area(&b.footprint).abs();
         if b.source == Source::Aerial {
             let short = lidar::height_stats(g, &b.footprint).is_some_and(|(_, med, top)| med < 1.6 || top < 2.1);
             let veg = {
-                let cells = g.cells_in(&b.footprint, Vec2::new(0.0, 0.0));
+                let cells = g.cells_in(&b.footprint, Vec2::ZERO);
                 !cells.is_empty() && cells.iter().filter(|&&c| g.veg[c]).count() * 2 > cells.len()
             };
             let c = centroid(&b.footprint);
-            let on_drive = m.on_road(c) || m.yard_objects.iter().any(|y| y.kind == YardKind::Driveway && inside(c, &y.outline));
+            let on_drive = m.on_road(c) || m.yard_objects.iter().any(|y| y.kind == YardKind::Driveway && point_in_polygon(c, &y.outline));
             drop[bi] |= short || veg || on_drive || (photo_newer && area_m2 >= 20.0 && classes.is_some_and(|c| lawn_share(c, &b.footprint) > 0.6));
         } else if area_m2 >= 20.0 && b.source == Source::Parcels && !m.photo.date.is_empty() && b.roof.colour.is_none() {
             drop[bi] |= lidar::height_stats(g, &b.footprint).is_some_and(|h| h.1 < 0.7);
@@ -535,7 +473,7 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, g: &crate::lidar:
             Some(ti) => {
                 let t = &tops[ti];
                 let mapped_tree = m.observed_trees.iter().any(|tree| (tree.position.x - q.x).hypot(tree.position.y - q.y) < 0.1);
-                let position = if mapped_tree || m.on_road(t.pos) || m.buildings.iter().any(|b| inside(t.pos, &b.footprint)) { q } else { t.pos };
+                let position = if mapped_tree || m.on_road(t.pos) || m.buildings.iter().any(|b| point_in_polygon(t.pos, &b.footprint)) { q } else { t.pos };
                 m.props[pi].pos = position;
                 match ci {
                     Some(c) => {
@@ -573,8 +511,8 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, g: &crate::lidar:
         if top_taken[ti] {
             continue;
         }
-        let blocked = m.buildings.iter().any(|b| inside(t.pos, &b.footprint))
-            || m.areas.iter().any(|a| a.kind == AreaKind::Water && inside(t.pos, &a.polygon))
+        let blocked = m.buildings.iter().any(|b| point_in_polygon(t.pos, &b.footprint))
+            || m.areas.iter().any(|a| a.kind == AreaKind::Water && point_in_polygon(t.pos, &a.polygon))
             || m.on_road(t.pos);
         if blocked || t.height_m < 3.0 {
             continue;
@@ -582,45 +520,43 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, g: &crate::lidar:
         m.props.push(Prop { kind: PropKind::Tree, pos: t.pos });
         crowns.push((t.pos, t.crown_radius_m, t.height_m));
     }
-    let fps: Vec<&[Vec2]> = m.buildings.iter().map(|b| b.footprint.as_slice()).collect();
-    let lines = lidar::fences(cloud, g, &fps);
-    let lot_edges: Vec<(Vec2, Vec2)> = m.lots.iter().flat_map(|l| (0..l.outline.len()).map(move |i| (l.outline[i], l.outline[(i + 1) % l.outline.len()]))).collect();
-    for fl in lines {
-        if fl.points.len() < 2 || fl.length() < if g.density < 6.0 { 5.0 } else { 2.0 } {
-            continue;
-        }
-        let (mut a, mut b) = (fl.points[0], fl.points[fl.points.len() - 1]);
-        let on_lot = lot_edges.iter().find(|(p, q)| along_line(a, b, *p, *q)).copied();
-        if let Some((p, q)) = on_lot {
-            a = project(a, p, q);
-            b = project(b, p, q);
-        }
-        if fl.hedge && on_lot.is_none() && !lot_edges.is_empty() {
-            continue;
-        }
-        let inb = |v: Vec2| v.x >= 0.0 && v.y >= 0.0 && v.x <= m.width && v.y <= m.height;
-        if !inb(a) || !inb(b) || (b.x - a.x).hypot(b.y - a.y) < 1.5 {
-            continue;
-        }
-        if cloud.raster {
-            continue;
-        }
-        let mid = Vec2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
-        if in_field(m, mid) || m.areas.iter().any(|ar| ar.kind == AreaKind::Field && crate::scene::dist_to_boundary(&ar.polygon, mid) < 3.0) {
-            continue;
-        }
-        let in_park = m.areas.iter().any(|ar| ar.kind == AreaKind::Park && inside(mid, &ar.polygon)) && !m.lots.iter().any(|l| crate::scene::dist_to_boundary(&l.outline, mid) < 3.0);
-        if in_park || m.fences.iter().any(|f| f.points.windows(2).any(|w| along_line(a, b, w[0], w[1]))) {
-            continue;
-        }
-        if m.buildings.iter().any(|bd| crosses(a, b, &bd.footprint)) {
-            continue;
-        }
-        let h = fl.height_m.clamp(0.6, 2.6);
-        if fl.hedge {
-            m.fences.push(Fence { points: vec![a, b], height: h.max(1.0), material: FenceMaterial::Hedge, source: Source::Lidar, form: None, colour: None, base: None });
-        } else {
-            m.fences.push(Fence { points: vec![a, b], height: h, material: FenceMaterial::Unknown, source: Source::Lidar, form: None, colour: None, base: None });
+    if !cloud.raster {
+        let lines = lidar::fences(cloud, g, &fps);
+        let lot_edges: Vec<(Vec2, Vec2)> = m.lots.iter().flat_map(|l| (0..l.outline.len()).map(move |i| (l.outline[i], l.outline[(i + 1) % l.outline.len()]))).collect();
+        for fl in lines {
+            if fl.points.len() < 2 || fl.length() < if g.density < 6.0 { 5.0 } else { 2.0 } {
+                continue;
+            }
+            let (mut a, mut b) = (fl.points[0], fl.points[fl.points.len() - 1]);
+            let on_lot = lot_edges.iter().find(|(p, q)| along_line(a, b, *p, *q)).copied();
+            if let Some((p, q)) = on_lot {
+                a = nearest_on_segment(a, p, q);
+                b = nearest_on_segment(b, p, q);
+            }
+            if fl.hedge && on_lot.is_none() && !lot_edges.is_empty() {
+                continue;
+            }
+            let inb = |v: Vec2| v.x >= 0.0 && v.y >= 0.0 && v.x <= m.width && v.y <= m.height;
+            if !inb(a) || !inb(b) || a.dist(b) < 1.5 {
+                continue;
+            }
+            let mid = (a + b) * 0.5;
+            if in_field(m, mid) || m.areas.iter().any(|ar| ar.kind == AreaKind::Field && dist_to_boundary(&ar.polygon, mid) < 3.0) {
+                continue;
+            }
+            let in_park = m.areas.iter().any(|ar| ar.kind == AreaKind::Park && point_in_polygon(mid, &ar.polygon)) && !m.lots.iter().any(|l| dist_to_boundary(&l.outline, mid) < 3.0);
+            if in_park || m.fences.iter().any(|f| f.points.windows(2).any(|w| along_line(a, b, w[0], w[1]))) {
+                continue;
+            }
+            if m.buildings.iter().any(|bd| crosses(a, b, &bd.footprint)) {
+                continue;
+            }
+            let h = fl.height_m.clamp(0.6, 2.6);
+            if fl.hedge {
+                m.fences.push(Fence { points: vec![a, b], height: h.max(1.0), material: FenceMaterial::Hedge, source: Source::Lidar, form: None, colour: None, base: None });
+            } else {
+                m.fences.push(Fence { points: vec![a, b], height: h, material: FenceMaterial::Unknown, source: Source::Lidar, form: None, colour: None, base: None });
+            }
         }
     }
     for (pts, h) in lidar::retaining_walls(g, &fps) {
@@ -652,11 +588,11 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, g: &crate::lidar:
 }
 
 fn lawn_share(classes: &ClassMap, fp: &[Vec2]) -> f32 {
-    let (lo, hi) = crate::scene::bbox(fp);
+    let (lo, hi) = bbox(fp);
     let (mut n, mut lawn) = (0, 0);
     for k in 0..400 {
         let p = Vec2::new(lo.x + (hi.x - lo.x) * ((k % 20) as f32 + 0.5) / 20.0, lo.y + (hi.y - lo.y) * ((k / 20) as f32 + 0.5) / 20.0);
-        if inside(p, fp) {
+        if point_in_polygon(p, fp) {
             n += 1;
             lawn += (classes.class_at(p) == Some(detect::Px::Lawn)) as i32;
         }
@@ -679,34 +615,23 @@ fn add_low_woody(m: &mut Scene, g: &crate::lidar::Grids, cloud: &crate::lidar::C
         }
     }
     let blocked = |p: Vec2| {
-        m.buildings.iter().any(|b| inside(p, &b.footprint) || crate::scene::dist_to_boundary(&b.footprint, p) < 2.0 * g.cell)
+        m.buildings.iter().any(|b| point_in_polygon(p, &b.footprint) || dist_to_boundary(&b.footprint, p) < 2.0 * g.cell)
             || m.roads.iter().chain(&m.alleys).chain(&m.paths).any(|w| crate::scene::dist_to_way(p, w) <= w.width * 0.5 + 0.4)
-            || m.areas.iter().any(|a| matches!(a.kind, AreaKind::Paved | AreaKind::Water) && inside(p, &a.polygon))
-            || m.yard_objects.iter().any(|y| matches!(y.kind, YardKind::Driveway | YardKind::Patio | YardKind::Pool | YardKind::HotTub | YardKind::Deck) && inside(p, &y.outline))
+            || m.areas.iter().any(|a| matches!(a.kind, AreaKind::Paved | AreaKind::Water) && point_in_polygon(p, &a.polygon))
+            || m.yard_objects.iter().any(|y| matches!(y.kind, YardKind::Driveway | YardKind::Patio | YardKind::Pool | YardKind::HotTub | YardKind::Deck) && point_in_polygon(p, &y.outline))
     };
-    let mut mask: Vec<_> = (0..g.w * g.h).map(|c| {
+    let mask: Vec<bool> = (0..g.w * g.h).map(|c| {
         let p = g.centre(c);
         let veg_ok = cloud.raster || (veg_n[c] > 0 && veg_n[c] as u32 * 2 >= non_ground[c] as u32);
         p.x >= 0.0 && p.y >= 0.0 && p.x < m.width && p.y < m.height && g.ground_seen[c] && veg_ok
             && (0.45..=2.5).contains(&g.ndsm[c]) && classes.class_at(p) == Some(detect::Px::Canopy)
-            && !crowns.iter().any(|(q, r, _)| (q.x - p.x).hypot(q.y - p.y) <= *r)
+            && !crowns.iter().any(|(q, r, _)| q.dist(p) <= *r)
             && !blocked(p)
     }).collect();
-    for start in 0..mask.len() {
-        if !mask[start] { continue; }
-        let mut cells = vec![start];
-        mask[start] = false;
-        let mut index = 0;
-        while index < cells.len() {
-            let c = cells[index];
-            index += 1;
-            for d in [c.checked_sub(g.w), c.checked_add(g.w).filter(|d| *d < mask.len()), (c % g.w > 0).then(|| c - 1), (c % g.w + 1 < g.w).then_some(c + 1)].into_iter().flatten() {
-                if mask[d] { mask[d] = false; cells.push(d); }
-            }
-        }
+    for cells in crate::raster::components(g.w, g.h, &mask, None, false, 1) {
         if cells.len() as f32 * g.cell * g.cell < if cloud.raster { 4.0 } else { 1.5 } { continue; }
         let Some(outline) = trace_outline(&cells, g.w, g.cell, Vec2::new(g.ox, g.oy)) else { continue };
-        if signed_area_abs(&outline) > cells.len() as f32 * g.cell * g.cell * 1.25 { continue; }
+        if signed_area(&outline).abs() > cells.len() as f32 * g.cell * g.cell * 1.25 { continue; }
         let mut heights: Vec<_> = cells.iter().map(|c| g.ndsm[*c]).collect();
         heights.sort_unstable_by(f32::total_cmp);
         let height_m = heights[heights.len() * 3 / 4];
@@ -753,22 +678,7 @@ fn add_lidar_outbuildings(m: &mut Scene, g: &crate::lidar::Grids, classes: Optio
             }
         }
     }
-    let flat = |c: usize| -> bool {
-        let (i, j) = ((c % w) as i64, (c / w) as i64);
-        let z = g.ndsm[c];
-        let mut level = 0;
-        for dj in -1..=1i64 {
-            for di in -1..=1i64 {
-                let (x, y) = (i + di, j + dj);
-                if (di, dj) == (0, 0) || x < 0 || y < 0 || x as usize >= w || y as usize >= h {
-                    continue;
-                }
-                level += ((g.ndsm[y as usize * w + x as usize] - z).abs() <= 0.3) as usize;
-            }
-        }
-        level >= 5
-    };
-    let roof_flat = |c: usize| -> bool {
+    let is_flat = |c: usize, tol: f32, strict: bool| -> bool {
         let (i, j) = ((c % w) as i64, (c / w) as i64);
         let z = g.ndsm[c];
         let mut level = 0;
@@ -779,38 +689,39 @@ fn add_lidar_outbuildings(m: &mut Scene, g: &crate::lidar::Grids, classes: Optio
                     continue;
                 }
                 let v = g.ndsm[y as usize * w + x as usize];
-                if v < 0.1 {
+                if strict && v < 0.1 {
                     continue;
                 }
-                if (v - z).abs() > 0.25 {
+                if (v - z).abs() <= tol {
+                    level += 1;
+                } else if strict {
                     return false;
                 }
-                level += 1;
             }
         }
         level >= 5
     };
     let surveyed = m.lots.iter().any(|l| l.surveyed);
     let open = |p: Vec2| -> bool {
-        (!surveyed || m.lots.iter().any(|l| inside(p, &l.outline)))
-            && !m.areas.iter().any(|a| a.ground.is_some() && matches!(a.kind, AreaKind::Park) && inside(p, &a.polygon))
+        (!surveyed || m.lots.iter().any(|l| point_in_polygon(p, &l.outline)))
+            && !m.areas.iter().any(|a| a.ground.is_some() && matches!(a.kind, AreaKind::Park) && point_in_polygon(p, &a.polygon))
             && p.x > 0.5
             && p.y > 0.5
             && p.x < m.width - 0.5
             && p.y < m.height - 0.5
             && !m.roads.iter().chain(&m.alleys).any(|wy| crate::scene::dist_to_way(p, wy) < wy.width * 0.5 + wy.verge_m + wy.walk_m + 0.5)
-            && !m.yard_objects.iter().any(|y| matches!(y.kind, YardKind::Driveway | YardKind::Pool) && inside(p, &y.outline))
-            && !m.areas.iter().any(|a| matches!(a.kind, AreaKind::Water | AreaKind::Field) && inside(p, &a.polygon))
+            && !m.yard_objects.iter().any(|y| matches!(y.kind, YardKind::Driveway | YardKind::Pool) && point_in_polygon(p, &y.outline))
+            && !m.areas.iter().any(|a| matches!(a.kind, AreaKind::Water | AreaKind::Field) && point_in_polygon(p, &a.polygon))
     };
-    let mut kind = vec![0u8; n];
+    let mut kind = vec![0u32; n];
     for c in 0..n {
         if by_building[c] {
             continue;
         }
         let z = g.ndsm[c];
-        let k = if (2.0..4.5).contains(&z) && (g.building[c] || (z >= 2.2 && !g.veg[c] && roof_flat(c))) {
+        let k = if (2.0..4.5).contains(&z) && (g.building[c] || (z >= 2.2 && !g.veg[c] && is_flat(c, 0.25, true))) {
             1
-        } else if (0.3..1.2).contains(&z) && !g.building[c] && flat(c) {
+        } else if (0.3..1.2).contains(&z) && !g.building[c] && is_flat(c, 0.3, false) {
             2
         } else {
             0
@@ -819,33 +730,11 @@ fn add_lidar_outbuildings(m: &mut Scene, g: &crate::lidar::Grids, classes: Optio
             kind[c] = k;
         }
     }
-    let mut seen = vec![false; n];
+    let on: Vec<bool> = kind.iter().map(|&k| k != 0).collect();
     let mut sheds = Vec::new();
     let mut decks = Vec::new();
-    for c0 in 0..n {
-        if kind[c0] == 0 || seen[c0] {
-            continue;
-        }
-        let k = kind[c0];
-        let mut comp = vec![c0];
-        seen[c0] = true;
-        let mut q = 0;
-        while q < comp.len() {
-            let c = comp[q];
-            q += 1;
-            let (i, j) = ((c % w) as i64, (c / w) as i64);
-            for (di, dj) in [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)] {
-                let (x, y) = (i + di, j + dj);
-                if x < 0 || y < 0 || x as usize >= w || y as usize >= h {
-                    continue;
-                }
-                let d = y as usize * w + x as usize;
-                if !seen[d] && kind[d] == k {
-                    seen[d] = true;
-                    comp.push(d);
-                }
-            }
-        }
+    for comp in crate::raster::components(w, h, &on, Some(&kind), false, 1) {
+        let k = kind[comp[0]];
         let area = comp.len() as f32 * g.cell * g.cell;
         match k {
             1 if (7.0..=40.0).contains(&area) => sheds.push(comp),
@@ -884,12 +773,12 @@ fn add_lidar_outbuildings(m: &mut Scene, g: &crate::lidar::Grids, classes: Optio
     for comp in sheds {
         let (poly, z) = rect(&comp);
         let c = centroid(&poly);
-        if !poly.iter().all(inb) || m.buildings.iter().any(|b| inside(c, &b.footprint) || b.footprint.iter().any(|q| inside(*q, &poly))) || share_on_buildings(m, &poly) > 0.25
+        if !poly.iter().all(inb) || m.buildings.iter().any(|b| point_in_polygon(c, &b.footprint) || b.footprint.iter().any(|q| point_in_polygon(*q, &poly))) || share_on_buildings(m, &poly) > 0.25
             || m.railways.iter().any(|w| crate::scene::dist_to_way(c, w) <= w.width * 0.5 + 4.0) {
             continue;
         }
-        let area = crate::scene::signed_area(&poly).abs();
-        let (s0, s1) = ((poly[1].x - poly[0].x).hypot(poly[1].y - poly[0].y), (poly[2].x - poly[1].x).hypot(poly[2].y - poly[1].y));
+        let area = signed_area(&poly).abs();
+        let (s0, s1) = (poly[0].dist(poly[1]), poly[1].dist(poly[2]));
         if s0.min(s1) < 1.6 || s0.max(s1) > 4.0 * s0.min(s1) {
             continue;
         }
@@ -899,14 +788,14 @@ fn add_lidar_outbuildings(m: &mut Scene, g: &crate::lidar::Grids, classes: Optio
     for comp in decks {
         let (poly, z) = rect(&comp);
         let c = centroid(&poly);
-        if !poly.iter().all(inb) || m.buildings.iter().any(|b| inside(c, &b.footprint)) {
+        if !poly.iter().all(inb) || m.buildings.iter().any(|b| point_in_polygon(c, &b.footprint)) {
             continue;
         }
         if let Some(pool) = above_ground_pool(&comp, &poly, z, g, classes) {
-            if m.yard_objects.iter().any(|y| y.kind == YardKind::Pool && inside(c, &y.outline)) {
+            if m.yard_objects.iter().any(|y| y.kind == YardKind::Pool && point_in_polygon(c, &y.outline)) {
                 continue;
             }
-            m.yard_objects.retain(|y| !(y.source == crate::scene::Source::Aerial && inside(c, &y.outline)));
+            m.yard_objects.retain(|y| !(y.source == crate::scene::Source::Aerial && point_in_polygon(c, &y.outline)));
             m.areas.push(Area::new(AreaKind::Water, pool.clone()));
             m.yard_objects.push(crate::scene::YardObject { kind: YardKind::Pool, outline: pool, height_m: z.clamp(0.7, 1.6), source: crate::scene::Source::Lidar, colour: None, surface: None });
             continue;
@@ -923,8 +812,8 @@ fn add_lidar_outbuildings(m: &mut Scene, g: &crate::lidar::Grids, classes: Optio
                 continue;
             }
         }
-        let flat_guess = |y: &crate::scene::YardObject| y.source == crate::scene::Source::Aerial && matches!(y.kind, YardKind::Patio | YardKind::GardenBed) && inside(c, &y.outline);
-        if m.yard_objects.iter().any(|y| inside(c, &y.outline) && !flat_guess(y)) {
+        let flat_guess = |y: &crate::scene::YardObject| y.source == crate::scene::Source::Aerial && matches!(y.kind, YardKind::Patio | YardKind::GardenBed) && point_in_polygon(c, &y.outline);
+        if m.yard_objects.iter().any(|y| point_in_polygon(c, &y.outline) && !flat_guess(y)) {
             continue;
         }
         m.yard_objects.retain(|y| !flat_guess(y));
@@ -1054,13 +943,13 @@ fn upper_core_eave(g: &crate::lidar::Grids, fp: &[Vec2], eave: f32) -> Option<f3
         }
     }
     let walled = edge >= 8 && (steps as f32) >= 0.3 * edge as f32;
-    let mut inner: Vec<f32> = set.iter().copied().filter(|&c| crate::scene::dist_to_boundary(fp, g.centre(c)) >= 1.5 && inside(g.centre(c), fp)).map(|c| g.ndsm[c]).collect();
+    let mut inner: Vec<f32> = set.iter().copied().filter(|&c| dist_to_boundary(fp, g.centre(c)) >= 1.5 && point_in_polygon(g.centre(c), fp)).map(|c| g.ndsm[c]).collect();
     inner.sort_by(|a, b| a.total_cmp(b));
     let band = |lo: f32, hi: f32| -> Option<f32> {
         let mut v: Vec<f32> = set
             .iter()
             .copied()
-            .filter(|&c| inside(g.centre(c), fp) && (lo..hi).contains(&crate::scene::dist_to_boundary(fp, g.centre(c))))
+            .filter(|&c| point_in_polygon(g.centre(c), fp) && (lo..hi).contains(&dist_to_boundary(fp, g.centre(c))))
             .map(|c| g.ndsm[c])
             .collect();
         if v.len() < 6 {
@@ -1082,26 +971,8 @@ fn upper_core_eave(g: &crate::lidar::Grids, fp: &[Vec2], eave: f32) -> Option<f3
 
 fn mask_rects(mask: &[bool], w: usize, h: usize, cell: f32, origin: Vec2, min_m2: f32) -> Vec<Vec<Vec2>> {
     let mut keep = vec![false; w * h];
-    let mut seen = vec![false; w * h];
     let mut hulls: Vec<Vec<Vec2>> = Vec::new();
-    for s0 in 0..w * h {
-        if !mask[s0] || seen[s0] {
-            continue;
-        }
-        let mut comp = vec![s0];
-        seen[s0] = true;
-        let mut k = 0;
-        while k < comp.len() {
-            let c = comp[k];
-            k += 1;
-            let (i, j) = (c % w, c / w);
-            for (x, y) in [(i.wrapping_sub(1), j), (i + 1, j), (i, j.wrapping_sub(1)), (i, j + 1)] {
-                if x < w && y < h && mask[y * w + x] && !seen[y * w + x] {
-                    seen[y * w + x] = true;
-                    comp.push(y * w + x);
-                }
-            }
-        }
+    for comp in crate::raster::components(w, h, mask, None, false, 1) {
         if comp.len() as f32 * cell * cell >= min_m2 {
             let corners: Vec<Vec2> = comp
                 .iter()
@@ -1155,39 +1026,11 @@ fn mask_rects(mask: &[bool], w: usize, h: usize, cell: f32, origin: Vec2, min_m2
     out
 }
 
-fn convex_hull(pts: &[Vec2]) -> Vec<Vec2> {
-    let mut p: Vec<Vec2> = pts.to_vec();
-    p.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
-    p.dedup_by(|a, b| (a.x - b.x).abs() < 1e-4 && (a.y - b.y).abs() < 1e-4);
-    if p.len() < 3 {
-        return p;
-    }
-    let cross = |o: Vec2, a: Vec2, b: Vec2| (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-    let mut lower: Vec<Vec2> = Vec::new();
-    for &q in &p {
-        while lower.len() >= 2 && cross(lower[lower.len() - 2], lower[lower.len() - 1], q) <= 0.0 {
-            lower.pop();
-        }
-        lower.push(q);
-    }
-    let mut upper: Vec<Vec2> = Vec::new();
-    for &q in p.iter().rev() {
-        while upper.len() >= 2 && cross(upper[upper.len() - 2], upper[upper.len() - 1], q) <= 0.0 {
-            upper.pop();
-        }
-        upper.push(q);
-    }
-    lower.pop();
-    upper.pop();
-    lower.extend(upper);
-    lower
-}
-
 pub fn drop_duplicate_buildings(m: &mut Scene) -> usize {
     let n = m.buildings.len();
     let mut drop = vec![false; n];
-    let boxes: Vec<(Vec2, Vec2)> = m.buildings.iter().map(|b| crate::scene::bbox(&b.footprint)).collect();
-    let areas: Vec<f32> = m.buildings.iter().map(|b| signed_area_abs(&b.footprint)).collect();
+    let boxes: Vec<(Vec2, Vec2)> = m.buildings.iter().map(|b| bbox(&b.footprint)).collect();
+    let areas: Vec<f32> = m.buildings.iter().map(|b| signed_area(&b.footprint).abs()).collect();
     for i in 0..n {
         let (lo, hi) = boxes[i];
         for j in 0..n {
@@ -1198,21 +1041,7 @@ pub fn drop_duplicate_buildings(m: &mut Scene) -> usize {
             if l2.x > hi.x || h2.x < lo.x || l2.y > hi.y || h2.y < lo.y {
                 continue;
             }
-            let (mut tot, mut inn) = (0, 0);
-            let mut y = lo.y + 0.25;
-            while y < hi.y {
-                let mut x = lo.x + 0.25;
-                while x < hi.x {
-                    let q = Vec2::new(x, y);
-                    if inside(q, &m.buildings[i].footprint) {
-                        tot += 1;
-                        inn += inside(q, &m.buildings[j].footprint) as usize;
-                    }
-                    x += 0.5;
-                }
-                y += 0.5;
-            }
-            if tot > 0 && inn as f32 >= 0.7 * tot as f32 {
+            if area::geom::overlap_ratio(&m.buildings[i].footprint, &m.buildings[j].footprint, 16) >= 0.7 {
                 drop[i] = true;
                 break;
             }
@@ -1234,13 +1063,13 @@ pub fn join_home_halves(m: &mut Scene) -> usize {
         }
         let on: Vec<usize> = (0..m.buildings.len())
             .filter(|&bi| matches!(m.buildings[bi].kind, BuildingKind::House | BuildingKind::Terrace))
-            .filter(|&bi| inside(centroid(&m.buildings[bi].footprint), &m.lots[li].outline))
+            .filter(|&bi| point_in_polygon(centroid(&m.buildings[bi].footprint), &m.lots[li].outline))
             .collect();
         let [a, b] = on[..] else { continue };
         if !crate::build::shares_wall(&m.buildings[a].footprint, &m.buildings[b].footprint, 6) {
             continue;
         }
-        let (big, small) = if signed_area_abs(&m.buildings[a].footprint) >= signed_area_abs(&m.buildings[b].footprint) { (a, b) } else { (b, a) };
+        let (big, small) = if signed_area(&m.buildings[a].footprint).abs() >= signed_area(&m.buildings[b].footprint).abs() { (a, b) } else { (b, a) };
         let others = (0..m.buildings.len()).filter(|&o| o != a && o != b && matches!(m.buildings[o].kind, BuildingKind::House | BuildingKind::Terrace)).any(|o| {
             crate::build::shares_wall(&m.buildings[big].footprint, &m.buildings[o].footprint, 6)
         });
@@ -1262,14 +1091,14 @@ pub fn retype_common_outbuildings(m: &mut Scene) -> usize {
         }
         let on: Vec<usize> = (0..m.buildings.len())
             .filter(|&bi| matches!(m.buildings[bi].kind, BuildingKind::House | BuildingKind::Terrace))
-            .filter(|&bi| inside(centroid(&m.buildings[bi].footprint), &m.lots[li].outline))
+            .filter(|&bi| point_in_polygon(centroid(&m.buildings[bi].footprint), &m.lots[li].outline))
             .collect();
         if on.len() < 4 {
             continue;
         }
         for &bi in &on {
             let b = &m.buildings[bi];
-            let small = signed_area_abs(&b.footprint) <= 120.0 && b.storeys <= 1 && b.height <= 3.8;
+            let small = signed_area(&b.footprint).abs() <= 120.0 && b.storeys <= 1 && b.height <= 3.8;
             let alone = !on.iter().any(|&o| o != bi && crate::build::shares_wall(&b.footprint, &m.buildings[o].footprint, 6));
             if small && alone {
                 m.buildings[bi].kind = BuildingKind::Garage;
@@ -1281,7 +1110,7 @@ pub fn retype_common_outbuildings(m: &mut Scene) -> usize {
 }
 
 fn in_home_lot(m: &Scene, p: Vec2) -> bool {
-    m.lots.iter().any(|l| l.residential && inside(p, &l.outline))
+    m.lots.iter().any(|l| l.residential && point_in_polygon(p, &l.outline))
 }
 
 fn measure_mapped_fences(m: &mut Scene, g: &crate::lidar::Grids) -> usize {
@@ -1359,7 +1188,7 @@ fn add_lidar_woods(m: &mut Scene, g: &crate::lidar::Grids) -> usize {
     for j in 0..h {
         for i in 0..w {
             let c = Vec2::new((i as f32 + 0.5) * cell, (j as f32 + 0.5) * cell);
-            if m.lots.iter().any(|l| inside(c, &l.outline)) || m.areas.iter().any(|a| a.ground.is_some() && inside(c, &a.polygon)) || m.buildings.iter().any(|b| inside(c, &b.footprint)) {
+            if m.lots.iter().any(|l| point_in_polygon(c, &l.outline)) || m.areas.iter().any(|a| a.ground.is_some() && point_in_polygon(c, &a.polygon)) || m.buildings.iter().any(|b| point_in_polygon(c, &b.footprint)) {
                 continue;
             }
             if m.roads.iter().chain(&m.alleys).any(|wy| crate::scene::dist_to_way(c, wy) < wy.width * 0.5 + 2.0) {
@@ -1389,22 +1218,21 @@ fn add_lidar_woods(m: &mut Scene, g: &crate::lidar::Grids) -> usize {
 }
 
 fn in_field(m: &Scene, p: Vec2) -> bool {
-    m.areas.iter().any(|a| a.kind == AreaKind::Field && inside(p, &a.polygon))
+    m.areas.iter().any(|a| a.kind == AreaKind::Field && point_in_polygon(p, &a.polygon))
 }
 
 fn share_on_buildings(m: &Scene, poly: &[Vec2]) -> f32 {
-    let (x0, x1) = poly.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.x), b.max(p.x)));
-    let (y0, y1) = poly.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.y), b.max(p.y)));
-    let near: Vec<&Building> = m.buildings.iter().filter(|b| b.footprint.iter().any(|q| q.x > x0 - 30.0 && q.x < x1 + 30.0 && q.y > y0 - 30.0 && q.y < y1 + 30.0)).collect();
+    let (lo, hi) = bbox(poly);
+    let near: Vec<&Building> = m.buildings.iter().filter(|b| b.footprint.iter().any(|q| q.x > lo.x - 30.0 && q.x < hi.x + 30.0 && q.y > lo.y - 30.0 && q.y < hi.y + 30.0)).collect();
     let (mut n, mut on) = (0usize, 0usize);
-    let mut y = y0 + 0.125;
-    while y < y1 {
-        let mut x = x0 + 0.125;
-        while x < x1 {
+    let mut y = lo.y + 0.125;
+    while y < hi.y {
+        let mut x = lo.x + 0.125;
+        while x < hi.x {
             let p = Vec2::new(x, y);
-            if inside(p, poly) {
+            if point_in_polygon(p, poly) {
                 n += 1;
-                on += near.iter().any(|b| inside(p, &b.footprint)) as usize;
+                on += near.iter().any(|b| point_in_polygon(p, &b.footprint)) as usize;
             }
             x += 0.25;
         }
@@ -1413,81 +1241,27 @@ fn share_on_buildings(m: &Scene, poly: &[Vec2]) -> f32 {
     on as f32 / n.max(1) as f32
 }
 
-fn signed_area_abs(p: &[Vec2]) -> f32 {
-    crate::scene::signed_area(p).abs()
-}
-
-fn dist_seg(p: Vec2, a: Vec2, b: Vec2) -> f32 {
-    crate::scene::dist_seg(p, a, b)
-}
-
-fn project(v: Vec2, p: Vec2, q: Vec2) -> Vec2 {
-    let (dx, dy) = (q.x - p.x, q.y - p.y);
-    let l2 = (dx * dx + dy * dy).max(1e-9);
-    let t = (((v.x - p.x) * dx + (v.y - p.y) * dy) / l2).clamp(0.0, 1.0);
-    Vec2::new(p.x + dx * t, p.y + dy * t)
-}
-
 fn along_line(a: Vec2, b: Vec2, p: Vec2, q: Vec2) -> bool {
-    let (ux, uy) = (b.x - a.x, b.y - a.y);
-    let (vx, vy) = (q.x - p.x, q.y - p.y);
-    let (lu, lv) = (ux.hypot(uy), vx.hypot(vy));
+    let (u, v) = (b - a, q - p);
+    let (lu, lv) = (u.len(), v.len());
     if lu < 1e-3 || lv < 1e-3 {
         return false;
     }
-    let cos = ((ux * vx + uy * vy) / (lu * lv)).abs();
+    let cos = (u.dot(v) / (lu * lv)).abs();
     cos > 0.966 && dist_seg(a, p, q) < 2.5 && dist_seg(b, p, q) < 2.5
 }
 
 fn crosses(a: Vec2, b: Vec2, poly: &[Vec2]) -> bool {
-    (1..10).any(|k| {
-        let t = k as f32 / 10.0;
-        inside(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), poly)
-    })
+    (1..10).any(|k| point_in_polygon(a.lerp(b, k as f32 / 10.0), poly))
 }
 
-
-fn clip_half(poly: &[Vec2], n: Vec2, d: f32) -> Vec<Vec2> {
-    let side = |p: Vec2| p.x * n.x + p.y * n.y - d;
-    let mut out = Vec::with_capacity(poly.len() + 2);
-    for i in 0..poly.len() {
-        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
-        let (sa, sb) = (side(a), side(b));
-        if sa <= 0.0 {
-            out.push(a);
-        }
-        if (sa <= 0.0) != (sb <= 0.0) {
-            let t = sa / (sa - sb);
-            out.push(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
-        }
-    }
-    out
+fn slice_along(poly: &[Vec2], ax: Vec2, lo: f32, hi: f32) -> Option<Vec<Vec2>> {
+    let p = clip_half_plane(&clip_half_plane(poly, ax * hi, -ax), ax * lo, ax);
+    (p.len() >= 3 && signed_area(&p).abs() >= 10.0).then_some(p)
 }
 
 fn long_axis(f: &[Vec2]) -> Vec2 {
-    let mut best = (f32::MAX, Vec2::new(1.0, 0.0));
-    for i in 0..f.len() {
-        let (a, b) = (f[i], f[(i + 1) % f.len()]);
-        let l = (b.x - a.x).hypot(b.y - a.y);
-        if l < 0.5 {
-            continue;
-        }
-        let d = Vec2::new((b.x - a.x) / l, (b.y - a.y) / l);
-        let n = Vec2::new(-d.y, d.x);
-        let (mut u0, mut u1, mut v0, mut v1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
-        for p in f {
-            let (u, v) = (p.x * d.x + p.y * d.y, p.x * n.x + p.y * n.y);
-            u0 = u0.min(u);
-            u1 = u1.max(u);
-            v0 = v0.min(v);
-            v1 = v1.max(v);
-        }
-        let area = (u1 - u0) * (v1 - v0);
-        if area < best.0 {
-            best = (area, if u1 - u0 >= v1 - v0 { d } else { n });
-        }
-    }
-    best.1
+    area::geom::min_rect(f).map_or(Vec2::new(1.0, 0.0), |(_, _, _, a)| Vec2::new(a.cos(), a.sin()))
 }
 
 const ROW_UNIT_M: f32 = 7.0;
@@ -1503,17 +1277,16 @@ pub fn split_rows(m: &mut Scene) {
         if !matches!(b.kind, BuildingKind::House | BuildingKind::Terrace | BuildingKind::Apartments | BuildingKind::Other) || b.height > 14.0 {
             continue;
         }
-        let area = crate::scene::signed_area(&b.footprint).abs();
-        if area < 60.0 {
+        if signed_area(&b.footprint).abs() < 60.0 {
             continue;
         }
         let mut pieces: Vec<Vec<Vec2>> = Vec::new();
         let ax = long_axis(&b.footprint);
-        let along = |v: Vec2| v.x * ax.x + v.y * ax.y;
-        let (flo, fhi) = crate::scene::bbox(&b.footprint);
+        let along = |v: Vec2| v.dot(ax);
+        let (flo, fhi) = bbox(&b.footprint);
         let near: Vec<usize> = (0..homes.len())
             .filter(|&li| {
-                let (lo, hi) = crate::scene::bbox(&homes[li]);
+                let (lo, hi) = bbox(&homes[li]);
                 !(lo.x > fhi.x || flo.x > hi.x || lo.y > fhi.y || flo.y > hi.y)
             })
             .collect();
@@ -1524,9 +1297,9 @@ pub fn split_rows(m: &mut Scene) {
             let mut x = flo.x + 0.25;
             while x < fhi.x {
                 let q = Vec2::new(x, y);
-                if inside(q, &b.footprint) {
+                if point_in_polygon(q, &b.footprint) {
                     total += 1;
-                    if let Some(k) = near.iter().position(|&li| inside(q, &homes[li])) {
+                    if let Some(k) = near.iter().position(|&li| point_in_polygon(q, &homes[li])) {
                         let a = along(q);
                         per[k] = (per[k].0 + 1, per[k].1.min(a), per[k].2.max(a));
                     }
@@ -1536,19 +1309,15 @@ pub fn split_rows(m: &mut Scene) {
             y += 0.5;
         }
         let biggest = per.iter().map(|p| p.0).max().unwrap_or(0);
-        let spans_of = |min_m2: f32| {
-            let mut s: Vec<(f32, f32)> = per.iter().filter(|p| p.0 as f32 * 0.25 >= min_m2 && p.0 * 4 >= biggest).map(|p| (p.1, p.2)).collect();
-            s.sort_by(|a, b| a.0.total_cmp(&b.0));
-            s
-        };
-        let mut spans = spans_of(15.0);
+        let mut spans: Vec<(f32, f32)> = per.iter().filter(|p| p.0 as f32 * 0.25 >= 15.0 && p.0 * 4 >= biggest).map(|p| (p.1, p.2)).collect();
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
         let in_lots: usize = per.iter().filter(|p| p.0 as f32 * 0.25 >= 15.0 && p.0 * 4 >= biggest).map(|p| p.0).sum();
         let (r0, r1) = b.footprint.iter().fold((f32::MAX, f32::MIN), |(a, z), &p| (a.min(along(p)), z.max(along(p))));
         let units: Vec<(f32, f32)> = {
             let mut s: Vec<(f32, f32)> = per
                 .iter()
                 .zip(&near)
-                .filter(|(p, li)| p.0 as f32 * 0.25 >= 4.0 && p.0 * 4 >= biggest && crate::scene::signed_area(&homes[**li]).abs() < 250.0)
+                .filter(|(p, li)| p.0 as f32 * 0.25 >= 4.0 && p.0 * 4 >= biggest && signed_area(&homes[**li]).abs() < 250.0)
                 .map(|(p, _)| (p.1, p.2))
                 .collect();
             s.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1561,45 +1330,30 @@ pub fn split_rows(m: &mut Scene) {
             spans = units;
         }
         if spans.len() >= 2 && (in_lots as f32 >= 0.8 * total as f32 || tiles_length) {
-            let cuts: Vec<f32> = spans.windows(2).map(|w| (w[0].1 + w[1].0) / 2.0).collect();
-            let (l0, l1) = b.footprint.iter().fold((f32::MAX, f32::MIN), |(a, z), &p| (a.min(along(p)), z.max(along(p))));
-            let mut edges = vec![l0 - 1.0];
-            edges.extend(cuts);
-            edges.push(l1 + 1.0);
-            let neg = Vec2::new(-ax.x, -ax.y);
+            let mut edges = vec![r0 - 1.0];
+            edges.extend(spans.windows(2).map(|w| (w[0].1 + w[1].0) / 2.0));
+            edges.push(r1 + 1.0);
             for w in edges.windows(2) {
-                let p = clip_half(&clip_half(&b.footprint, ax, w[1]), neg, -w[0]);
-                if p.len() >= 3 && crate::scene::signed_area(&p).abs() >= 10.0 {
+                if let Some(p) = slice_along(&b.footprint, ax, w[0], w[1]) {
                     pieces.push(p);
                 }
             }
         }
-        let by_lots = pieces.len() >= 2;
-        if by_lots {
-        } else {
+        if pieces.len() < 2 {
             pieces.clear();
             let c = centroid(&b.footprint);
-            let in_home = homes.iter().any(|l| inside(c, l));
-            let ax = long_axis(&b.footprint);
-            let perp = Vec2::new(-ax.y, ax.x);
-            let along = |v: Vec2, d: Vec2| v.x * d.x + v.y * d.y;
-            let (l0, l1) = b.footprint.iter().fold((f32::MAX, f32::MIN), |(a, z), &p| (a.min(along(p, ax)), z.max(along(p, ax))));
-            let (w0, w1) = b.footprint.iter().fold((f32::MAX, f32::MIN), |(a, z), &p| (a.min(along(p, perp)), z.max(along(p, perp))));
-            let (len, wid) = (l1 - l0, w1 - w0);
+            let in_home = homes.iter().any(|l| point_in_polygon(c, l));
+            let perp = ax.perp();
+            let (w0, w1) = b.footprint.iter().fold((f32::MAX, f32::MIN), |(a, z), &p| (a.min(p.dot(perp)), z.max(p.dot(perp))));
+            let (len, wid) = (r1 - r0, w1 - w0);
             let row_kind = matches!(b.kind, BuildingKind::Other | BuildingKind::Apartments | BuildingKind::Terrace);
             if in_home && row_kind && len >= 18.0 && len >= 1.8 * wid && wid <= 14.0 {
                 let k = (len / ROW_UNIT_M).round().max(2.0) as usize;
-                let neg = Vec2::new(-ax.x, -ax.y);
                 for i in 0..k {
-                    let (a, z) = (l0 + len * i as f32 / k as f32, l0 + len * (i + 1) as f32 / k as f32);
-                    let p = clip_half(&clip_half(&b.footprint, ax, z), neg, -a);
-                    if p.len() >= 3 && crate::scene::signed_area(&p).abs() >= 10.0 {
+                    let (a, z) = (r0 + len * i as f32 / k as f32, r0 + len * (i + 1) as f32 / k as f32);
+                    if let Some(p) = slice_along(&b.footprint, ax, a, z) {
                         pieces.push(p);
                     }
-                }
-                if pieces.len() >= 2 {
-                } else {
-                    pieces.clear();
                 }
             }
         }
@@ -1620,11 +1374,11 @@ pub fn split_rows(m: &mut Scene) {
     for lot in &homes {
         let on: Vec<usize> = (0..m.buildings.len())
             .filter(|&bi| !matches!(m.buildings[bi].kind, BuildingKind::Shed | BuildingKind::Garage))
-            .filter(|&bi| inside(centroid(&m.buildings[bi].footprint), lot))
+            .filter(|&bi| point_in_polygon(centroid(&m.buildings[bi].footprint), lot))
             .collect();
         if let [bi] = on[..] {
             let b = &mut m.buildings[bi];
-            if b.kind == BuildingKind::Other && b.height <= 12.0 && crate::scene::signed_area(&b.footprint).abs() < 700.0 {
+            if b.kind == BuildingKind::Other && b.height <= 12.0 && signed_area(&b.footprint).abs() < 700.0 {
                 b.kind = BuildingKind::House;
             }
         }
@@ -1671,88 +1425,12 @@ fn plausible_buildings(m: &mut Scene) {
 }
 
 fn trace_outline(comp: &[usize], w: usize, cell: f32, origin: Vec2) -> Option<Vec<Vec2>> {
-    let set: std::collections::BTreeSet<usize> = comp.iter().copied().collect();
-    let inside = |i: i64, j: i64| i >= 0 && j >= 0 && (i as usize) < w && set.contains(&(j as usize * w + i as usize));
-    let mut next: std::collections::BTreeMap<(i64, i64), Vec<(i64, i64)>> = std::collections::BTreeMap::new();
-    for &c in comp {
-        let (i, j) = ((c % w) as i64, (c / w) as i64);
-        if !inside(i, j - 1) {
-            next.entry((i, j)).or_default().push((i + 1, j));
-        }
-        if !inside(i + 1, j) {
-            next.entry((i + 1, j)).or_default().push((i + 1, j + 1));
-        }
-        if !inside(i, j + 1) {
-            next.entry((i + 1, j + 1)).or_default().push((i, j + 1));
-        }
-        if !inside(i - 1, j) {
-            next.entry((i, j + 1)).or_default().push((i, j));
-        }
-    }
-    let mut loops: Vec<Vec<(i64, i64)>> = Vec::new();
-    while let Some((&start, _)) = next.iter().find(|(_, v)| !v.is_empty()) {
-        let mut ring = vec![start];
-        let mut at = start;
-        loop {
-            let Some(list) = next.get_mut(&at) else { break };
-            let Some(to) = list.pop() else { break };
-            if to == start {
-                break;
-            }
-            ring.push(to);
-            at = to;
-            if ring.len() > 4 * comp.len() + 8 {
-                break;
-            }
-        }
-        loops.push(ring);
-    }
-    let area = |r: &[(i64, i64)]| (0..r.len()).map(|k| (r[k].0 * r[(k + 1) % r.len()].1 - r[(k + 1) % r.len()].0 * r[k].1) as f64).sum::<f64>() * 0.5;
+    let loops = crate::raster::trace_loops(w, comp);
+    let area = |r: &[(i32, i32)]| (0..r.len()).map(|k| (r[k].0 as i64 * r[(k + 1) % r.len()].1 as i64 - r[(k + 1) % r.len()].0 as i64 * r[k].1 as i64) as f64).sum::<f64>() * 0.5;
     let outer = loops.into_iter().filter(|r| r.len() >= 4).max_by(|a, b| area(a).total_cmp(&area(b)))?;
     let pts: Vec<Vec2> = outer.iter().map(|&(x, y)| Vec2::new(origin.x + x as f32 * cell, origin.y + y as f32 * cell)).collect();
     let simple = simplify_ring(&pts, cell * 0.8);
-    (simple.len() >= 3 && crate::scene::signed_area(&simple).abs() > cell * cell).then_some(simple)
-}
-
-pub(crate) fn simplify_ring(pts: &[Vec2], eps: f32) -> Vec<Vec2> {
-    if pts.len() < 4 {
-        return pts.to_vec();
-    }
-    let far = (1..pts.len()).max_by(|&a, &b| {
-        let d = |k: usize| (pts[k].x - pts[0].x).hypot(pts[k].y - pts[0].y);
-        d(a).total_cmp(&d(b))
-    }).unwrap_or(pts.len() / 2);
-    let mut first = dp(&pts[..=far], eps);
-    let mut second: Vec<Vec2> = pts[far..].to_vec();
-    second.push(pts[0]);
-    let second = dp(&second, eps);
-    first.pop();
-    first.extend(second);
-    first.pop();
-    first
-}
-
-fn dp(pts: &[Vec2], eps: f32) -> Vec<Vec2> {
-    if pts.len() < 3 {
-        return pts.to_vec();
-    }
-    let (a, b) = (pts[0], pts[pts.len() - 1]);
-    let (mut best, mut idx) = (0.0f32, 0usize);
-    for (k, p) in pts.iter().enumerate().take(pts.len() - 1).skip(1) {
-        let d = crate::scene::dist_seg(*p, a, b);
-        if d > best {
-            best = d;
-            idx = k;
-        }
-    }
-    if best <= eps {
-        return vec![a, b];
-    }
-    let mut left = dp(&pts[..=idx], eps);
-    let right = dp(&pts[idx..], eps);
-    left.pop();
-    left.extend(right);
-    left
+    (simple.len() >= 3 && signed_area(&simple).abs() > cell * cell).then_some(simple)
 }
 
 #[cfg(test)]
@@ -1811,8 +1489,8 @@ mod tests {
         assert_eq!(m.yard_objects.len(), 1);
         let shrub = &m.yard_objects[0];
         assert_eq!(shrub.kind, YardKind::Shrub);
-        assert!(inside(Vec2::new(7.0, 7.0), &shrub.outline));
-        assert!(!inside(Vec2::new(14.0, 7.0), &shrub.outline));
+        assert!(point_in_polygon(Vec2::new(7.0, 7.0), &shrub.outline));
+        assert!(!point_in_polygon(Vec2::new(14.0, 7.0), &shrub.outline));
         assert!((shrub.height_m - 1.2).abs() < 0.01);
         let mut raw = cloud;
         raw.raster = false;

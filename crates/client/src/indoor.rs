@@ -8,7 +8,7 @@ use sim::map::{
 };
 
 use crate::engine::look;
-use crate::geom::{to_bevy, triangulate, Geo};
+use crate::geom::{lerp2 as lerp, to_bevy, triangulate, wall_spans, Geo};
 use crate::paint::{candy, ink, shade, sw, tone};
 use crate::surface::{along, Surface, SurfaceMaterial, LAMPS};
 
@@ -96,11 +96,7 @@ pub fn inside_of(map: &MapData, p: MapVec2, z: f32) -> Option<(usize, usize)> {
 }
 
 fn len(a: MapVec2, b: MapVec2) -> f32 {
-    (b.x - a.x).hypot(b.y - a.y)
-}
-
-fn lerp(a: MapVec2, b: MapVec2, t: f32) -> MapVec2 {
-    MapVec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+    a.dist(b)
 }
 
 fn step(p: MapVec2, u: MapVec2, s: f32) -> MapVec2 {
@@ -188,7 +184,7 @@ fn well(st: &Passage) -> Vec<MapVec2> {
 fn face(g: &mut Geo, a: MapVec2, b: MapVec2, (lo, hi): (f32, f32), holes: &[[f32; 4]], bands: &[Band], n: MapVec2) {
     let (u, l) = (unit(a, b), len(a, b));
     let into = Vec3::new(n.x, 0.0, -n.y);
-    let mut span = |s0: f32, s1: f32, y0: f32, y1: f32| {
+    wall_spans(0.0, l, lo, hi, holes, |s0, s1, y0, y1| {
         let mut from = lo;
         for &(top, c, surface) in bands {
             let (b0, b1) = (from.max(y0), (lo + top).min(y1));
@@ -198,16 +194,7 @@ fn face(g: &mut Geo, a: MapVec2, b: MapVec2, (lo, hi): (f32, f32), holes: &[[f32
             }
             from = lo + top;
         }
-    };
-    let mut at = 0.0;
-    for h in holes {
-        let (h0, h1) = (h[0].clamp(at, l), h[1].clamp(at, l));
-        span(at, h0, lo, hi);
-        span(h0, h1, lo, h[2]);
-        span(h0, h1, h[3], hi);
-        at = h1;
-    }
-    span(at, l, lo, hi);
+    });
 }
 
 struct House<'a> {

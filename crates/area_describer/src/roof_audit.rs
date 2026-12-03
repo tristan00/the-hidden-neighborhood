@@ -1,7 +1,5 @@
-use std::path::Path;
-
-pub fn canopy(lat: f64, lon: f64, size: f64, cache: &Path) -> Result<String, String> {
-    let gathered = crate::gather::gather(lat, lon, size, cache, &mut |_, _| ());
+pub fn canopy(lat: f64, lon: f64, size: f64) -> Result<String, String> {
+    let gathered = crate::gather::gather(lat, lon, size, &mut |_, _| ());
     let observed = crate::observe(lat, lon, size, &gathered.sources()).map_err(|e| e.to_string())?;
     let photo = gathered.aerial.as_ref().ok_or("no imagery")?;
     let cloud = gathered.lidar.as_ref().ok_or("no elevation observations")?;
@@ -32,8 +30,8 @@ pub fn canopy(lat: f64, lon: f64, size: f64, cache: &Path) -> Result<String, Str
     Ok(format!("{{\"scope\":\"Fixed grid diagnostic; source classification and crown coverage, not ground-truth labels\",\"points\":[{}],\"image_crowns\":[{image_crowns}],\"final_crowns\":[{final_crowns}]}}", rows.join(",")))
 }
 
-pub fn audit(lat: f64, lon: f64, size: f64, cache: &Path) -> Result<String, String> {
-    let gathered = crate::gather::gather(lat, lon, size, cache, &mut |_, _| ());
+pub fn audit(lat: f64, lon: f64, size: f64) -> Result<String, String> {
+    let gathered = crate::gather::gather(lat, lon, size, &mut |_, _| ());
     let cloud = gathered.lidar.as_ref().ok_or("no elevation observations")?;
     let reference = gathered.lod2.is_some();
     let observed = if reference { None } else { Some(crate::observe(lat, lon, size, &gathered.sources()).map_err(|e| e.to_string())?) };

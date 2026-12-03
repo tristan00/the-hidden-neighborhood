@@ -2,14 +2,15 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
+use area::geom::centroid;
 use serde_json::{json, Value};
 
-use crate::crew::dist;
 use crate::game::{Game, GameSpec, Nav};
 use crate::ops::{templates, Op, Role};
-use crate::squad::Loc;
 use crate::profile::{Attr, Domain, Profile, Skill};
-use crate::squad::{def_of, Squad, TaskKind};
+use crate::squad::{def_of, Loc, Squad, TaskKind};
+use crate::survival::{FoodSource, Rules, WaterSource};
+use crate::tuning::tuning;
 use crate::{Command, EntityId, Play};
 use sim::humans::Presence;
 use sim::map::Vec2;
@@ -31,13 +32,9 @@ pub fn listen(port: u16) -> std::io::Result<Receiver<Request>> {
                 let Ok(mut out) = stream.try_clone() else { return };
                 for line in BufReader::new(stream).lines().map_while(Result::ok).filter(|l| !l.trim().is_empty()) {
                     let (reply, answer) = channel();
-                    if tx.send((line, reply)).is_err() {
-                        return;
-                    }
+                    if tx.send((line, reply)).is_err() { return; }
                     let Ok(text) = answer.recv() else { return };
-                    if writeln!(out, "{text}").is_err() {
-                        return;
-                    }
+                    if writeln!(out, "{text}").is_err() { return; }
                 }
             });
         }
@@ -45,13 +42,10 @@ pub fn listen(port: u16) -> std::io::Result<Receiver<Request>> {
     Ok(rx)
 }
 
-fn v2(p: Vec2) -> Value {
-    json!([(p.x as f64 * 10.0).round() / 10.0, (p.y as f64 * 10.0).round() / 10.0])
-}
-
-fn r2(v: f32) -> Value {
-    json!((v as f64 * 100.0).round() / 100.0)
-}
+fn v2(p: Vec2) -> Value { json!([(p.x as f64 * 10.0).round() / 10.0, (p.y as f64 * 10.0).round() / 10.0]) }
+fn r2(v: f32) -> Value { json!((v as f64 * 100.0).round() / 100.0) }
+fn food_json(f: &FoodSource, rules: &Rules) -> Value { json!({"kind": f.kind.name(), "pos": v2(f.pos), "stock": f.stock, "edible": rules.can_eat(f.kind)}) }
+fn water_json(w: &WaterSource) -> Value { json!({"kind": w.kind.name(), "pos": v2(w.pos)}) }
 
 fn profile(p: &Profile, carry_kg: f32) -> Value {
     let named = |names: Vec<&'static str>, values: &[f32]| Value::Object(names.into_iter().zip(values).map(|(n, v)| (n.to_string(), r2(*v))).collect());
@@ -68,25 +62,15 @@ fn profile(p: &Profile, carry_kg: f32) -> Value {
 }
 
 fn name_of(p: &Play, who: EntityId) -> String {
-    if who == p.world().shared.player {
-        "you".into()
-    } else {
-        p.modules.crew.animal(who).map_or_else(|| format!("#{}", who.0), |a| a.name.clone())
-    }
+    if who == p.world().shared.player { "you".into() } else { p.modules.crew.animal(who).map_or_else(|| format!("#{}", who.0), |a| a.name.clone()) }
 }
 
 fn op_view(g: &Game, op: &Op) -> Value {
-    let p = g.play();
-    let t = op.template();
+    let (p, t) = (g.play(), op.template());
     json!({
-        "id": op.id,
-        "name": t.name,
-        "domain": t.domain.word(),
-        "blurb": t.blurb,
-        "phase": op.phase.name(),
+        "id": op.id, "name": t.name, "domain": t.domain.word(), "blurb": t.blurb, "phase": op.phase.name(),
         "leader": {"id": op.leader.0, "name": name_of(p, op.leader)},
-        "target": v2(op.target),
-        "heat": r2(op.heat),
+        "target": v2(op.target), "heat": r2(op.heat),
         "slots": Role::ALL.iter().filter(|r| t.slots_for(**r) > 0).map(|r| json!({"role": r.word(), "total": t.slots_for(*r), "open": op.open_slots(*r)})).collect::<Vec<_>>(),
         "parts": op.parts.iter().map(|x| json!({"id": x.who.0, "name": name_of(p, x.who), "role": x.role.word(), "stage": x.stage.name()})).collect::<Vec<_>>(),
         "can_join": p.check(&Command::JoinOp { id: op.id }).is_ok(),
@@ -96,43 +80,24 @@ fn op_view(g: &Game, op: &Op) -> Value {
 
 fn squad_view(g: &Game, s: &Squad, full: bool) -> Value {
     let p = g.play();
-    let (m, sh) = (&p.modules, &p.world().shared);
+    let (m, sh, sp) = (&p.modules, &p.world().shared, &species_db().species[s.species]);
     let mut v = json!({
-        "id": s.id,
-        "name": s.name,
-        "species": species_db().species[s.species].name,
-        "species_id": species_db().species[s.species].id,
-        "active_hours": [species_db().species[s.species].active.start_hour(), species_db().species[s.species].active.end_hour()],
-        "headquarters": v2(s.hq),
-        "members": s.members.len(),
-        "mine": m.squads.mine == Some(s.id),
+        "id": s.id, "name": s.name, "species": sp.name, "species_id": sp.id,
+        "active_hours": [sp.active.start_hour(), sp.active.end_hour()],
+        "headquarters": v2(s.hq), "members": s.members.len(), "mine": m.squads.mine == Some(s.id),
     });
     if full {
         let hour = sh.clock.hour();
-        let members: Vec<Value> = s
-            .members
-            .iter()
-            .map(|id| {
-                let a = m.crew.animal(*id);
-                json!({
-                    "id": id.0,
-                    "name": name_of(p, *id),
-                    "rank": m.squads.rank(sh, &m.crew, *id).word(),
-                    "cred": r2(a.map_or(m.squads.me.cred, |a| a.profile.cred)),
-                    "doing": a.map(|a| a.activity.name()),
-                    "awake": a.is_none_or(|a| a.is_awake(hour)),
-                    "health": r2(a.map_or(m.survival.health, |a| a.health)),
-                    "bond": r2(m.squads.bond(sh.player, *id)),
-                    "duty": s.duty.get(id).map(|d| d.word()),
-                    "takes_orders": p.can_order(*id),
-                })
+        let members: Vec<Value> = s.members.iter().map(|id| {
+            let a = m.crew.animal(*id);
+            json!({
+                "id": id.0, "name": name_of(p, *id), "rank": m.squads.rank(sh, &m.crew, *id).word(),
+                "cred": r2(a.map_or(m.squads.me.cred, |a| a.profile.cred)), "doing": a.map(|a| a.activity.name()),
+                "awake": a.is_none_or(|a| a.is_awake(hour)), "health": r2(a.map_or(m.survival.health, |a| a.health)),
+                "bond": r2(m.squads.bond(sh.player, *id)), "duty": s.duty.get(id).map(|d| d.word()), "takes_orders": p.can_order(*id),
             })
-            .collect();
-        let tasks: Vec<Value> = m
-            .squads
-            .tasks
-            .iter()
-            .filter(|t| t.squad == s.id)
+        }).collect();
+        let tasks: Vec<Value> = m.squads.tasks.iter().filter(|t| t.squad == s.id)
             .map(|t| json!({"id": t.id, "domain": t.kind.domain().word(), "text": g.task_text(t), "action": task_action(t.kind), "place": v2(t.place), "taken_by": t.who.map(|w| name_of(p, w))}))
             .collect();
         let extra = json!({
@@ -148,13 +113,8 @@ fn squad_view(g: &Game, s: &Squad, full: bool) -> Value {
             "relations": m.squads.squads.iter().filter(|o| o.id != s.id && o.is_live()).map(|o| json!({
                 "squad": o.id, "name": o.name, "relation": r2(m.squads.relation(s.id, o.id)), "allied": m.squads.allied(s.id, o.id), "hostile": m.squads.hostile(Some(s.id), Some(o.id)),
             })).collect::<Vec<_>>(),
-            "stash_food_kg": r2(s.food_kg),
-            "stash_materials_kg": r2(s.materials_kg),
-            "rest_quality": r2(s.rest_quality()),
-            "scouted_households": s.scouted,
-            "mapped_households": s.mapped,
-            "roster": members,
-            "tasks": tasks,
+            "stash_food_kg": r2(s.food_kg), "stash_materials_kg": r2(s.materials_kg), "rest_quality": r2(s.rest_quality()),
+            "scouted_households": s.scouted, "mapped_households": s.mapped, "roster": members, "tasks": tasks,
             "operations": m.ops.ops.iter().filter(|o| o.squad == s.id && !o.phase.is_over()).map(|o| op_view(g, o)).collect::<Vec<_>>(),
         });
         v.as_object_mut().expect("object").extend(extra.as_object().expect("object").clone());
@@ -180,30 +140,26 @@ pub fn my_squad(g: &Game) -> Value {
 pub fn observe(g: &Game) -> Value {
     let p = g.play();
     let (m, w) = (&p.modules, p.world());
-    let (sh, humans, sv) = (&w.shared, &w.modules.humans, &m.survival);
-    let me = g.me();
-    let near = |q: Vec2| dist(q, me) <= SENSE_M;
+    let (sh, humans, sv, me) = (&w.shared, &w.modules.humans, &m.survival, g.me());
+    let near = |q: Vec2| q.dist(me) <= SENSE_M;
     let body = |id: EntityId| sh.bodies.get(&id).map(|b| b.pos).filter(|q| near(*q));
     let (objective, target) = g.objective();
     let can: Vec<&str> = ["use", "collect", "deposit", "join", "leave", "drop", "start_op", "gift", "relinquish", "lead_squad"]
         .into_iter()
         .filter(|w| match *w {
-            "use" => sv.preview_use(p.map(), p.rules(), me).is_ok() || (sv.hunger >= p.rules().tuning.sources.full_below && (m.squads.at_own_hq(sh) || m.squads.me.cargo.is_some())),
+            "use" => crate::actions::can_interact(p).is_some(),
+            "collect" => crate::actions::resolve(p, crate::actions::ActionSlot::Carry).is_some(),
             w => Command::parse(&[w]).is_some_and(|c| p.check(&c).is_ok()),
         })
         .collect();
     json!({
         "time": {"tick": p.tick(), "day": sh.clock.day, "hour": r2(sh.clock.hour_f32()), "night": sh.clock.is_night(), "active_hours": g.is_active(), "frozen": g.frozen()},
         "me": {
-            "species": sh.species.name(),
-            "pos": v2(me),
-            "z": r2(sh.bodies[&sh.player].z),
-            "nav": g.nav().word(),
-            "route": g.route().into_iter().take(8).map(v2).collect::<Vec<_>>(),
+            "species": sh.species.name(), "pos": v2(me), "z": r2(sh.bodies[&sh.player].z),
+            "nav": g.nav().word(), "route": g.route().into_iter().take(8).map(v2).collect::<Vec<_>>(),
             "health": r2(sv.health), "hunger": r2(sv.hunger), "thirst": r2(sv.thirst), "fatigue": r2(sv.fatigue), "warmth": r2(sv.warmth), "stamina": r2(sv.stamina),
             "ailments": sv.ailments.iter().map(|a| a.kind.name()).collect::<Vec<_>>(),
-            "in_shelter": g.in_shelter(),
-            "rank": m.squads.rank(sh, &m.crew, sh.player).word(),
+            "in_shelter": g.in_shelter(), "rank": m.squads.rank(sh, &m.crew, sh.player).word(),
             "profile": profile(&m.squads.me, def_of(sh.species).carry_kg),
             "tricks": m.tricks.known.iter().map(|k| k.id.clone()).collect::<Vec<_>>(),
             "dead": sv.ended.as_ref().map(|e| e.cause.note()),
@@ -218,11 +174,7 @@ pub fn observe(g: &Game) -> Value {
                 _ => None,
             },
         })),
-        "operation": m.ops.of(sh.player).map(|o| {
-            let mut v = op_view(g, o);
-            v["my_post"] = json!(o.post_of(p.map(), sh.player).map(v2));
-            v
-        }),
+        "operation": m.ops.of(sh.player).map(|o| { let mut v = op_view(g, o); v["my_post"] = json!(o.post_of(p.map(), sh.player).map(v2)); v }),
         "squad": m.squads.my_squad().map(|s| json!({"id": s.id, "name": s.name, "headquarters": v2(s.hq), "at_headquarters": m.squads.at_own_hq(sh)})),
         "awareness_here": r2(m.awareness.at(me)),
         "indoors": m.indoors.inside.map(|i| {
@@ -242,8 +194,8 @@ pub fn observe(g: &Game) -> Value {
         "territory_here": m.squads.dominant(me).map(|(squad, margin)| json!({"squad": squad, "name": m.squads.squads[squad as usize].name, "margin": r2(margin), "hostile": m.squads.hostile(m.squads.mine, Some(squad))})),
         "fights": m.combat.fights.iter().filter(|f| f.foe == sh.player).map(|f| json!({"id": f.who.0, "name": name_of(p, f.who)})).collect::<Vec<_>>(),
         "near": {
-            "food": sv.food.iter().filter(|s| near(s.pos)).map(|s| json!({"kind": s.kind.name(), "pos": v2(s.pos), "stock": s.stock, "edible": p.rules().can_eat(s.kind)})).collect::<Vec<_>>(),
-            "water": sv.water.iter().filter(|s| near(s.pos)).map(|s| json!({"kind": s.kind.name(), "pos": v2(s.pos)})).collect::<Vec<_>>(),
+            "food": sv.food.iter().filter(|s| near(s.pos)).map(|s| food_json(s, p.rules())).collect::<Vec<_>>(),
+            "water": sv.water.iter().filter(|s| near(s.pos)).map(water_json).collect::<Vec<_>>(),
             "headquarters": m.squads.squads.iter().filter(|s| s.is_live() && near(s.hq)).map(|s| squad_view(g, s, false)).collect::<Vec<_>>(),
             "lookouts": m.squads.points.iter().enumerate().filter(|(_, q)| near(**q)).map(|(i, q)| json!({"pos": v2(*q), "held_by": m.squads.holds.get(&Loc::Point(i as u32)).map(|h| h.0)})).collect::<Vec<_>>(),
             "cameras": m.awareness.cameras.iter().filter_map(|i| humans.households.get(*i)).filter(|h| near(h.door)).map(|h| v2(h.door)).collect::<Vec<_>>(),
@@ -267,18 +219,17 @@ pub fn debug(g: &Game) -> Value {
         "vigilance": r2(w.modules.humans.vigilance),
         "awareness": m.awareness.cells.iter().map(|((x, y), v)| json!([x, y, r2(*v)])).collect::<Vec<_>>(),
         "households": {"total": m.sabotage.homes.len(), "resident": m.sabotage.residents()},
-        "food": m.survival.food.iter().map(|f| json!({"kind": f.kind.name(), "pos": v2(f.pos), "stock": f.stock, "edible": p.rules().can_eat(f.kind)})).collect::<Vec<_>>(),
-        "water": m.survival.water.iter().map(|f| json!({"kind": f.kind.name(), "pos": v2(f.pos)})).collect::<Vec<_>>(),
+        "food": m.survival.food.iter().map(|f| food_json(f, p.rules())).collect::<Vec<_>>(),
+        "water": m.survival.water.iter().map(water_json).collect::<Vec<_>>(),
         "targets": templates().iter().filter(|t| t.domain != Domain::Territory).flat_map(|t| t.target.spots(p.map(), &w.modules.humans).into_iter().map(|q| json!({"kind": t.target.name(), "pos": v2(q)}))).collect::<Vec<_>>(),
         "homes": w.modules.humans.households.iter().enumerate().map(|(i, h)| {
             let (rooms, loot) = m.squads.way(p.map(), &w.modules.humans, i);
             let it = p.map().interior_of(h.building);
-            let me = w.shared.movers.drivers.get(&w.shared.player).filter(|_| !rooms.is_empty());
-            let ways = me.map_or(Vec::new(), |d| sim::motion::indoors::ways_in(&w.shared.movers.world, d.traits(), h.building));
+            let ways = w.shared.movers.drivers.get(&w.shared.player).filter(|_| !rooms.is_empty()).map_or(Vec::new(), |d| sim::motion::indoors::ways_in(&w.shared.movers.world, d.traits(), h.building));
             json!({
                 "ways_in": ways.iter().map(|ps| json!({"kind": ps.kind.name(), "outside": v2(ps.a), "up_m": r2(ps.bottom_z - p.map().ground_height(ps.a))})).collect::<Vec<_>>(),
-                "id": i, "pos": v2(h.center), "door": v2(h.door), "resident": m.sabotage.homes[i].is_resident(), "can_enter": rooms.len() >= crate::indoors::SURVEY_ROOMS, "can_loot": !loot.is_empty(),
-                "rooms": it.map(|it| rooms.iter().map(|r| &it.rooms[*r as usize]).map(|r| json!({"kind": format!("{:?}", r.kind).to_lowercase(), "level": r.level, "pos": v2(sim::humans::nav::centroid(&r.outline))})).collect::<Vec<_>>()),
+                "id": i, "pos": v2(h.center), "door": v2(h.door), "resident": m.sabotage.homes[i].is_resident(), "can_enter": rooms.len() >= tuning().indoors.survey_rooms, "can_loot": !loot.is_empty(),
+                "rooms": it.map(|it| rooms.iter().map(|r| &it.rooms[*r as usize]).map(|r| json!({"kind": format!("{:?}", r.kind).to_lowercase(), "level": r.level, "pos": v2(centroid(&r.outline))})).collect::<Vec<_>>()),
                 "stashes": it.map(|it| loot.iter().map(|k| &it.stashes[*k as usize]).map(|s| json!({"kind": format!("{:?}", s.kind).to_lowercase(), "level": s.level, "pos": v2(s.pos), "z": r2(s.z)})).collect::<Vec<_>>()),
             })
         }).collect::<Vec<_>>(),
@@ -287,8 +238,7 @@ pub fn debug(g: &Game) -> Value {
         "people_outside": w.modules.humans.humans.iter().filter(|h| h.presence == Presence::Outside).count(),
         "squads": m.squads.squads.iter().filter(|s| s.is_live()).map(|s| squad_view(g, s, true)).collect::<Vec<_>>(),
         "fights": m.combat.fights.iter().map(|f| json!([f.who.0, f.foe.0])).collect::<Vec<_>>(),
-        "cameras": m.awareness.cameras,
-        "patrols": m.awareness.patrols,
+        "cameras": m.awareness.cameras, "patrols": m.awareness.patrols,
         "rewilded": m.sabotage.homes.iter().enumerate().filter(|(_, h)| !h.is_resident()).map(|(i, h)| json!([i, h.rewild])).collect::<Vec<_>>(),
         "animals": m.crew.animals.iter().map(|a| json!({
             "id": a.id.0, "name": a.name, "species": a.def().id, "squad": a.squad, "doing": a.activity.name(), "hunger": r2(a.hunger), "health": r2(a.health),
@@ -300,7 +250,7 @@ pub fn debug(g: &Game) -> Value {
 pub fn territory(g: &Game) -> Value {
     let m = &g.play().modules;
     json!({
-        "cell_m": crate::territory::CELL_M,
+        "cell_m": tuning().territory.cell_m,
         "cells": m.squads.influence.iter().map(|((x, y), (squad, margin))| json!([x, y, squad, r2(*margin)])).collect::<Vec<_>>(),
         "holds": m.squads.holds.iter().filter_map(|(loc, (squad, day))| m.squads.loc_pos(&m.survival, *loc).map(|q| json!({"pos": v2(q), "lookout": matches!(loc, Loc::Point(_)), "squad": squad, "day": day}))).collect::<Vec<_>>(),
         "squads": m.squads.squads.iter().filter(|s| s.is_live()).map(|s| json!({"id": s.id, "name": s.name, "headquarters": v2(s.hq)})).collect::<Vec<_>>(),
@@ -336,7 +286,7 @@ fn spec_of(req: &Value) -> Result<GameSpec, String> {
     let species = text("species", "raccoon");
     Ok(GameSpec {
         place: place::PlaceSpec::parse(&text("place", &format!("preset:{}", mapgen::TEST_MAP_NAME)))?,
-        size_m: req.get("size").and_then(Value::as_f64).unwrap_or(area_describer::DEFAULT_SIZE_M),
+        size_m: req.get("size").and_then(Value::as_f64).unwrap_or(area::DEFAULT_SIZE_M),
         seed: req.get("seed").and_then(Value::as_u64).unwrap_or(1),
         species: Species::parse(&species).ok_or_else(|| format!("unknown species '{species}'"))?,
         residents: req.get("residents").and_then(Value::as_u64).map(|n| n as usize),
@@ -347,31 +297,17 @@ fn run(g: &mut Game, req: &Value) -> Result<Value, String> {
     let cmd = req.get("cmd").and_then(Value::as_str).ok_or("request needs a 'cmd'")?;
     let name = || req.get("name").and_then(Value::as_str).unwrap_or("quick").to_string();
     Ok(match cmd {
-        "reset" => {
-            g.reset()?;
-            observe(g)
-        }
-        "pause" | "resume" => {
-            g.paused = cmd == "pause";
-            json!({"paused": g.paused})
-        }
-        "act" => {
-            g.act(req.get("do").and_then(Value::as_str).ok_or("act needs 'do': the action words")?)?;
-            json!({})
-        }
+        "reset" => { g.reset()?; observe(g) }
+        "pause" | "resume" => { g.paused = cmd == "pause"; json!({"paused": g.paused}) }
+        "act" => { g.act(req.get("do").and_then(Value::as_str).ok_or("act needs 'do': the action words")?)?; json!({}) }
         "step" => {
             let from = g.play().journal().len();
             let ticks = req.get("ticks").and_then(Value::as_u64).unwrap_or(1).min(MAX_STEP);
             let until = req.get("until").and_then(Value::as_str);
             let mut failed = None;
             for _ in 0..ticks {
-                if g.play().is_over() || (until == Some("arrived") && g.nav() != Nav::Moving) {
-                    break;
-                }
-                if let Err(e) = g.tick() {
-                    failed = Some(e);
-                    break;
-                }
+                if g.play().is_over() || (until == Some("arrived") && g.nav() != Nav::Moving) { break; }
+                if let Err(e) = g.tick() { failed = Some(e); break; }
             }
             let mut v = events(g, from);
             v["tick"] = json!(g.play().tick());
@@ -386,30 +322,20 @@ fn run(g: &mut Game, req: &Value) -> Result<Value, String> {
         "templates" => template_list(),
         "events" => events(g, req.get("since").and_then(Value::as_u64).unwrap_or(0) as usize),
         "debug" => debug(g),
-        "stage" => {
-            g.stage(req.get("do").and_then(Value::as_str).ok_or("stage needs 'do': the staging words")?)?;
-            json!({})
-        }
+        "stage" => { g.stage(req.get("do").and_then(Value::as_str).ok_or("stage needs 'do': the staging words")?)?; json!({}) }
         "check" => {
             let words = req.get("do").and_then(Value::as_str).ok_or("check needs 'do': the action words")?;
             let c = Command::parse(&words.split_whitespace().collect::<Vec<_>>()).ok_or_else(|| format!("unknown action '{words}'"))?;
             json!({"allowed": g.play().check(&c).map_err(|e| e.to_string()).err().map_or(json!(true), |e| json!(e))})
         }
         "save" => json!({"file": g.save(&name())?.map(|p| p.display().to_string())}),
-        "restore" => {
-            g.restore(&name())?;
-            observe(g)
-        }
+        "restore" => { g.restore(&name())?; observe(g) }
         other => return Err(format!("unknown cmd '{other}'")),
     })
 }
 
 fn reply(result: Result<Value, String>) -> String {
-    match result {
-        Ok(result) => json!({"ok": true, "result": result}),
-        Err(error) => json!({"ok": false, "error": error}),
-    }
-    .to_string()
+    match result { Ok(result) => json!({"ok": true, "result": result}), Err(error) => json!({"ok": false, "error": error}) }.to_string()
 }
 
 fn parse(line: &str) -> Result<Value, String> {
@@ -421,15 +347,9 @@ pub fn handle_running(game: &mut Game, line: &str) -> String {
 }
 
 pub fn handle(game: &mut Option<Game>, line: &str) -> String {
-    reply(parse(line).and_then(|req| {
-        if req.get("cmd").and_then(Value::as_str) == Some("start") {
-            let g = game.insert(Game::start(spec_of(&req)?)?);
-            return Ok(json!({"spec": g.spec.to_text(), "observation": observe(g)}));
-        }
-        if req.get("cmd").and_then(Value::as_str) == Some("load") {
-            let g = game.insert(Game::load(req.get("name").and_then(Value::as_str).unwrap_or("quick"))?);
-            return Ok(observe(g));
-        }
-        run(game.as_mut().ok_or("no game is running; send {\"cmd\":\"start\"} first")?, &req)
+    reply(parse(line).and_then(|req| match req.get("cmd").and_then(Value::as_str) {
+        Some("start") => { let g = game.insert(Game::start(spec_of(&req)?)?); Ok(json!({"spec": g.spec.to_text(), "observation": observe(g)})) }
+        Some("load") => Ok(observe(game.insert(Game::load(req.get("name").and_then(Value::as_str).unwrap_or("quick"))?))),
+        _ => run(game.as_mut().ok_or("no game is running; send {\"cmd\":\"start\"} first")?, &req),
     }))
 }

@@ -24,12 +24,8 @@ const BULB_M: f32 = 15.0;
 const STUB_REACH_M: f32 = 7.0;
 const HEAD_REACH_M: f32 = 14.0;
 
-fn v(p: area::Vec2) -> Vec2 {
-    Vec2::new(p.x, p.y)
-}
-
 pub fn same(a: Vec2, b: Vec2) -> bool {
-    (a.x - b.x).hypot(a.y - b.y) < SAME_M
+    a.dist(b) < SAME_M
 }
 
 fn median(v: &mut [f32]) -> Option<f32> {
@@ -48,7 +44,7 @@ fn wide(m: &MapData) -> bool {
 pub fn import(a: &Area, m: &mut MapData) {
     let mut kinds: Vec<(StreetKind, Vec<Way>)> = [StreetKind::Road, StreetKind::Service, StreetKind::Alley, StreetKind::Path, StreetKind::Steps, StreetKind::Rail].map(|k| (k, Vec::new())).into();
     for s in a.streets.iter().filter(|s| s.line.len() > 1) {
-        let mut w = Way::new(s.line.iter().map(|&p| v(p)).collect(), s.width_m.filter(|w| w.is_finite() && *w > 0.0).unwrap_or(0.0));
+        let mut w = Way::new(s.line.clone(), s.width_m.filter(|w| w.is_finite() && *w > 0.0).unwrap_or(0.0));
         let street = matches!(s.kind, StreetKind::Road | StreetKind::Service | StreetKind::Alley);
         let walk = Edge { kerb_m: 0.0, verge_m: s.verge_m.unwrap_or(0.0), walk_m: s.sidewalk_m.filter(|_| street).unwrap_or(0.0) };
         w.edges = [area::Sides::Right, area::Sides::Left].map(|other| if s.sidewalk_sides == other { Edge::default() } else { walk });
@@ -71,6 +67,9 @@ pub fn import(a: &Area, m: &mut MapData) {
         w.cycle_lane_sides = s.cycle_lane_sides;
         w.parking_left = s.parking_left;
         w.parking_right = s.parking_right;
+        w.speed_limit_kph = s.speed_limit_kph;
+        w.smoothness = s.smoothness;
+        w.handrail = s.handrail == Some(true);
         if w.width == 0.0 && !street { w.width = path_width(a, s); }
         kinds.iter_mut().find(|(k, _)| *k == s.kind).unwrap().1.push(w);
     }
@@ -114,6 +113,9 @@ fn join(mut ways: Vec<Way>) -> Vec<Way> {
                 out.class = out.class.or(b.class);
                 out.sidewalk_surface = out.sidewalk_surface.or(b.sidewalk_surface);
                 out.sidewalk_modelled = ways[i].sidewalk_modelled || b.sidewalk_modelled;
+                out.speed_limit_kph = out.speed_limit_kph.or(b.speed_limit_kph);
+                out.smoothness = out.smoothness.or(b.smoothness);
+                out.handrail = ways[i].handrail || b.handrail;
                 out.edges = [0, 1].map(|k| ways[i].edges[k].max(b.edges[k]));
                 ways[i] = out;
                 ways.remove(j);
@@ -136,19 +138,18 @@ fn round(mut w: Way, nodes: &[Vec2]) -> Way {
     let p = std::mem::take(&mut w.points);
     for i in 0..p.len() {
         let bend = (i > 0 && i + 1 < p.len() && nodes.iter().filter(|q| same(**q, p[i])).count() == 1).then(|| {
-            let (a, b) = ((p[i].x - p[i - 1].x, p[i].y - p[i - 1].y), (p[i + 1].x - p[i].x, p[i + 1].y - p[i].y));
-            let (la, lb) = (a.0.hypot(a.1).max(1e-3), b.0.hypot(b.1).max(1e-3));
-            let turn = (a.0 * b.1 - a.1 * b.0).atan2(a.0 * b.0 + a.1 * b.1).abs();
+            let (a, b) = (p[i] - p[i - 1], p[i + 1] - p[i]);
+            let (la, lb) = (a.len().max(1e-3), b.len().max(1e-3));
+            let turn = a.cross(b).atan2(a.dot(b)).abs();
             let t = (BEND_M / (turn * 0.25).tan().max(1e-3)).min(0.45 * la).min(0.45 * lb);
-            (turn, Vec2::new(p[i].x - a.0 / la * t, p[i].y - a.1 / la * t), Vec2::new(p[i].x + b.0 / lb * t, p[i].y + b.1 / lb * t))
+            (turn, p[i] - a * (t / la), p[i] + b * (t / lb))
         });
         match bend.filter(|b| (0.05..2.0).contains(&b.0)) {
             Some((turn, a, b)) => {
                 let n = (turn / 0.12).ceil().clamp(2.0, 8.0) as usize;
                 for k in 0..=n {
                     let t = k as f32 / n as f32;
-                    let (u, s, r) = ((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t);
-                    w.points.push(Vec2::new(a.x * u + p[i].x * s + b.x * r, a.y * u + p[i].y * s + b.y * r));
+                    w.points.push(a * ((1.0 - t) * (1.0 - t)) + p[i] * (2.0 * t * (1.0 - t)) + b * (t * t));
                 }
             }
             None => w.points.push(p[i]),
@@ -173,11 +174,10 @@ pub fn kit(w: &Way, left: bool) -> f32 {
 
 fn over(w: &Way, p: Vec2, slack: f32) -> bool {
     let reach = w.width * 0.5 + slack;
-    let far = |q: Vec2| (q.x - p.x).hypot(q.y - p.y);
     if dist_to_way(p, w) > reach.max(w.turn_start_m).max(w.turn_end_m) { return false }
     let (first, last) = (w.points[0], w.points[w.points.len() - 1]);
-    far(first) <= w.turn_start_m + slack && w.turn_start_m > 0.0 || far(last) <= w.turn_end_m + slack && w.turn_end_m > 0.0
-        || beside(w, p).any(|(off, _)| off.abs() <= reach) || w.points[1..w.points.len() - 1].iter().any(|q| far(*q) <= reach)
+    first.dist(p) <= w.turn_start_m + slack && w.turn_start_m > 0.0 || last.dist(p) <= w.turn_end_m + slack && w.turn_end_m > 0.0
+        || beside(w, p).any(|(off, _)| off.abs() <= reach) || w.points[1..w.points.len() - 1].iter().any(|q| q.dist(p) <= reach)
 }
 
 pub fn on_carriage(m: &MapData, p: Vec2, slack: f32) -> bool {
@@ -233,34 +233,35 @@ fn right_of_way(m: &MapData, w: &Way, surveyed: usize, sides: &[f32]) -> Option<
 
 fn beside<'a>(w: &'a Way, p: Vec2) -> impl Iterator<Item = (f32, Vec2)> + 'a {
     w.points.windows(2).filter_map(move |s| {
-        let (dx, dy) = (s[1].x - s[0].x, s[1].y - s[0].y);
-        let l = dx.hypot(dy).max(1e-3);
-        let u = Vec2::new(dx / l, dy / l);
-        let t = (p.x - s[0].x) * u.x + (p.y - s[0].y) * u.y;
-        (-0.5..=l + 0.5).contains(&t).then(|| ((p.y - s[0].y) * u.x - (p.x - s[0].x) * u.y, u))
+        let d = s[1] - s[0];
+        let l = d.len().max(1e-3);
+        let u = d / l;
+        let rel = p - s[0];
+        (-0.5..=l + 0.5).contains(&rel.dot(u)).then(|| (u.cross(rel), u))
     })
 }
 
 fn sidewalkish(q: &Way) -> bool {
-    !q.steps && !q.is_bridge() && !matches!(q.foot_access, Some(FootAccess::Private | FootAccess::No)) && matches!(q.class, None | Some(StreetClass::Sidewalk | StreetClass::Footway | StreetClass::Cycleway))
+    !q.steps && !q.is_bridge() && !matches!(q.foot_access, Some(FootAccess::Private | FootAccess::No)) && matches!(q.class, None | Some(StreetClass::Sidewalk | StreetClass::Footway))
 }
 
 fn flank(m: &MapData, w: &Way, left: bool, far: bool) -> Option<(f32, f32)> {
     let total = w.along_to(w.points.len() - 1);
     let (mut offs, mut widths, mut n, mut sure) = (Vec::new(), Vec::new(), 0, 0);
-    let reach = |q: &Way| if far || q.class == Some(StreetClass::Sidewalk) || !america(m) { FLANK_M } else { NEAR_FLANK_M };
+    let reach = |q: &Way| if far { 6.5 } else if q.class == Some(StreetClass::Sidewalk) || !america(m) { FLANK_M } else { NEAR_FLANK_M };
     let mut s = 2.0;
     while s < total {
         let (p, u) = w.at(s);
         n += 1;
         s += 3.0;
-        let hit = m.paths.iter().filter(|q| sidewalkish(q)).flat_map(|q| q.points.windows(2).map(move |g| (q, g))).filter_map(|(q, g)| {
-            let (dx, dy) = (g[1].x - g[0].x, g[1].y - g[0].y);
-            let l = dx.hypot(dy).max(1e-3);
-            let across = u.x * dy - u.y * dx;
-            if (dx * u.x + dy * u.y).abs() / l < 0.93 { return None }
-            let t = (-(g[0].x - p.x) * u.x - (g[0].y - p.y) * u.y) / (dx * u.x + dy * u.y);
-            let off = (g[0].y - p.y) * u.x - (g[0].x - p.x) * u.y + across * t;
+        let hit = m.paths.iter().filter(|q| sidewalkish(q) && (!far || q.class == Some(StreetClass::Sidewalk))).flat_map(|q| q.points.windows(2).map(move |g| (q, g))).filter_map(|(q, g)| {
+            let d = g[1] - g[0];
+            let l = d.len().max(1e-3);
+            let along = d.dot(u);
+            if along.abs() / l < 0.93 { return None }
+            let rel = g[0] - p;
+            let t = -rel.dot(u) / along;
+            let off = u.cross(rel) + u.cross(d) * t;
             ((0.0..=1.0).contains(&t) && (off > 0.0) == left && off.abs() > 2.0 && off.abs() < w.width.max(6.0) * 0.5 + reach(q)).then_some((off.abs(), q))
         }).min_by(|a, b| a.0.total_cmp(&b.0));
         let Some((off, q)) = hit else { continue };
@@ -269,19 +270,19 @@ fn flank(m: &MapData, w: &Way, left: bool, far: bool) -> Option<(f32, f32)> {
         sure += usize::from(q.class == Some(StreetClass::Sidewalk));
     }
     let seen = offs.len();
-    (seen * 10 >= n * if sure * 2 > seen { 3 } else { 6 }).then(|| Some((median(&mut offs)?, median(&mut widths)?))).flatten()
+    (seen * 10 >= n * if !far && sure * 2 > seen { 3 } else { 6 }).then(|| Some((median(&mut offs)?, median(&mut widths)?))).flatten()
 }
 
 fn absorb(m: &mut MapData) {
     const PIECE_M: f32 = 1.0;
     let roads: Vec<Way> = m.roads.iter().filter(|w| w.walked()).cloned().collect();
     let within = |a: Vec2, b: Vec2| {
-        let l = (b.x - a.x).hypot(b.y - a.y).max(1e-3);
-        let p = Vec2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+        let l = a.dist(b).max(1e-3);
+        let p = a.lerp(b, 0.5);
         roads.iter().any(|w| beside(w, p).any(|(off, u)| {
             let e = w.edge(off > 0.0);
             let d = off.abs() - w.width * 0.5;
-            e.walk_m > 0.0 && ((b.x - a.x) * u.x + (b.y - a.y) * u.y).abs() / l > 0.85 && d > e.verge_m - 1.6 && d < e.reach() + 1.8
+            e.walk_m > 0.0 && (b - a).dot(u).abs() / l > 0.85 && d > e.verge_m - 1.6 && d < e.reach() + 1.8
         }))
     };
     let paths = std::mem::take(&mut m.paths);
@@ -289,8 +290,8 @@ fn absorb(m: &mut MapData) {
         if !sidewalkish(&w) { m.paths.push(w); continue }
         let mut pieces: Vec<Vec2> = vec![w.points[0]];
         for g in w.points.windows(2) {
-            let n = ((g[1].x - g[0].x).hypot(g[1].y - g[0].y) / PIECE_M).ceil().max(1.0) as usize;
-            pieces.extend((1..=n).map(|k| Vec2::new((g[0].x + (g[1].x - g[0].x) * k as f32 / n as f32).clamp(0.0, m.width), (g[0].y + (g[1].y - g[0].y) * k as f32 / n as f32).clamp(0.0, m.height))));
+            let n = (g[0].dist(g[1]) / PIECE_M).ceil().max(1.0) as usize;
+            pieces.extend((1..=n).map(|k| { let p = g[0].lerp(g[1], k as f32 / n as f32); Vec2::new(p.x.clamp(0.0, m.width), p.y.clamp(0.0, m.height)) }));
         }
         let mut run: Vec<Vec2> = Vec::new();
         let mut out: Vec<Vec<Vec2>> = Vec::new();
@@ -300,22 +301,8 @@ fn absorb(m: &mut MapData) {
             run.push(g[1]);
         }
         if run.len() > 1 { out.push(run); }
-        let length = |r: &[Vec2]| r.windows(2).map(|s| (s[1].x - s[0].x).hypot(s[1].y - s[0].y)).sum::<f32>();
-        for r in out.into_iter().filter(|r| length(r) > 1.5) { m.paths.push(Way { points: simplify(r, 0.02), ..w.clone() }); }
+        for r in out.into_iter().filter(|r| area::geom::line_length(r) > 1.5) { m.paths.push(Way { points: area::geom::simplify_line(&r, 0.02), ..w.clone() }); }
     }
-}
-
-pub fn simplify(points: Vec<Vec2>, tolerance: f32) -> Vec<Vec2> {
-    if points.len() < 3 { return points }
-    let mut keep = vec![false; points.len()];
-    let last = points.len() - 1;
-    (keep[0], keep[last]) = (true, true);
-    let mut stack = vec![(0, last)];
-    while let Some((i, j)) = stack.pop() {
-        let far = (i + 1..j).map(|k| (k, sim::map::dist_seg(points[k], points[i], points[j]))).max_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((k, _)) = far.filter(|f| f.1 > tolerance) { keep[k] = true; stack.extend([(i, k), (k, j)]); }
-    }
-    points.into_iter().zip(keep).filter(|p| p.1).map(|p| p.0).collect()
 }
 
 pub fn fronting(m: &MapData, w: &Way, left: bool) -> f32 {
@@ -386,34 +373,31 @@ pub fn islands(m: &mut MapData) {
         let mut seen: Vec<Vec2> = Vec::new();
         for (i, w) in m.roads.iter().enumerate().filter(|(_, w)| w.drawn && !w.is_bridge()) {
             for p in &w.points {
-                if m.roads.iter().enumerate().any(|(j, o)| j != i && dist_to_way(*p, o) < SAME_M) && !seen.iter().any(|q| (q.x - p.x).hypot(q.y - p.y) < ISLAND_REACH_M * 0.5) { seen.push(*p); }
+                if m.roads.iter().enumerate().any(|(j, o)| j != i && dist_to_way(*p, o) < SAME_M) && !seen.iter().any(|q| q.dist(*p) < ISLAND_REACH_M * 0.5) { seen.push(*p); }
             }
         }
         seen
     };
-    let n = (2.0 * ISLAND_REACH_M / ISLAND_CELL_M) as i32;
-    let found: Vec<Vec<Vec<Vec2>>> = crate::par::map(&nodes, |c| {
-        let at = |x: i32, y: i32| Vec2::new(c.x - ISLAND_REACH_M + (x as f32 + 0.5) * ISLAND_CELL_M, c.y - ISLAND_REACH_M + (y as f32 + 0.5) * ISLAND_CELL_M);
+    let n = (2.0 * ISLAND_REACH_M / ISLAND_CELL_M) as usize;
+    let found: Vec<Vec<Vec<Vec2>>> = sim::par::map(&nodes, |c| {
+        let at = |x: usize, y: usize| Vec2::new(c.x - ISLAND_REACH_M + (x as f32 + 0.5) * ISLAND_CELL_M, c.y - ISLAND_REACH_M + (y as f32 + 0.5) * ISLAND_CELL_M);
         let open: Vec<bool> = (0..n * n).map(|i| !m.footing(at(i % n, i / n)).cover.carriageway()).collect();
         let mut done = vec![false; open.len()];
         let mut out = Vec::new();
         for start in 0..n * n {
-            if !open[start as usize] || done[start as usize] { continue }
-            let (mut stack, mut cells, mut closed) = (vec![start], Vec::new(), true);
-            done[start as usize] = true;
-            while let Some(i) = stack.pop() {
+            if !open[start] || done[start] { continue }
+            let fill = area::geom::flood_fill(n, n, |x, y| open[y * n + x] && !done[y * n + x], (start % n, start / n));
+            let (mut cells, mut closed) = (Vec::new(), true);
+            for (i, &hit) in fill.iter().enumerate() {
+                if !hit { continue }
+                done[i] = true;
                 let (x, y) = (i % n, i / n);
                 cells.push(at(x, y));
                 closed &= x > 0 && y > 0 && x + 1 < n && y + 1 < n;
-                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                    let (a, b) = (x + dx, y + dy);
-                    let j = (b * n + a) as usize;
-                    if a >= 0 && b >= 0 && a < n && b < n && open[j] && !done[j] { done[j] = true; stack.push(b * n + a); }
-                }
             }
             if closed && cells.len() as f32 * ISLAND_CELL_M * ISLAND_CELL_M < ISLAND_M2 {
-                let mut corners: Vec<Vec2> = cells.iter().flat_map(|p| [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(a, b)| Vec2::new(p.x + a * ISLAND_CELL_M, p.y + b * ISLAND_CELL_M))).collect();
-                out.push(crate::paving::hull(&mut corners));
+                let corners: Vec<Vec2> = cells.iter().flat_map(|p| [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(a, b)| *p + Vec2::new(a, b) * ISLAND_CELL_M)).collect();
+                out.push(area::geom::convex_hull(&corners));
             }
         }
         out
@@ -433,7 +417,7 @@ pub fn sections(a: &Area, m: &mut MapData) {
     let lengths: Vec<f32> = m.roads.iter().map(|w| w.along_to(w.points.len() - 1)).collect();
     let group = |m: &MapData, i: usize| -> Vec<usize> { (0..m.roads.len()).filter(|&j| j == i || m.roads[i].name.is_some() && m.roads[i].name == m.roads[j].name).collect() };
     let density: Vec<f32> = (0..m.roads.len()).map(|i| { let g = group(m, i); g.iter().map(|&j| homes[j]).sum::<f32>() / g.iter().map(|&j| lengths[j]).sum::<f32>().max(20.0) * 100.0 }).collect();
-    let trees: Vec<Vec2> = a.trees.iter().chain(a.properties.iter().flat_map(|p| &p.yard.trees)).map(|t| v(t.position)).collect();
+    let trees: Vec<Vec2> = a.trees.iter().chain(a.properties.iter().flat_map(|p| &p.yard.trees)).map(|t| t.position).collect();
     let (na, kerb) = (america(m), kerb_height(m));
     m.kerb_m = kerb;
     let sidewalked = sidewalked(m);
@@ -454,8 +438,8 @@ pub fn sections(a: &Area, m: &mut MapData) {
     let old = old(m);
     let built_up = homes.iter().sum::<f32>() > 0.02 * public.iter().map(|&i| lengths[i]).sum::<f32>();
     let fenced: Vec<Vec2> = a.barriers.iter().filter(|b| crate::import::mapped(b)).flat_map(|b| b.line.windows(2)).flat_map(|s| {
-        let n = (s[1].x - s[0].x).hypot(s[1].y - s[0].y).ceil().max(1.0);
-        (0..n as usize).map(move |k| { let t = (k as f32 + 0.5) / n; Vec2::new(s[0].x + (s[1].x - s[0].x) * t, s[0].y + (s[1].y - s[0].y) * t) })
+        let n = s[0].dist(s[1]).ceil().max(1.0);
+        (0..n as usize).map(move |k| s[0].lerp(s[1], (k as f32 + 0.5) / n))
     }).collect();
     let shared = |w: &Way| w.class == Some(StreetClass::LivingStreet) && m.country != "FR";
     let edges: Vec<[Edge; 2]> = (0..m.roads.len()).map(|i| {
@@ -489,7 +473,7 @@ pub fn sections(a: &Area, m: &mut MapData) {
             let default = !plain && if w.sidewalk_modelled && e.walk_m <= 0.0 {
                 fronts >= ROW_HOMES
             } else if na {
-                fronted && (sidewalked || old || density[i] >= 2.0 * ROW_HOMES || fronts >= ROW_HOMES)
+                fronted && (sidewalked || walks_usual || old || density[i] >= 2.0 * ROW_HOMES || fronts >= ROW_HOMES)
             } else {
                 town && (fronted || walks_usual || built_up) || fronts >= SIDE_HOMES * 2.0
             };
@@ -533,10 +517,9 @@ fn join_paths(m: &mut MapData) {
             if at_edge(m, p) || w.is_bridge() || w.foot_access == Some(FootAccess::Private) { continue }
             let others = || m.paths.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, o)| o).chain(&m.roads).chain(&m.alleys);
             if others().any(|o| near(o) < 0.6) || m.buildings.iter().any(|b| dist_to_boundary(&b.footprint, p) < 2.0) || m.areas.iter().any(|a| a.kind.street() && a.edge_distance(p) < 1.0) { continue }
-            let onto = others().filter(|o| near(o) < STUB_REACH_M).flat_map(|o| o.points.windows(2)).map(|s| sim::map::nearest_on_boundary(&[s[0], s[1], s[0]], p).0).min_by(|a, b| (a.x - p.x).hypot(a.y - p.y).total_cmp(&(b.x - p.x).hypot(b.y - p.y)));
+            let onto = others().filter(|o| near(o) < STUB_REACH_M).flat_map(|o| o.points.windows(2)).map(|s| area::geom::nearest_on_segment(p, s[0], s[1])).min_by(|a, b| a.dist(p).total_cmp(&b.dist(p)));
             let Some(q) = onto else { continue };
-            let at = |t: f32| Vec2::new(p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t);
-            if (1..=10).any(|k| { let c = at(k as f32 / 10.0); m.buildings.iter().any(|b| dist_to_boundary(&b.footprint, c) < 0.8 || point_in_polygon(c, &b.footprint)) || m.lots.iter().any(|l| l.residential && point_in_polygon(c, &l.outline)) || m.areas.iter().any(|a| a.kind == sim::map::AreaKind::Water && a.contains(c)) || m.railways.iter().any(|r| dist_to_way(c, r) < 5.0) }) { continue }
+            if (1..=10).any(|k| { let c = p.lerp(q, k as f32 / 10.0); m.buildings.iter().any(|b| dist_to_boundary(&b.footprint, c) < 0.8 || point_in_polygon(c, &b.footprint)) || m.lots.iter().any(|l| l.residential && point_in_polygon(c, &l.outline)) || m.areas.iter().any(|a| a.kind == sim::map::AreaKind::Water && a.contains(c)) || m.railways.iter().any(|r| dist_to_way(c, r) < 5.0) }) { continue }
             let points = &mut m.paths[i].points;
             if end == 0 { points.insert(0, q) } else { points.push(q) }
         }
@@ -544,29 +527,28 @@ fn join_paths(m: &mut MapData) {
 }
 
 fn turning_heads(a: &Area, m: &mut MapData) {
-    let paved: Vec<Vec<Vec2>> = a.ground.iter().filter(|g| g.kind == GroundKind::Paved).map(|g| g.outline.iter().map(|&p| v(p)).collect()).collect();
+    let paved: Vec<Vec<Vec2>> = a.ground.iter().filter(|g| g.kind == GroundKind::Paved).map(|g| g.outline.clone()).collect();
     let homes = homes_along(m);
-    let circles: Vec<Vec2> = a.fixtures.iter().filter(|f| f.kind == area::FixtureKind::TurningCircle).map(|f| v(f.position)).collect();
+    let circles: Vec<Vec2> = a.fixtures.iter().filter(|f| f.kind == area::FixtureKind::TurningCircle).map(|f| f.position).collect();
     for i in 0..m.roads.len() {
         let w = &m.roads[i];
-        let mapped = |p: Vec2| circles.iter().any(|c| (c.x - p.x).hypot(c.y - p.y) < HEAD_REACH_M);
+        let mapped = |p: Vec2| circles.iter().any(|c| c.dist(p) < HEAD_REACH_M);
         if w.service || w.unpaved || homes[i] < 3.0 && ![w.points[0], w.points[w.points.len() - 1]].into_iter().any(mapped) { continue }
         for end in [0, w.points.len() - 1] {
             let w = &m.roads[i];
             let p = w.points[end];
             if at_edge(m, p) || m.roads.iter().chain(&m.alleys).enumerate().any(|(j, o)| j != i && dist_to_way(p, o) < o.width * 0.5 + 1.0) || m.roads[i].points.iter().enumerate().any(|(k, q)| k != end && same(*q, p)) { continue }
             let lots = |p: Vec2| m.lots[..crate::surveyed_lots(a)].iter().map(|l| dist_to_boundary(&l.outline, p)).fold(f32::MAX, f32::min);
-            let cell = 1.0;
             let n = HEAD_REACH_M as i32;
-            let spread = (-n..=n).flat_map(|x| (-n..=n).map(move |y| (x, y))).filter(|(x, y)| ((x * x + y * y) as f32).sqrt() <= HEAD_REACH_M)
-                .filter(|&(x, y)| { let q = Vec2::new(p.x + x as f32 * cell, p.y + y as f32 * cell); dist_to_way(q, w) <= w.width * 0.5 || paved.iter().any(|o| point_in_polygon(q, o)) }).count() as f32;
+            let spread = (-n..=n).flat_map(|x| (-n..=n).map(move |y| Vec2::new(x as f32, y as f32))).filter(|d| d.len() <= HEAD_REACH_M)
+                .filter(|&d| { let q = p + d; dist_to_way(q, w) <= w.width * 0.5 || paved.iter().any(|o| point_in_polygon(q, o)) }).count() as f32;
             let q = w.points[if end == 0 { 1 } else { end - 1 }];
-            let bulb = if wide(m) { (-12..=12).flat_map(|x| (-12..=12).map(move |y| Vec2::new(x as f32, y as f32))).filter(|d| d.x * (p.x - q.x) + d.y * (p.y - q.y) >= 0.0).map(|d| Vec2::new(p.x + d.x, p.y + d.y))
+            let bulb = if wide(m) { (-12..=12).flat_map(|x| (-12..=12).map(move |y| Vec2::new(x as f32, y as f32))).filter(|d| d.dot(p - q) >= 0.0).map(|d| p + d)
                 .filter(|c| m.in_bounds(*c) && !m.lots[..crate::surveyed_lots(a)].iter().any(|l| point_in_polygon(*c, &l.outline)))
                 .map(|c| (lots(c) - BULB_STRIP_M, c)).filter(|(r, _)| (w.width * 0.5 + 0.8..BULB_M).contains(r)).max_by(|a, b| a.0.total_cmp(&b.0)) } else { None };
             if let Some((r, c)) = bulb {
                 let w = &mut m.roads[i];
-                if (c.x - p.x).hypot(c.y - p.y) > 1.0 { w.points.insert(if end == 0 { 0 } else { end + 1 }, c); }
+                if c.dist(p) > 1.0 { w.points.insert(if end == 0 { 0 } else { end + 1 }, c); }
                 if end == 0 { w.turn_start_m = r } else { w.turn_end_m = r }
                 continue
             }

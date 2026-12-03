@@ -1,24 +1,20 @@
 use std::collections::BTreeMap;
 
-use crate::crew::dist;
 use crate::squad::{Loc, SquadEvent, SquadsState};
 use crate::survival::SurvivalState;
-use crate::world::Shared;
-use crate::{Event, EventKind};
+use crate::tuning::tuning;
+use crate::{emit, EventKind, Shared};
 use sim::map::Vec2;
 
-pub const CELL_M: f32 = 30.0;
-pub const REFRESH_TICKS: u64 = 200;
-pub const HOLD_DAYS: u32 = 2;
 const HQ: (f32, f32) = (3.0, 90.0);
 const OUTPOST: (f32, f32) = (2.0, 60.0);
 const POINT: (f32, f32) = (2.0, 60.0);
 const SOURCE: (f32, f32) = (1.0, 60.0);
 const PRESENCE: (f32, f32) = (0.5, 30.0);
-const TAKEN_RELATION: f32 = -0.05;
 
 pub fn cell(p: Vec2) -> (i32, i32) {
-    ((p.x / CELL_M).floor() as i32, (p.y / CELL_M).floor() as i32)
+    let m = tuning().territory.cell_m;
+    ((p.x / m).floor() as i32, (p.y / m).floor() as i32)
 }
 
 impl SquadsState {
@@ -27,10 +23,9 @@ impl SquadsState {
         if before == Some(squad) {
             return;
         }
-        let tick = shared.tick;
-        shared.journal.push(Event { tick, kind: EventKind::Squad(SquadEvent::Held { squad, loc }) });
+        emit(shared, EventKind::Squad(SquadEvent::Held { squad, loc }));
         if let Some(other) = before.filter(|o| !self.allied(*o, squad)) {
-            self.relate(shared, squad, other, TAKEN_RELATION);
+            self.relate(shared, squad, other, tuning().territory.taken_relation);
         }
     }
 
@@ -47,15 +42,16 @@ impl SquadsState {
 }
 
 pub fn refresh(state: &mut SquadsState, shared: &sim::Shared, survival: &SurvivalState) {
+    let t = &tuning().territory;
     let day = shared.clock.day;
-    state.holds.retain(|_, (_, held)| day <= *held + HOLD_DAYS);
+    state.holds.retain(|_, (_, held)| day <= *held + t.hold_days);
     let mut field: BTreeMap<(i32, i32), BTreeMap<u32, f32>> = BTreeMap::new();
     let mut add = |at: Vec2, squad: u32, (weight, radius): (f32, f32)| {
-        let (c, r) = (cell(at), (radius / CELL_M).ceil() as i32);
+        let (c, r) = (cell(at), (radius / t.cell_m).ceil() as i32);
         for cy in c.1 - r..=c.1 + r {
             for cx in c.0 - r..=c.0 + r {
-                let centre = Vec2::new((cx as f32 + 0.5) * CELL_M, (cy as f32 + 0.5) * CELL_M);
-                let w = weight * (1.0 - dist(centre, at) / radius);
+                let centre = Vec2::new((cx as f32 + 0.5) * t.cell_m, (cy as f32 + 0.5) * t.cell_m);
+                let w = weight * (1.0 - centre.dist(at) / radius);
                 if w > 0.0 {
                     *field.entry((cx, cy)).or_default().entry(squad).or_insert(0.0) += w;
                 }
@@ -64,8 +60,8 @@ pub fn refresh(state: &mut SquadsState, shared: &sim::Shared, survival: &Surviva
     };
     for s in state.squads.iter().filter(|s| s.is_live()) {
         add(s.hq, s.id, HQ);
-        for o in &s.outposts {
-            add(*o, s.id, OUTPOST);
+        for &o in &s.outposts {
+            add(o, s.id, OUTPOST);
         }
         for m in &s.members {
             if let Some(b) = shared.bodies.get(m) {

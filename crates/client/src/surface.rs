@@ -3,10 +3,11 @@ use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
+use serde::Deserialize;
 
 use crate::tex::{rows, Textures, KINDS};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[repr(u8)]
 #[allow(dead_code)]
 pub enum Surface {

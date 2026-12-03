@@ -1,47 +1,22 @@
 use crate::calls::{CallKind, CallsState, Errand};
-use crate::core::SimError;
-use crate::crew::{self, dist, Activity, CrewState};
+use crate::crew::{self, Activity, CrewState};
 use crate::ops::OpsState;
-use crate::profile::{named, Attr, Profile, Skill, PRACTICE};
+use crate::profile::{Attr, Profile, Skill};
 use crate::squad::{def_of, SquadsState};
 use crate::survival::{Ailment, Rules, SurvivalState};
-use crate::world::Shared;
-use crate::{Event, EventKind};
+use crate::tuning::tuning;
+use crate::{bad, emit, hash_fields, named, EventKind, Shared, SimError};
 use sim::core::hash::{Hasher, StateHash};
 use sim::core::ids::EntityId;
 use sim::core::rng::Rng;
 use sim::humans::{HumansState, NoiseSource};
 use sim::map::{MapData, Vec2};
 
-pub const REACH_M: f32 = 1.8;
-pub const NOTICE_M: f32 = 12.0;
-pub const RALLY_M: f32 = 15.0;
-pub const BREAK_OFF_M: f32 = 25.0;
-pub const MERCY_AT: f32 = 0.2;
-pub const NOISE_M: f32 = 8.0;
-const HEAL_EVERY: u64 = 200;
-const HEAL: f32 = 0.002;
-const WATCH_EVERY: u64 = 20;
-const ATTACK_RELATION: f32 = -0.15;
-const KILL_RELATION: f32 = -0.3;
-const ATTACK_BOND: f32 = -0.3;
-const TRAITOR_CRED: f32 = -5.0;
-
 named!(Strike { Bite => "bite", Claw => "claw" });
 
 impl Strike {
-    fn damage(self) -> f32 {
-        match self {
-            Strike::Bite => 0.18,
-            Strike::Claw => 0.09,
-        }
-    }
-    fn cooldown(self) -> u64 {
-        match self {
-            Strike::Bite => 30,
-            Strike::Claw => 15,
-        }
-    }
+    fn damage(self) -> f32 { match self { Strike::Bite => 0.18, Strike::Claw => 0.09 } }
+    fn cooldown(self) -> u64 { match self { Strike::Bite => 30, Strike::Claw => 15 } }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -60,6 +35,12 @@ pub struct Fight {
     next: u64,
 }
 
+impl StateHash for Fight {
+    fn hash_into(&self, h: &mut Hasher) {
+        hash_fields!(h, self.who, self.foe, self.next);
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CombatState {
     pub fights: Vec<Fight>,
@@ -69,22 +50,12 @@ pub struct CombatState {
 }
 
 impl Default for CombatState {
-    fn default() -> Self {
-        CombatState::new(0)
-    }
+    fn default() -> Self { CombatState::new(0) }
 }
 
 impl StateHash for CombatState {
     fn hash_into(&self, h: &mut Hasher) {
-        h.write_u64(self.fights.len() as u64);
-        for f in &self.fights {
-            f.who.hash_into(h);
-            f.foe.hash_into(h);
-            h.write_u64(f.next);
-        }
-        h.write_u64(self.ready);
-        h.write_u64(self.scanned as u64);
-        self.rng.hash_into(h);
+        hash_fields!(h, self.fights, self.ready, self.scanned, self.rng);
     }
 }
 
@@ -102,12 +73,7 @@ pub struct Cx<'a, 'b> {
 }
 
 fn push(shared: &mut Shared, e: CombatEvent) {
-    let tick = shared.tick;
-    shared.journal.push(Event { tick, kind: EventKind::Combat(e) });
-}
-
-fn bad<T>(m: impl Into<String>) -> Result<T, SimError> {
-    Err(SimError::InvalidCommand(m.into()))
+    emit(shared, EventKind::Combat(e));
 }
 
 struct Side {
@@ -137,14 +103,11 @@ impl CombatState {
         CombatState { fights: Vec::new(), ready: 0, scanned: 0, rng: Rng::new(seed ^ 0xF167_0000_0000_0005) }
     }
 
-    pub fn fighting(&self, who: EntityId) -> bool {
-        self.fights.iter().any(|f| f.who == who)
-    }
+    pub fn fighting(&self, who: EntityId) -> bool { self.fights.iter().any(|f| f.who == who) }
 
     pub fn check_attack(&self, shared: &sim::Shared, crew: &CrewState, who: EntityId) -> Result<(), SimError> {
         let Some(a) = crew.animal(who) else { return bad(format!("there is no animal {}", who.0)) };
-        let near = shared.bodies.get(&who).is_some_and(|b| dist(b.pos, shared.bodies[&shared.player].pos) <= REACH_M);
-        if !near {
+        if !shared.bodies.get(&who).is_some_and(|b| b.pos.dist(shared.bodies[&shared.player].pos) <= tuning().combat.reach_m) {
             return bad(format!("{} is out of reach", a.name));
         }
         if shared.tick < self.ready {
@@ -155,15 +118,16 @@ impl CombatState {
 
     pub fn attack(&mut self, cx: &mut Cx, strike: Strike, who: EntityId) -> Result<(), SimError> {
         self.check_attack(cx.shared, cx.crew, who)?;
+        let t = &tuning().combat;
         let player = cx.shared.player;
         self.ready = cx.shared.tick + strike.cooldown();
         let theirs = cx.crew.animal(who).and_then(|a| a.squad);
         if theirs.is_some() && theirs == cx.squads.mine {
-            cx.squads.standing(cx.crew, player, player, TRAITOR_CRED);
+            cx.squads.standing(cx.crew, player, player, t.traitor_cred);
         } else if let (Some(a), Some(b)) = (cx.squads.mine, theirs) {
-            cx.squads.relate(cx.shared, a, b, ATTACK_RELATION);
+            cx.squads.relate(cx.shared, a, b, t.attack_relation);
         }
-        cx.squads.befriend(player, who, ATTACK_BOND);
+        cx.squads.befriend(player, who, t.attack_bond);
         self.strike(cx, player, who, strike);
         Ok(())
     }
@@ -199,13 +163,13 @@ impl CombatState {
             }
             self.engage(cx, on, by);
         }
-        let hour = cx.shared.clock.hour();
+        let (hour, rally) = (cx.shared.clock.hour(), tuning().combat.rally_m);
         let mates: Vec<EntityId> = cx
             .crew
             .animals
             .iter()
             .filter(|a| a.id != on && a.id != by && victim.squad.is_some() && a.squad == victim.squad && a.is_awake(hour) && a.profile.attr(Attr::Nerve) > 0.4)
-            .filter(|a| cx.shared.bodies.get(&a.id).is_some_and(|b| dist(b.pos, victim.pos) <= RALLY_M))
+            .filter(|a| cx.shared.bodies.get(&a.id).is_some_and(|b| b.pos.dist(victim.pos) <= rally))
             .map(|a| a.id)
             .collect();
         for m in mates {
@@ -215,8 +179,9 @@ impl CombatState {
 
     fn strike(&mut self, cx: &mut Cx, by: EntityId, on: EntityId, strike: Strike) {
         let (Some(a), Some(d)) = (side(cx, by), side(cx, on)) else { return };
+        let t = tuning();
         let player = cx.shared.player;
-        let _ = cx.humans.emit_noise_by(d.pos, NOISE_M, if by == player { NoiseSource::Player } else { NoiseSource::Crew }, Some(by));
+        let _ = cx.humans.emit_noise_by(d.pos, t.combat.noise_m, if by == player { NoiseSource::Player } else { NoiseSource::Crew }, Some(by));
         let dodge = 0.1 + 0.4 * d.profile.attr(Attr::Agility) + if d.fleeing { 0.2 } else { 0.0 };
         if self.rng.unit_f32() < dodge {
             push(cx.shared, CombatEvent::Missed { by, on });
@@ -234,7 +199,7 @@ impl CombatState {
             x.health = left;
         }
         if let Some(p) = crate::squad::profile_of(&mut cx.squads.me, cx.crew, player, by) {
-            p.practise(Skill::Fighting, PRACTICE * 0.5);
+            p.practise(Skill::Fighting, t.profile.practice * 0.5);
         }
         push(cx.shared, CombatEvent::Hit { by, on, strike, damage, left });
         if left > 0.0 {
@@ -243,22 +208,16 @@ impl CombatState {
         if on != player {
             push(cx.shared, CombatEvent::Died { who: on, by });
             if let (Some(x), Some(y)) = (a.squad, d.squad) {
-                cx.squads.relate(cx.shared, x, y, KILL_RELATION);
+                cx.squads.relate(cx.shared, x, y, t.combat.kill_relation);
             }
-            cx.crew.animals.retain(|x| x.id != on);
-            cx.shared.bodies.remove(&on);
-            cx.shared.movers.drivers.remove(&on);
-            cx.squads.remove(on);
-            cx.calls.forget(on);
-            cx.ops.drop_part(on);
-            self.fights.retain(|f| f.who != on && f.foe != on);
+            crate::remove_animal(cx.shared, cx.crew, cx.squads, cx.calls, cx.ops, self, on);
         }
     }
 }
 
 fn watch(state: &mut CombatState, cx: &mut Cx) {
-    let hour = cx.shared.clock.hour();
-    let player = cx.shared.player;
+    let t = &tuning().combat;
+    let (hour, player) = (cx.shared.clock.hour(), cx.shared.player);
     let me = cx.shared.bodies[&player].pos;
     let body = |id: EntityId| cx.shared.bodies.get(&id).map(|b| b.pos);
     let guards: Vec<(EntityId, u32, Vec2)> = cx
@@ -269,15 +228,14 @@ fn watch(state: &mut CombatState, cx: &mut Cx) {
         .filter_map(|a| a.squad.zip(body(a.id)).map(|(s, p)| (a.id, s, p)))
         .collect();
     let mut intruders: Vec<(EntityId, Option<u32>, Vec2, f32)> = cx.crew.animals.iter().filter(|a| a.is_awake(hour)).filter_map(|a| body(a.id).map(|p| (a.id, a.squad, p, 1.0))).collect();
-    let support = cx.crew.animals.iter().filter(|a| cx.squads.mine.is_some() && a.squad == cx.squads.mine && body(a.id).is_some_and(|p| dist(p, me) <= RALLY_M)).count() as f32;
+    let support = cx.crew.animals.iter().filter(|a| cx.squads.mine.is_some() && a.squad == cx.squads.mine && body(a.id).is_some_and(|p| p.dist(me) <= t.rally_m)).count() as f32;
     let hidden = if cx.sneaking { 0.5 } else { 1.0 } * (1.0 - 0.5 * cx.squads.me.skill(Skill::Stealth)) * (1.0 - 0.25 * support).max(0.25);
     intruders.push((player, cx.squads.mine, me, hidden));
     let mut found = Vec::new();
     for (guard, squad, at) in guards {
-        let seen = intruders.iter().find(|(_, theirs, p, hidden)| {
-            cx.squads.hostile(Some(squad), *theirs) && cx.squads.dominant(*p).is_some_and(|(s, margin)| s == squad && dist(*p, at) <= NOTICE_M * (1.0 + margin / 6.0).min(2.0) * hidden)
-        });
-        if let Some((who, ..)) = seen {
+        if let Some((who, ..)) = intruders.iter().find(|(_, theirs, p, hidden)| {
+            cx.squads.hostile(Some(squad), *theirs) && cx.squads.dominant(*p).is_some_and(|(s, margin)| s == squad && p.dist(at) <= t.notice_m * (1.0 + margin / 6.0).min(2.0) * hidden)
+        }) {
             found.push((guard, *who));
         }
     }
@@ -288,29 +246,25 @@ fn watch(state: &mut CombatState, cx: &mut Cx) {
 }
 
 pub fn step_combat(state: &mut CombatState, cx: &mut Cx) {
-    let tick = cx.shared.tick;
-    let player = cx.shared.player;
-    if tick.is_multiple_of(HEAL_EVERY) {
+    let t = &tuning().combat;
+    let (tick, player) = (cx.shared.tick, cx.shared.player);
+    if tick.is_multiple_of(t.heal_every) {
         for a in cx.crew.animals.iter_mut().filter(|a| a.activity != Activity::Fighting) {
-            a.health = (a.health + HEAL).min(1.0);
+            a.health = (a.health + t.heal).min(1.0);
         }
     }
     let ordered: Vec<EntityId> = cx.shared.journal[state.scanned.min(cx.shared.journal.len())..]
         .iter()
-        .filter_map(|e| match e.kind {
-            EventKind::CallDone { who, kind: CallKind::Send(Errand::Attack), .. } => Some(who),
-            _ => None,
-        })
+        .filter_map(|e| match e.kind { EventKind::CallDone { who, kind: CallKind::Send(Errand::Attack), .. } => Some(who), _ => None })
         .collect();
     state.scanned = cx.shared.journal.len();
     for who in ordered {
         let Some(me) = side(cx, who) else { continue };
-        let foe = cx.crew.animals.iter().filter(|a| a.squad != me.squad).filter_map(|a| cx.shared.bodies.get(&a.id).map(|b| (a.id, dist(b.pos, me.pos)))).filter(|(_, d)| *d <= RALLY_M).min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((foe, _)) = foe {
+        if let Some(foe) = cx.crew.nearest(cx.shared, me.pos, t.rally_m, |a| a.squad != me.squad).map(|a| a.id) {
             state.engage(cx, who, foe);
         }
     }
-    if tick.is_multiple_of(WATCH_EVERY) {
+    if tick.is_multiple_of(t.watch_every) {
         watch(state, cx);
     }
     for f in state.fights.clone() {
@@ -318,24 +272,20 @@ pub fn step_combat(state: &mut CombatState, cx: &mut Cx) {
             state.fights.retain(|x| x != &f);
             continue;
         };
-        let gap = dist(me.pos, foe.pos);
+        let gap = me.pos.dist(foe.pos);
         let facing = cx.shared.bodies[&f.foe].heading;
-        let turned = f.foe == player && gap > REACH_M && (me.pos.x - foe.pos.x) * facing.x + (me.pos.y - foe.pos.y) * facing.y < 0.0;
+        let turned = f.foe == player && gap > t.reach_m && (me.pos - foe.pos).dot(facing) < 0.0;
         if me.health < nerve_floor(&me.profile) {
             state.rout(cx, f.who);
-        } else if gap > BREAK_OFF_M || foe.fleeing || turned || (f.foe != player && foe.health < MERCY_AT) {
+        } else if gap > t.break_off_m || foe.fleeing || turned || (f.foe != player && foe.health < t.mercy_at) {
             state.fights.retain(|x| x != &f);
             if let Some(a) = cx.crew.animal_mut(f.who) {
                 a.activity = Activity::Idle;
             }
-        } else if gap > REACH_M * 0.8 {
-            let Some(a) = cx.crew.animals.iter_mut().find(|a| a.id == f.who) else { continue };
-            let (mut pos, mut heading) = (me.pos, cx.shared.bodies[&f.who].heading);
-            let near = Vec2::new((foe.pos.x / 2.0).round() * 2.0, (foe.pos.y / 2.0).round() * 2.0);
-            let _ = crew::walk(a, cx.map, &cx.humans.plan.grid, &mut cx.shared.movers, if gap > 4.0 { near } else { foe.pos }, true, &mut pos, &mut heading);
-            if let Some(b) = cx.shared.bodies.get_mut(&f.who) {
-                b.pos = pos;
-                b.heading = heading;
+        } else if gap > t.reach_m * 0.8 {
+            if let Some(a) = cx.crew.animal_mut(f.who) {
+                let near = Vec2::new((foe.pos.x / 2.0).round() * 2.0, (foe.pos.y / 2.0).round() * 2.0);
+                let _ = crew::step_walk(a, cx.shared, cx.map, &cx.humans.plan.grid, if gap > 4.0 { near } else { foe.pos }, true);
             }
         } else if tick >= f.next {
             let strike = if state.rng.below(5) < 2 { Strike::Bite } else { Strike::Claw };

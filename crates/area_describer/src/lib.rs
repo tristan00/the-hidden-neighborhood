@@ -31,12 +31,11 @@ pub mod gather;
 pub mod geocode;
 mod ign_lidar;
 mod imagery;
-mod json;
 mod layers;
 mod lidar;
 mod lot_net;
 mod models;
-mod net;
+pub mod net;
 mod nsi;
 mod observations;
 mod os_openmap;
@@ -50,6 +49,7 @@ mod planes;
 mod porches;
 pub mod presets;
 mod priors;
+mod raster;
 mod real;
 pub mod reconcile;
 pub mod region;
@@ -67,20 +67,18 @@ mod streets;
 mod streams;
 mod terrain;
 mod unet;
+mod util;
 mod swiss;
 pub mod tiles;
 mod us_structures;
-mod zip_stream;
+mod zip;
 mod yard;
 
+pub use area::{areas_dir, data_dir, DEFAULT_SIZE_M, MAX_SIZE_M, MIN_SIZE_M};
 use gather::Report;
 use scene::{Scene, Vec2};
 use std::fmt;
-use std::path::{Path, PathBuf};
 
-pub const MIN_SIZE_M: f64 = 200.0;
-pub const MAX_SIZE_M: f64 = 800.0;
-pub const DEFAULT_SIZE_M: f64 = 600.0;
 const FINE_MPP: f64 = 0.25;
 
 pub const OSM_ATTRIBUTION: &str =
@@ -137,72 +135,64 @@ impl Stage {
         Stage::YardsAndGround,
         Stage::Businesses,
     ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Stage::FetchData => "Map data",
-            Stage::StreetsAndLots => "Consolidating streets and lots",
-            Stage::Buildings => "Consolidating buildings and roofs",
-            Stage::YardsAndGround => "Consolidating yards and surfaces",
-            Stage::Businesses => "Consolidating businesses and brands",
-        }
-    }
 }
 
-thread_local! {
-    static STAGE_SINK: std::cell::RefCell<Option<Box<dyn Fn(Stage)>>> = const { std::cell::RefCell::new(None) };
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event<'a> {
+    Stage(Stage),
+    Source(&'a str, gather::Status),
 }
 
-pub fn listen_stage(sink: impl Fn(Stage) + 'static) {
-    STAGE_SINK.set(Some(Box::new(sink)));
-}
+pub type EventSink<'a> = dyn FnMut(Event<'_>) + 'a;
 
-pub fn clear_stage_listener() {
-    STAGE_SINK.set(None);
-}
-
-pub(crate) fn stage(s: Stage) {
-    STAGE_SINK.with_borrow(|f| {
-        if let Some(f) = f {
-            f(s);
-        }
-    });
-}
-
-pub fn describe(lat: f64, lon: f64, size: f64, cache_dir: &Path, report: &mut Report) -> Result<area::Area, Error> {
-    stage(Stage::FetchData);
-    let g = gather::gather(lat, lon, size, cache_dir, report);
-    let mut a = describe_from(lat, lon, size, &g.sources())?;
-    stage(Stage::Businesses);
-    enrich(&mut a, cache_dir, &ENRICHMENTS, report);
+pub fn describe_with(http: &net::HttpClient, lat: f64, lon: f64, size: f64, on_event: &mut EventSink<'_>) -> Result<area::Area, Error> {
+    on_event(Event::Stage(Stage::FetchData));
+    let g = gather::gather_with(http, lat, lon, size, &mut |name, status| on_event(Event::Source(name, status)));
+    let mut a = describe_from_with(lat, lon, size, &g.sources(), &mut |s| on_event(Event::Stage(s)))?;
+    on_event(Event::Stage(Stage::Businesses));
+    enrich(http, &mut a, &ENRICHMENTS, &mut |name, status| on_event(Event::Source(name, status)));
     Ok(a)
 }
 
-type Enrichment = fn(&mut area::Area, &Path) -> Result<usize, String>;
+pub fn describe(lat: f64, lon: f64, size: f64, report: &mut Report) -> Result<area::Area, Error> {
+    let http = net::HttpClient::new(net::NetPolicy::default());
+    describe_with(&http, lat, lon, size, &mut |ev| if let Event::Source(name, status) = ev { report(name, status); })
+}
 
-const ENRICHMENTS: [(&str, Enrichment); 2] = [("Name Suggestion Index", add_brands), ("Wikidata brand colours", add_brand_colours)];
+type Enrichment = fn(&net::HttpClient, &mut area::Area) -> Result<usize, String>;
 
-fn enrich(a: &mut area::Area, cache_dir: &Path, steps: &[(&str, Enrichment)], report: &mut Report) {
+const ENRICHMENTS: [(&str, Enrichment); 2] = [("Name Suggestion Index", add_brands_with), ("Wikidata brand colours", add_brand_colours_with)];
+
+fn enrich(http: &net::HttpClient, a: &mut area::Area, steps: &[(&str, Enrichment)], report: &mut Report) {
     for (name, run) in steps {
-        if let Err(e) = gather::step(report, name, || run(a, cache_dir)) {
+        if let Err(e) = gather::step(report, name, || run(http, a)) {
             eprintln!("area_describer: {name}: {e}; keeping available data");
         }
     }
 }
 
 pub fn store() -> area::store::Store {
-    area::store::Store::at(areas_dir())
+    area::store::Store::default_areas()
 }
 
-pub fn describe_into_store(lat: f64, lon: f64, size: f64, cache_dir: &Path, report: &mut Report) -> Result<area::Area, Error> {
-    let a = describe(lat, lon, size, cache_dir, report)?;
-    store().put(&a).map_err(Error::Store)?;
+pub fn describe_into_store_with(http: &net::HttpClient, store: &area::store::Store, lat: f64, lon: f64, size: f64, on_event: &mut EventSink<'_>) -> Result<area::Area, Error> {
+    let a = describe_with(http, lat, lon, size, on_event)?;
+    store.put(&a).map_err(Error::Store)?;
     Ok(a)
 }
 
-pub fn describe_from(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<area::Area, Error> {
-    let o = observe(lat, lon, size, src)?;
+pub fn describe_into_store(lat: f64, lon: f64, size: f64, report: &mut Report) -> Result<area::Area, Error> {
+    let http = net::HttpClient::new(net::NetPolicy::default());
+    describe_into_store_with(&http, &store(), lat, lon, size, &mut |ev| if let Event::Source(name, status) = ev { report(name, status); })
+}
+
+pub fn describe_from_with(lat: f64, lon: f64, size: f64, src: &Sources, on_stage: &mut dyn FnMut(Stage)) -> Result<area::Area, Error> {
+    let o = observe_with(lat, lon, size, src, on_stage)?;
     Ok(export::export(&o, lat, lon, size, src.layers))
+}
+
+pub fn describe_from(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<area::Area, Error> {
+    describe_from_with(lat, lon, size, src, &mut |_| ())
 }
 
 pub struct Observed {
@@ -221,13 +211,17 @@ pub struct Observed {
 }
 
 pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed, Error> {
+    observe_with(lat, lon, size, src, &mut |_| ())
+}
+
+pub fn observe_with(lat: f64, lon: f64, size: f64, src: &Sources, on_stage: &mut dyn FnMut(Stage)) -> Result<Observed, Error> {
     if !(MIN_SIZE_M..=MAX_SIZE_M).contains(&size) {
         return Err(Error::BadPlace(format!("size {size} m is outside {MIN_SIZE_M}..{MAX_SIZE_M} m")));
     }
     if !(lat.is_finite() && lon.is_finite() && (-85.0..=85.0).contains(&lat) && (-180.0..=180.0).contains(&lon)) {
         return Err(Error::BadPlace(format!("lat/lon out of range: {lat}, {lon}")));
     }
-    stage(Stage::StreetsAndLots);
+    on_stage(Stage::StreetsAndLots);
     let mut osm = osm::parse(src.overpass).unwrap_or_else(|e| {
         eprintln!("area_describer: OSM: {e}; continuing with other sources");
         osm::Osm::default()
@@ -333,7 +327,7 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
     };
     streets::from_osm_sidewalks(&mut m);
     priors::fill_streets(&mut m, &sections, lat, lon, gather::in_us(lat, lon));
-    stage(Stage::Buildings);
+    on_stage(Stage::Buildings);
     let (classes, mut crowns) = match photo.or(sharp) {
         Some(a) => {
             let fine = sharp.or_else(|| photo.filter(|p| p.m_per_px() <= 0.35));
@@ -364,7 +358,7 @@ pub fn observe(lat: f64, lon: f64, size: f64, src: &Sources) -> Result<Observed,
         porches::measure_porches(&mut m, g);
     }
     let roof_rgb = priors::sample_roof_rgb(registered.as_ref(), &m.buildings);
-    stage(Stage::YardsAndGround);
+    on_stage(Stage::YardsAndGround);
     let yard = yard.or_else(|| yard::classify_coarse(&m, registered.as_ref(), ndsm.as_ref()));
     if let Some(c) = src.canopy {
         let mapped: Vec<Vec2> = m.observed_trees.iter().map(|t| t.position).collect();
@@ -415,7 +409,7 @@ fn attribution(src: &Sources, lat: f64, lon: f64) -> String {
         a.push_str(&format!("; lot lines: {}", p.source));
     }
     if let Some(ph) = src.aerial {
-        match imagery::PROVIDERS.iter().find(|p| p.name == ph.items) {
+        match imagery::providers().iter().find(|p| p.name == ph.items) {
             Some(p) => a.push_str(&format!("; yards from {} {}", p.attribution, ph.date)),
             None if ph.items.starts_with("EA Vertical Aerial Photography") => a.push_str(&format!("; RGB imagery from Environment Agency Vertical Aerial Photography {} (Open Government Licence v3)", ph.date)),
             None => a.push_str(&format!("; yards from NAIP imagery {} (USDA FPAC, public domain)", ph.date)),
@@ -446,40 +440,18 @@ fn attribution(src: &Sources, lat: f64, lon: f64) -> String {
     a
 }
 
-pub fn data_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("URBAN_LIFE_DATA").filter(|d| !d.is_empty()) {
-        return PathBuf::from(d);
-    }
-    if cfg!(windows) {
-        if let Some(d) = std::env::var_os("LOCALAPPDATA") {
-            return PathBuf::from(d).join("urban_life");
-        }
-    }
-    if let Some(d) = std::env::var_os("XDG_DATA_HOME") {
-        return PathBuf::from(d).join("urban_life");
-    }
-    if let Some(h) = std::env::var_os("HOME") {
-        return PathBuf::from(h).join(".local").join("share").join("urban_life");
-    }
-    std::env::temp_dir().join("urban_life")
-}
-
-pub fn cache_dir() -> PathBuf {
-    data_dir().join("cache")
-}
-
-pub fn areas_dir() -> PathBuf {
-    data_dir().join("areas")
-}
-
-pub fn heights(lat: f64, lon: f64, size: f64, cache_dir: &Path, cell: f64) -> Result<Vec<f32>, String> {
+pub fn heights_with(http: &net::HttpClient, lat: f64, lon: f64, size: f64, cell: f64) -> Result<Vec<f32>, String> {
     let proj = build::Projection::with_size(lat, lon, size);
-    let nd = models::Ndsm::of(&lidar::fetch_cached(proj.bbox(), &proj, cache_dir)?, &Scene::default());
+    let nd = models::Ndsm::of(&lidar::fetch(http, proj.bbox(), &proj)?, &Scene::default());
     let n = (size / cell).round() as usize;
     Ok((0..n * n).map(|i| {
         let (x, y) = (((i % n) as f64 * cell + cell * 0.5) as f32, (size - (i / n) as f64 * cell - cell * 0.5) as f32);
         if nd.seen(x, y) { nd.at(x, y) } else { f32::NAN }
     }).collect())
+}
+
+pub fn heights(lat: f64, lon: f64, size: f64, cell: f64) -> Result<Vec<f32>, String> {
+    heights_with(&net::HttpClient::new(net::NetPolicy::default()), lat, lon, size, cell)
 }
 
 pub fn square_bbox(lat: f64, lon: f64, size: f64) -> (f64, f64, f64, f64) {
@@ -492,16 +464,24 @@ pub fn bbox_square((s, w, n, e): (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
     ((lat), lon, (n - s) / (ky.2 - ky.0), (e - w) / (ky.3 - ky.1))
 }
 
-pub fn add_brands(a: &mut area::Area, cache_dir: &std::path::Path) -> Result<usize, String> {
+pub fn add_brands_with(http: &net::HttpClient, a: &mut area::Area) -> Result<usize, String> {
     if let Some(c) = export::country(a.place.lat, a.place.lon) {
         a.place.country = Some(c);
     }
     let merged = nsi::merge_big_stores(a);
-    Ok(merged + nsi::add_brands(a, cache_dir)? + nsi::merge_big_stores(a))
+    Ok(merged + nsi::add_brands(http, a)? + nsi::merge_big_stores(a))
 }
 
-pub fn add_brand_colours(a: &mut area::Area, cache_dir: &std::path::Path) -> Result<usize, String> {
-    brand_colour::add_brand_colours(a, cache_dir)
+pub fn add_brands(a: &mut area::Area) -> Result<usize, String> {
+    add_brands_with(&net::HttpClient::new(net::NetPolicy::default()), a)
+}
+
+pub fn add_brand_colours_with(http: &net::HttpClient, a: &mut area::Area) -> Result<usize, String> {
+    brand_colour::add_brand_colours(http, a)
+}
+
+pub fn add_brand_colours(a: &mut area::Area) -> Result<usize, String> {
+    add_brand_colours_with(&net::HttpClient::new(net::NetPolicy::default()), a)
 }
 
 #[cfg(test)]
@@ -571,32 +551,30 @@ mod tests {
 
     #[test]
     fn enrichment_failures_keep_partial_work_and_run_later_steps() {
+        let http = net::HttpClient::new(net::NetPolicy::default());
         let mut a = describe_from(51.0, 0.0, 200.0, &sources(r#"{"elements":[]}"#)).unwrap();
         let mut seen = Vec::new();
-        enrich(&mut a, Path::new("."), &[
-            ("failed", |a, _| {
+        enrich(&http, &mut a, &[
+            ("failed", |_, a| {
                 a.fixtures.push(area::Fixture::at(area::FixtureKind::StopSign, area::Vec2::new(10.0, 20.0)));
                 Err("source unavailable".into())
             }),
-            ("later", |a, _| {
+            ("later", |_, a| {
                 a.fixtures.push(area::Fixture::at(area::FixtureKind::Crossing, area::Vec2::new(30.0, 40.0)));
                 Ok(1)
             }),
-            ("fetching", |_, _| net::turn("http://example.invalid").map(|()| 0)),
+            ("fetching", |http, _| http.hold("http://example.invalid").map(|_| 0)),
         ], &mut |name, status| seen.push(format!("{name} {status:?}")));
-        assert_eq!(seen, ["failed Loading", "failed Unavailable", "later Loading", "later Cached", "fetching Loading", "fetching Loaded"]);
+        assert_eq!(seen, ["failed Loading", "failed Unavailable", "later Loading", "later Loaded", "fetching Loading", "fetching Loaded"]);
         assert_eq!(a.fixtures.iter().map(|f| f.kind).collect::<Vec<_>>(), vec![area::FixtureKind::StopSign, area::FixtureKind::Crossing]);
         assert!(area::Area::from_json(&a.to_json()).is_ok());
     }
 
     #[test]
     fn stage_listener_reports_consolidation_order() {
-        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let sink = seen.clone();
-        listen_stage(move |s| sink.borrow_mut().push(s));
-        let _ = describe_from(51.0, 0.0, 200.0, &sources(r#"{"elements":[]}"#)).unwrap();
-        clear_stage_listener();
-        assert_eq!(*seen.borrow(), vec![Stage::StreetsAndLots, Stage::Buildings, Stage::YardsAndGround]);
+        let mut seen = Vec::new();
+        let _ = describe_from_with(51.0, 0.0, 200.0, &sources(r#"{"elements":[]}"#), &mut |s| seen.push(s)).unwrap();
+        assert_eq!(seen, vec![Stage::StreetsAndLots, Stage::Buildings, Stage::YardsAndGround]);
     }
 
     #[test]

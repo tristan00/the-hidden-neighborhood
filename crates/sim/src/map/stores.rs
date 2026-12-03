@@ -1,7 +1,11 @@
+use std::collections::{BTreeMap, HashMap};
+use std::sync::LazyLock;
+
+use serde::Deserialize;
 
 use super::Source;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum StoreCategory {
     Supermarket,
     Convenience,
@@ -26,97 +30,89 @@ pub enum StoreCategory {
     Other,
 }
 
-impl StoreCategory {
-    pub fn from_tag(key: &str, value: &str) -> StoreCategory {
-        use StoreCategory::*;
-        match (key, value) {
-            ("shop", "supermarket" | "grocery" | "greengrocer" | "butcher" | "deli" | "wholesale" | "food" | "health_food" | "frozen_food" | "seafood") => Supermarket,
-            ("shop", "convenience" | "kiosk" | "newsagent" | "variety_store" | "general") => Convenience,
-            ("shop", "bakery" | "pastry" | "confectionery" | "chocolate" | "doughnut") => Bakery,
-            ("shop", "alcohol" | "wine" | "beverages") => Alcohol,
-            ("shop", "chemist" | "pharmacy" | "nutrition_supplements" | "cosmetics" | "medical_supply") => Pharmacy,
-            ("amenity", "pharmacy") => Pharmacy,
-            ("shop", "hardware" | "doityourself" | "garden_centre" | "trade" | "paint" | "building_materials" | "tool_hire" | "car_parts" | "tyres") => Hardware,
-            ("shop", "pet" | "pet_grooming") => PetStore,
-            ("amenity", "veterinary") => PetStore,
-            ("shop", "clothes" | "shoes" | "fashion" | "boutique" | "jewelry" | "bag" | "fabric" | "tailor" | "bridal") => Clothing,
-            ("shop", "department_store" | "mall" | "second_hand" | "charity" | "gift" | "houseware" | "interior_decoration" | "toys" | "craft" | "party") => Department,
-            ("shop", "electronics" | "mobile_phone" | "computer" | "telecommunication" | "hifi" | "appliance" | "video_games") => Electronics,
-            ("shop", "furniture" | "bed" | "kitchen" | "carpet" | "lighting") => Furniture,
-            ("shop", "books" | "stationery" | "copyshop" | "music" | "musical_instrument" | "art") => Books,
-            ("shop", "sports" | "outdoor" | "bicycle" | "golf" | "fishing") => Sports,
-            ("amenity", "fast_food" | "food_court") => FastFood,
-            ("amenity", "restaurant") => Restaurant,
-            ("amenity", "cafe") => Cafe,
-            ("amenity", "ice_cream") | ("shop", "ice_cream") => IceCream,
-            ("amenity", "bar" | "pub" | "biergarten" | "nightclub") => Bar,
-            ("amenity", "bank" | "bureau_de_change") => Bank,
-            ("amenity", "fuel") | ("shop", "gas") => Fuel,
-            _ => Other,
+#[derive(Deserialize)]
+struct StoreRow {
+    category: StoreCategory,
+    name: String,
+    serves_food: bool,
+    sells_food: bool,
+    dumpsters: usize,
+    hours: Option<(u16, u16)>,
+    days: Option<[(u16, u16); 7]>,
+    tags: BTreeMap<String, Vec<String>>,
+}
+
+struct StoreMeta {
+    name: &'static str,
+    serves_food: bool,
+    sells_food: bool,
+    dumpsters: usize,
+    hours: Hours,
+}
+
+struct StoreDb {
+    meta: Vec<StoreMeta>,
+    tags: HashMap<(&'static str, &'static str), StoreCategory>,
+}
+
+fn leak(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+static STORE_DB: LazyLock<StoreDb> = LazyLock::new(|| {
+    let rows: Vec<StoreRow> = serde_json::from_str(include_str!("../../../../assets/data/stores.json")).expect("valid assets/data/stores.json");
+    let mut meta: Vec<Option<StoreMeta>> = (0..=StoreCategory::Other as usize).map(|_| None).collect();
+    let mut tags = HashMap::new();
+    for r in rows {
+        let hours = match (r.days, r.hours) {
+            (Some(days), _) => Hours { days },
+            (_, Some((o, c))) => Hours::every_day(o, c),
+            _ => Hours::every_day(600, 1260),
+        };
+        for (k, vs) in r.tags {
+            let ks = leak(k);
+            for v in vs {
+                tags.insert((ks, leak(v)), r.category);
+            }
         }
+        meta[r.category as usize] = Some(StoreMeta {
+            name: leak(r.name),
+            serves_food: r.serves_food,
+            sells_food: r.sells_food,
+            dumpsters: r.dumpsters,
+            hours,
+        });
+    }
+    StoreDb { meta: meta.into_iter().map(|m| m.expect("all StoreCategory rows present")).collect(), tags }
+});
+
+impl StoreCategory {
+    fn meta(self) -> &'static StoreMeta {
+        &STORE_DB.meta[self as usize]
+    }
+
+    pub fn from_tag(key: &str, value: &str) -> StoreCategory {
+        STORE_DB.tags.get(&(key, value)).copied().unwrap_or(StoreCategory::Other)
     }
 
     pub fn name(self) -> &'static str {
-        use StoreCategory::*;
-        match self {
-            Supermarket => "supermarket",
-            Convenience => "convenience store",
-            FastFood => "fast food",
-            Restaurant => "restaurant",
-            Cafe => "cafe",
-            Bakery => "bakery",
-            IceCream => "ice cream",
-            Bar => "bar",
-            Alcohol => "liquor store",
-            Pharmacy => "pharmacy",
-            Hardware => "hardware store",
-            PetStore => "pet store",
-            Clothing => "clothing store",
-            Department => "department store",
-            Electronics => "electronics store",
-            Furniture => "furniture store",
-            Books => "bookshop",
-            Sports => "sports store",
-            Bank => "bank",
-            Fuel => "gas station",
-            Other => "shop",
-        }
+        self.meta().name
     }
 
     pub fn serves_food(self) -> bool {
-        use StoreCategory::*;
-        matches!(self, FastFood | Restaurant | Cafe | Bakery | IceCream | Bar)
+        self.meta().serves_food
     }
 
     pub fn sells_food(self) -> bool {
-        use StoreCategory::*;
-        matches!(self, Supermarket | Convenience | Alcohol | Fuel)
+        self.meta().sells_food
     }
 
     pub fn dumpsters(self) -> usize {
-        use StoreCategory::*;
-        match self {
-            Supermarket => 3,
-            FastFood | Restaurant | Bakery => 2,
-            Bank => 0,
-            _ => 1,
-        }
+        self.meta().dumpsters
     }
 
     pub fn default_hours(self) -> Hours {
-        use StoreCategory::*;
-        let h = |a: u16, b: u16| Hours::every_day(a * 60, b * 60);
-        match self {
-            Supermarket => h(7, 22),
-            Convenience | Fuel => h(6, 23),
-            FastFood => h(6, 23),
-            Restaurant => h(11, 22),
-            Cafe | Bakery => h(6, 18),
-            IceCream => h(12, 22),
-            Bar => Hours::every_day(16 * 60, 26 * 60),
-            Bank => Hours { days: [(540, 1020), (540, 1020), (540, 1020), (540, 1020), (540, 1020), (540, 780), (0, 0)] },
-            _ => h(10, 21),
-        }
+        self.meta().hours
     }
 }
 

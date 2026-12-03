@@ -1,6 +1,7 @@
 use std::sync::RwLock;
 
 use sim::map::MapData;
+use crate::geom::smooth;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Climate {
@@ -29,11 +30,6 @@ impl Season {
     pub fn wet(&self) -> f32 {
         smooth(0.86, 0.98, self.cloud) * (1.0 - self.snow)
     }
-}
-
-fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 fn climate(lat: f32, lon: f32, region: &str, altitude: f32) -> Climate {

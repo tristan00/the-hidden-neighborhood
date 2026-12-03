@@ -1,11 +1,11 @@
 
 use crate::map::{Building, BuildingKind, Drainpipe, Fence, MapData, Opening, OpeningKind, PipeMaterial, Prop, PropKind, Tree, Vec2};
 
-pub const ROOF_GAP_M: f32 = 2.3;
-pub const HOLE_W_CM: f32 = 12.0;
-pub const HOLE_H_CM: f32 = 20.0;
-pub const HOLE_S: f32 = 6.0;
-pub const FENCE_HEIGHT: f32 = 1.8;
+const ROOF_GAP_M: f32 = 2.3;
+const HOLE_W_CM: f32 = 12.0;
+const HOLE_H_CM: f32 = 20.0;
+const HOLE_S: f32 = 6.0;
+const FENCE_HEIGHT: f32 = 1.8;
 pub const EXTENT: (f32, f32) = (19.0, 11.0);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,19 +58,4 @@ pub fn add_course(map: &mut MapData, origin: Vec2) -> Course {
     map.props.push(Prop { kind: PropKind::Tree, pos: Vec2::new(origin.x + 14.0, origin.y + 7.4) });
     map.trees.push(Tree { prop: tree_prop, height_m: 9.0, trunk_radius_m: 0.15, crown_radius_m: 3.15, lowest_branch_m: 2.0, palm: false, source: crate::map::Source::Generated, height_measured: false, leaf_type: None, leaf_cycle: None, genus: None, species: None });
     Course { origin, garage_a, garage_b, fence, pipe, tree_prop }
-}
-
-pub fn course_map() -> (MapData, Course) {
-    let mut m = crate::map::test_map();
-    m.buildings.clear();
-    m.roads.clear();
-    m.paths.clear();
-    m.areas.clear();
-    m.fences.clear();
-    m.props.clear();
-    m.width = 60.0;
-    m.height = 40.0;
-    m.spawn = Vec2::new(2.0, 2.0);
-    let c = add_course(&mut m, Vec2::new(10.0, 12.0));
-    (m, c)
 }

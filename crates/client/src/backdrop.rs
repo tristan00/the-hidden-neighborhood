@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use sim::map::{AreaKind, MapData, PropKind, Vec2 as MapVec2};
 
-use crate::geom::{signed_area, to_bevy, Geo};
+use crate::geom::{signed_area, to_bevy, unit, Geo};
 use crate::flora::tree::{evergreen, home, tree_look, Key};
 use crate::flora::Stand;
 use crate::paint::{candy, shade};
@@ -30,10 +30,6 @@ struct Edge {
     tree_h: f32,
     looks: Vec<crate::flora::tree::TreeLook>,
     wood: f32,
-}
-
-fn unit(h: u32) -> f32 {
-    (h % 1000) as f32 / 1000.0
 }
 
 fn side(map: &MapData, p: MapVec2) -> (usize, f32) {

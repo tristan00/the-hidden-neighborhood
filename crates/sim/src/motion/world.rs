@@ -1,14 +1,15 @@
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::judge::{judge, Grip, LinkKind, Verdict, FENCE_TOP_RATIO, ROOF_SLIDE_DEG};
+use area::grid::SpatialGrid;
+
 use super::body::Body;
+use super::judge::{judge, Grip, LinkKind, Verdict, FENCE_TOP_RATIO, ROOF_SLIDE_DEG};
 use super::shape::{Fit, Shape};
 use super::traits::Traits;
-use crate::species::Ability;
-use crate::map::{self, Drainpipe, Fence, Gap, Interior, MapData, Opening, Owner, Passage, PropKind, RoofLink, Solid, Vec2, FENCE_TOP_HALF_WIDTH, NEVER, ROOF_THICK_M};
+use crate::map::{self, Drainpipe, Fence, FenceMaterial, Gap, Interior, MapData, Opening, Owner, Passage, PropKind, RoofLink, Solid, Vec2, FENCE_TOP_HALF_WIDTH, NEVER, ROOF_THICK_M};
 pub use crate::map::{bbox, derive_roof_links, nearest_on_boundary, MAX_ROOF_DZ_M, MAX_ROOF_GAP_M};
+use crate::species::Ability;
 
 pub const CELL_M: f32 = 8.0;
 pub const BAND: f32 = FENCE_TOP_HALF_WIDTH;
@@ -29,6 +30,14 @@ const FLOAT_DEPTH: f32 = 0.22;
 pub const AFLOAT: f32 = 0.9;
 pub const CANOPY_FRACTION: f32 = 0.6;
 pub const DEFAULT_TREE: (f32, f32, f32, f32) = (9.0, 0.15, 3.15, 2.0);
+
+pub fn fence_grip(material: FenceMaterial) -> Grip {
+    match material {
+        FenceMaterial::Wood | FenceMaterial::Metal => Grip::Rails,
+        FenceMaterial::ChainLink | FenceMaterial::Hedge => Grip::Mesh,
+        FenceMaterial::Brick | FenceMaterial::Stone => Grip::Rough,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Vec3 {
@@ -72,22 +81,21 @@ impl TreeInfo {
 pub struct FenceSeg {
     pub fence: u32,
     pub a: Vec2,
-    ux: f32,
-    uy: f32,
+    u: Vec2,
     pub len: f32,
     pub s_start: f32,
 }
 
 impl FenceSeg {
     pub fn local(&self, p: Vec2) -> (f32, f32) {
-        let (dx, dy) = (p.x - self.a.x, p.y - self.a.y);
-        (dx * self.ux + dy * self.uy, -dx * self.uy + dy * self.ux)
+        let d = p - self.a;
+        (d.dot(self.u), d.dot(self.u.perp()))
     }
     pub fn normal(&self) -> Vec2 {
-        Vec2::new(-self.uy, self.ux)
+        self.u.perp()
     }
     pub fn point_at(&self, s: f32) -> Vec2 {
-        Vec2::new(self.a.x + self.ux * s, self.a.y + self.uy * s)
+        self.a + self.u * s
     }
 }
 
@@ -123,8 +131,8 @@ impl Other {
 
     pub fn ends(&self) -> (Vec2, Vec2) {
         let (s, c) = self.heading.sin_cos();
-        let p = self.at.xy();
-        (Vec2::new(p.x + c * self.fit.ahead, p.y + s * self.fit.ahead), Vec2::new(p.x - c * self.fit.behind, p.y - s * self.fit.behind))
+        let (p, dir) = (self.at.xy(), Vec2::new(c, s));
+        (p + dir * self.fit.ahead, p - dir * self.fit.behind)
     }
 }
 
@@ -146,8 +154,8 @@ fn near_cell(p: Vec2) -> (i32, i32) {
 }
 
 fn file(cells: &mut BTreeMap<(i32, i32), Vec<u32>>, i: usize, (lo, hi): (Vec2, Vec2)) {
-    let r = crate::map::SOLID_REACH_M;
-    let (a, b) = (near_cell(Vec2::new(lo.x - r, lo.y - r)), near_cell(Vec2::new(hi.x + r, hi.y + r)));
+    let pad = Vec2::new(crate::map::SOLID_REACH_M, crate::map::SOLID_REACH_M);
+    let (a, b) = (near_cell(lo - pad), near_cell(hi + pad));
     for c in (a.1..=b.1).flat_map(|y| (a.0..=b.0).map(move |x| (x, y))) {
         cells.entry(c).or_default().push(i as u32);
     }
@@ -171,8 +179,8 @@ impl Around {
     pub fn new(others: Vec<Other>, layers: [Arc<Layer>; 2]) -> Around {
         let mut cells = BTreeMap::new();
         for (i, o) in others.iter().enumerate() {
-            let reach = o.fit.ahead.max(o.fit.behind) + o.fit.r;
-            file(&mut cells, i, (Vec2::new(o.at.x - reach, o.at.y - reach), Vec2::new(o.at.x + reach, o.at.y + reach)));
+            let reach = Vec2::new(o.fit.ahead.max(o.fit.behind) + o.fit.r, o.fit.ahead.max(o.fit.behind) + o.fit.r);
+            file(&mut cells, i, (o.at.xy() - reach, o.at.xy() + reach));
         }
         Around { others, cells, layers }
     }
@@ -260,18 +268,17 @@ impl Scene<'_> {
 
     pub fn press(&self, at: Vec3, heading: f32, fit: Fit, each: &mut dyn FnMut(Contact)) {
         let (sin, cos) = heading.sin_cos();
-        let dir = Vec2::new(cos, sin);
-        let end = |s: f32| Vec2::new(at.x + dir.x * s, at.y + dir.y * s);
+        let (dir, xy) = (Vec2::new(cos, sin), at.xy());
+        let end = |s: f32| xy + dir * s;
         let (nose, tail) = (end(fit.ahead), end(-fit.behind));
         let stride = self.over + EPS;
         let mut slopes: Option<(f32, f32)> = None;
         let mut base = |on: Vec2| {
-            let s = (on.x - at.x) * dir.x + (on.y - at.y) * dir.y;
+            let s = (on - xy).dot(dir);
             let tip = |p: Vec2, far: f32| {
                 let give = LEAN * far;
                 let rise = self.floor(p, at.z, give) - at.z;
-                let mid = Vec2::new((p.x + at.x) * 0.5, (p.y + at.y) * 0.5);
-                let ledge = rise > 2.0 * stride && self.floor(mid, at.z, give) - at.z < 0.25 * rise;
+                let ledge = rise > 2.0 * stride && self.floor(p.lerp(xy, 0.5), at.z, give) - at.z < 0.25 * rise;
                 if rise.abs() <= give + 0.1 && !ledge { rise.clamp(-give, give) / far } else { 0.0 }
             };
             let (up, down) = *slopes.get_or_insert_with(|| if fit.ahead + fit.behind < 1e-3 { (0.0, 0.0) } else { (tip(end(fit.ahead + 0.5 * fit.r), fit.ahead + 0.5 * fit.r), tip(end(-fit.behind - 0.5 * fit.r), fit.behind + 0.5 * fit.r)) });
@@ -288,25 +295,24 @@ impl Scene<'_> {
                 each(Contact { owner, depth, n: g.n, lo, hi, base: b });
             }
         };
-        self.solids(at.xy(), &mut |s| {
+        self.solids(xy, &mut |s| {
             let g = s.form.gap(nose, tail);
             if g.d < fit.r && !(s.pass_cm > 0.0 && fit.r <= self.shape.slim + EPS && judge(self.t, &LinkKind::Squeeze { w_cm: s.pass_cm, h_cm: s.pass_cm }).allowed()) {
-                let mid = s.form.covers(at.xy());
-                let (lo, hi) = s.span(&self.w.map, if mid { at.xy() } else { g.at });
+                let mid = s.form.covers(xy);
+                let (lo, hi) = s.span(&self.w.map, if mid { xy } else { g.at });
                 touch(s.owner, g, lo, hi, stride, mid);
             }
         });
-        for o in self.around.bodies(at.xy()).filter(|o| o.id != self.me) {
+        for o in self.around.bodies(xy).filter(|o| o.id != self.me) {
             let mut g = o.gap(nose, tail);
             if g.d == -o.fit.r {
-                let d = Vec2::new(at.x - o.at.x, at.y - o.at.y);
-                let l = d.x.hypot(d.y);
+                let d = xy - o.at.xy();
                 let side = if o.id > self.me { 1.0 } else { -1.0 };
-                g.n = if l > 1e-3 { Vec2::new(d.x / l, d.y / l) } else { Vec2::new(-dir.y * side, dir.x * side) };
+                g.n = if d.len() > 1e-3 { d.norm() } else { dir.perp() * side };
             }
             touch(Owner::Body(o.id), g, o.at.z, o.at.z + o.fit.height, 0.02, true);
         }
-        for bi in self.w.buildings_near(at.xy()) {
+        for bi in self.w.buildings_near(xy) {
             let b = &self.w.map.buildings[bi as usize];
             if self.w.let_in(self.t, bi, at) {
                 self.rooms(bi, at, dir, fit, &mut base, each);
@@ -327,30 +333,29 @@ impl Scene<'_> {
     }
 
     fn rooms(&self, bi: u32, at: Vec3, dir: Vec2, fit: Fit, base: &mut dyn FnMut(Vec2) -> f32, each: &mut dyn FnMut(Contact)) {
-        let w = self.w;
+        let (w, xy) = (self.w, at.xy());
         let b = &w.map.buildings[bi as usize];
         let reach = fit.ahead.max(fit.behind) + fit.r;
-        let Some(it) = w.interior(bi).map(|it| it.within(at.xy(), reach)) else { return };
-        let open = it.walls.is_empty() && it.furniture.is_empty() && map::dist_to_boundary(&b.footprint, at.xy()) > map::OUTER_WALL_M + reach;
-        if open && it.level_at(b, at.xy(), at.z + 0.03).is_some() {
+        let Some(it) = w.interior(bi).map(|it| it.within(xy, reach)) else { return };
+        let open = it.walls.is_empty() && it.furniture.is_empty() && map::dist_to_boundary(&b.footprint, xy) > map::OUTER_WALL_M + reach;
+        if open && it.level_at(b, xy, at.z + 0.03).is_some() {
             return;
         }
         let n = ((fit.ahead + fit.behind) / SAMPLE_M).ceil().max(1.0);
-        let side = Vec2::new(-dir.y, dir.x);
-        let end = |s: f32, l: f32| Vec2::new(at.x + dir.x * s + side.x * l, at.y + dir.y * s + side.y * l);
+        let side = dir.perp();
         let shut = |p: Vec2, z: f32| map::point_in_polygon(p, &b.footprint) && w.below_roof(bi, p, z) && !it.is_free(b, p, z + 0.03, &|ps| w.passage_fits(self.t, ps));
         let mut test = |s: f32, l: f32| {
-            let p = end(s, l);
-            let off = if l == 0.0 { Vec2::new(dir.x * s, dir.y * s) } else { Vec2::new(side.x * l, side.y * l) };
-            let d = off.x.hypot(off.y).max(1e-3);
-            let back = |m: f32| Vec2::new(p.x - off.x * m / d, p.y - off.y * m / d);
-            let z = base(back(0.0));
-            if !shut(back(0.0), z) {
+            let p = xy + dir * s + side * l;
+            let off = if l == 0.0 { dir * s } else { side * l };
+            let d = off.len().max(1e-3);
+            let unit = off / d;
+            let z = base(p);
+            if !shut(p, z) {
                 return;
             }
             let deep = fit.r.min(d);
-            let depth = (1..ROOM_STEPS).map(|k| deep * k as f32 / ROOM_STEPS as f32).find(|m| !shut(back(*m), z)).unwrap_or(deep);
-            each(Contact { owner: Owner::Building(bi), depth, n: Vec2::new(-off.x / d, -off.y / d), lo: f32::NEG_INFINITY, hi: NEVER, base: z });
+            let depth = (1..ROOM_STEPS).map(|k| deep * k as f32 / ROOM_STEPS as f32).find(|&m| !shut(p - unit * m, z)).unwrap_or(deep);
+            each(Contact { owner: Owner::Building(bi), depth, n: -unit, lo: f32::NEG_INFINITY, hi: NEVER, base: z });
         };
         for k in 0..=n as usize {
             let s = -fit.behind + (fit.ahead + fit.behind) * k as f32 / n;
@@ -374,10 +379,7 @@ impl Scene<'_> {
                 *d = Some(c);
             }
         });
-        deepest.into_iter().flatten().fold(Vec2::default(), |v, c| {
-            let k = (c.depth - 0.5 * SLOP_M).max(0.0);
-            Vec2::new(v.x + c.n.x * k, v.y + c.n.y * k)
-        })
+        deepest.into_iter().flatten().fold(Vec2::ZERO, |v, c| v + c.n * (c.depth - 0.5 * SLOP_M).max(0.0))
     }
 
     pub fn wet(&self, p: Vec2) -> bool {
@@ -391,9 +393,7 @@ impl Scene<'_> {
 
 pub struct World3D {
     map: MapData,
-    w: usize,
-    h: usize,
-    cells: Vec<Vec<Item>>,
+    grid: SpatialGrid<Item>,
     segs: Vec<FenceSeg>,
     trees: Vec<TreeInfo>,
     links: Vec<RoofLink>,
@@ -409,58 +409,25 @@ fn lowest_roof(b: &map::Building) -> f32 {
     inside.chain(b.footprint.iter().copied()).map(|p| map::roof_height(b, p)).fold(b.base_m + b.height, f32::min) - LOW_SLACK_M
 }
 
-pub fn point_in_polygon(p: Vec2, poly: &[Vec2]) -> bool {
-    let mut inside = false;
-    let mut j = poly.len() - 1;
-    for i in 0..poly.len() {
-        let (a, b) = (poly[i], poly[j]);
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
-
-fn dist(a: Vec2, b: Vec2) -> f32 {
-    ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
-}
-
-fn grid_dim(extent: f32) -> usize {
-    (extent / CELL_M).ceil().max(1.0) as usize + 1
-}
-
-fn cell_of(v: f32, n: usize) -> usize {
-    ((v / CELL_M).floor().max(0.0) as usize).min(n - 1)
-}
+pub use area::geom::point_in_polygon;
 
 impl World3D {
     pub fn build(map: &MapData) -> World3D {
         let mut map = map.clone();
         map.build_index();
-        let (w, h) = (grid_dim(map.width), grid_dim(map.height));
-        let mut cells: Vec<Vec<Item>> = vec![Vec::new(); w * h];
+        let mut grid = SpatialGrid::<Item>::from_size(map.width, map.height, CELL_M);
         let mut add = |item: Item, lo: Vec2, hi: Vec2, r: f32| {
-            for cy in cell_of(lo.y - r, h)..=cell_of(hi.y + r, h) {
-                for cx in cell_of(lo.x - r, w)..=cell_of(hi.x + r, w) {
-                    cells[cy * w + cx].push(item);
-                }
-            }
+            let pad = Vec2::new(r, r);
+            grid.insert_rect(lo - pad, hi + pad, item);
         };
         let mut segs = Vec::new();
         for (fi, f) in map.fences.iter().enumerate() {
             let mut s_start = 0.0;
             for pair in f.points.windows(2) {
-                let len = dist(pair[0], pair[1]);
+                let d = pair[1] - pair[0];
+                let len = d.len();
                 if len >= 1e-3 {
-                    let seg = FenceSeg {
-                        fence: fi as u32,
-                        a: pair[0],
-                        ux: (pair[1].x - pair[0].x) / len,
-                        uy: (pair[1].y - pair[0].y) / len,
-                        len,
-                        s_start,
-                    };
+                    let seg = FenceSeg { fence: fi as u32, a: pair[0], u: d / len, len, s_start };
                     let (lo, hi) = bbox(pair);
                     add(Item::Seg(segs.len() as u32), lo, hi, 0.6);
                     segs.push(seg);
@@ -472,14 +439,8 @@ impl World3D {
         let mut has_record = vec![false; map.props.len()];
         for t in &map.trees {
             has_record[t.prop as usize] = true;
-            trees.push(TreeInfo {
-                pos: map.props[t.prop as usize].pos,
-                base_m: map.ground_height(map.props[t.prop as usize].pos),
-                height_m: t.height_m,
-                trunk_radius_m: t.trunk_radius_m,
-                crown_radius_m: t.crown_radius_m,
-                lowest_branch_m: t.lowest_branch_m,
-            });
+            let pos = map.props[t.prop as usize].pos;
+            trees.push(TreeInfo { pos, base_m: map.ground_height(pos), height_m: t.height_m, trunk_radius_m: t.trunk_radius_m, crown_radius_m: t.crown_radius_m, lowest_branch_m: t.lowest_branch_m });
         }
         for (i, p) in map.props.iter().enumerate() {
             if p.kind == PropKind::Tree && !has_record[i] {
@@ -493,15 +454,21 @@ impl World3D {
         for (i, d) in map.drainpipes.iter().enumerate() {
             add(Item::Pipe(i as u32), d.pos, d.pos, 0.6);
         }
-        for (i, b) in map.buildings.iter().enumerate() {
-            let (lo, hi) = bbox(&b.footprint);
+        let boxes: Vec<(Vec2, Vec2)> = map.buildings.iter().map(|b| bbox(&b.footprint)).collect();
+        for (i, &(lo, hi)) in boxes.iter().enumerate() {
             add(Item::Building(i as u32), lo, hi, NEAR_BUILDING_M);
         }
         let links = if map.roof_links.is_empty() { derive_roof_links(&map) } else { map.roof_links.clone() };
-        let pools = map.yard_objects.iter().filter(|y| y.kind == map::YardKind::Pool && y.height_m <= 0.5).map(|y| (y.outline.clone(), map.yard_base(&y.outline) + map::WATER_RISE)).collect();
+        let mut pools: Vec<(Vec<Vec2>, f32)> = map.yard_objects.iter().filter_map(|y| match y.kind {
+            map::YardKind::Pool if y.height_m <= 0.5 => Some((y.outline.clone(), map.yard_base(&y.outline) + map::WATER_RISE)),
+            map::YardKind::HotTub => Some((y.outline.clone(), map.yard_base(&y.outline) + y.height_m - 0.12)),
+            _ => None,
+        }).collect();
+        for p in map.props.iter().filter(|p| p.kind.fixture() == Some(area::FixtureKind::Fountain)) {
+            pools.push((crate::map::ring_poly(p.pos, 1.8, 16), map.ground_height(p.pos) + 0.44));
+        }
         let lows = map.buildings.iter().map(lowest_roof).collect();
-        let boxes = map.buildings.iter().map(|b| bbox(&b.footprint)).collect();
-        World3D { map, w, h, cells, segs, trees, links, pools, lows, boxes }
+        World3D { map, grid, segs, trees, links, pools, lows, boxes }
     }
 
     pub fn map(&self) -> &MapData {
@@ -516,7 +483,7 @@ impl World3D {
     }
 
     fn cell(&self, p: Vec2) -> &[Item] {
-        &self.cells[cell_of(p.y, self.h) * self.w + cell_of(p.x, self.w)]
+        &self.grid.cells[self.grid.bounds.slot(p)]
     }
 
     pub fn surface_height(&self, p: Vec2) -> f32 {
@@ -524,7 +491,7 @@ impl World3D {
     }
 
     pub fn building_at(&self, p: Vec2) -> Option<u32> {
-        self.buildings_within(p, 0.0).find(|i| point_in_polygon(p, &self.map.buildings[*i as usize].footprint))
+        self.buildings_within(p, 0.0).find(|i| self.map.buildings[*i as usize].contains(p))
     }
 
     fn buildings_within(&self, p: Vec2, reach: f32) -> impl Iterator<Item = u32> + '_ {
@@ -580,21 +547,21 @@ impl World3D {
 
     pub fn pipes_near(&self, p: Vec2, r: f32) -> impl Iterator<Item = &Drainpipe> + '_ {
         self.cell(p).iter().filter_map(move |it| match it {
-            Item::Pipe(i) if dist(self.map.drainpipes[*i as usize].pos, p) <= r => Some(&self.map.drainpipes[*i as usize]),
+            Item::Pipe(i) if self.map.drainpipes[*i as usize].pos.dist(p) <= r => Some(&self.map.drainpipes[*i as usize]),
             _ => None,
         })
     }
 
     pub fn trees_near(&self, p: Vec2, r: f32) -> impl Iterator<Item = &TreeInfo> + '_ {
         self.cell(p).iter().filter_map(move |it| match it {
-            Item::Tree(i) if dist(self.trees[*i as usize].pos, p) <= r + self.trees[*i as usize].trunk_radius_m => Some(&self.trees[*i as usize]),
+            Item::Tree(i) if self.trees[*i as usize].pos.dist(p) <= r + self.trees[*i as usize].trunk_radius_m => Some(&self.trees[*i as usize]),
             _ => None,
         })
     }
 
     pub fn canopies_at(&self, p: Vec2) -> impl Iterator<Item = &TreeInfo> + '_ {
         self.cell(p).iter().filter_map(move |it| match it {
-            Item::Tree(i) if dist(self.trees[*i as usize].pos, p) <= self.trees[*i as usize].crown_radius_m => Some(&self.trees[*i as usize]),
+            Item::Tree(i) if self.trees[*i as usize].pos.dist(p) <= self.trees[*i as usize].crown_radius_m => Some(&self.trees[*i as usize]),
             _ => None,
         })
     }
@@ -657,7 +624,7 @@ impl World3D {
     fn let_in(&self, t: &Traits, bi: u32, at: Vec3) -> bool {
         let Some(it) = self.interior(bi) else { return false };
         let p = at.xy();
-        map::point_in_polygon(p, &self.map.buildings[bi as usize].footprint) && self.below_roof(bi, p, at.z)
+        self.map.buildings[bi as usize].contains(p) && self.below_roof(bi, p, at.z)
             || it.passages.iter().any(|ps| ps.kind.is_entry() && map::dist_seg(p, ps.a, ps.b) < ENTRY_NEAR_M + ps.half_width_m && at.z > ps.bottom_z - t.step_up_m() - 0.1 && at.z < ps.top_z() && self.passage_fits(t, ps))
     }
 
@@ -672,12 +639,7 @@ impl World3D {
     }
 
     pub fn fence_climb(&self, t: &Traits, f: &Fence, z: f32) -> Verdict {
-        let grip = |material| match material {
-            map::FenceMaterial::Wood | map::FenceMaterial::Metal => Grip::Rails,
-            map::FenceMaterial::ChainLink | map::FenceMaterial::Hedge => Grip::Mesh,
-            map::FenceMaterial::Brick | map::FenceMaterial::Stone => Grip::Rough,
-        };
-        judge(t, &LinkKind::Climb { grip: grip(f.material_at(z)) }).worst(judge(t, &LinkKind::Climb { grip: grip(f.material_at(f.height)) }))
+        judge(t, &LinkKind::Climb { grip: fence_grip(f.material_at(z)) }).worst(judge(t, &LinkKind::Climb { grip: fence_grip(f.material_at(f.height)) }))
     }
 
     pub fn opening_passable(&self, t: &Traits, o: &Opening) -> bool {
@@ -694,7 +656,7 @@ impl World3D {
         let mut h = self.map.ground_at(p).height.max(float.unwrap_or(f32::NEG_INFINITY));
         for bi in self.buildings_near(p) {
             let b = &self.map.buildings[bi as usize];
-            if !map::point_in_polygon(p, &b.footprint) {
+            if !b.contains(p) {
                 continue;
             }
             let low = self.lows[bi as usize];
@@ -740,6 +702,7 @@ impl World3D {
     }
 
     pub fn top_ok(&self, t: &Traits, f: &Fence) -> bool {
-        judge(t, &LinkKind::FenceTop { width_cm: f.top_width_cm }).allowed() && f.top_width_cm >= FENCE_TOP_RATIO * t.length_cm
+        let top = f.walkable_top_cm();
+        top > 0.0 && judge(t, &LinkKind::FenceTop { width_cm: top }).allowed() && top >= FENCE_TOP_RATIO * t.length_cm
     }
 }

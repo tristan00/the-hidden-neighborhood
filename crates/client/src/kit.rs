@@ -228,6 +228,59 @@ impl<'a> Kit<'a> {
         self.g.blob_smooth(p, r, 8, 12);
         self
     }
+
+    pub fn boxes(&mut self, items: &[(Vec3, Vec3)]) -> &mut Self {
+        for &(c, s) in items {
+            self.boxed(c, s);
+        }
+        self
+    }
+
+    pub fn pair_x(&mut self, x: f32, y: f32, z: f32, size: Vec3) -> &mut Self {
+        self.boxed(Vec3::new(-x, y, z), size).boxed(Vec3::new(x, y, z), size)
+    }
+
+    pub fn sign_board(&mut self, c: Vec3, w: f32, h: f32, thick: f32) -> &mut Self {
+        self.plate(c, &rounded(w, h, h.min(w) * 0.12), thick)
+    }
+
+    pub fn flanged_post(&mut self, at: Vec3, h: f32, post: Vec2, pad: Vec2, pad_h: f32) -> &mut Self {
+        self.boxed(at + Vec3::Y * (h * 0.5), Vec3::new(post.x, h, post.y))
+            .boxed(at + Vec3::Y * (pad_h * 0.5), Vec3::new(pad.x, pad_h, pad.y))
+    }
+
+    pub fn slat_run(&mut self, start: Vec3, step: Vec3, count: usize, size: Vec3, bevel: f32, q: Quat, mut paint: impl FnMut(&mut Self, usize)) -> &mut Self {
+        for i in 0..count {
+            paint(self, i);
+            let c = start + step * i as f32;
+            if bevel > 0.0 {
+                self.round(c, size, bevel, q);
+            } else {
+                self.turned(c, size, q);
+            }
+        }
+        self
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn louvered_cabinet(&mut self, w: f32, h: f32, d: f32, pad_h: f32, pad_over: f32, body: Color, pad: Color, vents: &[(f32, usize, f32, f32, f32)]) -> &mut Self {
+        self.paint(pad, Surface::Concrete, 0.0)
+            .boxed(Vec3::Y * (pad_h * 0.45), Vec3::new(w + pad_over, pad_h, d + pad_over))
+            .paint(body, Surface::Paint, 0.5)
+            .boxed(Vec3::Y * (h * 0.5 + pad_h * 0.6), Vec3::new(w, h, d));
+        for &(y0, n, dy, vw, vd) in vents {
+            for s in [-1.0f32, 1.0] {
+                self.paint(crate::paint::shade(body, 0.52), Surface::Paint, 0.5)
+                    .slat_run(Vec3::new(s * w * 0.25, y0, d * 0.5 + 0.018), Vec3::Y * dy, n, Vec3::new(vw, (dy.abs() * 0.4).max(0.012), vd), 0.0, Quat::IDENTITY, |_, _| {});
+            }
+        }
+        self
+    }
+
+    pub fn dome_extrude(&mut self, cy: f32, rx: f32, ry: f32, steps: usize, x0: f32, x1: f32) -> &mut Self {
+        let prof: Vec<(f32, f32)> = (0..=steps).map(|i| { let a = i as f32 / steps as f32 * PI; (a.cos() * rx, cy + a.sin() * ry) }).collect();
+        self.extrude(&prof, x0, x1)
+    }
 }
 
 pub fn polygon(n: usize, r: f32, start: f32) -> Vec<(f32, f32)> {

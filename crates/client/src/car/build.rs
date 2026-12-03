@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_PI_2, PI};
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 
 use bevy::prelude::*;
 
@@ -30,12 +30,11 @@ pub enum Livery {
 }
 
 fn skin(form: usize, detail: Detail) -> &'static Skin {
-    static SKINS: [[OnceLock<Skin>; 3]; FORMS.len()] = [const { [const { OnceLock::new() }; 3] }; FORMS.len()];
+    static SKINS: LazyLock<Vec<[OnceLock<Skin>; 3]>> = LazyLock::new(|| (0..FORMS.len()).map(|_| [const { OnceLock::new() }; 3]).collect());
     SKINS[form][detail as usize].get_or_init(|| FORMS[form].skin(detail))
 }
 
 struct Maker<'a> {
-    form: usize,
     f: &'static Form,
     k: Kit<'a>,
     panes: Geo,
@@ -53,6 +52,12 @@ const BLACK: Color = Color::srgb(0.035, 0.036, 0.038);
 impl Maker<'_> {
     fn full(&self) -> bool {
         self.detail == Detail::Full
+    }
+
+    fn mirror_sides(&mut self, mut f: impl FnMut(&mut Self, f32, Vec3)) {
+        for side in [1.0f32, -1.0] {
+            f(self, side, Vec3::new(1.0, 1.0, side));
+        }
     }
 
     fn dirt(&self, p: Vec3) -> f32 {
@@ -113,9 +118,8 @@ impl Maker<'_> {
 
     fn shell(&mut self, skin: &Skin) {
         let full = self.full();
-        let holed = self.detail != Detail::Low;
         let mut edges: HashMap<(u32, u32), [Option<usize>; 2]> = HashMap::new();
-        if holed {
+        if full {
             for (i, t) in skin.t.iter().enumerate() {
                 for k in 0..3 {
                     let (a, b) = (t[k].min(t[(k + 1) % 3]), t[k].max(t[(k + 1) % 3]));
@@ -129,12 +133,11 @@ impl Maker<'_> {
             (skin.parts[x] != skin.parts[y]).then_some((a, b, x, y))
         }).collect();
         walls.sort_unstable();
-        for side in [1.0f32, -1.0] {
-            let flip = Vec3::new(1.0, 1.0, side);
+        self.mirror_sides(|m, side, flip| {
             let mut ids: HashMap<(u32, Part), u32> = HashMap::new();
             let mut covers: HashMap<(u32, Part), u32> = HashMap::new();
             for (t, &part) in skin.t.iter().zip(&skin.parts) {
-                if part == Part::Hole && holed {
+                if part == Part::Hole && full {
                     continue;
                 }
                 let order = |v: [u32; 3]| if side > 0.0 { v } else { [v[0], v[2], v[1]] };
@@ -142,92 +145,89 @@ impl Maker<'_> {
                 if lens {
                     let v = t.map(|i| *covers.entry((i, part)).or_insert_with(|| {
                         let q = &skin.q[i as usize];
-                        self.glass(part, q.s, q.n);
-                        let sunk = if matches!(part, Part::Glass | Part::Screen) { self.depth(part, q.n) } else { q.n * 0.001 };
-                        let (p, n) = (self.k.p((q.p - sunk) * flip), self.k.q * (q.n * flip));
-                        self.panes.point(p, n)
+                        m.glass(part, q.s, q.n);
+                        let sunk = if matches!(part, Part::Glass | Part::Screen) { m.depth(part, q.n) } else { q.n * 0.001 };
+                        let (p, n) = (m.k.p((q.p - sunk) * flip), m.k.q * (q.n * flip));
+                        m.panes.point(p, n)
                     }));
-                    self.panes.face(order(v));
+                    m.panes.face(order(v));
                     if matches!(part, Part::Glass | Part::Screen) {
                         continue;
                     }
                 }
                 let v = t.map(|i| *ids.entry((i, part)).or_insert_with(|| {
                     let q = &skin.q[i as usize];
-                    self.ink(part, q.p, q.n);
-                    let sunk = self.depth(part, q.n);
-                    let (p, n) = (self.k.p((q.p - sunk) * flip), self.k.q * (q.n * flip));
-                    self.k.g.point(p, n)
+                    m.ink(part, q.p, q.n);
+                    let sunk = m.depth(part, q.n);
+                    let (p, n) = (m.k.p((q.p - sunk) * flip), m.k.q * (q.n * flip));
+                    m.k.g.point(p, n)
                 }));
-                self.k.g.face(order(v));
+                m.k.g.face(order(v));
             }
             for &(a, b, x, y) in &walls {
                 let (px, py) = (skin.parts[x], skin.parts[y]);
                 let (qa, qb) = (&skin.q[a as usize], &skin.q[b as usize]);
-                let (low, high) = if self.depth(px, qa.n).length_squared() > self.depth(py, qa.n).length_squared() { (x, y) } else { (y, x) };
+                let (low, high) = if m.depth(px, qa.n).length_squared() > m.depth(py, qa.n).length_squared() { (x, y) } else { (y, x) };
                 let (pl, ph) = (skin.parts[low], skin.parts[high]);
-                let [ha, hb, lb, la] = [(ph, qa), (ph, qb), (pl, qb), (pl, qa)].map(|(p, q)| q.p - self.depth(p, q.n));
+                let [ha, hb, lb, la] = [(ph, qa), (ph, qb), (pl, qb), (pl, qa)].map(|(p, q)| q.p - m.depth(p, q.n));
                 if ha.distance_squared(la) < 1e-8 {
                     continue;
                 }
                 let inner = skin.t[low].iter().map(|i| skin.q[*i as usize].p).sum::<Vec3>() / 3.0;
                 match pl {
-                    Part::Recess | Part::Bed => self.ink(if pl == Part::Bed { Part::Paint } else { ph }, qa.p, qa.n),
-                    Part::Lamp => { self.k.paint(candy(40, 42, 45), S::Plastic, 0.4); }
-                    _ => { self.k.paint(BLACK, S::Plastic, 0.6); }
+                    Part::Recess | Part::Bed => m.ink(if pl == Part::Bed { Part::Paint } else { ph }, qa.p, qa.n),
+                    Part::Lamp => { m.k.paint(candy(40, 42, 45), S::Plastic, 0.4); }
+                    _ => { m.k.paint(BLACK, S::Plastic, 0.6); }
                 }
-                let quad = [ha, hb, lb, la].map(|p| self.k.p(p * flip));
-                let out = self.k.q * ((inner - (qa.p + qb.p) * 0.5) * flip);
-                self.k.g.quad(quad[0], quad[1], quad[2], quad[3], out);
+                let quad = [ha, hb, lb, la].map(|p| m.k.p(p * flip));
+                let out = m.k.q * ((inner - (qa.p + qb.p) * 0.5) * flip);
+                m.k.g.quad(quad[0], quad[1], quad[2], quad[3], out);
             }
-        }
+        });
         if full {
-            self.lining();
+            self.lining(skin);
             self.seams(skin);
         }
     }
 
     fn seams(&mut self, skin: &Skin) {
-        for side in [1.0f32, -1.0] {
-            let flip = Vec3::new(1.0, 1.0, side);
+        self.mirror_sides(|m, side, flip| {
             for s in skin.seams.iter().filter(|s| side > 0.0 || !s.handed) {
                 let [a, b] = s.ends;
                 let along = (b.0 - a.0).normalize_or(Vec3::X);
                 let rows = [-0.0055f32, 0.0, 0.0055].map(|w| [a, b].map(|(p, n)| {
                     let out = n.cross(along) * w;
-                    self.ink(s.part, p, n);
-                    if w == 0.0 { self.k.g.cur = [0.002, 0.002, 0.002, 1.0] }
-                    let (at, m) = (self.k.p((p + out + n * 0.0016) * flip), self.k.q * ((n + out * 30.0).normalize() * flip));
-                    self.k.g.point(at, m)
+                    m.ink(s.part, p, n);
+                    if w == 0.0 { m.k.g.cur = [0.002, 0.002, 0.002, 1.0] }
+                    let (at, norm) = (m.k.p((p + out + n * 0.0016) * flip), m.k.q * ((n + out * 30.0).normalize() * flip));
+                    m.k.g.point(at, norm)
                 }));
                 for w in rows.windows(2) {
-                    self.k.g.quad_ids([w[0][0], w[0][1], w[1][1], w[1][0]]);
+                    m.k.g.quad_ids([w[0][0], w[0][1], w[1][1], w[1][0]]);
                 }
             }
-        }
+        });
     }
 
-    fn lining(&mut self) {
-        let skin = skin(self.form, Detail::Mid);
-        for side in [1.0f32, -1.0] {
-            let flip = Vec3::new(1.0, 1.0, side);
+    fn lining(&mut self, skin: &Skin) {
+        self.mirror_sides(|m, side, flip| {
             let mut inside: HashMap<u32, u32> = HashMap::new();
             for t in &skin.liner {
-                let m = t.iter().map(|i| skin.q[*i as usize].p).sum::<Vec3>() / 3.0;
-                let s = self.f.len * 0.5 - m.x;
-                if m.y < self.f.floor + 0.1 || s < self.f.hood.0 - 0.1 || self.f.bed.is_some_and(|b| s > b.0 - 0.1) || s > self.f.len - 0.12 {
+                let mid = t.iter().map(|i| skin.q[*i as usize].p).sum::<Vec3>() / 3.0;
+                let s = m.f.len * 0.5 - mid.x;
+                if mid.y < m.f.floor + 0.04 || m.f.bed.is_some_and(|b| s > b.0 - 0.06) {
                     continue;
                 }
                 let v = t.map(|i| *inside.entry(i).or_insert_with(|| {
                     let q = &skin.q[i as usize];
-                    let over = q.p.y > self.f.belt_at(q.s) + 0.06;
-                    self.k.paint(if over { candy(96, 94, 90) } else { candy(34, 34, 36) }, S::Fabric, 0.0);
-                    let (p, n) = (self.k.p((q.p - q.n * 0.04) * flip), self.k.q * (q.n * flip * -1.0));
-                    self.k.g.point(p, n)
+                    let over = q.p.y > m.f.belt_at(q.s) + 0.06;
+                    m.k.paint(if over { candy(96, 94, 90) } else { candy(34, 34, 36) }, S::Fabric, 0.0);
+                    let (p, n) = (m.k.p((q.p - q.n * 0.018) * flip), m.k.q * (q.n * flip * -1.0));
+                    m.k.g.point(p, n)
                 }));
-                self.k.g.face(order_back(v, side));
+                m.k.g.face(order_back(v, side));
             }
-        }
+        });
     }
 
     fn running_gear(&mut self) {
@@ -236,11 +236,11 @@ impl Maker<'_> {
         let tyre = f.tyre();
         for s in [f.axles.0, f.axles.1] {
             let face = f.on_side(s, f.r * 2.0 + f.gap + 0.03).p.z - 0.022;
-            for side in [1.0f32, -1.0] {
+            self.mirror_sides(|m, side, _| {
                 let c = Vec3::new(f.x(s), f.r, side * face);
-                wheel(&mut self.k, c, side, f.r, tyre, self.look.wheel, self.look.look >> 2, self.detail);
-                if self.detail == Detail::Low { continue }
-                self.k.paint(candy(13, 13, 14), S::Plastic, 0.9);
+                wheel(&mut m.k, c, side, f.r, tyre, m.look.wheel, m.look.look >> 2, m.detail);
+                if m.detail == Detail::Low { return }
+                m.k.paint(candy(13, 13, 14), S::Plastic, 0.9);
                 let r = f.r + f.gap + 0.004;
                 let at = |i: i32, z: f32| { let a = -0.5 + (PI + 1.0) * i as f32 / 14.0; Vec3::new(f.x(s) + a.cos() * r, (f.r + a.sin() * r).max(f.under(s - a.cos() * r) + 0.03), side * z) };
                 let (inner, outer) = (hw - 0.31, hw - 0.02);
@@ -248,13 +248,13 @@ impl Maker<'_> {
                 let hub = Vec3::new(f.x(s), f.r, side * inner);
                 for i in 0..14 {
                     let quad = [at(i, inner), at(i + 1, inner), lip(i + 1), lip(i)];
-                    let out = self.k.q * ((hub - (quad[0] + quad[1]) * 0.5) * Vec3::new(1.0, 1.0, 0.0));
-                    let [a, b, c, d] = quad.map(|p| self.k.p(p));
-                    self.k.g.quad(a, b, c, d, out);
-                    let (h, out) = (self.k.p(hub), self.k.q * (Vec3::Z * side));
-                    self.k.g.tri(h, a, b, out);
+                    let out = m.k.q * ((hub - (quad[0] + quad[1]) * 0.5) * Vec3::new(1.0, 1.0, 0.0));
+                    let [a, b, c, d] = quad.map(|p| m.k.p(p));
+                    m.k.g.quad(a, b, c, d, out);
+                    let (h, out) = (m.k.p(hub), m.k.q * (Vec3::Z * side));
+                    m.k.g.tri(h, a, b, out);
                 }
-            }
+            });
         }
         if self.full() {
             self.k.paint(candy(34, 33, 32), S::Plastic, 0.8);
@@ -287,7 +287,7 @@ impl Maker<'_> {
             self.k.taper((c - Vec3::new(0.0, 0.05, 0.03)) * flip, (q.p + Vec3::new(0.02, 0.01, -0.03)) * flip, 0.022, 0.03, 6);
             self.k.paint(candy(120, 130, 138), S::Chrome, 0.05);
             pod(&mut self.k, (c - Vec3::X * 0.054) * flip, Vec3::new(0.01, 0.055 * tall, 0.09), Quat::from_rotation_y(side * -0.12), 2.7, (4, 12));
-            for &(s, y) in f.handles {
+            for &(s, y) in &f.handles {
                 let h = f.on_side(s, y);
                 self.k.paint(shade(BLACK, 0.7), S::Plastic, 0.5);
                 pod(&mut self.k, (h.p + h.n * -0.004) * flip, Vec3::new(0.075, 0.026, 0.008), Quat::IDENTITY, 2.6, (4, 12));
@@ -329,7 +329,8 @@ impl Maker<'_> {
 
     fn lamps(&mut self) {
         let f = self.f;
-        for &(rear, part, _, pts) in f.faces {
+        for &(rear, part, _, ref pts) in &f.faces {
+            let pts = pts.as_slice();
             let (lo, hi) = self.spread(pts);
             let (mid, span) = ((lo + hi) * 0.5, hi - lo);
             if matches!(part, Part::Lamp | Part::Tail) {
@@ -429,7 +430,7 @@ impl Maker<'_> {
             self.k.paint(candy(96, 4, 8), S::Glass, 0.08);
             let turn = facing(q.n * Vec3::new(1.0, 1.0, side));
             pod(&mut self.k, q.p * Vec3::new(1.0, 1.0, side), Vec3::new(0.005, 0.014, 0.07), turn, 4.0, (4, 10));
-            let Some(&(_, _, _, pocket)) = f.faces.iter().find(|x| !x.0 && x.1 == Part::Trim && x.3[0].0 > 0.0) else { continue };
+            let Some(&(_, _, _, ref pocket)) = f.faces.iter().find(|x| !x.0 && x.1 == Part::Trim && x.3[0].0 > 0.0) else { continue };
             let mid = pocket.iter().fold(Vec2::ZERO, |a, p| a + Vec2::new(p.0, p.1)) / pocket.len() as f32;
             let q = f.on_girth(false, mid.x - f.wide * 0.5, mid.y - 0.02);
             let turn = facing((q.n * Vec3::new(1.0, 0.0, 0.5)).normalize() * Vec3::new(1.0, 1.0, side));
@@ -568,7 +569,7 @@ fn order_back(v: [u32; 3], side: f32) -> [u32; 3] {
 
 pub fn build(form: usize, look: Finish, detail: Detail, at: Vec3, yaw: f32) -> (Geo, Geo) {
     let mut solid = Geo::default();
-    let mut m = Maker { form, f: &FORMS[form], k: Kit::new(&mut solid, at, yaw), panes: Geo::default(), look, detail };
+    let mut m = Maker { f: &FORMS[form], k: Kit::new(&mut solid, at, yaw), panes: Geo::default(), look, detail };
     m.shell(skin(form, detail));
     m.running_gear();
     if detail != Detail::Low {
@@ -587,7 +588,7 @@ pub fn plate_spots(form: usize) -> [(Vec3, Vec3); 2] {
     let f = &FORMS[form];
     [(false, f.plates.0), (true, f.plates.1)].map(|(rear, y)| {
         let q = f.on_end(rear, 0.0, y);
-        let sunk = f.faces.iter().any(|x| x.1 == Part::Recess && x.0 == rear && convex(0.0, y, x.3, x.2) < 0.0);
+        let sunk = f.faces.iter().any(|x| x.1 == Part::Recess && x.0 == rear && convex(0.0, y, &x.3, x.2) < 0.0);
         (q.p + q.n * if sunk { -0.008 } else { 0.012 }, q.n)
     })
 }

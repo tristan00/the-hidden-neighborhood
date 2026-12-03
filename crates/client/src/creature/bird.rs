@@ -1,10 +1,11 @@
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use bevy::prelude::*;
+use serde::Deserialize;
 
 use super::eye::{Eye, Sockets};
 use super::pelt::*;
-use super::quad::Blob;
+use super::quad::{Blob, Look};
 use super::sdf::*;
 use super::{Joint, Model};
 use crate::models::{Build, Locomotion};
@@ -45,23 +46,21 @@ pub struct Quill {
 }
 
 pub struct Spot<'a> {
-    pub s: &'a Site,
-    pub h: Vec3,
-    pub p: Vec3,
+    pub look: Look<'a>,
     pub along: f32,
-    pub up: f32,
     pub throat: f32,
 }
 
-impl Spot<'_> {
-    pub fn face(&self) -> f32 {
-        step(0.35, 0.65, self.s.is(Part::Head))
+impl<'a> std::ops::Deref for Spot<'a> {
+    type Target = Look<'a>;
+    fn deref(&self) -> &Look<'a> {
+        &self.look
     }
+}
+
+impl Spot<'_> {
     pub fn leg(&self) -> f32 {
         step(0.4, 0.7, self.s.is(Part::Leg))
-    }
-    pub fn rough(&self, freq: f32, amp: f32) -> f32 {
-        amp * (noise(self.p * freq) + 0.5 * noise(self.p * freq * 2.3))
     }
 }
 
@@ -76,34 +75,50 @@ struct Frame {
 impl Frame {
     fn at<'a>(&self, s: &'a Site) -> Spot<'a> {
         let neck = self.head - self.chest;
-        Spot { s, h: s.p - self.head, p: s.p, along: (s.p - self.mid).dot(self.rear), up: s.n.dot(self.up), throat: (s.p - self.chest).dot(neck) / neck.length_squared() }
+        Spot { look: Look { s, h: s.p - self.head, p: s.p, up: s.n.dot(self.up) }, along: (s.p - self.mid).dot(self.rear), throat: (s.p - self.chest).dot(neck) / neck.length_squared() }
     }
 }
 
-#[derive(Clone)]
+fn default_bird_coat() -> fn(&Spot) -> Pelt {
+    |_| Pelt::plain(Vec3::ZERO)
+}
+
+fn default_bird_quill() -> fn(&Quill) -> Vec3 {
+    |_| Vec3::ZERO
+}
+
+#[derive(Clone, Deserialize)]
 pub struct Bill {
     pub at: [f32; 2],
     pub len: f32,
     pub w: f32,
     pub h: f32,
     pub low: f32,
+    #[serde(default)]
     pub bend: f32,
     pub taper: f32,
+    #[serde(default)]
     pub hook: f32,
     pub tip: f32,
+    #[serde(default)]
     pub gony: f32,
     pub reach: f32,
+    #[serde(default)]
     pub scoop: Option<f32>,
     pub upper_col: [u32; 2],
     pub lower_col: [u32; 2],
     pub fade: [f32; 2],
+    #[serde(default)]
     pub mark: Option<(f32, f32, u32, bool)>,
+    #[serde(default)]
     pub nare: Option<[f32; 4]>,
+    #[serde(default)]
     pub bristle: Option<(f32, u32)>,
+    #[serde(default)]
     pub cere: Option<(f32, f32, u32)>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize)]
 pub struct Wing {
     pub from: f32,
     pub tip: [f32; 2],
@@ -115,7 +130,7 @@ pub struct Wing {
     pub round: f32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize)]
 pub struct Tail {
     pub at: [f32; 2],
     pub len: f32,
@@ -126,10 +141,11 @@ pub struct Tail {
     pub blunt: f32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize)]
 pub struct Leg {
     pub hip: [f32; 3],
     pub heel: [f32; 2],
+    #[serde(default)]
     pub foot: f32,
     pub thigh: [f32; 3],
     pub boot: f32,
@@ -139,36 +155,41 @@ pub struct Leg {
     pub claw: f32,
     pub col: u32,
     pub claw_col: u32,
+    #[serde(default)]
     pub web: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize)]
 pub struct Bird {
     pub head: [f32; 2],
     pub neck: Vec<[f32; 4]>,
     pub torso: Vec<[f32; 4]>,
     pub skull: Vec<[f32; 4]>,
+    #[serde(default)]
     pub blobs: Vec<Blob>,
     pub eye: Eye,
+    #[serde(default)]
     pub ring: Option<(u32, f32)>,
     pub bill: Bill,
     pub wing: Wing,
     pub tail: Tail,
     pub leg: Leg,
+    #[serde(default)]
     pub crest: Option<f32>,
+    #[serde(default)]
     pub lace: Option<u32>,
+    #[serde(default)]
     pub patch: Option<u32>,
+    #[serde(skip)]
     pub trim: Option<fn(&Spot) -> f32>,
+    #[serde(skip)]
     pub speckle: Option<(u32, fn(&Spot) -> f32)>,
     pub fur: [f32; 3],
     pub plume: f32,
+    #[serde(skip, default = "default_bird_coat")]
     pub coat: fn(&Spot) -> Pelt,
+    #[serde(skip, default = "default_bird_quill")]
     pub quill: fn(&Quill) -> Vec3,
-}
-
-pub fn trunk(pitch: f32, at: [f32; 2], list: &[[f32; 4]]) -> Vec<[f32; 4]> {
-    let (s, c) = pitch.to_radians().sin_cos();
-    list.iter().map(|[a, up, w, h]| [at[1] + a * c + up * s, at[0] - a * s + up * c, *w, *h]).collect()
 }
 
 fn along(list: &[[f32; 4]], t: f32) -> [f32; 4] {

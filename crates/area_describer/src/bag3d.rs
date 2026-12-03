@@ -1,42 +1,31 @@
-use crate::{bavaria::{clip_face, valid_face}, build::{clip_polygon_pub, Projection}, ign_lidar::Affine, json::{self, Json}, net, scene::{Building, BuildingKind, RoofShape, Source, Vec2, WallKind}};
+use crate::{bavaria::{clip_face, valid_face}, build::{clip_polygon_pub, Projection}, crs::{rd_new, span, Affine}, net::HttpClient, scene::{Building, BuildingKind, RoofShape, Source, Vec2, WallKind}};
 use area::geom::{centroid, point_in_polygon, signed_area};
-use proj4rs::{proj::Proj, transform::transform};
-use std::{collections::BTreeSet, path::Path, sync::OnceLock};
+use serde_json::Value;
+use std::collections::BTreeSet;
 
 const API: &str = "https://api.3dbag.nl/collections/pand/items";
-static CRS: OnceLock<(Proj, Proj)> = OnceLock::new();
 
 pub fn covers(lat: f64, lon: f64) -> bool {
     crate::borders::in_netherlands(lat, lon)
 }
 
-pub(crate) fn national_grid(lat: f64, lon: f64) -> (f64, f64) {
-    let (world, grid) = CRS.get_or_init(|| (
-        Proj::from_proj_string("+proj=longlat +datum=WGS84 +no_defs").unwrap(),
-        Proj::from_proj_string("+proj=sterea +lat_0=52.1561605555556 +lon_0=5.38763888888889 +k=0.9999079 +x_0=155000 +y_0=463000 +ellps=bessel +towgs84=565.4171,50.3319,465.5524,-0.398957,0.343988,-1.877402,4.0725 +units=m +no_defs").unwrap(),
-    ));
-    let mut p = (lon.to_radians(), lat.to_radians(), 0.0);
-    if transform(world, grid, &mut p).is_err() { return (f64::NAN, f64::NAN); }
-    (p.0, p.1)
-}
+fn array<'a>(j: &'a Value, key: &str) -> &'a [Value] { j.get(key).and_then(Value::as_array).map_or(&[], Vec::as_slice) }
+fn number(j: &Value, key: &str) -> Option<f64> { j.get(key).and_then(Value::as_f64).filter(|v| v.is_finite()) }
+fn string<'a>(j: &'a Value, key: &str) -> &'a str { j.get(key).and_then(Value::as_str).unwrap_or("") }
+fn yes(j: &Value, key: &str) -> bool { j.get(key) == Some(&Value::Bool(true)) }
 
-fn array<'a>(j: &'a Json, key: &str) -> &'a [Json] { j.get(key).and_then(Json::as_arr).unwrap_or(&[]) }
-fn number(j: &Json, key: &str) -> Option<f64> { j.get(key).and_then(Json::as_f64).filter(|v| v.is_finite()) }
-fn string<'a>(j: &'a Json, key: &str) -> &'a str { j.get(key).and_then(Json::as_str).unwrap_or("") }
-fn yes(j: &Json, key: &str) -> bool { j.get(key) == Some(&Json::Bool(true)) }
-
-fn triple(j: &Json) -> Option<[f64; 3]> {
-    let v = j.as_arr()?;
+fn triple(j: &Value) -> Option<[f64; 3]> {
+    let v = j.as_array()?;
     if v.len() != 3 { return None; }
     let out = [v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?];
     out.iter().all(|v| v.is_finite()).then_some(out)
 }
 
-fn ring(surface: &Json, vertices: &[[f64; 3]], affine: &Affine, base: f32) -> Option<area::RoofFace> {
-    let rings = surface.as_arr()?;
+fn ring(surface: &Value, vertices: &[[f64; 3]], affine: &Affine, base: f32) -> Option<area::RoofFace> {
+    let rings = surface.as_array()?;
     if rings.len() != 1 { return None; }
     let mut points = Vec::new();
-    for index in rings[0].as_arr()? {
+    for index in rings[0].as_array()? {
         let i = index.as_f64()?;
         if i < 0.0 || i.fract() != 0.0 { return None; }
         let v = vertices.get(i as usize)?;
@@ -47,14 +36,14 @@ fn ring(surface: &Json, vertices: &[[f64; 3]], affine: &Affine, base: f32) -> Op
     (points.len() >= 3).then_some(area::RoofFace { vertices: points })
 }
 
-fn surfaces<'a>(g: &'a Json, kind: &str) -> Vec<&'a Json> {
-    let semantics = g.get("semantics").unwrap_or(&Json::Null);
+fn surfaces<'a>(g: &'a Value, kind: &str) -> Vec<&'a Value> {
+    let semantics = g.get("semantics").unwrap_or(&Value::Null);
     let types = array(semantics, "surfaces");
     let boundaries = array(g, "boundaries");
     let values = array(semantics, "values");
     let (surfaces, indices) = match string(g, "type") {
         "MultiSurface" | "CompositeSurface" => (boundaries, values),
-        "Solid" if boundaries.len() == 1 => (boundaries[0].as_arr().unwrap_or(&[]), values.first().and_then(Json::as_arr).unwrap_or(&[])),
+        "Solid" if boundaries.len() == 1 => (boundaries[0].as_array().map_or(&[][..], Vec::as_slice), values.first().and_then(Value::as_array).map_or(&[][..], Vec::as_slice)),
         _ => return Vec::new(),
     };
     surfaces.iter().enumerate().filter_map(|(i, surface)| {
@@ -64,17 +53,17 @@ fn surfaces<'a>(g: &'a Json, kind: &str) -> Vec<&'a Json> {
     }).collect()
 }
 
-fn lod(g: &Json) -> f64 {
+fn lod(g: &Value) -> f64 {
     number(g, "lod").or_else(|| string(g, "lod").parse().ok()).unwrap_or(-1.0)
 }
 
-fn models(feature: &Json, scale: [f64; 3], translate: [f64; 3], proj: &Projection, affine: &Affine, seen: &mut BTreeSet<String>) -> Result<Vec<Building>, String> {
+fn models(feature: &Value, scale: [f64; 3], translate: [f64; 3], proj: &Projection, affine: &Affine, seen: &mut BTreeSet<String>) -> Result<Vec<Building>, String> {
     let vertices: Vec<_> = array(feature, "vertices").iter().map(|v| triple(v).map(|v| std::array::from_fn(|i| v[i] * scale[i] + translate[i])).ok_or("3DBAG invalid vertex")).collect::<Result<_, _>>()?;
-    let Some(Json::Obj(objects)) = feature.get("CityObjects") else { return Err("3DBAG missing CityObjects".into()) };
+    let Some(objects) = feature.get("CityObjects").and_then(Value::as_object) else { return Err("3DBAG missing CityObjects".into()) };
     let mut out = Vec::new();
     for (id, parent) in objects.iter().filter(|(_, o)| string(o, "type") == "Building") {
         if !seen.insert(id.clone()) { continue; }
-        let attributes = parent.get("attributes").unwrap_or(&Json::Null);
+        let attributes = parent.get("attributes").unwrap_or(&Value::Null);
         let insufficient = yes(attributes, "b3_pw_onvoldoende");
         eprintln!("area_describer: 3DBAG {id}: source={} epoch={:?} selection={} extrusion={} insufficient={insufficient} quality={:?} rmse22={:?} estimated_floors={:?}", string(attributes, "b3_pw_bron"), number(attributes, "b3_pw_datum"), string(attributes, "b3_pw_selectie_reden"), string(attributes, "b3_extrusie"), attributes.get("b3_kwaliteitsindicator"), number(attributes, "b3_rmse_lod22"), number(attributes, "b3_bouwlagen"));
         let Some(base) = number(attributes, "b3_h_maaiveld").map(|v| v as f32) else { continue };
@@ -111,7 +100,7 @@ fn models(feature: &Json, scale: [f64; 3], translate: [f64; 3], proj: &Projectio
     Ok(out)
 }
 
-fn building(outline: Vec<Vec2>, faces: Vec<area::RoofFace>, attributes: &Json, base: f32, proj: &Projection) -> Option<Building> {
+fn building(outline: Vec<Vec2>, faces: Vec<area::RoofFace>, attributes: &Value, base: f32, proj: &Projection) -> Option<Building> {
     let points: Vec<_> = outline.iter().map(|p| (p.x as f64, p.y as f64)).collect();
     let footprint: Vec<_> = clip_polygon_pub(&points, proj.size).iter().map(|p| Vec2::new(p.0 as f32, p.1 as f32)).collect();
     if footprint.len() < 3 || signed_area(&footprint).abs() < 2.0 { return None; }
@@ -134,14 +123,14 @@ fn building(outline: Vec<Vec2>, faces: Vec<area::RoofFace>, attributes: &Json, b
 }
 
 fn parse(text: &str, proj: &Projection, seen: &mut BTreeSet<String>) -> Result<(Vec<Building>, Option<String>), String> {
-    let page = json::parse(text)?;
+    let page: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let header = page.get("metadata").ok_or("3DBAG missing metadata")?;
     let reference = header.get("metadata").map(|j| string(j, "referenceSystem")).unwrap_or("");
     if reference != "https://www.opengis.net/def/crs/EPSG/0/7415" { return Err(format!("3DBAG unsupported CRS {reference}")); }
     let transform = header.get("transform").ok_or("3DBAG missing transform")?;
     let scale = transform.get("scale").and_then(triple).filter(|v| v.iter().all(|v| *v > 0.0)).ok_or("3DBAG invalid scale")?;
     let translate = transform.get("translate").and_then(triple).ok_or("3DBAG invalid translation")?;
-    let affine = Affine::with(proj, national_grid);
+    let affine = Affine::with(proj, rd_new);
     let mut result = Vec::new();
     let features: Vec<_> = array(&page, "features").iter().chain(page.get("feature")).collect();
     for feature in features {
@@ -155,23 +144,17 @@ fn parse(text: &str, proj: &Projection, seen: &mut BTreeSet<String>) -> Result<(
     Ok((result, next))
 }
 
-pub fn fetch(proj: &Projection, cache: &Path) -> Result<Vec<Building>, String> {
-    let affine = Affine::with(proj, national_grid);
-    let corners = [(0.0, 0.0), (proj.size, 0.0), (0.0, proj.size), (proj.size, proj.size)].map(|p| affine.to_l93(p.0, p.1));
-    if corners.iter().any(|p| !p.0.is_finite() || !p.1.is_finite()) { return Err("3DBAG coordinate transformation failed".into()); }
-    let e0 = corners.iter().map(|p| p.0).fold(f64::INFINITY, f64::min).floor();
-    let n0 = corners.iter().map(|p| p.1).fold(f64::INFINITY, f64::min).floor();
-    let e1 = corners.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max).ceil();
-    let n1 = corners.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max).ceil();
-    let bbox = format!("{e0},{n0},{e1},{n1}");
+pub fn fetch(http: &HttpClient, proj: &Projection) -> Result<Vec<Building>, String> {
+    let (e0, n0, e1, n1) = span(proj, rd_new, 0.0);
+    if ![e0, n0, e1, n1].iter().all(|v| v.is_finite()) { return Err("3DBAG coordinate transformation failed".into()); }
+    let bbox = format!("{},{},{},{}", e0.floor(), n0.floor(), e1.ceil(), n1.ceil());
     let mut url = format!("{API}?bbox={bbox}&limit=100");
     let mut visited = BTreeSet::new();
     let mut seen = BTreeSet::new();
     let mut result = Vec::new();
     for page in 0..100 {
         if !visited.insert(url.clone()) { eprintln!("area_describer: 3DBAG pagination repeated a URL"); break; }
-        let path = cache.join("bag3d_v1").join(format!("{bbox}_{page}.json"));
-        match net::cached(&path, || net::get_retry(&url, 60, 2)).and_then(|v| parse(&String::from_utf8_lossy(&v), proj, &mut seen)) {
+        match http.get_retry(&url, 60, 2).and_then(|v| parse(&String::from_utf8_lossy(&v), proj, &mut seen)) {
             Ok((models, next)) => { result.extend(models); if let Some(next) = next { url = next; } else { break; } }
             Err(e) => { eprintln!("area_describer: 3DBAG page {page}: {e}; retaining {} models", result.len()); break; }
         }
@@ -185,8 +168,8 @@ mod tests {
     use super::*;
 
     fn fixture(proj: &Projection) -> String {
-        let affine = Affine::with(proj, national_grid);
-        let vertices = [(90.0, 90.0, 2.0), (110.0, 90.0, 2.0), (110.0, 110.0, 2.0), (90.0, 110.0, 2.0), (90.0, 90.0, 6.0), (110.0, 90.0, 6.0), (110.0, 110.0, 10.0), (90.0, 110.0, 10.0)].map(|p| { let q = affine.to_l93(p.0, p.1); format!("[{},{},{}]", q.0 * 1000.0, q.1 * 1000.0, p.2 * 1000.0) }).join(",");
+        let affine = Affine::with(proj, rd_new);
+        let vertices = [(90.0, 90.0, 2.0), (110.0, 90.0, 2.0), (110.0, 110.0, 2.0), (90.0, 110.0, 2.0), (90.0, 90.0, 6.0), (110.0, 90.0, 6.0), (110.0, 110.0, 10.0), (90.0, 110.0, 10.0)].map(|p| { let q = affine.to_grid(p.0, p.1); format!("[{},{},{}]", q.0 * 1000.0, q.1 * 1000.0, p.2 * 1000.0) }).join(",");
         format!(r#"{{"metadata":{{"metadata":{{"referenceSystem":"https://www.opengis.net/def/crs/EPSG/0/7415"}},"transform":{{"scale":[0.001,0.001,0.001],"translate":[0,0,0]}}}},"features":[{{"CityObjects":{{"b":{{"type":"Building","attributes":{{"b3_h_maaiveld":2,"b3_h_dak_min":6,"b3_h_dak_max":10,"b3_extrusie":"standard","b3_bouwlagen":3,"oorspronkelijkbouwjaar":1993}},"children":["p"]}},"p":{{"type":"BuildingPart","geometry":[{{"type":"Solid","lod":"2.2","boundaries":[[[[0,1,2,3]],[[4,5,6,7]]]],"semantics":{{"surfaces":[{{"type":"GroundSurface"}},{{"type":"RoofSurface"}}],"values":[[0,1]]}}}}]}}}},"vertices":[{vertices}]}}],"links":[]}}"#)
     }
 
@@ -194,11 +177,11 @@ mod tests {
     fn rd_new_registration_and_local_affine() {
         assert!(covers(51.624061, 4.738657));
         assert!(!covers(50.961486, 7.003359));
-        let p = national_grid(52.1551744, 5.38720621);
+        let p = rd_new(52.1551744, 5.38720621);
         assert!((p.0 - 155000.0).hypot(p.1 - 463000.0) < 1.0, "{p:?}");
         let proj = Projection::with_size(51.624061, 4.738657, 800.0);
-        let affine = Affine::with(&proj, national_grid);
-        let p = affine.to_map(national_grid(51.624061, 4.738657).0, national_grid(51.624061, 4.738657).1);
+        let affine = Affine::with(&proj, rd_new);
+        let p = affine.to_map(rd_new(51.624061, 4.738657).0, rd_new(51.624061, 4.738657).1);
         assert!((p.0 - 400.0).hypot(p.1 - 400.0) < 0.1, "{p:?}");
     }
 

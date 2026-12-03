@@ -58,12 +58,11 @@ fn main() {
         let h_un = cov.unreached_houses();
         let tag = |ok: bool| if ok { "ok  " } else { "FAIL" };
         let ex = |v: &[usize], f: &dyn Fn(usize) -> sim::map::Vec2| v.iter().take(3).map(|&i| { let c = f(i); format!("({:.0}, {:.0})", c.x, c.y) }).collect::<Vec<_>>().join(" ");
-        let centre = |poly: &[sim::map::Vec2]| { let n = poly.len().max(1) as f32; sim::map::Vec2::new(poly.iter().map(|p| p.x).sum::<f32>() / n, poly.iter().map(|p| p.y).sum::<f32>() / n) };
         println!("       yards their building covers whole (not gardens): {}", cov.gardens.len() - gardens.len());
         println!("  {} gardens reached by someone      {}/{}{}", tag(g_un.is_empty()), gardens.len() - g_un.len(), gardens.len(),
-                 if g_un.is_empty() { String::new() } else { format!("; e.g. {}", ex(&g_un, &|i| centre(&map.areas[i].polygon))) });
+                 if g_un.is_empty() { String::new() } else { format!("; e.g. {}", ex(&g_un, &|i| area::geom::centroid(&map.areas[i].polygon))) });
         println!("  {} houses reached by someone       {}/{}{}", tag(h_un.is_empty()), cov.houses.len() - h_un.len(), cov.houses.len(),
-                 if h_un.is_empty() { String::new() } else { format!("; e.g. {}", ex(&h_un, &|i| centre(&map.buildings[i].footprint))) });
+                 if h_un.is_empty() { String::new() } else { format!("; e.g. {}", ex(&h_un, &|i| area::geom::centroid(&map.buildings[i].footprint))) });
         failed += (!g_un.is_empty()) as usize + (!h_un.is_empty()) as usize;
         for (k, w) in who.iter().enumerate() {
             let (ground, gardens, houses) = cov.per_individual[k];

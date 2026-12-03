@@ -1,58 +1,54 @@
 use crate::build::Projection;
 use crate::found::{BuildingFact, Found};
-use crate::json::{self, Json};
 use crate::layers::{self, Bbox, Endpoint, Item};
 use crate::observations;
-use crate::parcels::Provider;
+use crate::parcels::{Provider, ResidentialRule};
 use area::{Barrier, BarrierKind, Fixture, FixtureKind, GarageRecord, Ground, GroundKind, Kerb, Tree};
+use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::OnceLock;
 
 pub struct Row {
     pub provider: Provider,
-    fields: [&'static str; 5],
+    fields: [String; 5],
 }
 
 pub struct Asset {
-    pub id: &'static str,
-    pub kind: &'static str,
-    pub title: &'static str,
+    pub id: String,
+    pub kind: String,
+    pub title: String,
     pub covers: Bbox,
     pub endpoint: Endpoint,
-    species: &'static str,
-    dbh: &'static str,
-    text: &'static str,
-}
-
-pub fn leak(s: String) -> &'static str {
-    Box::leak(s.into_boxed_str())
+    species: String,
+    dbh: String,
+    text: String,
 }
 
 fn rows() -> &'static [Row] {
     static R: OnceLock<Vec<Row>> = OnceLock::new();
     R.get_or_init(|| {
-        let j = json::parse(include_str!("../models/counties.json")).expect("the county catalogue is JSON");
-        j.as_arr().unwrap_or(&[]).iter().filter_map(row).collect()
+        let j: Value = serde_json::from_str(include_str!("../models/counties.json")).expect("the county catalogue is JSON");
+        j.as_array().map_or(&[][..], Vec::as_slice).iter().filter_map(row).collect()
     })
 }
 
-fn row(j: &Json) -> Option<Row> {
-    let s = |k: &str| leak(j.get(k).and_then(Json::as_str).unwrap_or("").to_string());
-    let b: Vec<f64> = j.get("bbox")?.as_arr()?.iter().filter_map(Json::as_f64).collect();
+fn row(j: &Value) -> Option<Row> {
+    let s = |k: &str| j.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let b: Vec<f64> = j.get("bbox")?.as_array()?.iter().filter_map(Value::as_f64).collect();
     let &[south, west, north, east] = &b[..] else { return None };
     let fields = ["wall", "roof", "garage", "year", "storeys"].map(s);
-    let ask = fields.iter().filter(|f| !f.is_empty()).copied().collect::<Vec<_>>().join(",");
+    let ask = fields.iter().filter(|f| !f.is_empty()).map(String::as_str).collect::<Vec<_>>().join(",");
     Some(Row {
         provider: Provider {
             id: s("id"),
             title: s("title"),
             covers: (south, west, north, east),
-            endpoint: Endpoint::ArcGis { url: s("url"), filter: "1=1", fields: leak(ask) },
+            endpoint: Endpoint::ArcGis { url: Cow::Owned(s("url")), filter: Cow::Borrowed("1=1"), fields: Cow::Owned(ask) },
             storeys: None,
             year: None,
             use_field: None,
-            residential: |_| true,
+            residential: ResidentialRule::Any,
         },
         fields,
     })
@@ -81,11 +77,11 @@ pub fn garage(value: &str) -> Option<GarageRecord> {
     Some(GarageRecord { cars, attached })
 }
 
-pub fn read(r: &Row, bbox: Bbox, proj: &Projection, cache_dir: &Path) -> Result<Found, String> {
-    let j = layers::fetch(&format!("county_{}", r.provider.id), &r.provider.endpoint, bbox, cache_dir)?;
-    let mut out = Found { title: r.provider.title.to_string(), source: crate::authority::SourceKind::Register, ..Default::default() };
+pub fn read(http: &crate::net::HttpClient, r: &Row, bbox: Bbox, proj: &Projection) -> Result<Found, String> {
+    let j = layers::fetch(http, &format!("county_{}", r.provider.id), &r.provider.endpoint, bbox)?;
+    let mut out = Found { title: r.provider.title.clone(), source: crate::authority::SourceKind::Register, ..Default::default() };
     for i in &layers::items(&j, proj) {
-        let [wall, roof, cars, year, storeys] = r.fields.map(|k| if k.is_empty() { String::new() } else { text(i, k) });
+        let [wall, roof, cars, year, storeys] = r.fields.each_ref().map(|k| if k.is_empty() { String::new() } else { text(i, k) });
         let fact = BuildingFact {
             storeys: crate::parcels::parse_storeys(&storeys),
             year: year.parse::<f64>().ok().filter(|y| (1700.0..=2100.0).contains(y)).map(|y| y as u16),
@@ -102,29 +98,30 @@ pub fn read(r: &Row, bbox: Bbox, proj: &Projection, cache_dir: &Path) -> Result<
 fn assets() -> &'static [Asset] {
     static A: OnceLock<Vec<Asset>> = OnceLock::new();
     A.get_or_init(|| {
-        let j = json::parse(include_str!("../models/assets.json")).expect("the asset catalogue is JSON");
-        j.as_arr().unwrap_or(&[]).iter().filter_map(asset_row).collect()
+        let j: Value = serde_json::from_str(include_str!("../models/assets.json")).expect("the asset catalogue is JSON");
+        j.as_array().map_or(&[][..], Vec::as_slice).iter().filter_map(asset_row).collect()
     })
 }
 
-fn asset_row(j: &Json) -> Option<Asset> {
-    let s = |k: &str| leak(j.get(k).and_then(Json::as_str).unwrap_or("").to_string());
-    let b: Vec<f64> = j.get("bbox")?.as_arr()?.iter().filter_map(Json::as_f64).collect();
+fn asset_row(j: &Value) -> Option<Asset> {
+    let s = |k: &str| j.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let b: Vec<f64> = j.get("bbox")?.as_array()?.iter().filter_map(Value::as_f64).collect();
     let &[south, west, north, east] = &b[..] else { return None };
     let (species, dbh, text) = (s("species"), s("dbh"), s("text"));
     let mut cols = vec!["OBJECTID"];
-    for c in [species, dbh, text] {
+    for c in [&species, &dbh, &text] {
         if !c.is_empty() {
-            cols.push(c);
+            cols.push(c.as_str());
         }
     }
-    let filter = j.get("filter").and_then(Json::as_str).unwrap_or("1=1");
+    let filter = j.get("filter").and_then(Value::as_str).unwrap_or("1=1").to_string();
+    let fields = cols.join(",");
     Some(Asset {
-        id: leak(format!("asset_{}", j.get("id")?.as_str()?)),
+        id: format!("asset_{}", j.get("id")?.as_str()?),
         kind: s("kind"),
         title: s("title"),
         covers: (south, west, north, east),
-        endpoint: Endpoint::ArcGis { url: s("url"), filter: leak(filter.to_string()), fields: leak(cols.join(",")) },
+        endpoint: Endpoint::ArcGis { url: Cow::Owned(s("url")), filter: Cow::Owned(filter), fields: Cow::Owned(fields) },
         species,
         dbh,
         text,
@@ -139,7 +136,7 @@ pub fn assets_covering(lat: f64, lon: f64) -> Vec<&'static Asset> {
     hit.sort_by(|a, b| ((a.covers.2 - a.covers.0) * (a.covers.3 - a.covers.1)).total_cmp(&((b.covers.2 - b.covers.0) * (b.covers.3 - b.covers.1))));
     let mut seen: HashMap<&'static str, usize> = HashMap::new();
     hit.retain(|a| {
-        let n = seen.entry(a.kind).or_insert(0);
+        let n = seen.entry(a.kind.as_str()).or_insert(0);
         *n += 1;
         *n <= 2
     });
@@ -162,10 +159,10 @@ fn sign_of(raw: &str) -> (FixtureKind, Option<u16>) {
     }
 }
 
-pub fn read_asset(a: &Asset, bbox: Bbox, proj: &Projection, cache_dir: &Path) -> Result<Found, String> {
-    let j = layers::fetch(a.id, &a.endpoint, bbox, cache_dir)?;
-    let mut out = Found { title: a.title.to_string(), source: crate::authority::SourceKind::Register, ..Default::default() };
-    let fixed = match a.kind {
+pub fn read_asset(http: &crate::net::HttpClient, a: &Asset, bbox: Bbox, proj: &Projection) -> Result<Found, String> {
+    let j = layers::fetch(http, &a.id, &a.endpoint, bbox)?;
+    let mut out = Found { title: a.title.clone(), source: crate::authority::SourceKind::Register, ..Default::default() };
+    let fixed = match a.kind.as_str() {
         "hydrant" => Some(FixtureKind::Hydrant),
         "light" => Some(FixtureKind::StreetLight),
         "drain" => Some(FixtureKind::Drain),
@@ -180,7 +177,7 @@ pub fn read_asset(a: &Asset, bbox: Bbox, proj: &Projection, cache_dir: &Path) ->
         if let Some(k) = fixed {
             out.fixtures.extend(i.places().into_iter().map(|p| Fixture::at(k, p)));
         } else if a.kind == "sign" {
-            let label = if a.text.is_empty() { String::new() } else { text(i, a.text) };
+            let label = if a.text.is_empty() { String::new() } else { text(i, &a.text) };
             let (k, speed) = sign_of(&label);
             out.fixtures.extend(i.places().into_iter().map(|p| Fixture {
                 speed_limit_kph: speed,
@@ -188,8 +185,8 @@ pub fn read_asset(a: &Asset, bbox: Bbox, proj: &Projection, cache_dir: &Path) ->
                 ..Fixture::at(k, p)
             }));
         } else if a.kind == "tree" {
-            let sp = if a.species.is_empty() { "" } else { i.str(a.species) };
-            let dbh = (!a.dbh.is_empty()).then(|| i.num(a.dbh)).flatten().filter(|d| *d > 0.0).map(|d| (if d <= 80.0 { d * 0.0254 } else { d * 0.01 }) as f32);
+            let sp = if a.species.is_empty() { "" } else { i.str(&a.species) };
+            let dbh = (!a.dbh.is_empty()).then(|| i.num(&a.dbh)).flatten().filter(|d| *d > 0.0).map(|d| (if d <= 80.0 { d * 0.0254 } else { d * 0.01 }) as f32);
             out.public_trees = true;
             for p in i.points() {
                 let mut t = Tree::at(p);

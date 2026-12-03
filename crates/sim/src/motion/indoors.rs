@@ -1,32 +1,11 @@
 
 use super::judge::{judge, Grip, LinkKind};
-use super::reach::{reachable_roofs, GroundReach, Grid};
 use super::traits::Traits;
 use super::world::World3D;
-use crate::map::{roof_height, Interior, LevelKind, MapData, Passage, PassageKind, Vec2, GRASS_TOP};
-use std::collections::VecDeque;
+use crate::map::{Interior, Passage, PassageKind, Vec2, GRASS_TOP};
 
-const ENTRY_REACH_M: f32 = 0.8;
 const STEP_M: f32 = 0.2;
 const APPROACH_M: f32 = 1.2;
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct IndoorReach {
-    pub building: usize,
-    pub entries: Vec<PassageKind>,
-    pub rooms: usize,
-    pub rooms_total: usize,
-    pub levels: Vec<LevelKind>,
-    pub hidden: usize,
-    pub stashes: usize,
-    pub stashes_total: usize,
-}
-
-impl IndoorReach {
-    pub fn entered(&self) -> bool {
-        !self.entries.is_empty()
-    }
-}
 
 fn overlap(a0: f32, a1: f32, b0: f32, b1: f32) -> bool {
     a0 <= b1 + 1e-3 && b0 <= a1 + 1e-3
@@ -145,69 +124,6 @@ fn graph(world: &World3D, t: &Traits, bi: usize, it: &Interior) -> (Vec<Vec<usiz
         }
     }
     (adj, fits)
-}
-
-pub fn reach_into(world: &World3D, t: &Traits, bi: usize, ground: &GroundReach, roofs: &[bool]) -> IndoorReach {
-    let map = world.map();
-    let mut r = IndoorReach { building: bi, ..Default::default() };
-    let Some(it) = map.interior_of(bi) else { return r };
-    r.rooms_total = it.rooms.len();
-    r.stashes_total = it.stashes.len();
-    let b = &map.buildings[bi];
-    let (adj, fits) = graph(world, t, bi, it);
-    let nr = it.rooms.len();
-    let climbs = judge(t, &LinkKind::Climb { grip: Grip::Rough }).allowed();
-    let mut seen = vec![false; adj.len()];
-    let mut q = VecDeque::new();
-    for (pi, ps) in it.passages.iter().enumerate() {
-        if !ps.kind.is_entry() || !fits[pi] {
-            continue;
-        }
-        let through_roof = ps.top_z() >= roof_height(b, ps.centre()) - 0.01 && ps.kind.is_shaft();
-        let ok = if through_roof {
-            roofs.get(bi).copied().unwrap_or(false) && climbs
-        } else {
-            ground.near(ps.a, ENTRY_REACH_M) && ps.bottom_z - map.ground_height(ps.a) - GRASS_TOP <= t.hop_up_m() + 1e-3
-        };
-        if ok {
-            r.entries.push(ps.kind);
-            if !seen[nr + pi] {
-                seen[nr + pi] = true;
-                q.push_back(nr + pi);
-            }
-        }
-    }
-    while let Some(n) = q.pop_front() {
-        for &m in &adj[n] {
-            if !seen[m] {
-                seen[m] = true;
-                q.push_back(m);
-            }
-        }
-    }
-    let mut levels: Vec<usize> = Vec::new();
-    for (ri, rm) in it.rooms.iter().enumerate() {
-        if seen[ri] {
-            r.rooms += 1;
-            if !levels.contains(&(rm.level as usize)) {
-                levels.push(rm.level as usize);
-            }
-        }
-    }
-    levels.sort_unstable();
-    for li in levels {
-        let k = it.levels[li].kind;
-        if !r.levels.contains(&k) {
-            r.levels.push(k);
-        }
-    }
-    r.hidden = it.passages.iter().enumerate().filter(|(pi, ps)| seen[nr + pi] && ps.kind.is_hidden()).count();
-    r.stashes = it
-        .stashes
-        .iter()
-        .filter(|s| it.rooms.iter().enumerate().any(|(ri, rm)| seen[ri] && rm.level == s.level && crate::map::point_in_polygon(s.pos, &rm.outline)))
-        .count();
-    r
 }
 
 fn spread(adj: &[Vec<usize>], nr: usize, starts: &[usize], climb: impl Fn(usize) -> u32, done: impl Fn(usize) -> bool) -> (Vec<Option<usize>>, Option<usize>) {
@@ -365,52 +281,4 @@ fn walk(it: &Interior, b: &crate::map::Building, li: usize, fits: &[bool], from:
     }
     cells.reverse();
     (1..cells.len()).filter(|k| *k + 1 == cells.len() || cells[*k + 1] as i64 - cells[*k] as i64 != cells[*k] as i64 - cells[*k - 1] as i64).map(|k| at(cells[k])).collect()
-}
-
-pub fn indoor_reach(map: &MapData, t: &Traits) -> Vec<IndoorReach> {
-    let world = World3D::build(map);
-    let grid = Grid::build(&world);
-    let ground = GroundReach::flood(&grid, t, map.spawn);
-    let roofs = reachable_roofs(&world, t, &ground);
-    (0..map.buildings.len()).filter(|&bi| map.interior_of(bi).is_some()).map(|bi| reach_into(&world, t, bi, &ground, &roofs)).collect()
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct IndoorSummary {
-    pub buildings: usize,
-    pub entered: usize,
-    pub homes_entered: usize,
-    pub homes: usize,
-    pub rooms: usize,
-    pub stashes: usize,
-    pub hidden: usize,
-    pub below: usize,
-    pub attic: usize,
-    pub by_entry: Vec<(&'static str, usize)>,
-}
-
-pub fn summarise(map: &MapData, reach: &[IndoorReach]) -> IndoorSummary {
-    use crate::map::BuildingKind;
-    let mut s = IndoorSummary { buildings: reach.len(), ..Default::default() };
-    for r in reach {
-        let home = matches!(map.buildings[r.building].kind, BuildingKind::House | BuildingKind::Terrace | BuildingKind::Apartments);
-        s.homes += home as usize;
-        if !r.entered() {
-            continue;
-        }
-        s.entered += 1;
-        s.homes_entered += home as usize;
-        s.rooms += r.rooms;
-        s.stashes += r.stashes;
-        s.hidden += r.hidden;
-        s.below += r.levels.iter().any(|l| matches!(l, LevelKind::Basement | LevelKind::Crawlspace)) as usize;
-        s.attic += r.levels.contains(&LevelKind::Attic) as usize;
-        for e in &r.entries {
-            match s.by_entry.iter_mut().find(|(n, _)| *n == e.name()) {
-                Some(x) => x.1 += 1,
-                None => s.by_entry.push((e.name(), 1)),
-            }
-        }
-    }
-    s
 }

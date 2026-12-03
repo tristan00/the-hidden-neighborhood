@@ -76,20 +76,7 @@ impl Species {
     }
 
     pub fn active_hours(self) -> ActiveHours {
-        let (s, e) = match self {
-            Species::Raccoon => (19, 5),
-            Species::Fox => (20, 6),
-            Species::Possum => (20, 5),
-            Species::Rat => (21, 6),
-            Species::Marten => (21, 5),
-            Species::Opossum => (20, 5),
-            Species::Squirrel => (7, 18),
-            Species::Skunk => (20, 5),
-            Species::Hedgehog => (21, 5),
-            Species::Badger => (20, 5),
-            Species::Ringtail => (20, 5),
-        };
-        ActiveHours::new(s, e).expect("static active hours are valid")
+        species_db().get(self.data_id()).expect("playable species in species.ron").active
     }
 }
 
@@ -222,16 +209,17 @@ pub struct SpeciesDb {
 impl SpeciesDb {
     pub fn load(text: &str) -> Result<SpeciesDb, SpeciesError> {
         let root = ron::parse(text).map_err(SpeciesError::Parse)?;
-        check_fields(&root, "Data", &["regions", "species"])?;
-        let mut regions = Vec::new();
-        for r in list(&root, "Data", "regions")? {
-            check_fields(r, "Region", &["code", "name"])?;
-            regions.push(Region { code: string(r, "Region", "code")?, name: string(r, "Region", "name")? });
-        }
-        let mut species = Vec::new();
-        for s in list(&root, "Data", "species")? {
-            species.push(parse_species(s)?);
-        }
+        let (regions, species) = root
+            .read_map("Data", |r| {
+                let regions = r
+                    .req_list("regions")?
+                    .iter()
+                    .map(|x| x.read_map("Region", |rr| Ok(Region { code: rr.req_str("code")?, name: rr.req_str("name")? })))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let species = r.req_list("species")?.iter().map(parse_species).collect::<Result<Vec<_>, _>>()?;
+                Ok((regions, species))
+            })
+            .map_err(SpeciesError::Invalid)?;
         let db = SpeciesDb { regions, species };
         db.validate()?;
         Ok(db)
@@ -367,150 +355,45 @@ fn is_snake(s: &str) -> bool {
         && !s.ends_with('_')
 }
 
-fn check_fields(v: &Value, ctx: &str, allowed: &[&str]) -> Result<(), SpeciesError> {
-    let Some(fields) = v.fields() else { return bad(format!("{ctx}: expected a struct")) };
-    for (k, _) in fields {
-        if !allowed.contains(&k.as_str()) {
-            return bad(format!("{ctx}: unknown field '{k}'"));
-        }
-    }
-    for a in allowed {
-        if v.field(a).is_none() {
-            return bad(format!("{ctx}: missing field '{a}'"));
-        }
-    }
-    Ok(())
-}
-
-fn field<'a>(v: &'a Value, ctx: &str, name: &str) -> Result<&'a Value, SpeciesError> {
-    v.field(name).ok_or_else(|| SpeciesError::Invalid(format!("{ctx}: missing field '{name}'")))
-}
-
-fn string(v: &Value, ctx: &str, name: &str) -> Result<String, SpeciesError> {
-    match field(v, ctx, name)?.as_str() {
-        Some(s) => Ok(s.to_string()),
-        None => bad(format!("{ctx}.{name}: expected a string")),
-    }
-}
-
-fn num(v: &Value, ctx: &str, name: &str) -> Result<f64, SpeciesError> {
-    match field(v, ctx, name)?.as_f64() {
-        Some(n) => Ok(n),
-        None => bad(format!("{ctx}.{name}: expected a number")),
-    }
-}
-
-fn small(v: &Value, ctx: &str, name: &str) -> Result<u8, SpeciesError> {
-    let n = num(v, ctx, name)?;
-    if n.fract() != 0.0 || !(0.0..=255.0).contains(&n) {
-        return bad(format!("{ctx}.{name}: expected a small whole number, got {n}"));
-    }
-    Ok(n as u8)
-}
-
-fn list<'a>(v: &'a Value, ctx: &str, name: &str) -> Result<&'a [Value], SpeciesError> {
-    match field(v, ctx, name)?.as_list() {
-        Some(l) => Ok(l),
-        None => bad(format!("{ctx}.{name}: expected a list")),
-    }
-}
-
-fn variant<T: Copy>(v: &Value, ctx: &str, name: &str, parse: fn(&str) -> Option<T>) -> Result<T, SpeciesError> {
-    ident_to(field(v, ctx, name)?, &format!("{ctx}.{name}"), parse)
-}
-
-fn ident_to<T: Copy>(v: &Value, ctx: &str, parse: fn(&str) -> Option<T>) -> Result<T, SpeciesError> {
-    match v.as_ident() {
-        Some(i) => parse(i).ok_or_else(|| SpeciesError::Invalid(format!("{ctx}: unknown variant '{i}'"))),
-        None => bad(format!("{ctx}: expected an identifier")),
-    }
-}
-
-fn variants<T: Copy>(v: &Value, ctx: &str, name: &str, parse: fn(&str) -> Option<T>) -> Result<Vec<T>, SpeciesError> {
-    list(v, ctx, name)?.iter().map(|x| ident_to(x, &format!("{ctx}.{name}"), parse)).collect()
-}
-
-fn strings(v: &Value, ctx: &str, name: &str) -> Result<Vec<String>, SpeciesError> {
-    list(v, ctx, name)?
-        .iter()
-        .map(|x| match x.as_str() {
-            Some(s) => Ok(s.to_string()),
-            None => bad(format!("{ctx}.{name}: expected strings")),
+fn parse_species(v: &Value) -> Result<SpeciesDef, String> {
+    v.read_map("Species", |r| {
+        let id = r.req_str("id")?;
+        r.set_ctx(id.clone());
+        let active = r.read_sub("active", |a| {
+            ActiveHours::new(a.req_u8("start")? as u32, a.req_u8("end")? as u32).map_err(|e| format!("{id}: {e:?}"))
+        })?;
+        let senses = r.read_sub("senses", |s| {
+            Ok(Senses { sight: s.req_u8("sight")?, smell: s.req_u8("smell")?, hearing: s.req_u8("hearing")?, night_vision: s.req_u8("night_vision")? })
+        })?;
+        let (length_cm, mass_kg) = r.read_sub("size", |s| Ok((s.req_f32("length_cm")?, s.req_f32("mass_kg")?)))?;
+        let speed = r.read_sub("speed", |s| Ok(Speed { walk: s.req_f32("walk")?, run: s.req_f32("run")?, fly: s.req_f32("fly")? }))?;
+        let (human_stance, flight_m) = r.read_sub("humans", |s| Ok((s.req_variant("stance", Stance::parse)?, s.req_f32("flight_m")?)))?;
+        let (dogs, cats) = r.read_sub("pets", |s| Ok((s.req_variant("dogs", Reaction::parse)?, s.req_variant("cats", Reaction::parse)?)))?;
+        let (opinion, regard_note) = r.read_sub("regard", |s| Ok((s.req_variant("opinion", Opinion::parse)?, s.req_str("note")?)))?;
+        Ok(SpeciesDef {
+            name: r.req_str("name")?,
+            kind: r.req_variant("kind", Kind::parse)?,
+            regions: r.req_strings("regions")?,
+            active,
+            diet: r.req_variants("diet", DietItem::parse)?,
+            senses,
+            length_cm,
+            mass_kg,
+            speed,
+            carry_kg: r.req_f32("carry_kg")?,
+            squeeze_cm: r.req_f32("squeeze_cm")?,
+            jump_ms: r.req_f32("jump_ms")?,
+            abilities: r.req_variants("abilities", Ability::parse)?,
+            shelters: r.req_variants("shelters", Shelter::parse)?,
+            human_stance,
+            flight_m,
+            dogs,
+            cats,
+            tricks: r.req_strings("tricks")?,
+            opinion,
+            regard_note,
+            id,
         })
-        .collect()
-}
-
-fn parse_species(v: &Value) -> Result<SpeciesDef, SpeciesError> {
-    check_fields(
-        v,
-        "Species",
-        &[
-            "id", "name", "kind", "regions", "active", "diet", "senses", "size", "speed", "carry_kg",
-            "squeeze_cm", "jump_ms", "abilities", "shelters", "humans", "pets", "tricks", "regard",
-        ],
-    )?;
-    let id = string(v, "Species", "id")?;
-    let c = id.as_str();
-    let sub = |name: &str, allowed: &[&str]| -> Result<(), SpeciesError> {
-        check_fields(field(v, c, name)?, &format!("{c}.{name}"), allowed)
-    };
-    sub("active", &["start", "end"])?;
-    sub("senses", &["sight", "smell", "hearing", "night_vision"])?;
-    sub("size", &["length_cm", "mass_kg"])?;
-    sub("speed", &["walk", "run", "fly"])?;
-    sub("humans", &["stance", "flight_m"])?;
-    sub("pets", &["dogs", "cats"])?;
-    sub("regard", &["opinion", "note"])?;
-    let (active, senses, size, speed, humans, pets, regard) = (
-        field(v, c, "active")?,
-        field(v, c, "senses")?,
-        field(v, c, "size")?,
-        field(v, c, "speed")?,
-        field(v, c, "humans")?,
-        field(v, c, "pets")?,
-        field(v, c, "regard")?,
-    );
-    let hours = |n: &str| -> Result<u32, SpeciesError> { Ok(small(active, &format!("{c}.active"), n)? as u32) };
-    let active = ActiveHours::new(hours("start")?, hours("end")?)
-        .map_err(|e| SpeciesError::Invalid(format!("{c}: {e:?}")))?;
-    let sc = format!("{c}.senses");
-    let zc = format!("{c}.size");
-    let pc = format!("{c}.speed");
-    let hc = format!("{c}.humans");
-    let ec = format!("{c}.pets");
-    let rc = format!("{c}.regard");
-    Ok(SpeciesDef {
-        name: string(v, c, "name")?,
-        kind: variant(v, c, "kind", Kind::parse)?,
-        regions: strings(v, c, "regions")?,
-        active,
-        diet: variants(v, c, "diet", DietItem::parse)?,
-        senses: Senses {
-            sight: small(senses, &sc, "sight")?,
-            smell: small(senses, &sc, "smell")?,
-            hearing: small(senses, &sc, "hearing")?,
-            night_vision: small(senses, &sc, "night_vision")?,
-        },
-        length_cm: num(size, &zc, "length_cm")? as f32,
-        mass_kg: num(size, &zc, "mass_kg")? as f32,
-        speed: Speed {
-            walk: num(speed, &pc, "walk")? as f32,
-            run: num(speed, &pc, "run")? as f32,
-            fly: num(speed, &pc, "fly")? as f32,
-        },
-        carry_kg: num(v, c, "carry_kg")? as f32,
-        squeeze_cm: num(v, c, "squeeze_cm")? as f32,
-        jump_ms: num(v, c, "jump_ms")? as f32,
-        abilities: variants(v, c, "abilities", Ability::parse)?,
-        shelters: variants(v, c, "shelters", Shelter::parse)?,
-        human_stance: variant(humans, &hc, "stance", Stance::parse)?,
-        flight_m: num(humans, &hc, "flight_m")? as f32,
-        dogs: variant(pets, &ec, "dogs", Reaction::parse)?,
-        cats: variant(pets, &ec, "cats", Reaction::parse)?,
-        tricks: strings(v, c, "tricks")?,
-        opinion: variant(regard, &rc, "opinion", Opinion::parse)?,
-        regard_note: string(regard, &rc, "note")?,
-        id,
     })
 }
 

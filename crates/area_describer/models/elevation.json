@@ -1,0 +1,47 @@
+[
+  {
+    "name": "Hessen DOM1 / DGM1 (HVBG)",
+    "covers": [49.39, 7.77, 51.66, 10.24],
+    "dsm": { "kind": "wcs20", "url": "https://inspire-hessen.de/raster/dom1/ows", "coverage": "dom1", "x": "e", "y": "n" },
+    "dtm": { "kind": "wcs20", "url": "https://inspire-hessen.de/raster/dgm1/ows", "coverage": "he_dgm1", "x": "e", "y": "n" },
+    "cell_m": 1.0,
+    "year": 2023,
+    "attribution": "DOM1 and DGM1, Hessische Verwaltung fuer Bodenmanagement und Geoinformation (DL-DE Zero 2.0)"
+  },
+  {
+    "name": "AHN 0.5 m (PDOK)",
+    "covers": [50.75, 3.2, 53.7, 7.25],
+    "dsm": { "kind": "wcs20", "url": "https://service.pdok.nl/rws/ahn/wcs/v1_0", "coverage": "dsm_05m", "x": "x", "y": "y", "output": "3857" },
+    "dtm": { "kind": "wcs20", "url": "https://service.pdok.nl/rws/ahn/wcs/v1_0", "coverage": "dtm_05m", "x": "x", "y": "y", "output": "3857" },
+    "cell_m": 0.5,
+    "year": 2022,
+    "attribution": "Actueel Hoogtebestand Nederland (CC0)"
+  },
+  {
+    "name": "Environment Agency LiDAR composite 1 m",
+    "covers": [49.9, -6.4, 55.8, 1.8],
+    "dsm": { "kind": "wcs20", "url": "https://environment.data.gov.uk/spatialdata/lidar-composite-digital-surface-model-first-return-dsm-1m/wcs", "coverage": "df4e3ec3-315e-48aa-aaaf-b5ae74d7b2bb__Lidar_Composite_Elevation_FZ_DSM_1m", "x": "Long", "y": "Lat", "output": "3857" },
+    "dtm": { "kind": "wcs20", "url": "https://environment.data.gov.uk/spatialdata/lidar-composite-digital-terrain-model-dtm-1m/wcs", "coverage": "13787b9a-26a4-4775-8523-806d13af58fc__Lidar_Composite_Elevation_DTM_1m", "x": "Long", "y": "Lat", "output": "3857" },
+    "cell_m": 1.0,
+    "year": 2022,
+    "attribution": "LiDAR Composite DSM and DTM, Environment Agency (Open Government Licence)"
+  },
+  {
+    "name": "IGN high-resolution surface and terrain (Geoplateforme)",
+    "covers": [41.3, -5.2, 51.1, 9.6],
+    "dsm": { "kind": "wms_tiff13", "url": "https://data.geopf.fr/wms-r/wms", "layer": "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES.MNS", "style": "normal" },
+    "dtm": { "kind": "wms_tiff13", "url": "https://data.geopf.fr/wms-r/wms", "layer": "ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES", "style": "normal" },
+    "cell_m": 1.0,
+    "year": 2022,
+    "attribution": "RGE ALTI and MNS, IGN (Licence Ouverte 2.0)"
+  },
+  {
+    "name": "NRCan HRDEM mosaic",
+    "covers": [41.6, -141.1, 83.2, -52.6],
+    "dsm": { "kind": "wcs11", "url": "https://datacube.services.geo.ca/wrapper/ogc/elevation-hrdem-mosaic", "identifier": "dsm" },
+    "dtm": { "kind": "wcs11", "url": "https://datacube.services.geo.ca/wrapper/ogc/elevation-hrdem-mosaic", "identifier": "dtm" },
+    "cell_m": 1.0,
+    "year": 2023,
+    "attribution": "HRDEM, Natural Resources Canada (Open Government Licence - Canada)"
+  }
+]

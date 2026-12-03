@@ -1,9 +1,8 @@
-
 use super::judge::{best_jump, judge, Grip, LinkKind, Reason, Verdict, G, RUN_UP_M, STRETCH_RECOVER_S};
 use super::shape::{Fit, Shape};
 use super::traits::Traits;
-use super::world::{nearest_on_boundary, point_in_polygon, Around, Contact, Scene, Vec3, World3D, SLOP_M};
-use crate::map::{FenceMaterial, Vec2};
+use super::world::{fence_grip, nearest_on_boundary, point_in_polygon, Around, Contact, Scene, Vec3, World3D, SLOP_M};
+use crate::map::{FenceMaterial, Owner, Vec2};
 
 pub const SUB_M: f32 = 0.04;
 pub const CLIMB_REACH_M: f32 = 0.4;
@@ -41,6 +40,10 @@ const PUSHES: usize = 2;
 const CLIMB_AHEAD: f32 = 0.4;
 pub const ENTRY_REACH_M: f32 = 0.6;
 const EDGE_TURN_STEP: f32 = 0.2;
+
+fn heading_vec(a: f32) -> Vec2 {
+    Vec2::new(a.cos(), a.sin())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mode {
@@ -154,8 +157,7 @@ impl Body {
         let mut q = self.pos;
         for _ in 0..PUSHES {
             let v = c.push(q, to, fit);
-            let k = (PUSH_M / len(v).max(1e-6)).min(1.0);
-            let p = Vec2::new(q.x + v.x * k, q.y + v.y * k);
+            let p = q.xy() + v * (PUSH_M / v.len().max(1e-6)).min(1.0);
             let z = if self.on_ground() { c.floor(p, q.z, stride) } else { q.z };
             if (z - q.z).abs() > stride || c.wet(p) {
                 break;
@@ -203,12 +205,10 @@ impl Body {
             return;
         }
         let v = c.push(self.pos, self.heading, fit);
-        let k = (OUT_MS * dt / len(v).max(1e-6)).min(1.0);
-        let q = Vec2::new(self.pos.x + v.x * k, self.pos.y + v.y * k);
+        let q = self.pos.xy() + v * (OUT_MS * dt / v.len().max(1e-6)).min(1.0);
         let stride = c.t.stride_up_m();
         let z = if self.on_ground() { c.floor(q, self.pos.z, stride) } else { self.pos.z };
-        let held = !self.on_ground() || (z - self.pos.z).abs() <= stride;
-        if held && !c.wet(q) && c.excess(Vec3::at(q, z), self.heading, fit) < now {
+        if (!self.on_ground() || (z - self.pos.z).abs() <= stride) && !c.wet(q) && c.excess(Vec3::at(q, z), self.heading, fit) < now {
             self.pos = Vec3::at(q, z);
         }
         if c.excess(self.pos, self.heading, fit) > CURL_OVER_M {
@@ -219,14 +219,6 @@ impl Body {
     pub fn on_ground(&self) -> bool {
         self.mode == Mode::Ground
     }
-}
-
-fn len(v: Vec2) -> f32 {
-    v.x.hypot(v.y)
-}
-
-fn dist(a: Vec2, b: Vec2) -> f32 {
-    len(Vec2::new(a.x - b.x, a.y - b.y))
 }
 
 pub fn step_body(w: &World3D, t: &Traits, b: &mut Body, intent: &Intent, dt: f32) -> Result<StepReport, StepError> {
@@ -256,23 +248,21 @@ pub fn step_among(c: &Scene, b: &mut Body, intent: &Intent, dt: f32) -> Result<S
     while left > 1e-7 {
         let before = b.pos;
         let h = match b.mode {
-            Mode::Ground | Mode::Recovering { .. } => left.min(SUB_M / len(intent.vel).max(1e-3)),
-            Mode::Airborne { vel, .. } => left.min(SUB_M / vel.x.hypot(vel.y).hypot(vel.z).max(1.0)),
+            Mode::Ground | Mode::Recovering { .. } => left.min(SUB_M / intent.vel.len().max(1e-3)),
+            Mode::Airborne { vel, .. } => left.min(SUB_M / vel.xy().len().hypot(vel.z).max(1.0)),
             Mode::Climbing { .. } | Mode::Vault { .. } => left,
-        };
-        let h = h.max(1e-4).min(left);
+        }.max(1e-4).min(left);
         match b.mode {
             Mode::Ground => ground_step(c, b, intent, h, &mut rep),
             Mode::Climbing { to, speed, winded, hold } => {
-                let k = (HUG_MS * h / dist(b.pos.xy(), hold).max(1e-6)).min(1.0);
-                b.pos = Vec3::new(b.pos.x + (hold.x - b.pos.x) * k, b.pos.y + (hold.y - b.pos.y) * k, b.pos.z);
+                let k = (HUG_MS * h / b.pos.xy().dist(hold).max(1e-6)).min(1.0);
+                b.pos = Vec3::at(b.pos.xy().lerp(hold, k), b.pos.z);
                 climb_step(c, b, to, speed * (1.0 - intent.slack), winded, h, &mut rep)
             }
             Mode::Airborne { .. } => air_step(&air, b, h, &mut rep),
             Mode::Vault { from, to, t, dur, wall, winded } => {
                 let t = t + h / dur;
-                let (along, up) = (ease(0.2, 1.0, t), ease(0.0, 0.62, t));
-                b.pos = Vec3::new(from.x + (to.x - from.x) * along, from.y + (to.y - from.y) * along, from.z + (to.z - from.z) * up);
+                b.pos = Vec3::at(from.xy().lerp(to.xy(), ease(0.2, 1.0, t)), from.z + (to.z - from.z) * ease(0.0, 0.62, t));
                 b.run_z = to.z;
                 b.mode = match t < 1.0 {
                     true => Mode::Vault { from, to, t, dur, wall, winded },
@@ -288,10 +278,10 @@ pub fn step_among(c: &Scene, b: &mut Body, intent: &Intent, dt: f32) -> Result<S
                 }
             }
         }
-        rep.moved_m += dist(before.xy(), b.pos.xy());
+        rep.moved_m += before.xy().dist(b.pos.xy());
         left -= h;
     }
-    let idle = b.on_ground() && !b.tight && b.curl >= 1.0 && len(intent.vel) < 1e-4 && !c.crowded(b);
+    let idle = b.on_ground() && !b.tight && b.curl >= 1.0 && intent.vel.len() < 1e-4 && !c.crowded(b);
     if !idle && !matches!(b.mode, Mode::Climbing { .. } | Mode::Vault { .. }) {
         b.settle(if b.on_ground() { c } else { &air }, dt);
     }
@@ -305,7 +295,7 @@ enum Walk {
 }
 
 fn ground_step(c: &Scene, b: &mut Body, i: &Intent, h: f32, rep: &mut StepReport) {
-    let speed = len(i.vel);
+    let speed = i.vel.len();
     if speed <= 1e-4 {
         b.run_up_m = 0.0;
         b.run_z = b.pos.z;
@@ -313,8 +303,8 @@ fn ground_step(c: &Scene, b: &mut Body, i: &Intent, h: f32, rep: &mut StepReport
     }
     let pace = if b.tight { SQUEEZE_FACTOR } else { 1.0 } * h;
     rep.squeezing = b.tight;
-    let unit = Vec2::new(i.vel.x / speed, i.vel.y / speed);
-    let step = Vec2::new(i.vel.x * pace, i.vel.y * pace);
+    let unit = i.vel / speed;
+    let step = i.vel * pace;
     let allowed = c.excess(b.pos, b.heading, b.fit());
     let mut moved = false;
     let mut delta = step;
@@ -326,40 +316,37 @@ fn ground_step(c: &Scene, b: &mut Body, i: &Intent, h: f32, rep: &mut StepReport
             }
             Walk::Blocked => rep.blocked = true,
         }
-        let q = Vec2::new(b.pos.x + delta.x, b.pos.y + delta.y);
+        let q = b.pos.xy() + delta;
         let z = c.floor(q, b.pos.z, c.t.stride_up_m());
         let n = c.push(Vec3::at(q, if (z - b.pos.z).abs() <= c.t.stride_up_m() { z } else { b.pos.z }), b.heading, b.fit());
-        let (l, into) = (len(n), delta.x * n.x + delta.y * n.y);
+        let (l, into) = (n.len(), delta.dot(n));
         if l < 1e-6 || into >= 0.0 && k == 0 {
             break;
         }
-        let ease = if k > 0 { (OUT_SHARE * len(step) / l).min(1.0) } else { 0.0 };
-        let out = ease - into.min(0.0) / (l * l);
-        delta = Vec2::new(delta.x + n.x * out, delta.y + n.y * out);
-        if delta.x * step.x + delta.y * step.y <= 0.02 * len(step) * len(step) {
+        let ease = if k > 0 { (OUT_SHARE * step.len() / l).min(1.0) } else { 0.0 };
+        delta += n * (ease - into.min(0.0) / (l * l));
+        if delta.dot(step) <= 0.02 * step.len_sq() {
             break;
         }
     }
-    let side = Vec2::new(-unit.y * NUDGE_M, unit.x * NUDGE_M);
+    let side = unit.perp() * NUDGE_M;
     for (turn, over) in [(NUDGE, 0.0), (-NUDGE, 0.0), (0.0, 1.0), (0.0, -1.0)] {
         if moved || !b.tight {
             break;
         }
         let mut bent = Body { heading: b.heading + turn, ..*b };
-        let shifted = Vec2::new(step.x + side.x * over, step.y + side.y * over);
-        if matches!(try_walk(c, &mut bent, shifted, unit, speed, allowed, false), Walk::Moved) {
+        if matches!(try_walk(c, &mut bent, step + side * over, unit, speed, allowed, false), Walk::Moved) {
             *b = bent;
             moved = true;
         }
     }
     'edges: for k in 1..=EDGE_TURNS {
-        if moved || !(c.wet(Vec2::new(b.pos.x + step.x, b.pos.y + step.y))) {
+        if moved || !c.wet(b.pos.xy() + step) {
             break;
         }
         for sign in [1.0_f32, -1.0] {
-            let (s, cos) = (sign * k as f32 * EDGE_TURN_STEP).sin_cos();
-            let turned = Vec2::new((step.x * cos - step.y * s) * cos, (step.x * s + step.y * cos) * cos);
-            if !matches!(try_walk(c, b, turned, unit, speed, allowed, false), Walk::Blocked) {
+            let ang = sign * k as f32 * EDGE_TURN_STEP;
+            if !matches!(try_walk(c, b, step.rot(ang) * ang.cos(), unit, speed, allowed, false), Walk::Blocked) {
                 moved = true;
                 break 'edges;
             }
@@ -378,9 +365,8 @@ fn stuck_at(c: &Scene, b: &Body, at: Vec3, allowed: f32) -> Option<bool> {
     if c.excess(at, b.heading, full) <= if b.tight { 0.0 } else { allowed } + 1e-5 {
         return Some(false);
     }
-    let give = b.shape.r - b.shape.slim;
     let slim = b.shape.slimmed(b.curl);
-    if give <= 1e-3 && b.shape.crouch >= b.shape.height || c.excess(at, b.heading, slim) > if b.tight { allowed } else { 0.0 } + 1e-5 {
+    if b.shape.r - b.shape.slim <= 1e-3 && b.shape.crouch >= b.shape.height || c.excess(at, b.heading, slim) > if b.tight { allowed } else { 0.0 } + 1e-5 {
         return None;
     }
     if b.tight {
@@ -389,37 +375,36 @@ fn stuck_at(c: &Scene, b: &Body, at: Vec3, allowed: f32) -> Option<bool> {
     let mut low = true;
     c.press(at, b.heading, full, &mut |k: Contact| low &= k.lo >= k.base + slim.height - 1e-3);
     let v = c.push(at, b.heading, full);
-    let pinched = || c.excess(Vec3::new(at.x + v.x, at.y + v.y, at.z), b.heading, full) > 0.0;
-    (low || pinched()).then_some(true)
+    (low || c.excess(Vec3::at(at.xy() + v, at.z), b.heading, full) > 0.0).then_some(true)
+}
+
+fn step_check(c: &Scene, b: &Body, q: Vec2, allowed: f32, strict_steep: bool) -> Option<(Vec3, bool, f32)> {
+    if c.wet(q) {
+        return None;
+    }
+    let stride = c.t.stride_up_m();
+    let floor = c.floor(q, b.pos.z, stride);
+    let dz = floor - b.pos.z;
+    if c.too_steep(q, floor) && (strict_steep || dz >= -stride) || dz > stride {
+        return None;
+    }
+    let at = Vec3::at(q, if dz >= -stride { floor } else { b.pos.z });
+    stuck_at(c, b, at, allowed).map(|tight| (at, tight, dz))
 }
 
 fn try_walk(c: &Scene, b: &mut Body, delta: Vec2, unit: Vec2, speed: f32, allowed: f32, straight: bool) -> Walk {
-    let (t, z) = (c.t, b.pos.z);
-    let q = Vec2::new(b.pos.x + delta.x, b.pos.y + delta.y);
-    if c.wet(q) {
-        return Walk::Blocked;
-    }
-    let stride = t.stride_up_m();
-    let floor = c.floor(q, z, stride);
-    let dz = floor - z;
-    if c.too_steep(q, floor) && dz >= -stride {
-        return Walk::Blocked;
-    }
-    if dz <= stride {
-        let at = Vec3::at(q, if dz >= -stride { floor } else { z });
-        if let Some(tight) = stuck_at(c, b, at, allowed) {
-            let from = b.pos;
-            b.pos = at;
-            b.tight = tight;
-            if dz >= -stride {
-                return Walk::Moved;
-            }
-            let need = b.shape.back + SUB_M;
-            let away = speed.max((need / LEAVE_S).min(OUT_MS));
-            let hop = (0.5 * G * need / away - stride * away / need).max(0.0);
-            b.mode = Mode::Airborne { vel: Vec3::new(unit.x * away, unit.y * away, hop), origin: from, peak_z: z, winded: false };
-            return Walk::Fell;
+    if let Some((at, tight, dz)) = step_check(c, b, b.pos.xy() + delta, allowed, false) {
+        let (from, z, stride) = (b.pos, b.pos.z, c.t.stride_up_m());
+        b.pos = at;
+        b.tight = tight;
+        if dz >= -stride {
+            return Walk::Moved;
         }
+        let need = b.shape.back + SUB_M;
+        let away = speed.max((need / LEAVE_S).min(OUT_MS));
+        let hop = (0.5 * G * need / away - stride * away / need).max(0.0);
+        b.mode = Mode::Airborne { vel: Vec3::at(unit * away, hop), origin: from, peak_z: z, winded: false };
+        return Walk::Fell;
     }
     if straight {
         if let Some((to, dur)) = vault_to(c, b, unit) {
@@ -430,37 +415,27 @@ fn try_walk(c: &Scene, b: &mut Body, delta: Vec2, unit: Vec2, speed: f32, allowe
     Walk::Blocked
 }
 
+fn ledge_clear(c: &Scene, b: &Body, q: Vec2, top: f32, fit: Fit) -> bool {
+    !c.wet(q) && !c.too_steep(q, top) && c.excess(Vec3::at(q, top), b.heading, fit) <= 0.0 && c.excess(Vec3::at(b.pos.xy(), top), b.heading, fit) <= 0.0
+}
+
 fn vault_to(c: &Scene, b: &Body, unit: Vec2) -> Option<(Vec3, f32)> {
     let (t, p, z) = (c.t, b.pos, b.pos.z);
-    let stride = t.stride_up_m();
     if t.upright() || !c.ledges(p.xy(), z) {
         return None;
     }
-    let fit = b.shape.stretched(0.5);
-    let n = ((b.shape.front + 0.3) / LEDGE_OVER_M) as usize;
-    (0..=n).map(|k| Vec2::new(p.x + unit.x * k as f32 * LEDGE_OVER_M, p.y + unit.y * k as f32 * LEDGE_OVER_M)).find_map(|q| {
+    let (stride, fit, n) = (t.stride_up_m(), b.shape.stretched(0.5), ((b.shape.front + 0.3) / LEDGE_OVER_M) as usize);
+    (0..=n).map(|k| p.xy() + unit * (k as f32 * LEDGE_OVER_M)).find_map(|q| {
         let top = c.floor(q, z, t.step_up_m());
-        let ok = top > z + stride && !c.wet(q) && !c.too_steep(q, top) && c.excess(Vec3::at(q, top), b.heading, fit) <= 0.0 && c.excess(Vec3::at(p.xy(), top), b.heading, fit) <= 0.0;
-        ok.then(|| (Vec3::at(q, top), VAULT_S + VAULT_S_PER_M * (top - z) + 0.25 * dist(p.xy(), q) / t.walk_ms.max(0.3)))
+        (top > z + stride && ledge_clear(c, b, q, top, fit)).then(|| (Vec3::at(q, top), VAULT_S + VAULT_S_PER_M * (top - z) + 0.25 * p.xy().dist(q) / t.walk_ms.max(0.3)))
     })
 }
 
 pub fn can_step_to(c: &Scene, b: &Body, q: Vec2) -> bool {
-    if !q.x.is_finite() || !q.y.is_finite() || c.wet(q) {
+    if !q.x.is_finite() || !q.y.is_finite() {
         return false;
     }
-    let stride = c.t.stride_up_m();
-    let floor = c.floor(q, b.pos.z, stride);
-    let dz = floor - b.pos.z;
-    if c.too_steep(q, floor) {
-        return false;
-    }
-    let z = if dz.abs() <= stride { floor } else { b.pos.z };
-    dz <= stride && stuck_at(c, b, Vec3::at(q, z), 0.0).is_some() || {
-        let (dx, dy) = (q.x - b.pos.x, q.y - b.pos.y);
-        let l = dx.hypot(dy).max(1e-6);
-        vault_to(c, b, Vec2::new(dx / l, dy / l)).is_some()
-    }
+    step_check(c, b, q, 0.0, true).is_some() || vault_to(c, b, (q - b.pos.xy()) / (q - b.pos.xy()).len().max(1e-6)).is_some()
 }
 
 fn ease(a: f32, b: f32, x: f32) -> f32 {
@@ -481,19 +456,19 @@ fn roof_arrival(c: &Scene, bi: u32, near: Vec2) -> Option<Vec3> {
     let b = &c.w.map().buildings[bi as usize];
     let (q, _) = nearest_on_boundary(&b.footprint, near);
     let fit = c.shape.stretched(0.0);
-    let spots = [0.3f32, 0.07].into_iter().flat_map(|r| (0..16).map(move |k| (r, k as f32 * std::f32::consts::TAU / 16.0)));
-    let inward = |p: &Vec2| nearest_on_boundary(&b.footprint, *p).1;
     let mut best: Option<(f32, Vec3)> = None;
-    for (r, a) in spots {
-        let p = Vec2::new(q.x + r * a.cos(), q.y + r * a.sin());
-        if !point_in_polygon(p, &b.footprint) {
-            continue;
-        }
-        let roof = crate::map::roof_height(b, p);
-        let z = c.floor(p, roof, 0.5);
-        let at = Vec3::at(p, z);
-        if z >= roof - ROOF_SLACK_M && !c.too_steep(p, z) && c.excess(at, 0.0, fit) <= 0.0 && best.is_none_or(|(d, _)| inward(&p) > d + 1e-6) {
-            best = Some((inward(&p), at));
+    for r in [0.3f32, 0.07] {
+        for p in crate::map::ring_poly(q, r, 16) {
+            if !point_in_polygon(p, &b.footprint) {
+                continue;
+            }
+            let roof = crate::map::roof_height(b, p);
+            let z = c.floor(p, roof, 0.5);
+            let at = Vec3::at(p, z);
+            let inward = nearest_on_boundary(&b.footprint, p).1;
+            if z >= roof - ROOF_SLACK_M && !c.too_steep(p, z) && c.excess(at, 0.0, fit) <= 0.0 && best.is_none_or(|(d, _)| inward > d + 1e-6) {
+                best = Some((inward, at));
+            }
         }
     }
     best.map(|b| b.1)
@@ -501,8 +476,7 @@ fn roof_arrival(c: &Scene, bi: u32, near: Vec2) -> Option<Vec3> {
 
 fn shaft_targets(w: &World3D, t: &Traits, bi: u32, p: Vec2, z: f32, down: bool, out: &mut Vec<ClimbTarget>) {
     let Some(it) = w.interior(bi) else { return };
-    let b = &w.map().buildings[bi as usize];
-    let roof = crate::map::roof_height(b, p);
+    let roof = crate::map::roof_height(&w.map().buildings[bi as usize], p);
     for ps in &it.passages {
         if !ps.kind.is_shaft() || !ps.contains(p, z) {
             continue;
@@ -536,13 +510,10 @@ fn climb_targets(c: &Scene, b: &Body, down: bool) -> Vec<ClimbTarget> {
     if w.bands_at(p).next().is_some() {
         return out;
     }
-    let (nose, hug) = (Vec2::new(p.x + b.heading.cos() * b.shape.front, p.y + b.heading.sin() * b.shape.front), 0.16 * t.length_m() + 0.02);
+    let (nose, hug) = (p + heading_vec(b.heading) * b.shape.front, 0.16 * t.length_m() + 0.02);
     let near = CLIMB_REACH_M + b.shape.front;
-    let off = |q: Vec2| dist(p, q).min(dist(nose, q));
-    let beside = |q: Vec2, gap: f32| {
-        let d = dist(p, q).max(1e-4);
-        Vec2::new(q.x + (p.x - q.x) / d * gap, q.y + (p.y - q.y) / d * gap)
-    };
+    let off = |q: Vec2| p.dist(q).min(nose.dist(q));
+    let beside = |q: Vec2, gap: f32| q + (p - q) * (gap / p.dist(q).max(1e-4));
     let arrival = |v: Verdict, bi: u32, q: Vec2| if v.allowed() { roof_arrival(c, bi, q) } else { Some(Vec3::at(q, f32::MAX)) };
     for d in w.pipes_near(p, near) {
         let link = LinkKind::Climb { grip: Grip::Pipe { diameter_cm: d.diameter_cm, load_kg: d.load_kg() } };
@@ -559,15 +530,12 @@ fn climb_targets(c: &Scene, b: &Body, down: bool) -> Vec<ClimbTarget> {
     }
     for (bi, q) in w.walls_near(p, near) {
         let wall = &w.map().buildings[bi as usize];
-        let grip = if wall.wall.is_rough() { Grip::Rough } else { Grip::Smooth };
-        let link = LinkKind::Climb { grip };
+        let link = LinkKind::Climb { grip: if wall.wall.is_rough() { Grip::Rough } else { Grip::Smooth } };
         let verdict = judge(t, &link).worst(judge(t, &LinkKind::Roof { pitch_deg: w.roof_pitch_deg(bi) }));
-        if let Some(to) = arrival(verdict, bi, q) {
-            if to.z > z {
-                out.push(ClimbTarget { d: off(q), link, verdict, to, speed_factor: 0.4, hold: beside(q, hug) });
-            }
+        if let Some(to) = arrival(verdict, bi, q).filter(|to| to.z > z) {
+            out.push(ClimbTarget { d: off(q), link, verdict, to, speed_factor: 0.4, hold: beside(q, hug) });
         }
-        let ways = w.interior(bi).into_iter().flat_map(|it| &it.passages).filter(|ps| ps.kind.is_entry() && !ps.kind.is_shaft() && ps.bottom_z > z + t.step_up_m() && dist(p, ps.a) <= ENTRY_REACH_M + b.shape.front && w.passage_fits(t, ps));
+        let ways = w.interior(bi).into_iter().flat_map(|it| &it.passages).filter(|ps| ps.kind.is_entry() && !ps.kind.is_shaft() && ps.bottom_z > z + t.step_up_m() && p.dist(ps.a) <= ENTRY_REACH_M + b.shape.front && w.passage_fits(t, ps));
         out.extend(ways.map(|ps| ClimbTarget { d: 0.0, link, verdict: judge(t, &link), to: Vec3::at(ps.centre(), ps.bottom_z), speed_factor: 0.4, hold: beside(ps.a, 0.0) }));
     }
     for (fi, q) in w.fences_near(p, near) {
@@ -576,22 +544,57 @@ fn climb_targets(c: &Scene, b: &Body, down: bool) -> Vec<ClimbTarget> {
         if z >= top - 0.05 {
             continue;
         }
-        let (grip, factor, half) = match f.material {
-            FenceMaterial::Wood | FenceMaterial::Metal => (Grip::Rails, 0.4, 0.04),
-            FenceMaterial::ChainLink => (Grip::Mesh, 0.3, 0.02),
-            FenceMaterial::Hedge => (Grip::Mesh, 0.3, crate::map::hedge_half(f.height)),
-            FenceMaterial::Brick | FenceMaterial::Stone => (Grip::Rough, 0.4, 0.12),
+        let (factor, half) = match f.material {
+            FenceMaterial::Wood | FenceMaterial::Metal => (0.4, 0.04),
+            FenceMaterial::ChainLink => (0.3, 0.02),
+            FenceMaterial::Hedge => (0.3, crate::map::hedge_half(f.height)),
+            FenceMaterial::Brick | FenceMaterial::Stone => (0.4, 0.12),
         };
-        let link = LinkKind::Climb { grip };
-        let verdict = w.fence_climb(t, f, z - w.map().ground_height(q)).worst(judge(t, &LinkKind::FenceTop { width_cm: f.top_width_cm }));
+        let link = LinkKind::Climb { grip: fence_grip(f.material) };
+        let verdict = w.fence_climb(t, f, z - w.map().ground_height(q)).worst(judge(t, &LinkKind::FenceTop { width_cm: f.walkable_top_cm() }));
         out.push(ClimbTarget { d: off(q), link, verdict, to: Vec3::at(q, top), speed_factor: factor, hold: beside(q, half + hug) });
     }
+    let map = w.map();
+    map.solids_near(p, &mut |_, s| {
+        if s.stand_cm <= 0.0 && !matches!(s.owner, Owner::Prop(pi) if map.props[pi as usize].kind.fixture() == Some(area::FixtureKind::UtilityPole)) {
+            return;
+        }
+        let grip = match s.owner {
+            Owner::Wall(_) => Grip::Rough,
+            Owner::Yard(yi) => match map.yard_objects[yi as usize].kind {
+                crate::map::YardKind::Woodpile => Grip::Rough,
+                crate::map::YardKind::PlaySet | crate::map::YardKind::Trampoline => Grip::Rails,
+                crate::map::YardKind::Greenhouse | crate::map::YardKind::Car | crate::map::YardKind::Canopy => Grip::Smooth,
+                _ => return,
+            },
+            Owner::Prop(pi) => match map.props[pi as usize].kind.fixture() {
+                Some(area::FixtureKind::UtilityPole) => Grip::Trunk,
+                Some(area::FixtureKind::PlayEquipment | area::FixtureKind::FitnessEquipment) => Grip::Rails,
+                Some(area::FixtureKind::Shelter | area::FixtureKind::Transformer | area::FixtureKind::Mast | area::FixtureKind::Flagpole) => Grip::Smooth,
+                _ => return,
+            },
+            _ => return,
+        };
+        let g = s.form.gap(p, nose);
+        if g.d > near || g.d < -0.5 {
+            return;
+        }
+        let q = g.at - g.n * (g.d.max(0.0) + 0.05);
+        let (_, hi) = s.span(map, q);
+        if hi <= z + t.step_up_m() + 0.05 {
+            return;
+        }
+        let link = LinkKind::Climb { grip };
+        let stand_ok = if s.stand_cm >= crate::map::NEVER || s.stand_cm <= 0.0 { Verdict::Clear { margin: 1.0 } } else { judge(t, &LinkKind::FenceTop { width_cm: s.stand_cm }) };
+        let verdict = judge(t, &link).worst(stand_ok);
+        out.push(ClimbTarget { d: g.d.max(0.0), link, verdict, to: Vec3::at(q, hi), speed_factor: 0.35, hold: q + g.n * (hug + 0.05) });
+    });
     out
 }
 
 fn try_climb(s: &Scene, b: &mut Body, i: &Intent, rep: &mut StepReport) {
     let mut c = climb_targets(s, b, i.sneak);
-    let ahead = |q: Vec2| (q.x - b.pos.x) * i.dir.x + (q.y - b.pos.y) * i.dir.y >= CLIMB_AHEAD * dist(q, b.pos.xy()) * len(i.dir);
+    let ahead = |q: Vec2| (q - b.pos.xy()).dot(i.dir) >= CLIMB_AHEAD * q.dist(b.pos.xy()) * i.dir.len();
     c.retain(|t| ahead(t.hold) || ahead(t.to.xy()));
     if c.is_empty() {
         rep.blocked = true;
@@ -623,7 +626,7 @@ fn climb_step(c: &Scene, b: &mut Body, to: Vec3, speed: f32, winded: bool, h: f3
         b.pos.z = if down { to.z } else { floor };
         b.mode = alight(c, b, winded);
         rep.landed = down;
-    } else if !down && speed > 0.0 && left <= MANTLE_REACH * c.t.length_m() && dist(b.pos.xy(), to.xy()) > 0.02 {
+    } else if !down && speed > 0.0 && left <= MANTLE_REACH * c.t.length_m() && b.pos.xy().dist(to.xy()) > 0.02 {
         b.mode = Mode::Vault { from: b.pos, to, t: 0.0, dur: MANTLE_S, wall: true, winded };
     } else if !down && left <= 0.0 {
         b.pos = to;
@@ -637,8 +640,11 @@ fn climb_step(c: &Scene, b: &mut Body, to: Vec3, speed: f32, winded: bool, h: f3
 
 fn alight(c: &Scene, b: &Body, winded: bool) -> Mode {
     let n = ((b.shape.front + 0.3) / LEDGE_OVER_M) as usize;
-    let off = (0..=n).map(|k| k as f32 * LEDGE_OVER_M).map(|d| Vec2::new(b.pos.x - b.heading.cos() * d, b.pos.y - b.heading.sin() * d));
-    let to = off.map(|q| Vec3::at(q, c.floor(q, b.pos.z, c.t.step_up_m()))).find(|p| c.excess(*p, b.heading, b.fit()) <= 0.0 && !c.wet(p.xy()));
+    let back = heading_vec(b.heading);
+    let to = (0..=n)
+        .map(|k| b.pos.xy() - back * (k as f32 * LEDGE_OVER_M))
+        .map(|q| Vec3::at(q, c.floor(q, b.pos.z, c.t.step_up_m())))
+        .find(|p| c.excess(*p, b.heading, b.fit()) <= 0.0 && !c.wet(p.xy()));
     match to {
         Some(to) => Mode::Vault { from: b.pos, to, t: 0.0, dur: VAULT_S, wall: false, winded },
         None if winded => Mode::Recovering { left_s: STRETCH_RECOVER_S },
@@ -649,16 +655,15 @@ fn alight(c: &Scene, b: &Body, winded: bool) -> Mode {
 fn launch(w: &World3D, t: &Traits, b: &mut Body, i: &Intent, rep: &mut StepReport) {
     let (p, dir) = (b.pos.xy(), i.dir);
     let run_up = b.run_up_m >= RUN_UP_M;
-    let moving = len(dir) > 1e-4;
-    let unit = if moving { Vec2::new(dir.x / len(dir), dir.y / len(dir)) } else { Vec2::new(b.heading.cos(), b.heading.sin()) };
+    let moving = dir.len() > 1e-4;
+    let unit = if moving { dir.norm() } else { heading_vec(b.heading) };
     let mut target: Option<(f32, f32, f32)> = None;
     if moving {
         for l in w.links() {
             for (from, to, dz) in [(l.from, l.to, l.dz), (l.to, l.from, -l.dz)] {
-                let d = dist(p, from);
-                let span = dist(from, to).max(1e-3);
-                let cos = ((to.x - from.x) * unit.x + (to.y - from.y) * unit.y) / span;
-                if d <= JUMP_LINK_RADIUS_M && cos >= 0.7 && target.map_or(true, |(bd, _, _)| d < bd) {
+                let d = p.dist(from);
+                let cos = (to - from).dot(unit) / from.dist(to).max(1e-3);
+                if d <= JUMP_LINK_RADIUS_M && cos >= 0.7 && target.is_none_or(|(bd, _, _)| d < bd) {
                     target = Some((d, l.gap_m, dz));
                 }
             }
@@ -673,8 +678,8 @@ fn launch(w: &World3D, t: &Traits, b: &mut Body, i: &Intent, rep: &mut StepRepor
     };
     let judged = t.take_off_ms * theta.cos() + if run_up { t.run_up_ms } else { 0.0 };
     let vel = match target {
-        Some(_) => Vec3::new(unit.x * judged, unit.y * judged, t.take_off_ms * theta.sin()),
-        None if moving => Vec3::new(i.vel.x + unit.x * LEAP_PUSH_MS, i.vel.y + unit.y * LEAP_PUSH_MS, LEAP_LIFT * t.take_off_ms),
+        Some(_) => Vec3::at(unit * judged, t.take_off_ms * theta.sin()),
+        None if moving => Vec3::at(i.vel + unit * LEAP_PUSH_MS, LEAP_LIFT * t.take_off_ms),
         None => Vec3::new(0.0, 0.0, t.take_off_ms),
     };
     let winded = matches!(verdict, Some((_, Verdict::Stretch { .. })));
@@ -689,36 +694,33 @@ fn air_step(c: &Scene, b: &mut Body, h: f32, rep: &mut StepReport) {
     vel.z -= G * h;
     let fit = b.fit();
     if vel.z <= 0.3 {
-        let hs = vel.x.hypot(vel.y);
-        let fwd = if hs > 1e-3 { Vec2::new(vel.x / hs, vel.y / hs) } else { Vec2::new(b.heading.cos(), b.heading.sin()) };
-        let (grab, up) = (b.shape.front + 0.1, 0.7 * t.length_m());
+        let hs = vel.xy().len();
+        let fwd = if hs > 1e-3 { vel.xy() / hs } else { heading_vec(b.heading) };
+        let (grab, up, bare) = (b.shape.front + 0.1, 0.7 * t.length_m(), c.shape.stretched(0.0));
         let mut below = c.floor(b.pos.xy(), b.pos.z, up);
         for k in 1..=(grab / GRAB_STEP_M) as usize {
-            let q = Vec2::new(b.pos.x + fwd.x * k as f32 * GRAB_STEP_M, b.pos.y + fwd.y * k as f32 * GRAB_STEP_M);
+            let q = b.pos.xy() + fwd * (k as f32 * GRAB_STEP_M);
             let f = if c.wet(q) { b.pos.z } else { c.floor(q, b.pos.z, up) };
             let ledge = f - std::mem::replace(&mut below, f) > LEDGE_M;
-            if ledge && f > b.pos.z && !c.too_steep(q, f) && c.excess(Vec3::at(q, f), b.heading, c.shape.stretched(0.0)) <= 0.0 && c.excess(Vec3::at(b.pos.xy(), f), b.heading, c.shape.stretched(0.0)) <= 0.0 {
-                let dur = VAULT_S + VAULT_S_PER_M * (f - b.pos.z);
-                b.mode = Mode::Vault { from: b.pos, to: Vec3::at(q, f), t: 0.0, dur, wall: false, winded };
+            if ledge && f > b.pos.z && ledge_clear(c, b, q, f, bare) {
+                b.mode = Mode::Vault { from: b.pos, to: Vec3::at(q, f), t: 0.0, dur: VAULT_S + VAULT_S_PER_M * (f - b.pos.z), wall: false, winded };
                 rep.mantled = true;
                 return;
             }
         }
     }
     let now = c.excess(b.pos, b.heading, fit) + 1e-4;
-    let mut next = Vec3::new(b.pos.x + vel.x * h, b.pos.y + vel.y * h, b.pos.z);
+    let mut next = Vec3::at(b.pos.xy() + vel.xy() * h, b.pos.z);
     if c.wet(next.xy()) || c.excess(next, b.heading, fit) > now {
         let n = c.push(next, b.heading, fit);
-        let (l, into) = (len(n), vel.x * n.x + vel.y * n.y);
+        let (l, into) = (n.len(), vel.xy().dot(n));
         if l > 1e-6 && into < 0.0 {
-            vel.x -= n.x * into / (l * l);
-            vel.y -= n.y * into / (l * l);
+            let v = vel.xy() - n * (into / (l * l));
+            (vel.x, vel.y) = (v.x, v.y);
         }
-        next = Vec3::new(b.pos.x + vel.x * h, b.pos.y + vel.y * h, b.pos.z);
+        next = Vec3::at(b.pos.xy() + vel.xy() * h, b.pos.z);
         if c.wet(next.xy()) || c.excess(next, b.heading, fit) > now {
-            vel.x = 0.0;
-            vel.y = 0.0;
-            next = b.pos;
+            (vel.x, vel.y, next) = (0.0, 0.0, b.pos);
         }
     }
     let mut nz = b.pos.z + vel.z * h;
@@ -727,9 +729,8 @@ fn air_step(c: &Scene, b: &mut Body, h: f32, rep: &mut StepReport) {
         let n = c.push(Vec3::at(next.xy(), nz), b.heading, fit);
         if vel.z > 0.0 {
             vel.z = 0.0;
-        } else if len(n) > 1e-6 && b.curl > 0.0 {
-            let k = OUT_MS / len(n);
-            vel = Vec3::new(n.x * k, n.y * k, SLIP_MS);
+        } else if n.len() > 1e-6 && b.curl > 0.0 {
+            vel = Vec3::at(n.norm() * OUT_MS, SLIP_MS);
             b.curl = (b.curl - STRETCH_MS * h).max(0.0);
         }
         nz = b.pos.z + vel.z * h;

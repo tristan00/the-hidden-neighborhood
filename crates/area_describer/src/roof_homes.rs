@@ -3,29 +3,10 @@ use crate::build::Projection;
 use crate::lidar::Grids;
 use crate::osm::{LatLon, Osm, OsmWay, Tags};
 use crate::scene::Vec2;
+use area::geom::{bbox, centroid, dist_seg, dist_to_boundary, dist_to_line, dist_to_polygon, point_in_polygon};
 
 const MIN_ROOF_M2: f32 = 14.0;
 const COVER_SLACK_M: f32 = 1.2;
-
-fn inside(p: Vec2, poly: &[Vec2]) -> bool {
-    let mut c = false;
-    let mut j = poly.len() - 1;
-    for i in 0..poly.len() {
-        let (a, b) = (poly[i], poly[j]);
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            c = !c;
-        }
-        j = i;
-    }
-    c
-}
-
-fn dist_seg(p: Vec2, a: Vec2, b: Vec2) -> f32 {
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
-    let l2 = dx * dx + dy * dy;
-    let t = if l2 > 0.0 { (((p.x - a.x) * dx + (p.y - a.y) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
-    (p.x - a.x - t * dx).hypot(p.y - a.y - t * dy)
-}
 
 fn home_width(region: &str) -> f32 {
     match region {
@@ -63,11 +44,7 @@ pub fn add_roof_homes(osm: &mut Osm, g: &Grids, proj: &Projection, region: &str,
     let n = w * h;
     let mut covered = vec![false; n];
     for poly in &mapped {
-        let (mut lo, mut hi) = (Vec2::new(f32::MAX, f32::MAX), Vec2::new(f32::MIN, f32::MIN));
-        for p in poly {
-            lo = Vec2::new(lo.x.min(p.x), lo.y.min(p.y));
-            hi = Vec2::new(hi.x.max(p.x), hi.y.max(p.y));
-        }
+        let (lo, hi) = bbox(poly);
         let i0 = (((lo.x - COVER_SLACK_M - g.ox) / cell).floor().max(0.0)) as usize;
         let j0 = (((lo.y - COVER_SLACK_M - g.oy) / cell).floor().max(0.0)) as usize;
         let i1 = ((((hi.x + COVER_SLACK_M - g.ox) / cell).ceil()) as usize).min(w);
@@ -78,8 +55,7 @@ pub fn add_roof_homes(osm: &mut Osm, g: &Grids, proj: &Projection, region: &str,
                 if covered[c] {
                     continue;
                 }
-                let p = g.centre(c);
-                covered[c] = inside(p, poly) || (0..poly.len()).any(|k| dist_seg(p, poly[k], poly[(k + 1) % poly.len()]) < COVER_SLACK_M);
+                covered[c] = dist_to_polygon(g.centre(c), poly) < COVER_SLACK_M;
             }
         }
     }
@@ -92,7 +68,7 @@ pub fn add_roof_homes(osm: &mut Osm, g: &Grids, proj: &Projection, region: &str,
                 continue;
             }
             let p = g.centre(c);
-            covered[c] = tracks.iter().any(|t| t.windows(2).any(|s| dist_seg(p, s[0], s[1]) < 4.0)) || rail_land.iter().any(|r| inside(p, r));
+            covered[c] = tracks.iter().any(|t| dist_to_line(p, t) < 4.0) || rail_land.iter().any(|r| point_in_polygon(p, r));
         }
     }
     let roof: Vec<bool> = (0..n).map(|c| g.building[c] && g.ndsm[c] > 2.2 && !veg.is_some_and(|v| v[c])).collect();
@@ -136,7 +112,7 @@ pub fn add_roof_homes(osm: &mut Osm, g: &Grids, proj: &Projection, region: &str,
         let free: Vec<Vec2> = cells.iter().filter(|&&c| !covered[c]).map(|&c| g.centre(c)).collect();
         for part in split_joined(&free, cell) {
             for (poly, garage) in homes_of(&part, cell, &roads, region, &|p| g.ndsm_at(p.x, p.y).unwrap_or(0.0)) {
-                let c = poly.iter().fold(Vec2::new(0.0, 0.0), |a, p| Vec2::new(a.x + p.x / 4.0, a.y + p.y / 4.0));
+                let c = centroid(&poly);
                 if c.x < 0.0 || c.y < 0.0 || c.x > size || c.y > size {
                     continue;
                 }
@@ -162,7 +138,7 @@ fn raster_roof_support(g: &Grids, poly: &[Vec2]) -> f32 {
     let mut pts: Vec<(f32, f32, f32)> = g.cells_in(poly, Vec2::new(0.0, 0.0)).into_iter().filter_map(|c| {
         let p = g.centre(c);
         ((c % g.w).is_multiple_of(stride) && (c / g.w).is_multiple_of(stride) && g.dsm[c].is_finite()
-            && (0..poly.len()).all(|i| dist_seg(p, poly[i], poly[(i + 1) % poly.len()]) >= 0.6))
+            && dist_to_boundary(poly, p) >= 0.6)
             .then_some((p.x, p.y, g.dsm[c]))
     }).collect();
     if pts.len() < 9 {
@@ -286,8 +262,7 @@ fn homes_of(pts: &[Vec2], cell: f32, roads: &[Vec<Vec2>], region: &str, height: 
     if pts.len() < 4 {
         return Vec::new();
     }
-    let k = pts.len() as f32;
-    let ctr = pts.iter().fold(Vec2::new(0.0, 0.0), |a, p| Vec2::new(a.x + p.x / k, a.y + p.y / k));
+    let ctr = centroid(pts);
     let q = |v: &[f32], f: f32| v[((v.len() - 1) as f32 * f).round() as usize];
     let frame = |ang: f32| {
         let (ux, uy) = (ang.cos(), ang.sin());
@@ -457,12 +432,12 @@ mod tests {
             for x in 0..64 {
                 let (x, y) = ((x as f32 + 0.5) * CELL, (y as f32 + 0.5) * CELL);
                 points.push(Point { x, y, z: 100.0, class: class::GROUND, ret: 1, nret: 1 });
-                points.push(Point { x, y, z: 100.0 + if inside(Vec2::new(x, y), &poly) { top(x - 16.0, y - 16.0) } else { 0.0 }, class: class::UNCLASSIFIED, ret: 1, nret: 1 });
+                points.push(Point { x, y, z: 100.0 + if point_in_polygon(Vec2::new(x, y), &poly) { top(x - 16.0, y - 16.0) } else { 0.0 }, class: class::UNCLASSIFIED, ret: 1, nret: 1 });
             }
         }
         let mut g = Grids::new(&Cloud { raw_points: points.len() as u64, points, size: 32.0, work_unit: String::new(), year: 2022, date: String::new(), raster: true });
         for c in 0..g.building.len() {
-            g.building[c] = inside(g.centre(c), &poly);
+            g.building[c] = point_in_polygon(g.centre(c), &poly);
         }
         (g, poly)
     }

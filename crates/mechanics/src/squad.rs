@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::core::{Event, EventKind, SimError};
-use crate::crew::{self, dist, Activity, CrewState, Walk};
+use crate::crew::{self, Activity, CrewState, Walk};
 use crate::dens::DensState;
+use crate::features::shelter_points;
 use crate::ops::{templates, OpsState};
-use crate::profile::{named, Cargo, Domain, Profile, Skill, PRACTICE};
+use crate::profile::{Cargo, Domain, Profile, Skill};
 use crate::sabotage::{SabotageKind, SabotageState};
 use crate::survival::{Rules, SurvivalState};
-use crate::world::Shared;
+use crate::tuning::tuning;
+use crate::{bad, emit, hash_fields, named, EventKind, Shared, SimError};
 use sim::core::hash::{Hasher, StateHash};
 use sim::core::ids::EntityId;
 use sim::core::rng::Rng;
@@ -15,32 +16,6 @@ use sim::humans::{HumansState, NoiseSource, Presence, NOTICE};
 use sim::map::{MapData, PropKind, Vec2};
 use sim::species::{species_db, Species, SpeciesDef};
 
-pub const HQ_REACH_M: f32 = 4.0;
-const FIND_M: f32 = 12.0;
-pub const COLLECT_REACH_M: f32 = 3.0;
-pub const RANGE_M: f32 = 150.0;
-pub const PORTION_KG: f32 = 0.25;
-pub const MEAL_KG: f32 = 0.2;
-pub const MEAL_FILL: f32 = 0.35;
-pub const FREE_MEALS_KG: f32 = 2.0;
-pub const TASK_CRED: f32 = 3.0;
-pub const FULL_CRED_M: f32 = 50.0;
-pub const INDOOR_CRED: f32 = 2.0;
-pub const INDOOR_NEEDS_CRED: f32 = 10.0;
-pub const FAIL_CRED: f32 = 1.0;
-pub const OBSERVE_M: f32 = 20.0;
-pub const OBSERVE_TICKS: u32 = 400;
-pub const TASKS_PER_DOMAIN: usize = 2;
-const WORK_TICKS: u32 = 200;
-const IDLE_TICKS: u64 = 600;
-const PLAN_TICKS: u64 = 1200;
-const OP_EVERY_TICKS: u64 = 18_000;
-pub const WATCH_M: f32 = 4.0;
-pub const HOLD_TICKS: u32 = 300;
-const POINT_CELL_M: f32 = 60.0;
-const HQ_GAP_M: f32 = 80.0;
-const OP_HOUSE_M: f32 = 45.0;
-const LONERS: usize = 4;
 const TITLES: [&str; 8] = ["Alley", "Hedge", "Gutter", "Rooftop", "Compost", "Moonlight", "Backyard", "Culvert"];
 
 named!(Rank { Independent => "independent", Member => "member", OperationLead => "operation leader", InitiativeLead => "initiative leader", SquadLead => "squad leader" });
@@ -50,11 +25,7 @@ pub fn def_of(species: Species) -> &'static SpeciesDef {
 }
 
 pub fn profile_of<'a>(me: &'a mut Profile, crew: &'a mut CrewState, player: EntityId, who: EntityId) -> Option<&'a mut Profile> {
-    if who == player {
-        Some(me)
-    } else {
-        crew.animal_mut(who).map(|a| &mut a.profile)
-    }
+    if who == player { Some(me) } else { crew.animal_mut(who).map(|a| &mut a.profile) }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,24 +49,27 @@ pub struct Squad {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Loc {
-    Source(u32),
-    Point(u32),
+pub enum Loc { Source(u32), Point(u32) }
+
+impl StateHash for Loc {
+    fn hash_into(&self, h: &mut Hasher) {
+        match *self { Loc::Source(i) => hash_fields!(h, 0u8, i), Loc::Point(i) => hash_fields!(h, 1u8, i) }
+    }
+}
+
+impl StateHash for Squad {
+    fn hash_into(&self, h: &mut Hasher) {
+        hash_fields!(h, self.name, self.species, self.hq, self.leader, self.members, self.food_kg, self.materials_kg, self.mapped, self.scouted, self.quota, self.outposts, self.next_op);
+        h.write_slice(&self.leads, |h, (d, w)| hash_fields!(h, *d as u8, *w));
+        h.write_map(&self.duty, |h, w, d| hash_fields!(h, *w, *d as u8));
+    }
 }
 
 impl Squad {
-    pub fn is_live(&self) -> bool {
-        !self.members.is_empty()
-    }
-    pub fn leads_domain(&self, who: EntityId) -> Option<Domain> {
-        self.leads.iter().find(|(_, w)| *w == who).map(|(d, _)| *d)
-    }
-    pub fn runs(&self, who: EntityId, domain: Domain) -> bool {
-        self.leader == who || self.leads_domain(who) == Some(domain)
-    }
-    pub fn rest_quality(&self) -> f32 {
-        1.0 + (self.materials_kg / 10.0).min(0.4)
-    }
+    pub fn is_live(&self) -> bool { !self.members.is_empty() }
+    pub fn leads_domain(&self, who: EntityId) -> Option<Domain> { self.leads.iter().find(|(_, w)| *w == who).map(|(d, _)| *d) }
+    pub fn runs(&self, who: EntityId, domain: Domain) -> bool { self.leader == who || self.leads_domain(who) == Some(domain) }
+    pub fn rest_quality(&self) -> f32 { 1.0 + (self.materials_kg / 10.0).min(0.4) }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,9 +111,12 @@ impl TaskKind {
             _ => None,
         }
     }
-    fn hash_into(self, h: &mut Hasher) {
-        let (code, a, b) = match self {
-            TaskKind::Forage { source } => (0, source, 0),
+}
+
+impl StateHash for TaskKind {
+    fn hash_into(&self, h: &mut Hasher) {
+        let (code, a, b) = match *self {
+            TaskKind::Forage { source } => (0u8, source, 0),
             TaskKind::Observe { household } => (1, household, 0),
             TaskKind::Sabotage { kind, household } => (2, household, kind.code() as u32),
             TaskKind::Gather { prop } => (3, prop, 0),
@@ -150,9 +127,7 @@ impl TaskKind {
             TaskKind::Survey { household } => (8, household, 0),
             TaskKind::Larder { household } => (9, household, 0),
         };
-        h.write_u8(code);
-        h.write_u32(a);
-        h.write_u32(b);
+        hash_fields!(h, code, a, b);
     }
 }
 
@@ -166,12 +141,14 @@ pub struct Task {
     pub progress: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum JobPhase {
-    Out,
-    Work(u32),
-    Back,
+impl StateHash for Task {
+    fn hash_into(&self, h: &mut Hasher) {
+        hash_fields!(h, self.id, self.squad, self.kind, self.place, self.who, self.progress);
+    }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum JobPhase { Out, Work(u32), Back }
 
 #[derive(Clone, Debug, PartialEq)]
 struct Job {
@@ -181,14 +158,15 @@ struct Job {
     phase: JobPhase,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TaskFail {
-    Dropped,
-    Expired,
-    Scared,
-    NothingThere,
-    Unreachable,
+impl StateHash for Job {
+    fn hash_into(&self, h: &mut Hasher) {
+        let p = match self.phase { JobPhase::Out => (0u8, 0u32), JobPhase::Work(n) => (1, n), JobPhase::Back => (2, 0) };
+        hash_fields!(h, self.who, self.task, self.to, p);
+    }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskFail { Dropped, Expired, Scared, NothingThere, Unreachable }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SquadEvent {
@@ -221,6 +199,12 @@ pub enum SquadEvent {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) struct SeededRng(pub(crate) Rng);
+impl Default for SeededRng { fn default() -> Self { Self(Rng::new(0)) } }
+impl std::ops::Deref for SeededRng { type Target = Rng; fn deref(&self) -> &Rng { &self.0 } }
+impl std::ops::DerefMut for SeededRng { fn deref_mut(&mut self) -> &mut Rng { &mut self.0 } }
+
+#[derive(Clone, Debug, Default)]
 pub struct SquadsState {
     pub squads: Vec<Squad>,
     pub tasks: Vec<Task>,
@@ -239,131 +223,20 @@ pub struct SquadsState {
     jobs: Vec<Job>,
     next_task: u32,
     night: u32,
-    pub(crate) rng: Rng,
-}
-
-impl Default for SquadsState {
-    fn default() -> Self {
-        SquadsState {
-            squads: Vec::new(),
-            tasks: Vec::new(),
-            me: Profile::default(),
-            mine: None,
-            task: None,
-            bonds: BTreeMap::new(),
-            relations: BTreeMap::new(),
-            allies: Vec::new(),
-            points: Vec::new(),
-            holds: BTreeMap::new(),
-            influence: BTreeMap::new(),
-            ways: None,
-            known: BTreeSet::new(),
-            day: 0,
-            jobs: Vec::new(),
-            next_task: 0,
-            night: 0,
-            rng: Rng::new(0),
-        }
-    }
+    pub(crate) rng: SeededRng,
 }
 
 impl StateHash for SquadsState {
     fn hash_into(&self, h: &mut Hasher) {
-        let hv = |h: &mut Hasher, v: Vec2| {
-            h.write_f32(v.x);
-            h.write_f32(v.y);
-        };
-        h.write_u64(self.squads.len() as u64);
-        for s in &self.squads {
-            h.write_bytes(s.name.as_bytes());
-            h.write_u64(s.species as u64);
-            hv(h, s.hq);
-            s.leader.hash_into(h);
-            for (d, w) in &s.leads {
-                h.write_u8(*d as u8);
-                w.hash_into(h);
-            }
-            h.write_u64(s.members.len() as u64);
-            for m in &s.members {
-                m.hash_into(h);
-            }
-            h.write_f32(s.food_kg);
-            h.write_f32(s.materials_kg);
-            h.write_u64(s.mapped.len() as u64);
-            h.write_u64(s.scouted.len() as u64);
-            for x in &s.scouted {
-                h.write_u32(*x);
-            }
-            h.write_bytes(&s.quota);
-            for (w, d) in &s.duty {
-                w.hash_into(h);
-                h.write_u8(*d as u8);
-            }
-            h.write_u64(s.outposts.len() as u64);
-            h.write_u64(s.next_op);
-        }
-        h.write_u64(self.bonds.len() as u64);
-        for ((a, b), v) in &self.bonds {
-            a.hash_into(h);
-            b.hash_into(h);
-            h.write_f32(*v);
-        }
-        for ((a, b), v) in &self.relations {
-            h.write_u32(*a);
-            h.write_u32(*b);
-            h.write_f32(*v);
-        }
-        h.write_u64(self.allies.len() as u64);
-        for (loc, (squad, day)) in &self.holds {
-            let (kind, i) = match loc {
-                Loc::Source(i) => (0, *i),
-                Loc::Point(i) => (1, *i),
-            };
-            h.write_u8(kind);
-            h.write_u32(i);
-            h.write_u32(*squad);
-            h.write_u32(*day);
-        }
-        h.write_u32(self.day);
-        h.write_u64(self.tasks.len() as u64);
-        for t in &self.tasks {
-            h.write_u32(t.id);
-            h.write_u32(t.squad);
-            t.kind.hash_into(h);
-            hv(h, t.place);
-            h.write_u32(t.who.map_or(u32::MAX, |w| w.0));
-            h.write_u32(t.progress);
-        }
-        self.me.hash_into(h);
-        for s in &self.known {
-            h.write_u32(*s);
-        }
-        h.write_u32(self.mine.unwrap_or(u32::MAX));
-        h.write_u32(self.task.unwrap_or(u32::MAX));
-        h.write_u64(self.jobs.len() as u64);
-        for j in &self.jobs {
-            j.who.hash_into(h);
-            h.write_u32(j.task);
-            hv(h, j.to);
-            match j.phase {
-                JobPhase::Out => h.write_u32(u32::MAX),
-                JobPhase::Work(n) => h.write_u32(n),
-                JobPhase::Back => h.write_u32(u32::MAX - 1),
-            }
-        }
-        h.write_u32(self.next_task);
-        h.write_u32(self.night);
-        self.rng.hash_into(h);
+        hash_fields!(
+            h, self.squads, self.bonds, self.relations, self.allies, self.holds, self.day,
+            self.tasks, self.me, self.known, self.mine, self.task, self.jobs, self.next_task, self.night, self.rng.0
+        );
     }
 }
 
-fn push(shared: &mut Shared, e: SquadEvent) {
-    let tick = shared.tick;
-    shared.journal.push(Event { tick, kind: EventKind::Squad(e) });
-}
-
-fn bad<T>(m: impl Into<String>) -> Result<T, SimError> {
-    Err(SimError::InvalidCommand(m.into()))
+pub(crate) fn push(shared: &mut Shared, e: SquadEvent) {
+    emit(shared, EventKind::Squad(e));
 }
 
 fn pick<T: Copy>(rng: &mut Rng, mut near: Vec<(T, f32)>, keep: usize) -> Option<T> {
@@ -384,8 +257,11 @@ pub struct Cx<'a, 'b> {
     pub rules: &'a Rules,
 }
 
+enum MealSource { Cargo(f32), Stash(u32) }
+
 impl SquadsState {
     pub fn populate(map: &MapData, seed: u64, shared: &mut Shared, crew: &mut CrewState, grid: &sim::humans::grid::WalkGrid) -> SquadsState {
+        let t = &tuning().squad;
         let db = species_db();
         let mut rng = Rng::new(seed ^ 0x5C0A_D000_0000_0007);
         let mut kinds: Vec<usize> = db.species.iter().enumerate().filter(|(_, d)| d.lives_in(&crew.region)).map(|(i, _)| i).collect();
@@ -393,23 +269,17 @@ impl SquadsState {
             kinds.swap(i, rng.below(i as u32 + 1) as usize);
         }
         let want = ((map.width * map.height / 62_500.0).round() as usize).clamp(3, 8).min(kinds.len());
-        let mut state = SquadsState { rng, me: Profile::roll(&mut Rng::new(seed ^ 0x5E1F_0000_0000_0011)), ..SquadsState::default() };
-        for (k, &species) in kinds.iter().enumerate().take(want + LONERS) {
+        let mut state = SquadsState { rng: SeededRng(rng), me: Profile::roll(&mut Rng::new(seed ^ 0x5E1F_0000_0000_0011)), ..SquadsState::default() };
+        for (k, &species) in kinds.iter().enumerate().take(want + t.loners) {
             let def = &db.species[species];
-            let cands: Vec<Vec2> = def.shelters.iter().flat_map(|s| crew::shelter_points(map, *s)).collect();
-            let clear = |p: Vec2, squads: &[Squad]| squads.iter().map(|s| dist(s.hq, p)).fold(f32::MAX, f32::min);
+            let cands: Vec<Vec2> = def.shelters.iter().flat_map(|s| shelter_points(map, *s)).collect();
+            let clear = |p: Vec2, squads: &[Squad]| squads.iter().map(|s| s.hq.dist(p)).fold(f32::MAX, f32::min);
             let mut home = map.spawn;
             for _ in 0..40 {
-                if cands.is_empty() {
-                    break;
-                }
+                if cands.is_empty() { break; }
                 let p = cands[state.rng.below(cands.len() as u32) as usize];
-                if clear(p, &state.squads) > clear(home, &state.squads) || home == map.spawn {
-                    home = p;
-                }
-                if clear(home, &state.squads) >= HQ_GAP_M {
-                    break;
-                }
+                if clear(p, &state.squads) > clear(home, &state.squads) || home == map.spawn { home = p; }
+                if clear(home, &state.squads) >= t.hq_gap_m { break; }
             }
             let home = crew::public_near(grid, home, 40.0).unwrap_or_else(|| crew::walkable_near(map, home));
             if k >= want {
@@ -428,36 +298,22 @@ impl SquadsState {
             }
             members.sort_by(|a, b| crew.animal(*b).map(|x| x.profile.cred).partial_cmp(&crew.animal(*a).map(|x| x.profile.cred)).expect("finite cred"));
             state.squads.push(Squad {
-                id,
-                name: format!("{} {}s", TITLES[id as usize % TITLES.len()], def.name),
-                species,
-                hq: home,
-                leader: members[0],
-                leads: Vec::new(),
-                taste,
-                quota: [0; 6],
-                duty: BTreeMap::new(),
-                outposts: Vec::new(),
-                next_op: 0,
-                members,
-                food_kg: 1.0 + 2.0 * state.rng.unit_f32(),
-                materials_kg: 0.0,
-                scouted: Vec::new(),
-                mapped: Vec::new(),
+                id, name: format!("{} {}s", TITLES[id as usize % TITLES.len()], def.name), species, hq: home, leader: members[0],
+                leads: Vec::new(), taste, quota: [0; 6], duty: BTreeMap::new(), outposts: Vec::new(), next_op: 0, members,
+                food_kg: 1.0 + 2.0 * state.rng.unit_f32(), materials_kg: 0.0, scouted: Vec::new(), mapped: Vec::new(),
             });
         }
         for a in 0..state.squads.len() as u32 {
             for b in a + 1..state.squads.len() as u32 {
-                let v = 0.4 * state.rng.unit_f32() - 0.2;
-                state.relations.insert((a, b), v);
+                state.relations.insert((a, b), 0.4 * state.rng.unit_f32() - 0.2);
             }
         }
-        let cells = ((map.width / POINT_CELL_M).ceil() as u32, (map.height / POINT_CELL_M).ceil() as u32);
+        let cells = ((map.width / t.point_cell_m).ceil() as u32, (map.height / t.point_cell_m).ceil() as u32);
         for cy in 0..cells.1 {
             for cx in 0..cells.0 {
-                let c = Vec2::new((cx as f32 + 0.5) * POINT_CELL_M, (cy as f32 + 0.5) * POINT_CELL_M);
-                let tall = map.props.iter().filter(|p| matches!(p.kind, PropKind::Tree | PropKind::Streetlamp)).map(|p| p.pos).filter(|p| dist(*p, c) <= POINT_CELL_M / 2.0);
-                if let Some(p) = tall.min_by(|a, b| dist(*a, c).total_cmp(&dist(*b, c))).and_then(|p| crew::public_near(grid, p, 8.0)) {
+                let c = Vec2::new((cx as f32 + 0.5) * t.point_cell_m, (cy as f32 + 0.5) * t.point_cell_m);
+                let tall = map.props.iter().filter(|p| matches!(p.kind, PropKind::Tree | PropKind::Streetlamp)).map(|p| p.pos).filter(|p| p.dist(c) <= t.point_cell_m / 2.0);
+                if let Some(p) = tall.min_by(|a, b| a.dist(c).total_cmp(&b.dist(c))).and_then(|p| crew::public_near(grid, p, 8.0)) {
                     state.points.push(p);
                 }
             }
@@ -473,13 +329,10 @@ impl SquadsState {
         id
     }
 
-    pub fn squad(&self, id: u32) -> Option<&Squad> {
-        self.squads.get(id as usize)
-    }
-
-    pub fn my_squad(&self) -> Option<&Squad> {
-        self.mine.and_then(|id| self.squad(id))
-    }
+    pub fn squad(&self, id: u32) -> Option<&Squad> { self.squads.get(id as usize) }
+    pub fn my_squad(&self) -> Option<&Squad> { self.mine.and_then(|id| self.squad(id)) }
+    pub fn my_task(&self) -> Option<&Task> { self.task.and_then(|id| self.tasks.iter().find(|t| t.id == id)) }
+    pub fn has_job(&self, who: EntityId) -> bool { self.jobs.iter().any(|j| j.who == who) }
 
     pub fn way(&self, map: &MapData, humans: &HumansState, household: usize) -> (Vec<u16>, Vec<u16>) {
         let rooms = self.ways.as_ref().and_then(|w| w.get(household)).cloned().unwrap_or_default();
@@ -517,14 +370,6 @@ impl SquadsState {
         }
     }
 
-    pub fn my_task(&self) -> Option<&Task> {
-        self.task.and_then(|id| self.tasks.iter().find(|t| t.id == id))
-    }
-
-    pub fn has_job(&self, who: EntityId) -> bool {
-        self.jobs.iter().any(|j| j.who == who)
-    }
-
     fn learn(&mut self, shared: &mut Shared, squad: u32) {
         if self.known.insert(squad) {
             push(shared, SquadEvent::Found { squad });
@@ -532,21 +377,22 @@ impl SquadsState {
     }
 
     pub fn squad_at(&self, pos: Vec2) -> Option<&Squad> {
-        self.squads.iter().filter(|s| s.is_live() && dist(s.hq, pos) <= HQ_REACH_M).min_by(|a, b| dist(a.hq, pos).total_cmp(&dist(b.hq, pos)))
+        let r = tuning().squad.hq_reach_m;
+        self.squads.iter().filter(|s| s.is_live() && s.hq.dist(pos) <= r).min_by(|a, b| a.hq.dist(pos).total_cmp(&b.hq.dist(pos)))
     }
 
     pub fn at_own_hq(&self, shared: &sim::Shared) -> bool {
-        self.my_squad().is_some_and(|s| std::iter::once(&s.hq).chain(&s.outposts).any(|h| dist(*h, shared.bodies[&shared.player].pos) <= HQ_REACH_M))
+        let r = tuning().squad.hq_reach_m;
+        self.my_squad().is_some_and(|s| std::iter::once(&s.hq).chain(&s.outposts).any(|h| h.dist(shared.bodies[&shared.player].pos) <= r))
     }
 
     pub fn rank(&self, shared: &sim::Shared, crew: &CrewState, who: EntityId) -> Rank {
         let (squad, profile) = if who == shared.player {
             (self.mine, &self.me)
+        } else if let Some(a) = crew.animal(who) {
+            (a.squad, &a.profile)
         } else {
-            match crew.animal(who) {
-                Some(a) => (a.squad, &a.profile),
-                None => return Rank::Independent,
-            }
+            return Rank::Independent;
         };
         match squad.and_then(|id| self.squad(id)) {
             None => Rank::Independent,
@@ -564,20 +410,12 @@ impl SquadsState {
 
     pub fn stash(&mut self, squad: u32, cargo: Cargo, kg: f32) {
         let s = &mut self.squads[squad as usize];
-        match cargo {
-            Cargo::Food => s.food_kg += kg,
-            Cargo::Material => s.materials_kg += kg,
-        }
+        match cargo { Cargo::Food => s.food_kg += kg, Cargo::Material => s.materials_kg += kg }
     }
 
     pub fn check_join(&self, shared: &sim::Shared) -> Result<u32, SimError> {
-        if self.mine.is_some() {
-            return bad("you already belong to a squad");
-        }
-        match self.squad_at(shared.bodies[&shared.player].pos) {
-            Some(s) => Ok(s.id),
-            None => bad("there is no squad headquarters here"),
-        }
+        if self.mine.is_some() { return bad("you already belong to a squad"); }
+        self.squad_at(shared.bodies[&shared.player].pos).map(|s| s.id).ok_or_else(|| SimError::InvalidCommand("there is no squad headquarters here".into()))
     }
 
     pub fn join(&mut self, shared: &mut Shared) -> Result<(), SimError> {
@@ -590,14 +428,12 @@ impl SquadsState {
     }
 
     pub fn check_leave(&self) -> Result<u32, SimError> {
-        self.mine.map_or_else(|| bad("you are not in a squad"), Ok)
+        self.mine.ok_or_else(|| SimError::InvalidCommand("you are not in a squad".into()))
     }
 
     pub fn leave(&mut self, shared: &mut Shared) -> Result<(), SimError> {
         let squad = self.check_leave()?;
-        if self.task.is_some() {
-            self.drop_task(shared)?;
-        }
+        if self.task.is_some() { self.drop_task(shared)?; }
         self.squads[squad as usize].members.retain(|m| *m != shared.player);
         self.mine = None;
         self.me = Profile { cred: 0.0, given_kg: 0.0, taken_kg: 0.0, ..self.me.clone() };
@@ -606,14 +442,11 @@ impl SquadsState {
     }
 
     pub fn check_take(&self, shared: &sim::Shared, id: u32) -> Result<(), SimError> {
-        if self.task.is_some() {
-            return bad("finish or drop your current task first");
-        }
-        if !self.at_own_hq(shared) {
-            return bad("tasks are handed out at your squad's headquarters");
-        }
+        if self.task.is_some() { return bad("finish or drop your current task first"); }
+        if !self.at_own_hq(shared) { return bad("tasks are handed out at your squad's headquarters"); }
+        let req = tuning().squad.indoor_needs_cred;
         match self.tasks.iter().find(|t| t.id == id) {
-            Some(t) if t.kind.indoors().is_some() && self.me.cred < INDOOR_NEEDS_CRED => bad(format!("the squad gives house jobs to members with {INDOOR_NEEDS_CRED:.0} cred or more")),
+            Some(t) if t.kind.indoors().is_some() && self.me.cred < req => bad(format!("the squad gives house jobs to members with {req:.0} cred or more")),
             Some(t) if Some(t.squad) == self.mine && t.who.is_none() => Ok(()),
             _ => bad(format!("task {id} is not open")),
         }
@@ -629,7 +462,7 @@ impl SquadsState {
     }
 
     pub fn check_drop(&self) -> Result<u32, SimError> {
-        self.task.map_or_else(|| bad("you have no task"), Ok)
+        self.task.ok_or_else(|| SimError::InvalidCommand("you have no task".into()))
     }
 
     pub fn drop_task(&mut self, shared: &mut Shared) -> Result<(), SimError> {
@@ -642,12 +475,10 @@ impl SquadsState {
         let Some(i) = self.tasks.iter().position(|t| t.id == id) else { return };
         let Some(who) = self.tasks[i].who.take() else { return };
         self.tasks[i].progress = 0;
-        if !reopen {
-            self.tasks.remove(i);
-        }
+        if !reopen { self.tasks.remove(i); }
         if who == shared.player {
             self.task = None;
-            self.me.cred = (self.me.cred - FAIL_CRED).max(0.0);
+            self.me.cred = (self.me.cred - tuning().squad.fail_cred).max(0.0);
         }
         self.jobs.retain(|j| j.task != id);
         push(shared, SquadEvent::TaskFailed { task: id, who, why });
@@ -657,15 +488,12 @@ impl SquadsState {
         let Some(i) = self.tasks.iter().position(|t| t.id == id) else { return };
         let t = self.tasks.remove(i);
         let Some(who) = t.who else { return };
-        let domain = t.kind.domain();
-        let player = shared.player;
-        if who == player {
-            self.task = None;
-        }
-        let effort = (dist(t.place, self.squads[t.squad as usize].hq) / FULL_CRED_M).clamp(0.2, 1.5) * if t.kind.indoors().is_some() { INDOOR_CRED } else { 1.0 };
+        let (domain, player, sq) = (t.kind.domain(), shared.player, &tuning().squad);
+        if who == player { self.task = None; }
+        let effort = (t.place.dist(self.squads[t.squad as usize].hq) / sq.full_cred_m).clamp(0.2, 1.5) * if t.kind.indoors().is_some() { sq.indoor_cred } else { 1.0 };
         if let Some(p) = profile_of(&mut self.me, crew, player, who) {
             let could = p.can_lead(domain);
-            p.credit(domain, TASK_CRED * effort);
+            p.credit(domain, sq.task_cred * effort);
             if who == player && !could && p.can_lead(domain) {
                 push(shared, SquadEvent::CanLead { domain });
             }
@@ -673,32 +501,29 @@ impl SquadsState {
         push(shared, SquadEvent::TaskDone { task: id, who, domain });
         if domain == Domain::Intel && self.mine == Some(t.squad) {
             let hq = self.squads[t.squad as usize].hq;
-            let next = self.squads.iter().filter(|s| s.is_live() && !self.known.contains(&s.id)).min_by(|a, b| dist(a.hq, hq).total_cmp(&dist(b.hq, hq))).map(|s| s.id);
-            if let Some(next) = next {
+            if let Some(next) = self.squads.iter().filter(|s| s.is_live() && !self.known.contains(&s.id)).min_by(|a, b| a.hq.dist(hq).total_cmp(&b.hq.dist(hq))).map(|s| s.id) {
                 self.learn(shared, next);
             }
         }
     }
 
-    fn collect_target(&self, shared: &sim::Shared, map: &MapData, survival: &SurvivalState, rules: &Rules) -> Result<(Cargo, Option<usize>), SimError> {
+    pub(crate) fn collect_target(&self, shared: &sim::Shared, map: &MapData, survival: &SurvivalState, rules: &Rules) -> Result<(Cargo, Option<usize>, f32), SimError> {
         let pos = shared.bodies[&shared.player].pos;
-        let near_prop = |prop: u32| map.props.get(prop as usize).is_some_and(|p| dist(p.pos, pos) <= COLLECT_REACH_M);
+        let reach_m = tuning().squad.collect_reach_m;
+        let near_prop = |prop: u32| map.props.get(prop as usize).is_some_and(|p| p.pos.dist(pos) <= reach_m);
         let (cargo, source) = match self.my_task().map(|t| t.kind) {
             Some(TaskKind::Gather { prop }) if near_prop(prop) => (Cargo::Material, None),
             _ => {
                 let reach = rules.tuning.sources.reach_m;
-                let best = survival.food.iter().enumerate().filter(|(_, s)| s.stock > 0).map(|(i, s)| (i, s.reach_distance(pos))).filter(|(_, d)| *d <= reach).min_by(|a, b| a.1.total_cmp(&b.1));
+                let best = survival.food.iter().enumerate().filter(|(_, s)| s.stock > 0 && rules.can_eat(s.kind)).map(|(i, s)| (i, s.reach_distance(map, pos))).filter(|(_, d)| *d <= reach).min_by(|a, b| a.1.total_cmp(&b.1));
                 match best {
                     Some((i, _)) => (Cargo::Food, Some(i)),
                     None => return bad("there is nothing here to carry off"),
                 }
             }
         };
-        match self.me.cargo {
-            Some((c, _)) if c != cargo => bad(format!("you are already carrying {}", c.word())),
-            Some((_, kg)) if kg + 1e-3 >= self.me.capacity_kg(def_of(shared.species).carry_kg) => bad("you cannot carry any more"),
-            _ => Ok((cargo, source)),
-        }
+        let room = self.me.check_carry(cargo, def_of(shared.species).carry_kg)?;
+        Ok((cargo, source, room))
     }
 
     pub fn check_collect(&self, shared: &sim::Shared, map: &MapData, survival: &SurvivalState, rules: &Rules) -> Result<(), SimError> {
@@ -706,20 +531,15 @@ impl SquadsState {
     }
 
     pub fn collect(&mut self, shared: &mut Shared, map: &MapData, survival: &mut SurvivalState, rules: &Rules, humans: &mut HumansState) -> Result<(), SimError> {
-        let (cargo, source) = self.collect_target(shared, map, survival, rules)?;
+        let (cargo, source, room) = self.collect_target(shared, map, survival, rules)?;
         if let Some(i) = source {
-            survival.food[i].stock -= 1;
+            survival.drain_food(i, 1, humans);
         }
-        let cap = self.me.capacity_kg(def_of(shared.species).carry_kg);
-        let kg = PORTION_KG.min(cap - self.me.cargo_kg());
+        let kg = tuning().squad.portion_kg.min(room);
         self.me.cargo = Some((cargo, self.me.cargo_kg() + kg));
-        self.me.practise(Skill::Hauling, PRACTICE * 0.25);
+        self.me.practise(Skill::Hauling, tuning().profile.practice * 0.25);
         if let Some(t) = self.task.and_then(|id| self.tasks.iter_mut().find(|t| t.id == id)) {
-            let hit = match t.kind {
-                TaskKind::Forage { source: s } => source == Some(s as usize),
-                TaskKind::Gather { .. } => cargo == Cargo::Material,
-                _ => false,
-            };
+            let hit = match t.kind { TaskKind::Forage { source: s } => source == Some(s as usize), TaskKind::Gather { .. } => cargo == Cargo::Material, _ => false };
             t.progress += hit as u32;
         }
         let pos = shared.bodies[&shared.player].pos;
@@ -729,12 +549,8 @@ impl SquadsState {
     }
 
     pub fn check_deposit(&self, shared: &sim::Shared) -> Result<(), SimError> {
-        if self.me.cargo.is_none() {
-            return bad("you are not carrying anything");
-        }
-        if !self.at_own_hq(shared) {
-            return bad("hauls are handed in at your squad's headquarters");
-        }
+        if self.me.cargo.is_none() { return bad("you are not carrying anything"); }
+        if !self.at_own_hq(shared) { return bad("hauls are handed in at your squad's headquarters"); }
         Ok(())
     }
 
@@ -751,41 +567,44 @@ impl SquadsState {
         Ok(())
     }
 
+    fn meal_source(&self, shared: &sim::Shared, survival: &SurvivalState, rules: &Rules) -> Option<MealSource> {
+        if survival.hunger < rules.tuning.sources.full_below { return None; }
+        if let Some((Cargo::Food, kg)) = self.me.cargo { return Some(MealSource::Cargo(kg)); }
+        self.my_squad().filter(|s| self.at_own_hq(shared) && s.food_kg >= tuning().squad.meal_kg).map(|s| MealSource::Stash(s.id))
+    }
+
+    pub fn can_eat(&self, shared: &sim::Shared, survival: &SurvivalState, rules: &Rules) -> bool {
+        self.meal_source(shared, survival, rules).is_some()
+    }
+
     pub fn eat(&mut self, shared: &mut Shared, survival: &mut SurvivalState, rules: &Rules) -> bool {
-        if survival.hunger < rules.tuning.sources.full_below {
-            return false;
+        let t = &tuning().squad;
+        match self.meal_source(shared, survival, rules) {
+            None => false,
+            Some(MealSource::Cargo(kg)) => {
+                let bite = t.portion_kg.min(kg);
+                self.me.cargo = (kg - bite > 1e-3).then_some((Cargo::Food, kg - bite));
+                survival.hunger = (survival.hunger - t.meal_fill).max(0.0);
+                push(shared, SquadEvent::AteCargo { kg: bite });
+                true
+            }
+            Some(MealSource::Stash(id)) => {
+                self.squads[id as usize].food_kg -= t.meal_kg;
+                self.me.taken_kg += t.meal_kg;
+                survival.hunger = (survival.hunger - t.meal_fill).max(0.0);
+                let overdrawn = self.me.taken_kg - self.me.given_kg > t.free_meals_kg;
+                if overdrawn { self.me.cred = (self.me.cred - 0.5).max(0.0); }
+                push(shared, SquadEvent::AteStash { kg: t.meal_kg, overdrawn });
+                true
+            }
         }
-        if let Some((Cargo::Food, kg)) = self.me.cargo {
-            let bite = PORTION_KG.min(kg);
-            self.me.cargo = (kg - bite > 1e-3).then_some((Cargo::Food, kg - bite));
-            survival.hunger = (survival.hunger - MEAL_FILL).max(0.0);
-            push(shared, SquadEvent::AteCargo { kg: bite });
-            return true;
-        }
-        let Some(id) = self.mine.filter(|_| self.at_own_hq(shared)) else { return false };
-        let s = &mut self.squads[id as usize];
-        if s.food_kg < MEAL_KG {
-            return false;
-        }
-        s.food_kg -= MEAL_KG;
-        self.me.taken_kg += MEAL_KG;
-        survival.hunger = (survival.hunger - MEAL_FILL).max(0.0);
-        let overdrawn = self.me.taken_kg - self.me.given_kg > FREE_MEALS_KG;
-        if overdrawn {
-            self.me.cred = (self.me.cred - 0.5).max(0.0);
-        }
-        push(shared, SquadEvent::AteStash { kg: MEAL_KG, overdrawn });
-        true
     }
 
     pub fn sabotaged(&mut self, shared: &mut Shared, crew: &mut CrewState, kind: SabotageKind, household: u32) {
-        self.me.practise(Skill::Sabotage, PRACTICE * 0.5);
+        self.me.practise(Skill::Sabotage, tuning().profile.practice * 0.5);
         match self.task.and_then(|id| self.tasks.iter_mut().find(|t| t.id == id)).filter(|t| t.kind == TaskKind::Sabotage { kind, household }) {
             Some(t) if kind.indoor() => t.progress += 1,
-            Some(t) => {
-                let id = t.id;
-                self.complete_task(shared, crew, id);
-            }
+            Some(t) => { let id = t.id; self.complete_task(shared, crew, id); }
             None => {}
         }
     }
@@ -793,36 +612,31 @@ impl SquadsState {
     pub fn den_quality(&self, shared: &sim::Shared) -> Option<f32> {
         self.my_squad().filter(|_| self.at_own_hq(shared)).map(Squad::rest_quality)
     }
-}
 
-fn watched(humans: &HumansState, shared: &sim::Shared, household: u32) -> bool {
-    humans.humans.iter().any(|p| p.household == household as usize && p.presence == Presence::Outside && p.mind.awareness_of(shared.player) >= NOTICE)
-}
-
-impl SquadsState {
     #[allow(clippy::too_many_arguments)]
     pub fn options(&self, map: &MapData, survival: &SurvivalState, humans: &HumansState, sabotage: &SabotageState, crew: &CrewState, shared: &sim::Shared, si: usize, domain: Domain) -> Vec<(TaskKind, Vec2)> {
+        let t = tuning();
         let s = &self.squads[si];
-        let near = |p: Vec2| dist(p, s.hq) <= RANGE_M;
+        let near = |p: Vec2| p.dist(s.hq) <= t.squad.range_m;
         let diet = &species_db().species[s.species].diet;
-        let homes = || humans.households.iter().enumerate().filter(|(i, h)| near(h.center) && sabotage.homes.get(*i).is_some_and(|x| x.is_resident())).map(|(i, h)| (i as u32, h.center));
+        let homes = || humans.households.iter().enumerate().filter(|(i, h)| near(h.center) && sabotage.homes.get(*i).is_some_and(crate::sabotage::Home::is_resident)).map(|(i, h)| (i as u32, h.center));
         let food = || survival.food.iter().enumerate().filter(|(_, f)| f.stock > 0 && near(f.pos)).map(|(i, f)| (i as u32, f));
         let holder = |loc: Loc| self.holds.get(&loc).map(|h| h.0);
         let way = |i: u32| {
             let (rooms, loot) = if Some(s.id) == self.mine { self.way(map, humans, i as usize) } else { Default::default() };
-            (rooms.len() >= crate::indoors::SURVEY_ROOMS, !loot.is_empty())
+            (rooms.len() >= t.indoors.survey_rooms, !loot.is_empty())
         };
         match domain {
             Domain::Food => {
-                let larders = homes().filter(|(i, _)| s.mapped.contains(i) && way(*i).1).map(|(i, _)| (TaskKind::Larder { household: i }, humans.households[i as usize].center));
+                let larders = homes().filter(|(i, _)| s.mapped.contains(i) && way(*i).1).map(|(i, p)| (TaskKind::Larder { household: i }, p));
                 food().filter(|(_, f)| f.kind.items().iter().any(|d| diet.contains(d))).map(|(i, f)| (TaskKind::Forage { source: i }, f.pos)).chain(larders).collect()
             }
             Domain::Intel => {
-                let surveys = homes().filter(|(i, _)| s.scouted.contains(i) && !s.mapped.contains(i) && way(*i).0).map(|(i, _)| (TaskKind::Survey { household: i }, humans.households[i as usize].center));
+                let surveys = homes().filter(|(i, _)| s.scouted.contains(i) && !s.mapped.contains(i) && way(*i).0).map(|(i, p)| (TaskKind::Survey { household: i }, p));
                 homes().filter(|(i, _)| !s.scouted.contains(i)).map(|(i, p)| (TaskKind::Observe { household: i }, p)).chain(surveys).collect()
             }
             Domain::Sabotage => {
-                let kinds: Vec<SabotageKind> = SabotageKind::ALL.into_iter().filter(|k| !k.night_only() && !k.indoor()).collect();
+                let kinds: Vec<SabotageKind> = SabotageKind::ALL.iter().copied().filter(|k| !k.night_only() && !k.indoor()).collect();
                 let quiet = |i: &u32| sabotage.homes[*i as usize].today == 0;
                 let ransacks = homes().filter(|(i, _)| quiet(i) && s.mapped.contains(i) && way(*i).0).map(|(i, p)| (TaskKind::Sabotage { kind: SabotageKind::Ransack, household: i }, p));
                 ransacks.chain(homes().filter(|(i, _)| quiet(i) && s.scouted.contains(i)).map(|(i, p)| (TaskKind::Sabotage { kind: kinds[(i + shared.clock.day) as usize % kinds.len()], household: i }, p))).collect()
@@ -834,8 +648,8 @@ impl SquadsState {
                 watch.chain(claim).collect()
             }
             Domain::Diplomacy => {
-                let envoys = self.squads.iter().filter(|o| o.id != s.id && o.is_live() && s.food_kg >= 1.0 && !self.allied(s.id, o.id) && self.relation(s.id, o.id) > crate::diplomacy::HOSTILE_AT).map(|o| (TaskKind::Envoy { squad: o.id }, o.hq));
-                let loners = crew.animals.iter().filter(|a| a.squad.is_none()).filter_map(|a| shared.bodies.get(&a.id).map(|b| (a.id, b.pos))).filter(|(_, p)| dist(*p, s.hq) <= RANGE_M * 2.0);
+                let envoys = self.squads.iter().filter(|o| o.id != s.id && o.is_live() && s.food_kg >= 1.0 && !self.allied(s.id, o.id) && self.relation(s.id, o.id) > t.diplomacy.hostile_at).map(|o| (TaskKind::Envoy { squad: o.id }, o.hq));
+                let loners = crew.animals.iter().filter(|a| a.squad.is_none()).filter_map(|a| shared.bodies.get(&a.id).map(|b| (a.id, b.pos))).filter(|(_, p)| p.dist(s.hq) <= t.squad.range_m * 2.0);
                 envoys.chain(loners.map(|(who, p)| (TaskKind::Recruit { who }, p))).collect()
             }
         }
@@ -852,19 +666,19 @@ impl SquadsState {
     pub(crate) fn start_job(&mut self, shared: &mut Shared, map: &MapData, crew: &mut CrewState, task: u32, who: EntityId) {
         let Some(t) = self.tasks.iter_mut().find(|t| t.id == task) else { return };
         t.who = Some(who);
-        if let Some(a) = crew.animal_mut(who) {
-            a.clear_path();
-        }
+        if let Some(a) = crew.animal_mut(who) { a.clear_path(); }
         self.jobs.push(Job { who, task, to: crew::walkable_near(map, t.place), phase: JobPhase::Out });
         push(shared, SquadEvent::TaskTaken { task, who });
     }
 
     pub(crate) fn drop_jobs(&mut self, who: EntityId) {
         self.jobs.retain(|j| j.who != who);
-        for t in self.tasks.iter_mut().filter(|t| t.who == Some(who)) {
-            t.who = None;
-        }
+        self.tasks.iter_mut().filter(|t| t.who == Some(who)).for_each(|t| t.who = None);
     }
+}
+
+fn watched(humans: &HumansState, shared: &sim::Shared, household: u32) -> bool {
+    humans.humans.iter().any(|p| p.household == household as usize && p.presence == Presence::Outside && p.mind.awareness_of(shared.player) >= NOTICE)
 }
 
 fn expire(state: &mut SquadsState, cx: &mut Cx, id: u32) {
@@ -877,11 +691,10 @@ fn expire(state: &mut SquadsState, cx: &mut Cx, id: u32) {
 }
 
 fn plan(state: &mut SquadsState, cx: &mut Cx, si: usize) {
+    let t = &tuning().squad;
     let player = cx.shared.player;
     let s = &mut state.squads[si];
-    if !s.is_live() {
-        return;
-    }
+    if !s.is_live() { return; }
     let (id, hq) = (s.id, s.hq);
     let cred = |w: &EntityId| cx.crew.animal(*w).map_or(0.0, |x| x.profile.cred);
     while s.leader != player && s.leads.len() < s.taste.len().min(s.members.len().saturating_sub(1)).max(1) {
@@ -889,17 +702,14 @@ fn plan(state: &mut SquadsState, cx: &mut Cx, si: usize) {
         let free = |w: &EntityId| *w != player && *w != s.leader && s.leads_domain(*w).is_none();
         let lead = s.members.iter().copied().filter(free).max_by(|a, b| cred(a).total_cmp(&cred(b))).unwrap_or(s.leader);
         s.leads.push((domain, lead));
-        s.quota[domain as usize] = TASKS_PER_DOMAIN as u8;
+        s.quota[domain as usize] = t.tasks_per_domain as u8;
     }
     if s.leader != player {
         let active: Vec<Domain> = s.leads.iter().map(|(d, _)| *d).filter(|d| s.quota[*d as usize] > 0).collect();
         for w in s.members.clone() {
-            if s.duty.get(&w).is_some_and(|d| active.contains(d)) {
-                continue;
-            }
+            if s.duty.get(&w).is_some_and(|d| active.contains(d)) { continue; }
             let load = |d: &Domain| s.duty.values().filter(|x| *x == d).count() as f32 / s.quota[*d as usize] as f32;
-            let pick = s.leads_domain(w).filter(|d| active.contains(d)).or_else(|| active.iter().copied().min_by(|a, b| load(a).total_cmp(&load(b))));
-            if let Some(d) = pick {
+            if let Some(d) = s.leads_domain(w).filter(|d| active.contains(d)).or_else(|| active.iter().copied().min_by(|a, b| load(a).total_cmp(&load(b)))) {
                 s.duty.insert(w, d);
             }
         }
@@ -909,54 +719,52 @@ fn plan(state: &mut SquadsState, cx: &mut Cx, si: usize) {
         let quota = state.squads[si].quota[domain as usize] as usize;
         for _ in state.tasks.iter().filter(|t| t.squad == id && t.kind.domain() == domain).count()..quota {
             let all = state.options(cx.map, cx.survival, cx.humans, cx.sabotage, cx.crew, cx.shared, si, domain);
-            let fresh = all.into_iter().filter(|(k, _)| !state.tasks.iter().any(|t| t.squad == id && t.kind == *k)).map(|o| (o, dist(o.1, hq))).collect();
+            let fresh = all.into_iter().filter(|(k, _)| !state.tasks.iter().any(|t| t.squad == id && t.kind == *k)).map(|o| (o, o.1.dist(hq))).collect();
             let Some((kind, place)) = pick(&mut state.rng, fresh, 6) else { break };
             state.add_task(cx.shared, id, kind, place, lead);
         }
     }
-
     if cx.shared.tick < state.squads[si].next_op || cx.ops.ops.iter().any(|o| o.squad == id && !o.phase.is_over()) {
         return;
     }
     let s = &state.squads[si];
-    let rival = |h: &(u32, u32)| h.0 != id && !state.allied(h.0, id);
-    let held: Vec<(Loc, Vec2)> = state.holds.iter().filter(|(_, h)| rival(h)).filter_map(|(loc, _)| state.loc_pos(cx.survival, *loc).map(|p| (*loc, p))).filter(|(_, p)| dist(*p, hq) <= RANGE_M * 1.5).collect();
-    let scouted: Vec<(usize, Vec2)> = cx.humans.households.iter().enumerate().filter(|(i, h)| s.scouted.contains(&(*i as u32)) && dist(h.center, hq) <= RANGE_M).map(|(i, h)| (i, h.center)).collect();
+    let held: Vec<(Loc, Vec2)> = state.holds.iter().filter(|(_, h)| h.0 != id && !state.allied(h.0, id)).filter_map(|(loc, _)| state.loc_pos(cx.survival, *loc).map(|p| (*loc, p))).filter(|(_, p)| p.dist(hq) <= t.range_m * 1.5).collect();
+    let scouted: Vec<(usize, Vec2)> = cx.humans.households.iter().enumerate().filter(|(i, h)| s.scouted.contains(&(*i as u32)) && h.center.dist(hq) <= t.range_m).map(|(i, h)| (i, h.center)).collect();
     let night = cx.shared.clock.is_night();
-    let feasible: Vec<(usize, EntityId, Option<usize>, Option<Loc>, Vec2)> = templates()
+    let feasible: Vec<_> = templates()
         .iter()
         .enumerate()
-        .filter(|(_, t)| night || !t.night_only)
-        .filter_map(|(ti, t)| {
-            let leader = leads.iter().find(|(d, lead)| *d == t.domain && *lead != player)?.1;
-            if t.domain == Domain::Territory {
-                return held.iter().min_by(|a, b| dist(a.1, hq).total_cmp(&dist(b.1, hq))).map(|(loc, p)| (ti, leader, None, Some(*loc), *p));
+        .filter(|(_, tmpl)| night || !tmpl.night_only)
+        .filter_map(|(ti, tmpl)| {
+            let leader = leads.iter().find(|(d, lead)| *d == tmpl.domain && *lead != player)?.1;
+            if tmpl.domain == Domain::Territory {
+                return held.iter().min_by(|a, b| a.1.dist(hq).total_cmp(&b.1.dist(hq))).map(|(loc, p)| (ti, leader, None, Some(*loc), *p));
             }
-            scouted.iter().find_map(|(i, c)| t.target.nearest(cx.map, cx.humans, *c, OP_HOUSE_M).map(|p| (ti, leader, Some(*i), None, p)))
+            scouted.iter().find_map(|(i, c)| tmpl.target.nearest(cx.map, cx.humans, *c, t.op_house_m).map(|p| (ti, leader, Some(*i), None, p)))
         })
         .collect();
-    if feasible.is_empty() {
-        return;
-    }
+    if feasible.is_empty() { return; }
     let (ti, leader, household, loc, at) = feasible[state.rng.below(feasible.len() as u32) as usize];
     let slots: usize = templates()[ti].slots.iter().map(|x| x.1 as usize).sum();
-    let partner = state.allies.iter().find_map(|(a, b)| if *a == id { Some(*b) } else if *b == id { Some(*a) } else { None }).filter(|_| s.members.len() < slots);
+    let partner = state.allies.iter().find_map(|(a, b)| (*a == id).then_some(*b).or_else(|| (*b == id).then_some(*a))).filter(|_| s.members.len() < slots);
     let op = cx.ops.post(cx.shared, id, ti, at, hq, leader, household);
     cx.ops.set(op, loc, partner);
-    state.squads[si].next_op = cx.shared.tick + OP_EVERY_TICKS;
+    state.squads[si].next_op = cx.shared.tick + t.op_every_ticks;
 }
 
 fn finish_work(state: &mut SquadsState, cx: &mut Cx, ji: usize) -> Result<(), TaskFail> {
+    let portion = tuning().squad.portion_kg;
     let job = state.jobs[ji].clone();
     let (kind, squad) = state.tasks.iter().find(|t| t.id == job.task).map(|t| (t.kind, t.squad)).ok_or(TaskFail::NothingThere)?;
     let a = cx.crew.animal_mut(job.who).ok_or(TaskFail::NothingThere)?;
     let cap = a.profile.capacity_kg(a.def().carry_kg);
     match kind {
         TaskKind::Forage { source } => {
-            let s = cx.survival.food.get_mut(source as usize).filter(|s| s.stock > 0).ok_or(TaskFail::NothingThere)?;
-            let portions = ((cap / PORTION_KG).ceil() as u32).clamp(1, s.stock);
-            s.stock -= portions;
-            a.profile.cargo = Some((Cargo::Food, (portions as f32 * PORTION_KG).min(cap)));
+            let stock = cx.survival.food.get(source as usize).filter(|s| s.stock > 0).ok_or(TaskFail::NothingThere)?.stock;
+            let portions = ((cap / portion).ceil() as u32).clamp(1, stock);
+            cx.survival.drain_food(source as usize, portions, cx.humans);
+            a.profile.cargo = Some((Cargo::Food, (portions as f32 * portion).min(cap)));
+            state.hold(cx.shared, squad, Loc::Source(source));
         }
         TaskKind::Gather { .. } => a.profile.cargo = Some((Cargo::Material, cap)),
         TaskKind::Observe { household } => scout(state, cx.shared, squad, household),
@@ -965,15 +773,8 @@ fn finish_work(state: &mut SquadsState, cx: &mut Cx, ji: usize) -> Result<(), Ta
         TaskKind::Sabotage { kind, household } => cx.sabotage.apply(cx.shared, cx.humans, cx.dens, kind, household as usize),
         TaskKind::Watch { point } => state.hold(cx.shared, squad, Loc::Point(point)),
         TaskKind::Claim { source } => state.hold(cx.shared, squad, Loc::Source(source)),
-        TaskKind::Envoy { squad: to } => state.gift(cx.shared, squad, to, PORTION_KG * 2.0),
-        TaskKind::Recruit { who } => {
-            if !state.recruit_into(cx.shared, cx.crew, squad, job.who, who) {
-                return Err(TaskFail::NothingThere);
-            }
-        }
-    }
-    if let TaskKind::Forage { source } = kind {
-        state.hold(cx.shared, squad, Loc::Source(source));
+        TaskKind::Envoy { squad: to } => state.gift(cx.shared, squad, to, portion * 2.0),
+        TaskKind::Recruit { who } => if !state.recruit_into(cx.shared, cx.crew, squad, job.who, who) { return Err(TaskFail::NothingThere); },
     }
     Ok(())
 }
@@ -987,42 +788,28 @@ fn scout(state: &mut SquadsState, shared: &mut Shared, squad: u32, household: u3
 }
 
 fn step_jobs(state: &mut SquadsState, cx: &mut Cx, busy: &dyn Fn(EntityId) -> bool) {
-    let hour = cx.shared.clock.hour();
-    let called: Vec<EntityId> = state.jobs.iter().map(|j| j.who).filter(|w| busy(*w)).collect();
-    for who in called {
+    let (hour, work_ticks) = (cx.shared.clock.hour(), tuning().squad.work_ticks);
+    for who in state.jobs.iter().map(|j| j.who).filter(|w| busy(*w)).collect::<Vec<_>>() {
         state.drop_jobs(who);
     }
     let mut ji = 0;
     while ji < state.jobs.len() {
         let job = state.jobs[ji].clone();
-        let Some(a) = cx.crew.animals.iter_mut().find(|a| a.id == job.who) else {
-            state.jobs.remove(ji);
-            continue;
-        };
-        let Some(body) = cx.shared.bodies.get(&a.id).cloned() else {
-            state.jobs.remove(ji);
-            continue;
-        };
-        let (mut pos, mut heading) = (body.pos, body.heading);
+        let Some(a) = cx.crew.animal_mut(job.who) else { state.jobs.remove(ji); continue; };
+        let Some(pos) = cx.shared.bodies.get(&a.id).map(|b| b.pos) else { state.jobs.remove(ji); continue; };
         a.activity = Activity::Working;
         let scared = crew::threatened(a.def(), a.profile.attr(crate::profile::Attr::Nerve) / (1.0 + a.profile.notoriety), pos, cx.shared, cx.humans);
         let hq = state.squads[a.squad.expect("jobs belong to squad animals") as usize].hq;
         let outcome: Option<Result<(), TaskFail>> = if !a.is_awake(hour) || scared {
-            if scared {
-                a.activity = Activity::Fleeing;
-                a.target = Some(a.home);
-            }
+            if scared { a.activity = Activity::Fleeing; a.target = Some(a.home); }
             a.profile.cargo = None;
             Some(Err(TaskFail::Scared))
         } else {
             match job.phase {
-                JobPhase::Out => match crew::walk(a, cx.map, &cx.humans.plan.grid, &mut cx.shared.movers, job.to, false, &mut pos, &mut heading) {
+                JobPhase::Out => match crew::step_walk(a, cx.shared, cx.map, &cx.humans.plan.grid, job.to, false) {
                     Walk::Moving => None,
                     Walk::Unreachable => Some(Err(TaskFail::Unreachable)),
-                    Walk::Arrived => {
-                        state.jobs[ji].phase = JobPhase::Work((WORK_TICKS as f32 * (1.5 - a.profile.skill(Skill::Foraging))) as u32);
-                        None
-                    }
+                    Walk::Arrived => { state.jobs[ji].phase = JobPhase::Work((work_ticks as f32 * (1.5 - a.profile.skill(Skill::Foraging))) as u32); None }
                 },
                 JobPhase::Work(n) => {
                     if n % 40 == 0 {
@@ -1034,17 +821,13 @@ fn step_jobs(state: &mut SquadsState, cx: &mut Cx, busy: &dyn Fn(EntityId) -> bo
                     state.jobs[ji].phase = if n == 0 { JobPhase::Back } else { JobPhase::Work(n - 1) };
                     (n == 0).then(|| finish_work(state, cx, ji)).filter(Result::is_err)
                 }
-                JobPhase::Back => match crew::walk(a, cx.map, &cx.humans.plan.grid, &mut cx.shared.movers, hq, false, &mut pos, &mut heading) {
+                JobPhase::Back => match crew::step_walk(a, cx.shared, cx.map, &cx.humans.plan.grid, hq, false) {
                     Walk::Moving => None,
                     Walk::Unreachable => Some(Err(TaskFail::Unreachable)),
                     Walk::Arrived => Some(Ok(())),
                 },
             }
         };
-        if let Some(b) = cx.shared.bodies.get_mut(&job.who) {
-            b.pos = pos;
-            b.heading = heading;
-        }
         match outcome {
             None => ji += 1,
             Some(Ok(())) => {
@@ -1068,76 +851,67 @@ fn step_jobs(state: &mut SquadsState, cx: &mut Cx, busy: &dyn Fn(EntityId) -> bo
 }
 
 fn step_idle(state: &mut SquadsState, cx: &mut Cx, busy: &dyn Fn(EntityId) -> bool) {
+    let t = &tuning().squad;
     let (tick, hour) = (cx.shared.tick, cx.shared.clock.hour());
-    for a in cx.crew.animals.iter_mut() {
+    for a in &mut cx.crew.animals {
         let Some(squad) = a.squad else { continue };
-        if !(tick + a.id.0 as u64 * 37).is_multiple_of(IDLE_TICKS) || !a.is_awake(hour) || a.activity == Activity::Fleeing || state.has_job(a.id) || busy(a.id) {
+        if !(tick + a.id.0 as u64 * 37).is_multiple_of(t.idle_ticks) || !a.is_awake(hour) || a.activity == Activity::Fleeing || state.has_job(a.id) || busy(a.id) {
             continue;
         }
         let s = &mut state.squads[squad as usize];
-        let at_home = cx.shared.bodies.get(&a.id).is_some_and(|b| dist(b.pos, s.hq) <= HQ_REACH_M * 2.0);
-        if at_home && a.hunger > 0.4 && s.food_kg >= MEAL_KG {
-            s.food_kg -= MEAL_KG;
-            a.profile.taken_kg += MEAL_KG;
+        let at_home = cx.shared.bodies.get(&a.id).is_some_and(|b| b.pos.dist(s.hq) <= t.hq_reach_m * 2.0);
+        if at_home && a.hunger > 0.4 && s.food_kg >= t.meal_kg {
+            s.food_kg -= t.meal_kg;
+            a.profile.taken_kg += t.meal_kg;
             a.hunger = (a.hunger - 0.5).max(0.0);
         }
         let duty = s.duty.get(&a.id).copied();
-        let open = |own: bool| state.tasks.iter().position(|t| t.squad == squad && t.who.is_none() && (!own || Some(t.kind.domain()) == duty));
+        let open = |own: bool| state.tasks.iter().position(|tk| tk.squad == squad && tk.who.is_none() && (!own || Some(tk.kind.domain()) == duty));
         let Some(ti) = open(true).or_else(|| open(false)) else { continue };
-        let t = &mut state.tasks[ti];
-        t.who = Some(a.id);
+        let tk = &mut state.tasks[ti];
+        tk.who = Some(a.id);
         a.clear_path();
-        state.jobs.push(Job { who: a.id, task: t.id, to: crew::walkable_near(cx.map, t.place), phase: JobPhase::Out });
-        push(cx.shared, SquadEvent::TaskTaken { task: t.id, who: a.id });
+        state.jobs.push(Job { who: a.id, task: tk.id, to: crew::walkable_near(cx.map, tk.place), phase: JobPhase::Out });
+        push(cx.shared, SquadEvent::TaskTaken { task: tk.id, who: a.id });
     }
 }
 
 pub fn step_squads(state: &mut SquadsState, cx: &mut Cx, busy: &dyn Fn(EntityId) -> bool) {
+    let t = tuning();
     let night = cx.shared.clock.day * 2 + (cx.shared.clock.hour() >= 12) as u32;
     let new_night = std::mem::replace(&mut state.night, night) != night;
     if std::mem::replace(&mut state.day, cx.shared.clock.day) != cx.shared.clock.day {
         state.review(cx.shared, cx.crew, cx.map);
         crate::diplomacy::daily(state, cx.shared, cx.crew, cx.ops);
     }
-    if cx.shared.tick.is_multiple_of(crate::territory::REFRESH_TICKS) {
+    if cx.shared.tick.is_multiple_of(t.territory.refresh_ticks) {
         crate::territory::refresh(state, cx.shared, cx.survival);
     }
     for si in 0..state.squads.len() {
-        if new_night {
-            expire(state, cx, si as u32);
-        }
-        if new_night || (cx.shared.tick + si as u64 * 97).is_multiple_of(PLAN_TICKS) {
-            plan(state, cx, si);
-        }
+        if new_night { expire(state, cx, si as u32); }
+        if new_night || (cx.shared.tick + si as u64 * 97).is_multiple_of(t.squad.plan_ticks) { plan(state, cx, si); }
     }
     step_jobs(state, cx, busy);
     step_idle(state, cx, busy);
 
-    let player = cx.shared.player;
-    let me = cx.shared.bodies[&player].pos;
-    let found: Vec<u32> = state.squads.iter().filter(|s| s.is_live() && (state.mine == Some(s.id) || dist(s.hq, me) <= FIND_M)).map(|s| s.id).collect();
-    for id in found {
+    let me = cx.shared.bodies[&cx.shared.player].pos;
+    for id in state.squads.iter().filter(|s| s.is_live() && (state.mine == Some(s.id) || s.hq.dist(me) <= t.squad.find_m)).map(|s| s.id).collect::<Vec<_>>() {
         state.learn(cx.shared, id);
     }
-    let Some(t) = state.task.and_then(|id| state.tasks.iter_mut().find(|t| t.id == id)) else { return };
-    let (id, squad) = (t.id, t.squad);
-    let near = |m: f32| dist(me, t.place) <= m;
-    let done = match t.kind {
+    let Some(tk) = state.task.and_then(|id| state.tasks.iter_mut().find(|tk| tk.id == id)) else { return };
+    let (id, squad, kind) = (tk.id, tk.squad, tk.kind);
+    let near = |m: f32| me.dist(tk.place) <= m;
+    let done = match kind {
         TaskKind::Observe { household } => {
-            if watched(cx.humans, cx.shared, household) {
-                t.progress = 0;
-            } else if near(OBSERVE_M) {
-                t.progress += 1;
-            }
-            (t.progress >= (OBSERVE_TICKS as f32 * (1.5 - state.me.skill(Skill::Scouting))) as u32).then_some(Some(household))
+            if watched(cx.humans, cx.shared, household) { tk.progress = 0; } else if near(t.squad.observe_m) { tk.progress += 1; }
+            (tk.progress >= (t.squad.observe_ticks as f32 * (1.5 - state.me.skill(Skill::Scouting))) as u32).then_some(Some(household))
         }
         TaskKind::Watch { .. } | TaskKind::Claim { .. } => {
-            t.progress = if near(WATCH_M) { t.progress + 1 } else { 0 };
-            (t.progress >= HOLD_TICKS).then_some(None)
+            tk.progress = if near(t.squad.watch_m) { tk.progress + 1 } else { 0 };
+            (tk.progress >= t.squad.hold_ticks).then_some(None)
         }
         _ => None,
     };
-    let kind = t.kind;
     if let Some(scouted) = done {
         match (kind, scouted) {
             (TaskKind::Watch { point }, _) => state.hold(cx.shared, squad, Loc::Point(point)),

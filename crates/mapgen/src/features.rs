@@ -1,8 +1,8 @@
 
 use sim::core::rng::Rng;
 use sim::map::{
-    bbox, derive_roof_links, dist_to_way, pitched_roof, signed_area, AreaKind, BuildingKind, Drainpipe, Fence, FenceMaterial, MapData, Opening,
-    OpeningKind, PipeMaterial, PropKind, Tree, Vec2, WallKind,
+    bbox, derive_roof_links, dist_seg, dist_to_way, pitched_roof, point_in_polygon, signed_area, AreaKind, BuildingKind, Drainpipe, Fence,
+    FenceMaterial, MapData, Opening, OpeningKind, PipeMaterial, PropKind, Tree, Vec2, WallKind,
 };
 
 pub const MIN_ENTRANCES: usize = 1;
@@ -20,54 +20,13 @@ const STREET_TREE_BRANCH_M: f32 = 2.8;
 const GARDEN_TREE_BRANCH_M: f32 = 2.0;
 const SALT: u64 = 0xFE47_0000_5EED;
 
-pub fn retain_props(map: &mut MapData, mut keep: impl FnMut(&sim::map::Prop) -> bool) {
-    let mut remap = Vec::with_capacity(map.props.len());
-    let mut next = 0;
-    map.props.retain(|p| {
-        let retained = keep(p);
-        remap.push(retained.then_some(next));
-        next += retained as u32;
-        retained
-    });
-    map.trees.retain_mut(|t| {
-        if let Some(i) = remap[t.prop as usize] { t.prop = i; true } else { false }
-    });
-    map.fixture_details.retain_mut(|f| {
-        if let Some(i) = remap[f.prop as usize] { f.prop = i; true } else { false }
-    });
-}
-
-fn seg_len(a: Vec2, b: Vec2) -> f32 {
-    (b.x - a.x).hypot(b.y - a.y)
-}
-
-fn dist_point_seg(p: Vec2, a: Vec2, b: Vec2) -> f32 {
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
-    let l2 = dx * dx + dy * dy;
-    let t = if l2 < 1e-9 { 0.0 } else { (((p.x - a.x) * dx + (p.y - a.y) * dy) / l2).clamp(0.0, 1.0) };
-    (p.x - a.x - dx * t).hypot(p.y - a.y - dy * t)
-}
-
-fn inside(p: Vec2, poly: &[Vec2]) -> bool {
-    let mut inside = false;
-    let mut j = poly.len() - 1;
-    for i in 0..poly.len() {
-        let (a, b) = (poly[i], poly[j]);
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
-
 pub fn gate_runs(map: &MapData, poly: &[Vec2]) -> Vec<(f32, usize, f32, f32)> {
     let ok = |p: Vec2, along: Vec2| {
         if !near_boundary(p, poly, 1.0) {
             return false;
         }
-        let side = Vec2::new(-along.y, along.x);
-        let (a, b) = (Vec2::new(p.x + side.x * 0.6, p.y + side.y * 0.6), Vec2::new(p.x - side.x * 0.6, p.y - side.y * 0.6));
+        let side = along.perp();
+        let (a, b) = (p + side * 0.6, p - side * 0.6);
         map.in_bounds(a) && map.in_bounds(b) && !map.is_blocked(a) && !map.is_blocked(b)
     };
     let mut runs = Vec::new();
@@ -76,13 +35,13 @@ pub fn gate_runs(map: &MapData, poly: &[Vec2]) -> Vec<(f32, usize, f32, f32)> {
         let mut start: Option<f32> = None;
         let mut last = 0.0;
         for w in f.points.windows(2) {
-            let len = seg_len(w[0], w[1]);
+            let len = w[0].dist(w[1]);
             let k = (len / 0.5).ceil().max(1.0) as usize;
             for j in 0..=k {
                 let t = j as f32 / k as f32;
-                let sp = Vec2::new(w[0].x + (w[1].x - w[0].x) * t, w[0].y + (w[1].y - w[0].y) * t);
+                let sp = w[0].lerp(w[1], t);
                 let s_here = s_a + len * t;
-                let along = Vec2::new((w[1].x - w[0].x) / len.max(1e-4), (w[1].y - w[0].y) / len.max(1e-4));
+                let along = (w[1] - w[0]) / len.max(1e-4);
                 if ok(sp, along) {
                     start.get_or_insert(s_here);
                     last = s_here;
@@ -104,22 +63,20 @@ pub fn gate_runs(map: &MapData, poly: &[Vec2]) -> Vec<(f32, usize, f32, f32)> {
 }
 
 pub fn near_boundary(p: Vec2, poly: &[Vec2], r: f32) -> bool {
-    (0..poly.len()).any(|i| dist_point_seg(p, poly[i], poly[(i + 1) % poly.len()]) <= r)
+    sim::map::dist_to_boundary(poly, p) <= r
 }
 
 fn outward(a: Vec2, b: Vec2, sign: f32) -> Vec2 {
-    let l = seg_len(a, b).max(1e-6);
-    Vec2::new((b.y - a.y) / l * sign, -(b.x - a.x) / l * sign)
+    -(b - a).perp() * (sign / a.dist(b).max(1e-6))
 }
 
 fn point_along(f: &Fence, s: f32) -> Option<(Vec2, Vec2)> {
     let mut left = s;
     for w in f.points.windows(2) {
-        let l = seg_len(w[0], w[1]);
+        let l = w[0].dist(w[1]);
         if l > 1e-6 && left <= l + 1e-6 {
             let t = (left / l).clamp(0.0, 1.0);
-            let p = Vec2::new(w[0].x + (w[1].x - w[0].x) * t, w[0].y + (w[1].y - w[0].y) * t);
-            return Some((p, Vec2::new((w[1].x - w[0].x) / l, (w[1].y - w[0].y) / l)));
+            return Some((w[0].lerp(w[1], t), (w[1] - w[0]) / l));
         }
         left -= l;
     }
@@ -145,13 +102,13 @@ pub fn yard_entrances(map: &MapData, yard: usize) -> usize {
     let mut open = Vec::new();
     for i in 0..poly.len() {
         let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
-        let (n, len) = (outward(a, b, sign), seg_len(a, b));
+        let (n, len) = (outward(a, b, sign), a.dist(b));
         let k = (len / SAMPLE_M).ceil().max(1.0) as usize;
         for j in 0..k {
             let t = (j as f32 + 0.5) / k as f32;
-            let p = Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
-            let (inner, outer) = (Vec2::new(p.x - n.x * 0.4, p.y - n.y * 0.4), Vec2::new(p.x + n.x * 0.4, p.y + n.y * 0.4));
-            let fenced = near.iter().any(|f| f.points.windows(2).any(|w| dist_point_seg(p, w[0], w[1]) <= 0.2));
+            let p = a.lerp(b, t);
+            let (inner, outer) = (p - n * 0.4, p + n * 0.4);
+            let fenced = near.iter().any(|f| f.points.windows(2).any(|w| dist_seg(p, w[0], w[1]) <= 0.2));
             open.push(!fenced && free(inner) && free(outer));
         }
     }
@@ -181,10 +138,8 @@ pub fn yard_entrances(map: &MapData, yard: usize) -> usize {
         if !near_boundary(c, poly, 1.0) {
             continue;
         }
-        let side = Vec2::new(-dir.y, dir.x);
-        if free(Vec2::new(c.x + side.x * 0.6, c.y + side.y * 0.6)) && free(Vec2::new(c.x - side.x * 0.6, c.y - side.y * 0.6)) {
-            doors += 1;
-        }
+        let side = dir.perp();
+        if free(c + side * 0.6) && free(c - side * 0.6) { doors += 1; }
     }
     runs + doors
 }
@@ -238,7 +193,7 @@ impl Maker<'_> {
             return;
         }
         if let Some((c, _)) = point_along(f, (o.s0 + o.s1) / 2.0) {
-            self.m.props.retain(|p| !(p.kind == PropKind::Hedge && seg_len(p.pos, c) < 1.0));
+            self.m.retain_props(|_, p| !(p.kind == PropKind::Hedge && p.pos.dist(c) < 1.0));
         }
     }
 
@@ -301,8 +256,8 @@ impl Maker<'_> {
             let pts = self.m.fences[fi].points.clone();
             let mut s_a = 0.0;
             for w in pts.windows(2) {
-                let len = seg_len(w[0], w[1]);
-                let (s_b, mid) = (s_a + len, Vec2::new((w[0].x + w[1].x) / 2.0, (w[0].y + w[1].y) / 2.0));
+                let len = w[0].dist(w[1]);
+                let (s_b, mid) = (s_a + len, w[0].lerp(w[1], 0.5));
                 let by_way = len >= 2.0 && self.m.alleys.iter().chain(self.m.paths.iter()).any(|a| dist_to_way(mid, a) <= a.width * 0.5 + 4.0);
                 if by_way && self.chance(GATE_CHANCE) && {
                     let frac = 0.3 + 0.4 * self.rng.unit_f32();
@@ -320,10 +275,10 @@ impl Maker<'_> {
                     self.small_gaps(fi, s_a, s_b);
                 } else if len >= 2.0 && self.small_gaps(fi, s_a, s_b) {
                 } else if hedgehogs && len >= 2.0 && self.chance(HEDGEHOG_CHANCE) {
-                    let n = Vec2::new(-(w[1].y - w[0].y) / len, (w[1].x - w[0].x) / len);
+                    let n = (w[1] - w[0]).perp() / len;
                     let both = [1.5f32, -1.5].iter().all(|&k| {
-                        let p = Vec2::new(mid.x + n.x * k, mid.y + n.y * k);
-                        yards.iter().any(|&y| inside(p, &self.m.areas[y].polygon))
+                        let p = mid + n * k;
+                        yards.iter().any(|&y| point_in_polygon(p, &self.m.areas[y].polygon))
                     });
                     let s0 = (s_a + s_b) / 2.0 - 0.065;
                     if both && self.free_of_cuts(fi, s0, s0 + 0.13) {
@@ -352,16 +307,16 @@ impl Maker<'_> {
             let mut faces: Vec<(f32, usize)> = Vec::new();
             for i in 0..b.footprint.len() {
                 let (p, q) = (b.footprint[i], b.footprint[(i + 1) % b.footprint.len()]);
-                let len = seg_len(p, q);
+                let len = p.dist(q);
                 if len < 2.0 {
                     continue;
                 }
                 let n = outward(p, q, sign);
-                let out = Vec2::new((p.x + q.x) / 2.0 + n.x, (p.y + q.y) / 2.0 + n.y);
+                let out = p.lerp(q, 0.5) + n;
                 if self.m.is_blocked(out) || self.m.roads.iter().any(|r| dist_to_way(out, r) <= r.width * 0.5 + 1.5) {
                     continue;
                 }
-                let onto_yard = yards.iter().any(|&y| inside(out, &self.m.areas[y].polygon));
+                let onto_yard = yards.iter().any(|&y| point_in_polygon(out, &self.m.areas[y].polygon));
                 let onto_alley = self.m.alleys.iter().any(|a| dist_to_way(out, a) <= a.width * 0.5 + 3.0);
                 if onto_yard || onto_alley {
                     faces.push((len, i));
@@ -380,10 +335,9 @@ impl Maker<'_> {
                 let first_end = self.range(0.15, 0.85) < 0.5;
                 let end = first_end ^ ((k / faces.len()) % 2 == 1);
                 let near = (0.3 / len).min(0.45);
-                let at_t = |t: f32| Vec2::new(p.x + (q.x - p.x) * t + n.x * 0.05, p.y + (q.y - p.y) * t + n.y * 0.05);
+                let at_t = |t: f32| p.lerp(q, t) + n * 0.05;
                 let reachable = |m: &MapData, pos: Vec2| {
-                    let out = Vec2::new(pos.x + n.x * 0.8, pos.y + n.y * 0.8);
-                    !m.is_blocked(out)
+                    !m.is_blocked(pos + n * 0.8)
                         && m.buildings.iter().enumerate().all(|(j, o)| j == bi || sim::map::dist_to_boundary(&o.footprint, pos) > 0.7)
                         && !m.fences.iter().any(|f| f.points.windows(2).any(|w| sim::map::dist_seg(pos, w[0], w[1]) < 0.5))
                 };
@@ -445,4 +399,19 @@ pub fn add_features_with(map: &mut MapData, seed: u64, crowns: &[(Vec2, f32, f32
     mk.trees(crowns, origins);
     map.roof_links = derive_roof_links(map);
     map.build_index();
+}
+
+pub fn enrich_trees(map: &mut MapData, a: &area::Area) {
+    for t in &mut map.trees {
+        let p = map.props[t.prop as usize].pos;
+        for observed in a.trees.iter().chain(a.properties.iter().flat_map(|p| &p.yard.trees)).filter(|t| (t.position.x - p.x).abs() < 0.01 && (t.position.y - p.y).abs() < 0.01) {
+            if let Some(d) = observed.trunk_diameter_m.filter(|d| d.is_finite() && *d > 0.0) {
+                t.trunk_radius_m = (d * 0.5).clamp(0.05, 1.5);
+            }
+            t.leaf_type = t.leaf_type.or(observed.leaf_type);
+            t.leaf_cycle = t.leaf_cycle.or(observed.leaf_cycle);
+            t.genus = t.genus.or(observed.genus);
+            t.species = t.species.take().or_else(|| observed.species.clone());
+        }
+    }
 }

@@ -59,17 +59,37 @@ fn step(here: Vec2, all: &[(Entity, Vec2)], dir: Vec2) -> Option<(Entity, Vec2)>
     all.iter().filter_map(|b| Some((cost(b.1)?, *b))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|b| b.1)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn navigate(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut nav: ResMut<Nav>,
     roots: Query<&GlobalZIndex>,
+    added_roots: Query<(), Added<GlobalZIndex>>,
     parents: Query<&ChildOf>,
     nudged: Query<(), With<Nudged>>,
     mut q: Query<(Entity, &Btn, &UiGlobalTransform, &InheritedVisibility, &mut Interaction, &mut Outline)>,
 ) {
-    nav.nudge = 0.0;
-    if !nav.arrows && !nav.tab || mouse.get_just_pressed().next().is_some() {
+    if nav.nudge != 0.0 {
+        nav.nudge = 0.0;
+    }
+    let mouse_click = mouse.get_just_pressed().next().is_some();
+    let nav_key = keys.get_just_pressed().any(|k| matches!(k, KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Tab | KeyCode::Enter));
+    let disabled = !nav.arrows && !nav.tab;
+    if (disabled || mouse_click) && nav.at.is_none() && nav.focus.is_none() {
+        return;
+    }
+    if !nav_key && !mouse_click && !disabled && !nav.is_changed() && added_roots.is_empty() {
+        let valid = match (nav.at, nav.focus) {
+            (None, None) => true,
+            (Some(_), Some(e)) => q.get(e).is_ok_and(|(_, b, _, vis, _, o)| b.live && vis.get() && o.color == AMBER),
+            _ => false,
+        };
+        if valid {
+            return;
+        }
+    }
+    if disabled || mouse_click {
         nav.at = None;
     }
     let layer = |e: Entity| parents.iter_ancestors(e).last().and_then(|r| roots.get(r).ok()).map_or(0, |z| z.0);
@@ -107,7 +127,10 @@ fn navigate(
             now = now.map_or(all.first().copied(), |n| step(n.1, &all, dir).or(Some(n)));
         }
     }
-    (nav.at, nav.focus) = (now.map(|n| n.1), now.map(|n| n.0));
+    let next = (now.map(|n| n.1), now.map(|n| n.0));
+    if (nav.at, nav.focus) != next {
+        (nav.at, nav.focus) = next;
+    }
     for (e, _, _, _, mut i, mut o) in &mut q {
         let on = now.is_some_and(|n| n.0 == e);
         let c = if on { AMBER } else { Color::NONE };
@@ -120,8 +143,8 @@ fn navigate(
     }
 }
 
-pub fn pressed<A: Component + Clone>(q: &Query<(&Interaction, &A), Changed<Interaction>>) -> Vec<A> {
-    q.iter().filter(|(i, _)| **i == Interaction::Pressed).map(|(_, a)| a.clone()).collect()
+pub fn pressed<A: Component + Clone>(q: &Query<(&Interaction, &Btn, &A), Changed<Interaction>>) -> Vec<A> {
+    q.iter().filter(|(i, b, _)| b.live && **i == Interaction::Pressed).map(|(_, _, a)| a.clone()).collect()
 }
 
 pub fn column(gap: f32) -> Node {
@@ -151,50 +174,60 @@ pub fn clip(s: &str, n: usize) -> String {
     }
 }
 
-pub fn button<A: Component>(p: &mut Kids, label: &str, a: A, primary: bool, live: bool, grow: f32) {
-    let (base, hover, ink) = if !live {
+pub fn button_colors(primary: bool, live: bool) -> (Color, Color, Color) {
+    if !live {
         (BTN_OFF, BTN_OFF, INK_DIM.with_alpha(0.4))
     } else if primary {
         (AMBER, AMBER_HOVER, Color::BLACK)
     } else {
         (BTN, BTN_HOVER, INK)
-    };
-    let mut e = p.spawn((
+    }
+}
+
+pub fn btn_bundle(primary: bool, live: bool, grow: f32) -> (Node, BackgroundColor, Btn) {
+    let (base, hover, _) = button_colors(primary, live);
+    (
         Node { flex_grow: grow, padding: UiRect::axes(Val::Px(18.0), Val::Px(10.0)), justify_content: JustifyContent::Center, border_radius: round(), ..default() },
         BackgroundColor(base),
         Btn { base, hover, live },
-    ));
+    )
+}
+
+pub fn choice_bundle(width: Val, picked: bool, live: bool) -> (Node, BackgroundColor, BorderColor, Btn) {
+    let base = if picked { BTN_PICKED } else { BTN };
+    (
+        Node { width, flex_shrink: 0.0, padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)), border: UiRect::left(Val::Px(3.0)), border_radius: round(), ..column(1.0) },
+        BackgroundColor(base),
+        BorderColor::all(if picked { AMBER } else { Color::NONE }),
+        Btn { base, hover: if live { BTN_HOVER } else { base }, live },
+    )
+}
+
+pub fn button<A: Component>(p: &mut Kids, label: &str, a: A, primary: bool, live: bool, grow: f32) {
+    let (_, _, ink) = button_colors(primary, live);
+    let mut e = p.spawn(btn_bundle(primary, live, grow));
     if live {
         e.insert(a);
     }
     e.with_child((Text::new(label), text(TEXT_SIZE, ink)));
 }
 
-pub fn choice<A: Component>(p: &mut Kids, a: Option<A>, picked: bool, width: Val, title: &str, detail: &str) {
-    let base = if picked { BTN_PICKED } else { BTN };
-    let live = a.is_some();
-    let mut e = p.spawn((
-        Btn { base, hover: if live { BTN_HOVER } else { base }, live },
-        Node { width, flex_shrink: 0.0, padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)), border: UiRect::left(Val::Px(3.0)), border_radius: round(), ..column(1.0) },
-        BackgroundColor(base),
-        BorderColor::all(if picked { AMBER } else { Color::NONE }),
-    ));
-    if let Some(a) = a {
+pub fn choice<A: Component>(p: &mut Kids, width: Val, a: A, picked: bool, live: bool, title: &str, sub: Option<&str>) {
+    let mut e = p.spawn(choice_bundle(width, picked, live));
+    if live {
         e.insert(a);
     }
     e.with_children(|b| {
         b.spawn((Text::new(title), text(15.0, if live { INK } else { INK_DIM })));
-        if !detail.is_empty() {
-            b.spawn((Text::new(detail), text(13.0, INK_DIM)));
+        if let Some(s) = sub.filter(|s| !s.is_empty()) {
+            b.spawn((Text::new(s), text(13.0, INK_DIM)));
         }
     });
 }
 
-pub fn keycap(p: &mut Kids, label: &str) {
-    p.spawn((
-        Node { min_width: Val::Px(26.0), padding: UiRect::axes(Val::Px(7.0), Val::Px(3.0)), justify_content: JustifyContent::Center, border: UiRect::bottom(Val::Px(2.0)), border_radius: round(), ..default() },
-        BackgroundColor(INK),
-        BorderColor::all(INK_DIM),
-    ))
-    .with_child((Text::new(label), text(13.0, Color::BLACK)));
+pub fn kv_row(p: &mut Kids, name: &str, status: &str, ink: Color) {
+    p.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..row(16.0) }).with_children(|line| {
+        line.spawn((Text::new(name), text(SMALL_SIZE, ink)));
+        line.spawn((Node { flex_shrink: 0.0, ..default() }, Text::new(status), text(SMALL_SIZE, ink)));
+    });
 }

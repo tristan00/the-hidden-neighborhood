@@ -1,7 +1,10 @@
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub mod geom;
+pub mod grid;
 pub mod store;
 mod terrain;
 mod roof;
@@ -9,10 +12,81 @@ pub use terrain::Terrain;
 pub use geom::Vec2;
 
 pub const SCHEMA: &str = "urban_life.area/1";
+pub const DESCRIBER_VERSION: u32 = 2;
+pub const MIN_SIZE_M: f64 = 200.0;
+pub const MAX_SIZE_M: f64 = 800.0;
+pub const DEFAULT_SIZE_M: f64 = 600.0;
+
+pub fn data_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("URBAN_LIFE_DATA").filter(|d| !d.is_empty()) {
+        return PathBuf::from(d);
+    }
+    if cfg!(windows) {
+        if let Some(d) = std::env::var_os("LOCALAPPDATA") {
+            return PathBuf::from(d).join("urban_life");
+        }
+    }
+    if let Some(d) = std::env::var_os("XDG_DATA_HOME") {
+        return PathBuf::from(d).join("urban_life");
+    }
+    if let Some(h) = std::env::var_os("HOME") {
+        return PathBuf::from(h).join(".local").join("share").join("urban_life");
+    }
+    std::env::temp_dir().join("urban_life")
+}
+
+pub fn areas_dir() -> PathBuf {
+    data_dir().join("areas")
+}
+
+pub fn country_at(lat: f64, lon: f64) -> Option<&'static str> {
+    let canada = (lat >= 49.0 && lon < -52.0 && lon > -141.0)
+        || ((43.55..49.0).contains(&lat) && (-83.0..-64.0).contains(&lon) && !(lat < 45.0 && lon > -76.3) && !(lat < 44.9 && lon < -79.9 && lon > -82.4))
+        || ((42.0..43.55).contains(&lat) && (-83.0..-80.5).contains(&lon));
+    if canada {
+        return Some("CA");
+    }
+    if (24.0..49.5).contains(&lat) && (-125.0..-66.0).contains(&lon) || ((18.5..22.5).contains(&lat) && (-161.0..-154.5).contains(&lon)) || ((51.0..71.5).contains(&lat) && (-179.0..-130.0).contains(&lon)) {
+        return Some("US");
+    }
+    if (45.8..47.81).contains(&lat) && (5.95..10.5).contains(&lon)
+        && !(lat > 47.6 && lon > 7.6 && lat > 47.7)
+        && !(lat > 47.56 && lon > 8.6 && lon < 9.6 && lat > 47.69)
+    {
+        return Some("CH");
+    }
+    if (50.75..53.6).contains(&lat) && (3.35..7.2).contains(&lon) && !(lat < 51.25 && lon < 5.8) {
+        return Some("NL");
+    }
+    if (49.5..51.5).contains(&lat) && (2.5..6.1).contains(&lon) {
+        return Some("BE");
+    }
+    if (42.3..51.1).contains(&lat) && (-4.9..7.7).contains(&lon) && !(lat > 50.5 && lon > 2.4) && !(lat > 47.6 && lon > 7.3) {
+        return Some("FR");
+    }
+    if (47.27..55.1).contains(&lat) && (5.86..15.1).contains(&lon) && !(lat < 50.4 && lon > 12.6) && !(lat > 52.5 && lon > 14.2) && !(lat < 47.8 && lon > 12.9) {
+        return Some("DE");
+    }
+    if (51.4..55.4).contains(&lat) && (-10.6..-6.0).contains(&lon) && !(lat > 54.0 && lon > -8.2) {
+        return Some("IE");
+    }
+    if (49.9..60.9).contains(&lat) && (-8.7..1.8).contains(&lon) {
+        return Some("GB");
+    }
+    if (-44.0..-10.0).contains(&lat) && (112.0..154.0).contains(&lon) {
+        return Some("AU");
+    }
+    if (-47.5..-34.0).contains(&lat) && (166.0..179.0).contains(&lon) {
+        return Some("NZ");
+    }
+    None
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Area {
     pub schema: String,
+    #[serde(default)]
+    pub describer_version: u32,
     pub place: Place,
     pub known: Known,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -384,6 +458,18 @@ impl BuildingKind {
     pub fn is_outbuilding(self) -> bool {
         matches!(self, BuildingKind::Shed | BuildingKind::Garage | BuildingKind::Greenhouse)
     }
+
+    pub fn default_height(self) -> f32 {
+        match self {
+            BuildingKind::House => 7.0,
+            BuildingKind::Terrace | BuildingKind::School => 9.0,
+            BuildingKind::Apartments => 15.0,
+            BuildingKind::Shop | BuildingKind::Restaurant => 5.0,
+            BuildingKind::Shed | BuildingKind::Greenhouse => 2.5,
+            BuildingKind::Garage => 3.0,
+            BuildingKind::Other => 6.0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -453,6 +539,12 @@ pub enum Wall {
     Metal,
     Wood,
     Plaster,
+}
+
+impl Wall {
+    pub fn is_rough(self) -> bool {
+        matches!(self, Wall::Brick | Wall::Stone | Wall::Wood | Wall::Plaster)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

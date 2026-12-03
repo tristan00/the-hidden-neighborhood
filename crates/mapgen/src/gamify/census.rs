@@ -51,35 +51,7 @@ pub fn table() -> &'static [Census] {
 }
 
 pub fn country_at(lat: f64, lon: f64) -> &'static str {
-    let canada = (lat >= 49.0 && lon < -52.0 && lon > -141.0)
-        || ((43.55..49.0).contains(&lat) && (-83.0..-64.0).contains(&lon) && !(lat < 45.0 && lon > -76.3) && !(lat < 44.9 && lon < -79.9 && lon > -82.4))
-        || ((42.0..43.55).contains(&lat) && (-83.0..-80.5).contains(&lon));
-    if canada {
-        return "CA";
-    }
-    if (24.0..49.5).contains(&lat) && (-125.0..-66.0).contains(&lon) {
-        return "US";
-    }
-    if (-44.0..-10.0).contains(&lat) && (112.0..154.0).contains(&lon) {
-        return "AU";
-    }
-    if (49.9..60.9).contains(&lat) && (-8.7..1.8).contains(&lon) && !(lat < 55.4 && lon < -5.4) {
-        return "GB";
-    }
-    if (50.75..53.6).contains(&lat) && (3.35..7.2).contains(&lon) && !(lat < 51.5 && lon < 5.8 && lat < 51.25) {
-        return "NL";
-    }
-    if (45.8..47.81).contains(&lat) && (5.95..10.5).contains(&lon) && !(lat > 47.6 && lon > 7.6 && lat > 47.7)
-        && !(lat > 47.56 && lon > 8.6 && lon < 9.6 && lat > 47.69) {
-            return "CH";
-        }
-    if (42.3..51.1).contains(&lat) && (-4.9..7.7).contains(&lon) && !(lat > 50.5 && lon > 2.4) && !(lat > 47.6 && lon > 7.3) {
-        return "FR";
-    }
-    if (47.27..55.1).contains(&lat) && (5.86..15.05).contains(&lon) {
-        return "DE";
-    }
-    "EU"
+    area::country_at(lat, lon).unwrap_or("EU")
 }
 
 pub fn at(lat: f64, lon: f64) -> &'static Census {

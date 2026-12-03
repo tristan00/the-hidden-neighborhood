@@ -1,32 +1,11 @@
-use crate::core::SimError;
-use crate::crew::{dist, CrewState};
+use crate::crew::CrewState;
 use crate::ops::OpsState;
-use crate::profile::{named, Cargo, Domain};
-use crate::squad::{SquadEvent, SquadsState, TaskKind, PORTION_KG};
-use crate::world::Shared;
-use crate::{Event, EventKind};
-
-pub const HOSTILE_AT: f32 = -0.3;
-pub const ALLY_AT: f32 = 0.5;
-pub const MERGE_AT: f32 = 0.8;
-pub const ALLY_STRENGTH: f32 = 0.5;
-pub const MERGE_STRENGTH: f32 = 1.5;
-pub const JOINT_OP_GAIN: f32 = 0.15;
-const GIFT_GAIN: f32 = 0.04;
-const DAILY_KEEP: f32 = 0.98;
-const NEIGHBOUR_M: f32 = 120.0;
-const NEIGHBOUR_DRIFT: f32 = -0.01;
+use crate::profile::{Cargo, Domain};
+use crate::squad::{push, SquadEvent, SquadsState, TaskKind};
+use crate::tuning::tuning;
+use crate::{bad, named, Shared, SimError};
 
 named!(Deal { Alliance => "alliance", Merge => "merge" });
-
-fn push(shared: &mut Shared, e: SquadEvent) {
-    let tick = shared.tick;
-    shared.journal.push(Event { tick, kind: EventKind::Squad(e) });
-}
-
-fn bad<T>(m: impl Into<String>) -> Result<T, SimError> {
-    Err(SimError::InvalidCommand(m.into()))
-}
 
 fn key(a: u32, b: u32) -> (u32, u32) {
     (a.min(b), a.max(b))
@@ -41,14 +20,15 @@ impl SquadsState {
         if a == b {
             return;
         }
+        let d = &tuning().diplomacy;
         let v = self.relations.entry(key(a, b)).or_insert(0.0);
         let before = *v;
         *v = (*v + by).clamp(-1.0, 1.0);
         let now = *v;
-        if [HOSTILE_AT, ALLY_AT, MERGE_AT].iter().any(|t| (before < *t) != (now < *t)) {
+        if [d.hostile_at, d.ally_at, d.merge_at].iter().any(|t| (before < *t) != (now < *t)) {
             push(shared, SquadEvent::Relation { a, b, now });
         }
-        if now < HOSTILE_AT {
+        if now < d.hostile_at {
             self.allies.retain(|p| *p != key(a, b));
         }
     }
@@ -58,7 +38,7 @@ impl SquadsState {
     }
 
     pub fn hostile(&self, a: Option<u32>, b: Option<u32>) -> bool {
-        matches!((a, b), (Some(a), Some(b)) if a != b && self.relation(a, b) <= HOSTILE_AT)
+        matches!((a, b), (Some(a), Some(b)) if a != b && self.relation(a, b) <= tuning().diplomacy.hostile_at)
     }
 
     pub fn strength(&self, shared: &sim::Shared, crew: &CrewState, squad: u32) -> f32 {
@@ -74,8 +54,9 @@ impl SquadsState {
     }
 
     fn deliver(&mut self, shared: &mut Shared, from: u32, to: u32, kg: f32) {
+        let t = tuning();
         self.squads[to as usize].food_kg += kg;
-        self.relate(shared, from, to, GIFT_GAIN * kg / PORTION_KG);
+        self.relate(shared, from, to, t.diplomacy.gift_gain * kg / t.squad.portion_kg);
         push(shared, SquadEvent::Gifted { from, to, kg });
     }
 
@@ -84,10 +65,10 @@ impl SquadsState {
         if !matches!(self.me.cargo, Some((Cargo::Food, _))) {
             return bad("you are carrying no food to give");
         }
-        match self.squad_at(shared.bodies[&shared.player].pos).filter(|s| s.id != mine) {
-            Some(s) => Ok(s.id),
-            None => bad("gifts are handed over at another squad's headquarters"),
-        }
+        self.squad_at(shared.bodies[&shared.player].pos)
+            .filter(|s| s.id != mine)
+            .map(|s| s.id)
+            .ok_or_else(|| SimError::InvalidCommand("gifts are handed over at another squad's headquarters".into()))
     }
 
     pub fn give(&mut self, shared: &mut Shared, crew: &mut CrewState) -> Result<(), SimError> {
@@ -102,15 +83,16 @@ impl SquadsState {
     }
 
     fn terms(&self, shared: &sim::Shared, crew: &CrewState, deal: Deal, from: u32, to: u32) -> Result<(), SimError> {
-        if from == to || !self.squad(to).is_some_and(|s| s.is_live()) {
+        if from == to || !self.squad(to).is_some_and(crate::squad::Squad::is_live) {
             return bad(format!("there is no other squad {to}"));
         }
+        let d = &tuning().diplomacy;
         let (rel, ratio) = (self.relation(from, to), self.strength(shared, crew, from) / self.strength(shared, crew, to).max(0.1));
         let (need_rel, need_ratio) = match deal {
             Deal::Alliance if self.allied(from, to) => return bad("you are already allies"),
-            Deal::Alliance => (ALLY_AT, ALLY_STRENGTH),
+            Deal::Alliance => (d.ally_at, d.ally_strength),
             Deal::Merge if !self.allied(from, to) => return bad("only an ally can be absorbed"),
-            Deal::Merge => (MERGE_AT, MERGE_STRENGTH),
+            Deal::Merge => (d.merge_at, d.merge_strength),
         };
         if rel < need_rel {
             return bad(format!("relations are {rel:.2}; a {} needs {need_rel:.2}", deal.word()));
@@ -144,10 +126,10 @@ impl SquadsState {
             Deal::Merge => {
                 let gone = std::mem::take(&mut self.squads[b as usize].members);
                 let (food, materials, old_hq, hq) = (self.squads[b as usize].food_kg, self.squads[b as usize].materials_kg, self.squads[b as usize].hq, self.squads[a as usize].hq);
-                self.squads[b as usize].food_kg = 0.0;
-                self.squads[b as usize].materials_kg = 0.0;
-                self.squads[b as usize].leads.clear();
-                self.squads[b as usize].duty.clear();
+                let sb = &mut self.squads[b as usize];
+                (sb.food_kg, sb.materials_kg) = (0.0, 0.0);
+                sb.leads.clear();
+                sb.duty.clear();
                 let into = &mut self.squads[a as usize];
                 into.food_kg += food;
                 into.materials_kg += materials;
@@ -166,36 +148,34 @@ impl SquadsState {
                 }
                 self.tasks.retain(|t| t.squad != b);
                 ops.expire(shared, b);
-                for h in self.holds.values_mut().filter(|h| h.0 == b) {
-                    h.0 = a;
-                }
+                self.holds.values_mut().filter(|h| h.0 == b).for_each(|h| h.0 = a);
                 self.allies.retain(|p| p.0 != b && p.1 != b);
                 push(shared, SquadEvent::Absorbed { into: a, from: b });
             }
         }
     }
-
 }
 
 pub fn daily(state: &mut SquadsState, shared: &mut Shared, crew: &mut CrewState, ops: &mut OpsState) {
+    let d = &tuning().diplomacy;
     let live: Vec<u32> = state.squads.iter().filter(|s| s.is_live()).map(|s| s.id).collect();
-    for (i, a) in live.iter().copied().enumerate() {
-        for b in live[i + 1..].iter().copied() {
-            let near = dist(state.squads[a as usize].hq, state.squads[b as usize].hq) <= NEIGHBOUR_M;
-            let drift = if near && !state.allied(a, b) { NEIGHBOUR_DRIFT } else { 0.0 };
+    for (i, &a) in live.iter().enumerate() {
+        for &b in &live[i + 1..] {
+            let near = state.squads[a as usize].hq.dist(state.squads[b as usize].hq) <= d.neighbour_m;
+            let drift = if near && !state.allied(a, b) { d.neighbour_drift } else { 0.0 };
             let v = state.relation(a, b);
-            state.relate(shared, a, b, v * DAILY_KEEP - v + drift);
+            state.relate(shared, a, b, v * d.daily_keep - v + drift);
         }
     }
     let player = shared.player;
-    for a in live.iter().copied() {
+    for &a in &live {
         let s = &state.squads[a as usize];
-        if s.leader == player || !s.is_live() || !s.leads.iter().any(|(d, _)| *d == Domain::Diplomacy) {
+        if s.leader == player || !s.is_live() || !s.leads.iter().any(|(dom, _)| *dom == Domain::Diplomacy) {
             continue;
         }
-        let deal = live.iter().copied().filter(|b| *b != a && state.squads[*b as usize].is_live()).find_map(|b| {
+        let deal = live.iter().copied().filter(|&b| b != a && state.squads[b as usize].is_live()).find_map(|b| {
             let theirs = state.squads[b as usize].leader == player;
-            [Deal::Merge, Deal::Alliance].into_iter().find(|d| !(theirs && *d == Deal::Merge) && state.terms(shared, crew, *d, a, b).is_ok()).map(|d| (d, b))
+            [Deal::Merge, Deal::Alliance].into_iter().find(|dl| !(theirs && *dl == Deal::Merge) && state.terms(shared, crew, *dl, a, b).is_ok()).map(|dl| (dl, b))
         });
         if let Some((deal, b)) = deal {
             state.settle(shared, crew, ops, deal, a, b);

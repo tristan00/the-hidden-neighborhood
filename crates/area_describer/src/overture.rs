@@ -1,41 +1,21 @@
 
 use crate::atp::{self, BrandPoint, FetchInfo, Run};
-use crate::json::{self, Json};
-use crate::net;
-use std::path::Path;
-use std::sync::Mutex;
-use std::time::{Instant, SystemTime};
+use crate::net::HttpClient;
+use serde_json::Value;
+use std::time::Instant;
 
 pub const CATALOG_URL: &str = "https://stac.overturemaps.org/catalog.json";
 pub const MIN_CONFIDENCE: f64 = 0.5;
-static CATALOG_LOCK: Mutex<()> = Mutex::new(());
 
-pub fn latest_release(cache_dir: &Path) -> Result<String, String> {
-    let _guard = CATALOG_LOCK.lock().unwrap();
-    let path = cache_dir.join("overture").join("catalog.json");
-    let fresh = std::fs::metadata(&path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| SystemTime::now().duration_since(t).ok())
-        .is_some_and(|age| age < atp::LATEST_MAX_AGE);
-    if !fresh {
-        match net::get_retry(CATALOG_URL, 30, 3) {
-            Ok(b) => {
-                let text = String::from_utf8(b).map_err(|e| e.to_string())?;
-                let rel = parse_catalog(&text)?;
-                net::write_atomic(&path, text.as_bytes())?;
-                return Ok(rel);
-            }
-            Err(e) if !path.exists() => return Err(e),
-            Err(e) => eprintln!("mapgen: Overture catalog: {e}; using the cached copy"),
-        }
-    }
-    parse_catalog(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?)
+pub fn latest_release(http: &HttpClient) -> Result<String, String> {
+    let b = http.get_retry(CATALOG_URL, 30, 3)?;
+    let text = String::from_utf8(b).map_err(|e| e.to_string())?;
+    parse_catalog(&text)
 }
 
 pub fn parse_catalog(text: &str) -> Result<String, String> {
-    let j = json::parse(text)?;
-    let rel = j.get("latest").and_then(Json::as_str).ok_or("Overture catalog: no `latest`")?;
+    let j: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let rel = j.get("latest").and_then(Value::as_str).ok_or("Overture catalog: no `latest`")?;
     if rel.is_empty() || !rel.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.') {
         return Err(format!("Overture catalog: odd release {rel:?}"));
     }
@@ -46,90 +26,11 @@ pub fn pmtiles_url(release: &str) -> String {
     format!("https://tiles.overturemaps.org/{release}/places.pmtiles")
 }
 
-pub const CATEGORY_MAP: &[(&str, &str)] = &[
-    ("fast_food_restaurant", "amenity=fast_food"),
-    ("hot_dog_restaurant", "amenity=fast_food"),
-    ("burger_restaurant", "amenity=fast_food"),
-    ("sandwich_shop", "amenity=fast_food"),
-    ("delicatessen", "shop=deli"),
-    ("casual_eatery", "amenity=restaurant"),
-    ("restaurant", "amenity=restaurant"),
-    ("coffee_shop", "amenity=cafe"),
-    ("cafe", "amenity=cafe"),
-    ("tea_room", "amenity=cafe"),
-    ("bubble_tea_shop", "amenity=cafe"),
-    ("juice_bar", "amenity=cafe"),
-    ("ice_cream_shop", "amenity=ice_cream"),
-    ("dessert_shop", "shop=confectionery"),
-    ("bakery", "shop=bakery"),
-    ("bar", "amenity=bar"),
-    ("pub", "amenity=pub"),
-    ("bank_or_credit_union", "amenity=bank"),
-    ("bank", "amenity=bank"),
-    ("atm", "amenity=atm"),
-    ("pharmacy", "amenity=pharmacy"),
-    ("gas_station", "amenity=fuel"),
-    ("ev_charging_station", "amenity=charging_station"),
-    ("parking", "amenity=parking"),
-    ("post_office", "amenity=post_office"),
-    ("dental_clinic", "amenity=dentist"),
-    ("dentist", "amenity=dentist"),
-    ("doctor", "amenity=doctors"),
-    ("clinic", "amenity=clinic"),
-    ("hospital", "amenity=hospital"),
-    ("optometry", "shop=optician"),
-    ("eyewear_store", "shop=optician"),
-    ("movie_theater", "amenity=cinema"),
-    ("place_of_worship", "amenity=place_of_worship"),
-    ("school", "amenity=school"),
-    ("gym", "leisure=fitness_centre"),
-    ("fitness_center", "leisure=fitness_centre"),
-    ("miniature_golf_course", "leisure=miniature_golf"),
-    ("park", "leisure=park"),
-    ("hotel", "tourism=hotel"),
-    ("grocery_store", "shop=supermarket"),
-    ("organic_grocery_store", "shop=supermarket"),
-    ("supermarket", "shop=supermarket"),
-    ("convenience_store", "shop=convenience"),
-    ("department_store", "shop=department_store"),
-    ("shopping_mall", "shop=mall"),
-    ("fashion_and_apparel_store", "shop=clothes"),
-    ("t_shirt_store", "shop=clothes"),
-    ("shoe_store", "shop=shoes"),
-    ("bookstore", "shop=books"),
-    ("flowers_and_gifts_store", "shop=gift"),
-    ("gift_shop", "shop=gift"),
-    ("party_supply_store", "shop=party"),
-    ("toy_store", "shop=toys"),
-    ("hobby_shop", "shop=hobby"),
-    ("furniture_store", "shop=furniture"),
-    ("home_goods_store", "shop=houseware"),
-    ("electronics_store", "shop=electronics"),
-    ("mobile_phone_store", "shop=mobile_phone"),
-    ("jewelry_store", "shop=jewelry"),
-    ("cosmetics_store", "shop=cosmetics"),
-    ("beauty_salon", "shop=beauty"),
-    ("nail_salon", "shop=beauty"),
-    ("day_spa", "shop=beauty"),
-    ("medical_spa", "shop=beauty"),
-    ("hair_salon", "shop=hairdresser"),
-    ("barber", "shop=hairdresser"),
-    ("tattoo_and_piercing", "shop=tattoo"),
-    ("sporting_goods_store", "shop=sports"),
-    ("pet_store", "shop=pet"),
-    ("pet_groomer", "shop=pet_grooming"),
-    ("hardware_store", "shop=hardware"),
-    ("video_game_store", "shop=video_games"),
-    ("candle_store", "shop=candles"),
-    ("dry_cleaning", "shop=dry_cleaning"),
-    ("car_dealer", "shop=car"),
-    ("auto_repair", "shop=car_repair"),
-];
-
 pub fn osm_category(primary: &str, basic: &str) -> String {
+    let map = crate::observations::overture_categories();
     for c in [primary, basic].into_iter().filter(|c| !c.is_empty()) {
-        if let Some((_, v)) = CATEGORY_MAP.iter().find(|(k, _)| *k == c) {
-            return v.to_string();
+        if let Some(v) = map.get(c) {
+            return v.clone();
         }
         if c.ends_with("_restaurant") {
             return "amenity=restaurant".into();
@@ -144,8 +45,8 @@ pub fn osm_category(primary: &str, basic: &str) -> String {
     }
 }
 
-fn nested(props: &[(String, atp::Value)], key: &str) -> Option<Json> {
-    props.iter().find(|(k, _)| k == key).and_then(|(_, v)| json::parse(&v.text()).ok())
+fn nested(props: &[(String, atp::Value)], key: &str) -> Option<Value> {
+    props.iter().find(|(k, _)| k == key).and_then(|(_, v)| serde_json::from_str(&v.text()).ok())
 }
 
 pub fn place_point(props: &[(String, atp::Value)], lat: f64, lon: f64) -> Option<BrandPoint> {
@@ -158,24 +59,23 @@ pub fn place_point(props: &[(String, atp::Value)], lat: f64, lon: f64) -> Option
         atp::Value::F64(c) => *c,
         v => v.text().parse().unwrap_or(1.0),
     });
-    let min_conf = std::env::var("OVERTURE_MIN_CONF").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(MIN_CONFIDENCE);
-    if conf < min_conf {
+    if conf < MIN_CONFIDENCE {
         return None;
     }
     let brand = nested(props, "brand");
-    let brand_name = brand.as_ref().and_then(|b| b.get("names")).and_then(|n| n.get("primary")).and_then(Json::as_str).unwrap_or("").to_string();
-    let wikidata = brand.as_ref().and_then(|b| b.get("wikidata")).and_then(Json::as_str).unwrap_or("").to_string();
+    let brand_name = brand.as_ref().and_then(|b| b.get("names")).and_then(|n| n.get("primary")).and_then(Value::as_str).unwrap_or("").to_string();
+    let wikidata = brand.as_ref().and_then(|b| b.get("wikidata")).and_then(Value::as_str).unwrap_or("").to_string();
     let mut name = get("@name");
     if name.is_empty() {
-        name = nested(props, "names").as_ref().and_then(|n| n.get("primary")).and_then(Json::as_str).unwrap_or("").to_string();
+        name = nested(props, "names").as_ref().and_then(|n| n.get("primary")).and_then(Value::as_str).unwrap_or("").to_string();
     }
     let mut datasets: Vec<String> = nested(props, "sources")
         .as_ref()
         .and_then(|s| {
-            s.as_arr().map(|a| {
+            s.as_array().map(|a| {
                 a.iter()
-                    .filter(|x| x.get("provider").and_then(Json::as_str) != Some("overture"))
-                    .filter_map(|x| x.get("dataset").and_then(Json::as_str).map(str::to_string))
+                    .filter(|x| x.get("provider").and_then(Value::as_str) != Some("overture"))
+                    .filter_map(|x| x.get("dataset").and_then(Value::as_str).map(str::to_string))
                     .collect()
             })
         })
@@ -189,7 +89,7 @@ pub fn place_point(props: &[(String, atp::Value)], lat: f64, lon: f64) -> Option
         brand_wikidata: wikidata,
         name,
         category: osm_category(
-            nested(props, "taxonomy").as_ref().and_then(|t| t.get("primary")).and_then(Json::as_str).unwrap_or(""),
+            nested(props, "taxonomy").as_ref().and_then(|t| t.get("primary")).and_then(Value::as_str).unwrap_or(""),
             &get("basic_category"),
         ),
         opening_hours: String::new(),
@@ -197,15 +97,15 @@ pub fn place_point(props: &[(String, atp::Value)], lat: f64, lon: f64) -> Option
     })
 }
 
-pub fn fetch(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<(Vec<BrandPoint>, FetchInfo), String> {
+pub fn fetch(http: &HttpClient, bbox: (f64, f64, f64, f64)) -> Result<Vec<BrandPoint>, String> {
     let t = Instant::now();
-    let release = latest_release(cache_dir)?;
+    let release = latest_release(http)?;
     let url = pmtiles_url(&release);
     let mut info = FetchInfo {
         run: Some(Run { run_id: release.clone(), pmtiles_url: url.clone(), start_time: String::new(), end_time: String::new() }),
         ..Default::default()
     };
-    let tiles = atp::read_tiles(&url, &cache_dir.join("overture").join(&release), bbox, &mut info)?;
+    let tiles = atp::read_tiles(http, &url, bbox, &mut info)?;
     atp::note_keys(&tiles, bbox, &mut info);
     let mut points = Vec::new();
     for (xyz, layers) in &tiles {
@@ -219,11 +119,7 @@ pub fn fetch(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<(Vec<BrandP
     }
     atp::sort_points(&mut points);
     info.secs = t.elapsed().as_secs_f64();
-    Ok((points, info))
-}
-
-pub fn fetch_cached(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<Vec<BrandPoint>, String> {
-    fetch(bbox, cache_dir).map(|(p, _)| p)
+    Ok(points)
 }
 
 
@@ -246,15 +142,13 @@ pub struct Footprint {
     pub height_source: String,
 }
 
-fn ring_area_deg(r: &[crate::osm::LatLon]) -> f64 {
-    (0..r.len()).map(|i| r[i].1 * r[(i + 1) % r.len()].0 - r[(i + 1) % r.len()].1 * r[i].0).sum::<f64>().abs() / 2.0
-}
+use area::geom::{ll_area_m2, ll_bbox, ll_centroid, ll_inside};
 
-pub fn fetch_buildings(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<Vec<Footprint>, String> {
-    let release = latest_release(cache_dir)?;
+pub fn fetch_buildings(http: &HttpClient, bbox: (f64, f64, f64, f64)) -> Result<Vec<Footprint>, String> {
+    let release = latest_release(http)?;
     let url = buildings_url(&release);
     let mut info = FetchInfo::default();
-    let tiles = atp::read_tiles(&url, &cache_dir.join("overture-buildings").join(&release), bbox, &mut info)?;
+    let tiles = atp::read_tiles(http, &url, bbox, &mut info)?;
     let (s, w, n, e) = bbox;
     let mut by_id: std::collections::BTreeMap<String, Footprint> = std::collections::BTreeMap::new();
     for ((x, y, z), layers) in &tiles {
@@ -292,7 +186,7 @@ pub fn fetch_buildings(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<V
                 };
                 let id = prop("id").unwrap_or_else(|| format!("{x}/{y}/{}", f.id));
                 match by_id.get(&id) {
-                    Some(old) if ring_area_deg(&old.ring) >= ring_area_deg(&fp.ring) => {}
+                    Some(old) if ll_area_m2(&old.ring) >= ll_area_m2(&fp.ring) => {}
                     _ => {
                         by_id.insert(id, fp);
                     }
@@ -305,33 +199,14 @@ pub fn fetch_buildings(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<V
 
 pub fn add_missing_buildings(osm: &mut crate::osm::Osm, fps: &[Footprint]) -> usize {
     use crate::osm::{LatLon, OsmWay};
-    fn centroid(r: &[LatLon]) -> LatLon {
-        let k = r.len() as f64;
-        (r.iter().map(|p| p.0).sum::<f64>() / k, r.iter().map(|p| p.1).sum::<f64>() / k)
-    }
-    fn inside((la, lo): LatLon, r: &[LatLon]) -> bool {
-        let mut c = false;
-        let mut j = r.len() - 1;
-        for i in 0..r.len() {
-            let ((yi, xi), (yj, xj)) = (r[i], r[j]);
-            if (yi > la) != (yj > la) && lo < (xj - xi) * (la - yi) / (yj - yi) + xi {
-                c = !c;
-            }
-            j = i;
-        }
-        c
-    }
-    fn bbox(r: &[LatLon]) -> (f64, f64, f64, f64) {
-        r.iter().fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |b, p| (b.0.min(p.0), b.1.min(p.1), b.2.max(p.0), b.3.max(p.1)))
-    }
     let mut existing: Vec<(Vec<LatLon>, (f64, f64, f64, f64), LatLon)> = Vec::new();
     let is_building = |t: &crate::osm::Tags| t.get("building").is_some_and(|v| v != "no");
     for w in osm.ways.iter().filter(|w| is_building(&w.tags) && w.geom.len() >= 3) {
-        existing.push((w.geom.clone(), bbox(&w.geom), centroid(&w.geom)));
+        existing.push((w.geom.clone(), ll_bbox(&w.geom), ll_centroid(&w.geom)));
     }
     for r in osm.relations.iter().filter(|r| is_building(&r.tags)) {
         for o in r.outers.iter().filter(|o| o.len() >= 3) {
-            existing.push((o.clone(), bbox(o), centroid(o)));
+            existing.push((o.clone(), ll_bbox(o), ll_centroid(o)));
         }
     }
     let roads: Vec<LatLon> = osm.ways.iter()
@@ -345,13 +220,13 @@ pub fn add_missing_buildings(osm: &mut crate::osm::Osm, fps: &[Footprint]) -> us
     let mut next_id = -1i64;
     let mut added = 0;
     for fp in fps {
-        let c = centroid(&fp.ring);
-        let fb = bbox(&fp.ring);
+        let c = ll_centroid(&fp.ring);
+        let fb = ll_bbox(&fp.ring);
         let covered = existing.iter().any(|(r, b, ec)| {
             let overlap = b.0 <= fb.2 && fb.0 <= b.2 && b.1 <= fb.3 && fb.1 <= b.3;
-            overlap && (inside(c, r) || inside(*ec, &fp.ring))
+            overlap && (ll_inside(c.0, c.1, r) || ll_inside(ec.0, ec.1, &fp.ring))
         });
-        let on_road = || roads.iter().filter(|p| inside(**p, &fp.ring)).count() >= 4;
+        let on_road = || roads.iter().filter(|p| ll_inside(p.0, p.1, &fp.ring)).count() >= 4;
         if covered || on_road() {
             continue;
         }

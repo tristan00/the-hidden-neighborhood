@@ -1,14 +1,14 @@
 use bevy::prelude::*;
 use std::collections::HashMap;
-use sim::map::{parking_depth, signed_area, vary, AreaKind, Cover, CrossingMarkings, MapData, PropKind, StreetClass, StreetSurface, Vec2 as MapVec2, WallKind, WayKind};
+use sim::map::{parking_depth, point_in_polygon, signed_area, vary, AreaKind, Cover, CrossingMarkings, MapData, PropKind, StreetClass, StreetSurface, Vec2 as MapVec2, WallKind, WayKind};
 
 use crate::engine::look;
 use crate::flora::{self, tree::TreeLook, Stand};
-use crate::geom::{to_bevy, Geo};
+use crate::geom::{lerp2 as lerp, to_bevy, unit, Geo};
 use crate::paint::{self, candy, grass, mix, shade, tone};
 use crate::surface::{self, Surface};
 use crate::vernacular;
-use crate::world_mesh::{foliage, inside_poly, unit, Chunks, CHUNK};
+use crate::world_mesh::{foliage, Chunks, CHUNK};
 
 const CELL: f32 = 2.0;
 const FINE: f32 = 0.0625;
@@ -51,15 +51,11 @@ struct Corner {
 }
 
 fn mid(a: MapVec2, b: MapVec2) -> MapVec2 {
-    MapVec2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5)
-}
-
-fn lerp(a: MapVec2, b: MapVec2, t: f32) -> MapVec2 {
-    MapVec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+    a.lerp(b, 0.5)
 }
 
 fn apart(a: MapVec2, b: MapVec2) -> f32 {
-    (a.x - b.x).hypot(a.y - b.y)
+    a.dist(b)
 }
 
 fn chains(segs: Vec<(MapVec2, MapVec2)>) -> Vec<Vec<MapVec2>> {
@@ -171,7 +167,7 @@ impl Sheet<'_> {
                 let w = &map.paths[of as usize];
                 let (s, c) = match w.surface {
                     Some(StreetSurface::Concrete) => self.streets.pavement,
-                    None if !w.unpaved && map.areas.iter().any(|a| matches!(a.kind, AreaKind::Park | AreaKind::Field | AreaKind::Wetland | AreaKind::Wood) && inside_poly(at, &a.polygon)) => (Surface::Asphalt, candy(104, 103, 101)),
+                    None if !w.unpaved && map.areas.iter().any(|a| matches!(a.kind, AreaKind::Park | AreaKind::Field | AreaKind::Wetland | AreaKind::Wood) && point_in_polygon(at, &a.polygon)) => (Surface::Asphalt, candy(104, 103, 101)),
                     None if !w.unpaved => self.streets.pavement,
                     _ => vernacular::road(w, map),
                 };
@@ -459,6 +455,12 @@ pub fn build(c: &mut Chunks, ground: &mut Geo, stands: &mut Vec<Stand>, map: &Ma
     crossings(c, map);
     for a in &map.areas { area_lines(c, a); }
     for (p, out) in map.props.iter().filter(|p| p.kind == PropKind::Drain).map(|p| (p.pos, map.facing_of(p.pos))) { grate(c, map, p, out); }
+    for p in map.props.iter().filter(|p| p.kind.fixture() == Some(area::FixtureKind::MiniRoundabout)) {
+        let g = &mut c.at(p.pos).flat;
+        g.colour(tone(&look::PAVEMENT, 1.0));
+        let ring: Vec<MapVec2> = (0..=16).map(|i| { let a = i as f32 * std::f32::consts::TAU / 16.0; MapVec2::new(p.pos.x + 1.3 * a.cos(), p.pos.y + 1.3 * a.sin()) }).collect();
+        g.polygon(&ring[..16], PAINT_Y);
+    }
     for w in &map.railways { track(c, w); }
     stop_lines(c, map);
     for k in &map.marks {
@@ -467,7 +469,7 @@ pub fn build(c: &mut Chunks, ground: &mut Geo, stands: &mut Vec<Stand>, map: &Ma
         g.strip(&[k.a, k.b], k.width, PAINT_Y);
     }
     c.finish(&marks, map, None);
-    for w in &map.walls { retaining(c, w, map); }
+    for (wi, w) in map.walls.iter().enumerate() { retaining(c, wi, w, map); }
     for b in &map.buildings { skirt(c, b, map); }
     let marks = c.mark();
     ground_cover(c, map);
@@ -478,15 +480,22 @@ pub fn bridges(c: &mut Chunks, map: &MapData) {
     for w in map.paths.iter().chain(&map.roads).chain(&map.alleys).chain(&map.railways).filter(|w| w.is_bridge()) { bridge_deck(c, w, map); }
 }
 
-fn retaining(c: &mut Chunks, line: &[MapVec2], map: &MapData) {
+fn retaining(c: &mut Chunks, wi: usize, line: &[MapVec2], map: &MapData) {
     let rows = sim::map::retaining(map, line);
     let n = rows.len();
-    let (surface, bond) = vernacular::wall(WallKind::Stone, map);
+    let style = map.wall_styles.iter().find(|s| s.wall == wi as u32);
+    let kind = match style.and_then(|s| s.material) {
+        Some(sim::map::FenceMaterial::Brick) => WallKind::Brick,
+        Some(sim::map::FenceMaterial::Wood) => WallKind::Wood,
+        _ => WallKind::Stone,
+    };
+    let (surface, bond) = vernacular::wall(kind, map);
+    let wall_col = style.and_then(|s| s.colour).map(|[r, g, b]| candy(r, g, b)).unwrap_or_else(|| tone(&look::CONCRETE, 0.92));
     for i in 0..n - 1 {
         let g = &mut c.at(rows[i].0).solid;
         let (a, b, z, h) = (&rows[i], &rows[i + 1], rows[i].2.min(rows[i + 1].2), [rows[i].3, rows[i + 1].3]);
         let out = Vec3::new(a.1.x - a.0.x, 0.0, a.0.y - a.1.y);
-        g.paint(tone(&look::CONCRETE, 0.92), surface, bond);
+        g.paint(wall_col, surface, bond);
         g.quad(to_bevy(a.0, z), to_bevy(b.0, z), to_bevy(b.0, h[1]), to_bevy(a.0, h[0]), -out);
         g.quad(to_bevy(a.1, z), to_bevy(b.1, z), to_bevy(b.1, h[1]), to_bevy(a.1, h[0]), out);
         for (end, r, y, sign) in [(0, a, h[0], -1.0), (n - 2, b, h[1], 1.0)] {
@@ -725,9 +734,23 @@ fn crossings(c: &mut Chunks, map: &MapData) {
     let white = if country == "CH" { candy(250, 206, 70) } else { tone(&look::PAVEMENT, 1.0) };
     let usual = match country { "US" | "CA" => CrossingMarkings::Lines, "GB" | "IE" => CrossingMarkings::Dots, _ => CrossingMarkings::Zebra };
     for x in &map.crossings {
+        let n = MapVec2::new(-x.along.y, x.along.x);
+        if x.island {
+            let g = &mut c.at(x.at).solid;
+            let yaw = x.along.y.atan2(x.along.x);
+            g.paint(tone(&look::CONCRETE, 1.0), Surface::Concrete, 0.0);
+            g.cuboid(to_bevy(x.at, 0.06), Vec3::new(1.3, 0.14, (x.width * 0.44).clamp(1.4, 2.8)), yaw);
+        }
+        if x.tactile {
+            let tactile_col = if country == "US" { candy(224, 190, 52) } else { candy(198, 174, 140) };
+            for side in [-1.0f32, 1.0] {
+                let m = MapVec2::new(x.at.x + n.x * side * (x.width * 0.5 + 0.35), x.at.y + n.y * side * (x.width * 0.5 + 0.35));
+                c.at(m).flat.colour(tactile_col);
+                stripe(c, m, x.along, 1.8, 0.55);
+            }
+        }
         let Some(marks) = x.marks else { continue };
         let marks = if marks == CrossingMarkings::Marked { usual } else { marks };
-        let n = MapVec2::new(-x.along.y, x.along.x);
         let mut paint = |s: f32, off: f32, len: f32, wid: f32| {
             let m = MapVec2::new(x.at.x + x.along.x * s + n.x * off, x.at.y + x.along.y * s + n.y * off);
             c.at(m).flat.colour(white);
@@ -780,7 +803,7 @@ fn ground_cover(c: &mut Chunks, map: &MapData) {
                 let h = vary(lo.x + k as f32 * 1.7, hi.y - k as f32, 307);
                 let p = MapVec2::new(lo.x + unit(h) * (hi.x - lo.x), lo.y + unit(h >> 11) * (hi.y - lo.y));
                 let lush = unit(vary((p.x / 7.0).floor(), (p.y / 7.0).floor(), 5));
-                if lush < 0.45 || !inside_poly(p, &a.polygon) || map.is_blocked(p) || !map.footing(p).cover.soft() {
+                if lush < 0.45 || !point_in_polygon(p, &a.polygon) || map.is_blocked(p) || !map.footing(p).cover.soft() {
                     continue;
                 }
                 let kind = if h >> 7 & 3 == 0 { Plant::Herb } else { Plant::Daisy };
@@ -818,7 +841,11 @@ fn ground_cover(c: &mut Chunks, map: &MapData) {
                     continue;
                 }
                 let leaf = &mut c.at(p).leaf;
-                if weed { clump(leaf, Plant::Herb, lying(p), 0.05 + 0.08 * unit(h >> 19), 0, h) } else { flora::plant::fallen(leaf, lying(p), TreeLook::Maple.litter(h >> 7), h) }
+                if weed {
+                    clump(leaf, Plant::Herb, lying(p), 0.05 + 0.08 * unit(h >> 19), 0, h);
+                } else if map.trees.iter().any(|t| { let q = map.props[t.prop as usize].pos; (q.x - p.x).hypot(q.y - p.y) < 18.0 }) {
+                    flora::plant::fallen(leaf, lying(p), TreeLook::Maple.litter(h >> 7), h);
+                }
             }
         }
     }
@@ -834,27 +861,29 @@ fn ground_cover(c: &mut Chunks, map: &MapData) {
                 let t = unit(h >> 3);
                 let o = 0.06 + 0.12 * unit(h >> 12);
                 let p = MapVec2::new(a.x + dx * t + dy / len * sign * o, a.y + dy * t - dx / len * sign * o);
-                if unit(vary((p.x / 2.5).floor(), (p.y / 2.5).floor(), 71)) < 0.45 || map.is_blocked(p) || map.yard_objects.iter().any(|y| matches!(y.kind, sim::map::YardKind::Porch | sim::map::YardKind::Deck) && inside_poly(p, &y.outline)) {
+                if unit(vary((p.x / 2.5).floor(), (p.y / 2.5).floor(), 71)) < 0.45 || map.is_blocked(p) || !map.footing(p).cover.soft() || map.yard_objects.iter().any(|y| matches!(y.kind, sim::map::YardKind::Porch | sim::map::YardKind::Deck) && point_in_polygon(p, &y.outline)) {
                     continue;
                 }
                 clump(&mut c.at(p).leaf, if h >> 6 & 3 == 0 { Plant::Fern } else { Plant::Herb }, to_bevy(p, 0.02), 0.08 + 0.16 * unit(h >> 17), 0, h);
             }
         }
     }
-    for (ai, a) in map.areas.iter().enumerate().filter(|(_, a)| matches!(a.kind, AreaKind::Field | AreaKind::Wood | AreaKind::Planting | AreaKind::Wetland) && a.polygon.len() > 2) {
+    for (ai, a) in map.areas.iter().enumerate().filter(|(_, a)| matches!(a.kind, AreaKind::Field | AreaKind::Wood | AreaKind::Shrubs | AreaKind::Planting | AreaKind::Wetland) && a.polygon.len() > 2) {
         let (lo, hi) = sim::map::bbox(&a.polygon);
-        let density = if a.kind == AreaKind::Wetland { 0.8 } else { 0.35 };
+        let density = match a.kind { AreaKind::Wetland => 0.8, AreaKind::Shrubs => 0.7, _ => 0.35 };
         let n = (((hi.x - lo.x) * (hi.y - lo.y) * density) as usize).min(4000);
         for k in 0..n {
             let h = vary(lo.x + k as f32 * 3.7, lo.y + ai as f32, 101 + k as u32);
             let p = MapVec2::new(lo.x + unit(h) * (hi.x - lo.x), lo.y + unit(h >> 11) * (hi.y - lo.y));
-            if !inside_poly(p, &a.polygon) || map.is_blocked(p) || !matches!(map.footing(p).cover, Cover::Field | Cover::Wood | Cover::Planting | Cover::Wetland) {
+            if !a.contains(p) || map.is_blocked(p) || !matches!(map.footing(p).cover, Cover::Field | Cover::Wood | Cover::Planting | Cover::Wetland) {
                 continue;
             }
             let kind = match (a.kind, h >> 7 & 7) {
                 (AreaKind::Wood, 0..=2) => Plant::Fern,
                 (AreaKind::Wood, 3..=5) => Plant::Ivy,
                 (AreaKind::Wood, _) => Plant::Herb,
+                (AreaKind::Shrubs, 0..=4) => Plant::Fern,
+                (AreaKind::Shrubs, _) => Plant::Lavender,
                 (AreaKind::Planting, 0..=3) => Plant::Lavender,
                 (AreaKind::Planting, _) => Plant::Herb,
                 (AreaKind::Wetland, 0..=5) => Plant::Reed,
@@ -863,7 +892,7 @@ fn ground_cover(c: &mut Chunks, map: &MapData) {
                 (_, 1) => Plant::Herb,
                 _ => Plant::Reed,
             };
-            let scale = if a.kind == AreaKind::Wetland { 0.55 + unit(h >> 5) * 0.5 } else { 0.25 + unit(h >> 5) * 0.35 };
+            let scale = match a.kind { AreaKind::Wetland => 0.55 + unit(h >> 5) * 0.5, AreaKind::Shrubs => 0.45 + unit(h >> 5) * 0.4, _ => 0.25 + unit(h >> 5) * 0.35 };
             clump(&mut c.at(p).leaf, kind, to_bevy(p, 0.0), scale * leaves, (h >> 9) as u8 % 5, h);
         }
     }

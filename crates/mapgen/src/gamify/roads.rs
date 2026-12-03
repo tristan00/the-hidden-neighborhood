@@ -1,10 +1,9 @@
 
 use std::collections::BTreeMap;
 
-use sim::map::{MapData, Vec2};
+use area::geom::{longest_edge_dir, nearest_on_segment};
 use sim::humans::RoutePoint;
-
-use super::homes::{dist, nearest_on_segment, norm};
+use sim::map::{MapData, Vec2};
 
 pub const STREET_V: f32 = 8.5;
 pub const CORNER_V: f32 = 3.5;
@@ -77,16 +76,16 @@ impl RoadGraph {
                     continue;
                 }
                 let q = nearest_on_segment(p, nodes[e.0 as usize], nodes[e.1 as usize]);
-                let d = dist(p, q);
+                let d = p.dist(q);
                 if d <= JOIN_M && d > 0.05 && best.is_none_or(|b| d < b.0) {
                     best = Some((d, ei, q));
                 }
             }
             if let Some((_, ei, q)) = best {
                 let (a, b, off, lane, alley) = edges[ei];
-                let m = if dist(q, nodes[a as usize]) < 0.3 {
+                let m = if q.dist(nodes[a as usize]) < 0.3 {
                     a
-                } else if dist(q, nodes[b as usize]) < 0.3 {
+                } else if q.dist(nodes[b as usize]) < 0.3 {
                     b
                 } else {
                     nodes.push(q);
@@ -103,7 +102,7 @@ impl RoadGraph {
         let mut adj: Vec<Vec<(u32, f32, f32, f32)>> = vec![Vec::new(); nodes.len()];
         let mut alley_edges = Vec::new();
         for &(a, b, off, lane, alley) in &edges {
-            let d = dist(nodes[a as usize], nodes[b as usize]);
+            let d = nodes[a as usize].dist(nodes[b as usize]);
             adj[a as usize].push((b, d, off, lane));
             adj[b as usize].push((a, d, off, lane));
             if alley {
@@ -140,7 +139,7 @@ impl RoadGraph {
                     continue;
                 }
                 let q = nearest_on_segment(p, self.nodes[a], self.nodes[b as usize]);
-                let d = dist(p, q);
+                let d = p.dist(q);
                 if best.is_none_or(|x| d < x.0) {
                     best = Some((d, q, a as u32, b));
                 }
@@ -173,7 +172,7 @@ impl RoadGraph {
         let mut prev = vec![u32::MAX; n];
         let mut heap = BinaryHeap::new();
         for s in [a, b] {
-            let c = (dist(from, self.nodes[s as usize]) * 100.0) as u64;
+            let c = (from.dist(self.nodes[s as usize]) * 100.0) as u64;
             if c < d[s as usize] {
                 d[s as usize] = c;
                 heap.push(Reverse((c, s)));
@@ -196,7 +195,7 @@ impl RoadGraph {
             .exits
             .iter()
             .copied()
-            .filter(|&e| d[e as usize] != u64::MAX && dist(self.nodes[e as usize], from) > 40.0)
+            .filter(|&e| d[e as usize] != u64::MAX && self.nodes[e as usize].dist(from) > 40.0)
             .min_by_key(|&e| (d[e as usize], e))
             .or_else(|| self.exits.iter().copied().filter(|&e| d[e as usize] != u64::MAX).min_by_key(|&e| (d[e as usize], e)))?;
         let mut ids = Vec::new();
@@ -224,20 +223,20 @@ impl RoadGraph {
     pub fn stroll(&self, from: Vec2, a: u32, b: u32, len: f32) -> (Vec<Vec2>, Vec<f32>) {
         let mut pts = vec![from];
         let mut offs = vec![self.offset(a, b)];
-        let (mut prev, mut at) = if dist(from, self.nodes[b as usize]) >= dist(from, self.nodes[a as usize]) { (a, b) } else { (b, a) };
-        let mut walked = dist(from, self.nodes[at as usize]);
+        let (mut prev, mut at) = if from.dist(self.nodes[b as usize]) >= from.dist(self.nodes[a as usize]) { (a, b) } else { (b, a) };
+        let mut walked = from.dist(self.nodes[at as usize]);
         pts.push(self.nodes[at as usize]);
         offs.push(self.offset(prev, at));
         let mut seen = vec![prev, at];
         while walked < len {
-            let dir = norm(Vec2::new(self.nodes[at as usize].x - self.nodes[prev as usize].x, self.nodes[at as usize].y - self.nodes[prev as usize].y));
+            let dir = (self.nodes[at as usize] - self.nodes[prev as usize]).norm();
             let next = self.adj[at as usize]
                 .iter()
                 .filter(|e| e.0 != prev && !seen.contains(&e.0))
                 .max_by(|x, y| {
-                    let dx = norm(Vec2::new(self.nodes[x.0 as usize].x - self.nodes[at as usize].x, self.nodes[x.0 as usize].y - self.nodes[at as usize].y));
-                    let dy = norm(Vec2::new(self.nodes[y.0 as usize].x - self.nodes[at as usize].x, self.nodes[y.0 as usize].y - self.nodes[at as usize].y));
-                    (dx.x * dir.x + dx.y * dir.y).total_cmp(&(dy.x * dir.x + dy.y * dir.y)).then(y.0.cmp(&x.0))
+                    let dx = (self.nodes[x.0 as usize] - self.nodes[at as usize]).norm();
+                    let dy = (self.nodes[y.0 as usize] - self.nodes[at as usize]).norm();
+                    dx.dot(dir).total_cmp(&dy.dot(dir)).then(y.0.cmp(&x.0))
                 })
                 .copied();
             let Some((n, w, off, _)) = next else { break };
@@ -273,9 +272,9 @@ fn corner_speeds(pts: &[Vec2]) -> Vec<f32> {
             if i == 0 || i + 1 >= n {
                 return STREET_V;
             }
-            let din = norm(Vec2::new(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
-            let dout = norm(Vec2::new(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y));
-            let turn = (din.x * dout.x + din.y * dout.y).clamp(-1.0, 1.0).acos().to_degrees();
+            let din = (pts[i] - pts[i - 1]).norm();
+            let dout = (pts[i + 1] - pts[i]).norm();
+            let turn = din.dot(dout).clamp(-1.0, 1.0).acos().to_degrees();
             if turn > 40.0 { CORNER_V } else { STREET_V }
         })
         .collect()
@@ -285,12 +284,11 @@ pub fn offset_line(pts: &[Vec2], off: impl Fn(usize) -> f32) -> Vec<Vec2> {
     let n = pts.len();
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
-        let din = if i > 0 { norm(Vec2::new(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)) } else { norm(Vec2::new(pts[1.min(n - 1)].x - pts[0].x, pts[1.min(n - 1)].y - pts[0].y)) };
-        let dout = if i + 1 < n { norm(Vec2::new(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y)) } else { din };
-        let d = norm(Vec2::new(din.x + dout.x, din.y + dout.y));
-        let cos = (d.x * din.x + d.y * din.y).max(0.5);
-        let k = off(i) / cos;
-        out.push(Vec2::new(pts[i].x - d.y * k, pts[i].y + d.x * k));
+        let din = if i > 0 { (pts[i] - pts[i - 1]).norm() } else { (pts[1.min(n - 1)] - pts[0]).norm() };
+        let dout = if i + 1 < n { (pts[i + 1] - pts[i]).norm() } else { din };
+        let d = (din + dout).norm();
+        let k = off(i) / d.dot(din).max(0.5);
+        out.push(pts[i] + d.perp() * k);
     }
     out
 }
@@ -299,9 +297,8 @@ pub fn sidewalk(pts: &[Vec2], offs: &[f32], toward: Vec2, start: Vec2) -> Vec<Ve
     if pts.len() < 2 {
         return vec![start];
     }
-    let d = norm(Vec2::new(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
-    let left = (toward.x - pts[0].x) * -d.y + (toward.y - pts[0].y) * d.x >= 0.0;
-    let s = if left { 1.0 } else { -1.0 };
+    let d = (pts[1] - pts[0]).norm();
+    let s = if (toward - pts[0]).dot(d.perp()) >= 0.0 { 1.0 } else { -1.0 };
     let mut out = vec![start];
     out.extend(offset_line(pts, |i| s * offs.get(i).copied().unwrap_or(2.0)).into_iter().skip(1));
     out
@@ -316,28 +313,21 @@ pub fn reversed(graph: &RoadGraph, centre: &Centre) -> Vec<RoutePoint> {
 }
 
 pub fn drive_line(outline: &[Vec2], inner: Vec2) -> (Vec2, Vec2) {
-    let n = outline.len();
-    let ax = (0..n)
-        .map(|i| (outline[i], outline[(i + 1) % n]))
-        .max_by(|a, b| dist(a.0, a.1).total_cmp(&dist(b.0, b.1)))
-        .map_or(Vec2::new(1.0, 0.0), |(a, b)| norm(Vec2::new(b.x - a.x, b.y - a.y)));
-    let side = Vec2::new(-ax.y, ax.x);
+    let ax = longest_edge_dir(outline);
+    let side = ax.perp();
     let o = outline[0];
     let (mut s0, mut s1, mut t0, mut t1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
-    for p in outline {
-        let (s, t) = ((p.x - o.x) * ax.x + (p.y - o.y) * ax.y, (p.x - o.x) * side.x + (p.y - o.y) * side.y);
+    for &p in outline {
+        let d = p - o;
+        let (s, t) = (d.dot(ax), d.dot(side));
         s0 = s0.min(s);
         s1 = s1.max(s);
         t0 = t0.min(t);
         t1 = t1.max(t);
     }
     let tm = (t0 + t1) * 0.5;
-    let at = |s: f32| Vec2::new(o.x + ax.x * s + side.x * tm, o.y + ax.y * s + side.y * tm);
+    let at = |s: f32| o + ax * s + side * tm;
     let inset = ((s1 - s0) * 0.5).min(1.2);
     let (e0, e1) = (at(s0 + inset), at(s1 - inset));
-    if dist(e0, inner) <= dist(e1, inner) {
-        (e0, e1)
-    } else {
-        (e1, e0)
-    }
+    if e0.dist(inner) <= e1.dist(inner) { (e0, e1) } else { (e1, e0) }
 }

@@ -1,33 +1,14 @@
 use std::collections::BTreeMap;
 
-use crate::core::EventKind;
 use crate::crew::CrewState;
 use crate::ops::OpEvent;
 use crate::profile::Profile;
 use crate::sabotage::SabotageEvent;
-use crate::world::Shared;
+use crate::tuning::tuning;
+use crate::{emit, hash_fields, EventKind, Shared};
 use sim::core::hash::{Hasher, StateHash};
 use sim::humans::{Alert, HumansState, NOTICE};
 use sim::map::Vec2;
-
-pub const CELL_M: f32 = 40.0;
-pub const DAILY_KEEP: f32 = 0.8;
-pub const NOTORIETY_KEEP: f32 = 0.9;
-const ALERT_RISE: f32 = 0.02;
-const INCIDENT_RISE: f32 = 0.1;
-const SEEN_NOTORIETY: f32 = 0.02;
-const CAUGHT_NOTORIETY: f32 = 0.2;
-const NOTORIETY_WEIGHT: f32 = 0.5;
-pub const CAMERA_AT: f32 = 0.5;
-pub const CAMERA_M: f32 = 8.0;
-pub const SEARCH_AT: f32 = 0.6;
-pub const CONTROL_AT: f32 = 0.8;
-const SEARCH_VIGILANCE: f32 = 0.3;
-const RECORD_EVERY: u64 = 200;
-const RECORD_NOTORIETY: f32 = 0.02;
-const CONTROL_EVERY: u64 = 600;
-const CONTROL_CHANCE: u32 = 10;
-const CONTROL_HURT: f32 = 0.3;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AttentionEvent {
@@ -51,18 +32,7 @@ pub struct AwarenessState {
 
 impl StateHash for AwarenessState {
     fn hash_into(&self, h: &mut Hasher) {
-        h.write_u64(self.cells.len() as u64);
-        for ((x, y), v) in &self.cells {
-            h.write_u32(*x as u32);
-            h.write_u32(*y as u32);
-            h.write_f32(*v);
-        }
-        h.write_u64(self.cameras.len() as u64);
-        h.write_u64(self.patrols.len() as u64);
-        h.write_u32(self.search_day);
-        h.write_f32(self.written);
-        h.write_u64(self.scanned as u64);
-        h.write_u32(self.day);
+        hash_fields!(h, self.cells, self.cameras, self.patrols, self.search_day, self.written, self.scanned, self.day);
     }
 }
 
@@ -83,10 +53,12 @@ impl AwarenessState {
 }
 
 fn cell(p: Vec2) -> (i32, i32) {
-    ((p.x / CELL_M).floor() as i32, (p.y / CELL_M).floor() as i32)
+    let m = tuning().awareness.cell_m;
+    ((p.x / m).floor() as i32, (p.y / m).floor() as i32)
 }
 
 pub fn step_awareness(state: &mut AwarenessState, shared: &mut Shared, humans: &mut HumansState, crew: &mut CrewState, me: &mut Profile, sheltered: bool) -> bool {
+    let t = &tuning().awareness;
     let player = shared.player;
     let pos = shared.bodies[&player].pos;
     state.raise(pos, (humans.vigilance - state.written).max(0.0));
@@ -94,19 +66,18 @@ pub fn step_awareness(state: &mut AwarenessState, shared: &mut Shared, humans: &
     for e in &shared.journal[state.scanned.min(shared.journal.len())..] {
         let (at, by) = match &e.kind {
             EventKind::AlertChanged { who, to } if *to != Alert::Unaware => {
-                let saw_me = humans.humans.iter().any(|h| h.id == *who && h.mind.awareness_of(player) >= NOTICE);
-                if saw_me && matches!(to, Alert::Searching | Alert::Chasing) {
-                    me.notoriety = (me.notoriety + SEEN_NOTORIETY).min(1.0);
+                if humans.humans.iter().any(|h| h.id == *who && h.mind.awareness_of(player) >= NOTICE) && matches!(to, Alert::Searching | Alert::Chasing) {
+                    me.notoriety = (me.notoriety + t.seen_notoriety).min(1.0);
                 }
-                (shared.bodies.get(who).map(|b| b.pos), ALERT_RISE)
+                (shared.bodies.get(who).map(|b| b.pos), t.alert_rise)
             }
             EventKind::Captured { .. } => {
-                me.notoriety = (me.notoriety + CAUGHT_NOTORIETY).min(1.0);
+                me.notoriety = (me.notoriety + t.caught_notoriety).min(1.0);
                 (None, 0.0)
             }
-            EventKind::DefenceAdded { household, .. } => (home(*household), INCIDENT_RISE),
-            EventKind::Op(OpEvent::Incident { household: Some(h), .. }) => (home(*h), INCIDENT_RISE),
-            EventKind::Sabotage(SabotageEvent::Done { household, .. }) => (home(*household), INCIDENT_RISE * 0.5),
+            EventKind::DefenceAdded { household, .. } => (home(*household), t.incident_rise),
+            EventKind::Op(OpEvent::Incident { household: Some(h), .. }) => (home(*h), t.incident_rise),
+            EventKind::Sabotage(SabotageEvent::Done { household, .. }) => (home(*household), t.incident_rise * 0.5),
             _ => (None, 0.0),
         };
         if let Some(at) = at {
@@ -116,62 +87,58 @@ pub fn step_awareness(state: &mut AwarenessState, shared: &mut Shared, humans: &
     state.scanned = shared.journal.len();
     if shared.clock.day != state.day {
         state.day = shared.clock.day;
-        state.cells.retain(|_, v| {
-            *v *= DAILY_KEEP;
-            *v >= 0.01
-        });
+        state.cells.retain(|_, v| { *v *= t.daily_keep; *v >= 0.01 });
         for p in crew.animals.iter_mut().map(|a| &mut a.profile).chain(std::iter::once(&mut *me)) {
-            p.notoriety *= NOTORIETY_KEEP;
+            p.notoriety *= t.notoriety_keep;
         }
         let mut news = Vec::new();
         for (i, h) in humans.households.iter().enumerate() {
-            if state.at(h.center) >= CAMERA_AT && !state.cameras.contains(&i) && humans.humans.iter().any(|p| p.household == i) {
+            if state.at(h.center) >= t.camera_at && !state.cameras.contains(&i) && humans.humans.iter().any(|p| p.household == i) {
                 state.cameras.push(i);
                 news.push(AttentionEvent::CameraInstalled { household: i });
             }
         }
-        if me.notoriety >= SEARCH_AT {
+        if me.notoriety >= t.search_at {
             state.search_day = state.day;
             news.push(AttentionEvent::SearchStarted);
         }
-        state.patrols = state.cells.iter().filter(|(_, v)| **v >= CONTROL_AT).map(|(c, _)| *c).collect();
+        state.patrols = state.cells.iter().filter(|(_, v)| **v >= t.control_at).map(|(c, _)| *c).collect();
         news.extend(state.patrols.iter().map(|c| AttentionEvent::AnimalControl { cell: *c }));
-        let tick = shared.tick;
-        shared.journal.extend(news.into_iter().map(|e| crate::Event { tick, kind: EventKind::Attention(e) }));
+        news.into_iter().for_each(|e| emit(shared, EventKind::Attention(e)));
     }
     let tick = shared.tick;
-    if tick.is_multiple_of(RECORD_EVERY) {
+    if tick.is_multiple_of(t.record_every) {
         for i in state.cameras.clone() {
             let Some(door) = humans.households.get(i).map(|h| h.door) else { continue };
-            let seen = |p: Vec2| (p.x - door.x).hypot(p.y - door.y) <= CAMERA_M;
+            let seen = |p: Vec2| p.dist(door) <= t.camera_m;
             if seen(pos) && !sheltered {
-                me.notoriety = (me.notoriety + RECORD_NOTORIETY).min(1.0);
-                state.raise(door, RECORD_NOTORIETY);
-                shared.journal.push(crate::Event { tick, kind: EventKind::Attention(AttentionEvent::Recorded { household: i }) });
+                me.notoriety = (me.notoriety + t.record_notoriety).min(1.0);
+                state.raise(door, t.record_notoriety);
+                emit(shared, EventKind::Attention(AttentionEvent::Recorded { household: i }));
             }
             let strays = crew.animals.iter().filter(|a| shared.bodies.get(&a.id).is_some_and(|b| seen(b.pos))).count();
-            state.raise(door, RECORD_NOTORIETY * 0.25 * strays as f32);
+            state.raise(door, t.record_notoriety * 0.25 * strays as f32);
         }
     }
     let mut caught = false;
-    if tick.is_multiple_of(CONTROL_EVERY) && (8..18).contains(&shared.clock.hour()) && !state.patrols.is_empty() {
+    if tick.is_multiple_of(t.control_every) && (8..18).contains(&shared.clock.hour()) && !state.patrols.is_empty() {
         let hour = shared.clock.hour();
         let out: Vec<sim::EntityId> = crew.animals.iter().filter(|a| a.is_awake(hour)).filter(|a| shared.bodies.get(&a.id).is_some_and(|b| state.patrols.contains(&cell(b.pos)))).map(|a| a.id).collect();
         for who in out {
-            if shared.rng.below(100) < CONTROL_CHANCE {
+            if shared.rng.below(100) < t.control_chance {
                 if let Some(a) = crew.animal_mut(who) {
-                    a.health = (a.health - CONTROL_HURT).max(0.1);
+                    a.health = (a.health - t.control_hurt).max(0.1);
                     a.activity = crate::crew::Activity::Fleeing;
                     a.target = Some(a.home);
                     a.profile.notoriety = (a.profile.notoriety + 0.1).min(1.0);
                 }
-                shared.journal.push(crate::Event { tick, kind: EventKind::Attention(AttentionEvent::ControlCaught { who }) });
+                emit(shared, EventKind::Attention(AttentionEvent::ControlCaught { who }));
             }
         }
-        caught = !sheltered && state.patrols.contains(&cell(pos)) && shared.rng.below(100) < CONTROL_CHANCE;
+        caught = !sheltered && state.patrols.contains(&cell(pos)) && shared.rng.below(100) < t.control_chance;
     }
-    let searched = if state.search_day == state.day { SEARCH_VIGILANCE } else { 0.0 };
-    humans.vigilance = (state.at(pos) + NOTORIETY_WEIGHT * me.notoriety + searched).min(1.0);
+    let searched = if state.search_day == state.day { t.search_vigilance } else { 0.0 };
+    humans.vigilance = (state.at(pos) + t.notoriety_weight * me.notoriety + searched).min(1.0);
     state.written = humans.vigilance;
     caught
 }

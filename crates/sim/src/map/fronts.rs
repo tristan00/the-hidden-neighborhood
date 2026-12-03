@@ -1,4 +1,4 @@
-use super::{bbox, country, dist_seg, dist_to_way, door_of, pitched_roof, point_in_polygon, roof_height, signed_area, solids::centroid, vary, Building, BuildingKind, MapData, Vec2, Store, StoreCategory, WallKind, YardKind, YardObject};
+use super::{bbox, centroid, country, dist_seg, dist_to_way, door_of, pitched_roof, point_in_polygon, roof_height, signed_area, vary, Building, BuildingKind, MapData, Store, StoreCategory, Vec2, WallKind, YardKind, YardObject};
 
 pub const PORCH_DEEP: f32 = 2.1;
 pub const PORCH_FLOOR: f32 = 0.45;
@@ -30,7 +30,7 @@ pub struct Front {
 
 impl Front {
     pub fn at(&self, d: f32, out: f32) -> Vec2 {
-        Vec2::new(self.a.x + self.u.x * d + self.out.x * out, self.a.y + self.u.y * d + self.out.y * out)
+        self.a + self.u * d + self.out * out
     }
 }
 
@@ -164,12 +164,10 @@ pub fn front_of(map: &MapData, bi: usize) -> Vec<Front> {
         if signed_area(poly) < 0.0 {
             std::mem::swap(&mut a, &mut q);
         }
-        let (dx, dy) = (q.x - a.x, q.y - a.y);
-        let len = (dx * dx + dy * dy).sqrt();
-        if len < 2.4 {
-            continue;
-        }
-        let u = Vec2::new(dx / len, dy / len);
+        let d = q - a;
+        let len = d.len();
+        if len < 2.4 { continue; }
+        let u = d / len;
         let mut f = Front { edge: i, a, u, out: Vec2::new(u.y, -u.x), door: None, garage: None, porch: None, bay: None, unit: None, dormers: Vec::new() };
         let here = entry.filter(|d| d.edge == i);
         if b.kind == BuildingKind::Garage && here.is_some() && len >= 2.6 && b.height >= 2.2 {
@@ -177,11 +175,11 @@ pub fn front_of(map: &MapData, bi: usize) -> Vec<Front> {
             f.garage = Some((len * 0.5 - w * 0.5, len * 0.5 + w * 0.5));
         }
         if home && b.height >= 2.5 {
-            let door = here.map(|d| (d.at.x - a.x) * u.x + (d.at.y - a.y) * u.y);
+            let door = here.map(|d| (d.at - a).dot(u));
             f.garage = garage_span(map, &f, len).filter(|&(g0, g1)| door.is_none_or(|d| g1 < d - 0.7 || g0 > d + 0.7));
         }
         if let Some(d) = here.filter(|_| !shed) {
-            let door = (d.at.x - a.x) * u.x + (d.at.y - a.y) * u.y;
+            let door = (d.at - a).dot(u);
             let clear = |d: f32, o: f32| {
                 let p = f.at(d, o);
                 !map.is_blocked(p) && !map.roads.iter().any(|w| dist_to_way(p, w) < w.width * 0.5 + 0.5)
@@ -264,16 +262,16 @@ pub fn shop_slots(map: &MapData, bi: usize) -> Vec<ShopSlot> {
     let s = if signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
     let wall = |e: usize| {
         let (a, c) = (poly[e], poly[(e + 1) % n]);
-        let len = (c.x - a.x).hypot(c.y - a.y).max(1e-3);
-        let u = Vec2::new((c.x - a.x) / len, (c.y - a.y) / len);
+        let len = (c - a).len().max(1e-3);
+        let u = (c - a) / len;
         (a, u, Vec2::new(u.y * s, -u.x * s), len)
     };
     let (a, u, _, len) = wall(door.edge);
-    let at = ((door.at.x - a.x) * u.x + (door.at.y - a.y) * u.y).clamp(0.0, len);
-    let small_y = (b.height - 0.6).min(3.3).max(2.4);
+    let at = (door.at - a).dot(u).clamp(0.0, len);
+    let small_y = (b.height - 0.55).clamp(2.15, 3.25).min((b.height - 0.45).max(1.85));
     let slot = |e: usize, t: f32, width: f32, anchor: bool| {
         let (a, along, out, _) = wall(e);
-        ShopSlot { store: None, edge: e, centre: Vec2::new(a.x + along.x * t, a.y + along.y * t), along, out, width, sign_y: if anchor { (b.height - 1.0).max(3.2) } else { small_y }, anchor }
+        ShopSlot { store: None, edge: e, centre: a + along * t, along, out, width, sign_y: if anchor { (b.height - 0.9).clamp(2.8, b.height - 0.7).max(2.6) } else { small_y }, anchor }
     };
     if stores.is_empty() {
         return vec![slot(door.edge, at, (len * 0.85).min(4.0), false)];

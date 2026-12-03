@@ -1,27 +1,23 @@
-
+use crate::features::{for_each_shelter_site, shelter_site};
+use crate::survival::Rules;
+use crate::tuning::tuning;
+use crate::{bad, hash_fields, Event, EventKind, Shared, SimError};
 use sim::core::hash::{Hasher, StateHash};
-use crate::core::{Event, EventKind, SimError};
 use sim::humans::defence::Place;
 use sim::humans::{HumansState, Presence};
-use sim::map::{AreaKind, BuildingKind, MapData, PropKind, Vec2, YardKind};
+use sim::map::{MapData, Vec2};
 use sim::species::Shelter;
-use crate::survival::Rules;
-use crate::world::Shared;
-
-pub const CLAIM_TICKS: u32 = 100;
-pub const REST_NIGHT_TICKS: u32 = 1200;
-pub const NOISE_RANGE: f32 = 10.0;
-pub const HOUSEHOLD_REACH: f32 = 25.0;
-pub const DISCOVER_AT: u32 = 30;
-pub const DROPPINGS_PER_NIGHT: u32 = 8;
-pub const DROPPINGS_HIDDEN: u32 = 3;
-pub const DECAY_PER_IDLE_DAY: u32 = 2;
-pub const CLEAR_DELAY_DAYS: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SiteKey {
     pub kind: SiteKind,
     pub index: u32,
+}
+
+impl StateHash for SiteKey {
+    fn hash_into(&self, h: &mut Hasher) {
+        hash_fields!(h, self.kind as u8, self.index);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -30,6 +26,7 @@ pub enum SiteKind {
     Prop,
     Area,
     Yard,
+    Way,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,27 +44,9 @@ pub enum Improvement {
 }
 
 impl Improvement {
-    pub const ALL: [Improvement; 4] =
-        [Improvement::Bedding, Improvement::HiddenEntrance, Improvement::SecondExit, Improvement::FoodStash];
-    pub fn label(self) -> &'static str {
-        match self {
-            Improvement::Bedding => "bedding",
-            Improvement::HiddenEntrance => "a hidden entrance",
-            Improvement::SecondExit => "a second exit",
-            Improvement::FoodStash => "a food stash",
-        }
-    }
-    fn bit(self) -> u8 {
-        1 << (self as u8)
-    }
-    fn nights_needed(self) -> u32 {
-        match self {
-            Improvement::Bedding => 1,
-            Improvement::HiddenEntrance => 2,
-            Improvement::SecondExit => 4,
-            Improvement::FoodStash => 6,
-        }
-    }
+    pub const ALL: [Improvement; 4] = [Improvement::Bedding, Improvement::HiddenEntrance, Improvement::SecondExit, Improvement::FoodStash];
+    fn bit(self) -> u8 { 1 << (self as u8) }
+    fn nights_needed(self) -> u32 { [1, 2, 4, 6][self as usize] }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,32 +64,11 @@ pub enum ClearMethod {
 }
 
 impl ClearMethod {
-    pub fn label(self) -> &'static str {
-        match self {
-            ClearMethod::Blocked => "blocked up",
-            ClearMethod::OneWayDoor => "fitted with a one-way door",
-            ClearMethod::PestControl => "cleared by pest control",
-        }
-    }
     pub fn for_shelter(s: Shelter) -> ClearMethod {
         match s {
-            Shelter::Burrow
-            | Shelter::Hedge
-            | Shelter::Compost
-            | Shelter::Drain
-            | Shelter::Culvert
-            | Shelter::UnderDeck
-            | Shelter::UnderShed => ClearMethod::Blocked,
-            Shelter::Attic
-            | Shelter::RoofVoid
-            | Shelter::Chimney
-            | Shelter::WallCavity
-            | Shelter::Garage
-            | Shelter::Vehicle
-            | Shelter::BuildingLedge
-            | Shelter::Rooftop
-            | Shelter::Bridge => ClearMethod::OneWayDoor,
+            Shelter::Burrow | Shelter::Hedge | Shelter::Compost | Shelter::Drain | Shelter::Culvert | Shelter::UnderDeck | Shelter::UnderShed => ClearMethod::Blocked,
             Shelter::HollowTree | Shelter::Drey | Shelter::Treetop => ClearMethod::PestControl,
+            _ => ClearMethod::OneWayDoor,
         }
     }
 }
@@ -135,19 +93,25 @@ pub struct Den {
 }
 
 impl Den {
-    pub fn has(&self, i: Improvement) -> bool {
-        self.improvements & i.bit() != 0
+    fn fresh(id: u32, site: SiteKey, shelter: Shelter, pos: Vec2, mouth: Vec2, household: Option<usize>, claimed_day: u32) -> Den {
+        Den { id, site, shelter, pos, mouth, household, state: DenState::Owned, claimed_day, nights: 0, improvements: 0, evidence: 0, rest_ticks: 0, discovered_day: 0, cleared: None, used_today: false }
     }
-    pub fn improvement_count(&self) -> u32 {
-        self.improvements.count_ones()
-    }
-    pub fn is_usable(&self) -> bool {
-        self.state != DenState::Cleared
-    }
+    pub fn has(&self, i: Improvement) -> bool { self.improvements & i.bit() != 0 }
+    pub fn is_usable(&self) -> bool { self.state != DenState::Cleared }
     pub fn rest_quality(&self) -> f32 {
         1.0 + if self.has(Improvement::Bedding) { 0.2 } else { 0.0 }
             + if self.has(Improvement::FoodStash) { 0.1 } else { 0.0 }
             + if self.has(Improvement::SecondExit) { 0.1 } else { 0.0 }
+    }
+}
+
+impl StateHash for Den {
+    fn hash_into(&self, h: &mut Hasher) {
+        hash_fields!(
+            h, self.id, self.site, self.shelter as u8, self.pos, self.mouth, self.household, self.state as u8,
+            self.claimed_day, self.nights, self.improvements, self.evidence, self.rest_ticks, self.discovered_day,
+            self.cleared.map(|c| c as u8), self.used_today
+        );
     }
 }
 
@@ -168,237 +132,95 @@ pub struct DensState {
     last_day: Option<u32>,
 }
 
-
-fn dist(a: Vec2, b: Vec2) -> f32 {
-    ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
-}
-
-fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f32 {
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
-    let len2 = dx * dx + dy * dy;
-    let t = if len2 <= f32::EPSILON { 0.0 } else { (((p.x - a.x) * dx + (p.y - a.y) * dy) / len2).clamp(0.0, 1.0) };
-    dist(p, Vec2::new(a.x + dx * t, a.y + dy * t))
-}
-
-fn edge_point(p: Vec2, poly: &[Vec2]) -> Vec2 {
-    let on = |i: usize| {
-        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
-        let (dx, dy) = (b.x - a.x, b.y - a.y);
-        let t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
-        Vec2::new(a.x + dx * t, a.y + dy * t)
-    };
-    (0..poly.len()).map(on).min_by(|a, b| dist(*a, p).total_cmp(&dist(*b, p))).unwrap_or(p)
-}
-
-fn edge_distance(p: Vec2, poly: &[Vec2]) -> f32 {
-    (0..poly.len()).map(|i| seg_dist(p, poly[i], poly[(i + 1) % poly.len()])).fold(f32::MAX, f32::min)
-}
-
-pub fn candidates_building(kind: BuildingKind) -> &'static [Shelter] {
-    match kind {
-        BuildingKind::Shed | BuildingKind::Greenhouse => &[Shelter::UnderShed],
-        BuildingKind::Garage => &[Shelter::Garage, Shelter::Vehicle],
-        BuildingKind::House | BuildingKind::Terrace => &[Shelter::UnderDeck, Shelter::Attic, Shelter::RoofVoid, Shelter::Chimney],
-        _ => &[],
-    }
-}
-pub fn candidates_prop(kind: PropKind) -> &'static [Shelter] {
-    match kind {
-        PropKind::Drain => &[Shelter::Drain, Shelter::Culvert],
-        PropKind::Tree => &[Shelter::HollowTree, Shelter::Drey, Shelter::Treetop],
-        PropKind::Compost => &[Shelter::Compost],
-        PropKind::Deck => &[Shelter::UnderDeck],
-        PropKind::Hedge => &[Shelter::Hedge],
-        _ => &[],
-    }
-}
-pub fn candidates_yard(kind: YardKind) -> &'static [Shelter] {
-    match kind {
-        YardKind::Deck | YardKind::Porch => &[Shelter::UnderDeck],
-        YardKind::Woodpile | YardKind::Greenhouse => &[Shelter::UnderShed, Shelter::Burrow],
-        YardKind::Shrub => &[Shelter::Hedge],
-        YardKind::Car => &[Shelter::Vehicle],
-        _ => &[],
-    }
-}
-pub fn candidates_area(kind: AreaKind) -> &'static [Shelter] {
-    match kind {
-        AreaKind::Yard => &[Shelter::Hedge, Shelter::Compost],
-        AreaKind::Park | AreaKind::Field | AreaKind::Wood | AreaKind::Wetland => &[Shelter::Burrow, Shelter::Hedge],
-        AreaKind::Planting => &[Shelter::Hedge],
-        _ => &[],
+impl StateHash for DensState {
+    fn hash_into(&self, h: &mut Hasher) {
+        hash_fields!(h, self.dens, self.next_id, self.prev_pos, self.claim_progress, self.last_day);
     }
 }
 
 pub fn site_at(map: &MapData, pos: Vec2, rules: &Rules) -> Option<Site> {
     let reach = rules.tuning.capture.den_reach_m;
-    let pick = |c: &[Shelter]| c.iter().copied().find(|s| rules.shelters.contains(s));
-    for (i, b) in map.buildings.iter().enumerate() {
-        if let Some(s) = pick(candidates_building(b.kind)) {
-            if edge_distance(pos, &b.footprint) <= reach {
-                return Some(Site { key: SiteKey { kind: SiteKind::Building, index: i as u32 }, shelter: s });
+    let mut found = None;
+    for_each_shelter_site(map, |key, cands, geom| {
+        if let Some(shelter) = cands.iter().copied().find(|s| rules.shelters.contains(s)) {
+            if geom.within(pos, reach) {
+                found = Some(Site { key, shelter });
+                return false;
             }
         }
-    }
-    for (i, p) in map.props.iter().enumerate() {
-        if let Some(s) = pick(candidates_prop(p.kind)) {
-            if dist(p.pos, pos) <= reach + 0.5 {
-                return Some(Site { key: SiteKey { kind: SiteKind::Prop, index: i as u32 }, shelter: s });
-            }
-        }
-    }
-    for (i, y) in map.yard_objects.iter().enumerate() {
-        if !y.outline.is_empty() {
-            if let Some(s) = pick(candidates_yard(y.kind)) {
-                if edge_distance(pos, &y.outline) <= reach {
-                    return Some(Site { key: SiteKey { kind: SiteKind::Yard, index: i as u32 }, shelter: s });
-                }
-            }
-        }
-    }
-    for (i, a) in map.areas.iter().enumerate() {
-        if let Some(s) = pick(candidates_area(a.kind)) {
-            if edge_distance(pos, &a.polygon) <= reach {
-                return Some(Site { key: SiteKey { kind: SiteKind::Area, index: i as u32 }, shelter: s });
-            }
-        }
-    }
-    None
+        true
+    });
+    found
 }
 
 pub fn usable_site_at(state: &DensState, map: &MapData, pos: Vec2, rules: &Rules) -> Option<Site> {
     let s = site_at(map, pos, rules)?;
-    match state.den_at_site(s.key) {
-        Some(d) if !d.is_usable() => None,
-        _ => Some(s),
-    }
+    state.den_at_site(s.key).is_none_or(Den::is_usable).then_some(s)
 }
-
 
 impl DensState {
     pub fn den_at_site(&self, key: SiteKey) -> Option<&Den> {
         self.dens.iter().find(|d| d.site == key)
-    }
-    pub fn den(&self, id: u32) -> Option<&Den> {
-        self.dens.iter().find(|d| d.id == id)
-    }
-    pub fn active(&self) -> impl Iterator<Item = &Den> {
-        self.dens.iter().filter(|d| d.is_usable())
     }
 
     pub fn rest_quality_at(&self, site: SiteKey) -> f32 {
         self.den_at_site(site).filter(|d| d.is_usable()).map_or(1.0, Den::rest_quality)
     }
 
+    pub fn nearest_shelter(&self, map: &MapData, pos: Vec2, rules: &Rules) -> Option<Vec2> {
+        let mut best: Option<(f32, Vec2)> = None;
+        for_each_shelter_site(map, |key, cands, geom| {
+            if cands.iter().any(|s| rules.shelters.contains(s)) && self.den_at_site(key).is_none_or(Den::is_usable) {
+                let q = geom.mouth(pos);
+                let d = pos.dist(q);
+                if best.is_none_or(|b| d < b.0) {
+                    best = Some((d, q));
+                }
+            }
+            true
+        });
+        best.map(|b| b.1)
+    }
+
     #[allow(clippy::too_many_arguments)]
-    pub fn claim(
-        &mut self,
-        journal: &mut Vec<Event>,
-        tick: u64,
-        day: u32,
-        map: &MapData,
-        humans: &HumansState,
-        rules: &Rules,
-        site: Site,
-        mouth: Vec2,
-    ) -> Result<u32, SimError> {
+    pub fn claim(&mut self, journal: &mut Vec<Event>, tick: u64, day: u32, map: &MapData, humans: &HumansState, rules: &Rules, site: Site, mouth: Vec2) -> Result<u32, SimError> {
         if !rules.shelters.contains(&site.shelter) {
-            return Err(SimError::InvalidCommand(format!(
-                "{} does not use {:?} shelters",
-                rules.species.name(),
-                site.shelter
-            )));
+            return bad(format!("{} does not use {:?} shelters", rules.species.name(), site.shelter));
         }
-        let idx = site.key.index as usize;
-        let missing = |what: &str| SimError::InvalidCommand(format!("no {what} {idx}"));
-        let (pos, mouth, cands): (Vec2, Vec2, &[Shelter]) = match site.key.kind {
-            SiteKind::Building => {
-                let b = map.buildings.get(idx).ok_or_else(|| missing("building"))?;
-                (centroid(&b.footprint), edge_point(mouth, &b.footprint), candidates_building(b.kind))
-            }
-            SiteKind::Prop => {
-                let p = map.props.get(idx).ok_or_else(|| missing("prop"))?;
-                (p.pos, p.pos, candidates_prop(p.kind))
-            }
-            SiteKind::Area => {
-                let a = map.areas.get(idx).ok_or_else(|| missing("area"))?;
-                (centroid(&a.polygon), edge_point(mouth, &a.polygon), candidates_area(a.kind))
-            }
-            SiteKind::Yard => {
-                let y = map.yard_objects.get(idx).ok_or_else(|| missing("yard object"))?;
-                (centroid(&y.outline), edge_point(mouth, &y.outline), candidates_yard(y.kind))
-            }
-        };
+        let Some((cands, geom)) = shelter_site(map, site.key) else { return bad(format!("no {:?} {}", site.key.kind, site.key.index)) };
         if !cands.contains(&site.shelter) {
-            return Err(SimError::InvalidCommand(format!("{:?} is not offered by that feature", site.shelter)));
+            return bad(format!("{:?} is not offered by that feature", site.shelter));
         }
         if self.den_at_site(site.key).is_some() {
-            return Err(SimError::InvalidCommand("that site already has a den or was cleared".into()));
+            return bad("that site already has a den or was cleared");
         }
+        let (pos, mouth) = (geom.center(), geom.mouth(mouth));
         let household = household_for(humans, site, pos);
         let id = self.next_id;
         self.next_id += 1;
-        self.dens.push(Den {
-            id,
-            site: site.key,
-            shelter: site.shelter,
-            pos,
-            mouth,
-            household,
-            state: DenState::Owned,
-            claimed_day: day,
-            nights: 0,
-            improvements: 0,
-            evidence: 0,
-            rest_ticks: 0,
-            discovered_day: 0,
-            cleared: None,
-            used_today: false,
-        });
+        self.dens.push(Den::fresh(id, site.key, site.shelter, pos, mouth, household, day));
         journal.push(Event { tick, kind: EventKind::Den(DenEvent::Claimed { den: id, shelter: site.shelter }) });
         Ok(id)
     }
 
     pub fn adopt_vacant(&mut self, journal: &mut Vec<Event>, tick: u64, day: u32, building: usize, pos: Vec2, mouth: Vec2) -> u32 {
         let key = SiteKey { kind: SiteKind::Building, index: building as u32 };
-        if let Some(d) = self.dens.iter_mut().find(|d| d.site == key) {
+        let (id, shelter) = if let Some(d) = self.dens.iter_mut().find(|d| d.site == key) {
             d.state = DenState::Owned;
             d.household = None;
             d.cleared = None;
             d.evidence = 0;
             d.claimed_day = day;
-            let id = d.id;
-            journal.push(Event { tick, kind: EventKind::Den(DenEvent::Claimed { den: id, shelter: d.shelter }) });
-            return id;
-        }
-        let id = self.next_id;
-        self.next_id += 1;
-        self.dens.push(Den {
-            id,
-            site: key,
-            shelter: Shelter::Attic,
-            pos,
-            mouth,
-            household: None,
-            state: DenState::Owned,
-            claimed_day: day,
-            nights: 0,
-            improvements: 0,
-            evidence: 0,
-            rest_ticks: 0,
-            discovered_day: 0,
-            cleared: None,
-            used_today: false,
-        });
-        journal.push(Event { tick, kind: EventKind::Den(DenEvent::Claimed { den: id, shelter: Shelter::Attic }) });
+            (d.id, d.shelter)
+        } else {
+            let id = self.next_id;
+            self.next_id += 1;
+            self.dens.push(Den::fresh(id, key, Shelter::Attic, pos, mouth, None, day));
+            (id, Shelter::Attic)
+        };
+        journal.push(Event { tick, kind: EventKind::Den(DenEvent::Claimed { den: id, shelter }) });
         id
     }
-
-}
-
-fn centroid(poly: &[Vec2]) -> Vec2 {
-    let n = poly.len().max(1) as f32;
-    Vec2::new(poly.iter().map(|p| p.x).sum::<f32>() / n, poly.iter().map(|p| p.y).sum::<f32>() / n)
 }
 
 fn household_for(humans: &HumansState, site: Site, pos: Vec2) -> Option<usize> {
@@ -407,82 +229,19 @@ fn household_for(humans: &HumansState, site: Site, pos: Vec2) -> Option<usize> {
             return Some(i);
         }
     }
-    humans
-        .households
-        .iter()
-        .enumerate()
-        .map(|(i, h)| (i, dist(h.center, pos)))
-        .filter(|(_, d)| *d <= HOUSEHOLD_REACH)
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(i, _)| i)
+    let reach = tuning().dens.household_reach_m;
+    humans.households.iter().enumerate().map(|(i, h)| (i, h.center.dist(pos))).filter(|(_, d)| *d <= reach).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
 }
 
-impl StateHash for DensState {
-    fn hash_into(&self, h: &mut Hasher) {
-        h.write_u64(self.dens.len() as u64);
-        for d in &self.dens {
-            h.write_u32(d.id);
-            h.write_u8(d.site.kind as u8);
-            h.write_u32(d.site.index);
-            h.write_u8(d.shelter as u8);
-            h.write_f32(d.pos.x);
-            h.write_f32(d.pos.y);
-            h.write_f32(d.mouth.x);
-            h.write_f32(d.mouth.y);
-            h.write_u64(d.household.map_or(u64::MAX, |x| x as u64));
-            h.write_u8(d.state as u8);
-            h.write_u32(d.claimed_day);
-            h.write_u32(d.nights);
-            h.write_u8(d.improvements);
-            h.write_u32(d.evidence);
-            h.write_u32(d.rest_ticks);
-            h.write_u32(d.discovered_day);
-            h.write_u8(d.cleared.map_or(255, |c| c as u8));
-            h.write_u8(d.used_today as u8);
-        }
-        h.write_u32(self.next_id);
-        match self.prev_pos {
-            Some(p) => {
-                h.write_u8(1);
-                h.write_f32(p.x);
-                h.write_f32(p.y);
-            }
-            None => h.write_u8(0),
-        }
-        match self.claim_progress {
-            Some((k, n)) => {
-                h.write_u8(1);
-                h.write_u8(k.kind as u8);
-                h.write_u32(k.index);
-                h.write_u32(n);
-            }
-            None => h.write_u8(0),
-        }
-        h.write_u64(self.last_day.map_or(u64::MAX, |d| d as u64));
-    }
-}
-
-
-pub fn step_dens(
-    state: &mut DensState,
-    shared: &mut Shared,
-    map: &MapData,
-    rules: &Rules,
-    humans: &mut HumansState,
-) {
+pub fn step_dens(state: &mut DensState, shared: &mut Shared, map: &MapData, rules: &Rules, humans: &mut HumansState) {
+    let t = &tuning().dens;
     let tick = shared.tick;
     let player_pos = shared.bodies[&shared.player].pos;
     let still = state.prev_pos == Some(player_pos);
     state.prev_pos = Some(player_pos);
-    let slept = shared
-        .journal
-        .iter()
-        .rev()
-        .take_while(|e| e.tick == tick)
-        .any(|e| matches!(e.kind, EventKind::DaySkipped { .. }));
-    let site = site_at(map, player_pos, rules);
+    let slept = shared.journal.iter().rev().take_while(|e| e.tick == tick).any(|e| matches!(e.kind, EventKind::DaySkipped { .. }));
 
-    match site {
+    match site_at(map, player_pos, rules) {
         Some(s) => match state.dens.iter().position(|d| d.site == s.key) {
             None => {
                 let progress = match state.claim_progress {
@@ -491,12 +250,10 @@ pub fn step_dens(
                     _ => 0,
                 };
                 state.claim_progress = (progress > 0).then_some((s.key, progress));
-                if slept || progress >= CLAIM_TICKS {
+                if slept || progress >= t.claim_ticks {
                     state.claim_progress = None;
                     let day = shared.clock.day;
-                    state
-                        .claim(shared.journal, tick, day, map, humans, rules, s, player_pos)
-                        .expect("a candidate site can be claimed");
+                    state.claim(shared.journal, tick, day, map, humans, rules, s, player_pos).expect("a candidate site can be claimed");
                     if slept {
                         state.dens.last_mut().expect("just claimed").used_today = true;
                     }
@@ -507,19 +264,11 @@ pub fn step_dens(
                 let d = &mut state.dens[i];
                 if d.is_usable() && (still || slept) {
                     d.rest_ticks += 1;
-                    if slept {
-                        d.used_today = true;
-                    }
+                    d.used_today |= slept;
                     if tick.is_multiple_of(20) && d.state == DenState::Owned {
                         if let Some(h) = d.household {
-                            let heard = humans.humans.iter().any(|p| {
-                                p.household == h
-                                    && p.presence == Presence::Outside
-                                    && shared.bodies.get(&p.id).is_some_and(|b| dist(b.pos, d.pos) <= NOISE_RANGE)
-                            });
-                            if heard {
-                                d.evidence += 1;
-                            }
+                            let heard = humans.humans.iter().any(|p| p.household == h && p.presence == Presence::Outside && shared.bodies.get(&p.id).is_some_and(|b| b.pos.dist(d.pos) <= t.noise_range_m));
+                            d.evidence += heard as u32;
                         }
                     }
                 }
@@ -539,62 +288,44 @@ pub fn step_dens(
 }
 
 fn nightly(state: &mut DensState, shared: &mut Shared, humans: &mut HumansState, day: u32) {
-    let tick = shared.tick;
-    let species = shared.species;
-    for i in 0..state.dens.len() {
-        let d = &mut state.dens[i];
+    let t = &tuning().dens;
+    let (tick, species) = (shared.tick, shared.species);
+    for d in &mut state.dens {
         if !d.is_usable() {
             continue;
         }
-        let used = d.used_today || d.rest_ticks >= REST_NIGHT_TICKS;
-        d.used_today = false;
-        d.rest_ticks = 0;
+        let used = d.used_today || d.rest_ticks >= t.rest_night_ticks;
+        (d.used_today, d.rest_ticks) = (false, 0);
         if d.state == DenState::Owned {
             if used {
                 d.nights += 1;
-                let hidden = d.has(Improvement::HiddenEntrance);
-                let droppings = if hidden { DROPPINGS_HIDDEN } else { DROPPINGS_PER_NIGHT };
-                d.evidence += droppings;
+                d.evidence += if d.has(Improvement::HiddenEntrance) { t.droppings_hidden } else { t.droppings_per_night };
                 for imp in Improvement::ALL {
                     if !d.has(imp) && d.nights >= imp.nights_needed() {
                         d.improvements |= imp.bit();
-                        shared.journal.push(Event {
-                            tick,
-                            kind: EventKind::Den(DenEvent::Improved { den: d.id, improvement: imp }),
-                        });
+                        shared.journal.push(Event { tick, kind: EventKind::Den(DenEvent::Improved { den: d.id, improvement: imp }) });
                     }
                 }
             } else {
-                d.evidence = d.evidence.saturating_sub(DECAY_PER_IDLE_DAY);
+                d.evidence = d.evidence.saturating_sub(t.decay_per_idle_day);
             }
         }
-        let id = d.id;
         match d.state {
-            DenState::Owned if d.evidence >= DISCOVER_AT => {
+            DenState::Owned if d.evidence >= t.discover_at => {
                 if let Some(h) = d.household {
                     d.state = DenState::Discovered;
                     d.discovered_day = day;
-                    shared.journal.push(Event {
-                        tick,
-                        kind: EventKind::Den(DenEvent::Discovered { den: id, household: h }),
-                    });
-                    humans
-                        .report_incident(&mut shared.sim.journal, tick, h, Place::Den, species)
-                        .expect("den household exists");
+                    shared.journal.push(Event { tick, kind: EventKind::Den(DenEvent::Discovered { den: d.id, household: h }) });
+                    humans.report_incident(&mut shared.sim.journal, tick, h, Place::Den, species).expect("den household exists");
                 }
             }
-            DenState::Discovered => {
-                let delay = CLEAR_DELAY_DAYS + d.has(Improvement::SecondExit) as u32;
-                if day >= d.discovered_day + delay {
-                    d.state = DenState::Cleared;
-                    let method = ClearMethod::for_shelter(d.shelter);
-                    d.cleared = Some(method);
-                    let h = d.household.expect("only dens with a household are discovered");
-                    humans
-                        .report_incident(&mut shared.sim.journal, tick, h, Place::Den, species)
-                        .expect("den household exists");
-                    shared.journal.push(Event { tick, kind: EventKind::Den(DenEvent::Cleared { den: id, method }) });
-                }
+            DenState::Discovered if day >= d.discovered_day + t.clear_delay_days + d.has(Improvement::SecondExit) as u32 => {
+                d.state = DenState::Cleared;
+                let method = ClearMethod::for_shelter(d.shelter);
+                d.cleared = Some(method);
+                let h = d.household.expect("only dens with a household are discovered");
+                humans.report_incident(&mut shared.sim.journal, tick, h, Place::Den, species).expect("den household exists");
+                shared.journal.push(Event { tick, kind: EventKind::Den(DenEvent::Cleared { den: d.id, method }) });
             }
             _ => {}
         }

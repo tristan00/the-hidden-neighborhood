@@ -1,14 +1,9 @@
-use std::collections::BTreeMap;
-use std::path::Path;
-
 use area::Category;
-
-use crate::json::Json;
+use serde_json::Value;
+use std::collections::BTreeMap;
 
 const NSI_URL: &str = "https://cdn.jsdelivr.net/npm/name-suggestion-index@latest/dist/json/nsi.min.json";
-const INDEX_FILE: &str = "nsi_brands1.tsv";
 const PREFIX_MIN_CHARS: usize = 6;
-const WIKIDATA_FILE: &str = "brands/wikidata_chains2";
 const CHAIN_CLASSES: &str = "wd:Q507619 wd:Q18534542";
 
 #[derive(Clone, Debug)]
@@ -95,73 +90,40 @@ fn located(e: &Entry, country: &str, regions: &[&str]) -> bool {
     !e.exclude.iter().any(|x| x.trim_end_matches(".geojson").eq_ignore_ascii_case(&c)) && e.include.iter().any(|x| hit(x))
 }
 
-fn codes(set: Option<&Json>) -> Vec<String> {
-    set.and_then(Json::as_arr).into_iter().flatten().filter_map(Json::as_str).map(str::to_string).collect()
+fn codes(set: Option<&Value>) -> Vec<String> {
+    set.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
 }
 
-fn build_index(cache_dir: &Path) -> Result<String, String> {
-    let raw = crate::net::cached(&cache_dir.join("nsi.min.json"), || crate::net::get_retry(NSI_URL, 300, 3))?;
-    let j = crate::json::parse(&String::from_utf8_lossy(&raw)).map_err(|e| format!("NSI: {e}"))?;
-    let Some(Json::Obj(groups)) = j.get("nsi") else { return Err("NSI: no 'nsi' object".into()) };
-    let mut out = String::new();
+fn load(http: &crate::net::HttpClient) -> Result<BTreeMap<String, Vec<Entry>>, String> {
+    let raw = http.get_retry(NSI_URL, 300, 3)?;
+    let j: Value = serde_json::from_slice(&raw).map_err(|e| format!("NSI: {e}"))?;
+    let Some(groups) = j.get("nsi").and_then(Value::as_object) else { return Err("NSI: no 'nsi' object".into()) };
+    let mut idx: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
     for (key, group) in groups {
         let mut parts = key.split('/');
         let (Some("brands"), Some(k), Some(v)) = (parts.next(), parts.next(), parts.next()) else { continue };
-        for it in group.get("items").and_then(Json::as_arr).into_iter().flatten() {
+        let category = Category::from_tag(k, v);
+        for it in group.get("items").and_then(Value::as_array).into_iter().flatten() {
             let Some(tags) = it.get("tags") else { continue };
-            let Some(qid) = tags.get("brand:wikidata").and_then(Json::as_str) else { continue };
-            let brand = tags.get("brand").or(tags.get("name")).and_then(Json::as_str).unwrap_or("");
-            if brand.is_empty() {
-                continue;
-            }
+            let Some(qid) = tags.get("brand:wikidata").and_then(Value::as_str) else { continue };
+            let brand = tags.get("brand").or(tags.get("name")).and_then(Value::as_str).unwrap_or("");
+            if brand.is_empty() { continue; }
             let ls = it.get("locationSet");
-            let include = codes(ls.and_then(|l| l.get("include"))).join(",");
-            let exclude = codes(ls.and_then(|l| l.get("exclude"))).join(",");
+            let include = codes(ls.and_then(|l| l.get("include")));
+            let exclude = codes(ls.and_then(|l| l.get("exclude")));
             let mut names: Vec<String> = vec![brand.to_string()];
-            for n in [tags.get("name"), it.get("displayName")].into_iter().flatten().filter_map(Json::as_str) {
+            for n in [tags.get("name"), it.get("displayName")].into_iter().flatten().filter_map(Value::as_str) {
                 names.push(n.to_string());
             }
-            names.extend(it.get("matchNames").and_then(Json::as_arr).into_iter().flatten().filter_map(Json::as_str).map(str::to_string));
+            names.extend(it.get("matchNames").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string));
             let mut seen: Vec<String> = Vec::new();
             for n in names {
                 let key = norm(&n);
-                if key.chars().count() < 3 || seen.contains(&key) {
-                    continue;
-                }
-                out.push_str(&format!("{key}\t{}\t{qid}\t{k}={v}\t{include}\t{exclude}\n", brand.replace(['\t', '\n'], " ")));
+                if key.chars().count() < 3 || seen.contains(&key) { continue; }
+                idx.entry(key.clone()).or_default().push(Entry { brand: brand.to_string(), qid: qid.to_string(), category, include: include.clone(), exclude: exclude.clone() });
                 seen.push(key);
             }
         }
-    }
-    Ok(out)
-}
-
-fn load(cache_dir: &Path) -> Result<BTreeMap<String, Vec<Entry>>, String> {
-    let path = cache_dir.join(INDEX_FILE);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(_) => {
-            let t = build_index(cache_dir)?;
-            let _ = std::fs::create_dir_all(cache_dir);
-            std::fs::write(&path, &t).map_err(|e| format!("{}: {e}", path.display()))?;
-            t
-        }
-    };
-    let mut idx: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
-    for line in text.lines() {
-        let f: Vec<&str> = line.split('\t').collect();
-        if f.len() < 6 {
-            continue;
-        }
-        let (k, v) = f[3].split_once('=').unwrap_or(("", ""));
-        let split = |s: &str| s.split(',').filter(|x| !x.is_empty()).map(str::to_string).collect::<Vec<_>>();
-        idx.entry(f[0].to_string()).or_default().push(Entry {
-            brand: f[1].to_string(),
-            qid: f[2].to_string(),
-            category: Category::from_tag(k, v),
-            include: split(f[4]),
-            exclude: split(f[5]),
-        });
     }
     Ok(idx)
 }
@@ -201,12 +163,12 @@ fn candidates(name: &str) -> Vec<(String, bool)> {
     out
 }
 
-pub fn add_brands(a: &mut area::Area, cache_dir: &Path) -> Result<usize, String> {
+pub fn add_brands(http: &crate::net::HttpClient, a: &mut area::Area) -> Result<usize, String> {
     let open = |b: &area::Business| b.brand_wikidata.is_empty() && !(b.brand.trim().is_empty() && b.name.trim().is_empty());
     if !a.businesses.iter().any(open) {
         return Ok(0);
     }
-    let idx = load(cache_dir)?;
+    let idx = load(http)?;
     let country = a.place.country.clone().unwrap_or_default();
     let regions = regions_of(&country);
     let mut n = 0;
@@ -224,7 +186,7 @@ pub fn add_brands(a: &mut area::Area, cache_dir: &Path) -> Result<usize, String>
             n += 1;
         }
     }
-    n += wikidata_names(a, cache_dir).unwrap_or(0);
+    n += wikidata_names(http, a).unwrap_or(0);
     Ok(n)
 }
 
@@ -232,16 +194,8 @@ fn sparql_string(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-fn wikidata_names(a: &mut area::Area, cache_dir: &Path) -> Result<usize, String> {
+fn wikidata_names(http: &crate::net::HttpClient, a: &mut area::Area) -> Result<usize, String> {
     let cc = a.place.country.clone().unwrap_or_default().to_uppercase();
-    let path = cache_dir.join(format!("{WIKIDATA_FILE}_{cc}.tsv"));
-    let mut known: BTreeMap<String, (String, String)> = BTreeMap::new();
-    for line in std::fs::read_to_string(&path).unwrap_or_default().lines() {
-        let f: Vec<&str> = line.split('\t').collect();
-        if f.len() == 3 {
-            known.insert(f[0].to_string(), (f[1].to_string(), f[2].to_string()));
-        }
-    }
     let name_of = |b: &area::Business| b.name.trim().to_string();
     let wanted: Vec<String> = {
         let mut v: Vec<String> = a
@@ -249,49 +203,37 @@ fn wikidata_names(a: &mut area::Area, cache_dir: &Path) -> Result<usize, String>
             .iter()
             .filter(|b| b.brand_wikidata.is_empty() && norm(&b.name).chars().count() >= PREFIX_MIN_CHARS)
             .map(name_of)
-            .filter(|n| !known.contains_key(n) && !n.contains(['\t', '\n']))
+            .filter(|n| !n.contains(['\t', '\n']))
             .collect();
         v.sort();
         v.dedup();
         v
     };
-    if !wanted.is_empty() {
-        let mut found: BTreeMap<String, (String, String)> = BTreeMap::new();
-        for chunk in wanted.chunks(40) {
-            let values: Vec<String> = chunk.iter().map(|n| format!("\"{}\"@en", sparql_string(n))).collect();
-            let q = format!(
-                "SELECT ?l ?b ?bLabel ?cc WHERE {{ VALUES ?l {{ {} }} ?b rdfs:label|skos:altLabel ?l . ?b wdt:P31/wdt:P279* ?cls . VALUES ?cls {{ {CHAIN_CLASSES} }} OPTIONAL {{ ?b wdt:P17/wdt:P297 ?cc }} SERVICE wikibase:label {{ bd:serviceParam wikibase:language \"en\". }} }}",
-                values.join(" ")
-            );
-            let text = crate::brand_colour::sparql(&q)?;
-            let j = crate::json::parse(&text).map_err(|e| format!("Wikidata answer: {e}"))?;
-            for r in j.get("results").and_then(|r| r.get("bindings")).and_then(Json::as_arr).into_iter().flatten() {
-                let val = |k: &str| r.get(k).and_then(|v| v.get("value")).and_then(Json::as_str).unwrap_or("").to_string();
-                let qid = val("b").rsplit('/').next().unwrap_or("").to_string();
-                let their = val("cc");
-                if !their.is_empty() && !their.eq_ignore_ascii_case(&cc) {
-                    continue;
-                }
-                if qid.starts_with('Q') {
-                    let e = found.entry(val("l")).or_insert((qid.clone(), val("bLabel")));
-                    if qid[1..].parse::<u64>().unwrap_or(u64::MAX) < e.0[1..].parse::<u64>().unwrap_or(u64::MAX) {
-                        *e = (qid, val("bLabel"));
-                    }
+    let mut found: BTreeMap<String, (String, String)> = BTreeMap::new();
+    for chunk in wanted.chunks(40) {
+        let values: Vec<String> = chunk.iter().map(|n| format!("\"{}\"@en", sparql_string(n))).collect();
+        let q = format!(
+            "SELECT ?l ?b ?bLabel ?cc WHERE {{ VALUES ?l {{ {} }} ?b rdfs:label|skos:altLabel ?l . ?b wdt:P31/wdt:P279* ?cls . VALUES ?cls {{ {CHAIN_CLASSES} }} OPTIONAL {{ ?b wdt:P17/wdt:P297 ?cc }} SERVICE wikibase:label {{ bd:serviceParam wikibase:language \"en\". }} }}",
+            values.join(" ")
+        );
+        let text = crate::brand_colour::sparql(http, &q)?;
+        let j: Value = serde_json::from_str(&text).map_err(|e| format!("Wikidata answer: {e}"))?;
+        for r in j.get("results").and_then(|r| r.get("bindings")).and_then(Value::as_array).into_iter().flatten() {
+            let val = |k: &str| r.get(k).and_then(|v| v.get("value")).and_then(Value::as_str).unwrap_or("").to_string();
+            let qid = val("b").rsplit('/').next().unwrap_or("").to_string();
+            let their = val("cc");
+            if !their.is_empty() && !their.eq_ignore_ascii_case(&cc) { continue; }
+            if qid.starts_with('Q') {
+                let e = found.entry(val("l")).or_insert((qid.clone(), val("bLabel")));
+                if qid[1..].parse::<u64>().unwrap_or(u64::MAX) < e.0[1..].parse::<u64>().unwrap_or(u64::MAX) {
+                    *e = (qid, val("bLabel"));
                 }
             }
         }
-        let mut text = std::fs::read_to_string(&path).unwrap_or_default();
-        for n in &wanted {
-            let (q, l) = found.get(n).cloned().unwrap_or_else(|| ("-".into(), String::new()));
-            text.push_str(&format!("{n}\t{q}\t{}\n", l.replace(['\t', '\n'], " ")));
-            known.insert(n.clone(), (q, l));
-        }
-        let _ = std::fs::create_dir_all(path.parent().unwrap_or(cache_dir));
-        let _ = std::fs::write(&path, text);
     }
     let mut n = 0;
     for b in a.businesses.iter_mut().filter(|b| b.brand_wikidata.is_empty()) {
-        if let Some((q, l)) = known.get(&name_of(b)).filter(|(q, _)| q.starts_with('Q')) {
+        if let Some((q, l)) = found.get(&name_of(b)).filter(|(q, _)| q.starts_with('Q')) {
             b.brand_wikidata = q.clone();
             if b.brand.trim().is_empty() {
                 b.brand = if l.is_empty() { b.name.clone() } else { l.clone() };
@@ -308,11 +250,7 @@ pub fn merge_big_stores(a: &mut area::Area) -> usize {
     let mut fp: BTreeMap<String, (area::Vec2, f32)> = BTreeMap::new();
     let all = a.buildings.iter().chain(a.properties.iter().flat_map(|p| p.buildings.iter()));
     for b in all {
-        let n = b.footprint.len().max(1) as f32;
-        let c = b.footprint.iter().fold(area::Vec2 { x: 0.0, y: 0.0 }, |s, p| area::Vec2 { x: s.x + p.x / n, y: s.y + p.y / n });
-        let m = b.footprint.len();
-        let area2: f32 = (0..m).map(|i| b.footprint[i].x * b.footprint[(i + 1) % m].y - b.footprint[(i + 1) % m].x * b.footprint[i].y).sum();
-        fp.insert(b.id.clone(), (c, area2.abs() / 2.0));
+        fp.insert(b.id.clone(), (area::geom::centroid(&b.footprint), area::geom::signed_area(&b.footprint).abs()));
     }
     let big = |c: Category| matches!(c, Category::Supermarket | Category::Department | Category::Hardware | Category::Furniture);
     let key = |b: &area::Business| if b.brand_wikidata.is_empty() { norm(&b.brand) } else { b.brand_wikidata.clone() };

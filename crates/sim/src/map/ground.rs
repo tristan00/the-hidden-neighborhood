@@ -68,13 +68,13 @@ impl Cover {
             AreaKind::Park => Cover::Park,
             AreaKind::Wetland => Cover::Wetland,
             AreaKind::Field => Cover::Field,
-            AreaKind::Wood => Cover::Wood,
+            AreaKind::Wood | AreaKind::Shrubs => Cover::Wood,
             AreaKind::Paved | AreaKind::CarPark | AreaKind::Apron => Cover::Paved,
             AreaKind::Water => Cover::Bank,
             AreaKind::Carriageway => Cover::Carriageway,
             AreaKind::Bay => Cover::Bay,
             AreaKind::Cycleway => Cover::Cycleway,
-            AreaKind::Footway | AreaKind::Forecourt => Cover::Footway,
+            AreaKind::Footway | AreaKind::Forecourt | AreaKind::Platform => Cover::Footway,
             AreaKind::Hump => Cover::Hump,
             AreaKind::Grass => Cover::Grass,
             AreaKind::Planting | AreaKind::Pit => Cover::Planting,
@@ -229,26 +229,20 @@ impl Corner {
     }
 
     pub fn bounds(&self) -> [Vec2; 3] {
-        [self.from, self.to, Vec2::new(self.from.x + self.to.x - self.centre.x, self.from.y + self.to.y - self.centre.y)]
-    }
-
-    fn rel(&self, p: Vec2) -> Vec2 {
-        Vec2::new(p.x - self.centre.x, p.y - self.centre.y)
+        [self.from, self.to, self.from + self.to - self.centre]
     }
 
     fn depth(&self, p: Vec2) -> Option<f32> {
-        let (u, v, q) = (self.rel(self.from), self.rel(self.to), self.rel(p));
-        let cross = |a: Vec2, b: Vec2| a.x * b.y - a.y * b.x;
-        let dot = |a: Vec2, b: Vec2| a.x * b.x + a.y * b.y;
-        let turn = cross(u, v).signum();
+        let (u, v, q) = (self.from - self.centre, self.to - self.centre, p - self.centre);
+        let turn = u.cross(v).signum();
         let r2 = self.radius * self.radius + 1e-3;
-        (cross(u, q) * turn >= 0.0 && cross(q, v) * turn >= 0.0 && dot(q, u) <= r2 && dot(q, v) <= r2).then(|| self.radius - q.x.hypot(q.y))
+        (u.cross(q) * turn >= 0.0 && q.cross(v) * turn >= 0.0 && q.dot(u) <= r2 && q.dot(v) <= r2).then(|| self.radius - q.len())
     }
 
     fn ramp(&self, p: Vec2) -> f32 {
         if !self.ramp { return 0.0 }
-        let (m, q) = (self.rel(Vec2::new((self.from.x + self.to.x) * 0.5, (self.from.y + self.to.y) * 0.5)), self.rel(p));
-        let arc = (m.x * q.y - m.y * q.x).atan2(m.x * q.x + m.y * q.y).abs() * self.radius;
+        let (m, q) = ((self.from + self.to) * 0.5 - self.centre, p - self.centre);
+        let arc = m.cross(q).atan2(m.dot(q)).abs() * self.radius;
         1.0 - ((arc - CORNER_RAMP_M) / FLARE_M).clamp(0.0, 1.0)
     }
 }
@@ -325,7 +319,7 @@ impl MapData {
             }
             Feature::Head(i) => {
                 let k = &streets.heads[i as usize];
-                let d = (p.x - k.at.x).hypot(p.y - k.at.y) - k.radius;
+                let d = p.dist(k.at) - k.radius;
                 c.meet(self.rank(k.way), d, k.edge.kerb_m, cover(k.way), k.way.1);
                 if k.edge.kerb_m > 0.0 { c.depth = c.depth.max(-d); }
                 if d > 0.0 && k.edge.holds(d) && k.way.0 == WayKind::Road { c.pave(0, k.way.1); }
@@ -365,26 +359,24 @@ impl MapData {
                 let o = &self.yard_objects[i as usize].outline;
                 t = t.max(if point_in_polygon(p, o) { 1.0 } else { near(dist_to_boundary(o, p)) });
             }
-            Feature::Seg { kind: WayKind::Path, way, seg } => {
-                let w = &self.paths[way as usize];
-                let Some(f) = Frame::new(w.points[seg as usize], w.points[seg as usize + 1]).filter(|_| !w.is_bridge()) else { return };
-                let (s, lat) = f.local(p);
-                if s > -RAMP_M && s < f.len + RAMP_M && along.is_none_or(|u| (u.x * f.ux + u.y * f.uy).abs() < 0.75) { t = t.max(near(lat.abs() - w.width * 0.5)); }
-            }
-            Feature::Seg { kind: kind @ (WayKind::Road | WayKind::Alley), way, seg } => {
+            Feature::Seg { kind: kind @ (WayKind::Path | WayKind::Road | WayKind::Alley), way, seg } => {
                 let w = &self.ways(kind)[way as usize];
-                if !(w.service || kind == WayKind::Alley) || w.is_bridge() || !w.drawn { return }
+                if w.is_bridge() || (kind != WayKind::Path && (!(w.service || kind == WayKind::Alley) || !w.drawn)) { return }
                 let Some(f) = Frame::new(w.points[seg as usize], w.points[seg as usize + 1]) else { return };
                 let (s, lat) = f.local(p);
                 if s > -RAMP_M && s < f.len + RAMP_M && along.is_none_or(|u| (u.x * f.ux + u.y * f.uy).abs() < 0.75) { t = t.max(near(lat.abs() - w.width * 0.5)); }
             }
             Feature::Crossing(i) => {
                 let x = &self.crossings[i as usize];
-                let (dx, dy) = (p.x - x.at.x, p.y - x.at.y);
-                if (dy * x.along.x - dx * x.along.y).abs() < x.width * 0.5 + RAMP_M * 2.0 { t = t.max(near((dx * x.along.x + dy * x.along.y).abs() - 1.5)); }
+                let d = p - x.at;
+                if x.along.cross(d).abs() < x.width * 0.5 + RAMP_M * 2.0 { t = t.max(near(d.dot(x.along).abs() - 1.5)); }
             }
             _ => {}
         });
+        for k in self.kerbs.iter().filter(|k| matches!(k.kind, Some(super::KerbKind::Lowered | super::KerbKind::Flush))) {
+            let d = if k.points.len() == 1 { p.dist(k.points[0]) } else { k.points.windows(2).map(|s| super::dist_seg(p, s[0], s[1])).fold(f32::MAX, f32::min) };
+            t = t.max(near(d - 0.9));
+        }
         t
     }
 
@@ -427,8 +419,9 @@ impl MapData {
         w.points.windows(2).filter_map(|s| Frame::new(s[0], s[1])).any(|f| {
             let (s, lat) = f.local(p);
             let reach = (f.len * 0.25).clamp(FLIGHT_M.0, FLIGHT_M.1);
+            let (s0, s1) = ((s - reach).max(0.0), (s + reach).min(f.len));
             let end = |s: f32| self.terrain_height(f.at(s));
-            lat.abs() <= w.width * 0.5 && (0.0..=f.len).contains(&s) && (end((s + reach).min(f.len)) - end((s - reach).max(0.0))).abs() > STEEP * reach * 2.0
+            lat.abs() <= w.width * 0.5 && (0.0..=f.len).contains(&s) && (w.steps || s1 - s0 > 0.1 && (end(s1) - end(s0)).abs() > STEEP * (s1 - s0))
         })
     }
 

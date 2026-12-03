@@ -1,11 +1,13 @@
-use sim::map::{signed_area, Building, MapData, RoofFace, Vec2};
+use sim::map::{centroid, signed_area, MapData, RoofFace, Vec2};
+#[cfg(test)]
+use sim::map::Building;
 
-fn cross(a: Vec2, b: Vec2, c: Vec2) -> f32 { (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) }
+fn cross(a: Vec2, b: Vec2, c: Vec2) -> f32 { (b - a).cross(c - a) }
 
 fn triangles(poly: &[Vec2]) -> Vec<Vec<Vec2>> {
     let mut p = Vec::new();
-    for q in poly { if p.last().is_none_or(|v: &Vec2| (v.x - q.x).hypot(v.y - q.y) > 0.001) { p.push(*q); } }
-    if p.len() > 2 && (p[0].x - p[p.len() - 1].x).hypot(p[0].y - p[p.len() - 1].y) < 0.001 { p.pop(); }
+    for q in poly { if p.last().is_none_or(|v: &Vec2| v.dist(*q) > 0.001) { p.push(*q); } }
+    if p.len() > 2 && p[0].dist(p[p.len() - 1]) < 0.001 { p.pop(); }
     let mut out = Vec::new();
     while p.len() >= 3 {
         let sign = signed_area(&p).signum();
@@ -23,29 +25,16 @@ fn triangles(poly: &[Vec2]) -> Vec<Vec<Vec2>> {
     out
 }
 
-fn clip(poly: &[Vec2], a: Vec2, b: Vec2, sign: f32) -> Vec<Vec2> {
-    let mut out = Vec::new();
-    for i in 0..poly.len() {
-        let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
-        let (fp, fq) = (cross(a, b, p) * sign, cross(a, b, q) * sign);
-        if fp >= 0.0 { out.push(p); }
-        if (fp >= 0.0) != (fq >= 0.0) {
-            let t = fp / (fp - fq);
-            out.push(Vec2::new(p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t));
-        }
-    }
-    out
-}
-
 fn subtract(poly: &[Vec2], mask: &[Vec2]) -> Vec<Vec<Vec2>> {
     let mut inside = poly.to_vec();
     let mut out = Vec::new();
     let sign = signed_area(mask).signum();
     for i in 0..mask.len() {
         let (a, b) = (mask[i], mask[(i + 1) % mask.len()]);
-        let outside = clip(&inside, a, b, -sign);
+        let n = (b - a).perp() * sign;
+        let outside = area::geom::clip_half_plane(&inside, a, -n);
         if signed_area(&outside).abs() > 0.001 { out.push(outside); }
-        inside = clip(&inside, a, b, sign);
+        inside = area::geom::clip_half_plane(&inside, a, n);
         if inside.len() < 3 { break; }
     }
     out
@@ -67,6 +56,7 @@ fn boundary_height(faces: &[RoofFace], p: Vec2) -> Option<f32> {
     faces.iter().filter(|f| sim::map::dist_to_boundary(&projection(f), p) < 0.02).filter_map(|f| f.plane().map(|[x, y, z]| x * p.x + y * p.y + z)).max_by(f32::total_cmp)
 }
 
+#[cfg(test)]
 pub fn coverage(b: &Building) -> (f32, f32, f32) {
     let area = signed_area(&b.footprint).abs();
     let missing: f32 = uncovered(&b.footprint, b.roof_faces.iter().cloned()).iter().map(|p| signed_area(p).abs()).sum();
@@ -86,7 +76,7 @@ pub fn complete(map: &mut MapData) {
         let fallback = roof.map_or_else(|| triangles(&b.footprint), |r| r.faces().iter().flat_map(|f| triangles(f)).collect());
         let (lo, hi) = b.roof_faces.iter().flat_map(|f| &f.vertices).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| (lo.min(v[2]), hi.max(v[2])));
         for hole in holes {
-            let c = Vec2::new(hole.iter().map(|p| p.x).sum::<f32>() / hole.len() as f32, hole.iter().map(|p| p.y).sum::<f32>() / hole.len() as f32);
+            let c = centroid(&hole);
             let plane = b.roof_faces.iter().filter_map(|f| f.plane().map(|plane| (f, plane))).filter(|(f, plane)| {
                 let distance = sim::map::dist_to_boundary(&projection(f), c);
                 distance < 2.0 && hole.iter().all(|p| {
@@ -96,9 +86,7 @@ pub fn complete(map: &mut MapData) {
             }).min_by(|(a, _), (d, _)| sim::map::dist_to_boundary(&projection(a), c).total_cmp(&sim::map::dist_to_boundary(&projection(d), c))).map(|(_, p)| p);
             let pieces = if plane.is_some() { vec![hole] } else {
                 fallback.iter().filter_map(|mask| {
-                    let mut p = hole.clone();
-                    let sign = signed_area(mask).signum();
-                    for i in 0..mask.len() { p = clip(&p, mask[i], mask[(i + 1) % mask.len()], sign); }
+                    let p = area::geom::clip_convex(&hole, mask);
                     (signed_area(&p).abs() > 0.001).then_some(p)
                 }).collect()
             };

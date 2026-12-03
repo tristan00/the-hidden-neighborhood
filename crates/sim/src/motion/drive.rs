@@ -94,6 +94,14 @@ pub struct Member {
     pub traits: Traits,
 }
 
+impl Member {
+    fn derive(who: Individual) -> Result<Member, String> {
+        let def = species_db().get(&who.species).ok_or_else(|| format!("{}: unknown species '{}'", who.name, who.species))?;
+        let traits = Traits::derive(def, &who).map_err(|e| e.to_string())?;
+        Ok(Member { who, traits })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Counts {
     pub transitions: u32,
@@ -168,29 +176,12 @@ pub struct Driver {
     pub quiet: bool,
 }
 
-fn len(v: Vec2) -> f32 {
-    v.x.hypot(v.y)
-}
-
-fn rotate(v: Vec2, a: f32) -> Vec2 {
-    let (s, c) = a.sin_cos();
-    Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
-}
-
-fn scale(v: Vec2, k: f32) -> Vec2 {
-    Vec2::new(v.x * k, v.y * k)
-}
-
 fn cos_between(a: Vec2, b: Vec2) -> f32 {
-    (a.x * b.x + a.y * b.y) / (len(a) * len(b)).max(1e-6)
+    a.dot(b) / (a.len() * b.len()).max(1e-6)
 }
 
 fn wrap(a: f32) -> f32 {
     (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
-}
-
-fn unit(v: Vec2) -> Vec2 {
-    scale(v, 1.0 / len(v).max(1e-6))
 }
 
 fn heading_of(a: f32) -> Vec2 {
@@ -208,8 +199,7 @@ fn gait_of(i: &Input) -> crate::Gait {
 }
 
 pub fn spots(at: Vec2) -> impl Iterator<Item = Vec2> {
-    let ring = move |r: f32| (0..12).map(move |k| k as f32 * std::f32::consts::TAU / 12.0).map(move |a| Vec2::new(at.x + r * a.cos(), at.y + r * a.sin()));
-    std::iter::once(at).chain([0.3, 0.6, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0].into_iter().flat_map(ring))
+    std::iter::once(at).chain([0.3, 0.6, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0].into_iter().flat_map(move |r| crate::map::ring_poly(at, r, 12)))
 }
 
 impl Driver {
@@ -230,48 +220,17 @@ impl Driver {
             Some(i) => i,
             None => {
                 let def = db.get(species).ok_or_else(|| format!("unknown species '{species}'"))?;
-                who_list.push(Individual {
-                    name: def.name.clone(),
-                    species: species.to_string(),
-                    age: super::AgeStage::Adult,
-                    bcs,
-                    seed: 1,
-                    size: Some(1.0),
-                });
+                who_list.push(Individual { name: def.name.clone(), species: species.to_string(), age: super::AgeStage::Adult, bcs, seed: 1, size: Some(1.0) });
                 who_list.len() - 1
             }
         };
-        let mut roster = Vec::new();
-        for w in who_list {
-            let def = db.get(&w.species).ok_or_else(|| format!("{}: unknown species '{}'", w.name, w.species))?;
-            let traits = Traits::derive(def, &w).map_err(|e| e.to_string())?;
-            roster.push(Member { who: w, traits });
-        }
-        let world = std::sync::Arc::new(World3D::build(map));
-        Driver::with_world(world, roster, who, start)
-    }
-
-    pub fn sharing(other: &Driver, start: Vec2, name: Option<&str>, species: &str) -> Result<Driver, String> {
-        let db = species_db();
-        let mut roster = other.roster.clone();
-        let who = match name.and_then(|n| roster.iter().position(|m| m.who.name.eq_ignore_ascii_case(n))) {
-            Some(i) => i,
-            None => {
-                let def = db.get(species).ok_or_else(|| format!("unknown species '{species}'"))?;
-                let w = Individual { name: format!("{} (squad)", def.name), species: species.to_string(), age: super::AgeStage::Adult, bcs: 5, seed: 7, size: Some(1.0) };
-                let traits = Traits::derive(def, &w).map_err(|e| e.to_string())?;
-                roster.push(Member { who: w, traits });
-                roster.len() - 1
-            }
-        };
-        Driver::with_world(other.world.clone(), roster, who, start)
+        let roster = who_list.into_iter().map(Member::derive).collect::<Result<Vec<_>, _>>()?;
+        Driver::with_world(std::sync::Arc::new(World3D::build(map)), roster, who, start)
     }
 
     pub fn one(world: std::sync::Arc<World3D>, species: &str, name: &str, seed: u64, start: Vec2) -> Result<Driver, String> {
-        let def = species_db().get(species).ok_or_else(|| format!("unknown species '{species}'"))?;
-        let who = Individual { name: name.to_string(), species: species.to_string(), age: super::AgeStage::Adult, bcs: 5, seed, size: None };
-        let traits = Traits::derive(def, &who).map_err(|e| e.to_string())?;
-        Driver::with_world(world, vec![Member { who, traits }], 0, start)
+        let member = Member::derive(Individual { name: name.to_string(), species: species.to_string(), age: super::AgeStage::Adult, bcs: 5, seed, size: None })?;
+        Driver::with_world(world, vec![member], 0, start)
     }
 
     pub fn with_traits(world: std::sync::Arc<World3D>, who: Individual, traits: Traits, start: Vec2) -> Result<Driver, String> {
@@ -374,15 +333,14 @@ impl Driver {
     }
 
     pub fn toward(&self, to: Vec2, run: bool, sneak: bool, span_s: f32) -> Input {
-        let here = self.pos();
-        let (dx, dy) = (to.x - here.x, to.y - here.y);
-        let l = dx.hypot(dy);
+        let d = to - self.pos();
+        let l = d.len();
         if l < 1e-3 {
             return Input::default();
         }
         let v = self.traits().gait_ms(run, sneak).max(1e-3);
         let k = (l / (v * span_s)).min((GRIP_MS2 * l).sqrt() / v).min(1.0);
-        Input { dir: Vec2::new(dx / l * k, dy / l * k), run, sneak, ..Input::default() }
+        Input { dir: d * (k / l), run, sneak, ..Input::default() }
     }
 
     pub fn me(&self) -> &Member {
@@ -439,10 +397,8 @@ impl Driver {
                 return Place::Fence;
             }
         }
-        for tr in self.world.trees() {
-            if (tr.pos.x - p.x).hypot(tr.pos.y - p.y) <= tr.crown_radius_m && z >= tr.canopy_z() - 0.05 {
-                return Place::Tree;
-            }
+        if self.world.trees().iter().any(|tr| tr.pos.dist(p) <= tr.crown_radius_m && z >= tr.canopy_z() - 0.05) {
+            return Place::Tree;
         }
         if let Some(bi) = self.world.building_at(p) {
             if (z - roof_height(&self.world.map().buildings[bi as usize], p)).abs() <= 0.3 {
@@ -453,11 +409,11 @@ impl Driver {
     }
 
     fn grabbable_ahead(&self, t: &Traits, dir: Vec2) -> bool {
-        let unit = if len(dir) > 0.01 { scale(dir, 1.0 / len(dir)) } else { Vec2::new(self.body.heading.cos(), self.body.heading.sin()) };
+        let unit = if dir.len() > 0.01 { dir.norm() } else { heading_of(self.body.heading) };
         let p = self.body.pos;
         let w = &self.world;
         let outside = w.building_at(p.xy()).is_none();
-        GRAB_AHEAD_M.iter().map(|k| k + self.body.shape.front).map(|k| Vec2::new(p.x + unit.x * k, p.y + unit.y * k)).any(|q| {
+        GRAB_AHEAD_M.iter().map(|k| k + self.body.shape.front).map(|k| p.xy() + unit * k).any(|q| {
             w.trees_near(q, 0.1).any(|t| p.z < t.canopy_z() - 0.05)
                 || w.pipes_near(q, 0.12).next().is_some()
                 || outside && w.building_at(q).is_some()
@@ -468,18 +424,18 @@ impl Driver {
     fn face(&mut self, t: &Traits, dt: f32) {
         let air = match self.body.mode {
             Mode::Airborne { vel, .. } => vel.xy(),
-            Mode::Vault { from, to, .. } => scale(Vec2::new(to.x - from.x, to.y - from.y), 50.0),
+            Mode::Vault { from, to, .. } => (to.xy() - from.xy()) * 50.0,
             _ => Vec2::default(),
         };
         let to = match () {
-            _ if len(air) > 0.3 => air,
+            _ if air.len() > 0.3 => air,
             _ if matches!(self.body.mode, Mode::Climbing { .. }) => self.grip,
-            _ if self.sliding && len(self.vel) > 0.2 && cos_between(self.vel, self.wish) > 0.5 => self.vel,
+            _ if self.sliding && self.vel.len() > 0.2 && cos_between(self.vel, self.wish) > 0.5 => self.vel,
             _ => self.wish,
         };
-        let fast = ((len(self.vel) - TURN_SLOW.0) / (TURN_FAST.0 - TURN_SLOW.0)).clamp(0.0, 1.0);
+        let fast = ((self.vel.len() - TURN_SLOW.0) / (TURN_FAST.0 - TURN_SLOW.0)).clamp(0.0, 1.0);
         let most = TURN_SLOW.1 + (TURN_FAST.1 - TURN_SLOW.1) * fast;
-        let off = if len(to) > 0.01 { wrap(to.y.atan2(to.x) - self.body.heading) } else { 0.0 };
+        let off = if to.len() > 0.01 { wrap(to.y.atan2(to.x) - self.body.heading) } else { 0.0 };
         let want = (off * TURN_GAIN).clamp(-most, most);
         let want = want.clamp(-(1.4 * TURN_ACCEL * off.abs()).sqrt(), (1.4 * TURN_ACCEL * off.abs()).sqrt());
         self.turn += (want - self.turn).clamp(-TURN_ACCEL * dt, TURN_ACCEL * dt);
@@ -497,9 +453,9 @@ impl Driver {
     }
 
     fn accelerate(&mut self, t: &Traits, input: &Input, dt: f32) {
-        let (m, p, speed) = (len(input.dir), self.body.pos, len(self.vel));
+        let (m, p, speed) = (input.dir.len(), self.body.pos, self.vel.len());
         let wet = self.world.wet(t, p.xy());
-        let drag = if len(self.vel) > SWIM_MS { SPLASH_MS2 } else { SWIM_MS2 };
+        let drag = if self.vel.len() > SWIM_MS { SPLASH_MS2 } else { SWIM_MS2 };
         let grip = GRIP_MS2 + (drag - GRIP_MS2) * wet;
         let pace = t.gait_ms(input.run, input.sneak) * (1.0 - WADE_DRAG * wet);
         let top = if wet > AFLOAT { pace.min(SWIM_MS) } else { pace };
@@ -510,11 +466,11 @@ impl Driver {
             want = 0.0;
         }
         if want > CREEP_MS && !self.sliding {
-            let along = if speed > 0.2 { unit(self.vel) } else { unit(input.dir) };
+            let along = if speed > 0.2 { self.vel.norm() } else { input.dir.norm() };
             let far = speed * speed / (2.0 * grip) + 0.15;
             let shut = |a: f32, d: f32| {
-                let at = rotate(along, a);
-                !self.open(t, Vec2::new(p.x + at.x * d, p.y + at.y * d))
+                let at = along.rot(a);
+                !self.open(t, p.xy() + at * d)
             };
             if let Some(d) = (1..=5).map(|k| far * k as f32 / 5.0).find(|d| shut(0.0, *d)) {
                 let floor = if shut(0.5, d) && shut(-0.5, d) { CREEP_MS } else { BRAKE_OVER_MS };
@@ -525,28 +481,25 @@ impl Driver {
         let next = speed + (want - speed).clamp(-spare * dt, spare * dt);
         let loose = CRAB * (1.0 - ((next - TURN_SLOW.0) / (TURN_FAST.0 - TURN_SLOW.0)).clamp(0.0, 1.0));
         if self.hemmed > 0.0 && off.abs() > CRAB && m > 0.01 {
-            let way = if off.abs() > std::f32::consts::FRAC_PI_2 { scale(heading_of(self.body.heading), -1.0) } else { unit(input.dir) };
-            self.vel = scale(way, HEMMED_SHARE * t.walk_ms.min(pace));
+            let way = if off.abs() > std::f32::consts::FRAC_PI_2 { -heading_of(self.body.heading) } else { input.dir.norm() };
+            self.vel = way * (HEMMED_SHARE * t.walk_ms.min(pace));
             return;
         }
         let aim = if m > 0.01 { off.clamp(-loose, loose) } else { 0.0 };
         self.crab += (aim - self.crab).clamp(-CRAB_RATE * dt, CRAB_RATE * dt);
-        self.vel = scale(heading_of(self.body.heading + self.crab), next);
+        self.vel = heading_of(self.body.heading + self.crab) * next;
     }
 
     fn free_turn(&self, t: &Traits, dir: Vec2, side: f32, most: u32) -> Option<f32> {
-        let m = len(dir);
+        let m = dir.len();
         if m < 1e-4 {
             return None;
         }
-        let unit = Vec2::new(dir.x / m, dir.y / m);
+        let unit = dir / m;
         let p = self.body.pos.xy();
         (0..=most).map(|k| k as f32 * STEER_STEP).find(|&turn| {
-            let d = rotate(unit, side * turn);
-            [1.0_f32, 2.0, 3.0].iter().all(|k| {
-                let r = STEER_PROBE_M * k / 3.0;
-                self.open(t, Vec2::new(p.x + d.x * r, p.y + d.y * r))
-            })
+            let d = unit.rot(side * turn);
+            [1.0_f32, 2.0, 3.0].iter().all(|k| self.open(t, p + d * (STEER_PROBE_M * k / 3.0)))
         })
     }
 
@@ -571,14 +524,14 @@ impl Driver {
         } else if self.jump_buffer > 0.0 && self.windup.is_none() {
             self.jump_buffer = 0.0;
             grab = self.grabbable_ahead(&t, input.dir);
-            let long = if len(self.vel) > 0.3 { WINDUP_MOVING_S } else { t.jump_windup_s().min(WINDUP_MAX_S) };
+            let long = if self.vel.len() > 0.3 { WINDUP_MOVING_S } else { t.jump_windup_s().min(WINDUP_MAX_S) };
             self.windup = Some((0.0, long));
             self.windup_run_up = self.body.run_up_m;
             self.say(format!("crouch: gathering for a jump, {long:.2} s"));
         }
         if let Some((el, long)) = self.windup {
             let (p, z) = (self.body.pos, self.body.pos.z);
-            let ahead = Vec2::new(p.x + self.vel.x * 2.0 * dt, p.y + self.vel.y * 2.0 * dt);
+            let ahead = p.xy() + self.vel * (2.0 * dt);
             let edge = self.scene(&t).floor(ahead, z, t.step_up_m()) < z - t.step_up_m();
             input.jump = el + dt >= long || edge;
             self.windup = (!input.jump).then_some((el + dt, long));
@@ -587,14 +540,14 @@ impl Driver {
             self.jump_buffer = 0.0;
             self.coyote = 0.0;
         }
-        let pushing = len(input.dir) > 0.01;
+        let pushing = input.dir.len() > 0.01;
         let asked = input.dir;
         let assist = if input.manual { ASSIST_TURNS } else { STEER_TURNS };
         if let Some((push, side)) = self.steer {
-            let same = pushing && (push.x * asked.x + push.y * asked.y) >= STEER_KEEP_COS * len(push) * len(asked);
+            let same = pushing && push.dot(asked) >= STEER_KEEP_COS * push.len() * asked.len();
             let keep = same && self.body.mode == Mode::Ground && self.windup.is_none() && !input.jump;
             match keep.then(|| self.free_turn(&t, asked, side, assist)).flatten() {
-                Some(turn) if turn >= STEER_DONE => input.dir = rotate(asked, side * turn),
+                Some(turn) if turn >= STEER_DONE => input.dir = asked.rot(side * turn),
                 _ => self.steer = None,
             }
         }
@@ -607,8 +560,8 @@ impl Driver {
             }
             Mode::Airborne { ref mut vel, .. } => {
                 let most = vel.x.hypot(vel.y).max(AIR_MS);
-                let now = Vec2::new(vel.x + asked.x * AIR_MS2 * dt, vel.y + asked.y * AIR_MS2 * dt);
-                let now = scale(now, (most / len(now).max(1e-6)).min(1.0));
+                let now = vel.xy() + asked * (AIR_MS2 * dt);
+                let now = now * (most / now.len().max(1e-6)).min(1.0);
                 (vel.x, vel.y) = (now.x, now.y);
                 if input.cut && vel.z > 0.0 {
                     vel.z -= CUT_G * super::judge::G * dt;
@@ -622,7 +575,7 @@ impl Driver {
                 if input.manual {
                     slack = if toward > 0.3 { 0.0 } else if toward < -0.3 { 2.0 } else { 1.0 };
                     if self.jump_buffer > 0.0 {
-                        let away = scale(unit(self.grip), -HOP_OFF.0);
+                        let away = self.grip.norm() * -HOP_OFF.0;
                         let vel = super::Vec3::new(away.x, away.y, HOP_OFF.1);
                         self.jump_buffer = 0.0;
                         self.body.mode = Mode::Airborne { vel, origin: self.body.pos, peak_z: self.body.pos.z, winded };
@@ -632,8 +585,8 @@ impl Driver {
                     self.body.mode = Mode::Climbing { to: super::Vec3::at(self.body.pos.xy(), floor), speed, winded, hold };
                 }
             }
-            Mode::Recovering { .. } => self.vel = scale(self.vel, (1.0 - SLIDE_MS2 * dt / len(self.vel).max(1e-3)).max(0.0)),
-            Mode::Vault { from, to, dur, .. } => self.vel = scale(Vec2::new(to.x - from.x, to.y - from.y), 1.0 / dur),
+            Mode::Recovering { .. } => self.vel = self.vel * (1.0 - SLIDE_MS2 * dt / self.vel.len().max(1e-3)).max(0.0),
+            Mode::Vault { from, to, dur, .. } => self.vel = (to.xy() - from.xy()) / dur,
         }
         let intent = Intent { vel: self.vel, dir: input.dir, run: input.run, jump: input.jump, climb, sneak: input.sneak, slack };
         let before = self.body.pos;
@@ -651,17 +604,17 @@ impl Driver {
         if self.windup.is_some() || input.jump {
             self.body.run_up_m = self.body.run_up_m.max(self.windup_run_up);
         }
-        let moved = ((self.body.pos.x - before.x).powi(2) + (self.body.pos.y - before.y).powi(2)).sqrt();
+        let moved = self.body.pos.xy().dist(before.xy());
         self.speed = moved / dt.max(1e-4);
         self.squeezing = rep.squeezing;
         self.sliding = rep.blocked && grounded;
         if self.sliding {
-            let real = Vec2::new((self.body.pos.x - before.x) / dt, (self.body.pos.y - before.y) / dt);
-            self.vel = scale(real, (len(self.vel) / len(real).max(1e-6)).min(1.0));
+            let real = (self.body.pos.xy() - before.xy()) / dt;
+            self.vel = real * (self.vel.len() / real.len().max(1e-6)).min(1.0);
         }
         self.face(&t, dt);
         if self.body.mode == Mode::Ground && pushing {
-            let wanted = t.gait_ms(input.run, input.sneak) * len(input.dir) * dt;
+            let wanted = t.gait_ms(input.run, input.sneak) * input.dir.len() * dt;
             if rep.blocked && moved < 0.2 * wanted {
                 self.stalled += dt;
             } else {

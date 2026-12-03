@@ -1,5 +1,4 @@
 use crate::aerial::Aerial;
-use crate::detect::{hull, min_rect};
 use crate::found::{BuildingFact, Found};
 use crate::models::Ndsm;
 use crate::planes;
@@ -108,54 +107,22 @@ fn coarse_net() -> Option<&'static Net> {
 }
 
 fn norm(c: usize, v: f32) -> f32 {
-    const MEAN: [f32; IN] = [0.45, 0.45, 0.42, 0.45, 0.10, 0.5, 0.5, 0.15, 0.1];
-    const STD: [f32; IN] = [0.2, 0.2, 0.2, 0.2, 0.17, 0.5, 0.5, 0.35, 0.3];
-    (v / 255.0 - MEAN[c]) / STD[c]
-}
-
-fn coarse_norm(c: usize, v: f32) -> f32 {
     const MEAN: [f32; COARSE_IN] = [0.45, 0.45, 0.42, 0.45, 0.10, 0.5, 0.5, 0.15, 0.1, 0.5, 0.05];
     const STD: [f32; COARSE_IN] = [0.2, 0.2, 0.2, 0.2, 0.17, 0.5, 0.5, 0.35, 0.3, 0.5, 0.25];
     (v / 255.0 - MEAN[c]) / STD[c]
 }
 
-fn input(n: usize, m: &Scene, photo: &Aerial, ndsm: Option<&Ndsm>) -> Vec<u8> {
-    let k = n * n;
-    let mut x = planes::photo_planes(n, MPP, photo);
-    x.resize(IN * k, 0);
-    if let Some(nd) = ndsm {
-        let size = n as f32 * MPP;
-        for i in 0..k {
-            let (wx, wy) = (((i % n) as f32 + 0.5) * MPP, size - ((i / n) as f32 + 0.5) * MPP);
-            if nd.seen(wx, wy) {
-                x[4 * k + i] = planes::height_byte(nd.at(wx, wy));
-                x[6 * k + i] = 255;
-            }
-        }
-    }
-    if photo.has_nir() {
-        x[5 * k..6 * k].fill(255);
-    }
-    for b in m.buildings.iter().filter(|b| b.footprint.len() >= 3) {
-        planes::fill(n, MPP, &b.footprint, &mut x[7 * k..8 * k], 255);
-    }
-    for w in m.roads.iter().chain(&m.alleys) {
-        planes::line(n, MPP, &w.points, 2.0, &mut x[8 * k..]);
-    }
-    x
-}
-
-fn coarse_input(n: usize, m: &Scene, photo: Option<&Aerial>, ndsm: Option<&Ndsm>) -> Vec<u8> {
+fn build_input(n: usize, mpp: f32, channels: usize, m: &Scene, photo: Option<&Aerial>, ndsm: Option<&Ndsm>, include_lots: bool) -> Vec<u8> {
     let k = n * n;
     let mut x = match photo {
-        Some(a) => planes::photo_planes(n, COARSE_MPP, a),
+        Some(a) => planes::photo_planes(n, mpp, a),
         None => vec![0u8; 4 * k],
     };
-    x.resize(COARSE_IN * k, 0);
+    x.resize(channels * k, 0);
     if let Some(nd) = ndsm {
-        let size = n as f32 * COARSE_MPP;
+        let size = n as f32 * mpp;
         for i in 0..k {
-            let (wx, wy) = (((i % n) as f32 + 0.5) * COARSE_MPP, size - ((i / n) as f32 + 0.5) * COARSE_MPP);
+            let (wx, wy) = (((i % n) as f32 + 0.5) * mpp, size - ((i / n) as f32 + 0.5) * mpp);
             if nd.seen(wx, wy) {
                 x[4 * k + i] = planes::height_byte(nd.at(wx, wy));
                 x[6 * k + i] = 255;
@@ -163,25 +130,50 @@ fn coarse_input(n: usize, m: &Scene, photo: Option<&Aerial>, ndsm: Option<&Ndsm>
         }
     }
     if let Some(a) = photo {
-        x[9 * k..10 * k].fill(255);
+        if channels > 9 {
+            x[9 * k..10 * k].fill(255);
+        }
         if a.has_nir() {
             x[5 * k..6 * k].fill(255);
         }
     }
     for b in m.buildings.iter().filter(|b| b.footprint.len() >= 3) {
-        planes::fill(n, COARSE_MPP, &b.footprint, &mut x[7 * k..8 * k], 255);
+        planes::fill(n, mpp, &b.footprint, &mut x[7 * k..8 * k], 255);
     }
     for w in m.roads.iter().chain(&m.alleys) {
-        planes::line(n, COARSE_MPP, &w.points, 2.0, &mut x[8 * k..9 * k]);
+        planes::line(n, mpp, &w.points, 2.0, &mut x[8 * k..9 * k]);
     }
-    for l in &m.lots {
-        if l.outline.len() >= 3 {
-            let mut ring = l.outline.clone();
-            ring.push(l.outline[0]);
-            planes::line(n, COARSE_MPP, &ring, 0.8, &mut x[10 * k..]);
+    if include_lots {
+        for l in &m.lots {
+            if l.outline.len() >= 3 {
+                let mut ring = l.outline.clone();
+                ring.push(l.outline[0]);
+                planes::line(n, mpp, &ring, 0.8, &mut x[10 * k..]);
+            }
         }
     }
     x
+}
+
+fn run_yard(net: &Net, n: usize, mpp: f32, win: usize, overlap: usize, tier: Tier, x: &[u8], skip_zero_photo: bool, with_marks: bool) -> Yard {
+    let mut y = Yard { n, mpp, tier, class: vec![NONE; n * n], mark: if with_marks { vec![0; MARKS * n * n] } else { Vec::new() } };
+    net.run_tiled(n, win, overlap, x, norm, |r0, c0, w, kr, kc, o| {
+        for r in kr..w {
+            for c in kc..w {
+                let (i, j) = (r * w + c, (r0 + r) * n + c0 + c);
+                if skip_zero_photo && (0..3).all(|b| x[b * n * n + j] == 0) {
+                    continue;
+                }
+                y.class[j] = (0..AREAS).max_by(|&a, &b| o[a * w * w + i].total_cmp(&o[b * w * w + i])).unwrap() as u8;
+                if with_marks {
+                    for k in 0..MARKS {
+                        y.mark[k * n * n + j] = (255.0 / (1.0 + (-o[(AREAS + k) * w * w + i]).exp())).round() as u8;
+                    }
+                }
+            }
+        }
+    });
+    y
 }
 
 pub fn classify(m: &Scene, photo: &Aerial, ndsm: Option<&Ndsm>) -> Option<Yard> {
@@ -190,38 +182,11 @@ pub fn classify(m: &Scene, photo: &Aerial, ndsm: Option<&Ndsm>) -> Option<Yard> 
     }
     let net = net()?;
     let n = (m.width / MPP).round() as usize;
-    let x = input(n, m, photo, ndsm);
-    let mut y = Yard { n, mpp: MPP, tier: Tier::Sharp, class: vec![NONE; n * n], mark: vec![0; MARKS * n * n] };
+    let x = build_input(n, MPP, IN, m, Some(photo), ndsm, false);
+    let mut y = run_yard(net, n, MPP, WIN, OVERLAP, Tier::Sharp, &x, true, true);
     let mut owner = vec![0u32; n * n];
     for (i, b) in m.buildings.iter().enumerate().filter(|(_, b)| b.footprint.len() >= 3) {
         planes::fill(n, MPP, &b.footprint, &mut owner, i as u32 + 1);
-    }
-    let win = WIN.min(n);
-    let mut starts: Vec<usize> = (0..n - win).step_by(WIN - OVERLAP).collect();
-    starts.push(n - win);
-    for &r0 in &starts {
-        for &c0 in &starts {
-            let mut part = Vec::with_capacity(IN * win * win);
-            for p in 0..IN {
-                for r in r0..r0 + win {
-                    part.extend_from_slice(&x[(p * n + r) * n + c0..(p * n + r) * n + c0 + win]);
-                }
-            }
-            let o = net.run(win, &part, norm);
-            let keep = |s: usize| if s == 0 { 0 } else { OVERLAP / 2 };
-            for r in keep(r0)..win {
-                for c in keep(c0)..win {
-                    let (i, j) = (r * win + c, (r0 + r) * n + c0 + c);
-                    if (0..3).all(|b| x[b * n * n + j] == 0) {
-                        continue;
-                    }
-                    y.class[j] = (0..AREAS).max_by(|&a, &b| o[a * win * win + i].total_cmp(&o[b * win * win + i])).unwrap() as u8;
-                    for k in 0..MARKS {
-                        y.mark[k * n * n + j] = (255.0 / (1.0 + (-o[(AREAS + k) * win * win + i]).exp())).round() as u8;
-                    }
-                }
-            }
-        }
     }
     y.settle(&owner);
     Some(y)
@@ -236,34 +201,9 @@ pub fn classify_coarse(m: &Scene, photo: Option<&Aerial>, ndsm: Option<&Ndsm>) -
     if n < 32 {
         return None;
     }
-    let x = coarse_input(n, m, photo, ndsm);
+    let x = build_input(n, COARSE_MPP, COARSE_IN, m, photo, ndsm, true);
     let tier = if photo.is_some() { Tier::CoarsePhoto } else { Tier::ZeroPhoto };
-    let mut y = Yard { n, mpp: COARSE_MPP, tier, class: vec![NONE; n * n], mark: Vec::new() };
-    let win = COARSE_WIN.min(n);
-    let mut starts: Vec<usize> = (0..n - win).step_by(COARSE_WIN - COARSE_OVERLAP).collect();
-    starts.push(n - win);
-    for &r0 in &starts {
-        for &c0 in &starts {
-            let mut part = Vec::with_capacity(COARSE_IN * win * win);
-            for p in 0..COARSE_IN {
-                for r in r0..r0 + win {
-                    part.extend_from_slice(&x[(p * n + r) * n + c0..(p * n + r) * n + c0 + win]);
-                }
-            }
-            let o = net.run(win, &part, coarse_norm);
-            let keep = |s: usize| if s == 0 { 0 } else { COARSE_OVERLAP / 2 };
-            for r in keep(r0)..win {
-                for c in keep(c0)..win {
-                    let (i, j) = (r * win + c, (r0 + r) * n + c0 + c);
-                    if photo.is_some() && (0..3).all(|b| x[b * n * n + j] == 0) {
-                        continue;
-                    }
-                    y.class[j] = (0..AREAS).max_by(|&a, &b| o[a * win * win + i].total_cmp(&o[b * win * win + i])).unwrap() as u8;
-                }
-            }
-        }
-    }
-    Some(y)
+    Some(run_yard(net, n, COARSE_MPP, COARSE_WIN, COARSE_OVERLAP, tier, &x, photo.is_some(), false))
 }
 
 fn neighbours(n: usize, i: usize) -> impl Iterator<Item = usize> {
@@ -272,85 +212,11 @@ fn neighbours(n: usize, i: usize) -> impl Iterator<Item = usize> {
 }
 
 fn components(n: usize, on: &[bool], zone: &[u32]) -> Vec<Vec<usize>> {
-    let mut seen = vec![false; n * n];
-    let mut out = Vec::new();
-    for s in 0..n * n {
-        if seen[s] || !on[s] {
-            continue;
-        }
-        seen[s] = true;
-        let mut px = vec![s];
-        let mut at = 0;
-        while at < px.len() {
-            for j in neighbours(n, px[at]) {
-                if !seen[j] && on[j] && zone[j] == zone[s] {
-                    seen[j] = true;
-                    px.push(j);
-                }
-            }
-            at += 1;
-        }
-        out.push(px);
-    }
-    out
+    crate::raster::components(n, n, on, Some(zone), false, 1)
 }
 
 fn loops(n: usize, px: &[usize]) -> Vec<Vec<(i32, i32)>> {
-    let set: std::collections::HashSet<usize> = px.iter().copied().collect();
-    let has = |c: i32, r: i32| c >= 0 && r >= 0 && (c as usize) < n && (r as usize) < n && set.contains(&(r as usize * n + c as usize));
-    let mut next: HashMap<(i32, i32), Vec<(i32, i32)>> = HashMap::new();
-    for &i in px {
-        let (c, r) = ((i % n) as i32, (i / n) as i32);
-        for (out, a, b) in [((c, r - 1), (c, r), (c + 1, r)), ((c + 1, r), (c + 1, r), (c + 1, r + 1)), ((c, r + 1), (c + 1, r + 1), (c, r + 1)), ((c - 1, r), (c, r + 1), (c, r))] {
-            if !has(out.0, out.1) {
-                next.entry(a).or_default().push(b);
-            }
-        }
-    }
-    let mut starts: Vec<(i32, i32)> = next.keys().copied().collect();
-    starts.sort_unstable();
-    let mut out = Vec::new();
-    for s in starts {
-        while let Some(first) = next.get_mut(&s).and_then(Vec::pop) {
-            let mut ring = vec![s];
-            let mut cur = first;
-            while cur != s {
-                ring.push(cur);
-                let Some(q) = next.get_mut(&cur).and_then(Vec::pop) else { break };
-                cur = q;
-            }
-            out.push(ring);
-        }
-    }
-    out
-}
-
-fn straighten(pts: &[Vec2], eps: f32) -> Vec<Vec2> {
-    let (a, b) = (pts[0], pts[pts.len() - 1]);
-    let far = (1..pts.len().saturating_sub(1)).map(|i| (i, crate::detect::dist_seg(pts[i], a, b))).max_by(|x, y| x.1.total_cmp(&y.1));
-    match far {
-        Some((i, d)) if d > eps => {
-            let mut out = straighten(&pts[..=i], eps);
-            out.pop();
-            out.extend(straighten(&pts[i..], eps));
-            out
-        }
-        _ => vec![a, b],
-    }
-}
-
-fn smooth_ring(ring: &[Vec2], eps: f32) -> Vec<Vec2> {
-    let d = |k: &usize| (ring[*k].x - ring[0].x).hypot(ring[*k].y - ring[0].y);
-    let far = (0..ring.len()).max_by(|a, b| d(a).total_cmp(&d(b))).unwrap();
-    if far == 0 {
-        return ring.to_vec();
-    }
-    let mut out = straighten(&ring[..=far], eps);
-    out.pop();
-    let back: Vec<Vec2> = ring[far..].iter().chain([&ring[0]]).copied().collect();
-    out.extend(straighten(&back, eps));
-    out.pop();
-    out
+    crate::raster::trace_loops(n, px)
 }
 
 fn thin(w: usize, h: usize, on: &mut [bool]) {
@@ -503,40 +369,20 @@ fn squared(cells: &[(i32, i32)], least: f32) -> Vec<(f32, f32)> {
     (0..m).map(|i| if i % 2 == 0 { (offs[i], offs[(i + 1) % m]) } else { (offs[(i + 1) % m], offs[i]) }).collect()
 }
 
-fn foot(p: Vec2, a: Vec2, b: Vec2) -> Vec2 {
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
-    let t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
-    Vec2::new(a.x + dx * t, a.y + dy * t)
-}
-
-fn meet(p: Vec2, q: Vec2, a: Vec2, b: Vec2) -> Option<Vec2> {
-    let (d, e) = ((q.x - p.x, q.y - p.y), (b.x - a.x, b.y - a.y));
-    let k = d.0 * e.1 - d.1 * e.0;
-    if k.abs() < 1e-4 {
-        return None;
-    }
-    let t = ((a.x - p.x) * e.1 - (a.y - p.y) * e.0) / k;
-    let u = ((a.x - p.x) * d.1 - (a.y - p.y) * d.0) / k;
-    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then(|| Vec2::new(p.x + d.0 * t, p.y + d.1 * t))
-}
-
-fn gap(a: Vec2, b: Vec2) -> f32 {
-    (a.x - b.x).hypot(a.y - b.y)
-}
-
 fn edges(ring: &[Vec2]) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
     (0..ring.len()).map(|i| (ring[i], ring[(i + 1) % ring.len()]))
 }
 
 fn onto_plots(line: &mut [Vec2], plots: &[(Vec2, Vec2)]) {
+    use area::geom::nearest_on_segment;
     let old = line.to_vec();
     for (i, p) in line.iter_mut().enumerate() {
         for w in [i.checked_sub(1).map(|j| (old[j], old[i])), old.get(i + 1).map(|q| (old[i], *q))].into_iter().flatten() {
-            let along = |e: &&(Vec2, Vec2)| ((w.1.x - w.0.x) * (e.1.x - e.0.x) + (w.1.y - w.0.y) * (e.1.y - e.0.y)).abs() > 0.96 * gap(w.0, w.1) * gap(e.0, e.1);
-            let near = plots.iter().filter(along).map(|e| foot(old[i], e.0, e.1)).min_by(|a, b| gap(old[i], *a).total_cmp(&gap(old[i], *b)));
-            if let Some(q) = near.filter(|q| gap(old[i], *q) < SNAP_M) {
-                *p = foot(*p, q, Vec2::new(q.x + w.1.x - w.0.x, q.y + w.1.y - w.0.y));
-                if gap(*p, q) > SNAP_M {
+            let along = |e: &&(Vec2, Vec2)| ((w.1.x - w.0.x) * (e.1.x - e.0.x) + (w.1.y - w.0.y) * (e.1.y - e.0.y)).abs() > 0.96 * w.0.dist(w.1) * e.0.dist(e.1);
+            let near = plots.iter().filter(along).map(|e| nearest_on_segment(old[i], e.0, e.1)).min_by(|a, b| old[i].dist(*a).total_cmp(&old[i].dist(*b)));
+            if let Some(q) = near.filter(|q| old[i].dist(*q) < SNAP_M) {
+                *p = nearest_on_segment(*p, q, Vec2::new(q.x + w.1.x - w.0.x, q.y + w.1.y - w.0.y));
+                if p.dist(q) > SNAP_M {
                     *p = q;
                 }
             }
@@ -545,6 +391,7 @@ fn onto_plots(line: &mut [Vec2], plots: &[(Vec2, Vec2)]) {
 }
 
 fn tied(lines: Vec<Vec<Vec2>>, m: &Scene) -> Vec<Vec<Vec2>> {
+    use area::geom::{nearest_on_segment, seg_intersect};
     let plots: Vec<(Vec2, Vec2)> = m.lots.iter().flat_map(|l| edges(&l.outline)).collect();
     let walls: Vec<(Vec2, Vec2)> = m.buildings.iter().flat_map(|b| edges(&b.footprint)).collect();
     let mut lines = lines;
@@ -557,20 +404,21 @@ fn tied(lines: Vec<Vec<Vec2>>, m: &Scene) -> Vec<Vec<Vec2>> {
         let mut held = 0;
         for e in [0, l.len() - 1] {
             let p = l[e];
-            let others = old.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, o)| o.windows(2).map(|w| foot(p, w[0], w[1])));
-            let near = others.chain(walls.iter().map(|w| foot(p, w.0, w.1))).chain(plots.iter().map(|w| w.0)).min_by(|a, b| gap(p, *a).total_cmp(&gap(p, *b)));
+            let others = old.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, o)| o.windows(2).map(|w| nearest_on_segment(p, w[0], w[1])));
+            let near = others.chain(walls.iter().map(|w| nearest_on_segment(p, w.0, w.1))).chain(plots.iter().map(|w| w.0)).min_by(|a, b| p.dist(*a).total_cmp(&p.dist(*b)));
             let from = if e == 0 { l[1] } else { l[l.len() - 2] };
             let ahead = || {
-                let far = (p.x + (p.x - from.x) / gap(p, from).max(0.01) * AHEAD_M, p.y + (p.y - from.y) / gap(p, from).max(0.01) * AHEAD_M);
+                let d = p.dist(from).max(0.01);
+                let far = Vec2::new(p.x + (p.x - from.x) / d * AHEAD_M, p.y + (p.y - from.y) / d * AHEAD_M);
                 let rows = old.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, o)| o.windows(2).map(|w| (w[0], w[1])));
-                rows.chain(walls.iter().copied()).chain(plots.iter().copied()).filter_map(|(a, b)| meet(p, Vec2::new(far.0, far.1), a, b)).min_by(|a, b| gap(p, *a).total_cmp(&gap(p, *b)))
+                rows.chain(walls.iter().copied()).chain(plots.iter().copied()).filter_map(|(a, b)| seg_intersect(p, far, a, b).map(|(t, _)| p.lerp(far, t))).min_by(|a, b| p.dist(*a).total_cmp(&p.dist(*b)))
             };
-            if let Some(q) = near.filter(|q| gap(p, *q) < TIE_M).or_else(ahead) {
+            if let Some(q) = near.filter(|q| p.dist(*q) < TIE_M).or_else(ahead) {
                 l[e] = q;
                 held += 1;
             }
         }
-        l.dedup_by(|a, b| gap(*a, *b) < 0.05);
+        l.dedup_by(|a, b| a.dist(*b) < 0.05);
         if l.len() >= 2 && area::geom::line_length(&l) >= [STRAY_M, 0.6 * STRAY_M, 1.5][held] {
             kept.push(l);
         }
@@ -623,10 +471,11 @@ impl Yard {
     }
 
     fn drawn(&self, px: &[usize], old: &[Vec2]) -> Option<Vec<Vec2>> {
-        let k = old.len();
-        let long = (0..k).map(|i| (old[i], old[(i + 1) % k])).max_by(|a, b| (a.1.x - a.0.x).hypot(a.1.y - a.0.y).total_cmp(&(b.1.x - b.0.x).hypot(b.1.y - b.0.y)))?;
-        let l = (long.1.x - long.0.x).hypot(long.1.y - long.0.y).max(1e-3);
-        let (ux, uy) = ((long.1.x - long.0.x) / l, (long.1.y - long.0.y) / l);
+        if old.len() < 2 {
+            return None;
+        }
+        let u = area::geom::longest_edge_dir(old);
+        let (ux, uy) = (u.x, u.y);
         let set: std::collections::HashSet<usize> = px.iter().copied().collect();
         let uv: Vec<(f32, f32)> = px.iter().map(|&i| self.point(i)).map(|p| (p.x * ux + p.y * uy, p.y * ux - p.x * uy)).collect();
         let lo = uv.iter().fold((f32::MAX, f32::MAX), |a, p| (a.0.min(p.0), a.1.min(p.1)));
@@ -638,16 +487,7 @@ impl Yard {
             let p = world(o.0 + ((i % w) as f32 + 0.5) * MPP, o.1 + ((i / w) as f32 + 0.5) * MPP);
             p.x >= 0.0 && p.y > 0.0 && p.x < size && p.y < size && set.contains(&(((size - p.y) / MPP) as usize * self.n + (p.x / MPP) as usize))
         }).collect();
-        let spread = |m: &[bool], want: bool| -> Vec<bool> {
-            (0..w * h).map(|i| {
-                let (x, y) = ((i % w) as i32, (i / w) as i32);
-                (-2..=2).any(|dy| (-2..=2).any(|dx| {
-                    let (a, b) = (x + dx, y + dy);
-                    a >= 0 && b >= 0 && a < w as i32 && b < h as i32 && m[b as usize * w + a as usize] == want
-                })) == want
-            }).collect()
-        };
-        let clean = [true, false, false, true].into_iter().fold(raw, |m, want| spread(&m, want));
+        let clean = crate::raster::open_box(&crate::raster::close_box(&raw, w, h, 2), w, h, 2);
         let cells: Vec<(i32, i32)> = (0..w * h).filter(|&i| clean[i]).map(|i| ((i % w) as i32, (i / w) as i32)).collect();
         let ring: Vec<Vec2> = squared(&cells, JOG_M / MPP).into_iter().map(|(x, y)| world(o.0 + x * MPP, o.1 + y * MPP)).map(|p| self.kept(p)).collect();
         let seen = px.len() as f32 * MPP * MPP;
@@ -751,11 +591,11 @@ impl Yard {
             let area = px.len() as f32 * self.mpp * self.mpp;
             let mut it = rings.into_iter();
             let outer = it.next()?;
-            let rect = min_rect(&hull(outer.iter().map(|p| (p.x as f64, p.y as f64)).collect()));
-            let boxy = !matches!(class, STREET | WALK | LAWN | CANOPY | GRASSLAND | BARE | WETLAND) && area as f64 >= 0.85 * rect.1 * rect.2 && rect.0.len() == 4;
-            let outer = if boxy { rect.0.iter().map(|p| self.kept(Vec2::new(p.0 as f32, p.1 as f32))).collect() } else { smooth_ring(&outer, if apron { 0.6 } else { 0.35 }) };
+            let rect = area::geom::min_rect(&outer);
+            let boxy = !matches!(class, STREET | WALK | LAWN | CANOPY | GRASSLAND | BARE | WETLAND) && rect.is_some_and(|(_, l, s, _)| area >= 0.85 * l * s);
+            let outer = if boxy { rect.unwrap().0.into_iter().map(|p| self.kept(p)).collect() } else { area::geom::simplify_ring(&outer, if apron { 0.6 } else { 0.35 }) };
             let outer: Vec<Vec2> = outer.into_iter().map(|p| self.kept(p)).collect();
-            let holes = it.filter(|h| signed_area(h).abs() >= 2.0).map(|h| smooth_ring(&h, 0.35)).filter(|h| h.len() >= 3).collect();
+            let holes = it.filter(|h| signed_area(h).abs() >= 2.0).map(|h| area::geom::simplify_ring(&h, 0.35)).filter(|h| h.len() >= 3).collect();
             (outer.len() >= 3).then_some(Region { area, outer, holes })
         }).collect()
     }
@@ -780,13 +620,13 @@ impl Yard {
             thin(w, h, &mut part);
             for s in strokes(w, h, &part) {
                 let pts: Vec<Vec2> = s.iter().map(|&i| self.point((i / w + r0 - 1) * self.n + i % w + c0 - 1)).collect();
-                out.push(straighten(&pts, 0.45));
+                out.push(area::geom::simplify_line(&pts, 0.45));
             }
         }
         out.retain(|l| l.len() >= 2 && area::geom::line_length(l) >= 1.0);
         let mut out = join(out, 2.5);
         out.retain(|l| area::geom::line_length(l) >= least_m);
-        out.iter().map(|l| straighten(l, 0.45)).collect()
+        out.iter().map(|l| area::geom::simplify_line(l, 0.45)).collect()
     }
 
     fn blobs(&self, k: usize, cut: u8, least_px: usize) -> Vec<(Vec2, f32)> {
@@ -804,9 +644,10 @@ impl Yard {
             let area = px.len() as f32 * MPP * MPP;
             let count = |k: u8| px.iter().filter(|&&i| self.class[i] == k).count();
             let kind = OUT.iter().max_by_key(|k| count(k.0)).unwrap().1;
-            let rect = min_rect(&hull(px.iter().flat_map(|&i| [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(dc, dr)| self.corner(((i % self.n) as i32 + dc, (i / self.n) as i32 + dr)))).map(|p| (p.x as f64, p.y as f64)).collect()));
-            let boxy = (area as f64) > 0.72 * rect.1 * rect.2 && rect.1 >= 1.8 && rect.2 <= 3.5 * rect.1.max(0.1);
-            ((6.0..=120.0).contains(&area) && boxy).then(|| (kind, rect.0.iter().map(|p| self.kept(Vec2::new(p.0 as f32, p.1 as f32))).collect()))
+            let corners: Vec<Vec2> = px.iter().flat_map(|&i| [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(dc, dr)| self.corner(((i % self.n) as i32 + dc, (i / self.n) as i32 + dr)))).collect();
+            let (rect, long, short, _) = area::geom::min_rect(&corners)?;
+            let boxy = area > 0.72 * long * short && short >= 1.8 && long <= 3.5 * short.max(0.1);
+            ((6.0..=120.0).contains(&area) && boxy).then(|| (kind, rect.into_iter().map(|p| self.kept(p)).collect()))
         }).collect()
     }
 

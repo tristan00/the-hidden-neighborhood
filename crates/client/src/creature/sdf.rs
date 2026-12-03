@@ -1,6 +1,7 @@
 use bevy::prelude::*;
+use serde::Deserialize;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize)]
 pub enum Part {
     Head,
     Neck,

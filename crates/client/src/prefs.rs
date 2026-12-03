@@ -1,9 +1,13 @@
+use std::path::PathBuf;
+
+use bevy::app::AppExit;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode};
-use std::path::PathBuf;
 
 use crate::Settings;
+
+const SAVE_DEBOUNCE_S: f32 = 0.35;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bind {
@@ -69,6 +73,9 @@ acts! {
     Jump "Jump" "Move" K(KeyCode::Space);
     Use "Use" "Act" K(KeyCode::KeyE);
     Carry "Carry" "Act" K(KeyCode::KeyR);
+    Knock "Tip / Sabotage" "Act" K(KeyCode::KeyF);
+    Call "Chatter / Lure" "Act" K(KeyCode::KeyQ);
+    Sense "Animal senses" "Act" K(KeyCode::KeyC);
     Bite "Bite" "Act" M(MouseButton::Left);
     Claw "Claw" "Act" M(MouseButton::Right);
     Feed "Feed" "Act" K(KeyCode::KeyG);
@@ -104,12 +111,30 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { sensitivity: 1.0, invert_y: false, follow: true, fov: 60.0, ui: 1.0, fullscreen: true, vsync: true, toggle_run: false, toggle_sneak: false, binds: ACTS.iter().map(|a| a.3).collect() }
+        Prefs {
+            sensitivity: 1.0,
+            invert_y: false,
+            follow: false,
+            fov: 60.0,
+            ui: 1.0,
+            fullscreen: true,
+            vsync: true,
+            toggle_run: false,
+            toggle_sneak: false,
+            binds: ACTS.iter().map(|a| a.3).collect(),
+        }
     }
 }
 
 fn file() -> PathBuf {
-    area_describer::data_dir().join("settings.txt")
+    area::data_dir().join("settings.txt")
+}
+
+fn write_prefs(prefs: &Prefs) {
+    let saved = std::fs::create_dir_all(area::data_dir()).and_then(|()| std::fs::write(file(), prefs.to_text()));
+    if let Err(e) = saved {
+        eprintln!("urban_life: settings: {e}");
+    }
 }
 
 impl Prefs {
@@ -201,14 +226,20 @@ impl Binds<'_> {
     }
 }
 
+#[derive(Resource, Default)]
+struct PendingSave(Option<f32>);
+
 pub struct PrefsPlugin;
 
 impl Plugin for PrefsPlugin {
     fn build(&self, app: &mut App) {
         let scripted = app.world().resource::<Settings>().scripted();
         let saved = if scripted { None } else { std::fs::read_to_string(file()).ok() };
-        app.insert_resource(saved.map_or_else(Prefs::default, |t| Prefs::parse(&t))).init_resource::<Covered>();
-        app.add_systems(Update, (fit_window, apply, store));
+        app.insert_resource(saved.map_or_else(Prefs::default, |t| Prefs::parse(&t)))
+            .init_resource::<Covered>()
+            .init_resource::<PendingSave>()
+            .add_systems(Update, (fit_window, apply, store))
+            .add_systems(Last, flush);
     }
 }
 
@@ -230,17 +261,34 @@ fn apply(prefs: Res<Prefs>, settings: Res<Settings>, mut window: Query<&mut Wind
         return;
     }
     if let Ok(mut w) = window.single_mut() {
-        w.mode = if prefs.fullscreen { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };
-        w.present_mode = if prefs.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync };
+        let mode = if prefs.fullscreen { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };
+        if w.mode != mode {
+            w.mode = mode;
+        }
+        let present = if prefs.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync };
+        if w.present_mode != present {
+            w.present_mode = present;
+        }
     }
 }
 
-fn store(prefs: Res<Prefs>, settings: Res<Settings>) {
-    if prefs.is_changed() && !prefs.is_added() && !settings.scripted() {
-        let saved = std::fs::create_dir_all(area_describer::data_dir()).and_then(|()| std::fs::write(file(), prefs.to_text()));
-        if let Err(e) = saved {
-            eprintln!("urban_life: settings: {e}");
-        }
+fn store(prefs: Res<Prefs>, settings: Res<Settings>, time: Res<Time<Real>>, mut pending: ResMut<PendingSave>) {
+    if settings.scripted() {
+        return;
+    }
+    let now = time.elapsed_secs();
+    if prefs.is_changed() && !prefs.is_added() {
+        pending.0 = Some(now + SAVE_DEBOUNCE_S);
+    }
+    if pending.0.is_some_and(|at| now >= at) {
+        pending.0 = None;
+        write_prefs(&prefs);
+    }
+}
+
+fn flush(mut exits: MessageReader<AppExit>, prefs: Res<Prefs>, settings: Res<Settings>, mut pending: ResMut<PendingSave>) {
+    if exits.read().next().is_some() && !settings.scripted() && pending.0.take().is_some() {
+        write_prefs(&prefs);
     }
 }
 
@@ -261,5 +309,6 @@ mod tests {
     fn bad_settings_fall_back() {
         assert_eq!(Prefs::parse("sensitivity nan\nfov x\nbind.Jump Nope\nrubbish"), Prefs::default());
         assert_eq!(Prefs::parse("fov 500").fov, 90.0);
+        assert!(!Prefs::default().follow);
     }
 }

@@ -1,9 +1,5 @@
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
 pub const TILE_PX: f64 = 256.0;
-pub const USER_AGENT: &str = "urban-life-mapgen/0.1";
 const EQUATOR_M_PER_PX: f64 = 156_543.033_928_041;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,6 +23,15 @@ pub fn latlon_of_world_px(x: f64, y: f64, zoom: u32) -> (f64, f64) {
     let lon = x / world * 360.0 - 180.0;
     let lat = (std::f64::consts::PI * (1.0 - 2.0 * y / world)).sinh().atan().to_degrees();
     (lat, lon)
+}
+
+pub fn tile_xy(lat: f64, lon: f64, zoom: u32) -> (f64, f64) {
+    let (x, y) = world_px(lat, lon, zoom);
+    (x / TILE_PX, y / TILE_PX)
+}
+
+pub fn tile_latlon(x: f64, y: f64, zoom: u32) -> (f64, f64) {
+    latlon_of_world_px(x * TILE_PX, y * TILE_PX, zoom)
 }
 
 pub fn metres_per_px(lat: f64, zoom: u32) -> f64 {
@@ -78,33 +83,19 @@ impl View {
     }
 }
 
-pub fn tile_path(cache_dir: &Path, zoom: u32, x: u32, y: u32) -> PathBuf {
-    cache_dir.join("tiles").join(zoom.to_string()).join(x.to_string()).join(format!("{y}.png"))
-}
-
 fn is_png(b: &[u8]) -> bool {
     b.starts_with(&[0x89, b'P', b'N', b'G'])
 }
 
-pub fn fetch_tile(cache_dir: &Path, zoom: u32, x: u32, y: u32) -> Result<Vec<u8>, String> {
-    let path = tile_path(cache_dir, zoom, x, y);
-    if let Ok(b) = std::fs::read(&path) {
-        if is_png(&b) {
-            return Ok(b);
-        }
-    }
+pub fn fetch_tile_with(http: &crate::net::HttpClient, zoom: u32, x: u32, y: u32) -> Result<Vec<u8>, String> {
     let url = format!("https://tile.openstreetmap.org/{zoom}/{x}/{y}.png");
-    let out = Command::new("curl")
-        .args(["-s", "-f", "--connect-timeout", "8", "-m", "30", "-A", USER_AGENT])
-        .arg(&url)
-        .output()
-        .map_err(|e| format!("cannot run curl: {e}"))?;
-    if !out.status.success() || !is_png(&out.stdout) {
-        return Err(format!("tile {zoom}/{x}/{y} could not be fetched ({})", out.status));
+    let body = http.get_retry(&url, 30, 2)?;
+    if !is_png(&body) {
+        return Err(format!("tile {zoom}/{x}/{y} is not a PNG"));
     }
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&path, &out.stdout).map_err(|e| e.to_string())?;
-    Ok(out.stdout)
+    Ok(body)
+}
+
+pub fn fetch_tile(zoom: u32, x: u32, y: u32) -> Result<Vec<u8>, String> {
+    fetch_tile_with(&crate::net::HttpClient::new(crate::net::NetPolicy::default()), zoom, x, y)
 }

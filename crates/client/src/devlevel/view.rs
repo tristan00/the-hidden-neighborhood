@@ -12,7 +12,7 @@ use super::{call, DevWorld};
 use crate::camera::FollowCamera;
 use crate::engine::gait::IndividualTraits;
 use crate::engine::track::{Behind, Track};
-use crate::engine::{LocoIntent, LocoState, ModelRegistry, SpawnCx};
+use crate::engine::{LocoIntent, LocoState, ModelRegistry};
 use crate::geom::{rgb, to_bevy, Geo};
 use crate::people::{self, Act, Doing};
 use crate::ui::style::{panel, panel_border, text, INK, PANEL_BG, SMALL_SIZE, TEXT_SIZE};
@@ -43,18 +43,6 @@ struct DevPanel;
 #[derive(Resource, Default)]
 struct Ending {
     at: Option<f32>,
-}
-
-pub fn run_window(built: super::Built, settings: Settings) -> ExitCode {
-    let mut app = App::new();
-    app.add_plugins(crate::screen::plugins("Urban Life - dev level", &settings));
-    let super::Built { map, world, player, .. } = built;
-    crate::sandbox::configure(&mut app, map, settings);
-    app.insert_resource(crate::sandbox::PresetDriver(Some(player))).insert_resource(world).add_plugins(DevViewPlugin);
-    match app.run() {
-        AppExit::Success => ExitCode::SUCCESS,
-        AppExit::Error(c) => ExitCode::from(c.get()),
-    }
 }
 
 #[derive(Component)]
@@ -110,13 +98,16 @@ pub struct LiveViewPlugin;
 
 impl Plugin for LiveViewPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_town.after(crate::sandbox::spawn_world)).add_systems(
-            Update,
-            (
-                sync_dens,
-                (sync_people, sync_pets, sync_cars, sync_doors, crate::furnishings::sync, roster, sync_crew, chips).chain().after(crate::sandbox::drive_player).before(crate::engine::gait::drive_gait),
-            ),
-        );
+        app.add_systems(OnEnter(crate::screen::AppPhase::World), spawn_town.in_set(crate::sandbox::WorldEnter::After).run_if(resource_exists::<DevWorld>))
+            .add_systems(
+                Update,
+                (
+                    sync_dens,
+                    (sync_people, sync_pets, sync_cars, sync_doors, crate::furnishings::sync, roster, sync_crew, chips).chain().after(crate::sandbox::drive_player).before(crate::engine::gait::drive_gait),
+                )
+                    .run_if(in_state(crate::screen::AppPhase::World))
+                    .run_if(resource_exists::<DevWorld>),
+            );
     }
 }
 
@@ -124,10 +115,17 @@ pub struct DevViewPlugin;
 
 impl Plugin for DevViewPlugin {
     fn build(&self, app: &mut App) {
+        let is_dev = |s: Res<Settings>| s.dev_level.is_some();
         app.init_resource::<Ending>()
             .add_plugins(LiveViewPlugin)
-            .add_systems(Startup, spawn_panel)
-            .add_systems(Update, (keys.before(crate::sandbox::drive_player), (panel_text, sight_cones, end_of_script).after(crate::sandbox::drive_player)));
+            .add_systems(OnEnter(crate::screen::AppPhase::World), spawn_panel.in_set(crate::sandbox::WorldEnter::After).run_if(is_dev))
+            .add_systems(
+                Update,
+                (keys.before(crate::sandbox::drive_player), (panel_text, sight_cones, end_of_script).after(crate::sandbox::drive_player))
+                    .run_if(in_state(crate::screen::AppPhase::World))
+                    .run_if(is_dev)
+                    .run_if(resource_exists::<DevWorld>),
+            );
     }
 }
 
@@ -152,8 +150,7 @@ fn spawn_town(
         let r = &h.plan.residents[p.resident as usize];
         let at = Transform::from_translation(to_bevy(w.pos_of(p.id), w.sim().map().walking_height(w.pos_of(p.id)))).with_rotation(yaw_of(p.life.facing));
         let id = people::model_id(r.look, r.age, r.height_m);
-        let mut cx = SpawnCx { commands: &mut commands, meshes: &mut meshes, mats: &mut mats };
-        if let Some(e) = registry.spawn(&mut cx, &id, r.height_m, at, &r.name) {
+        if let Some(e) = registry.spawn(&mut commands, &id, r.height_m, at, &r.name) {
             commands.entity(e).insert((PersonView(p.id), Track::default()));
         }
     }
@@ -166,8 +163,7 @@ fn spawn_town(
             (PetKind::Cat, _) => "pet:black-cat",
         };
         let at = Transform::from_translation(to_bevy(w.pos_of(p.id), w.sim().map().walking_height(w.pos_of(p.id))));
-        let mut cx = SpawnCx { commands: &mut commands, meshes: &mut meshes, mats: &mut mats };
-        if let Some(e) = registry.spawn(&mut cx, id, pp.length_m, at, &pp.name) {
+        if let Some(e) = registry.spawn(&mut commands, id, pp.length_m, at, &pp.name) {
             commands.entity(e).insert((PetView(p.id), LocoIntent::default(), Track::default(), IndividualTraits(sim::humans::pet_traits(pp))));
         }
     }
@@ -195,7 +191,8 @@ fn spawn_town(
     println!("dev: drawn: {} people, {} pets, {} cars, {} garage doors, {} things", h.humans.len(), h.pets.len(), h.plan.cars.len(), h.plan.garage_doors.len(), h.plan.things.len());
 }
 
-fn spawn_panel(mut commands: Commands) {
+fn spawn_panel(mut commands: Commands, mut ending: ResMut<Ending>) {
+    ending.at = None;
     let mut n = panel();
     n.right = Val::Px(8.0);
     n.top = Val::Px(8.0);
@@ -203,7 +200,7 @@ fn spawn_panel(mut commands: Commands) {
     commands.spawn((DevPanel, n, BackgroundColor(PANEL_BG), panel_border(), children![(Text::new(""), text(SMALL_SIZE - 2.0, INK))]));
 }
 
-fn roster(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, registry: Res<ModelRegistry>, w: Res<DevWorld>, views: Query<(Entity, &CrewView)>) {
+fn roster(mut commands: Commands, registry: Res<ModelRegistry>, w: Res<DevWorld>, views: Query<(Entity, &CrewView)>) {
     let world = w.sim().world();
     let animals = &w.sim().modules.crew.animals;
     for (e, v) in &views {
@@ -219,8 +216,7 @@ fn roster(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Re
             None => (a.def().id.clone(), crate::models::species_length_m(&a.def().id)),
         };
         let label = if Some(a.id) == w.mate { "squad mate".to_string() } else { a.name.clone() };
-        let mut cx = SpawnCx { commands: &mut commands, meshes: &mut meshes, mats: &mut mats };
-        if let Some(e) = registry.spawn(&mut cx, &id, length, Transform::from_translation(to_bevy(body.pos, body.z)), &label) {
+        if let Some(e) = registry.spawn(&mut commands, &id, length, Transform::from_translation(to_bevy(body.pos, body.z)), &label) {
             commands.entity(e).insert((CrewView(a.id), LocoIntent::default(), Track::default()));
             if let Some(d) = driver {
                 commands.entity(e).insert(IndividualTraits(d.me().traits.clone()));
@@ -461,7 +457,7 @@ fn panel_text(w: Res<DevWorld>, q: Query<&Children, With<DevPanel>>, mut texts: 
     let pets_out = h.pets.iter().filter(|p| p.presence == Presence::Outside).count();
     s.push_str(&format!("{} pets, {} out\n", h.pets.len(), pets_out));
     let order = w.mate.and_then(|mate| w.sim().modules.calls.order_of(mate));
-    s.push_str(&format!("squad mate: {}\n", order.map_or("its own business".to_string(), |o| if o.kind == CallKind::Send(Errand::Decoy) { o.phase.name().to_string() } else { o.kind.name().to_string() })));
+    s.push_str(&format!("squad mate: {}\n", order.map_or("its own business", |o| o.status())));
     if let Some(t) = h.eating(me) {
         s.push_str(&format!("eating from the {} ({} seeds left)\n", h.plan.things[t as usize].kind.name(), h.things[t as usize].seeds));
     } else if let Some(t) = w.reachable_thing(here) {

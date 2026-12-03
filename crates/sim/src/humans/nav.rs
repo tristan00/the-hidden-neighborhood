@@ -1,72 +1,29 @@
-
 use crate::map::{AreaKind, MapData, Vec2};
+pub use area::geom::{centroid, nearest_on_segment, point_in_polygon};
+use area::geom::{bbox, seg_intersect};
 
 pub fn dist(a: Vec2, b: Vec2) -> f32 {
-    ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
-}
-
-pub fn centroid(poly: &[Vec2]) -> Vec2 {
-    let n = poly.len().max(1) as f32;
-    Vec2::new(poly.iter().map(|p| p.x).sum::<f32>() / n, poly.iter().map(|p| p.y).sum::<f32>() / n)
-}
-
-fn cross(o: Vec2, a: Vec2, b: Vec2) -> f32 {
-    (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+    a.dist(b)
 }
 
 pub fn segments_intersect(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> bool {
-    let (d1, d2, d3, d4) = (cross(c, d, a), cross(c, d, b), cross(a, b, c), cross(a, b, d));
-    d1 != 0.0 && d2 != 0.0 && d3 != 0.0 && d4 != 0.0 && (d1 > 0.0) != (d2 > 0.0) && (d3 > 0.0) != (d4 > 0.0)
-}
-
-pub fn point_in_polygon(p: Vec2, poly: &[Vec2]) -> bool {
-    let mut inside = false;
-    let mut j = poly.len() - 1;
-    for i in 0..poly.len() {
-        let (a, b) = (poly[i], poly[j]);
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
+    seg_intersect(a, b, c, d).is_some_and(|(t, u)| t > 0.0 && t < 1.0 && u > 0.0 && u < 1.0)
 }
 
 pub fn segment_crosses_polygon(a: Vec2, b: Vec2, poly: &[Vec2]) -> bool {
-    if point_in_polygon(a, poly) || point_in_polygon(b, poly) {
-        return true;
-    }
-    (0..poly.len()).any(|i| segments_intersect(a, b, poly[i], poly[(i + 1) % poly.len()]))
-}
-
-pub fn nearest_on_segment(p: Vec2, a: Vec2, b: Vec2) -> Vec2 {
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
-    let l2 = dx * dx + dy * dy;
-    if l2 <= f32::EPSILON {
-        return a;
-    }
-    let t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / l2).clamp(0.0, 1.0);
-    Vec2::new(a.x + dx * t, a.y + dy * t)
+    point_in_polygon(a, poly)
+        || point_in_polygon(b, poly)
+        || (0..poly.len()).any(|i| segments_intersect(a, b, poly[i], poly[(i + 1) % poly.len()]))
 }
 
 pub fn nearest_on_polyline(p: Vec2, pts: &[Vec2], closed: bool) -> Option<Vec2> {
-    let n = pts.len();
-    if n == 0 {
-        return None;
+    match pts.len() {
+        0 => None,
+        1 => Some(pts[0]),
+        n => (0..if closed { n } else { n - 1 })
+            .map(|i| nearest_on_segment(p, pts[i], pts[(i + 1) % n]))
+            .min_by(|a, b| p.dist(*a).total_cmp(&p.dist(*b))),
     }
-    if n == 1 {
-        return Some(pts[0]);
-    }
-    let segs = if closed { n } else { n - 1 };
-    let mut best: Option<(f32, Vec2)> = None;
-    for i in 0..segs {
-        let q = nearest_on_segment(p, pts[i], pts[(i + 1) % n]);
-        let d = dist(p, q);
-        if best.map_or(true, |(bd, _)| d < bd) {
-            best = Some((d, q));
-        }
-    }
-    best.map(|(_, q)| q)
 }
 
 fn obstacles(map: &MapData) -> impl Iterator<Item = &[Vec2]> {
@@ -76,23 +33,12 @@ fn obstacles(map: &MapData) -> impl Iterator<Item = &[Vec2]> {
         .chain(map.areas.iter().filter(|a| a.kind == AreaKind::Water).map(|a| a.polygon.as_slice()))
 }
 
-pub fn clear_segment(map: &MapData, a: Vec2, b: Vec2) -> bool {
-    !map.is_blocked(a) && !map.is_blocked(b) && !obstacles(map).any(|p| segment_crosses_polygon(a, b, p))
-}
-
-pub fn sight_blocked(map: &MapData, a: Vec2, b: Vec2) -> bool {
-    map.buildings.iter().any(|bd| segment_crosses_polygon(a, b, &bd.footprint))
-}
-
 fn inflated_corners(poly: &[Vec2], margin: f32) -> Vec<Vec2> {
     let c = centroid(poly);
-    poly.iter()
-        .map(|p| {
-            let (dx, dy) = (p.x - c.x, p.y - c.y);
-            let l = (dx * dx + dy * dy).sqrt().max(1e-3);
-            Vec2::new(p.x + dx / l * margin, p.y + dy / l * margin)
-        })
-        .collect()
+    poly.iter().map(|&p| {
+        let d = p - c;
+        p + d * (margin / d.len().max(1e-3))
+    }).collect()
 }
 
 struct Obstacle<'a> {
@@ -110,11 +56,7 @@ impl Obstacle<'_> {
 fn obstacles_in(map: &MapData, minx: f32, maxx: f32, miny: f32, maxy: f32) -> Vec<Obstacle<'_>> {
     obstacles(map)
         .filter_map(|poly| {
-            let (mut min, mut max) = (Vec2::new(f32::INFINITY, f32::INFINITY), Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY));
-            for p in poly.iter() {
-                min = Vec2::new(min.x.min(p.x), min.y.min(p.y));
-                max = Vec2::new(max.x.max(p.x), max.y.max(p.y));
-            }
+            let (min, max) = bbox(poly);
             (max.x >= minx && min.x <= maxx && max.y >= miny && min.y <= maxy).then_some(Obstacle { poly, min, max })
         })
         .collect()
@@ -125,9 +67,7 @@ fn blocked_local(map: &MapData, local: &[Obstacle], p: Vec2) -> bool {
 }
 
 fn clear_between_free(local: &[Obstacle], a: Vec2, b: Vec2) -> bool {
-    !local.iter().any(|o| {
-        o.near_segment(a, b) && (0..o.poly.len()).any(|i| segments_intersect(a, b, o.poly[i], o.poly[(i + 1) % o.poly.len()]))
-    })
+    !local.iter().any(|o| o.near_segment(a, b) && (0..o.poly.len()).any(|i| segments_intersect(a, b, o.poly[i], o.poly[(i + 1) % o.poly.len()])))
 }
 
 pub fn find_path(map: &MapData, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
@@ -156,20 +96,10 @@ fn grid_path(map: &MapData, a: Vec2, b: Vec2, margin: f32) -> Option<Vec<Vec2>> 
     let idx = |c: (i32, i32)| ((c.1 - y0) * w + (c.0 - x0)) as usize;
     let free_near = |p: Vec2| -> Option<(i32, i32)> {
         let c = cell_of(p);
-        let mut best: Option<(f32, (i32, i32))> = None;
-        for dy in -1..=1 {
-            for dx in -1..=1 {
-                let n = (c.0 + dx, c.1 + dy);
-                if n.0 < x0 || n.0 > x1 || n.1 < y0 || n.1 > y1 || map.is_blocked(centre(n)) || !clear_between_free(&local, p, centre(n)) {
-                    continue;
-                }
-                let d = dist(p, centre(n));
-                if best.map_or(true, |(bd, _)| d < bd) {
-                    best = Some((d, n));
-                }
-            }
-        }
-        best.map(|(_, n)| n)
+        (-1..=1)
+            .flat_map(|dy| (-1..=1).map(move |dx| (c.0 + dx, c.1 + dy)))
+            .filter(|&n| n.0 >= x0 && n.0 <= x1 && n.1 >= y0 && n.1 <= y1 && !map.is_blocked(centre(n)) && clear_between_free(&local, p, centre(n)))
+            .min_by(|&u, &v| p.dist(centre(u)).total_cmp(&p.dist(centre(v))))
     };
     let (start, goal) = (free_near(a)?, free_near(b)?);
     let mut g = vec![u32::MAX; (w * h) as usize];
@@ -249,24 +179,15 @@ fn find_path_within(map: &MapData, a: Vec2, b: Vec2, margin: f32) -> Option<Vec<
     let mut done = vec![false; n];
     best[0] = 0.0;
     loop {
-        let mut u = usize::MAX;
-        for i in 0..n {
-            if !done[i] && best[i].is_finite() && (u == usize::MAX || best[i] + dist(nodes[i], b) < best[u] + dist(nodes[u], b)) {
-                u = i;
-            }
-        }
-        if u == usize::MAX || u == 1 {
-            break;
-        }
+        let u = (0..n).filter(|&i| !done[i] && best[i].is_finite()).min_by(|&i, &j| (best[i] + nodes[i].dist(b)).total_cmp(&(best[j] + nodes[j].dist(b))));
+        let Some(u) = u.filter(|&u| u != 1) else { break };
         done[u] = true;
         for v in 0..n {
-            if done[v] {
-                continue;
-            }
-            let d = best[u] + dist(nodes[u], nodes[v]);
-            if d < best[v] && clear_between_free(&local, nodes[u], nodes[v]) {
-                best[v] = d;
-                prev[v] = u;
+            if !done[v] {
+                let d = best[u] + nodes[u].dist(nodes[v]);
+                if d < best[v] && clear_between_free(&local, nodes[u], nodes[v]) {
+                    (best[v], prev[v]) = (d, u);
+                }
             }
         }
     }
@@ -284,12 +205,11 @@ fn find_path_within(map: &MapData, a: Vec2, b: Vec2, margin: f32) -> Option<Vec<
 }
 
 pub fn step_toward(map: &MapData, pos: Vec2, target: Vec2, step: f32) -> (Vec2, bool) {
-    let d = dist(pos, target);
+    let d = pos.dist(target);
     if d <= 1e-4 {
         return (pos, false);
     }
-    let k = (step / d).min(1.0);
-    let full = Vec2::new(pos.x + (target.x - pos.x) * k, pos.y + (target.y - pos.y) * k);
+    let full = pos.lerp(target, (step / d).min(1.0));
     for p in [full, Vec2::new(full.x, pos.y), Vec2::new(pos.x, full.y)] {
         if p != pos && !map.is_blocked(p) {
             return (p, true);

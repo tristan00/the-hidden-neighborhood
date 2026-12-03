@@ -1,4 +1,4 @@
-use crate::detect::dist_seg;
+use area::geom::dist_seg;
 use crate::scene::{point_in_polygon, signed_area, Vec2};
 use area::RoofFace;
 use std::collections::{HashMap, HashSet, VecDeque};

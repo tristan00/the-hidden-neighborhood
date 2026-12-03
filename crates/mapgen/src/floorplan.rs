@@ -1,3 +1,4 @@
+use area::geom::{bbox, centroid, longest_edge_dir, Frame2D};
 use sim::map::{point_in_polygon, Interior, LevelKind, MapData, PassageKind, RoomKind, Vec2};
 
 const PX: f32 = 40.0;
@@ -24,10 +25,9 @@ impl Sheet {
     }
 
     fn fill(&mut self, poly: &[Vec2], c: [u8; 3]) {
-        let span = |f: fn(&Vec2) -> f32| poly.iter().map(f).fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
-        let ((x0, x1), (y0, y1)) = (span(|p| p.x), span(|p| p.y));
-        for y in y0.floor() as i32..=y1.ceil() as i32 {
-            for x in x0.floor() as i32..=x1.ceil() as i32 {
+        let (lo, hi) = bbox(poly);
+        for y in lo.y.floor() as i32..=hi.y.ceil() as i32 {
+            for x in lo.x.floor() as i32..=hi.x.ceil() as i32 {
                 if point_in_polygon(Vec2::new(x as f32 + 0.5, y as f32 + 0.5), poly) {
                     self.dot(x, y, c);
                 }
@@ -36,9 +36,8 @@ impl Sheet {
     }
 
     fn line(&mut self, a: Vec2, b: Vec2, half: f32, c: [u8; 3]) {
-        let len = (b.x - a.x).hypot(b.y - a.y).max(1e-3);
-        let n = Vec2::new(-(b.y - a.y) / len * half, (b.x - a.x) / len * half);
-        self.fill(&[Vec2::new(a.x + n.x, a.y + n.y), Vec2::new(b.x + n.x, b.y + n.y), Vec2::new(b.x - n.x, b.y - n.y), Vec2::new(a.x - n.x, a.y - n.y)], c);
+        let n = ((b - a) / a.dist(b).max(1e-3)).perp() * half;
+        self.fill(&[a + n, b + n, b - n, a - n], c);
     }
 
     fn text(&mut self, at: Vec2, word: &str, scale: i32, c: [u8; 3]) {
@@ -70,18 +69,11 @@ fn tint(k: RoomKind) -> [u8; 3] {
     }
 }
 
-fn centre(p: &[Vec2]) -> Vec2 {
-    Vec2::new(p.iter().map(|q| q.x).sum::<f32>() / p.len() as f32, p.iter().map(|q| q.y).sum::<f32>() / p.len() as f32)
-}
-
 fn panel(sheet: &mut Sheet, m: &MapData, it: &Interior, li: usize, at: Vec2) {
     let b = &m.buildings[it.building as usize];
-    let o = b.footprint[0];
-    let u = sim::map::longest_edge_dir(&b.footprint);
-    let v = Vec2::new(-u.y, u.x);
-    let local = |p: Vec2| ((p.x - o.x) * u.x + (p.y - o.y) * u.y, (p.x - o.x) * v.x + (p.y - o.y) * v.y);
-    let (s0, t0) = b.footprint.iter().map(|p| local(*p)).fold((f32::MAX, f32::MAX), |a, q| (a.0.min(q.0), a.1.min(q.1)));
-    let to = |p: Vec2| Vec2::new(at.x + (local(p).0 - s0) * PX, at.y + (local(p).1 - t0) * PX);
+    let frame = Frame2D::from_dir(b.footprint[0], longest_edge_dir(&b.footprint));
+    let (s0, t0) = b.footprint.iter().map(|&p| frame.to_local(p)).fold((f32::MAX, f32::MAX), |a, q| (a.0.min(q.x), a.1.min(q.y)));
+    let to = |p: Vec2| at + (frame.to_local(p) - Vec2::new(s0, t0)) * PX;
     let all = |p: &[Vec2]| p.iter().map(|q| to(*q)).collect::<Vec<_>>();
     let l = it.levels[li];
     let here = |z: f32| (z - l.floor_z).abs() < 0.3;
@@ -91,16 +83,15 @@ fn panel(sheet: &mut Sheet, m: &MapData, it: &Interior, li: usize, at: Vec2) {
     }
     for p in it.passages.iter().filter(|p| p.kind == PassageKind::Stair && (here(p.bottom_z) || here(p.floor_at(1.0)))) {
         sheet.line(to(p.a), to(p.b), p.half_width_m * PX, [150, 150, 150]);
+        let n = ((p.b - p.a) / p.length()).perp() * p.half_width_m;
         for k in 0..(p.length() / 0.25) as usize {
-            let c = Vec2::new(p.a.x + (p.b.x - p.a.x) * k as f32 * 0.25 / p.length(), p.a.y + (p.b.y - p.a.y) * k as f32 * 0.25 / p.length());
-            let d = to(c);
-            let e = to(Vec2::new(c.x - (p.b.y - p.a.y) / p.length() * p.half_width_m, c.y + (p.b.x - p.a.x) / p.length() * p.half_width_m));
-            sheet.line(Vec2::new(2.0 * d.x - e.x, 2.0 * d.y - e.y), e, 0.6, if here(p.bottom_z) { [90, 90, 90] } else { [200, 200, 200] });
+            let c = p.a.lerp(p.b, k as f32 * 0.25 / p.length());
+            sheet.line(to(c - n), to(c + n), 0.6, if here(p.bottom_z) { [90, 90, 90] } else { [200, 200, 200] });
         }
     }
     for f in it.furniture.iter().filter(|f| f.level as usize == li) {
         sheet.fill(&all(&f.corners()), [120, 104, 88]);
-        let inner = sim::map::Furniture { half: Vec2::new(f.half.x - 0.04, f.half.y - 0.04), ..*f };
+        let inner = sim::map::Furniture { half: f.half - Vec2::new(0.04, 0.04), ..*f };
         sheet.fill(&all(&inner.corners()), [238, 232, 222]);
         sheet.text(to(f.centre), &format!("{:?}", f.kind), 2, [70, 50, 40]);
     }
@@ -125,17 +116,17 @@ fn panel(sheet: &mut Sheet, m: &MapData, it: &Interior, li: usize, at: Vec2) {
         sheet.line(to(w.a), to(w.b), 2.5, [60, 130, 240]);
     }
     for s in it.stashes.iter().filter(|s| s.level as usize == li) {
-        sheet.line(to(s.pos), to(Vec2::new(s.pos.x + 0.01, s.pos.y)), 4.0, [220, 40, 40]);
+        sheet.line(to(s.pos), to(s.pos + Vec2::new(0.01, 0.0)), 4.0, [220, 40, 40]);
     }
     for r in it.rooms.iter().filter(|r| r.level as usize == li) {
-        sheet.text(to(centre(&r.outline)), &format!("{:?}", r.kind), 3, [30, 30, 120]);
+        sheet.text(to(centroid(&r.outline)), &format!("{:?}", r.kind), 3, [30, 30, 120]);
     }
 }
 
 pub fn sheet_png(m: &MapData, homes: &[usize]) -> Vec<u8> {
     let span = |it: &Interior| {
         let fp = &m.buildings[it.building as usize].footprint;
-        let d = (0..fp.len()).flat_map(|i| (0..fp.len()).map(move |j| (i, j))).map(|(i, j)| (fp[i].x - fp[j].x).hypot(fp[i].y - fp[j].y)).fold(0.0, f32::max);
+        let d = (0..fp.len()).flat_map(|i| (0..fp.len()).map(move |j| fp[i].dist(fp[j]))).fold(0.0, f32::max);
         d * PX + 2.0 * PAD
     };
     let its: Vec<&Interior> = homes.iter().filter_map(|i| m.interiors.iter().find(|it| it.building as usize == *i)).collect();

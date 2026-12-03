@@ -21,36 +21,27 @@ const MIN_DRIVE_M: f32 = 2.1;
 const MAX_STRAY_M: f32 = 4.0;
 
 pub struct Seen {
-    w: usize,
-    h: usize,
+    g: area::grid::GridBounds,
     cells: Vec<bool>,
     pub any: bool,
     pub sure: bool,
 }
 
 impl Seen {
-    fn slot(&self, p: Vec2) -> Option<usize> {
-        let (x, y) = ((p.x / CELL).floor(), (p.y / CELL).floor());
-        (x >= 0.0 && y >= 0.0 && x < self.w as f32 && y < self.h as f32).then(|| y as usize * self.w + x as usize)
-    }
     fn at(&self, p: Vec2) -> bool {
-        self.slot(p).is_some_and(|i| self.cells[i])
+        p.x >= 0.0 && p.y >= 0.0 && p.x < self.g.cols as f32 * CELL && p.y < self.g.rows as f32 * CELL && self.cells[self.g.slot(p)]
     }
     fn centre(&self, i: usize) -> Vec2 {
-        Vec2::new(((i % self.w) as f32 + 0.5) * CELL, ((i / self.w) as f32 + 0.5) * CELL)
+        Vec2::new(((i % self.g.cols) as f32 + 0.5) * CELL, ((i / self.g.cols) as f32 + 0.5) * CELL)
     }
     fn stamp(&mut self, poly: &[Vec2]) {
         let (lo, hi) = sim::map::bbox(poly);
-        let mut y = (lo.y / CELL).floor().max(0.0);
-        while y * CELL < hi.y {
-            let mut x = (lo.x / CELL).floor().max(0.0);
-            while x * CELL < hi.x {
-                let p = Vec2::new((x + 0.5) * CELL, (y + 0.5) * CELL);
-                if let Some(i) = self.slot(p).filter(|_| point_in_polygon(p, poly)) { self.cells[i] = true; self.any = true; }
-                x += 1.0;
+        self.g.for_rect(lo, hi, |x, y, i| {
+            if point_in_polygon(Vec2::new((x as f32 + 0.5) * CELL, (y as f32 + 0.5) * CELL), poly) {
+                self.cells[i] = true;
+                self.any = true;
             }
-            y += 1.0;
-        }
+        });
     }
     pub fn over(&self, poly: &[Vec2]) -> f32 {
         let (lo, hi) = sim::map::bbox(poly);
@@ -82,118 +73,115 @@ pub fn ragged(poly: &[Vec2]) -> bool {
 }
 
 fn slim(poly: &[Vec2]) -> bool {
-    let u = sim::map::longest_edge_dir(poly);
-    let (lo, hi) = poly.iter().map(|p| p.y * u.x - p.x * u.y).fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
-    hi - lo < MIN_DRIVE_M
+    area::geom::obb_axes(poly).4 < MIN_DRIVE_M
 }
 
 fn drawn(m: &MapData, poly: &[Vec2]) -> bool {
-    let fill = snug(&hull(&mut poly.to_vec())).map_or(0.0, |r| signed_area(poly).abs() / signed_area(&r).abs().max(1.0));
-    let served = m.roads.iter().any(|w| w.points.windows(2).any(|s| point_in_polygon(Vec2::new((s[0].x + s[1].x) * 0.5, (s[0].y + s[1].y) * 0.5), poly)));
-    !ragged(poly) && (served || poly.len() <= 8 && fill > 0.8 && signed_area(poly).abs() >= SLAB_M2)
+    let fill = area::geom::min_rect(poly).map_or(0.0, |(_, l, w, _)| signed_area(poly).abs() / (l * w).max(1.0));
+    let served = m.roads.iter().any(|w| w.points.windows(2).any(|s| point_in_polygon(s[0].lerp(s[1], 0.5), poly)));
+    let in_res = !served && m.lots.iter().any(|l| l.residential && (point_in_polygon(plots::centroid(poly), &l.outline) || poly.iter().filter(|p| point_in_polygon(**p, &l.outline)).count() * 2 >= poly.len()));
+    if in_res && (poly.len() > 8 || fill < 0.8) {
+        return false;
+    }
+    let slab = signed_area(poly).abs() >= SLAB_M2;
+    !ragged(poly) && (served || (poly.len() <= 8 && fill >= 0.8 && slab))
 }
 
 fn object(kind: YardKind, outline: Vec<Vec2>, source: Source) -> YardObject {
     YardObject { colour: None, surface: None, kind, outline, height_m: kind.default_height_m(), source }
 }
 
+pub fn on_commercial(m: &MapData, p: Vec2) -> bool {
+    !m.lots.iter().any(|l| l.residential && point_in_polygon(p, &l.outline))
+        && m.buildings.iter().enumerate().any(|(bi, b)| {
+            (matches!(b.kind, BuildingKind::Shop | BuildingKind::Restaurant | BuildingKind::Other) || !m.stores_in(bi).is_empty())
+                && sim::map::dist_to_boundary(&b.footprint, p) < 12.0
+        })
+}
+
 pub fn interpret(m: &mut MapData, sure: bool) -> Seen {
-    let (w, h) = ((m.width / CELL).ceil() as usize, (m.height / CELL).ceil() as usize);
-    let mut seen = Seen { w, h, cells: vec![false; w * h], any: false, sure };
-    let kept: Vec<bool> = m.areas.iter().map(|a| match a.kind { AreaKind::Paved => drawn(m, &a.polygon), AreaKind::CarPark => true, AreaKind::Footway => sure || a.surface.is_some() || !ragged(&a.polygon), _ => true }).collect();
+    let g = area::grid::GridBounds::from_size(m.width, m.height, CELL);
+    let mut seen = Seen { cells: vec![false; g.len()], g, any: false, sure };
+    let kept: Vec<bool> = m.areas.iter().map(|a| match a.kind {
+        AreaKind::Paved => drawn(m, &a.polygon),
+        AreaKind::CarPark => true,
+        AreaKind::Footway => sure || a.surface.is_some() || !ragged(&a.polygon),
+        AreaKind::Bare => sure || a.surface.is_some() || (!ragged(&a.polygon) && signed_area(&a.polygon).abs() >= 40.0),
+        _ => true,
+    }).collect();
     for (a, _) in m.areas.iter().zip(&kept).filter(|(_, k)| !**k) { seen.stamp(&a.polygon); }
     let evidence = |y: &YardObject| !sure && (matches!(y.kind, YardKind::Driveway | YardKind::Patio) && ragged(&y.outline) || y.kind == YardKind::Driveway && slim(&y.outline));
     for y in m.yard_objects.iter().filter(|y| evidence(y)) { seen.stamp(&y.outline); }
     let mut kept = kept.into_iter();
     m.areas.retain(|_| kept.next().unwrap());
-    let streetside: Vec<bool> = m.yard_objects.iter().map(|y| evidence(y) || !sure && y.kind == YardKind::Driveway && {
-        let (a, b, _) = lots::drive_ends(&y.outline);
-        plots::nearest_road(m, a).is_some_and(|(w, d)| { let e = dist_to_way(b, w); len2(a, b) > STRIP_M && (d - e).abs() < STRIP_SKEW_M && d.max(e) < w.outer_half() + STRIP_REACH_M })
+    let mut dropped_waters: Vec<Vec<Vec2>> = Vec::new();
+    let streetside: Vec<bool> = m.yard_objects.iter().map(|y| {
+        if !sure && matches!(y.kind, YardKind::HotTub | YardKind::Pool | YardKind::Trampoline | YardKind::PlaySet) && on_commercial(m, plots::centroid(&y.outline)) {
+            if matches!(y.kind, YardKind::HotTub | YardKind::Pool) { dropped_waters.push(y.outline.clone()); }
+            return true;
+        }
+        evidence(y) || !sure && y.kind == YardKind::Driveway && {
+            let (a, b, _) = lots::drive_ends(&y.outline);
+            plots::nearest_road(m, a).is_some_and(|(w, d)| { let e = dist_to_way(b, w); a.dist(b) > STRIP_M && (d - e).abs() < STRIP_SKEW_M && d.max(e) < w.outer_half() + STRIP_REACH_M })
+        }
     }).collect();
-    let mut streetside = streetside.into_iter();
-    m.yard_objects.retain(|_| !streetside.next().unwrap());
-    for y in m.yard_objects.iter_mut().filter(|y| !sure && matches!(y.kind, YardKind::Deck | YardKind::Porch | YardKind::RaisedBed) && ragged(&y.outline)) {
-        let Some(rect) = snug(&hull(&mut y.outline.clone())) else { continue };
-        let (c, k) = (plots::centroid(&rect), (signed_area(&y.outline) / signed_area(&rect)).abs().sqrt().min(1.0));
-        y.outline = rect.into_iter().map(|p| Vec2::new(c.x + (p.x - c.x) * k, c.y + (p.y - c.y) * k)).collect();
+    m.retain_yard_objects(|i, _| !streetside[i]);
+    if !dropped_waters.is_empty() {
+        m.areas.retain(|a| a.kind != AreaKind::Water || !dropped_waters.iter().any(|o| *o == a.polygon));
+    }
+    let mut remapped_pools: Vec<(Vec<Vec2>, Vec<Vec2>)> = Vec::new();
+    for y in m.yard_objects.iter_mut().filter(|y| !sure && matches!(y.kind, YardKind::Deck | YardKind::Porch | YardKind::RaisedBed | YardKind::Pool) && ragged(&y.outline)) {
+        let Some((rect, l, w, _)) = area::geom::min_rect(&y.outline) else { continue };
+        let area = l * w;
+        if area < 1e-4 { continue }
+        let (c, k) = (plots::centroid(&rect), (signed_area(&y.outline).abs() / area).sqrt().min(1.0));
+        let clean: Vec<Vec2> = rect.into_iter().map(|p| Vec2::new((c.x + (p.x - c.x) * k).clamp(0.0, m.width), (c.y + (p.y - c.y) * k).clamp(0.0, m.height))).collect();
+        if y.kind == YardKind::Pool { remapped_pools.push((y.outline.clone(), clean.clone())); }
+        y.outline = clean;
+    }
+    for (old, clean) in remapped_pools {
+        for a in m.areas.iter_mut().filter(|a| a.kind == AreaKind::Water && a.polygon == old) { a.polygon = clean.clone(); }
     }
     courts(m, &seen);
     seen
 }
 
 fn courts(m: &mut MapData, seen: &Seen) {
+    let (gw, gh) = (seen.g.cols, seen.g.rows);
     let free: Vec<bool> = (0..seen.cells.len()).map(|i| seen.cells[i] && {
         let p = seen.centre(i);
         !m.roads.iter().chain(&m.alleys).any(|w| dist_to_way(p, w) < w.outer_half() + KERB_SLOP_M) && !m.lots.iter().any(|l| l.residential && point_in_polygon(p, &l.outline)) && !m.buildings.iter().any(|b| point_in_polygon(p, &b.footprint))
     }).collect();
     let r = (COURT_INNER_M / CELL) as i32;
-    let on = |cells: &[bool], x: i32, y: i32| x >= 0 && y >= 0 && (x as usize) < seen.w && (y as usize) < seen.h && cells[y as usize * seen.w + x as usize];
+    let on = |cells: &[bool], x: i32, y: i32| x >= 0 && y >= 0 && (x as usize) < gw && (y as usize) < gh && cells[y as usize * gw + x as usize];
     let disc: Vec<(i32, i32)> = (-r..=r).flat_map(|x| (-r..=r).map(move |y| (x, y))).filter(|(x, y)| x * x + y * y <= r * r).collect();
-    let xy = |i: usize| ((i % seen.w) as i32, (i / seen.w) as i32);
+    let xy = |i: usize| ((i % gw) as i32, (i / gw) as i32);
     let core: Vec<bool> = (0..free.len()).map(|i| free[i] && { let (x, y) = xy(i); disc.iter().all(|(dx, dy)| on(&free, x + dx, y + dy)) }).collect();
     let mut open = vec![false; free.len()];
     for i in (0..core.len()).filter(|&i| core[i]) {
         let (x, y) = xy(i);
-        for (dx, dy) in &disc { open[((y + dy) as usize) * seen.w + (x + dx) as usize] = true; }
+        for (dx, dy) in &disc { open[((y + dy) as usize) * gw + (x + dx) as usize] = true; }
     }
     let mut done = vec![false; open.len()];
     let mut found = Vec::new();
     for start in 0..open.len() {
         if !open[start] || done[start] { continue }
-        let (mut stack, mut blob) = (vec![start], Vec::new());
-        done[start] = true;
-        while let Some(i) = stack.pop() {
-            blob.push(seen.centre(i));
-            let (x, y) = xy(i);
-            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                let j = (y + dy) as usize * seen.w + (x + dx) as usize;
-                if on(&open, x + dx, y + dy) && !done[j] { done[j] = true; stack.push(j); }
-            }
+        let mask = area::geom::flood_fill(gw, gh, |x, y| open[y * gw + x] && !done[y * gw + x], (start % gw, start / gw));
+        let mut blob = Vec::new();
+        for (i, hit) in mask.into_iter().enumerate() {
+            if hit { done[i] = true; blob.push(seen.centre(i)); }
         }
         if blob.len() as f32 * CELL * CELL < COURT_M2 { continue }
-        let hull = hull(&mut blob);
-        let Some(rect) = snug(&hull) else { continue };
-        let fill = blob.len() as f32 * CELL * CELL / signed_area(&rect).abs();
+        let Some((rect, l, w, _)) = area::geom::min_rect(&blob) else { continue };
+        let fill = blob.len() as f32 * CELL * CELL / (l * w).max(1e-4);
         let c = plots::centroid(&rect);
         let park = m.areas.iter().any(|a| a.kind.green() && a.contains(c));
         let served = m.roads.iter().chain(&m.alleys).any(|w| rect.iter().chain([&c]).any(|p| dist_to_way(*p, w) < w.outer_half() + 7.0));
-        if fill >= PARK_FILL || fill >= COURT_FILL && !park && served { found.push(rect); }
+        if fill >= PARK_FILL || fill >= COURT_FILL && !park && served { found.push(rect.to_vec()); }
     }
     let clear = |rect: &[Vec2]| !m.buildings.iter().any(|b| b.footprint.iter().any(|p| point_in_polygon(*p, rect)));
     found.retain(|r| clear(r));
     m.areas.extend(found.into_iter().map(|polygon| sim::map::Area::new(AreaKind::Paved, polygon.into_iter().map(|p| Vec2::new(p.x.clamp(0.0, m.width), p.y.clamp(0.0, m.height))).collect())));
-}
-
-pub fn hull(p: &mut [Vec2]) -> Vec<Vec2> {
-    p.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
-    let half = |it: &mut dyn Iterator<Item = Vec2>| {
-        let mut out: Vec<Vec2> = Vec::new();
-        for q in it {
-            while out.len() > 1 && { let (a, b) = (out[out.len() - 2], out[out.len() - 1]); (b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x) <= 0.0 } { out.pop(); }
-            out.push(q);
-        }
-        out.pop();
-        out
-    };
-    let mut out = half(&mut p.iter().copied());
-    out.extend(half(&mut p.iter().rev().copied()));
-    out
-}
-
-fn snug(hull: &[Vec2]) -> Option<Vec<Vec2>> {
-    (0..hull.len()).filter_map(|i| {
-        let (a, b) = (hull[i], hull[(i + 1) % hull.len()]);
-        let l = (b.x - a.x).hypot(b.y - a.y);
-        if l < 1.0 { return None }
-        let f = plots::Frame { at: a, along: Vec2::new((b.x - a.x) / l, (b.y - a.y) / l), out: Vec2::new(-(b.y - a.y) / l, (b.x - a.x) / l) };
-        let (mut lo, mut hi) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
-        for p in hull { let q = f.uv(*p); lo = (lo.0.min(q.0), lo.1.min(q.1)); hi = (hi.0.max(q.0), hi.1.max(q.1)); }
-        Some(((hi.0 - lo.0) * (hi.1 - lo.1), f.rect(lo.0, hi.0, lo.1, hi.1)))
-    }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|b| b.1)
-}
-
-fn len2(a: Vec2, b: Vec2) -> f32 {
-    (a.x - b.x).hypot(a.y - b.y)
 }
 
 fn roll(p: Vec2, salt: u32) -> f32 {
@@ -333,24 +321,27 @@ pub fn walks(m: &mut MapData) {
                 let p = d.p(au * t, start + av * t);
                 if t > 0.5 && (m.is_blocked_scan(p) || foreign(p)) || m.yard_objects.iter().any(|y| !matches!(y.kind, YardKind::Driveway | YardKind::GardenBed | YardKind::Shrub | YardKind::Patio | YardKind::Porch | YardKind::Deck) && point_in_polygon(p, &y.outline)) { break }
                 if street(p) || drive(p) {
-                    runs.push(vec![d.p(0.0, start - 0.5), d.p(0.0, start), p]);
+                    let from = if porch > 0.0 { d.p(0.0, 0.5) } else { d.p(0.0, start - 0.5) };
+                    runs.push(vec![from, d.p(0.0, start), p]);
                     break;
                 }
                 t += 0.2;
             }
         }
-        let len = |r: &Vec<Vec2>| r.windows(2).map(|q| len2(q[0], q[1])).sum::<f32>();
+        let len = |r: &Vec<Vec2>| area::geom::line_length(r);
         let detour = || {
             let run: Vec<Vec2> = std::iter::once(d.p(0.0, start - 0.5)).chain(grid.route(d.p(0.0, start), reach)?).collect();
-            let strayed = run.windows(2).flat_map(|q| { let n = (len2(q[0], q[1]) * 2.0).ceil().max(1.0); (0..n as usize).map(move |k| { let t = (k as f32 + 0.5) / n; Vec2::new(q[0].x + (q[1].x - q[0].x) * t, q[0].y + (q[1].y - q[0].y) * t) }) }).filter(|p| foreign(*p)).count() as f32 * 0.5;
+            let strayed = run.windows(2).flat_map(|q| { let n = (q[0].dist(q[1]) * 2.0).ceil().max(1.0); (0..n as usize).map(move |k| q[0].lerp(q[1], (k as f32 + 0.5) / n)) }).filter(|p| foreign(*p)).count() as f32 * 0.5;
             (strayed <= MAX_STRAY_M).then_some(run)
         };
         let Some(mut best) = runs.into_iter().min_by(|a, b| len(a).total_cmp(&len(b))).or_else(detour) else {
-            let pad = [(0.75, 1.6), (0.6, 1.1), (0.45, 0.9)].into_iter().map(|(w, h)| d.rect(-w, w, 0.1, h)).find(|r| r.iter().all(|p| m.in_bounds(*p) && !m.is_blocked_scan(*p) && !street(*p)));
+            let clear_pad = |r: &Vec<Vec2>, strict: bool| r.iter().all(|p| m.in_bounds(*p) && !street(*p) && if strict { !m.is_blocked_scan(*p) } else { !m.buildings.iter().any(|b| point_in_polygon(*p, &b.footprint)) });
+            let pad = [(0.75, 1.6), (0.6, 1.1), (0.45, 0.9)].into_iter().map(|(w, h)| d.rect(-w, w, 0.1, h)).find(|r| clear_pad(r, true))
+                .or_else(|| [(0.6, 1.1), (0.45, 0.9)].into_iter().map(|(w, h)| d.rect(-w, w, 0.1, h)).find(|r| clear_pad(r, false)));
             if let Some(pad) = pad { pads.push(object(YardKind::Patio, pad, Source::Generated)); }
             continue
         };
-        best.dedup_by(|a, b| (a.x - b.x).hypot(a.y - b.y) < 0.05);
+        best.dedup_by(|a, b| a.dist(*b) < 0.05);
         if best.len() < 2 || len(&best) < 0.5 || best.iter().any(|p| !m.in_bounds(*p)) { continue }
         let mut w = Way::new(best, WALK_W);
         (w.edges, w.unlit, w.foot_access) = (Default::default(), true, Some(FootAccess::Private));

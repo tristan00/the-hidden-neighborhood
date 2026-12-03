@@ -4,7 +4,6 @@ use sim::map::Vec2 as MapVec2;
 
 use crate::drive::Driver;
 use crate::geom::to_bevy;
-use crate::Settings;
 
 const ARRIVED_M: f32 = 0.4;
 const STUCK_S: f32 = 2.0;
@@ -18,6 +17,10 @@ pub struct Pointer {
 }
 
 impl Pointer {
+    pub fn new(captured: bool) -> Self {
+        Self { captured, ..default() }
+    }
+
     pub fn shown(&self) -> Option<MapVec2> {
         self.goal.map(|g| g.at).or(self.mark)
     }
@@ -60,10 +63,15 @@ pub struct PointerPlugin;
 
 impl Plugin for PointerPlugin {
     fn build(&self, app: &mut App) {
-        let captured = !app.world().resource::<Settings>().scripted();
-        app.insert_resource(Pointer { captured, ..default() })
-            .add_systems(Startup, spawn_marker)
-            .add_systems(Update, (grab, show_goal).chain().before(crate::controls::read));
+        app.init_resource::<Pointer>()
+            .add_systems(OnEnter(crate::screen::AppPhase::World), spawn_marker)
+            .add_systems(
+                Update,
+                (grab, show_goal.run_if(resource_exists::<Driver>))
+                    .chain()
+                    .before(crate::controls::read)
+                    .run_if(in_state(crate::screen::AppPhase::World)),
+            );
     }
 }
 
@@ -77,16 +85,11 @@ fn spawn_marker(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut ma
     ));
 }
 
-fn grab(
-    keys: Res<ButtonInput<KeyCode>>,
-    dev: Option<Res<crate::devlevel::DevWorld>>,
+pub(crate) fn grab(
     mut pointer: ResMut<Pointer>,
     mut window: Query<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
 ) {
     let Ok((w, mut cursor)) = window.single_mut() else { return };
-    if keys.just_pressed(KeyCode::Escape) && !dev.is_some_and(|d| d.playing) {
-        pointer.captured = !pointer.captured;
-    }
     if !w.focused && pointer.captured {
         pointer.captured = false;
         pointer.resume = true;

@@ -400,7 +400,6 @@ impl Geo {
         }
     }
 
-    #[allow(dead_code)]
     pub fn prism(&mut self, poly: &[MapVec2], y0: f32, y1: f32) {
         self.polygon(poly, y1);
         self.walls(poly, y0, y1);
@@ -551,13 +550,40 @@ impl Ring {
     }
 }
 
-pub fn signed_area(poly: &[MapVec2]) -> f32 {
-    let mut a = 0.0;
-    for i in 0..poly.len() {
-        let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
-        a += p.x * q.y - q.x * p.y;
+pub use sim::map::signed_area;
+
+pub fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+pub fn unit(h: u32) -> f32 {
+    (h % 1000) as f32 / 1000.0
+}
+
+pub fn pick<T: Copy>(items: &[T], h: u32) -> T {
+    items[h as usize % items.len()]
+}
+
+pub fn lerp2(a: MapVec2, b: MapVec2, t: f32) -> MapVec2 {
+    a.lerp(b, t)
+}
+
+pub fn wall_spans(d0: f32, d1: f32, y0: f32, y1: f32, cuts: &[[f32; 4]], mut emit: impl FnMut(f32, f32, f32, f32)) {
+    let active: Vec<[f32; 4]> = cuts.iter().copied().filter(|c| c[1] > d0 && c[0] < d1 && c[3] > y0 && c[2] < y1).collect();
+    let mut xs: Vec<f32> = [d0, d1].into_iter().chain(active.iter().flat_map(|c| [c[0], c[1]])).filter(|x| *x >= d0 && *x <= d1).collect();
+    xs.sort_by(f32::total_cmp);
+    for w in xs.windows(2) {
+        if w[1] - w[0] < 1e-4 { continue; }
+        let mid = (w[0] + w[1]) * 0.5;
+        let mut holes: Vec<(f32, f32)> = active.iter().filter(|c| c[0] < mid && c[1] > mid).map(|c| (c[2].max(y0), c[3].min(y1))).collect();
+        holes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut y = y0;
+        for (lo, hi) in holes.into_iter().chain([(y1, y1)]) {
+            if lo - y > 1e-4 { emit(w[0], w[1], y, lo); }
+            y = y.max(hi);
+        }
     }
-    a * 0.5
 }
 
 fn cross(o: MapVec2, a: MapVec2, b: MapVec2) -> f32 {

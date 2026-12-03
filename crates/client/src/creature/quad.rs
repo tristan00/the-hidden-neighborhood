@@ -1,6 +1,7 @@
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use bevy::prelude::*;
+use serde::Deserialize;
 
 use super::eye::Sockets;
 use super::fur::{fleece, Fleece};
@@ -22,45 +23,57 @@ pub const EAR: u16 = 6;
 pub const TAIL: u16 = 8;
 pub const TAILS: u16 = 6;
 
-#[derive(Clone)]
+fn one() -> f32 {
+    1.0
+}
+
+fn default_lift() -> f32 {
+    0.2
+}
+
+fn default_wag() -> f32 {
+    0.6
+}
+
+fn default_quad_coat() -> fn(&Look) -> Pelt {
+    |_| Pelt::plain(Vec3::ZERO)
+}
+
+#[derive(Clone, Deserialize)]
 pub struct Blob {
     pub p: [f32; 3],
     pub r: [f32; 3],
     pub k: f32,
     pub part: Part,
     pub bone: u16,
+    #[serde(default)]
     pub fur: f32,
+    #[serde(default = "default_lift")]
     pub lift: f32,
 }
 
-pub fn lump(part: Part, bone: u16, p: [f32; 3], r: [f32; 3], k: f32) -> Blob {
-    Blob { p, r, k, part, bone, fur: 0.0, lift: 0.2 }
-}
-
-impl Blob {
-    pub fn fur(mut self, len: f32, lift: f32) -> Blob {
-        (self.fur, self.lift) = (len, lift);
-        self
-    }
-}
-
-#[derive(Clone)]
+#[derive(Clone, Deserialize)]
 pub struct Ear {
     pub base: [f32; 3],
     pub path: Vec<[f32; 3]>,
     pub wide: Vec<f32>,
     pub thick: f32,
     pub face: [f32; 3],
+    #[serde(default)]
     pub hollow: f32,
     pub outer: [u32; 2],
+    #[serde(default)]
     pub inner: u32,
+    #[serde(default)]
     pub rim: u32,
+    #[serde(default)]
     pub hair: Option<u32>,
+    #[serde(default)]
     pub fur: [f32; 2],
     pub k: f32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize)]
 pub struct Nose {
     pub at: [f32; 2],
     pub r: [f32; 3],
@@ -68,16 +81,17 @@ pub struct Nose {
     pub nostril: f32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize)]
 pub struct Mouth {
     pub front: [f32; 2],
     pub corner: [f32; 3],
+    #[serde(default)]
     pub dip: f32,
     pub w: f32,
     pub col: u32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize)]
 pub struct Whiskers {
     pub at: [f32; 3],
     pub span: [f32; 2],
@@ -85,7 +99,7 @@ pub struct Whiskers {
     pub col: u32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Deserialize)]
 pub struct FurMap {
     pub nose: f32,
     pub head: f32,
@@ -98,14 +112,16 @@ pub struct FurMap {
     pub tail_lift: f32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize)]
 pub struct Quad {
     pub head: [f32; 2],
+    #[serde(default)]
     pub tilt: f32,
     pub neck: Vec<[f32; 4]>,
     pub torso: Vec<[f32; 4]>,
     pub skull: Vec<[f32; 4]>,
     pub jaw: Vec<[f32; 4]>,
+    #[serde(default)]
     pub blobs: Vec<Blob>,
     pub eye: Orb,
     pub nose: Nose,
@@ -115,15 +131,22 @@ pub struct Quad {
     pub fore: Limb,
     pub hind: Limb,
     pub tail: Vec<[f32; 4]>,
+    #[serde(default = "one")]
     pub tail_flat: f32,
+    #[serde(default = "default_wag")]
     pub wag: f32,
     pub fur: FurMap,
     pub blend: f32,
     pub fleece: Fleece,
+    #[serde(skip, default = "default_quad_coat")]
     pub coat: fn(&Look) -> Pelt,
+    #[serde(default)]
     pub spines: Option<[u32; 2]>,
+    #[serde(default = "one")]
     pub head_scale: f32,
+    #[serde(default = "one")]
     pub unit: f32,
+    #[serde(default)]
     pub drop: f32,
 }
 

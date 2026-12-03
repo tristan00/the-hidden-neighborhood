@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::clock::Clock;
-use crate::core::hash::{Hasher, StateHash};
+use crate::core::hash::Hasher;
 use crate::core::ids::{EntityId, IdGen};
 use crate::core::rng::Rng;
 use crate::core::Event;
@@ -130,8 +130,8 @@ impl Movers {
 
     pub fn in_road(&self, from: Vec2, dir: Vec2, half: f32, reach: f32) -> Option<f32> {
         let ahead = |o: &Other| {
-            let (dx, dy) = (o.at.x - from.x, o.at.y - from.y);
-            let (s, l) = (dx * dir.x + dy * dir.y, dy * dir.x - dx * dir.y);
+            let d = Vec2::new(o.at.x, o.at.y) - from;
+            let (s, l) = (d.dot(dir), dir.cross(d));
             (s > 0.0 && l.abs() < half + o.fit.r + 0.1).then_some(s - o.fit.r - o.fit.ahead)
         };
         self.drivers.iter().filter(|(id, _)| !self.is_parked(**id)).filter_map(|(_, d)| ahead(&d.other())).filter(|s| *s < reach).min_by(f32::total_cmp)
@@ -187,41 +187,26 @@ impl World {
         let mut h = Hasher::new();
         let s = &self.shared;
         h.write_u64(s.tick);
-        s.rng.hash_into(&mut h);
-        s.ids.hash_into(&mut h);
-        s.clock.hash_into(&mut h);
+        h.write_hash(&s.rng);
+        h.write_hash(&s.ids);
+        h.write_hash(&s.clock);
         h.write_u8(s.species.code());
-        s.player.hash_into(&mut h);
-        h.write_u64(s.bodies.len() as u64);
-        for (id, b) in &s.bodies {
-            id.hash_into(&mut h);
-            h.write_f32(b.pos.x);
-            h.write_f32(b.pos.y);
-            h.write_f32(b.heading.x);
-            h.write_f32(b.heading.y);
+        h.write_hash(&s.player);
+        h.write_map(&s.bodies, |h, id, b| {
+            h.write_hash(id);
+            h.write_vec2(b.pos);
+            h.write_vec2(b.heading);
             h.write_f32(b.z);
-        }
-        h.write_u64(s.movers.drivers.len() as u64);
-        for (id, d) in &s.movers.drivers {
-            id.hash_into(&mut h);
-            h.write_f32(d.body.pos.x);
-            h.write_f32(d.body.pos.y);
-            h.write_f32(d.body.pos.z);
-            h.write_f32(d.body.heading);
-            h.write_f32(d.vel.x);
-            h.write_f32(d.vel.y);
-            h.write_u8(match d.body.mode {
-                Mode::Ground => 0,
-                Mode::Climbing { .. } => 1,
-                Mode::Airborne { .. } => 2,
-                _ => 3,
-            });
-            h.write_u8(s.movers.is_parked(*id) as u8);
-        }
-        h.write_u64(s.journal.len() as u64);
-        let m = &self.modules;
-        m.species.hash_into(&mut h);
-        m.humans.hash_into(&mut h);
+        });
+        h.write_map(&s.movers.drivers, |h, id, d| {
+            h.write_hash(id);
+            h.write_hash(&[d.body.pos.x, d.body.pos.y, d.body.pos.z, d.body.heading, d.vel.x, d.vel.y]);
+            h.write_u8(match d.body.mode { Mode::Ground => 0, Mode::Climbing { .. } => 1, Mode::Airborne { .. } => 2, _ => 3 });
+            h.write_bool(s.movers.is_parked(*id));
+        });
+        h.write_usize(s.journal.len());
+        h.write_hash(&self.modules.species);
+        h.write_hash(&self.modules.humans);
         h.finish()
     }
 }

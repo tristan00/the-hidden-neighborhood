@@ -15,7 +15,7 @@ fn station(q: Vec2, u: Vec2, edges: &[Vec<Vec2>], walks: bool) -> Option<f32> {
     let normal = Vec2::new(-u.y, u.x);
     let (mut left, mut right) = (f32::INFINITY, f32::NEG_INFINITY);
     for edge in edges {
-        if walks && !crate::detect::inside(q, edge) { continue; }
+        if walks && !area::geom::point_in_polygon(q, edge) { continue; }
         for segment in edge.windows(2) {
             let v = sub(segment[1], segment[0]);
             if (u.x * v.x + u.y * v.y).abs() < 0.75 * v.x.hypot(v.y) { continue; }

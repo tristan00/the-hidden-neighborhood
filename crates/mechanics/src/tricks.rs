@@ -1,18 +1,16 @@
-
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::OnceLock;
 
-use sim::core::hash::{Hasher, StateHash};
-use crate::core::{Event, EventKind, TICKS_PER_SECOND};
 use crate::crew::CrewState;
-use sim::humans::Alert;
-use crate::crew::dist;
+use crate::features::{prop_matches_practice, thing_matches_practice};
+use crate::survival::FoodKind;
+use crate::{emit, hash_fields, EventKind, Shared, TICKS_PER_SECOND};
+use sim::core::hash::{Hasher, StateHash};
+use sim::humans::{Alert, HumansState};
 use sim::map::{MapData, PropKind};
 use sim::ron::{self, RonError, Value};
 use sim::species::{Ability, DietItem, Kind, SpeciesDb};
-use crate::survival::FoodKind;
-use crate::world::Shared;
 
 pub const NEAR_M: f32 = 2.5;
 pub const WATCH_M: f32 = 8.0;
@@ -22,14 +20,11 @@ const TRICK_DATA: &str = include_str!("../../../assets/data/tricks.ron");
 
 pub fn trick_db() -> &'static TrickDb {
     static DB: OnceLock<TrickDb> = OnceLock::new();
-    DB.get_or_init(|| {
-        TrickDb::load(TRICK_DATA, sim::species::species_db()).expect("assets/data/tricks.ron is valid")
-    })
+    DB.get_or_init(|| TrickDb::load(TRICK_DATA, sim::species::species_db()).expect("assets/data/tricks.ron is valid"))
 }
 
 macro_rules! idents {
-    ($(#[$m:meta])* $name:ident { $($var:ident),+ $(,)? }) => {
-        $(#[$m])*
+    ($name:ident { $($var:ident),+ $(,)? }) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
         pub enum $name { $($var),+ }
         impl $name {
@@ -41,24 +36,20 @@ macro_rules! idents {
     };
 }
 
-idents!(
-    Interaction {
-        OpenLatch, LiftLid, UnhookStrap, TipBin, GnawThrough, WashFood, ReadBinDay, CacheFood, FakeCache,
-        ListenForPrey, FollowScent, DigUnder, DigGrubs, ReuseBurrow, FreezeStill, PlayDead, CurlUp, WarnOff,
-        ClimbPipe, WireRoute, RoofJump, SqueezeDoor, SwimRoute, GapRoute, ForageHigh, FeederBypass, FindBowl,
-        CarryBedding, BuildNest, MarkTerritory, ReingestDroppings
-    });
+idents!(Interaction {
+    OpenLatch, LiftLid, UnhookStrap, TipBin, GnawThrough, WashFood, ReadBinDay, CacheFood, FakeCache,
+    ListenForPrey, FollowScent, DigUnder, DigGrubs, ReuseBurrow, FreezeStill, PlayDead, CurlUp, WarnOff,
+    ClimbPipe, WireRoute, RoofJump, SqueezeDoor, SwimRoute, GapRoute, ForageHigh, FeederBypass, FindBowl,
+    CarryBedding, BuildNest, MarkTerritory, ReingestDroppings
+});
 
-idents!(
-    Practice {
-        AteBin, AteDumpster, AteTree, AteGarden, AtePetBowl, AteTakeaway, Drank, Slept, Spotted,
-        NearBin, NearDumpster, NearTree, NearDrain, NearCompost, NearDeck, NearHedge, NearLamp
-    });
+idents!(Practice {
+    AteBin, AteDumpster, AteTree, AteGarden, AtePetBowl, AteTakeaway, Drank, Slept, Spotted,
+    NearBin, NearDumpster, NearTree, NearDrain, NearCompost, NearDeck, NearHedge, NearLamp
+});
 
 impl Practice {
-    pub fn is_duration(self) -> bool {
-        self.prop().is_some()
-    }
+    pub fn is_duration(self) -> bool { self.prop().is_some() }
     fn prop(self) -> Option<PropKind> {
         Some(match self {
             Practice::NearBin => PropKind::Bin,
@@ -126,12 +117,7 @@ impl fmt::Display for TrickError {
         }
     }
 }
-
 impl std::error::Error for TrickError {}
-
-fn bad<T>(msg: String) -> Result<T, TrickError> {
-    Err(TrickError::Invalid(msg))
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrickDb {
@@ -149,73 +135,58 @@ impl TrickDb {
 
     pub fn load(text: &str, species: &SpeciesDb) -> Result<TrickDb, TrickError> {
         let root = ron::parse(text).map_err(TrickError::Parse)?;
-        check_fields(&root, "Tricks", &["tricks"])?;
-        let mut tricks = Vec::new();
-        for v in list(&root, "Tricks", "tricks")? {
-            tricks.push(parse_trick(v)?);
-        }
+        let tricks = root
+            .read_map("Tricks", |r| r.req_list("tricks")?.iter().map(parse_trick).collect::<Result<Vec<_>, _>>())
+            .map_err(TrickError::Invalid)?;
         let db = TrickDb { tricks };
-        db.validate(species)?;
+        db.validate(species).map_err(TrickError::Invalid)?;
         Ok(db)
     }
 
-    fn validate(&self, species: &SpeciesDb) -> Result<(), TrickError> {
+    fn validate(&self, species: &SpeciesDb) -> Result<(), String> {
         for (i, t) in self.tricks.iter().enumerate() {
             let id = &t.id;
-            if !is_snake(id) {
-                return bad(format!("{id}: id is not snake_case"));
+            if id.is_empty() || !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') || id.starts_with('_') || id.ends_with('_') {
+                return Err(format!("{id}: id is not snake_case"));
             }
             if self.tricks[..i].iter().any(|o| o.id == t.id) {
-                return bad(format!("{id}: defined twice"));
+                return Err(format!("{id}: defined twice"));
             }
-            if t.name.trim().is_empty() || t.note.trim().is_empty() {
-                return bad(format!("{id}: name and plausibility note must not be empty"));
-            }
-            if t.species.is_empty() {
-                return bad(format!("{id}: no species"));
+            if t.name.trim().is_empty() || t.note.trim().is_empty() || t.species.is_empty() {
+                return Err(format!("{id}: name, note, and species must not be empty"));
             }
             for sid in &t.species {
-                let Some(def) = species.get(sid) else { return bad(format!("{id}: unknown species '{sid}'")) };
+                let Some(def) = species.get(sid) else { return Err(format!("{id}: unknown species '{sid}'")) };
                 if def.kind != Kind::Mammal {
-                    return bad(format!("{id}: '{sid}' is not a playable mammal"));
+                    return Err(format!("{id}: '{sid}' is not a playable mammal"));
                 }
-                for a in &t.abilities {
-                    if !def.has_ability(*a) {
-                        return bad(format!("{id}: implausible for '{sid}', which cannot {a:?}"));
-                    }
+                if let Some(a) = t.abilities.iter().find(|a| !def.has_ability(**a)) {
+                    return Err(format!("{id}: implausible for '{sid}', which cannot {a:?}"));
                 }
-                for d in &t.diet {
-                    if !def.diet.contains(d) {
-                        return bad(format!("{id}: implausible for '{sid}', which does not eat {d:?}"));
-                    }
+                if let Some(d) = t.diet.iter().find(|d| !def.diet.contains(d)) {
+                    return Err(format!("{id}: implausible for '{sid}', which does not eat {d:?}"));
                 }
                 if !def.tricks.contains(id) {
-                    return bad(format!("{id}: species.ron does not list it under '{sid}'"));
+                    return Err(format!("{id}: species.ron does not list it under '{sid}'"));
                 }
             }
             if t.species.iter().enumerate().any(|(j, s)| t.species[..j].contains(s)) {
-                return bad(format!("{id}: a species is listed twice"));
+                return Err(format!("{id}: a species is listed twice"));
             }
-            if t.learn.is_empty() || !t.learn.iter().any(|l| matches!(l, Learn::Doing { .. })) {
-                return bad(format!("{id}: needs at least one Doing way to learn it"));
+            if !t.learn.iter().any(|l| matches!(l, Learn::Doing { .. })) {
+                return Err(format!("{id}: needs at least one Doing way to learn it"));
             }
             for l in &t.learn {
                 match l {
                     Learn::Doing { practice, amount } => {
                         let max = if practice.is_duration() { 600 } else { 20 };
                         if *amount == 0 || *amount > max {
-                            return bad(format!("{id}: {practice:?} amount must be 1..={max}, got {amount}"));
+                            return Err(format!("{id}: {practice:?} amount must be 1..={max}, got {amount}"));
                         }
                     }
                     Learn::Watching { species: w, seconds } => {
-                        if species.get(w).is_none() {
-                            return bad(format!("{id}: watches unknown species '{w}'"));
-                        }
-                        if t.species.contains(w) {
-                            return bad(format!("{id}: cannot learn by watching its own species '{w}'"));
-                        }
-                        if *seconds == 0 || *seconds > 600 {
-                            return bad(format!("{id}: watching seconds must be 1..=600, got {seconds}"));
+                        if species.get(w).is_none() || t.species.contains(w) || *seconds == 0 || *seconds > 600 {
+                            return Err(format!("{id}: invalid Watching({w}, {seconds})"));
                         }
                     }
                 }
@@ -223,12 +194,8 @@ impl TrickDb {
         }
         for s in species.species.iter().filter(|s| s.kind == Kind::Mammal) {
             for t in &s.tricks {
-                match self.get(t) {
-                    None => return bad(format!("{}: trick '{t}' has no definition in tricks.ron", s.id)),
-                    Some(d) if !d.species.contains(&s.id) => {
-                        return bad(format!("{}: trick '{t}' is defined but not for this species", s.id))
-                    }
-                    Some(_) => {}
+                if !self.get(t).is_some_and(|d| d.species.contains(&s.id)) {
+                    return Err(format!("{}: trick '{t}' missing or not for this species", s.id));
                 }
             }
         }
@@ -236,113 +203,45 @@ impl TrickDb {
     }
 }
 
-
-fn is_snake(s: &str) -> bool {
-    !s.is_empty()
-        && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-        && !s.starts_with('_')
-        && !s.ends_with('_')
-}
-
-fn check_fields(v: &Value, ctx: &str, allowed: &[&str]) -> Result<(), TrickError> {
-    let Some(fields) = v.fields() else { return bad(format!("{ctx}: expected a struct")) };
-    for (k, _) in fields {
-        if !allowed.contains(&k.as_str()) {
-            return bad(format!("{ctx}: unknown field '{k}' (tricks may only unlock interactions)"));
-        }
-    }
-    for a in allowed {
-        if v.field(a).is_none() {
-            return bad(format!("{ctx}: missing field '{a}'"));
-        }
-    }
-    Ok(())
-}
-
-fn field<'a>(v: &'a Value, ctx: &str, name: &str) -> Result<&'a Value, TrickError> {
-    v.field(name).ok_or_else(|| TrickError::Invalid(format!("{ctx}: missing field '{name}'")))
-}
-
-fn list<'a>(v: &'a Value, ctx: &str, name: &str) -> Result<&'a [Value], TrickError> {
-    field(v, ctx, name)?.as_list().ok_or_else(|| TrickError::Invalid(format!("{ctx}.{name}: expected a list")))
-}
-
-fn string(v: &Value, ctx: &str, name: &str) -> Result<String, TrickError> {
-    field(v, ctx, name)?
-        .as_str()
-        .map(str::to_string)
-        .ok_or_else(|| TrickError::Invalid(format!("{ctx}.{name}: expected a string")))
-}
-
-fn whole(v: &Value, ctx: &str, name: &str) -> Result<u32, TrickError> {
-    let n = field(v, ctx, name)?
-        .as_f64()
-        .ok_or_else(|| TrickError::Invalid(format!("{ctx}.{name}: expected a number")))?;
-    if n.fract() != 0.0 || !(0.0..=1.0e6).contains(&n) {
-        return bad(format!("{ctx}.{name}: expected a whole number, got {n}"));
-    }
-    Ok(n as u32)
-}
-
-fn idents<T>(v: &Value, ctx: &str, name: &str, parse: fn(&str) -> Option<T>) -> Result<Vec<T>, TrickError> {
-    list(v, ctx, name)?
-        .iter()
-        .map(|x| {
-            let i = x.as_ident().ok_or_else(|| TrickError::Invalid(format!("{ctx}.{name}: expected identifiers")))?;
-            parse(i).ok_or_else(|| TrickError::Invalid(format!("{ctx}.{name}: unknown variant '{i}'")))
-        })
-        .collect()
-}
-
-fn parse_learn(v: &Value, ctx: &str) -> Result<Learn, TrickError> {
-    let Value::Struct(Some(kind), _) = v else { return bad(format!("{ctx}.learn: expected Doing(..) or Watching(..)")) };
+fn parse_learn(v: &Value, ctx: &str) -> Result<Learn, String> {
+    let Value::Struct(Some(kind), _) = v else { return Err(format!("{ctx}.learn: expected Doing(..) or Watching(..)")) };
     match kind.as_str() {
-        "Doing" => {
-            check_fields(v, &format!("{ctx}.learn.Doing"), &["practice", "amount"])?;
-            let p = field(v, ctx, "practice")?.as_ident().and_then(Practice::parse);
-            let Some(practice) = p else { return bad(format!("{ctx}.learn: unknown practice")) };
-            Ok(Learn::Doing { practice, amount: whole(v, ctx, "amount")? })
-        }
-        "Watching" => {
-            check_fields(v, &format!("{ctx}.learn.Watching"), &["species", "seconds"])?;
-            Ok(Learn::Watching { species: string(v, ctx, "species")?, seconds: whole(v, ctx, "seconds")? })
-        }
-        other => bad(format!("{ctx}.learn: unknown way to learn '{other}'")),
+        "Doing" => v.read_map(format!("{ctx}.learn.Doing"), |r| Ok(Learn::Doing { practice: r.req_variant("practice", Practice::parse)?, amount: r.req_u32("amount")? })),
+        "Watching" => v.read_map(format!("{ctx}.learn.Watching"), |r| Ok(Learn::Watching { species: r.req_str("species")?, seconds: r.req_u32("seconds")? })),
+        other => Err(format!("{ctx}.learn: unknown way to learn '{other}'")),
     }
 }
 
-fn parse_trick(v: &Value) -> Result<TrickDef, TrickError> {
-    check_fields(v, "Trick", &["id", "name", "species", "requires", "learn", "unlocks", "note"])?;
-    let id = string(v, "Trick", "id")?;
-    let req = field(v, &id, "requires")?;
-    check_fields(req, &format!("{id}.requires"), &["abilities", "diet"])?;
-    let species = list(v, &id, "species")?
-        .iter()
-        .map(|x| x.as_str().map(str::to_string).ok_or_else(|| TrickError::Invalid(format!("{id}.species: expected strings"))))
-        .collect::<Result<Vec<_>, _>>()?;
-    let learn = list(v, &id, "learn")?.iter().map(|l| parse_learn(l, &id)).collect::<Result<Vec<_>, _>>()?;
-    let unlocks = field(v, &id, "unlocks")?
-        .as_ident()
-        .and_then(Interaction::parse)
-        .ok_or_else(|| TrickError::Invalid(format!("{id}.unlocks: not a known interaction")))?;
-    Ok(TrickDef {
-        name: string(v, &id, "name")?,
-        species,
-        abilities: idents(req, &id, "abilities", Ability::parse)?,
-        diet: idents(req, &id, "diet", DietItem::parse)?,
-        learn,
-        unlocks,
-        note: string(v, &id, "note")?,
-        id,
+fn parse_trick(v: &Value) -> Result<TrickDef, String> {
+    v.read_map("Trick", |r| {
+        let id = r.req_str("id")?;
+        r.set_ctx(id.clone());
+        let (abilities, diet) = r.read_sub("requires", |req| Ok((req.req_variants("abilities", Ability::parse)?, req.req_variants("diet", DietItem::parse)?)))?;
+        let learn = r.req_list("learn")?.iter().map(|l| parse_learn(l, &id)).collect::<Result<Vec<_>, _>>()?;
+        Ok(TrickDef {
+            name: r.req_str("name")?,
+            species: r.req_strings("species")?,
+            abilities,
+            diet,
+            learn,
+            unlocks: r.req_variant("unlocks", Interaction::parse)?,
+            note: r.req_str("note")?,
+            id,
+        })
     })
 }
-
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct KnownTrick {
     pub id: String,
     pub day: u32,
     pub tick: u64,
+}
+
+impl StateHash for KnownTrick {
+    fn hash_into(&self, h: &mut Hasher) {
+        hash_fields!(h, self.id, self.day, self.tick);
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -355,22 +254,7 @@ pub struct TricksState {
 
 impl StateHash for TricksState {
     fn hash_into(&self, h: &mut Hasher) {
-        h.write_u64(self.scanned as u64);
-        h.write_u64(self.known.len() as u64);
-        for k in &self.known {
-            h.write_u64(k.id.len() as u64);
-            h.write_bytes(k.id.as_bytes());
-            h.write_u32(k.day);
-            h.write_u64(k.tick);
-        }
-        h.write_u64(self.progress.len() as u64);
-        for ((id, alt), n) in &self.progress {
-            h.write_u64(id.len() as u64);
-            h.write_bytes(id.as_bytes());
-            h.write_u8(*alt);
-            h.write_u32(*n);
-        }
-        h.write_u64(self.last_spotted.map_or(0, |t| t + 1));
+        hash_fields!(h, self.scanned, self.known, self.progress, self.last_spotted);
     }
 }
 
@@ -381,20 +265,6 @@ impl TricksState {
 
     pub fn can(&self, interaction: Interaction) -> bool {
         self.known.iter().any(|k| trick_db().get(&k.id).is_some_and(|t| t.unlocks == interaction))
-    }
-
-    pub fn progress_of(&self, trick: &str) -> Option<f32> {
-        let def = trick_db().get(trick)?;
-        if self.knows(trick) {
-            return Some(1.0);
-        }
-        let best = def
-            .learn
-            .iter()
-            .enumerate()
-            .map(|(i, l)| self.progress.get(&(def.id.clone(), i as u8)).copied().unwrap_or(0) as f32 / l.needed() as f32)
-            .fold(0.0f32, f32::max);
-        Some(best.min(1.0))
     }
 
     fn add(&mut self, species: &str, practice: Practice, n: u32, learned: &mut Vec<String>) {
@@ -419,10 +289,9 @@ impl TricksState {
     }
 }
 
-pub fn step_tricks(state: &mut TricksState, shared: &mut Shared, map: &MapData, crew: &CrewState) {
+pub fn step_tricks(state: &mut TricksState, shared: &mut Shared, map: &MapData, crew: &CrewState, humans: &HumansState) {
     let species = shared.species.data_id();
     let mut learned: Vec<String> = Vec::new();
-
     let from = state.scanned.min(shared.journal.len());
     let seen: Vec<(u64, EventKind)> = shared.journal[from..].iter().map(|e| (e.tick, e.kind.clone())).collect();
     state.scanned = shared.journal.len();
@@ -448,7 +317,9 @@ pub fn step_tricks(state: &mut TricksState, shared: &mut Shared, map: &MapData, 
     if let Some(me) = shared.bodies.get(&shared.player).map(|b| b.pos) {
         for p in Practice::ALL.iter().copied().filter(|p| p.is_duration()) {
             let kind = p.prop().expect("duration practices name a prop");
-            if map.props.iter().any(|q| q.kind == kind && dist(q.pos, me) <= NEAR_M) {
+            let near = map.props.iter().any(|q| prop_matches_practice(q.kind, kind) && q.pos.dist(me) <= NEAR_M)
+                || humans.plan.things.iter().any(|t| thing_matches_practice(t.kind, kind) && t.pos.dist(me) <= NEAR_M);
+            if near {
                 state.add(species, p, 1, &mut learned);
             }
         }
@@ -456,8 +327,7 @@ pub fn step_tricks(state: &mut TricksState, shared: &mut Shared, map: &MapData, 
         let watched: Vec<&str> = crew
             .animals
             .iter()
-            .filter(|a| a.is_awake(hour))
-            .filter(|a| shared.bodies.get(&a.id).is_some_and(|b| dist(b.pos, me) <= WATCH_M))
+            .filter(|a| a.is_awake(hour) && shared.bodies.get(&a.id).is_some_and(|b| b.pos.dist(me) <= WATCH_M))
             .map(|a| a.def().id.as_str())
             .collect();
         if !watched.is_empty() {
@@ -475,9 +345,8 @@ pub fn step_tricks(state: &mut TricksState, shared: &mut Shared, map: &MapData, 
     }
 
     for id in learned {
-        let (day, tick) = (shared.clock.day, shared.tick);
-        state.known.push(KnownTrick { id: id.clone(), day, tick });
-        shared.journal.push(Event { tick, kind: EventKind::TrickLearned { trick: id } });
+        state.known.push(KnownTrick { id: id.clone(), day: shared.clock.day, tick: shared.tick });
+        emit(shared, EventKind::TrickLearned { trick: id });
         state.scanned = shared.journal.len();
     }
 }

@@ -5,8 +5,9 @@ use super::grid::WalkGrid;
 
 pub const DAY_S: u32 = 86_400;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Season {
+    #[default]
     Spring,
     Summer,
     Autumn,
@@ -31,6 +32,12 @@ pub struct Calendar {
     pub weekday: u8,
     pub start_s: u32,
     pub season: Season,
+}
+
+impl Default for Calendar {
+    fn default() -> Calendar {
+        Calendar { year: 2026, day_of_year: 1, weekday: 1, start_s: 0, season: Season::Spring }
+    }
 }
 
 impl Calendar {
@@ -395,7 +402,7 @@ pub struct Resident {
     pub start_inside: Option<u32>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TownPlan {
     pub calendar: Calendar,
     pub latitude: f64,

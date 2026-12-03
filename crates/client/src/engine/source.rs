@@ -1,25 +1,16 @@
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use bevy::camera::visibility::VisibilityRange;
 use bevy::prelude::*;
 
-use super::style::{MatRole, StyleRole};
 use crate::models::{self, Build, ModelKind, Pet};
 use crate::people::{self, Figure};
 
-pub struct SpawnCx<'a, 'w, 's> {
-    pub commands: &'a mut Commands<'w, 's>,
-    pub meshes: &'a mut Assets<Mesh>,
-    pub mats: &'a mut Assets<StandardMaterial>,
-}
-
 pub trait ModelSource: Send + Sync + 'static {
-    fn name(&self) -> &str;
     fn has(&self, id: &str) -> bool;
     fn natural_size_m(&self, id: &str) -> Option<f32>;
-    fn spawn(&self, cx: &mut SpawnCx, id: &str, size_m: f32, at: Transform, name: &str) -> Option<Entity>;
+    fn spawn(&self, commands: &mut Commands, id: &str, size_m: f32, at: Transform, name: &str) -> Option<Entity>;
     fn baked(&self, _id: &str) -> Option<Mesh> {
         None
     }
@@ -45,22 +36,19 @@ impl ModelRegistry {
         self.sources.push(source);
         self.baked.clear();
     }
+
     fn source_for(&self, id: &str) -> Option<&dyn ModelSource> {
         self.sources.iter().rev().find(|s| s.has(id)).map(|s| s.as_ref())
     }
 
-    pub fn has(&self, id: &str) -> bool {
-        self.source_for(id).is_some()
-    }
-    pub fn source_name(&self, id: &str) -> Option<&str> {
-        self.source_for(id).map(|s| s.name())
-    }
     pub fn natural_size_m(&self, id: &str) -> Option<f32> {
         self.source_for(id)?.natural_size_m(id)
     }
-    pub fn spawn(&self, cx: &mut SpawnCx, id: &str, size_m: f32, at: Transform, name: &str) -> Option<Entity> {
-        self.source_for(id)?.spawn(cx, id, size_m, at, name)
+
+    pub fn spawn(&self, commands: &mut Commands, id: &str, size_m: f32, at: Transform, name: &str) -> Option<Entity> {
+        self.source_for(id)?.spawn(commands, id, size_m, at, name)
     }
+
     pub fn baked(&mut self, id: &str) -> Option<Arc<Mesh>> {
         if let Some(b) = self.baked.get(id) {
             return b.clone();
@@ -75,20 +63,12 @@ pub(crate) fn spawn_in_scratch(source: &dyn ModelSource, id: &str, size: f32) ->
     let mut world = World::new();
     world.insert_resource(Assets::<Mesh>::default());
     world.insert_resource(Assets::<StandardMaterial>::default());
+    let mut queue = bevy::ecs::world::CommandQueue::default();
     let root = {
-        let mut meshes = world.remove_resource::<Assets<Mesh>>()?;
-        let mut mats = world.remove_resource::<Assets<StandardMaterial>>()?;
-        let mut queue = bevy::ecs::world::CommandQueue::default();
-        let root = {
-            let mut commands = Commands::new(&mut queue, &world);
-            let mut cx = SpawnCx { commands: &mut commands, meshes: &mut meshes, mats: &mut mats };
-            source.spawn(&mut cx, id, size, Transform::IDENTITY, "bake")?
-        };
-        world.insert_resource(meshes);
-        world.insert_resource(mats);
-        queue.apply(&mut world);
-        root
+        let mut commands = Commands::new(&mut queue, &world);
+        source.spawn(&mut commands, id, size, Transform::IDENTITY, "bake")?
     };
+    queue.apply(&mut world);
     Some((world, root))
 }
 
@@ -100,8 +80,11 @@ pub fn bake_sized(source: &dyn ModelSource, id: &str, size: f32) -> Option<Mesh>
     let (mut world, root) = spawn_in_scratch(source, id, size)?;
     let mut out: Option<Mesh> = None;
     let mut q = world.query::<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>, Option<&VisibilityRange>, Option<&Visibility>)>();
-    let found: Vec<(Entity, Handle<Mesh>, Handle<StandardMaterial>)> =
-        q.iter(&world).filter(|(.., range, shown)| range.is_none_or(|r| r.start_margin.start > 0.0) && *shown != Some(&Visibility::Hidden)).map(|(e, m, mat, ..)| (e, m.0.clone(), mat.0.clone())).collect();
+    let found: Vec<(Entity, Handle<Mesh>, Handle<StandardMaterial>)> = q
+        .iter(&world)
+        .filter(|(.., range, shown)| range.is_none_or(|r| r.start_margin.start > 0.0) && *shown != Some(&Visibility::Hidden))
+        .map(|(e, m, mat, ..)| (e, m.0.clone(), mat.0.clone()))
+        .collect();
     for (e, mesh, mat) in found {
         let emissive = world.resource::<Assets<StandardMaterial>>().get(&mat).is_some_and(|m| m.emissive != LinearRgba::BLACK);
         if emissive {
@@ -149,12 +132,10 @@ fn kind_of(id: &str) -> Option<ModelKind<'_>> {
 }
 
 impl ModelSource for ProceduralSource {
-    fn name(&self) -> &str {
-        "procedural"
-    }
     fn has(&self, id: &str) -> bool {
         kind_of(id).is_some()
     }
+
     fn natural_size_m(&self, id: &str) -> Option<f32> {
         let kind = kind_of(id)?;
         let len = match kind {
@@ -163,14 +144,17 @@ impl ModelSource for ProceduralSource {
         };
         Some(models::model_size_m(kind, len))
     }
-    fn spawn(&self, cx: &mut SpawnCx, id: &str, size_m: f32, at: Transform, name: &str) -> Option<Entity> {
-        models::spawn_model(cx.commands, kind_of(id)?, size_m, at, name)
+
+    fn spawn(&self, commands: &mut Commands, id: &str, size_m: f32, at: Transform, name: &str) -> Option<Entity> {
+        models::spawn_model(commands, kind_of(id)?, size_m, at, name)
     }
+
     fn baked(&self, id: &str) -> Option<Mesh> {
         Figure::parse(id).map(people::baked)
     }
 }
 
+#[cfg(test)]
 pub const CREATURE_DRAW_CALLS: usize = 3;
 
 pub struct IndividualSource;
@@ -192,10 +176,6 @@ fn parse_individual(id: &str) -> Option<(&str, Build)> {
     Some((species, Build::of(bcs, youth)))
 }
 
-pub fn parse_individual_id(id: &str) -> Option<(&str, Build)> {
-    parse_individual(id)
-}
-
 pub fn individual_model_id(who: &sim::motion::Individual) -> String {
     let age = match who.age {
         sim::motion::AgeStage::Juvenile => "juvenile",
@@ -207,21 +187,16 @@ pub fn individual_model_id(who: &sim::motion::Individual) -> String {
 }
 
 impl ModelSource for IndividualSource {
-    fn name(&self) -> &str {
-        "individual"
-    }
     fn has(&self, id: &str) -> bool {
         parse_individual(id).is_some()
     }
+
     fn natural_size_m(&self, id: &str) -> Option<f32> {
         parse_individual(id).map(|(s, _)| models::species_length_m(s))
     }
-    fn spawn(&self, cx: &mut SpawnCx, id: &str, size_m: f32, at: Transform, name: &str) -> Option<Entity> {
-        let (species, build) = parse_individual(id)?;
-        models::spawn_model(cx.commands, ModelKind::Built(species, build), size_m, at, name)
-    }
-}
 
-pub fn role(r: MatRole) -> StyleRole {
-    StyleRole(r)
+    fn spawn(&self, commands: &mut Commands, id: &str, size_m: f32, at: Transform, name: &str) -> Option<Entity> {
+        let (species, build) = parse_individual(id)?;
+        models::spawn_model(commands, ModelKind::Built(species, build), size_m, at, name)
+    }
 }

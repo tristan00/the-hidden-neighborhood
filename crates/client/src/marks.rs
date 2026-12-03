@@ -14,14 +14,14 @@ pub struct MarksPlugin;
 
 impl Plugin for MarksPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Marks>().add_systems(Update, (trail, mark).run_if(resource_exists::<Driver>));
+        app.init_resource::<Marks>().add_systems(Update, (trail, mark).run_if(in_state(crate::screen::AppPhase::World)).run_if(resource_exists::<Driver>));
     }
 }
 
 pub const MARK_KEY: KeyCode = KeyCode::F4;
 
 #[derive(Resource)]
-struct Marks {
+pub(crate) struct Marks {
     dir: PathBuf,
     next: u32,
     trail_t: f32,
@@ -30,7 +30,7 @@ struct Marks {
 
 impl Default for Marks {
     fn default() -> Self {
-        let dir = area_describer::data_dir().join("marks");
+        let dir = area::data_dir().join("marks");
         let next = std::fs::read_to_string(dir.join("marks.md")).map_or(1, |t| t.matches("\n## Mark ").count() as u32 + 1);
         Marks { dir, next, trail_t: 0.0, trail_started: false }
     }
@@ -81,7 +81,7 @@ fn mark(
             }
             let _ = write!(f, "{report}");
         }
-        commands.spawn(bevy::render::view::screenshot::Screenshot::primary_window()).observe(bevy::render::view::screenshot::save_to_disk(shot));
+        crate::shots::capture(&mut commands, shot);
         let p = driver.0.pos();
         println!("sandbox: mark {n} at {:.1}, {:.1} (written to {})", p.x, p.y, path.display());
         notice.0 = format!("Mark {n} saved at {:.1}, {:.1}", p.x, p.y);

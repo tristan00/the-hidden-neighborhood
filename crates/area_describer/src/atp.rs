@@ -1,11 +1,10 @@
 
-use crate::json::{self, Json};
-use crate::net;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use crate::net::HttpClient;
+use serde_json::Value as JVal;
+use std::io::Read;
+use std::time::Instant;
 
 pub const LATEST_URL: &str = "https://data.alltheplaces.xyz/runs/latest.json";
-pub const LATEST_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 pub const CATEGORY_KEYS: &[&str] = &["shop", "amenity", "healthcare", "office", "leisure", "tourism", "craft", "emergency", "man_made"];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -30,8 +29,8 @@ pub struct Run {
 }
 
 pub fn parse_latest(text: &str) -> Result<Run, String> {
-    let j = json::parse(text)?;
-    let s = |k: &str| j.get(k).and_then(Json::as_str).unwrap_or("").to_string();
+    let j: JVal = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let s = |k: &str| j.get(k).and_then(JVal::as_str).unwrap_or("").to_string();
     let run = Run { run_id: s("run_id"), pmtiles_url: s("pmtiles_url"), start_time: s("start_time"), end_time: s("end_time") };
     if run.run_id.is_empty() || run.pmtiles_url.is_empty() {
         return Err("runs/latest.json: no run_id or pmtiles_url".into());
@@ -42,27 +41,10 @@ pub fn parse_latest(text: &str) -> Result<Run, String> {
     Ok(run)
 }
 
-pub fn latest_run(cache_dir: &Path) -> Result<Run, String> {
-    let path = cache_dir.join("atp").join("latest.json");
-    let fresh = std::fs::metadata(&path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| SystemTime::now().duration_since(t).ok())
-        .is_some_and(|age| age < LATEST_MAX_AGE);
-    if !fresh {
-        match net::get_retry(LATEST_URL, 30, 3) {
-            Ok(b) => {
-                let text = String::from_utf8(b).map_err(|e| e.to_string())?;
-                let run = parse_latest(&text)?;
-                std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-                std::fs::write(&path, &text).map_err(|e| e.to_string())?;
-                return Ok(run);
-            }
-            Err(e) if !path.exists() => return Err(e),
-            Err(e) => eprintln!("area_describer: AllThePlaces runs/latest.json: {e}; using the cached copy"),
-        }
-    }
-    parse_latest(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?)
+pub fn latest_run(http: &HttpClient) -> Result<Run, String> {
+    let b = http.get_retry(LATEST_URL, 30, 3)?;
+    let text = String::from_utf8(b).map_err(|e| e.to_string())?;
+    parse_latest(&text)
 }
 
 
@@ -84,28 +66,9 @@ fn zigzag(v: u64) -> i64 {
 }
 
 pub fn gunzip(b: &[u8]) -> Result<Vec<u8>, String> {
-    if b.len() < 18 || b[0] != 0x1f || b[1] != 0x8b || b[2] != 8 {
-        return Err("gzip: bad header".into());
-    }
-    let flags = b[3];
-    let mut i = 10;
-    if flags & 4 != 0 {
-        let xlen = *b.get(i).ok_or("gzip: truncated")? as usize | (*b.get(i + 1).ok_or("gzip: truncated")? as usize) << 8;
-        i += 2 + xlen;
-    }
-    for bit in [8u8, 16] {
-        if flags & bit != 0 {
-            while *b.get(i).ok_or("gzip: truncated")? != 0 {
-                i += 1;
-            }
-            i += 1;
-        }
-    }
-    if flags & 2 != 0 {
-        i += 2;
-    }
-    let body = b.get(i..).ok_or("gzip: truncated")?;
-    miniz_oxide::inflate::decompress_to_vec_with_limit(body, 256 << 20).map_err(|e| format!("gzip: {e:?}"))
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(b).take(256 << 20).read_to_end(&mut out).map_err(|e| format!("gzip: {e}"))?;
+    Ok(out)
 }
 
 pub fn decompress(b: &[u8], compression: u8) -> Result<Vec<u8>, String> {
@@ -243,17 +206,11 @@ pub fn zxy_to_tile_id(z: u8, x: u64, y: u64) -> u64 {
 }
 
 pub fn tile_xy(lat: f64, lon: f64, z: u8) -> (f64, f64) {
-    let n = (1u64 << z) as f64;
-    let x = (lon + 180.0) / 360.0 * n;
-    let y = (1.0 - lat.to_radians().tan().asinh() / std::f64::consts::PI) / 2.0 * n;
-    (x, y)
+    crate::tiles::tile_xy(lat, lon, z as u32)
 }
 
 pub fn tile_latlon(x: f64, y: f64, z: u8) -> (f64, f64) {
-    let n = (1u64 << z) as f64;
-    let lon = x / n * 360.0 - 180.0;
-    let lat = (std::f64::consts::PI * (1.0 - 2.0 * y / n)).sinh().atan().to_degrees();
-    (lat, lon)
+    crate::tiles::tile_latlon(x, y, z as u32)
 }
 
 pub fn tiles_covering((s, w, n, e): (f64, f64, f64, f64), z: u8) -> Vec<(u64, u64)> {
@@ -565,29 +522,25 @@ pub struct FetchInfo {
 }
 
 struct Ranges<'a> {
+    http: &'a HttpClient,
     url: &'a str,
-    dir: PathBuf,
     info: &'a mut FetchInfo,
 }
 
 impl Ranges<'_> {
     fn read(&mut self, off: u64, len: u64) -> Result<Vec<u8>, String> {
         self.info.reads += 1;
-        let path = self.dir.join(format!("{off}_{len}.bin"));
-        let (url, info) = (self.url, &mut *self.info);
-        net::cached(&path, || {
-            info.requests += 1;
-            let b = net::get_range(url, off, len)?;
-            info.bytes += b.len() as u64;
-            Ok(b)
-        })
+        self.info.requests += 1;
+        let b = self.http.get_range(self.url, off, len)?;
+        self.info.bytes += b.len() as u64;
+        Ok(b)
     }
 }
 
 pub type Tile = ((u64, u64, u8), Vec<Layer>);
 
-pub fn read_tiles(url: &str, range_dir: &Path, bbox: (f64, f64, f64, f64), info: &mut FetchInfo) -> Result<Vec<Tile>, String> {
-    let mut r = Ranges { url, dir: range_dir.to_path_buf(), info };
+pub fn read_tiles(http: &HttpClient, url: &str, bbox: (f64, f64, f64, f64), info: &mut FetchInfo) -> Result<Vec<Tile>, String> {
+    let mut r = Ranges { http, url, info };
     let first = r.read(0, FIRST_READ)?;
     let h = parse_header(&first)?;
     if h.tile_type != 1 {
@@ -640,19 +593,15 @@ pub fn note_keys(tiles: &[Tile], bbox: (f64, f64, f64, f64), info: &mut FetchInf
     info.keys = keys;
 }
 
-pub fn fetch(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<(Vec<BrandPoint>, FetchInfo), String> {
+pub fn fetch(http: &HttpClient, bbox: (f64, f64, f64, f64)) -> Result<Vec<BrandPoint>, String> {
     let t = Instant::now();
-    let run = latest_run(cache_dir)?;
+    let run = latest_run(http)?;
     let mut info = FetchInfo { run: Some(run.clone()), ..Default::default() };
-    let tiles = read_tiles(&run.pmtiles_url, &cache_dir.join("atp").join(&run.run_id), bbox, &mut info)?;
+    let tiles = read_tiles(http, &run.pmtiles_url, bbox, &mut info)?;
     note_keys(&tiles, bbox, &mut info);
     let mut points: Vec<BrandPoint> = tiles.iter().flat_map(|(xyz, layers)| points_in_tile(layers, *xyz, bbox)).collect();
     sort_points(&mut points);
     info.secs = t.elapsed().as_secs_f64();
-    Ok((points, info))
-}
-
-pub fn fetch_cached(bbox: (f64, f64, f64, f64), cache_dir: &Path) -> Result<Vec<BrandPoint>, String> {
-    fetch(bbox, cache_dir).map(|(p, _)| p)
+    Ok(points)
 }
 

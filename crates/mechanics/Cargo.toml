@@ -7,22 +7,17 @@ publish.workspace = true
 [dependencies]
 sim = { path = "../sim" }
 area = { path = "../area" }
-area_describer = { path = "../area_describer" }
 mapgen = { path = "../mapgen" }
 place = { path = "../place" }
 serde_json = "1"
 
 [[bin]]
 name = "mechanics"
-path = "src/bin/mechanics.rs"
+path = "src/bin/mechanics/main.rs"
 
 [[bin]]
 name = "reach"
 path = "src/bin/reach.rs"
-
-[[bin]]
-name = "replay"
-path = "src/bin/replay.rs"
 
 [[bin]]
 name = "serve"

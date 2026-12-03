@@ -88,7 +88,18 @@ impl DevWorld {
         self.sim().world().shared.bodies.get(&id).map_or(Vec2::new(0.0, 0.0), |b| b.pos)
     }
 
+    pub fn on_restore(&mut self) {
+        self.pending.clear();
+        self.sub = 0;
+        self.led = None;
+        self.seen_events = self.sim().world().modules.humans.events.len();
+        self.seen_journal = self.sim().journal().len();
+    }
+
     pub fn tick(&mut self, d: &mut Driver, typed: Input) -> (u32, u32) {
+        if self.playing && (self.resting || self.game.frozen()) {
+            return (0, 0);
+        }
         self.clock += TICK;
         let (k, sub) = (self.sub, self.sub as usize);
         if k == 0 {
@@ -101,9 +112,6 @@ impl DevWorld {
         let typed = self.led.map_or(typed, |i| Input { jump: i.jump && k == 0, ..i });
         self.strides[sub] = stride_of(&typed);
         self.sub = (k + 1) % SUB;
-        if self.playing && (self.resting || self.game.frozen()) {
-            return (0, 0);
-        }
         if self.game.is_active() {
             let own = self.game.play().stride(self.strides[sub]);
             let run = d.gait == Gait::Run;
@@ -268,6 +276,10 @@ pub struct Built {
 }
 
 pub fn build(settings: &Settings) -> Result<Built, String> {
+    build_with(&place::Pipeline::default(), settings)
+}
+
+pub fn build_with(pipe: &place::Pipeline, settings: &Settings) -> Result<Built, String> {
     let (lat, lon) = match &settings.place {
         Some(place::PlaceSpec::LatLon { lat, lon }) => (*lat, *lon),
         Some(other) => return Err(format!("--dev-level needs --place latlon:LAT,LON (got {other:?})")),
@@ -281,14 +293,10 @@ pub fn build(settings: &Settings) -> Result<Built, String> {
     };
     let size = if settings.size_given { settings.size as f64 } else { 300.0 };
     let t0 = std::time::Instant::now();
-    let (mut map, area) = place::at(lat, lon, size, mapgen::DEFAULT_SEED).map_err(|e| format!("phase 1: {e}"))?;
-    let mut report = vec![format!("phase 1: {:.0} m square at {lat:.5},{lon:.5}: {} buildings, {} lots ({} from a parcel register), {} yard objects ({:.1} s)", size, map.buildings.len(), map.lots.len(), mapgen::surveyed_lots(&area), map.yard_objects.len(), t0.elapsed().as_secs_f64())];
     let spec = place::PlanSpec { when: settings.when.clone().unwrap_or_else(|| "2026-05-16T14:00".into()), residents: settings.residents_cap, stage: "garden".into(), days: 7 };
-    let t1 = std::time::Instant::now();
-    let g = place::plan(&mut map, lat, lon, mapgen::surveyed_lots(&area), &spec, settings.seed)?;
-    report.push(format!("phase 2 ({:.1} s):", t1.elapsed().as_secs_f64()));
+    let (mut map, g) = pipe.level(&place::PlaceSpec::LatLon { lat, lon }, size, settings.seed, &spec)?;
+    let mut report = vec![format!("level ({:.1} s): {:.0} m square at {lat:.5},{lon:.5}: {} buildings, {} lots, {} yard objects", t0.elapsed().as_secs_f64(), size, map.buildings.len(), map.lots.len(), map.yard_objects.len())];
     report.extend(g.report.iter().map(|l| format!("  {l}")));
-    map.build_index();
     let chair = g.chair.ok_or("phase 2 made no garden chair")?;
     let (c, f) = (g.plan.things[chair as usize].pos, g.plan.things[chair as usize].facing);
     let start = settings.at.map(|(x, y)| Vec2::new(x, y)).unwrap_or_else(|| script::approach_start(&g.plan.grid, c, f));
@@ -336,7 +344,10 @@ pub fn run(mut settings: Settings) -> ExitCode {
     let c = stage.chair.map(|c| h.plan.things[c as usize].pos).unwrap_or(s);
     settings.heading = (90.0_f32 - (c.y - s.y).atan2(c.x - s.x).to_degrees()).rem_euclid(360.0);
     settings.hour = Some(built.world.sim().world().shared.clock.hour_f32());
-    view::run_window(built, settings)
+    let Built { mut map, world, player, .. } = built;
+    let prepared = crate::sandbox::prepare_map(&mut map, &settings);
+    let bw = crate::sandbox::BuiltWorld { settings: settings.clone(), map, prepared, town: None, course: None, driver: Some(player), dev: Some(world), fog: None, api: None };
+    crate::sandbox::run_app(settings, Some(bw))
 }
 
 pub fn run_headless(mut b: Built, max_s: f32) -> ExitCode {
@@ -353,7 +364,7 @@ pub fn run_headless(mut b: Built, max_s: f32) -> ExitCode {
             let d = w.player_driver();
             let mut line = format!("trace {:6.2}s player {:.1},{:.1} z{:.2}", w.clock, d.pos().x, d.pos().y, d.body.pos.z);
             let m = w.pos_of(mate);
-            let order = w.sim().modules.calls.order_of(mate).map(|o| format!("{} {:?} to {:.1},{:.1}", o.kind.name(), o.phase, o.flee_to.x, o.flee_to.y));
+            let order = w.sim().modules.calls.order_of(mate).map(|o| format!("{} ({})", o.kind.name(), o.status()));
             let mz = w.sim().world().shared.bodies.get(&mate).map_or(0.0, |b| b.z);
             line.push_str(&format!(" | mate {:.1},{:.1} z{mz:.2} {order:?}", m.x, m.y));
             for p in &h.humans {

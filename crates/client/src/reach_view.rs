@@ -53,6 +53,10 @@ pub struct ReachState {
 }
 
 impl ReachState {
+    pub fn new(on: bool) -> Self {
+        Self { on, ..default() }
+    }
+
     fn ensure(&mut self, d: &Driver, from: MapVec2) {
         if self.data.is_none() {
             let t = std::time::Instant::now();
@@ -75,9 +79,14 @@ pub struct ReachViewPlugin;
 
 impl Plugin for ReachViewPlugin {
     fn build(&self, app: &mut App) {
-        let on = app.world().resource::<crate::Settings>().reach;
-        app.insert_resource(ReachState { on, ..default() })
-            .add_systems(Update, (reach_keys.run_if(crate::devlevel::not_playing), update_layer, update_ledger).chain().after(crate::sandbox::drive_player));
+        app.init_resource::<ReachState>().add_systems(
+            Update,
+            (reach_keys.run_if(crate::devlevel::not_playing), update_layer, update_ledger)
+                .chain()
+                .after(crate::sandbox::drive_player)
+                .run_if(in_state(crate::screen::AppPhase::World))
+                .run_if(resource_exists::<Driver>),
+        );
     }
 }
 

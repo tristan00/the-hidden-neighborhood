@@ -85,6 +85,13 @@ pub struct Grove {
     leaf: Handle<LeafMaterial>,
 }
 
+#[derive(Resource, Default)]
+pub struct TendState {
+    was: Vec3,
+    clear: f32,
+    held: f32,
+}
+
 fn cell_of(p: Vec3, size: f32) -> (i32, i32) {
     ((p.x / size).floor() as i32, (p.z / size).floor() as i32)
 }
@@ -161,6 +168,7 @@ pub fn spawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, leaf: &Handle<L
         commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(leaf.clone()), Transform::from_translation(at), NotShadowCaster));
     }
     commands.insert_resource(Grove { distant, models: BTreeMap::new(), plots, trees, leaf: leaf.clone() });
+    commands.insert_resource(TendState::default());
 }
 
 fn raise<'a>(stands: &[Stand], at: Vec3, lod: Lod, model: impl Fn(Key) -> Option<Cow<'a, LeafGeo>>) -> Option<Mesh> {
@@ -175,7 +183,7 @@ fn raise<'a>(stands: &[Stand], at: Vec3, lod: Lod, model: impl Fn(Key) -> Option
     (!l.is_empty()).then(|| l.into_lod(lod))
 }
 
-pub fn tend(mut commands: Commands, time: Res<Time<Real>>, (mut meshes, mut mats): (ResMut<Assets<Mesh>>, ResMut<Assets<LeafMaterial>>), mut grove: ResMut<Grove>, cam: Query<&GlobalTransform, With<FollowCamera>>, (mut was, mut clear, mut held): (Local<Vec3>, Local<f32>, Local<f32>)) {
+pub fn tend(mut commands: Commands, time: Res<Time<Real>>, (mut meshes, mut mats): (ResMut<Assets<Mesh>>, ResMut<Assets<LeafMaterial>>), mut grove: ResMut<Grove>, cam: Query<&GlobalTransform, With<FollowCamera>>, mut state: ResMut<TendState>) {
     let Ok(cam) = cam.single() else { return };
     let p = cam.translation();
     let Grove { distant, models, plots, trees, leaf } = &mut *grove;
@@ -226,14 +234,14 @@ pub fn tend(mut commands: Commands, time: Res<Time<Real>>, (mut meshes, mut mats
             }
         }
     }
-    if done || was.distance(p) > 1.0 {
-        *was = p;
-        *clear = tend_trees(&mut commands, models, trees, leaf, p);
+    if done || state.was.distance(p) > 1.0 {
+        state.was = p;
+        state.clear = tend_trees(&mut commands, models, trees, leaf, p);
     }
-    let next = Vec2::new(edge.x.min(*clear), edge.y).clamp(Vec2::ZERO, shown.xy() + STEP);
-    *held += time.delta_secs();
-    if next.cmplt(shown.xy()).any() || next != shown.xy() && *held > 0.1 {
-        *held = 0.0;
+    let next = Vec2::new(edge.x.min(state.clear), edge.y).clamp(Vec2::ZERO, shown.xy() + STEP);
+    state.held += time.delta_secs();
+    if next.cmplt(shown.xy()).any() || next != shown.xy() && state.held > 0.1 {
+        state.held = 0.0;
         if let Some(mut m) = mats.get_mut(&*leaf) {
             m.extension.reach = next.extend(0.0).extend(0.0);
         }

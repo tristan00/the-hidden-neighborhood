@@ -4,46 +4,14 @@ use sim::map::{AreaKind, BuildingKind, FenceMaterial, MapData, PropKind, Vec2, Y
 pub const SCALE: f64 = 2.0;
 
 const PALETTE: &[[u8; 3]] = &[
-    [38, 48, 40],
-    [70, 128, 62],
-    [104, 150, 86],
-    [52, 104, 170],
-    [86, 86, 92],
-    [120, 108, 90],
-    [196, 176, 130],
-    [40, 30, 30],
-    [214, 120, 84],
-    [190, 100, 110],
-    [160, 120, 170],
-    [236, 190, 70],
-    [240, 140, 60],
-    [90, 160, 200],
-    [150, 140, 130],
-    [170, 170, 170],
-    [20, 20, 20],
-    [255, 255, 160],
-    [30, 90, 40],
-    [255, 0, 255],
-    [150, 112, 70],
-    [110, 80, 50],
-    [14, 14, 20],
-    [30, 70, 130],
-    [200, 150, 90],
-    [250, 232, 90],
-    [70, 205, 235],
-    [196, 190, 180],
-    [128, 128, 134],
-    [160, 112, 66],
-    [122, 70, 34],
-    [92, 64, 40],
-    [18, 18, 28],
-    [128, 88, 48],
-    [36, 120, 44],
-    [175, 180, 186],
-    [40, 140, 200],
-    [210, 70, 60],
-    [58, 112, 60],
-    [235, 235, 235],
+    [38, 48, 40], [70, 128, 62], [104, 150, 86], [52, 104, 170], [86, 86, 92],
+    [120, 108, 90], [196, 176, 130], [40, 30, 30], [214, 120, 84], [190, 100, 110],
+    [160, 120, 170], [236, 190, 70], [240, 140, 60], [90, 160, 200], [150, 140, 130],
+    [170, 170, 170], [20, 20, 20], [255, 255, 160], [30, 90, 40], [255, 0, 255],
+    [150, 112, 70], [110, 80, 50], [14, 14, 20], [30, 70, 130], [200, 150, 90],
+    [250, 232, 90], [70, 205, 235], [196, 190, 180], [128, 128, 134], [160, 112, 66],
+    [122, 70, 34], [92, 64, 40], [18, 18, 28], [128, 88, 48], [36, 120, 44],
+    [175, 180, 186], [40, 140, 200], [210, 70, 60], [58, 112, 60], [235, 235, 235],
 ];
 
 struct Canvas {
@@ -152,7 +120,7 @@ fn plan(m: &MapData) -> Canvas {
         pts.iter().map(|p| (p.x as f64 * SCALE, (m.height as f64 - p.y as f64) * SCALE)).collect()
     };
     for a in &m.areas {
-        c.fill_poly(&poly(&a.polygon), match a.kind { AreaKind::Yard => 2, AreaKind::Water => 3, k if k.carriage() || k.lot() => 4, AreaKind::Footway => 6, _ => 1 });
+        c.fill_poly(&poly(&a.polygon), match a.kind { AreaKind::Yard => 2, AreaKind::Water => 3, k if k.carriage() || k.lot() => 4, AreaKind::Footway | AreaKind::Platform => 6, _ => 1 });
     }
     for wy in &m.railways {
         c.line(&wy.points, wy.width, 7);
@@ -172,7 +140,7 @@ fn plan(m: &MapData) -> Canvas {
         YardKind::HotTub => 36,
         YardKind::Patio => 27,
         YardKind::Driveway => 28,
-        YardKind::Deck | YardKind::Porch | YardKind::Steps => 29,
+        YardKind::Deck | YardKind::Porch | YardKind::Steps | YardKind::Canopy => 29,
         YardKind::RaisedBed | YardKind::Shrub => 30,
         YardKind::Bay => 15,
         YardKind::GardenBed => 31,
@@ -333,43 +301,30 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&crc32(&body).to_be_bytes());
 }
 
-pub fn encode_png(w: usize, h: usize, px: &[u8]) -> Vec<u8> {
-    encode_png_with(w, h, px, PALETTE)
-}
-
-pub fn encode_png_with(w: usize, h: usize, px: &[u8], palette: &[[u8; 3]]) -> Vec<u8> {
-    let mut raw = Vec::with_capacity((w + 1) * h);
-    for row in px.chunks(w) {
+fn encode_raw(w: usize, h: usize, color_type: u8, row_bytes: usize, data: &[u8], palette: Option<&[[u8; 3]]>) -> Vec<u8> {
+    let mut raw = Vec::with_capacity((row_bytes + 1) * h);
+    for row in data.chunks(row_bytes) {
         raw.push(0);
         raw.extend_from_slice(row);
     }
     let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-    let mut ihdr = Vec::new();
+    let mut ihdr = Vec::with_capacity(13);
     ihdr.extend_from_slice(&(w as u32).to_be_bytes());
     ihdr.extend_from_slice(&(h as u32).to_be_bytes());
-    ihdr.extend_from_slice(&[8, 3, 0, 0, 0]);
+    ihdr.extend_from_slice(&[8, color_type, 0, 0, 0]);
     chunk(&mut out, b"IHDR", &ihdr);
-    chunk(&mut out, b"PLTE", &palette.concat());
-    chunk(&mut out, b"IDAT", &zlib(&raw, w + 1));
+    if let Some(p) = palette { chunk(&mut out, b"PLTE", &p.concat()); }
+    chunk(&mut out, b"IDAT", &zlib(&raw, row_bytes + 1));
     chunk(&mut out, b"IEND", &[]);
     out
+}
+
+pub fn encode_png(w: usize, h: usize, px: &[u8]) -> Vec<u8> {
+    encode_raw(w, h, 3, w, px, Some(PALETTE))
 }
 
 pub fn encode_png_rgb(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
-    let mut raw = Vec::with_capacity((w * 3 + 1) * h);
-    for row in rgb.chunks(w * 3) {
-        raw.push(0);
-        raw.extend_from_slice(row);
-    }
-    let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-    let mut ihdr = Vec::new();
-    ihdr.extend_from_slice(&(w as u32).to_be_bytes());
-    ihdr.extend_from_slice(&(h as u32).to_be_bytes());
-    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
-    chunk(&mut out, b"IHDR", &ihdr);
-    chunk(&mut out, b"IDAT", &zlib(&raw, w * 3 + 1));
-    chunk(&mut out, b"IEND", &[]);
-    out
+    encode_raw(w, h, 2, w * 3, rgb, None)
 }
 
 pub fn render_rgba(m: &MapData) -> (usize, usize, Vec<u8>) {

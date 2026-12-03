@@ -47,45 +47,21 @@ impl Motion {
 pub const SIGHT_RATE: f32 = 2.2;
 
 pub fn light_at(dl: Daylight, now_s: u32, lamps: &[Vec2], p: Vec2) -> f32 {
-    let s = now_s % 86_400;
-    let tw = 40.0 * 60.0;
+    let t = (now_s % 86_400) as f32;
     let (rise, set) = (dl.sunrise_s as f32, dl.sunset_s as f32);
-    let t = s as f32;
-    let day = if t >= rise && t <= set {
-        1.0
-    } else {
-        let off = if t < rise { rise - t } else { t - set };
-        (1.0 - off / tw).clamp(0.0, 1.0)
-    };
-    let ambient = 0.12 + 0.88 * day;
-    let lamp = if day < 0.5 {
-        lamps.iter().map(|l| (1.0 - (l.x - p.x).hypot(l.y - p.y) / 9.0).max(0.0) * 0.55).fold(0.0, f32::max)
-    } else {
-        0.0
-    };
-    (ambient + lamp).min(1.0)
+    let day = if t >= rise && t <= set { 1.0 } else { (1.0 - if t < rise { rise - t } else { t - set } / (40.0 * 60.0)).clamp(0.0, 1.0) };
+    let lamp = if day < 0.5 { lamps.iter().map(|&l| (1.0 - l.dist(p) / 9.0).max(0.0) * 0.55).fold(0.0, f32::max) } else { 0.0 };
+    (0.12 + 0.88 * day + lamp).min(1.0)
 }
 
 pub fn angle_off_deg(heading: Vec2, from: Vec2, to: Vec2) -> f32 {
-    let (dx, dy) = (to.x - from.x, to.y - from.y);
-    let (l, hl) = (dx.hypot(dy), heading.x.hypot(heading.y));
-    if l < 1e-4 || hl < 1e-4 {
-        return 0.0;
-    }
-    let c = ((dx * heading.x + dy * heading.y) / (l * hl)).clamp(-1.0, 1.0);
-    c.acos().to_degrees()
+    let d = to - from;
+    let (l, hl) = (d.len(), heading.len());
+    if l < 1e-4 || hl < 1e-4 { 0.0 } else { (d.dot(heading) / (l * hl)).clamp(-1.0, 1.0).acos().to_degrees() }
 }
 
 pub fn zone_factor(senses: &Senses, off_deg: f32, motion: Motion) -> f32 {
-    if off_deg <= senses.focus_deg {
-        1.0
-    } else if off_deg <= senses.near_deg {
-        0.55
-    } else if off_deg <= senses.side_deg && motion.moving() {
-        0.22
-    } else {
-        0.0
-    }
+    if off_deg <= senses.focus_deg { 1.0 } else if off_deg <= senses.near_deg { 0.55 } else if off_deg <= senses.side_deg && motion.moving() { 0.22 } else { 0.0 }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -106,18 +82,14 @@ pub struct Seen {
 }
 
 pub fn sighting(grid: &WalkGrid, senses: &Senses, eye: Vec2, eye_z: f32, look: Vec2, who: &Seen, light: f32) -> Sighting {
-    let d = (who.pos.x - eye.x).hypot(who.pos.y - eye.y);
+    let d = who.pos.dist(eye);
     let off = angle_off_deg(look, eye, who.pos);
     let zone = zone_factor(senses, off, who.motion);
     let size = (who.length_m / 0.5).clamp(0.3, 1.6);
-    let range = senses.vision_m * light.sqrt() * size.sqrt();
-    let near = (1.0 - d / range.max(0.1)).max(0.0);
+    let near = (1.0 - d / (senses.vision_m * light.sqrt() * size.sqrt()).max(0.1)).max(0.0);
     let mut s = Sighting { strength: 0.0, off_deg: off, distance_m: d, hidden: false };
-    if zone <= 0.0 || near <= 0.0 {
-        return s;
-    }
-    let skip = 0.4;
-    if !grid.sight_clear(eye, eye_z, who.pos, who.top_z, skip) && !grid.sight_clear(eye, eye_z, who.pos, who.mid_z, skip) {
+    if zone <= 0.0 || near <= 0.0 { return s; }
+    if !grid.sight_clear(eye, eye_z, who.pos, who.top_z, 0.4) && !grid.sight_clear(eye, eye_z, who.pos, who.mid_z, 0.4) {
         s.hidden = true;
         return s;
     }
@@ -125,24 +97,18 @@ pub fn sighting(grid: &WalkGrid, senses: &Senses, eye: Vec2, eye_z: f32, look: V
     s
 }
 
+fn falloff(a: Vec2, b: Vec2, r: f32) -> f32 {
+    if r <= 0.0 { 0.0 } else { (1.0 - a.dist(b) / r).max(0.0) }
+}
+
 pub fn hearing(senses: &Senses, indoors: bool, ear: Vec2, at: Vec2, radius_m: f32) -> f32 {
-    let r = radius_m * senses.hearing * if indoors { 0.5 } else { 1.0 };
-    if r <= 0.0 {
-        return 0.0;
-    }
-    let d = (at.x - ear.x).hypot(at.y - ear.y);
-    (1.0 - d / r).max(0.0)
+    falloff(ear, at, radius_m * senses.hearing * if indoors { 0.5 } else { 1.0 })
 }
 
 pub const SMELL_RATE: f32 = 0.9;
 
 pub fn smelling(range_m: f32, indoors: bool, nose: Vec2, at: Vec2) -> f32 {
-    let r = range_m * if indoors { 0.25 } else { 1.0 };
-    if r <= 0.0 {
-        return 0.0;
-    }
-    let d = (at.x - nose.x).hypot(at.y - nose.y);
-    (1.0 - d / r).max(0.0)
+    falloff(nose, at, range_m * if indoors { 0.25 } else { 1.0 })
 }
 
 pub const WINDOW_LIGHT: f32 = 0.45;

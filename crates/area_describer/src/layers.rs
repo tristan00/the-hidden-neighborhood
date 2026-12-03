@@ -1,22 +1,70 @@
 use crate::build::Projection;
 use crate::found::{clip_path, clip_ring, BuildingFact, Found, StreetFact};
-use crate::json::{self, Json};
 use crate::{net, observations};
 use area::{Barrier, BarrierKind, BarrierMaterial, Feature, FeatureKind, Fixture, FixtureKind, GarageRecord, Ground, GroundKind, Kerb, StreetSurface, Tree, Vec2, Watercourse, WatercourseKind};
-use std::path::Path;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::borrow::Cow;
 
 pub type Bbox = (f64, f64, f64, f64);
 
+fn default_filter() -> String {
+    "1=1".into()
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum EndpointDef {
+    ArcGis { url: String, #[serde(default = "default_filter")] filter: String, fields: String },
+    Soda { url: String, geometry: String, #[serde(default)] filter: String },
+    Ogc { url: String },
+    Wfs { url: String, types: String, format: String },
+    GeoJson { template: String },
+}
+
+#[derive(Clone)]
 pub enum Endpoint {
-    ArcGis { url: &'static str, filter: &'static str, fields: &'static str },
-    Soda { url: &'static str, geometry: &'static str, filter: &'static str },
-    Ogc { url: &'static str },
-    Wfs { url: &'static str, types: &'static str, format: &'static str },
-    GeoJson { template: &'static str },
+    ArcGis { url: Cow<'static, str>, filter: Cow<'static, str>, fields: Cow<'static, str> },
+    Soda { url: Cow<'static, str>, geometry: Cow<'static, str>, filter: Cow<'static, str> },
+    Ogc { url: Cow<'static, str> },
+    Wfs { url: Cow<'static, str>, types: Cow<'static, str>, format: Cow<'static, str> },
+    GeoJson { template: Cow<'static, str> },
     Joined { parcels: &'static Endpoint, key: &'static str, table: &'static str, column: &'static str, extra: &'static str, select: &'static str },
 }
 
+impl<'de> Deserialize<'de> for Endpoint {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(match EndpointDef::deserialize(d)? {
+            EndpointDef::ArcGis { url, filter, fields } => Self::ArcGis { url: url.into(), filter: filter.into(), fields: fields.into() },
+            EndpointDef::Soda { url, geometry, filter } => Self::Soda { url: url.into(), geometry: geometry.into(), filter: filter.into() },
+            EndpointDef::Ogc { url } => Self::Ogc { url: url.into() },
+            EndpointDef::Wfs { url, types, format } => Self::Wfs { url: url.into(), types: types.into(), format: format.into() },
+            EndpointDef::GeoJson { template } => Self::GeoJson { template: template.into() },
+        })
+    }
+}
+
 impl Endpoint {
+    pub const fn arcgis(url: &'static str, filter: &'static str, fields: &'static str) -> Self {
+        Self::ArcGis { url: Cow::Borrowed(url), filter: Cow::Borrowed(filter), fields: Cow::Borrowed(fields) }
+    }
+
+    pub const fn soda(url: &'static str, geometry: &'static str, filter: &'static str) -> Self {
+        Self::Soda { url: Cow::Borrowed(url), geometry: Cow::Borrowed(geometry), filter: Cow::Borrowed(filter) }
+    }
+
+    pub const fn ogc(url: &'static str) -> Self {
+        Self::Ogc { url: Cow::Borrowed(url) }
+    }
+
+    pub const fn wfs(url: &'static str, types: &'static str, format: &'static str) -> Self {
+        Self::Wfs { url: Cow::Borrowed(url), types: Cow::Borrowed(types), format: Cow::Borrowed(format) }
+    }
+
+    pub const fn geojson(template: &'static str) -> Self {
+        Self::GeoJson { template: Cow::Borrowed(template) }
+    }
+
     fn url(&self, (s, w, n, e): Bbox, offset: usize) -> String {
         match self {
             Endpoint::ArcGis { url, filter, fields } => format!(
@@ -43,102 +91,134 @@ impl Endpoint {
     }
 }
 
-fn features_text(text: &str) -> &str {
-    let Some(open) = text.find("\"features\"").and_then(|at| text[at..].find('[').map(|i| at + i)) else { return "" };
-    let (mut depth, mut in_str, mut esc) = (0i32, false, false);
-    for (i, c) in text.bytes().enumerate().skip(open) {
-        match (in_str, esc, c) {
-            (true, true, _) => esc = false,
-            (true, false, b'\\') => esc = true,
-            (true, false, b'"') => in_str = false,
-            (true, false, _) => {}
-            (false, _, b'"') => in_str = true,
-            (false, _, b'[' | b'{') => depth += 1,
-            (false, _, b']' | b'}') => {
-                depth -= 1;
-                if depth == 0 {
-                    return text[open + 1..i].trim();
-                }
-            }
-            _ => {}
-        }
-    }
-    ""
-}
-
-fn next_link(j: &Json) -> Option<String> {
-    let link = j.get("links")?.as_arr()?.iter().find(|l| l.get("rel").and_then(Json::as_str) == Some("next"))?;
+fn next_link(j: &Value) -> Option<String> {
+    let link = j.get("links")?.as_array()?.iter().find(|l| l.get("rel").and_then(Value::as_str) == Some("next"))?;
     link.get("href")?.as_str().map(str::to_string)
 }
 
 const JOIN_KEYS: usize = 60;
 
-fn join(name: &str, parcels: &Endpoint, key: &str, (table, column, extra, select): (&str, &str, &str, &str), bbox: Bbox, cache_dir: &Path) -> Result<Json, String> {
-    let mut j = fetch(&format!("{name}_parcels"), parcels, bbox, cache_dir)?;
-    let Json::Obj(top) = &mut j else { return Err(format!("{name}: not an object")) };
-    let Some((_, Json::Arr(features))) = top.iter_mut().find(|(k, _)| k == "features") else { return Err(format!("{name}: no features")) };
-    let of = |f: &Json| f.get("properties").and_then(|p| p.get(key)).and_then(Json::as_str).map(str::to_string);
+fn join(http: &net::HttpClient, name: &str, parcels: &Endpoint, key: &str, (table, column, extra, select): (&str, &str, &str, &str), bbox: Bbox) -> Result<Value, String> {
+    let mut j = fetch(http, &format!("{name}_parcels"), parcels, bbox)?;
+    let Some(features) = j.get_mut("features").and_then(Value::as_array_mut) else { return Err(format!("{name}: no features")) };
+    let of = |f: &Value| f.get("properties").and_then(|p| p.get(key)).and_then(Value::as_str).map(str::to_string);
     let keys: Vec<String> = features.iter().filter_map(of).collect();
-    let mut rows: std::collections::BTreeMap<String, Json> = Default::default();
-    for (n, batch) in keys.chunks(JOIN_KEYS).enumerate() {
+    let mut rows: std::collections::BTreeMap<String, serde_json::Map<String, Value>> = Default::default();
+    for batch in keys.chunks(JOIN_KEYS) {
         let list = batch.iter().map(|k| format!("'{}'", k.replace('\'', ""))).collect::<Vec<_>>().join(",");
         let test = net::enc(&format!("{column} in ({list}){extra}"));
         let arcgis = table.ends_with("/query");
         let url = if arcgis { format!("{table}?where={test}&outFields={column},{select}&returnGeometry=false&f=json") } else { format!("{table}?$limit=5000&$select={column},{select}&$where={test}") };
-        let (s, w, north, e) = bbox;
-        let body = net::cached(&cache_dir.join(format!("{name}_{s:.5}_{w:.5}_{north:.5}_{e:.5}_{n}.json")), || net::get_retry(&url, 90, 2))?;
-        let answer = json::parse(&String::from_utf8_lossy(&body))?;
-        let found = if arcgis { answer.get("features").and_then(Json::as_arr) } else { answer.as_arr() };
+        let body = http.get_retry(&url, 90, 2)?;
+        let answer: Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
+        let found = if arcgis { answer.get("features").and_then(Value::as_array) } else { answer.as_array() };
         for row in found.ok_or_else(|| format!("{name}: no rows"))? {
             let row = row.get("attributes").unwrap_or(row);
-            if let Some(k) = row.get(column).and_then(Json::as_str) { rows.insert(k.to_string(), row.clone()); }
+            if let (Some(k), Some(obj)) = (row.get(column).and_then(Value::as_str), row.as_object()) {
+                rows.insert(k.to_string(), obj.clone());
+            }
         }
     }
     for f in features.iter_mut() {
-        let Some(Json::Obj(row)) = of(f).and_then(|k| rows.get(&k).cloned()) else { continue };
-        if let Json::Obj(f) = f {
-            if let Some((_, Json::Obj(props))) = f.iter_mut().find(|(k, _)| k == "properties") { props.extend(row); }
+        let Some(row) = of(f).and_then(|k| rows.get(&k).cloned()) else { continue };
+        if let Some(props) = f.get_mut("properties").and_then(Value::as_object_mut) {
+            props.extend(row);
         }
     }
     Ok(j)
 }
 
-pub fn fetch(name: &str, endpoint: &Endpoint, bbox: Bbox, cache_dir: &Path) -> Result<Json, String> {
-    if let Endpoint::Joined { parcels, key, table, column, extra, select } = endpoint {
-        return join(name, parcels, key, (table, column, extra, select), bbox, cache_dir);
+pub fn arcgis_attributes(http: &net::HttpClient, url: &str, (s, w, n, e): Bbox, where_clause: &str, fields: &str, limit: usize) -> Result<Vec<Value>, String> {
+    let url = format!(
+        "{url}?f=json&where={}&geometry={w:.7},{s:.7},{e:.7},{n:.7}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields={fields}&returnGeometry=false&resultRecordCount={limit}",
+        net::enc(where_clause)
+    );
+    let bytes = http.get_retry(&url, 60, 2)?;
+    parse_arcgis_attributes(&String::from_utf8_lossy(&bytes))
+}
+
+pub fn parse_arcgis_attributes(text: &str) -> Result<Vec<Value>, String> {
+    let j: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if let Some(e) = j.get("error") {
+        return Err(e.get("message").and_then(Value::as_str).unwrap_or("ArcGIS query error").into());
     }
-    let (s, w, n, e) = bbox;
-    let path = cache_dir.join(format!("{name}_{s:.5}_{w:.5}_{n:.5}_{e:.5}.json"));
-    let bytes = net::cached(&path, || {
-        let mut pages: Vec<String> = Vec::new();
-        let mut offset = 0;
-        let mut url = endpoint.url(bbox, 0);
-        for _ in 0..40 {
-            let body = net::get_retry(&url, 90, 2)?;
-            let text = String::from_utf8_lossy(&body);
-            let j = json::parse(text.trim_start_matches('\u{feff}'))?;
-            let Some(rows) = j.get("features").and_then(Json::as_arr) else {
-                return Err(format!("{name}: {}", text.chars().take(200).collect::<String>()));
-            };
-            let count = rows.len();
-            pages.push(features_text(&text).to_string());
-            offset += count;
-            let more = [Some(&j), j.get("properties")].into_iter().flatten().any(|o| o.get("exceededTransferLimit") == Some(&Json::Bool(true)));
-            url = match endpoint {
-                Endpoint::ArcGis { .. } if more => endpoint.url(bbox, offset),
-                Endpoint::Soda { .. } if count == 5000 => endpoint.url(bbox, offset),
-                Endpoint::Wfs { .. } if count == 1000 => endpoint.url(bbox, offset),
-                Endpoint::Ogc { .. } => match next_link(&j).filter(|_| count > 0) {
-                    Some(u) => u,
-                    None => break,
-                },
-                _ => break,
-            };
+    if j.get("exceededTransferLimit") == Some(&Value::Bool(true)) {
+        return Err("ArcGIS attribute query truncated".into());
+    }
+    let features = j.get("features").and_then(Value::as_array).ok_or("ArcGIS query missing features")?;
+    Ok(features.iter().filter_map(|f| f.get("attributes").cloned()).collect())
+}
+
+pub fn geojson_outer_ring(g: &Value) -> Option<Vec<crate::osm::LatLon>> {
+    let ring_of = |v: &Value| -> Option<Vec<crate::osm::LatLon>> {
+        let mut r: Vec<crate::osm::LatLon> = v.as_array()?.iter().filter_map(|c| {
+            let c = c.as_array()?;
+            Some((c.get(1)?.as_f64()?, c.first()?.as_f64()?))
+        }).collect();
+        if r.len() > 1 && r.first() == r.last() {
+            r.pop();
         }
-        pages.retain(|p| !p.is_empty());
-        Ok(format!("{{\"type\":\"FeatureCollection\",\"features\":[{}]}}", pages.join(",")).into_bytes())
-    })?;
-    json::parse(&String::from_utf8_lossy(&bytes))
+        (r.len() >= 3).then_some(r)
+    };
+    let coords = g.get("coordinates")?.as_array()?;
+    match g.get("type").and_then(Value::as_str)? {
+        "Polygon" => coords.first().and_then(ring_of),
+        "MultiPolygon" => coords
+            .iter()
+            .filter_map(|poly| poly.as_array()?.first().and_then(ring_of))
+            .max_by(|a, b| area::geom::ll_area_m2(a).total_cmp(&area::geom::ll_area_m2(b))),
+        _ => None,
+    }
+}
+
+pub fn wms_get_map_url(url: &str, layer: &str, style: &str, (s, w, n, e): Bbox, width: usize, height: usize, format: &str) -> String {
+    let sep = if url.contains('?') { "&" } else { "?" };
+    format!("{url}{sep}SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={layer}&STYLES={style}&CRS=EPSG:4326&BBOX={s:.7},{w:.7},{n:.7},{e:.7}&WIDTH={width}&HEIGHT={height}&FORMAT={format}")
+}
+
+pub fn wcs20_url(url: &str, coverage: &str, (x_axis, x0, x1): (&str, f64, f64), (y_axis, y0, y1): (&str, f64, f64), subset_crs: Option<&str>, output_crs: Option<&str>) -> String {
+    let sep = if url.contains('?') { "&" } else { "?" };
+    let mut u = format!("{url}{sep}SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID={coverage}&FORMAT=image/tiff&SUBSET={x_axis}({x0:.7},{x1:.7})&SUBSET={y_axis}({y0:.7},{y1:.7})");
+    if let Some(s) = subset_crs {
+        u.push_str(&format!("&SUBSETTINGCRS=http://www.opengis.net/def/crs/EPSG/0/{s}"));
+    }
+    if let Some(o) = output_crs {
+        u.push_str(&format!("&OUTPUTCRS=http://www.opengis.net/def/crs/EPSG/0/{o}"));
+    }
+    u
+}
+
+pub fn fetch(http: &net::HttpClient, name: &str, endpoint: &Endpoint, bbox: Bbox) -> Result<Value, String> {
+    if let Endpoint::Joined { parcels, key, table, column, extra, select } = endpoint {
+        return join(http, name, parcels, key, (table, column, extra, select), bbox);
+    }
+    let mut all: Vec<Value> = Vec::new();
+    let mut offset = 0;
+    let mut url = endpoint.url(bbox, 0);
+    for _ in 0..40 {
+        let body = http.get_retry(&url, 90, 2)?;
+        let text = String::from_utf8_lossy(&body);
+        let mut j: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
+        let more = [Some(&j), j.get("properties")].into_iter().flatten().any(|o| o.get("exceededTransferLimit") == Some(&Value::Bool(true)));
+        let next = next_link(&j);
+        let Some(rows) = j.get_mut("features").and_then(Value::as_array_mut).map(std::mem::take) else {
+            return Err(format!("{name}: {}", text.chars().take(200).collect::<String>()));
+        };
+        let count = rows.len();
+        all.extend(rows);
+        offset += count;
+        url = match endpoint {
+            Endpoint::ArcGis { .. } if more => endpoint.url(bbox, offset),
+            Endpoint::Soda { .. } if count == 5000 => endpoint.url(bbox, offset),
+            Endpoint::Wfs { .. } if count == 1000 => endpoint.url(bbox, offset),
+            Endpoint::Ogc { .. } => match next.filter(|_| count > 0) {
+                Some(u) => u,
+                None => break,
+            },
+            _ => break,
+        };
+    }
+    Ok(json!({"type": "FeatureCollection", "features": all}))
 }
 
 pub enum Shape {
@@ -148,13 +228,13 @@ pub enum Shape {
 }
 
 pub struct Item<'a> {
-    props: &'a Json,
+    props: &'a Value,
     pub shapes: Vec<Shape>,
 }
 
 impl Item<'_> {
     pub fn str(&self, k: &str) -> &str {
-        self.props.get(k).and_then(Json::as_str).unwrap_or("")
+        self.props.get(k).and_then(Value::as_str).unwrap_or("")
     }
 
     pub fn num(&self, k: &str) -> Option<f64> {
@@ -171,7 +251,7 @@ impl Item<'_> {
     }
 
     fn missing(&self, k: &str) -> bool {
-        self.props.get(k).is_none_or(|v| *v == Json::Null)
+        self.props.get(k).is_none_or(Value::is_null)
     }
 
     pub fn points(&self) -> impl Iterator<Item = Vec2> + '_ {
@@ -200,38 +280,35 @@ impl Item<'_> {
     }
 }
 
-fn shapes(g: &Json, proj: &Projection) -> Vec<Shape> {
-    fn pairs(j: &Json, proj: &Projection) -> Vec<(f64, f64)> {
-        j.as_arr().unwrap_or(&[]).iter().filter_map(|c| {
-            let c = c.as_arr()?;
+fn shapes(g: &Value, proj: &Projection) -> Vec<Shape> {
+    fn pairs(j: &[Value], proj: &Projection) -> Vec<(f64, f64)> {
+        j.iter().filter_map(|c| {
+            let c = c.as_array()?;
             Some(proj.project((c.get(1)?.as_f64()?, c.first()?.as_f64()?)))
         }).collect()
     }
-    let none: &[Json] = &[];
-    let coords = g.get("coordinates").unwrap_or(&Json::Null);
-    let list = coords.as_arr().unwrap_or(none);
-    let wrap = std::slice::from_ref(coords);
-    let polygon = |rings: &Json| -> Option<Shape> {
-        let mut rings = rings.as_arr()?.iter().filter_map(|r| clip_ring(&pairs(r, proj), proj.size));
+    let coords = g.get("coordinates").unwrap_or(&Value::Null);
+    let list = coords.as_array().map_or(&[][..], Vec::as_slice);
+    let polygon = |rings: &Value| -> Option<Shape> {
+        let mut rings = rings.as_array()?.iter().filter_map(|r| clip_ring(&pairs(r.as_array().map_or(&[], Vec::as_slice), proj), proj.size));
         Some(Shape::Area(rings.next()?, rings.collect()))
     };
-    match g.get("type").and_then(Json::as_str) {
+    match g.get("type").and_then(Value::as_str) {
         Some(kind @ ("Point" | "MultiPoint")) => {
-            let each = if kind == "Point" { wrap } else { list };
-            let whole = Json::Arr(each.to_vec());
-            pairs(&whole, proj).into_iter().filter(|p| p.0 >= 0.0 && p.1 >= 0.0 && p.0 <= proj.size && p.1 <= proj.size).map(|p| Shape::Point(crate::build::v2(p))).collect()
+            let each = if kind == "Point" { std::slice::from_ref(coords) } else { list };
+            pairs(each, proj).into_iter().filter(|p| p.0 >= 0.0 && p.1 >= 0.0 && p.0 <= proj.size && p.1 <= proj.size).map(|p| Shape::Point(crate::build::v2(p))).collect()
         }
-        Some("LineString") => clip_path(&pairs(coords, proj), proj.size).into_iter().map(Shape::Line).collect(),
-        Some("MultiLineString") => list.iter().flat_map(|l| clip_path(&pairs(l, proj), proj.size)).map(Shape::Line).collect(),
+        Some("LineString") => clip_path(&pairs(list, proj), proj.size).into_iter().map(Shape::Line).collect(),
+        Some("MultiLineString") => list.iter().flat_map(|l| clip_path(&pairs(l.as_array().map_or(&[], Vec::as_slice), proj), proj.size)).map(Shape::Line).collect(),
         Some("Polygon") => polygon(coords).into_iter().collect(),
         Some("MultiPolygon") => list.iter().filter_map(polygon).collect(),
-        Some("GeometryCollection") => g.get("geometries").and_then(Json::as_arr).unwrap_or(none).iter().flat_map(|g| shapes(g, proj)).collect(),
+        Some("GeometryCollection") => g.get("geometries").and_then(Value::as_array).map_or(&[][..], Vec::as_slice).iter().flat_map(|g| shapes(g, proj)).collect(),
         _ => Vec::new(),
     }
 }
 
-pub fn items<'a>(j: &'a Json, proj: &Projection) -> Vec<Item<'a>> {
-    j.get("features").and_then(Json::as_arr).unwrap_or(&[]).iter().filter_map(|f| {
+pub fn items<'a>(j: &'a Value, proj: &Projection) -> Vec<Item<'a>> {
+    j.get("features").and_then(Value::as_array).map_or(&[][..], Vec::as_slice).iter().filter_map(|f| {
         let mut item = Item { props: f.get("properties")?, shapes: shapes(f.get("geometry")?, proj) };
         if let (true, Some(lat), Some(lon)) = (item.shapes.is_empty(), item.num("latitude"), item.num("longitude")) {
             let (x, y) = proj.project((lat, lon));
@@ -279,7 +356,7 @@ fn dresden(lat: f64, lon: f64) -> bool { within(lat, lon, (50.97, 13.57, 51.18, 
 
 macro_rules! bgt {
     ($id:literal, $read:expr) => {
-        layer(concat!("bgt_", $id), BGT, crate::borders::in_netherlands, Endpoint::Ogc { url: concat!("https://api.pdok.nl/lv/bgt/ogc/v1/collections/", $id) }, $read)
+        layer(concat!("bgt_", $id), BGT, crate::borders::in_netherlands, Endpoint::ogc(concat!("https://api.pdok.nl/lv/bgt/ogc/v1/collections/", $id)), $read)
     };
 }
 macro_rules! tow {
@@ -288,36 +365,39 @@ macro_rules! tow {
             concat!("tow_", $region),
             "Trees Outside Woodland v2, Forest Research (Open Government Licence v3)",
             |lat, lon| within(lat, lon, $bbox),
-            Endpoint::Ogc { url: concat!("https://environment.data.gov.uk/spatialdata/national-trees-outside-woodland-map-v2/ogc/features/v1/collections/FR_TOW_V2_", $region) },
+            Endpoint::ogc(concat!("https://environment.data.gov.uk/spatialdata/national-trees-outside-woodland-map-v2/ogc/features/v1/collections/FR_TOW_V2_", $region)),
             outside_woodland,
         )
     };
 }
 macro_rules! bdtopo {
     ($id:literal, $read:expr) => {
-        layer(concat!("bdtopo_", $id), "BD TOPO, IGN (Licence Ouverte 2.0)", crate::fr_buildings::covers, Endpoint::Wfs { url: "https://data.geopf.fr/wfs/ows", types: concat!("BDTOPO_V3:", $id), format: "application/json" }, $read)
+        layer(concat!("bdtopo_", $id), "BD TOPO, IGN (Licence Ouverte 2.0)", crate::fr_buildings::covers, Endpoint::wfs("https://data.geopf.fr/wfs/ows", concat!("BDTOPO_V3:", $id), "application/json"), $read)
     };
 }
 macro_rules! sf {
     ($id:literal, $resource:literal, $geometry:literal, $filter:literal, $read:expr) => {
-        layer(concat!("sf_", $id), "City and County of San Francisco open data (ODC PDDL)", san_francisco, Endpoint::Soda { url: concat!("https://data.sfgov.org/resource/", $resource), geometry: $geometry, filter: $filter }, $read)
+        layer(concat!("sf_", $id), "City and County of San Francisco open data (ODC PDDL)", san_francisco, Endpoint::soda(concat!("https://data.sfgov.org/resource/", $resource), $geometry, $filter), $read)
     };
 }
 
 const BGT: &str = "Basisregistratie Grootschalige Topografie via PDOK (CC0)";
+static COOK_PARCELS: Endpoint = Endpoint::soda("https://datacatalog.cookcountyil.gov/resource/2yvh-uwrw", "the_geom", "");
+static CT_PARCELS: Endpoint = Endpoint::arcgis("https://services3.arcgis.com/3FL1kr7L4LvwA2Kb/arcgis/rest/services/Connecticut_CAMA_and_Parcel_Layer_2025/FeatureServer/0", "1=1", "CAMA_Link");
+static FAIRFAX_PARCELS: Endpoint = Endpoint::arcgis("https://vginmaps.vdem.virginia.gov/arcgis/rest/services/VA_Base_Layers/VA_Parcels/FeatureServer/0", "LOCALITY='Fairfax County'", "PTM_ID");
 
-pub const LAYERS: &[Layer] = &[
-    layer("nj_modiv", "New Jersey MOD-IV building records (NJOGIS)", new_jersey, Endpoint::ArcGis { url: "https://services2.arcgis.com/XVOqAjTOJ5P6ngMu/arcgis/rest/services/Parcels_Composite_NJ_WM/FeatureServer/0", filter: "1=1", fields: "BLDG_DESC,YR_CONSTR" }, |i, o| {
+pub static LAYERS: &[Layer] = &[
+    layer("nj_modiv", "New Jersey MOD-IV building records (NJOGIS)", new_jersey, Endpoint::arcgis("https://services2.arcgis.com/XVOqAjTOJ5P6ngMu/arcgis/rest/services/Parcels_Composite_NJ_WM/FeatureServer/0", "1=1", "BLDG_DESC,YR_CONSTR"), |i, o| {
         let (storeys, wall, garage) = modiv(i.str("BLDG_DESC"));
         o.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), storeys, wall, garage, year: i.year("YR_CONSTR"), ..Default::default() }));
     }),
-    layer("pa_phila", "Philadelphia building records (PWD)", philadelphia, Endpoint::ArcGis { url: "https://services.arcgis.com/fLeGjb7u4uXqeF9q/arcgis/rest/services/PWD_PARCELS/FeatureServer/0", filter: "1=1", fields: "bldg_desc" }, |i, o| {
+    layer("pa_phila", "Philadelphia building records (PWD)", philadelphia, Endpoint::arcgis("https://services.arcgis.com/fLeGjb7u4uXqeF9q/arcgis/rest/services/PWD_PARCELS/FeatureServer/0", "1=1", "bldg_desc"), |i, o| {
         let d = i.str("bldg_desc");
         let storeys = d.find(" STY").or_else(|| d.find("STY")).and_then(|k| d[..k].chars().next_back()).and_then(|c| c.to_digit(10)).map(|n| n as f32);
         o.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), storeys, wall: siding(d), garage: d.contains("GAR").then_some(GarageRecord { cars: 1, attached: None }), ..Default::default() }));
     }),
     layer("cook_assessor", "Cook County Assessor improvement characteristics", cook, Endpoint::Joined {
-        parcels: &Endpoint::Soda { url: "https://datacatalog.cookcountyil.gov/resource/2yvh-uwrw", geometry: "the_geom", filter: "" },
+        parcels: &COOK_PARCELS,
         key: "name", table: "https://datacatalog.cookcountyil.gov/resource/x54s-btds.json", column: "pin", extra: " AND year='2025'", select: "char_ext_wall,char_roof_cnst,char_gar1_size,char_gar1_att,char_type_resd,char_yrblt",
     }, |i, o| {
         let cars = i.str("char_gar1_size").split('.').next().and_then(|v| v.trim().split(' ').next()?.parse().ok()).filter(|n| *n > 0);
@@ -325,13 +405,13 @@ pub const LAYERS: &[Layer] = &[
         o.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), storeys: floors(i.str("char_type_resd")), year: i.year("char_yrblt"), wall: siding(i.str("char_ext_wall")), roof: covering(i.str("char_roof_cnst")), garage, ..Default::default() }));
     }),
     layer("ct_cama", "Connecticut CAMA 2026 (CT OPM)", |lat, lon| within(lat, lon, (40.95, -73.74, 42.06, -71.78)), Endpoint::Joined {
-        parcels: &Endpoint::ArcGis { url: "https://services3.arcgis.com/3FL1kr7L4LvwA2Kb/arcgis/rest/services/Connecticut_CAMA_and_Parcel_Layer_2025/FeatureServer/0", filter: "1=1", fields: "CAMA_Link" },
+        parcels: &CT_PARCELS,
         key: "CAMA_Link", table: "https://data.ct.gov/resource/ibe8-9i3q.json", column: "link", extra: "", select: "stories,roof_cover_description,ext_wall1_description,style_desc,ayb",
     }, |i, o| {
         o.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), storeys: i.positive("stories").or_else(|| floors(i.str("stories"))), year: i.year("ayb"), wall: siding(i.str("ext_wall1_description")), roof: covering(i.str("roof_cover_description")), style: house_style(i.str("style_desc")), ..Default::default() }));
     }),
     layer("fairfax_dwellings", "Fairfax County real estate dwelling data", fairfax, Endpoint::Joined {
-        parcels: &Endpoint::ArcGis { url: "https://vginmaps.vdem.virginia.gov/arcgis/rest/services/VA_Base_Layers/VA_Parcels/FeatureServer/0", filter: "LOCALITY='Fairfax County'", fields: "PTM_ID" },
+        parcels: &FAIRFAX_PARCELS,
         key: "PTM_ID", table: "https://services1.arcgis.com/ioennV6PpG5Xodq0/arcgis/rest/services/Tax_Administration_Real_Estate_Dwelling_Data/FeatureServer/0/query", column: "PARID", extra: "", select: "EXTWALL_DESC,USER13_DESC,STYLE_DESC,YRBLT,BSMTCAR",
     }, |i, o| {
         let garage = i.num("BSMTCAR").filter(|n| *n >= 1.0).map(|n| GarageRecord { cars: n as u8, attached: Some(true) });
@@ -357,10 +437,10 @@ pub const LAYERS: &[Layer] = &[
     bgt!("bord", |i, o| bgt_point(i, o, "")),
     bgt!("mast", |i, o| bgt_point(i, o, "mast")),
     bgt!("gebouwinstallatie", bgt_canopy),
-    layer("rotterdam_trees", "Bomen Rotterdam, Gemeente Rotterdam (public domain)", rotterdam, Endpoint::ArcGis { url: "https://diensten.rotterdam.nl/arcgis/rest/services/SB_Infra/Bomen/MapServer/0", filter: "1=1", fields: "BOOMSORTIMENT,HOOGTE,DIAMETER,KROONOMVANG" }, rotterdam_tree),
+    layer("rotterdam_trees", "Bomen Rotterdam, Gemeente Rotterdam (public domain)", rotterdam, Endpoint::arcgis("https://diensten.rotterdam.nl/arcgis/rest/services/SB_Infra/Bomen/MapServer/0", "1=1", "BOOMSORTIMENT,HOOGTE,DIAMETER,KROONOMVANG"), rotterdam_tree),
     bgt!("vegetatieobject_punt", |i, o| if live(i) && i.str("plus_type") == "boom" { o.public_trees = true; o.trees.extend(i.points().map(Tree::at)) }),
-    layer("dresden_trees", "Stadtbaeume, Landeshauptstadt Dresden (dl-de/by-2-0)", dresden, Endpoint::Ogc { url: "https://kommisdd.dresden.de/net4/public/ogcapi/collections/L1261" }, dresden_tree),
-    layer("dresden_storeys", "Gebaeude, Landeshauptstadt Dresden (dl-de/by-2-0)", dresden, Endpoint::Ogc { url: "https://kommisdd.dresden.de/net4/public/ogcapi/collections/L1512" }, |i, o| {
+    layer("dresden_trees", "Stadtbaeume, Landeshauptstadt Dresden (dl-de/by-2-0)", dresden, Endpoint::ogc("https://kommisdd.dresden.de/net4/public/ogcapi/collections/L1261"), dresden_tree),
+    layer("dresden_storeys", "Gebaeude, Landeshauptstadt Dresden (dl-de/by-2-0)", dresden, Endpoint::ogc("https://kommisdd.dresden.de/net4/public/ogcapi/collections/L1512"), |i, o| {
         o.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), storeys: i.positive("gesch_zahl"), ..Default::default() }));
     }),
     tow!("East_Midlands", (51.96, -2.04, 53.63, 0.38)),
@@ -372,8 +452,8 @@ pub const LAYERS: &[Layer] = &[
     tow!("South_West", (49.94, -5.88, 52.12, -1.47)),
     tow!("West_Midlands", (51.82, -3.26, 53.22, -1.15)),
     tow!("Yorkshire_and_Humber", (53.28, -2.58, 54.57, 0.20)),
-    layer("nrw_trees", "Urban Trees 2018, Natural Resources Wales (Open Government Licence v3)", crate::regional::in_wales, Endpoint::Wfs { url: "https://datamap.gov.wales/geoserver/ows", types: "inspire-nrw:NRW_URBAN_TREES_2018_POINTS", format: "application/json" }, |i, o| o.trees.extend(i.points().map(Tree::at))),
-    layer("aims", "Asset Information Management System, Environment Agency (Open Government Licence v3)", crate::ea_lidar::covers, Endpoint::ArcGis { url: "https://environment.data.gov.uk/KB6uNVj5ZcJr7jUP/ArcGIS/rest/services/AIMS_Channel/FeatureServer/0", filter: "1=1", fields: "asset_sub_type" }, |i, o| {
+    layer("nrw_trees", "Urban Trees 2018, Natural Resources Wales (Open Government Licence v3)", crate::regional::in_wales, Endpoint::wfs("https://datamap.gov.wales/geoserver/ows", "inspire-nrw:NRW_URBAN_TREES_2018_POINTS", "application/json"), |i, o| o.trees.extend(i.points().map(Tree::at))),
+    layer("aims", "Asset Information Management System, Environment Agency (Open Government Licence v3)", crate::ea_lidar::covers, Endpoint::arcgis("https://environment.data.gov.uk/KB6uNVj5ZcJr7jUP/ArcGIS/rest/services/AIMS_Channel/FeatureServer/0", "1=1", "asset_sub_type"), |i, o| {
         let culvert = i.str("asset_sub_type").contains("Culvert");
         o.watercourses.extend(i.lines().map(|l| Watercourse { kind: WatercourseKind::River, line: l.clone(), culvert, width_m: None, name: None }));
     }),
@@ -404,27 +484,27 @@ pub const LAYERS: &[Layer] = &[
         let frame = match i.str("construction_type") { "D" => Some(area::Frame::Wood), "C" => Some(area::Frame::Masonry), "B" => Some(area::Frame::Concrete), "A" => Some(area::Frame::Steel), _ => None };
         o.buildings.extend(i.points().map(|p| BuildingFact { at: vec![p], storeys: i.positive("number_of_stories"), year: i.year("year_property_built"), units, frame, ..Default::default() }));
     }),
-    layer("sf_trees", "San Francisco Public Works Street Tree Inventory (ODC PDDL)", san_francisco, Endpoint::Soda { url: "https://data.sfgov.org/resource/tkzw-k3nq", geometry: "", filter: "planttype='Tree'" }, |i, o| {
+    layer("sf_trees", "San Francisco Public Works Street Tree Inventory (ODC PDDL)", san_francisco, Endpoint::soda("https://data.sfgov.org/resource/tkzw-k3nq", "", "planttype='Tree'"), |i, o| {
         trees(i, o, i.str("species").split("::").next().unwrap_or(""), |t| t.trunk_diameter_m = i.positive("mapdbh").map(|d| d * 0.0254));
     }),
-    layer("nyc_kerbs", "NYC OTI 2022 Planimetric Curbs (NYC Open Data)", nyc, Endpoint::ArcGis { url: "https://services6.arcgis.com/yG5s3afENB5iO9fj/ArcGIS/rest/services/Curb_2022/FeatureServer/4", filter: "1=1", fields: "SOURCE_ID" }, |i, o| o.kerbs.extend(i.lines().map(|l| Kerb { line: l.clone(), kind: None }))),
-    layer("nyc_sidewalks", "NYC OTI 2022 Sidewalks (NYC Open Data)", nyc, Endpoint::ArcGis { url: "https://services6.arcgis.com/yG5s3afENB5iO9fj/ArcGIS/rest/services/Sidewalk_2022/FeatureServer/22", filter: "SUB_FEATURE_CODE=380000", fields: "SOURCE_ID" }, |i, o| ground(i, o, GroundKind::Footway, |_| {})),
-    layer("nyc_trees", "NYC Parks 2015 Street Tree Census (NYC Open Data)", nyc, Endpoint::Soda { url: "https://data.cityofnewyork.us/resource/uvpi-gqnh", geometry: "", filter: "status='Alive'" }, |i, o| {
+    layer("nyc_kerbs", "NYC OTI 2022 Planimetric Curbs (NYC Open Data)", nyc, Endpoint::arcgis("https://services6.arcgis.com/yG5s3afENB5iO9fj/ArcGIS/rest/services/Curb_2022/FeatureServer/4", "1=1", "SOURCE_ID"), |i, o| o.kerbs.extend(i.lines().map(|l| Kerb { line: l.clone(), kind: None }))),
+    layer("nyc_sidewalks", "NYC OTI 2022 Sidewalks (NYC Open Data)", nyc, Endpoint::arcgis("https://services6.arcgis.com/yG5s3afENB5iO9fj/ArcGIS/rest/services/Sidewalk_2022/FeatureServer/22", "SUB_FEATURE_CODE=380000", "SOURCE_ID"), |i, o| ground(i, o, GroundKind::Footway, |_| {})),
+    layer("nyc_trees", "NYC Parks 2015 Street Tree Census (NYC Open Data)", nyc, Endpoint::soda("https://data.cityofnewyork.us/resource/uvpi-gqnh", "", "status='Alive'"), |i, o| {
         trees(i, o, i.str("spc_latin"), |t| t.trunk_diameter_m = i.positive("tree_dbh").map(|d| d * 0.0254));
     }),
-    layer("chicago_buildings", "Building Footprints, City of Chicago (data terms of use: as is, no warranty)", chicago, Endpoint::Soda { url: "https://data.cityofchicago.org/resource/syp8-uezg", geometry: "the_geom", filter: "bldg_statu='ACTIVE'" }, |i, o| {
+    layer("chicago_buildings", "Building Footprints, City of Chicago (data terms of use: as is, no warranty)", chicago, Endpoint::soda("https://data.cityofchicago.org/resource/syp8-uezg", "the_geom", "bldg_statu='ACTIVE'"), |i, o| {
         o.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), storeys: i.positive("stories"), year: i.year("year_built"), units: i.num("no_of_unit").filter(|u| *u >= 1.0).map(|u| u as u16), ..Default::default() }));
     }),
-    layer("nsi", "National Structure Inventory 2022, US Army Corps of Engineers", crate::gather::in_us, Endpoint::GeoJson { template: "https://nsi.sec.usace.army.mil/nsiapi/structures?bbox={w},{s},{e},{s},{e},{n},{w},{n},{w},{s}&fmt=fc" }, nsi),
-    layer("nhd_flowlines", "USGS National Hydrography Dataset Flowlines", crate::gather::in_us, Endpoint::ArcGis { url: "https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/6", filter: "1=1", fields: "GNIS_NAME,FTYPE,FCODE" }, nhd_flowline),
-    layer("nhd_waterbodies", "USGS National Hydrography Dataset Waterbodies", crate::gather::in_us, Endpoint::ArcGis { url: "https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/12", filter: "1=1", fields: "GNIS_NAME,FTYPE" }, nhd_waterbody),
-    full(layer("fresno_lights", "City of Fresno street lights", fresno, Endpoint::ArcGis { url: "https://services2.arcgis.com/WkBUojyNPhsWOk1W/arcgis/rest/services/DPW_STREETLIGHTS_5G/FeatureServer/19", filter: "1=1", fields: "OBJECTID" }, |i, o| fixture(i, o, FixtureKind::StreetLight, None)), &[FixtureKind::StreetLight]),
-    full(layer("fresno_hydrants", "City of Fresno fire hydrants", fresno, Endpoint::ArcGis { url: "https://services2.arcgis.com/WkBUojyNPhsWOk1W/arcgis/rest/services/Fire_Hydrants_by_Zone/FeatureServer/18", filter: "1=1", fields: "OBJECTID" }, |i, o| fixture(i, o, FixtureKind::Hydrant, None)), &[FixtureKind::Hydrant]),
-    full(layer("bordeaux_lights", "Bordeaux Metropole street lights", bordeaux, Endpoint::GeoJson { template: "https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/bor_ptlum/exports/geojson?where=in_bbox(geometrie,{s},{w},{n},{e})" }, |i, o| fixture(i, o, FixtureKind::StreetLight, None)), &[FixtureKind::StreetLight]),
+    layer("nsi", "National Structure Inventory 2022, US Army Corps of Engineers", crate::gather::in_us, Endpoint::geojson("https://nsi.sec.usace.army.mil/nsiapi/structures?bbox={w},{s},{e},{s},{e},{n},{w},{n},{w},{s}&fmt=fc"), nsi),
+    layer("nhd_flowlines", "USGS National Hydrography Dataset Flowlines", crate::gather::in_us, Endpoint::arcgis("https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/6", "1=1", "GNIS_NAME,FTYPE,FCODE"), nhd_flowline),
+    layer("nhd_waterbodies", "USGS National Hydrography Dataset Waterbodies", crate::gather::in_us, Endpoint::arcgis("https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/12", "1=1", "GNIS_NAME,FTYPE"), nhd_waterbody),
+    full(layer("fresno_lights", "City of Fresno street lights", fresno, Endpoint::arcgis("https://services2.arcgis.com/WkBUojyNPhsWOk1W/arcgis/rest/services/DPW_STREETLIGHTS_5G/FeatureServer/19", "1=1", "OBJECTID"), |i, o| fixture(i, o, FixtureKind::StreetLight, None)), &[FixtureKind::StreetLight]),
+    full(layer("fresno_hydrants", "City of Fresno fire hydrants", fresno, Endpoint::arcgis("https://services2.arcgis.com/WkBUojyNPhsWOk1W/arcgis/rest/services/Fire_Hydrants_by_Zone/FeatureServer/18", "1=1", "OBJECTID"), |i, o| fixture(i, o, FixtureKind::Hydrant, None)), &[FixtureKind::Hydrant]),
+    full(layer("bordeaux_lights", "Bordeaux Metropole street lights", bordeaux, Endpoint::geojson("https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/bor_ptlum/exports/geojson?where=in_bbox(geometrie,{s},{w},{n},{e})"), |i, o| fixture(i, o, FixtureKind::StreetLight, None)), &[FixtureKind::StreetLight]),
 ];
 
-pub fn read(l: &Layer, bbox: Bbox, proj: &Projection, cache_dir: &Path) -> Result<Found, String> {
-    let j = fetch(&format!("layer_{}", l.id), &l.endpoint, bbox, cache_dir)?;
+pub fn read(http: &net::HttpClient, l: &Layer, bbox: Bbox, proj: &Projection) -> Result<Found, String> {
+    let j = fetch(http, &format!("layer_{}", l.id), &l.endpoint, bbox)?;
     let items = items(&j, proj);
     let mut out = Found { title: l.title.to_string(), source: crate::authority::SourceKind::Register, ..Default::default() };
     for i in &items {
@@ -808,7 +888,7 @@ mod tests {
 
     fn read_text(read: fn(&Item, &mut Found), features: &str) -> Found {
         let proj = Projection::with_size(PROJ.0, PROJ.1, PROJ.2);
-        let j = json::parse(&format!("{{\"features\":[{features}]}}")).unwrap();
+        let j: Value = serde_json::from_str(&format!("{{\"features\":[{features}]}}")).unwrap();
         let mut out = Found::default();
         for i in &items(&j, &proj) {
             read(i, &mut out);

@@ -1,7 +1,22 @@
+use std::sync::Arc;
+
 use bevy::prelude::*;
 use bevy::window::{MonitorSelection, PresentMode, WindowMode, WindowResolution};
 
 use crate::Settings;
+
+#[derive(Resource, Clone, Default)]
+pub struct SharedPipeline(pub Arc<place::Pipeline>);
+
+#[derive(States, Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum AppPhase {
+    #[default]
+    Menu,
+    World,
+}
+
+#[derive(Component)]
+pub struct Persistent;
 
 pub fn plugins(title: &str, s: &Settings) -> impl PluginGroup {
     let scripted = s.scripted();
@@ -12,7 +27,12 @@ pub fn plugins(title: &str, s: &Settings) -> impl PluginGroup {
     DefaultPlugins.set(render).set(bevy::window::WindowPlugin {
         primary_window: Some(Window {
             title: title.into(),
-            resolution: if scripted { let (w, h) = s.capture_size.unwrap_or((1600, 900)); WindowResolution::new(w, h).with_scale_factor_override(1.0) } else { default() },
+            resolution: if scripted {
+                let (w, h) = s.capture_size.unwrap_or((1600, 900));
+                WindowResolution::new(w, h).with_scale_factor_override(1.0)
+            } else {
+                default()
+            },
             mode: if scripted { WindowMode::Windowed } else { WindowMode::BorderlessFullscreen(MonitorSelection::Current) },
             present_mode: if s.no_vsync { PresentMode::AutoNoVsync } else { default() },
             visible: !scripted,
@@ -27,7 +47,11 @@ pub struct ScreenPlugin;
 
 impl Plugin for ScreenPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Shown>().add_plugins((crate::prefs::PrefsPlugin, crate::capture::CapturePlugin)).add_systems(Startup, cover).add_systems(Update, (toggle_fullscreen, uncover));
+        app.init_resource::<Shown>()
+            .init_resource::<SharedPipeline>()
+            .add_plugins((crate::prefs::PrefsPlugin, crate::capture::CapturePlugin))
+            .add_systems(Startup, cover)
+            .add_systems(Update, (toggle_fullscreen, uncover));
     }
 }
 
@@ -48,9 +72,16 @@ const COVER_S: f32 = 12.0;
 struct Cover;
 
 fn cover(mut commands: Commands, settings: Res<Settings>) {
-    if !settings.scripted() {
+    if !settings.scripted() && !settings.menu {
         let node = Node { width: Val::Percent(100.0), height: Val::Percent(100.0), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() };
-        commands.spawn((Cover, node, GlobalZIndex(100), BackgroundColor(Color::srgb(0.03, 0.035, 0.05)), children![(Text::new("Loading"), crate::ui::style::text(crate::ui::style::SMALL_SIZE, crate::ui::style::INK))]));
+        commands.spawn((
+            Cover,
+            Persistent,
+            node,
+            GlobalZIndex(100),
+            BackgroundColor(Color::srgb(0.03, 0.035, 0.05)),
+            children![(Text::new("Loading"), crate::ui::style::text(crate::ui::style::SMALL_SIZE, crate::ui::style::INK))],
+        ));
     }
 }
 

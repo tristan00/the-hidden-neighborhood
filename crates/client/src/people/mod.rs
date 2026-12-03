@@ -171,7 +171,9 @@ pub struct PeoplePlugin;
 impl Plugin for PeoplePlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "person.wesl");
-        app.add_plugins(MaterialPlugin::<PersonMaterial>::default()).init_resource::<Wardrobe>().add_systems(Update, (fit, animate).chain().after(crate::engine::gait::drive_gait));
+        app.add_plugins(MaterialPlugin::<PersonMaterial>::default())
+            .init_resource::<Wardrobe>()
+            .add_systems(Update, (fit, animate).chain().after(crate::engine::gait::drive_gait).run_if(in_state(crate::screen::AppPhase::World)));
     }
 }
 

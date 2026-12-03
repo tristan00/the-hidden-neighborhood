@@ -1,5 +1,5 @@
 
-use crate::json::{self, Json};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub type Tags = BTreeMap<String, String>;
@@ -34,8 +34,8 @@ pub struct Osm {
     pub relations: Vec<OsmRelation>,
 }
 
-fn geometry(j: Option<&Json>) -> Vec<LatLon> {
-    j.and_then(Json::as_arr)
+fn geometry(j: Option<&Value>) -> Vec<LatLon> {
+    j.and_then(Value::as_array)
         .map(|a| {
             a.iter()
                 .filter_map(|n| Some((n.get("lat")?.as_f64()?, n.get("lon")?.as_f64()?)))
@@ -44,40 +44,37 @@ fn geometry(j: Option<&Json>) -> Vec<LatLon> {
         .unwrap_or_default()
 }
 
-fn tags(j: &Json) -> Tags {
-    match j.get("tags") {
-        Some(Json::Obj(v)) => v
-            .iter()
-            .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
-            .collect(),
-        _ => Tags::new(),
-    }
+fn tags(j: &Value) -> Tags {
+    j.get("tags")
+        .and_then(Value::as_object)
+        .map(|v| v.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
+        .unwrap_or_default()
 }
 
 pub fn parse(text: &str) -> Result<Osm, String> {
-    let root = json::parse(text)?;
+    let root: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let els = root
         .get("elements")
-        .and_then(Json::as_arr)
+        .and_then(Value::as_array)
         .ok_or("overpass json has no 'elements' array")?;
     let mut osm = Osm::default();
     for e in els {
-        let id = e.get("id").and_then(Json::as_f64).unwrap_or(0.0) as i64;
-        match e.get("type").and_then(Json::as_str) {
+        let id = e.get("id").and_then(Value::as_i64).or_else(|| e.get("id").and_then(Value::as_f64).map(|v| v as i64)).unwrap_or(0);
+        match e.get("type").and_then(Value::as_str) {
             Some("node") => {
                 let t = tags(e);
-                if let (false, Some(lat), Some(lon)) = (t.is_empty(), e.get("lat").and_then(Json::as_f64), e.get("lon").and_then(Json::as_f64)) {
+                if let (false, Some(lat), Some(lon)) = (t.is_empty(), e.get("lat").and_then(Value::as_f64), e.get("lon").and_then(Value::as_f64)) {
                     osm.nodes.push(OsmNode { id, tags: t, pos: (lat, lon) });
                 }
             }
             Some("way") => osm.ways.push(OsmWay { id, tags: tags(e), geom: geometry(e.get("geometry")) }),
             Some("relation") => {
                 let (mut outers, mut inners) = (Vec::new(), Vec::new());
-                for m in e.get("members").and_then(Json::as_arr).unwrap_or(&[]) {
-                    if m.get("type").and_then(Json::as_str) != Some("way") {
+                for m in e.get("members").and_then(Value::as_array).map_or(&[][..], Vec::as_slice) {
+                    if m.get("type").and_then(Value::as_str) != Some("way") {
                         continue;
                     }
-                    let list = match m.get("role").and_then(Json::as_str) {
+                    let list = match m.get("role").and_then(Value::as_str) {
                         Some("outer" | "outline" | "") => &mut outers,
                         Some("inner") => &mut inners,
                         _ => continue,

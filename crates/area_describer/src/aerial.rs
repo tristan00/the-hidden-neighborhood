@@ -1,8 +1,7 @@
 
-use crate::json::{self, Json};
 use crate::net;
 use crate::scene::Vec2;
-use std::path::{Path, PathBuf};
+use serde_json::Value;
 
 pub const STAC: &str = "https://planetarycomputer.microsoft.com/api/stac/v1/search";
 pub const CROP: &str = "https://planetarycomputer.microsoft.com/api/data/v1/item/bbox";
@@ -81,26 +80,26 @@ pub struct Item {
     pub gsd: f64,
 }
 
-pub fn search(bbox: (f64, f64, f64, f64)) -> Result<Vec<Item>, String> {
+pub fn search(http: &net::HttpClient, bbox: (f64, f64, f64, f64)) -> Result<Vec<Item>, String> {
     let (s, w, n, e) = bbox;
     let url = format!("{STAC}?collections=naip&bbox={w:.6},{s:.6},{e:.6},{n:.6}&limit=100");
-    let body = net::get_retry(&url, 60, 3)?;
+    let body = http.get_retry(&url, 60, 3)?;
     parse_search(&String::from_utf8_lossy(&body))
 }
 
 pub fn parse_search(text: &str) -> Result<Vec<Item>, String> {
-    let j = json::parse(text)?;
+    let j: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let mut v: Vec<Item> = j
         .get("features")
-        .and_then(Json::as_arr)
-        .unwrap_or(&[])
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice)
         .iter()
         .filter_map(|f| {
             let p = f.get("properties")?;
             Some(Item {
                 id: f.get("id")?.as_str()?.to_string(),
                 date: p.get("datetime")?.as_str()?.chars().take(10).collect(),
-                gsd: p.get("gsd").and_then(Json::as_f64).unwrap_or(0.6),
+                gsd: p.get("gsd").and_then(Value::as_f64).unwrap_or(0.6),
             })
         })
         .collect();
@@ -116,23 +115,6 @@ fn crop_url(item: &str, (s, w, n, e): (f64, f64, f64, f64), px: usize, bands: &s
     )
 }
 
-pub fn cache_paths(cache_dir: &Path, (s, w, n, e): (f64, f64, f64, f64)) -> (PathBuf, PathBuf, PathBuf) {
-    let stem = format!("aerial_naip_{s:.5}_{w:.5}_{n:.5}_{e:.5}");
-    (cache_dir.join(format!("{stem}_rgb.jpg")), cache_dir.join(format!("{stem}_nir.jpg")), cache_dir.join(format!("{stem}.txt")))
-}
-
-pub fn usda_cache_paths(cache_dir: &Path, (s, w, n, e): (f64, f64, f64, f64)) -> (PathBuf, PathBuf, PathBuf) {
-    let stem = format!("aerial_naipusda_{s:.5}_{w:.5}_{n:.5}_{e:.5}");
-    (cache_dir.join(format!("{stem}_rgb.jpg")), cache_dir.join(format!("{stem}_nir.jpg")), cache_dir.join(format!("{stem}.txt")))
-}
-
-fn load(size: f64, (rgb_p, nir_p, note_p): &(PathBuf, PathBuf, PathBuf)) -> Option<Aerial> {
-    let (rgb, nir, note) = (std::fs::read(rgb_p).ok()?, std::fs::read(nir_p).ok()?, std::fs::read_to_string(note_p).ok()?);
-    let mut l = note.lines();
-    let (date, items) = (l.next().unwrap_or(""), l.next().unwrap_or(""));
-    Aerial::from_jpegs(size, &rgb, Some(&nir), date, items).ok()
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct UsdaTile {
     pub id: i64,
@@ -141,56 +123,30 @@ pub struct UsdaTile {
     pub name: String,
 }
 
-pub fn usda_tiles(bbox: (f64, f64, f64, f64)) -> Result<Vec<UsdaTile>, String> {
-    let (s, w, n, e) = bbox;
-    let url = format!(
-        "{USDA_NAIP}/query?geometry={w:.7},{s:.7},{e:.7},{n:.7}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&where={}&outFields=OBJECTID,Name,year_ts,QQDATE&returnGeometry=false&f=json",
-        net::enc("year_ts IS NOT NULL")
-    );
-    parse_usda_tiles(&String::from_utf8_lossy(&net::get_retry(&url, 60, 3)?))
+pub fn usda_tiles(http: &net::HttpClient, bbox: (f64, f64, f64, f64)) -> Result<Vec<UsdaTile>, String> {
+    let rows = crate::layers::arcgis_attributes(http, &format!("{USDA_NAIP}/query"), bbox, "year_ts IS NOT NULL", "OBJECTID,Name,year_ts,QQDATE", 1000)?;
+    Ok(collect_usda_tiles(&rows))
 }
 
-pub fn parse_usda_tiles(text: &str) -> Result<Vec<UsdaTile>, String> {
-    let j = json::parse(text)?;
-    if let Some(e) = j.get("error") {
-        return Err(format!("USDA NAIP: {}", e.get("message").and_then(Json::as_str).unwrap_or("error")));
-    }
-    let mut v: Vec<UsdaTile> = j
-        .get("features")
-        .and_then(Json::as_arr)
-        .unwrap_or(&[])
+fn collect_usda_tiles(rows: &[Value]) -> Vec<UsdaTile> {
+    let mut v: Vec<UsdaTile> = rows
         .iter()
-        .filter_map(|f| {
-            let a = f.get("attributes")?;
-            let ms = a.get("QQDATE").and_then(Json::as_f64)?;
+        .filter_map(|a| {
+            let ms = a.get("QQDATE").and_then(Value::as_f64)?;
             Some(UsdaTile {
                 id: a.get("OBJECTID")?.as_f64()? as i64,
                 year: a.get("year_ts")?.as_f64()? as i64,
-                date: ymd(ms / 1000.0),
-                name: a.get("Name").and_then(Json::as_str).unwrap_or("").to_string(),
+                date: crate::util::unix_ymd(ms / 1000.0),
+                name: a.get("Name").and_then(Value::as_str).unwrap_or("").to_string(),
             })
         })
         .collect();
     v.sort_by(|a, b| b.year.cmp(&a.year).then(b.date.cmp(&a.date)).then(a.id.cmp(&b.id)));
-    Ok(v)
+    v
 }
 
 pub fn usda_gsd(name: &str) -> f64 {
     name.split('_').nth(4).and_then(|t| t.parse::<f64>().ok()).filter(|v| (10.0..=200.0).contains(v)).map_or(0.6, |v| v / 100.0)
-}
-
-fn ymd(secs: f64) -> String {
-    let days = (secs / 86400.0).floor() as i64;
-    let z = days + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + (m <= 2) as i64;
-    format!("{y:04}-{m:02}-{d:02}")
 }
 
 fn usda_export_url((s, w, n, e): (f64, f64, f64, f64), px: usize, bands: &str, ids: &[i64]) -> String {
@@ -205,7 +161,7 @@ fn usda_export_url((s, w, n, e): (f64, f64, f64, f64), px: usize, bands: &str, i
     )
 }
 
-fn fetch_usda(bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Path, tiles: &[UsdaTile]) -> Result<Aerial, String> {
+fn fetch_usda(http: &net::HttpClient, bbox: (f64, f64, f64, f64), size: f64, tiles: &[UsdaTile]) -> Result<Aerial, String> {
     let newest = tiles.first().ok_or("USDA NAIP: no tile over the square")?;
     let same: Vec<&UsdaTile> = tiles.iter().filter(|t| t.year == newest.year).collect();
     let ids: Vec<i64> = same.iter().map(|t| t.id).collect();
@@ -213,48 +169,25 @@ fn fetch_usda(bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Path, tiles: &[
     let px = ((size / gsd).round() as usize).clamp(64, MAX_PX);
     let square = |bytes: &[u8], ch: usize| -> Result<Vec<u8>, String> {
         let (w, h, v) = decode(bytes, ch)?;
-        let sq = crate::imagery::resample(&v, w, h, ch, px);
-        crate::ortho::encode_jpeg(px, px, &sq, ch, 92)
+        Ok(crate::imagery::resample(&v, w, h, ch, px))
     };
-    let rgb = square(&net::get_retry(&usda_export_url(bbox, px, "0,1,2", &ids), 120, 3)?, 3)?;
-    let nir = square(&net::get_retry(&usda_export_url(bbox, px, "3", &ids), 120, 3)?, 1)?;
+    let rgb = square(&http.get_retry(&usda_export_url(bbox, px, "0,1,2", &ids), 120, 3)?, 3)?;
+    let nir = square(&http.get_retry(&usda_export_url(bbox, px, "3", &ids), 120, 3)?, 1)?;
     let date = same.iter().map(|t| t.date.as_str()).max().unwrap_or("").to_string();
     let items = format!("usda_naip:{}", same.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(","));
-    let a = Aerial::from_jpegs(size, &rgb, Some(&nir), &date, &items)?;
+    let a = Aerial { w: px, h: px, size, rgb, nir, date, items };
     if nodata_share(&a) > 0.02 {
         return Err(format!("USDA NAIP crop is {:.0} % empty", nodata_share(&a) * 100.0));
     }
-    let (rgb_p, nir_p, note_p) = usda_cache_paths(cache_dir, bbox);
-    std::fs::create_dir_all(cache_dir).map_err(|e| e.to_string())?;
-    std::fs::write(&rgb_p, &rgb).map_err(|e| e.to_string())?;
-    std::fs::write(&nir_p, &nir).map_err(|e| e.to_string())?;
-    std::fs::write(&note_p, format!("{date}\n{items}\n")).map_err(|e| e.to_string())?;
     Ok(a)
 }
 
-pub fn fetch_cached(bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Path) -> Result<Aerial, String> {
-    let mirror_only = std::env::var("MAPGEN_NAIP").is_ok_and(|v| v == "mirror");
-    let live = cache_dir.file_name().is_some_and(|n| n == "cache") && !mirror_only;
-    if let Some(a) = load(size, &usda_cache_paths(cache_dir, bbox)).filter(|_| !mirror_only) {
-        return Ok(a);
+pub fn fetch(http: &net::HttpClient, bbox: (f64, f64, f64, f64), size: f64) -> Result<Aerial, String> {
+    match usda_tiles(http, bbox).and_then(|t| fetch_usda(http, bbox, size, &t)) {
+        Ok(a) => return Ok(a),
+        Err(e) => eprintln!("USDA NAIP: {e}; using Planetary Computer"),
     }
-    let mirror = load(size, &cache_paths(cache_dir, bbox));
-    if live {
-        let mirror_year: i64 = mirror.as_ref().and_then(|a| a.date.get(..4)?.parse().ok()).unwrap_or(0);
-        match usda_tiles(bbox) {
-            Ok(t) if t.first().is_some_and(|t| t.year > mirror_year) => match fetch_usda(bbox, size, cache_dir, &t) {
-                Ok(a) => return Ok(a),
-                Err(e) => eprintln!("USDA NAIP: {e}; using Planetary Computer"),
-            },
-            Ok(_) => {}
-            Err(e) => eprintln!("USDA NAIP: {e}; using Planetary Computer"),
-        }
-    }
-    if let Some(a) = mirror {
-        return Ok(a);
-    }
-    let (rgb_p, nir_p, note_p) = cache_paths(cache_dir, bbox);
-    let items = search(bbox)?;
+    let items = search(http, bbox)?;
     let newest = items.first().ok_or("no NAIP imagery covers this place")?;
     let year = &newest.date[..4];
     let same_year: Vec<&Item> = items.iter().filter(|i| i.date.starts_with(year)).collect();
@@ -263,10 +196,10 @@ pub fn fetch_cached(bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Path) -> 
     let mut out: Option<Aerial> = None;
     let mut used = Vec::new();
     for it in &same_year {
-        let rgb = net::get_retry(&crop_url(&it.id, bbox, px, "1,2,3"), 120, 3)?;
-        let nir = net::get_retry(&crop_url(&it.id, bbox, px, "4"), 120, 3)?;
+        let rgb = http.get_retry(&crop_url(&it.id, bbox, px, "1,2,3"), 120, 3)?;
+        let nir = http.get_retry(&crop_url(&it.id, bbox, px, "4"), 120, 3)?;
         let a = Aerial::from_jpegs(size, &rgb, Some(&nir), &it.date, &it.id)?;
-        used.push((it.id.clone(), rgb, nir));
+        used.push(it.id.clone());
         out = Some(match out {
             None => a,
             Some(mut base) => {
@@ -279,13 +212,7 @@ pub fn fetch_cached(bbox: (f64, f64, f64, f64), size: f64, cache_dir: &Path) -> 
         }
     }
     let a = out.ok_or("no NAIP crop")?;
-    if used.len() == 1 {
-        std::fs::create_dir_all(cache_dir).map_err(|e| e.to_string())?;
-        std::fs::write(&rgb_p, &used[0].1).map_err(|e| e.to_string())?;
-        std::fs::write(&nir_p, &used[0].2).map_err(|e| e.to_string())?;
-        std::fs::write(&note_p, format!("{}\n{}\n", a.date, a.items)).map_err(|e| e.to_string())?;
-    }
-    Ok(Aerial { items: used.iter().map(|u| u.0.as_str()).collect::<Vec<_>>().join(","), ..a })
+    Ok(Aerial { items: used.join(","), ..a })
 }
 
 pub fn nodata_share(a: &Aerial) -> f64 {

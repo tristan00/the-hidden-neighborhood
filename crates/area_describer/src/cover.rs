@@ -1,7 +1,7 @@
 use crate::build::Projection;
-use crate::{elevation, net};
+use crate::elevation;
+use crate::net::HttpClient;
 use area::{LeafType, Vec2};
-use std::path::Path;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {
@@ -69,14 +69,11 @@ const CLASSES: &[([i32; 3], Kind)] = &[
     ([222, 207, 85], Kind::Lawn),
 ];
 
-fn cosia(proj: &Projection, cache: &Path) -> Result<Cover, String> {
-    let (s, w, n, e) = proj.bbox();
+fn cosia(http: &HttpClient, proj: &Projection) -> Result<Cover, String> {
     let px = (proj.size / 0.4).round() as usize;
-    let url = format!("https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&STYLES=&CRS=EPSG:4326&BBOX={s:.7},{w:.7},{n:.7},{e:.7}&WIDTH={px}&HEIGHT={px}&LAYERS=IGNF_COSIA_2024-2026&FORMAT=image/png");
-    let bytes = net::cached(&cache.join(format!("cosia_{s:.5}_{w:.5}_{n:.5}_{e:.5}.png")), || {
-        let b = net::get_retry(&url, 120, 3)?;
-        if b.starts_with(b"\x89PNG") { Ok(b) } else { Err("CoSIA: not a PNG".into()) }
-    })?;
+    let url = crate::layers::wms_get_map_url("https://data.geopf.fr/wms-r/wms", "IGNF_COSIA_2024-2026", "", proj.bbox(), px, px, "image/png");
+    let bytes = http.get_retry(&url, 120, 3)?;
+    if !bytes.starts_with(b"\x89PNG") { return Err("CoSIA: not a PNG".into()) }
     let mut decoder = png::Decoder::new(std::io::Cursor::new(&bytes));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
@@ -97,13 +94,13 @@ fn cosia(proj: &Projection, cache: &Path) -> Result<Cover, String> {
     Ok(Cover { n: px, size: proj.size, of, complete: true, title: "ground cover from CoSIA, IGN (Licence Ouverte 2.0)" })
 }
 
-fn ccap(proj: &Projection, cache: &Path) -> Result<Cover, String> {
+fn ccap(http: &HttpClient, proj: &Projection) -> Result<Cover, String> {
     let (s, w, n, e) = proj.bbox();
     let px = proj.size.round() as usize;
     let get = |layer: &str| {
         let width = elevation::degree_width((s, w, n, e), px);
         let url = format!("https://imagery.coast.noaa.gov/arcgis/rest/services/Landcover/CCAP_High_Resolution_{layer}/ImageServer/exportImage?bbox={w:.7},{s:.7},{e:.7},{n:.7}&bboxSR=4326&imageSR=4326&size={width},{px}&format=tiff&pixelType=U8&interpolation=RSP_NearestNeighbor&f=image");
-        net::cached(&cache.join(format!("ccap_{layer}_{s:.5}_{w:.5}_{n:.5}_{e:.5}.tif")), || net::get_retry(&url, 60, 2)).and_then(|b| elevation::decode_tiff(&b))
+        http.get_retry(&url, 60, 2).and_then(|b| elevation::decode_tiff(&b))
     };
     let paved = get("Impervious")?;
     if paved.v.iter().filter(|v| **v == 1.0).count() * 50 < paved.v.len() {
@@ -117,11 +114,11 @@ fn ccap(proj: &Projection, cache: &Path) -> Result<Cover, String> {
     Ok(Cover { n: px, size: proj.size, of, complete: false, title: "impervious cover from NOAA C-CAP high-resolution land cover (US public domain)" })
 }
 
-pub fn fetch(lat: f64, lon: f64, proj: &Projection, cache: &Path) -> Result<Cover, String> {
+pub fn fetch(http: &HttpClient, lat: f64, lon: f64, proj: &Projection) -> Result<Cover, String> {
     if crate::fr_buildings::covers(lat, lon) {
-        cosia(proj, cache)
+        cosia(http, proj)
     } else if crate::gather::in_us(lat, lon) {
-        ccap(proj, cache)
+        ccap(http, proj)
     } else {
         Err("no cover raster is read here".into())
     }

@@ -1,7 +1,7 @@
 
 use crate::authority::{Attr, Claim, SidewalkClaim, SourceKind};
 pub use area::geom::{bbox, dist_seg, dist_to_boundary, point_in_polygon, signed_area};
-pub use area::{Category as StoreCategory, Vec2};
+pub use area::{BuildingKind, Category as StoreCategory, Vec2, Wall as WallKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -11,20 +11,6 @@ pub enum Source {
     Lidar,
     Places,
     Estimated,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BuildingKind {
-    House,
-    Terrace,
-    Apartments,
-    Shop,
-    School,
-    Restaurant,
-    Shed,
-    Garage,
-    Greenhouse,
-    Other,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -55,7 +41,7 @@ impl Building {
 
     pub fn retype(&mut self, kind: BuildingKind) {
         if self.untyped && kind != self.kind && self.observed_ridge_m.is_none() && self.observed_storeys.is_none() {
-            self.height = crate::build::default_height(kind);
+            self.height = kind.default_height();
         }
         self.kind = kind;
         self.untyped = false;
@@ -90,17 +76,6 @@ impl Default for Roof {
     fn default() -> Roof {
         Roof { shape: RoofShape::Auto, rise_m: 0.0, ridge_dir: Vec2::new(0.0, 0.0), source: Source::Estimated, material: None, colour: None }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WallKind {
-    Brick,
-    Stone,
-    Concrete,
-    Glass,
-    Metal,
-    Wood,
-    Plaster,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -386,7 +361,6 @@ pub struct Scene {
 pub struct PhotoFit {
     pub date: String,
     pub shift_m: (f64, f64),
-    pub fine_shift_m: Option<(f64, f64)>,
 }
 
 impl Scene {

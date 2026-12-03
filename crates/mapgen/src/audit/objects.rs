@@ -4,7 +4,6 @@ use crate::placing::{self, Fault, Site, Solid};
 use crate::{plots, streets};
 use sim::map::{dist_seg, dist_to_boundary, dist_to_way, point_in_polygon, signed_area, AreaKind, Cover, MapData, OpeningKind, PropKind, Source, StreetClass, Vec2, YardKind};
 
-const PASS_M: f32 = 2.5;
 const DRAIN_REACH_M: f32 = 75.0;
 const BANK: f32 = 1.2;
 
@@ -36,6 +35,41 @@ pub fn objects(m: &MapData, out: &mut Vec<Check>) {
     sidewalks(m, out);
     slopes(m, out);
     gates(m, out);
+    streetscape(m, out);
+}
+
+fn streetscape(m: &MapData, out: &mut Vec<Check>) {
+    let pits: Vec<&Vec<Vec2>> = m.areas.iter().filter(|a| a.kind == AreaKind::Pit).map(|a| &a.polygon).collect();
+    let trees: Vec<Vec2> = m.props.iter().filter(|p| p.kind == PropKind::Tree).map(|p| p.pos).collect();
+    let bare_trees: Vec<(Vec2, String)> = trees
+        .iter()
+        .filter(|&&p| matches!(m.footing(p).cover, Cover::Sidewalk | Cover::Footway | Cover::Path | Cover::Paved))
+        .filter(|&&p| !pits.iter().any(|o| point_in_polygon(p, o) || dist_to_boundary(o, p) < 0.8))
+        .map(|&p| (p, String::new()))
+        .collect();
+    limit(out, "trees on paving or sidewalk without a tree pit", bare_trees, trees.len(), 0.0);
+
+    let shops = crate::stores::shop_fronts(m);
+    let dumpsters: Vec<Vec2> = m.props.iter().filter(|p| p.kind == PropKind::Dumpster).map(|p| p.pos).collect();
+    let front_dump: Vec<(Vec2, String)> = dumpsters
+        .iter()
+        .filter(|&&p| crate::stores::in_front_of_shop(&shops, p))
+        .map(|&p| (p, String::new()))
+        .collect();
+    limit(out, "dumpsters placed in front of a shop front", front_dump, dumpsters.len(), 0.0);
+
+    let lane_cars: Vec<(Vec2, String)> = m
+        .yard_objects
+        .iter()
+        .filter(|y| y.kind == YardKind::Car && !y.outline.is_empty())
+        .filter_map(|y| {
+            let c = plots::centroid(&y.outline);
+            let cov = m.footing(c).cover;
+            (cov.carriageway() && !m.areas.iter().any(|a| matches!(a.kind, AreaKind::CarPark | AreaKind::Bay) && a.contains(c)) && m.kerb_edge(c) < -2.6).then(|| (c, String::new()))
+        })
+        .collect();
+    let total_cars = m.yard_objects.iter().filter(|y| y.kind == YardKind::Car).count();
+    limit(out, "cars parked in an active travel lane", lane_cars, total_cars, 0.0);
 }
 
 fn cars(m: &MapData, all: &[Solid], out: &mut Vec<Check>) {
@@ -46,40 +80,20 @@ fn cars(m: &MapData, all: &[Solid], out: &mut Vec<Check>) {
         let cover = m.footing(s.at).cover;
         let on_drive = drives.iter().any(|d| point_in_polygon(s.at, d));
         let why = if on_drive || matches!(cover, Cover::Paved | Cover::Bay | Cover::Drive) { None }
-            else if !cover.carriageway() { Some("off the road") }
+            else if !cover.carriageway() || s.outline.iter().any(|p| !m.footing(*p).cover.carriageway()) { Some("off the road or on kerb") }
             else if m.crossings.iter().any(|c| c.marks.is_some() && s.outline.iter().any(|p| { let (dx, dy) = (p.x - c.at.x, p.y - c.at.y); (dx * c.along.x + dy * c.along.y).abs() < 3.0 && (dy * c.along.x - dx * c.along.y).abs() < c.width * 0.5 })) { Some("on a crossing") }
             else if drives.iter().any(|d| s.outline.iter().any(|p| point_in_polygon(*p, d) || dist_to_boundary(d, *p) < 0.2)) { Some("across a drive") }
-            else if m.props.iter().any(|p| p.kind == PropKind::Hydrant && (p.pos.x - s.at.x).hypot(p.pos.y - s.at.y) < 4.5) { Some("at a hydrant") }
+            else if m.props.iter().any(|p| p.kind == PropKind::Hydrant && p.pos.dist(s.at) < 4.5) { Some("at a hydrant") }
+            else if m.props.iter().enumerate().any(|(pi, p)| !matches!(p.kind, PropKind::Drain | PropKind::Fixture(area::FixtureKind::Manhole)) && (p.kind == PropKind::Tree || m.prop_size(pi).is_some()) && point_in_polygon(p.pos, &s.outline)) { Some("through a street fixture") }
             else if m.roads.iter().filter(|w| !w.service && w.drawn).filter(|w| s.outline.iter().any(|p| dist_to_way(*p, w) < w.width * 0.5 - 0.1)).count() > 1 { Some("in a junction") }
             else if m.roads.iter().any(|w| w.class == Some(StreetClass::Motorway) && dist_to_way(s.at, w) < w.width * 0.5) { Some("on a motorway") }
             else { None };
         if let Some(w) = why { bad.push((s.at, w.to_owned())); }
     }
     limit(out, "cars parked where no one may", bad, parked.len(), 0.0);
-    let full = tight(m).into_iter().map(|q| (q, String::new())).collect();
-    let n = sections(m).count();
+    let full = placing::tight(m).into_iter().map(|q| (q, String::new())).collect();
+    let n = placing::sections(m).count();
     limit(out, "streets parked too full for a car to pass", full, n, 0.0);
-}
-
-fn sections(m: &MapData) -> impl Iterator<Item = (&sim::map::Way, Vec2, Vec2)> {
-    m.roads.iter().filter(|w| w.drawn && !w.service && !w.is_bridge()).flat_map(|w| {
-        let total = w.along_to(w.points.len() - 1);
-        (1..).map(|k| k as f32 * 3.0).take_while(move |s| *s < total).map(move |s| { let (q, u) = w.at(s); (w, q, u) })
-    })
-}
-
-pub fn tight(m: &MapData) -> Vec<Vec2> {
-    let all: Vec<Solid> = placing::solids(m);
-    sections(m).filter(|(w, q, u)| {
-        let near: Vec<&Solid> = all.iter().filter(|c| (c.at.x - q.x).hypot(c.at.y - q.y) < 12.0).collect();
-        let (mut free, mut best, mut d) = (0.0_f32, 0.0_f32, -w.width * 0.5);
-        while d <= w.width * 0.5 {
-            let p = Vec2::new(q.x - u.y * d, q.y + u.x * d);
-            if near.iter().any(|c| point_in_polygon(p, &c.outline)) { free = 0.0 } else { free += 0.2; best = best.max(free) }
-            d += 0.2;
-        }
-        best < PASS_M.min(w.width - 0.3)
-    }).map(|s| s.1).collect()
 }
 
 fn drains(m: &MapData, out: &mut Vec<Check>) {
@@ -94,7 +108,7 @@ fn drains(m: &MapData, out: &mut Vec<Check>) {
             s += 20.0;
             if streets::at_edge(m, q) { continue }
             n += 1;
-            if !drains.iter().any(|d| (d.x - q.x).hypot(d.y - q.y) < DRAIN_REACH_M) { dry.push((q, String::new())); }
+            if !drains.iter().any(|d| d.dist(q) < DRAIN_REACH_M) { dry.push((q, String::new())); }
         }
     }
     limit(out, "kerbed streets with no inlet within 75 m", dry, n, 0.0);
@@ -145,25 +159,11 @@ fn slopes(m: &MapData, out: &mut Vec<Check>) {
 }
 
 fn gates(m: &MapData, out: &mut Vec<Check>) {
-    let ways: Vec<_> = m.paths.iter().filter(|w| !w.is_bridge()).collect();
-    let mut shut = Vec::new();
-    let mut n = 0;
-    for (fi, f) in m.fences.iter().enumerate() {
-        let mut s = 0.0;
-        for seg in f.points.windows(2) {
-            let l = (seg[1].x - seg[0].x).hypot(seg[1].y - seg[0].y);
-            for w in &ways {
-                for q in w.points.windows(2) {
-                    let Some(hit) = crate::gamify::drivable::seg_cross(q[0], q[1], seg[0], seg[1]) else { continue };
-                    n += 1;
-                    let at = s + hit * l;
-                    if !m.openings.iter().any(|o| o.fence as usize == fi && o.kind != OpeningKind::Hole && o.s0 - 0.3 < at && o.s1 + 0.3 > at) { shut.push((Vec2::new(seg[0].x + (seg[1].x - seg[0].x) * hit, seg[0].y + (seg[1].y - seg[0].y) * hit), String::new())); }
-                }
-            }
-            s += l;
-        }
-    }
-    limit(out, "paths that run into a fence with no gate", shut, n, 0.0);
+    let crossings = crate::boundaries::path_fence_crossings(m, true);
+    let shut: Vec<(Vec2, String)> = crossings.iter().filter(|&&(fi, _, at, _)| {
+        !m.openings.iter().any(|o| o.fence as usize == fi && o.kind != OpeningKind::Hole && o.s0 - 0.3 < at && o.s1 + 0.3 > at)
+    }).map(|&(_, _, _, p)| (p, String::new())).collect();
+    limit(out, "paths that run into a fence with no gate", shut, crossings.len(), 0.0);
     let over: Vec<(Vec2, String)> = m.fences.iter().flat_map(|f| f.points.windows(2)).filter_map(|s| {
         let c = Vec2::new((s[0].x + s[1].x) * 0.5, (s[0].y + s[1].y) * 0.5);
         let cover = m.footing(c).cover;

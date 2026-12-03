@@ -36,19 +36,17 @@ pub fn add_bays(m: &mut MapData, seed: u64) -> usize {
         let Some(d) = door_of(b, &m.roads) else { continue };
         let a = b.footprint[d.edge];
         let len = d.wall_len;
-        let sd = (d.at.x - a.x) * d.along.x + (d.at.y - a.y) * d.along.y;
+        let sd = (d.at - a).dot(d.along);
         let keep = STEP_HALF_ALONG + 0.15;
         let (lo, hi) = if sd > len - sd { (0.6, sd - keep) } else { (sd + keep, len - 0.6) };
         let w = (hi - lo).min(2.7);
-        if w < 1.8 {
-            continue;
-        }
+        if w < 1.8 { continue; }
         let mid = (lo + hi) * 0.5;
         let (s0, s1) = (mid - w * 0.5, mid + w * 0.5);
-        let at = |s: f32, out: f32| Vec2::new(a.x + d.along.x * s + d.out.x * out, a.y + d.along.y * s + d.out.y * out);
+        let at = |s: f32, out: f32| a + d.along * s + d.out * out;
         let outline = vec![at(s0, 0.0), at(s1, 0.0), at(s1 - BAY_CANT_M, BAY_DEPTH_M), at(s0 + BAY_CANT_M, BAY_DEPTH_M)];
         let probe: Vec<Vec2> = [0.0, 0.5, 1.0].iter().flat_map(|&t| [at(s0 + BAY_CANT_M + (w - 2.0 * BAY_CANT_M) * t, BAY_DEPTH_M + 0.4), at(s0 + w * t, 0.3)]).collect();
-        let pipe_near = m.drainpipes.iter().any(|dp| outline.iter().any(|q| (q.x - dp.pos.x).hypot(q.y - dp.pos.y) < 0.6));
+        let pipe_near = m.drainpipes.iter().any(|dp| outline.iter().any(|q| q.dist(dp.pos) < 0.6));
         let clear = !pipe_near && probe.iter().all(|&p| {
             p.x > 0.5
                 && p.y > 0.5

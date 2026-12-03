@@ -258,4 +258,115 @@ impl Value {
             _ => None,
         }
     }
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            Value::Ident(s) if s == "true" => Some(true),
+            Value::Ident(s) if s == "false" => Some(false),
+            _ => None,
+        }
+    }
+    pub fn reader(&self, ctx: impl Into<String>) -> Result<StructReader<'_>, String> {
+        StructReader::new(self, ctx)
+    }
+    pub fn read_map<T>(&self, ctx: impl Into<String>, f: impl FnOnce(&mut StructReader<'_>) -> Result<T, String>) -> Result<T, String> {
+        let mut r = StructReader::new(self, ctx)?;
+        let out = f(&mut r)?;
+        r.finish()?;
+        Ok(out)
+    }
+}
+
+pub struct StructReader<'a> {
+    ctx: String,
+    fields: &'a [(String, Value)],
+    used: Vec<bool>,
+}
+
+impl<'a> StructReader<'a> {
+    pub fn new(v: &'a Value, ctx: impl Into<String>) -> Result<Self, String> {
+        let ctx = ctx.into();
+        let Some(fields) = v.fields() else {
+            return Err(format!("{ctx}: expected a struct"));
+        };
+        Ok(Self { ctx, fields, used: vec![false; fields.len()] })
+    }
+
+    pub fn ctx(&self) -> &str { &self.ctx }
+    pub fn set_ctx(&mut self, ctx: impl Into<String>) { self.ctx = ctx.into(); }
+    pub fn opt(&mut self, name: &str) -> Option<&'a Value> {
+        let i = self.fields.iter().position(|(k, _)| k == name)?;
+        self.used[i] = true;
+        Some(&self.fields[i].1)
+    }
+    pub fn req(&mut self, name: &str) -> Result<&'a Value, String> {
+        self.opt(name).ok_or_else(|| format!("{}: missing field '{name}'", self.ctx))
+    }
+    fn check_f64(&self, name: &str, v: &Value) -> Result<f64, String> {
+        match v.as_f64() {
+            Some(n) if n.is_finite() => Ok(n),
+            Some(_) => Err(format!("{}.{name}: must be finite", self.ctx)),
+            None => Err(format!("{}.{name}: expected a number", self.ctx)),
+        }
+    }
+    fn check_whole(&self, name: &str, n: f64, max: f64) -> Result<u32, String> {
+        if n.fract() != 0.0 || !(0.0..=max).contains(&n) {
+            return Err(format!("{}.{name}: expected a whole number 0..={max}, got {n}", self.ctx));
+        }
+        Ok(n as u32)
+    }
+    pub fn req_f64(&mut self, name: &str) -> Result<f64, String> { let v = self.req(name)?; self.check_f64(name, v) }
+    pub fn opt_f64(&mut self, name: &str) -> Result<Option<f64>, String> { self.opt(name).map(|v| self.check_f64(name, v)).transpose() }
+    pub fn req_f32(&mut self, name: &str) -> Result<f32, String> { Ok(self.req_f64(name)? as f32) }
+    pub fn opt_f32(&mut self, name: &str) -> Result<Option<f32>, String> { Ok(self.opt_f64(name)?.map(|n| n as f32)) }
+    pub fn req_nonneg(&mut self, name: &str) -> Result<f32, String> {
+        let n = self.req_f64(name)?;
+        if n < 0.0 { return Err(format!("{}.{name}: must be >= 0, got {n}", self.ctx)); }
+        Ok(n as f32)
+    }
+    pub fn req_pos(&mut self, name: &str) -> Result<f32, String> {
+        let n = self.req_nonneg(name)?;
+        if n <= 0.0 { return Err(format!("{}.{name}: must be > 0", self.ctx)); }
+        Ok(n)
+    }
+    pub fn req_frac(&mut self, name: &str) -> Result<f32, String> {
+        let n = self.req_nonneg(name)?;
+        if n > 1.0 { return Err(format!("{}.{name}: must be within 0..=1, got {n}", self.ctx)); }
+        Ok(n)
+    }
+    pub fn req_u8(&mut self, name: &str) -> Result<u8, String> { let n = self.req_f64(name)?; Ok(self.check_whole(name, n, 255.0)? as u8) }
+    pub fn req_u32(&mut self, name: &str) -> Result<u32, String> { let n = self.req_f64(name)?; self.check_whole(name, n, u32::MAX as f64) }
+    pub fn opt_u32(&mut self, name: &str) -> Result<Option<u32>, String> { self.opt_f64(name)?.map(|n| self.check_whole(name, n, u32::MAX as f64)).transpose() }
+    pub fn req_usize(&mut self, name: &str) -> Result<usize, String> { Ok(self.req_u32(name)? as usize) }
+    pub fn req_str(&mut self, name: &str) -> Result<String, String> { self.req(name)?.as_str().map(str::to_string).ok_or_else(|| format!("{}.{name}: expected a string", self.ctx)) }
+    pub fn opt_str(&mut self, name: &str) -> Result<Option<String>, String> { self.opt(name).map(|v| v.as_str().map(str::to_string).ok_or_else(|| format!("{}.{name}: expected a string", self.ctx))).transpose() }
+    pub fn req_bool(&mut self, name: &str) -> Result<bool, String> { self.req(name)?.as_bool().ok_or_else(|| format!("{}.{name}: expected a bool", self.ctx)) }
+    pub fn req_ident(&mut self, name: &str) -> Result<&'a str, String> { self.req(name)?.as_ident().ok_or_else(|| format!("{}.{name}: expected an identifier", self.ctx)) }
+    pub fn req_variant<T: Copy>(&mut self, name: &str, parse: fn(&str) -> Option<T>) -> Result<T, String> {
+        let i = self.req_ident(name)?;
+        parse(i).ok_or_else(|| format!("{}.{name}: unknown variant '{i}'", self.ctx))
+    }
+    pub fn req_list(&mut self, name: &str) -> Result<&'a [Value], String> { self.req(name)?.as_list().ok_or_else(|| format!("{}.{name}: expected a list", self.ctx)) }
+    pub fn opt_list(&mut self, name: &str) -> Result<Option<&'a [Value]>, String> { self.opt(name).map(|v| v.as_list().ok_or_else(|| format!("{}.{name}: expected a list", self.ctx))).transpose() }
+    pub fn req_variants<T: Copy>(&mut self, name: &str, parse: fn(&str) -> Option<T>) -> Result<Vec<T>, String> {
+        let ctx = format!("{}.{name}", self.ctx);
+        self.req_list(name)?.iter().map(|x| x.as_ident().ok_or_else(|| format!("{ctx}: expected an identifier")).and_then(|i| parse(i).ok_or_else(|| format!("{ctx}: unknown variant '{i}'")))).collect()
+    }
+    pub fn req_strings(&mut self, name: &str) -> Result<Vec<String>, String> {
+        let ctx = format!("{}.{name}", self.ctx);
+        self.req_list(name)?.iter().map(|x| x.as_str().map(str::to_string).ok_or_else(|| format!("{ctx}: expected strings"))).collect()
+    }
+    pub fn req_map(&mut self, name: &str) -> Result<StructReader<'a>, String> { let sub = format!("{}.{name}", self.ctx); StructReader::new(self.req(name)?, sub) }
+    pub fn opt_map(&mut self, name: &str) -> Result<Option<StructReader<'a>>, String> { let sub = format!("{}.{name}", self.ctx); self.opt(name).map(|v| StructReader::new(v, sub)).transpose() }
+    pub fn read_sub<T>(&mut self, name: &str, f: impl FnOnce(&mut StructReader<'a>) -> Result<T, String>) -> Result<T, String> {
+        let mut sub = self.req_map(name)?;
+        let out = f(&mut sub)?;
+        sub.finish()?;
+        Ok(out)
+    }
+    pub fn finish(self) -> Result<(), String> {
+        for (i, (k, _)) in self.fields.iter().enumerate() {
+            if !self.used[i] { return Err(format!("{}: unknown field '{k}'", self.ctx)); }
+        }
+        Ok(())
+    }
 }

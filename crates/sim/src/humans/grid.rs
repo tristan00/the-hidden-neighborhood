@@ -30,6 +30,11 @@ impl WalkGrid {
         WalkGrid { w, h, blocked: vec![0; n.div_ceil(64)], cover_dm: vec![0; n], transitions: vec![0; n], surface: None, domains: vec![0; n], public: vec![false; n], components: Vec::new(), connections: Vec::new(), component_domains: Vec::new() }
     }
 
+    fn step_from(&self, c: (u32, u32), d: (i32, i32)) -> Option<(u32, u32)> {
+        let (nx, ny) = (c.0 as i32 + d.0, c.1 as i32 + d.1);
+        (nx >= 0 && ny >= 0 && nx < self.w as i32 && ny < self.h as i32).then_some((nx as u32, ny as u32))
+    }
+
     pub fn set_surface(&mut self, map: &MapData) {
         self.surface = Some(Arc::new(map.walking_snapshot()));
         self.transitions.fill(0);
@@ -37,9 +42,7 @@ impl WalkGrid {
             && !map.paths.iter().chain(&map.roads).chain(&map.alleys).any(|w| w.is_bridge()) { return; }
         let this = &*self;
         let shut = |y: u32| (0..this.w).map(|x| [0usize, 2, 4, 5].map(|bit| {
-            let (dx, dy) = DIRECTIONS[bit];
-            let (nx, ny) = (x as i32 + dx, y as i32 + dy);
-            nx >= 0 && ny >= 0 && nx < this.w as i32 && ny < this.h as i32 && !this.height_clear(this.centre((x, y)), this.centre((nx as u32, ny as u32)))
+            this.step_from((x, y), DIRECTIONS[bit]).is_some_and(|n| !this.height_clear(this.centre((x, y)), this.centre(n)))
         })).collect::<Vec<_>>();
         let bands: Vec<u32> = (0..=BANDS).map(|k| this.h * k / BANDS).collect();
         let rows: Vec<Vec<[bool; 4]>> = std::thread::scope(|s| {
@@ -60,8 +63,8 @@ impl WalkGrid {
 
     pub fn height_clear(&self, a: Vec2, b: Vec2) -> bool {
         let Some(map) = &self.surface else { return true; };
-        let d = (b.x - a.x).hypot(b.y - a.y);
-        let at = |t: f32| map.walking_surface(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
+        let d = a.dist(b);
+        let at = |t: f32| map.walking_surface(a.lerp(b, t));
         let mut before = at(0.0);
         let even = |p: &(Surface, u32), q: &(Surface, u32)| p.1 == q.1 && p.0.kind == q.0.kind && p.0.kind != SurfaceKind::Step && (p.0.height - q.0.height).abs() < MAX_WALK_GRADE * d * 0.25;
         let middle = at(0.5);
@@ -130,12 +133,13 @@ impl WalkGrid {
             self.component_domains.push(self.domains[i]);
             stack.push(start);
             while let Some(c) = stack.pop() {
-                for (dx, dy) in DIRECTIONS {
-                    let (nx, ny) = (c.0 as i32 + dx, c.1 as i32 + dy);
-                    if nx < 0 || ny < 0 || nx >= self.w as i32 || ny >= self.h as i32 { continue; }
-                    let n = (nx as u32, ny as u32);
+                for d in DIRECTIONS {
+                    let Some(n) = self.step_from(c, d) else { continue };
                     let i = self.idx(n);
-                    if self.components[i] == u32::MAX && self.domains[i] == self.component_domains[label as usize] && self.can_step(c, n) { self.components[i] = label; stack.push(n); }
+                    if self.components[i] == u32::MAX && self.domains[i] == self.component_domains[label as usize] && self.can_step(c, n) {
+                        self.components[i] = label;
+                        stack.push(n);
+                    }
                 }
             }
             label += 1;
@@ -145,13 +149,12 @@ impl WalkGrid {
             let c = (x, y);
             let a = self.components[self.idx(c)];
             if a == u32::MAX { continue; }
-            for (dx, dy) in [DIRECTIONS[0], DIRECTIONS[2], DIRECTIONS[4], DIRECTIONS[5]] {
-                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
-                if nx < 0 || ny < 0 || nx >= self.w as i32 || ny >= self.h as i32 { continue; }
-                let n = (nx as u32, ny as u32);
+            for k in [0, 2, 4, 5] {
+                let Some(n) = self.step_from(c, DIRECTIONS[k]) else { continue };
                 let b = self.components[self.idx(n)];
                 if b != u32::MAX && a != b && self.can_step(c, n) {
-                    self.connections[a as usize].push(b); self.connections[b as usize].push(a);
+                    self.connections[a as usize].push(b);
+                    self.connections[b as usize].push(a);
                 }
             }
         } }
@@ -188,13 +191,11 @@ impl WalkGrid {
     }
 
     pub fn clear_walk(&self, a: Vec2, b: Vec2) -> bool {
-        let d = (b.x - a.x).hypot(b.y - a.y);
-        let n = (d / (CELL_M * 0.5)).ceil().max(1.0) as u32;
+        let n = (a.dist(b) / (CELL_M * 0.5)).ceil().max(1.0) as u32;
         let allowed = [0, self.domain_at(a), self.domain_at(b)];
         let mut previous = self.domain_at(a);
         self.height_clear(a, b) && (0..=n).all(|i| {
-            let t = i as f32 / n as f32;
-            let p = Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+            let p = a.lerp(b, i as f32 / n as f32);
             let domain = self.domain_at(p);
             let pass = allowed.contains(&domain) && (previous == 0 || domain == 0 || previous == domain);
             previous = domain;
@@ -205,103 +206,71 @@ impl WalkGrid {
     pub fn domain_at(&self, p: Vec2) -> usize { self.cell_of(p).map_or(usize::MAX, |c| self.domains[self.idx(c)]) }
 
     pub fn sight_clear(&self, eye: Vec2, eye_z: f32, target: Vec2, target_z: f32, skip_m: f32) -> bool {
-        let d = (target.x - eye.x).hypot(target.y - eye.y);
-        if d < 1e-3 {
-            return true;
-        }
+        let d = eye.dist(target);
+        if d < 1e-3 { return true; }
         let (z0, z1) = (self.height_at(eye) + eye_z, self.height_at(target) + target_z);
         let step = CELL_M * 0.5;
         let n = (d / step).ceil() as u32;
         (1..n).all(|i| {
             let s = i as f32 * step;
-            if s < skip_m || d - s < skip_m {
-                return true;
-            }
+            if s < skip_m || d - s < skip_m { return true; }
             let t = s / d;
-            let p = Vec2::new(eye.x + (target.x - eye.x) * t, eye.y + (target.y - eye.y) * t);
+            let p = eye.lerp(target, t);
             self.height_at(p) + self.cover_at(p) <= z0 + (z1 - z0) * t
         })
     }
 
     pub fn nearest_walkable(&self, p: Vec2, r: f32) -> Option<Vec2> {
-        if self.walkable(p) {
-            return Some(p);
-        }
+        if self.walkable(p) { return Some(p); }
         let c = self.cell_of(Vec2::new(p.x.clamp(0.0, self.w as f32 * CELL_M - 0.01), p.y.clamp(0.0, self.h as f32 * CELL_M - 0.01)))?;
-        let k = (r / CELL_M).ceil() as i64;
-        let mut best: Option<(f32, Vec2)> = None;
-        for dy in -k..=k {
-            for dx in -k..=k {
-                let (x, y) = (c.0 as i64 + dx, c.1 as i64 + dy);
-                if x < 0 || y < 0 || x >= self.w as i64 || y >= self.h as i64 || self.is_blocked_cell((x as u32, y as u32)) {
-                    continue;
-                }
-                let q = self.centre((x as u32, y as u32));
-                let dd = (q.x - p.x).hypot(q.y - p.y);
-                if dd <= r && best.map_or(true, |(bd, _)| dd < bd) {
-                    best = Some((dd, q));
-                }
-            }
-        }
-        best.map(|b| b.1)
+        let k = (r / CELL_M).ceil() as i32;
+        (-k..=k).flat_map(|dy| (-k..=k).filter_map(move |dx| self.step_from(c, (dx, dy))))
+            .filter(|&cell| !self.is_blocked_cell(cell))
+            .map(|cell| { let q = self.centre(cell); (q.dist(p), q) })
+            .filter(|(dd, _)| *dd <= r)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, q)| q)
     }
 
     pub fn find_path(&self, a: Vec2, b: Vec2, margin_m: f32, max_nodes: usize) -> Option<Vec<Vec2>> {
         use std::cmp::Reverse;
         use std::collections::BinaryHeap;
-        let a = self.nearest_walkable(a, 1.5)?;
-        let b = self.nearest_walkable(b, 3.0)?;
-        if self.clear_walk(a, b) {
-            return Some(vec![b]);
-        }
+        let (a, b) = (self.nearest_walkable(a, 1.5)?, self.nearest_walkable(b, 3.0)?);
+        if self.clear_walk(a, b) { return Some(vec![b]); }
         let (ca, cb) = (self.cell_of(a)?, self.cell_of(b)?);
         let anchor = |p: Vec2, c: (u32, u32)| {
-            (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (c.0 as i64 + dx, c.1 as i64 + dy))).filter(|(x, y)| *x >= 0 && *y >= 0 && *x < self.w as i64 && *y < self.h as i64)
-                .map(|(x, y)| (x as u32, y as u32)).filter(|c| self.clear_walk(p, self.centre(*c))).min_by(|a, b| {
-                    let d = |c| { let q = self.centre(c); (q.x - p.x).hypot(q.y - p.y) };
-                    d(*a).total_cmp(&d(*b))
-                })
+            (-1..=1).flat_map(|dy| (-1..=1).filter_map(move |dx| self.step_from(c, (dx, dy))))
+                .filter(|&cell| self.clear_walk(p, self.centre(cell)))
+                .min_by(|&u, &v| self.centre(u).dist(p).total_cmp(&self.centre(v).dist(p)))
         };
         let (ca, cb) = (anchor(a, ca)?, anchor(b, cb)?);
         let allowed = [0, self.domain_at(a), self.domain_at(b)];
         if !self.connected(ca, cb, &allowed) { return None; }
         let m = (margin_m / CELL_M).ceil() as i64;
-        let x0 = (ca.0.min(cb.0) as i64 - m).max(0);
-        let y0 = (ca.1.min(cb.1) as i64 - m).max(0);
-        let x1 = (ca.0.max(cb.0) as i64 + m).min(self.w as i64 - 1);
-        let y1 = (ca.1.max(cb.1) as i64 + m).min(self.h as i64 - 1);
+        let (x0, y0) = ((ca.0.min(cb.0) as i64 - m).max(0), (ca.1.min(cb.1) as i64 - m).max(0));
+        let (x1, y1) = ((ca.0.max(cb.0) as i64 + m).min(self.w as i64 - 1), (ca.1.max(cb.1) as i64 + m).min(self.h as i64 - 1));
         let (bw, bh) = ((x1 - x0 + 1) as usize, (y1 - y0 + 1) as usize);
         let li = |x: i64, y: i64| (y - y0) as usize * bw + (x - x0) as usize;
-        let mut g = vec![u32::MAX; bw * bh];
-        let mut from = vec![u32::MAX; bw * bh];
-        let mut heap = BinaryHeap::new();
+        let (mut g, mut from, mut heap) = (vec![u32::MAX; bw * bh], vec![u32::MAX; bw * bh], BinaryHeap::new());
         let h = |x: i64, y: i64| {
             let (dx, dy) = ((x - cb.0 as i64).unsigned_abs(), (y - cb.1 as i64).unsigned_abs());
             (10 * dx.max(dy) + 4 * dx.min(dy)) as u32
         };
-        let start = li(ca.0 as i64, ca.1 as i64);
+        let (start, goal) = (li(ca.0 as i64, ca.1 as i64), li(cb.0 as i64, cb.1 as i64));
         g[start] = 0;
         heap.push(Reverse((h(ca.0 as i64, ca.1 as i64), start as u32)));
-        let goal = li(cb.0 as i64, cb.1 as i64);
         let mut seen = 0usize;
         while let Some(Reverse((_, i))) = heap.pop() {
             let i = i as usize;
-            if i == goal {
-                break;
-            }
+            if i == goal { break; }
             seen += 1;
-            if seen > max_nodes {
-                return None;
-            }
+            if seen > max_nodes { return None; }
             let (x, y) = ((i % bw) as i64 + x0, (i / bw) as i64 + y0);
-            for (dx, dy, c) in [(1, 0, 10), (-1, 0, 10), (0, 1, 10), (0, -1, 10), (1, 1, 14), (1, -1, 14), (-1, 1, 14), (-1, -1, 14)] {
-                let (nx, ny) = (x + dx, y + dy);
-                if nx < x0 || ny < y0 || nx > x1 || ny > y1 || !self.can_step((x as u32, y as u32), (nx as u32, ny as u32)) {
-                    continue;
-                }
+            for (k, &(dx, dy)) in DIRECTIONS.iter().enumerate() {
+                let (nx, ny) = (x + dx as i64, y + dy as i64);
+                if nx < x0 || ny < y0 || nx > x1 || ny > y1 || !self.can_step((x as u32, y as u32), (nx as u32, ny as u32)) { continue; }
                 if !allowed.contains(&self.domains[self.idx((nx as u32, ny as u32))]) { continue; }
-                let ni = li(nx, ny);
-                let ng = g[i].saturating_add(c);
+                let (ni, ng) = (li(nx, ny), g[i].saturating_add(if k < 4 { 10 } else { 14 }));
                 if ng < g[ni] {
                     g[ni] = ng;
                     from[ni] = i as u32;
@@ -309,9 +278,7 @@ impl WalkGrid {
                 }
             }
         }
-        if g[goal] == u32::MAX {
-            return None;
-        }
+        if g[goal] == u32::MAX { return None; }
         let mut pts = Vec::new();
         let mut i = goal;
         while i != start {

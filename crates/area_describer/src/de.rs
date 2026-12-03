@@ -1,10 +1,9 @@
 
 use crate::build::Projection;
-use crate::ign_lidar::Affine;
-use crate::lidar::{self, Cloud, Point};
-use crate::net;
+use crate::crs::{utm32, utm33, Affine};
+use crate::lidar::{self, asprs_ground_only, Cloud, CloudBuilder};
+use crate::net::HttpClient;
 use crate::osm::LatLon;
-use std::path::Path;
 
 pub struct State {
     pub covers: fn(f64, f64) -> bool,
@@ -38,107 +37,26 @@ pub fn state_at(lat: f64, lon: f64) -> Option<&'static State> {
     STATES.iter().find(|s| (s.covers)(lat, lon))
 }
 
-pub fn utm(lat: f64, lon: f64, zone: u32) -> (f64, f64) {
-    let (a, f) = (6378137.0f64, 1.0 / 298.257222101);
-    let n = f / (2.0 - f);
-    let big_a = a / (1.0 + n) * (1.0 + n * n / 4.0 + n.powi(4) / 64.0);
-    let al = [n / 2.0 - 2.0 * n * n / 3.0 + 5.0 * n.powi(3) / 16.0, 13.0 * n * n / 48.0 - 3.0 * n.powi(3) / 5.0, 61.0 * n.powi(3) / 240.0];
-    let lon0 = (zone as f64 * 6.0 - 183.0).to_radians();
-    let (p, dl) = (lat.to_radians(), lon.to_radians() - lon0);
-    let c = 2.0 * n.sqrt() / (1.0 + n);
-    let t = (p.sin().atanh() - c * (c * p.sin()).atanh()).sinh();
-    let xi = (t / dl.cos()).atan();
-    let eta = (dl.sin() / (1.0 + t * t).sqrt()).atanh();
-    let (mut e, mut nn) = (eta, xi);
-    for (j, a) in al.iter().enumerate() {
-        let k = 2.0 * (j + 1) as f64;
-        e += a * (k * xi).cos() * (k * eta).sinh();
-        nn += a * (k * xi).sin() * (k * eta).cosh();
-    }
-    (500_000.0 + 0.9996 * big_a * e, 0.9996 * big_a * nn)
-}
-
-fn utm32(lat: f64, lon: f64) -> (f64, f64) {
-    utm(lat, lon, 32)
-}
-
-
-fn asprs(c: u8) -> Option<u8> {
-    match c {
-        7 | 18 => None,
-        2 | 26 => Some(2),
-        9 | 17 => Some(c),
-        _ => Some(1),
-    }
-}
-
-pub fn fetch_full(state: &State, bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &Path) -> Result<Cloud, String> {
+pub fn fetch_full(http: &HttpClient, state: &State, _bbox: (f64, f64, f64, f64), proj: &Projection) -> Result<Cloud, String> {
     let tile_url = state.lidar_tile.ok_or("no open point cloud in this state yet")?;
-    let aff = Affine::with(proj, utm32);
-    let b = lidar::BUFFER_M;
-    let (x0, y0, x1, y1) = (-b, -b, proj.size + b, proj.size + b);
-    let corners = [aff.to_l93(x0, y0), aff.to_l93(x1, y0), aff.to_l93(x0, y1), aff.to_l93(x1, y1)];
-    let (e0, e1) = corners.iter().fold((f64::MAX, f64::MIN), |(a, z), c| (a.min(c.0), z.max(c.0)));
-    let (n0, n1) = corners.iter().fold((f64::MAX, f64::MIN), |(a, z), c| (a.min(c.1), z.max(c.1)));
-    let _ = bbox;
-    let mut pts: Vec<Point> = Vec::new();
-    let (mut t_lo, mut t_hi, mut adjusted) = (f64::MAX, f64::MIN, true);
+    let mut cb = CloudBuilder::new(proj, utm32)?;
+    let (e0, n0, e1, n1) = cb.span();
     for ek in (e0 / 1000.0).floor() as u32..=(e1 / 1000.0).floor() as u32 {
         for nk in (n0 / 1000.0).floor() as u32..=(n1 / 1000.0).floor() as u32 {
-            let url = tile_url(ek, nk);
-            let name = url.rsplit('/').next().unwrap_or("tile.laz").to_string();
-            let path = lidar::raw_dir(cache_dir).join("de").join(&name);
-            let bytes = net::cached(&path, || net::get_retry(&url, 1800, 3))?;
-            adjusted &= bytes.get(6).is_some_and(|g| g & 1 == 1);
-            lidar::decode_las_each(&bytes, &mut |r| {
-                if r.x < e0 || r.x > e1 || r.y < n0 || r.y > n1 {
-                    return;
-                }
-                let Some(class) = asprs(r.class) else { return };
-                let (x, y) = aff.to_map(r.x, r.y);
-                if x < x0 || x > x1 || y < y0 || y > y1 {
-                    return;
-                }
-                if r.gps > 0.0 {
-                    t_lo = t_lo.min(r.gps);
-                    t_hi = t_hi.max(r.gps);
-                }
-                pts.push(Point { x: x as f32, y: y as f32, z: r.z as f32, class, ret: r.ret.max(1), nret: r.nret.max(r.ret).max(1) });
-            })?;
+            let bytes = http.get_retry(&tile_url(ek, nk), 1800, 3)?;
+            cb.push_las(&bytes, asprs_ground_only)?;
         }
     }
-    if pts.is_empty() {
-        return Err("the state's point cloud holds no points over the square".into());
-    }
-    let date = if adjusted && t_lo < t_hi {
-        let (a, z) = (lidar::gps_date(t_lo), lidar::gps_date(t_hi));
-        if a == z { a } else { format!("{a}/{z}") }
-    } else {
-        String::new()
-    };
-    let year = date.get(..4).and_then(|y| y.parse().ok()).unwrap_or(0);
-    let raw_points = pts.len() as u64;
-    let mut c = Cloud { points: pts, size: proj.size, work_unit: "NRW_3D_Messdaten".into(), year, date, raw_points, raster: false };
-    lidar::canonical_pub(&mut c.points);
-    Ok(c)
+    cb.finish_full("NRW_3D_Messdaten", 0, None, "the state's point cloud holds no points over the square")
 }
 
-pub fn fetch_cached(state: &State, bbox: (f64, f64, f64, f64), proj: &Projection, cache_dir: &Path) -> Result<Cloud, String> {
-    let dir = cache_dir.join("de_lidar");
-    let (bin, _) = lidar::fixture_paths(&dir, bbox);
-    if bin.exists() {
-        return lidar::load_fixture(&bin);
-    }
-    let full = fetch_full(state, bbox, proj, cache_dir)?;
-    let c = lidar::thin_to(&full, lidar::budget_for(proj.size));
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    lidar::save_fixture(&c, &dir, bbox, None)?;
-    Ok(c)
+pub fn fetch(http: &HttpClient, state: &State, bbox: (f64, f64, f64, f64), proj: &Projection) -> Result<Cloud, String> {
+    let full = fetch_full(http, state, bbox, proj)?;
+    Ok(lidar::thin_to(&full, lidar::budget_for(proj.size)))
 }
 
-pub fn photo_date(state: &State, lat: f64, lon: f64, cache_dir: &Path) -> Result<String, String> {
+pub fn photo_date(http: &HttpClient, state: &State, lat: f64, lon: f64) -> Result<String, String> {
     let (url, layer, field) = state.dop_info.ok_or("no orthophoto info layer")?;
-    let path = cache_dir.join(format!("de_dop_date_{lat:.3}_{lon:.3}.txt"));
     let q = format!(
         "{url}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS={layer}&QUERY_LAYERS={layer}&STYLES=&CRS=EPSG:4326&BBOX={:.6},{:.6},{:.6},{:.6}&WIDTH=101&HEIGHT=101&I=50&J=50&INFO_FORMAT=text/plain",
         lat - 0.0007,
@@ -146,7 +64,7 @@ pub fn photo_date(state: &State, lat: f64, lon: f64, cache_dir: &Path) -> Result
         lat + 0.0007,
         lon + 0.0007
     );
-    let b = net::cached(&path, || net::get_retry(&q, 60, 3))?;
+    let b = http.get_retry(&q, 60, 3)?;
     let text = String::from_utf8_lossy(&b);
     let d = text.lines().find_map(|l| l.split_once(field).map(|(_, r)| r.trim_matches(|c: char| c == ' ' || c == '=' || c == '\'').to_string())).ok_or("no flight date in the tile info")?;
     let p: Vec<&str> = d.split('.').collect();
@@ -229,24 +147,19 @@ pub fn parse_gml(text: &str) -> Vec<Feature> {
     out
 }
 
-fn layer(state: &State, name: &str, proj: &Projection, cache_dir: &Path) -> Result<Vec<Feature>, String> {
-    let grid: fn(f64, f64) -> (f64, f64) = if state.utm_zone == 32 { utm32 } else { |lat, lon| utm(lat, lon, 33) };
+fn layer(http: &HttpClient, state: &State, name: &str, proj: &Projection) -> Result<Vec<Feature>, String> {
+    let grid: fn(f64, f64) -> (f64, f64) = if state.utm_zone == 32 { utm32 } else { utm33 };
     let affine = Affine::with(proj, grid);
-    let (a, z) = (affine.to_l93(0.0, 0.0), affine.to_l93(proj.size, proj.size));
-    let (s, w, n, e) = proj.bbox();
-    let path = cache_dir.join(format!("de_alkis{}_{name}_{s:.5}_{w:.5}_{n:.5}_{e:.5}.gml", state.utm_zone));
+    let (a, z) = (affine.to_grid(0.0, 0.0), affine.to_grid(proj.size, proj.size));
     let crs = format!("urn:ogc:def:crs:EPSG::258{}", state.utm_zone);
     let url = format!(
         "{}?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=ave:{name}&SRSNAME={crs}&BBOX={:.1},{:.1},{:.1},{:.1},{crs}&COUNT=5000",
         state.alkis_wfs, a.0 - 5.0, a.1 - 5.0, z.0 + 5.0, z.1 + 5.0
     );
-    let b = net::cached(&path, || {
-        let b = net::get_retry(&url, 120, 3)?;
-        if !String::from_utf8_lossy(&b[..b.len().min(400)]).contains("FeatureCollection") {
-            return Err(format!("ALKIS {name}: {}", String::from_utf8_lossy(&b[..b.len().min(200)])));
-        }
-        Ok(b)
-    })?;
+    let b = http.get_retry(&url, 120, 3)?;
+    if !String::from_utf8_lossy(&b[..b.len().min(400)]).contains("FeatureCollection") {
+        return Err(format!("ALKIS {name}: {}", String::from_utf8_lossy(&b[..b.len().min(200)])));
+    }
     let mut features = parse_gml(&String::from_utf8_lossy(&b));
     for p in features.iter_mut().flat_map(|f| &mut f.ring) {
         let (x, y) = affine.to_map(p.0, p.1);
@@ -255,8 +168,8 @@ fn layer(state: &State, name: &str, proj: &Projection, cache_dir: &Path) -> Resu
     Ok(features)
 }
 
-pub fn fetch_registers(state: &State, proj: &Projection, cache_dir: &Path) -> Result<Registers, String> {
-    Ok(Registers { title: state.title, parcels: layer(state, "Flurstueck", proj, cache_dir)?, buildings: layer(state, "GebaeudeBauwerk", proj, cache_dir)?, land_use: layer(state, "Nutzung", proj, cache_dir)? })
+pub fn fetch_registers(http: &HttpClient, state: &State, proj: &Projection) -> Result<Registers, String> {
+    Ok(Registers { title: state.title, parcels: layer(http, state, "Flurstueck", proj)?, buildings: layer(http, state, "GebaeudeBauwerk", proj)?, land_use: layer(http, state, "Nutzung", proj)? })
 }
 
 pub fn osm_class(funktion: &str, area_m2: f64) -> Option<&'static str> {
@@ -307,32 +220,7 @@ fn land_tags(nutzart: &str, bez: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
-fn ring_area_m2(r: &[LatLon]) -> f64 {
-    let lat0 = r.iter().map(|p| p.0).sum::<f64>() / r.len().max(1) as f64;
-    let (ky, kx) = (111_320.0, 111_320.0 * lat0.to_radians().cos());
-    (0..r.len()).map(|i| {
-        let (a, b) = (r[i], r[(i + 1) % r.len()]);
-        a.1 * kx * b.0 * ky - b.1 * kx * a.0 * ky
-    }).sum::<f64>().abs() / 2.0
-}
-
-fn inside((la, lo): LatLon, r: &[LatLon]) -> bool {
-    let mut c = false;
-    let mut j = r.len() - 1;
-    for i in 0..r.len() {
-        let ((yi, xi), (yj, xj)) = (r[i], r[j]);
-        if (yi > la) != (yj > la) && lo < (xj - xi) * (la - yi) / (yj - yi) + xi {
-            c = !c;
-        }
-        j = i;
-    }
-    c
-}
-
-fn centroid(g: &[LatLon]) -> LatLon {
-    let k = g.len() as f64;
-    (g.iter().map(|p| p.0).sum::<f64>() / k, g.iter().map(|p| p.1).sum::<f64>() / k)
-}
+use area::geom::{ll_area_m2, ll_centroid, ll_inside};
 
 pub fn apply_to_osm(osm: &mut crate::osm::Osm, r: &Registers) {
     for w in osm.ways.iter_mut().filter(|w| w.geom.len() >= 3) {
@@ -340,9 +228,9 @@ pub fn apply_to_osm(osm: &mut crate::osm::Osm, r: &Registers) {
         if !matches!(tag.as_str(), "yes" | "house" | "residential" | "detached" | "apartments" | "garage" | "shed" | "hut" | "roof" | "commercial" | "industrial") {
             continue;
         }
-        let c = centroid(&w.geom);
-        let Some(b) = r.buildings.iter().find(|b| inside(c, &b.ring)) else { continue };
-        let Some(want) = osm_class(b.field("funktion"), ring_area_m2(&b.ring)) else { continue };
+        let c = ll_centroid(&w.geom);
+        let Some(b) = r.buildings.iter().find(|b| ll_inside(c.0, c.1, &b.ring)) else { continue };
+        let Some(want) = osm_class(b.field("funktion"), ll_area_m2(&b.ring)) else { continue };
         let fits = match want {
             "house" => matches!(tag.as_str(), "house" | "detached" | "semidetached_house" | "terrace" | "apartments" | "residential"),
             "apartments" => matches!(tag.as_str(), "apartments" | "residential"),
@@ -356,13 +244,13 @@ pub fn apply_to_osm(osm: &mut crate::osm::Osm, r: &Registers) {
     let mut id = osm.ways.iter().map(|w| w.id).min().unwrap_or(0).min(0) - 2_000_000;
     for f in &r.land_use {
         let Some((k, v)) = land_tags(f.field("nutzart"), f.field("bez")) else { continue };
-        let c = centroid(&f.ring);
+        let c = ll_centroid(&f.ring);
         let same = |t: &crate::osm::Tags| match v {
             "forest" => t.get("landuse").is_some_and(|x| x == "forest") || t.get("natural").is_some_and(|x| x == "wood" || x == "scrub"),
             _ => t.get(k).is_some_and(|x| x == v),
         };
-        let covered = osm.ways.iter().any(|w| w.geom.len() >= 4 && same(&w.tags) && inside(c, &w.geom))
-            || osm.relations.iter().any(|rel| same(&rel.tags) && rel.outers.iter().any(|o| o.len() >= 4 && inside(c, o)));
+        let covered = osm.ways.iter().any(|w| w.geom.len() >= 4 && same(&w.tags) && ll_inside(c.0, c.1, &w.geom))
+            || osm.relations.iter().any(|rel| same(&rel.tags) && rel.outers.iter().any(|o| o.len() >= 4 && ll_inside(c.0, c.1, o)));
         if covered {
             continue;
         }
@@ -381,7 +269,7 @@ pub fn footprints(r: &Registers) -> Vec<crate::overture::Footprint> {
         .iter()
         .map(|b| crate::overture::Footprint {
             ring: b.ring.clone(),
-            class: osm_class(b.field("funktion"), ring_area_m2(&b.ring)).unwrap_or("yes").to_string(),
+            class: osm_class(b.field("funktion"), ll_area_m2(&b.ring)).unwrap_or("yes").to_string(),
             source: "ALKIS".into(),
             ..Default::default()
         })
@@ -389,9 +277,9 @@ pub fn footprints(r: &Registers) -> Vec<crate::overture::Footprint> {
 }
 
 pub fn parcels(r: &Registers) -> Vec<crate::parcels::Parcel> {
-    let homes: Vec<LatLon> = r.buildings.iter().filter(|b| matches!(osm_class(b.field("funktion"), ring_area_m2(&b.ring)), Some("house" | "apartments" | "residential"))).map(|b| centroid(&b.ring)).collect();
+    let homes: Vec<LatLon> = r.buildings.iter().filter(|b| matches!(osm_class(b.field("funktion"), ll_area_m2(&b.ring)), Some("house" | "apartments" | "residential"))).map(|b| ll_centroid(&b.ring)).collect();
     r.parcels
         .iter()
-        .map(|p| crate::parcels::Parcel { ring: p.ring.clone(), storeys: None, year_built: None, residential: homes.iter().any(|h| inside(*h, &p.ring)), surveyed: true, source: r.title.into() })
+        .map(|p| crate::parcels::Parcel { ring: p.ring.clone(), storeys: None, year_built: None, residential: homes.iter().any(|h| ll_inside(h.0, h.1, &p.ring)), surveyed: true, source: r.title.into() })
         .collect()
 }

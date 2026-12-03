@@ -1,18 +1,17 @@
 use bevy::prelude::*;
-use sim::map::{vary, BarrierForm, Fence, FenceMaterial, MapData, Opening, OpeningKind, Vec2 as MapVec2, WallKind, FENCE_CAP as CAP, HEDGE_REACH, PIER, COPING};
+use sim::map::{vary, BarrierForm, Fence, FenceMaterial, MapData, Opening, OpeningKind, Vec2 as MapVec2, WallKind, COPING, FENCE_CAP as CAP, HEDGE_REACH, PIER};
 
 use crate::engine::look;
 use crate::flora::leaves::{Card, LeafGeo};
 use crate::flora::plant::hedge;
 use crate::flora::sprig::Sprig;
-use crate::geom::{to_bevy, Geo};
+use crate::geom::{to_bevy, unit, Geo};
 use crate::kit::Kit;
 use crate::paint::{candy, mix, shade, tone};
 use crate::props::STEEL;
 use crate::surface::Surface as S;
 use crate::vernacular;
 use crate::world_mesh::{rgb3, Layers};
-
 
 struct Skin {
     wood: Color,
@@ -29,10 +28,6 @@ pub struct Run<'a> {
     seed: u32,
 }
 
-fn unit(h: u32) -> f32 {
-    (h % 1000) as f32 / 1000.0
-}
-
 pub struct Span {
     pub p: MapVec2,
     pub q: MapVec2,
@@ -42,7 +37,7 @@ pub struct Span {
 
 impl Span {
     fn len(&self) -> f32 {
-        (self.q.x - self.p.x).hypot(self.q.y - self.p.y)
+        self.p.dist(self.q)
     }
 
     fn yaw(&self) -> f32 {
@@ -50,8 +45,13 @@ impl Span {
     }
 
     fn kit<'a>(&self, g: &'a mut Geo) -> Kit<'a> {
-        Kit::new(g, to_bevy(MapVec2::new((self.p.x + self.q.x) * 0.5, (self.p.y + self.q.y) * 0.5), 0.0), self.yaw())
+        Kit::new(g, to_bevy(self.p.lerp(self.q, 0.5), 0.0), self.yaw())
     }
+}
+
+fn chain_sheet(leaf: &mut LeafGeo, k: &Kit, len: f32, y0: f32, y1: f32) {
+    let wire = Card { at: Vec3::ZERO, u: Vec3::ZERO, v: Vec3::ZERO, n: k.q * Vec3::Z, sprig: Sprig::Wire, petal: 0, tint: Vec3::splat(0.42), ao: 1.0, flex: 0.0 };
+    leaf.sheet(&wire, k.p(Vec3::X * -len * 0.5) + Vec3::Y * y0, (k.q * Vec3::X) * len, Vec3::Y * (y1 - y0), 0.6);
 }
 
 impl<'a> Run<'a> {
@@ -79,8 +79,7 @@ impl<'a> Run<'a> {
     }
 
     fn board(&self, k: &mut Kit, x: f32, y0: f32, y1: f32, w: f32, z: f32, pointed: bool) {
-        let h = vary(x * 7.3, y0, self.seed);
-        let c = shade(self.skin.wood, 0.86 + 0.22 * unit(h));
+        let c = shade(self.skin.wood, 0.86 + 0.22 * unit(vary(x * 7.3, y0, self.seed)));
         k.paint(c, if self.f.colour.is_some() || pointed { S::Paint } else { S::Timber }, if pointed { 0.6 } else { 0.1 });
         if pointed {
             let tip = w * 0.6;
@@ -113,27 +112,20 @@ impl<'a> Run<'a> {
                     area::BarrierMaterial::Wood => (S::Timber, self.skin.wood, 0.9),
                     _ => (S::Paint, self.skin.iron, 0.5),
                 };
-                let colour = base.colour.map(rgb3).unwrap_or(colour);
                 let mut k = s.kit(&mut l.solid);
-                k.paint(colour, material, v);
+                k.paint(base.colour.map(rgb3).unwrap_or(colour), material, v);
                 k.g.cuboid(k.at + Vec3::Y * (s.y0 + top) * 0.5, Vec3::new(len, top - s.y0, 0.24), s.yaw());
                 if top == base.height_m {
-                    k.paint(self.skin.coping, S::Concrete, 0.0);
-                    k.boxed(Vec3::Y * (top - 0.025), Vec3::new(len, 0.05, 0.3));
+                    k.paint(self.skin.coping, S::Concrete, 0.0).boxed(Vec3::Y * (top - 0.025), Vec3::new(len, 0.05, 0.3));
                 }
             }
             s.y0 = s.y0.max(base.height_m);
-            if s.y1 <= s.y0 {
-                return;
-            }
+            if s.y1 <= s.y0 { return; }
         }
-        let full = s.y1 >= f.height - CAP - 1e-3;
-        let (y0, y1) = (s.y0, s.y1);
-        let form = f.resolved_form();
-        let metal = f.material == FenceMaterial::Metal;
+        let (full, y0, y1, form, metal) = (s.y1 >= f.height - CAP - 1e-3, s.y0, s.y1, f.resolved_form(), f.material == FenceMaterial::Metal);
         if f.material == FenceMaterial::Hedge {
-            let reach = |p: MapVec2| if f.points.iter().any(|q| (q.x - p.x).hypot(q.y - p.y) < 1e-3) { HEDGE_REACH / len } else { 0.0 };
-            let at = |t: f32| to_bevy(MapVec2::new(s.p.x + (s.q.x - s.p.x) * t, s.p.y + (s.q.y - s.p.y) * t), y0);
+            let reach = |p: MapVec2| if f.points.iter().any(|q| q.dist(p) < 1e-3) { HEDGE_REACH / len } else { 0.0 };
+            let at = |t: f32| to_bevy(s.p.lerp(s.q, t), y0);
             hedge(&mut l.stands, at(-reach(s.p)), at(1.0 + reach(s.q)), (y1 - y0).max(0.3), sim::map::hedge_half(y1.max(y0 + 0.3)), self.seed);
             return;
         }
@@ -152,11 +144,8 @@ impl<'a> Run<'a> {
         }
         match self.form() {
             FenceMaterial::ChainLink => {
-                let wire = Card { at: Vec3::ZERO, u: Vec3::ZERO, v: Vec3::ZERO, n: k.q * Vec3::Z, sprig: Sprig::Wire, petal: 0, tint: Vec3::splat(0.42), ao: 1.0, flex: 0.0 };
-                let (a, along) = (k.p(Vec3::X * -len * 0.5), k.q * Vec3::X);
-                l.leaf.sheet(&wire, a + Vec3::Y * y0, along * len, Vec3::Y * (y1 - y0), 0.6);
-                k.paint(STEEL, S::Galvanised, 0.0);
-                k.rod(Vec3::new(-len * 0.5, y0 + 0.03, 0.0), Vec3::new(len * 0.5, y0 + 0.03, 0.0), 0.005);
+                chain_sheet(&mut l.leaf, &k, len, y0, y1);
+                k.paint(STEEL, S::Galvanised, 0.0).rod(Vec3::new(-len * 0.5, y0 + 0.03, 0.0), Vec3::new(len * 0.5, y0 + 0.03, 0.0), 0.005);
             }
             FenceMaterial::Metal if form == BarrierForm::Panel => {
                 k.paint(self.skin.iron, S::Metal, 0.0);
@@ -169,54 +158,34 @@ impl<'a> Run<'a> {
                 for j in 0..m {
                     let x = ((j as f32 + 0.5) / m as f32 - 0.5) * len;
                     k.g.cuboid(k.at + k.q * Vec3::X * x + Vec3::Y * (y0 + y1) * 0.5, Vec3::new(0.02, y1 - y0, 0.02), s.yaw());
-                    if full {
-                        k.turn(Vec3::new(x, y1, 0.0), Vec3::Y, &[(0.012, 0.0), (0.022, 0.035), (0.0, 0.11)], 4);
-                    }
+                    if full { k.turn(Vec3::new(x, y1, 0.0), Vec3::Y, &[(0.012, 0.0), (0.022, 0.035), (0.0, 0.11)], 4); }
                 }
             }
             _ => {
-                let solid = form == BarrierForm::Panel || f.upper_gap_cm() < 1.5;
-                let pointed = full && form == BarrierForm::Picket && f.height < 1.35;
+                let (solid, pointed) = (form == BarrierForm::Panel || f.upper_gap_cm() < 1.5, full && form == BarrierForm::Picket && f.height < 1.35);
                 k.paint(shade(self.skin.wood, 0.85), S::Timber, 0.9);
                 self.rails(&mut k, &s, 0.045, -0.035);
                 let (w, gap) = if solid { (0.145, 0.0) } else { (0.09, f.upper_gap_cm() / 100.0) };
                 let m = (len / (w + gap)).round().max(1.0) as i32;
                 let w = if solid { len / m as f32 * 0.985 } else { w };
                 for j in 0..m {
-                    let x = ((j as f32 + 0.5) / m as f32 - 0.5) * len;
-                    let z = if solid && j % 2 == 1 { 0.016 } else { 0.0 };
-                    self.board(&mut k, x, y0, y1 + if pointed { CAP * 0.9 } else { 0.0 }, w, z, pointed);
+                    self.board(&mut k, ((j as f32 + 0.5) / m as f32 - 0.5) * len, y0, y1 + if pointed { CAP * 0.9 } else { 0.0 }, w, if solid && j % 2 == 1 { 0.016 } else { 0.0 }, pointed);
                 }
             }
         }
     }
 
     pub fn cap(&self, l: &mut Layers, s: &Span) {
-        let len = s.len();
-        if matches!(self.f.resolved_form(), BarrierForm::Rail | BarrierForm::Slat) {
-            return;
-        }
-        let y = self.f.height - CAP * 0.5;
+        if matches!(self.f.resolved_form(), BarrierForm::Rail | BarrierForm::Slat) { return; }
+        let (len, y) = (s.len(), self.f.height - CAP * 0.5);
         let mut k = s.kit(&mut l.solid);
         match self.form() {
             FenceMaterial::Hedge => {}
-            FenceMaterial::ChainLink => {
-                k.paint(STEEL, S::Galvanised, 0.0);
-                k.rod(Vec3::new(-len * 0.5, y, 0.0), Vec3::new(len * 0.5, y, 0.0), 0.021);
-            }
-            FenceMaterial::Metal => {
-                k.paint(self.skin.iron, S::Paint, 0.45);
-                k.boxed(Vec3::Y * (y - 0.02), Vec3::new(len, 0.025, 0.04));
-            }
-            FenceMaterial::Brick | FenceMaterial::Stone => {
-                k.paint(self.skin.coping, S::Concrete, 0.0);
-                k.extrude(&[(-0.16, y - 0.03), (0.16, y - 0.03), (0.16, y + 0.005), (0.0, y + 0.02), (-0.16, y + 0.005)], -len * 0.5, len * 0.5);
-            }
+            FenceMaterial::ChainLink => { k.paint(STEEL, S::Galvanised, 0.0).rod(Vec3::new(-len * 0.5, y, 0.0), Vec3::new(len * 0.5, y, 0.0), 0.021); }
+            FenceMaterial::Metal => { k.paint(self.skin.iron, S::Paint, 0.45).boxed(Vec3::Y * (y - 0.02), Vec3::new(len, 0.025, 0.04)); }
+            FenceMaterial::Brick | FenceMaterial::Stone => { k.paint(self.skin.coping, S::Concrete, 0.0).extrude(&[(-0.16, y - 0.03), (0.16, y - 0.03), (0.16, y + 0.005), (0.0, y + 0.02), (-0.16, y + 0.005)], -len * 0.5, len * 0.5); }
             _ if self.f.resolved_form() == BarrierForm::Picket && self.f.height < 1.35 => {}
-            _ => {
-                k.paint(shade(self.skin.wood, 0.92), S::Timber, 0.9);
-                k.boxed(Vec3::Y * y, Vec3::new(len, CAP, sim::map::FENCE_TOP_HALF_WIDTH * 2.0));
-            }
+            _ => { k.paint(shade(self.skin.wood, 0.92), S::Timber, 0.9).boxed(Vec3::Y * y, Vec3::new(len, CAP, sim::map::FENCE_TOP_HALF_WIDTH * 2.0)); }
         }
     }
 
@@ -225,45 +194,33 @@ impl<'a> Run<'a> {
         let mut k = Kit::new(&mut l.solid, to_bevy(at, 0.0), yaw);
         match self.form() {
             FenceMaterial::Hedge => {}
-            FenceMaterial::ChainLink => {
-                k.paint(STEEL, S::Galvanised, 0.0);
-                k.turn(Vec3::Y * -0.05, Vec3::Y, &[(0.03, 0.0), (0.03, h + 0.05), (0.034, h + 0.055), (0.026, h + 0.085), (0.0, h + 0.095)], 12);
-            }
+            FenceMaterial::ChainLink => { k.paint(STEEL, S::Galvanised, 0.0).turn(Vec3::Y * -0.05, Vec3::Y, &[(0.03, 0.0), (0.03, h + 0.05), (0.034, h + 0.055), (0.026, h + 0.085), (0.0, h + 0.095)], 12); }
             FenceMaterial::Metal => {
-                k.paint(self.skin.iron, S::Paint, 0.45);
                 let foot = self.f.base.map_or(0.0, |b| b.height_m);
-                k.boxed(Vec3::Y * (h + foot) * 0.5, Vec3::new(0.06, h - foot, 0.06));
-                k.ball(Vec3::Y * (h + 0.035), Vec3::splat(0.042));
+                k.paint(self.skin.iron, S::Paint, 0.45).boxed(Vec3::Y * (h + foot) * 0.5, Vec3::new(0.06, h - foot, 0.06)).ball(Vec3::Y * (h + 0.035), Vec3::splat(0.042));
             }
             FenceMaterial::Brick | FenceMaterial::Stone => {
                 let brick = self.f.material == FenceMaterial::Brick;
                 k.paint(if brick { shade(self.skin.brick, 0.95) } else { self.skin.stone }, if brick { S::Brick } else { S::Stone }, 0.2);
-                let base = k.at;
-                k.g.cuboid(base + Vec3::Y * (h + 0.06) * 0.5, Vec3::new(PIER, h + 0.06, PIER), yaw);
-                k.paint(self.skin.coping, S::Concrete, 0.0);
-                k.boxed(Vec3::Y * (h + 0.085), Vec3::new(COPING, 0.06, COPING));
-                k.turned(Vec3::Y * (h + 0.125), Vec3::new(COPING - 0.14, 0.04, COPING - 0.14), Quat::IDENTITY);
+                k.g.cuboid(k.at + Vec3::Y * (h + 0.06) * 0.5, Vec3::new(PIER, h + 0.06, PIER), yaw);
+                k.paint(self.skin.coping, S::Concrete, 0.0)
+                    .boxes(&[(Vec3::Y * (h + 0.085), Vec3::new(COPING, 0.06, COPING)), (Vec3::Y * (h + 0.125), Vec3::new(COPING - 0.14, 0.04, COPING - 0.14))]);
             }
             _ => {
                 let white = self.f.resolved_form() == BarrierForm::Picket && h < 1.35;
-                k.paint(shade(self.skin.wood, 0.9), if white { S::Paint } else { S::Timber }, if white { 0.6 } else { 0.1 });
-                k.boxed(Vec3::new(0.0, (h - CAP) * 0.5, -0.03), Vec3::new(0.1, h - CAP, 0.1));
-                k.boxed(Vec3::new(0.0, h - CAP * 0.25, -0.03), Vec3::new(0.13, 0.03, 0.13));
-                k.turn(Vec3::new(0.0, h + 0.0, -0.03), Vec3::Y, &[(0.07, 0.0), (0.0, 0.04)], 4);
+                k.paint(shade(self.skin.wood, 0.9), if white { S::Paint } else { S::Timber }, if white { 0.6 } else { 0.1 })
+                    .boxes(&[(Vec3::new(0.0, (h - CAP) * 0.5, -0.03), Vec3::new(0.1, h - CAP, 0.1)), (Vec3::new(0.0, h - CAP * 0.25, -0.03), Vec3::new(0.13, 0.03, 0.13))])
+                    .turn(Vec3::new(0.0, h, -0.03), Vec3::Y, &[(0.07, 0.0), (0.0, 0.04)], 4);
             }
         }
     }
 
     pub fn gate(&self, l: &mut Layers, o: &Opening, p: MapVec2, q: MapVec2, yaw: f32, hi: f32) {
-        let height = self.f.height;
-        let (timber, chain) = (self.f.material == FenceMaterial::Wood, self.form() == FenceMaterial::ChainLink);
+        let (height, timber, chain) = (self.f.height, self.f.material == FenceMaterial::Wood, self.form() == FenceMaterial::ChainLink);
         let mut s = Span { p, q, y0: hi, y1: (height - 0.05).max(hi + 0.3) };
         if o.kind == OpeningKind::Gate && hi >= height - CAP - 0.05 {
-            let (sn, cs) = sim::map::GATE_SWING.sin_cos();
-            let (dx, dy) = (q.x - p.x, q.y - p.y);
-            s.q = MapVec2::new(p.x + dx * cs - dy * sn, p.y + dx * sn + dy * cs);
-            s.y0 = 0.05;
-            s.y1 = height - 0.05;
+            let ((sn, cs), dx, dy) = (sim::map::GATE_SWING.sin_cos(), q.x - p.x, q.y - p.y);
+            s = Span { p, q: MapVec2::new(p.x + dx * cs - dy * sn, p.y + dx * sn + dy * cs), y0: 0.05, y1: height - 0.05 };
         } else if o.kind != OpeningKind::Gate {
             s.q = MapVec2::new(p.x + yaw.cos() * s.len(), p.y + yaw.sin() * s.len());
         }
@@ -273,42 +230,28 @@ impl<'a> Run<'a> {
             let pointed = self.f.resolved_form() == BarrierForm::Picket && height < 1.35;
             let m = (len / 0.12).round().max(2.0) as i32;
             for j in 0..m {
-                let x = ((j as f32 + 0.5) / m as f32 - 0.5) * len;
-                self.board(&mut k, x, y0, y1, if pointed { 0.085 } else { len / m as f32 * 0.97 }, 0.0, pointed);
-            }
-            k.paint(shade(self.skin.wood, 0.85), if pointed { S::Paint } else { S::Timber }, if pointed { 0.6 } else { 0.9 });
-            for y in [y0 + 0.14, y1 - 0.16] {
-                k.boxed(Vec3::new(0.0, y, -0.03), Vec3::new(len, 0.09, 0.035));
+                self.board(&mut k, ((j as f32 + 0.5) / m as f32 - 0.5) * len, y0, y1, if pointed { 0.085 } else { len / m as f32 * 0.97 }, 0.0, pointed);
             }
             let rise = y1 - y0 - 0.38;
-            k.turned(Vec3::new(0.0, (y0 + y1) * 0.5 - 0.01, -0.03), Vec3::new(len.hypot(rise) * 0.94, 0.08, 0.03), Quat::from_rotation_z(rise.atan2(len)));
-            k.paint(candy(26, 27, 28), S::Paint, 0.5);
-            for y in [y0 + 0.14, y1 - 0.16] {
-                k.boxed(Vec3::new(-len * 0.36, y, 0.016), Vec3::new(len * 0.28, 0.04, 0.008));
-            }
-            k.boxed(Vec3::new(len * 0.46, (y0 + y1) * 0.55, 0.02), Vec3::new(0.03, 0.12, 0.02));
-            k.rod(Vec3::new(len * 0.42, (y0 + y1) * 0.55, 0.03), Vec3::new(len * 0.5, (y0 + y1) * 0.55, 0.03), 0.01);
+            k.paint(shade(self.skin.wood, 0.85), if pointed { S::Paint } else { S::Timber }, if pointed { 0.6 } else { 0.9 })
+                .boxes(&[(Vec3::new(0.0, y0 + 0.14, -0.03), Vec3::new(len, 0.09, 0.035)), (Vec3::new(0.0, y1 - 0.16, -0.03), Vec3::new(len, 0.09, 0.035))])
+                .turned(Vec3::new(0.0, (y0 + y1) * 0.5 - 0.01, -0.03), Vec3::new(len.hypot(rise) * 0.94, 0.08, 0.03), Quat::from_rotation_z(rise.atan2(len)))
+                .paint(candy(26, 27, 28), S::Paint, 0.5)
+                .boxes(&[(Vec3::new(-len * 0.36, y0 + 0.14, 0.016), Vec3::new(len * 0.28, 0.04, 0.008)), (Vec3::new(-len * 0.36, y1 - 0.16, 0.016), Vec3::new(len * 0.28, 0.04, 0.008)), (Vec3::new(len * 0.46, (y0 + y1) * 0.55, 0.02), Vec3::new(0.03, 0.12, 0.02))])
+                .rod(Vec3::new(len * 0.42, (y0 + y1) * 0.55, 0.03), Vec3::new(len * 0.5, (y0 + y1) * 0.55, 0.03), 0.01);
             return;
         }
         let (col, surface, v) = if chain { (STEEL, S::Galvanised, 0.0) } else { (self.skin.iron, S::Paint, 0.45) };
-        k.paint(col, surface, v);
-        for y in [y0 + 0.05, (y0 + y1) * 0.5, y1 - 0.04] {
-            k.boxed(Vec3::new(0.0, y, 0.0), Vec3::new(len, 0.04, 0.035));
-        }
-        for x in [-len * 0.5 + 0.02, len * 0.5 - 0.02] {
-            k.boxed(Vec3::new(x, (y0 + y1) * 0.5, 0.0), Vec3::new(0.04, y1 - y0, 0.04));
-        }
+        k.paint(col, surface, v)
+            .boxes(&[(Vec3::new(0.0, y0 + 0.05, 0.0), Vec3::new(len, 0.04, 0.035)), (Vec3::new(0.0, (y0 + y1) * 0.5, 0.0), Vec3::new(len, 0.04, 0.035)), (Vec3::new(0.0, y1 - 0.04, 0.0), Vec3::new(len, 0.04, 0.035))])
+            .pair_x(len * 0.5 - 0.02, (y0 + y1) * 0.5, 0.0, Vec3::new(0.04, y1 - y0, 0.04));
         if chain {
-            let wire = Card { at: Vec3::ZERO, u: Vec3::ZERO, v: Vec3::ZERO, n: k.q * Vec3::Z, sprig: Sprig::Wire, petal: 0, tint: Vec3::splat(0.42), ao: 1.0, flex: 0.0 };
-            let (a, along) = (k.p(Vec3::X * -len * 0.5), k.q * Vec3::X);
-            l.leaf.sheet(&wire, a + Vec3::Y * y0, along * len, Vec3::Y * (y1 - y0), 0.6);
-            return;
+            return chain_sheet(&mut l.leaf, &k, len, y0, y1);
         }
         let bars = (len / 0.12) as i32;
         for j in 0..bars {
             let x = ((j as f32 + 0.5) / bars as f32 - 0.5) * len;
-            k.boxed(Vec3::new(x, (y0 + y1) * 0.5, 0.0), Vec3::new(0.02, y1 - y0, 0.02));
-            k.turn(Vec3::new(x, y1, 0.0), Vec3::Y, &[(0.012, 0.0), (0.022, 0.035), (0.0, 0.1)], 4);
+            k.boxed(Vec3::new(x, (y0 + y1) * 0.5, 0.0), Vec3::new(0.02, y1 - y0, 0.02)).turn(Vec3::new(x, y1, 0.0), Vec3::Y, &[(0.012, 0.0), (0.022, 0.035), (0.0, 0.1)], 4);
         }
     }
 

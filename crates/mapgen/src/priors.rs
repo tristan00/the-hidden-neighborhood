@@ -1,19 +1,114 @@
-use sim::map::{BuildingKind, FenceMaterial, MapData, RoofShape, Vec2, WallKind};
+use serde::Deserialize;
+use sim::map::{centroid, BuildingKind, FenceMaterial, MapData, RoofShape, Vec2, WallKind};
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+#[derive(Deserialize)]
+struct WallMixRule {
+    #[serde(default)]
+    countries: Vec<String>,
+    #[serde(default)]
+    kinds: Vec<String>,
+    lat: Option<[f64; 2]>,
+    lon: Option<[f64; 2]>,
+    attached: Option<bool>,
+    rural: Option<bool>,
+    era: Option<u8>,
+    #[serde(default)]
+    us_era: bool,
+    mix: [f64; 4],
+}
+
+#[derive(Deserialize)]
+struct ClayShareRule {
+    countries: Vec<String>,
+    lat: Option<[f64; 2]>,
+    share: f64,
+}
+
+#[derive(Deserialize)]
+struct BrickRule {
+    #[serde(default)]
+    countries: Vec<String>,
+    #[serde(default)]
+    boxes: Vec<[f64; 4]>,
+    max_era: Option<u8>,
+    max_r: Option<f64>,
+    colours: Vec<[u8; 3]>,
+}
+
+#[derive(Deserialize)]
+struct FrontRule {
+    #[serde(default)]
+    countries: Vec<String>,
+    walled: Option<bool>,
+    terrace: Option<bool>,
+    historic: Option<bool>,
+    options: Vec<(f64, String, f32)>,
+}
+
+#[derive(Deserialize)]
+struct RegionalPriors {
+    evergreen_default: f64,
+    evergreen_shares: HashMap<String, f64>,
+    us_era_mult: [[f64; 4]; 5],
+    wall_mix: Vec<WallMixRule>,
+    clay_tile_plaster_boxes: Vec<[f64; 4]>,
+    clay_tile_shares: Vec<ClayShareRule>,
+    brick_palettes: Vec<BrickRule>,
+    stone_palette: Vec<[u8; 3]>,
+    render_palette: Vec<[u8; 3]>,
+    front_fences: Vec<FrontRule>,
+}
+
+fn data() -> &'static RegionalPriors {
+    static DATA: OnceLock<RegionalPriors> = OnceLock::new();
+    DATA.get_or_init(|| serde_json::from_str(include_str!("../models/regional_priors.json")).expect("valid regional_priors.json"))
+}
+
+fn in_box(lat: f64, lon: f64, b: [f64; 4]) -> bool {
+    (b[0]..b[1]).contains(&lat) && (b[2]..b[3]).contains(&lon)
+}
+
+fn in_range(v: f64, r: Option<[f64; 2]>) -> bool {
+    r.is_none_or(|[lo, hi]| (lo..hi).contains(&v))
+}
+
+fn has_cc(list: &[String], cc: &str) -> bool {
+    list.is_empty() || list.iter().any(|c| c == cc)
+}
+
+fn parse_fence_mat(s: &str) -> FenceMaterial {
+    match s {
+        "stone" => FenceMaterial::Stone,
+        "brick" => FenceMaterial::Brick,
+        "hedge" => FenceMaterial::Hedge,
+        "metal" => FenceMaterial::Metal,
+        "chain_link" => FenceMaterial::ChainLink,
+        _ => FenceMaterial::Wood,
+    }
+}
+
+fn area_kind(kind: BuildingKind) -> area::BuildingKind {
+    match kind {
+        BuildingKind::House => area::BuildingKind::House,
+        BuildingKind::Terrace => area::BuildingKind::Terrace,
+        BuildingKind::Apartments => area::BuildingKind::Apartments,
+        BuildingKind::Shop => area::BuildingKind::Shop,
+        BuildingKind::School => area::BuildingKind::School,
+        BuildingKind::Restaurant => area::BuildingKind::Restaurant,
+        BuildingKind::Shed => area::BuildingKind::Shed,
+        BuildingKind::Garage => area::BuildingKind::Garage,
+        BuildingKind::Greenhouse => area::BuildingKind::Greenhouse,
+        BuildingKind::Other => area::BuildingKind::Other,
+    }
+}
 
 pub fn height(kind: BuildingKind, storeys: Option<f32>) -> f32 {
     if let Some(s) = storeys.filter(|s| *s > 0.0) {
         return (s.floor().max(1.0) * 3.0 + 1.0).clamp(2.5, 300.0);
     }
-    match kind {
-        BuildingKind::House => 7.0,
-        BuildingKind::Terrace => 9.0,
-        BuildingKind::Apartments => 15.0,
-        BuildingKind::Shop | BuildingKind::Restaurant => 5.0,
-        BuildingKind::School => 9.0,
-        BuildingKind::Shed | BuildingKind::Greenhouse => 2.5,
-        BuildingKind::Garage => 3.0,
-        BuildingKind::Other => 6.0,
-    }
+    area_kind(kind).default_height()
 }
 
 fn unit(mut h: u64) -> f64 {
@@ -30,11 +125,8 @@ fn spot(p: Vec2, salt: u64) -> u64 {
 }
 
 pub fn evergreens(m: &mut MapData) {
-    let share = match m.country.as_str() {
-        "US" | "CA" | "DE" | "AT" | "CH" | "CZ" | "PL" | "DK" | "SE" | "NO" | "FI" => 0.2,
-        "GB" | "IE" => 0.12,
-        _ => 0.1,
-    };
+    let d = data();
+    let share = d.evergreen_shares.get(m.country.as_str()).copied().unwrap_or(d.evergreen_default);
     let at: Vec<(Vec2, bool)> = m.trees.iter().map(|t| {
         let p = m.props[t.prop as usize].pos;
         (p, m.roads.iter().any(|w| sim::map::dist_to_way(p, w) < w.width * 0.5 + 4.0))
@@ -54,25 +146,7 @@ pub fn country(lat: f64, lon: f64, known: &str) -> String {
     if !known.is_empty() {
         return known.to_ascii_uppercase();
     }
-    let within = |s: f64, n: f64, w: f64, e: f64| (s..n).contains(&lat) && (w..e).contains(&lon);
-    let guess = if within(24.0, 49.0, -125.0, -66.0) {
-        "US"
-    } else if within(41.0, 72.0, -141.0, -52.0) {
-        "CA"
-    } else if within(49.8, 61.0, -8.2, 2.0) {
-        "GB"
-    } else if within(51.3, 53.6, 3.3, 7.2) {
-        "NL"
-    } else if within(47.3, 55.0, 6.0, 15.0) {
-        "DE"
-    } else if within(42.3, 51.1, -4.9, 7.7) {
-        "FR"
-    } else if within(-45.0, -10.0, 110.0, 155.0) {
-        "AU"
-    } else {
-        ""
-    };
-    guess.into()
+    area::country_at(lat, lon).unwrap_or("").into()
 }
 
 #[derive(Clone, Copy)]
@@ -83,100 +157,36 @@ struct Setting<'a> {
     rural: bool,
 }
 
-fn us_mix(kind: BuildingKind, lat: f64, lon: f64, era: u8) -> [f64; 4] {
-    let west = lon < -104.0;
-    let bay = west && lat >= 36.5 && lon < -121.0;
-    if kind == BuildingKind::Apartments {
-        return if west { [0.1, 0.15, 0.75, 0.0] } else { [0.8, 0.05, 0.15, 0.0] };
+fn kind_name(kind: BuildingKind) -> &'static str {
+    match kind {
+        BuildingKind::Apartments => "apartments",
+        BuildingKind::Terrace => "terrace",
+        BuildingKind::House => "house",
+        _ => "other",
     }
-    if kind == BuildingKind::Terrace {
-        return if west { [0.05, if bay { 0.75 } else { 0.25 }, if bay { 0.2 } else { 0.7 }, 0.0] } else { [0.82, 0.08, 0.05, 0.05] };
-    }
-    let mut mix = if (37.0..49.0).contains(&lat) && (-117.0..-104.0).contains(&lon) {
-        [0.55, 0.3, 0.13, 0.02]
-    } else if west && lat >= 42.0 {
-        [0.05, 0.85, 0.1, 0.0]
-    } else if bay {
-        [0.03, 0.55, 0.42, 0.0]
-    } else if west {
-        [0.05, 0.12, 0.83, 0.0]
-    } else if lat >= 41.0 && lon > -74.0 {
-        [0.1, 0.85, 0.02, 0.03]
-    } else if lat < 37.0 && lon < -97.5 {
-        [0.6, 0.1, 0.3, 0.0]
-    } else if lat < 37.0 {
-        [0.6, 0.3, 0.1, 0.0]
-    } else {
-        [0.3, 0.55, 0.1, 0.05]
-    };
-    let k: [f64; 4] = match era {
-        1 => [0.6, 1.5, 1.0, 1.0],
-        2 => [1.5, 0.8, 1.4, 1.5],
-        3 => [1.3, 1.0, 1.0, 0.6],
-        4 => [0.8, 1.3, 1.2, 0.5],
-        _ => [1.0; 4],
-    };
-    for (m, k) in mix.iter_mut().zip(k) {
-        *m *= k;
-    }
-    mix
 }
 
 fn mix(kind: BuildingKind, s: Setting, era: u8) -> [f64; 4] {
-    let (lat, lon) = (s.lat, s.lon);
-    let within = |lo: f64, hi: f64, w: f64, e: f64| (lo..hi).contains(&lat) && (w..e).contains(&lon);
+    let d = data();
     let attached = matches!(kind, BuildingKind::Terrace | BuildingKind::Apartments);
-    match s.country {
-        "US" => us_mix(kind, lat, lon, era),
-        "CA" => [0.4, 0.55, 0.05, 0.0],
-        "GB" => {
-            if lat >= 55.0 && lon < -1.8 {
-                [0.2, 0.0, 0.4, 0.4]
-            } else if within(49.8, 51.3, -6.5, -3.6) {
-                [0.15, 0.0, 0.5, 0.35]
-            } else if within(51.25, 51.6, -2.8, -2.2) {
-                [0.25, 0.0, 0.35, 0.4]
-            } else if lon < -3.0 && within(51.3, 53.5, -5.5, -3.0) {
-                [0.3, 0.0, 0.35, 0.35]
-            } else if attached {
-                [0.9, 0.0, 0.07, 0.03]
-            } else if s.rural {
-                [0.5, 0.03, 0.2, 0.27]
-            } else {
-                [0.78, 0.02, 0.15, 0.05]
-            }
+    let kn = kind_name(kind);
+    let rule = d.wall_mix.iter().find(|r| {
+        has_cc(&r.countries, s.country)
+            && (r.kinds.is_empty() || r.kinds.iter().any(|k| k == kn))
+            && in_range(s.lat, r.lat)
+            && in_range(s.lon, r.lon)
+            && r.attached.is_none_or(|a| a == attached)
+            && r.rural.is_none_or(|ru| ru == s.rural)
+            && r.era.is_none_or(|e| e == era)
+    });
+    let Some(r) = rule else { return [0.4, 0.3, 0.3, 0.0] };
+    let mut m = r.mix;
+    if r.us_era {
+        for (v, k) in m.iter_mut().zip(d.us_era_mult[(era as usize).min(4)]) {
+            *v *= k;
         }
-        "IE" => [0.15, 0.0, 0.8, 0.05],
-        "NL" => if era == 4 { [0.75, 0.05, 0.2, 0.0] } else { [0.92, 0.0, 0.08, 0.0] },
-        "BE" => [0.8, 0.0, 0.18, 0.02],
-        "DE" => {
-            if lat >= 52.3 {
-                [0.6, 0.0, 0.4, 0.0]
-            } else if lat >= 50.5 && lon < 9.5 {
-                if attached { [0.25, 0.0, 0.75, 0.0] } else { [0.35, 0.02, 0.63, 0.0] }
-            } else {
-                [0.08, 0.04, 0.88, 0.0]
-            }
-        }
-        "FR" => {
-            if lat >= 50.0 && lon > 1.5 {
-                [0.75, 0.0, 0.25, 0.0]
-            } else if within(43.0, 44.4, 0.6, 2.4) {
-                [0.45, 0.0, 0.5, 0.05]
-            } else if kind == BuildingKind::Apartments && era == 1 {
-                [0.0, 0.0, 0.55, 0.45]
-            } else {
-                [0.04, 0.01, 0.8, 0.15]
-            }
-        }
-        "CH" | "AT" | "LI" => if s.rural { [0.02, 0.3, 0.66, 0.02] } else { [0.03, 0.07, 0.88, 0.02] },
-        "DK" => [0.8, 0.05, 0.15, 0.0],
-        "NO" | "SE" | "FI" => [0.15, 0.7, 0.15, 0.0],
-        "AU" => [0.65, 0.25, 0.1, 0.0],
-        "NZ" => [0.2, 0.62, 0.18, 0.0],
-        _ if within(35.0, 72.0, -10.0, 45.0) => [0.05, 0.0, 0.85, 0.1],
-        _ => [0.4, 0.3, 0.3, 0.0],
     }
+    m
 }
 
 fn era(year: u16) -> u8 {
@@ -211,14 +221,6 @@ fn wall(kind: BuildingKind, s: Setting, year: u16, r: f64) -> WallKind {
     WallKind::Brick
 }
 
-fn clay_tile_country(lat: f64, lon: f64) -> bool {
-    let california = (32.5..42.0).contains(&lat) && (-124.5..-114.1).contains(&lon);
-    let southwest = (31.3..37.3).contains(&lat) && (-115.0..-103.0).contains(&lon);
-    let texas = ((25.8..29.9).contains(&lat) && (-100.5..-96.5).contains(&lon)) || ((31.3..32.2).contains(&lat) && (-106.7..-104.0).contains(&lon));
-    let florida = (24.4..31.0).contains(&lat) && (-87.7..-79.8).contains(&lon);
-    california || southwest || texas || florida
-}
-
 fn framed(b: &sim::map::Building, usual: WallKind) -> WallKind {
     use area::Frame;
     match (b.frame, usual) {
@@ -231,39 +233,26 @@ fn framed(b: &sim::map::Building, usual: WallKind) -> WallKind {
 }
 
 fn clay_tile(wall: WallKind, s: Setting, r: f64) -> bool {
-    if clay_tile_country(s.lat, s.lon) {
+    let d = data();
+    if d.clay_tile_plaster_boxes.iter().any(|&b| in_box(s.lat, s.lon, b)) {
         return wall == WallKind::Plaster && r >= 0.33;
     }
-    let share = match s.country {
-        "GB" | "IE" => 0.2,
-        "NL" | "BE" | "DK" | "LU" => 0.45,
-        "DE" | "AT" | "CH" | "CZ" | "PL" => 0.55,
-        "FR" => if s.lat < 46.5 { 0.85 } else { 0.65 },
-        "IT" | "ES" | "PT" | "GR" | "HR" | "SI" => 0.9,
-        "AU" | "NZ" => 0.6,
-        _ => 0.0,
-    };
+    let share = d.clay_tile_shares.iter().find(|c| has_cc(&c.countries, s.country) && in_range(s.lat, c.lat)).map_or(0.0, |c| c.share);
     r < share
 }
 
 fn brick_colour(s: Setting, era: u8, r: f64) -> Option<[u8; 3]> {
-    let (lat, lon) = (s.lat, s.lon);
-    let stock = s.country == "GB" && (((51.2..51.8).contains(&lat) && (-0.7..0.5).contains(&lon)) || ((52.0..52.6).contains(&lat) && (-0.2..1.8).contains(&lon)));
-    let nyc = (40.5..40.92).contains(&lat) && (-74.27..-73.68).contains(&lon);
-    let palette: &[[u8; 3]] = match s.country {
-        "GB" | "IE" if stock && r < 0.7 => &[[176, 150, 112], [168, 140, 104], [184, 158, 120]],
-        "GB" | "IE" => &[[150, 78, 60], [140, 72, 56], [160, 88, 66], [128, 70, 58]],
-        "NL" | "BE" | "DK" => return None,
-        "DE" => &[[150, 72, 56], [120, 60, 50], [170, 92, 66]],
-        "US" if nyc && era <= 1 => &[[104, 74, 60], [96, 68, 56], [116, 84, 66], [150, 70, 52]],
-        "US" | "CA" => &[[156, 82, 64], [146, 76, 60], [170, 96, 74], [124, 70, 58]],
-        _ => &[[160, 90, 70], [150, 82, 64], [176, 104, 80]],
-    };
-    Some(palette[(r * 7919.0) as usize % palette.len()])
+    let rule = data().brick_palettes.iter().find(|p| {
+        has_cc(&p.countries, s.country)
+            && (p.boxes.is_empty() || p.boxes.iter().any(|&b| in_box(s.lat, s.lon, b)))
+            && p.max_era.is_none_or(|e| era <= e)
+            && p.max_r.is_none_or(|mr| r < mr)
+    })?;
+    (!rule.colours.is_empty()).then(|| rule.colours[(r * 7919.0) as usize % rule.colours.len()])
 }
 
-fn stone_colour(r: f64) -> [u8; 3] {
-    [[186, 176, 160], [164, 158, 150], [206, 196, 176], [150, 142, 132]][(r * 7919.0) as usize % 4]
+fn pick_palette(palette: &[[u8; 3]], r: f64) -> [u8; 3] {
+    palette[(r * 7919.0) as usize % palette.len()]
 }
 
 fn find(parent: &mut [usize], mut i: usize) -> usize {
@@ -272,11 +261,6 @@ fn find(parent: &mut [usize], mut i: usize) -> usize {
         i = parent[i];
     }
     i
-}
-
-fn centroid(p: &[Vec2]) -> Vec2 {
-    let n = p.len().max(1) as f32;
-    Vec2::new(p.iter().map(|q| q.x).sum::<f32>() / n, p.iter().map(|q| q.y).sum::<f32>() / n)
 }
 
 fn attached_groups(m: &MapData) -> Vec<usize> {
@@ -301,7 +285,7 @@ fn attached_groups(m: &MapData) -> Vec<usize> {
 
 fn street_key(m: &MapData, p: Vec2) -> u64 {
     let Some((ri, w)) = m.roads.iter().enumerate().filter(|(_, w)| !w.service).min_by(|a, b| sim::map::dist_to_way(p, a.1).total_cmp(&sim::map::dist_to_way(p, b.1))) else { return 0 };
-    let side = w.points.windows(2).min_by(|a, b| sim::map::dist_seg(p, a[0], a[1]).total_cmp(&sim::map::dist_seg(p, b[0], b[1]))).map_or(0, |s| ((s[1].x - s[0].x) * (p.y - s[0].y) - (s[1].y - s[0].y) * (p.x - s[0].x) > 0.0) as u64);
+    let side = w.points.windows(2).min_by(|a, b| sim::map::dist_seg(p, a[0], a[1]).total_cmp(&sim::map::dist_seg(p, b[0], b[1]))).map_or(0, |s| ((s[1] - s[0]).cross(p - s[0]) > 0.0) as u64);
     let name = w.name.as_deref().map_or(ri as u64, |n| n.bytes().fold(0xCBF2_9CE4_8422_2325u64, |a, c| (a ^ c as u64).wrapping_mul(0x100_0000_01B3)));
     name.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ side
 }
@@ -340,14 +324,14 @@ pub fn materials(m: &mut MapData, wall_known: &[bool], roof_known: &[bool]) {
             BuildingKind::House if grouped => BuildingKind::Terrace,
             k => k,
         };
-        let nearby: Vec<WallKind> = observed.iter().filter(|(k, q, _)| *k == m.buildings[lead].kind && (c.x - q.x).hypot(c.y - q.y) < 100.0).map(|o| o.2).collect();
+        let nearby: Vec<WallKind> = observed.iter().filter(|(k, q, _)| *k == m.buildings[lead].kind && c.dist(*q) < 100.0).map(|o| o.2).collect();
         let majority = |v: &[WallKind]| v.iter().copied().find(|w| v.iter().filter(|o| *o == w).count() * 4 >= v.len() * 3);
         let wall = majority(&seen).filter(|_| !seen.is_empty())
             .or_else(|| (nearby.len() >= 3).then(|| majority(&nearby)).flatten())
             .unwrap_or_else(|| framed(&m.buildings[lead], wall(kind, s, year, r)));
         let colour = members.iter().find_map(|&i| m.buildings[i].wall_colour.filter(|_| m.buildings[i].wall == wall || !wall_known[i])).or_else(|| match wall {
             WallKind::Brick if grouped => brick_colour(s, era(year), r_street),
-            WallKind::Stone if grouped => Some(stone_colour(r_street)),
+            WallKind::Stone if grouped => Some(pick_palette(&data().stone_palette, r_street)),
             _ => None,
         });
         let clay = clay_tile(wall, s, if unit(spot(c, 5)) < STREET_COHERENCE { unit(street_key(m, c) ^ 811) } else { unit(spot(c, 811)) });
@@ -372,25 +356,14 @@ pub fn materials(m: &mut MapData, wall_known: &[bool], roof_known: &[bool]) {
 }
 
 pub fn front(cc: &str, walled: bool, terrace: bool, historic: bool, roll: f64) -> Option<(FenceMaterial, f32)> {
-    let pick = |opts: &[(f64, FenceMaterial, f32)]| {
-        let mut acc = 0.0;
-        opts.iter().find(|o| { acc += o.0; roll < acc }).map(|o| (o.1, o.2))
-    };
-    match cc {
-        _ if walled => pick(&[(0.85, FenceMaterial::Stone, 1.6), (0.1, FenceMaterial::Hedge, 1.5)]),
-        "US" | "CA" if historic => pick(&[(if terrace { 0.5 } else { 0.25 }, FenceMaterial::Metal, 1.1)]),
-        "US" | "CA" => pick(&[(0.04, FenceMaterial::Wood, 1.0)]),
-        "GB" | "IE" if terrace => pick(&[(0.8, FenceMaterial::Brick, 0.8), (0.1, FenceMaterial::Hedge, 1.0)]),
-        "GB" | "IE" => pick(&[(0.5, FenceMaterial::Brick, 0.8), (0.24, FenceMaterial::Hedge, 1.0), (0.1, FenceMaterial::Wood, 1.0)]),
-        "NL" | "BE" | "DK" => pick(&[(0.45, FenceMaterial::Hedge, 0.9), (0.15, FenceMaterial::Brick, 0.5)]),
-        "AU" | "NZ" => pick(&[(0.4, FenceMaterial::Brick, 0.9), (0.15, FenceMaterial::Wood, 1.0)]),
-        "DE" | "AT" | "CH" | "LI" | "CZ" | "PL" => pick(&[(0.35, FenceMaterial::Metal, 1.1), (0.25, FenceMaterial::Hedge, 1.1), (0.15, FenceMaterial::Wood, 1.0)]),
-        _ => pick(&[(0.3, FenceMaterial::Metal, 1.2), (0.25, FenceMaterial::Stone, 1.0)]),
-    }
-}
-
-fn render_colour(r: f64) -> [u8; 3] {
-    [[236, 232, 222], [228, 218, 198], [214, 206, 190], [240, 236, 228], [222, 210, 186]][(r * 7919.0) as usize % 5]
+    let rule = data().front_fences.iter().find(|r| {
+        has_cc(&r.countries, cc)
+            && r.walled.is_none_or(|w| w == walled)
+            && r.terrace.is_none_or(|t| t == terrace)
+            && r.historic.is_none_or(|h| h == historic)
+    })?;
+    let mut acc = 0.0;
+    rule.options.iter().find(|o| { acc += o.0; roll < acc }).map(|o| (parse_fence_mat(&o.1), o.2))
 }
 
 pub fn dress_fences(m: &mut MapData) {
@@ -399,13 +372,14 @@ pub fn dress_fences(m: &mut MapData) {
     let base = |material, height_m, colour| Some(sim::map::BarrierBase { height_m, material, colour });
     let rural = rural(m);
     let old = crate::streets::old(m);
+    let render = &data().render_palette;
     for fi in 0..m.fences.len() {
         let f = &m.fences[fi];
         if f.form.is_some() || f.colour.is_some() || f.base.is_some() || f.points.len() < 2 {
             continue;
         }
         let (a, b) = (f.points[(f.points.len() - 1) / 2], f.points[(f.points.len() - 1) / 2 + 1]);
-        let mid = Vec2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+        let mid = a.lerp(b, 0.5);
         let front = m.roads.iter().any(|w| sim::map::dist_to_way(mid, w) < w.outer_half() + 7.0);
         let lot = m.lots.iter().position(|l| sim::map::point_in_polygon(mid, &l.outline) || sim::map::dist_to_boundary(&l.outline, mid) < 0.5).unwrap_or(fi) as u64;
         let r = unit(street_key(m, mid) ^ lot.wrapping_mul(0x2545_F491_4F6C_DD1D));
@@ -430,14 +404,14 @@ pub fn dress_fences(m: &mut MapData) {
             }
             FenceMaterial::Stone if front && f.height >= 1.2 && r2 < 0.65 => {
                 let wall = 0.5 + 0.4 * r as f32;
-                f.base = base(area::BarrierMaterial::Stone, wall, Some(render_colour(r2)));
+                f.base = base(area::BarrierMaterial::Stone, wall, Some(pick_palette(render, r2)));
                 f.material = FenceMaterial::Metal;
                 f.height = f.height.max(wall + 0.6);
                 f.colour = Some(if r < 0.4 { [236, 236, 232] } else if r < 0.75 { [46, 52, 48] } else { [70, 78, 74] });
                 f.top_width_cm = FenceMaterial::Metal.default_top_width_cm();
                 f.see_through_cm = FenceMaterial::Metal.default_see_through_cm();
             }
-            FenceMaterial::Stone if r2 < 0.75 => f.base = base(area::BarrierMaterial::Stone, f.height - 0.04, Some(render_colour(r2))),
+            FenceMaterial::Stone if r2 < 0.75 => f.base = base(area::BarrierMaterial::Stone, f.height - 0.04, Some(pick_palette(render, r2))),
             FenceMaterial::Brick => f.colour = house_brick,
             FenceMaterial::Metal if front => f.base = base(area::BarrierMaterial::Stone, if us { 0.35 } else { 0.25 }, None),
             _ => {}
@@ -449,10 +423,10 @@ pub fn dress_fences(m: &mut MapData) {
 }
 
 pub fn fence_material(region: &str, h: f32, front: bool, walled: bool) -> FenceMaterial {
-    let low = h < 1.45;
     if walled {
         return FenceMaterial::Stone;
     }
+    let low = h < 1.45;
     match region {
         "na_west" if low => FenceMaterial::Wood,
         "na_east" if low => if front { FenceMaterial::Wood } else { FenceMaterial::ChainLink },

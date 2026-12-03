@@ -87,7 +87,7 @@ pub fn lay(m: &mut Scene, terrain: Option<&Terrain>) {
         }
     }
     let wet = |p: Vec2| lines.iter().any(|(l, _)| dist_to_line(p, l) < POOL_WATER_M);
-    let housed = |p: Vec2| m.buildings.iter().any(|b| !b.kind_is_outbuilding() && dist_to_boundary(&b.footprint, p) < POOL_HOUSE_M);
+    let housed = |p: Vec2| m.buildings.iter().any(|b| !b.kind.is_outbuilding() && dist_to_boundary(&b.footprint, p) < POOL_HOUSE_M);
     let stray: Vec<Vec<Vec2>> = m
         .yard_objects
         .iter()

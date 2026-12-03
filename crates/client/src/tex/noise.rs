@@ -1,13 +1,10 @@
+pub use crate::geom::smooth;
+
 pub fn hash(x: i32, y: i32, seed: u32) -> f32 {
     let mut h = (x as u32).wrapping_mul(1597334677) ^ (y as u32).wrapping_mul(3812015801) ^ seed.wrapping_mul(2654435761);
     h = (h ^ (h >> 15)).wrapping_mul(2246822519);
     h = (h ^ (h >> 13)).wrapping_mul(3266489917);
     (h ^ (h >> 16)) as f32 / u32::MAX as f32
-}
-
-pub fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 pub fn lerp(a: f32, b: f32, t: f32) -> f32 {

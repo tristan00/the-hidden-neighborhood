@@ -1,23 +1,23 @@
+use crate::net::HttpClient;
+use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::Path;
 
-use crate::json::Json;
-
-pub(crate) fn sparql(query: &str) -> Result<String, String> {
-    let out = crate::net::get_with(&["-G", "-m", "60", "-H", "Accept: application/sparql-results+json", "--data-urlencode", &format!("query={query}")], "https://query.wikidata.org/sparql")?;
+pub(crate) fn sparql(http: &HttpClient, query: &str) -> Result<String, String> {
+    let url = format!("https://query.wikidata.org/sparql?query={}", crate::net::enc(query));
+    let out = http.get_with_headers(&url, &[("Accept", "application/sparql-results+json")], 60)?;
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
-fn logo_urls(qids: &[String]) -> Result<BTreeMap<String, String>, String> {
+fn logo_urls(http: &HttpClient, qids: &[String]) -> Result<BTreeMap<String, String>, String> {
     let mut found = BTreeMap::new();
     for chunk in qids.chunks(60) {
         let values: Vec<String> = chunk.iter().map(|q| format!("wd:{q}")).collect();
         let q = format!("SELECT ?b ?logo WHERE {{ VALUES ?b {{ {} }} ?b wdt:P154 ?logo . }}", values.join(" "));
-        let text = sparql(&q)?;
-        let j = crate::json::parse(&text).map_err(|e| format!("Wikidata answer: {e}"))?;
-        for r in j.get("results").and_then(|r| r.get("bindings")).and_then(Json::as_arr).into_iter().flatten() {
-            let b = r.get("b").and_then(|v| v.get("value")).and_then(Json::as_str).unwrap_or("");
-            let logo = r.get("logo").and_then(|v| v.get("value")).and_then(Json::as_str).unwrap_or("");
+        let text = sparql(http, &q)?;
+        let j: Value = serde_json::from_str(&text).map_err(|e| format!("Wikidata answer: {e}"))?;
+        for r in j.get("results").and_then(|r| r.get("bindings")).and_then(Value::as_array).into_iter().flatten() {
+            let b = r.get("b").and_then(|v| v.get("value")).and_then(Value::as_str).unwrap_or("");
+            let logo = r.get("logo").and_then(|v| v.get("value")).and_then(Value::as_str).unwrap_or("");
             if let Some(qid) = b.rsplit('/').next() {
                 if !logo.is_empty() {
                     found.entry(qid.to_string()).or_insert_with(|| logo.to_string());
@@ -28,9 +28,9 @@ fn logo_urls(qids: &[String]) -> Result<BTreeMap<String, String>, String> {
     Ok(found)
 }
 
-fn fetch_thumbnail(url: &str, path: &Path) -> bool {
+fn fetch_thumbnail(http: &HttpClient, url: &str) -> Option<Vec<u8>> {
     let url = format!("{}?width=96", url.replacen("http://", "https://", 1));
-    crate::net::get_retry(&url, 30, 3).is_ok_and(|b| std::fs::write(path, b).is_ok())
+    http.get_retry(&url, 30, 3).ok()
 }
 
 fn decode_rgba(bytes: &[u8]) -> Option<Vec<[u8; 4]>> {
@@ -91,38 +91,20 @@ pub fn palette(px: &[[u8; 4]]) -> Option<([u8; 3], Option<[u8; 3]>)> {
     Some((primary, secondary))
 }
 
-pub fn add_brand_colours(a: &mut area::Area, cache_dir: &Path) -> Result<usize, String> {
+pub fn add_brand_colours(http: &HttpClient, a: &mut area::Area) -> Result<usize, String> {
     let mut qids: Vec<String> = a.businesses.iter().filter(|b| (b.brand_colour.is_none() || b.secondary_colour.is_none()) && b.brand_wikidata.starts_with('Q')).map(|b| b.brand_wikidata.clone()).collect();
     qids.sort();
     qids.dedup();
     if qids.is_empty() {
         return Ok(0);
     }
-    let dir = cache_dir.join("brands");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let png_of = |q: &str| dir.join(format!("logo_{q}.png"));
-    let none_of = |q: &str| dir.join(format!("logo_{q}.none"));
-    let missing: Vec<String> = qids.iter().filter(|q| !png_of(q).exists() && !none_of(q).exists()).cloned().collect();
-    if !missing.is_empty() {
-        let urls = logo_urls(&missing)?;
-        for q in &missing {
-            match urls.get(q) {
-                None => {
-                    let _ = std::fs::write(none_of(q), b"");
-                }
-                Some(u) => {
-                    if !fetch_thumbnail(u, &png_of(q)) {
-                        let _ = std::fs::remove_file(png_of(q));
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(150));
-                }
-            }
-        }
-    }
+    let urls = logo_urls(http, &qids)?;
     let mut colours: BTreeMap<String, ([u8; 3], Option<[u8; 3]>)> = BTreeMap::new();
     for q in &qids {
-        if let Some(c) = std::fs::read(png_of(q)).ok().and_then(|b| decode_rgba(&b)).and_then(|px| palette(&px)) {
-            colours.insert(q.clone(), c);
+        if let Some(u) = urls.get(q) {
+            if let Some(c) = fetch_thumbnail(http, u).and_then(|b| decode_rgba(&b)).and_then(|px| palette(&px)) {
+                colours.insert(q.clone(), c);
+            }
         }
     }
     let mut n = 0;

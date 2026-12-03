@@ -293,3 +293,30 @@ fn wetland_and_yard_surfaces_affect_cover_and_noise() {
     assert!(sim::humans::senses::surface_noise(&m, wet) > 1.0);
     assert!(sim::humans::senses::surface_noise(&m, gravel) > sim::humans::senses::surface_noise(&m, concrete));
 }
+
+#[test]
+fn canopy_hottub_fountain_wires_and_holes_have_sim_parity() {
+    let mut m = bare();
+    m.terrain = None;
+    let sq = |x: f32, y: f32, s: f32| vec![Vec2::new(x, y), Vec2::new(x + s, y), Vec2::new(x + s, y + s), Vec2::new(x, y + s)];
+    let mut b = Building::new(BuildingKind::House, sq(5.0, 5.0, 12.0), 6.0);
+    b.holes.push(sq(9.0, 9.0, 4.0));
+    m.buildings.push(b);
+    m.yard_objects.push(map::YardObject { kind: map::YardKind::Canopy, outline: sq(25.0, 5.0, 4.0), height_m: 2.8, source: map::Source::Observed, colour: None, surface: None });
+    m.yard_objects.push(map::YardObject { kind: map::YardKind::HotTub, outline: sq(35.0, 5.0, 2.5), height_m: 0.9, source: map::Source::Observed, colour: None, surface: None });
+    m.props.push(map::Prop { kind: map::PropKind::Fixture(map::FixtureKind::Fountain), pos: Vec2::new(45.0, 6.0) });
+    m.wires.push(map::Wire { points: vec![Vec2::new(50.0, 5.0), Vec2::new(60.0, 5.0)], height_m: 6.0, kind: map::WireKind::Power });
+    m.build_index();
+
+    assert!(!m.is_blocked(Vec2::new(11.0, 11.0)));
+    assert!(m.is_blocked(Vec2::new(6.0, 6.0)));
+    assert!(!m.is_blocked(Vec2::new(27.0, 7.0)));
+    let w = World3D::build(&m);
+    let t = Traits { length_cm: 50.0, mass_kg: 4.0, girth_mult: 1.0, lean: 1.0, vigor: 1.0, squeeze_cm: 8.0, take_off_ms: 4.0, run_up_ms: 1.0, walk_ms: 1.0, run_ms: 3.0, abilities: vec![] };
+    assert!(w.wet(&t, Vec2::new(36.25, 6.25)) > 0.0);
+    assert!(w.wet(&t, Vec2::new(45.0, 6.0)) > 0.0);
+    let solids = m.solids();
+    assert!(solids.iter().any(|s| matches!(s.owner, map::Owner::Wire(0))));
+    let canopy_roof = solids.iter().find(|s| matches!(s.owner, map::Owner::Yard(0)) && s.lo > 2.0);
+    assert!(canopy_roof.is_some());
+}

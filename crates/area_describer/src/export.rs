@@ -1,6 +1,6 @@
 
 use crate::authority::{rank, Attr, SourceKind};
-use crate::scene::{self, point_in_polygon, AreaKind, BuildingKind, FenceMaterial, PropKind, RoofShape, Scene, Vec2, WalkSides, WallKind, YardKind};
+use crate::scene::{self, point_in_polygon, AreaKind, FenceMaterial, PropKind, RoofShape, Scene, Vec2, WalkSides, YardKind};
 use crate::{found::Found, reconcile, Observed};
 use area::geom::{centroid, dist_to_boundary, line_length, signed_area};
 
@@ -27,6 +27,7 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
         .collect();
     let mut out = area::Area {
         schema: area::SCHEMA.to_string(),
+        describer_version: area::DESCRIBER_VERSION,
         place: area::Place { lat, lon, size_m: size as f32, region: m.region.clone(), country: country(lat, lon), attribution: m.attribution.clone() },
         known: area::Known {
             lot_lines: m.lots.iter().any(|l| l.surveyed),
@@ -66,7 +67,7 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
     }
     let street_surface = |k: area::GroundKind| matches!(k, area::GroundKind::Carriageway | area::GroundKind::Footway | area::GroundKind::Cycleway | area::GroundKind::ParkingBay | area::GroundKind::SpeedHump | area::GroundKind::Platform);
     let public: Vec<&area::Ground> = layers.iter().filter(|l| l.street_surfaces).flat_map(|l| &l.ground).filter(|g| street_surface(g.kind)).collect();
-    let on_street = |b: &scene::Building| b.kind_is_outbuilding() && b.source != scene::Source::Osm && {
+    let on_street = |b: &scene::Building| b.kind.is_outbuilding() && b.source != scene::Source::Osm && {
         let c = centroid(&b.footprint);
         public.iter().any(|g| point_in_polygon(c, &g.outline) && !g.holes.iter().any(|h| point_in_polygon(c, h)))
     };
@@ -77,7 +78,7 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
         if on_street(b) {
             continue;
         }
-        let year = lot_of(centroid(&b.footprint)).map(|l| m.lots[l].year_built).filter(|&y| y > 0 && !b.kind_is_outbuilding());
+        let year = lot_of(centroid(&b.footprint)).map(|l| m.lots[l].year_built).filter(|&y| y > 0 && !b.kind.is_outbuilding());
         buildings.push(building(i, b, year));
         let src = match b.source {
             scene::Source::Parcels => SourceKind::Register,
@@ -281,33 +282,14 @@ fn building(i: usize, b: &scene::Building, year: Option<u16>) -> area::Building 
     let (roof, eaves_m, ridge_m) = roof(b);
     area::Building {
         id: format!("b{i}"),
-        kind: match b.kind {
-            BuildingKind::House => area::BuildingKind::House,
-            BuildingKind::Terrace => area::BuildingKind::Terrace,
-            BuildingKind::Apartments => area::BuildingKind::Apartments,
-            BuildingKind::Shop => area::BuildingKind::Shop,
-            BuildingKind::School => area::BuildingKind::School,
-            BuildingKind::Restaurant => area::BuildingKind::Restaurant,
-            BuildingKind::Shed => area::BuildingKind::Shed,
-            BuildingKind::Garage => area::BuildingKind::Garage,
-            BuildingKind::Greenhouse => area::BuildingKind::Greenhouse,
-            BuildingKind::Other => area::BuildingKind::Other,
-        },
+        kind: b.kind,
         footprint: b.footprint.clone(),
         holes: b.holes.clone(),
         eaves_m,
         ridge_m,
         storeys: b.observed_storeys.or((b.storeys > 0).then_some(b.storeys as f32)),
         roof,
-        wall: b.wall.map(|w| match w {
-            WallKind::Brick => area::Wall::Brick,
-            WallKind::Stone => area::Wall::Stone,
-            WallKind::Concrete => area::Wall::Concrete,
-            WallKind::Glass => area::Wall::Glass,
-            WallKind::Metal => area::Wall::Metal,
-            WallKind::Wood => area::Wall::Wood,
-            WallKind::Plaster => area::Wall::Plaster,
-        }),
+        wall: b.wall,
         year_built: b.year_built.or(year),
         wall_colour: b.wall_colour,
         roof_faces: b.roof_faces.clone(),
@@ -418,41 +400,14 @@ fn streets(m: &Scene) -> Vec<area::Street> {
     out
 }
 
-impl scene::Building {
-    pub(crate) fn kind_is_outbuilding(&self) -> bool {
-        matches!(self.kind, BuildingKind::Shed | BuildingKind::Garage | BuildingKind::Greenhouse)
-    }
-}
-
 pub(crate) fn country(lat: f64, lon: f64) -> Option<String> {
-    let c = if crate::swiss::covers(lat, lon) {
-        "CH"
-    } else if crate::borders::in_netherlands(lat, lon) {
-        "NL"
-    } else if crate::de::state_at(lat, lon).is_some() {
-        "DE"
-    } else if crate::fr_buildings::covers(lat, lon) {
-        "FR"
-    } else if crate::gather::in_us(lat, lon) {
-        "US"
-    } else if (49.5..51.5).contains(&lat) && (2.5..6.1).contains(&lon) {
-        "BE"
-    } else if (47.6..54.8).contains(&lat) && (6.1..15.1).contains(&lon) && !(lat < 50.4 && lon > 12.6) && !(lat > 52.5 && lon > 14.2) && !(lat < 47.8 && lon > 12.9) {
-        "DE"
-    } else if (51.4..55.4).contains(&lat) && (-10.6..-6.0).contains(&lon) && !(lat > 54.0 && lon > -8.2) {
-        "IE"
-    } else if (49.9..60.9).contains(&lat) && (-8.2..1.8).contains(&lon) {
-        "GB"
-    } else if (41.6..83.0).contains(&lat) && (-141.0..-52.0).contains(&lon) {
-        "CA"
-    } else if (-44.0..-10.0).contains(&lat) && (112.0..154.0).contains(&lon) {
-        "AU"
-    } else if (-47.5..-34.0).contains(&lat) && (166.0..179.0).contains(&lon) {
-        "NZ"
-    } else {
-        return None;
-    };
-    Some(c.to_string())
+    if crate::swiss::covers(lat, lon) {
+        return Some("CH".into());
+    }
+    if crate::borders::in_netherlands(lat, lon) {
+        return Some("NL".into());
+    }
+    area::country_at(lat, lon).map(str::to_string)
 }
 
 #[cfg(test)]
@@ -466,7 +421,7 @@ mod tests {
     #[test]
     fn yard_objects_survive_on_lawn_and_bare_but_not_on_carriageway_or_driveway() {
         let mut scene = Scene { width: 100.0, height: 100.0, ..Default::default() };
-        scene.buildings.push(scene::Building { source: scene::Source::Aerial, ..scene::Building::new(BuildingKind::Shed, rect(12.0, 12.0, 16.0, 16.0), 2.4) });
+        scene.buildings.push(scene::Building { source: scene::Source::Aerial, ..scene::Building::new(scene::BuildingKind::Shed, rect(12.0, 12.0, 16.0, 16.0), 2.4) });
         for (kind, poly) in [
             (YardKind::RaisedBed, rect(20.0, 20.0, 23.0, 22.0)),
             (YardKind::Trampoline, rect(30.0, 20.0, 33.0, 23.0)),

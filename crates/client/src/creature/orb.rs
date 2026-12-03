@@ -1,10 +1,11 @@
 use bevy::prelude::*;
+use serde::Deserialize;
 
 use super::eye::{Pupil, Sockets};
 use super::pelt::*;
 use super::sdf::*;
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize)]
 pub struct Orb {
     pub at: [f32; 3],
     pub yaw: f32,

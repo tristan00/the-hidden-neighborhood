@@ -1,6 +1,7 @@
 use std::f32::consts::{PI, TAU};
 
 use bevy::prelude::*;
+use serde::Deserialize;
 
 use super::sdf::*;
 use super::Joint;
@@ -20,37 +21,33 @@ pub fn leg_bone(leg: usize, part: u16) -> u16 {
     LEG + leg as u16 * LEG_BONES + part
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Deserialize)]
 pub struct Toe {
     pub at: [f32; 2],
     pub yaw: f32,
     pub len: f32,
     pub r: f32,
+    #[serde(default)]
     pub claw: f32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize)]
 pub struct Paw {
     pub r: f32,
     pub width: f32,
     pub toes: Vec<Toe>,
+    #[serde(default)]
     pub heel: f32,
+    #[serde(default)]
     pub web: f32,
+    #[serde(default)]
     pub claw_col: u32,
     pub pad: u32,
+    #[serde(default)]
     pub skin: Option<u32>,
 }
 
-pub fn digits(n: usize, spread: f32, splay: f32, len: f32, r: f32, claw: f32) -> Vec<Toe> {
-    (0..n)
-        .map(|i| {
-            let u = i as f32 / (n - 1) as f32 * 2.0 - 1.0;
-            Toe { at: [u * spread, -u * u * r * 1.2], yaw: u * splay, len: len * (1.0 - 0.28 * u * u), r, claw }
-        })
-        .collect()
-}
-
-#[derive(Clone)]
+#[derive(Clone, Deserialize)]
 pub struct Limb {
     pub hip: [f32; 3],
     pub stand: [f32; 2],

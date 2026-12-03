@@ -218,7 +218,7 @@ impl Parts<'_> {
                 }
             }
             F::Gate => {
-                let w = if l == Land::Gb { 3.0 } else { 2.4 };
+                let w = detail.and_then(|d| d.size).map(|s| s.x).filter(|&w| w > 0.6).unwrap_or(if l == Land::Gb { 3.0 } else { 2.4 });
                 for x in [-1.0f32, 1.0] {
                     self.block((x * (w * 0.5 + 0.1), 0.68, 0.0), (0.16, 1.36, 0.16));
                     self.block((x * (w * 0.5 - 0.06), 0.63, 0.0), (0.08, 1.1, 0.07));
@@ -228,14 +228,17 @@ impl Parts<'_> {
                 }
             }
             F::LiftGate => {
+                let w = detail.and_then(|d| d.size).map(|s| s.x).filter(|&w| w > 1.2).unwrap_or(4.0);
                 self.block((0.0, 0.58, 0.0), (0.4, 1.16, 0.32));
-                self.block((1.9, 0.92, 0.2), (4.0, 0.11, 0.06));
-                self.block((4.0, 0.45, 0.2), (0.08, 0.9, 0.08));
+                self.block((w * 0.5 - 0.1, 0.92, 0.2), (w, 0.11, 0.06));
+                self.block((w, 0.45, 0.2), (0.08, 0.9, 0.08));
             }
             F::CycleBarrier => {
-                for (x, z) in [(-0.6f32, -0.75f32), (0.6, 0.75)] {
-                    self.hoop((x, z), 1.2, 1.05, 0.026);
-                    self.rod((x - 0.6, 0.55, z), (x + 0.6, 0.55, z), 0.022);
+                let w = detail.and_then(|d| d.size).map(|s| s.x).filter(|&w| w > 1.0).unwrap_or(2.4);
+                let hw = (w * 0.5).min(1.6);
+                for (x, z) in [(-hw * 0.5, -0.75f32), (hw * 0.5, 0.75)] {
+                    self.hoop((x, z), hw, 1.05, 0.026);
+                    self.rod((x - hw * 0.5, 0.55, z), (x + hw * 0.5, 0.55, z), 0.022);
                 }
             }
             F::BusStop | F::TramStop => {

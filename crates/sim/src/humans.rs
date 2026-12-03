@@ -30,7 +30,7 @@ pub enum Knack {
 }
 
 pub(crate) fn dist(a: Vec2, b: Vec2) -> f32 {
-    (a.x - b.x).hypot(a.y - b.y)
+    a.dist(b)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,8 +40,9 @@ pub enum Presence {
     Away,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Alert {
+    #[default]
     Unaware,
     Curious,
     Searching,
@@ -97,12 +98,6 @@ pub struct Mind {
     pub awareness: BTreeMap<EntityId, f32>,
     pub(crate) unseen_s: BTreeMap<EntityId, f32>,
     pub(crate) done_with: BTreeMap<EntityId, u64>,
-}
-
-impl Default for Alert {
-    fn default() -> Alert {
-        Alert::Unaware
-    }
 }
 
 impl Mind {
@@ -332,27 +327,6 @@ pub struct HumansState {
     pub(crate) plan_tick: u64,
 }
 
-impl Default for TownPlan {
-    fn default() -> TownPlan {
-        TownPlan {
-            calendar: Calendar { year: 2026, day_of_year: 1, weekday: 1, start_s: 0, season: Season::Spring },
-            latitude: 0.0,
-            longitude: 0.0,
-            daylight: Vec::new(),
-            properties: Vec::new(),
-            things: Vec::new(),
-            households: Vec::new(),
-            residents: Vec::new(),
-            pets: Vec::new(),
-            cars: Vec::new(),
-            garage_doors: Vec::new(),
-            lamps: Vec::new(),
-            grid: WalkGrid::default(),
-            notes: Vec::new(),
-        }
-    }
-}
-
 const SEATED_SHARE: f32 = 0.75;
 const CAR_ROOM_M: f32 = 0.15;
 
@@ -452,8 +426,22 @@ impl HumansState {
             });
         }
         let world = shared.movers.world.clone();
-        for (i, r) in plan.residents.iter().enumerate() {
+        let mut spawn = |who: Individual, traits: Traits, pos: Vec2, facing: Vec2, posture: Posture, inside: Option<u32>, act: usize| {
             let id = shared.ids.alloc();
+            shared.bodies.insert(id, Body { z: run::standing_height(map, pos, inside), ..Body::at(pos, run::norm(facing)) });
+            let body = |at| Driver::with_traits(world.clone(), who.clone(), traits.clone(), at);
+            if let Ok(mut d) = body(pos).or_else(|_| body(map.spawn)) {
+                d.quiet = true;
+                shared.movers.drivers.insert(id, d);
+            }
+            let life = Life::new(pos, facing, posture, inside, act);
+            let presence = run::presence_of(&life);
+            if presence != Presence::Outside || matches!(posture, Posture::Sitting { .. }) {
+                shared.movers.park(id);
+            }
+            (id, presence, life)
+        };
+        for (i, r) in plan.residents.iter().enumerate() {
             let posture = match r.start_posture {
                 StartPosture::Standing => Posture::Standing,
                 StartPosture::Sitting { seat } => Posture::Sitting { seat },
@@ -461,35 +449,12 @@ impl HumansState {
                 StartPosture::Away => Posture::Away,
             };
             let who = Individual { name: r.name.clone(), species: "human".into(), age: if r.age < 13 { AgeStage::Juvenile } else { AgeStage::Adult }, bcs: 5, seed: i as u64, size: Some(1.0) };
-            let traits = person_traits(r);
-            shared.bodies.insert(id, Body { z: run::standing_height(map, r.start_pos, r.start_inside), ..Body::at(r.start_pos, run::norm(r.start_facing)) });
-            let body = |at| Driver::with_traits(world.clone(), who.clone(), traits.clone(), at);
-            if let Ok(mut d) = body(r.start_pos).or_else(|_| body(map.spawn)) {
-                d.quiet = true;
-                shared.movers.drivers.insert(id, d);
-            }
-            let life = Life::new(r.start_pos, r.start_facing, posture, r.start_inside, r.start_act);
-            let presence = run::presence_of(&life);
-            if presence != Presence::Outside || matches!(posture, Posture::Sitting { .. }) {
-                shared.movers.park(id);
-            }
+            let (id, presence, life) = spawn(who, person_traits(r), r.start_pos, r.start_facing, posture, r.start_inside, r.start_act);
             st.humans.push(Human { id, resident: i as u32, household: r.household as usize, presence, mind: Mind::default(), life });
         }
         for (i, p) in plan.pets.iter().enumerate() {
-            let id = shared.ids.alloc();
             let who = Individual { name: p.name.clone(), species: p.kind.name().into(), age: AgeStage::Adult, bcs: 5, seed: 1000 + i as u64, size: Some(1.0) };
-            let traits = pet_traits(p);
-            shared.bodies.insert(id, Body { z: run::standing_height(map, p.start_pos, p.start_inside), ..Body::at(p.start_pos, run::norm(p.start_facing)) });
-            let body = |at| Driver::with_traits(world.clone(), who.clone(), traits.clone(), at);
-            if let Ok(mut d) = body(p.start_pos).or_else(|_| body(map.spawn)) {
-                d.quiet = true;
-                shared.movers.drivers.insert(id, d);
-            }
-            let life = Life::new(p.start_pos, p.start_facing, Posture::Standing, p.start_inside, p.start_act);
-            let presence = run::presence_of(&life);
-            if presence != Presence::Outside {
-                shared.movers.park(id);
-            }
+            let (id, presence, life) = spawn(who, pet_traits(p), p.start_pos, p.start_facing, Posture::Standing, p.start_inside, p.start_act);
             st.pets.push(Pet { id, pet: i as u32, household: p.household as usize, kind: p.kind, presence, mind: Mind::default(), life });
         }
         let plan = &st.plan;
@@ -585,14 +550,6 @@ impl HumansState {
         run::settle(self, shared, elapsed_s);
     }
 
-    pub fn chased_by(&self, who: EntityId) -> Option<EntityId> {
-        self.humans
-            .iter()
-            .find(|h| matches!(h.life.reaction, Reaction::Chase { target, .. } if target == who))
-            .map(|h| h.id)
-            .or_else(|| self.pets.iter().find(|p| matches!(p.life.reaction, Reaction::Chase { target, .. } if target == who)).map(|p| p.id))
-    }
-
     pub fn chasers_of(&self, who: EntityId) -> Vec<EntityId> {
         self.humans
             .iter()
@@ -627,29 +584,19 @@ impl HumansState {
     pub fn eye(&self, shared: &Shared, h: usize) -> (Vec2, f32, Vec2) {
         let p = &self.humans[h];
         let height = self.plan.residents[p.resident as usize].height_m;
-        let z = match p.life.posture {
-            Posture::Sitting { .. } => height * 0.68,
-            _ => height * 0.93,
-        };
-        let (s, c) = p.life.head_deg.to_radians().sin_cos();
-        let f = p.life.facing;
-        let pos = shared.bodies.get(&p.id).map_or(Vec2::new(0.0, 0.0), |b| b.pos);
-        (pos, z, Vec2::new(f.x * c - f.y * s, f.x * s + f.y * c))
+        let z = height * if matches!(p.life.posture, Posture::Sitting { .. }) { 0.68 } else { 0.93 };
+        let pos = shared.bodies.get(&p.id).map_or(Vec2::ZERO, |b| b.pos);
+        (pos, z, p.life.facing.rot(p.life.head_deg.to_radians()))
     }
 }
 
 fn hash_reflexes(h: &mut Hasher, r: &Reflexes) {
-    for v in [r.alert_gain, r.look_s, r.rise_s, r.investigate_m, r.investigate_s, r.reach_z_m, r.chase_lost_s, r.chase_max_s, r.chase_max_m, r.shoo_s, r.shooed_calm_s, r.caught_calm_s, r.vigilant_s, r.vigilant_gain] {
-        h.write_f32(v);
-    }
+    h.write_hash(&[r.alert_gain, r.look_s, r.rise_s, r.investigate_m, r.investigate_s, r.reach_z_m, r.chase_lost_s, r.chase_max_s, r.chase_max_m, r.shoo_s, r.shooed_calm_s, r.caught_calm_s, r.vigilant_s, r.vigilant_gain]);
     h.write_u8(r.investigates as u8 | (r.investigates_from_indoors as u8) << 1);
     match r.chases {
         Chases::Never => h.write_u8(0),
         Chases::Always => h.write_u8(1),
-        Chases::UpTo { length_m } => {
-            h.write_u8(2);
-            h.write_f32(length_m);
-        }
+        Chases::UpTo { length_m } => { h.write_u8(2); h.write_f32(length_m); }
     }
 }
 
@@ -657,46 +604,30 @@ pub fn plan_hash(plan: &TownPlan) -> u64 {
     let mut h = Hasher::new();
     h.write_u32(plan.calendar.start_s);
     h.write_u32(plan.calendar.day_of_year as u32);
-    h.write_u64(plan.residents.len() as u64);
-    for r in &plan.residents {
+    h.write_slice(&plan.residents, |h, r| {
         h.write_u32(r.property);
-        h.write_f32(r.start_pos.x);
-        h.write_f32(r.start_pos.y);
-        h.write_u64(r.plan.len() as u64);
-        for a in &r.plan {
-            h.write_u32(a.at_s);
-            h.write_u8(a.asleep as u8);
-        }
-        hash_reflexes(&mut h, &r.reflexes);
-    }
-    h.write_u64(plan.households.len() as u64);
-    for hh in &plan.households {
+        h.write_vec2(r.start_pos);
+        h.write_slice(&r.plan, |h, a| { h.write_u32(a.at_s); h.write_bool(a.asleep); });
+        hash_reflexes(h, &r.reflexes);
+    });
+    h.write_slice(&plan.households, |h, hh| {
         h.write_u32(hh.resolve);
         for d in &hh.defences {
             h.write_u32(d.after);
             h.write_bytes(d.defence.label().as_bytes());
         }
-    }
-    h.write_u64(plan.pets.len() as u64);
-    for p in &plan.pets {
+    });
+    h.write_slice(&plan.pets, |h, p| {
         h.write_f32(p.start_pos.x);
-        h.write_u64(p.plan.len() as u64);
-        hash_reflexes(&mut h, &p.reflexes);
-    }
-    h.write_u64(plan.things.len() as u64);
-    for t in &plan.things {
-        h.write_f32(t.pos.x);
-        h.write_f32(t.pos.y);
-        h.write_u8(t.seeds);
-    }
-    h.write_u64(plan.grid.blocked.len() as u64);
-    for b in &plan.grid.blocked {
-        h.write_u64(*b);
-    }
-    for (i, transition) in plan.grid.transitions.iter().enumerate() {
-        h.write_u8(*transition);
-        h.write_u64(plan.grid.domains[i] as u64);
-        h.write_u8(plan.grid.public[i] as u8);
+        h.write_usize(p.plan.len());
+        hash_reflexes(h, &p.reflexes);
+    });
+    h.write_slice(&plan.things, |h, t| { h.write_vec2(t.pos); h.write_u8(t.seeds); });
+    h.write_hash(&plan.grid.blocked);
+    for (i, &transition) in plan.grid.transitions.iter().enumerate() {
+        h.write_u8(transition);
+        h.write_usize(plan.grid.domains[i]);
+        h.write_bool(plan.grid.public[i]);
     }
     h.finish()
 }
@@ -704,72 +635,38 @@ pub fn plan_hash(plan: &TownPlan) -> u64 {
 impl StateHash for HumansState {
     fn hash_into(&self, h: &mut Hasher) {
         h.write_u64(self.plan_tick);
-        h.write_u64(self.knacks.len() as u64);
-        for (id, ks) in &self.knacks {
-            id.hash_into(h);
+        h.write_map(&self.knacks, |h, id, ks| {
+            h.write_hash(id);
             h.write_u64(ks.iter().fold(0u64, |a, k| a | 1 << *k as u64));
-        }
-        let life = |h: &mut Hasher, l: &Life, m: &Mind| {
-            h.write_u64(l.act as u64);
+        });
+        let life = |h: &mut Hasher, id: EntityId, l: &Life, m: &Mind| {
+            h.write_hash(&id);
+            h.write_usize(l.act);
             h.write_u32(l.lap);
-            h.write_u64(l.seg as u64);
-            h.write_f32(l.facing.x);
-            h.write_f32(l.facing.y);
+            h.write_usize(l.seg);
+            h.write_vec2(l.facing);
             h.write_f32(l.head_deg);
-            h.write_u64(l.route.len() as u64);
-            for p in l.route_goal.iter().chain(&l.route) { h.write_f32(p.x); h.write_f32(p.y); }
-            h.write_u8(match l.reaction {
-                Reaction::Routine => 0,
-                Reaction::Look { .. } => 1,
-                Reaction::Investigate { .. } => 2,
-                Reaction::Chase { .. } => 3,
-                Reaction::Shoo { .. } => 4,
-                Reaction::Return { .. } => 5,
-            });
-            h.write_u8(match l.posture {
-                Posture::Standing => 0,
-                Posture::Sitting { .. } => 1,
-                Posture::InCar { .. } => 2,
-                Posture::Away => 3,
-            });
-            h.write_u64(m.awareness.len() as u64);
-            for (k, v) in &m.awareness {
-                k.hash_into(h);
-                h.write_f32(*v);
-            }
+            h.write_usize(l.route.len());
+            for &p in l.route_goal.iter().chain(&l.route) { h.write_vec2(p); }
+            h.write_u8(match l.reaction { Reaction::Routine => 0, Reaction::Look { .. } => 1, Reaction::Investigate { .. } => 2, Reaction::Chase { .. } => 3, Reaction::Shoo { .. } => 4, Reaction::Return { .. } => 5 });
+            h.write_u8(match l.posture { Posture::Standing => 0, Posture::Sitting { .. } => 1, Posture::InCar { .. } => 2, Posture::Away => 3 });
+            h.write_btreemap(&m.awareness);
         };
-        h.write_u64(self.humans.len() as u64);
-        for p in &self.humans {
-            p.id.hash_into(h);
-            life(h, &p.life, &p.mind);
-        }
-        h.write_u64(self.pets.len() as u64);
-        for p in &self.pets {
-            p.id.hash_into(h);
-            life(h, &p.life, &p.mind);
-        }
-        for c in &self.cars {
-            h.write_f32(c.pos.x);
-            h.write_f32(c.pos.y);
-            h.write_u8(c.away as u8);
-        }
-        for d in &self.doors {
-            h.write_f32(d.0);
-        }
+        h.write_slice(&self.humans, |h, p| life(h, p.id, &p.life, &p.mind));
+        h.write_slice(&self.pets, |h, p| life(h, p.id, &p.life, &p.mind));
+        for c in &self.cars { h.write_vec2(c.pos); h.write_bool(c.away); }
+        for d in &self.doors { h.write_f32(d.0); }
         for t in &self.things {
             h.write_u8(t.seeds);
             h.write_f32(t.plant);
-            h.write_u8(t.knocked as u8);
+            h.write_bool(t.knocked);
             h.write_u8(t.open as u8 | (t.mess as u8) << 1 | (t.found as u8) << 2);
             h.write_f32(t.food);
         }
-        h.write_u64(self.lit.len() as u64);
-        for hh in &self.households {
-            h.write_u8(hh.bin_out as u8);
-            h.write_u8(hh.lights_on as u8);
-        }
+        h.write_usize(self.lit.len());
+        for hh in &self.households { h.write_bool(hh.bin_out); h.write_bool(hh.lights_on); }
         h.write_f32(self.vigilance);
-        h.write_u64(self.events.len() as u64);
+        h.write_usize(self.events.len());
         defence::hash_into(self, h);
     }
 }

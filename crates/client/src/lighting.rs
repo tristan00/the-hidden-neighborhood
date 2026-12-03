@@ -5,7 +5,8 @@ use bevy::prelude::*;
 
 use crate::camera::FollowCamera;
 use crate::engine::{MatRole, StyleRole};
-use crate::geom::Geo;
+use crate::geom::{smooth, Geo};
+use crate::paint::mix;
 use crate::scene::{Lamps, SceneMats};
 use crate::Settings;
 
@@ -31,21 +32,6 @@ pub struct Sky {
     pub window_glow: f32,
     pub lamp_glow: f32,
     pub lamp_intensity: f32,
-}
-
-fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    let (a, b) = (a.to_linear(), b.to_linear());
-    Color::LinearRgba(LinearRgba::new(
-        a.red + (b.red - a.red) * t,
-        a.green + (b.green - a.green) * t,
-        a.blue + (b.blue - a.blue) * t,
-        1.0,
-    ))
 }
 
 static DAY_OF_YEAR: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(136);
@@ -126,8 +112,8 @@ impl Plugin for LightingPlugin {
             .insert_resource(GlobalAmbientLight::default())
             .insert_resource(PinnedHour(hour))
             .add_plugins(MaterialPlugin::<SkyMaterial>::default())
-            .add_systems(Startup, (spawn_lights, spawn_sky))
-            .add_systems(Update, (advance_time, apply_sky, move_lamp_pool, update_sky, crate::skylight::light_sky).chain());
+            .add_systems(OnEnter(crate::screen::AppPhase::World), (spawn_lights, spawn_sky))
+            .add_systems(Update, (advance_time, apply_sky, move_lamp_pool, update_sky, crate::skylight::light_sky).chain().run_if(in_state(crate::screen::AppPhase::World)));
     }
 }
 
@@ -195,7 +181,7 @@ impl Material for SkyMaterial {
 }
 
 #[derive(Resource)]
-struct SkyMats {
+pub(crate) struct SkyMats {
     dome: Handle<SkyMaterial>,
     moon: Handle<StandardMaterial>,
     stars: Handle<StandardMaterial>,

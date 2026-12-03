@@ -5,14 +5,10 @@ use bevy::prelude::*;
 
 use super::sdf::Site;
 use crate::geom::Geo;
+pub use crate::geom::smooth as step;
 
 pub fn hex(c: u32) -> Vec3 {
     Vec3::new((c >> 16) as f32, (c >> 8 & 255) as f32, (c & 255) as f32) / 255.0
-}
-
-pub fn step(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 pub fn band(lo: f32, hi: f32, soft: f32, x: f32) -> f32 {
@@ -55,6 +51,10 @@ pub struct Pelt {
     pub base: Vec3,
     pub tip: Vec3,
     pub bare: f32,
+}
+
+pub fn pelt(base: u32, tip: u32) -> Pelt {
+    Pelt { base: hex(base), tip: hex(tip), bare: 0.0 }
 }
 
 impl Pelt {

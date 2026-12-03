@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 
+use serde::Deserialize;
 use sim::map::smax;
 
 use super::forms::{Form, Rear};
@@ -36,7 +37,7 @@ impl Probe {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord, Deserialize)]
 pub enum Part {
     Paint,
     Roof,
@@ -225,7 +226,8 @@ impl Form {
         if let Some((s0, s1, inner)) = self.bed {
             out.push(area(Part::Bed, 9.0, |q| q.n.y > 0.6, move |q| smax(smax(q.side + inner, s0 - q.s, 0.04), q.s - s1, 0.04)));
         }
-        for &(rear, part, r, pts) in self.faces {
+        for &(rear, part, r, ref pts) in &self.faces {
+            let pts = pts.as_slice();
             let wraps = !matches!(part, Part::Grille | Part::Recess);
             let shift = if part == Part::Trim { hw } else { 0.0 };
             let reach = if wraps { pts.iter().map(|p| p.0 - shift).fold(0.0, f32::max) + 0.35 } else { 0.4 };
@@ -248,7 +250,7 @@ impl Form {
         if full {
             let side = |q: &Probe| q.n.z > 0.35;
             out.push(groove(side, |q| self.doors(q)));
-            for &s in self.shuts {
+            for &s in &self.shuts {
                 out.push(groove(move |q| side(q) && self.doors(q) < -0.002, move |q| q.s - s - 0.04 * ((q.p.y - 0.6) / 0.4).tanh()));
             }
             let (cowl, front) = self.hood;
@@ -260,10 +262,10 @@ impl Form {
             if matches!(self.rear, Rear::Doors) {
                 out.push(groove(|q| q.n.x < -0.4, |q| q.p.z - 0.004));
             }
-            for &s in self.splits {
+            for &s in &self.splits {
                 out.push(groove(move |q| q.n.z > 0.4 && q.p.y > self.floor + 0.1 && q.roof < -0.06, move |q| q.s - s));
             }
-            for &(y, s0, s1) in self.lines {
+            for &(y, s0, s1) in &self.lines {
                 out.push(groove(move |q| q.n.z > 0.4 && q.s > s0 && q.s < s1 && self.arch(q.s, q.p.y) > 0.0, move |q| q.p.y - y));
             }
             if let Some((s, y, w, h)) = self.flap {
@@ -323,7 +325,12 @@ impl Form {
                     let (p, q) = (skin.q[a as usize], skin.q[b as usize]);
                     cut(&p, &q, a as usize, b as usize).map(|v| {
                         let mut m = self.settle(if p.p.z == 0.0 && q.p.z == 0.0 { v.with_z(0.0) } else { v });
-                        if !exact { m.n = p.n.lerp(q.n, v.distance(p.p) / q.p.distance(p.p)).normalize_or(m.n) }
+                        if !exact {
+                            let d = q.p.distance(p.p);
+                            if d > 1e-6 {
+                                m.n = p.n.lerp(q.n, (v.distance(p.p) / d).clamp(0.0, 1.0)).normalize_or(m.n);
+                            }
+                        }
                         skin.q.push(m);
                         skin.q.len() as u32 - 1
                     })
@@ -443,7 +450,7 @@ impl Form {
             let q = Probe { n: n.normalize_or(Vec3::Y), ..self.probe(self.settle(mid).p) };
             cuts.iter().find(|c| c.part.is_some() && (c.f)(&q) < 0.0 && (c.on)(&q)).and_then(|c| c.part).unwrap_or(Part::Paint)
         };
-        if detail == Detail::Mid {
+        if detail == Detail::Full {
             skin.liner = skin.t.iter().filter(|t| !matches!(label(&skin, t, &shape), Part::Screen | Part::Glass | Part::Hole)).copied().collect();
         }
         for c in rest.iter().filter(|c| c.part.is_some()) {

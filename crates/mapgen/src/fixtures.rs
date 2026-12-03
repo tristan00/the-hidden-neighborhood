@@ -21,17 +21,13 @@ pub fn kind(k: FixtureKind) -> Option<PropKind> {
         FixtureKind::PostBox => PropKind::PostBox,
         FixtureKind::Bench => PropKind::Bench,
         FixtureKind::Drain => PropKind::Drain,
-        FixtureKind::Crossing | FixtureKind::UnmarkedCrossing | FixtureKind::KerbRamp | FixtureKind::TrafficCalming | FixtureKind::TurningCircle | FixtureKind::MiniRoundabout => return None,
+        FixtureKind::Crossing | FixtureKind::UnmarkedCrossing | FixtureKind::KerbRamp | FixtureKind::TrafficCalming | FixtureKind::TurningCircle => return None,
         k => PropKind::Fixture(k),
     })
 }
 
 fn in_road(k: FixtureKind) -> bool {
-    matches!(k, FixtureKind::Manhole | FixtureKind::Drain | FixtureKind::Gate | FixtureKind::LiftGate | FixtureKind::Bollard | FixtureKind::CycleBarrier)
-}
-
-fn at(f: &area::Fixture) -> Vec2 {
-    Vec2::new(f.position.x, f.position.y)
+    matches!(k, FixtureKind::Manhole | FixtureKind::Drain | FixtureKind::Gate | FixtureKind::LiftGate | FixtureKind::Bollard | FixtureKind::CycleBarrier | FixtureKind::MiniRoundabout)
 }
 
 pub fn crossings(m: &mut MapData, a: &Area) {
@@ -39,14 +35,14 @@ pub fn crossings(m: &mut MapData, a: &Area) {
     let mut list: Vec<&area::Fixture> = a.fixtures.iter().collect();
     list.sort_by_key(|f| rank(f.kind));
     for f in list {
-        let Some((ri, _, d, q, u)) = signage::nearest(m, at(f)) else { continue };
+        let Some((ri, _, d, q, u)) = signage::nearest(m, f.position) else { continue };
         let w = &m.roads[ri];
         if d > w.width * 0.5 + if f.kind == FixtureKind::KerbRamp { w.outer_half() } else { 1.0 } { continue }
         let detail = f.crossing.unwrap_or_default();
         let calming = f.kind == FixtureKind::TrafficCalming && f.model.as_deref().is_none_or(|t| ["hump", "bump", "table", "cushion"].iter().any(|k| t.contains(k)));
         if calming || detail.raised == Some(true) {
             let half = (w.width * 0.5 - 0.35).max(0.5);
-            let p = |s: f32, t: f32| Vec2::new(q.x + u.x * s - u.y * t, q.y + u.y * s + u.x * t);
+            let p = |s: f32, t: f32| q + u * s + u.perp() * t;
             let outline = vec![p(-HUMP_HALF_M, -half), p(HUMP_HALF_M, -half), p(HUMP_HALF_M, half), p(-HUMP_HALF_M, half)];
             if !m.areas.iter().any(|a| a.kind == AreaKind::Hump && dist_to_boundary(&a.polygon, q) < 4.0) && outline.iter().all(|p| m.in_bounds(*p)) { m.areas.push(sim::map::Area::new(AreaKind::Hump, outline)); }
         }
@@ -54,68 +50,75 @@ pub fn crossings(m: &mut MapData, a: &Area) {
             FixtureKind::Crossing => (Some(detail.markings.unwrap_or(CrossingMarkings::Marked)), u, q, w.width),
             FixtureKind::UnmarkedCrossing => (None, u, q, w.width),
             FixtureKind::KerbRamp => {
-                let side = if (f.position.y - q.y) * u.x - (f.position.x - q.x) * u.y > 0.0 { 1.0 } else { -1.0 };
-                (None, u, Vec2::new(q.x - u.y * side * w.width * 0.5, q.y + u.x * side * w.width * 0.5), RAMP_HALF_M * 2.0)
+                let side = if u.cross(f.position - q) > 0.0 { 1.0 } else { -1.0 };
+                (None, u, q + u.perp() * (side * w.width * 0.5), RAMP_HALF_M * 2.0)
             }
             _ => continue,
         };
-        if !m.crossings.iter().any(|c| (c.at.x - at.x).hypot(c.at.y - at.y) < CROSSING_GAP_M) { m.crossings.push(Crossing { at, along, width, marks }); }
+        if !m.crossings.iter().any(|c| c.at.dist(at) < CROSSING_GAP_M) {
+            m.crossings.push(Crossing { at, along, width, marks, signals: detail.signals == Some(true), island: detail.island == Some(true), tactile: detail.tactile == Some(true), kerb: detail.kerb });
+        }
     }
 }
 
 fn settle(m: &MapData, f: &area::Fixture) -> Vec2 {
-    let mut p = at(f);
+    let mut p = f.position;
     if let Some(b) = m.buildings.iter().find(|b| point_in_polygon(p, &b.footprint)) {
         let (q, _) = nearest_on_boundary(&b.footprint, p);
-        let l = (q.x - p.x).hypot(q.y - p.y).max(1e-3);
-        p = Vec2::new(q.x + (q.x - p.x) / l * 0.3, q.y + (q.y - p.y) / l * 0.3);
+        p = q + (q - p) / q.dist(p).max(1e-3) * 0.3;
     }
     if f.kind == FixtureKind::Drain && !m.footing(p).cover.carriageway() {
-        let around = (1..=12).flat_map(|r| (0..16).map(move |k| { let (a, r) = (k as f32 * std::f32::consts::TAU / 16.0, r as f32 * 0.25); Vec2::new(p.x + a.cos() * r, p.y + a.sin() * r) }));
-        return around.into_iter().find(|q| m.kerb_edge(*q) < -0.25).unwrap_or(p);
+        return area::geom::ring_offsets(3.0, 0.25, 16).map(|o| p + o).find(|q| m.kerb_edge(*q) < -0.25).unwrap_or(p);
     }
-    if in_road(f.kind) || !m.footing(p).cover.carriageway() { return p }
+    if in_road(f.kind) { return p }
     let Some((ri, _, _, q, u)) = signage::nearest(m, p) else { return p };
-    let left = (p.y - q.y) * u.x - (p.x - q.x) * u.y > 0.0;
-    let off = streets::kit(&m.roads[ri], left) * if left { 1.0 } else { -1.0 };
-    Vec2::new(q.x - u.y * off, q.y + u.x * off)
+    let pole = matches!(f.kind, FixtureKind::StreetLight | FixtureKind::UtilityPole | FixtureKind::Pole | FixtureKind::TrafficSign | FixtureKind::StreetNameSign | FixtureKind::StopSign | FixtureKind::GiveWay | FixtureKind::SpeedLimit | FixtureKind::SpeedZone | FixtureKind::TrafficSignals);
+    if !m.footing(p).cover.carriageway() {
+        if pole && (m.roads.iter().any(|w| w.drawn && streets::in_walk(w, p)) || m.paths.iter().any(|w| w.foot_access != Some(sim::map::FootAccess::Private) && dist_to_way(p, w) < w.width * 0.5 - 0.25)) && q.dist(p) > 0.3 {
+            let side = if u.cross(p - q) > 0.0 { 1.0 } else { -1.0 };
+            let kerb = q + u.perp() * ((m.roads[ri].width * 0.5 + 0.32) * side);
+            if m.in_bounds(kerb) && !m.footing(kerb).cover.carriageway() && !m.is_blocked(kerb) {
+                return kerb;
+            }
+        }
+        return p;
+    }
+    let left = u.cross(p - q) > 0.0;
+    q + u.perp() * (streets::kit(&m.roads[ri], left) * if left { 1.0 } else { -1.0 })
 }
 
 pub fn add_observed(m: &mut MapData, a: &Area) {
     m.build_index();
     let known = |k: PropKind| a.known.fixtures.iter().any(|f| !f.is_signage() && kind(*f) == Some(k));
     let observed: Vec<(PropKind, Vec2)> = a.fixtures.iter().filter(|f| !f.kind.is_signage()).filter_map(|f| Some((kind(f.kind)?, settle(m, f)))).filter(|(_, p)| m.in_bounds(*p)).collect();
-    crate::features::retain_props(m, |p| matches!(p.kind, PropKind::Tree | PropKind::Hedge | PropKind::Bin | PropKind::Deck | PropKind::Compost | PropKind::Dumpster) || !known(p.kind) && !observed.iter().any(|(k, q)| *k == p.kind && (p.pos.x - q.x).hypot(p.pos.y - q.y) < SAME_M));
+    m.retain_props(|_, p| matches!(p.kind, PropKind::Tree | PropKind::Hedge | PropKind::Bin | PropKind::Deck | PropKind::Compost | PropKind::Dumpster) || !known(p.kind) && !observed.iter().any(|(k, q)| *k == p.kind && p.pos.dist(*q) < SAME_M));
     for (k, p) in observed {
-        if !m.props.iter().any(|q| q.kind == k && (q.pos.x - p.x).hypot(q.pos.y - p.y) < 0.3) { m.props.push(Prop { kind: k, pos: p }); }
+        if !m.props.iter().any(|q| q.kind == k && q.pos.dist(p) < 0.3) { m.props.push(Prop { kind: k, pos: p }); }
     }
 }
 
 fn facing(m: &MapData, k: FixtureKind, p: Vec2) -> Option<(Vec2, f32)> {
-    let on = |w: &sim::map::Way| {
-        let s = w.points.windows(2).min_by(|a, b| sim::map::dist_seg(p, a[0], a[1]).total_cmp(&sim::map::dist_seg(p, b[0], b[1]))).unwrap();
-        let l = (s[1].x - s[0].x).hypot(s[1].y - s[0].y).max(1e-3);
-        Vec2::new((s[1].x - s[0].x) / l, (s[1].y - s[0].y) / l)
-    };
-    let near = |ws: &mut dyn Iterator<Item = &sim::map::Way>| ws.map(|w| (dist_to_way(p, w) - w.width * 0.5, on(w), w.width)).min_by(|a, b| a.0.total_cmp(&b.0));
+    let near = |ws: &mut dyn Iterator<Item = &sim::map::Way>| ws.filter(|w| w.points.len() >= 2).map(|w| {
+        let (_, d, q, u) = area::geom::nearest_on_polyline(&w.points, p);
+        (d - w.width * 0.5, q, u, w.width)
+    }).min_by(|a, b| a.0.total_cmp(&b.0));
     let barrier = matches!(k, FixtureKind::Gate | FixtureKind::LiftGate | FixtureKind::CycleBarrier);
-    let (d, u, width) = if barrier || matches!(k, FixtureKind::Bench | FixtureKind::PicnicTable | FixtureKind::WasteBin) {
+    let (d, _, u, width) = if barrier || matches!(k, FixtureKind::Bench | FixtureKind::PicnicTable | FixtureKind::WasteBin) {
         near(&mut m.paths.iter().chain(&m.roads).chain(&m.alleys))?
     } else {
         near(&mut m.roads.iter().filter(|w| !w.service))?
     };
     if barrier { return (d < 1.0).then_some((u, width)) }
-    let toward = m.paths.iter().chain(&m.roads).chain(&m.alleys).flat_map(|w| w.points.windows(2)).map(|s| { let l2 = ((s[1].x - s[0].x).powi(2) + (s[1].y - s[0].y).powi(2)).max(1e-6); let t = (((p.x - s[0].x) * (s[1].x - s[0].x) + (p.y - s[0].y) * (s[1].y - s[0].y)) / l2).clamp(0.0, 1.0); Vec2::new(s[0].x + (s[1].x - s[0].x) * t, s[0].y + (s[1].y - s[0].y) * t) }).min_by(|a, b| (a.x - p.x).hypot(a.y - p.y).total_cmp(&(b.x - p.x).hypot(b.y - p.y)))?;
-    let side = if (toward.x - p.x) * -u.y + (toward.y - p.y) * u.x >= 0.0 { 1.0 } else { -1.0 };
-    Some((Vec2::new(-u.y * side, u.x * side), width))
+    let (_, toward, _, _) = near(&mut m.paths.iter().chain(&m.roads).chain(&m.alleys))?;
+    let side = if (toward - p).dot(u.perp()) >= 0.0 { 1.0 } else { -1.0 };
+    Some((u.perp() * side, width))
 }
 
 pub fn details(m: &mut MapData, a: &Area) {
     for f in &a.fixtures {
         let Some(k) = kind(f.kind) else { continue };
-        let near = if f.kind.is_signage() { at(f) } else { settle(m, f) };
-        let dist = |p: Vec2| (p.x - near.x).hypot(p.y - near.y);
-        let Some((i, pos)) = m.props.iter().enumerate().filter(|(i, p)| p.kind == k && m.detail_of(*i).is_none() && dist(p.pos) < if f.kind.is_signage() { 20.0 } else { 0.5 }).min_by(|(_, x), (_, y)| dist(x.pos).total_cmp(&dist(y.pos))).map(|(i, p)| (i, p.pos)) else { continue };
+        let near = if f.kind.is_signage() { f.position } else { settle(m, f) };
+        let Some((i, pos)) = m.props.iter().enumerate().filter(|(i, p)| p.kind == k && m.detail_of(*i).is_none() && p.pos.dist(near) < if f.kind.is_signage() { 20.0 } else { 0.5 }).min_by(|(_, x), (_, y)| x.pos.dist(near).total_cmp(&y.pos.dist(near))).map(|(i, p)| (i, p.pos)) else { continue };
         let usual = if f.kind.is_signage() { None } else { facing(m, f.kind, pos) };
         let barrier = matches!(f.kind, FixtureKind::Gate | FixtureKind::LiftGate | FixtureKind::CycleBarrier);
         let way = f.direction_deg.map(|d| Vec2::new(d.to_radians().sin(), d.to_radians().cos())).or(usual.map(|u| u.0));
@@ -138,4 +141,44 @@ pub fn place(m: &mut MapData, k: FixtureKind, pos: Vec2, facing: Vec2, model: Op
     m.props.push(Prop { kind: PropKind::Fixture(k), pos });
     m.prop_facing.push((pos, facing));
     m.fixture_details.push(FixtureDetail { prop: m.props.len() as u32 - 1, model: model.map(str::to_owned), size, facing: Some(facing), ..Default::default() });
+}
+
+pub fn synthesize_wires(m: &mut MapData) {
+    if !m.wires.is_empty() { return }
+    let poles: Vec<(usize, Vec2)> = m.props.iter().enumerate().filter(|(_, p)| p.kind == PropKind::UtilityPole).map(|(i, p)| (i, p.pos)).collect();
+    if poles.len() < 2 { return }
+    let road_axis = |p: Vec2| {
+        m.roads.iter().enumerate().filter(|(_, w)| w.points.len() >= 2).map(|(i, w)| {
+            let (_, d, on, dir) = area::geom::nearest_on_polyline(&w.points, p);
+            (d, i, on, dir)
+        }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, i, on, dir)| (i, on, dir))
+    };
+    let axes: Vec<_> = poles.iter().map(|(_, p)| road_axis(*p)).collect();
+    let height = |i: usize| m.fixture_details.iter().find(|d| d.prop == poles[i].0 as u32).and_then(|d| d.height_m).unwrap_or(9.0).clamp(3.0, 25.0) - 0.4;
+    let mut pairs = std::collections::BTreeSet::new();
+    for (i, (_, a)) in poles.iter().enumerate() {
+        let Some((road, on, dir)) = axes[i] else { continue };
+        let side_a = (*a - on).dot(dir.perp());
+        for sign in [-1.0, 1.0] {
+            let next = poles.iter().enumerate().filter_map(|(j, (_, b))| {
+                let (other, near, _) = axes[j]?;
+                let len = b.dist(*a);
+                let along = (*b - *a).dot(dir);
+                let side_b = (*b - near).dot(dir.perp());
+                let same = road == other || m.roads[road].name.is_some() && m.roads[road].name == m.roads[other].name;
+                if i == j || !same || !(5.0..48.0).contains(&len) || along * sign < len * 0.75 || side_a * side_b < -0.5 { return None }
+                let clear = (1..6).all(|k| {
+                    let t = k as f32 / 6.0;
+                    let p = a.lerp(*b, t);
+                    let z = height(i) * (1.0 - t) + height(j) * t - 0.6;
+                    dist_to_way(p, &m.roads[road]) <= m.roads[road].outer_half() + 4.0 && !m.buildings.iter().any(|b| b.contains(p) && sim::map::roof_height(b, p) > z - 0.2)
+                });
+                clear.then_some((len, j))
+            }).min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, j)) = next { pairs.insert((i.min(j), i.max(j))); }
+        }
+    }
+    for (i, j) in pairs {
+        m.wires.push(sim::map::Wire { kind: sim::map::WireKind::Power, points: vec![poles[i].1, poles[j].1], height_m: 0.5 * (height(i) + height(j)) });
+    }
 }
