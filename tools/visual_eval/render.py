@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from sources import PhotoRecord, bbox_for
+from sources import PhotoRecord
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -34,8 +34,70 @@ def ensure_area(site: dict[str, Any], work_dir: Path) -> Path:
     subprocess.run(
         [str(desc), str(site["lat"]), str(site["lon"]), str(int(site["size_m"])), str(area_path)],
         check=True,
+        timeout=180,
     )
     return area_path
+
+
+def extract_area_provenance(area_path: Path) -> dict[str, Any]:
+    data = json.loads(area_path.read_text(encoding="utf-8"))
+    place = data.get("place") or {}
+    known = data.get("known") or {}
+    attr = str(place.get("attribution") or "")
+    attr_lo = attr.lower()
+    props = data.get("properties") or []
+    blds = list(data.get("buildings") or [])
+    for p in props:
+        blds.extend(p.get("buildings") or [])
+    n_blds = len(blds)
+    n_lod2 = sum(1 for b in blds if b.get("roof_faces"))
+    n_meas_h = sum(1 for b in blds if (b.get("ridge_m") or b.get("eave_m")) and not b.get("height_modelled"))
+    n_obs_wall = sum(1 for b in blds if b.get("wall") and not b.get("wall_modelled"))
+    n_obs_roof = sum(1 for b in blds if b.get("roof_material") and not b.get("roof_material_modelled"))
+    n_trees = len(data.get("trees") or []) + sum(len((p.get("yard") or {}).get("trees") or []) for p in props)
+    n_barriers = len(data.get("barriers") or []) + sum(len((p.get("yard") or {}).get("barriers") or []) for p in props)
+    elev = known.get("elevation") or "none"
+    demo = data.get("demographics") or {}
+    eco = data.get("ecology") or {}
+    return {
+        "country": place.get("country") or "",
+        "region_tag": place.get("region") or "",
+        "attribution": attr,
+        "elevation_tier": str(elev),
+        "has_lidar_cloud": elev in ("cloud", "dense_cloud"),
+        "has_raster_dem": elev == "raster",
+        "has_lot_lines": bool(known.get("lot_lines")),
+        "has_yards": bool(known.get("yards")),
+        "has_objects": bool(known.get("objects")),
+        "has_trees_seen": bool(known.get("trees")),
+        "has_street_surfaces": bool(known.get("street_surfaces")),
+        "has_public_trees": bool(known.get("public_trees")),
+        "fixtures_known_count": len(known.get("fixtures") or []),
+        "has_overture": "overture" in attr_lo,
+        "has_bag3d": "bag" in attr_lo or "3dbag" in attr_lo,
+        "has_bavaria": "bayern" in attr_lo or "bavaria" in attr_lo or "ldbv" in attr_lo,
+        "has_bgt": "bgt" in attr_lo or "pdok" in attr_lo,
+        "has_naip": "naip" in attr_lo or "usda" in attr_lo,
+        "has_usgs_3dep": "usgs" in attr_lo or "3dep" in attr_lo or "ept" in attr_lo,
+        "has_ea_uk": "environment agency" in attr_lo or "defra" in attr_lo or "hmlr" in attr_lo,
+        "has_ign_fr": "ign" in attr_lo or "bd topo" in attr_lo,
+        "has_fine_imagery": "yard details from" in attr_lo,
+        "has_canopy_height": "canopy height" in attr_lo,
+        "has_gtfs_transit": "gtfs" in attr_lo or "transit" in attr_lo,
+        "has_lod2_roofs": n_lod2 > 0,
+        "buildings_count": n_blds,
+        "lod2_buildings": n_lod2,
+        "measured_height_buildings": n_meas_h,
+        "obs_wall_buildings": n_obs_wall,
+        "obs_roof_buildings": n_obs_roof,
+        "properties_count": len(props),
+        "streets_count": len(data.get("streets") or []),
+        "trees_count": n_trees,
+        "barriers_count": n_barriers,
+        "businesses_count": len(data.get("businesses") or []),
+        "demographics_observed": bool(demo) and not bool(demo.get("modelled", False)),
+        "ecology_observed": bool(eco) and not bool(eco.get("modelled", False)),
+    }
 
 
 def render_site(
@@ -43,23 +105,30 @@ def render_site(
     street_photos: list[PhotoRecord],
     aerial_photo: PhotoRecord | None,
     work_dir: Path,
-    max_interior_rooms: int = 4,
+    max_interior_rooms: int = 2,
 ) -> dict[str, Any]:
     sdir = work_dir / site["id"]
     sdir.mkdir(parents=True, exist_ok=True)
     area_path = ensure_area(site, work_dir)
+    prov = extract_area_provenance(area_path)
+    (sdir / "provenance.json").write_text(json.dumps(prov, indent=2), encoding="utf-8")
+
     mapgen = _exe("mapgen")
     client = _exe("urban_life")
 
     interiors_json = sdir / "interiors.json"
-    if not interiors_json.exists():
-        subprocess.run([str(mapgen), "interiors", str(area_path), str(interiors_json)], check=True)
+    interiors_err = ""
+    if max_interior_rooms > 0 and not interiors_json.exists():
+        r = subprocess.run([str(mapgen), "interiors", str(area_path), str(interiors_json)], capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            interiors_err = (r.stderr or r.stdout or f"exit {r.returncode}").strip()[:300]
+            interiors_json.unlink(missing_ok=True)
     floorplan_png = sdir / "floorplans.png"
-    if not floorplan_png.exists():
-        subprocess.run([str(mapgen), "rooms", str(area_path), str(floorplan_png), "--count", "4"], check=False)
+    if max_interior_rooms > 0 and not floorplan_png.exists() and not interiors_err:
+        subprocess.run([str(mapgen), "rooms", str(area_path), str(floorplan_png), "--count", "4"], check=False, timeout=120)
 
     rooms: list[dict[str, Any]] = []
-    if interiors_json.exists():
+    if max_interior_rooms > 0 and interiors_json.exists():
         raw_rooms = json.loads(interiors_json.read_text(encoding="utf-8"))
         priority = {"living room": 0, "kitchen": 1, "bedroom": 2, "bathroom": 3, "dining room": 4, "hallway": 5}
         ordered = sorted(
@@ -80,6 +149,18 @@ def render_site(
                     rooms.append(r)
                 if len(rooms) >= max_interior_rooms:
                     break
+
+    base_meta = {
+        "site_id": site["id"],
+        "split": site["split"],
+        "group": site.get("place_type") or site["region"],
+        "region": site["region"],
+        "country": site.get("country") or prov.get("country") or "",
+        "place_type": site.get("place_type") or site.get("form") or "",
+        "form": site.get("form", ""),
+        "climate": site.get("climate", ""),
+        "provenance": prov,
+    }
 
     shots: list[dict[str, Any]] = []
     street_pairs: list[dict[str, Any]] = []
@@ -108,16 +189,7 @@ def render_site(
                 "id": p.id,
                 "path_a": p.image_path,
                 "path_b": str(out_png),
-                "meta": {
-                    "site_id": site["id"],
-                    "mode": "street",
-                    "split": site["split"],
-                    "group": site["region"],
-                    "region": site["region"],
-                    "form": site["form"],
-                    "climate": site["climate"],
-                    "source": p.source,
-                },
+                "meta": {**base_meta, "mode": "street", "source": p.source, "yaw_offset": p.meta.get("yaw_offset", 0.0)},
             }
         )
 
@@ -144,15 +216,7 @@ def render_site(
             "id": aerial_photo.id,
             "path_a": aerial_photo.image_path,
             "path_b": str(out_ov),
-            "meta": {
-                "site_id": site["id"],
-                "mode": "aerial",
-                "split": site["split"],
-                "group": site["region"],
-                "region": site["region"],
-                "form": site["form"],
-                "climate": site["climate"],
-            },
+            "meta": {**base_meta, "mode": "aerial"},
         }
 
     interior_singles: list[dict[str, Any]] = []
@@ -177,45 +241,28 @@ def render_site(
             {
                 "id": f"{site['id']}__int_{i}_{r['kind']}",
                 "path": str(out_in),
-                "meta": {
-                    "site_id": site["id"],
-                    "mode": "interior",
-                    "split": site["split"],
-                    "group": site["region"],
-                    "region": site["region"],
-                    "room_type": r["kind"],
-                    "area_m2": r["area_m2"],
-                },
+                "meta": {**base_meta, "mode": "interior", "room_type": r["kind"], "area_m2": r["area_m2"]},
             }
         )
-    if floorplan_png.exists():
+    if max_interior_rooms > 0 and floorplan_png.exists():
         interior_singles.append(
             {
                 "id": f"{site['id']}__floorplans",
                 "path": str(floorplan_png),
-                "meta": {
-                    "site_id": site["id"],
-                    "mode": "floorplan",
-                    "split": site["split"],
-                    "group": site["region"],
-                    "region": site["region"],
-                    "room_type": "floorplan",
-                },
+                "meta": {**base_meta, "mode": "floorplan", "room_type": "floorplan"},
             }
         )
 
     if shots:
         manifest = sdir / "shots.json"
         manifest.write_text(json.dumps(shots, indent=2), encoding="utf-8")
-        s, w, n, e = bbox_for(site["lat"], site["lon"], site["size_m"])
-        bbox_str = f"{s:.7f},{w:.7f},{n:.7f},{e:.7f}"
         env = dict(os.environ)
         subprocess.run(
             [
                 str(client),
                 "--sandbox",
-                "--bbox",
-                bbox_str,
+                "--map",
+                str(area_path),
                 "--shot-manifest",
                 str(manifest),
                 "--capture-size",
@@ -226,10 +273,15 @@ def render_site(
             ],
             check=True,
             env=env,
+            timeout=180,
         )
+
+    prov["interiors_error"] = interiors_err
+    (sdir / "provenance.json").write_text(json.dumps(prov, indent=2), encoding="utf-8")
 
     return {
         "site_id": site["id"],
+        "provenance": prov,
         "street_pairs": [p for p in street_pairs if Path(p["path_b"]).exists()],
         "aerial_pair": aerial_pair if aerial_pair and Path(aerial_pair["path_b"]).exists() else None,
         "interior_singles": [x for x in interior_singles if Path(x["path"]).exists()],

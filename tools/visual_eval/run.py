@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -42,7 +43,7 @@ def _call_eval(
             "out_jsonl": str(out_jsonl),
             "out_parquet": str(out_parquet) if out_parquet else None,
         }
-        r = requests.post(service_url.rstrip("/") + ep, json=payload, timeout=3600)
+        r = requests.post(service_url.rstrip("/") + ep, json=payload, timeout=7200)
         r.raise_for_status()
         return r.json()["records"]
 
@@ -81,34 +82,81 @@ def cmd_prepare(args: argparse.Namespace) -> None:
     work.mkdir(parents=True, exist_ok=True)
     snapped_path = work / "snapped_sites.json"
     snapped_cache: dict[str, dict[str, Any]] = json.loads(snapped_path.read_text(encoding="utf-8")) if snapped_path.exists() else {}
+
+    def fetch_site_inputs(raw_site: dict[str, Any]) -> tuple[dict[str, Any], list[sources.PhotoRecord], sources.PhotoRecord | None, str]:
+        site = snapped_cache.get(raw_site["id"], raw_site)
+        if raw_site["id"] not in snapped_cache and args.snap_street:
+            site = sources.snap_site_to_street(raw_site)
+        st_photos = sources.fetch_street_photos(site, work / "photos", max_photos=args.max_street, vary_angles=True)
+        ae_photo = sources.fetch_aerial_photo(site, work / "photos")
+        err = ""
+        try:
+            render_mod.ensure_area(site, work / "sites")
+        except Exception as exc:
+            err = str(exc)[:300]
+        return site, st_photos, ae_photo, err
+
+    fetched: dict[str, tuple[dict[str, Any], list[sources.PhotoRecord], sources.PhotoRecord | None, str]] = {}
+    workers = max(1, int(args.workers))
+    if workers > 1 and len(sites) > 1:
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            futs = {ex.submit(fetch_site_inputs, s): s["id"] for s in sites}
+            done = 0
+            for fut in as_completed(futs):
+                sid = futs[fut]
+                site, st_p, ae_p, err = fut.result()
+                fetched[sid] = (site, st_p, ae_p, err)
+                snapped_cache[sid] = site
+                done += 1
+                if done % 15 == 0 or done == len(sites):
+                    snapped_path.write_text(json.dumps(snapped_cache, indent=2), encoding="utf-8")
+                    print(f"fetched {done}/{len(sites)} sites", flush=True)
+    else:
+        for s in sites:
+            site, st_p, ae_p, err = fetch_site_inputs(s)
+            fetched[s["id"]] = (site, st_p, ae_p, err)
+            snapped_cache[s["id"]] = site
+        snapped_path.write_text(json.dumps(snapped_cache, indent=2), encoding="utf-8")
+
     street_pairs: list[dict[str, Any]] = []
     aerial_pairs: list[dict[str, Any]] = []
     interior_singles: list[dict[str, Any]] = []
+    provenance_map: dict[str, Any] = {}
+    skipped: list[dict[str, str]] = []
 
-    for site in sites:
-        if site["id"] in snapped_cache:
-            site = snapped_cache[site["id"]]
-        elif args.snap_street:
-            site = sources.snap_site_to_street(site)
-            snapped_cache[site["id"]] = site
-            snapped_path.write_text(json.dumps(snapped_cache, indent=2), encoding="utf-8")
-        st_photos = sources.fetch_street_photos(site, work / "photos", max_photos=args.max_street)
-        ae_photo = sources.fetch_aerial_photo(site, work / "photos")
+    for i, raw_site in enumerate(sites, 1):
+        site, st_photos, ae_photo, err = fetched[raw_site["id"]]
+        if err:
+            skipped.append({"id": site["id"], "stage": "area_describer", "error": err})
+            print(f"[{i}/{len(sites)}] skip {site['id']} (area_describer): {err}", flush=True)
+            continue
         try:
             res = render_mod.render_site(site, st_photos, ae_photo, work / "sites", max_interior_rooms=args.max_interiors)
         except Exception as exc:
-            print(f"skip {site['id']}: {exc}")
+            skipped.append({"id": site["id"], "stage": "render", "error": str(exc)[:300]})
+            print(f"[{i}/{len(sites)}] skip {site['id']} (render): {exc}", flush=True)
             continue
+        provenance_map[site["id"]] = res["provenance"]
         street_pairs.extend(res["street_pairs"])
         if res["aerial_pair"]:
             aerial_pairs.append(res["aerial_pair"])
         interior_singles.extend(res["interior_singles"])
-        print(f"{site['id']}: {len(res['street_pairs'])} street, {'1' if res['aerial_pair'] else '0'} aerial, {len(res['interior_singles'])} interior")
+        print(
+            f"[{i}/{len(sites)}] {site['id']} ({site.get('place_type','')}): "
+            f"{len(res['street_pairs'])} street, {'1' if res['aerial_pair'] else '0'} aerial, {len(res['interior_singles'])} interior",
+            flush=True,
+        )
 
     (work / "street_pairs.json").write_text(json.dumps(street_pairs, indent=2), encoding="utf-8")
     (work / "aerial_pairs.json").write_text(json.dumps(aerial_pairs, indent=2), encoding="utf-8")
     (work / "interior_singles.json").write_text(json.dumps(interior_singles, indent=2), encoding="utf-8")
-    print(f"prepared: {len(street_pairs)} street pairs, {len(aerial_pairs)} aerial pairs, {len(interior_singles)} interior views")
+    (work / "sources_meta.json").write_text(json.dumps(provenance_map, indent=2), encoding="utf-8")
+    (work / "skipped_sites.json").write_text(json.dumps(skipped, indent=2), encoding="utf-8")
+    print(
+        f"prepared: {len(provenance_map)}/{len(sites)} sites, "
+        f"{len(street_pairs)} street pairs, {len(aerial_pairs)} aerial pairs, {len(interior_singles)} interior views",
+        flush=True,
+    )
 
 
 def cmd_bakeoff(args: argparse.Namespace) -> None:
@@ -149,16 +197,19 @@ def cmd_eval(args: argparse.Namespace) -> None:
             rows = [r for r in rows if r["meta"]["split"] == args.split]
         if rows:
             cfg_st = {
-                "extractors": ["seg_street", "detect_open", "depth", "embed"],
+                "extractors": ["seg_street", "detect_open", "depth", "embed", "streetclip", "dreamsim"],
                 "detect_labels": config.EXTERIOR_LABELS,
                 "zero_shot_groups": config.EXTERIOR_ZERO_SHOT,
+                "streetclip_groups": config.STREETCLIP_VIBE_GROUPS,
                 "vlm_tier1": vlm1,
                 "vlm_tier2": vlm2,
                 "vlm_tasks": config.VLM_TASKS_PAIR_STREET,
                 "cache_dir": cache_dir,
+                "batch_size": 8,
             }
             recs = _call_eval("pair", rows, cfg_st, run_dir / "street.jsonl", run_dir / "street_labels.parquet", args.service_url)
             all_records.extend(recs)
+            print(f"street done: {len(recs)}", flush=True)
 
     ae_file = work / "aerial_pairs.json"
     if ae_file.exists():
@@ -167,16 +218,18 @@ def cmd_eval(args: argparse.Namespace) -> None:
             rows = [r for r in rows if r["meta"]["split"] == args.split]
         if rows:
             cfg_ae = {
-                "extractors": ["seg_aerial", "detect_open", "embed"],
-                "detect_labels": ["house", "road", "driveway", "tree", "swimming pool", "lawn", "parking lot"],
+                "extractors": ["seg_aerial", "detect_open", "embed", "dreamsim"],
+                "detect_labels": ["house", "road", "driveway", "tree", "swimming pool", "lawn", "parking lot", "warehouse"],
                 "zero_shot_groups": {"roof_material": config.EXTERIOR_ZERO_SHOT["roof_material"]},
                 "vlm_tier1": vlm1,
                 "vlm_tier2": vlm2,
                 "vlm_tasks": config.VLM_TASKS_PAIR_AERIAL,
                 "cache_dir": cache_dir,
+                "batch_size": 8,
             }
             recs = _call_eval("pair", rows, cfg_ae, run_dir / "aerial.jsonl", run_dir / "aerial_labels.parquet", args.service_url)
             all_records.extend(recs)
+            print(f"aerial done: {len(recs)}", flush=True)
 
     in_file = work / "interior_singles.json"
     if in_file.exists():
@@ -185,16 +238,18 @@ def cmd_eval(args: argparse.Namespace) -> None:
             rows = [r for r in rows if r["meta"]["split"] == args.split]
         if rows:
             cfg_in = {
-                "extractors": ["seg_indoor", "detect_open", "embed"],
+                "extractors": ["seg_indoor", "detect_open", "embed", "dreamsim"],
                 "detect_labels": config.INTERIOR_LABELS,
                 "zero_shot_groups": config.INTERIOR_ZERO_SHOT,
                 "vlm_tier1": vlm1,
                 "vlm_tier2": vlm2,
                 "vlm_tasks": config.VLM_TASKS_INTERIOR,
                 "cache_dir": cache_dir,
+                "batch_size": 8,
             }
             recs = _call_eval("single", rows, cfg_in, run_dir / "interior.jsonl", run_dir / "interior_labels.parquet", args.service_url)
             all_records.extend(recs)
+            print(f"interior done: {len(recs)}", flush=True)
 
             if args.interior_ref_dir or args.realestate_manifest:
                 ref_photos = []
@@ -221,7 +276,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
     clusters = cluster_findings(all_records, group_key="group")
     (run_dir / "clusters.json").write_text(json.dumps(clusters, indent=2), encoding="utf-8")
     write_html_report(all_records, run_dir / "report.html", title=f"urban_life visual eval: {args.run_name}")
-    print(f"wrote {run_dir}: {len(all_records)} records, report.html, clusters.json")
+    print(f"wrote {run_dir}: {len(all_records)} records, report.html, clusters.json", flush=True)
 
 
 def cmd_compare(args: argparse.Namespace) -> None:
@@ -249,8 +304,9 @@ def main() -> None:
     p_p.add_argument("--per-region", type=int)
     p_p.add_argument("--limit", type=int)
     p_p.add_argument("--max-street", type=int, default=4)
-    p_p.add_argument("--max-interiors", type=int, default=4)
+    p_p.add_argument("--max-interiors", type=int, default=2)
     p_p.add_argument("--snap-street", action="store_true")
+    p_p.add_argument("--workers", type=int, default=3)
 
     p_b = sub.add_parser("bakeoff")
     p_b.add_argument("--specs", required=True)

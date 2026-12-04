@@ -1,11 +1,15 @@
 EXTERIOR_LABELS: list[str] = [
     "house",
     "apartment building",
+    "storefront",
+    "warehouse",
     "pitched roof",
     "flat roof",
     "driveway",
+    "parking lot",
     "parked car",
     "sidewalk",
+    "footpath",
     "crosswalk",
     "street tree",
     "hedge",
@@ -13,7 +17,6 @@ EXTERIOR_LABELS: list[str] = [
     "stone wall",
     "utility pole",
     "street light",
-    "fire hydrant",
     "traffic sign",
     "lawn",
     "porch",
@@ -56,6 +59,28 @@ EXTERIOR_ZERO_SHOT: dict[str, list[str]] = {
         "attached rowhouses or terraces",
         "suburban detached houses with yards",
         "rural road with sparse buildings",
+    ],
+}
+
+STREETCLIP_VIBE_GROUPS: dict[str, list[str]] = {
+    "place_vibe": [
+        "historic European city center street",
+        "modern commercial downtown street",
+        "affluent leafy suburban neighborhood",
+        "modest working class residential street",
+        "suburban shopping mall and surface parking lot",
+        "industrial warehouse and logistics district",
+        "urban park with grass and trees",
+        "nature trail and rural countryside road",
+    ],
+    "surface_feel": [
+        "weathered detailed real-world architecture with rich texture",
+        "plain flat untextured modern facades",
+    ],
+    "enclosure": [
+        "narrow enclosed street flanked closely by buildings",
+        "wide open car-oriented road with deep setbacks",
+        "open green landscape with sparse buildings",
     ],
 }
 
