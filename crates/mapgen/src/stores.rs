@@ -83,7 +83,10 @@ pub fn add_back_of_house(m: &mut MapData, seed: u64) {
     let mut add_yards: Vec<sim::map::YardObject> = Vec::new();
     for bi in 0..m.buildings.len() {
         let stores = m.stores_in(bi);
-        let commercial = matches!(m.buildings[bi].kind, sim::map::BuildingKind::Shop | sim::map::BuildingKind::Restaurant) || !stores.is_empty();
+        let b = &m.buildings[bi];
+        let commercial = matches!(b.kind, sim::map::BuildingKind::Shop | sim::map::BuildingKind::Restaurant)
+            || !stores.is_empty()
+            || (b.kind == sim::map::BuildingKind::Other && sim::map::signed_area(&b.footprint).abs() >= 200.0);
         if !commercial {
             continue;
         }

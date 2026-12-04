@@ -102,8 +102,17 @@ pub fn on_commercial(m: &MapData, p: Vec2) -> bool {
 pub fn interpret(m: &mut MapData, sure: bool) -> Seen {
     let g = area::grid::GridBounds::from_size(m.width, m.height, CELL);
     let mut seen = Seen { cells: vec![false; g.len()], g, any: false, sure };
+    for a in &mut m.areas {
+        if a.modelled && matches!(a.kind, AreaKind::Paved | AreaKind::CarPark) && ragged(&a.polygon) {
+            let simp = area::geom::simplify_line(&a.polygon, 0.75);
+            if simp.len() >= 3 && signed_area(&simp).abs() >= 24.0 {
+                a.polygon = simp;
+            }
+        }
+    }
     let kept: Vec<bool> = m.areas.iter().map(|a| match a.kind {
-        AreaKind::Paved | AreaKind::CarPark => !a.modelled || drawn(m, &a.polygon),
+        AreaKind::CarPark => !a.modelled || signed_area(&a.polygon).abs() >= 40.0,
+        AreaKind::Paved => !a.modelled || drawn(m, &a.polygon) || signed_area(&a.polygon).abs() >= 36.0,
         AreaKind::Bare => !a.modelled || a.surface.is_some() || (!ragged(&a.polygon) && signed_area(&a.polygon).abs() >= 40.0),
         _ => true,
     }).collect();

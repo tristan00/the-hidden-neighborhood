@@ -752,8 +752,7 @@ pub fn fill_streets(m: &mut Scene, sections: &[Option<Section>], lat: f64, lon: 
             let (walk_src, claim) = if has_walk {
                 match sec {
                     Some(s) if s.walk > 0.0 => (SourceKind::FineModel, SidewalkClaim::Present { walk_m: Some(tenth(s.walk.min(4.0))), verge_m: Some(tenth(s.verge.min(6.0))), sides: s.sides }),
-                    Some(_) => (SourceKind::FineModel, SidewalkClaim::Absent),
-                    None => (SourceKind::Prior, SidewalkClaim::Present { walk_m: Some(DEFAULT_WALK_M), verge_m: Some(0.0), sides: w.walk_sides }),
+                    _ => (SourceKind::Prior, SidewalkClaim::Present { walk_m: Some(DEFAULT_WALK_M), verge_m: Some(0.0), sides: w.walk_sides }),
                 }
             } else {
                 (src, SidewalkClaim::Absent)

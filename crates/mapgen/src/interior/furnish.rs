@@ -7,13 +7,18 @@ impl<'a> B<'a> {
         let floor = self.level(li).floor_z;
         let room = self.room_outline(li, rc);
         let turn = signed_area(&room).signum();
-        let walls: Vec<(Vec2, Vec2, Vec2, f32)> = (0..room.len())
+        let walls: Vec<(Vec2, Vec2, Vec2, f32, bool, f32)> = (0..room.len())
             .map(|i| (room[i], room[(i + 1) % room.len()]))
             .filter(|(a, b)| a.dist(*b) >= 0.8)
             .map(|(a, b)| {
                 let d = a.dist(b);
                 let u = (b - a) / d;
-                (a, u, Vec2::new(-u.y * turn, u.x * turn), d)
+                let into = Vec2::new(-u.y * turn, u.x * turn);
+                let mid = a.lerp(b, 0.5);
+                let inner_w = self.it.walls.iter().any(|w| w.level as usize == li && sim::map::dist_seg(mid, w.a, w.b) < 0.2);
+                let outer_w = sim::map::dist_to_boundary(&self.b.footprint, mid) <= OUTER_WALL_M + 0.15;
+                let pad = if inner_w { sim::map::INNER_WALL_HALF_M } else { 0.0 };
+                (a, u, into, d, inner_w || outer_w, pad)
             })
             .collect();
         if walls.is_empty() {
@@ -21,16 +26,21 @@ impl<'a> B<'a> {
         }
         let n = walls.len();
         let piece = |kind: F, wi: usize, mid: f32, len: f32, depth: f32, off: f32| {
-            let (o, along, into, _) = walls[wi % n];
-            let reach = depth * 0.5 + 0.02 + off;
+            let (o, along, into, _, _, pad) = walls[wi % n];
+            let reach = depth * 0.5 + 0.02 + pad + off;
             Furniture { kind, level: li as u8, centre: o + along * mid + into * reach, along, half: Vec2::new(len * 0.5, depth * 0.5) }
         };
-        let fits = |p: &Furniture, placed: &[Furniture]| p.corners().iter().all(|q| inside(q.lerp(p.centre, 0.06), &room)) && self.fits(p, placed);
+        let fits = |p: &Furniture, placed: &[Furniture]| p.corners().iter().all(|q| inside(*q, &room)) && self.fits(p, placed);
         let mut placed: Vec<Furniture> = Vec::new();
         let mut by_length: Vec<usize> = (0..n).collect();
-        by_length.sort_by(|a, b| walls[*b].3.total_cmp(&walls[*a].3));
+        by_length.sort_by(|a, b| walls[*b].4.cmp(&walls[*a].4).then_with(|| walls[*b].3.total_cmp(&walls[*a].3)));
         let long = by_length[0];
         let start = r.0.below(n as u32) as usize;
+        let wall_order: Vec<usize> = if kind == RoomKind::Kitchen {
+            by_length.clone()
+        } else {
+            (0..n).map(|i| (start + i) % n).collect()
+        };
         let area = signed_area(&room).abs();
         let bed_w = if rc.w().min(rc.d()) > 2.9 { 1.5 } else { 0.95 };
         let anchor: Option<(F, f32, f32)> = match kind {
@@ -70,7 +80,7 @@ impl<'a> B<'a> {
             RoomKind::Basement => vec![(F::Furnace, 0.8, 0.8), (F::WaterHeater, 0.6, 0.6), (F::Washer, 0.6, 0.6), (F::Shelving, 1.8, 0.45), (F::Boxes, 1.2, 0.8)],
             RoomKind::Attic => vec![(F::Boxes, 1.2, 0.8)],
             RoomKind::GarageBay => vec![(F::Shelving, 1.8, 0.45), (F::Workbench, 1.6, 0.6), (F::Boxes, 1.0, 0.8)],
-            RoomKind::Storage => vec![(F::Shelving, 1.2, 0.45), (F::Boxes, 0.9, 0.7)],
+            RoomKind::Storage => vec![(F::Shelving, 1.2, 0.45), (F::Shelving, 0.9, 0.4), (F::Boxes, 0.9, 0.7), (F::Boxes, 0.7, 0.55), (F::Workbench, 1.2, 0.55)],
             RoomKind::Public | RoomKind::Back | RoomKind::Hall | RoomKind::Crawlspace => Vec::new(),
         };
         for (k, len, depth) in items {
@@ -78,7 +88,8 @@ impl<'a> B<'a> {
                 continue;
             }
             let walls = &walls;
-            let along = |off: f32| (0..n).map(|i| (start + i) % n).flat_map(move |wi| (0..((walls[wi].3 - len - 0.1) / 0.1).max(-1.0) as i32 + 1).map(move |i| (wi, 0.05 + len * 0.5 + i as f32 * 0.1, off)));
+            let wall_order = &wall_order;
+            let along = |off: f32| wall_order.iter().copied().flat_map(move |wi| (0..((walls[wi].3 - len - 0.1) / 0.1).max(-1.0) as i32 + 1).map(move |i| (wi, 0.05 + len * 0.5 + i as f32 * 0.1, off)));
             let spot = [0.0, 0.15, 0.3].into_iter().flat_map(along).find(|(wi, mid, off)| fits(&piece(k, *wi, *mid, len, depth, *off), &placed));
             if let Some((wi, mid, off)) = spot {
                 placed.push(piece(k, wi, mid, len, depth, off));
@@ -95,16 +106,18 @@ impl<'a> B<'a> {
             RoomKind::Bathroom => &[(F::Toilet, 0.42, 0.6), (F::Basin, 0.48, 0.4)],
             RoomKind::Living => &[(F::Sofa, 1.2, 0.75)],
             RoomKind::Bedroom => &[(F::Bed, 0.9, 1.85)],
+            RoomKind::Storage => &[(F::Shelving, 0.85, 0.4), (F::Boxes, 0.65, 0.5)],
             _ => &[],
         };
         let relax = |p: &Furniture, placed: &[Furniture]| {
-            p.corners().iter().all(|q| inside(*q, &room) && self.level_contains(li, *q, OUTER_WALL_M - 0.05))
+            p.corners().iter().all(|q| inside(*q, &room) && self.level_contains(li, *q, OUTER_WALL_M - 0.02))
+                && !self.hits_inner_wall(p)
                 && !self.it.furniture.iter().chain(placed).any(|o| overlaps(o, p))
                 && !blocks_door(&self.it.passages, floor, p)
         };
         for &(k, len, depth) in essential {
             if placed.iter().any(|p| p.kind == k) { continue }
-            let spot = (0..n).flat_map(|wi| {
+            let spot = wall_order.iter().copied().flat_map(|wi| {
                 let wlen = walls[wi].3;
                 [0.5, 0.25, 0.75].into_iter().filter(move |_| wlen >= len + 0.05).map(move |x| (wi, wlen * x))
             }).find(|(wi, mid)| relax(&piece(k, *wi, *mid, len, depth, 0.0), &placed));
@@ -122,7 +135,7 @@ impl<'a> B<'a> {
             _ => None,
         };
         if let Some((hs, ht, seats)) = table {
-            let (c, (_, us, ut, _)) = (centroid(&room), walls[long]);
+            let (c, (_, us, ut, _, _, _)) = (centroid(&room), walls[long]);
             let free = |kind: F, a: f32, b: f32, half: Vec2| Furniture { kind, level: li as u8, centre: c + us * a + ut * b, along: us, half };
             let top = free(F::Table, 0.0, 0.0, Vec2::new(hs, ht));
             if fits(&top, &placed) {
@@ -138,12 +151,12 @@ impl<'a> B<'a> {
         for p in &placed {
             let top = floor + p.kind.top_m();
             let st = match p.kind {
-                F::Pantry => Some((StashKind::Pantry, floor + 0.05)),
-                F::Fridge => Some((StashKind::Fridge, floor + 0.05)),
+                F::Pantry => Some((StashKind::Pantry, floor)),
+                F::Fridge => Some((StashKind::Fridge, floor)),
                 F::KitchenBin => Some((StashKind::KitchenBin, top)),
                 F::Counter if kind == RoomKind::Kitchen => Some((StashKind::Worktop, top)),
                 F::Table if kind == RoomKind::Kitchen && r.chance(0.5) => Some((StashKind::Worktop, top)),
-                F::Shelving if matches!(kind, RoomKind::GarageBay | RoomKind::Basement) && r.chance(0.35) => Some((StashKind::StoredFeed, floor + 0.05)),
+                F::Shelving if matches!(kind, RoomKind::GarageBay | RoomKind::Basement) && r.chance(0.35) => Some((StashKind::StoredFeed, floor)),
                 _ => None,
             };
             if let Some((k, z)) = st {
@@ -161,11 +174,22 @@ impl<'a> B<'a> {
         self.it.furniture.extend(placed);
     }
 
+    fn hits_inner_wall(&self, piece: &Furniture) -> bool {
+        let cs = piece.corners();
+        self.it.walls.iter().any(|w| {
+            w.level == piece.level
+                && (cs.iter().any(|q| sim::map::dist_seg(*q, w.a, w.b) < sim::map::INNER_WALL_HALF_M)
+                    || sim::map::dist_seg(piece.centre, w.a, w.b) < sim::map::INNER_WALL_HALF_M
+                    || (0..4).any(|i| area::geom::seg_intersect(cs[i], cs[(i + 1) % 4], w.a, w.b).is_some()))
+        })
+    }
+
     fn fits(&self, piece: &Furniture, placed: &[Furniture]) -> bool {
         let reach = Furniture { half: Vec2::new(piece.half.x, piece.half.y + 0.5), ..*piece };
         let hides = piece.kind.top_m() >= 1.4 && self.it.windows.iter().any(|w| w.level == piece.level && [w.a, w.b].iter().any(|q| reach.covers(*q)));
         !hides
-            && piece.corners().iter().all(|q| self.level_contains(piece.level as usize, *q, OUTER_WALL_M - 0.02))
+            && piece.corners().iter().all(|q| self.level_contains(piece.level as usize, *q, OUTER_WALL_M - 0.01))
+            && !self.hits_inner_wall(piece)
             && !self.blocks_way(piece)
             && !self.it.furniture.iter().chain(placed).any(|p| overlaps(p, piece))
     }

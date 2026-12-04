@@ -111,14 +111,14 @@ pub fn drive(seed: u32) -> (Surface, Color) {
     surf(if seed % 10 < cut { a } else { b })
 }
 
-pub fn wall(wall: WallKind) -> (Surface, f32) {
+pub fn wall(wall: WallKind, seed: u32) -> (Surface, f32) {
     match wall {
-        WallKind::Brick => (Surface::Brick, 0.4),
-        WallKind::Wood => (Surface::Weatherboard, 0.2),
+        WallKind::Brick => (Surface::Brick, if seed & 1 == 0 { 0.25 } else { 0.75 }),
+        WallKind::Wood => (Surface::Weatherboard, if seed & 1 == 0 { 0.15 } else { 0.45 }),
         WallKind::Plaster => (Surface::Render, 0.0),
-        WallKind::Stone => (Surface::Stone, 0.4),
+        WallKind::Stone => (Surface::Stone, if seed & 1 == 0 { 0.25 } else { 0.75 }),
         WallKind::Concrete => (Surface::Concrete, 0.0),
-        WallKind::Glass => (Surface::Plain, 0.0),
+        WallKind::Glass => (Surface::Glass, 0.08),
         WallKind::Metal => (Surface::Metal, 0.0),
     }
 }

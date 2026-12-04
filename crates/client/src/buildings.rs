@@ -422,7 +422,7 @@ fn garage_door(k: &mut Kit, g0: f32, g1: f32, trim: Color, seed: u32) {
     k.paint(DARK, S::Plastic, 0.4).boxed(v(m, 0.3, 0.05), v(0.2, 0.03, 0.04));
 }
 
-fn roof(g: &mut Geo, faces: &[Vec<Vec3>], cover: Skin, trim: Color, gutters: bool) {
+fn roof(g: &mut Geo, faces: &[Vec<Vec3>], cover: Skin, trim: Color, gutters: bool, overhang: f32) {
     const THICK: f32 = 0.1;
     let key = |p: Vec3| ((p.x * 12.0).round() as i32, (p.y * 12.0).round() as i32, (p.z * 12.0).round() as i32);
     let up = |f: &Vec<Vec3>| {
@@ -454,15 +454,24 @@ fn roof(g: &mut Geo, faces: &[Vec<Vec3>], cover: Skin, trim: Color, gutters: boo
             if sides.len() == 1 {
                 let flat_out = v(-run.z, 0.0, run.x).normalize_or(Vec3::X);
                 let out = if flat_out.dot((a + b) * 0.5 - mid) >= 0.0 { flat_out } else { -flat_out };
+                let (ea, eb) = if overhang > 0.0 && n.y > 0.35 {
+                    let slope = v(out.x, -(out.x * n.x + out.z * n.z) / n.y, out.z) * overhang;
+                    let (a2, b2) = (a + slope, b + slope);
+                    g.paint(cover.0, cover.1, cover.2).quad(a, b, b2, a2, n);
+                    g.paint(shade(trim, 0.9), S::Boards, 0.0).quad(a - Vec3::Y * THICK, b - Vec3::Y * THICK, b2 - Vec3::Y * THICK, a2 - Vec3::Y * THICK, -n);
+                    (a2, b2)
+                } else {
+                    (a, b)
+                };
                 g.paint(trim, S::Paint, 0.5);
-                g.quad(a + Vec3::Y * 0.004, b + Vec3::Y * 0.004, b - Vec3::Y * (THICK + 0.06), a - Vec3::Y * (THICK + 0.06), out);
-                g.quad(a, b, b - Vec3::Y * (THICK + 0.06), a - Vec3::Y * (THICK + 0.06), -out);
+                g.quad(ea + Vec3::Y * 0.004, eb + Vec3::Y * 0.004, eb - Vec3::Y * (THICK + 0.06), ea - Vec3::Y * (THICK + 0.06), out);
+                g.quad(ea, eb, eb - Vec3::Y * (THICK + 0.06), ea - Vec3::Y * (THICK + 0.06), -out);
                 let level = run.y.abs() < len * 0.04;
                 if level && gutters && n.dot(out) > 0.02 && len > 0.6 {
                     let o = out * 0.07 - Vec3::Y * 0.06;
-                    g.paint(trim, S::Paint, 0.4).tube(&[(a + o, 0.052), (b + o, 0.052)], 8);
+                    g.paint(trim, S::Paint, 0.4).tube(&[(ea + o, 0.052), (eb + o, 0.052)], 8);
                 } else if !level {
-                    g.paint(trim, S::Paint, 0.5).beam(a + out * 0.02 - Vec3::Y * 0.05, b + out * 0.02 - Vec3::Y * 0.05, 0.035, 0.17);
+                    g.paint(trim, S::Paint, 0.5).beam(ea + out * 0.02 - Vec3::Y * 0.05, eb + out * 0.02 - Vec3::Y * 0.05, 0.035, 0.17);
                 }
             } else if sides.len() == 2 && ka < kb {
                 let other = if sides[0].dot(n) > sides[1].dot(n) { sides[1] } else { sides[0] };
@@ -586,7 +595,7 @@ pub fn building(l: &mut Layers, pools: &mut Geo, glazed: &mut BTreeSet<(usize, u
     }
     let (wall_c, roof_c, sloped) = building_paint(bd, idx);
     let (home, outbuilding, h) = (home(bd), bd.kind == BuildingKind::Garage || bd.kind == BuildingKind::Shed && bd.height < 4.0, bd.height);
-    let (wall_s, bond) = vernacular::wall(bd.wall);
+    let (wall_s, bond) = vernacular::wall(bd.wall, seed);
     let wall: Skin = if bd.kind == BuildingKind::Shed && bd.wall == WallKind::Wood { (shade(wall_c, 0.95), S::Boards, 0.4) } else { (wall_c, wall_s, bond) };
     let fa = vernacular::facade(bd, map, wall_c, seed >> 2);
     let trim = if bd.wall == WallKind::Wood && seed >> 9 & 3 == 0 { fa.frame } else { candy(228, 226, 218) };
@@ -761,7 +770,7 @@ pub fn building(l: &mut Layers, pools: &mut Geo, glazed: &mut BTreeSet<(usize, u
     if !bd.roof_faces.is_empty() {
         let (faces, drops): (Vec<_>, Vec<_>) = bd.roof_faces.iter().chain(&bd.roof_completion).partition(|f| f.plane().is_some());
         let placed = |f: &area::RoofFace| -> Vec<Vec3> { f.vertices.iter().map(|p| to_bevy(MapVec2::new(p[0], p[1]), p[2])).collect() };
-        roof(g, &faces.into_iter().map(placed).collect::<Vec<_>>(), cover, trim, sloped);
+        roof(g, &faces.into_iter().map(placed).collect::<Vec<_>>(), cover, trim, sloped, if sloped { 0.28 } else { 0.0 });
         g.paint(wall.0, wall.1, wall.2);
         for d in drops.into_iter().map(placed).filter(|d| d.len() == 4) {
             let n = (d[1] - d[0]).cross(Vec3::Y).normalize_or(Vec3::X);
@@ -772,7 +781,7 @@ pub fn building(l: &mut Layers, pools: &mut Geo, glazed: &mut BTreeSet<(usize, u
     } else if let Some(r) = pitched_roof(bd) {
         let (over, rect) = (outset(poly, sim::map::ROOF_OVERHANG), is_rectangle(poly) && bd.roof.shape == RoofShape::Auto);
         let faces: Vec<Vec<Vec3>> = r.faces().into_iter().map(|f| if rect { f } else { crate::indoor::clip_convex(&over, &f) }).filter(|f| f.len() > 2).map(|f| f.iter().map(|p| to_bevy(*p, r.height_at(*p))).collect()).collect();
-        roof(g, &faces, cover, trim, true);
+        roof(g, &faces, cover, trim, true, 0.0);
         g.paint(shade(trim, 0.88), S::Boards, 0.0);
         for [a, b, c] in triangulate(&over) { g.tri(to_bevy(a, r.eave - 0.1), to_bevy(b, r.eave - 0.1), to_bevy(c, r.eave - 0.1), Vec3::NEG_Y); }
         g.paint(wall.0, wall.1, wall.2);
@@ -794,7 +803,14 @@ pub fn building(l: &mut Layers, pools: &mut Geo, glazed: &mut BTreeSet<(usize, u
     }
     for part in bd.parts.iter().filter(|p| p.outline.len() >= 3 && p.top_m > p.base_m + 0.1) {
         g.paint(wall.0, wall.1, wall.2).walls(&part.outline, part.base_m, part.top_m);
-        g.paint(roof_c, S::Membrane, 0.0).polygon(&part.outline, part.top_m);
+        if let Some(r) = sim::map::pitched_outline(&part.outline, &part.roof, 0.0, part.top_m, None) {
+            let over = outset(&part.outline, sim::map::ROOF_OVERHANG);
+            let faces: Vec<Vec<Vec3>> = r.faces().into_iter().map(|f| crate::indoor::clip_convex(&over, &f)).filter(|f| f.len() > 2).map(|f| f.iter().map(|p| to_bevy(*p, r.height_at(*p))).collect()).collect();
+            let pcover = (roof_c, vernacular::pitched_roof(bd), 0.0);
+            roof(g, &faces, pcover, trim, true, 0.0);
+        } else {
+            g.paint(roof_c, S::Membrane, 0.0).polygon(&part.outline, part.top_m);
+        }
     }
     let brick = if wall.1 == S::Brick { shade(wall_c, 0.92) } else { candy(150, 92, 76) };
     for p in &roof_pieces(bd, idx) { piece(g, p, brick); }

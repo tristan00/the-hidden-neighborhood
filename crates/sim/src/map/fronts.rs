@@ -74,18 +74,19 @@ pub fn style(b: &Building, map: &MapData, seed: u32) -> Style {
     let storeys = b.storey_count();
     let measured = (b.height - 0.3) / storeys.max(1) as f32;
     let old = matches!(e, Era::Historic | Era::Interwar);
+    let rise = super::pitched_roof(b).map_or(b.roof.rise_m, |r| (r.ridge - r.eave).max(b.roof.rise_m));
     let mut s = Style {
         era: e,
         storey_h: if b.storeys >= 1.0 && (2.5..4.5).contains(&measured) { measured } else { storey },
         bay_w: bay_w * (0.92 + (seed % 5) as f32 * 0.04),
         porch: b.kind == BuildingKind::House && storeys <= 2 && !dense_core(map) && seed >> 7 & 3 == 0,
         bay_storeys: if house && old && seed >> 9 & 3 == 0 { storeys.min(2) } else { 0 },
-        dormers: house && b.roof.rise_m >= 2.6 && seed >> 11 & 3 != 0,
+        dormers: house && rise >= 2.1 && seed >> 11 & 3 != 0,
     };
     if let Some(hs) = b.style {
         use area::HouseStyle as H;
         match hs {
-            H::Cape => { s.dormers = b.roof.rise_m >= 1.8; s.bay_w = s.bay_w.min(2.5); s.bay_storeys = 0; }
+            H::Cape => { s.dormers = rise >= 1.6; s.bay_w = s.bay_w.min(2.5); s.bay_storeys = 0; }
             H::Colonial => { s.bay_w = s.bay_w.min(2.45); s.bay_storeys = 0; }
             H::Ranch => { s.dormers = false; s.bay_storeys = 0; s.bay_w *= 1.15; s.porch &= seed >> 7 & 3 == 0; }
             H::RaisedRanch | H::SplitLevel => { s.dormers = false; s.bay_storeys = 0; s.porch = false; s.bay_w *= 1.12; }
@@ -323,10 +324,15 @@ pub fn shop_slots(map: &MapData, bi: usize) -> Vec<ShopSlot> {
     let small_y = (b.height - 0.55).clamp(2.15, 3.25).min((b.height - 0.45).max(1.85));
     let slot = |e: usize, t: f32, width: f32, anchor: bool| {
         let (a, along, out, _) = wall(e);
-        ShopSlot { store: None, edge: e, centre: a + along * t, along, out, width, sign_y: if anchor { (b.height - 0.9).clamp(2.8, b.height - 0.7).max(2.6) } else { small_y }, anchor }
+        ShopSlot { store: None, edge: e, centre: a + along * t, along, out, width, sign_y: if anchor { (b.height - 0.9).clamp(2.8, (b.height - 0.7).max(2.8)).max(2.6) } else { small_y }, anchor }
     };
     if stores.is_empty() {
-        return vec![slot(door.edge, at, (len * 0.85).min(4.0), false)];
+        let count = ((len - 1.0) / SHOP_UNIT_M).floor().clamp(1.0, 6.0) as usize;
+        if count <= 1 {
+            return vec![slot(door.edge, at, (len * 0.85).min(6.0), false)];
+        }
+        let w = (len - 1.0) / count as f32;
+        return (0..count).map(|i| slot(door.edge, 0.5 + w * (i as f32 + 0.5), w - 0.15, false)).collect();
     }
     let big = len >= 24.0 && rank(stores[0].category) == 0;
     let (mut slots, mut spans) = (Vec::new(), Vec::new());

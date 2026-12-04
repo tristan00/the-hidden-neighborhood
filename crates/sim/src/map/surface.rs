@@ -87,9 +87,10 @@ pub fn outset(poly: &[Vec2], d: f32) -> Vec<Vec2> {
     (0..n)
         .map(|i| {
             let (p, prev, next) = (poly[i], poly[(i + n - 1) % n], poly[(i + 1) % n]);
-            let m = edge_normal(prev, p) + edge_normal(p, next);
-            let l = m.len();
-            if l < 1e-4 { p } else { p + m * (d / l) }
+            let (n0, n1) = (edge_normal(prev, p), edge_normal(p, next));
+            let m = n0 + n1;
+            let denom = (1.0 + n0.dot(n1)).max(0.35);
+            if m.len() < 1e-4 { p } else { p + m * (d / denom) }
         })
         .collect()
 }
@@ -233,9 +234,11 @@ fn oriented_rect(poly: &[Vec2], u: Vec2, grow: f32) -> [Vec2; 4] {
     [u * s0 + v * t0, u * s1 + v * t0, u * s1 + v * t1, u * s0 + v * t1]
 }
 
-pub fn pitched_roof(b: &Building) -> Option<PitchedRoof> {
-    if !b.roof_faces.is_empty() { return None }
-    let form = match b.roof.shape {
+pub fn pitched_outline(poly: &[Vec2], roof: &super::Roof, base: f32, height: f32, auto_form: Option<RoofForm>) -> Option<PitchedRoof> {
+    if poly.len() < 3 {
+        return None;
+    }
+    let form = match roof.shape {
         RoofShape::Flat => return None,
         RoofShape::Gabled => RoofForm::Gable,
         RoofShape::Hipped | RoofShape::Complex => RoofForm::Hip,
@@ -244,34 +247,43 @@ pub fn pitched_roof(b: &Building) -> Option<PitchedRoof> {
         RoofShape::Mansard => RoofForm::Mansard,
         RoofShape::Gambrel => RoofForm::Gambrel,
         RoofShape::Pyramid => RoofForm::Pyramid,
-        RoofShape::Auto if b.kind == BuildingKind::House && b.footprint.len() >= 3 && !is_rectangle(&b.footprint) => RoofForm::Gable,
-        RoofShape::Auto => {
-            if !matches!(b.kind, BuildingKind::House | BuildingKind::Garage | BuildingKind::Shed | BuildingKind::Restaurant) || !is_rectangle(&b.footprint) {
-                return None;
-            }
-            let mut p = outset(&b.footprint, ROOF_OVERHANG);
-            if p[1].dist(p[2]) > p[0].dist(p[1]) {
-                p.rotate_left(1);
-            }
-            let short = p[1].dist(p[2]);
-            let rise = if b.roof.rise_m > 0.0 { b.roof.rise_m } else { (short * 0.28).clamp(0.8, 2.2) };
-            return Some(PitchedRoof { corners: [p[0], p[1], p[2], p[3]], eave: b.base_m + b.height - ROOF_EAVE_DROP, ridge: b.base_m + b.height + rise, form: RoofForm::Gable });
+        RoofShape::Auto => auto_form?,
+    };
+    let (corners, short) = if roof.shape == RoofShape::Auto && is_rectangle(poly) {
+        let mut p = outset(poly, ROOF_OVERHANG);
+        if p[1].dist(p[2]) > p[0].dist(p[1]) {
+            p.rotate_left(1);
         }
-    };
-    if b.footprint.len() < 3 {
-        return None;
-    }
-    let u = if b.roof.ridge_dir.len() > 1e-3 { b.roof.ridge_dir.norm() } else { longest_edge_dir(&b.footprint) };
-    let corners = oriented_rect(&b.footprint, u, ROOF_OVERHANG);
-    let short = corners[1].dist(corners[2]);
-    let rise = if b.roof.rise_m > 0.0 {
-        b.roof.rise_m
-    } else if form == RoofForm::Skillion {
-        (short * 0.15).clamp(0.4, 1.5)
+        let s = p[1].dist(p[2]);
+        ([p[0], p[1], p[2], p[3]], s)
     } else {
-        (short * 0.28).clamp(0.8, 2.2)
+        let u = if roof.ridge_dir.len() > 1e-3 { roof.ridge_dir.norm() } else { longest_edge_dir(poly) };
+        let c = oriented_rect(poly, u, ROOF_OVERHANG);
+        let s = c[1].dist(c[2]);
+        (c, s)
     };
-    Some(PitchedRoof { corners, eave: b.base_m + b.height - ROOF_EAVE_DROP, ridge: b.base_m + b.height + rise, form })
+    let rise = if roof.rise_m > 0.0 {
+        roof.rise_m
+    } else if form == RoofForm::Skillion {
+        (short * 0.16).clamp(0.45, 1.8)
+    } else {
+        (short * 0.3).clamp(0.9, 3.2)
+    };
+    Some(PitchedRoof { corners, eave: base + height - ROOF_EAVE_DROP, ridge: base + height + rise, form })
+}
+
+pub fn pitched_roof(b: &Building) -> Option<PitchedRoof> {
+    if !b.roof_faces.is_empty() { return None }
+    let area = signed_area(&b.footprint).abs();
+    let auto_form = match b.kind {
+        BuildingKind::House | BuildingKind::Terrace | BuildingKind::Garage | BuildingKind::Shed | BuildingKind::Restaurant => {
+            Some(if is_rectangle(&b.footprint) || b.kind == BuildingKind::Terrace { RoofForm::Gable } else { RoofForm::Hip })
+        }
+        BuildingKind::Apartments if b.storey_count() <= 3 && area < 380.0 => Some(RoofForm::Hip),
+        BuildingKind::Shop | BuildingKind::School if b.storey_count() <= 2 && area < 350.0 => Some(RoofForm::Gable),
+        _ => None,
+    };
+    pitched_outline(&b.footprint, &b.roof, b.base_m, b.height, auto_form)
 }
 
 pub fn roof_height(b: &Building, p: Vec2) -> f32 {

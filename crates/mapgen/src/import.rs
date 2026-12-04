@@ -228,7 +228,8 @@ fn building(b: &area::Building, size: f32) -> Option<Building> {
         height = height.clamp(storeys.floor() * 1.75, storeys.ceil() * 4.5);
     }
     height = if height.is_finite() && height > 0.0 { height } else { priors::height(kind, None) };
-    let wall = match b.wall {
+    let industrial = kind == BuildingKind::Other && b.purpose.as_deref().is_some_and(|p| ["industrial", "warehouse", "manufactur", "storage", "hangar", "factory"].iter().any(|k| p.contains(k)));
+    let wall = match b.wall.or(b.modelled.wall) {
         Some(area::Wall::Brick) => WallKind::Brick,
         Some(area::Wall::Stone) => WallKind::Stone,
         Some(area::Wall::Concrete) => WallKind::Concrete,
@@ -236,6 +237,7 @@ fn building(b: &area::Building, size: f32) -> Option<Building> {
         Some(area::Wall::Metal) => WallKind::Metal,
         Some(area::Wall::Wood) => WallKind::Wood,
         Some(area::Wall::Plaster) => WallKind::Plaster,
+        None if industrial => WallKind::Metal,
         None => kind.default_wall(),
     };
     let shape = b.roof.shape.or(b.modelled.roof_shape).map_or(RoofShape::Auto, roof_shape);
@@ -246,7 +248,7 @@ fn building(b: &area::Building, size: f32) -> Option<Building> {
     let bearing = |d: Option<f32>| d.filter(|v| v.is_finite()).map_or(Vec2::ZERO, |d| Vec2::new(d.to_radians().sin(), d.to_radians().cos()));
     let ridge_dir = bearing(b.roof.ridge_bearing_deg);
     let source = if b.roof.shape.is_some() || !b.roof_faces.is_empty() { Source::Observed } else { Source::Generated };
-    let roof_material = b.roof.material.or_else(|| (shape == RoofShape::Flat).then_some(b.modelled.roof_material).flatten());
+    let roof_material = b.roof.material.or(b.modelled.roof_material);
     let mut out = Building {
         kind,
         kind_source: if b.kind == area::BuildingKind::Other { Source::Generated } else { Source::Observed },

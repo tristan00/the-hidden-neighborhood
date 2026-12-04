@@ -509,7 +509,7 @@ fn show_indoors(
     let (pos, z) = match settings.fixed_camera {
         Some((x, y, eye)) if settings.shot_manifest.is_some() => {
             let at = MapVec2::new(x, y);
-            (at, if settings.fixed_abs_z { eye } else { map.0.ground_height(at) + eye })
+            (at, if settings.fixed_abs_z { eye } else { map.0.walking_height(at) + eye })
         }
         _ => (p.pos, p.feet),
     };

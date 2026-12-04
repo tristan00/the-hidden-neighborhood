@@ -167,7 +167,7 @@ fn cut(w: vec3<f32>, at: vec2<f32>, code: u32, size: f32, alpha: f32, dx: vec3<f
         return true;
     }
     let face = normalize(cross(dx, dy));
-    return layer < SPRAYS && size == 0.0 && smoothstep(0.28, 0.06, abs(dot(face, normalize(view.world_position - w)))) > g;
+    return layer < SPRAYS && size == 0.0 && smoothstep(0.14, 0.03, abs(dot(face, normalize(view.world_position - w)))) > g;
 }
 
 @if(PREPASS_PIPELINE && PREPASS_FRAGMENT)

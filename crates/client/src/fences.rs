@@ -131,7 +131,7 @@ impl<'a> Run<'a> {
         let mut k = s.kit(&mut l.solid);
         if self.masonry() {
             let brick = f.material == FenceMaterial::Brick;
-            let (surface, bond) = vernacular::wall(if brick { WallKind::Brick } else { WallKind::Stone });
+            let (surface, bond) = vernacular::wall(if brick { WallKind::Brick } else { WallKind::Stone }, 0);
             k.paint(if brick { self.skin.brick } else { self.skin.stone }, surface, if brick { bond } else { 0.2 });
             k.g.cuboid(k.at + Vec3::Y * (y0 + y1) * 0.5, Vec3::new(len, y1 - y0, 0.22), s.yaw());
             return;

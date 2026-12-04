@@ -37,7 +37,7 @@ impl<'a> B<'a> {
                         if r.chance(0.3) {
                             let p = self.w((first.s0 + first.s1).min(first.s0 + 0.5), (first.t0 + first.t1).min(first.t0 + 0.5));
                             if self.level_contains(bl, p, OUTER_WALL_M) {
-                                self.it.stashes.push(Stash { kind: StashKind::Pantry, level: bl as u8, pos: p, z: self.level(bl).floor_z + 0.05 });
+                                self.it.stashes.push(Stash { kind: StashKind::Pantry, level: bl as u8, pos: p, z: self.level(bl).floor_z });
                             }
                         }
                     }

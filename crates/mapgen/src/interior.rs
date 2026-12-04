@@ -358,7 +358,36 @@ pub fn add_interiors(map: &mut MapData, seed: u64) {
             });
             let floors: Vec<f32> = it.levels.iter().map(|l| l.floor_z).collect();
             let passages = &it.passages;
-            it.furniture.retain(|f| !blocks_door(passages, floors[f.level as usize], f));
+            let mut removed = Vec::new();
+            it.furniture.retain(|f| {
+                let keep = !blocks_door(passages, floors[f.level as usize], f);
+                if !keep {
+                    removed.push((f.level, f.centre));
+                }
+                keep
+            });
+            if !removed.is_empty() {
+                it.stashes.retain(|s| {
+                    let fz = floors.get(s.level as usize).copied().unwrap_or(0.0);
+                    !(s.z > fz + 0.1 && removed.iter().any(|&(lv, c)| lv == s.level && c.dist(s.pos) < 0.7))
+                });
+            }
+            let clamp_pt = |p: Vec2| Vec2::new(p.x.clamp(0.0, map.width), p.y.clamp(0.0, map.height));
+            for rm in &mut it.rooms {
+                for q in &mut rm.outline {
+                    *q = clamp_pt(*q);
+                }
+            }
+            it.rooms.retain(|rm| rm.outline.len() >= 3 && rm.outline.iter().all(|q| q.x.is_finite() && q.y.is_finite()));
+            for w in &mut it.walls {
+                w.a = clamp_pt(w.a);
+                w.b = clamp_pt(w.b);
+            }
+            it.furniture.retain(|f| map.in_bounds(f.centre) && f.half.x > 0.0 && f.half.y > 0.0);
+            it.stashes.retain(|s| map.in_bounds(s.pos) && s.z.is_finite());
+            if it.rooms.is_empty() {
+                continue;
+            }
             let base = map.buildings[bi].base_m;
             if base != 0.0 {
                 for l in &mut it.levels { l.floor_z += base; l.ceiling_z += base; }
@@ -392,7 +421,7 @@ struct B<'a> {
     it: Interior,
     g: usize,
     storeys: usize,
-    todo: Vec<(usize, RoomKind, Rect)>,
+    todo: Vec<(usize, RoomKind, Rect, Option<StoreCategory>, bool)>,
     back_door: Option<Vec2>,
     garage_door: Option<GarageOpening>,
 }
@@ -504,8 +533,8 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
     }
     bld.below_and_above(found, r);
     bld.windows_and_entries(map, door.map(|d| d.at), h, year, found, r);
-    for (li, kind, rc) in std::mem::take(&mut bld.todo) {
-        bld.furnish(li, kind, rc, r);
+    for (li, kind, rc, ucat, school) in std::mem::take(&mut bld.todo) {
+        bld.furnish_masked(li, kind, rc, ucat, school, r);
     }
     bld.hidden(h, year, found, r);
     Some(bld.it)

@@ -202,12 +202,15 @@ fn cut(map: &mut MapData, a: Vec2, b: Vec2, envelopes: &[Vec<Vec2>]) -> (usize, 
         }
         map.stores.sort_by(|x, y| x.building.cmp(&y.building).then(x.name.cmp(&y.name)));
     }
+    let clamp_poly = |poly: Vec<Vec2>| -> Vec<Vec2> {
+        poly.into_iter().map(|p| Vec2::new(p.x.clamp(0.0, map.width), p.y.clamp(0.0, map.height))).collect()
+    };
     let mut extra_water: Vec<Area> = Vec::new();
     let mut gone: Vec<usize> = Vec::new();
     for (i, ar) in map.areas.iter_mut().enumerate().filter(|(_, a)| a.kind == AreaKind::Water) {
         if let Some(pieces) = carve(&ar.polygon, a, b) {
             bridges += 1;
-            let mut it = pieces.into_iter();
+            let mut it = pieces.into_iter().map(&clamp_poly).filter(|p| p.len() >= 3);
             match it.next() {
                 Some(first) => ar.polygon = first,
                 None => gone.push(i),
@@ -221,7 +224,13 @@ fn cut(map: &mut MapData, a: Vec2, b: Vec2, envelopes: &[Vec<Vec2>]) -> (usize, 
         map.areas.remove(i);
     }
     map.areas.extend(extra_water);
-    if gates + bridges > 0 { map.paths.push(Way::new(vec![a, b], HALF_WIDTH * 2.0)); }
+    if gates + bridges > 0 {
+        let a = Vec2::new(a.x.clamp(0.0, map.width), a.y.clamp(0.0, map.height));
+        let b = Vec2::new(b.x.clamp(0.0, map.width), b.y.clamp(0.0, map.height));
+        if a.dist(b) > 1e-3 {
+            map.paths.push(Way::new(vec![a, b], HALF_WIDTH * 2.0));
+        }
+    }
     (gates, bridges)
 }
 

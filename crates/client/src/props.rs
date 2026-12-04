@@ -223,8 +223,8 @@ pub fn pole(k: &mut Kit, st: &Street) {
 }
 
 pub fn post(k: &mut Kit, h: f32) {
-    k.paint(STEEL, S::Galvanised, 0.0).taper(Vec3::Y * -0.05, Vec3::Y * h, 0.033, 0.033, 12)
-        .turn(Vec3::Y * h, Vec3::Y, &[(0.036, 0.0), (0.036, 0.012), (0.0, 0.02)], 12);
+    k.paint(STEEL, S::Galvanised, 0.0).taper(Vec3::Y * -0.1, Vec3::Y * h, 0.048, 0.046, 12)
+        .turn(Vec3::Y * h, Vec3::Y, &[(0.052, 0.0), (0.052, 0.015), (0.0, 0.024)], 12);
 }
 
 pub fn disc(k: &mut Kit, y: f32, z: f32, r: f32, col: Color, n: usize, start: f32) {
@@ -263,39 +263,39 @@ pub struct Marks<'a> {
 }
 
 pub fn stop_sign(k: &mut Kit, m: &mut Marks) {
-    post(k, 2.7);
-    for (z, r, c) in [(0.045, 0.415, candy(238, 238, 234)), (0.053, 0.388, candy(184, 26, 34)), (0.038, 0.415, candy(140, 144, 144))] {
-        disc(k, 2.32, z, r, c, 8, PI / 8.0);
+    post(k, 2.75);
+    for (z, r, c) in [(0.058, 0.46, candy(238, 238, 234)), (0.066, 0.43, candy(184, 26, 34)), (0.05, 0.46, candy(140, 144, 144))] {
+        disc(k, 2.34, z, r, c, 8, PI / 8.0);
     }
-    say(k, m, v(0.0, 2.32, 0.065), Quat::IDENTITY, (0.58, 0.24), "STOP", [184, 26, 34], WHITE);
+    say(k, m, v(0.0, 2.34, 0.078), Quat::IDENTITY, (0.64, 0.27), "STOP", [184, 26, 34], WHITE);
 }
 
 pub fn give_way(k: &mut Kit) {
-    post(k, 2.55);
-    for (z, r, c) in [(0.045, 0.52, candy(190, 26, 34)), (0.053, 0.34, candy(244, 244, 240)), (0.038, 0.52, candy(140, 144, 144))] {
-        disc(k, 2.3, z, r, c, 3, -FRAC_PI_2);
+    post(k, 2.6);
+    for (z, r, c) in [(0.058, 0.56, candy(190, 26, 34)), (0.066, 0.37, candy(244, 244, 240)), (0.05, 0.56, candy(140, 144, 144))] {
+        disc(k, 2.32, z, r, c, 3, -FRAC_PI_2);
     }
 }
 
 pub fn speed_sign(k: &mut Kit, m: &mut Marks, st: &Street, zone: bool) {
-    let height = st.height(2.3).clamp(1.2, 4.0);
-    post(k, height + if zone { 0.5 } else { 0.35 });
+    let height = st.height(2.35).clamp(1.2, 4.0);
+    post(k, height + if zone { 0.55 } else { 0.4 });
     if zone {
-        k.paint(candy(244, 244, 240), S::Paint, 0.45).plate(v(0.0, height, 0.045), &rounded(0.62, 0.8, 0.05), 0.012)
+        k.paint(candy(244, 244, 240), S::Paint, 0.45).plate(v(0.0, height, 0.058), &rounded(0.68, 0.88, 0.05), 0.012)
             .paint(candy(28, 28, 30), S::Paint, 0.45)
-            .boxes(&[(v(0.0, height + 0.375, 0.053), v(0.54, 0.012, 0.004)), (v(0.0, height - 0.375, 0.053), v(0.54, 0.012, 0.004))])
-            .pair_x(0.285, height, 0.053, v(0.012, 0.68, 0.004));
+            .boxes(&[(v(0.0, height + 0.41, 0.066), v(0.6, 0.012, 0.004)), (v(0.0, height - 0.41, 0.066), v(0.6, 0.012, 0.004))])
+            .pair_x(0.31, height, 0.066, v(0.012, 0.74, 0.004));
     }
     let mid = height - if zone { 0.07 } else { 0.0 };
-    let r = if zone { 0.26 } else { 0.32 };
-    disc(k, mid, 0.05, r, candy(196, 26, 34), 28, 0.0);
-    disc(k, mid, 0.058, r * 0.78, candy(246, 246, 242), 28, 0.0);
+    let r = if zone { 0.29 } else { 0.36 };
+    disc(k, mid, 0.062, r, candy(196, 26, 34), 28, 0.0);
+    disc(k, mid, 0.07, r * 0.78, candy(246, 246, 242), 28, 0.0);
     let limit = st.detail.and_then(|d| d.speed_limit_kph).unwrap_or(50);
     let number = if st.map.speed_unit == SpeedUnit::Mph { (limit as f32 / 8.04672).round() as u16 * 5 } else { limit };
     let mut line = |y: f32, z: f32, w: f32, h: f32, text: &str| say(k, m, v(0.0, y, z), Quat::IDENTITY, (w, h), text, WHITE, INK);
-    line(mid, 0.072, 0.28, 0.24, &number.to_string());
+    line(mid, 0.084, 0.32, 0.27, &number.to_string());
     if zone {
-        line(height + 0.29, 0.06, 0.5, 0.13, "ZONE");
+        line(height + 0.32, 0.072, 0.54, 0.14, "ZONE");
     }
 }
 

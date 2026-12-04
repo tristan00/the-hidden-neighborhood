@@ -223,7 +223,7 @@ impl Fleet {
             if !tag.is_empty() {
                 c.spawn((Mesh3d(meshes.add(tag.into_mesh())), MeshMaterial3d(self.solid.clone()), span(0.0, 26.0), NotShadowCaster));
             }
-            c.spawn((Mesh3d(self.pool.clone()), MeshMaterial3d(self.shade.clone()), Transform::from_xyz(0.0, 0.02, 0.0).with_scale(Vec3::new(f.len * 0.53, 1.0, f.wide * 0.58)), span(0.0, 60.0), NotShadowCaster));
+            c.spawn((Mesh3d(self.pool.clone()), MeshMaterial3d(self.shade.clone()), Transform::from_xyz(0.0, 0.012, 0.0).with_scale(Vec3::new(f.len * 0.46, 1.0, f.wide * 0.50)), span(0.0, 60.0), NotShadowCaster));
         }).id()
     }
 }

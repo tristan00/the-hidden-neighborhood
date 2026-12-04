@@ -59,9 +59,6 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) {
     m.build_index();
     let mut rng = Rng::new(seed ^ SALT);
     let mut placed: Vec<Prop> = Vec::new();
-    let mut years: Vec<u16> = m.lots.iter().filter(|l| l.residential && l.year_built > 0).map(|l| l.year_built).collect();
-    years.sort_unstable();
-    let median_year = years.get(years.len() / 2).copied().unwrap_or(0);
     let put = |m: &MapData, placed: &mut Vec<Prop>, kind: PropKind, p: Vec2| -> bool {
         if free(m, p, placed) && !footway(m, p) {
             placed.push(Prop { kind, pos: p });
@@ -130,13 +127,14 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) {
             let w = &m.roads[*r];
             if w.service || arms.iter().all(|(q, _)| q == r || m.roads[*q].service)
                 || w.width >= widest - 0.5 && widths.iter().filter(|x| **x >= widest - 0.5).count() < arms.len()
-                || w.width > 10.0 || (i % 2 == 1 && arms.len() > 3 && rng.unit_f32() < 0.5)
+                || w.width > 10.0
             {
                 continue;
             }
             let off = streets::kit(w, true).max(streets::kit(w, false));
             let p = c + *d * (w.width * 0.5 + 5.0) + d.perp() * off;
-            if put(m, &mut placed, PropKind::StopSign, p) { m.prop_facing.push((p, *d)); }
+            let pk = if i % 2 == 1 && arms.len() > 3 && rng.unit_f32() < 0.5 { PropKind::GiveWaySign } else { PropKind::StopSign };
+            if put(m, &mut placed, pk, p) { m.prop_facing.push((p, *d)); }
         }
         if !post_box {
             let (r1, d1) = arms[arms.len() - 1];
@@ -182,10 +180,9 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) {
     let count = |k: &[BuildingKind]| m.buildings.iter().filter(|b| k.contains(&b.kind)).count();
     let (houses, attached) = (count(&[BuildingKind::House]), count(&[BuildingKind::Terrace, BuildingKind::Apartments]));
     let attached_share = attached as f32 / (houses + attached).max(1) as f32;
-    let poles = !m.wires.is_empty() || houses >= 8 && attached_share < 0.3 && crate::priors::rural(m);
+    let poles = !m.wires.is_empty() || (houses >= 4 && attached_share < 0.45 && !sim::map::dense_core(m));
     let len = |w: &Way| w.along_to(w.points.len() - 1);
-    let planned = median_year == 0 && m.roads.iter().filter(|w| !w.service).any(|w| w.turns() > 0.0);
-    if poles && !planned {
+    if poles {
         let total = |ws: &[Way]| ws.iter().map(len).sum::<f32>();
         let alley_share = total(&m.alleys) / total(&m.roads).max(1.0);
         let mut lines: Vec<Way> = m.alleys.clone();
@@ -201,7 +198,7 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) {
     }
     let spacing = 34.0;
     let mut facing = Vec::new();
-    for (w, gap) in m.roads.iter().filter(|w| !w.service && !w.unlit && (w.lit || w.kerbed())).map(|w| (w, spacing)).chain(m.alleys.iter().filter(|w| !w.unlit).map(|w| (w, 45.0))).chain(m.paths.iter().filter(|w| w.lit).map(|w| (w, 40.0))) {
+    for (w, gap) in m.roads.iter().filter(|w| !w.service && !w.unlit && (w.lit || w.kerbed() || w.width >= 6.0)).map(|w| (w, spacing)).chain(m.alleys.iter().filter(|w| !w.unlit).map(|w| (w, 45.0))).chain(m.paths.iter().filter(|w| w.lit).map(|w| (w, 40.0))) {
         let (mut s, mut left) = (4.0 + rng.unit_f32() * (gap - 8.0), rng.unit_f32() < 0.5);
         while s < len(w) {
             let p = beside(w, s, left);
@@ -213,6 +210,39 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) {
                 s += gap;
             } else {
                 s += 3.0;
+            }
+        }
+    }
+    for w in m.roads.iter().filter(|w| w.drawn && !w.service && len(w) >= 60.0) {
+        let total = len(w);
+        let side_left = m.driving_side == sim::map::DrivingSide::Left;
+        let mut s = 22.0 + rng.unit_f32() * 25.0;
+        while s < total - 15.0 {
+            let p = beside(w, s, side_left);
+            let near = placed.iter().chain(&m.props).any(|q| matches!(q.kind, PropKind::SpeedLimitSign | PropKind::SpeedZoneSign) && q.pos.dist(p) < 85.0);
+            if !near && put(m, &mut placed, PropKind::SpeedLimitSign, p) {
+                let (_, u) = w.at(s);
+                facing.push((p, -u));
+                s += 110.0;
+            } else {
+                s += 14.0;
+            }
+        }
+    }
+    for a in m.areas.iter().filter(|a| a.kind == sim::map::AreaKind::CarPark && sim::map::signed_area(&a.polygon).abs() >= 300.0) {
+        let n = a.polygon.len();
+        for i in 0..n {
+            let (u0, u1) = (a.polygon[i], a.polygon[(i + 1) % n]);
+            let d = u0.dist(u1);
+            if d < 14.0 { continue; }
+            let count = (d / 28.0).floor().max(1.0) as usize;
+            let inward = (area::geom::centroid(&a.polygon) - u0.lerp(u1, 0.5)).norm();
+            for k in 0..count {
+                let p = u0.lerp(u1, (k as f32 + 0.5) / count as f32) + inward * 0.9;
+                let spaced = !placed.iter().chain(&m.props).any(|q| q.kind == PropKind::Streetlamp && q.pos.dist(p) < 20.0);
+                if spaced && put(m, &mut placed, PropKind::Streetlamp, p) {
+                    facing.push((p, -inward.perp()));
+                }
             }
         }
     }
@@ -255,6 +285,7 @@ fn public_street_kit(m: &mut MapData, rng: &mut Rng, placed: &mut Vec<Prop>) {
     let mut rec_placed = 0usize;
     let mut cam_placed = 0usize;
     let mut planter_placed = 0usize;
+    let mut bollard_placed = 0usize;
     for bi in 0..m.buildings.len() {
         let commercial = matches!(m.buildings[bi].kind, BuildingKind::Shop | BuildingKind::Restaurant) || !m.stores_in(bi).is_empty();
         if !commercial {
@@ -265,6 +296,14 @@ fn public_street_kit(m: &mut MapData, rng: &mut Rng, placed: &mut Vec<Prop>) {
             let p = d.at + d.out * 0.85 + d.along * 1.9;
             if !has_near(m, placed, PropKind::Fixture(FixtureKind::Planter), p, 6.0) && put_fix(m, placed, FixtureKind::Planter, p, d.out) {
                 planter_placed += 1;
+            }
+        }
+        if bollard_placed < 14 {
+            for sgn in [-1.0f32, 1.0] {
+                let p = d.at + d.out * 1.2 + d.along * (1.35 * sgn);
+                if !has_near(m, placed, PropKind::Fixture(FixtureKind::Bollard), p, 1.5) && put_fix(m, placed, FixtureKind::Bollard, p, d.out) {
+                    bollard_placed += 1;
+                }
             }
         }
         if cam_placed < 6 {

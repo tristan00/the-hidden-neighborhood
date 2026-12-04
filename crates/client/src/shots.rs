@@ -38,6 +38,8 @@ pub(crate) fn manifest_shots(
     mut settings: ResMut<Settings>,
     time: Res<Time>,
     shown: Res<crate::screen::Shown>,
+    grove: Option<Res<crate::flora::Grove>>,
+    leaf_mats: Res<Assets<crate::flora::leaves::LeafMaterial>>,
     mut pinned: Option<ResMut<crate::lighting::PinnedHour>>,
     mut state: Local<Option<ManifestState>>,
     mut commands: Commands,
@@ -69,16 +71,17 @@ pub(crate) fn manifest_shots(
         settings.heading = spec.heading;
         settings.cam_pitch = Some(spec.pitch);
         settings.cam_fov = spec.fov;
-        if let (Some(h), Some(p)) = (spec.hour, pinned.as_mut()) {
-            p.0 = Some(h);
+        if let Some(p) = pinned.as_mut() {
+            p.0 = spec.hour;
         }
         if let Some(parent) = spec.out.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         let _ = std::fs::remove_file(&spec.out);
     }
-    st.settle += 1;
-    if st.settle >= 10 {
+    st.settle = st.settle.saturating_add(1);
+    let flora_ready = grove.as_ref().is_none_or(|g| g.settled(&leaf_mats));
+    if st.settle >= 10 && (flora_ready || st.settle >= 90) {
         capture(&mut commands, spec.out.clone());
         st.waiting = Some((spec.out.clone(), 0));
     }

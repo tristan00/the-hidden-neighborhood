@@ -373,21 +373,32 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let broad = vnoise(g * 0.11) * 0.6 + vnoise(g * 0.43 + 5.0) * 0.4;
             tone = tone * (0.86 + 0.28 * broad);
             if (kind == 18u) {
-                tone = tone * mix(0.66, 1.0, smoothstep(20.0, 52.0, distance(w, view.world_position)));
-                tone = tone * mix(vec3<f32>(0.92, 1.0, 0.9), vec3<f32>(1.1, 1.02, 0.86), vnoise(g * 0.23 + 31.0));
-                tone = tone * mix(vec3<f32>(1.0), vec3<f32>(1.34, 1.02, 0.66), 0.55 * smoothstep(0.58, 0.82, vnoise(g * 0.17 + 77.0) * 0.7 + vnoise(g * 0.9 + 13.0) * 0.3));
+                tone = tone * mix(0.72, 1.0, smoothstep(18.0, 52.0, distance(w, view.world_position)));
+                let mottle = vnoise(g * 0.08 + 19.0) * 0.65 + vnoise(g * 0.27 + 31.0) * 0.35;
+                tone = tone * mix(vec3<f32>(0.82, 0.90, 0.76), vec3<f32>(1.06, 0.98, 0.80), mottle);
+                let dry = smoothstep(0.52, 0.82, vnoise(g * 0.14 + 77.0) * 0.65 + vnoise(g * 0.75 + 13.0) * 0.35);
+                tone = tone * mix(vec3<f32>(1.0), vec3<f32>(1.18, 0.96, 0.68), 0.65 * dry);
             }
         } else if (abs(n.y) < 0.3) {
             let streak = vnoise(vec2<f32>(dot(w.xz, vec2<f32>(-n.z, n.x)) * 1.3, w.y * 0.14));
             tone = tone * (0.93 + 0.1 * streak + 0.05 * vnoise(w.xz * 0.31 + w.y * 0.4));
+            if (kind == 5u) {
+                let u_ax = dot(w.xz, vec2<f32>(-n.z, n.x));
+                let px = fract(u_ax / 2.4);
+                let py = fract(w.y / 3.0);
+                let seam = max(1.0 - smoothstep(0.004, 0.014, min(px, 1.0 - px)), 1.0 - smoothstep(0.004, 0.014, min(py, 1.0 - py)));
+                let panel_id = hash2(vec2<f32>(floor(u_ax / 2.4), floor(w.y / 3.0)));
+                tone = tone * (0.92 + 0.16 * panel_id) * (1.0 - 0.32 * seam);
+            }
         }
         col = base * tone;
         let j = kinds[kind][1].z;
         var joint = base * j;
         if (j < 0.0) {
-            joint = vec3<f32>(0.4, 0.38, 0.34) * (0.55 + 0.9 * dot(base, vec3<f32>(0.33)));
+            let lum = dot(base, vec3<f32>(0.33));
+            joint = mix(vec3<f32>(0.72, 0.70, 0.66), vec3<f32>(0.30, 0.28, 0.26), smoothstep(0.28, 0.52, lum));
         }
-        col = mix(col, joint, tap.joint * 0.9);
+        col = mix(col, joint, tap.joint * 0.92);
         if (kind == 12u || kind == 13u || kind == 14u || kind == 24u || (kind == 5u && n.y > 0.7)) {
             col = col * 0.66;
         }

@@ -29,7 +29,10 @@ impl<'a> B<'a> {
         if inn.w() > 2.6 && inn.d() > 4.8 && r.chance(0.5) {
             let along = if inn.d() > inn.w() { self.f.v } else { self.f.u };
             let centre = self.w((inn.s0 + inn.s1) * 0.5, (inn.t0 + inn.t1) * 0.5 - 0.2);
-            self.it.furniture.push(Furniture { kind: FurnitureKind::Car, level: li as u8, centre, along, half: Vec2::new(2.3, 0.9) });
+            let car = Furniture { kind: FurnitureKind::Car, level: li as u8, centre, along, half: Vec2::new(2.3, 0.9) };
+            if car.corners().iter().all(|q| self.level_contains(li, *q, OUTER_WALL_M)) {
+                self.it.furniture.push(car);
+            }
         }
         self.furnish(li, RoomKind::GarageBay, Rect { t0: inn.t0 + 0.5, ..inn }, r);
     }
@@ -40,7 +43,9 @@ impl<'a> B<'a> {
         self.furnish(li, RoomKind::Storage, inn, r);
         if r.chance(0.3) {
             let p = self.w(inn.s0 + 0.3, inn.t1 - 0.3);
-            self.it.stashes.push(Stash { kind: StashKind::StoredFeed, level: li as u8, pos: p, z: self.level(li).floor_z });
+            if self.level_contains(li, p, OUTER_WALL_M) {
+                self.it.stashes.push(Stash { kind: StashKind::StoredFeed, level: li as u8, pos: p, z: self.level(li).floor_z });
+            }
         }
     }
 
@@ -61,14 +66,19 @@ impl<'a> B<'a> {
         if school {
             let mut t = rc.t0 + 1.0;
             while t + 0.8 < rc.t1 - 0.6 {
-                let mut s = rc.s0 + 0.9;
-                while s + 0.6 < rc.s1 - 0.6 {
+                let mut s = rc.s0 + 0.7;
+                while s + 0.6 < rc.s1 - 0.5 {
                     let d = Furniture { kind: FurnitureKind::Desk, level: li as u8, centre: self.w(s + 0.4, t), along: self.f.u, half: Vec2::new(0.4, 0.3) };
-                    self.place_piece(li, d, 0.1);
+                    if self.place_piece(li, d, 0.08) {
+                        let ch = Furniture { kind: FurnitureKind::Chair, level: li as u8, centre: d.centre - self.f.v * 0.52, along: self.f.u, half: Vec2::new(0.22, 0.22) };
+                        self.place_piece(li, ch, 0.06);
+                    }
                     s += 1.4;
                 }
-                t += 1.5;
+                t += 1.6;
             }
+            let bc = Furniture { kind: FurnitureKind::Bookcase, level: li as u8, centre: self.w((rc.s0 + rc.s1) * 0.5, rc.t1 - 0.3), along: self.f.u, half: Vec2::new(0.9, 0.2) };
+            self.place_piece(li, bc, 0.08);
             return;
         }
         let Some(cat) = cat else {
@@ -77,19 +87,20 @@ impl<'a> B<'a> {
         };
         let floor = self.level(li).floor_z;
         let tills = if cat == C::Supermarket { ((rc.w() / 4.0).floor() as usize).clamp(1, 8) } else { 1 };
+        let before = self.it.furniture.len();
         for k in 0..tills {
-            let half = if tills > 1 { Vec2::new(0.9, 0.4) } else { Vec2::new((rc.w() * 0.15).clamp(0.5, 1.3), 0.35) };
+            let half = if tills > 1 { Vec2::new(0.9, 0.4) } else { Vec2::new((rc.w() * 0.18).clamp(0.5, 1.3), 0.35) };
             let cs = if tills > 1 { rc.s0 + 1.2 + k as f32 * 3.0 + half.x } else { rc.s0 + (rc.w() * 0.5).min(1.8) };
-            let c = Furniture { kind: FurnitureKind::ServiceCounter, level: li as u8, centre: self.w(cs, rc.t0 + 1.4_f32.min(rc.d() * 0.4)), along: self.f.u, half };
-            self.place_piece(li, c, 0.25);
+            let c = Furniture { kind: FurnitureKind::ServiceCounter, level: li as u8, centre: self.w(cs, rc.t0 + 1.2_f32.min(rc.d() * 0.35)), along: self.f.u, half };
+            self.place_piece(li, c, 0.12);
         }
         let (piece, half, gap, row_gap) = match cat {
-            C::FastFood | C::Restaurant | C::Cafe | C::Bakery | C::IceCream | C::Bar => (FurnitureKind::Table, Vec2::new(0.45, 0.45), 1.1, 1.8),
-            C::Hardware => (FurnitureKind::Shelving, Vec2::new(1.8, 0.45), 1.6, 2.6),
-            C::Books => (FurnitureKind::Bookcase, Vec2::new(1.6, 0.2), 1.4, 2.0),
-            C::Clothing | C::Department | C::Furniture | C::Sports | C::Electronics | C::Other => (FurnitureKind::Table, Vec2::new(0.9, 0.6), 1.5, 2.4),
-            C::Bank => (FurnitureKind::Desk, Vec2::new(0.7, 0.4), 2.0, 2.6),
-            _ => (FurnitureKind::ShopShelf, Vec2::new(1.6, 0.35), 1.4, 2.2),
+            C::FastFood | C::Restaurant | C::Cafe | C::Bakery | C::IceCream | C::Bar => (FurnitureKind::Table, Vec2::new(0.45, 0.45), 1.0, 1.7),
+            C::Hardware => (FurnitureKind::Shelving, Vec2::new(1.4, 0.4), 1.4, 2.2),
+            C::Books => (FurnitureKind::Bookcase, Vec2::new(1.3, 0.2), 1.2, 1.9),
+            C::Clothing | C::Department | C::Furniture | C::Sports | C::Electronics | C::Other => (FurnitureKind::Table, Vec2::new(0.75, 0.5), 1.3, 2.1),
+            C::Bank => (FurnitureKind::Desk, Vec2::new(0.7, 0.4), 1.6, 2.2),
+            _ => (FurnitureKind::ShopShelf, Vec2::new(1.3, 0.32), 1.2, 2.0),
         };
         let stock = match cat {
             C::Supermarket | C::Convenience => Some((StashKind::ShopStock, 0.9)),
@@ -99,22 +110,22 @@ impl<'a> B<'a> {
             C::Department => Some((StashKind::ShopStock, 0.08)),
             _ => None,
         };
-        let mut t = rc.t0 + 2.6;
-        while t + half.y < rc.t1 - 0.8 {
-            let mut s = rc.s0 + 0.9;
-            while s + half.x * 2.0 < rc.s1 - 0.9 {
+        let mut t = rc.t0 + 1.5;
+        while t + half.y < rc.t1 - 0.5 {
+            let mut s = rc.s0 + 0.5;
+            while s + half.x * 2.0 < rc.s1 - 0.5 {
                 let f = Furniture { kind: piece, level: li as u8, centre: self.w(s + half.x, t), along: self.f.u, half };
                 s += half.x * 2.0 + gap;
-                if self.place_piece(li, f, 0.25) {
+                if self.place_piece(li, f, 0.12) {
                     if piece == FurnitureKind::Table && cat.serves_food() {
                         for ds in [-0.7f32, 0.7] {
                             let ch = Furniture { kind: FurnitureKind::Chair, level: li as u8, centre: f.centre + self.f.u * ds, along: self.f.u, half: Vec2::new(0.22, 0.22) };
-                            self.place_piece(li, ch, 0.15);
+                            self.place_piece(li, ch, 0.08);
                         }
                     }
                     if let Some((kind, p)) = stock {
                         if r.chance(p) {
-                            self.it.stashes.push(Stash { kind, level: li as u8, pos: f.centre, z: floor + 0.05 });
+                            self.it.stashes.push(Stash { kind, level: li as u8, pos: f.centre, z: floor });
                         }
                     }
                 }
@@ -124,16 +135,58 @@ impl<'a> B<'a> {
         if cat.sells_food() || matches!(cat, C::Bakery | C::IceCream) {
             let n = if cat == C::Supermarket { ((rc.w() - 1.6) / 1.2).floor().max(1.0) as usize } else { 2 };
             for k in 0..n {
-                let s0 = rc.s0 + 0.8 + k as f32 * 1.2;
-                if s0 + 1.1 >= rc.s1 - 0.5 {
+                let s0 = rc.s0 + 0.6 + k as f32 * 1.2;
+                if s0 + 1.1 >= rc.s1 - 0.4 {
                     break;
                 }
-                let f = Furniture { kind: FurnitureKind::Fridge, level: li as u8, centre: self.w(s0 + 0.55, rc.t1 - 0.5), along: self.f.u, half: Vec2::new(0.55, 0.35) };
-                if self.place_piece(li, f, 0.2) {
+                let f = Furniture { kind: FurnitureKind::Fridge, level: li as u8, centre: self.w(s0 + 0.55, rc.t1 - 0.45), along: self.f.u, half: Vec2::new(0.55, 0.35) };
+                if self.place_piece(li, f, 0.12) {
                     let sk = if cat == C::Bakery { StashKind::Worktop } else { StashKind::Fridge };
-                    self.it.stashes.push(Stash { kind: sk, level: li as u8, pos: f.centre, z: floor + 0.05 });
+                    self.it.stashes.push(Stash { kind: sk, level: li as u8, pos: f.centre, z: floor });
                 }
             }
+        }
+        if self.it.furniture.len() == before {
+            let (cs, ct) = rc.centre();
+            let fb = Furniture { kind: FurnitureKind::ServiceCounter, level: li as u8, centre: self.w(cs, ct), along: self.f.u, half: Vec2::new((rc.w() * 0.28).clamp(0.45, 0.9), 0.32) };
+            self.place_piece(li, fb, 0.08);
+        }
+    }
+
+    pub(super) fn furnish_masked(&mut self, li: usize, kind: RoomKind, rc: Rect, ucat: Option<StoreCategory>, school: bool, r: &mut R) {
+        use StoreCategory as C;
+        let floor = self.level(li).floor_z;
+        match kind {
+            RoomKind::Public => self.furnish_public(li, rc, ucat, school, r),
+            RoomKind::Back => {
+                if ucat.is_some_and(|c| c.serves_food()) {
+                    self.furnish(li, RoomKind::Kitchen, rc, r);
+                    let surface = self.it.furniture.iter().rev().find(|f| f.level as usize == li && matches!(f.kind, FurnitureKind::Counter | FurnitureKind::Table) && rc.contains_pt(self.f.to_local(f.centre).x, self.f.to_local(f.centre).y));
+                    if let Some(f) = surface {
+                        self.it.stashes.push(Stash { kind: StashKind::Restaurant, level: li as u8, pos: f.centre, z: floor + f.kind.top_m() });
+                    } else {
+                        let p = self.w((rc.s0 + rc.s1) * 0.5, (rc.t0 + rc.t1) * 0.5);
+                        if self.level_contains(li, p, OUTER_WALL_M) {
+                            self.it.stashes.push(Stash { kind: StashKind::Restaurant, level: li as u8, pos: p, z: floor });
+                        }
+                    }
+                } else {
+                    self.furnish(li, RoomKind::Storage, rc, r);
+                    let sk = ucat.and_then(|c| match c {
+                        C::PetStore => Some(StashKind::PetFood),
+                        C::Hardware => Some(StashKind::StoredFeed),
+                        C::Supermarket | C::Convenience | C::Alcohol | C::Fuel | C::Pharmacy => Some(StashKind::ShopStock),
+                        _ => None,
+                    });
+                    if let Some(sk) = sk {
+                        let p = self.w(rc.s0 + 0.4, rc.t1 - 0.4);
+                        if self.level_contains(li, p, OUTER_WALL_M) {
+                            self.it.stashes.push(Stash { kind: sk, level: li as u8, pos: p, z: floor });
+                        }
+                    }
+                }
+            }
+            _ => self.furnish(li, kind, rc, r),
         }
     }
 
@@ -249,7 +302,6 @@ impl<'a> B<'a> {
 
         for k in 0..self.storeys {
             let li = self.storey(k);
-            let floor = self.level(li).floor_z;
             let rooms = &level_rects[k];
             if rooms.is_empty() {
                 continue;
@@ -281,33 +333,7 @@ impl<'a> B<'a> {
                 }
             }
             for &(kind, rc, ucat, _) in rooms {
-                match kind {
-                    RoomKind::Public => self.furnish_public(li, rc, ucat, school, r),
-                    RoomKind::Back => {
-                        if ucat.is_some_and(|c| c.serves_food()) {
-                            self.furnish(li, RoomKind::Kitchen, rc, r);
-                            let p = self.w((rc.s0 + rc.s1) * 0.5, (rc.t0 + rc.t1) * 0.5);
-                            if self.level_contains(li, p, OUTER_WALL_M) {
-                                self.it.stashes.push(Stash { kind: StashKind::Restaurant, level: li as u8, pos: p, z: floor + 0.9 });
-                            }
-                        } else {
-                            self.furnish(li, RoomKind::Storage, rc, r);
-                            let sk = ucat.and_then(|c| match c {
-                                C::PetStore => Some(StashKind::PetFood),
-                                C::Hardware => Some(StashKind::StoredFeed),
-                                C::Supermarket | C::Convenience | C::Alcohol | C::Fuel | C::Pharmacy => Some(StashKind::ShopStock),
-                                _ => None,
-                            });
-                            if let Some(sk) = sk {
-                                let p = self.w(rc.s0 + 0.4, rc.t1 - 0.4);
-                                if self.level_contains(li, p, OUTER_WALL_M) {
-                                    self.it.stashes.push(Stash { kind: sk, level: li as u8, pos: p, z: floor + 0.05 });
-                                }
-                            }
-                        }
-                    }
-                    _ => self.furnish(li, kind, rc, r),
-                }
+                self.todo.push((li, kind, rc, ucat, school));
             }
         }
     }

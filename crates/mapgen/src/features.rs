@@ -357,8 +357,8 @@ impl Maker<'_> {
             }
             let pos = self.m.props[pi].pos;
             let street = self.m.roads.iter().any(|r| dist_to_way(pos, r) <= r.width * 0.5 + 5.0);
-            let mut height_m = self.range(6.0, 14.0);
-            let mut crown_radius_m = self.range(2.0, 4.0);
+            let mut height_m = self.range(6.5, 14.5);
+            let mut crown_radius_m = (height_m * self.range(0.28, 0.42)).clamp(2.4, 5.8);
             let mut height_measured = false;
             let source = origins.iter().find(|(p, _)| (p.x - pos.x).abs() < 0.01 && (p.y - pos.y).abs() < 0.01).map_or(sim::map::Source::Generated, |o| o.1);
             if let Some(&(_, r, h)) = crowns.iter().find(|(p, _, _)| (p.x - pos.x).abs() < 0.01 && (p.y - pos.y).abs() < 0.01) {

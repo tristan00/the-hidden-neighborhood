@@ -18,6 +18,8 @@ struct House {
     height: f32,
     rise: f32,
     wall: Color,
+    wall_surf: Surface,
+    wall_var: f32,
     roof: Color,
 }
 
@@ -48,7 +50,8 @@ fn edges(map: &MapData) -> Vec<Edge> {
         let (lo, hi) = b.footprint.iter().fold((MapVec2::new(f32::MAX, f32::MAX), MapVec2::new(f32::MIN, f32::MIN)), |(lo, hi), p| (MapVec2::new(lo.x.min(p.x), lo.y.min(p.y)), MapVec2::new(hi.x.max(p.x), hi.y.max(p.y))));
         let (wall, roof, sloped) = crate::world_mesh::building_paint(b, i);
         let (a, w) = ((hi.x - lo.x).max(hi.y - lo.y), (hi.x - lo.x).min(hi.y - lo.y));
-        let house = House { len: a.min(40.0), wid: (area / a).clamp(4.0, w.max(4.0)), height: b.height, rise: if sloped { b.roof.rise_m.max(1.5) } else { 0.0 }, wall, roof };
+        let (wall_surf, wall_var) = crate::vernacular::wall(b.wall, i as u32);
+        let house = House { len: a.min(40.0), wid: (area / a).clamp(4.0, w.max(4.0)), height: b.height, rise: if sloped { b.roof.rise_m.max(1.5) } else { 0.0 }, wall, wall_surf, wall_var, roof };
         let k = if near(c) { side(map, c).0 } else { i % 4 };
         if near(c) {
             e[k].built += area;
@@ -166,7 +169,7 @@ pub fn build(map: &MapData, g: &mut Geo, stands: &mut Vec<Stand>, ground: Color,
                 let q = Quat::from_rotation_y(ang);
                 let c = to_bevy(p, base);
                 let corner = |x: f32, z: f32, y: f32| c + q * Vec3::new(x * len * 0.5, y, z * wid * 0.5);
-                g.paint(shade(hs.wall, 0.95), Surface::Render, 0.0);
+                g.paint(shade(hs.wall, 0.95), hs.wall_surf, hs.wall_var);
                 for (x0, z0, x1, z1) in [(-1.0, -1.0, 1.0, -1.0), (1.0, -1.0, 1.0, 1.0), (1.0, 1.0, -1.0, 1.0), (-1.0, 1.0, -1.0, -1.0)] {
                     let out = q * Vec3::new(x0 + x1, 0.0, z0 + z1);
                     g.quad(corner(x0, z0, -0.5), corner(x1, z1, -0.5), corner(x1, z1, hs.height), corner(x0, z0, hs.height), out);

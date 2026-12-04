@@ -34,11 +34,11 @@ impl Stand {
 
 const CELL: f32 = 30.0;
 const FAR_CELL: [f32; 2] = [150.0, 420.0];
-const NEAR_END: f32 = 34.0;
-const MID_END: f32 = 120.0;
+const NEAR_END: f32 = 48.0;
+const MID_END: f32 = 135.0;
 const HALF: f32 = CELL * 0.71;
-const BUILDS: usize = 5;
-const STEP: f32 = 12.0;
+const BUILDS: usize = 6;
+const STEP: f32 = 18.0;
 
 type Distant = Arc<BTreeMap<Key, (LeafGeo, LeafGeo)>>;
 
@@ -83,6 +83,13 @@ pub struct Grove {
     plots: BTreeMap<(i32, i32), Plot>,
     trees: Vec<Tree>,
     leaf: Handle<LeafMaterial>,
+}
+
+impl Grove {
+    pub fn settled(&self, mats: &Assets<LeafMaterial>) -> bool {
+        let busy = self.models.values().any(Grown::busy) || self.plots.values().flat_map(|c| &c.grown).any(Grown::busy);
+        !busy && mats.get(&self.leaf).is_none_or(|m| m.extension.reach.x >= NEAR_END - 1.0 && m.extension.reach.y >= MID_END - 1.0)
+    }
 }
 
 #[derive(Resource, Default)]

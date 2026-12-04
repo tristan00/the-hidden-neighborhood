@@ -399,20 +399,20 @@ impl<'a> B<'a> {
                 let raw = if along_t {
                     let (s0, s1) = span_1d(lp.x, bw, inn.s0, inn.s1);
                     let (t0, t1) = if pos_dir {
-                        let t0 = (lp.y + OUTER_WALL_M).clamp(inn.t0, inn.t1 - 1.0);
+                        let t0 = (lp.y + OUTER_WALL_M).clamp(inn.t0, (inn.t1 - 1.0).max(inn.t0));
                         (t0, (t0 + bd).min(inn.t1))
                     } else {
-                        let t1 = (lp.y - OUTER_WALL_M).clamp(inn.t0 + 1.0, inn.t1);
+                        let t1 = (lp.y - OUTER_WALL_M).clamp((inn.t0 + 1.0).min(inn.t1), inn.t1);
                         ((t1 - bd).max(inn.t0), t1)
                     };
                     Rect { s0, s1, t0, t1 }
                 } else {
                     let (t0, t1) = span_1d(lp.y, bw, inn.t0, inn.t1);
                     let (s0, s1) = if pos_dir {
-                        let s0 = (lp.x + OUTER_WALL_M).clamp(inn.s0, inn.s1 - 1.0);
+                        let s0 = (lp.x + OUTER_WALL_M).clamp(inn.s0, (inn.s1 - 1.0).max(inn.s0));
                         (s0, (s0 + bd).min(inn.s1))
                     } else {
-                        let s1 = (lp.x - OUTER_WALL_M).clamp(inn.s0 + 1.0, inn.s1);
+                        let s1 = (lp.x - OUTER_WALL_M).clamp((inn.s0 + 1.0).min(inn.s1), inn.s1);
                         ((s1 - bd).max(inn.s0), s1)
                     };
                     Rect { s0, s1, t0, t1 }
@@ -566,8 +566,8 @@ impl<'a> B<'a> {
             let big = core_mask.largest_rect()?;
             let w = want_w.min(big.w());
             let d = want_d.min(big.d());
-            let s0 = (front_in.0 - w * 0.5).clamp(big.s0, big.s1 - w);
-            let t0 = (front_in.1 - 0.5).clamp(big.t0, big.t1 - d);
+            let s0 = (front_in.0 - w * 0.5).clamp(big.s0, (big.s1 - w).max(big.s0));
+            let t0 = (front_in.1 - 0.5).clamp(big.t0, (big.t1 - d).max(big.t0));
             Some(core_mask.snap_rect(Rect { s0, s1: s0 + w, t0, t1: t0 + d }))
         })
     }
@@ -751,7 +751,7 @@ impl<'a> B<'a> {
             }
             for (sp, &u) in spots.iter().zip(&used) {
                 if u && sp.kind != Hall {
-                    self.todo.push((li, sp.kind, sp.rc));
+                    self.todo.push((li, sp.kind, sp.rc, None, false));
                 }
             }
         }

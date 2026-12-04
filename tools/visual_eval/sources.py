@@ -246,6 +246,41 @@ def snap_site_to_street(site: dict[str, Any], radius_deg: float = 0.015) -> dict
     return site
 
 
+def parse_capture_time(captured: str, lon: float) -> tuple[int | None, float | None]:
+    s = str(captured or "").strip()
+    if not s:
+        return None, None
+    from datetime import datetime, timezone
+
+    dt: datetime | None = None
+    if s.isdigit():
+        val = int(s)
+        if val > 10_000_000_000:
+            val /= 1000.0
+        dt = datetime.fromtimestamp(val, tz=timezone.utc)
+    else:
+        for fmt in ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S.%f%z", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+            try:
+                norm = s.replace("Z", "+00:00") if s.endswith("Z") else s
+                dt = datetime.strptime(norm, fmt)
+                break
+            except ValueError:
+                continue
+    if dt is None:
+        return None, None
+    doy = int(dt.timetuple().tm_yday)
+    if dt.hour == 0 and dt.minute == 0 and dt.second == 0 and len(s) <= 10:
+        return doy, None
+    if dt.tzinfo is not None:
+        utc = dt.astimezone(timezone.utc)
+        local_h = (utc.hour + utc.minute / 60.0 + lon / 15.0) % 24.0
+    else:
+        local_h = dt.hour + dt.minute / 60.0
+    if not (6.5 <= local_h <= 19.5):
+        local_h = None
+    return doy, round(local_h, 2) if local_h is not None else None
+
+
 def _ang_diff(a: float, b: float) -> float:
     d = abs((a - b) % 360.0)
     return min(d, 360.0 - d)
@@ -373,20 +408,29 @@ def fetch_street_photos(
                 cands.append(row)
 
     cands.sort(key=lambda c: (0 if c["is_pano"] else 1, 0 if c["src"] == "panoramax" else 1))
+    has_pano = any(c["is_pano"] for c in cands)
+    reserve_oblique = min(4, max(3, max_photos - 2)) if (vary_angles and has_pano and max_photos >= 4) else (max_photos - 1 if (vary_angles and has_pano and max_photos > 1) else 0)
+    forward_cap = max(1, max_photos - reserve_oblique)
     used_panos: list[dict[str, Any]] = []
     for c in cands:
-        if len(out) >= max_photos:
+        if len(out) >= forward_cap:
             break
         if accept_pose(c["pid"], c["lat"], c["lon"], c["heading"], c["url"], c["captured"], c["src"], c["hfov_deg"], c["is_pano"], 0.0):
             if c["is_pano"]:
                 used_panos.append(c)
 
-    if vary_angles and len(out) < max_photos and used_panos:
-        for yaw in (60.0, -60.0, 120.0):
-            for c in used_panos:
+    if vary_angles and len(out) < max_photos:
+        pano_pool = used_panos + [c for c in cands if c["is_pano"] and c not in used_panos]
+        for yaw in (55.0, -55.0, 90.0, -90.0):
+            for c in pano_pool:
                 if len(out) >= max_photos:
                     break
                 accept_pose(c["pid"], c["lat"], c["lon"], c["heading"], c["url"], c["captured"], c["src"], c["hfov_deg"], True, yaw)
+
+    for c in cands:
+        if len(out) >= max_photos:
+            break
+        accept_pose(c["pid"], c["lat"], c["lon"], c["heading"], c["url"], c["captured"], c["src"], c["hfov_deg"], c["is_pano"], 0.0)
 
     for p in (out_dir / site["id"] / "street_real").glob("*_raw.jpg") if (out_dir / site["id"] / "street_real").exists() else []:
         p.unlink(missing_ok=True)

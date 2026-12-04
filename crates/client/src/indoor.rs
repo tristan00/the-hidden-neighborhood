@@ -225,22 +225,31 @@ impl<'a> House<'a> {
 
     fn roof(&self, g: &mut Geo, b: &Building, fz: f32) {
         let n = self.inner.len();
+        let s = turn(&self.inner);
         let under = |p: MapVec2| to_bevy(p, (roof_height(b, p) - ROOF_THICK_M).max(fz));
         for i in 0..n {
             let (a, c) = (self.inner[i], self.inner[(i + 1) % n]);
+            let u = unit(a, c);
+            let inward = Vec3::new(-u.y * s, 0.0, -u.x * s);
             let pieces = len(a, c).ceil().max(1.0) as usize;
             for k in 0..pieces {
                 let (p, q) = (lerp(a, c, k as f32 / pieces as f32), lerp(a, c, (k + 1) as f32 / pieces as f32));
-                g.quad(to_bevy(p, fz), to_bevy(q, fz), under(q), under(p), under(centroid(&self.inner)) - under(p));
+                g.quad(to_bevy(p, fz), to_bevy(q, fz), under(q), under(p), inward);
+            }
+        }
+        if let Some(r) = sim::map::pitched_roof(b) {
+            for f in r.faces() {
+                let clipped = clip_convex(&self.inner, &f);
+                for [a, bq, c] in crate::geom::triangulate(&clipped) {
+                    g.tri(under(a), under(bq), under(c), Vec3::NEG_Y);
+                }
+            }
+        } else {
+            for [a, bq, c] in crate::geom::triangulate(&self.inner) {
+                g.tri(under(a), under(bq), under(c), Vec3::NEG_Y);
             }
         }
         let (lo, hi) = sim::map::bbox(&b.footprint);
-        for (x, y) in (0..((hi.x - lo.x).ceil() as usize)).flat_map(|x| (0..((hi.y - lo.y).ceil() as usize)).map(move |y| (lo.x + x as f32, lo.y + y as f32))) {
-            if point_in_polygon(MapVec2::new(x + 0.5, y + 0.5), &b.footprint) {
-                let c = |dx: f32, dy: f32| under(MapVec2::new(x + dx, y + dy));
-                g.quad(c(0.0, 0.0), c(1.0, 0.0), c(1.0, 1.0), c(0.0, 1.0), Vec3::NEG_Y);
-            }
-        }
         let along = (0..n).map(|i| (self.inner[i], self.inner[(i + 1) % n])).max_by(|p, q| len(p.0, p.1).total_cmp(&len(q.0, q.1))).map_or(MapVec2::new(1.0, 0.0), |e| unit(e.0, e.1));
         let reach = (hi.x - lo.x).hypot(hi.y - lo.y) * 0.5;
         let mid = lerp(lo, hi, 0.5);
@@ -544,6 +553,8 @@ fn interior_geo(map: &MapData, bi: usize, glazed: &dyn Fn(usize) -> bool) -> Bui
             for (ri, rm) in rooms() {
                 if rm.kind == RoomKind::GarageBay {
                     out.g.paint(tone(&look::FENCE_WOOD, 0.8), Surface::Boards, 0.5);
+                } else {
+                    out.g.paint(if l.kind == LevelKind::Storey { white[0].1 } else { tone(&look::FENCE_WOOD, 0.8) }, Surface::Plain, 0.0);
                 }
                 out.within(Some(ri), None);
                 for part in holed(&rm.outline, &wells) {
@@ -568,6 +579,18 @@ fn interior_geo(map: &MapData, bi: usize, glazed: &dyn Fn(usize) -> bool) -> Bui
                     let within = step(step(a, u, (w[0] + w[1]) * 0.5), inward, 0.4);
                     out.within(h.near(li, within), None);
                     face(&mut out.g, step(a, u, w[0]), step(a, u, w[1]), (fz, ceil), &shifted, &h.bands(l, h.room(li, within)), inward);
+                }
+            }
+            for hole in b.holes.iter().filter(|ho| ho.len() >= 3) {
+                let ring = outset(hole, sim::map::OUTER_WALL_M);
+                let hs = turn(&ring);
+                for i in 0..ring.len() {
+                    let (a, c) = (ring[i], ring[(i + 1) % ring.len()]);
+                    let u = unit(a, c);
+                    let outward = MapVec2::new(u.y * hs, -u.x * hs);
+                    let within = step(lerp(a, c, 0.5), outward, 0.4);
+                    out.within(h.near(li, within), None);
+                    face(&mut out.g, a, c, (fz, ceil), &[], &h.bands(l, h.room(li, within)), outward);
                 }
             }
         }
@@ -624,7 +647,10 @@ fn interior_geo(map: &MapData, bi: usize, glazed: &dyn Fn(usize) -> bool) -> Bui
         }
         for (fi, f) in it.furniture.iter().enumerate().filter(|(_, f)| f.level as usize == li) {
             let mut panes = std::mem::take(&mut out.glass);
-            furniture::furniture(out.within(h.near(li, f.centre), None), &mut panes, &h, f, fi, l);
+            let g = out.within(h.near(li, f.centre), None);
+            let start = g.mark();
+            furniture::furniture(g, &mut panes, &h, f, fi, l);
+            g.tint_from(start, |q| 0.72 + 0.28 * ((q.y - fz) / 0.24).clamp(0.0, 1.0));
             out.glass = panes;
         }
         for s in it.stashes.iter().filter(|s| s.level as usize == li) {
@@ -835,9 +861,10 @@ pub fn update_indoor(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: M
             let panes = (NotShadowCaster, Mesh3d(meshes.add(glass)), MeshMaterial3d(mats.glass.clone()));
             shown.entity = Some(commands.spawn((NotShadowCaster, Mesh3d(meshes.add(build.mesh())), MeshMaterial3d(mats.indoor.clone()), children![panes])).id());
             println!("indoor: built building {bi} ({:?}) in {:.2} ms: {triangles} triangles, {} lamps", map.buildings[bi].kind, began.elapsed().as_secs_f32() * 1000.0, shown.lamps.len());
+            let inner = outset(&map.buildings[bi].footprint, -sim::map::OUTER_WALL_M - 0.06);
             let dug = |st: &&Passage| st.kind == PassageKind::Stair && well(st).iter().any(|c| map.ground_height(*c) > st.bottom_z);
             if let Some(st) = map.interior_of(bi).and_then(|it| it.passages.iter().find(dug)) {
-                let (u, inner) = (unit(st.a, st.b), outset(&map.buildings[bi].footprint, -sim::map::OUTER_WALL_M - 0.05));
+                let u = unit(st.a, st.b);
                 let at = |s: f32, t: f32| step(step(st.a, u, s), left(u), t);
                 let (mut lo, mut hi) = ([-0.02, -st.half_width_m - 0.02], [st.length() * WELL, st.half_width_m + 0.02]);
                 for (k, want) in [(0, 2.0), (1, 0.7)] {
@@ -853,6 +880,17 @@ pub fn update_indoor(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: M
                 }
                 let mid = at((lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5);
                 pit = [Vec4::new(mid.x, -mid.y, u.x, -u.y), Vec4::new((hi[0] - lo[0]) * 0.5, (hi[1] - lo[1]) * 0.5, st.floor_at(1.0), 0.0)];
+            } else if let Some(top_z) = map.interior_of(bi).and_then(|it| it.levels.iter().find(|l| l.kind == LevelKind::Storey).map(|l| l.floor_z + 1.0)) {
+                let (c, u, _, long, deep) = area::geom::obb_axes(&inner);
+                let (mut hx, mut hy) = (long * 0.5, deep * 0.5);
+                let ok = |x: f32, y: f32| [(-x, -y), (x, -y), (x, y), (-x, y)].iter().all(|&(dx, dy)| point_in_polygon(step(step(c, u, dx), left(u), dy), &inner));
+                while (hx > 0.4 || hy > 0.4) && !ok(hx, hy) {
+                    hx *= 0.85;
+                    hy *= 0.85;
+                }
+                if ok(hx, hy) {
+                    pit = [Vec4::new(c.x, -c.y, u.x, -u.y), Vec4::new(hx, hy, top_z, 0.0)];
+                }
             }
         }
         if let Some(mut m) = mats.surfaces.get_mut(mats.world) {

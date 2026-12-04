@@ -24,16 +24,16 @@ fn bond(u: f32, v: f32, cols: i32, rows: i32, size: [f32; 2], shift: f32, seed: 
 
 fn brick_face(u: f32, v: f32, k: &Unit, mortar: f32, spread: f32) -> Px {
     let ragged = (fbm(u, v, 60, 60, 2, 11) - 0.5) * 0.004;
-    let inside = smooth(mortar * 0.35, mortar * 0.7, k.edge + ragged);
+    let inside = smooth(mortar * 0.35, mortar * 0.72, k.edge + ragged);
     let grain = fbm(u, v, 90, 90, 3, 12);
-    let burnt = smooth(0.82, 0.95, k.id2);
-    let tone = (1.0 + (k.id - 0.5) * spread) * lerp(1.0, 0.72, burnt) * (0.86 + 0.28 * grain);
-    let worn = smooth(0.62, 0.8, fbm(u, v, 7, 7, 3, 13)) * 0.08;
-    px(inside * (0.007 + 0.0016 * grain + k.id2 * 0.0015), tone + worn, 0.9 - 0.06 * k.id).hue((k.id2 - 0.5) * 0.16).joint((1.0 - inside).min(0.92 + 0.08 * grain))
+    let burnt = smooth(0.8, 0.95, k.id2);
+    let tone = (1.0 + (k.id - 0.5) * spread) * lerp(1.0, 0.68, burnt) * (0.84 + 0.32 * grain);
+    let worn = smooth(0.6, 0.8, fbm(u, v, 7, 7, 3, 13)) * 0.09;
+    px(inside * (0.009 + 0.0018 * grain + k.id2 * 0.0016), tone + worn, 0.9 - 0.06 * k.id).hue((k.id2 - 0.5) * 0.18).joint((1.0 - inside).min(0.95 + 0.05 * grain))
 }
 
 pub fn brick(u: f32, v: f32) -> Px {
-    brick_face(u, v, &bond(u, v, 8, 24, [1.8, 1.8], 0.5, 1), 0.01, 0.34)
+    brick_face(u, v, &bond(u, v, 8, 24, [1.8, 1.8], 0.5, 1), 0.014, 0.44)
 }
 
 pub fn flemish(u: f32, v: f32) -> Px {
@@ -49,14 +49,15 @@ pub fn flemish(u: f32, v: f32) -> Px {
     let fy = y - row as f32;
     let col = col.rem_euclid(cols);
     let id = hash(col, row, 3 + header as u32);
-    let k = Unit { edge: (a.min(b) * cell).min(fy.min(1.0 - fy) * 0.075), id: id - if header { 0.16 } else { 0.0 }, id2: hash(col, row, 7 + header as u32), fx: f, fy };
-    brick_face(u, v, &k, 0.009, 0.36)
+    let k = Unit { edge: (a.min(b) * cell).min(fy.min(1.0 - fy) * 0.075), id: id - if header { 0.18 } else { 0.0 }, id2: hash(col, row, 7 + header as u32), fx: f, fy };
+    brick_face(u, v, &k, 0.013, 0.46)
 }
 
 pub fn render(u: f32, v: f32) -> Px {
     let trowel = fbm(u, v, 5, 9, 3, 21);
     let grain = fbm(u, v, 110, 110, 3, 22);
-    px(trowel * 0.004 + grain * 0.0022, 0.95 + trowel * 0.06 + (grain - 0.5) * 0.07, 0.93)
+    let patch = fbm(u, v, 3, 3, 3, 23);
+    px(trowel * 0.005 + grain * 0.0028, 0.91 + trowel * 0.1 + (patch - 0.5) * 0.08 + (grain - 0.5) * 0.1, 0.93)
 }
 
 pub fn weatherboard(u: f32, v: f32) -> Px {
@@ -66,11 +67,11 @@ pub fn weatherboard(u: f32, v: f32) -> Px {
     let f = y - row as f32;
     let seam_at = hash(row, 3, 31);
     let s = (u - seam_at).rem_euclid(1.0);
-    let seam = 1.0 - smooth(0.0008, 0.0022, s.min(1.0 - s));
+    let seam = 1.0 - smooth(0.0008, 0.0026, s.min(1.0 - s));
     let grain = fbm(u, v, 6, 260, 3, 32);
-    let under = 1.0 - smooth(0.0, 0.13, 1.0 - f);
+    let under = 1.0 - smooth(0.0, 0.16, 1.0 - f);
     let lip = smooth(0.0, 0.06, f);
-    px(0.014 * (1.0 - f) * lip - seam * 0.004, (0.97 + (hash(row, 9, 33) - 0.5) * 0.05 + (grain - 0.5) * 0.05) * lerp(1.0, 0.6, under) * lerp(0.82, 1.0, smooth(0.0, 0.03, f)), 0.62 + grain * 0.12).joint(seam * 0.22)
+    px(0.018 * (1.0 - f) * lip - seam * 0.005, (0.96 + (hash(row, 9, 33) - 0.5) * 0.09 + (grain - 0.5) * 0.07) * lerp(1.0, 0.45, under) * lerp(0.76, 1.0, smooth(0.0, 0.035, f)), 0.62 + grain * 0.12).joint(seam * 0.3)
 }
 
 pub fn rubble(u: f32, v: f32) -> Px {
@@ -116,7 +117,7 @@ pub fn concrete(u: f32, v: f32) -> Px {
     let stain = fbm(u, v, 4, 4, 5, 61);
     let g = fbm(u, v, 160, 160, 2, 62);
     let hole = pores(u, v, 90, 63);
-    px(g * 0.0008 - hole * 0.002 + stain * 0.002, 0.88 + stain * 0.2 + (g - 0.5) * 0.12 - hole * 0.25, 0.9)
+    px(g * 0.001 - hole * 0.0025 + stain * 0.0028, 0.84 + stain * 0.26 + (g - 0.5) * 0.15 - hole * 0.28, 0.9)
 }
 
 pub fn shingle(u: f32, v: f32) -> Px {
@@ -150,11 +151,12 @@ pub fn pantile(u: f32, v: f32) -> Px {
 }
 
 pub fn seamed(u: f32, v: f32) -> Px {
-    let x = u * 4.0;
+    let x = u * 8.0;
     let f = x - x.floor();
-    let rib = 1.0 - smooth(0.0, 0.04, (f - 0.5).abs() * 0.5 - 0.005);
-    let g = fbm(u, v, 5, 9, 4, 101);
-    px(rib * 0.03 + (g - 0.5) * 0.002, 0.96 + (g - 0.5) * 0.1, 0.38 + g * 0.14)
+    let rib = 1.0 - smooth(0.0, 0.07, (f - 0.5).abs() * 0.5 - 0.012);
+    let lap = 1.0 - smooth(0.0, 0.012, v.min(1.0 - v));
+    let g = fbm(u, v, 6, 12, 4, 101);
+    px(rib * 0.036 - lap * 0.008 + (g - 0.5) * 0.002, (0.88 + rib * 0.18 - lap * 0.24) + (g - 0.5) * 0.12, 0.36 + g * 0.16)
 }
 
 pub fn membrane(u: f32, v: f32) -> Px {

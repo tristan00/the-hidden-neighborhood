@@ -46,7 +46,7 @@ pub use solids::{
 };
 mod surface;
 pub use surface::{
-    dist_to_way, door_of, is_rectangle, longest_edge_dir, outset, pitched_roof, prop_yaw, roof_height, surface_height, vary, Door, PitchedRoof,
+    dist_to_way, door_of, is_rectangle, longest_edge_dir, outset, pitched_outline, pitched_roof, prop_yaw, roof_height, surface_height, vary, Door, PitchedRoof,
     RoofForm, Surface, SurfaceKind, WayKind, FENCE_TOP_HALF_WIDTH, RAIL_MIN_WIDTH, ROOF_EAVE_DROP, ROOF_OVERHANG,
     SOLID_REACH_M, STEP_HALF_ALONG, STEP_HALF_OUT, STEP_OUT, STEP_TOP,
 };

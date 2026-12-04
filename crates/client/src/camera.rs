@@ -17,7 +17,7 @@ pub struct FollowCamera;
 pub fn fixed_pose(settings: &Settings, map: &sim::map::MapData) -> Option<Transform> {
     let (x, y, eye) = settings.fixed_camera?;
     let (heading, pitch) = (settings.heading.to_radians(), settings.cam_pitch.unwrap_or(0.0).to_radians());
-    let z = if settings.fixed_abs_z { eye } else { map.ground_height(sim::map::Vec2::new(x, y)) + eye };
+    let z = if settings.fixed_abs_z { eye } else { map.walking_height(sim::map::Vec2::new(x, y)) + eye };
     let position = crate::geom::to_bevy(sim::map::Vec2::new(x, y), z);
     let forward = Vec3::new(heading.sin() * pitch.cos(), -pitch.sin(), -heading.cos() * pitch.cos());
     let up = Vec3::new(heading.sin() * pitch.sin(), pitch.cos(), -heading.cos() * pitch.sin());

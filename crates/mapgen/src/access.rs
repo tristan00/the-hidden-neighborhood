@@ -193,7 +193,7 @@ fn open_shut_doors(m: &mut MapData, again: bool) -> bool {
         let front = crate::plots::Frame::of(map, b)?.p(0.0, 0.7);
         let mut doors: Vec<Vec2> = homes::entries(map, home as u32).into_iter().filter(|d| d.2 != PassageKind::GarageDoorGap).map(|d| d.0).collect();
         let mut push_door = |p: Vec2| {
-            if !map.buildings.iter().enumerate().any(|(j, ob)| j != home && point_in_polygon(p, &ob.footprint)) && !doors.iter().any(|x| x.dist(p) < 0.8) {
+            if map.in_bounds(p) && !map.buildings.iter().enumerate().any(|(j, ob)| j != home && point_in_polygon(p, &ob.footprint)) && !doors.iter().any(|x| x.dist(p) < 0.8) {
                 doors.push(p);
             }
         };
@@ -221,9 +221,10 @@ fn open_shut_doors(m: &mut MapData, again: bool) -> bool {
                 ts.iter().filter_map(move |&t| {
                     if l < 1.0 { return None }
                     let p = p0.lerp(q0, t) + out_n * 0.55;
-                    if !map.in_bounds(p) || map.buildings.iter().enumerate().any(|(j, ob)| j != home && point_in_polygon(p, &ob.footprint)) { return None }
+                    let q = p + out_n * 0.6;
+                    if !map.in_bounds(p) || !map.in_bounds(q) || map.buildings.iter().enumerate().any(|(j, ob)| j != home && point_in_polygon(p, &ob.footprint)) { return None }
                     let rd = map.roads.iter().map(|w| dist_to_way(p, w)).fold(f32::MAX, f32::min);
-                    Some((rd, i as u32, t, p, p + out_n * 0.6))
+                    Some((rd, i as u32, t, p, q))
                 }).collect::<Vec<_>>()
             }).collect();
             cands.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -263,10 +264,11 @@ fn open_shut_doors(m: &mut MapData, again: bool) -> bool {
         if climbs { grade(m, &line, m.buildings[home].base_m - DOOR_DROP_M); }
         let walked = m.paths.iter().any(|w| dist_to_way(line[0], w) < w.width * 0.5 + 1.2) || m.yard_objects.iter().any(|y| y.kind == YardKind::Driveway && dist_to_boundary(&y.outline, line[0]) < 1.5);
         if !climbs && !strays && walked && !cut_gate { continue }
+        let walk: Vec<Vec2> = walk.into_iter().map(|p| Vec2::new(p.x.clamp(0.0, m.width), p.y.clamp(0.0, m.height))).collect();
         let mut w = sim::map::Way::new(walk, if climbs || strays { STAIR_WALK_M } else { DOOR_WALK_M });
         (w.edges, w.unlit, w.foot_access) = (Default::default(), true, Some(FootAccess::Private));
         w.surface = Some(sim::map::StreetSurface::PavingStones);
-        if w.points.len() < 2 { continue }
+        if w.points.len() < 2 || w.points[0].dist(w.points[w.points.len() - 1]) < 0.05 { continue }
         let from = w.points[0];
         let lot = m.lots.iter().find(|l| l.residential && point_in_polygon(from, &l.outline)).map(|l| l.outline.clone());
         m.paths.retain(|o| o.foot_access != Some(FootAccess::Private) || !o.points.iter().take(2).any(|p| { let d = p.dist(from); d < 1.2 || d < SAME_DOOR_M && lot.as_ref().is_some_and(|l| point_in_polygon(*p, l)) }));

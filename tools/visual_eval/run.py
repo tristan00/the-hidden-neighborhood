@@ -303,7 +303,7 @@ def main() -> None:
     p_p.add_argument("--regions")
     p_p.add_argument("--per-region", type=int)
     p_p.add_argument("--limit", type=int)
-    p_p.add_argument("--max-street", type=int, default=4)
+    p_p.add_argument("--max-street", type=int, default=6)
     p_p.add_argument("--max-interiors", type=int, default=2)
     p_p.add_argument("--snap-street", action="store_true")
     p_p.add_argument("--workers", type=int, default=3)

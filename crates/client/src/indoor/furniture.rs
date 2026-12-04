@@ -94,8 +94,11 @@ pub(super) fn furniture(g: &mut Geo, panes: &mut Geo, h: &House, f: &Furniture, 
     let (v, hx, hy) = facing(h, f);
     let (l, d, top, li) = (hx * 2.0, hy * 2.0, f.kind.top_m(), f.level as usize);
     let u = MapVec2::new(v.y, -v.x);
-    let wall = -hy - h.gap(li, step(f.centre, v, -hy));
-    let on_wall = wall > -hy - 0.3 && !h.it.windows.iter().any(|w| w.level == f.level && along_from(f.centre, lerp(w.a, w.b, 0.5), u).abs() < hx + len(w.a, w.b) * 0.5 + 0.1 && (along_from(f.centre, lerp(w.a, w.b, 0.5), v) - wall).abs() < 0.6);
+    let back_mid = h.gap(li, step(f.centre, v, -hy));
+    let back_l = h.gap(li, step(step(f.centre, v, -hy), u, -hx * 0.7));
+    let back_r = h.gap(li, step(step(f.centre, v, -hy), u, hx * 0.7));
+    let wall = -hy - back_mid;
+    let on_wall = back_mid < 0.28 && back_l < 0.34 && back_r < 0.34 && !h.it.windows.iter().any(|w| w.level == f.level && along_from(f.centre, lerp(w.a, w.b, 0.5), u).abs() < hx + len(w.a, w.b) * 0.5 + 0.1 && (along_from(f.centre, lerp(w.a, w.b, 0.5), v) - wall).abs() < 0.6);
     let own = |salt: u32, n: usize| h.pick(salt + fi as u32 * 13, n);
     let room = h.room(li, f.centre).map(|(_, r)| r.kind);
     let wood = c3(WOODS[h.pick(11, 4)]);
@@ -172,11 +175,17 @@ pub(super) fn furniture(g: &mut Geo, panes: &mut Geo, h: &House, f: &Furniture, 
             p.ink(if top > 1.5 { cabinet } else { c3(WORKTOPS[h.pick(14, 3)]) }).bx(0.0, 0.01, top - 0.04, l, d + 0.02, 0.04);
             match f.kind {
                 F::Sink => {
-                    p.ink(steel).bx(0.0, 0.0, top, 0.56, 0.42, 0.004).bx(0.0, -hy + 0.1, top, 0.03, 0.03, 0.24).bx(0.0, -hy + 0.17, top + 0.22, 0.025, 0.16, 0.025);
-                    p.ink(shade(steel, 0.55)).bx(0.0, 0.02, top + 0.002, 0.46, 0.3, 0.004);
+                    p.ink(steel).bx(0.0, 0.0, top, 0.62, 0.46, 0.008).bx(0.0, -hy + 0.09, top, 0.032, 0.032, 0.28).bx(0.0, -hy + 0.18, top + 0.26, 0.026, 0.18, 0.026).bx(0.0, -hy + 0.26, top + 0.2, 0.022, 0.022, 0.06);
+                    p.ink(shade(steel, 0.42)).bx(0.0, 0.02, top + 0.004, 0.5, 0.34, 0.006);
+                    if on_wall {
+                        p.ink(c3(super::BATH_TILES[0])).bx(0.0, wall + 0.015, top, l, 0.03, 0.52);
+                    }
                 }
                 F::ServiceCounter => drop(p.ink(dark).bx(hx * 0.5, 0.0, top, 0.3, 0.3, 0.16).bx(hx * 0.5, -0.08, top + 0.16, 0.26, 0.04, 0.2)),
-                F::Counter if on_wall => drop(p.ink(shade(cabinet, 0.7)).bx(0.0, wall + 0.17, 1.45, l, 0.34, clear.min(2.2) - 1.45).fronts(cabinet, doors, l, wall + 0.34, 1.47, clear.min(2.2) - 1.49, (0.0, 0.2))),
+                F::Counter if on_wall => {
+                    p.ink(c3(super::BATH_TILES[0])).bx(0.0, wall + 0.015, top, l, 0.03, 0.55);
+                    p.ink(shade(cabinet, 0.7)).bx(0.0, wall + 0.17, 1.45, l, 0.34, clear.min(2.2) - 1.45).fronts(cabinet, doors, l, wall + 0.34, 1.47, clear.min(2.2) - 1.49, (0.0, 0.2));
+                }
                 _ => {}
             }
         }
@@ -195,7 +204,8 @@ pub(super) fn furniture(g: &mut Geo, panes: &mut Geo, h: &House, f: &Furniture, 
                 p.turned(s * l * 0.23, t * d * 0.21, top, &[(0.085 + 0.01 * s * t, 0.0), (0.075, 0.01)]).knob((s * 0.5 + t) * l * 0.16, hy, top - 0.1, 0.02);
             }
             if on_wall {
-                p.ink(steel).bx(0.0, wall + 0.24, 1.55, l, 0.48, 0.1).bx(0.0, wall + 0.14, 1.65, 0.26, 0.24, clear - 1.65);
+                p.ink(c3(super::BATH_TILES[0])).bx(0.0, wall + 0.015, top, l, 0.03, 0.65);
+                p.ink(steel).bx(0.0, wall + 0.24, 1.55, l, 0.48, 0.12).bx(0.0, wall + 0.14, 1.67, 0.26, 0.24, clear - 1.67).ink(dark).bx(0.0, wall + 0.24, 1.545, l - 0.08, 0.38, 0.01);
             }
         }
         F::Wardrobe | F::Dresser | F::Nightstand | F::TvUnit => {
@@ -250,8 +260,8 @@ pub(super) fn furniture(g: &mut Geo, panes: &mut Geo, h: &House, f: &Furniture, 
             }
         }
         F::Toilet => {
-            p.ink(white).bx(0.0, -hy + 0.1, 0.36, 0.4, 0.18, 0.38).bx(0.0, -hy + 0.1, 0.74, 0.42, 0.2, 0.03).turned(0.0, 0.08, 0.0, &[(0.12, 0.0), (0.11, 0.2), (0.19, 0.34), (0.2, top - 0.03)]);
-            p.ink(shade(white, 0.93)).bx(0.0, 0.08, top - 0.03, 0.37, 0.42, 0.03).ink(steel).knob(0.0, -hy + 0.19, 0.62, 0.02);
+            p.ink(white).bx(0.0, -hy + 0.13, 0.0, 0.24, 0.22, 0.38).bx(0.0, -hy + 0.12, 0.36, 0.4, 0.2, 0.38).bx(0.0, -hy + 0.12, 0.74, 0.42, 0.22, 0.03).turned(0.0, 0.05, 0.0, &[(0.13, 0.0), (0.12, 0.2), (0.19, 0.34), (0.2, top - 0.03)]);
+            p.ink(shade(white, 0.93)).bx(0.0, 0.05, top - 0.03, 0.37, 0.42, 0.03).ink(steel).knob(0.0, -hy + 0.22, 0.62, 0.02);
         }
         F::Basin => {
             p.ink(white).turned(0.0, -0.04, 0.0, &[(0.1, 0.0), (0.07, 0.45), (0.11, top - 0.16)]).bx(0.0, 0.0, top - 0.16, l, d, 0.16).ink(shade(white, 0.78)).bx(0.0, 0.03, top, l - 0.12, d - 0.16, 0.003);
@@ -267,7 +277,7 @@ pub(super) fn furniture(g: &mut Geo, panes: &mut Geo, h: &House, f: &Furniture, 
             p.ink(steel).bx(-hx + 0.05, 0.0, rim, 0.04, 0.14, 0.1);
             if f.kind == F::Shower {
                 let cloth = c3(DUVETS[own(2, 5)]);
-                p.bx(0.0, -hy + 0.04, 0.9, 0.025, 0.025, 1.08).bx(0.0, -hy + 0.13, 1.95, 0.14, 0.2, 0.03).bx(0.0, hy - 0.02, 1.95, l, 0.025, 0.025).bx(-hx + 0.02, hy - 0.02, rim, 0.03, 0.03, 1.9 - rim).bx(hx - 0.02, hy - 0.02, rim, 0.03, 0.03, 1.9 - rim);
+                p.bx(0.0, -hy + 0.04, 0.9, 0.025, 0.025, 1.08).bx(0.0, -hy + 0.13, 1.95, 0.14, 0.2, 0.03).bx(0.0, hy - 0.02, 1.95, l, 0.025, 0.025).bx(-hx + 0.02, hy - 0.02, rim, 0.03, 0.03, 1.96 - rim).bx(hx - 0.02, hy - 0.02, rim, 0.03, 0.03, 1.96 - rim);
                 for k in 0..5 {
                     p.ink(shade(cloth, 1.0 - 0.1 * (k % 2) as f32)).bx(-hx + 0.08 + k as f32 * 0.09, hy - 0.035 + (k % 2) as f32 * 0.03, 0.2, 0.1, 0.02, 1.74);
                 }

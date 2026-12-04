@@ -44,8 +44,8 @@ pub fn trees(g: &Grids, buildings: &[&[Vec2]]) -> Vec<TreeTop> {
     let n = w * h;
     let excl = building_excl(g, buildings, 2, 1);
     let chm: Vec<f32> = (0..n).map(|c| if g.veg[c] && !excl[c] { g.ndsm[c] } else { 0.0 }).collect();
-    let sm = gauss_blur(&chm, w, h, 1.0 / g.cell);
-    let r = (2.5 / g.cell).round() as i64;
+    let sm = gauss_blur(&chm, w, h, 1.3 / g.cell);
+    let r = (3.6 / g.cell).round() as i64;
     let mut peaks: Vec<usize> = Vec::new();
     for c in 0..n {
         if chm[c] < 2.0 || sm[c] < 3.0 {

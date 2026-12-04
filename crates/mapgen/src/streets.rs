@@ -151,7 +151,11 @@ fn round(mut w: Way, nodes: &[Vec2]) -> Way {
                 let n = (turn / 0.12).ceil().clamp(2.0, 8.0) as usize;
                 for k in 0..=n {
                     let t = k as f32 / n as f32;
-                    w.points.push(a * ((1.0 - t) * (1.0 - t)) + p[i] * (2.0 * t * (1.0 - t)) + b * (t * t));
+                    let q = a * ((1.0 - t) * (1.0 - t)) + p[i] * (2.0 * t * (1.0 - t)) + b * (t * t);
+                    w.points.push(Vec2::new(
+                        q.x.clamp(a.x.min(p[i].x).min(b.x), a.x.max(p[i].x).max(b.x)),
+                        q.y.clamp(a.y.min(p[i].y).min(b.y), a.y.max(p[i].y).max(b.y)),
+                    ));
                 }
             }
             None => w.points.push(p[i]),
@@ -448,12 +452,13 @@ pub fn sections(a: &Area, m: &mut MapData) {
         [true, false].map(|left| {
             let e = w.edge(left);
             let fronts = fronting(m, w, left);
+            let arterial = matches!(w.class, Some(StreetClass::Arterial | StreetClass::Collector));
             let default = !plain && if w.sidewalk_modelled && e.walk_m <= 0.0 {
-                fronts >= ROW_HOMES
+                fronts >= SIDE_HOMES * 2.0 || (town && built_up) || (arterial && built_up)
             } else {
-                town && (fronts >= SIDE_HOMES || walks_usual || built_up) || fronts >= SIDE_HOMES * 2.0
+                town && (fronts >= SIDE_HOMES || walks_usual || built_up) || fronts >= SIDE_HOMES * 2.0 || (arterial && built_up)
             };
-            let kerb_m = if !plain && !shared(w) && (built_up && density[i] >= 2.0 || e.walk_m > 0.0 || default) { KERB_HEIGHT_M } else { 0.0 };
+            let kerb_m = if !plain && !shared(w) && (built_up || arterial || e.walk_m > 0.0 || default) { KERB_HEIGHT_M } else { 0.0 };
             match flanks[i][usize::from(!left)] {
                 Some((off, width)) if !plain => {
                     let width = width.clamp(1.4, 3.0);
@@ -472,7 +477,7 @@ pub fn sections(a: &Area, m: &mut MapData) {
         w.edges = edges;
         let through = [w.points[0], w.points[w.points.len() - 1]].iter().any(|p| p.x < 3.0 || p.y < 3.0 || p.x > m.width - 3.0 || p.y > m.height - 3.0);
         let major = matches!(w.class, Some(StreetClass::Arterial | StreetClass::Collector));
-        w.center_marking = w.center_marking.or_else(|| (!w.service && w.oneway != Some(true)).then(|| (major || through) && w.width >= 6.0));
+        w.center_marking = w.center_marking.or_else(|| (!w.service && w.oneway != Some(true)).then(|| (major || through || w.lanes.is_some_and(|n| n >= 2)) && w.width >= 5.5));
     }
     for w in &mut m.alleys {
         if w.width == 0.0 { w.width = 3.0; }

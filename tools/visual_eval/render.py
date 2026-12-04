@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from sources import PhotoRecord
+from sources import PhotoRecord, parse_capture_time
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -15,6 +15,74 @@ def _exe(name: str) -> Path:
     if rel.exists():
         return rel
     return ROOT / "target" / "debug" / f"{name}.exe"
+
+
+def _point_in_poly(x: float, y: float, poly: list[Any]) -> bool:
+    n = len(poly)
+    if n < 3:
+        return False
+    inside = False
+    j = n - 1
+    for i in range(n):
+        xi, yi = float(poly[i][0]), float(poly[i][1])
+        xj, yj = float(poly[j][0]), float(poly[j][1])
+        if ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / ((yj - yi) or 1e-9) + xi):
+            inside = not inside
+        j = i
+    return inside
+
+
+def _nearest_on_seg(x: float, y: float, ax: float, ay: float, bx: float, by: float) -> tuple[float, float, float]:
+    dx, dy = bx - ax, by - ay
+    l2 = dx * dx + dy * dy
+    t = 0.0 if l2 < 1e-9 else max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / l2))
+    qx, qy = ax + t * dx, ay + t * dy
+    return qx, qy, math.hypot(x - qx, y - qy)
+
+
+def _load_area_geom(area_path: Path) -> tuple[list[list[Any]], list[list[Any]]]:
+    data = json.loads(area_path.read_text(encoding="utf-8"))
+    polys: list[list[Any]] = []
+    for b in data.get("buildings") or []:
+        fp = b.get("footprint") or []
+        if len(fp) >= 3:
+            polys.append(fp)
+    for p in data.get("properties") or []:
+        for b in p.get("buildings") or []:
+            fp = b.get("footprint") or []
+            if len(fp) >= 3:
+                polys.append(fp)
+    roads: list[list[Any]] = []
+    for st in data.get("streets") or []:
+        pts = st.get("points") or []
+        if len(pts) >= 2:
+            roads.append(pts)
+    return polys, roads
+
+
+def _snap_outside_buildings(x: float, y: float, polys: list[list[Any]], roads: list[list[Any]], size_m: float) -> tuple[float, float]:
+    def blocked(px: float, py: float) -> bool:
+        for poly in polys:
+            if _point_in_poly(px, py, poly):
+                return True
+            n = len(poly)
+            for i in range(n):
+                _, _, d = _nearest_on_seg(px, py, float(poly[i][0]), float(poly[i][1]), float(poly[(i + 1) % n][0]), float(poly[(i + 1) % n][1]))
+                if d < 0.7:
+                    return True
+        return False
+
+    if not blocked(x, y):
+        return x, y
+    best: tuple[float, float, float] | None = None
+    for pts in roads:
+        for i in range(len(pts) - 1):
+            qx, qy, d = _nearest_on_seg(x, y, float(pts[i][0]), float(pts[i][1]), float(pts[i + 1][0]), float(pts[i + 1][1]))
+            if d <= 12.0 and not blocked(qx, qy) and (best is None or d < best[2]):
+                best = (qx, qy, d)
+    if best is not None:
+        return max(2.0, min(size_m - 2.0, best[0])), max(2.0, min(size_m - 2.0, best[1]))
+    return x, y
 
 
 def _project_xy(lat0: float, lon0: float, size_m: float, lat: float, lon: float) -> tuple[float, float]:
@@ -162,16 +230,21 @@ def render_site(
         "provenance": prov,
     }
 
-    shots: list[dict[str, Any]] = []
+    bld_polys, road_lines = _load_area_geom(area_path)
+    shots_by_doy: dict[int | None, list[dict[str, Any]]] = {}
     street_pairs: list[dict[str, Any]] = []
     for p in street_photos:
         assert p.lat is not None and p.lon is not None and p.heading_deg is not None
         x, y = _project_xy(site["lat"], site["lon"], site["size_m"], p.lat, p.lon)
         if not (2.0 <= x <= site["size_m"] - 2.0 and 2.0 <= y <= site["size_m"] - 2.0):
             continue
+        x, y = _snap_outside_buildings(x, y, bld_polys, road_lines, float(site["size_m"]))
+        doy, local_h = parse_capture_time(p.captured_at, p.lon)
+        doy_bucket = min(365, ((doy - 1) // 20) * 20 + 10) if doy is not None else None
+        hour = local_h if local_h is not None else 13.0
         out_png = sdir / "street_render" / f"{Path(p.image_path).stem}.png"
         if not out_png.exists():
-            shots.append(
+            shots_by_doy.setdefault(doy_bucket, []).append(
                 {
                     "out": str(out_png),
                     "x": round(x, 2),
@@ -181,7 +254,7 @@ def render_site(
                     "pitch": round(p.pitch_deg, 1),
                     "fov": round(p.fov_deg, 1),
                     "abs_z": False,
-                    "hour": 13.0,
+                    "hour": hour,
                 }
             )
         street_pairs.append(
@@ -189,7 +262,14 @@ def render_site(
                 "id": p.id,
                 "path_a": p.image_path,
                 "path_b": str(out_png),
-                "meta": {**base_meta, "mode": "street", "source": p.source, "yaw_offset": p.meta.get("yaw_offset", 0.0)},
+                "meta": {
+                    **base_meta,
+                    "mode": "street",
+                    "source": p.source,
+                    "yaw_offset": p.meta.get("yaw_offset", 0.0),
+                    "day_of_year": doy,
+                    "local_hour": hour,
+                },
             }
         )
 
@@ -199,7 +279,7 @@ def render_site(
         if not out_ov.exists():
             half = site["size_m"] * 0.5
             eye_h = half / math.tan(math.radians(27.5))
-            shots.append(
+            shots_by_doy.setdefault(None, []).append(
                 {
                     "out": str(out_ov),
                     "x": round(half, 2),
@@ -224,7 +304,7 @@ def render_site(
         safe_kind = str(r["kind"]).replace(" ", "_")
         out_in = sdir / "interior_render" / f"b{r['building']}_r{r['room']}_{safe_kind}.png"
         if not out_in.exists():
-            shots.append(
+            shots_by_doy.setdefault(None, []).append(
                 {
                     "out": str(out_in),
                     "x": float(r["x"]),
@@ -253,28 +333,28 @@ def render_site(
             }
         )
 
-    if shots:
-        manifest = sdir / "shots.json"
-        manifest.write_text(json.dumps(shots, indent=2), encoding="utf-8")
-        env = dict(os.environ)
-        subprocess.run(
-            [
-                str(client),
-                "--sandbox",
-                "--map",
-                str(area_path),
-                "--shot-manifest",
-                str(manifest),
-                "--capture-size",
-                "1024,768",
-                "--no-vsync",
-                "--quit-after",
-                "120",
-            ],
-            check=True,
-            env=env,
-            timeout=180,
-        )
+    env = dict(os.environ)
+    for bi, (doy_bucket, batch_shots) in enumerate(shots_by_doy.items()):
+        if not batch_shots:
+            continue
+        manifest = sdir / (f"shots_d{doy_bucket}.json" if doy_bucket is not None else f"shots_{bi}.json")
+        manifest.write_text(json.dumps(batch_shots, indent=2), encoding="utf-8")
+        cmd = [
+            str(client),
+            "--sandbox",
+            "--map",
+            str(area_path),
+            "--shot-manifest",
+            str(manifest),
+            "--capture-size",
+            "1024,768",
+            "--no-vsync",
+            "--quit-after",
+            "120",
+        ]
+        if doy_bucket is not None:
+            cmd.extend(["--day-of-year", str(doy_bucket)])
+        subprocess.run(cmd, check=True, env=env, timeout=180)
 
     prov["interiors_error"] = interiors_err
     (sdir / "provenance.json").write_text(json.dumps(prov, indent=2), encoding="utf-8")

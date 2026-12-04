@@ -59,7 +59,7 @@ pub fn trunk(l: &mut LeafGeo, s: &Stand, origin: Vec3, sides: usize) {
     let palm = s.key.look.palm();
     let lean = Vec3::new(r.within(-1.0, 1.0), 0.0, r.within(-1.0, 1.0)) * if palm { foot * 0.01 } else { root * 0.2 };
     let top = if palm { foot } else { foot + s.key.dims().0 * s.scale.y * 0.16 };
-    let rows: &[f32] = if sides > 6 { &[-0.15, 0.0, 0.12, 0.26, 0.5, 0.9] } else { &[-0.15, 0.3] };
+    let rows: &[f32] = if sides > 6 { &[-0.8, 0.0, 0.12, 0.26, 0.5, 0.9] } else { &[-0.8, 0.3] };
     let path: Vec<(Vec3, f32)> = rows.iter().copied().chain((1..=sides / 2).map(|i| 0.9 + (top - 0.9) * i as f32 / (sides / 2) as f32)).map(|y: f32| {
         let t = (y / top).clamp(0.0, 1.0);
         let slim = if palm { 1.15 - 0.4 * t } else { 1.04 - 0.26 * t - 0.2 * ((t - 0.75) / 0.25).max(0.0) };

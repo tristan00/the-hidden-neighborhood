@@ -5,7 +5,7 @@ use sim::map::{BuildingKind, dist_seg, parking_angle as angle, point_in_polygon,
 
 pub const PARK_BOTH_M: f32 = 9.5;
 pub const PARK_ONE_M: f32 = 7.2;
-const TAKEN: f32 = 0.08;
+const TAKEN: f32 = 0.22;
 const TAKEN_NO_DRIVE: f32 = 0.62;
 pub const PARK_BUSY_BOTH_M: f32 = 8.0;
 pub const PARK_BUSY_ONE_M: f32 = 6.0;
@@ -94,7 +94,7 @@ fn fill_stalls(m: &mut MapData, rng: &mut Rng) {
             }
         }
         let bay = m.areas.iter().any(|a| a.kind == AreaKind::Bay && a.contains(s.at));
-        if rng.unit_f32() >= if bay { 0.6 } else { 0.35 } { continue }
+        if rng.unit_f32() >= if bay { 0.65 } else { 0.55 } { continue }
         let c = car(s);
         let cov = m.footing(s.at).cover;
         let valid_cover = matches!(cov, sim::map::Cover::Bay | sim::map::Cover::Paved | sim::map::Cover::Drive)

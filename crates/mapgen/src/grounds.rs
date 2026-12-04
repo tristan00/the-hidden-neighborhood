@@ -108,7 +108,7 @@ pub fn yards(m: &mut MapData, seen: &crate::paving::Seen) {
         let reach = match b.kind {
             BuildingKind::Shop | BuildingKind::Restaurant => 1.0,
             BuildingKind::School => 0.55,
-            _ if core(b) || size(b) > WORKS_M2 => 0.8,
+            _ if core(b) || size(b) > 120.0 => 0.85,
             _ => continue,
         };
         let reach = if size(b) > 4.0 * WORKS_M2 { 1.4 } else { reach };
@@ -116,7 +116,7 @@ pub fn yards(m: &mut MapData, seen: &crate::paving::Seen) {
         let c = plots::centroid(&b.footprint);
         let others: Vec<&[Vec2]> = m.buildings.iter().filter(|o| !std::ptr::eq(*o, b) && !plots::outbuilding(o)).map(|o| o.footprint.as_slice()).filter(|o| plots::centroid(o).dist(c) < plots::NEIGHBOUR_M).collect();
         let polygon = [1.0, 0.7, 0.45, 0.3].into_iter().filter_map(|k| plots::plot(m, &b.footprint, &f, plots::Reach { side: 11.0 * k * reach, front: 40.0 * k * reach, back: 18.0 * k * reach }, &others)).find(|p| {
-            if crate::paving::ragged(p) || seen.any && seen.over(p) < PAVED_SEEN { return false }
+            if crate::paving::ragged(p) || seen.any && !trade(b) && size(b) < WORKS_M2 && seen.over(p) < 0.15 { return false }
             let spots = plots::spots(p);
             spots.iter().filter(|q| green(**q)).count() as f32 <= spots.len() as f32 * GREEN_SHARE
         });
@@ -134,8 +134,6 @@ pub fn yards(m: &mut MapData, seen: &crate::paving::Seen) {
     }
     m.areas.extend(made);
 }
-
-const PAVED_SEEN: f32 = 0.4;
 
 pub fn aisles(m: &mut MapData) {
     let mut made: Vec<Area> = Vec::new();
@@ -159,7 +157,12 @@ pub fn aisles(m: &mut MapData) {
                     let e = k + open[k..].iter().take_while(|f| **f).count();
                     if e >= k + 2 {
                         let (t0, t1) = (k as f32 * BAY_M, e as f32 * BAY_M);
-                        made.push(Area::new(AreaKind::Bay, vec![at(t0, c - 0.05), at(t1, c - 0.05), at(t1, c + BAY_DEPTH_M), at(t0, c + BAY_DEPTH_M)]));
+                        let poly = [at(t0, c - 0.05), at(t1, c - 0.05), at(t1, c + BAY_DEPTH_M), at(t0, c + BAY_DEPTH_M)]
+                            .map(|p| Vec2::new(p.x.clamp(0.0, m.width), p.y.clamp(0.0, m.height)))
+                            .to_vec();
+                        if sim::map::signed_area(&poly).abs() >= 1.0 {
+                            made.push(Area::new(AreaKind::Bay, poly));
+                        }
                     }
                     k = e.max(k + 1);
                 }
@@ -174,8 +177,12 @@ pub fn aisles(m: &mut MapData) {
             let across = |s: f32| (0..(AISLE_GAP_M / 0.5) as usize).map(|k| w.width * 0.5 + 0.3 + k as f32 * 0.5).take_while(|d| { let p = at(s, *d); m.in_bounds(p) && !m.buildings.iter().any(|b| point_in_polygon(p, &b.footprint)) && !m.lots.iter().any(|l| l.residential && point_in_polygon(p, &l.outline)) && !m.trees.iter().any(|t| m.props.get(t.prop as usize).is_some_and(|q| q.pos.dist(p) < 1.0)) }).find(|d| lanes.iter().enumerate().any(|(j, o)| j > wi && dist_to_way(at(s, *d), o) < o.width * 0.5));
             let spots: Vec<(f32, f32)> = (0..=(total / 1.0) as usize).map(|k| (k as f32, across(k as f32).unwrap_or(0.0))).collect();
             for run in spots.split(|s| s.1 <= 0.0).filter(|r| r.len() > 6) {
-                let rim: Vec<Vec2> = run.iter().map(|s| at(s.0, w.width * 0.5 - 0.1)).chain(run.iter().rev().map(|s| at(s.0, s.1))).collect();
-                made.push(Area::new(AreaKind::CarPark, rim));
+                let rim: Vec<Vec2> = run.iter().map(|s| at(s.0, w.width * 0.5 - 0.1)).chain(run.iter().rev().map(|s| at(s.0, s.1)))
+                    .map(|p| Vec2::new(p.x.clamp(0.0, m.width), p.y.clamp(0.0, m.height)))
+                    .collect();
+                if rim.len() >= 3 && sim::map::signed_area(&rim).abs() >= 4.0 {
+                    made.push(Area::new(AreaKind::CarPark, rim));
+                }
             }
         }
     }

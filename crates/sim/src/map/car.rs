@@ -266,11 +266,12 @@ pub struct CarPose {
 
 pub fn car_pose(map: &MapData, form: usize, at: Vec2, heading: Vec2) -> CarPose {
     let f = &car_forms()[form];
-    let high = |x: f32, t: f32| map.terrain_height(Vec2::new(at.x + heading.x * x - heading.y * t, at.y + heading.y * x + heading.x * t));
+    let high = |x: f32, t: f32| map.walking_height(Vec2::new(at.x + heading.x * x - heading.y * t, at.y + heading.y * x + heading.x * t));
     let (a, b, w) = (f.x(f.axles.0), f.x(f.axles.1), f.wide * 0.4);
     let [fl, fr, bl, br] = [(a, w), (a, -w), (b, w), (b, -w)].map(|(x, t)| high(x, t));
     let pitch = ((fl + fr - bl - br) * 0.5 / (a - b)).clamp(-0.25, 0.25);
-    CarPose { height: map.walking_height(at), pitch, roll: ((fl + bl - fr - br) / (4.0 * w)).clamp(-0.15, 0.15) }
+    let mean = (fl + fr + bl + br) * 0.25;
+    CarPose { height: mean.min(map.walking_height(at)), pitch, roll: ((fl + bl - fr - br) / (4.0 * w)).clamp(-0.15, 0.15) }
 }
 
 struct Block {

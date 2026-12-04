@@ -425,6 +425,9 @@ impl Grow {
         self.span *= (want / total).sqrt().clamp(0.7, 1.2);
         let bulk: f32 = tufts.iter().map(|t| t.1 * t.1).sum();
         for (ti, &(tc, tr)) in tufts.iter().enumerate() {
+            if ti % 2 == 0 && tr > 0.3 {
+                self.cores.push((tc, Vec3::new(tr * 0.44, tr * 0.38 * h.flat.max(0.55), tr * 0.44)));
+            }
             let below = tc - Vec3::Y * tr * 0.4;
             let best = stems.iter().flat_map(|l| l.iter().skip(2)).filter(|p| p.0.y < tc.y + 0.2).min_by(|a, b| a.0.distance_squared(below).total_cmp(&b.0.distance_squared(below))).copied();
             let (from, r0) = best.unwrap_or((Vec3::Y * low, self.trunk * 0.3));
@@ -728,7 +731,7 @@ pub fn model(key: Key) -> Model {
             far.tube(&[a, b], 4, &wood, tile, smooth);
         }
     }
-    let core = Card { sprig: Sprig::Thicket, tint: green * 0.9, ao: 0.75, ..wood };
+    let core = Card { sprig: Sprig::Thicket, tint: green * 0.72, ao: 0.65, ..wood };
     if !key.bare() {
         for (c, r) in &g.cores {
             blob(&mut near, *c * fit, *r * fit, &core);
@@ -756,7 +759,8 @@ pub fn model(key: Key) -> Model {
             mid.puff(&c, p.size * if fir { 1.1 } else { 1.0 });
         }
         if p.rank < 3 {
-            far.puff(&Card { at: c.at * Vec3::new(0.94, 1.0, 0.94), ..c }, p.size * if g.cores.is_empty() { 1.9 } else { 1.5 });
+            let compact = matches!(key.look, T::Bush | T::Boxwood) || key.look.hedge();
+            far.puff(&Card { at: c.at * Vec3::new(0.94, 1.0, 0.94), ..c }, p.size * if compact { 1.5 } else { 1.9 });
         }
     }
     Model { near, mid, far }

@@ -88,11 +88,12 @@ fn pieces(b: &Building, bi: usize) -> Vec<RoofPiece> {
             _ => piece(PieceKind::Vent, p, (0.34, 0.9, 0.34), 0.0, 0.0),
         });
     }
-    let extra = (seed >> 13 & 1) + ((area / 90.0) as u32).min(5);
+    let extra = (seed >> 13 & 1) + ((area / 80.0) as u32).min(6);
     for k in 0..extra {
         let s2 = seed.rotate_left(5 * k + 3);
         if let Some(p) = spot(&b.footprint, s2 >> 5, 0.8, &out) {
             out.push(match k % 3 {
+                0 if area > 120.0 && b.height > 3.5 => piece(PieceKind::Unit, p, (1.6, 0.9, 1.1), 0.0, unit(s2 >> 9) * 0.6 - 0.3),
                 1 => piece(PieceKind::Skylight, p, (1.5, 0.04, 1.0), 0.0, unit(s2 >> 9) * 0.6 - 0.3),
                 _ => piece(PieceKind::Vent, p, (0.3, 0.7, 0.3), 0.0, 0.0),
             });

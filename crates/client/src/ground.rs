@@ -141,7 +141,8 @@ impl Sheet<'_> {
             Cover::Pitch => vernacular::pitch(&map.areas[of as usize]),
             Cover::Playground if map.areas[of as usize].play_lawn() => (grass(0.92), Surface::Grass, 0.0),
             Cover::Playground => vernacular::playground(&map.areas[of as usize]),
-            Cover::Grass => (grass(0.92), Surface::Grass, 0.0),
+            Cover::Grass if self.arid => (candy(174, 152, 120), Surface::Soil, 0.0),
+            Cover::Grass => (grass(0.86), Surface::Grass, 0.0),
             Cover::Planting => (tone(&look::FENCE_WOOD, 0.45), Surface::Chips, 0.0),
             Cover::Bare => (candy(140, 124, 98), Surface::Soil, 0.0),
             Cover::Street | Cover::Alley if of == u32::MAX => (self.streets.road.1, Surface::Asphalt, 0.0),
@@ -160,9 +161,11 @@ impl Sheet<'_> {
             }
             Cover::Path | Cover::Stair => {
                 let w = &map.paths[of as usize];
+                let in_nature = map.areas.iter().any(|a| matches!(a.kind, AreaKind::Park | AreaKind::Field | AreaKind::Wetland | AreaKind::Wood) && point_in_polygon(at, &a.polygon));
                 let (s, c) = match w.surface {
                     Some(StreetSurface::Concrete) => self.streets.pavement,
-                    None if !w.unpaved && map.areas.iter().any(|a| matches!(a.kind, AreaKind::Park | AreaKind::Field | AreaKind::Wetland | AreaKind::Wood) && point_in_polygon(at, &a.polygon)) => (Surface::Asphalt, candy(104, 103, 101)),
+                    None if w.unpaved && in_nature => (Surface::Soil, candy(132, 114, 92)),
+                    None if !w.unpaved && in_nature => (Surface::Asphalt, candy(104, 103, 101)),
                     None if !w.unpaved => self.streets.pavement,
                     _ => vernacular::road(w, map),
                 };
@@ -191,9 +194,11 @@ impl Sheet<'_> {
             Cover::Paved => (tone(&look::ASPHALT, 1.06), Surface::Asphalt, 0.0),
             Cover::Rail => (candy(128, 122, 114), Surface::Gravel, 0.0),
             Cover::Yard if self.arid => (mix(self.open.0, candy(214, 190, 156), t(3) * 6.0), Surface::Soil, 0.0),
-            Cover::Yard => (grass(0.95 + t(3)), Surface::Grass, 0.0),
-            Cover::Park => (grass(0.92), Surface::Grass, 0.0),
-            Cover::Field => (grass(0.82), Surface::Grass, 0.0),
+            Cover::Yard => (grass(0.90 + t(3)), Surface::Grass, 0.0),
+            Cover::Park if self.arid => (candy(166, 148, 114), Surface::Soil, 0.0),
+            Cover::Park => (grass(0.86), Surface::Grass, 0.0),
+            Cover::Field if self.arid => (candy(178, 154, 118), Surface::Soil, 0.0),
+            Cover::Field => (grass(0.78), Surface::Grass, 0.0),
             Cover::Wetland => (mix(grass(0.55), candy(74, 82, 58), 0.55), Surface::Soil, 0.0),
             Cover::Wood => (mix(grass(0.5), tone(&look::FENCE_WOOD, 0.5), 0.6), Surface::Litter, 0.0),
             Cover::Open => (self.open.0, self.open.1, 0.0),
@@ -435,7 +440,21 @@ pub fn build(c: &mut Chunks, ground: &mut Geo, stands: &mut Vec<Stand>, map: &Ma
     let streets = vernacular::streets(map);
     let dense = sim::map::dense_core(map);
     let arid = map.is_arid();
-    let open = if arid { (candy(186, 160, 126), Surface::Soil) } else if dense { (streets.paved_core.1, streets.paved_core.0) } else { (grass(0.86), Surface::Grass) };
+    let map_area = (map.width * map.height).max(1.0);
+    let non_res_area: f32 = map.buildings.iter()
+        .filter(|b| matches!(b.kind, sim::map::BuildingKind::Shop | sim::map::BuildingKind::Restaurant | sim::map::BuildingKind::Other | sim::map::BuildingKind::Apartments))
+        .map(|b| signed_area(&b.footprint).abs())
+        .sum();
+    let paved_area: f32 = map.areas.iter()
+        .filter(|a| matches!(a.kind, AreaKind::CarPark | AreaKind::Paved | AreaKind::Forecourt | AreaKind::Apron | AreaKind::Bay))
+        .map(|a| signed_area(&a.polygon).abs())
+        .sum();
+    let green_area: f32 = map.areas.iter()
+        .filter(|a| matches!(a.kind, AreaKind::Park | AreaKind::Wood | AreaKind::Field | AreaKind::Wetland))
+        .map(|a| signed_area(&a.polygon).abs())
+        .sum();
+    let urban_paved = dense || ((non_res_area + paved_area) / map_area > 0.14 && green_area / map_area < 0.25);
+    let open = if arid { (candy(182, 158, 124), Surface::Soil) } else if urban_paved { (streets.paved_core.1, streets.paved_core.0) } else { (grass(0.80), Surface::Grass) };
     crate::backdrop::build(map, ground, stands, open.0, open.1);
     ground.paint(tone(&look::ROAD, 0.9), Surface::Soil, 0.0);
     let (nx, ny) = ((map.width / CELL).ceil() as i32, (map.height / CELL).ceil() as i32);
@@ -503,7 +522,7 @@ fn retaining(c: &mut Chunks, wi: usize, line: &[MapVec2], map: &MapData) {
         Some(sim::map::FenceMaterial::Wood) => WallKind::Wood,
         _ => WallKind::Stone,
     };
-    let (surface, bond) = vernacular::wall(kind);
+    let (surface, bond) = vernacular::wall(kind, 0);
     let wall_col = style.and_then(|s| s.colour).map(|[r, g, b]| candy(r, g, b)).unwrap_or_else(|| tone(&look::CONCRETE, 0.92));
     for i in 0..n - 1 {
         let g = &mut c.at(rows[i].0).solid;
@@ -668,21 +687,36 @@ fn cycle_symbol(g: &mut Geo, pos: MapVec2, dir: MapVec2) {
 fn markings(c: &mut Chunks, map: &MapData, w: &sim::map::Way) {
     if !matches!(vernacular::road(w, map).0, Surface::Asphalt | Surface::Concrete) { return }
     let total = w.along_to(w.points.len() - 1);
-    let white = tone(&look::PAVEMENT, 1.0);
+    let white = candy(228, 226, 220);
+    let yellow = candy(224, 182, 58);
     let (right, left) = w.travel_bounds();
     let clear = |p: MapVec2| !map.roads.iter().chain(&map.alleys).any(|o| !std::ptr::eq(o, w) && !o.service && sim::map::dist_to_way(p, o) < o.width * 0.5 + 1.0)
         && !map.crossings.iter().any(|x| x.marks.is_some() && { let d = MapVec2::new(p.x - x.at.x, p.y - x.at.y); (d.x * x.along.x + d.y * x.along.y).abs() < 2.8 && (d.x * x.along.y - d.y * x.along.x).abs() < x.width * 0.5 });
     let mut lines: Vec<(f32, f32, f32, f32, Color)> = Vec::new();
-    if w.center_marking == Some(true) {
+    let major = matches!(w.class, Some(StreetClass::Motorway | StreetClass::Arterial | StreetClass::Collector));
+    let lanes = w.lanes.unwrap_or(if w.oneway == Some(true) { 1 } else if w.width >= 10.5 { 4 } else { 2 }).clamp(1, 8);
+    if w.center_marking == Some(true) && w.oneway != Some(true) {
         let centre = (left + right) * 0.5;
-        lines.push((centre, 2.0, 6.0, 0.1, white));
+        if major && w.width >= 8.0 {
+            lines.extend([(centre - 0.12, 1.0, 1.0, 0.12, yellow), (centre + 0.12, 1.0, 1.0, 0.12, yellow)]);
+        } else {
+            lines.push((centre, 2.5, 6.5, 0.14, white));
+        }
+        let per_dir = lanes / 2;
+        if per_dir >= 2 {
+            let half_span = (left - right) * 0.5;
+            for k in 1..per_dir {
+                let frac = k as f32 / per_dir as f32;
+                lines.push((centre + half_span * frac, 3.0, 8.0, 0.12, white));
+                lines.push((centre - half_span * frac, 3.0, 8.0, 0.12, white));
+            }
+        }
     }
-    let lanes = w.lanes.unwrap_or(1).clamp(1, 8);
-    if w.class == Some(StreetClass::Motorway) {
-        let edge = w.width * 0.5 - 1.0;
-        lines.extend([(edge, 1.0, 1.0, 0.1, white), (-edge, 1.0, 1.0, 0.1, white)]);
+    if major || (!w.service && w.width >= 6.4 && !w.kerbed()) {
+        let edge = (w.width * 0.5 - if w.class == Some(StreetClass::Motorway) { 0.8 } else { 0.35 }).max(1.5);
+        lines.extend([(edge, 1.0, 1.0, 0.13, white), (-edge, 1.0, 1.0, 0.13, white)]);
     }
-    if w.oneway == Some(true) { lines.extend((1..lanes).map(|k| (right + (left - right) * k as f32 / lanes as f32, 3.0, 8.0, 0.1, white))); }
+    if w.oneway == Some(true) { lines.extend((1..lanes).map(|k| (right + (left - right) * k as f32 / lanes as f32, 3.0, 8.0, 0.13, white))); }
     for (side, parking) in [(1.0, w.parking_left), (-1.0, w.parking_right)] {
         let cycle = w.cycle_width(side > 0.0);
         let depth = parking.map_or(0.0, parking_depth);
@@ -903,12 +937,22 @@ fn bridge_deck(chunks: &mut Chunks, w: &sim::map::Way, map: &MapData) {
             let l = chunks.at(lerp(p0, p1, 0.5));
             let side = |p: MapVec2, sgn: f32| MapVec2::new(p.x + nx * sgn, p.y + ny * sgn);
             let (surface, colour) = vernacular::road(w, map);
+            let thick = 0.45;
             l.solid.paint(colour, surface, surface::along(ux, uy));
             l.solid.quad(to_bevy(side(p0, 1.0), h0), to_bevy(side(p1, 1.0), h1), to_bevy(side(p1, -1.0), h1), to_bevy(side(p0, -1.0), h0), Vec3::Y);
+            if w.center_marking == Some(true) && (along + s0).rem_euclid(6.0) < 3.0 {
+                let lw = 0.08;
+                let ln = MapVec2::new(-uy * lw, ux * lw);
+                l.solid.paint(candy(228, 226, 220), Surface::Plain, 0.0);
+                l.solid.quad(to_bevy(p0 + ln, h0 + 0.025), to_bevy(p1 + ln, h1 + 0.025), to_bevy(p1 - ln, h1 + 0.025), to_bevy(p0 - ln, h0 + 0.025), Vec3::Y);
+            }
+            l.solid.paint(tone(&look::CONCRETE, 0.72), Surface::Concrete, 0.0);
+            l.solid.quad(to_bevy(side(p0, -1.0), h0 - thick), to_bevy(side(p1, -1.0), h1 - thick), to_bevy(side(p1, 1.0), h1 - thick), to_bevy(side(p0, 1.0), h0 - thick), Vec3::NEG_Y);
             l.solid.colour(tone(&look::PAVEMENT, 0.6));
             for sgn in [1.0f32, -1.0] {
                 let out = Vec3::new(nx * sgn, 0.0, -ny * sgn);
-                l.solid.quad(to_bevy(side(p0, sgn), h0 - 0.2), to_bevy(side(p1, sgn), h1 - 0.2), to_bevy(side(p1, sgn), h1), to_bevy(side(p0, sgn), h0), out);
+                l.solid.quad(to_bevy(side(p0, sgn), h0 - thick), to_bevy(side(p1, sgn), h1 - thick), to_bevy(side(p1, sgn), h1 + 0.06), to_bevy(side(p0, sgn), h0 + 0.06), out);
+                l.solid.quad(to_bevy(side(p0, sgn), h0 + 0.06), to_bevy(side(p1, sgn), h1 + 0.06), to_bevy(side(p1, sgn), h1 - thick), to_bevy(side(p0, sgn), h0 - thick), -out);
                 for y in [0.55, 1.1] {
                     let from = to_bevy(side(p0, sgn), h0 + y);
                     let delta = to_bevy(side(p1, sgn), h1 + y) - from;
@@ -922,8 +966,8 @@ fn bridge_deck(chunks: &mut Chunks, w: &sim::map::Way, map: &MapData) {
                 let h = map.bridge_height(w, next_pier);
                 let base = map.ground_height(c);
                 if h - base > 1.0 && !map.underpass_footprint(c) {
-                    let sq = [MapVec2::new(c.x - 0.3, c.y - 0.3), MapVec2::new(c.x + 0.3, c.y - 0.3), MapVec2::new(c.x + 0.3, c.y + 0.3), MapVec2::new(c.x - 0.3, c.y + 0.3)];
-                    l.solid.walls(&sq, base, h - 0.2);
+                    let sq = [MapVec2::new(c.x - 0.35, c.y - 0.35), MapVec2::new(c.x + 0.35, c.y - 0.35), MapVec2::new(c.x + 0.35, c.y + 0.35), MapVec2::new(c.x - 0.35, c.y + 0.35)];
+                    l.solid.walls(&sq, base - 1.5, h - thick + 0.05);
                 }
                 next_pier += 12.0;
             }

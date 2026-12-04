@@ -199,9 +199,10 @@ fn stage_terrain_access_and_settle(map: &mut MapData, a: &area::Area, seed: u64)
 fn stage_finalize(map: &mut MapData, a: &area::Area, seed: u64) -> Result<(), Error> {
     progress::at(Phase::Rooms, 0.0);
     furnishing::furnish(map, seed, surveyed_lots(a));
-    map.spawn = open_ground_spawn(map);
     grounds::closed_off(map);
     placing::sanitize_yard_objects(map);
+    map.build_index();
+    map.spawn = open_ground_spawn(map);
     map.validate().map_err(|e| Error::Invalid(format!("{e:?}")))
 }
 
@@ -237,8 +238,10 @@ pub(crate) fn open_ground_spawn(m: &MapData) -> Vec2 {
     }
     if best_n == 0 { return m.spawn }
     let mid = Vec2::new(m.width * 0.5, m.height * 0.5);
-    (0..w * h).filter(|&i| best_comp[i]).map(|i| centre(i % w, i / w))
+    let cells = || (0..w * h).filter(|&i| best_comp[i]).map(|i| centre(i % w, i / w));
+    cells()
         .filter(|&p| m.buildings.iter().all(|b| sim::map::dist_to_boundary(&b.footprint, p) > 1.0))
         .min_by(|a, b| (a.dist(mid)).total_cmp(&b.dist(mid)))
+        .or_else(|| cells().min_by(|a, b| (a.dist(mid)).total_cmp(&b.dist(mid))))
         .unwrap_or(m.spawn)
 }
