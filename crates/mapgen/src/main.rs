@@ -41,6 +41,85 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         println!("wrote {out}: buildings {homes:?}");
         return Ok(());
     }
+    if args.first().is_some_and(|a| a == "coherence") {
+        let usage = "usage: mapgen coherence AREA.json OUT_DIR";
+        let [path, out_dir] = &args[1..] else { return Err(usage.into()) };
+        let m = mapgen::gamify_area(&area::Area::from_json(&std::fs::read_to_string(path)?)?, DEFAULT_SEED)?;
+        let dir = std::path::Path::new(out_dir);
+        std::fs::create_dir_all(dir)?;
+        let mut room_rows = Vec::new();
+        let mut bld_rows = Vec::new();
+        let mut heroes: Vec<(f32, usize, Vec<usize>)> = Vec::new();
+        let mut n_storey_ok = 0usize;
+        let mut n_garage_ok = 0usize;
+        let mut n_entry_ok = 0usize;
+        let mut n_win_ok = 0usize;
+        let mut n_total = 0usize;
+        for it in &m.interiors {
+            let bi = it.building as usize;
+            let b = &m.buildings[bi];
+            let area_m2 = sim::map::signed_area(&b.footprint).abs();
+            let ext_storeys = b.storey_count().max(1) as usize;
+            let int_storeys = it.levels.iter().filter(|l| l.kind == sim::map::LevelKind::Storey).count();
+            let storey_ok = ext_storeys == int_storeys;
+            let ext_garage = b.kind == sim::map::BuildingKind::Garage || sim::map::front_of(&m, bi).iter().any(|f| f.garage.is_some());
+            let int_garage = it.rooms.iter().any(|r| r.kind == sim::map::RoomKind::GarageBay);
+            let garage_ok = ext_garage == int_garage;
+            let door = sim::map::door_of(b, &m.roads);
+            let int_entries = it.passages.iter().filter(|p| p.kind.is_entry()).count();
+            let entry_ok = door.is_none() || int_entries > 0;
+            let int_windows = it.windows.len();
+            let win_ok = matches!(b.kind, sim::map::BuildingKind::Shed | sim::map::BuildingKind::Garage) || int_windows > 0;
+            n_total += 1;
+            n_storey_ok += usize::from(storey_ok);
+            n_garage_ok += usize::from(garage_ok);
+            n_entry_ok += usize::from(entry_ok);
+            n_win_ok += usize::from(win_ok);
+            let mut good_rooms = Vec::new();
+            for (ri, r) in it.rooms.iter().enumerate() {
+                if r.outline.len() < 3 { continue; }
+                let k = r.outline.len() as f32;
+                let c = r.outline.iter().fold(sim::map::Vec2::new(0.0, 0.0), |a, p| sim::map::Vec2::new(a.x + p.x / k, a.y + p.y / k));
+                let corner = r.outline.iter().max_by(|a, b| (a.x - c.x).hypot(a.y - c.y).total_cmp(&(b.x - c.x).hypot(b.y - c.y))).copied().unwrap_or(c);
+                let cam = sim::map::Vec2::new(corner.x + (c.x - corner.x) * 0.25, corner.y + (c.y - corner.y) * 0.25);
+                let heading = (c.x - cam.x).atan2(c.y - cam.y).to_degrees();
+                let z = it.levels.get(r.level as usize).map_or(b.base_m, |l| l.floor_z) + 1.5;
+                let ra = sim::map::signed_area(&r.outline).abs();
+                if ra >= 7.0 && matches!(r.kind, sim::map::RoomKind::Living | sim::map::RoomKind::Kitchen | sim::map::RoomKind::Bedroom | sim::map::RoomKind::Dining | sim::map::RoomKind::Public) {
+                    good_rooms.push(ri);
+                }
+                room_rows.push(format!("{{\"building\":{bi},\"room\":{ri},\"level\":{},\"kind\":\"{}\",\"area_m2\":{ra:.1},\"x\":{:.2},\"y\":{:.2},\"z\":{z:.2},\"heading\":{heading:.1}}}", r.level, r.kind.name(), cam.x, cam.y));
+            }
+            if let Some(d) = door.filter(|_| !good_rooms.is_empty() && area_m2 >= 35.0) {
+                let stand = [11.0f32, 8.5, 6.5].into_iter().map(|dist| d.at + d.out * dist).find(|&p| p.x > 3.0 && p.y > 3.0 && p.x < m.width - 3.0 && p.y < m.height - 3.0 && !m.is_blocked(p));
+                if let Some(p) = stand {
+                    let head = (d.at.x - p.x).atan2(d.at.y - p.y).to_degrees().rem_euclid(360.0);
+                    let pitch = -((b.height * 0.45 - 1.7).atan2(p.dist(d.at).max(1.0)).to_degrees()).clamp(-20.0, 5.0);
+                    let score = good_rooms.len() as f32 * 20.0 + area_m2.min(250.0) * 0.2 + if matches!(b.kind, sim::map::BuildingKind::House | sim::map::BuildingKind::Terrace | sim::map::BuildingKind::Shop) { 40.0 } else { 0.0 };
+                    heroes.push((score, bi, good_rooms));
+                    bld_rows.push((bi, format!("{{\"building\":{bi},\"kind\":\"{:?}\",\"area_m2\":{area_m2:.1},\"ext_storeys\":{ext_storeys},\"int_storeys\":{int_storeys},\"storey_match\":{storey_ok},\"ext_garage\":{ext_garage},\"int_garage\":{int_garage},\"garage_match\":{garage_ok},\"int_windows\":{int_windows},\"int_entries\":{int_entries},\"entry_match\":{entry_ok},\"ext_cam\":{{\"x\":{:.2},\"y\":{:.2},\"eye\":1.7,\"heading\":{head:.1},\"pitch\":{pitch:.1}}}}}", b.kind, p.x, p.y)));
+                }
+            }
+        }
+        heroes.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut hero_json = Vec::new();
+        for (_, bi, _) in heroes.iter().take(2) {
+            let plan_path = dir.join(format!("building_{bi}_plan.png"));
+            std::fs::write(&plan_path, mapgen::floorplan::sheet_png(&m, &[*bi]))?;
+            if let Some((_, row)) = bld_rows.iter().find(|(id, _)| id == bi) {
+                hero_json.push(row.clone());
+            }
+        }
+        let mut homes: Vec<usize> = m.interiors.iter().filter(|it| matches!(m.buildings[it.building as usize].kind, sim::map::BuildingKind::House | sim::map::BuildingKind::Terrace | sim::map::BuildingKind::Apartments)).map(|it| it.building as usize).collect();
+        homes.sort_by(|&a, &b| sim::map::signed_area(&m.buildings[b].footprint).abs().total_cmp(&sim::map::signed_area(&m.buildings[a].footprint).abs()));
+        homes.truncate(4);
+        std::fs::write(dir.join("floorplans.png"), mapgen::floorplan::sheet_png(&m, &homes))?;
+        std::fs::write(dir.join("interiors.json"), format!("[{}]", room_rows.join(",")))?;
+        let denom = n_total.max(1) as f32;
+        let coh = format!("{{\"buildings_audited\":{n_total},\"storey_match_rate\":{:.4},\"garage_match_rate\":{:.4},\"entry_match_rate\":{:.4},\"window_present_rate\":{:.4},\"heroes\":[{}]}}", n_storey_ok as f32 / denom, n_garage_ok as f32 / denom, n_entry_ok as f32 / denom, n_win_ok as f32 / denom, hero_json.join(","));
+        std::fs::write(dir.join("coherence.json"), coh)?;
+        return Ok(());
+    }
     if args.first().is_some_and(|a| a == "interiors") {
         let usage = "usage: mapgen interiors AREA.json OUT.json";
         let [path, out] = &args[1..] else { return Err(usage.into()) };

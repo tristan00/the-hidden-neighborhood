@@ -70,10 +70,10 @@ fn tint(k: RoomKind) -> [u8; 3] {
     }
 }
 
-fn panel(sheet: &mut Sheet, m: &MapData, it: &Interior, li: usize, at: Vec2) {
+fn panel(sheet: &mut Sheet, m: &MapData, it: &Interior, li: usize, at: Vec2, px: f32) {
     let b = &m.buildings[it.building as usize];
     let (lo, hi) = bbox(&b.footprint);
-    let to = |p: Vec2| Vec2::new(at.x + (p.x - lo.x) * PX, at.y + (hi.y - p.y) * PX);
+    let to = |p: Vec2| Vec2::new(at.x + (p.x - lo.x) * px, at.y + (hi.y - p.y) * px);
     let all = |p: &[Vec2]| p.iter().map(|q| to(*q)).collect::<Vec<_>>();
     let l = it.levels[li];
     let (fz, cz) = (l.floor_z - b.base_m, l.ceiling_z - b.base_m);
@@ -100,7 +100,7 @@ fn panel(sheet: &mut Sheet, m: &MapData, it: &Interior, li: usize, at: Vec2) {
         sheet.fill(&all(&r.outline), tint(r.kind));
     }
     for p in it.passages.iter().filter(|p| p.kind == PassageKind::Stair && (here(p.bottom_z) || here(p.floor_at(1.0)))) {
-        sheet.line(to(p.a), to(p.b), p.half_width_m * PX, [150, 150, 150]);
+        sheet.line(to(p.a), to(p.b), p.half_width_m * px, [150, 150, 150]);
         let n = ((p.b - p.a) / p.length()).perp() * p.half_width_m;
         for k in 0..(p.length() / 0.25) as usize {
             let c = p.a.lerp(p.b, k as f32 * 0.25 / p.length());
@@ -144,7 +144,7 @@ fn panel(sheet: &mut Sheet, m: &MapData, it: &Interior, li: usize, at: Vec2) {
             PassageKind::CatFlap => [230, 40, 200],
             _ => continue,
         };
-        sheet.line(to(p.a), to(p.b), p.half_width_m * PX, c);
+        sheet.line(to(p.a), to(p.b), p.half_width_m * px, c);
     }
     for w in it.windows.iter().filter(|w| w.level as usize == li) {
         sheet.line(to(w.a), to(w.b), 2.5, [60, 130, 240]);
@@ -169,20 +169,24 @@ fn compass(sheet: &mut Sheet, c: Vec2) {
 }
 
 pub fn sheet_png(m: &MapData, homes: &[usize]) -> Vec<u8> {
-    let dims = |it: &Interior| {
-        let (lo, hi) = bbox(&m.buildings[it.building as usize].footprint);
-        ((hi.x - lo.x) * PX + 2.0 * PAD, (hi.y - lo.y) * PX + 2.0 * PAD)
-    };
     let its: Vec<&Interior> = homes.iter().filter_map(|i| m.interiors.iter().find(|it| it.building as usize == *i)).collect();
     let storeys = |it: &Interior| (0..it.levels.len()).filter(|li| it.levels[*li].kind == LevelKind::Storey).collect::<Vec<_>>();
-    let w = its.iter().map(|it| dims(it).0 * storeys(it).len() as f32).fold(120.0, f32::max).max(160.0) as usize + 120;
-    let h = its.iter().map(|it| dims(it).1).sum::<f32>().max(140.0) as usize;
+    let raw_dims = |it: &Interior, px: f32| {
+        let (lo, hi) = bbox(&m.buildings[it.building as usize].footprint);
+        ((hi.x - lo.x) * px + 2.0 * PAD, (hi.y - lo.y) * px + 2.0 * PAD)
+    };
+    let raw_w = its.iter().map(|it| raw_dims(it, PX).0 * storeys(it).len() as f32).fold(120.0, f32::max) + 120.0;
+    let raw_h = its.iter().map(|it| raw_dims(it, PX).1).sum::<f32>().max(140.0);
+    let max_dim = raw_w.max(raw_h);
+    let px = if max_dim > 3200.0 { (PX * (3200.0 / max_dim)).max(4.0) } else { PX };
+    let w = its.iter().map(|it| raw_dims(it, px).0 * storeys(it).len() as f32).fold(120.0, f32::max).max(160.0) as usize + 120;
+    let h = its.iter().map(|it| raw_dims(it, px).1).sum::<f32>().max(140.0) as usize;
     let mut sheet = Sheet { w, h, px: vec![110; w * h * 3] };
     let mut y = 0.0;
     for it in its {
-        let (pw, ph) = dims(it);
+        let (pw, ph) = raw_dims(it, px);
         for (k, li) in storeys(it).into_iter().enumerate() {
-            panel(&mut sheet, m, it, li, Vec2::new(PAD + k as f32 * pw, y + PAD));
+            panel(&mut sheet, m, it, li, Vec2::new(PAD + k as f32 * pw, y + PAD), px);
         }
         y += ph;
     }

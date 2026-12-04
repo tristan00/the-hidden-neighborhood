@@ -2,6 +2,7 @@ import json
 import math
 import os
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -168,6 +169,18 @@ def extract_area_provenance(area_path: Path) -> dict[str, Any]:
     }
 
 
+def adaptive_size_m(street_photos: list[PhotoRecord], default_size: float = 250.0) -> float:
+    pts = [(p.lat, p.lon) for p in street_photos if p.lat is not None and p.lon is not None]
+    if len(pts) < 2:
+        return default_size
+    lat0 = sum(a for a, _ in pts) / len(pts)
+    ky = 6371008.8 * math.pi / 180.0
+    kx = ky * math.cos(math.radians(lat0))
+    span = max(math.hypot((a - c) * ky, (b - d) * kx) for a, b in pts for c, d in pts)
+    raw = max(200.0, min(350.0, span + 180.0))
+    return float(int(round(raw / 50.0)) * 50)
+
+
 def render_site(
     site: dict[str, Any],
     street_photos: list[PhotoRecord],
@@ -177,7 +190,10 @@ def render_site(
 ) -> dict[str, Any]:
     sdir = work_dir / site["id"]
     sdir.mkdir(parents=True, exist_ok=True)
+    timing: dict[str, float] = {}
+    t0 = time.perf_counter()
     area_path = ensure_area(site, work_dir)
+    timing["area_describer_s"] = round(time.perf_counter() - t0, 3)
     prov = extract_area_provenance(area_path)
     (sdir / "provenance.json").write_text(json.dumps(prov, indent=2), encoding="utf-8")
 
@@ -185,19 +201,22 @@ def render_site(
     client = _exe("urban_life")
 
     interiors_json = sdir / "interiors.json"
+    coherence_json = sdir / "coherence.json"
+    floorplan_png = sdir / "floorplans.png"
     interiors_err = ""
-    if max_interior_rooms > 0 and not interiors_json.exists():
-        r = subprocess.run([str(mapgen), "interiors", str(area_path), str(interiors_json)], capture_output=True, text=True, timeout=120)
+    t0 = time.perf_counter()
+    if max_interior_rooms > 0 and (not interiors_json.exists() or not coherence_json.exists()):
+        r = subprocess.run([str(mapgen), "coherence", str(area_path), str(sdir)], capture_output=True, text=True, timeout=120)
         if r.returncode != 0:
             interiors_err = (r.stderr or r.stdout or f"exit {r.returncode}").strip()[:300]
             interiors_json.unlink(missing_ok=True)
-    floorplan_png = sdir / "floorplans.png"
-    if max_interior_rooms > 0 and not floorplan_png.exists() and not interiors_err:
-        subprocess.run([str(mapgen), "rooms", str(area_path), str(floorplan_png), "--count", "4"], check=False, timeout=120)
+            coherence_json.unlink(missing_ok=True)
+    timing["mapgen_s"] = round(time.perf_counter() - t0, 3)
 
+    coherence_data: dict[str, Any] = json.loads(coherence_json.read_text(encoding="utf-8")) if coherence_json.exists() else {}
+    raw_rooms: list[dict[str, Any]] = json.loads(interiors_json.read_text(encoding="utf-8")) if interiors_json.exists() else []
     rooms: list[dict[str, Any]] = []
-    if max_interior_rooms > 0 and interiors_json.exists():
-        raw_rooms = json.loads(interiors_json.read_text(encoding="utf-8"))
+    if max_interior_rooms > 0 and raw_rooms:
         priority = {"living room": 0, "kitchen": 1, "bedroom": 2, "bathroom": 3, "dining room": 4, "hallway": 5}
         ordered = sorted(
             [r for r in raw_rooms if float(r.get("area_m2", 0.0)) >= 6.0],
@@ -333,7 +352,61 @@ def render_site(
             }
         )
 
+    coherence_bundles: list[dict[str, Any]] = []
+    for hero in (coherence_data.get("heroes") or [])[:1]:
+        bi = int(hero["building"])
+        plan_png = sdir / f"building_{bi}_plan.png"
+        ext_png = sdir / "coherence" / f"b{bi}_exterior.png"
+        ec = hero.get("ext_cam") or {}
+        if not ext_png.exists() and ec:
+            shots_by_doy.setdefault(None, []).append(
+                {
+                    "out": str(ext_png),
+                    "x": float(ec["x"]),
+                    "y": float(ec["y"]),
+                    "eye": float(ec.get("eye", 1.7)),
+                    "heading": float(ec["heading"]),
+                    "pitch": float(ec.get("pitch", -5.0)),
+                    "fov": 65.0,
+                    "abs_z": False,
+                    "hour": 13.0,
+                }
+            )
+        b_rooms = sorted(
+            [r for r in raw_rooms if int(r["building"]) == bi and float(r.get("area_m2", 0.0)) >= 6.0],
+            key=lambda x: -float(x.get("area_m2", 0.0)),
+        )[:2]
+        room_pngs: list[Path] = []
+        for rm in b_rooms:
+            safe_k = str(rm["kind"]).replace(" ", "_")
+            rp = sdir / "interior_render" / f"b{rm['building']}_r{rm['room']}_{safe_k}.png"
+            if not rp.exists() and not any(s["out"] == str(rp) for bs in shots_by_doy.values() for s in bs):
+                shots_by_doy.setdefault(None, []).append(
+                    {
+                        "out": str(rp),
+                        "x": float(rm["x"]),
+                        "y": float(rm["y"]),
+                        "eye": float(rm["z"]),
+                        "heading": float(rm["heading"]),
+                        "pitch": 5.0,
+                        "fov": 72.0,
+                        "abs_z": True,
+                        "hour": 13.0,
+                    }
+                )
+            room_pngs.append(rp)
+        if plan_png.exists() and room_pngs:
+            coherence_bundles.append(
+                {
+                    "id": f"{site['id']}__coh_b{bi}",
+                    "paths": [str(ext_png), str(plan_png)] + [str(p) for p in room_pngs],
+                    "meta": {**base_meta, "mode": "coherence", "building": bi, "hero_audit": hero},
+                }
+            )
+
     env = dict(os.environ)
+    t0 = time.perf_counter()
+    total_shots = sum(len(v) for v in shots_by_doy.values())
     for bi, (doy_bucket, batch_shots) in enumerate(shots_by_doy.items()):
         if not batch_shots:
             continue
@@ -355,14 +428,19 @@ def render_site(
         if doy_bucket is not None:
             cmd.extend(["--day-of-year", str(doy_bucket)])
         subprocess.run(cmd, check=True, env=env, timeout=180)
+    timing["urban_life_s"] = round(time.perf_counter() - t0, 3)
+    timing["shots_rendered"] = total_shots
 
     prov["interiors_error"] = interiors_err
+    prov["coherence_audit"] = {k: v for k, v in coherence_data.items() if k != "heroes"}
     (sdir / "provenance.json").write_text(json.dumps(prov, indent=2), encoding="utf-8")
 
     return {
         "site_id": site["id"],
         "provenance": prov,
+        "timing": timing,
         "street_pairs": [p for p in street_pairs if Path(p["path_b"]).exists()],
         "aerial_pair": aerial_pair if aerial_pair and Path(aerial_pair["path_b"]).exists() else None,
         "interior_singles": [x for x in interior_singles if Path(x["path"]).exists()],
+        "coherence_bundles": [b for b in coherence_bundles if all(Path(p).exists() for p in b["paths"])],
     }

@@ -218,7 +218,7 @@ def _pick_cluster_center(
         ]
         headings = {int(o["heading"] // 45) for o in near}
         panos = sum(1 for o in near if o["is_pano"])
-        score = len(near) + 1.5 * len(headings) + 1.5 * panos
+        score = len(near) + 1.5 * len(headings) + 3.5 * panos
         if score > best_score:
             best_score = score
             lat_c = sum(o["lat"] for o in near) / len(near)
@@ -294,7 +294,7 @@ def fetch_street_photos(
 ) -> list[PhotoRecord]:
     s, w, n, e = bbox_for(site["lat"], site["lon"], site["size_m"] * 0.82)
     out: list[PhotoRecord] = []
-    seen_poses: list[tuple[float, float, float]] = []
+    seen_poses: list[tuple[float, float, float, float]] = []
 
     def accept_pose(
         pid: str,
@@ -307,15 +307,16 @@ def fetch_street_photos(
         hfov_deg: float = 72.0,
         is_pano: bool = False,
         yaw_offset: float = 0.0,
+        pitch_up_deg: float = 0.0,
     ) -> bool:
         if len(out) >= max_photos:
             return False
         final_heading = (float(heading) + yaw_offset) % 360.0
-        for a, b, h0 in seen_poses:
+        for a, b, h0, pu0 in seen_poses:
             dist_m = math.hypot((lat - a) * 111320, (lon - b) * 111320 * math.cos(math.radians(lat)))
-            if dist_m < 14.0 and _ang_diff(final_heading, h0) < 45.0:
+            if dist_m < 14.0 and _ang_diff(final_heading, h0) < 35.0 and abs(pitch_up_deg - pu0) < 8.0:
                 return False
-        suffix = "" if yaw_offset == 0.0 else f"_y{int(yaw_offset)}"
+        suffix = ("" if yaw_offset == 0.0 else f"_y{int(yaw_offset)}") + ("" if pitch_up_deg == 0.0 else f"_p{int(pitch_up_deg)}")
         raw_dst = out_dir / site["id"] / "street_real" / f"{src}_{pid}_raw.jpg" if is_pano else out_dir / site["id"] / "street_real" / f"{src}_{pid}.jpg"
         dst = out_dir / site["id"] / "street_real" / f"{src}_{pid}{suffix}.jpg"
         if not dst.exists():
@@ -327,7 +328,7 @@ def fetch_street_photos(
                 if raw is None or raw.shape[1] < 800:
                     raw_dst.unlink(missing_ok=True)
                     return False
-                crop = _equirect_to_perspective(raw, hfov_deg=75.0, yaw_offset_deg=yaw_offset, out_w=1024, out_h=768)
+                crop = _equirect_to_perspective(raw, hfov_deg=75.0, yaw_offset_deg=yaw_offset, pitch_offset_deg=pitch_up_deg, out_w=1024, out_h=768)
                 cv2.imwrite(str(dst), crop, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
                 hfov_deg = 75.0
         if not _quality_ok(dst):
@@ -336,13 +337,14 @@ def fetch_street_photos(
         im = cv2.imread(str(dst))
         h_px, w_px = im.shape[:2]
         vfov = _vfov_from_hfov(hfov_deg, w_px, h_px)
-        seen_poses.append((lat, lon, final_heading))
+        seen_poses.append((lat, lon, final_heading, pitch_up_deg))
         meta = {
             "form": site.get("form", ""),
             "climate": site.get("climate", ""),
             "place_type": site.get("place_type", site.get("form", "")),
             "country_hint": site.get("country", ""),
             "yaw_offset": yaw_offset,
+            "pitch_up_deg": pitch_up_deg,
             "is_pano": is_pano,
         }
         out.append(
@@ -355,6 +357,7 @@ def fetch_street_photos(
                 lat=lat,
                 lon=lon,
                 heading_deg=round(final_heading, 1),
+                pitch_deg=round(-pitch_up_deg, 1),
                 fov_deg=round(vfov, 1),
                 captured_at=captured,
                 image_path=str(dst),
@@ -421,11 +424,17 @@ def fetch_street_photos(
 
     if vary_angles and len(out) < max_photos:
         pano_pool = used_panos + [c for c in cands if c["is_pano"] and c not in used_panos]
-        for yaw in (55.0, -55.0, 90.0, -90.0):
+        oblique_specs = [(55.0, 0.0), (-55.0, 0.0), (90.0, 0.0), (-90.0, 0.0), (65.0, 12.0), (-65.0, 12.0)]
+        for k, (yaw, pu) in enumerate(oblique_specs):
+            if len(out) >= max_photos or not pano_pool:
+                break
+            c = pano_pool[k % len(pano_pool)]
+            accept_pose(c["pid"], c["lat"], c["lon"], c["heading"], c["url"], c["captured"], c["src"], c["hfov_deg"], True, yaw, pu)
+        for yaw, pu in oblique_specs:
             for c in pano_pool:
                 if len(out) >= max_photos:
                     break
-                accept_pose(c["pid"], c["lat"], c["lon"], c["heading"], c["url"], c["captured"], c["src"], c["hfov_deg"], True, yaw)
+                accept_pose(c["pid"], c["lat"], c["lon"], c["heading"], c["url"], c["captured"], c["src"], c["hfov_deg"], True, yaw, pu)
 
     for c in cands:
         if len(out) >= max_photos:

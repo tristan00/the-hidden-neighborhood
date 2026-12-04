@@ -258,7 +258,7 @@ fn zlib(data: &[u8], stride: usize) -> Vec<u8> {
     while i < data.len() {
         let mut best = (0usize, 0usize);
         for d in [1usize, stride] {
-            if i >= d {
+            if d <= 32_768 && i >= d {
                 let mut l = 0;
                 while l < 258 && i + l < data.len() && data[i + l] == data[i + l - d] {
                     l += 1;

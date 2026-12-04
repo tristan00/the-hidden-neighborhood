@@ -1,9 +1,10 @@
 {
   "backend": "hf",
-  "model": "Qwen/Qwen3-VL-8B-Instruct",
-  "max_new_tokens": 512,
-  "temperature": 0.0,
+  "model": "google/gemma-4-12B-it",
+  "max_new_tokens": 640,
+  "temperature": 0.1,
   "dtype": "bfloat16",
   "max_image_side": 768,
-  "batch_size": 4
+  "batch_size": 4,
+  "enable_thinking": false
 }
