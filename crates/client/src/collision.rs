@@ -175,19 +175,20 @@ fn category(map: &MapData, o: Owner) -> &'static str {
     match o {
         Owner::Ways => "way",
         Owner::Bridges => "bridge",
+        Owner::Drains => "drain",
         Owner::Yard(i) => match map.yard_objects[i].kind {
-            YardKind::Pool | YardKind::HotTub => "pool, hot tub",
+            YardKind::Pool | YardKind::HotTub | YardKind::Pond | YardKind::Puddle => "pool, hot tub",
             YardKind::Patio | YardKind::Driveway | YardKind::GardenBed => "paving, bed",
-            YardKind::Deck | YardKind::Porch => "deck, porch",
-            YardKind::Steps => "steps",
+            YardKind::Deck | YardKind::Porch | YardKind::Balcony | YardKind::LoadingDock => "deck, porch",
+            YardKind::Steps | YardKind::ExteriorStairs | YardKind::FireEscape => "steps",
             YardKind::RaisedBed => "raised bed",
             YardKind::Trampoline | YardKind::PlaySet => "play equipment",
             YardKind::Woodpile => "woodpile",
             YardKind::Car => "vehicle",
             YardKind::Greenhouse => "greenhouse",
-            YardKind::Shrub => "shrub",
+            YardKind::Shrub | YardKind::Bramble => "shrub",
             YardKind::Bay => "bay window",
-            YardKind::Canopy => "canopy",
+            YardKind::Canopy | YardKind::Pergola | YardKind::Trellis => "canopy",
         },
         Owner::Thing(_) => "household thing",
         Owner::Building(_) => "building",
@@ -199,8 +200,6 @@ fn category(map: &MapData, o: Owner) -> &'static str {
         Owner::Pipe(_) => "drainpipe",
         Owner::Prop(i) => match map.props[i].kind {
             PropKind::Tree => "tree",
-            PropKind::Deck => "deck, porch",
-            PropKind::Drain => "way",
             PropKind::Bin | PropKind::Dumpster | PropKind::Compost => "bin",
             PropKind::Bench => "bench",
             _ => "street furniture",
@@ -713,8 +712,14 @@ pub fn crowd(spec: mechanics::game::GameSpec, minutes: u32) -> String {
                     pairs.insert((a.0, b.0));
                 }
             }
-            for (c, p) in h.cars.iter().zip(&h.plan.cars).filter(|(c, _)| !c.away && a.1.z < game.play().map().walking_height(c.pos) + 0.3) {
-                let form = sim::map::Form::Rect { c: c.pos, u: c.heading, half: MapVec2::new(p.length_m * 0.5 - 0.1, p.width_m * 0.5) };
+            let vehicles = h
+                .cars
+                .iter()
+                .zip(&h.plan.cars)
+                .map(|(c, p)| (c, p.length_m, p.width_m))
+                .chain(h.traffic.iter().zip(&h.plan.traffic).map(|(c, f)| (c, f.length_m, f.width_m)));
+            for (c, len_m, wid_m) in vehicles.filter(|(c, _, _)| !c.away && a.1.z < game.play().map().walking_height(c.pos) + 0.3) {
+                let form = sim::map::Form::Rect { c: c.pos, u: c.heading, half: MapVec2::new(len_m * 0.5 - 0.1, wid_m * 0.5) };
                 let depth = a.3.r - form.gap(nose, tail).d;
                 if a.3.height > 0.5 && depth > DEEP_M {
                     cars += 1;

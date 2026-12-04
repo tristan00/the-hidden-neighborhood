@@ -233,7 +233,80 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) {
     }
     m.prop_facing.extend(facing);
     benches(m, &mut rng, &mut placed);
+    public_street_kit(m, &mut rng, &mut placed);
     m.props.extend(placed);
+}
+
+fn public_street_kit(m: &mut MapData, rng: &mut Rng, placed: &mut Vec<Prop>) {
+    use area::FixtureKind;
+    let has_near = |m: &MapData, placed: &[Prop], kind: PropKind, p: Vec2, r: f32| {
+        m.props.iter().chain(placed).any(|q| q.kind == kind && q.pos.dist(p) < r)
+    };
+    let put_fix = |m: &mut MapData, placed: &mut Vec<Prop>, k: FixtureKind, p: Vec2, f: Vec2| -> bool {
+        if free(m, p, placed) && !footway(m, p) {
+            placed.push(Prop { kind: PropKind::Fixture(k), pos: p });
+            m.prop_facing.push((p, f));
+            true
+        } else {
+            false
+        }
+    };
+    for w in m.roads.clone().iter().filter(|w| w.drawn && !w.service && w.kerbed()) {
+        let total = w.along_to(w.points.len() - 1);
+        let mut s = 14.0 + rng.unit_f32() * 14.0;
+        let mut left = true;
+        while s < total - 8.0 {
+            let p = beside(w, s, left);
+            let (_, u) = w.at(s);
+            let f = if left { -u.perp() } else { u.perp() };
+            if !has_near(m, placed, PropKind::Fixture(FixtureKind::WasteBin), p, 34.0) && put_fix(m, placed, FixtureKind::WasteBin, p, f) {
+                left = !left;
+                s += 42.0;
+            } else {
+                s += 8.0;
+            }
+        }
+    }
+    let mut rec_placed = 0usize;
+    let mut cam_placed = 0usize;
+    let mut planter_placed = 0usize;
+    for bi in 0..m.buildings.len() {
+        let commercial = matches!(m.buildings[bi].kind, BuildingKind::Shop | BuildingKind::Restaurant) || !m.stores_in(bi).is_empty();
+        if !commercial {
+            continue;
+        }
+        let Some(d) = door_of(&m.buildings[bi], &m.roads) else { continue };
+        if planter_placed < 10 {
+            let p = d.at + d.out * 0.85 + d.along * 1.9;
+            if !has_near(m, placed, PropKind::Fixture(FixtureKind::Planter), p, 6.0) && put_fix(m, placed, FixtureKind::Planter, p, d.out) {
+                planter_placed += 1;
+            }
+        }
+        if cam_placed < 6 {
+            let p = d.at + d.out * 0.65 - d.along * 2.2;
+            if !has_near(m, placed, PropKind::Fixture(FixtureKind::Camera), p, 24.0) && put_fix(m, placed, FixtureKind::Camera, p, d.out) {
+                cam_placed += 1;
+            }
+        }
+        if rec_placed < 3 {
+            let p = d.at + d.out * 1.2 + d.along * 3.6;
+            if !has_near(m, placed, PropKind::Fixture(FixtureKind::Recycling), p, 36.0) && put_fix(m, placed, FixtureKind::Recycling, p, d.out) {
+                rec_placed += 1;
+            }
+        }
+    }
+    for (c, arms) in junctions(m) {
+        if cam_placed >= 8 {
+            break;
+        }
+        let (r0, d0) = arms[0];
+        let w = &m.roads[r0];
+        let off = streets::kit(w, true);
+        let p = c + d0 * (w.width * 0.5 + 3.5) + d0.perp() * off;
+        if !has_near(m, placed, PropKind::Fixture(FixtureKind::Camera), p, 28.0) && put_fix(m, placed, FixtureKind::Camera, p, -d0) {
+            cam_placed += 1;
+        }
+    }
 }
 
 fn benches(m: &mut MapData, rng: &mut Rng, placed: &mut Vec<Prop>) {

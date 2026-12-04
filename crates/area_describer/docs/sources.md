@@ -29,11 +29,33 @@ never owner names.
   hours. A weekly run can miss whole chains.
 - **Microsoft Global ML Building Footprints**: footprints and ML height estimates; footprints already folded into
   Overture.
-- **Meta / WRI 1 m canopy height** [live]:
-  `https://dataforgood-fb-data.s3.amazonaws.com/forests/v1/alsgedi_global_v6_float/chm/<quadkey>.tif`, about 20 MB
-  per zoom-9 tile, keyless; tile index at `.../alsgedi_global_v6_float/tiles.geojson`. Canopy presence and
-  height at 1 m from 2018–2020 Maxar imagery; underestimates tall trees. Needs a reader that fetches only the part
-  over a square.
+- **Meta / WRI 1 m canopy height** [live, read] (`cog.rs`, `cover.rs`):
+  `https://dataforgood-fb-data.s3.amazonaws.com/forests/v1/alsgedi_global_v6_float/chm/<quadkey>.tif`, keyless BigTIFF
+  COGs read by HTTP Range requests (only the intersecting window). Canopy presence and height at 1 m from 2018–2020
+  Maxar imagery; underestimates tall trees.
+- **ESA WorldCover 10 m 2021 v200** [live, read] (`cog.rs`, `cover.rs`):
+  `https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/...` keyless COGs read by HTTP Range requests as
+  global land-cover fallback when regional 1 m cover is absent (guarded with `!cover.coarse` so 10 m pixels never
+  overwrite fine aerial lawns, canopy, soil or curb measurements).
+- **Esri World Imagery** [live, read] (`models/imagery.json`):
+  `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}`, keyless final global
+  imagery fallback (~0.6 m, up to 0.3 m in suburbs) when no national/regional orthophoto covers the square.
+- **Global Bare-Earth DEM** [live, read] (`dem.rs`, `cog.rs`): Mapzen / AWS Terrain Tiles Terrarium PNGs
+  (`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png`) primary + **Copernicus GLO-30 DEM**
+  COGs (`https://copernicus-dem-30m.s3.amazonaws.com/...`) fallback, tagged `Elevation::Raster` so bare-earth DEMs
+  populate `Area.terrain` without overwriting building or canopy detection.
+- **NASA POWER Climatology (2001–2020)** [live, read] (`climate.rs`):
+  `https://power.larc.nasa.gov/api/temporal/climatology/point` (public domain, keyless): temperature (`T2M`, `T2M_MIN`,
+  `T2M_MAX`), precipitation (`PRECTOTCORR`), humidity (`RH2M`), frost months and Köppen-based `arid` flag, driving
+  `MapData::is_arid()`, client seasons, ground and vernacular architecture. Used instead of Open-Meteo (which
+  rate-limits with HTTP 429).
+- **GBIF Occurrence Facets & iNaturalist** [live, read] (`ecology.rs`):
+  `https://api.gbif.org/v1/occurrence/search` matching all 11 playable mammal species, Arecaceae palm share, evergreen
+  share and local tree genus distribution, with `https://api.inaturalist.org/v1/observations/species_counts` fallback.
+- **Mobility Database GTFS Transit Catalog** [live, read] (`transit.rs`):
+  `https://files.mobilitydatabase.org/feeds_v2.csv` streaming keyless GTFS zips (`stops.txt`, `routes.txt`, `trips.txt`,
+  `stop_times.txt` with per-stop median daytime headway) tried first globally, with `transport.opendata.ch` (CH) and
+  US BTS NTAD Stops (`TransitMode::Bus`) fallbacks.
 - **JRC Digital Building Stock Model R2025** (EU-27, not CH, NO or UK) [live]:
   `https://jeodpp.jrc.ec.europa.eu/ftp/public/JRC-OpenData/DBSM/DBSM_Europe_R2025/per-country/dbsm-<country>-R2025.gpkg`,
   Per building: `height`, `epoch`, `use`, `floor_area_m2`, `area`, source flags. Epoch and use are partly
@@ -49,15 +71,11 @@ never owner names.
 - **Street-level imagery**: Mapillary (KEY: free client token; Fresno County publishes its own captures there),
   KartaView (KEY), Panoramax (`https://api.panoramax.xyz/api/search?bbox=...`, keyless [live]; no photos in the
   Fresno or Livermore squares in November 2026). Shows front walls, fences, storeys and street furniture.
-- **ESA WorldCover 10 m** (tree, built, grass classes; AWS and Planetary Computer, keyless) and **GHSL** built-up
-  surface and height (10–100 m): coarse covariates.
+- **GHSL** built-up surface and height (10–100 m): coarse covariates.
 - **GlobalBuildingAtlas** (TUM, Dec 2025, mediaTUM 1782307): 2.7 billion LoD1 buildings, heights from PlanetScope at
   3 m.
 - **EUBUCCO v0.1**: European building stock; superseded by DBSM, which embeds it.
 - **Eurostat GEOSTAT 2021 grid**: 1 km population only.
-- **Open-Meteo climate API** (`https://climate-api.open-meteo.com/v1/climate`, keyless): 1991–2020 daily normals
-  (temperature, precipitation), from which frost days, hot days and the Köppen class follow. Rate-limits back-to-back
-  requests.
 - **Pools and fences**: no open multi-country dataset exists. Partial sources: OSM, NL BGT, FR BD TOPO hedges, the
   Florida parcel `SPEC_FEAT_` value, county CAMA "extra features" tables, and detection from imagery and LiDAR.
 
@@ -160,13 +178,21 @@ characteristics, King County, Tucson.
 
 **Other**
 - **USGS NHD** (one ArcGIS query): creeks and channels.
+- **HIFLD Electric Power Transmission Lines** [live, read] (`layers.rs`): overhead power transmission corridors.
+- **ACS 5-year tract demographics** [live, read] (`demographics.rs`): Census TigerWeb tract GEOID
+  (`tigerweb.geo.census.gov`) + Esri Living Atlas ACS 5-year FeatureServers (`ACS_Household_Size_Boundaries`,
+  `ACS_Vehicle_Availability_Boundaries`, `ACS_Highlights_Population_Housing_Basics_Boundaries`,
+  `ACS_Housing_Units_by_Year_Built_Boundaries`), keyless. The Census Bureau's own `api.census.gov` endpoint returns
+  an HTML `Missing Key` error without a **KEY**.
+- **State DOT AADT Traffic Counts** [live, read] (`traffic.rs`, `models/aadt.json`): 7 open keyless State DOT ArcGIS
+  FeatureServers (NC, AZ, PA, FL, TX, WA, CA Caltrans).
+- **Civic Waste Collection Schedules** [live, read] (`civic.rs`): Open Data DC DPW (`DAY`), Seattle SPU
+  (`PCKUP_DAY`), and NYC DSNY (`FREQ_REFUSE`); elsewhere `TownPlan` keeps its deterministic weekday fallback.
+- **US BTS NTAD National Transit Map Stops** [live, read] (`transit.rs`): fallback bus stops when no Mobility Database
+  GTFS feed covers the square.
 - **NLCD Tree Canopy Cover and fractional impervious** (30 m; MRLC WMS/WCS at `https://www.mrlc.gov/data-services-page`,
   CONUS zips, USGS S3) [docs]: neighbourhood-level canopy and impervious share. Clamp values outside
   0–100.
-- **ACS 5-year** via Census Reporter (`https://api.censusreporter.org/1.0/data/show/latest?table_ids=...&geo_ids=...`,
-  keyless) with tract and ZIP from the Census geocoder
-  (`https://geocoding.geo.census.gov/geocoder/geographies/coordinates`): income, density, housing age, detached share,
-  tenure, heating fuel. The Census Bureau's own API now needs a free **KEY**.
 - **City open data** (street lights, signs, street trees, walls, year built). Search each city. Known:
   - City of Fresno (keyless, `services2.arcgis.com/WkBUojyNPhsWOk1W/arcgis/rest/services/`) [live]:
     `DPW_STREETLIGHTS_5G/FeatureServer/19` (street lights), `Fire_Hydrants_by_Zone/FeatureServer/18` (hydrants),
@@ -229,12 +255,11 @@ characteristics, King County, Tucson.
   authority or API, **KEY** (GOV.UK One Login). Per address: `PROPERTY_TYPE`, `BUILT_FORM` (detached, semi, mid- and
   end-terrace), `CONSTRUCTION_AGE_BAND`, `WALLS_DESCRIPTION`, `ROOF_DESCRIPTION`, `TOTAL_FLOOR_AREA`, `TENURE`,
   `MAIN_FUEL`; about two thirds of dwellings. Geolocate with OS Open UPRN (keyless). Scotland's EPC is separate.
-- **Census 2021, Output Areas** [live]: Nomis API
-  `https://www.nomisweb.co.uk/api/v01/dataset/<table>.data.csv?date=latest&geography=<code>&measures=20100`, keyless,
-  0.6 s: `NM_2062_1` (TS044 accommodation type), `NM_2072_1` (TS054 tenure), TS006 density. Area codes for a point
-  from postcodes.io (`api.postcodes.io/postcodes?lon=..&lat=..`) or the ONS Open Geography Portal; sum all output
-  areas under a square, not just the nearest. Income: ONS small-area estimates (MSOA). Scotland (NRS) and Northern
-  Ireland (NISRA) separate.
+- **Census 2021, LSOA21 via Nomis** [live, read] (`demographics.rs`): `api.postcodes.io` (LSOA21 lookup) + ONS
+  Census 2021 via Nomis (`NM_2037_1` TS017 household size, `NM_2063_1` TS045 car or van availability, `NM_2023_1`
+  TS003 household composition), keyless.
+- **DfT National Road Traffic AADF** [live, read] (`traffic.rs`): `roadtraffic.dft.gov.uk/api/average-annual-daily-flow`
+  keyless local-authority traffic counts.
 - **OS NGD building attributes** (age, roof shape, materials): premium, public sector only. **Colouring Britain**:
   open, crowdsourced, sparse outside London.
 - **Ireland**: CSO Census 2022 Small Area statistics (accommodation type, tenure, period built; keyless CSV and
@@ -246,14 +271,15 @@ characteristics, King County, Tucson.
 - **IGN CoSIA 2024-2026** [live, read] (WMS `IGNF_COSIA_2024-2026`): ground cover at 20 cm by colour:
   building, paved, pervious mineral, bare, water, pool, conifer, broadleaf, shrub, lawn. It decides the ground instead
   of the photo classes, gives public grass and gravel, and each tree its leaf type.
-- **IGN BD TOPO roads, vegetation, walls, sports grounds, car parks** [live, read]. Its `Haie` polygons are 3 m strips
-  that cross roofs and are not read.
+- **IGN BD TOPO roads, hydrography/culverts, power lines, vegetation, walls, sports grounds, car parks** [live, read]:
+  includes `troncon_hydrographique` (with subterranean/culvert detection via `position_par_rapport_au_sol == "-1"` /
+  `buse`) and `ligne_electrique`. Its `Haie` polygons are 3 m strips that cross roofs and are not read.
 - **IGN BD ORTHO** 20 cm with IRC (WMS `data.geopf.fr/wms-r/wms`).
 - **IGN high-resolution MNS and RGE ALTI** (WMS GeoTIFF): surface and terrain.
-- **BDNB open API** [live]: `https://api.bdnb.io/v1/bdnb/donnees/batiment_groupe_complet/bbox?xmin=..&ymin=..&xmax=..&ymax=..`
-  (Lambert-93 box), keyless, ~1.4 s. `annee_construction`, `mat_mur_txt`, `mat_toit_txt`, `nb_niveau`, `nb_log`,
-  `usage_niveau_1_txt`, `hauteur_mean`, `surface_emprise_sol`. Open fields often empty (11 of 84 homes in Sceaux).
-  "Open Plus" tier is paid. Bulk per département on data.gouv.fr.
+- **INSEE Mélodi RP & CSTB BDNB** [live, read] (`demographics.rs`): `geo.api.gouv.fr` commune lookup + INSEE Mélodi
+  RP (`DS_RP_LOGEMENT_PRINC`, `DS_RP_MENAGES_COMP`, `DS_RP_MENAGES_PRINC`) + CSTB BDNB open API
+  (`https://api.bdnb.io/v1/bdnb/donnees/batiment_groupe_complet/bbox`, EPSG:2154, keyless) for year built, units, and
+  wall/roof materials. "Open Plus" tier is paid. Bulk per département on data.gouv.fr.
 - **IGN BD TOPO bâtiment WFS** [live]: `TYPENAMES=BDTOPO_V3:batiment` on `data.geopf.fr/wfs/ows`, 0.8 s.
   `usage_1`, `nature`, `nombre_d_etages`, `nombre_de_logements`, `materiaux_des_murs`, `materiaux_de_la_toiture`
   (roof 1 tile, 2 slate, 3 zinc/metal, 4 concrete/flat; walls 1 stone, 2 millstone, 3 concrete, 4 brick, 5 block,
@@ -290,9 +316,9 @@ characteristics, King County, Tucson.
   north-west.
 - **Rotterdam Bomen** (data.overheid.nl) [read]: species, height class, crown, trunk. Other
   `SB_Infra` layers: lights, gullies, signs, markings, benches.
-- **CBS wijken en buurten** (`api.pdok.nl/cbs/wijken-en-buurten-2023/ogc/v1`): per neighbourhood owner share,
-  single-family share, built before/after 2000, income, density, WOZ value. Filter the `-99997` no-figure code. CBS
-  100 m and 500 m squares on PDOK.
+- **CBS Wijken en Buurten 2024 WFS** [live, read] (`demographics.rs`):
+  `service.pdok.nl/cbs/wijkenbuurten/2024/wfs/v1_0` for mean household size, single-person share, children, seniors,
+  cars per household, owner share and single-family share (filtering negative sentinel codes).
 
 ## Germany
 
@@ -310,8 +336,10 @@ characteristics, King County, Tucson.
   Sachsen-Anhalt, Rheinland-Pfalz, Saarland, Bremen, Schleswig-Holstein, Hamburg; Brandenburg, Sachsen, Thüringen,
   Mecklenburg-Vorpommern [unverified]; Baden-Württemberg unclear. BKG's national LoD2-DE is not public.
 - **ALKIS parcels (Flurstücke)**: open in most states via WFS or bulk [unverified per state].
-- **Zensus 2022 grid** [docs]: 100 m / 1 km CSV zips at zensus2022.de; population, owner share, buildings by
-  construction-year class, rent, heating, building size classes. Keyless bulk.
+- **Zensus 2022 100 m Gitter** [live, read] (`demographics.rs`): Statistische Ämter Zensus 2022 100 m grid via Esri
+  Deutschland FeatureServer (`Zensus2022_grid_final`: household size, age structure, ownership share, building era
+  distribution; vehicle ownership is not published in Zensus 2022 so `no_car`/`second_car` remain `None` and fall back
+  to the national `DE` row in `households.ron` or modelled fallback).
 - Other state orthophotos and DSMs: search each state's geoportal (most publish DOP20 and DOM1).
 
 ## Belgium, Luxembourg, Switzerland, Austria
@@ -342,6 +370,9 @@ characteristics, King County, Tucson.
   `RESF` (parcels: a `parcels::PROVIDERS` entry), `LCSF` (land cover: `Gebaeude` with `GWR_EGID`, `Wasserbecken`
   pools, gardens, paved), `SOSF` (single objects: `Unterstand` shelters, `Mauer` walls, mostly retaining walls at
   ground level). Its building outlines replace OSM's where they differ (IoU under 0.8) and fill buildings OSM lacks.
+- **Swiss ARE Traffic Load & Open Transport Data** [live, read] (`traffic.rs`, `transit.rs`):
+  `api3.geo.admin.ch` (`ch.are.belastung-personenverkehr-strasse`) for street AADT; `transport.opendata.ch` as transit
+  stop fallback.
 - **Stadt Bern tree register** (Baumkataster WFS at map.bern.ch): answers scripted clients with an access-denied
   page; not used.
 - **Austria**: BEV Katastralmappe parcels (GPKG at data.bev.gv.at) [docs]; building age and use via DBSM
@@ -386,12 +417,38 @@ characteristics, King County, Tucson.
 - **Imagery**: NSW 7 cm (`maps.six.nsw.gov.au/.../NSW_Imagery/MapServer`), Queensland 10 cm
   (`spatial-img.information.qld.gov.au/.../LatestStateProgram_AllUsers/ImageServer`), both RGB only.
 - **Elevation**: no keyless 1 m surface model (ELVIS needs an order form; Queensland has a 1 m DTM only).
-- **ABS Census 2021** [live]: SA1/SA2 for a point from `geo.abs.gov.au/arcgis/rest/services/ASGS2021/SA1/MapServer/0/query`;
-  Data API `https://data.api.abs.gov.au/rest/data/C21_G36_SA2/...` (dwelling structure, tenure, income), SA2 and above
-  only; SA1 in the keyless DataPacks. No dwelling age.
+- **ABS Census 2021 SA2** [live, read] (`demographics.rs`): SA2 lookup from
+  `geo.abs.gov.au/arcgis/rest/services/ASGS2021/SA2/MapServer/0/query` + ABS SDMX Data API
+  (`https://data.api.abs.gov.au/rest/data/`: `C21_G02_SA2`, `C21_G35_SA2`, `C21_G34_SA2`, `C21_G37_SA2`, `C21_G36_SA2`,
+  `C21_G01_SA2`) for household size, vehicles, tenure, dwelling structure and age shares. No dwelling age.
 - **Geoscape Buildings** (age, roof material, pools): paid.
 - **New Zealand**: LINZ `nz-imagery` and `nz-elevation` public S3 buckets (COGs, keyless) [live]; LINZ Data
   Service building outlines and parcels **KEY**; Stats NZ Aotearoa Data Explorer **KEY**, bulk CSVs [unverified].
+
+## Unavailable / skipped keyless sub-categories
+
+The following candidate sub-categories could not be wired keyless end-to-end; each falls back cleanly to open global
+sources, `households.ron`, or a holdout-clean modelled fallback (`priors.rs`):
+
+- **US `api.census.gov` direct ACS API**: returns an HTML `Missing Key` error without an API key; solved via keyless
+  TigerWeb + Esri Living Atlas ACS FeatureServers.
+- **UK EPC (`epc.opendatacommunities.org`)**: requires user registration and HTTP Basic token authentication.
+- **Canada StatCan DA Census 2021 & New Zealand Stats NZ Meshblock**: no uniform keyless per-bbox REST API returning
+  household size and vehicle availability; fall back to `households.ron` and `demographics_fallback.json`.
+- **Dynamic World / Google Earth Engine & <0.3 m commercial satellite imagery**: gated behind GCP auth or paid
+  licenses; ESA WorldCover 10 m S3 COGs and Esri World Imagery (~0.6 m) serve as keyless global fallbacks.
+- **Underground municipal storm-drain / sewer pipe networks & local low-voltage power/telecom poles**: no national or
+  global open API exists (partially covered where cities publish open ArcGIS layers, FR BD TOPO subterranean
+  watercourses and HIFLD/BD TOPO transmission lines).
+- **Open-Meteo Archive API**: avoided due to strict HTTP 429 rate limits; NASA POWER Climatology is keyless, public
+  domain and global.
+- **US FHWA National HPMS single-layer service**: `HPMS_Public_Release` returned HTTP 499 (`Token Required`),
+  `HPMS_National_2024_FullJoin_FHWA` timed out on spatial queries, and `HPMS_FULL_NC_2023/2025` returned HTTP 500;
+  replaced with 7 fast open State DOT ArcGIS FeatureServers (`models/aadt.json`), UK DfT AADF, and Swiss ARE.
+- **National / global municipal waste-collection schedules**: no uniform open API exists beyond municipal spatial
+  layers (DC, Seattle, NYC); elsewhere `TownPlan` keeps its deterministic weekday fallback.
+- **Pedestrian / commercial footfall counts**: no open keyless national or global API exists; omitted rather than
+  synthesized.
 
 ## Accounts and keys to ask the user about
 

@@ -29,6 +29,7 @@ pub enum Owner {
     Yard(u32),
     Wire(u32),
     Bridge,
+    Drain,
     Car(u32),
     Body(u32),
 }
@@ -362,9 +363,29 @@ impl Parts<'_> {
     }
 
     fn porch(&mut self, len: f32, wid: f32, deck: f32, top: f32, door: f32) {
-        self.block((0.0, 0.5 * deck - 0.5, 0.0), (len + 0.04, deck + 1.0, wid + 0.06));
+        let open_void = deck >= super::PORCH_OPEN_VOID_M;
+        if open_void {
+            let under = deck - 0.14;
+            self.block((0.0, deck - 0.07, 0.0), (len + 0.04, 0.14, wid + 0.06));
+            for x in [-0.44, 0.44] {
+                self.block((x * len, 0.5 * under - 0.15, 0.42 * wid), (0.24, under + 0.3, 0.24));
+                self.block((x * len, 0.5 * under - 0.15, -0.42 * wid), (0.14, under + 0.3, 0.14));
+            }
+            if len > 4.2 {
+                self.block((0.0, 0.5 * under - 0.15, 0.42 * wid), (0.24, under + 0.3, 0.24));
+            }
+        } else {
+            self.block((0.0, 0.5 * deck - 0.5, 0.0), (len + 0.04, deck + 1.0, wid + 0.06));
+        }
         for (out, h) in super::porch_steps(deck) {
-            self.block((door, 0.5 * h - 0.5, 0.5 * wid + out), (1.4, h + 1.0, 0.31));
+            if open_void {
+                self.block((door, h - 0.02, 0.5 * wid + out), (1.4, 0.04, 0.31));
+                for s in [-0.69, 0.69] {
+                    self.block((door + s, 0.5 * h - 0.15, 0.5 * wid + out), (0.035, h + 0.3, 0.28));
+                }
+            } else {
+                self.block((door, 0.5 * h - 0.5, 0.5 * wid + out), (1.4, h + 1.0, 0.31));
+            }
         }
         for x in [-0.47, 0.47] {
             let z = 0.44 * wid;
@@ -387,15 +408,16 @@ impl Parts<'_> {
 }
 
 impl MapData {
-    pub fn nearest_road_segment(&self, p: Vec2) -> Option<(f32, Vec2, Vec2)> {
+    pub fn nearest_road_segment(&self, p: Vec2) -> Option<(usize, f32, Vec2, Vec2)> {
         self.roads
             .iter()
-            .filter(|w| w.points.len() >= 2)
-            .map(|w| {
+            .enumerate()
+            .filter(|(_, w)| w.points.len() >= 2)
+            .map(|(i, w)| {
                 let (_, d, q, t) = nearest_on_polyline(&w.points, p);
-                (d, q, t)
+                (i, d, q, t)
             })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 }
 
@@ -403,20 +425,37 @@ fn prop(map: &MapData, pi: usize, out: &mut Vec<Solid>) {
     let p = &map.props[pi];
     let detail = map.detail_of(pi);
     let axial = matches!(p.kind, PropKind::UtilityPole | PropKind::Fixture(area::FixtureKind::UtilityPole | area::FixtureKind::TrafficCalming));
-    let facing = map.facing_of(p.pos).or_else(|| axial.then(|| map.nearest_road_segment(p.pos).map(|(_, _, u)| u)).flatten());
+    let facing = map.facing_of(p.pos).or_else(|| axial.then(|| map.nearest_road_segment(p.pos).map(|(_, _, _, u)| u)).flatten());
     let yaw = facing.map_or_else(|| prop_yaw(p.pos), |f| f.x.atan2(-f.y));
     let mut g = Parts { owner: Owner::Prop(pi as u32), c: p.pos, u: Vec2::new(yaw.cos(), yaw.sin()), base: map.ground_height(p.pos), out };
     match p.kind {
         PropKind::Bin => g.wheelie(0.0, 1.04),
         PropKind::Dumpster => g.dumpster((3.0, 1.4, 1.4)),
         PropKind::Compost => g.compost(1.0, 0.8),
-        PropKind::Deck => {
-            let (w, d) = super::DECK_SIZE;
-            g.block((0.0, 0.5 * super::DECK_TOP, 0.0), (w, super::DECK_TOP, d));
-            g.rail((-0.5 * w + 0.05, super::DECK_TOP, 0.5 * d - 0.05), (0.5 * w - 0.05, super::DECK_TOP, 0.5 * d - 0.05), 0.5);
-            g.rail((0.5 * w - 0.05, super::DECK_TOP, 0.5 * d - 0.05), (0.5 * w - 0.05, super::DECK_TOP, 0.05 - 0.5 * d), 0.5);
-            g.drum((-1.2, -0.8), &[(0.21, super::DECK_TOP, super::DECK_TOP + 0.36)]);
+        PropKind::GreaseTrap => {
+            g.block((0.0, 0.52, 0.0), (0.88, 1.04, 0.68));
+            g.block((0.0, 1.06, 0.0), (0.92, 0.06, 0.72));
         }
+        PropKind::PalletStack => {
+            g.block((0.0, 0.39, 0.0), (1.2, 0.78, 1.0));
+        }
+        PropKind::CrateStack => {
+            g.block((0.0, 0.22, 0.0), (0.92, 0.44, 0.72));
+            g.block((-0.12, 0.66, 0.0), (0.64, 0.44, 0.64));
+        }
+        PropKind::ExhaustVent => {
+            g.block((0.0, 1.25, 0.0), (0.56, 2.5, 0.46));
+            g.block((0.0, 2.48, 0.06), (0.64, 0.28, 0.58));
+        }
+        PropKind::FallenLog => {
+            g.block((0.0, 0.27, 0.0), (2.35, 0.44, 0.5));
+        }
+        PropKind::RockPile => {
+            g.drum((-0.25, -0.1), &[(0.52, 0.0, 0.56)]);
+            g.drum((0.35, 0.12), &[(0.42, 0.0, 0.44)]);
+            g.drum((0.05, -0.05), &[(0.34, 0.42, 0.82)]);
+        }
+        PropKind::Burrow => {}
         PropKind::Mailbox => {
             g.block((0.0, 0.5, 0.0), (0.1, 1.0, 0.1));
             g.rod((0.0, 0.72, 0.04), (0.0, 0.96, 0.2), 0.03);
@@ -439,11 +478,24 @@ fn prop(map: &MapData, pi: usize, out: &mut Vec<Solid>) {
         }
         PropKind::Tree => {
             let t = map.trees.iter().find(|t| t.prop == pi as u32);
-            let (h, trunk, palm) = t.map_or((crate::motion::world::DEFAULT_TREE.0, crate::motion::world::DEFAULT_TREE.1, false), |t| (t.height_m, t.trunk_radius_m, t.palm));
+            let (h, trunk, crown, low, palm) = t.map_or(
+                (crate::motion::world::DEFAULT_TREE.0, crate::motion::world::DEFAULT_TREE.1, crate::motion::world::DEFAULT_TREE.2, crate::motion::world::DEFAULT_TREE.3, false),
+                |t| (t.height_m, t.trunk_radius_m, t.crown_radius_m, t.lowest_branch_m, t.palm),
+            );
             let (r, slim) = (tree_stem(h, trunk), if palm { 1.12 } else { 1.04 });
             let top = crate::motion::world::CANOPY_FRACTION * h;
             let rings = [0.0, 0.07, 0.16, 0.28, 0.45, 0.7].windows(2).map(|y| (r * (slim + trunk_flare(r, y[0])), if y[0] > 0.0 { y[0] } else { -0.5 }, y[1]));
             g.drum((0.0, 0.0), &rings.chain([(r * slim, 0.0, top)]).collect::<Vec<_>>());
+            if !palm && h >= 5.0 {
+                let bz = (low + 0.55).min(top - 0.6).max(2.0);
+                let reach = (crown * 0.48).clamp(r + 0.55, 2.0);
+                let seed = vary(p.pos.x, p.pos.y, 13);
+                for k in 0..3 {
+                    let a = (seed % 360) as f32 * 0.01745 + k as f32 * (std::f32::consts::TAU / 3.0);
+                    let (s, c) = a.sin_cos();
+                    g.rod((r * 0.5 * c, bz, r * 0.5 * s), (reach * c, bz + reach * 0.52, reach * s), (r * 0.4).clamp(0.055, 0.11));
+                }
+            }
         }
         k => {
             if let Some(f) = k.fixture() {
@@ -491,10 +543,50 @@ pub fn thing_solids(i: u32, t: &Thing, base: f32, knocked: bool, out: &mut Vec<S
     match t.kind {
         ThingKind::Pot => g.drum((0.0, 0.0), &[(r * 0.8, 0.0, 0.5 * h), (r * 1.06, 0.4 * h, h)]),
         ThingKind::RaisedBed if t.from_yard.is_none() => g.block((0.0, 0.5 * h, 0.0), (1.5 * r + 0.05, h, 1.5 * r + 0.05)),
-        ThingKind::RaisedBed => {}
+        ThingKind::RaisedBed | ThingKind::GardenBed | ThingKind::Planter | ThingKind::StreetBin | ThingKind::GreaseTrap => {}
+        ThingKind::RecyclingBin if t.from_prop.is_some() => {}
+        ThingKind::RecyclingBin => g.wheelie(0.0, h),
+        ThingKind::FoodCaddy => g.block((0.0, 0.5 * h, 0.0), (1.5 * r, h, 1.3 * r)),
         ThingKind::TrashCan => g.wheelie(0.0, h),
         ThingKind::Compost => g.compost(1.6 * r, h),
+        ThingKind::CompostTumbler => {
+            for x in [-0.38, 0.38] {
+                g.rod((x, 0.0, -0.32), (x, 0.65 * h, 0.0), 0.022);
+                g.rod((x, 0.0, 0.32), (x, 0.65 * h, 0.0), 0.022);
+            }
+            g.block((0.0, 0.68 * h, 0.0), (0.72, 0.58 * h, 0.58));
+        }
         ThingKind::Dumpster => g.dumpster((2.0 * r, h, 1.1 * r)),
+        ThingKind::BirdFeeder => {
+            g.disc((0.0, 0.0), 0.04, 0.0, h - 0.25);
+            g.block((0.0, h - 0.22, 0.0), (0.34, 0.05, 0.34));
+            g.block((0.0, h - 0.04, 0.0), (0.4, 0.14, 0.4));
+        }
+        ThingKind::BirdBath => {
+            g.drum((0.0, 0.0), &[(0.22, 0.0, 0.08), (0.09, 0.08, h - 0.14), (r.max(0.3), h - 0.14, h)]);
+        }
+        ThingKind::ChickenCoop => {
+            let (w, d, leg) = ((1.8 * r).max(1.1), (1.2 * r).max(0.75), 0.34);
+            for sx in [-0.46, 0.46] {
+                for sz in [-0.44, 0.44] {
+                    g.block((sx * w, 0.5 * leg, sz * d), (0.07, leg, 0.07));
+                }
+            }
+            g.block((0.0, leg + 0.5 * (h - leg), 0.0), (w, h - leg, d));
+        }
+        ThingKind::Wheelbarrow => {
+            g.block((0.0, 0.5 * h, 0.0), (1.25, 0.42, 0.62));
+        }
+        ThingKind::GardenBike => {
+            g.block((0.0, 0.52, 0.0), (1.6, 1.04, 0.36));
+        }
+        ThingKind::GardenHose => {
+            g.drum((0.0, 0.0), &[(r.max(0.24), 0.0, h.max(0.22))]);
+        }
+        ThingKind::PatioUmbrella => {
+            g.drum((0.0, 0.0), &[(0.24, 0.0, 0.08), (0.03, 0.08, h)]);
+            g.drum((0.0, 0.0), &[(r.max(1.0), h - 0.16, h)]);
+        }
         ThingKind::GardenChair => {
             let (w, seat) = (1.4 * r, 0.47 * h);
             g.block((0.0, seat, 0.0), (0.92 * w, 0.04, 0.9 * w));
@@ -578,7 +670,13 @@ fn yard(map: &MapData, yi: usize, out: &mut Vec<Solid>) {
     let mut g = Parts { owner: Owner::Yard(yi as u32), c, u, base: map.yard_base(o), out };
     let round = (signed_area(o).abs() / std::f32::consts::PI).sqrt();
     match y.kind {
-        YardKind::Patio | YardKind::Driveway | YardKind::GardenBed => {}
+        YardKind::Patio | YardKind::Driveway | YardKind::GardenBed | YardKind::Puddle => {}
+        YardKind::Pond => {
+            let rim = outset(o, 0.14);
+            for i in 0..rim.len() {
+                g.put(Form::wall(rim[i], rim[(i + 1) % rim.len()], 0.12), -0.3, h.max(0.1), 24.0);
+            }
+        }
         YardKind::Pool if h > 0.5 => {
             g.put(Form::Poly(o.clone()), -1.0, h - 0.1, 0.0);
             for i in 0..o.len() {
@@ -627,7 +725,26 @@ fn yard(map: &MapData, yi: usize, out: &mut Vec<Solid>) {
             }
         }
         YardKind::Deck => {
-            g.poly(o.clone(), -1.0, h);
+            if h >= 0.30 {
+                let under = h - 0.14;
+                g.poly(o.clone(), under, h);
+                if super::is_rectangle(o) {
+                    for z in [-wid * 0.45, 0.0, wid * 0.45] {
+                        for s in [-1.0, 1.0] {
+                            g.block((s * (len * 0.5 - 0.06), 0.5 * under - 0.15, z), (0.09, under + 0.3, 0.09));
+                        }
+                    }
+                } else {
+                    for (s, t) in [-0.48f32, 0.0, 0.48].into_iter().flat_map(|s| [-0.47f32, 0.47].into_iter().map(move |t| (s, t))) {
+                        let p = g.at(s * len, t * wid);
+                        if point_in_polygon(p, o) {
+                            g.slab((s * len, t * wid), (0.05, 0.05), -0.3, under);
+                        }
+                    }
+                }
+            } else {
+                g.poly(o.clone(), -1.0, h);
+            }
             if h > 0.25 && !map.is_blocked(g.at(0.0, 0.5 * wid + 0.16)) {
                 g.block((0.0, 0.25 * h, -0.5 * wid - 0.16), (1.4, 0.5 * h, 0.32));
             }
@@ -721,15 +838,125 @@ fn yard(map: &MapData, yi: usize, out: &mut Vec<Solid>) {
         }
         YardKind::Woodpile => g.slab((0.0, 0.0), (0.5 * len + 0.01, 0.5 * wid), 0.0, (h / 0.2).ceil().clamp(1.0, 8.0) * 0.19 + 0.01),
         YardKind::Greenhouse => {
-            let ridge = h.max(1.6);
-            let eave = (ridge - wid * 0.3).max(ridge * 0.6);
-            g.poly(o.clone(), -0.5, eave);
-            let corner = |x: f32, t: f32| g.at(x * 0.5 * len, t * 0.5 * wid);
-            g.roofed([corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)], eave - 0.05, (eave, ridge), RoofForm::Gable);
+            let s = super::greenhouse_spec(len, wid, h);
+            let (hl, hw, wt) = (0.5 * len, 0.5 * wid, 0.04);
+            g.slab((0.0, -hw + wt), (hl, wt), -0.3, s.eave);
+            g.slab((0.0, hw - wt), (hl, wt), -0.3, s.eave);
+            g.slab((-hl + wt, 0.0), (wt, hw), -0.3, s.eave);
+            let jamb = (hw - s.door_hw).max(0.06);
+            for side in [-1.0f32, 1.0] {
+                g.slab((hl - wt, side * (s.door_hw + jamb * 0.5)), (wt, jamb * 0.5), -0.3, s.eave);
+            }
+            if s.eave > s.door_h + 0.04 {
+                g.slab((hl - wt, 0.0), (wt, s.door_hw), s.door_h, s.eave);
+            }
+            if s.has_bench {
+                g.slab((0.0, s.bench_t), (0.5 * s.bench_len, 0.5 * s.bench_wid), s.bench_top - s.bench_thick, s.bench_top);
+                for sx in [-0.38f32, 0.38] {
+                    g.slab((sx * s.bench_len, s.bench_t), (0.03, 0.03), 0.0, s.bench_top - s.bench_thick);
+                }
+            }
+            let corner = |x: f32, t: f32| g.at(x * hl, t * hw);
+            g.roofed([corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)], s.eave - 0.05, (s.eave, s.ridge), RoofForm::Gable);
+        }
+        YardKind::Pergola => {
+            let top = h.max(2.1);
+            let (hx, hz) = ((0.5 * len - 0.1).max(0.2), (0.5 * wid - 0.1).max(0.2));
+            for x in [-hx, hx] {
+                for z in [-hz, hz] {
+                    g.block((x, 0.5 * top - 0.1, z), (0.12, top + 0.2, 0.12));
+                }
+            }
+            let n = (len / 0.55).round().clamp(3.0, 10.0) as i32;
+            for i in 0..n {
+                let s = -hx + (2.0 * hx) * i as f32 / (n - 1).max(1) as f32;
+                g.block((s, top - 0.07, 0.0), (0.08, 0.14, wid));
+            }
+            for z in [-hz, hz] {
+                g.block((0.0, top - 0.15, z), (len, 0.14, 0.1));
+            }
+        }
+        YardKind::Trellis => {
+            let top = h.max(2.0);
+            g.slab((0.0, 0.0), (0.5 * len, 0.5 * wid.max(0.08)), -0.1, top);
+        }
+        YardKind::Balcony => {
+            (g.c, g.u) = (mid, super::outward_u(map, mid, u));
+            let floor = h.max(super::BALCONY_MIN_H_M);
+            let (hl, hw) = (0.5 * len, 0.5 * wid);
+            g.block((0.0, floor - 0.08, 0.0), (len, 0.16, wid));
+            g.rail((-hl + 0.04, floor, hw - 0.04), (hl - 0.04, floor, hw - 0.04), 0.98);
+            g.rail((-hl + 0.04, floor, -hw + 0.04), (-hl + 0.04, floor, hw - 0.04), 0.98);
+            g.rail((hl - 0.04, floor, -hw + 0.04), (hl - 0.04, floor, hw - 0.04), 0.98);
+        }
+        YardKind::FireEscape => {
+            (g.c, g.u) = (mid, super::outward_u(map, mid, u));
+            let s = super::fire_escape_spec(wid, h);
+            let (hl, hw) = (0.5 * len, 0.5 * wid);
+            for sx in [-0.46f32, 0.46] {
+                for sz in [-0.42f32, 0.42] {
+                    g.block((sx * len, (s.top + s.rail_h) * 0.5, sz * wid), (0.055, s.top + s.rail_h, 0.055));
+                }
+            }
+            for lv in 1..=s.levels {
+                let fy = s.level_y(lv);
+                g.block((0.0, fy - 0.04, 0.0), (len, 0.08, wid));
+                g.rail((-hl + 0.04, fy, hw - 0.06), (hl - 0.04, fy, hw - 0.06), s.rail_h);
+                g.rail((-hl + 0.04, fy, -hw + 0.04), (-hl + 0.04, fy, hw - 0.06), s.rail_h);
+                g.rail((hl - 0.04, fy, -hw + 0.04), (hl - 0.04, fy, hw - 0.06), s.rail_h);
+                let y0 = s.flight_y0(lv);
+                let (x0, x1) = s.flight_xs(len, lv);
+                for st in 1..s.flight_steps {
+                    let t = st as f32 / s.flight_steps as f32;
+                    g.block((x0 + (x1 - x0) * t, y0 + (fy - y0) * t, 0.0), (0.22, 0.04, 0.48 * wid));
+                }
+            }
+            for sx in [-0.18f32, 0.18] {
+                g.rod((sx, 0.15, s.ladder_z), (sx, s.ladder_top, s.ladder_z), 0.02);
+            }
+            for r in 0..8 {
+                g.block((0.0, 0.45 + r as f32 * 0.3, s.ladder_z), (0.36, 0.03, 0.03));
+            }
+        }
+        YardKind::ExteriorStairs => {
+            (g.c, g.u) = (mid, u);
+            let s = super::exterior_stairs_spec(len, wid, h);
+            g.block((len * 0.5 - s.land * 0.5, s.top - 0.05, 0.0), (s.land, 0.1, wid));
+            for sz in [-wid * 0.42, wid * 0.42] {
+                g.block((len * 0.5 - 0.08, s.top * 0.5, sz), (0.09, s.top, 0.09));
+            }
+            for st in 0..s.steps {
+                let t = (st as f32 + 0.5) / s.steps as f32;
+                let x = -len * 0.5 + s.run * t;
+                let y = s.top * (st as f32 + 1.0) / s.steps as f32;
+                g.block((x, y - 0.02, 0.0), (s.tread, 0.04, wid * 0.92));
+            }
+            for sz in [-s.rail_z, s.rail_z] {
+                g.rod((-len * 0.5, 0.08, sz), (len * 0.5 - s.land, s.top, sz), 0.035);
+                g.rod((-len * 0.5, 0.98, sz), (len * 0.5 - s.land, s.top + 0.9, sz), 0.025);
+                g.rod((len * 0.5 - s.land, s.top + 0.9, sz), (len * 0.5, s.top + 0.9, sz), 0.025);
+            }
+        }
+        YardKind::LoadingDock => {
+            (g.c, g.u) = (mid, super::outward_u(map, mid, u));
+            let s = super::loading_dock_spec(wid, h);
+            g.block((0.0, s.top * 0.5 - 0.25, 0.0), (len, s.top + 0.5, wid));
+            g.rail((-len * 0.48, s.top, -wid * 0.45), (-len * 0.48, s.top, wid * 0.45), s.rail_h);
+            for st in 0..s.steps {
+                let sh = s.step_h(st);
+                g.block((s.step_x(len, st), sh * 0.5, 0.0), (s.step_w, sh, s.step_d));
+            }
+        }
+        YardKind::Bramble => {
+            g.c = mid;
+            let (r, h) = (round.max(0.35), h.max(0.5));
+            for (lo, hi, k) in [(0.0, 0.25, 0.95), (0.25, 0.65, 1.0), (0.65, 1.0, 0.72)] {
+                g.out.push(Solid::new(g.owner, Form::Disc { c: g.c, r: r * k }, g.base + h * lo, g.base + h * hi).pass(18.0));
+            }
         }
         YardKind::Bay => g.poly(outset(o, 0.07), -0.5, h + 0.14),
         YardKind::Porch => {
-            let pu = if porch_turned(map, mid, u) { -u } else { u };
+            let pu = super::outward_u(map, mid, u);
             (g.c, g.u) = (mid, pu);
             g.porch(len, wid, h, h + PORCH_HEAD, porch_door(map, mid, pu, len));
         }
@@ -753,8 +980,8 @@ fn nearest_building(map: &MapData, mid: Vec2) -> Option<(&super::Building, f32)>
     map.buildings.iter().map(|b| (b, super::dist_to_boundary(&b.footprint, mid))).min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
-pub fn porch_turned(map: &MapData, mid: Vec2, u: Vec2) -> bool {
-    nearest_building(map, mid).is_some_and(|(b, _)| (centroid(&b.footprint) - mid).cross(u) > 0.0)
+pub fn outward_u(map: &MapData, mid: Vec2, u: Vec2) -> Vec2 {
+    if nearest_building(map, mid).is_some_and(|(b, _)| (centroid(&b.footprint) - mid).cross(u) > 0.0) { -u } else { u }
 }
 
 pub fn porch_door(map: &MapData, mid: Vec2, u: Vec2, len: f32) -> f32 {
@@ -766,6 +993,16 @@ pub fn porch_door(map: &MapData, mid: Vec2, u: Vec2, len: f32) -> f32 {
 fn building(map: &MapData, bi: usize, out: &mut Vec<Solid>) {
     let b = &map.buildings[bi];
     let mut g = Parts { owner: Owner::Building(bi as u32), c: Vec2::ZERO, u: Vec2::new(1.0, 0.0), base: 0.0, out };
+    let sv = super::shed_void(b);
+    if sv > 0.0 && b.footprint.len() >= 3 {
+        let mid = centroid(&b.footprint);
+        for &pt in &b.footprint {
+            let inward = unit(mid - pt);
+            let pier = pt + inward * 0.18;
+            g.out.push(Solid::new(g.owner, Form::Disc { c: pier, r: 0.13 }, b.base_m - 0.3, b.base_m + sv).stand(20.0));
+        }
+        g.out.push(Solid::new(g.owner, Form::Poly(b.footprint.clone()), b.base_m + sv, b.base_m + sv + 0.08));
+    }
     for p in super::roof_pieces(b, bi) {
         (g.c, g.u) = (p.at, Vec2::new(p.yaw.cos(), p.yaw.sin()));
         let (w, d) = (2.0 * p.half.x, 2.0 * p.half.y);
@@ -1069,6 +1306,7 @@ fn bridges(map: &MapData, out: &mut Vec<Solid>) {
     for w in map.paths.iter().chain(&map.roads).chain(&map.alleys).chain(&map.railways).filter(|w| w.is_bridge()) {
         let half = w.width * 0.5;
         let mut run = 0.0;
+        let mut next_pier = 6.0;
         for seg in w.points.windows(2) {
             let (a, b) = (seg[0], seg[1]);
             let len = a.dist(b);
@@ -1089,8 +1327,73 @@ fn bridges(map: &MapData, out: &mut Vec<Solid>) {
                         out.push(Solid::new(Owner::Bridge, Form::wall(edge(s0), edge(s1), 0.035), h0.min(h1) + y - 0.035, h0.max(h1) + y + 0.035).stand(7.0));
                     }
                 }
+                while run + s1 >= next_pier {
+                    let c = a + u * (next_pier - run);
+                    let h = map.bridge_height(w, next_pier);
+                    let base = map.ground_height(c);
+                    if h - base > 1.0 && !map.underpass_footprint(c) {
+                        out.push(Solid::new(Owner::Bridge, Form::Rect { c, u, half: Vec2::new(0.3, 0.3) }, base - 0.2, h - 0.2));
+                    }
+                    next_pier += 12.0;
+                }
             }
             run += len;
+        }
+    }
+}
+
+fn drainage_solids(map: &MapData, out: &mut Vec<Solid>) {
+    for n in &map.drain_nodes {
+        let u = n.facing_unit();
+        let r = u.perp();
+        match n.kind {
+            super::DrainNodeKind::CurbInlet => {
+                let half_w = (n.aperture_w_cm / 200.0).max(0.28);
+                let throat_h = n.aperture_h_cm / 100.0;
+                let back = n.curb_back_m();
+                let s0 = -back;
+                let s1 = -super::KERB_INSET_M;
+                let mid_s = (s0 + s1) * 0.5;
+                let half_s = (s1 - s0) * 0.5;
+                let hood_lo = n.surface_z - super::THROAT_DROP_M + throat_h;
+                let top_z = (n.surface_z + map.kerb_m.max(0.10)).max(hood_lo + 0.025);
+                let hood_c = n.pos + u * mid_s;
+                out.push(Solid::new(Owner::Drain, Form::Rect { c: hood_c, u, half: Vec2::new(half_s, half_w + 0.18) }, hood_lo, top_z).stand(NEVER));
+                for side in [-1.0f32, 1.0] {
+                    let cheek = hood_c + r * (side * (half_w + 0.09));
+                    out.push(Solid::new(Owner::Drain, Form::Rect { c: cheek, u, half: Vec2::new(half_s, 0.09) }, n.surface_z - 0.15, top_z).stand(16.0));
+                }
+            }
+            super::DrainNodeKind::CulvertPortal | super::DrainNodeKind::Outfall => {
+                let rad = n.radius_m.max(0.32);
+                let head_lo = n.invert_z - 0.25;
+                let lintel_lo = n.invert_z + 2.0 * rad;
+                let head_hi = (lintel_lo + 0.32).max(n.surface_z + 0.12);
+                out.push(Solid::new(Owner::Drain, Form::Rect { c: n.pos - u * 0.12, u, half: Vec2::new(0.16, rad + 0.38) }, lintel_lo, head_hi).stand(32.0));
+                for side in [-1.0f32, 1.0] {
+                    let cheek = n.pos - u * 0.12 + r * (side * (rad + 0.2));
+                    out.push(Solid::new(Owner::Drain, Form::Rect { c: cheek, u, half: Vec2::new(0.16, 0.18) }, head_lo, head_hi).stand(32.0));
+                }
+            }
+            _ => {}
+        }
+    }
+    for u in &map.underpasses {
+        let (dir, len) = u.frame();
+        let perp = dir.perp();
+        let mid = u.a.lerp(u.b, 0.5);
+        let wall_lo = u.floor_a_z.min(u.floor_b_z) - 0.5;
+        let wall_hi = u.floor_a_z.max(u.floor_b_z) + u.clear_h_m + 0.3;
+        for side in [-1.0f32, 1.0] {
+            let c = mid + perp * (side * (u.half_width_m + 0.35));
+            out.push(Solid::new(Owner::Drain, Form::Rect { c, u: dir, half: Vec2::new(len * 0.5, 0.35) }, wall_lo, wall_hi).stand(NEVER));
+        }
+        let k = (len / 0.75).ceil().max(1.0) as usize;
+        for i in 0..k {
+            let (t0, t1) = (i as f32 / k as f32, (i + 1) as f32 / k as f32);
+            let (z0, z1) = (u.floor_at(t0) + u.clear_h_m, u.floor_at(t1) + u.clear_h_m);
+            let mut g = Parts { owner: Owner::Drain, c: u.a.lerp(u.b, (t0 + t1) * 0.5), u: dir, base: 0.0, out: &mut *out };
+            g.ramp((0.0, 0.0), (len * 0.5 / k as f32 + 0.01, u.half_width_m + 0.7), z0.min(z1), (z0 + 0.28, z1 + 0.28));
         }
     }
 }
@@ -1121,20 +1424,74 @@ fn crossing_islands(map: &MapData, out: &mut Vec<Solid>) {
 
 fn wire_solids(map: &MapData, out: &mut Vec<Solid>) {
     for (wi, w) in map.wires.iter().enumerate() {
-        let z0 = if w.height_m > 0.5 { w.height_m } else { 8.5 };
-        for seg in w.points.windows(2) {
-            let (a, b) = (seg[0], seg[1]);
+        let stand = if w.service_drop { 4.0 } else { 4.5 };
+        for i in 0..w.points.len().saturating_sub(1) {
+            let (a, b) = (w.points[i], w.points[i + 1]);
             let len = a.dist(b);
             if len < 0.5 { continue }
-            let k = (len / 4.0).ceil().clamp(1.0, 8.0) as usize;
-            let (za, zb) = (map.ground_height(a) + z0, map.ground_height(b) + z0);
-            let sag = 0.25 + len * 0.006;
+            let k = (len / 1.5).ceil().clamp(2.0, 16.0) as usize;
+            let (za, zb) = (map.ground_height(a) + w.point_height(i), map.ground_height(b) + w.point_height(i + 1));
+            let sag = w.sag(len);
             let pt = |t: f32| (a.lerp(b, t), za * (1.0 - t) + zb * t - 4.0 * t * (1.0 - t) * sag);
-            for i in 0..k {
-                let ((p0, h0), (p1, h1)) = (pt(i as f32 / k as f32), pt((i + 1) as f32 / k as f32));
-                out.push(Solid::new(Owner::Wire(wi as u32), Form::wall(p0, p1, 0.02), h0.min(h1) - 0.02, h0.max(h1) + 0.02).stand(4.0));
+            for s in 0..k {
+                let ((p0, h0), (p1, h1)) = (pt(s as f32 / k as f32), pt((s + 1) as f32 / k as f32));
+                let mid = 0.5 * (h0 + h1);
+                out.push(Solid::new(Owner::Wire(wi as u32), Form::wall(p0, p1, 0.035), mid - 0.03, mid + 0.02).stand(stand));
             }
         }
+    }
+}
+
+impl MapData {
+    pub fn concealment_at(&self, pos: Vec2, z: f32) -> f32 {
+        let ground = self.ground_height(pos);
+        let rel = z - ground;
+        let mut best = 0.0f32;
+        for a in &self.areas {
+            if matches!(a.kind, super::AreaKind::Shrubs) && a.contains(pos) && rel < a.height_m.unwrap_or(1.1) {
+                best = best.max(0.75);
+            }
+        }
+        for y in &self.yard_objects {
+            if y.outline.len() < 3 { continue; }
+            let (lo, hi) = bbox(&y.outline);
+            if pos.x < lo.x - 0.2 || pos.x > hi.x + 0.2 || pos.y < lo.y - 0.2 || pos.y > hi.y + 0.2 { continue; }
+            if !point_in_polygon(pos, &y.outline) { continue; }
+            let base = self.yard_base(&y.outline);
+            let yrel = z - base;
+            match y.kind {
+                YardKind::Shrub if yrel < y.height_m => best = best.max(0.80),
+                YardKind::Bramble if yrel < y.height_m => best = best.max(0.88),
+                YardKind::Deck | YardKind::Porch if y.height_m >= 0.30 && yrel < y.height_m - 0.14 => best = best.max(0.92),
+                YardKind::Car if yrel < 0.34 => best = best.max(0.90),
+                _ => {}
+            }
+        }
+        for b in &self.buildings {
+            let sv = super::shed_void(b);
+            if sv > 0.0 && b.contains(pos) && z < b.base_m + sv {
+                best = best.max(0.92);
+            }
+        }
+        for p in &self.props {
+            let d = p.pos.dist(pos);
+            match p.kind {
+                PropKind::FallenLog if d < 1.3 && rel < 0.55 => best = best.max(0.86),
+                PropKind::RockPile if d < 1.1 && rel < 0.7 => best = best.max(0.78),
+                PropKind::Burrow if d < 0.9 && rel < 0.45 => best = best.max(0.95),
+                _ => {}
+            }
+        }
+        for t in &self.trees {
+            if let Some(hm) = t.hollow_m {
+                if let Some(p) = self.props.get(t.prop as usize) {
+                    if p.pos.dist(pos) <= t.trunk_radius_m + 0.55 && (rel - hm).abs() <= 0.65 {
+                        best = best.max(0.94);
+                    }
+                }
+            }
+        }
+        best
     }
 }
 
@@ -1160,6 +1517,7 @@ impl MapData {
             g.disc((0.0, 0.0), r + 0.02, -0.5, d.top_m);
         }
         bridges(self, &mut out);
+        drainage_solids(self, &mut out);
         step_handrails(self, &mut out);
         crossing_islands(self, &mut out);
         wire_solids(self, &mut out);

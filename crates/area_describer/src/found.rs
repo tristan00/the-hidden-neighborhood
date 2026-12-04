@@ -1,5 +1,5 @@
 use crate::authority::SourceKind;
-use crate::build::{clip_line, clip_polygon_pub, metres, tag, v2, Projection};
+use crate::build::{clip_line, clip_polygon, metres, tag, v2, Projection};
 use crate::osm::{assemble_rings, Osm, Tags};
 use area::{Barrier, Crossing, CrossingMarkings, Entrance, Fixture, FixtureKind, Ground, GroundKind, Kerb, KerbKind, Tree, Vec2, Watercourse, WatercourseKind, Wire, WireKind};
 
@@ -65,6 +65,7 @@ pub struct StreetFact {
     pub lanes: Option<u8>,
     pub speed_limit_kph: Option<u16>,
     pub name: Option<String>,
+    pub aadt: Option<u32>,
 }
 
 fn is(t: &Tags, k: &str, vals: &[&str]) -> bool {
@@ -207,7 +208,7 @@ fn fixture_at(t: &Tags, p: Vec2) -> Option<Fixture> {
 }
 
 pub fn clip_ring(ring: &[(f64, f64)], size: f64) -> Option<Vec<Vec2>> {
-    let c: Vec<Vec2> = clip_polygon_pub(ring, size).into_iter().map(v2).collect();
+    let c: Vec<Vec2> = clip_polygon(ring, size).into_iter().map(v2).collect();
     (c.len() >= 3 && area::geom::signed_area(&c).abs() >= 0.3).then_some(c)
 }
 
@@ -310,7 +311,7 @@ fn part(t: &Tags, ring: &[Vec2], out: &mut Found) {
     let mut b = crate::scene::Building::new(crate::scene::BuildingKind::Other, ring.to_vec(), 0.0);
     crate::build::osm_roof(t, &mut b);
     let number = |k: &str| tag(t, k).and_then(metres).map(|v| v as f32);
-    let part = area::BuildingPart { outline: ring.to_vec(), storeys: b.observed_storeys, base_m: number("min_height"), top_m: number("height"), roof: crate::export::roof(&b).0 };
+    let part = area::BuildingPart { outline: ring.to_vec(), storeys: b.observed_storeys.value, base_m: number("min_height"), top_m: number("height"), roof: crate::export::roof(&b).0 };
     out.buildings.push(BuildingFact { at: ring.to_vec(), part: Some(part), ..Default::default() });
 }
 

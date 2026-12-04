@@ -583,16 +583,31 @@ fn tie_ends_pass(m: &mut MapData) {
 }
 
 pub fn path_gates(m: &mut MapData) {
-    let mut found: Vec<(usize, f32, f32, bool)> = crate::boundaries::path_fence_crossings(m, true).into_iter().map(|(fi, wi, at, _)| {
+    loop {
+        let mut changed = false;
+        for (fi, wi, at, _) in crate::boundaries::path_fence_crossings(m, true) {
+            let w = &m.paths[wi];
+            if w.foot_access == Some(FootAccess::Private) || m.fences[fi].source == Source::Observed || m.fences[fi].height <= RAIL_M { continue }
+            let wide = w.width + 0.3;
+            let total = m.fences[fi].length();
+            let (s0, s1) = ((at - wide * 0.5).max(0.0), (at + wide * 0.5).min(total));
+            if s1 - s0 > 0.1 && crate::boundaries::cut_out(m, fi, s0, s1) {
+                changed = true;
+                break;
+            }
+        }
+        if !changed { break }
+    }
+    let mut found: Vec<(usize, f32, f32)> = crate::boundaries::path_fence_crossings(m, true).into_iter().map(|(fi, wi, at, _)| {
         let w = &m.paths[wi];
-        let public = w.foot_access != Some(FootAccess::Private);
-        (fi, at, if public { w.width + 0.3 } else { FRONT_GATE_M }, public)
+        let wide = if w.foot_access != Some(FootAccess::Private) { w.width + 0.3 } else { FRONT_GATE_M };
+        (fi, at, wide)
     }).collect();
     found.sort_by(|a, b| b.1.total_cmp(&a.1));
-    for (fi, at, wide, public) in found {
+    for (fi, at, wide) in found {
         let total = m.fences[fi].length();
         let (s0, s1) = ((at - wide * 0.5).max(0.0), (at + wide * 0.5).min(total));
-        if public && m.fences[fi].source != Source::Observed && m.fences[fi].height > RAIL_M && crate::boundaries::cut_out(m, fi, s0, s1) { continue }
+        if s1 - s0 < 0.05 { continue }
         let high = m.fences[fi].height;
         if m.openings.iter().any(|o| o.fence as usize == fi && o.human_passable(high) && o.s0 < at + 0.2 && o.s1 > at - 0.2) { continue }
         let (s0, s1) = crate::access::absorb_openings(m, fi, s0, s1);

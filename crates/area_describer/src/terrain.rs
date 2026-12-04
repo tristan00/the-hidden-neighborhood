@@ -27,7 +27,7 @@ pub fn observed(cloud: &Cloud) -> Option<Terrain> {
 pub fn trees_seen(cloud: &Cloud) -> bool {
     let side = (cloud.size / 5.0).ceil() as usize;
     let mut cells = vec![false; side * side];
-    for p in &cloud.points {
+    for p in cloud.points.iter().filter(|p| p.class != 2) {
         if p.x >= 0.0 && p.y >= 0.0 && p.x < cloud.size as f32 && p.y < cloud.size as f32 && p.z.is_finite() {
             cells[(p.y / 5.0) as usize * side + (p.x / 5.0) as usize] = true;
         }
@@ -48,5 +48,23 @@ mod tests {
         assert_eq!(terrain.elevations_m[10], None);
         assert_eq!(terrain.elevations_m.iter().flatten().count(), 4);
         assert_eq!(terrain.elevations_m[1], Some(102.0));
+    }
+
+    #[test]
+    fn trees_seen_ignores_bare_earth_only_clouds() {
+        let mut ground_only = Vec::new();
+        for y in 0..4 {
+            for x in 0..4 {
+                ground_only.push(Point { x: x as f32 * 5.0 + 1.0, y: y as f32 * 5.0 + 1.0, z: 10.0, class: 2, ret: 1, nret: 1 });
+            }
+        }
+        let mut cloud = Cloud { points: ground_only, size: 20.0, work_unit: String::new(), year: 2022, date: String::new(), raw_points: 16, raster: true };
+        assert!(!trees_seen(&cloud));
+        for y in 0..4 {
+            for x in 0..4 {
+                cloud.points.push(Point { x: x as f32 * 5.0 + 1.0, y: y as f32 * 5.0 + 1.0, z: 15.0, class: 1, ret: 1, nret: 1 });
+            }
+        }
+        assert!(trees_seen(&cloud));
     }
 }

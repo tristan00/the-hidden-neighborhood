@@ -10,18 +10,17 @@ fn homes(m: &MapData) -> Vec<usize> {
     (0..m.buildings.len()).filter(|&i| matches!(m.buildings[i].kind, BuildingKind::House | BuildingKind::Terrace)).collect()
 }
 
-pub fn palm_share_at(lat: f64, lon: f64) -> (f32, f32) {
-    let florida = (24.4..30.6).contains(&lat) && (-87.7..-79.8).contains(&lon);
-    let gulf = (25.8..30.2).contains(&lat) && (-98.0..-88.0).contains(&lon);
-    let socal = (32.5..34.6).contains(&lat) && (-119.5..-116.0).contains(&lon);
-    let iberia = (36.0..38.6).contains(&lat) && (-9.0..-0.3).contains(&lon);
-    if florida || socal {
-        (0.55, 0.3)
-    } else if crate::fill::desert_at(lat, lon) || gulf || iberia {
-        (0.4, 0.18)
-    } else {
-        (0.0, 0.0)
+pub fn palm_shares(a: &area::Area) -> (f32, f32) {
+    let warm = a.climate.as_ref().is_none_or(|c| c.min_temp_c >= -6.0);
+    if !warm {
+        return (0.0, 0.0);
     }
+    let observed = a.trees.iter().chain(a.properties.iter().flat_map(|p| &p.yard.trees)).collect::<Vec<_>>();
+    let obs_palms = observed.iter().filter(|t| matches!(t.genus, Some(area::TreeGenus::Washingtonia | area::TreeGenus::Phoenix))).count();
+    let obs_share = if observed.len() >= 10 && obs_palms > 0 { (obs_palms as f32 / observed.len() as f32).min(0.6) } else { 0.0 };
+    let eco_share = a.ecology.as_ref().map_or(0.0, |e| e.palm_share);
+    let share = obs_share.max(eco_share).clamp(0.0, 0.6);
+    if share < 0.02 { (0.0, 0.0) } else { (share, (share * 0.55).min(0.35)) }
 }
 
 pub fn make_palms(m: &mut MapData, street_share: f32, yard_share: f32) -> usize {
@@ -183,9 +182,9 @@ pub fn connect_drives(m: &mut MapData) -> usize {
         if y.kind != sim::map::YardKind::Driveway { continue }
         let di = k;
         k += 1;
-        if !adrift.contains(&di) { continue }
+        if !adrift.contains(&di) || y.source == sim::map::Source::Observed { continue }
         y.kind = sim::map::YardKind::Patio;
-        keep[i] = walls.iter().any(|w| y.outline.iter().any(|p| sim::map::dist_to_boundary(w, *p) < 1.0));
+        keep[i] = y.source != sim::map::Source::Generated || walls.iter().any(|w| y.outline.iter().any(|p| sim::map::dist_to_boundary(w, *p) < 1.0));
     }
     m.retain_yard_objects(|i, _| keep[i]);
     let n = added.len();
@@ -255,7 +254,11 @@ pub fn garage_drives(m: &mut MapData) {
             None => cut_off.push(gi),
         }
     }
-    for gi in cut_off { m.buildings[gi].kind = if m.buildings[gi].height >= 4.0 { BuildingKind::Other } else { BuildingKind::Shed }; }
+    for gi in cut_off {
+        if m.buildings[gi].kind_source != sim::map::Source::Observed {
+            m.buildings[gi].kind = if m.buildings[gi].height >= 4.0 { BuildingKind::Other } else { BuildingKind::Shed };
+        }
+    }
     clamp_to_map(m, &mut added);
     m.yard_objects.extend(added);
 }
@@ -294,7 +297,8 @@ pub fn attached_garages(m: &mut MapData, sites: &[crate::plots::Site]) {
         let b = &m.buildings[s.building];
         if !matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) { continue }
         let lot = &m.lots[s.lot].outline;
-        if b.garage.is_none_or(|g| g.attached != Some(true)) && m.buildings.iter().any(|g| g.kind == BuildingKind::Garage && point_in_polygon(crate::plots::centroid(&g.footprint), lot)) { continue }
+        if b.garage.is_none_or(|g| g.attached != Some(true)) && m.has_detached_garage(s.building) { continue }
+        if !m.garage_candidates(s.building).is_empty() { continue }
         let wall = |u0: f32, u1: f32| (0..=8).map(|k| u0 + (u1 - u0) * k as f32 / 8.0).map(|u| {
             let mut v = s.front;
             while v > s.back && !point_in_polygon(s.frame.p(u, v), &b.footprint) { v -= 0.1; }
@@ -333,7 +337,8 @@ pub fn attached_garages(m: &mut MapData, sites: &[crate::plots::Site]) {
             let (left, right) = (u0 - lo, hi - u1);
             if left.max(right) < DOOR_ROOM_M { return None }
             let u = if left >= right { lo + (left - 0.75).min(left * 0.6).max(0.65) } else { hi - (right - 0.75).min(right * 0.6).max(0.65) };
-            Some((d.edge as u32, (u - a) / (z - a)))
+            if (z - a).abs() < 1e-4 { return None }
+            Some((d.edge as u32, ((u - a) / (z - a)).clamp(0.05, 0.95)))
         });
         if let Some((e, t)) = door { (m.buildings[s.building].entrance, m.buildings[s.building].entrance_t) = (Some(e), Some(t)); }
         if let Some(outline) = strip {
@@ -364,7 +369,11 @@ pub fn drop_stranded(m: &mut MapData) {
 pub fn doorless_garages(m: &mut MapData) {
     let shut: Vec<usize> = (0..m.buildings.len()).filter(|&i| m.buildings[i].kind == BuildingKind::Garage && sim::map::signed_area(&m.buildings[i].footprint).abs() >= MIN_GARAGE_M2)
         .filter(|&i| garage_door_of(m, &m.buildings[i]).is_none() || !m.interiors.iter().any(|it| it.building as usize == i && it.passages.iter().any(|p| p.kind == sim::map::PassageKind::GarageDoorGap))).collect();
-    for i in shut { m.buildings[i].kind = if m.buildings[i].height >= 4.0 { BuildingKind::Other } else { BuildingKind::Shed }; }
+    for i in shut {
+        if m.buildings[i].kind_source != sim::map::Source::Observed {
+            m.buildings[i].kind = if m.buildings[i].height >= 4.0 { BuildingKind::Other } else { BuildingKind::Shed };
+        }
+    }
 }
 
 pub fn garage_door_of(m: &MapData, b: &sim::map::Building) -> Option<sim::map::Door> {

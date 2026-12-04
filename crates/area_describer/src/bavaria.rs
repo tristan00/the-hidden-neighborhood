@@ -1,4 +1,4 @@
-use crate::{build::{clip_polygon_pub, Projection}, crs::{grid_tiles, utm32, utm33, Affine}, net::HttpClient, scene::{Building, BuildingKind, RoofShape, Scene, Source, Vec2, WallKind}, util::xml_element as element};
+use crate::{authority::{Claim, SourceKind}, build::{clip_polygon, Projection}, crs::{grid_tiles, utm32, utm33, Affine}, net::HttpClient, scene::{Building, BuildingKind, RoofShape, Scene, Vec2, WallKind}, util::xml_element as element};
 use area::geom::{centroid, overlap_ratio, point_in_polygon, signed_area};
 
 pub fn covers(lat: f64, lon: f64) -> bool {
@@ -21,7 +21,7 @@ fn model(text: &str, proj: &Projection, affine: &Affine) -> Option<Building> {
     let ground = positions(element(text, "bldg:GroundSurface")?);
     let first = ground.first()?;
     let points: Vec<_> = ground.iter().map(|p| affine.to_map(p[0], p[1])).collect();
-    let clipped = clip_polygon_pub(&points, proj.size);
+    let clipped = clip_polygon(&points, proj.size);
     let footprint: Vec<_> = clipped.into_iter().map(|p| Vec2::new(p.0 as f32, p.1 as f32)).collect();
     if footprint.len() < 3 || signed_area(&footprint).abs() < 4.0 { return None; }
     let base = attribute(text, "HoeheGrund").unwrap_or(first[2] as f32);
@@ -38,10 +38,11 @@ fn model(text: &str, proj: &Projection, affine: &Affine) -> Option<Building> {
         _ => BuildingKind::Other,
     };
     let mut b = Building::new(kind, footprint, eave - base);
-    b.height_measured = true;
+    b.eave = Claim::known(SourceKind::Register, eave - base);
+    b.ridge = Claim::known(SourceKind::Register, top - base);
     b.ground_elevation_m = Some(base);
-    b.source = Source::Parcels;
-    b.roof.source = Source::Parcels;
+    b.source = SourceKind::Register;
+    b.roof.source = SourceKind::Register;
     b.roof.rise_m = top - eave;
     b.roof_faces = text.split("<bldg:RoofSurface").skip(1).filter_map(|surface| {
         let points = positions(surface);
@@ -65,7 +66,9 @@ fn model(text: &str, proj: &Projection, affine: &Affine) -> Option<Building> {
         "3500" => RoofShape::Pyramid,
         _ => RoofShape::Complex,
     };
-    if b.kind == BuildingKind::Greenhouse { b.wall = Some(WallKind::Glass); }
+    if b.kind == BuildingKind::Greenhouse {
+        b.wall = Claim::known(SourceKind::Register, WallKind::Glass);
+    }
     let high: Vec<_> = roof.iter().filter(|p| top as f64 - p[2] < 0.2).map(|p| affine.to_map(p[0], p[1])).collect();
     let mut longest = 0.0;
     for a in &high {
@@ -145,13 +148,12 @@ pub fn apply(m: &mut Scene, models: &[Building]) {
             let old = &m.buildings[i];
             retained[i] = false;
             if b.kind == BuildingKind::Other || b.kind == BuildingKind::House && matches!(old.kind, BuildingKind::Terrace | BuildingKind::Apartments) { b.kind = old.kind; }
-            b.wall = b.wall.or(old.wall);
+            if !b.wall.is_known() { b.wall = old.wall; }
             b.wall_colour = old.wall_colour;
-            b.year_built = b.year_built.or(old.year_built);
+            if !b.year_built.is_known() { b.year_built = old.year_built; }
             if b.storeys == 0 { b.storeys = old.storeys; }
-            b.observed_storeys = b.observed_storeys.or(old.observed_storeys);
+            if !b.observed_storeys.is_known() { b.observed_storeys = old.observed_storeys; }
             b.roof.colour = old.roof.colour;
-            b.source = old.source;
             b.roof.material = old.roof.material;
             b.purpose = old.purpose.clone();
             if b.holes.is_empty() { b.holes = old.holes.clone(); }

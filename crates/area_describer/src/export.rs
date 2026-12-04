@@ -6,8 +6,15 @@ use area::geom::{centroid, dist_to_boundary, line_length, signed_area};
 
 pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> area::Area {
     let m = &o.scene;
-    let lot_of = |p: Vec2| m.lots.iter().position(|l| point_in_polygon(p, &l.outline));
-    let lot_near = |p: Vec2| lot_of(p).or_else(|| m.lots.iter().position(|l| dist_to_boundary(&l.outline, p) < 1.0));
+    let lot_near = |p: Vec2| {
+        m.lot_of(p).or_else(|| {
+            m.lots.iter().enumerate()
+                .map(|(i, l)| (i, dist_to_boundary(&l.outline, p)))
+                .filter(|(_, d)| *d < 1.0)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(i, _)| i)
+        })
+    };
     let mut props: Vec<area::Property> = m
         .lots
         .iter()
@@ -28,7 +35,7 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
     let mut out = area::Area {
         schema: area::SCHEMA.to_string(),
         describer_version: area::DESCRIBER_VERSION,
-        place: area::Place { lat, lon, size_m: size as f32, region: m.region.clone(), country: country(lat, lon), attribution: m.attribution.clone() },
+        place: area::Place { lat, lon, size_m: size as f32, region: m.region.clone(), country: country(lat, lon).map(str::to_string), attribution: m.attribution.clone() },
         known: area::Known {
             lot_lines: m.lots.iter().any(|l| l.surveyed),
             yards: o.photo,
@@ -36,7 +43,7 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
             elevation: o.elevation,
             fixtures: Vec::new(),
             trees: o.trees_seen,
-            street_surfaces: layers.iter().any(|l| l.street_surfaces),
+            street_surfaces: layers.iter().any(|l| l.street_surfaces && !l.source.is_modelled()),
             public_trees: layers.iter().any(|l| l.public_trees),
         },
         terrain: o.terrain.clone(),
@@ -52,49 +59,50 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
         kerbs: Vec::new(),
         wires: Vec::new(),
         watercourses: Vec::new(),
+        demographics: o.demographics.clone(),
+        climate: o.climate.clone(),
+        ecology: o.ecology.clone(),
+        transit: o.transit.clone(),
+        civic: o.civic.clone(),
+        drainage: None,
     };
     let mut layers: Vec<Found> = layers.to_vec();
     layers.push(o.osm.clone());
     layers.extend(o.yard.clone());
     layers.sort_by(|a, b| rank(b.source, Attr::Geometry).cmp(&rank(a.source, Attr::Geometry)));
-    let surveyed: Vec<Vec<Vec2>> = layers.iter()
+    let mut surveyed: Vec<Vec<Vec2>> = layers.iter()
         .filter(|l| !l.source.is_modelled())
         .flat_map(|l| &l.features)
         .map(|f| f.outline.clone())
         .collect();
+    surveyed.extend(m.yard_objects.iter().filter(|y| matches!(y.source, SourceKind::Osm | SourceKind::Register)).map(|y| y.outline.clone()));
     for l in layers.iter_mut().filter(|l| l.source.is_modelled()) {
         l.features.retain(|f| !surveyed.iter().any(|s| reconcile::overlap(&f.outline, s) > 0.4));
     }
-    let street_surface = |k: area::GroundKind| matches!(k, area::GroundKind::Carriageway | area::GroundKind::Footway | area::GroundKind::Cycleway | area::GroundKind::ParkingBay | area::GroundKind::SpeedHump | area::GroundKind::Platform);
-    let public: Vec<&area::Ground> = layers.iter().filter(|l| l.street_surfaces).flat_map(|l| &l.ground).filter(|g| street_surface(g.kind)).collect();
-    let on_street = |b: &scene::Building| b.kind.is_outbuilding() && b.source != scene::Source::Osm && {
+    let public: Vec<&area::Ground> = layers.iter().filter(|l| l.street_surfaces && !l.source.is_modelled()).flat_map(|l| &l.ground).filter(|g| reconcile::is_street_surface(g.kind)).collect();
+    let on_street = |b: &scene::Building| b.kind.is_outbuilding() && !matches!(b.source, SourceKind::Osm | SourceKind::Register) && {
         let c = centroid(&b.footprint);
         public.iter().any(|g| point_in_polygon(c, &g.outline) && !g.holes.iter().any(|h| point_in_polygon(c, h)))
     };
     let mut buildings: Vec<area::Building> = Vec::new();
-    let mut initial_src: Vec<SourceKind> = Vec::new();
+    let mut initial_src: Vec<[SourceKind; 5]> = Vec::new();
     let mut roof_rgb: Vec<[f32; 3]> = Vec::new();
     for (i, b) in m.buildings.iter().enumerate() {
         if on_street(b) {
             continue;
         }
-        let year = lot_of(centroid(&b.footprint)).map(|l| m.lots[l].year_built).filter(|&y| y > 0 && !b.kind.is_outbuilding());
-        buildings.push(building(i, b, year));
-        let src = match b.source {
-            scene::Source::Parcels => SourceKind::Register,
-            scene::Source::Lidar => SourceKind::Sensor,
-            scene::Source::Osm | scene::Source::Places => SourceKind::Osm,
-            scene::Source::Aerial => SourceKind::FineModel,
-            scene::Source::Estimated => SourceKind::Prior,
-        };
-        initial_src.push(src);
+        let lot_year = m.lot_of(centroid(&b.footprint)).map(|l| m.lots[l].year_built).filter(|&y| y > 0 && !b.kind.is_outbuilding());
+        buildings.push(building(i, b, lot_year));
+        let year_src = if b.year_built.is_known() { b.year_built.source } else if lot_year.is_some() { SourceKind::Register } else { SourceKind::Default };
+        initial_src.push([b.observed_storeys.source, year_src, b.wall.source, b.roof.material.source, b.purpose.source]);
         roof_rgb.push(o.roof_rgb.get(i).copied().unwrap_or([f32::NAN; 3]));
     }
     reconcile::buildings(&mut buildings, &initial_src, &layers);
-    crate::priors::fill_buildings(&mut buildings, m, &roof_rgb, lat, lon, out.place.country.as_deref());
+    crate::priors::fill_buildings(&mut buildings, m, &roof_rgb, lat, lon, out.place.country.as_deref(), out.climate.as_ref());
     reconcile::streets(&mut out.streets, &layers);
+    crate::priors::fill_aadt(&mut out.streets, &buildings, lat, lon, out.place.country.as_deref());
     for b in buildings {
-        match lot_of(centroid(&b.footprint)) {
+        match m.lot_of(centroid(&b.footprint)) {
             Some(l) => props[l].buildings.push(b),
             None => out.buildings.push(b),
         }
@@ -109,19 +117,23 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
     }
     let is_pool_water = |poly: &[Vec2]| m.yard_objects.iter().any(|y| matches!(y.kind, YardKind::Pool | YardKind::HotTub) && y.outline.first() == poly.first());
     let mut mapped = m.bare.clone();
-    let mut seen = m.covered.clone();
+    let mut seen: Vec<area::Ground> = m.covered.iter().cloned().map(|mut g| { g.modelled = true; g }).collect();
     for a in &m.areas {
         match &a.ground {
             Some(g) => mapped.push((**g).clone()),
             None if is_pool_water(&a.polygon) => {}
-            None => seen.push(area::Ground::new(match a.kind {
-                AreaKind::Park => area::GroundKind::Park,
-                AreaKind::Water => area::GroundKind::Water,
-                AreaKind::Field => area::GroundKind::Field,
-                AreaKind::Wood => area::GroundKind::Wood,
-                AreaKind::Paved => area::GroundKind::Paved,
-                AreaKind::Yard => area::GroundKind::Garden,
-            }, a.polygon.clone())),
+            None => {
+                let mut g = area::Ground::new(match a.kind {
+                    AreaKind::Park => area::GroundKind::Park,
+                    AreaKind::Water => area::GroundKind::Water,
+                    AreaKind::Field => area::GroundKind::Field,
+                    AreaKind::Wood => area::GroundKind::Wood,
+                    AreaKind::Paved => area::GroundKind::Paved,
+                    AreaKind::Yard => area::GroundKind::Garden,
+                }, a.polygon.clone());
+                g.modelled = a.kind == AreaKind::Paved;
+                seen.push(g);
+            }
         }
     }
     let (ground, cover) = reconcile::ground(&mut layers, mapped, seen, size as f32);
@@ -149,8 +161,8 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
         if clashes {
             continue;
         }
-        let f = area::Feature { kind, outline: y.outline.clone(), height_m: (y.source == scene::Source::Lidar).then_some(r2(y.height_m)), colour: y.colour, surface: y.surface };
-        if let Some(l) = lot_of(centroid(&y.outline)) {
+        let f = area::Feature { kind, outline: y.outline.clone(), height_m: (y.source == SourceKind::Sensor && y.height_m > 0.0).then_some(r2(y.height_m)), colour: y.colour, surface: y.surface };
+        if let Some(l) = m.lot_of(centroid(&y.outline)) {
             props[l].yard.features.push(f);
         } else {
             out.features.push(f);
@@ -163,8 +175,8 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
         }
     }
     let mut lists: Vec<Vec<area::Barrier>> = Vec::new();
-    let osm_fences: Vec<area::Barrier> = m.fences.iter().filter(|f| f.source == scene::Source::Osm).filter_map(barrier).collect();
-    let other_fences: Vec<area::Barrier> = m.fences.iter().filter(|f| f.source != scene::Source::Osm).filter_map(barrier).collect();
+    let osm_fences: Vec<area::Barrier> = m.fences.iter().filter(|f| f.source == SourceKind::Osm).filter_map(barrier).collect();
+    let other_fences: Vec<area::Barrier> = m.fences.iter().filter(|f| f.source != SourceKind::Osm).filter_map(barrier).collect();
     for l in layers.iter_mut().filter(|l| !l.source.is_modelled()) {
         lists.push(std::mem::take(&mut l.barriers));
     }
@@ -189,7 +201,7 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
         tree
     }).collect());
     for tree in reconcile::trees(lists) {
-        match lot_of(tree.position) {
+        match m.lot_of(tree.position) {
             Some(l) => props[l].yard.trees.push(tree),
             None => out.trees.push(tree),
         }
@@ -226,6 +238,9 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
         });
     }
     out.properties = props;
+    crate::priors::fill_demographics(&mut out);
+    crate::priors::fill_ecology(&mut out);
+    crate::priors::fill_drainage(&mut out);
     out
 }
 
@@ -233,14 +248,13 @@ fn sides(runs: &[crate::sides::SideRun]) -> Vec<area::Side> {
     let mut out: Vec<area::Side> = Vec::new();
     for r in runs {
         let barrier = r.barrier.map(|(h, hedge)| area::SideBarrier { kind: if hedge { area::BarrierKind::Hedge } else { area::BarrierKind::Fence }, height_m: r2(h) });
-        let canopy = r.canopy.map(|c| (c * 100.0).round() / 100.0);
         if let Some(last) = out.last_mut() {
-            if last.barrier == barrier && last.canopy == canopy && last.line.last() == Some(&r.a) {
+            if last.barrier == barrier && last.line.last() == Some(&r.a) {
                 last.line.push(r.b);
                 continue;
             }
         }
-        out.push(area::Side { line: vec![r.a, r.b], barrier, canopy });
+        out.push(area::Side { line: vec![r.a, r.b], barrier });
     }
     out
 }
@@ -260,10 +274,10 @@ pub(crate) fn roof(b: &scene::Building) -> (area::Roof, Option<f32>, Option<f32>
     };
     let d = b.roof.ridge_dir;
     let bearing = (shape.is_some_and(|s| s != area::RoofShape::Flat) && d.x.hypot(d.y) > 0.1).then(|| (d.x.atan2(d.y).to_degrees().rem_euclid(180.0) * 10.0).round() / 10.0);
-    let eaves = b.height_measured.then_some(r2(b.height));
+    let eaves = b.eave.value.map(r2);
     let ridge = match shape {
-        Some(area::RoofShape::Flat) => eaves.or(b.observed_ridge_m.map(r2)),
-        _ => b.observed_ridge_m.map(r2).or_else(|| match (eaves, shape) {
+        Some(area::RoofShape::Flat) => eaves.or(b.ridge.value.map(r2)),
+        _ => b.ridge.value.map(r2).or_else(|| match (eaves, shape) {
             (Some(e), Some(_)) if b.roof.rise_m > 0.0 => Some(r2(e + b.roof.rise_m)),
             _ => None,
         }),
@@ -274,7 +288,7 @@ pub(crate) fn roof(b: &scene::Building) -> (area::Roof, Option<f32>, Option<f32>
         (None, Some(r), Some(area::RoofShape::Flat)) => (Some(r), Some(r)),
         _ => (eaves, ridge),
     };
-    let material = b.roof.material.and_then(|m| if m == area::RoofMaterial::ClayTile && shape == Some(area::RoofShape::Flat) { None } else { Some(m) });
+    let material = b.roof.material.value.filter(|&m| !(m == area::RoofMaterial::ClayTile && shape == Some(area::RoofShape::Flat)));
     (area::Roof { shape, ridge_bearing_deg: bearing, material, colour: b.roof.colour }, eaves, ridge)
 }
 
@@ -287,14 +301,14 @@ fn building(i: usize, b: &scene::Building, year: Option<u16>) -> area::Building 
         holes: b.holes.clone(),
         eaves_m,
         ridge_m,
-        storeys: b.observed_storeys.or((b.storeys > 0).then_some(b.storeys as f32)),
+        storeys: b.observed_storeys.value.or((b.storeys > 0).then_some(b.storeys as f32)),
         roof,
-        wall: b.wall,
-        year_built: b.year_built.or(year),
+        wall: b.wall.value,
+        year_built: b.year_built.value.or(year),
         wall_colour: b.wall_colour,
         roof_faces: b.roof_faces.clone(),
         ground_elevation_m: b.ground_elevation_m,
-        purpose: b.purpose.clone(),
+        purpose: b.purpose.value.clone(),
         ..Default::default()
     }
 }
@@ -394,20 +408,26 @@ fn streets(m: &Scene) -> Vec<area::Street> {
                 smoothness: w.smoothness,
                 sidewalk_surface: w.sidewalk_surface,
                 handrail: w.handrail,
+                aadt: None,
+                aadt_modelled: false,
             });
         }
     }
     out
 }
 
-pub(crate) fn country(lat: f64, lon: f64) -> Option<String> {
+pub(crate) fn country(lat: f64, lon: f64) -> Option<&'static str> {
     if crate::swiss::covers(lat, lon) {
-        return Some("CH".into());
+        return Some("CH");
     }
     if crate::borders::in_netherlands(lat, lon) {
-        return Some("NL".into());
+        return Some("NL");
     }
-    area::country_at(lat, lon).map(str::to_string)
+    area::country_at(lat, lon)
+}
+
+pub(crate) fn in_us(lat: f64, lon: f64) -> bool {
+    country(lat, lon) == Some("US")
 }
 
 #[cfg(test)]
@@ -421,7 +441,7 @@ mod tests {
     #[test]
     fn yard_objects_survive_on_lawn_and_bare_but_not_on_carriageway_or_driveway() {
         let mut scene = Scene { width: 100.0, height: 100.0, ..Default::default() };
-        scene.buildings.push(scene::Building { source: scene::Source::Aerial, ..scene::Building::new(scene::BuildingKind::Shed, rect(12.0, 12.0, 16.0, 16.0), 2.4) });
+        scene.buildings.push(scene::Building { source: SourceKind::FineModel, ..scene::Building::new(scene::BuildingKind::Shed, rect(12.0, 12.0, 16.0, 16.0), 2.4) });
         for (kind, poly) in [
             (YardKind::RaisedBed, rect(20.0, 20.0, 23.0, 22.0)),
             (YardKind::Trampoline, rect(30.0, 20.0, 33.0, 23.0)),
@@ -429,7 +449,7 @@ mod tests {
             (YardKind::RaisedBed, rect(52.0, 22.0, 55.0, 24.0)),
             (YardKind::RaisedBed, rect(62.0, 22.0, 65.0, 24.0)),
         ] {
-            scene.yard_objects.push(scene::YardObject { kind, outline: poly, height_m: 0.4, source: scene::Source::Aerial, colour: None, surface: None });
+            scene.yard_objects.push(scene::YardObject { kind, outline: poly, height_m: 0.4, source: SourceKind::FineModel, colour: None, surface: None });
         }
         let yard = Found {
             street_surfaces: true,
@@ -444,12 +464,76 @@ mod tests {
             ],
             ..Default::default()
         };
-        let obs = Observed { scene, crowns: Vec::new(), sides: Vec::new(), photo: true, elevation: None, leaves: Vec::new(), osm: Found::default(), yard: Some(yard), objects_seen: true, terrain: None, trees_seen: false, roof_rgb: Vec::new() };
+        let obs = Observed { scene, crowns: Vec::new(), sides: Vec::new(), photo: true, elevation: None, leaves: Vec::new(), osm: Found::default(), yard: Some(yard), objects_seen: true, terrain: None, trees_seen: false, roof_rgb: Vec::new(), demographics: None, climate: None, ecology: None, transit: Vec::new(), civic: None };
         let a = export(&obs, 41.0, -70.0, 100.0, &[]);
         assert_eq!(a.buildings.len(), 1);
         let kinds: Vec<area::FeatureKind> = a.features.iter().map(|f| f.kind).collect();
         assert_eq!(kinds.iter().filter(|&&k| k == area::FeatureKind::RaisedBed).count(), 1);
         assert!(kinds.contains(&area::FeatureKind::Trampoline));
         assert!(kinds.contains(&area::FeatureKind::HotTub));
+    }
+
+    #[test]
+    fn observed_mapped_ground_beats_modelled_yard_and_excludes_modelled_street_surfaces() {
+        let mut scene = Scene { width: 100.0, height: 100.0, ..Default::default() };
+        scene.buildings.push(scene::Building { source: SourceKind::FineModel, ..scene::Building::new(scene::BuildingKind::Shed, rect(52.0, 10.0, 56.0, 14.0), 2.4) });
+        scene.yard_objects.push(scene::YardObject { kind: YardKind::RaisedBed, outline: rect(52.0, 22.0, 55.0, 25.0), height_m: 0.4, source: SourceKind::FineModel, colour: None, surface: None });
+        let mut osm_bare = area::Ground::new(area::GroundKind::Bare, rect(5.0, 5.0, 25.0, 25.0));
+        osm_bare.surface = Some(area::StreetSurface::Gravel);
+        scene.bare.push(osm_bare);
+        let mut osm_park = area::Ground::new(area::GroundKind::CarPark, rect(30.0, 5.0, 45.0, 25.0));
+        osm_park.capacity = Some(20);
+        let mut osm_pitch = area::Ground::new(area::GroundKind::Pitch, rect(5.0, 35.0, 25.0, 55.0));
+        osm_pitch.sport = Some("tennis".into());
+        scene.areas.push(scene::Area { kind: AreaKind::Paved, polygon: osm_park.outline.clone(), ground: Some(Box::new(osm_park)) });
+        scene.areas.push(scene::Area { kind: AreaKind::Park, polygon: osm_pitch.outline.clone(), ground: Some(Box::new(osm_pitch)) });
+        let yard = Found {
+            source: SourceKind::FineModel,
+            street_surfaces: false,
+            ground: vec![
+                area::Ground::new(area::GroundKind::Grass, rect(5.0, 5.0, 25.0, 25.0)),
+                area::Ground::new(area::GroundKind::CarPark, rect(30.0, 5.0, 45.0, 25.0)),
+                area::Ground::new(area::GroundKind::Pitch, rect(5.0, 35.0, 25.0, 55.0)),
+                area::Ground::new(area::GroundKind::Carriageway, rect(50.0, 5.0, 60.0, 35.0)),
+                area::Ground::new(area::GroundKind::Footway, rect(60.0, 5.0, 65.0, 35.0)),
+                area::Ground::new(area::GroundKind::Cycleway, rect(65.0, 5.0, 70.0, 35.0)),
+                area::Ground::new(area::GroundKind::ParkingBay, rect(70.0, 5.0, 75.0, 35.0)),
+                area::Ground::new(area::GroundKind::SpeedHump, rect(75.0, 5.0, 80.0, 35.0)),
+                area::Ground::new(area::GroundKind::Platform, rect(80.0, 5.0, 85.0, 35.0)),
+                area::Ground::new(area::GroundKind::Grass, rect(30.0, 35.0, 45.0, 55.0)),
+            ],
+            ..Default::default()
+        };
+        let obs = Observed { scene, crowns: Vec::new(), sides: Vec::new(), photo: true, elevation: None, leaves: Vec::new(), osm: Found { source: SourceKind::Osm, ..Default::default() }, yard: Some(yard), objects_seen: true, terrain: None, trees_seen: false, roof_rgb: Vec::new(), demographics: None, climate: None, ecology: None, transit: Vec::new(), civic: None };
+        let a = export(&obs, 41.0, -70.0, 100.0, &[]);
+        assert_eq!(a.buildings.len(), 1);
+        assert!(a.features.iter().any(|f| f.kind == area::FeatureKind::RaisedBed));
+        assert!(a.ground.iter().all(|g| !reconcile::is_street_surface(g.kind)));
+        let bare = a.ground.iter().find(|g| g.kind == area::GroundKind::Bare).expect("OSM bare preserved");
+        assert!(!bare.modelled);
+        assert_eq!(bare.surface, Some(area::StreetSurface::Gravel));
+        assert!(!a.ground.iter().any(|g| g.kind == area::GroundKind::Grass && reconcile::overlap(&g.outline, &bare.outline) > 0.5));
+        let cp = a.ground.iter().find(|g| g.kind == area::GroundKind::CarPark).unwrap();
+        assert!(!cp.modelled);
+        assert_eq!(cp.capacity, Some(20));
+        let pitch = a.ground.iter().find(|g| g.kind == area::GroundKind::Pitch).unwrap();
+        assert!(!pitch.modelled);
+        assert_eq!(pitch.sport.as_deref(), Some("tennis"));
+        let lawn = a.ground.iter().find(|g| g.kind == area::GroundKind::Grass).unwrap();
+        assert!(lawn.modelled);
+    }
+
+    #[test]
+    fn lot_of_picks_smallest_enclave_lot_and_porch_zero_height_exports_none() {
+        let mut scene = Scene { width: 100.0, height: 100.0, ..Default::default() };
+        scene.lots.push(scene::Lot { outline: rect(0.0, 0.0, 90.0, 90.0), storeys: 0.0, year_built: 0, residential: false, surveyed: true });
+        scene.lots.push(scene::Lot { outline: rect(20.0, 20.0, 40.0, 40.0), storeys: 0.0, year_built: 0, residential: true, surveyed: true });
+        scene.buildings.push(scene::Building::new(scene::BuildingKind::House, rect(25.0, 25.0, 35.0, 35.0), 6.0));
+        scene.yard_objects.push(scene::YardObject { kind: YardKind::Porch, outline: rect(25.0, 23.0, 30.0, 25.0), height_m: 0.0, source: SourceKind::Sensor, colour: None, surface: None });
+        let obs = Observed { scene, crowns: Vec::new(), sides: vec![Vec::new(), Vec::new()], photo: false, elevation: None, leaves: Vec::new(), osm: Found::default(), yard: None, objects_seen: false, terrain: None, trees_seen: false, roof_rgb: Vec::new(), demographics: None, climate: None, ecology: None, transit: Vec::new(), civic: None };
+        let a = export(&obs, 42.0, -71.0, 100.0, &[]);
+        assert!(a.properties[0].buildings.is_empty());
+        assert_eq!(a.properties[1].buildings.len(), 1);
+        assert_eq!(a.properties[1].yard.features[0].height_m, None);
     }
 }

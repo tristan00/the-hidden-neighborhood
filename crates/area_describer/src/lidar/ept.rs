@@ -99,7 +99,47 @@ struct EptInfo {
     bounds: [f64; 6],
     bounds_conforming: [f64; 6],
     srs_epsg: Option<u32>,
+    z_scale: f64,
     data_type: String,
+}
+
+fn vertical_scale(srs: Option<&Value>) -> f64 {
+    const US_SURVEY_FT: f64 = 1200.0 / 3937.0;
+    const INTL_FT: f64 = 0.3048;
+    let Some(srs) = srs else { return 1.0 };
+    if let Some(v) = srs.get("vertical").and_then(|v| v.as_str().and_then(|t| t.parse::<u32>().ok()).or(v.as_f64().map(|n| n as u32))) {
+        match v {
+            6360 | 8228 | 5702 | 6358 | 6643 | 6644 => return US_SURVEY_FT,
+            5703 | 5773 | 5100 | 6357 | 6647 | 7661 | 7912 | 4979 | 5714 => return 1.0,
+            _ => {}
+        }
+    }
+    if let Some(wkt) = srs.get("wkt").and_then(Value::as_str) {
+        let up = wkt.to_ascii_uppercase();
+        if let Some(pos) = up.find("VERT_CS").or_else(|| up.find("VERTCRS")) {
+            let sub = &up[pos..];
+            if let Some(u) = sub.find("LENGTHUNIT[").or_else(|| sub.find("UNIT[")) {
+                let tail = &sub[u..];
+                let end = tail.find(']').unwrap_or(tail.len());
+                let body = &tail[..end];
+                if let Some(factor) = body.split(',').nth(1).and_then(|s| s.trim().parse::<f64>().ok()) {
+                    if (0.29..=0.32).contains(&factor) {
+                        return factor;
+                    }
+                    if (0.99..=1.01).contains(&factor) {
+                        return 1.0;
+                    }
+                }
+                if body.contains("SURVEY") || body.contains("FOOT_US") {
+                    return US_SURVEY_FT;
+                }
+                if body.contains("FOOT") || body.contains("FEET") {
+                    return INTL_FT;
+                }
+            }
+        }
+    }
+    1.0
 }
 
 fn parse_ept(text: &str) -> Result<EptInfo, String> {
@@ -115,6 +155,7 @@ fn parse_ept(text: &str) -> Result<EptInfo, String> {
         bounds: six("bounds")?,
         bounds_conforming: six("boundsConforming").or_else(|_| six("bounds"))?,
         srs_epsg: epsg,
+        z_scale: vertical_scale(srs),
         data_type: j.get("dataType").and_then(Value::as_str).unwrap_or("").to_string(),
     })
 }
@@ -257,13 +298,13 @@ fn read_resource(http: &HttpClient, res: &Resource, bbox: (f64, f64, f64, f64), 
                 } else {
                     affine.to_map(r.x, r.y)
                 };
-                if r.gps != 0.0 {
+                if r.gps > 0.0 {
                     lgps.push(r.gps);
                 }
                 lpts.push(Point {
                     x: mx as f32,
                     y: my as f32,
-                    z: r.z as f32,
+                    z: (r.z * info.z_scale) as f32,
                     class: r.class,
                     ret: r.ret.max(1),
                     nret: r.nret.max(r.ret).max(1),
@@ -395,4 +436,19 @@ pub fn thin_to(c: &Cloud, max_bytes: usize) -> Cloud {
     let mut kept: Vec<Point> = idx.into_iter().map(|i| pts[i]).collect();
     canonical(&mut kept);
     Cloud { points: kept, ..c.clone() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_ept_detects_vertical_foot_units_from_epsg_and_wkt() {
+        let epsg = r#"{"bounds":[0,0,0,10,10,10],"srs":{"horizontal":"3857","vertical":"6360"}}"#;
+        assert!((parse_ept(epsg).unwrap().z_scale - 1200.0 / 3937.0).abs() < 1e-9);
+        let wkt = r#"{"bounds":[0,0,0,10,10,10],"srs":{"horizontal":"3857","wkt":"COMPD_CS[\"x\",PROJCS[\"y\"],VERT_CS[\"NAVD88\",UNIT[\"foot\",0.3048]]]"}}"#;
+        assert!((parse_ept(wkt).unwrap().z_scale - 0.3048).abs() < 1e-9);
+        let metric = r#"{"bounds":[0,0,0,10,10,10],"srs":{"horizontal":"3857","vertical":"5703"}}"#;
+        assert!((parse_ept(metric).unwrap().z_scale - 1.0).abs() < 1e-9);
+    }
 }

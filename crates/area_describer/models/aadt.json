@@ -1,0 +1,58 @@
+[
+  {
+    "name": "NCDOT AADT Stations",
+    "covers": [33.84, -84.33, 36.59, -75.45],
+    "url": "https://services.arcgis.com/NuWFvHYDMVmmxMeM/arcgis/rest/services/NCDOT_AADT_Stations/FeatureServer/0",
+    "fields": ["AADT_2022", "AADT_2021", "AADT_2020", "AADT_2019", "AADT_2018", "AADT_2017"],
+    "name_field": "ROUTE",
+    "attribution": "NCDOT AADT Traffic Stations (public domain)"
+  },
+  {
+    "name": "ADOT 2024 AADT",
+    "covers": [31.33, -114.82, 37.01, -109.04],
+    "url": "https://services6.arcgis.com/clPWQMwZfdWn4MQZ/arcgis/rest/services/ADOT_2024_Average_Annual_Daily_Traffic_(AADT)/FeatureServer/0",
+    "fields": ["AADT"],
+    "name_field": "RouteId",
+    "attribution": "ADOT 2024 Average Annual Daily Traffic (public domain)"
+  },
+  {
+    "name": "PennDOT Roadway Traffic AADT",
+    "covers": [39.72, -80.52, 42.27, -74.69],
+    "url": "https://gis.penndot.pa.gov/gis/rest/services/opendata/roadwaytraffic/MapServer/0",
+    "fields": ["CUR_AADT", "BASE_ADT"],
+    "name_field": "ST_RT_NO",
+    "attribution": "PennDOT Open Data Roadway Traffic Volume (public domain)"
+  },
+  {
+    "name": "FDOT TDA AADT",
+    "covers": [24.45, -87.64, 31.01, -80.02],
+    "url": "https://services1.arcgis.com/O1JpcwDW8sjYuddV/arcgis/rest/services/Annual_Average_Daily_Traffic_TDA/FeatureServer/0",
+    "fields": ["AADT"],
+    "name_field": "DESC_FRM",
+    "attribution": "FDOT Transportation Data and Analytics AADT (public domain)"
+  },
+  {
+    "name": "TxDOT AADT",
+    "covers": [25.83, -106.65, 36.51, -93.51],
+    "url": "https://services.arcgis.com/KTcxiTD9dsQw4r7Z/arcgis/rest/services/TxDOT_AADT/FeatureServer/0",
+    "fields": ["AADT_CUR"],
+    "name_field": "RTE_NM",
+    "attribution": "TxDOT Annual Average Daily Traffic (public domain)"
+  },
+  {
+    "name": "WSDOT Traffic Data AADT",
+    "covers": [45.54, -124.78, 49.01, -116.91],
+    "url": "https://data.wsdot.wa.gov/arcgis/rest/services/Shared/TrafficData/MapServer/0",
+    "fields": ["AADT"],
+    "name_field": "RouteIdentifier",
+    "attribution": "WSDOT Traffic Data AADT (public domain)"
+  },
+  {
+    "name": "Caltrans Traffic AADT",
+    "covers": [32.52, -124.42, 42.01, -114.12],
+    "url": "https://caltrans-gis.dot.ca.gov/arcgis/rest/services/CHhighway/Traffic_AADT/FeatureServer/0",
+    "fields": ["AHEAD_AADT", "BACK_AADT"],
+    "name_field": "DESCRIPTION",
+    "attribution": "Caltrans Traffic Volumes AADT (public domain)"
+  }
+]

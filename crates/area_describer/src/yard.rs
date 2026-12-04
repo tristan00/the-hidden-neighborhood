@@ -36,7 +36,6 @@ const NONE: u8 = u8::MAX;
 const STREET: u8 = 0;
 const DRIVEWAY: u8 = 1;
 const PARKING: u8 = 2;
-const WALK: u8 = 3;
 const PATIO: u8 = 4;
 const DECK: u8 = 5;
 const POOL: u8 = 7;
@@ -148,7 +147,7 @@ fn build_input(n: usize, mpp: f32, channels: usize, m: &Scene, photo: Option<&Ae
             if l.outline.len() >= 3 {
                 let mut ring = l.outline.clone();
                 ring.push(l.outline[0]);
-                planes::line(n, mpp, &ring, 0.8, &mut x[10 * k..]);
+                planes::line(n, mpp, &ring, 0.4, &mut x[10 * k..]);
             }
         }
     }
@@ -177,7 +176,7 @@ fn run_yard(net: &Net, n: usize, mpp: f32, win: usize, overlap: usize, tier: Tie
 }
 
 pub fn classify(m: &Scene, photo: &Aerial, ndsm: Option<&Ndsm>) -> Option<Yard> {
-    if photo.m_per_px() > COARSEST_MPP {
+    if photo.m_per_px().max(photo.m_per_px_y()) > COARSEST_MPP {
         return None;
     }
     let net = net()?;
@@ -451,6 +450,9 @@ impl Yard {
         }
         let mut count = 0;
         for (i, b) in buildings.iter_mut().enumerate().filter(|(i, _)| alone[*i]) {
+            if b.source == crate::authority::SourceKind::Register || !b.roof_faces.is_empty() || !b.holes.is_empty() {
+                continue;
+            }
             let Some(px) = parts.get(&(i as u32 + 1)) else { continue };
             let (seen, known) = (px.len() as f32 * MPP * MPP, signed_area(&b.footprint).abs());
             let held = px.iter().filter(|&&p| seed[p] > 0).count() as f32 * MPP * MPP;
@@ -458,12 +460,11 @@ impl Yard {
                 continue;
             }
             let out: Vec<(BuildingKind, usize)> = OUT.iter().map(|k| (k.1, px.iter().filter(|&&i| self.class[i] == k.0).count())).collect();
-            if seen < OUTBUILDING_M2 && 2 * out.iter().map(|o| o.1).sum::<usize>() > px.len() {
+            if (b.untyped || b.kind.is_outbuilding()) && seen < OUTBUILDING_M2 && 2 * out.iter().map(|o| o.1).sum::<usize>() > px.len() {
                 b.kind = out.iter().max_by_key(|o| o.1).unwrap().0;
             }
             if let Some(ring) = self.drawn(px, &b.footprint) {
                 b.footprint = ring;
-                b.holes.clear();
                 count += 1;
             }
         }
@@ -583,7 +584,7 @@ impl Yard {
         let apron = class == DRIVEWAY;
         let on: Vec<bool> = if apron { self.driveways() } else { self.class.iter().map(|&c| c == class).collect() };
         let side = (BLOCK_M / self.mpp) as usize;
-        let blocked = matches!(class, STREET | LAWN | CANOPY);
+        let blocked = matches!(class, LAWN | CANOPY);
         let zone = if apron { self.spread(zone, &on, APRON_M) } else { (0..on.len()).map(|i| if blocked { (i / self.n / side * self.n + i % self.n / side) as u32 } else { 0 }).collect() };
         components(self.n, &on, &zone).into_iter().filter(|px| px.iter().filter(|&&i| self.class[i] == class).count() as f32 * self.mpp * self.mpp >= least_m2).filter_map(|px| {
             let mut rings: Vec<Vec<Vec2>> = loops(self.n, &px).iter().map(|r| r.iter().map(|&p| self.corner(p)).collect()).collect();
@@ -592,7 +593,7 @@ impl Yard {
             let mut it = rings.into_iter();
             let outer = it.next()?;
             let rect = area::geom::min_rect(&outer);
-            let boxy = !matches!(class, STREET | WALK | LAWN | CANOPY | GRASSLAND | BARE | WETLAND) && rect.is_some_and(|(_, l, s, _)| area >= 0.85 * l * s);
+            let boxy = !matches!(class, LAWN | CANOPY | GRASSLAND | BARE | WETLAND) && rect.is_some_and(|(_, l, s, _)| area >= 0.85 * l * s);
             let outer = if boxy { rect.unwrap().0.into_iter().map(|p| self.kept(p)).collect() } else { area::geom::simplify_ring(&outer, if apron { 0.6 } else { 0.35 }) };
             let outer: Vec<Vec2> = outer.into_iter().map(|p| self.kept(p)).collect();
             let holes = it.filter(|h| signed_area(h).abs() >= 2.0).map(|h| area::geom::simplify_ring(&h, 0.35)).filter(|h| h.len() >= 3).collect();
@@ -664,14 +665,12 @@ impl Yard {
                 Tier::ZeroPhoto => "surfaces inferred from map layout".into(),
             },
             source: if self.tier == Tier::Sharp { crate::authority::SourceKind::FineModel } else { crate::authority::SourceKind::CoarseModel },
-            street_surfaces: self.tier == Tier::Sharp,
+            street_surfaces: false,
             ..Default::default()
         };
         let surfaces: &[(u8, GroundKind, f32)] = match self.tier {
             Tier::Sharp => &[
-                (STREET, GroundKind::Carriageway, 20.0),
                 (PARKING, GroundKind::CarPark, 40.0),
-                (WALK, GroundKind::Footway, 3.0),
                 (LAWN, GroundKind::Grass, 6.0),
                 (SHRUB, GroundKind::Shrubs, 3.0),
                 (CANOPY, GroundKind::Wood, 25.0),
@@ -683,7 +682,6 @@ impl Yard {
                 (WETLAND, GroundKind::Wetland, 30.0),
             ],
             Tier::CoarsePhoto => &[
-                (STREET, GroundKind::Carriageway, 30.0),
                 (PARKING, GroundKind::CarPark, 60.0),
                 (LAWN, GroundKind::Grass, 12.0),
                 (CANOPY, GroundKind::Wood, 35.0),
@@ -692,7 +690,6 @@ impl Yard {
                 (WETLAND, GroundKind::Wetland, 40.0),
             ],
             Tier::ZeroPhoto => &[
-                (STREET, GroundKind::Carriageway, 30.0),
                 (PARKING, GroundKind::CarPark, 60.0),
                 (LAWN, GroundKind::Grass, 16.0),
                 (CANOPY, GroundKind::Wood, 40.0),
@@ -702,6 +699,7 @@ impl Yard {
             for r in self.regions(class, &zone, least) {
                 let mut g = Ground::new(kind, r.outer);
                 g.holes = r.holes;
+                g.modelled = true;
                 out.ground.push(g);
             }
         }
@@ -836,6 +834,29 @@ mod tests {
         let f_z = zero.found(&Scene::default());
         assert!(f_z.features.is_empty());
         assert!(f_z.ground.iter().any(|g| g.kind == GroundKind::Grass));
-        assert!(f_z.ground.iter().any(|g| g.kind == GroundKind::Carriageway));
+        assert!(!f_z.ground.iter().any(|g| g.kind == GroundKind::Carriageway));
+    }
+
+    #[test]
+    fn redraw_skips_surveyed_lod2_and_holed_buildings() {
+        let y = yard(100, |r, c| if (20..60).contains(&r) && (20..70).contains(&c) { SHED } else { LAWN });
+        let fp = vec![Vec2::new(5.0, 10.0), Vec2::new(12.0, 10.0), Vec2::new(12.0, 15.0), Vec2::new(5.0, 15.0)];
+        let mut reg = Building::new(BuildingKind::House, fp.clone(), 6.0);
+        reg.source = crate::authority::SourceKind::Register;
+        let mut lod2 = Building::new(BuildingKind::House, fp.clone(), 6.0);
+        lod2.roof_faces.push(area::RoofFace { vertices: vec![[5.0, 10.0, 6.0], [12.0, 10.0, 6.0], [12.0, 15.0, 6.0]] });
+        let mut holed = Building::new(BuildingKind::House, fp.clone(), 6.0);
+        holed.holes.push(vec![Vec2::new(7.0, 11.0), Vec2::new(9.0, 11.0), Vec2::new(9.0, 13.0), Vec2::new(7.0, 13.0)]);
+        let mut list = vec![reg, lod2, holed];
+        assert_eq!(y.redraw(&mut list), 0);
+        assert!(list.iter().all(|b| b.footprint == fp && b.kind == BuildingKind::House));
+        assert_eq!(list[2].holes.len(), 1);
+        let mut scene = Scene { width: 20.0, height: 20.0, buildings: vec![Building::new(BuildingKind::House, fp.clone(), 6.0)], ..Default::default() };
+        let mut lod2_empty = Building::new(BuildingKind::House, fp.clone(), 6.0);
+        lod2_empty.source = crate::authority::SourceKind::Register;
+        crate::bavaria::apply(&mut scene, &[lod2_empty]);
+        assert_eq!(scene.buildings[0].source, crate::authority::SourceKind::Register);
+        assert_eq!(y.redraw(&mut scene.buildings), 0);
+        assert_eq!(scene.buildings[0].footprint, fp);
     }
 }

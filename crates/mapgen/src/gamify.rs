@@ -151,6 +151,48 @@ fn thing(things: &mut Vec<Thing>, t: Thing) -> u32 {
     (things.len() - 1) as u32
 }
 
+fn garden_bed_thing(y: &sim::map::YardObject, yi: u32, facing: Vec2, property: Option<u32>, season: sim::humans::Season, look: u32) -> Thing {
+    let growing = if matches!(season, sim::humans::Season::Spring | sim::humans::Season::Summer) { Growing::Vegetables } else { Growing::Nothing };
+    Thing {
+        kind: ThingKind::GardenBed,
+        pos: centroid(&y.outline),
+        facing,
+        radius_m: (area(&y.outline) / std::f32::consts::PI).sqrt().max(0.4),
+        height_m: y.height_m.max(0.15),
+        property,
+        seeds: 6,
+        growing,
+        from_prop: None,
+        from_yard: Some(yi),
+        look,
+    }
+}
+
+fn rebase_acts(acts: &[(u32, Act)], start_abs: u32) -> Vec<Act> {
+    acts.iter().map(|(t, a)| { let mut a = a.clone(); a.at_s = t.saturating_sub(start_abs); a }).collect()
+}
+
+fn make_resident(
+    name_k: &mut usize,
+    property: u32,
+    household: u32,
+    age: u8,
+    role: Role,
+    tendencies: Tendencies,
+    car: Option<u32>,
+    plan: Vec<Act>,
+    start: (Vec2, Vec2, StartPosture, Option<u32>),
+    rs: &mut Stream,
+) -> Resident {
+    let (senses, height_m, walk_mps, run_mps) = body(age, rs);
+    let name = people::person_name(*name_k);
+    *name_k += 7;
+    Resident {
+        name, property, household, age, role, tendencies, reflexes: reflexes::person(&tendencies), car, senses, height_m, walk_mps, run_mps,
+        look: rs.pick(100_000) as u32, plan, start_act: 0, start_pos: start.0, start_facing: start.1, start_posture: start.2, start_inside: start.3,
+    }
+}
+
 fn new_thing(kind: ThingKind, pos: Vec2, facing: Vec2, radius_m: f32, height_m: f32, property: u32, look: u32) -> Thing {
     let mut t = crate::furnishing::make(kind, pos, facing, radius_m, height_m, look);
     t.property = Some(property);
@@ -202,7 +244,7 @@ struct GamifyCtx<'a> {
     o: &'a Options,
     cal: sim::humans::Calendar,
     daylight: Vec<sim::humans::Daylight>,
-    census: &'static census::Census,
+    census: census::Census,
     base: sim::humans::WalkGrid,
     reserved: Vec<(Vec2, f32)>,
     homes: Vec<Home>,
@@ -224,7 +266,7 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
         o.when.year, o.when.month, o.when.day, o.when.hour, o.when.minute, cal.weekday, cal.season.name(),
         daylight[0].sunrise_s / 3600, daylight[0].sunrise_s / 60 % 60, daylight[0].sunset_s / 3600, daylight[0].sunset_s / 60 % 60
     ));
-    let census = census::at(o.lat, o.lon);
+    let census = census::from_demographics(o.lat, o.lon, map.demographics.as_ref());
     let base = grids::base_grid(map);
     let mut homes = homes::homes(map, &base, real_lots);
     homes.sort_by(|a, b| b.prop.score.total_cmp(&a.prop.score).then(a.prop.home.cmp(&b.prop.home)));
@@ -281,7 +323,7 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
             let mut s = Stream::new(o.seed ^ (h.prop.home as u64).wrapping_mul(0x9E37_79B9) ^ ((f as u64) << 40) ^ 0x4855_5348);
             let force = garden.is_some_and(|(gi, _)| gi == hi) && f == 0;
             let place = (ranks[makeups.len()] as f32 + 0.5) / total_hh.max(1) as f32;
-            makeups.push((hi, f, people::draw(census, h.kind, h.hints, force, taste, place, &mut s)));
+            makeups.push((hi, f, people::draw(&census, h.kind, h.hints, force, taste, place, &mut s)));
         }
     }
     let mut first_of = vec![usize::MAX; homes.len()];
@@ -297,7 +339,8 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
     let mut grid = grids::base_grid(ctx.map);
     grids::add_things(&mut grid, &placed.things);
     let scheduled = ctx.schedule_households(&placed, &assigned, &graph, &grid);
-    ctx.assemble_plan(placed, assigned, scheduled, grid)
+    let traffic = ctx.build_traffic(&graph);
+    ctx.assemble_plan(placed, assigned, scheduled, traffic, grid)
 }
 
 impl GamifyCtx<'_> {
@@ -385,7 +428,23 @@ impl GamifyCtx<'_> {
                         h.prop.things.push(id);
                         if let Some(p) = approach() { ex.tend.push(p); }
                     }
-                    YardKind::GardenBed => { if let Some(p) = approach() { ex.tend.push(p); } }
+                    YardKind::GardenBed => {
+                        let id = thing(&mut things, garden_bed_thing(y, yi, h.front_dir, Some(pi), self.cal.season, self.s.pick(1000) as u32));
+                        h.prop.things.push(id);
+                        if let Some(p) = approach() { ex.tend.push(p); }
+                    }
+                    YardKind::Greenhouse => {
+                        let (c, u, l, w) = sim::map::yard_axes(&y.outline);
+                        let v = u.perp();
+                        for s in [-0.24f32, 0.12] {
+                            let pos = c + u * (s * l) - v * (w * 0.22);
+                            let mut t = new_thing(ThingKind::Pot, pos, v, 0.18, 0.35, pi, self.s.pick(1000) as u32);
+                            t.seeds = 6;
+                            t.growing = Growing::Vegetables;
+                            let id = thing(&mut things, t);
+                            h.prop.things.push(id);
+                        }
+                    }
                     YardKind::PlaySet | YardKind::Trampoline => {
                         let c = centroid(&y.outline);
                         let r = (area(&y.outline) / std::f32::consts::PI).sqrt();
@@ -502,6 +561,38 @@ impl GamifyCtx<'_> {
             things.len(), self.homes.len(), added_counts[0], added_counts[1], added_counts[2], added_counts[3], added_counts[4], added_counts[5], added_counts[6], added_counts[7]
         ));
         self.map.yard_objects.extend(new_yard);
+        for (yi, y) in self.map.yard_objects.iter().enumerate() {
+            if y.kind == YardKind::GardenBed && !things.iter().any(|t| t.from_yard == Some(yi as u32)) {
+                things.push(garden_bed_thing(y, yi as u32, Vec2::new(1.0, 0.0), None, self.cal.season, self.s.pick(1000) as u32));
+            }
+        }
+        let mut kept_prop_things: Vec<usize> = Vec::new();
+        for (pi, pr) in self.map.props.iter().enumerate() {
+            let p_u32 = pi as u32;
+            if props_gone.contains(&p_u32) {
+                continue;
+            }
+            let facing = self.map.facing_of(pr.pos).unwrap_or(Vec2::new(1.0, 0.0));
+            let spec = match pr.kind {
+                PropKind::Dumpster => Some((ThingKind::Dumpster, 1.0, 1.3, true)),
+                PropKind::GreaseTrap => Some((ThingKind::GreaseTrap, 0.55, 0.85, false)),
+                PropKind::Fixture(area::FixtureKind::WasteBin) => Some((ThingKind::StreetBin, 0.3, 0.95, false)),
+                PropKind::Fixture(area::FixtureKind::Recycling) => Some((ThingKind::RecyclingBin, 0.6, 1.45, false)),
+                PropKind::Fixture(area::FixtureKind::Planter) => Some((ThingKind::Planter, 0.55, 0.55, false)),
+                _ => None,
+            };
+            if let Some((kind, radius_m, height_m, remove_prop)) = spec {
+                let ti = things.len();
+                let seeds = if kind == ThingKind::Planter { 6 } else { 0 };
+                let growing = if kind == ThingKind::Planter { Growing::Plant } else { Growing::Nothing };
+                things.push(Thing { kind, pos: pr.pos, facing, radius_m, height_m, property: None, seeds, growing, from_prop: Some(p_u32), from_yard: None, look: self.s.pick(1000) as u32 });
+                if remove_prop {
+                    props_gone.push(p_u32);
+                } else {
+                    kept_prop_things.push(ti);
+                }
+            }
+        }
         let photo_cars: Vec<Vec<(u32, Vec2, Vec2)>> = extras.iter().zip(&self.homes).map(|(ex, h)| {
             ex.photo_cars.iter().map(|&yi| {
                 let y = &self.map.yard_objects[yi as usize];
@@ -511,12 +602,27 @@ impl GamifyCtx<'_> {
                 (yi, c, ax)
             }).collect()
         }).collect();
+        let mut remap = Vec::new();
         if !props_gone.is_empty() {
             props_gone.sort_unstable();
             props_gone.dedup();
+            remap.resize(self.map.props.len(), None);
+            let mut next = 0u32;
+            for (i, slot) in remap.iter_mut().enumerate() {
+                if props_gone.binary_search(&(i as u32)).is_err() {
+                    *slot = Some(next);
+                    next += 1;
+                }
+            }
             self.map.retain_props(|i, _| props_gone.binary_search(&(i as u32)).is_err());
         }
-        for t in &mut things { t.from_prop = None; }
+        for (ti, t) in things.iter_mut().enumerate() {
+            if !kept_prop_things.contains(&ti) {
+                t.from_prop = None;
+            } else if !remap.is_empty() {
+                t.from_prop = t.from_prop.and_then(|old| remap.get(old as usize).copied().flatten());
+            }
+        }
         YardPlacement { things, extras, garage_doors, gardener_chair, pots, photo_cars }
     }
 
@@ -621,7 +727,7 @@ impl GamifyCtx<'_> {
                                 (Parking::Driveway { pos: p, heading: u }, p)
                             } else {
                                 if street_taken.iter().any(|t| t.dist(p) < 5.6 && (yi.is_none() || t.dist(p) > 0.2)) || !ground.drivable(p) || ground.at(p) & drivable::ROAD == 0 { continue }
-                                let left = map.nearest_road_segment(p).is_some_and(|(_, q, _)| (q - p).dot(u.perp()) < 0.0);
+                                let left = map.nearest_road_segment(p).is_some_and(|(_, _, q, _)| (q - p).dot(u.perp()) < 0.0);
                                 let heading = if left == graph.left { u } else { -u };
                                 (Parking::Street { pos: p, heading }, p + heading * 6.0)
                             };
@@ -676,16 +782,15 @@ impl GamifyCtx<'_> {
             }
         }).collect();
         let school_bus = matches!(self.census.code.as_str(), "US" | "CA");
-        let bin_day = 1 + (((self.o.lat * 1000.0).abs() as u64 + (self.o.lon * 1000.0).abs() as u64) % 5) as u8;
+        let bin_day = self.map.civic.as_ref().and_then(|c| c.waste_day).unwrap_or_else(|| {
+            1 + (((self.o.lat * 1000.0).abs() as u64 + (self.o.lon * 1000.0).abs() as u64) % 5) as u8
+        });
         let (mut residents, mut households, mut pets) = (Vec::new(), Vec::new(), Vec::new());
         let mut gardener = None;
         let start_abs = self.cal.start_s;
         let mut straight_total = 0;
         let fast_forward = |acts: &[(u32, Act)]| -> usize {
             acts.iter().rposition(|(t, a)| *t <= start_abs && matches!(a.kind, ActKind::Stay { .. } | ActKind::Sit { .. } | ActKind::Away)).unwrap_or(0)
-        };
-        let rebase = |acts: &[(u32, Act)]| -> Vec<Act> {
-            acts.iter().map(|(t, a)| { let mut a = a.clone(); a.at_s = t.saturating_sub(start_abs); a }).collect()
         };
         let mut name_k = (self.o.seed % 997) as usize;
         let mut pet_k = (self.o.seed % 13) as usize;
@@ -712,7 +817,7 @@ impl GamifyCtx<'_> {
                 walks[w1].push(18.6 + s.range(-0.4, 0.8));
             }
             let mut drivers: Vec<usize> = (0..mk.members.len()).filter(|&i| mk.members[i].drives).collect();
-            let prio = |r: Role| match r { Role::Commuter => 0, Role::ShiftWorker => 1, Role::HomeWorker => 2, Role::Carer => 3, Role::Retiree => 4, Role::Student => 5, Role::Child => 6 };
+            let prio = |r: Role| match r { Role::Commuter => 0, Role::ShiftWorker => 1, Role::HomeWorker => 2, Role::Carer => 3, Role::Retiree => 4, Role::Student => 5, Role::Child => 6, _ => 7 };
             drivers.sort_by_key(|&i| (prio(mk.members[i].role), i));
             let stroll: Vec<Vec2> = if mk.dogs > 0 {
                 graph.snap_road(h.prop.kerb).or_else(|| graph.snap(h.prop.kerb)).map_or_else(Vec::new, |(q, a, b)| {
@@ -762,21 +867,15 @@ impl GamifyCtx<'_> {
                     ActKind::Sit { seat, .. } => (placed.things[*seat as usize].pos, placed.things[*seat as usize].facing, StartPosture::Sitting { seat: *seat }, None),
                     _ => (car.map_or(h.prop.front_door, |c| c.door_side), h.front_dir, StartPosture::Away, None),
                 };
-                let plan = rebase(&acts[at..]);
-                let (senses, height_m, walk_mps, run_mps) = body(m.age, &mut rs);
-                let name = people::person_name(name_k);
-                name_k += 7;
-                if households.len() < REPORT_HOUSEHOLDS {
-                    let now = plan.first().map_or("nothing".to_string(), |a| format!("{} ({})", a.kind.label(), a.why));
-                    person_lines.push(format!("  {name}, {} {}, {}: {} acts; at the start: {now}", m.age, m.role.name(), if car.is_some() { "drives" } else { "no car" }, plan.len()));
-                }
+                let plan = rebase_acts(&acts[at..], start_abs);
                 if is_gardener { gardener = Some(residents.len() as u32); }
                 members_idx.push(residents.len() as u32);
-                residents.push(Resident {
-                    name, property: *hi as u32, household: hh_index, age: m.age, role: m.role, tendencies: m.tend,
-                    reflexes: reflexes::person(&m.tend), car: car.map(|c| c.car), senses, height_m, walk_mps, run_mps,
-                    look: rs.pick(100_000) as u32, plan, start_act: 0, start_pos, start_facing, start_posture, start_inside,
-                });
+                let res = make_resident(&mut name_k, *hi as u32, hh_index, m.age, m.role, m.tend, car.map(|c| c.car), plan, (start_pos, start_facing, start_posture, start_inside), &mut rs);
+                if households.len() < REPORT_HOUSEHOLDS {
+                    let now = res.plan.first().map_or("nothing".to_string(), |a| format!("{} ({})", a.kind.label(), a.why));
+                    person_lines.push(format!("  {}, {} {}, {}: {} acts; at the start: {now}", res.name, m.age, m.role.name(), if car.is_some() { "drives" } else { "no car" }, res.plan.len()));
+                }
+                residents.push(res);
             }
             let mut pet_idx = Vec::new();
             let garden_spots: Vec<Vec2> = if ex.tend.is_empty() { vec![h.prop.back_door.unwrap_or(h.prop.front_door)] } else { ex.tend.clone() };
@@ -804,7 +903,7 @@ impl GamifyCtx<'_> {
                         walk_mps: if dog { 1.3 } else { 0.9 }, run_mps: if dog { 7.0 + size * 4.0 } else { 8.5 },
                         senses: Senses { vision_m: 25.0, focus_deg: 40.0, near_deg: 100.0, side_deg: 140.0, hearing: 2.0, head_turn_deg: 90.0 },
                         smell_m: if dog { 30.0 } else { 12.0 }, reflexes: reflexes::pet(kind, length_m, &tendencies), tendencies,
-                        look: ps.pick(100_000) as u32, plan: rebase(&acts[at..]), start_act: 0, start_pos, start_facing, start_inside,
+                        look: ps.pick(100_000) as u32, plan: rebase_acts(&acts[at..], start_abs), start_act: 0, start_pos, start_facing, start_inside,
                     });
                     pet_k += 5;
                 }
@@ -824,18 +923,273 @@ impl GamifyCtx<'_> {
                 source: format!("{} census: {}", self.census.code, self.census.source), resolve, defences: reflexes::defences(resolve),
             });
         }
+        self.schedule_living_streets(grid, &mut residents, &mut name_k);
         if households.len() > REPORT_HOUSEHOLDS {
             self.report.push(format!("... and {} more households", households.len() - REPORT_HOUSEHOLDS));
         }
+        let hh_people: usize = households.iter().map(|h| h.residents.len()).sum();
         self.report.push(format!(
-            "people: {} in {} households ({:.2} a household; census {:.2}), {} dogs, {} cats; {} walks had no path and go straight",
-            residents.len(), households.len(), residents.len() as f32 / households.len().max(1) as f32, self.census.mean_size,
+            "people: {} in {} households ({:.2} a household; census {:.2}), {} street visitors, {} dogs, {} cats; {} walks had no path and go straight",
+            hh_people, households.len(), hh_people as f32 / households.len().max(1) as f32, self.census.mean_size,
+            residents.len().saturating_sub(hh_people),
             pets.iter().filter(|p| p.kind == PetKind::Dog).count(), pets.iter().filter(|p| p.kind == PetKind::Cat).count(), straight_total
         ));
         Scheduled { residents, households, pets, gardener }
     }
 
-    fn assemble_plan(mut self, placed: YardPlacement, assigned: CarAssignment, scheduled: Scheduled, grid: sim::humans::WalkGrid) -> Result<Gamified, String> {
+    fn schedule_living_streets(&mut self, grid: &sim::humans::WalkGrid, residents: &mut Vec<Resident>, name_k: &mut usize) {
+        let start_abs = self.cal.start_s;
+        let days = self.o.days.max(1);
+        let sidewalk_path = |w: &sim::map::Way, side: f32| -> Option<(Vec2, Vec2, Vec<Vec2>)> {
+            let total = w.along_to(w.points.len().saturating_sub(1));
+            if total < 16.0 {
+                return None;
+            }
+            let off = w.width * 0.5 + w.edge(side > 0.0).verge_m + (w.edge(side > 0.0).walk_m * 0.5).max(0.6);
+            let legs = ((total - 4.0) / 22.0).ceil().max(1.0) as usize;
+            let mut wps: Vec<Vec2> = Vec::with_capacity(legs + 1);
+            for k in 0..=legs {
+                let s = 2.0 + (total - 4.0) * (k as f32 / legs as f32);
+                let (q, u) = w.at(s);
+                if let Some(p) = grid.nearest_walkable(q + u.perp() * (side * off), 3.0) {
+                    if wps.last().is_none_or(|&prev| prev.dist(p) >= 2.0) {
+                        wps.push(p);
+                    }
+                }
+            }
+            if wps.len() < 2 || wps[0].dist(*wps.last().unwrap()) < 14.0 {
+                return None;
+            }
+            let mut full = vec![wps[0]];
+            for seg in wps.windows(2) {
+                if let Some(p) = grid.find_path(seg[0], seg[1], 12.0, 12_000) {
+                    full.extend(p);
+                } else {
+                    break;
+                }
+            }
+            (full.len() >= 2 && full[0].dist(*full.last().unwrap()) >= 14.0).then(|| (full[0], *full.last().unwrap(), full))
+        };
+        let mut corridors: Vec<(Vec2, Vec2, Vec<Vec2>)> = Vec::new();
+        for w in self.map.roads.iter().filter(|w| w.drawn && !w.service && w.points.len() >= 2) {
+            for side in [1.0f32, -1.0] {
+                if corridors.len() >= 8 {
+                    break;
+                }
+                if let Some(c) = sidewalk_path(w, side) {
+                    corridors.push(c);
+                }
+            }
+        }
+        let mut push_visitor = |role: Role, age: u8, acts: Vec<(u32, Act)>, rs: &mut Stream| {
+            if acts.is_empty() {
+                return;
+            }
+            let at = acts.iter().rposition(|(t, _)| *t <= start_abs).unwrap_or(0);
+            let mut plan = rebase_acts(&acts[at..], start_abs);
+            let mut res = make_resident(name_k, u32::MAX, u32::MAX, age, role, Tendencies::average(), None, Vec::new(), (self.map.spawn, Vec2::new(1.0, 0.0), StartPosture::Away, None), rs);
+            let (start_pos, start_facing, start_posture, start_inside) = match &acts[at].1.kind {
+                ActKind::Stay { pos, facing, inside, .. } => (*pos, *facing, StartPosture::Standing, *inside),
+                ActKind::Walk { path, inside } if !path.is_empty() => {
+                    let mut left = start_abs.saturating_sub(acts[at].0) as f32 * res.walk_mps;
+                    let mut p = path[0];
+                    let mut rem = path.clone();
+                    while let Some(&q) = rem.first() {
+                        let d = p.dist(q);
+                        if d <= left {
+                            p = q;
+                            left -= d;
+                            rem.remove(0);
+                        } else {
+                            p = p.lerp(q, left / d.max(1e-4));
+                            break;
+                        }
+                    }
+                    let f = rem.first().map(|&q| { let d = q - p; if d.len() > 1e-4 { d / d.len() } else { Vec2::new(1.0, 0.0) } }).unwrap_or(Vec2::new(1.0, 0.0));
+                    if rem.is_empty() {
+                        rem.push(p);
+                    }
+                    plan[0].kind = ActKind::Walk { path: rem, inside: *inside };
+                    (p, f, StartPosture::Standing, *inside)
+                }
+                _ => (acts.iter().find_map(|(_, a)| match &a.kind {
+                    ActKind::Walk { path, .. } => path.first().copied(),
+                    ActKind::Stay { pos, .. } => Some(*pos),
+                    _ => None,
+                }).unwrap_or(self.map.spawn), Vec2::new(1.0, 0.0), StartPosture::Away, None),
+            };
+            (res.plan, res.start_pos, res.start_facing, res.start_posture, res.start_inside) = (plan, start_pos, start_facing, start_posture, start_inside);
+            residents.push(res);
+        };
+        let mut v_seed = self.o.seed ^ 0x57EE_711F;
+        let comm: Vec<(usize, Vec2, Vec2, Vec2)> = (0..self.map.buildings.len())
+            .filter(|&bi| matches!(self.map.buildings[bi].kind, sim::map::BuildingKind::Shop | sim::map::BuildingKind::Restaurant) || !self.map.stores_in(bi).is_empty())
+            .filter_map(|bi| {
+                let d = sim::map::door_of(&self.map.buildings[bi], &self.map.roads)?;
+                let outside = grid.nearest_walkable(d.at + d.out * 1.3, 2.5)?;
+                let inside_pt = centroid(&self.map.buildings[bi].footprint);
+                Some((bi, outside, inside_pt, d.out))
+            })
+            .take(6)
+            .collect();
+        for (idx, &(bi, door_out, shop_in, facing)) in comm.iter().enumerate() {
+            let entry = corridors
+                .iter()
+                .flat_map(|(_, _, p)| p.iter().copied())
+                .filter(|p| { let d = p.dist(door_out); (12.0..=55.0).contains(&d) })
+                .min_by(|a, b| (a.dist(door_out) - 24.0).abs().total_cmp(&(b.dist(door_out) - 24.0).abs()))
+                .or_else(|| corridors.get(idx % corridors.len().max(1)).map(|c| c.0));
+            let Some(entry) = entry else { break };
+            let Some(to_shop) = grid.find_path(entry, door_out, 20.0, 30_000) else { continue };
+            let mut from_shop = to_shop.clone();
+            from_shop.reverse();
+            let mut rs = Stream::new(v_seed ^ ((idx as u64 + 1) * 4099));
+            let mut acts = vec![(0u32, Act { at_s: 0, kind: ActKind::Away, asleep: false, why: "off shift".into() })];
+            let has_int = self.map.interior_of(bi).is_some();
+            for day in 0..days {
+                let d0 = day * sim::humans::DAY_S;
+                let arr = d0 + ((7.6 + (idx as f32 * 0.15)) * 3600.0) as u32;
+                let chk = d0 + ((10.9 + (idx as f32 * 0.15)) * 3600.0) as u32;
+                let brk = d0 + ((13.0 + (idx as f32 * 0.2)) * 3600.0) as u32;
+                let dep = d0 + ((18.2 + (idx as f32 * 0.15)) * 3600.0) as u32;
+                acts.push((arr, Act { at_s: arr, kind: ActKind::Walk { path: to_shop.clone(), inside: None }, asleep: false, why: "arriving for shift".into() }));
+                acts.push((arr + 120, Act { at_s: arr + 120, kind: ActKind::Stay { pos: if has_int { shop_in } else { door_out }, facing, inside: has_int.then_some(bi as u32), room: None }, asleep: false, why: "working the counter".into() }));
+                acts.push((chk, Act { at_s: chk, kind: ActKind::Stay { pos: door_out, facing, inside: None, room: None }, asleep: false, why: "checking the storefront".into() }));
+                acts.push((chk + 900, Act { at_s: chk + 900, kind: ActKind::Stay { pos: if has_int { shop_in } else { door_out }, facing, inside: has_int.then_some(bi as u32), room: None }, asleep: false, why: "working the counter".into() }));
+                acts.push((brk, Act { at_s: brk, kind: ActKind::Stay { pos: door_out, facing, inside: None, room: None }, asleep: false, why: "taking a break outside".into() }));
+                acts.push((brk + 900, Act { at_s: brk + 900, kind: ActKind::Stay { pos: if has_int { shop_in } else { door_out }, facing, inside: has_int.then_some(bi as u32), room: None }, asleep: false, why: "back on shift".into() }));
+                acts.push((dep, Act { at_s: dep, kind: ActKind::Walk { path: from_shop.clone(), inside: None }, asleep: false, why: "heading home from shift".into() }));
+                acts.push((dep + 240, Act { at_s: dep + 240, kind: ActKind::Away, asleep: false, why: "off shift".into() }));
+            }
+            push_visitor(Role::Staff, 24 + (idx as u8 * 7) % 30, acts, &mut rs);
+
+            let mut rs2 = Stream::new(v_seed ^ ((idx as u64 + 101) * 7919));
+            let mut sacts = vec![(0u32, Act { at_s: 0, kind: ActKind::Away, asleep: false, why: "elsewhere".into() })];
+            for day in 0..days {
+                let d0 = day * sim::humans::DAY_S;
+                for visit in [9.5 + idx as f32 * 0.25, 10.92 + idx as f32 * 0.2, 14.5 + idx as f32 * 0.3] {
+                    let t0 = d0 + (visit * 3600.0) as u32;
+                    sacts.push((t0, Act { at_s: t0, kind: ActKind::Walk { path: to_shop.clone(), inside: None }, asleep: false, why: "walking to the shops".into() }));
+                    sacts.push((t0 + 180, Act { at_s: t0 + 180, kind: ActKind::Stay { pos: door_out, facing: -facing, inside: None, room: None }, asleep: false, why: "browsing outside the shop".into() }));
+                    sacts.push((t0 + 1500, Act { at_s: t0 + 1500, kind: ActKind::Walk { path: from_shop.clone(), inside: None }, asleep: false, why: "walking home with shopping".into() }));
+                    sacts.push((t0 + 1800, Act { at_s: t0 + 1800, kind: ActKind::Away, asleep: false, why: "elsewhere".into() }));
+                }
+            }
+            push_visitor(Role::Shopper, 22 + (idx as u8 * 11) % 45, sacts, &mut rs2);
+        }
+        for (idx, (_, _, path)) in corridors.iter().enumerate().take(8) {
+            v_seed = v_seed.wrapping_add(1337);
+            let mut rs = Stream::new(v_seed);
+            let mut rev = path.clone();
+            rev.reverse();
+            let mut acts = vec![(0u32, Act { at_s: 0, kind: ActKind::Away, asleep: false, why: "off the street".into() })];
+            let base_off = (idx as f32) * 0.14;
+            for day in 0..days {
+                let d0 = day * sim::humans::DAY_S;
+                for (k, hr) in [7.4, 9.2, 10.95, 12.6, 14.4, 16.5, 18.8].into_iter().enumerate() {
+                    let t0 = d0 + ((hr + base_off).min(22.5) * 3600.0) as u32;
+                    let p = if (k + idx) % 2 == 0 { path.clone() } else { rev.clone() };
+                    acts.push((t0, Act { at_s: t0, kind: ActKind::Walk { path: p, inside: None }, asleep: false, why: "passing along the street".into() }));
+                    acts.push((t0 + 900, Act { at_s: t0 + 900, kind: ActKind::Away, asleep: false, why: "off the street".into() }));
+                }
+            }
+            push_visitor(Role::Pedestrian, 20 + (idx as u8 * 9) % 52, acts, &mut rs);
+        }
+    }
+
+    fn build_traffic(&mut self, graph: &roads::RoadGraph) -> Vec<sim::humans::TrafficFlow> {
+        use sim::humans::VehicleKind;
+        let mut out = Vec::new();
+        let mut push_flow = |w: &sim::map::Way, rev: bool, headway_s: f32, vehicle: VehicleKind, dims: Option<(f32, f32)>| -> bool {
+            let mut pts = w.points.clone();
+            if rev { pts.reverse(); }
+            let lane = if w.width < 4.4 { 0.0 } else { 1.6f32.min(w.width * 0.25) };
+            let route = graph.lane(&roads::Centre { lanes: vec![lane; pts.len().saturating_sub(1)], pts });
+            if route.len() < 2 {
+                return false;
+            }
+            let look = self.s.pick(100_000) as u32;
+            let (length_m, width_m) = dims.unwrap_or_else(|| sim::map::car_sized(sim::map::country(self.map), sim::map::PARKED_CAR_LENGTH_M, look));
+            let phase_s = self.s.range(0.0, headway_s);
+            out.push(sim::humans::TrafficFlow { route, headway_s, phase_s, length_m, width_m, vehicle, look });
+            true
+        };
+        let mut car_roads = 0usize;
+        for w in self.map.roads.iter().filter(|w| w.drawn && !w.service && w.points.len() >= 2) {
+            let len = w.along_to(w.points.len() - 1);
+            let aadt = match w.aadt {
+                Some(v) if v >= 300 => v,
+                Some(_) => continue,
+                None if len >= 30.0 && car_roads < 6 => match w.class {
+                    Some(sim::map::StreetClass::Arterial) => 2400,
+                    Some(sim::map::StreetClass::Collector) => 1400,
+                    _ if w.width >= 5.5 => 650,
+                    _ => 420,
+                },
+                None => continue,
+            };
+            car_roads += 1;
+            let dirs: &[bool] = if w.oneway == Some(true) { &[false] } else { &[false, true] };
+            let headway_s = (86_400.0 / (aadt as f32 / dirs.len() as f32).max(150.0)).clamp(14.0, 240.0);
+            for &rev in dirs {
+                push_flow(w, rev, headway_s, VehicleKind::Car, None);
+            }
+        }
+        let mut bus_added = 0usize;
+        for line in &self.map.transit {
+            if !matches!(line.mode, area::TransitMode::Bus | area::TransitMode::Tram) || line.stops.is_empty() {
+                continue;
+            }
+            let Some(w) = self.map.roads.iter().filter(|w| w.drawn && !w.service && w.points.len() >= 2).min_by(|a, b| {
+                let da: f32 = line.stops.iter().map(|&p| sim::map::dist_to_way(p, a)).sum();
+                let db: f32 = line.stops.iter().map(|&p| sim::map::dist_to_way(p, b)).sum();
+                da.total_cmp(&db)
+            }) else { continue };
+            let headway_s = (line.headway_min.unwrap_or(15.0) * 60.0).clamp(120.0, 3600.0);
+            let (vehicle, dims) = match line.mode {
+                area::TransitMode::Tram => (VehicleKind::Tram, (16.5, 2.45)),
+                _ => (VehicleKind::Bus, (11.5, 2.55)),
+            };
+            if push_flow(w, false, headway_s, vehicle, Some(dims)) {
+                bus_added += 1;
+            }
+        }
+        let main_road = self.map.roads.iter()
+            .filter(|w| w.drawn && !w.service && w.points.len() >= 2 && w.along_to(w.points.len() - 1) >= 35.0)
+            .max_by(|a, b| (a.width * 4.0 + a.along_to(a.points.len() - 1)).total_cmp(&(b.width * 4.0 + b.along_to(b.points.len() - 1))));
+        if bus_added == 0 {
+            if let Some(w) = main_road.filter(|w| w.width >= 5.5) {
+                if push_flow(w, false, 600.0, VehicleKind::Bus, Some((11.5, 2.55))) {
+                    bus_added += 1;
+                }
+            }
+        }
+        let mut van_roads: Vec<&sim::map::Way> = self.map.roads.iter()
+            .filter(|w| w.drawn && !w.service && w.points.len() >= 2 && w.along_to(w.points.len() - 1) >= 25.0)
+            .filter(|w| {
+                self.map.buildings.iter().enumerate().any(|(bi, b)| {
+                    (matches!(b.kind, sim::map::BuildingKind::Shop | sim::map::BuildingKind::Restaurant) || !self.map.stores_in(bi).is_empty())
+                        && sim::map::dist_to_way(centroid(&b.footprint), w) <= 22.0
+                })
+            })
+            .take(2)
+            .collect();
+        if van_roads.is_empty() {
+            if let Some(w) = main_road {
+                van_roads.push(w);
+            }
+        }
+        for (vi, w) in van_roads.into_iter().enumerate() {
+            push_flow(w, vi % 2 == 1 && w.oneway != Some(true), 420.0, VehicleKind::DeliveryVan, Some((6.1, 2.15)));
+        }
+        if !out.is_empty() {
+            let vans = out.iter().filter(|f| f.vehicle == VehicleKind::DeliveryVan).count();
+            self.report.push(format!("traffic: {} arterial flows, {} transit lines, {} delivery van routes scheduled", out.len() - bus_added - vans, bus_added, vans));
+        }
+        out
+    }
+
+    fn assemble_plan(mut self, placed: YardPlacement, assigned: CarAssignment, scheduled: Scheduled, traffic: Vec<sim::humans::TrafficFlow>, grid: sim::humans::WalkGrid) -> Result<Gamified, String> {
         if self.o.stage == Stage::GardenSit {
             if !scheduled.gardener.is_some_and(|g| matches!(scheduled.residents[g as usize].start_posture, StartPosture::Sitting { .. })) {
                 return Err("phase 2: the gardener is not in the garden chair at the start".into());
@@ -853,7 +1207,7 @@ impl GamifyCtx<'_> {
         let plan = TownPlan {
             calendar: self.cal, latitude: self.o.lat, longitude: self.o.lon, daylight: self.daylight, properties,
             things: placed.things, households: scheduled.households, residents: scheduled.residents, pets: scheduled.pets,
-            cars: assigned.cars, garage_doors: placed.garage_doors, lamps, grid, notes: self.report.clone(),
+            cars: assigned.cars, traffic, garage_doors: placed.garage_doors, lamps, grid, notes: self.report.clone(),
         };
         Ok(Gamified { plan, gardener: scheduled.gardener, chair: placed.gardener_chair, pots: placed.pots, report: self.report })
     }

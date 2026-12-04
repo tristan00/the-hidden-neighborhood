@@ -23,6 +23,9 @@ impl Aerial {
     pub fn m_per_px(&self) -> f64 {
         self.size / self.w as f64
     }
+    pub fn m_per_px_y(&self) -> f64 {
+        self.size / self.h as f64
+    }
     pub fn px(&self, x: f64, y: f64) -> Option<(usize, usize)> {
         let (c, r) = (x / self.size * self.w as f64, (1.0 - y / self.size) * self.h as f64);
         (c >= 0.0 && r >= 0.0 && (c as usize) < self.w && (r as usize) < self.h).then_some((c as usize, r as usize))

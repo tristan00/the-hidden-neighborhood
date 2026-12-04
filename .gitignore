@@ -1,6 +1,7 @@
 target/
 logs/
 tmp/
+__pycache__/
 
 # Commits are for code. Generated or downloaded data, images and logs stay out of git: regenerate them with the
 # tools, keep them in cache/ or tmp/ while working, and delete them after use.

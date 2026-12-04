@@ -1,7 +1,8 @@
 use area::geom::{centroid, dist_to_boundary, dist_to_line};
 use area::{Terrain, Vec2};
 
-use crate::scene::{Area, AreaKind, Scene, Source, YardKind};
+use crate::authority::SourceKind;
+use crate::scene::{Area, AreaKind, Scene, YardKind};
 
 const STEP_M: f32 = 2.0;
 const SEEK_M: f32 = 8.0;
@@ -58,11 +59,48 @@ fn shore(line: &[Vec2], width: f32, terrain: Option<&Terrain>) -> Vec<(Vec2, Vec
         *p = at(*p, *n, o);
     }
     let n = normals(&mid);
-    let bed: Vec<f32> = mid.iter().map(|p| z(*p).unwrap_or(0.0)).collect();
-    let level: Vec<f32> = smooth(&bed, SMOOTH).iter().map(|z| z + DEPTH_M).collect();
+    let max_o = (width * 2.0 / SIDE_STEP_M) as i32;
+    let raw_bed: Vec<Option<f32>> = mid.iter().enumerate().map(|(i, p)| {
+        z(*p).or_else(|| {
+            let mut best: Option<f32> = None;
+            for k in 1..=max_o {
+                let o = k as f32 * SIDE_STEP_M;
+                for side in [-1.0, 1.0] {
+                    if let Some(v) = z(at(*p, n[i], side * o)) {
+                        best = Some(best.map_or(v, |b| b.min(v)));
+                    }
+                }
+                if best.is_some() {
+                    break;
+                }
+            }
+            best
+        })
+    }).collect();
+    let valid: Vec<(usize, f32)> = raw_bed.iter().enumerate().filter_map(|(i, v)| Some((i, (*v)?))).collect();
+    let level: Option<Vec<f32>> = (!valid.is_empty()).then(|| {
+        let bed: Vec<f32> = (0..mid.len()).map(|i| {
+            if let Some(v) = raw_bed[i] {
+                return v;
+            }
+            let pos = valid.partition_point(|&(k, _)| k < i);
+            match (pos.checked_sub(1).and_then(|p| valid.get(p)), valid.get(pos)) {
+                (Some(&(i0, z0)), Some(&(i1, z1))) => z0 + (z1 - z0) * (i - i0) as f32 / (i1 - i0) as f32,
+                (Some(&(_, z0)), None) => z0,
+                (None, Some(&(_, z1))) => z1,
+                (None, None) => unreachable!(),
+            }
+        }).collect();
+        smooth(&bed, SMOOTH).into_iter().map(|v| v + DEPTH_M).collect()
+    });
     let reach = |i: usize, side: f32| {
-        let dry = (1..=(width * 2.0 / SIDE_STEP_M) as i32).map(|k| k as f32 * SIDE_STEP_M).find(|o| z(at(mid[i], n[i], side * o)).is_some_and(|z| z > level[i]));
-        let seen = dry.unwrap_or(if terrain.is_some() { width } else { width * 0.5 });
+        let seen = match &level {
+            Some(lv) => (1..=max_o)
+                .map(|k| k as f32 * SIDE_STEP_M)
+                .find(|o| z(at(mid[i], n[i], side * o)).is_some_and(|v| v > lv[i]))
+                .unwrap_or(width),
+            None => width * 0.5,
+        };
         let ripple = 1.0 + 0.12 * (i as f32 * 1.7 + side).sin() + 0.1 * (i as f32 * 0.61 - side * 2.0).sin();
         (seen * ripple).max(width * 0.3)
     };
@@ -91,7 +129,7 @@ pub fn lay(m: &mut Scene, terrain: Option<&Terrain>) {
     let stray: Vec<Vec<Vec2>> = m
         .yard_objects
         .iter()
-        .filter(|y| matches!(y.kind, YardKind::Pool | YardKind::HotTub) && y.source == Source::Aerial)
+        .filter(|y| matches!(y.kind, YardKind::Pool | YardKind::HotTub) && y.source == SourceKind::FineModel)
         .filter(|y| wet(centroid(&y.outline)) || !housed(centroid(&y.outline)))
         .map(|y| y.outline.clone())
         .collect();
@@ -122,5 +160,22 @@ mod tests {
     fn without_terrain_it_keeps_its_mapped_line() {
         let banks = shore(&[Vec2::new(0.0, 30.0), Vec2::new(60.0, 30.0)], 2.0, None);
         assert!(banks.iter().all(|(a, b)| ((a.y + b.y) * 0.5 - 30.0).abs() < 0.6 && (a.y - b.y).abs() > 1.0));
+    }
+
+    #[test]
+    fn nodata_channel_holes_do_not_collapse_inland_or_blow_out_below_sea_level() {
+        for base in [100.0f32, -5.0f32] {
+            let side = 31;
+            let elevations_m = (0..side * side).map(|i| {
+                let y = (i / side) as f32 * 2.0;
+                if (y - 30.0).abs() < 1.5 { None } else { Some(base + ((y - 30.0).abs() * 0.4).min(3.0)) }
+            }).collect();
+            let t = Terrain { origin: Vec2::new(0.0, 0.0), spacing_m: 2.0, width: side as u32, height: side as u32, elevations_m, reference_m: base };
+            let banks = shore(&[Vec2::new(4.0, 30.0), Vec2::new(56.0, 30.0)], 3.0, Some(&t));
+            for (a, b) in &banks[4..banks.len() - 4] {
+                let w = (a.y - b.y).abs();
+                assert!((2.0..=7.0).contains(&w), "base={base} width={w}");
+            }
+        }
     }
 }

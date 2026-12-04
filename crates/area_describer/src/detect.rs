@@ -3,8 +3,9 @@ use crate::aerial::Aerial;
 use crate::cover::{Cover, Kind};
 use crate::ground::{self, Ground};
 use crate::raster;
-use crate::scene::{Lot, Scene, Source, Vec2, YardKind, YardObject};
-use area::geom::{bbox, centroid, convex_hull, dist_seg, dist_to_boundary, dist_to_polygon, min_rect, point_in_polygon, signed_area, simplify_ring};
+use crate::authority::SourceKind;
+use crate::scene::{Lot, Scene, Vec2, YardKind, YardObject};
+use area::geom::{bbox, centroid, convex_hull, dist_to_boundary, dist_to_polygon, min_rect, point_in_polygon, signed_area, simplify_ring};
 use rayon::prelude::*;
 
 pub const MAX_SHIFT_M: f64 = 6.0;
@@ -38,40 +39,17 @@ pub struct ClassMap {
 }
 
 impl ClassMap {
+    pub(crate) fn mpp_y(&self) -> f64 {
+        self.size / self.h as f64
+    }
     fn at(&self, c: usize, r: usize) -> Vec2 {
-        Vec2::new(((c as f64 + 0.5) * self.mpp) as f32, (self.size - (r as f64 + 0.5) * self.mpp) as f32)
+        Vec2::new(((c as f64 + 0.5) * self.mpp) as f32, (self.size - (r as f64 + 0.5) * self.mpp_y()) as f32)
     }
     fn get(&self, c: i64, r: i64) -> Option<Px> {
         (c >= 0 && r >= 0 && (c as usize) < self.w && (r as usize) < self.h).then(|| self.px[r as usize * self.w + c as usize])
     }
     pub fn class_at(&self, p: Vec2) -> Option<Px> {
-        self.get((p.x as f64 / self.mpp).floor() as i64, ((self.size - p.y as f64) / self.mpp).floor() as i64)
-    }
-    pub fn share_along(&self, a: Vec2, b: Vec2, r: f64, classes: &[Px]) -> f64 {
-        let (x0, x1) = (a.x.min(b.x) as f64 - r, a.x.max(b.x) as f64 + r);
-        let (y0, y1) = (a.y.min(b.y) as f64 - r, a.y.max(b.y) as f64 + r);
-        let (c0, c1) = ((x0 / self.mpp).floor().max(0.0) as usize, ((x1 / self.mpp).ceil() as usize).min(self.w));
-        let (r0, r1) = (((self.size - y1) / self.mpp).floor().max(0.0) as usize, (((self.size - y0) / self.mpp).ceil() as usize).min(self.h));
-        let (mut hit, mut all) = (0usize, 0usize);
-        for row in r0..r1 {
-            for col in c0..c1 {
-                let p = self.at(col, row);
-                if dist_seg(p, a, b) as f64 > r {
-                    continue;
-                }
-                let k = self.px[row * self.w + col];
-                if matches!(k, Px::Building | Px::Way | Px::Water) {
-                    continue;
-                }
-                all += 1;
-                hit += classes.contains(&k) as usize;
-            }
-        }
-        if all == 0 {
-            0.0
-        } else {
-            hit as f64 / all as f64
-        }
+        self.get((p.x as f64 / self.mpp).floor() as i64, ((self.size - p.y as f64) / self.mpp_y()).floor() as i64)
     }
 }
 
@@ -104,21 +82,25 @@ pub(crate) struct Raster {
 }
 
 impl Raster {
+    pub(crate) fn mpp_y(&self) -> f64 {
+        self.size / self.h as f64
+    }
     pub(crate) fn pt(&self, c: usize, r: usize) -> Vec2 {
-        Vec2::new(((c as f64 + 0.5) * self.mpp) as f32, (self.size - (r as f64 + 0.5) * self.mpp) as f32)
+        Vec2::new(((c as f64 + 0.5) * self.mpp) as f32, (self.size - (r as f64 + 0.5) * self.mpp_y()) as f32)
     }
     pub(crate) fn span(&self, lo: Vec2, hi: Vec2, pad: f64) -> (usize, usize, usize, usize) {
+        let my = self.mpp_y();
         let c0 = ((lo.x as f64 - pad) / self.mpp).floor().max(0.0) as usize;
         let c1 = (((hi.x as f64 + pad) / self.mpp).ceil().max(0.0) as usize).min(self.w);
-        let r0 = ((self.size - hi.y as f64 - pad) / self.mpp).floor().max(0.0) as usize;
-        let r1 = (((self.size - lo.y as f64 + pad) / self.mpp).ceil().max(0.0) as usize).min(self.h);
+        let r0 = ((self.size - hi.y as f64 - pad) / my).floor().max(0.0) as usize;
+        let r1 = (((self.size - lo.y as f64 + pad) / my).ceil().max(0.0) as usize).min(self.h);
         (c0, c1, r0, r1)
     }
     pub(crate) fn fill_poly(&self, mask: &mut [bool], poly: &[Vec2]) {
-        raster::fill_poly(self.w, self.h, self.mpp as f32, self.size as f32, true, poly, mask, true);
+        raster::fill_poly(self.w, self.h, self.mpp as f32, self.mpp_y() as f32, self.size as f32, true, poly, mask, true);
     }
     pub(crate) fn fill_way(&self, mask: &mut [bool], pts: &[Vec2], half: f32) {
-        raster::fill_way(self.w, self.h, self.mpp as f32, self.size as f32, true, pts, half, mask, true);
+        raster::fill_way(self.w, self.h, self.mpp as f32, self.mpp_y() as f32, self.size as f32, true, pts, half, mask, true);
     }
 }
 
@@ -135,32 +117,24 @@ pub(crate) fn ndvi(a: &Aerial, i: usize, nir: bool) -> f32 {
 
 pub fn veg_cells(g: &crate::lidar::Grids, a: &Aerial) -> Vec<bool> {
     let nir = a.has_nir();
-    let mpp = a.m_per_px() as f32;
     (0..g.w * g.h)
         .map(|c| {
             let p = g.centre(c);
-            let (col, row) = ((p.x / mpp).floor(), ((a.size as f32 - p.y) / mpp).floor());
-            if col < 0.0 || row < 0.0 || col as usize >= a.w || row as usize >= a.h {
-                return false;
-            }
-            ndvi(a, row as usize * a.w + col as usize, nir) > 0.12
+            a.px(p.x as f64, p.y as f64).is_some_and(|(col, row)| ndvi(a, row * a.w + col, nir) > 0.12)
         })
         .collect()
 }
 
 pub(crate) fn register(a: &Aerial, m: &Scene) -> (Aerial, (i64, i64)) {
-    register_veg(a, m, 0.12)
-}
-
-pub(crate) fn register_veg(a: &Aerial, m: &Scene, veg_ndvi: f32) -> (Aerial, (i64, i64)) {
     let rs = Raster { w: a.w, h: a.h, mpp: a.m_per_px(), size: a.size };
     let mut b = vec![false; a.w * a.h];
     for bd in m.buildings.iter().filter(|b| b.footprint.len() >= 3) {
         rs.fill_poly(&mut b, &bd.footprint);
     }
     let nir = a.has_nir();
-    let veg: Vec<bool> = (0..a.w * a.h).into_par_iter().map(|i| ndvi(a, i, nir) > veg_ndvi).collect();
-    let k = (MAX_SHIFT_M / rs.mpp).round() as i64;
+    let veg: Vec<bool> = (0..a.w * a.h).into_par_iter().map(|i| ndvi(a, i, nir) > 0.12).collect();
+    let kx = (MAX_SHIFT_M / rs.mpp).round() as i64;
+    let ky = (MAX_SHIFT_M / rs.mpp_y()).round() as i64;
     let idx: Vec<usize> = (0..a.w * a.h).filter(|&i| b[i]).collect();
     let eval = |dx: i64, dy: i64, step: usize| -> i64 {
         let mut score = 0i64;
@@ -172,10 +146,10 @@ pub(crate) fn register_veg(a: &Aerial, m: &Scene, veg_ndvi: f32) -> (Aerial, (i6
         }
         score * 64 - (dx.abs() + dy.abs())
     };
-    let coarse_step = if k > 12 { 4i64 } else { 1 };
-    let coarse_shifts: Vec<(i64, i64)> = (-k..=k)
+    let coarse_step = if kx.max(ky) > 12 { 4i64 } else { 1 };
+    let coarse_shifts: Vec<(i64, i64)> = (-ky..=ky)
         .step_by(coarse_step as usize)
-        .flat_map(|dy| (-k..=k).step_by(coarse_step as usize).map(move |dx| (dx, dy)))
+        .flat_map(|dy| (-kx..=kx).step_by(coarse_step as usize).map(move |dx| (dx, dy)))
         .collect();
     let (_, (cx, cy)) = coarse_shifts
         .par_iter()
@@ -183,8 +157,8 @@ pub(crate) fn register_veg(a: &Aerial, m: &Scene, veg_ndvi: f32) -> (Aerial, (i6
         .max_by_key(|v| v.0)
         .unwrap_or((i64::MIN, (0, 0)));
     let (mut dx, mut dy) = if coarse_step > 1 {
-        let fine_shifts: Vec<(i64, i64)> = ((cy - coarse_step).max(-k)..=(cy + coarse_step).min(k))
-            .flat_map(|y| ((cx - coarse_step).max(-k)..=(cx + coarse_step).min(k)).map(move |x| (x, y)))
+        let fine_shifts: Vec<(i64, i64)> = ((cy - coarse_step).max(-ky)..=(cy + coarse_step).min(ky))
+            .flat_map(|y| ((cx - coarse_step).max(-kx)..=(cx + coarse_step).min(kx)).map(move |x| (x, y)))
             .collect();
         fine_shifts
             .par_iter()
@@ -194,7 +168,7 @@ pub(crate) fn register_veg(a: &Aerial, m: &Scene, veg_ndvi: f32) -> (Aerial, (i6
     } else {
         (cx, cy)
     };
-    if dx.abs() >= k || dy.abs() >= k {
+    if dx.abs() >= kx || dy.abs() >= ky {
         dx = 0;
         dy = 0;
     }
@@ -231,8 +205,9 @@ pub(crate) fn lean_mask(rs: &Raster, mask: &mut [bool], poly: &[Vec2], veg: &[bo
 }
 
 pub(crate) fn lean_mask_upto(rs: &Raster, mask: &mut [bool], poly: &[Vec2], veg: &[bool], lean_m: f64) {
+    let mpp_y = rs.mpp_y();
     let (lo, hi) = bbox(poly);
-    let (c0, c1, r0, r1) = rs.span(lo, hi, rs.mpp);
+    let (c0, c1, r0, r1) = rs.span(lo, hi, rs.mpp.max(mpp_y));
     let mut px: Vec<(i64, i64)> = Vec::new();
     for r in r0..r1 {
         for c in c0..c1 {
@@ -244,7 +219,8 @@ pub(crate) fn lean_mask_upto(rs: &Raster, mask: &mut [bool], poly: &[Vec2], veg:
     if px.is_empty() {
         return;
     }
-    let k = (lean_m / rs.mpp).round() as i64;
+    let kx = (lean_m / rs.mpp).round() as i64;
+    let ky = (lean_m / mpp_y).round() as i64;
     let score = |dx: i64, dy: i64, step: usize| -> f64 {
         let mut s = 0i64;
         let mut n = 0i64;
@@ -255,13 +231,13 @@ pub(crate) fn lean_mask_upto(rs: &Raster, mask: &mut [bool], poly: &[Vec2], veg:
                 s += (!veg[rr as usize * rs.w + cc as usize]) as i64;
             }
         }
-        if n == 0 { 0.0 } else { s as f64 / n as f64 - 0.01 * ((dx * dx + dy * dy) as f64).sqrt() }
+        if n == 0 { 0.0 } else { s as f64 / n as f64 - 0.01 * (dx as f64 * rs.mpp).hypot(dy as f64 * mpp_y) }
     };
-    let coarse = if k > 6 { 3i64 } else { 1 };
+    let coarse = if kx.max(ky) > 6 { 3i64 } else { 1 };
     let coarse_step = if coarse > 1 { 4 } else { 2 };
     let mut best = (score(0, 0, coarse_step), 0i64, 0i64);
-    for dy in (-k..=k).step_by(coarse as usize) {
-        for dx in (-k..=k).step_by(coarse as usize) {
+    for dy in (-ky..=ky).step_by(coarse as usize) {
+        for dx in (-kx..=kx).step_by(coarse as usize) {
             let v = score(dx, dy, coarse_step);
             if v > best.0 + 1e-9 {
                 best = (v, dx, dy);
@@ -271,8 +247,8 @@ pub(crate) fn lean_mask_upto(rs: &Raster, mask: &mut [bool], poly: &[Vec2], veg:
     if coarse > 1 {
         let (cx, cy) = (best.1, best.2);
         best = (score(cx, cy, 2), cx, cy);
-        for dy in (cy - coarse).max(-k)..=(cy + coarse).min(k) {
-            for dx in (cx - coarse).max(-k)..=(cx + coarse).min(k) {
+        for dy in (cy - coarse).max(-ky)..=(cy + coarse).min(ky) {
+            for dx in (cx - coarse).max(-kx)..=(cx + coarse).min(kx) {
                 let v = score(dx, dy, 2);
                 if v > best.0 + 1e-9 {
                     best = (v, dx, dy);
@@ -281,11 +257,12 @@ pub(crate) fn lean_mask_upto(rs: &Raster, mask: &mut [bool], poly: &[Vec2], veg:
         }
     }
     let steps = best.1.abs().max(best.2.abs()).max(1);
-    let pad = (0.5 / rs.mpp).round() as i64;
-    let x_lo = (c0 as i64 + best.1.min(0) - pad).max(0) as usize;
-    let x_hi = (c1 as i64 + best.1.max(0) + pad).min(rs.w as i64) as usize;
-    let y_lo = (r0 as i64 + best.2.min(0) - pad).max(0) as usize;
-    let y_hi = (r1 as i64 + best.2.max(0) + pad).min(rs.h as i64) as usize;
+    let pad_x = (0.5 / rs.mpp).round() as i64;
+    let pad_y = (0.5 / mpp_y).round() as i64;
+    let x_lo = (c0 as i64 + best.1.min(0) - pad_x).max(0) as usize;
+    let x_hi = (c1 as i64 + best.1.max(0) + pad_x).min(rs.w as i64) as usize;
+    let y_lo = (r0 as i64 + best.2.min(0) - pad_y).max(0) as usize;
+    let y_hi = (r1 as i64 + best.2.max(0) + pad_y).min(rs.h as i64) as usize;
     let (bw, bh) = (x_hi.saturating_sub(x_lo), y_hi.saturating_sub(y_lo));
     if bw == 0 || bh == 0 {
         return;
@@ -300,7 +277,7 @@ pub(crate) fn lean_mask_upto(rs: &Raster, mask: &mut [bool], poly: &[Vec2], veg:
             }
         }
     }
-    let dilated = raster::dilate_box(&local, bw, bh, pad.max(0) as usize);
+    let dilated = raster::dilate_box_xy(&local, bw, bh, pad_x.max(0) as usize, pad_y.max(0) as usize);
     for r in 0..bh {
         for c in 0..bw {
             if dilated[r * bw + c] {
@@ -312,7 +289,7 @@ pub(crate) fn lean_mask_upto(rs: &Raster, mask: &mut [bool], poly: &[Vec2], veg:
 
 pub const LEAN_M: f64 = 2.4;
 
-pub(crate) fn local_std(v: &[f32], w: usize, h: usize, k: usize) -> Vec<f32> {
+pub(crate) fn local_std(v: &[f32], w: usize, h: usize, kx: usize, ky: usize) -> Vec<f32> {
     let mut s = vec![0f64; (w + 1) * (h + 1)];
     let mut s2 = vec![0f64; (w + 1) * (h + 1)];
     for r in 0..h {
@@ -325,9 +302,9 @@ pub(crate) fn local_std(v: &[f32], w: usize, h: usize, k: usize) -> Vec<f32> {
     }
     let mut out = vec![0f32; w * h];
     out.par_chunks_mut(w).enumerate().for_each(|(r, dst)| {
-        let (r0, r1) = (r.saturating_sub(k), (r + k + 1).min(h));
+        let (r0, r1) = (r.saturating_sub(ky), (r + ky + 1).min(h));
         for c in 0..w {
-            let (c0, c1) = (c.saturating_sub(k), (c + k + 1).min(w));
+            let (c0, c1) = (c.saturating_sub(kx), (c + kx + 1).min(w));
             let n = ((r1 - r0) * (c1 - c0)) as f64;
             let sum = |t: &[f64]| t[r1 * (w + 1) + c1] - t[r0 * (w + 1) + c1] - t[r1 * (w + 1) + c0] + t[r0 * (w + 1) + c0];
             let mean = sum(&s) / n;
@@ -337,7 +314,7 @@ pub(crate) fn local_std(v: &[f32], w: usize, h: usize, k: usize) -> Vec<f32> {
     out
 }
 
-pub(crate) fn box_sum(v: &[f32], w: usize, h: usize, k: usize) -> Vec<f32> {
+pub(crate) fn box_sum(v: &[f32], w: usize, h: usize, kx: usize, ky: usize) -> Vec<f32> {
     let mut s = vec![0f64; (w + 1) * (h + 1)];
     for r in 0..h {
         let mut row = 0f64;
@@ -348,21 +325,21 @@ pub(crate) fn box_sum(v: &[f32], w: usize, h: usize, k: usize) -> Vec<f32> {
     }
     let mut out = vec![0f32; w * h];
     for r in 0..h {
-        let (r0, r1) = (r.saturating_sub(k), (r + k + 1).min(h));
+        let (r0, r1) = (r.saturating_sub(ky), (r + ky + 1).min(h));
         for c in 0..w {
-            let (c0, c1) = (c.saturating_sub(k), (c + k + 1).min(w));
+            let (c0, c1) = (c.saturating_sub(kx), (c + kx + 1).min(w));
             out[r * w + c] = (s[r1 * (w + 1) + c1] - s[r0 * (w + 1) + c1] - s[r1 * (w + 1) + c0] + s[r0 * (w + 1) + c0]) as f32;
         }
     }
     out
 }
 
-pub(crate) fn box_blur(v: &[f32], w: usize, h: usize, k: usize) -> Vec<f32> {
-    let mut out = box_sum(v, w, h, k);
+pub(crate) fn box_blur(v: &[f32], w: usize, h: usize, kx: usize, ky: usize) -> Vec<f32> {
+    let mut out = box_sum(v, w, h, kx, ky);
     for r in 0..h {
-        let rh = (r + k + 1).min(h) - r.saturating_sub(k);
+        let rh = (r + ky + 1).min(h) - r.saturating_sub(ky);
         for c in 0..w {
-            let cw = (c + k + 1).min(w) - c.saturating_sub(k);
+            let cw = (c + kx + 1).min(w) - c.saturating_sub(kx);
             out[r * w + c] /= (rh * cw) as f32;
         }
     }
@@ -400,12 +377,13 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ground: Option<&Ground>, co
         rs.fill_poly(&mut water, &ar.polygon);
     }
     let nir = a.has_nir();
+    let (mpp, mpp_y) = (rs.mpp, rs.mpp_y());
     let tex_src: Vec<f32> = (0..n).map(|i| if nir { a.nir[i] as f32 } else { a.rgb[i * 3 + 1] as f32 }).collect();
-    let k = ((0.75 / rs.mpp).round() as usize).max(1);
-    let k2 = ((0.6 / rs.mpp).round() as usize).max(1);
-    let tex = box_blur(&local_std(&tex_src, a.w, a.h, k), a.w, a.h, k2);
+    let (kx, ky) = (((0.75 / mpp).round() as usize).max(1), ((0.75 / mpp_y).round() as usize).max(1));
+    let (k2x, k2y) = (((0.6 / mpp).round() as usize).max(1), ((0.6 / mpp_y).round() as usize).max(1));
+    let tex = box_blur(&local_std(&tex_src, a.w, a.h, kx, ky), a.w, a.h, k2x, k2y);
     let bright_src: Vec<f32> = (0..n).map(|i| (a.rgb[i * 3] as f32 + a.rgb[i * 3 + 1] as f32 + a.rgb[i * 3 + 2] as f32) / 3.0).collect();
-    let bright_b = box_blur(&bright_src, a.w, a.h, k2);
+    let bright_b = box_blur(&bright_src, a.w, a.h, k2x, k2y);
     let gain = neutral(a, &wmask, nir);
     let mut px = vec![Px::Unknown; n];
     for i in 0..n {
@@ -453,18 +431,18 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ground: Option<&Ground>, co
     if let Some(g) = ground {
         let cell = crate::planes::MPP as f64;
         for r in 0..a.h {
-            let j = ((r as f64 + 0.5) * rs.mpp / cell) as usize;
+            let j = ((r as f64 + 0.5) * mpp_y / cell) as usize;
             for c in 0..a.w {
                 let i = r * a.w + c;
                 if matches!(px[i], Px::Building | Px::Way | Px::Water) || (a.rgb[i * 3] as u32 + a.rgb[i * 3 + 1] as u32 + a.rgb[i * 3 + 2] as u32) < 6 {
                     continue;
                 }
-                if g.drive(((c as f64 + 0.5) * rs.mpp / cell) as usize, j) {
+                if g.drive(((c as f64 + 0.5) * mpp / cell) as usize, j) {
                     px[i] = Px::Drive;
                     continue;
                 }
-                px[i] = match (g.cover(((c as f64 + 0.5) * rs.mpp / cell) as usize, j), px[i]) {
-                    (ground::Cover::Paved, k) if matches!(k, Px::Pool | Px::Lawn | Px::Canopy | Px::Shadow) || cover.is_some_and(|v| v.at((c as f64 + 0.5) * rs.mpp, a.size - (r as f64 + 0.5) * rs.mpp) != Kind::Paved) => k,
+                px[i] = match (g.cover(((c as f64 + 0.5) * mpp / cell) as usize, j), px[i]) {
+                    (ground::Cover::Paved, k) if matches!(k, Px::Pool | Px::Lawn | Px::Canopy | Px::Shadow) || cover.filter(|v| !v.coarse).is_some_and(|v| v.at((c as f64 + 0.5) * mpp, a.size - (r as f64 + 0.5) * mpp_y) != Kind::Paved) => k,
                     (ground::Cover::Paved, _) => Px::Paved,
                     (ground::Cover::Pervious, Px::Paved | Px::Unknown | Px::Pool) => Px::Lawn,
                     (ground::Cover::Water, Px::Pool | Px::Unknown | Px::Paved | Px::Dark) => Px::Pool,
@@ -474,16 +452,15 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ground: Option<&Ground>, co
             }
         }
     }
-    let mpp = rs.mpp;
-    if let Some(cover) = cover {
-        let near_wall = if cover.complete { Vec::new() } else { raster::dilate_box(&bmask, a.w, a.h, (1.0 / mpp).round() as usize) };
+    if let Some(cover) = cover.filter(|c| !c.coarse) {
+        let near_wall = if cover.complete { Vec::new() } else { raster::dilate_box_xy(&bmask, a.w, a.h, (1.0 / mpp).round() as usize, (1.0 / mpp_y).round() as usize) };
         for i in 0..n {
             if matches!(px[i], Px::Building | Px::Way | Px::Water) {
                 continue;
             }
-            let (x, y) = (((i % a.w) as f64 + 0.5) * mpp, a.size - ((i / a.w) as f64 + 0.5) * mpp);
+            let (x, y) = (((i % a.w) as f64 + 0.5) * mpp, a.size - ((i / a.w) as f64 + 0.5) * mpp_y);
             if cover.complete {
-                px[i] = match cover.at(x + shift.0 as f64 * mpp, y - shift.1 as f64 * mpp) {
+                px[i] = match cover.at(x + shift.0 as f64 * mpp, y - shift.1 as f64 * mpp_y) {
                     Kind::Unknown | Kind::Building => Px::Unknown,
                     Kind::Paved => Px::Paved,
                     Kind::Gravel => Px::Gravel,
@@ -499,7 +476,7 @@ fn classes(a: &Aerial, m: &Scene, shift: (i64, i64), ground: Option<&Ground>, co
         }
     }
     (
-        ClassMap { w: a.w, h: a.h, px, mpp, size: a.size, shift_m: (-shift.0 as f64 * mpp, shift.1 as f64 * mpp), has_nir: a.has_nir() },
+        ClassMap { w: a.w, h: a.h, px, mpp, size: a.size, shift_m: (-shift.0 as f64 * mpp, shift.1 as f64 * mpp_y), has_nir: a.has_nir() },
         tex_src,
     )
 }
@@ -517,7 +494,7 @@ fn zones(cm: &ClassMap, lots: &[Lot]) -> Vec<u32> {
     }
     let mut out = vec![0; cm.w * cm.h];
     for (li, l) in lots.iter().enumerate() {
-        raster::fill_poly(cm.w, cm.h, cm.mpp as f32, cm.size as f32, true, &l.outline, &mut out, li as u32 + 1);
+        raster::fill_poly(cm.w, cm.h, cm.mpp as f32, cm.mpp_y() as f32, cm.size as f32, true, &l.outline, &mut out, li as u32 + 1);
     }
     out
 }
@@ -558,17 +535,18 @@ struct Shape {
 }
 
 fn shape(cm: &ClassMap, p: &Piece) -> Shape {
-    let half = (cm.mpp / 2.0) as f32;
+    let mpp_y = cm.mpp_y();
+    let (hx, hy) = ((cm.mpp / 2.0) as f32, (mpp_y / 2.0) as f32);
     let mut pts = Vec::with_capacity(p.px.len() * 4);
     let (mut sx, mut sy) = (0.0f64, 0.0f64);
     for &i in &p.px {
         let q = cm.at(i % cm.w, i / cm.w);
         sx += q.x as f64;
         sy += q.y as f64;
-        pts.extend_from_slice(&[Vec2::new(q.x - half, q.y - half), Vec2::new(q.x + half, q.y - half), Vec2::new(q.x + half, q.y + half), Vec2::new(q.x - half, q.y + half)]);
+        pts.extend_from_slice(&[Vec2::new(q.x - hx, q.y - hy), Vec2::new(q.x + hx, q.y - hy), Vec2::new(q.x + hx, q.y + hy), Vec2::new(q.x - hx, q.y + hy)]);
     }
     let n = p.px.len() as f64;
-    let area = n * cm.mpp * cm.mpp;
+    let area = n * cm.mpp * mpp_y;
     let hl = convex_hull(&pts);
     let rect = min_rect(&hl).map_or_else(|| (hl.clone(), 0.0, 0.0), |(c, l, s, _)| (c.to_vec(), s as f64, l as f64));
     let ra = (rect.1 * rect.2).max(1e-9);
@@ -576,9 +554,10 @@ fn shape(cm: &ClassMap, p: &Piece) -> Shape {
 }
 
 fn traced(cm: &ClassMap, p: &Piece, size: f64) -> Vec<Vec2> {
+    let mpp_y = cm.mpp_y();
     let best = raster::trace_loops(cm.w, &p.px).into_iter().max_by_key(Vec::len).unwrap_or_default();
-    let pts: Vec<Vec2> = best.iter().map(|&(c, r)| Vec2::new((c as f64 * cm.mpp).clamp(0.0, size) as f32, (size - r as f64 * cm.mpp).clamp(0.0, size) as f32)).collect();
-    simplify_ring(&pts, (cm.mpp * 0.6) as f32)
+    let pts: Vec<Vec2> = best.iter().map(|&(c, r)| Vec2::new((c as f64 * cm.mpp).clamp(0.0, size) as f32, (size - r as f64 * mpp_y).clamp(0.0, size) as f32)).collect();
+    simplify_ring(&pts, (cm.mpp.max(mpp_y) * 0.6) as f32)
 }
 
 fn outline(s: &Shape, size: f64) -> Vec<Vec2> {
@@ -635,14 +614,15 @@ fn grey_gain(reg: &Aerial, cm: &ClassMap) -> [f32; 3] {
 }
 
 fn roof_colour(reg: &Aerial, cm: &ClassMap, fp: &[Vec2], gain: [f32; 3]) -> Option<([u8; 3], f32)> {
-    let mpp = cm.mpp as f32;
+    let (mpp_x, mpp_y) = (cm.mpp as f32, cm.mpp_y() as f32);
     let (lo, hi) = bbox(fp);
-    let c0 = (lo.x / mpp).floor().max(0.0) as usize;
-    let c1 = ((hi.x / mpp).ceil().max(0.0) as usize).min(cm.w);
-    let r0 = ((cm.size as f32 - hi.y) / mpp).floor().max(0.0) as usize;
-    let r1 = (((cm.size as f32 - lo.y) / mpp).ceil().max(0.0) as usize).min(cm.h);
+    let c0 = (lo.x / mpp_x).floor().max(0.0) as usize;
+    let c1 = ((hi.x / mpp_x).ceil().max(0.0) as usize).min(cm.w);
+    let r0 = ((cm.size as f32 - hi.y) / mpp_y).floor().max(0.0) as usize;
+    let r1 = (((cm.size as f32 - lo.y) / mpp_y).ceil().max(0.0) as usize).min(cm.h);
     let mut px: Vec<[f32; 3]> = Vec::new();
     let mut total = 0usize;
+    let nir = reg.has_nir();
     for r in r0..r1 {
         for c in c0..c1 {
             let p = cm.at(c, r);
@@ -650,7 +630,7 @@ fn roof_colour(reg: &Aerial, cm: &ClassMap, fp: &[Vec2], gain: [f32; 3]) -> Opti
                 continue;
             }
             total += 1;
-            if cm.px[r * cm.w + c] != Px::Building {
+            if cm.px[r * cm.w + c] != Px::Building || ndvi(reg, r * reg.w + c, nir) > 0.14 {
                 continue;
             }
             let k = (r * reg.w + c) * 3;
@@ -682,16 +662,15 @@ pub fn warm_roof(rgb: [u8; 3]) -> bool {
     r - b >= 25 && r >= g + 8 && r > 70
 }
 
-pub fn detect(a: &Aerial, m: &Scene, ground: Option<&Ground>, cover: Option<&Cover>) -> Detections {
-    let (reg, shift) = register(a, m);
-    let (cm, tex_src) = classes(&reg, m, shift, ground, cover);
+pub fn detect(reg: &Aerial, shift: (i64, i64), m: &Scene, ground: Option<&Ground>, cover: Option<&Cover>) -> Detections {
+    let (cm, tex_src) = classes(reg, m, shift, ground, cover);
     let size = cm.size;
-    let px_m2 = cm.mpp * cm.mpp;
-    let fine = cm.mpp <= 0.45;
+    let px_m2 = cm.mpp * cm.mpp_y();
+    let fine = cm.mpp.max(cm.mpp_y()) <= 0.45;
     let model = ground.is_some();
     let mut objects = Vec::new();
     let mut sheds = Vec::new();
-    let obj = |kind: YardKind, outline: Vec<Vec2>| YardObject { kind, outline, height_m: kind.default_height_m(), source: Source::Aerial, colour: None, surface: None };
+    let obj = |kind: YardKind, outline: Vec<Vec2>| YardObject { kind, outline, height_m: kind.default_height_m(), source: SourceKind::FineModel, colour: None, surface: None };
     let residential_or_none = |c: Vec2| m.lots.is_empty() || lot_of(&m.lots, c).is_some_and(|l| l.residential);
 
     let zone = zones(&cm, &m.lots);
@@ -701,7 +680,7 @@ pub fn detect(a: &Aerial, m: &Scene, ground: Option<&Ground>, cover: Option<&Cov
             continue;
         }
         let tub = s.area < 7.5 && s.rect.2 < 3.6;
-        if s.fill < 0.6 || (if tub { cm.mpp > 0.25 || s.area < 2.5 } else { s.area < 9.0 || s.rect.1 < 2.0 }) {
+        if s.fill < 0.6 || (if tub { cm.mpp.max(cm.mpp_y()) > 0.25 || s.area < 2.5 } else { s.area < 9.0 || s.rect.1 < 2.0 }) {
             continue;
         }
         let kind = if tub { YardKind::HotTub } else { YardKind::Pool };
@@ -770,9 +749,9 @@ pub fn detect(a: &Aerial, m: &Scene, ground: Option<&Ground>, cover: Option<&Cov
     }
 
     let trees = tree_tops(&cm, &tex_src);
-    let gain = grey_gain(&reg, &cm);
+    let gain = grey_gain(reg, &cm);
     eprintln!("area_describer: aerial gain {:.2},{:.2},{:.2}", gain[0], gain[1], gain[2]);
-    let roof_rgb = m.buildings.iter().map(|b| roof_colour(&reg, &cm, &b.footprint, gain)).collect();
+    let roof_rgb = m.buildings.iter().map(|b| roof_colour(reg, &cm, &b.footprint, gain)).collect();
     Detections { objects, sheds, trees, classes: cm, roof_rgb }
 }
 
@@ -788,7 +767,8 @@ fn shed_like(m: &Scene, s: &Shape, ol: &[Vec2], fine: bool) -> bool {
 
 fn tree_tops(cm: &ClassMap, src: &[f32]) -> Vec<(Vec2, f32)> {
     let (w, h) = (cm.w, cm.h);
-    let mpp = cm.mpp as f32;
+    let (mpp_x, mpp_y) = (cm.mpp as f32, cm.mpp_y() as f32);
+    let diag = mpp_x.hypot(mpp_y);
     let canopy: Vec<bool> = cm.px.iter().map(|p| matches!(p, Px::Canopy | Px::Shadow)).collect();
     let big = 1.0e6f32;
     let mut dt: Vec<f32> = canopy.iter().map(|&c| if c { big } else { 0.0 }).collect();
@@ -799,13 +779,13 @@ fn tree_tops(cm: &ClassMap, src: &[f32]) -> Vec<(Vec2, f32)> {
                 continue;
             }
             let mut v = dt[i];
-            if c > 0 { v = v.min(dt[i - 1] + 1.0); } else { v = v.min(1.0); }
+            if c > 0 { v = v.min(dt[i - 1] + mpp_x); } else { v = v.min(mpp_x); }
             if r > 0 {
-                v = v.min(dt[i - w] + 1.0);
-                if c > 0 { v = v.min(dt[i - w - 1] + 1.4); }
-                if c + 1 < w { v = v.min(dt[i - w + 1] + 1.4); }
+                v = v.min(dt[i - w] + mpp_y);
+                if c > 0 { v = v.min(dt[i - w - 1] + diag); }
+                if c + 1 < w { v = v.min(dt[i - w + 1] + diag); }
             } else {
-                v = v.min(1.0);
+                v = v.min(mpp_y);
             }
             dt[i] = v;
         }
@@ -817,33 +797,35 @@ fn tree_tops(cm: &ClassMap, src: &[f32]) -> Vec<(Vec2, f32)> {
                 continue;
             }
             let mut v = dt[i];
-            if c + 1 < w { v = v.min(dt[i + 1] + 1.0); } else { v = v.min(1.0); }
+            if c + 1 < w { v = v.min(dt[i + 1] + mpp_x); } else { v = v.min(mpp_x); }
             if r + 1 < h {
-                v = v.min(dt[i + w] + 1.0);
-                if c + 1 < w { v = v.min(dt[i + w + 1] + 1.4); }
-                if c > 0 { v = v.min(dt[i + w - 1] + 1.4); }
+                v = v.min(dt[i + w] + mpp_y);
+                if c + 1 < w { v = v.min(dt[i + w + 1] + diag); }
+                if c > 0 { v = v.min(dt[i + w - 1] + diag); }
             } else {
-                v = v.min(1.0);
+                v = v.min(mpp_y);
             }
             dt[i] = v;
         }
     }
-    let k = ((0.6 / cm.mpp).round() as usize).max(1);
-    let nir = box_blur(src, w, h, k);
-    let score: Vec<f32> = (0..w * h).map(|i| dt[i] * mpp + nir[i] * 0.002).collect();
+    let (kx, ky) = (((0.6 / cm.mpp).round() as usize).max(1), ((0.6 / cm.mpp_y()).round() as usize).max(1));
+    let nir = box_blur(src, w, h, kx, ky);
+    let score: Vec<f32> = (0..w * h).map(|i| dt[i] + nir[i] * 0.002).collect();
     let mut cands: Vec<(f32, usize)> = Vec::new();
     for r in 0..h {
         for c in 0..w {
             let i = r * w + c;
-            let d = dt[i] * mpp;
+            let d = dt[i];
             if d < 1.0 {
                 continue;
             }
-            let rad = ((d * 0.6).max(1.5) / mpp).round() as i64;
+            let rad_m = (d * 0.6).max(1.5);
+            let rad_x = (rad_m / mpp_x).round() as i64;
+            let rad_y = (rad_m / mpp_y).round() as i64;
             let v = score[i];
             let mut top = true;
-            'win: for dy in -rad..=rad {
-                for dx in -rad..=rad {
+            'win: for dy in -rad_y..=rad_y {
+                for dx in -rad_x..=rad_x {
                     let (cc, rr) = (c as i64 + dx, r as i64 + dy);
                     if (dx, dy) != (0, 0) && cc >= 0 && rr >= 0 && (cc as usize) < w && (rr as usize) < h {
                         let j = rr as usize * w + cc as usize;

@@ -103,10 +103,8 @@ pub fn interpret(m: &mut MapData, sure: bool) -> Seen {
     let g = area::grid::GridBounds::from_size(m.width, m.height, CELL);
     let mut seen = Seen { cells: vec![false; g.len()], g, any: false, sure };
     let kept: Vec<bool> = m.areas.iter().map(|a| match a.kind {
-        AreaKind::Paved => drawn(m, &a.polygon),
-        AreaKind::CarPark => true,
-        AreaKind::Footway => sure || a.surface.is_some() || !ragged(&a.polygon),
-        AreaKind::Bare => sure || a.surface.is_some() || (!ragged(&a.polygon) && signed_area(&a.polygon).abs() >= 40.0),
+        AreaKind::Paved | AreaKind::CarPark => !a.modelled || drawn(m, &a.polygon),
+        AreaKind::Bare => !a.modelled || a.surface.is_some() || (!ragged(&a.polygon) && signed_area(&a.polygon).abs() >= 40.0),
         _ => true,
     }).collect();
     for (a, _) in m.areas.iter().zip(&kept).filter(|(_, k)| !**k) { seen.stamp(&a.polygon); }
@@ -127,7 +125,7 @@ pub fn interpret(m: &mut MapData, sure: bool) -> Seen {
     }).collect();
     m.retain_yard_objects(|i, _| !streetside[i]);
     if !dropped_waters.is_empty() {
-        m.areas.retain(|a| a.kind != AreaKind::Water || !dropped_waters.iter().any(|o| *o == a.polygon));
+        m.areas.retain(|a| a.kind != AreaKind::Water || !dropped_waters.contains(&a.polygon));
     }
     let mut remapped_pools: Vec<(Vec<Vec2>, Vec<Vec2>)> = Vec::new();
     for y in m.yard_objects.iter_mut().filter(|y| !sure && matches!(y.kind, YardKind::Deck | YardKind::Porch | YardKind::RaisedBed | YardKind::Pool) && ragged(&y.outline)) {
@@ -221,7 +219,20 @@ pub fn drives(m: &mut MapData, seen: &Seen, sites: &[Site]) {
         let lot = &m.lots[s.lot].outline;
         let attached = wide && b.garage.is_some_and(|g| g.attached == Some(true));
         let fronts = |y: &YardObject| y.outline.iter().map(|p| s.frame.uv(*p).0).fold((f32::MAX, f32::MIN), |(a, z), u| (a.min(u), z.max(u)));
-        let has = m.yard_objects.iter().chain(&added).any(|y| y.kind == YardKind::Driveway && (!attached || { let (a, z) = fronts(y); z.min(s.u1) - a.max(s.u0) >= 2.4 }) && y.outline.iter().chain([&plots::centroid(&y.outline)]).any(|p| point_in_polygon(*p, lot) && s.frame.uv(*p).1 > s.back));
+        let feeds_any_wall = !m.garage_candidates(s.building).is_empty();
+        let has_obs_drive = m.yard_objects.iter().any(|y| {
+            y.kind == YardKind::Driveway
+                && y.source != Source::Generated
+                && (y.outline.iter().any(|p| point_in_polygon(*p, lot) || sim::map::dist_to_boundary(&b.footprint, *p) < 1.5)
+                    || b.footprint.iter().any(|p| sim::map::dist_to_boundary(&y.outline, *p) < 1.5))
+        });
+        let has = feeds_any_wall
+            || has_obs_drive
+            || m.yard_objects.iter().chain(&added).any(|y| {
+                y.kind == YardKind::Driveway
+                    && (!attached || { let (a, z) = fronts(y); z.min(s.u1) - a.max(s.u0) >= 2.4 })
+                    && y.outline.iter().chain([&plots::centroid(&y.outline)]).any(|p| point_in_polygon(*p, lot) && s.frame.uv(*p).1 > s.back)
+            });
         let garage = m.buildings.iter().any(|g| g.kind == BuildingKind::Garage && point_in_polygon(plots::centroid(&g.footprint), lot));
         let alley = m.alleys.iter().any(|w| lot.iter().any(|p| dist_to_way(*p, w) < w.width * 0.5 + 4.0));
         if has || garage && !attached { continue }
@@ -230,9 +241,12 @@ pub fn drives(m: &mut MapData, seen: &Seen, sites: &[Site]) {
         let facade = (s.u0, s.u1);
         let mut choices: Vec<(f32, f32, f32, f32)> = Vec::new();
         for dir in [-1.0, 1.0] {
-            if !attached && gap(m, s, dir) >= width + 0.3 {
+            if gap(m, s, dir) >= width + 0.3 {
                 let u = if dir > 0.0 { facade.1 + width * 0.5 + 0.2 } else { facade.0 - width * 0.5 - 0.2 };
-                choices.push((u, s.front - 5.0, 0.25, width));
+                let v0 = (s.front - 6.0).max(s.back + 0.5);
+                if !attached || seen.share(s, (u - width * 0.5, u + width * 0.5), (v0, s.front + 2.0)) >= SEEN_DRIVE {
+                    choices.push((u, v0, 0.25, width));
+                }
             }
             if attached && facade.1 - facade.0 > width || facade.1 - facade.0 > width + 1.4 || row && wide && facade.1 - facade.0 > width {
                 let u = if dir > 0.0 { facade.1 - width * 0.5 - 0.3 } else { facade.0 + width * 0.5 + 0.3 };

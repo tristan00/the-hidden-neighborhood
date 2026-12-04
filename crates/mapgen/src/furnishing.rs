@@ -164,17 +164,60 @@ pub fn furnish(map: &mut MapData, seed: u64, surveyed_lots: usize) {
                 }
             }
         }
+        let mut extra_yards: Vec<sim::map::YardObject> = Vec::new();
         for (kind, rate, radius, height, prefer) in [
             (ThingKind::Bbq, model.bbq, 0.4, 1.0, patio + side * 2.0),
             (ThingKind::WashingLine, if h.back_garden_m2 >= crate::fill::ROOM_WASHING_M2 { model.washing } else { 0.0 }, 1.3, 1.9, from + back * 6.0),
+            (ThingKind::BirdFeeder, 0.42, 0.25, 1.65, from + back * 3.6 + side * 2.4),
+            (ThingKind::BirdBath, 0.32, 0.34, 0.78, from + back * 4.4 - side * 2.2),
+            (ThingKind::FoodCaddy, 0.48, 0.22, 0.34, from + back * 1.3 + side * 1.5),
+            (ThingKind::RecyclingBin, 0.52, 0.32, 1.04, from + back * 1.4 - side * 1.8),
+            (ThingKind::CompostTumbler, if h.back_garden_m2 >= 25.0 { 0.28 } else { 0.0 }, 0.45, 1.15, from + back * 6.5 - side * 2.6),
+            (ThingKind::ChickenCoop, if h.back_garden_m2 >= 42.0 { 0.16 } else { 0.0 }, 0.85, 1.25, from + back * 7.2 + side * 3.0),
+            (ThingKind::Wheelbarrow, if h.back_garden_m2 >= 18.0 { 0.26 } else { 0.0 }, 0.48, 0.62, from + back * 4.2 + side * 3.0),
+            (ThingKind::GardenBike, 0.25, 0.55, 0.98, from + back * 2.1 - side * 2.4),
+            (ThingKind::GardenHose, 0.38, 0.24, 0.42, from + back * 1.0 + side * 2.3),
+            (ThingKind::PatioUmbrella, if h.back_garden_m2 >= 16.0 { 0.26 } else { 0.0 }, 0.35, 2.35, patio + side * 1.2),
         ] {
             if h.back_garden_m2 >= 6.0 && rng.unit_f32() < rate as f32 {
                 if let Some(p) = back_spot(h, &grid, reach, &taken, prefer, radius, &route_clear) {
-                    things.push(make(kind, p, h.front_dir, radius, height, rng.below(1000)));
+                    let mut t = make(kind, p, h.front_dir, radius, height, rng.below(1000));
+                    if kind == ThingKind::BirdFeeder {
+                        t.seeds = 10;
+                    }
+                    things.push(t);
                     taken.push((p, radius));
                 }
             }
         }
+        if !map.is_arid() && h.back_garden_m2 >= 36.0 && rng.unit_f32() < 0.16 {
+            if let Some(p) = back_spot(h, &grid, reach, &taken, from + back * 6.0, 1.25, &route_clear) {
+                let outline: Vec<Vec2> = (0..10)
+                    .map(|k| {
+                        let a = k as f32 * std::f32::consts::TAU / 10.0;
+                        Vec2::new(p.x + a.cos() * 1.1, p.y + a.sin() * 0.85)
+                    })
+                    .collect();
+                if outline.iter().all(|q| map.in_bounds(*q) && point_in_polygon(*q, &h.prop.outline)) {
+                    extra_yards.push(sim::map::YardObject { kind: YardKind::Pond, outline, height_m: 0.08, source: sim::map::Source::Generated, colour: None, surface: None });
+                    taken.push((p, 1.25));
+                }
+            }
+        }
+        if !map.is_arid() && h.back_garden_m2 >= 12.0 && rng.unit_f32() < 0.22 {
+            if let Some(p) = back_spot(h, &grid, reach, &taken, from + back * 3.0 + side * 1.8, 0.75, &route_clear) {
+                let outline: Vec<Vec2> = (0..8)
+                    .map(|k| {
+                        let a = k as f32 * std::f32::consts::TAU / 8.0;
+                        Vec2::new(p.x + a.cos() * 0.65, p.y + a.sin() * 0.45)
+                    })
+                    .collect();
+                if outline.iter().all(|q| map.in_bounds(*q) && point_in_polygon(*q, &h.prop.outline)) {
+                    extra_yards.push(sim::map::YardObject { kind: YardKind::Puddle, outline, height_m: 0.02, source: sim::map::Source::Generated, colour: None, surface: None });
+                }
+            }
+        }
+        map.yard_objects.extend(extra_yards);
         let pots = (model.pots as f32 * (0.5 + h.back_garden_m2.min(200.0) / 200.0) * (0.4 + rng.unit_f32() * 1.2)).round().min(5.0) as usize;
         for i in 0..pots + 3 {
             let candidate = if i < 2 {
@@ -204,42 +247,5 @@ pub fn furnish(map: &mut MapData, seed: u64, surveyed_lots: usize) {
     }
     let mut it = keep.into_iter();
     things.retain(|_| it.next().unwrap_or(false));
-    for h in homes.iter().filter(|h| h.kind != super::gamify::people::HomeKind::Flat && h.back_garden_m2 >= 6.0) {
-        let foot = &map.buildings[h.prop.home as usize].footprint;
-        let behind = |p: Vec2| point_in_polygon(p, &h.prop.outline) && (p - h.centre).dot(h.front_dir) < 0.0 && !point_in_polygon(p, foot);
-        let existing = things.iter().filter(|t| behind(t.pos)).count()
-            + h.prop.yard_objects.iter().filter(|&&i| {
-                let y = &map.yard_objects[i as usize];
-                !matches!(y.kind, YardKind::Driveway | YardKind::Car | YardKind::Porch | YardKind::Shrub | YardKind::Bay) && behind(homes::centroid(&y.outline))
-            }).count();
-        let floor = (crate::fill::yard_prior(&map.region, h.back_garden_m2) * 0.85).ceil().clamp(2.0, 6.0) as usize;
-        if existing >= floor { continue }
-        let from = h.prop.back_door.unwrap_or(h.prop.front_door);
-        let (lo, hi) = sim::map::bbox(&h.prop.outline);
-        let need = floor - existing;
-        for step in 0..need {
-            let scan = |mode: u8| {
-                let (nx, ny) = (((hi.x - lo.x) / 0.5).ceil() as usize, ((hi.y - lo.y) / 0.5).ceil() as usize);
-                (0..ny).flat_map(|iy| (0..nx).map(move |ix| Vec2::new(lo.x + 0.25 + ix as f32 * 0.5, lo.y + 0.25 + iy as f32 * 0.5)))
-                    .filter(|&p| behind(p) && taken.iter().all(|&(q, r)| p.dist(q) > r + if mode == 0 { 0.55 } else { 0.3 }) && match mode {
-                        0 => grid.walkable(p) && routes.clear(p, 0.25),
-                        1 => grid.walkable(p),
-                        _ => !map.is_blocked(p),
-                    })
-                    .min_by(|a, b| a.dist(from).total_cmp(&b.dist(from)))
-            };
-            if let Some(p) = back_spot(h, &grid, &h.reachable, &taken, from, 0.25, &|p, r| routes.clear(p, r)).or_else(|| scan(0)).or_else(|| scan(1)).or_else(|| scan(2)) {
-                let t = if step == 0 && existing == 0 {
-                    make(ThingKind::GardenChair, p, h.front_dir, 0.3, 0.9, 0)
-                } else {
-                    let mut pot = make(ThingKind::Pot, p, h.front_dir, 0.2, 0.4, step as u32);
-                    pot.growing = Growing::Plant;
-                    pot
-                };
-                taken.push((p, t.radius_m));
-                things.push(t);
-            }
-        }
-    }
     map.things = things;
 }

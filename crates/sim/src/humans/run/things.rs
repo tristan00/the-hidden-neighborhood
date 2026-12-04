@@ -55,26 +55,34 @@ impl HumansState {
             return Err(format!("{} is {:.1} m below you", t.kind.name(), b.z - base - t.height_m));
         }
         match (kind, t.kind) {
-            (JobKind::Eat, ThingKind::Pot | ThingKind::RaisedBed) if st.seeds == 0 && st.plant <= 0.0 => Err(format!("nothing left to eat in the {}", t.kind.name())),
-            (JobKind::Eat, ThingKind::RaisedBed) if has(Defence::FenceMesh) && !knows(Knack::DigUnder) => Err("mesh over the bed".into()),
-            (JobKind::Eat, ThingKind::Pot | ThingKind::RaisedBed) => Ok(()),
-            (JobKind::Eat, ThingKind::PetBowl) if st.food <= 0.0 => Err("the bowl is empty".into()),
-            (JobKind::Eat, ThingKind::PetBowl) => Ok(()),
-            (JobKind::Dig, ThingKind::RaisedBed | ThingKind::Pot | ThingKind::Compost) if !can(crate::species::Ability::Dig) => Err("you are not a digger".into()),
-            (JobKind::Dig, ThingKind::RaisedBed | ThingKind::Pot) if has(Defence::FenceMesh) && !knows(Knack::DigUnder) => Err("mesh over the bed".into()),
-            (JobKind::Dig, ThingKind::RaisedBed | ThingKind::Pot | ThingKind::Compost) if st.food <= 0.0 => Err("already dug over".into()),
-            (JobKind::Dig, ThingKind::RaisedBed | ThingKind::Pot | ThingKind::Compost) => Ok(()),
-            (JobKind::Lift, ThingKind::TrashCan) if !can(crate::species::Ability::OpenLids) && !knows(Knack::LiftLid) => Err("you cannot open lids".into()),
-            (JobKind::Lift, ThingKind::TrashCan) if has(Defence::BinBrick) => Err("a brick holds the lid down".into()),
-            (JobKind::Lift, ThingKind::TrashCan) if has(Defence::BinBungee) && !knows(Knack::UnhookStrap) => Err("a bungee cord holds the lid down".into()),
-            (JobKind::Lift, ThingKind::TrashCan) if st.open => Err("it is open already".into()),
-            (JobKind::Lift, ThingKind::TrashCan) => Ok(()),
-            (JobKind::Rummage, ThingKind::TrashCan) if !st.open => Err("the bin is shut: lift the lid or tip it over".into()),
-            (JobKind::Rummage, ThingKind::TrashCan | ThingKind::Compost | ThingKind::Dumpster) if st.food <= 0.0 => Err("nothing left in it".into()),
-            (JobKind::Rummage, ThingKind::Dumpster) if b.z < base + 0.8 => Err("climb up into the dumpster first".into()),
-            (JobKind::Rummage, ThingKind::TrashCan | ThingKind::Compost | ThingKind::Dumpster) => Ok(()),
-            (JobKind::Rummage, ThingKind::Bbq) if st.food <= 0.0 => Err("the grill is clean".into()),
-            (JobKind::Rummage, ThingKind::Bbq) => Ok(()),
+            (JobKind::Eat, k) if k.is_plant_food() || k == ThingKind::BirdFeeder => {
+                if st.seeds == 0 && st.plant <= 0.0 { Err(format!("nothing left to eat in the {}", k.name())) }
+                else if matches!(k, ThingKind::RaisedBed | ThingKind::GardenBed) && has(Defence::FenceMesh) && !knows(Knack::DigUnder) { Err("mesh over the bed".into()) }
+                else { Ok(()) }
+            }
+            (JobKind::Eat, ThingKind::PetBowl | ThingKind::ChickenCoop) => {
+                if st.food <= 0.0 { Err(format!("the {} is empty", t.kind.name())) } else { Ok(()) }
+            }
+            (JobKind::Dig, k) if k.is_diggable() => {
+                if !can(crate::species::Ability::Dig) { Err("you are not a digger".into()) }
+                else if matches!(k, ThingKind::RaisedBed | ThingKind::Pot | ThingKind::GardenBed) && has(Defence::FenceMesh) && !knows(Knack::DigUnder) { Err("mesh over the bed".into()) }
+                else if st.food <= 0.0 { Err("already dug over".into()) }
+                else { Ok(()) }
+            }
+            (JobKind::Lift, k) if k.has_lid() => {
+                if !can(crate::species::Ability::OpenLids) && !knows(Knack::LiftLid) { Err("you cannot open lids".into()) }
+                else if k == ThingKind::TrashCan && has(Defence::BinBrick) { Err("a brick holds the lid down".into()) }
+                else if k == ThingKind::TrashCan && has(Defence::BinBungee) && !knows(Knack::UnhookStrap) { Err("a bungee cord holds the lid down".into()) }
+                else if st.open { Err("it is open already".into()) }
+                else { Ok(()) }
+            }
+            (JobKind::Rummage, k) if k.is_rummageable() => {
+                if k.has_lid() && !st.open { Err("the bin is shut: lift the lid or tip it over".into()) }
+                else if st.food <= 0.0 { Err("nothing left in it".into()) }
+                else if k == ThingKind::Dumpster && b.z < base + 0.8 { Err("climb up into the dumpster first".into()) }
+                else { Ok(()) }
+            }
+            (JobKind::Rummage, ThingKind::Bbq) => if st.food <= 0.0 { Err("the grill is clean".into()) } else { Ok(()) },
             _ => Err(format!("you cannot {} the {}", kind.name(), t.kind.name())),
         }
     }
@@ -117,12 +125,12 @@ impl HumansState {
         let species = species_of(shared, animal);
         let ts = &mut self.things[thing as usize];
         ts.knocked = true;
-        if t.kind == ThingKind::TrashCan {
+        if t.kind.is_bin() {
             ts.open = true;
             ts.mess = true;
             ts.mess_by = species.or(ts.mess_by);
         }
-        let r = if t.kind == ThingKind::TrashCan { TIP_NOISE_M } else { KNOCK_NOISE_M };
+        let r = if matches!(t.kind, ThingKind::TrashCan | ThingKind::RecyclingBin) { TIP_NOISE_M } else { KNOCK_NOISE_M };
         self.noises.push(super::super::Noise { pos: t.pos, radius: r, source: super::super::NoiseSource::Other, by: Some(animal) });
         say(self, shared.tick, PeopleEvent::Knocked { animal, thing });
         true
@@ -156,7 +164,7 @@ pub(super) fn step_eating(st: &mut HumansState, shared: &Shared, noises: &mut Ve
                 continue;
             }
         }
-        let bowl = st.plan.things[ti].kind == ThingKind::PetBowl;
+        let bowl = matches!(st.plan.things[ti].kind, ThingKind::PetBowl | ThingKind::ChickenCoop);
         if job.kind != JobKind::Eat || bowl {
             let (secs, radius, every, food) = if bowl { (4.0, 1.5, 1.0, 0.25) } else { job.kind.profile() };
             let quiet = if job.kind == JobKind::Rummage && st.things[ti].open && !st.things[ti].knocked { 0.4 } else { 1.0 };
@@ -262,13 +270,19 @@ pub(super) fn report_mess(st: &mut HumansState, shared: &mut Shared, i: usize, t
     let tick = shared.tick;
     let hh = st.humans[i].household;
     let t = &st.plan.things[ti as usize];
-    let place = if matches!(t.kind, ThingKind::TrashCan | ThingKind::Dumpster) { Place::Bin } else { Place::Garden };
+    let place = if t.kind.is_bin() || matches!(t.kind, ThingKind::Dumpster | ThingKind::StreetBin | ThingKind::GreaseTrap) {
+        Place::Bin
+    } else {
+        Place::Garden
+    };
     let species = st.things[ti as usize].mess_by.unwrap_or(crate::species::Species::Raccoon);
     st.things[ti as usize].found = true;
     tidy_bin(st, ti);
     let who = st.humans[i].id;
     say(st, tick, PeopleEvent::FoundMess { who, thing: ti });
-    let _ = st.report_incident(&mut shared.journal, tick, hh, place, species);
+    if hh < st.households.len() {
+        let _ = st.report_incident(&mut shared.journal, tick, hh, place, species);
+    }
     if set_vigilant {
         let vs = kind_of(st, Who::Person(i)).rx.vigilant_s;
         st.humans[i].life.vigilant_until = tick + secs(vs);
@@ -279,15 +293,15 @@ pub(super) fn report_mess(st: &mut HumansState, shared: &mut Shared, i: usize, t
 pub(super) fn find_mess(st: &mut HumansState, shared: &mut Shared, i: usize) {
     let p = &st.humans[i];
     let hh = p.household;
+    let Some(prop) = st.households.get(hh).map(|h| h.property) else { return };
     let me = pos_of(shared, p.id);
     let eye_z = st.plan.residents[p.resident as usize].height_m * 0.93;
-    let prop = st.households.get(hh).map(|h| h.property);
     let found: Vec<u32> = st
         .plan
         .things
         .iter()
         .enumerate()
-        .filter(|(ti, t)| t.property.map(|x| x as usize) == prop && st.things[*ti].mess && !st.things[*ti].found)
+        .filter(|(ti, t)| t.property.map(|x| x as usize) == Some(prop) && st.things[*ti].mess && !st.things[*ti].found)
         .filter(|(_, t)| dist(t.pos, me) <= 20.0 && st.plan.grid.sight_clear(me, eye_z, t.pos, t.height_m.max(0.3), 0.4))
         .map(|(ti, _)| ti as u32)
         .collect();
@@ -297,7 +311,7 @@ pub(super) fn find_mess(st: &mut HumansState, shared: &mut Shared, i: usize) {
 }
 
 fn tidy_bin(st: &mut HumansState, ti: u32) {
-    if matches!(st.plan.things[ti as usize].kind, ThingKind::TrashCan) {
+    if st.plan.things[ti as usize].kind.is_bin() {
         let t = &mut st.things[ti as usize];
         t.knocked = false;
         t.open = false;

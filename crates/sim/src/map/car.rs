@@ -311,7 +311,7 @@ impl CarForm {
             let mut row = |z0: f32, z1: f32, at: f32, cap: f32| {
                 let Some((lo, top)) = self.span(mid, at) else { return };
                 let end = |s: f32| self.span(s, at).map_or(top, |v| v.1).min(cap);
-                out.push(Block { s: (s0, s1), z: (z0, z1), lo: lo.max(self.floor) - 0.05, top: (end(s0), end(s1)) });
+                out.push(Block { s: (s0, s1), z: (z0, z1), lo: lo.max(self.floor), top: (end(s0), end(s1)) });
             };
             if let Some((_, _, inner)) = self.bed.filter(|b| b.0 < mid && mid < b.1) {
                 let rail = self.wide * 0.5 - inner;
@@ -370,6 +370,11 @@ pub fn car_solids(map: &MapData, owner: Owner, c: Vec2, u: Vec2, (len, wid): (f3
             p.ramp(((x0 + x1) * 0.5 + lean, t - pose.roll * (b.lo + tall) * 0.5), (half, w), b.lo + rise(x0).min(rise(x1)), (b.top.1 + rise(x0), b.top.0 + rise(x1)));
         }
     }
+}
+
+pub fn transit_solids(map: &MapData, owner: Owner, c: Vec2, u: Vec2, (len, wid, height): (f32, f32, f32), out: &mut Vec<Solid>) {
+    let mut p = Parts { owner, c, u, base: map.ground_height(c), out };
+    p.ramp((0.0, 0.0), (len * 0.5, wid * 0.5), 0.25, (height, height));
 }
 
 #[cfg(test)]

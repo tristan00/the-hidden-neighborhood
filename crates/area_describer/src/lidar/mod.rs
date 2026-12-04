@@ -69,8 +69,14 @@ impl Cloud {
             "Welsh_Government_LiDAR" => "Welsh Government LiDAR 2020-23 (Open Government Licence v3)",
             "Saxony_DOM1_DGM1" => "DOM1 and DGM1, Landesamt fuer Geobasisinformation Sachsen (dl-de/by-2-0)",
             "EA_National_LIDAR" => "Environment Agency National LIDAR Programme (Open Government Licence v3; OSGB36/ODN)",
+            "AWS_Terrarium_DEM" => "Mapzen / AWS Terrain Tiles global DEM (public domain / open data)",
+            "Copernicus_GLO30_DEM" => "Copernicus DEM GLO-30 (ESA / Airbus, open licence)",
             _ => ATTRIBUTION,
         }
+    }
+
+    pub fn has_surface(&self) -> bool {
+        self.points.iter().any(|p| p.class != class::GROUND)
     }
 
     pub fn translate(&mut self, d: Vec2) {

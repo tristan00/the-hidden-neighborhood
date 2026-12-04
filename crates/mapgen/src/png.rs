@@ -94,9 +94,7 @@ pub fn render(m: &MapData) -> (usize, usize, Vec<u8>) {
             PropKind::Tree => (18, 3.0),
             PropKind::Streetlamp => (17, 1.5),
             PropKind::Hedge => (18, 1.2),
-            PropKind::Deck => (20, 2.5),
             PropKind::Compost => (21, 1.2),
-            PropKind::Drain => (22, 0.8),
             PropKind::Dumpster => (23, 2.6),
             PropKind::Bench => (24, 1.4),
             _ => (16, 2.0),
@@ -136,12 +134,12 @@ fn plan(m: &MapData) -> Canvas {
         for (p, r) in [(wy.points[0], wy.turn_start_m), (wy.points[wy.points.len() - 1], wy.turn_end_m)] { c.disc(p, r as f64, 4); }
     }
     let yard_colour = |k: YardKind| match k {
-        YardKind::Pool => 26,
+        YardKind::Pool | YardKind::Pond | YardKind::Puddle => 26,
         YardKind::HotTub => 36,
         YardKind::Patio => 27,
         YardKind::Driveway => 28,
-        YardKind::Deck | YardKind::Porch | YardKind::Steps | YardKind::Canopy => 29,
-        YardKind::RaisedBed | YardKind::Shrub => 30,
+        YardKind::Deck | YardKind::Porch | YardKind::Steps | YardKind::Canopy | YardKind::Pergola | YardKind::Balcony | YardKind::FireEscape | YardKind::ExteriorStairs | YardKind::LoadingDock => 29,
+        YardKind::RaisedBed | YardKind::Shrub | YardKind::Bramble | YardKind::Trellis => 30,
         YardKind::Bay => 15,
         YardKind::GardenBed => 31,
         YardKind::Trampoline => 32,

@@ -85,8 +85,25 @@ fn garage_of(map: &MapData, b: u32) -> Option<Garage> {
     let side = o.perp();
     let mid = out.lerp(inn, 0.5);
     let hw = p.half_width_m.max(1.0);
-    let k = mid.dist(centroid(fp)).clamp(2.4, 3.2);
-    Some(Garage { building: b, a: mid + side * hw, b: mid - side * hw, mid, out: o, bay: mid - o * k })
+    let bay = it
+        .rooms
+        .iter()
+        .filter(|r| r.kind == RoomKind::GarageBay)
+        .min_by(|a, b| centroid(&a.outline).dist(mid).total_cmp(&centroid(&b.outline).dist(mid)))
+        .and_then(|r| {
+            let mut depth = 0.0f32;
+            for q in &r.outline {
+                depth = depth.max((*q - mid).dot(-o));
+            }
+            let k = (depth * 0.52).clamp(2.2, (depth - 0.6).max(2.2)).min(3.2);
+            let cand = mid - o * k;
+            point_in_polygon(cand, &r.outline).then_some(cand).or_else(|| Some(centroid(&r.outline)))
+        })
+        .unwrap_or_else(|| {
+            let k = mid.dist(centroid(fp)).clamp(2.4, 3.2);
+            mid - o * k
+        });
+    Some(Garage { building: b, a: mid + side * hw, b: mid - side * hw, mid, out: o, bay })
 }
 
 fn walk_bfs(

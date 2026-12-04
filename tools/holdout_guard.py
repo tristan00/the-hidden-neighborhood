@@ -1,4 +1,7 @@
+import json
 import math
+import os
+import re
 import sys
 from pathlib import Path
 
@@ -7,11 +10,54 @@ if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 from pick_test_places import TEST_PLACES
 
-FORBIDDEN = [(lat, lon, name) for name, _, lat, lon, _ in TEST_PLACES] + [
-    (37.27897, -121.97914, "user_campbell_600"),
-    (37.28706, -121.94488, "user_campbell_200"),
-    (37.67192, -121.75556, "user_livermore_400"),
-]
+
+def _load_presets():
+    p = ROOT / "crates" / "area_describer" / "models" / "presets.json"
+    if not p.exists():
+        return []
+    out = []
+    for item in json.loads(p.read_text(encoding="utf-8")):
+        lat, lon = item.get("lat"), item.get("lon")
+        if lat is not None and lon is not None:
+            out.append((float(lat), float(lon), f"preset_{item.get('name', '')}"))
+    return out
+
+
+def _load_saved_areas():
+    base = Path(os.environ.get("URBAN_LIFE_DATA") or r"D:\urban_life_data") / "areas"
+    if not base.exists():
+        return []
+    pat = re.compile(r"^(-?\d+(?:\.\d+)?)_(-?\d+(?:\.\d+)?)_\d+\.json$")
+    out = []
+    seen = set()
+    for p in sorted(base.glob("*.json")):
+        m = pat.match(p.name)
+        lat = lon = None
+        if m:
+            lat, lon = float(m.group(1)), float(m.group(2))
+        else:
+            try:
+                pl = json.loads(p.read_text(encoding="utf-8")).get("place") or {}
+                lat, lon = float(pl["lat"]), float(pl["lon"])
+            except Exception:
+                continue
+        key = (round(lat, 5), round(lon, 5))
+        if key not in seen:
+            seen.add(key)
+            out.append((lat, lon, f"area_{p.stem}"))
+    return out
+
+
+FORBIDDEN = (
+    [(lat, lon, name) for name, _, lat, lon, _ in TEST_PLACES]
+    + [
+        (37.27897, -121.97914, "user_campbell_600"),
+        (37.28706, -121.94488, "user_campbell_200"),
+        (37.67192, -121.75556, "user_livermore_400"),
+    ]
+    + _load_presets()
+    + _load_saved_areas()
+)
 
 EVAL_SITES = [
     (42.4440, -71.2280, "lexington_us"),

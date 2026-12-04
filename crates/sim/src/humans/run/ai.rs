@@ -53,7 +53,7 @@ pub(super) fn animals(st: &HumansState, shared: &Shared) -> Vec<Animal> {
             if *id == shared.player && st.knows(*id, Knack::FreezeStill) && motion == Motion::Still {
                 motion = Motion::Frozen;
             }
-            Animal { id: *id, pos: b.pos, z: (b.z - st.plan.grid.height_at(b.pos)).max(0.0), length_m, height_m: length_m * 0.6, motion, player: *id == shared.player }
+            Animal { id: *id, pos: b.pos, z: b.z - st.plan.grid.height_at(b.pos), length_m, height_m: length_m * 0.6, motion, player: *id == shared.player }
         })
         .collect()
 }
@@ -461,8 +461,9 @@ pub(super) fn perceive(st: &mut HumansState, shared: &mut Shared, map: &MapData,
     let gain = vig * k.rx.alert_gain * (1.0 + st.vigilance);
     let mut strongest: Option<(f32, EntityId, Vec2)> = None;
     for a in animals {
-        let seen = Seen { pos: a.pos, mid_z: a.z + a.height_m * 0.5, top_z: a.z + a.height_m, length_m: a.length_m, motion: a.motion };
-        let s = if asleep {
+        let underground = a.z < -0.15;
+        let seen = Seen { pos: a.pos, mid_z: a.z.max(0.0) + a.height_m * 0.5, top_z: a.z.max(0.0) + a.height_m, length_m: a.length_m, motion: a.motion };
+        let mut s = if asleep || underground {
             0.0
         } else if let Some(bi) = inside {
             if in_same_building(map, Some(bi), a.pos) {
@@ -473,7 +474,15 @@ pub(super) fn perceive(st: &mut HumansState, shared: &mut Shared, map: &MapData,
         } else {
             sighting(&st.plan.grid, &k.senses, me, eye_z, look, &seen, st.light(map, clock_s, a.pos)).strength
         };
-        let smell = if k.smell_m > 0.0 && !asleep { smelling(k.smell_m, indoors, me, a.pos) } else { 0.0 };
+        if s > 0.0 {
+            let az = body_z(shared, a.id);
+            let conceal = st.concealment_at(map, a.pos, az);
+            s *= 1.0 - conceal;
+            if conceal >= 0.85 && matches!(a.motion, Motion::Still | Motion::Frozen | Motion::Sneak) && dist(me, a.pos) > 2.5 {
+                s = 0.0;
+            }
+        }
+        let smell = if k.smell_m > 0.0 && !asleep { smelling(k.smell_m, indoors || underground, me, a.pos) } else { 0.0 };
         let m = mind_mut(st, w);
         let aw = m.awareness.entry(a.id).or_insert(0.0);
         if s > 0.0 || smell > 0.0 {
@@ -632,7 +641,7 @@ pub(super) fn perceive(st: &mut HumansState, shared: &mut Shared, map: &MapData,
                 Who::Person(i) => {
                     let hh = st.humans[i].household;
                     let in_lot = st.households.get(hh).map(|h| h.property).and_then(|pi| st.plan.properties.get(pi)).is_some_and(|pr| crate::map::point_in_polygon(a.pos, &pr.outline));
-                    if in_lot {
+                    if in_lot && hh < st.households.len() {
                         let species = species_of(shared, a.id).unwrap_or(Species::Raccoon);
                         let _ = st.report_incident(&mut shared.journal, tick, hh, Place::Garden, species);
                     }
@@ -660,6 +669,89 @@ pub(super) fn perceive(st: &mut HumansState, shared: &mut Shared, map: &MapData,
     if let Some((_, _, at)) = strongest {
         if let Reaction::Look { at: ref mut a, .. } = life_mut(st, w).reaction {
             *a = at;
+        }
+    }
+}
+
+fn camera_facing(map: &MapData, prop_idx: usize, pos: Vec2) -> Vec2 {
+    if let Some(f) = map.detail_of(prop_idx).and_then(|d| d.facing).or_else(|| map.facing_of(pos)).filter(|f| f.len() > 1e-4) {
+        return norm(f);
+    }
+    if let Some((q, _)) = map
+        .buildings
+        .iter()
+        .map(|b| crate::map::nearest_on_boundary(&b.footprint, pos))
+        .filter(|(_, d)| *d <= 4.0)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+    {
+        return norm(pos - q);
+    }
+    if let Some((_, _, q, _)) = map.nearest_road_segment(pos) {
+        return norm(q - pos);
+    }
+    Vec2::new(1.0, 0.0)
+}
+
+pub(super) fn step_cameras(st: &mut HumansState, shared: &mut Shared, map: &MapData, animals: &[Animal], clock_s: u32) {
+    let tick = shared.tick;
+    let cooldown = secs(3.0);
+    for (ci, prop) in map.props.iter().enumerate() {
+        if prop.kind != crate::map::PropKind::Fixture(area::FixtureKind::Camera) {
+            continue;
+        }
+        let cam_pos = prop.pos;
+        let facing = camera_facing(map, ci, cam_pos);
+        for a in animals {
+            if a.z < -0.15 {
+                continue;
+            }
+            let d = dist(cam_pos, a.pos);
+            if d > 18.0 {
+                continue;
+            }
+            let dir = norm(a.pos - cam_pos);
+            if d > 2.5 && facing.dot(dir) < 0.74 {
+                continue;
+            }
+            if !st.plan.grid.sight_clear(cam_pos, 3.4, a.pos, a.z.max(0.0) + a.height_m * 0.6, 0.3) {
+                continue;
+            }
+            let az = body_z(shared, a.id);
+            let conceal = st.concealment_at(map, a.pos, az);
+            if conceal >= 0.85 && matches!(a.motion, Motion::Still | Motion::Frozen | Motion::Sneak) {
+                continue;
+            }
+            let vis = (1.0 - d / 20.0).max(0.15) * st.light(map, clock_s, a.pos).max(0.55) * (1.0 - conceal);
+            if vis < 0.25 {
+                continue;
+            }
+            let recent = st.events.iter().rev().take_while(|(t, _)| tick.saturating_sub(*t) < cooldown).any(|(_, e)| {
+                matches!(e, PeopleEvent::CameraSpotted { camera, animal } if *camera == ci as u32 && *animal == a.id)
+            });
+            if recent {
+                continue;
+            }
+            say(st, tick, PeopleEvent::CameraSpotted { camera: ci as u32, animal: a.id });
+            st.vigilance = (st.vigilance + 0.03).min(1.0);
+            for hi in 0..st.humans.len() {
+                if st.humans[hi].presence == Presence::Away {
+                    continue;
+                }
+                let asleep = plan_acts(st, Who::Person(hi)).get(st.humans[hi].life.act).is_some_and(|act| act.asleep);
+                if asleep {
+                    continue;
+                }
+                let hp = pos_of(shared, st.humans[hi].id);
+                if dist(hp, cam_pos) > 35.0 {
+                    continue;
+                }
+                let aw = st.humans[hi].mind.awareness.entry(a.id).or_insert(0.0);
+                *aw = (*aw + 0.55).min(1.2);
+                st.humans[hi].mind.unseen_s.insert(a.id, 0.0);
+                if st.humans[hi].presence == Presence::Outside && dist(hp, a.pos) <= 25.0 && matches!(st.humans[hi].life.reaction, Reaction::Routine) {
+                    begin_reaction(st, shared, Who::Person(hi), Reaction::Look { at: a.pos, until: tick + secs(4.0) });
+                }
+            }
         }
     }
 }
@@ -1200,14 +1292,17 @@ pub(super) fn react(st: &mut HumansState, shared: &mut Shared, map: &MapData, w:
             let inside_b = life(st, w).inside;
             if let Some(a) = tgt {
                 let dir = norm(a.pos - me);
-                let seen = Seen { pos: a.pos, mid_z: a.z + a.height_m * 0.5, top_z: a.z + a.height_m, length_m: a.length_m, motion: a.motion };
+                let underground = a.z < -0.15;
+                let seen = Seen { pos: a.pos, mid_z: a.z.max(0.0) + a.height_m * 0.5, top_z: a.z.max(0.0) + a.height_m, length_m: a.length_m, motion: a.motion };
                 let light = st.light(map, shared.clock.seconds_of_day(), a.pos);
-                let sees = if let Some(bi) = inside_b {
+                let sees = if underground {
+                    false
+                } else if let Some(bi) = inside_b {
                     in_same_building(map, Some(bi), a.pos) && indoor_sight(map, bi, me, dir, a.pos, a.motion) > 0.0
                 } else {
                     sighting(&st.plan.grid, &k.senses, me, k.height_m * 0.9, dir, &seen, light).strength > 0.0
                 };
-                let smells = k.smell_m > 0.0 && dist(me, a.pos) <= k.smell_m * 0.6;
+                let smells = !underground && k.smell_m > 0.0 && dist(me, a.pos) <= k.smell_m * 0.6;
                 if sees || smells {
                     last_seen = tick;
                     last_pos = a.pos;

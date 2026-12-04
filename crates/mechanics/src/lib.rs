@@ -297,6 +297,16 @@ impl Play {
                         return bad("nothing to eat");
                     }
                 }
+                Command::Drink => {
+                    let (world, _) = self.sim.parts();
+                    let mut sh = Shared { sim: &mut world.shared, journal: &mut self.journal };
+                    let pos = sh.bodies[&sh.player].pos;
+                    if let Some(wi) = self.modules.survival.nearest_water(pos, tuning::REACH_M) {
+                        self.modules.survival.drink_at(&mut sh, &mut world.modules.humans, wi)?;
+                    } else {
+                        return bad("no water nearby");
+                    }
+                }
                 Command::Grab => {
                     let (world, map) = self.sim.parts();
                     let mut sh = Shared { sim: &mut world.shared, journal: &mut self.journal };

@@ -8,45 +8,25 @@ from pathlib import Path
 import numpy as np
 import pyarrow.parquet as pq
 from shapely import wkt
-from shapely.geometry import Polygon
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+from env_cache import CLIMATE_FEATS, ClimateStore
+from holdout_guard import is_train_clean
+from ml_common import export_gbdt
+
 DATA_IN = Path(r"D:\urban_life_data\interiors")
 EXP_DIR = Path(r"D:\urban_life_data\expanded")
 OUT_DIR = ROOT / "crates" / "mapgen" / "models"
+METRICS_OUT = ROOT / "tmp" / "metrics_interior.json"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 PRIORS_FEATS = [
     "floor_m2", "footprint_m2", "storeys", "lot_m2", "lot_cover",
     "year_built", "lat", "lon", "abs_lat", "is_us",
     "is_detached", "is_terrace", "is_apartment",
-]
-
-
-def export_gbdt(m, feats, classes=None):
-    trees = []
-    for it in m._predictors:
-        per = []
-        for pr in it:
-            n = pr.nodes
-            leaf = n["is_leaf"].astype(bool)
-            per.append({
-                "f": np.where(leaf, -1, n["feature_idx"]).astype(int).tolist(),
-                "t": [float(np.clip(v, -1e30, 1e30)) if not np.isnan(v) else 0.0 for v in n["num_threshold"]],
-                "m": n["missing_go_to_left"].astype(int).tolist(),
-                "l": n["left"].astype(int).tolist(),
-                "r": n["right"].astype(int).tolist(),
-                "v": [float(v) for v in n["value"]],
-            })
-        trees.append(per)
-    base = np.asarray(m._baseline_prediction, float).ravel().tolist()
-    return {
-        "features": feats,
-        "classes": [str(c) for c in classes] if classes is not None else [],
-        "baseline": base,
-        "trees": trees,
-    }
+] + CLIMATE_FEATS
 
 
 def load_us_real_estate():
@@ -76,12 +56,25 @@ def load_us_real_estate():
     est_storeys = np.where(is_ter > 0.5, 2.0, np.where(floor_m2 > 185.0, 2.0, 1.0))
     fp_m2 = floor_m2 / est_storeys
     lot_cov = np.where(np.isfinite(lot_m2), fp_m2 / np.maximum(lot_m2, 1.0), np.nan)
+    clim = ClimateStore()
+    cmat = np.array([clim.vec(la, lo) for la, lo in zip(lats, lons)], float)
+    keep = np.array([
+        (sp != "train") or is_train_clean(float(la), float(lo))
+        for sp, la, lo in zip(splits, lats, lons)
+    ], bool)
     X = np.column_stack([
         floor_m2, fp_m2, est_storeys, lot_m2, lot_cov,
         yrs, lats, lons, np.abs(lats), np.ones(n, float),
         is_det, is_ter, is_apt,
+        cmat,
     ])
-    return X, states, splits, beds, baths, gars, bsms
+    return (
+        X[keep],
+        [s for s, k in zip(states, keep) if k],
+        [s for s, k in zip(splits, keep) if k],
+        beds[keep], baths[keep], gars[keep], bsms[keep],
+        int((~keep).sum()),
+    )
 
 
 def parse_resplan_templates(limit=4000):
@@ -429,33 +422,71 @@ def select_prototypes(templates):
 
 
 def main():
-    X, states, splits, beds, baths, gars, bsms = load_us_real_estate()
+    X, states, splits, beds, baths, gars, bsms, dropped = load_us_real_estate()
     tr_mask = np.array([s == "train" for s in splits])
     te_mask = np.array([s == "test" for s in splits])
-    print(f"US real estate loaded: total={len(X)} train={tr_mask.sum()} (15 states) test={te_mask.sum()} (5 unseen states)", flush=True)
+    clim_nan = float(np.isnan(X[:, -len(CLIMATE_FEATS):]).mean())
+    print(f"US real estate loaded: total={len(X)} (dropped_holdout={dropped}) train={tr_mask.sum()} (15 states) test={te_mask.sum()} (5 unseen states) clim_nan={clim_nan:.4%}", flush=True)
     models = {}
+    metrics = {
+        "source": "US Real Estate 20 states + NASA POWER Climatology",
+        "dropped_holdout_rows": dropped,
+        "train_n": int(tr_mask.sum()),
+        "test_n": int(te_mask.sum()),
+        "climate_nan_rate": clim_nan,
+        "targets": {},
+    }
 
-    for name, y, kind in [
-        ("bedrooms", beds, "reg"),
-        ("bathrooms", baths, "reg"),
-        ("has_basement", bsms, "clf"),
-        ("has_garage", gars, "clf"),
+    for name, y, kind, use_clim in [
+        ("bedrooms", beds, "reg", False),
+        ("bathrooms", baths, "reg", True),
+        ("has_basement", bsms, "clf", True),
+        ("has_garage", gars, "clf", True),
     ]:
         ok = np.isfinite(y)
         tr = tr_mask & ok
         te = te_mask & ok
-        if kind == "reg":
-            m = HistGradientBoostingRegressor(max_iter=180, learning_rate=0.05, max_leaf_nodes=31, l2_regularization=2.0, random_state=0).fit(X[tr], y[tr])
-            p = m.predict(X[te])
-            med = float(np.median(y[tr]))
-            print(f"  {name:14s} (unseen 5-state test n={te.sum()}): MAE={np.mean(np.abs(p - y[te])):.3f} vs median={np.mean(np.abs(med - y[te])):.3f}", flush=True)
-            models[name] = export_gbdt(m, PRIORS_FEATS)
+        fcols = list(range(len(PRIORS_FEATS))) if use_clim else list(range(13))
+        fnames = [PRIORS_FEATS[i] for i in fcols]
+        Xtr0 = X[tr][:, fcols]
+        ytr0 = y[tr]
+        if use_clim:
+            Xd = Xtr0.copy()
+            Xd[:, -len(CLIMATE_FEATS):] = np.nan
+            Xtr = np.vstack([Xtr0, Xd])
+            ytr = np.concatenate([ytr0, ytr0])
+            sw = np.concatenate([np.ones(len(Xtr0), float), np.full(len(Xd), 0.25, float)])
         else:
-            m = HistGradientBoostingClassifier(max_iter=180, learning_rate=0.05, max_leaf_nodes=31, l2_regularization=2.0, random_state=0).fit(X[tr], y[tr].astype(int))
-            p = m.predict(X[te])
-            maj = Counter(y[tr].astype(int)).most_common(1)[0][0]
-            print(f"  {name:14s} (unseen 5-state test n={te.sum()}): acc={np.mean(p == y[te]):.1%} vs maj-{maj}={np.mean(y[te] == maj):.1%}", flush=True)
-            models[name] = export_gbdt(m, PRIORS_FEATS, m.classes_)
+            Xtr, ytr, sw = Xtr0, ytr0, None
+        Xte = X[te][:, fcols]
+        Xte_no_c = Xte.copy()
+        if use_clim:
+            Xte_no_c[:, -len(CLIMATE_FEATS):] = np.nan
+        if kind == "reg":
+            m = HistGradientBoostingRegressor(max_iter=200, learning_rate=0.05, max_leaf_nodes=31, l2_regularization=2.5, random_state=0).fit(Xtr, ytr, sample_weight=sw)
+            p = m.predict(Xte)
+            p0 = m.predict(Xte_no_c)
+            med = float(np.median(ytr0))
+            mae = float(np.mean(np.abs(p - y[te])))
+            mae0 = float(np.mean(np.abs(p0 - y[te])))
+            bmae = float(np.mean(np.abs(med - y[te])))
+            print(f"  {name:14s} (unseen 5-state test n={te.sum()}): MAE={mae:.4f} (no_clim={mae0:.4f}) vs median={bmae:.4f}", flush=True)
+            metrics["targets"][name] = {"test_n": int(te.sum()), "mae": round(mae, 4), "mae_no_climate": round(mae0, 4), "baseline_mae": round(bmae, 4)}
+            models[name] = export_gbdt(m, fnames)
+        else:
+            m = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.05, max_leaf_nodes=31, l2_regularization=2.5, random_state=0).fit(Xtr, ytr.astype(int), sample_weight=sw)
+            p = m.predict(Xte)
+            p0 = m.predict(Xte_no_c)
+            maj = Counter(ytr0.astype(int)).most_common(1)[0][0]
+            acc = float(np.mean(p == y[te]))
+            acc0 = float(np.mean(p0 == y[te]))
+            bacc = float(np.mean(y[te] == maj))
+            print(f"  {name:14s} (unseen 5-state test n={te.sum()}): acc={acc:.2%} (no_clim={acc0:.2%}) vs maj-{maj}={bacc:.2%}", flush=True)
+            metrics["targets"][name] = {"test_n": int(te.sum()), "acc": round(acc, 4), "acc_no_climate": round(acc0, 4), "baseline_acc": round(bacc, 4)}
+            models[name] = export_gbdt(m, fnames, m.classes_)
+
+    METRICS_OUT.parent.mkdir(parents=True, exist_ok=True)
+    METRICS_OUT.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
 
     rp_t, _ = parse_resplan_templates(limit=6000)
     msd_t = parse_msd_templates(limit=6000)

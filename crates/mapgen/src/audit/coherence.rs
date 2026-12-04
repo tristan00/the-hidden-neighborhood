@@ -29,6 +29,8 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
             return;
         }
     };
+    let valid = mm.validate();
+    check(out, "gamified map validates", valid.as_ref().err().map_or_else(|| "ok".into(), |e| format!("{e:?}")), valid.is_ok(), true);
     let p: &TownPlan = &g.plan;
     check(out, "phase 2 plans the town", format!("{} households, {} people, {} pets, {} cars, {} things in {:.1} s", p.households.len(), p.residents.len(), p.pets.len(), p.cars.len(), p.things.len(), t.elapsed().as_secs_f32()), true, true);
     let m = &mm;
@@ -95,9 +97,10 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
         with == homes_all.len(),
         true,
     );
-    let c = census::at(a.place.lat, a.place.lon);
+    let c = census::from_demographics(a.place.lat, a.place.lon, a.demographics.as_ref());
     let n_hh = p.households.len().max(1) as f32;
-    let mean = p.residents.len() as f32 / n_hh;
+    let hh_people: usize = p.households.iter().map(|h| h.residents.len()).sum();
+    let mean = hh_people as f32 / n_hh;
     let mut sizes = [0usize; 5];
     let (mut kids, mut olds) = (0usize, 0usize);
     for h in &p.households {
@@ -181,6 +184,14 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
         "cars parked off a driveway, garage, paving or street",
         format!("{} of {} (garage {}, driveway {}, street {})", parked_off, p.cars.len(), kinds[0], kinds[1], kinds[2]),
         parked_off == 0,
+        true,
+    );
+    let garaged_cars = p.cars.iter().filter(|c| p.properties.get(c.property as usize).is_some_and(|pr| pr.garage.is_some())).count();
+    check(
+        out,
+        "cars at homes with a garage parked in a garage",
+        format!("{} of {garaged_cars} (total garages {})", kinds[0], p.garage_doors.len()),
+        garaged_cars == 0 || kinds[0] > 0,
         true,
     );
     let far = p.cars.iter().filter(|c| p.properties.get(c.property as usize).is_none_or(|pr| pr.front_door.dist(c.parking.pos()) > 30.0)).count();
@@ -283,7 +294,7 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
     let full_gaps = m.openings.iter().filter(|o| o.kind == OpeningKind::Gap && o.s1 - o.s0 >= 0.5 && m.fences[o.fence as usize].material != sim::map::FenceMaterial::Hedge).count();
     let gates = m.openings.iter().filter(|o| o.kind != OpeningKind::Gap && o.kind != OpeningKind::Hole).count();
     check(out, "fence stubs (under 1.5 m, a free end) / missing panels (Gap, not hedge) / gates", format!("{frags} of {} / {full_gaps} / {gates}", m.fences.len()), full_gaps == 0, true);
-    let dense_or_survey = a.known.elevation.is_some();
+    let dense_or_survey = a.known.cloud_elevation();
     let drives: Vec<(&Vec<Vec2>, Vec2)> = m.yard_objects.iter().filter(|y| y.kind == YardKind::Driveway).map(|y| (&y.outline, longest_edge_dir(&y.outline))).collect();
     let sites = crate::plots::sites(m);
     let (mut fenced_lots, mut gappy) = (0usize, 0usize);
@@ -292,7 +303,10 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
         if !lot.residential { continue; }
         let has_house = m.buildings.iter().any(|b| matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) && point_in_polygon(homes::centroid(&b.footprint), &lot.outline));
         if !has_house { continue; }
-        let sides = a.properties.get(li).map(|pp| &pp.lot.sides);
+        let lc = homes::centroid(&lot.outline);
+        let sides = a.properties.iter().find(|pp| pp.lot.boundary == lot.outline)
+            .or_else(|| a.properties.iter().find(|pp| !pp.lot.boundary.is_empty() && point_in_polygon(lc, &pp.lot.boundary)))
+            .map(|pp| &pp.lot.sides);
         let o = &lot.outline;
         let mut marks: Vec<u8> = Vec::new();
         let mut at: Vec<Vec2> = Vec::new();
@@ -322,7 +336,7 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
                 let crossing_drive = drives.iter().any(|(d, ax)| (point_in_polygon(q, d) || sim::map::dist_to_boundary(d, q) < 0.3) && dir.dot(*ax).abs() < 0.8);
                 let water = m.areas.iter().any(|w| w.kind == AreaKind::Water && point_in_polygon(q, &w.polygon));
                 let on_side = |s: &area::Side| s.line.windows(2).any(|w| dist_seg(q, w[0], w[1]) < 0.3);
-                let measured_open = sides.is_some_and(|ss| ss.iter().any(|s| on_side(s) && ((dense_or_survey && s.barrier.is_none()) || s.canopy.is_some_and(|c| c > 0.65))));
+                let measured_open = sides.is_some_and(|ss| ss.iter().any(|s| on_side(s) && dense_or_survey && s.barrier.is_none()));
                 let at_edge = q.x < 0.5 || q.y < 0.5 || q.x > m.width - 0.5 || q.y > m.height - 0.5;
                 let ahead = sites.iter().any(|s| s.lot == li && s.frame.uv(q).1 > s.back);
                 marks.push(if at_edge || ahead || by_road || by_wall || crossing_drive || water || measured_open { b'X' } else { b'O' });
@@ -429,7 +443,7 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
             .filter(|y| !matches!(y.kind, YardKind::Driveway | YardKind::Car | YardKind::Porch | YardKind::Shrub | YardKind::Bay) && behind(homes::centroid(&y.outline)))
             .count();
         n += m.buildings.iter().filter(|b| b.kind == BuildingKind::Shed && behind(homes::centroid(&b.footprint))).count();
-        n += m.props.iter().filter(|q| matches!(q.kind, PropKind::Compost | PropKind::Deck | PropKind::Bench) && behind(q.pos)).count();
+        n += m.props.iter().filter(|q| matches!(q.kind, PropKind::Compost | PropKind::Bench) && behind(q.pos)).count();
         n += p
             .things
             .iter()

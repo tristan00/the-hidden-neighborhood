@@ -77,9 +77,9 @@ Each step works on what the previous ones left. Fence cuts come before openings,
 | 4 | Who encloses what: garden and front boundaries, gates, railway fences; doubled lines dropped; forecourts, shop and works yards, allotments, parking aisles | `enclosure.rs`, `boundaries.rs`, `grounds.rs` |
 | 5 | The fill: yards and their contents, outbuildings, bins, trees, ponds | `fill.rs` |
 | 6 | Passages through sealed blocks; the regional look of every barrier | `passages.rs`, `priors.rs` |
-| 7 | Dumpsters, openings, garden entrances, drainpipes, trees, palms, bays, planting | `stores.rs`, `features.rs`, `lots.rs`, `bays.rs`, `planting.rs` |
-| 8 | Crossings, street furniture, mapped signage, recorded fixtures, play and sport equipment, inlets and manholes, parked cars | `fixtures.rs`, `street_furniture.rs`, `signage.rs`, `parks.rs`, `drainage.rs`, `parking.rs` |
-| 9 | Interiors; terrain at 1 m, graded under streets (`sim::map::terrain`); every plot graded and terraced; steps; a way out of every front door; spare gates taken out; trees rooted; objects settled; `validate` | `interior.rs`, `grading.rs`, `steps.rs`, `access.rs`, `boundaries.rs`, `placing.rs`, `lib.rs` |
+| 7 | Dumpsters & back-of-house store clutter, roof completion, openings, garden entrances, drainpipes, trees, palms, bays, verticality (balconies, fire escapes, exterior stairs, trellises, pergolas), planting | `stores.rs`, `roof_completion.rs`, `features.rs`, `lots.rs`, `bays.rs`, `verticality.rs`, `planting.rs` |
+| 8 | Street furniture, benches, crossings, mapped signage, recorded fixtures, parks/play/sport equipment, pools, parked cars, fixture details | `street_furniture.rs`, `stores.rs`, `fixtures.rs`, `parks.rs`, `grounds.rs`, `parking.rs` |
+| 9 | Ground clearing; terrain at 1 m graded under streets (`sim::map::terrain`); plot grading & retaining walls; 3D storm-drain networks & underpasses; steps; entrances, fence cuts & ways out; spare gates & stubs pruned; trees rooted; objects settled; overhead & service-drop wires; unified garages & interiors; doorless garages; `validate` | `grounds.rs`, `grading.rs`, `drainage.rs`, `steps.rs`, `features.rs`, `fill.rs`, `access.rs`, `boundaries.rs`, `placing.rs`, `fixtures.rs`, `interior.rs`, `lots.rs`, `lib.rs` |
 
 ### Streets, plots, paving and enclosure
 
@@ -109,6 +109,15 @@ Each step works on what the previous ones left. Fence cuts come before openings,
   neighbours: low hedge or fence, a gate to the lane, beds. Parking aisles get bays. A recorded tree in a
   carriageway, walk or car park stands in a kerbed `Pit`; a tree known by its crown alone moves to soft ground under
   that crown.
+- **3D storm drains & underpasses** (`drainage.rs`): runs after terrain grading so every invert, pipe grade and
+  headwall respects final ground elevations. Builds navigable curb inlets, grate inlets, underground junction chambers,
+  laterals, trunks, culvert portals and outfalls (`MapData::drain_nodes`, `drain_pipes`), plus pedestrian/road
+  underpasses (`MapData::underpasses`). Inlet spacing honours observed `known.fixtures` first, then the US-scoped
+  `Area.drainage.drain_spacing_m` modelled prior (`drainage_fallback.json`), else the regional default.
+- **Verticality & back-of-house** (`verticality.rs`, `stores.rs`, `fixtures.rs`): adds climbable balconies, fire
+  escapes, exterior stairs, trellises and pergolas clear of doors, shopfronts and walkways; adds back-of-house store
+  grease traps, crates and bins; synthesizes overhead utility wires and building service drops (`Wire::service_drop`)
+  that squirrels and climbers can traverse from utility poles to roofs.
 - **Railways**: fenced both sides (1.8 m chain-link) at the top of the cutting; nobody's way out crosses one.
 - **Ways out** (`access.rs`): every home's door is routed to public ground through its own plot (a neighbour's only as a
   last resort, which makes a shared passage). Gates are cut where the route meets a fence, small made objects are
@@ -282,10 +291,14 @@ be gone, so the search for the shortest cut routes round it, through sheds, gara
   nothing is mapped they stay. Points more than 3 m off every public road are left out.
 - Where `known.fixtures` lists street lights or hydrants, the city's records replace the generated ones.
 
-## Interiors (`interior.rs`)
+## Interiors (`interior.rs`, `interior/`, `interior_model.rs`)
 
-Every building gets a `sim::map::Interior` from its footprint, storeys, kind, region and year, in its own frame (along
-the front wall, inward from it). Interiors only add `MapData::interiors`.
+Every building gets a `sim::map::Interior` from its footprint, storeys, kind, region, year and climate-conditioned
+`models/interior_priors.json` (bedrooms, bathrooms, basement and attached-garage priors trained with NASA POWER
+climate features and holdout isolation), in its own frame (along the front wall, inward from it). Attached garages are
+planned directly inside the house envelope (`interior/layout.rs`, `interior/buildings.rs`, `interior/envelope.rs`),
+aligned to the driveway side so the garage bay, interior door, exterior garage door and driveway form one coherent
+unit. Interiors only add `MapData::interiors`.
 
 - **Levels:** `Basement`, `Crawlspace`, `Storey` (2.5 m clear, squeezed to fit under the eave, 2.1 m at least;
   3.6 m for shops and schools), `Attic` (a pitched roof with 0.9 m of room). Foundations by region: eastern North
@@ -469,6 +482,15 @@ the front wall, inward from it). Interiors only add `MapData::interiors`.
 - **Grids** (`grids.rs`, 0.5 m cells): walk (walls, water, beds, pools, and every solid of `MapData::solids()` from
   0.3 m over the floor to head height within a body's 0.2 m; front porches are walked over) and cover height (wide
   solids and closed fences; not chain link or railings).
+- **Living streets & civic schedules** (`gamify.rs`, `gamify/census.rs`, `gamify/week.rs`):
+  - **Demographics & waste day**: Phase 2 reads observed or modelled `Area.demographics` when present before falling
+    back to `assets/data/households.ron`, and uses `Area.civic.waste_day` (DC/Seattle/NYC) when available before its
+    deterministic weekday fallback.
+  - **Pedestrians, staff & shoppers**: populates sidewalks and commercial fronts with `Role::Pedestrian` walkers,
+    `Role::Staff` working store shifts, and `Role::Shopper` visits timed to business hours.
+  - **Passing traffic & transit** (`TownPlan::traffic`): generates continuous passing `Car`, `DeliveryVan`, `Bus` and
+    `Tram` flows scaled by `Street.aadt` (observed or modelled) and `Area.transit` GTFS lines & headways, seeded
+    mid-route on settle so streets are alive immediately at any hour.
 - **Stage:** `Life`, or `GardenSit` (the gardener is in the chair at the start, whatever the routine; the report
   notes winter or darkness; it fails when no home has room for the chair).
 
@@ -479,16 +501,17 @@ the front wall, inward from it). Interiors only add `MapData::interiors`.
 | `lib.rs`, `main.rs` | `gamify_area` stage order, `test_map`, `surveyed_lots`, `open_ground_spawn`; the CLI |
 | `import.rs`, `priors.rs` | Area to MapData's real parts, `Evidence`, crowns; regional habits for unknown values |
 | `fill.rs` | Yards, lot fences, outbuildings, bins, street and park props; region flags; fence cuts |
+| `drainage.rs` | Watercourses, 3D storm-drain nodes/pipes (inlets, junctions, culverts, outfalls), underpasses |
 | `grading.rs`, `grounds.rs`, `boundaries.rs` | Plot grading and retaining walls; forecourts, paved yards, allotments, bays, pools; railway fences, doubled fences, spare gates |
 | `lots.rs` | Alley aprons, street drives, front boundaries and gates, palms |
 | `passages.rs` | Ground patches; archways and footbridges into sealed blocks and houses |
-| `features.rs` | Gates, holes, small gaps, hedgehog highways, entrances, drainpipes, tree records, roof links |
-| `porches.rs`, `bays.rs`, `planting.rs` | Porches, bay windows, foundation planting |
-| `parking.rs`, `street_furniture.rs`, `signage.rs`, `stores.rs` | Parked cars; street furniture; mapped stop and give-way signs, signals and crossings; dumpsters and store hours |
-| `interior.rs` | Every building's levels, rooms, walls, furniture, stashes, windows and passages |
-| `png.rs` | Top-down preview and PNG encoder |
-| `audit.rs`, `audit/coherence.rs` | `mapgen audit`: the map against its promises; the neighbourhood's coherence |
-| `gamify.rs` | Phase 2: households in every home, things, cars and their places, people and pets, the `TownPlan` |
+| `features.rs`, `verticality.rs` | Gates, holes, small gaps, hedgehog highways, entrances, drainpipes, tree records, roof links; balconies, fire escapes, exterior stairs, trellises, pergolas |
+| `porches.rs`, `bays.rs`, `planting.rs`, `roof_completion.rs` | Porches, bay windows, foundation planting, roof completion |
+| `parking.rs`, `street_furniture.rs`, `signage.rs`, `stores.rs` | Parked cars; street furniture; mapped stop and give-way signs, signals and crossings; dumpsters, back-of-house clutter and store hours |
+| `interior.rs`, `interior/`, `interior_model.rs` | Climate-conditioned interior priors; unified garages, levels, rooms, walls, furniture, stashes, windows and passages |
+| `png.rs`, `floorplan.rs` | Top-down preview and labelled north-up floorplan PNG encoder |
+| `audit.rs`, `audit/` | `mapgen audit`: ground, objects, interiors and neighbourhood coherence checks |
+| `gamify.rs` | Phase 2: households in every home, things, cars, passing traffic/transit, pedestrians/staff/shoppers, `TownPlan` |
 | `gamify/homes.rs`, `roads.rs`, `drivable.rs` | Homes as scored properties, their doors and kerbs; road and alley graph, drive routes, lanes, sidewalk walks; where a car may drive |
-| `gamify/census.rs`, `people.rs`, `reflexes.rs` | The census table (`assets/data/households.ron`); households, ages, roles, tendencies, reflexes, defence ladders, pets, cars |
+| `gamify/census.rs`, `people.rs`, `reflexes.rs` | Census demographics (`Area.demographics` + `assets/data/households.ron`); households, ages, roles, tendencies, reflexes, defence ladders, pets, cars |
 | `gamify/week.rs`, `sun.rs`, `grids.rs` | Each role's week and each pet's; calendar and daylight; walk and cover grids |

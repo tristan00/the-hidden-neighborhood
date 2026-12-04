@@ -4,7 +4,7 @@ use sim::map::{MapData, Vec2};
 use sim::species::Species;
 use sim::{Gait, DT};
 
-use crate::features::{initial_food, is_open_bin, FoodKind};
+use crate::features::{initial_food, initial_water, is_open_bin, FoodKind, WaterKind};
 use crate::tuning::*;
 use crate::{bad, emit, hash_fields, EventKind, Shared, SimError};
 
@@ -12,6 +12,13 @@ use crate::{bad, emit, hash_fields, EventKind, Shared, SimError};
 pub enum Cargo {
     Food,
     Bedding,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WaterSource {
+    pub kind: WaterKind,
+    pub pos: Vec2,
+    pub radius: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,6 +43,7 @@ pub struct SurvivalState {
     pub health: f32,
     pub stamina: f32,
     pub hunger: f32,
+    pub thirst: f32,
     pub swipe_cd: f32,
     pub vocal_cd: f32,
     pub spray_cd: f32,
@@ -44,6 +52,7 @@ pub struct SurvivalState {
     pub cargo: Option<(Cargo, f32)>,
     pub cargo_origin: Option<Vec2>,
     pub food: Vec<FoodSource>,
+    pub water: Vec<WaterSource>,
     pub ended: bool,
     day: u32,
 }
@@ -54,6 +63,7 @@ impl Default for SurvivalState {
             health: 1.0,
             stamina: 1.0,
             hunger: 0.15,
+            thirst: 0.15,
             swipe_cd: 0.0,
             vocal_cd: 0.0,
             spray_cd: 0.0,
@@ -62,6 +72,7 @@ impl Default for SurvivalState {
             cargo: None,
             cargo_origin: None,
             food: Vec::new(),
+            water: Vec::new(),
             ended: false,
             day: 0,
         }
@@ -75,6 +86,7 @@ impl StateHash for SurvivalState {
             self.health,
             self.stamina,
             self.hunger,
+            self.thirst,
             self.swipe_cd,
             self.vocal_cd,
             self.spray_cd,
@@ -82,6 +94,7 @@ impl StateHash for SurvivalState {
             self.defense_s,
             self.cargo.map(|(c, kg)| (c as u8, kg)),
             self.food,
+            self.water.len(),
             self.ended,
             self.day
         );
@@ -90,7 +103,7 @@ impl StateHash for SurvivalState {
 
 pub fn can_eat(species: Species, kind: FoodKind) -> bool {
     match species {
-        Species::Squirrel => matches!(kind, FoodKind::Tree | FoodKind::Garden | FoodKind::PetBowl | FoodKind::Takeaway),
+        Species::Squirrel => matches!(kind, FoodKind::Tree | FoodKind::Garden | FoodKind::PetBowl | FoodKind::Takeaway | FoodKind::Feeder),
         _ => true,
     }
 }
@@ -104,7 +117,11 @@ impl SurvivalState {
                 FoodSource { kind, pos, radius, stock: max, max, thing, area }
             })
             .collect();
-        Self { food, ..Self::default() }
+        let water = initial_water(map, plan)
+            .into_iter()
+            .map(|(kind, pos, radius)| WaterSource { kind, pos, radius })
+            .collect();
+        Self { food, water, ..Self::default() }
     }
 
     pub fn source_blocked(&self, humans: &HumansState, f: &FoodSource) -> bool {
@@ -131,17 +148,38 @@ impl SurvivalState {
             .things
             .iter()
             .enumerate()
-            .filter(|(i, t)| t.kind == ThingKind::TrashCan && !humans.things[*i].open && !humans.things[*i].knocked)
+            .filter(|(i, t)| t.kind.has_lid() && !humans.things[*i].open && !humans.things[*i].knocked)
             .map(|(i, t)| (i as u32, t.pos.dist(pos) - t.radius_m))
             .filter(|(_, d)| *d <= reach)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i)
     }
 
+    pub fn nearest_water(&self, pos: Vec2, reach: f32) -> Option<usize> {
+        self.water
+            .iter()
+            .enumerate()
+            .map(|(i, w)| (i, w.pos.dist(pos) - w.radius))
+            .filter(|(_, d)| *d <= reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+
+    pub fn drink_at(&mut self, shared: &mut Shared, humans: &mut HumansState, wi: usize) -> Result<(), SimError> {
+        let w = self.water.get(wi).ok_or_else(|| SimError::InvalidCommand("no water".into()))?;
+        let pos = w.pos;
+        self.thirst = (self.thirst - DRINK_FILL).max(0.0);
+        self.health = (self.health + 0.04).min(1.0);
+        self.stamina = (self.stamina + 0.08).min(1.0);
+        let _ = humans.emit_noise_by(pos, EAT_NOISE_M * 0.4, NoiseSource::Player, Some(shared.player));
+        emit(shared, EventKind::Drank);
+        Ok(())
+    }
+
     pub fn open_bin(&mut self, shared: &mut Shared, humans: &mut HumansState, thing: u32) -> Result<(), SimError> {
         let idx = thing as usize;
         let t = humans.plan.things.get(idx).ok_or_else(|| SimError::InvalidCommand("no bin".into()))?;
-        if t.kind != ThingKind::TrashCan {
+        if !t.kind.has_lid() {
             return bad("cannot open");
         }
         let pos = shared.bodies[&shared.player].pos;
@@ -291,6 +329,7 @@ impl SurvivalState {
         }
         let run_mult = if climbing || gait == Some(Gait::Run) { 1.6 } else { 1.0 };
         self.hunger = (self.hunger + HUNGER_PER_HOUR * run_mult * hours).min(1.0);
+        self.thirst = (self.thirst + THIRST_PER_HOUR * run_mult * hours).min(1.0);
         let stam_delta = if climbing {
             -0.11 * (mass_kg / 5.0).clamp(0.4, 1.8) * DT
         } else {
@@ -306,6 +345,9 @@ impl SurvivalState {
         }
         if self.hunger >= 0.98 {
             self.hurt(shared, STARVE_DMG_PER_HOUR * hours);
+        }
+        if self.thirst >= 0.98 {
+            self.hurt(shared, DEHYDRATE_DMG_PER_HOUR * hours);
         }
         if shared.clock.day != self.day {
             self.day = shared.clock.day;

@@ -7,7 +7,7 @@ use super::body::Body;
 use super::judge::{judge, Grip, LinkKind, Verdict, ROOF_SLIDE_DEG};
 use super::shape::{Fit, Shape};
 use super::traits::Traits;
-use crate::map::{self, Drainpipe, Fence, FenceMaterial, Gap, Interior, MapData, Opening, Owner, Passage, PropKind, RoofLink, Solid, Vec2, FENCE_TOP_HALF_WIDTH, NEVER, ROOF_THICK_M};
+use crate::map::{self, DrainNode, DrainNodeKind, DrainPipe, DrainPipeKind, Drainpipe, Fence, FenceMaterial, Gap, Interior, MapData, Opening, Owner, Passage, PropKind, RoofLink, Solid, Vec2, FENCE_TOP_HALF_WIDTH, NEVER, ROOF_THICK_M};
 pub use crate::map::{bbox, derive_roof_links, nearest_on_boundary, MAX_ROOF_DZ_M, MAX_ROOF_GAP_M};
 use crate::species::Ability;
 
@@ -80,11 +80,40 @@ pub struct TreeInfo {
     pub trunk_radius_m: f32,
     pub crown_radius_m: f32,
     pub lowest_branch_m: f32,
+    pub hollow_m: Option<f32>,
+    pub nest: bool,
 }
 
 impl TreeInfo {
+    pub fn all(map: &MapData) -> Vec<Self> {
+        let mut trees = Vec::new();
+        let mut has_record = vec![false; map.props.len()];
+        for t in &map.trees {
+            let pi = t.prop as usize;
+            if let Some(p) = map.props.get(pi) {
+                has_record[pi] = true;
+                trees.push(TreeInfo { pos: p.pos, base_m: map.ground_height(p.pos), height_m: t.height_m, trunk_radius_m: t.trunk_radius_m, crown_radius_m: t.crown_radius_m, lowest_branch_m: t.lowest_branch_m, hollow_m: t.hollow_m, nest: t.nest });
+            }
+        }
+        for (i, p) in map.props.iter().enumerate() {
+            if p.kind == PropKind::Tree && !has_record[i] {
+                let (height_m, trunk_radius_m, crown_radius_m, lowest_branch_m) = DEFAULT_TREE;
+                trees.push(TreeInfo { pos: p.pos, base_m: map.ground_height(p.pos), height_m, trunk_radius_m, crown_radius_m, lowest_branch_m, hollow_m: None, nest: false });
+            }
+        }
+        trees
+    }
+
     pub fn canopy_z(&self) -> f32 {
         self.base_m + CANOPY_FRACTION * self.height_m
+    }
+
+    pub fn bough_z(&self) -> f32 {
+        self.base_m + self.lowest_branch_m.min(CANOPY_FRACTION * self.height_m - 0.8).max(1.2)
+    }
+
+    pub fn bough_radius(&self) -> f32 {
+        (self.crown_radius_m * 0.78).max(self.trunk_radius_m + 0.8)
     }
 }
 
@@ -116,6 +145,8 @@ enum Item {
     Tree(u32),
     Pipe(u32),
     Building(u32),
+    DrainNode(u32),
+    DrainPipe(u32),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -241,23 +272,34 @@ impl Scene<'_> {
     }
 
     pub fn floor(&self, p: Vec2, z: f32, reach: f32) -> f32 {
+        if let Some((df, _)) = self.w.drain_span(self.t, p, z, reach) {
+            if self.w.in_drain(p, z) || df < self.w.map.ground_height(p) - 0.015 {
+                return df;
+            }
+        }
         let mut best = self.w.floor(self.t, p, z, reach);
         let top = z + reach;
         if self.w.in_pool(self.t, p) {
             return best;
         }
         self.solids(p, &mut |s| {
-            if s.stand_cm > 0.0 && s.form.covers(p) {
-                let hi = s.span(&self.w.map, p).1;
-                if hi > best && hi <= top && self.stands(s.stand_cm) {
-                    best = hi;
-                }
+            if s.stand_cm <= 0.0 || !self.stands(s.stand_cm) {
+                return;
+            }
+            let hi = s.span(&self.w.map, p).1;
+            let on_wire = matches!(s.owner, Owner::Wire(_)) && (hi - z).abs() <= 0.35 && s.form.gap(p, p).d <= 0.1;
+            let cap = if on_wire { top.max(z + 0.22) } else { top };
+            if (s.form.covers(p) || on_wire) && hi > best && hi <= cap {
+                best = hi;
             }
         });
         best
     }
 
     pub fn ledges(&self, p: Vec2, z: f32) -> bool {
+        if self.w.in_drain(p, z) {
+            return false;
+        }
         let (above, top) = (z + self.over, z + self.t.step_up_m());
         let mut any = self.w.map.kerb_edge(p).abs() < KERB_NEAR_M || self.w.buildings_near(p).any(|bi| self.w.lows[bi as usize] <= top || self.w.interior(bi).is_some() && map::point_in_polygon(p, &self.w.map.buildings[bi as usize].footprint));
         self.solids(p, &mut |s| {
@@ -306,14 +348,20 @@ impl Scene<'_> {
                 each(Contact { owner, depth, n: g.n, lo, hi, base: b });
             }
         };
-        self.solids(xy, &mut |s| {
-            let g = s.form.gap(nose, tail);
-            if g.d < fit.r && !(s.pass_cm > 0.0 && fit.r <= self.shape.slim + EPS && judge(self.t, &LinkKind::Squeeze { w_cm: s.pass_cm, h_cm: s.pass_cm }).allowed()) {
-                let mid = s.form.covers(xy);
-                let (lo, hi) = s.span(&self.w.map, if mid { xy } else { g.at });
-                touch(s.owner, g, lo, hi, stride, mid);
-            }
-        });
+        let underground = self.w.in_drain(xy, at.z);
+        if !underground {
+            self.solids(xy, &mut |s| {
+                let g = s.form.gap(nose, tail);
+                if g.d < fit.r && !(s.pass_cm > 0.0 && fit.r <= self.shape.slim + EPS && judge(self.t, &LinkKind::Squeeze { w_cm: s.pass_cm, h_cm: s.pass_cm }).allowed()) {
+                    let mid = s.form.covers(xy);
+                    let (lo, hi) = s.span(&self.w.map, if mid { xy } else { g.at });
+                    if matches!(s.owner, Owner::Wire(_)) && self.stands(s.stand_cm) && (hi - at.z).abs() <= 0.35 {
+                        return;
+                    }
+                    touch(s.owner, g, lo, hi, stride, mid);
+                }
+            });
+        }
         for o in self.around.bodies(xy).filter(|o| o.id != self.me) {
             let mut g = o.gap(nose, tail);
             if g.d == -o.fit.r {
@@ -322,6 +370,10 @@ impl Scene<'_> {
                 g.n = if d.len() > 1e-3 { d.norm() } else { dir.perp() * side };
             }
             touch(Owner::Body(o.id), g, o.at.z, o.at.z + o.fit.height, 0.02, true);
+        }
+        if underground {
+            self.drain_walls(at, dir, fit, &mut base, each);
+            return;
         }
         for bi in self.w.buildings_near(xy) {
             let b = &self.w.map.buildings[bi as usize];
@@ -337,10 +389,57 @@ impl Scene<'_> {
                 let low = self.w.lows[bi as usize];
                 let top = if low > on.max(at.z) + stride { low } else { map::roof_height(b, map::nearest_on_boundary(&b.footprint, g.at).0) };
                 if top > on.max(at.z) + stride {
-                    each(Contact { owner: Owner::Building(bi), depth, n: g.n, lo: f32::NEG_INFINITY, hi: top, base: on });
+                    let sv = map::shed_void(b);
+                    let lo = if sv > 0.0 { b.base_m + sv } else { f32::NEG_INFINITY };
+                    if lo < on + fit.height {
+                        each(Contact { owner: Owner::Building(bi), depth, n: g.n, lo, hi: top, base: on });
+                    }
                 }
             }
         }
+    }
+
+    fn sample_wall_contacts(xy: Vec2, dir: Vec2, fit: Fit, owner: Owner, base: &mut dyn FnMut(Vec2) -> f32, shut: impl Fn(Vec2, f32) -> Option<f32>, each: &mut dyn FnMut(Contact)) {
+        let n = ((fit.ahead + fit.behind) / SAMPLE_M).ceil().max(1.0);
+        let side = dir.perp();
+        let mut test = |s: f32, l: f32| {
+            let p = xy + dir * s + side * l;
+            let off = if l == 0.0 { dir * s } else { side * l };
+            let d = off.len().max(1e-3);
+            let unit = off / d;
+            let z = base(p);
+            let Some(lo) = shut(p, z) else { return };
+            let deep = fit.r.min(d);
+            let depth = (1..ROOM_STEPS).map(|k| deep * k as f32 / ROOM_STEPS as f32).find(|&m| shut(p - unit * m, z).is_none()).unwrap_or(deep);
+            each(Contact { owner, depth, n: -unit, lo, hi: NEVER, base: z });
+        };
+        for k in 0..=n as usize {
+            let s = -fit.behind + (fit.ahead + fit.behind) * k as f32 / n;
+            [-fit.r, 0.0, fit.r].into_iter().for_each(|l| test(s, l));
+        }
+        test(fit.ahead + fit.r, 0.0);
+        test(-fit.behind - fit.r, 0.0);
+    }
+
+    fn drain_walls(&self, at: Vec3, dir: Vec2, fit: Fit, base: &mut dyn FnMut(Vec2) -> f32, each: &mut dyn FnMut(Contact)) {
+        let w = self.w;
+        Self::sample_wall_contacts(at.xy(), dir, fit, Owner::Drain, base, |p, z| {
+            let surf = w.map.ground_height(p);
+            if z >= surf - 0.06 {
+                return None;
+            }
+            if w.drain_nodes_near(p).any(|n| {
+                w.drain_node_fits(self.t, n)
+                    && n.chute_span(&w.map).is_some_and(|(o, _, hw, _, _)| o.dist(p) <= hw + 0.45 && z >= surf - 0.35)
+            }) {
+                return None;
+            }
+            match w.drain_span(self.t, p, z, self.t.stride_up_m().max(0.28)) {
+                Some((_, ceil)) if ceil < z + fit.height - EPS => Some(ceil),
+                Some(_) => None,
+                None => Some(f32::NEG_INFINITY),
+            }
+        }, each);
     }
 
     fn rooms(&self, bi: u32, at: Vec3, dir: Vec2, fit: Fit, base: &mut dyn FnMut(Vec2) -> f32, each: &mut dyn FnMut(Contact)) {
@@ -352,28 +451,10 @@ impl Scene<'_> {
         if open && it.level_at(b, xy, at.z + 0.03).is_some() {
             return;
         }
-        let n = ((fit.ahead + fit.behind) / SAMPLE_M).ceil().max(1.0);
-        let side = dir.perp();
-        let shut = |p: Vec2, z: f32| map::point_in_polygon(p, &b.footprint) && w.below_roof(bi, p, z) && !it.is_free(b, p, z + 0.03, &|ps| w.passage_fits(self.t, ps));
-        let mut test = |s: f32, l: f32| {
-            let p = xy + dir * s + side * l;
-            let off = if l == 0.0 { dir * s } else { side * l };
-            let d = off.len().max(1e-3);
-            let unit = off / d;
-            let z = base(p);
-            if !shut(p, z) {
-                return;
-            }
-            let deep = fit.r.min(d);
-            let depth = (1..ROOM_STEPS).map(|k| deep * k as f32 / ROOM_STEPS as f32).find(|&m| !shut(p - unit * m, z)).unwrap_or(deep);
-            each(Contact { owner: Owner::Building(bi), depth, n: -unit, lo: f32::NEG_INFINITY, hi: NEVER, base: z });
-        };
-        for k in 0..=n as usize {
-            let s = -fit.behind + (fit.ahead + fit.behind) * k as f32 / n;
-            [-fit.r, 0.0, fit.r].into_iter().for_each(|l| test(s, l));
-        }
-        test(fit.ahead + fit.r, 0.0);
-        test(-fit.behind - fit.r, 0.0);
+        Self::sample_wall_contacts(xy, dir, fit, Owner::Building(bi), base, |p, z| {
+            (map::point_in_polygon(p, &b.footprint) && w.below_roof(bi, p, z) && !it.is_free(b, p, z + 0.03, &|ps| w.passage_fits(self.t, ps)))
+                .then_some(f32::NEG_INFINITY)
+        }, each);
     }
 
     pub fn excess(&self, at: Vec3, heading: f32, fit: Fit) -> f32 {
@@ -394,6 +475,16 @@ impl Scene<'_> {
     }
 
     pub fn wet(&self, p: Vec2) -> bool {
+        self.w.is_water_or_oob(self.t, p)
+    }
+
+    pub fn wet_at(&self, p: Vec2, z: f32) -> bool {
+        if !self.w.map.in_bounds(p) {
+            return true;
+        }
+        if self.w.in_drain(p, z) || self.w.map.in_underpass(p, z).is_some() {
+            return false;
+        }
         self.w.is_water_or_oob(self.t, p)
     }
 
@@ -446,19 +537,7 @@ impl World3D {
                 s_start += len;
             }
         }
-        let mut trees = Vec::new();
-        let mut has_record = vec![false; map.props.len()];
-        for t in &map.trees {
-            has_record[t.prop as usize] = true;
-            let pos = map.props[t.prop as usize].pos;
-            trees.push(TreeInfo { pos, base_m: map.ground_height(pos), height_m: t.height_m, trunk_radius_m: t.trunk_radius_m, crown_radius_m: t.crown_radius_m, lowest_branch_m: t.lowest_branch_m });
-        }
-        for (i, p) in map.props.iter().enumerate() {
-            if p.kind == PropKind::Tree && !has_record[i] {
-                let (height_m, trunk_radius_m, crown_radius_m, lowest_branch_m) = DEFAULT_TREE;
-                trees.push(TreeInfo { pos: p.pos, base_m: map.ground_height(p.pos), height_m, trunk_radius_m, crown_radius_m, lowest_branch_m });
-            }
-        }
+        let trees = TreeInfo::all(&map);
         for (i, t) in trees.iter().enumerate() {
             add(Item::Tree(i as u32), t.pos, t.pos, t.crown_radius_m + 0.6);
         }
@@ -469,7 +548,22 @@ impl World3D {
         for (i, &(lo, hi)) in boxes.iter().enumerate() {
             add(Item::Building(i as u32), lo, hi, NEAR_BUILDING_M);
         }
-        let links = if map.roof_links.is_empty() { derive_roof_links(&map) } else { map.roof_links.clone() };
+        for (i, n) in map.drain_nodes.iter().enumerate() {
+            let mut pts = vec![n.pos, n.chamber_pos()];
+            if let Some((o, c, _, _, _)) = n.chute_span(&map) {
+                pts.push(o);
+                pts.push(c);
+            }
+            let (lo, hi) = bbox(&pts);
+            add(Item::DrainNode(i as u32), lo, hi, n.radius_m + 1.0);
+        }
+        for (i, p) in map.drain_pipes.iter().enumerate() {
+            let (a, b) = p.ends(&map.drain_nodes);
+            let (lo, hi) = bbox(&[a, b]);
+            add(Item::DrainPipe(i as u32), lo, hi, p.radius_m + 0.6);
+        }
+        let mut links = if map.roof_links.is_empty() { derive_roof_links(&map) } else { map.roof_links.clone() };
+        links.extend(map::derive_canopy_links(&map));
         let mut pools: Vec<(Vec<Vec2>, f32)> = map.yard_objects.iter().filter_map(|y| match y.kind {
             map::YardKind::Pool if y.height_m <= 0.5 => Some((y.outline.clone(), map.yard_base(&y.outline) + map::WATER_RISE)),
             map::YardKind::HotTub => Some((y.outline.clone(), map.yard_base(&y.outline) + y.height_m - 0.12)),
@@ -563,6 +657,92 @@ impl World3D {
         })
     }
 
+    pub fn drain_nodes_near(&self, p: Vec2) -> impl Iterator<Item = &DrainNode> + '_ {
+        self.cell(p).iter().filter_map(move |it| match it {
+            Item::DrainNode(i) => Some(&self.map.drain_nodes[*i as usize]),
+            _ => None,
+        })
+    }
+
+    pub fn drain_pipes_near(&self, p: Vec2) -> impl Iterator<Item = &DrainPipe> + '_ {
+        self.cell(p).iter().filter_map(move |it| match it {
+            Item::DrainPipe(i) => Some(&self.map.drain_pipes[*i as usize]),
+            _ => None,
+        })
+    }
+
+    pub fn drain_node_fits(&self, t: &Traits, n: &DrainNode) -> bool {
+        n.kind.is_entry() && judge(t, &LinkKind::Squeeze { w_cm: n.aperture_w_cm, h_cm: n.aperture_h_cm }).allowed()
+    }
+
+    pub fn drain_pipe_fits(&self, t: &Traits, p: &DrainPipe) -> bool {
+        let d = p.diameter_cm();
+        judge(t, &LinkKind::Squeeze { w_cm: d, h_cm: d }).allowed()
+    }
+
+    pub fn in_drain(&self, p: Vec2, z: f32) -> bool {
+        if (self.map.drain_nodes.is_empty() && self.map.drain_pipes.is_empty()) || z >= self.map.ground_height(p) - 0.08 {
+            return false;
+        }
+        self.drain_nodes_near(p).any(|n| n.contains_at(&self.map, p, z))
+            || self.drain_pipes_near(p).any(|dp| dp.contains_at(&self.map.drain_nodes, p, z))
+    }
+
+    pub fn drain_span(&self, t: &Traits, p: Vec2, z: f32, reach: f32) -> Option<(f32, f32)> {
+        if self.map.drain_nodes.is_empty() && self.map.drain_pipes.is_empty() {
+            return None;
+        }
+        let surf = self.map.ground_height(p);
+        let underground = z < surf - 0.08;
+        let mut best: Option<(f32, f32, f32, f32)> = None;
+        let mut offer = |score: f32, f: f32, c: f32| {
+            let dz = (f - z).abs();
+            if f <= z + reach && best.is_none_or(|(bs, bdz, _, _)| score < bs - 0.05 || (score - bs).abs() <= 0.05 && dz < bdz) {
+                best = Some((score, dz, f, c));
+            }
+        };
+        for n in self.drain_nodes_near(p) {
+            if self.drain_node_fits(t, n) {
+                if let Some((u, lat, f, c)) = n.chute_local(&self.map, p) {
+                    let ok = if underground {
+                        z >= f - reach && z <= c + 0.25
+                    } else {
+                        match n.kind {
+                            DrainNodeKind::CurbInlet => u <= 0.55 && z <= n.surface_z + 0.06,
+                            DrainNodeKind::GrateInlet => z <= n.surface_z + 0.06,
+                            DrainNodeKind::CulvertPortal | DrainNodeKind::Outfall => z <= f + 0.35,
+                            DrainNodeKind::Junction => false,
+                        }
+                    };
+                    if ok {
+                        let hw = (n.aperture_w_cm / 200.0).max(n.radius_m).max(0.22);
+                        offer((lat.abs() / hw).min(1.0), f, c);
+                    }
+                }
+            }
+            if n.chamber_contains(p) {
+                let d = n.radius_m * 200.0;
+                let fits = judge(t, &LinkKind::Squeeze { w_cm: d, h_cm: d }).allowed();
+                let top = n.chamber_top_z();
+                let grade_portal = matches!(n.kind, DrainNodeKind::CulvertPortal | DrainNodeKind::Outfall) && z <= top + 0.1;
+                if fits && (underground || grade_portal) && z >= n.invert_z - reach && z <= top + 0.15 {
+                    offer(0.65, n.invert_z, top);
+                }
+            }
+        }
+        for dp in self.drain_pipes_near(p) {
+            if !self.drain_pipe_fits(t, dp) {
+                continue;
+            }
+            if let Some((_, lat, f, c)) = dp.local(&self.map.drain_nodes, p) {
+                if (underground || dp.kind == DrainPipeKind::Culvert) && z >= f - reach && z <= c + 0.15 {
+                    offer((lat.abs() / dp.walk_half_width().max(0.18)).min(1.0), f, c);
+                }
+            }
+        }
+        best.map(|(_, _, f, c)| (f, c))
+    }
+
     pub fn trees_near(&self, p: Vec2, r: f32) -> impl Iterator<Item = &TreeInfo> + '_ {
         self.cell(p).iter().filter_map(move |it| match it {
             Item::Tree(i) if self.trees[*i as usize].pos.dist(p) <= r + self.trees[*i as usize].trunk_radius_m => Some(&self.trees[*i as usize]),
@@ -633,9 +813,14 @@ impl World3D {
     }
 
     fn let_in(&self, t: &Traits, bi: u32, at: Vec3) -> bool {
+        let b = &self.map.buildings[bi as usize];
+        let sv = map::shed_void(b);
+        if sv > 0.0 && at.z < b.base_m + sv - 0.01 {
+            return false;
+        }
         let Some(it) = self.interior(bi) else { return false };
         let p = at.xy();
-        self.map.buildings[bi as usize].contains(p) && self.below_roof(bi, p, at.z)
+        b.contains(p) && self.below_roof(bi, p, at.z)
             || it.passages.iter().any(|ps| ps.kind.is_entry() && map::dist_seg(p, ps.a, ps.b) < ENTRY_NEAR_M + ps.half_width_m && at.z > ps.bottom_z - t.step_up_m() - 0.1 && at.z < ps.top_z() && self.passage_fits(t, ps))
     }
 
@@ -665,9 +850,16 @@ impl World3D {
             return float;
         }
         let mut h = self.map.ground_at(p).height.max(float.unwrap_or(f32::NEG_INFINITY));
+        if let Some((_, uf, _)) = self.map.in_underpass(p, z) {
+            h = uf;
+        }
         for bi in self.buildings_near(p) {
             let b = &self.map.buildings[bi as usize];
             if !b.contains(p) {
+                continue;
+            }
+            let sv = map::shed_void(b);
+            if sv > 0.0 && z < b.base_m + sv - 0.01 {
                 continue;
             }
             let low = self.lows[bi as usize];
@@ -690,6 +882,9 @@ impl World3D {
             if tr.canopy_z() <= z + 0.05 {
                 h = h.max(tr.canopy_z());
             }
+            if p.dist(tr.pos) <= tr.bough_radius() && tr.bough_z() <= z + 0.05 {
+                h = h.max(tr.bough_z());
+            }
         }
         h
     }
@@ -704,12 +899,24 @@ impl World3D {
     }
 
     pub fn inside_wall(&self, p: Vec3) -> bool {
-        let mut hit = !self.map.in_bounds(p.xy()) || p.z < self.map.ground_height(p.xy()) - EPS && self.building_at(p.xy()).is_none();
+        if !self.map.in_bounds(p.xy()) {
+            return true;
+        }
+        if self.in_drain(p.xy(), p.z) {
+            return false;
+        }
+        let mut hit = p.z < self.map.ground_height(p.xy()) - EPS && self.building_at(p.xy()).is_none();
         self.map.solids_near(p.xy(), &mut |_, s| {
             let (lo, hi) = s.span(&self.map, p.xy());
             hit |= p.z >= lo && p.z < hi - EPS && s.form.covers(p.xy());
         });
-        hit || self.building_at(p.xy()).is_some_and(|bi| self.below_roof(bi, p.xy(), p.z) && !self.interior(bi).is_some_and(|it| it.is_free(&self.map.buildings[bi as usize], p.xy(), p.z, &|_| true)))
+        hit || self.building_at(p.xy()).is_some_and(|bi| {
+            let b = &self.map.buildings[bi as usize];
+            let sv = map::shed_void(b);
+            !(sv > 0.0 && p.z < b.base_m + sv - EPS)
+                && self.below_roof(bi, p.xy(), p.z)
+                && !self.interior(bi).is_some_and(|it| it.is_free(b, p.xy(), p.z, &|_| true))
+        })
     }
 
     pub fn top_ok(&self, t: &Traits, f: &Fence) -> bool {

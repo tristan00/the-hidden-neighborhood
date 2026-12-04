@@ -34,7 +34,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let m = mapgen::gamify_area(&area::Area::from_json(&std::fs::read_to_string(path)?)?, DEFAULT_SEED)?;
         let near: Vec<(f32, f32)> = args.iter().filter_map(|a| a.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))).collect();
         let far = |i: &usize, q: &(f32, f32)| m.buildings[*i].footprint.iter().map(|p| (p.x - q.0).hypot(p.y - q.1)).fold(f32::MAX, f32::min);
-        let all = (0..m.buildings.len()).filter(|i| matches!(m.buildings[*i].kind, sim::map::BuildingKind::House | sim::map::BuildingKind::Terrace));
+        let include_all = args.iter().any(|a| a == "--all");
+        let all = (0..m.buildings.len()).filter(|i| include_all || matches!(m.buildings[*i].kind, sim::map::BuildingKind::House | sim::map::BuildingKind::Terrace));
         let homes: Vec<usize> = if near.is_empty() { all.skip(num("--from", 0)?).take(num("--count", 4)?).collect() } else { near.iter().filter_map(|q| all.clone().min_by(|a, b| far(a, q).total_cmp(&far(b, q)))).collect() };
         std::fs::write(out, mapgen::floorplan::sheet_png(&m, &homes))?;
         println!("wrote {out}: buildings {homes:?}");
@@ -49,7 +50,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let k = b.footprint.len() as f32;
             let c = b.footprint.iter().fold((0.0, 0.0), |c, p| (c.0 + p.x / k, c.1 + p.y / k));
             let word = |v: String| if v == "Some(ClayTile)" { "\"clay_tile\"".into() } else { v.strip_prefix("Some(").map_or("null".into(), |w| format!("\"{}\"", w.trim_end_matches(')').to_lowercase())) };
-            let garage = sim::map::front_of(&m, i).iter().any(|f| f.garage.is_some()) || m.lots.iter().filter(|l| sim::map::point_in_polygon(sim::map::centroid(&b.footprint), &l.outline)).any(|l| m.buildings.iter().any(|g| g.kind == sim::map::BuildingKind::Garage && sim::map::point_in_polygon(sim::map::centroid(&g.footprint), &l.outline)));
+            let garage = sim::map::front_of(&m, i).iter().any(|f| f.garage.is_some()) || m.has_detached_garage(i);
             format!("{{\"at\":[{:.1},{:.1}],\"wall\":\"{}\",\"year\":{},\"roof\":{},\"storeys\":{},\"garage\":{garage}}}", c.0, c.1, format!("{:?}", b.wall).to_lowercase(), b.year.map_or("null".into(), |y| y.to_string()), word(format!("{:?}", b.roof.material)), b.storeys)
         }).collect();
         std::fs::write(out, format!("[{}]", rows.join(",")))?;

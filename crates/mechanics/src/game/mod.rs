@@ -54,7 +54,7 @@ impl GameSpec {
     }
 
     pub fn level_with(&self, pipe: &place::Pipeline) -> Result<(MapData, sim::humans::TownPlan), String> {
-        let mut plan = PlanSpec::life_at(self.species.active_hours().start_hour() as u32);
+        let mut plan = PlanSpec::life_at(self.species.active_hours().start_hour());
         plan.residents = self.residents;
         pipe.level(&self.place, self.size_m, self.seed, &plan).map(|(m, g)| (m, g.plan))
     }
@@ -77,8 +77,14 @@ impl Game {
     }
 
     pub fn start_with(spec: GameSpec, pipe: &place::Pipeline) -> Result<Game, String> {
-        let (map, plan) = spec.level_with(pipe)?;
-        let play = Play::new(SimConfig { seed: spec.seed, species: spec.species }, map, plan)?;
+        Self::start_at(spec, pipe, None)
+    }
+
+    pub fn start_at(spec: GameSpec, pipe: &place::Pipeline, hour: Option<u32>) -> Result<Game, String> {
+        let mut plan = PlanSpec::life_at(hour.unwrap_or_else(|| spec.species.active_hours().start_hour()));
+        plan.residents = spec.residents;
+        let (map, g) = pipe.level(&spec.place, spec.size_m, spec.seed, &plan)?;
+        let play = Play::new(SimConfig { seed: spec.seed, species: spec.species }, map, g.plan)?;
         Game::of(spec, play)
     }
 

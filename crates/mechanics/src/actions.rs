@@ -53,6 +53,10 @@ pub fn resolve(play: &Play, slot: ActionSlot) -> Option<WorldAction> {
                 } else {
                     (Command::Grab, "Grab")
                 }
+            } else if m.survival.nearest_water(me, REACH_M).is_some()
+                && (m.survival.thirst >= 0.35 || (!near_dropped && m.survival.nearest_food(sh.species, humans, me, REACH_M).is_none()))
+            {
+                (Command::Drink, "Drink")
             } else if near_dropped || m.survival.nearest_food(sh.species, humans, me, REACH_M).is_some() {
                 (Command::Eat, "Eat")
             } else {
@@ -66,7 +70,7 @@ pub fn resolve(play: &Play, slot: ActionSlot) -> Option<WorldAction> {
                 || m.indoors.nearest_stash(map, me, body.z).is_some()
                 || m.survival.nearest_food(sh.species, humans, me, REACH_M).is_some()
                 || humans.plan.things.iter().any(|t| {
-                    matches!(t.kind, sim::humans::ThingKind::Pot | sim::humans::ThingKind::RaisedBed | sim::humans::ThingKind::Compost)
+                    (t.kind.is_diggable() || t.kind == sim::humans::ThingKind::CompostTumbler)
                         && t.pos.dist(me) - t.radius_m <= REACH_M
                 })
             {

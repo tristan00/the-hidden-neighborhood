@@ -24,6 +24,7 @@ const TRACK: Color = Color::srgba(1.0, 1.0, 1.0, 0.14);
 const HP_COL: Color = Color::srgb(0.86, 0.30, 0.28);
 const STAM_COL: Color = Color::srgb(0.92, 0.90, 0.82);
 const FOOD_COL: Color = Color::srgb(0.88, 0.66, 0.28);
+const HYDR_COL: Color = Color::srgb(0.32, 0.68, 0.90);
 const CARGO_FOOD: Color = Color::srgb(0.92, 0.68, 0.30);
 const CARGO_BED: Color = Color::srgb(0.55, 0.78, 0.42);
 const BAR_W: f32 = 96.0;
@@ -38,6 +39,7 @@ enum Bar {
     Health,
     Stamina,
     Satiety,
+    Hydration,
 }
 #[derive(Component)]
 struct CargoDot;
@@ -105,7 +107,7 @@ fn spawn(mut commands: Commands) {
             ))
             .with_children(|r| {
                 r.spawn(column(6.0)).with_children(|c| {
-                    for (bar, col) in [(Bar::Health, HP_COL), (Bar::Stamina, STAM_COL), (Bar::Satiety, FOOD_COL)] {
+                    for (bar, col) in [(Bar::Health, HP_COL), (Bar::Stamina, STAM_COL), (Bar::Satiety, FOOD_COL), (Bar::Hydration, HYDR_COL)] {
                         c.spawn((
                             Node { width: Val::Px(BAR_W), height: Val::Px(BAR_H), border_radius: round(), ..default() },
                             BackgroundColor(TRACK),
@@ -194,6 +196,7 @@ fn update_vitals(
             Bar::Health => sv.health,
             Bar::Stamina => sv.stamina,
             Bar::Satiety => 1.0 - sv.hunger,
+            Bar::Hydration => 1.0 - sv.thirst,
         }
         .clamp(0.0, 1.0)
             * 100.0;

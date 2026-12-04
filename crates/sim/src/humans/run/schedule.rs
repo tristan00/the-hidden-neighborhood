@@ -316,8 +316,8 @@ pub(crate) fn settle(st: &mut HumansState, shared: &mut Shared, elapsed_s: u32) 
                 continue;
             }
             let hh = st.humans[i].household;
-            let prop = st.households.get(hh).map(|h| h.property);
-            let messes: Vec<u32> = (0..st.things.len()).filter(|&ti| st.things[ti].mess && !st.things[ti].found && st.plan.things[ti].property.map(|x| x as usize) == prop).map(|ti| ti as u32).collect();
+            let Some(prop) = st.households.get(hh).map(|h| h.property) else { continue };
+            let messes: Vec<u32> = (0..st.things.len()).filter(|&ti| st.things[ti].mess && !st.things[ti].found && st.plan.things[ti].property.map(|x| x as usize) == Some(prop)).map(|ti| ti as u32).collect();
             for ti in messes {
                 report_mess(st, shared, i, ti, false);
             }
@@ -335,22 +335,28 @@ pub(crate) fn settle(st: &mut HumansState, shared: &mut Shared, elapsed_s: u32) 
         let acts = plan_acts(st, w);
         let a = acts.iter().rposition(|x| x.at_s as f32 <= now).unwrap_or(0);
         let kind = acts.get(a).map(|x| x.kind.clone());
-        let (pos, posture, inside, facing) = match kind {
-            Some(ActKind::Stay { pos, facing, inside, .. }) => (pos, Posture::Standing, inside, facing),
-            Some(ActKind::Walk { ref path, inside }) => (path.last().copied().unwrap_or(pos_of(shared, id)), Posture::Standing, inside, life(st, w).facing),
+        let (pos, posture, inside, facing, seg) = match kind {
+            Some(ActKind::Stay { pos, facing, inside, .. }) => (pos, Posture::Standing, inside, facing, 0),
+            Some(ActKind::Walk { ref path, inside }) if !path.is_empty() => {
+                let mut rest = path.clone();
+                let dt_walk = (now - acts[a].at_s as f32).max(0.0);
+                let (p, _) = walk_path(path[0], &mut rest, dt_walk * kind_of(st, w).walk);
+                let f = rest.first().map(|&q| norm(q - p)).unwrap_or(life(st, w).facing);
+                (p, Posture::Standing, inside, f, path.len().saturating_sub(rest.len()))
+            }
             Some(ActKind::Sit { seat, .. }) => {
                 let t = &st.plan.things[seat as usize];
-                (t.pos, Posture::Sitting { seat }, None, t.facing)
+                (t.pos, Posture::Sitting { seat }, None, t.facing, 0)
             }
-            Some(ActKind::Away) | Some(ActKind::Drive { end: DriveEnd::Away, .. }) => (pos_of(shared, id), Posture::Away, None, life(st, w).facing),
-            _ => (pos_of(shared, id), Posture::Standing, life(st, w).inside, life(st, w).facing),
+            Some(ActKind::Away) | Some(ActKind::Drive { end: DriveEnd::Away, .. }) => (pos_of(shared, id), Posture::Away, None, life(st, w).facing, 0),
+            _ => (pos_of(shared, id), Posture::Standing, life(st, w).inside, life(st, w).facing, 0),
         };
         {
             let l = life_mut(st, w);
             l.lap = lap;
             l.act = a;
-            l.act_began = None;
-            l.seg = 0;
+            l.act_began = if seg > 0 { Some(shared.tick) } else { None };
+            l.seg = seg;
             l.act_t = 0.0;
             l.reaction = Reaction::Routine;
             l.posture = posture;
@@ -384,4 +390,5 @@ pub(crate) fn settle(st: &mut HumansState, shared: &mut Shared, elapsed_s: u32) 
     for d in st.doors.iter_mut() {
         *d = (0.0, 0.0);
     }
+    super::seed_traffic(st, shared.clock.seconds_of_day());
 }

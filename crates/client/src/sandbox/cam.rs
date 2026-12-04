@@ -304,7 +304,8 @@ pub(super) fn camera(
     let target = chase.pivot + Vec3::Y * (view.eye + lift);
     let far = view.distance * widen;
     let w = &driver.world;
-    let need = drive::pitch_over_ground(w, target, Vec3::new(view.yaw.sin(), 0.0, view.yaw.cos()), far).max(view.pitch);
+    let in_drain = w.in_drain(driver.pos(), driver.body.pos.z);
+    let need = if in_drain { 0.78f32.max(view.pitch) } else { drive::pitch_over_ground(w, target, Vec3::new(view.yaw.sin(), 0.0, view.yaw.cos()), far).max(view.pitch) };
     chase.pitch = if fresh { need } else { chase.pitch + (need - chase.pitch) * k(if need > chase.pitch { 12.0 } else { 3.0 }) }.max(view.pitch);
     let back = |yaw: f32, pitch: f32| Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos());
     let (pitch, hard, soft) = drive::with_open(w, target, || {

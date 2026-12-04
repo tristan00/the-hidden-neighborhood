@@ -62,6 +62,7 @@ pub fn along(dx: f32, dy: f32) -> f32 {
 }
 
 pub const LAMPS: usize = 32;
+pub const DRAIN_WELLS: usize = 16;
 
 #[derive(ShaderType, Reflect, Debug, Clone, Copy, Default)]
 pub struct Lamp {
@@ -89,6 +90,10 @@ pub struct SurfaceExt {
     pub tone: Handle<Image>,
     #[texture(107, dimension = "2d_array")]
     pub detail: Handle<Image>,
+    #[uniform(108)]
+    pub drain_cut: Vec4,
+    #[uniform(109)]
+    pub drain_wells: [[Vec4; 2]; DRAIN_WELLS],
 }
 
 impl MaterialExtension for SurfaceExt {
@@ -127,7 +132,7 @@ impl Plugin for SurfacePlugin {
 pub fn world_material(textures: &Textures) -> SurfaceMaterial {
     ExtendedMaterial {
         base: StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.9, reflectance: 0.4, ..default() },
-        extension: SurfaceExt { weather: Vec4::new(crate::season::now().snow, 0.0, 0.0, crate::season::now().wet()), lamps: default(), well: default(), cut: Vec4::ZERO, kinds: rows(), tone: textures.tone.clone(), detail: textures.detail.clone() },
+        extension: SurfaceExt { weather: Vec4::new(crate::season::now().snow, 0.0, 0.0, crate::season::now().wet()), lamps: default(), well: default(), cut: Vec4::ZERO, kinds: rows(), tone: textures.tone.clone(), detail: textures.detail.clone(), drain_cut: Vec4::ZERO, drain_wells: default() },
     }
 }
 

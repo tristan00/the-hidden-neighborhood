@@ -418,8 +418,8 @@ pub fn week(cx: &Ctx, role: Role, s: &mut Stream) -> (Vec<(u32, Act)>, u32, Vec<
                             b.stay_out(hm(day, 19.0 + j(s)), at, tend_facing(at), true, "watering the garden");
                         }
                     }
-                    b.stay_in(hm(day, 20.6 + ch + j(s)), &[RoomKind::Living], "watching television");
-                    b.stay_in(hm(day, 22.8 + ch + j(s)), &[RoomKind::Bedroom], "asleep");
+                    let (tv, bed) = (20.6 + ch + j(s), 22.8 + ch + j(s));
+                    b.evening_bins(day, wd, tv, &[RoomKind::Living], "watching television", bed, s);
                 } else {
                     b.weekend_day(s, day, wd, ch, light_until, garden, early_walk, &late_walks);
                 }
@@ -456,8 +456,8 @@ pub fn week(cx: &Ctx, role: Role, s: &mut Stream) -> (Vec<(u32, Act)>, u32, Vec<
                 for &h in &late_walks {
                     b.dog_walk(hm(day, h.min(17.0) + j(s) * 0.3));
                 }
-                b.stay_in(hm(day, 17.5 + j(s)), &[RoomKind::Living], "the news");
-                b.stay_in(hm(day, 22.0 + ch + j(s)), &[RoomKind::Bedroom], "asleep");
+                let (tv, bed) = (17.5 + j(s), 22.0 + ch + j(s));
+                b.evening_bins(day, wd, tv, &[RoomKind::Living], "the news", bed, s);
             }
             Role::HomeWorker | Role::Carer => {
                 if let Some(h) = early_walk {
@@ -490,8 +490,8 @@ pub fn week(cx: &Ctx, role: Role, s: &mut Stream) -> (Vec<(u32, Act)>, u32, Vec<
                         b.dog_walk(hm(day, h + j(s) * 0.3));
                     }
                     b.stay_in(hm(day, 18.0 + j(s)), &[RoomKind::Kitchen], "cooking dinner");
-                    b.stay_in(hm(day, 20.3 + ch + j(s)), &[RoomKind::Living], "watching television");
-                    b.stay_in(hm(day, 23.0 + ch + j(s)), &[RoomKind::Bedroom], "asleep");
+                    let (tv, bed) = (20.3 + ch + j(s), 23.0 + ch + j(s));
+                    b.evening_bins(day, wd, tv, &[RoomKind::Living], "watching television", bed, s);
                 } else {
                     b.weekend_day(s, day, wd, ch, light_until, garden, None, &late_walks);
                 }
@@ -519,36 +519,54 @@ pub fn week(cx: &Ctx, role: Role, s: &mut Stream) -> (Vec<(u32, Act)>, u32, Vec<
                 }
                 b.stay_in(hm(day, 15.8), &[RoomKind::Living], "gaming");
                 if wd <= 5 {
+                    if let Some((_, why, dt)) = b.bin_event(wd, s) {
+                        b.do_bins(day, 16.5 + j(s) * 0.2, why, dt, true);
+                    }
                     let t = hm(day, 17.2 + j(s));
                     if b.gate(t) && !b.drive_away(t, "the late shift") {
                         b.walk_away(t, "the late shift");
                     }
                 } else {
+                    if let Some((at, why, dt)) = b.bin_event(wd, s) {
+                        b.do_bins(day, at.clamp(16.5, 23.5), why, dt, true);
+                    }
                     b.stay_in(hm(day, 23.9), &[RoomKind::Bedroom], "asleep");
                 }
             }
             Role::Student => {
                 let wake = 8.8 + ch + j(s);
                 b.stay_in(hm(day, wake), &[RoomKind::Kitchen], "a late breakfast");
-                if !weekend {
-                    b.away_and_back(hm(day, (wake + 0.8).max(9.3)), hm(day, 16.0 + ch * 0.5 + j(s)), "off to classes");
-                    b.stay_in(hm(day, 16.4 + j(s)), &[RoomKind::Bedroom, RoomKind::Living], "studying");
-                } else if garden && light_until > 15.0 && garden_today(s, 1.0) {
-                    if let Some(at) = tend(s) {
-                        b.stay_out(hm(day, 13.0 + j(s)), at, tend_facing(at), true, "out in the garden");
-                    }
-                    b.stay_in(hm(day, 14.0 + j(s)), &[RoomKind::Living], "on the phone");
+                if let Some(h) = early_walk {
+                    let walk_h = if !weekend { wake + 0.25 } else { h.max(wake + 0.3) + j(s) * 0.3 };
+                    b.dog_walk(hm(day, walk_h));
                 }
-                for &h in walks.iter() {
-                    b.dog_walk(hm(day, h.max(wake + 0.3) + j(s) * 0.3));
+                if !weekend {
+                    b.away_and_back(hm(day, (wake + 0.8).max(9.5)), hm(day, 16.0 + ch * 0.5 + j(s)), "off to classes");
+                    b.stay_in(hm(day, 16.4 + j(s)), &[RoomKind::Bedroom, RoomKind::Living], "studying");
+                    for &h in &late_walks {
+                        b.dog_walk(hm(day, h.max(17.2) + j(s) * 0.3));
+                    }
+                } else {
+                    if garden && light_until > 15.0 && garden_today(s, 1.0) {
+                        if let Some(at) = tend(s) {
+                            b.stay_out(hm(day, 13.0 + j(s)), at, tend_facing(at), true, "out in the garden");
+                        }
+                        b.stay_in(hm(day, 14.0 + j(s)), &[RoomKind::Living], "on the phone");
+                    }
+                    for &h in &late_walks {
+                        b.dog_walk(hm(day, h.max(14.5) + j(s) * 0.3));
+                    }
                 }
                 b.stay_in(hm(day, 19.0 + j(s)), &[RoomKind::Kitchen], "dinner");
                 if wd == 5 || wd == 6 {
+                    if let Some((at, why, dt)) = b.bin_event(wd, s) {
+                        b.do_bins(day, at.clamp(19.5, 20.5), why, dt, true);
+                    }
                     b.away_and_back(hm(day, 21.0 + j(s)), hm(day, 24.6 + ch * 0.5 + j(s)), "out with friends");
                     b.stay_in(hm(day, 24.8 + ch * 0.5), &[RoomKind::Bedroom], "asleep");
                 } else {
-                    b.stay_in(hm(day, 20.0 + j(s)), &[RoomKind::Bedroom, RoomKind::Living], "gaming");
-                    b.stay_in(hm(day, 24.0 + ch * 0.6 + j(s)), &[RoomKind::Bedroom], "asleep");
+                    let (tv, bed) = (20.0 + j(s), 24.0 + ch * 0.6 + j(s));
+                    b.evening_bins(day, wd, tv, &[RoomKind::Bedroom, RoomKind::Living], "gaming", bed, s);
                 }
             }
             Role::Child => {
@@ -604,23 +622,10 @@ pub fn week(cx: &Ctx, role: Role, s: &mut Stream) -> (Vec<(u32, Act)>, u32, Vec<
                     b.stay_in(hm(day, 16.8 + j(s)), &[RoomKind::Living], "playing");
                 }
                 b.stay_in(hm(day, 18.2 + j(s) * 0.5), &[RoomKind::Kitchen], "dinner");
-                b.stay_in(hm(day, 18.8 + j(s) * 0.5), &[RoomKind::Living], "television");
-                b.stay_in(hm(day, bed + ch * 0.3), &[RoomKind::Bedroom], "asleep");
+                let tv = 18.8 + j(s) * 0.5;
+                b.evening_bins(day, wd, tv, &[RoomKind::Living], "television", bed + ch * 0.3, s);
             }
-        }
-        if cx.duties.bins && !cx.bins.is_empty() {
-            let bin = cx.bins[0];
-            let face = norm(cx.home.prop.kerb - bin);
-            if wd % 7 + 1 == cx.bin_day {
-                let at = if t.tidy > 0.6 { 19.6 } else { 21.2 };
-                b.stay_out(hm(day, at + j(s) * 0.5), bin, face, false, "bins out");
-                b.stay_in(hm(day, at + 0.15), &[RoomKind::Living], "back in");
-            }
-            if wd == cx.bin_day {
-                let at = if t.tidy > 0.6 { 17.95 } else if t.tidy > 0.3 { 20.9 } else { 21.4 };
-                b.stay_out(hm(day, at), bin, face, false, "bins in");
-                b.stay_in(hm(day, at + 0.1), &[RoomKind::Living], "back in");
-            }
+            Role::Staff | Role::Shopper | Role::Pedestrian => {}
         }
     }
     b.finish();
@@ -638,6 +643,47 @@ fn clamp_monotonic(acts: &mut [(u32, Act)]) {
 }
 
 impl Builder<'_> {
+    fn bin_event(&self, wd: u8, s: &mut Stream) -> Option<(f32, &'static str, f32)> {
+        if !self.cx.duties.bins || self.cx.bins.is_empty() { return None }
+        let t = self.cx.tend_of;
+        let j = s.range(-0.15, 0.15);
+        if wd % 7 + 1 == self.cx.bin_day {
+            let at = if t.tidy > 0.6 { 19.6 } else { 21.2 };
+            Some((at + j * 0.5, "bins out", 0.15))
+        } else if wd == self.cx.bin_day {
+            let at = if t.tidy > 0.6 { 17.95 } else if t.tidy > 0.3 { 20.9 } else { 21.4 };
+            Some((at, "bins in", 0.1))
+        } else {
+            None
+        }
+    }
+
+    fn do_bins(&mut self, day: u32, at: f32, why: &str, back_dt: f32, return_inside: bool) {
+        let bin = self.cx.bins[0];
+        let face = norm(self.cx.home.prop.kerb - bin);
+        self.stay_out(hm(day, at), bin, face, false, why);
+        if return_inside {
+            self.stay_in(hm(day, at + back_dt), &[RoomKind::Living], "back in");
+        }
+    }
+
+    fn evening_bins(&mut self, day: u32, wd: u8, tv_h: f32, tv_rooms: &[RoomKind], tv_why: &str, bed_h: f32, s: &mut Stream) {
+        if let Some((at, why, dt)) = self.bin_event(wd, s) {
+            let min_h = self.acts.last().map_or(0.0, |a| a.0.saturating_sub(day * DAY_S) as f32 / 3600.0);
+            let at = at.max(min_h + 0.1).min(bed_h - 0.3);
+            if at < tv_h {
+                self.do_bins(day, at, why, dt, false);
+                self.stay_in(hm(day, tv_h), tv_rooms, tv_why);
+            } else {
+                self.stay_in(hm(day, tv_h), tv_rooms, tv_why);
+                self.do_bins(day, at, why, dt, true);
+            }
+        } else {
+            self.stay_in(hm(day, tv_h), tv_rooms, tv_why);
+        }
+        self.stay_in(hm(day, bed_h), &[RoomKind::Bedroom], "asleep");
+    }
+
     fn weekend_day(&mut self, s: &mut Stream, day: u32, wd: u8, ch: f32, light_until: f32, garden: bool, early_walk: Option<f32>, late_walks: &[f32]) {
         let j = |s: &mut Stream| s.range(-0.15, 0.15);
         let g = self.cx.tend_of.gardener;
@@ -659,8 +705,8 @@ impl Builder<'_> {
             self.dog_walk(hm(day, h + j(s) * 0.3));
         }
         self.stay_in(hm(day, 18.0 + j(s)), &[RoomKind::Kitchen], "cooking dinner");
-        self.stay_in(hm(day, 19.5 + ch + j(s)), &[RoomKind::Living], "watching a film");
-        self.stay_in(hm(day, 23.3 + ch + j(s)), &[RoomKind::Bedroom], "asleep");
+        let (tv, bed) = (19.5 + ch + j(s), 23.3 + ch + j(s));
+        self.evening_bins(day, wd, tv, &[RoomKind::Living], "watching a film", bed, s);
     }
 }
 

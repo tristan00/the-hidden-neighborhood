@@ -9,7 +9,7 @@ pub struct ObstacleGrid {
     grid: SpatialGrid<u32>,
     buildings: usize,
     areas: usize,
-    other_counts: [usize; 10],
+    other_counts: [usize; 13],
     surf: surface::SurfaceGrid,
     solids: std::sync::OnceLock<surface::SolidGrid>,
 }
@@ -41,8 +41,22 @@ impl ObstacleGrid {
         }
     }
 
-    fn counts(map: &MapData) -> [usize; 10] {
-        [map.roads.len(), map.paths.len(), map.alleys.len(), map.railways.len(), map.fences.len(), map.props.len(), map.yard_objects.len(), map.things.len(), map.crossings.len(), map.walls.len()]
+    fn counts(map: &MapData) -> [usize; 13] {
+        [
+            map.roads.len(),
+            map.paths.len(),
+            map.alleys.len(),
+            map.railways.len(),
+            map.fences.len(),
+            map.props.len(),
+            map.yard_objects.len(),
+            map.things.len(),
+            map.crossings.len(),
+            map.walls.len(),
+            map.drain_nodes.len(),
+            map.drain_pipes.len(),
+            map.underpasses.len(),
+        ]
     }
 
     fn matches(&self, map: &MapData) -> bool {
@@ -52,7 +66,7 @@ impl ObstacleGrid {
     fn blocked(&self, map: &MapData, p: Vec2) -> bool {
         self.grid.cells[self.grid.bounds.slot(p)].iter().any(|&id| {
             if id & LAKE_BIT != 0 {
-                map.areas[(id & !LAKE_BIT) as usize].contains(p) && !map.on_bridge(p)
+                map.areas[(id & !LAKE_BIT) as usize].contains(p) && !map.on_bridge(p) && !map.underpass_footprint(p)
             } else {
                 map.buildings[id as usize].contains(p)
             }
@@ -97,12 +111,12 @@ impl MapData {
     pub fn is_blocked_scan(&self, p: Vec2) -> bool {
         !self.in_bounds(p)
             || self.buildings.iter().any(|b| b.contains(p))
-            || self.areas.iter().any(|a| a.kind == AreaKind::Water && a.contains(p)) && !self.on_bridge(p)
+            || self.areas.iter().any(|a| a.kind == AreaKind::Water && a.contains(p)) && !self.on_bridge(p) && !self.underpass_footprint(p)
     }
 
     pub fn water_at(&self, p: Vec2) -> Option<f32> {
         let a = self.areas.iter().find(|a| a.kind == AreaKind::Water && a.contains(p))?;
-        (!self.on_bridge(p) && !self.is_pool(&a.polygon)).then(|| self.water_level(&a.polygon, p) + WATER_RISE)
+        (!self.on_bridge(p) && !self.underpass_footprint(p) && !self.is_pool(&a.polygon)).then(|| self.water_level(&a.polygon, p) + WATER_RISE)
     }
 
     pub fn on_bridge(&self, p: Vec2) -> bool {

@@ -3,11 +3,9 @@ use area::geom::bbox;
 pub use area::geom::longest_edge_dir;
 use area::grid::SpatialGrid;
 use super::ground::{Cover, Ground, Streets, GRASS_TOP};
-use super::{point_in_polygon, signed_area, Building, BuildingKind, MapData, PropKind, RoofShape, Vec2, Way, YardKind};
+use super::{point_in_polygon, signed_area, Building, BuildingKind, MapData, RoofShape, Vec2, Way, YardKind};
 
 pub const STEP_TOP: f32 = 0.14;
-pub const DECK_TOP: f32 = 0.305;
-pub const DECK_SIZE: (f32, f32) = (3.5, 3.0);
 pub const RAIL_MIN_WIDTH: f32 = 2.5;
 pub const FENCE_TOP_HALF_WIDTH: f32 = 0.05;
 pub const ROOF_EAVE_DROP: f32 = 0.05;
@@ -51,7 +49,6 @@ pub(super) enum Feature {
     Head(u32),
     Crossing(u32),
     Area(u32),
-    Deck(u32),
     Building(u32),
     Yard(u32),
 }
@@ -372,7 +369,7 @@ impl MapData {
         let bank = self.ground_height(*first) * (1.0 - t) + self.ground_height(*last) * t;
         let ramp = (total / 3.0).clamp(0.001, 8.0);
         let up = (along / ramp).clamp(0.0, 1.0).min(((total - along) / ramp).clamp(0.0, 1.0));
-        let deck = way.deck_elevation_m.zip(self.terrain.as_ref()).map_or(bank + 0.15, |(z, terrain)| z - terrain.reference_m);
+        let deck = way.deck_elevation_m.map_or(bank + 0.15, |z| z - self.terrain.as_ref().map_or(0.0, |t| t.reference_m));
         bank * (1.0 - up) + deck * up
     }
 
@@ -388,7 +385,6 @@ impl MapData {
                 wall.entrance_t = b.entrance_t;
                 wall
             }).collect(),
-            props: self.props.iter().filter(|p| p.kind == PropKind::Deck).cloned().collect(),
             crossings: self.crossings.clone(), kerbs: self.kerbs.clone(), walls: self.walls.clone(),
             areas: self.areas.iter().filter(|a| a.kind.street() || matches!(a.kind, super::AreaKind::Paved | super::AreaKind::CarPark | super::AreaKind::Playground)).cloned().collect(),
             kerb_m: self.kerb_m,
@@ -426,7 +422,6 @@ impl MapData {
                 }
                 Feature::Seg { .. } => 0x400000,
                 Feature::Yard(i) if raised(self.yard_objects[i as usize].kind) => 0x100000 + i,
-                Feature::Deck(i) => 0x300000 + i,
                 _ => return,
             };
             if self.raise(&mut best, ft, p) { support = id; }
@@ -442,6 +437,15 @@ impl MapData {
             WayKind::Alley => &self.alleys,
             WayKind::Path => &self.paths,
             WayKind::Rail => &self.railways,
+        }
+    }
+
+    pub fn ways_mut(&mut self, kind: WayKind) -> &mut Vec<Way> {
+        match kind {
+            WayKind::Road => &mut self.roads,
+            WayKind::Alley => &mut self.alleys,
+            WayKind::Path => &mut self.paths,
+            WayKind::Rail => &mut self.railways,
         }
     }
 
@@ -497,9 +501,6 @@ impl MapData {
         for (i, k) in streets.heads.iter().enumerate() { f(bb(&[k.at], k.reach() + 2.0), Feature::Head(i as u32)); }
         for (i, x) in self.crossings.iter().enumerate() { f(bb(&[x.at], x.width * 0.5 + 4.0), Feature::Crossing(i as u32)); }
         for (i, a) in self.areas.iter().enumerate() { f(bb(&a.polygon, super::ground::BANK_M + 0.3), Feature::Area(i as u32)); }
-        for (pi, pr) in self.props.iter().enumerate().filter(|(_, p)| p.kind == PropKind::Deck) {
-            f(bb(&[pr.pos], 2.5), Feature::Deck(pi as u32));
-        }
         for (bi, b) in self.buildings.iter().enumerate() {
             f(bb(&b.footprint, STEP_OUT + STEP_HALF_OUT + STEP_HALF_ALONG + 0.5), Feature::Building(bi as u32));
         }
@@ -518,12 +519,6 @@ impl MapData {
     }
 
     fn top(&self, ft: Feature, p: Vec2) -> Option<Surface> {
-        let turned = |pos: Vec2, (l, w): (f32, f32)| {
-            let d = p - pos;
-            if d.len() > 0.5 * l.hypot(w) { return false }
-            let yaw = self.facing_of(pos).map_or_else(|| prop_yaw(pos), |f| f.x.atan2(-f.y));
-            (d.x * yaw.cos() + d.y * yaw.sin()).abs() <= l * 0.5 && (d.x * yaw.sin() - d.y * yaw.cos()).abs() <= w * 0.5
-        };
         let (height, kind) = match ft {
             Feature::Seg { kind, way, seg } => {
                 let w = &self.ways(kind)[way as usize];
@@ -531,11 +526,6 @@ impl MapData {
                 let (s, lat) = f.local(p);
                 if !(0.0..=f.len).contains(&s) || lat.abs() > w.width * 0.5 + 0.1 { return None }
                 (self.bridge_height(w, w.along_to(seg as usize) + s), SurfaceKind::Deck)
-            }
-            Feature::Deck(pi) => {
-                let pos = self.props[pi as usize].pos;
-                if !turned(pos, DECK_SIZE) { return None }
-                (self.ground_height(pos) + DECK_TOP, SurfaceKind::Deck)
             }
             Feature::Yard(yi) => {
                 let y = &self.yard_objects[yi as usize];
@@ -559,7 +549,7 @@ impl MapData {
     pub fn thing_base(&self, t: &crate::humans::Thing) -> f32 {
         let mut best = self.stand(t.pos).0;
         self.each_feature(t.pos, &mut |ft| {
-            if matches!(ft, Feature::Seg { .. } | Feature::Deck(_)) || matches!(ft, Feature::Yard(i) if matches!(self.yard_objects[i as usize].kind, YardKind::Deck | YardKind::Steps)) {
+            if matches!(ft, Feature::Seg { .. }) || matches!(ft, Feature::Yard(i) if matches!(self.yard_objects[i as usize].kind, YardKind::Deck | YardKind::Steps | YardKind::Porch)) {
                 self.raise(&mut best, ft, t.pos);
             }
         });

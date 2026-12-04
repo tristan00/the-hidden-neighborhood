@@ -250,7 +250,7 @@ pub fn apply_to_osm(osm: &mut crate::osm::Osm, r: &Registers) {
             _ => t.get(k).is_some_and(|x| x == v),
         };
         let covered = osm.ways.iter().any(|w| w.geom.len() >= 4 && same(&w.tags) && ll_inside(c.0, c.1, &w.geom))
-            || osm.relations.iter().any(|rel| same(&rel.tags) && rel.outers.iter().any(|o| o.len() >= 4 && ll_inside(c.0, c.1, o)));
+            || osm.relations.iter().any(|rel| same(&rel.tags) && crate::osm::assemble_rings(&rel.outers).iter().any(|o| o.len() >= 3 && ll_inside(c.0, c.1, o)));
         if covered {
             continue;
         }

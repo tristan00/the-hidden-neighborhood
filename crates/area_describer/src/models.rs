@@ -57,8 +57,7 @@ pub struct Gbdt {
 }
 
 impl Gbdt {
-    pub fn from_json(text: &str) -> Result<Gbdt, String> {
-        let raw: RawGbdt = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    fn from_raw(raw: RawGbdt) -> Result<Gbdt, String> {
         let mut trees = Vec::with_capacity(raw.trees.len());
         for it in raw.trees {
             let mut per = Vec::with_capacity(it.len());
@@ -76,6 +75,11 @@ impl Gbdt {
             return Err(format!("{} outputs, baseline {}, trees per iteration {:?}", outputs, raw.baseline.len(), trees.first().map(|t| t.len())));
         }
         Ok(Gbdt { features: raw.features, classes: raw.classes, baseline: raw.baseline, trees })
+    }
+
+    pub fn from_json(text: &str) -> Result<Gbdt, String> {
+        let raw: RawGbdt = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        Self::from_raw(raw)
     }
 
     pub fn predict_with(&self, names: &[&str], row: &[f32]) -> Vec<f64> {
@@ -104,8 +108,14 @@ impl Gbdt {
         e.into_iter().map(|v| v / s).collect()
     }
 
-    pub fn predict_proba(&self, row: &[f32]) -> Vec<f64> {
-        self.proba_with(FEATURES, row)
+    pub fn best_class(&self, names: &[&str], row: &[f32]) -> &str {
+        let p = self.proba_with(names, row);
+        let k = (0..p.len()).max_by(|&a, &b| p[a].total_cmp(&p[b])).unwrap_or(0);
+        &self.classes[k]
+    }
+
+    pub fn best_class_row(&self, row: &[f32]) -> &str {
+        self.best_class(FEATURES, row)
     }
 }
 
@@ -113,24 +123,54 @@ pub(crate) fn disabled(name: &str) -> bool {
     std::env::var("AREA_DESCRIBER_NO_MODELS").is_ok_and(|v| matches!(v.trim(), "1" | "true" | "all") || v.split(',').any(|v| v.trim() == name))
 }
 
-pub(crate) fn load_with(name: &str, text: &str, names: &[&str]) -> Option<Gbdt> {
-    if text.trim() == "{}" || disabled(name) {
-        return None;
-    }
-    match Gbdt::from_json(text) {
+fn validate_raw(label: &str, raw: RawGbdt, names: &[&str]) -> Option<Gbdt> {
+    match Gbdt::from_raw(raw) {
         Ok(m) => {
             let unknown: Vec<&String> = m.features.iter().filter(|f| !names.contains(&f.as_str())).collect();
             if !unknown.is_empty() {
-                eprintln!("area_describer: model {name} reads unknown features {unknown:?}; not used");
+                eprintln!("area_describer: model {label} reads unknown features {unknown:?}; not used");
                 return None;
             }
             Some(m)
         }
         Err(e) => {
+            eprintln!("area_describer: model {label}: {e}; not used");
+            None
+        }
+    }
+}
+
+pub(crate) fn load_with(name: &str, text: &str, names: &[&str]) -> Option<Gbdt> {
+    if text.trim() == "{}" || disabled(name) {
+        return None;
+    }
+    match serde_json::from_str::<RawGbdt>(text) {
+        Ok(raw) => validate_raw(name, raw, names),
+        Err(e) => {
             eprintln!("area_describer: model {name}: {e}; not used");
             None
         }
     }
+}
+
+pub(crate) fn load_bundle_with(name: &str, text: &str, names: &[&str]) -> std::collections::HashMap<String, Gbdt> {
+    let mut out = std::collections::HashMap::new();
+    if text.trim() == "{}" || disabled(name) {
+        return out;
+    }
+    let raw: std::collections::HashMap<String, RawGbdt> = match serde_json::from_str(text) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("area_describer: model bundle {name}: {e}; not used");
+            return out;
+        }
+    };
+    for (k, r) in raw {
+        if let Some(m) = validate_raw(&format!("{name}.{k}"), r, names) {
+            out.insert(k, m);
+        }
+    }
+    out
 }
 
 pub fn roof_model() -> Option<&'static Gbdt> {

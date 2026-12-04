@@ -90,9 +90,22 @@ pub fn wales(http: &HttpClient, proj: &Projection) -> Result<Cloud, String> {
 pub struct Canopy {
     raster: crate::elevation::Georaster,
     affine: Affine,
+    pub title: &'static str,
 }
 
 impl Canopy {
+    pub fn height_at(&self, p: area::Vec2) -> f32 {
+        let mut best = 0.0f32;
+        for k in 0..9 {
+            let (e, n) = self.affine.to_grid((p.x + (k % 3) as f32 - 1.0) as f64, (p.y + (k / 3) as f32 - 1.0) as f64);
+            let h = self.raster.at(e, n);
+            if h.is_finite() && h > best {
+                best = h;
+            }
+        }
+        best
+    }
+
     pub fn holds_tree(&self, p: area::Vec2) -> bool {
         (0..25).any(|k| {
             let (e, n) = self.affine.to_grid((p.x + (k % 5) as f32 - 2.0) as f64, (p.y + (k / 5) as f32 - 2.0) as f64);
@@ -114,7 +127,24 @@ pub fn canopy(http: &HttpClient, proj: &Projection) -> Result<Canopy, String> {
     );
     let bytes = http.get_retry(&url, 90, 2)?;
     let raster = geotiff(&bytes)?;
-    Ok(Canopy { raster, affine: Affine::with(proj, osgb36) })
+    Ok(Canopy { raster, affine: Affine::with(proj, osgb36), title: "canopy from the Vegetation Object Model 2022, Environment Agency (Open Government Licence v3)" })
+}
+
+pub fn meta_canopy(http: &HttpClient, lat: f64, lon: f64, proj: &Projection) -> Result<Canopy, String> {
+    let qk = crate::cog::quadkey(lat, lon, 9);
+    let url = format!("https://dataforgood-fb-data.s3.amazonaws.com/forests/v1/alsgedi_global_v6_float/chm/{qk}.tif");
+    let cog = crate::cog::Cog::open(http, &url)?;
+    let affine = Affine::with(proj, crate::crs::web_mercator);
+    let (x0, y0, x1, y1) = affine.span(proj.size, 15.0);
+    let (c0, r0, w, h) = cog.window_bounds(x0, y1, x1, y0);
+    if w > 2048 || h > 2048 {
+        return Err("Meta/WRI CHM: window exceeds tile bounds".into());
+    }
+    let raw = cog.read_window_u8(http, c0, r0, w, h)?;
+    let v: Vec<f32> = raw.into_iter().map(|b| if b == 255 { f32::NAN } else { b as f32 }).collect();
+    let t = [cog.transform[0] + c0 as f64 * cog.transform[2], cog.transform[1] - r0 as f64 * cog.transform[3], cog.transform[2], cog.transform[3]];
+    let raster = crate::elevation::Georaster::new(w, h, v, t);
+    Ok(Canopy { raster, affine, title: "canopy height from Meta/WRI Global Canopy Height Map 1 m (CC BY 4.0)" })
 }
 
 pub fn in_saxony(lat: f64, lon: f64) -> bool {

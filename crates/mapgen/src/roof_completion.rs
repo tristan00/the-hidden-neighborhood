@@ -42,8 +42,13 @@ fn subtract(poly: &[Vec2], mask: &[Vec2]) -> Vec<Vec<Vec2>> {
 
 fn projection(face: &RoofFace) -> Vec<Vec2> { face.vertices.iter().map(|p| Vec2::new(p[0], p[1])).collect() }
 
-fn uncovered(footprint: &[Vec2], faces: impl Iterator<Item = RoofFace>) -> Vec<Vec<Vec2>> {
+fn uncovered(footprint: &[Vec2], holes: &[Vec<Vec2>], faces: impl Iterator<Item = RoofFace>) -> Vec<Vec<Vec2>> {
     let mut pieces = triangles(footprint);
+    for hole in holes {
+        for mask in triangles(hole) {
+            pieces = pieces.iter().flat_map(|p| subtract(p, &mask)).collect();
+        }
+    }
     for face in faces {
         for mask in triangles(&projection(&face)) {
             pieces = pieces.iter().flat_map(|p| subtract(p, &mask)).collect();
@@ -58,16 +63,16 @@ fn boundary_height(faces: &[RoofFace], p: Vec2) -> Option<f32> {
 
 #[cfg(test)]
 pub fn coverage(b: &Building) -> (f32, f32, f32) {
-    let area = signed_area(&b.footprint).abs();
-    let missing: f32 = uncovered(&b.footprint, b.roof_faces.iter().cloned()).iter().map(|p| signed_area(p).abs()).sum();
-    let remaining: f32 = uncovered(&b.footprint, b.roof_faces.iter().chain(&b.roof_completion).cloned()).iter().map(|p| signed_area(p).abs()).sum();
+    let area = signed_area(&b.footprint).abs() - b.holes.iter().map(|h| signed_area(h).abs()).sum::<f32>();
+    let missing: f32 = uncovered(&b.footprint, &b.holes, b.roof_faces.iter().cloned()).iter().map(|p| signed_area(p).abs()).sum();
+    let remaining: f32 = uncovered(&b.footprint, &b.holes, b.roof_faces.iter().chain(&b.roof_completion).cloned()).iter().map(|p| signed_area(p).abs()).sum();
     (area, missing, remaining)
 }
 
 pub fn complete(map: &mut MapData) {
     for b in map.buildings.iter_mut().filter(|b| !b.roof_faces.is_empty()) {
         b.roof_completion.clear();
-        let holes = uncovered(&b.footprint, b.roof_faces.iter().cloned());
+        let holes = uncovered(&b.footprint, &b.holes, b.roof_faces.iter().cloned());
         if holes.is_empty() { continue; }
         let mut reference = b.clone();
         reference.roof_faces.clear();

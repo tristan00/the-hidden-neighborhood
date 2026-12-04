@@ -1,4 +1,3 @@
-use area::geom::clip_convex;
 use super::{blocks_door, centroid, inside, signed_area, Furniture, FurnitureKind, PassageKind, Rect, RoomKind, Stash, StashKind, B, OUTER_WALL_M, R};
 use sim::map::Vec2;
 
@@ -6,7 +5,7 @@ impl<'a> B<'a> {
     pub(super) fn furnish(&mut self, li: usize, kind: RoomKind, rc: Rect, r: &mut R) {
         use FurnitureKind as F;
         let floor = self.level(li).floor_z;
-        let room = clip_convex(&sim::map::outset(&self.b.footprint, -OUTER_WALL_M), &rc.outline(self.f));
+        let room = self.room_outline(li, rc);
         let turn = signed_area(&room).signum();
         let walls: Vec<(Vec2, Vec2, Vec2, f32)> = (0..room.len())
             .map(|i| (room[i], room[(i + 1) % room.len()]))
@@ -99,7 +98,7 @@ impl<'a> B<'a> {
             _ => &[],
         };
         let relax = |p: &Furniture, placed: &[Furniture]| {
-            p.corners().iter().all(|q| inside(*q, &room) && inside(*q, &self.b.footprint))
+            p.corners().iter().all(|q| inside(*q, &room) && self.level_contains(li, *q, OUTER_WALL_M - 0.05))
                 && !self.it.furniture.iter().chain(placed).any(|o| overlaps(o, p))
                 && !blocks_door(&self.it.passages, floor, p)
         };
@@ -166,7 +165,7 @@ impl<'a> B<'a> {
         let reach = Furniture { half: Vec2::new(piece.half.x, piece.half.y + 0.5), ..*piece };
         let hides = piece.kind.top_m() >= 1.4 && self.it.windows.iter().any(|w| w.level == piece.level && [w.a, w.b].iter().any(|q| reach.covers(*q)));
         !hides
-            && piece.corners().iter().all(|q| inside(*q, &self.b.footprint) && sim::map::dist_to_boundary(&self.b.footprint, *q) >= OUTER_WALL_M - 0.01)
+            && piece.corners().iter().all(|q| self.level_contains(piece.level as usize, *q, OUTER_WALL_M - 0.02))
             && !self.blocks_way(piece)
             && !self.it.furniture.iter().chain(placed).any(|p| overlaps(p, piece))
     }
@@ -189,5 +188,5 @@ impl<'a> B<'a> {
 }
 
 pub(super) fn overlaps(a: &Furniture, b: &Furniture) -> bool {
-    a.level == b.level && (a.corners().iter().any(|q| b.covers(*q)) || b.corners().iter().any(|q| a.covers(*q)) || a.covers(b.centre) || b.covers(a.centre))
+    a.level == b.level && super::obb_hits(a.centre, a.along, a.half, b.centre, b.along, b.half)
 }

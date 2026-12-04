@@ -30,7 +30,7 @@ pub fn probabilities(net: &Net, n: usize, x: &[u8]) -> Vec<f32> {
 pub fn fill_lots(m: &mut Scene, n: usize, x: &[u8]) -> usize {
     let split = shared_lots(m);
     let homes = homes(m);
-    if homes.iter().all(|&h| lot_of(m, h).is_some_and(|l| !split[l])) {
+    if homes.iter().all(|&h| m.lot_of(h).is_some_and(|l| !split[l])) {
         return 0;
     }
     let Some(net) = net() else { return 0 };
@@ -45,14 +45,10 @@ fn homes(m: &Scene) -> Vec<Vec2> {
     m.buildings.iter().filter(home).map(|b| centroid(&b.footprint)).collect()
 }
 
-fn lot_of(m: &Scene, p: Vec2) -> Option<usize> {
-    m.lots.iter().position(|l| point_in_polygon(p, &l.outline))
-}
-
 fn shared_lots(m: &Scene) -> Vec<bool> {
     let mut held = vec![(0, 0); m.lots.len()];
     for b in m.buildings.iter().filter(home) {
-        if let Some(l) = lot_of(m, centroid(&b.footprint)) {
+        if let Some(l) = m.lot_of(centroid(&b.footprint)) {
             if b.kind == BuildingKind::Apartments { held[l].1 += 1 } else { held[l].0 += 1 }
         }
     }
@@ -71,14 +67,26 @@ fn place(m: &mut Scene, n: usize, prob: &[f32], split: &[bool]) -> usize {
         }
     }
     let found = crate::partition::lots(n, prob, m, &zone);
-    let mut keep = split.iter().map(|s| !s);
+    let owners: Vec<Option<usize>> = found.iter().map(|outline| m.lot_of_where(centroid(outline), |l| split[l])).collect();
+    let mut counts = vec![0usize; m.lots.len()];
+    for o in owners.iter().flatten() {
+        counts[*o] += 1;
+    }
+    let replaced: Vec<bool> = (0..m.lots.len()).map(|l| split[l] && counts[l] >= 2).collect();
+    let meta: Vec<(f32, u16)> = m.lots.iter().map(|l| (l.storeys, l.year_built)).collect();
+    let mut keep = replaced.iter().map(|r| !r);
     m.lots.retain(|_| keep.next().unwrap());
     let homes = homes(m);
-    let added = found.len();
-    m.lots.extend(found.into_iter().map(|outline| {
+    let mut added = 0usize;
+    for (outline, owner) in found.into_iter().zip(owners) {
+        if owner.is_some_and(|l| !replaced[l]) {
+            continue;
+        }
+        let (storeys, year_built) = owner.map_or((0.0, 0), |l| meta[l]);
         let residential = homes.iter().any(|&h| point_in_polygon(h, &outline));
-        Lot { outline, storeys: 0.0, year_built: 0, residential, surveyed: false }
-    }));
+        m.lots.push(Lot { outline, storeys, year_built, residential, surveyed: false });
+        added += 1;
+    }
     added
 }
 
@@ -141,5 +149,18 @@ mod tests {
         let prob = two_lots(80);
         assert_eq!(place(&mut m, 80, &prob, &[]), 1);
         assert!(m.lots[0].outline.iter().all(|p| p.x <= 21.0));
+    }
+
+    #[test]
+    fn failed_split_preserves_surveyed_lot_and_successful_split_keeps_metadata() {
+        let mut m = scene();
+        let big = Lot { outline: rect(4.0, 4.0, 36.0, 36.0), storeys: 2.5, year_built: 1954, residential: true, surveyed: true };
+        m.lots.push(big.clone());
+        let empty = vec![0.0; 3 * 80 * 80];
+        assert_eq!(place(&mut m, 80, &empty, &[true]), 0);
+        assert_eq!(m.lots, vec![big]);
+        assert_eq!(place(&mut m, 80, &two_lots(80), &[true]), 2);
+        assert_eq!(m.lots.len(), 2);
+        assert!(m.lots.iter().all(|l| l.year_built == 1954 && (l.storeys - 2.5).abs() < 1e-6));
     }
 }

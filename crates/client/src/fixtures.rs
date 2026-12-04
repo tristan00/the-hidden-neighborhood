@@ -1134,17 +1134,6 @@ fn manhole(k: &mut Kit, st: &Street) {
     k.pair_x(0.31, 0.012, 0.0, v(0.03, 0.004, 0.05));
 }
 
-fn drain(k: &mut Kit, st: &Street) {
-    let (w, d) = if land(st.country) == Land::Us { (0.9f32, 0.5f32) } else { (0.46, 0.46) };
-    let n = ((w - 0.1) / 0.06) as usize;
-    let step = (w - 0.1) / n.max(1) as f32;
-    k.paint(IRON, S::Galvanised, 0.0).boxed(Vec3::Y * 0.012, v(w, 0.024, d))
-        .paint(Color::BLACK, S::Plain, 0.0).boxed(Vec3::Y * 0.0225, v(w - 0.1, 0.006, d - 0.1))
-        .paint(candy(64, 62, 60), S::Galvanised, 0.0)
-        .slat_run(v(step * 0.5 - (w - 0.1) * 0.5, 0.029, 0.0), Vec3::X * step, n, v(0.026, 0.014, d - 0.08), 0.0, FRONT, |_, _| {})
-        .boxed(Vec3::Y * 0.029, v(w - 0.08, 0.014, 0.03));
-}
-
 fn planter(k: &mut Kit, m: &mut Marks, st: &Street) {
     if st.seed & 1 == 0 {
         k.paint(candy(172, 168, 158), S::Concrete, 0.2)
@@ -1232,8 +1221,8 @@ fn mini_roundabout(k: &mut Kit, hand: f32) {
 
 pub fn fixture(k: &mut Kit, m: &mut Marks, kind: F, st: &Street) {
     let l = land(st.country);
-    if matches!(kind, F::Manhole | F::MiniRoundabout | F::TrafficCalming | F::UnmarkedCrossing | F::Drain) || st.model() == "stolperstein" {
-        k.at.y -= if kind == F::Drain { 0.026 } else { 0.004 };
+    if matches!(kind, F::Manhole | F::MiniRoundabout | F::TrafficCalming | F::UnmarkedCrossing) || st.model() == "stolperstein" {
+        k.at.y -= 0.004;
     }
     match kind {
         F::StreetLight => streetlight(k, m, st),
@@ -1281,7 +1270,7 @@ pub fn fixture(k: &mut Kit, m: &mut Marks, kind: F, st: &Street) {
         F::Camera => camera(k),
         F::Defibrillator => defibrillator(k, m),
         F::Manhole => manhole(k, st),
-        F::Drain => drain(k, st),
+        F::Drain => {}
         F::Planter => planter(k, m, st),
         F::PlayEquipment | F::FitnessEquipment => crate::playground::item(k, m, st, kind == F::FitnessEquipment),
         F::Toilets => toilets(k, m, st),

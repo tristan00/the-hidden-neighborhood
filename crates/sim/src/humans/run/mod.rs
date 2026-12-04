@@ -110,6 +110,7 @@ pub enum PeopleEvent {
     GarageClosed { door: u32 },
     CarLeft { car: u32 },
     CarParked { car: u32 },
+    CameraSpotted { camera: u32, animal: EntityId },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -194,7 +195,9 @@ pub fn step_humans(st: &mut HumansState, shared: &mut Shared, map: &MapData) {
         shared.journal.push(Event { tick, kind: EventKind::PlayerCaught { by } });
     }
     things::step_doors(st, tick);
+    step_traffic(st, shared, clock_s);
     things::step_lights(st, shared, &animals, clock_s);
+    ai::step_cameras(st, shared, map, &animals, clock_s);
     let dark = super::senses::light_at(st.plan.daylight_on(0), clock_s, &[], Vec2::new(0.0, 0.0)) < 0.5;
     let mut lit = vec![false; st.households.len()];
     if dark {
@@ -258,6 +261,134 @@ pub fn step_humans(st: &mut HumansState, shared: &mut Shared, map: &MapData) {
         life_mut(st, w).tell = tell;
         let p = presence_of(life(st, w));
         set_presence(st, w, p);
+    }
+}
+
+fn traffic_active(v: super::plan::VehicleKind, hr: f32) -> bool {
+    match v {
+        super::plan::VehicleKind::DeliveryVan => (6.5..18.5).contains(&hr),
+        super::plan::VehicleKind::Bus | super::plan::VehicleKind::Tram => (6.0..23.0).contains(&hr),
+        super::plan::VehicleKind::Car => true,
+    }
+}
+
+fn traffic_headway(f: &super::plan::TrafficFlow, hr: f32) -> f64 {
+    let diurnal = if !(6.0..23.0).contains(&hr) { 3.5 } else if (7.0..9.5).contains(&hr) || (16.5..19.0).contains(&hr) { 0.65 } else { 1.0 };
+    (f.headway_s * if f.vehicle == super::plan::VehicleKind::Car { diurnal } else { 1.0 }).max(8.0) as f64
+}
+
+fn place_along_route(c: &mut super::CarState, f: &super::plan::TrafficFlow, mut t_s: f64) -> bool {
+    let mut p = f.route[0].p;
+    for i in 1..f.route.len() {
+        let q = f.route[i].p;
+        let d = super::dist(p, q) as f64;
+        let v = f.route[i].v_max.max(2.0) as f64;
+        let seg_s = d / v;
+        if t_s <= seg_s || seg_s < 1e-6 {
+            let frac = if seg_s > 1e-6 { (t_s / seg_s) as f32 } else { 0.0 };
+            let h = norm(q - p);
+            c.pos = p.lerp(q, frac);
+            c.heading = h;
+            c.speed = v as f32;
+            c.seg = i;
+            c.away = false;
+            return true;
+        }
+        t_s -= seg_s;
+        p = q;
+    }
+    false
+}
+
+pub(in crate::humans) fn seed_traffic(st: &mut HumansState, clock_s: u32) {
+    let hr = (clock_s % 86_400) as f32 / 3600.0;
+    let now64 = st.plan_tick as f64 * crate::core::DT as f64;
+    let mut on_road = [0usize; 4];
+    for (c, f) in st.traffic.iter_mut().zip(&st.plan.traffic) {
+        c.away = true;
+        c.speed = 0.0;
+        if f.route.len() < 2 || f.headway_s <= 0.0 || !traffic_active(f.vehicle, hr) {
+            continue;
+        }
+        let hw = traffic_headway(f, hr);
+        let age = (now64 + f.phase_s as f64).rem_euclid(hw);
+        if place_along_route(c, f, age) {
+            on_road[f.vehicle as usize] += 1;
+        }
+    }
+    for (i, (c, f)) in st.traffic.iter_mut().zip(&st.plan.traffic).enumerate() {
+        if !c.away || f.route.len() < 2 || f.headway_s <= 0.0 || !traffic_active(f.vehicle, hr) {
+            continue;
+        }
+        let want = if f.vehicle == super::plan::VehicleKind::Car { 2 } else { 1 };
+        if on_road[f.vehicle as usize] >= want {
+            continue;
+        }
+        let route_s: f64 = f.route.windows(2).map(|w| super::dist(w[0].p, w[1].p) as f64 / w[1].v_max.max(2.0) as f64).sum();
+        if route_s > 0.5 {
+            let frac = match f.vehicle {
+                super::plan::VehicleKind::DeliveryVan => 0.14,
+                super::plan::VehicleKind::Bus | super::plan::VehicleKind::Tram => 0.28,
+                super::plan::VehicleKind::Car => 0.42 + 0.14 * (i % 3) as f64,
+            };
+            if place_along_route(c, f, route_s * frac) {
+                on_road[f.vehicle as usize] += 1;
+            }
+        }
+    }
+}
+
+fn step_traffic(st: &mut HumansState, shared: &Shared, clock_s: u32) {
+    let dt = crate::core::DT;
+    let hr = (clock_s % 86_400) as f32 / 3600.0;
+    for (c, f) in st.traffic.iter_mut().zip(&st.plan.traffic) {
+        if f.route.len() < 2 || f.headway_s <= 0.0 {
+            c.away = true;
+            continue;
+        }
+        let active = traffic_active(f.vehicle, hr);
+        let hw = traffic_headway(f, hr);
+        if c.away {
+            if !active {
+                continue;
+            }
+            let now64 = st.plan_tick as f64 * dt as f64;
+            let prev64 = (st.plan_tick.saturating_sub(1)) as f64 * dt as f64;
+            let ph = f.phase_s as f64;
+            if ((now64 + ph) / hw).floor() > ((prev64 + ph) / hw).floor() {
+                c.pos = f.route[0].p;
+                c.heading = norm(f.route[1].p - f.route[0].p);
+                c.speed = f.route[0].v_max.max(2.0);
+                c.seg = 1;
+                c.away = false;
+            }
+            continue;
+        }
+        let (half, long) = (f.width_m * 0.5, f.length_m * 0.5);
+        let room = shared.movers.in_road(c.pos, c.heading, half, long + ROAD_LOOK_M).map(|s| (s - long - ROAD_STOP_M).max(0.0));
+        let tgt = f.route[c.seg];
+        let v_cap = tgt.v_max.max(2.0);
+        let want = room.map_or(v_cap, |r| v_cap.min((2.0 * 2.5 * r).sqrt()));
+        c.speed = if c.speed < want { (c.speed + 2.5 * dt).min(want) } else { (c.speed - 4.0 * dt).max(want) };
+        let mut step = c.speed * dt;
+        while step > 0.0 && c.seg < f.route.len() {
+            let q = f.route[c.seg].p;
+            let d = super::dist(c.pos, q);
+            if d <= step {
+                step -= d;
+                if d > 1e-4 { c.heading = norm(q - c.pos); }
+                c.pos = q;
+                c.seg += 1;
+            } else {
+                c.heading = norm(q - c.pos);
+                c.pos = c.pos + c.heading * step;
+                step = 0.0;
+            }
+        }
+        if c.seg >= f.route.len() {
+            c.away = true;
+            c.speed = 0.0;
+        }
     }
 }
 

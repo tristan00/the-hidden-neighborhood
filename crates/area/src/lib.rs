@@ -40,13 +40,23 @@ pub fn areas_dir() -> PathBuf {
 }
 
 pub fn country_at(lat: f64, lon: f64) -> Option<&'static str> {
+    let between = |a: f64, b: f64| (a..b).contains(&lon);
     let canada = (lat >= 49.0 && lon < -52.0 && lon > -141.0)
-        || ((43.55..49.0).contains(&lat) && (-83.0..-64.0).contains(&lon) && !(lat < 45.0 && lon > -76.3) && !(lat < 44.9 && lon < -79.9 && lon > -82.4))
-        || ((42.0..43.55).contains(&lat) && (-83.0..-80.5).contains(&lon));
+        || (between(-95.15, -89.5) && lat > 48.0 + (-89.5 - lon) / 5.65)
+        || (between(-89.5, -84.5) && lat > 48.0)
+        || (between(-84.5, -82.4) && lat > 46.3)
+        || (between(-82.4, -79.8) && lat > 42.3)
+        || (between(-79.8, -79.05) && lat > 43.0)
+        || (between(-79.05, -76.5) && lat > 43.6)
+        || (between(-76.5, -74.7) && lat > 44.1 + (lon + 76.5) * 0.5)
+        || (between(-74.7, -71.5) && lat > 45.01)
+        || ((45.01..49.0).contains(&lat) && (-71.5..-52.0).contains(&lon) && !(lat < 47.45 && lon < -67.8))
+        || ((43.5..49.0).contains(&lat) && (-66.9..-52.0).contains(&lon));
     if canada {
         return Some("CA");
     }
-    if (24.0..49.5).contains(&lat) && (-125.0..-66.0).contains(&lon) || ((18.5..22.5).contains(&lat) && (-161.0..-154.5).contains(&lon)) || ((51.0..71.5).contains(&lat) && (-179.0..-130.0).contains(&lon)) {
+    let us_boxes = [(24.4, -125.0, 49.4, -66.9), (51.0, -179.0, 71.5, -129.9), (18.5, -161.0, 22.5, -154.5), (17.8, -67.4, 18.6, -65.2)];
+    if us_boxes.iter().any(|&(s, w, n, e)| (s..=n).contains(&lat) && (w..=e).contains(&lon)) {
         return Some("US");
     }
     if (45.8..47.81).contains(&lat) && (5.95..10.5).contains(&lon)
@@ -107,6 +117,103 @@ pub struct Area {
     pub wires: Vec<Wire>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub watercourses: Vec<Watercourse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub demographics: Option<Demographics>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub climate: Option<Climate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ecology: Option<Ecology>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transit: Vec<TransitLine>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub civic: Option<Civic>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drainage: Option<Drainage>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Drainage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drain_spacing_m: Option<f32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub modelled: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Demographics {
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f32; 5]>,
+    pub mean_size: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub children: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub senior: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_car: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_car: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_share: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub median_year_built: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub single_family_share: Option<f32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub modelled: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Climate {
+    pub source: String,
+    pub mean_temp_c: f32,
+    pub min_temp_c: f32,
+    pub max_temp_c: f32,
+    pub precip_mm_yr: f32,
+    pub humidity_pct: f32,
+    pub frost_months: u8,
+    pub arid: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Ecology {
+    pub source: String,
+    pub palm_share: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evergreen_share: Option<f32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tree_genera: Vec<(TreeGenus, f32)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wildlife: Vec<(String, u32)>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub modelled: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitMode {
+    #[default]
+    Bus,
+    Tram,
+    Rail,
+    Subway,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TransitLine {
+    pub name: String,
+    pub mode: TransitMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headway_min: Option<f32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stops: Vec<Vec2>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Civic {
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waste_day: Option<u8>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -138,6 +245,10 @@ pub struct Known {
 impl Known {
     pub fn barriers_seen(&self) -> bool {
         self.objects || self.elevation == Some(Elevation::DenseCloud)
+    }
+
+    pub fn cloud_elevation(&self) -> bool {
+        matches!(self.elevation, Some(Elevation::Cloud | Elevation::DenseCloud))
     }
 }
 
@@ -197,6 +308,10 @@ pub struct Street {
     pub sidewalk_surface: Option<StreetSurface>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handrail: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aadt: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub aadt_modelled: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -303,6 +418,8 @@ pub struct Ground {
     pub leaf_type: Option<LeafType>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capacity: Option<u16>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub modelled: bool,
 }
 
 impl Ground {
@@ -359,7 +476,6 @@ pub struct Lot {
 pub struct Side {
     pub line: Vec<Vec2>,
     pub barrier: Option<SideBarrier>,
-    pub canopy: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -405,6 +521,32 @@ pub struct Building {
     pub entrances: Vec<Entrance>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<BuildingPart>,
+    #[serde(default, skip_serializing_if = "BuildingModelled::is_empty")]
+    pub modelled: BuildingModelled,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BuildingModelled {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eaves_m: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ridge_m: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storeys: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roof_shape: Option<RoofShape>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roof_material: Option<RoofMaterial>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wall: Option<Wall>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<HouseStyle>,
+}
+
+impl BuildingModelled {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

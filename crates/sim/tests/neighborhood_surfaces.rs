@@ -105,7 +105,7 @@ fn terrain_offsets_fences_gates_trees_and_observed_fixture_heights() {
     let mut m = bare();
     m.fences.push(map::Fence::new(vec![Vec2::new(5.0, 0.0), Vec2::new(5.0, 15.0)], 1.5));
     m.props.push(map::Prop { kind: map::PropKind::Tree, pos: Vec2::new(2.0, 2.0) });
-    m.trees.push(map::Tree { prop: 0, height_m: 6.0, trunk_radius_m: 0.2, crown_radius_m: 2.0, lowest_branch_m: 1.0, palm: false, source: map::Source::Osm, height_measured: true, leaf_type: None, leaf_cycle: None, genus: None, species: None });
+    m.trees.push(map::Tree { prop: 0, height_m: 6.0, trunk_radius_m: 0.2, crown_radius_m: 2.0, lowest_branch_m: 1.0, palm: false, source: map::Source::Osm, height_measured: true, leaf_type: None, leaf_cycle: None, genus: None, species: None, hollow_m: None, nest: false });
     m.props.push(map::Prop { kind: map::PropKind::Streetlamp, pos: Vec2::new(10.0, 2.0) });
     m.fixture_details.push(map::FixtureDetail { prop: 1, height_m: Some(8.0), ..Default::default() });
     m.place_on_terrain();
@@ -305,7 +305,7 @@ fn canopy_hottub_fountain_wires_and_holes_have_sim_parity() {
     m.yard_objects.push(map::YardObject { kind: map::YardKind::Canopy, outline: sq(25.0, 5.0, 4.0), height_m: 2.8, source: map::Source::Observed, colour: None, surface: None });
     m.yard_objects.push(map::YardObject { kind: map::YardKind::HotTub, outline: sq(35.0, 5.0, 2.5), height_m: 0.9, source: map::Source::Observed, colour: None, surface: None });
     m.props.push(map::Prop { kind: map::PropKind::Fixture(map::FixtureKind::Fountain), pos: Vec2::new(45.0, 6.0) });
-    m.wires.push(map::Wire { points: vec![Vec2::new(50.0, 5.0), Vec2::new(60.0, 5.0)], height_m: 6.0, kind: map::WireKind::Power });
+    m.wires.push(map::Wire { points: vec![Vec2::new(50.0, 5.0), Vec2::new(60.0, 5.0)], height_m: 6.0, heights_m: Vec::new(), service_drop: false, kind: map::WireKind::Power });
     m.build_index();
 
     assert!(!m.is_blocked(Vec2::new(11.0, 11.0)));

@@ -6,6 +6,8 @@ pub use area::{
 
 mod fence;
 pub use fence::{Fence, FenceMaterial, Opening, OpeningKind};
+mod drainage;
+pub use drainage::{DrainNode, DrainNodeKind, DrainPipe, DrainPipeKind, Underpass, KERB_INSET_M, THROAT_DROP_M};
 mod props;
 pub use props::{fixture_size, is_fruit_tree, FixtureDetail, Prop, PropKind, Tree};
 mod index;
@@ -24,9 +26,9 @@ pub use interior::{
 mod stores;
 pub use stores::{Hours, Store, StoreCategory};
 mod roofs;
-pub use roofs::{derive_roof_links, nearest_on_boundary, MAX_ROOF_DZ_M, MAX_ROOF_GAP_M};
+pub use roofs::{derive_canopy_links, derive_roof_links, nearest_on_boundary, MAX_ROOF_DZ_M, MAX_ROOF_GAP_M};
 mod car;
-pub use car::{car_forms, car_pick, car_pose, car_sized, car_solids, car_stir, smax, CarForm, BED_M, CAR_FORMS};
+pub use car::{car_forms, car_pick, car_pose, car_sized, car_solids, car_stir, smax, transit_solids, CarForm, BED_M, CAR_FORMS};
 mod fixture_solids;
 pub use fixture_solids::{cabinet_size, gym_kind, model_key};
 mod fronts;
@@ -38,14 +40,14 @@ mod roof_pieces;
 pub use roof_pieces::{roof_pieces, PieceKind, RoofPiece};
 mod solids;
 pub use solids::{
-    car_front, hedge_half, low_signs, poly_gap, porch_door, porch_turned, retaining, ring_poly, seg_gap, sign_plates, thing_solids, tree_stem, trunk_flare,
+    car_front, hedge_half, low_signs, outward_u, poly_gap, porch_door, retaining, ring_poly, seg_gap, sign_plates, thing_solids, tree_stem, trunk_flare,
     yard_axes, Form, Gap, Owner, SignPlate, Solid, COPING, FENCE_CAP, GATE_SWING, HEDGE_REACH, NEVER, PARAPET_OUT, PARAPET_RISE, PIER, POOL_APRON,
     POOL_RIM, PORCH_HEAD,
 };
 mod surface;
 pub use surface::{
     dist_to_way, door_of, is_rectangle, longest_edge_dir, outset, pitched_roof, prop_yaw, roof_height, surface_height, vary, Door, PitchedRoof,
-    RoofForm, Surface, SurfaceKind, WayKind, DECK_SIZE, DECK_TOP, FENCE_TOP_HALF_WIDTH, RAIL_MIN_WIDTH, ROOF_EAVE_DROP, ROOF_OVERHANG,
+    RoofForm, Surface, SurfaceKind, WayKind, FENCE_TOP_HALF_WIDTH, RAIL_MIN_WIDTH, ROOF_EAVE_DROP, ROOF_OVERHANG,
     SOLID_REACH_M, STEP_HALF_ALONG, STEP_HALF_OUT, STEP_OUT, STEP_TOP,
 };
 
@@ -199,6 +201,7 @@ pub struct Way {
     pub name: Option<String>,
     pub surface: Option<StreetSurface>,
     pub sidewalk_surface: Option<StreetSurface>,
+    pub width_modelled: bool,
     pub sidewalk_modelled: bool,
     pub oneway: Option<bool>,
     pub lanes: Option<u8>,
@@ -209,6 +212,7 @@ pub struct Way {
     pub speed_limit_kph: Option<u16>,
     pub smoothness: Option<Smoothness>,
     pub handrail: bool,
+    pub aadt: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -317,10 +321,6 @@ pub enum AreaKind {
     Pit,
 }
 
-pub fn desert_at(lat: f64, lon: f64) -> bool {
-    (31.0..37.6).contains(&lat) && (-118.0..-104.0).contains(&lon) && !(lon < -117.0 && lat < 34.3)
-}
-
 impl AreaKind {
     pub fn lot(self) -> bool { matches!(self, AreaKind::Paved | AreaKind::CarPark) }
     pub fn carriage(self) -> bool { matches!(self, AreaKind::Carriageway | AreaKind::Bay | AreaKind::Cycleway | AreaKind::Hump) }
@@ -341,6 +341,7 @@ pub struct Area {
     pub height_m: Option<f32>,
     pub leaf_type: Option<LeafType>,
     pub capacity: Option<u16>,
+    pub modelled: bool,
 }
 
 const PLAY_LAWN_M2: f32 = 400.0;
@@ -414,11 +415,152 @@ pub struct Crossing {
     pub kerb: Option<KerbKind>,
 }
 
+pub const SHED_VOID_M: f32 = 0.26;
+pub const PORCH_OPEN_VOID_M: f32 = 0.32;
+pub const BALCONY_MIN_H_M: f32 = 2.6;
+
+#[derive(Clone, Copy, Debug)]
+pub struct GreenhouseSpec {
+    pub ridge: f32,
+    pub eave: f32,
+    pub door_hw: f32,
+    pub door_h: f32,
+    pub has_bench: bool,
+    pub bench_len: f32,
+    pub bench_wid: f32,
+    pub bench_t: f32,
+    pub bench_top: f32,
+    pub bench_thick: f32,
+}
+
+pub fn greenhouse_spec(len: f32, wid: f32, h: f32) -> GreenhouseSpec {
+    let ridge = h.max(1.8);
+    let eave = (ridge - wid * 0.3).max(ridge * 0.62);
+    GreenhouseSpec {
+        ridge,
+        eave,
+        door_hw: 0.42f32.min(wid * 0.35),
+        door_h: (eave - 0.08).min(1.85),
+        has_bench: len > 1.8 && wid > 1.6,
+        bench_len: (len - 0.5).max(0.8),
+        bench_wid: 0.52,
+        bench_t: -wid * 0.5 + 0.36,
+        bench_top: 0.78,
+        bench_thick: 0.04,
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct FireEscapeSpec {
+    pub top: f32,
+    pub step_h: f32,
+    pub levels: usize,
+    pub rail_h: f32,
+    pub ladder_z: f32,
+    pub ladder_top: f32,
+    pub flight_steps: usize,
+}
+
+impl FireEscapeSpec {
+    pub fn level_y(self, lv: usize) -> f32 {
+        (lv as f32 * self.step_h).min(self.top)
+    }
+
+    pub fn flight_y0(self, lv: usize) -> f32 {
+        if lv <= 1 { 0.85 } else { (lv - 1) as f32 * self.step_h }
+    }
+
+    pub fn flight_xs(self, len: f32, lv: usize) -> (f32, f32) {
+        let dir = if lv % 2 == 1 { 1.0 } else { -1.0 };
+        (-dir * len * 0.36, dir * len * 0.36)
+    }
+}
+
+pub fn fire_escape_spec(wid: f32, h: f32) -> FireEscapeSpec {
+    let step_h = 2.85;
+    let top = h.max(3.0);
+    FireEscapeSpec {
+        top,
+        step_h,
+        levels: ((top / step_h).ceil() as usize).clamp(1, 5),
+        rail_h: 0.96,
+        ladder_z: wid * 0.38,
+        ladder_top: step_h.min(top),
+        flight_steps: 8,
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ExteriorStairsSpec {
+    pub top: f32,
+    pub steps: usize,
+    pub land: f32,
+    pub run: f32,
+    pub tread: f32,
+    pub rail_z: f32,
+}
+
+pub fn exterior_stairs_spec(len: f32, wid: f32, h: f32) -> ExteriorStairsSpec {
+    let top = h.max(1.5);
+    let steps = ((top / 0.2).round() as usize).clamp(4, 16);
+    let land = (len * 0.28).clamp(0.8, 1.3);
+    let run = (len - land).max(0.8);
+    ExteriorStairsSpec { top, steps, land, run, tread: run / steps as f32 + 0.04, rail_z: wid * 0.44 }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct LoadingDockSpec {
+    pub top: f32,
+    pub rail_h: f32,
+    pub steps: usize,
+    pub step_dx: f32,
+    pub step_w: f32,
+    pub step_d: f32,
+}
+
+impl LoadingDockSpec {
+    pub fn step_x(self, len: f32, s: usize) -> f32 {
+        len * 0.5 + 0.14 + (self.steps - 1 - s) as f32 * self.step_dx
+    }
+
+    pub fn step_h(self, s: usize) -> f32 {
+        self.top * (s + 1) as f32 / self.steps as f32
+    }
+
+    pub fn step_reach(self) -> f32 {
+        0.14 + (self.steps.saturating_sub(1) as f32) * self.step_dx + self.step_w * 0.5
+    }
+}
+
+pub fn loading_dock_spec(wid: f32, h: f32) -> LoadingDockSpec {
+    LoadingDockSpec { top: h.clamp(0.75, 1.35), rail_h: 0.92, steps: 4, step_dx: 0.24, step_w: 0.26, step_d: wid * 0.65 }
+}
+
+pub fn shed_void(b: &Building) -> f32 {
+    if b.kind == BuildingKind::Shed && b.height >= 1.8 && b.basement != Some(true) {
+        SHED_VOID_M
+    } else {
+        0.0
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wire {
     pub kind: WireKind,
     pub points: Vec<Vec2>,
     pub height_m: f32,
+    pub heights_m: Vec<f32>,
+    pub service_drop: bool,
+}
+
+impl Wire {
+    pub fn point_height(&self, i: usize) -> f32 {
+        self.heights_m.get(i).copied().filter(|h| *h > 0.5).unwrap_or(if self.height_m > 0.5 { self.height_m } else { 8.5 })
+    }
+
+    pub fn sag(&self, len: f32) -> f32 {
+        if self.service_drop { 0.12 + len * 0.005 } else { 0.25 + len * 0.006 }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -513,6 +655,15 @@ pub enum YardKind {
     Shrub,
     Bay,
     Steps,
+    Pond,
+    Puddle,
+    Pergola,
+    Trellis,
+    Balcony,
+    FireEscape,
+    ExteriorStairs,
+    LoadingDock,
+    Bramble,
 }
 
 impl YardKind {
@@ -535,7 +686,31 @@ impl YardKind {
             YardKind::Shrub => 0.9,
             YardKind::Bay => 3.1,
             YardKind::Steps => 0.5,
+            YardKind::Pond => 0.14,
+            YardKind::Puddle => 0.015,
+            YardKind::Pergola => 2.4,
+            YardKind::Trellis => 2.8,
+            YardKind::Balcony => 3.1,
+            YardKind::FireEscape => 6.2,
+            YardKind::ExteriorStairs => 2.6,
+            YardKind::LoadingDock => 1.05,
+            YardKind::Bramble => 1.15,
         }
+    }
+
+    pub fn is_ground_obstacle(self) -> bool {
+        matches!(
+            self,
+            YardKind::HotTub
+                | YardKind::RaisedBed
+                | YardKind::Trampoline
+                | YardKind::PlaySet
+                | YardKind::Woodpile
+                | YardKind::Car
+                | YardKind::Canopy
+                | YardKind::Greenhouse
+                | YardKind::Shrub
+        )
     }
 }
 
@@ -593,10 +768,22 @@ pub struct MapData {
     pub wall_styles: Vec<WallStyle>,
     pub wires: Vec<Wire>,
     pub kerbs: Vec<Kerb>,
+    pub drain_nodes: Vec<DrainNode>,
+    pub drain_pipes: Vec<DrainPipe>,
+    pub underpasses: Vec<Underpass>,
+    pub demographics: Option<area::Demographics>,
+    pub climate: Option<area::Climate>,
+    pub ecology: Option<area::Ecology>,
+    pub transit: Vec<area::TransitLine>,
+    pub civic: Option<area::Civic>,
     pub index: ObstacleIndex,
 }
 
 impl MapData {
+    pub fn is_arid(&self) -> bool {
+        self.climate.as_ref().is_some_and(|c| c.arid)
+    }
+
     pub fn interior_of(&self, bi: usize) -> Option<&Interior> {
         self.interiors.binary_search_by_key(&(bi as u32), |it| it.building).ok().map(|k| &self.interiors[k])
     }

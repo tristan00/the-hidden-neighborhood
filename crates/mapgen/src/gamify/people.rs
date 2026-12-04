@@ -80,6 +80,7 @@ pub fn tendencies(age: u8, role: Role, garden: f32, s: &mut Stream) -> Tendencie
         Role::ShiftWorker => 0.2,
         Role::Student => 0.1,
         Role::Child => 0.12,
+        Role::Staff | Role::Shopper | Role::Pedestrian => 0.2,
     };
     let gardener = (gardener_base * garden + jitter(s, 0.2)).clamp(0.02, 0.95);
     let territorial = (0.25 + 0.35 * gardener + if age >= 60 { 0.1 } else { 0.0 } + if age < 14 { -0.15 } else { 0.0 } + jitter(s, 0.2)).clamp(0.05, 0.95);

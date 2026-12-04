@@ -43,10 +43,11 @@ fn wide(m: &MapData) -> bool {
 
 pub fn import(a: &Area, m: &mut MapData) {
     let mut kinds: Vec<(StreetKind, Vec<Way>)> = [StreetKind::Road, StreetKind::Service, StreetKind::Alley, StreetKind::Path, StreetKind::Steps, StreetKind::Rail].map(|k| (k, Vec::new())).into();
-    for s in a.streets.iter().filter(|s| s.line.len() > 1) {
-        let mut w = Way::new(s.line.clone(), s.width_m.filter(|w| w.is_finite() && *w > 0.0).unwrap_or(0.0));
+    for s in a.streets.iter().filter(|s| s.line.len() > 1 && s.line.iter().all(|p| p.x.is_finite() && p.y.is_finite())) {
+        let line: Vec<Vec2> = s.line.iter().map(|p| Vec2::new(p.x.clamp(0.0, m.width), p.y.clamp(0.0, m.height))).collect();
+        let mut w = Way::new(line, s.width_m.filter(|w| w.is_finite() && *w > 0.0).unwrap_or(0.0));
         let street = matches!(s.kind, StreetKind::Road | StreetKind::Service | StreetKind::Alley);
-        let walk = Edge { kerb_m: 0.0, verge_m: s.verge_m.unwrap_or(0.0), walk_m: s.sidewalk_m.filter(|_| street).unwrap_or(0.0) };
+        let walk = Edge { kerb_m: 0.0, verge_m: s.verge_m.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0), walk_m: s.sidewalk_m.filter(|v| street && v.is_finite() && *v >= 0.0).unwrap_or(0.0) };
         w.edges = [area::Sides::Right, area::Sides::Left].map(|other| if s.sidewalk_sides == other { Edge::default() } else { walk });
         w.class = s.class;
         w.steps = s.kind == StreetKind::Steps;
@@ -60,6 +61,7 @@ pub fn import(a: &Area, m: &mut MapData) {
         w.name = s.name.clone();
         w.surface = s.surface;
         w.sidewalk_surface = s.sidewalk_surface;
+        w.width_modelled = s.width_modelled;
         w.sidewalk_modelled = s.sidewalk_modelled;
         w.oneway = s.oneway;
         w.lanes = s.lanes;
@@ -70,6 +72,7 @@ pub fn import(a: &Area, m: &mut MapData) {
         w.speed_limit_kph = s.speed_limit_kph;
         w.smoothness = s.smoothness;
         w.handrail = s.handrail == Some(true);
+        w.aadt = s.aadt;
         if w.width == 0.0 && !street { w.width = path_width(a, s); }
         kinds.iter_mut().find(|(k, _)| *k == s.kind).unwrap().1.push(w);
     }
@@ -84,7 +87,7 @@ pub fn import(a: &Area, m: &mut MapData) {
 fn path_width(a: &Area, s: &Street) -> f32 {
     let public = |w: &Street| !matches!(w.foot_access, Some(area::FootAccess::Private | area::FootAccess::Destination | area::FootAccess::No));
     let c = area::geom::centroid(&s.line);
-    let mut peers: Vec<f32> = a.streets.iter().filter(|w| w.kind == s.kind && w.paved == s.paved && public(w) == public(s) && area::geom::dist_to_line(c, &w.line) < 150.0).filter_map(|w| w.width_m.filter(|v| v.is_finite() && *v > 0.0)).collect();
+    let mut peers: Vec<f32> = a.streets.iter().filter(|w| !w.width_modelled && w.kind == s.kind && w.paved == s.paved && public(w) == public(s) && area::geom::dist_to_line(c, &w.line) < 150.0).filter_map(|w| w.width_m.filter(|v| v.is_finite() && *v > 0.0)).collect();
     if peers.len() >= 3 { if let Some(w) = median(&mut peers) { return w } }
     match s.kind { StreetKind::Rail => 4.0, _ if !s.paved => 1.2, _ if public(s) => 1.8, _ => 1.5 }
 }
@@ -93,7 +96,7 @@ fn join(mut ways: Vec<Way>) -> Vec<Way> {
     let touching = |ways: &[Way], p: Vec2| ways.iter().map(|w| w.points.iter().filter(|q| same(**q, p)).count()).sum::<usize>();
     let alike = |a: &Way, b: &Way| {
         a.bridge == b.bridge && a.deck_elevation_m.is_none() && b.deck_elevation_m.is_none() && a.unpaved == b.unpaved && a.oneway == b.oneway && a.surface == b.surface && a.steps == b.steps && (a.class == b.class || a.class.is_none() || b.class.is_none())
-            && (a.width == b.width || a.width == 0.0 || b.width == 0.0) && (a.name == b.name || a.name.is_none() || b.name.is_none())
+            && (a.width == b.width || a.width == 0.0 || b.width == 0.0 || a.width_modelled || b.width_modelled) && (a.name == b.name || a.name.is_none() || b.name.is_none())
     };
     'again: loop {
         for i in 0..ways.len() {
@@ -109,13 +112,21 @@ fn join(mut ways: Vec<Way>) -> Vec<Way> {
                 let mut out = if len(&ways[i]) >= len(&b) { ways[i].clone() } else { b.clone() };
                 out.points = ways[i].points.iter().chain(&b.points[1..]).copied().collect();
                 out.name = out.name.or_else(|| ways[i].name.clone()).or(b.name);
-                out.width = ways[i].width.max(b.width);
+                let obs_a = ways[i].width > 0.0 && !ways[i].width_modelled;
+                let obs_b = b.width > 0.0 && !b.width_modelled;
+                out.width = match (obs_a, obs_b) {
+                    (true, false) => ways[i].width,
+                    (false, true) => b.width,
+                    _ => ways[i].width.max(b.width),
+                };
+                out.width_modelled = out.width > 0.0 && !(obs_a || obs_b);
                 out.class = out.class.or(b.class);
                 out.sidewalk_surface = out.sidewalk_surface.or(b.sidewalk_surface);
                 out.sidewalk_modelled = ways[i].sidewalk_modelled || b.sidewalk_modelled;
                 out.speed_limit_kph = out.speed_limit_kph.or(b.speed_limit_kph);
                 out.smoothness = out.smoothness.or(b.smoothness);
                 out.handrail = ways[i].handrail || b.handrail;
+                out.aadt = match (ways[i].aadt, b.aadt) { (Some(a), Some(b)) => Some(a.max(b)), (a, b) => a.or(b) };
                 out.edges = [0, 1].map(|k| ways[i].edges[k].max(b.edges[k]));
                 ways[i] = out;
                 ways.remove(j);
@@ -316,7 +327,7 @@ pub fn fronting(m: &MapData, w: &Way, left: bool) -> f32 {
 
 pub fn drawn(a: &Area, m: &mut MapData) {
     if !a.known.street_surfaces { return }
-    let areas: Vec<&sim::map::Area> = m.areas.iter().filter(|a| a.kind.street() || a.kind.lot()).collect();
+    let areas: Vec<&sim::map::Area> = m.areas.iter().filter(|a| !a.modelled && (a.kind.street() || a.kind.lot())).collect();
     let recorded = |w: &Way| {
         let total = w.along_to(w.points.len() - 1);
         let n = (total / 2.0).ceil().max(1.0) as usize;
@@ -343,18 +354,22 @@ fn usual_walk(m: &MapData) -> f32 {
 fn carriageway(m: &MapData, i: usize, surveyed: usize, trees: &[Vec2], density: f32, flanks: [Option<(f32, f32)>; 2]) -> f32 {
     let w = &m.roads[i];
     let named: Vec<&Way> = m.roads.iter().filter(|o| o.name.is_some() && o.name == w.name).collect();
-    if w.width > 0.0 { return w.width }
-    if let Some(v) = median(&mut named.iter().map(|o| o.width).filter(|v| *v > 0.0).collect::<Vec<_>>()) { return v }
+    if w.width > 0.0 && !w.width_modelled { return w.width }
+    if let Some(v) = median(&mut named.iter().filter(|o| !o.width_modelled).map(|o| o.width).filter(|v| *v > 0.0).collect::<Vec<_>>()) { return v }
     let (na, wide) = (america(m), wide(m));
     let lanes = w.lanes.unwrap_or(if w.oneway == Some(true) { 1 } else { 2 }).clamp(1, 8) as f32;
     let parking: f32 = [w.parking_left, w.parking_right].into_iter().flatten().map(sim::map::parking_depth).sum();
     let town = density >= TOWN_HOMES;
-    let usual = match (w.service || w.unpaved, w.oneway == Some(true)) {
-        (true, _) => return 4.0,
-        _ if w.class == Some(StreetClass::Motorway) => return lanes * 3.6 + 2.0,
-        (_, true) => (lanes * 3.2).max(if wide { 5.5 } else { 3.6 }) + parking,
-        _ if wide => (lanes * 3.2).max(if town { 8.6 } else { 7.2 }) + parking,
-        _ => (lanes * 2.75).max(if town { 5.5 } else { 4.8 }) + parking,
+    let usual = if w.width > 0.0 {
+        w.width
+    } else {
+        match (w.service || w.unpaved, w.oneway == Some(true)) {
+            (true, _) => return 4.0,
+            _ if w.class == Some(StreetClass::Motorway) => return lanes * 3.6 + 2.0,
+            (_, true) => (lanes * 3.2).max(if wide { 5.5 } else { 3.6 }) + parking,
+            _ if wide => (lanes * 3.2).max(if town { 8.6 } else { 7.2 }) + parking,
+            _ => (lanes * 2.75).max(if town { 5.5 } else { 4.8 }) + parking,
+        }
     };
     if let Some(off) = flanks.into_iter().flatten().map(|f| f.0 - f.1 * 0.5).min_by(f32::total_cmp) { return usual.min(2.0 * (off - if na { 0.9 } else { 0.0 })).max(4.5) }
     let width = match right_of_way(m, w, surveyed, &[1.0, -1.0]) {
@@ -510,8 +525,9 @@ pub fn sections(a: &Area, m: &mut MapData) {
 
 fn join_paths(m: &mut MapData) {
     for i in 0..m.paths.len() {
-        for end in [0, m.paths[i].points.len() - 1] {
+        for first in [true, false] {
             let w = &m.paths[i];
+            let end = if first { 0 } else { w.points.len() - 1 };
             let p = w.points[end];
             let near = |o: &Way| dist_to_way(p, o) - o.outer_half();
             if at_edge(m, p) || w.is_bridge() || w.foot_access == Some(FootAccess::Private) { continue }
@@ -521,7 +537,7 @@ fn join_paths(m: &mut MapData) {
             let Some(q) = onto else { continue };
             if (1..=10).any(|k| { let c = p.lerp(q, k as f32 / 10.0); m.buildings.iter().any(|b| dist_to_boundary(&b.footprint, c) < 0.8 || point_in_polygon(c, &b.footprint)) || m.lots.iter().any(|l| l.residential && point_in_polygon(c, &l.outline)) || m.areas.iter().any(|a| a.kind == sim::map::AreaKind::Water && a.contains(c)) || m.railways.iter().any(|r| dist_to_way(c, r) < 5.0) }) { continue }
             let points = &mut m.paths[i].points;
-            if end == 0 { points.insert(0, q) } else { points.push(q) }
+            if first { points.insert(0, q) } else { points.push(q) }
         }
     }
 }
@@ -534,22 +550,25 @@ fn turning_heads(a: &Area, m: &mut MapData) {
         let w = &m.roads[i];
         let mapped = |p: Vec2| circles.iter().any(|c| c.dist(p) < HEAD_REACH_M);
         if w.service || w.unpaved || homes[i] < 3.0 && ![w.points[0], w.points[w.points.len() - 1]].into_iter().any(mapped) { continue }
-        for end in [0, w.points.len() - 1] {
+        for first in [true, false] {
             let w = &m.roads[i];
+            let end = if first { 0 } else { w.points.len() - 1 };
             let p = w.points[end];
             if at_edge(m, p) || m.roads.iter().chain(&m.alleys).enumerate().any(|(j, o)| j != i && dist_to_way(p, o) < o.width * 0.5 + 1.0) || m.roads[i].points.iter().enumerate().any(|(k, q)| k != end && same(*q, p)) { continue }
             let lots = |p: Vec2| m.lots[..crate::surveyed_lots(a)].iter().map(|l| dist_to_boundary(&l.outline, p)).fold(f32::MAX, f32::min);
             let n = HEAD_REACH_M as i32;
             let spread = (-n..=n).flat_map(|x| (-n..=n).map(move |y| Vec2::new(x as f32, y as f32))).filter(|d| d.len() <= HEAD_REACH_M)
                 .filter(|&d| { let q = p + d; dist_to_way(q, w) <= w.width * 0.5 || paved.iter().any(|o| point_in_polygon(q, o)) }).count() as f32;
-            let q = w.points[if end == 0 { 1 } else { end - 1 }];
+            let q = w.points[if first { 1 } else { end - 1 }];
             let bulb = if wide(m) { (-12..=12).flat_map(|x| (-12..=12).map(move |y| Vec2::new(x as f32, y as f32))).filter(|d| d.dot(p - q) >= 0.0).map(|d| p + d)
                 .filter(|c| m.in_bounds(*c) && !m.lots[..crate::surveyed_lots(a)].iter().any(|l| point_in_polygon(*c, &l.outline)))
                 .map(|c| (lots(c) - BULB_STRIP_M, c)).filter(|(r, _)| (w.width * 0.5 + 0.8..BULB_M).contains(r)).max_by(|a, b| a.0.total_cmp(&b.0)) } else { None };
             if let Some((r, c)) = bulb {
                 let w = &mut m.roads[i];
-                if c.dist(p) > 1.0 { w.points.insert(if end == 0 { 0 } else { end + 1 }, c); }
-                if end == 0 { w.turn_start_m = r } else { w.turn_end_m = r }
+                if c.dist(p) > 1.0 {
+                    if first { w.points.insert(0, c); } else { w.points.push(c); }
+                }
+                if first { w.turn_start_m = r } else { w.turn_end_m = r }
                 continue
             }
             let seen = (spread / std::f32::consts::PI).sqrt();
@@ -558,7 +577,7 @@ fn turning_heads(a: &Area, m: &mut MapData) {
             let r = if seen > w.width * 0.5 + 1.5 { seen.clamp(5.0, 12.0) } else { usual }.min(walls).min(if mapped(p) { f32::MAX } else { lots(p).max(w.width * 0.5) });
             if r < w.width * 0.5 + 0.8 { continue }
             let w = &mut m.roads[i];
-            if end == 0 { w.turn_start_m = r } else { w.turn_end_m = r }
+            if first { w.turn_start_m = r } else { w.turn_end_m = r }
         }
     }
 }

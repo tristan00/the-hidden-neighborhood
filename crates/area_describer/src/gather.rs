@@ -61,6 +61,11 @@ pub struct Gathered {
     pub de: Option<crate::de::Registers>,
     pub lod2: Option<Vec<crate::scene::Building>>,
     pub british_buildings: Option<Vec<overture::Footprint>>,
+    pub demographics: Option<area::Demographics>,
+    pub climate: Option<area::Climate>,
+    pub ecology: Option<area::Ecology>,
+    pub transit: Vec<area::TransitLine>,
+    pub civic: Option<area::Civic>,
     pub notes: Vec<Note>,
 }
 
@@ -82,6 +87,11 @@ impl Gathered {
             de: self.de.as_ref(),
             lod2: self.lod2.as_deref(),
             british_buildings: self.british_buildings.as_deref(),
+            demographics: self.demographics.as_ref(),
+            climate: self.climate.as_ref(),
+            ecology: self.ecology.as_ref(),
+            transit: &self.transit,
+            civic: self.civic.as_ref(),
         }
     }
 
@@ -95,7 +105,7 @@ impl Gathered {
     }
     fn merge(&mut self, other: Gathered) {
         if !other.overpass.is_empty() { self.overpass = other.overpass; }
-        if other.parcels.is_some() { self.parcels = other.parcels; }
+        if self.parcels.is_none() && other.parcels.is_some() { self.parcels = other.parcels; }
         if other.aerial.is_some() { self.aerial = other.aerial; }
         if other.fine.is_some() { self.fine = other.fine; }
         if other.lidar.is_some() { self.lidar = other.lidar; }
@@ -109,6 +119,11 @@ impl Gathered {
         if other.de.is_some() { self.de = other.de; }
         if other.lod2.is_some() { self.lod2 = other.lod2; }
         if other.british_buildings.is_some() { self.british_buildings = other.british_buildings; }
+        if other.demographics.is_some() { self.demographics = other.demographics; }
+        if other.climate.is_some() { self.climate = other.climate; }
+        if other.ecology.is_some() { self.ecology = other.ecology; }
+        self.transit.extend(other.transit);
+        if other.civic.is_some() { self.civic = other.civic; }
         self.notes.extend(other.notes);
     }
 }
@@ -119,6 +134,7 @@ enum Chain {
     Aerial,
     Fine,
     Elevation,
+    Canopy,
 }
 
 struct Source<'a> {
@@ -146,7 +162,7 @@ fn photo_detail(a: &aerial::Aerial) -> String {
 
 fn plan<'a>(http: &'a HttpClient, lat: f64, lon: f64, proj: &'a build::Projection) -> Plan<'a> {
     let (sq, size) = (proj.bbox(), proj.size);
-    let in_us = in_us(lat, lon);
+    let in_us = crate::export::in_us(lat, lon);
     let mut plan = Plan(Vec::new());
     plan.add(Kind::Map, "OpenStreetMap", move |g| {
         let text = fetch::fetch(http, lat, lon, size)?;
@@ -193,7 +209,7 @@ fn plan<'a>(http: &'a HttpClient, lat: f64, lon: f64, proj: &'a build::Projectio
             Ok(detail)
         });
     }
-    for p in parcels::providers_for(lat, lon).into_iter().chain(crate::catalogue::covering(lat, lon).map(|r| &r.provider)) {
+    for p in parcels::providers_for(lat, lon) {
         plan.add_chain(Chain::Parcels, Kind::Lots, p.title.as_str(), move |g| {
             let v = parcels::parse(p, &parcels::fetch(http, p, sq)?);
             if v.is_empty() {
@@ -232,7 +248,7 @@ fn plan<'a>(http: &'a HttpClient, lat: f64, lon: f64, proj: &'a build::Projectio
             Ok(format!("{} parcels, {} buildings, {} land-use pieces", r.parcels.len(), r.buildings.len(), r.land_use.len()))
         });
     }
-    for l in crate::layers::LAYERS.iter().filter(|l| (l.covers)(lat, lon)) {
+    let add_layer = |plan: &mut Plan<'a>, l: &'static crate::layers::Layer| {
         let shared = crate::layers::LAYERS.iter().filter(|o| o.title == l.title).count() > 1;
         plan.add(Kind::Map, if shared { l.id } else { l.title }, move |g| {
             let f = crate::layers::read(http, l, sq, proj)?;
@@ -240,14 +256,23 @@ fn plan<'a>(http: &'a HttpClient, lat: f64, lon: f64, proj: &'a build::Projectio
             g.layers.push(f);
             Ok(counts)
         });
+    };
+    for l in crate::layers::LAYERS.iter().filter(|l| l.id != "nsi" && (l.covers)(lat, lon)) {
+        add_layer(&mut plan, l);
     }
     for r in crate::catalogue::covering(lat, lon) {
         plan.add(Kind::Map, r.provider.id.as_str(), move |g| {
-            let f = crate::catalogue::read(http, r, sq, proj)?;
+            let (f, ps) = crate::catalogue::read(http, r, sq, proj)?;
             let counts = f.counts();
             g.layers.push(f);
+            if !ps.is_empty() {
+                g.parcels = Some(ps);
+            }
             Ok(counts)
         });
+    }
+    for l in crate::layers::LAYERS.iter().filter(|l| l.id == "nsi" && (l.covers)(lat, lon)) {
+        add_layer(&mut plan, l);
     }
     for a in crate::catalogue::assets_covering(lat, lon) {
         plan.add(Kind::Map, a.id.as_str(), move |g| {
@@ -265,15 +290,17 @@ fn plan<'a>(http: &'a HttpClient, lat: f64, lon: f64, proj: &'a build::Projectio
             Ok(counts)
         });
     }
-    if in_us || crate::fr_buildings::covers(lat, lon) {
-        plan.add(Kind::Map, "Ground cover", move |g| Ok(g.cover.insert(crate::cover::fetch(http, lat, lon, proj)?).title.into()));
-    }
+    plan.add(Kind::Map, "Ground cover", move |g| Ok(g.cover.insert(crate::cover::fetch(http, lat, lon, proj)?).title.into()));
     if crate::ea_lidar::covers(lat, lon) && !crate::regional::in_wales(lat, lon) && !crate::regional::in_scotland(lat, lon) {
-        plan.add(Kind::Elevation, "EA Vegetation Object Model 2022", move |g| {
+        plan.add_chain(Chain::Canopy, Kind::Elevation, "EA Vegetation Object Model 2022", move |g| {
             g.canopy = Some(crate::regional::canopy(http, proj)?);
             Ok("canopy height".into())
         });
     }
+    plan.add_chain(Chain::Canopy, Kind::Elevation, "Meta/WRI Global Canopy Height 1 m", move |g| {
+        g.canopy = Some(crate::regional::meta_canopy(http, lat, lon, proj)?);
+        Ok("1 m canopy height COG".into())
+    });
     if in_us {
         plan.add_chain(Chain::Aerial, Kind::Imagery, "NAIP", move |g| Ok(photo_detail(g.aerial.insert(aerial::fetch(http, sq, size)?))));
     }
@@ -347,6 +374,54 @@ fn plan<'a>(http: &'a HttpClient, lat: f64, lon: f64, proj: &'a build::Projectio
             Ok(format!("surface + terrain rasters ({} m cells, {}), {} points", p.cell_m, p.year, c.points.len()))
         });
     }
+    plan.add_chain(Chain::Elevation, Kind::Elevation, "Global bare-earth DEM fallback", move |g| {
+        let c = g.lidar.insert(crate::dem::fetch(http, proj)?);
+        Ok(format!("{}, {} ground samples", c.work_unit, c.points.len()))
+    });
+    plan.add(Kind::Places, "Small-area census and housing", move |g| {
+        let out = crate::demographics::fetch(http, lat, lon, proj)?;
+        let mut msg = Vec::new();
+        if let Some(d) = out.demographics {
+            let car = d.no_car.map_or_else(String::new, |v| format!(", no-car {:.0}%", v * 100.0));
+            msg.push(format!("mean hh {:.2}{car} ({})", d.mean_size, d.source));
+            g.demographics = Some(d);
+        }
+        if let Some(l) = out.layer {
+            msg.push(l.counts());
+            g.layers.push(l);
+        }
+        Ok(msg.join("; "))
+    });
+    plan.add(Kind::Map, "NASA POWER climate", move |g| {
+        let c = g.climate.insert(crate::climate::fetch(http, lat, lon)?);
+        Ok(format!("{:.1} C mean, {:.0} mm/yr, arid={}", c.mean_temp_c, c.precip_mm_yr, c.arid))
+    });
+    plan.add(Kind::Map, "GBIF / iNaturalist ecology", move |g| {
+        let e = g.ecology.insert(crate::ecology::fetch(http, lat, lon)?);
+        Ok(format!("{} wildlife species, {} tree genera, palm {:.2}", e.wildlife.len(), e.tree_genera.len(), e.palm_share))
+    });
+    if crate::traffic::covers(lat, lon) {
+        plan.add(Kind::Map, "Open AADT traffic counts", move |g| {
+            let f = crate::traffic::fetch(http, lat, lon, proj)?;
+            let counts = f.counts();
+            g.layers.push(f);
+            Ok(counts)
+        });
+    }
+    plan.add(Kind::Map, "Open GTFS transit", move |g| {
+        let out = crate::transit::fetch(http, lat, lon, proj)?;
+        let n_lines = out.lines.len();
+        let n_stops = out.layer.fixtures.len();
+        g.transit.extend(out.lines);
+        g.layers.push(out.layer);
+        Ok(format!("{n_lines} routes, {n_stops} stops"))
+    });
+    if crate::civic::covers(lat, lon) {
+        plan.add(Kind::Places, "Municipal waste schedule", move |g| {
+            let c = g.civic.insert(crate::civic::fetch(http, lat, lon, sq)?);
+            Ok(format!("waste day {:?} ({})", c.waste_day, c.source))
+        });
+    }
     type Places = fn(&HttpClient, (f64, f64, f64, f64)) -> Result<Vec<atp::BrandPoint>, String>;
     let places: [(&str, Places); 2] = [("AllThePlaces", atp::fetch), ("Overture places", overture::fetch)];
     for (name, fetch) in places {
@@ -385,18 +460,13 @@ pub fn gather_with(http: &HttpClient, lat: f64, lon: f64, size: f64, report: &mu
             g.note(Kind::Lots, "ALKIS vereinfacht", Ok(format!("{n} parcels")));
         }
     }
-    if let (Some(a), Some(f)) = (&g.aerial, &mut g.fine) {
-        if !f.has_nir() && a.has_nir() {
-            f.nir = crate::imagery::resample(&a.nir, a.w, a.h, 1, f.w);
-        }
-    }
     g
 }
 
 fn run_plan(plan: Vec<Source<'_>>, report: &mut Report) -> Gathered {
     let total = plan.len();
     let mut units: Vec<Vec<(usize, Source)>> = Vec::new();
-    let mut chain_slot: [Option<usize>; 4] = [None; 4];
+    let mut chain_slot: [Option<usize>; 5] = [None; 5];
     for (idx, src) in plan.into_iter().enumerate() {
         match src.chain {
             None => units.push(vec![(idx, src)]),
@@ -454,24 +524,6 @@ fn run_plan(plan: Vec<Source<'_>>, report: &mut Report) -> Gathered {
         g.note(kind, name, result);
     }
     g
-}
-
-pub fn in_us(lat: f64, lon: f64) -> bool {
-    let boxes = [(24.4, -125.0, 49.4, -66.9), (51.0, -170.0, 71.5, -129.9), (18.8, -160.3, 22.3, -154.7), (17.8, -67.4, 18.6, -65.2)];
-    boxes.iter().any(|&(s, w, n, e)| (s..=n).contains(&lat) && (w..=e).contains(&lon)) && !in_canada_by_us(lat, lon)
-}
-
-pub fn in_canada_by_us(lat: f64, lon: f64) -> bool {
-    let between = |a: f64, b: f64| (a..b).contains(&lon);
-    (between(-125.0, -95.15) && lat > 49.0)
-        || (between(-95.15, -89.5) && lat > 48.0 + (-89.5 - lon) / 5.65)
-        || (between(-89.5, -84.5) && lat > 48.0)
-        || (between(-84.5, -82.4) && lat > 46.3)
-        || (between(-82.4, -79.8) && lat > 42.3)
-        || (between(-79.8, -79.05) && lat > 43.0)
-        || (between(-79.05, -76.5) && lat > 43.6)
-        || (between(-76.5, -74.7) && lat > 44.1 + (lon + 76.5) * 0.5)
-        || (between(-74.7, -71.5) && lat > 45.01)
 }
 
 fn osm_counts(text: &str) -> String {

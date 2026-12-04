@@ -1,35 +1,67 @@
 use area::geom::nearest_on_segment;
 use super::{
-    centroid, inside, pitched_roof, roof_height, signed_area, BuildingKind, Found, Furniture, FurnitureKind, Habits, MapData, Passage, PassageKind,
-    RoomKind, Stash, StashKind, Window, B, OUTER_WALL_M, R, ROOF_THICK_M, SLAB_M,
+    centroid, inside, pitched_roof, roof_height, signed_area, BuildingKind, Found, Furniture, FurnitureKind, Habits, InnerWall, MapData, Passage,
+    PassageKind, Rect, RoomKind, Stash, StashKind, Window, B, DOOR_W, OUTER_WALL_M, R, ROOF_THICK_M, SLAB_M,
 };
-use sim::map::Vec2;
+use sim::map::{dist_to_boundary, Vec2};
 
 impl<'a> B<'a> {
+    fn emit_open_level(&mut self, li: usize, kind: RoomKind) -> Vec<Rect> {
+        let m = self.mask_for(if li == self.attic().unwrap_or(usize::MAX) { self.top_storey() } else { li });
+        let d = m.decompose(1.2, 0.8);
+        let rects = if d.is_empty() { vec![self.inner] } else { d };
+        let mut kept = Vec::new();
+        for rc in rects {
+            if self.room(li, kind, rc) {
+                kept.push(rc);
+            }
+        }
+        for i in 0..kept.len() {
+            for j in i + 1..kept.len() {
+                if let Some((a, b)) = kept[i].shared(&kept[j]) {
+                    let len = (b.0 - a.0).hypot(b.1 - a.1);
+                    self.door(li, a, b, len * 0.5, true, (len - 0.2).clamp(DOOR_W, 2.0));
+                }
+            }
+        }
+        kept
+    }
+
     pub(super) fn below_and_above(&mut self, found: Found, r: &mut R) {
-        let inn = self.inner;
         if let Some(bl) = self.below() {
             match found {
                 Found::Basement => {
-                    self.room(bl, RoomKind::Basement, inn);
-                    self.furnish(bl, RoomKind::Basement, inn, r);
-                    if r.chance(0.3) {
-                        let p = self.w(inn.s0 + 0.5, inn.t0 + 0.5);
-                        self.it.stashes.push(Stash { kind: StashKind::Pantry, level: bl as u8, pos: p, z: self.level(bl).floor_z + 0.05 });
+                    let rects = self.emit_open_level(bl, RoomKind::Basement);
+                    if let Some(&first) = rects.first() {
+                        self.furnish(bl, RoomKind::Basement, first, r);
+                        if r.chance(0.3) {
+                            let p = self.w((first.s0 + first.s1).min(first.s0 + 0.5), (first.t0 + first.t1).min(first.t0 + 0.5));
+                            if self.level_contains(bl, p, OUTER_WALL_M) {
+                                self.it.stashes.push(Stash { kind: StashKind::Pantry, level: bl as u8, pos: p, z: self.level(bl).floor_z + 0.05 });
+                            }
+                        }
                     }
                 }
-                _ => self.room(bl, RoomKind::Crawlspace, inn),
+                _ => {
+                    self.emit_open_level(bl, RoomKind::Crawlspace);
+                }
             }
         }
         if let Some(at) = self.attic() {
-            self.room(at, RoomKind::Attic, inn);
-            let (cs, ct) = ((inn.s0 + inn.s1) * 0.5, (inn.t0 + inn.t1) * 0.5);
-            let piece = Furniture { kind: FurnitureKind::Boxes, level: at as u8, centre: self.w(cs + r.range(-1.0, 1.0), ct + r.range(-0.6, 0.6)), along: self.f.u, half: Vec2::new(0.5, 0.35) };
-            let top = self.level(at).floor_z + piece.kind.top_m();
-            if piece.corners().iter().all(|q| inside(*q, &self.b.footprint) && roof_height(self.b, *q) - ROOF_THICK_M > top + 0.1) && !self.blocks_way(&piece) {
-                self.it.furniture.push(piece);
+            let rects = self.emit_open_level(at, RoomKind::Attic);
+            if let Some(&first) = rects.first() {
+                let (cs, ct) = first.centre();
+                let piece = Furniture { kind: FurnitureKind::Boxes, level: at as u8, centre: self.w(cs + r.range(-0.6, 0.6), ct + r.range(-0.4, 0.4)), along: self.f.u, half: Vec2::new(0.5, 0.35) };
+                let top = self.level(at).floor_z + piece.kind.top_m();
+                if piece.corners().iter().all(|q| self.level_contains(self.top_storey(), *q, OUTER_WALL_M) && self.local_roof_height(*q) - ROOF_THICK_M > top + 0.1) && !self.blocks_way(&piece) {
+                    self.it.furniture.push(piece);
+                }
             }
         }
+    }
+
+    fn local_roof_height(&self, p: Vec2) -> f32 {
+        roof_height(self.b, p) - self.b.base_m
     }
 
     fn on_edge(&self, e: usize, s: f32, inward: f32) -> (Vec2, Vec2, Vec2) {
@@ -49,6 +81,11 @@ impl<'a> B<'a> {
     fn edges(&self) -> Vec<(usize, f32)> {
         let poly = &self.b.footprint;
         (0..poly.len()).map(|i| (i, poly[i].dist(poly[(i + 1) % poly.len()]))).collect()
+    }
+
+    pub(super) fn door_inward(&self, p: Vec2) -> Vec2 {
+        let (e, s) = self.edge_of(p);
+        self.on_edge(e, s, OUTER_WALL_M + 0.12).0
     }
 
     fn edge_of(&self, p: Vec2) -> (usize, f32) {
@@ -73,6 +110,29 @@ impl<'a> B<'a> {
             })
     }
 
+    fn try_place_window(&mut self, map: &MapData, li: usize, p: Vec2, u: Vec2, into: Vec2, span: f32, width: f32, height: f32) -> Option<(f32, f32)> {
+        let floor = self.level(li).floor_z;
+        let inner = p + into * (OUTER_WALL_M + 0.5);
+        let room = self.it.rooms.iter().find(|r| r.level as usize == li && inside(inner, &r.outline)).map(|r| r.kind);
+        if room.is_none() || (self.b.kind != BuildingKind::Other && matches!(room, Some(RoomKind::Storage | RoomKind::GarageBay))) {
+            return None;
+        }
+        let service = matches!(room, Some(RoomKind::Bathroom | RoomKind::Utility));
+        let ww = (if service { 0.7 } else { width }).min(span - 0.3).max(0.45);
+        let outside = p - into * 0.35;
+        if map.buildings.iter().any(|b| b.footprint != self.b.footprint && [-0.5, 0.0, 0.5].iter().any(|t| inside(outside + u * (ww * t), &b.footprint))) {
+            return None;
+        }
+        let wh = if service { 0.65 } else { height.min(self.level(li).ceiling_z - floor - 0.65) };
+        let sill = floor + if service { 1.35 } else { ((self.level(li).ceiling_z - floor - wh) * 0.5).max(0.5) };
+        let top = sill + wh;
+        if top > self.level(li).ceiling_z + 0.05 {
+            return None;
+        }
+        self.it.windows.push(Window { level: li as u8, a: p - u * (ww * 0.5), b: p + u * (ww * 0.5), sill_z: sill, top_z: top });
+        Some((ww, sill))
+    }
+
     pub(super) fn windows_and_entries(&mut self, map: &MapData, door_at: Option<Vec2>, h: &Habits, year: u16, found: Found, r: &mut R) {
         let old = year > 0 && year < 1950;
         let home = matches!(self.b.kind, BuildingKind::House | BuildingKind::Terrace | BuildingKind::Apartments);
@@ -83,12 +143,26 @@ impl<'a> B<'a> {
             match country { "US" | "CA" => (2.0, 0.95, 1.8), "NL" | "BE" => (1.9, 1.1, 1.9), "DE" | "AT" => (2.4, 1.15, 1.9), _ => (2.3, 0.95, 1.65) }
         } else if year >= 1986 { (3.0, 1.8, 1.9) } else if year >= 1946 { (3.0, 2.0, 1.3) } else { (2.6, 1.3, 1.4) };
         let front = door_at.map(|p| self.edge_of(p).0);
-        let back = self.back_door.map(|p| self.edge_of(p)).or_else(|| self.edge_facing(self.f.v).map(|(e, len)| (e, len * r.range(0.25, 0.75))));
+        let back = if matches!(self.b.kind, BuildingKind::Shed | BuildingKind::Garage) {
+            None
+        } else {
+            self.back_door
+                .map(|p| self.edge_of(p))
+                .or_else(|| self.edge_facing(self.f.v).map(|(e, len)| (e, len * r.range(0.25, 0.75))))
+                .filter(|&(e, s)| {
+                    let p = self.on_edge(e, s, 0.0).0;
+                    self.garage_door.is_none_or(|g| g.mid.dist(p) > g.width * 0.5 + 0.8)
+                        && door_at.is_none_or(|d| d.dist(p) > 1.2)
+                })
+        };
+        let garage_cut = self.garage_door.map(|g| {
+            let (e, s) = self.edge_of(g.mid);
+            (e, s, g.width)
+        });
         let doors: Vec<(usize, f32)> = door_at.map(|p| self.edge_of(p)).into_iter().chain(back).collect();
         let front_normal = front.map(|e| -self.on_edge(e, 0.0, 0.0).2);
         for k in 0..self.storeys {
             let li = self.storey(k);
-            let floor = self.level(li).floor_z;
             if matches!(self.b.kind, BuildingKind::Shed | BuildingKind::Garage) && r.chance(0.6) {
                 continue;
             }
@@ -106,55 +180,100 @@ impl<'a> B<'a> {
                     (0..cols).map(move |c| (a + (b - a) * (c as f32 + 0.5) / cols as f32, (b - a) / cols as f32))
                 }).collect();
                 for (s, span) in slots {
-                    let (p, u, _) = self.on_edge(e, s, 0.0);
-                    let inner = self.on_edge(e, s, OUTER_WALL_M + 0.5).0;
-                    let room = self.it.rooms.iter().find(|r| r.level as usize == li && inside(inner, &r.outline)).map(|r| r.kind);
-                    if self.b.kind != BuildingKind::Other && matches!(room, Some(RoomKind::Storage | RoomKind::GarageBay)) { continue; }
-                    let service = matches!(room, Some(RoomKind::Bathroom | RoomKind::Utility));
-                    let ww = (if service { 0.7 } else { width }).min(span - 0.3).max(0.45);
-                    let a = p - u * (ww * 0.5);
-                    let bq = p + u * (ww * 0.5);
-                    let outside = self.on_edge(e, s, -0.35).0;
-                    if map.buildings.iter().any(|b| b.footprint != self.b.footprint && [-0.5, 0.0, 0.5].iter().any(|t| inside(outside + u * (ww * t), &b.footprint))) { continue; }
-                    let wh = if service { 0.65 } else { height.min(self.level(li).ceiling_z - floor - 0.65) };
-                    let sill = floor + if service { 1.35 } else { ((self.level(li).ceiling_z - floor - wh) * 0.5).max(0.5) };
-                    let top = sill + wh;
-                    if top > self.level(li).ceiling_z + 0.05 {
+                    if k == 0 && garage_cut.is_some_and(|(ge, gs, gw)| ge == e && (s - gs).abs() < gw * 0.5 + 0.6) {
                         continue;
                     }
-                    self.it.windows.push(Window { level: li as u8, a, b: bq, sill_z: sill, top_z: top });
-                    let p_open = if home { 0.035 } else { 0.015 };
-                    if r.chance(p_open) {
-                        self.through_wall(PassageKind::OpenWindow, e, s, r.range(0.25, ww * 0.9), sill, r.range(0.15, 0.5));
-                    } else if r.chance(if old { 0.012 } else { 0.004 }) {
-                        self.through_wall(PassageKind::BrokenWindow, e, s, r.range(0.12, 0.3), sill + r.range(0.1, 0.8), r.range(0.1, 0.3));
+                    let (p, u, into) = self.on_edge(e, s, 0.0);
+                    if let Some((ww, sill)) = self.try_place_window(map, li, p, u, into, span, width, height) {
+                        let p_open = if home { 0.035 } else { 0.015 };
+                        if r.chance(p_open) {
+                            self.through_wall(PassageKind::OpenWindow, e, s, r.range(0.25, ww * 0.9), sill, r.range(0.15, 0.5));
+                        } else if r.chance(if old { 0.012 } else { 0.004 }) {
+                            self.through_wall(PassageKind::BrokenWindow, e, s, r.range(0.12, 0.3), sill + r.range(0.1, 0.8), r.range(0.1, 0.3));
+                        }
+                    }
+                }
+            }
+            if k > 0 && !self.b.parts.is_empty() {
+                for pt in &self.b.parts {
+                    let n_pts = pt.outline.len();
+                    if n_pts < 3 {
+                        continue;
+                    }
+                    let sign = if signed_area(&pt.outline) > 0.0 { 1.0 } else { -1.0 };
+                    for ei in 0..n_pts {
+                        let (pa, pb) = (pt.outline[ei], pt.outline[(ei + 1) % n_pts]);
+                        let len = pa.dist(pb);
+                        if len < 1.2 {
+                            continue;
+                        }
+                        let u = (pb - pa) / len;
+                        let n_in = u.perp() * sign;
+                        let steps = (len / 0.25).ceil().max(2.0) as usize;
+                        for flip in [1.0f32, -1.0f32] {
+                            let into = n_in * flip;
+                            let out = -into;
+                            let mut runs = Vec::new();
+                            let mut start: Option<usize> = None;
+                            for si in 0..=steps {
+                                let p = pa + u * (len * si as f32 / steps as f32);
+                                let ok = dist_to_boundary(&self.b.footprint, p) > 0.35
+                                    && self.level_contains(li, p + into * (OUTER_WALL_M + 0.4), 0.05)
+                                    && !self.level_contains(li, p + out * 0.4, 0.05);
+                                match (ok, start) {
+                                    (true, None) => start = Some(si),
+                                    (false, Some(st)) => {
+                                        runs.push((st, si - 1));
+                                        start = None;
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            if let Some(st) = start {
+                                runs.push((st, steps));
+                            }
+                            for (i0, i1) in runs {
+                                let (s0, s1) = (len * i0 as f32 / steps as f32, len * i1 as f32 / steps as f32);
+                                let rlen = s1 - s0;
+                                if rlen < 0.8 {
+                                    continue;
+                                }
+                                let (wa, wb) = (pa + u * s0, pa + u * s1);
+                                let dup = self.it.walls.iter().any(|w| {
+                                    w.level as usize == li
+                                        && (w.b - w.a).cross(u).abs() / w.a.dist(w.b).max(1e-4) < 0.1
+                                        && (w.a - wa).cross(u).abs() < 0.12
+                                        && {
+                                            let (t0, t1) = ((w.a - wa).dot(u), (w.b - wa).dot(u));
+                                            t0.min(t1).max(0.0) < t0.max(t1).min(rlen) - 0.15
+                                        }
+                                });
+                                if !dup {
+                                    self.it.walls.push(InnerWall { level: li as u8, a: wa, b: wb });
+                                }
+                                if rlen < 1.6 {
+                                    continue;
+                                }
+                                let side = front_normal.is_some_and(|f| f.dot(out).abs() < 0.35);
+                                let spacing = bay * if side { 1.5 } else { 1.0 };
+                                let (a_s, b_s) = (s0 + 0.45, s1 - 0.45);
+                                if b_s - a_s < 0.8 {
+                                    continue;
+                                }
+                                let cols = ((b_s - a_s) / spacing).floor().max(1.0) as usize;
+                                let span = (b_s - a_s) / cols as f32;
+                                for c in 0..cols {
+                                    let p = pa + u * (a_s + span * (c as f32 + 0.5));
+                                    self.try_place_window(map, li, p, u, into, span, width, height);
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
         let g = self.g;
         let gfloor = self.level(g).floor_z;
-        if let Some(d) = door_at {
-            let (e, s) = self.edge_of(d);
-            if r.chance(0.015) {
-                self.through_wall(PassageKind::OpenDoor, e, s, 0.85, gfloor, 2.0);
-            } else {
-                self.through_wall(PassageKind::DoorGap, e, s, 0.85, gfloor, r.range(0.6, 2.4) / 100.0);
-            }
-        }
-        if let Some((e, s)) = back {
-            if !matches!(self.b.kind, BuildingKind::Shed) {
-                self.through_wall(PassageKind::DoorGap, e, s, 0.85, gfloor, r.range(0.8, 3.0) / 100.0);
-            }
-            if home && r.chance(h.cat_flap) {
-                self.through_wall(PassageKind::CatFlap, e, s, 0.18, gfloor + 0.1, 0.19);
-            }
-        }
-        if let Some(gp) = self.garage_door {
-            let (e, s) = self.edge_of(gp);
-            let gap = if r.chance(0.2) { r.range(4.0, 9.0) } else { r.range(1.0, 3.5) };
-            self.through_wall(PassageKind::GarageDoorGap, e, s, 2.6, gfloor, gap / 100.0);
-        }
         match self.b.kind {
             BuildingKind::Garage => {
                 let wall = match door_at {
@@ -167,18 +286,46 @@ impl<'a> B<'a> {
                 };
                 if let Some((e, s, len)) = wall {
                     let gap = if r.chance(0.25) { r.range(6.0, 12.0) } else { r.range(1.0, 4.0) };
-                    let w = (len - 0.8).max(1.0).min(4.8);
+                    let w = (len - 0.8).clamp(1.0, 4.8);
                     let at = s.clamp(w * 0.5 + 0.1, (len - w * 0.5 - 0.1).max(w * 0.5 + 0.1));
                     self.through_wall(PassageKind::GarageDoorGap, e, at, w, gfloor, gap / 100.0);
                 }
             }
             BuildingKind::Shed => {
-                if let Some((e, len)) = self.edge_facing(-self.f.v) {
+                let wall = match door_at {
+                    Some(p) => Some(self.edge_of(p)),
+                    None => self.edge_facing(-self.f.v).map(|(e, len)| (e, len * 0.5)),
+                };
+                if let Some((e, s)) = wall {
                     let gap = if r.chance(0.4) { r.range(5.0, 12.0) } else { r.range(1.0, 4.0) };
-                    self.through_wall(PassageKind::DoorGap, e, len * 0.5, 0.8, gfloor, gap / 100.0);
+                    self.through_wall(PassageKind::DoorGap, e, s, 0.8, gfloor, gap / 100.0);
                 }
             }
-            _ => {}
+            _ => {
+                if let Some(d) = door_at {
+                    let (e, s) = self.edge_of(d);
+                    if r.chance(0.015) {
+                        self.through_wall(PassageKind::OpenDoor, e, s, 0.85, gfloor, 2.0);
+                    } else {
+                        self.through_wall(PassageKind::DoorGap, e, s, 0.85, gfloor, r.range(0.6, 2.4) / 100.0);
+                    }
+                }
+                if let Some((e, s)) = back {
+                    self.through_wall(PassageKind::DoorGap, e, s, 0.85, gfloor, r.range(0.8, 3.0) / 100.0);
+                    if home && r.chance(h.cat_flap) {
+                        self.through_wall(PassageKind::CatFlap, e, s, 0.18, gfloor + 0.1, 0.19);
+                    }
+                }
+                if let Some(gp) = self.garage_door {
+                    let (e, s) = self.edge_of(gp.mid);
+                    let fp = &self.b.footprint;
+                    let len = fp[e].dist(fp[(e + 1) % fp.len()]);
+                    let w = gp.width.clamp(2.3, (len - 0.4).clamp(2.3, 4.9));
+                    let at = s.clamp(w * 0.5 + 0.15, (len - w * 0.5 - 0.15).max(w * 0.5 + 0.15));
+                    let gap = if r.chance(0.2) { r.range(4.0, 9.0) } else { r.range(1.0, 3.5) };
+                    self.through_wall(PassageKind::GarageDoorGap, e, at, w, gfloor, gap / 100.0);
+                }
+            }
         }
         if let Some(bl) = self.below() {
             let l = self.level(bl);
@@ -240,7 +387,7 @@ impl<'a> B<'a> {
                     let (e, len) = edges.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, 1.0));
                     let (p, u, _) = self.on_edge(e, len * r.range(0.2, 0.8), 0.35);
                     let w = r.range(0.1, 0.35);
-                    let top = roof_height(self.b, p) + 0.05;
+                    let top = self.local_roof_height(p) + 0.05;
                     self.it.passages.push(Passage { kind: PassageKind::SoffitGap, a: p - u * 0.15, b: p + u * 0.15, half_width_m: 0.12, bottom_z: l.floor_z, rise_m: 0.0, headroom_m: top - l.floor_z, gap_w_cm: w * 100.0, gap_h_cm: r.range(0.08, 0.2) * 100.0 });
                 }
                 if roof.form == sim::map::RoofForm::Gable && r.chance(0.07) {
@@ -251,8 +398,8 @@ impl<'a> B<'a> {
                 }
                 if r.chance(0.04) {
                     let c = centroid(&self.b.footprint);
-                    let top = roof_height(self.b, c) + 0.05;
-                    if top - l.floor_z > 0.3 {
+                    let top = self.local_roof_height(c) + 0.05;
+                    if top - l.floor_z > 0.3 && self.level_contains(self.top_storey(), c, OUTER_WALL_M) {
                         let w = r.range(0.1, 0.25);
                         self.it.passages.push(Passage { kind: PassageKind::RoofVent, a: c - self.f.u * 0.12, b: c + self.f.u * 0.12, half_width_m: 0.1, bottom_z: l.floor_z, rise_m: 0.0, headroom_m: top - l.floor_z, gap_w_cm: w * 100.0, gap_h_cm: w * 100.0 });
                     }
@@ -306,7 +453,7 @@ impl<'a> B<'a> {
             if let Some(o) = kitchen {
                 let far = o[3 % o.len()];
                 let c = o[2] + (o[1] - o[2]) * 0.15 + (far - o[2]) * 0.08;
-                if inside(c, &self.b.footprint) && sim::map::dist_to_boundary(&self.b.footprint, c) >= OUTER_WALL_M + 0.05 {
+                if self.level_contains(g, c, OUTER_WALL_M + 0.05) {
                     let w = r.range(0.05, 0.12);
                     let top = roof_space_floor.map_or(top_ceiling, |f| f + 0.1);
                     self.it.passages.push(Passage { kind: PassageKind::PipeChase, a: c - self.f.u * 0.15, b: c + self.f.u * 0.15, half_width_m: 0.06, bottom_z: lowest.floor_z, rise_m: 0.0, headroom_m: top - lowest.floor_z, gap_w_cm: w * 100.0, gap_h_cm: w * 100.0 });
@@ -366,13 +513,25 @@ impl<'a> B<'a> {
             self.it.passages.push(Passage { kind: PassageKind::JoistGap, a, b: bq, half_width_m: 0.18, bottom_z: l0.ceiling_z, rise_m: 0.0, headroom_m: hh, gap_w_cm: 36.0, gap_h_cm: hh * 100.0 });
         }
         if let Some(at) = attic {
-            if !small && r.chance(0.15) {
-                let hall = self.it.rooms.iter().find(|rm| rm.level as usize == self.top_storey() && rm.kind == RoomKind::Hall).map(|rm| centroid(&rm.outline));
-                if let Some(c) = hall {
-                    let top_f = self.level(self.top_storey()).floor_z;
-                    let hh = self.level(at).floor_z + 0.3 - top_f;
-                    self.it.passages.push(Passage { kind: PassageKind::Hatch, a: c - self.f.v * 0.3, b: c + self.f.v * 0.3, half_width_m: 0.3, bottom_z: top_f, rise_m: 0.0, headroom_m: hh, gap_w_cm: 60.0, gap_h_cm: 60.0 });
-                }
+            let top_li = self.top_storey();
+            let top_rooms: Vec<&sim::map::Room> = self.it.rooms.iter().filter(|rm| rm.level as usize == top_li).collect();
+            let at_rooms: Vec<&sim::map::Room> = self.it.rooms.iter().filter(|rm| rm.level as usize == at).collect();
+            let in_both = |p: Vec2| {
+                let pa = p - self.f.v * 0.15;
+                let pb = p + self.f.v * 0.15;
+                top_rooms.iter().any(|r| inside(pa, &r.outline)) && at_rooms.iter().any(|r| inside(pb, &r.outline))
+            };
+            let hatch_at = top_rooms
+                .iter()
+                .filter(|rm| rm.kind == RoomKind::Hall)
+                .chain(top_rooms.iter().filter(|rm| rm.kind != RoomKind::Hall))
+                .map(|rm| centroid(&rm.outline))
+                .find(|&c| in_both(c))
+                .or_else(|| at_rooms.iter().map(|rm| centroid(&rm.outline)).find(|&c| in_both(c)));
+            if let Some(c) = hatch_at {
+                let top_f = self.level(top_li).floor_z;
+                let hh = self.level(at).floor_z + 0.3 - top_f;
+                self.it.passages.push(Passage { kind: PassageKind::Hatch, a: c - self.f.v * 0.15, b: c + self.f.v * 0.15, half_width_m: 0.3, bottom_z: top_f, rise_m: 0.0, headroom_m: hh, gap_w_cm: 60.0, gap_h_cm: 60.0 });
             }
         }
     }

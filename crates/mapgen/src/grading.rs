@@ -14,7 +14,7 @@ const DOOR_M: f32 = 1.6;
 const STOOP_M: f32 = 0.3;
 const KERB_REACH_M: f32 = 2.5;
 const KERB_SLOPE: f32 = 0.55;
-const PLINTH_M: f32 = 0.06;
+pub const PLINTH_M: f32 = 0.06;
 const KEEP_M: f32 = 0.75;
 const LOT_SOFT_M: f32 = 8.0;
 const LOT_PLAY_M: f32 = 0.4;
@@ -169,13 +169,14 @@ impl Nodes {
         let n = inside.len() as f32;
         let c = inside.iter().map(|i| self.at(*i)).fold(Vec2::new(0.0, 0.0), |c, p| Vec2::new(c.x + p.x / n, c.y + p.y / n));
         let mean = inside.iter().map(|i| self.soft[*i]).sum::<f32>() / n;
-        let (mut xx, mut yy, mut xz, mut yz) = (1e-3, 1e-3, 0.0, 0.0);
+        let (mut xx, mut xy, mut yy, mut xz, mut yz) = (1e-3f32, 0.0f32, 1e-3f32, 0.0f32, 0.0f32);
         for &i in &inside {
             let (p, dz) = (self.at(i), self.soft[i] - mean);
             let (dx, dy) = (p.x - c.x, p.y - c.y);
-            (xx, yy, xz, yz) = (xx + dx * dx, yy + dy * dy, xz + dx * dz, yz + dy * dz);
+            (xx, xy, yy, xz, yz) = (xx + dx * dx, xy + dx * dy, yy + dy * dy, xz + dx * dz, yz + dy * dz);
         }
-        let (sx, sy) = (xz / xx, yz / yy);
+        let det = (xx * yy - xy * xy).max(1e-6);
+        let (sx, sy) = ((yy * xz - xy * yz) / det, (xx * yz - xy * xz) / det);
         let k = (if a.kind == AreaKind::Pitch { MAX_PITCH } else { 3.0 * MAX_PITCH } / sx.hypot(sy).max(1e-6)).min(1.0);
         for i in self.within(&a.polygon, PITCH_BLEND_M) {
             let p = self.at(i);
@@ -254,10 +255,16 @@ fn nodes(m: &MapData, t: &area::Terrain) -> Nodes {
 }
 
 fn seat(m: &mut MapData, g: &mut Nodes) {
+    let mut in_building = vec![false; g.z.len()];
+    for b in &m.buildings {
+        for i in g.within(&b.footprint, 0.0) {
+            if point_in_polygon(g.at(i), &b.footprint) { in_building[i] = true; }
+        }
+    }
     for bi in 0..m.buildings.len() {
         let foot = m.buildings[bi].footprint.clone();
         let pad = PAD_M.max(g.step * 0.9);
-        let outer: Vec<usize> = g.within(&foot, pad + g.step).filter(|&i| !point_in_polygon(g.at(i), &foot) && dist_to_boundary(&foot, g.at(i)) < pad).collect();
+        let outer: Vec<usize> = g.within(&foot, pad + g.step).filter(|&i| !in_building[i] && dist_to_boundary(&foot, g.at(i)) < pad).collect();
         if outer.is_empty() { continue }
         let mut z: Vec<f32> = outer.iter().map(|&i| if g.hold[i] == Hold::Fixed { g.z[i] } else { g.soft[i] }).collect();
         z.sort_by(f32::total_cmp);
@@ -283,7 +290,7 @@ fn seat(m: &mut MapData, g: &mut Nodes) {
         let base = if sill < f32::MAX { base.min(sill + STOOP_M).max(if street_hi > f32::MIN { street_hi - 0.45 } else { f32::MIN }) } else { base };
         let base = if street_lo < f32::MAX && street_hi - street_lo <= 1.05 { base.min(street_lo + 0.65).max(street_hi - 0.45) } else { base };
         m.seat_building(bi, base);
-        let floors: Vec<usize> = m.yard_objects.iter().filter(|_| crate::plots::is_home(&m.buildings[bi])).filter(|y| matches!(y.kind, YardKind::Porch | YardKind::Deck | YardKind::Patio) && y.outline.iter().any(|p| dist_to_boundary(&foot, *p) < 0.5)).flat_map(|y| g.within(&y.outline, 0.5).filter(|&i| { let p = g.at(i); (point_in_polygon(p, &y.outline) || dist_to_boundary(&y.outline, p) < 0.5) && !point_in_polygon(p, &foot) }).collect::<Vec<_>>()).collect();
+        let floors: Vec<usize> = m.yard_objects.iter().filter(|_| crate::plots::is_home(&m.buildings[bi])).filter(|y| matches!(y.kind, YardKind::Porch | YardKind::Deck | YardKind::Patio) && y.outline.iter().any(|p| dist_to_boundary(&foot, *p) < 0.5)).flat_map(|y| g.within(&y.outline, 0.5).filter(|&i| { let p = g.at(i); !in_building[i] && (point_in_polygon(p, &y.outline) || dist_to_boundary(&y.outline, p) < 0.5) }).collect::<Vec<_>>()).collect();
         for &i in outer.iter().chain(&floors) {
             if g.hold[i] == Hold::Fixed {
                 let p = g.at(i);
@@ -389,11 +396,23 @@ fn onto_walls(m: &mut MapData) {
 pub fn breach(m: &mut MapData, line: &[Vec2]) {
     let near = |p: &Vec2| line.windows(2).any(|s| dist_seg(*p, s[0], s[1]) < CORRIDOR_M);
     let walls = std::mem::take(&mut m.walls);
-    for w in walls {
+    let styles = std::mem::take(&mut m.wall_styles);
+    for (old_i, w) in walls.into_iter().enumerate() {
+        if w.len() < 2 { continue }
+        let start = m.walls.len();
         let pts = dense(&w);
-        if !pts.iter().any(near) { m.walls.push(w); continue }
-        m.walls.extend(pts.split(near).filter(|r| r.len() > 2).map(|r| area::geom::simplify_line(r, 0.03)));
+        if !pts.iter().any(near) {
+            m.walls.push(w);
+        } else {
+            m.walls.extend(pts.split(near).filter(|r| r.len() > 2).map(|r| area::geom::simplify_line(r, 0.03)));
+        }
+        for ws in styles.iter().filter(|s| s.wall as usize == old_i) {
+            for ni in start..m.walls.len() {
+                m.wall_styles.push(sim::map::WallStyle { wall: ni as u32, ..*ws });
+            }
+        }
     }
+    m.invalidate_index();
 }
 
 fn wall_mids(fp: &[Vec2]) -> Vec<Vec2> {
@@ -452,7 +471,7 @@ pub fn grade(m: &mut MapData) {
                         let gp = g.at(gi);
                         if !on_road(gp) && gp.dist(out) <= g.step * 1.1 {
                             if z > b.base_m + 0.45 && g.z[gi] > hi_cap { g.z[gi] = hi_cap; }
-                            if z < b.base_m - 0.65 && g.z[gi] < lo_cap && !m.buildings.iter().any(|ob| !std::ptr::eq(ob, b) && crate::plots::is_home(ob) && dist_to_boundary(&ob.footprint, gp) < 1.2 && ob.base_m + 0.35 < lo_cap) {
+                            if z < b.base_m - 0.65 && g.z[gi] < lo_cap && !m.buildings.iter().any(|ob| !std::ptr::eq(ob, b) && (point_in_polygon(gp, &ob.footprint) && ob.base_m - PLINTH_M < lo_cap || crate::plots::is_home(ob) && dist_to_boundary(&ob.footprint, gp) < 1.2 && ob.base_m + 0.35 < lo_cap)) {
                                 g.z[gi] = lo_cap;
                             }
                         }

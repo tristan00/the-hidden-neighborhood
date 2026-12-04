@@ -58,9 +58,18 @@ impl Pipeline {
         Ok((m, a))
     }
 
+    fn load_json(name: &str, seed: u64) -> Result<(MapData, area::Area), String> {
+        let txt = std::fs::read_to_string(name).map_err(|e| format!("reading {name}: {e}"))?;
+        let a = area::Area::from_json(&txt).map_err(|e| format!("parsing {name}: {e}"))?;
+        Ok((mapgen::gamify_area(&a, seed).map_err(|e| e.to_string())?, a))
+    }
+
     pub fn load_sized(&self, name: &str, seed: u64, size: f64) -> Result<MapData, String> {
         if name == TEST_MAP_NAME {
             return Ok(mapgen::test_map(seed));
+        }
+        if is_json(name) {
+            return Self::load_json(name, seed).map(|(m, _)| m);
         }
         if let Ok(PlaceSpec::LatLon { lat, lon }) = PlaceSpec::parse(name) {
             return self.at(lat, lon, size, seed).map(|(m, _)| m);
@@ -75,6 +84,10 @@ impl Pipeline {
     pub fn level(&self, place: &PlaceSpec, size_m: f64, seed: u64, spec: &PlanSpec) -> Result<(MapData, mapgen::gamify::Gamified), String> {
         let (mut map, lat, lon, lots) = match place {
             PlaceSpec::Preset(n) if n == TEST_MAP_NAME => (mapgen::test_map(seed), TEST_MAP_LAT_LON.0, TEST_MAP_LAT_LON.1, 0),
+            PlaceSpec::Preset(n) if is_json(n) => {
+                let (m, a) = Self::load_json(n, seed)?;
+                (m, a.place.lat, a.place.lon, mapgen::surveyed_lots(&a))
+            }
             _ => {
                 let (lat, lon) = place.coords()?;
                 let (m, a) = self.at(lat, lon, size_m, seed)?;
@@ -85,6 +98,10 @@ impl Pipeline {
         map.build_index();
         Ok((map, g))
     }
+}
+
+fn is_json(path: &str) -> bool {
+    std::path::Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("json"))
 }
 
 pub fn at(lat: f64, lon: f64, size: f64, seed: u64) -> Result<(MapData, area::Area), String> {

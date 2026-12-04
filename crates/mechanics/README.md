@@ -8,9 +8,12 @@ both drive a `Game`, so they share all rules and validation.
 ## The game in one page
 
 * You are one wild animal, spawned at night on public ground somewhere random, in no squad.
-* **Survive**: hunger, thirst, fatigue, warmth, health and ailments (`survival.rs`). Eat and drink at sources,
-  rest in a shelter. Capture, or collapse, means waking days later in the rubbish, hurt; a badly hurt animal
-  that is captured again, starves or is mauled dies, and that ends the game.
+* **Survive**: hunger, thirst/hydration, stamina, warmth, health and ailments (`survival.rs`, `features.rs`). Eat at
+  expanded food sources (bins, dumpsters, food caddies, recycling bins, compost tumblers, garden beds, planters, bird
+  feeders, grease traps, chicken coops, pet bowls, fruiting/mast tree genera) and drink (`Command::Drink`,
+  `EventKind::Drank`) at water sources (ponds, puddles, bird baths, drinking fountains, streams). Capture, or collapse,
+  means waking days later in the rubbish, hurt; a badly hurt animal that is captured again, starves, dehydrates or is
+  mauled dies, and that ends the game.
 * **Squads** (`squad.rs`): 3 to 8 per map, each one species, 4 to 6 animals, with a headquarters on public ground
   beside a shelter its species uses. A few loners belong to nobody. Stand at a headquarters and join; any species
   may join any squad.
@@ -53,7 +56,7 @@ The words are the log format, the API's `act` vocabulary and what the client's m
 
 | Words | Does | Needs |
 |---|---|---|
-| `move X Y GAIT`, `steer` and three of `X Y GAIT FLAGS` (`j` jump, `h` held, `-` neither), `jump`, `eat T`, `stop_eating`, `job KIND T`, `knock T`, `chatter`, `skip` | the sim's own commands | |
+| `move X Y GAIT`, `steer` and three of `X Y GAIT FLAGS` (`j` jump, `h` held, `-` neither), `jump`, `eat`, `drink`, `open T`, `knock T`, `grab`, `drop`, `chatter`, `skip` | movement, eating/drinking, interacting and sim commands | |
 | `use` | eat or drink at a source; else eat what you carry or from the stash | hungry or thirsty |
 | `collect` | take a portion of food (or bedding, on a gather task) into your carry | room to carry |
 | `deposit` | hand in what you carry | at your headquarters |

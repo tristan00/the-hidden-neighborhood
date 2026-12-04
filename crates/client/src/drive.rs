@@ -170,6 +170,9 @@ fn in_solid(d: &sim::motion::Driver, p: bevy::prelude::Vec3, of: impl Fn(&sim::m
 
 pub fn inside_scenery(d: &sim::motion::Driver, p: bevy::prelude::Vec3, target: bevy::prelude::Vec3) -> bool {
     let w = &d.world;
+    if w.in_drain(d.pos(), d.body.pos.z) {
+        return false;
+    }
     let (xy, txy) = (Vec2::new(p.x, -p.z), Vec2::new(target.x, -target.z));
     let d2 = |a: Vec2, b: Vec2| (a.x - b.x).hypot(a.y - b.y);
     if p.y < w.map().ground_height(xy) + 0.1 || in_solid(d, p, |_| true) {
@@ -210,6 +213,9 @@ pub fn pitch_over_ground(w: &World3D, target: bevy::prelude::Vec3, away: bevy::p
 
 pub fn camera_room(d: &sim::motion::Driver, target: bevy::prelude::Vec3, dir: bevy::prelude::Vec3, far: f32) -> (f32, f32) {
     let w = &d.world;
+    if w.in_drain(d.pos(), d.body.pos.z) {
+        return (far, far);
+    }
     let wall = |r: f32| {
         let p = target + dir * r;
         inside_building(w, p) || p.y < w.map().ground_height(Vec2::new(p.x, -p.z)) + 0.05 || in_solid(d, p, |s| is_car(w.map(), s))

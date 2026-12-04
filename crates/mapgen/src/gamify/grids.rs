@@ -1,7 +1,7 @@
 
 use sim::humans::grid::MAX_WALK_RISER_M;
 use sim::humans::{Thing, WalkGrid, CELL_M};
-use sim::map::{bbox, centroid, Area, AreaKind, BarrierForm, Form, MapData, Owner, Solid, Vec2, YardKind};
+use sim::map::{bbox, Area, AreaKind, BarrierForm, Form, MapData, Owner, Solid, Vec2, YardKind};
 
 const BODY_M: f32 = 0.2;
 const HEAD_M: f32 = 1.75;
@@ -28,15 +28,11 @@ fn mark(g: &mut WalkGrid, c: (u32, u32), block: bool, cover: f32) {
 
 fn fill_poly(g: &mut WalkGrid, poly: &[Vec2], grow: f32, block: bool, cover: f32) {
     let (lo, hi) = bbox(poly);
-    let c = centroid(poly);
-    let grown: Vec<Vec2> = if grow > 0.0 {
-        poly.iter().map(|&p| p + (p - c) / p.dist(c).max(1e-3) * grow).collect()
-    } else {
-        poly.to_vec()
-    };
     let pad = Vec2::new(grow, grow);
     fill_box(g, lo - pad, hi + pad, |g, cell, p| {
-        if sim::map::point_in_polygon(p, &grown) { mark(g, cell, block, cover); }
+        if sim::map::point_in_polygon(p, poly) || grow > 0.0 && sim::map::dist_to_boundary(poly, p) <= grow {
+            mark(g, cell, block, cover);
+        }
     });
 }
 
@@ -111,13 +107,15 @@ fn solid_cells(g: &WalkGrid, gates: &std::collections::HashSet<(u32, u32)>, map:
 pub fn base_grid(map: &MapData) -> WalkGrid {
     let mut g = WalkGrid::open(map.width, map.height);
     for b in &map.buildings {
-        fill_poly(&mut g, &b.footprint, 0.2, true, b.height.max(2.5));
-        for h in &b.holes {
-            let (lo, hi) = bbox(h);
-            fill_box(&mut g, lo, hi, |g, cell, p| {
-                if sim::map::point_in_polygon(p, h) { g.set_blocked(cell, false); }
-            });
-        }
+        let (lo, hi) = bbox(&b.footprint);
+        let pad = Vec2::new(0.2, 0.2);
+        let cover = b.height.max(2.5);
+        fill_box(&mut g, lo - pad, hi + pad, |g, cell, p| {
+            let in_hole = b.holes.iter().any(|h| sim::map::point_in_polygon(p, h) && sim::map::dist_to_boundary(h, p) > 0.2);
+            if !in_hole && (sim::map::point_in_polygon(p, &b.footprint) || sim::map::dist_to_boundary(&b.footprint, p) <= 0.2) {
+                mark(g, cell, true, cover);
+            }
+        });
     }
     for a in &map.areas {
         match a.kind {
@@ -150,9 +148,9 @@ pub fn base_grid(map: &MapData) -> WalkGrid {
             *cache = Some((hash, g.surface.as_ref().unwrap().clone(), g.transitions.clone()));
         }
     });
-    for y in map.yard_objects.iter().filter(|y| matches!(y.kind, YardKind::GardenBed | YardKind::RaisedBed | YardKind::Pool | YardKind::Car | YardKind::Shrub)) {
-        let block = y.kind != YardKind::Shrub;
-        let cover = if matches!(y.kind, YardKind::Car | YardKind::Shrub) { y.height_m } else { 0.0 };
+    for y in map.yard_objects.iter().filter(|y| matches!(y.kind, YardKind::GardenBed | YardKind::RaisedBed | YardKind::Pool | YardKind::Pond | YardKind::Car | YardKind::Shrub | YardKind::Bramble)) {
+        let block = !matches!(y.kind, YardKind::Shrub | YardKind::Bramble);
+        let cover = if matches!(y.kind, YardKind::Car | YardKind::Shrub | YardKind::Bramble) { y.height_m } else { 0.0 };
         fill_poly(&mut g, &y.outline, if block { 0.15 } else { 0.0 }, block, cover);
     }
     let ground = g.surface.clone().expect("a surface");

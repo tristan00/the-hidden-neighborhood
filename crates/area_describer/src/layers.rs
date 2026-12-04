@@ -128,13 +128,30 @@ fn join(http: &net::HttpClient, name: &str, parcels: &Endpoint, key: &str, (tabl
     Ok(j)
 }
 
+fn arcgis_attr_query(http: &net::HttpClient, url: &str) -> Result<Vec<Value>, String> {
+    let bytes = http.get_retry(url, 60, 2)?;
+    parse_arcgis_attributes(&String::from_utf8_lossy(&bytes))
+}
+
 pub fn arcgis_attributes(http: &net::HttpClient, url: &str, (s, w, n, e): Bbox, where_clause: &str, fields: &str, limit: usize) -> Result<Vec<Value>, String> {
-    let url = format!(
+    arcgis_attr_query(http, &format!(
         "{url}?f=json&where={}&geometry={w:.7},{s:.7},{e:.7},{n:.7}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields={fields}&returnGeometry=false&resultRecordCount={limit}",
         net::enc(where_clause)
-    );
-    let bytes = http.get_retry(&url, 60, 2)?;
-    parse_arcgis_attributes(&String::from_utf8_lossy(&bytes))
+    ))
+}
+
+pub fn arcgis_point_attributes(http: &net::HttpClient, url: &str, lat: f64, lon: f64, fields: &str) -> Result<Vec<Value>, String> {
+    arcgis_attr_query(http, &format!(
+        "{url}?f=json&geometry={lon:.6},{lat:.6}&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields={fields}&returnGeometry=false"
+    ))
+}
+
+pub fn arcgis_where_attributes(http: &net::HttpClient, url: &str, where_clause: &str, fields: &str) -> Result<Vec<Value>, String> {
+    arcgis_attr_query(http, &format!(
+        "{url}?f=json&where={}&outFields={}&returnGeometry=false",
+        net::enc(where_clause),
+        net::enc(fields)
+    ))
 }
 
 pub fn parse_arcgis_attributes(text: &str) -> Result<Vec<Value>, String> {
@@ -149,11 +166,11 @@ pub fn parse_arcgis_attributes(text: &str) -> Result<Vec<Value>, String> {
     Ok(features.iter().filter_map(|f| f.get("attributes").cloned()).collect())
 }
 
-pub fn geojson_outer_ring(g: &Value) -> Option<Vec<crate::osm::LatLon>> {
-    let ring_of = |v: &Value| -> Option<Vec<crate::osm::LatLon>> {
-        let mut r: Vec<crate::osm::LatLon> = v.as_array()?.iter().filter_map(|c| {
+pub(crate) fn geojson_outer_xy(g: &Value) -> Option<Vec<(f64, f64)>> {
+    let ring_of = |v: &Value| -> Option<Vec<(f64, f64)>> {
+        let mut r: Vec<(f64, f64)> = v.as_array()?.iter().filter_map(|c| {
             let c = c.as_array()?;
-            Some((c.get(1)?.as_f64()?, c.first()?.as_f64()?))
+            Some((c.first()?.as_f64()?, c.get(1)?.as_f64()?))
         }).collect();
         if r.len() > 1 && r.first() == r.last() {
             r.pop();
@@ -166,9 +183,13 @@ pub fn geojson_outer_ring(g: &Value) -> Option<Vec<crate::osm::LatLon>> {
         "MultiPolygon" => coords
             .iter()
             .filter_map(|poly| poly.as_array()?.first().and_then(ring_of))
-            .max_by(|a, b| area::geom::ll_area_m2(a).total_cmp(&area::geom::ll_area_m2(b))),
+            .max_by(|a, b| crate::build::signed_area_pts(a).abs().total_cmp(&crate::build::signed_area_pts(b).abs())),
         _ => None,
     }
+}
+
+pub fn geojson_outer_ring(g: &Value) -> Option<Vec<crate::osm::LatLon>> {
+    geojson_outer_xy(g).map(|r| r.into_iter().map(|(lon, lat)| (lat, lon)).collect())
 }
 
 pub fn wms_get_map_url(url: &str, layer: &str, style: &str, (s, w, n, e): Bbox, width: usize, height: usize, format: &str) -> String {
@@ -280,7 +301,7 @@ impl Item<'_> {
     }
 }
 
-fn shapes(g: &Value, proj: &Projection) -> Vec<Shape> {
+pub(crate) fn shapes(g: &Value, proj: &Projection) -> Vec<Shape> {
     fn pairs(j: &[Value], proj: &Projection) -> Vec<(f64, f64)> {
         j.iter().filter_map(|c| {
             let c = c.as_array()?;
@@ -290,8 +311,10 @@ fn shapes(g: &Value, proj: &Projection) -> Vec<Shape> {
     let coords = g.get("coordinates").unwrap_or(&Value::Null);
     let list = coords.as_array().map_or(&[][..], Vec::as_slice);
     let polygon = |rings: &Value| -> Option<Shape> {
-        let mut rings = rings.as_array()?.iter().filter_map(|r| clip_ring(&pairs(r.as_array().map_or(&[], Vec::as_slice), proj), proj.size));
-        Some(Shape::Area(rings.next()?, rings.collect()))
+        let mut iter = rings.as_array()?.iter();
+        let outer = clip_ring(&pairs(iter.next()?.as_array().map_or(&[], Vec::as_slice), proj), proj.size)?;
+        let holes = iter.filter_map(|r| clip_ring(&pairs(r.as_array().map_or(&[], Vec::as_slice), proj), proj.size)).collect();
+        Some(Shape::Area(outer, holes))
     };
     match g.get("type").and_then(Value::as_str) {
         Some(kind @ ("Point" | "MultiPoint")) => {
@@ -338,7 +361,7 @@ const fn full(mut l: Layer, complete: &'static [FixtureKind]) -> Layer {
     l
 }
 
-fn within(lat: f64, lon: f64, (s, w, n, e): Bbox) -> bool {
+pub(crate) fn within(lat: f64, lon: f64, (s, w, n, e): Bbox) -> bool {
     (s..=n).contains(&lat) && (w..=e).contains(&lon)
 }
 
@@ -470,6 +493,8 @@ pub static LAYERS: &[Layer] = &[
         other => other.to_lowercase(),
     }))),
     bdtopo!("equipement_de_transport", |i, o| if i.str("nature") == "Parking" { ground(i, o, GroundKind::CarPark, |_| {}) }),
+    bdtopo!("troncon_hydrographique", bdtopo_hydro),
+    bdtopo!("ligne_electrique", |i, o| o.wires.extend(i.lines().map(|l| area::Wire { kind: area::WireKind::Power, line: l.clone() }))),
     sf!("kerbs", "emxt-b6yg", "the_geom", "", |i, o| o.kerbs.extend(i.lines().map(|l| Kerb { line: l.clone(), kind: None }))),
     full(sf!("signs", "m48z-6ji4", "shape", "", sf_sign), &[FixtureKind::StopSign]),
     full(sf!("drains", "jtgq-b7c5", "location", "", |i, o| fixture(i, o, FixtureKind::Drain, None)), &[FixtureKind::Drain]),
@@ -495,9 +520,14 @@ pub static LAYERS: &[Layer] = &[
     layer("chicago_buildings", "Building Footprints, City of Chicago (data terms of use: as is, no warranty)", chicago, Endpoint::soda("https://data.cityofchicago.org/resource/syp8-uezg", "the_geom", "bldg_statu='ACTIVE'"), |i, o| {
         o.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), storeys: i.positive("stories"), year: i.year("year_built"), units: i.num("no_of_unit").filter(|u| *u >= 1.0).map(|u| u as u16), ..Default::default() }));
     }),
-    layer("nsi", "National Structure Inventory 2022, US Army Corps of Engineers", crate::gather::in_us, Endpoint::geojson("https://nsi.sec.usace.army.mil/nsiapi/structures?bbox={w},{s},{e},{s},{e},{n},{w},{n},{w},{s}&fmt=fc"), nsi),
-    layer("nhd_flowlines", "USGS National Hydrography Dataset Flowlines", crate::gather::in_us, Endpoint::arcgis("https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/6", "1=1", "GNIS_NAME,FTYPE,FCODE"), nhd_flowline),
-    layer("nhd_waterbodies", "USGS National Hydrography Dataset Waterbodies", crate::gather::in_us, Endpoint::arcgis("https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/12", "1=1", "GNIS_NAME,FTYPE"), nhd_waterbody),
+    layer("nsi", "National Structure Inventory 2022, US Army Corps of Engineers", crate::export::in_us, Endpoint::geojson("https://nsi.sec.usace.army.mil/nsiapi/structures?bbox={w},{s},{e},{s},{e},{n},{w},{n},{w},{s}&fmt=fc"), nsi),
+    layer("nhd_flowlines", "USGS National Hydrography Dataset Flowlines", crate::export::in_us, Endpoint::arcgis("https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/6", "1=1", "GNIS_NAME,FTYPE,FCODE"), nhd_flowline),
+    layer("nhd_waterbodies", "USGS National Hydrography Dataset Waterbodies", crate::export::in_us, Endpoint::arcgis("https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/12", "1=1", "GNIS_NAME,FTYPE"), nhd_waterbody),
+    layer("hifld_power", "US HIFLD Electric Power Transmission Lines (public domain)", crate::export::in_us, Endpoint::arcgis("https://services1.arcgis.com/Hp6G80Pky0om7QvQ/arcgis/rest/services/Electric_Power_Transmission_Lines/FeatureServer/0", "1=1", "STATUS"), |i, o| {
+        if i.str("STATUS") != "NOT AVAILABLE" {
+            o.wires.extend(i.lines().map(|l| area::Wire { kind: area::WireKind::Power, line: l.clone() }));
+        }
+    }),
     full(layer("fresno_lights", "City of Fresno street lights", fresno, Endpoint::arcgis("https://services2.arcgis.com/WkBUojyNPhsWOk1W/arcgis/rest/services/DPW_STREETLIGHTS_5G/FeatureServer/19", "1=1", "OBJECTID"), |i, o| fixture(i, o, FixtureKind::StreetLight, None)), &[FixtureKind::StreetLight]),
     full(layer("fresno_hydrants", "City of Fresno fire hydrants", fresno, Endpoint::arcgis("https://services2.arcgis.com/WkBUojyNPhsWOk1W/arcgis/rest/services/Fire_Hydrants_by_Zone/FeatureServer/18", "1=1", "OBJECTID"), |i, o| fixture(i, o, FixtureKind::Hydrant, None)), &[FixtureKind::Hydrant]),
     full(layer("bordeaux_lights", "Bordeaux Metropole street lights", bordeaux, Endpoint::geojson("https://opendata.bordeaux-metropole.fr/api/explore/v2.1/catalog/datasets/bor_ptlum/exports/geojson?where=in_bbox(geometrie,{s},{w},{n},{e})"), |i, o| fixture(i, o, FixtureKind::StreetLight, None)), &[FixtureKind::StreetLight]),
@@ -510,9 +540,7 @@ pub fn read(http: &net::HttpClient, l: &Layer, bbox: Bbox, proj: &Projection) ->
     for i in &items {
         (l.read)(i, &mut out);
     }
-    if !out.fixtures.is_empty() {
-        out.complete = l.complete.to_vec();
-    }
+    out.complete = l.complete.iter().copied().filter(|k| out.fixtures.iter().any(|f| f.kind == *k)).collect();
     Ok(out)
 }
 
@@ -761,6 +789,22 @@ fn bdtopo_vegetation(i: &Item, o: &mut Found) {
     }
 }
 
+fn bdtopo_hydro(i: &Item, o: &mut Found) {
+    let nature = i.str("nature");
+    let pos = i.str("position_par_rapport_au_sol");
+    let culvert = pos == "-1" || nature.contains("buse") || nature.contains("forc") || nature.contains("souterrain");
+    let kind = if nature.contains("Canal") {
+        WatercourseKind::Canal
+    } else if nature.contains("Foss") || nature.contains("buse") {
+        WatercourseKind::Ditch
+    } else {
+        WatercourseKind::Stream
+    };
+    let name = i.str("cpx_toponyme_de_cours_d_eau");
+    let name = (!name.is_empty()).then(|| name.to_string());
+    o.watercourses.extend(i.lines().map(|l| Watercourse { kind, line: l.clone(), culvert, width_m: None, name: name.clone() }));
+}
+
 fn nhd_flowline(i: &Item, o: &mut Found) {
     let ftype = i.num("FTYPE").or_else(|| i.num("ftype")).unwrap_or(0.0) as u32;
     let (kind, culvert) = match ftype {
@@ -916,5 +960,14 @@ mod tests {
     fn a_thin_outline_becomes_its_long_side() {
         let l = strip(&[Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 0.3), Vec2::new(0.0, 0.3)]);
         assert!((area::geom::line_length(&l) - 10.3).abs() < 0.2, "{l:?}");
+    }
+
+    #[test]
+    fn clipped_out_outer_ring_never_promotes_hole_to_outer() {
+        let proj = Projection::with_size(PROJ.0, PROJ.1, 100.0);
+        let g: Value = serde_json::from_str(
+            r#"{"type":"Polygon","coordinates":[[[4.55,52.05],[4.56,52.05],[4.56,52.06],[4.55,52.05]],[[4.4913,51.9631],[4.4915,51.9631],[4.4915,51.9633],[4.4913,51.9633],[4.4913,51.9631]]]}"#,
+        ).unwrap();
+        assert!(shapes(&g, &proj).is_empty());
     }
 }

@@ -16,6 +16,7 @@ pub fn decode_las_each(bytes: &[u8], f: &mut dyn FnMut(RawPoint)) -> Result<(), 
     if bytes.len() < 227 || &bytes[0..4] != b"LASF" {
         return Err("not a LAS file".into());
     }
+    let adjusted_gps = (u16_le(bytes, 6)? & 1) != 0;
     let minor = bytes[25];
     let header_size = u16_le(bytes, 94)? as usize;
     let data_off = u32_le(bytes, 96)? as usize;
@@ -54,7 +55,7 @@ pub fn decode_las_each(bytes: &[u8], f: &mut dyn FnMut(RawPoint)) -> Result<(), 
                 class,
                 ret,
                 nret,
-                gps: gps_off.filter(|&o| o + 8 <= rec_len).and_then(|o| f64_le(r, o).ok()).unwrap_or(0.0),
+                gps: if adjusted_gps { gps_off.filter(|&o| o + 8 <= rec_len).and_then(|o| f64_le(r, o).ok()).unwrap_or(0.0) } else { 0.0 },
             });
         }
     };
@@ -99,4 +100,32 @@ pub fn decode_las_each(bytes: &[u8], f: &mut dyn FnMut(RawPoint)) -> Result<(), 
 
 pub fn gps_date(t: f64) -> String {
     unix_ymd(t + 1e9 + 315_964_800.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gps_week_time_without_adjusted_bit_yields_zero_gps() {
+        let mut buf = vec![0u8; 227 + 28];
+        buf[0..4].copy_from_slice(b"LASF");
+        buf[25] = 2;
+        buf[94..96].copy_from_slice(&227u16.to_le_bytes());
+        buf[96..100].copy_from_slice(&227u32.to_le_bytes());
+        buf[104] = 1;
+        buf[105..107].copy_from_slice(&28u16.to_le_bytes());
+        buf[107..111].copy_from_slice(&1u32.to_le_bytes());
+        buf[131..139].copy_from_slice(&1.0f64.to_le_bytes());
+        buf[139..147].copy_from_slice(&1.0f64.to_le_bytes());
+        buf[147..155].copy_from_slice(&1.0f64.to_le_bytes());
+        buf[227 + 20..227 + 28].copy_from_slice(&123_456.0f64.to_le_bytes());
+        let mut week = Vec::new();
+        decode_las_each(&buf, &mut |p| week.push(p)).unwrap();
+        assert_eq!(week[0].gps, 0.0);
+        buf[6..8].copy_from_slice(&1u16.to_le_bytes());
+        let mut adj = Vec::new();
+        decode_las_each(&buf, &mut |p| adj.push(p)).unwrap();
+        assert_eq!(adj[0].gps, 123_456.0);
+    }
 }

@@ -1,4 +1,4 @@
-use super::{Area, AreaKind, Building, BuildingKind, Fence, MapData, Prop, PropKind, Vec2, Way, KERB_M};
+use super::{Area, AreaKind, Building, BuildingKind, DrainNode, DrainNodeKind, DrainPipe, DrainPipeKind, Fence, MapData, Prop, PropKind, Underpass, Vec2, Way, KERB_M};
 
 fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<Vec2> {
     vec![Vec2::new(x0, y0), Vec2::new(x1, y0), Vec2::new(x1, y1), Vec2::new(x0, y1)]
@@ -27,7 +27,10 @@ pub fn test_map() -> MapData {
             Way::new(vec![Vec2::new(0.0, 100.0), Vec2::new(200.0, 100.0)], 8.0),
             Way::new(vec![Vec2::new(100.0, 100.0), Vec2::new(100.0, 200.0)], 6.0),
         ],
-        paths: vec![Way::new(vec![Vec2::new(100.0, 96.0), Vec2::new(100.0, 40.0), Vec2::new(70.0, 20.0)], 1.5)],
+        paths: vec![
+            Way::new(vec![Vec2::new(100.0, 96.0), Vec2::new(100.0, 40.0), Vec2::new(70.0, 20.0)], 1.5),
+            Way { points: vec![Vec2::new(76.0, 24.0), Vec2::new(114.0, 24.0)], width: 2.2, drawn: true, bridge: true, deck_elevation_m: Some(2.05), ..Default::default() },
+        ],
         kerb_m: KERB_M,
         lat_lon: (43.67, -79.40),
         areas: vec![
@@ -52,7 +55,24 @@ pub fn test_map() -> MapData {
             Prop { kind: PropKind::Tree, pos: Vec2::new(115.0, 30.0) },
             Prop { kind: PropKind::Streetlamp, pos: Vec2::new(96.0, 104.5) },
             Prop { kind: PropKind::Streetlamp, pos: Vec2::new(40.0, 95.5) },
-            Prop { kind: PropKind::Drain, pos: Vec2::new(104.0, 96.0) },
+        ],
+        drain_nodes: vec![
+            DrainNode { kind: DrainNodeKind::CurbInlet, pos: Vec2::new(108.0, 96.12), facing: Vec2::new(0.0, 1.0), surface_z: -0.12, invert_z: -0.74, radius_m: 0.45, aperture_w_cm: 85.0, aperture_h_cm: 13.5, recorded: false },
+            DrainNode { kind: DrainNodeKind::CurbInlet, pos: Vec2::new(82.0, 96.12), facing: Vec2::new(0.0, 1.0), surface_z: -0.12, invert_z: -0.72, radius_m: 0.45, aperture_w_cm: 85.0, aperture_h_cm: 13.5, recorded: false },
+            DrainNode { kind: DrainNodeKind::GrateInlet, pos: Vec2::new(108.0, 103.85), facing: Vec2::new(0.0, -1.0), surface_z: -0.12, invert_z: -0.74, radius_m: 0.42, aperture_w_cm: 6.5, aperture_h_cm: 38.0, recorded: false },
+            DrainNode { kind: DrainNodeKind::Junction, pos: Vec2::new(104.5, 100.0), facing: Vec2::new(-1.0, 0.0), surface_z: -0.05, invert_z: -0.84, radius_m: 0.55, aperture_w_cm: 0.0, aperture_h_cm: 0.0, recorded: false },
+            DrainNode { kind: DrainNodeKind::Junction, pos: Vec2::new(78.5, 100.0), facing: Vec2::new(-1.0, 0.0), surface_z: -0.05, invert_z: -0.94, radius_m: 0.55, aperture_w_cm: 0.0, aperture_h_cm: 0.0, recorded: false },
+            DrainNode { kind: DrainNodeKind::Outfall, pos: Vec2::new(78.5, 88.0), facing: Vec2::new(0.0, -1.0), surface_z: 0.0, invert_z: -1.02, radius_m: 0.42, aperture_w_cm: 84.0, aperture_h_cm: 84.0, recorded: false },
+        ],
+        drain_pipes: vec![
+            DrainPipe { kind: DrainPipeKind::Lateral, from: 0, to: 3, radius_m: 0.26, from_z: -0.74, to_z: -0.84 },
+            DrainPipe { kind: DrainPipeKind::Lateral, from: 2, to: 3, radius_m: 0.26, from_z: -0.74, to_z: -0.84 },
+            DrainPipe { kind: DrainPipeKind::Trunk, from: 3, to: 4, radius_m: 0.40, from_z: -0.84, to_z: -0.94 },
+            DrainPipe { kind: DrainPipeKind::Lateral, from: 1, to: 4, radius_m: 0.26, from_z: -0.72, to_z: -0.94 },
+            DrainPipe { kind: DrainPipeKind::Trunk, from: 4, to: 5, radius_m: 0.42, from_z: -0.94, to_z: -1.02 },
+        ],
+        underpasses: vec![
+            Underpass { a: Vec2::new(87.5, 21.7), b: Vec2::new(87.5, 26.3), half_width_m: 1.6, floor_a_z: 0.0, floor_b_z: 0.0, clear_h_m: 1.8 },
         ],
         ..Default::default()
     }

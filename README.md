@@ -4,11 +4,11 @@ A Rust workspace. Each component is its own program with its own document.
 
 | component | crate | document |
 |---|---|---|
-| Area describer: a real place → a stored description (`area::Area`) | `crates/area_describer`, `crates/area` | [crates/area_describer/README.md](crates/area_describer/README.md) |
-| Map generation: a description → a game map and the people's plan (their acts and reflexes) | `crates/mapgen` | [crates/mapgen/README.md](crates/mapgen/README.md) |
-| Simulation, low level: bodies and motion, the map, people carrying out the plan | `crates/sim` | [crates/sim/README.md](crates/sim/README.md) |
-| Game rules: survival, squads, initiatives, tasks and operations, territory, diplomacy, combat, human attention, rewilding; the JSON API | `crates/mechanics` | [crates/mechanics/README.md](crates/mechanics/README.md) |
-| Game: the 3D client, playable by hand and through the API | `crates/client` | [crates/client/README.md](crates/client/README.md) |
+| Area describer: a real place → a stored description (`area::Area`), with keyless open datasets (census, climate, ecology, DEM, AADT, GTFS, civic) and holdout-clean modelled fallbacks | `crates/area_describer`, `crates/area` | [crates/area_describer/README.md](crates/area_describer/README.md) |
+| Map generation: a description → a game map (3D storm drains & underpasses, unified garages & interiors, verticality) and the people's plan (living streets, transit, acts and reflexes) | `crates/mapgen` | [crates/mapgen/README.md](crates/mapgen/README.md) |
+| Simulation, low level: 3D bodies and motion (voids, drains, canopies, service wires), the map, people, traffic and cameras carrying out the plan | `crates/sim` | [crates/sim/README.md](crates/sim/README.md) |
+| Game rules: survival (hunger, thirst/drinking, water & expanded food sources), squads, initiatives, tasks and operations, territory, diplomacy, combat, human attention, rewilding; the JSON API | `crates/mechanics` | [crates/mechanics/README.md](crates/mechanics/README.md) |
+| Game: the 3D client (with underground storm-drain cutaway, HUD hydration, climate-driven ground and living streets), playable by hand and through the API | `crates/client` | [crates/client/README.md](crates/client/README.md) |
 
 The describer's reference documents are in [crates/area_describer/docs/](crates/area_describer/docs/):
 - the stored schema;

@@ -92,7 +92,11 @@ impl Maker<'_> {
 
     fn depth(&self, part: Part, n: Vec3) -> Vec3 {
         match part {
-            _ if !self.full() => if part == Part::Bed { Vec3::Y * 0.42 } else { Vec3::ZERO },
+            _ if !self.full() => match part {
+                Part::Bed => Vec3::Y * 0.42,
+                Part::Hole => Vec3::Z * 0.03,
+                _ => Vec3::ZERO,
+            },
             Part::Glass => n * 0.006,
             Part::Screen => n * 0.003,
             Part::Grille => n * 0.035,
@@ -137,7 +141,7 @@ impl Maker<'_> {
             let mut ids: HashMap<(u32, Part), u32> = HashMap::new();
             let mut covers: HashMap<(u32, Part), u32> = HashMap::new();
             for (t, &part) in skin.t.iter().zip(&skin.parts) {
-                if part == Part::Hole && full {
+                if part == Part::Hole && m.detail != Detail::Low {
                     continue;
                 }
                 let order = |v: [u32; 3]| if side > 0.0 { v } else { [v[0], v[2], v[1]] };

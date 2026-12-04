@@ -126,7 +126,7 @@ fn spot(p: Vec2, salt: u64) -> u64 {
 
 pub fn evergreens(m: &mut MapData) {
     let d = data();
-    let share = d.evergreen_shares.get(m.country.as_str()).copied().unwrap_or(d.evergreen_default);
+    let share = m.ecology.as_ref().and_then(|e| e.evergreen_share).map(f64::from).unwrap_or_else(|| d.evergreen_shares.get(m.country.as_str()).copied().unwrap_or(d.evergreen_default));
     let at: Vec<(Vec2, bool)> = m.trees.iter().map(|t| {
         let p = m.props[t.prop as usize].pos;
         (p, m.roads.iter().any(|w| sim::map::dist_to_way(p, w) < w.width * 0.5 + 4.0))
@@ -192,9 +192,9 @@ fn mix(kind: BuildingKind, s: Setting, era: u8) -> [f64; 4] {
 fn era(year: u16) -> u8 {
     match year {
         0 => 0,
-        ..1919 => 1,
-        ..1946 => 2,
-        ..1986 => 3,
+        1..1919 => 1,
+        1919..1946 => 2,
+        1946..1986 => 3,
         _ => 4,
     }
 }
@@ -315,7 +315,7 @@ pub fn materials(m: &mut MapData, wall_known: &[bool], roof_known: &[bool]) {
         let members: Vec<usize> = (0..n).filter(|&i| group[i] == g).collect();
         let lead = members.iter().copied().filter(|&i| home(&m.buildings[i])).max_by(|&a, &b| sim::map::signed_area(&m.buildings[a].footprint).abs().total_cmp(&sim::map::signed_area(&m.buildings[b].footprint).abs())).unwrap_or(g);
         let c = centroid(&m.buildings[lead].footprint);
-        let year = members.iter().map(|&i| year_of(m, i)).find(|y| *y > 0).unwrap_or(0);
+        let year = members.iter().map(|&i| year_of(m, i)).find(|y| *y > 0).or_else(|| m.demographics.as_ref().and_then(|d| d.median_year_built)).unwrap_or(0);
         let r_street = unit(street_key(m, c) ^ 0x5717);
         let r = if unit(spot(c, 3)) < STREET_COHERENCE { r_street } else { unit(spot(c, 0)) };
         let seen: Vec<WallKind> = members.iter().filter(|&&i| wall_known[i] && home(&m.buildings[i])).map(|&i| m.buildings[i].wall).collect();

@@ -73,7 +73,7 @@ pub fn solids(m: &MapData) -> Vec<Solid> {
         let tree = p.kind == PropKind::Tree;
         let (l, w) = match p.kind {
             PropKind::Tree => (0.4, 0.4),
-            PropKind::Hedge | PropKind::Deck | PropKind::Drain | PropKind::Fixture(FixtureKind::Manhole) => continue,
+            PropKind::Hedge | PropKind::Fixture(FixtureKind::Manhole) | PropKind::ExhaustVent | PropKind::FallenLog | PropKind::RockPile | PropKind::Burrow => continue,
             _ => match m.prop_size(i) { Some((l, w, _)) => (l, w), None => continue },
         };
         let yaw = m.facing_of(p.pos).map_or_else(|| prop_yaw(p.pos), |f| f.x.atan2(-f.y));
@@ -83,7 +83,7 @@ pub fn solids(m: &MapData) -> Vec<Solid> {
         let gate = matches!(p.kind, PropKind::Fixture(FixtureKind::Gate | FixtureKind::LiftGate | FixtureKind::CycleBarrier | FixtureKind::Bollard));
         out.push(Solid { at: p.pos, outline, what: format!("{:?}", p.kind), of: Of::Prop(i), made: !recorded, car: false, gate, tree, in_road: gate });
     }
-    for (i, y) in m.yard_objects.iter().enumerate().filter(|(_, y)| !matches!(y.kind, YardKind::Driveway | YardKind::Patio | YardKind::Deck | YardKind::Porch | YardKind::Steps | YardKind::Bay | YardKind::GardenBed | YardKind::Pool)) {
+    for (i, y) in m.yard_objects.iter().enumerate().filter(|(_, y)| y.kind.is_ground_obstacle()) {
         let car = y.kind == YardKind::Car;
         out.push(Solid { at: plots::centroid(&y.outline), outline: y.outline.clone(), what: format!("{:?}", y.kind), of: Of::Yard(i), made: y.source == Source::Generated, car, gate: false, tree: false, in_road: car });
     }
@@ -228,13 +228,16 @@ pub fn trees(m: &mut MapData, a: &area::Area) {
             let verge = ring_offsets(reach, TREE_STEP_M, 16).map(|o| p + o)
                 .find(|q| m.in_bounds(*q) && !m.footing(*q).cover.carriageway() && !m.buildings.iter().any(|b| point_in_polygon(*q, &b.footprint)));
             if let Some(q) = verge {
+                moved_from.push(p);
                 p = q;
                 moved.push((t.prop as usize, p));
+                if !hard(p) { continue }
             } else if t.source == Source::Generated {
                 gone.push(p);
                 continue;
             }
         }
+        let cover = m.footing(p).cover;
         if cover == sim::map::Cover::Rail && t.source == Source::Generated { gone.push(p); continue }
         if matches!(cover, sim::map::Cover::Stair | sim::map::Cover::Drive) { continue }
         if cover == sim::map::Cover::Path {
@@ -244,8 +247,10 @@ pub fn trees(m: &mut MapData, a: &area::Area) {
                     if d > 0.2 && dist_to_way(p, w) < w.width * 0.35 {
                         let nudge = p + (q - p) / d * (w.width * 0.3).min(0.45);
                         if m.in_bounds(nudge) && !m.footing(nudge).cover.carriageway() && !m.is_blocked(nudge) {
+                            moved_from.push(p);
                             p = nudge;
                             moved.push((t.prop as usize, p));
+                            if !hard(p) { continue }
                         }
                     }
                 }
@@ -268,8 +273,6 @@ pub fn trees(m: &mut MapData, a: &area::Area) {
     m.retain_props(|_, p| p.kind != PropKind::Tree || !gone.contains(&p.pos));
     m.areas.extend(pits);
     m.build_index();
-    let stray: Vec<Vec2> = m.props.iter().enumerate().filter(|(i, p)| p.kind == PropKind::Drain && m.detail_of(*i).is_none()).map(|(_, p)| p.pos).filter(|p| !m.footing(*p).cover.carriageway() || m.kerb_edge(*p) < -0.6).collect();
-    m.retain_props(|_, p| p.kind != PropKind::Drain || !stray.contains(&p.pos));
 }
 
 pub fn settle(m: &mut MapData) {
@@ -335,16 +338,34 @@ pub fn settle(m: &mut MapData) {
     }
     let mut dropped = Vec::new();
     let mut gone = Vec::new();
+    let mut gone_water: Vec<Vec<Vec2>> = Vec::new();
     for (of, to) in moved {
         match (of, to) {
             (Of::Prop(i), Some(d)) => { let from = m.props[i].pos; m.move_prop(i, from + d); }
             (Of::Prop(i), None) => dropped.push(i),
-            (Of::Yard(i), Some(d)) => for p in &mut m.yard_objects[i].outline { *p = Vec2::new((p.x + d.x).clamp(0.0, m.width), (p.y + d.y).clamp(0.0, m.height)); },
-            (Of::Yard(i), None) => gone.push(i),
+            (Of::Yard(i), Some(d)) => {
+                let old = m.yard_objects[i].outline.clone();
+                for p in &mut m.yard_objects[i].outline { *p = Vec2::new((p.x + d.x).clamp(0.0, m.width), (p.y + d.y).clamp(0.0, m.height)); }
+                if m.yard_objects[i].kind == YardKind::HotTub {
+                    let new = m.yard_objects[i].outline.clone();
+                    for a in m.areas.iter_mut().filter(|a| a.kind == sim::map::AreaKind::Water && a.polygon == old) {
+                        a.polygon = new.clone();
+                    }
+                }
+            }
+            (Of::Yard(i), None) => {
+                if m.yard_objects[i].kind == YardKind::HotTub {
+                    gone_water.push(m.yard_objects[i].outline.clone());
+                }
+                gone.push(i);
+            }
         }
     }
     m.retain_props(|i, p| p.kind == PropKind::Tree || !dropped.contains(&i));
     m.retain_yard_objects(|i, _| !gone.contains(&i));
+    if !gone_water.is_empty() {
+        m.areas.retain(|a| a.kind != sim::map::AreaKind::Water || !gone_water.contains(&a.polygon));
+    }
     crate::stores::clear_shopfront_dumpsters(m);
     m.build_index();
 }

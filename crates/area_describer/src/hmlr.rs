@@ -51,7 +51,7 @@ fn parse(text: &str, proj: &Projection, affine: &Affine) -> Result<Vec<Parcel>, 
         if xy.iter().all(|p| p.0 < lo[0]) || xy.iter().all(|p| p.0 > hi[0]) || xy.iter().all(|p| p.1 < lo[1]) || xy.iter().all(|p| p.1 > hi[1]) { continue; }
         if polygon.contains("<gml:interior") { holes += 1; continue; }
         let local: Vec<_> = xy.iter().map(|p| affine.to_map(p.0, p.1)).collect();
-        let clipped = crate::build::clip_polygon_pub(&local, proj.size);
+        let clipped = crate::build::clip_polygon(&local, proj.size);
         let planar: Vec<_> = clipped.iter().map(|p| area::Vec2::new(p.0 as f32, p.1 as f32)).collect();
         if planar.len() < 3 || area::geom::signed_area(&planar).abs() < 20.0 { continue; }
         out.push(Parcel { ring: xy.iter().map(|p| { let (x, y) = affine.to_map(p.0, p.1); proj.unproject(x, y) }).collect(), storeys: None, year_built: None, residential: false, surveyed: false, source: source.clone() });

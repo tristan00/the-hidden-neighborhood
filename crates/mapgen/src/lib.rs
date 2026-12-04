@@ -33,6 +33,7 @@ pub(crate) mod steps;
 pub mod stores;
 pub(crate) mod street_furniture;
 pub(crate) mod streets;
+pub(crate) mod verticality;
 
 #[cfg(test)]
 mod tests;
@@ -74,26 +75,25 @@ struct StageContext {
 pub fn gamify_area(a: &area::Area, seed: u64) -> Result<MapData, Error> {
     let (mut map, ctx) = stage_import_and_parcels(a, seed);
     stage_yards_and_features(&mut map, a, seed, &ctx);
-    stage_streetscape_and_interiors(&mut map, a, seed);
-    stage_terrain_access_and_settle(&mut map, a);
+    stage_streetscape(&mut map, a, seed);
+    stage_terrain_access_and_settle(&mut map, a, seed);
     stage_finalize(&mut map, a, seed)?;
     Ok(map)
 }
 
 fn stage_import_and_parcels(a: &area::Area, seed: u64) -> (MapData, StageContext) {
-    let (lat, lon) = (a.place.lat, a.place.lon);
-    let walled = fill::walled_at(lat, lon, a.place.country.as_deref());
+    let (walled, hedged, privacy_fenced) = fill::enclosure_hints(a);
     progress::at(Phase::Streets, 0.0);
     let import::Imported { mut map, firm, loose, evidence, crowns } = import::import(a, walled);
+    let origins: Vec<(Vec2, Source)> = crowns.iter().map(|&(p, _, _)| (p, Source::Observed)).collect();
+    streets::islands(&mut map);
+    drainage::watercourses(&mut map, a);
     let envelopes: Vec<Vec<Vec2>> = map
         .buildings
         .iter()
         .map(|b| b.footprint.clone())
         .chain(map.areas.iter().filter(|a| a.kind == sim::map::AreaKind::Water).map(|a| a.polygon.clone()))
         .collect();
-    let origins: Vec<(Vec2, Source)> = crowns.iter().map(|&(p, _, _)| (p, Source::Observed)).collect();
-    streets::islands(&mut map);
-    drainage::watercourses(&mut map, a);
     let barriers: Vec<(Vec2, Vec2)> = firm
         .iter()
         .chain(&loose)
@@ -115,9 +115,9 @@ fn stage_import_and_parcels(a: &area::Area, seed: u64) -> (MapData, StageContext
     paving::walks(&mut map);
     let options = enclosure::Options {
         walled,
-        hedged: fill::hedged_at(lat, lon),
-        desert: fill::desert_at(lat, lon),
-        privacy_fenced: fill::privacy_fenced_at(lat, lon),
+        hedged,
+        desert: map.is_arid(),
+        privacy_fenced,
         old_rows: streets::old(&map),
     };
     enclosure::enclose(&mut map, &evidence, &sites, firm, loose, &options);
@@ -129,7 +129,6 @@ fn stage_import_and_parcels(a: &area::Area, seed: u64) -> (MapData, StageContext
 }
 
 fn stage_yards_and_features(map: &mut MapData, a: &area::Area, seed: u64, ctx: &StageContext) {
-    let (lat, lon) = (a.place.lat, a.place.lon);
     progress::at(Phase::Yards, 0.0);
     grounds::forecourts(map);
     grounds::yards(map, &ctx.seen);
@@ -152,17 +151,19 @@ fn stage_yards_and_features(map: &mut MapData, a: &area::Area, seed: u64, ctx: &
     priors::dress_fences(map);
     stores::set_store_entrances(map);
     stores::add_dumpsters(map);
+    stores::add_back_of_house(map, seed);
     roof_completion::complete(map);
     features::add_features_with(map, seed, &ctx.crowns, &ctx.origins);
     features::enrich_trees(map, a);
     priors::evergreens(map);
-    let (palm_street, palm_yard) = lots::palm_share_at(lat, lon);
+    let (palm_street, palm_yard) = lots::palm_shares(a);
     lots::make_palms(map, palm_street, palm_yard);
     bays::add_bays(map, seed);
+    verticality::add_verticality(map, seed);
     planting::add_planting(map, seed);
 }
 
-fn stage_streetscape_and_interiors(map: &mut MapData, a: &area::Area, seed: u64) {
+fn stage_streetscape(map: &mut MapData, a: &area::Area, seed: u64) {
     street_furniture::add_street_furniture(map, seed);
     stores::add_benches(map, seed);
     fixtures::crossings(map, a);
@@ -170,29 +171,29 @@ fn stage_streetscape_and_interiors(map: &mut MapData, a: &area::Area, seed: u64)
     fixtures::add_observed(map, a);
     parks::furnish(map, seed);
     grounds::pools(map);
-    drainage::drains(map, a);
     parking::park(map, seed);
     fixtures::details(map, a);
-    fixtures::synthesize_wires(map);
-    interior::add_interiors(map, seed);
-    lots::doorless_garages(map);
 }
 
-fn stage_terrain_access_and_settle(map: &mut MapData, a: &area::Area) {
+fn stage_terrain_access_and_settle(map: &mut MapData, a: &area::Area, seed: u64) {
     progress::at(Phase::Doors, 0.0);
+    grounds::clear(map);
     map.place_on_terrain();
     grading::grade(map);
+    drainage::drains(map, a);
     steps::add_steps(map);
     progress::at(Phase::Doors, 0.2);
     features::ensure_entrances(map);
-    grounds::clear(map);
+    fill::cut_fences_on_streets(map);
+    access::open_remaining(map);
     progress::at(Phase::Doors, 0.9);
     boundaries::prune_gates(map);
-    fill::cut_fences_on_streets(map);
     boundaries::prune_stubs(map);
-    access::open_remaining(map);
     placing::trees(map, a);
     placing::settle(map);
+    fixtures::synthesize_wires(map);
+    interior::add_interiors(map, seed);
+    lots::doorless_garages(map);
 }
 
 fn stage_finalize(map: &mut MapData, a: &area::Area, seed: u64) -> Result<(), Error> {
@@ -317,6 +318,9 @@ mod parity_tests {
         assert!(!m.kerbs.is_empty());
         assert!(!m.wires.is_empty());
         assert!(m.areas.iter().any(|ar| ar.kind == sim::map::AreaKind::Water && ar.name.as_deref() == Some("Creek")));
-        assert!(m.props.iter().any(|p| p.kind == sim::map::PropKind::Drain && (p.pos.x - 70.0).hypot(p.pos.y - 105.0) < 4.0));
+        assert!(m.drain_nodes.iter().any(|n| n.kind == sim::map::DrainNodeKind::CulvertPortal && (n.pos.x - 70.0).hypot(n.pos.y - 105.0) < 4.0));
+        assert!(m.drain_pipes.iter().any(|p| p.kind == sim::map::DrainPipeKind::Culvert));
+        assert!(m.drain_nodes.iter().filter(|n| n.kind == sim::map::DrainNodeKind::CurbInlet).count() >= 2);
+        assert!(m.drain_pipes.iter().any(|p| p.kind == sim::map::DrainPipeKind::Lateral));
     }
 }

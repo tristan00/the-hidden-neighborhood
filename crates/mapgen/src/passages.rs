@@ -156,7 +156,16 @@ fn cut(map: &mut MapData, a: Vec2, b: Vec2, envelopes: &[Vec<Vec2>]) -> (usize, 
             gates += 1;
             let mut it = pieces.into_iter();
             match it.next() {
-                Some(first) => bd.footprint = first,
+                Some(first) => {
+                    bd.footprint = first;
+                    bd.holes.retain(|h| h.iter().all(|q| sim::map::point_in_polygon(*q, &bd.footprint)));
+                    bd.parts.retain(|p| p.outline.iter().all(|q| sim::map::point_in_polygon(*q, &bd.footprint)));
+                    bd.roof_faces.clear();
+                    bd.roof_completion.clear();
+                    bd.entrance = None;
+                    bd.entrance_t = None;
+                    bd.secondary_entrances.clear();
+                }
                 None => gone.push(i),
             }
             let kind = if bd.kind == BuildingKind::House { BuildingKind::Terrace } else { bd.kind };

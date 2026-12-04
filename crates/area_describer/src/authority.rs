@@ -17,7 +17,7 @@ pub enum SourceKind {
 
 impl SourceKind {
     pub fn is_modelled(self) -> bool {
-        matches!(self, Self::Prior | Self::CoarseModel | Self::FineModel)
+        matches!(self, Self::Prior | Self::CoarseModel | Self::AerialHeuristic | Self::FineModel)
     }
 }
 
@@ -46,7 +46,7 @@ pub enum Attr {
 pub fn rank(source: SourceKind, attr: Attr) -> u8 {
     use SourceKind::*;
     let order: &[SourceKind] = match attr {
-        Attr::BuildingHeight | Attr::RoofShape => &[Sensor, Register, Osm, Overture, FineModel, AerialHeuristic, CoarseModel, Prior],
+        Attr::BuildingHeight | Attr::RoofShape => &[Register, Osm, Sensor, Overture, FineModel, AerialHeuristic, CoarseModel, Prior],
         Attr::BuildingStoreys
         | Attr::BuildingWall
         | Attr::RoofMaterial
@@ -83,8 +83,29 @@ impl<T> Claim<T> {
         Self { value: Some(value), source }
     }
 
+    pub fn from_opt(source: SourceKind, value: Option<T>) -> Self {
+        match value {
+            Some(v) => Self { value: Some(v), source },
+            None => Self::default(),
+        }
+    }
+
+    pub fn can_set(&self, attr: Attr, source: SourceKind) -> bool {
+        self.value.is_none() || rank(source, attr) >= rank(self.source, attr)
+    }
+
     pub fn set(&mut self, attr: Attr, source: SourceKind, value: T) -> bool {
         if self.value.is_none() || rank(source, attr) > rank(self.source, attr) {
+            self.value = Some(value);
+            self.source = source;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn update(&mut self, attr: Attr, source: SourceKind, value: T) -> bool {
+        if self.can_set(attr, source) {
             self.value = Some(value);
             self.source = source;
             true
@@ -113,7 +134,7 @@ impl Claim<SidewalkClaim> {
     pub fn apply_sidewalk(&mut self, source: SourceKind, next: SidewalkClaim) -> bool {
         let r_new = rank(source, Attr::Sidewalk);
         let r_old = if self.value.is_some() { rank(self.source, Attr::Sidewalk) } else { 0 };
-        if r_new > r_old {
+        if r_new > r_old || (r_new == r_old && matches!(next, SidewalkClaim::SeparatePaths) && !matches!(self.value, Some(SidewalkClaim::SeparatePaths))) {
             self.value = Some(next);
             self.source = source;
             return true;
@@ -171,5 +192,16 @@ mod tests {
         assert!(!c.apply_sidewalk(SourceKind::Prior, SidewalkClaim::Absent));
         assert_eq!(c.value, Some(SidewalkClaim::SeparatePaths));
         assert!(!c.is_modelled());
+    }
+
+    #[test]
+    fn aerial_heuristic_is_modelled_and_osm_separate_paths_override_osm_present() {
+        assert!(SourceKind::AerialHeuristic.is_modelled());
+        assert!(Claim::known(SourceKind::AerialHeuristic, 7.0f32).is_modelled());
+        let mut c: Claim<SidewalkClaim> = Claim::default();
+        assert!(c.apply_sidewalk(SourceKind::Osm, SidewalkClaim::Present { walk_m: Some(1.5), verge_m: None, sides: WalkSides::Both }));
+        assert!(c.apply_sidewalk(SourceKind::Osm, SidewalkClaim::SeparatePaths));
+        assert_eq!(c.value, Some(SidewalkClaim::SeparatePaths));
+        assert!(!c.apply_sidewalk(SourceKind::Osm, SidewalkClaim::Present { walk_m: Some(1.5), verge_m: None, sides: WalkSides::Both }));
     }
 }

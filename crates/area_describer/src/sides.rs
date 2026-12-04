@@ -1,5 +1,4 @@
 
-use crate::detect::{ClassMap, Px};
 use crate::scene::{Scene, Vec2};
 
 #[derive(Clone, Debug)]
@@ -7,11 +6,9 @@ pub struct SideRun {
     pub a: Vec2,
     pub b: Vec2,
     pub barrier: Option<(f32, bool)>,
-    pub canopy: Option<f32>,
 }
 
-pub fn lot_sides(m: &Scene, g: Option<&crate::lidar::Grids>, classes: Option<&ClassMap>) -> Vec<Vec<SideRun>> {
-    let canopy = |a: Vec2, b: Vec2| classes.map(|c| c.share_along(a, b, 0.8, &[Px::Canopy, Px::Shadow]) as f32);
+pub fn lot_sides(m: &Scene, g: Option<&crate::lidar::Grids>) -> Vec<Vec<SideRun>> {
     m.lots
         .iter()
         .map(|lot| {
@@ -31,20 +28,20 @@ pub fn lot_sides(m: &Scene, g: Option<&crate::lidar::Grids>, classes: Option<&Cl
                         for (p, q, h, hedge) in covered_runs(g, a, b) {
                             let (tp, tq) = (t_of(p), t_of(q));
                             if tp - t > 0.01 {
-                                out.push(SideRun { a: at(t), b: p, barrier: None, canopy: canopy(at(t), p) });
+                                out.push(SideRun { a: at(t), b: p, barrier: None });
                             }
-                            out.push(SideRun { a: p, b: q, barrier: Some((h, hedge)), canopy: canopy(p, q) });
+                            out.push(SideRun { a: p, b: q, barrier: Some((h, hedge)) });
                             t = tq;
                         }
                         if 1.0 - t > 0.01 {
-                            out.push(SideRun { a: at(t), b, barrier: None, canopy: canopy(at(t), b) });
+                            out.push(SideRun { a: at(t), b, barrier: None });
                         }
                     }
                     Some(g) => {
                         let seen = lidar_line(g, a, b).map(|l| (l.height, !l.thin || l.hedge));
-                        out.push(SideRun { a, b, barrier: seen, canopy: canopy(a, b) });
+                        out.push(SideRun { a, b, barrier: seen });
                     }
-                    None => out.push(SideRun { a, b, barrier: None, canopy: canopy(a, b) }),
+                    None => out.push(SideRun { a, b, barrier: None }),
                 }
             }
             out
@@ -71,18 +68,16 @@ pub fn lidar_line(g: &crate::lidar::Grids, a: Vec2, b: Vec2) -> Option<LidarLine
     for k in 0..=n {
         let t = k as f32 / n as f32;
         let (x, y) = (a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
-        let stands = |px: f32, py: f32| g.cell_of(px, py).is_some_and(|c| g.band_n[c] > 0);
         let here = [-0.25f32, 0.0, 0.25]
             .iter()
-            .filter(|&&o| stands(x + nx * o, y + ny * o))
-            .filter_map(|&o| g.ndsm_at(x + nx * o, y + ny * o))
+            .filter_map(|&o| g.band_top_at(x + nx * o, y + ny * o))
             .filter(|h| band(*h))
             .fold(None, |m: Option<f32>, h| Some(m.map_or(h, |m| m.max(h))));
         if let Some(h) = here {
             on += 1;
             hs.push(h);
         }
-        side += [-1.25f32, 1.25].iter().filter(|&&o| g.ndsm_at(x + nx * o, y + ny * o).is_some_and(band)).count();
+        side += [-1.25f32, 1.25].iter().filter(|&&o| g.band_top_at(x + nx * o, y + ny * o).is_some_and(band)).count();
     }
     let share = on as f32 / (n + 1) as f32;
     if share < 0.33 {
@@ -107,8 +102,7 @@ pub fn covered_runs(g: &crate::lidar::Grids, a: Vec2, b: Vec2) -> Vec<(Vec2, Vec
             let p = at(k as f32 / n as f32);
             [-0.25f32, 0.0, 0.25]
                 .iter()
-                .filter_map(|&o| g.cell_of(p.x + nx * o, p.y + ny * o).filter(|&c| g.band_n[c] > 0))
-                .map(|c| g.ndsm[c])
+                .filter_map(|&o| g.band_top_at(p.x + nx * o, p.y + ny * o))
                 .filter(|h| (0.9..=2.8).contains(h))
                 .fold(None, |m: Option<f32>, h| Some(m.map_or(h, |m| m.max(h))))
         })
@@ -145,5 +139,32 @@ pub fn covered_runs(g: &crate::lidar::Grids, a: Vec2, b: Vec2) -> Vec<(Vec2, Vec
         k = end + 1;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fence_under_tall_canopy_uses_band_top_not_ndsm() {
+        let mut pts = Vec::new();
+        for x in 0..40 {
+            for y in 0..40 {
+                let (px, py) = (x as f32 * 0.5 + 0.25, y as f32 * 0.5 + 0.25);
+                pts.push(crate::lidar::Point { x: px, y: py, z: 100.0, class: 2, ret: 2, nret: 2 });
+                pts.push(crate::lidar::Point { x: px, y: py, z: 112.0, class: 5, ret: 1, nret: 2 });
+                if (py - 10.0).abs() <= 0.3 && (4.0..=16.0).contains(&px) {
+                    pts.push(crate::lidar::Point { x: px, y: py, z: 101.8, class: 1, ret: 2, nret: 2 });
+                }
+            }
+        }
+        let cloud = crate::lidar::Cloud { raw_points: pts.len() as u64, points: pts, size: 20.0, work_unit: String::new(), year: 2022, date: String::new(), raster: false };
+        let g = crate::lidar::Grids::new(&cloud);
+        let line = lidar_line(&g, Vec2::new(4.0, 10.0), Vec2::new(16.0, 10.0)).expect("fence detected under canopy");
+        assert!(line.thin && (line.height - 1.8).abs() < 0.2, "{line:?}");
+        let runs = covered_runs(&g, Vec2::new(4.0, 10.0), Vec2::new(16.0, 10.0));
+        assert_eq!(runs.len(), 1);
+        assert!((runs[0].2 - 1.8).abs() < 0.2);
+    }
 }
 

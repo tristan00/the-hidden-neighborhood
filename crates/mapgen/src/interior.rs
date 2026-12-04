@@ -10,9 +10,10 @@ use sim::map::{
     FurnitureKind, InnerWall, Interior, Level, LevelKind, MapData, Passage, PassageKind, Room, RoomKind, Stash, StashKind, StoreCategory, Vec2,
     Window, OUTER_WALL_M, ROOF_THICK_M, SLAB_M, STOREY_CLEAR_M,
 };
+use std::collections::VecDeque;
 
 const SALT: u64 = 0x1A7E_4105_0000_0011;
-const HALL_W: f32 = 1.1;
+const HALL_W: f32 = 1.2;
 const WEDGE: f32 = 0.75;
 const STAIR_ROOM_M: f32 = 2.2;
 const STAIR_W: f32 = 0.9;
@@ -22,21 +23,9 @@ const NARROW_DOOR_W: f32 = 0.66;
 const DOOR_H: f32 = 2.0;
 const DOOR_GAP_CM: f32 = 1.5;
 const MIN_ROOM_W: f32 = 2.2;
-const SERVICE_W: f32 = 2.4;
-const STAIR_FROM: f32 = 1.7;
-const WING_W: f32 = 6.8;
-const CORRIDOR_W: f32 = 1.1;
 const DOOR_REACH: f32 = 0.4;
-const SPLIT_W: f32 = 4.6;
-const RANCH_W: f32 = 9.0;
-const STAIR_CLEAR: f32 = 0.6;
-const STAIR_ASIDE: f32 = 1.0;
-const WING_D: f32 = 7.0;
-const GALLERY_D: f32 = 3.6;
 const DUCT_CLEAR_M: f32 = OUTER_WALL_M + 0.3;
-const SNUG_M2: f32 = 12.0;
-const MIN_FITTED_W: f32 = 1.2;
-const FLAT_KITCHEN_W: f32 = 5.0;
+const MIN_FITTED_W: f32 = 1.3;
 const LOW_EAVE_M: f32 = 2.9;
 
 type Seg = ((f32, f32), (f32, f32));
@@ -47,11 +36,12 @@ struct Spot {
     ensuite: bool,
 }
 
-struct Cell {
-    share: f32,
-    fixed: f32,
-    kinds: &'static [RoomKind],
-    ensuite: bool,
+#[derive(Clone, Copy, Debug)]
+struct GarageOpening {
+    mid: Vec2,
+    width: f32,
+    out: Vec2,
+    observed: bool,
 }
 
 struct R(Rng);
@@ -86,6 +76,33 @@ impl Rect {
     fn area(&self) -> f32 {
         self.w().max(0.0) * self.d().max(0.0)
     }
+    fn is_habitable_shape(&self) -> bool {
+        let (s, l) = (self.w().min(self.d()), self.w().max(self.d()));
+        s >= 2.1 && l <= s * 3.1
+    }
+    fn is_habitable(&self) -> bool {
+        self.is_habitable_shape() && self.area() >= 5.2
+    }
+    fn centre(&self) -> (f32, f32) {
+        ((self.s0 + self.s1) * 0.5, (self.t0 + self.t1) * 0.5)
+    }
+    fn contains_pt(&self, s: f32, t: f32) -> bool {
+        s >= self.s0 - 1e-3 && s <= self.s1 + 1e-3 && t >= self.t0 - 1e-3 && t <= self.t1 + 1e-3
+    }
+    fn intersect(&self, o: &Rect) -> Option<Rect> {
+        let r = Rect { s0: self.s0.max(o.s0), s1: self.s1.min(o.s1), t0: self.t0.max(o.t0), t1: self.t1.min(o.t1) };
+        (r.s1 > r.s0 + 1e-4 && r.t1 > r.t0 + 1e-4).then_some(r)
+    }
+    fn shared(&self, o: &Rect) -> Option<Seg> {
+        let (s0, s1, t0, t1) = (self.s0.max(o.s0), self.s1.min(o.s1), self.t0.max(o.t0), self.t1.min(o.t1));
+        if (t0 - t1).abs() < 0.03 && s1 - s0 > 0.35 {
+            Some(((s0, t0), (s1, t0)))
+        } else if (s0 - s1).abs() < 0.03 && t1 - t0 > 0.35 {
+            Some(((s0, t0), (s0, t1)))
+        } else {
+            None
+        }
+    }
     fn outline(&self, f: Frame2D) -> Vec<Vec2> {
         [(self.s0, self.t0), (self.s1, self.t0), (self.s1, self.t1), (self.s0, self.t1)]
             .into_iter()
@@ -94,12 +111,222 @@ impl Rect {
     }
 }
 
+#[derive(Clone)]
+struct FloorMask {
+    origin_s: f32,
+    origin_t: f32,
+    dx: f32,
+    dy: f32,
+    nx: usize,
+    ny: usize,
+    cells: Vec<bool>,
+}
+
+impl FloorMask {
+    fn cell_rect(&self, x0: usize, x1: usize, y0: usize, y1: usize) -> Rect {
+        Rect {
+            s0: self.origin_s + x0 as f32 * self.dx,
+            s1: self.origin_s + x1 as f32 * self.dx,
+            t0: self.origin_t + y0 as f32 * self.dy,
+            t1: self.origin_t + y1 as f32 * self.dy,
+        }
+    }
+
+    fn cell_centre(&self, x: usize, y: usize) -> (f32, f32) {
+        (self.origin_s + (x as f32 + 0.5) * self.dx, self.origin_t + (y as f32 + 0.5) * self.dy)
+    }
+
+    fn area(&self) -> f32 {
+        self.cells.iter().filter(|&&c| c).count() as f32 * self.dx * self.dy
+    }
+
+    fn snap_rect(&self, rc: Rect) -> Rect {
+        let clamp_x = |s: f32| (((s - self.origin_s) / self.dx).round() as isize).clamp(0, self.nx as isize) as usize;
+        let clamp_y = |t: f32| (((t - self.origin_t) / self.dy).round() as isize).clamp(0, self.ny as isize) as usize;
+        let (x0, x1) = (clamp_x(rc.s0), clamp_x(rc.s1));
+        let (y0, y1) = (clamp_y(rc.t0), clamp_y(rc.t1));
+        self.cell_rect(x0.min(x1), x1.max(x0), y0.min(y1), y1.max(y0))
+    }
+
+    fn clear_rect(&mut self, rc: Rect) {
+        for y in 0..self.ny {
+            for x in 0..self.nx {
+                let (s, t) = self.cell_centre(x, y);
+                if s >= rc.s0 && s <= rc.s1 && t >= rc.t0 && t <= rc.t1 {
+                    self.cells[y * self.nx + x] = false;
+                }
+            }
+        }
+    }
+
+    fn rect_valid_frac(&self, rc: Rect) -> f32 {
+        let (mut tot, mut ok) = (0usize, 0usize);
+        for y in 0..self.ny {
+            for x in 0..self.nx {
+                let (s, t) = self.cell_centre(x, y);
+                if s >= rc.s0 && s <= rc.s1 && t >= rc.t0 && t <= rc.t1 {
+                    tot += 1;
+                    ok += self.cells[y * self.nx + x] as usize;
+                }
+            }
+        }
+        if tot == 0 { 0.0 } else { ok as f32 / tot as f32 }
+    }
+
+    fn intersect(&self, other: &FloorMask) -> FloorMask {
+        let cells = self.cells.iter().zip(&other.cells).map(|(&a, &b)| a && b).collect();
+        FloorMask { cells, ..*self }
+    }
+
+    fn connected_from(&self, seed: (f32, f32)) -> Vec<bool> {
+        let mut seen = vec![false; self.nx * self.ny];
+        let start = (0..self.ny)
+            .flat_map(|y| (0..self.nx).map(move |x| (x, y)))
+            .filter(|&(x, y)| self.cells[y * self.nx + x])
+            .min_by(|&(x0, y0), &(x1, y1)| {
+                let (s0, t0) = self.cell_centre(x0, y0);
+                let (s1, t1) = self.cell_centre(x1, y1);
+                ((s0 - seed.0).hypot(t0 - seed.1)).total_cmp(&((s1 - seed.0).hypot(t1 - seed.1)))
+            });
+        let Some((sx, sy)) = start else { return seen };
+        let mut q = VecDeque::new();
+        seen[sy * self.nx + sx] = true;
+        q.push_back((sx, sy));
+        while let Some((x, y)) = q.pop_front() {
+            for (dx, dy) in [(1isize, 0isize), (-1, 0), (0, 1), (0, -1)] {
+                let (nx, ny) = (x as isize + dx, y as isize + dy);
+                if nx < 0 || ny < 0 || nx >= self.nx as isize || ny >= self.ny as isize {
+                    continue;
+                }
+                let (ux, uy) = (nx as usize, ny as usize);
+                let i = uy * self.nx + ux;
+                if self.cells[i] && !seen[i] {
+                    seen[i] = true;
+                    q.push_back((ux, uy));
+                }
+            }
+        }
+        seen
+    }
+
+    fn largest_rect(&self) -> Option<Rect> {
+        let mut h = vec![0usize; self.nx];
+        let mut best = (0.0f32, 0usize, 0usize, 0usize, 0usize);
+        for y in 0..self.ny {
+            for x in 0..self.nx {
+                h[x] = if self.cells[y * self.nx + x] { h[x] + 1 } else { 0 };
+            }
+            let mut stack: Vec<(usize, usize)> = Vec::new();
+            for x in 0..=self.nx {
+                let cur = if x < self.nx { h[x] } else { 0 };
+                let mut start = x;
+                while let Some(&(sx, sh)) = stack.last() {
+                    if sh < cur { break; }
+                    stack.pop();
+                    let ar = (x - sx) as f32 * self.dx * sh as f32 * self.dy;
+                    if ar > best.0 {
+                        best = (ar, sx, x, y + 1 - sh, y + 1);
+                    }
+                    start = sx;
+                }
+                if cur > 0 {
+                    stack.push((start, cur));
+                }
+            }
+        }
+        (best.0 > 0.0).then(|| self.cell_rect(best.1, best.2, best.3, best.4))
+    }
+
+    fn decompose(&self, min_area: f32, min_dim: f32) -> Vec<Rect> {
+        let mut rem = self.clone();
+        let mut out = Vec::new();
+        while let Some(rc) = rem.largest_rect() {
+            if rc.area() < min_area || rc.w().min(rc.d()) < min_dim {
+                break;
+            }
+            rem.clear_rect(rc);
+            out.push(rc);
+        }
+        self.absorb_voids(&mut out);
+        out
+    }
+
+    fn absorb_voids(&self, rects: &mut [Rect]) {
+        let mut claimed = vec![false; self.nx * self.ny];
+        let to_grid = |rc: Rect| {
+            let x0 = (((rc.s0 - self.origin_s) / self.dx).round() as isize).clamp(0, self.nx as isize) as usize;
+            let x1 = (((rc.s1 - self.origin_s) / self.dx).round() as isize).clamp(0, self.nx as isize) as usize;
+            let y0 = (((rc.t0 - self.origin_t) / self.dy).round() as isize).clamp(0, self.ny as isize) as usize;
+            let y1 = (((rc.t1 - self.origin_t) / self.dy).round() as isize).clamp(0, self.ny as isize) as usize;
+            (x0, x1, y0, y1)
+        };
+        for &rc in rects.iter() {
+            let (x0, x1, y0, y1) = to_grid(rc);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    claimed[y * self.nx + x] = true;
+                }
+            }
+        }
+        loop {
+            let mut grew = false;
+            for rc in rects.iter_mut() {
+                let (mut x0, mut x1, mut y0, mut y1) = to_grid(*rc);
+                if x0 > 0 && (y0..y1).all(|y| { let i = y * self.nx + (x0 - 1); self.cells[i] && !claimed[i] }) {
+                    x0 -= 1;
+                    for y in y0..y1 { claimed[y * self.nx + x0] = true; }
+                    grew = true;
+                }
+                if x1 < self.nx && (y0..y1).all(|y| { let i = y * self.nx + x1; self.cells[i] && !claimed[i] }) {
+                    for y in y0..y1 { claimed[y * self.nx + x1] = true; }
+                    x1 += 1;
+                    grew = true;
+                }
+                if y0 > 0 && (x0..x1).all(|x| { let i = (y0 - 1) * self.nx + x; self.cells[i] && !claimed[i] }) {
+                    y0 -= 1;
+                    for x in x0..x1 { claimed[y0 * self.nx + x] = true; }
+                    grew = true;
+                }
+                if y1 < self.ny && (x0..x1).all(|x| { let i = y1 * self.nx + x; self.cells[i] && !claimed[i] }) {
+                    for x in x0..x1 { claimed[y1 * self.nx + x] = true; }
+                    y1 += 1;
+                    grew = true;
+                }
+                *rc = self.cell_rect(x0, x1, y0, y1);
+            }
+            if !grew {
+                break;
+            }
+        }
+    }
+}
+
+pub(crate) fn obb_hits(c0: Vec2, u0: Vec2, h0: Vec2, c1: Vec2, u1: Vec2, h1: Vec2) -> bool {
+    let d = c1 - c0;
+    let (v0, v1) = (u0.perp(), u1.perp());
+    for ax in [u0, v0, u1, v1] {
+        let r0 = h0.x * u0.dot(ax).abs() + h0.y * v0.dot(ax).abs();
+        let r1 = h1.x * u1.dot(ax).abs() + h1.y * v1.dot(ax).abs();
+        if d.dot(ax).abs() >= r0 + r1 {
+            return false;
+        }
+    }
+    true
+}
+
+pub(crate) fn door_hits_furniture(p: &Passage, f: &Furniture) -> bool {
+    let len = p.length().max(1e-4);
+    let u = (p.b - p.a) / len;
+    let half = Vec2::new(len * 0.5 + 0.32, (p.half_width_m - 0.10).max(0.10));
+    obb_hits(p.centre(), u, half, f.centre, f.along, f.half)
+}
+
 pub(crate) fn blocks_door(passages: &[Passage], floor: f32, f: &Furniture) -> bool {
     !f.kind.open_under()
         && passages.iter().any(|p| {
             matches!(p.kind, PassageKind::Doorway | PassageKind::InnerDoorGap | PassageKind::DoorGap | PassageKind::OpenDoor)
                 && (p.bottom_z - floor).abs() < 0.3
-                && [p.a, p.b, p.centre()].iter().any(|q| f.covers(*q))
+                && door_hits_furniture(p, f)
         })
 }
 
@@ -141,6 +368,13 @@ pub fn add_interiors(map: &mut MapData, seed: u64) {
             let floors: Vec<f32> = it.levels.iter().map(|l| l.floor_z).collect();
             let passages = &it.passages;
             it.furniture.retain(|f| !blocks_door(passages, floors[f.level as usize], f));
+            let base = map.buildings[bi].base_m;
+            if base != 0.0 {
+                for l in &mut it.levels { l.floor_z += base; l.ceiling_z += base; }
+                for p in &mut it.passages { p.bottom_z += base; }
+                for s in &mut it.stashes { s.z += base; }
+                for w in &mut it.windows { w.sill_z += base; w.top_z += base; }
+            }
             out.push(it);
         }
     }
@@ -169,8 +403,7 @@ struct B<'a> {
     storeys: usize,
     todo: Vec<(usize, RoomKind, Rect)>,
     back_door: Option<Vec2>,
-    garage_door: Option<Vec2>,
-    stair_cut: Option<(f32, f32, f32)>,
+    garage_door: Option<GarageOpening>,
 }
 
 fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
@@ -205,22 +438,26 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
         return None;
     }
     let year = year_built(map, b);
-    let fp_m2 = signed_area(&b.footprint).abs();
+    let fp_m2 = signed_area(&b.footprint).abs() - b.holes.iter().map(|h| signed_area(h).abs()).sum::<f32>();
     let small = matches!(b.kind, BuildingKind::Shed | BuildingKind::Garage) || fp_m2 < 25.0;
     let home = matches!(b.kind, BuildingKind::House | BuildingKind::Terrace);
     let surr = crate::interior_model::surroundings(map, bi, f.origin, f.u, f.v, w, d);
     let is_us = map.country == "US" || map.region.starts_with("na");
     let est_storeys = (b.storey_count() as usize).max(1);
-    let pred = crate::interior_model::predict(fp_m2 * est_storeys as f32, fp_m2, est_storeys, surr.lot_m2, year, map.lat_lon.0 as f32, map.lat_lon.1 as f32, is_us, b.kind);
+    let pred = crate::interior_model::predict(fp_m2 * est_storeys as f32, fp_m2, est_storeys, surr.lot_m2, year, map.lat_lon.0 as f32, map.lat_lon.1 as f32, is_us, b.kind, map.climate.as_ref());
     let p_base = if home && is_us { pred.map_or(h.basement, |p| p.p_basement) } else { h.basement };
+    let wedge = b.footprint.len() < 6 && fp_m2 < WEDGE * inner.d() * inner.w();
+    let can_basement = !wedge && inner.w().min(inner.d()) >= STAIR_ROOM_M && fp_m2 >= 25.0;
     let found = if home && b.height < LOW_EAVE_M {
         Found::Slab
     } else if small {
         if b.kind == BuildingKind::Shed && r.chance(0.7) { Found::Skids } else { Found::Slab }
-    } else if b.basement == Some(true) {
+    } else if b.basement == Some(true) && can_basement {
         Found::Basement
     } else if b.basement == Some(false) {
         if home && r.chance(h.crawl) { Found::Crawl } else { Found::Slab }
+    } else if !can_basement {
+        Found::Slab
     } else if b.kind == BuildingKind::Apartments || !home {
         if r.chance(h.basement.max(0.3)) { Found::Basement } else { Found::Slab }
     } else {
@@ -238,9 +475,8 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
         todo: Vec::new(),
         back_door: None,
         garage_door: None,
-        stair_cut: None,
     };
-    bld.levels(found, roof.map(|r| r.ridge), r);
+    bld.levels(found, roof.map(|r| r.ridge - b.base_m), r);
     if bld.storeys == 0 {
         return None;
     }
@@ -250,25 +486,30 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
         BuildingKind::Garage => bld.garage(r),
         BuildingKind::Shop | BuildingKind::Restaurant => {
             let fallback = if b.kind == BuildingKind::Restaurant { StoreCategory::Restaurant } else { StoreCategory::Other };
-            let cats: Vec<StoreCategory> = map.stores_in(bi).iter().map(|s| s.category).collect();
-            if cats.len() >= 2 { bld.shop_units(&cats, r) } else { bld.shop(cats.first().copied().unwrap_or(fallback), bld.inner, true, r) }
+            let mut cats: Vec<StoreCategory> = map.stores_in(bi).iter().map(|s| s.category).collect();
+            if cats.is_empty() {
+                cats.push(fallback);
+            }
+            bld.masked_building(&cats, false, false, door.map(|d| d.at), r);
         }
         _ if !map.stores_in(bi).is_empty() && !matches!(b.kind, BuildingKind::Apartments | BuildingKind::School) => {
             let cats: Vec<StoreCategory> = map.stores_in(bi).iter().map(|s| s.category).collect();
-            bld.shop_units(&cats, r)
+            bld.masked_building(&cats, false, false, door.map(|d| d.at), r);
         }
-        BuildingKind::Apartments => bld.apartments(r),
-        BuildingKind::School | BuildingKind::Other => bld.hall_building(b.kind == BuildingKind::School, r),
+        BuildingKind::Apartments => bld.masked_building(&[], false, true, door.map(|d| d.at), r),
+        BuildingKind::School | BuildingKind::Other => bld.masked_building(&[], b.kind == BuildingKind::School, false, door.map(|d| d.at), r),
         BuildingKind::House | BuildingKind::Terrace => {
-            let attached = sim::map::front_of(map, bi).into_iter().find_map(|f| {
-                let (g0, g1) = f.garage?;
-                let p = f.at((g0 + g1) * 0.5, 0.0);
-                let out = f.at((g0 + g1) * 0.5, 1.2);
-                let hit = map.yard_objects.iter().any(|y| y.kind == sim::map::YardKind::Driveway && sim::map::point_in_polygon(out, &y.outline))
-                    || crate::streets::on_carriage(map, out, 0.3);
-                hit.then_some(p)
-            });
-            bld.house(door.map(|d| d.at), attached, year, pred, surr, r)
+            let candidates: Vec<GarageOpening> = map.garage_candidates(bi)
+                .into_iter()
+                .filter_map(|(mid, _, out_dir, width)| {
+                    let out = mid + out_dir * 1.2;
+                    let drive = map.yard_objects.iter().find(|y| y.kind == sim::map::YardKind::Driveway && sim::map::point_in_polygon(out, &y.outline));
+                    let hit = drive.is_some() || crate::streets::on_carriage(map, out, 0.3);
+                    let observed = drive.is_some_and(|y| y.source != sim::map::Source::Generated);
+                    hit.then_some(GarageOpening { mid, width, out: out_dir, observed })
+                })
+                .collect();
+            bld.house(door.map(|d| d.at), &candidates, year, pred, surr, r)
         }
     }
     bld.below_and_above(found, r);
@@ -278,6 +519,16 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
     }
     bld.hidden(h, year, found, r);
     Some(bld.it)
+}
+
+pub(crate) fn storey_budget(b: &Building, short: f32, long: f32) -> (f32, usize, bool) {
+    let part_eave = b.parts.iter().filter(|p| signed_area(&p.outline).abs() >= 12.0).map(|p| p.top_m).fold(0.0f32, f32::max);
+    let eave = b.height.max(part_eave);
+    let part_storeys = b.parts.iter().filter(|p| signed_area(&p.outline).abs() >= 12.0).map(|p| p.storeys.floor() as usize).fold(0usize, usize::max);
+    let want = (b.storey_count().max(1) as usize).max(part_storeys);
+    let fp_m2 = signed_area(&b.footprint).abs() - b.holes.iter().map(|h| signed_area(h).abs()).sum::<f32>();
+    let wedge = b.footprint.len() < 6 && fp_m2 < WEDGE * short * long;
+    (eave, want, wedge)
 }
 
 impl<'a> B<'a> {
@@ -290,7 +541,7 @@ impl<'a> B<'a> {
     }
 
     fn levels(&mut self, found: Found, ridge: Option<f32>, r: &mut R) {
-        let eave = self.b.height;
+        let (eave, want, wedge) = storey_budget(self.b, self.inner.d(), self.inner.w());
         let ground = match found {
             Found::Slab => 0.14,
             Found::Crawl => r.range(0.55, 0.75),
@@ -305,12 +556,6 @@ impl<'a> B<'a> {
         self.g = self.it.levels.len();
         let commercial = matches!(self.b.kind, BuildingKind::Shop | BuildingKind::Restaurant | BuildingKind::School | BuildingKind::Other);
         let base_clear = if commercial { 3.6 } else { STOREY_CLEAR_M };
-        let want = if commercial {
-            (((eave - ground - 0.15 + SLAB_M) / (base_clear + SLAB_M)).floor() as usize).clamp(1, self.b.storey_count().max(1) as usize)
-        } else {
-            self.b.storey_count().max(1) as usize
-        };
-        let wedge = self.b.footprint.len() < 6 && signed_area(&self.b.footprint).abs() < WEDGE * self.inner.d() * self.inner.w();
         let want = if wedge || self.inner.d().min(self.inner.w()) < STAIR_ROOM_M { 1 } else { want };
         let room_for = |n: usize| ground + n as f32 * (base_clear + SLAB_M) - SLAB_M + 0.15;
         let mut n = want;
@@ -358,21 +603,83 @@ impl<'a> B<'a> {
         (self.g > 0).then_some(0)
     }
 
-    fn room(&mut self, li: usize, kind: RoomKind, rc: Rect) {
-        let outline = clip_convex(&sim::map::outset(&self.b.footprint, -OUTER_WALL_M), &rc.outline(self.f));
-        if outline.len() >= 3 && signed_area(&outline).abs() >= if kind == RoomKind::Hall { 0.5 } else { 1.0 } {
-            self.it.rooms.push(Room { level: li as u8, kind, outline });
-        }
+    fn has_basement(&self) -> bool {
+        self.below().is_some_and(|l| self.level(l).kind == LevelKind::Basement)
     }
 
-    fn usable(&self, rc: Rect) -> f32 {
-        let cells = |a: f32, b: f32| (0..((b - a) / 0.25) as usize).map(move |i| a + 0.125 + i as f32 * 0.25);
-        cells(rc.s0, rc.s1).flat_map(|s| cells(rc.t0, rc.t1).map(move |t| (s, t))).filter(|(s, t)| self.inside_at(*s, *t, 0.0)).count() as f32 * 0.0625
+    fn level_contains(&self, li: usize, p: Vec2, inset: f32) -> bool {
+        let l = self.level(li);
+        self.b.contains_on_level(l.kind, l.floor_z, l.ceiling_z, l.kind == LevelKind::Storey && li > self.g, p, inset)
+    }
+
+    fn mask_for(&self, li: usize) -> FloorMask {
+        let inn = self.inner;
+        let step = if inn.w().max(inn.d()) > 32.0 { 0.5 } else { 0.25 };
+        let nx = (inn.w() / step).round().max(1.0) as usize;
+        let ny = (inn.d() / step).round().max(1.0) as usize;
+        let dx = inn.w() / nx as f32;
+        let dy = inn.d() / ny as f32;
+        let c_inset = OUTER_WALL_M.min(inn.w().min(inn.d()) * 0.25);
+        let k_inset = (OUTER_WALL_M - 0.05).max(0.05);
+        let mut cells = vec![false; nx * ny];
+        for y in 0..ny {
+            for x in 0..nx {
+                let s0 = inn.s0 + x as f32 * dx;
+                let s1 = s0 + dx;
+                let t0 = inn.t0 + y as f32 * dy;
+                let t1 = t0 + dy;
+                let c = self.w((s0 + s1) * 0.5, (t0 + t1) * 0.5);
+                if !self.level_contains(li, c, c_inset) {
+                    continue;
+                }
+                let ok = [(s0, t0), (s1, t0), (s1, t1), (s0, t1)]
+                    .into_iter()
+                    .all(|(s, t)| self.level_contains(li, self.w(s, t), k_inset));
+                cells[y * nx + x] = ok;
+            }
+        }
+        FloorMask { origin_s: inn.s0, origin_t: inn.t0, dx, dy, nx, ny, cells }
+    }
+
+    fn room_outline(&self, li: usize, rc: Rect) -> Vec<Vec2> {
+        let poly = rc.outline(self.f);
+        let all_in = poly.iter().all(|&q| self.level_contains(li, q, OUTER_WALL_M - 0.06));
+        if all_in {
+            return poly;
+        }
+        if self.b.holes.is_empty() && self.b.parts.is_empty() {
+            let clipped = clip_convex(&sim::map::outset(&self.b.footprint, -OUTER_WALL_M), &poly);
+            if clipped.len() >= 3 {
+                return clipped;
+            }
+        }
+        poly
+    }
+
+    fn room(&mut self, li: usize, kind: RoomKind, rc: Rect) -> bool {
+        let outline = self.room_outline(li, rc);
+        let min_a = match kind {
+            RoomKind::Hall => 0.4,
+            RoomKind::Basement | RoomKind::Crawlspace | RoomKind::Attic => 0.8,
+            _ => 1.0,
+        };
+        if outline.len() >= 3 && signed_area(&outline).abs() >= min_a {
+            self.it.rooms.push(Room { level: li as u8, kind, outline });
+            true
+        } else {
+            false
+        }
     }
 
     fn inside_at(&self, s: f32, t: f32, inset: f32) -> bool {
         let p = self.w(s, t);
-        inside(p, &self.b.footprint) && sim::map::dist_to_boundary(&self.b.footprint, p) >= inset
+        inside(p, &self.b.footprint)
+            && sim::map::dist_to_boundary(&self.b.footprint, p) >= inset
+            && self.b.holes.iter().all(|h| !inside(p, h) && sim::map::dist_to_boundary(h, p) >= inset)
+    }
+
+    fn inside_level(&self, li: usize, s: f32, t: f32, inset: f32) -> bool {
+        self.level_contains(li, self.w(s, t), inset)
     }
 
     fn wall(&mut self, li: usize, a: (f32, f32), bq: (f32, f32)) -> Vec<(f32, f32)> {
@@ -386,7 +693,7 @@ impl<'a> B<'a> {
         let mut start: Option<usize> = None;
         for i in 0..=n {
             let (s, t) = at(i as f32 / n as f32);
-            let ok = self.inside_at(s, t, 0.0) && !self.stair_cut.is_some_and(|(lane, t0, t1)| (s - lane).abs() < STAIR_W * 0.5 + 0.1 && t > t0 && t < t1);
+            let ok = self.inside_level(li, s, t, 0.05);
             match (ok, start) {
                 (true, None) => start = Some(i),
                 (false, Some(st)) => {
@@ -431,21 +738,22 @@ impl<'a> B<'a> {
     fn wall_with_door(&mut self, li: usize, a: (f32, f32), bq: (f32, f32), open: bool, r: &mut R) {
         let runs = self.wall(li, a, bq);
         if let Some(&(x0, x1)) = runs.iter().max_by(|p, q| (p.1 - p.0).total_cmp(&(q.1 - q.0))) {
-            if x1 - x0 >= DOOR_W + 0.3 {
-                let at = r.range(x0 + DOOR_W * 0.5 + 0.15, x1 - DOOR_W * 0.5 - 0.15);
-                self.door(li, a, bq, at, open, DOOR_W);
-            }
+            let span = x1 - x0;
+            let dw = if span >= DOOR_W + 0.3 { DOOR_W } else if span >= NARROW_DOOR_W + 0.14 { NARROW_DOOR_W } else { return };
+            let lo = x0 + dw * 0.5 + 0.07;
+            let hi = (x1 - dw * 0.5 - 0.07).max(lo + 0.01);
+            let at = r.range(lo, hi);
+            self.door(li, a, bq, at, open, dw);
         }
     }
 
-    fn stair(&mut self, from: usize, to: usize, s: f32, t_lo: f32, t_hi: f32, up_inward: bool) {
+    fn stair_seg(&mut self, from: usize, to: usize, p0: (f32, f32), p1: (f32, f32)) {
         let (z0, z1) = (self.level(from).floor_z, self.level(to).floor_z);
-        let (ta, tb) = if up_inward { (t_lo, t_hi) } else { (t_hi, t_lo) };
         let w = STAIR_W.min(HALL_W);
         self.it.passages.push(Passage {
             kind: PassageKind::Stair,
-            a: self.w(s, ta),
-            b: self.w(s, tb),
+            a: self.w(p0.0, p0.1),
+            b: self.w(p1.0, p1.1),
             half_width_m: w * 0.5,
             bottom_z: z0,
             rise_m: z1 - z0,
@@ -455,31 +763,42 @@ impl<'a> B<'a> {
         });
     }
 
-    fn stairs(&mut self, hall: Rect, lanes: [(f32, Option<f32>); 2], basement: bool) -> (f32, f32, f32) {
-        let head = STAIR_FROM.min(((hall.d() - 2.4) * 0.5).max(1.15));
-        let ways = (0..self.storeys.saturating_sub(1)).map(|k| (self.storey(k), self.storey(k + 1), k % 2 == 0)).chain(self.below().filter(|_| basement).map(|bl| (bl, self.g, false)));
-        let flights: Vec<(usize, usize, bool, f32)> = ways.map(|(a, b, up)| (a, b, up, self.level(b).floor_z - self.level(a).floor_z)).collect();
-        let most = (flights.iter().map(|f| f.3).fold(0.0, f32::max) / STAIR_SLOPE).min(hall.d() - head - head.min(1.4)).max(1.5);
-        let clear = |(s, mouth): (f32, Option<f32>), t: f32, run: f32| {
-            mouth.is_none_or(|m| t + run + 0.1 <= m - CORRIDOR_W * 0.5 || t - 0.1 >= m + CORRIDOR_W * 0.5)
-                && (0..=((run + 2.0 * STAIR_CLEAR) / 0.3) as usize).all(|i| [-0.5, 0.5].iter().all(|k| self.inside_at(s + STAIR_W * k, t - STAIR_CLEAR + i as f32 * 0.3, OUTER_WALL_M + 0.15)))
+    fn emit_stair_in_rect(
+        &mut self,
+        rc: Rect,
+        along_s: bool,
+        from: usize,
+        to: usize,
+        dual: bool,
+        second: bool,
+        flip: bool,
+    ) -> (f32, f32, f32) {
+        let rise = self.level(to).floor_z - self.level(from).floor_z;
+        let (span, wide) = if along_s { (rc.w(), rc.d()) } else { (rc.d(), rc.w()) };
+        let pad = 0.35f32.min(span * 0.12);
+        let side_by_side = dual && wide >= 2.0;
+        let end_to_end = dual && !side_by_side && span >= 4.4;
+        let avail = if end_to_end { (span * 0.5 - pad - 0.1).max(0.8) } else { (span - 2.0 * pad).max(0.8) };
+        let run = (rise / STAIR_SLOPE).min(avail).max(0.8);
+        let (lat_lo, lat_hi, ax_lo, ax_hi) = if along_s {
+            (rc.t0, rc.t1, rc.s0, rc.s1)
+        } else {
+            (rc.s0, rc.s1, rc.t0, rc.t1)
         };
-        let runs = (0..=((most - 1.5) / 0.4) as usize).map(|i| most - i as f32 * 0.4);
-        let starts = |run: f32| (0..).map(move |i| hall.t0 + head + i as f32 * 0.3).take_while(move |t| *t == hall.t0 + head || t + run + STAIR_CLEAR <= hall.t1);
-        let beside = [(hall.s0 - STAIR_W * 0.5 - STAIR_ASIDE, None), (hall.s1 + STAIR_W * 0.5 + STAIR_ASIDE, None)];
-        let tries = |lanes: [(f32, Option<f32>); 2]| runs.clone().flat_map(move |run| starts(run).flat_map(move |t| lanes.map(|lane| (lane, t, run)))).find(|(lane, t, run)| clear(*lane, *t, *run));
-        let inn = self.inner;
-        let anywhere = || runs.clone().flat_map(|run| (0..((inn.d() - run) / 0.4).max(0.0) as usize).rev().flat_map(move |i| (0..(inn.w() / 0.3) as usize).map(move |j| ((inn.s0 + 0.5 + j as f32 * 0.3, None), inn.t0 + 0.4 + i as f32 * 0.4, run)))).find(|(lane, t, run)| clear(*lane, *t, *run));
-        let inside = tries(lanes);
-        let ((lane, _), t_lo, room) = inside.or_else(|| tries(beside)).or_else(anywhere).unwrap_or((lanes[0], hall.t0 + head, most));
-        let mut longest = 0.0f32;
-        for f in flights {
-            let run = (f.3 / STAIR_SLOPE).min(room).max(1.5);
-            self.stair(f.0, f.1, lane, t_lo, t_lo + run, f.2);
-            longest = longest.max(run);
-        }
-        self.stair_cut = inside.is_none().then_some((lane, t_lo - 0.1, t_lo + longest + 0.1));
-        (lane, t_lo - 0.1, t_lo + longest + 0.1)
+        let lat = if side_by_side {
+            if second { lat_hi - STAIR_W * 0.5 - 0.05 } else { lat_lo + STAIR_W * 0.5 + 0.05 }
+        } else {
+            (lat_lo + lat_hi) * 0.5
+        };
+        let p0 = if end_to_end {
+            if second { ax_hi - pad - run } else { ax_lo + pad }
+        } else {
+            ax_lo + (span - run) * 0.5
+        };
+        let (a, b) = if flip { (p0 + run, p0) } else { (p0, p0 + run) };
+        let (pa, pb) = if along_s { ((a, lat), (b, lat)) } else { ((lat, a), (lat, b)) };
+        self.stair_seg(from, to, pa, pb);
+        (lat, p0 - 0.1, p0 + run + 0.1)
     }
 
     fn kept(&self, from: (f32, f32), to: (f32, f32)) -> Option<Seg> {

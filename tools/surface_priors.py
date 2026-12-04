@@ -15,12 +15,15 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tools" / "yard"))
 from data import SIZE, sites as yard_sites
+from env_cache import ClimateStore
 from holdout_guard import is_train_clean
+from ml_common import eval_doc, export_gbdt
 from yardnet import shift_photo
 
 MODELS = ROOT / "crates" / "area_describer" / "models"
 EXP_DIR = Path(r"D:\urban_life_data\expanded")
 PROP_DIR = Path(r"D:\urban_life_data\property\places")
+METRICS_OUT = ROOT / "tmp" / "metrics_surface.json"
 
 PROP_TRAIN = {
     "needham_us": (42.2830, -71.2400, 1.0),
@@ -30,6 +33,8 @@ PROP_TRAIN = {
     "tournefeuille_fr": (43.5800, 1.3350, 0.0),
 }
 
+CLIM_SUB = ["clim_mean_temp", "clim_min_temp", "clim_precip_yr", "clim_arid"]
+
 FEATS = [
     "mean_r", "mean_g", "mean_b",
     "med_r", "med_g", "med_b",
@@ -38,7 +43,14 @@ FEATS = [
     "rg_diff", "rb_diff", "grad_mean",
     "area", "mean_width", "is_walk",
     "is_us",
-]
+] + CLIM_SUB
+
+
+def clim_sub(store, lat, lon):
+    c = store.get(lat, lon)
+    if c is None:
+        return [math.nan, math.nan, math.nan, math.nan]
+    return [float(c["mean_temp_c"]), float(c["min_temp_c"]), float(c["precip_mm_yr"]), 1.0 if c["arid"] else 0.0]
 
 SURF_MAP = {
     "Asphalt": "asphalt",
@@ -59,43 +71,7 @@ OSM_SURF_MAP = {
 }
 
 
-def export(m, feats, path, classes):
-    trees = []
-    for it in m._predictors:
-        per = []
-        for pr in it:
-            n = pr.nodes
-            leaf = n["is_leaf"].astype(bool)
-            per.append({
-                "f": np.where(leaf, -1, n["feature_idx"]).astype(int).tolist(),
-                "t": [float(np.clip(v, -1e30, 1e30)) if not np.isnan(v) else 0.0 for v in n["num_threshold"]],
-                "m": n["missing_go_to_left"].astype(int).tolist(),
-                "l": n["left"].astype(int).tolist(),
-                "r": n["right"].astype(int).tolist(),
-                "v": [float(v) for v in n["value"]],
-            })
-        trees.append(per)
-    base = np.asarray(m._baseline_prediction, float).ravel().tolist()
-    doc = {"features": feats, "classes": [str(c) for c in classes], "baseline": base, "trees": trees}
-    path.write_text(json.dumps(doc, separators=(",", ":")))
-    return doc
-
-
-def eval_doc(doc, X):
-    out = np.tile(np.array(doc["baseline"]), (len(X), 1))
-    for it in doc["trees"]:
-        for k, t in enumerate(it):
-            for r, x in enumerate(X):
-                n = 0
-                while t["f"][n] >= 0:
-                    v = x[t["f"][n]]
-                    left = t["m"][n] if np.isnan(v) else v <= t["t"][n]
-                    n = t["l"][n] if left else t["r"][n]
-                out[r, k] += t["v"][n]
-    return out
-
-
-def sample_poly(img, size, poly, is_walk, is_us):
+def sample_poly(img, size, poly, is_walk, is_us, cvec):
     if poly is None or poly.is_empty or poly.geom_type != "Polygon":
         return None
     area = float(poly.area)
@@ -147,17 +123,20 @@ def sample_poly(img, size, poly, is_walk, is_us):
         mr, mg, mb, dr, dg, db, sr, sg, sb,
         float(lum.mean()), float(lum.std()), float(sat.mean()),
         float(mr - mg), float(mr - mb), gm, area, mw, float(is_walk),
-        float(is_us),
+        float(is_us), *cvec,
     ], float)
 
 
-def load_prop_osm():
+def load_prop_osm(clim):
     rows = []
     rng = np.random.default_rng(19)
     for name, (lat0, lon0, is_us) in PROP_TRAIN.items():
+        if not is_train_clean(lat0, lon0):
+            continue
         d = PROP_DIR / name
         if not (d / "osm.json").exists() or not (d / "photo.npy").exists():
             continue
+        cvec = clim_sub(clim, lat0, lon0)
         sharp = np.load(d / "photo.npy", mmap_mode="r")[..., :3]
         h, w = sharp.shape[:2]
         coarse = cv2.resize(np.array(sharp[::3, ::3]), (w // 3, h // 3), interpolation=cv2.INTER_AREA)
@@ -190,16 +169,17 @@ def load_prop_osm():
             idx = rng.choice(len(cands), 1500, replace=False)
             cands = [cands[i] for i in idx]
         for poly, lbl, is_w in cands:
-            fs = sample_poly(sharp, 2000.0, poly, is_w, is_us)
+            fs = sample_poly(sharp, 2000.0, poly, is_w, is_us, cvec)
             if fs is not None:
                 rows.append({"split": "train", "site": name + "_osm", "res": "osm_sharp", "y": lbl, "X": fs})
-            fc = sample_poly(coarse, 2000.0, poly, is_w, is_us)
+            fc = sample_poly(coarse, 2000.0, poly, is_w, is_us, cvec)
             if fc is not None:
                 rows.append({"split": "train", "site": name + "_osm", "res": "osm_coarse", "y": lbl, "X": fc})
     return rows
 
 
 def load_all():
+    clim = ClimateStore()
     rows = []
     for sp in ("train", "val", "test"):
         for s in yard_sites(sp):
@@ -207,6 +187,7 @@ def load_all():
                 continue
             if sp in ("train", "val") and not is_train_clean(s.lat, s.lon):
                 continue
+            cvec = clim_sub(clim, s.lat, s.lon)
             z = pickle.load(open(s.dir / "labels.pkl", "rb"))
             sharp = shift_photo(np.load(s.dir / "photo.npy"), s.id)[..., :3]
             naip = np.load(s.dir / "naip.npy")[..., :3] if (s.dir / "naip.npy").exists() else None
@@ -224,14 +205,14 @@ def load_all():
                 if g is None or g.is_empty:
                     continue
                 poly = max(getattr(g, "geoms", [g]), key=lambda q: q.area) if g.geom_type != "Polygon" else g
-                fs = sample_poly(sharp, float(SIZE), poly, is_w, 1.0)
+                fs = sample_poly(sharp, float(SIZE), poly, is_w, 1.0, cvec)
                 if fs is not None:
                     rows.append({"split": sp, "site": s.id, "res": "us_sharp", "y": lbl, "X": fs})
                 if naip is not None:
-                    fn = sample_poly(naip, float(SIZE), poly, is_w, 1.0)
+                    fn = sample_poly(naip, float(SIZE), poly, is_w, 1.0, cvec)
                     if fn is not None:
                         rows.append({"split": sp, "site": s.id, "res": "us_naip", "y": lbl, "X": fn})
-    rows.extend(load_prop_osm())
+    rows.extend(load_prop_osm(clim))
     bp = EXP_DIR / "bgt_surfaces.parquet"
     if bp.exists():
         tb = pq.read_table(bp)
@@ -246,7 +227,7 @@ def load_all():
         for i in range(tb.num_rows):
             if splits[i] in ("train", "val") and not is_train_clean(lats[i], lons[i]):
                 continue
-            x = np.concatenate([mat[i], [0.0]])
+            x = np.concatenate([mat[i], [0.0], clim_sub(clim, lats[i], lons[i])])
             by_s.setdefault(sites[i], []).append({"split": splits[i], "site": sites[i], "res": "eu_bgt", "y": ys[i], "X": x})
         rng = np.random.default_rng(23)
         for lst in by_s.values():
@@ -264,14 +245,24 @@ def main():
     print(f"loaded {len(rows)} surface polygons across {len(set(r['site'] for r in rows))} sites", flush=True)
     tr = [r for r in rows if r["split"] in ("train", "val")]
     te = [r for r in rows if r["split"] == "test"]
-    Xtr = np.stack([r["X"] for r in tr])
-    ytr = np.array([r["y"] for r in tr])
-    cnt = Counter(ytr)
-    tot = len(ytr)
-    sw = np.array([(tot / (len(cnt) * cnt[c])) ** 0.15 for c in ytr], float)
-    m = HistGradientBoostingClassifier(max_iter=240, learning_rate=0.05, max_leaf_nodes=31, min_samples_leaf=20, l2_regularization=2.0, random_state=0).fit(Xtr, ytr, sample_weight=sw)
-    common = Counter(ytr).most_common(1)[0][0]
-    print(f"classes={list(m.classes_)} train={len(tr)} counts={dict(cnt)} test={len(te)}", flush=True)
+    Xtr0 = np.stack([r["X"] for r in tr])
+    ytr0 = np.array([r["y"] for r in tr])
+    clim_nan = float(np.isnan(np.stack([r["X"][-len(CLIM_SUB):] for r in rows])).mean())
+    Xd = Xtr0.copy()
+    Xd[:, -len(CLIM_SUB):] = np.nan
+    Xtr = np.vstack([Xtr0, Xd])
+    ytr = np.concatenate([ytr0, ytr0])
+    cnt = Counter(ytr0)
+    tot = len(ytr0)
+    sw0 = np.array([(tot / (len(cnt) * cnt[c])) ** 0.15 for c in ytr0], float)
+    sw = np.concatenate([sw0, sw0 * 0.25])
+    m = HistGradientBoostingClassifier(max_iter=240, learning_rate=0.05, max_leaf_nodes=31, min_samples_leaf=20, l2_regularization=2.5, random_state=0).fit(Xtr, ytr, sample_weight=sw)
+    common = Counter(ytr0).most_common(1)[0][0]
+    print(f"classes={list(m.classes_)} train={len(tr)} test={len(te)} clim_nan={clim_nan:.4%}", flush=True)
+    metrics = {
+        "source": "Cape Cod Planimetrics + Property OSM + NL BGT + NASA POWER Climatology",
+        "train_n": len(tr), "test_n": len(te), "climate_nan_rate": clim_nan, "splits": {},
+    }
     for res in ("us_sharp", "us_naip", "eu_bgt"):
         sub = [r for r in te if r["res"] == res]
         if not sub:
@@ -282,9 +273,12 @@ def main():
         acc = float(np.mean(p == y))
         bacc = float(np.mean(y == common))
         print(f"  [test {res:8s}] n={len(y):4d}  acc={acc:5.1%}  vs majority-{common}={bacc:5.1%}", flush=True)
+        metrics["splits"][res] = {"n": len(y), "acc": round(acc, 4), "baseline_acc": round(bacc, 4)}
+    METRICS_OUT.parent.mkdir(parents=True, exist_ok=True)
+    METRICS_OUT.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
     if do_export:
-        doc = export(m, FEATS, MODELS / "surface_prior.json", m.classes_)
-        chk = np.abs(eval_doc(doc, Xtr[:200]) - m._raw_predict(Xtr[:200])).max()
+        doc = export_gbdt(m, FEATS, m.classes_, MODELS / "surface_prior.json")
+        chk = np.abs(eval_doc(doc, Xtr0[:200]) - m._raw_predict(Xtr0[:200])).max()
         print(f"  exported surface_prior.json: {len(doc['trees'])} trees, {len(FEATS)} feats, max|diff|={chk:.2e}", flush=True)
 
 

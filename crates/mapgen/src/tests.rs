@@ -479,3 +479,961 @@ fn sanitize_yard_objects_drops_out_of_bounds_generated_and_clamps_observed() {
     assert_eq!(m.yard_objects.len(), before + 1);
     assert!(m.validate().is_ok());
 }
+
+#[test]
+fn modelled_building_priors_preserve_material_coherence_and_generated_source() {
+    let mut a = empty();
+    let walls = [area::Wall::Brick, area::Wall::Wood, area::Wall::Plaster, area::Wall::Stone, area::Wall::Brick, area::Wall::Wood];
+    for i in 0..6 {
+        a.buildings.push(area::Building {
+            id: format!("h{i}"),
+            kind: area::BuildingKind::House,
+            footprint: rect(10.0 + i as f32 * 6.0, 20.0, 6.0, 9.0).into_iter().map(|p| Vec2::new(p.x, p.y)).collect(),
+            modelled: area::BuildingModelled {
+                eaves_m: Some(6.0),
+                ridge_m: Some(8.5),
+                storeys: Some(2.0),
+                roof_shape: Some(area::RoofShape::Gable),
+                roof_material: Some(area::RoofMaterial::Shingle),
+                wall: Some(walls[i]),
+                style: None,
+            },
+            ..Default::default()
+        });
+    }
+    let m = crate::import::import(&a, false).map;
+    let first = &m.buildings[0];
+    assert!(m.buildings.iter().all(|b| b.wall == first.wall && b.roof.material == first.roof.material && b.wall_source == sim::map::Source::Generated && b.roof.source == sim::map::Source::Generated));
+    assert!((first.height - 6.0).abs() < 0.01 && (first.roof.rise_m - 2.5).abs() < 0.01);
+}
+
+#[test]
+fn modelled_yard_ground_does_not_collide_with_parametric_streets() {
+    let mut a = empty();
+    a.streets.push(area::Street { kind: area::StreetKind::Road, line: vec![Vec2::new(5.0, 40.0), Vec2::new(75.0, 40.0)], width_m: Some(8.0), paved: true, ..Default::default() });
+    let mut road_ml = area::Ground::new(area::GroundKind::Carriageway, vec![Vec2::new(5.0, 35.0), Vec2::new(75.0, 35.0), Vec2::new(75.0, 45.0), Vec2::new(5.0, 45.0)]);
+    road_ml.modelled = true;
+    let mut walk_ml = area::Ground::new(area::GroundKind::Footway, vec![Vec2::new(5.0, 45.0), Vec2::new(75.0, 45.0), Vec2::new(75.0, 47.0), Vec2::new(5.0, 47.0)]);
+    walk_ml.modelled = true;
+    a.ground.push(road_ml);
+    a.ground.push(walk_ml);
+    let m = crate::import::import(&a, false).map;
+    assert!(m.roads[0].drawn);
+    assert!(!m.areas.iter().any(|ar| ar.kind.street()));
+}
+
+#[test]
+fn bare_earth_raster_elevation_does_not_suppress_wood_trees() {
+    let mut a = empty();
+    a.known.elevation = Some(area::Elevation::Raster);
+    a.ground.push(area::Ground::new(area::GroundKind::Wood, vec![Vec2::new(10.0, 10.0), Vec2::new(60.0, 10.0), Vec2::new(60.0, 60.0), Vec2::new(10.0, 60.0)]));
+    let m_raster = crate::gamify_area(&a, 7).unwrap();
+    assert!(m_raster.props.iter().any(|p| p.kind == sim::map::PropKind::Tree));
+    a.known.elevation = Some(area::Elevation::Cloud);
+    let m_cloud = crate::gamify_area(&a, 7).unwrap();
+    assert!(!m_cloud.props.iter().any(|p| p.kind == sim::map::PropKind::Tree));
+}
+
+#[test]
+fn modelled_street_width_yields_to_observed_named_peer() {
+    let mut a = empty();
+    a.streets.push(area::Street { kind: area::StreetKind::Road, line: vec![Vec2::new(5.0, 40.0), Vec2::new(40.0, 40.0)], width_m: Some(6.0), width_modelled: false, name: Some("Oak St".into()), paved: true, ..Default::default() });
+    a.streets.push(area::Street { kind: area::StreetKind::Road, line: vec![Vec2::new(45.0, 40.0), Vec2::new(75.0, 40.0)], width_m: Some(11.0), width_modelled: true, name: Some("Oak St".into()), paved: true, ..Default::default() });
+    let m = crate::import::import(&a, false).map;
+    assert!(m.roads.iter().all(|w| (w.width - 6.0).abs() < 0.01), "{:?}", m.roads.iter().map(|w| w.width).collect::<Vec<_>>());
+}
+
+#[test]
+fn joining_unmeasured_and_modelled_street_keeps_width_modelled() {
+    let mut a = empty();
+    a.streets.push(area::Street { kind: area::StreetKind::Road, line: vec![Vec2::new(5.0, 20.0), Vec2::new(35.0, 20.0)], width_m: Some(6.0), width_modelled: false, name: Some("Elm St".into()), paved: true, ..Default::default() });
+    a.streets.push(area::Street { kind: area::StreetKind::Road, line: vec![Vec2::new(5.0, 60.0), Vec2::new(40.0, 60.0)], width_m: None, width_modelled: false, name: Some("Elm St".into()), paved: true, ..Default::default() });
+    a.streets.push(area::Street { kind: area::StreetKind::Road, line: vec![Vec2::new(40.0, 60.0), Vec2::new(75.0, 60.0)], width_m: Some(11.0), width_modelled: true, name: Some("Elm St".into()), paved: true, ..Default::default() });
+    let m = crate::import::import(&a, false).map;
+    assert_eq!(m.roads.len(), 2);
+    let joined = m.roads.iter().find(|w| w.points.len() >= 3).unwrap();
+    assert!(joined.width_modelled);
+    assert!((joined.width - 6.0).abs() < 0.01, "got {}", joined.width);
+}
+
+#[test]
+fn open_datasets_drive_demographics_climate_ecology_traffic_and_civic() {
+    let mut a = empty();
+    a.place.size_m = 120.0;
+    a.streets.push(area::Street {
+        kind: area::StreetKind::Road,
+        class: Some(area::StreetClass::Arterial),
+        line: vec![Vec2::new(2.0, 60.0), Vec2::new(118.0, 60.0)],
+        width_m: Some(9.0),
+        paved: true,
+        aadt: Some(14_000),
+        ..Default::default()
+    });
+    a.buildings.push(area::Building {
+        id: "b0".into(),
+        kind: area::BuildingKind::House,
+        footprint: vec![Vec2::new(28.0, 26.0), Vec2::new(40.0, 26.0), Vec2::new(40.0, 38.0), Vec2::new(28.0, 38.0)],
+        eaves_m: Some(6.0),
+        storeys: Some(2.0),
+        ..Default::default()
+    });
+    a.demographics = Some(area::Demographics {
+        source: "Test Local Census".into(),
+        size: Some([0.60, 0.25, 0.08, 0.05, 0.02]),
+        mean_size: 1.64,
+        children: Some(0.12),
+        senior: Some(0.22),
+        no_car: Some(0.72),
+        second_car: Some(0.08),
+        owner_share: Some(0.45),
+        median_year_built: Some(1978),
+        single_family_share: Some(0.30),
+        modelled: false,
+    });
+    a.climate = Some(area::Climate {
+        source: "NASA POWER".into(),
+        mean_temp_c: 21.0,
+        min_temp_c: 2.0,
+        max_temp_c: 41.0,
+        precip_mm_yr: 220.0,
+        humidity_pct: 32.0,
+        frost_months: 1,
+        arid: true,
+    });
+    a.ecology = Some(area::Ecology {
+        source: "GBIF".into(),
+        palm_share: 0.35,
+        evergreen_share: Some(0.65),
+        tree_genera: vec![(area::TreeGenus::Pinus, 1.0)],
+        wildlife: vec![("european_hedgehog".into(), 50)],
+        modelled: false,
+    });
+    a.transit.push(area::TransitLine {
+        name: "6".into(),
+        mode: area::TransitMode::Bus,
+        headway_min: Some(10.0),
+        stops: vec![Vec2::new(40.0, 55.0), Vec2::new(80.0, 55.0)],
+    });
+    a.civic = Some(area::Civic { source: "Open Waste".into(), waste_day: Some(3) });
+    let mut m = crate::gamify_area(&a, 11).unwrap();
+    assert!(m.is_arid());
+    assert_eq!(m.roads[0].aadt, Some(14_000));
+    assert_eq!(m.civic.as_ref().and_then(|c| c.waste_day), Some(3));
+    let c = crate::gamify::census::from_demographics(a.place.lat, a.place.lon, m.demographics.as_ref());
+    assert_eq!(c.source, "Test Local Census");
+    assert!((c.no_car - 0.72).abs() < 1e-4);
+    let g = crate::gamify::gamify(
+        &mut m,
+        1,
+        &crate::gamify::Options {
+            lat: a.place.lat,
+            lon: a.place.lon,
+            when: crate::gamify::When { year: 2025, month: 6, day: 10, hour: 9, minute: 0 },
+            residents: 1,
+            seed: 11,
+            stage: crate::gamify::Stage::Life,
+            days: 1,
+        },
+    )
+    .unwrap();
+    assert!(g.plan.traffic.iter().any(|f| f.vehicle == sim::humans::VehicleKind::Car));
+    assert!(g.plan.traffic.iter().any(|f| f.vehicle == sim::humans::VehicleKind::Bus && (f.headway_s - 600.0).abs() < 1.0));
+    let mut world = sim::World::new(11, sim::species::Species::Raccoon, &m, sim::clock::Clock::starting_at_hour(9)).unwrap();
+    let mut state = sim::humans::HumansState::populate(&m, g.plan, &mut world.shared);
+    assert!(!state.traffic.is_empty());
+    let mut moved = false;
+    for _ in 0..1200 {
+        world.shared.clock.advance();
+        sim::humans::step_humans(&mut state, &mut world.shared, &m);
+        if state.traffic.iter().any(|c| !c.away && c.speed > 0.5) {
+            moved = true;
+            break;
+        }
+    }
+    assert!(moved, "expected AADT/GTFS traffic vehicle to spawn and advance along road");
+}
+
+#[test]
+fn unified_templates_garages_and_complex_footprints_pass_full_interior_audit() {
+    let mut a = empty();
+    a.place.size_m = 180.0;
+    a.place.region = "na_east".into();
+    a.place.country = Some("US".into());
+    a.streets.push(area::Street {
+        kind: area::StreetKind::Road,
+        line: vec![Vec2::new(5.0, 20.0), Vec2::new(175.0, 20.0)],
+        width_m: Some(8.0),
+        paved: true,
+        ..Default::default()
+    });
+    a.streets.push(area::Street {
+        kind: area::StreetKind::Road,
+        line: vec![Vec2::new(5.0, 100.0), Vec2::new(175.0, 100.0)],
+        width_m: Some(8.0),
+        paved: true,
+        ..Default::default()
+    });
+    let mk_house = |id: &str, fp: Vec<Vec2>, storeys: f32, basement: Option<bool>| area::Building {
+        id: id.into(),
+        kind: area::BuildingKind::House,
+        footprint: fp,
+        eaves_m: Some(storeys * 3.0),
+        ridge_m: Some(storeys * 3.0 + 2.2),
+        storeys: Some(storeys),
+        basement,
+        roof: area::Roof { shape: Some(area::RoofShape::Gable), ..Default::default() },
+        ..Default::default()
+    };
+    let mut attached = mk_house("attached", rect(12.0, 32.0, 14.0, 10.0), 2.0, Some(true));
+    attached.garage = Some(area::GarageRecord { attached: Some(true), cars: 2 });
+    a.buildings.push(attached);
+    a.features.push(area::Feature { kind: area::FeatureKind::Driveway, outline: rect(20.0, 24.0, 5.5, 8.2), height_m: None, colour: None, surface: None });
+
+    let l_shape = vec![
+        Vec2::new(36.0, 32.0), Vec2::new(50.0, 32.0), Vec2::new(50.0, 40.0),
+        Vec2::new(44.0, 40.0), Vec2::new(44.0, 46.0), Vec2::new(36.0, 46.0),
+    ];
+    let mut l_house = mk_house("l_shape", l_shape, 2.0, Some(true));
+    l_house.garage = Some(area::GarageRecord { attached: Some(true), cars: 1 });
+    a.buildings.push(l_house);
+    a.features.push(area::Feature { kind: area::FeatureKind::Driveway, outline: rect(45.5, 24.0, 3.8, 8.2), height_m: None, colour: None, surface: None });
+
+    let mut courtyard = mk_house("courtyard", rect(62.0, 32.0, 16.0, 16.0), 2.0, Some(true));
+    courtyard.holes = vec![rect(68.0, 38.0, 4.0, 4.0)];
+    a.buildings.push(courtyard);
+
+    for i in 0..3 {
+        let mut t = mk_house(&format!("terrace{i}"), rect(90.0 + i as f32 * 5.6, 32.0, 5.6, 11.0), 2.0, Some(true));
+        t.kind = area::BuildingKind::Terrace;
+        a.buildings.push(t);
+    }
+
+    let mut stepped = mk_house("stepped", rect(116.0, 32.0, 14.0, 10.0), 1.0, Some(false));
+    stepped.eaves_m = Some(3.2);
+    stepped.ridge_m = Some(3.2);
+    stepped.roof.shape = Some(area::RoofShape::Flat);
+    stepped.parts.push(area::BuildingPart { outline: rect(116.0, 32.0, 8.0, 10.0), storeys: Some(2.0), base_m: Some(0.0), top_m: Some(6.4), roof: Default::default() });
+    a.buildings.push(stepped);
+
+    a.properties.push(area::Property {
+        id: "p_det".into(),
+        lot: area::Lot { boundary: rect(10.0, 104.0, 26.0, 36.0), area_m2: 936.0, residential: true, surveyed: true, sides: Vec::new() },
+        buildings: vec![
+            mk_house("det_house", rect(14.0, 110.0, 10.0, 9.0), 2.0, Some(true)),
+            area::Building {
+                id: "det_gar".into(),
+                kind: area::BuildingKind::Garage,
+                footprint: rect(24.0, 126.0, 6.0, 6.0),
+                eaves_m: Some(3.0),
+                ridge_m: Some(4.2),
+                storeys: Some(1.0),
+                roof: area::Roof { shape: Some(area::RoofShape::Gable), ..Default::default() },
+                ..Default::default()
+            },
+        ],
+        yard: area::Yard {
+            features: vec![area::Feature { kind: area::FeatureKind::Driveway, outline: rect(24.2, 104.0, 2.8, 22.2), height_m: None, colour: None, surface: None }],
+            barriers: Vec::new(),
+            trees: Vec::new(),
+        },
+    });
+
+    let mut side_gar = mk_house("side_gar", rect(50.0, 112.0, 14.0, 11.0), 2.0, Some(true));
+    side_gar.garage = Some(area::GarageRecord { attached: Some(true), cars: 2 });
+    side_gar.entrances.push(area::Entrance { position: Vec2::new(57.0, 112.0), main: true });
+    a.buildings.push(side_gar);
+    a.features.push(area::Feature { kind: area::FeatureKind::Driveway, outline: rect(64.0, 104.0, 6.0, 16.0), height_m: None, colour: None, surface: None });
+
+    let m = crate::gamify_area(&a, 17).unwrap();
+    let mut checks = Vec::new();
+    crate::audit::interiors::interiors(&m, &mut checks);
+    for c in &checks {
+        assert!(c.pass, "{}: {}", c.name, c.value);
+    }
+    let att_i = m.buildings.iter().position(|b| (sim::map::centroid(&b.footprint).x - 19.0).abs() < 2.0 && (sim::map::centroid(&b.footprint).y - 37.0).abs() < 2.0).unwrap();
+    let att_it = m.interior_of(att_i).unwrap();
+    assert!(att_it.rooms.iter().any(|r| r.kind == sim::map::RoomKind::GarageBay));
+    assert!(att_it.passages.iter().any(|p| p.kind == sim::map::PassageKind::GarageDoorGap));
+
+    let sg_i = m.buildings.iter().position(|b| (sim::map::centroid(&b.footprint).x - 57.0).abs() < 2.0 && (sim::map::centroid(&b.footprint).y - 117.5).abs() < 2.0).unwrap();
+    let sg_it = m.interior_of(sg_i).unwrap();
+    let sg_door = sg_it.passages.iter().find(|p| p.kind == sim::map::PassageKind::GarageDoorGap).expect("side_gar door");
+    let sg_fp = &m.buildings[sg_i].footprint;
+    let (sg_in, sg_out) = if sim::map::point_in_polygon(sg_door.a, sg_fp) { (sg_door.a, sg_door.b) } else { (sg_door.b, sg_door.a) };
+    let sg_dir = (sg_out - sg_in) / sg_out.dist(sg_in).max(1e-4);
+    assert!(sg_dir.x > 0.7, "side_gar GarageDoorGap should face east driveway, got {:?}", sg_dir);
+    let sg_bay = sg_it.rooms.iter().find(|r| r.kind == sim::map::RoomKind::GarageBay).expect("side_gar bay");
+    let sg_z = sg_it.levels[sg_bay.level as usize].floor_z;
+    assert!(
+        sg_it.passages.iter().filter(|p| {
+            matches!(p.kind, sim::map::PassageKind::Doorway | sim::map::PassageKind::InnerDoorGap)
+                && (p.bottom_z - sg_z).abs() < 0.3
+                && (sim::map::point_in_polygon(p.a, &sg_bay.outline) != sim::map::point_in_polygon(p.b, &sg_bay.outline))
+        }).all(|p| p.kind == sim::map::PassageKind::InnerDoorGap),
+        "garage interior doors must be InnerDoorGap"
+    );
+
+    let st_i = m.buildings.iter().position(|b| (sim::map::centroid(&b.footprint).x - 123.0).abs() < 2.0 && (sim::map::centroid(&b.footprint).y - 37.0).abs() < 2.0).unwrap();
+    let st_it = m.interior_of(st_i).unwrap();
+    let st_u = st_it.levels.iter().enumerate().filter(|(_, l)| l.kind == sim::map::LevelKind::Storey).nth(1).expect("stepped upper storey").0 as u8;
+    assert!(st_it.windows.iter().any(|w| w.level == st_u && (w.a.x - 124.0).abs() < 0.15 && (w.b.x - 124.0).abs() < 0.15), "stepped upper setback edge needs windows");
+    assert!(st_it.walls.iter().any(|w| w.level == st_u && (w.a.x - 124.0).abs() < 0.15 && (w.b.x - 124.0).abs() < 0.15), "stepped upper setback edge needs bounding wall");
+
+    for (bi, b) in m.buildings.iter().enumerate() {
+        if !matches!(b.kind, sim::map::BuildingKind::House | sim::map::BuildingKind::Terrace) {
+            continue;
+        }
+        let it = m.interior_of(bi).unwrap();
+        let liv_n = it.rooms.iter().filter(|r| r.kind == sim::map::RoomKind::Living).count();
+        assert!(liv_n <= 1, "house {bi} has {liv_n} living rooms");
+        for li in 0..it.levels.len() {
+            let off_n = it.rooms.iter().filter(|r| r.level as usize == li && r.kind == sim::map::RoomKind::Office).count();
+            assert!(off_n <= 2, "house {bi} level {li} has {off_n} offices");
+        }
+        if b.kind == sim::map::BuildingKind::Terrace {
+            let liv = it.rooms.iter().find(|r| r.kind == sim::map::RoomKind::Living).expect("terrace living");
+            assert!(sim::map::signed_area(&liv.outline).abs() >= 5.2, "terrace living room too small");
+        }
+    }
+
+    let det_h = m.buildings.iter().position(|b| (sim::map::centroid(&b.footprint).x - 19.0).abs() < 2.0 && (sim::map::centroid(&b.footprint).y - 114.5).abs() < 2.0).unwrap();
+    assert!(m.interior_of(det_h).unwrap().rooms.iter().all(|r| r.kind != sim::map::RoomKind::GarageBay));
+    assert!(sim::map::front_of(&m, det_h).iter().all(|f| f.garage.is_none()));
+
+    let det_g = m.buildings.iter().position(|b| b.kind == sim::map::BuildingKind::Garage).unwrap();
+    let det_git = m.interior_of(det_g).unwrap();
+    assert_eq!(det_git.passages.iter().filter(|p| p.kind == sim::map::PassageKind::GarageDoorGap).count(), 1);
+    assert_eq!(det_git.passages.iter().filter(|p| matches!(p.kind, sim::map::PassageKind::DoorGap | sim::map::PassageKind::OpenDoor)).count(), 0);
+}
+
+#[test]
+fn attached_house_garage_is_drivable_and_parks_resident_car() {
+    let mut a = empty();
+    a.place.size_m = 100.0;
+    a.place.region = "na_east".into();
+    a.place.country = Some("US".into());
+    a.streets.push(area::Street {
+        kind: area::StreetKind::Road,
+        line: vec![Vec2::new(2.0, 20.0), Vec2::new(98.0, 20.0)],
+        width_m: Some(8.0),
+        paved: true,
+        ..Default::default()
+    });
+    a.demographics = Some(area::Demographics {
+        source: "Test".into(),
+        size: Some([0.0, 1.0, 0.0, 0.0, 0.0]),
+        mean_size: 2.0,
+        no_car: Some(0.0),
+        second_car: Some(0.0),
+        ..Default::default()
+    });
+    let mut house = area::Building {
+        id: "h0".into(),
+        kind: area::BuildingKind::House,
+        footprint: rect(36.0, 32.0, 14.0, 10.0),
+        eaves_m: Some(6.0),
+        ridge_m: Some(8.2),
+        storeys: Some(2.0),
+        basement: Some(false),
+        garage: Some(area::GarageRecord { attached: Some(true), cars: 2 }),
+        roof: area::Roof { shape: Some(area::RoofShape::Gable), ..Default::default() },
+        ..Default::default()
+    };
+    house.entrances.push(area::Entrance { position: Vec2::new(39.0, 32.0), main: true });
+    a.properties.push(area::Property {
+        id: "p_att".into(),
+        lot: area::Lot { boundary: rect(30.0, 24.0, 26.0, 32.0), area_m2: 832.0, residential: true, surveyed: true, sides: Vec::new() },
+        buildings: vec![house],
+        yard: area::Yard {
+            features: vec![area::Feature { kind: area::FeatureKind::Driveway, outline: rect(44.0, 23.5, 5.6, 8.7), height_m: None, colour: None, surface: None }],
+            barriers: Vec::new(),
+            trees: Vec::new(),
+        },
+    });
+    let mut m = crate::gamify_area(&a, 23).unwrap();
+    let g = crate::gamify::gamify(
+        &mut m,
+        1,
+        &crate::gamify::Options {
+            lat: a.place.lat,
+            lon: a.place.lon,
+            when: crate::gamify::When { year: 2025, month: 6, day: 10, hour: 9, minute: 0 },
+            residents: 0,
+            seed: 23,
+            stage: crate::gamify::Stage::Life,
+            days: 1,
+        },
+    )
+    .unwrap();
+    assert!(
+        g.plan.cars.iter().any(|c| matches!(c.parking, sim::humans::Parking::Garage { .. })),
+        "expected a car parked in the attached house garage, got {:?}",
+        g.plan.cars.iter().map(|c| c.parking).collect::<Vec<_>>()
+    );
+    let ground = crate::gamify::drivable::Ground::build(&m);
+    let fences = crate::gamify::drivable::Fences::new(&m);
+    for r in &g.plan.residents {
+        for act in &r.plan {
+            if let sim::humans::ActKind::Drive { route, .. } = &act.kind {
+                let pts: Vec<Vec2> = route.iter().map(|q| q.p).collect();
+                let (l, i, c) = crate::gamify::drivable::measure(&m, &ground, &fences, &pts);
+                assert_eq!((l, i, c), (0.0, 0.0, 0));
+            }
+        }
+    }
+}
+
+#[test]
+fn non_house_interiors_have_reachable_basements_and_zero_overlaps() {
+    let mut a = empty();
+    a.place.size_m = 180.0;
+    a.place.region = "na_east".into();
+    a.place.country = Some("US".into());
+    a.streets.push(area::Street {
+        kind: area::StreetKind::Road,
+        line: vec![Vec2::new(5.0, 20.0), Vec2::new(175.0, 20.0)],
+        width_m: Some(8.0),
+        paved: true,
+        ..Default::default()
+    });
+    a.streets.push(area::Street {
+        kind: area::StreetKind::Road,
+        line: vec![Vec2::new(5.0, 95.0), Vec2::new(175.0, 95.0)],
+        width_m: Some(8.0),
+        paved: true,
+        ..Default::default()
+    });
+    let mk = |id: &str, kind: area::BuildingKind, x: f32, y: f32, w: f32, d: f32, storeys: f32| area::Building {
+        id: id.into(),
+        kind,
+        footprint: rect(x, y, w, d),
+        eaves_m: Some(storeys * 3.8),
+        ridge_m: Some(storeys * 3.8 + 2.0),
+        storeys: Some(storeys),
+        basement: Some(true),
+        roof: area::Roof { shape: Some(area::RoofShape::Gable), ..Default::default() },
+        ..Default::default()
+    };
+    a.buildings = vec![
+        mk("shop1", area::BuildingKind::Shop, 10.0, 30.0, 12.0, 10.0, 1.0),
+        mk("shop2", area::BuildingKind::Shop, 28.0, 30.0, 14.0, 12.0, 2.0),
+        mk("strip", area::BuildingKind::Shop, 48.0, 30.0, 26.0, 12.0, 2.0),
+        mk("rest1", area::BuildingKind::Restaurant, 80.0, 30.0, 12.0, 10.0, 1.0),
+        mk("rest2", area::BuildingKind::Restaurant, 98.0, 30.0, 14.0, 12.0, 2.0),
+        mk("apt", area::BuildingKind::Apartments, 118.0, 30.0, 18.0, 16.0, 3.0),
+        mk("school1", area::BuildingKind::School, 10.0, 105.0, 22.0, 14.0, 1.0),
+        mk("school2", area::BuildingKind::School, 40.0, 105.0, 22.0, 14.0, 2.0),
+        mk("other1", area::BuildingKind::Other, 70.0, 105.0, 14.0, 12.0, 1.0),
+        mk("other2", area::BuildingKind::Other, 90.0, 105.0, 14.0, 12.0, 2.0),
+        area::Building {
+            id: "shed".into(),
+            kind: area::BuildingKind::Shed,
+            footprint: rect(114.0, 105.0, 4.0, 3.5),
+            eaves_m: Some(2.6),
+            ridge_m: Some(3.8),
+            storeys: Some(1.0),
+            roof: area::Roof { shape: Some(area::RoofShape::Gable), ..Default::default() },
+            ..Default::default()
+        },
+        area::Building {
+            id: "gar".into(),
+            kind: area::BuildingKind::Garage,
+            footprint: rect(126.0, 105.0, 6.0, 6.0),
+            eaves_m: Some(3.0),
+            ridge_m: Some(4.2),
+            storeys: Some(1.0),
+            roof: area::Roof { shape: Some(area::RoofShape::Gable), ..Default::default() },
+            ..Default::default()
+        },
+    ];
+    let mut tight_shop = mk("tight_shop2", area::BuildingKind::Shop, 144.0, 30.0, 12.0, 10.0, 2.0);
+    tight_shop.eaves_m = Some(6.8);
+    tight_shop.ridge_m = Some(8.6);
+    a.buildings.push(tight_shop);
+    let mut narrow_shop = mk("narrow_shop2", area::BuildingKind::Shop, 160.0, 30.0, 4.2, 10.0, 2.0);
+    narrow_shop.eaves_m = Some(6.8);
+    narrow_shop.ridge_m = Some(8.6);
+    a.buildings.push(narrow_shop);
+    let mut l_school = area::Building {
+        id: "l_school".into(),
+        kind: area::BuildingKind::School,
+        footprint: vec![
+            Vec2::new(10.0, 132.0), Vec2::new(28.0, 132.0), Vec2::new(28.0, 140.0),
+            Vec2::new(18.0, 140.0), Vec2::new(18.0, 150.0), Vec2::new(10.0, 150.0),
+        ],
+        eaves_m: Some(7.0),
+        ridge_m: Some(9.0),
+        storeys: Some(2.0),
+        basement: Some(true),
+        roof: area::Roof { shape: Some(area::RoofShape::Gable), ..Default::default() },
+        ..Default::default()
+    };
+    l_school.entrances.push(area::Entrance { position: Vec2::new(19.0, 132.0), main: true });
+    a.buildings.push(l_school);
+    let mut hole_apt = mk("hole_apt", area::BuildingKind::Apartments, 40.0, 132.0, 20.0, 18.0, 3.0);
+    hole_apt.holes = vec![rect(48.0, 139.0, 4.0, 4.0)];
+    a.buildings.push(hole_apt);
+    let mut hole_shop = mk("hole_shop", area::BuildingKind::Shop, 140.0, 105.0, 18.0, 16.0, 2.0);
+    hole_shop.holes = vec![rect(147.0, 111.0, 4.0, 4.0)];
+    hole_shop.parts.push(area::BuildingPart { outline: rect(140.0, 105.0, 8.0, 6.0), storeys: Some(3.0), base_m: Some(0.0), top_m: Some(11.6), roof: Default::default() });
+    a.buildings.push(hole_shop);
+    for (i, cat) in [area::Category::Bakery, area::Category::Books, area::Category::Pharmacy].into_iter().enumerate() {
+        a.businesses.push(area::Business {
+            building: "strip".into(),
+            name: format!("Unit {i}"),
+            brand: String::new(),
+            brand_wikidata: String::new(),
+            category: cat,
+            hours: None,
+            brand_colour: None,
+            secondary_colour: None,
+            cuisine: None,
+            entrance: None,
+            outdoor_seating: false,
+            drive_through: false,
+            takeaway: false,
+        });
+    }
+    a.features.push(area::Feature { kind: area::FeatureKind::Driveway, outline: rect(126.5, 99.0, 5.0, 6.2), height_m: None, colour: None, surface: None });
+    let m = crate::gamify_area(&a, 31).unwrap();
+    let mut checks = Vec::new();
+    crate::audit::interiors::interiors(&m, &mut checks);
+    for c in &checks {
+        assert!(c.pass, "{}: {}", c.name, c.value);
+    }
+    let basements = m.interiors.iter().filter(|it| it.levels.iter().any(|l| l.kind == sim::map::LevelKind::Basement)).count();
+    assert!(basements >= 12, "expected >= 12 basements, got {basements}");
+    let find_at = |x: f32, y: f32| {
+        m.buildings.iter().position(|b| (sim::map::centroid(&b.footprint).x - x).abs() < 3.0 && (sim::map::centroid(&b.footprint).y - y).abs() < 3.0).unwrap()
+    };
+    let ts_it = m.interior_of(find_at(150.0, 35.0)).unwrap();
+    assert_eq!(ts_it.levels.iter().filter(|l| l.kind == sim::map::LevelKind::Storey).count(), 2);
+    let ns_it = m.interior_of(find_at(162.1, 35.0)).unwrap();
+    assert_eq!(ns_it.levels.iter().filter(|l| l.kind == sim::map::LevelKind::Storey).count(), 2);
+    let ls_it = m.interior_of(find_at(17.0, 139.0)).unwrap();
+    assert_eq!(ls_it.levels.iter().filter(|l| l.kind == sim::map::LevelKind::Storey).count(), 2);
+    assert!(!ls_it.walls.is_empty() && !ls_it.furniture.is_empty());
+    let hs_it = m.interior_of(find_at(149.0, 113.0)).unwrap();
+    assert_eq!(hs_it.levels.iter().filter(|l| l.kind == sim::map::LevelKind::Storey).count(), 3);
+    assert!(!hs_it.walls.is_empty() && !hs_it.furniture.is_empty());
+    let ha_it = m.interior_of(find_at(50.0, 141.0)).unwrap();
+    assert_eq!(ha_it.levels.iter().filter(|l| l.kind == sim::map::LevelKind::Storey).count(), 3);
+    assert!(ha_it.levels.iter().any(|l| l.kind == sim::map::LevelKind::Basement));
+    assert!(ha_it.passages.iter().filter(|p| p.kind == sim::map::PassageKind::Stair).count() >= 3);
+}
+
+#[test]
+fn terrain_porch_and_steps_survive_open_doors() {
+    use sim::map::{Building, BuildingKind, Lot, Source, Vec2, Way, YardKind, YardObject};
+    let mut m = nav_map();
+    m.width = 60.0;
+    m.height = 60.0;
+    m.region = "na_east".into();
+    m.country = "US".into();
+    let side = 61u32;
+    let elevations_m = (0..side * side).map(|i| Some(100.0 + (i / side) as f32 * 0.08)).collect();
+    m.terrain = Some(area::Terrain { origin: Vec2::ZERO, spacing_m: 1.0, width: side, height: side, elevations_m, reference_m: 100.0 });
+    m.roads.push(Way::new(vec![Vec2::new(2.0, 10.0), Vec2::new(58.0, 10.0)], 6.0));
+    let mut b = Building::new(BuildingKind::House, rect(20.0, 22.0, 10.0, 8.0), 6.0);
+    b.entrance = Some(0);
+    m.buildings.push(b);
+    m.lots.push(Lot { outline: rect(12.0, 14.0, 26.0, 32.0), residential: true, storeys: 2.0, year_built: 1930 });
+    m.yard_objects.push(YardObject { kind: YardKind::Porch, outline: rect(22.0, 19.6, 6.0, 2.38), height_m: 0.45, colour: None, surface: None, source: Source::Generated });
+    m.place_on_terrain();
+    crate::grading::grade(&mut m);
+    m.build_index();
+    assert_eq!(crate::steps::add_steps(&mut m), 0);
+    crate::access::open_doors(&mut m);
+    assert!(m.yard_objects.iter().any(|y| y.kind == YardKind::Porch));
+    let base = m.buildings[0].base_m + 0.45;
+    m.seat_building(0, base);
+    m.build_index();
+    assert_eq!(crate::steps::add_steps(&mut m), 1);
+    crate::access::open_doors(&mut m);
+    assert!(m.yard_objects.iter().any(|y| y.kind == YardKind::Porch));
+    assert!(m.yard_objects.iter().any(|y| y.kind == YardKind::Steps));
+    assert!(m.validate().is_ok());
+}
+
+#[test]
+fn grading_breach_remaps_wall_styles_and_seat_protects_downhill_building() {
+    use sim::map::{Area, AreaKind, Building, BuildingKind, FenceMaterial, Vec2, WallStyle};
+    let mut m = nav_map();
+    m.width = 60.0;
+    m.height = 60.0;
+    m.walls = vec![
+        vec![Vec2::new(10.0, 10.0), Vec2::new(10.0, 12.0)],
+        vec![Vec2::new(20.0, 10.0), Vec2::new(20.0, 30.0)],
+        vec![Vec2::new(40.0, 10.0), Vec2::new(40.0, 30.0)],
+    ];
+    m.wall_styles = vec![
+        WallStyle { wall: 0, height_m: Some(1.0), material: Some(FenceMaterial::Stone), colour: None },
+        WallStyle { wall: 1, height_m: Some(1.5), material: Some(FenceMaterial::Brick), colour: None },
+        WallStyle { wall: 2, height_m: Some(2.0), material: Some(FenceMaterial::Stone), colour: None },
+    ];
+    crate::grading::breach(&mut m, &[Vec2::new(8.0, 11.0), Vec2::new(12.0, 11.0)]);
+    crate::grading::breach(&mut m, &[Vec2::new(18.0, 20.0), Vec2::new(22.0, 20.0)]);
+    assert!(m.validate().is_ok());
+    assert_eq!(m.walls.len(), 3);
+    assert_eq!(m.wall_styles.len(), 3);
+    assert!(m.wall_styles.iter().filter(|s| s.material == Some(FenceMaterial::Brick)).count() == 2);
+    assert!(m.wall_styles.iter().filter(|s| s.material == Some(FenceMaterial::Stone) && s.height_m == Some(2.0)).count() == 1);
+
+    let mut g = nav_map();
+    g.width = 60.0;
+    g.height = 60.0;
+    let side = 61u32;
+    let elevations_m = (0..side * side).map(|i| Some(100.0 + (i % side) as f32 * 0.25)).collect();
+    g.terrain = Some(area::Terrain { origin: Vec2::ZERO, spacing_m: 1.0, width: side, height: side, elevations_m, reference_m: 100.0 });
+    g.buildings.push(Building::new(BuildingKind::House, rect(14.0, 20.0, 8.0, 8.0), 6.0));
+    g.buildings.push(Building::new(BuildingKind::House, rect(22.0, 20.0, 8.0, 8.0), 6.0));
+    g.areas.push(Area::new(AreaKind::Pitch, vec![Vec2::new(36.0, 20.0), Vec2::new(48.0, 32.0), Vec2::new(44.0, 36.0), Vec2::new(32.0, 24.0)]));
+    g.place_on_terrain();
+    crate::grading::grade(&mut g);
+    let downhill = &g.buildings[0];
+    let c = sim::map::centroid(&downhill.footprint);
+    assert!(g.terrain_height(c) <= downhill.base_m - crate::grading::PLINTH_M + 0.05, "terrain={} base={}", g.terrain_height(c), downhill.base_m);
+}
+
+#[test]
+fn enclosure_path_gates_and_passages_cut_keep_map_valid() {
+    use sim::map::{Building, BuildingKind, Fence, Source, Vec2, Way};
+    let mut m = nav_map();
+    m.width = 60.0;
+    m.height = 60.0;
+    let mut f = Fence::new(vec![Vec2::new(10.0, 20.0), Vec2::new(40.0, 20.0)], 1.8);
+    f.source = Source::Generated;
+    m.fences = vec![f];
+    m.paths = vec![
+        Way::new(vec![Vec2::new(20.0, 10.0), Vec2::new(20.0, 30.0)], 2.0),
+        Way::new(vec![Vec2::new(21.2, 10.0), Vec2::new(21.2, 30.0)], 2.0),
+    ];
+    crate::enclosure::path_gates(&mut m);
+    assert!(m.validate().is_ok());
+
+    let mut p = nav_map();
+    p.width = 60.0;
+    p.height = 60.0;
+    let mut wall_b = Building::new(BuildingKind::Other, rect(25.0, 2.0, 6.0, 56.0), 6.0);
+    wall_b.entrance = Some(3);
+    wall_b.roof_faces = vec![area::RoofFace { vertices: vec![[25.0, 2.0, 6.0], [31.0, 2.0, 6.0], [31.0, 58.0, 6.0]] }];
+    p.buildings = vec![
+        Building::new(BuildingKind::Other, rect(2.0, 2.0, 23.0, 4.0), 6.0),
+        Building::new(BuildingKind::Other, rect(2.0, 54.0, 23.0, 4.0), 6.0),
+        Building::new(BuildingKind::Other, rect(2.0, 6.0, 4.0, 48.0), 6.0),
+        wall_b,
+    ];
+    crate::passages::open_passages(&mut p, &[]);
+    assert!(p.validate().is_ok());
+    assert!(p.buildings.iter().all(|b| b.entrance.is_none_or(|e| (e as usize) < b.footprint.len())));
+}
+
+#[test]
+fn import_validates_malformed_inputs_and_preserves_barrier_kinds_and_country() {
+    let mut a = empty();
+    a.place.lat = 51.5;
+    a.place.lon = -0.12;
+    a.place.region = "uk_ireland".into();
+    a.place.country = None;
+    a.streets.push(area::Street { kind: area::StreetKind::Road, line: vec![Vec2::new(5.0, 40.0), Vec2::new(115.0, 40.0)], width_m: Some(7.0), paved: true, ..Default::default() });
+    a.ground.push(area::Ground { kind: area::GroundKind::Grass, outline: Vec::new(), ..Default::default() });
+    a.kerbs.push(area::Kerb { line: vec![Vec2::new(10.0, 10.0)], kind: None });
+    a.kerbs.push(area::Kerb { line: vec![Vec2::new(-5.0, 36.0), Vec2::new(130.0, 36.0)], kind: None });
+    a.wires.push(area::Wire { line: vec![Vec2::new(-5.0, 35.0), Vec2::new(130.0, 35.0)], kind: area::WireKind::Power });
+    a.barriers.push(area::Barrier { kind: area::BarrierKind::Fence, line: Vec::new(), material: None, form: None, height_m: None, colour: None, base: None });
+    a.barriers.push(area::Barrier { kind: area::BarrierKind::RetainingWall, line: vec![Vec2::new(20.0, 50.0), Vec2::new(40.0, 50.0)], material: Some(area::BarrierMaterial::Stone), form: None, height_m: Some(-1.0), colour: None, base: None });
+    a.barriers.push(area::Barrier { kind: area::BarrierKind::Hedge, line: vec![Vec2::new(20.0, 50.2), Vec2::new(40.0, 50.2)], material: None, form: None, height_m: Some(1.6), colour: None, base: None });
+    a.barriers.push(area::Barrier { kind: area::BarrierKind::Fence, line: vec![Vec2::new(60.0, 50.0), Vec2::new(70.0, 50.0), Vec2::new(70.0, 60.0), Vec2::new(60.0, 60.0), Vec2::new(60.0, 50.0)], material: Some(area::BarrierMaterial::Wood), form: None, height_m: Some(1.8), colour: None, base: None });
+    a.barriers.push(area::Barrier { kind: area::BarrierKind::Fence, line: vec![Vec2::new(65.0, 48.0), Vec2::new(65.0, 52.0)], material: Some(area::BarrierMaterial::Wood), form: None, height_m: Some(1.8), colour: None, base: None });
+    let mut bad_fix = area::Fixture::at(area::FixtureKind::UtilityPole, Vec2::new(30.0, 35.0));
+    bad_fix.height_m = Some(-2.0);
+    a.fixtures.push(bad_fix);
+    let mut b = area::Building {
+        id: "b1".into(),
+        kind: area::BuildingKind::House,
+        footprint: rect(20.0, 15.0, 12.0, 10.0),
+        eaves_m: Some(-3.0),
+        parts: vec![area::BuildingPart { outline: rect(21.0, 16.0, 4.0, 4.0), storeys: Some(1.0), base_m: Some(5.0), top_m: Some(3.0), roof: Default::default() }],
+        entrances: vec![area::Entrance { position: Vec2::new(26.0, 25.0), main: false }],
+        ..Default::default()
+    };
+    b.roof.shape = Some(area::RoofShape::Gable);
+    a.buildings.push(b);
+
+    let m = crate::gamify_area(&a, 7).expect("sanitized map builds and validates");
+    assert_eq!(m.country, "GB");
+    assert_eq!(m.kerbs.len(), 1);
+    assert!(!m.walls.is_empty());
+    assert!(m.fences.iter().any(|f| f.material == sim::map::FenceMaterial::Hedge));
+    assert!(m.buildings[0].parts.is_empty());
+    assert_eq!(m.buildings[0].entrance, Some(2));
+}
+
+#[test]
+fn roof_completion_porches_parking_grids_and_hottub_preserve_invariants() {
+    use sim::map::{Area, AreaKind, Building, BuildingKind, Source, Vec2, YardKind, YardObject};
+    let mut m = nav_map();
+    m.width = 80.0;
+    m.height = 80.0;
+    let mut b = Building::new(BuildingKind::House, rect(10.0, 10.0, 20.0, 20.0), 6.0);
+    b.holes = vec![rect(16.0, 16.0, 8.0, 8.0)];
+    b.roof_faces = vec![area::RoofFace { vertices: vec![[10.0, 10.0, 6.0], [30.0, 10.0, 6.0], [30.0, 16.0, 6.0], [10.0, 16.0, 6.0]] }];
+    m.buildings = vec![b];
+    crate::roof_completion::complete(&mut m);
+    assert!(m.buildings[0].roof_completion.iter().all(|f| {
+        let c = Vec2::new(f.vertices.iter().map(|v| v[0]).sum::<f32>() / f.vertices.len() as f32, f.vertices.iter().map(|v| v[1]).sum::<f32>() / f.vertices.len() as f32);
+        !sim::map::point_in_polygon(c, &m.buildings[0].holes[0])
+    }));
+    let grid = crate::gamify::grids::base_grid(&m);
+    let hole_cell = grid.cell_of(Vec2::new(20.0, 20.0)).unwrap();
+    assert!(!grid.is_blocked_cell(hole_cell));
+    assert_eq!(grid.cover_dm[(hole_cell.1 * grid.w + hole_cell.0) as usize], 0);
+
+    let mut pm = nav_map();
+    pm.width = 60.0;
+    pm.height = 60.0;
+    pm.region = "na_east".into();
+    pm.country = "US".into();
+    let mut hb = Building::new(BuildingKind::House, rect(20.0, 20.0, 10.0, 8.0), 6.0);
+    hb.entrance = Some(0);
+    hb.entrance_t = Some(0.2);
+    hb.style = Some(area::HouseStyle::Bungalow);
+    pm.buildings = vec![hb];
+    for seed in 0..16 {
+        let mut trial = pm.clone();
+        crate::porches::add_porches(&mut trial, seed);
+        if let Some(porch) = trial.yard_objects.iter().find(|y| y.kind == YardKind::Porch) {
+            assert!(porch.outline.iter().all(|p| p.x >= 19.99 && p.x <= 30.01), "porch={:?}", porch.outline);
+            break;
+        }
+    }
+
+    let mut sm = nav_map();
+    sm.width = 60.0;
+    sm.height = 60.0;
+    sm.roads.push(sim::map::Way::new(vec![Vec2::new(2.0, 20.0), Vec2::new(58.0, 20.0)], 8.0));
+    let tub = rect(20.0, 19.0, 2.0, 2.0);
+    sm.areas.push(Area::new(AreaKind::Water, tub.clone()));
+    sm.yard_objects.push(YardObject { kind: YardKind::HotTub, outline: tub, height_m: 0.9, colour: None, surface: None, source: Source::Generated });
+    crate::placing::settle(&mut sm);
+    let tub_exists = sm.yard_objects.iter().any(|y| y.kind == YardKind::HotTub);
+    assert_eq!(sm.areas.iter().any(|a| a.kind == AreaKind::Water), tub_exists);
+
+    let mut km = nav_map();
+    km.width = 60.0;
+    km.height = 60.0;
+    km.areas.push(Area::new(AreaKind::CarPark, rect(10.0, 10.0, 20.0, 14.0)));
+    let obs_car = rect(14.0, 12.0, 4.5, 2.0);
+    km.yard_objects.push(YardObject { kind: YardKind::Car, outline: obs_car.clone(), height_m: 1.5, colour: None, surface: None, source: Source::Observed });
+    crate::parking::park(&mut km, 5);
+    assert!(km.yard_objects.iter().skip(1).filter(|y| y.kind == YardKind::Car).all(|y| !y.outline.iter().any(|p| sim::map::point_in_polygon(*p, &obs_car))));
+}
+
+#[test]
+fn week_schedules_keep_bins_before_bedtime_and_student_walks_ordered() {
+    use crate::gamify::week::{week, Ctx, Duties, Paths, Stream};
+    use sim::humans::{ActKind, Daylight, Role, Season, Tendencies};
+    let mut m = nav_map();
+    m.width = 60.0;
+    m.height = 60.0;
+    m.region = "uk_ireland".into();
+    m.country = "GB".into();
+    m.roads.push(sim::map::Way::new(vec![Vec2::new(2.0, 8.0), Vec2::new(58.0, 8.0)], 6.0));
+    let mut b = sim::map::Building::new(sim::map::BuildingKind::House, rect(20.0, 18.0, 10.0, 8.0), 6.0);
+    b.entrance = Some(0);
+    m.buildings.push(b);
+    m.lots.push(sim::map::Lot { outline: rect(15.0, 12.0, 20.0, 26.0), residential: true, storeys: 2.0, year_built: 1960 });
+    crate::interior::add_interiors(&mut m, 3);
+    m.build_index();
+    let grid = crate::gamify::grids::base_grid(&m);
+    let hs = crate::gamify::homes::homes(&m, &grid, 1);
+    let h = &hs[0];
+    let paths = Paths::default();
+    let base_cx = |role_walks: Vec<f32>| Ctx {
+        grid: &grid,
+        paths: &paths,
+        home: h,
+        home_index: 0,
+        car: None,
+        chair: None,
+        tend: Vec::new(),
+        front_pots: Vec::new(),
+        bins: vec![h.prop.front_door + Vec2::new(2.0, -1.0)],
+        play: Vec::new(),
+        season: Season::Summer,
+        daylight: vec![Daylight { sunrise_s: 6 * 3600, sunset_s: 21 * 3600 }; 7],
+        weekday: 1,
+        days: 7,
+        force_sit: None,
+        age: 24,
+        tend_of: Tendencies { chronotype_min: 0, gardener: 0.3, tidy: 0.4, watchful: 0.5, territorial: 0.5, curious: 0.5 },
+        duties: Duties { dog_walks: role_walks, bins: true, school_run: false },
+        walk_off: vec![Vec2::new(2.0, 8.0)],
+        stroll: vec![Vec2::new(10.0, 8.0), Vec2::new(40.0, 8.0)],
+        school_bus: false,
+        taken_until: 10,
+        cared_for: false,
+        bin_day: 3,
+        flat_room: None,
+    };
+    for role in [Role::Commuter, Role::Retiree, Role::HomeWorker, Role::ShiftWorker, Role::Student] {
+        let cx = base_cx(vec![7.5, 17.5]);
+        let mut stream = Stream::new(99);
+        let (acts, _, _) = week(&cx, role, &mut stream);
+        for d in 0..7u32 {
+            let day_end = (d + 1) * 86_400;
+            let day_acts: Vec<_> = acts.iter().filter(|(t, _)| *t >= d * 86_400 && *t < day_end + 7200).collect();
+            if let Some(last_bin) = day_acts.iter().rposition(|(t, a)| *t < day_end && (a.why == "bins out" || a.why == "bins in")) {
+                if role == Role::ShiftWorker && d < 5 {
+                    assert!(day_acts[last_bin].0 < d * 86_400 + (17.2 * 3600.0) as u32);
+                } else {
+                    assert!(day_acts.iter().skip(last_bin + 1).any(|(_, a)| a.asleep), "role={role:?} day={d} stayed awake after bins");
+                }
+            }
+        }
+        if role == Role::Student {
+            let mut classes_t = None;
+            let mut walk_times = Vec::new();
+            for (t, a) in acts.iter().filter(|(t, _)| *t < 86_400) {
+                if matches!(a.kind, ActKind::Away { .. }) && a.why == "off to classes" { classes_t = Some(*t); }
+                if a.why == "walking the dog" { walk_times.push(*t); }
+            }
+            if let Some(ct) = classes_t {
+                assert!(walk_times.iter().any(|&wt| wt < ct), "student morning walk must happen before classes");
+                assert!(walk_times.iter().any(|&wt| wt > ct), "student evening walk must happen after classes");
+            }
+        }
+    }
+}
+
+#[test]
+fn coherence_audit_validates_gamified_map_and_checks_garage_usage() {
+    let mut a = empty();
+    a.place.region = "na_west".into();
+    a.place.country = Some("US".into());
+    a.streets.push(area::Street { kind: area::StreetKind::Road, line: vec![Vec2::new(5.0, 20.0), Vec2::new(95.0, 20.0)], width_m: Some(9.0), paved: true, ..Default::default() });
+    let mut b = area::Building {
+        id: "h1".into(),
+        kind: area::BuildingKind::House,
+        footprint: rect(40.0, 34.0, 14.0, 10.0),
+        eaves_m: Some(5.5),
+        storeys: Some(2.0),
+        garage: Some(area::GarageRecord { cars: 2, attached: Some(true) }),
+        ..Default::default()
+    };
+    b.roof.shape = Some(area::RoofShape::Gable);
+    a.properties.push(area::Property {
+        id: "p1".into(),
+        lot: area::Lot { boundary: rect(34.0, 24.5, 26.0, 32.0), area_m2: 832.0, residential: true, surveyed: true, sides: Vec::new() },
+        buildings: vec![b],
+        yard: area::Yard {
+            features: vec![area::Feature { kind: area::FeatureKind::Driveway, outline: rect(47.0, 24.0, 5.2, 10.2), height_m: None, colour: None, surface: None }],
+            barriers: Vec::new(),
+            trees: Vec::new(),
+        },
+    });
+    let m = crate::gamify_area(&a, 11).unwrap();
+    let mut checks = Vec::new();
+    crate::audit::coherence::coherence(&a, &m, 11, &mut checks);
+    let val = checks.iter().find(|c| c.name == "gamified map validates").unwrap();
+    assert!(val.pass, "{}", val.value);
+    let gar = checks.iter().find(|c| c.name == "cars at homes with a garage parked in a garage").unwrap();
+    assert!(gar.pass, "{}", gar.value);
+}
+
+#[test]
+fn add_interiors_and_audit_are_invariant_at_positive_and_negative_base_m() {
+    use sim::map::{Building, BuildingKind, BuildingPart, Roof, RoofShape, Vec2, Way};
+    let make_map = |base: f32| {
+        let mut m = nav_map();
+        m.width = 80.0;
+        m.height = 80.0;
+        m.region = "na_east".into();
+        m.country = "US".into();
+        m.roads.push(Way::new(vec![Vec2::new(2.0, 12.0), Vec2::new(78.0, 12.0)], 6.0));
+        let mut b1 = Building::new(BuildingKind::House, rect(14.0, 22.0, 14.0, 10.0), 6.2);
+        b1.base_m = base;
+        b1.storeys = 2.0;
+        b1.entrance = Some(0);
+        b1.roof = Roof { shape: RoofShape::Gabled, rise_m: 2.8, ridge_dir: Vec2::new(1.0, 0.0), ..Default::default() };
+        let mut b2 = Building::new(BuildingKind::House, rect(40.0, 22.0, 16.0, 12.0), 3.6);
+        b2.base_m = base;
+        b2.storeys = 1.0;
+        b2.entrance = Some(0);
+        b2.roof = Roof { shape: RoofShape::Flat, ..Default::default() };
+        b2.parts.push(BuildingPart { outline: rect(40.0, 22.0, 8.0, 12.0), storeys: 2.0, base_m: 0.0, top_m: 6.8, roof: Roof::default() });
+        m.buildings = vec![b1, b2];
+        m
+    };
+    let mut saw_attic_boxes = false;
+    let mut saw_roof_opening = false;
+    for seed in 1u64..=40 {
+        let mut m0 = make_map(0.0);
+        crate::interior::add_interiors(&mut m0, seed);
+        assert!(m0.interiors[0].levels.iter().any(|l| l.kind == sim::map::LevelKind::Attic));
+        saw_attic_boxes |= m0.interiors[0].furniture.iter().any(|f| f.kind == sim::map::FurnitureKind::Boxes);
+        saw_roof_opening |= m0.interiors[0].passages.iter().any(|p| matches!(p.kind, sim::map::PassageKind::SoffitGap | sim::map::PassageKind::RoofVent));
+        if seed <= 5 || (saw_attic_boxes && saw_roof_opening && seed <= 40) {
+            for base in [10.0f32, -10.0] {
+                let mut mb = make_map(base);
+                crate::interior::add_interiors(&mut mb, seed);
+                for (itb, it0) in mb.interiors.iter().zip(&m0.interiors) {
+                    assert_eq!(itb.levels.len(), it0.levels.len());
+                    assert_eq!(itb.rooms.len(), it0.rooms.len());
+                    assert_eq!(itb.walls.len(), it0.walls.len());
+                    assert_eq!(itb.furniture.len(), it0.furniture.len());
+                    assert_eq!(itb.windows.len(), it0.windows.len());
+                    assert_eq!(itb.passages.len(), it0.passages.len());
+                    for (lb, l0) in itb.levels.iter().zip(&it0.levels) {
+                        assert!((lb.floor_z - (l0.floor_z + base)).abs() < 1e-4);
+                        assert!((lb.ceiling_z - (l0.ceiling_z + base)).abs() < 1e-4);
+                    }
+                    for (pb, p0) in itb.passages.iter().zip(&it0.passages) {
+                        assert_eq!(pb.kind, p0.kind);
+                        assert!((pb.bottom_z - (p0.bottom_z + base)).abs() < 1e-4);
+                        assert!((pb.headroom_m - p0.headroom_m).abs() < 1e-4);
+                    }
+                    for (wb, w0) in itb.windows.iter().zip(&it0.windows) {
+                        assert!((wb.sill_z - (w0.sill_z + base)).abs() < 1e-4);
+                        assert!((wb.top_z - (w0.top_z + base)).abs() < 1e-4);
+                    }
+                }
+                assert!(mb.validate().is_ok());
+                let mut checks = Vec::new();
+                crate::audit::interiors::interiors(&mb, &mut checks);
+                for c in &checks {
+                    assert!(c.pass, "base={base} seed={seed} {}: {}", c.name, c.value);
+                }
+            }
+            if saw_attic_boxes && saw_roof_opening { break }
+        }
+    }
+    assert!(saw_attic_boxes);
+    assert!(saw_roof_opening);
+}
+
+#[test]
+fn import_rejects_non_finite_feature_and_store_entrance() {
+    let mut a = empty();
+    a.streets.push(area::Street { kind: area::StreetKind::Road, line: vec![Vec2::new(5.0, 20.0), Vec2::new(95.0, 20.0)], width_m: Some(7.0), paved: true, ..Default::default() });
+    a.buildings.push(area::Building { id: "s1".into(), kind: area::BuildingKind::Shop, footprint: rect(30.0, 30.0, 12.0, 10.0), eaves_m: Some(5.0), storeys: Some(1.0), ..Default::default() });
+    a.features.push(area::Feature { kind: area::FeatureKind::Patio, outline: vec![Vec2::new(10.0, 10.0), Vec2::new(f32::INFINITY, 10.0), Vec2::new(15.0, 15.0)], height_m: None, colour: None, surface: None });
+    a.businesses.push(area::Business {
+        building: "s1".into(),
+        name: "Shop".into(),
+        brand: String::new(),
+        brand_wikidata: String::new(),
+        category: area::Category::Bakery,
+        hours: None,
+        brand_colour: None,
+        secondary_colour: None,
+        cuisine: None,
+        entrance: Some(Vec2::new(f32::NAN, 30.0)),
+        outdoor_seating: false,
+        drive_through: false,
+        takeaway: false,
+    });
+    let imported = crate::import::import(&a, false);
+    assert!(imported.map.yard_objects.is_empty());
+    assert!(imported.map.stores[0].entrance.is_none());
+}

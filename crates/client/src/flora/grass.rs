@@ -44,6 +44,8 @@ pub struct GrassExt {
     lawn: Handle<Image>,
     #[texture(105, sample_type = "float", filterable = false, visibility(vertex, fragment))]
     height: Handle<Image>,
+    #[uniform(106)]
+    pub drain_cut: Vec4,
 }
 
 impl MaterialExtension for GrassExt {
@@ -69,7 +71,7 @@ pub type GrassMaterial = ExtendedMaterial<StandardMaterial, GrassExt>;
 #[derive(Resource)]
 pub(crate) struct Meadow {
     blades: [Handle<Mesh>; 3],
-    mat: Handle<GrassMaterial>,
+    pub mat: Handle<GrassMaterial>,
     grown: Vec<bool>,
     wide: usize,
     ground: Vec<f32>,
@@ -311,9 +313,23 @@ pub fn sow(map: &MapData, world: &StaticWorld) -> Option<Sown> {
     for p in &map.props {
         match p.kind {
             PropKind::Tree => f.ring(p.pos, 0.2, 0.55, 100),
-            PropKind::Hedge | PropKind::Drain => {}
+            PropKind::Hedge => {}
             _ => f.ring(p.pos, 0.05, 0.3, 100),
         }
+    }
+    for n in &map.drain_nodes {
+        if let Some((c, u, hl, hw, _)) = n.excavation_box(map) {
+            let r = u.perp();
+            let rect = [c - u * hl - r * hw, c + u * hl - r * hw, c + u * hl + r * hw, c - u * hl + r * hw];
+            f.clear(&rect, 0.08);
+        }
+    }
+    for u in &map.underpasses {
+        let (dir, _) = u.frame();
+        let perp = dir.perp();
+        let hw = u.half_width_m + 0.72;
+        let rect = [u.a - perp * hw, u.b - perp * hw, u.b + perp * hw, u.a + perp * hw];
+        f.clear(&rect, 0.05);
     }
     let mut data = Vec::with_capacity(N * N * 4);
     let wide = (map.width / TILE).ceil() as usize + 1;
@@ -341,6 +357,7 @@ pub fn sow(map: &MapData, world: &StaticWorld) -> Option<Sown> {
         hues,
         lawn: Handle::default(),
         height: Handle::default(),
+        drain_cut: Vec4::ZERO,
     };
     let centres = (0..wide * tall).map(|i| map.terrain_height(MapVec2::new(((i % wide) as f32 + 0.5) * TILE, ((i / wide) as f32 + 0.5) * TILE))).collect();
     println!("grass: {} tiles of {} grown, {} tints", grown.iter().filter(|g| **g).count(), grown.len(), f.hues.len());

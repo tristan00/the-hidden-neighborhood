@@ -575,9 +575,28 @@ pub fn build(points: &[P3], footprint: &[Vec2]) -> Option<Vec<RoofFace>> {
             let (a, b) = (c[e], c[(e + 1) % c.len()]);
             let Some(j) = (0..cells.len()).find(|&j| j > i && of[j] != of[i] && (0..cells[j].len()).any(|f| knot(cells[j][f]) == knot(b) && knot(cells[j][(f + 1) % cells[j].len()]) == knot(a))) else { continue };
             let z = |k: u8, p: Vec2| level(k as usize, p);
-            let (d0, d1) = (z(of[i], a) - z(of[j], a), z(of[i], b) - z(of[j], b));
-            if d0.abs().max(d1.abs()) > STEP_M as f64 && (a.x - b.x).hypot(a.y - b.y) > 0.1 {
-                drops.push(RoofFace { vertices: vec![world(a, z(of[i], a)), world(b, z(of[i], b)), world(b, z(of[j], b)), world(a, z(of[j], a))] });
+            let (za_i, zb_i, za_j, zb_j) = (z(of[i], a), z(of[i], b), z(of[j], a), z(of[j], b));
+            let (d0, d1) = (za_i - za_j, zb_i - zb_j);
+            let len = (a.x - b.x).hypot(a.y - b.y);
+            if d0.abs().max(d1.abs()) <= STEP_M as f64 || len <= 0.1 {
+                continue;
+            }
+            if d0 * d1 < 0.0 {
+                let t = (d0 / (d0 - d1)) as f32;
+                let m = Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+                let zm = za_i + (zb_i - za_i) * t as f64;
+                if d0.abs() > STEP_M as f64 && (a.x - m.x).hypot(a.y - m.y) > 0.1 {
+                    drops.push(RoofFace { vertices: vec![world(a, za_i), world(m, zm), world(a, za_j)] });
+                }
+                if d1.abs() > STEP_M as f64 && (m.x - b.x).hypot(m.y - b.y) > 0.1 {
+                    drops.push(RoofFace { vertices: vec![world(m, zm), world(b, zb_i), world(b, zb_j)] });
+                }
+            } else if d0.abs() <= 1e-4 {
+                drops.push(RoofFace { vertices: vec![world(a, za_i), world(b, zb_i), world(b, zb_j)] });
+            } else if d1.abs() <= 1e-4 {
+                drops.push(RoofFace { vertices: vec![world(a, za_i), world(b, zb_i), world(a, za_j)] });
+            } else {
+                drops.push(RoofFace { vertices: vec![world(a, za_i), world(b, zb_i), world(b, zb_j), world(a, za_j)] });
             }
         }
     }

@@ -180,6 +180,96 @@ fn run_off(m: &mut MapData) {
     }
 }
 
+fn wild_park(m: &mut MapData, a: &Area, rng: &mut Rng) {
+    let area = signed_area(&a.polygon).abs();
+    if area < 40.0 {
+        return;
+    }
+    let wood = a.kind == AreaKind::Wood;
+    let (lo, hi) = bbox(&a.polygon);
+    let mut spots: Vec<Vec2> = m.props.iter().filter(|p| a.contains(p.pos)).map(|p| p.pos).collect();
+    let pick_spot = |m: &MapData, rng: &mut Rng, spots: &mut Vec<Vec2>, clearance: f32| -> Option<Vec2> {
+        let p = (0..45)
+            .map(|_| Vec2::new(lo.x + (hi.x - lo.x) * rng.unit_f32(), lo.y + (hi.y - lo.y) * rng.unit_f32()))
+            .find(|&p| {
+                m.in_bounds(p)
+                    && a.contains(p)
+                    && a.edge_distance(p) > clearance
+                    && !m.is_blocked_scan(p)
+                    && !m.footing(p).cover.carriageway()
+                    && !matches!(m.footing(p).cover, sim::map::Cover::Sidewalk | sim::map::Cover::Footway | sim::map::Cover::Path)
+                    && spots.iter().all(|q| q.dist(p) > clearance + 2.2)
+                    && !m.buildings.iter().any(|b| dist_to_boundary(&b.footprint, p) < clearance + 0.8)
+                    && !m.roads.iter().chain(&m.paths).any(|w| dist_to_way(p, w) < w.outer_half() + clearance + 0.4)
+                    && !m.fences.iter().any(|f| f.points.windows(2).any(|s| sim::map::dist_seg(p, s[0], s[1]) < clearance + 0.3))
+                    && !m.areas.iter().any(|o| matches!(o.kind, AreaKind::Water | AreaKind::Playground | AreaKind::Pitch) && o.contains(p))
+            })?;
+        spots.push(p);
+        Some(p)
+    };
+
+    let n_logs = ((area / 280.0).ceil() as usize).clamp(1, if wood { 4 } else { 2 });
+    for _ in 0..n_logs {
+        if let Some(p) = pick_spot(m, rng, &mut spots, 1.4) {
+            let ang = rng.unit_f32() * std::f32::consts::TAU;
+            m.props.push(Prop { kind: PropKind::FallenLog, pos: p });
+            m.prop_facing.push((p, Vec2::new(ang.cos(), ang.sin())));
+        }
+    }
+    let n_rocks = ((area / 350.0).ceil() as usize).clamp(1, 3);
+    for _ in 0..n_rocks {
+        if let Some(p) = pick_spot(m, rng, &mut spots, 1.2) {
+            m.props.push(Prop { kind: PropKind::RockPile, pos: p });
+        }
+    }
+    let n_burrows = ((area / 420.0).ceil() as usize).clamp(1, if wood { 3 } else { 2 });
+    for _ in 0..n_burrows {
+        if let Some(p) = pick_spot(m, rng, &mut spots, 1.0) {
+            let ang = rng.unit_f32() * std::f32::consts::TAU;
+            m.props.push(Prop { kind: PropKind::Burrow, pos: p });
+            m.prop_facing.push((p, Vec2::new(ang.cos(), ang.sin())));
+        }
+    }
+    let n_brambles = ((area / 320.0).ceil() as usize).clamp(1, if wood { 4 } else { 2 });
+    for _ in 0..n_brambles {
+        if let Some(p) = pick_spot(m, rng, &mut spots, 1.5) {
+            let r = 1.0 + rng.unit_f32() * 0.7;
+            let outline: Vec<Vec2> = (0..8)
+                .map(|k| {
+                    let ang = k as f32 * std::f32::consts::TAU / 8.0;
+                    let rr = r * (0.82 + 0.28 * ((k * 3) % 4) as f32 / 3.0);
+                    Vec2::new((p.x + ang.cos() * rr).clamp(0.2, m.width - 0.2), (p.y + ang.sin() * rr).clamp(0.2, m.height - 0.2))
+                })
+                .collect();
+            m.yard_objects.push(sim::map::YardObject { kind: sim::map::YardKind::Bramble, outline, height_m: 1.05, source: sim::map::Source::Generated, colour: None, surface: None });
+        }
+    }
+    if !m.is_arid() && area >= 180.0 && !m.areas.iter().any(|o| o.kind == AreaKind::Water && o.polygon.iter().any(|q| a.contains(*q))) {
+        if let Some(p) = pick_spot(m, rng, &mut spots, 2.2) {
+            let rx = 1.8 + rng.unit_f32() * 0.9;
+            let ry = 1.3 + rng.unit_f32() * 0.7;
+            let outline: Vec<Vec2> = (0..12)
+                .map(|k| {
+                    let ang = k as f32 * std::f32::consts::TAU / 12.0;
+                    Vec2::new((p.x + ang.cos() * rx).clamp(0.2, m.width - 0.2), (p.y + ang.sin() * ry).clamp(0.2, m.height - 0.2))
+                })
+                .collect();
+            m.yard_objects.push(sim::map::YardObject { kind: sim::map::YardKind::Pond, outline, height_m: 0.08, source: sim::map::Source::Generated, colour: None, surface: None });
+        }
+    }
+    if !wood && area >= 120.0 {
+        if let Some(p) = pick_spot(m, rng, &mut spots, 1.4) {
+            fixtures::place(m, FixtureKind::PicnicTable, p, Vec2::new(1.0, 0.0), None, None);
+        }
+        if let Some(p) = pick_spot(m, rng, &mut spots, 0.9) {
+            fixtures::place(m, FixtureKind::DrinkingFountain, p, Vec2::new(1.0, 0.0), None, None);
+        }
+        if let Some(p) = pick_spot(m, rng, &mut spots, 0.8) {
+            fixtures::place(m, FixtureKind::WasteBin, p, Vec2::new(1.0, 0.0), None, None);
+        }
+    }
+}
+
 pub fn furnish(m: &mut MapData, seed: u64) {
     let mut rng = Rng::new(seed ^ SALT);
     run_off(m);
@@ -187,6 +277,7 @@ pub fn furnish(m: &mut MapData, seed: u64) {
         match a.kind {
             AreaKind::Playground => play(m, a, &mut rng),
             AreaKind::Pitch => pitch(m, a),
+            AreaKind::Park | AreaKind::Wood => wild_park(m, a, &mut rng),
             _ => {}
         }
     }

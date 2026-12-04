@@ -24,6 +24,16 @@ pub struct Imported {
     pub crowns: Vec<(Vec2, f32, f32)>,
 }
 
+fn clamp_line(pts: &[area::Vec2], size: f32) -> Option<Vec<Vec2>> {
+    (pts.len() >= 2 && pts.iter().all(|p| p.x.is_finite() && p.y.is_finite()))
+        .then(|| pts.iter().map(|p| Vec2::new(p.x.clamp(0.0, size), p.y.clamp(0.0, size))).collect())
+}
+
+fn clamp_poly(pts: &[area::Vec2], size: f32) -> Option<Vec<Vec2>> {
+    (pts.len() >= 3 && pts.iter().all(|p| p.x.is_finite() && p.y.is_finite()))
+        .then(|| pts.iter().map(|p| Vec2::new(p.x.clamp(0.0, size), p.y.clamp(0.0, size))).collect())
+}
+
 pub fn import(a: &Area, walled: bool) -> Imported {
     let (lat, lon) = (a.place.lat, a.place.lon);
     let size = a.place.size_m;
@@ -34,16 +44,21 @@ pub fn import(a: &Area, walled: bool) -> Imported {
         spawn: Vec2::new(size / 2.0, size / 2.0),
         terrain: a.terrain.clone().filter(|t| t.valid()),
         region: a.place.region.clone(),
-        country: a.place.country.clone().unwrap_or_default(),
+        country: priors::country(lat, lon, a.place.country.as_deref().unwrap_or("")),
         lat_lon: (lat, lon),
         attribution: a.place.attribution.clone(),
-        wires: a.wires.iter().filter(|w| w.line.len() > 1).map(|w| Wire { kind: w.kind, points: w.line.clone(), height_m: if w.kind == area::WireKind::Power { 9.0 } else { 7.5 } }).collect(),
-        kerbs: a.kerbs.iter().filter(|k| !k.line.is_empty()).map(|k| Kerb { points: k.line.clone(), kind: k.kind }).collect(),
+        wires: a.wires.iter().filter_map(|w| Some(Wire { kind: w.kind, points: clamp_line(&w.line, size)?, height_m: if w.kind == area::WireKind::Power { 9.0 } else { 7.5 }, heights_m: Vec::new(), service_drop: false })).collect(),
+        kerbs: a.kerbs.iter().filter_map(|k| Some(Kerb { points: clamp_line(&k.line, size)?, kind: k.kind })).collect(),
+        demographics: a.demographics.clone(),
+        climate: a.climate.clone(),
+        ecology: a.ecology.clone(),
+        transit: a.transit.clone(),
+        civic: a.civic.clone(),
         ..Default::default()
     };
     crate::streets::import(a, &mut m);
     for g in &a.ground { m.areas.extend(ground(g, size)); }
-    if !sim::map::desert_at(m.lat_lon.0, m.lat_lon.1) {
+    if !m.is_arid() {
         for a in m.areas.iter_mut().filter(|a| a.kind == AreaKind::Bare && a.surface.is_none() && sim::map::signed_area(&a.polygon).abs() > WASTE_M2) { a.kind = AreaKind::Field; }
     }
     m.areas.sort_by(|x, y| sim::map::signed_area(&y.polygon).abs().total_cmp(&sim::map::signed_area(&x.polygon).abs()));
@@ -55,11 +70,11 @@ pub fn import(a: &Area, walled: bool) -> Imported {
     let mut sides = Vec::new();
     let mut known: Vec<(bool, bool)> = Vec::new();
     let mut add_building = |m: &mut MapData, ids: &mut Vec<(String, u32)>, b: &area::Building| {
-        ids.push((b.id.clone(), m.buildings.len() as u32));
-        known.push((b.wall.is_some(), b.roof.material.is_some()));
         let mut input = b.clone();
         input.kind = complete_kind(a, b);
-        let mut generated = building(&input);
+        let Some(mut generated) = building(&input, size) else { return };
+        ids.push((b.id.clone(), m.buildings.len() as u32));
+        known.push((b.wall.is_some(), b.roof.material.is_some()));
         generated.kind_source = if b.kind == area::BuildingKind::Other { Source::Generated } else { Source::Observed };
         m.buildings.push(generated);
     };
@@ -69,13 +84,15 @@ pub fn import(a: &Area, walled: bool) -> Imported {
             add_building(&mut m, &mut ids, b);
         }
         let main = p.buildings.iter().find(|b| !b.kind.is_outbuilding());
-        m.lots.push(Lot {
-            outline: p.lot.boundary.clone(),
-            storeys: main.and_then(|b| b.storeys).unwrap_or(0.0),
-            year_built: main.and_then(|b| b.year_built).unwrap_or(0),
-            residential: p.lot.residential,
-        });
-        sides.push(p.lot.sides.clone());
+        if let Some(outline) = clamp_poly(&p.lot.boundary, size) {
+            m.lots.push(Lot {
+                outline,
+                storeys: main.and_then(|b| b.storeys.or(b.modelled.storeys)).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0),
+                year_built: main.and_then(|b| b.year_built).unwrap_or(0),
+                residential: p.lot.residential,
+            });
+            sides.push(p.lot.sides.clone());
+        }
         for f in &p.yard.features {
             feature(&mut m, f);
         }
@@ -90,11 +107,13 @@ pub fn import(a: &Area, walled: bool) -> Imported {
     let (barriers, metadata_conflicts) = merge_barriers(a);
     let (mut firm, mut loose) = (Vec::new(), Vec::new());
     for b in &barriers {
-        if b.kind == BarrierKind::RetainingWall && b.line.len() > 1 {
+        if b.kind == BarrierKind::RetainingWall {
+            let Some(line) = clamp_line(&b.line, size) else { continue };
             let wall = m.walls.len() as u32;
-            m.walls.push(b.line.clone());
-            if b.height_m.is_some() || b.material.is_some() || b.colour.is_some() {
-                m.wall_styles.push(WallStyle { wall, height_m: b.height_m, material: b.material.map(Into::into), colour: b.colour });
+            m.walls.push(line);
+            let height_m = b.height_m.filter(|h| h.is_finite() && *h > 0.0);
+            if height_m.is_some() || b.material.is_some() || b.colour.is_some() {
+                m.wall_styles.push(WallStyle { wall, height_m, material: b.material.map(Into::into), colour: b.colour });
             }
             continue;
         }
@@ -122,7 +141,7 @@ pub fn import(a: &Area, walled: bool) -> Imported {
             brand_colour: s.brand_colour,
             secondary_colour: s.secondary_colour,
             cuisine: s.cuisine.clone(),
-            entrance: s.entrance,
+            entrance: s.entrance.filter(|p| p.x.is_finite() && p.y.is_finite()),
             drive_through: s.drive_through,
             outdoor_seating: s.outdoor_seating,
             takeaway: s.takeaway,
@@ -133,7 +152,7 @@ pub fn import(a: &Area, walled: bool) -> Imported {
     priors::materials(&mut m, &walls, &roofs);
     let evidence = Evidence {
         sides,
-        elevation: a.known.elevation.is_some(),
+        elevation: a.known.cloud_elevation(),
         dense: a.known.barriers_seen(),
         #[cfg(test)]
         metadata_conflicts,
@@ -143,8 +162,11 @@ pub fn import(a: &Area, walled: bool) -> Imported {
 }
 
 fn ground(g: &area::Ground, size: f32) -> Option<MapArea> {
+    if g.modelled && matches!(g.kind, GroundKind::Carriageway | GroundKind::Footway | GroundKind::Cycleway | GroundKind::ParkingBay | GroundKind::SpeedHump | GroundKind::Platform) {
+        return None;
+    }
     let closed = |r: &[area::Vec2]| {
-        let mut p: Vec<Vec2> = r.iter().map(|q| Vec2::new(q.x.clamp(0.0, size), q.y.clamp(0.0, size))).collect();
+        let Some(mut p) = clamp_poly(r, size) else { return Vec::new() };
         p.push(p[0]);
         let mut p = area::geom::simplify_line(&p, 0.04);
         p.pop();
@@ -179,12 +201,14 @@ fn ground(g: &area::Ground, size: f32) -> Option<MapArea> {
     out.height_m = g.height_m;
     out.leaf_type = g.leaf_type;
     out.capacity = g.capacity;
+    out.modelled = g.modelled;
     (out.polygon.len() > 2).then_some(out)
 }
 
-fn building(b: &area::Building) -> Building {
+fn building(b: &area::Building, size: f32) -> Option<Building> {
+    let footprint = clamp_poly(&b.footprint, size)?;
     let kind = match b.kind {
-        area::BuildingKind::House | area::BuildingKind::Terrace if sim::map::signed_area(&b.footprint).abs() > BLOCK_M2 => BuildingKind::Apartments,
+        area::BuildingKind::House | area::BuildingKind::Terrace if sim::map::signed_area(&footprint).abs() > BLOCK_M2 => BuildingKind::Apartments,
         area::BuildingKind::House => BuildingKind::House,
         area::BuildingKind::Terrace => BuildingKind::Terrace,
         area::BuildingKind::Apartments => BuildingKind::Apartments,
@@ -196,11 +220,15 @@ fn building(b: &area::Building) -> Building {
         area::BuildingKind::Greenhouse => BuildingKind::Greenhouse,
         area::BuildingKind::Other => BuildingKind::Other,
     };
-    let mut height = b.eaves_m.unwrap_or_else(|| priors::height(kind, b.storeys));
-    let storeys = b.storeys.unwrap_or(0.0);
-    if b.eaves_m.is_none() && storeys >= 1.0 {
+    let eaves = b.eaves_m.or(b.modelled.eaves_m).filter(|v| v.is_finite() && *v > 0.0);
+    let ridge = b.ridge_m.or(b.modelled.ridge_m).filter(|v| v.is_finite() && *v > 0.0);
+    let storeys_opt = b.storeys.or(b.modelled.storeys).filter(|v| v.is_finite() && *v >= 0.0);
+    let mut height = eaves.unwrap_or_else(|| priors::height(kind, storeys_opt));
+    let storeys = storeys_opt.unwrap_or(0.0);
+    if eaves.is_none() && storeys >= 1.0 {
         height = height.clamp(storeys.floor() * 1.75, storeys.ceil() * 4.5);
     }
+    height = if height.is_finite() && height > 0.0 { height } else { priors::height(kind, None) };
     let wall = match b.wall {
         Some(area::Wall::Brick) => WallKind::Brick,
         Some(area::Wall::Stone) => WallKind::Stone,
@@ -211,48 +239,57 @@ fn building(b: &area::Building) -> Building {
         Some(area::Wall::Plaster) => WallKind::Plaster,
         None => kind.default_wall(),
     };
-    let shape = b.roof.shape.map_or(RoofShape::Auto, roof_shape);
-    let rise_m = match (b.eaves_m, b.ridge_m) {
+    let shape = b.roof.shape.or(b.modelled.roof_shape).map_or(RoofShape::Auto, roof_shape);
+    let rise_m = match (eaves, ridge) {
         (Some(e), Some(r)) if shape != RoofShape::Flat => (r - e).max(0.0),
         _ => 0.0,
     };
-    let bearing = |d: Option<f32>| d.map_or(Vec2::ZERO, |d| Vec2::new(d.to_radians().sin(), d.to_radians().cos()));
+    let bearing = |d: Option<f32>| d.filter(|v| v.is_finite()).map_or(Vec2::ZERO, |d| Vec2::new(d.to_radians().sin(), d.to_radians().cos()));
     let ridge_dir = bearing(b.roof.ridge_bearing_deg);
-    let source = if shape == RoofShape::Auto && b.roof_faces.is_empty() { Source::Generated } else { Source::Observed };
+    let source = if b.roof.shape.is_some() || !b.roof_faces.is_empty() { Source::Observed } else { Source::Generated };
+    let roof_material = b.roof.material.or_else(|| (shape == RoofShape::Flat).then_some(b.modelled.roof_material).flatten());
     let mut out = Building {
         kind,
         kind_source: if b.kind == area::BuildingKind::Other { Source::Generated } else { Source::Observed },
-        footprint: b.footprint.clone(),
-        holes: b.holes.iter().filter(|h| h.len() > 2).cloned().collect(),
-        parts: b.parts.iter().filter(|p| p.outline.len() > 2).map(|p| {
+        footprint,
+        holes: b.holes.iter().filter_map(|h| clamp_poly(h, size)).collect(),
+        parts: b.parts.iter().filter_map(|p| {
+            let outline = clamp_poly(&p.outline, size)?;
+            let base_m = p.base_m.filter(|v| v.is_finite()).unwrap_or(0.0);
+            let p_storeys = p.storeys.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
             let p_shape = p.roof.shape.map_or(RoofShape::Auto, roof_shape);
             let p_dir = bearing(p.roof.ridge_bearing_deg);
-            let p_top = p.top_m.unwrap_or_else(|| {
-                p.storeys.map_or(height, |s| (s * 3.0).clamp(s.floor() * 1.75, s.ceil() * 4.5))
+            let p_top = p.top_m.filter(|v| v.is_finite()).unwrap_or_else(|| {
+                if p_storeys > 0.0 { (p_storeys * 3.0).clamp(p_storeys.floor() * 1.75, p_storeys.ceil() * 4.5) } else { height }
             });
-            BuildingPart {
-                outline: p.outline.clone(),
-                storeys: p.storeys.unwrap_or(0.0),
-                base_m: p.base_m.unwrap_or(0.0),
+            if !(p_top > base_m) { return None }
+            let p_rise = if p_shape == RoofShape::Flat { 0.0 } else {
+                let short = area::geom::obb_axes(&outline).4;
+                if p_shape == RoofShape::Skillion { (short * 0.15).clamp(0.4, 1.5) } else { (short * 0.28).clamp(0.8, 2.2) }
+            };
+            Some(BuildingPart {
+                outline,
+                storeys: p_storeys,
+                base_m,
                 top_m: p_top,
-                roof: Roof { shape: p_shape, rise_m: 0.0, ridge_dir: p_dir, source: if p.roof.shape.is_some() { Source::Observed } else { Source::Generated }, material: p.roof.material, colour: p.roof.colour },
-            }
+                roof: Roof { shape: p_shape, rise_m: p_rise, ridge_dir: p_dir, source: if p.roof.shape.is_some() { Source::Observed } else { Source::Generated }, material: p.roof.material, colour: p.roof.colour },
+            })
         }).collect(),
         height,
         base_m: 0.0,
-        ground_elevation_m: b.ground_elevation_m,
+        ground_elevation_m: b.ground_elevation_m.filter(|v| v.is_finite()),
         wall,
         wall_source: if b.wall.is_some() || b.wall_colour.is_some() { Source::Observed } else { Source::Generated },
         wall_colour: b.wall_colour,
-        roof_faces: b.roof_faces.clone(),
+        roof_faces: b.roof_faces.iter().filter(|f| f.vertices.len() >= 3 && f.vertices.iter().flatten().all(|v| v.is_finite())).cloned().collect(),
         roof_completion: Vec::new(),
-        roof: Roof { shape, rise_m, ridge_dir, source, material: b.roof.material, colour: b.roof.colour },
+        roof: Roof { shape, rise_m, ridge_dir, source, material: roof_material, colour: b.roof.colour },
         storeys,
         entrance: None,
         entrance_t: None,
         secondary_entrances: Vec::new(),
         year: b.year_built,
-        style: b.style,
+        style: b.style.or(b.modelled.style),
         purpose: b.purpose.clone(),
         units: b.units.unwrap_or(0),
         frame: b.frame,
@@ -260,12 +297,12 @@ fn building(b: &area::Building) -> Building {
         solar: b.solar == Some(true),
         garage: b.garage,
     };
-    if let Some(ridge) = b.ridge_m.filter(|z| b.eaves_m.is_none() && z.is_finite() && *z > 0.0) {
-        let rise = sim::map::pitched_roof(&out).map_or(0.0, |r| r.ridge - out.height).min(ridge * 0.4);
-        out.height = ridge - rise;
+    if let Some(ridge) = ridge.filter(|_| eaves.is_none()) {
+        let rise = sim::map::pitched_roof(&out).map_or(0.0, |r| (r.ridge - out.height).max(0.0)).min(ridge * 0.4);
+        out.height = (ridge - rise).max(0.5);
         out.roof.rise_m = rise;
     }
-    out
+    Some(out)
 }
 
 fn complete_kind(a: &Area, b: &area::Building) -> area::BuildingKind {
@@ -322,8 +359,7 @@ pub(crate) fn yard_kind(kind: FeatureKind) -> YardKind {
 }
 
 fn feature(m: &mut MapData, f: &area::Feature) {
-    let outline: Vec<Vec2> = f.outline.iter().map(|p| Vec2::new(p.x.clamp(0.0, m.width), p.y.clamp(0.0, m.height))).collect();
-    if outline.len() < 3 || outline.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) { return }
+    let Some(outline) = clamp_poly(&f.outline, m.width.min(m.height)) else { return };
     let kind = yard_kind(f.kind);
     if matches!(kind, YardKind::Pool | YardKind::HotTub) {
         m.areas.push(MapArea::new(AreaKind::Water, outline.clone()));
@@ -337,12 +373,13 @@ const BLOCK_M2: f32 = 850.0;
 const LOW_WALL_M: f32 = 0.6;
 
 fn barrier(m: &MapData, laid: &[Fence], b: &area::Barrier, walled: bool) -> Option<Fence> {
-    let line = &b.line;
+    let line = clamp_line(&b.line, m.width.min(m.height))?;
     let hedge = b.kind == BarrierKind::Hedge;
     let mid = line[line.len() / 2];
     let front = m.roads.iter().any(|w| sim::map::dist_to_way(mid, w) < w.outer_half() + 7.0);
     let in_park = m.areas.iter().any(|a| a.kind.green() && (a.contains(mid) || a.edge_distance(mid) < 1.5))
         && !m.lots.iter().any(|l| l.residential && sim::map::point_in_polygon(mid, &l.outline));
+    let bh = b.height_m.filter(|h| h.is_finite() && *h > 0.0);
     let material = match (b.kind, b.material) {
         (BarrierKind::Hedge, _) => FenceMaterial::Hedge,
         (_, Some(BarrierMaterial::Wood)) => FenceMaterial::Wood,
@@ -353,29 +390,33 @@ fn barrier(m: &MapData, laid: &[Fence], b: &area::Barrier, walled: bool) -> Opti
         (BarrierKind::Wall | BarrierKind::RetainingWall, None) => if walled { FenceMaterial::Stone } else { FenceMaterial::Brick },
         (BarrierKind::GuardRail, None) => FenceMaterial::Metal,
         (BarrierKind::Fence, None) if in_park => FenceMaterial::Metal,
-        (BarrierKind::Fence, None) => priors::fence_material(&m.region, b.height_m.unwrap_or(1.5), front, walled),
+        (BarrierKind::Fence, None) => priors::fence_material(&m.region, bh.unwrap_or(1.5), front, walled),
     };
     let public = !m.lots.iter().any(|l| l.residential && (sim::map::point_in_polygon(mid, &l.outline) || sim::map::dist_to_boundary(&l.outline, mid) < 1.5));
-    let h = b.height_m.unwrap_or(if b.kind == BarrierKind::Wall && public { LOW_WALL_M } else if in_park && material == FenceMaterial::Metal { 1.1 } else { priors::barrier_height(material) });
+    let h = bh.unwrap_or(if b.kind == BarrierKind::Wall && public { LOW_WALL_M } else if in_park && material == FenceMaterial::Metal { 1.1 } else { priors::barrier_height(material) });
     let on = |p: Vec2| laid.iter().filter(|f| (f.material == FenceMaterial::Hedge) == hedge && f.material == material && f.form == b.form && f.colour == b.colour && f.base == b.base && (f.height - h).abs() < 0.25).any(|f| f.points.windows(2).any(|w| dist_seg(p, w[0], w[1]) <= 0.3));
     if line.windows(2).flat_map(|w| (0..=4).map(move |k| w[0].lerp(w[1], k as f32 / 4.0))).all(on) { return None; }
-    let mut f = Fence::of(line.clone(), if material == FenceMaterial::Hedge { h.max(1.0) } else { h }, material);
+    let final_h = if material == FenceMaterial::Hedge { h.max(1.0) } else { h };
+    let mut f = Fence::of(line, final_h, material);
     f.form = b.form;
     f.colour = b.colour;
-    f.base = b.base;
+    f.base = b.base.filter(|bs| bs.height_m.is_finite() && bs.height_m > 0.0 && bs.height_m < final_h);
     f.source = if mapped(b) { Source::Observed } else { Source::Lidar };
     if material == FenceMaterial::Hedge { f.top_width_cm = 0.0; }
     Some(f)
 }
 
 fn tree(m: &mut MapData, crowns: &mut Vec<(Vec2, f32, f32)>, t: &area::Tree) {
+    if !t.position.x.is_finite() || !t.position.y.is_finite() || !m.in_bounds(t.position) { return }
+    let rad = t.crown_radius_m.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0);
+    let ht = t.height_m.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0);
     if let Some((_, radius, height)) = crowns.iter_mut().find(|(p, _, _)| (p.x - t.position.x).abs() < 0.01 && (p.y - t.position.y).abs() < 0.01) {
-        if *radius <= 0.0 { *radius = t.crown_radius_m.unwrap_or(0.0); }
-        if *height <= 0.0 { *height = t.height_m.unwrap_or(0.0); }
+        if *radius <= 0.0 { *radius = rad; }
+        if *height <= 0.0 { *height = ht; }
         return;
     }
     m.props.push(Prop { kind: PropKind::Tree, pos: t.position });
-    crowns.push((t.position, t.crown_radius_m.unwrap_or(0.0), t.height_m.unwrap_or(0.0)));
+    crowns.push((t.position, rad, ht));
 }
 
 pub fn mapped(b: &area::Barrier) -> bool {
@@ -384,26 +425,36 @@ pub fn mapped(b: &area::Barrier) -> bool {
 
 fn merge_barriers(a: &Area) -> (Vec<area::Barrier>, usize) {
     let corridor = 1.4;
-    let mut source: Vec<_> = a.barriers.iter().chain(a.properties.iter().flat_map(|p| &p.yard.barriers)).cloned().collect();
+    let mut source: Vec<_> = a.barriers.iter().chain(a.properties.iter().flat_map(|p| &p.yard.barriers))
+        .filter(|b| b.line.len() >= 2 && b.line.iter().all(|p| p.x.is_finite() && p.y.is_finite()))
+        .cloned()
+        .collect();
     source.sort_by_key(|b| {
         let attrs = b.material.is_some() as u8 + b.form.is_some() as u8 + b.colour.is_some() as u8 + b.height_m.is_some() as u8 + b.base.is_some() as u8;
         let len_cm = (area::geom::line_length(&b.line) * 100.0) as u32;
         std::cmp::Reverse((mapped(b), attrs, len_cm))
     });
-    let dir_of = |line: &[area::Vec2]| {
-        if line.len() < 2 { return area::Vec2::ZERO; }
-        (*line.last().unwrap() - line[0]).norm()
-    };
     let parallel_near = |a: &[area::Vec2], b: &[area::Vec2], tol: f32| {
-        let (da, db) = (dir_of(a), dir_of(b));
-        let aligned = da.len_sq() < 1e-6 || db.len_sq() < 1e-6 || da.dot(db).abs() > 0.90;
-        aligned && a.windows(2).all(|w| (0..=4).all(|i| area::geom::dist_to_line(w[0].lerp(w[1], i as f32 / 4.0), b) < tol))
+        a.windows(2).all(|w| {
+            let d = w[1] - w[0];
+            let l = d.len();
+            if l < 1e-5 { return true }
+            let u = d / l;
+            (0..=4).all(|i| {
+                let p = w[0].lerp(w[1], i as f32 / 4.0);
+                b.windows(2).any(|s| {
+                    let sb = s[1] - s[0];
+                    let sl = sb.len();
+                    sl >= 1e-5 && (sb / sl).dot(u).abs() > 0.90 && area::geom::dist_seg(p, s[0], s[1]) < tol
+                })
+            })
+        })
     };
     let mut out: Vec<area::Barrier> = Vec::new();
     let mut conflicts = 0;
     for b in source {
         let tol = if mapped(&b) { 0.35 } else { corridor };
-        if let Some(existing) = out.iter_mut().find(|e| parallel_near(&b.line, &e.line, tol)) {
+        if let Some(existing) = out.iter_mut().find(|e| e.kind == b.kind && parallel_near(&b.line, &e.line, tol)) {
             conflicts += (existing.material.zip(b.material).is_some_and(|(x, y)| x != y)) as usize;
             conflicts += (existing.form.zip(b.form).is_some_and(|(x, y)| x != y)) as usize;
             conflicts += (existing.colour.zip(b.colour).is_some_and(|(x, y)| x != y)) as usize;

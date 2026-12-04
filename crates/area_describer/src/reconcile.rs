@@ -61,16 +61,32 @@ pub fn is_use(k: GroundKind) -> bool {
     matches!(k, GroundKind::Park | GroundKind::Pitch | GroundKind::Playground | GroundKind::Field | GroundKind::Garden | GroundKind::CarPark | GroundKind::Wood)
 }
 
+pub fn is_street_surface(k: GroundKind) -> bool {
+    matches!(
+        k,
+        GroundKind::Carriageway
+            | GroundKind::Footway
+            | GroundKind::Cycleway
+            | GroundKind::ParkingBay
+            | GroundKind::SpeedHump
+            | GroundKind::Platform
+    )
+}
+
 const WATER: u16 = GroundKind::Water as u16 + 1;
 
 fn cut_out(list: &mut [Ground]) {
     for i in 0..list.len() {
         let g = &list[i];
         let m2 = signed_area(&g.outline).abs();
-        let holes: Vec<Vec<Vec2>> = list.iter().enumerate()
+        let cands: Vec<usize> = list.iter().enumerate()
             .filter(|(j, o)| *j != i && signed_area(&o.outline).abs() < 0.8 * m2)
             .filter(|(_, o)| o.outline.iter().all(|p| point_in_polygon(*p, &g.outline) && !g.holes.iter().any(|h| point_in_polygon(*p, h))))
-            .map(|(_, o)| o.outline.clone())
+            .map(|(j, _)| j)
+            .collect();
+        let holes: Vec<Vec<Vec2>> = cands.iter().copied()
+            .filter(|&j| !cands.iter().any(|&k| k != j && list[j].outline.iter().all(|p| point_in_polygon(*p, &list[k].outline))))
+            .map(|j| list[j].outline.clone())
             .collect();
         list[i].holes.extend(holes);
     }
@@ -85,10 +101,24 @@ pub fn ground(layers: &mut [Found], mapped: Vec<Ground>, seen: Vec<Ground>, size
     let mut cover = Cover::new(size, 0.5);
     let mut uses: Vec<Ground> = Vec::new();
     let mut out: Vec<Ground> = Vec::new();
-    let lists = layers.iter_mut().map(|l| std::mem::take(&mut l.ground)).chain([mapped]);
+    let mut lists: Vec<Vec<Ground>> = Vec::with_capacity(layers.len() + 1);
+    for l in layers.iter_mut().filter(|l| !l.source.is_modelled()) {
+        lists.push(std::mem::take(&mut l.ground));
+    }
+    lists.push(mapped);
+    for l in layers.iter_mut().filter(|l| l.source.is_modelled()) {
+        let mut g = std::mem::take(&mut l.ground);
+        for item in &mut g {
+            item.modelled = true;
+        }
+        lists.push(g);
+    }
     for list in lists {
         let mut fresh = Vec::new();
         for g in list {
+            if g.modelled && is_street_surface(g.kind) {
+                continue;
+            }
             if is_use(g.kind) {
                 let same = |o: &&Ground| o.kind == g.kind && overlap(&g.outline, &o.outline) > 0.6 && overlap(&o.outline, &g.outline) > 0.6;
                 match uses.iter_mut().find(|o| same(&&**o)) {
@@ -115,6 +145,9 @@ pub fn ground(layers: &mut [Found], mapped: Vec<Ground>, seen: Vec<Ground>, size
         pitches.stamp(&g.outline, &g.holes, 1);
     }
     out.extend(seen.into_iter().filter(|g| {
+        if g.modelled && is_street_surface(g.kind) {
+            return false;
+        }
         let thin = g.kind == GroundKind::Paved && (mean_width(&g.outline) < 0.8 || signed_area(&g.outline).abs() < 6.0);
         if g.kind == GroundKind::Water {
             return cover.share(&g.outline, &g.holes, |c| c == WATER) <= 0.5;
@@ -355,18 +388,18 @@ fn merge_opt<T>(slot: &mut Option<T>, src: &mut SourceKind, attr: Attr, next_src
     *src = c.source;
 }
 
-pub fn buildings(buildings: &mut [Building], initial: &[SourceKind], layers: &[Found]) {
+pub fn buildings(buildings: &mut [Building], initial: &[[SourceKind; 5]], layers: &[Found]) {
     let n = buildings.len();
-    let mut st_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].storeys.is_some() { initial[i] } else { SourceKind::Default }).collect();
+    let mut st_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].storeys.is_some() { initial[i][0] } else { SourceKind::Default }).collect();
     let mut fr_src = vec![SourceKind::Default; n];
-    let mut yr_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].year_built.is_some() { initial[i] } else { SourceKind::Default }).collect();
-    let mut wl_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].wall.is_some() { initial[i] } else { SourceKind::Default }).collect();
-    let mut rm_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].roof.material.is_some() { initial[i] } else { SourceKind::Default }).collect();
+    let mut yr_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].year_built.is_some() { initial[i][1] } else { SourceKind::Default }).collect();
+    let mut wl_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].wall.is_some() { initial[i][2] } else { SourceKind::Default }).collect();
+    let mut rm_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].roof.material.is_some() { initial[i][3] } else { SourceKind::Default }).collect();
     let mut sy_src = vec![SourceKind::Default; n];
     let mut un_src = vec![SourceKind::Default; n];
     let mut bs_src = vec![SourceKind::Default; n];
     let mut gr_src = vec![SourceKind::Default; n];
-    let mut pr_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].purpose.is_some() { initial[i] } else { SourceKind::Default }).collect();
+    let mut pr_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].purpose.is_some() { initial[i][4] } else { SourceKind::Default }).collect();
     let mut sl_src = vec![SourceKind::Default; n];
     let mut order: Vec<usize> = (0..layers.len()).collect();
     order.sort_by(|&a, &b| rank(layers[b].source, Attr::Geometry).cmp(&rank(layers[a].source, Attr::Geometry)));
@@ -408,13 +441,13 @@ pub fn buildings(buildings: &mut [Building], initial: &[SourceKind], layers: &[F
     buildings.iter_mut().for_each(retype);
 }
 
-fn street_fact<'a>(line: &[Vec2], layers: &'a [Found], attr: Attr) -> Option<(SourceKind, &'a crate::found::StreetFact)> {
+fn street_fact<'a>(line: &[Vec2], layers: &'a [Found], attr: Attr, has: impl Fn(&crate::found::StreetFact) -> bool) -> Option<(SourceKind, &'a crate::found::StreetFact)> {
     let share = |f: &crate::found::StreetFact| {
         let off: f32 = uncovered(line, |p, d| along(p, d, &f.line, 6.0), 0.0).iter().map(|r| line_length(r)).sum();
         1.0 - off / line_length(line).max(0.1)
     };
     layers.iter()
-        .flat_map(|l| l.streets.iter().map(move |f| (l.source, f)))
+        .flat_map(|l| l.streets.iter().filter(|f| has(f)).map(move |f| (l.source, f)))
         .map(|(src, f)| (rank(src, attr), share(f), src, f))
         .filter(|(_, s, _, _)| *s > 0.5)
         .max_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)))
@@ -423,7 +456,7 @@ fn street_fact<'a>(line: &[Vec2], layers: &'a [Found], attr: Attr) -> Option<(So
 
 pub fn widths(m: &mut crate::scene::Scene, layers: &[Found]) {
     for w in m.roads.iter_mut().chain(&mut m.alleys) {
-        if let Some((src, f)) = street_fact(&w.points, layers, Attr::RoadWidth) {
+        if let Some((src, f)) = street_fact(&w.points, layers, Attr::RoadWidth, |f| f.width_m.is_some()) {
             if let Some(width) = f.width_m {
                 w.set_width(src, width);
             }
@@ -433,10 +466,64 @@ pub fn widths(m: &mut crate::scene::Scene, layers: &[Found]) {
 
 pub fn streets(streets: &mut [area::Street], layers: &[Found]) {
     for s in streets.iter_mut().filter(|s| matches!(s.kind, area::StreetKind::Road | area::StreetKind::Service | area::StreetKind::Alley)) {
-        if let Some((_, f)) = street_fact(&s.line, layers, Attr::RoadMeta) {
-            s.lanes = s.lanes.or(f.lanes);
-            s.speed_limit_kph = s.speed_limit_kph.or(f.speed_limit_kph);
-            s.name = s.name.take().or_else(|| f.name.clone());
+        if s.lanes.is_none() {
+            if let Some((_, f)) = street_fact(&s.line, layers, Attr::RoadMeta, |f| f.lanes.is_some()) {
+                s.lanes = f.lanes;
+            }
+        }
+        if s.speed_limit_kph.is_none() {
+            if let Some((_, f)) = street_fact(&s.line, layers, Attr::RoadMeta, |f| f.speed_limit_kph.is_some()) {
+                s.speed_limit_kph = f.speed_limit_kph;
+            }
+        }
+        if s.name.is_none() {
+            if let Some((_, f)) = street_fact(&s.line, layers, Attr::RoadMeta, |f| f.name.is_some()) {
+                s.name = f.name.clone();
+            }
+        }
+        if s.aadt.is_none() && s.kind == area::StreetKind::Road {
+            s.aadt = street_fact(&s.line, layers, Attr::RoadMeta, |f| f.aadt.is_some() && f.line.len() >= 2).and_then(|(_, f)| f.aadt);
+        }
+    }
+    assign_point_aadt(streets, layers);
+}
+
+fn assign_point_aadt(streets: &mut [area::Street], layers: &[Found]) {
+    let class_rank = |c: Option<area::StreetClass>| match c {
+        Some(area::StreetClass::Arterial) => 3u8,
+        Some(area::StreetClass::Collector) => 2,
+        _ => 1,
+    };
+    let name_hit = |a: Option<&str>, b: Option<&str>| match (a, b) {
+        (Some(x), Some(y)) => {
+            let (x, y) = (x.trim().to_ascii_lowercase(), y.trim().to_ascii_lowercase());
+            !x.is_empty() && !y.is_empty() && (x == y || x.contains(&y) || y.contains(&x))
+        }
+        _ => false,
+    };
+    for f in layers.iter().flat_map(|l| &l.streets) {
+        let Some(v) = f.aadt.filter(|_| f.line.len() == 1) else { continue };
+        let pt = f.line[0];
+        let mut best: Option<(usize, bool, u8, f32)> = None;
+        for (i, s) in streets.iter().enumerate() {
+            if s.kind != area::StreetKind::Road || s.aadt.is_some() {
+                continue;
+            }
+            let d = area::geom::dist_to_line(pt, &s.line);
+            if d > 12.0 {
+                continue;
+            }
+            let cand = (i, name_hit(f.name.as_deref(), s.name.as_deref()), class_rank(s.class), d);
+            let better = match best {
+                None => true,
+                Some((_, bn, bc, bd)) => (cand.1, cand.2) > (bn, bc) || ((cand.1, cand.2) == (bn, bc) && cand.3 < bd),
+            };
+            if better {
+                best = Some(cand);
+            }
+        }
+        if let Some((i, _, _, _)) = best {
+            streets[i].aadt = Some(v);
         }
     }
 }
@@ -537,12 +624,129 @@ mod tests {
             ..Default::default()
         };
         let (mut a, mut b) = (vec![base.clone()], vec![base]);
-        buildings(&mut a, &[SourceKind::Prior], &[reg.clone(), osm.clone()]);
-        buildings(&mut b, &[SourceKind::Prior], &[osm, reg]);
+        let prior = [SourceKind::Prior; 5];
+        buildings(&mut a, &[prior], &[reg.clone(), osm.clone()]);
+        buildings(&mut b, &[prior], &[osm, reg]);
         assert_eq!(a, b);
         assert_eq!(a[0].storeys, Some(2.0));
         assert_eq!(a[0].year_built, Some(1964));
         assert_eq!(a[0].wall, Some(area::Wall::Brick));
         assert_eq!(a[0].roof.material, Some(area::RoofMaterial::ClayTile));
+    }
+
+    #[test]
+    fn ground_reconciliation_orders_non_modelled_then_mapped_then_modelled_then_seen() {
+        let reg = Found {
+            source: SourceKind::Register,
+            ground: vec![Ground::new(GroundKind::Paved, square(5.0, 5.0, 15.0))],
+            ..Default::default()
+        };
+        let yard = Found {
+            source: SourceKind::FineModel,
+            ground: vec![
+                Ground::new(GroundKind::Grass, square(25.0, 5.0, 15.0)),
+                Ground::new(GroundKind::CarPark, square(45.0, 5.0, 15.0)),
+                Ground::new(GroundKind::Carriageway, square(65.0, 5.0, 15.0)),
+                Ground::new(GroundKind::Footway, square(82.0, 5.0, 10.0)),
+            ],
+            ..Default::default()
+        };
+        let mut mapped_grass = Ground::new(GroundKind::Bare, square(25.0, 5.0, 15.0));
+        mapped_grass.surface = Some(area::StreetSurface::Gravel);
+        let mapped = vec![
+            Ground::new(GroundKind::Bare, square(5.0, 5.0, 15.0)),
+            mapped_grass,
+            Ground::new(GroundKind::CarPark, square(45.0, 5.0, 15.0)),
+        ];
+        let mut seen_street = Ground::new(GroundKind::Footway, square(5.0, 30.0, 15.0));
+        seen_street.modelled = true;
+        let seen = vec![
+            seen_street,
+            Ground::new(GroundKind::Paved, square(65.0, 5.0, 15.0)),
+        ];
+        let mut layers = vec![yard, reg];
+        let (out, cover) = ground(&mut layers, mapped, seen, 100.0);
+        assert!(out.iter().all(|g| !is_street_surface(g.kind)));
+        assert_eq!(cover.at(Vec2::new(72.0, 12.0)), 0);
+        assert_eq!(cover.at(Vec2::new(86.0, 10.0)), 0);
+        assert!(out.iter().any(|g| g.kind == GroundKind::Paved && !g.modelled && overlap(&g.outline, &square(5.0, 5.0, 15.0)) > 0.8));
+        assert!(!out.iter().any(|g| g.kind == GroundKind::Bare && overlap(&g.outline, &square(5.0, 5.0, 15.0)) > 0.8));
+        assert!(out.iter().any(|g| g.kind == GroundKind::Bare && !g.modelled && g.surface == Some(area::StreetSurface::Gravel)));
+        assert!(!out.iter().any(|g| g.kind == GroundKind::Grass));
+        let cp = out.iter().find(|g| g.kind == GroundKind::CarPark).unwrap();
+        assert!(!cp.modelled);
+        assert!(out.iter().any(|g| g.kind == GroundKind::Paved && overlap(&g.outline, &square(65.0, 5.0, 15.0)) > 0.8));
+    }
+
+    #[test]
+    fn cut_out_avoids_nested_holes_inside_holes() {
+        let mut list = vec![
+            Ground::new(GroundKind::Park, square(0.0, 0.0, 100.0)),
+            Ground::new(GroundKind::Water, square(20.0, 20.0, 50.0)),
+            Ground::new(GroundKind::Grass, square(35.0, 35.0, 15.0)),
+        ];
+        cut_out(&mut list);
+        assert_eq!(list[0].holes.len(), 1);
+        assert_eq!(list[1].holes.len(), 1);
+        assert!(list[2].holes.is_empty());
+    }
+
+    #[test]
+    fn street_fact_reads_missing_fields_from_secondary_layers() {
+        let a = Found {
+            source: SourceKind::Register,
+            streets: vec![crate::found::StreetFact { line: line(10.0, 0.0, 40.0), name: Some("Oak St".into()), ..Default::default() }],
+            ..Default::default()
+        };
+        let b = Found {
+            source: SourceKind::Osm,
+            streets: vec![crate::found::StreetFact { line: line(10.0, 0.0, 40.0), lanes: Some(2), speed_limit_kph: Some(50), ..Default::default() }],
+            ..Default::default()
+        };
+        let mut s = vec![area::Street { kind: area::StreetKind::Road, line: line(10.0, 0.0, 40.0), ..Default::default() }];
+        streets(&mut s, &[a, b]);
+        assert_eq!((s[0].name.as_deref(), s[0].lanes, s[0].speed_limit_kph), (Some("Oak St"), Some(2), Some(50)));
+    }
+
+    #[test]
+    fn aerial_heuristic_roof_material_on_register_footprint_yields_to_osm() {
+        let mut b = vec![Building {
+            footprint: square(10.0, 10.0, 12.0),
+            roof: area::Roof { material: Some(area::RoofMaterial::Metal), ..Default::default() },
+            ..Default::default()
+        }];
+        let src = [SourceKind::Default, SourceKind::Default, SourceKind::Default, SourceKind::AerialHeuristic, SourceKind::Default];
+        let osm = Found {
+            source: SourceKind::Osm,
+            buildings: vec![crate::found::BuildingFact { at: vec![Vec2::new(16.0, 16.0)], roof: Some(area::RoofMaterial::Slate), ..Default::default() }],
+            ..Default::default()
+        };
+        buildings(&mut b, &[src], &[osm]);
+        assert_eq!(b[0].roof.material, Some(area::RoofMaterial::Slate));
+    }
+
+    #[test]
+    fn aadt_polylines_never_leak_to_crossing_streets_and_point_stations_pick_single_best_road() {
+        let poly_layer = Found {
+            source: SourceKind::Register,
+            streets: vec![crate::found::StreetFact { line: line(20.0, 0.0, 80.0), aadt: Some(12_000), ..Default::default() }],
+            ..Default::default()
+        };
+        let point_layer = Found {
+            source: SourceKind::Register,
+            streets: vec![crate::found::StreetFact { line: vec![Vec2::new(40.0, 50.0)], aadt: Some(9_000), name: Some("Main St".into()), ..Default::default() }],
+            ..Default::default()
+        };
+        let mut s = vec![
+            area::Street { kind: area::StreetKind::Road, class: Some(area::StreetClass::Arterial), line: line(20.0, 0.0, 80.0), ..Default::default() },
+            area::Street { kind: area::StreetKind::Road, class: Some(area::StreetClass::Residential), line: vec![Vec2::new(40.0, 0.0), Vec2::new(40.0, 40.0)], ..Default::default() },
+            area::Street { kind: area::StreetKind::Road, class: Some(area::StreetClass::Arterial), name: Some("Main St".into()), line: line(52.0, 0.0, 80.0), ..Default::default() },
+            area::Street { kind: area::StreetKind::Road, class: Some(area::StreetClass::Residential), name: Some("Side Ln".into()), line: line(49.0, 0.0, 80.0), ..Default::default() },
+        ];
+        streets(&mut s, &[poly_layer, point_layer]);
+        assert_eq!(s[0].aadt, Some(12_000));
+        assert_eq!(s[1].aadt, None);
+        assert_eq!(s[2].aadt, Some(9_000));
+        assert_eq!(s[3].aadt, None);
     }
 }

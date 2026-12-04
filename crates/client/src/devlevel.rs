@@ -218,6 +218,7 @@ impl DevWorld {
             PeopleEvent::GarageClosed { door } => format!("garage door {door} shut"),
             PeopleEvent::CarLeft { car } => format!("car {car} drove off"),
             PeopleEvent::CarParked { car } => format!("car {car} parked"),
+            PeopleEvent::CameraSpotted { camera, .. } => format!("camera {camera} spotted you"),
         })
     }
 

@@ -1,7 +1,5 @@
 use serde::Deserialize;
-#[cfg(test)]
-use sim::map::RoomKind;
-use sim::map::{centroid, point_in_polygon as inside, AreaKind, BuildingKind, MapData, Vec2, YardKind};
+use sim::map::{centroid, point_in_polygon as inside, AreaKind, BuildingKind, MapData, RoomKind, Vec2, YardKind};
 use std::sync::OnceLock;
 
 #[derive(Deserialize)]
@@ -22,8 +20,17 @@ struct Gbdt {
     trees: Vec<Vec<Tree>>,
 }
 
+const PRIORS_FEATS: &[&str] = &[
+    "floor_m2", "footprint_m2", "storeys", "lot_m2", "lot_cover",
+    "year_built", "lat", "lon", "abs_lat", "is_us",
+    "is_detached", "is_terrace", "is_apartment",
+    "clim_mean_temp", "clim_min_temp", "clim_max_temp",
+    "clim_precip_yr", "clim_humidity", "clim_frost_mo", "clim_arid",
+];
+
 impl Gbdt {
-    fn raw(&self, x: &[f32]) -> Vec<f64> {
+    fn raw_with(&self, names: &[&str], row: &[f32]) -> Vec<f64> {
+        let x: Vec<f32> = self.features.iter().map(|n| names.iter().position(|f| f == n).map_or(f32::NAN, |i| row[i])).collect();
         let mut out = self.baseline.clone();
         for it in &self.trees {
             for (k, t) in it.iter().enumerate() {
@@ -39,12 +46,12 @@ impl Gbdt {
         out
     }
 
-    fn reg(&self, x: &[f32]) -> f32 {
-        self.raw(x).first().copied().unwrap_or(0.0) as f32
+    fn reg(&self, row: &[f32]) -> f32 {
+        self.raw_with(PRIORS_FEATS, row).first().copied().unwrap_or(0.0) as f32
     }
 
-    fn prob_yes(&self, x: &[f32]) -> f32 {
-        let raw = self.raw(x);
+    fn prob_yes(&self, row: &[f32]) -> f32 {
+        let raw = self.raw_with(PRIORS_FEATS, row);
         if raw.len() == 1 {
             let p = 1.0 / (1.0 + (-raw[0]).exp());
             if self.classes.last().is_some_and(|c| c == "1" || c == "yes") { p as f32 } else { (1.0 - p) as f32 }
@@ -83,7 +90,6 @@ pub struct Template {
     pub bedrooms: usize,
     pub has_garage: bool,
     pub open_plan: bool,
-    #[cfg(test)]
     pub rooms: Vec<(RoomKind, f32, f32, f32, f32)>,
 }
 
@@ -94,7 +100,6 @@ struct RawTemplate {
     bedrooms: usize,
     has_garage: bool,
     open_plan: bool,
-    #[cfg(test)]
     rooms: Vec<(String, f32, f32, f32, f32)>,
 }
 
@@ -103,7 +108,6 @@ struct TemplatesDoc {
     templates: Vec<RawTemplate>,
 }
 
-#[cfg(test)]
 fn parse_room_kind(s: &str) -> RoomKind {
     match s {
         "Hall" => RoomKind::Hall,
@@ -139,7 +143,6 @@ fn templates() -> &'static [Template] {
                 bedrooms: r.bedrooms,
                 has_garage: r.has_garage,
                 open_plan: r.open_plan,
-                #[cfg(test)]
                 rooms: r.rooms.into_iter().map(|(k, a, b, c, d)| (parse_room_kind(&k), a, b, c, d)).collect(),
             })
             .collect()
@@ -164,11 +167,16 @@ pub fn predict(
     lon: f32,
     is_us: bool,
     kind: BuildingKind,
+    climate: Option<&area::Climate>,
 ) -> Option<Prediction> {
     let doc = priors()?;
     let lot = lot_m2.filter(|v| *v > 10.0).unwrap_or(f32::NAN);
     let cover = if lot.is_finite() { footprint_m2 / lot.max(1.0) } else { f32::NAN };
     let yr = if (1750..=2026).contains(&year) { year as f32 } else { f32::NAN };
+    let (mt, mn, mx, pr, hu, fr, ar) = match climate {
+        Some(c) => (c.mean_temp_c, c.min_temp_c, c.max_temp_c, c.precip_mm_yr, c.humidity_pct, c.frost_months as f32, if c.arid { 1.0 } else { 0.0 }),
+        None => (f32::NAN, f32::NAN, f32::NAN, f32::NAN, f32::NAN, f32::NAN, f32::NAN),
+    };
     let row = [
         floor_m2,
         footprint_m2,
@@ -183,8 +191,14 @@ pub fn predict(
         if kind == BuildingKind::House { 1.0 } else { 0.0 },
         if kind == BuildingKind::Terrace { 1.0 } else { 0.0 },
         if kind == BuildingKind::Apartments { 1.0 } else { 0.0 },
+        mt,
+        mn,
+        mx,
+        pr,
+        hu,
+        fr,
+        ar,
     ];
-    let _ = &doc.models.bedrooms.features;
     let beds = doc.models.bedrooms.reg(&row).round().clamp(1.0, 6.0) as usize;
     let baths = doc.models.bathrooms.reg(&row).round().clamp(1.0, 5.0) as usize;
     let p_basement = doc.models.has_basement.prob_yes(&row).clamp(0.02, 0.95);
@@ -227,9 +241,7 @@ pub enum Side {
 #[derive(Clone, Copy, Debug)]
 pub struct Surroundings {
     pub lot_m2: Option<f32>,
-    #[cfg(test)]
     pub has_detached_garage: bool,
-    #[cfg(test)]
     pub driveway_side: Option<Side>,
     pub backyard_side: Option<Side>,
     pub backyard_anchor: Option<Vec2>,
@@ -240,13 +252,7 @@ pub fn surroundings(map: &MapData, bi: usize, o: Vec2, u: Vec2, v: Vec2, w: f32,
     let c = centroid(&b.footprint);
     let lot = map.lots.iter().find(|l| inside(c, &l.outline));
     let lot_m2 = lot.map(|l| sim::map::signed_area(&l.outline).abs());
-    #[cfg(test)]
-    let has_detached_garage = lot.is_some_and(|l| {
-        map.buildings
-            .iter()
-            .enumerate()
-            .any(|(j, ob)| j != bi && ob.kind == BuildingKind::Garage && inside(centroid(&ob.footprint), &l.outline))
-    });
+    let has_detached_garage = map.has_detached_garage(bi);
     let to_world = |s: f32, t: f32| o + u * s + v * t;
     let side_probes = [
         (Side::Front, to_world(w * 0.5, -1.2), -v),
@@ -254,24 +260,22 @@ pub fn surroundings(map: &MapData, bi: usize, o: Vec2, u: Vec2, v: Vec2, w: f32,
         (Side::Left, to_world(-1.2, d * 0.5), -u),
         (Side::Right, to_world(w + 1.2, d * 0.5), u),
     ];
-    #[cfg(test)]
     let driveway_side = {
-        let mut driveway_side = None;
-        let mut best_drive = f32::INFINITY;
+        let mut best: Option<(bool, f32, Side)> = None;
         for y in map.yard_objects.iter().filter(|y| y.kind == YardKind::Driveway) {
+            let obs = y.source != sim::map::Source::Generated;
             for &(side, p, _) in &side_probes {
                 let dd = if inside(p, &y.outline) {
                     0.0
                 } else {
-                    y.outline.iter().map(|q| q.dist(p)).fold(f32::INFINITY, f32::min)
+                    sim::map::dist_to_boundary(&y.outline, p)
                 };
-                if dd < 3.5 && dd < best_drive {
-                    best_drive = dd;
-                    driveway_side = Some(side);
+                if dd < 3.5 && best.is_none_or(|(b_obs, b_dd, _)| (obs, -dd) > (b_obs, -b_dd)) {
+                    best = Some((obs, dd, side));
                 }
             }
         }
-        driveway_side
+        best.map(|b| b.2)
     };
     let mut backyard_side = None;
     let mut backyard_anchor = None;
@@ -312,19 +316,15 @@ pub fn surroundings(map: &MapData, bi: usize, o: Vec2, u: Vec2, v: Vec2, w: f32,
                 score += 1.0;
             }
         }
-        if open > 0.0 || patio_pt.is_some() {
-            if score > best_yard {
-                best_yard = score;
-                backyard_side = Some(side);
-                backyard_anchor = patio_pt.or(Some(base));
-            }
+        if (open > 0.0 || patio_pt.is_some()) && score > best_yard {
+            best_yard = score;
+            backyard_side = Some(side);
+            backyard_anchor = patio_pt.or(Some(base));
         }
     }
     Surroundings {
         lot_m2,
-        #[cfg(test)]
         has_detached_garage,
-        #[cfg(test)]
         driveway_side,
         backyard_side,
         backyard_anchor,
@@ -337,11 +337,15 @@ mod tests {
 
     #[test]
     fn real_estate_priors_and_templates_load_and_vary_with_size_and_region() {
-        let small = predict(70.0, 70.0, 1, Some(300.0), 1970, 34.0, -118.2, true, BuildingKind::House).unwrap();
-        let big = predict(260.0, 130.0, 2, Some(900.0), 1995, 42.3, -71.2, true, BuildingKind::House).unwrap();
+        let warm = area::Climate { mean_temp_c: 18.0, min_temp_c: 8.0, max_temp_c: 29.0, precip_mm_yr: 380.0, humidity_pct: 62.0, frost_months: 0, arid: true, ..Default::default() };
+        let cold = area::Climate { mean_temp_c: 9.5, min_temp_c: -7.5, max_temp_c: 27.0, precip_mm_yr: 1180.0, humidity_pct: 71.0, frost_months: 4, arid: false, ..Default::default() };
+        let small = predict(70.0, 70.0, 1, Some(300.0), 1970, 34.0, -118.2, true, BuildingKind::House, Some(&warm)).unwrap();
+        let big = predict(260.0, 130.0, 2, Some(900.0), 1995, 42.3, -71.2, true, BuildingKind::House, Some(&cold)).unwrap();
         assert!(big.bedrooms > small.bedrooms, "small={small:?} big={big:?}");
         assert!(big.bathrooms >= small.bathrooms, "small={small:?} big={big:?}");
         assert!(big.p_basement > small.p_basement, "northeast big house should have higher basement prob than LA small house: small={small:?} big={big:?}");
+        let offline = predict(260.0, 130.0, 2, Some(900.0), 1995, 42.3, -71.2, true, BuildingKind::House, None).unwrap();
+        assert!(offline.bedrooms >= 3);
         let tpl = pick_template(1.2, 3, false, false, 0).unwrap();
         assert!(!tpl.rooms.is_empty());
     }

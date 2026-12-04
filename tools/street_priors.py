@@ -7,7 +7,6 @@ from pathlib import Path
 import numpy as np
 import pyarrow.parquet as pq
 import torch
-from shapely import wkb
 from shapely.geometry import LineString, Point, Polygon
 from shapely.strtree import STRtree
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
@@ -16,23 +15,34 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tools" / "lots"))
 from common import areas
+from env_cache import CLIMATE_FEATS, ClimateStore
 from ground_net import K as GROUND_K, predict as ground_predict
 from holdout_guard import is_train_clean
+from ml_common import (
+    EU_CC,
+    eval_doc,
+    export_gbdt,
+    load_overture_polys,
+    load_overture_roads as read_overture_roads,
+    local_proj,
+)
 from net import DEV, RUNS, UNet
 
 MODELS = ROOT / "crates" / "area_describer" / "models"
 EXP_DIR = Path(r"D:\urban_life_data\expanded")
+METRICS_OUT = ROOT / "tmp" / "metrics_street.json"
+CLIM = ClimateStore()
 
 FEATS = [
     "cls", "default_w", "lanes", "oneway", "speed", "lit", "unpaved", "road_len",
     "junc_deg", "has_sep_foot",
     "bld_left_med", "bld_right_med", "bld_corridor", "bld_near_15m", "bld_density",
     "lat", "lon", "abs_lat", "is_us", "is_eu",
+] + CLIMATE_FEATS + [
     "cross_w", "cross_walk", "cross_verge", "cross_stations", "cross_has_walk",
 ]
 N_CROSS = 5
-
-EU_CC = {"GB", "IE", "FR", "DE", "NL", "BE", "LU", "CH", "AT", "IT", "ES", "PT", "PL", "SE", "FI", "NO", "DK", "CZ", "EE"}
+N_CLIM = len(CLIMATE_FEATS)
 
 HW_CLS = {
     "motorway": (0, 14.0), "motorway_link": (0, 10.0), "trunk": (0, 14.0), "trunk_link": (0, 10.0),
@@ -41,42 +51,6 @@ HW_CLS = {
     "residential": (3, 7.0), "unclassified": (3, 7.0),
     "living_street": (4, 5.5),
 }
-
-
-def export(m, feats, path, classes=None):
-    trees = []
-    for it in m._predictors:
-        per = []
-        for pr in it:
-            n = pr.nodes
-            leaf = n["is_leaf"].astype(bool)
-            per.append({
-                "f": np.where(leaf, -1, n["feature_idx"]).astype(int).tolist(),
-                "t": [float(np.clip(v, -1e30, 1e30)) if not np.isnan(v) else 0.0 for v in n["num_threshold"]],
-                "m": n["missing_go_to_left"].astype(int).tolist(),
-                "l": n["left"].astype(int).tolist(),
-                "r": n["right"].astype(int).tolist(),
-                "v": [float(v) for v in n["value"]],
-            })
-        trees.append(per)
-    base = np.asarray(m._baseline_prediction, float).ravel().tolist()
-    doc = {"features": feats, "classes": [str(c) for c in classes] if classes is not None else [], "baseline": base, "trees": trees}
-    path.write_text(json.dumps(doc, separators=(",", ":")))
-    return doc
-
-
-def eval_doc(doc, X):
-    out = np.tile(np.array(doc["baseline"]), (len(X), 1))
-    for it in doc["trees"]:
-        for k, t in enumerate(it):
-            for r, x in enumerate(X):
-                n = 0
-                while t["f"][n] >= 0:
-                    v = x[t["f"][n]]
-                    left = t["m"][n] if np.isnan(v) else v <= t["t"][n]
-                    n = t["l"][n] if left else t["r"][n]
-                out[r, k] += t["v"][n]
-    return out
 
 
 def parse_float(s):
@@ -339,6 +313,7 @@ def load_area(a, gmodel):
         brm = float(np.median(bld_r)) if len(bld_r) >= 2 else np.nan
         bcor = (blm + brm) if (np.isfinite(blm) and np.isfinite(brm)) else np.nan
         bn15 = (near15_hits / near15_tot) if near15_tot else 0.0
+        cvec = CLIM.vec(a.lat, a.lon)
         rows.append({
             "split": a.split, "site": a.id, "default_w": def_w,
             "width": tw, "has_walk": int(has_l or has_r),
@@ -346,6 +321,7 @@ def load_area(a, gmodel):
                 float(cls_id), float(def_w), lanes, oneway, spd, lit, unp, float(length),
                 float(deg), sep_foot, blm, brm, bcor, bn15, bld_dens,
                 float(a.lat), float(a.lon), abs(float(a.lat)), is_us, is_eu,
+                *cvec,
                 cw, cwk, cvg, cst, chas,
             ], float),
         })
@@ -359,7 +335,7 @@ def load_overture_roads():
         return []
     rows = []
     for pf in sorted(rdir.glob("*.parquet")):
-        tr = pq.read_table(pf)
+        tr = pq.read_table(pf, columns=["cc", "split", "lat", "lon"])
         if tr.num_rows == 0:
             continue
         cid = pf.stem
@@ -371,49 +347,31 @@ def load_overture_roads():
             continue
         is_us = 1.0 if cc == "US" else 0.0
         is_eu = 1.0 if cc in EU_CC else 0.0
-        ky = 111320.0
-        kx = ky * math.cos(math.radians(lat0))
+        _, _, to_xy = local_proj(lat0, lon0)
         roads, foots, sw_segs = [], [], []
-        for cls, sub, wm, surf, spv, spu, flg, gw in zip(
-            tr["class"].to_pylist(), tr["subclass"].to_pylist(), tr["width_m"].to_pylist(),
-            tr["surface"].to_pylist(), tr["speed_v"].to_pylist(), tr["speed_u"].to_pylist(),
-            tr["flags_s"].to_pylist(), tr["geom_wkb"].to_pylist(),
+        foot_hw = ("footway", "path", "cycleway", "pedestrian")
+        for ln, cls, sub, wm, surf, spv, spu, flg in read_overture_roads(
+            pf,
+            to_xy,
+            hw_filter=set(HW_CLS) | set(foot_hw),
+            min_len=10.0,
+            extra_cols=("subclass", "width_m", "surface", "speed_v", "speed_u", "flags_s"),
         ):
-            try:
-                g = wkb.loads(gw)
-                if g.geom_type != "LineString":
-                    continue
-                ln = LineString([((x - lon0) * kx, (y - lat0) * ky) for x, y in g.coords])
-            except Exception:
-                continue
             if cls in HW_CLS and ln.length >= 20.0:
                 roads.append((ln, HW_CLS[cls], wm, surf, spv, spu, flg))
-            elif cls in ("footway", "path", "cycleway", "pedestrian") and ln.length >= 10.0:
+            elif cls in foot_hw:
                 foots.append(ln)
                 if sub == "sidewalk":
                     sw_segs.append(ln)
         if not roads:
             continue
-        blds = []
-        bf = bdir / pf.name
-        if bf.exists():
-            tb = pq.read_table(bf, columns=["geom_wkb"])
-            for gw in tb["geom_wkb"].to_pylist()[:8000]:
-                try:
-                    g = wkb.loads(gw)
-                    if g.geom_type == "MultiPolygon":
-                        g = max(g.geoms, key=lambda q: q.area)
-                    if g.geom_type == "Polygon":
-                        p = Polygon([((x - lon0) * kx, (y - lat0) * ky) for x, y in g.exterior.coords])
-                        if p.is_valid and p.area >= 20.0:
-                            blds.append(p)
-                except Exception:
-                    pass
+        blds = load_overture_polys(bdir / pf.name, to_xy, min_area=20.0, limit=8000)
         city_has_sw_map = len(sw_segs) >= 120
         rtree = STRtree([r[0] for r in roads])
         ftree = STRtree(foots) if foots else None
         swtree = STRtree(sw_segs) if sw_segs else None
         btree = STRtree(blds) if blds else None
+        cvec = CLIM.vec(lat0, lon0)
         for i, (ln, (cls_id, def_w), wm, surf, spv, spu, flg) in enumerate(roads):
             w_ok = wm is not None and 2.5 <= float(wm) <= 35.0
             has_sw = -1
@@ -449,6 +407,7 @@ def load_overture_roads():
                     float(cls_id), float(def_w), np.nan, oneway, spd, np.nan, unp, float(ln.length),
                     float(deg), sep_foot, np.nan, np.nan, np.nan, np.nan, bld_dens,
                     lat0, lon0, abs(lat0), is_us, is_eu,
+                    *cvec,
                     np.nan, np.nan, np.nan, np.nan, np.nan,
                 ], float),
             })
@@ -474,13 +433,24 @@ def cap_site(rows, limit=1200):
     return out
 
 
-def augment_cross(X, y):
+def augment_cross(X, y, drop_clim=False):
+    parts_x = [X]
+    parts_y = [y]
+    parts_w = [np.ones(len(X), float)]
     has_c = np.isfinite(X[:, -N_CROSS])
-    if not has_c.any():
-        return X, y
-    Xd = X[has_c].copy()
-    Xd[:, -N_CROSS:] = np.nan
-    return np.vstack([X, Xd]), np.concatenate([y, y[has_c]])
+    if has_c.any():
+        Xd = X[has_c].copy()
+        Xd[:, -N_CROSS:] = np.nan
+        parts_x.append(Xd)
+        parts_y.append(y[has_c])
+        parts_w.append(np.ones(len(Xd), float))
+    if drop_clim:
+        Xnc = X.copy()
+        Xnc[:, -(N_CROSS + N_CLIM):-N_CROSS] = np.nan
+        parts_x.append(Xnc)
+        parts_y.append(y)
+        parts_w.append(np.full(len(Xnc), 0.25, float))
+    return np.vstack(parts_x), np.concatenate(parts_y), np.concatenate(parts_w)
 
 
 def run_width(rows, out_name):
@@ -488,9 +458,9 @@ def run_width(rows, out_name):
     te = [r for r in rows if r["split"] == "test" and np.isfinite(r["width"])]
     Xraw = np.stack([r["X"] for r in tr])
     yraw = np.array([r["width"] for r in tr], float)
-    Xtr, ytr = augment_cross(Xraw, yraw)
-    cols = active_cols(Xtr)
-    m = HistGradientBoostingRegressor(max_iter=240, learning_rate=0.05, max_leaf_nodes=31, min_samples_leaf=20, l2_regularization=2.5, random_state=0).fit(Xtr[:, cols], ytr)
+    Xtr, ytr, sw = augment_cross(Xraw, yraw, drop_clim=False)
+    cols = [j for j in active_cols(Xtr) if not FEATS[j].startswith("clim_")]
+    m = HistGradientBoostingRegressor(max_iter=240, learning_rate=0.05, max_leaf_nodes=31, min_samples_leaf=20, l2_regularization=2.5, random_state=0).fit(Xtr[:, cols], ytr, sample_weight=sw)
     by = {}
     for r in te:
         by.setdefault(r["site"], []).append(r)
@@ -510,9 +480,16 @@ def run_width(rows, out_name):
     print(f"  out-of-city MAE: with_cross={np.mean(ms_c):.3f}m | no_cross={np.mean(ms_n):.3f}m | default={np.mean(ds):.3f}m", flush=True)
     if out_name:
         feats = [FEATS[j] for j in cols]
-        doc = export(m, feats, MODELS / out_name)
+        doc = export_gbdt(m, feats, path=MODELS / out_name)
         chk = np.abs(eval_doc(doc, Xtr[:200, cols])[:, 0] - m.predict(Xtr[:200, cols])).max()
         print(f"  exported {out_name}: {len(doc['trees'])} trees, {len(feats)} feats, max|diff|={chk:.2e}", flush=True)
+    return {
+        "train_n": len(tr), "train_sites": len(set(r["site"] for r in tr)),
+        "test_n": len(te), "test_sites": len(by),
+        "with_cross_mae": round(float(np.mean(ms_c)), 4),
+        "no_cross_mae": round(float(np.mean(ms_n)), 4),
+        "default_mae": round(float(np.mean(ds)), 4),
+    }
 
 
 def run_sidewalk(rows, out_name):
@@ -520,9 +497,9 @@ def run_sidewalk(rows, out_name):
     te = [r for r in rows if r["split"] == "test" and r["has_walk"] in (0, 1)]
     Xraw = np.stack([r["X"] for r in tr])
     yraw = np.array(["yes" if r["has_walk"] else "no" for r in tr])
-    Xtr, ytr = augment_cross(Xraw, yraw)
+    Xtr, ytr, sw = augment_cross(Xraw, yraw, drop_clim=True)
     cols = active_cols(Xtr)
-    m = HistGradientBoostingClassifier(max_iter=240, learning_rate=0.05, max_leaf_nodes=31, min_samples_leaf=20, l2_regularization=2.5, random_state=0).fit(Xtr[:, cols], ytr)
+    m = HistGradientBoostingClassifier(max_iter=240, learning_rate=0.05, max_leaf_nodes=31, min_samples_leaf=25, l2_regularization=4.0, random_state=0).fit(Xtr[:, cols], ytr, sample_weight=sw)
     common = Counter(ytr).most_common(1)[0][0]
     by = {}
     for r in te:
@@ -542,9 +519,16 @@ def run_sidewalk(rows, out_name):
     print(f"  out-of-city acc: with_cross={np.mean(ac_c):.1%} | no_cross={np.mean(ac_n):.1%} | baseline-{common}={np.mean(bs):.1%}", flush=True)
     if out_name:
         feats = [FEATS[j] for j in cols]
-        doc = export(m, feats, MODELS / out_name, m.classes_)
+        doc = export_gbdt(m, feats, m.classes_, MODELS / out_name)
         chk = np.abs(eval_doc(doc, Xtr[:200, cols]) - m._raw_predict(Xtr[:200, cols])).max()
         print(f"  exported {out_name}: {len(doc['trees'])} trees, {len(feats)} feats, max|diff|={chk:.2e}", flush=True)
+    return {
+        "train_n": len(tr), "train_sites": len(set(r["site"] for r in tr)),
+        "test_n": len(te), "test_sites": len(by),
+        "with_cross_acc": round(float(np.mean(ac_c)), 4),
+        "no_cross_acc": round(float(np.mean(ac_n)), 4),
+        "baseline_acc": round(float(np.mean(bs)), 4),
+    }
 
 
 def main():
@@ -555,10 +539,20 @@ def main():
     for a in areas():
         rows.extend(load_area(a, gmodel))
     ov_rows = load_overture_roads()
-    print(f"loaded {len(rows)} planimetric roads + {len(ov_rows)} overture roads", flush=True)
     all_rows = rows + ov_rows
-    run_width(all_rows, "street_width.json" if do_export else None)
-    run_sidewalk(all_rows, "street_sidewalk.json" if do_export else None)
+    clim_nan = float(np.isnan(np.stack([r["X"][-(N_CROSS + N_CLIM):-N_CROSS] for r in all_rows])).mean())
+    print(f"loaded {len(rows)} planimetric roads + {len(ov_rows)} overture roads clim_nan={clim_nan:.4%}", flush=True)
+    res = {
+        "source": "Planimetric lots ground truth + Overture roads + NASA POWER Climatology",
+        "planimetric_roads": len(rows), "overture_roads": len(ov_rows),
+        "climate_nan_rate": clim_nan,
+        "targets": {
+            "width_m": run_width(all_rows, "street_width.json" if do_export else None),
+            "has_sidewalk": run_sidewalk(all_rows, "street_sidewalk.json" if do_export else None),
+        },
+    }
+    METRICS_OUT.parent.mkdir(parents=True, exist_ok=True)
+    METRICS_OUT.write_text(json.dumps(res, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

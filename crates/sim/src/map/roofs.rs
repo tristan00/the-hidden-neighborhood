@@ -57,16 +57,20 @@ pub fn derive_roof_links(map: &MapData) -> Vec<RoofLink> {
         }
         let (pa, pb) = (&map.buildings[a as usize], &map.buildings[b as usize]);
         if let Some(link) = closest_link(map, a, pa, b, pb) {
-            let same = |l: &RoofLink| {
-                (l.from.dist(link.from) < SAME_CROSSING_M && l.to.dist(link.to) < SAME_CROSSING_M)
-                    || (l.from.dist(link.to) < SAME_CROSSING_M && l.to.dist(link.from) < SAME_CROSSING_M)
-            };
-            if !out.iter().any(same) {
-                out.push(link);
-            }
+            push_unique_link(&mut out, link);
         }
     }
     out
+}
+
+fn push_unique_link(out: &mut Vec<RoofLink>, link: RoofLink) {
+    let same = |l: &RoofLink| {
+        (l.from.dist(link.from) < SAME_CROSSING_M && l.to.dist(link.to) < SAME_CROSSING_M)
+            || (l.from.dist(link.to) < SAME_CROSSING_M && l.to.dist(link.from) < SAME_CROSSING_M)
+    };
+    if !out.iter().any(same) {
+        out.push(link);
+    }
 }
 
 fn closest_link(map: &MapData, a: u32, pa: &Building, b: u32, pb: &Building) -> Option<RoofLink> {
@@ -92,4 +96,58 @@ fn closest_link(map: &MapData, a: u32, pa: &Building, b: u32, pb: &Building) -> 
         return None;
     }
     Some(RoofLink { a, b, from, to, gap_m: pick.0, dz })
+}
+
+pub fn derive_canopy_links(map: &MapData) -> Vec<RoofLink> {
+    let trees = crate::motion::world::TreeInfo::all(map);
+    let mut out = Vec::new();
+    let boxes: Vec<(Vec2, Vec2)> = map.buildings.iter().map(|b| bbox(&b.footprint)).collect();
+    for t in &trees {
+        let (pos, cr, br, canopy_z, bough_z) = (t.pos, t.crown_radius_m, t.bough_radius(), t.canopy_z(), t.bough_z());
+        for (bi, b) in map.buildings.iter().enumerate() {
+            let (lo, hi) = boxes[bi];
+            let dx = (lo.x - pos.x).max(pos.x - hi.x).max(0.0);
+            let dy = (lo.y - pos.y).max(pos.y - hi.y).max(0.0);
+            if dx.hypot(dy) > cr + MAX_ROOF_GAP_M {
+                continue;
+            }
+            let (to, d) = nearest_on_boundary(&b.footprint, pos);
+            if d < 0.05 {
+                continue;
+            }
+            let dir = (to - pos) / d;
+            let rz = roof_height(b, to);
+            let best = [(cr, canopy_z), (br, bough_z)]
+                .into_iter()
+                .filter_map(|(rad, tz)| {
+                    let gap = (d - rad).max(0.0);
+                    let dz = rz - tz;
+                    (gap <= MAX_ROOF_GAP_M && dz.abs() <= MAX_ROOF_DZ_M).then(|| (gap, dz, pos + dir * rad.min(d)))
+                })
+                .min_by(|x, y| x.0.total_cmp(&y.0).then(x.1.abs().total_cmp(&y.1.abs())));
+            if let Some((gap_m, dz, from)) = best {
+                push_unique_link(&mut out, RoofLink { a: u32::MAX, b: bi as u32, from, to, gap_m, dz });
+            }
+        }
+    }
+    for i in 0..trees.len() {
+        let (pa, cra, za) = (trees[i].pos, trees[i].crown_radius_m, trees[i].canopy_z());
+        for tb in &trees[i + 1..] {
+            let (pb, crb, zb) = (tb.pos, tb.crown_radius_m, tb.canopy_z());
+            let d = pa.dist(pb);
+            if d < 0.1 || d > cra + crb + MAX_ROOF_GAP_M {
+                continue;
+            }
+            let dz = zb - za;
+            if dz.abs() > MAX_ROOF_DZ_M {
+                continue;
+            }
+            let dir = (pb - pa) / d;
+            let gap_m = (d - cra - crb).max(0.0);
+            let from = pa + dir * cra.min(d * 0.5);
+            let to = pb - dir * crb.min(d * 0.5);
+            push_unique_link(&mut out, RoofLink { a: u32::MAX, b: u32::MAX, from, to, gap_m, dz });
+        }
+    }
+    out
 }

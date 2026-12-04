@@ -110,22 +110,29 @@ pub fn style(b: &Building, map: &MapData, seed: u32) -> Style {
     s
 }
 
-fn garage_span(map: &MapData, f: &Front, len: f32) -> Option<(f32, f32)> {
+fn garage_span(map: &MapData, a: Vec2, u: Vec2, out: Vec2, len: f32) -> Option<(f32, f32)> {
     if len < 3.0 {
         return None;
     }
-    let (a, b) = (f.a, f.at(len, 0.0));
-    let (lo, hi) = (Vec2::new(a.x.min(b.x) - 2.0, a.y.min(b.y) - 2.0), Vec2::new(a.x.max(b.x) + 2.0, a.y.max(b.y) + 2.0));
+    let at = |s: f32, o: f32| a + u * s + out * o;
+    let b = at(len, 0.0);
+    let (lo, hi) = (Vec2::new(a.x.min(b.x) - 5.0, a.y.min(b.y) - 5.0), Vec2::new(a.x.max(b.x) + 5.0, a.y.max(b.y) + 5.0));
     let drives: Vec<_> = map.yard_objects.iter().filter(|y| y.kind == YardKind::Driveway).filter(|y| {
         let (p, q) = bbox(&y.outline);
         p.x <= hi.x && q.x >= lo.x && p.y <= hi.y && q.y >= lo.y
     }).collect();
+    let on_drive = |p: Vec2| drives.iter().any(|y| point_in_polygon(p, &y.outline));
+    let on_street = |p: Vec2| {
+        map.roads.iter().chain(&map.alleys).any(|w| dist_to_way(p, w) <= w.width * 0.5 + 0.5)
+            || map.areas.iter().any(|ar| ar.kind.carriage() && ar.contains(p))
+    };
     let (mut best, mut from): ((f32, f32), Option<f32>) = ((0.0, 0.0), None);
     let step = 0.3;
     let mut d = 0.3;
     while d <= len - 0.3 + 1e-3 {
-        let on = drives.iter().any(|y| point_in_polygon(f.at(d, 0.9), &y.outline));
-        match (on, from) {
+        let near = on_drive(at(d, 0.9));
+        let approach = on_drive(at(d, 3.3)) || on_street(at(d, 3.3)) || on_street(at(d, 4.8));
+        match (near && approach, from) {
             (true, None) => from = Some(d),
             (false, Some(s)) => {
                 if d - step - s > best.1 - best.0 {
@@ -146,18 +153,64 @@ fn garage_span(map: &MapData, f: &Front, len: f32) -> Option<(f32, f32)> {
     (w >= 2.4).then(|| ((m - door * 0.5).max(0.25), (m + door * 0.5).min(len - 0.25)))
 }
 
+fn is_home_front(b: &Building) -> bool {
+    !matches!(b.kind, BuildingKind::Shed | BuildingKind::Garage | BuildingKind::Shop | BuildingKind::Restaurant)
+        && matches!(b.wall, WallKind::Brick | WallKind::Wood | WallKind::Plaster | WallKind::Stone)
+}
+
+impl MapData {
+    pub fn has_detached_garage(&self, bi: usize) -> bool {
+        let cen = centroid(&self.buildings[bi].footprint);
+        self.lots.iter().find(|l| point_in_polygon(cen, &l.outline)).is_some_and(|l| {
+            self.buildings.iter().enumerate().any(|(j, g)| j != bi && g.kind == BuildingKind::Garage && point_in_polygon(centroid(&g.footprint), &l.outline))
+        })
+    }
+
+    pub fn garage_candidates(&self, bi: usize) -> Vec<(Vec2, Vec2, Vec2, f32)> {
+        let b = &self.buildings[bi];
+        let poly = &b.footprint;
+        let n = poly.len();
+        let entry = door_of(b, &self.roads);
+        let skip_home = !is_home_front(b) || b.height < 2.5 || (b.garage.is_none_or(|g| g.attached != Some(true)) && self.has_detached_garage(bi));
+        let mut out = Vec::new();
+        for i in 0..n {
+            let (mut a, mut q) = (poly[i], poly[(i + 1) % n]);
+            if signed_area(poly) < 0.0 { std::mem::swap(&mut a, &mut q); }
+            let len = a.dist(q);
+            if len < 2.4 { continue; }
+            let u = (q - a) / len;
+            let o = Vec2::new(u.y, -u.x);
+            let here = entry.filter(|d| d.edge == i);
+            let span = if b.kind == BuildingKind::Garage && here.is_some() && len >= 2.6 && b.height >= 2.2 {
+                let w = if len >= 5.6 { 4.9 } else { (len - 0.4).min(2.7) };
+                Some((len * 0.5 - w * 0.5, len * 0.5 + w * 0.5))
+            } else if !skip_home {
+                let door = here.map(|d| (d.at - a).dot(u));
+                garage_span(self, a, u, o, len).filter(|&(g0, g1)| door.is_none_or(|d| g1 < d - 0.7 || g0 > d + 0.7))
+            } else {
+                None
+            };
+            if let Some((g0, g1)) = span {
+                out.push((a + u * ((g0 + g1) * 0.5), u, o, g1 - g0));
+            }
+        }
+        out
+    }
+}
+
 pub fn front_of(map: &MapData, bi: usize) -> Vec<Front> {
     let b = &map.buildings[bi];
     let poly = &b.footprint;
     let n = poly.len();
     let entry = door_of(b, &map.roads);
     let shed = matches!(b.kind, BuildingKind::Shed | BuildingKind::Garage);
-    let home = !shed && !matches!(b.kind, BuildingKind::Shop | BuildingKind::Restaurant) && matches!(b.wall, WallKind::Brick | WallKind::Wood | WallKind::Plaster | WallKind::Stone);
+    let home = is_home_front(b);
     let shop = matches!(b.kind, BuildingKind::Shop | BuildingKind::Restaurant) || !map.stores_in(bi).is_empty();
     let cen = centroid(poly);
     let seed = vary(cen.x, cen.y, 17 + bi as u32);
     let look = style(b, map, seed >> 2);
-    let ways = || map.interior_of(bi).into_iter().flat_map(|it| &it.passages).filter(|p| p.kind.is_entry());
+    let it = map.interior_of(bi);
+    let ways = || it.into_iter().flat_map(|it| &it.passages).filter(|p| p.kind.is_entry());
     let mut out = Vec::new();
     for i in 0..n {
         let (mut a, mut q) = (poly[i], poly[(i + 1) % n]);
@@ -170,13 +223,23 @@ pub fn front_of(map: &MapData, bi: usize) -> Vec<Front> {
         let u = d / len;
         let mut f = Front { edge: i, a, u, out: Vec2::new(u.y, -u.x), door: None, garage: None, porch: None, bay: None, unit: None, dormers: Vec::new() };
         let here = entry.filter(|d| d.edge == i);
-        if b.kind == BuildingKind::Garage && here.is_some() && len >= 2.6 && b.height >= 2.2 {
+        if let Some(it) = it {
+            f.garage = it.passages.iter().find_map(|p| {
+                if p.kind != super::PassageKind::GarageDoorGap {
+                    return None;
+                }
+                let (out_p, in_p) = if !point_in_polygon(p.a, poly) { (p.a, p.b) } else { (p.b, p.a) };
+                let dir = out_p - in_p;
+                let dl = dir.len().max(1e-6);
+                if (dir / dl).dot(f.out) < 0.7 || dist_seg(p.centre(), a, q) > 0.35 {
+                    return None;
+                }
+                let pos = (p.centre() - a).dot(u);
+                Some(((pos - p.half_width_m).max(0.2), (pos + p.half_width_m).min(len - 0.2)))
+            });
+        } else if b.kind == BuildingKind::Garage && here.is_some() && len >= 2.6 && b.height >= 2.2 {
             let w = if len >= 5.6 { 4.9 } else { (len - 0.4).min(2.7) };
             f.garage = Some((len * 0.5 - w * 0.5, len * 0.5 + w * 0.5));
-        }
-        if home && b.height >= 2.5 {
-            let door = here.map(|d| (d.at - a).dot(u));
-            f.garage = garage_span(map, &f, len).filter(|&(g0, g1)| door.is_none_or(|d| g1 < d - 0.7 || g0 > d + 0.7));
         }
         if let Some(d) = here.filter(|_| !shed) {
             let door = (d.at - a).dot(u);

@@ -44,6 +44,10 @@ impl Grids {
         self.cell_of(x, y).map(|c| self.ndsm[c])
     }
 
+    pub fn band_top_at(&self, x: f32, y: f32) -> Option<f32> {
+        self.cell_of(x, y).filter(|&c| self.band_n[c] > 0).map(|c| self.band_top[c]).filter(|h| h.is_finite())
+    }
+
     pub fn veg_share_along(&self, a: Vec2, b: Vec2, half: f32) -> Option<f32> {
         if !self.veg_classed {
             return None;

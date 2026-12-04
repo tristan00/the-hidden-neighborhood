@@ -1,9 +1,10 @@
 
-use crate::build::Projection;
+use crate::build::{classify_building_with, clip_polygon, home_minimums, v2};
 use crate::lidar::Grids;
-use crate::osm::{LatLon, Osm, OsmWay, Tags};
-use crate::scene::Vec2;
-use area::geom::{bbox, centroid, dist_seg, dist_to_boundary, dist_to_line, dist_to_polygon, point_in_polygon};
+use crate::osm::Tags;
+use crate::authority::SourceKind;
+use crate::scene::{Building, BuildingKind, Scene, Vec2};
+use area::geom::{bbox, centroid, dist_seg, dist_to_boundary, dist_to_line, dist_to_polygon, point_in_polygon, signed_area};
 
 const MIN_ROOF_M2: f32 = 14.0;
 const COVER_SLACK_M: f32 = 1.2;
@@ -16,29 +17,13 @@ fn home_width(region: &str) -> f32 {
     }
 }
 
-pub fn add_roof_homes(osm: &mut Osm, g: &Grids, proj: &Projection, region: &str, veg: Option<&[bool]>) {
-    let size = proj.size as f32;
-    let to_local = |ll: &LatLon| {
-        let (x, y) = proj.project(*ll);
-        Vec2::new(x as f32, y as f32)
-    };
-    let is_building = |t: &Tags| t.get("building").is_some_and(|v| v != "no");
-    let mut mapped: Vec<Vec<Vec2>> = Vec::new();
-    for w in osm.ways.iter().filter(|w| is_building(&w.tags) && w.geom.len() >= 3) {
-        mapped.push(w.geom.iter().map(to_local).collect());
-    }
-    for r in osm.relations.iter().filter(|r| is_building(&r.tags)) {
-        for o in r.outers.iter().filter(|o| o.len() >= 3) {
-            mapped.push(o.iter().map(to_local).collect());
-        }
-    }
-    let vehicle = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service"];
-    let roads: Vec<Vec<Vec2>> = osm
-        .ways
-        .iter()
-        .filter(|w| w.tags.get("highway").is_some_and(|h| vehicle.contains(&h.as_str())) && w.geom.len() >= 2)
-        .map(|w| w.geom.iter().map(to_local).collect())
-        .collect();
+pub fn add_roof_homes(m: &mut Scene, g: &Grids, rail_land: &[Vec<Vec2>], region: &str, veg: Option<&[bool]>) {
+    let size = m.width;
+    let mapped: Vec<Vec<Vec2>> = m.buildings.iter().filter(|b| b.footprint.len() >= 3).map(|b| b.footprint.clone()).collect();
+    let roads: Vec<Vec<Vec2>> = m.roads.iter().filter(|w| w.points.len() >= 2).map(|w| w.points.clone()).collect();
+    let tracks: Vec<Vec<Vec2>> = m.railways.iter().filter(|w| w.points.len() >= 2).map(|w| w.points.clone()).collect();
+    let home_areas: Vec<f64> = m.buildings.iter().filter(|b| matches!(b.kind, BuildingKind::House | BuildingKind::Terrace)).map(|b| signed_area(&b.footprint).abs() as f64).collect();
+    let minimums = home_minimums(&home_areas, region);
 
     let (w, h, cell) = (g.w, g.h, g.cell);
     let n = w * h;
@@ -59,9 +44,6 @@ pub fn add_roof_homes(osm: &mut Osm, g: &Grids, proj: &Projection, region: &str,
             }
         }
     }
-    let rail = |t: &crate::osm::Tags| t.get("railway").is_some_and(|v| matches!(v.as_str(), "rail" | "light_rail" | "tram" | "narrow_gauge" | "subway" | "siding" | "yard"));
-    let tracks: Vec<Vec<Vec2>> = osm.ways.iter().filter(|w| rail(&w.tags)).map(|w| w.geom.iter().map(to_local).collect()).collect();
-    let rail_land: Vec<Vec<Vec2>> = osm.ways.iter().filter(|w| w.tags.get("landuse").is_some_and(|v| v == "railway") && w.geom.len() >= 4).map(|w| w.geom.iter().map(to_local).collect()).collect();
     if !tracks.is_empty() || !rail_land.is_empty() {
         for c in 0..covered.len() {
             if covered[c] {
@@ -73,7 +55,6 @@ pub fn add_roof_homes(osm: &mut Osm, g: &Grids, proj: &Projection, region: &str,
     }
     let roof: Vec<bool> = (0..n).map(|c| g.building[c] && g.ndsm[c] > 2.2 && !veg.is_some_and(|v| v[c])).collect();
     let mut label = vec![u32::MAX; n];
-    let mut next_id = osm.ways.iter().map(|w| w.id).min().unwrap_or(0).min(0) - 1_000_000;
     for start in 0..n {
         if !roof[start] || label[start] != u32::MAX {
             continue;
@@ -117,17 +98,26 @@ pub fn add_roof_homes(osm: &mut Osm, g: &Grids, proj: &Projection, region: &str,
                     continue;
                 }
                 let area = rect_area(&poly);
-                let mut tags = Tags::new();
                 if area < MIN_ROOF_M2 * 0.85 || g.raster && raster_roof_support(g, &poly) < 0.7 {
                     continue;
                 }
-                let kind = if garage { "garage" } else { "yes" };
-                tags.insert("building".into(), kind.into());
-                tags.insert("source".into(), "LiDAR roof".into());
-                let mut geom: Vec<LatLon> = poly.iter().map(|p| proj.unproject(p.x as f64, p.y as f64)).collect();
-                geom.push(geom[0]);
-                osm.ways.push(OsmWay { id: next_id, tags, geom });
-                next_id -= 1;
+                let ring: Vec<(f64, f64)> = poly.iter().map(|p| (p.x as f64, p.y as f64)).collect();
+                let clipped = clip_polygon(&ring, size as f64);
+                let fp: Vec<Vec2> = clipped.iter().map(|&p| v2(p)).collect();
+                let area_m2 = signed_area(&fp).abs() as f64;
+                if fp.len() < 3 || area_m2 < 4.0 {
+                    continue;
+                }
+                let mut tags = Tags::new();
+                tags.insert("building".into(), if garage { "garage" } else { "yes" }.into());
+                let kind = classify_building_with(&tags, area_m2, minimums);
+                let mut b = Building::new(kind, fp, kind.default_height());
+                b.untyped = !garage;
+                if area_m2 < 20.0 {
+                    b.height = b.height.min(3.0);
+                }
+                b.source = SourceKind::Sensor;
+                m.buildings.push(b);
             }
         }
     }
@@ -461,22 +451,19 @@ mod tests {
         for noisy in [false, true] {
             let (g, p) = grid(|x, y| 22.0 - 0.13 * (x * x + y * y) + if noisy { (x * 2.7 + y * 1.9).sin() * 1.8 } else { 0.0 });
             assert!(raster_roof_support(&g, &p) < 0.7, "noisy={noisy}");
-            let mut osm = Osm::default();
-            add_roof_homes(&mut osm, &g, &Projection::with_size(51.0, 0.0, 32.0), "na_east", None);
-            assert!(osm.ways.is_empty());
+            let mut m = Scene { width: 32.0, height: 32.0, ..Default::default() };
+            add_roof_homes(&mut m, &g, &[], "na_east", None);
+            assert!(m.buildings.is_empty());
         }
     }
 
     #[test]
     fn mapped_footprints_survive_canopy_overlap() {
         let (g, p) = grid(|x, y| 22.0 - 0.13 * (x * x + y * y));
-        let proj = Projection::with_size(51.0, 0.0, 32.0);
-        let geom: Vec<_> = p.iter().map(|p| proj.unproject(p.x as f64, p.y as f64)).collect();
-        let mut osm = Osm { ways: vec![OsmWay { id: 7, tags: [("building".into(), "house".into())].into(), geom: geom.clone() }], ..Osm::default() };
-        add_roof_homes(&mut osm, &g, &proj, "na_east", None);
-        assert_eq!(osm.ways.len(), 1);
-        assert_eq!(osm.ways[0].id, 7);
-        assert_eq!(osm.ways[0].geom, geom);
+        let mut m = Scene { width: 32.0, height: 32.0, buildings: vec![Building::new(BuildingKind::House, p.clone(), 6.0)], ..Default::default() };
+        add_roof_homes(&mut m, &g, &[], "na_east", None);
+        assert_eq!(m.buildings.len(), 1);
+        assert_eq!(m.buildings[0].footprint, p);
     }
 
     #[test]

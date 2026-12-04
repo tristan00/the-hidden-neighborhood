@@ -1,4 +1,4 @@
-use crate::{bavaria::{clip_face, valid_face}, build::{clip_polygon_pub, Projection}, crs::{rd_new, span, Affine}, net::HttpClient, scene::{Building, BuildingKind, RoofShape, Source, Vec2, WallKind}};
+use crate::{authority::{Claim, SourceKind}, bavaria::{clip_face, valid_face}, build::{clip_polygon, Projection}, crs::{rd_new, span, Affine}, net::HttpClient, scene::{Building, BuildingKind, RoofShape, Vec2, WallKind}};
 use area::geom::{centroid, point_in_polygon, signed_area};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -102,7 +102,7 @@ fn models(feature: &Value, scale: [f64; 3], translate: [f64; 3], proj: &Projecti
 
 fn building(outline: Vec<Vec2>, faces: Vec<area::RoofFace>, attributes: &Value, base: f32, proj: &Projection) -> Option<Building> {
     let points: Vec<_> = outline.iter().map(|p| (p.x as f64, p.y as f64)).collect();
-    let footprint: Vec<_> = clip_polygon_pub(&points, proj.size).iter().map(|p| Vec2::new(p.0 as f32, p.1 as f32)).collect();
+    let footprint: Vec<_> = clip_polygon(&points, proj.size).iter().map(|p| Vec2::new(p.0 as f32, p.1 as f32)).collect();
     if footprint.len() < 3 || signed_area(&footprint).abs() < 2.0 { return None; }
     let z: Vec<_> = faces.iter().flat_map(|f| f.vertices.iter().map(|v| v[2])).collect();
     let eave = z.iter().copied().min_by(f32::total_cmp).or_else(|| number(attributes, "b3_h_dak_min").map(|v| v as f32 - base))?;
@@ -110,15 +110,20 @@ fn building(outline: Vec<Vec2>, faces: Vec<area::RoofFace>, attributes: &Value, 
     if !(0.5..150.0).contains(&eave) || ridge < eave || ridge > 200.0 { return None; }
     let glass = yes(attributes, "b3_kas_warenhuis");
     let mut b = Building::new(if glass { BuildingKind::Greenhouse } else { BuildingKind::Other }, footprint, eave);
-    b.height_measured = !faces.is_empty();
+    if !faces.is_empty() {
+        b.eave = Claim::known(SourceKind::Register, eave);
+        b.ridge = Claim::known(SourceKind::Register, ridge);
+    }
     b.ground_elevation_m = Some(base);
-    b.year_built = number(attributes, "oorspronkelijkbouwjaar").filter(|v| (1000.0..=2100.0).contains(v) && v.fract() == 0.0).map(|v| v as u16);
-    b.source = Source::Parcels;
-    b.roof.source = if faces.is_empty() { Source::Estimated } else { Source::Parcels };
+    b.year_built = Claim::from_opt(SourceKind::Register, number(attributes, "oorspronkelijkbouwjaar").filter(|v| (1000.0..=2100.0).contains(v) && v.fract() == 0.0).map(|v| v as u16));
+    b.source = SourceKind::Register;
+    b.roof.source = if faces.is_empty() { SourceKind::Default } else { SourceKind::Register };
     b.roof.shape = if faces.is_empty() { RoofShape::Auto } else if ridge - eave < 0.3 { RoofShape::Flat } else { RoofShape::Complex };
     b.roof.rise_m = ridge - eave;
     b.roof_faces = faces.into_iter().filter_map(|f| clip_face(f, proj.size as f32)).collect();
-    if glass { b.wall = Some(WallKind::Glass); }
+    if glass {
+        b.wall = Claim::known(SourceKind::Register, WallKind::Glass);
+    }
     Some(b)
 }
 
@@ -193,8 +198,8 @@ mod tests {
         assert!(next.is_none());
         assert_eq!(models.len(), 1);
         let b = &models[0];
-        assert_eq!((b.height, b.roof.rise_m, b.ground_elevation_m, b.year_built, b.storeys), (4.0, 4.0, Some(2.0), Some(1993), 0));
-        assert!(b.height_measured);
+        assert_eq!((b.height, b.roof.rise_m, b.ground_elevation_m, b.year_built.value, b.storeys), (4.0, 4.0, Some(2.0), Some(1993), 0));
+        assert!(b.eave.is_known());
         assert_eq!(b.roof_faces.len(), 1);
         assert!((b.footprint[0].x - 90.0).abs() < 0.01);
         assert_eq!(parse(&fixture(&proj), &proj, &mut seen).unwrap().0.len(), 0);

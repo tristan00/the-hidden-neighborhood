@@ -25,6 +25,8 @@ struct PersonView(sim::EntityId);
 #[derive(Component)]
 struct CarView(usize, usize);
 #[derive(Component)]
+struct TrafficView(usize, Option<usize>);
+#[derive(Component)]
 struct DoorView(usize);
 #[derive(Component)]
 pub(crate) struct CrewView(pub(crate) sim::EntityId);
@@ -121,6 +123,62 @@ fn yaw_of(h: MapVec2) -> Quat {
     Quat::from_rotation_y((-h.x).atan2(h.y))
 }
 
+fn box_vehicle_mesh(kind: sim::humans::VehicleKind, length_m: f32, width_m: f32, look: u32) -> Geo {
+    use sim::humans::VehicleKind;
+    let mut g = Geo::default();
+    let wheels = |g: &mut Geo, xs: [f32; 2], y: f32, d: f32, w: f32| {
+        g.colour(rgb(24, 24, 28));
+        for sx in xs {
+            for sz in [-0.46f32, 0.46] {
+                g.cuboid(Vec3::new(length_m * sx, y, width_m * sz), Vec3::new(d, d, w), 0.0);
+            }
+        }
+    };
+    if kind == VehicleKind::DeliveryVan {
+        let body_c = [rgb(236, 236, 232), rgb(224, 228, 234), rgb(232, 226, 210), rgb(52, 74, 118)][(look as usize) % 4];
+        let stripe = [rgb(192, 48, 42), rgb(38, 102, 168), rgb(44, 134, 78), rgb(218, 152, 34)][((look >> 2) as usize) % 4];
+        let (box_len, cab_len) = (length_m * 0.64, length_m * 0.34);
+        g.colour(body_c);
+        g.cuboid(Vec3::new(-length_m * 0.18, 1.45, 0.0), Vec3::new(box_len, 1.95, width_m), 0.0);
+        g.cuboid(Vec3::new(length_m * 0.31, 1.12, 0.0), Vec3::new(cab_len, 1.32, width_m * 0.94), 0.0);
+        g.colour(stripe);
+        g.cuboid(Vec3::new(-length_m * 0.18, 1.15, 0.0), Vec3::new(box_len + 0.02, 0.22, width_m + 0.02), 0.0);
+        g.colour(rgb(28, 36, 46));
+        g.cuboid(Vec3::new(length_m * 0.45, 1.35, 0.0), Vec3::new(0.14, 0.62, width_m * 0.84), 0.0);
+        g.cuboid(Vec3::new(length_m * 0.32, 1.35, 0.0), Vec3::new(cab_len * 0.52, 0.56, width_m * 0.96), 0.0);
+        wheels(&mut g, [-0.30, 0.32], 0.36, 0.72, 0.24);
+        return g;
+    }
+    let tram = kind == VehicleKind::Tram;
+    let (body_h, floor_y) = if tram { (2.85, 0.35) } else { (2.55, 0.42) };
+    let palette = if tram {
+        [rgb(186, 48, 42), rgb(44, 118, 168), rgb(214, 164, 38), rgb(52, 134, 88)]
+    } else {
+        [rgb(38, 92, 168), rgb(184, 42, 42), rgb(46, 128, 76), rgb(218, 148, 32)]
+    };
+    g.colour(palette[(look as usize) % palette.len()]);
+    g.cuboid(Vec3::new(0.0, floor_y + body_h * 0.5, 0.0), Vec3::new(length_m, body_h, width_m), 0.0);
+    g.colour(rgb(232, 234, 236));
+    g.cuboid(Vec3::new(0.0, floor_y + body_h + 0.07, 0.0), Vec3::new(length_m * 0.96, 0.14, width_m * 0.92), 0.0);
+    g.colour(rgb(220, 222, 226));
+    g.cuboid(Vec3::new(0.0, floor_y + 0.55, 0.0), Vec3::new(length_m + 0.02, 0.22, width_m + 0.02), 0.0);
+    g.colour(rgb(26, 34, 44));
+    let (win_y, win_h) = (floor_y + body_h * 0.62, body_h * 0.44);
+    g.cuboid(Vec3::new(0.0, win_y, 0.0), Vec3::new(length_m * 0.90, win_h, width_m + 0.03), 0.0);
+    g.cuboid(Vec3::new(length_m * 0.5, win_y, 0.0), Vec3::new(0.04, win_h * 1.05, width_m * 0.86), 0.0);
+    g.cuboid(Vec3::new(-length_m * 0.5, win_y, 0.0), Vec3::new(0.04, win_h * 0.9, width_m * 0.82), 0.0);
+    g.colour(rgb(184, 188, 194));
+    g.cuboid(Vec3::new(0.0, floor_y + body_h + 0.24, 0.0), Vec3::new(length_m * 0.32, 0.20, width_m * 0.62), 0.0);
+    if tram {
+        g.colour(rgb(64, 68, 74));
+        g.cuboid(Vec3::new(0.0, floor_y + body_h + 0.52, 0.0), Vec3::new(1.1, 0.36, 0.14), 0.0);
+        g.cuboid(Vec3::new(0.0, floor_y + body_h + 0.72, 0.0), Vec3::new(0.16, 0.06, width_m * 0.72), 0.0);
+    } else {
+        wheels(&mut g, [-0.30, 0.30], 0.44, 0.90, 0.28);
+    }
+    g
+}
+
 fn spawn_town(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -159,6 +217,20 @@ fn spawn_town(
         let parked = crate::car::Parked::new(w.sim().map(), MapVec2::new(0.0, 0.0), MapVec2::new(1.0, 0.0), c.length_m, c.width_m, c.look);
         let e = fleet.spawn(&mut commands, &mut meshes, &parked);
         commands.entity(e).insert((Transform::default(), Visibility::Hidden, CarView(i, parked.form()), Name::new(format!("car {i}"))));
+    }
+    for (i, f) in h.plan.traffic.iter().enumerate() {
+        match f.vehicle {
+            sim::humans::VehicleKind::Car => {
+                let parked = crate::car::Parked::new(w.sim().map(), MapVec2::new(0.0, 0.0), MapVec2::new(1.0, 0.0), f.length_m, f.width_m, f.look);
+                let e = fleet.spawn(&mut commands, &mut meshes, &parked);
+                commands.entity(e).insert((Transform::default(), Visibility::Hidden, TrafficView(i, Some(parked.form())), Name::new(format!("traffic {i}"))));
+            }
+            kind => {
+                let mesh = meshes.add(box_vehicle_mesh(kind, f.length_m, f.width_m, f.look).into_mesh());
+                let mat = mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.46, ..default() });
+                commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat), Transform::default(), Visibility::Hidden, TrafficView(i, None), Name::new(format!("{kind:?} {i}"))));
+            }
+        }
     }
     for i in 0..h.plan.garage_doors.len() {
         let mut g = Geo::default();
@@ -257,10 +329,9 @@ fn sync_people(time: Res<Time>, w: Res<DevWorld>, mut shown: ResMut<crate::indoo
         vis.set_if_neq(if p.presence == Presence::Outside || spot.is_some() { Visibility::Inherited } else { Visibility::Hidden });
         let b = world.shared.bodies.get(&p.id);
         let reacting = !matches!(s.reaction, Reaction::Routine);
-        let target = if reacting || spot.is_none() {
-            to_bevy(b.map_or(MapVec2::new(0.0, 0.0), |b| b.pos), b.map_or(0.0, |b| b.z))
-        } else {
-            spot.expect("checked").0
+        let target = match spot {
+            Some((pos, _, _)) if !reacting => pos,
+            _ => to_bevy(b.map_or(MapVec2::new(0.0, 0.0), |b| b.pos), b.map_or(0.0, |b| b.z)),
         };
         let bed = if reacting { None } else { spot.and_then(|s| s.1) };
         match bed {
@@ -380,19 +451,48 @@ fn sync_crew(time: Res<Time>, w: Res<DevWorld>, behind: Res<Behind>, mut q: Quer
     }
 }
 
-fn sync_cars(w: Res<DevWorld>, mut q: Query<(&CarView, &mut Transform, &mut Visibility)>) {
-    let cars = &w.sim().world().modules.humans.cars;
-    for (cv, mut tf, mut vis) in &mut q {
-        let c = &cars[cv.0];
-        match (!c.away).then_some((c.pos, c.heading)) {
-            Some((p, h)) => {
-                vis.set_if_neq(Visibility::Inherited);
-                *tf = crate::car::pose(w.sim().map(), cv.1, p, h);
-            }
-            None => {
-                vis.set_if_neq(Visibility::Hidden);
-            }
+fn apply_car_pose(
+    tf: &mut Transform,
+    mut vis: Mut<Visibility>,
+    map: &sim::map::MapData,
+    away: bool,
+    p: MapVec2,
+    h: MapVec2,
+    form: Option<usize>,
+    length_m: f32,
+) {
+    if away {
+        vis.set_if_neq(Visibility::Hidden);
+        return;
+    }
+    vis.set_if_neq(Visibility::Inherited);
+    *tf = match form {
+        Some(form) => crate::car::pose(map, form, p, h),
+        None => {
+            let span = length_m * 0.4;
+            let z0 = map.ground_height(MapVec2::new(p.x - h.x * span, p.y - h.y * span));
+            let z1 = map.ground_height(MapVec2::new(p.x + h.x * span, p.y + h.y * span));
+            let pitch = ((z1 - z0) / (2.0 * span)).atan();
+            Transform::from_translation(to_bevy(p, (z0 + z1) * 0.5))
+                .with_rotation(Quat::from_rotation_y(h.y.atan2(h.x)) * Quat::from_rotation_z(pitch))
         }
+    };
+}
+
+fn sync_cars(
+    w: Res<DevWorld>,
+    mut q: Query<(&CarView, &mut Transform, &mut Visibility), Without<TrafficView>>,
+    mut tq: Query<(&TrafficView, &mut Transform, &mut Visibility), Without<CarView>>,
+) {
+    let humans = &w.sim().world().modules.humans;
+    let map = w.sim().map();
+    for (cv, mut tf, vis) in &mut q {
+        let c = &humans.cars[cv.0];
+        apply_car_pose(&mut tf, vis, map, c.away, c.pos, c.heading, Some(cv.1), 0.0);
+    }
+    for (tv, mut tf, vis) in &mut tq {
+        let Some(c) = humans.traffic.get(tv.0) else { continue };
+        apply_car_pose(&mut tf, vis, map, c.away, c.pos, c.heading, tv.1, humans.plan.traffic[tv.0].length_m);
     }
 }
 

@@ -64,6 +64,7 @@ pub struct Input {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Ground,
+    Drain,
     Fence,
     Roof(u32),
     Tree,
@@ -75,6 +76,7 @@ impl Place {
     pub fn name(self) -> String {
         match self {
             Place::Ground => "ground".into(),
+            Place::Drain => "drain".into(),
             Place::Fence => "fence".into(),
             Place::Roof(b) => format!("roof {b}"),
             Place::Tree => "tree".into(),
@@ -397,12 +399,18 @@ impl Driver {
             _ => {}
         }
         let (p, z) = (self.body.pos.xy(), self.body.pos.z);
+        if self.world.in_drain(p, z) {
+            return Place::Drain;
+        }
         if let Some(hit) = self.world.bands_at(p).next() {
             if z >= self.world.map().ground_height(p) + self.world.fence(hit.seg.fence).height - 0.05 {
                 return Place::Fence;
             }
         }
-        if self.world.trees().iter().any(|tr| tr.pos.dist(p) <= tr.crown_radius_m && z >= tr.canopy_z() - 0.05) {
+        if self.world.trees().iter().any(|tr| {
+            let d = tr.pos.dist(p);
+            (d <= tr.crown_radius_m && z >= tr.canopy_z() - 0.05) || (d <= tr.bough_radius() && (z - tr.bough_z()).abs() <= 0.25)
+        }) {
             return Place::Tree;
         }
         if let Some(bi) = self.world.building_at(p) {
@@ -417,6 +425,9 @@ impl Driver {
         let unit = if dir.len() > 0.01 { dir.norm() } else { heading_of(self.body.heading) };
         let p = self.body.pos;
         let w = &self.world;
+        if w.in_drain(p.xy(), p.z) {
+            return false;
+        }
         let outside = w.building_at(p.xy()).is_none();
         GRAB_AHEAD_M.iter().map(|k| k + self.body.shape.front).map(|k| p.xy() + unit * k).any(|q| {
             w.trees_near(q, 0.1).any(|t| p.z < t.canopy_z() - 0.05)
@@ -463,7 +474,7 @@ impl Driver {
 
     fn accelerate(&mut self, t: &Traits, input: &Input, dt: f32) {
         let (m, p, speed) = (input.dir.len(), self.body.pos, self.vel.len());
-        let wet = self.world.wet(t, p.xy());
+        let wet = if self.world.in_drain(p.xy(), p.z) || self.world.map().in_underpass(p.xy(), p.z).is_some() { 0.0 } else { self.world.wet(t, p.xy()) };
         let swim_ms = (0.35 + 1.15 * t.length_m()).clamp(0.45, 1.55);
         let drag = if self.vel.len() > swim_ms { SPLASH_MS2 } else { SWIM_MS2 };
         let grip = GRIP_MS2 + (drag - GRIP_MS2) * wet;

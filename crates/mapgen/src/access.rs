@@ -150,8 +150,8 @@ const EASEMENT_COST: f32 = 12.0;
 const DOOR_WALK_M: f32 = 1.0;
 const STAIR_WALK_M: f32 = 1.4;
 const SAME_DOOR_M: f32 = 2.6;
-const DOOR_DROP_M: f32 = 0.03;
-const STOOP_M: f32 = 0.05;
+const DOOR_DROP_M: f32 = crate::grading::PLINTH_M;
+const STOOP_M: f32 = 0.20;
 const STAIR_GRADE: f32 = 0.30;
 const LANDING_M: f32 = 1.4;
 const GRADE_M: f32 = 0.9;
@@ -200,23 +200,31 @@ fn open_shut_doors(m: &mut MapData, again: bool) -> bool {
         let b = &map.buildings[home];
         let front = crate::plots::Frame::of(map, b)?.p(0.0, 0.7);
         let mut doors: Vec<Vec2> = homes::entries(map, home as u32).into_iter().filter(|d| d.2 != PassageKind::GarageDoorGap).map(|d| d.0).collect();
-        if let Some(d) = sim::map::door_of(b, &map.roads) {
-            let p = d.at + d.out * 0.55;
+        let mut push_door = |p: Vec2| {
             if !map.buildings.iter().enumerate().any(|(j, ob)| j != home && point_in_polygon(p, &ob.footprint)) && !doors.iter().any(|x| x.dist(p) < 0.8) {
                 doors.push(p);
             }
+        };
+        if let Some(d) = sim::map::door_of(b, &map.roads) {
+            push_door(d.at + d.out * 0.55);
+        }
+        let sgn = if sim::map::signed_area(&b.footprint) > 0.0 { 1.0 } else { -1.0 };
+        for &(e, t) in &b.secondary_entrances {
+            let n = b.footprint.len();
+            if (e as usize) < n {
+                let (p0, q0) = (b.footprint[e as usize], b.footprint[(e as usize + 1) % n]);
+                let out_n = -((q0 - p0) / p0.dist(q0).max(1e-3)).perp() * sgn;
+                push_door(p0.lerp(q0, t) + out_n * 0.55);
+            }
         }
         doors.sort_by(|a, b| a.dist(front).total_cmp(&b.dist(front)));
-        let out = doors.iter().position(|d| homes::street_from(&full, *d).is_some());
-        if again && out.is_some() { return None }
-        doors.rotate_left(out.unwrap_or(0));
+        if doors.iter().any(|d| homes::street_from(&full, *d).is_some() && b.base_m - full.height_at(*d) <= STOOP_M) { return None }
         let relocate = || {
             let n = b.footprint.len();
-            let s = if sim::map::signed_area(&b.footprint) > 0.0 { 1.0 } else { -1.0 };
             let mut cands: Vec<(f32, u32, f32, Vec2, Vec2)> = (0..n).flat_map(|i| {
                 let (p0, q0) = (b.footprint[i], b.footprint[(i + 1) % n]);
                 let l = p0.dist(q0);
-                let out_n = -((q0 - p0) / l.max(1e-3)).perp() * s;
+                let out_n = -((q0 - p0) / l.max(1e-3)).perp() * sgn;
                 let ts: &[f32] = if l >= 2.0 { &[0.5, 0.25, 0.75] } else { &[0.5] };
                 ts.iter().filter_map(move |&t| {
                     if l < 1.0 { return None }
@@ -227,7 +235,7 @@ fn open_shut_doors(m: &mut MapData, again: bool) -> bool {
                 }).collect::<Vec<_>>()
             }).collect();
             cands.sort_by(|a, b| a.0.total_cmp(&b.0));
-            cands.iter().find(|(_, _, _, p, q)| homes::street_from(&full, *p).is_some() && b.base_m - map.terrain_height(*p) <= STOOP_M && b.base_m - map.terrain_height(*q) <= STOOP_M)
+            cands.iter().find(|(_, _, _, p, q)| homes::street_from(&full, *p).is_some() && b.base_m - full.height_at(*p) <= STOOP_M && b.base_m - full.height_at(*q) <= STOOP_M)
                 .map(|&(_, e, t, p, q)| (Some((e, t)), (vec![p, q], false, false)))
                 .or_else(|| cands.into_iter().filter_map(|(rd, e, t, p, _)| {
                     let r = route(&open, &full, &drives, p)?;
@@ -252,21 +260,6 @@ fn open_shut_doors(m: &mut MapData, again: bool) -> bool {
         if let Some((e, t)) = reloc {
             m.buildings[home].entrance = Some(e);
             m.buildings[home].entrance_t = Some(t);
-            let fp = &m.buildings[home].footprint;
-            if (e as usize) < fp.len() {
-                let (p0, q0) = (fp[e as usize], fp[(e as usize + 1) % fp.len()]);
-                let sgn = if sim::map::signed_area(fp) > 0.0 { 1.0 } else { -1.0 };
-                let out_n = -((q0 - p0) / p0.dist(q0).max(1e-3)).perp() * sgn;
-                let at = p0.lerp(q0, t);
-                if let Some(it) = m.interiors.iter_mut().find(|it| it.building as usize == home) {
-                    if let Some(ps) = it.passages.iter_mut().find(|p| matches!(p.kind, PassageKind::DoorGap | PassageKind::OpenDoor)) {
-                        (ps.a, ps.b) = (at + out_n * 0.25, at - out_n * 0.45);
-                        let floors: Vec<f32> = it.levels.iter().map(|l| l.floor_z).collect();
-                        let passages = &it.passages;
-                        it.furniture.retain(|f| !crate::interior::blocks_door(passages, floors[f.level as usize], f));
-                    }
-                }
-            }
         }
         let walk = if climbs || strays { simplify_line(&line, 0.25) } else { straight(&full, &line) };
         crate::boundaries::give_way(m, &walk);

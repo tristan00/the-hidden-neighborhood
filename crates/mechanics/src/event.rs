@@ -3,6 +3,7 @@ use sim::map::Vec2;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EventKind {
     Ate,
+    Drank,
     Opened { thing: u32 },
     Knocked { thing: u32 },
     Grabbed { is_mat: bool },

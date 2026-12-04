@@ -99,7 +99,7 @@ pub fn lv95(lat: f64, lon: f64) -> (f64, f64) {
     (2_600_000.0 + r * lb, 1_200_000.0 + r / 2.0 * ((1.0 + bb.sin()) / (1.0 - bb.sin())).ln())
 }
 
-pub fn utm(lat: f64, lon: f64, zone: u32) -> (f64, f64) {
+pub fn utm_hemisphere(lat: f64, lon: f64, zone: u32, south: bool) -> (f64, f64) {
     let (a, f) = (6378137.0f64, 1.0 / 298.257222101);
     let n = f / (2.0 - f);
     let big_a = a / (1.0 + n) * (1.0 + n * n / 4.0 + n.powi(4) / 64.0);
@@ -116,7 +116,32 @@ pub fn utm(lat: f64, lon: f64, zone: u32) -> (f64, f64) {
         e += a * (k * xi).cos() * (k * eta).sinh();
         nn += a * (k * xi).sin() * (k * eta).cosh();
     }
-    (500_000.0 + 0.9996 * big_a * e, 0.9996 * big_a * nn)
+    let false_n = if south { 10_000_000.0 } else { 0.0 };
+    (500_000.0 + 0.9996 * big_a * e, false_n + 0.9996 * big_a * nn)
+}
+
+pub fn utm(lat: f64, lon: f64, zone: u32) -> (f64, f64) {
+    utm_hemisphere(lat, lon, zone, lat < 0.0)
+}
+
+pub fn web_mercator(lat: f64, lon: f64) -> (f64, f64) {
+    const R: f64 = 6_378_137.0;
+    (R * lon.to_radians(), R * (std::f64::consts::FRAC_PI_4 + lat.to_radians() * 0.5).tan().ln())
+}
+
+pub fn project_epsg(epsg: u16, lat: f64, lon: f64) -> Option<(f64, f64)> {
+    match epsg {
+        4326 | 4258 => Some((lon, lat)),
+        3857 => Some(web_mercator(lat, lon)),
+        25828..=25838 => Some(utm_hemisphere(lat, lon, (epsg - 25800) as u32, false)),
+        32601..=32660 => Some(utm_hemisphere(lat, lon, (epsg - 32600) as u32, false)),
+        32701..=32760 => Some(utm_hemisphere(lat, lon, (epsg - 32700) as u32, true)),
+        28992 => Some(rd_new(lat, lon)),
+        2154 => Some(lambert93(lat, lon)),
+        2056 => Some(lv95(lat, lon)),
+        27700 if OSGB36.get().is_some() => Some(osgb36(lat, lon)),
+        _ => None,
+    }
 }
 
 pub fn utm32(lat: f64, lon: f64) -> (f64, f64) {
@@ -160,4 +185,19 @@ pub fn osgb36(lat: f64, lon: f64) -> (f64, f64) {
     let mut p = (lon.to_radians(), lat.to_radians(), 0.0);
     if transform(world, grid, &mut p).is_err() { return (f64::NAN, f64::NAN); }
     (p.0, p.1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utm_applies_southern_hemisphere_false_northing() {
+        let (es, ns) = utm(-33.8688, 151.2093, 56);
+        assert!((es - 334_369.0).abs() < 50.0, "e={es}");
+        assert!((ns - 6_251_000.0).abs() < 1_000.0, "n={ns}");
+        let (en, nn) = utm(50.1109, 8.6821, 32);
+        assert!((en - 477_260.0).abs() < 50.0, "e={en}");
+        assert!((nn - 5_551_000.0).abs() < 1_000.0, "n={nn}");
+    }
 }

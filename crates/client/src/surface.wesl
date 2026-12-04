@@ -33,6 +33,8 @@ struct Lamp {
 @group(3) @binding(105) var tones: texture_2d_array<f32>;
 @group(3) @binding(106) var taps: sampler;
 @group(3) @binding(107) var details: texture_2d_array<f32>;
+@group(3) @binding(108) var<uniform> drain_cut: vec4<f32>;
+@group(3) @binding(109) var<uniform> drain_wells: array<array<vec4<f32>, 2>, 16>;
 
 fn side(a: vec2<f32>, b: vec2<f32>, p: vec2<f32>) -> f32 {
     return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
@@ -42,9 +44,30 @@ fn within(rooms: vec2<f32>, room: f32) -> bool {
     return room > 0.5 && (abs(rooms.x - room) < 0.5 || abs(rooms.y - room) < 0.5);
 }
 
+fn in_well_obb(xz: vec2<f32>, b: array<vec4<f32>, 2>) -> bool {
+    let d = xz - b[0].xy;
+    return abs(dot(d, b[0].zw)) < b[1].x && abs(d.x * b[0].w - d.y * b[0].z) < b[1].y;
+}
+
 fn dug(w: vec3<f32>) -> bool {
-    let d = w.xz - well[0].xy;
-    return well[1].z > w.y && abs(dot(d, well[0].zw)) < well[1].x && abs(d.x * well[0].w - d.y * well[0].z) < well[1].y;
+    return well[1].z > w.y && in_well_obb(w.xz, well);
+}
+
+fn drain_clipped(w: vec3<f32>) -> bool {
+    return drain_cut.w > 0.0 && w.y > drain_cut.z && length(w.xz - drain_cut.xy) < drain_cut.w;
+}
+
+fn drain_dug(w: vec3<f32>) -> bool {
+    for (var i = 0; i < 16; i++) {
+        let b = drain_wells[i];
+        if (b[1].x <= 0.0) {
+            break;
+        }
+        if (w.y > b[1].z && in_well_obb(w.xz, b)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 fn veiled(w: vec3<f32>, at: vec2<f32>) -> bool {
@@ -60,7 +83,7 @@ fn veiled(w: vec3<f32>, at: vec2<f32>) -> bool {
 fn fragment(in: VertexOutput) {
 @if(VISIBILITY_RANGE_DITHER)
     visibility_range_dither(in.position, in.visibility_range_dither);
-    if (dug(in.world_position.xyz)) {
+    if (dug(in.world_position.xyz) || drain_clipped(in.world_position.xyz) || drain_dug(in.world_position.xyz)) {
         discard;
     }
 }
@@ -70,7 +93,7 @@ fn fragment(in: VertexOutput) {
 fn fragment(in: VertexOutput) -> FragmentOutput {
 @if(VISIBILITY_RANGE_DITHER)
     visibility_range_dither(in.position, in.visibility_range_dither);
-    if (dug(in.world_position.xyz)) {
+    if (dug(in.world_position.xyz) || drain_clipped(in.world_position.xyz) || drain_dug(in.world_position.xyz)) {
         discard;
     }
 @if(NORMAL_PREPASS) {
@@ -294,7 +317,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let sharp = exp2(view.mip_bias);
     s.x = dpdx(in.world_position.xyz) * sharp;
     s.y = dpdy(in.world_position.xyz) * sharp;
-    if (veiled(in.world_position.xyz, in.position.xy) || dug(in.world_position.xyz)) {
+    if (veiled(in.world_position.xyz, in.position.xy) || dug(in.world_position.xyz) || drain_clipped(in.world_position.xyz) || drain_dug(in.world_position.xyz)) {
         discard;
     }
     var pbr_input = pbr_input_from_standard_material(in, is_front);

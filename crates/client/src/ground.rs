@@ -25,7 +25,6 @@ const KERB_LIP: f32 = 0.005;
 const GUTTER_W: f32 = 0.4;
 const GUTTER_Y: f32 = 0.014;
 const GUTTER_STRIPS: usize = 3;
-const GUTTER_FACE_M: f32 = 0.22;
 const SLEEPER_M: f32 = 0.65;
 const LAP_M: f32 = 0.35;
 const POND_Y: f32 = 0.03;
@@ -279,9 +278,33 @@ impl Sheet<'_> {
         let smooth = |v: Vec<f32>| -> Vec<f32> { (0..n).map(|i| (-1..=1).map(|d| v[along(i, d)]).sum::<f32>() / 3.0).collect() };
         let bed = smooth((0..n).map(|i| map.bed_lift(off(i, -0.03))).collect());
         let top = smooth((0..n).map(|i| map.kerb_lift(off(i, self.kerb_w)).max(bed[i]) + KERB_LIP + if self.key(off(i, self.kerb_w + 0.1)).0.soft() { sim::map::GRASS_TOP } else { 0.0 }).collect());
+        let throat_cut = |p: MapVec2| {
+            map.drain_nodes.iter().any(|dn| {
+                if dn.kind != sim::map::DrainNodeKind::CurbInlet {
+                    return false;
+                }
+                let u = dn.facing_unit();
+                let r = u.perp();
+                let kp = dn.pos - u * sim::map::KERB_INSET_M;
+                let d = p - kp;
+                let hw = (dn.aperture_w_cm / 200.0).max(0.28);
+                d.dot(r).abs() < hw + 0.06 && d.dot(u).abs() < 0.28
+            })
+        };
         let keep = corners(line, &top);
+        let mut pts = Vec::with_capacity(line.len());
         for s in keep.windows(2) {
             let (i, j) = (s[0], s[1]);
+            if (i..=j).any(|k| throat_cut(line[k])) {
+                pts.extend(i..j);
+            } else {
+                pts.push(i);
+            }
+        }
+        pts.push(n - 1);
+        for s in pts.windows(2) {
+            let (i, j) = (s[0], s[1]);
+            if throat_cut(lerp(line[i], line[j], 0.5)) { continue }
             let g = &mut c.at(line[i]).flat;
             let out = Vec3::new(normal[i].x + normal[j].x, 0.0, -normal[i].y - normal[j].y).normalize_or_zero();
             g.paint(self.streets.kerb, Surface::Kerb, surface::along(line[j].x - line[i].x, line[j].y - line[i].y));
@@ -419,7 +442,7 @@ impl Sheet<'_> {
 pub fn build(c: &mut Chunks, ground: &mut Geo, stands: &mut Vec<Stand>, map: &MapData) {
     let streets = vernacular::streets(map);
     let dense = sim::map::dense_core(map);
-    let arid = sim::map::desert_at(map.lat_lon.0, map.lat_lon.1);
+    let arid = map.is_arid();
     let open = if arid { (candy(186, 160, 126), Surface::Soil) } else if dense { (streets.paved_core.1, streets.paved_core.0) } else { (grass(0.86), Surface::Grass) };
     crate::backdrop::build(map, ground, stands, open.0, open.1);
     ground.paint(tone(&look::ROAD, 0.9), Surface::Soil, 0.0);
@@ -454,7 +477,6 @@ pub fn build(c: &mut Chunks, ground: &mut Geo, stands: &mut Vec<Stand>, map: &Ma
     for way in map.roads.iter().filter(|w| !w.is_bridge()) { markings(c, map, way); }
     crossings(c, map);
     for a in &map.areas { area_lines(c, a); }
-    for (p, out) in map.props.iter().filter(|p| p.kind == PropKind::Drain).map(|p| (p.pos, map.facing_of(p.pos))) { grate(c, map, p, out); }
     for p in map.props.iter().filter(|p| p.kind.fixture() == Some(area::FixtureKind::MiniRoundabout)) {
         let g = &mut c.at(p.pos).flat;
         g.colour(tone(&look::PAVEMENT, 1.0));
@@ -572,28 +594,6 @@ fn area_lines(c: &mut Chunks, a: &sim::map::Area) {
         }
         _ => {}
     }
-}
-
-fn grate(c: &mut Chunks, map: &MapData, p: MapVec2, out: Option<MapVec2>) {
-    let o = out.unwrap_or(MapVec2::new(0.0, 1.0));
-    let u = MapVec2::new(o.y, -o.x);
-    let g = &mut c.at(p).flat;
-    let slot = |g: &mut Geo, (s0, s1): (f32, f32), (t0, t1): (f32, f32), y: f32| {
-        let at = |s: f32, t: f32| MapVec2::new(p.x + u.x * s + o.x * t, p.y + u.y * s + o.y * t);
-        g.polygon(&[at(s0, t0), at(s1, t0), at(s1, t1), at(s0, t1)], y);
-    };
-    let iron = tone(&look::ROAD, 0.42);
-    if matches!(sim::map::country(map), "US" | "CA") {
-        g.colour(tone(&look::CONCRETE, 0.96));
-        slot(g, (-0.95, 0.95), (GUTTER_FACE_M, GUTTER_FACE_M + 0.6), KERB_LIP + 0.008);
-        g.colour(iron);
-        slot(g, (-0.8, 0.8), (GUTTER_FACE_M - 0.14, GUTTER_FACE_M - 0.005), PAINT_Y + GUTTER_Y);
-        return;
-    }
-    g.colour(iron);
-    slot(g, (-0.22, 0.22), (-0.2, 0.2), PAINT_Y);
-    g.colour(tone(&look::ROAD, 0.2));
-    for k in 0..5 { slot(g, (-0.19 + k as f32 * 0.08, -0.15 + k as f32 * 0.08), (-0.16, 0.16), PAINT_Y + 0.002); }
 }
 
 fn track(c: &mut Chunks, w: &sim::map::Way) {
@@ -936,7 +936,7 @@ fn bridge_deck(chunks: &mut Chunks, w: &sim::map::Way, map: &MapData) {
                 let c = MapVec2::new(a.x + ux * t, a.y + uy * t);
                 let h = map.bridge_height(w, next_pier);
                 let base = map.ground_height(c);
-                if h - base > 1.0 {
+                if h - base > 1.0 && !map.underpass_footprint(c) {
                     let sq = [MapVec2::new(c.x - 0.3, c.y - 0.3), MapVec2::new(c.x + 0.3, c.y - 0.3), MapVec2::new(c.x + 0.3, c.y + 0.3), MapVec2::new(c.x - 0.3, c.y + 0.3)];
                     l.solid.walls(&sq, base, h - 0.2);
                 }

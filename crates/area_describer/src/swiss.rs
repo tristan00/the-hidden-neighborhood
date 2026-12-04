@@ -192,16 +192,10 @@ pub fn osm_class(gklas: u32, dwellings: Option<u32>) -> Option<&'static str> {
 pub fn footprints(r: &Registers) -> Vec<crate::overture::Footprint> {
     let fp = |ring: &Vec<LatLon>, class: &str, subtype: &str| crate::overture::Footprint {
         ring: ring.clone(),
-        height_m: None,
-        floors: None,
         class: class.to_string(),
         source: "AV cadastral survey".into(),
         subtype: subtype.into(),
-        roof_shape: String::new(),
-        roof_height_m: None,
-        roof_material: String::new(),
-        facade_material: String::new(),
-        height_source: String::new(),
+        ..Default::default()
     };
     let mut out = Vec::new();
     for b in &r.buildings {

@@ -74,15 +74,29 @@ pub struct Property {
 pub enum ThingKind {
     Pot,
     RaisedBed,
+    GardenBed,
+    Planter,
     TrashCan,
+    StreetBin,
+    RecyclingBin,
+    FoodCaddy,
     Dumpster,
     Compost,
+    CompostTumbler,
     GardenChair,
     GardenTable,
     Bbq,
     PetBowl,
     Kennel,
     WashingLine,
+    BirdFeeder,
+    BirdBath,
+    ChickenCoop,
+    GreaseTrap,
+    Wheelbarrow,
+    GardenBike,
+    GardenHose,
+    PatioUmbrella,
 }
 
 impl ThingKind {
@@ -90,19 +104,62 @@ impl ThingKind {
         match self {
             ThingKind::Pot => "plant pot",
             ThingKind::RaisedBed => "raised bed",
+            ThingKind::GardenBed => "garden bed",
+            ThingKind::Planter => "planter",
             ThingKind::TrashCan => "trash can",
+            ThingKind::StreetBin => "street bin",
+            ThingKind::RecyclingBin => "recycling bin",
+            ThingKind::FoodCaddy => "food caddy",
             ThingKind::Dumpster => "dumpster",
             ThingKind::Compost => "compost bin",
+            ThingKind::CompostTumbler => "compost tumbler",
             ThingKind::GardenChair => "garden chair",
             ThingKind::GardenTable => "garden table",
             ThingKind::Bbq => "barbecue",
             ThingKind::PetBowl => "pet bowl",
             ThingKind::Kennel => "kennel",
             ThingKind::WashingLine => "washing line",
+            ThingKind::BirdFeeder => "bird feeder",
+            ThingKind::BirdBath => "bird bath",
+            ThingKind::ChickenCoop => "chicken coop",
+            ThingKind::GreaseTrap => "grease trap",
+            ThingKind::Wheelbarrow => "wheelbarrow",
+            ThingKind::GardenBike => "bicycle",
+            ThingKind::GardenHose => "garden hose",
+            ThingKind::PatioUmbrella => "patio umbrella",
         }
     }
     pub fn knockable(self) -> bool {
-        matches!(self, ThingKind::Pot | ThingKind::TrashCan | ThingKind::GardenChair | ThingKind::PetBowl)
+        matches!(
+            self,
+            ThingKind::Pot | ThingKind::TrashCan | ThingKind::FoodCaddy | ThingKind::GardenChair | ThingKind::PetBowl | ThingKind::BirdFeeder | ThingKind::GardenBike
+        )
+    }
+    pub fn has_lid(self) -> bool {
+        matches!(self, ThingKind::TrashCan | ThingKind::FoodCaddy | ThingKind::RecyclingBin | ThingKind::CompostTumbler)
+    }
+    pub fn is_bin(self) -> bool {
+        matches!(self, ThingKind::TrashCan | ThingKind::FoodCaddy | ThingKind::RecyclingBin)
+    }
+    pub fn is_plant_food(self) -> bool {
+        matches!(self, ThingKind::Pot | ThingKind::RaisedBed | ThingKind::GardenBed | ThingKind::Planter)
+    }
+    pub fn is_diggable(self) -> bool {
+        self.is_plant_food() || self == ThingKind::Compost
+    }
+    pub fn is_rummageable(self) -> bool {
+        matches!(
+            self,
+            ThingKind::TrashCan
+                | ThingKind::Compost
+                | ThingKind::Dumpster
+                | ThingKind::StreetBin
+                | ThingKind::RecyclingBin
+                | ThingKind::FoodCaddy
+                | ThingKind::CompostTumbler
+                | ThingKind::GreaseTrap
+                | ThingKind::ChickenCoop
+        )
     }
 }
 
@@ -200,6 +257,9 @@ pub enum Role {
     Child,
     Student,
     Carer,
+    Staff,
+    Shopper,
+    Pedestrian,
 }
 
 impl Role {
@@ -212,6 +272,9 @@ impl Role {
             Role::Child => "child",
             Role::Student => "student",
             Role::Carer => "carer",
+            Role::Staff => "staff",
+            Role::Shopper => "shopper",
+            Role::Pedestrian => "pedestrian",
         }
     }
 }
@@ -402,6 +465,25 @@ pub struct Resident {
     pub start_inside: Option<u32>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VehicleKind {
+    Car,
+    DeliveryVan,
+    Bus,
+    Tram,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrafficFlow {
+    pub route: Vec<RoutePoint>,
+    pub headway_s: f32,
+    pub phase_s: f32,
+    pub length_m: f32,
+    pub width_m: f32,
+    pub vehicle: VehicleKind,
+    pub look: u32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TownPlan {
     pub calendar: Calendar,
@@ -414,6 +496,7 @@ pub struct TownPlan {
     pub residents: Vec<Resident>,
     pub pets: Vec<PetPlan>,
     pub cars: Vec<Car>,
+    pub traffic: Vec<TrafficFlow>,
     pub garage_doors: Vec<GarageDoor>,
     pub lamps: Vec<Vec2>,
     pub grid: WalkGrid,

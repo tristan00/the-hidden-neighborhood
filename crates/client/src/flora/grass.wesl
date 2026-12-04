@@ -25,6 +25,7 @@ import bevy_pbr::render::{
 @group(3) @binding(103) var<uniform> hues: array<vec4<f32>, 64>;
 @group(3) @binding(104) var lawn: texture_2d<f32>;
 @group(3) @binding(105) var height: texture_2d<f32>;
+@group(3) @binding(106) var<uniform> drain_cut: vec4<f32>;
 
 fn hash2(p: vec2<f32>) -> f32 {
     let q = vec2<u32>(vec2<i32>(floor(p)) + vec2<i32>(65536));
@@ -121,6 +122,9 @@ fn blade(origin: vec3<f32>, seed: vec3<f32>, shape: vec2<f32>, tag: vec2<f32>) -
     let inside = m.x > 0.0 && m.y > 0.0 && m.x < place.y && m.y < place.z;
     let hill = terrain(m);
     let base = vec3<f32>(root.x, hill.x + cover.b / 510.0 - 0.004, root.y);
+    if (drain_cut.w > 0.0 && base.y > drain_cut.z && distance(root, drain_cut.xy) < drain_cut.w) {
+        return o;
+    }
     let away = distance(base, view.world_position);
     let ring = u32(shape.y * 0.5);
     let flower = tag.x >= 2.0;

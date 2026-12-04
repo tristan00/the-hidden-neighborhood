@@ -1,6 +1,6 @@
 use mechanics::game::{Game, GameSpec, SCENARIOS};
 use mechanics::survival::Cargo;
-use mechanics::{Command, EventKind, Play, SimConfig};
+use mechanics::{Command, EventKind, Gait, Play, SimConfig};
 use place::PlaceSpec;
 use sim::humans::{PeopleEvent, PetKind, Presence, Reaction, StrikeStage, ThingKind};
 use sim::map::Vec2;
@@ -313,4 +313,277 @@ fn animal_stats_and_climbing_physics_realism() {
     assert!(judge(&pigeon, &LinkKind::Drop { dz: 12.0 }).allowed(), "flying bird safely drops 12 m");
     assert!(!judge(&fox, &LinkKind::Drop { dz: 6.0 }).allowed(), "terrestrial fox cannot safely drop 6 m");
     assert!(mechanics::survival::SurvivalState::carry_portion(Species::Rat) <= 0.12, "rat carry cap respected");
+}
+
+fn place_player(play: &mut Play, at: Vec2) {
+    let pid = play.world().shared.player;
+    let w = play.world_mut_unlogged();
+    let placed = w.shared.movers.place(pid, at).unwrap();
+    let z = w.shared.movers.drivers[&pid].body.pos.z;
+    if let Some(b) = w.shared.bodies.get_mut(&pid) {
+        b.pos = placed;
+        b.z = z;
+    }
+}
+
+fn walk_to(play: &mut Play, target: Vec2, max_ticks: usize) -> (Vec2, f32, bool) {
+    let pid = play.world().shared.player;
+    for _ in 0..max_ticks {
+        let p = play.world().shared.bodies[&pid].pos;
+        let d = target - p;
+        let dist = d.len();
+        if dist < 0.14 {
+            let z = play.world().shared.movers.drivers[&pid].body.pos.z;
+            return (p, z, true);
+        }
+        let u = d / dist;
+        play.step(&[Command::Move { x: (u.x * 1000.0) as i16, y: (u.y * 1000.0) as i16, gait: Gait::Walk }]).unwrap();
+    }
+    let p = play.world().shared.bodies[&pid].pos;
+    let z = play.world().shared.movers.drivers[&pid].body.pos.z;
+    (p, z, false)
+}
+
+#[test]
+fn storm_drain_entry_to_exit_and_two_sided_size_gating() {
+    let mut rat = test_play(11, Species::Rat);
+    let ch0 = rat.map().drain_nodes[0].chamber_pos();
+    let ch1 = rat.map().drain_nodes[1].chamber_pos();
+    let ch2 = rat.map().drain_nodes[2].chamber_pos();
+    place_player(&mut rat, Vec2::new(108.0, 96.6));
+    let (p, z, ok) = walk_to(&mut rat, ch0, 180);
+    assert!(ok && z < rat.map().ground_height(p) - 0.45, "rat enters curb inlet: pos={p:?} z={z}");
+    let (p, z, ok) = walk_to(&mut rat, Vec2::new(104.5, 100.0), 260);
+    assert!(ok && z < rat.map().ground_height(p) - 0.55, "rat reaches junction 0: pos={p:?} z={z}");
+    let (p, z, ok) = walk_to(&mut rat, Vec2::new(78.5, 100.0), 1200);
+    assert!(ok && z < rat.map().ground_height(p) - 0.65, "rat traverses trunk to junction 1: pos={p:?} z={z}");
+    let (p, z, ok) = walk_to(&mut rat, Vec2::new(78.5, 88.0), 600);
+    assert!(ok && z < rat.map().ground_height(p) - 0.65, "rat reaches outfall chamber: pos={p:?} z={z}");
+    let (p, z, ok) = walk_to(&mut rat, Vec2::new(78.5, 85.4), 260);
+    assert!(ok && z >= rat.map().ground_height(p) - 0.08, "rat exits outfall to surface: pos={p:?} z={z}");
+
+    place_player(&mut rat, Vec2::new(108.0, 103.1));
+    let (p, z, ok) = walk_to(&mut rat, ch2, 200);
+    assert!(ok && z < rat.map().ground_height(p) - 0.45, "rat enters grate inlet: pos={p:?} z={z}");
+    let (p, z, ok) = walk_to(&mut rat, Vec2::new(108.0, 103.0), 220);
+    assert!(ok && z >= rat.map().ground_height(p) - 0.08, "rat exits grate inlet: pos={p:?} z={z}");
+
+    let mut raccoon = test_play(11, Species::Raccoon);
+    place_player(&mut raccoon, Vec2::new(108.0, 103.1));
+    let (p, z, _) = walk_to(&mut raccoon, ch2, 100);
+    assert!(z >= raccoon.map().ground_height(p) - 0.12, "raccoon blocked outside grate inlet: pos={p:?} z={z}");
+
+    place_player(&mut raccoon, Vec2::new(108.0, 96.6));
+    let (p, z, ok) = walk_to(&mut raccoon, ch0, 180);
+    assert!(ok && z < raccoon.map().ground_height(p) - 0.45, "raccoon enters curb inlet: pos={p:?} z={z}");
+    let (p, z, ok) = walk_to(&mut raccoon, Vec2::new(104.5, 100.0), 260);
+    assert!(ok && z < raccoon.map().ground_height(p) - 0.55, "raccoon reaches junction 0: pos={p:?} z={z}");
+    let _ = walk_to(&mut raccoon, ch2, 260);
+    let (p, z, _) = walk_to(&mut raccoon, Vec2::new(108.0, 103.0), 160);
+    assert!(z < raccoon.map().ground_height(p) - 0.45, "raccoon blocked inside grate inlet from exiting: pos={p:?} z={z}");
+    let (_, _, ok) = walk_to(&mut raccoon, Vec2::new(104.5, 100.0), 260);
+    assert!(ok, "raccoon returns to junction 0");
+    let (_, _, ok) = walk_to(&mut raccoon, Vec2::new(78.5, 100.0), 900);
+    assert!(ok, "raccoon traverses trunk to junction 1");
+    let (_, _, ok) = walk_to(&mut raccoon, ch1, 260);
+    assert!(ok, "raccoon reaches west curb inlet chamber");
+    let (p, z, ok) = walk_to(&mut raccoon, Vec2::new(82.0, 96.8), 180);
+    assert!(ok && z >= raccoon.map().ground_height(p) - 0.08, "raccoon exits west curb inlet to street: pos={p:?} z={z}");
+
+    let mut badger = test_play(11, Species::Badger);
+    place_player(&mut badger, Vec2::new(108.0, 96.6));
+    let (p, z, _) = walk_to(&mut badger, ch0, 100);
+    assert!(z >= badger.map().ground_height(p) - 0.12, "badger blocked outside curb inlet: pos={p:?} z={z}");
+
+    place_player(&mut badger, Vec2::new(78.5, 85.4));
+    let (p, z, ok) = walk_to(&mut badger, Vec2::new(78.5, 88.0), 220);
+    assert!(ok && z < badger.map().ground_height(p) - 0.65, "badger enters wide outfall: pos={p:?} z={z}");
+    let (p, z, ok) = walk_to(&mut badger, Vec2::new(78.5, 100.0), 450);
+    assert!(ok && z < badger.map().ground_height(p) - 0.65, "badger explores wide trunk: pos={p:?} z={z}");
+    let (_, _, ok) = walk_to(&mut badger, ch1, 260);
+    assert!(ok, "badger reaches west curb inlet chamber from inside");
+    let (p, z, _) = walk_to(&mut badger, Vec2::new(82.0, 96.8), 180);
+    assert!(z < badger.map().ground_height(p) - 0.45, "badger blocked from exiting narrow curb inlet from inside: pos={p:?} z={z}");
+}
+
+#[test]
+fn bridge_underpass_traversal_and_clearance_gating() {
+    let mut raccoon = test_play(11, Species::Raccoon);
+    place_player(&mut raccoon, Vec2::new(87.5, 20.5));
+    let (p, z, ok) = walk_to(&mut raccoon, Vec2::new(87.5, 27.5), 240);
+    assert!(ok && z < 0.6 && p.y > 27.0, "raccoon crosses dry bank bridge underpass: pos={p:?} z={z}");
+
+    let mut map = mapgen::test_map(11);
+    map.underpasses[0].clear_h_m = 0.14;
+    let g = place::plan(&mut map, 43.67, -79.40, 0, &place::PlanSpec::life_at(22), 11).expect("plan");
+    let mut rat = Play::new(SimConfig { seed: 11, species: Species::Rat }, map.clone(), g.plan.clone()).expect("rat");
+    place_player(&mut rat, Vec2::new(87.5, 20.5));
+    let (p, _, ok) = walk_to(&mut rat, Vec2::new(87.5, 27.5), 260);
+    assert!(ok && p.y > 27.0, "rat fits low underpass north-to-south: pos={p:?}");
+    let (p, _, ok) = walk_to(&mut rat, Vec2::new(87.5, 20.5), 260);
+    assert!(ok && p.y < 21.0, "rat fits low underpass south-to-north: pos={p:?}");
+
+    let mut badger = Play::new(SimConfig { seed: 11, species: Species::Badger }, map, g.plan).expect("badger");
+    place_player(&mut badger, Vec2::new(87.5, 20.5));
+    let (p, _, ok) = walk_to(&mut badger, Vec2::new(87.5, 27.5), 140);
+    assert!(!ok && p.y < 22.8, "badger blocked at south portal of low underpass: pos={p:?}");
+    place_player(&mut badger, Vec2::new(87.5, 27.5));
+    let (p, _, ok) = walk_to(&mut badger, Vec2::new(87.5, 20.5), 140);
+    assert!(!ok && p.y > 25.2, "badger blocked at north portal of low underpass: pos={p:?}");
+}
+
+#[test]
+fn underground_drain_conceals_animal_from_surface_pet() {
+    let mut play = test_play(11, Species::Raccoon);
+    let ch0 = play.map().drain_nodes[0].chamber_pos();
+    place_player(&mut play, Vec2::new(108.0, 96.6));
+    let (_, _, ok) = walk_to(&mut play, ch0, 180);
+    assert!(ok);
+    let (p, z, ok) = walk_to(&mut play, Vec2::new(104.5, 100.0), 260);
+    assert!(ok && z < play.map().ground_height(p) - 0.55);
+    let pid = play.world().shared.player;
+    let dog_id = play.world().modules.humans.pets.iter().find(|pet| pet.kind == PetKind::Dog).expect("dog").id;
+    let w = play.world_mut_unlogged();
+    let dog_at = Vec2::new(104.5, 101.2);
+    if let Some(pet) = w.modules.humans.pets.iter_mut().find(|pet| pet.id == dog_id) {
+        pet.presence = Presence::Outside;
+        pet.life.inside = None;
+        pet.life.facing = Vec2::new(0.0, -1.0);
+        pet.life.reaction = Reaction::Routine;
+        pet.life.anchor = dog_at;
+        pet.mind = sim::humans::Mind::default();
+    }
+    if let Ok(placed) = w.shared.movers.place(dog_id, dog_at) {
+        if let Some(b) = w.shared.bodies.get_mut(&dog_id) {
+            b.pos = placed;
+            b.z = w.shared.movers.drivers[&dog_id].body.pos.z;
+            b.heading = Vec2::new(0.0, -1.0);
+        }
+    }
+    for _ in 0..40 {
+        play.step(&[]).unwrap();
+    }
+    let dog = play.world().modules.humans.pets.iter().find(|pet| pet.id == dog_id).unwrap();
+    let awareness = dog.mind.awareness.get(&pid).copied().unwrap_or(0.0);
+    assert!(awareness < 0.25 && matches!(dog.life.reaction, Reaction::Routine), "underground raccoon stays concealed from surface dog: awareness={awareness} reaction={:?}", dog.life.reaction);
+}
+
+#[test]
+fn generated_sloped_map_drain_culvert_and_underpass_traversal() {
+    let mut a = area::Area::default();
+    a.place.size_m = 120.0;
+    let (gw, gh, step) = (13u32, 13u32, 10.0f32);
+    let elevs = (0..gh)
+        .flat_map(|y| (0..gw).map(move |x| Some(12.0 - x as f32 * 0.42 - y as f32 * 0.08)))
+        .collect();
+    a.terrain = Some(area::Terrain { origin: Vec2::ZERO, spacing_m: step, width: gw, height: gh, elevations_m: elevs, reference_m: 0.0 });
+    a.drainage = Some(area::Drainage { drain_spacing_m: Some(26.0), ..Default::default() });
+    a.streets.push(area::Street {
+        kind: area::StreetKind::Road,
+        line: vec![Vec2::new(6.0, 50.0), Vec2::new(114.0, 50.0)],
+        width_m: Some(8.0),
+        paved: true,
+        class: Some(area::StreetClass::Residential),
+        ..Default::default()
+    });
+    a.streets.push(area::Street {
+        kind: area::StreetKind::Road,
+        line: vec![Vec2::new(60.0, 6.0), Vec2::new(60.0, 114.0)],
+        width_m: Some(7.0),
+        paved: true,
+        class: Some(area::StreetClass::Residential),
+        ..Default::default()
+    });
+    a.streets.push(area::Street {
+        kind: area::StreetKind::Path,
+        line: vec![Vec2::new(14.0, 92.0), Vec2::new(46.0, 92.0)],
+        width_m: Some(2.4),
+        paved: true,
+        bridge: true,
+        ..Default::default()
+    });
+    a.buildings.push(area::Building {
+        id: "h1".into(),
+        kind: area::BuildingKind::House,
+        footprint: vec![Vec2::new(16.0, 26.0), Vec2::new(28.0, 26.0), Vec2::new(28.0, 38.0), Vec2::new(16.0, 38.0)],
+        eaves_m: Some(6.0),
+        storeys: Some(2.0),
+        entrances: vec![area::Entrance { position: Vec2::new(22.0, 38.0), main: true }],
+        ..Default::default()
+    });
+    a.watercourses.push(area::Watercourse {
+        kind: area::WatercourseKind::Stream,
+        line: vec![Vec2::new(30.0, 76.0), Vec2::new(30.0, 112.0)],
+        width_m: Some(2.4),
+        culvert: false,
+        name: Some("Brook".into()),
+    });
+    a.kerbs.push(area::Kerb { line: vec![Vec2::new(6.0, 46.0), Vec2::new(114.0, 46.0)], kind: Some(area::KerbKind::Raised) });
+    a.kerbs.push(area::Kerb { line: vec![Vec2::new(6.0, 54.0), Vec2::new(114.0, 54.0)], kind: Some(area::KerbKind::Raised) });
+    a.watercourses.push(area::Watercourse {
+        kind: area::WatercourseKind::Stream,
+        line: vec![Vec2::new(88.0, 20.0), Vec2::new(88.0, 80.0)],
+        width_m: Some(2.0),
+        culvert: false,
+        name: Some("Run".into()),
+    });
+
+    let mut map = mapgen::gamify_area(&a, mapgen::DEFAULT_SEED).expect("gamify");
+    assert!(map.validate().is_ok());
+    for i in 0..map.drain_nodes.len() {
+        assert!(map.drain_pipes.iter().any(|p| p.from as usize == i || p.to as usize == i), "orphan drain node {i}");
+    }
+    assert!(!map.underpasses.is_empty());
+    for u in &map.underpasses {
+        assert!(map.water_at(u.a).is_none() && map.water_at(u.b).is_none(), "underpass portals must be dry: {u:?}");
+    }
+
+    let g = place::plan(&mut map, 43.67, -79.40, 0, &place::PlanSpec::life_at(22), 11).expect("plan");
+
+    let mut rat = Play::new(SimConfig { seed: 11, species: Species::Rat }, map.clone(), g.plan.clone()).expect("rat");
+    let (inlet_i, lat_pipe) = map
+        .drain_pipes
+        .iter()
+        .find_map(|p| {
+            let n = &map.drain_nodes[p.from as usize];
+            (p.kind == sim::map::DrainPipeKind::Lateral && n.kind == sim::map::DrainNodeKind::CurbInlet).then_some((p.from as usize, *p))
+        })
+        .expect("generated curb inlet with lateral");
+    let inlet = map.drain_nodes[inlet_i];
+    let u = inlet.facing_unit();
+    place_player(&mut rat, inlet.pos + u * 0.45);
+    let (p, z, ok) = walk_to(&mut rat, inlet.chamber_pos(), 220);
+    assert!(ok && z < rat.map().ground_height(p) - 0.35, "rat enters generated curb inlet: pos={p:?} z={z}");
+    let j_pos = map.drain_nodes[lat_pipe.to as usize].chamber_pos();
+    let (p, z, ok) = walk_to(&mut rat, j_pos, 500);
+    assert!(ok && z < rat.map().ground_height(p) - 0.45, "rat reaches generated junction: pos={p:?} z={z}");
+    let (_, _, ok) = walk_to(&mut rat, inlet.chamber_pos(), 500);
+    assert!(ok, "rat returns to generated inlet chamber");
+    let (p, z, ok) = walk_to(&mut rat, inlet.pos + u * 0.55, 240);
+    assert!(ok && z >= rat.map().ground_height(p) - 0.08, "rat exits generated curb inlet: pos={p:?} z={z}");
+
+    let mut badger = Play::new(SimConfig { seed: 11, species: Species::Badger }, map.clone(), g.plan.clone()).expect("badger");
+    place_player(&mut badger, inlet.pos + u * 0.45);
+    let (p, z, _) = walk_to(&mut badger, inlet.chamber_pos(), 120);
+    assert!(z >= badger.map().ground_height(p) - 0.12, "badger blocked outside generated curb inlet: pos={p:?} z={z}");
+
+    let mut raccoon = Play::new(SimConfig { seed: 11, species: Species::Raccoon }, map.clone(), g.plan).expect("raccoon");
+    let culv = map.drain_pipes.iter().find(|p| p.kind == sim::map::DrainPipeKind::Culvert).expect("generated culvert");
+    let n0 = map.drain_nodes[culv.from as usize];
+    let n1 = map.drain_nodes[culv.to as usize];
+    let (o0, _, _, _, _) = n0.chute_span(&map).expect("culvert portal 0");
+    let (o1, _, _, _, _) = n1.chute_span(&map).expect("culvert portal 1");
+    place_player(&mut raccoon, o0 + n0.facing_unit() * 0.6);
+    let (p, z, ok) = walk_to(&mut raccoon, n0.pos, 260);
+    assert!(ok && z < raccoon.map().ground_height(p) - 0.2, "raccoon enters generated culvert: pos={p:?} z={z}");
+    let (p, z, ok) = walk_to(&mut raccoon, n1.pos, 900);
+    assert!(ok && z < raccoon.map().ground_height(p) - 0.2, "raccoon traverses generated culvert: pos={p:?} z={z}");
+    let (p, z, ok) = walk_to(&mut raccoon, o1 + n1.facing_unit() * 0.8, 280);
+    assert!(ok && z >= raccoon.map().ground_height(p) - 0.1, "raccoon exits generated culvert: pos={p:?} z={z}");
+
+    let up = map.underpasses[0];
+    let (ud, _) = up.frame();
+    place_player(&mut raccoon, up.a - ud * 1.0);
+    let (p, _, ok) = walk_to(&mut raccoon, up.b + ud * 1.0, 320);
+    assert!(ok && p.dist(up.b + ud * 1.0) < 0.4, "raccoon crosses generated dry-bank underpass: pos={p:?}");
 }

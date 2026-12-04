@@ -74,7 +74,7 @@ pub(crate) fn build_world(pipe: &place::Pipeline, mut settings: Settings, on_pre
             let place = settings.place.clone().ok_or("--place is required")?;
             let size = if settings.size_given { settings.size as f64 } else { area::DEFAULT_SIZE_M };
             let spec = GameSpec { place, size_m: size, seed: settings.seed, species: settings.species, residents: settings.residents_cap };
-            Game::start_with(spec, pipe)?
+            Game::start_at(spec, pipe, settings.hour.map(|h| h as u32))?
         }
     };
     let mut map = game.play().map().clone();

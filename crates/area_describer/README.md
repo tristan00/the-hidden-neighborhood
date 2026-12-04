@@ -59,12 +59,13 @@ sizes and output-store write failures still return errors.
 
 | kind | sources (module) |
 |---|---|
-| map | OSM Overpass, OSM API XML fallback (`fetch`, `osmxml`); the layer table (`layers`: BGT, Trees Outside Woodland, BD TOPO, Dresden, Rotterdam, San Francisco, NYC, Chicago, NSI, ...); ground cover rasters (`cover`: CoSIA, C-CAP); OS OpenMap and Open Greenspace (`os_openmap`); LoD2 (`bavaria`, `regional`: Saxony; `bag3d`); Overture buildings worldwide (`overture`); FEMA USA Structures (`us_structures`); Swiss AV + GWR (`swiss`); ALKIS in NRW and Saxony (`de`); IGN BD TOPO (`fr_buildings`) |
+| map | OSM Overpass, OSM API XML fallback (`fetch`, `osmxml`); the layer table (`layers`: BGT, Trees Outside Woodland, BD TOPO incl. hydro/culverts & power lines, HIFLD transmission lines, Dresden, Rotterdam, San Francisco, NYC, Chicago, NSI, ...); ground cover & canopy rasters (`cover`, `cog`: CoSIA, C-CAP, Meta/WRI 1 m canopy height COGs, ESA WorldCover 10 m fallback); OS OpenMap and Open Greenspace (`os_openmap`); LoD2 (`bavaria`, `regional`: Saxony; `bag3d`); Overture buildings worldwide (`overture`); FEMA USA Structures (`us_structures`); Swiss AV + GWR (`swiss`); ALKIS in NRW and Saxony (`de`); IGN BD TOPO (`fr_buildings`) |
 | lots | US county and state parcel services (Fulton GA, MassGIS, Wisconsin, Salt Lake, Ramsey, Travis, Denver, Collin, Santa Clara, Alameda, Minnesota, Colorado, California), NSW, Queensland, Toronto, Mississauga, London ON, San Francisco, Cook County, Washington, Swiss AV, Dutch Kadaster, IGN Parcellaire Express (`parcels`); ALKIS parcels where no service had any |
-| imagery | NAIP in the US (`aerial`); SWISSIMAGE 10 cm, NRW DOP10, Hessen DOP20, Saxony DOP20, PDOK, IGN BD ORTHO, Ontario, Quebec, NSW, Queensland (`imagery`); MassGIS 15 cm leaf-off in Massachusetts (`ortho`) |
-| elevation | clouds: USGS 3DEP (`lidar`), IGN LiDAR HD (`ign_lidar`), swissSURFACE3D (`swiss`), NRW 3D-Messdaten (`de`), EA National LIDAR (`ea_lidar`), Scotland and AHN5 (`regional`); rasters: Wales and Saxony (`regional`), Hessen DOM1/DGM1, AHN, Environment Agency 1 m, IGN surface/terrain, NRCan HRDEM (`elevation`) |
+| imagery | NAIP in the US (`aerial`); SWISSIMAGE 10 cm, NRW DOP10, Hessen DOP20, Saxony DOP20, PDOK, IGN BD ORTHO, Ontario, Quebec, NSW, Queensland, and Esri World Imagery global fallback (`imagery`, `models/imagery.json`); MassGIS 15 cm leaf-off in Massachusetts (`ortho`) |
+| elevation | clouds: USGS 3DEP (`lidar`), IGN LiDAR HD (`ign_lidar`), swissSURFACE3D (`swiss`), NRW 3D-Messdaten (`de`), EA National LIDAR (`ea_lidar`), Scotland and AHN5 (`regional`); rasters: Wales and Saxony (`regional`), Hessen DOM1/DGM1, AHN, Environment Agency 1 m, IGN surface/terrain, NRCan HRDEM (`elevation`); global bare-earth DEM fallback: Mapzen/AWS Terrarium PNGs + Copernicus GLO-30 COGs (`dem`, `cog`) |
 | places | OSM shops and amenities (`brands`), AllThePlaces (`atp`), Overture places (`overture`) |
 | fixtures | OSM (`found`) and the layer table |
+| context | small-area census & housing stock (`demographics`: US TigerWeb + Living Atlas ACS, UK postcodes.io + Nomis, NL CBS 2024 WFS, FR INSEE Mélodi + BDNB, AU ABS SA2 SDMX, DE Zensus 2022 100 m); climate (`climate`: NASA POWER 2001–2020); wildlife & flora (`ecology`: GBIF facets + iNaturalist fallback); traffic AADT (`traffic`, `models/aadt.json`: UK DfT, CH ARE, 7 US State DOTs); transit (`transit`: Mobility Database GTFS zips + CH opendata + US BTS NTAD); civic waste schedules (`civic`: DC, Seattle, NYC) |
 
 ### Brands (`nsi.rs`)
 
@@ -91,23 +92,22 @@ A logo that Wikidata does not have is marked `logo_Q*.none` and not asked for ag
 download (Commons throttles bursts) is retried by curl and otherwise left for the next load (it used to be marked
 `.none` for good, which left Amsterdam with one coloured brand of 33).
 
-The country (`export::country`) is Switzerland, the Netherlands or Germany by their own coverage, France by its
-building source, the US by `gather::in_us`, else by coarse boxes: Germany, Ireland, Britain, Belgium, Canada,
-Australia, New Zealand. `gather::in_us` is the US boxes minus Canada along the border (`in_canada_by_us`: north of
-49° west of Lake of the Woods, north of the lakes and the St Lawrence, south Quebec north of 45°); the box alone
-took Toronto, Montreal and Vancouver for the US.
+The country (`export::country`) checks Switzerland (`swiss::covers`) and the Netherlands (`borders::in_netherlands`),
+then delegates to `area::country_at` (US boxes minus Canada along the 49°/Great Lakes/St Lawrence/45° border, plus
+Canada, Germany, Ireland, Britain, Belgium, France, Australia, New Zealand). `export::in_us` is `export::country(lat, lon) == Some("US")`.
 
 Parcel providers are picked by coordinates, most specific first; the first with parcels in the square wins. Only
 geometry and building fields are requested, never owner names. National sources are gated by coarse borders
-(`borders`, `gather::in_us`) so a neighbour's service is not asked.
+(`borders`, `export::in_us`) so a neighbour's service is not asked.
 
 ## Pipeline
 
 `gather` (fetch) -> `observe` (read every source onto a `scene::Scene`) -> `export` (group into an `Area`).
 
 The `Scene` is a flat set of lists (buildings, ways, areas, fences, props, lots, yard objects, stores) on the
-square's metre grid. Every item carries a `scene::Source` (`Osm`, `Parcels`, `Aerial`, `Lidar`, `Places`,
-`Estimated`), so a later stage can confirm, correct or drop what an earlier one put there. `observe` runs, in order:
+square's metre grid. Provenance is tracked uniformly via `authority::SourceKind` and `authority::Claim<T>` (ranking
+`Register`, `Osm`, `Sensor`, `Overture`, `FineModel`, `AerialHeuristic`, `CoarseModel`, `Prior`), so a later stage can
+confirm, correct or drop what an earlier one put there. `observe` runs, in order:
 
 1. **Checks.** Size within 200-800 m, lat within +-85, lon within +-180. `osm::parse` reads the Overpass JSON.
    `align::to_register` moves all of OSM by one offset (up to 7 m) where that puts its buildings clearly better on a
@@ -126,8 +126,8 @@ square's metre grid. Every item carries a `scene::Source` (`Osm`, `Parcels`, `Ae
    `real::split_rows`, `real::join_home_halves`), then **modelled lots** (`lot_net::fill_lots`).
 7. **Photo** (`real::apply_aerial`): only a photo of exactly the square (size within 0.5 m).
 8. **Elevation** (`real::apply_lidar`, `real::retype_common_outbuildings`, `porches::measure_porches`).
-9. **Streets** (`curbs::sections` from registered surfaces, `cross::apply` on photos of 0.25 m or finer, else `streets::measure`,
-   then `streets::from_osm_sidewalks`).
+9. **Streets** (`curbs::sections` from registered surfaces, `cross::measure` on photos of 0.25 m or finer,
+   `streets::from_osm_sidewalks`, then `priors::fill_streets`).
 10. **Lot sides** (`sides::lot_sides`) and the elevation kind.
 
 `curbs::apply` (registered kerbs, carriageways and footways), `reconcile::widths` (a register's carriageway width) and
@@ -264,22 +264,20 @@ with a median height under 0.6 m are dropped.
 - *Porches* (`porches.rs`): low roof cells 2.0-4.5 m up, 0.3-4 m out from the door wall, at least 3 m2 and 1.5 m along.
 
 A raster surface model becomes a cloud of two points per cell (ground at the DTM, a single return at the DSM;
-`elevation::raster_cloud`), so the same code runs; it gives no fences, outbuildings, decks, woods or side barriers.
+`elevation::georaster_cloud`), so the same code runs; it gives no fences, outbuildings, decks, woods or side barriers.
 
 **Lot sides** (`sides.rs`). A dense cloud (6+ returns per m2) is read along each edge: runs of 2 m+ (gaps under 1 m
 bridged) where cells holding band returns have a surface 0.9-2.8 m up within 0.25 m of the line, with their median
 height; a hedge where the survey classes half the returns vegetation, else where the mass is as wide beside the line
-as on it. A sparser cloud (2+ per m2) says per edge whether a third of it stands at that height. `canopy` is the share
-of pixels within 0.8 m classed canopy or shadow.
+as on it. A sparser cloud (2+ per m2) says per edge whether a third of it stands at that height.
 
 **Street cross-sections** (`streets.rs`, `cross.rs`). OSM sidewalks first: a footway parallel to a road, 1-9 m beyond
 its kerb on both sides, is its sidewalk, and the strip between is verge. Then `cross::section` walks the ground model's
 classes (below) out from the centre line every 3 m, away from junctions: carriageway to the kerb, green before the
 sidewalk is verge, the sidewalk stops at a lot. Medians over the stations give width, verge, sidewalk and its sides. A
 tagged, registered or surveyed width, a registered or mapped sidewalk, and a tagged sidewalk side are kept; a value from the model sets
-`width_modelled` or `sidewalk_modelled`. A photo coarser than 0.25 m gives none of these: on NAIP the model's
-kerbs are 3 m too far apart against 35 registered US widths and verge and walk run together. `streets::measure` reads
-colour profiles there instead: 6 good ones, 3 a side, medians kept, a width only where a side's spread is 0.3 m or a tenth.
+`width_modelled` or `sidewalk_modelled`. A photo coarser than 0.25 m skips `cross::measure` (on NAIP the model's kerbs
+are 3 m too far apart against 35 registered US widths and verge and walk run together) and relies on `priors::fill_streets` instead.
 
 **Roofs from the survey** (`roof_homes.rs`). Roof cells more than 1.2 m from every mapped footprint form blocks
 (4-connected, 14 m2+). Not within 4 m of a railway. On a raster model, cells the photo shows as plants are not roof.
@@ -328,11 +326,35 @@ are described under *Modelled lots* above.
   training, a "shed" of 18 m2+ is a garage, the rule's answer). Only for an
   outline tagged plain `building=yes`, up to 3 levels, with no amenity, shop, office or tourism tag, whose land
   (allotments, parks, schools, industry), business or BD TOPO use does not already say.
+- **Building, street, surface & context priors (`priors.rs`).** Climate-conditioned gradient-boosted models trained
+  with strict holdout isolation (`tools/holdout_guard.py`, `tools/env_cache.py` NASA POWER climate cache). Existing
+  priors (`height_prior.json`, `storeys_prior.json`, `roof_prior.json`, `roof_material_prior.json`, `wall_prior.json`,
+  `style_prior.json`, `street_width.json`, `street_sidewalk.json`, `surface_prior.json`) are retrained holdout-clean,
+  with NASA POWER climate features enabled on climate-sensitive targets (`roof_prior`, `roof_material_prior`,
+  `style_prior`, `street_sidewalk`, `surface_prior`; `rise_prior.json` unchanged). Four new modelled-fallback models
+  fill missing open-dataset context without ever overriding observed data:
+  - `demographics_fallback.json` (`tools/train_demographics_fallback.py`, `priors::fill_demographics`): predicts
+    household size, children, senior, car availability and owner share (`modelled: true`, targets export-gated on
+    beating the holdout baseline).
+  - `aadt_prior.json` (`tools/train_aadt_fallback.py`, `priors::fill_aadt`): predicts `Street.aadt`
+    (`aadt_modelled: true`) from road class, width, one-way, speed, paved, junction degree, nearby buildings, distance
+    to major road and region.
+  - `ecology_fallback.json` (`tools/train_ecology_fallback.py`, `priors::fill_ecology`): predicts palm share,
+    evergreen share, 11 playable mammal wildlife presence probabilities and top tree genus shares (`modelled: true`).
+  - `drainage_fallback.json` (`tools/train_drainage_fallback.py`, `priors::fill_drainage`): US-scoped storm-drain
+    inlet spacing (`[10..150 m]`, requires `>= 300 m` road length, `modelled: true`; manhole spacing omitted).
 `AREA_DESCRIBER_NO_MODELS=1` turns all of them off (or a list of `roof`, `storeys`, `lots`, `ground`, `roles`).
 `AREA_DESCRIBER_DUMP=DIR` writes the roof and storeys training input, `buildings.jsonl`. Retraining:
 
 ```
 python tools/property/describer_models.py dump|train   roof.json
+python tools/building_priors.py                        building height/rise/storeys/roof/wall/style priors
+python tools/street_priors.py                          street_width.json, street_sidewalk.json
+python tools/surface_priors.py                         surface_prior.json
+python tools/train_demographics_fallback.py            demographics_fallback.json
+python tools/train_aadt_fallback.py                    aadt_prior.json
+python tools/train_ecology_fallback.py                 ecology_fallback.json
+python tools/train_drainage_fallback.py                drainage_fallback.json
 python tools/lots/fetch.py, ground.py fetch            parcels, photos, heights, Overture tiles, ground registers (areas.txt)
 python tools/lots/harness.py build, vec                the crate's own planes for every area
 python tools/lots/labels.py, ground.py truth           targets
@@ -356,7 +378,9 @@ lot scores as PyTorch within 0.006. How the models score is in [docs/evaluation.
 | `overture.rs`, `us_structures.rs`, `parcels.rs` | Overture buildings and places (PMTiles), FEMA footprints; parcel providers |
 | `swiss.rs`, `de.rs`, `fr_buildings.rs` | Swiss AV/GWR/swissSURFACE3D/SWISSIMAGE dates, German ALKIS/3D-Messdaten/DOP dates, French BD TOPO |
 | `aerial.rs`, `imagery.rs`, `ortho.rs` | NAIP, national orthophotos, MassGIS 15 cm mosaics |
-| `lidar.rs`, `ign_lidar.rs`, `elevation.rs` | 3DEP fetch, compact cloud, grids, roofs, trees, fences; IGN LiDAR HD; DSM/DTM rasters as clouds |
+| `lidar/`, `ign_lidar.rs`, `elevation.rs`, `dem.rs`, `cog.rs` | 3DEP fetch, compact cloud, grids, roofs, trees, fences; IGN LiDAR HD; DSM/DTM rasters as clouds; global Terrarium/Copernicus DEM fallback; HTTP Range COG/BigTIFF reader |
+| `demographics.rs`, `climate.rs`, `ecology.rs`, `traffic.rs`, `transit.rs`, `civic.rs` | keyless census/housing stock, NASA POWER climatology, GBIF/iNaturalist ecology, AADT traffic counts, GTFS/NTAD/CH transit, civic waste schedules |
+| `priors.rs` | climate-conditioned building/street/surface priors and modelled-fallback predictors (demographics, AADT, ecology, US drainage spacing) |
 | `detect.rs`, `detect_fine.rs`, `real.rs` | photo classes and yard objects; 15 cm detectors and merge; parcels, photo and cloud applied to the scene |
 | `roof_homes.rs`, `porches.rs`, `streets.rs`, `sides.rs` | survey roofs, porches, mapped sidewalks, lot sides |
 | `planes.rs`, `unet.rs`, `lot_net.rs`, `partition.rs` | network input planes, int8 U-Net, modelled lots, lot partition and shared edges |

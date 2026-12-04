@@ -11,13 +11,16 @@ pub fn token() -> Option<String> {
     std::env::var("MAPILLARY_TOKEN").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
-fn speed_kph(v: &str) -> Option<u16> {
+fn speed_kph(v: &str, mph_country: bool) -> Option<u16> {
     let rest = v.strip_prefix("regulatory--maximum-speed-limit-")?;
     let n: f32 = rest.split('-').next()?.parse().ok()?;
-    (5.0..=140.0).contains(&n).then_some(n.round() as u16)
+    let mph = mph_country || v.ends_with("--g2");
+    let valid = if mph { (5.0..=85.0).contains(&n) } else { (5.0..=140.0).contains(&n) };
+    let kph = if mph { n * 1.609344 } else { n };
+    valid.then_some(kph.round() as u16)
 }
 
-fn map_kind(v: &str) -> Option<(FixtureKind, Option<u16>, Option<Crossing>)> {
+fn map_kind(v: &str, mph_country: bool) -> Option<(FixtureKind, Option<u16>, Option<Crossing>)> {
     use FixtureKind::*;
     let (k, s, c) = match v {
         "object--fire-hydrant" => (Hydrant, None, None),
@@ -34,7 +37,7 @@ fn map_kind(v: &str) -> Option<(FixtureKind, Option<u16>, Option<Crossing>)> {
         _ if v.starts_with("marking--discrete--crosswalk") => (Crossing, None, Some(area::Crossing { markings: Some(CrossingMarkings::Zebra), ..Default::default() })),
         _ if v.starts_with("regulatory--stop--") => (StopSign, None, None),
         _ if v.starts_with("regulatory--yield--") => (GiveWay, None, None),
-        _ if v.starts_with("regulatory--maximum-speed-limit-") => (SpeedLimit, speed_kph(v), None),
+        _ if v.starts_with("regulatory--maximum-speed-limit-") => (SpeedLimit, speed_kph(v, mph_country), None),
         _ => return None,
     };
     Some((k, s, c))
@@ -46,9 +49,10 @@ pub fn parse(text: &str, proj: &Projection) -> Result<Found, String> {
     let mut out = Found { title: "Mapillary street-level map features".into(), source: crate::authority::SourceKind::Mapillary, ..Default::default() };
     for r in rows {
         let Some(v) = r.get("object_value").and_then(Value::as_str) else { continue };
-        let Some((kind, speed, crossing)) = map_kind(v) else { continue };
         let Some(coords) = r.get("geometry").and_then(|g| g.get("coordinates")).and_then(Value::as_array) else { continue };
         let (Some(lon), Some(lat)) = (coords.first().and_then(Value::as_f64), coords.get(1).and_then(Value::as_f64)) else { continue };
+        let mph_country = matches!(crate::export::country(lat, lon), Some("US" | "GB"));
+        let Some((kind, speed, crossing)) = map_kind(v, mph_country) else { continue };
         let (x, y) = proj.project((lat, lon));
         if x < 0.0 || y < 0.0 || x > proj.size || y > proj.size {
             continue;
@@ -90,8 +94,12 @@ mod tests {
         assert_eq!(f.fixtures[0].kind, FixtureKind::Hydrant);
         assert_eq!(f.fixtures[1].kind, FixtureKind::PostBox);
         assert_eq!(f.fixtures[2].kind, FixtureKind::Drain);
-        assert_eq!((f.fixtures[3].kind, f.fixtures[3].speed_limit_kph), (FixtureKind::SpeedLimit, Some(40)));
+        assert_eq!((f.fixtures[3].kind, f.fixtures[3].speed_limit_kph), (FixtureKind::SpeedLimit, Some(64)));
         assert_eq!(f.fixtures[4].kind, FixtureKind::UtilityPole);
         assert_eq!(f.fixtures[5].kind, FixtureKind::Crossing);
+        let eu = Projection::with_size(48.85, 2.35, 400.0);
+        let eu_raw = r#"{"data":[{"id":"1","object_value":"regulatory--maximum-speed-limit-50--g1","geometry":{"type":"Point","coordinates":[2.35,48.85]}}]}"#;
+        let ef = parse(eu_raw, &eu).unwrap();
+        assert_eq!(ef.fixtures[0].speed_limit_kph, Some(50));
     }
 }

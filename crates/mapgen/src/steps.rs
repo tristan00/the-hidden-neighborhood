@@ -33,6 +33,11 @@ pub fn add_steps(m: &mut MapData) -> usize {
         let walls: Vec<_> = m.buildings.iter().filter(|b| near(&b.footprint, REACH_M)).collect();
         let yard: Vec<_> = m.yard_objects.iter().enumerate().filter(|(i, y)| *i != yi && !matches!(y.kind, YardKind::Patio | YardKind::Driveway) && !crate::access::movable(y) && near(&y.outline, REACH_M)).map(|(_, y)| y).collect();
         let props: Vec<_> = m.props.iter().filter(|q| near(&[q.pos], REACH_M)).collect();
+        let porch_door = (deck.kind == YardKind::Porch).then(|| {
+            m.buildings.iter()
+                .find(|b| deck.outline.iter().any(|p| dist_to_boundary(&b.footprint, *p) < 0.5))
+                .and_then(|b| sim::map::door_of(b, &m.roads))
+        }).flatten();
         let mut candidates = Vec::new();
         let sign = signed_area(&deck.outline).signum();
         for i in 0..deck.outline.len() {
@@ -42,17 +47,25 @@ pub fn add_steps(m: &mut MapData) -> usize {
             if width < 0.8 { continue; }
             let u = (b - a) / len;
             let outward = -u.perp() * sign;
-            for fraction in [0.5f32, 0.25, 0.75] {
+            if porch_door.is_some_and(|d| outward.dot(d.out) < 0.5) { continue; }
+            let mut fracs = vec![0.5f32, 0.25, 0.75];
+            if let Some(d) = porch_door {
+                let df = ((d.at - a).dot(u) / len).clamp(0.1, 0.9);
+                fracs.insert(0, df);
+            }
+            for fraction in fracs {
                 let s = (len * fraction).clamp(width * 0.5 + 0.1, len - width * 0.5 - 0.1);
                 let high = a + u * s;
-                let mut run = (deck.height_m / 0.18).ceil() * 0.28;
+                let half = u * (width * 0.5);
+                let mut run = (deck.height_m / 0.18).ceil().max(1.0) * 0.28;
                 let mut steps = YardObject { kind: YardKind::Steps, outline: Vec::new(), height_m: deck.height_m, colour: deck.colour, surface: None, source: Source::Generated };
-                for _ in 0..3 {
+                for k in 0..5 {
                     let low = high + outward * run;
-                    let half = u * (width * 0.5);
                     steps.outline = vec![low - half, low + half, high + half, high - half];
                     steps.height_m = top - m.step_base(&steps);
-                    run = (steps.height_m / 0.18).ceil().max(1.0) * 0.28;
+                    let next = (steps.height_m / 0.18).ceil().max(1.0) * 0.28;
+                    if (next - run).abs() < 1e-3 || k == 4 { break }
+                    run = next;
                 }
                 if !(STEP_MIN_M..=4.0).contains(&steps.height_m) { continue; }
                 let low = steps.outline[0].lerp(steps.outline[1], 0.5);
@@ -72,7 +85,8 @@ pub fn add_steps(m: &mut MapData) -> usize {
                         })
                 }));
                 if !fits { continue; }
-                let distance = m.paths.iter().chain(&m.roads).chain(&m.alleys).map(|w| dist_to_way(low, w)).fold(100.0f32, f32::min);
+                let road_d = m.paths.iter().chain(&m.roads).chain(&m.alleys).map(|w| dist_to_way(low, w)).fold(100.0f32, f32::min);
+                let distance = porch_door.map_or(road_d, |d| (high - d.at).dot(d.along).abs() * 4.0 + road_d);
                 candidates.push((distance, steps));
             }
         }

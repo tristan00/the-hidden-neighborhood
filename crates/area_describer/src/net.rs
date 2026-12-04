@@ -342,12 +342,26 @@ impl HttpClient {
         self.fetch("GET", url, &[], None, max_secs, 1, None, false)
     }
 
+    pub fn get_limited(&self, url: &str, max_secs: u32, max_bytes: usize) -> Result<Vec<u8>, String> {
+        self.fetch("GET", url, &[], None, max_secs, 1, Some(max_bytes), false)
+    }
+
     pub fn get_retry(&self, url: &str, max_secs: u32, tries: u32) -> Result<Vec<u8>, String> {
         self.fetch("GET", url, &[], None, max_secs, tries.max(1), None, false)
     }
 
     pub fn get_with_headers(&self, url: &str, headers: &[(&str, &str)], max_secs: u32) -> Result<Vec<u8>, String> {
         self.fetch("GET", url, headers, None, max_secs, 2, None, false)
+    }
+
+    pub fn get_json(&self, url: &str, max_secs: u32, tries: u32) -> Result<serde_json::Value, String> {
+        let bytes = self.get_retry(url, max_secs, tries)?;
+        serde_json::from_slice(&bytes).map_err(|e| format!("{url}: {e}"))
+    }
+
+    pub fn get_json_headers(&self, url: &str, headers: &[(&str, &str)], max_secs: u32) -> Result<serde_json::Value, String> {
+        let bytes = self.get_with_headers(url, headers, max_secs)?;
+        serde_json::from_slice(&bytes).map_err(|e| format!("{url}: {e}"))
     }
 
     pub fn post_form(&self, url: &str, fields: &[(&str, &str)], max_secs: u32) -> Result<Vec<u8>, String> {
@@ -413,12 +427,7 @@ impl HttpClient {
     }
 
     pub fn get_reader(&self, url: &str, cookies: Option<&str>, max_secs: u32) -> Result<Box<dyn Read + Send + Sync>, String> {
-        if cookies.is_some() {
-            let (resp, permit, _) = self.open_stream(url, cookies, max_secs)?;
-            return Ok(Box::new(PermitReader { _permit: permit, inner: resp.into_reader() }));
-        }
-        let permit = self.acquire(host(url))?;
-        let resp = self.agent.get(url).timeout(Duration::from_secs(max_secs.max(1) as u64)).call().map_err(|e| format!("{url}: {e}"))?;
+        let (resp, permit, _) = self.open_stream(url, cookies, max_secs)?;
         Ok(Box::new(PermitReader { _permit: permit, inner: resp.into_reader() }))
     }
 
@@ -484,6 +493,17 @@ fn read_cache(path: &PathBuf, ttl: Duration) -> Option<Vec<u8>> {
     std::fs::read(path).ok().filter(|b| !b.is_empty())
 }
 
+pub(crate) fn has_json_remark(data: &[u8]) -> bool {
+    let tail_start = data.len().saturating_sub(4096);
+    let head = &data[..data.len().min(1024)];
+    let tail = &data[tail_start..];
+    let has_word = |b: &[u8]| b.windows(8).any(|w| w.eq_ignore_ascii_case(b"\"remark\""));
+    if !has_word(head) && !has_word(tail) {
+        return false;
+    }
+    serde_json::from_slice::<serde_json::Value>(data).ok().is_some_and(|v| v.get("remark").is_some())
+}
+
 fn is_cacheable(data: &[u8]) -> bool {
     if data.is_empty() || data.len() > MAX_CACHE_BYTES {
         return false;
@@ -497,7 +517,7 @@ fn is_cacheable(data: &[u8]) -> bool {
     if lower.starts_with("<!doctype html") || lower.starts_with("<html") || lower.contains("<serviceexceptionreport") || lower.contains("<exceptionreport") || lower.contains("<ows:exception") {
         return false;
     }
-    if trimmed.starts_with('{') && (lower.starts_with("{\"error\"") || lower.contains("\"remark\":")) {
+    if trimmed.starts_with('{') && (lower.starts_with("{\"error\"") || has_json_remark(data)) {
         return false;
     }
     true
@@ -513,10 +533,8 @@ fn write_cache(path: &PathBuf, data: &[u8]) {
     }
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = path.with_extension(format!("part.{}.{seq}", std::process::id()));
-    if std::fs::write(&tmp, data).is_ok() {
-        if std::fs::rename(&tmp, path).is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
+    if std::fs::write(&tmp, data).is_ok() && std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 
@@ -569,6 +587,11 @@ mod tests {
         assert!(!is_cacheable(b"<ServiceExceptionReport><ServiceException>err</ServiceException></ServiceExceptionReport>"));
         assert!(is_cacheable(b"{\"elements\":[]}"));
         assert!(is_cacheable(b"\x89PNG\r\n\x1a\n"));
+        let pad = " ".repeat(1024);
+        let timeout = format!("{{\"version\":0.6,\"elements\":[{pad}],\"remark\":\"runtime error: timeout\"}}");
+        assert!(!is_cacheable(timeout.as_bytes()));
+        let osm_tag = format!("{{\"version\":0.6,\"elements\":[{{\"type\":\"node\",\"id\":1,\"tags\":{{\"remark\":\"historic\"}}}}{pad}]}}");
+        assert!(is_cacheable(osm_tag.as_bytes()));
     }
 
     #[test]

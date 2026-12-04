@@ -41,7 +41,7 @@ impl MapData {
                 for e in &w.edges {
                     h.write_hash(&[e.kerb_m, e.verge_m, e.walk_m]);
                 }
-                h.write_hash(&(w.drawn, w.steps, w.sidewalk_modelled));
+                h.write_hash(&((w.drawn, w.steps), (w.width_modelled, w.sidewalk_modelled)));
                 opt_code(h, w.class, |v| v as u8);
                 opt_code(h, w.surface, |v| v as u8);
                 opt_code(h, w.sidewalk_surface, |v| v as u8);
@@ -52,7 +52,7 @@ impl MapData {
                 opt_code(h, w.parking_right, |v| v as u8);
                 opt_code(h, w.smoothness, |v| v as u8);
                 opt_code(h, w.foot_access, |v| v as u8);
-                h.write_hash(&(w.lanes, w.speed_limit_kph, w.handrail));
+                h.write_hash(&(w.lanes, w.speed_limit_kph, (w.handrail, w.aadt)));
                 h.write_hash(&(w.unlit, w.unpaved, w.lit));
                 h.write_hash(&(&w.name, w.bridge, w.deck_elevation_m));
                 h.write_hash(&w.points);
@@ -63,7 +63,7 @@ impl MapData {
             opt_code(h, a.surface, |v| v as u8);
             opt_code(h, a.leaf_type, |v| v as u8);
             h.write_hash(&(&a.sport, &a.name, a.height_m));
-            h.write_hash(&a.capacity);
+            h.write_hash(&(a.capacity, a.modelled));
         });
         h.write_slice(&self.fences, |h, f| {
             h.write_hash(&[f.height, f.top_width_cm, f.see_through_cm]);
@@ -90,7 +90,8 @@ impl MapData {
             h.write_hash(&(d.pos, d.building, ([d.top_m, d.diameter_cm], d.material as u8)));
         });
         h.write_slice(&self.trees, |h, t| {
-            h.write_hash(&(t.prop, [t.height_m, t.trunk_radius_m, t.crown_radius_m, t.lowest_branch_m], t.palm));
+            h.write_hash(&(t.prop, [t.height_m, t.trunk_radius_m, t.crown_radius_m, t.lowest_branch_m], (t.palm, t.nest)));
+            h.write_hash(&t.hollow_m);
             opt_code(h, t.leaf_type, |v| v as u8);
             opt_code(h, t.leaf_cycle, |v| v as u8);
             opt_code(h, t.genus, |v| v as u8);
@@ -134,12 +135,41 @@ impl MapData {
             h.write_hash(&(ws.wall, ws.height_m, ws.colour));
             opt_code(h, ws.material, |m| m as u8);
         });
-        h.write_slice(&self.wires, |h, w| h.write_hash(&(w.kind as u8, w.height_m, &w.points)));
+        h.write_slice(&self.wires, |h, w| {
+            h.write_hash(&(w.kind as u8, w.service_drop, w.height_m));
+            h.write_hash(&(&w.heights_m, &w.points));
+        });
         h.write_slice(&self.kerbs, |h, k| {
             opt_code(h, k.kind, |v| v as u8);
             h.write_hash(&k.points);
         });
+        h.write_slice(&self.drain_nodes, |h, n| {
+            h.write_hash(&((n.kind.code(), n.recorded), (n.pos, n.facing), [n.surface_z, n.invert_z, n.radius_m, n.aperture_w_cm, n.aperture_h_cm]));
+        });
+        h.write_slice(&self.drain_pipes, |h, p| {
+            h.write_hash(&(p.kind.code(), (p.from, p.to), [p.radius_m, p.from_z, p.to_z]));
+        });
+        h.write_slice(&self.underpasses, |h, u| {
+            h.write_hash(&((u.a, u.b), [u.half_width_m, u.floor_a_z, u.floor_b_z, u.clear_h_m]));
+        });
         h.write_slice(&self.marks, |h, k| h.write_hash(&(k.a, k.b, k.width)));
+        h.write_opt(self.demographics.as_ref(), |h, d| {
+            h.write_hash(&(&d.source, d.size, d.mean_size));
+            h.write_hash(&(d.children, d.senior, (d.no_car, d.second_car)));
+            h.write_hash(&(d.owner_share, d.median_year_built, d.single_family_share));
+        });
+        h.write_opt(self.climate.as_ref(), |h, c| {
+            h.write_hash(&(&c.source, [c.mean_temp_c, c.min_temp_c, c.max_temp_c, c.precip_mm_yr, c.humidity_pct], (c.frost_months, c.arid)));
+        });
+        h.write_opt(self.ecology.as_ref(), |h, e| {
+            h.write_hash(&(&e.source, e.palm_share, e.evergreen_share));
+            h.write_slice(&e.tree_genera, |h, (g, w)| h.write_hash(&(*g as u8, *w)));
+            h.write_slice(&e.wildlife, |h, (s, c)| h.write_hash(&(s, *c)));
+        });
+        h.write_slice(&self.transit, |h, t| {
+            h.write_hash(&(&t.name, (t.mode as u8, t.headway_min), &t.stops));
+        });
+        h.write_opt(self.civic.as_ref(), |h, c| h.write_hash(&(&c.source, c.waste_day)));
         h.finish()
     }
 }

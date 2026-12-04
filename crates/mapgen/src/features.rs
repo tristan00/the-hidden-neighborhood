@@ -250,7 +250,10 @@ impl Maker<'_> {
     }
 
     fn openings(&mut self) {
-        let hedgehogs = matches!(self.m.region.as_str(), "uk_ireland" | "europe_central");
+        let hedgehogs = self.m.ecology.as_ref().map_or_else(
+            || matches!(self.m.region.as_str(), "uk_ireland" | "europe_central"),
+            |e| e.wildlife.iter().any(|(s, c)| s == "european_hedgehog" && *c > 0),
+        );
         let yards: Vec<usize> = (0..self.m.areas.len()).filter(|&i| self.m.areas[i].kind == AreaKind::Yard).collect();
         for fi in 0..self.m.fences.len() {
             let pts = self.m.fences[fi].points.clone();
@@ -375,7 +378,7 @@ impl Maker<'_> {
                 };
             }
             let lowest_branch_m = (if street { STREET_TREE_BRANCH_M } else { GARDEN_TREE_BRANCH_M }).min(height_m * 0.4);
-            self.m.trees.push(Tree { prop: pi as u32, height_m, trunk_radius_m: 0.05 + 0.01 * height_m, crown_radius_m, lowest_branch_m, palm: false, source, height_measured, leaf_type: None, leaf_cycle: None, genus: None, species: None });
+            self.m.trees.push(Tree { prop: pi as u32, height_m, trunk_radius_m: 0.05 + 0.01 * height_m, crown_radius_m, lowest_branch_m, palm: false, source, height_measured, leaf_type: None, leaf_cycle: None, genus: None, species: None, hollow_m: None, nest: false });
         }
     }
 }
@@ -392,7 +395,10 @@ pub fn ensure_entrances(map: &mut MapData) {
 
 pub fn add_features_with(map: &mut MapData, seed: u64, crowns: &[(Vec2, f32, f32)], origins: &[(Vec2, sim::map::Source)]) {
     map.build_index();
-    let cut = vec![Vec::new(); map.fences.len()];
+    let mut cut = vec![Vec::new(); map.fences.len()];
+    for o in &map.openings {
+        if let Some(c) = cut.get_mut(o.fence as usize) { c.push((o.s0, o.s1)); }
+    }
     let mut mk = Maker { m: map, rng: Rng::new(seed ^ SALT), cut };
     mk.openings();
     mk.pipes();
@@ -412,6 +418,32 @@ pub fn enrich_trees(map: &mut MapData, a: &area::Area) {
             t.leaf_cycle = t.leaf_cycle.or(observed.leaf_cycle);
             t.genus = t.genus.or(observed.genus);
             t.species = t.species.take().or_else(|| observed.species.clone());
+        }
+        if t.genus.is_none() {
+            if let Some(eco) = a.ecology.as_ref().filter(|e| !e.tree_genera.is_empty()) {
+                let total: f32 = eco.tree_genera.iter().map(|(_, w)| *w).sum();
+                if total > 0.0 {
+                    let mut r = (sim::map::vary(p.x, p.y, 7717) % 10_000) as f32 / 10_000.0 * total;
+                    for &(g, w) in &eco.tree_genera {
+                        r -= w;
+                        if r <= 0.0 {
+                            t.genus = Some(g);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if !t.palm && t.height_m >= 6.5 {
+            let h = sim::map::vary(p.x, p.y, 4421);
+            if h % 100 < 28 {
+                let lo = (t.lowest_branch_m * 0.72).max(1.2);
+                let hi = (t.lowest_branch_m + 1.1).min(t.height_m * 0.55).max(lo + 0.2);
+                t.hollow_m = Some(lo + ((h >> 8) % 100) as f32 / 100.0 * (hi - lo));
+            }
+            if (h >> 16) % 100 < 22 {
+                t.nest = true;
+            }
         }
     }
 }

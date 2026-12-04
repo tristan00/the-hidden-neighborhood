@@ -236,7 +236,6 @@ pub struct Facade {
     pub reveal: f32,
     pub shutters: bool,
     pub bay_storeys: u8,
-    pub balcony: Option<(Color, bool)>,
     pub hood: Hood,
     pub entry: Entry,
     pub eaves: Eaves,
@@ -246,7 +245,7 @@ pub struct Facade {
 
 impl Facade {
     pub fn plain(frame: Color) -> Facade {
-        Facade { storey_h: 3.0, sill0: 0.95, bay_w: 2.6, win_w: 1.0, win_h: 1.5, panes: (1, 2), frame, lintel: None, sill: None, string_course: None, cornice: None, reveal: 0.1, shutters: false, bay_storeys: 0, balcony: None, hood: Hood::None, entry: Entry::Plain, eaves: Eaves::Plain, quoins: None, rustic: false }
+        Facade { storey_h: 3.0, sill0: 0.95, bay_w: 2.6, win_w: 1.0, win_h: 1.5, panes: (1, 2), frame, lintel: None, sill: None, string_course: None, cornice: None, reveal: 0.1, shutters: false, bay_storeys: 0, hood: Hood::None, entry: Entry::Plain, eaves: Eaves::Plain, quoins: None, rustic: false }
     }
 }
 
@@ -254,25 +253,24 @@ fn fit(f: &mut Facade, b: &Building) {
     match b.purpose.as_deref() {
         Some("place_of_worship" | "church" | "chapel" | "cathedral" | "mosque" | "synagogue") => {
             (f.storey_h, f.bay_w, f.win_w, f.win_h) = (b.height, 3.2, 1.0, (b.height * 0.5).clamp(1.6, 5.0));
-            (f.panes, f.hood, f.eaves, f.shutters, f.balcony) = ((2, 6), Hood::Arch, Eaves::Plain, false, None);
+            (f.panes, f.hood, f.eaves, f.shutters) = ((2, 6), Hood::Arch, Eaves::Plain, false);
             f.sill0 = (b.height - f.win_h) * 0.5;
         }
         Some("industrial" | "manufacture" | "warehouse" | "storage" | "hangar" | "stable" | "barn" | "farm_auxiliary" | "car_wash" | "service") => {
             (f.storey_h, f.bay_w, f.win_w, f.win_h) = (b.height, 5.0, 2.8, 0.8);
-            (f.panes, f.hood, f.entry, f.eaves, f.shutters, f.balcony) = ((3, 1), Hood::None, Entry::Slab, Eaves::Plain, false, None);
+            (f.panes, f.hood, f.entry, f.eaves, f.shutters) = ((3, 1), Hood::None, Entry::Slab, Eaves::Plain, false);
             (f.lintel, f.string_course, f.cornice, f.quoins, f.rustic) = (None, None, None, None, false);
             f.sill0 = (b.height - 1.4).max(1.4);
         }
         Some("office" | "government" | "civic" | "public" | "hospital" | "clinic" | "doctors" | "health_centre" | "library" | "townhall" | "fire_station" | "police") => {
-            (f.bay_w, f.win_w, f.win_h, f.panes, f.shutters, f.balcony) = (2.8, 2.0, f.win_h.max(1.5), (2, 1), false, None);
+            (f.bay_w, f.win_w, f.win_h, f.panes, f.shutters) = (2.8, 2.0, f.win_h.max(1.5), (2, 1), false);
         }
         _ => {}
     }
 }
 
 fn dress(f: &mut Facade, b: &Building, map: &MapData, e: Era, wall_c: Color, seed: u32) {
-    let (lat, lon) = map.lat_lon;
-    let desert = map.region == "na_west" && lat < 36.0 && lon > -118.0;
+    let desert = map.is_arid();
     let masonry = matches!(b.wall, WallKind::Brick | WallKind::Stone);
     let house = matches!(b.kind, BuildingKind::House | BuildingKind::Terrace);
     let (stone, trim) = (srgb(206, 198, 180), srgb(228, 226, 218));
@@ -372,10 +370,6 @@ pub fn facade(b: &Building, map: &MapData, wall_c: Color, seed: u32) -> Facade {
     }
     let old = matches!(e, Era::Historic | Era::Interwar);
     let storeys = b.storey_count();
-    f.balcony = (b.kind == BuildingKind::Apartments && storeys >= 3 || matches!(b.kind, BuildingKind::Other | BuildingKind::Terrace) && storeys >= if b.kind == BuildingKind::Terrace { 5 } else { 4 } && seed >> 13 & 3 != 0).then(|| match (c, e) {
-        ("FR" | "ES" | "IT" | "PT" | "BE", Era::Historic | Era::Interwar) => (dark_frame, true),
-        _ => (pick(&[white, srgb(150, 152, 150), srgb(90, 92, 96), crate::paint::mix(wall_c, white, 0.5)], seed >> 9), false),
-    });
     if pitched_roof_less(b) && old && b.kind != BuildingKind::House && storeys >= 2 {
         f.cornice = f.cornice.or(Some(crate::paint::shade(wall_c, 0.8)));
     }

@@ -17,23 +17,34 @@ pub struct FillOptions {
     pub elevation: bool,
 }
 
-pub fn privacy_fenced_at(lat: f64, lon: f64) -> bool {
-    (25.8..37.0).contains(&lat) && (-103.0..-93.5).contains(&lon) && !desert_at(lat, lon)
+pub fn enclosure_hints(a: &area::Area) -> (bool, bool, bool) {
+    let (mut walls, mut hedges, mut tall_fences, mut total) = (0usize, 0usize, 0usize, 0usize);
+    for b in a.barriers.iter().chain(a.properties.iter().flat_map(|p| &p.yard.barriers)) {
+        total += 1;
+        match b.kind {
+            area::BarrierKind::Wall => walls += 1,
+            area::BarrierKind::Hedge => hedges += 1,
+            area::BarrierKind::Fence if b.height_m.is_some_and(|h| h >= 1.65) => tall_fences += 1,
+            _ => {}
+        }
+    }
+    for s in a.properties.iter().flat_map(|p| &p.lot.sides) {
+        if let Some(bar) = s.barrier {
+            total += 1;
+            match bar.kind {
+                area::BarrierKind::Wall => walls += 1,
+                area::BarrierKind::Hedge => hedges += 1,
+                area::BarrierKind::Fence if bar.height_m >= 1.65 => tall_fences += 1,
+                _ => {}
+            }
+        }
+    }
+    let arid = a.climate.as_ref().is_some_and(|c| c.arid);
+    let walled = arid || (total >= 8 && walls * 10 >= total * 4);
+    let hedged = !arid && total >= 8 && hedges * 10 >= total * 4;
+    let privacy_fenced = !arid && !walled && total >= 8 && tall_fences * 10 >= total * 5;
+    (walled, hedged, privacy_fenced)
 }
-
-pub fn hedged_at(lat: f64, lon: f64) -> bool {
-    ((54.5..57.9).contains(&lat) && (8.0..15.3).contains(&lon))
-        || ((55.3..61.0).contains(&lat) && (5.0..19.0).contains(&lon))
-}
-
-pub fn walled_at(lat: f64, lon: f64, country: Option<&str>) -> bool {
-    let france = (42.3..51.1).contains(&lat) && (-4.9..7.7).contains(&lon) && !(lat > 50.5 && lon > 2.4) && !(lat > 47.6 && lon > 7.3);
-    let iberia = (36.0..43.8).contains(&lat) && (-9.6..3.4).contains(&lon);
-    let italy = (36.6..46.6).contains(&lat) && (6.6..18.6).contains(&lon) && !(lat > 45.8 && lon < 10.5 && lon > 8.0 && lat > 46.0);
-    ((france || italy) && country != Some("CH")) || iberia || desert_at(lat, lon)
-}
-
-pub use sim::map::desert_at;
 
 struct Style {
     compost: f64,
@@ -489,8 +500,8 @@ pub fn cut_fences_along_walls(m: &mut MapData) -> usize {
 fn open_driveways_only(m: &mut MapData) -> usize {
     let drives: Vec<(Vec2, Vec2, Vec<Vec2>, Vec2)> = m.yard_objects.iter().filter(|y| y.kind == YardKind::Driveway)
         .map(|y| { let (lo, hi) = bbox(&y.outline); (lo, hi, y.outline.clone(), crate::enclosure::drive_axis(m, &y.outline)) }).collect();
-    let aprons: Vec<(Vec2, Vec2, Vec2, f32)> = (0..m.buildings.len()).flat_map(|bi| sim::map::front_of(m, bi))
-        .filter_map(|f| f.garage.map(|(g0, g1)| (f.at((g0 + g1) * 0.5, 0.0), f.u, f.out, (g1 - g0) * 0.5 + 0.35))).collect();
+    let aprons: Vec<(Vec2, Vec2, Vec2, f32)> = (0..m.buildings.len()).flat_map(|bi| m.garage_candidates(bi))
+        .map(|(mid, u, out, w)| (mid, u, out, w * 0.5 + 0.35)).collect();
     if drives.is_empty() && aprons.is_empty() { return 0; }
     const NEAR: f32 = 0.8;
     crate::boundaries::cut_fences(m, |_, p, dir| {

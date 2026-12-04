@@ -9,6 +9,7 @@ mod collision;
 mod controls;
 mod creature;
 mod devlevel;
+mod drainage;
 mod drive;
 mod engine;
 mod explore;

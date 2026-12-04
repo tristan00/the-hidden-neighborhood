@@ -38,3 +38,35 @@ pub fn xml_element<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let body = &tail[tail.find('>')? + 1..];
     Some(&body[..body.find(&format!("</{name}>"))?])
 }
+
+pub(crate) fn median(v: &mut [f32]) -> f32 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    v.sort_by(f32::total_cmp);
+    let n = v.len();
+    (v[(n - 1) / 2] + v[n / 2]) * 0.5
+}
+
+pub(crate) fn pct_sorted(v: &[f32], q: f32) -> f32 {
+    if v.is_empty() {
+        return f32::NAN;
+    }
+    let pos = q * (v.len() - 1) as f32;
+    let lo = pos.floor() as usize;
+    let hi = pos.ceil() as usize;
+    v[lo] + (v[hi] - v[lo]) * (pos - lo as f32)
+}
+
+pub(crate) fn decode_png(bytes: &[u8]) -> Result<(usize, usize, usize, Vec<u8>), String> {
+    if !bytes.starts_with(b"\x89PNG") {
+        return Err("not a PNG".into());
+    }
+    let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
+    dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = dec.read_info().map_err(|e| format!("PNG: {e}"))?;
+    let mut buf = vec![0u8; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).map_err(|e| format!("PNG frame: {e}"))?;
+    buf.truncate(info.buffer_size());
+    Ok((info.width as usize, info.height as usize, info.color_type.samples(), buf))
+}

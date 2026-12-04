@@ -1,7 +1,8 @@
 
+use crate::authority::SourceKind;
 use crate::build::Projection;
 use crate::osm::{LatLon, Osm};
-use crate::scene::{point_in_polygon, BuildingKind, Hours, Scene, Source, Store, StoreCategory, Vec2};
+use crate::scene::{point_in_polygon, BuildingKind, Hours, Scene, Store, StoreCategory, Vec2};
 
 pub const MATCH_M: f32 = 20.0;
 pub const SAME_M: f32 = 60.0;
@@ -15,7 +16,7 @@ pub struct Place {
     pub brand_wikidata: String,
     pub category: String,
     pub opening_hours: String,
-    pub source: Source,
+    pub source: SourceKind,
     pub cuisine: Option<String>,
     pub drive_through: bool,
     pub outdoor_seating: bool,
@@ -46,7 +47,7 @@ pub fn from_brand_point(p: &crate::atp::BrandPoint) -> Option<Place> {
         brand_wikidata: p.brand_wikidata.clone(),
         category: p.category.clone(),
         opening_hours: p.opening_hours.clone(),
-        source: Source::Places,
+        source: SourceKind::Overture,
         cuisine: None,
         drive_through: false,
         outdoor_seating: false,
@@ -67,7 +68,11 @@ pub fn pois(osm: &Osm) -> Vec<Place> {
     let middle = |g: &[LatLon]| (g.iter().map(|p| p.0).sum::<f64>() / g.len().max(1) as f64, g.iter().map(|p| p.1).sum::<f64>() / g.len().max(1) as f64);
     let nodes = osm.nodes.iter().map(|n| (&n.tags, n.pos, true));
     let ways = osm.ways.iter().filter(|w| !w.geom.is_empty()).map(|w| (&w.tags, middle(&w.geom), false));
-    let relations = osm.relations.iter().filter(|r| !r.outers.is_empty()).map(|r| (&r.tags, middle(&r.outers[0]), false));
+    let relations: Vec<_> = osm.relations.iter().filter(|r| !r.outers.is_empty()).map(|r| {
+        let rings = crate::osm::assemble_rings(&r.outers);
+        let ring = rings.first().map(Vec::as_slice).unwrap_or(&r.outers[0]);
+        (&r.tags, middle(ring), false)
+    }).collect();
     let mut out = Vec::new();
     for (tags, (lat, lon), is_node) in nodes.chain(ways).chain(relations) {
         let tag = |k: &str| tags.get(k).map_or("", String::as_str);
@@ -91,7 +96,7 @@ pub fn pois(osm: &Osm) -> Vec<Place> {
             brand_wikidata: tag("brand:wikidata").to_string(),
             category,
             opening_hours: tag("opening_hours").to_string(),
-            source: Source::Osm,
+            source: SourceKind::Osm,
             cuisine: clean_cuisine(tag("cuisine")),
             drive_through: tag("drive_through") == "yes",
             outdoor_seating: tag("outdoor_seating") == "yes",
@@ -179,7 +184,7 @@ pub fn parse_hours(s: &str) -> Option<Hours> {
 
 pub fn apply(m: &mut Scene, places: &[Place], proj: &Projection) {
     let mut order: Vec<&Place> = places.iter().collect();
-    order.sort_by_key(|p| p.source != Source::Osm);
+    order.sort_by_key(|p| p.source != SourceKind::Osm);
     let mut stores: Vec<(Store, Vec2)> = Vec::new();
     for p in order {
         let (x, y) = proj.project((p.lat, p.lon));
@@ -232,6 +237,7 @@ pub fn apply(m: &mut Scene, places: &[Place], proj: &Projection) {
         stores.push((
             Store {
                 building: bi as u32,
+                pos: at,
                 name,
                 brand: p.brand.clone(),
                 brand_wikidata: p.brand_wikidata.clone(),

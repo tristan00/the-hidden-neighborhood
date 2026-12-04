@@ -64,6 +64,7 @@ fn tint(k: RoomKind) -> [u8; 3] {
         RoomKind::Bedroom => [216, 200, 236],
         RoomKind::Bathroom => [178, 226, 226],
         RoomKind::Office => [204, 230, 200],
+        RoomKind::GarageBay => [186, 192, 200],
         RoomKind::Utility | RoomKind::Storage => [200, 196, 188],
         _ => [222, 222, 222],
     }
@@ -75,8 +76,26 @@ fn panel(sheet: &mut Sheet, m: &MapData, it: &Interior, li: usize, at: Vec2) {
     let to = |p: Vec2| Vec2::new(at.x + (p.x - lo.x) * PX, at.y + (hi.y - p.y) * PX);
     let all = |p: &[Vec2]| p.iter().map(|q| to(*q)).collect::<Vec<_>>();
     let l = it.levels[li];
+    let (fz, cz) = (l.floor_z - b.base_m, l.ceiling_z - b.base_m);
     let here = |z: f32| (z - l.floor_z).abs() < 0.3;
-    sheet.fill(&all(&b.footprint), [255, 255, 255]);
+    let upper_part_only = l.kind == LevelKind::Storey && fz + 1.4 > b.height && !b.parts.is_empty();
+    let is_upper_storey = l.kind == LevelKind::Storey && it.levels.iter().take(li).any(|prev| prev.kind == LevelKind::Storey);
+    if upper_part_only {
+        sheet.fill(&all(&b.footprint), [205, 205, 205]);
+        for pt in b.parts.iter().filter(|pt| b.part_covers_level(pt, fz, cz)) {
+            sheet.fill(&all(&pt.outline), [255, 255, 255]);
+        }
+    } else {
+        sheet.fill(&all(&b.footprint), [255, 255, 255]);
+        if is_upper_storey && b.parts.iter().any(|pt| pt.top_m >= cz - 0.45) {
+            for pt in b.parts.iter().filter(|pt| pt.top_m < fz + 1.4) {
+                sheet.fill(&all(&pt.outline), [205, 205, 205]);
+            }
+        }
+    }
+    for hole in &b.holes {
+        sheet.fill(&all(hole), [110, 110, 110]);
+    }
     for r in it.rooms.iter().filter(|r| r.level as usize == li) {
         sheet.fill(&all(&r.outline), tint(r.kind));
     }
@@ -98,14 +117,30 @@ fn panel(sheet: &mut Sheet, m: &MapData, it: &Interior, li: usize, at: Vec2) {
         sheet.line(to(w.a), to(w.b), 2.5, [40, 40, 40]);
     }
     let edge: Vec<Vec2> = all(&b.footprint);
+    let fp_col = if upper_part_only { [145, 145, 145] } else { [20, 20, 20] };
     for k in 0..edge.len() {
-        sheet.line(edge[k], edge[(k + 1) % edge.len()], 3.5, [20, 20, 20]);
+        sheet.line(edge[k], edge[(k + 1) % edge.len()], 3.5, fp_col);
+    }
+    if upper_part_only {
+        for pt in b.parts.iter().filter(|pt| b.part_covers_level(pt, fz, cz)) {
+            let pe: Vec<Vec2> = all(&pt.outline);
+            for k in 0..pe.len() {
+                sheet.line(pe[k], pe[(k + 1) % pe.len()], 3.5, [20, 20, 20]);
+            }
+        }
+    }
+    for hole in &b.holes {
+        let he: Vec<Vec2> = all(hole);
+        for k in 0..he.len() {
+            sheet.line(he[k], he[(k + 1) % he.len()], 3.0, [20, 20, 20]);
+        }
     }
     for p in it.passages.iter().filter(|p| here(p.bottom_z) || p.kind == PassageKind::CatFlap && here(p.bottom_z - 0.1)) {
         let c = match p.kind {
             PassageKind::Doorway => [255, 255, 255],
             PassageKind::InnerDoorGap => [214, 150, 80],
             PassageKind::DoorGap | PassageKind::OpenDoor => [40, 170, 70],
+            PassageKind::GarageDoorGap => [235, 120, 20],
             PassageKind::CatFlap => [230, 40, 200],
             _ => continue,
         };

@@ -17,12 +17,16 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tools" / "yard"))
 from data import SIZE as YSIZE, sites as yard_sites
+from env_cache import CLIMATE_FEATS, ClimateStore
 from holdout_guard import is_train_clean
 from house import attributes
+from ml_common import EU_CC, eval_doc, export_gbdt, load_overture_roads, local_proj
 
 PROP_DIR = Path(r"D:\urban_life_data\property\places")
 EXP_DIR = Path(r"D:\urban_life_data\expanded")
 MODELS = ROOT / "crates" / "area_describer" / "models"
+METRICS_OUT = ROOT / "tmp" / "metrics_building.json"
+CLIM = ClimateStore()
 
 PROP_TRAIN = ("tournefeuille_fr", "hiltrup_de", "houten_nl", "uster_ch", "needham_us")
 PROP_TEST = ("balma_fr", "paderborn_de", "zeist_nl", "winterthur_ch", "lexington_us")
@@ -33,7 +37,7 @@ BASE_FEATS = [
     "dist_road", "lot_area", "lot_cover", "roof_r", "roof_g", "roof_b",
     "lat", "lon", "abs_lat", "is_us", "is_eu",
     "cc_ch", "cc_nl", "cc_fr", "cc_de", "cc_gb",
-]
+] + CLIMATE_FEATS
 
 CHAIN_FEATS = [
     "obs_height", "obs_ridge", "obs_rise", "obs_storeys",
@@ -51,13 +55,13 @@ STAGE_EXTRA = {
     "eaves": ["obs_storeys", "roof_is_flat", "roof_is_gable", "roof_is_hip", "nbr_h_med"],
     "rise": ["obs_height", "obs_storeys", "roof_is_gable", "roof_is_hip", "nbr_h_med"],
     "storeys": ["obs_height", "obs_ridge", "obs_rise", "roof_is_flat", "roof_is_gable", "roof_is_hip", "nbr_h_med", "nbr_st_med"],
-    "roof_shape": ["obs_height", "obs_storeys", "nbr_roof_flat", "nbr_roof_gable", "nbr_roof_hip"],
-    "roof_material": ["obs_height", "obs_ridge", "obs_rise", "obs_storeys", "roof_is_flat", "roof_is_gable", "roof_is_hip", "nbr_rm_tile", "nbr_rm_shingle"],
+    "roof_shape": ["obs_height", "obs_storeys", "nbr_roof_flat", "nbr_roof_gable", "nbr_roof_hip"] + CLIMATE_FEATS,
+    "roof_material": ["obs_height", "obs_ridge", "obs_rise", "obs_storeys", "roof_is_flat", "roof_is_gable", "roof_is_hip", "nbr_rm_tile", "nbr_rm_shingle"] + CLIMATE_FEATS,
     "wall": ["obs_height", "obs_ridge", "obs_rise", "obs_storeys", "roof_is_flat", "roof_is_gable", "roof_is_hip", "nbr_wall_brick", "nbr_wall_wood", "nbr_wall_stucco"],
-    "style": ["obs_height", "obs_ridge", "obs_rise", "obs_storeys", "roof_is_flat", "roof_is_gable", "roof_is_hip"],
+    "style": ["obs_height", "obs_ridge", "obs_rise", "obs_storeys", "roof_is_flat", "roof_is_gable", "roof_is_hip"] + CLIMATE_FEATS,
 }
 
-EU_CC = {"GB", "IE", "FR", "DE", "NL", "BE", "LU", "CH", "AT", "IT", "ES", "PT", "PL", "SE", "FI", "NO", "DK", "CZ", "EE"}
+N_GEO_BASE = N_BASE - len(CLIMATE_FEATS)
 
 ROOF_MAP = {
     "flat": "flat", "gable": "gable", "gabled": "gable", "hip": "hip", "hipped": "hip",
@@ -93,47 +97,12 @@ NEEDHAM_STYLE_MAP = {
 }
 
 
-def export(m, feats, path, classes=None):
-    trees = []
-    for it in m._predictors:
-        per = []
-        for pr in it:
-            n = pr.nodes
-            leaf = n["is_leaf"].astype(bool)
-            per.append({
-                "f": np.where(leaf, -1, n["feature_idx"]).astype(int).tolist(),
-                "t": [float(np.clip(v, -1e30, 1e30)) if not np.isnan(v) else 0.0 for v in n["num_threshold"]],
-                "m": n["missing_go_to_left"].astype(int).tolist(),
-                "l": n["left"].astype(int).tolist(),
-                "r": n["right"].astype(int).tolist(),
-                "v": [float(v) for v in n["value"]],
-            })
-        trees.append(per)
-    base = np.asarray(m._baseline_prediction, float).ravel().tolist()
-    doc = {"features": feats, "classes": [str(c) for c in classes] if classes is not None else [], "baseline": base, "trees": trees}
-    path.write_text(json.dumps(doc, separators=(",", ":")))
-    return doc
-
-
-def eval_doc(doc, X):
-    out = np.tile(np.array(doc["baseline"]), (len(X), 1))
-    for it in doc["trees"]:
-        for k, t in enumerate(it):
-            for r, x in enumerate(X):
-                n = 0
-                while t["f"][n] >= 0:
-                    v = x[t["f"][n]]
-                    left = t["m"][n] if np.isnan(v) else v <= t["t"][n]
-                    n = t["l"][n] if left else t["r"][n]
-                out[r, k] += t["v"][n]
-    return out
-
-
 def geo_vec(lat, lon, is_us, is_eu, cc=""):
     cc = (cc or "").upper()
     return [
         float(lat), float(lon), abs(float(lat)), float(is_us), float(is_eu),
         float(cc == "CH"), float(cc == "NL"), float(cc == "FR"), float(cc == "DE"), float(cc == "GB"),
+        *CLIM.vec(lat, lon),
     ]
 
 
@@ -305,6 +274,9 @@ def load_property():
         polys = [g for g, _ in raw]
         lots = [g for g, _ in z.get("lots", []) if g is not None and not g.is_empty] if z.get("lots") else []
         lat0, lon0, size = coords.get(name, (42.283, -71.240, 2000.0) if name == "needham_us" else (42.444, -71.228, 2000.0) if name == "lexington_us" else (48.0, 6.0, 2000.0))
+        split = "train" if name in PROP_TRAIN else "test"
+        if split == "train" and not is_train_clean(lat0, lon0):
+            continue
         ky = 111320.0
         kx = ky * math.cos(math.radians(lat0))
         roads = osm_roads(d / "osm.json", lambda lo, la: ((lo - lon0) * kx + size / 2.0, (la - lat0) * ky + size / 2.0))
@@ -317,7 +289,6 @@ def load_property():
         cc = name.split("_")[-1].upper()
         is_us = cc == "US"
         X = geom_feats(polys, roads, lots, rgb_fn, lat0, lon0, is_us=is_us, is_eu=not is_us, cc=cc)
-        split = "train" if name in PROP_TRAIN else "test"
         for i, (p, t) in enumerate(raw):
             fl = t.get("floors")
             try:
@@ -452,21 +423,16 @@ def load_overture():
         lon0 = float(tb["lon"][0].as_py())
         if split == "train" and not is_train_clean(lat0, lon0):
             continue
-        ky = 111320.0
-        kx = ky * math.cos(math.radians(lat0))
-        roads = []
-        rf = rdir / pf.name
-        if rf.exists():
-            tr = pq.read_table(rf, columns=["class", "geom_wkb"])
-            for c, g in zip(tr["class"].to_pylist(), tr["geom_wkb"].to_pylist()):
-                if c in ("footway", "path", "steps", "cycleway", "pedestrian"):
-                    continue
-                try:
-                    ln = wkb.loads(g)
-                    if ln.geom_type == "LineString":
-                        roads.append(LineString([((x - lon0) * kx, (y - lat0) * ky) for x, y in ln.coords]))
-                except Exception:
-                    pass
+        _, _, to_xy = local_proj(lat0, lon0)
+        roads = [
+            ln for ln, _ in load_overture_roads(
+                rdir / pf.name,
+                to_xy,
+                hw_filter=None,
+                min_len=0.0,
+                exclude_hw=("footway", "path", "steps", "cycleway", "pedestrian"),
+            )
+        ]
         n_raw = tb.num_rows
         hs = tb["height"].to_pylist()
         fls = tb["num_floors"].to_pylist()
@@ -487,7 +453,7 @@ def load_overture():
                     sg = max(sg.geoms, key=lambda q: q.area)
                 if sg.geom_type != "Polygon":
                     continue
-                lp = Polygon([((x - lon0) * kx, (y - lat0) * ky) for x, y in sg.exterior.coords]).buffer(0)
+                lp = Polygon([to_xy(x, y) for x, y in sg.exterior.coords]).buffer(0)
                 if lp.geom_type == "MultiPolygon":
                     lp = max(lp.geoms, key=lambda q: q.area)
                 if not lp.is_valid or not (35.0 <= lp.area <= 20000.0):
@@ -633,13 +599,15 @@ def attach_chain_feats(rows):
 
 def stage_cols(key):
     idx = {f: i for i, f in enumerate(FEATS)}
-    return list(range(N_BASE)) + [idx[f] for f in STAGE_EXTRA[key]]
+    return list(range(N_GEO_BASE)) + [idx[f] for f in STAGE_EXTRA[key]]
 
 
 def augment_stage(X, scols):
     names = [FEATS[i] for i in scols]
     nbr_cols = [k for k, n in enumerate(names) if n.startswith("nbr_")]
     obs_cols = [k for k, n in enumerate(names) if n.startswith("obs_") or n.startswith("roof_is_")]
+    clim_cols = [k for k, n in enumerate(names) if n.startswith("clim_")]
+    chain_cols = [k for k, n in enumerate(names) if n in CHAIN_FEATS]
     X1 = X.copy()
     X2 = X.copy()
     if nbr_cols:
@@ -649,8 +617,13 @@ def augment_stage(X, scols):
         X3[:, obs_cols] = np.nan
     X4 = X.copy()
     X4[:, 14:19] = np.nan
-    X4[:, N_BASE:] = np.nan
-    return np.vstack([X1, X2, X3, X4]), 4
+    if chain_cols:
+        X4[:, chain_cols] = np.nan
+    if clim_cols:
+        X5 = X4.copy()
+        X5[:, clim_cols] = np.nan
+        return np.vstack([X1, X2, X3, X4, X5]), [1.0, 1.0, 1.0, 1.0, 0.15]
+    return np.vstack([X1, X2, X3, X4]), [1.0, 1.0, 1.0, 1.0]
 
 
 def cap_per_site(rows, limit=2500):
@@ -673,34 +646,41 @@ def run_reg(rows, key, out_name, l2=2.5, min_leaf=20, min_target=None, lidar_boo
     te = [r for r in rows if r["split"] == "test" and np.isfinite(r[key]) and (min_target is None or r[key] >= min_target)]
     scols = stage_cols(key)
     Xraw = np.stack([r["X_full"][scols] for r in tr])
-    Xtr, reps = augment_stage(Xraw, scols)
+    Xtr, w_reps = augment_stage(Xraw, scols)
     cols_pos = [k for k in range(Xtr.shape[1]) if len(np.unique(Xtr[np.isfinite(Xtr[:, k]), k])) >= 2]
     feat_names = [FEATS[scols[k]] for k in cols_pos]
-    ytr = np.tile(np.array([r[key] for r in tr], float), reps)
-    sw = None
-    if lidar_boost > 1.0:
-        w0 = np.array([lidar_boost if (np.isfinite(r["eaves"]) and np.isfinite(r["ridge"])) else 1.0 for r in tr], float)
-        sw = np.tile(w0, reps)
+    ytr = np.tile(np.array([r[key] for r in tr], float), len(w_reps))
+    w0 = np.array([lidar_boost if (lidar_boost > 1.0 and np.isfinite(r["eaves"]) and np.isfinite(r["ridge"])) else 1.0 for r in tr], float)
+    sw = np.concatenate([w0 * rw for rw in w_reps])
     m = HistGradientBoostingRegressor(max_iter=260, learning_rate=0.05, max_leaf_nodes=31, min_samples_leaf=min_leaf, l2_regularization=l2, random_state=0).fit(Xtr[:, cols_pos], ytr, sample_weight=sw)
     med = float(np.median([r[key] for r in tr]))
     by = {}
     for r in te:
         by.setdefault(r["site"], []).append(r)
     ms_ch, ms_no, bs = [], [], []
+    chain_cols = [k for k, c in enumerate(scols) if FEATS[c] in CHAIN_FEATS]
     print(f"\n=== {key} (train={len(tr)} sites={len(set(r['site'] for r in tr))}, test={len(te)} sites={len(by)}) ===", flush=True)
     for _, lst in sorted(by.items()):
         X = np.stack([r["X_full"][scols] for r in lst])
         X0 = X.copy()
-        X0[:, N_BASE:] = np.nan
+        if chain_cols:
+            X0[:, chain_cols] = np.nan
         y = np.array([r[key] for r in lst], float)
         ms_ch.append(float(np.mean(np.abs(m.predict(X[:, cols_pos]) - y))))
         ms_no.append(float(np.mean(np.abs(m.predict(X0[:, cols_pos]) - y))))
         bs.append(float(np.mean(np.abs(med - y))))
     print(f"  out-of-city MAE: chained={np.mean(ms_ch):.3f} | unchained={np.mean(ms_no):.3f} | baseline={np.mean(bs):.3f}", flush=True)
     if out_name:
-        doc = export(m, feat_names, MODELS / out_name)
+        doc = export_gbdt(m, feat_names, path=MODELS / out_name)
         chk = np.abs(eval_doc(doc, Xtr[:200, cols_pos])[:, 0] - m.predict(Xtr[:200, cols_pos])).max()
         print(f"  exported {out_name}: {len(doc['trees'])} trees, {len(feat_names)} feats, max|diff|={chk:.2e}", flush=True)
+    return {
+        "train_n": len(tr), "train_sites": len(set(r["site"] for r in tr)),
+        "test_n": len(te), "test_sites": len(by),
+        "chained_mae": round(float(np.mean(ms_ch)), 4),
+        "unchained_mae": round(float(np.mean(ms_no)), 4),
+        "baseline_mae": round(float(np.mean(bs)), 4),
+    }
 
 
 def run_clf(rows, key, out_name, balance_pow=0.0, l2=3.0, min_leaf=20):
@@ -708,37 +688,49 @@ def run_clf(rows, key, out_name, balance_pow=0.0, l2=3.0, min_leaf=20):
     te = [r for r in rows if r["split"] == "test" and r[key] is not None]
     scols = stage_cols(key)
     Xraw = np.stack([r["X_full"][scols] for r in tr])
-    Xtr, reps = augment_stage(Xraw, scols)
+    Xtr, w_reps = augment_stage(Xraw, scols)
     cols_pos = [k for k in range(Xtr.shape[1]) if len(np.unique(Xtr[np.isfinite(Xtr[:, k]), k])) >= 2]
     feat_names = [FEATS[scols[k]] for k in cols_pos]
-    ytr = np.tile(np.array([r[key] for r in tr]), reps)
-    sw = None
+    y0 = np.array([r[key] for r in tr])
+    ytr = np.tile(y0, len(w_reps))
     if balance_pow > 0.0:
-        cnt = Counter(ytr)
-        tot = len(ytr)
-        sw = np.array([(tot / (len(cnt) * cnt[c])) ** balance_pow for c in ytr], float)
+        cnt = Counter(y0)
+        tot = len(y0)
+        w0 = np.array([(tot / (len(cnt) * cnt[c])) ** balance_pow for c in y0], float)
+    else:
+        w0 = np.ones(len(tr), float)
+    sw = np.concatenate([w0 * rw for rw in w_reps])
     m = HistGradientBoostingClassifier(max_iter=260, learning_rate=0.05, max_leaf_nodes=31, min_samples_leaf=min_leaf, l2_regularization=l2, random_state=0).fit(Xtr[:, cols_pos], ytr, sample_weight=sw)
-    common = Counter(ytr).most_common(1)[0][0]
+    common = Counter(y0).most_common(1)[0][0]
     by = {}
     for r in te:
         by.setdefault(r["site"], []).append(r)
     ms_ch, ms_no, bs = [], [], []
+    chain_cols = [k for k, c in enumerate(scols) if FEATS[c] in CHAIN_FEATS]
     print(f"\n=== {key} (train={len(tr)} sites={len(set(r['site'] for r in tr))}, test={len(te)} sites={len(by)}, classes={list(m.classes_)}) ===", flush=True)
     for _, lst in sorted(by.items()):
         if len(lst) < 10:
             continue
         X = np.stack([r["X_full"][scols] for r in lst])
         X0 = X.copy()
-        X0[:, N_BASE:] = np.nan
+        if chain_cols:
+            X0[:, chain_cols] = np.nan
         y = np.array([r[key] for r in lst])
         ms_ch.append(float(np.mean(m.predict(X[:, cols_pos]) == y)))
         ms_no.append(float(np.mean(m.predict(X0[:, cols_pos]) == y)))
         bs.append(float(np.mean(y == common)))
     print(f"  out-of-city acc: chained={np.mean(ms_ch):.1%} | unchained={np.mean(ms_no):.1%} | baseline-{common}={np.mean(bs):.1%}", flush=True)
     if out_name:
-        doc = export(m, feat_names, MODELS / out_name, m.classes_)
+        doc = export_gbdt(m, feat_names, m.classes_, MODELS / out_name)
         chk = np.abs(eval_doc(doc, Xtr[:200, cols_pos]) - m._raw_predict(Xtr[:200, cols_pos])).max()
         print(f"  exported {out_name}: {len(doc['trees'])} trees, {len(feat_names)} feats, max|diff|={chk:.2e}", flush=True)
+    return {
+        "train_n": len(tr), "train_sites": len(set(r["site"] for r in tr)),
+        "test_n": len(te), "test_sites": len(by),
+        "chained_acc": round(float(np.mean(ms_ch)), 4),
+        "unchained_acc": round(float(np.mean(ms_no)), 4),
+        "baseline_acc": round(float(np.mean(bs)), 4),
+    }
 
 
 def main():
@@ -749,14 +741,23 @@ def main():
     e_rows = load_bdtopo_and_cama()
     rows = p_rows + y_rows + o_rows + e_rows
     attach_chain_feats(rows)
-    print(f"loaded total={len(rows)} (prop={len(p_rows)}, yard={len(y_rows)}, overture={len(o_rows)}, bdtopo+cama={len(e_rows)})", flush=True)
-    run_reg(rows, "eaves", "height_prior.json" if do_export else None)
-    run_reg(rows, "rise", "rise_prior.json" if do_export else None, min_target=0.3)
-    run_reg(rows, "storeys", "storeys_prior.json" if do_export else None, l2=2.0, min_leaf=15, lidar_boost=3.0)
-    run_clf(rows, "roof_shape", "roof_prior.json" if do_export else None)
-    run_clf(rows, "roof_material", "roof_material_prior.json" if do_export else None)
-    run_clf(rows, "wall", "wall_prior.json" if do_export else None, balance_pow=0.25, l2=3.5)
-    run_clf(rows, "style", "style_prior.json" if do_export else None, l2=4.0, min_leaf=20)
+    clim_nan = float(np.isnan(np.stack([r["X"][N_BASE - len(CLIMATE_FEATS):N_BASE] for r in rows])).mean())
+    print(f"loaded total={len(rows)} (prop={len(p_rows)}, yard={len(y_rows)}, overture={len(o_rows)}, bdtopo+cama={len(e_rows)}) clim_nan={clim_nan:.4%}", flush=True)
+    res = {
+        "source": "Property (US/NL/CH/DE/FR) + Yard CAMA + Overture + BD TOPO + US CAMA + NASA POWER Climatology",
+        "total_rows": len(rows),
+        "climate_nan_rate": clim_nan,
+        "targets": {},
+    }
+    res["targets"]["eaves"] = run_reg(rows, "eaves", "height_prior.json" if do_export else None)
+    res["targets"]["rise"] = run_reg(rows, "rise", "rise_prior.json" if do_export else None, min_target=0.3)
+    res["targets"]["storeys"] = run_reg(rows, "storeys", "storeys_prior.json" if do_export else None, l2=2.0, min_leaf=15, lidar_boost=3.0)
+    res["targets"]["roof_shape"] = run_clf(rows, "roof_shape", "roof_prior.json" if do_export else None, l2=7.5, min_leaf=35)
+    res["targets"]["roof_material"] = run_clf(rows, "roof_material", "roof_material_prior.json" if do_export else None, l2=7.5, min_leaf=35)
+    res["targets"]["wall"] = run_clf(rows, "wall", "wall_prior.json" if do_export else None, balance_pow=0.25, l2=3.5)
+    res["targets"]["style"] = run_clf(rows, "style", "style_prior.json" if do_export else None, l2=10.0, min_leaf=35)
+    METRICS_OUT.parent.mkdir(parents=True, exist_ok=True)
+    METRICS_OUT.write_text(json.dumps(res, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

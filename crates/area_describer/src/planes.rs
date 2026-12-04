@@ -7,11 +7,11 @@ pub const VEC: usize = 12;
 pub const IN: usize = 5 + 3 + VEC;
 
 pub fn fill<T: Copy>(n: usize, mpp: f32, ring: &[Vec2], out: &mut [T], v: T) {
-    crate::raster::fill_poly(n, n, mpp, n as f32 * mpp, true, ring, out, v);
+    crate::raster::fill_poly(n, n, mpp, mpp, n as f32 * mpp, true, ring, out, v);
 }
 
 pub fn line(n: usize, mpp: f32, pts: &[Vec2], half: f32, out: &mut [u8]) {
-    crate::raster::fill_way(n, n, mpp, n as f32 * mpp, true, pts, half, out, 255);
+    crate::raster::fill_way(n, n, mpp, mpp, n as f32 * mpp, true, pts, half, out, 255);
 }
 
 pub fn vectors(m: &Scene) -> (usize, Vec<u8>) {
@@ -56,16 +56,16 @@ pub fn vectors(m: &Scene) -> (usize, Vec<u8>) {
 pub fn photo_planes(n: usize, cell: f32, a: &Aerial) -> Vec<u8> {
     let k = n * n;
     let mut out = vec![0u8; 4 * k];
-    let mpp = a.m_per_px();
-    let sub = (cell as f64 / mpp).ceil().max(1.0) as usize;
+    let (mpp_x, mpp_y) = (a.m_per_px(), a.m_per_px_y());
+    let sub = (cell as f64 / mpp_x.min(mpp_y)).ceil().max(1.0) as usize;
     let d = (sub * sub) as f32;
     for r in 0..n {
         for c in 0..n {
             let mut acc = [0f32; 4];
             for sr in 0..sub {
-                let fy = (r as f64 + (sr as f64 + 0.5) / sub as f64) * cell as f64 / mpp - 0.5;
+                let fy = (r as f64 + (sr as f64 + 0.5) / sub as f64) * cell as f64 / mpp_y - 0.5;
                 for sc in 0..sub {
-                    let fx = (c as f64 + (sc as f64 + 0.5) / sub as f64) * cell as f64 / mpp - 0.5;
+                    let fx = (c as f64 + (sc as f64 + 0.5) / sub as f64) * cell as f64 / mpp_x - 0.5;
                     crate::raster::sample_u8_add(&a.rgb, a.w, a.h, 3, fx, fy, &mut acc[..3]);
                     crate::raster::sample_u8_add(&a.nir, a.w, a.h, 1, fx, fy, &mut acc[3..4]);
                 }

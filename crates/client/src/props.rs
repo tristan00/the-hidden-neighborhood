@@ -1,12 +1,11 @@
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use bevy::prelude::*;
-use sim::map::{land, FixtureDetail, Land, MapData, PropKind, Vec2 as MapVec2, DECK_SIZE, DECK_TOP};
+use sim::map::{land, FixtureDetail, Land, MapData, PropKind, Vec2 as MapVec2};
 
 use crate::engine::look;
 use crate::fixtures::{self, say, INK, WHITE};
 use crate::flora::leaves::LeafGeo;
-use crate::flora::plant::{clump, Plant};
 use crate::geom::{rgb, Geo};
 use crate::kit::{arch, polygon, rounded, Kit};
 use crate::paint::{candy, shade};
@@ -128,22 +127,11 @@ pub fn deck_frame(k: &mut Kit, w: f32, d: f32, top: f32, tone: Color) {
         k.paint(shade(tone, 0.8 + 0.1 * ((i * 7 % 5) as f32 / 5.0)), S::Timber, 0.1);
     })
     .paint(shade(tone, 0.7), S::Timber, 0.9)
-    .boxes(&[(v(0.0, top - 0.13, -d * 0.5 + 0.02), v(w, 0.18, 0.04)), (v(0.0, top - 0.13, d * 0.5 - 0.02), v(w, 0.18, 0.04))])
-    .pair_x(w * 0.5 - 0.02, top - 0.13, 0.0, v(0.04, 0.18, d));
+    .boxes(&[(v(0.0, top - 0.09, -d * 0.5 + 0.02), v(w, 0.14, 0.04)), (v(0.0, top - 0.09, d * 0.5 - 0.02), v(w, 0.14, 0.04))])
+    .pair_x(w * 0.5 - 0.02, top - 0.09, 0.0, v(0.04, 0.14, d));
     for z in [-d * 0.45, 0.0, d * 0.45] {
-        k.pair_x((w * 0.5 - 0.02) * 0.95, top * 0.3, z, v(0.09, top * 0.6, 0.09));
+        k.pair_x((w * 0.5 - 0.02) * 0.95, (top - 0.14).max(0.06) * 0.5, z, v(0.09, (top - 0.14).max(0.06), 0.09));
     }
-}
-
-fn deck(k: &mut Kit, leaf: &mut LeafGeo) {
-    let (w, d) = DECK_SIZE;
-    deck_frame(k, w, d, DECK_TOP, OAK);
-    let (x0, x1, z0, z1) = (-w * 0.5 + 0.05, w * 0.5 - 0.05, -d * 0.5 + 0.05, d * 0.5 - 0.05);
-    rail(k, v(x0, DECK_TOP, z1), v(x1, DECK_TOP, z1), 0.5, OAK);
-    rail(k, v(x1, DECK_TOP, z1), v(x1, DECK_TOP, z0), 0.5, OAK);
-    let at = v(-1.2, DECK_TOP, -0.8);
-    pot(k, at, 0.2, 0.36, candy(172, 92, 62));
-    clump(leaf, Plant::Daisy, k.p(at + Vec3::Y * 0.32), 0.45, 1, 7);
 }
 
 pub fn rail(k: &mut Kit, a: Vec3, b: Vec3, h: f32, col: Color) {
@@ -372,8 +360,14 @@ pub fn prop(k: &mut Kit, m: &mut Marks, kind: PropKind, st: &Street) {
         }
         PropKind::Dumpster => return dumpster(k, v(3.0, 1.4, 1.4), pick(&[candy(48, 92, 62), candy(52, 82, 122), candy(92, 96, 92)], seed >> 5)),
         PropKind::Compost => return compost(k, 1.0, 0.8),
-        PropKind::Deck => return deck(k, m.leaf),
         PropKind::Mailbox => return mailbox(k, pick(&[candy(44, 46, 48), candy(226, 226, 220), candy(44, 66, 104)], seed >> 4)),
+        PropKind::GreaseTrap => return grease_trap(k),
+        PropKind::PalletStack => return pallet_stack(k, seed),
+        PropKind::CrateStack => return crate_stack(k, seed),
+        PropKind::ExhaustVent => return exhaust_vent(k),
+        PropKind::FallenLog => return fallen_log(k, seed),
+        PropKind::RockPile => return rock_pile(k, seed),
+        PropKind::Burrow => return burrow(k),
         PropKind::StreetSign => return,
         k => match k.fixture() { Some(f) => f, None => return },
     };
@@ -570,4 +564,227 @@ pub fn bowls(k: &mut Kit) {
             .paint(fill, if x < 0.0 { S::Gravel } else { S::Glass }, 0.05)
             .turn(v(x, 0.03, 0.0), Vec3::Y, &[(0.074, 0.0), (0.074, 0.012), (0.0, if x < 0.0 { 0.03 } else { 0.012 })], 18);
     }
+}
+
+pub fn grease_trap(k: &mut Kit) {
+    k.paint(candy(94, 98, 102), S::Metal, 0.35)
+        .boxed(v(0.0, 0.42, 0.0), v(1.06, 0.84, 0.84))
+        .paint(candy(62, 66, 70), S::Metal, 0.2)
+        .boxed(v(0.0, 0.86, 0.0), v(1.12, 0.06, 0.90))
+        .pair_x(0.46, 0.90, 0.36, v(0.06, 0.05, 0.06))
+        .pair_x(0.46, 0.90, -0.36, v(0.06, 0.05, 0.06))
+        .paint(candy(44, 38, 30), S::Glass, 0.1)
+        .boxed(v(0.0, 0.895, 0.0), v(0.75, 0.01, 0.55))
+        .paint(STEEL, S::Galvanised, 0.0)
+        .rod(v(-0.53, 0.62, 0.0), v(-0.72, 0.62, 0.0), 0.04)
+        .rod(v(0.53, 0.28, 0.0), v(0.72, 0.28, 0.0), 0.04);
+}
+
+pub fn pallet_stack(k: &mut Kit, seed: u32) {
+    let tiers = 4 + (seed % 3) as i32;
+    for t in 0..tiers {
+        let y = t as f32 * 0.15;
+        let twist = ((sim::map::vary(t as f32, 1.0, seed) % 11) as f32 - 5.0) * 0.012;
+        k.within(v(0.0, y, 0.0), Quat::from_rotation_y(twist), |k| {
+            k.paint(shade(OAK, 0.82 + 0.05 * (t % 3) as f32), S::Timber, 0.9);
+            for sx in [-0.52f32, 0.0, 0.52] {
+                for sz in [-0.42f32, 0.0, 0.42] {
+                    k.boxed(v(sx, 0.055, sz), v(0.11, 0.09, 0.11));
+                }
+            }
+            for i in 0..6 {
+                let z = (i as f32 / 5.0 - 0.5) * 0.92;
+                k.boxed(v(0.0, 0.12, z), v(1.2, 0.026, 0.11));
+            }
+            for sz in [-0.42f32, 0.0, 0.42] {
+                k.boxed(v(0.0, 0.012, sz), v(1.2, 0.022, 0.10));
+            }
+        });
+    }
+}
+
+pub fn crate_stack(k: &mut Kit, seed: u32) {
+    let cols = [candy(46, 98, 152), candy(182, 62, 46), candy(54, 128, 72), candy(166, 126, 74)];
+    for (idx, (x, y, z)) in [(-0.28f32, 0.18, -0.22), (0.28, 0.18, -0.22), (-0.26, 0.18, 0.24), (0.26, 0.18, 0.24), (-0.26, 0.54, -0.18), (0.24, 0.54, 0.16), (0.0, 0.90, -0.02)].into_iter().enumerate() {
+        let col = cols[(seed as usize + idx) % cols.len()];
+        k.paint(col, if idx % 3 == 0 { S::Timber } else { S::Plastic }, 0.35)
+            .boxed(v(x, y, z), v(0.48, 0.34, 0.40))
+            .paint(shade(col, 0.72), S::Plain, 0.0)
+            .boxed(v(x, y + 0.16, z), v(0.40, 0.04, 0.32));
+    }
+}
+
+pub fn exhaust_vent(k: &mut Kit) {
+    k.paint(STEEL, S::Galvanised, 0.1)
+        .boxed(v(0.0, 0.45, 0.0), v(0.86, 0.88, 0.68))
+        .taper(v(0.0, 0.88, -0.1), v(0.0, 2.2, -0.1), 0.20, 0.18, 10)
+        .paint(candy(54, 58, 62), S::Metal, 0.2);
+    for i in 0..5 {
+        k.boxed(v(0.0, 0.18 + i as f32 * 0.13, 0.35), v(0.70, 0.04, 0.03));
+    }
+}
+
+pub fn fallen_log(k: &mut Kit, seed: u32) {
+    let len = 2.2 + (seed % 7) as f32 * 0.18;
+    let r = 0.22 + (seed % 4) as f32 * 0.025;
+    k.paint(candy(92, 72, 54), S::Bark, 0.2)
+        .taper(v(-len * 0.5, r * 0.82, 0.0), v(len * 0.5, r * 0.76, 0.0), r, r * 0.84, 12)
+        .taper(v(-len * 0.12, r * 0.95, 0.04), v(len * 0.08, r * 1.55, 0.28), r * 0.35, r * 0.16, 8)
+        .paint(candy(168, 134, 92), S::Plain, 0.0)
+        .turn(v(-len * 0.5, r * 0.82, 0.0), -Vec3::X, &[(r * 0.88, 0.0), (0.0, 0.01)], 10)
+        .paint(candy(24, 18, 14), S::Plain, 0.0)
+        .turn(v(len * 0.5, r * 0.76, 0.0), Vec3::X, &[(r * 0.55, 0.0), (0.0, 0.01)], 10)
+        .paint(candy(72, 106, 52), S::Litter, 0.0)
+        .ball(v(-len * 0.18, r * 1.48, -0.04), v(0.45, 0.08, 0.22));
+}
+
+pub fn rock_pile(k: &mut Kit, seed: u32) {
+    let stones = [
+        (v(0.0, 0.24, 0.0), v(0.55, 0.36, 0.48)),
+        (v(-0.42, 0.18, 0.24), v(0.42, 0.28, 0.38)),
+        (v(0.40, 0.20, 0.22), v(0.44, 0.30, 0.36)),
+        (v(0.18, 0.18, -0.36), v(0.48, 0.28, 0.34)),
+        (v(-0.28, 0.16, -0.30), v(0.38, 0.24, 0.34)),
+        (v(-0.08, 0.46, 0.05), v(0.36, 0.24, 0.30)),
+    ];
+    for (i, (p, sz)) in stones.into_iter().enumerate() {
+        let tone = 0.82 + 0.12 * ((seed + i as u32 * 5) % 4) as f32;
+        k.paint(shade(candy(126, 124, 118), tone), S::Concrete, 0.0).ball(p, sz);
+    }
+}
+
+pub fn burrow(k: &mut Kit) {
+    k.paint(candy(98, 76, 54), S::Soil, 0.0)
+        .ball(v(0.0, 0.12, -0.12), v(0.68, 0.24, 0.58))
+        .paint(candy(18, 14, 12), S::Plain, 0.0)
+        .turn(v(0.0, 0.12, 0.22), Vec3::Z, &[(0.19, 0.0), (0.16, 0.04), (0.0, 0.05)], 14)
+        .paint(candy(74, 96, 48), S::Litter, 0.0)
+        .ball(v(-0.28, 0.20, -0.18), v(0.28, 0.10, 0.24));
+}
+
+pub fn bird_feeder(k: &mut Kit, h: f32) {
+    let top = h.clamp(1.2, 1.9);
+    k.paint(candy(54, 56, 58), S::Metal, 0.25)
+        .taper(Vec3::ZERO, Vec3::Y * (top - 0.34), 0.022, 0.022, 10)
+        .paint(OAK, S::Timber, 0.9)
+        .boxed(v(0.0, top - 0.32, 0.0), v(0.34, 0.03, 0.34))
+        .paint(candy(206, 186, 122), S::Gravel, 0.0)
+        .taper(v(0.0, top - 0.30, 0.0), v(0.0, top - 0.08, 0.0), 0.075, 0.075, 12)
+        .paint(candy(56, 98, 66), S::Paint, 0.35)
+        .turn(v(0.0, top - 0.08, 0.0), Vec3::Y, &[(0.22, 0.0), (0.15, 0.06), (0.0, 0.12)], 12);
+    for sx in [-0.14f32, 0.14] {
+        k.paint(OAK, S::Timber, 0.9).rod(v(sx, top - 0.26, 0.0), v(sx * 1.4, top - 0.26, 0.0), 0.009);
+    }
+}
+
+pub fn bird_bath(k: &mut Kit, h: f32) {
+    let top = h.clamp(0.55, 0.95);
+    k.paint(candy(184, 180, 172), S::Concrete, 0.0)
+        .turn(Vec3::ZERO, Vec3::Y, &[(0.22, 0.0), (0.18, 0.07), (0.09, 0.14), (0.075, top - 0.14), (0.12, top - 0.09), (0.34, top - 0.03), (0.35, top), (0.31, top), (0.26, top - 0.05), (0.0, top - 0.06)], 24)
+        .paint(candy(74, 148, 174), S::Glass, 0.08)
+        .turn(v(0.0, top - 0.035, 0.0), Vec3::Y, &[(0.28, 0.0), (0.0, 0.005)], 20);
+}
+
+pub fn food_caddy(k: &mut Kit, open: bool) {
+    let green = candy(42, 108, 64);
+    k.paint(green, S::Plastic, 0.4)
+        .round(v(0.0, 0.16, 0.0), v(0.32, 0.30, 0.28), 0.02, Quat::IDENTITY)
+        .paint(shade(green, 0.85), S::Plastic, 0.4)
+        .turned(
+            if open { v(0.0, 0.42, -0.14) } else { v(0.0, 0.32, 0.0) },
+            v(0.34, 0.04, 0.30),
+            if open { Quat::from_rotation_x(-1.15) } else { Quat::IDENTITY },
+        )
+        .paint(DARK, S::Plastic, 0.5)
+        .rod(v(-0.17, 0.24, 0.0), v(-0.17, 0.36, 0.08), 0.01)
+        .rod(v(0.17, 0.24, 0.0), v(0.17, 0.36, 0.08), 0.01)
+        .rod(v(-0.17, 0.36, 0.08), v(0.17, 0.36, 0.08), 0.01);
+}
+
+pub fn compost_tumbler(k: &mut Kit, open: bool) {
+    k.paint(DARK, S::Metal, 0.3);
+    for sx in [-0.42f32, 0.42] {
+        k.rod(v(sx, 0.0, -0.34), v(sx, 0.72, 0.0), 0.022)
+            .rod(v(sx, 0.0, 0.34), v(sx, 0.72, 0.0), 0.022);
+    }
+    k.rod(v(-0.46, 0.72, 0.0), v(0.46, 0.72, 0.0), 0.025)
+        .paint(candy(40, 44, 46), S::Plastic, 0.45)
+        .turn(v(-0.36, 0.72, 0.0), Vec3::X, &[(0.0, 0.0), (0.34, 0.02), (0.36, 0.36), (0.34, 0.70), (0.0, 0.72)], 18);
+    if open {
+        k.paint(candy(78, 58, 40), S::Litter, 0.0).boxed(v(0.0, 1.04, 0.14), v(0.32, 0.06, 0.22));
+    }
+}
+
+pub fn chicken_coop(k: &mut Kit) {
+    let wood = candy(164, 114, 72);
+    k.paint(shade(wood, 0.85), S::Timber, 0.1);
+    for sx in [-0.72f32, 0.72] {
+        for sz in [-0.48f32, 0.48] {
+            k.boxed(v(sx, 0.45, sz), v(0.07, 0.90, 0.07));
+        }
+    }
+    k.paint(wood, S::Timber, 0.9)
+        .boxed(v(-0.28, 0.76, 0.0), v(0.88, 0.62, 0.96))
+        .boxed(v(-0.80, 0.64, 0.0), v(0.28, 0.34, 0.64))
+        .paint(candy(82, 86, 90), S::Shingle, 0.0)
+        .turned(v(-0.28, 1.15, 0.0), v(1.06, 0.05, 1.12), Quat::from_rotation_x(0.14))
+        .paint(shade(wood, 0.9), S::Timber, 0.9)
+        .turned(v(0.28, 0.24, 0.0), v(0.46, 0.03, 0.24), Quat::from_rotation_z(-0.55))
+        .paint(STEEL, S::Galvanised, 0.0);
+    for i in 0..5 {
+        let x = 0.18 + i as f32 * 0.13;
+        k.rod(v(x, 0.0, 0.48), v(x, 0.86, 0.48), 0.008)
+            .rod(v(x, 0.0, -0.48), v(x, 0.86, -0.48), 0.008);
+    }
+    k.rod(v(0.16, 0.86, 0.48), v(0.72, 0.86, 0.48), 0.015)
+        .rod(v(0.16, 0.86, -0.48), v(0.72, 0.86, -0.48), 0.015);
+}
+
+pub fn wheelbarrow(k: &mut Kit) {
+    k.paint(candy(44, 104, 62), S::Metal, 0.35)
+        .boxed(v(0.05, 0.44, 0.0), v(0.68, 0.26, 0.52))
+        .paint(DARK, S::Rubber, 0.0)
+        .turn(v(0.46, 0.18, 0.0), Vec3::Z, &[(0.0, -0.045), (0.18, -0.045), (0.18, 0.045), (0.0, 0.045)], 16)
+        .paint(OAK, S::Timber, 0.9);
+    for sz in [-0.22f32, 0.22] {
+        k.rod(v(-0.52, 0.46, sz), v(0.46, 0.18, sz * 0.45), 0.022)
+            .rod(v(-0.22, 0.0, sz), v(-0.18, 0.34, sz), 0.018);
+    }
+}
+
+pub fn garden_bike(k: &mut Kit, look: u32) {
+    let frame = [candy(182, 46, 42), candy(42, 92, 154), candy(52, 128, 76), candy(218, 168, 36)][(look % 4) as usize];
+    k.paint(DARK, S::Rubber, 0.0);
+    for sx in [-0.52f32, 0.52] {
+        k.ring(v(sx, 0.33, 0.0), 0.32, 0.028, Vec3::Z);
+    }
+    k.paint(frame, S::Metal, 0.3)
+        .rod(v(-0.52, 0.33, 0.0), v(-0.08, 0.35, 0.0), 0.018)
+        .rod(v(-0.08, 0.35, 0.0), v(0.42, 0.72, 0.0), 0.018)
+        .rod(v(-0.08, 0.35, 0.0), v(-0.16, 0.78, 0.0), 0.018)
+        .rod(v(-0.16, 0.72, 0.0), v(0.42, 0.72, 0.0), 0.018)
+        .rod(v(0.52, 0.33, 0.0), v(0.40, 0.86, 0.0), 0.018)
+        .paint(DARK, S::Plastic, 0.4)
+        .boxed(v(-0.18, 0.82, 0.0), v(0.22, 0.06, 0.12))
+        .rod(v(0.40, 0.86, -0.24), v(0.40, 0.86, 0.24), 0.015);
+}
+
+pub fn garden_hose(k: &mut Kit) {
+    k.paint(DARK, S::Metal, 0.3)
+        .boxed(v(0.0, 0.20, 0.0), v(0.32, 0.40, 0.26))
+        .paint(candy(44, 136, 72), S::Plastic, 0.35);
+    for i in 0..4 {
+        k.ring(v(0.0, 0.22, 0.0), 0.16 + i as f32 * 0.022, 0.014, Vec3::X);
+    }
+}
+
+pub fn patio_umbrella(k: &mut Kit, h: f32, look: u32) {
+    let top = h.clamp(2.0, 2.5);
+    let col = [candy(186, 56, 48), candy(46, 98, 146), candy(52, 118, 74), candy(224, 212, 184)][(look % 4) as usize];
+    k.paint(candy(86, 86, 88), S::Concrete, 0.0)
+        .turn(Vec3::ZERO, Vec3::Y, &[(0.26, 0.0), (0.24, 0.08), (0.05, 0.10)], 16)
+        .paint(STEEL, S::Galvanised, 0.1)
+        .taper(v(0.0, 0.08, 0.0), v(0.0, top, 0.0), 0.024, 0.022, 10)
+        .paint(col, S::Fabric, 0.0)
+        .turn(v(0.0, top - 0.32, 0.0), Vec3::Y, &[(1.15, 0.0), (0.78, 0.22), (0.0, 0.36)], 10);
 }

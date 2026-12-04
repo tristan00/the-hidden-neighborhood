@@ -2,14 +2,11 @@ use crate::authority::{SidewalkClaim, SourceKind};
 use crate::found::Found;
 use crate::reconcile::Cover;
 use crate::scene::{Scene, Vec2, WalkSides, Way};
+use crate::util::median;
 use area::{GroundKind, ParkingKind, Sides};
 
 fn cross(a: Vec2, b: Vec2) -> f32 { a.x * b.y - a.y * b.x }
 fn sub(a: Vec2, b: Vec2) -> Vec2 { Vec2::new(a.x - b.x, a.y - b.y) }
-fn median(values: &mut [f32]) -> f32 {
-    values.sort_by(f32::total_cmp);
-    (values[(values.len() - 1) / 2] + values[values.len() / 2]) * 0.5
-}
 
 fn station(q: Vec2, u: Vec2, edges: &[Vec<Vec2>], walks: bool) -> Option<f32> {
     let normal = Vec2::new(-u.y, u.x);
@@ -185,11 +182,13 @@ fn profile(cover: &Cover, c: Vec2, n: Vec2, side: &mut Side) {
 }
 
 pub fn sections(scene: &mut Scene, layers: &[Found]) {
-    if !layers.iter().any(|l| l.street_surfaces) {
+    let mut street_layers: Vec<&Found> = layers.iter().filter(|l| l.street_surfaces && !l.source.is_modelled()).collect();
+    if street_layers.is_empty() {
         return;
     }
+    street_layers.sort_by_key(|l| crate::authority::rank(l.source, crate::authority::Attr::Geometry));
     let mut cover = Cover::new(scene.width, 0.25);
-    for g in layers.iter().flat_map(|l| &l.ground) {
+    for g in street_layers.into_iter().flat_map(|l| &l.ground) {
         cover.stamp(&g.outline, &g.holes, g.kind as u16 + 1);
     }
     let roads = scene.roads.clone();
@@ -283,5 +282,25 @@ mod tests {
         let ring = |lo: f32, hi: f32| closed(&[Vec2::new(0.0, lo), Vec2::new(100.0, lo), Vec2::new(100.0, hi), Vec2::new(0.0, hi)]);
         assert!((measure(&way, &[], &[ring(18.5, 21.5)], true).unwrap() - 3.0).abs() < 0.001);
         assert!(measure(&way, &[], &[ring(22.0, 25.0)], true).is_none());
+    }
+
+    #[test]
+    fn sections_ignores_non_street_surface_layers() {
+        let strip = |kind, lo: f32, hi: f32| area::Ground::new(kind, vec![Vec2::new(0.0, lo), Vec2::new(100.0, lo), Vec2::new(100.0, hi), Vec2::new(0.0, hi)]);
+        let street = Found {
+            source: SourceKind::Register,
+            street_surfaces: true,
+            ground: vec![strip(GroundKind::Carriageway, 47.0, 53.0), strip(GroundKind::Footway, 53.0, 55.0)],
+            ..Default::default()
+        };
+        let other = Found {
+            source: SourceKind::Register,
+            street_surfaces: false,
+            ground: vec![strip(GroundKind::Park, 0.0, 100.0)],
+            ..Default::default()
+        };
+        let mut scene = Scene { width: 100.0, height: 100.0, roads: vec![Way::new(vec![Vec2::new(0.0, 50.0), Vec2::new(100.0, 50.0)], 6.0)], ..Default::default() };
+        sections(&mut scene, &[street, other]);
+        assert_eq!((scene.roads[0].walk_m, scene.roads[0].walk_sides), (2.0, WalkSides::Left));
     }
 }

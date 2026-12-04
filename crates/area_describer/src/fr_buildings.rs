@@ -75,10 +75,14 @@ pub fn apply(m: &mut Scene, fr: &[FrBuilding], proj: &Projection, lots_from: usi
         let Some(k) = rings.iter().position(|r| point_in_polygon(c, r)) else { continue };
         let f = &fr[k];
         if let Some(w) = f.wall {
-            b.wall = Some(w);
+            b.wall = crate::authority::Claim::known(crate::authority::SourceKind::Register, w);
         }
-        b.roof.material = f.roof.or(b.roof.material);
-        b.year_built = b.year_built.or(f.year);
+        if let Some(r) = f.roof {
+            b.roof.material = crate::authority::Claim::known(crate::authority::SourceKind::Register, r);
+        }
+        if !b.year_built.is_known() {
+            b.year_built = crate::authority::Claim::from_opt(crate::authority::SourceKind::Register, f.year);
+        }
         let m2 = signed_area(&b.footprint).abs();
         if f.light && matches!(b.kind, BuildingKind::House | BuildingKind::Other) && m2 < 40.0 {
             b.retype(BuildingKind::Shed);
@@ -89,7 +93,7 @@ pub fn apply(m: &mut Scene, fr: &[FrBuilding], proj: &Projection, lots_from: usi
         }
         if let Some(st) = f.storeys {
             b.storeys = st;
-            b.observed_storeys = Some(st as f32);
+            b.observed_storeys = crate::authority::Claim::known(crate::authority::SourceKind::Register, st as f32);
         }
         if matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) && matches!(f.usage.as_str(), "Industriel" | "Commercial et services" | "Agricole" | "Religieux" | "Sportif") {
             b.retype(BuildingKind::Other);

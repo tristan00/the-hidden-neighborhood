@@ -84,7 +84,7 @@ fn cars(m: &MapData, all: &[Solid], out: &mut Vec<Check>) {
             else if m.crossings.iter().any(|c| c.marks.is_some() && s.outline.iter().any(|p| { let (dx, dy) = (p.x - c.at.x, p.y - c.at.y); (dx * c.along.x + dy * c.along.y).abs() < 3.0 && (dy * c.along.x - dx * c.along.y).abs() < c.width * 0.5 })) { Some("on a crossing") }
             else if drives.iter().any(|d| s.outline.iter().any(|p| point_in_polygon(*p, d) || dist_to_boundary(d, *p) < 0.2)) { Some("across a drive") }
             else if m.props.iter().any(|p| p.kind == PropKind::Hydrant && p.pos.dist(s.at) < 4.5) { Some("at a hydrant") }
-            else if m.props.iter().enumerate().any(|(pi, p)| !matches!(p.kind, PropKind::Drain | PropKind::Fixture(area::FixtureKind::Manhole)) && (p.kind == PropKind::Tree || m.prop_size(pi).is_some()) && point_in_polygon(p.pos, &s.outline)) { Some("through a street fixture") }
+            else if m.props.iter().enumerate().any(|(pi, p)| p.kind != PropKind::Fixture(area::FixtureKind::Manhole) && (p.kind == PropKind::Tree || m.prop_size(pi).is_some()) && point_in_polygon(p.pos, &s.outline)) { Some("through a street fixture") }
             else if m.roads.iter().filter(|w| !w.service && w.drawn).filter(|w| s.outline.iter().any(|p| dist_to_way(*p, w) < w.width * 0.5 - 0.1)).count() > 1 { Some("in a junction") }
             else if m.roads.iter().any(|w| w.class == Some(StreetClass::Motorway) && dist_to_way(s.at, w) < w.width * 0.5) { Some("on a motorway") }
             else { None };
@@ -97,7 +97,12 @@ fn cars(m: &MapData, all: &[Solid], out: &mut Vec<Check>) {
 }
 
 fn drains(m: &MapData, out: &mut Vec<Check>) {
-    let drains: Vec<Vec2> = m.props.iter().filter(|p| p.kind == PropKind::Drain).map(|p| p.pos).collect();
+    let inlets: Vec<(usize, &sim::map::DrainNode)> = m
+        .drain_nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| matches!(n.kind, sim::map::DrainNodeKind::CurbInlet | sim::map::DrainNodeKind::GrateInlet))
+        .collect();
     let mut dry = Vec::new();
     let mut n = 0;
     for w in m.roads.iter().filter(|w| w.drawn && !w.service && w.kerbed() && !w.is_bridge()) {
@@ -108,12 +113,22 @@ fn drains(m: &MapData, out: &mut Vec<Check>) {
             s += 20.0;
             if streets::at_edge(m, q) { continue }
             n += 1;
-            if !drains.iter().any(|d| d.dist(q) < DRAIN_REACH_M) { dry.push((q, String::new())); }
+            if !inlets.iter().any(|(_, d)| d.pos.dist(q) < DRAIN_REACH_M) { dry.push((q, String::new())); }
         }
     }
     limit(out, "kerbed streets with no inlet within 75 m", dry, n, 0.0);
-    let stray: Vec<(Vec2, String)> = m.props.iter().enumerate().filter(|(i, p)| p.kind == PropKind::Drain && m.detail_of(*i).is_none()).filter(|(_, p)| !m.footing(p.pos).cover.carriageway() || m.kerb_edge(p.pos) < -0.6).map(|(_, p)| (p.pos, String::new())).collect();
-    limit(out, "made inlets out of the gutter", stray, drains.len(), 0.0);
+    let stray: Vec<(Vec2, String)> = inlets
+        .iter()
+        .filter(|(_, d)| !d.recorded && (!m.footing(d.pos).cover.carriageway() || m.kerb_edge(d.pos) < -0.6))
+        .map(|(_, d)| (d.pos, String::new()))
+        .collect();
+    limit(out, "made inlets out of the gutter", stray, inlets.len(), 0.0);
+    let lonely: Vec<(Vec2, String)> = inlets
+        .iter()
+        .filter(|(i, _)| !m.drain_pipes.iter().any(|p| p.from as usize == *i || p.to as usize == *i))
+        .map(|(_, d)| (d.pos, String::new()))
+        .collect();
+    limit(out, "inlets disconnected from a drainage pipe", lonely, inlets.len(), 0.0);
 }
 
 fn sidewalks(m: &MapData, out: &mut Vec<Check>) {

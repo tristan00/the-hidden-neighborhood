@@ -256,8 +256,11 @@ pub fn polyline_at(pts: &[Vec2], s: f32) -> Vec2 {
     let mut left = s.max(0.0);
     for w in pts.windows(2) {
         let l = w[0].dist(w[1]);
-        if left <= l || l < 1e-6 {
-            return w[0].lerp(w[1], if l < 1e-6 { 0.0 } else { (left / l).clamp(0.0, 1.0) });
+        if l < 1e-6 {
+            continue;
+        }
+        if left <= l {
+            return w[0].lerp(w[1], (left / l).clamp(0.0, 1.0));
         }
         left -= l;
     }
@@ -351,30 +354,31 @@ pub fn overlap_ratio(a: &[Vec2], b: &[Vec2], n: usize) -> f32 {
     if inside_a == 0 { 0.0 } else { inside_both as f32 / inside_a as f32 }
 }
 
+fn dp(chain: &[Vec2], eps: f32, out: &mut Vec<Vec2>) {
+    if chain.len() <= 2 {
+        out.push(chain[0]);
+        return;
+    }
+    let (a, b) = (chain[0], *chain.last().unwrap());
+    let (mut idx, mut max_d) = (0, -1.0f32);
+    for (i, &p) in chain.iter().enumerate().skip(1).take(chain.len() - 2) {
+        let d = dist_seg(p, a, b);
+        if d > max_d {
+            max_d = d;
+            idx = i;
+        }
+    }
+    if max_d > eps {
+        dp(&chain[..=idx], eps, out);
+        dp(&chain[idx..], eps, out);
+    } else {
+        out.push(a);
+    }
+}
+
 pub fn simplify_line(pts: &[Vec2], eps: f32) -> Vec<Vec2> {
     if pts.len() <= 2 {
         return pts.to_vec();
-    }
-    fn dp(chain: &[Vec2], eps: f32, out: &mut Vec<Vec2>) {
-        if chain.len() <= 2 {
-            out.push(chain[0]);
-            return;
-        }
-        let (a, b) = (chain[0], *chain.last().unwrap());
-        let (mut idx, mut max_d) = (0, -1.0f32);
-        for (i, &p) in chain.iter().enumerate().skip(1).take(chain.len() - 2) {
-            let d = dist_seg(p, a, b);
-            if d > max_d {
-                max_d = d;
-                idx = i;
-            }
-        }
-        if max_d > eps {
-            dp(&chain[..=idx], eps, out);
-            dp(&chain[idx..], eps, out);
-        } else {
-            out.push(a);
-        }
     }
     let mut out = Vec::new();
     dp(pts, eps, &mut out);
@@ -547,27 +551,6 @@ pub fn simplify_ring(pts: &[Vec2], eps: f32) -> Vec<Vec2> {
             }
         }
     }
-    fn dp(chain: &[Vec2], eps: f32, out: &mut Vec<Vec2>) {
-        if chain.len() <= 2 {
-            out.push(chain[0]);
-            return;
-        }
-        let (a, b) = (chain[0], *chain.last().unwrap());
-        let (mut idx, mut max_d) = (0, -1.0f32);
-        for (i, &p) in chain.iter().enumerate().skip(1).take(chain.len() - 2) {
-            let d = dist_seg(p, a, b);
-            if d > max_d {
-                max_d = d;
-                idx = i;
-            }
-        }
-        if max_d > eps {
-            dp(&chain[..=idx], eps, out);
-            dp(&chain[idx..], eps, out);
-        } else {
-            out.push(a);
-        }
-    }
     let c1 = &pts[best_i..=best_j];
     let mut c2: Vec<Vec2> = pts[best_j..].to_vec();
     c2.extend_from_slice(&pts[..=best_i]);
@@ -575,4 +558,22 @@ pub fn simplify_ring(pts: &[Vec2], eps: f32) -> Vec<Vec2> {
     dp(c1, eps, &mut out);
     dp(&c2, eps, &mut out);
     out
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn polyline_at_skips_zero_length_segments() {
+        let pts = vec![Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0)];
+        let mid = polyline_at(&pts, 5.0);
+        assert!(mid.dist(Vec2::new(5.0, 0.0)) < 1e-4, "mid={mid:?}");
+        let end = polyline_at(&pts, 15.0);
+        assert!(end.dist(Vec2::new(10.0, 5.0)) < 1e-4, "end={end:?}");
+        let slice = polyline_slice(&pts, 2.0, 14.0);
+        assert!(slice.first().unwrap().dist(Vec2::new(2.0, 0.0)) < 1e-4);
+        assert!(slice.last().unwrap().dist(Vec2::new(10.0, 4.0)) < 1e-4);
+    }
 }

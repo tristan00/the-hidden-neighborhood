@@ -83,6 +83,8 @@ other data, or hand-edit it before gamifying. The types are in `crates/area/src/
 - `parking_left`, `parking_right`, `cycle_lane_sides`: as tagged, or as the registered surfaces beside the kerb show.
 - `name`: the street's name as OpenStreetMap gives it (`"Massachusetts Avenue"`, `"Utrechtseweg"`), left out for an
   unnamed way.
+- `aadt`: observed or modelled annual average daily traffic; `aadt_modelled: true` when filled by `aadt_prior.json`
+  (omitted when false).
 
 **Ground.** A polygon with `outline` and `holes`. Two families:
 - *use* (what a place is): `park`, `pitch` (`sport`), `playground`, `field`, `wood` (`leaf_type`, `height_m`),
@@ -150,3 +152,14 @@ register or cover raster gives them, say what the ground is.
   Name Suggestion Index, then Wikidata chains, see the README); `brand_colour` (`[r, g, b]`, omitted when unknown) is the brand's main colour, taken from the brand's logo
   on Wikimedia Commons (Wikidata `P154`): the most common saturated colour of a 96 px thumbnail, else its most common
   dark colour.
+
+**Area context (observed open datasets or `modelled: true` fallbacks).**
+- `demographics`: small-area household statistics (`source`, `size` 1–5+ distribution, `mean_size`, `children`,
+  `senior`, `no_car`, `second_car`, `owner_share`, `median_year_built`, `single_family_share`, `modelled`).
+- `climate`: NASA POWER 2001–2020 climatology (`source`, `mean_temp_c`, `min_temp_c`, `max_temp_c`, `precip_mm_yr`,
+  `humidity_pct`, `frost_months`, `arid`).
+- `ecology`: local flora & fauna (`source`, `palm_share`, `evergreen_share`, `tree_genera`, `wildlife` counts for
+  the 11 playable mammal species, `modelled`).
+- `transit`: list of `TransitLine` (`name`, `mode`: `bus`/`tram`/`rail`/`subway`, `headway_min`, `stops`).
+- `civic`: municipal schedules (`source`, `waste_day` 1=Mon..7=Sun).
+- `drainage`: US-scoped storm-drain inlet spacing prior (`drain_spacing_m`, `modelled`).

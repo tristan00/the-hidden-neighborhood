@@ -1,8 +1,9 @@
 
 use crate::aerial::Aerial;
-use crate::detect::{box_sum, lean_mask_upto, local_std, ndvi, register_veg, simplify, Raster};
-use crate::raster::{close_box as close, dilate_box, open_box as open};
-use crate::scene::{AreaKind, Lot, Scene, Source, Vec2, YardKind, YardObject};
+use crate::detect::{box_sum, lean_mask_upto, local_std, ndvi, simplify, Raster};
+use crate::raster::{close_box as close, close_box_xy, dilate_box, open_box as open, open_box_xy};
+use crate::authority::SourceKind;
+use crate::scene::{AreaKind, Lot, Scene, Vec2, YardKind, YardObject};
 use area::geom::{bbox, centroid, convex_hull, dist_to_boundary, dist_to_polygon, min_rect, overlap_ratio, point_in_polygon, signed_area};
 
 fn blobs(m: &[bool], w: usize, h: usize, min_px: usize) -> Vec<Vec<usize>> {
@@ -52,10 +53,11 @@ fn to_v(p: &[(f64, f64)], size: f64) -> Vec<Vec2> {
 
 struct Ctx<'a> {
     m: &'a Scene,
-    a: Aerial,
+    a: &'a Aerial,
     w: usize,
     h: usize,
     mpp: f64,
+    mpp_y: f64,
     size: f64,
     br: Vec<f32>,
     ndvi: Vec<f32>,
@@ -78,14 +80,14 @@ const BG_IN_M: f64 = 2.5;
 const PAVE_BG_M: f64 = 5.0;
 const PAVE_BG_IN_M: f64 = 2.6;
 
-fn masked_mean(a: &Aerial, keep: &[bool], k_out: usize, k_in: usize) -> [Vec<f32>; 3] {
+fn masked_mean(a: &Aerial, keep: &[bool], k_out: (usize, usize), k_in: (usize, usize)) -> [Vec<f32>; 3] {
     let (w, h) = (a.w, a.h);
     let n = w * h;
     let wgt: Vec<f32> = keep.iter().map(|&k| k as u8 as f32).collect();
-    let (wo, wi) = (box_sum(&wgt, w, h, k_out), box_sum(&wgt, w, h, k_in));
+    let (wo, wi) = (box_sum(&wgt, w, h, k_out.0, k_out.1), box_sum(&wgt, w, h, k_in.0, k_in.1));
     [0, 1, 2].map(|ch| {
         let v: Vec<f32> = (0..n).map(|i| a.rgb[i * 3 + ch] as f32 * wgt[i]).collect();
-        let (so, si) = (box_sum(&v, w, h, k_out), box_sum(&v, w, h, k_in));
+        let (so, si) = (box_sum(&v, w, h, k_out.0, k_out.1), box_sum(&v, w, h, k_in.0, k_in.1));
         (0..n)
             .map(|i| {
                 let (cnt, sum) = (wo[i] - wi[i], so[i] - si[i]);
@@ -101,14 +103,14 @@ fn masked_mean(a: &Aerial, keep: &[bool], k_out: usize, k_in: usize) -> [Vec<f32
     })
 }
 
-fn robust_mean(a: &Aerial, keep: &[bool], k_out: usize, k_in: usize, tol: f32) -> [Vec<f32>; 3] {
+fn robust_mean(a: &Aerial, keep: &[bool], k_out: (usize, usize), k_in: (usize, usize), tol: f32) -> [Vec<f32>; 3] {
     let first = masked_mean(a, keep, k_out, k_in);
     let keep2: Vec<bool> = (0..a.w * a.h)
         .map(|i| keep[i] && (0..3).map(|ch| (a.rgb[i * 3 + ch] as f32 - first[ch][i]).abs()).sum::<f32>() < tol)
         .collect();
     let second = masked_mean(a, &keep2, k_out, k_in);
     let wgt: Vec<f32> = keep2.iter().map(|&k| k as u8 as f32).collect();
-    let wb = box_sum(&wgt, a.w, a.h, k_out);
+    let wb = box_sum(&wgt, a.w, a.h, k_out.0, k_out.1);
     let mut out = second;
     for ch in 0..3 {
         for i in 0..a.w * a.h {
@@ -121,15 +123,15 @@ fn robust_mean(a: &Aerial, keep: &[bool], k_out: usize, k_in: usize, tol: f32) -
 }
 
 impl<'a> Ctx<'a> {
-    fn new(photo: &Aerial, m: &'a Scene) -> Ctx<'a> {
-        let (a, _) = register_veg(photo, m, ROOF_NDVI);
+    fn new(a: &'a Aerial, m: &'a Scene) -> Ctx<'a> {
         let (w, h) = (a.w, a.h);
         let n = w * h;
         let mpp = a.m_per_px();
+        let mpp_y = a.m_per_px_y();
         let size = a.size;
         let rs = Raster { w, h, mpp, size };
         let nir = a.has_nir();
-        let nd: Vec<f32> = (0..n).map(|i| ndvi(&a, i, nir)).collect();
+        let nd: Vec<f32> = (0..n).map(|i| ndvi(a, i, nir)).collect();
         let veg: Vec<bool> = nd.iter().map(|&v| v > ROOF_NDVI).collect();
         let mut bld = vec![false; n];
         let mut foot = vec![false; n];
@@ -150,12 +152,13 @@ impl<'a> Ctx<'a> {
         }
         let mut lot = vec![-1i32; n];
         for (li, l) in m.lots.iter().enumerate().rev().filter(|(_, l)| l.residential) {
-            crate::raster::fill_poly(w, h, mpp as f32, size as f32, true, &l.outline, &mut lot, li as i32);
+            crate::raster::fill_poly(w, h, mpp as f32, mpp_y as f32, size as f32, true, &l.outline, &mut lot, li as i32);
         }
         let br: Vec<f32> = (0..n).map(|i| (a.rgb[i * 3] as f32 + a.rgb[i * 3 + 1] as f32 + a.rgb[i * 3 + 2] as f32) / 3.0).collect();
-        let tex = local_std(&br, w, h, 2);
+        let tex = local_std(&br, w, h, 2, 2);
         let yard: Vec<bool> = (0..n).map(|i| !bld[i] && !way[i] && br[i] > 2.0).collect();
-        let bg = robust_mean(&a, &yard, (BG_M / mpp).round() as usize, (BG_IN_M / mpp).round() as usize, 90.0);
+        let k_xy = |metres: f64| ((metres / mpp).round() as usize, (metres / mpp_y).round() as usize);
+        let bg = robust_mean(a, &yard, k_xy(BG_M), k_xy(BG_IN_M), 90.0);
         let pave: Vec<bool> = (0..n)
             .map(|i| {
                 let p = &a.rgb[i * 3..i * 3 + 3];
@@ -163,8 +166,8 @@ impl<'a> Ctx<'a> {
                 !bld[i] && br[i] > 40.0 && (way[i] || (sat < 32 && nd[i] < -0.02 && (p[0] as i32 - p[2] as i32) < 15))
             })
             .collect();
-        let pave_bg = robust_mean(&a, &pave, (PAVE_BG_M / mpp).round() as usize, (PAVE_BG_IN_M / mpp).round() as usize, 75.0);
-        let mut cx = Ctx { m, a, w, h, mpp, size, br, ndvi: nd, tex, bg, pave_bg, bld, foot, way, lot, taken: vec![false; n], shadow: (0.0, 1.0) };
+        let pave_bg = robust_mean(a, &pave, k_xy(PAVE_BG_M), k_xy(PAVE_BG_IN_M), 75.0);
+        let mut cx = Ctx { m, a, w, h, mpp, mpp_y, size, br, ndvi: nd, tex, bg, pave_bg, bld, foot, way, lot, taken: vec![false; n], shadow: (0.0, 1.0) };
         cx.shadow = cx.shadow_direction();
         cx
     }
@@ -191,12 +194,10 @@ impl<'a> Ctx<'a> {
         (self.pave_bg[0][i] + self.pave_bg[1][i] + self.pave_bg[2][i]) / 3.0
     }
     fn pt(&self, i: usize) -> Vec2 {
-        let (c, r) = (i % self.w, i / self.w);
-        Vec2::new(((c as f64 + 0.5) * self.mpp) as f32, (self.size - (r as f64 + 0.5) * self.mpp) as f32)
+        self.a.at(i % self.w, i / self.w)
     }
     fn px_of(&self, x: f64, y: f64) -> Option<usize> {
-        let (c, r) = (x / self.mpp, (self.size - y) / self.mpp);
-        (c >= 0.0 && r >= 0.0 && (c as usize) < self.w && (r as usize) < self.h).then(|| r as usize * self.w + c as usize)
+        self.a.px(x, y).map(|(c, r)| r * self.w + c)
     }
     fn paved(&self, i: usize) -> bool {
         let p = self.rgb(i);
@@ -208,17 +209,17 @@ impl<'a> Ctx<'a> {
     }
 
     fn geo(&self, px: &[usize]) -> Geo {
-        let half = (self.mpp / 2.0) as f32;
+        let (hx, hy) = ((self.mpp / 2.0) as f32, (self.mpp_y / 2.0) as f32);
         let mut pts = Vec::with_capacity(px.len() * 4);
         let (mut sx, mut sy) = (0.0f64, 0.0f64);
         for &i in px {
             let q = self.pt(i);
             sx += q.x as f64;
             sy += q.y as f64;
-            pts.extend_from_slice(&[Vec2::new(q.x - half, q.y - half), Vec2::new(q.x + half, q.y - half), Vec2::new(q.x + half, q.y + half), Vec2::new(q.x - half, q.y + half)]);
+            pts.extend_from_slice(&[Vec2::new(q.x - hx, q.y - hy), Vec2::new(q.x + hx, q.y - hy), Vec2::new(q.x + hx, q.y + hy), Vec2::new(q.x - hx, q.y + hy)]);
         }
         let n = px.len().max(1) as f64;
-        let area = n * self.mpp * self.mpp;
+        let area = n * self.mpp * self.mpp_y;
         let hl = convex_hull(&pts);
         let (rect, short, long, axis) = min_rect(&hl).map_or_else(
             || (hl.clone(), 0.0, 0.0, (1.0, 0.0)),
@@ -230,7 +231,7 @@ impl<'a> Ctx<'a> {
     fn ring(&self, poly: &[Vec2], d0: f32, d1: f32) -> Vec<usize> {
         let rs = Raster { w: self.w, h: self.h, mpp: self.mpp, size: self.size };
         let (lo, hi) = bbox(poly);
-        let (c0, c1, r0, r1) = rs.span(lo, hi, d1 as f64 + self.mpp);
+        let (c0, c1, r0, r1) = rs.span(lo, hi, d1 as f64 + self.mpp.max(self.mpp_y));
         let mut out = Vec::new();
         for r in r0..r1 {
             for c in c0..c1 {
@@ -250,7 +251,7 @@ impl<'a> Ctx<'a> {
     fn inner(&self, poly: &[Vec2]) -> Vec<usize> {
         let rs = Raster { w: self.w, h: self.h, mpp: self.mpp, size: self.size };
         let (lo, hi) = bbox(poly);
-        let (c0, c1, r0, r1) = rs.span(lo, hi, self.mpp);
+        let (c0, c1, r0, r1) = rs.span(lo, hi, self.mpp.max(self.mpp_y));
         let mut out = Vec::new();
         for r in r0..r1 {
             for c in c0..c1 {
@@ -269,6 +270,7 @@ impl<'a> Ctx<'a> {
     }
 
     fn shadow_direction(&self) -> (f64, f64) {
+        let step = self.mpp.min(self.mpp_y);
         let mut sum = [0f64; 16];
         let mut cnt = [0usize; 16];
         for b in self.m.buildings.iter().filter(|b| signed_area(&b.footprint).abs() >= 40.0) {
@@ -284,7 +286,7 @@ impl<'a> Ctx<'a> {
                         out_at = Some(d);
                         break;
                     }
-                    d += self.mpp;
+                    d += step;
                 }
                 let Some(d0) = out_at else { continue };
                 let mut dd = d0 + 0.6;
@@ -295,7 +297,7 @@ impl<'a> Ctx<'a> {
                             *n += 1;
                         }
                     }
-                    dd += self.mpp;
+                    dd += step;
                 }
             }
         }
@@ -313,6 +315,7 @@ impl<'a> Ctx<'a> {
     }
 
     fn in_building_shadow(&self, px: &[usize], reach: f64) -> f64 {
+        let step = self.mpp.min(self.mpp_y) * 2.0;
         let (ux, uy) = self.shadow;
         let (mut hit, mut all) = (0usize, 0usize);
         for &i in px.iter().step_by(3) {
@@ -326,14 +329,14 @@ impl<'a> Ctx<'a> {
                         break;
                     }
                 }
-                d += self.mpp * 2.0;
+                d += step;
             }
         }
         hit as f64 / all.max(1) as f64
     }
 
     fn building_shadow(&self, px: &[usize]) -> f64 {
-        if !self.near_mask(px, &self.bld, self.k(1.0) as i64) {
+        if !self.near_mask(px, &self.bld, self.k_xy(1.0)) {
             return 0.0;
         }
         self.in_building_shadow(px, 8.0)
@@ -409,26 +412,27 @@ impl<'a> Ctx<'a> {
         }
         px.iter().map(|&i| f(i)).sum::<f32>() / px.len() as f32
     }
-    fn near_mask(&self, px: &[usize], mask: &[bool], k: i64) -> bool {
+    fn near_mask(&self, px: &[usize], mask: &[bool], (kx, ky): (usize, usize)) -> bool {
+        let (kx, ky) = (kx as i64, ky as i64);
         px.iter().any(|&i| {
             let (c, r) = ((i % self.w) as i64, (i / self.w) as i64);
-            [(-k, 0), (k, 0), (0, -k), (0, k), (-k, -k), (k, k), (-k, k), (k, -k)].iter().any(|&(dx, dy)| {
+            [(-kx, 0), (kx, 0), (0, -ky), (0, ky), (-kx, -ky), (kx, ky), (-kx, ky), (kx, -ky)].iter().any(|&(dx, dy)| {
                 let (cc, rr) = (c + dx, r + dy);
                 cc >= 0 && rr >= 0 && (cc as usize) < self.w && (rr as usize) < self.h && mask[rr as usize * self.w + cc as usize]
             })
         })
     }
 
-    fn k(&self, metres: f64) -> usize {
-        ((metres / self.mpp).round() as usize).max(1)
+    fn k_xy(&self, metres: f64) -> (usize, usize) {
+        (((metres / self.mpp).round() as usize).max(1), ((metres / self.mpp_y).round() as usize).max(1))
     }
     fn min_px(&self, m2: f64) -> usize {
-        (m2 / (self.mpp * self.mpp)).ceil() as usize
+        (m2 / (self.mpp * self.mpp_y)).ceil() as usize
     }
 }
 
 fn obj(kind: YardKind, outline: Vec<Vec2>) -> YardObject {
-    YardObject { kind, outline, height_m: kind.default_height_m(), source: Source::Aerial, colour: None, surface: None }
+    YardObject { kind, outline, height_m: kind.default_height_m(), source: SourceKind::FineModel, colour: None, surface: None }
 }
 
 fn cars(cx: &mut Ctx) -> Vec<YardObject> {
@@ -456,13 +460,14 @@ fn cars(cx: &mut Ctx) -> Vec<YardObject> {
         let mut label = vec![u32::MAX; n];
         let mut raw_geo: Vec<(f64, f64)> = Vec::new();
         for (k, px) in blobs(&raw, w, h, 1).into_iter().enumerate() {
-            let g = if px.len() > 20 { let g = cx.geo(&px); (g.long, g.area) } else { (0.0, px.len() as f64 * cx.mpp * cx.mpp) };
+            let g = if px.len() > 20 { let g = cx.geo(&px); (g.long, g.area) } else { (0.0, px.len() as f64 * cx.mpp * cx.mpp_y) };
             for i in px {
                 label[i] = k as u32;
             }
             raw_geo.push(g);
         }
-        let mask = open(&raw, w, h, cx.k(0.4));
+        let (ox, oy) = cx.k_xy(0.4);
+        let mask = open_box_xy(&raw, w, h, ox, oy);
         for px in blobs(&mask, w, h, cx.min_px(3.5)) {
             let g = cx.geo(&px);
             if g.area > 60.0 {
@@ -539,7 +544,8 @@ fn dark_mask(cx: &Ctx, contrast: f32) -> Vec<bool> {
 fn trampolines(cx: &mut Ctx) -> Vec<YardObject> {
     let (w, h) = (cx.w, cx.h);
     let base: Vec<bool> = dark_mask(cx, 15.0).iter().enumerate().map(|(i, &d)| d && cx.tex[i] < 14.0).collect();
-    let mask = open(&close(&base, w, h, 1), w, h, cx.k(0.3));
+    let (ox, oy) = cx.k_xy(0.3);
+    let mask = open_box_xy(&close(&base, w, h, 1), w, h, ox, oy);
     let mut out = Vec::new();
     for px in blobs(&mask, w, h, cx.min_px(5.0)) {
         let g = cx.geo(&px);
@@ -547,7 +553,7 @@ fn trampolines(cx: &mut Ctx) -> Vec<YardObject> {
             continue;
         }
         let nd = cx.mean(&px, |i| cx.ndvi[i]);
-        if nd > -0.03 || cx.near_mask(&px, &cx.way, cx.k(0.5) as i64) || cx.near_mask(&px, &cx.bld, cx.k(0.8) as i64) {
+        if nd > -0.03 || cx.near_mask(&px, &cx.way, cx.k_xy(0.5)) || cx.near_mask(&px, &cx.bld, cx.k_xy(0.8)) {
             continue;
         }
         if cx.building_shadow(&px) > 0.3 {
@@ -584,7 +590,7 @@ fn boxes(cx: &mut Ctx) -> Vec<YardObject> {
         let g = cx.geo(&px);
         let (short, long) = (g.short + 0.3, g.long + 0.3);
         let area = short * long;
-        if area > 40.0 || g.fill < 0.78 || long / short > 3.0 || cx.near_mask(&px, &cx.way, cx.k(0.4) as i64) || cx.near_mask(&px, &cx.bld, cx.k(0.5) as i64) {
+        if area > 40.0 || g.fill < 0.78 || long / short > 3.0 || cx.near_mask(&px, &cx.way, cx.k_xy(0.4)) || cx.near_mask(&px, &cx.bld, cx.k_xy(0.5)) {
             continue;
         }
         let o = to_v(&rect_at((g.centre.x as f64, g.centre.y as f64), g.axis, long, short), cx.size);
@@ -608,7 +614,8 @@ fn boxes(cx: &mut Ctx) -> Vec<YardObject> {
 fn play_sets(cx: &mut Ctx) -> Vec<YardObject> {
     let (w, h) = (cx.w, cx.h);
     let base = dark_mask(cx, 10.0);
-    let mask = open(&close(&base, w, h, cx.k(0.45)), w, h, cx.k(0.45));
+    let (kx, ky) = cx.k_xy(0.45);
+    let mask = open_box_xy(&close_box_xy(&base, w, h, kx, ky), w, h, kx, ky);
     let mut out = Vec::new();
     for px in blobs(&mask, w, h, cx.min_px(9.0)) {
         let g = cx.geo(&px);
@@ -619,7 +626,7 @@ fn play_sets(cx: &mut Ctx) -> Vec<YardObject> {
             continue;
         }
         let o = g.rect_v(cx.size);
-        if cx.to_house(&o) < 2.5 || cx.near_mask(&px, &cx.way, cx.k(1.0) as i64) {
+        if cx.to_house(&o) < 2.5 || cx.near_mask(&px, &cx.way, cx.k_xy(1.0)) {
             continue;
         }
         let paved = cx.share(&cx.ring(&o, 0.3, 1.5), |i| cx.paved(i));
@@ -665,7 +672,7 @@ fn raised_beds(cx: &mut Ctx) -> Vec<YardObject> {
         if !(0.8..=13.0).contains(&g.area) || !(0.6..=2.0).contains(&g.short) || !(1.0..=7.0).contains(&g.long) || g.fill < 0.74 {
             continue;
         }
-        if cx.near_mask(&px, &cx.bld, cx.k(0.6) as i64) || cx.near_mask(&px, &cx.way, cx.k(0.6) as i64) {
+        if cx.near_mask(&px, &cx.bld, cx.k_xy(0.6)) || cx.near_mask(&px, &cx.way, cx.k_xy(0.6)) {
             continue;
         }
         let contrast = cx.mean(&px, |i| cx.bg_br(i) - cx.br[i]);
@@ -736,7 +743,8 @@ fn woodpiles(cx: &mut Ctx) -> Vec<YardObject> {
             cx.tex[i] > 14.0 && p[0] + 4.0 >= p[2] && cx.br[i] > 50.0 && cx.br[i] < 190.0
         })
         .collect();
-    let mask = open(&close(&base, w, h, cx.k(0.3)), w, h, 1);
+    let (kx, ky) = cx.k_xy(0.3);
+    let mask = open(&close_box_xy(&base, w, h, kx, ky), w, h, 1);
     let mut out = Vec::new();
     for px in blobs(&mask, w, h, cx.min_px(1.0)) {
         let g = cx.geo(&px);
@@ -744,12 +752,12 @@ fn woodpiles(cx: &mut Ctx) -> Vec<YardObject> {
             continue;
         }
         let o = g.rect_v(cx.size);
-        if cx.to_lot_line(g.centre) > 2.5 && !cx.near_mask(&px, &cx.bld, cx.k(1.0) as i64) {
+        if cx.to_lot_line(g.centre) > 2.5 && !cx.near_mask(&px, &cx.bld, cx.k_xy(1.0)) {
             continue;
         }
         let ring = cx.ring(&o, 0.3, 2.0);
         let (rtex, shade) = (cx.mean(&ring, |i| cx.tex[i]), cx.shadow_ratio(&o));
-        if rtex > 9.0 || shade > 0.85 || cx.near_mask(&px, &cx.way, cx.k(1.0) as i64) {
+        if rtex > 9.0 || shade > 0.85 || cx.near_mask(&px, &cx.way, cx.k_xy(1.0)) {
             continue;
         }
         cx.claim(&o);
@@ -761,7 +769,8 @@ fn woodpiles(cx: &mut Ctx) -> Vec<YardObject> {
 fn garden_beds(cx: &mut Ctx) -> Vec<YardObject> {
     let (w, h) = (cx.w, cx.h);
     let base = soil_mask(cx);
-    let mask = open(&close(&base, w, h, cx.k(0.3)), w, h, cx.k(0.3));
+    let (kx, ky) = cx.k_xy(0.3);
+    let mask = open_box_xy(&close_box_xy(&base, w, h, kx, ky), w, h, kx, ky);
     let near_base = dilate_box(&mask, w, h, 3);
     let mut out = Vec::new();
     for px in blobs(&mask, w, h, cx.min_px(2.0)) {
@@ -845,9 +854,6 @@ pub fn merge(naip: Vec<YardObject>, fine: Vec<YardObject>) -> Vec<YardObject> {
     let fine: Vec<YardObject> = fine
         .into_iter()
         .filter(|f| {
-            if group(f.kind) == Group::Water {
-                return naip.is_empty() || naip_water.iter().any(|w| same_thing(w, f));
-            }
             if f.kind == YardKind::Car {
                 return true;
             }
@@ -864,5 +870,19 @@ pub fn merge(naip: Vec<YardObject>, fine: Vec<YardObject>) -> Vec<YardObject> {
     }
     out.extend(fine);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_keeps_fine_hot_tub_even_when_naip_sees_other_objects() {
+        let poly = |x: f32, y: f32, s: f32| vec![Vec2::new(x, y), Vec2::new(x + s, y), Vec2::new(x + s, y + s), Vec2::new(x, y + s)];
+        let naip = vec![YardObject { kind: YardKind::Patio, outline: poly(5.0, 5.0, 4.0), height_m: 0.05, source: SourceKind::FineModel, colour: None, surface: None }];
+        let fine = vec![YardObject { kind: YardKind::HotTub, outline: poly(15.0, 15.0, 2.0), height_m: 0.9, source: SourceKind::FineModel, colour: None, surface: None }];
+        let merged = merge(naip, fine);
+        assert!(merged.iter().any(|o| o.kind == YardKind::HotTub));
+    }
 }
 

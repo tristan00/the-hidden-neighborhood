@@ -29,8 +29,9 @@ kept in `<data_dir>/captures`.
 * **Time never stops outdoors.** Esc opens the menu while the world runs. Only the shelter menu (Tab at a den
   mouth or your own claimed den) freezes time; at your own squad's den it adds tasks, operations, the squad and
   the rivals you know of.
-* **HUD**: goal and its distance, gauges (health, food, water, rest, warmth, stamina while it is short), what you
-  carry, the clock, how alert people are, and a key prompt for each thing you can do here.
+* **HUD**: goal and its distance, gauges (health, stamina, satiety, hydration), what you
+  carry, the clock, how alert people are, and a key prompt for each thing you can do here (including `Drink` at nearby
+  water sources).
 * **The map** (M) shows only ground you have been near. Squads appear once you find their den, or once your squad's
   intelligence work does; your den, your claimed dens and your task's place are marked.
 * Menus work with the mouse or with the arrows and Enter.
@@ -42,8 +43,14 @@ kept in `<data_dir>/captures`.
 * `devlevel.rs`: `DevWorld` holds the `Game` and steps it at 20 Hz. The player's body runs ahead at 60 Hz on the
   same inputs, sent as one `steer` per step, and takes the game's word at every step; in a game it stops while
   time is frozen.
-* `devlevel/view.rs`: people, pets, cars, garage doors and every squad animal, drawn from the game's state.
-  Animals that arrive or die appear and disappear.
+* `devlevel/view.rs`: people (residents, pedestrians, shop staff, shoppers), pets, household cars, passing traffic
+  (cars, buses, delivery vans, trams), garage doors and every squad animal, drawn from the game's state. Animals that
+  arrive or die appear and disappear.
+* `drainage.rs`: builds 3D surface curb/grate inlets, culvert portals, outfalls and pedestrian/road underpasses, plus
+  an underground storm-drain chamber and pipe network mesh revealed via shader terrain excavation wells (`DRAIN_WELLS`)
+  and a dynamic underground camera cutaway (`drain_cut` in `surface.wesl`).
+* `season.rs`, `ground.rs`, `vernacular.rs`: read `MapData::is_arid()` (from NASA POWER climatology) to adapt ground
+  tints, grass dry/arid colouring, puddles and regional architectural finishes.
 * `boot.rs`: progress and a map preview passed from the starting game to the menu.
 * `capture.rs`, `mp4.rs`: the screenshot and video keys and the notice they show; H.264 through Media Foundation.
 * `controls.rs`: the one place keys and mouse become a `Controls` (wish direction, run, sneak, jump, look, zoom);

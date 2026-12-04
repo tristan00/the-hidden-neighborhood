@@ -1,5 +1,5 @@
 
-mod coherence;
+pub(crate) mod coherence;
 mod ground;
 pub mod interiors;
 mod objects;

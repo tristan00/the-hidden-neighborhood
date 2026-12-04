@@ -96,33 +96,41 @@ pub fn trace_loops(w: usize, px: &[usize]) -> Vec<Vec<(i32, i32)>> {
     out
 }
 
-pub fn dilate_box(m: &[bool], w: usize, h: usize, k: usize) -> Vec<bool> {
-    if k == 0 || w == 0 || h == 0 {
+pub fn dilate_box_xy(m: &[bool], w: usize, h: usize, kx: usize, ky: usize) -> Vec<bool> {
+    if (kx == 0 && ky == 0) || w == 0 || h == 0 {
         return m.to_vec();
     }
-    let mut tmp = vec![false; w * h];
-    for r in 0..h {
-        let row = &m[r * w..(r + 1) * w];
-        let mut cnt = (0..k.min(w)).filter(|&c| row[c]).count() as i32;
-        for c in 0..w {
-            if c + k < w {
-                cnt += row[c + k] as i32;
+    let tmp = if kx == 0 {
+        m.to_vec()
+    } else {
+        let mut t = vec![false; w * h];
+        for r in 0..h {
+            let row = &m[r * w..(r + 1) * w];
+            let mut cnt = (0..kx.min(w)).filter(|&c| row[c]).count() as i32;
+            for c in 0..w {
+                if c + kx < w {
+                    cnt += row[c + kx] as i32;
+                }
+                if c > kx {
+                    cnt -= row[c - kx - 1] as i32;
+                }
+                t[r * w + c] = cnt > 0;
             }
-            if c > k {
-                cnt -= row[c - k - 1] as i32;
-            }
-            tmp[r * w + c] = cnt > 0;
         }
+        t
+    };
+    if ky == 0 {
+        return tmp;
     }
     let mut out = vec![false; w * h];
     for c in 0..w {
-        let mut cnt = (0..k.min(h)).filter(|&r| tmp[r * w + c]).count() as i32;
+        let mut cnt = (0..ky.min(h)).filter(|&r| tmp[r * w + c]).count() as i32;
         for r in 0..h {
-            if r + k < h {
-                cnt += tmp[(r + k) * w + c] as i32;
+            if r + ky < h {
+                cnt += tmp[(r + ky) * w + c] as i32;
             }
-            if r > k {
-                cnt -= tmp[(r - k - 1) * w + c] as i32;
+            if r > ky {
+                cnt -= tmp[(r - ky - 1) * w + c] as i32;
             }
             out[r * w + c] = cnt > 0;
         }
@@ -130,32 +138,44 @@ pub fn dilate_box(m: &[bool], w: usize, h: usize, k: usize) -> Vec<bool> {
     out
 }
 
-pub fn erode_box(m: &[bool], w: usize, h: usize, k: usize) -> Vec<bool> {
+pub fn dilate_box(m: &[bool], w: usize, h: usize, k: usize) -> Vec<bool> {
+    dilate_box_xy(m, w, h, k, k)
+}
+
+pub fn erode_box_xy(m: &[bool], w: usize, h: usize, kx: usize, ky: usize) -> Vec<bool> {
     let inv: Vec<bool> = m.iter().map(|&v| !v).collect();
-    dilate_box(&inv, w, h, k).into_iter().map(|v| !v).collect()
+    dilate_box_xy(&inv, w, h, kx, ky).into_iter().map(|v| !v).collect()
+}
+
+pub fn open_box_xy(m: &[bool], w: usize, h: usize, kx: usize, ky: usize) -> Vec<bool> {
+    dilate_box_xy(&erode_box_xy(m, w, h, kx, ky), w, h, kx, ky)
+}
+
+pub fn close_box_xy(m: &[bool], w: usize, h: usize, kx: usize, ky: usize) -> Vec<bool> {
+    erode_box_xy(&dilate_box_xy(m, w, h, kx, ky), w, h, kx, ky)
 }
 
 pub fn open_box(m: &[bool], w: usize, h: usize, k: usize) -> Vec<bool> {
-    dilate_box(&erode_box(m, w, h, k), w, h, k)
+    open_box_xy(m, w, h, k, k)
 }
 
 pub fn close_box(m: &[bool], w: usize, h: usize, k: usize) -> Vec<bool> {
-    erode_box(&dilate_box(m, w, h, k), w, h, k)
+    close_box_xy(m, w, h, k, k)
 }
 
-pub fn fill_poly<T: Copy>(w: usize, h: usize, mpp: f32, size_y: f32, y_down: bool, ring: &[Vec2], out: &mut [T], v: T) {
+pub fn fill_poly<T: Copy>(w: usize, h: usize, mpp_x: f32, mpp_y: f32, size_y: f32, y_down: bool, ring: &[Vec2], out: &mut [T], v: T) {
     if ring.len() < 3 {
         return;
     }
     let (lo, hi) = ring.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.y), b.max(p.y)));
     let (r0, r1) = if y_down {
-        (((size_y - hi) / mpp).floor().max(0.0) as usize, (((size_y - lo) / mpp).ceil().max(0.0) as usize).min(h))
+        (((size_y - hi) / mpp_y).floor().max(0.0) as usize, (((size_y - lo) / mpp_y).ceil().max(0.0) as usize).min(h))
     } else {
-        ((lo / mpp).floor().max(0.0) as usize, ((hi / mpp).ceil().max(0.0) as usize).min(h))
+        ((lo / mpp_y).floor().max(0.0) as usize, ((hi / mpp_y).ceil().max(0.0) as usize).min(h))
     };
     let mut xs = Vec::new();
     for r in r0..r1 {
-        let y = if y_down { size_y - (r as f32 + 0.5) * mpp } else { (r as f32 + 0.5) * mpp };
+        let y = if y_down { size_y - (r as f32 + 0.5) * mpp_y } else { (r as f32 + 0.5) * mpp_y };
         xs.clear();
         for i in 0..ring.len() {
             let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
@@ -165,7 +185,7 @@ pub fn fill_poly<T: Copy>(w: usize, h: usize, mpp: f32, size_y: f32, y_down: boo
         }
         xs.sort_by(f32::total_cmp);
         for span in xs.as_chunks::<2>().0 {
-            let at = |x: f32| ((x / mpp - 0.5).ceil().max(0.0) as usize).min(w);
+            let at = |x: f32| ((x / mpp_x - 0.5).ceil().max(0.0) as usize).min(w);
             let (c0, c1) = (at(span[0]), at(span[1]));
             if c0 < c1 {
                 out[r * w + c0..r * w + c1].fill(v);
@@ -174,26 +194,26 @@ pub fn fill_poly<T: Copy>(w: usize, h: usize, mpp: f32, size_y: f32, y_down: boo
     }
 }
 
-pub fn fill_way<T: Copy>(w: usize, h: usize, mpp: f32, size_y: f32, y_down: bool, pts: &[Vec2], half: f32, out: &mut [T], v: T) {
+pub fn fill_way<T: Copy>(w: usize, h: usize, mpp_x: f32, mpp_y: f32, size_y: f32, y_down: bool, pts: &[Vec2], half: f32, out: &mut [T], v: T) {
     for seg in pts.windows(2) {
         let (a, b) = (seg[0], seg[1]);
-        let c0 = ((a.x.min(b.x) - half) / mpp - 0.5).floor().max(0.0) as usize;
-        let c1 = (((a.x.max(b.x) + half) / mpp + 0.5).ceil().max(0.0) as usize).min(w);
+        let c0 = ((a.x.min(b.x) - half) / mpp_x - 0.5).floor().max(0.0) as usize;
+        let c1 = (((a.x.max(b.x) + half) / mpp_x + 0.5).ceil().max(0.0) as usize).min(w);
         let (r0, r1) = if y_down {
             (
-                ((size_y - a.y.max(b.y) - half) / mpp - 0.5).floor().max(0.0) as usize,
-                (((size_y - a.y.min(b.y) + half) / mpp + 0.5).ceil().max(0.0) as usize).min(h),
+                ((size_y - a.y.max(b.y) - half) / mpp_y - 0.5).floor().max(0.0) as usize,
+                (((size_y - a.y.min(b.y) + half) / mpp_y + 0.5).ceil().max(0.0) as usize).min(h),
             )
         } else {
             (
-                ((a.y.min(b.y) - half) / mpp - 0.5).floor().max(0.0) as usize,
-                (((a.y.max(b.y) + half) / mpp + 0.5).ceil().max(0.0) as usize).min(h),
+                ((a.y.min(b.y) - half) / mpp_y - 0.5).floor().max(0.0) as usize,
+                (((a.y.max(b.y) + half) / mpp_y + 0.5).ceil().max(0.0) as usize).min(h),
             )
         };
         for r in r0..r1 {
-            let y = if y_down { size_y - (r as f32 + 0.5) * mpp } else { (r as f32 + 0.5) * mpp };
+            let y = if y_down { size_y - (r as f32 + 0.5) * mpp_y } else { (r as f32 + 0.5) * mpp_y };
             for c in c0..c1 {
-                let p = Vec2::new((c as f32 + 0.5) * mpp, y);
+                let p = Vec2::new((c as f32 + 0.5) * mpp_x, y);
                 if dist_seg(p, a, b) <= half {
                     out[r * w + c] = v;
                 }

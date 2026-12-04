@@ -45,8 +45,8 @@ fn row(j: &Value) -> Option<Row> {
             title: s("title"),
             covers: (south, west, north, east),
             endpoint: Endpoint::ArcGis { url: Cow::Owned(s("url")), filter: Cow::Borrowed("1=1"), fields: Cow::Owned(ask) },
-            storeys: None,
-            year: None,
+            storeys: (!fields[4].is_empty()).then(|| fields[4].clone()),
+            year: (!fields[3].is_empty()).then(|| fields[3].clone()),
             use_field: None,
             residential: ResidentialRule::Any,
         },
@@ -55,7 +55,7 @@ fn row(j: &Value) -> Option<Row> {
 }
 
 pub fn covering(lat: f64, lon: f64) -> impl Iterator<Item = &'static Row> {
-    rows().iter().filter(move |r| { let (s, w, n, e) = r.provider.covers; (s..=n).contains(&lat) && (w..=e).contains(&lon) })
+    rows().iter().filter(move |r| layers::within(lat, lon, r.provider.covers))
 }
 
 fn text(i: &Item, k: &str) -> String {
@@ -63,8 +63,17 @@ fn text(i: &Item, k: &str) -> String {
     if s.is_empty() { i.num(k).map_or(String::new(), |n| n.to_string()) } else { s.to_string() }
 }
 
+fn is_absent(s: &str) -> bool {
+    let t = s.trim().to_ascii_lowercase();
+    t.is_empty() || matches!(t.as_str(), "none" | "no" | "n" | "n/a" | "na" | "null" | "false" | "unknown" | "-" | "0" | "0.0")
+}
+
 pub fn garage(value: &str) -> Option<GarageRecord> {
     let t = value.to_ascii_lowercase();
+    let first = t.split_whitespace().next().unwrap_or("");
+    if is_absent(first) || is_absent(&t) {
+        return None;
+    }
     let attached = if t.contains("att") || t.contains("built") || t.contains("basement") { Some(true) } else if t.contains("det") { Some(false) } else { None };
     let n: Option<f64> = t.split(|c: char| !c.is_ascii_digit() && c != '.').find_map(|w| w.parse().ok());
     let cars = match n {
@@ -77,8 +86,9 @@ pub fn garage(value: &str) -> Option<GarageRecord> {
     Some(GarageRecord { cars, attached })
 }
 
-pub fn read(http: &crate::net::HttpClient, r: &Row, bbox: Bbox, proj: &Projection) -> Result<Found, String> {
+pub fn read(http: &crate::net::HttpClient, r: &Row, bbox: Bbox, proj: &Projection) -> Result<(Found, Vec<crate::parcels::Parcel>), String> {
     let j = layers::fetch(http, &format!("county_{}", r.provider.id), &r.provider.endpoint, bbox)?;
+    let parcels = crate::parcels::parse(&r.provider, &j);
     let mut out = Found { title: r.provider.title.clone(), source: crate::authority::SourceKind::Register, ..Default::default() };
     for i in &layers::items(&j, proj) {
         let [wall, roof, cars, year, storeys] = r.fields.each_ref().map(|k| if k.is_empty() { String::new() } else { text(i, k) });
@@ -87,12 +97,12 @@ pub fn read(http: &crate::net::HttpClient, r: &Row, bbox: Bbox, proj: &Projectio
             year: year.parse::<f64>().ok().filter(|y| (1700.0..=2100.0).contains(y)).map(|y| y as u16),
             wall: layers::siding(&wall),
             roof: layers::covering(&roof),
-            garage: Some(&cars).filter(|c| !c.is_empty()).and_then(|c| garage(&format!("{c} {}", r.fields[2]))),
+            garage: (!is_absent(&cars)).then(|| garage(&format!("{cars} {}", r.fields[2]))).flatten(),
             ..Default::default()
         };
         out.buildings.extend(i.areas().map(|(r, _)| BuildingFact { at: r.clone(), ..fact.clone() }));
     }
-    Ok(out)
+    Ok((out, parcels))
 }
 
 fn assets() -> &'static [Asset] {
@@ -129,10 +139,7 @@ fn asset_row(j: &Value) -> Option<Asset> {
 }
 
 pub fn assets_covering(lat: f64, lon: f64) -> Vec<&'static Asset> {
-    let mut hit: Vec<&'static Asset> = assets().iter().filter(|a| {
-        let (s, w, n, e) = a.covers;
-        (s..=n).contains(&lat) && (w..=e).contains(&lon)
-    }).collect();
+    let mut hit: Vec<&'static Asset> = assets().iter().filter(|a| layers::within(lat, lon, a.covers)).collect();
     hit.sort_by(|a, b| ((a.covers.2 - a.covers.0) * (a.covers.3 - a.covers.1)).total_cmp(&((b.covers.2 - b.covers.0) * (b.covers.3 - b.covers.1))));
     let mut seen: HashMap<&'static str, usize> = HashMap::new();
     hit.retain(|a| {
@@ -157,6 +164,17 @@ fn sign_of(raw: &str) -> (FixtureKind, Option<u16>) {
     } else {
         (FixtureKind::TrafficSign, None)
     }
+}
+
+fn dbh_m(col: &str, covers: Bbox, raw: f64) -> Option<f32> {
+    if !raw.is_finite() || raw <= 0.0 {
+        return None;
+    }
+    let low = col.to_ascii_lowercase();
+    let clat = 0.5 * (covers.0 + covers.2);
+    let clon = 0.5 * (covers.1 + covers.3);
+    let metric = low.contains("cm") || (!low.contains("in") && !crate::export::in_us(clat, clon));
+    Some((if !metric && raw <= 80.0 { raw * 0.0254 } else { raw * 0.01 }) as f32)
 }
 
 pub fn read_asset(http: &crate::net::HttpClient, a: &Asset, bbox: Bbox, proj: &Projection) -> Result<Found, String> {
@@ -186,7 +204,7 @@ pub fn read_asset(http: &crate::net::HttpClient, a: &Asset, bbox: Bbox, proj: &P
             }));
         } else if a.kind == "tree" {
             let sp = if a.species.is_empty() { "" } else { i.str(&a.species) };
-            let dbh = (!a.dbh.is_empty()).then(|| i.num(&a.dbh)).flatten().filter(|d| *d > 0.0).map(|d| (if d <= 80.0 { d * 0.0254 } else { d * 0.01 }) as f32);
+            let dbh = (!a.dbh.is_empty()).then(|| i.num(&a.dbh)).flatten().and_then(|d| dbh_m(&a.dbh, a.covers, d));
             out.public_trees = true;
             for p in i.points() {
                 let mut t = Tree::at(p);
@@ -207,12 +225,12 @@ pub fn read_asset(http: &crate::net::HttpClient, a: &Asset, bbox: Bbox, proj: &P
             }
         }
     }
-    if out.fixtures.len() >= 8 {
-        if let Some(k) = fixed {
+    if let Some(k) = fixed {
+        if out.fixtures.iter().filter(|f| f.kind == k).count() >= 8 {
             out.complete = vec![k];
-        } else if a.kind == "sign" {
-            out.complete = vec![FixtureKind::StopSign];
         }
+    } else if a.kind == "sign" && out.fixtures.iter().filter(|f| f.kind == FixtureKind::StopSign).count() >= 4 {
+        out.complete = vec![FixtureKind::StopSign];
     }
     Ok(out)
 }
@@ -230,6 +248,8 @@ mod tests {
         assert_eq!(garage("None"), None);
         assert_eq!(garage("420 AttGarSF"), Some(GarageRecord { cars: 2, attached: Some(true) }));
         assert_eq!(garage("0 AttGarSF"), None);
+        assert_eq!(garage("None AttGarSF"), None);
+        assert_eq!(garage("No AttGarSF"), None);
     }
 
     #[test]
@@ -238,5 +258,16 @@ mod tests {
         assert!(assets().iter().all(|a| a.id.len() > 6 && a.covers.0 < a.covers.2 && a.covers.1 < a.covers.3));
         assert_eq!(sign_of("R1-1 STOP"), (FixtureKind::StopSign, None));
         assert_eq!(sign_of("SPEED LIMIT 25"), (FixtureKind::SpeedLimit, Some(40)));
+    }
+
+    #[test]
+    fn dbh_units_respect_cm_suffix_and_non_us_bboxes() {
+        let us = (42.0, -71.5, 42.5, -71.0);
+        let ca = (50.8, -114.3, 51.2, -113.9);
+        assert!((dbh_m("DBH_CM", us, 40.0).unwrap() - 0.40).abs() < 1e-5);
+        assert!((dbh_m("DIAMETER", ca, 40.0).unwrap() - 0.40).abs() < 1e-5);
+        assert!((dbh_m("DBH_in", ca, 20.0).unwrap() - 0.508).abs() < 1e-5);
+        assert!((dbh_m("DBH", us, 20.0).unwrap() - 0.508).abs() < 1e-5);
+        assert!((dbh_m("DBH", us, 100.0).unwrap() - 1.0).abs() < 1e-5);
     }
 }

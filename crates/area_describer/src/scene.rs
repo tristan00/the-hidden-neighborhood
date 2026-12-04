@@ -1,17 +1,7 @@
 
-use crate::authority::{Attr, Claim, SidewalkClaim, SourceKind};
+use crate::authority::{rank, Attr, Claim, SidewalkClaim, SourceKind};
 pub use area::geom::{bbox, dist_seg, dist_to_boundary, point_in_polygon, signed_area};
 pub use area::{BuildingKind, Category as StoreCategory, Vec2, Wall as WallKind};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
-    Osm,
-    Parcels,
-    Aerial,
-    Lidar,
-    Places,
-    Estimated,
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Building {
@@ -19,32 +9,59 @@ pub struct Building {
     pub untyped: bool,
     pub footprint: Vec<Vec2>,
     pub holes: Vec<Vec<Vec2>>,
-    pub purpose: Option<String>,
+    pub purpose: Claim<String>,
     pub height: f32,
-    pub height_measured: bool,
-    pub observed_ridge_m: Option<f32>,
+    pub eave: Claim<f32>,
+    pub ridge: Claim<f32>,
     pub ground_elevation_m: Option<f32>,
-    pub year_built: Option<u16>,
-    pub wall: Option<WallKind>,
+    pub year_built: Claim<u16>,
+    pub wall: Claim<WallKind>,
     pub wall_colour: Option<[u8; 3]>,
     pub roof_faces: Vec<area::RoofFace>,
     pub roof: Roof,
     pub storeys: u8,
-    pub observed_storeys: Option<f32>,
-    pub source: Source,
+    pub observed_storeys: Claim<f32>,
+    pub source: SourceKind,
 }
 
 impl Building {
     pub fn new(kind: BuildingKind, footprint: Vec<Vec2>, height: f32) -> Building {
-        Building { kind, untyped: false, footprint, holes: Vec::new(), purpose: None, height, height_measured: false, observed_ridge_m: None, ground_elevation_m: None, year_built: None, wall: None, wall_colour: None, roof_faces: Vec::new(), roof: Roof::default(), storeys: 0, observed_storeys: None, source: Source::Osm }
+        Building { kind, untyped: false, footprint, holes: Vec::new(), purpose: Claim::default(), height, eave: Claim::default(), ridge: Claim::default(), ground_elevation_m: None, year_built: Claim::default(), wall: Claim::default(), wall_colour: None, roof_faces: Vec::new(), roof: Roof::default(), storeys: 0, observed_storeys: Claim::default(), source: SourceKind::Osm }
     }
 
     pub fn retype(&mut self, kind: BuildingKind) {
-        if self.untyped && kind != self.kind && self.observed_ridge_m.is_none() && self.observed_storeys.is_none() {
+        if self.untyped && kind != self.kind && !self.ridge.is_known() && !self.observed_storeys.is_known() {
             self.height = kind.default_height();
         }
         self.kind = kind;
         self.untyped = false;
+    }
+
+    pub fn set_eave(&mut self, source: SourceKind, h: f32) -> bool {
+        if self.eave.update(Attr::BuildingHeight, source, h) {
+            self.height = h;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_ridge(&mut self, source: SourceKind, h: f32) -> bool {
+        self.ridge.update(Attr::BuildingHeight, source, h)
+    }
+
+    pub fn can_set_roof_shape(&self, source: SourceKind) -> bool {
+        self.roof.shape == RoofShape::Auto || rank(source, Attr::RoofShape) >= rank(self.roof.source, Attr::RoofShape)
+    }
+
+    pub fn set_roof_shape(&mut self, source: SourceKind, shape: RoofShape) -> bool {
+        if self.can_set_roof_shape(source) {
+            self.roof.shape = shape;
+            self.roof.source = source;
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -67,14 +84,14 @@ pub struct Roof {
     pub shape: RoofShape,
     pub rise_m: f32,
     pub ridge_dir: Vec2,
-    pub source: Source,
-    pub material: Option<area::RoofMaterial>,
+    pub source: SourceKind,
+    pub material: Claim<area::RoofMaterial>,
     pub colour: Option<[u8; 3]>,
 }
 
 impl Default for Roof {
     fn default() -> Roof {
-        Roof { shape: RoofShape::Auto, rise_m: 0.0, ridge_dir: Vec2::new(0.0, 0.0), source: Source::Estimated, material: None, colour: None }
+        Roof { shape: RoofShape::Auto, rise_m: 0.0, ridge_dir: Vec2::new(0.0, 0.0), source: SourceKind::Default, material: Claim::default(), colour: None }
     }
 }
 
@@ -144,11 +161,11 @@ impl Way {
                 self.verge_m = verge_m.unwrap_or(0.0);
                 self.walk_sides = sides;
             }
-            Some(SidewalkClaim::Absent) => {
+            Some(SidewalkClaim::Absent | SidewalkClaim::SeparatePaths) => {
                 self.walk_m = 0.0;
                 self.verge_m = 0.0;
             }
-            Some(SidewalkClaim::SeparatePaths) | None => {}
+            None => {}
         }
         true
     }
@@ -203,7 +220,7 @@ pub struct Fence {
     pub points: Vec<Vec2>,
     pub height: f32,
     pub material: FenceMaterial,
-    pub source: Source,
+    pub source: SourceKind,
     pub form: Option<area::BarrierForm>,
     pub colour: Option<[u8; 3]>,
     pub base: Option<area::BarrierBase>,
@@ -225,7 +242,7 @@ pub enum FenceMaterial {
 
 impl Fence {
     pub fn of(points: Vec<Vec2>, height: f32, material: FenceMaterial) -> Fence {
-        Fence { points, height, material, source: Source::Osm, form: None, colour: None, base: None }
+        Fence { points, height, material, source: SourceKind::Osm, form: None, colour: None, base: None }
     }
     pub fn length(&self) -> f32 {
         area::geom::line_length(&self.points)
@@ -299,7 +316,7 @@ pub struct YardObject {
     pub kind: YardKind,
     pub outline: Vec<Vec2>,
     pub height_m: f32,
-    pub source: Source,
+    pub source: SourceKind,
     pub colour: Option<[u8; 3]>,
     pub surface: Option<area::StreetSurface>,
 }
@@ -319,13 +336,14 @@ impl Hours {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Store {
     pub building: u32,
+    pub pos: Vec2,
     pub name: String,
     pub brand: String,
     pub brand_wikidata: String,
     pub category: StoreCategory,
     pub hours: Hours,
     pub hours_known: bool,
-    pub source: Source,
+    pub source: SourceKind,
     pub cuisine: Option<String>,
     pub entrance: Option<Vec2>,
     pub drive_through: bool,
@@ -372,6 +390,15 @@ impl Scene {
     }
     pub fn on_road(&self, p: Vec2) -> bool {
         self.roads.iter().chain(&self.alleys).any(|w| dist_to_way(p, w) < w.width * 0.5)
+    }
+    pub fn lot_of(&self, p: Vec2) -> Option<usize> {
+        self.lot_of_where(p, |_| true)
+    }
+    pub fn lot_of_where(&self, p: Vec2, allow: impl Fn(usize) -> bool) -> Option<usize> {
+        self.lots.iter().enumerate()
+            .filter(|&(i, l)| allow(i) && point_in_polygon(p, &l.outline))
+            .min_by(|(_, a), (_, b)| signed_area(&a.outline).abs().total_cmp(&signed_area(&b.outline).abs()))
+            .map(|(i, _)| i)
     }
     pub fn retain_buildings(&mut self, keep: &[bool]) {
         let mut remap = vec![None; self.buildings.len()];

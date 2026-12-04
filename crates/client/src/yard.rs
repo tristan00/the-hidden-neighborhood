@@ -151,23 +151,24 @@ pub fn porch(k: &mut Kit, p: &Porch) {
     k.slat_run(v(-len * 0.5 + step * 0.5, deck - 0.018, 0.0), Vec3::X * step, n, v(step * 0.95, 0.036, wid + 0.06), 0.0, Quat::IDENTITY, |k, i| {
         k.paint(shade(candy(140, 136, 128), 0.94 + 0.06 * ((i * 5 % 3) as f32)), S::Timber, 0.1);
     })
-    .paint(trim, S::Paint, 0.5).boxes(&[(v(0.0, deck - 0.11, wid * 0.5), v(len, 0.15, 0.035)), (v(0.0, deck - 0.11, -wid * 0.5), v(len, 0.15, 0.035))])
-    .pair_x(len * 0.5, deck - 0.11, 0.0, v(0.035, 0.15, wid))
-    .paint(candy(96, 92, 86), S::Brick, 0.2).pair_x(0.44 * len, (deck - 0.18) * 0.5, wid * 0.42, v(0.36, deck - 0.18, 0.36))
-    .boxed(v(0.0, (deck - 0.18) * 0.5, wid * 0.42), v(0.36, deck - 0.18, 0.36))
-    .paint(shade(trim, 0.6), S::Timber, 0.1);
-    for (m, s) in [((len / 0.09) as i32, true), ((wid / 0.09) as i32, false)] {
-        for i in 0..m {
-            let f = (i as f32 + 0.5) / m as f32 - 0.5;
-            if s { k.slab(v(len * f, (deck - 0.18) * 0.5, wid * 0.46), v(0.06, deck - 0.18, 0.02)); }
-            else { for x in [-1.0f32, 1.0] { k.slab(v(x * len * 0.48, (deck - 0.18) * 0.5, wid * f), v(0.02, deck - 0.18, 0.06)); } }
-        }
+    .paint(trim, S::Paint, 0.5).boxes(&[(v(0.0, deck - 0.08, wid * 0.5), v(len, 0.14, 0.035)), (v(0.0, deck - 0.08, -wid * 0.5), v(len, 0.14, 0.035))])
+    .pair_x(len * 0.5, deck - 0.08, 0.0, v(0.035, 0.14, wid))
+    .paint(candy(96, 92, 86), S::Brick, 0.2);
+    let pier_h = (deck - 0.14).max(0.08);
+    k.pair_x(0.45 * len, pier_h * 0.5, wid * 0.43, v(0.24, pier_h, 0.24))
+        .pair_x(0.45 * len, pier_h * 0.5, -wid * 0.43, v(0.24, pier_h, 0.24));
+    if len > 4.2 {
+        k.boxed(v(0.0, pier_h * 0.5, wid * 0.43), v(0.24, pier_h, 0.24));
     }
+    let open_riser = deck >= sim::map::PORCH_OPEN_VOID_M;
     for (out, h) in sim::map::porch_steps(deck) {
-        k.paint(candy(150, 146, 138), S::Timber, 0.9).boxed(v(door, h - 0.018, wid * 0.5 + out), v(1.4, 0.036, 0.31))
-            .paint(trim, S::Paint, 0.5).boxed(v(door, (h - 0.036) * 0.5, wid * 0.5 + out + 0.12), v(1.36, h - 0.036, 0.024));
+        k.paint(candy(150, 146, 138), S::Timber, 0.9).boxed(v(door, h - 0.02, wid * 0.5 + out), v(1.4, 0.04, 0.31));
+        if !open_riser {
+            k.paint(trim, S::Paint, 0.5).boxed(v(door, (h - 0.04) * 0.5, wid * 0.5 + out + 0.12), v(1.36, h - 0.04, 0.024));
+        }
+        k.paint(trim, S::Paint, 0.5);
         for s in [-0.69f32, 0.69] {
-            k.slab(v(door + s, (h - 0.036) * 0.5, wid * 0.5 + out), v(0.03, h - 0.036, 0.28));
+            k.slab(v(door + s, (h - 0.04) * 0.5, wid * 0.5 + out), v(0.035, h - 0.04, 0.28));
         }
     }
     for x in [-0.47f32, 0.47] {
@@ -207,4 +208,155 @@ pub fn ladder(k: &mut Kit, at: Vec3, yaw: f32) {
         }
         k.boxes(&[(v(0.0, 0.2, -0.19), v(0.48, 0.03, 0.08)), (v(0.0, -0.02, -0.19), v(0.48, 0.03, 0.08))]);
     });
+}
+
+pub fn pergola(k: &mut Kit, len: f32, wid: f32, h: f32) {
+    let top = h.max(2.2);
+    let (hx, hz) = ((len * 0.5 - 0.12).max(0.2), (wid * 0.5 - 0.12).max(0.2));
+    let timber = shade(OAK, 0.88);
+    k.paint(timber, S::Timber, 0.1);
+    for x in [-hx, hx] {
+        for z in [-hz, hz] {
+            k.boxed(v(x, top * 0.5, z), v(0.12, top, 0.12));
+        }
+    }
+    k.paint(shade(OAK, 0.95), S::Timber, 0.9);
+    for z in [-hz, hz] {
+        k.boxed(v(0.0, top - 0.09, z), v(len + 0.24, 0.14, 0.08));
+    }
+    let rafters = ((len / 0.45).round() as usize).clamp(3, 12);
+    for i in 0..rafters {
+        let f = if rafters == 1 { 0.0 } else { i as f32 / (rafters - 1) as f32 - 0.5 };
+        k.boxed(v(f * len, top + 0.02, 0.0), v(0.055, 0.11, wid + 0.28));
+    }
+    let purlins = ((wid / 0.35).round() as usize).clamp(3, 10);
+    for j in 0..purlins {
+        let f = if purlins == 1 { 0.0 } else { j as f32 / (purlins - 1) as f32 - 0.5 };
+        k.boxed(v(0.0, top + 0.09, f * wid), v(len + 0.16, 0.035, 0.045));
+    }
+}
+
+pub fn trellis(k: &mut Kit, len: f32, wid: f32, h: f32) {
+    let top = h.max(1.6);
+    let (w, d) = (len.max(0.8), wid.clamp(0.04, 0.14));
+    k.paint(shade(OAK, 0.85), S::Timber, 0.1)
+        .pair_x(w * 0.5 - 0.03, top * 0.5, 0.0, v(0.06, top, d))
+        .boxes(&[(v(0.0, top - 0.03, 0.0), v(w, 0.06, d)), (v(0.0, 0.08, 0.0), v(w, 0.05, d))]);
+    let rows = ((top / 0.22).floor() as i32).max(3);
+    k.paint(shade(OAK, 0.96), S::Timber, 0.9);
+    for r in 1..rows {
+        let y = r as f32 * top / rows as f32;
+        k.boxed(v(0.0, y, 0.0), v(w - 0.08, 0.024, d * 0.7));
+    }
+    let cols = ((w / 0.24).floor() as i32).max(2);
+    for c in 1..cols {
+        let x = (c as f32 / cols as f32 - 0.5) * (w - 0.08);
+        k.boxed(v(x, top * 0.5, 0.0), v(0.024, top - 0.12, d * 0.7));
+    }
+}
+
+pub fn balcony(k: &mut Kit, len: f32, wid: f32, h: f32) {
+    let y = h.max(sim::map::BALCONY_MIN_H_M);
+    k.paint(candy(168, 166, 160), S::Concrete, 0.0)
+        .boxed(v(0.0, y - 0.08, 0.0), v(len, 0.16, wid));
+    k.paint(candy(62, 66, 72), S::Metal, 0.25);
+    for sx in [-0.36f32, 0.36] {
+        k.rod(v(sx * len, y - 0.55, -wid * 0.45), v(sx * len, y - 0.14, wid * 0.38), 0.035);
+    }
+    let rail_h = 0.98;
+    let posts = ((len / 0.18).floor() as i32).clamp(4, 24);
+    for i in 0..=posts {
+        let x = (i as f32 / posts as f32 - 0.5) * (len - 0.08);
+        k.boxed(v(x, y + rail_h * 0.5, wid * 0.46), v(0.022, rail_h, 0.022));
+    }
+    let side_p = ((wid / 0.18).floor() as i32).clamp(2, 10);
+    for sx in [-1.0f32, 1.0] {
+        for j in 0..=side_p {
+            let z = (j as f32 / side_p as f32 - 0.5) * (wid - 0.08);
+            k.boxed(v(sx * (len * 0.5 - 0.04), y + rail_h * 0.5, z), v(0.022, rail_h, 0.022));
+        }
+        k.boxed(v(sx * (len * 0.5 - 0.04), y + rail_h, 0.0), v(0.045, 0.045, wid));
+    }
+    k.boxed(v(0.0, y + rail_h, wid * 0.46), v(len, 0.045, 0.045))
+        .boxed(v(0.0, y + 0.06, wid * 0.46), v(len, 0.03, 0.03));
+}
+
+pub fn fire_escape(k: &mut Kit, len: f32, wid: f32, h: f32) {
+    let s = sim::map::fire_escape_spec(wid, h);
+    let iron = candy(40, 44, 48);
+    k.paint(iron, S::Metal, 0.35);
+    for sx in [-0.46f32, 0.46] {
+        for sz in [-0.42f32, 0.42] {
+            k.boxed(v(sx * len, (s.top + s.rail_h) * 0.5, sz * wid), v(0.055, s.top + s.rail_h, 0.055));
+        }
+    }
+    for lv in 1..=s.levels {
+        let y = s.level_y(lv);
+        k.boxed(v(0.0, y - 0.04, 0.0), v(len, 0.08, wid));
+        let bars = ((len / 0.16).floor() as i32).clamp(4, 22);
+        for i in 0..=bars {
+            let x = (i as f32 / bars as f32 - 0.5) * (len - 0.08);
+            k.boxed(v(x, y + s.rail_h * 0.5, wid * 0.44), v(0.018, s.rail_h, 0.018));
+        }
+        k.boxed(v(0.0, y + s.rail_h, wid * 0.44), v(len, 0.04, 0.04))
+            .pair_x(len * 0.46, y + s.rail_h, 0.0, v(0.04, 0.04, wid));
+        let y0 = s.flight_y0(lv);
+        let (x0, x1) = s.flight_xs(len, lv);
+        for sz in [-0.22f32, 0.22] {
+            k.rod(v(x0, y0, sz * wid), v(x1, y, sz * wid), 0.025);
+            k.rod(v(x0, y0 + 0.88, sz * wid), v(x1, y + 0.88, sz * wid), 0.018);
+        }
+        for st in 1..s.flight_steps {
+            let t = st as f32 / s.flight_steps as f32;
+            k.boxed(v(x0 + (x1 - x0) * t, y0 + (y - y0) * t, 0.0), v(0.22, 0.03, wid * 0.48));
+        }
+    }
+    for sx in [-0.18f32, 0.18] {
+        k.rod(v(sx, 0.15, s.ladder_z), v(sx, s.ladder_top, s.ladder_z), 0.018);
+    }
+    for r in 0..8 {
+        k.boxed(v(0.0, 0.45 + r as f32 * 0.3, s.ladder_z), v(0.36, 0.02, 0.02));
+    }
+}
+
+pub fn exterior_stairs(k: &mut Kit, len: f32, wid: f32, h: f32) {
+    let s = sim::map::exterior_stairs_spec(len, wid, h);
+    k.paint(shade(OAK, 0.88), S::Timber, 0.1)
+        .boxed(v(len * 0.5 - s.land * 0.5, s.top - 0.05, 0.0), v(s.land, 0.1, wid))
+        .boxed(v(len * 0.5 - 0.08, s.top * 0.5, wid * 0.42), v(0.09, s.top, 0.09))
+        .boxed(v(len * 0.5 - 0.08, s.top * 0.5, -wid * 0.42), v(0.09, s.top, 0.09));
+    k.paint(shade(OAK, 0.96), S::Timber, 0.9);
+    for st in 0..s.steps {
+        let t = (st as f32 + 0.5) / s.steps as f32;
+        let x = -len * 0.5 + s.run * t;
+        let y = s.top * (st as f32 + 1.0) / s.steps as f32;
+        k.boxed(v(x, y - 0.02, 0.0), v(s.tread, 0.04, wid * 0.92));
+    }
+    k.paint(candy(54, 58, 62), S::Metal, 0.25);
+    for sz in [-s.rail_z, s.rail_z] {
+        k.rod(v(-len * 0.5, 0.08, sz), v(len * 0.5 - s.land, s.top, sz), 0.035)
+            .rod(v(-len * 0.5, 0.98, sz), v(len * 0.5 - s.land, s.top + 0.9, sz), 0.022)
+            .rod(v(len * 0.5 - s.land, s.top + 0.9, sz), v(len * 0.5, s.top + 0.9, sz), 0.022);
+    }
+}
+
+pub fn loading_dock(k: &mut Kit, len: f32, wid: f32, h: f32) {
+    let s = sim::map::loading_dock_spec(wid, h);
+    k.paint(candy(156, 154, 148), S::Concrete, 0.0)
+        .boxed(v(0.0, s.top * 0.5, 0.0), v(len, s.top, wid))
+        .paint(candy(36, 38, 40), S::Rubber, 0.0);
+    for sx in [-0.34f32, 0.0, 0.34] {
+        k.boxed(v(sx * len, s.top - 0.18, wid * 0.5 + 0.045), v(0.28, 0.34, 0.09));
+    }
+    k.paint(candy(214, 166, 32), S::Paint, 0.35)
+        .boxed(v(0.0, s.top + 0.015, wid * 0.5 - 0.05), v(len, 0.03, 0.1))
+        .paint(STEEL, S::Galvanised, 0.0)
+        .rod(v(-len * 0.48, s.top, wid * 0.45), v(-len * 0.48, s.top + s.rail_h, wid * 0.45), 0.025)
+        .rod(v(-len * 0.48, s.top, -wid * 0.45), v(-len * 0.48, s.top + s.rail_h, -wid * 0.45), 0.025)
+        .rod(v(-len * 0.48, s.top + s.rail_h, -wid * 0.45), v(-len * 0.48, s.top + s.rail_h, wid * 0.45), 0.025);
+    for st in 0..s.steps {
+        let sh = s.step_h(st);
+        k.paint(candy(142, 140, 134), S::Concrete, 0.0)
+            .boxed(v(s.step_x(len, st), sh * 0.5, 0.0), v(s.step_w, sh, s.step_d));
+    }
 }

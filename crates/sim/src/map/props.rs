@@ -7,11 +7,29 @@ pub fn is_fruit_tree(map: &MapData, prop_idx: usize) -> bool {
     }
     let rec = map.trees.iter().find(|t| t.prop as usize == prop_idx);
     if let Some(t) = rec {
+        if let Some(g) = t.genus {
+            return matches!(
+                g,
+                TreeGenus::Prunus
+                    | TreeGenus::Sorbus
+                    | TreeGenus::Malus
+                    | TreeGenus::Pyrus
+                    | TreeGenus::Ficus
+                    | TreeGenus::Juglans
+                    | TreeGenus::Quercus
+                    | TreeGenus::Corylus
+                    | TreeGenus::Olea
+                    | TreeGenus::Fagus
+                    | TreeGenus::Aesculus
+                    | TreeGenus::Crataegus
+                    | TreeGenus::Cornus
+                    | TreeGenus::Celtis
+                    | TreeGenus::Ilex
+                    | TreeGenus::Phoenix
+            );
+        }
         if t.palm || t.leaf_type == Some(LeafType::Needleleaved) {
             return false;
-        }
-        if let Some(g) = t.genus {
-            return matches!(g, TreeGenus::Prunus | TreeGenus::Sorbus);
         }
         if t.height_m > 10.5 {
             return false;
@@ -47,6 +65,8 @@ pub struct Tree {
     pub leaf_cycle: Option<LeafCycle>,
     pub genus: Option<TreeGenus>,
     pub species: Option<String>,
+    pub hollow_m: Option<f32>,
+    pub nest: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,9 +76,7 @@ pub enum PropKind {
     Bench,
     Tree,
     Streetlamp,
-    Drain,
     Compost,
-    Deck,
     Hedge,
     Hydrant,
     Mailbox,
@@ -70,6 +88,13 @@ pub enum PropKind {
     TrafficLight,
     SpeedLimitSign,
     SpeedZoneSign,
+    GreaseTrap,
+    PalletStack,
+    CrateStack,
+    ExhaustVent,
+    FallenLog,
+    RockPile,
+    Burrow,
     Fixture(FixtureKind),
 }
 
@@ -79,7 +104,6 @@ impl PropKind {
             PropKind::Fixture(k) => k,
             PropKind::Bench => FixtureKind::Bench,
             PropKind::Streetlamp => FixtureKind::StreetLight,
-            PropKind::Drain => FixtureKind::Drain,
             PropKind::Hydrant => FixtureKind::Hydrant,
             PropKind::PostBox => FixtureKind::PostBox,
             PropKind::UtilityPole => FixtureKind::UtilityPole,
@@ -89,7 +113,19 @@ impl PropKind {
             PropKind::SpeedLimitSign => FixtureKind::SpeedLimit,
             PropKind::SpeedZoneSign => FixtureKind::SpeedZone,
             PropKind::TrafficLight => FixtureKind::TrafficSignals,
-            PropKind::Bin | PropKind::Dumpster | PropKind::Compost | PropKind::Mailbox | PropKind::Tree | PropKind::Deck | PropKind::Hedge => return None,
+            PropKind::Bin
+            | PropKind::Dumpster
+            | PropKind::Compost
+            | PropKind::Mailbox
+            | PropKind::Tree
+            | PropKind::Hedge
+            | PropKind::GreaseTrap
+            | PropKind::PalletStack
+            | PropKind::CrateStack
+            | PropKind::ExhaustVent
+            | PropKind::FallenLog
+            | PropKind::RockPile
+            | PropKind::Burrow => return None,
         })
     }
 
@@ -99,6 +135,13 @@ impl PropKind {
             PropKind::Dumpster => Some((3.2, 1.46, 1.42)),
             PropKind::Compost => Some((1.04, 1.04, 0.8)),
             PropKind::Mailbox => Some((0.22, 0.46, 1.2)),
+            PropKind::GreaseTrap => Some((0.92, 0.72, 1.1)),
+            PropKind::PalletStack => Some((1.22, 1.02, 0.78)),
+            PropKind::CrateStack => Some((0.94, 0.74, 0.88)),
+            PropKind::ExhaustVent => Some((0.64, 0.54, 2.5)),
+            PropKind::FallenLog => Some((2.4, 0.56, 0.52)),
+            PropKind::RockPile => Some((1.55, 1.25, 0.82)),
+            PropKind::Burrow => None,
             k => fixture_size(k.fixture()?, None),
         }
     }
@@ -110,9 +153,7 @@ impl PropKind {
             PropKind::Bench => 2,
             PropKind::Tree => 3,
             PropKind::Streetlamp => 4,
-            PropKind::Drain => 5,
             PropKind::Compost => 6,
-            PropKind::Deck => 7,
             PropKind::Hedge => 8,
             PropKind::Hydrant => 9,
             PropKind::Mailbox => 10,
@@ -124,6 +165,13 @@ impl PropKind {
             PropKind::TrafficLight => 16,
             PropKind::SpeedLimitSign => 17,
             PropKind::SpeedZoneSign => 18,
+            PropKind::GreaseTrap => 19,
+            PropKind::PalletStack => 20,
+            PropKind::CrateStack => 21,
+            PropKind::ExhaustVent => 22,
+            PropKind::FallenLog => 23,
+            PropKind::RockPile => 24,
+            PropKind::Burrow => 25,
             PropKind::Fixture(k) => 64 + k as u8,
         }
     }

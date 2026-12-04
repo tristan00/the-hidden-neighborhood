@@ -1,6 +1,6 @@
 use area::geom::seg_intersect;
 use area::grid::SpatialGrid;
-use sim::map::{dist_seg, point_in_polygon, BuildingKind, MapData, OpeningKind, Vec2, YardKind};
+use sim::map::{dist_seg, point_in_polygon, BuildingKind, MapData, OpeningKind, PassageKind, RoomKind, Vec2, YardKind};
 
 pub const CELL: f32 = 0.5;
 pub const DRIVE: u8 = 1;
@@ -24,14 +24,15 @@ impl Ground {
     pub fn drivable(&self, p: Vec2) -> bool {
         self.at(p) & DRIVE != 0
     }
-    fn stamp(&mut self, lo: Vec2, hi: Vec2, bit: u8, inside: &dyn Fn(Vec2) -> bool) {
+    fn stamp(&mut self, lo: Vec2, hi: Vec2, set: u8, clear: u8, inside: &dyn Fn(Vec2) -> bool) {
         let (x0, y0) = (((lo.x / CELL).floor() as i32).max(0), ((lo.y / CELL).floor() as i32).max(0));
         let (x1, y1) = (((hi.x / CELL).ceil() as i32).min(self.w - 1), ((hi.y / CELL).ceil() as i32).min(self.h - 1));
         for y in y0..=y1 {
             for x in x0..=x1 {
                 let c = Vec2::new((x as f32 + 0.5) * CELL, (y as f32 + 0.5) * CELL);
                 if inside(c) {
-                    self.bits[(y * self.w + x) as usize] |= bit;
+                    let i = (y * self.w + x) as usize;
+                    self.bits[i] = (self.bits[i] & !clear) | set;
                 }
             }
         }
@@ -44,24 +45,47 @@ impl Ground {
             for s in r.points.windows(2) {
                 let (lo, hi) = sim::map::bbox(s);
                 let pad = Vec2::new(half, half);
-                g.stamp(lo - pad, hi + pad, DRIVE | ROAD, &|c| dist_seg(c, s[0], s[1]) <= half);
+                g.stamp(lo - pad, hi + pad, DRIVE | ROAD, 0, &|c| dist_seg(c, s[0], s[1]) <= half);
             }
         }
         for y in m.yard_objects.iter().filter(|y| y.kind == YardKind::Driveway) {
             let (lo, hi) = sim::map::bbox(&y.outline);
             let pad = Vec2::new(0.4, 0.4);
             let o = &y.outline;
-            g.stamp(lo - pad, hi + pad, DRIVE, &|c| point_in_polygon(c, o) || sim::map::dist_to_boundary(o, c) < 0.4);
+            g.stamp(lo - pad, hi + pad, DRIVE, 0, &|c| point_in_polygon(c, o) || sim::map::dist_to_boundary(o, c) < 0.4);
         }
         for a in m.areas.iter().filter(|a| a.kind.lot() || a.kind.carriage()) {
             let (lo, hi) = sim::map::bbox(&a.polygon);
-            g.stamp(lo, hi, if a.kind.carriage() { DRIVE | ROAD } else { DRIVE }, &|c| a.contains(c));
+            g.stamp(lo, hi, if a.kind.carriage() { DRIVE | ROAD } else { DRIVE }, 0, &|c| a.contains(c));
         }
         for b in &m.buildings {
             let (lo, hi) = sim::map::bbox(&b.footprint);
             let o = &b.footprint;
             let bit = if b.kind == BuildingKind::Garage { DRIVE } else { BUILDING };
-            g.stamp(lo, hi, bit, &|c| point_in_polygon(c, o));
+            g.stamp(lo, hi, bit, 0, &|c| point_in_polygon(c, o) && !b.holes.iter().any(|h| point_in_polygon(c, h)));
+        }
+        for it in &m.interiors {
+            let Some(b) = m.buildings.get(it.building as usize) else { continue };
+            let bi = it.building as usize;
+            let not_other = |c: Vec2| !m.buildings.iter().enumerate().any(|(j, ob)| j != bi && point_in_polygon(c, &ob.footprint));
+            for rm in it.rooms.iter().filter(|r| r.kind == RoomKind::GarageBay) {
+                let (lo, hi) = sim::map::bbox(&rm.outline);
+                let pad = Vec2::new(0.35, 0.35);
+                let o = &rm.outline;
+                g.stamp(lo - pad, hi + pad, DRIVE, BUILDING, &|c| {
+                    (point_in_polygon(c, o) || sim::map::dist_to_boundary(o, c) < 0.35) && point_in_polygon(c, &b.footprint)
+                });
+            }
+            for p in it.passages.iter().filter(|p| p.kind == PassageKind::GarageDoorGap) {
+                let (out, inn) = if !point_in_polygon(p.a, &b.footprint) { (p.a, p.b) } else { (p.b, p.a) };
+                let dir = (out - inn).norm();
+                let throat_a = inn - dir * 1.4;
+                let throat_b = out + dir * 1.2;
+                let hw = p.half_width_m.max(1.2);
+                let (lo, hi) = sim::map::bbox(&[throat_a, throat_b]);
+                let pad = Vec2::new(hw + 0.5, hw + 0.5);
+                g.stamp(lo - pad, hi + pad, DRIVE, BUILDING, &|c| dist_seg(c, throat_a, throat_b) <= hw && not_other(c));
+            }
         }
         g
     }

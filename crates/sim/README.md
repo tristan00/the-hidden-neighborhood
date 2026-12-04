@@ -162,6 +162,15 @@ it is `No`. `explain` turns a verdict into words.
 * **One blocking rule** (`Scene::press`): a solid, a wall, a room or another body blocks where it overlaps the body's
   capsule between the feet (plus one stride) and the back. The capsule leans with the ground under its two ends.
   `Scene::floor` is the highest thing to stand on within reach; narrow tops do not hold wide animals.
+* **3D voids, drains, canopies & wires** (`map/drainage.rs`, `map/solids.rs`, `motion/world.rs`, `motion/body.rs`):
+  - Small animals crawl into elevated voids under decks, porches, sheds (`SHED_VOID_M`) and parked cars, enter open
+    greenhouses, and hide in tree hollows, burrows, brambles, fallen logs and rock piles (`MapData::concealment_at`).
+  - Storm-drain inlets, chambers, pipes, culverts, outfalls (`DrainNode`, `DrainPipe`) and underpasses (`Underpass`)
+    form continuous underground 3D corridors that bodies can enter from curb throats or culvert portals and traverse
+    beneath the terrain.
+  - Climbers traverse tree trunks and canopies, jump tree-to-tree and tree-to-roof canopy links, climb fire escapes,
+    exterior stairs, trellises and pergolas, and cross elevated utility/service-drop wires (`Wire::service_drop`) from
+    utility poles to roofs.
 * `step_among` moves one body one frame: it slides along what it touches, squeezes only where it is pinched from both
   sides or from above, vaults onto ledges it can step up, hops off edges clear of them, slips off what it cannot land
   on, and pushes out of anything that moved into it.
@@ -192,12 +201,14 @@ single-individual drivers. `Movers::toward` is the input that takes a body to a 
 * `MapData` holds `name`, `region`, `attribution`, `width`, `height`, `spawn`, and lists of:
   - `buildings` (kind, footprint, eave height, `WallKind`, `Roof`, storeys, entrance wall);
   - `roads`, `paths`, `alleys` and `railways`;
-  - `areas`, `fences`, `props`, fence `openings`, `drainpipes` and `trees`;
-  - `roof_links`, `lots`, `yard_objects`, `interiors` and `stores`.
+  - `areas`, `fences`, `props`, fence `openings`, `drainpipes`, `trees`, `wires`, `drain_nodes`, `drain_pipes` and
+    `underpasses`;
+  - `roof_links`, `lots`, `yard_objects`, `interiors`, `stores`, `climate` (`MapData::is_arid()`), `fixture_details`.
 * The submodules:
+  - `map/drainage.rs`: `DrainNode`, `DrainPipe`, `Underpass`, chute/pipe local coordinates and shader excavation boxes;
   - `map/interior.rs`: levels, rooms, passages, furniture, stashes, windows;
   - `map/stores.rs`: businesses with brand, brand colour and hours;
-  - `map/roofs.rs`: roof-to-roof jumps;
+  - `map/roofs.rs`: roof-to-roof and tree/canopy jump links;
   - `map/surface.rs`: `surface_height` and `door_of`.
 * `validate()` checks sizes, points and references. `content_hash()` hashes every field. `build_index()` buckets
   buildings and water for `is_blocked`.
@@ -213,11 +224,15 @@ distance, pet reactions, tricks, regard), with named errors. `ron.rs` parses the
 * **The plan** (`humans/plan.rs`) is what phase 2 of the map generation hands the sim:
   - every household (`HouseholdPlan`), with its `resolve` and its defence ladder (`defences`: place, after how
     many incidents, which defence);
-  - its people (`Resident`: role, age, senses, height, speeds, `Reflexes`, and every act of their week, each act
-    flagged `asleep` or not);
+  - its people (`Resident`: role incl. `Pedestrian`, `Staff`, `Shopper`, age, senses, height, speeds, `Reflexes`, and
+    every act of their week, each act flagged `asleep` or not);
   - its dogs and cats (`PetPlan`, the same);
-  - their homes, the things animals meddle with, cars, garage doors, streetlamps, daylight, and the 0.5 m
-    `WalkGrid` of blocked cells and cover heights.
+  - their homes, the things animals meddle with, household cars, continuous passing `traffic` flows (`Car`, `Bus`,
+    `DeliveryVan`, `Tram`), garage doors, streetlamps, daylight, and the 0.5 m `WalkGrid` of blocked cells and cover
+    heights.
+* **Security cameras** (`humans/run/ai.rs`): `FixtureKind::Camera` props scan a forward cone aligned with their
+  explicit `FixtureDetail.facing`, emitting `PeopleEvent::CameraSpotted` and raising neighbourhood vigilance when an
+  unconcealed animal crosses in view.
 
   `Tendencies` ride along for the generator's own use. The sim never reads them.
 * **Carrying out the plan** (`run.rs`):

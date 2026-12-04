@@ -239,6 +239,15 @@
       "max_px": 2048,
       "date": "2022",
       "attribution": "Includes material (c) State of Queensland (CC BY 4.0)"
+    },
+    {
+      "name": "Esri World Imagery",
+      "covers": [-85.0, -180.0, 85.0, 180.0],
+      "rgb": { "kind": "tiles", "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer", "z": 18 },
+      "m_per_px": 0.6,
+      "max_px": 2048,
+      "date": "latest",
+      "attribution": "World Imagery, Esri, Maxar, Earthstar Geographics"
     }
   ]
 }

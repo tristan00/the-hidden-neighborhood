@@ -215,7 +215,7 @@ pub fn plot(m: &MapData, home: &[Vec2], f: &Frame, reach: Reach, others: &[&[Vec
 fn lodges(m: &mut MapData) {
     let parks: Vec<sim::map::Area> = m.areas.iter().filter(|a| a.kind == AreaKind::Park && signed_area(&a.polygon).abs() > ESTATE_M2).cloned().collect();
     let homes: Vec<Vec2> = m.buildings.iter().filter(|b| is_home(b)).map(|b| centroid(&b.footprint)).collect();
-    for b in m.buildings.iter_mut().filter(|b| is_home(b)) {
+    for b in m.buildings.iter_mut().filter(|b| is_home(b) && b.kind_source != sim::map::Source::Observed) {
         let c = centroid(&b.footprint);
         if homes.iter().filter(|h| h.dist(c) < LODGE_M).count() < 2 && parks.iter().any(|a| a.contains(c)) { b.kind = BuildingKind::Other; }
     }
@@ -226,7 +226,7 @@ fn outhouses(m: &mut MapData) {
     let homes: Vec<(usize, Vec2, f32, f32)> = m.buildings.iter().enumerate().filter(|(_, b)| matches!(b.kind, BuildingKind::House | BuildingKind::Terrace)).map(|(i, b)| (i, centroid(&b.footprint), signed_area(&b.footprint).abs(), far(b, &mut m.roads.iter().filter(|w| !w.service)))).collect();
     let behind: Vec<usize> = homes.iter().filter(|(i, c, size, road)| {
         let b = &m.buildings[*i];
-        b.kind == BuildingKind::House && *size < OUTHOUSE_M2 && b.height < OUTHOUSE_EAVE_M && b.storeys <= 1.0
+        b.kind == BuildingKind::House && b.kind_source != sim::map::Source::Observed && *size < OUTHOUSE_M2 && b.height < OUTHOUSE_EAVE_M && b.storeys <= 1.0
             && homes.iter().any(|(j, q, s, r)| i != j && *s >= size * 0.9 && *r < road - BEHIND_M && q.dist(*c) < LODGE_M)
             && far(b, &mut m.roads.iter().chain(&m.alleys).chain(m.paths.iter().filter(|w| w.foot_access != Some(sim::map::FootAccess::Private)))) > OUTHOUSE_WAY_M
     }).map(|h| h.0).collect();
@@ -379,9 +379,13 @@ pub fn entrances(a: &area::Area, m: &mut MapData) {
             }).min_by(|x, y| x.2.total_cmp(&y.2))
         };
         let mine: Vec<area::Entrance> = by_building.iter().filter(|(c, _)| c.dist(bc) < 1.0).flat_map(|(_, es)| es.iter().copied()).collect();
-        let secs: Vec<(u32, f32)> = mine.iter().filter(|e| !e.main).filter_map(|e| proj(e.position).map(|(i, t, _)| (i, t))).collect();
+        let projected: Vec<(bool, u32, f32, f32)> = mine.iter().filter_map(|e| proj(e.position).map(|(i, t, d)| (e.main, i, t, d))).collect();
+        let primary = projected.iter().enumerate().filter(|(_, p)| p.0).min_by(|(_, x), (_, y)| x.3.total_cmp(&y.3))
+            .or_else(|| projected.iter().enumerate().min_by(|(_, x), (_, y)| x.3.total_cmp(&y.3)))
+            .map(|(idx, p)| (idx, p.1, p.2));
+        let secs: Vec<(u32, f32)> = projected.iter().enumerate().filter(|(idx, _)| primary.is_none_or(|(pi, _, _)| *idx != pi)).map(|(_, p)| (p.1, p.2)).collect();
         if !secs.is_empty() { secondary.push((bi, secs)); }
-        if let Some((i, t, _)) = mine.iter().filter(|e| e.main).filter_map(|e| proj(e.position)).min_by(|x, y| x.2.total_cmp(&y.2)) { return Some((bi, i, Some(t))) }
+        if let Some((_, i, t)) = primary { return Some((bi, i, Some(t))) }
         let d = door_of(b, &m.roads)?;
         let shares = held(m, &b.footprint);
         let row = shares.iter().filter(|s| s.1.len() * 5 < spots(&b.footprint).len() * 3).count() > 1;

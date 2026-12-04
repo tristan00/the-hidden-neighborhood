@@ -59,7 +59,7 @@ pub fn mesh(t: &sim::humans::Thing, seeds: u8, plant: f32, open: bool) -> (Geo, 
     let mut k = Kit::new(&mut g, Vec3::ZERO, 0.0);
     let (r, h) = (t.radius_m, t.height_m);
     let soil = h * if t.kind == ThingKind::RaisedBed { 1.0 } else { 0.88 };
-    if matches!(t.kind, ThingKind::Pot | ThingKind::RaisedBed) {
+    if matches!(t.kind, ThingKind::Pot | ThingKind::RaisedBed | ThingKind::GardenBed | ThingKind::Planter) {
         k.paint(candy(226, 206, 156), Surface::Plain, 0.0);
         for s in 0..seeds {
             let a = s as f32 * 2.399 + t.look as f32 * 0.37;
@@ -81,13 +81,28 @@ pub fn mesh(t: &sim::humans::Thing, seeds: u8, plant: f32, open: bool) -> (Geo, 
     match t.kind {
         ThingKind::Pot => props::pot(&mut k, Vec3::ZERO, r, h, [candy(176, 94, 62), candy(160, 82, 56), candy(118, 120, 126), candy(62, 74, 78)][(t.look % 4) as usize]),
         ThingKind::RaisedBed if t.from_yard.is_none() => props::planter(&mut k, r * 1.5, h),
-        ThingKind::RaisedBed => {}
+        ThingKind::RaisedBed | ThingKind::GardenBed => {}
+        ThingKind::Planter if t.from_prop.is_none() => props::planter(&mut k, r * 1.4, h),
+        ThingKind::Planter | ThingKind::StreetBin | ThingKind::GreaseTrap => {}
         ThingKind::TrashCan => {
             let col = [candy(44, 78, 54), candy(58, 60, 62), candy(38, 70, 122), candy(96, 68, 46)][(t.look % 4) as usize];
             props::wheelie(&mut k, h, col, crate::paint::shade(col, 0.8), open);
         }
+        ThingKind::RecyclingBin if t.from_prop.is_none() => {
+            props::wheelie(&mut k, h, candy(38, 86, 152), candy(28, 66, 122), open);
+        }
+        ThingKind::RecyclingBin => {}
+        ThingKind::FoodCaddy => props::food_caddy(&mut k, open),
         ThingKind::Compost => props::compost(&mut k, r * 1.6, h),
+        ThingKind::CompostTumbler => props::compost_tumbler(&mut k, open),
         ThingKind::Dumpster => props::dumpster(&mut k, Vec3::new(r * 2.0, h, r * 1.1), candy(52, 92, 62)),
+        ThingKind::BirdFeeder => props::bird_feeder(&mut k, h),
+        ThingKind::BirdBath => props::bird_bath(&mut k, h),
+        ThingKind::ChickenCoop => props::chicken_coop(&mut k),
+        ThingKind::Wheelbarrow => props::wheelbarrow(&mut k),
+        ThingKind::GardenBike => props::garden_bike(&mut k, t.look),
+        ThingKind::GardenHose => props::garden_hose(&mut k),
+        ThingKind::PatioUmbrella => props::patio_umbrella(&mut k, h, t.look),
         ThingKind::GardenChair => props::chair(&mut k, r * 1.4, h, t.look),
         ThingKind::GardenTable => props::table(&mut k, r, h, t.look),
         ThingKind::Bbq => props::bbq(&mut k, r.max(0.25), h.max(0.8), t.look % 2 == 1),

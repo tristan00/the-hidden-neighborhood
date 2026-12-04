@@ -340,6 +340,7 @@ pub struct HumansState {
     pub humans: Vec<Human>,
     pub pets: Vec<Pet>,
     pub cars: Vec<CarState>,
+    pub traffic: Vec<CarState>,
     pub doors: Vec<(f32, f32)>,
     pub things: Vec<ThingState>,
     pub eating: BTreeMap<EntityId, EatJob>,
@@ -407,7 +408,7 @@ impl HumansState {
             h.write_u8(t.knocked as u8);
         }
         for c in &self.cars {
-            h.write_u8(c.away as u8 | (c.speed > 0.0) as u8 * 2);
+            h.write_u8(c.away as u8 | ((c.speed > 0.0) as u8 * 2));
             if c.speed <= 0.0 {
                 h.write_f32(c.pos.x);
                 h.write_f32(c.pos.y);
@@ -423,6 +424,18 @@ impl HumansState {
         });
         let mut moving = Vec::new();
         (0..self.cars.len()).filter(|i| !self.cars[*i].away && self.cars[*i].speed > 0.0).for_each(|i| car(i, &mut moving));
+        let base_car = self.cars.len() as u32;
+        for (i, (c, f)) in self.traffic.iter().zip(&self.plan.traffic).enumerate() {
+            if !c.away && c.speed > 0.0 {
+                let owner = crate::map::Owner::Car(base_car + i as u32);
+                match f.vehicle {
+                    VehicleKind::Tram => crate::map::transit_solids(map, owner, c.pos, c.heading, (f.length_m, f.width_m, 3.35), &mut moving),
+                    VehicleKind::Bus => crate::map::transit_solids(map, owner, c.pos, c.heading, (f.length_m, f.width_m, 3.05), &mut moving),
+                    VehicleKind::DeliveryVan => crate::map::transit_solids(map, owner, c.pos, c.heading, (f.length_m, f.width_m, 2.45), &mut moving),
+                    VehicleKind::Car => crate::map::car_solids(map, owner, c.pos, c.heading, (f.length_m, f.width_m), f.look, &mut moving),
+                }
+            }
+        }
         movers.set_moving(moving);
         movers.seated = self.humans.iter().filter(|p| matches!(p.life.posture, Posture::Sitting { .. })).filter_map(|p| {
             let (r, b) = (&self.plan.residents[p.resident as usize], bodies.get(&p.id)?);
@@ -509,6 +522,11 @@ impl HumansState {
             grid.rebuild_components();
         }
         st.cars = plan.cars.iter().map(|c| CarState { pos: c.parking.pos(), heading: run::norm(c.parking.heading()), speed: 0.0, away: false, driver: None, seg: 0 }).collect();
+        st.traffic = plan.traffic.iter().map(|f| {
+            let p0 = f.route.first().map_or(Vec2::ZERO, |r| r.p);
+            let h = f.route.get(1).map_or(Vec2::new(1.0, 0.0), |r| run::norm(r.p - p0));
+            CarState { pos: p0, heading: h, speed: 0.0, away: true, driver: None, seg: 0 }
+        }).collect();
         for (i, r) in plan.residents.iter().enumerate() {
             match r.start_posture {
                 StartPosture::InCar { car } => st.cars[car as usize].driver = Some(i as u32),
@@ -527,23 +545,33 @@ impl HumansState {
             .things
             .iter()
             .map(|t| ThingState {
-                seeds: t.seeds,
+                seeds: match t.kind {
+                    ThingKind::BirdFeeder => t.seeds.max(10),
+                    ThingKind::GardenBed | ThingKind::Planter => t.seeds.max(6),
+                    _ => t.seeds,
+                },
                 plant: if t.growing == Growing::Nothing { 0.0 } else { 1.0 },
                 knocked: false,
-                open: false,
+                open: matches!(t.kind, ThingKind::StreetBin | ThingKind::BirdFeeder),
                 mess: false,
                 mess_by: None,
                 found: false,
                 food: match t.kind {
                     ThingKind::TrashCan | ThingKind::Dumpster | ThingKind::Compost => 1.0,
-                    ThingKind::RaisedBed | ThingKind::Pot => 0.6,
+                    ThingKind::GreaseTrap => 1.4,
+                    ThingKind::StreetBin | ThingKind::CompostTumbler | ThingKind::ChickenCoop => 0.9,
+                    ThingKind::BirdFeeder => 0.8,
+                    ThingKind::FoodCaddy => 0.7,
+                    ThingKind::RaisedBed | ThingKind::Pot | ThingKind::GardenBed | ThingKind::Planter => 0.6,
                     ThingKind::PetBowl => 0.5,
                     ThingKind::Bbq => 0.4,
+                    ThingKind::RecyclingBin => 0.35,
                     _ => 0.0,
                 },
             })
             .collect();
         st.plan.grid = grid;
+        run::seed_traffic(&mut st, shared.clock.seconds_of_day());
         st
     }
 
@@ -662,6 +690,22 @@ impl HumansState {
     pub fn clear_between(&self, map: &MapData, a: Vec2, az: f32, b: Vec2, bz: f32, max_dz: f32) -> bool {
         run::clear_between(map, a, az, b, bz, max_dz)
     }
+
+    pub fn concealment_at(&self, map: &MapData, pos: Vec2, z: f32) -> f32 {
+        let mut c = map.concealment_at(pos, z);
+        let g = map.ground_height(pos);
+        if z < g + 0.34 {
+            for (car, plan) in self.cars.iter().zip(&self.plan.cars) {
+                if !car.away && car.speed <= 0.05 {
+                    let f = crate::map::Form::Rect { c: car.pos, u: run::norm(car.heading), half: Vec2::new(plan.length_m * 0.5, plan.width_m * 0.5) };
+                    if f.covers(pos) {
+                        c = c.max(0.90);
+                    }
+                }
+            }
+        }
+        c
+    }
 }
 
 fn hash_reflexes(h: &mut Hasher, r: &Reflexes) {
@@ -697,6 +741,7 @@ pub fn plan_hash(plan: &TownPlan) -> u64 {
         hash_reflexes(h, &p.reflexes);
     });
     h.write_slice(&plan.things, |h, t| { h.write_vec2(t.pos); h.write_u8(t.seeds); });
+    h.write_slice(&plan.traffic, |h, f| { h.write_usize(f.route.len()); h.write_f32(f.headway_s); h.write_u8(f.vehicle as u8); });
     h.write_hash(&plan.grid.blocked);
     for (i, &transition) in plan.grid.transitions.iter().enumerate() {
         h.write_u8(transition);
@@ -756,6 +801,7 @@ impl StateHash for HumansState {
         }
         h.write_u8(self.player_defense as u8);
         for c in &self.cars { h.write_vec2(c.pos); h.write_bool(c.away); }
+        for c in &self.traffic { h.write_vec2(c.pos); h.write_bool(c.away); }
         for d in &self.doors { h.write_f32(d.0); }
         for t in &self.things {
             h.write_u8(t.seeds);

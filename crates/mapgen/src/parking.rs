@@ -75,7 +75,7 @@ pub fn stalls(m: &MapData) -> Vec<Stall> {
                 let fits = a.contains(c) && (matches!(cover, sim::map::Cover::Bay | sim::map::Cover::Paved | sim::map::Cover::Drive) || cover.carriageway())
                     && o.iter().all(|p| m.in_bounds(*p) && (a.contains(*p) || a.edge_distance(*p) < if bay { 0.6 } else { 0.1 }));
                 let clear = !m.buildings.iter().any(|b| overlaps(&o, &b.footprint)) && (bay || !m.roads.iter().chain(&m.alleys).any(|w| o.iter().any(|p| sim::map::dist_to_way(*p, w) < w.width * 0.5 + 0.2)))
-                    && !m.props.iter().any(|p| !matches!(p.kind, PropKind::Drain | PropKind::Fixture(area::FixtureKind::Manhole)) && (point_in_polygon(p.pos, &o) || sim::map::dist_to_boundary(&o, p.pos) < 0.35));
+                    && !m.props.iter().any(|p| p.kind != PropKind::Fixture(area::FixtureKind::Manhole) && (point_in_polygon(p.pos, &o) || sim::map::dist_to_boundary(&o, p.pos) < 0.35));
                 if fits && clear { out.push(Stall { at: c, heading, marked: !parallel, out: Vec2::ZERO, room: STALL_ROOM_M }); }
             }
         }
@@ -90,7 +90,7 @@ fn fill_stalls(m: &mut MapData, rng: &mut Rng) {
             let n = s.heading.perp();
             for k in [-0.5, 0.5] {
                 let (a, b) = (s.at + n * (STALL_W * k) - s.heading * (STALL_L * 0.5), s.at + n * (STALL_W * k) + s.heading * (STALL_L * 0.5));
-                if !m.marks.iter().any(|q| q.a.lerp(q.b, 0.5).dist(a.lerp(b, 0.5)) < 0.2) { m.marks.push(Mark { a, b, width: 0.08 }); }
+                if m.in_bounds(a) && m.in_bounds(b) && !m.marks.iter().any(|q| q.a.lerp(q.b, 0.5).dist(a.lerp(b, 0.5)) < 0.2) { m.marks.push(Mark { a, b, width: 0.08 }); }
             }
         }
         let bay = m.areas.iter().any(|a| a.kind == AreaKind::Bay && a.contains(s.at));
@@ -99,7 +99,8 @@ fn fill_stalls(m: &mut MapData, rng: &mut Rng) {
         let cov = m.footing(s.at).cover;
         let valid_cover = matches!(cov, sim::map::Cover::Bay | sim::map::Cover::Paved | sim::map::Cover::Drive)
             || c.outline.iter().all(|p| m.footing(*p).cover.carriageway());
-        if c.outline.iter().all(|p| m.in_bounds(*p)) && valid_cover {
+        let blocked = m.yard_objects.iter().any(|y| !matches!(y.kind, YardKind::Driveway | YardKind::Patio | YardKind::Bay) && overlaps(&c.outline, &y.outline));
+        if c.outline.iter().all(|p| m.in_bounds(*p)) && valid_cover && !blocked {
             m.yard_objects.push(c);
         }
     }
@@ -199,7 +200,7 @@ pub fn kerb(m: &MapData, take: &mut dyn FnMut(usize) -> bool) -> Vec<Stall> {
                     || m.props.iter().enumerate().any(|(pi, p)| match p.kind {
                         PropKind::Hydrant => p.pos.dist(body_c) < CAR_LEN_M * 0.5 + 4.0,
                         PropKind::Fixture(area::FixtureKind::BusStop | area::FixtureKind::Shelter) => p.pos.dist(body_c) < 14.0,
-                        PropKind::Drain | PropKind::Fixture(area::FixtureKind::Manhole) => false,
+                        PropKind::Fixture(area::FixtureKind::Manhole) => false,
                         PropKind::Tree => point_in_polygon(p.pos, &body) || sim::map::dist_to_boundary(&body, p.pos) < 0.8,
                         _ if m.prop_size(pi).is_some() => point_in_polygon(p.pos, &body) || sim::map::dist_to_boundary(&body, p.pos) < 0.35,
                         _ => false,

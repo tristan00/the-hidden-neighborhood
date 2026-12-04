@@ -22,6 +22,8 @@ pub struct Lamps(pub Vec<Vec3>);
 pub struct IndoorMat {
     pub indoor: Handle<crate::surface::SurfaceMaterial>,
     pub world: Handle<crate::surface::SurfaceMaterial>,
+    pub ground: Handle<crate::surface::SurfaceMaterial>,
+    pub drain: Handle<crate::surface::SurfaceMaterial>,
     pub glass: Handle<StandardMaterial>,
     pub glazed: std::collections::BTreeSet<(usize, usize)>,
 }
@@ -73,6 +75,7 @@ pub fn spawn_map(
         crate::flora::grass::spawn(commands, meshes, images, grass, sown);
     }
     let surface = surf.add(crate::surface::world_material(textures));
+    let ground_surface = surf.add(crate::surface::world_material(textures));
     let stats = SceneStats { draw_calls: world.mesh_count(), triangles: world.triangles() };
 
     let lit = mats.add(make_material(MatRole::Lit));
@@ -83,7 +86,7 @@ pub fn spawn_map(
     if !world.pools.is_empty() {
         commands.spawn((StaticMap, StyleRole(MatRole::Pools), NotShadowCaster, Mesh3d(meshes.add(world.pools.into_mesh())), MeshMaterial3d(pools.clone())));
     }
-    commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(world.ground.into_mesh())), MeshMaterial3d(surface.clone())));
+    commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(world.ground.into_mesh())), MeshMaterial3d(ground_surface.clone())));
     for layers in world.chunks.into_values() {
         if !layers.leaf.is_empty() {
             commands.spawn((StaticMap, Mesh3d(meshes.add(layers.leaf.into_mesh())), MeshMaterial3d(leaf.0.clone())));
@@ -91,9 +94,9 @@ pub fn spawn_map(
         if !layers.glass.is_empty() {
             commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(layers.glass.into_mesh())), MeshMaterial3d(glass.clone())));
         }
-        for (geo, casts) in [(layers.solid, true), (layers.flat, false)] {
+        for (geo, casts, mat_h) in [(layers.solid, true, &surface), (layers.flat, false, &ground_surface)] {
             if !geo.is_empty() {
-                let mut e = commands.spawn((StaticMap, Mesh3d(meshes.add(geo.into_mesh())), MeshMaterial3d(surface.clone())));
+                let mut e = commands.spawn((StaticMap, Mesh3d(meshes.add(geo.into_mesh())), MeshMaterial3d(mat_h.clone())));
                 if !casts {
                     e.insert(NotShadowCaster);
                 }
@@ -114,7 +117,7 @@ pub fn spawn_map(
     }
     commands.insert_resource(fleet);
     crate::flora::spawn(commands, meshes, &leaf.0, planted);
-    commands.insert_resource(IndoorMat { indoor: surf.add(crate::surface::indoor_material(textures)), world: surface, glass, glazed: world.glazed });
+    commands.insert_resource(IndoorMat { indoor: surf.add(crate::surface::indoor_material(textures)), world: surface, ground: ground_surface, drain: surf.add(crate::surface::world_material(textures)), glass, glazed: world.glazed });
     crate::signs::spawn(commands, meshes, mats, images, &world.signs);
     commands.insert_resource(SceneMats { lit, glow, pools });
     commands.insert_resource(Lamps(world.lamps));

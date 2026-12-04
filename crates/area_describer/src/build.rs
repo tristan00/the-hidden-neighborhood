@@ -1,7 +1,8 @@
 
+use crate::authority::{Claim, SourceKind};
 use crate::osm::{assemble_rings, LatLon, Osm, Tags};
 use area::{GroundKind, RoofMaterial};
-use crate::scene::{Area, AreaKind, Building, BuildingKind, Fence, FenceMaterial, Scene, Prop, PropKind, RoofShape, Source, Vec2, WallKind, Way, YardKind, YardObject};
+use crate::scene::{Area, AreaKind, Building, BuildingKind, Fence, FenceMaterial, Scene, Prop, PropKind, RoofShape, Vec2, WallKind, Way, YardKind, YardObject};
 
 const EARTH_R: f64 = 6_371_008.8;
 
@@ -51,53 +52,131 @@ pub(crate) fn metres(v: &str) -> Option<f64> {
 }
 
 
-fn area_m2(p: &[Pt]) -> f64 {
+pub(crate) fn signed_area_pts(p: &[Pt]) -> f64 {
     let mut s = 0.0;
     for i in 0..p.len() {
         let (a, b) = (p[i], p[(i + 1) % p.len()]);
         s += a.0 * b.1 - b.0 * a.1;
     }
-    s.abs() / 2.0
+    s * 0.5
 }
 
-pub(crate) fn clip_polygon_pub(poly: &[(f64, f64)], size: f64) -> Vec<(f64, f64)> {
-    clip_polygon(poly, size)
+fn area_m2(p: &[Pt]) -> f64 {
+    signed_area_pts(p).abs()
 }
 
-fn clip_polygon(poly: &[Pt], size: f64) -> Vec<Pt> {
+fn clip_half_plane_parts(poly: &[Pt], inside: fn(Pt, f64) -> bool, cut: fn(Pt, Pt, f64) -> Pt, param: fn(Pt) -> f64, s: f64) -> Vec<Vec<Pt>> {
+    let mut ring: Vec<Pt> = poly.to_vec();
+    ring.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-12 && (a.1 - b.1).abs() < 1e-12);
+    if ring.len() > 1 && (ring[0].0 - ring[ring.len() - 1].0).abs() < 1e-12 && (ring[0].1 - ring[ring.len() - 1].1).abs() < 1e-12 {
+        ring.pop();
+    }
+    if ring.len() < 3 {
+        return Vec::new();
+    }
+    if signed_area_pts(&ring) < 0.0 {
+        ring.reverse();
+    }
+    let n = ring.len();
+    let flags: Vec<bool> = ring.iter().map(|&p| inside(p, s)).collect();
+    if flags.iter().all(|&f| f) {
+        return vec![ring];
+    }
+    if flags.iter().all(|&f| !f) {
+        return Vec::new();
+    }
+    let start = (0..n).find(|&i| !flags[i] && flags[(i + 1) % n]).unwrap();
+    let mut chains: Vec<(Vec<Pt>, f64, f64)> = Vec::new();
+    let mut cur: Option<(Vec<Pt>, f64)> = None;
+    for k in 0..n {
+        let i = (start + k) % n;
+        let j = (i + 1) % n;
+        let (a, b) = (ring[i], ring[j]);
+        match (flags[i], flags[j]) {
+            (false, true) => {
+                let p = cut(a, b, s);
+                cur = Some((vec![p, b], param(p)));
+            }
+            (true, true) => {
+                if let Some((pts, _)) = &mut cur {
+                    pts.push(b);
+                }
+            }
+            (true, false) => {
+                if let Some((mut pts, u_in)) = cur.take() {
+                    let p = cut(a, b, s);
+                    pts.push(p);
+                    chains.push((pts, u_in, param(p)));
+                }
+            }
+            (false, false) => {}
+        }
+    }
+    let m = chains.len();
+    if m == 0 {
+        return Vec::new();
+    }
+    let mut events: Vec<(f64, bool, usize)> = Vec::with_capacity(2 * m);
+    for (ci, (_, u_in, u_out)) in chains.iter().enumerate() {
+        events.push((*u_out, false, ci));
+        events.push((*u_in, true, ci));
+    }
+    events.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    let mut next_chain: Vec<usize> = (0..m).map(|i| (i + 1) % m).collect();
+    if events.chunks_exact(2).all(|p| !p[0].1 && p[1].1) {
+        for p in events.chunks_exact(2) {
+            next_chain[p[0].2] = p[1].2;
+        }
+    }
+    let mut visited = vec![false; m];
+    let mut out = Vec::new();
+    for i in 0..m {
+        if visited[i] {
+            continue;
+        }
+        let mut comp = Vec::new();
+        let mut c = i;
+        while !visited[c] {
+            visited[c] = true;
+            comp.extend_from_slice(&chains[c].0);
+            c = next_chain[c];
+        }
+        comp.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9);
+        if comp.len() > 1 && (comp[0].0 - comp[comp.len() - 1].0).abs() < 1e-9 && (comp[0].1 - comp[comp.len() - 1].1).abs() < 1e-9 {
+            comp.pop();
+        }
+        if comp.len() >= 3 && area_m2(&comp) > 1e-9 {
+            out.push(comp);
+        }
+    }
+    out
+}
+
+pub(crate) fn clip_rect_parts(poly: &[Pt], x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Vec<Pt>> {
     type Inside = fn(Pt, f64) -> bool;
     type Cut = fn(Pt, Pt, f64) -> Pt;
-    let edges: [(Inside, Cut, f64); 4] = [
-        (|p, _| p.0 >= 0.0, |a, b, _| (0.0, a.1 + (b.1 - a.1) * (0.0 - a.0) / (b.0 - a.0)), 0.0),
-        (|p, s| p.0 <= s, |a, b, s| (s, a.1 + (b.1 - a.1) * (s - a.0) / (b.0 - a.0)), size),
-        (|p, _| p.1 >= 0.0, |a, b, _| (a.0 + (b.0 - a.0) * (0.0 - a.1) / (b.1 - a.1), 0.0), 0.0),
-        (|p, s| p.1 <= s, |a, b, s| (a.0 + (b.0 - a.0) * (s - a.1) / (b.1 - a.1), s), size),
+    type Param = fn(Pt) -> f64;
+    let edges: [(Inside, Cut, Param, f64); 4] = [
+        (|p, s| p.0 > s, |a, b, s| (s, a.1 + (b.1 - a.1) * (s - a.0) / (b.0 - a.0)), |p| -p.1, x0),
+        (|p, s| p.0 < s, |a, b, s| (s, a.1 + (b.1 - a.1) * (s - a.0) / (b.0 - a.0)), |p| p.1, x1),
+        (|p, s| p.1 > s, |a, b, s| (a.0 + (b.0 - a.0) * (s - a.1) / (b.1 - a.1), s), |p| p.0, y0),
+        (|p, s| p.1 < s, |a, b, s| (a.0 + (b.0 - a.0) * (s - a.1) / (b.1 - a.1), s), |p| -p.0, y1),
     ];
-    let mut cur = poly.to_vec();
-    for (inside, cut, s) in edges {
-        if cur.is_empty() {
+    let mut parts = vec![poly.to_vec()];
+    for (inside, cut, param, s) in edges {
+        parts = parts.into_iter().flat_map(|p| clip_half_plane_parts(&p, inside, cut, param, s)).collect();
+        if parts.is_empty() {
             break;
         }
-        let mut out = Vec::new();
-        for i in 0..cur.len() {
-            let (a, b) = (cur[i], cur[(i + 1) % cur.len()]);
-            match (inside(a, s), inside(b, s)) {
-                (true, true) => out.push(b),
-                (true, false) => out.push(cut(a, b, s)),
-                (false, true) => {
-                    out.push(cut(a, b, s));
-                    out.push(b);
-                }
-                _ => {}
-            }
-        }
-        cur = out;
     }
-    cur.dedup();
-    if cur.len() > 1 && cur.first() == cur.last() {
-        cur.pop();
-    }
-    cur
+    parts
+}
+
+pub(crate) fn clip_polygon(poly: &[Pt], size: f64) -> Vec<Pt> {
+    clip_rect_parts(poly, 0.0, 0.0, size, size)
+        .into_iter()
+        .max_by(|a, b| area_m2(a).total_cmp(&area_m2(b)))
+        .unwrap_or_default()
 }
 
 pub(crate) fn clip_line(line: &[Pt], size: f64) -> Vec<Vec<Pt>> {
@@ -260,19 +339,22 @@ pub fn osm_roof(t: &Tags, b: &mut Building) {
     b.roof.colour = tag(t, "roof:colour").or_else(|| tag(t, "roof:color")).and_then(crate::observations::colour);
     if let Some(l) = tag(t, "building:levels").and_then(|v| v.parse::<f64>().ok()).filter(|l| *l >= 1.0) {
         b.storeys = l.round().clamp(1.0, 60.0) as u8;
-        b.observed_storeys = Some(l as f32);
+        b.observed_storeys = Claim::known(b.source, l as f32);
     }
-    match tag(t, "roof:material") {
-        Some("metal" | "tin" | "zinc" | "copper" | "steel" | "metal_sheet" | "aluminium") => b.roof.material = Some(RoofMaterial::Metal),
-        Some("roof_tiles" | "tile" | "clay" | "terracotta") => b.roof.material = Some(RoofMaterial::ClayTile),
-        Some("slate") => b.roof.material = Some(RoofMaterial::Slate),
-        Some("asphalt" | "asphalt_shingle" | "shingle") => b.roof.material = Some(RoofMaterial::Shingle),
-        Some("tar_paper" | "bitumen" | "gravel" | "roofing_felt") => b.roof.material = Some(RoofMaterial::Bitumen),
-        Some("wood" | "thatch") => b.roof.material = Some(RoofMaterial::Wood),
-        Some("glass") => b.roof.material = Some(RoofMaterial::Glass),
-        Some("grass" | "plants") => b.roof.material = Some(RoofMaterial::Green),
-        Some("concrete" | "eternit" | "stone") => b.roof.material = Some(RoofMaterial::Other),
-        _ => {}
+    let mat = match tag(t, "roof:material") {
+        Some("metal" | "tin" | "zinc" | "copper" | "steel" | "metal_sheet" | "aluminium") => Some(RoofMaterial::Metal),
+        Some("roof_tiles" | "tile" | "clay" | "terracotta") => Some(RoofMaterial::ClayTile),
+        Some("slate") => Some(RoofMaterial::Slate),
+        Some("asphalt" | "asphalt_shingle" | "shingle") => Some(RoofMaterial::Shingle),
+        Some("tar_paper" | "bitumen" | "gravel" | "roofing_felt") => Some(RoofMaterial::Bitumen),
+        Some("wood" | "thatch") => Some(RoofMaterial::Wood),
+        Some("glass") => Some(RoofMaterial::Glass),
+        Some("grass" | "plants") => Some(RoofMaterial::Green),
+        Some("concrete" | "eternit" | "stone") => Some(RoofMaterial::Other),
+        _ => None,
+    };
+    if let Some(m) = mat {
+        b.roof.material = Claim::known(b.source, m);
     }
     let shape = match tag(t, "roof:shape") {
         Some("flat") => RoofShape::Flat,
@@ -287,7 +369,7 @@ pub fn osm_roof(t: &Tags, b: &mut Building) {
         _ => return,
     };
     b.roof.shape = shape;
-    b.roof.source = Source::Osm;
+    b.roof.source = b.source;
     let rise = tag(t, "roof:height").and_then(metres).or_else(|| tag(t, "roof:levels").and_then(|v| v.parse::<f64>().ok()).map(|l| l * 2.5));
     if let Some(r) = rise.filter(|r| *r > 0.2 && *r < 15.0) {
         b.roof.rise_m = r as f32;
@@ -706,22 +788,36 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
             if area_m2(&clipped) < 20.0 && tag(t, "height").is_none() && tag(t, "building:levels").is_none() {
                 b.height = b.height.min(3.0);
             }
-            b.source = match tag(t, "source").filter(|s| s.starts_with("Overture (")) {
-                Some(s) if ["Microsoft", "Google", "FEMA"].iter().any(|m| s.contains(m)) => Source::Aerial,
-                Some(s) if !s.contains("OpenStreetMap") => Source::Parcels,
-                _ => Source::Osm,
+            b.source = match tag(t, "source") {
+                Some(s) if s.starts_with("Overture (") => {
+                    if ["AV cadastral survey", "ALKIS", "OS OpenMap"].iter().any(|r| s.contains(r)) {
+                        SourceKind::Register
+                    } else if s.contains("OpenStreetMap") {
+                        SourceKind::Osm
+                    } else {
+                        SourceKind::Overture
+                    }
+                }
+                _ => SourceKind::Osm,
             };
-            b.wall = tagged_wall(t);
+            let wall = if kind == BuildingKind::Greenhouse { Some(WallKind::Glass) } else { tagged_wall(t) };
+            b.wall = Claim::from_opt(b.source, wall);
             b.holes = holes;
-            b.year_built = tag(t, "start_date").or_else(|| tag(t, "construction_date")).and_then(year);
-            b.purpose = purpose(t);
+            b.year_built = Claim::from_opt(b.source, tag(t, "start_date").or_else(|| tag(t, "construction_date")).and_then(year));
+            b.purpose = Claim::from_opt(b.source, purpose(t));
             b.wall_colour = tag(t, "building:colour").or_else(|| tag(t, "building:color")).and_then(crate::observations::colour);
-            if kind == BuildingKind::Greenhouse {
-                b.wall = Some(WallKind::Glass);
-            }
             osm_roof(t, &mut b);
-            b.observed_ridge_m = tag(t, "height").and_then(metres).map(|h| h as f32);
-            b.height_measured = b.observed_ridge_m.is_some_and(|top| b.roof.shape == RoofShape::Flat || tag(t, "roof:height").and_then(metres).is_some_and(|rise| rise > 0.2 && rise < top as f64));
+            if let Some(top) = tag(t, "height").and_then(metres).map(|h| h as f32) {
+                let overture_ml = b.source == SourceKind::Overture || tag(t, "overture:height_source").is_some_and(|s| !s.contains("OpenStreetMap"));
+                let hsrc = if overture_ml { SourceKind::Overture } else { b.source };
+                b.ridge = Claim::known(hsrc, top);
+                if b.roof.shape == RoofShape::Flat || tag(t, "roof:height").and_then(metres).is_some_and(|rise| rise > 0.2 && rise < top as f64) {
+                    b.eave = Claim::known(hsrc, b.height);
+                }
+                if overture_ml && b.roof.shape != RoofShape::Auto {
+                    b.roof.source = SourceKind::Overture;
+                }
+            }
             m.buildings.push(b);
         } else if is_pool(t) {
             let clipped = clip_polygon(ring, proj.size);
@@ -731,7 +827,7 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
                 m.areas.push(Area::new(AreaKind::Water, poly.clone()));
                 if a <= 400.0 {
                     let kind = if a < 7.5 { YardKind::HotTub } else { YardKind::Pool };
-                    m.yard_objects.push(YardObject { kind, outline: poly, height_m: kind.default_height_m(), source: Source::Osm, colour: None, surface: tag(t, "surface").and_then(crate::observations::surface) });
+                    m.yard_objects.push(YardObject { kind, outline: poly, height_m: kind.default_height_m(), source: SourceKind::Osm, colour: None, surface: tag(t, "surface").and_then(crate::observations::surface) });
                 }
             }
         } else if let Some(kind) = ground {
@@ -803,7 +899,7 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
                     let n = Vec2::new(-(b.y - a.y) / l * h, (b.x - a.x) / l * h);
                     let poly = vec![Vec2::new(a.x + n.x, a.y + n.y), Vec2::new(b.x + n.x, b.y + n.y), Vec2::new(b.x - n.x, b.y - n.y), Vec2::new(a.x - n.x, a.y - n.y)];
                     if poly.iter().all(|q| q.x >= 0.0 && q.y >= 0.0 && q.x <= proj.size as f32 && q.y <= proj.size as f32) {
-                        m.yard_objects.push(YardObject { kind: YardKind::Driveway, outline: poly, height_m: YardKind::Driveway.default_height_m(), source: Source::Osm, colour: None, surface: tag(&w.tags, "surface").and_then(crate::observations::surface) });
+                        m.yard_objects.push(YardObject { kind: YardKind::Driveway, outline: poly, height_m: YardKind::Driveway.default_height_m(), source: SourceKind::Osm, colour: None, surface: tag(&w.tags, "surface").and_then(crate::observations::surface) });
                     }
                 }
             }
@@ -891,4 +987,24 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
     m.buildings.retain(|b| !b.untyped || !bridges.iter().any(|w| crate::scene::dist_to_way(area::geom::centroid(&b.footprint), w) < w.width * 0.5));
     mark_terraces(&mut m);
     m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clip_polygon_splits_concave_reentry_without_bridges() {
+        let u_shape = vec![
+            (4.0, 1.0), (14.0, 1.0), (14.0, 9.0), (4.0, 9.0),
+            (4.0, 7.0), (12.0, 7.0), (12.0, 3.0), (4.0, 3.0),
+        ];
+        let parts = clip_rect_parts(&u_shape, 0.0, 0.0, 10.0, 10.0);
+        assert_eq!(parts.len(), 2);
+        let areas: Vec<f64> = parts.iter().map(|p| area_m2(p)).collect();
+        assert!(areas.iter().all(|a| (*a - 12.0).abs() < 1e-6), "{areas:?}");
+        let main = clip_polygon(&u_shape, 10.0);
+        assert!((area_m2(&main) - 12.0).abs() < 1e-6);
+        assert!(main.len() == 4);
+    }
 }

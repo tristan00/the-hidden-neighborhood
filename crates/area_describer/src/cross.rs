@@ -59,10 +59,7 @@ fn profile(n: usize, class: &[u8], c: Vec2, u: Vec2) -> Option<Side> {
     Some(Side { edge, verge, walk: if walk >= 0.75 { walk } else { 0.0 } })
 }
 
-fn median(v: &mut [f32]) -> f32 {
-    v.sort_by(f32::total_cmp);
-    v.get(v.len() / 2).copied().unwrap_or(0.0)
-}
+use crate::util::median;
 
 pub fn section(m: &Scene, road: &Way, n: usize, class: &[u8]) -> Option<Section> {
     let mut sides: [Vec<Side>; 2] = Default::default();

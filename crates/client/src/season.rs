@@ -57,8 +57,24 @@ fn climate(lat: f32, lon: f32, region: &str, altitude: f32) -> Climate {
 }
 
 pub fn set_place(map: &MapData) {
-    let altitude = map.terrain.as_ref().map_or(0.0, |t| t.reference_m.max(0.0));
-    *CLIMATE.write().unwrap() = climate(map.lat_lon.0 as f32, map.lat_lon.1 as f32, &map.region, altitude);
+    let (lat, lon) = (map.lat_lon.0 as f32, map.lat_lon.1 as f32);
+    let c = if let Some(cl) = &map.climate {
+        let swing = ((cl.max_temp_c - cl.min_temp_c) * 0.25).clamp(2.5, 20.0);
+        let dry_h = (1.0 - cl.humidity_pct / 75.0).clamp(0.0, 1.0);
+        let dry_p = (1.0 - cl.precip_mm_yr / 900.0).clamp(0.0, 1.0);
+        Climate {
+            lat,
+            lon,
+            mean: cl.mean_temp_c,
+            swing,
+            summer_dry: if cl.arid { 1.0 } else { (dry_h * dry_p).clamp(0.0, 1.0) },
+            cloud: ((cl.humidity_pct - 25.0) / 80.0).clamp(0.15, 0.75),
+        }
+    } else {
+        let altitude = map.terrain.as_ref().map_or(0.0, |t| t.reference_m.max(0.0));
+        climate(lat, lon, &map.region, altitude)
+    };
+    *CLIMATE.write().unwrap() = c;
 }
 
 pub fn latitude() -> f32 {

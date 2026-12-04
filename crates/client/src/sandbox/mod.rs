@@ -221,6 +221,7 @@ fn enter_world(world: &mut World) {
     world.insert_resource(crate::scene::BudgetReported::default());
     world.insert_resource(Controls::default());
     world.insert_resource(crate::indoor::IndoorShown::default());
+    world.insert_resource(crate::drainage::DrainShown::default());
     world.insert_resource(crate::minimap::Minimap::default());
     world.insert_resource(crate::minimap::MapMarks::default());
     world.insert_resource(crate::play::PlayUi::default());
@@ -253,6 +254,7 @@ fn exit_world(world: &mut World) {
     world.insert_resource(Behind::default());
     world.insert_resource(crate::pointer::Pointer::default());
     world.insert_resource(crate::marks::Marks::default());
+    crate::drainage::reset_drain_visuals(world);
     world.remove_resource::<SandboxMap>();
     world.remove_resource::<SandboxTown>();
     world.remove_resource::<SandboxCourse>();
@@ -284,6 +286,7 @@ pub struct SandboxPlugin;
 impl Plugin for SandboxPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<crate::indoor::IndoorShown>()
+            .init_resource::<crate::drainage::DrainShown>()
             .init_resource::<Controls>()
             .configure_sets(OnEnter(AppPhase::World), (WorldEnter::Load, WorldEnter::Spawn, WorldEnter::After).chain())
             .add_systems(OnEnter(AppPhase::World), (enter_world.in_set(WorldEnter::Load), spawn_world.in_set(WorldEnter::Spawn), town::spawn_town.in_set(WorldEnter::After)))
@@ -294,7 +297,7 @@ impl Plugin for SandboxPlugin {
                 (
                     crate::controls::read, toggles, harness::scheduled_cams.run_if(|s: Res<Settings>| !s.cam_at.is_empty()),
                     drive_player, swap_model, animate_player.before(engine::anim::drive_animation).before(engine::gait::drive_gait),
-                    check_feet, show_indoors, cam::camera, hud::update_hud.run_if(|s: Res<Settings>| !s.game), hud::update_overlay,
+                    check_feet, show_indoors, show_drainage, cam::camera, hud::update_hud.run_if(|s: Res<Settings>| !s.game), hud::update_overlay,
                 ).chain().run_if(in_state(AppPhase::World)).run_if(resource_exists::<Driver>),
             )
             .add_systems(Update, (models::animate_creatures.after(engine::anim::drive_animation), (town::stroll, town::crowd_around.run_if(resource_exists::<Driver>)).chain().before(engine::gait::drive_gait)).run_if(in_state(AppPhase::World)))
@@ -478,8 +481,57 @@ fn check_feet(driver: Res<Driver>, mut below: ResMut<BelowSurface>, q: Query<(&T
     }
 }
 
-fn show_indoors(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, map: Res<SandboxMap>, mut shown: ResMut<crate::indoor::IndoorShown>, player: Query<&SandboxPlayer>, mut surfaces: ResMut<Assets<crate::surface::SurfaceMaterial>>, mat: Option<Res<crate::scene::IndoorMat>>, tod: Res<crate::lighting::TimeOfDay>) {
-    let (Ok(p), Some(m)) = (player.single(), mat) else { return };
-    let mats = crate::indoor::Mats { surfaces: &mut surfaces, indoor: &m.indoor, world: &m.world, glass: &m.glass, glazed: &m.glazed };
-    crate::indoor::update_indoor(&mut commands, &mut meshes, mats, &mut shown, &map.0, p.pos, p.feet, crate::lighting::sky(tod.hour).daylight);
+#[derive(bevy::ecs::system::SystemParam)]
+struct IndoorRes<'w> {
+    surfaces: ResMut<'w, Assets<crate::surface::SurfaceMaterial>>,
+    mat: Option<Res<'w, crate::scene::IndoorMat>>,
+    tod: Res<'w, crate::lighting::TimeOfDay>,
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct DrainRes<'w> {
+    surfaces: ResMut<'w, Assets<crate::surface::SurfaceMaterial>>,
+    grass: ResMut<'w, Assets<crate::flora::grass::GrassMaterial>>,
+    meadow: Option<Res<'w, crate::flora::grass::Meadow>>,
+    mat: Option<Res<'w, crate::scene::IndoorMat>>,
+}
+
+fn show_indoors(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    map: Res<SandboxMap>,
+    mut shown: ResMut<crate::indoor::IndoorShown>,
+    player: Query<&SandboxPlayer>,
+    mut res: IndoorRes,
+) {
+    let (Ok(p), Some(m)) = (player.single(), res.mat) else { return };
+    let mats = crate::indoor::Mats { surfaces: &mut res.surfaces, indoor: &m.indoor, world: &m.world, glass: &m.glass, glazed: &m.glazed };
+    crate::indoor::update_indoor(&mut commands, &mut meshes, mats, &mut shown, &map.0, p.pos, p.feet, crate::lighting::sky(res.tod.hour).daylight);
+    if let Some(w_well) = res.surfaces.get(&m.world).map(|s| s.extension.well) {
+        if let Some(mut g) = res.surfaces.get_mut(&m.ground) {
+            if g.extension.well != w_well {
+                g.extension.well = w_well;
+            }
+        }
+    }
+}
+
+fn show_drainage(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    map: Res<SandboxMap>,
+    mut drain: ResMut<crate::drainage::DrainShown>,
+    player: Query<&SandboxPlayer>,
+    mut res: DrainRes,
+) {
+    let (Ok(p), Some(m)) = (player.single(), res.mat) else { return };
+    let drain_mats = crate::drainage::DrainMats {
+        surfaces: &mut res.surfaces,
+        grass: &mut res.grass,
+        meadow: res.meadow.as_deref(),
+        world: &m.world,
+        ground: &m.ground,
+        drain: &m.drain,
+    };
+    crate::drainage::update_drainage(&mut commands, &mut meshes, drain_mats, &mut drain, &map.0, p.pos, p.feet);
 }

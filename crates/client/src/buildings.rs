@@ -318,7 +318,12 @@ fn fittings(l: &mut Layers, e: &Edge, cuts: &[Cut], bd: &Building, map: &MapData
     edges.sort_by(f32::total_cmp);
     let Some(gap) = edges.windows(2).filter(|w| !cuts.iter().any(|c| c.y0 < 2.4 && c.d0 < (w[0] + w[1]) * 0.5 && c.d1 > (w[0] + w[1]) * 0.5)).max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0]))) else { return };
     let (wide, mid) = (gap[1] - gap[0], (gap[0] + gap[1]) * 0.5);
-    if wide < 1.6 || map.is_blocked(e.at(mid, 0.5)) { return; }
+    let probe = e.at(mid, 0.5);
+    let over_vert = map.yard_objects.iter().any(|y| {
+        matches!(y.kind, sim::map::YardKind::Balcony | sim::map::YardKind::FireEscape | sim::map::YardKind::ExteriorStairs)
+            && point_in_polygon(probe, &y.outline)
+    });
+    if wide < 1.6 || map.is_blocked(probe) || over_vert { return; }
     let us = matches!(sim::map::country(map), "US" | "CA");
     if wide > 3.4 && seed % 3 == 0 && bd.height > 2.6 {
         let (tall, reach) = ((bd.height - 0.5).min(5.5) * (0.6 + 0.4 * (seed >> 6 & 7) as f32 / 7.0), wide * 0.42);
@@ -604,6 +609,19 @@ pub fn building(l: &mut Layers, pools: &mut Geo, glazed: &mut BTreeSet<(usize, u
         let far = |i: usize| { let e = Edge::of(poly, i); let q = e.at(e.len * 0.5, 0.2); roads.iter().map(|w| dist_to_way(q, w)).fold(f32::MAX, f32::min) };
         (0..n).filter(|&i| Edge::of(poly, i).len > long * 0.9).min_by(|&i, &j| far(i).total_cmp(&far(j))).unwrap_or(0)
     });
+    let sv = sim::map::shed_void(bd);
+    if sv > 0.0 && poly.len() >= 3 {
+        let mid = centroid(poly);
+        l.solid.paint(candy(132, 128, 122), S::Concrete, 0.0);
+        for &pt in poly {
+            let d = mid - pt;
+            let len = d.x.hypot(d.y).max(1e-3);
+            let pier = MapVec2::new(pt.x + d.x / len * 0.18, pt.y + d.y / len * 0.18);
+            l.solid.cuboid(to_bevy(pier, (sv - 0.15) * 0.5), Vec3::new(0.24, sv + 0.15, 0.24), 0.0);
+        }
+        l.solid.paint(shade(wall_c, 0.55), S::Timber, 0.9);
+        l.solid.prism(poly, sv, sv + 0.08);
+    }
 
     for i in 0..n {
         let e = Edge::of(poly, i);
@@ -653,15 +671,15 @@ pub fn building(l: &mut Layers, pools: &mut Geo, glazed: &mut BTreeSet<(usize, u
         {
             let k = &mut e.kit(&mut l.solid);
             paint_as(k, wall);
-            soiled(k, 0.0, e.len, -0.1, split, &cuts);
+            soiled(k, 0.0, e.len, if sv > 0.0 { sv } else { -0.1 }, split, &cuts);
             paint_as(k, top_skin);
             pierced(k, 0.0, e.len, split, h, 0.0, &cuts);
             let plinth: Skin = if matches!(wall.1, S::Weatherboard | S::Boards | S::Metal) { (candy(150, 146, 138), S::Concrete, 0.0) } else if wall.1 == S::Render { (shade(wall_c, 0.72), S::Render, 0.0) } else { (shade(wall_c, 0.85), wall.1, wall.2) };
             paint_as(k, plinth);
-            let foot = if outbuilding { 0.12 } else { 0.32 };
+            let foot = if sv > 0.0 { sv + 0.10 } else if outbuilding { 0.12 } else { 0.32 };
             let high: Vec<Cut> = cuts.iter().copied().chain(shop_cuts.iter().copied()).chain(garage.map(|(g0, g1)| Cut { d0: g0, d1: g1, y0: 0.0, y1: 2.2 })).chain(is_door.then_some(Cut { d0: door_s - 0.5, d1: door_s + 0.5, y0: 0.0, y1: 2.1 })).chain(backs.iter().map(|d| Cut { d0: d - 0.5, d1: d + 0.5, y0: 0.0, y1: 2.1 })).collect();
             let from = k.g.mark();
-            pierced(k, -0.03, e.len + 0.03, -1.6, foot, 0.03, &high);
+            pierced(k, -0.03, e.len + 0.03, if sv > 0.0 { sv } else { -1.6 }, foot, 0.03, &high);
             k.g.tint_from(from, |_| 0.8);
             quad(k, [v(-0.03, foot, 0.03), v(e.len + 0.03, foot, 0.03), v(e.len + 0.03, foot, 0.0), v(-0.03, foot, 0.0)], Vec3::Y);
             if upper.is_some() { k.paint(trim, S::Paint, 0.5).slab(v(e.len * 0.5, split, 0.012), v(e.len + 0.04, 0.12, 0.03)); }
@@ -747,7 +765,7 @@ pub fn building(l: &mut Layers, pools: &mut Geo, glazed: &mut BTreeSet<(usize, u
             fittings(l, &e, &taken, bd, map, seed.rotate_left(i as u32 * 5), is_door);
         }
         if is_door || map.roads.iter().chain(&map.alleys).chain(&map.paths).any(|w| w.width > 2.5 && dist_to_way(e.at(e.len * 0.5, 9.0), w) < w.width * 0.5 + 4.0) {
-            extras(l, pools, &Extra { bd, idx, h, map, e: &e, front: face, look: Look { fa: &fa, wall: top_skin, trim, cased, shutter, seed }, roof: (roof_c, vernacular::pitched_roof(bd, map), 0.0), cols });
+            extras(l, pools, &Extra { e: &e, front: face, look: Look { fa: &fa, wall: top_skin, trim, cased, shutter, seed }, roof: (roof_c, vernacular::pitched_roof(bd, map), 0.0) });
         }
     }
     let (g, cover): (&mut Geo, Skin) = (&mut l.solid, (roof_c, if sloped { vernacular::pitched_roof(bd, map) } else { S::Membrane }, 0.0));
@@ -832,45 +850,19 @@ fn outbuilding_front(l: &mut Layers, bd: &Building, e: &Edge, trim: Color, wall:
 }
 
 struct Extra<'a> {
-    bd: &'a Building,
-    idx: usize,
-    h: f32,
-    map: &'a MapData,
     e: &'a Edge,
     look: Look<'a>,
     front: Option<&'a Front>,
     roof: Skin,
-    cols: i32,
 }
 
 fn extras(l: &mut Layers, pools: &mut Geo, f: &Extra) {
-    let (e, fa, trim, storeys) = (f.e, f.look.fa, f.look.trim, f.bd.storey_count() as i32);
+    let (e, fa, trim) = (f.e, f.look.fa, f.look.trim);
     if let Some((c0, len, door, top)) = f.front.and_then(|f| f.porch) {
         crate::yard::porch(&mut Kit::new(&mut l.solid, to_bevy(e.at(c0, PORCH_DEEP * 0.5), 0.0), e.yaw), &crate::yard::Porch { len, wid: PORCH_DEEP, deck: PORCH_FLOOR, top, door: door - c0, trim, roof: f.roof });
     }
     if let Some((d, top)) = f.front.and_then(|f| f.bay) {
         bay(l, pools, &BAY.map(|(x, o)| e.at(d + x, o)), top, fa.bay_storeys as i32, fa.storey_h, &f.look, f.roof);
-    }
-    let k = &mut e.kit(&mut l.solid);
-    if let Some((rail_c, iron)) = fa.balcony {
-        for row in (1..storeys).filter(|&r| (!iron || r == 1 || r == storeys - 1) && r as f32 * fa.storey_h + 1.2 <= f.h) {
-            let y = row as f32 * fa.storey_h;
-            for c in (0..f.cols).filter(|&c| iron || (c + (f.look.seed & 1) as i32) % 2 == 0) {
-                let (d, wide, deep) = (e.len * (c as f32 + 0.5) / f.cols as f32, (fa.win_w + if iron { 0.5 } else { 1.0 }).min(e.len / f.cols as f32), if iron { 0.45 } else { 1.2 });
-                let q = e.at(d, deep + 0.2);
-                let blocked = f.map.is_blocked(q) || f.map.roads.iter().any(|w| dist_to_way(q, w) < w.width * 0.5 + 0.5);
-                let hit = f.map.buildings.iter().enumerate().any(|(bi, o)| bi != f.idx && o.base_m + o.height > f.bd.base_m + y && point_in_polygon(e.at(d, 0.3), &o.footprint));
-                if hit || blocked || d - wide * 0.5 < 0.15 || d + wide * 0.5 > e.len - 0.15 || wall_top(f.bd, e.at(d - wide * 0.5, 0.0), e.at(d + wide * 0.5, 0.0)) < y + 1.2 { continue; }
-                let (bars, side_bars) = ((wide / 0.13) as usize, (deep / 0.13) as usize);
-                k.paint(tone(&look::CONCRETE, 1.1), S::Concrete, 0.0).boxed(v(d, y + 0.08, deep * 0.5), v(wide, 0.16, deep))
-                    .paint(rail_c, S::Paint, 0.45).slab(v(d, y + 1.06, deep - 0.03), v(wide, 0.05, 0.05))
-                    .slab(v(d - wide * 0.5, y + 1.06, deep * 0.5), v(0.05, 0.05, deep)).slab(v(d + wide * 0.5, y + 1.06, deep * 0.5), v(0.05, 0.05, deep))
-                    .slat_run(v(d - wide * 0.5, y + 0.6, deep - 0.03), Vec3::X * (wide / bars.max(1) as f32), bars + 1, v(0.02, 0.9, 0.02), 0.0, Quat::IDENTITY, |_, _| {});
-                for s in [-1.0f32, 1.0] {
-                    k.slat_run(v(d + s * wide * 0.5, y + 0.6, 0.0), Vec3::Z * 0.13, side_bars, v(0.02, 0.9, 0.02), 0.0, Quat::IDENTITY, |_, _| {});
-                }
-            }
-        }
     }
     if let Some(front) = f.front {
         for &(d, t0, t1, y0, ty) in &front.dormers {

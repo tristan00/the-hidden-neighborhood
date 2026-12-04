@@ -138,7 +138,7 @@ mod tests {
         for (x, y, w, h) in [(40.0, 40.0, 11.0, 10.0), (40.0, 58.0, 3.0, 2.5), (60.0, 40.0, 11.0, 10.0), (80.0, 40.0, 11.0, 10.0)] {
             let mut b = Building::new(BuildingKind::Other, rect(x, y, w, h), 6.0);
             b.untyped = x < 70.0;
-            b.observed_ridge_m = (x == 60.0).then_some(6.0);
+            b.ridge = crate::authority::Claim::from_opt(crate::authority::SourceKind::Osm, (x == 60.0).then_some(6.0));
             m.buildings.push(b);
         }
         m.roads.push(crate::scene::Way::new(vec![Vec2::new(0.0, 25.0), Vec2::new(100.0, 25.0)], 6.0));
