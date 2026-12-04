@@ -261,7 +261,7 @@ pub fn trunk_flare(stem: f32, y: f32) -> f32 {
 }
 
 pub fn car_front(map: &MapData, cen: Vec2, u: Vec2) -> Vec2 {
-    let left_hand = matches!(map.region.as_str(), "uk_ireland" | "au_east" | "au_south" | "nz");
+    let left_hand = map.driving_side == super::DrivingSide::Left;
     let kerbside = map.roads.iter().chain(&map.alleys).filter(|w| !w.service).map(|w| (w, super::dist_to_way(cen, w))).filter(|(w, d)| *d <= w.width * 0.5 + 0.8).min_by(|a, b| a.1.total_cmp(&b.1));
     if let Some((w, _)) = kerbside {
         let (_, _, q, d) = nearest_on_polyline(&w.points, cen);
@@ -464,17 +464,7 @@ fn prop(map: &MapData, pi: usize, out: &mut Vec<Solid>) {
         }
         PropKind::StreetSign => {
             let plates = sign_plates(map, p.pos);
-            if !low_signs(map) {
-                g.disc((0.0, 0.0), 0.042, 0.0, 3.0 - 0.24 * plates.len() as f32);
-                return;
-            }
-            for n in plates {
-                (g.c, g.u) = (n.at, n.along);
-                g.block((0.0, 0.82, 0.0), (n.w, 0.28, 0.03));
-                for k in [-1.0, 1.0] {
-                    g.block((k * (n.w * 0.5 + 0.025), 0.47, 0.0), (0.05, 0.94, 0.05));
-                }
-            }
+            g.disc((0.0, 0.0), 0.042, 0.0, 3.0 - 0.24 * plates.len() as f32);
         }
         PropKind::Tree => {
             let t = map.trees.iter().find(|t| t.prop == pi as u32);
@@ -499,7 +489,7 @@ fn prop(map: &MapData, pi: usize, out: &mut Vec<Solid>) {
         }
         k => {
             if let Some(f) = k.fixture() {
-                g.fixture(f, detail, super::country(map), vary(p.pos.x, p.pos.y, 5));
+                g.fixture(f, detail, vary(p.pos.x, p.pos.y, 5));
             }
         }
     }
@@ -513,10 +503,6 @@ pub struct SignPlate {
     pub w: f32,
 }
 
-pub fn low_signs(map: &MapData) -> bool {
-    matches!(super::country(map), "GB" | "IE")
-}
-
 pub fn sign_plates(map: &MapData, pos: Vec2) -> Vec<SignPlate> {
     let yaw = prop_yaw(pos);
     let blank = (pos, String::new(), Vec2::new(yaw.cos(), yaw.sin()));
@@ -526,7 +512,7 @@ pub fn sign_plates(map: &MapData, pos: Vec2) -> Vec<SignPlate> {
     }
     named.into_iter().map(|(_, text, d)| {
         let w = (0.42 + 0.085 * text.chars().count() as f32).clamp(0.85, 1.85);
-        let shifts = if low_signs(map) { [w * 0.5 + 0.2, -w * 0.5 - 0.2, 0.0] } else { [0.0, w * 0.5, -w * 0.5] };
+        let shifts = [0.0, w * 0.5, -w * 0.5];
         let s = shifts.into_iter().find(|&s| !map.is_blocked(pos + *d * (s - w * 0.5)) && !map.is_blocked(pos + *d * (s + w * 0.5))).unwrap_or(shifts[0]);
         SignPlate { at: pos + *d * s, along: *d, text: text.clone(), w }
     }).collect()

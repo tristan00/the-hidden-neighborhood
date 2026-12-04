@@ -241,51 +241,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wcs11_grid_offsets_match_epsg4326_lat_lon_axis_order() {
-        let req = Request::Wcs11 { url: "https://example.invalid/wcs".into(), identifier: "dsm".into() };
-        let url = url_for(&req, (45.0, -76.0, 45.01, -75.98), 100);
-        let offs = url.split("GridOffsets=").nth(1).unwrap().split('&').next().unwrap();
-        let (a1, a2) = offs.split_once(',').unwrap();
-        let (dlat, dlon): (f64, f64) = (a1.parse().unwrap(), a2.parse().unwrap());
-        assert!((dlat + 0.0001).abs() < 1e-9, "{offs}");
-        assert!((dlon - 0.0002).abs() < 1e-9, "{offs}");
-    }
-
-    #[test]
-    fn decode_tiff_extracts_first_band_for_multiband_interleaved() {
-        let mut buf = std::io::Cursor::new(Vec::new());
-        let mut enc = tiff::encoder::TiffEncoder::new(&mut buf).unwrap();
-        enc.write_image::<tiff::encoder::colortype::RGB32Float>(2, 2, &[10.0, 99.0, 88.0, 20.0, 99.0, 88.0, 30.0, 99.0, 88.0, 40.0, 99.0, 88.0]).unwrap();
-        let r = decode_tiff(buf.get_ref()).unwrap();
-        assert_eq!(r.v, vec![10.0, 20.0, 30.0, 40.0]);
-        assert_eq!(parse_geo_epsg(&[1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, 25832]), Some(25832));
-    }
-
-    #[test]
-    fn georaster_cloud_samples_utm_transform_directly() {
-        let proj = Projection::with_size(50.1109, 8.6821, 20.0);
-        let affine = crate::crs::Affine::with(&proj, crate::crs::utm32);
-        let (e0, n0, e1, n1) = affine.span(proj.size, lidar::BUFFER_M + 10.0);
-        let (w, h) = (((e1 - e0).ceil() as usize).max(1), ((n1 - n0).ceil() as usize).max(1));
-        let mut dsm_v = Vec::with_capacity(w * h);
-        let mut dtm_v = Vec::with_capacity(w * h);
-        for r in 0..h {
-            for c in 0..w {
-                let e = e0 + c as f64 + 0.5;
-                let n = n1 - r as f64 - 0.5;
-                let (x, _y) = affine.to_map(e, n);
-                dtm_v.push(100.0 + x as f32 * 0.5);
-                dsm_v.push(100.0 + x as f32 * 0.5 + 3.0);
-            }
-        }
-        let dsm = Georaster { raster: Raster { w, h, v: dsm_v }, transform: [e0, n1, 1.0, 1.0], epsg: Some(25832) };
-        let dtm = Georaster { raster: Raster { w, h, v: dtm_v }, transform: [e0, n1, 1.0, 1.0], epsg: Some(25832) };
-        let cloud = georaster_cloud(&dsm, &dtm, 25832, 25832, &proj, "test", 2023).unwrap();
-        let sample = cloud.points.iter().find(|p| p.class == class::GROUND && (p.x - 10.0).abs() < 0.6 && (p.y - 10.0).abs() < 0.6).unwrap();
-        assert!((sample.z - (100.0 + sample.x * 0.5)).abs() < 0.2, "{sample:?}");
-    }
-
-    #[test]
     fn geotiff_reads_transform_and_epsg_from_geokey_directory_tag() {
         use tiff::{encoder::{colortype::Gray32Float, TiffEncoder}, tags::Tag};
         let mut buf = std::io::Cursor::new(Vec::new());

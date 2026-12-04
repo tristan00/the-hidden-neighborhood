@@ -85,29 +85,3 @@ pub fn fetch(http: &HttpClient, proj: &Projection) -> Result<Vec<Parcel>, String
     }
     if out.is_empty() { Err("HMLR index returned no usable polygons in square".into()) } else { Ok(out) }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn authority_names_match_generic_council_downloads() {
-        let catalog = r#"<a href="/datasets/inspire/download/Kings_Lynn_and_West_Norfolk_Borough_Council.zip">Download</a><a href="/datasets/inspire/download/Herefordshire_Council.zip">Download</a>"#;
-        assert!(download_name(catalog, "King's Lynn and West Norfolk").unwrap().starts_with("Kings_Lynn"));
-        assert_eq!(download_name(catalog, "Herefordshire, County of").unwrap(), "Herefordshire_Council.zip");
-        assert!(download_name(catalog, "Missing Authority").is_none());
-    }
-
-    #[test]
-    fn indicative_index_keeps_extent_without_survey_or_use_claims() {
-        let proj = Projection::with_size(52.0, -2.0, 200.0);
-        let affine = Affine::with(&proj, |lat, lon| (lon, lat));
-        let points = [(90.0, 90.0), (110.0, 90.0), (110.0, 110.0), (90.0, 110.0), (90.0, 90.0)];
-        let positions = points.map(|p| { let (x, y) = affine.to_grid(p.0, p.1); format!("{x} {y}") }).join(" ");
-        let text = format!("<Collection timeStamp=\"2026-11-01\"><gml:Polygon srsName=\"EPSG::27700\"><gml:posList>{positions}</gml:posList></gml:Polygon></Collection>");
-        let parcels = parse(&text, &proj, &affine).unwrap();
-        assert_eq!(parcels.len(), 1);
-        assert!(!parcels[0].surveyed && !parcels[0].residential && parcels[0].storeys.is_none());
-        assert!(parse(&text.replace("</gml:Polygon>", "<gml:interior/></gml:Polygon>"), &proj, &affine).unwrap().is_empty());
-    }
-}

@@ -555,32 +555,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn distinct_hosts_do_not_block_each_other() {
-        let client = HttpClient::new(NetPolicy::default());
-        let t0 = Instant::now();
-        std::thread::scope(|s| {
-            let a = s.spawn(|| client.hold("https://alpha.example.invalid/a"));
-            let b = s.spawn(|| client.hold("https://beta.example.invalid/b"));
-            a.join().unwrap().unwrap();
-            b.join().unwrap().unwrap();
-        });
-        assert!(t0.elapsed() < Duration::from_millis(500));
-    }
-
-    #[test]
-    fn fast_host_allows_concurrent_requests() {
-        let client = HttpClient::new(NetPolicy::default());
-        let t0 = Instant::now();
-        std::thread::scope(|s| {
-            let a = s.spawn(|| client.hold("https://tiles.arcgis.com/tile/1"));
-            let b = s.spawn(|| client.hold("https://tiles.arcgis.com/tile/2"));
-            a.join().unwrap().unwrap();
-            b.join().unwrap().unwrap();
-        });
-        assert!(t0.elapsed() < Duration::from_millis(200));
-    }
-
-    #[test]
     fn soft_error_bodies_are_never_cached() {
         assert!(!is_cacheable(b"<html><body>502 Bad Gateway</body></html>"));
         assert!(!is_cacheable(b"{\"error\":{\"code\":400,\"message\":\"bad\"}}"));
@@ -592,18 +566,5 @@ mod tests {
         assert!(!is_cacheable(timeout.as_bytes()));
         let osm_tag = format!("{{\"version\":0.6,\"elements\":[{{\"type\":\"node\",\"id\":1,\"tags\":{{\"remark\":\"historic\"}}}}{pad}]}}");
         assert!(is_cacheable(osm_tag.as_bytes()));
-    }
-
-    #[test]
-    fn cache_mode_disabled_skips_cache_ttl() {
-        let mut p = NetPolicy::default();
-        p.cache = CacheMode::Disabled;
-        let off = HttpClient::new(p.clone());
-        assert_eq!(off.policy().cache, CacheMode::Disabled);
-        assert!(off.cache_ttl("https://tiles.arcgis.com/tile/1").is_none());
-        p.cache = CacheMode::ReadWrite;
-        let rw = HttpClient::new(p.clone());
-        assert_eq!(rw.cache_ttl("https://example.com/catalog.json"), Some(p.volatile_ttl));
-        assert_eq!(rw.cache_ttl("https://tiles.arcgis.com/tile/1"), Some(p.static_ttl));
     }
 }

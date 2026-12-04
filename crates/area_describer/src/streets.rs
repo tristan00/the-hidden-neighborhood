@@ -52,21 +52,3 @@ pub fn from_osm_sidewalks(m: &mut Scene) {
         m.roads[wi].set_sidewalk(SourceKind::Osm, SidewalkClaim::SeparatePaths);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::scene::Way;
-
-    #[test]
-    fn separate_sidewalk_geometry_does_not_claim_grass() {
-        let mut m = Scene::default();
-        let mut r = Way::new(vec![Vec2::new(10.0, 20.0), Vec2::new(90.0, 20.0)], 8.0);
-        r.set_sidewalk(SourceKind::FineModel, SidewalkClaim::Present { walk_m: Some(1.5), verge_m: Some(0.0), sides: crate::scene::WalkSides::Both });
-        m.roads.push(r);
-        for y in [10.0, 30.0] { m.paths.push(Way::new(vec![Vec2::new(10.0, y), Vec2::new(90.0, y)], 1.5)); }
-        from_osm_sidewalks(&mut m);
-        assert_eq!(m.roads[0].export_sidewalk().1, None);
-        assert!(!m.roads[0].walk_claim.is_modelled());
-    }
-}

@@ -105,32 +105,21 @@ static FLORA: LazyLock<FloraFile> = LazyLock::new(|| {
 });
 
 #[derive(Clone, Copy)]
-pub struct Home<'a> {
-    pub country: &'a str,
-    pub lat_lon: (f64, f64),
+pub struct Home {
+    pub arid: bool,
 }
 
-pub fn home(map: &sim::map::MapData) -> Home<'_> {
-    Home { country: sim::map::country(map), lat_lon: map.lat_lon }
+pub fn home(map: &sim::map::MapData) -> Home {
+    Home { arid: map.is_arid() }
 }
 
-impl Home<'_> {
+impl Home {
     pub fn arid(&self) -> bool {
-        matches!(self.country, "US" | "CA") && self.lat_lon.0 < 36.0 && (-118.0..-102.0).contains(&self.lat_lon.1)
+        self.arid
     }
 
     fn usual(&self, seed: u32) -> TreeLook {
-        let (lat, lon) = self.lat_lon;
-        let key = match self.country {
-            "US" | "CA" if self.arid() => "arid",
-            "US" | "CA" if lat < 40.0 && lon < -118.0 => "us_sw",
-            "US" | "CA" if lon < -116.0 => "us_nw",
-            "US" | "CA" => "us",
-            "GB" | "IE" => "gb",
-            "NL" | "BE" => "nl",
-            "FR" | "ES" | "IT" => "eu_south",
-            _ => "default",
-        };
+        let key = if self.arid { "arid" } else { "default" };
         let list = &FLORA.usual[key];
         list[seed as usize % list.len()]
     }

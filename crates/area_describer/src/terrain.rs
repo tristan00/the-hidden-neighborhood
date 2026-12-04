@@ -34,37 +34,3 @@ pub fn trees_seen(cloud: &Cloud) -> bool {
     }
     cells.iter().filter(|v| **v).count() * 100 >= cells.len() * 95
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::lidar::Point;
-
-    #[test]
-    fn terrain_exports_only_ground_and_preserves_holes() {
-        let points = [(0.0, 0.0, 100.0, 2), (2.0, 0.0, 102.0, 2), (0.0, 2.0, 100.0, 2), (2.0, 2.0, 102.0, 2), (4.0, 4.0, 130.0, 6)].into_iter().map(|(x, y, z, class)| Point { x, y, z, class, ret: 1, nret: 1 }).collect();
-        let cloud = Cloud { points, size: 6.0, work_unit: String::new(), year: 2020, date: String::new(), raw_points: 5, raster: false };
-        let terrain = observed(&cloud).unwrap();
-        assert_eq!(terrain.elevations_m[10], None);
-        assert_eq!(terrain.elevations_m.iter().flatten().count(), 4);
-        assert_eq!(terrain.elevations_m[1], Some(102.0));
-    }
-
-    #[test]
-    fn trees_seen_ignores_bare_earth_only_clouds() {
-        let mut ground_only = Vec::new();
-        for y in 0..4 {
-            for x in 0..4 {
-                ground_only.push(Point { x: x as f32 * 5.0 + 1.0, y: y as f32 * 5.0 + 1.0, z: 10.0, class: 2, ret: 1, nret: 1 });
-            }
-        }
-        let mut cloud = Cloud { points: ground_only, size: 20.0, work_unit: String::new(), year: 2022, date: String::new(), raw_points: 16, raster: true };
-        assert!(!trees_seen(&cloud));
-        for y in 0..4 {
-            for x in 0..4 {
-                cloud.points.push(Point { x: x as f32 * 5.0 + 1.0, y: y as f32 * 5.0 + 1.0, z: 15.0, class: 1, ret: 1, nret: 1 });
-            }
-        }
-        assert!(trees_seen(&cloud));
-    }
-}

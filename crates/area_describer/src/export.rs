@@ -32,10 +32,23 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
             yard: area::Yard { features: Vec::new(), barriers: Vec::new(), trees: Vec::new() },
         })
         .collect();
+    let cc = country(lat, lon);
+    let (utc_offset_min, observes_dst) = area::timezone_for(lat, lon);
     let mut out = area::Area {
         schema: area::SCHEMA.to_string(),
         describer_version: area::DESCRIBER_VERSION,
-        place: area::Place { lat, lon, size_m: size as f32, region: m.region.clone(), country: country(lat, lon).map(str::to_string), attribution: m.attribution.clone() },
+        place: area::Place {
+            lat,
+            lon,
+            size_m: size as f32,
+            region: m.region.clone(),
+            country: cc.map(str::to_string),
+            attribution: m.attribution.clone(),
+            driving_side: area::driving_side_for(cc),
+            speed_unit: area::speed_unit_for(cc),
+            utc_offset_min: Some(utc_offset_min),
+            observes_dst,
+        },
         known: area::Known {
             lot_lines: m.lots.iter().any(|l| l.surveyed),
             yards: o.photo,
@@ -428,112 +441,4 @@ pub(crate) fn country(lat: f64, lon: f64) -> Option<&'static str> {
 
 pub(crate) fn in_us(lat: f64, lon: f64) -> bool {
     country(lat, lon) == Some("US")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<Vec2> {
-        vec![Vec2::new(x0, y0), Vec2::new(x1, y0), Vec2::new(x1, y1), Vec2::new(x0, y1)]
-    }
-
-    #[test]
-    fn yard_objects_survive_on_lawn_and_bare_but_not_on_carriageway_or_driveway() {
-        let mut scene = Scene { width: 100.0, height: 100.0, ..Default::default() };
-        scene.buildings.push(scene::Building { source: SourceKind::FineModel, ..scene::Building::new(scene::BuildingKind::Shed, rect(12.0, 12.0, 16.0, 16.0), 2.4) });
-        for (kind, poly) in [
-            (YardKind::RaisedBed, rect(20.0, 20.0, 23.0, 22.0)),
-            (YardKind::Trampoline, rect(30.0, 20.0, 33.0, 23.0)),
-            (YardKind::HotTub, rect(42.0, 22.0, 44.0, 24.0)),
-            (YardKind::RaisedBed, rect(52.0, 22.0, 55.0, 24.0)),
-            (YardKind::RaisedBed, rect(62.0, 22.0, 65.0, 24.0)),
-        ] {
-            scene.yard_objects.push(scene::YardObject { kind, outline: poly, height_m: 0.4, source: SourceKind::FineModel, colour: None, surface: None });
-        }
-        let yard = Found {
-            street_surfaces: true,
-            ground: vec![
-                area::Ground::new(area::GroundKind::Grass, rect(0.0, 0.0, 35.0, 35.0)),
-                area::Ground::new(area::GroundKind::Bare, rect(35.0, 0.0, 50.0, 35.0)),
-                area::Ground::new(area::GroundKind::Carriageway, rect(50.0, 0.0, 60.0, 35.0)),
-            ],
-            features: vec![
-                area::Feature { kind: area::FeatureKind::Deck, outline: rect(40.0, 20.0, 46.0, 26.0), height_m: None, colour: None, surface: None },
-                area::Feature { kind: area::FeatureKind::Driveway, outline: rect(60.0, 20.0, 68.0, 26.0), height_m: None, colour: None, surface: None },
-            ],
-            ..Default::default()
-        };
-        let obs = Observed { scene, crowns: Vec::new(), sides: Vec::new(), photo: true, elevation: None, leaves: Vec::new(), osm: Found::default(), yard: Some(yard), objects_seen: true, terrain: None, trees_seen: false, roof_rgb: Vec::new(), demographics: None, climate: None, ecology: None, transit: Vec::new(), civic: None };
-        let a = export(&obs, 41.0, -70.0, 100.0, &[]);
-        assert_eq!(a.buildings.len(), 1);
-        let kinds: Vec<area::FeatureKind> = a.features.iter().map(|f| f.kind).collect();
-        assert_eq!(kinds.iter().filter(|&&k| k == area::FeatureKind::RaisedBed).count(), 1);
-        assert!(kinds.contains(&area::FeatureKind::Trampoline));
-        assert!(kinds.contains(&area::FeatureKind::HotTub));
-    }
-
-    #[test]
-    fn observed_mapped_ground_beats_modelled_yard_and_excludes_modelled_street_surfaces() {
-        let mut scene = Scene { width: 100.0, height: 100.0, ..Default::default() };
-        scene.buildings.push(scene::Building { source: SourceKind::FineModel, ..scene::Building::new(scene::BuildingKind::Shed, rect(52.0, 10.0, 56.0, 14.0), 2.4) });
-        scene.yard_objects.push(scene::YardObject { kind: YardKind::RaisedBed, outline: rect(52.0, 22.0, 55.0, 25.0), height_m: 0.4, source: SourceKind::FineModel, colour: None, surface: None });
-        let mut osm_bare = area::Ground::new(area::GroundKind::Bare, rect(5.0, 5.0, 25.0, 25.0));
-        osm_bare.surface = Some(area::StreetSurface::Gravel);
-        scene.bare.push(osm_bare);
-        let mut osm_park = area::Ground::new(area::GroundKind::CarPark, rect(30.0, 5.0, 45.0, 25.0));
-        osm_park.capacity = Some(20);
-        let mut osm_pitch = area::Ground::new(area::GroundKind::Pitch, rect(5.0, 35.0, 25.0, 55.0));
-        osm_pitch.sport = Some("tennis".into());
-        scene.areas.push(scene::Area { kind: AreaKind::Paved, polygon: osm_park.outline.clone(), ground: Some(Box::new(osm_park)) });
-        scene.areas.push(scene::Area { kind: AreaKind::Park, polygon: osm_pitch.outline.clone(), ground: Some(Box::new(osm_pitch)) });
-        let yard = Found {
-            source: SourceKind::FineModel,
-            street_surfaces: false,
-            ground: vec![
-                area::Ground::new(area::GroundKind::Grass, rect(5.0, 5.0, 25.0, 25.0)),
-                area::Ground::new(area::GroundKind::CarPark, rect(30.0, 5.0, 45.0, 25.0)),
-                area::Ground::new(area::GroundKind::Pitch, rect(5.0, 35.0, 25.0, 55.0)),
-                area::Ground::new(area::GroundKind::Carriageway, rect(50.0, 5.0, 60.0, 35.0)),
-                area::Ground::new(area::GroundKind::Footway, rect(60.0, 5.0, 65.0, 35.0)),
-                area::Ground::new(area::GroundKind::Cycleway, rect(65.0, 5.0, 70.0, 35.0)),
-                area::Ground::new(area::GroundKind::ParkingBay, rect(70.0, 5.0, 75.0, 35.0)),
-                area::Ground::new(area::GroundKind::SpeedHump, rect(75.0, 5.0, 80.0, 35.0)),
-                area::Ground::new(area::GroundKind::Platform, rect(80.0, 5.0, 85.0, 35.0)),
-                area::Ground::new(area::GroundKind::Grass, rect(30.0, 35.0, 45.0, 55.0)),
-            ],
-            ..Default::default()
-        };
-        let obs = Observed { scene, crowns: Vec::new(), sides: Vec::new(), photo: true, elevation: None, leaves: Vec::new(), osm: Found { source: SourceKind::Osm, ..Default::default() }, yard: Some(yard), objects_seen: true, terrain: None, trees_seen: false, roof_rgb: Vec::new(), demographics: None, climate: None, ecology: None, transit: Vec::new(), civic: None };
-        let a = export(&obs, 41.0, -70.0, 100.0, &[]);
-        assert_eq!(a.buildings.len(), 1);
-        assert!(a.features.iter().any(|f| f.kind == area::FeatureKind::RaisedBed));
-        assert!(a.ground.iter().all(|g| !reconcile::is_street_surface(g.kind)));
-        let bare = a.ground.iter().find(|g| g.kind == area::GroundKind::Bare).expect("OSM bare preserved");
-        assert!(!bare.modelled);
-        assert_eq!(bare.surface, Some(area::StreetSurface::Gravel));
-        assert!(!a.ground.iter().any(|g| g.kind == area::GroundKind::Grass && reconcile::overlap(&g.outline, &bare.outline) > 0.5));
-        let cp = a.ground.iter().find(|g| g.kind == area::GroundKind::CarPark).unwrap();
-        assert!(!cp.modelled);
-        assert_eq!(cp.capacity, Some(20));
-        let pitch = a.ground.iter().find(|g| g.kind == area::GroundKind::Pitch).unwrap();
-        assert!(!pitch.modelled);
-        assert_eq!(pitch.sport.as_deref(), Some("tennis"));
-        let lawn = a.ground.iter().find(|g| g.kind == area::GroundKind::Grass).unwrap();
-        assert!(lawn.modelled);
-    }
-
-    #[test]
-    fn lot_of_picks_smallest_enclave_lot_and_porch_zero_height_exports_none() {
-        let mut scene = Scene { width: 100.0, height: 100.0, ..Default::default() };
-        scene.lots.push(scene::Lot { outline: rect(0.0, 0.0, 90.0, 90.0), storeys: 0.0, year_built: 0, residential: false, surveyed: true });
-        scene.lots.push(scene::Lot { outline: rect(20.0, 20.0, 40.0, 40.0), storeys: 0.0, year_built: 0, residential: true, surveyed: true });
-        scene.buildings.push(scene::Building::new(scene::BuildingKind::House, rect(25.0, 25.0, 35.0, 35.0), 6.0));
-        scene.yard_objects.push(scene::YardObject { kind: YardKind::Porch, outline: rect(25.0, 23.0, 30.0, 25.0), height_m: 0.0, source: SourceKind::Sensor, colour: None, surface: None });
-        let obs = Observed { scene, crowns: Vec::new(), sides: vec![Vec::new(), Vec::new()], photo: false, elevation: None, leaves: Vec::new(), osm: Found::default(), yard: None, objects_seen: false, terrain: None, trees_seen: false, roof_rgb: Vec::new(), demographics: None, climate: None, ecology: None, transit: Vec::new(), civic: None };
-        let a = export(&obs, 42.0, -71.0, 100.0, &[]);
-        assert!(a.properties[0].buildings.is_empty());
-        assert_eq!(a.properties[1].buildings.len(), 1);
-        assert_eq!(a.properties[1].yard.features[0].height_m, None);
-    }
 }

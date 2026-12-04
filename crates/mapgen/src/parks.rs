@@ -77,19 +77,13 @@ pub fn enclose(m: &mut MapData, a: &Area, height: f32, material: FenceMaterial) 
     m.paths.push(w);
 }
 
-fn items(country: &str) -> &'static [&'static str] {
-    match country {
-        "US" | "CA" | "AU" => &["climbing_frame", "swing", "slide", "springer", "swing", "roundabout", "seesaw"],
-        "NL" | "DE" | "AT" => &["sandpit", "swing", "slide", "climbing_frame", "springer", "basket_swing", "seesaw"],
-        _ => &["swing", "slide", "climbing_frame", "springer", "roundabout", "seesaw", "basket_swing"],
-    }
-}
+const PLAY_ITEMS: &[&str] = &["swing", "slide", "climbing_frame", "springer", "roundabout", "seesaw", "basket_swing", "sandpit"];
 
 fn play(m: &mut MapData, a: &Area, rng: &mut Rng) {
     let area = signed_area(&a.polygon).abs();
     let seen = m.props.iter().filter(|p| p.kind == PropKind::Fixture(FixtureKind::PlayEquipment) && a.contains(p.pos)).count();
     let want = ((area / ITEM_M2) as usize).clamp(2, 7);
-    let list = items(&m.country);
+    let list = PLAY_ITEMS;
     let (lo, hi) = bbox(&a.polygon);
     let u = longest_edge_dir(&a.polygon);
     let mut spots: Vec<Vec2> = m.props.iter().filter(|p| a.contains(p.pos) && matches!(p.kind, PropKind::Fixture(_))).map(|p| p.pos).collect();
@@ -108,7 +102,7 @@ fn play(m: &mut MapData, a: &Area, rng: &mut Rng) {
         }
     }
     if a.play_lawn() {
-        let surface = match m.country.as_str() { "US" | "CA" => StreetSurface::Woodchips, "DE" | "AT" | "NL" => StreetSurface::Sand, _ => StreetSurface::Rubber };
+        let surface = StreetSurface::Rubber;
         let pads: Vec<Area> = m.props.iter().enumerate().filter(|(_, p)| p.kind == PropKind::Fixture(FixtureKind::PlayEquipment) && a.contains(p.pos)).map(|(i, p)| {
             let r = m.prop_size(i).map_or(1.5, |s| s.0.max(s.1) * 0.5) + PAD_M;
             let ring = (0..16).map(|k| { let q = p.pos + Vec2::new(1.0, 0.0).rot(k as f32 * std::f32::consts::TAU / 16.0) * r; Vec2::new(q.x.clamp(0.0, m.width), q.y.clamp(0.0, m.height)) }).collect();
@@ -132,7 +126,7 @@ fn play(m: &mut MapData, a: &Area, rng: &mut Rng) {
         }
     }
     m.props.extend(placed);
-    if matches!(m.country.as_str(), "GB" | "IE" | "FR") && !fenced(m, a) { enclose(m, a, 1.0, FenceMaterial::Metal); }
+    if !fenced(m, a) { enclose(m, a, 1.0, FenceMaterial::Metal); }
 }
 
 fn pitch(m: &mut MapData, a: &Area) {
@@ -158,7 +152,7 @@ fn pitch(m: &mut MapData, a: &Area) {
         }
         _ => {}
     }
-    if (sport == "tennis" || sport.contains("multi") || sport == "basketball" && m.country != "US") && !fenced(m, a) && !crowded(m, a) && !m.areas.iter().any(|b| b.kind == AreaKind::Pitch && signed_area(&b.polygon).abs() > 1.2 * signed_area(&a.polygon).abs() && b.contains(crate::plots::centroid(&a.polygon))) { enclose(m, a, if sport == "tennis" { 2.75 } else { 3.0 }, FenceMaterial::ChainLink); }
+    if (sport == "tennis" || sport.contains("multi") || sport == "basketball") && !fenced(m, a) && !crowded(m, a) && !m.areas.iter().any(|b| b.kind == AreaKind::Pitch && signed_area(&b.polygon).abs() > 1.2 * signed_area(&a.polygon).abs() && b.contains(crate::plots::centroid(&a.polygon))) { enclose(m, a, if sport == "tennis" { 2.75 } else { 3.0 }, FenceMaterial::ChainLink); }
 }
 
 fn crowded(m: &MapData, a: &Area) -> bool {

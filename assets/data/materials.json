@@ -1,0 +1,96 @@
+{
+  "street": {
+    "pavement": [
+      "Sidewalk",
+      [164, 160, 154]
+    ],
+    "dense": [
+      "Flags",
+      [154, 150, 144]
+    ],
+    "kerb": [152, 148, 142],
+    "road": [
+      "Asphalt",
+      [70, 71, 73]
+    ],
+    "paved_core": [
+      "Flags",
+      [152, 148, 142]
+    ]
+  },
+  "paving": {
+    "Asphalt": [
+      "Asphalt",
+      [70, 71, 73]
+    ],
+    "Concrete": [
+      "Concrete",
+      [147, 145, 139]
+    ],
+    "Sett": [
+      "Setts",
+      [112, 108, 102]
+    ],
+    "Gravel": [
+      "Gravel",
+      [145, 137, 119]
+    ],
+    "Dirt": [
+      "Soil",
+      [119, 102, 76]
+    ],
+    "Grass": [
+      "Grass",
+      [104, 124, 72]
+    ],
+    "Sand": [
+      "Sand",
+      [196, 176, 134]
+    ],
+    "Rubber": [
+      "Safety",
+      [150, 78, 62]
+    ],
+    "ArtificialTurf": [
+      "Grass",
+      [58, 112, 62]
+    ],
+    "Woodchips": [
+      "Chips",
+      [136, 102, 70]
+    ],
+    "Wood": [
+      "Boards",
+      [140, 112, 82]
+    ],
+    "Clay": [
+      "Soil",
+      [168, 96, 66]
+    ]
+  },
+  "playground": [
+    "Safety",
+    [104, 92, 84]
+  ],
+  "drive": [
+    5,
+    [
+      "Asphalt",
+      [84, 84, 85]
+    ],
+    [
+      "Concrete",
+      [163, 159, 151]
+    ]
+  ],
+  "historic": {
+    "win_w": 1.0,
+    "win_h": 1.6,
+    "panes": [2, 2],
+    "reveal": 0.11,
+    "lintel": [206, 198, 180],
+    "cornice": [
+      [232, 230, 222]
+    ]
+  }
+}

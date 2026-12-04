@@ -24,18 +24,16 @@ struct Habit {
     flank: f32,
 }
 
-fn habit(m: &MapData, o: &Options) -> Habit {
+fn habit(o: &Options) -> Habit {
     let h = |back, silent, link, hedge, height, flank| Habit { back, silent, link, hedge, height, flank };
-    match m.region.as_str() {
-        _ if o.privacy_fenced => h(0.97, 0.9, 0.06, 0.02, 1.8, 0.4),
-        "na_west" => h(0.95, 0.8, 0.08, 0.05, 1.8, 0.4),
-        "na_east" if o.old_rows => h(0.95, 0.8, 0.35, 0.02, 1.7, 0.35),
-        "na_east" => h(0.7, 0.35, 0.3, 0.08, 1.7, 0.35),
-        "uk_ireland" => h(0.98, 0.95, 0.03, 0.12, 1.8, 0.9),
-        "europe_central" if o.hedged => h(0.95, 0.9, 0.15, 0.7, 1.6, 0.7),
-        "europe_central" => h(0.95, 0.9, 0.35, 0.35, 1.6, 0.7),
-        "au_east" | "au_south" | "nz" => h(0.95, 0.9, 0.05, 0.05, 1.8, 0.6),
-        _ => h(0.7, 0.35, 0.2, 0.2, 1.6, 0.4),
+    if o.privacy_fenced {
+        h(0.95, 0.85, 0.08, 0.05, 1.8, 0.45)
+    } else if o.hedged {
+        h(0.9, 0.8, 0.15, 0.65, 1.6, 0.65)
+    } else if o.old_rows {
+        h(0.92, 0.85, 0.15, 0.15, 1.75, 0.6)
+    } else {
+        h(0.8, 0.55, 0.2, 0.15, 1.7, 0.5)
     }
 }
 
@@ -102,7 +100,7 @@ impl Layer {
 }
 
 pub fn enclose(m: &mut MapData, ev: &Evidence, sites: &[Site], firm: Vec<Fence>, loose: Vec<Fence>, o: &Options) {
-    let h = habit(m, o);
+    let h = habit(o);
     let mut segs: Vec<Seg> = Vec::new();
     for f in firm.iter().chain(&loose) { segs.extend(f.points.windows(2).map(|s| Seg { a: s[0], b: s[1], height: f.height, hedge: f.material == FenceMaterial::Hedge, wall: matches!(f.material, FenceMaterial::Stone | FenceMaterial::Brick) })); }
     for s in ev.sides.iter().flatten() {
@@ -123,7 +121,7 @@ pub fn enclose(m: &mut MapData, ev: &Evidence, sites: &[Site], firm: Vec<Fence>,
         let seen = back_seen(i);
         let inner = segs.iter().filter(|g| { let p = g.a.lerp(g.b, 0.5); let v = s.frame.uv(p).1; v < s.back && v > s.back - 12.0 && point_in_polygon(p, &m.lots[s.lot].outline) && dist_to_boundary(&m.lots[s.lot].outline, p) > SEEN_M }).map(|g| g.a.dist(g.b)).sum::<f32>();
         let lane = rings[i].iter().filter(|q| q.uv.1 <= flank[i] && m.paths.iter().any(|w| w.foot_access != Some(FootAccess::Private) && dist_to_way(q.p, w) < w.width * 0.5 + 1.5)).count() as f32 * STEP > LANE_SIDE_M;
-        let odds = if seen >= ENCLOSED || lane && !crate::streets::america(m) { 1.0 } else if ev.dense { h.back * h.silent * (0.5 + seen / ENCLOSED) } else { h.back };
+        let odds = if seen >= ENCLOSED || lane { 1.0 } else if ev.dense { h.back * h.silent * (0.5 + seen / ENCLOSED) } else { h.back };
         if inner < INNER_M && roll(s.frame.at, 29) < odds {
             for run in runs(&rings[i], |q| q.uv.1 <= flank[i] && !q.shut) { lay_run(m, &mut layer, &run, &garden_fence(m, s, &h, o), s, true); }
         } else {
@@ -350,7 +348,7 @@ fn lay_run(m: &MapData, layer: &mut Layer, run: &[Spot], style: &Fence, s: &Site
         let l = q.p.dist(end);
         if l < 0.35 { continue }
         let start = layer.nearest(q.p, SAME_M).unwrap_or(q.p);
-        let f = if style.material == FenceMaterial::Hedge { Fence::of(Vec::new(), 1.7, if matches!(m.country.as_str(), "DE" | "AT" | "CH" | "FR" | "CZ" | "PL") { FenceMaterial::ChainLink } else { FenceMaterial::Wood }) } else { style.clone() };
+        let f = if style.material == FenceMaterial::Hedge { Fence::of(Vec::new(), 1.7, FenceMaterial::Wood) } else { style.clone() };
         layer.lay(vec![start, end], &f);
         if start.dist(end) > GATE_M + 0.1 { layer.gates.push((start.lerp(end, 0.5), roll(q.p, 53) < 0.6)); }
     }
@@ -372,37 +370,32 @@ fn reach_wall(m: &MapData, s: &Site, p: Vec2, toward: f32) -> Option<Vec2> {
 }
 
 fn front(m: &MapData, layer: &mut Layer, ev: &Evidence, s: &Site, ring: &[Spot], flank: f32, o: &Options) {
-    let b = &m.buildings[s.building];
     let ahead: Vec<Vec<Spot>> = runs(ring, |q| q.uv.1 > flank && !q.shut);
     let spots: Vec<&Spot> = ahead.iter().flatten().collect();
     if spots.len() < 8 { return }
     let seen: Vec<(f32, bool, bool)> = spots.iter().filter_map(|q| q.seen).collect();
     let share = seen.len() as f32 / spots.len() as f32;
-    let cc = crate::priors::country(m.lat_lon.0, m.lat_lon.1, &m.country);
-    let year = b.year.unwrap_or(m.lots[s.lot].year_built);
-    let terrace = b.kind == BuildingKind::Terrace || s.u1 - s.u0 < 6.5;
-    let historic = (1..1919).contains(&year) || year == 0 && terrace;
     let block = plots::nearest_road(m, s.frame.at).and_then(|(w, _)| w.name.clone()).map_or(0, |n| n.bytes().fold(11u32, |a, b| a.wrapping_mul(33).wrapping_add(b as u32)));
     let r = if roll(s.frame.at, 61) < 0.5 { (block % 997) as f32 / 997.0 } else { roll(s.frame.at, 67) };
-    let usual = crate::priors::front(&cc, o.walled, terrace, historic, r as f64);
     let style = if share >= FRONTED {
         let hedge = seen.iter().filter(|s| s.1).count() * 2 > seen.len();
         let wall = !hedge && seen.iter().filter(|s| s.2).count() * 2 > seen.len();
         let mut hs: Vec<f32> = seen.iter().map(|s| s.0).collect();
         hs.sort_by(f32::total_cmp);
         let high = hs[hs.len() / 2];
-        match usual {
-            _ if hedge => Fence::of(Vec::new(), high.clamp(0.7, 1.4), FenceMaterial::Hedge),
-            Some((FenceMaterial::Brick, _)) if wall => Fence::of(Vec::new(), high.clamp(0.6, 1.9), FenceMaterial::Brick),
-            _ if wall => Fence::of(Vec::new(), high.clamp(0.6, 1.9), FenceMaterial::Stone),
-            Some((mat, _)) if mat != FenceMaterial::Hedge => Fence::of(Vec::new(), high.clamp(0.6, 1.9), mat),
-            _ if matches!(cc.as_str(), "US" | "CA") => Fence::of(Vec::new(), high.clamp(0.6, 1.1), FenceMaterial::Hedge),
-            _ => Fence::of(Vec::new(), high.clamp(0.8, 1.9), if high > 1.5 || !matches!(cc.as_str(), "GB" | "IE") { FenceMaterial::Wood } else { FenceMaterial::Brick }),
+        if hedge {
+            Fence::of(Vec::new(), high.clamp(0.7, 1.4), FenceMaterial::Hedge)
+        } else if wall {
+            Fence::of(Vec::new(), high.clamp(0.6, 1.9), FenceMaterial::Stone)
+        } else {
+            Fence::of(Vec::new(), high.clamp(0.8, 1.9), FenceMaterial::Wood)
         }
+    } else if o.walled {
+        Fence::of(Vec::new(), 1.8, FenceMaterial::Stone)
+    } else if o.hedged && r < 0.5 && !(ev.dense && share < 0.08 && roll(s.frame.at, 71) < 0.7) {
+        Fence::of(Vec::new(), 1.1, FenceMaterial::Hedge)
     } else {
-        let Some((mat, high)) = usual else { return };
-        if ev.dense && share < 0.08 && !o.walled && roll(s.frame.at, 71) < 0.7 { return }
-        Fence::of(Vec::new(), high, mat)
+        return;
     };
     for run in ahead { lay_run(m, layer, &run, &style, s, false); }
 }

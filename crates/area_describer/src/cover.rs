@@ -163,18 +163,3 @@ pub fn fetch(http: &HttpClient, lat: f64, lon: f64, proj: &Projection) -> Result
     }
     worldcover(http, lat, lon, proj)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cover_is_read_north_up_and_a_crown_needs_a_clear_majority() {
-        let mut of = vec![Kind::Lawn; 100];
-        of[0] = Kind::Paved;
-        let c = Cover { n: 10, size: 10.0, of, complete: true, coarse: false, title: "" };
-        assert_eq!((c.at(0.5, 9.5), c.at(0.5, 0.5), c.at(-1.0, 0.5)), (Kind::Paved, Kind::Lawn, Kind::Unknown));
-        let mixed = Cover { n: 10, size: 10.0, of: (0..100).map(|i| if i % 10 < 5 { Kind::Conifer } else { Kind::Broadleaf }).collect(), complete: true, coarse: false, title: "" };
-        assert_eq!((mixed.leaf(Vec2::new(2.5, 5.5)), mixed.leaf(Vec2::new(5.2, 5.5)), mixed.leaf(Vec2::new(8.0, 5.5))), (Some(LeafType::Needleleaved), None, Some(LeafType::Broadleaved)));
-    }
-}

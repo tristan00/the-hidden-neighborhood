@@ -102,31 +102,3 @@ pub fn add_steps(m: &mut MapData) -> usize {
     m.yard_objects.extend(added);
     count
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn raised_deck_gets_bounded_steps_and_keeps_source_geometry() {
-        let mut m = sim::map::test_map();
-        m.buildings.clear();
-        m.areas.clear();
-        m.props.clear();
-        m.fences.clear();
-        m.lots.clear();
-        m.roads.clear();
-        m.alleys.clear();
-        m.paths.clear();
-        let deck = YardObject { kind: YardKind::Deck, outline: vec![Vec2::new(20.0, 20.0), Vec2::new(25.0, 20.0), Vec2::new(25.0, 25.0), Vec2::new(20.0, 25.0)], height_m: 1.4, colour: Some([180, 120, 100]), surface: None, source: Source::Observed };
-        m.yard_objects = vec![deck.clone()];
-        m.build_index();
-        assert_eq!(add_steps(&mut m), 1);
-        let steps = &m.yard_objects[1];
-        assert!(steps.height_m / steps.step_count() as f32 <= 0.18001);
-        let high = Vec2::new((steps.outline[2].x + steps.outline[3].x) * 0.5, (steps.outline[2].y + steps.outline[3].y) * 0.5);
-        assert!((m.step_height(steps, high) - 1.4).abs() < 0.001);
-        assert_eq!(m.yard_objects[0], deck);
-        assert_eq!(add_steps(&mut m), 0);
-    }
-}

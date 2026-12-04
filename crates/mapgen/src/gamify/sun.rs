@@ -57,28 +57,6 @@ pub fn season(month: u32, latitude: f64) -> Season {
     }
 }
 
-pub fn zone(lat: f64, lon: f64) -> (f64, bool) {
-    if lat > 35.0 && (-11.0..32.0).contains(&lon) {
-        let uk = lat > 49.8 && lon < 1.8 && !(lat < 51.0 && lon > 1.0);
-        let portugal = lat < 42.2 && lon < -6.2;
-        return (if uk || portugal { 0.0 } else if lon > 22.0 { 2.0 } else { 1.0 }, true);
-    }
-    if lat > 24.0 && (-170.0..-50.0).contains(&lon) {
-        let z = if lon > -87.5 { -5.0 } else if lon > -101.5 { -6.0 } else if lon > -115.0 { -7.0 } else { -8.0 };
-        let arizona = (31.3..37.0).contains(&lat) && (-114.8..-109.0).contains(&lon);
-        return (z, !arizona);
-    }
-    if lat < -10.0 && (110.0..180.0).contains(&lon) {
-        if lon > 165.0 {
-            return (12.0, true);
-        }
-        let z = if lon > 141.0 { 10.0 } else if lon > 129.0 { 9.5 } else { 8.0 };
-        let dst = lat < -28.0 && lon > 129.0 && !(lon < 141.0 && lat > -26.0);
-        return (z, dst && lon > 135.0 || dst && lat < -32.0);
-    }
-    ((lon / 15.0).round(), false)
-}
-
 fn summer_time(lat: f64, day_of_year: u16) -> bool {
     if lat >= 0.0 {
         (70..=307).contains(&day_of_year)
@@ -87,14 +65,13 @@ fn summer_time(lat: f64, day_of_year: u16) -> bool {
     }
 }
 
-pub fn daylight(lat: f64, lon: f64, day_of_year: u16) -> Daylight {
+pub fn daylight(lat: f64, lon: f64, utc_offset_min: i16, observes_dst: bool, day_of_year: u16) -> Daylight {
     let g = 2.0 * std::f64::consts::PI / 365.0 * (day_of_year as f64 - 1.0);
     let eqtime = 229.18 * (0.000075 + 0.001868 * g.cos() - 0.032077 * g.sin() - 0.014615 * (2.0 * g).cos() - 0.040849 * (2.0 * g).sin());
     let decl = 0.006918 - 0.399912 * g.cos() + 0.070257 * g.sin() - 0.006758 * (2.0 * g).cos() + 0.000907 * (2.0 * g).sin() - 0.002697 * (3.0 * g).cos() + 0.00148 * (3.0 * g).sin();
     let phi = lat.to_radians();
     let cos_ha = (90.833_f64.to_radians().cos() / (phi.cos() * decl.cos())) - phi.tan() * decl.tan();
-    let (zone_h, keeps_dst) = zone(lat, lon);
-    let offset_min = (zone_h + if keeps_dst && summer_time(lat, day_of_year) { 1.0 } else { 0.0 }) * 60.0;
+    let offset_min = utc_offset_min as f64 + if observes_dst && summer_time(lat, day_of_year) { 60.0 } else { 0.0 };
     let noon = 720.0 - 4.0 * lon - eqtime + offset_min;
     let (rise, set) = if cos_ha >= 1.0 {
         (noon, noon)

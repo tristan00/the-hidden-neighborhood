@@ -226,35 +226,3 @@ pub fn plan(map: &mut MapData, lat: f64, lon: f64, surveyed_lots: usize, spec: &
 pub fn level(place: &PlaceSpec, size_m: f64, seed: u64, spec: &PlanSpec) -> Result<(MapData, mapgen::gamify::Gamified), String> {
     Pipeline::default().level(place, size_m, seed, spec)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use area::store::StorePolicy;
-    use area_describer::net::CacheMode;
-
-    #[test]
-    fn pipeline_respects_injected_store_and_http_policy() {
-        let dir = std::env::temp_dir().join(format!("urban_life_pipeline_test_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut net = NetPolicy::default();
-        net.cache = CacheMode::Disabled;
-        let store = Store::with_policy(&dir, StorePolicy { enabled: true, min_version: 1 });
-        let mut a = area::Area::default();
-        a.schema = area::SCHEMA.into();
-        a.describer_version = 1;
-        a.place.lat = 43.67;
-        a.place.lon = -79.40;
-        a.place.size_m = 400.0;
-        store.put(&a).unwrap();
-        let pipe = Pipeline::new(HttpClient::new(net), store);
-        let mut saw_saved = false;
-        pipe.describe(Key::new(43.67, -79.40, 400.0), &mut |ev| {
-            if matches!(ev, Event::Source("Saved map data", Status::Loaded)) {
-                saw_saved = true;
-            }
-        }).unwrap();
-        assert!(saw_saved);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}

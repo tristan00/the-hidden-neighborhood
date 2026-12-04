@@ -60,17 +60,6 @@ pub fn raw(r: u8, g: u8, b: u8) -> Color {
     Color::srgb_u8(r, g, b)
 }
 
-pub fn roof_variant(n: usize, v: f32) -> Color {
-    let k = 0.9 + v * 0.2;
-    match n % 5 {
-        0 => tone(&look::WALL_CORAL, 0.36 * k),
-        1 => tone(&look::WALL_PERIWINKLE, 0.38 * k),
-        2 => tone(&look::WALL_BUTTER, 0.4 * k),
-        3 => tone(&look::GRASS_SHADE, 0.45 * k),
-        _ => mix(tone(&look::WALL_CORAL, 0.32 * k), tone(&look::WALL_PERIWINKLE, 0.34 * k), 0.5),
-    }
-}
-
 fn real(list: &[[u8; 3]], n: u32, k: f32) -> Color {
     let [r, g, b] = list[n as usize % list.len()];
     let f = |c: u8| (c as f32 * k).min(255.0) as u8;
@@ -81,17 +70,12 @@ pub fn flat_roof(n: usize, v: f32) -> Color {
     real(&DATA.flat_roof, n as u32, 0.92 + v * 0.16)
 }
 
-pub fn facade(wall: sim::map::WallKind, region: &str, n: u32, v: f32) -> Color {
+pub fn facade(wall: sim::map::WallKind, n: u32, v: f32) -> Color {
     use sim::map::WallKind;
     let key = match wall {
-        WallKind::Brick => match region { "uk_ireland" | "europe_central" => "brick_eu", _ => "brick_default" },
+        WallKind::Brick => "brick",
         WallKind::Wood => "wood",
-        WallKind::Plaster => match region {
-            "na_west" => "plaster_na_west",
-            "europe_central" | "uk_ireland" => "plaster_eu",
-            "au_east" | "au_south" | "nz" => "plaster_au",
-            _ => "plaster_default",
-        },
+        WallKind::Plaster => "plaster",
         WallKind::Stone => "stone",
         WallKind::Concrete => "concrete",
         WallKind::Glass => "glass",
@@ -100,11 +84,11 @@ pub fn facade(wall: sim::map::WallKind, region: &str, n: u32, v: f32) -> Color {
     real(&DATA.facade[key], n, 0.94 + v * 0.1)
 }
 
-pub fn commercial(wall: sim::map::WallKind, region: &str, n: u32, v: f32) -> Color {
+pub fn commercial(wall: sim::map::WallKind, n: u32, v: f32) -> Color {
     use sim::map::WallKind;
     match wall {
-        WallKind::Brick | WallKind::Stone | WallKind::Concrete => facade(wall, region, n, v),
-        _ => real(&DATA.facade[if matches!(region, "na_east" | "na_west") { "comm_na" } else { "comm_default" }], n, 0.94 + v * 0.1),
+        WallKind::Brick | WallKind::Stone | WallKind::Concrete => facade(wall, n, v),
+        _ => real(&DATA.facade["commercial"], n, 0.94 + v * 0.1),
     }
 }
 
@@ -127,26 +111,19 @@ pub fn photo_roof(rgb: [u8; 3]) -> Color {
     candy(f(r), f(g), f(b))
 }
 
-pub fn roof_for(region: &str, material: Option<area::RoofMaterial>, n: u32, v: f32) -> Color {
+pub fn roof_for(material: Option<area::RoofMaterial>, n: u32, v: f32) -> Color {
     use area::RoofMaterial as M;
     let k = 0.9 + v * 0.2;
     let scaled = |r: f32, g: f32, b: f32| candy((r * k).min(255.0) as u8, (g * k).min(255.0) as u8, (b * k).min(255.0) as u8);
     let (charcoal, brown, slate) = (scaled(92.0, 94.0, 104.0), scaled(118.0, 100.0, 88.0), scaled(96.0, 106.0, 126.0));
     match material {
-        Some(M::ClayTile) => return if n.is_multiple_of(3) { scaled(124.0, 72.0, 56.0) } else { scaled(160.0, 92.0, 66.0) },
-        Some(M::Metal) => return real(&DATA.metal_roof, n, k),
-        Some(M::Slate) => return slate,
-        Some(M::Wood) => return brown,
-        Some(M::Bitumen) => return charcoal,
-        Some(M::Glass) => return candy(60, 72, 78),
-        Some(M::Green) => return grass(0.8),
-        Some(M::Shingle | M::Other) | None => {}
-    }
-    match region {
-        "na_east" | "na_west" => [charcoal, brown, slate, charcoal, mix(brown, charcoal, 0.5)][n as usize % 5],
-        "uk_ireland" => [slate, slate, mix(slate, charcoal, 0.5)][n as usize % 3],
-        "europe_central" => [charcoal, slate, mix(slate, charcoal, 0.5)][n as usize % 3],
-        "au_east" | "au_south" | "nz" => [charcoal, mix(tone(&look::GRASS_SHADE, 0.45 * k), charcoal, 0.4)][n as usize % 2],
-        _ => roof_variant(n as usize, v),
+        Some(M::ClayTile) => if n.is_multiple_of(3) { scaled(124.0, 72.0, 56.0) } else { scaled(160.0, 92.0, 66.0) },
+        Some(M::Metal) => real(&DATA.metal_roof, n, k),
+        Some(M::Slate) => slate,
+        Some(M::Wood) => brown,
+        Some(M::Bitumen) => charcoal,
+        Some(M::Glass) => candy(60, 72, 78),
+        Some(M::Green) => grass(0.8),
+        Some(M::Shingle | M::Other) | None => [charcoal, slate, brown, mix(slate, charcoal, 0.5)][n as usize % 4],
     }
 }

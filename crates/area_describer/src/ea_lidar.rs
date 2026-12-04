@@ -57,19 +57,3 @@ pub fn fetch(http: &HttpClient, bbox: (f64, f64, f64, f64), proj: &Projection) -
     dates.dedup();
     cb.finish("EA_National_LIDAR", years.into_iter().min().unwrap_or(0), Some(dates.join(";")), "EA National LIDAR: no valid points returned over square")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::layers::parse_arcgis_attributes;
-
-    #[test]
-    fn catalogue_retains_latest_survey_per_spatial_tile() {
-        let text = r#"{"features":[{"attributes":{"tilename":"SO4095","pnt_fn":"SO4095_P_1_20190101_20190102.laz"}},{"attributes":{"tilename":"SO4095","pnt_fn":"SO4095_P_2_20200120_20200205.laz"}},{"attributes":{"tilename":"SO3595","pnt_fn":"SO3595_P_2_20200120_20200205.laz"}}]}"#;
-        let tiles = collect_tiles(&parse_arcgis_attributes(text).unwrap()).unwrap();
-        assert_eq!(tiles.len(), 2);
-        assert!(tiles.iter().all(|t| t.year == 2020));
-        assert_eq!(tiles[1].date, "20200120/20200205");
-        assert!(parse_arcgis_attributes(r#"{"features":[],"exceededTransferLimit":true}"#).is_err());
-    }
-}

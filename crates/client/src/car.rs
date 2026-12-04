@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy::camera::visibility::VisibilityRange;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use sim::map::{car_pick, car_pose, car_stir as stir, land, Land, MapData, Vec2 as MapVec2};
+use sim::map::{car_pick, car_pose, car_stir as stir, DrivingSide, MapData, Vec2 as MapVec2};
 
 use crate::geom::{to_bevy, Geo};
 use crate::kit::Kit;
@@ -34,7 +34,6 @@ pub struct Key {
 pub struct Parked {
     pub key: Key,
     pub pose: Transform,
-    land: u8,
     seed: u32,
 }
 
@@ -44,33 +43,22 @@ const PAINTS: [((u8, u8, u8), f32); 20] = [
     ((188, 178, 158), 0.6), ((198, 84, 24), 0.4), ((120, 168, 190), 0.4), ((216, 168, 22), 0.0),
 ];
 
-fn paints(l: Land) -> &'static [u8] {
-    match l {
-        Land::Us => &[0, 0, 0, 1, 1, 2, 2, 3, 3, 3, 4, 4, 5, 5, 6, 6, 7, 8, 8, 9, 10, 11, 11, 12, 13, 14, 16],
-        Land::Gb => &[0, 0, 0, 2, 3, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 11, 11, 12, 13, 17, 18],
-        Land::Nl => &[0, 0, 2, 3, 3, 4, 4, 4, 5, 5, 6, 6, 7, 8, 8, 9, 10, 11, 12, 18],
-        Land::Fr => &[0, 0, 0, 1, 3, 3, 4, 4, 5, 6, 6, 7, 8, 9, 10, 11, 15, 16, 17],
-        Land::De => &[0, 0, 1, 2, 3, 3, 3, 4, 4, 5, 5, 6, 6, 7, 8, 8, 10, 11, 13],
-    }
-}
+const PAINT_WEIGHTS: &[u8] = &[0, 0, 0, 1, 2, 3, 3, 3, 4, 4, 5, 5, 6, 6, 7, 8, 8, 9, 10, 11, 11, 12, 13, 15, 16, 18];
 
-fn key(l: Land, form: usize, seed: u32) -> Key {
+fn key(left_hand: bool, form: usize, seed: u32) -> Key {
     let name = FORMS[form].name;
-    let colours = paints(l);
     let livery = match name {
         "van" | "smallvan" if stir(seed, 4) % 3 == 0 => Livery::Delivery,
         "saloon" | "estate" | "mpv" if stir(seed, 4) % 12 == 0 => Livery::Taxi,
         _ => Livery::Private,
     };
-    let paint = match (livery, l) {
-        (Livery::Taxi, Land::Us) => 19,
-        (Livery::Taxi, Land::De) => 16,
-        (Livery::Taxi, _) => 3,
-        (Livery::Delivery, _) => 0,
+    let paint = match livery {
+        Livery::Taxi => 19,
+        Livery::Delivery => 0,
         _ if matches!(name, "van" | "smallvan") && stir(seed, 5) % 3 < 2 => [0, 0, 0, 6, 4, 3][stir(seed, 6) as usize % 6],
-        _ => colours[stir(seed, 1) as usize % colours.len()],
+        _ => PAINT_WEIGHTS[stir(seed, 1) as usize % PAINT_WEIGHTS.len()],
     };
-    Key { form: form as u8, paint, look: stir(seed, 2) as u16 & 0x3ff, livery: livery as u8, left_hand: l != Land::Gb }
+    Key { form: form as u8, paint, look: stir(seed, 2) as u16 & 0x3ff, livery: livery as u8, left_hand }
 }
 
 impl Key {
@@ -86,41 +74,27 @@ impl Key {
     }
 }
 
-fn text(l: Land, seed: u32) -> String {
+fn plate_text(seed: u32) -> String {
     let a = |n: u32| b"ABCDEFGHJKLMNPRSTUVWXYZ"[stir(seed, 40 + n) as usize % 23] as char;
     let d = |n: u32| (b'0' + (stir(seed, 60 + n) % 10) as u8) as char;
-    let year = [0, 1, 1, 1, 2, 2, 5, 6, 6, 6, 7, 7][stir(seed, 70) as usize % 12];
-    match l {
-        Land::Us => format!("{}{}{} {}{}{}{}", a(0), a(1), a(2), d(0), d(1), d(2), d(3)),
-        Land::Gb => format!("{}{}{}{} {}{}{}", a(0), a(1), year, d(0), a(2), a(3), a(4)),
-        Land::Nl => format!("{}{}-{}{}{}-{}", a(0), a(1), d(0), d(1), d(2), a(2)),
-        Land::Fr => format!("{}{}-{}{}{}-{}{}", a(0), a(1), d(0), d(1), d(2), a(2), a(3)),
-        Land::De => format!("{} {}{} {}{}{}", ["DD", "B", "M", "HH", "L"][stir(seed, 71) as usize % 5], a(0), a(1), d(0), d(1), d(2)),
-    }
+    format!("{}{} {}{}{}{}", a(0), a(1), d(0), d(1), d(2), a(2))
 }
 
-fn plates(k: &mut Kit, l: Land, key: Key, seed: u32) {
-    let blue = Some(candy(18, 52, 140));
-    let ink = candy(14, 14, 16);
-    let text = text(l, seed);
-    for (i, (p, n)) in build::plate_spots(key.form as usize).into_iter().enumerate() {
-        let (size, ground, bands, ink) = match l {
-            Land::Us if i == 0 && stir(seed, 80) % 3 == 0 => continue,
-            Land::Us => (Vec2::new(0.305, 0.152), [candy(236, 236, 230), candy(222, 230, 236), candy(238, 232, 214)][stir(seed, 81) as usize % 3], [None, None], [candy(20, 40, 92), candy(18, 18, 20), candy(120, 26, 30)][stir(seed, 81) as usize / 3 % 3]),
-            Land::Gb => (Vec2::new(0.52, 0.111), if i == 0 { candy(238, 238, 234) } else { candy(240, 190, 20) }, [if stir(seed, 82) % 2 == 0 { blue } else { None }, None], ink),
-            Land::Nl => (Vec2::new(0.52, 0.11), candy(240, 186, 18), [blue, None], ink),
-            Land::Fr => (Vec2::new(0.52, 0.11), candy(240, 240, 238), [blue, blue], ink),
-            Land::De => (Vec2::new(0.52, 0.11), candy(240, 240, 238), [blue, None], ink),
-        };
-        parts::plate(k, p, n, size, ground, bands, &text, ink);
+fn plates(k: &mut Kit, key: Key, seed: u32) {
+    let text = plate_text(seed);
+    let size = Vec2::new(0.46, 0.12);
+    let ground = candy(240, 240, 236);
+    let ink = candy(18, 18, 20);
+    for (p, n) in build::plate_spots(key.form as usize) {
+        parts::plate(k, p, n, size, ground, [None, None], &text, ink);
     }
 }
 
 impl Parked {
     pub fn new(map: &MapData, at: MapVec2, heading: MapVec2, len: f32, wid: f32, seed: u32) -> Parked {
-        let l = land(sim::map::country(map));
-        let (form, look) = car_pick(sim::map::country(map), len, wid, seed);
-        Parked { key: key(l, form, look), pose: pose(map, form, at, heading), land: l as u8, seed }
+        let left_hand = map.driving_side != DrivingSide::Left;
+        let (form, look) = car_pick(len, wid, seed);
+        Parked { key: key(left_hand, form, look), pose: pose(map, form, at, heading), seed }
     }
 
     pub fn form(&self) -> usize {
@@ -140,11 +114,11 @@ pub fn pose(map: &MapData, form: usize, at: MapVec2, heading: MapVec2) -> Transf
 }
 
 pub fn parked(g: &mut Geo, panes: &mut Geo, at: Vec3, heading: MapVec2, len: f32, wid: f32, seed: u32) {
-    let (form, look) = car_pick("", len, wid, seed);
-    let key = key(Land::De, form, look);
+    let (form, look) = car_pick(len, wid, seed);
+    let key = key(true, form, look);
     let turn = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(heading.y.atan2(heading.x)));
     let (mut solid, glass) = key.build(Detail::Full);
-    plates(&mut Kit::new(&mut solid, Vec3::ZERO, 0.0), Land::De, key, seed);
+    plates(&mut Kit::new(&mut solid, Vec3::ZERO, 0.0), key, seed);
     g.append_transformed(&solid, &turn);
     panes.append_transformed(&glass, &turn);
 }
@@ -240,7 +214,7 @@ impl Fleet {
         let f = &FORMS[p.key.form as usize];
         let span = |a: f32, b: f32| VisibilityRange::abrupt(a, b);
         let mut tag = Geo::default();
-        plates(&mut Kit::new(&mut tag, Vec3::ZERO, 0.0), [Land::Us, Land::Gb, Land::Nl, Land::De, Land::Fr][p.land as usize], p.key, p.seed);
+        plates(&mut Kit::new(&mut tag, Vec3::ZERO, 0.0), p.key, p.seed);
         commands.spawn((p.pose, Visibility::default())).with_children(|c| {
             c.spawn((Mesh3d(m.near.clone()), MeshMaterial3d(self.solid.clone()), span(0.0, NEAR)));
             c.spawn((Mesh3d(m.glass.clone()), MeshMaterial3d(self.glass.clone()), span(0.0, NEAR)));

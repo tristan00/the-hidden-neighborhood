@@ -46,25 +46,6 @@ pub fn enclosure_hints(a: &area::Area) -> (bool, bool, bool) {
     (walled, hedged, privacy_fenced)
 }
 
-struct Style {
-    compost: f64,
-    house_bins: u32,
-    bins_rear: bool,
-    dumpsters: bool,
-    woodpile: f64,
-}
-
-fn style(region: &str) -> Style {
-    match region {
-        "na_west" => Style { compost: 0.15, house_bins: 3, bins_rear: false, dumpsters: true, woodpile: 0.05 },
-        "na_east" => Style { compost: 0.2, house_bins: 2, bins_rear: false, dumpsters: true, woodpile: 0.12 },
-        "uk_ireland" => Style { compost: 0.35, house_bins: 3, bins_rear: false, dumpsters: false, woodpile: 0.08 },
-        "europe_central" => Style { compost: 0.25, house_bins: 2, bins_rear: true, dumpsters: false, woodpile: 0.1 },
-        "au_east" | "au_south" => Style { compost: 0.3, house_bins: 3, bins_rear: false, dumpsters: true, woodpile: 0.05 },
-        _ => Style { compost: 0.4, house_bins: 2, bins_rear: false, dumpsters: true, woodpile: 0.1 },
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct YardModel {
     pub patio: f64,
@@ -83,24 +64,19 @@ pub struct YardModel {
     pub kennel: f64,
 }
 
-pub fn yard_model(region: &str) -> YardModel {
-    match region {
-        "na_east" | "na_west" => YardModel { patio: 0.85, shed: 0.5, beds: 0.6, raised: 0.15, compost: 0.2, woodpile: 0.1, greenhouse: 0.03, furniture: 0.7, bbq: 0.7, washing: 0.08, pots: 2.0, play: 0.45, trampoline: 0.3, kennel: 0.25 },
-        "uk_ireland" => YardModel { patio: 0.85, shed: 0.75, beds: 0.8, raised: 0.2, compost: 0.35, woodpile: 0.05, greenhouse: 0.2, furniture: 0.65, bbq: 0.45, washing: 0.6, pots: 3.0, play: 0.4, trampoline: 0.3, kennel: 0.08 },
-        "au_east" | "au_south" | "nz" => YardModel { patio: 0.85, shed: 0.65, beds: 0.6, raised: 0.2, compost: 0.3, woodpile: 0.05, greenhouse: 0.03, furniture: 0.7, bbq: 0.75, washing: 0.7, pots: 2.0, play: 0.45, trampoline: 0.4, kennel: 0.3 },
-        _ => YardModel { patio: 0.85, shed: 0.4, beds: 0.7, raised: 0.2, compost: 0.4, woodpile: 0.08, greenhouse: 0.05, furniture: 0.75, bbq: 0.45, washing: 0.45, pots: 3.0, play: 0.4, trampoline: 0.35, kennel: 0.1 },
-    }
+pub fn yard_model() -> YardModel {
+    YardModel { patio: 0.85, shed: 0.5, beds: 0.7, raised: 0.2, compost: 0.3, woodpile: 0.08, greenhouse: 0.06, furniture: 0.7, bbq: 0.55, washing: 0.4, pots: 2.5, play: 0.4, trampoline: 0.3, kennel: 0.15 }
 }
 
 pub const ROOM_SHED_M2: f32 = 30.0;
 pub const ROOM_WASHING_M2: f32 = 20.0;
 pub const ROOM_PLAY_M2: f32 = 45.0;
 
-pub fn yard_prior(region: &str, back_m2: f32) -> f32 {
+pub fn yard_prior(back_m2: f32) -> f32 {
     if back_m2 < 6.0 {
         return 0.0;
     }
-    let y = yard_model(region);
+    let y = yard_model();
     let mut n = y.patio + y.beds + y.raised + y.compost + y.furniture * 2.0 + y.bbq + y.pots.min(2.0);
     if back_m2 >= ROOM_SHED_M2 {
         n += y.shed + y.woodpile + y.greenhouse;
@@ -160,7 +136,6 @@ struct Filler<'a> {
     opts: &'a FillOptions,
     g: Grid,
     rng: Rng,
-    st: Style,
     lot: Vec<Vec2>,
 }
 
@@ -257,7 +232,7 @@ impl Filler<'_> {
         let greenhouse_here = shown(&[YardKind::Greenhouse]) || self.m.buildings.iter().any(|b| b.kind == BuildingKind::Greenhouse && in_lot(centroid(&b.footprint)));
         let (lo, hi) = bbox(&lot);
         let back_m2 = self.g.cells(lo, hi).filter(|&(_, q)| fr.uv(q).1 < fmin && point_in_polygon(q, &lot) && self.g.free(q)).count() as f32;
-        let model = yard_model(&self.m.region);
+        let model = yard_model();
         let cultivated = shown(&[YardKind::RaisedBed]) || greenhouse_here || self.chance(0.25);
         let mid = (pmin + pmax) * 0.5;
         let before = self.m.yard_objects.len();
@@ -272,7 +247,7 @@ impl Filler<'_> {
                 for d in [depth, 2.4, 1.8] {
                     let rect = fr.rect(mid - h, mid + h, fmin - 0.15, fmin - 0.15 - d);
                     if rect.iter().all(|&p| self.m.in_bounds(p)) && self.rect_ok(fr, mid - h, mid + h, fmin - WALL_CELL_M, fmin - 0.15 - d, 0, true) {
-                        let deck = self.chance(match self.m.region.as_str() { "na_east" | "na_west" | "au_east" | "au_south" | "nz" => 0.45, "uk_ireland" => 0.3, _ => 0.15 });
+                        let deck = self.chance(0.3);
                         yard_obj(self, if deck { YardKind::Deck } else { YardKind::Patio }, rect, false);
                         break 'patio;
                     }
@@ -325,13 +300,13 @@ impl Filler<'_> {
                 if bed.iter().all(|&p| point_in_polygon(p, &lot) && self.m.in_bounds(p)) { yard_obj(self, YardKind::GardenBed, bed, true); }
             }
         }
-        if self.chance(model.compost.max(self.st.compost)) {
+        if self.chance(model.compost) {
             let site = [(fmin - 3.0, 1.5), (behind, f32::MAX)].into_iter().find_map(|(v, r)| self.point_in_lot(&lot, fr, v, |f, q| f.g.free(q) && dist_to_boundary(&lot, q) < r));
             if let Some(q) = site {
                 self.add_prop(PropKind::Compost, q, 0.8);
             }
         }
-        if !shown(&[YardKind::Woodpile]) && self.chance(model.woodpile.max(self.st.woodpile)) {
+        if !shown(&[YardKind::Woodpile]) && self.chance(model.woodpile) {
             if let Some(line) = self.along(&lot, fr, fmin - 2.0, 2.4, 0.4, 1.6) {
                 yard_obj(self, YardKind::Woodpile, line.rect(-1.0, 1.0, 0.4, 1.1), true);
             }
@@ -377,33 +352,18 @@ impl Filler<'_> {
     }
 
     fn bins_for_house(&mut self, fr: &Frame, (pmin, pmax, fmin, fmax): Extent) {
-        let front = self.m.region == "uk_ireland" && pmax - pmin < 7.0;
-        for k in 0..if pmax - pmin < 9.0 { 1 } else { self.st.house_bins.min(2) } {
-            let at = if self.st.bins_rear {
-                fr.p((pmax - 0.6 - 0.8 * k as f32).max(pmin + 0.3), fmin - 1.0)
-            } else if front {
-                fr.p((pmax - 0.6 - 0.8 * k as f32).max(pmin + 0.3), fmax + 0.9)
-            } else {
-                fr.p(pmax + 0.8, fmax - 1.0 - 0.8 * k as f32)
-            };
+        let count = if pmax - pmin < 9.0 { 1 } else { 2 };
+        for k in 0..count {
+            let at = fr.p(pmax + 0.8, fmax - 1.0 - 0.8 * k as f32);
             if !self.prop_near(PropKind::Bin, at, 4, 0.5) {
                 self.prop_near(PropKind::Bin, fr.p(pmax + 1.0, (fmin + fmax) * 0.5), 6, 0.5);
             }
         }
     }
 
-    fn commercial(&mut self, fr: &Frame, kind: BuildingKind, (pmin, pmax, fmin, _): Extent) {
+    fn commercial(&mut self, fr: &Frame, _kind: BuildingKind, (pmin, pmax, fmin, _): Extent) {
         let back = fr.p((pmin + pmax) * 0.5, fmin - 1.8);
-        match kind {
-            BuildingKind::Apartments if !self.st.dumpsters => {
-                for k in 1..=3 { self.prop_near(PropKind::Bin, fr.p(pmin + k as f32, fmin - 1.0), 5, 0.5); }
-            }
-            BuildingKind::Shop if !self.st.dumpsters => {
-                self.prop_near(PropKind::Bin, back, 6, 0.5);
-                self.prop_near(PropKind::Bin, fr.p(pmin + 1.5, fmin - 1.0), 6, 0.5);
-            }
-            _ => { self.prop_near(PropKind::Dumpster, back, 6, 1.6); }
-        }
+        self.prop_near(PropKind::Dumpster, back, 6, 1.6);
     }
 
     fn scatter(&mut self, poly: &[Vec2], kind: PropKind, count: usize, clear: f32) {
@@ -452,8 +412,7 @@ pub fn fill_with(m: &mut MapData, seed: u64, opts: &FillOptions, sites: &[crate:
         for s in f.points.windows(2) { g.stamp_seg(s[0], s[1], 0.3, SOFT, true); }
     }
     g.stamp_seg(m.spawn, m.spawn, 2.5, BLOCK, false);
-    let st = style(&m.region);
-    let mut f = Filler { m, opts, g, rng: Rng::new(seed), st, lot: Vec::new() };
+    let mut f = Filler { m, opts, g, rng: Rng::new(seed), lot: Vec::new() };
     f.lots(sites);
     f.parks();
 }

@@ -297,11 +297,11 @@ impl Plugin for SandboxPlugin {
                 (
                     crate::controls::read, toggles, harness::scheduled_cams.run_if(|s: Res<Settings>| !s.cam_at.is_empty()),
                     drive_player, swap_model, animate_player.before(engine::anim::drive_animation).before(engine::gait::drive_gait),
-                    check_feet, show_indoors, show_drainage, cam::camera, hud::update_hud.run_if(|s: Res<Settings>| !s.game), hud::update_overlay,
+                    check_feet, crate::shots::manifest_shots, show_indoors, show_drainage, cam::camera, hud::update_hud.run_if(|s: Res<Settings>| !s.game), hud::update_overlay,
                 ).chain().run_if(in_state(AppPhase::World)).run_if(resource_exists::<Driver>),
             )
             .add_systems(Update, (models::animate_creatures.after(engine::anim::drive_animation), (town::stroll, town::crowd_around.run_if(resource_exists::<Driver>)).chain().before(engine::gait::drive_gait)).run_if(in_state(AppPhase::World)))
-            .add_systems(PostUpdate, harness::fixed_capture_ui.run_if(in_state(AppPhase::World)).run_if(|s: Res<Settings>| s.fixed_camera.is_some()).before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
+            .add_systems(PostUpdate, harness::fixed_capture_ui.run_if(in_state(AppPhase::World)).run_if(|s: Res<Settings>| s.fixed_camera.is_some() || s.shot_manifest.is_some()).before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
             .add_systems(Last, (harness::report_below_surface, harness::report_run));
     }
 }
@@ -500,13 +500,21 @@ fn show_indoors(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     map: Res<SandboxMap>,
+    settings: Res<Settings>,
     mut shown: ResMut<crate::indoor::IndoorShown>,
     player: Query<&SandboxPlayer>,
     mut res: IndoorRes,
 ) {
     let (Ok(p), Some(m)) = (player.single(), res.mat) else { return };
+    let (pos, z) = match settings.fixed_camera {
+        Some((x, y, eye)) if settings.shot_manifest.is_some() => {
+            let at = MapVec2::new(x, y);
+            (at, if settings.fixed_abs_z { eye } else { map.0.ground_height(at) + eye })
+        }
+        _ => (p.pos, p.feet),
+    };
     let mats = crate::indoor::Mats { surfaces: &mut res.surfaces, indoor: &m.indoor, world: &m.world, glass: &m.glass, glazed: &m.glazed };
-    crate::indoor::update_indoor(&mut commands, &mut meshes, mats, &mut shown, &map.0, p.pos, p.feet, crate::lighting::sky(res.tod.hour).daylight);
+    crate::indoor::update_indoor(&mut commands, &mut meshes, mats, &mut shown, &map.0, pos, z, crate::lighting::sky(res.tod.hour).daylight);
     if let Some(w_well) = res.surfaces.get(&m.world).map(|s| s.extension.well) {
         if let Some(mut g) = res.surfaces.get_mut(&m.ground) {
             if g.extension.well != w_well {

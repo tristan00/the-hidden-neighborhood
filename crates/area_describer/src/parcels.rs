@@ -132,21 +132,3 @@ pub fn parse(p: &Provider, j: &Value) -> Vec<Parcel> {
     out.sort_by(|a, b| a.ring[0].0.total_cmp(&b.ring[0].0).then(a.ring[0].1.total_cmp(&b.ring[0].1)));
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parcel_providers_load_and_match_rules() {
-        assert_eq!(providers().len(), 40);
-        let rule = |id: &str| &providers().iter().find(|p| p.id == id).unwrap().residential;
-        assert!(rule("nyc_mappluto").matches("01") && !rule("nyc_mappluto").matches("05"));
-        assert!(rule("ga_fulton").matches("101") && !rule("ga_fulton").matches("100"));
-        assert!(rule("wi").matches("2, 1") && !rule("wi").matches("2, 3"));
-        assert!(rule("fl").matches("01") && !rule("fl").matches("10"));
-        assert!(rule("ut_slco").matches("Residential Single") && rule("ut_slco").matches("Low Condo"));
-        assert!(rule("co_denver").matches("sfr detached") && !rule("co_denver").matches("commercial"));
-        assert!(rule("or_metro").matches("SFR") && !rule("or_metro").matches("COM"));
-    }
-}

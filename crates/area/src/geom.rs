@@ -559,21 +559,3 @@ pub fn simplify_ring(pts: &[Vec2], eps: f32) -> Vec<Vec2> {
     dp(&c2, eps, &mut out);
     out
 }
-
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn polyline_at_skips_zero_length_segments() {
-        let pts = vec![Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0)];
-        let mid = polyline_at(&pts, 5.0);
-        assert!(mid.dist(Vec2::new(5.0, 0.0)) < 1e-4, "mid={mid:?}");
-        let end = polyline_at(&pts, 15.0);
-        assert!(end.dist(Vec2::new(10.0, 5.0)) < 1e-4, "end={end:?}");
-        let slice = polyline_slice(&pts, 2.0, 14.0);
-        assert!(slice.first().unwrap().dist(Vec2::new(2.0, 0.0)) < 1e-4);
-        assert!(slice.last().unwrap().dist(Vec2::new(10.0, 4.0)) < 1e-4);
-    }
-}

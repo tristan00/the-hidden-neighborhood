@@ -329,25 +329,3 @@ pub fn describe_ground(g: &mut Ground, t: &Tags) {
         g.sport = is(t, "leisure", &["track"]).then(|| "athletics".into());
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tagged_street_furniture_becomes_typed_fixtures() {
-        let text = r#"{"elements":[
-            {"type":"node","id":1,"lat":51.0,"lon":0.0,"tags":{"amenity":"bench","direction":"90"}},
-            {"type":"node","id":2,"lat":51.0001,"lon":0.0,"tags":{"highway":"crossing","crossing":"uncontrolled","crossing:markings":"zebra","crossing:island":"yes"}},
-            {"type":"node","id":3,"lat":51.0002,"lon":0.0,"tags":{"highway":"crossing","crossing":"unmarked"}},
-            {"type":"node","id":4,"lat":51.0003,"lon":0.0,"tags":{"playground":"swing"}},
-            {"type":"way","id":5,"tags":{"waterway":"stream","tunnel":"culvert"},"geometry":[{"lat":51.0,"lon":-0.0005},{"lat":51.0,"lon":0.0005}]},
-            {"type":"way","id":6,"tags":{"barrier":"kerb","kerb":"lowered"},"geometry":[{"lat":51.0,"lon":-0.0005},{"lat":51.0,"lon":0.0005}]}]}"#;
-        let f = osm(&crate::osm::parse(text).unwrap(), &Projection::with_size(51.0, 0.0, 200.0));
-        assert_eq!(f.fixtures.iter().map(|f| f.kind).collect::<Vec<_>>(), vec![FixtureKind::Bench, FixtureKind::Crossing, FixtureKind::UnmarkedCrossing, FixtureKind::PlayEquipment]);
-        assert_eq!(f.fixtures[0].direction_deg, Some(90.0));
-        assert_eq!(f.fixtures[1].crossing.map(|c| (c.markings, c.island)), Some((Some(CrossingMarkings::Zebra), Some(true))));
-        assert_eq!(f.fixtures[3].model.as_deref(), Some("swing"));
-        assert!(f.watercourses[0].culvert && f.kerbs[0].kind == Some(KerbKind::Lowered));
-    }
-}

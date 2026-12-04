@@ -16,14 +16,7 @@ struct Rates {
     row: f32,
 }
 
-fn rates(region: &str) -> Rates {
-    match region {
-        "na_east" | "na_west" => Rates { front: 0.95, street_side: 0.75, side: 0.35, back: 0.1, flower_box: 0.1, row: 0.7 },
-        "uk_ireland" => Rates { front: 0.55, street_side: 0.35, side: 0.12, back: 0.08, flower_box: 0.12, row: 0.6 },
-        "europe_central" => Rates { front: 0.45, street_side: 0.3, side: 0.12, back: 0.08, flower_box: 0.06, row: 0.6 },
-        _ => Rates { front: 0.7, street_side: 0.45, side: 0.2, back: 0.1, flower_box: 0.08, row: 0.6 },
-    }
-}
+const RATES: Rates = Rates { front: 0.7, street_side: 0.45, side: 0.2, back: 0.1, flower_box: 0.08, row: 0.6 };
 
 fn octagon(c: Vec2, r: f32) -> Vec<Vec2> {
     (0..8).map(|k| c + Vec2::new(1.0, 0.0).rot(std::f32::consts::TAU * (k as f32 + 0.5) / 8.0) * r).collect()
@@ -61,7 +54,7 @@ impl Obstacles<'_> {
 }
 
 pub fn add_planting(m: &mut MapData, seed: u64) {
-    let rates = rates(&m.region);
+    let rates = RATES;
     let mut rng = Rng::new(seed ^ SALT);
     let trunks: Vec<(Vec2, f32)> = m.trees.iter()
         .filter_map(|t| m.props.get(t.prop as usize).map(|p| (p.pos, t.trunk_radius_m)))

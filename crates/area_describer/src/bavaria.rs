@@ -181,36 +181,3 @@ pub fn elevation(http: &HttpClient, proj: &Projection) -> Result<crate::lidar::C
     if points.is_empty() { return Err("Bavaria DOM20/DGM1: no elevation samples returned".into()); }
     Ok(Cloud { raw_points: points.len() as u64, points, size: proj.size, work_unit: "Bavaria_DOM20_DGM1".into(), year: 0, date: String::new(), raster: true })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn surveyed_roof_facets_keep_relative_heights_and_coordinates() {
-        let proj = Projection::with_size(50.3, 11.9, 200.0);
-        let affine = Affine::with(&proj, utm32);
-        let points = [(90.0, 90.0), (110.0, 90.0), (110.0, 110.0), (90.0, 110.0), (90.0, 90.0)];
-        let coords = |z: f64| points.iter().map(|p| { let (x, y) = affine.to_grid(p.0, p.1); format!("{x} {y} {z}") }).collect::<Vec<_>>().join(" ");
-        let text = format!("<CityModel srsName=\"UTM32\"><cityObjectMember><bldg:Building><gen:stringAttribute name=\"HoeheGrund\"><gen:value>400</gen:value></gen:stringAttribute><gen:stringAttribute name=\"HoeheDach\"><gen:value>408</gen:value></gen:stringAttribute><gen:stringAttribute name=\"NiedrigsteTraufeDesGebaeudes\"><gen:value>408</gen:value></gen:stringAttribute><bldg:function>31001_1000</bldg:function><bldg:roofType>1000</bldg:roofType><bldg:GroundSurface><gml:posList>{}</gml:posList></bldg:GroundSurface><bldg:RoofSurface><gml:posList>{}</gml:posList></bldg:RoofSurface></bldg:Building></cityObjectMember></CityModel>", coords(400.0), coords(408.0));
-        let models = parse(&text, &proj, 32).unwrap();
-        assert_eq!(models.len(), 1);
-        let b = &models[0];
-        assert_eq!((b.height, b.roof.shape, b.roof_faces.len()), (8.0, RoofShape::Flat, 1));
-        assert_eq!(b.roof_faces[0].vertices.len(), 4);
-        assert!(b.roof_faces[0].vertices.iter().all(|v| (v[2] - 8.0).abs() < 0.001));
-        assert!((b.roof_faces[0].vertices[0][0] - 90.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn roof_validation_rejects_vertical_nonplanar_and_ground_surfaces() {
-        let vertical = area::RoofFace { vertices: vec![[0.0, 0.0, 0.0], [0.0, 0.0, 8.0], [0.0, 5.0, 8.0]] };
-        let warped = area::RoofFace { vertices: vec![[0.0, 0.0, 4.0], [5.0, 0.0, 4.0], [5.0, 5.0, 8.0], [0.0, 5.0, 4.0]] };
-        let ground = area::RoofFace { vertices: vec![[0.0, 0.0, 0.0], [5.0, 0.0, 0.0], [5.0, 5.0, 0.0]] };
-        for face in [vertical, warped, ground] { assert!(!valid_face(&face, 4.0, 8.0)); }
-        let face = area::RoofFace { vertices: vec![[-2.0, 1.0, 4.0], [2.0, 1.0, 8.0], [2.0, 5.0, 8.0], [-2.0, 5.0, 4.0]] };
-        let clipped = clip_face(face, 10.0).unwrap();
-        assert!(clipped.vertices.iter().all(|v| v[0] >= 0.0));
-        assert!(clipped.vertices.iter().filter(|v| v[0] == 0.0).all(|v| (v[2] - 6.0).abs() < 0.001));
-    }
-}

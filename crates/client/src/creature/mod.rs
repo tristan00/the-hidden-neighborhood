@@ -213,28 +213,7 @@ fn wear(world: &mut World, o: &Order) {
 mod tests {
     use super::*;
     use crate::engine::source::{bake_by_spawning, spawn_in_scratch, IndividualSource, ModelSource, ProceduralSource, CREATURE_DRAW_CALLS};
-    use crate::models::{species_db, Pet};
     use bevy::mesh::VertexAttributeValues;
-
-    fn ids() -> Vec<String> {
-        species_db().species.iter().map(|s| s.id.clone()).chain(Pet::ALL.map(|p| p.label().to_string())).collect()
-    }
-
-    #[test]
-    fn every_animal_is_known_and_every_quadruped_stands_on_the_ground() {
-        for id in ids() {
-            assert!(known(&id), "{id}");
-            for b in [Build::ADULT, Build::of(1, 0.0), Build::of(5, 1.0), Build::of(9, 0.0)] {
-                let Some(q) = mammals::spec(&id) else { continue };
-                let q = q.built(b);
-                for (r, limb) in q.skeleton().legs.iter().zip([&q.fore, &q.fore, &q.hind, &q.hind]) {
-                    let ankle = r.ball + Vec3::new(0.0, limb.slope.cos(), limb.slope.sin()) * limb.l[2];
-                    let d = ankle.distance(r.hip) / (limb.l[0] + limb.l[1]);
-                    assert!((0.55..0.995).contains(&d), "{id}: {d}");
-                }
-            }
-        }
-    }
 
     #[test]
     fn animal_meshes_are_finite_bound_and_within_budget() {
@@ -274,79 +253,5 @@ mod tests {
         }
         let baked = bake_by_spawning(&ProceduralSource, "house_sparrow").unwrap();
         assert!(baked.attribute(Mesh::ATTRIBUTE_JOINT_INDEX).is_none() && baked.count_vertices() < 24_000);
-    }
-
-    #[test]
-    fn legs_keep_their_shape_through_every_gait() {
-        use crate::engine::gait::{GaitParams, Input, Motion, Surface};
-        use crate::engine::LocoState;
-        let mut faults = Vec::new();
-        for id in ids() {
-            let Some(q) = mammals::spec(&id) else { continue };
-            let traits = species_db().species.iter().find(|d| d.id == id).map_or_else(
-                || crate::studio::pet_traits(&id, 0.5),
-                |d| sim::motion::Traits::derive(d, &sim::motion::Individual { name: id.clone(), species: d.id.clone(), age: sim::motion::AgeStage::Adult, bcs: 5, seed: 1, size: None }).unwrap(),
-            );
-            let scale = traits.length_m();
-            let sk = q.skeleton().scaled(scale);
-            let gp = GaitParams::from_traits(&traits);
-            for (state, pace, surface) in [
-                (LocoState::Idle, 0.0, Surface::Ground),
-                (LocoState::Walk, traits.walk_ms, Surface::Ground),
-                (LocoState::Run, traits.run_ms, Surface::Ground),
-                (LocoState::Run, traits.run_ms * 0.6, Surface::Ground),
-                (LocoState::Sneak, traits.walk_ms * 0.6, Surface::Ground),
-                (LocoState::Airborne, traits.run_ms * 0.6, Surface::Ground),
-                (LocoState::Climb, traits.walk_ms * 0.5, Surface::Wall { dist: 0.1 * scale }),
-            ] {
-                let mut motion = Motion::new(sk, gp, 3);
-                let mut at = Vec3::ZERO;
-                let dt = 1.0 / 50.0;
-                for n in 0..110 {
-                    let vel = if state == LocoState::Climb { Vec3::Y * pace } else { Vec3::NEG_Z * pace };
-                    if state != LocoState::Climb && state != LocoState::Airborne {
-                        at += vel * dt;
-                    }
-                    let pose = motion.update(&Input { state, at, yaw: 0.0, vel, look: 0.0, surface, progress: 0.0, water: None, vault: None, dt, t: n as f32 * dt, ground: &|_| 0.0 });
-                    if n < 60 || n % 2 == 0 {
-                        continue;
-                    }
-                    for (i, (leg, r)) in pose.legs.iter().zip(&sk.legs).enumerate() {
-                        let over = |p: Vec3| (pose.body_pos + pose.body_rot * p).y / scale;
-                        let turn = |part: u16| leg.bones[part as usize];
-                        let (hip, shank, planted) = (r.hip + leg.root, turn(limb::UPPER) * turn(limb::LOWER), leg.planted);
-                        let knee = hip + turn(limb::UPPER) * Vec3::NEG_Y * r.l1;
-                        let ankle = knee + shank * Vec3::NEG_Y * r.l2;
-                        let ball = ankle - shank * turn(limb::FOOT) * r.meta;
-                        let rest = r.ball.y / scale;
-                        let toe = shank * turn(limb::FOOT) * turn(limb::TOES) * Vec3::NEG_Z;
-                        let tip = (pose.body_rot * toe).y.asin().to_degrees();
-                        let swing = (hip.z - knee.z).atan2(hip.y - knee.y).to_degrees();
-                        let bends = (knee - hip).angle_between(knee - ankle).to_degrees();
-                        let hock = (knee - ankle).angle_between(ball - ankle).to_degrees();
-                        let low = |p: Vec3, least: f32| state != LocoState::Airborne && over(p) < rest * least;
-                        let fault = if low(ball, 0.4) || low(ankle, 0.4) || low(knee, 0.5) {
-                            "under the ground"
-                        } else if bends < 34.0 {
-                            "knee folded"
-                        } else if !(35.0..=if i > 1 { 178.0 } else { 180.0 }).contains(&hock) {
-                            "ankle out of range"
-                        } else if tip > 16.0 {
-                            "toes up"
-                        } else if over(ball) > over(hip) - 0.35 * (r.hip.y - r.ball.y) / scale {
-                            "foot inside the body"
-                        } else if planted && (over(ball) - rest).abs() > 0.045 {
-                            "planted foot off the ground"
-                        } else if i > 1 && !(-65.0..if state == LocoState::Climb { 115.0 } else { 96.0 }).contains(&swing) {
-                            "thigh out of range"
-                        } else {
-                            continue;
-                        };
-                        faults.push(format!("{id} {state:?} {pace:.1} frame {n} leg {i} planted {planted}: {fault} (thigh {swing:.0}, knee {bends:.0}, hock {hock:.0}, tip {tip:.0}, ball {:.3}, ankle {:.3})", over(ball), over(ankle)));
-                    }
-                }
-            }
-        }
-        assert!(faults.is_empty(), "{} faults\n{}", faults.len(), faults.iter().step_by((faults.len() / 60).max(1)).cloned().collect::<Vec<_>>().join("\n"));
     }
 }

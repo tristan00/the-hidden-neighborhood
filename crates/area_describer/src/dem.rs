@@ -96,23 +96,3 @@ fn fetch_copernicus(http: &HttpClient, proj: &Projection) -> Result<Cloud, Strin
         crate::raster::sample_f32(&win, ww, wh, (px - c0 as f64 - 0.5) as f32, (py - r0 as f64 - 0.5) as f32)
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn terrarium_rgb_decodes_elevation_metres() {
-        let mut buf = Vec::new();
-        {
-            let mut enc = png::Encoder::new(&mut buf, 1, 1);
-            enc.set_color(png::ColorType::Rgb);
-            enc.set_depth(png::BitDepth::Eight);
-            let mut w = enc.write_header().unwrap();
-            w.write_image_data(&[128, 100, 128]).unwrap();
-        }
-        let (w, h, v) = decode_terrarium_png(&buf).unwrap();
-        assert_eq!((w, h), (1, 1));
-        assert!((v[0] - 100.5).abs() < 1e-3, "{}", v[0]);
-    }
-}

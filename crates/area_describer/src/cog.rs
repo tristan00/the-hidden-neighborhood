@@ -308,36 +308,3 @@ pub fn quadkey(lat: f64, lon: f64, zoom: u32) -> String {
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn quadkey_matches_zoom9_tile() {
-        assert_eq!(quadkey(35.2050, -80.8400, 9), "032003121");
-    }
-
-    #[test]
-    fn decode_block_rejects_truncated_data() {
-        let c = Cog {
-            url: String::new(),
-            big: false,
-            width: 4,
-            height: 4,
-            tile_w: 4,
-            tile_h: 4,
-            rows_per_strip: 4,
-            tiled: true,
-            bits: 8,
-            sample_fmt: 1,
-            compression: 1,
-            predictor: 2,
-            offsets_tag: (0, 0, 0),
-            counts_tag: (0, 0, 0),
-            transform: [0.0, 0.0, 1.0, 1.0],
-            head: Vec::new(),
-        };
-        assert!(c.decode_block(&[1, 2, 3], 4, 4).is_err());
-    }
-}

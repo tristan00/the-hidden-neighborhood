@@ -97,7 +97,7 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
         with == homes_all.len(),
         true,
     );
-    let c = census::from_demographics(a.place.lat, a.place.lon, a.demographics.as_ref());
+    let c = census::from_demographics(a.demographics.as_ref());
     let n_hh = p.households.len().max(1) as f32;
     let hh_people: usize = p.households.iter().map(|h| h.residents.len()).sum();
     let mean = hh_people as f32 / n_hh;
@@ -451,7 +451,7 @@ pub fn coherence(a: &area::Area, m: &MapData, seed: u64, out: &mut Vec<Check>) {
             .count();
         counts.push(n);
         roomy.push(h.back_garden_m2 >= 6.0);
-        prior += crate::fill::yard_prior(&m.region, h.back_garden_m2);
+        prior += crate::fill::yard_prior(h.back_garden_m2);
     }
     let mean_items = counts.iter().sum::<usize>() as f32 / counts.len().max(1) as f32;
     let prior = prior / counts.len().max(1) as f32;

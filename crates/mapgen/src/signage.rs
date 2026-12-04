@@ -15,7 +15,7 @@ pub fn nearest(m: &MapData, p: Vec2) -> Option<(usize, usize, f32, Vec2, Vec2)> 
 }
 
 pub fn add_mapped(m: &mut MapData, a: &area::Area) {
-    let left_hand = matches!(m.region.as_str(), "uk_ireland" | "au_east" | "au_south" | "nz");
+    let left_hand = m.driving_side == sim::map::DrivingSide::Left;
     let signs: Vec<(area::FixtureKind, Vec2)> = a.fixtures.iter().filter(|f| f.kind.is_signage() && f.kind != area::FixtureKind::Crossing).map(|f| (f.kind, f.position)).collect();
     if signs.is_empty() {
         return;

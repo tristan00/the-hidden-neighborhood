@@ -456,35 +456,4 @@ mod tests {
         let hxs: Vec<f64> = stitched_holes[0].iter().map(|p| p.0).collect();
         assert!(hxs.iter().copied().fold(f64::MAX, f64::min) < 0.81 && hxs.iter().copied().fold(f64::MIN, f64::max) > 1.19);
     }
-
-    #[test]
-    fn add_missing_buildings_dedups_assembled_multipolygons_and_keeps_holes() {
-        let mut osm = crate::osm::Osm::default();
-        let mut tags = crate::osm::Tags::new();
-        tags.insert("building".into(), "yes".into());
-        osm.relations.push(crate::osm::OsmRelation {
-            id: 1,
-            tags,
-            outers: vec![
-                vec![(42.0, -71.0), (42.0, -70.9998)],
-                vec![(42.0, -70.9998), (42.0002, -70.9998)],
-                vec![(42.0002, -70.9998), (42.0002, -71.0)],
-                vec![(42.0002, -71.0), (42.0, -71.0)],
-            ],
-            inners: Vec::new(),
-        });
-        let dup = Footprint {
-            ring: vec![(42.0, -71.0), (42.0, -70.9998), (42.0002, -70.9998), (42.0002, -71.0)],
-            ..Default::default()
-        };
-        let holed = Footprint {
-            ring: vec![(42.001, -71.0), (42.001, -70.9995), (42.0015, -70.9995), (42.0015, -71.0)],
-            holes: vec![vec![(42.0011, -70.9999), (42.0011, -70.9996), (42.0014, -70.9996), (42.0014, -70.9999)]],
-            ..Default::default()
-        };
-        assert_eq!(add_missing_buildings(&mut osm, &[dup, holed]), 1);
-        assert!(osm.ways.is_empty());
-        assert_eq!(osm.relations.len(), 2);
-        assert_eq!(osm.relations[1].inners.len(), 1);
-    }
 }

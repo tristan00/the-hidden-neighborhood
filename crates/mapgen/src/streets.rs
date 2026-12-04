@@ -8,9 +8,6 @@ const TOWN_HOMES: f32 = 5.0;
 pub const ROW_HOMES: f32 = 9.0;
 const SIDE_HOMES: f32 = 1.5;
 const FLANK_M: f32 = 8.0;
-const NEAR_FLANK_M: f32 = 3.0;
-const SIDEWALKED: f32 = 0.05;
-const GUTTER_PAN_M: f32 = 0.6;
 const VERGE_TREES: usize = 3;
 const FENCED_M: usize = 10;
 const ISLAND_REACH_M: f32 = 12.0;
@@ -23,6 +20,8 @@ const BULB_STRIP_M: f32 = 2.4;
 const BULB_M: f32 = 15.0;
 const STUB_REACH_M: f32 = 7.0;
 const HEAD_REACH_M: f32 = 14.0;
+const KERB_HEIGHT_M: f32 = 0.12;
+const USUAL_WALK_M: f32 = 1.6;
 
 pub fn same(a: Vec2, b: Vec2) -> bool {
     a.dist(b) < SAME_M
@@ -31,14 +30,6 @@ pub fn same(a: Vec2, b: Vec2) -> bool {
 fn median(v: &mut [f32]) -> Option<f32> {
     v.sort_by(f32::total_cmp);
     v.get(v.len() / 2).copied()
-}
-
-pub fn america(m: &MapData) -> bool {
-    matches!(m.country.as_str(), "US" | "CA") || m.region.starts_with("na")
-}
-
-fn wide(m: &MapData) -> bool {
-    america(m) || matches!(m.country.as_str(), "AU" | "NZ") || m.region.starts_with("au")
 }
 
 pub fn import(a: &Area, m: &mut MapData) {
@@ -259,7 +250,7 @@ fn sidewalkish(q: &Way) -> bool {
 fn flank(m: &MapData, w: &Way, left: bool, far: bool) -> Option<(f32, f32)> {
     let total = w.along_to(w.points.len() - 1);
     let (mut offs, mut widths, mut n, mut sure) = (Vec::new(), Vec::new(), 0, 0);
-    let reach = |q: &Way| if far { 6.5 } else if q.class == Some(StreetClass::Sidewalk) || !america(m) { FLANK_M } else { NEAR_FLANK_M };
+    let reach = if far { 6.5 } else { FLANK_M };
     let mut s = 2.0;
     while s < total {
         let (p, u) = w.at(s);
@@ -273,7 +264,7 @@ fn flank(m: &MapData, w: &Way, left: bool, far: bool) -> Option<(f32, f32)> {
             let rel = g[0] - p;
             let t = -rel.dot(u) / along;
             let off = u.cross(rel) + u.cross(d) * t;
-            ((0.0..=1.0).contains(&t) && (off > 0.0) == left && off.abs() > 2.0 && off.abs() < w.width.max(6.0) * 0.5 + reach(q)).then_some((off.abs(), q))
+            ((0.0..=1.0).contains(&t) && (off > 0.0) == left && off.abs() > 2.0 && off.abs() < w.width.max(6.0) * 0.5 + reach).then_some((off.abs(), q))
         }).min_by(|a, b| a.0.total_cmp(&b.0));
         let Some((off, q)) = hit else { continue };
         offs.push(off);
@@ -338,25 +329,11 @@ pub fn drawn(a: &Area, m: &mut MapData) {
     for (ws, f) in [&mut m.roads, &mut m.alleys, &mut m.paths].into_iter().zip(flags) { for (w, d) in ws.iter_mut().zip(f) { w.drawn = d; } }
 }
 
-pub fn sidewalked(m: &MapData) -> bool {
-    let long = |ws: &mut dyn Iterator<Item = &Way>| ws.map(|w| w.along_to(w.points.len() - 1)).sum::<f32>();
-    long(&mut m.paths.iter().filter(|w| w.class == Some(StreetClass::Sidewalk))) > SIDEWALKED * long(&mut m.roads.iter().filter(|w| !w.service))
-}
-
-pub fn kerb_height(m: &MapData) -> f32 {
-    match m.country.as_str() { "GB" | "IE" | "NL" | "BE" => 0.1, "DE" | "AT" | "CH" | "FR" => 0.11, _ => 0.13 }
-}
-
-fn usual_walk(m: &MapData) -> f32 {
-    match m.country.as_str() { "GB" | "IE" | "NL" | "BE" => 1.8, "DE" | "AT" => 2.0, _ => 1.5 }
-}
-
 fn carriageway(m: &MapData, i: usize, surveyed: usize, trees: &[Vec2], density: f32, flanks: [Option<(f32, f32)>; 2]) -> f32 {
     let w = &m.roads[i];
     let named: Vec<&Way> = m.roads.iter().filter(|o| o.name.is_some() && o.name == w.name).collect();
     if w.width > 0.0 && !w.width_modelled { return w.width }
     if let Some(v) = median(&mut named.iter().filter(|o| !o.width_modelled).map(|o| o.width).filter(|v| *v > 0.0).collect::<Vec<_>>()) { return v }
-    let (na, wide) = (america(m), wide(m));
     let lanes = w.lanes.unwrap_or(if w.oneway == Some(true) { 1 } else { 2 }).clamp(1, 8) as f32;
     let parking: f32 = [w.parking_left, w.parking_right].into_iter().flatten().map(sim::map::parking_depth).sum();
     let town = density >= TOWN_HOMES;
@@ -366,15 +343,13 @@ fn carriageway(m: &MapData, i: usize, surveyed: usize, trees: &[Vec2], density: 
         match (w.service || w.unpaved, w.oneway == Some(true)) {
             (true, _) => return 4.0,
             _ if w.class == Some(StreetClass::Motorway) => return lanes * 3.6 + 2.0,
-            (_, true) => (lanes * 3.2).max(if wide { 5.5 } else { 3.6 }) + parking,
-            _ if wide => (lanes * 3.2).max(if town { 8.6 } else { 7.2 }) + parking,
-            _ => (lanes * 2.75).max(if town { 5.5 } else { 4.8 }) + parking,
+            (_, true) => (lanes * 3.0).max(4.0) + parking,
+            _ => (lanes * 2.9).max(if town { 6.2 } else { 5.4 }) + parking,
         }
     };
-    if let Some(off) = flanks.into_iter().flatten().map(|f| f.0 - f.1 * 0.5).min_by(f32::total_cmp) { return usual.min(2.0 * (off - if na { 0.9 } else { 0.0 })).max(4.5) }
+    if let Some(off) = flanks.into_iter().flatten().map(|f| f.0 - f.1 * 0.5).min_by(f32::total_cmp) { return usual.min(2.0 * off).max(4.5) }
     let width = match right_of_way(m, w, surveyed, &[1.0, -1.0]) {
-        Some(r) if wide => (2.0 * (r - 2.7)).clamp(usual.min(7.0), usual.max(9.6)),
-        Some(r) => usual.min(2.0 * (r - usual_walk(m))).max(3.0),
+        Some(r) => usual.min(2.0 * (r - USUAL_WALK_M)).max(3.0),
         None => usual,
     };
     let mut trunks: Vec<f32> = trees.iter().map(|p| dist_to_way(*p, w)).filter(|d| (2.4..width * 0.5 + 0.6).contains(d)).collect();
@@ -433,37 +408,26 @@ pub fn sections(a: &Area, m: &mut MapData) {
     let group = |m: &MapData, i: usize| -> Vec<usize> { (0..m.roads.len()).filter(|&j| j == i || m.roads[i].name.is_some() && m.roads[i].name == m.roads[j].name).collect() };
     let density: Vec<f32> = (0..m.roads.len()).map(|i| { let g = group(m, i); g.iter().map(|&j| homes[j]).sum::<f32>() / g.iter().map(|&j| lengths[j]).sum::<f32>().max(20.0) * 100.0 }).collect();
     let trees: Vec<Vec2> = a.trees.iter().chain(a.properties.iter().flat_map(|p| &p.yard.trees)).map(|t| t.position).collect();
-    let (na, kerb) = (america(m), kerb_height(m));
-    m.kerb_m = kerb;
-    let sidewalked = sidewalked(m);
-    for w in m.roads.iter_mut().filter(|_| na && !sidewalked) {
-        if w.sidewalk_modelled { continue }
-        for k in 0..2 {
-            if w.edges[k].walk_m <= 0.0 || w.edges[k].verge_m >= 0.3 { continue }
-            w.edges[k] = Edge::default();
-            if w.width > 0.0 { w.width += GUTTER_PAN_M; }
-        }
-    }
+    m.kerb_m = KERB_HEIGHT_M;
     let flanks: Vec<[Option<(f32, f32)>; 2]> = m.roads.iter().map(|w| if w.service { [None, None] } else { [flank(m, w, true, false), flank(m, w, false, false)] }).collect();
     let widths: Vec<f32> = (0..m.roads.len()).map(|i| carriageway(m, i, surveyed, &trees, density[i], flanks[i])).collect();
     for (w, width) in m.roads.iter_mut().zip(widths) { w.width = width; }
     let public: Vec<usize> = (0..m.roads.len()).filter(|&i| !m.roads[i].service && m.roads[i].class != Some(StreetClass::Motorway)).collect();
     let walked: f32 = public.iter().filter(|&&i| m.roads[i].walked() || flanks[i].iter().any(Option::is_some)).map(|&i| lengths[i]).sum();
     let walks_usual = walked > 0.35 * public.iter().map(|&i| lengths[i]).sum::<f32>();
-    let old = old(m);
     let built_up = homes.iter().sum::<f32>() > 0.02 * public.iter().map(|&i| lengths[i]).sum::<f32>();
     let fenced: Vec<Vec2> = a.barriers.iter().filter(|b| crate::import::mapped(b)).flat_map(|b| b.line.windows(2)).flat_map(|s| {
         let n = s[0].dist(s[1]).ceil().max(1.0);
         (0..n as usize).map(move |k| s[0].lerp(s[1], (k as f32 + 0.5) / n))
     }).collect();
-    let shared = |w: &Way| w.class == Some(StreetClass::LivingStreet) && m.country != "FR";
+    let shared = |w: &Way| w.class == Some(StreetClass::LivingStreet);
     let edges: Vec<[Edge; 2]> = (0..m.roads.len()).map(|i| {
         let w = &m.roads[i];
         let half = w.width * 0.5;
         let plain = w.service || w.unpaved || matches!(w.class, Some(StreetClass::Motorway | StreetClass::Track));
         let seen: Vec<Edge> = group(m, i).iter().flat_map(|&j| m.roads[j].edges).filter(|e| e.walk_m > 0.0).collect();
-        let walk = median(&mut seen.iter().map(|e| e.walk_m).collect::<Vec<_>>()).unwrap_or(usual_walk(m)).clamp(1.2, 3.5);
-        let town = density[i] >= TOWN_HOMES || !na && density[i] >= 2.0;
+        let walk = median(&mut seen.iter().map(|e| e.walk_m).collect::<Vec<_>>()).unwrap_or(USUAL_WALK_M).clamp(1.2, 3.5);
+        let town = density[i] >= 2.0;
         let row = |left: bool| right_of_way(m, w, surveyed, &[if left { 1.0 } else { -1.0 }]).or_else(|| right_of_way(m, w, surveyed, &[1.0, -1.0]));
         let room = |left: bool| m.buildings.iter().flat_map(|b| &b.footprint).filter_map(|p| beside(w, *p).map(|o| o.0).filter(|o| (*o > 0.0) == left).map(f32::abs).min_by(f32::total_cmp)).fold(f32::MAX, f32::min) - half;
         let room = |left: bool| {
@@ -479,26 +443,23 @@ pub fn sections(a: &Area, m: &mut MapData) {
                 _ if trunks.len() >= VERGE_TREES && trunks.len() as f32 > lengths[i] / 50.0 => (2.0 * median(&mut trunks).unwrap_or(0.0)).clamp(1.0, 2.6),
                 _ => 0.0,
             }.min(room(left) - walk - 0.3);
-            if v < if m.country == "FR" { 1.4 } else { 0.6 } { 0.0 } else { v }
+            if v < 0.6 { 0.0 } else { v }
         };
         [true, false].map(|left| {
             let e = w.edge(left);
             let fronts = fronting(m, w, left);
-            let fronted = fronts >= SIDE_HOMES;
             let default = !plain && if w.sidewalk_modelled && e.walk_m <= 0.0 {
                 fronts >= ROW_HOMES
-            } else if na {
-                fronted && (sidewalked || walks_usual || old || density[i] >= 2.0 * ROW_HOMES || fronts >= ROW_HOMES)
             } else {
-                town && (fronted || walks_usual || built_up) || fronts >= SIDE_HOMES * 2.0
+                town && (fronts >= SIDE_HOMES || walks_usual || built_up) || fronts >= SIDE_HOMES * 2.0
             };
-            let kerb_m = if !plain && !shared(w) && (built_up && (wide(m) || density[i] >= 2.0) || e.walk_m > 0.0 || default) { kerb } else { 0.0 };
+            let kerb_m = if !plain && !shared(w) && (built_up && density[i] >= 2.0 || e.walk_m > 0.0 || default) { KERB_HEIGHT_M } else { 0.0 };
             match flanks[i][usize::from(!left)] {
                 Some((off, width)) if !plain => {
                     let width = width.clamp(1.4, 3.0);
                     let verge_m = off - width * 0.5 - half;
-                    let kerb_m = if shared(w) { 0.0 } else { kerb };
-                    if verge_m < if m.country == "FR" { 1.4 } else { 0.6 } { Edge { kerb_m, verge_m: 0.0, walk_m: (verge_m + width).clamp(1.3, 3.5) } } else { Edge { kerb_m, verge_m, walk_m: width } }
+                    let kerb_m = if shared(w) { 0.0 } else { KERB_HEIGHT_M };
+                    if verge_m < 0.6 { Edge { kerb_m, verge_m: 0.0, walk_m: (verge_m + width).clamp(1.3, 3.5) } } else { Edge { kerb_m, verge_m, walk_m: width } }
                 }
                 _ if plain => Edge::default(),
                 _ if e.walk_m <= 0.0 && flank(m, w, left, true).is_some() => Edge { kerb_m, ..Edge::default() },
@@ -511,7 +472,7 @@ pub fn sections(a: &Area, m: &mut MapData) {
         w.edges = edges;
         let through = [w.points[0], w.points[w.points.len() - 1]].iter().any(|p| p.x < 3.0 || p.y < 3.0 || p.x > m.width - 3.0 || p.y > m.height - 3.0);
         let major = matches!(w.class, Some(StreetClass::Arterial | StreetClass::Collector));
-        w.center_marking = w.center_marking.or_else(|| (!w.service && w.oneway != Some(true)).then(|| (major || through && !na) && w.width >= if na { 6.6 } else { 5.8 }));
+        w.center_marking = w.center_marking.or_else(|| (!w.service && w.oneway != Some(true)).then(|| (major || through) && w.width >= 6.0));
     }
     for w in &mut m.alleys {
         if w.width == 0.0 { w.width = 3.0; }
@@ -560,9 +521,9 @@ fn turning_heads(a: &Area, m: &mut MapData) {
             let spread = (-n..=n).flat_map(|x| (-n..=n).map(move |y| Vec2::new(x as f32, y as f32))).filter(|d| d.len() <= HEAD_REACH_M)
                 .filter(|&d| { let q = p + d; dist_to_way(q, w) <= w.width * 0.5 || paved.iter().any(|o| point_in_polygon(q, o)) }).count() as f32;
             let q = w.points[if first { 1 } else { end - 1 }];
-            let bulb = if wide(m) { (-12..=12).flat_map(|x| (-12..=12).map(move |y| Vec2::new(x as f32, y as f32))).filter(|d| d.dot(p - q) >= 0.0).map(|d| p + d)
+            let bulb = (-12..=12).flat_map(|x| (-12..=12).map(move |y| Vec2::new(x as f32, y as f32))).filter(|d| d.dot(p - q) >= 0.0).map(|d| p + d)
                 .filter(|c| m.in_bounds(*c) && !m.lots[..crate::surveyed_lots(a)].iter().any(|l| point_in_polygon(*c, &l.outline)))
-                .map(|c| (lots(c) - BULB_STRIP_M, c)).filter(|(r, _)| (w.width * 0.5 + 0.8..BULB_M).contains(r)).max_by(|a, b| a.0.total_cmp(&b.0)) } else { None };
+                .map(|c| (lots(c) - BULB_STRIP_M, c)).filter(|(r, _)| (w.width * 0.5 + 0.8..BULB_M).contains(r)).max_by(|a, b| a.0.total_cmp(&b.0));
             if let Some((r, c)) = bulb {
                 let w = &mut m.roads[i];
                 if c.dist(p) > 1.0 {
@@ -572,9 +533,8 @@ fn turning_heads(a: &Area, m: &mut MapData) {
                 continue
             }
             let seen = (spread / std::f32::consts::PI).sqrt();
-            let usual = if wide(m) { 9.5 } else { 5.5 };
             let walls = m.buildings.iter().map(|b| dist_to_boundary(&b.footprint, p)).fold(f32::MAX, f32::min) - w.edges[0].max(w.edges[1]).reach() - 2.5;
-            let r = if seen > w.width * 0.5 + 1.5 { seen.clamp(5.0, 12.0) } else { usual }.min(walls).min(if mapped(p) { f32::MAX } else { lots(p).max(w.width * 0.5) });
+            let r = if seen > w.width * 0.5 + 1.5 { seen.clamp(5.0, 12.0) } else { 7.0 }.min(walls).min(if mapped(p) { f32::MAX } else { lots(p).max(w.width * 0.5) });
             if r < w.width * 0.5 + 0.8 { continue }
             let w = &mut m.roads[i];
             if first { w.turn_start_m = r } else { w.turn_end_m = r }

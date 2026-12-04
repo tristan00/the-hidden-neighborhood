@@ -12,8 +12,6 @@ pub struct Evidence {
     pub sides: Vec<Vec<area::Side>>,
     pub elevation: bool,
     pub dense: bool,
-    #[cfg(test)]
-    pub metadata_conflicts: usize,
 }
 
 pub struct Imported {
@@ -44,8 +42,12 @@ pub fn import(a: &Area, walled: bool) -> Imported {
         spawn: Vec2::new(size / 2.0, size / 2.0),
         terrain: a.terrain.clone().filter(|t| t.valid()),
         region: a.place.region.clone(),
-        country: priors::country(lat, lon, a.place.country.as_deref().unwrap_or("")),
+        country: a.place.country.as_deref().unwrap_or("").to_ascii_uppercase(),
         lat_lon: (lat, lon),
+        driving_side: a.place.driving_side,
+        speed_unit: a.place.speed_unit,
+        utc_offset_min: a.place.utc_offset_min.unwrap_or_else(|| ((lon / 15.0).round() as i16) * 60),
+        observes_dst: a.place.observes_dst,
         attribution: a.place.attribution.clone(),
         wires: a.wires.iter().filter_map(|w| Some(Wire { kind: w.kind, points: clamp_line(&w.line, size)?, height_m: if w.kind == area::WireKind::Power { 9.0 } else { 7.5 }, heights_m: Vec::new(), service_drop: false })).collect(),
         kerbs: a.kerbs.iter().filter_map(|k| Some(Kerb { points: clamp_line(&k.line, size)?, kind: k.kind })).collect(),
@@ -104,7 +106,7 @@ pub fn import(a: &Area, walled: bool) -> Imported {
         add_building(&mut m, &mut ids, b);
     }
     crate::streets::sections(a, &mut m);
-    let (barriers, metadata_conflicts) = merge_barriers(a);
+    let barriers = merge_barriers(a);
     let (mut firm, mut loose) = (Vec::new(), Vec::new());
     for b in &barriers {
         if b.kind == BarrierKind::RetainingWall {
@@ -154,10 +156,7 @@ pub fn import(a: &Area, walled: bool) -> Imported {
         sides,
         elevation: a.known.cloud_elevation(),
         dense: a.known.barriers_seen(),
-        #[cfg(test)]
-        metadata_conflicts,
     };
-    let _ = metadata_conflicts;
     Imported { map: m, firm, loose, evidence, crowns }
 }
 
@@ -376,7 +375,6 @@ fn barrier(m: &MapData, laid: &[Fence], b: &area::Barrier, walled: bool) -> Opti
     let line = clamp_line(&b.line, m.width.min(m.height))?;
     let hedge = b.kind == BarrierKind::Hedge;
     let mid = line[line.len() / 2];
-    let front = m.roads.iter().any(|w| sim::map::dist_to_way(mid, w) < w.outer_half() + 7.0);
     let in_park = m.areas.iter().any(|a| a.kind.green() && (a.contains(mid) || a.edge_distance(mid) < 1.5))
         && !m.lots.iter().any(|l| l.residential && sim::map::point_in_polygon(mid, &l.outline));
     let bh = b.height_m.filter(|h| h.is_finite() && *h > 0.0);
@@ -390,7 +388,7 @@ fn barrier(m: &MapData, laid: &[Fence], b: &area::Barrier, walled: bool) -> Opti
         (BarrierKind::Wall | BarrierKind::RetainingWall, None) => if walled { FenceMaterial::Stone } else { FenceMaterial::Brick },
         (BarrierKind::GuardRail, None) => FenceMaterial::Metal,
         (BarrierKind::Fence, None) if in_park => FenceMaterial::Metal,
-        (BarrierKind::Fence, None) => priors::fence_material(&m.region, bh.unwrap_or(1.5), front, walled),
+        (BarrierKind::Fence, None) => priors::fence_material(walled),
     };
     let public = !m.lots.iter().any(|l| l.residential && (sim::map::point_in_polygon(mid, &l.outline) || sim::map::dist_to_boundary(&l.outline, mid) < 1.5));
     let h = bh.unwrap_or(if b.kind == BarrierKind::Wall && public { LOW_WALL_M } else if in_park && material == FenceMaterial::Metal { 1.1 } else { priors::barrier_height(material) });
@@ -423,7 +421,7 @@ pub fn mapped(b: &area::Barrier) -> bool {
     b.material.is_some() || b.form.is_some() || b.height_m.is_none()
 }
 
-fn merge_barriers(a: &Area) -> (Vec<area::Barrier>, usize) {
+fn merge_barriers(a: &Area) -> Vec<area::Barrier> {
     let corridor = 1.4;
     let mut source: Vec<_> = a.barriers.iter().chain(a.properties.iter().flat_map(|p| &p.yard.barriers))
         .filter(|b| b.line.len() >= 2 && b.line.iter().all(|p| p.x.is_finite() && p.y.is_finite()))
@@ -451,15 +449,9 @@ fn merge_barriers(a: &Area) -> (Vec<area::Barrier>, usize) {
         })
     };
     let mut out: Vec<area::Barrier> = Vec::new();
-    let mut conflicts = 0;
     for b in source {
         let tol = if mapped(&b) { 0.35 } else { corridor };
         if let Some(existing) = out.iter_mut().find(|e| e.kind == b.kind && parallel_near(&b.line, &e.line, tol)) {
-            conflicts += (existing.material.zip(b.material).is_some_and(|(x, y)| x != y)) as usize;
-            conflicts += (existing.form.zip(b.form).is_some_and(|(x, y)| x != y)) as usize;
-            conflicts += (existing.colour.zip(b.colour).is_some_and(|(x, y)| x != y)) as usize;
-            conflicts += (existing.height_m.zip(b.height_m).is_some_and(|(x, y)| (x - y).abs() > 0.25)) as usize;
-            conflicts += (existing.base.zip(b.base).is_some_and(|(x, y)| x != y)) as usize;
             existing.material = existing.material.or(b.material);
             existing.form = existing.form.or(b.form);
             existing.colour = existing.colour.or(b.colour);
@@ -467,7 +459,7 @@ fn merge_barriers(a: &Area) -> (Vec<area::Barrier>, usize) {
             existing.base = existing.base.or(b.base);
         } else { out.push(b); }
     }
-    (out, conflicts)
+    out
 }
 
 fn category(c: area::Category) -> StoreCategory {

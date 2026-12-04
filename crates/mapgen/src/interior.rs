@@ -339,23 +339,14 @@ struct Habits {
     air_bricks: bool,
 }
 
-fn habits(region: &str) -> Habits {
-    match region {
-        "na_east" => Habits { basement: 0.7, crawl: 0.2, frame_walls: 0.85, cat_flap: 0.06, ducts: 0.75, air_bricks: false },
-        "na_west" => Habits { basement: 0.2, crawl: 0.6, frame_walls: 0.95, cat_flap: 0.06, ducts: 0.8, air_bricks: false },
-        "uk_ireland" => Habits { basement: 0.05, crawl: 0.55, frame_walls: 0.1, cat_flap: 0.25, ducts: 0.05, air_bricks: true },
-        "europe_central" => Habits { basement: 0.6, crawl: 0.05, frame_walls: 0.05, cat_flap: 0.12, ducts: 0.05, air_bricks: false },
-        "au_east" | "au_south" | "nz" => Habits { basement: 0.03, crawl: 0.55, frame_walls: 0.7, cat_flap: 0.2, ducts: 0.2, air_bricks: false },
-        _ => Habits { basement: 0.3, crawl: 0.3, frame_walls: 0.5, cat_flap: 0.1, ducts: 0.3, air_bricks: false },
-    }
-}
+const HABITS: Habits = Habits { basement: 0.3, crawl: 0.3, frame_walls: 0.5, cat_flap: 0.1, ducts: 0.3, air_bricks: false };
 
 pub fn add_interiors(map: &mut MapData, seed: u64) {
-    let h = habits(&map.region);
+    let h = &HABITS;
     let mut out = Vec::with_capacity(map.buildings.len());
     for bi in 0..map.buildings.len() {
         let mut r = R(Rng::new(seed ^ SALT ^ (bi as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)));
-        if let Some(mut it) = make(map, bi, &h, &mut r) {
+        if let Some(mut it) = make(map, bi, h, &mut r) {
             it.passages.retain(|p| {
                 let nums = [p.half_width_m, p.bottom_z, p.rise_m, p.headroom_m, p.gap_w_cm, p.gap_h_cm];
                 nums.iter().all(|v| v.is_finite())
@@ -442,10 +433,9 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
     let small = matches!(b.kind, BuildingKind::Shed | BuildingKind::Garage) || fp_m2 < 25.0;
     let home = matches!(b.kind, BuildingKind::House | BuildingKind::Terrace);
     let surr = crate::interior_model::surroundings(map, bi, f.origin, f.u, f.v, w, d);
-    let is_us = map.country == "US" || map.region.starts_with("na");
     let est_storeys = (b.storey_count() as usize).max(1);
-    let pred = crate::interior_model::predict(fp_m2 * est_storeys as f32, fp_m2, est_storeys, surr.lot_m2, year, map.lat_lon.0 as f32, map.lat_lon.1 as f32, is_us, b.kind, map.climate.as_ref());
-    let p_base = if home && is_us { pred.map_or(h.basement, |p| p.p_basement) } else { h.basement };
+    let pred = crate::interior_model::predict_for(map, fp_m2 * est_storeys as f32, fp_m2, est_storeys, surr.lot_m2, year, b.kind);
+    let p_base = if home { pred.map_or(h.basement, |p| p.p_basement) } else { h.basement };
     let wedge = b.footprint.len() < 6 && fp_m2 < WEDGE * inner.d() * inner.w();
     let can_basement = !wedge && inner.w().min(inner.d()) >= STAIR_ROOM_M && fp_m2 >= 25.0;
     let found = if home && b.height < LOW_EAVE_M {

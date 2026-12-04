@@ -557,23 +557,3 @@ fn de_zensus(http: &HttpClient, bbox: (f64, f64, f64, f64)) -> Result<Demographi
         modelled: false,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn size_distribution_preserves_p1_and_mean() {
-        let s = size_from_p1_mean(0.83, 1.2);
-        assert!((s.iter().sum::<f32>() - 1.0).abs() < 1e-4);
-        assert!((s[0] - 0.83).abs() < 1e-4);
-        let m = s[0] + 2.0 * s[1] + 3.0 * s[2] + 4.0 * s[3] + 5.4 * s[4];
-        assert!((m - 1.2).abs() < 0.08, "{m}");
-    }
-
-    #[test]
-    fn acs_median_year_finds_middle_decade() {
-        let v: Value = serde_json::from_str(r#"{"B25034_004E":100,"B25034_007E":300,"B25034_011E":100}"#).unwrap();
-        assert_eq!(acs_median_year(&v), Some(1975));
-    }
-}

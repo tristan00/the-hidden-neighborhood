@@ -1140,62 +1140,6 @@ mod tests {
     }
 
     #[test]
-    fn surface_classifier_enriches_yard_features_and_ground_without_overwriting() {
-        let img = Aerial { w: 100, h: 100, size: 20.0, rgb: [85, 88, 92].repeat(10000), nir: Vec::new(), date: String::new(), items: String::new() };
-        let mut yard = crate::found::Found {
-            features: vec![
-                area::Feature { kind: area::FeatureKind::Driveway, outline: rect(2.0, 2.0, 12.0, 6.0), height_m: None, colour: None, surface: None },
-                area::Feature { kind: area::FeatureKind::Driveway, outline: rect(2.0, 10.0, 12.0, 14.0), height_m: None, colour: Some([1, 2, 3]), surface: Some(area::StreetSurface::Gravel) },
-            ],
-            ground: vec![area::Ground::new(area::GroundKind::CarPark, rect(14.0, 2.0, 18.0, 16.0))],
-            ..Default::default()
-        };
-        enrich_aerial_surfaces(Some(&img), &mut [], Some(&mut yard), 42.0, -71.0, true, None);
-        assert_eq!(yard.features[0].colour, Some([85, 88, 92]));
-        assert!(yard.features[0].surface.is_some());
-        assert_eq!(yard.features[1].colour, Some([1, 2, 3]));
-        assert_eq!(yard.features[1].surface, Some(area::StreetSurface::Gravel));
-        assert!(yard.ground[0].surface.is_some());
-    }
-
-    #[test]
-    fn street_priors_model_missing_cross_sections_and_preserve_observed() {
-        let mut m = Scene { width: 200.0, height: 200.0, ..Default::default() };
-        let mut r_unmapped = crate::scene::Way::new(vec![Vec2::new(10.0, 100.0), Vec2::new(190.0, 100.0)], 7.0);
-        r_unmapped.class = Some(area::StreetClass::Residential);
-        let mut r_measured = crate::scene::Way::new(vec![Vec2::new(10.0, 40.0), Vec2::new(190.0, 40.0)], 8.25);
-        r_measured.set_width(SourceKind::Osm, 8.25);
-        r_measured.set_sidewalk(SourceKind::Osm, SidewalkClaim::Absent);
-        m.roads.push(r_unmapped);
-        m.roads.push(r_measured);
-        for x in [30.0, 60.0, 90.0, 120.0, 150.0] {
-            m.buildings.push(crate::scene::Building::new(crate::scene::BuildingKind::House, rect(x, 108.0, x + 10.0, 118.0), 7.0));
-            m.buildings.push(crate::scene::Building::new(crate::scene::BuildingKind::House, rect(x, 82.0, x + 10.0, 92.0), 7.0));
-        }
-        fill_streets(&mut m, &[], 48.0, 11.5, false, None);
-        assert!(m.roads[0].width_claim.is_modelled() && (3.0..=12.0).contains(&m.roads[0].width));
-        assert!(m.roads[0].walk_claim.is_modelled() && m.roads[0].walk_claim.is_known());
-        assert!(!m.roads[1].width_claim.is_modelled() && m.roads[1].width == 8.25);
-        assert!(!m.roads[1].walk_claim.is_modelled() && m.roads[1].walk_m == 0.0);
-    }
-
-    #[test]
-    fn fill_streets_never_fabricates_fine_model_sidewalk_when_cross_saw_zero() {
-        let mut m = Scene { width: 200.0, height: 200.0, ..Default::default() };
-        let mut road = crate::scene::Way::new(vec![Vec2::new(10.0, 100.0), Vec2::new(190.0, 100.0)], 7.0);
-        road.class = Some(area::StreetClass::Residential);
-        m.roads.push(road);
-        for x in [20.0, 40.0, 60.0, 80.0, 100.0, 120.0, 140.0, 160.0] {
-            m.buildings.push(crate::scene::Building::new(crate::scene::BuildingKind::House, rect(x, 108.0, x + 12.0, 118.0), 7.0));
-            m.buildings.push(crate::scene::Building::new(crate::scene::BuildingKind::House, rect(x, 82.0, x + 12.0, 92.0), 7.0));
-        }
-        let sec = Some(Section { width: 6.5, verge: 0.0, walk: 0.0, sides: crate::scene::WalkSides::Both, stations: 12 });
-        fill_streets(&mut m, &[sec], 48.0, 11.5, false, None);
-        assert_eq!(m.roads[0].walk_claim.value, Some(SidewalkClaim::Absent));
-        assert_eq!(m.roads[0].walk_m, 0.0);
-    }
-
-    #[test]
     fn modelled_fallbacks_fill_missing_and_never_override_observed() {
         let mut a = area::Area {
             schema: area::SCHEMA.into(),

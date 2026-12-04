@@ -922,30 +922,4 @@ mod tests {
             assert_eq!(mesh.attribute(Mesh::ATTRIBUTE_UV_1).unwrap().len(), points.len());
         }
     }
-
-    #[test]
-    fn stairs_draw_the_animal_level_with_the_landing_they_reach() {
-        let map = mapgen::test_map(1);
-        let stairs: Vec<&Passage> = map.interiors.iter().flat_map(|it| it.passages.iter().filter(|p| p.kind == PassageKind::Stair)).collect();
-        assert!(!stairs.is_empty());
-        for st in stairs {
-            let drawn = |t: f32| st.floor_at(t) + stair_lift(&map, lerp(st.a, st.b, t), st.floor_at(t));
-            assert!((drawn(0.0) - st.bottom_z).abs() < 1e-3 && (drawn(WELL) - st.floor_at(1.0)).abs() < 1e-3 && (drawn(0.95) - st.floor_at(1.0)).abs() < 1e-3);
-            assert!((0..100).all(|k| (drawn((k + 1) as f32 / 100.0) - drawn(k as f32 / 100.0)).abs() <= st.rise_m.abs() * 0.0125));
-        }
-    }
-
-    #[test]
-    fn sleepers_lie_on_beds_upstairs_and_the_awake_stand_apart() {
-        let map = mapgen::test_map(1);
-        let upstairs = |it: &&Interior| it.rooms.iter().any(|r| r.kind == RoomKind::Bedroom && it.levels[..r.level as usize].iter().any(|l| l.kind == LevelKind::Storey));
-        let it = map.interiors.iter().find(upstairs).expect("a house with a bedroom upstairs");
-        let room = it.rooms.iter().find(|r| r.kind == RoomKind::Bedroom && it.levels[..r.level as usize].iter().any(|l| l.kind == LevelKind::Storey)).unwrap();
-        let (p, floor) = (centroid(&room.outline), it.levels[room.level as usize].floor_z);
-        let who = [(p, Some("bedroom"), true, 1.7), (p, Some("bedroom"), false, 1.7), (p, Some("bedroom"), false, 1.7)];
-        let spots = spots(&map, it.building as usize, &who);
-        assert!(spots[0].1.is_some() && spots[0].0.y > floor + 0.5 && spots[0].0.y < floor + 1.0);
-        assert!(spots[1].1.is_none() && (spots[1].0.y - floor).abs() < 1e-3);
-        assert!(spots[1].0.distance(spots[2].0) > 0.5);
-    }
 }

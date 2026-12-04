@@ -216,6 +216,59 @@ pub struct Civic {
     pub waste_day: Option<u8>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DrivingSide {
+    #[default]
+    Right,
+    Left,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeedUnit {
+    #[default]
+    Kph,
+    Mph,
+}
+
+pub fn driving_side_for(country: Option<&str>) -> DrivingSide {
+    match country.unwrap_or("") {
+        "AG" | "AU" | "BB" | "BD" | "BM" | "BN" | "BS" | "BT" | "BW" | "CY" | "DM" | "FJ" | "GB" | "GD" | "GY"
+        | "HK" | "ID" | "IE" | "IN" | "JM" | "JP" | "KE" | "KI" | "KN" | "KY" | "LC" | "LK" | "LS" | "MO" | "MT"
+        | "MU" | "MV" | "MW" | "MY" | "MZ" | "NA" | "NP" | "NR" | "NZ" | "PG" | "PK" | "SB" | "SC" | "SG" | "SR"
+        | "SZ" | "TH" | "TL" | "TO" | "TT" | "TV" | "TZ" | "UG" | "VC" | "WS" | "ZA" | "ZM" | "ZW" => DrivingSide::Left,
+        _ => DrivingSide::Right,
+    }
+}
+
+pub fn speed_unit_for(country: Option<&str>) -> SpeedUnit {
+    match country.unwrap_or("") {
+        "US" | "GB" | "LR" | "MM" | "BS" | "BZ" | "DM" | "GD" | "KN" | "LC" | "VC" | "AG" | "WS" => SpeedUnit::Mph,
+        _ => SpeedUnit::Kph,
+    }
+}
+
+pub fn timezone_for(lat: f64, lon: f64) -> (i16, bool) {
+    if lat > 35.0 && (-11.0..32.0).contains(&lon) {
+        let uk = lat > 49.8 && lon < 1.8 && !(lat < 51.0 && lon > 1.0);
+        let pt = lat < 42.2 && lon < -6.2;
+        return (if uk || pt { 0 } else if lon > 22.0 { 120 } else { 60 }, true);
+    }
+    if lat > 24.0 && (-170.0..-50.0).contains(&lon) {
+        let h = if lon > -87.5 { -5 } else if lon > -101.5 { -6 } else if lon > -115.0 { -7 } else { -8 };
+        let az = (31.3..37.0).contains(&lat) && (-114.8..-109.0).contains(&lon);
+        return (h * 60, !az);
+    }
+    if lat < -10.0 && (110.0..180.0).contains(&lon) {
+        if lon > 165.0 { return (720, true); }
+        let m = if lon > 141.0 { 600 } else if lon > 129.0 { 570 } else { 480 };
+        let dst = lat < -28.0 && lon > 129.0 && !(lon < 141.0 && lat > -26.0);
+        return (m, dst && lon > 135.0 || dst && lat < -32.0);
+    }
+    (((lon / 15.0).round() as i16) * 60, false)
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Place {
     pub lat: f64,
@@ -224,6 +277,14 @@ pub struct Place {
     pub region: String,
     pub country: Option<String>,
     pub attribution: String,
+    #[serde(default)]
+    pub driving_side: DrivingSide,
+    #[serde(default)]
+    pub speed_unit: SpeedUnit,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub utc_offset_min: Option<i16>,
+    #[serde(default)]
+    pub observes_dst: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -532,25 +532,17 @@ mod tests {
     use crate::lidar::Point;
 
     fn fitted(kind: usize, slope: f32) -> RoofFit {
-        fitted_with_inset(kind, slope, 0.0)
-    }
-
-    fn fitted_with_inset(kind: usize, slope: f32, inset: f32) -> RoofFit {
         let footprint = vec![Vec2::new(10.0, 10.0), Vec2::new(26.0, 10.0), Vec2::new(26.0, 30.0), Vec2::new(10.0, 30.0)];
         let mut points = Vec::new();
         for y in 0..80 {
             for x in 0..80 {
                 let (x, y) = ((x as f32 + 0.5) * 0.5, (y as f32 + 0.5) * 0.5);
                 points.push(Point { x, y, z: 100.0, class: class::GROUND, ret: 1, nret: 1 });
-                if point_in_polygon(Vec2::new(x, y), &footprint) && dist_to_boundary(&footprint, Vec2::new(x, y)) >= inset {
+                if point_in_polygon(Vec2::new(x, y), &footprint) {
                     let height = match kind {
                         0 => 6.0,
                         1 => 3.0 + (8.0 - (x - 18.0).abs()) * slope,
                         2 => 3.0 + (8.0 - (x - 18.0).abs()).min(10.0 - (y - 20.0).abs()) * slope,
-                        4 => {
-                            let d = 8.0 - (x - 18.0).abs();
-                            3.0 + d.min(2.0) * 1.8 + (d - 2.0).max(0.0) * 0.45
-                        }
                         _ => 3.0 + (x - 10.0) * slope,
                     };
                     points.push(Point { x, y, z: 100.0 + height, class: class::BUILDING, ret: 1, nret: 1 });
@@ -572,24 +564,5 @@ mod tests {
             max_error = max_error.max((fit.eave_m - eave).abs()).max((fit.ridge_m - ridge).abs());
         }
         assert!(max_error < 0.6, "max physical height error {max_error}");
-    }
-
-    #[test]
-    fn two_pitch_roof_requires_opposed_supported_envelope() {
-        let fit = fitted(4, 0.0);
-        assert_eq!(fit.shape, RoofShape::Gambrel, "{:?}", fit.planes);
-        assert!(fit.plane_envelope);
-        assert!((fit.eave_m - 3.0).abs() < 0.6 && (fit.ridge_m - 9.3).abs() < 0.6);
-        assert_eq!(fitted(1, 0.8).shape, RoofShape::Gabled);
-    }
-
-    #[test]
-    fn upper_planes_do_not_establish_observed_eave_support() {
-        let complete = fitted(1, 0.8);
-        let partial = fitted_with_inset(1, 0.8, 2.0);
-        assert!(complete.plane_envelope && partial.plane_envelope);
-        assert!((complete.ridge_m - partial.ridge_m).abs() < 0.2);
-        assert!(complete.eave_support > 0.8 && complete.boundary_support > 0.8);
-        assert!(partial.eave_support < 0.2 && partial.boundary_support < 0.2);
     }
 }

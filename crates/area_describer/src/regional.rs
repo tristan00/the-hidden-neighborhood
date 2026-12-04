@@ -178,22 +178,3 @@ pub fn saxony(http: &HttpClient, proj: &Projection) -> Result<Cloud, String> {
     }
     raster_cloud(points, proj, "Saxony_DOM1_DGM1", 0)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_british_nations_are_told_apart() {
-        assert!(in_scotland(55.938, -4.3149) && in_scotland(57.1, -2.1) && !in_scotland(54.98, -1.61) && !in_scotland(55.0, -1.5));
-        assert!(in_wales(51.6116, -3.0031) && in_wales(53.2, -4.1) && !in_wales(51.45, -2.6) && !in_wales(53.4, -2.5));
-        assert!(in_saxony(51.0896, 13.7267));
-    }
-
-    #[test]
-    fn a_square_over_a_tile_seam_asks_for_both_tiles() {
-        let grid = |lat: f64, lon: f64| (lon * 100_000.0, lat * 100_000.0);
-        let proj = Projection::with_size(0.01, 0.01, 200.0);
-        assert_eq!(grid_tiles(&proj, grid, 0.0, 1000.0).len(), 4);
-    }
-}

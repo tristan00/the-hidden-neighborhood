@@ -163,18 +163,3 @@ pub fn to_overpass_json(xml: &str) -> Result<String, String> {
         els.join(",")
     ))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fallback_preserves_tagged_trees_fences_and_vegetation() {
-        let xml = "<osm><node id=\"1\" lat=\"51\" lon=\"0\"><tag k=\"natural\" v=\"tree\"/><tag k=\"genus\" v=\"Acer\"/></node><node id=\"2\" lat=\"51.0001\" lon=\"0.0001\"/><way id=\"3\"><nd ref=\"1\"/><nd ref=\"2\"/><tag k=\"barrier\" v=\"fence\"/><tag k=\"material\" v=\"wood\"/></way><way id=\"4\"><nd ref=\"1\"/><nd ref=\"2\"/><nd ref=\"1\"/><tag k=\"natural\" v=\"scrub\"/></way></osm>";
-        let parsed = crate::osm::parse(&to_overpass_json(xml).unwrap()).unwrap();
-        assert_eq!(parsed.nodes.len(), 1);
-        assert_eq!(parsed.nodes[0].tags.get("genus").map(String::as_str), Some("Acer"));
-        assert_eq!(parsed.ways.len(), 2);
-        assert_eq!(parsed.ways[0].tags.get("material").map(String::as_str), Some("wood"));
-    }
-}

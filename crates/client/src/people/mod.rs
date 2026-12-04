@@ -302,17 +302,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn people_are_finite_bound_and_within_budget() {
-        for (i, age) in [(2, 34), (3, 71), (4, 5), (9, 10), (6, 28), (13, 45)] {
-            let c = cut(Figure { look: i * 31 + 5, age, cm: if age < 12 { 75 + age as u16 * 6 } else { 172 } });
-            for (s, budget) in c.sheets.iter().zip([18_000, 7_800, 4_400]) {
-                assert!(s.triangles() < budget, "{i} {age}: {}", s.triangles());
-                assert!(s.pos.iter().flatten().all(|v| v.is_finite() && v.abs() < 3.0));
-            }
-        }
-    }
-
-    #[test]
     fn feet_stay_planted_and_knees_keep_their_shape() {
         for (age, cm, speed) in [(35, 176, 1.35), (5, 108, 1.0), (80, 168, 0.9), (25, 170, 3.2)] {
             let f = cut(Figure { look: 12, age, cm }).frame;

@@ -46,7 +46,7 @@ fn edges(map: &MapData) -> Vec<Edge> {
             continue;
         }
         let (lo, hi) = b.footprint.iter().fold((MapVec2::new(f32::MAX, f32::MAX), MapVec2::new(f32::MIN, f32::MIN)), |(lo, hi), p| (MapVec2::new(lo.x.min(p.x), lo.y.min(p.y)), MapVec2::new(hi.x.max(p.x), hi.y.max(p.y))));
-        let (wall, roof, sloped) = crate::world_mesh::building_paint(b, i, map);
+        let (wall, roof, sloped) = crate::world_mesh::building_paint(b, i);
         let (a, w) = ((hi.x - lo.x).max(hi.y - lo.y), (hi.x - lo.x).min(hi.y - lo.y));
         let house = House { len: a.min(40.0), wid: (area / a).clamp(4.0, w.max(4.0)), height: b.height, rise: if sloped { b.roof.rise_m.max(1.5) } else { 0.0 }, wall, roof };
         let k = if near(c) { side(map, c).0 } else { i % 4 };

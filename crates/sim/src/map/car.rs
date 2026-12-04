@@ -4,7 +4,7 @@ use std::sync::{LazyLock, OnceLock};
 use serde::{Deserialize, Deserializer};
 
 use super::solids::{Owner, Parts, Solid};
-use super::{country, land, Land, MapData, Vec2};
+use super::{MapData, Vec2};
 
 type Line = &'static [(f32, f32)];
 
@@ -67,7 +67,7 @@ struct CarEntry {
 
 struct CarDb {
     forms: Vec<CarForm>,
-    markets: [Vec<(usize, u32)>; 5],
+    fleet: Vec<(usize, u32)>,
 }
 
 fn load_db() -> CarDb {
@@ -80,10 +80,27 @@ fn load_db() -> CarDb {
             e.hull
         })
         .collect();
-    let markets = ["US", "GB", "NL", "FR", "DE"].map(|c| {
-        raw.markets[c].iter().filter_map(|(id, w)| Some((forms.iter().position(|f| f.name == id)?, *w))).collect()
-    });
-    CarDb { forms, markets }
+    let mut weights = vec![0u32; forms.len()];
+    for entries in raw.markets.values() {
+        for (id, w) in entries {
+            if let Some(i) = forms.iter().position(|f| f.name == id) {
+                weights[i] += *w;
+            }
+        }
+    }
+    let total: u32 = weights.iter().sum::<u32>().max(1);
+    let fleet = (0..FLEET)
+        .filter_map(|n| {
+            let mut pick = (2 * n + 1) * total / (2 * FLEET);
+            let idx = weights.iter().enumerate().find(|(_, &w)| {
+                let hit = pick < w;
+                pick = pick.wrapping_sub(w);
+                hit
+            })?.0;
+            Some((idx, car_stir(n, 21)))
+        })
+        .collect();
+    CarDb { forms, fleet }
 }
 
 static DB: LazyLock<CarDb> = LazyLock::new(load_db);
@@ -95,17 +112,6 @@ pub fn car_forms() -> &'static [CarForm] {
 }
 
 const FLEET: u32 = 40;
-
-fn market(l: Land) -> &'static [(usize, u32)] {
-    let i = match l {
-        Land::Us => 0,
-        Land::Gb => 1,
-        Land::Nl => 2,
-        Land::Fr => 3,
-        Land::De => 4,
-    };
-    &DB.markets[i]
-}
 
 pub fn car_stir(seed: u32, n: u32) -> u32 {
     let h = (seed ^ n.wrapping_mul(0x9e37_79b9)).wrapping_mul(0x85eb_ca6b);
@@ -223,32 +229,16 @@ impl CarForm {
     }
 }
 
-fn fleet(country: &str) -> Vec<(usize, u32)> {
-    let shares = market(land(country));
-    let total: u32 = shares.iter().map(|s| s.1).sum();
-    (0..FLEET)
-        .filter_map(|n| {
-            let mut pick = (2 * n + 1) * total / (2 * FLEET);
-            let idx = shares.iter().find(|s| {
-                let hit = pick < s.1;
-                pick = pick.wrapping_sub(s.1);
-                hit
-            })?.0;
-            Some((idx, car_stir(n, 21)))
-        })
-        .collect()
-}
-
-pub fn car_sized(country: &str, room: f32, seed: u32) -> (f32, f32) {
+pub fn car_sized(room: f32, seed: u32) -> (f32, f32) {
     let forms = car_forms();
-    let held: Vec<&CarForm> = fleet(country).into_iter().map(|k| &forms[k.0]).filter(|f| f.len <= room).collect();
+    let held: Vec<&CarForm> = DB.fleet.iter().map(|k| &forms[k.0]).filter(|f| f.len <= room).collect();
     let f = held[car_stir(seed, 31) as usize % held.len()];
     (f.len, f.wide)
 }
 
-pub fn car_pick(country: &str, len: f32, wide: f32, seed: u32) -> (usize, u32) {
+pub fn car_pick(len: f32, wide: f32, seed: u32) -> (usize, u32) {
     let forms = car_forms();
-    let pool = fleet(country);
+    let pool = &DB.fleet;
     if let Some(i) = forms.iter().position(|f| (f.len - len).abs() < 0.004 && (f.wide - wide).abs() < 0.004) {
         let looks: Vec<u32> = pool.iter().filter(|k| k.0 == i).map(|k| k.1).collect();
         return (i, looks.get(seed as usize % looks.len().max(1)).copied().unwrap_or(car_stir(seed % 4, 21)));
@@ -257,7 +247,7 @@ pub fn car_pick(country: &str, len: f32, wide: f32, seed: u32) -> (usize, u32) {
         let d = forms[i].len - len;
         if !(-1.05..=0.02).contains(&d) || forms[i].wide > wide + 0.08 { 0.0 } else { (-(d / 1.1) * (d / 1.1)).exp() }
     };
-    let held: Vec<((usize, u32), f32)> = pool.into_iter().map(|k| (k, fit(k.0))).filter(|k| k.1 > 0.0).collect();
+    let held: Vec<((usize, u32), f32)> = pool.iter().map(|&k| (k, fit(k.0))).filter(|k| k.1 > 0.0).collect();
     let mut at = held.iter().map(|k| k.1).sum::<f32>() * (car_stir(seed, 31) % 10_000) as f32 / 10_000.0;
     held.iter().find(|k| {
         at -= k.1;
@@ -356,7 +346,7 @@ pub const BED_M: f32 = 0.48;
 pub fn car_solids(map: &MapData, owner: Owner, c: Vec2, u: Vec2, (len, wid): (f32, f32), look: u32, out: &mut Vec<Solid>) {
     static BLOCKS: OnceLock<Vec<Vec<Block>>> = OnceLock::new();
     let forms = car_forms();
-    let form = car_pick(country(map), len, wid, look).0;
+    let form = car_pick(len, wid, look).0;
     let (f, pose) = (&forms[form], car_pose(map, form, c, u));
     let mut p = Parts { owner, c, u, base: pose.height, out };
     for b in &BLOCKS.get_or_init(|| forms.iter().map(CarForm::blocks).collect())[form] {

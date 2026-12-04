@@ -214,15 +214,6 @@ pub fn draw(c: &Census, kind: HomeKind, hints: LotHints, force_senior: bool, gar
     Makeup { members, dogs, cats, cars, senior }
 }
 
-pub fn garden_taste(region: &str) -> f32 {
-    match region {
-        "uk_ireland" => 1.25,
-        "europe_central" => 1.1,
-        "au_east" | "au_south" | "nz" => 1.05,
-        _ => 1.0,
-    }
-}
-
 pub fn flats_in(footprint_m2: f32, storeys: u8) -> u32 {
     ((footprint_m2 * storeys.max(1) as f32 * 0.8 / 75.0).round() as u32).clamp(2, 60)
 }

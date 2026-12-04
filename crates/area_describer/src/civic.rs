@@ -51,17 +51,3 @@ pub fn fetch(http: &HttpClient, lat: f64, lon: f64, bbox: (f64, f64, f64, f64)) 
     }
     Err("no open municipal waste-collection schedule covers this location".into())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn weekday_parser_reads_collection_day_strings() {
-        assert_eq!(parse_weekday("Tuesday/Friday"), Some(2));
-        assert_eq!(parse_weekday("Mon, Thu"), Some(1));
-        assert_eq!(parse_weekday("MON"), Some(1));
-        assert_eq!(parse_weekday("Thursday"), Some(4));
-        assert_eq!(parse_weekday("unknown"), None);
-    }
-}

@@ -2,13 +2,13 @@ use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 use area::FixtureKind as F;
 use bevy::prelude::*;
-use sim::map::{cabinet_size, land, Land};
+use sim::map::{DrivingSide, CABINET_SIZE};
 
 use crate::engine::look;
 use crate::flora::plant::{clump, Plant};
 use crate::kit::{polygon, rounded, Kit};
 use crate::paint::{candy, shade};
-use crate::props::{self, disc, pick, post, Marks, Street, DARK, IRON, OAK, STEEL};
+use crate::props::{self, disc, pick, post, Marks, Street, DARK, OAK, STEEL};
 use crate::signs::{ink_for, SignFace};
 use crate::surface::Surface as S;
 
@@ -17,7 +17,6 @@ pub const WHITE: Rgb = [244, 244, 240];
 pub const INK: Rgb = [24, 24, 26];
 pub const RED: Rgb = [192, 28, 36];
 pub const BLUE: Rgb = [24, 74, 152];
-const GREEN: Rgb = [18, 104, 66];
 const YELLOW: Rgb = [246, 196, 22];
 
 pub fn col([r, g, b]: Rgb) -> Color {
@@ -77,13 +76,11 @@ fn light(k: &Kit, m: &mut Marks, c: Vec3, size: Vec3) {
 }
 
 fn streetlight(k: &mut Kit, m: &mut Marks, st: &Street) {
-    let us = land(st.country) == Land::Us;
-    let tall = st.height(if us { 7.0 } else { 6.0 }).clamp(2.0, 20.0);
+    let tall = st.height(6.5).clamp(2.0, 20.0);
     match st.model() {
         "gas" | "gaslight" => gas_lamp(k, m, tall.min(4.2)),
-        _ if tall < 4.6 && land(st.country) == Land::Gb => gas_lamp(k, m, tall),
         _ if tall < 4.6 => post_top(k, m, tall),
-        _ => props::lamp(k, m.glow, m.lamps, tall, if us { 1.5 } else { 0.75 }, st.median),
+        _ => props::lamp(k, m.glow, m.lamps, tall, 1.1, st.median),
     }
 }
 
@@ -125,31 +122,8 @@ fn post_top(k: &mut Kit, m: &mut Marks, tall: f32) {
     light(k, m, Vec3::Y * (tall - 0.14), v(0.14, 0.04, 0.14));
 }
 
-fn hydrant(k: &mut Kit, m: &mut Marks, st: &Street) {
-    match land(st.country) {
-        Land::Us => {
-            let (c, cap) = if st.map.region == "na_west" { (candy(232, 190, 50), candy(236, 236, 230)) } else { (candy(188, 34, 32), candy(206, 208, 206)) };
-            props::hydrant(k, c, cap);
-        }
-        Land::Fr => {
-            k.paint(candy(196, 26, 30), S::Paint, 0.35)
-                .turn(Vec3::ZERO, Vec3::Y, &[(0.16, 0.0), (0.16, 0.06), (0.13, 0.08), (0.13, 0.78), (0.17, 0.8), (0.17, 0.9), (0.14, 0.96), (0.06, 1.0), (0.0, 1.01)], 24)
-                .paint(STEEL, S::Chrome, 0.35)
-                .turn(v(0.0, 0.5, 0.1), Vec3::Z, &[(0.08, 0.0), (0.08, 0.1), (0.06, 0.12), (0.0, 0.13)], 18);
-            for x in [-1.0f32, 1.0] {
-                k.turn(v(x * 0.1, 0.52, 0.0), Vec3::X * x, &[(0.05, 0.0), (0.05, 0.1), (0.035, 0.12), (0.0, 0.13)], 16);
-            }
-            say(k, m, v(0.0, 0.7, 0.136), FRONT, (0.14, 0.08), "BI 100", WHITE, INK);
-        }
-        l => {
-            let (bg, fg) = match l { Land::Gb => (YELLOW, INK), Land::Nl => ([30, 80, 160], WHITE), _ => (WHITE, INK) };
-            k.paint(IRON, S::Galvanised, 0.0).boxed(v(0.0, 0.006, 0.45), v(0.4, 0.016, 0.28))
-                .paint(candy(120, 122, 118), S::Concrete, 0.0).boxed(v(0.0, 0.4, 0.0), v(0.12, 0.8, 0.1))
-                .paint(col(if l == Land::De { RED } else { bg }), S::Paint, 0.4).plate(v(0.0, 0.7, 0.056), &rounded(0.29, 0.32, 0.02), 0.012);
-            say(k, m, v(0.0, 0.76, 0.064), FRONT, (0.25, 0.14), if l == Land::De { "H 100" } else { "H" }, bg, fg);
-            say(k, m, v(0.0, 0.63, 0.064), FRONT, (0.25, 0.1), if l == Land::Gb { "100  2" } else { "2,4" }, bg, fg);
-        }
-    }
+fn hydrant(k: &mut Kit) {
+    props::hydrant(k, candy(188, 34, 32), candy(206, 208, 206));
 }
 
 fn sign_post(k: &mut Kit, m: &mut Marks, st: &Street, kind: F) {
@@ -159,35 +133,6 @@ fn sign_post(k: &mut Kit, m: &mut Marks, st: &Street, kind: F) {
         k.paint(candy(140, 144, 144), S::Paint, 0.45).plate(v(0.0, y, 0.037), pts, 0.006);
     };
     let warn = walk || model.starts_with('W') || (text.is_empty() && st.seed & 1 == 0);
-    if land(st.country) == Land::Us {
-        if warn {
-            let amber: Rgb = if walk { [202, 226, 30] } else { [244, 184, 20] };
-            back(k, &polygon(4, 0.54, 0.0), 2.15);
-            disc(k, 2.15, 0.046, 0.54, col(INK), 4, 0.0);
-            disc(k, 2.15, 0.052, 0.5, col(amber), 4, 0.0);
-            if text.is_empty() { walker(k, v(0.0, 2.13, 0.062), 0.46) } else { say(k, m, v(0.0, 2.15, 0.062), FRONT, (0.56, 0.2), text, amber, INK) }
-            return;
-        }
-        let fallback: &[&str] = match (st.seed >> 2) % 5 {
-            0 => &["2 HR", "PARKING"],
-            1 => &["KEEP", "RIGHT"],
-            2 => &["ONE", "WAY"],
-            3 => &["SPEED", "HUMP"],
-            _ => &["NO", "PARKING"],
-        };
-        let words: Vec<&str> = if text.is_empty() { fallback.to_vec() } else { text.split_whitespace().take(8).collect() };
-        let joined = words.join(" ").to_lowercase();
-        let fg = if joined.contains("hr") || joined.contains("hour") { GREEN } else if joined.contains("no ") || joined.contains("tow") || joined.contains("parking") { RED } else { INK };
-        let h = 0.16 * words.len().div_ceil(2) as f32 + 0.12;
-        back(k, &rounded(0.46, h, 0.04), 2.1);
-        for (z, w, c) in [(0.045, 0.46, fg), (0.05, 0.44, WHITE)] {
-            k.paint(col(c), S::Paint, 0.45).plate(v(0.0, 2.1, z), &rounded(w, h - 0.46 + w, 0.04), 0.008);
-        }
-        for (i, row) in words.chunks(2).enumerate() {
-            say(k, m, v(0.0, 2.1 + h * 0.5 - 0.14 - i as f32 * 0.16, 0.06), FRONT, (0.39, 0.14), &row.join(" "), WHITE, fg);
-        }
-        return;
-    }
     if walk {
         back(k, &rounded(0.62, 0.62, 0.05), 2.2);
         k.paint(col(BLUE), S::Paint, 0.45).plate(v(0.0, 2.2, 0.048), &rounded(0.62, 0.62, 0.05), 0.01);
@@ -223,44 +168,23 @@ pub fn walker(k: &mut Kit, c: Vec3, h: f32) {
     }
 }
 
-fn beacon(k: &mut Kit, m: &mut Marks) {
-    for i in 0..9 {
-        k.paint(col(if i % 2 == 0 { INK } else { WHITE }), S::Paint, 0.4).turn(Vec3::Y * (i as f32 * 0.33), Vec3::Y, &[(0.052, 0.0), (0.052, 0.33)], 16);
-    }
-    k.paint(col(INK), S::Paint, 0.4).turn(Vec3::Y * 2.97, Vec3::Y, &[(0.06, 0.0), (0.08, 0.06), (0.04, 0.08)], 16)
-        .paint(candy(250, 150, 20), S::Plastic, 0.3).ball(Vec3::Y * 3.2, Vec3::splat(0.17));
-    m.glow.colour(candy(255, 160, 40));
-    m.glow.blob_smooth(k.p(Vec3::Y * 3.2), Vec3::splat(0.15), 8, 12);
-}
-
 fn name_sign(k: &mut Kit, m: &mut Marks, st: &Street) {
     let text = st.text();
     let w = (0.32 + 0.075 * text.chars().count() as f32).clamp(0.7, 1.8);
-    let l = land(st.country);
-    if l == Land::Gb {
-        street_plate(k, m, v(0.0, 0.72, 0.02), w, 0.24, WHITE, INK, text, true, false, true);
-        return;
-    }
-    let (bg, fg) = match l { Land::Us => (GREEN, WHITE), Land::De => (WHITE, INK), _ => (BLUE, WHITE) };
     post(k, 2.5);
-    board(k, m, v(if l == Land::Us { 0.0 } else { w * 0.5 - 0.03 }, 2.61, 0.0), (w, 0.18), text, bg, fg);
+    board(k, m, v(w * 0.5 - 0.03, 2.61, 0.0), (w, 0.18), text, BLUE, WHITE);
 }
 
-fn tactile(k: &mut Kit, l: Land, w: f32, d: f32, y: f32) {
-    let c = match l { Land::Us => candy(214, 160, 30), Land::Gb => candy(202, 176, 128), _ => candy(226, 224, 216) };
-    k.paint(c, S::Concrete, 0.3).slab(Vec3::Y * (y - 0.012), v(w, 0.03, d));
-    if matches!(l, Land::Us | Land::Gb) {
-        let gap = 0.066;
-        let (nx, nz) = ((w / gap) as i32 - 1, (d / gap) as i32 - 1);
-        for (i, j) in (0..nx).flat_map(|i| (0..nz).map(move |j| (i, j))) {
-            k.turn(v((i as f32 - (nx - 1) as f32 * 0.5) * gap, y + 0.002, (j as f32 - (nz - 1) as f32 * 0.5) * gap), Vec3::Y, &[(0.018, 0.0), (0.012, 0.007), (0.0, 0.008)], 6);
-        }
-    } else {
-        k.slat_run(v(0.03 - w * 0.5, y + 0.004, 0.0), Vec3::X * 0.06, (w / 0.06) as usize, v(0.026, 0.008, d - 0.03), 0.0, FRONT, |_, _| {});
+fn tactile(k: &mut Kit, w: f32, d: f32, y: f32) {
+    k.paint(candy(206, 186, 144), S::Concrete, 0.3).slab(Vec3::Y * (y - 0.012), v(w, 0.03, d));
+    let gap = 0.066;
+    let (nx, nz) = ((w / gap) as i32 - 1, (d / gap) as i32 - 1);
+    for (i, j) in (0..nx).flat_map(|i| (0..nz).map(move |j| (i, j))) {
+        k.turn(v((i as f32 - (nx - 1) as f32 * 0.5) * gap, y + 0.002, (j as f32 - (nz - 1) as f32 * 0.5) * gap), Vec3::Y, &[(0.018, 0.0), (0.012, 0.007), (0.0, 0.008)], 6);
     }
 }
 
-fn kerb_ramp(k: &mut Kit, l: Land) {
+fn kerb_ramp(k: &mut Kit) {
     let (w, d, h) = (1.3f32, 1.1f32, 0.1f32);
     k.paint(candy(176, 172, 164), S::Concrete, 0.0)
         .extrude(&[(-d * 0.5, 0.0), (-d * 0.5, h), (d * 0.5, 0.015), (d * 0.5, 0.0)], -w * 0.5, w * 0.5);
@@ -271,7 +195,7 @@ fn kerb_ramp(k: &mut Kit, l: Land) {
         k.g.tri(b, c, e, Vec3::Y);
         k.g.quad(a, e, f, g, k.q * Vec3::Z);
     }
-    k.within(v(0.0, 0.05, 0.1), Quat::from_rotation_x((h - 0.015).atan2(d)), |k| tactile(k, l, w - 0.1, 0.62, 0.012));
+    k.within(v(0.0, 0.05, 0.1), Quat::from_rotation_x((h - 0.015).atan2(d)), |k| tactile(k, w - 0.1, 0.62, 0.012));
 }
 
 fn calming(k: &mut Kit, st: &Street) {
@@ -309,29 +233,10 @@ fn calming(k: &mut Kit, st: &Street) {
     }
 }
 
-fn bollard(k: &mut Kit, st: &Street) {
-    match land(st.country) {
-        Land::Us => {
-            k.paint(candy(240, 190, 30), S::Paint, 0.5).turn(Vec3::ZERO, Vec3::Y, &[(0.085, 0.0), (0.085, 0.95), (0.07, 1.0), (0.0, 1.03)], 20);
-        }
-        Land::Gb => {
-            k.paint(col(INK), S::Paint, 0.35)
-                .turn(Vec3::ZERO, Vec3::Y, &[(0.13, 0.0), (0.13, 0.12), (0.1, 0.16), (0.085, 0.72), (0.11, 0.76), (0.11, 0.8), (0.075, 0.84), (0.1, 0.9), (0.06, 0.98), (0.0, 1.0)], 20)
-                .paint(candy(214, 172, 70), S::Paint, 0.35).turn(Vec3::Y * 0.765, Vec3::Y, &[(0.114, 0.0), (0.114, 0.03)], 20);
-        }
-        Land::Fr => {
-            k.paint(candy(42, 58, 50), S::Paint, 0.4)
-                .turn(Vec3::ZERO, Vec3::Y, &[(0.07, 0.0), (0.07, 0.08), (0.045, 0.1), (0.04, 0.95), (0.06, 0.98), (0.04, 1.0)], 18)
-                .ball(Vec3::Y * 1.07, Vec3::splat(0.075));
-        }
-        l => {
-            let (a, b) = if l == Land::Nl { ([120, 34, 30], WHITE) } else { (WHITE, RED) };
-            for i in 0..5 {
-                k.paint(col(if i % 2 == 0 { a } else { b }), S::Paint, 0.4).turn(Vec3::Y * (i as f32 * 0.19), Vec3::Y, &[(0.055, 0.0), (0.055, 0.19)], 18);
-            }
-            k.paint(col(b), S::Paint, 0.4).turn(Vec3::Y * 0.95, Vec3::Y, &[(0.055, 0.0), (0.04, 0.03), (0.0, 0.04)], 18);
-        }
-    }
+fn bollard(k: &mut Kit) {
+    k.paint(candy(52, 56, 60), S::Paint, 0.4)
+        .turn(Vec3::ZERO, Vec3::Y, &[(0.085, 0.0), (0.085, 0.92), (0.07, 0.98), (0.0, 1.0)], 20)
+        .paint(col(WHITE), S::Paint, 0.4).turn(Vec3::Y * 0.78, Vec3::Y, &[(0.088, 0.0), (0.088, 0.07)], 20);
 }
 
 fn gate(k: &mut Kit, st: &Street) {
@@ -350,9 +255,8 @@ fn gate(k: &mut Kit, st: &Street) {
             .pair_x(0.95, 0.66, 0.0, v(0.11, 1.32, 0.11));
         return;
     }
-    let gb = land(st.country) == Land::Gb;
-    let w = if gb { 3.0 } else { 2.4 };
-    let (c, s) = if gb || st.seed & 1 == 0 { (shade(OAK, 0.72), S::Timber) } else { (candy(52, 78, 60), S::Paint) };
+    let w = 2.6;
+    let (c, s) = if st.seed & 1 == 0 { (shade(OAK, 0.72), S::Timber) } else { (candy(52, 78, 60), S::Paint) };
     let d = Vec2::new(w - 0.1, 0.92);
     k.paint(c, s, 0.1).pair_x(w * 0.5 + 0.1, 0.68, 0.0, v(0.16, 1.36, 0.16))
         .boxes(&[(v(-w * 0.5 + 0.06, 0.66, 0.0), v(0.08, 1.2, 0.07)), (v(w * 0.5 - 0.06, 0.62, 0.0), v(0.08, 1.06, 0.07))])
@@ -396,45 +300,10 @@ fn cycle_barrier(k: &mut Kit) {
 
 fn stop_post(k: &mut Kit, m: &mut Marks, st: &Street, tram: bool) {
     let name = st.text();
-    match land(st.country) {
-        Land::De => {
-            post(k, 2.75);
-            for z in [0.05, -0.05] {
-                disc(k, 2.45, z, 0.25, candy(20, 120, 70), 28, 0.0);
-                disc(k, 2.45, z * 1.1, 0.21, col(YELLOW), 28, 0.0);
-            }
-            for (z, q) in [(0.064, FRONT), (-0.064, BACK)] {
-                say(k, m, v(0.0, 2.45, z), q, (0.17, 0.24), "H", YELLOW, [10, 104, 58]);
-            }
-            board(k, m, v(0.0, 2.08, 0.05), (0.62, 0.18), if name.is_empty() { if tram { "Tram" } else { "Bus" } } else { name }, YELLOW, INK);
-        }
-        Land::Gb => {
-            post(k, 2.9);
-            board(k, m, v(0.26, 2.6, 0.0), (0.46, 0.16), if tram { "TRAM" } else { "BUS STOP" }, RED, WHITE);
-            k.paint(col(WHITE), S::Paint, 0.4).plate(v(0.26, 2.38, 0.0), &rounded(0.46, 0.28, 0.03), 0.016);
-            for (z, q) in [(0.012, FRONT), (-0.012, BACK)] {
-                say(k, m, v(0.26, 2.43, z), q, (0.4, 0.09), if name.is_empty() { "Towards town" } else { name }, WHITE, INK);
-                say(k, m, v(0.26, 2.31, z), q, (0.3, 0.1), pick(&["3  12", "24", "X7", "108"], st.seed), WHITE, RED);
-            }
-        }
-        Land::Nl => {
-            k.paint(candy(246, 198, 24), S::Paint, 0.4).taper(Vec3::ZERO, Vec3::Y * 2.8, 0.045, 0.045, 14);
-            board(k, m, v(0.0, 2.55, 0.06), (0.46, 0.46), if tram { "Tram" } else { "Bus" }, BLUE, WHITE);
-            board(k, m, v(0.0, 2.2, 0.06), (0.62, 0.16), name, WHITE, BLUE);
-        }
-        Land::Fr => {
-            k.paint(candy(66, 74, 78), S::Paint, 0.4).boxed(v(0.0, 1.3, 0.0), v(0.36, 2.6, 0.1));
-            board(k, m, v(0.0, 2.36, 0.07), (0.32, 0.32), if tram { "T" } else { "BUS" }, [0, 130, 120], WHITE);
-            board(k, m, v(0.0, 2.1, 0.07), (0.34, 0.1), name, WHITE, INK);
-        }
-        Land::Us => {
-            post(k, 2.9);
-            board(k, m, v(0.0, 2.45, 0.05), (0.42, 0.66), "", BLUE, WHITE);
-            say(k, m, v(0.0, 2.68, 0.063), FRONT, (0.36, 0.16), if tram { "RAIL" } else { "BUS" }, BLUE, WHITE);
-            say(k, m, v(0.0, 2.22, 0.063), FRONT, (0.36, 0.14), pick(&["6", "28", "43", "K"], st.seed), BLUE, WHITE);
-            if tram { say(k, m, v(0.0, 2.45, 0.063), FRONT, (0.3, 0.26), "T", BLUE, WHITE) } else { bus_icon(k, v(0.0, 2.45, 0.066), 0.2) }
-            return;
-        }
+    post(k, 2.8);
+    board(k, m, v(0.0, 2.5, 0.05), (0.46, 0.46), if tram { "TRAM" } else { "BUS" }, BLUE, WHITE);
+    if !name.is_empty() {
+        board(k, m, v(0.0, 2.16, 0.05), (0.62, 0.16), name, WHITE, INK);
     }
     k.paint(candy(60, 64, 66), S::Paint, 0.4).boxed(v(0.0, 1.4, 0.06), v(0.34, 0.5, 0.05))
         .paint(col(WHITE), S::Paint, 0.35).boxed(v(0.0, 1.4, 0.087), v(0.29, 0.44, 0.006))
@@ -442,19 +311,10 @@ fn stop_post(k: &mut Kit, m: &mut Marks, st: &Street, tram: bool) {
         .slat_run(v(0.0, 1.57, 0.091), Vec3::Y * -0.04, 9, v(0.24, 0.012, 0.002), 0.0, FRONT, |_, _| {});
 }
 
-fn bus_icon(k: &mut Kit, c: Vec3, s: f32) {
-    k.paint(col(WHITE), S::Paint, 0.45).sign_board(c, s, s * 0.95, 0.004)
-        .pair_x(0.3 * s, c.y - s * 0.52, c.z, v(s * 0.18, s * 0.14, 0.004))
-        .paint(col(BLUE), S::Paint, 0.45).plate(c + v(0.0, s * 0.12, 0.004), &rounded(s * 0.8, s * 0.36, s * 0.05), 0.004);
-    for x in [-0.28f32, 0.28] {
-        k.plate(c + v(x * s, -s * 0.28, 0.004), &polygon(12, s * 0.08, 0.0), 0.004);
-    }
-}
-
 fn shelter(k: &mut Kit, m: &mut Marks, st: &Street) {
     let (w, d, h) = (3.6f32, 1.4f32, 2.35f32);
     let half = (w - 0.1) * 0.5;
-    let frame = match land(st.country) { Land::Gb => candy(40, 44, 48), Land::Us => candy(34, 60, 52), _ => candy(120, 126, 130) };
+    let frame = candy(92, 96, 100);
     k.paint(frame, S::Paint, 0.4)
         .pair_x(half, h * 0.5, -d * 0.5, v(0.08, h, 0.08)).boxed(v(0.0, h * 0.5, -d * 0.5), v(0.08, h, 0.08))
         .pair_x(half, h * 0.5, d * 0.32, v(0.06, h, 0.06)).pair_x(half, h - 0.08, -0.1, v(0.06, 0.1, d * 0.85))
@@ -478,50 +338,8 @@ fn shelter(k: &mut Kit, m: &mut Marks, st: &Street) {
     }
 }
 
-pub fn bench(k: &mut Kit, st: &Street) {
-    match land(st.country) {
-        Land::Fr => {
-            k.paint(candy(30, 66, 48), S::Paint, 0.45);
-            for x in [-0.95f32, 0.95] {
-                k.curve(v(x, 0.0, 0.3), v(x, 0.3, 0.06), v(x, 0.44, 0.34), 0.028)
-                    .curve(v(x, 0.0, -0.3), v(x, 0.3, -0.06), v(x, 0.44, -0.34), 0.028)
-                    .rod(v(x, 0.42, 0.34), v(x, 0.42, -0.34), 0.026)
-                    .rod(v(x, 0.42, 0.0), v(x, 0.9, 0.0), 0.028);
-            }
-            for s in [-1.0f32, 1.0] {
-                k.slat_run(v(0.0, 0.46, s * 0.1), Vec3::Z * (s * 0.11), 3, v(2.2, 0.035, 0.095), 0.01, FRONT, |_, _| {})
-                    .slat_run(v(0.0, 0.66, s * 0.045), Vec3::Y * 0.17, 2, v(2.2, 0.12, 0.03), 0.01, FRONT, |_, _| {});
-            }
-        }
-        Land::Us => {
-            k.paint(candy(34, 58, 46), S::Paint, 0.45);
-            for x in [-0.8f32, 0.0, 0.8] {
-                k.tube(&[v(x, 0.0, 0.2), v(x, 0.42, 0.24), v(x, 0.42, -0.14), v(x, 0.86, -0.3)], 0.026, 8)
-                    .rod(v(x, 0.42, -0.14), v(x, 0.0, -0.3), 0.026);
-            }
-            for x in [-0.84f32, 0.84] {
-                k.curve(v(x, 0.42, 0.22), v(x, 0.74, 0.28), v(x, 0.64, -0.2), 0.02);
-            }
-            for i in 0..13 {
-                let pts = [(0.4, 0.26), (0.455, 0.2), (0.45, -0.12), (0.87, -0.29)].map(|(y, z)| v(i as f32 * 0.13 - 0.78, y, z));
-                for p in pts.windows(2) {
-                    let d = p[1] - p[0];
-                    k.turned((p[0] + p[1]) * 0.5, v(0.085, 0.012, d.length() + 0.01), Quat::from_rotation_arc(Vec3::Z, d.normalize()));
-                }
-            }
-        }
-        Land::De | Land::Nl => {
-            k.paint(candy(148, 146, 140), S::Concrete, 0.0);
-            for x in [-0.62f32, 0.62] {
-                k.round(v(x, 0.21, 0.0), v(0.14, 0.42, 0.44), 0.03, FRONT)
-                    .turned(v(x, 0.62, -0.26), v(0.05, 0.56, 0.06), Quat::from_rotation_x(-0.2));
-            }
-            k.slat_run(v(0.0, 0.44, -0.15), Vec3::Z * 0.12, 4, v(1.8, 0.045, 0.1), 0.012, FRONT, |k, i| { k.paint(shade(OAK, 0.8 + 0.05 * (i % 3) as f32), S::Timber, 0.9); })
-                .paint(shade(OAK, 0.82), S::Timber, 0.9)
-                .slat_run(v(0.0, 0.58, -0.22), v(0.0, 0.14, -0.028), 3, v(1.8, 0.1, 0.04), 0.012, Quat::from_rotation_x(-0.2), |_, _| {});
-        }
-        Land::Gb => props::bench(k),
-    }
+pub fn bench(k: &mut Kit) {
+    props::bench(k);
 }
 
 fn picnic(k: &mut Kit) {
@@ -541,62 +359,12 @@ fn picnic(k: &mut Kit) {
 
 fn waste_bin(k: &mut Kit, m: &mut Marks, st: &Street) {
     if st.model() == "container" {
-        let word = match land(st.country) { Land::Nl => "REST", Land::De => "RESTMÜLL", Land::Fr => "ORDURES", _ => "WASTE" };
-        return underground(k, m, word, [84, 90, 92]);
+        return underground(k, m, "WASTE", [84, 90, 92]);
     }
-    match land(st.country) {
-        Land::Gb => {
-            k.paint(candy(20, 24, 24), S::Paint, 0.35)
-                .turn(Vec3::ZERO, Vec3::Y, &[(0.24, 0.0), (0.27, 0.04), (0.27, 0.12), (0.255, 0.16), (0.255, 0.82), (0.275, 0.84), (0.275, 0.9)], 28)
-                .turn(Vec3::Y * 1.14, Vec3::Y, &[(0.275, 0.0), (0.285, 0.04), (0.24, 0.12), (0.12, 0.18), (0.0, 0.2)], 28);
-            for a in 0..4 {
-                let q = Quat::from_rotation_y(a as f32 * FRAC_PI_2 + FRAC_PI_4);
-                k.turned(q * Vec3::X * 0.25 + Vec3::Y * 1.02, v(0.05, 0.26, 0.1), q);
-            }
-            k.paint(Color::BLACK, S::Plain, 0.0).turn(Vec3::Y * 0.9, Vec3::Y, &[(0.2, 0.0), (0.2, 0.24)], 18)
-                .paint(candy(214, 172, 70), S::Paint, 0.35);
-            for y in [0.2, 0.78] {
-                k.turn(Vec3::Y * y, Vec3::Y, &[(0.259, 0.0), (0.259, 0.018)], 28);
-            }
-            say(k, m, v(0.0, 0.56, 0.262), FRONT, (0.26, 0.11), "LITTER", [20, 24, 24], [222, 186, 90]);
-        }
-        Land::Us => {
-            k.paint(candy(30, 34, 34), S::Paint, 0.4);
-            for i in 0..26 {
-                let d = Quat::from_rotation_y(i as f32 * TAU / 26.0) * Vec3::X;
-                k.tube(&[d * 0.25 + Vec3::Y * 0.05, d * 0.27 + Vec3::Y * 0.5, d * 0.31 + Vec3::Y * 0.88], 0.012, 5);
-            }
-            for (y, r) in [(0.06, 0.255), (0.46, 0.272), (0.88, 0.315)] {
-                k.ring(Vec3::Y * y, r, 0.018, Vec3::Y);
-            }
-            k.turn(Vec3::Y * 0.9, Vec3::Y, &[(0.33, 0.0), (0.33, 0.03), (0.24, 0.14), (0.14, 0.17), (0.13, 0.12)], 26)
-                .paint(candy(16, 18, 18), S::Plastic, 0.6).turn(Vec3::Y * 0.06, Vec3::Y, &[(0.0, 0.0), (0.21, 0.0), (0.25, 0.84)], 24);
-        }
-        Land::De => {
-            post(k, 1.25);
-            k.paint(candy(240, 118, 22), S::Plastic, 0.4)
-                .round(v(0.0, 0.8, 0.2), v(0.4, 0.7, 0.3), 0.06, Quat::from_rotation_x(0.04))
-                .round(v(0.0, 1.17, 0.18), v(0.42, 0.06, 0.34), 0.028, Quat::from_rotation_x(0.16))
-                .paint(Color::BLACK, S::Plain, 0.0).boxed(v(0.0, 1.05, 0.345), v(0.28, 0.1, 0.02))
-                .paint(col(WHITE), S::Paint, 0.4).boxed(v(0.0, 0.78, 0.352), v(0.24, 0.16, 0.01));
-        }
-        Land::Nl => {
-            k.paint(candy(62, 70, 68), S::Paint, 0.4).round(v(0.0, 0.62, 0.0), v(0.46, 1.16, 0.46), 0.05, FRONT)
-                .paint(STEEL, S::Chrome, 0.4).round(v(0.0, 1.22, 0.0), v(0.48, 0.06, 0.48), 0.02, FRONT)
-                .paint(Color::BLACK, S::Plain, 0.0).plate(v(0.0, 0.95, 0.232), &rounded(0.3, 0.16, 0.07), 0.012)
-                .paint(candy(130, 190, 60), S::Paint, 0.4).boxed(v(0.0, 0.55, 0.232), v(0.2, 0.2, 0.008))
-                .paint(DARK, S::Paint, 0.5).boxed(v(0.0, 0.03, 0.0), v(0.4, 0.06, 0.4));
-        }
-        Land::Fr => {
-            k.paint(candy(44, 70, 58), S::Paint, 0.4)
-                .taper(v(0.0, 0.0, -0.22), v(0.0, 1.15, -0.22), 0.035, 0.035, 12)
-                .boxed(v(0.0, 1.02, -0.11), v(0.05, 0.04, 0.24)).ring(Vec3::Y * 1.02, 0.24, 0.022, Vec3::Y)
-                .turn(Vec3::Y * 1.2, Vec3::Y, &[(0.27, 0.0), (0.27, 0.02), (0.1, 0.07), (0.0, 0.08)], 22)
-                .rod(v(0.0, 1.0, -0.22), v(0.0, 1.22, -0.2), 0.03)
-                .paint(candy(124, 170, 128), S::Plastic, 0.3)
-                .turn(Vec3::Y * 0.2, Vec3::Y, &[(0.0, 0.0), (0.12, 0.02), (0.2, 0.12), (0.21, 0.4), (0.23, 0.7), (0.245, 0.81)], 14);
-        }
-    }
+    k.paint(candy(54, 60, 62), S::Paint, 0.4).round(v(0.0, 0.62, 0.0), v(0.46, 1.16, 0.46), 0.05, FRONT)
+        .paint(STEEL, S::Chrome, 0.4).round(v(0.0, 1.22, 0.0), v(0.48, 0.06, 0.48), 0.02, FRONT)
+        .paint(Color::BLACK, S::Plain, 0.0).plate(v(0.0, 0.95, 0.232), &rounded(0.3, 0.16, 0.07), 0.012)
+        .paint(DARK, S::Paint, 0.5).boxed(v(0.0, 0.03, 0.0), v(0.4, 0.06, 0.4));
 }
 
 fn underground(k: &mut Kit, m: &mut Marks, word: &str, bg: Rgb) {
@@ -608,25 +376,10 @@ fn underground(k: &mut Kit, m: &mut Marks, word: &str, bg: Rgb) {
     say(k, m, v(0.0, 0.95, 0.314), FRONT, (0.5, 0.14), word, bg, WHITE);
 }
 
-fn recycling(k: &mut Kit, m: &mut Marks, st: &Street) {
-    let l = land(st.country);
-    let set: &[(&str, Rgb)] = match l {
-        Land::Nl => &[("GLAS", [196, 178, 30]), ("PAPIER", [30, 92, 160]), ("PLASTIC", [226, 116, 20])],
-        Land::Us => &[("RECYCLE", [28, 92, 160]), ("COMPOST", [44, 110, 62])],
-        Land::Gb => &[("GREEN GLASS", [40, 112, 66]), ("BROWN GLASS", [120, 78, 48]), ("CLEAR GLASS", [224, 226, 222])],
-        Land::Fr => &[("VERRE", [40, 112, 66]), ("PAPIERS", [40, 90, 160])],
-        Land::De => &[("GRÜNGLAS", [52, 120, 64]), ("BRAUNGLAS", [122, 80, 48]), ("WEISSGLAS", [226, 228, 224])],
-    };
-    let gap = match l { Land::Us => 0.8, Land::Nl => 1.9, _ => 1.5 };
+fn recycling(k: &mut Kit, m: &mut Marks) {
+    let set: &[(&str, Rgb)] = &[("GLASS", [40, 112, 66]), ("PAPER", [30, 92, 160]), ("PLASTIC", [220, 146, 28])];
     for (i, (word, bg)) in set.iter().enumerate() {
-        k.within(Vec3::X * (i as f32 - (set.len() - 1) as f32 * 0.5) * gap, FRONT, |k| match l {
-            Land::Nl => underground(k, m, word, *bg),
-            Land::Us => {
-                props::wheelie(k, 1.08, col(*bg), shade(col(*bg), 0.9), false);
-                say(k, m, v(0.0, 0.66, 0.325), Quat::from_rotation_x(-0.09), (0.27, 0.085), word, *bg, WHITE);
-            }
-            _ => bottle_bank(k, m, word, *bg),
-        });
+        k.within(Vec3::X * (i as f32 - 1.0) * 1.5, FRONT, |k| bottle_bank(k, m, word, *bg));
     }
 }
 
@@ -649,33 +402,9 @@ fn grit_bin(k: &mut Kit, m: &mut Marks) {
     say(k, m, v(0.0, 0.42, 0.316), FRONT, (0.46, 0.2), "GRIT", [244, 192, 20], INK);
 }
 
-fn post_box(k: &mut Kit, m: &mut Marks, st: &Street) {
-    match land(st.country) {
-        Land::Nl => {
-            k.paint(candy(60, 64, 66), S::Paint, 0.45).boxed(v(0.0, 0.28, 0.0), v(0.2, 0.56, 0.2))
-                .paint(candy(240, 120, 20), S::Paint, 0.35).round(v(0.0, 0.98, 0.0), v(0.82, 0.86, 0.44), 0.05, FRONT)
-                .paint(DARK, S::Plain, 0.0).pair_x(0.2, 1.24, 0.222, v(0.3, 0.035, 0.008))
-                .paint(col(WHITE), S::Paint, 0.4).boxed(v(0.0, 0.84, 0.222), v(0.56, 0.16, 0.006));
-            say(k, m, v(0.0, 1.06, 0.223), FRONT, (0.46, 0.12), "post", [240, 120, 20], WHITE);
-        }
-        Land::Fr => {
-            let yellow: Rgb = [250, 200, 16];
-            k.paint(candy(50, 60, 90), S::Paint, 0.4).flanged_post(Vec3::ZERO, 0.6, Vec2::splat(0.12), Vec2::new(0.4, 0.32), 0.03)
-                .paint(col(yellow), S::Paint, 0.35).round(v(0.0, 1.02, 0.0), v(0.6, 0.88, 0.36), 0.04, FRONT)
-                .paint(DARK, S::Plain, 0.0).boxed(v(0.0, 1.26, 0.182), v(0.44, 0.04, 0.008))
-                .paint(col(WHITE), S::Paint, 0.4).boxed(v(0.0, 0.9, 0.182), v(0.3, 0.2, 0.006));
-            say(k, m, v(0.0, 1.12, 0.183), FRONT, (0.4, 0.12), "LA POSTE", yellow, [30, 50, 120]);
-        }
-        l => {
-            props::postbox(k, l);
-            let (c, size, word, bg, fg) = match l {
-                Land::Gb => (v(0.0, 1.06, 0.258), (0.2, 0.07), "ROYAL MAIL", [176, 20, 28], [240, 220, 150]),
-                Land::De => (v(0.0, 1.06, 0.158), (0.2, 0.1), "POST", WHITE, INK),
-                _ => (v(0.0, 0.86, 0.267), (0.38, 0.12), "U.S. MAIL", WHITE, [22, 52, 118]),
-            };
-            say(k, m, c, FRONT, size, word, bg, fg);
-        }
-    }
+fn post_box(k: &mut Kit, m: &mut Marks) {
+    props::postbox(k);
+    say(k, m, v(0.0, 0.86, 0.267), FRONT, (0.38, 0.12), "POST", WHITE, [22, 52, 118]);
 }
 
 fn kiosk_glass(k: &mut Kit, m: &mut Marks) {
@@ -700,51 +429,15 @@ fn payphone(k: &mut Kit, c: Vec3) {
         .curve(c + v(-0.1, -0.11, 0.11), c + v(-0.1, -0.45, 0.17), c + v(0.0, -0.25, 0.07), 0.01);
 }
 
-fn phone_box(k: &mut Kit, m: &mut Marks, st: &Street) {
-    match land(st.country) {
-        Land::Gb => {
-            let red = candy(190, 20, 28);
-            k.paint(shade(red, 0.8), S::Paint, 0.35).boxed(Vec3::Y * 0.06, v(0.94, 0.12, 0.94)).paint(red, S::Paint, 0.3)
-                .pair_x(0.4, 1.12, -0.4, v(0.1, 2.0, 0.1)).pair_x(0.4, 1.12, 0.4, v(0.1, 2.0, 0.1))
-                .boxes(&[(Vec3::Y * 2.13, v(0.96, 0.08, 0.96)), (Vec3::Y * 2.26, v(0.86, 0.2, 0.86))]);
-            let mut arc = vec![(-0.44, 0.0), (0.44, 0.0)];
-            arc.extend((0..=10).map(|i| { let t = 1.0 - i as f32 / 5.0; (t * 0.44, 0.06 + 0.1 * (1.0 - t * t)) }));
-            for a in 0..4 {
-                k.within(Vec3::ZERO, Quat::from_rotation_y(a as f32 * FRAC_PI_2), |k| {
-                    k.paint(red, S::Paint, 0.3).boxes(&[(v(0.0, 0.32, 0.41), v(0.72, 0.42, 0.05)), (v(0.0, 2.06, 0.41), v(0.72, 0.08, 0.05))]);
-                    if a == 2 {
-                        k.boxed(v(0.0, 1.25, 0.41), v(0.72, 1.6, 0.05));
-                    } else {
-                        k.slat_run(v(0.0, 0.717, 0.415), Vec3::Y * 0.187, 7, v(0.7, 0.022, 0.03), 0.0, FRONT, |_, _| {})
-                            .pair_x(0.22, 1.28, 0.415, v(0.022, 1.52, 0.03));
-                        pane(m, k, v(0.0, 1.28, 0.4), Vec3::X * 0.35, Vec3::Y * 0.76, Color::srgba(0.8, 0.86, 0.86, 0.3));
-                    }
-                    k.plate(v(0.0, 2.36, 0.4), &arc, 0.06);
-                    say(k, m, v(0.0, 2.26, 0.434), FRONT, (0.66, 0.12), "TELEPHONE", [240, 238, 230], INK);
-                });
-            }
-            k.paint(red, S::Paint, 0.3).turn(Vec3::Y * 2.36, Vec3::Y, &[(0.5, 0.0), (0.47, 0.06), (0.38, 0.13), (0.22, 0.18), (0.0, 0.2)], 20);
-            payphone(k, v(0.0, 1.35, -0.3));
-        }
-        Land::Us => {
-            k.paint(STEEL, S::Chrome, 0.4).flanged_post(Vec3::ZERO, 1.2, Vec2::new(0.16, 0.12), Vec2::splat(0.3), 0.03)
-                .paint(candy(30, 66, 140), S::Paint, 0.4)
-                .boxes(&[(v(0.0, 1.5, -0.1), v(0.72, 0.8, 0.05)), (v(0.0, 1.92, 0.08), v(0.76, 0.18, 0.44))])
-                .pair_x(0.36, 1.5, 0.08, v(0.04, 0.8, 0.4));
-            say(k, m, v(0.0, 1.92, 0.304), FRONT, (0.66, 0.14), "PHONE", [30, 66, 140], WHITE);
-            payphone(k, v(0.0, 1.45, 0.02));
-        }
-        l => {
-            let (word, bg): (&str, Rgb) = match l { Land::De => ("Telefon", [226, 0, 116]), Land::Nl => ("telefoon", [20, 120, 70]), _ => ("TELEPHONE", [30, 60, 130]) };
-            k.paint(candy(170, 174, 176), S::Paint, 0.4);
-            kiosk_glass(k, m);
-            k.paint(col(bg), S::Paint, 0.35).round(Vec3::Y * 2.28, v(1.02, 0.26, 1.02), 0.05, FRONT);
-            for (z, q) in [(0.512, FRONT), (-0.512, BACK)] {
-                say(k, m, v(0.0, 2.28, z), q, (0.8, 0.16), word, bg, WHITE);
-            }
-            payphone(k, v(0.0, 1.3, -0.34));
-        }
+fn phone_box(k: &mut Kit, m: &mut Marks) {
+    let bg: Rgb = [30, 60, 130];
+    k.paint(candy(170, 174, 176), S::Paint, 0.4);
+    kiosk_glass(k, m);
+    k.paint(col(bg), S::Paint, 0.35).round(Vec3::Y * 2.28, v(1.02, 0.26, 1.02), 0.05, FRONT);
+    for (z, q) in [(0.512, FRONT), (-0.512, BACK)] {
+        say(k, m, v(0.0, 2.28, z), q, (0.8, 0.16), "PHONE", bg, WHITE);
     }
+    payphone(k, v(0.0, 1.3, -0.34));
 }
 
 fn cycle_stand(k: &mut Kit, st: &Street) {
@@ -758,25 +451,19 @@ fn cycle_stand(k: &mut Kit, st: &Street) {
         }
         return;
     }
-    let us = land(st.country) == Land::Us;
     let row = |i: u32| (i as f32 - 1.5) * 0.9;
     k.paint(STEEL, S::Galvanised, 0.0);
-    if us {
-        let pts: Vec<Vec3> = (0..=40).map(|j| { let t = j as f32 / 40.0; v(t * 1.8 - 0.9, 0.45 - 0.4 * (t * TAU * 2.5).cos(), 0.0) }).collect();
-        k.rod(v(-0.9, 0.0, 0.0), pts[0], 0.03).rod(v(0.9, 0.0, 0.0), v(0.9, 0.86, 0.0), 0.03).tube(&pts, 0.03, 10);
-    } else {
-        for i in 0..4 {
-            hoop(k, Vec3::Z * row(i), 0.78, 0.82, 0.026, Vec3::X);
-            k.rod(v(-0.38, 0.4, row(i)), v(0.38, 0.4, row(i)), 0.014);
-            for x in [-0.39, 0.39] {
-                k.turn(v(x, 0.0, row(i)), Vec3::Y, &[(0.07, 0.0), (0.07, 0.012), (0.0, 0.014)], 12);
-            }
+    for i in 0..4 {
+        hoop(k, Vec3::Z * row(i), 0.78, 0.82, 0.026, Vec3::X);
+        k.rod(v(-0.38, 0.4, row(i)), v(0.38, 0.4, row(i)), 0.014);
+        for x in [-0.39, 0.39] {
+            k.turn(v(x, 0.0, row(i)), Vec3::Y, &[(0.07, 0.0), (0.07, 0.012), (0.0, 0.014)], 12);
         }
     }
-    for i in 0..if us { 1 } else { 2 + st.seed % 2 } {
+    for i in 0..2 + st.seed % 2 {
         let seed = sim::map::vary(st.pos.x + i as f32, st.pos.y, st.seed);
         let flip = if seed >> 5 & 1 == 0 { 0.0 } else { PI };
-        k.within(v(0.06, 0.0, if us { 0.14 } else { row(i) + 0.14 }), Quat::from_rotation_y(flip) * Quat::from_rotation_x(0.04), crate::bike::pick(land(st.country), seed));
+        k.within(v(0.06, 0.0, row(i) + 0.14), Quat::from_rotation_y(flip) * Quat::from_rotation_x(0.04), crate::bike::pick(seed));
     }
 }
 
@@ -811,21 +498,10 @@ fn ticket(k: &mut Kit, m: &mut Marks, st: &Street) {
         k.boxed(v((i % 3) as f32 * 0.05 - 0.09, 1.16 - (i / 3) as f32 * 0.05, 0.143), v(0.036, 0.036, 0.01));
     }
     k.boxed(v(0.1, 1.12, 0.143), v(0.02, 0.07, 0.008)).paint(DARK, S::Plain, 0.0).boxed(v(0.0, 0.84, 0.142), v(0.18, 0.1, 0.01));
-    say(k, m, v(0.0, 0.6, 0.143), FRONT, (0.24, 0.09), match land(st.country) { Land::De => "PARKSCHEIN", Land::Fr => "HORODATEUR", Land::Nl => "PARKEREN", _ => "PAY HERE" }, WHITE, INK);
+    say(k, m, v(0.0, 0.6, 0.143), FRONT, (0.24, 0.09), "PAY HERE", WHITE, INK);
 }
 
 fn vending(k: &mut Kit, m: &mut Marks, st: &Street) {
-    if land(st.country) == Land::De {
-        k.paint(STEEL, S::Galvanised, 0.0).pair_x(0.24, 0.75, -0.06, v(0.06, 1.5, 0.06))
-            .paint(candy(176, 30, 34), S::Paint, 0.35).round(v(0.0, 1.22, 0.06), v(0.78, 0.86, 0.24), 0.03, FRONT);
-        say(k, m, v(0.0, 1.58, 0.182), FRONT, (0.66, 0.1), "ZIGARETTEN", [176, 30, 34], WHITE);
-        k.slat_run(v(-0.288, 1.4, 0.184), Vec3::X * 0.115, 6, v(0.09, 0.16, 0.012), 0.0, FRONT, |k, i| {
-            k.paint(pick(&[candy(230, 226, 214), candy(220, 190, 60), candy(40, 70, 130), candy(190, 190, 190)], st.seed >> i), S::Paint, 0.3);
-        })
-        .paint(STEEL, S::Chrome, 0.3).slat_run(v(-0.288, 1.02, 0.19), Vec3::X * 0.115, 6, v(0.09, 0.07, 0.03), 0.0, FRONT, |_, _| {})
-        .paint(DARK, S::Plain, 0.0).boxed(v(0.22, 1.2, 0.184), v(0.14, 0.12, 0.01));
-        return;
-    }
     k.paint(candy(170, 26, 34), S::Paint, 0.35).round(v(0.0, 0.93, 0.0), v(1.0, 1.86, 0.84), 0.04, FRONT)
         .paint(candy(26, 28, 32), S::Glass, 0.15).boxed(v(-0.12, 1.05, 0.422), v(0.66, 1.2, 0.01));
     let cans = [candy(200, 40, 44), candy(40, 110, 180), candy(60, 150, 70), candy(230, 150, 40), candy(236, 236, 230)];
@@ -836,7 +512,7 @@ fn vending(k: &mut Kit, m: &mut Marks, st: &Street) {
         .paint(STEEL, S::Chrome, 0.3).boxed(v(-0.12, 0.49 + r as f32 * 0.23, 0.43), v(0.64, 0.012, 0.012));
     }
     k.paint(DARK, S::Plastic, 0.4).boxes(&[(v(0.35, 1.2, 0.424), v(0.16, 0.5, 0.012)), (v(-0.12, 0.27, 0.424), v(0.5, 0.18, 0.012))]);
-    say(k, m, v(0.0, 1.76, 0.424), FRONT, (0.86, 0.13), "COLD DRINKS", [170, 26, 34], WHITE);
+    say(k, m, v(0.0, 1.76, 0.424), FRONT, (0.86, 0.13), "DRINKS", [170, 26, 34], WHITE);
 }
 
 fn meter(k: &mut Kit) {
@@ -849,9 +525,9 @@ fn meter(k: &mut Kit) {
         .turn(v(0.0, 1.12, 0.06), Vec3::Z, &[(0.03, 0.0), (0.03, 0.015), (0.0, 0.018)], 14);
 }
 
-fn drinking(k: &mut Kit, st: &Street) {
-    if land(st.country) == Land::Fr { k.paint(candy(34, 66, 52), S::Paint, 0.4) } else { k.paint(candy(150, 152, 150), S::Concrete, 0.4) };
-    k.turn(Vec3::ZERO, Vec3::Y, &[(0.24, 0.0), (0.24, 0.06), (0.15, 0.1), (0.12, 0.45), (0.15, 0.72), (0.3, 0.82), (0.32, 0.9), (0.29, 0.92), (0.25, 0.87), (0.1, 0.83), (0.0, 0.83)], 28)
+fn drinking(k: &mut Kit) {
+    k.paint(candy(150, 152, 150), S::Concrete, 0.4)
+        .turn(Vec3::ZERO, Vec3::Y, &[(0.24, 0.0), (0.24, 0.06), (0.15, 0.1), (0.12, 0.45), (0.15, 0.72), (0.3, 0.82), (0.32, 0.9), (0.29, 0.92), (0.25, 0.87), (0.1, 0.83), (0.0, 0.83)], 28)
         .paint(STEEL, S::Chrome, 0.25).turn(Vec3::Y * 0.84, Vec3::Y, &[(0.24, 0.02), (0.08, 0.0), (0.0, 0.0)], 22)
         .curve(v(0.0, 0.84, -0.18), v(0.0, 1.06, -0.2), v(0.0, 1.0, -0.04), 0.016)
         .turn(v(0.22, 0.92, 0.0), Vec3::Y, &[(0.025, 0.0), (0.03, 0.03), (0.0, 0.035)], 12)
@@ -962,57 +638,19 @@ fn flagpole(k: &mut Kit, st: &Street) {
             }
         }
     };
-    let full = (0.0, 1.0);
-    match st.country {
-        "US" => {
-            for i in 0..13 {
-                cloth(if i % 2 == 0 { [178, 34, 52] } else { WHITE }, full, (i as f32 / 13.0, (i + 1) as f32 / 13.0), 0.0);
-            }
-            cloth([50, 54, 110], (0.0, 0.4), (0.0, 7.0 / 13.0), 0.003);
-            for i in 0..20 {
-                let (u, y) = (0.05 + (i % 5) as f32 * 0.075, 0.07 + (i / 5) as f32 * 0.13);
-                cloth(WHITE, (u - 0.014, u + 0.014), (y - 0.022, y + 0.022), 0.006);
-            }
-        }
-        "GB" | "AU" | "NZ" => {
-            cloth([12, 40, 110], full, full, 0.0);
-            for i in 0..22 {
-                let u = i as f32 / 22.0;
-                for (c, f, l) in [(WHITE, 0.1, 0.003), (RED, 0.035, 0.0045)] {
-                    for y in [u, 1.0 - u] {
-                        cloth(c, (u, u + 1.0 / 22.0), ((y - f).max(0.0), (y + f).min(1.0)), l);
-                    }
-                }
-            }
-            for (c, f, l) in [(WHITE, 0.17, 0.006), (RED, 0.1, 0.009)] {
-                cloth(c, full, (0.5 - f, 0.5 + f), l);
-                cloth(c, (0.5 - f * 0.65, 0.5 + f * 0.65), full, l);
-            }
-        }
-        "FR" => for (i, c) in [[0, 85, 164], WHITE, [239, 65, 53]].into_iter().enumerate() {
-            cloth(c, (i as f32 / 3.0, (i + 1) as f32 / 3.0), full, 0.0);
-        },
-        c => {
-            let bands = if c == "NL" { [[174, 28, 40], WHITE, [33, 70, 139]] } else { [[20, 20, 20], [221, 20, 30], [255, 206, 20]] };
-            for (i, c) in bands.into_iter().enumerate() {
-                cloth(c, full, (i as f32 / 3.0, (i + 1) as f32 / 3.0), 0.0);
-            }
-        }
-    }
+    let banner = pick(&[[44, 78, 128], [46, 102, 74], [148, 52, 54], [216, 176, 56]], st.seed);
+    cloth(banner, (0.0, 1.0), (0.0, 1.0), 0.0);
 }
 
 fn info_board(k: &mut Kit, m: &mut Marks, st: &Street) {
-    let l = land(st.country);
     if matches!(st.model(), "guidepost" | "wegwijzer") {
-        let (bg, fg) = match l { Land::Nl => (WHITE, RED), Land::De => (YELLOW, INK), Land::Gb => ([40, 84, 56], WHITE), Land::Us => ([92, 62, 40], WHITE), Land::Fr => (WHITE, INK) };
-        if l == Land::Nl { k.paint(col(WHITE), S::Paint, 0.4) } else { k.paint(shade(OAK, 0.6), S::Timber, 0.1) };
-        k.boxed(Vec3::Y * 1.2, v(0.11, 2.4, 0.11));
+        k.paint(shade(OAK, 0.6), S::Timber, 0.1).boxed(Vec3::Y * 1.2, v(0.11, 2.4, 0.11));
         for (i, (t, word)) in [(0.2f32, "Park"), (-1.9, "Centre"), (1.2, "River")].into_iter().enumerate() {
             k.within(Vec3::ZERO, Quat::from_rotation_y(t), |k| {
                 let c = v(0.52, 2.22 - i as f32 * 0.24, 0.0);
-                k.paint(col(bg), S::Paint, 0.45).plate(c, &[(-0.46, -0.08), (0.36, -0.08), (0.48, 0.0), (0.36, 0.08), (-0.46, 0.08)], 0.03);
+                k.paint(col(WHITE), S::Paint, 0.45).plate(c, &[(-0.46, -0.08), (0.36, -0.08), (0.48, 0.0), (0.36, 0.08), (-0.46, 0.08)], 0.03);
                 for (z, r) in [(0.018, FRONT), (-0.018, BACK)] {
-                    say(k, m, c + v(-0.08, 0.0, z), r, (0.6, 0.13), word, bg, fg);
+                    say(k, m, c + v(-0.08, 0.0, z), r, (0.6, 0.13), word, WHITE, INK);
                 }
             });
         }
@@ -1034,7 +672,7 @@ fn info_board(k: &mut Kit, m: &mut Marks, st: &Street) {
     for i in 0..8 {
         k.boxed(v(0.36, 1.62 - i as f32 * 0.07, 0.04), v(0.34 - 0.04 * (i % 3) as f32, 0.02, 0.003));
     }
-    say(k, m, v(0.0, 1.76, 0.042), FRONT, (0.9, 0.09), match l { Land::De => "STADTPLAN", Land::Nl => "PLATTEGROND", Land::Fr => "PLAN DU QUARTIER", _ => "PARK MAP" }, sheet, INK);
+    say(k, m, v(0.0, 1.76, 0.042), FRONT, (0.9, 0.09), "MAP", sheet, INK);
 }
 
 fn hazard(k: &mut Kit, c: Vec3, r: f32) {
@@ -1042,10 +680,9 @@ fn hazard(k: &mut Kit, c: Vec3, r: f32) {
         .paint(DARK, S::Paint, 0.4).turned(c + Vec3::Z * 0.005, v(r * 0.16, r * 0.8, 0.004), Quat::from_rotation_z(0.3));
 }
 
-fn cabinet(k: &mut Kit, st: &Street) {
-    let l = land(st.country);
-    let (w, h, d) = cabinet_size(l);
-    let c = match l { Land::Us => candy(150, 160, 140), Land::Gb => candy(40, 76, 58), Land::Nl => candy(126, 132, 122), _ => candy(168, 168, 156) };
+fn cabinet(k: &mut Kit) {
+    let (w, h, d) = CABINET_SIZE;
+    let c = candy(144, 150, 142);
     k.louvered_cabinet(w, h, d, 0.1, 0.06, c, candy(130, 128, 122), &[(h * 0.86, 6, -0.03, w * 0.3, 0.006), (0.3, 6, -0.03, w * 0.3, 0.006)])
         .paint(shade(c, 0.9), S::Paint, 0.5)
         .extrude(&[(-d * 0.5 - 0.03, h + 0.05), (-d * 0.5 - 0.03, h + 0.1), (d * 0.5 + 0.03, h + 0.08), (d * 0.5 + 0.03, h + 0.05)], -w * 0.5 - 0.03, w * 0.5 + 0.03)
@@ -1054,19 +691,8 @@ fn cabinet(k: &mut Kit, st: &Street) {
     hazard(k, v(-w * 0.25, h * 0.6, d * 0.5 + 0.02), 0.07);
 }
 
-fn transformer(k: &mut Kit, st: &Street) {
-    if land(st.country) == Land::Us {
-        let c = candy(62, 92, 68);
-        k.paint(candy(170, 168, 160), S::Concrete, 0.0).boxed(Vec3::Y * 0.06, v(1.7, 0.14, 1.6))
-            .paint(c, S::Paint, 0.5).round(v(0.0, 0.68, -0.25), v(1.4, 1.1, 0.8), 0.04, FRONT)
-            .extrude(&[(0.15, 0.13), (0.15, 1.2), (0.62, 1.02), (0.62, 0.13)], -0.7, 0.7)
-            .paint(shade(c, 0.8), S::Paint, 0.5).boxed(v(0.0, 0.58, 0.625), v(0.02, 0.86, 0.012))
-            .slat_run(v(-0.56, 0.66, -0.67), Vec3::X * 0.14, 9, v(0.03, 0.8, 0.1), 0.0, FRONT, |_, _| {})
-            .paint(STEEL, S::Chrome, 0.4).boxed(v(0.06, 0.6, 0.64), v(0.06, 0.1, 0.04));
-        hazard(k, v(-0.35, 0.7, 0.632), 0.13);
-        return;
-    }
-    let c = if land(st.country) == Land::Gb { candy(52, 84, 64) } else { candy(188, 186, 172) };
+fn transformer(k: &mut Kit) {
+    let c = candy(172, 174, 166);
     k.louvered_cabinet(2.5, 2.1, 2.1, 0.18, 0.2, c, candy(146, 144, 138), &[(0.4, 12, 0.05, 0.8, 0.02)])
         .paint(shade(c, 0.75), S::Metal, 0.0).boxed(Vec3::Y * 2.22, v(2.8, 0.14, 2.4))
         .paint(shade(c, 0.88), S::Paint, 0.5).pair_x(0.6, 1.1, 1.06, v(1.1, 1.9, 0.03))
@@ -1117,21 +743,19 @@ fn defibrillator(k: &mut Kit, m: &mut Marks) {
     say(k, m, v(0.0, 1.25, 0.102), FRONT, (0.34, 0.07), "DEFIBRILLATOR", yellow, INK);
 }
 
-fn manhole(k: &mut Kit, st: &Street) {
-    let square = land(st.country) == Land::Gb && st.seed & 1 == 0;
-    k.paint(candy(62, 60, 58), S::Galvanised, 0.0);
-    if square { k.boxed(Vec3::Y * 0.004, v(0.76, 0.02, 0.62)) } else { k.turn(Vec3::ZERO, Vec3::Y, &[(0.39, 0.0), (0.39, 0.012), (0.345, 0.012), (0.34, 0.004)], 36) };
-    k.paint(candy(80, 76, 72), S::Galvanised, 0.0);
-    if square { k.boxed(Vec3::Y * 0.009, v(0.67, 0.016, 0.54)) } else { k.turn(Vec3::ZERO, Vec3::Y, &[(0.332, 0.0), (0.332, 0.011), (0.0, 0.011)], 36) };
-    k.paint(candy(58, 56, 54), S::Galvanised, 0.0);
+fn manhole(k: &mut Kit) {
+    k.paint(candy(62, 60, 58), S::Galvanised, 0.0)
+        .turn(Vec3::ZERO, Vec3::Y, &[(0.39, 0.0), (0.39, 0.012), (0.345, 0.012), (0.34, 0.004)], 36)
+        .paint(candy(80, 76, 72), S::Galvanised, 0.0)
+        .turn(Vec3::ZERO, Vec3::Y, &[(0.332, 0.0), (0.332, 0.011), (0.0, 0.011)], 36)
+        .paint(candy(58, 56, 54), S::Galvanised, 0.0);
     for (x, z) in (0..81).map(|i| ((i % 9 - 4) as f32 * 0.066, (i / 9 - 4) as f32 * 0.066)) {
-        if if square { z.abs() < 0.22 } else { (0.1..0.29).contains(&x.hypot(z)) } {
+        if (0.1..0.29).contains(&x.hypot(z)) {
             k.boxed(v(x, 0.014, z), v(0.042, 0.007, 0.042));
         }
     }
-    k.paint(Color::BLACK, S::Plain, 0.0);
-    if square { k.boxed(Vec3::Y * 0.015, v(0.008, 0.006, 0.54)) } else { k.ring(Vec3::Y * 0.012, 0.09, 0.006, Vec3::Y) };
-    k.pair_x(0.31, 0.012, 0.0, v(0.03, 0.004, 0.05));
+    k.paint(Color::BLACK, S::Plain, 0.0).ring(Vec3::Y * 0.012, 0.09, 0.006, Vec3::Y)
+        .pair_x(0.31, 0.012, 0.0, v(0.03, 0.004, 0.05));
 }
 
 fn planter(k: &mut Kit, m: &mut Marks, st: &Street) {
@@ -1149,10 +773,10 @@ fn planter(k: &mut Kit, m: &mut Marks, st: &Street) {
     }
 }
 
-fn toilets(k: &mut Kit, m: &mut Marks, st: &Street) {
+fn toilets(k: &mut Kit, m: &mut Marks) {
     let (w, d, h) = (3.4f32, 2.4f32, 2.7f32);
     k.paint(candy(150, 148, 142), S::Concrete, 0.0).boxed(Vec3::Y * 0.05, v(w + 0.2, 0.12, d + 0.2))
-        .paint(if land(st.country) == Land::Fr { candy(118, 126, 122) } else { candy(96, 116, 100) }, S::Boards, 0.0).boxed(Vec3::Y * (h * 0.5 + 0.1), v(w, h, d))
+        .paint(candy(106, 120, 110), S::Boards, 0.0).boxed(Vec3::Y * (h * 0.5 + 0.1), v(w, h, d))
         .paint(candy(60, 64, 66), S::Metal, 0.0).round(Vec3::Y * (h + 0.17), v(w + 0.5, 0.14, d + 0.5), 0.04, FRONT)
         .paint(candy(58, 64, 66), S::Paint, 0.45).pair_x(0.85, 1.17, d * 0.5 + 0.015, v(1.05, 2.15, 0.04))
         .paint(candy(190, 194, 190), S::Paint, 0.4).pair_x(0.85, 1.15, d * 0.5 + 0.03, v(0.95, 2.05, 0.03));
@@ -1160,39 +784,24 @@ fn toilets(k: &mut Kit, m: &mut Marks, st: &Street) {
         k.paint(STEEL, S::Chrome, 0.3).boxed(v(x + 0.38, 1.1, d * 0.5 + 0.06), v(0.03, 0.18, 0.03));
         board(k, m, v(x, 1.7, d * 0.5 + 0.055), (0.28, 0.28), if x < 0.0 { "M" } else { "F" }, BLUE, WHITE);
     }
-    board(k, m, v(0.0, 2.48, d * 0.5 + 0.02), (1.3, 0.3), match land(st.country) { Land::Us => "RESTROOMS", Land::Gb => "TOILETS", Land::Fr => "TOILETTES", _ => "WC" }, BLUE, WHITE);
+    board(k, m, v(0.0, 2.48, d * 0.5 + 0.02), (1.3, 0.3), "WC", BLUE, WHITE);
 }
 
-fn signals(k: &mut Kit, m: &mut Marks, st: &Street) {
-    let l = land(st.country);
-    let us = l == Land::Us;
-    let case = match l { Land::Us => candy(214, 168, 30), Land::De => candy(24, 48, 40), _ => candy(20, 21, 22) };
-    let top = if us { 5.6 } else { 3.5 };
-    k.paint(match l { Land::Us => STEEL, Land::Gb => candy(34, 36, 38), _ => candy(120, 126, 126) }, S::Paint, 0.45)
-        .turn(Vec3::ZERO, Vec3::Y, &[(0.16, 0.0), (0.16, 0.1), (0.1, 0.16), (if us { 0.09 } else { 0.06 }, 0.4), (0.055, top), (0.0, top + 0.03)], 16);
-    let mut heads = vec![(v(0.0, 2.75, 0.2), false)];
-    if us {
-        k.curve(v(0.0, top - 0.4, 0.0), v(1.2, top + 0.35, 0.0), v(4.4, top + 0.3, 0.0), 0.05);
-        heads.extend([(v(2.4, top - 0.45, 0.14), true), (v(4.2, top - 0.4, 0.14), true)]);
-    }
-    for (c, hung) in heads {
-        k.paint(case, S::Paint, 0.45).round(c + Vec3::Z * 0.02, v(0.34, 1.02, 0.2), 0.04, FRONT);
-        if hung {
-            k.rod(c + v(0.0, 0.5, -0.1), c + v(0.0, 0.72, -0.14), 0.025);
-        }
-        if l == Land::Gb || hung {
-            k.paint(col(if hung { INK } else { WHITE }), S::Paint, 0.45).plate(c - Vec3::Z * 0.06, &rounded(0.62, 1.26, 0.06), 0.012)
-                .paint(col(INK), S::Paint, 0.45).plate(c - Vec3::Z * 0.05, &rounded(0.56, 1.2, 0.05), 0.012);
-        }
-        for (j, lens) in [candy(255, 48, 40), candy(58, 40, 14), candy(8, 34, 20)].into_iter().enumerate() {
-            let o = c + v(0.0, 0.32 - j as f32 * 0.32, 0.12);
-            let vis: Vec<Vec3> = (0..=10).map(|i| { let a = PI * i as f32 / 10.0; o + v(a.cos() * 0.122, a.sin() * 0.122, 0.1) }).collect();
-            k.paint(candy(16, 17, 18), S::Paint, 0.5).turn(o - Vec3::Z * 0.02, Vec3::Z, &[(0.125, 0.0), (0.125, 0.09), (0.11, 0.09), (0.11, 0.02)], 20)
-                .tube(&vis, 0.014, 5).paint(lens, S::Glass, 0.15).turn(o, Vec3::Z, &[(0.112, 0.0), (0.075, 0.025), (0.0, 0.035)], 20);
-            if j == 0 {
-                m.glow.colour(candy(255, 60, 50));
-                m.glow.cuboid(k.p(o + Vec3::Z * 0.03), v(0.11, 0.11, 0.012), k.yaw());
-            }
+fn signals(k: &mut Kit, m: &mut Marks) {
+    let case = candy(24, 26, 28);
+    let top = 3.5;
+    k.paint(candy(110, 114, 116), S::Paint, 0.45)
+        .turn(Vec3::ZERO, Vec3::Y, &[(0.16, 0.0), (0.16, 0.1), (0.1, 0.16), (0.06, 0.4), (0.055, top), (0.0, top + 0.03)], 16);
+    let c = v(0.0, 2.75, 0.2);
+    k.paint(case, S::Paint, 0.45).round(c + Vec3::Z * 0.02, v(0.34, 1.02, 0.2), 0.04, FRONT);
+    for (j, lens) in [candy(255, 48, 40), candy(58, 40, 14), candy(8, 34, 20)].into_iter().enumerate() {
+        let o = c + v(0.0, 0.32 - j as f32 * 0.32, 0.12);
+        let vis: Vec<Vec3> = (0..=10).map(|i| { let a = PI * i as f32 / 10.0; o + v(a.cos() * 0.122, a.sin() * 0.122, 0.1) }).collect();
+        k.paint(candy(16, 17, 18), S::Paint, 0.5).turn(o - Vec3::Z * 0.02, Vec3::Z, &[(0.125, 0.0), (0.125, 0.09), (0.11, 0.09), (0.11, 0.02)], 20)
+            .tube(&vis, 0.014, 5).paint(lens, S::Glass, 0.15).turn(o, Vec3::Z, &[(0.112, 0.0), (0.075, 0.025), (0.0, 0.035)], 20);
+        if j == 0 {
+            m.glow.colour(candy(255, 60, 50));
+            m.glow.cuboid(k.p(o + Vec3::Z * 0.03), v(0.11, 0.11, 0.012), k.yaw());
         }
     }
     k.paint(col(INK), S::Paint, 0.5).round(v(-0.2, 2.2, 0.0), v(0.18, 0.5, 0.2), 0.03, FRONT);
@@ -1220,60 +829,58 @@ fn mini_roundabout(k: &mut Kit, hand: f32) {
 }
 
 pub fn fixture(k: &mut Kit, m: &mut Marks, kind: F, st: &Street) {
-    let l = land(st.country);
     if matches!(kind, F::Manhole | F::MiniRoundabout | F::TrafficCalming | F::UnmarkedCrossing) || st.model() == "stolperstein" {
         k.at.y -= 0.004;
     }
     match kind {
         F::StreetLight => streetlight(k, m, st),
-        F::Hydrant => hydrant(k, m, st),
+        F::Hydrant => hydrant(k),
         F::StopSign => props::stop_sign(k, m),
-        F::GiveWay => props::give_way(k, m, st),
+        F::GiveWay => props::give_way(k),
         F::SpeedLimit | F::SpeedZone => props::speed_sign(k, m, st, kind == F::SpeedZone),
-        F::TrafficSignals => signals(k, m, st),
+        F::TrafficSignals => signals(k, m),
         F::UtilityPole => props::pole(k, st),
-        F::Crossing if l == Land::Gb => beacon(k, m),
         F::Crossing | F::TrafficSign => sign_post(k, m, st, kind),
-        F::UnmarkedCrossing => tactile(k, l, 1.6, 0.8, 0.012),
+        F::UnmarkedCrossing => tactile(k, 1.6, 0.8, 0.012),
         F::StreetNameSign => name_sign(k, m, st),
-        F::KerbRamp => kerb_ramp(k, l),
+        F::KerbRamp => kerb_ramp(k),
         F::TrafficCalming => calming(k, st),
         F::TurningCircle => {}
-        F::MiniRoundabout => mini_roundabout(k, if l == Land::Gb { 1.0 } else { -1.0 }),
-        F::Bollard => bollard(k, st),
+        F::MiniRoundabout => mini_roundabout(k, if st.map.driving_side == DrivingSide::Left { 1.0 } else { -1.0 }),
+        F::Bollard => bollard(k),
         F::Gate => gate(k, st),
         F::LiftGate => lift_gate(k),
         F::CycleBarrier => cycle_barrier(k),
         F::BusStop | F::TramStop => stop_post(k, m, st, kind == F::TramStop),
         F::Shelter => shelter(k, m, st),
-        F::Bench => bench(k, st),
+        F::Bench => bench(k),
         F::PicnicTable => picnic(k),
         F::WasteBin => waste_bin(k, m, st),
-        F::Recycling => recycling(k, m, st),
+        F::Recycling => recycling(k, m),
         F::GritBin => grit_bin(k, m),
-        F::PostBox => post_box(k, m, st),
-        F::PhoneBox => phone_box(k, m, st),
+        F::PostBox => post_box(k, m),
+        F::PhoneBox => phone_box(k, m),
         F::CycleStand => cycle_stand(k, st),
         F::ChargingPoint => charger(k, m),
         F::TicketMachine => ticket(k, m, st),
         F::VendingMachine => vending(k, m, st),
         F::ParkingMeter => meter(k),
-        F::DrinkingFountain => drinking(k, st),
+        F::DrinkingFountain => drinking(k),
         F::Fountain => fountain(k, m),
         F::Artwork => artwork(k, st),
         F::Memorial => memorial(k, m, st),
         F::Flagpole => flagpole(k, st),
         F::InformationBoard => info_board(k, m, st),
-        F::Cabinet => cabinet(k, st),
-        F::Transformer => transformer(k, st),
+        F::Cabinet => cabinet(k),
+        F::Transformer => transformer(k),
         F::Mast => mast(k, st),
         F::Camera => camera(k),
         F::Defibrillator => defibrillator(k, m),
-        F::Manhole => manhole(k, st),
+        F::Manhole => manhole(k),
         F::Drain => {}
         F::Planter => planter(k, m, st),
         F::PlayEquipment | F::FitnessEquipment => crate::playground::item(k, m, st, kind == F::FitnessEquipment),
-        F::Toilets => toilets(k, m, st),
+        F::Toilets => toilets(k, m),
         F::Pole => post(k, st.height(5.0).clamp(1.5, 12.0)),
     }
 }

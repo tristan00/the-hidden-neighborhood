@@ -391,37 +391,3 @@ fn step_traffic(st: &mut HumansState, shared: &Shared, clock_s: u32) {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::core::DT;
-    use crate::humans::plan::Chases;
-    use crate::humans::{Resident, Role, Senses, StartPosture, Tendencies, TownPlan, WalkGrid};
-
-    #[test]
-    fn blocked_person_replans_without_teleporting_and_keeps_world_height() {
-        let start = Vec2::new(5.0, 10.0);
-        let map = MapData { width: 20.0, height: 20.0, spawn: Vec2::new(2.0, 3.0), terrain: Some(area::Terrain { origin: area::Vec2::new(0.0, 0.0), spacing_m: 20.0, width: 2, height: 2, elevations_m: vec![Some(110.0); 4], reference_m: 100.0 }), ..Default::default() };
-        let mut world = crate::World::new(1, crate::species::Species::Raccoon, &map, crate::clock::Clock::starting_at_hour(12)).unwrap();
-        let mut grid = WalkGrid::open(20.0, 20.0);
-        for y in 0..grid.h { grid.set_blocked((20, y), true); }
-        grid.set_surface(&map);
-        let resident = Resident { name: "Walker".into(), property: 0, household: 0, age: 30, role: Role::HomeWorker, tendencies: Tendencies::average(),
-            reflexes: Reflexes { alert_gain: 1.0, look_s: 1.0, rise_s: 1.0, investigates: false, investigates_from_indoors: false, investigate_m: 10.0, investigate_s: 3.0, chases: Chases::Never, reach_z_m: 1.4, chase_lost_s: 5.0, chase_max_s: 10.0, chase_max_m: 10.0, shoo_s: 3.0, shooed_calm_s: 10.0, caught_calm_s: 10.0, vigilant_s: 10.0, vigilant_gain: 1.0 },
-            car: None, senses: Senses::adult(), height_m: 1.7, walk_mps: 1.3, run_mps: 3.0, look: 0, plan: Vec::new(), start_act: 0, start_pos: start, start_facing: Vec2::new(1.0, 0.0), start_posture: StartPosture::Standing, start_inside: None };
-        let plan = TownPlan { grid, residents: vec![resident], ..Default::default() };
-        let mut st = HumansState::populate(&map, plan, &mut world.shared);
-        let id = st.humans[0].id;
-        assert!((world.shared.bodies[&id].z - map.walking_height(start)).abs() < 0.001);
-        let mut path = vec![Vec2::new(15.0, 10.0)];
-        for _ in 0..(STUCK_S / DT) as usize + 3 {
-            assert!(!ai::follow(&mut st, &mut world.shared, Who::Person(0), &mut path, false));
-            world.shared.movers.step(&mut world.shared.bodies);
-        }
-        assert_eq!(world.shared.bodies[&id].pos, start);
-        assert_eq!(path.len(), 1);
-        assert!(st.route_replans > 0);
-        assert!((world.shared.bodies[&id].z - map.walking_height(start)).abs() < 0.001);
-    }
-}

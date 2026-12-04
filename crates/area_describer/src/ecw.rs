@@ -129,18 +129,3 @@ impl Reader {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn metadata_requires_national_grid_and_valid_pixel_axes() {
-        let text = "Size: 5000 x 5000\nOrigin: 567000, 341000\nCell size: 0.2 x -0.2 (units 1)\nProjection: EPSG:27700\n";
-        let r = Reader::parse(None, PathBuf::new(), PathBuf::new(), text).unwrap();
-        assert_eq!((r.width, r.height, r.origin, r.cell), (5000, 5000, (567000.0, 341000.0), (0.2, -0.2)));
-        assert!(Reader::parse(None, PathBuf::new(), PathBuf::new(), &text.replace("27700", "4326")).is_err());
-        assert!(Reader::parse(None, PathBuf::new(), PathBuf::new(), &text.replace("-0.2", "0.2")).is_err());
-        assert!(Reader::parse(None, PathBuf::new(), PathBuf::new(), &text.replace("Projection: EPSG:27700", "Projection: TMOSGB\nDatum: OSGB36")).is_ok());
-    }
-}

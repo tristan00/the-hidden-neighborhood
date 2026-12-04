@@ -260,13 +260,13 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
     crate::furnishing::furnish(map, o.seed, real_lots);
     let mut report = Vec::new();
     let cal = sun::calendar(&o.when, o.lat);
-    let daylight: Vec<_> = (0..=o.days).map(|d| sun::daylight(o.lat, o.lon, ((cal.day_of_year as u32 - 1 + d) % 365 + 1) as u16)).collect();
+    let daylight: Vec<_> = (0..=o.days).map(|d| sun::daylight(o.lat, o.lon, map.utc_offset_min, map.observes_dst, ((cal.day_of_year as u32 - 1 + d) % 365 + 1) as u16)).collect();
     report.push(format!(
         "calendar: {:04}-{:02}-{:02} {:02}:{:02}, weekday {}, {}; sunrise {:02}:{:02}, sunset {:02}:{:02}",
         o.when.year, o.when.month, o.when.day, o.when.hour, o.when.minute, cal.weekday, cal.season.name(),
         daylight[0].sunrise_s / 3600, daylight[0].sunrise_s / 60 % 60, daylight[0].sunset_s / 3600, daylight[0].sunset_s / 60 % 60
     ));
-    let census = census::from_demographics(o.lat, o.lon, map.demographics.as_ref());
+    let census = census::from_demographics(map.demographics.as_ref());
     let base = grids::base_grid(map);
     let mut homes = homes::homes(map, &base, real_lots);
     homes.sort_by(|a, b| b.prop.score.total_cmp(&a.prop.score).then(a.prop.home.cmp(&b.prop.home)));
@@ -309,7 +309,7 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
     if o.stage == Stage::GardenSit && garden.is_none() {
         return Err(format!("phase 2: none of the {pool} best-described homes has a back garden with room for a chair and pots"));
     }
-    let taste = people::garden_taste(&map.region);
+    let taste = 1.0;
     let total_hh: usize = homes.iter().map(|h| h.flats as usize).sum();
     let mut ranks: Vec<usize> = (0..total_hh).collect();
     let mut rs = Stream::new(o.seed ^ 0x512E_0001);
@@ -345,7 +345,7 @@ pub fn gamify(map: &mut MapData, real_lots: usize, o: &Options) -> Result<Gamifi
 
 impl GamifyCtx<'_> {
     fn place_yard_things(&mut self) -> YardPlacement {
-        let model = crate::fill::yard_model(&self.map.region);
+        let model = crate::fill::yard_model();
         let has_kids = |hi: usize, under: u8| self.makeups.iter().filter(|m| m.0 == hi).any(|m| m.2.members.iter().any(|p| p.age < under));
         let has_pet = |hi: usize, k: PetKind| self.makeups.iter().filter(|m| m.0 == hi).any(|m| if k == PetKind::Dog { m.2.dogs > 0 } else { m.2.cats > 0 });
         let mut things = std::mem::take(&mut self.map.things);
@@ -745,7 +745,7 @@ impl GamifyCtx<'_> {
                     let look = self.s.pick(100_000) as u32;
                     let (length_m, width_m) = photo.map_or_else(|| {
                         let room = match parking { Parking::Garage { .. } => sim::map::PARKED_CAR_LENGTH_M, Parking::Street { .. } => crate::parking::KERB_ROOM_M, _ => crate::parking::STALL_ROOM_M };
-                        sim::map::car_sized(sim::map::country(map), room, look)
+                        sim::map::car_sized(room, look)
                     }, |yi| { let (_, _, long, wide) = sim::map::yard_axes(&map.yard_objects[yi as usize].outline); (long, wide) });
                     cars.push(Car { property: *hi as u32, parking, length_m, width_m, look, from_yard: photo });
                     let car = (cars.len() - 1) as u32;
@@ -781,7 +781,7 @@ impl GamifyCtx<'_> {
                 None => Vec::new(),
             }
         }).collect();
-        let school_bus = matches!(self.census.code.as_str(), "US" | "CA");
+        let school_bus = self.census.no_car < 0.15;
         let bin_day = self.map.civic.as_ref().and_then(|c| c.waste_day).unwrap_or_else(|| {
             1 + (((self.o.lat * 1000.0).abs() as u64 + (self.o.lon * 1000.0).abs() as u64) % 5) as u8
         });
@@ -1109,7 +1109,7 @@ impl GamifyCtx<'_> {
                 return false;
             }
             let look = self.s.pick(100_000) as u32;
-            let (length_m, width_m) = dims.unwrap_or_else(|| sim::map::car_sized(sim::map::country(self.map), sim::map::PARKED_CAR_LENGTH_M, look));
+            let (length_m, width_m) = dims.unwrap_or_else(|| sim::map::car_sized(sim::map::PARKED_CAR_LENGTH_M, look));
             let phase_s = self.s.range(0.0, headway_s);
             out.push(sim::humans::TrafficFlow { route, headway_s, phase_s, length_m, width_m, vehicle, look });
             true

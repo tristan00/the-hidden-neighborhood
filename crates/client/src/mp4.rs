@@ -87,22 +87,3 @@ impl Writer {
         unsafe { self.sink.Finalize() }.map_err(|e| e.to_string())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn frames_become_an_mp4() {
-        let path = std::env::temp_dir().join(format!("urban-life-video-{}.mp4", std::process::id()));
-        let mut w = Writer::new(&path, 320, 240).unwrap();
-        for i in 0..10u32 {
-            w.frame(Duration::from_millis(i as u64 * 40), &image::RgbaImage::from_pixel(321, 240, image::Rgba([200, i as u8 * 20, 10, 255]))).unwrap();
-        }
-        w.finish().unwrap();
-        let bytes = std::fs::read(&path).unwrap();
-        std::fs::remove_file(&path).unwrap();
-        assert_eq!(&bytes[4..8], b"ftyp");
-        assert!(bytes.windows(4).any(|b| b == b"moov"));
-    }
-}

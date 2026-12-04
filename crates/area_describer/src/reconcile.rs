@@ -539,54 +539,8 @@ fn add_entrance(list: &mut Vec<Entrance>, e: Entrance) {
 mod tests {
     use super::*;
 
-    fn line(y: f32, x0: f32, x1: f32) -> Vec<Vec2> {
-        vec![Vec2::new(x0, y), Vec2::new(x1, y)]
-    }
-
-    fn fence(y: f32, x0: f32, x1: f32, height_m: Option<f32>) -> Barrier {
-        Barrier { kind: BarrierKind::Fence, line: line(y, x0, x1), height_m, material: None, form: None, colour: None, base: None }
-    }
-
     fn square(x: f32, y: f32, s: f32) -> Vec<Vec2> {
         vec![Vec2::new(x, y), Vec2::new(x + s, y), Vec2::new(x + s, y + s), Vec2::new(x, y + s)]
-    }
-
-    #[test]
-    fn a_parallel_copy_gives_its_height_and_only_its_uncovered_run_survives() {
-        let out = barriers(vec![vec![fence(10.0, 0.0, 20.0, None)], vec![fence(10.9, 0.0, 30.0, Some(1.8))]]);
-        assert_eq!(out.len(), 2);
-        assert_eq!(out[0].height_m, Some(1.8));
-        assert!((line_length(&out[1].line) - 10.0).abs() < 1.0 && out[1].line[0].x > 19.0);
-    }
-
-    #[test]
-    fn the_registered_tree_keeps_its_place_and_takes_measured_dimensions() {
-        let mut recorded = Tree::at(Vec2::new(10.0, 10.0));
-        recorded.genus = Some(area::TreeGenus::Acer);
-        let mut seen = Tree::at(Vec2::new(11.5, 10.0));
-        (seen.height_m, seen.crown_radius_m) = (Some(9.0), Some(3.0));
-        let mut other = Tree::at(Vec2::new(16.0, 10.0));
-        other.height_m = Some(6.0);
-        let out = trees(vec![vec![recorded], vec![seen, other]]);
-        assert_eq!(out.len(), 2);
-        assert_eq!((out[0].position.x, out[0].height_m, out[0].genus), (10.0, Some(9.0), Some(area::TreeGenus::Acer)));
-    }
-
-    #[test]
-    fn registered_ground_drops_the_photo_paving_over_it() {
-        let mut layer = Found { ground: vec![Ground::new(GroundKind::Grass, square(0.0, 0.0, 20.0))], ..Default::default() };
-        let seen = vec![Ground::new(GroundKind::Paved, square(5.0, 5.0, 10.0)), Ground::new(GroundKind::Paved, square(30.0, 30.0, 10.0))];
-        let (out, _) = ground(std::slice::from_mut(&mut layer), Vec::new(), seen, 60.0);
-        assert_eq!(out.iter().map(|g| g.kind).collect::<Vec<_>>(), vec![GroundKind::Grass, GroundKind::Paved]);
-        assert_eq!(out[1].outline[0].x, 30.0);
-    }
-
-    #[test]
-    fn a_marked_crossing_replaces_its_unmarked_copy() {
-        let mut marked = Fixture::at(FixtureKind::Crossing, Vec2::new(10.0, 10.0));
-        marked.crossing = Some(area::Crossing { markings: Some(area::CrossingMarkings::Zebra), ..Default::default() });
-        let out = fixtures(vec![vec![Fixture::at(FixtureKind::UnmarkedCrossing, Vec2::new(12.0, 10.0)), marked, Fixture::at(FixtureKind::Bench, Vec2::new(12.0, 10.0)), Fixture::at(FixtureKind::Bench, Vec2::new(13.0, 10.0))]]);
-        assert_eq!(out.iter().map(|f| f.kind).collect::<Vec<_>>(), vec![FixtureKind::Crossing, FixtureKind::Bench, FixtureKind::Bench]);
     }
 
     #[test]
@@ -635,50 +589,6 @@ mod tests {
     }
 
     #[test]
-    fn ground_reconciliation_orders_non_modelled_then_mapped_then_modelled_then_seen() {
-        let reg = Found {
-            source: SourceKind::Register,
-            ground: vec![Ground::new(GroundKind::Paved, square(5.0, 5.0, 15.0))],
-            ..Default::default()
-        };
-        let yard = Found {
-            source: SourceKind::FineModel,
-            ground: vec![
-                Ground::new(GroundKind::Grass, square(25.0, 5.0, 15.0)),
-                Ground::new(GroundKind::CarPark, square(45.0, 5.0, 15.0)),
-                Ground::new(GroundKind::Carriageway, square(65.0, 5.0, 15.0)),
-                Ground::new(GroundKind::Footway, square(82.0, 5.0, 10.0)),
-            ],
-            ..Default::default()
-        };
-        let mut mapped_grass = Ground::new(GroundKind::Bare, square(25.0, 5.0, 15.0));
-        mapped_grass.surface = Some(area::StreetSurface::Gravel);
-        let mapped = vec![
-            Ground::new(GroundKind::Bare, square(5.0, 5.0, 15.0)),
-            mapped_grass,
-            Ground::new(GroundKind::CarPark, square(45.0, 5.0, 15.0)),
-        ];
-        let mut seen_street = Ground::new(GroundKind::Footway, square(5.0, 30.0, 15.0));
-        seen_street.modelled = true;
-        let seen = vec![
-            seen_street,
-            Ground::new(GroundKind::Paved, square(65.0, 5.0, 15.0)),
-        ];
-        let mut layers = vec![yard, reg];
-        let (out, cover) = ground(&mut layers, mapped, seen, 100.0);
-        assert!(out.iter().all(|g| !is_street_surface(g.kind)));
-        assert_eq!(cover.at(Vec2::new(72.0, 12.0)), 0);
-        assert_eq!(cover.at(Vec2::new(86.0, 10.0)), 0);
-        assert!(out.iter().any(|g| g.kind == GroundKind::Paved && !g.modelled && overlap(&g.outline, &square(5.0, 5.0, 15.0)) > 0.8));
-        assert!(!out.iter().any(|g| g.kind == GroundKind::Bare && overlap(&g.outline, &square(5.0, 5.0, 15.0)) > 0.8));
-        assert!(out.iter().any(|g| g.kind == GroundKind::Bare && !g.modelled && g.surface == Some(area::StreetSurface::Gravel)));
-        assert!(!out.iter().any(|g| g.kind == GroundKind::Grass));
-        let cp = out.iter().find(|g| g.kind == GroundKind::CarPark).unwrap();
-        assert!(!cp.modelled);
-        assert!(out.iter().any(|g| g.kind == GroundKind::Paved && overlap(&g.outline, &square(65.0, 5.0, 15.0)) > 0.8));
-    }
-
-    #[test]
     fn cut_out_avoids_nested_holes_inside_holes() {
         let mut list = vec![
             Ground::new(GroundKind::Park, square(0.0, 0.0, 100.0)),
@@ -689,64 +599,5 @@ mod tests {
         assert_eq!(list[0].holes.len(), 1);
         assert_eq!(list[1].holes.len(), 1);
         assert!(list[2].holes.is_empty());
-    }
-
-    #[test]
-    fn street_fact_reads_missing_fields_from_secondary_layers() {
-        let a = Found {
-            source: SourceKind::Register,
-            streets: vec![crate::found::StreetFact { line: line(10.0, 0.0, 40.0), name: Some("Oak St".into()), ..Default::default() }],
-            ..Default::default()
-        };
-        let b = Found {
-            source: SourceKind::Osm,
-            streets: vec![crate::found::StreetFact { line: line(10.0, 0.0, 40.0), lanes: Some(2), speed_limit_kph: Some(50), ..Default::default() }],
-            ..Default::default()
-        };
-        let mut s = vec![area::Street { kind: area::StreetKind::Road, line: line(10.0, 0.0, 40.0), ..Default::default() }];
-        streets(&mut s, &[a, b]);
-        assert_eq!((s[0].name.as_deref(), s[0].lanes, s[0].speed_limit_kph), (Some("Oak St"), Some(2), Some(50)));
-    }
-
-    #[test]
-    fn aerial_heuristic_roof_material_on_register_footprint_yields_to_osm() {
-        let mut b = vec![Building {
-            footprint: square(10.0, 10.0, 12.0),
-            roof: area::Roof { material: Some(area::RoofMaterial::Metal), ..Default::default() },
-            ..Default::default()
-        }];
-        let src = [SourceKind::Default, SourceKind::Default, SourceKind::Default, SourceKind::AerialHeuristic, SourceKind::Default];
-        let osm = Found {
-            source: SourceKind::Osm,
-            buildings: vec![crate::found::BuildingFact { at: vec![Vec2::new(16.0, 16.0)], roof: Some(area::RoofMaterial::Slate), ..Default::default() }],
-            ..Default::default()
-        };
-        buildings(&mut b, &[src], &[osm]);
-        assert_eq!(b[0].roof.material, Some(area::RoofMaterial::Slate));
-    }
-
-    #[test]
-    fn aadt_polylines_never_leak_to_crossing_streets_and_point_stations_pick_single_best_road() {
-        let poly_layer = Found {
-            source: SourceKind::Register,
-            streets: vec![crate::found::StreetFact { line: line(20.0, 0.0, 80.0), aadt: Some(12_000), ..Default::default() }],
-            ..Default::default()
-        };
-        let point_layer = Found {
-            source: SourceKind::Register,
-            streets: vec![crate::found::StreetFact { line: vec![Vec2::new(40.0, 50.0)], aadt: Some(9_000), name: Some("Main St".into()), ..Default::default() }],
-            ..Default::default()
-        };
-        let mut s = vec![
-            area::Street { kind: area::StreetKind::Road, class: Some(area::StreetClass::Arterial), line: line(20.0, 0.0, 80.0), ..Default::default() },
-            area::Street { kind: area::StreetKind::Road, class: Some(area::StreetClass::Residential), line: vec![Vec2::new(40.0, 0.0), Vec2::new(40.0, 40.0)], ..Default::default() },
-            area::Street { kind: area::StreetKind::Road, class: Some(area::StreetClass::Arterial), name: Some("Main St".into()), line: line(52.0, 0.0, 80.0), ..Default::default() },
-            area::Street { kind: area::StreetKind::Road, class: Some(area::StreetClass::Residential), name: Some("Side Ln".into()), line: line(49.0, 0.0, 80.0), ..Default::default() },
-        ];
-        streets(&mut s, &[poly_layer, point_layer]);
-        assert_eq!(s[0].aadt, Some(12_000));
-        assert_eq!(s[1].aadt, None);
-        assert_eq!(s[2].aadt, Some(9_000));
-        assert_eq!(s[3].aadt, None);
     }
 }

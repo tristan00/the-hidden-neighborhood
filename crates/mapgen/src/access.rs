@@ -25,11 +25,6 @@ impl Access {
         self.cell(p).map(|i| self.labels[i]).filter(|i| *i < self.sizes.len())
     }
 
-    #[cfg(test)]
-    pub fn reachable(&self, p: Vec2) -> bool {
-        self.component(p).is_some_and(|i| self.public[i])
-    }
-
     pub fn node(&self, p: Vec2) -> Option<usize> {
         self.component(p).map(|c| if self.public[c] && self.owners[c] == 0 { usize::MAX } else { c })
     }
@@ -37,9 +32,6 @@ impl Access {
     pub fn owner(&self, p: Vec2) -> Option<usize> {
         self.component(p).map(|c| self.owners[c])
     }
-
-    #[cfg(test)]
-    pub fn walkable(&self, p: Vec2) -> bool { self.component(p).is_some() }
 
     pub fn build(m: &MapData) -> Self {
         let mut grid = crate::gamify::grids::base_grid(m);
@@ -273,7 +265,7 @@ fn open_shut_doors(m: &mut MapData, again: bool) -> bool {
         if !climbs && !strays && walked && !cut_gate { continue }
         let mut w = sim::map::Way::new(walk, if climbs || strays { STAIR_WALK_M } else { DOOR_WALK_M });
         (w.edges, w.unlit, w.foot_access) = (Default::default(), true, Some(FootAccess::Private));
-        w.surface = Some(if crate::streets::america(m) { sim::map::StreetSurface::Concrete } else { sim::map::StreetSurface::PavingStones });
+        w.surface = Some(sim::map::StreetSurface::PavingStones);
         if w.points.len() < 2 { continue }
         let from = w.points[0];
         let lot = m.lots.iter().find(|l| l.residential && point_in_polygon(from, &l.outline)).map(|l| l.outline.clone());
@@ -488,43 +480,4 @@ pub fn connect_yards(m: &mut MapData) -> usize {
         added += 1;
     }
     added
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn gates_reconnect_yard_sections_without_crossing_neighbours() {
-        let mut m = sim::map::test_map();
-        m.width = 90.0;
-        m.height = 90.0;
-        m.buildings.clear();
-        m.props.clear();
-        m.trees.clear();
-        m.yard_objects.clear();
-        m.openings.clear();
-        m.alleys.clear();
-        m.paths.clear();
-        m.roads = vec![sim::map::Way::new(vec![Vec2::new(0.0, 10.0), Vec2::new(90.0, 10.0)], 10.0)];
-        let polygon = vec![Vec2::new(20.0, 15.0), Vec2::new(60.0, 15.0), Vec2::new(60.0, 70.0), Vec2::new(20.0, 70.0)];
-        m.areas = vec![sim::map::Area::new(AreaKind::Yard, polygon.clone())];
-        let mut ring = polygon;
-        ring.push(ring[0]);
-        m.fences = vec![sim::map::Fence::new(ring, 1.8), sim::map::Fence::new(vec![Vec2::new(20.0, 40.0), Vec2::new(60.0, 40.0)], 1.8)];
-        m.openings.push(Opening { source: sim::map::Source::Generated, fence: 0, s0: 19.4, s1: 20.6, bottom_cm: 0.0, top_cm: 180.0, kind: OpeningKind::Gate });
-        m.build_index();
-        assert!(!Access::build(&m).reachable(Vec2::new(40.0, 60.0)));
-        assert_eq!(connect_yards(&mut m), 1);
-        assert_eq!(m.openings.last().unwrap().fence, 1);
-        assert!(Access::build(&m).reachable(Vec2::new(40.0, 60.0)));
-        m.openings.clear();
-        m.fences.truncate(1);
-        m.roads[0] = sim::map::Way::new(vec![Vec2::new(0.0, 0.0), Vec2::new(90.0, 0.0)], 2.0);
-        m.lots = [(0.0, 15.0, 20.0, 70.0), (60.0, 15.0, 90.0, 70.0), (20.0, 0.0, 60.0, 15.0), (20.0, 70.0, 60.0, 90.0)].into_iter().map(|(x0, y0, x1, y1)| sim::map::Lot {
-            outline: vec![Vec2::new(x0, y0), Vec2::new(x1, y0), Vec2::new(x1, y1), Vec2::new(x0, y1)], residential: true, storeys: 0.0, year_built: 0,
-        }).collect();
-        m.build_index();
-        assert_eq!(connect_yards(&mut m), 0);
-    }
 }

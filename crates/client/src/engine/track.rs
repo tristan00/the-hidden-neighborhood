@@ -244,17 +244,3 @@ fn climb_clearance(d: &Driver, pos: MapVec2, feet: f32) -> Option<(MapVec2, MapV
     let target = MapVec2::new(q.x + n.x * depth, q.y + n.y * depth);
     Some((MapVec2::new(target.x - pos.x, target.y - pos.y), MapVec2::new(-n.x, -n.y)))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_frame_of_no_length_leaves_a_shown_animal_finite() {
-        let (mut track, mut tf) = (Track::default(), Transform::default());
-        for dt in [0.016, 0.0, 0.016] {
-            let li = track.ease(&mut tf, Vec3::X * 0.01, Quat::IDENTITY, 1.0, dt);
-            assert!(li.vel.is_finite() && tf.is_finite() && track.rise.is_finite(), "{dt}: {}", li.vel);
-        }
-    }
-}

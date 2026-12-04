@@ -11,7 +11,6 @@ const MIN_OVERLAP_M2: f32 = 12.0;
 const TIGHT_M: f32 = 0.9;
 const ROOMY_M: f32 = 2.2;
 const LINE_M: f32 = 1.4;
-const STRIP_M: f32 = 2.4;
 const YARD_M: f32 = 1.0;
 const LINE_STEP_M: f32 = 1.0;
 const ESTATE_M2: f32 = 6000.0;
@@ -155,7 +154,6 @@ pub fn plot(m: &MapData, home: &[Vec2], f: &Frame, reach: Reach, others: &[&[Vec
     let c = centroid(home);
     let (u0, u1, v0) = home.iter().map(|p| f.uv(*p)).fold((f32::MAX, f32::MIN, f32::MAX), |(a, b, v), p| (a.min(p.0), b.max(p.0), v.min(p.1)));
     let wild = |p: Vec2| m.areas.iter().any(|a| (a.kind.green() || a.kind == AreaKind::Water) && a.contains(p));
-    let na = crate::streets::america(m);
     let mut depth = reach.back;
     while depth > 5.0 && (0..=4).filter(|i| wild(f.p(u0 + (u1 - u0) * *i as f32 / 4.0, v0 - depth + 1.0))).count() > 1 && !wild(c) { depth -= 1.5; }
     let mut poly = f.rect(u0 - reach.side, u1 + reach.side, v0 - depth, reach.front);
@@ -170,7 +168,7 @@ pub fn plot(m: &MapData, home: &[Vec2], f: &Frame, reach: Reach, others: &[&[Vec
         }).filter(|p| p.len() >= 3).max_by(|a, b| signed_area(a).abs().total_cmp(&signed_area(b).abs()));
         if let Some(p) = cut { poly = p; }
     }
-    let edges = m.roads.iter().map(|w| (w, w.outer_half().max(w.width * 0.5 + if na && !w.service { STRIP_M } else { 0.2 }) + 0.1)).chain(m.alleys.iter().map(|w| (w, w.width * 0.5 + 0.4))).chain(m.paths.iter().map(|w| (w, w.width * 0.5 + 0.4))).chain(m.railways.iter().map(|w| (w, 4.0)));
+    let edges = m.roads.iter().map(|w| (w, w.outer_half().max(w.width * 0.5 + 0.2) + 0.1)).chain(m.alleys.iter().map(|w| (w, w.width * 0.5 + 0.4))).chain(m.paths.iter().map(|w| (w, w.width * 0.5 + 0.4))).chain(m.railways.iter().map(|w| (w, 4.0)));
     for (w, reach) in edges {
         for s in w.points.windows(2) {
             let l = s[0].dist(s[1]);
@@ -347,7 +345,6 @@ pub fn complete(a: &area::Area, m: &mut MapData, barriers: &[(Vec2, Vec2)]) {
 pub fn entrances(a: &area::Area, m: &mut MapData) {
     let opens = |p: Vec2, own: Option<&Vec<Vec2>>| m.in_bounds(p) && !m.is_blocked_scan(p) && own.is_none_or(|o| point_in_polygon(p, o) || !m.lots.iter().any(|l| l.residential && point_in_polygon(p, &l.outline)));
     let by_building: Vec<(Vec2, Vec<area::Entrance>)> = a.all_buildings().filter(|b| !b.entrances.is_empty()).map(|b| (centroid(&b.footprint), b.entrances.clone())).collect();
-    let lanes = !crate::streets::america(m);
     let mut secondary: Vec<(usize, Vec<(u32, f32)>)> = Vec::new();
     let chosen: Vec<(usize, u32, Option<f32>)> = m.buildings.iter().enumerate().filter(|(_, b)| !outbuilding(b)).filter_map(|(bi, b)| {
         let n = b.footprint.len();
@@ -360,7 +357,7 @@ pub fn entrances(a: &area::Area, m: &mut MapData) {
             while t < FRONT_M {
                 let p = at + out * t;
                 if !m.in_bounds(p) { return if t < ROOMY_M { 0.0 } else { t } }
-                if m.roads.iter().any(|w| dist_to_way(p, w) < w.outer_half()) || m.paths.iter().chain(m.alleys.iter().filter(|_| lanes)).any(|w| dist_to_way(p, w) < w.width * 0.5) || m.areas.iter().any(|a| a.kind.street() && a.contains(p)) { return FRONT_M }
+                if m.roads.iter().any(|w| dist_to_way(p, w) < w.outer_half()) || m.paths.iter().chain(&m.alleys).any(|w| dist_to_way(p, w) < w.width * 0.5) || m.areas.iter().any(|a| a.kind.street() && a.contains(p)) { return FRONT_M }
                 if !opens(p, lot) { break }
                 t += 0.4;
             }
@@ -390,7 +387,7 @@ pub fn entrances(a: &area::Area, m: &mut MapData) {
         let shares = held(m, &b.footprint);
         let row = shares.iter().filter(|s| s.1.len() * 5 < spots(&b.footprint).len() * 3).count() > 1;
         if !is_home(b) { return None }
-        let near = |p: Vec2| m.roads.iter().map(|w| dist_to_way(p, w) - w.width * 0.5).chain(m.alleys.iter().filter(|_| lanes).map(|w| dist_to_way(p, w) - w.width * 0.5 + 4.0)).fold(f32::MAX, f32::min);
+        let near = |p: Vec2| m.roads.iter().map(|w| dist_to_way(p, w) - w.width * 0.5).chain(m.alleys.iter().map(|w| dist_to_way(p, w) - w.width * 0.5 + 4.0)).fold(f32::MAX, f32::min);
         let gather = |lot: Option<&Vec<Vec2>>| -> Vec<(u32, Option<f32>, f32, f32, bool)> {
             (0..n).flat_map(|i| {
                 let (p, q) = edge(i);

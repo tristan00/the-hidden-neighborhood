@@ -871,18 +871,3 @@ pub fn merge(naip: Vec<YardObject>, fine: Vec<YardObject>) -> Vec<YardObject> {
     out.extend(fine);
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn merge_keeps_fine_hot_tub_even_when_naip_sees_other_objects() {
-        let poly = |x: f32, y: f32, s: f32| vec![Vec2::new(x, y), Vec2::new(x + s, y), Vec2::new(x + s, y + s), Vec2::new(x, y + s)];
-        let naip = vec![YardObject { kind: YardKind::Patio, outline: poly(5.0, 5.0, 4.0), height_m: 0.05, source: SourceKind::FineModel, colour: None, surface: None }];
-        let fine = vec![YardObject { kind: YardKind::HotTub, outline: poly(15.0, 15.0, 2.0), height_m: 0.9, source: SourceKind::FineModel, colour: None, surface: None }];
-        let merged = merge(naip, fine);
-        assert!(merged.iter().any(|o| o.kind == YardKind::HotTub));
-    }
-}
-

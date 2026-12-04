@@ -259,11 +259,6 @@ pub struct Sheet {
 }
 
 impl Sheet {
-    #[cfg(test)]
-    pub fn triangles(&self) -> usize {
-        self.idx.len() / 3
-    }
-
     pub fn grid(&mut self, nu: usize, nv: usize, wrap: bool, flip: bool, at: &dyn Fn(usize, usize) -> Vec3, dress: &dyn Fn(Vec3, Vec3, usize, usize) -> Option<Skin>) {
         let w = nu + 1;
         let p: Vec<Vec3> = (0..=nv).flat_map(|j| (0..=nu).map(move |i| (i, j))).map(|(i, j)| at(if wrap { i % nu } else { i }, j)).collect();

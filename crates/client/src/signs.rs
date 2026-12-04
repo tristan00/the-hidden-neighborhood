@@ -19,7 +19,7 @@ struct ShopNames {
 #[derive(Deserialize)]
 struct SignData {
     store: HashMap<String, Vec<[[u8; 3]; 3]>>,
-    shop_names: HashMap<String, ShopNames>,
+    shop_names: ShopNames,
 }
 
 static SIGN_DATA: LazyLock<SignData> = LazyLock::new(|| {
@@ -84,7 +84,7 @@ pub fn ink_for(bg: [u8; 3]) -> [u8; 3] {
     }
 }
 
-pub fn store_palette(cat: sim::map::StoreCategory, key: &str, country: &str) -> ([u8; 3], [u8; 3], [u8; 3]) {
+pub fn store_palette(cat: sim::map::StoreCategory, key: &str) -> ([u8; 3], [u8; 3], [u8; 3]) {
     use sim::map::StoreCategory as C;
     let h = key.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619)) as usize;
     let group = match cat {
@@ -95,17 +95,15 @@ pub fn store_palette(cat: sim::map::StoreCategory, key: &str, country: &str) -> 
         C::Supermarket | C::Convenience | C::Department => "supermarket",
         C::Clothing | C::Books | C::Furniture | C::PetStore => "clothing",
         C::Bank => "bank",
-        _ => match country { "FR" => "fr", "GB" | "IE" => "gb", _ => "default" },
+        _ => "default",
     };
     let list = &SIGN_DATA.store[group];
     let [bg, fg, accent] = list[h % list.len()];
     (bg, fg, accent)
 }
 
-pub fn local_shop_name(country: &str, restaurant: bool, seed: u32) -> &'static str {
-    let key = match country { "FR" => "fr", "DE" | "AT" | "CH" => "de", "NL" | "BE" => "nl", "GB" | "IE" => "gb", _ => "default" };
-    let names = &SIGN_DATA.shop_names[key];
-    let list = if restaurant { &names.restaurant } else { &names.shop };
+pub fn local_shop_name(restaurant: bool, seed: u32) -> &'static str {
+    let list = if restaurant { &SIGN_DATA.shop_names.restaurant } else { &SIGN_DATA.shop_names.shop };
     &list[seed as usize % list.len()]
 }
 

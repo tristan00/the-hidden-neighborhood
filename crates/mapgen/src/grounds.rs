@@ -3,8 +3,7 @@ use sim::map::{bbox, dist_seg, dist_to_boundary, dist_to_way, point_in_polygon, 
 
 const STEP_M: f32 = 0.5;
 const SLIVER_M: f32 = 1.7;
-const WALL_M: f32 = 2.4;
-const US_WALL_M: f32 = 1.4;
+const WALL_M: f32 = 2.0;
 const FRONTAGE_M: f32 = 9.0;
 const HEDGE_HALF_M: f32 = 0.45;
 const MIN_RUN: usize = 4;
@@ -49,7 +48,6 @@ fn near<T: Copy>(all: &[((Vec2, Vec2), T)], p: Vec2) -> Vec<T> {
 }
 
 pub fn forecourts(m: &mut MapData) {
-    let na = streets::america(m);
     let lots: Vec<_> = m.lots.iter().filter(|l| l.residential).map(|l| (bbox(&l.outline), &l.outline)).collect();
     let walls: Vec<_> = m.buildings.iter().map(|b| (bbox(&b.footprint), b)).collect();
     let green: Vec<_> = m.areas.iter().filter(|a| a.kind.green() || a.kind == AreaKind::Water).map(|a| (bbox(&a.polygon), a)).collect();
@@ -72,15 +70,15 @@ pub fn forecourts(m: &mut MapData) {
             while g < FRONTAGE_M {
                 let p = at(start + g);
                 if let Some(b) = walls.iter().find(|b| point_in_polygon(p, &b.footprint)) {
-                    let reach = if na { US_WALL_M } else if trade(b) { FRONTAGE_M } else { WALL_M };
-                    return if g <= reach { g + 0.05 } else { lot.filter(|_| !na).unwrap_or(0.0) }
+                    let reach = if trade(b) { FRONTAGE_M } else { WALL_M };
+                    return if g <= reach { g + 0.05 } else { lot.unwrap_or(0.0) }
                 }
                 if green.iter().any(|a| a.contains(p)) { return 0.0 }
-                if rails.iter().any(|(s, half)| dist_seg(p, s[0], s[1]) < *half) || raised.iter().any(|y| point_in_polygon(p, &y.outline)) { return if na || g > SLIVER_M { lot.filter(|_| !na).unwrap_or(0.0) } else { g } }
+                if rails.iter().any(|(s, half)| dist_seg(p, s[0], s[1]) < *half) || raised.iter().any(|y| point_in_polygon(p, &y.outline)) { return if g > SLIVER_M { lot.unwrap_or(0.0) } else { g } }
                 if lot.is_none() && g <= SLIVER_M && lots.iter().any(|l| point_in_polygon(p, l)) { lot = Some(g); }
                 g += 0.1;
             }
-            lot.filter(|_| !na).unwrap_or(0.0)
+            lot.unwrap_or(0.0)
         };
         let n = (total / STEP_M) as usize;
         let mut spots: Vec<(Vec2, Vec2, f32)> = (0..=n).map(|i| { let (q, u) = w.at(i as f32 * STEP_M); (q, u, depth(q, u)) }).collect();
@@ -100,7 +98,6 @@ pub fn forecourts(m: &mut MapData) {
 }
 
 pub fn yards(m: &mut MapData, seen: &crate::paving::Seen) {
-    let na = streets::america(m);
     let core = |b: &Building| {
         let c = plots::centroid(&b.footprint);
         m.buildings.iter().filter(|o| public(o) && size(o) > 60.0 && plots::centroid(&o.footprint).dist(c) < CORE_M).count() >= CORE_BUILDINGS
@@ -119,11 +116,11 @@ pub fn yards(m: &mut MapData, seen: &crate::paving::Seen) {
         let c = plots::centroid(&b.footprint);
         let others: Vec<&[Vec2]> = m.buildings.iter().filter(|o| !std::ptr::eq(*o, b) && !plots::outbuilding(o)).map(|o| o.footprint.as_slice()).filter(|o| plots::centroid(o).dist(c) < plots::NEIGHBOUR_M).collect();
         let polygon = [1.0, 0.7, 0.45, 0.3].into_iter().filter_map(|k| plots::plot(m, &b.footprint, &f, plots::Reach { side: 11.0 * k * reach, front: 40.0 * k * reach, back: 18.0 * k * reach }, &others)).find(|p| {
-            if crate::paving::ragged(p) || na && seen.any && seen.over(p) < PAVED_SEEN { return false }
+            if crate::paving::ragged(p) || seen.any && seen.over(p) < PAVED_SEEN { return false }
             let spots = plots::spots(p);
             spots.iter().filter(|q| green(**q)).count() as f32 <= spots.len() as f32 * GREEN_SHARE
         });
-        if trade(b) && !na {
+        if trade(b) {
             let (u0, u1, front) = b.footprint.iter().map(|p| f.uv(*p)).fold((f32::MAX, f32::MIN, f32::MIN), |(a, z, v), p| (a.min(p.0), z.max(p.0), v.max(p.1)));
             let mid = (u0 + u1) * 0.5;
             let deep = (0..28).map(|k| k as f32 * 0.5).find(|d| streets::on_street(m, f.p(mid, front + d))).map_or(TERRACE_M, |d| d + 0.3);

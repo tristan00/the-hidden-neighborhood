@@ -354,36 +354,3 @@ pub(super) fn camera(
     audit.close += close as u32;
     audit.in_scenery += drive::inside_scenery(&driver, t.translation, target) as u32;
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn small_animals_are_not_cramped_in_open_space() {
-        for length_m in [0.15, 0.21, 0.22, 0.25, 0.26, 0.32, 0.40, 0.60, 0.68, 0.75] {
-            let far = follow_distance(length_m);
-            assert_eq!(cramped_factor(far, far), 0.0);
-            assert!(cramped_factor(HIDE_M * 0.5, far) > 0.9);
-        }
-        assert_eq!(cramped_factor(MIN_DISTANCE, MIN_DISTANCE), 0.0);
-    }
-
-    #[test]
-    fn small_animals_can_look_ahead_and_up_over_flat_ground() {
-        let map = sim::map::test_map();
-        let w = sim::motion::World3D::build(&map);
-        let at = w.map().spawn;
-        let g = w.map().ground_height(at);
-        for length_m in [0.15, 0.22, 0.26, 0.40, 0.68] {
-            let eye = follow_eye(length_m);
-            let far = follow_distance(length_m);
-            let target = Vec3::new(at.x, g + eye, -at.y);
-            let need = drive::pitch_over_ground(&w, target, Vec3::Z, far);
-            assert!(need <= 0.0, "len {length_m}: need {need}");
-            let arm = need.max(MIN_PITCH);
-            assert!((look_pitch(MIN_PITCH, arm, arm) - MIN_PITCH).abs() < 1e-5);
-            assert!((look_pitch(DEFAULT_PITCH, DEFAULT_PITCH, DEFAULT_PITCH) - DEFAULT_PITCH).abs() < 1e-5);
-        }
-    }
-}

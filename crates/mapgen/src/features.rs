@@ -250,10 +250,7 @@ impl Maker<'_> {
     }
 
     fn openings(&mut self) {
-        let hedgehogs = self.m.ecology.as_ref().map_or_else(
-            || matches!(self.m.region.as_str(), "uk_ireland" | "europe_central"),
-            |e| e.wildlife.iter().any(|(s, c)| s == "european_hedgehog" && *c > 0),
-        );
+        let hedgehogs = self.m.ecology.as_ref().is_some_and(|e| e.wildlife.iter().any(|(s, c)| s == "european_hedgehog" && *c > 0));
         let yards: Vec<usize> = (0..self.m.areas.len()).filter(|&i| self.m.areas[i].kind == AreaKind::Yard).collect();
         for fi in 0..self.m.fences.len() {
             let pts = self.m.fences[fi].points.clone();
@@ -294,7 +291,7 @@ impl Maker<'_> {
     }
 
     fn pipes(&mut self) {
-        let cast_iron = if matches!(self.m.region.as_str(), "uk_ireland" | "europe_central") { 0.6 } else { 0.3 };
+        let cast_iron = 0.4;
         let yards: Vec<usize> = (0..self.m.areas.len()).filter(|&i| self.m.areas[i].kind == AreaKind::Yard).collect();
         for bi in 0..self.m.buildings.len() {
             let b = self.m.buildings[bi].clone();

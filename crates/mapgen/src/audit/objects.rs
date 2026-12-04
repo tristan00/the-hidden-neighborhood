@@ -132,13 +132,11 @@ fn drains(m: &MapData, out: &mut Vec<Check>) {
 }
 
 fn sidewalks(m: &MapData, out: &mut Vec<Check>) {
-    let na = streets::america(m);
-    let walks = na && m.roads.iter().filter(|w| w.walked()).count() * 3 > m.roads.iter().filter(|w| !w.service && w.class != Some(StreetClass::Motorway)).count();
     let (mut missing, mut n) = (Vec::new(), 0);
     for w in m.roads.iter().filter(|w| w.drawn && !w.service && !w.unpaved && !matches!(w.class, Some(StreetClass::Motorway | StreetClass::LivingStreet | StreetClass::Track))) {
         for left in [true, false] {
             let fronts = streets::fronting(m, w, left);
-            if fronts < if na && !walks { streets::ROW_HOMES } else { 4.0 } { continue }
+            if fronts < 4.0 { continue }
             if w.sidewalk_modelled && fronts < streets::ROW_HOMES { continue }
             n += 1;
             let (q, u) = w.at(w.along_to(w.points.len() - 1) * 0.5);

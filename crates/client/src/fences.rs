@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use sim::map::{vary, BarrierForm, Fence, FenceMaterial, MapData, Opening, OpeningKind, Vec2 as MapVec2, WallKind, COPING, FENCE_CAP as CAP, HEDGE_REACH, PIER};
+use sim::map::{vary, BarrierForm, Fence, FenceMaterial, Opening, OpeningKind, Vec2 as MapVec2, WallKind, COPING, FENCE_CAP as CAP, HEDGE_REACH, PIER};
 
 use crate::engine::look;
 use crate::flora::leaves::{Card, LeafGeo};
@@ -23,7 +23,6 @@ struct Skin {
 
 pub struct Run<'a> {
     f: &'a Fence,
-    map: &'a MapData,
     skin: Skin,
     seed: u32,
 }
@@ -55,7 +54,7 @@ fn chain_sheet(leaf: &mut LeafGeo, k: &Kit, len: f32, y0: f32, y1: f32) {
 }
 
 impl<'a> Run<'a> {
-    pub fn new(f: &'a Fence, map: &'a MapData, fi: usize) -> Run<'a> {
+    pub fn new(f: &'a Fence, fi: usize) -> Run<'a> {
         let seed = vary(f.points[0].x, f.points[0].y, fi as u32 + 7);
         let dye = f.colour.map(rgb3);
         let aged = [candy(156, 122, 88), candy(142, 120, 98), candy(168, 128, 86), candy(132, 118, 102)][seed as usize % 4];
@@ -67,7 +66,7 @@ impl<'a> Run<'a> {
             stone: dye.unwrap_or(candy(164, 156, 140)),
             coping: tone(&look::CONCRETE, 1.2),
         };
-        Run { f, map, skin, seed }
+        Run { f, skin, seed }
     }
 
     fn form(&self) -> FenceMaterial {
@@ -132,7 +131,7 @@ impl<'a> Run<'a> {
         let mut k = s.kit(&mut l.solid);
         if self.masonry() {
             let brick = f.material == FenceMaterial::Brick;
-            let (surface, bond) = vernacular::wall(if brick { WallKind::Brick } else { WallKind::Stone }, self.map);
+            let (surface, bond) = vernacular::wall(if brick { WallKind::Brick } else { WallKind::Stone });
             k.paint(if brick { self.skin.brick } else { self.skin.stone }, surface, if brick { bond } else { 0.2 });
             k.g.cuboid(k.at + Vec3::Y * (y0 + y1) * 0.5, Vec3::new(len, y1 - y0, 0.22), s.yaw());
             return;

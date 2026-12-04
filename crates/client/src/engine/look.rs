@@ -16,14 +16,10 @@ const fn swatch(hex: &'static str) -> Swatch {
 
 pub const INK: Swatch = swatch("#26231F");
 pub const GRASS_LIT: Swatch = swatch("#5C7040");
-pub const GRASS_SHADE: Swatch = swatch("#46582F");
 pub const PAVEMENT: Swatch = swatch("#E4E0D6");
 pub const CONCRETE: Swatch = swatch("#A8A49B");
 pub const ASPHALT: Swatch = swatch("#48494B");
 pub const ROAD: Swatch = swatch("#6A6A6A");
-pub const WALL_PERIWINKLE: Swatch = swatch("#8D9BB8");
-pub const WALL_CORAL: Swatch = swatch("#C27467");
-pub const WALL_BUTTER: Swatch = swatch("#E1C78E");
 pub const FENCE_WOOD: Swatch = swatch("#A47852");
 pub const WATER: Swatch = swatch("#3F5F5E");
 pub const SKY_HORIZON: Swatch = swatch("#D6E6F5");

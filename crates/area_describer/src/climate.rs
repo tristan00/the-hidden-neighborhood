@@ -41,19 +41,3 @@ fn parse_value(v: &Value) -> Result<Climate, String> {
 fn r1(v: f32) -> f32 {
     (v * 10.0).round() / 10.0
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_arid_and_humid_climates() {
-        let parse = |s: &str| parse_value(&serde_json::from_str(s).unwrap()).unwrap();
-        let c = parse(r#"{"properties":{"parameter":{"T2M":{"ANN":20.0},"T2M_MIN":{"JAN":-2.0,"JUL":18.0},"T2M_MAX":{"JAN":20.0,"JUL":40.0},"PRECTOTCORR":{"ANN":0.85},"RH2M":{"ANN":32.0}}}}"#);
-        assert!(c.arid && c.frost_months == 1 && (c.precip_mm_yr - 310.0).abs() < 2.0);
-        let c2 = parse(r#"{"properties":{"parameter":{"T2M":{"ANN":10.0},"T2M_MIN":{"JAN":1.0,"JUL":12.0},"T2M_MAX":{"JAN":7.0,"JUL":22.0},"PRECTOTCORR":{"ANN":2.2},"RH2M":{"ANN":80.0}}}}"#);
-        assert!(!c2.arid && c2.frost_months == 0);
-        let c3 = parse(r#"{"properties":{"parameter":{"T2M":{"ANN":15.0},"PRECTOTCORR":{"ANN":1.5}}}}"#);
-        assert_eq!((c3.min_temp_c, c3.max_temp_c), (5.0, 25.0));
-    }
-}

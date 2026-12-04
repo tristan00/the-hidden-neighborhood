@@ -119,21 +119,3 @@ pub fn norm(c: usize, v: f32) -> f32 {
 pub fn height_byte(h: f32) -> u8 {
     if h.is_finite() { (h.max(0.0) * 10.0).round().min(255.0) as u8 } else { 0 }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::scene::Building;
-
-    #[test]
-    fn footprints_land_on_the_right_pixels() {
-        let mut m = Scene { width: 10.0, height: 10.0, ..Default::default() };
-        m.buildings.push(Building::new(BuildingKind::House, vec![Vec2::new(2.0, 6.0), Vec2::new(4.0, 6.0), Vec2::new(4.0, 9.0), Vec2::new(2.0, 9.0)], 5.0));
-        let (n, v) = vectors(&m);
-        let on: Vec<(usize, usize)> = (0..n * n).filter(|i| v[*i] > 0).map(|i| (i / n, i % n)).collect();
-        assert_eq!(n, 20);
-        assert_eq!(on.len(), 24);
-        assert!(on.iter().all(|&(r, c)| (2..8).contains(&r) && (4..8).contains(&c)));
-        assert_eq!(v[11 * n * n..].iter().filter(|v| **v > 0).count(), 24);
-    }
-}

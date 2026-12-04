@@ -41,6 +41,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         println!("wrote {out}: buildings {homes:?}");
         return Ok(());
     }
+    if args.first().is_some_and(|a| a == "interiors") {
+        let usage = "usage: mapgen interiors AREA.json OUT.json";
+        let [path, out] = &args[1..] else { return Err(usage.into()) };
+        let m = mapgen::gamify_area(&area::Area::from_json(&std::fs::read_to_string(path)?)?, DEFAULT_SEED)?;
+        let mut rows = Vec::new();
+        for it in &m.interiors {
+            for (ri, r) in it.rooms.iter().enumerate() {
+                if r.outline.len() < 3 { continue; }
+                let k = r.outline.len() as f32;
+                let c = r.outline.iter().fold(sim::map::Vec2::new(0.0, 0.0), |a, p| sim::map::Vec2::new(a.x + p.x / k, a.y + p.y / k));
+                let corner = r.outline.iter().max_by(|a, b| (a.x - c.x).hypot(a.y - c.y).total_cmp(&(b.x - c.x).hypot(b.y - c.y))).copied().unwrap_or(c);
+                let cam = sim::map::Vec2::new(corner.x + (c.x - corner.x) * 0.25, corner.y + (c.y - corner.y) * 0.25);
+                let heading = (c.x - cam.x).atan2(c.y - cam.y).to_degrees();
+                let z = it.levels.get(r.level as usize).map_or(m.buildings[it.building as usize].base_m, |l| l.floor_z) + 1.5;
+                let area_m2 = sim::map::signed_area(&r.outline).abs();
+                rows.push(format!("{{\"building\":{},\"room\":{ri},\"level\":{},\"kind\":\"{}\",\"area_m2\":{area_m2:.1},\"x\":{:.2},\"y\":{:.2},\"z\":{z:.2},\"heading\":{heading:.1}}}", it.building, r.level, r.kind.name(), cam.x, cam.y));
+            }
+        }
+        std::fs::write(out, format!("[{}]", rows.join(",")))?;
+        return Ok(());
+    }
     if args.first().is_some_and(|a| a == "homes") {
         let usage = "usage: mapgen homes AREA.json OUT.json";
         let [path, out] = &args[1..] else { return Err(usage.into()) };

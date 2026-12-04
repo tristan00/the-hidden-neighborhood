@@ -137,10 +137,9 @@ impl<'a> B<'a> {
         let old = year > 0 && year < 1950;
         let home = matches!(self.b.kind, BuildingKind::House | BuildingKind::Terrace | BuildingKind::Apartments);
         let edges = self.edges();
-        let country = map.country.as_str();
-        let historic = year > 0 && year < 1919 || year == 0 && self.b.kind == BuildingKind::Terrace && matches!(country, "GB" | "IE" | "NL" | "BE");
+        let historic = year > 0 && year < 1919;
         let (bay, width, height): (f32, f32, f32) = if historic {
-            match country { "US" | "CA" => (2.0, 0.95, 1.8), "NL" | "BE" => (1.9, 1.1, 1.9), "DE" | "AT" => (2.4, 1.15, 1.9), _ => (2.3, 0.95, 1.65) }
+            (2.2, 1.0, 1.75)
         } else if year >= 1986 { (3.0, 1.8, 1.9) } else if year >= 1946 { (3.0, 2.0, 1.3) } else { (2.6, 1.3, 1.4) };
         let front = door_at.map(|p| self.edge_of(p).0);
         let back = if matches!(self.b.kind, BuildingKind::Shed | BuildingKind::Garage) {

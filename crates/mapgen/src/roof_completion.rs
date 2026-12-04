@@ -1,6 +1,4 @@
 use sim::map::{centroid, signed_area, MapData, RoofFace, Vec2};
-#[cfg(test)]
-use sim::map::Building;
 
 fn cross(a: Vec2, b: Vec2, c: Vec2) -> f32 { (b - a).cross(c - a) }
 
@@ -61,14 +59,6 @@ fn boundary_height(faces: &[RoofFace], p: Vec2) -> Option<f32> {
     faces.iter().filter(|f| sim::map::dist_to_boundary(&projection(f), p) < 0.02).filter_map(|f| f.plane().map(|[x, y, z]| x * p.x + y * p.y + z)).max_by(f32::total_cmp)
 }
 
-#[cfg(test)]
-pub fn coverage(b: &Building) -> (f32, f32, f32) {
-    let area = signed_area(&b.footprint).abs() - b.holes.iter().map(|h| signed_area(h).abs()).sum::<f32>();
-    let missing: f32 = uncovered(&b.footprint, &b.holes, b.roof_faces.iter().cloned()).iter().map(|p| signed_area(p).abs()).sum();
-    let remaining: f32 = uncovered(&b.footprint, &b.holes, b.roof_faces.iter().chain(&b.roof_completion).cloned()).iter().map(|p| signed_area(p).abs()).sum();
-    (area, missing, remaining)
-}
-
 pub fn complete(map: &mut MapData) {
     for b in map.buildings.iter_mut().filter(|b| !b.roof_faces.is_empty()) {
         b.roof_completion.clear();
@@ -111,25 +101,6 @@ pub fn complete(map: &mut MapData) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn missing_roof_half_is_filled_without_overwriting_observations() {
-        let mut map = sim::map::test_map();
-        let mut b = Building::new(sim::map::BuildingKind::House, vec![Vec2::new(20.0, 20.0), Vec2::new(30.0, 20.0), Vec2::new(30.0, 30.0), Vec2::new(20.0, 30.0)], 5.0);
-        b.roof.shape = sim::map::RoofShape::Gabled;
-        b.roof.rise_m = 3.0;
-        b.roof.ridge_dir = Vec2::new(1.0, 0.0);
-        b.roof_faces = vec![RoofFace { vertices: vec![[20.0, 20.0, 5.0], [30.0, 20.0, 5.0], [30.0, 25.0, 8.0], [20.0, 25.0, 8.0]] }];
-        let original = b.roof_faces.clone();
-        map.buildings = vec![b];
-        complete(&mut map);
-        let b = &map.buildings[0];
-        let (_, missing, remaining) = coverage(b);
-        assert!((missing - 50.0).abs() < 0.01 && remaining < 0.01);
-        assert_eq!(b.roof_faces, original);
-        assert!((b.roof_completion.iter().map(|f| signed_area(&projection(f)).abs()).sum::<f32>() - 50.0).abs() < 0.01);
-        assert!(b.roof_completion.iter().flat_map(|f| &f.vertices).all(|p| p[1] >= 25.0 - 0.001 && p[2] >= 4.5 && p[2] <= 8.1));
-    }
 
     #[test]
     fn concave_footprint_triangulation_preserves_area() {

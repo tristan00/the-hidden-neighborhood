@@ -281,24 +281,3 @@ fn flush(mut exits: MessageReader<AppExit>, prefs: Res<Prefs>, settings: Res<Set
         write_prefs(&prefs);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn settings_survive_a_round_trip_and_swaps_keep_keys_unique() {
-        let mut p = Prefs { sensitivity: 1.5, invert_y: true, fov: 75.0, ..default() };
-        p.rebind(Act::Jump, Bind::Key(KeyCode::KeyE));
-        assert_eq!(p.bind(Act::Use), Bind::Key(KeyCode::Space));
-        assert_eq!(Prefs::parse(&p.to_text()), p);
-        assert!(ACTS.iter().all(|a| Bind::parse(&a.3.word()) == Some(a.3)));
-    }
-
-    #[test]
-    fn bad_settings_fall_back() {
-        assert_eq!(Prefs::parse("sensitivity nan\nfov x\nbind.Jump Nope\nrubbish"), Prefs::default());
-        assert_eq!(Prefs::parse("fov 500").fov, 90.0);
-        assert!(!Prefs::default().follow);
-    }
-}

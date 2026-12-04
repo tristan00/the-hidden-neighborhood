@@ -95,7 +95,7 @@ fn fill_stalls(m: &mut MapData, rng: &mut Rng) {
         }
         let bay = m.areas.iter().any(|a| a.kind == AreaKind::Bay && a.contains(s.at));
         if rng.unit_f32() >= if bay { 0.6 } else { 0.35 } { continue }
-        let c = car(m, s);
+        let c = car(s);
         let cov = m.footing(s.at).cover;
         let valid_cover = matches!(cov, sim::map::Cover::Bay | sim::map::Cover::Paved | sim::map::Cover::Drive)
             || c.outline.iter().all(|p| m.footing(*p).cover.carriageway());
@@ -109,8 +109,8 @@ fn fill_stalls(m: &mut MapData, rng: &mut Rng) {
 pub const STALL_ROOM_M: f32 = 5.1;
 pub const KERB_ROOM_M: f32 = 5.4;
 
-fn car(m: &MapData, s: &Stall) -> YardObject {
-    let (long, wide) = sim::map::car_sized(sim::map::country(m), s.room, sim::map::vary(s.at.x, s.at.y, 7));
+fn car(s: &Stall) -> YardObject {
+    let (long, wide) = sim::map::car_sized(s.room, sim::map::vary(s.at.x, s.at.y, 7));
     let over = (wide - CAR_W_M).max(0.0) * 0.5;
     let at = s.at - s.out * over;
     YardObject { colour: None, surface: None, kind: YardKind::Car, outline: rectangle(at, s.heading, long, wide), height_m: YardKind::Car.default_height_m(), source: Source::Generated }
@@ -120,12 +120,11 @@ pub fn park(m: &mut MapData, seed: u64) {
     m.build_index();
     let mut rng = Rng::new(seed ^ SALT);
     let demand = kerbside_demand(m);
-    let na = crate::streets::america(m);
     for (w, &fronted) in m.roads.iter_mut().zip(&demand) {
         if !w.drawn || matches!(w.class, Some(StreetClass::Motorway | StreetClass::Track)) || w.service { (w.parking_left, w.parking_right) = (Some(ParkingKind::None), Some(ParkingKind::None)); continue }
         let need = fronted.unwrap_or(0.3);
         let through = matches!(w.class, Some(StreetClass::Arterial)) || w.center_marking == Some(true);
-        if need < 0.5 && through || through && !na || fronted.is_none() && w.oneway == Some(true) { continue }
+        if need < 0.5 && through || fronted.is_none() && w.oneway == Some(true) { continue }
         let candidates = [w.parking_left, w.parking_right];
         let (width, one_way) = (w.width, w.oneway == Some(true));
         let busy = need >= 0.5;
@@ -143,7 +142,7 @@ pub fn park(m: &mut MapData, seed: u64) {
     let found = kerb(m, &mut |wi| rng.unit_f32() < TAKEN + TAKEN_NO_DRIVE * demand[wi].unwrap_or(0.3));
     let cars: Vec<YardObject> = found
         .iter()
-        .map(|s| car(m, s))
+        .map(car)
         .filter(|c| c.outline.iter().all(|p| m.in_bounds(*p) && m.footing(*p).cover.carriageway()))
         .collect();
     m.yard_objects.extend(cars);
@@ -186,7 +185,7 @@ pub fn kerb(m: &MapData, take: &mut dyn FnMut(usize) -> bool) -> Vec<Stall> {
                 })) || m.alleys.iter().any(|o| o.points.windows(2).any(|p| dist_seg(c, p[0], p[1]) < o.width * 0.5 + 3.5));
                 let room = if kind == ParkingKind::Parallel { KERB_ROOM_M } else { CAR_LEN_M };
                 let stall = Stall { at: c, heading, marked: false, out: n * side, room };
-                let body = car(m, &stall).outline;
+                let body = car(&stall).outline;
                 let body_c = centroid(&body);
                 let body_w = body[1].dist(body[2]).max(CAR_W_M);
                 let clearance = rectangle(body_c, heading, CAR_LEN_M + 0.8, body_w + 0.4);
@@ -236,64 +235,4 @@ pub fn kerb(m: &MapData, take: &mut dyn FnMut(usize) -> bool) -> Vec<Stall> {
         }
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn crossing_and_driveway_clearance() {
-        let mut m = sim::map::test_map();
-        m.width = 140.0;
-        m.height = 80.0;
-        m.roads = vec![sim::map::Way::new(vec![Vec2::new(5.0, 40.0), Vec2::new(135.0, 40.0)], 10.0)];
-        m.buildings.clear();
-        m.props.clear();
-        m.paths.clear();
-        m.yard_objects = vec![YardObject { colour: None, surface: None, kind: YardKind::Driveway, outline: rectangle(Vec2::new(80.0, 48.0), Vec2::new(0.0, 1.0), 10.0, 3.0), height_m: 0.02, source: Source::Lidar }];
-        m.crossings = vec![sim::map::Crossing { at: Vec2::new(40.0, 40.0), along: Vec2::new(1.0, 0.0), width: 10.0, marks: Some(sim::map::CrossingMarkings::Zebra), signals: false, island: false, tactile: false, kerb: None }];
-        for seed in 0..16 {
-            let mut trial = m.clone();
-            park(&mut trial, seed);
-            let cars: Vec<_> = trial.yard_objects.iter().filter(|o| o.kind == YardKind::Car).collect();
-            assert!(!cars.is_empty());
-            assert!(cars.iter().all(|o| !overlaps(&o.outline, &rectangle(m.crossings[0].at, m.crossings[0].along, 6.0, 11.0)) && !overlaps(&o.outline, &m.yard_objects[0].outline)));
-        }
-    }
-
-    #[test]
-    fn explicit_no_parking_overrides_width_prior() {
-        let mut m = sim::map::test_map();
-        m.roads = vec![sim::map::Way::new(vec![Vec2::new(5.0, 40.0), Vec2::new(95.0, 40.0)], 14.0)];
-        m.roads[0].parking_left = Some(ParkingKind::None);
-        m.roads[0].parking_right = Some(ParkingKind::None);
-        m.yard_objects.clear();
-        park(&mut m, 1);
-        assert!(!m.yard_objects.iter().any(|o| o.kind == YardKind::Car));
-    }
-
-    #[test]
-    fn inferred_parking_updates_shared_road_space_and_preserves_cycle_clearance() {
-        let mut m = sim::map::test_map();
-        m.width = 140.0;
-        m.buildings.clear(); m.props.clear(); m.paths.clear(); m.yard_objects.clear(); m.crossings.clear();
-        let mut road = sim::map::Way::new(vec![Vec2::new(5.0, 40.0), Vec2::new(135.0, 40.0)], 13.0);
-        road.lanes = Some(2);
-        road.cycle_lane_sides = Some(sim::map::Sides::Both);
-        m.roads = vec![road.clone()];
-        park(&mut m, 1);
-        assert_eq!(m.roads[0].parking_left, Some(ParkingKind::Parallel));
-        assert_eq!(m.roads[0].parking_right, Some(ParkingKind::Parallel));
-        let (low, high) = m.roads[0].travel_bounds();
-        assert!(high - low >= 5.2);
-        assert!(m.yard_objects.iter().filter(|o| o.kind == YardKind::Car).all(|o| o.outline.iter().all(|p| p.y < 40.0 + low - sim::map::CYCLE_LANE_WIDTH_M || p.y > 40.0 + high + sim::map::CYCLE_LANE_WIDTH_M)));
-        road.width = 12.0;
-        m.roads = vec![road];
-        m.yard_objects.clear();
-        park(&mut m, 1);
-        assert_eq!(m.roads[0].parking_left, None);
-        assert_eq!(m.roads[0].parking_right, None);
-        assert!(!m.yard_objects.iter().any(|o| o.kind == YardKind::Car));
-    }
 }

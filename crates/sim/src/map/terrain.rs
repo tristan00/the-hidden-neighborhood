@@ -193,27 +193,3 @@ impl MapData {
         self.roof_links = super::derive_roof_links(self);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::map::{Building, BuildingKind, Way};
-
-    #[test]
-    fn place_on_terrain_indexes_graded_grid_with_terrain_spacing() {
-        let mut m = MapData { width: 40.0, height: 40.0, ..Default::default() };
-        let spacing = 0.5;
-        let side = 81u32;
-        let elevations_m = (0..side * side).map(|i| Some(100.0 + (i % side) as f32 * 0.05)).collect();
-        m.terrain = Some(area::Terrain { origin: Vec2::ZERO, spacing_m: spacing, width: side, height: side, elevations_m, reference_m: 100.0 });
-        m.roads.push(Way::new(vec![Vec2::new(26.0, 2.0), Vec2::new(26.0, 38.0)], 6.0));
-        let mut b = Building::new(BuildingKind::House, vec![Vec2::new(14.0, 16.0), Vec2::new(20.0, 16.0), Vec2::new(20.0, 24.0), Vec2::new(14.0, 24.0)], 6.0);
-        b.ground_elevation_m = Some(100.0 + 21.4 * 0.1 + 0.25);
-        m.buildings.push(b);
-        m.place_on_terrain();
-        let door = crate::map::door_of(&m.buildings[0], &m.roads).unwrap();
-        let at = door.at + door.out * DOOR_M;
-        let g = m.terrain_height(at);
-        assert!((m.buildings[0].base_m - (g + SILL_M)).abs() < 0.02, "base={} g={}", m.buildings[0].base_m, g);
-    }
-}

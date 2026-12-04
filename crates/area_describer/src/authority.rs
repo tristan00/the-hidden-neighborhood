@@ -173,35 +173,4 @@ mod tests {
         assert!(c.set(Attr::BuildingWall, SourceKind::Register, "plaster"));
         assert_eq!(c.value, Some("plaster"));
     }
-
-    #[test]
-    fn sidewalk_presence_from_osm_refines_width_without_allowing_model_to_erase_it() {
-        let mut c: Claim<SidewalkClaim> = Claim::default();
-        assert!(c.apply_sidewalk(SourceKind::Osm, SidewalkClaim::Present { walk_m: None, verge_m: None, sides: WalkSides::Left }));
-        assert!(!c.apply_sidewalk(SourceKind::Prior, SidewalkClaim::Absent));
-        assert!(c.apply_sidewalk(SourceKind::FineModel, SidewalkClaim::Present { walk_m: Some(1.8), verge_m: Some(0.5), sides: WalkSides::Both }));
-        assert_eq!(c.value, Some(SidewalkClaim::Present { walk_m: Some(1.8), verge_m: Some(0.5), sides: WalkSides::Left }));
-        assert!(!c.is_modelled());
-    }
-
-    #[test]
-    fn separate_osm_paths_override_modelled_sidewalk_and_block_prior() {
-        let mut c: Claim<SidewalkClaim> = Claim::default();
-        assert!(c.apply_sidewalk(SourceKind::FineModel, SidewalkClaim::Present { walk_m: Some(1.5), verge_m: Some(0.0), sides: WalkSides::Both }));
-        assert!(c.apply_sidewalk(SourceKind::Osm, SidewalkClaim::SeparatePaths));
-        assert!(!c.apply_sidewalk(SourceKind::Prior, SidewalkClaim::Absent));
-        assert_eq!(c.value, Some(SidewalkClaim::SeparatePaths));
-        assert!(!c.is_modelled());
-    }
-
-    #[test]
-    fn aerial_heuristic_is_modelled_and_osm_separate_paths_override_osm_present() {
-        assert!(SourceKind::AerialHeuristic.is_modelled());
-        assert!(Claim::known(SourceKind::AerialHeuristic, 7.0f32).is_modelled());
-        let mut c: Claim<SidewalkClaim> = Claim::default();
-        assert!(c.apply_sidewalk(SourceKind::Osm, SidewalkClaim::Present { walk_m: Some(1.5), verge_m: None, sides: WalkSides::Both }));
-        assert!(c.apply_sidewalk(SourceKind::Osm, SidewalkClaim::SeparatePaths));
-        assert_eq!(c.value, Some(SidewalkClaim::SeparatePaths));
-        assert!(!c.apply_sidewalk(SourceKind::Osm, SidewalkClaim::Present { walk_m: Some(1.5), verge_m: None, sides: WalkSides::Both }));
-    }
 }

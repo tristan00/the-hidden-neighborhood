@@ -68,13 +68,6 @@ impl Corridors {
     }
 }
 
-#[cfg(test)]
-pub struct Usage {
-    pub kind: String,
-    pub baseline: bool,
-    pub reachable: bool,
-}
-
 fn thing_reachable(t: &Thing, grid: &sim::humans::WalkGrid, reach: &std::collections::HashSet<(u32, u32)>) -> bool {
     let reach_m: &[f32] = if t.kind == ThingKind::GardenChair { &[0.35, 0.45] } else { &[0.4, 0.65, 0.9] };
     reach_m.iter().any(|r| (0..16).any(|k| {
@@ -82,32 +75,6 @@ fn thing_reachable(t: &Thing, grid: &sim::humans::WalkGrid, reach: &std::collect
         let p = Vec2::new(t.pos.x + (t.radius_m + r) * a.cos(), t.pos.y + (t.radius_m + r) * a.sin());
         grid.cell_of(p).is_some_and(|c| reach.contains(&c)) && grid.height_clear(p, t.pos)
     }))
-}
-
-#[cfg(test)]
-pub fn usage(map: &MapData, surveyed_lots: usize) -> Vec<Usage> {
-    let base = grids::base_grid(map);
-    let homes = homes::homes(map, &base, surveyed_lots);
-    let mut final_grid = base.clone();
-    grids::add_things(&mut final_grid, &map.things);
-    let owners: Vec<_> = map.things.iter().map(|t| homes.iter().filter(|h| point_in_polygon(t.pos, &h.prop.outline)).min_by(|a, b| a.centre.dist(t.pos).total_cmp(&b.centre.dist(t.pos))).map(|h| h.prop.home)).collect();
-    let mut out = Vec::new();
-    for h in &homes {
-        let roots: Vec<_> = std::iter::once(h.prop.front_door).chain(h.prop.back_door).collect();
-        let before = &h.reachable;
-        let after = homes::reach_from(&final_grid, &roots, 12_000);
-        for (kind, at) in section_targets(map, h, &base, before) {
-            let reachable = |cells: &std::collections::HashSet<(u32, u32)>| base.cell_of(at).is_some_and(|c| cells.contains(&c));
-            let baseline = reachable(before);
-            let available = reachable(&after) || baseline && final_grid.walkable(at) && roots.iter().any(|p| final_grid.find_path(*p, at, 30.0, 30_000).is_some_and(|path| path.last().is_some_and(|last| last.dist(at) < 0.01)));
-            out.push(Usage { kind, baseline, reachable: available });
-        }
-        for (t, owner) in map.things.iter().zip(&owners) {
-            if *owner != Some(h.prop.home) { continue; }
-            out.push(Usage { kind: format!("Furniture:{:?}", t.kind), baseline: true, reachable: thing_reachable(t, &final_grid, &after) });
-        }
-    }
-    out
 }
 
 pub(crate) fn make(kind: ThingKind, pos: Vec2, facing: Vec2, radius_m: f32, height_m: f32, look: u32) -> Thing {
@@ -126,7 +93,7 @@ pub fn furnish(map: &mut MapData, seed: u64, surveyed_lots: usize) {
     let grid = grids::base_grid(map);
     let homes = homes::homes(map, &grid, surveyed_lots);
     let routes = Corridors::new(map, &homes, &grid);
-    let model = crate::fill::yard_model(&map.region);
+    let model = crate::fill::yard_model();
     let mut things = Vec::new();
     let mut taken = reserved(map);
     for h in homes.iter().filter(|h| h.kind != super::gamify::people::HomeKind::Flat) {

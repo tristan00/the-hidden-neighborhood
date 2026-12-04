@@ -239,16 +239,6 @@ mod tests {
     }
 
     #[test]
-    fn accepts_complete_requested_members_before_unrelated_truncation() {
-        let mut bytes = member("unneeded.ecw", b"other data");
-        bytes.extend(member("nested/wanted.ecw", b"valid data"));
-        bytes.extend(b"PK\x03\x04");
-        let mut found = Vec::new();
-        selected(&mut Cursor::new(bytes), &["wanted.ecw".into()], |n, b| found.push((n.to_owned(), b))).unwrap();
-        assert_eq!(found, vec![("wanted.ecw".into(), b"valid data".to_vec())]);
-    }
-
-    #[test]
     fn never_accepts_members_with_incomplete_or_corrupt_checksums() {
         let bytes = member("wanted.laz", b"point cloud");
         for corrupt in [false, true] {

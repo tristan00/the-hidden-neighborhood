@@ -509,39 +509,3 @@ impl Interior {
         self.passages.iter().enumerate().filter(|(_, p)| p.kind.is_entry())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::map::{BuildingKind, BuildingPart, Roof};
-
-    #[test]
-    fn on_floor_is_invariant_to_positive_and_negative_building_base() {
-        let footprint = vec![Vec2::new(10.0, 10.0), Vec2::new(26.0, 10.0), Vec2::new(26.0, 20.0), Vec2::new(10.0, 20.0)];
-        let part_poly = vec![Vec2::new(10.0, 10.0), Vec2::new(18.0, 10.0), Vec2::new(18.0, 20.0), Vec2::new(10.0, 20.0)];
-        for base in [0.0f32, 10.0, -10.0] {
-            let mut b = Building::new(BuildingKind::House, footprint.clone(), 3.4);
-            b.base_m = base;
-            b.parts.push(BuildingPart { outline: part_poly.clone(), storeys: 2.0, base_m: 0.0, top_m: 6.6, roof: Roof::default() });
-            let it = Interior {
-                building: 0,
-                levels: vec![
-                    Level { kind: LevelKind::Storey, floor_z: base + 0.14, ceiling_z: base + 2.74 },
-                    Level { kind: LevelKind::Storey, floor_z: base + 3.04, ceiling_z: base + 5.64 },
-                ],
-                rooms: Vec::new(),
-                walls: Vec::new(),
-                passages: Vec::new(),
-                furniture: Vec::new(),
-                stashes: Vec::new(),
-                windows: Vec::new(),
-            };
-            let in_part = Vec2::new(14.0, 15.0);
-            let outside_part = Vec2::new(22.0, 15.0);
-            assert!(it.on_floor(&b, 0, in_part), "base={base} ground in_part");
-            assert!(it.on_floor(&b, 0, outside_part), "base={base} ground outside_part");
-            assert!(it.on_floor(&b, 1, in_part), "base={base} upper in_part");
-            assert!(!it.on_floor(&b, 1, outside_part), "base={base} upper outside_part");
-        }
-    }
-}

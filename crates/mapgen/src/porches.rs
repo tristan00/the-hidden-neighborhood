@@ -12,11 +12,6 @@ fn free_ground(m: &MapData, p: Vec2) -> bool {
 }
 
 pub fn add_porches(m: &mut MapData, seed: u64) {
-    let Some((old, new)) = (match m.region.as_str() {
-        "na_east" | "na_west" => Some((0.6, 0.25)),
-        "au_east" | "au_south" | "nz" => Some((0.5, 0.15)),
-        _ => None,
-    }) else { return };
     let porched = |m: &MapData, b: &sim::map::Building| m.yard_objects.iter().any(|y| y.kind == YardKind::Porch && y.outline.iter().any(|p| sim::map::dist_to_boundary(&b.footprint, *p) < 1.0));
     let mut rng = Rng::new(seed ^ SALT);
     let mut added = Vec::new();
@@ -39,7 +34,7 @@ pub fn add_porches(m: &mut MapData, seed: u64) {
             Some(area::HouseStyle::Cape) => 0.25,
             Some(area::HouseStyle::Ranch) => 0.2,
             Some(area::HouseStyle::Contemporary | area::HouseStyle::RaisedRanch | area::HouseStyle::SplitLevel) => 0.0,
-            _ => if year >= 1950 { new } else { old },
+            _ => if year >= 1950 { 0.12 } else { 0.35 },
         };
         let p = base_p * if b.kind == BuildingKind::Terrace { 0.4 } else { 1.0 };
         if roll >= p {

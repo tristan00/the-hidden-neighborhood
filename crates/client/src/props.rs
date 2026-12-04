@@ -1,7 +1,7 @@
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use bevy::prelude::*;
-use sim::map::{land, FixtureDetail, Land, MapData, PropKind, Vec2 as MapVec2};
+use sim::map::{FixtureDetail, MapData, PropKind, SpeedUnit, Vec2 as MapVec2};
 
 use crate::engine::look;
 use crate::fixtures::{self, say, INK, WHITE};
@@ -188,56 +188,21 @@ fn mailbox(k: &mut Kit, col: Color) {
         });
 }
 
-pub fn postbox(k: &mut Kit, land: Land) {
-    match land {
-        Land::Gb => {
-            let red = candy(188, 22, 30);
-            k.paint(DARK, S::Paint, 0.4).turn(Vec3::ZERO, Vec3::Y, &[(0.275, 0.0), (0.275, 0.2), (0.255, 0.22)], 28)
-                .paint(red, S::Paint, 0.3).turn(Vec3::ZERO, Vec3::Y, &[(0.25, 0.2), (0.25, 1.28), (0.285, 1.3), (0.295, 1.34), (0.285, 1.37), (0.26, 1.4), (0.22, 1.45), (0.1, 1.5), (0.0, 1.51)], 30)
-                .paint(DARK, S::Plain, 0.0).boxed(v(0.0, 1.16, 0.246), v(0.26, 0.045, 0.03))
-                .paint(shade(red, 0.9), S::Paint, 0.3).boxes(&[(v(0.0, 1.2, 0.25), v(0.32, 0.025, 0.05)), (v(0.0, 0.68, 0.24), v(0.34, 0.72, 0.03))])
-                .paint(candy(240, 238, 230), S::Paint, 0.5).boxed(v(0.0, 0.96, 0.258), v(0.16, 0.12, 0.01))
-                .paint(candy(214, 178, 60), S::Paint, 0.4).boxed(v(0.0, 0.8, 0.258), v(0.12, 0.08, 0.008));
-        }
-        Land::De => {
-            k.paint(candy(70, 74, 78), S::Paint, 0.5).flanged_post(Vec3::Z * -0.04, 1.0, Vec2::splat(0.09), Vec2::splat(0.3), 0.03)
-                .paint(candy(250, 196, 0), S::Paint, 0.35).round(v(0.0, 1.24, 0.0), v(0.46, 0.54, 0.3), 0.025, Quat::IDENTITY)
-                .extrude(&[(-0.16, 1.5), (0.19, 1.5), (0.18, 1.53), (-0.14, 1.6)], -0.24, 0.24)
-                .paint(DARK, S::Plain, 0.0).boxed(v(0.0, 1.4, 0.152), v(0.34, 0.03, 0.01))
-                .paint(DARK, S::Paint, 0.4).ring(v(-0.05, 1.2, 0.155), 0.05, 0.01, Vec3::Z).rod(v(-0.05, 1.25, 0.155), v(0.12, 1.22, 0.155), 0.012)
-                .paint(candy(244, 244, 240), S::Paint, 0.5).boxed(v(0.0, 1.06, 0.152), v(0.2, 0.12, 0.008));
-        }
-        _ => {
-            let blue = candy(22, 52, 118);
-            k.paint(blue, S::Paint, 0.35).pair_x(0.2, 0.1, -0.2, v(0.06, 0.2, 0.06)).pair_x(0.2, 0.1, 0.2, v(0.06, 0.2, 0.06))
-                .round(v(0.0, 0.68, 0.0), v(0.52, 0.98, 0.52), 0.02, Quat::IDENTITY).dome_extrude(1.16, 0.26, 0.26, 14, -0.26, 0.26)
-                .paint(shade(blue, 0.8), S::Paint, 0.35).turned(v(0.0, 1.2, 0.235), v(0.42, 0.22, 0.03), Quat::from_rotation_x(-0.35))
-                .paint(STEEL, S::Chrome, 0.3).turned(v(0.0, 1.27, 0.262), v(0.34, 0.025, 0.03), Quat::from_rotation_x(-0.35))
-                .paint(candy(240, 240, 238), S::Paint, 0.45).boxed(v(0.0, 0.86, 0.262), v(0.4, 0.14, 0.006))
-                .pair_x(0.262, 0.86, 0.0, v(0.006, 0.14, 0.36))
-                .paint(candy(190, 30, 44), S::Paint, 0.45).boxed(v(0.0, 0.76, 0.262), v(0.4, 0.03, 0.006));
-        }
-    }
+pub fn postbox(k: &mut Kit) {
+    let blue = candy(22, 52, 118);
+    k.paint(blue, S::Paint, 0.35).pair_x(0.2, 0.1, -0.2, v(0.06, 0.2, 0.06)).pair_x(0.2, 0.1, 0.2, v(0.06, 0.2, 0.06))
+        .round(v(0.0, 0.68, 0.0), v(0.52, 0.98, 0.52), 0.02, Quat::IDENTITY).dome_extrude(1.16, 0.26, 0.26, 14, -0.26, 0.26)
+        .paint(shade(blue, 0.8), S::Paint, 0.35).turned(v(0.0, 1.2, 0.235), v(0.42, 0.22, 0.03), Quat::from_rotation_x(-0.35))
+        .paint(STEEL, S::Chrome, 0.3).turned(v(0.0, 1.27, 0.262), v(0.34, 0.025, 0.03), Quat::from_rotation_x(-0.35))
+        .paint(candy(240, 240, 238), S::Paint, 0.45).boxed(v(0.0, 0.86, 0.262), v(0.4, 0.14, 0.006))
+        .pair_x(0.262, 0.86, 0.0, v(0.006, 0.14, 0.36))
+        .paint(candy(190, 30, 44), S::Paint, 0.45).boxed(v(0.0, 0.76, 0.262), v(0.4, 0.03, 0.006));
 }
 
 pub fn pole(k: &mut Kit, st: &Street) {
     let h = st.height(9.0).clamp(3.0, 25.0);
-    k.paint(candy(116, 96, 78), S::Timber, 0.1).taper(Vec3::Y * -0.05, Vec3::Y * h, 0.16, 0.11, 14);
-    if land(st.country) == Land::Gb {
-        k.paint(STEEL, S::Galvanised, 0.0);
-        for i in 0..10 {
-            let side = if i % 2 == 0 { 1.0 } else { -1.0 };
-            k.rod(v(0.0, 2.6 + i as f32 * 0.42, 0.0), v(side * 0.3, 2.6 + i as f32 * 0.42, 0.0), 0.012);
-        }
-        k.paint(DARK, S::Plastic, 0.5).turn(Vec3::Y * (h - 0.5), Vec3::Y, &[(0.2, 0.0), (0.22, 0.02), (0.22, 0.1), (0.2, 0.12)], 16)
-            .round(v(0.0, h - 0.95, 0.16), v(0.18, 0.42, 0.14), 0.04, Quat::IDENTITY);
-        for a in 0..8 {
-            let d = Quat::from_rotation_y(a as f32 * TAU / 8.0) * Vec3::X;
-            k.rod(d * 0.2 + Vec3::Y * (h - 0.44), d * 0.32 + Vec3::Y * (h - 0.44), 0.014);
-        }
-        return;
-    }
-    k.paint(candy(104, 88, 74), S::Timber, 0.9).boxed(v(0.0, h - 0.6, 0.13), v(2.3, 0.12, 0.1)).paint(STEEL, S::Galvanised, 0.0);
+    k.paint(candy(116, 96, 78), S::Timber, 0.1).taper(Vec3::Y * -0.05, Vec3::Y * h, 0.16, 0.11, 14)
+        .paint(candy(104, 88, 74), S::Timber, 0.9).boxed(v(0.0, h - 0.6, 0.13), v(2.3, 0.12, 0.1)).paint(STEEL, S::Galvanised, 0.0);
     for x in [-0.7f32, 0.7] {
         k.turned(v(x * 0.55, h - 0.86, 0.15), v(0.92, 0.04, 0.012), Quat::from_rotation_z(x.signum() * 0.62));
     }
@@ -268,7 +233,6 @@ pub fn disc(k: &mut Kit, y: f32, z: f32, r: f32, col: Color, n: usize, start: f3
 
 pub struct Street<'a> {
     pub map: &'a MapData,
-    pub country: &'a str,
     pub detail: Option<&'a FixtureDetail>,
     pub pos: MapVec2,
     pub median: bool,
@@ -306,57 +270,42 @@ pub fn stop_sign(k: &mut Kit, m: &mut Marks) {
     say(k, m, v(0.0, 2.32, 0.065), Quat::IDENTITY, (0.58, 0.24), "STOP", [184, 26, 34], WHITE);
 }
 
-pub fn give_way(k: &mut Kit, m: &mut Marks, st: &Street) {
-    let word = match land(st.country) { Land::Us => "YIELD", Land::Gb => "GIVE WAY", _ => "" };
+pub fn give_way(k: &mut Kit) {
     post(k, 2.55);
     for (z, r, c) in [(0.045, 0.52, candy(190, 26, 34)), (0.053, 0.34, candy(244, 244, 240)), (0.038, 0.52, candy(140, 144, 144))] {
         disc(k, 2.3, z, r, c, 3, -FRAC_PI_2);
-    }
-    if !word.is_empty() {
-        say(k, m, v(0.0, 2.4, 0.065), Quat::IDENTITY, (0.35, 0.13), word, WHITE, INK);
     }
 }
 
 pub fn speed_sign(k: &mut Kit, m: &mut Marks, st: &Street, zone: bool) {
     let height = st.height(2.3).clamp(1.2, 4.0);
-    let american = land(st.country) == Land::Us;
-    post(k, height + if zone || american { 0.5 } else { 0.35 });
-    if zone || american {
+    post(k, height + if zone { 0.5 } else { 0.35 });
+    if zone {
         k.paint(candy(244, 244, 240), S::Paint, 0.45).plate(v(0.0, height, 0.045), &rounded(0.62, 0.8, 0.05), 0.012)
             .paint(candy(28, 28, 30), S::Paint, 0.45)
             .boxes(&[(v(0.0, height + 0.375, 0.053), v(0.54, 0.012, 0.004)), (v(0.0, height - 0.375, 0.053), v(0.54, 0.012, 0.004))])
             .pair_x(0.285, height, 0.053, v(0.012, 0.68, 0.004));
     }
-    let mid = height - if zone { 0.07 } else if american { 0.14 } else { 0.0 };
-    if !american {
-        let r = if zone { 0.26 } else { 0.32 };
-        disc(k, mid, 0.05, r, candy(196, 26, 34), 28, 0.0);
-        disc(k, mid, 0.058, r * 0.78, candy(246, 246, 242), 28, 0.0);
-    }
-    let limit = st.detail.and_then(|d| d.speed_limit_kph).unwrap_or(if american { 40 } else { 50 });
-    let number = if matches!(st.country, "US" | "GB") { (limit as f32 / 8.04672).round() as u16 * 5 } else { limit };
+    let mid = height - if zone { 0.07 } else { 0.0 };
+    let r = if zone { 0.26 } else { 0.32 };
+    disc(k, mid, 0.05, r, candy(196, 26, 34), 28, 0.0);
+    disc(k, mid, 0.058, r * 0.78, candy(246, 246, 242), 28, 0.0);
+    let limit = st.detail.and_then(|d| d.speed_limit_kph).unwrap_or(50);
+    let number = if st.map.speed_unit == SpeedUnit::Mph { (limit as f32 / 8.04672).round() as u16 * 5 } else { limit };
     let mut line = |y: f32, z: f32, w: f32, h: f32, text: &str| say(k, m, v(0.0, y, z), Quat::IDENTITY, (w, h), text, WHITE, INK);
-    line(mid, 0.072, if american { 0.48 } else { 0.28 }, if american { 0.42 } else { 0.24 }, &number.to_string());
+    line(mid, 0.072, 0.28, 0.24, &number.to_string());
     if zone {
         line(height + 0.29, 0.06, 0.5, 0.13, "ZONE");
-    } else if american {
-        line(height + 0.28, 0.06, 0.52, 0.16, "SPEED");
-        line(height + 0.13, 0.06, 0.52, 0.16, "LIMIT");
     }
 }
 
 pub fn prop(k: &mut Kit, m: &mut Marks, kind: PropKind, st: &Street) {
-    let (region, seed) = (st.map.region.as_str(), st.seed);
+    let seed = st.seed;
     let fixture = match kind {
         PropKind::Bin => {
             let charcoal = candy(54, 57, 59);
-            let col: Color = match region {
-                "na_east" | "na_west" => pick(&[charcoal, charcoal, candy(38, 84, 148), candy(44, 92, 58)], seed >> 5),
-                "uk_ireland" => pick(&[charcoal, charcoal, candy(44, 92, 58), candy(38, 84, 148), candy(96, 66, 48)], seed >> 5),
-                _ => charcoal,
-            };
-            let lid = if region == "europe_central" { pick(&[candy(232, 180, 30), candy(40, 84, 150), candy(96, 66, 48), charcoal], seed >> 9) } else { shade(col, 0.85) };
-            return wheelie(k, 1.04, col, lid, false);
+            let col = pick(&[charcoal, charcoal, candy(38, 84, 148), candy(44, 92, 58)], seed >> 5);
+            return wheelie(k, 1.04, col, shade(col, 0.85), false);
         }
         PropKind::Dumpster => return dumpster(k, v(3.0, 1.4, 1.4), pick(&[candy(48, 92, 62), candy(52, 82, 122), candy(92, 96, 92)], seed >> 5)),
         PropKind::Compost => return compost(k, 1.0, 0.8),

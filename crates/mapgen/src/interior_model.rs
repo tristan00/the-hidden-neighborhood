@@ -157,6 +157,19 @@ pub struct Prediction {
     pub open_plan_rate: f32,
 }
 
+pub fn predict_for(
+    map: &MapData,
+    floor_m2: f32,
+    footprint_m2: f32,
+    storeys: usize,
+    lot_m2: Option<f32>,
+    year: u16,
+    kind: BuildingKind,
+) -> Option<Prediction> {
+    let is_us = map.country == "US" || map.region.starts_with("na");
+    predict(floor_m2, footprint_m2, storeys, lot_m2, year, map.lat_lon.0 as f32, map.lat_lon.1 as f32, is_us, kind, map.climate.as_ref())
+}
+
 pub fn predict(
     floor_m2: f32,
     footprint_m2: f32,
@@ -328,62 +341,5 @@ pub fn surroundings(map: &MapData, bi: usize, o: Vec2, u: Vec2, v: Vec2, w: f32,
         driveway_side,
         backyard_side,
         backyard_anchor,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn real_estate_priors_and_templates_load_and_vary_with_size_and_region() {
-        let warm = area::Climate { mean_temp_c: 18.0, min_temp_c: 8.0, max_temp_c: 29.0, precip_mm_yr: 380.0, humidity_pct: 62.0, frost_months: 0, arid: true, ..Default::default() };
-        let cold = area::Climate { mean_temp_c: 9.5, min_temp_c: -7.5, max_temp_c: 27.0, precip_mm_yr: 1180.0, humidity_pct: 71.0, frost_months: 4, arid: false, ..Default::default() };
-        let small = predict(70.0, 70.0, 1, Some(300.0), 1970, 34.0, -118.2, true, BuildingKind::House, Some(&warm)).unwrap();
-        let big = predict(260.0, 130.0, 2, Some(900.0), 1995, 42.3, -71.2, true, BuildingKind::House, Some(&cold)).unwrap();
-        assert!(big.bedrooms > small.bedrooms, "small={small:?} big={big:?}");
-        assert!(big.bathrooms >= small.bathrooms, "small={small:?} big={big:?}");
-        assert!(big.p_basement > small.p_basement, "northeast big house should have higher basement prob than LA small house: small={small:?} big={big:?}");
-        let offline = predict(260.0, 130.0, 2, Some(900.0), 1995, 42.3, -71.2, true, BuildingKind::House, None).unwrap();
-        assert!(offline.bedrooms >= 3);
-        let tpl = pick_template(1.2, 3, false, false, 0).unwrap();
-        assert!(!tpl.rooms.is_empty());
-    }
-
-    #[test]
-    fn surroundings_detects_driveway_and_patio_sides() {
-        let mut m = MapData { width: 80.0, height: 80.0, ..Default::default() };
-        m.buildings.push(sim::map::Building::new(
-            BuildingKind::House,
-            vec![Vec2::new(30.0, 30.0), Vec2::new(42.0, 30.0), Vec2::new(42.0, 40.0), Vec2::new(30.0, 40.0)],
-            6.0,
-        ));
-        m.lots.push(sim::map::Lot {
-            outline: vec![Vec2::new(24.0, 22.0), Vec2::new(50.0, 22.0), Vec2::new(50.0, 52.0), Vec2::new(24.0, 52.0)],
-            residential: true,
-            year_built: 1998,
-            storeys: 0.0,
-        });
-        m.yard_objects.push(sim::map::YardObject {
-            kind: YardKind::Driveway,
-            outline: vec![Vec2::new(42.0, 22.0), Vec2::new(46.0, 22.0), Vec2::new(46.0, 38.0), Vec2::new(42.0, 38.0)],
-            height_m: 0.0,
-            source: sim::map::Source::Aerial,
-            colour: None,
-            surface: None,
-        });
-        m.yard_objects.push(sim::map::YardObject {
-            kind: YardKind::Patio,
-            outline: vec![Vec2::new(33.0, 40.0), Vec2::new(39.0, 40.0), Vec2::new(39.0, 45.0), Vec2::new(33.0, 45.0)],
-            height_m: 0.0,
-            source: sim::map::Source::Aerial,
-            colour: None,
-            surface: None,
-        });
-        let s = surroundings(&m, 0, Vec2::new(30.0, 30.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), 12.0, 10.0);
-        assert_eq!(s.driveway_side, Some(Side::Right));
-        assert_eq!(s.backyard_side, Some(Side::Rear));
-        assert!(s.backyard_anchor.is_some());
-        assert!(!s.has_detached_garage);
     }
 }

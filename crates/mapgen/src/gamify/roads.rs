@@ -37,7 +37,7 @@ impl RoadGraph {
 
 impl RoadGraph {
     pub fn build(map: &MapData) -> RoadGraph {
-        let left = matches!(map.region.as_str(), "uk_ireland" | "au_east" | "au_south" | "nz");
+        let left = map.driving_side == sim::map::DrivingSide::Left;
         let mut key: BTreeMap<(i64, i64), u32> = BTreeMap::new();
         let mut nodes: Vec<Vec2> = Vec::new();
         let mut id = |p: Vec2, nodes: &mut Vec<Vec2>| -> u32 {

@@ -12,15 +12,7 @@
     [70, 96, 128]
   ],
   "facade": {
-    "brick_eu": [
-      [138, 80, 66],
-      [124, 74, 64],
-      [152, 92, 74],
-      [108, 68, 60],
-      [176, 148, 116],
-      [134, 92, 78]
-    ],
-    "brick_default": [
+    "brick": [
       [150, 88, 72],
       [140, 96, 80],
       [160, 102, 82],
@@ -41,35 +33,7 @@
       [92, 94, 98],
       [178, 186, 196]
     ],
-    "plaster_na_west": [
-      [234, 222, 196],
-      [214, 194, 160],
-      [196, 170, 132],
-      [224, 204, 168],
-      [204, 202, 194],
-      [238, 236, 228],
-      [214, 162, 132],
-      [184, 188, 160],
-      [228, 190, 160],
-      [190, 168, 146]
-    ],
-    "plaster_eu": [
-      [240, 238, 232],
-      [234, 226, 210],
-      [238, 222, 168],
-      [218, 178, 112],
-      [228, 198, 188],
-      [208, 208, 204],
-      [226, 214, 190]
-    ],
-    "plaster_au": [
-      [236, 230, 216],
-      [214, 200, 176],
-      [198, 196, 188],
-      [226, 214, 190],
-      [178, 168, 150]
-    ],
-    "plaster_default": [
+    "plaster": [
       [234, 222, 196],
       [214, 194, 160],
       [238, 236, 228],
@@ -99,15 +63,7 @@
       [170, 176, 180],
       [226, 228, 226]
     ],
-    "comm_na": [
-      [216, 200, 170],
-      [198, 182, 156],
-      [226, 220, 206],
-      [184, 178, 168],
-      [206, 170, 132],
-      [232, 228, 218]
-    ],
-    "comm_default": [
+    "commercial": [
       [236, 234, 228],
       [212, 210, 204],
       [226, 216, 196],
@@ -274,50 +230,6 @@
         [156, 144, 122]
       ]
     ],
-    "fr": [
-      [
-        [32, 42, 64],
-        [242, 236, 220],
-        [186, 158, 110]
-      ],
-      [
-        [92, 34, 38],
-        [244, 236, 220],
-        [202, 184, 148]
-      ],
-      [
-        [234, 228, 214],
-        [42, 38, 36],
-        [122, 108, 92]
-      ],
-      [
-        [44, 58, 52],
-        [242, 236, 222],
-        [188, 168, 132]
-      ]
-    ],
-    "gb": [
-      [
-        [28, 52, 42],
-        [228, 202, 134],
-        [168, 144, 92]
-      ],
-      [
-        [76, 30, 34],
-        [242, 232, 210],
-        [188, 162, 114]
-      ],
-      [
-        [32, 38, 54],
-        [240, 236, 224],
-        [174, 156, 120]
-      ],
-      [
-        [56, 62, 68],
-        [242, 240, 232],
-        [176, 164, 142]
-      ]
-    ],
     "default": [
       [
         [42, 48, 58],
@@ -347,95 +259,23 @@
     ]
   },
   "shop_names": {
-    "fr": {
-      "restaurant": [
-        "Brasserie",
-        "Bistrot",
-        "Crêperie",
-        "Café du Coin",
-        "La Table"
-      ],
-      "shop": [
-        "Boulangerie",
-        "Pharmacie",
-        "Épicerie",
-        "Tabac Presse",
-        "Librairie",
-        "Coiffure",
-        "Fleuriste"
-      ]
-    },
-    "de": {
-      "restaurant": [
-        "Gasthaus",
-        "Café",
-        "Bäckerei",
-        "Imbiss",
-        "Konditorei"
-      ],
-      "shop": [
-        "Apotheke",
-        "Bäckerei",
-        "Buchhandlung",
-        "Friseur",
-        "Metzgerei",
-        "Kiosk",
-        "Blumen"
-      ]
-    },
-    "nl": {
-      "restaurant": [
-        "Koffiehuis",
-        "Eetcafé",
-        "Bakkerij",
-        "Bistro"
-      ],
-      "shop": [
-        "Bakkerij",
-        "Drogist",
-        "Slagerij",
-        "Kapper",
-        "Bloemen",
-        "Boekhandel"
-      ]
-    },
-    "gb": {
-      "restaurant": [
-        "Tea Rooms",
-        "Fish & Chips",
-        "Bistro",
-        "Coffee House",
-        "Bakery"
-      ],
-      "shop": [
-        "Newsagent",
-        "Chemist",
-        "Ironmonger",
-        "Florist",
-        "Tailor",
-        "Bookshop",
-        "Butcher"
-      ]
-    },
-    "default": {
-      "restaurant": [
-        "Corner Diner",
-        "Noodle House",
-        "Roastery",
-        "Bistro",
-        "Deli & Grill",
-        "Bakery Café"
-      ],
-      "shop": [
-        "Corner Market",
-        "Pharmacy",
-        "Hardware",
-        "Dry Cleaners",
-        "Barber Shop",
-        "Bookshop",
-        "Tailor",
-        "Florist"
-      ]
-    }
+    "restaurant": [
+      "Corner Diner",
+      "Noodle House",
+      "Roastery",
+      "Bistro",
+      "Deli & Grill",
+      "Bakery Café"
+    ],
+    "shop": [
+      "Corner Market",
+      "Pharmacy",
+      "Hardware",
+      "Dry Cleaners",
+      "Barber Shop",
+      "Bookshop",
+      "Tailor",
+      "Florist"
+    ]
   }
 }

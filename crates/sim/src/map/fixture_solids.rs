@@ -1,5 +1,5 @@
 use super::solids::Parts;
-use super::{land, FixtureDetail, Form, Land, Vec2};
+use super::{FixtureDetail, Form, Vec2};
 use area::FixtureKind as F;
 use std::f32::consts::TAU;
 
@@ -32,14 +32,7 @@ pub fn gym_kind(key: &str, seed: u32) -> &'static str {
     }
 }
 
-pub fn cabinet_size(l: Land) -> P {
-    match l {
-        Land::Us => (0.9, 1.1, 0.5),
-        Land::Gb => (0.9, 1.25, 0.42),
-        Land::Nl => (1.0, 1.3, 0.4),
-        _ => (1.1, 1.25, 0.36),
-    }
-}
+pub const CABINET_SIZE: P = (1.0, 1.25, 0.42);
 
 impl Parts<'_> {
     pub fn block(&mut self, (x, y, z): P, (w, h, d): P) {
@@ -110,94 +103,55 @@ impl Parts<'_> {
         self.block((x, 1.44, 0.0), (0.68, 0.16, 0.3));
     }
 
-    fn bench(&mut self, l: Land) {
-        let (seat, back, legs): (P, &[(f32, f32)], &[f32]) = match l {
-            Land::Fr => ((2.2, 0.46, 0.64), &[(0.6, 0.0), (0.77, 0.0)], &[-0.95, 0.95]),
-            Land::Us => ((1.66, 0.44, 0.4), &[(0.52, -0.16), (0.62, -0.2), (0.72, -0.23), (0.82, -0.27)], &[-0.8, 0.0, 0.8]),
-            Land::De | Land::Nl => ((1.8, 0.44, 0.46), &[(0.58, -0.22), (0.72, -0.25), (0.86, -0.28)], &[-0.62, 0.62]),
-            Land::Gb => ((1.6, 0.45, 0.46), &[(0.54, -0.18), (0.64, -0.2), (0.74, -0.23), (0.84, -0.26)], &[-0.66, 0.66]),
-        };
-        self.block((0.0, seat.1, 0.02), (seat.0, 0.06, seat.2));
-        for &(y, z) in back {
-            self.block((0.0, y, z), (seat.0, 0.12, 0.07));
+    fn bench(&mut self) {
+        self.block((0.0, 0.45, 0.02), (1.7, 0.06, 0.46));
+        for &(y, z) in &[(0.56, -0.2), (0.7, -0.23), (0.84, -0.26)] {
+            self.block((0.0, y, z), (1.7, 0.12, 0.07));
         }
-        for &x in legs {
-            match l {
-                Land::De | Land::Nl => self.block((x, 0.21, 0.0), (0.14, 0.42, 0.44)),
-                _ => {
-                    for z in [-0.22, 0.21] {
-                        self.block((x, 0.21, z), (0.06, 0.42, 0.13));
-                    }
-                }
+        for x in [-0.66, 0.66] {
+            for z in [-0.22, 0.21] {
+                self.block((x, 0.21, z), (0.06, 0.42, 0.13));
             }
-            if matches!(l, Land::Gb | Land::Us) && x != 0.0 {
-                self.block((x, 0.65, 0.05), (0.05, 0.08, 0.52));
-                self.block((x, 0.53, 0.26), (0.05, 0.22, 0.1));
-            }
+            self.block((x, 0.65, 0.05), (0.05, 0.08, 0.52));
+            self.block((x, 0.53, 0.26), (0.05, 0.22, 0.1));
         }
     }
 
-    pub fn fixture(&mut self, kind: F, detail: Option<&FixtureDetail>, country: &str, seed: u32) {
-        let l = land(country);
-        let us = l == Land::Us;
+    pub fn fixture(&mut self, kind: F, detail: Option<&FixtureDetail>, seed: u32) {
         let key = model_key(detail);
         let height = |usual: f32| detail.and_then(|d| d.height_m).unwrap_or(usual);
         match kind {
             F::StreetLight => {
-                let tall = height(if us { 7.0 } else { 6.0 }).clamp(2.0, 20.0);
-                if key.starts_with("gas") || l == Land::Gb && tall < 4.6 {
-                    let h = if key.starts_with("gas") { tall.min(4.2) } else { tall };
+                let tall = height(6.5).clamp(2.0, 20.0);
+                if key.starts_with("gas") {
+                    let h = tall.min(4.2);
                     self.drum((0.0, 0.0), &[(0.17, 0.0, 0.14), (0.13, 0.0, 0.76), (0.06, 0.7, h - 0.7), (0.2, h - 0.68, h)]);
                 } else if tall < 4.6 {
                     self.drum((0.0, 0.0), &[(0.09, 0.0, 0.92), (0.05, 0.9, tall - 0.45), (0.2, tall - 0.45, tall)]);
                 } else {
-                    let reach = if us { 1.5 } else { 0.75 };
                     self.drum((0.0, 0.0), &[(0.2, 0.0, 0.04), (0.13, 0.0, 0.66), (0.09, 0.6, 0.8), (0.055, 0.8, tall)]);
-                    self.rod((0.12, tall, 0.0), (reach + 0.5, tall + reach * 0.16, 0.0), 0.06);
+                    self.rod((0.12, tall, 0.0), (1.5, tall + 0.16, 0.0), 0.06);
                 }
             }
-            F::Hydrant => match l {
-                Land::Us => {
-                    self.drum((0.0, 0.0), &[(0.17, 0.0, 0.05), (0.115, 0.0, 0.7), (0.14, 0.55, 0.6), (0.04, 0.7, 0.79)]);
-                    self.block((0.0, 0.43, 0.0), (0.4, 0.12, 0.1));
-                    self.block((0.0, 0.43, 0.11), (0.16, 0.16, 0.2));
-                }
-                Land::Fr => {
-                    self.drum((0.0, 0.0), &[(0.16, 0.0, 0.06), (0.13, 0.0, 0.8), (0.17, 0.79, 0.92), (0.1, 0.9, 1.0)]);
-                    self.block((0.0, 0.5, 0.06), (0.4, 0.14, 0.32));
-                }
-                _ => {
-                    self.block((0.0, 0.4, 0.0), (0.12, 0.8, 0.1));
-                    self.block((0.0, 0.7, 0.05), (0.29, 0.32, 0.03));
-                }
-            },
+            F::Hydrant => {
+                self.drum((0.0, 0.0), &[(0.17, 0.0, 0.05), (0.115, 0.0, 0.7), (0.14, 0.55, 0.6), (0.04, 0.7, 0.79)]);
+                self.block((0.0, 0.43, 0.0), (0.4, 0.12, 0.1));
+                self.block((0.0, 0.43, 0.11), (0.16, 0.16, 0.2));
+            }
             F::StopSign => self.pole(2.7),
             F::GiveWay => self.pole(2.55),
-            F::SpeedLimit | F::SpeedZone => self.pole(height(2.3).clamp(1.2, 4.0) + if us || kind == F::SpeedZone { 0.5 } else { 0.35 }),
-            F::Crossing if l == Land::Gb => self.disc((0.0, 0.0), 0.055, 0.0, 3.3),
+            F::SpeedLimit | F::SpeedZone => self.pole(height(2.3).clamp(1.2, 4.0) + 0.4),
             F::Crossing | F::TrafficSign => self.pole(2.6),
-            F::StreetNameSign if l == Land::Gb => {
-                let w = detail.and_then(|d| d.text.as_deref()).map_or(0.7, |t| (0.32 + 0.075 * t.chars().count() as f32).clamp(0.7, 1.8));
-                for x in [-0.4, 0.4] {
-                    self.block((x * w, 0.4, -0.02), (0.06, 0.8, 0.06));
-                }
-                self.block((0.0, 0.72, 0.02), (w, 0.24, 0.03));
-            }
             F::StreetNameSign => self.pole(2.5),
             F::Pole => self.pole(height(5.0).clamp(1.5, 12.0)),
             F::UtilityPole => self.disc((0.0, 0.0), 0.15, 0.0, height(9.0).clamp(3.0, 25.0)),
             F::TrafficSignals => {
-                self.drum((0.0, 0.0), &[(0.16, 0.0, 0.14), (0.1, 0.0, 0.4), (if us { 0.08 } else { 0.06 }, 0.4, if us { 5.6 } else { 3.5 })]);
+                self.drum((0.0, 0.0), &[(0.16, 0.0, 0.14), (0.1, 0.0, 0.4), (0.07, 0.4, 4.2)]);
                 self.block((0.0, 2.75, 0.22), (0.34, 1.02, 0.24));
                 self.block((-0.2, 2.2, 0.0), (0.18, 0.5, 0.2));
                 self.block((0.0, 1.1, 0.12), (0.13, 0.22, 0.11));
             }
-            F::Bollard => self.drum((0.0, 0.0), match l {
-                Land::Us => &[(0.085, 0.0, 1.02)],
-                Land::Gb => &[(0.13, 0.0, 0.14), (0.1, 0.0, 0.98)],
-                Land::Fr => &[(0.05, 0.0, 1.0), (0.075, 0.98, 1.14)],
-                _ => &[(0.055, 0.0, 0.98)],
-            }),
+            F::Bollard => self.drum((0.0, 0.0), &[(0.07, 0.0, 1.0)]),
             F::Gate if key == "kissinggate" => {
                 let hoop: Vec<(f32, f32)> = (0..=8).map(|i| { let a = TAU * 0.5 * i as f32 / 8.0; (a.cos() * 0.75, -a.sin() * 0.75) }).collect();
                 for y in [0.2, 0.55, 0.9, 1.2] {
@@ -218,7 +172,7 @@ impl Parts<'_> {
                 }
             }
             F::Gate => {
-                let w = detail.and_then(|d| d.size).map(|s| s.x).filter(|&w| w > 0.6).unwrap_or(if l == Land::Gb { 3.0 } else { 2.4 });
+                let w = detail.and_then(|d| d.size).map(|s| s.x).filter(|&w| w > 0.6).unwrap_or(2.6);
                 for x in [-1.0f32, 1.0] {
                     self.block((x * (w * 0.5 + 0.1), 0.68, 0.0), (0.16, 1.36, 0.16));
                     self.block((x * (w * 0.5 - 0.06), 0.63, 0.0), (0.08, 1.1, 0.07));
@@ -242,15 +196,8 @@ impl Parts<'_> {
                 }
             }
             F::BusStop | F::TramStop => {
-                match l {
-                    Land::Fr => self.block((0.0, 1.3, 0.0), (0.36, 2.6, 0.1)),
-                    Land::Nl => self.disc((0.0, 0.0), 0.045, 0.0, 2.8),
-                    Land::De => self.pole(2.75),
-                    _ => self.pole(2.9),
-                }
-                if !us {
-                    self.block((0.0, 1.4, 0.06), (0.34, 0.5, 0.06));
-                }
+                self.pole(2.85);
+                self.block((0.0, 1.4, 0.06), (0.34, 0.5, 0.06));
             }
             F::Shelter => {
                 let (w, d, h) = (3.6f32, 1.4f32, 2.35f32);
@@ -273,7 +220,7 @@ impl Parts<'_> {
                     self.rod((x, 0.0, -d * 0.5 + 0.28), (x, 0.5, -d * 0.5 + 0.28), 0.025);
                 }
             }
-            F::Bench => self.bench(l),
+            F::Bench => self.bench(),
             F::PicnicTable => {
                 self.block((0.0, 0.74, 0.0), (1.8, 0.06, 0.74));
                 for s in [-1.0f32, 1.0] {
@@ -287,71 +234,21 @@ impl Parts<'_> {
                 }
             }
             F::WasteBin if key == "container" => self.underground(0.0),
-            F::WasteBin => match l {
-                Land::Gb => self.drum((0.0, 0.0), &[(0.27, 0.0, 1.2), (0.2, 1.2, 1.32)]),
-                Land::Us => self.drum((0.0, 0.0), &[(0.27, 0.0, 0.5), (0.3, 0.45, 0.88), (0.33, 0.87, 0.94), (0.22, 0.93, 1.06)]),
-                Land::De => {
-                    self.pole(1.25);
-                    self.block((0.0, 0.8, 0.2), (0.4, 0.74, 0.31));
-                }
-                Land::Nl => self.block((0.0, 0.62, 0.0), (0.46, 1.26, 0.46)),
-                Land::Fr => {
-                    self.rod((0.0, 0.0, -0.22), (0.0, 1.2, -0.22), 0.035);
-                    self.drum((0.0, 0.0), &[(0.21, 0.22, 0.6), (0.24, 0.6, 1.04), (0.27, 1.18, 1.26)]);
-                }
-            },
+            F::WasteBin => self.drum((0.0, 0.0), &[(0.27, 0.0, 1.1), (0.22, 1.1, 1.22)]),
             F::Recycling => {
-                let (n, gap) = match l { Land::Us => (2, 0.8), Land::Fr => (2, 1.5), Land::Nl => (3, 1.9), _ => (3, 1.5) };
-                for i in 0..n {
-                    let x = (i as f32 - (n - 1) as f32 * 0.5) * gap;
-                    match l {
-                        Land::Nl => self.underground(x),
-                        Land::Us => self.wheelie(x, 1.08),
-                        _ => self.drum((x, 0.0), &[(0.56, 0.0, 0.12), (0.63, 0.1, 0.48), (0.67, 0.4, 1.0), (0.6, 0.95, 1.25), (0.48, 1.2, 1.45), (0.28, 1.4, 1.63)]),
-                    }
+                for i in 0..3 {
+                    let x = (i as f32 - 1.0) * 1.5;
+                    self.drum((x, 0.0), &[(0.56, 0.0, 0.12), (0.63, 0.1, 0.48), (0.67, 0.4, 1.0), (0.6, 0.95, 1.25), (0.48, 1.2, 1.45), (0.28, 1.4, 1.63)]);
                 }
             }
-            F::PostBox => match l {
-                Land::Gb => self.drum((0.0, 0.0), &[(0.275, 0.0, 0.21), (0.255, 0.2, 1.3), (0.295, 1.29, 1.41), (0.2, 1.4, 1.5)]),
-                Land::De => {
-                    self.block((0.0, 0.5, -0.04), (0.09, 1.0, 0.09));
-                    self.block((0.0, 1.26, 0.01), (0.48, 0.58, 0.32));
-                }
-                Land::Nl => {
-                    self.block((0.0, 0.28, 0.0), (0.2, 0.56, 0.2));
-                    self.block((0.0, 0.98, 0.0), (0.82, 0.86, 0.44));
-                }
-                Land::Fr => {
-                    self.block((0.0, 0.3, 0.0), (0.12, 0.6, 0.12));
-                    self.block((0.0, 1.02, 0.0), (0.6, 0.88, 0.36));
-                }
-                Land::Us => {
-                    for (x, z) in [(-0.2, -0.2), (0.2, -0.2), (0.2, 0.2), (-0.2, 0.2)] {
-                        self.block((x, 0.1, z), (0.06, 0.2, 0.06));
-                    }
-                    self.block((0.0, 0.69, 0.0), (0.52, 1.0, 0.52));
-                    self.block((0.0, 1.24, 0.0), (0.52, 0.14, 0.45));
-                    self.block((0.0, 1.35, 0.0), (0.52, 0.12, 0.3));
-                }
-            },
-            F::PhoneBox => match l {
-                Land::Us => {
-                    self.block((0.0, 0.6, 0.0), (0.16, 1.2, 0.12));
-                    self.block((0.0, 1.5, -0.08), (0.72, 0.82, 0.2));
-                    for s in [-0.36, 0.36] {
-                        self.block((s, 1.5, 0.08), (0.04, 0.8, 0.4));
-                    }
-                    self.block((0.0, 1.92, 0.08), (0.76, 0.18, 0.44));
-                }
-                Land::Gb => {
-                    self.block((0.0, 1.15, 0.0), (0.9, 2.3, 0.9));
-                    self.block((0.0, 2.4, 0.0), (0.7, 0.24, 0.7));
-                }
-                _ => {
-                    self.block((0.0, 1.1, 0.0), (0.94, 2.2, 0.94));
-                    self.block((0.0, 2.28, 0.0), (1.02, 0.26, 1.02));
-                }
-            },
+            F::PostBox => {
+                self.block((0.0, 0.3, 0.0), (0.12, 0.6, 0.12));
+                self.block((0.0, 1.02, 0.0), (0.56, 0.88, 0.38));
+            }
+            F::PhoneBox => {
+                self.block((0.0, 1.1, 0.0), (0.94, 2.2, 0.94));
+                self.block((0.0, 2.28, 0.0), (1.02, 0.26, 1.02));
+            }
             F::CycleStand if key == "locker" => self.block((0.0, 0.65, 0.01), (3.26, 1.3, 1.98)),
             F::CycleStand => {
                 let bike = |g: &mut Self, z: f32| {
@@ -359,14 +256,6 @@ impl Parts<'_> {
                     g.block((0.06, 0.75, z), (0.9, 0.5, 0.06));
                     g.block((0.36, 1.0, z), (0.1, 0.06, 0.5));
                 };
-                if us {
-                    let wave = |j: i32| { let t = j as f32 / 10.0; (t * 1.8 - 0.9, 0.45 - 0.4 * (t * TAU * 2.5).cos(), 0.0) };
-                    for j in 0..10 {
-                        self.rod(wave(j), wave(j + 1), 0.03);
-                    }
-                    self.rod((0.9, 0.0, 0.0), (0.9, 0.86, 0.0), 0.03);
-                    return bike(self, 0.14);
-                }
                 let row = |i: u32| (i as f32 - 1.5) * 0.9;
                 for i in 0..4 {
                     self.hoop((0.0, row(i)), 0.78, 0.82, 0.026);
@@ -381,12 +270,6 @@ impl Parts<'_> {
             F::TicketMachine => {
                 self.block((0.0, 0.75, 0.0), (0.34, 1.5, 0.28));
                 self.block((0.0, 1.75, 0.02), (0.32, 0.5, 0.08));
-            }
-            F::VendingMachine if l == Land::De => {
-                for x in [-0.24, 0.24] {
-                    self.block((x, 0.75, -0.06), (0.06, 1.5, 0.06));
-                }
-                self.block((0.0, 1.22, 0.06), (0.78, 0.86, 0.24));
             }
             F::ParkingMeter => {
                 self.disc((0.0, 0.0), 0.034, 0.0, 1.1);
@@ -429,18 +312,13 @@ impl Parts<'_> {
                 self.block((0.0, 2.16, 0.0), (1.8, 0.12, 0.6));
             }
             F::Cabinet => {
-                let (w, h, d) = cabinet_size(l);
+                let (w, h, d) = CABINET_SIZE;
                 self.block((0.0, h * 0.5 + 0.03, 0.0), (w + 0.06, h + 0.12, d + 0.06));
             }
-            F::Transformer if us => {
-                self.block((0.0, 0.06, 0.0), (1.7, 0.14, 1.6));
-                self.block((0.0, 0.66, -0.25), (1.4, 1.14, 0.9));
-                self.block((0.0, 0.58, 0.4), (1.4, 1.0, 0.48));
-            }
             F::Transformer => {
-                self.block((0.0, 0.08, 0.0), (2.7, 0.18, 2.3));
-                self.block((0.0, 1.12, 0.0), (2.5, 2.1, 2.14));
-                self.block((0.0, 2.22, 0.0), (2.8, 0.14, 2.4));
+                self.block((0.0, 0.08, 0.0), (2.4, 0.16, 2.0));
+                self.block((0.0, 1.0, 0.0), (2.2, 1.8, 1.8));
+                self.block((0.0, 1.96, 0.0), (2.5, 0.14, 2.1));
             }
             F::Mast => {
                 self.drum((0.0, 0.0), &[(0.5, 0.0, 0.07), (0.31, 0.0, 6.0), (0.22, 6.0, height(18.0).clamp(6.0, 40.0))]);

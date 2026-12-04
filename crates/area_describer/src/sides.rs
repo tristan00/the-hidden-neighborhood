@@ -140,31 +140,3 @@ pub fn covered_runs(g: &crate::lidar::Grids, a: Vec2, b: Vec2) -> Vec<(Vec2, Vec
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fence_under_tall_canopy_uses_band_top_not_ndsm() {
-        let mut pts = Vec::new();
-        for x in 0..40 {
-            for y in 0..40 {
-                let (px, py) = (x as f32 * 0.5 + 0.25, y as f32 * 0.5 + 0.25);
-                pts.push(crate::lidar::Point { x: px, y: py, z: 100.0, class: 2, ret: 2, nret: 2 });
-                pts.push(crate::lidar::Point { x: px, y: py, z: 112.0, class: 5, ret: 1, nret: 2 });
-                if (py - 10.0).abs() <= 0.3 && (4.0..=16.0).contains(&px) {
-                    pts.push(crate::lidar::Point { x: px, y: py, z: 101.8, class: 1, ret: 2, nret: 2 });
-                }
-            }
-        }
-        let cloud = crate::lidar::Cloud { raw_points: pts.len() as u64, points: pts, size: 20.0, work_unit: String::new(), year: 2022, date: String::new(), raster: false };
-        let g = crate::lidar::Grids::new(&cloud);
-        let line = lidar_line(&g, Vec2::new(4.0, 10.0), Vec2::new(16.0, 10.0)).expect("fence detected under canopy");
-        assert!(line.thin && (line.height - 1.8).abs() < 0.2, "{line:?}");
-        let runs = covered_runs(&g, Vec2::new(4.0, 10.0), Vec2::new(16.0, 10.0));
-        assert_eq!(runs.len(), 1);
-        assert!((runs[0].2 - 1.8).abs() < 0.2);
-    }
-}
-

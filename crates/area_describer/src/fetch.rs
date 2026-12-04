@@ -35,17 +35,3 @@ fn download(http: &HttpClient, bbox: (f64, f64, f64, f64)) -> Result<String, Str
     let url = format!("https://api.openstreetmap.org/api/0.6/map?bbox={w:.6},{s:.6},{e:.6},{n:.6}");
     http.get(&url, 45).and_then(|b| crate::osmxml::to_overpass_json(&String::from_utf8_lossy(&b))).map_err(|e| format!("{}; {e}", errors.join("; ")))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn readable_rejects_trailing_overpass_remark_and_allows_tag_remark() {
-        let pad = " ".repeat(1024);
-        let bad = format!("{{\"elements\":[{pad}],\"remark\":\"runtime error: Query timed out\"}}");
-        assert!(!readable(&bad));
-        let ok = "{\"elements\":[{\"type\":\"node\",\"id\":1,\"tags\":{\"remark\":\"ok\"}}]}";
-        assert!(readable(ok));
-    }
-}

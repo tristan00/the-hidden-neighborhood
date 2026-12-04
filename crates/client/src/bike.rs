@@ -2,7 +2,6 @@ use std::f32::consts::{PI, TAU};
 
 use bevy::prelude::*;
 
-use sim::map::Land;
 use crate::kit::Kit;
 use crate::paint::{candy, shade};
 use crate::props::{DARK, STEEL};
@@ -33,12 +32,8 @@ const HYBRID: Frame = Frame { base: 1.05, guards: false, rack: false, sweep: 0.0
 const ROAD: Frame = Frame { base: 0.99, bracket: (-0.41, 0.27), guards: false, rack: false, tyre: 0.013, grip: 0.95, reach: 0.1, sweep: 0.0, drop: true, ..CITY };
 const CHILD: Frame = Frame { wheel: 0.225, tyre: 0.022, base: 0.76, bracket: (-0.32, 0.22), saddle: 0.62, grip: 0.76, reach: 0.0, sweep: 0.1, low: true, guards: true, rack: false, spokes: 12, ..CITY };
 
-pub fn pick(land: Land, seed: u32) -> impl FnOnce(&mut Kit) {
-    let kinds: [&Frame; 6] = match land {
-        Land::Nl => [&DUTCH, &DUTCH, &DUTCH, &CITY, &CHILD, &HYBRID],
-        Land::Us => [&HYBRID, &HYBRID, &ROAD, &CITY, &CHILD, &HYBRID],
-        _ => [&HYBRID, &CITY, &CITY, &DUTCH, &ROAD, &CHILD],
-    };
+pub fn pick(seed: u32) -> impl FnOnce(&mut Kit) {
+    let kinds: [&Frame; 6] = [&HYBRID, &CITY, &CITY, &DUTCH, &ROAD, &CHILD];
     let f = kinds[(seed >> 3) as usize % 6];
     let paints = [candy(22, 23, 25), candy(22, 23, 25), candy(30, 58, 104), candy(120, 22, 28), candy(44, 74, 58), candy(150, 152, 154), candy(190, 182, 160), candy(70, 112, 128)];
     let col = paints[(seed >> 7) as usize % paints.len()];

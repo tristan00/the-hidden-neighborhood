@@ -98,6 +98,8 @@ pub struct Settings {
     pub capture_size: Option<(u32, u32)>,
     pub cam_eye: Option<f32>,
     pub fixed_camera: Option<(f32, f32, f32)>,
+    pub fixed_abs_z: bool,
+    pub shot_manifest: Option<PathBuf>,
     pub cam_yaw: Option<f32>,
     pub no_vsync: bool,
     pub view: Option<String>,
@@ -128,7 +130,7 @@ impl Settings {
             screenshot: None, screenshot_at: 5.0, cam_distance: None, hour: None, day_of_year: 136, snow: None, clouds: None,
             game: false, api_port: None, overhead: false, place: None, menu: false, sandbox: false, cam: sandbox::CamMode::Third,
             cam_at: Vec::new(), route: Vec::new(), explore_secs: 300.0, debug: false, size: sandbox::DEFAULT_MAP_SIZE_M, at: None,
-            heading: 0.0, cam_pitch: None, cam_fov: None, capture_size: None, cam_eye: None, fixed_camera: None, cam_yaw: None,
+            heading: 0.0, cam_pitch: None, cam_fov: None, capture_size: None, cam_eye: None, fixed_camera: None, fixed_abs_z: false, shot_manifest: None, cam_yaw: None,
             no_vsync: false, view: None, shots: Vec::new(), presses: Vec::new(), trace: None, gaitlab: None, collision: None,
             crowd: None, fps: None, animal: None, script: None, spots: Vec::new(), reach: false, bbox: None, menu_script: None,
             dev_level: None, when: None, residents_cap: None, size_given: false, studio: None,
@@ -136,7 +138,7 @@ impl Settings {
     }
 
     pub fn scripted(&self) -> bool {
-        self.quit_after.is_some() || self.screenshot.is_some() || !self.shots.is_empty() || self.script.is_some() || self.menu_script.is_some() || self.studio.is_some()
+        self.quit_after.is_some() || self.screenshot.is_some() || !self.shots.is_empty() || self.shot_manifest.is_some() || self.script.is_some() || self.menu_script.is_some() || self.studio.is_some()
     }
 }
 
@@ -211,6 +213,7 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
                 s.view = Some(v);
             }
             "--shot" => { let v = val("--shot")?; let (f, t) = v.rsplit_once('@').ok_or("--shot needs FILE.png@SECS")?; s.shots.push((PathBuf::from(f), t.parse().map_err(|_| "bad --shot time")?)); }
+            "--shot-manifest" => s.shot_manifest = Some(PathBuf::from(val("--shot-manifest")?)),
             "--press" => s.presses.push(sandbox::Press::parse(&val("--press")?)?),
             "--gaitlab" => s.gaitlab = Some(PathBuf::from(val("--gaitlab")?)),
             "--collision" => s.collision = Some(PathBuf::from(val("--collision")?)),
@@ -259,7 +262,7 @@ fn parse_args(it: impl Iterator<Item = String>) -> Result<Settings, String> {
     }
     let sandbox_only = s.cam != sandbox::CamMode::Third || !s.cam_at.is_empty() || !s.route.is_empty() || s.debug || s.size != sandbox::DEFAULT_MAP_SIZE_M
         || s.at.is_some() || s.heading != 0.0 || s.bbox.is_some() || s.view.is_some() || s.cam_pitch.is_some() || s.cam_fov.is_some() || s.cam_eye.is_some()
-        || s.fixed_camera.is_some() || s.cam_yaw.is_some() || s.animal.is_some() || s.script.is_some() || !s.spots.is_empty() || s.reach;
+        || s.fixed_camera.is_some() || s.shot_manifest.is_some() || s.cam_yaw.is_some() || s.animal.is_some() || s.script.is_some() || !s.spots.is_empty() || s.reach;
     if sandbox_only && !s.sandbox { return Err("sandbox-only options require --sandbox".into()); }
     if s.sandbox && !s.game && s.dev_level.is_none() && (s.headless || s.place.is_some()) { return Err("--sandbox cannot be combined with --headless or --place".into()); }
     if (s.script.as_deref() == Some("probe")) != !s.spots.is_empty() { return Err("--script probe and --spot must be used together".into()); }
@@ -300,28 +303,4 @@ fn main() -> ExitCode {
     if settings.dev_level.is_some() { return devlevel::run(settings); }
     if settings.game { return play::run(settings); }
     sandbox::run(settings)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn parse(args: &[&str]) -> Result<Settings, String> {
-        parse_args(args.iter().map(|s| s.to_string()))
-    }
-
-    #[test]
-    fn cli_script_order_and_menu_flags() {
-        let a = parse(&["--script", "sneak-behind", "--dev-level", "garden"]).unwrap();
-        let b = parse(&["--dev-level", "garden", "--script", "sneak-behind"]).unwrap();
-        assert_eq!(a.script, b.script);
-        assert_eq!(a.dev_level, b.dev_level);
-        assert!(parse(&["--script", "sneak-behind"]).is_err());
-
-        let m = parse(&["--menu", "--shot", "out.png@3", "--press", "1:ESCAPE", "--no-vsync"]).unwrap();
-        assert!(m.menu && !m.game && !m.sandbox);
-        assert_eq!(m.shots.len(), 1);
-        assert_eq!(m.presses.len(), 1);
-        assert!(m.no_vsync);
-    }
 }

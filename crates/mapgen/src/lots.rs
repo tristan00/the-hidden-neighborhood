@@ -44,7 +44,7 @@ pub fn make_palms(m: &mut MapData, street_share: f32, yard_share: f32) -> usize 
 }
 
 pub fn alley_aprons(m: &mut MapData) -> usize {
-    if !matches!(m.region.as_str(), "na_east" | "na_west") || m.alleys.is_empty() { return 0; }
+    if m.alleys.is_empty() { return 0; }
     let mut added: Vec<sim::map::YardObject> = Vec::new();
     for &i in &homes(m) {
         let b = &m.buildings[i];

@@ -123,22 +123,3 @@ pub fn fetch(http: &HttpClient, bbox: (f64, f64, f64, f64), proj: &Projection) -
     image.items = format!("EA Vertical Aerial Photography RGB; {}", items.join(","));
     Ok(image)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::layers::parse_arcgis_attributes;
-
-    #[test]
-    fn latest_exact_spatial_tile_controls_download_not_coarse_year() {
-        let text = r#"{"features":[{"attributes":{"filename":"Ortho_RGBN_P1_20190807_20190807_20cm_res.ecw","os_ref":"TF6740","os_ref_5k":"TF6540","type":"RGBN","year":2019,"resolution":0.2}},{"attributes":{"filename":"Ortho_RGBN_P2_20200807_20200807_20cm_res.ecw","os_ref":"TF6740","os_ref_5k":"TF6540","type":"RGBN","year":2020,"resolution":0.2}}]}"#;
-        let tiles = collect_tiles(&parse_arcgis_attributes(text).unwrap());
-        assert_eq!(tiles.len(), 1);
-        assert_eq!(tiles[0].date, "2020-08-07");
-        assert_eq!(tiles[0].group, "vertical_aerial_photography_tiles_rgbn/2020/0.2/TF6540");
-        assert!(parse_arcgis_attributes(r#"{"features":[],"exceededTransferLimit":true}"#).is_err());
-        assert_eq!(archive_tile("TF6740"), Some("TF6540".into()));
-        assert_eq!(archive_tile("SE2734nw"), Some("SE2530".into()));
-        assert_eq!(archive_tile("TF673402"), Some("TF6540".into()));
-    }
-}

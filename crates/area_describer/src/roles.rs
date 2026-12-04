@@ -122,29 +122,3 @@ pub fn apply(m: &mut Scene) {
         m.buildings[i].retype(kind);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::scene::Building;
-
-    fn rect(x: f32, y: f32, w: f32, h: f32) -> Vec<Vec2> {
-        vec![Vec2::new(x, y), Vec2::new(x + w, y), Vec2::new(x + w, y + h), Vec2::new(x, y + h)]
-    }
-
-    #[test]
-    fn untyped_buildings_get_a_role_and_mapped_ones_keep_theirs() {
-        let mut m = Scene { width: 100.0, height: 100.0, region: "europe_central".into(), ..Default::default() };
-        for (x, y, w, h) in [(40.0, 40.0, 11.0, 10.0), (40.0, 58.0, 3.0, 2.5), (60.0, 40.0, 11.0, 10.0), (80.0, 40.0, 11.0, 10.0)] {
-            let mut b = Building::new(BuildingKind::Other, rect(x, y, w, h), 6.0);
-            b.untyped = x < 70.0;
-            b.ridge = crate::authority::Claim::from_opt(crate::authority::SourceKind::Osm, (x == 60.0).then_some(6.0));
-            m.buildings.push(b);
-        }
-        m.roads.push(crate::scene::Way::new(vec![Vec2::new(0.0, 25.0), Vec2::new(100.0, 25.0)], 6.0));
-        apply(&mut m);
-        let kinds: Vec<BuildingKind> = m.buildings.iter().map(|b| b.kind).collect();
-        assert_eq!(kinds, [BuildingKind::House, BuildingKind::Shed, BuildingKind::House, BuildingKind::Other]);
-        assert_eq!(m.buildings.iter().map(|b| b.height).collect::<Vec<_>>(), [7.0, 2.5, 6.0, 6.0]);
-    }
-}

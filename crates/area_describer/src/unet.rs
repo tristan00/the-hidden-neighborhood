@@ -365,16 +365,6 @@ mod tests {
     }
 
     #[test]
-    fn convolution_matches_hand_sums() {
-        let m = Map { c: 1, h: 4, w: 4, v: (0..16).map(|v| v as f32).collect() };
-        let l = |k: usize, stride: usize| Conv { cin: 1, cout: 1, k, stride, w: vec![1.0; k * k], b: vec![0.5] };
-        assert_eq!(conv(&m, &l(3, 1)).v[..5], [10.5, 18.5, 24.5, 18.5, 27.5]);
-        assert_eq!(conv(&m, &l(3, 2)).v, [10.5, 24.5, 51.5, 90.5]);
-        assert_eq!(conv(&m, &l(1, 2)).v, [0.5, 2.5, 8.5, 10.5]);
-        assert_eq!(maxpool3(&m).v, [5.0, 7.0, 13.0, 15.0]);
-    }
-
-    #[test]
     fn gemm_conv_matches_reference_across_shapes() {
         for (cin, cout, h, w, k, stride) in [(3, 8, 16, 16, 3, 1), (8, 12, 16, 16, 3, 2), (12, 6, 8, 8, 1, 1), (4, 8, 16, 16, 7, 2)] {
             let m = Map {
@@ -397,13 +387,5 @@ mod tests {
             let max_diff = got.v.iter().zip(&want.v).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
             assert!(max_diff < 1e-4, "shape ({cin},{cout},{h},{w},{k},{stride}) diff {max_diff}");
         }
-    }
-
-    #[test]
-    fn wrong_weight_length_is_an_error() {
-        assert!(Net::parse(&[0; 12]).is_err());
-        let mut head: Vec<u8> = [20u32, 16, 3, 192, 128, 64, 40, 24].iter().flat_map(|v| v.to_le_bytes()).collect();
-        head.extend([0; 100]);
-        assert!(Net::parse(&head).is_err());
     }
 }

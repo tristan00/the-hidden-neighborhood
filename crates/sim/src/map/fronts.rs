@@ -1,4 +1,4 @@
-use super::{bbox, centroid, country, dist_seg, dist_to_way, door_of, pitched_roof, point_in_polygon, roof_height, signed_area, vary, Building, BuildingKind, MapData, Store, StoreCategory, Vec2, WallKind, YardKind, YardObject};
+use super::{bbox, centroid, dist_seg, dist_to_way, door_of, point_in_polygon, roof_height, signed_area, vary, Building, BuildingKind, MapData, Store, StoreCategory, Vec2, WallKind, YardKind, YardObject};
 
 pub const PORCH_DEEP: f32 = 2.1;
 pub const PORCH_FLOOR: f32 = 0.45;
@@ -46,7 +46,6 @@ pub fn era(b: &Building, map: &MapData) -> Era {
         Some(_) => Era::Recent,
         None => match b.kind {
             BuildingKind::Terrace | BuildingKind::Apartments | BuildingKind::Shop | BuildingKind::Restaurant if matches!(b.wall, WallKind::Brick | WallKind::Stone | WallKind::Plaster) && dense_core(map) => Era::Historic,
-            BuildingKind::Terrace if matches!(country(map), "GB" | "IE" | "NL" | "BE") => Era::Historic,
             BuildingKind::Other | BuildingKind::School => Era::Postwar,
             _ => Era::Interwar,
         },
@@ -64,20 +63,13 @@ pub struct Style {
 }
 
 pub fn style(b: &Building, map: &MapData, seed: u32) -> Style {
-    let (c, e) = (country(map), era(b, map));
+    let e = era(b, map);
     let house = matches!(b.kind, BuildingKind::House | BuildingKind::Terrace);
-    let pitched = pitched_roof(b).is_some() || !b.roof_faces.is_empty();
-    let (storey, bay_w) = match (e, c) {
-        (Era::Historic, "GB" | "IE") => (3.1, 2.3),
-        (Era::Historic, "US" | "CA") => (3.4, 2.0),
-        (Era::Historic, "NL" | "BE") => (3.2, 1.9),
-        (Era::Historic, "DE" | "AT" | "PL" | "CZ") => (3.6, 2.4),
-        (Era::Historic, "AU" | "NZ") => (3.3, 2.4),
-        (Era::Historic, _) => (3.0, 2.6),
-        (Era::Interwar, _) => (2.9, 2.6),
-        (_, "US" | "CA") if house && pitched => (2.8, 2.6),
-        (Era::Postwar, _) => (2.8, 3.0),
-        (Era::Recent, _) => (2.9, 3.0),
+    let (storey, bay_w) = match e {
+        Era::Historic => (3.2, 2.3),
+        Era::Interwar => (2.9, 2.6),
+        Era::Postwar => (2.8, 2.9),
+        Era::Recent => (2.9, 3.0),
     };
     let storeys = b.storey_count();
     let measured = (b.height - 0.3) / storeys.max(1) as f32;
@@ -86,13 +78,9 @@ pub fn style(b: &Building, map: &MapData, seed: u32) -> Style {
         era: e,
         storey_h: if b.storeys >= 1.0 && (2.5..4.5).contains(&measured) { measured } else { storey },
         bay_w: bay_w * (0.92 + (seed % 5) as f32 * 0.04),
-        porch: matches!(c, "US" | "CA" | "AU" | "NZ") && b.kind == BuildingKind::House && storeys <= 2 && (old || seed >> 7 & 3 == 0),
-        bay_storeys: match c {
-            "GB" | "IE" if house && old => if e == Era::Historic && storeys >= 2 { 2 } else { 1 },
-            "US" | "CA" if house && e == Era::Historic && b.wall == WallKind::Wood && !dense_core(map) || map.region == "na_west" && house && old => storeys.min(3),
-            _ => 0,
-        },
-        dormers: house && b.roof.rise_m >= 2.6 && matches!(c, "GB" | "IE" | "US" | "CA" | "FR" | "DE" | "NL" | "BE" | "CH" | "AT") && seed >> 11 & 3 != 0,
+        porch: b.kind == BuildingKind::House && storeys <= 2 && !dense_core(map) && seed >> 7 & 3 == 0,
+        bay_storeys: if house && old && seed >> 9 & 3 == 0 { storeys.min(2) } else { 0 },
+        dormers: house && b.roof.rise_m >= 2.6 && seed >> 11 & 3 != 0,
     };
     if let Some(hs) = b.style {
         use area::HouseStyle as H;
@@ -271,7 +259,8 @@ pub fn front_of(map: &MapData, bi: usize) -> Vec<Front> {
                 (y0 >= b.base_m + b.height + 0.2 && level).then_some((d, t0, t1, y0 - b.base_m, y0 + 1.35 - b.base_m))
             }).collect();
         }
-        if home && here.is_none() && b.height >= 2.4 && matches!(country(map), "US" | "CA") && seed.rotate_left(i as u32 * 5) >> 3 & 3 == 0 {
+        let warm = map.climate.as_ref().is_some_and(|c| c.max_temp_c >= 26.0);
+        if home && here.is_none() && b.height >= 2.4 && warm && seed.rotate_left(i as u32 * 5) >> 3 & 3 == 0 {
             f.unit = [0.85, 0.15, 0.5].map(|k| len * k).into_iter().find(|&d| {
                 f.garage.is_none_or(|(g0, g1)| d < g0 - 0.8 || d > g1 + 0.8)
                     && [-0.6, 0.0, 0.6].iter().all(|s| !map.is_blocked(f.at(d + s, 1.1)) && !map.is_blocked(f.at(d + s, 0.4)))

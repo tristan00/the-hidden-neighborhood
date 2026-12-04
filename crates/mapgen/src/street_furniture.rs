@@ -59,11 +59,6 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) {
     m.build_index();
     let mut rng = Rng::new(seed ^ SALT);
     let mut placed: Vec<Prop> = Vec::new();
-    let region = m.region.clone();
-    let na = matches!(region.as_str(), "na_east" | "na_west");
-    let uk = region == "uk_ireland";
-    let eu = region == "europe_central";
-    let au = matches!(region.as_str(), "au_east" | "au_south" | "nz");
     let mut years: Vec<u16> = m.lots.iter().filter(|l| l.residential && l.year_built > 0).map(|l| l.year_built).collect();
     years.sort_unstable();
     let median_year = years.get(years.len() / 2).copied().unwrap_or(0);
@@ -86,7 +81,7 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) {
         let widest = widths.iter().cloned().fold(0.0f32, f32::max);
         let (r0, _) = arms[0];
         let e = m.roads[r0].edges[0].max(m.roads[r0].edges[1]);
-        let half = m.roads[r0].width * 0.5 + if uk { e.verge_m + e.walk_m + 0.35 } else if e.verge_m >= 0.7 { e.verge_m * 0.5 } else { 0.45 };
+        let half = m.roads[r0].width * 0.5 + if e.verge_m >= 0.7 { e.verge_m * 0.5 } else { 0.45 };
         let mut by_angle: Vec<Vec2> = arms.iter().map(|(_, d)| *d).collect();
         by_angle.sort_by(|a, b| a.y.atan2(a.x).total_cmp(&b.y.atan2(b.x)));
         let mut spots: Vec<Vec2> = Vec::new();
@@ -103,22 +98,22 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) {
                 spots.push(Vec2::new(c.x + mid.cos() * r, c.y + mid.sin() * r));
             }
         }
-        for (r, d) in arms.iter().filter(|_| uk || eu) {
+        for (r, d) in &arms {
             let w = &m.roads[*r];
             for (ahead, side) in [(2.8, 1.0), (2.8, -1.0), (4.8, 1.0), (4.8, -1.0)] {
-                let (s, off) = (widest * 0.5 + ahead, w.width * 0.5 + if uk { w.edges[0].max(w.edges[1]).reach() + 0.3 } else { 0.45 });
+                let (s, off) = (widest * 0.5 + ahead, w.width * 0.5 + 0.45);
                 spots.push(c + *d * s + d.perp() * (off * side));
             }
         }
         let named: std::collections::BTreeSet<&String> = arms.iter().filter_map(|(r, _)| m.roads[*r].name.as_ref().filter(|_| !m.roads[*r].service)).collect();
         if named.len() < 2 || m.props.iter().chain(&placed).any(|q| q.kind == PropKind::StreetSign && q.pos.dist(c) < SIGNED_M) { continue }
-        let want_signs = if arms.len() >= 4 && !uk { 2 } else { 1 };
+        let want_signs = if arms.len() >= 4 { 2 } else { 1 };
         let mut signs_here: Vec<Vec2> = Vec::new();
         for p in spots {
             if signs_here.len() >= want_signs { break }
             if signs_here.iter().any(|q| q.dist(p) < widest.max(6.0)) { continue }
-            let kerb_ok = free(m, p, &placed) && (!footway(m, p) || !uk && m.kerb_edge(p).abs() < 0.75);
-            if (na || uk || eu || au) && kerb_ok && !m.lots.iter().any(|l| l.residential && point_in_polygon(p, &l.outline) && sim::map::dist_to_boundary(&l.outline, p) > 0.8) {
+            let kerb_ok = free(m, p, &placed) && (!footway(m, p) || m.kerb_edge(p).abs() < 0.75);
+            if kerb_ok && !m.lots.iter().any(|l| l.residential && point_in_polygon(p, &l.outline) && sim::map::dist_to_boundary(&l.outline, p) > 0.8) {
                 placed.push(Prop { kind: PropKind::StreetSign, pos: p });
                 signs_here.push(p);
                 let mut by_corner = arms.clone();
@@ -131,19 +126,17 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) {
                 }
             }
         }
-        if na {
-            for (i, (r, d)) in arms.iter().enumerate() {
-                let w = &m.roads[*r];
-                if w.service || arms.iter().all(|(q, _)| q == r || m.roads[*q].service)
-                    || w.width >= widest - 0.5 && widths.iter().filter(|x| **x >= widest - 0.5).count() < arms.len()
-                    || w.width > 10.0 || (i % 2 == 1 && arms.len() > 3 && rng.unit_f32() < 0.5)
-                {
-                    continue;
-                }
-                let off = streets::kit(w, true).max(streets::kit(w, false));
-                let p = c + *d * (w.width * 0.5 + 5.0) + d.perp() * off;
-                if put(m, &mut placed, PropKind::StopSign, p) { m.prop_facing.push((p, *d)); }
+        for (i, (r, d)) in arms.iter().enumerate() {
+            let w = &m.roads[*r];
+            if w.service || arms.iter().all(|(q, _)| q == r || m.roads[*q].service)
+                || w.width >= widest - 0.5 && widths.iter().filter(|x| **x >= widest - 0.5).count() < arms.len()
+                || w.width > 10.0 || (i % 2 == 1 && arms.len() > 3 && rng.unit_f32() < 0.5)
+            {
+                continue;
             }
+            let off = streets::kit(w, true).max(streets::kit(w, false));
+            let p = c + *d * (w.width * 0.5 + 5.0) + d.perp() * off;
+            if put(m, &mut placed, PropKind::StopSign, p) { m.prop_facing.push((p, *d)); }
         }
         if !post_box {
             let (r1, d1) = arms[arms.len() - 1];
@@ -152,51 +145,44 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) {
         }
     }
 
-    if na {
-        for w in m.roads.clone().iter().filter(|w| w.width <= 14.0 && !w.service && w.kerbed()) {
-            let total = w.along_to(w.points.len() - 1);
-            let (mut s, mut left) = (30.0 + rng.unit_f32() * 40.0, true);
-            while s < total {
-                let p = beside(w, s, left);
-                let spaced = !placed.iter().chain(m.props.iter()).any(|q| q.kind == PropKind::Hydrant && q.pos.dist(p) < HYDRANT_GAP_M);
-                if spaced && put(m, &mut placed, PropKind::Hydrant, p) {
-                    left = !left;
-                    s += 90.0;
-                } else {
-                    s += 4.0;
-                }
+    for w in m.roads.clone().iter().filter(|w| w.width <= 14.0 && !w.service && w.kerbed()) {
+        let total = w.along_to(w.points.len() - 1);
+        let (mut s, mut left) = (30.0 + rng.unit_f32() * 40.0, true);
+        while s < total {
+            let p = beside(w, s, left);
+            let spaced = !placed.iter().chain(m.props.iter()).any(|q| q.kind == PropKind::Hydrant && q.pos.dist(p) < HYDRANT_GAP_M);
+            if spaced && put(m, &mut placed, PropKind::Hydrant, p) {
+                left = !left;
+                s += 90.0;
+            } else {
+                s += 4.0;
             }
         }
-        for bi in 0..m.buildings.len() {
-            let b = &m.buildings[bi];
-            if !matches!(b.kind, BuildingKind::House) {
-                continue;
-            }
-            let Some(d) = door_of(b, &m.roads) else { continue };
-            let year = m.lots.iter().find(|l| point_in_polygon(d.at, &l.outline)).map_or(0, |l| l.year_built);
-            if (1..1950).contains(&year) || rng.unit_f32() >= MAILBOX {
-                continue;
-            }
-            let Some((w, _)) = m.roads.iter().filter(|w| !w.service).map(|w| (w, dist_to_way(d.at, w))).min_by(|a, b| a.1.total_cmp(&b.1)) else { continue };
-            let to_kerb = dist_to_way(d.at, w) - w.width * 0.5 - 0.35;
-            if !(2.0..40.0).contains(&to_kerb) || w.edges.iter().any(|e| e.walk_m > 0.0) {
-                continue;
-            }
-            for side in [1.4f32, -1.4, 2.6, -2.6] {
-                if put(m, &mut placed, PropKind::Mailbox, d.at + d.out * to_kerb + d.along * side) { break; }
-            }
+    }
+    for bi in 0..m.buildings.len() {
+        let b = &m.buildings[bi];
+        if !matches!(b.kind, BuildingKind::House) {
+            continue;
+        }
+        let Some(d) = door_of(b, &m.roads) else { continue };
+        let year = m.lots.iter().find(|l| point_in_polygon(d.at, &l.outline)).map_or(0, |l| l.year_built);
+        if (1..1950).contains(&year) || rng.unit_f32() >= MAILBOX {
+            continue;
+        }
+        let Some((w, _)) = m.roads.iter().filter(|w| !w.service).map(|w| (w, dist_to_way(d.at, w))).min_by(|a, b| a.1.total_cmp(&b.1)) else { continue };
+        let to_kerb = dist_to_way(d.at, w) - w.width * 0.5 - 0.35;
+        if !(2.0..40.0).contains(&to_kerb) || w.edges.iter().any(|e| e.walk_m > 0.0) {
+            continue;
+        }
+        for side in [1.4f32, -1.4, 2.6, -2.6] {
+            if put(m, &mut placed, PropKind::Mailbox, d.at + d.out * to_kerb + d.along * side) { break; }
         }
     }
 
     let count = |k: &[BuildingKind]| m.buildings.iter().filter(|b| k.contains(&b.kind)).count();
     let (houses, attached) = (count(&[BuildingKind::House]), count(&[BuildingKind::Terrace, BuildingKind::Apartments]));
     let attached_share = attached as f32 / (houses + attached).max(1) as f32;
-    let poles = match region.as_str() {
-        _ if na || au => (median_year == 0 || median_year < 1975) && attached_share < 0.4,
-        "europe_central" => m.country == "FR" && houses >= 15 && attached_share < 0.25,
-        "uk_ireland" => houses > 0 && crate::priors::rural(m),
-        _ => false,
-    };
+    let poles = !m.wires.is_empty() || houses >= 8 && attached_share < 0.3 && crate::priors::rural(m);
     let len = |w: &Way| w.along_to(w.points.len() - 1);
     let planned = median_year == 0 && m.roads.iter().filter(|w| !w.service).any(|w| w.turns() > 0.0);
     if poles && !planned {
@@ -213,15 +199,14 @@ pub fn add_street_furniture(m: &mut MapData, seed: u64) {
             }
         }
     }
-    let spacing = match region.as_str() { "uk_ireland" => 30.0, "europe_central" => 32.0, _ => 38.0 };
+    let spacing = 34.0;
     let mut facing = Vec::new();
     for (w, gap) in m.roads.iter().filter(|w| !w.service && !w.unlit && (w.lit || w.kerbed())).map(|w| (w, spacing)).chain(m.alleys.iter().filter(|w| !w.unlit).map(|w| (w, 45.0))).chain(m.paths.iter().filter(|w| w.lit).map(|w| (w, 40.0))) {
         let (mut s, mut left) = (4.0 + rng.unit_f32() * (gap - 8.0), rng.unit_f32() < 0.5);
         while s < len(w) {
-            let back = { let (q, u) = w.at(s); q + u.perp() * ((w.width * 0.5 + w.edge(left).reach() - 0.05) * if left { 1.0 } else { -1.0 }) };
-            let spaced = !placed.iter().chain(m.props.iter()).any(|q| q.kind == PropKind::Streetlamp && q.pos.dist(back) < gap * 0.4);
-            let lit = if uk && w.edge(left).walk_m > 0.0 { [back, beside(w, s, left)] } else { [beside(w, s, left); 2] }.into_iter().find(|p| spaced && put(m, &mut placed, PropKind::Streetlamp, *p));
-            if let Some(p) = lit {
+            let p = beside(w, s, left);
+            let spaced = !placed.iter().chain(m.props.iter()).any(|q| q.kind == PropKind::Streetlamp && q.pos.dist(p) < gap * 0.4);
+            if spaced && put(m, &mut placed, PropKind::Streetlamp, p) {
                 let (q, _) = w.at(s);
                 facing.push((p, -((q - p) / p.dist(q).max(1e-3)).perp()));
                 left = !left;

@@ -32,28 +32,11 @@ impl Season {
     }
 }
 
-fn climate(lat: f32, lon: f32, region: &str, altitude: f32) -> Climate {
+fn climate(lat: f32, lon: f32, altitude: f32) -> Climate {
     let a = lat.abs();
-    let europe = region.starts_with("europe") || region == "uk_ireland";
-    let (mean, swing) = match region {
-        "na_east" => (44.0 - 0.75 * a, 0.3 * a),
-        "na_west" => (22.5 - 0.2 * a, 0.1 * a),
-        _ if europe => (32.0 - 0.42 * a, 0.3 * a * (0.38 + 0.015 * (lon + 5.0)).clamp(0.3, 0.9)),
-        _ => (30.0 - 0.4 * a, 0.15 * a),
-    };
-    let mediterranean = match region {
-        "na_west" => lon < -115.0 && (30.0..45.0).contains(&a),
-        "au_south" => true,
-        _ if europe => a < 44.5 && lon > -10.0,
-        _ => false,
-    };
-    let cloud = match region {
-        "uk_ireland" => 0.6,
-        _ if europe => 0.5,
-        "na_east" => 0.4,
-        _ => 0.35,
-    };
-    Climate { lat, lon, mean: mean - 0.0065 * altitude, swing, summer_dry: if mediterranean { 1.0 } else { 0.0 }, cloud }
+    let mean = 28.0 - 0.45 * a - 0.0065 * altitude;
+    let swing = (0.22 * a).clamp(2.5, 16.0);
+    Climate { lat, lon, mean, swing, summer_dry: 0.0, cloud: 0.45 }
 }
 
 pub fn set_place(map: &MapData) {
@@ -72,7 +55,7 @@ pub fn set_place(map: &MapData) {
         }
     } else {
         let altitude = map.terrain.as_ref().map_or(0.0, |t| t.reference_m.max(0.0));
-        climate(lat, lon, &map.region, altitude)
+        climate(lat, lon, altitude)
     };
     *CLIMATE.write().unwrap() = c;
 }
@@ -108,25 +91,5 @@ fn at(c: &Climate, day: f32, snow: Option<f32>, cloud: Option<f32>) -> Season {
         dry: c.summer_dry * smooth(15.0, 20.0, t),
         snow: snow.unwrap_or(smooth(-1.0, -5.0, t)),
         cloud: cloud.unwrap_or((c.cloud - 0.35 * c.summer_dry * summer + 0.8 * wobble).clamp(0.0, 1.0)),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn seasons_follow_climate() {
-        let charleston = climate(32.8, -79.9, "na_east", 0.0);
-        let queens = climate(40.7, -73.8, "na_east", 0.0);
-        let london = climate(51.5, 0.0, "uk_ireland", 0.0);
-        let sf = climate(37.8, -122.4, "na_west", 0.0);
-        assert!(at(&charleston, 287.0, None, None).autumn < 0.05 && at(&charleston, 287.0, None, None).leaves > 0.95);
-        assert!(at(&queens, 362.0, None, None).leaves < 0.05 && at(&queens, 362.0, None, None).dormant > 0.6);
-        assert!(at(&queens, 305.0, None, None).autumn > 0.5 && at(&climate(56.0, -4.0, "uk_ireland", 0.0), 220.0, None, None).autumn == 0.0);
-        assert!(at(&london, 45.0, None, None).dormant < 0.3 && at(&london, 180.0, None, None).leaves > 0.95);
-        assert!(at(&sf, 182.0, None, None).dry > 0.5 && at(&london, 182.0, None, None).dry == 0.0);
-        assert!(at(&climate(-33.9, 151.2, "au_east", 0.0), 10.0, None, None).leaves > 0.95);
-        assert_eq!(at(&london, 30.0, Some(0.8), Some(0.2)).snow, 0.8);
     }
 }

@@ -56,8 +56,7 @@ pub fn sun_at(hour: f32, lat_deg: f32) -> Vec3 {
 
 pub fn sky(hour: f32) -> Sky {
     let hour = hour.rem_euclid(24.0);
-    let solar = if crate::season::latitude() > 0.0 { hour - 1.0 } else { hour };
-    let sun = sun_at(solar, crate::season::latitude());
+    let sun = sun_at(hour, crate::season::latitude());
     let cloud = crate::season::now().cloud;
     let overcast = smooth(0.7, 1.0, cloud);
     let d = smooth(-0.1, 0.1, sun.y);

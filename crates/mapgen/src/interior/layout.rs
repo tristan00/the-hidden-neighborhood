@@ -363,7 +363,11 @@ impl<'a> B<'a> {
             b.observed.cmp(&a.observed).then_with(|| mb.cmp(&ma)).then_with(|| b.width.total_cmp(&a.width))
         });
         let want_two = self.b.garage.is_some_and(|g| g.cars >= 2);
+        let narrow = inn.w().min(inn.d()) < 6.5;
         for cand in ordered {
+            if narrow && !cand.observed && self.b.garage.is_none() {
+                continue;
+            }
             let lp = self.f.to_local(cand.mid);
             let in_dir = -cand.out;
             let (in_s, in_t) = (in_dir.dot(self.f.u), in_dir.dot(self.f.v));

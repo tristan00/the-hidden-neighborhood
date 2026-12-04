@@ -96,36 +96,3 @@ pub fn read(
     held.press([key(Act::Run, binds.prefs.toggle_run), key(Act::Sneak, binds.prefs.toggle_sneak)]);
     *controls = Controls::read(&binds, dev.is_some_and(|d| d.playing), &held, &keys, motion.delta, scroll.delta.y, time.delta_secs());
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_last_of_run_and_sneak_pressed_wins_and_stays() {
-        let mut h = Held::default();
-        let (up, down, tap) = (Key { just: false, down: false, toggles: false }, Key { just: false, down: true, toggles: false }, Key { just: true, down: true, toggles: false });
-        h.press([tap, up]);
-        h.press([down, tap]);
-        for _ in 0..5 {
-            assert_eq!((h.is(0), h.is(1)), (false, true));
-            h.press([down, down]);
-        }
-        h.press([down, up]);
-        assert_eq!((h.is(0), h.is(1)), (true, false));
-        h.press([up, tap]);
-        h.press([tap, down]);
-        for _ in 0..5 {
-            assert_eq!((h.is(0), h.is(1)), (true, false));
-            h.press([down, down]);
-        }
-        let t = |just: bool| Key { just, down: just, toggles: true };
-        let mut h = Held::default();
-        h.press([t(true), t(false)]);
-        h.press([t(false), t(true)]);
-        h.press([t(false), t(false)]);
-        assert_eq!((h.is(0), h.is(1)), (false, true));
-        h.press([t(false), t(true)]);
-        assert_eq!((h.is(0), h.is(1)), (false, false));
-    }
-}

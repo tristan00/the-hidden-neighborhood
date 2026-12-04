@@ -1,10 +1,88 @@
 use std::path::{Path, PathBuf};
 
+use bevy::app::AppExit;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+use serde::Deserialize;
 
 use crate::drive::Driver;
 use crate::Settings;
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct ShotSpec {
+    pub out: PathBuf,
+    pub x: f32,
+    pub y: f32,
+    pub eye: f32,
+    #[serde(default)]
+    pub heading: f32,
+    #[serde(default)]
+    pub pitch: f32,
+    #[serde(default)]
+    pub fov: Option<f32>,
+    #[serde(default)]
+    pub abs_z: bool,
+    #[serde(default)]
+    pub hour: Option<f32>,
+}
+
+#[derive(Resource, Default)]
+pub struct ManifestState {
+    pub specs: Vec<ShotSpec>,
+    pub idx: usize,
+    pub settle: u8,
+    pub waiting: Option<(PathBuf, u64)>,
+}
+
+pub(crate) fn manifest_shots(
+    mut settings: ResMut<Settings>,
+    time: Res<Time>,
+    shown: Res<crate::screen::Shown>,
+    mut pinned: Option<ResMut<crate::lighting::PinnedHour>>,
+    mut state: Local<Option<ManifestState>>,
+    mut commands: Commands,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let Some(path) = settings.shot_manifest.clone() else { return };
+    if !shown.ready() || time.elapsed_secs() < 2.0 {
+        return;
+    }
+    let st = state.get_or_insert_with(|| {
+        let specs = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str::<Vec<ShotSpec>>(&s).ok()).unwrap_or_default();
+        ManifestState { specs, idx: 0, settle: 0, waiting: None }
+    });
+    if let Some((out, last_len)) = &mut st.waiting {
+        if written(out, last_len) {
+            st.waiting = None;
+            st.idx += 1;
+            st.settle = 0;
+        }
+        return;
+    }
+    let Some(spec) = st.specs.get(st.idx) else {
+        exit.write(AppExit::Success);
+        return;
+    };
+    if st.settle == 0 {
+        settings.fixed_camera = Some((spec.x, spec.y, spec.eye));
+        settings.fixed_abs_z = spec.abs_z;
+        settings.heading = spec.heading;
+        settings.cam_pitch = Some(spec.pitch);
+        settings.cam_fov = spec.fov;
+        if let (Some(h), Some(p)) = (spec.hour, pinned.as_mut()) {
+            p.0 = Some(h);
+        }
+        if let Some(parent) = spec.out.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::remove_file(&spec.out);
+    }
+    st.settle += 1;
+    if st.settle >= 10 {
+        capture(&mut commands, spec.out.clone());
+        st.waiting = Some((spec.out.clone(), 0));
+    }
+}
 
 impl Settings {
     pub fn screenshot_dir(&self) -> Option<&PathBuf> {

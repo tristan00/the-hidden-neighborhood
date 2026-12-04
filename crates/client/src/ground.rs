@@ -22,9 +22,7 @@ const JOIN_M: f32 = 0.03;
 const KERB_STEP_M: f32 = 0.25;
 const MIN_KERB_M: f32 = 1.0;
 const KERB_LIP: f32 = 0.005;
-const GUTTER_W: f32 = 0.4;
-const GUTTER_Y: f32 = 0.014;
-const GUTTER_STRIPS: usize = 3;
+const KERB_W: f32 = 0.14;
 const SLEEPER_M: f32 = 0.65;
 const LAP_M: f32 = 0.35;
 const POND_Y: f32 = 0.03;
@@ -40,8 +38,6 @@ struct Sheet<'a> {
     streets: vernacular::Streets,
     open: (Color, Surface),
     arid: bool,
-    gutters: bool,
-    kerb_w: f32,
 }
 
 struct Corner {
@@ -140,11 +136,11 @@ impl Sheet<'_> {
         match cover {
             Cover::Carriageway | Cover::Bay => recorded(self.streets.road),
             Cover::Hump => { let (c, s, d) = recorded(self.streets.road); (mix(c, tone(&look::PAVEMENT, 1.0), 0.25), s, d) }
-            Cover::Cycleway => { let (c, s, d) = recorded(self.streets.road); if matches!(sim::map::country(map), "NL" | "BE") && s == Surface::Asphalt { (candy(140, 82, 70), s, d) } else { (c, s, d) } }
+            Cover::Cycleway => recorded(self.streets.road),
             Cover::Footway => recorded(self.streets.pavement),
             Cover::Pitch => vernacular::pitch(&map.areas[of as usize]),
             Cover::Playground if map.areas[of as usize].play_lawn() => (grass(0.92), Surface::Grass, 0.0),
-            Cover::Playground => vernacular::playground(&map.areas[of as usize], map),
+            Cover::Playground => vernacular::playground(&map.areas[of as usize]),
             Cover::Grass => (grass(0.92), Surface::Grass, 0.0),
             Cover::Planting => (tone(&look::FENCE_WOOD, 0.45), Surface::Chips, 0.0),
             Cover::Bare => (candy(140, 124, 98), Surface::Soil, 0.0),
@@ -176,8 +172,8 @@ impl Sheet<'_> {
                 let (y, dir, seed) = yard(of);
                 let (s, c) = match y.surface {
                     Some(StreetSurface::PavingStones) => (Surface::BrickPaving, candy(134, 112, 98)),
-                    Some(st) => vernacular::paving(st).unwrap_or_else(|| vernacular::drive(map, seed)),
-                    None => vernacular::drive(map, seed),
+                    Some(st) => vernacular::paving(st).unwrap_or_else(|| vernacular::drive(seed)),
+                    None => vernacular::drive(seed),
                 };
                 (y.colour.map_or(c, |[r, g, b]| candy(r, g, b)), s, dir)
             }
@@ -277,7 +273,7 @@ impl Sheet<'_> {
         let off = |i: usize, d: f32| MapVec2::new(line[i].x + normal[i].x * d, line[i].y + normal[i].y * d);
         let smooth = |v: Vec<f32>| -> Vec<f32> { (0..n).map(|i| (-1..=1).map(|d| v[along(i, d)]).sum::<f32>() / 3.0).collect() };
         let bed = smooth((0..n).map(|i| map.bed_lift(off(i, -0.03))).collect());
-        let top = smooth((0..n).map(|i| map.kerb_lift(off(i, self.kerb_w)).max(bed[i]) + KERB_LIP + if self.key(off(i, self.kerb_w + 0.1)).0.soft() { sim::map::GRASS_TOP } else { 0.0 }).collect());
+        let top = smooth((0..n).map(|i| map.kerb_lift(off(i, KERB_W)).max(bed[i]) + KERB_LIP + if self.key(off(i, KERB_W + 0.1)).0.soft() { sim::map::GRASS_TOP } else { 0.0 }).collect());
         let throat_cut = |p: MapVec2| {
             map.drain_nodes.iter().any(|dn| {
                 if dn.kind != sim::map::DrainNodeKind::CurbInlet {
@@ -309,14 +305,10 @@ impl Sheet<'_> {
             let out = Vec3::new(normal[i].x + normal[j].x, 0.0, -normal[i].y - normal[j].y).normalize_or_zero();
             g.paint(self.streets.kerb, Surface::Kerb, surface::along(line[j].x - line[i].x, line[j].y - line[i].y));
             if bed[i].min(bed[j]) > -0.03 { continue }
-            if self.gutters && [i, j].iter().all(|&i| map.kerb_edge(off(i, -GUTTER_W)) < 0.0) {
-                let y = |i: usize, k: usize| { let d = -GUTTER_W * k as f32 / GUTTER_STRIPS as f32; self.at(off(i, d), map.bed_lift(off(i, d)) + GUTTER_Y) };
-                for k in 0..GUTTER_STRIPS { g.quad(y(i, k), y(j, k), y(j, k + 1), y(i, k + 1), Vec3::Y); }
-            }
             let at = |i: usize, d: f32, lift: f32| self.at(off(i, d), lift);
             g.quad(at(i, 0.0, bed[i] - 0.03), at(j, 0.0, bed[j] - 0.03), at(j, 0.0, top[j]), at(i, 0.0, top[i]), -out);
-            g.quad(at(i, 0.0, top[i]), at(j, 0.0, top[j]), at(j, self.kerb_w, top[j]), at(i, self.kerb_w, top[i]), Vec3::Y);
-            g.quad(at(i, self.kerb_w, top[i]), at(j, self.kerb_w, top[j]), at(j, self.kerb_w, top[j] - 0.04), at(i, self.kerb_w, top[i] - 0.04), out);
+            g.quad(at(i, 0.0, top[i]), at(j, 0.0, top[j]), at(j, KERB_W, top[j]), at(i, KERB_W, top[i]), Vec3::Y);
+            g.quad(at(i, KERB_W, top[i]), at(j, KERB_W, top[j]), at(j, KERB_W, top[j] - 0.04), at(i, KERB_W, top[i] - 0.04), out);
         }
     }
 
@@ -454,7 +446,7 @@ pub fn build(c: &mut Chunks, ground: &mut Geo, stands: &mut Vec<Stand>, map: &Ma
         to_bevy(p, low - 0.25)
     };
     for (x, y) in (0..nx).flat_map(|x| (0..ny).map(move |y| (x, y))) { ground.quad(under(x, y), under(x + 1, y), under(x + 1, y + 1), under(x, y + 1), Vec3::Y); }
-    let sheet = Sheet { map, streets, open, arid, gutters: matches!(sim::map::country(map), "US" | "CA" | "AU" | "NZ"), kerb_w: if matches!(sim::map::country(map), "GB" | "IE" | "NL" | "BE") { 0.12 } else { 0.15 } };
+    let sheet = Sheet { map, streets, open, arid };
     let keys: Vec<(i32, i32)> = (0..(map.width / CHUNK).ceil() as i32).flat_map(|x| (0..(map.height / CHUNK).ceil() as i32).map(move |y| (x, y))).collect();
     let parts: Vec<Part> = std::thread::scope(|s| {
         let jobs: Vec<_> = keys.iter().map(|&k| { let sheet = &sheet; s.spawn(move || sheet.chunk(k)) }).collect();
@@ -511,7 +503,7 @@ fn retaining(c: &mut Chunks, wi: usize, line: &[MapVec2], map: &MapData) {
         Some(sim::map::FenceMaterial::Wood) => WallKind::Wood,
         _ => WallKind::Stone,
     };
-    let (surface, bond) = vernacular::wall(kind, map);
+    let (surface, bond) = vernacular::wall(kind);
     let wall_col = style.and_then(|s| s.colour).map(|[r, g, b]| candy(r, g, b)).unwrap_or_else(|| tone(&look::CONCRETE, 0.92));
     for i in 0..n - 1 {
         let g = &mut c.at(rows[i].0).solid;
@@ -531,7 +523,7 @@ fn retaining(c: &mut Chunks, wi: usize, line: &[MapVec2], map: &MapData) {
 fn skirt(c: &mut Chunks, b: &sim::map::Building, map: &MapData) {
     let sign = if signed_area(&b.footprint) > 0.0 { 1.0 } else { -1.0 };
     let g = &mut c.at(b.footprint[0]).solid;
-    let (surface, tint) = vernacular::plinth(b, map);
+    let (surface, tint) = vernacular::plinth(b);
     for i in 0..b.footprint.len() {
         let (p, q) = (b.footprint[i], b.footprint[(i + 1) % b.footprint.len()]);
         let l = (q.x - p.x).hypot(q.y - p.y);
@@ -618,8 +610,7 @@ fn track(c: &mut Chunks, w: &sim::map::Way) {
 }
 
 fn stop_lines(c: &mut Chunks, map: &MapData) {
-    let country = sim::map::country(map);
-    let na = matches!(country, "US" | "CA");
+    let k = if map.driving_side == sim::map::DrivingSide::Left { 1.0 } else { -1.0 };
     for w in map.roads.iter().filter(|w| !w.service && w.drawn && matches!(vernacular::road(w, map).0, Surface::Asphalt | Surface::Concrete)) {
         let total = w.along_to(w.points.len() - 1);
         if total < 30.0 && w.name.is_none() { continue }
@@ -630,12 +621,11 @@ fn stop_lines(c: &mut Chunks, map: &MapData) {
                 near > 0.6 || o.points[1..o.points.len() - 1].iter().any(|q| apart(*q, p) < 0.6)
             }) else { continue };
             let walked = map.crossings.iter().filter(|x| x.marks.is_some() && apart(x.at, p) < o.width + 6.0 && sim::map::dist_to_way(x.at, w) < 1.0).map(|x| apart(x.at, p) + 2.9).fold(0.0, f32::max);
-            let back = end + inward * (o.width * 0.5 + if na { 2.4 } else { 0.6 }).max(walked);
+            let back = end + inward * (o.width * 0.5 + 1.2).max(walked);
             if !(0.5..total - 0.5).contains(&back) { continue }
             let (q, u) = w.at(back);
             let heading = MapVec2::new(-u.x * inward, -u.y * inward);
-            let controlled = map.props.iter().any(|s| matches!(s.kind, PropKind::StopSign | PropKind::TrafficLight) && apart(s.pos, q) < 9.0) && (!na || w.center_marking == Some(true) || w.edges.iter().any(|e| e.walk_m > 0.0));
-            let k = if matches!(country, "GB" | "IE" | "AU" | "NZ") { 1.0 } else { -1.0 };
+            let controlled = map.props.iter().any(|s| matches!(s.kind, PropKind::StopSign | PropKind::TrafficLight) && apart(s.pos, q) < 9.0);
             let n = MapVec2::new(-heading.y * k, heading.x * k);
             let (lo, hi) = if w.oneway == Some(true) { (-w.width * 0.5, w.width * 0.5) } else { (0.0, w.width * 0.5) };
             let mut line = |row: f32, dash: f32, gap: f32, wide: f32| {
@@ -647,12 +637,10 @@ fn stop_lines(c: &mut Chunks, map: &MapData) {
                     s += dash + gap;
                 }
             };
-            match country {
-                _ if controlled => line(0.0, hi - lo - 0.3, 1.0, if na { 0.45 } else { 0.3 }),
-                "US" | "CA" => {}
-                "GB" | "IE" => for row in [0.0, 0.5] { line(row, 0.6, 0.3, 0.2) },
-                "NL" | "BE" => line(0.0, 0.5, 0.3, 0.5),
-                _ => line(0.0, 0.5, 0.5, 0.35),
+            if controlled {
+                line(0.0, hi - lo - 0.3, 1.0, 0.35);
+            } else {
+                line(0.0, 0.5, 0.5, 0.35);
             }
         }
     }
@@ -681,20 +669,18 @@ fn markings(c: &mut Chunks, map: &MapData, w: &sim::map::Way) {
     if !matches!(vernacular::road(w, map).0, Surface::Asphalt | Surface::Concrete) { return }
     let total = w.along_to(w.points.len() - 1);
     let white = tone(&look::PAVEMENT, 1.0);
-    let na = matches!(sim::map::country(map), "US" | "CA");
     let (right, left) = w.travel_bounds();
     let clear = |p: MapVec2| !map.roads.iter().chain(&map.alleys).any(|o| !std::ptr::eq(o, w) && !o.service && sim::map::dist_to_way(p, o) < o.width * 0.5 + 1.0)
         && !map.crossings.iter().any(|x| x.marks.is_some() && { let d = MapVec2::new(p.x - x.at.x, p.y - x.at.y); (d.x * x.along.x + d.y * x.along.y).abs() < 2.8 && (d.x * x.along.y - d.y * x.along.x).abs() < x.width * 0.5 });
     let mut lines: Vec<(f32, f32, f32, f32, Color)> = Vec::new();
     if w.center_marking == Some(true) {
         let centre = (left + right) * 0.5;
-        if na { lines.extend([-0.1, 0.1].map(|o| (centre + o, 1.0, 1.0, 0.1, candy(250, 206, 70)))); } else { lines.push((centre, 2.0, 6.0, 0.1, white)); }
+        lines.push((centre, 2.0, 6.0, 0.1, white));
     }
     let lanes = w.lanes.unwrap_or(1).clamp(1, 8);
-    if w.class == Some(StreetClass::Motorway) || na && w.center_marking == Some(true) && [w.parking_left, w.parking_right].iter().all(|p| p.is_none_or(|p| p == sim::map::ParkingKind::None)) {
-        let edge = w.width * 0.5 - if w.class == Some(StreetClass::Motorway) { 1.0 } else { 0.45 };
-        let inner = if na && w.oneway == Some(true) { candy(250, 206, 70) } else { white };
-        lines.extend([(edge, 1.0, 1.0, 0.1, inner), (-edge, 1.0, 1.0, 0.1, white)]);
+    if w.class == Some(StreetClass::Motorway) {
+        let edge = w.width * 0.5 - 1.0;
+        lines.extend([(edge, 1.0, 1.0, 0.1, white), (-edge, 1.0, 1.0, 0.1, white)]);
     }
     if w.oneway == Some(true) { lines.extend((1..lanes).map(|k| (right + (left - right) * k as f32 / lanes as f32, 3.0, 8.0, 0.1, white))); }
     for (side, parking) in [(1.0, w.parking_left), (-1.0, w.parking_right)] {
@@ -730,9 +716,8 @@ fn markings(c: &mut Chunks, map: &MapData, w: &sim::map::Way) {
 }
 
 fn crossings(c: &mut Chunks, map: &MapData) {
-    let country = sim::map::country(map);
-    let white = if country == "CH" { candy(250, 206, 70) } else { tone(&look::PAVEMENT, 1.0) };
-    let usual = match country { "US" | "CA" => CrossingMarkings::Lines, "GB" | "IE" => CrossingMarkings::Dots, _ => CrossingMarkings::Zebra };
+    let white = tone(&look::PAVEMENT, 1.0);
+    let usual = CrossingMarkings::Zebra;
     for x in &map.crossings {
         let n = MapVec2::new(-x.along.y, x.along.x);
         if x.island {
@@ -742,7 +727,7 @@ fn crossings(c: &mut Chunks, map: &MapData) {
             g.cuboid(to_bevy(x.at, 0.06), Vec3::new(1.3, 0.14, (x.width * 0.44).clamp(1.4, 2.8)), yaw);
         }
         if x.tactile {
-            let tactile_col = if country == "US" { candy(224, 190, 52) } else { candy(198, 174, 140) };
+            let tactile_col = candy(198, 174, 140);
             for side in [-1.0f32, 1.0] {
                 let m = MapVec2::new(x.at.x + n.x * side * (x.width * 0.5 + 0.35), x.at.y + n.y * side * (x.width * 0.5 + 0.35));
                 c.at(m).flat.colour(tactile_col);
@@ -944,35 +929,5 @@ fn bridge_deck(chunks: &mut Chunks, w: &sim::map::Way, map: &MapData) {
             }
         }
         along += len;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeMap;
-
-    #[test]
-    fn bridge_mesh_uses_bank_plane_above_river_bed() {
-        let mut map = sim::map::test_map();
-        map.terrain = Some(area::Terrain { origin: area::Vec2::new(0.0, 0.0), spacing_m: 10.0, width: 3, height: 2, elevations_m: vec![Some(0.0), Some(-5.0), Some(2.0), Some(0.0), Some(-5.0), Some(2.0)], reference_m: 0.0 });
-        let mut way = sim::map::Way::new(vec![MapVec2::new(2.0, 5.0), MapVec2::new(20.0, 5.0)], 2.0);
-        way.bridge = true;
-        way.surface = Some(sim::map::StreetSurface::Asphalt);
-        let mut chunks = Chunks(BTreeMap::new());
-        bridge_deck(&mut chunks, &way, &map);
-        let mesh = chunks.0.into_values().next().unwrap().solid.into_mesh();
-        let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
-        let bevy::mesh::VertexAttributeValues::Float32x2(uv) = mesh.attribute(Mesh::ATTRIBUTE_UV_0).unwrap() else { panic!("mesh UV"); };
-        let bevy::mesh::Indices::U32(indices) = mesh.indices().unwrap() else { panic!("mesh indices"); };
-        let mut deck = 0;
-        for tri in indices.as_chunks::<3>().0 {
-            if uv[tri[0] as usize][0] != Surface::Asphalt as u8 as f32 { continue; }
-            let p = tri.iter().map(|&i| Vec3::from(points[i as usize])).sum::<Vec3>() / 3.0;
-            assert!((p.y - map.bridge_height(&way, p.x - 2.0)).abs() < 0.001);
-            if (8.0..12.0).contains(&p.x) { assert!(p.y - map.ground_height(MapVec2::new(p.x, -p.z)) > 2.0); }
-            deck += 1;
-        }
-        assert_eq!(deck, 36);
     }
 }

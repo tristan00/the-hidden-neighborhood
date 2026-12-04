@@ -25,7 +25,6 @@ const HILL: f32 = 0.2;
 const MIN_STEP_M: f32 = 0.35;
 const TERRACE_EDGE_M: f32 = 1.2;
 const TERRACE_STEP_M: f32 = 0.9;
-const KEEP_STEP_M: f32 = 0.12;
 const MIN_WALL_M: f32 = 2.5;
 const STAND_M: f32 = 0.4;
 const CORRIDOR_M: f32 = 1.3;
@@ -330,7 +329,7 @@ fn walls(m: &MapData, g: &Nodes) -> Vec<Vec<Vec2>> {
             for i in 0..=n {
                 let p = a.lerp(b, i as f32 / n as f32);
                 let step = g.side(p, li as u32 + 1, true).zip(g.side(p, li as u32 + 1, false)).map_or(0.0, |(i, o)| (i - o).abs());
-                let clear = step > if runs.last().is_some_and(|r| !r.is_empty()) && crate::streets::america(m) { KEEP_STEP_M } else { MIN_STEP_M } && m.in_bounds(p) && !g.within(&[p], 0.0).any(|i| g.corridor[i])
+                let clear = step > MIN_STEP_M && m.in_bounds(p) && !g.within(&[p], 0.0).any(|i| g.corridor[i])
                     && !m.buildings.iter().any(|b| point_in_polygon(p, &b.footprint) || dist_to_boundary(&b.footprint, p) < 0.15)
                     && !m.roads.iter().chain(&m.alleys).any(|w| dist_to_way(p, w) < w.outer_half() - 0.1)
                     && !out.iter().any(|w| w.windows(2).any(|s| dist_seg(p, s[0], s[1]) < 0.7));

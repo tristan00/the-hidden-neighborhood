@@ -30,7 +30,7 @@ pub use roofs::{derive_canopy_links, derive_roof_links, nearest_on_boundary, MAX
 mod car;
 pub use car::{car_forms, car_pick, car_pose, car_sized, car_solids, car_stir, smax, transit_solids, CarForm, BED_M, CAR_FORMS};
 mod fixture_solids;
-pub use fixture_solids::{cabinet_size, gym_kind, model_key};
+pub use fixture_solids::{gym_kind, model_key, CABINET_SIZE};
 mod fronts;
 pub use fronts::{dense_core, era, front_of, porch_floors, porch_steps, shop_slots, style, Era, Front, ShopSlot, Style, BAY, PORCH_DEEP, PORCH_FLOOR};
 mod ground;
@@ -40,7 +40,7 @@ mod roof_pieces;
 pub use roof_pieces::{roof_pieces, PieceKind, RoofPiece};
 mod solids;
 pub use solids::{
-    car_front, hedge_half, low_signs, outward_u, poly_gap, porch_door, retaining, ring_poly, seg_gap, sign_plates, thing_solids, tree_stem, trunk_flare,
+    car_front, hedge_half, outward_u, poly_gap, porch_door, retaining, ring_poly, seg_gap, sign_plates, thing_solids, tree_stem, trunk_flare,
     yard_axes, Form, Gap, Owner, SignPlate, Solid, COPING, FENCE_CAP, GATE_SWING, HEDGE_REACH, NEVER, PARAPET_OUT, PARAPET_RISE, PIER, POOL_APRON,
     POOL_RIM, PORCH_HEAD,
 };
@@ -586,35 +586,7 @@ pub struct Mark {
 
 pub const WATER_RISE: f32 = 0.03;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Land {
-    Us,
-    Gb,
-    Nl,
-    De,
-    Fr,
-}
-
-pub fn land(country: &str) -> Land {
-    match country {
-        "US" | "CA" => Land::Us,
-        "GB" | "IE" | "AU" | "NZ" => Land::Gb,
-        "NL" | "BE" => Land::Nl,
-        "FR" => Land::Fr,
-        _ => Land::De,
-    }
-}
-
-pub fn country(map: &MapData) -> &str {
-    match map.region.as_str() {
-        _ if !map.country.is_empty() => map.country.as_str(),
-        "uk_ireland" => "GB",
-        "na_east" | "na_west" => "US",
-        "au_east" | "au_south" => "AU",
-        "nz" => "NZ",
-        _ => "",
-    }
-}
+pub use area::{DrivingSide, SpeedUnit};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Source {
@@ -744,6 +716,10 @@ pub struct MapData {
     pub railways: Vec<Way>,
     pub region: String,
     pub country: String,
+    pub driving_side: DrivingSide,
+    pub speed_unit: SpeedUnit,
+    pub utc_offset_min: i16,
+    pub observes_dst: bool,
     pub kerb_m: f32,
     pub lat_lon: (f64, f64),
     pub attribution: String,

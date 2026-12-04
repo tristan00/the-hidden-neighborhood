@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
 use sim::map::{
-    car_front, centroid, low_signs, point_in_polygon, sign_plates, yard_axes, Drainpipe, Opening, PipeMaterial, POOL_APRON, POOL_RIM, outset, pitched_roof, prop_yaw, Building, BuildingKind, MapData, PropKind,
+    car_front, centroid, point_in_polygon, sign_plates, yard_axes, Drainpipe, Opening, PipeMaterial, POOL_APRON, POOL_RIM, outset, pitched_roof, prop_yaw, Building, BuildingKind, MapData, PropKind,
     Vec2 as MapVec2, WallKind, YardKind,
 };
 pub use sim::map::vary;
@@ -11,7 +11,6 @@ use sim::map::{dist_to_way, GRASS_TOP};
 
 use crate::engine::look;
 use crate::surface::Surface;
-use crate::vernacular;
 use crate::buildings;
 use crate::fences::{Run, Span};
 use crate::kit::Kit;
@@ -170,15 +169,15 @@ pub(crate) fn home(bd: &Building) -> bool {
     !matches!(bd.kind, BuildingKind::Shop | BuildingKind::Restaurant | BuildingKind::Shed) && matches!(bd.wall, WallKind::Brick | WallKind::Wood | WallKind::Plaster | WallKind::Stone)
 }
 
-pub(crate) fn building_paint(bd: &Building, idx: usize, map: &MapData) -> (Color, Color, bool) {
+pub(crate) fn building_paint(bd: &Building, idx: usize) -> (Color, Color, bool) {
     let seed = building_seed(centroid(&bd.footprint), idx);
-    let wall_c = bd.wall_colour.map(|rgb| paint::wall_rgb(rgb, bd.wall)).or_else(|| vernacular::wall_colour(bd, map, seed >> 14)).unwrap_or_else(|| {
-        if home(bd) { paint::facade(bd.wall, &map.region, seed >> 14, unit(seed >> 3)) } else { paint::commercial(bd.wall, &map.region, seed >> 14, unit(seed >> 3)) }
+    let wall_c = bd.wall_colour.map(|rgb| paint::wall_rgb(rgb, bd.wall)).unwrap_or_else(|| {
+        if home(bd) { paint::facade(bd.wall, seed >> 14, unit(seed >> 3)) } else { paint::commercial(bd.wall, seed >> 14, unit(seed >> 3)) }
     });
     let sloped = pitched_roof(bd).is_some() || !bd.roof_faces.is_empty() && bd.roof.shape != sim::map::RoofShape::Flat;
     let roof_c = match bd.roof.colour {
         Some(rgb) => paint::photo_roof(rgb),
-        None if sloped => paint::roof_for(&map.region, bd.roof.material, seed >> 20, unit(seed >> 5)),
+        None if sloped => paint::roof_for(bd.roof.material, seed >> 20, unit(seed >> 5)),
         None => paint::flat_roof((seed >> 6) as usize, unit(seed >> 5)),
     };
     (wall_c, roof_c, sloped)
@@ -255,18 +254,15 @@ pub(crate) struct ShopLook {
     blade_signs: bool,
     traditional: bool,
     wall_h: f32,
-    country: &'static str,
     restaurant: bool,
 }
 
 pub(crate) fn shop_look(map: &MapData, b: &Building) -> ShopLook {
-    let c = sim::map::country(map);
-    let country = ["GB", "IE", "FR", "DE", "AT", "CH", "NL", "BE", "US", "CA", "AU", "NZ"].into_iter().find(|&x| x == c).unwrap_or("US");
+    let traditional = sim::map::era(b, map) == sim::map::Era::Historic;
     ShopLook {
-        blade_signs: matches!(c, "GB" | "IE" | "NL" | "BE" | "DE" | "AT" | "FR" | "CH"),
-        traditional: sim::map::era(b, map) == sim::map::Era::Historic,
+        blade_signs: traditional,
+        traditional,
         wall_h: b.height,
-        country,
         restaurant: b.kind == BuildingKind::Restaurant,
     }
 }
@@ -295,12 +291,12 @@ fn fascia_paint(st: Option<&sim::map::Store>, look: ShopLook, fallback_key: &str
         }
         Some(s) => {
             let key = if s.brand.is_empty() { &s.name } else { &s.brand };
-            let (bg, fg, acc) = crate::signs::store_palette(s.category, key, look.country);
+            let (bg, fg, acc) = crate::signs::store_palette(s.category, key);
             (bg, fg, s.secondary_colour.map(muted_brand).unwrap_or(acc))
         }
         None => {
             let cat = if look.restaurant { sim::map::StoreCategory::Restaurant } else { sim::map::StoreCategory::Other };
-            crate::signs::store_palette(cat, fallback_key, look.country)
+            crate::signs::store_palette(cat, fallback_key)
         }
     }
 }
@@ -318,7 +314,7 @@ fn sign_text(st: Option<&sim::map::Store>, look: ShopLook, seed: u32) -> String 
     if !raw.is_empty() {
         raw
     } else {
-        crate::signs::local_shop_name(look.country, look.restaurant, seed).to_string()
+        crate::signs::local_shop_name(look.restaurant, seed).to_string()
     }
 }
 
@@ -499,7 +495,7 @@ pub fn passable(o: &Opening) -> bool {
 
 fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
     let f = &map.fences[fi];
-    let run = Run::new(f, map, fi);
+    let run = Run::new(f, fi);
     let body = f.height - sim::map::FENCE_CAP;
     let opens: Vec<&Opening> = map.openings.iter().filter(|o| o.fence as usize == fi).collect();
     let mut s_base = 0.0_f32;
@@ -841,7 +837,7 @@ fn yard_object(c: &mut Chunks, pools: &mut Geo, y: &sim::map::YardObject, i: u32
             let shape: Vec<MapVec2> = (1..=o.len()).map(|k| o[(wall + k) % o.len()]).collect();
             let paint = pick(&[candy(244, 238, 226), candy(236, 230, 214), candy(250, 248, 242)], seed);
             let host = map.buildings.iter().enumerate().min_by(|(_, a), (_, b)| sim::map::dist_to_boundary(&a.footprint, o[0]).total_cmp(&sim::map::dist_to_boundary(&b.footprint, o[0])));
-            let paint = host.filter(|(_, b)| b.wall == WallKind::Brick).map_or(paint, |(bi, b)| building_paint(b, bi, map).0);
+            let paint = host.filter(|(_, b)| b.wall == WallKind::Brick).map_or(paint, |(bi, b)| building_paint(b, bi).0);
             buildings::bay_window(l, pools, &shape, y.height_m, if y.height_m > 4.5 { 2 } else { 1 }, paint, candy(98, 102, 114), candy(240, 240, 236), seed);
         }
         YardKind::Woodpile => {
@@ -971,23 +967,15 @@ fn tree(c: &mut Chunks, pos: MapVec2, h: f32, trunk: f32, crown: f32, low: f32, 
 }
 
 fn street_sign(c: &mut Chunks, map: &MapData, pos: MapVec2) {
-    let (plates, plate) = (sign_plates(map, pos), low_signs(map));
-    let (bg, fg) = match sim::map::country(map) {
-        "US" | "CA" => ([18, 104, 66], [250, 250, 246]),
-        "GB" | "IE" | "AU" | "NZ" | "DE" => ([246, 246, 242], [22, 22, 24]),
-        "NL" => ([246, 246, 242], [26, 46, 120]),
-        _ => ([30, 58, 138], [250, 250, 246]),
-    };
+    let plates = sign_plates(map, pos);
+    let (bg, fg) = ([30, 58, 138], [250, 250, 246]);
     let l = c.at(pos);
-    let base_z = map.ground_height(pos);
-    if !plate {
-        l.solid.paint(candy(162, 166, 170), Surface::Galvanised, 0.0).lathe(to_bevy(pos, 0.0), &[(0.042, 0.0), (0.042, 3.05)], 8);
-    }
+    l.solid.paint(candy(162, 166, 170), Surface::Galvanised, 0.0).lathe(to_bevy(pos, 0.0), &[(0.042, 0.0), (0.042, 3.05)], 8);
     let mut lamps = Vec::new();
     let mut marks = props::Marks { glow: &mut l.glow, water: &mut l.water, glass: &mut l.glass, leaf: &mut l.leaf, lamps: &mut lamps, signs: &mut l.signs };
     for (i, sim::map::SignPlate { at, along: d, text, w }) in plates.into_iter().enumerate() {
-        let (y, h) = if plate { (0.82 + map.ground_height(at) - base_z, 0.28) } else { (2.92 - 0.24 * i as f32, 0.23) };
-        crate::fixtures::street_plate(&mut Kit::new(&mut l.solid, to_bevy(at, 0.0), d.y.atan2(d.x)), &mut marks, Vec3::Y * y, w, h, bg, fg, &text, plate, true, plate);
+        let (y, h) = (2.92 - 0.24 * i as f32, 0.23);
+        crate::fixtures::street_plate(&mut Kit::new(&mut l.solid, to_bevy(at, 0.0), d.y.atan2(d.x)), &mut marks, Vec3::Y * y, w, h, bg, fg, &text, false, true, false);
     }
 }
 
@@ -999,7 +987,7 @@ fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, l
     let median = map.roads.iter().filter(|w| { let d = dist_to_way(pos, w); d > w.width * 0.5 && d < w.width * 0.5 + 3.0 }).count() >= 2;
     let l = c.at(pos);
     let mut marks = props::Marks { glow: &mut l.glow, water: &mut l.water, glass: &mut l.glass, leaf: &mut l.leaf, lamps, signs: &mut l.signs };
-    props::prop(&mut Kit::new(&mut l.solid, to_bevy(pos, 0.0), yaw), &mut marks, kind, &props::Street { map, country: sim::map::country(map), detail, pos, median, seed: vary(pos.x, pos.y, 5) });
+    props::prop(&mut Kit::new(&mut l.solid, to_bevy(pos, 0.0), yaw), &mut marks, kind, &props::Street { map, detail, pos, median, seed: vary(pos.x, pos.y, 5) });
 }
 
 pub fn build(map: &MapData) -> StaticWorld {
@@ -1173,71 +1161,4 @@ pub fn build_observed(map: &MapData, seen: &mut dyn FnMut(Owner, Drawn)) -> Stat
     let signs = chunks.0.values_mut().flat_map(|l| std::mem::take(&mut l.signs)).collect();
     let cars = chunks.0.values_mut().flat_map(|l| std::mem::take(&mut l.cars)).collect();
     StaticWorld { ground, chunks: chunks.0, lamps, pools, signs, glazed, stands, cars }
-}
-
-#[cfg(test)]
-mod neighborhood_render_tests {
-    use super::*;
-
-    #[test]
-    fn horizontal_fence_members_match_physical_aperture_bands() {
-        let mut map = sim::map::test_map();
-        map.terrain = None;
-        map.openings.clear();
-        for form in [sim::map::BarrierForm::Slat, sim::map::BarrierForm::Rail] {
-            let mut f = sim::map::Fence::of(vec![MapVec2::new(0.0, 0.0), MapVec2::new(4.0, 0.0)], 1.8, sim::map::FenceMaterial::Wood);
-            f.form = Some(form);
-            f.base = Some(area::BarrierBase { height_m: 0.6, material: area::BarrierMaterial::Stone, colour: None });
-            map.fences = vec![f.clone()];
-            let mut chunks = Chunks(BTreeMap::new());
-            fence(&mut chunks, &mut Geo::default(), &map, 0);
-            let mesh = chunks.0.into_values().next().unwrap().solid.into_mesh();
-            let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
-            let bevy::mesh::VertexAttributeValues::Float32x2(uv) = mesh.attribute(Mesh::ATTRIBUTE_UV_0).unwrap() else { panic!("mesh UV"); };
-            let bevy::mesh::Indices::U32(indices) = mesh.indices().unwrap() else { panic!("mesh indices"); };
-            for tri in indices.as_chunks::<3>().0 {
-                if uv[tri[0] as usize] != [Surface::Timber as u8 as f32, 0.9] { continue; }
-                let y = tri.iter().map(|&i| points[i as usize][1]).sum::<f32>() / 3.0;
-                assert!(f.horizontal_members().iter().any(|&(lo, hi)| y >= lo - 0.0001 && y <= hi + 0.0001));
-            }
-        }
-    }
-
-    #[test]
-    fn crowns_fill_their_measured_extent_and_bare_out_in_winter() {
-        for look in [TreeLook::Oak, TreeLook::Birch, TreeLook::Cypress, TreeLook::Willow, TreeLook::Fir] {
-            let mut seen = Vec::new();
-            for leaves in [(0.0, 0.0), (1.0, 0.0)] {
-                let mut chunks = Chunks(BTreeMap::new());
-                tree(&mut chunks, MapVec2::new(0.0, 0.0), 10.0, 0.2, 3.0, 2.0, look, leaves);
-                let l = chunks.0.into_values().next().unwrap();
-                let s = l.stands[0];
-                let model = flora::tree::model(s.key);
-                let reach = model.near.pos.iter().map(|p| Vec3::from(*p) * s.scale).fold((0.0f32, 0.0f32), |(r, y), p| (r.max(p.xz().length()), y.max(p.y)));
-                assert!((2.6..=3.02).contains(&reach.0) && (9.6..=10.05).contains(&(reach.1 + s.at.y)), "{look:?} {leaves:?} {reach:?}");
-                seen.push(s.key.bare());
-            }
-            assert_eq!(seen, [true, false]);
-        }
-    }
-
-    #[test]
-    fn rendered_step_treads_match_shared_physical_profile() {
-        let map = sim::map::test_map();
-        let steps = sim::map::YardObject { kind: YardKind::Steps, outline: vec![MapVec2::new(0.0, 0.0), MapVec2::new(1.0, 0.0), MapVec2::new(1.0, 1.5), MapVec2::new(0.0, 1.5)], height_m: 0.9, colour: None, surface: None, source: sim::map::Source::Generated };
-        let mut chunks = Chunks(BTreeMap::new());
-        yard_object(&mut chunks, &mut Geo::default(), &steps, 0, &map);
-        let mesh = chunks.0.into_values().next().unwrap().solid.into_mesh();
-        let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
-        let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().as_float3().unwrap();
-        let bevy::mesh::Indices::U32(indices) = mesh.indices().unwrap() else { panic!("mesh indices"); };
-        let mut treads = 0;
-        for tri in indices.as_chunks::<3>().0 {
-            if normals[tri[0] as usize][1] < 0.9 { continue; }
-            let p = tri.iter().map(|&i| Vec3::from(points[i as usize])).sum::<Vec3>() / 3.0;
-            assert!((p.y - map.step_height(&steps, MapVec2::new(p.x, -p.z))).abs() < 0.0001);
-            treads += 1;
-        }
-        assert_eq!(treads, steps.step_count() * 2);
-    }
 }

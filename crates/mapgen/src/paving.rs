@@ -210,14 +210,12 @@ fn gap(m: &MapData, s: &Site, dir: f32) -> f32 {
 }
 
 pub fn drives(m: &mut MapData, seen: &Seen, sites: &[Site]) {
-    let wide = streets::america(m) || matches!(m.country.as_str(), "AU" | "NZ");
-    let british = matches!(m.country.as_str(), "GB" | "IE");
     let mut added: Vec<YardObject> = Vec::new();
     for s in sites {
         let b = &m.buildings[s.building];
         if b.kind == BuildingKind::Apartments { continue }
         let lot = &m.lots[s.lot].outline;
-        let attached = wide && b.garage.is_some_and(|g| g.attached == Some(true));
+        let attached = b.garage.is_some_and(|g| g.attached == Some(true));
         let fronts = |y: &YardObject| y.outline.iter().map(|p| s.frame.uv(*p).0).fold((f32::MAX, f32::MIN), |(a, z), u| (a.min(u), z.max(u)));
         let feeds_any_wall = !m.garage_candidates(s.building).is_empty();
         let has_obs_drive = m.yard_objects.iter().any(|y| {
@@ -236,7 +234,7 @@ pub fn drives(m: &mut MapData, seen: &Seen, sites: &[Site]) {
         let garage = m.buildings.iter().any(|g| g.kind == BuildingKind::Garage && point_in_polygon(plots::centroid(&g.footprint), lot));
         let alley = m.alleys.iter().any(|w| lot.iter().any(|p| dist_to_way(*p, w) < w.width * 0.5 + 4.0));
         if has || garage && !attached { continue }
-        let width = if let Some(g) = b.garage.filter(|_| wide) { if g.cars >= 2 { 5.4 } else { 3.2 } } else if s.u1 - s.u0 > 13.0 && wide { 5.4 } else if wide { 3.2 } else { 2.8 };
+        let width = if let Some(g) = b.garage { if g.cars >= 2 { 5.4 } else { 3.2 } } else if s.u1 - s.u0 > 13.0 { 4.8 } else { 3.0 };
         let row = b.kind == BuildingKind::Terrace || s.u1 - s.u0 < 7.5;
         let facade = (s.u0, s.u1);
         let mut choices: Vec<(f32, f32, f32, f32)> = Vec::new();
@@ -248,7 +246,7 @@ pub fn drives(m: &mut MapData, seen: &Seen, sites: &[Site]) {
                     choices.push((u, v0, 0.25, width));
                 }
             }
-            if attached && facade.1 - facade.0 > width || facade.1 - facade.0 > width + 1.4 || row && wide && facade.1 - facade.0 > width {
+            if attached && facade.1 - facade.0 > width || facade.1 - facade.0 > width + 1.4 {
                 let u = if dir > 0.0 { facade.1 - width * 0.5 - 0.3 } else { facade.0 + width * 0.5 + 0.3 };
                 let wall = (0..=8).map(|k| u - width * 0.5 + width * k as f32 / 8.0).map(|u| {
                     let mut v = s.front;
@@ -272,13 +270,9 @@ pub fn drives(m: &mut MapData, seen: &Seen, sites: &[Site]) {
             _ if alley => 0.0,
             _ if b.garage.is_some() => 1.0,
             _ if seen.sure => 0.0,
-            _ if row && !wide && !british => 0.0,
             _ if share >= SEEN_DRIVE => 1.0,
-            _ if wide && row => if b.year.unwrap_or(m.lots[s.lot].year_built) >= 1950 { 0.6 } else { 0.0 },
-            _ if wide => if m.country == "US" && m.region == "na_west" { 0.95 } else { 0.88 },
-            _ if british && row => if depth > 6.5 { 0.2 } else { 0.0 },
-            _ if british => if depth > 6.0 { 0.75 } else { 0.0 },
-            _ => 0.45,
+            _ if row => if depth > 6.5 { 0.2 } else { 0.0 },
+            _ => if depth > 6.0 { 0.65 } else { 0.35 },
         };
         if depth < 4.6 || roll(s.frame.at, 17) >= odds { continue }
         let outline = s.frame.rect(u - w * 0.5, u + w * 0.5, v, ends);
@@ -359,7 +353,7 @@ pub fn walks(m: &mut MapData) {
         if best.len() < 2 || len(&best) < 0.5 || best.iter().any(|p| !m.in_bounds(*p)) { continue }
         let mut w = Way::new(best, WALK_W);
         (w.edges, w.unlit, w.foot_access) = (Default::default(), true, Some(FootAccess::Private));
-        w.surface = Some(if streets::america(m) { StreetSurface::Concrete } else { StreetSurface::PavingStones });
+        w.surface = Some(StreetSurface::PavingStones);
         added.push(w);
     }
     m.paths.extend(added);

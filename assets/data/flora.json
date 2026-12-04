@@ -7,61 +7,6 @@
       "Olive",
       "Ash"
     ],
-    "us_sw": [
-      "Olive",
-      "Gum",
-      "Plane",
-      "Zelkova",
-      "LiveOak",
-      "Fruit",
-      "Magnolia"
-    ],
-    "us_nw": [
-      "Maple",
-      "Fir",
-      "Maple",
-      "Oak",
-      "Birch",
-      "Fir"
-    ],
-    "us": [
-      "Oak",
-      "Maple",
-      "Linden",
-      "Oak",
-      "Maple",
-      "Elm",
-      "Locust",
-      "Ash"
-    ],
-    "gb": [
-      "Linden",
-      "Oak",
-      "Ash",
-      "Maple",
-      "Birch",
-      "Chestnut",
-      "Beech",
-      "Plane"
-    ],
-    "nl": [
-      "Linden",
-      "Elm",
-      "Ash",
-      "Plane",
-      "Birch",
-      "Willow",
-      "Maple",
-      "Linden"
-    ],
-    "eu_south": [
-      "Plane",
-      "Chestnut",
-      "Linden",
-      "Maple",
-      "Ash",
-      "Plane"
-    ],
     "default": [
       "Linden",
       "Maple",

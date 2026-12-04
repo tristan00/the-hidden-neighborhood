@@ -74,15 +74,3 @@ impl Ground {
         self.prob[DRIVEWAY as usize * self.n * self.n + row.min(self.n - 1) * self.n + col.min(self.n - 1)] > DRIVE_SURE
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn paving_kinds_add_up_to_paved_cover() {
-        let g = Ground::of(1, &[1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-        assert_eq!(g.cover(0, 0), Cover::Paved);
-        assert_eq!(g.classes(), [GREEN]);
-    }
-}

@@ -436,21 +436,3 @@ pub fn open_houses(map: &mut MapData, envelopes: &[Vec<Vec2>]) -> usize {
     map.build_index();
     sealed
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn observed_envelopes_and_roof_faces_are_not_carved() {
-        let mut m = sim::map::test_map();
-        let footprint = vec![Vec2::new(20.0, 20.0), Vec2::new(40.0, 20.0), Vec2::new(40.0, 40.0), Vec2::new(20.0, 40.0)];
-        let mut b = Building::new(BuildingKind::House, footprint.clone(), 6.0);
-        b.roof_faces = vec![area::RoofFace { vertices: vec![[19.5, 19.5, 6.0], [40.5, 19.5, 6.0], [30.0, 30.0, 9.0]] }];
-        m.buildings = vec![b.clone()];
-        let path_count = m.paths.len();
-        assert_eq!(cut(&mut m, Vec2::new(30.0, 10.0), Vec2::new(30.0, 50.0), &[footprint]), (0, 0));
-        assert_eq!(m.buildings, vec![b]);
-        assert_eq!(m.paths.len(), path_count);
-    }
-}

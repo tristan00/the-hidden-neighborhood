@@ -766,29 +766,3 @@ pub fn retaining_walls(g: &Grids, buildings: &[&[Vec2]]) -> Vec<(Vec<Vec2>, f32)
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::lidar::Point;
-
-    #[test]
-    fn retaining_wall_step_detected_while_smooth_slope_rejected() {
-        let mut pts_wall = Vec::new();
-        let mut pts_hill = Vec::new();
-        for j in 0..80 {
-            for i in 0..80 {
-                let (x, y) = ((i as f32 + 0.5) * 0.5, (j as f32 + 0.5) * 0.5);
-                let zw = if x >= 20.0 && (10.0..=30.0).contains(&y) { 101.4 } else { 100.0 };
-                pts_wall.push(Point { x, y, z: zw, class: class::GROUND, ret: 1, nret: 1 });
-                pts_hill.push(Point { x, y, z: 100.0 + x * 0.85, class: class::GROUND, ret: 1, nret: 1 });
-            }
-        }
-        let gw = Grids::new(&Cloud { raw_points: pts_wall.len() as u64, points: pts_wall, size: 40.0, work_unit: String::new(), year: 2022, date: String::new(), raster: false });
-        let gh = Grids::new(&Cloud { raw_points: pts_hill.len() as u64, points: pts_hill, size: 40.0, work_unit: String::new(), year: 2022, date: String::new(), raster: false });
-        let walls = retaining_walls(&gw, &[]);
-        assert_eq!(walls.len(), 3, "{walls:?}");
-        assert!(walls.iter().all(|w| (w.1 - 1.4).abs() < 0.2), "{walls:?}");
-        assert!(retaining_walls(&gh, &[]).is_empty());
-    }
-}

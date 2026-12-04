@@ -8,19 +8,14 @@ const BAY_CANT_M: f32 = 0.45;
 pub const BAY_ONE_M: f32 = 3.1;
 pub const BAY_TWO_M: f32 = 5.6;
 
-fn bay_share(region: &str, year: Option<u16>) -> f32 {
-    if region != "uk_ireland" { return 0.0; }
+fn bay_share(year: Option<u16>) -> f32 {
     match year {
-        Some(1850..=1945) => 0.8,
-        Some(_) => 0.2,
-        None => 0.5,
+        Some(1850..=1945) => 0.35,
+        _ => 0.05,
     }
 }
 
 pub fn add_bays(m: &mut MapData, seed: u64) -> usize {
-    if m.region != "uk_ireland" {
-        return 0;
-    }
     let mut rng = Rng::new(seed ^ SALT);
     let mut added: Vec<YardObject> = Vec::new();
     for bi in 0..m.buildings.len() {
@@ -30,7 +25,7 @@ pub fn add_bays(m: &mut MapData, seed: u64) -> usize {
         }
         let roll = rng.unit_f32();
         let tall = rng.unit_f32();
-        if roll >= bay_share(&m.region, b.year) {
+        if roll >= bay_share(b.year) {
             continue;
         }
         let Some(d) = door_of(b, &m.roads) else { continue };
