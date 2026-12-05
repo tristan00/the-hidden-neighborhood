@@ -40,7 +40,7 @@ pub(crate) fn manifest_shots(
     mut settings: ResMut<Settings>,
     time: Res<Time>,
     shown: Res<crate::screen::Shown>,
-    grove: Option<Res<crate::flora::Grove>>,
+    (grove, blocks): (Option<Res<crate::flora::Grove>>, Option<Res<crate::scene::Blocks>>),
     leaf_mats: Res<Assets<crate::flora::leaves::LeafMaterial>>,
     people_ready: Option<Res<crate::people::PeopleReady>>,
     pipelines_ready: Option<Res<crate::surface::PipelinesReady>>,
@@ -90,7 +90,7 @@ pub(crate) fn manifest_shots(
         return;
     }
     st.settle = st.settle.saturating_add(1);
-    let flora_ready = grove.as_ref().is_none_or(|g| g.settled(&leaf_mats));
+    let flora_ready = grove.as_ref().is_none_or(|g| g.settled(&leaf_mats)) && blocks.is_none_or(|b| b.settled);
     let people_ok = people_ready.as_ref().is_none_or(|p| p.0);
     if st.settle >= 12 && ((flora_ready && people_ok) || st.settle >= 90) {
         capture(&mut commands, spec.out.clone());

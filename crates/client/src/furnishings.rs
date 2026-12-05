@@ -9,7 +9,7 @@ use crate::props;
 use crate::surface::Surface;
 
 #[derive(Component)]
-pub(crate) struct ThingView { i: usize, leaves: Entity, shown: (u8, u8, bool, bool) }
+pub(crate) struct ThingView { i: usize, leaves: Entity, tier: Option<usize>, shown: (u8, u8, bool, bool) }
 
 pub fn transform(t: &sim::humans::Thing, map: &sim::map::MapData, knocked: bool) -> Transform {
     let mut pose = Transform::from_translation(crate::geom::to_bevy(t.pos, map.thing_base(t))).with_rotation(Quat::from_rotation_y(t.facing.x.atan2(-t.facing.y)));
@@ -20,37 +20,37 @@ pub fn transform(t: &sim::humans::Thing, map: &sim::map::MapData, knocked: bool)
     pose
 }
 
-pub fn spawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, world: &crate::scene::IndoorMat, leaf: &crate::flora::leaves::LeafMat, play: &mechanics::Play) {
+fn look(state: &sim::humans::ThingState) -> (u8, u8, bool, bool) {
+    (state.seeds, (state.plant * 4.0).ceil() as u8, state.knocked, state.open)
+}
+
+pub fn spawn(commands: &mut Commands, world: &crate::scene::IndoorMat, leaf: &crate::flora::leaves::LeafMat, play: &mechanics::Play) {
     let h = &play.world().modules.humans;
     for (i, t) in h.plan.things.iter().enumerate() {
-        let state = &h.things[i];
-        let (shape, growth) = mesh(t, state.seeds, state.plant, state.open);
         let leaves = commands.spawn((MeshMaterial3d(leaf.0.clone()), Transform::default(), Visibility::default())).id();
-        if !growth.is_empty() {
-            commands.entity(leaves).insert(Mesh3d(meshes.add(growth.into_mesh())));
-        }
-        commands.spawn((Mesh3d(meshes.add(shape.into_mesh())), MeshMaterial3d(world.world.clone()), transform(t, play.map(), state.knocked), ThingView { i, leaves, shown: (state.seeds, (state.plant * 4.0).ceil() as u8, state.knocked, state.open) })).add_child(leaves);
+        commands.spawn((MeshMaterial3d(world.world.clone()), transform(t, play.map(), h.things[i].knocked), Visibility::default(), ThingView { i, leaves, tier: None, shown: look(&h.things[i]) })).add_child(leaves);
     }
 }
 
-pub fn sync(mut commands: Commands, dev: Option<Res<crate::devlevel::DevWorld>>, mut meshes: ResMut<Assets<Mesh>>, mut query: Query<(&mut ThingView, &Mesh3d, &mut Transform)>) {
-    let Some(play) = dev.as_ref().map(|d| d.sim()) else { return; };
+pub fn sync(mut commands: Commands, dev: Option<Res<crate::devlevel::DevWorld>>, mut meshes: ResMut<Assets<Mesh>>, cam: Query<&GlobalTransform, With<crate::camera::FollowCamera>>, mut query: Query<(Entity, &mut ThingView, &mut Transform)>) {
+    let (Some(play), Ok(cam)) = (dev.as_ref().map(|d| d.sim()), cam.single()) else { return; };
     let h = &play.world().modules.humans;
-    for (mut view, handle, mut pose) in &mut query {
+    for (e, mut view, mut pose) in &mut query {
         let (thing, state) = (&h.plan.things[view.i], &h.things[view.i]);
-        let next = (state.seeds, (state.plant * 4.0).ceil() as u8, state.knocked, state.open);
-        if next == view.shown { continue; }
-        if next.0 != view.shown.0 || next.1 != view.shown.1 || next.3 != view.shown.3 {
+        let (next, want) = (look(state), crate::scene::tier(pose.translation.distance(cam.translation()), view.tier).or(view.tier));
+        if (want, next) == (view.tier, view.shown) { continue; }
+        if want != view.tier || (next.0, next.1, next.3) != (view.shown.0, view.shown.1, view.shown.3) {
             let (shape, growth) = mesh(thing, state.seeds, state.plant, state.open);
-            let _ = meshes.insert(handle.0.id(), shape.into_mesh());
-            if growth.is_empty() {
-                commands.entity(view.leaves).remove::<Mesh3d>();
-            } else {
-                commands.entity(view.leaves).insert(Mesh3d(meshes.add(growth.into_mesh())));
-            }
+            let shape = shape.coarse(crate::scene::detail(want.unwrap_or(0)), false);
+            let mut put = |target: Entity, m: Option<Mesh>| match m {
+                Some(m) => { commands.entity(target).insert(Mesh3d(meshes.add(m))); }
+                None => { commands.entity(target).remove::<Mesh3d>(); }
+            };
+            put(e, (!shape.is_empty()).then(|| shape.into_packed_mesh()));
+            put(view.leaves, (!growth.is_empty()).then(|| growth.into_mesh()));
         }
-        if next.2 != view.shown.2 { *pose = transform(thing, play.map(), next.2); }
-        view.shown = next;
+        if next.2 != view.shown.2 { *pose = transform(thing, play.map(), state.knocked); }
+        (view.tier, view.shown) = (want, next);
     }
 }
 

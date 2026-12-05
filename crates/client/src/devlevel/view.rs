@@ -238,7 +238,7 @@ fn spawn_town(
         g.cuboid(Vec3::ZERO, Vec3::ONE, 0.0);
         commands.spawn((Mesh3d(meshes.add(g.into_mesh())), MeshMaterial3d(lit.clone()), Transform::default(), DoorView(i), Name::new(format!("garage door {i}"))));
     }
-    crate::furnishings::spawn(&mut commands, &mut meshes, &made, &leaf, w.sim());
+    crate::furnishings::spawn(&mut commands, &made, &leaf, w.sim());
 }
 
 fn spawn_panel(mut commands: Commands, mut ending: ResMut<Ending>) {

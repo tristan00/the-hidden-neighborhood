@@ -174,6 +174,8 @@ pub fn run_app(settings: Settings, initial: Option<BuiltWorld>) -> ExitCode {
     app.add_plugins(crate::screen::plugins(title, &settings)).insert_state(phase).insert_resource(settings.clone()).insert_resource(PendingWorld(initial));
     if let Some(fps) = settings.fps { app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(1.0 / fps))); }
     if settings.trace.is_some() { app.add_plugins(crate::trace::TracePlugin); }
+    let slabs = bevy::render::slab_allocator::SlabAllocatorSettings { max_slab_size: 64 << 20, large_threshold: 8 << 20, ..default() };
+    app.sub_app_mut(bevy::render::RenderApp).insert_resource(bevy::render::mesh::allocator::MeshAllocatorSettings { slab_allocator_settings: slabs, ..default() });
     app.add_plugins((
         crate::screen::ScreenPlugin, crate::ui::settings::SettingsPlugin, crate::audio::AudioPlugin, engine::EnginePlugin,
         crate::lighting::LightingPlugin, crate::pointer::PointerPlugin, crate::minimap::MinimapPlugin, crate::reach_view::ReachViewPlugin,
@@ -181,7 +183,7 @@ pub fn run_app(settings: Settings, initial: Option<BuiltWorld>) -> ExitCode {
     ))
     .init_resource::<crate::FrameStats>()
     .add_systems(Update, (crate::quit_after_timer, crate::shots::timed_shots))
-    .add_systems(Update, (crate::record_frame_time, crate::scene::report_budget.run_if(resource_exists::<crate::scene::BudgetReported>)).run_if(in_state(AppPhase::World)))
+    .add_systems(Update, (crate::record_frame_time, crate::scene::report_budget.run_if(resource_exists::<crate::scene::BudgetReported>), crate::scene::stream.run_if(resource_exists::<crate::scene::Blocks>).run_if(any_with_component::<SandboxPlayer>).after(cam::camera)).run_if(in_state(AppPhase::World)))
     .add_systems(Last, crate::report_frame_times);
     match app.run() { AppExit::Success => ExitCode::SUCCESS, AppExit::Error(c) => ExitCode::from(c.get()) }
 }
@@ -268,6 +270,7 @@ fn exit_world(world: &mut World) {
     world.remove_resource::<crate::scene::Lamps>();
     world.remove_resource::<crate::scene::IndoorMat>();
     world.remove_resource::<crate::scene::SceneStats>();
+    world.remove_resource::<crate::scene::Blocks>();
     world.remove_resource::<crate::scene::BudgetReported>();
     world.remove_resource::<crate::car::Fleet>();
     world.remove_resource::<crate::minimap::Fog>();

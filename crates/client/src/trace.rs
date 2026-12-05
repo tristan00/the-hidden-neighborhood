@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::io::Write;
 
-use bevy::mesh::{Indices, VertexAttributeValues};
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 
@@ -9,10 +8,10 @@ use crate::camera::FollowCamera;
 use crate::drive::Driver;
 use crate::engine::gait::Gait;
 use crate::creature::quad;
-use crate::engine::{LocoIntent, LocoState, StyleRole};
+use crate::engine::{LocoIntent, LocoState};
 use crate::models::Rig;
 use crate::sandbox::SandboxPlayer;
-use crate::scene::StaticMap;
+use crate::scene::Blocks;
 use crate::Settings;
 
 const CELL_M: f32 = 1.0;
@@ -34,10 +33,8 @@ fn cell(v: f32) -> i32 {
 }
 
 impl Ground {
-    fn add(&mut self, mesh: &Mesh, at: Vec3) {
-        let (Some(VertexAttributeValues::Float32x3(pos)), Some(Indices::U32(idx))) = (mesh.attribute(Mesh::ATTRIBUTE_POSITION), mesh.indices()) else { return };
-        for t in idx.as_chunks::<3>().0 {
-            let v = t.map(|i| Vec3::from(pos[i as usize]));
+    fn add(&mut self, tris: impl Iterator<Item = [Vec3; 3]>, at: Vec3) {
+        for v in tris {
             let n = (v[1] - v[0]).cross(v[2] - v[0]).normalize_or_zero();
             let (lo, hi) = (v[0].min(v[1]).min(v[2]), v[0].max(v[1]).max(v[2]));
             if n.y < 0.35 || lo.xz().distance(at.xz()) > RANGE_M && hi.xz().distance(at.xz()) > RANGE_M {
@@ -76,8 +73,7 @@ fn record(
     settings: Res<Settings>,
     time: Res<Time>,
     driver: Option<Res<Driver>>,
-    meshes: Res<Assets<Mesh>>,
-    fixed: Query<&Mesh3d, (With<StaticMap>, Without<StyleRole>)>,
+    blocks: Option<Res<Blocks>>,
     animals: Query<(Entity, &Rig, &Gait, &LocoIntent, &GlobalTransform, Has<SandboxPlayer>)>,
     parts: Query<&GlobalTransform>,
     cam: Query<(&GlobalTransform, &Projection), With<FollowCamera>>,
@@ -87,10 +83,8 @@ fn record(
     let (Some(path), Some(driver), Ok((cam, Projection::Perspective(lens)))) = (&settings.trace, driver, cam.single()) else { return };
     if out.is_none() {
         let Some((.., at, _)) = animals.iter().find(|a| a.5) else { return };
-        for m in &fixed {
-            if let Some(m) = meshes.get(&m.0) {
-                ground.add(m, at.translation());
-            }
+        for l in blocks.iter().flat_map(|b| &b.blocks).map(|b| &b.full) {
+            ground.add([&l.solid, &l.flat, &l.water, &l.glass].into_iter().flat_map(|g| g.faces().map(|f| f.0)), at.translation());
         }
         let mut f = std::io::BufWriter::new(std::fs::File::create(path).expect("--trace file"));
         let feet: Vec<String> = ["lf", "rf", "lh", "rh"].iter().flat_map(|l| ["x", "y", "z", "plant", "ground"].map(|c| format!("{l}_{c}"))).collect();

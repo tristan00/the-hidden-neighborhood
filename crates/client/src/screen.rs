@@ -20,11 +20,11 @@ pub struct Persistent;
 
 pub fn plugins(title: &str, s: &Settings) -> impl PluginGroup {
     let scripted = s.scripted();
-    let mut render = bevy::render::RenderPlugin::default();
+    let mut wgpu = bevy::render::settings::WgpuSettings { memory_hints: bevy::render::settings::MemoryHints::MemoryUsage, ..default() };
     if s.trace.is_some() && s.shots.is_empty() {
-        render.render_creation = bevy::render::settings::WgpuSettings { backends: None, ..default() }.into();
+        wgpu.backends = None;
     }
-    DefaultPlugins.set(render).set(bevy::window::WindowPlugin {
+    DefaultPlugins.set(bevy::render::RenderPlugin { render_creation: wgpu.into(), ..default() }).set(bevy::window::WindowPlugin {
         primary_window: Some(Window {
             title: title.into(),
             resolution: if scripted {

@@ -32,6 +32,7 @@ pub struct Layers {
     pub glow: Geo,
     pub water: Geo,
     pub glass: Geo,
+    pub pools: Geo,
     pub leaf: LeafGeo,
     pub signs: Vec<crate::signs::SignFace>,
     pub stands: Vec<Stand>,
@@ -46,6 +47,7 @@ impl Layers {
         self.glow.append(&other.glow);
         self.water.append(&other.water);
         self.glass.append(&other.glass);
+        self.pools.append(&other.pools);
         if !other.leaf.is_empty() {
             self.leaf.append(&other.leaf, &Transform::IDENTITY);
         }
@@ -114,24 +116,35 @@ pub struct StaticWorld {
     pub cars: Vec<crate::car::Parked>,
 }
 
-impl StaticWorld {
-    pub fn mesh_count(&self) -> usize {
-        1 + usize::from(!self.pools.is_empty())
-            + self
-            .chunks
-            .values()
-            .map(|l| [&l.solid, &l.flat, &l.lit, &l.glow, &l.water, &l.glass].iter().filter(|g| !g.is_empty()).count() + usize::from(!l.leaf.is_empty()))
-            .sum::<usize>()
+impl Layers {
+    fn geos(&self) -> [&Geo; 7] {
+        [&self.solid, &self.flat, &self.lit, &self.glow, &self.water, &self.glass, &self.pools]
+    }
+
+    pub fn meshes(&self) -> usize {
+        self.geos().iter().filter(|g| !g.is_empty()).count() + usize::from(!self.leaf.is_empty())
     }
 
     pub fn triangles(&self) -> usize {
-        self.ground.triangles()
-            + self.pools.triangles()
-            + self
-                .chunks
-                .values()
-                .map(|l| l.solid.triangles() + l.flat.triangles() + l.lit.triangles() + l.glow.triangles() + l.water.triangles() + l.glass.triangles() + l.leaf.triangles())
-                .sum::<usize>()
+        self.geos().iter().map(|g| g.triangles()).sum::<usize>() + self.leaf.triangles()
+    }
+
+    pub fn bounds(&self) -> (Vec3, Vec3) {
+        self.geos().iter().map(|g| g.bounds()).fold((Vec3::MAX, Vec3::MIN), |(lo, hi), (a, b)| (lo.min(a), hi.max(b)))
+    }
+
+    pub fn coarse(&self, cell: f32) -> Layers {
+        Layers {
+            solid: self.solid.coarse(cell, false),
+            flat: self.flat.coarse(cell, true),
+            lit: self.lit.coarse(cell, false),
+            glow: self.glow.coarse(cell, false),
+            water: self.water.coarse(cell, true),
+            glass: self.glass.coarse(cell, false),
+            pools: self.pools.coarse(cell, true),
+            leaf: self.leaf.clone(),
+            ..default()
+        }
     }
 }
 
@@ -164,6 +177,10 @@ pub(crate) fn window_spill(g: &mut Geo, base: Vec3, out: Vec3, along: Vec3, col:
 
 fn chunk_key(p: MapVec2) -> (i32, i32) {
     ((p.x / CHUNK).floor() as i32, (p.y / CHUNK).floor() as i32)
+}
+
+pub fn chunk_of(p: Vec3) -> (i32, i32) {
+    chunk_key(MapVec2::new(p.x, -p.z))
 }
 
 #[derive(Clone, Copy, Default)]

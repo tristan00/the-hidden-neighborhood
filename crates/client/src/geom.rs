@@ -1,6 +1,6 @@
 
 use bevy::asset::RenderAssetUsages;
-use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::mesh::{AttributeQuantization, Indices, MeshAttributeCompressionFlags, MeshCompressionArgs, PrimitiveTopology};
 use bevy::prelude::*;
 use sim::map::Vec2 as MapVec2;
 
@@ -12,6 +12,7 @@ pub fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::srgb_u8(r, g, b)
 }
 
+#[derive(Clone)]
 pub struct Geo {
     pos: Vec<[f32; 3]>,
     norm: Vec<[f32; 3]>,
@@ -170,6 +171,55 @@ impl Geo {
 
     pub fn triangles(&self) -> usize {
         self.idx.len() / 3
+    }
+
+    pub fn bounds(&self) -> (Vec3, Vec3) {
+        self.pos.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(Vec3::from(*p)), hi.max(Vec3::from(*p))))
+    }
+
+    pub fn coarse(&self, cell: f32, flat: bool) -> Geo {
+        if cell <= 0.0 {
+            return self.clone();
+        }
+        let step = Vec3::new(cell, if flat { cell / 8.0 } else { cell }, cell);
+        let mut out = Geo::default();
+        let mut seen = std::collections::HashMap::new();
+        let moved: Vec<u32> = (0..self.pos.len()).map(|i| {
+            let q = (Vec3::from(self.pos[i]) / step).round();
+            let n = (Vec3::from(self.norm[i]) * 4.0).round().as_ivec3();
+            let c = self.col[i].map(|v| (v.max(0.0).sqrt() * 64.0) as i32);
+            let key = [q.x as i32, q.y as i32, q.z as i32, n.x, n.y, n.z, c[0], c[1], c[2], c[3], self.uv[i][0] as i32, (self.uv[i][1] * 16.0) as i32];
+            *seen.entry(key).or_insert_with(|| {
+                out.pos.push((q * step).to_array());
+                out.norm.push(self.norm[i]);
+                out.col.push(self.col[i]);
+                out.uv.push(self.uv[i]);
+                out.pos.len() as u32 - 1
+            })
+        }).collect();
+        for t in self.idx.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| moved[t[k] as usize]);
+            if a != b && b != c && a != c {
+                out.idx.extend([a, b, c]);
+            }
+        }
+        out
+    }
+
+    pub fn split<K: Ord>(&self, key: impl Fn(Vec3) -> K) -> std::collections::BTreeMap<K, Geo> {
+        let mut out = std::collections::BTreeMap::<K, Geo>::new();
+        for t in self.idx.chunks_exact(3) {
+            let g = out.entry(key(t.iter().map(|&i| Vec3::from(self.pos[i as usize])).sum::<Vec3>() / 3.0)).or_default();
+            for &i in t {
+                let i = i as usize;
+                g.idx.push(g.pos.len() as u32);
+                g.pos.push(self.pos[i]);
+                g.norm.push(self.norm[i]);
+                g.col.push(self.col[i]);
+                g.uv.push(self.uv[i]);
+            }
+        }
+        out
     }
 
     pub fn append(&mut self, other: &Geo) {
@@ -737,6 +787,14 @@ impl Geo {
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.col)
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
             .with_inserted_indices(Indices::U32(self.idx))
+    }
+
+    pub fn into_packed_mesh(self) -> Mesh {
+        let mut mesh = self.into_mesh();
+        mesh.asset_usage = RenderAssetUsages::RENDER_WORLD;
+        let tight = MeshAttributeCompressionFlags::COMPRESS_NORMAL | MeshAttributeCompressionFlags::COMPRESS_UV0;
+        mesh.compress_mesh(&MeshCompressionArgs { compress_indices: true, quantize_attributes: vec![(Mesh::ATTRIBUTE_COLOR.id, AttributeQuantization::Float16)].into(), compress_attributes: tight }).expect("a static mesh");
+        mesh
     }
 }
 
