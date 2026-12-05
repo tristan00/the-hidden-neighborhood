@@ -136,9 +136,10 @@ pub struct Planted {
 
 pub fn plant(stands: &[Stand]) -> Planted {
     let keys: Vec<Key> = stands.iter().map(|s| s.key).collect::<BTreeSet<_>>().into_iter().collect();
+    let workers = std::thread::available_parallelism().map_or(8, |v| v.get()).min(keys.len().max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);
     let distant: BTreeMap<Key, (LeafGeo, LeafGeo)> = std::thread::scope(|s| {
-        let runs: Vec<_> = (0..8).map(|_| {
+        let runs: Vec<_> = (0..workers).map(|_| {
             s.spawn(|| {
                 let mut out = Vec::new();
                 while let Some(k) = keys.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
@@ -151,21 +152,30 @@ pub fn plant(stands: &[Stand]) -> Planted {
         runs.into_iter().flat_map(|r| r.join().expect("tree models")).collect()
     });
     let mut cells: BTreeMap<(i32, i32), Vec<Stand>> = BTreeMap::new();
-    let mut scenery: BTreeMap<((i32, i32), bool), LeafGeo> = BTreeMap::new();
-    for s in stands {
-        let size = FAR_CELL[s.far as usize];
-        let at = cell_of(s.at, size);
-        let l = scenery.entry((at, s.far)).or_default();
-        l.plant(&distant[&s.key].1, &s.pose(middle(at, size)), tone(s));
-        plant::trunk(l, s, middle(at, size), 4);
+    let mut far_groups: BTreeMap<((i32, i32), bool), Vec<Stand>> = BTreeMap::new();
+    for &s in stands {
+        let at = cell_of(s.at, FAR_CELL[s.far as usize]);
+        far_groups.entry((at, s.far)).or_default().push(s);
         if !s.far {
-            cells.entry(cell_of(s.at, CELL)).or_default().push(*s);
+            cells.entry(cell_of(s.at, CELL)).or_default().push(s);
         }
     }
+    let far_items: Vec<_> = far_groups.into_iter().collect();
+    let built_far = sim::par::map(&far_items, |&((at, always), ref group)| {
+        let origin = middle(at, FAR_CELL[always as usize]);
+        let mut l = LeafGeo::default();
+        for s in group {
+            l.plant(&distant[&s.key].1, &s.pose(origin), tone(s));
+            plant::trunk(&mut l, s, origin, 4);
+        }
+        let tris = l.triangles();
+        (origin, l.into_lod(if always { Lod::Always } else { Lod::Far }), tris)
+    });
+    let far_tris: usize = built_far.iter().map(|(_, _, t)| *t).sum();
     let trees: Vec<Tree> = stands.iter().filter(|s| !s.far && !small(&s.key)).map(|s| Tree { stand: *s, shown: None }).collect();
-    println!("flora: {} plants ({} trees) from {} models, {} distant triangles", stands.len(), trees.len(), keys.len(), scenery.values().map(LeafGeo::triangles).sum::<usize>());
+    println!("flora: {} plants ({} trees) from {} models, {far_tris} distant triangles", stands.len(), trees.len(), keys.len());
     let plots = cells.into_iter().map(|(at, stands)| (at, Plot { stands: Arc::new(stands), grown: [Grown::Bare, Grown::Bare], shown: [None; 2] })).collect();
-    let far = scenery.into_iter().map(|((at, always), l)| (middle(at, FAR_CELL[always as usize]), l.into_lod(if always { Lod::Always } else { Lod::Far }))).collect();
+    let far = built_far.into_iter().map(|(at, m, _)| (at, m)).collect();
     Planted { distant: Arc::new(distant), plots, trees, far }
 }
 
@@ -227,11 +237,7 @@ pub fn tend(mut commands: Commands, time: Res<Time<Real>>, (mut meshes, mut mats
             };
             match (wanted, c.shown[k]) {
                 (Some(m), None) => {
-                    let mut e = commands.spawn((Mesh3d(m), MeshMaterial3d(leaf.clone()), Transform::from_translation(here)));
-                    if k == 0 {
-                        e.insert(NotShadowCaster);
-                    }
-                    c.shown[k] = Some(e.id());
+                    c.shown[k] = Some(commands.spawn((Mesh3d(m), MeshMaterial3d(leaf.clone()), Transform::from_translation(here))).id());
                 }
                 (None, Some(e)) => {
                     commands.entity(e).despawn();
@@ -263,7 +269,7 @@ fn tend_trees(commands: &mut Commands, models: &mut BTreeMap<Key, Grown>, trees:
         if d < NEAR_END + 12.0 && t.shown.is_none() {
             let m = models.entry(key).or_insert_with(|| Grown::Busy(AsyncComputeTaskPool::get().spawn(async move { Some(tree::model(key).near.into_lod(Lod::Near)) })));
             match m {
-                Grown::Ready(Some(m)) if d < NEAR_END => t.shown = Some(commands.spawn((Mesh3d(m.clone()), MeshMaterial3d(leaf.clone()), t.stand.pose(Vec3::ZERO), NotShadowCaster)).id()),
+                Grown::Ready(Some(m)) if d < NEAR_END => t.shown = Some(commands.spawn((Mesh3d(m.clone()), MeshMaterial3d(leaf.clone()), t.stand.pose(Vec3::ZERO))).id()),
                 Grown::Busy(_) => clear = clear.min(d),
                 _ => {}
             }

@@ -29,14 +29,43 @@ pub fn is_store_tag(category: &str) -> bool {
         Some(("shop", v)) => !matches!(v, "vacant" | "no"),
         Some(("amenity", v)) => matches!(
             v,
-            "restaurant" | "fast_food" | "cafe" | "pub" | "bar" | "biergarten" | "ice_cream" | "pharmacy" | "bank" | "fuel" | "food_court" | "veterinary" | "post_office"
+            "restaurant"
+                | "fast_food"
+                | "cafe"
+                | "pub"
+                | "bar"
+                | "biergarten"
+                | "ice_cream"
+                | "pharmacy"
+                | "bank"
+                | "fuel"
+                | "food_court"
+                | "veterinary"
+                | "post_office"
+                | "clinic"
+                | "doctors"
+                | "dentist"
+                | "hospital"
+                | "cinema"
+                | "theatre"
+                | "car_wash"
+                | "car_rental"
+                | "nightclub"
+                | "studio"
+                | "library"
         ),
+        Some(("office", v)) => !matches!(v, "no" | "vacant"),
+        Some(("craft", v)) => v != "no",
+        Some(("healthcare", v)) => v != "no",
+        Some(("tourism", v)) => matches!(v, "hotel" | "motel" | "hostel" | "guest_house" | "apartment" | "gallery" | "museum"),
+        Some(("leisure", v)) => matches!(v, "fitness_centre" | "sports_centre" | "bowling_alley" | "amusement_arcade"),
+        Some(("overture", v)) => !v.is_empty() && !matches!(v, "park" | "parking" | "landmark_and_historical_building" | "bridge" | "plaza" | "neighborhood" | "locality" | "residential_building" | "school" | "place_of_worship" | "atm"),
         _ => false,
     }
 }
 
 pub fn from_brand_point(p: &crate::atp::BrandPoint) -> Option<Place> {
-    if !is_store_tag(&p.category) {
+    if !is_store_tag(&p.category) || (p.category.starts_with("overture=") && p.name.is_empty() && p.brand.is_empty()) {
         return None;
     }
     Some(Place {
@@ -76,18 +105,20 @@ pub fn pois(osm: &Osm) -> Vec<Place> {
     let mut out = Vec::new();
     for (tags, (lat, lon), is_node) in nodes.chain(ways).chain(relations) {
         let tag = |k: &str| tags.get(k).map_or("", String::as_str);
-        let (shop, amenity) = (tag("shop"), tag("amenity"));
-        let category = match (shop, amenity) {
-            ("vacant" | "no", _) => continue,
-            ("", "") if tag("brand").is_empty() => continue,
-            ("", "") => "shop=yes".to_string(),
-            ("", v) => format!("amenity={v}"),
-            (v, _) => format!("shop={v}"),
-        };
-        let other_purpose = ["office", "tourism", "leisure", "healthcare", "man_made", "craft", "club", "vending", "emergency", "public_transport"].iter().any(|k| !tag(k).is_empty());
-        if !is_store_tag(&category) || shop.is_empty() && amenity.is_empty() && other_purpose {
+        if matches!(tag("shop"), "vacant" | "no") {
             continue;
         }
+        let category = ["shop", "amenity", "healthcare", "office", "craft", "tourism", "leisure"]
+            .iter()
+            .filter_map(|&k| {
+                let v = tag(k);
+                (!v.is_empty()).then(|| format!("{k}={v}")).filter(|c| is_store_tag(c))
+            })
+            .next()
+            .or_else(|| (!tag("brand").is_empty()).then(|| "shop=yes".to_string()));
+        let Some(category) = category else {
+            continue;
+        };
         out.push(Place {
             lat,
             lon,

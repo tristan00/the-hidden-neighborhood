@@ -20,7 +20,7 @@ pub use sample::test_map;
 mod terrain;
 mod interior;
 pub use interior::{
-    Furniture, FurnitureKind, InnerWall, Interior, Level, LevelKind, Passage, PassageKind, Room, RoomKind, Spot, Stash, StashKind, Window,
+    Furniture, FurnitureKind, InnerWall, Interior, Level, LevelBand, LevelKind, LevelPlan, Passage, PassageKind, Room, RoomKind, Spot, Stash, StashKind, Window,
     INNER_WALL_HALF_M, OUTER_WALL_M, ROOF_THICK_M, SLAB_M, STOREY_CLEAR_M,
 };
 mod stores;
@@ -73,6 +73,8 @@ pub struct BuildingPart {
     pub base_m: f32,
     pub top_m: f32,
     pub roof: Roof,
+    pub wall: Option<WallKind>,
+    pub wall_colour: Option<[u8; 3]>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -128,6 +130,7 @@ pub struct Roof {
     pub source: Source,
     pub material: Option<area::RoofMaterial>,
     pub colour: Option<[u8; 3]>,
+    pub levels: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -173,11 +176,7 @@ impl Building {
     }
 
     pub fn storey_count(&self) -> u8 {
-        if self.storeys > 0.0 {
-            self.storeys.floor().clamp(1.0, 60.0) as u8
-        } else {
-            ((self.height - 0.4) / 2.9).round().clamp(1.0, 60.0) as u8
-        }
+        self.level_plan().storey_count()
     }
 }
 

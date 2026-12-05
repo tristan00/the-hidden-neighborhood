@@ -7,8 +7,8 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $bin = Join-Path $root "target\release"
-$client = Join-Path $bin "urban_life.exe"
-if (-not (Test-Path $client)) { throw "$client is missing: cargo build --release -p urban_life -p mechanics" }
+$client = Join-Path $bin "hidden_neighborhood.exe"
+if (-not (Test-Path $client)) { throw "$client is missing: cargo build --release -p hidden_neighborhood -p mechanics" }
 $failed = 0
 
 function Show-Result([string]$name, [bool]$ok, [string]$detail) {

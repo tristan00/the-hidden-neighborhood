@@ -1,5 +1,5 @@
 param([string]$Map = "london-hackney", [int]$Size = 600, [int]$Seconds = 45, [string]$Species = "raccoon",
-      [string]$Exe = "target/release/urban_life.exe", [string[]]$Extra = @())
+      [string]$Exe = "target/release/hidden_neighborhood.exe", [string[]]$Extra = @())
 $ready = Join-Path $env:TEMP ("ready_{0}_{1}.txt" -f $Map, $Size)
 Remove-Item $ready -ErrorAction SilentlyContinue
 $out = Join-Path $env:TEMP ("out_{0}_{1}.txt" -f $Map, $Size)

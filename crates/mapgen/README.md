@@ -1,6 +1,6 @@
 # mapgen: from a described place to a game map and a week
 
-mapgen is step 2 of map making. Step 1 (`area_describer`) writes an `area::Area` (`urban_life.area/1`, see
+mapgen is step 2 of map making. Step 1 (`area_describer`) writes an `area::Area` (`hidden_neighborhood.area/1`, see
 `crates/area/README.md`). mapgen turns it into the game map `sim::map::MapData` and, for a level, plans the people's
 week (`gamify/`). It never looks at the world itself. It keeps every value the area gives, uses the place's usual
 value where the area says a value is unknown, and adds only what play needs and no survey gives.

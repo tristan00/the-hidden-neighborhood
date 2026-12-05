@@ -96,7 +96,7 @@ def _download(url: str, dst: Path, timeout: int = 30) -> bool:
         return True
     dst.parent.mkdir(parents=True, exist_ok=True)
     try:
-        r = requests.get(url, timeout=timeout, headers={"User-Agent": "urban-life-visual-eval/0.2"})
+        r = requests.get(url, timeout=timeout, headers={"User-Agent": "hidden-neighborhood-visual-eval/0.2"})
         if r.status_code != 200 or len(r.content) < 2048:
             return False
         dst.write_bytes(r.content)

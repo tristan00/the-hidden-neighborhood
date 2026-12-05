@@ -121,3 +121,91 @@ pub fn add_brand_colours(http: &HttpClient, a: &mut area::Area) -> Result<usize,
     }
     Ok(n)
 }
+
+fn wikidata_wall(qid: &str) -> Option<area::Wall> {
+    Some(match qid {
+        "Q40089" | "Q189259" | "Q272999" => area::Wall::Brick,
+        "Q22731" | "Q23757" | "Q13085" | "Q41177" | "Q40861" | "Q8063" => area::Wall::Stone,
+        "Q22657" | "Q184190" | "Q270658" => area::Wall::Concrete,
+        "Q11469" => area::Wall::Glass,
+        "Q11426" | "Q11427" | "Q663" | "Q677" | "Q39782" => area::Wall::Metal,
+        "Q287" | "Q29106" => area::Wall::Wood,
+        "Q33526" | "Q189226" => area::Wall::Plaster,
+        _ => return None,
+    })
+}
+
+pub fn fetch_building_facts(http: &HttpClient, osm: &crate::osm::Osm, proj: &crate::build::Projection) -> Result<crate::found::Found, String> {
+    let mut targets: Vec<(String, Vec<area::Vec2>)> = Vec::new();
+    let collect = |tags: &crate::osm::Tags, ring: &[crate::osm::LatLon], out: &mut Vec<(String, Vec<area::Vec2>)>| {
+        if tags.get("building").is_none_or(|v| v == "no") {
+            return;
+        }
+        let Some(qid) = tags.get("wikidata").map(|s| s.trim()).filter(|s| s.starts_with('Q') && s[1..].bytes().all(|b| b.is_ascii_digit())) else { return };
+        let pts: Vec<(f64, f64)> = ring.iter().map(|&p| proj.project(p)).collect();
+        if let Some(clipped) = crate::found::clip_ring(&pts, proj.size) {
+            out.push((qid.to_string(), clipped));
+        }
+    };
+    for w in &osm.ways {
+        if w.geom.len() >= 4 && w.geom.first() == w.geom.last() {
+            collect(&w.tags, &w.geom[..w.geom.len() - 1], &mut targets);
+        }
+    }
+    for r in &osm.relations {
+        for ring in crate::osm::assemble_rings(&r.outers) {
+            if ring.len() >= 3 {
+                collect(&r.tags, &ring, &mut targets);
+            }
+        }
+    }
+    if targets.is_empty() {
+        return Ok(crate::found::Found::default());
+    }
+    let mut qids: Vec<String> = targets.iter().map(|(q, _)| q.clone()).collect();
+    qids.sort();
+    qids.dedup();
+    let mut by_qid: BTreeMap<String, (Option<u16>, Option<area::Wall>, Option<f32>, Option<bool>)> = BTreeMap::new();
+    for chunk in qids.chunks(50) {
+        let values: Vec<String> = chunk.iter().map(|q| format!("wd:{q}")).collect();
+        let q = format!(
+            "SELECT ?b ?y ?m ?f ?u WHERE {{ VALUES ?b {{ {} }} OPTIONAL {{ ?b wdt:P571 ?y . }} OPTIONAL {{ ?b wdt:P186 ?m . }} OPTIONAL {{ ?b wdt:P1101 ?f . }} OPTIONAL {{ ?b wdt:P1139 ?u . }} }}",
+            values.join(" ")
+        );
+        let text = sparql(http, &q)?;
+        let j: Value = serde_json::from_str(&text).map_err(|e| format!("Wikidata buildings: {e}"))?;
+        fn str_of<'a>(r: &'a Value, k: &str) -> Option<&'a str> {
+            r.get(k).and_then(|v| v.get("value")).and_then(Value::as_str)
+        }
+        for r in j.get("results").and_then(|r| r.get("bindings")).and_then(Value::as_array).into_iter().flatten() {
+            let Some(qid) = str_of(r, "b").and_then(|s| s.rsplit('/').next()) else { continue };
+            let e = by_qid.entry(qid.to_string()).or_default();
+            if e.0.is_none() {
+                e.0 = str_of(r, "y").and_then(|s| s.get(..4)).and_then(|s| s.parse::<u16>().ok()).filter(|y| (1000..=2100).contains(y));
+            }
+            if e.1.is_none() {
+                e.1 = str_of(r, "m").and_then(|s| s.rsplit('/').next()).and_then(wikidata_wall);
+            }
+            if e.2.is_none() {
+                e.2 = str_of(r, "f").and_then(|s| s.parse::<f32>().ok()).filter(|v| (1.0..=160.0).contains(v));
+            }
+            if e.3.is_none() {
+                e.3 = str_of(r, "u").and_then(|s| s.parse::<f32>().ok()).map(|v| v > 0.0);
+            }
+        }
+    }
+    let mut buildings = Vec::new();
+    for (qid, ring) in targets {
+        if let Some(&(year, wall, storeys, basement)) = by_qid.get(&qid) {
+            if year.is_some() || wall.is_some() || storeys.is_some() || basement.is_some() {
+                buildings.push(crate::found::BuildingFact { at: ring, year, wall, storeys, basement, ..Default::default() });
+            }
+        }
+    }
+    Ok(crate::found::Found {
+        title: if buildings.is_empty() { String::new() } else { "Wikidata building attributes (CC0)".into() },
+        source: crate::authority::SourceKind::Overture,
+        buildings,
+        ..Default::default()
+    })
+}

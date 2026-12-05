@@ -1,4 +1,4 @@
-param([string]$Dir = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "docs/sandbox/styles"), [string[]]$Styles = @("place"),
+param([string]$Dir = (Join-Path $(if ($env:HIDDEN_NEIGHBORHOOD_DATA) { $env:HIDDEN_NEIGHBORHOOD_DATA } elseif ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "hidden_neighborhood" }) "docs/sandbox/styles"), [string[]]$Styles = @("place"),
       [string[]]$Views = @("street", "garden", "rooftop"))
 Add-Type -AssemblyName System.Drawing
 $w = 640; $h = 360

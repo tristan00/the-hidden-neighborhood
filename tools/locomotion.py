@@ -339,7 +339,7 @@ def gaits(exe, out):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--exe", default="target/release/urban_life.exe")
+    ap.add_argument("--exe", default="target/release/hidden_neighborhood.exe")
     ap.add_argument("--out", default="review/after")
     ap.add_argument("--reuse", action="store_true")
     ap.add_argument("--animal")

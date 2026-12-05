@@ -119,9 +119,9 @@ impl Launch {
     pub fn fail(&mut self, why: &'static str, detail: &str) {
         let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
         let dir = area::data_dir().join("logs");
-        let log = dir.join(format!("urban-life-{}-{ms}.txt", std::process::id()));
+        let log = dir.join(format!("hidden_neighborhood-{}-{ms}.txt", std::process::id()));
         if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&log, format!("{}\n{why}\nwhile: {}\n\n{detail}\n", self.title, self.step().label()))) {
-            eprintln!("urban_life: launch log: {e}");
+            eprintln!("hidden_neighborhood: launch log: {e}");
         }
         (self.error, self.rx) = (Some((why, log)), None);
     }
@@ -221,7 +221,7 @@ pub(super) fn start_run(m: &mut Menu, settings: &Settings, pipe: &Arc<place::Pip
             println!("menu: start main game at {}", place.to_arg());
             let spec = GameSpec { place: place.clone(), size_m: size, seed: m.seed, species, residents: None };
             if let Err(e) = std::fs::create_dir_all(Game::save_dir()).and_then(|()| std::fs::write(Game::save_dir().join(format!("{}.name", spec.slot())), &spot.name)) {
-                eprintln!("urban_life: save name: {e}");
+                eprintln!("hidden_neighborhood: save name: {e}");
             }
             Target::Main { place, size, seed: m.seed, species }
         }

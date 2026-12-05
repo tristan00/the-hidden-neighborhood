@@ -98,7 +98,7 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
         public.iter().any(|g| point_in_polygon(c, &g.outline) && !g.holes.iter().any(|h| point_in_polygon(c, h)))
     };
     let mut buildings: Vec<area::Building> = Vec::new();
-    let mut initial_src: Vec<[SourceKind; 5]> = Vec::new();
+    let mut initial_src: Vec<[SourceKind; 8]> = Vec::new();
     let mut roof_rgb: Vec<[f32; 3]> = Vec::new();
     for (i, b) in m.buildings.iter().enumerate() {
         if on_street(b) {
@@ -107,7 +107,7 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
         let lot_year = m.lot_of(centroid(&b.footprint)).map(|l| m.lots[l].year_built).filter(|&y| y > 0 && !b.kind.is_outbuilding());
         buildings.push(building(i, b, lot_year));
         let year_src = if b.year_built.is_known() { b.year_built.source } else if lot_year.is_some() { SourceKind::Register } else { SourceKind::Default };
-        initial_src.push([b.observed_storeys.source, year_src, b.wall.source, b.roof.material.source, b.purpose.source]);
+        initial_src.push([b.observed_storeys.source, year_src, b.wall.source, b.roof.material.source, b.purpose.source, b.units.source, b.basement.source, b.style.source]);
         roof_rgb.push(o.roof_rgb.get(i).copied().unwrap_or([f32::NAN; 3]));
     }
     reconcile::buildings(&mut buildings, &initial_src, &layers);
@@ -219,7 +219,11 @@ pub fn export(o: &Observed, lat: f64, lon: f64, size: f64, layers: &[Found]) -> 
             None => out.trees.push(tree),
         }
     }
-    out.fixtures = reconcile::fixtures(layers.iter_mut().map(|l| std::mem::take(&mut l.fixtures)).collect());
+    let mut fixture_lists: Vec<Vec<area::Fixture>> = layers.iter_mut().map(|l| std::mem::take(&mut l.fixtures)).collect();
+    if !m.lidar_fixtures.is_empty() {
+        fixture_lists.push(m.lidar_fixtures.clone());
+    }
+    out.fixtures = reconcile::fixtures(fixture_lists);
     out.kerbs = reconcile::kerbs(layers.iter_mut().map(|l| std::mem::take(&mut l.kerbs)).collect());
     out.watercourses = reconcile::watercourses(layers.iter_mut().map(|l| std::mem::take(&mut l.watercourses)).collect());
     for l in &mut layers {
@@ -286,7 +290,7 @@ pub(crate) fn roof(b: &scene::Building) -> (area::Roof, Option<f32>, Option<f32>
         RoofShape::Pyramid => Some(area::RoofShape::Pyramid),
     };
     let d = b.roof.ridge_dir;
-    let bearing = (shape.is_some_and(|s| s != area::RoofShape::Flat) && d.x.hypot(d.y) > 0.1).then(|| (d.x.atan2(d.y).to_degrees().rem_euclid(180.0) * 10.0).round() / 10.0);
+    let bearing = (shape != Some(area::RoofShape::Flat) && d.x.hypot(d.y) > 0.1).then(|| (d.x.atan2(d.y).to_degrees().rem_euclid(180.0) * 10.0).round() / 10.0);
     let eaves = b.eave.value.map(r2);
     let ridge = match shape {
         Some(area::RoofShape::Flat) => eaves.or(b.ridge.value.map(r2)),
@@ -302,7 +306,7 @@ pub(crate) fn roof(b: &scene::Building) -> (area::Roof, Option<f32>, Option<f32>
         _ => (eaves, ridge),
     };
     let material = b.roof.material.value.filter(|&m| !(m == area::RoofMaterial::ClayTile && shape == Some(area::RoofShape::Flat)));
-    (area::Roof { shape, ridge_bearing_deg: bearing, material, colour: b.roof.colour }, eaves, ridge)
+    (area::Roof { shape, ridge_bearing_deg: bearing, material, colour: b.roof.colour, levels: b.roof.levels }, eaves, ridge)
 }
 
 fn building(i: usize, b: &scene::Building, year: Option<u16>) -> area::Building {
@@ -320,8 +324,12 @@ fn building(i: usize, b: &scene::Building, year: Option<u16>) -> area::Building 
         year_built: b.year_built.value.or(year),
         wall_colour: b.wall_colour,
         roof_faces: b.roof_faces.clone(),
+        parts: b.parts.clone(),
         ground_elevation_m: b.ground_elevation_m,
         purpose: b.purpose.value.clone(),
+        units: b.units.value,
+        basement: b.basement.value,
+        style: b.style.value,
         ..Default::default()
     }
 }
@@ -344,6 +352,7 @@ fn barrier(f: &scene::Fence) -> Option<area::Barrier> {
         FenceMaterial::Wall => (area::BarrierKind::Wall, None),
         FenceMaterial::Retaining => (area::BarrierKind::RetainingWall, None),
         FenceMaterial::GuardRail => (area::BarrierKind::GuardRail, Some(area::BarrierMaterial::Metal)),
+        FenceMaterial::TrafficBarrier => (area::BarrierKind::TrafficBarrier, None),
         FenceMaterial::Unknown => (area::BarrierKind::Fence, None),
     };
     Some(area::Barrier { kind, line: f.points.clone(), height_m: (f.height > 0.0).then_some(r2(f.height)), material, form: f.form, colour: f.colour, base: f.base })

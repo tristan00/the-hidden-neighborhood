@@ -31,7 +31,7 @@ def prop_name(fk):
 
 
 def check(name, lat, lon, size=400):
-    data = Path(os.environ.get("URBAN_LIFE_DATA", r"D:\urban_life_data"))
+    data = Path(os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA") or r"D:\hidden_neighborhood_data")
     cache = data / "cache"
     with tempfile.TemporaryDirectory() as d:
         out = Path(d) / f"{name}.json"

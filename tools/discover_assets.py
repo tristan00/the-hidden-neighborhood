@@ -6,7 +6,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-UA = {"User-Agent": "urban-life-mapgen/0.1"}
+UA = {"User-Agent": "hidden-neighborhood-mapgen/0.1"}
 OUT = Path(__file__).resolve().parents[1] / "crates/area_describer/models/assets.json"
 
 SEARCHES = [

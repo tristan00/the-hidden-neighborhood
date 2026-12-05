@@ -1,6 +1,7 @@
 import concurrent.futures
 import json
 import math
+import os
 import pickle
 import sys
 from pathlib import Path
@@ -29,7 +30,7 @@ from ml_common import (
     local_proj,
 )
 
-EXP_DIR = Path(r"D:\urban_life_data\expanded")
+EXP_DIR = Path(os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA") or r"D:\hidden_neighborhood_data") / "expanded"
 MODELS = ROOT / "crates" / "area_describer" / "models"
 DRAIN_CACHE = EXP_DIR / "drainage_squares_gt.json"
 METRICS_OUT = ROOT / "tmp" / "metrics_drainage_fallback.json"

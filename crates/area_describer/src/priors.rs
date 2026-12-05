@@ -186,7 +186,7 @@ pub fn fill_buildings(buildings: &mut [area::Building], scene: &Scene, roof_rgb:
     let is_us = country == Some("US");
     let is_eu = !is_us && is_europe(lat, lon);
     let n = buildings.len();
-    if n == 0 || !buildings.iter().any(|b| b.eaves_m.is_none() || b.ridge_m.is_none() || b.storeys.is_none() || b.roof.shape.is_none() || b.roof.material.is_none() || (is_us && b.style.is_none()) || (b.wall.is_none() && !b.kind.is_outbuilding())) {
+    if n == 0 || !buildings.iter().any(|b| b.eaves_m.is_none() || b.ridge_m.is_none() || b.storeys.is_none() || b.roof.shape.is_none() || b.roof.material.is_none() || b.style.is_none() || (b.wall.is_none() && !b.kind.is_outbuilding())) {
         return;
     }
     let (hm, rsm, sm, rm, wm, stm, rmm) = (height_model(), rise_model(), storeys_model(), roof_model(), wall_model(), style_model(), roof_material_model());
@@ -457,7 +457,7 @@ pub fn fill_buildings(buildings: &mut [area::Building], scene: &Scene, roof_rgb:
                 b.modelled.wall = wall_kind(m.best_class(FEATS, row));
             }
         }
-        if is_us && b.style.is_none() && matches!(b.kind, area::BuildingKind::House | area::BuildingKind::Terrace | area::BuildingKind::Apartments) {
+        if b.style.is_none() && matches!(b.kind, area::BuildingKind::House | area::BuildingKind::Terrace | area::BuildingKind::Apartments) {
             if let Some(m) = stm {
                 b.modelled.style = house_style_kind(m.best_class(FEATS, row));
             }
@@ -1136,6 +1136,10 @@ mod tests {
         assert!(b_observed.modelled.eaves_m.is_none());
         assert!(b_observed.modelled.wall.is_none());
         assert!(b_shed.modelled.is_empty());
+
+        let mut eu_list = vec![area::Building { id: "e0".into(), kind: area::BuildingKind::House, footprint: rect(10.0, 10.0, 22.0, 19.0), ..Default::default() }];
+        fill_buildings(&mut eu_list, &scene, &[], 51.5, -0.1, Some("GB"), None);
+        assert!(eu_list[0].modelled.style.is_some());
     }
 
     #[test]

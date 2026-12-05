@@ -16,7 +16,7 @@ from common import DATA, PX, RES, SIZE, places
 
 CELL = 10.0
 NC = int(SIZE / CELL)
-UA = {"User-Agent": "urban-life-property/0.1 (research prototype)"}
+UA = {"User-Agent": "hidden-neighborhood-property/0.1 (research prototype)"}
 LAZ = DATA / "cache" / "laz"
 
 

@@ -211,6 +211,7 @@ pub fn fixture_size(kind: FixtureKind, detail: Option<&FixtureDetail>) -> Option
         ParkingMeter => (0.18, 0.14, 1.4),
         InformationBoard if model.contains("guidepost") => (0.1, 0.1, 2.4),
         InformationBoard => (1.5, 0.12, 2.3),
+        Billboard => (3.8, 0.35, 3.6),
         VendingMachine => (1.0, 0.86, 1.86),
         DrinkingFountain => (0.64, 0.64, 1.0),
         Fountain => (4.4, 4.4, 0.6),

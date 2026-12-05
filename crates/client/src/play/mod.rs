@@ -97,7 +97,7 @@ pub fn run(settings: Settings) -> ExitCode {
     match build_world(&place::Pipeline::default(), settings, &mut |_| {}) {
         Ok(b) => crate::sandbox::run_app(b.settings.clone(), Some(b)),
         Err(e) => {
-            eprintln!("urban_life: {e}");
+            eprintln!("hidden_neighborhood: {e}");
             ExitCode::FAILURE
         }
     }

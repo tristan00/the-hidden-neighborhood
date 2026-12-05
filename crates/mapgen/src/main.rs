@@ -78,11 +78,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut good_rooms = Vec::new();
             for (ri, r) in it.rooms.iter().enumerate() {
                 if r.outline.len() < 3 { continue; }
-                let k = r.outline.len() as f32;
-                let c = r.outline.iter().fold(sim::map::Vec2::new(0.0, 0.0), |a, p| sim::map::Vec2::new(a.x + p.x / k, a.y + p.y / k));
-                let corner = r.outline.iter().max_by(|a, b| (a.x - c.x).hypot(a.y - c.y).total_cmp(&(b.x - c.x).hypot(b.y - c.y))).copied().unwrap_or(c);
-                let cam = sim::map::Vec2::new(corner.x + (c.x - corner.x) * 0.25, corner.y + (c.y - corner.y) * 0.25);
-                let heading = (c.x - cam.x).atan2(c.y - cam.y).to_degrees();
+                let (cam, heading) = room_cam(it, r);
                 let z = it.levels.get(r.level as usize).map_or(b.base_m, |l| l.floor_z) + 1.5;
                 let ra = sim::map::signed_area(&r.outline).abs();
                 if ra >= 7.0 && matches!(r.kind, sim::map::RoomKind::Living | sim::map::RoomKind::Kitchen | sim::map::RoomKind::Bedroom | sim::map::RoomKind::Dining | sim::map::RoomKind::Public) {
@@ -91,13 +87,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 room_rows.push(format!("{{\"building\":{bi},\"room\":{ri},\"level\":{},\"kind\":\"{}\",\"area_m2\":{ra:.1},\"x\":{:.2},\"y\":{:.2},\"z\":{z:.2},\"heading\":{heading:.1}}}", r.level, r.kind.name(), cam.x, cam.y));
             }
             if let Some(d) = door.filter(|_| !good_rooms.is_empty() && area_m2 >= 35.0) {
-                let stand = [11.0f32, 8.5, 6.5].into_iter().map(|dist| d.at + d.out * dist).find(|&p| p.x > 3.0 && p.y > 3.0 && p.x < m.width - 3.0 && p.y < m.height - 3.0 && !m.is_blocked(p));
+                let plan = b.level_plan();
+                let total_h = plan.ridge_m.unwrap_or(plan.eave_m).max(b.height);
+                let ideal = (total_h * 1.25).max(d.wall_len * 0.65).clamp(10.0, 45.0);
+                let stand = [ideal, ideal * 0.82, ideal * 0.65, 11.0, 8.5, 6.5].into_iter().map(|dist| d.at + d.out * dist).find(|&p| p.x > 3.0 && p.y > 3.0 && p.x < m.width - 3.0 && p.y < m.height - 3.0 && !m.is_blocked(p));
                 if let Some(p) = stand {
                     let head = (d.at.x - p.x).atan2(d.at.y - p.y).to_degrees().rem_euclid(360.0);
-                    let pitch = -((b.height * 0.45 - 1.7).atan2(p.dist(d.at).max(1.0)).to_degrees()).clamp(-20.0, 5.0);
+                    let pitch = -((total_h * 0.5 - 1.7).atan2(p.dist(d.at).max(1.0)).to_degrees()).clamp(-35.0, 5.0);
                     let score = good_rooms.len() as f32 * 20.0 + area_m2.min(250.0) * 0.2 + if matches!(b.kind, sim::map::BuildingKind::House | sim::map::BuildingKind::Terrace | sim::map::BuildingKind::Shop) { 40.0 } else { 0.0 };
                     heroes.push((score, bi, good_rooms));
-                    bld_rows.push((bi, format!("{{\"building\":{bi},\"kind\":\"{:?}\",\"area_m2\":{area_m2:.1},\"ext_storeys\":{ext_storeys},\"int_storeys\":{int_storeys},\"storey_match\":{storey_ok},\"ext_garage\":{ext_garage},\"int_garage\":{int_garage},\"garage_match\":{garage_ok},\"int_windows\":{int_windows},\"int_entries\":{int_entries},\"entry_match\":{entry_ok},\"ext_cam\":{{\"x\":{:.2},\"y\":{:.2},\"eye\":1.7,\"heading\":{head:.1},\"pitch\":{pitch:.1}}}}}", b.kind, p.x, p.y)));
+                    bld_rows.push((bi, format!("{{\"building\":{bi},\"kind\":\"{:?}\",\"area_m2\":{area_m2:.1},\"height_m\":{total_h:.1},\"ext_storeys\":{ext_storeys},\"int_storeys\":{int_storeys},\"storey_match\":{storey_ok},\"ext_garage\":{ext_garage},\"int_garage\":{int_garage},\"garage_match\":{garage_ok},\"int_windows\":{int_windows},\"int_entries\":{int_entries},\"entry_match\":{entry_ok},\"ext_cam\":{{\"x\":{:.2},\"y\":{:.2},\"eye\":1.7,\"heading\":{head:.1},\"pitch\":{pitch:.1}}}}}", b.kind, p.x, p.y)));
                 }
             }
         }
@@ -128,11 +127,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         for it in &m.interiors {
             for (ri, r) in it.rooms.iter().enumerate() {
                 if r.outline.len() < 3 { continue; }
-                let k = r.outline.len() as f32;
-                let c = r.outline.iter().fold(sim::map::Vec2::new(0.0, 0.0), |a, p| sim::map::Vec2::new(a.x + p.x / k, a.y + p.y / k));
-                let corner = r.outline.iter().max_by(|a, b| (a.x - c.x).hypot(a.y - c.y).total_cmp(&(b.x - c.x).hypot(b.y - c.y))).copied().unwrap_or(c);
-                let cam = sim::map::Vec2::new(corner.x + (c.x - corner.x) * 0.25, corner.y + (c.y - corner.y) * 0.25);
-                let heading = (c.x - cam.x).atan2(c.y - cam.y).to_degrees();
+                let (cam, heading) = room_cam(it, r);
                 let z = it.levels.get(r.level as usize).map_or(m.buildings[it.building as usize].base_m, |l| l.floor_z) + 1.5;
                 let area_m2 = sim::map::signed_area(&r.outline).abs();
                 rows.push(format!("{{\"building\":{},\"room\":{ri},\"level\":{},\"kind\":\"{}\",\"area_m2\":{area_m2:.1},\"x\":{:.2},\"y\":{:.2},\"z\":{z:.2},\"heading\":{heading:.1}}}", it.building, r.level, r.kind.name(), cam.x, cam.y));
@@ -256,6 +251,88 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+fn room_cam(it: &sim::map::Interior, r: &sim::map::Room) -> (sim::map::Vec2, f32) {
+    let c = sim::map::centroid(&r.outline);
+    let (lo, hi) = sim::map::bbox(&r.outline);
+    let max_r = (hi.x - lo.x).min(hi.y - lo.y) * 0.5 + 0.1;
+    let furn: Vec<&sim::map::Furniture> = it
+        .furniture
+        .iter()
+        .filter(|f| f.level == r.level && f.centre.x >= lo.x && f.centre.x <= hi.x && f.centre.y >= lo.y && f.centre.y <= hi.y && sim::map::point_in_polygon(f.centre, &r.outline))
+        .collect();
+    let target = if furn.is_empty() {
+        c
+    } else {
+        let k = furn.len() as f32;
+        furn.iter().fold(sim::map::Vec2::ZERO, |a, f| a + f.centre / k)
+    };
+    let obb_dist = |f: &sim::map::Furniture, p: sim::map::Vec2| -> f32 {
+        let d = p - f.centre;
+        let dx = (d.dot(f.along).abs() - f.half.x).max(0.0);
+        let dy = (f.along.cross(d).abs() - f.half.y).max(0.0);
+        dx.hypot(dy)
+    };
+    let walls: Vec<&sim::map::InnerWall> = it
+        .walls
+        .iter()
+        .filter(|w| w.level == r.level && w.a.x.max(w.b.x) >= lo.x - max_r && w.a.x.min(w.b.x) <= hi.x + max_r && w.a.y.max(w.b.y) >= lo.y - max_r && w.a.y.min(w.b.y) <= hi.y + max_r)
+        .collect();
+    let tall: Vec<&sim::map::Furniture> = it
+        .furniture
+        .iter()
+        .filter(|f| {
+            if f.level != r.level || f.kind.top_m() <= 1.2 { return false; }
+            let rad = f.half.x + f.half.y + max_r;
+            f.centre.x >= lo.x - rad && f.centre.x <= hi.x + rad && f.centre.y >= lo.y - rad && f.centre.y <= hi.y + rad
+        })
+        .collect();
+    let clearance = |p: sim::map::Vec2| -> f32 {
+        let mut d = sim::map::dist_to_boundary(&r.outline, p);
+        for w in &walls {
+            d = d.min(sim::map::dist_seg(p, w.a, w.b));
+        }
+        for f in &tall {
+            d = d.min(obb_dist(f, p));
+        }
+        d
+    };
+    let occluded = |p: sim::map::Vec2| -> bool {
+        (1..=7).any(|i| {
+            let q = p.lerp(target, i as f32 / 8.0);
+            tall.iter().any(|f| obb_dist(f, q) < 0.05)
+        })
+    };
+    let n = r.outline.len();
+    let mut cands = Vec::with_capacity(n * 9 + 1);
+    for i in 0..n {
+        let v = r.outline[i];
+        let mid = v.lerp(r.outline[(i + 1) % n], 0.5);
+        for t in [0.18f32, 0.25, 0.35, 0.45, 0.60, 0.75] {
+            cands.push(v.lerp(c, t));
+        }
+        for t in [0.25f32, 0.40, 0.55] {
+            cands.push(mid.lerp(c, t));
+        }
+    }
+    cands.push(c);
+    let inside_cands: Vec<(sim::map::Vec2, f32)> = cands
+        .into_iter()
+        .filter(|&p| sim::map::point_in_polygon(p, &r.outline))
+        .map(|p| (p, clearance(p)))
+        .collect();
+    let cam = inside_cands
+        .iter()
+        .filter(|&&(_, cl)| cl >= 0.45)
+        .map(|&(p, _)| (p, !occluded(p), p.dist(target)))
+        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| a.2.total_cmp(&b.2)))
+        .map(|(p, _, _)| p)
+        .or_else(|| inside_cands.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|&(p, _)| p))
+        .unwrap_or(c);
+    let aim = if cam.dist(target) > 0.05 { target } else { c };
+    let heading = (aim.x - cam.x).atan2(aim.y - cam.y).to_degrees();
+    (cam, heading)
 }
 
 fn audit(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {

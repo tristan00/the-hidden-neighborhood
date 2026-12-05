@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -114,7 +115,7 @@ def ensure_interior_reference(
 
 
 if __name__ == "__main__":
-    p = ensure_interior_reference(Path(r"D:\urban_life_data\interior_reference"), per_room=30)
+    p = ensure_interior_reference(Path(os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA") or r"D:\hidden_neighborhood_data") / "interior_reference", per_room=30)
     rows = json.loads(p.read_text(encoding="utf-8"))
     from collections import Counter
     print("Cached real interior reference:", len(rows), dict(Counter(r["meta"]["room_type"] for r in rows)))

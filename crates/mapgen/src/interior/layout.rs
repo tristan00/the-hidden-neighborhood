@@ -829,11 +829,18 @@ impl<'a> B<'a> {
             spots[i].rc = u;
             spots.remove(j);
         }
+        let max_area = |k: RoomKind| match k {
+            Kitchen => 22.0,
+            Living => 38.0,
+            Bedroom => 26.0,
+            Bathroom => 10.0,
+            _ => f32::INFINITY,
+        };
         let try_merge_into = |spots: &mut Vec<Spot>, idx: usize, allow: fn(RoomKind) -> bool| -> bool {
             let r = spots[idx].rc;
             let best = (0..spots.len())
                 .filter(|&j| j != idx && allow(spots[j].kind))
-                .filter_map(|j| full_edge_union(r, spots[j].rc, 3.0).map(|u| (j, u)))
+                .filter_map(|j| full_edge_union(r, spots[j].rc, 3.0).filter(|u| u.area() <= max_area(spots[j].kind)).map(|u| (j, u)))
                 .min_by(|a, b| a.1.area().total_cmp(&b.1.area()));
             if let Some((j, u)) = best {
                 spots[j].rc = u;

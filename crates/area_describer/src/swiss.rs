@@ -94,6 +94,8 @@ pub struct GwrBuilding {
     pub egid: String,
     pub class: u32,
     pub dwellings: Option<u32>,
+    pub year_built: Option<u16>,
+    pub storeys: Option<f32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -138,7 +140,14 @@ fn gwr(http: &HttpClient, bbox: (f64, f64, f64, f64)) -> Result<Vec<GwrBuilding>
             if out.iter().any(|g: &GwrBuilding| g.egid == egid) {
                 continue;
             }
-            out.push(GwrBuilding { at: (lat, lon), egid, class: num("gklas").unwrap_or(0.0) as u32, dwellings: num("ganzwhg").map(|d| d as u32) });
+            out.push(GwrBuilding {
+                at: (lat, lon),
+                egid,
+                class: num("gklas").unwrap_or(0.0) as u32,
+                dwellings: num("ganzwhg").filter(|d| *d >= 1.0).map(|d| d as u32),
+                year_built: num("gbauj").filter(|y| (1000.0..=2100.0).contains(y)).map(|y| y as u16),
+                storeys: num("gastw").filter(|s| (1.0..=60.0).contains(s)).map(|s| s as f32),
+            });
         }
         if rows.len() < 200 {
             break;
@@ -190,13 +199,6 @@ pub fn osm_class(gklas: u32, dwellings: Option<u32>) -> Option<&'static str> {
 }
 
 pub fn footprints(r: &Registers) -> Vec<crate::overture::Footprint> {
-    let fp = |ring: &Vec<LatLon>, class: &str, subtype: &str| crate::overture::Footprint {
-        ring: ring.clone(),
-        class: class.to_string(),
-        source: "AV cadastral survey".into(),
-        subtype: subtype.into(),
-        ..Default::default()
-    };
     let mut out = Vec::new();
     for b in &r.buildings {
         let g = r.gwr.iter().find(|g| !b.egid.is_empty() && g.egid == b.egid);
@@ -205,10 +207,25 @@ pub fn footprints(r: &Registers) -> Vec<crate::overture::Footprint> {
             None if ll_area_m2(&b.ring) < 30.0 => "shed",
             None => "garage",
         };
-        out.push(fp(&b.ring, class, if g.is_none() { "outbuilding" } else { "" }));
+        out.push(crate::overture::Footprint {
+            ring: b.ring.clone(),
+            class: class.to_string(),
+            source: "AV cadastral survey".into(),
+            subtype: if g.is_none() { "outbuilding" } else { "" }.into(),
+            floors: g.and_then(|g| g.storeys).map(|s| s as f64),
+            year_built: g.and_then(|g| g.year_built),
+            units: g.and_then(|g| g.dwellings).filter(|&d| d >= 1 && d <= 500).map(|d| d as u16),
+            ..Default::default()
+        });
     }
     for s in &r.shelters {
-        out.push(fp(s, "carport", "outbuilding"));
+        out.push(crate::overture::Footprint {
+            ring: s.clone(),
+            class: "carport".into(),
+            source: "AV cadastral survey".into(),
+            subtype: "outbuilding".into(),
+            ..Default::default()
+        });
     }
     out
 }
@@ -218,12 +235,23 @@ pub fn retype_osm(osm: &mut crate::osm::Osm, r: &Registers) -> usize {
     let homeish = ["yes", "residential", "house", "detached", "apartments", "semidetached_house", "terrace", "garage", "garages", "shed", "hut", "roof", "carport", "commercial", "retail", "office", "school"];
     for w in osm.ways.iter_mut().filter(|w| w.geom.len() >= 3) {
         let Some(tag) = w.tags.get("building").cloned() else { continue };
-        if !homeish.contains(&tag.as_str()) {
-            continue;
-        }
         let c = ll_centroid(&w.geom);
         let by_av = r.buildings.iter().find(|b| !b.egid.is_empty() && ll_inside(c.0, c.1, &b.ring)).and_then(|b| r.gwr.iter().find(|g| g.egid == b.egid));
         let Some(g) = by_av.or_else(|| r.gwr.iter().find(|g| ll_inside(g.at.0, g.at.1, &w.geom))) else { continue };
+        if let Some(y) = g.year_built {
+            if !w.tags.contains_key("start_date") && !w.tags.contains_key("construction_date") {
+                w.tags.insert("start_date".into(), y.to_string());
+            }
+        }
+        if let Some(s) = g.storeys {
+            w.tags.entry("building:levels".into()).or_insert_with(|| format!("{s}"));
+        }
+        if let Some(d) = g.dwellings.filter(|&d| d >= 1 && d <= 500) {
+            w.tags.entry("building:flats".into()).or_insert_with(|| d.to_string());
+        }
+        if !homeish.contains(&tag.as_str()) {
+            continue;
+        }
         let Some(want) = osm_class(g.class, g.dwellings) else { continue };
         let fits = match want {
             "house" => matches!(tag.as_str(), "house" | "detached" | "semidetached_house" | "terrace"),

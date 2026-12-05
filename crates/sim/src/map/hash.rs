@@ -5,6 +5,11 @@ fn opt_code<T: Copy>(h: &mut Hasher, v: Option<T>, f: impl FnOnce(T) -> u8) {
     h.write_u8(v.map_or(0, |x| f(x) + 1));
 }
 
+fn hash_roof(h: &mut Hasher, r: &super::Roof) {
+    h.write_hash(&((r.shape as u8, r.rise_m, r.ridge_dir), (r.source as u8, r.colour, r.levels)));
+    opt_code(h, r.material, |v| v as u8);
+}
+
 impl MapData {
     pub fn content_hash(&self) -> u64 {
         let mut h = Hasher::new();
@@ -23,16 +28,17 @@ impl MapData {
             for faces in [&b.roof_faces, &b.roof_completion] {
                 h.write_slice(faces, |h, f| h.write_hash(&f.vertices));
             }
-            h.write_hash(&(b.year, b.roof.shape as u8, b.roof.rise_m));
-            opt_code(h, b.roof.material, |v| v as u8);
-            h.write_hash(&(&b.roof.colour, b.roof.ridge_dir, b.roof.source as u8));
+            h.write_hash(&b.year);
+            hash_roof(h, &b.roof);
             opt_code(h, b.style, |v| v as u8);
             h.write_hash(&(b.basement, &b.purpose, b.units));
             h.write_hash(&(b.solar, b.frame.map(|f| f as u8)));
             h.write_hash(&(&b.footprint, &b.holes, &b.secondary_entrances));
             h.write_slice(&b.parts, |h, p| {
-                h.write_hash(&[p.storeys, p.base_m, p.top_m, p.roof.rise_m]);
-                h.write_hash(&(p.roof.shape as u8, &p.outline));
+                h.write_hash(&[p.storeys, p.base_m, p.top_m]);
+                hash_roof(h, &p.roof);
+                opt_code(h, p.wall, |v| v as u8);
+                h.write_hash(&(p.wall_colour, &p.outline));
             });
         });
         for ways in [&self.roads, &self.paths, &self.alleys, &self.railways] {

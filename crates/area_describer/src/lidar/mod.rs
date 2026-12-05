@@ -8,7 +8,7 @@ mod tiled;
 use crate::scene::Vec2;
 
 pub use ept::{budget_for, fetch, thin_to};
-pub use features::{fences, retaining_walls, trees};
+pub use features::{fences, poles, retaining_walls, trees};
 pub use grid::{height_stats, Grids};
 pub use las::{decode_las_each, gps_date};
 pub use roofs::{register, registration, roof_of, storeys_from_eave_cut, RoofFit, RoofShape};

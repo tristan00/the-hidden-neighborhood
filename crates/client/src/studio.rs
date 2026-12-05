@@ -94,7 +94,7 @@ pub fn run(settings: Settings) -> ExitCode {
     let driver = crate::drive::Driver::new(&map, map.spawn, None, "raccoon").expect("a driver");
     let floor_y = driver.world.stand_height(driver.traits(), sim::map::Vec2::new(0.0, 0.0), 0.0);
     App::new()
-        .add_plugins(crate::screen::plugins("Urban Life - studio", &settings))
+        .add_plugins(crate::screen::plugins("Hidden Neighborhood - studio", &settings))
         .insert_state(crate::screen::AppPhase::World)
         .insert_resource(settings)
         .insert_resource(driver)

@@ -1,9 +1,9 @@
 param(
-    [string]$Out = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "docs/sandbox/anim"),
-    [string]$Frames = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "tmp/anim-frames"),
+    [string]$Out = (Join-Path $(if ($env:HIDDEN_NEIGHBORHOOD_DATA) { $env:HIDDEN_NEIGHBORHOOD_DATA } elseif ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "hidden_neighborhood" }) "docs/sandbox/anim"),
+    [string]$Frames = (Join-Path $(if ($env:HIDDEN_NEIGHBORHOOD_DATA) { $env:HIDDEN_NEIGHBORHOOD_DATA } elseif ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "hidden_neighborhood" }) "tmp/anim-frames"),
     [string[]]$Animals = @("Biscuit", "Pip"),
     [string[]]$Scenes = @("walk", "run", "sneak", "jump", "climb", "balance"),
-    [string]$Exe = "target/release/urban_life.exe",
+    [string]$Exe = "target/release/hidden_neighborhood.exe",
     [string]$Map = "london-hackney"
 )
 Add-Type -AssemblyName System.Drawing

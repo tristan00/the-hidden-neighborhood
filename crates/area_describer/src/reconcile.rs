@@ -388,16 +388,16 @@ fn merge_opt<T>(slot: &mut Option<T>, src: &mut SourceKind, attr: Attr, next_src
     *src = c.source;
 }
 
-pub fn buildings(buildings: &mut [Building], initial: &[[SourceKind; 5]], layers: &[Found]) {
+pub fn buildings(buildings: &mut [Building], initial: &[[SourceKind; 8]], layers: &[Found]) {
     let n = buildings.len();
     let mut st_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].storeys.is_some() { initial[i][0] } else { SourceKind::Default }).collect();
     let mut fr_src = vec![SourceKind::Default; n];
     let mut yr_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].year_built.is_some() { initial[i][1] } else { SourceKind::Default }).collect();
     let mut wl_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].wall.is_some() { initial[i][2] } else { SourceKind::Default }).collect();
     let mut rm_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].roof.material.is_some() { initial[i][3] } else { SourceKind::Default }).collect();
-    let mut sy_src = vec![SourceKind::Default; n];
-    let mut un_src = vec![SourceKind::Default; n];
-    let mut bs_src = vec![SourceKind::Default; n];
+    let mut sy_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].style.is_some() { initial[i][7] } else { SourceKind::Default }).collect();
+    let mut un_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].units.is_some() { initial[i][5] } else { SourceKind::Default }).collect();
+    let mut bs_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].basement.is_some() { initial[i][6] } else { SourceKind::Default }).collect();
     let mut gr_src = vec![SourceKind::Default; n];
     let mut pr_src: Vec<SourceKind> = (0..n).map(|i| if buildings[i].purpose.is_some() { initial[i][4] } else { SourceKind::Default }).collect();
     let mut sl_src = vec![SourceKind::Default; n];
@@ -411,13 +411,25 @@ pub fn buildings(buildings: &mut [Building], initial: &[[SourceKind; 5]], layers
             let point = fact.at.len() < 3;
             for i in matches {
                 let b = &mut buildings[i];
-                if fact.part.is_some() {
-                    b.parts.extend(fact.part.clone());
+                if let Some(p) = &fact.part {
+                    if !b.parts.iter().any(|o| o.outline == p.outline && o.base_m == p.base_m) {
+                        b.parts.push(p.clone());
+                    }
                     continue;
                 }
                 merge_opt(&mut b.solar, &mut sl_src[i], Attr::BuildingSolar, src, fact.solar);
                 if b.kind.is_outbuilding() || point && fact.units.is_some_and(|u| u > 1) && b.units.is_some() {
                     continue;
+                }
+                if b.kind == area::BuildingKind::Other {
+                    if let Some(k) = fact.kind {
+                        b.kind = k;
+                    }
+                }
+                if b.eaves_m.is_none() {
+                    if let Some(h) = fact.height_m.filter(|h| (1.8..=200.0).contains(h)) {
+                        b.eaves_m = Some((h * 100.0).round() / 100.0);
+                    }
                 }
                 merge_opt(&mut b.storeys, &mut st_src[i], Attr::BuildingStoreys, src, fact.storeys);
                 merge_opt(&mut b.frame, &mut fr_src[i], Attr::BuildingFrame, src, fact.frame);
@@ -464,7 +476,7 @@ pub fn widths(m: &mut crate::scene::Scene, layers: &[Found]) {
     }
 }
 
-pub fn streets(streets: &mut [area::Street], layers: &[Found]) {
+pub fn streets(streets: &mut Vec<area::Street>, layers: &[Found]) {
     for s in streets.iter_mut().filter(|s| matches!(s.kind, area::StreetKind::Road | area::StreetKind::Service | area::StreetKind::Alley)) {
         if s.lanes.is_none() {
             if let Some((_, f)) = street_fact(&s.line, layers, Attr::RoadMeta, |f| f.lanes.is_some()) {
@@ -481,11 +493,48 @@ pub fn streets(streets: &mut [area::Street], layers: &[Found]) {
                 s.name = f.name.clone();
             }
         }
+        if s.surface.is_none() {
+            if let Some((_, f)) = street_fact(&s.line, layers, Attr::RoadMeta, |f| f.surface.is_some()) {
+                s.surface = f.surface;
+            }
+        }
+        if s.cycle_lane_sides.is_none() {
+            if let Some((_, f)) = street_fact(&s.line, layers, Attr::RoadMeta, |f| f.cycle_lane_sides.is_some()) {
+                s.cycle_lane_sides = f.cycle_lane_sides;
+            }
+        }
+        if s.oneway.is_none() {
+            if let Some((_, f)) = street_fact(&s.line, layers, Attr::RoadMeta, |f| f.oneway.is_some()) {
+                s.oneway = f.oneway;
+            }
+        }
+        if !s.bridge {
+            if let Some((_, f)) = street_fact(&s.line, layers, Attr::RoadMeta, |f| f.bridge == Some(true)) {
+                s.bridge = f.bridge.unwrap_or(false);
+            }
+        }
         if s.aadt.is_none() && s.kind == area::StreetKind::Road {
             s.aadt = street_fact(&s.line, layers, Attr::RoadMeta, |f| f.aadt.is_some() && f.line.len() >= 2).and_then(|(_, f)| f.aadt);
         }
     }
     assign_point_aadt(streets, layers);
+    let mut added_rails: Vec<area::Street> = Vec::new();
+    for f in layers.iter().flat_map(|l| &l.streets).filter(|f| f.rail && f.line.len() >= 2) {
+        let covered = |p: Vec2, d: (f32, f32)| {
+            streets.iter().chain(&added_rails).filter(|s| s.kind == area::StreetKind::Rail).any(|s| along(p, d, &s.line, 6.0))
+        };
+        for line in uncovered(&f.line, covered, 10.0) {
+            added_rails.push(area::Street {
+                kind: area::StreetKind::Rail,
+                line,
+                class: Some(if f.tram { area::StreetClass::Tram } else { area::StreetClass::Railway }),
+                bridge: f.bridge.unwrap_or(false),
+                name: f.name.clone(),
+                ..Default::default()
+            });
+        }
+    }
+    streets.extend(added_rails);
 }
 
 fn assign_point_aadt(streets: &mut [area::Street], layers: &[Found]) {
@@ -578,7 +627,7 @@ mod tests {
             ..Default::default()
         };
         let (mut a, mut b) = (vec![base.clone()], vec![base]);
-        let prior = [SourceKind::Prior; 5];
+        let prior = [SourceKind::Prior; 8];
         buildings(&mut a, &[prior], &[reg.clone(), osm.clone()]);
         buildings(&mut b, &[prior], &[osm, reg]);
         assert_eq!(a, b);

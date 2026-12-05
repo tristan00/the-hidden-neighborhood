@@ -34,8 +34,8 @@ impl Access {
     }
 
     pub fn build(m: &MapData) -> Self {
-        let mut grid = crate::gamify::grids::base_grid(m);
-        crate::gamify::grids::add_things(&mut grid, &m.things);
+        let mut grid = crate::gamify::grids::base_grid_raw(m);
+        crate::gamify::grids::add_things_raw(&mut grid, &m.things);
         let (w, h) = (grid.w as usize, grid.h as usize);
         let domain = grid.domains.clone();
         let seed = grid.public.clone();
@@ -82,8 +82,13 @@ fn cell_box(lo: Vec2, hi: Vec2, pad: f32, w: usize, h: usize) -> impl Iterator<I
     (y0..y1).flat_map(move |y| (x0..x1).map(move |x| (x, y)))
 }
 
-pub fn assign_domains(m: &MapData, grid: &mut WalkGrid) {
-    let (w, h) = (grid.w as usize, grid.h as usize);
+pub struct DomainMask {
+    pub domains: Vec<usize>,
+    pub public: Vec<bool>,
+    pub denied: Vec<bool>,
+}
+
+pub fn compute_domains(m: &MapData, w: usize, h: usize) -> DomainMask {
     let at = |x: usize, y: usize| Vec2::new((x as f32 + 0.5) * CELL, (y as f32 + 0.5) * CELL);
     let mut domain = vec![0; w * h];
     let mut seed = vec![false; w * h];
@@ -97,8 +102,8 @@ pub fn assign_domains(m: &MapData, grid: &mut WalkGrid) {
             if (overwrite || domain[i] == 0) && point_in_polygon(at(x, y), polygon) { domain[i] = owner; }
         }
     };
-    let homes: Vec<&Vec<Vec2>> = m.lots.iter().filter(|l| l.residential).map(|l| &l.outline).collect();
-    for outline in &homes { stamp(outline, true); }
+    let homes: Vec<(Vec2, Vec2, &Vec<Vec2>)> = m.lots.iter().filter(|l| l.residential).map(|l| { let (lo, hi) = bbox(&l.outline); (lo, hi, &l.outline) }).collect();
+    for &(_, _, outline) in &homes { stamp(outline, true); }
     for yard in m.areas.iter().filter(|a| a.kind == AreaKind::Yard) { stamp(&yard.polygon, false); }
     for area in m.areas.iter().filter(|a| a.kind.street()) {
         let (lo, hi) = bbox(&area.polygon);
@@ -109,29 +114,67 @@ pub fn assign_domains(m: &MapData, grid: &mut WalkGrid) {
     for (street, way) in m.paths.iter().map(|w| (false, w)).chain(m.alleys.iter().chain(&m.roads).map(|w| (true, w))) {
         let public = matches!(way.foot_access, None | Some(FootAccess::Public | FootAccess::Permissive)) || street && way.foot_access != Some(FootAccess::No);
         owner += 1;
-        let owner = homes.iter().rposition(|o| point_in_polygon(way.points[0], o)).map_or(owner, |i| i + 1);
-        let (lo, hi) = bbox(&way.points);
+        let p0 = way.points[0];
+        let owner = homes.iter().rposition(|&(lo, hi, o)| p0.x >= lo.x && p0.x <= hi.x && p0.y >= lo.y && p0.y <= hi.y && point_in_polygon(p0, o)).map_or(owner, |i| i + 1);
         let half = way.outer_half();
-        for (x, y) in cell_box(lo, hi, half, w, h) {
-            let (i, p) = (y * w + x, at(x, y));
-            if dist_to_way(p, way) > half || street && !crate::streets::within(way, p) { continue; }
-            if public { domain[i] = 0; seed[i] = true; }
-            else if !seed[i] {
-                if way.foot_access == Some(FootAccess::No) { denied[i] = true; }
-                if domain[i] != owner { domain[i] = 0; }
+        let inner = way.width * 0.5;
+        let left_r = inner + way.edge(true).reach();
+        let right_r = inner + way.edge(false).reach();
+        for k in 0..way.points.len().saturating_sub(1).max(1) {
+            let (a, b) = (way.points[k], way.points[(k + 1).min(way.points.len() - 1)]);
+            let (lo, hi) = (Vec2::new(a.x.min(b.x), a.y.min(b.y)), Vec2::new(a.x.max(b.x), a.y.max(b.y)));
+            let seg_d = b - a;
+            let seg_l = seg_d.len().max(1e-3);
+            let seg_u = seg_d / seg_l;
+            for (x, y) in cell_box(lo, hi, half, w, h) {
+                let (i, p) = (y * w + x, at(x, y));
+                let d = dist_seg(p, a, b);
+                if d > half { continue; }
+                if street && d > inner {
+                    let rel = p - a;
+                    let proj = rel.dot(seg_u);
+                    let off = seg_u.cross(rel);
+                    let on_seg = (-0.5..=seg_l + 0.5).contains(&proj) && off.abs() <= if off > 0.0 { left_r } else { right_r };
+                    if !on_seg && !crate::streets::within(way, p) { continue; }
+                }
+                if public { domain[i] = 0; seed[i] = true; }
+                else if !seed[i] {
+                    if way.foot_access == Some(FootAccess::No) { denied[i] = true; }
+                    if domain[i] != owner { domain[i] = 0; }
+                }
             }
         }
     }
-    for way in &m.railways {
+    for way in m.railways.iter().filter(|w| !w.is_bridge()) {
         let half = way.width.max(sim::map::RAIL_MIN_WIDTH) * 0.5 + 0.5;
-        let (lo, hi) = bbox(&way.points);
-        for (x, y) in cell_box(lo, hi, half, w, h) {
-            if !way.is_bridge() && dist_to_way(at(x, y), way) < half { denied[y * w + x] = true; }
+        for seg in way.points.windows(2) {
+            let (a, b) = (seg[0], seg[1]);
+            let (lo, hi) = (Vec2::new(a.x.min(b.x), a.y.min(b.y)), Vec2::new(a.x.max(b.x), a.y.max(b.y)));
+            for (x, y) in cell_box(lo, hi, half, w, h) {
+                if dist_seg(at(x, y), a, b) < half { denied[y * w + x] = true; }
+            }
         }
     }
-    for i in 0..w * h { if denied[i] && !seed[i] { grid.set_blocked(((i % w) as u32, (i / w) as u32), true); } }
-    grid.domains = domain;
-    grid.public = seed;
+    DomainMask { domains: domain, public: seed, denied }
+}
+
+pub fn apply_domains(mask: &DomainMask, grid: &mut WalkGrid) {
+    let w = grid.w as usize;
+    for i in 0..mask.denied.len() {
+        if mask.denied[i] && !mask.public[i] { grid.set_blocked(((i % w) as u32, (i / w) as u32), true); }
+    }
+    grid.domains.clone_from(&mask.domains);
+    grid.public.clone_from(&mask.public);
+}
+
+pub fn assign_domains(m: &MapData, grid: &mut WalkGrid) {
+    let mask = compute_domains(m, grid.w as usize, grid.h as usize);
+    let w = grid.w as usize;
+    for i in 0..mask.denied.len() {
+        if mask.denied[i] && !mask.public[i] { grid.set_blocked(((i % w) as u32, (i / w) as u32), true); }
+    }
+    grid.domains = mask.domains;
+    grid.public = mask.public;
 }
 
 const FENCE_COST: f32 = 8.0;
@@ -158,37 +201,52 @@ fn light(k: PropKind) -> bool {
 }
 
 pub fn open_doors(m: &mut MapData) {
-    for pass in 0..DOOR_PASSES { if !open_shut_doors(m, pass > 0) { break } }
+    open_loop(m, DOOR_PASSES, false);
 }
 
 pub fn open_remaining(m: &mut MapData) {
-    for _ in 0..2 { if !open_shut_doors(m, true) { break } }
+    open_loop(m, 2, true);
 }
 
-fn open_shut_doors(m: &mut MapData, again: bool) -> bool {
-    let mut bare = m.clone();
-    bare.replace_fences(Vec::new());
-    bare.clear_walls();
-    bare.retain_yard_objects(|_, y| !movable(y) && y.kind != YardKind::Car && !(y.source == Source::Generated && matches!(y.kind, YardKind::Porch | YardKind::Steps)));
-    bare.retain_props(|_, p| !light(p.kind));
-    let mut open = crate::gamify::grids::base_grid(&bare);
-    for y in bare.yard_objects.iter().filter(|y| y.kind == YardKind::Deck && y.height_m > sim::humans::grid::MAX_WALK_RISER_M) {
-        let (lo, hi) = bbox(&y.outline);
-        for (cx, cy) in cell_box(lo, hi, 0.0, open.w as usize, open.h as usize) {
-            if point_in_polygon(open.centre((cx as u32, cy as u32)), &y.outline) { open.set_blocked((cx as u32, cy as u32), true); }
+fn open_loop(m: &mut MapData, passes: usize, always_again: bool) {
+    let mut cached_open: Option<(WalkGrid, Vec<bool>)> = None;
+    for pass in 0..passes {
+        if !open_shut_doors(m, always_again || pass > 0, &mut cached_open) { break }
+    }
+    add_door_pads(m);
+}
+
+fn add_door_pads(m: &mut MapData) {
+    if !m.index_ready() { m.build_index(); }
+    let mut pads = Vec::new();
+    for b in &m.buildings {
+        if !crate::plots::is_home(b) { continue }
+        let Some(f) = crate::plots::Frame::of(m, b) else { continue };
+        let led = [0.7, 1.2, 1.8, 2.4].iter().flat_map(|v| [-0.9, 0.0, 0.9].map(|u| f.p(u, *v))).any(|p| {
+            let c = m.footing(p).cover;
+            c.walkway() || c.carriageway() || matches!(c, sim::map::Cover::Drive | sim::map::Cover::Paved | sim::map::Cover::Patio)
+        });
+        if !led {
+            let pad = f.rect(-0.55, 0.55, 0.05, 1.05);
+            if pad.iter().all(|p| m.in_bounds(*p)) {
+                pads.push(YardObject { colour: None, surface: None, kind: YardKind::Patio, outline: pad, height_m: YardKind::Patio.default_height_m(), source: Source::Generated });
+            }
         }
     }
-    let full = crate::gamify::grids::base_grid(m);
-    let mut drives = vec![false; (open.w * open.h) as usize];
-    for y in m.yard_objects.iter().filter(|y| y.kind == YardKind::Driveway) {
-        let (lo, hi) = bbox(&y.outline);
-        for (cx, cy) in cell_box(lo, hi, 0.0, open.w as usize, open.h as usize) {
-            if point_in_polygon(open.centre((cx as u32, cy as u32)), &y.outline) { drives[cy * open.w as usize + cx] = true; }
-        }
+    if !pads.is_empty() {
+        m.yard_objects.extend(pads);
+        m.build_index();
     }
+}
+
+fn open_shut_doors(m: &mut MapData, again: bool, cached_open: &mut Option<(WalkGrid, Vec<bool>)>) -> bool {
+    if !m.index_ready() { m.build_index(); }
+    let (gw, gh) = ((m.width / CELL).ceil().max(1.0) as usize, (m.height / CELL).ceil().max(1.0) as usize);
+    let domains = compute_domains(m, gw, gh);
+    let full = crate::gamify::grids::base_grid_with(m, Some(&domains), false);
     let lived: Vec<usize> = (0..m.buildings.len()).filter(|&i| homes::is_home(&m.buildings[i])).collect();
     let map: &MapData = m;
-    let routes: Vec<(usize, Option<(u32, f32)>, (Vec<Vec2>, bool, bool))> = sim::par::map(&lived, |&home| {
+    let shut_homes: Vec<(usize, Vec<Vec2>)> = sim::par::map(&lived, |&home| {
         let b = &map.buildings[home];
         let front = crate::plots::Frame::of(map, b)?.p(0.0, 0.7);
         let mut doors: Vec<Vec2> = homes::entries(map, home as u32).into_iter().filter(|d| d.2 != PassageKind::GarageDoorGap).map(|d| d.0).collect();
@@ -211,57 +269,107 @@ fn open_shut_doors(m: &mut MapData, again: bool) -> bool {
         }
         doors.sort_by(|a, b| a.dist(front).total_cmp(&b.dist(front)));
         if doors.iter().any(|d| homes::street_from(&full, *d).is_some() && b.base_m - full.height_at(*d) <= STOOP_M) { return None }
-        let relocate = || {
-            let n = b.footprint.len();
-            let mut cands: Vec<(f32, u32, f32, Vec2, Vec2)> = (0..n).flat_map(|i| {
-                let (p0, q0) = (b.footprint[i], b.footprint[(i + 1) % n]);
-                let l = p0.dist(q0);
-                let out_n = -((q0 - p0) / l.max(1e-3)).perp() * sgn;
-                let ts: &[f32] = if l >= 2.0 { &[0.5, 0.25, 0.75] } else { &[0.5] };
-                ts.iter().filter_map(move |&t| {
-                    if l < 1.0 { return None }
-                    let p = p0.lerp(q0, t) + out_n * 0.55;
-                    let q = p + out_n * 0.6;
-                    if !map.in_bounds(p) || !map.in_bounds(q) || map.buildings.iter().enumerate().any(|(j, ob)| j != home && point_in_polygon(p, &ob.footprint)) { return None }
-                    let rd = map.roads.iter().map(|w| dist_to_way(p, w)).fold(f32::MAX, f32::min);
-                    Some((rd, i as u32, t, p, q))
-                }).collect::<Vec<_>>()
-            }).collect();
-            cands.sort_by(|a, b| a.0.total_cmp(&b.0));
-            cands.iter().find(|(_, _, _, p, q)| homes::street_from(&full, *p).is_some() && b.base_m - full.height_at(*p) <= STOOP_M && b.base_m - full.height_at(*q) <= STOOP_M)
-                .map(|&(_, e, t, p, q)| (Some((e, t)), (vec![p, q], false, false)))
-                .or_else(|| cands.into_iter().filter_map(|(rd, e, t, p, _)| {
-                    let r = route(&open, &full, &drives, p)?;
-                    let drop = r.0.iter().take(3).any(|q| b.base_m - map.terrain_height(*q) > STOOP_M);
-                    Some(((r.1 || drop, r.2, rd), (Some((e, t)), r)))
-                }).min_by(|a, b| a.0.0.cmp(&b.0.0).then(a.0.1.cmp(&b.0.1)).then(a.0.2.total_cmp(&b.0.2))).map(|x| x.1))
-        };
-        let (reloc, found) = if again {
-            relocate().or_else(|| doors.iter().find_map(|d| route(&open, &full, &drives, *d)).map(|r| (None, r)))?
-        } else {
-            match doors.iter().find_map(|d| route(&open, &full, &drives, *d)) {
-                Some(r) => (None, r),
-                None => relocate()?,
+        Some((home, doors))
+    }).into_iter().flatten().collect();
+    let routes: Vec<(usize, Option<(u32, f32)>, (Vec<Vec2>, bool, bool))> = if shut_homes.is_empty() {
+        Vec::new()
+    } else {
+        let (open, drives) = match cached_open {
+            Some((open, drives)) => {
+                open.domains.clone_from(&domains.domains);
+                open.public.clone_from(&domains.public);
+                (open as &WalkGrid, drives as &[bool])
+            }
+            None => {
+                let mut bare = m.clone();
+                bare.replace_fences(Vec::new());
+                bare.clear_walls();
+                bare.retain_yard_objects(|_, y| !movable(y) && y.kind != YardKind::Car && !(y.source == Source::Generated && matches!(y.kind, YardKind::Porch | YardKind::Steps)));
+                bare.retain_props(|_, p| !light(p.kind));
+                bare.build_index();
+                let mut open = crate::gamify::grids::base_grid_with(&bare, Some(&domains), false);
+                for y in bare.yard_objects.iter().filter(|y| y.kind == YardKind::Deck && y.height_m > sim::humans::grid::MAX_WALK_RISER_M) {
+                    let (lo, hi) = bbox(&y.outline);
+                    for (cx, cy) in cell_box(lo, hi, 0.0, open.w as usize, open.h as usize) {
+                        if point_in_polygon(open.centre((cx as u32, cy as u32)), &y.outline) { open.set_blocked((cx as u32, cy as u32), true); }
+                    }
+                }
+                let mut drives = vec![false; (open.w * open.h) as usize];
+                for y in m.yard_objects.iter().filter(|y| y.kind == YardKind::Driveway) {
+                    let (lo, hi) = bbox(&y.outline);
+                    for (cx, cy) in cell_box(lo, hi, 0.0, open.w as usize, open.h as usize) {
+                        if point_in_polygon(open.centre((cx as u32, cy as u32)), &y.outline) { drives[cy * open.w as usize + cx] = true; }
+                    }
+                }
+                *cached_open = Some((open, drives));
+                let (open, drives) = cached_open.as_ref().unwrap();
+                (open, drives.as_slice())
             }
         };
-        let (line, climbs, strays) = found;
-        let climbs = climbs || line.iter().take(3).any(|p| b.base_m - map.terrain_height(*p) > STOOP_M) || line.windows(2).any(|w| !open.height_clear(w[0], w[1]));
-        Some((home, reloc, (line, climbs, strays)))
-    }).into_iter().flatten().collect();
+        sim::par::map(&shut_homes, |(home, doors)| {
+            let home = *home;
+            let b = &map.buildings[home];
+            let sgn = if sim::map::signed_area(&b.footprint) > 0.0 { 1.0 } else { -1.0 };
+            let relocate = || {
+                let n = b.footprint.len();
+                let mut cands: Vec<(f32, u32, f32, Vec2, Vec2)> = (0..n).flat_map(|i| {
+                    let (p0, q0) = (b.footprint[i], b.footprint[(i + 1) % n]);
+                    let l = p0.dist(q0);
+                    let out_n = -((q0 - p0) / l.max(1e-3)).perp() * sgn;
+                    let ts: &[f32] = if l >= 2.0 { &[0.5, 0.25, 0.75] } else { &[0.5] };
+                    ts.iter().filter_map(move |&t| {
+                        if l < 1.0 { return None }
+                        let p = p0.lerp(q0, t) + out_n * 0.55;
+                        let q = p + out_n * 0.6;
+                        if !map.in_bounds(p) || !map.in_bounds(q) || map.buildings.iter().enumerate().any(|(j, ob)| j != home && point_in_polygon(p, &ob.footprint)) { return None }
+                        let rd = map.roads.iter().map(|w| dist_to_way(p, w)).fold(f32::MAX, f32::min);
+                        Some((rd, i as u32, t, p, q))
+                    }).collect::<Vec<_>>()
+                }).collect();
+                cands.sort_by(|a, b| a.0.total_cmp(&b.0));
+                cands.iter().find(|(_, _, _, p, q)| homes::street_from(&full, *p).is_some() && b.base_m - full.height_at(*p) <= STOOP_M && b.base_m - full.height_at(*q) <= STOOP_M)
+                    .map(|&(_, e, t, p, q)| (Some((e, t)), (vec![p, q], false, false)))
+                    .or_else(|| cands.into_iter().filter_map(|(rd, e, t, p, _)| {
+                        let r = route(open, &full, drives, p)?;
+                        let drop = r.0.iter().take(3).any(|q| b.base_m - map.terrain_height(*q) > STOOP_M);
+                        Some(((r.1 || drop, r.2, rd), (Some((e, t)), r)))
+                    }).min_by(|a, b| a.0.0.cmp(&b.0.0).then(a.0.1.cmp(&b.0.1)).then(a.0.2.total_cmp(&b.0.2))).map(|x| x.1))
+            };
+            let (reloc, found) = if again {
+                relocate().or_else(|| doors.iter().find_map(|d| route(open, &full, drives, *d)).map(|r| (None, r)))?
+            } else {
+                match doors.iter().find_map(|d| route(open, &full, drives, *d)) {
+                    Some(r) => (None, r),
+                    None => relocate()?,
+                }
+            };
+            let (line, climbs, strays) = found;
+            let climbs = climbs || line.iter().take(3).any(|p| b.base_m - map.terrain_height(*p) > STOOP_M) || line.windows(2).any(|w| !open.height_clear(w[0], w[1]));
+            Some((home, reloc, (line, climbs, strays)))
+        }).into_iter().flatten().collect()
+    };
     let shut = !routes.is_empty();
+    let before_hash = (again && shut).then(|| m.content_hash());
+    let mut dirty_bare = false;
     for (home, reloc, (line, climbs, strays)) in routes {
         if let Some((e, t)) = reloc {
             m.buildings[home].entrance = Some(e);
             m.buildings[home].entrance_t = Some(t);
+            dirty_bare = true;
         }
         let walk = if climbs || strays { simplify_line(&line, 0.25) } else { straight(&full, &line) };
         crate::boundaries::give_way(m, &walk);
         let openings_before = m.openings.len();
         for s in walk.windows(2) { clear_way(m, s[0], s[1]); }
         let cut_gate = m.openings.len() > openings_before;
+        let walls_before = m.walls.clone();
         crate::grading::breach(m, &line);
-        if climbs { m.retain_yard_objects(|_, y| y.source != Source::Generated || !matches!(y.kind, YardKind::Porch | YardKind::Steps) || !point_in_polygon(line[0], &y.outline) && dist_to_boundary(&y.outline, line[0]) > SAME_DOOR_M); }
-        if climbs { grade(m, &line, m.buildings[home].base_m - DOOR_DROP_M); }
+        if m.walls != walls_before { dirty_bare = true; }
+        if climbs {
+            dirty_bare = true;
+            m.retain_yard_objects(|_, y| y.source != Source::Generated || !matches!(y.kind, YardKind::Porch | YardKind::Steps) || !point_in_polygon(line[0], &y.outline) && dist_to_boundary(&y.outline, line[0]) > SAME_DOOR_M);
+            grade(m, &line, m.buildings[home].base_m - DOOR_DROP_M);
+        }
         let walked = m.paths.iter().any(|w| dist_to_way(line[0], w) < w.width * 0.5 + 1.2) || m.yard_objects.iter().any(|y| y.kind == YardKind::Driveway && dist_to_boundary(&y.outline, line[0]) < 1.5);
         if !climbs && !strays && walked && !cut_gate { continue }
         let walk: Vec<Vec2> = walk.into_iter().map(|p| Vec2::new(p.x.clamp(0.0, m.width), p.y.clamp(0.0, m.height))).collect();
@@ -273,24 +381,12 @@ fn open_shut_doors(m: &mut MapData, again: bool) -> bool {
         let lot = m.lots.iter().find(|l| l.residential && point_in_polygon(from, &l.outline)).map(|l| l.outline.clone());
         m.paths.retain(|o| o.foot_access != Some(FootAccess::Private) || !o.points.iter().take(2).any(|p| { let d = p.dist(from); d < 1.2 || d < SAME_DOOR_M && lot.as_ref().is_some_and(|l| point_in_polygon(*p, l)) }));
         m.paths.push(w);
+        dirty_bare = true;
     }
+    if dirty_bare { *cached_open = None; }
+    let changed = before_hash.map_or(shut, |h| m.content_hash() != h);
     if shut { m.build_index(); }
-    for b in &m.buildings {
-        if !crate::plots::is_home(b) { continue }
-        let Some(f) = crate::plots::Frame::of(m, b) else { continue };
-        let led = [0.7, 1.2, 1.8, 2.4].iter().flat_map(|v| [-0.9, 0.0, 0.9].map(|u| f.p(u, *v))).any(|p| {
-            let c = m.footing(p).cover;
-            c.walkway() || c.carriageway() || matches!(c, sim::map::Cover::Drive | sim::map::Cover::Paved | sim::map::Cover::Patio)
-        });
-        if !led {
-            let pad = f.rect(-0.55, 0.55, 0.05, 1.05);
-            if pad.iter().all(|p| m.in_bounds(*p)) {
-                m.yard_objects.push(YardObject { colour: None, surface: None, kind: YardKind::Patio, outline: pad, height_m: YardKind::Patio.default_height_m(), source: Source::Generated });
-            }
-        }
-    }
-    if shut { m.build_index(); }
-    shut
+    changed
 }
 
 fn route(open: &WalkGrid, full: &WalkGrid, drives: &[bool], door: Vec2) -> Option<(Vec<Vec2>, bool, bool)> {

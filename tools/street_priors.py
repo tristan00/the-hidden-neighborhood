@@ -1,5 +1,6 @@
 import json
 import math
+import os
 import sys
 from collections import Counter
 from pathlib import Path
@@ -29,7 +30,7 @@ from ml_common import (
 from net import DEV, RUNS, UNet
 
 MODELS = ROOT / "crates" / "area_describer" / "models"
-EXP_DIR = Path(r"D:\urban_life_data\expanded")
+EXP_DIR = Path(os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA") or r"D:\hidden_neighborhood_data") / "expanded"
 METRICS_OUT = ROOT / "tmp" / "metrics_street.json"
 CLIM = ClimateStore()
 

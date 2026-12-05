@@ -19,12 +19,13 @@ use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::ShaderRef;
 
 use crate::camera::FollowCamera;
-use crate::geom::{rgb, Geo, Ring};
+use crate::geom::{rgb, to_bevy, Geo, Ring};
 use body::*;
 use look::{Bag, Look};
 pub use motion::{Act, Doing};
 use motion::{Frame, Motion, PROPS};
 use shape::{ramp, Sheet};
+use sim::map::{centroid, dist_seg, dist_to_boundary, dist_to_way, point_in_polygon, vary, BuildingKind, MapData, StreetClass, Vec2 as MapVec2, YardKind};
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[require(Doing)]
@@ -67,7 +68,7 @@ type PersonMaterial = ExtendedMaterial<StandardMaterial, PersonExt>;
 const REACH: [f32; 4] = [0.0, 10.0, 26.0, 120.0];
 const DETAIL: [f32; 3] = [0.86, 0.5, 0.25];
 const BUILD_M: f32 = 110.0;
-const AT_ONCE: usize = 3;
+const AT_ONCE: usize = 6;
 
 struct Cut {
     sheets: [Sheet; 3],
@@ -156,6 +157,21 @@ impl FromWorld for Wardrobe {
     }
 }
 
+#[derive(Resource, Default)]
+pub struct PeopleReady(pub bool);
+
+#[derive(Resource)]
+struct AmbientSpawned;
+
+#[derive(Component)]
+struct AmbientWalker {
+    a: MapVec2,
+    b: MapVec2,
+    t: f32,
+    dir: f32,
+    pace: f32,
+}
+
 #[derive(Component)]
 struct Bones {
     joints: [Entity; JOINTS],
@@ -173,7 +189,155 @@ impl Plugin for PeoplePlugin {
         embedded_asset!(app, "person.wesl");
         app.add_plugins(MaterialPlugin::<PersonMaterial>::default())
             .init_resource::<Wardrobe>()
-            .add_systems(Update, (fit, animate).chain().after(crate::engine::gait::drive_gait).run_if(in_state(crate::screen::AppPhase::World)));
+            .init_resource::<PeopleReady>()
+            .add_systems(OnExit(crate::screen::AppPhase::World), clear_ambient)
+            .add_systems(Update, (spawn_ambient, walk_ambient, fit, animate).chain().after(crate::engine::gait::drive_gait).run_if(in_state(crate::screen::AppPhase::World)));
+    }
+}
+
+fn clear_ambient(mut commands: Commands) {
+    commands.remove_resource::<AmbientSpawned>();
+}
+
+fn clear_walk(map: &MapData, p: MapVec2) -> bool {
+    p.x > 2.0
+        && p.y > 2.0
+        && p.x < map.width - 2.0
+        && p.y < map.height - 2.0
+        && !map.is_blocked(p)
+        && !map.footing(p).cover.carriageway()
+        && !map.buildings.iter().any(|b| b.contains(p) || dist_to_boundary(&b.footprint, p) < 0.45)
+        && !map.roads.iter().chain(&map.alleys).any(|r| r.class != Some(StreetClass::Pedestrian) && dist_to_way(p, r) < r.width * 0.5 + 0.35)
+        && !map.yard_objects.iter().any(|y| y.kind == YardKind::Car && (point_in_polygon(p, &y.outline) || dist_to_boundary(&y.outline, p) < 0.7))
+        && !map.props.iter().any(|pr| pr.pos.dist(p) < 0.75)
+        && !map.fences.iter().any(|f| f.points.windows(2).any(|s| dist_seg(p, s[0], s[1]) < 0.45))
+}
+
+fn plan_ambient_pedestrians(map: &MapData) -> Vec<(MapVec2, MapVec2, Figure, f32, f32, f32)> {
+    let store_pts: Vec<MapVec2> = map
+        .stores
+        .iter()
+        .filter_map(|st| st.entrance.or_else(|| map.buildings.get(st.building as usize).map(|b| centroid(&b.footprint))))
+        .collect();
+    let comm_pts: Vec<(MapVec2, f32)> = map
+        .buildings
+        .iter()
+        .filter_map(|b| match b.kind {
+            BuildingKind::Shop | BuildingKind::Restaurant => Some((centroid(&b.footprint), 0.75)),
+            BuildingKind::Apartments => Some((centroid(&b.footprint), 0.2)),
+            _ => None,
+        })
+        .collect();
+    let shops = map.buildings.iter().filter(|b| matches!(b.kind, BuildingKind::Shop | BuildingKind::Restaurant)).count();
+    if store_pts.is_empty() && shops < 2 {
+        return Vec::new();
+    }
+    let target = ((store_pts.len() as f32 * 0.65 + shops as f32 * 0.5).round() as usize).clamp(2, 24);
+    let mut cands: Vec<(f32, MapVec2, MapVec2, MapVec2)> = Vec::new();
+    for w in map.roads.iter().filter(|w| w.drawn && !w.service && !w.is_bridge() && w.points.len() >= 2) {
+        let total = w.along_to(w.points.len() - 1);
+        if total < 12.0 {
+            continue;
+        }
+        let mut tracks: Vec<(f32, f32)> = Vec::new();
+        if w.class == Some(StreetClass::Pedestrian) && w.width >= 2.2 {
+            tracks.push((-w.width * 0.24, w.width * 0.5));
+            tracks.push((w.width * 0.24, w.width * 0.5));
+        } else {
+            for (sgn, edge) in [(1.0f32, w.edge(true)), (-1.0f32, w.edge(false))] {
+                if edge.walk_m >= 1.1 {
+                    tracks.push((sgn * (w.width * 0.5 + edge.verge_m + edge.walk_m * 0.5), edge.walk_m));
+                }
+            }
+        }
+        for (off, walk_m) in tracks {
+            let mut s = 6.0;
+            while s <= total - 6.0 {
+                let (base, u) = w.at(s);
+                let p = base + u.perp() * off;
+                let near_stores = store_pts.iter().filter(|q| q.dist(p) < 48.0).count() as f32;
+                let near_comm: f32 = comm_pts.iter().filter(|(q, _)| q.dist(p) < 38.0).map(|(_, wt)| *wt).sum();
+                let activity = near_stores + near_comm;
+                if activity >= 1.0 {
+                    let (a_base, a_u) = w.at((s - 4.5).max(2.0));
+                    let (b_base, b_u) = w.at((s + 4.5).min(total - 2.0));
+                    let (a, b) = (a_base + a_u.perp() * off, b_base + b_u.perp() * off);
+                    if a.dist(b) >= 4.0 && [0.0f32, 0.25, 0.5, 0.75, 1.0].into_iter().all(|f| clear_walk(map, a.lerp(b, f))) {
+                        cands.push((activity * (walk_m.clamp(1.1, 3.5) / 1.8), p, a, b));
+                    }
+                }
+                s += 8.0;
+            }
+        }
+    }
+    cands.sort_by(|x, y| y.0.total_cmp(&x.0).then_with(|| x.1.x.total_cmp(&y.1.x)).then_with(|| x.1.y.total_cmp(&y.1.y)));
+    let min_gap = if store_pts.len() >= 12 { 7.5 } else { 11.0 };
+    let mut chosen: Vec<MapVec2> = Vec::new();
+    let mut out = Vec::new();
+    for (_, p, a, b) in cands {
+        if out.len() >= target {
+            break;
+        }
+        if chosen.iter().any(|q| q.dist(p) < min_gap) {
+            continue;
+        }
+        chosen.push(p);
+        let h = vary(p.x, p.y, 811 + out.len() as u32);
+        let fig = Figure { look: h, age: (20 + (h >> 8) % 48) as u8, cm: (158 + (h >> 16) % 30) as u16 };
+        let t = 0.2 + 0.6 * ((h >> 4) & 0xFF) as f32 / 255.0;
+        let dir = if h & 1 == 0 { 1.0 } else { -1.0 };
+        let pace = 1.15 + ((h >> 22) & 0x1F) as f32 / 31.0 * 0.35;
+        out.push((a, b, fig, t, dir, pace));
+    }
+    out
+}
+
+fn spawn_ambient(
+    mut commands: Commands,
+    spawned: Option<Res<AmbientSpawned>>,
+    town: Option<Res<crate::sandbox::SandboxTown>>,
+    map: Option<Res<crate::sandbox::SandboxMap>>,
+    existing: Query<(), With<Figure>>,
+) {
+    if spawned.is_some() || town.is_some() || !existing.is_empty() {
+        return;
+    }
+    let Some(map) = map else { return };
+    commands.insert_resource(AmbientSpawned);
+    for (i, (a, b, fig, t, dir, pace)) in plan_ambient_pedestrians(&map.0).into_iter().enumerate() {
+        let p = a.lerp(b, t);
+        let d = if dir >= 0.0 { b - a } else { a - b };
+        let at = Transform::from_translation(to_bevy(p, map.0.walking_height(p))).with_rotation(Quat::from_rotation_y((-d.x).atan2(d.y)));
+        let e = spawn(&mut commands, fig, at, &format!("ambient_ped_{i}"));
+        commands.entity(e).insert(AmbientWalker { a, b, t, dir, pace });
+    }
+}
+
+fn walk_ambient(
+    time: Res<Time>,
+    map: Option<Res<crate::sandbox::SandboxMap>>,
+    settings: Option<Res<crate::Settings>>,
+    mut q: Query<(&mut AmbientWalker, &mut Transform, &mut Visibility)>,
+) {
+    let Some(map) = map else { return };
+    let dt = time.delta_secs().min(0.05);
+    let fixed = settings.as_ref().and_then(|s| s.fixed_camera.map(|(x, y, _)| (MapVec2::new(x, y), s.fixed_abs_z)));
+    for (mut w, mut tf, mut vis) in &mut q {
+        let len = w.a.dist(w.b).max(1e-3);
+        w.t += w.dir * w.pace * dt / len;
+        if w.t >= 1.0 {
+            w.t = 1.0 - (w.t - 1.0).min(1.0);
+            w.dir = -1.0;
+        } else if w.t <= 0.0 {
+            w.t = (-w.t).min(1.0);
+            w.dir = 1.0;
+        }
+        let p = w.a.lerp(w.b, w.t);
+        let d = if w.dir >= 0.0 { w.b - w.a } else { w.a - w.b };
+        tf.translation = to_bevy(p, map.0.walking_height(p));
+        tf.rotation = Quat::from_rotation_y((-d.x).atan2(d.y));
+        let hidden = fixed.is_some_and(|(cam, abs_z)| abs_z || p.dist(cam) < 5.0);
+        vis.set_if_neq(if hidden { Visibility::Hidden } else { Visibility::Inherited });
     }
 }
 
@@ -203,8 +367,9 @@ pub fn baked(fig: Figure) -> Mesh {
     far.posed(&m.frame.at, &m.pose)
 }
 
-fn fit(mut commands: Commands, mut w: ResMut<Wardrobe>, mut meshes: ResMut<Assets<Mesh>>, mut binds: ResMut<Assets<SkinnedMeshInverseBindposes>>, cam: Query<&Transform, With<FollowCamera>>, bare: Query<(Entity, &Figure, &Transform, &Visibility), Without<Bones>>) {
+fn fit(mut commands: Commands, mut w: ResMut<Wardrobe>, mut people_ready: ResMut<PeopleReady>, mut meshes: ResMut<Assets<Mesh>>, mut binds: ResMut<Assets<SkinnedMeshInverseBindposes>>, cam: Query<&Transform, With<FollowCamera>>, bare: Query<(Entity, &Figure, &Transform, &Visibility), Without<Bones>>) {
     if bare.is_empty() {
+        people_ready.0 = w.cutting.is_empty();
         return;
     }
     let w = &mut *w;
@@ -223,15 +388,20 @@ fn fit(mut commands: Commands, mut w: ResMut<Wardrobe>, mut meshes: ResMut<Asset
     let eye = cam.single().map_or(Vec3::ZERO, |t| t.translation);
     let mut queue: Vec<(f32, Entity, Figure)> = bare.iter().filter(|b| *b.3 != Visibility::Hidden).map(|(e, f, t, _)| (t.translation.distance(eye), e, *f)).filter(|q| q.0 < BUILD_M).collect();
     queue.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut waiting = false;
     for (_, e, fig) in queue {
         if let Some(f) = w.fitted.get(&fig) {
             wear(&mut commands, e, f, &w.cloth, &w.kit, &w.props);
-        } else if w.cutting.len() < AT_ONCE && w.cutting.iter().all(|c| c.0 != fig) {
-            let slot = Arc::new(OnceLock::new());
-            w.cutting.push((fig, slot.clone()));
-            std::thread::spawn(move || slot.set(cut(fig)));
+        } else {
+            waiting = true;
+            if w.cutting.len() < AT_ONCE && w.cutting.iter().all(|c| c.0 != fig) {
+                let slot = Arc::new(OnceLock::new());
+                w.cutting.push((fig, slot.clone()));
+                std::thread::spawn(move || slot.set(cut(fig)));
+            }
         }
     }
+    people_ready.0 = !waiting && w.cutting.is_empty();
 }
 
 fn wear(commands: &mut Commands, root: Entity, f: &Fitted, cloth: &Handle<PersonMaterial>, kit: &Handle<StandardMaterial>, props: &[Handle<Mesh>; PROPS]) {
@@ -325,6 +495,49 @@ mod tests {
                     *was = now;
                 }
             }
+        }
+    }
+
+    #[test]
+    fn ambient_pedestrians_scale_by_commercial_density_and_stay_on_sidewalks() {
+        let mut quiet = MapData { name: "quiet".into(), width: 120.0, height: 120.0, ..Default::default() };
+        quiet.roads.push(sim::map::Way::new(vec![MapVec2::new(10.0, 60.0), MapVec2::new(110.0, 60.0)], 7.0));
+        quiet.build_index();
+        assert!(plan_ambient_pedestrians(&quiet).is_empty());
+
+        let mut busy = quiet.clone();
+        for x in [25.0, 45.0, 65.0, 85.0] {
+            let bi = busy.buildings.len() as u32;
+            busy.buildings.push(sim::map::Building::new(
+                BuildingKind::Shop,
+                vec![MapVec2::new(x - 4.0, 70.0), MapVec2::new(x + 4.0, 70.0), MapVec2::new(x + 4.0, 78.0), MapVec2::new(x - 4.0, 78.0)],
+                6.0,
+            ));
+            busy.stores.push(sim::map::Store {
+                building: bi,
+                name: format!("Shop {bi}"),
+                brand: String::new(),
+                brand_wikidata: String::new(),
+                category: sim::map::StoreCategory::Cafe,
+                hours: sim::map::Hours::ALWAYS,
+                hours_known: false,
+                source: sim::map::Source::Generated,
+                brand_colour: None,
+                secondary_colour: None,
+                cuisine: None,
+                entrance: Some(MapVec2::new(x, 70.0)),
+                drive_through: false,
+                outdoor_seating: false,
+                takeaway: false,
+            });
+        }
+        busy.build_index();
+        let peds = plan_ambient_pedestrians(&busy);
+        assert!(peds.len() >= 2 && peds.len() <= 8, "got {}", peds.len());
+        for (a, b, _, t, _, _) in peds {
+            let p = a.lerp(b, t);
+            assert!(clear_walk(&busy, p));
+            assert!(!busy.footing(p).cover.carriageway());
         }
     }
 }

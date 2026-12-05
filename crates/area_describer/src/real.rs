@@ -10,6 +10,7 @@ use area::geom::{bbox, centroid, clip_half_plane, convex_hull, dist_seg, dist_to
 const REMAINDER_LOTS: usize = 20;
 
 pub fn apply_lots(m: &mut Scene, parcels: &[Parcel], proj: &Projection) {
+    let mut extras: Vec<(Option<area::HouseStyle>, Option<u16>)> = Vec::new();
     for p in parcels {
         let ring: Vec<(f64, f64)> = p.ring.iter().map(|&q| proj.project(q)).collect();
         let clipped = clip_polygon(&ring, proj.size);
@@ -24,12 +25,18 @@ pub fn apply_lots(m: &mut Scene, parcels: &[Parcel], proj: &Projection) {
         let home = !p.surveyed && m.buildings.iter().any(|b| matches!(b.kind, BuildingKind::House | BuildingKind::Terrace | BuildingKind::Apartments) && point_in_polygon(centroid(&b.footprint), &outline));
         let residential = (p.residential || home) && area < 20_000.0 && !m.areas.iter().any(|a| matches!(a.kind, AreaKind::Park | AreaKind::Water | AreaKind::Wood | AreaKind::Field) && point_in_polygon(centroid(&outline), &a.polygon));
         m.lots.push(Lot { outline, storeys: p.storeys.unwrap_or(0.0), year_built: p.year_built.unwrap_or(0), residential, surveyed: p.surveyed });
+        extras.push((p.style, p.units));
     }
     let centres: Vec<Vec2> = m.lots.iter().map(|l| centroid(&l.outline)).collect();
-    m.lots.retain(|l| centres.iter().filter(|c| point_in_polygon(**c, &l.outline)).count() < REMAINDER_LOTS);
+    let keep: Vec<bool> = m.lots.iter().map(|l| centres.iter().filter(|c| point_in_polygon(**c, &l.outline)).count() < REMAINDER_LOTS).collect();
+    let mut it = keep.iter();
+    m.lots.retain(|_| *it.next().unwrap_or(&true));
+    let mut it = keep.iter();
+    extras.retain(|_| *it.next().unwrap_or(&true));
     for li in 0..m.lots.len() {
         let lot = &m.lots[li];
-        if lot.storeys <= 0.0 {
+        let (style, units) = extras[li];
+        if lot.storeys <= 0.0 && style.is_none() && units.is_none() {
             continue;
         }
         let main = (0..m.buildings.len())
@@ -37,12 +44,20 @@ pub fn apply_lots(m: &mut Scene, parcels: &[Parcel], proj: &Projection) {
             .filter(|&bi| point_in_polygon(centroid(&m.buildings[bi].footprint), &lot.outline))
             .max_by(|&a, &b| signed_area(&m.buildings[a].footprint).abs().total_cmp(&signed_area(&m.buildings[b].footprint).abs()));
         if let Some(bi) = main {
-            if !m.buildings[bi].observed_storeys.is_known() {
-                m.buildings[bi].observed_storeys = Claim::known(SourceKind::Register, lot.storeys);
-                m.buildings[bi].storeys = lot.storeys.round().clamp(1.0, 60.0) as u8;
+            if lot.storeys > 0.0 {
+                if !m.buildings[bi].observed_storeys.is_known() {
+                    m.buildings[bi].observed_storeys = Claim::known(SourceKind::Register, lot.storeys);
+                    m.buildings[bi].storeys = lot.storeys.round().clamp(1.0, 60.0) as u8;
+                }
+                if !m.buildings[bi].eave.is_known() {
+                    m.buildings[bi].height = (m.buildings[bi].storeys as f32 * 3.0 + 1.0).clamp(2.5, 60.0);
+                }
             }
-            if !m.buildings[bi].eave.is_known() {
-                m.buildings[bi].height = (m.buildings[bi].storeys as f32 * 3.0 + 1.0).clamp(2.5, 60.0);
+            if let Some(st) = style {
+                m.buildings[bi].style.set(Attr::BuildingStyle, SourceKind::Register, st);
+            }
+            if let Some(u) = units {
+                m.buildings[bi].units.set(Attr::BuildingUnits, SourceKind::Register, u);
             }
         }
     }
@@ -435,6 +450,21 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, g: &crate::lidar:
             else { b.roof.rise_m = top - b.height; }
         }
         b.ground_elevation_m = fit.ground_observed.then_some(fit.ground_z);
+        if b.parts.is_empty() {
+            if let (Some(hi_eave), Some(wing_poly)) = (fit.wing_eave_m, &fit.wing_outline) {
+                if hi_eave > fit.eave_m + 1.5 && (0.2..=0.8).contains(&fit.wing_share) {
+                    b.parts.push(area::BuildingPart {
+                        outline: wing_poly.clone(),
+                        storeys: Some((fit.eave_m / 3.0).round().max(1.0)),
+                        base_m: Some(0.0),
+                        top_m: Some(fit.eave_m.clamp(1.8, hi_eave - 0.5)),
+                        roof: area::Roof { shape: Some(area::RoofShape::Flat), ..Default::default() },
+                        wall: None,
+                        wall_colour: None,
+                    });
+                }
+            }
+        }
         used_eave[bi] = eave;
         fits[bi] = Some(fit);
     }
@@ -551,9 +581,6 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, g: &crate::lidar:
                 a = nearest_on_segment(a, p, q);
                 b = nearest_on_segment(b, p, q);
             }
-            if fl.hedge && on_lot.is_none() && !lot_edges.is_empty() {
-                continue;
-            }
             let inb = |v: Vec2| v.x >= 0.0 && v.y >= 0.0 && v.x <= m.width && v.y <= m.height;
             if !inb(a) || !inb(b) || a.dist(b) < 1.5 {
                 continue;
@@ -563,7 +590,7 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, g: &crate::lidar:
                 continue;
             }
             let in_park = m.areas.iter().any(|ar| ar.kind == AreaKind::Park && point_in_polygon(mid, &ar.polygon)) && !m.lots.iter().any(|l| dist_to_boundary(&l.outline, mid) < 3.0);
-            if in_park || m.fences.iter().any(|f| f.points.windows(2).any(|w| along_line(a, b, w[0], w[1]))) {
+            if (!fl.hedge && in_park) || m.fences.iter().any(|f| f.points.windows(2).any(|w| along_line(a, b, w[0], w[1]))) {
                 continue;
             }
             if m.buildings.iter().any(|bd| crosses(a, b, &bd.footprint)) {
@@ -573,8 +600,37 @@ pub fn apply_lidar(m: &mut Scene, cloud: &crate::lidar::Cloud, g: &crate::lidar:
             if fl.hedge {
                 m.fences.push(Fence { points: vec![a, b], height: h.max(1.0), material: FenceMaterial::Hedge, source: SourceKind::Sensor, form: None, colour: None, base: None });
             } else {
-                m.fences.push(Fence { points: vec![a, b], height: h, material: FenceMaterial::Unknown, source: SourceKind::Sensor, form: None, colour: None, base: None });
+                let roadside_guard = on_lot.is_none()
+                    && (0.7..=1.1).contains(&fl.height_m)
+                    && m.roads.iter().filter(|w| !w.service).any(|w| {
+                        let d = crate::scene::dist_to_way(mid, w);
+                        d <= w.width * 0.5 + 2.5
+                            && w.points.windows(2).any(|s| {
+                                let (ux, uy) = (b.x - a.x, b.y - a.y);
+                                let (vx, vy) = (s[1].x - s[0].x, s[1].y - s[0].y);
+                                let ul = ux.hypot(uy);
+                                let vl = vx.hypot(vy);
+                                ul > 0.1 && vl > 0.1 && (ux * vx + uy * vy).abs() >= 0.966 * ul * vl
+                            })
+                    });
+                let material = if roadside_guard { FenceMaterial::GuardRail } else { FenceMaterial::Unknown };
+                m.fences.push(Fence { points: vec![a, b], height: h, material, source: SourceKind::Sensor, form: None, colour: None, base: None });
             }
+        }
+        let tree_pos: Vec<Vec2> = m.props.iter().filter(|p| p.kind == PropKind::Tree).map(|p| p.pos).collect();
+        for (pos, h) in lidar::poles(cloud, g, &fps) {
+            if m.on_road(pos) || tree_pos.iter().any(|t| t.dist(pos) < 2.5) {
+                continue;
+            }
+            let road_dist = m.roads.iter().map(|w| crate::scene::dist_to_way(pos, w) - w.width * 0.5).fold(f32::INFINITY, f32::min);
+            let near_lot = m.lots.iter().any(|l| dist_to_boundary(&l.outline, pos) <= 3.0);
+            if road_dist > 3.0 && !near_lot {
+                continue;
+            }
+            let kind = if road_dist <= 2.0 && h <= 9.5 { area::FixtureKind::StreetLight } else { area::FixtureKind::UtilityPole };
+            let mut f = area::Fixture::at(kind, pos);
+            f.height_m = Some((h * 100.0).round() / 100.0);
+            m.lidar_fixtures.push(f);
         }
     }
     for (pts, h) in lidar::retaining_walls(g, &fps) {

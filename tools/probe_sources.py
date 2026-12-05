@@ -9,10 +9,10 @@ from pick_test_places import TEST_PLACES
 
 
 def data_dir():
-    d = os.environ.get("URBAN_LIFE_DATA")
+    d = os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA")
     if d:
         return d
-    return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/.local/share"), "urban_life")
+    return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/.local/share"), "hidden_neighborhood")
 
 
 def main():

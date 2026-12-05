@@ -3352,6 +3352,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "hidden_neighborhood"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "area",
+ "area_describer",
+ "bevy",
+ "image",
+ "mapgen",
+ "mechanics",
+ "place",
+ "rodio",
+ "serde",
+ "serde_json",
+ "sim",
+ "windows",
+]
+
+[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5984,25 +6003,6 @@ name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
-
-[[package]]
-name = "urban_life"
-version = "0.1.0"
-dependencies = [
- "ab_glyph",
- "area",
- "area_describer",
- "bevy",
- "image",
- "mapgen",
- "mechanics",
- "place",
- "rodio",
- "serde",
- "serde_json",
- "sim",
- "windows",
-]
 
 [[package]]
 name = "ureq"

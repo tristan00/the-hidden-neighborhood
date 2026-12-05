@@ -144,9 +144,10 @@ pub struct Fleet {
 pub fn ready(cars: &[Parked]) -> Built {
     let keys: Vec<Key> = cars.iter().map(|c| c.key).collect::<BTreeSet<_>>().into_iter().collect();
     let began = std::time::Instant::now();
+    let workers = std::thread::available_parallelism().map_or(8, |v| v.get()).min(keys.len().max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);
     let built: Built = std::thread::scope(|s| {
-        let runs: Vec<_> = (0..8).map(|_| s.spawn(|| {
+        let runs: Vec<_> = (0..workers).map(|_| s.spawn(|| {
             let mut mine = Vec::new();
             while let Some(k) = keys.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
                 mine.push((*k, model(*k)));

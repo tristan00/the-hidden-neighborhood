@@ -1,11 +1,11 @@
 param(
     [string[]]$Places = @(),
     [string[]]$Hours = @("7", "12", "19.5", "23"),
-    [string]$Out = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "tmp/audit-ca"),
+    [string]$Out = (Join-Path $(if ($env:HIDDEN_NEIGHBORHOOD_DATA) { $env:HIDDEN_NEIGHBORHOOD_DATA } elseif ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "hidden_neighborhood" }) "tmp/audit-ca"),
     [string]$Species = "raccoon",
     [string]$Style = "",
-    [string]$Cache = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "cache"),
-    [string]$Exe = "target/release/urban_life.exe",
+    [string]$Cache = (Join-Path $(if ($env:HIDDEN_NEIGHBORHOOD_DATA) { $env:HIDDEN_NEIGHBORHOOD_DATA } elseif ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "hidden_neighborhood" }) "cache"),
+    [string]$Exe = "target/release/hidden_neighborhood.exe",
     [switch]$OverheadOnly
 )
 $all = [ordered]@{

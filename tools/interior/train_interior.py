@@ -1,5 +1,6 @@
 import json
 import math
+import os
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -16,8 +17,9 @@ from env_cache import CLIMATE_FEATS, ClimateStore
 from holdout_guard import is_train_clean
 from ml_common import export_gbdt
 
-DATA_IN = Path(r"D:\urban_life_data\interiors")
-EXP_DIR = Path(r"D:\urban_life_data\expanded")
+DATA_DIR = Path(os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA") or r"D:\hidden_neighborhood_data")
+DATA_IN = DATA_DIR / "interiors"
+EXP_DIR = DATA_DIR / "expanded"
 OUT_DIR = ROOT / "crates" / "mapgen" / "models"
 METRICS_OUT = ROOT / "tmp" / "metrics_interior.json"
 OUT_DIR.mkdir(parents=True, exist_ok=True)

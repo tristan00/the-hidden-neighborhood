@@ -4,9 +4,9 @@ The 3D game. It draws a real place and lets you play the rules in [mechanics](..
 while an agent can drive the same game through the JSON API.
 
 ```
-urban_life                                  the start menu: search an address, city or coordinates, pick an animal; or continue a save
-urban_life --place latlon:LAT,LON [--size M] [--seed N] [--species NAME] [--residents N] [--api PORT]
-urban_life --load SAVE_NAME [--api PORT]
+hidden_neighborhood                                  the start menu: search an address, city or coordinates, pick an animal; or continue a save
+hidden_neighborhood --place latlon:LAT,LON [--size M] [--seed N] [--species NAME] [--residents N] [--api PORT]
+hidden_neighborhood --load SAVE_NAME [--api PORT]
 ```
 
 * The menu asks for a place, a map size (200 to 800 m, 600 m unless changed) and an animal. Drag the box or use the
@@ -79,10 +79,10 @@ kept in `<data_dir>/captures`.
 ## The sandbox and dev levels
 
 ```
-urban_life --sandbox --map NAME|--bbox S,W,N,E [--size M] [--species ID] [--at X,Y] [--heading DEG]
+hidden_neighborhood --sandbox --map NAME|--bbox S,W,N,E [--size M] [--species ID] [--at X,Y] [--heading DEG]
            [--hour H] [--cam third|first|free] [--cam-pitch DEG] [--cam-distance M] [--screenshot OUT.png] [--quit-after S]
            [--press S[-S]:KEY[+KEY...]] [--fps N] [--trace OUT.csv] [--animal NAME|SPECIES:BCS]
-urban_life --dev-level garden --place latlon:LAT,LON [--script NAME] [--headless]
+hidden_neighborhood --dev-level garden --place latlon:LAT,LON [--script NAME] [--headless]
 ```
 
 * **The sandbox** drives one animal with the sim's controller and no rules. Tab and 1-9 switch animal, F is the

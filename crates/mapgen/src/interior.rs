@@ -8,7 +8,7 @@ use sim::core::rng::Rng;
 use sim::map::{
     centroid, door_of, longest_edge_dir, pitched_roof, point_in_polygon as inside, roof_height, signed_area, Building, BuildingKind, Furniture,
     FurnitureKind, InnerWall, Interior, Level, LevelKind, MapData, Passage, PassageKind, Room, RoomKind, Stash, StashKind, StoreCategory, Vec2,
-    Window, OUTER_WALL_M, ROOF_THICK_M, SLAB_M, STOREY_CLEAR_M,
+    Window, OUTER_WALL_M, ROOF_THICK_M, SLAB_M,
 };
 use std::collections::VecDeque;
 
@@ -303,6 +303,10 @@ impl FloorMask {
 
 pub(crate) fn obb_hits(c0: Vec2, u0: Vec2, h0: Vec2, c1: Vec2, u1: Vec2, h1: Vec2) -> bool {
     let d = c1 - c0;
+    let r = h0.x + h0.y + h1.x + h1.y;
+    if d.x.abs() >= r || d.y.abs() >= r {
+        return false;
+    }
     let (v0, v1) = (u0.perp(), u1.perp());
     for ax in [u0, v0, u1, v1] {
         let r0 = h0.x * u0.dot(ax).abs() + h0.y * v0.dot(ax).abs();
@@ -343,61 +347,62 @@ const HABITS: Habits = Habits { basement: 0.3, crawl: 0.3, frame_walls: 0.5, cat
 
 pub fn add_interiors(map: &mut MapData, seed: u64) {
     let h = &HABITS;
-    let mut out = Vec::with_capacity(map.buildings.len());
-    for bi in 0..map.buildings.len() {
+    let ids: Vec<usize> = (0..map.buildings.len()).collect();
+    let m: &MapData = map;
+    let drives = if m.buildings.iter().any(|b| b.kind == BuildingKind::Garage) { crate::lots::joined_drives(m) } else { Vec::new() };
+    let out: Vec<Interior> = sim::par::map(&ids, |&bi| {
         let mut r = R(Rng::new(seed ^ SALT ^ (bi as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)));
-        if let Some(mut it) = make(map, bi, h, &mut r) {
-            it.passages.retain(|p| {
-                let nums = [p.half_width_m, p.bottom_z, p.rise_m, p.headroom_m, p.gap_w_cm, p.gap_h_cm];
-                nums.iter().all(|v| v.is_finite())
-                    && p.length() >= 1e-3
-                    && p.half_width_m > 0.0
-                    && p.headroom_m > 0.0
-                    && p.gap_w_cm > 0.0
-                    && p.gap_h_cm > 0.0
+        let mut it = make(m, bi, &drives, h, &mut r)?;
+        it.passages.retain(|p| {
+            let nums = [p.half_width_m, p.bottom_z, p.rise_m, p.headroom_m, p.gap_w_cm, p.gap_h_cm];
+            nums.iter().all(|v| v.is_finite())
+                && p.length() >= 1e-3
+                && p.half_width_m > 0.0
+                && p.headroom_m > 0.0
+                && p.gap_w_cm > 0.0
+                && p.gap_h_cm > 0.0
+        });
+        let floors: Vec<f32> = it.levels.iter().map(|l| l.floor_z).collect();
+        let doors: Vec<Passage> = it.passages.iter().filter(|p| matches!(p.kind, PassageKind::Doorway | PassageKind::InnerDoorGap | PassageKind::DoorGap | PassageKind::OpenDoor)).cloned().collect();
+        let mut removed = Vec::new();
+        it.furniture.retain(|f| {
+            let keep = !blocks_door(&doors, floors[f.level as usize], f);
+            if !keep {
+                removed.push((f.level, f.centre));
+            }
+            keep
+        });
+        if !removed.is_empty() {
+            it.stashes.retain(|s| {
+                let fz = floors.get(s.level as usize).copied().unwrap_or(0.0);
+                !(s.z > fz + 0.1 && removed.iter().any(|&(lv, c)| lv == s.level && c.dist(s.pos) < 0.7))
             });
-            let floors: Vec<f32> = it.levels.iter().map(|l| l.floor_z).collect();
-            let passages = &it.passages;
-            let mut removed = Vec::new();
-            it.furniture.retain(|f| {
-                let keep = !blocks_door(passages, floors[f.level as usize], f);
-                if !keep {
-                    removed.push((f.level, f.centre));
-                }
-                keep
-            });
-            if !removed.is_empty() {
-                it.stashes.retain(|s| {
-                    let fz = floors.get(s.level as usize).copied().unwrap_or(0.0);
-                    !(s.z > fz + 0.1 && removed.iter().any(|&(lv, c)| lv == s.level && c.dist(s.pos) < 0.7))
-                });
-            }
-            let clamp_pt = |p: Vec2| Vec2::new(p.x.clamp(0.0, map.width), p.y.clamp(0.0, map.height));
-            for rm in &mut it.rooms {
-                for q in &mut rm.outline {
-                    *q = clamp_pt(*q);
-                }
-            }
-            it.rooms.retain(|rm| rm.outline.len() >= 3 && rm.outline.iter().all(|q| q.x.is_finite() && q.y.is_finite()));
-            for w in &mut it.walls {
-                w.a = clamp_pt(w.a);
-                w.b = clamp_pt(w.b);
-            }
-            it.furniture.retain(|f| map.in_bounds(f.centre) && f.half.x > 0.0 && f.half.y > 0.0);
-            it.stashes.retain(|s| map.in_bounds(s.pos) && s.z.is_finite());
-            if it.rooms.is_empty() {
-                continue;
-            }
-            let base = map.buildings[bi].base_m;
-            if base != 0.0 {
-                for l in &mut it.levels { l.floor_z += base; l.ceiling_z += base; }
-                for p in &mut it.passages { p.bottom_z += base; }
-                for s in &mut it.stashes { s.z += base; }
-                for w in &mut it.windows { w.sill_z += base; w.top_z += base; }
-            }
-            out.push(it);
         }
-    }
+        let clamp_pt = |p: Vec2| Vec2::new(p.x.clamp(0.0, m.width), p.y.clamp(0.0, m.height));
+        for rm in &mut it.rooms {
+            for q in &mut rm.outline {
+                *q = clamp_pt(*q);
+            }
+        }
+        it.rooms.retain(|rm| rm.outline.len() >= 3 && rm.outline.iter().all(|q| q.x.is_finite() && q.y.is_finite()));
+        for w in &mut it.walls {
+            w.a = clamp_pt(w.a);
+            w.b = clamp_pt(w.b);
+        }
+        it.furniture.retain(|f| m.in_bounds(f.centre) && f.half.x > 0.0 && f.half.y > 0.0);
+        it.stashes.retain(|s| m.in_bounds(s.pos) && s.z.is_finite());
+        if it.rooms.is_empty() {
+            return None;
+        }
+        let base = m.buildings[bi].base_m;
+        if base != 0.0 {
+            for l in &mut it.levels { l.floor_z += base; l.ceiling_z += base; }
+            for p in &mut it.passages { p.bottom_z += base; }
+            for s in &mut it.stashes { s.z += base; }
+            for w in &mut it.windows { w.sill_z += base; w.top_z += base; }
+        }
+        Some(it)
+    }).into_iter().flatten().collect();
     map.interiors = out;
 }
 
@@ -426,12 +431,12 @@ struct B<'a> {
     garage_door: Option<GarageOpening>,
 }
 
-fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
+fn make(map: &MapData, bi: usize, drives: &[(Vec2, Vec2, &[Vec2])], h: &Habits, r: &mut R) -> Option<Interior> {
     let b = &map.buildings[bi];
     if b.footprint.len() < 3 {
         return None;
     }
-    let door = if b.kind == BuildingKind::Garage { crate::lots::garage_door_of(map, b).or_else(|| door_of(b, &map.roads)) } else { door_of(b, &map.roads) };
+    let door = if b.kind == BuildingKind::Garage { crate::lots::garage_door_with(map, b, drives).or_else(|| door_of(b, &map.roads)) } else { door_of(b, &map.roads) };
     let e = longest_edge_dir(&b.footprint);
     let (u, v) = match door {
         Some(d) => {
@@ -483,7 +488,6 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
         let p = r.0.unit_f32();
         if p < p_base { Found::Basement } else if p < p_base + h.crawl * (1.0 - p_base) { Found::Crawl } else { Found::Slab }
     };
-    let roof = pitched_roof(b);
     let mut bld = B {
         b,
         f,
@@ -495,7 +499,7 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
         back_door: None,
         garage_door: None,
     };
-    bld.levels(found, roof.map(|r| r.ridge - b.base_m), r);
+    bld.levels(found, r);
     if bld.storeys == 0 {
         return None;
     }
@@ -515,7 +519,13 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
             let cats: Vec<StoreCategory> = map.stores_in(bi).iter().map(|s| s.category).collect();
             bld.masked_building(&cats, false, false, door.map(|d| d.at), r);
         }
-        BuildingKind::Apartments => bld.masked_building(&[], false, true, door.map(|d| d.at), r),
+        BuildingKind::Apartments => {
+            let mut cats: Vec<StoreCategory> = map.stores_in(bi).iter().map(|s| s.category).collect();
+            if cats.is_empty() && !sim::map::shop_slots(map, bi).is_empty() {
+                cats.push(StoreCategory::Other);
+            }
+            bld.masked_building(&cats, false, true, door.map(|d| d.at), r);
+        }
         BuildingKind::School | BuildingKind::Other => bld.masked_building(&[], b.kind == BuildingKind::School, false, door.map(|d| d.at), r),
         BuildingKind::House | BuildingKind::Terrace => {
             let candidates: Vec<GarageOpening> = map.garage_candidates(bi)
@@ -533,21 +543,14 @@ fn make(map: &MapData, bi: usize, h: &Habits, r: &mut R) -> Option<Interior> {
     }
     bld.below_and_above(found, r);
     bld.windows_and_entries(map, door.map(|d| d.at), h, year, found, r);
+    if b.kind == BuildingKind::Apartments {
+        bld.storefront_windows(map, door);
+    }
     for (li, kind, rc, ucat, school) in std::mem::take(&mut bld.todo) {
         bld.furnish_masked(li, kind, rc, ucat, school, r);
     }
     bld.hidden(h, year, found, r);
     Some(bld.it)
-}
-
-pub(crate) fn storey_budget(b: &Building, short: f32, long: f32) -> (f32, usize, bool) {
-    let part_eave = b.parts.iter().filter(|p| signed_area(&p.outline).abs() >= 12.0).map(|p| p.top_m).fold(0.0f32, f32::max);
-    let eave = b.height.max(part_eave);
-    let part_storeys = b.parts.iter().filter(|p| signed_area(&p.outline).abs() >= 12.0).map(|p| p.storeys.floor() as usize).fold(0usize, usize::max);
-    let want = (b.storey_count().max(1) as usize).max(part_storeys);
-    let fp_m2 = signed_area(&b.footprint).abs() - b.holes.iter().map(|h| signed_area(h).abs()).sum::<f32>();
-    let wedge = b.footprint.len() < 6 && fp_m2 < WEDGE * short * long;
-    (eave, want, wedge)
 }
 
 impl<'a> B<'a> {
@@ -559,50 +562,98 @@ impl<'a> B<'a> {
         self.it.levels[li]
     }
 
-    fn levels(&mut self, found: Found, ridge: Option<f32>, r: &mut R) {
-        let (eave, want, wedge) = storey_budget(self.b, self.inner.d(), self.inner.w());
-        let ground = match found {
+    fn levels(&mut self, found: Found, r: &mut R) {
+        let raw_ground = match found {
             Found::Slab => 0.14,
             Found::Crawl => r.range(0.55, 0.75),
             Found::Basement => r.range(0.45, 0.8),
             Found::Skids => 0.3,
         };
+        let plan = self.b.level_plan_with_ground(raw_ground);
+        if plan.storeys.is_empty() {
+            return;
+        }
+        let ground = plan.ground_z;
         match found {
             Found::Basement => self.it.levels.push(Level { kind: LevelKind::Basement, floor_z: ground - SLAB_M - 2.15, ceiling_z: ground - SLAB_M }),
-            Found::Crawl | Found::Skids => self.it.levels.push(Level { kind: LevelKind::Crawlspace, floor_z: 0.0, ceiling_z: ground - if found == Found::Skids { 0.06 } else { SLAB_M } }),
+            Found::Crawl | Found::Skids => {
+                let top = ground - if found == Found::Skids { 0.06 } else { SLAB_M };
+                let bot = (top - 0.5).min(0.0);
+                self.it.levels.push(Level { kind: LevelKind::Crawlspace, floor_z: bot, ceiling_z: top });
+            }
             Found::Slab => {}
         }
         self.g = self.it.levels.len();
-        let commercial = matches!(self.b.kind, BuildingKind::Shop | BuildingKind::Restaurant | BuildingKind::School | BuildingKind::Other);
-        let base_clear = if commercial { 3.6 } else { STOREY_CLEAR_M };
-        let want = if wedge || self.inner.d().min(self.inner.w()) < STAIR_ROOM_M { 1 } else { want };
-        let room_for = |n: usize| ground + n as f32 * (base_clear + SLAB_M) - SLAB_M + 0.15;
-        let mut n = want;
-        let mut clear = base_clear;
-        while n > 1 && room_for(n) > eave + 0.05 {
-            let c = (eave - 0.15 - ground - (n as f32 - 1.0) * SLAB_M) / n as f32;
-            if c >= 2.1 {
-                clear = c;
-                break;
-            }
-            n -= 1;
+        for band in &plan.storeys {
+            self.it.levels.push(Level { kind: LevelKind::Storey, floor_z: band.floor_z, ceiling_z: band.ceiling_z });
         }
-        if n == 1 {
-            clear = (eave - 0.15 - ground).clamp(1.2, base_clear.max(eave - 0.15 - ground).min(6.0));
+        self.storeys = plan.storeys.len();
+        if let Some(attic) = plan.attic {
+            self.it.levels.push(Level { kind: LevelKind::Attic, floor_z: attic.floor_z, ceiling_z: attic.ceiling_z });
         }
-        if eave - ground < 1.4 {
+    }
+
+    fn storefront_windows(&mut self, map: &MapData, door: Option<sim::map::Door>) {
+        let li = self.g;
+        if !self.it.rooms.iter().any(|rm| rm.level as usize == li && rm.kind == RoomKind::Public) {
             return;
         }
-        for k in 0..n {
-            let fz = ground + k as f32 * (clear + SLAB_M);
-            self.it.levels.push(Level { kind: LevelKind::Storey, floor_z: fz, ceiling_z: fz + clear });
+        let Some(d) = door else { return };
+        let poly = &self.b.footprint;
+        let n = poly.len();
+        if d.edge >= n {
+            return;
         }
-        self.storeys = n;
-        let top = self.it.levels.last().unwrap().ceiling_z;
-        if let Some(ridge) = ridge {
-            if ridge - (top + SLAB_M) > 0.9 {
-                self.it.levels.push(Level { kind: LevelKind::Attic, floor_z: top + SLAB_M, ceiling_z: ridge - ROOF_THICK_M });
+        let (ea, eb) = (poly[d.edge], poly[(d.edge + 1) % n]);
+        let len = ea.dist(eb);
+        if len < 3.0 {
+            return;
+        }
+        let u = (eb - ea) / len;
+        let into = u.perp() * if signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
+        let lv = self.level(li);
+        let floor = lv.floor_z;
+        let sill = floor + 0.35;
+        let top = (lv.ceiling_z - 0.18).min(floor + 2.65);
+        if top - sill < 1.2 {
+            return;
+        }
+        let mut cuts: Vec<f32> = self.it.passages.iter()
+            .filter(|p| matches!(p.kind, PassageKind::DoorGap | PassageKind::OpenDoor) && (p.bottom_z - floor).abs() < 0.3 && sim::map::dist_seg(p.centre(), ea, eb) < 0.35)
+            .map(|p| (p.centre() - ea).dot(u))
+            .collect();
+        if cuts.is_empty() {
+            cuts.push((d.at - ea).dot(u));
+        }
+        cuts.sort_by(f32::total_cmp);
+        let spans: Vec<(f32, f32)> = std::iter::once(-0.45)
+            .chain(cuts.iter().copied())
+            .zip(cuts.iter().copied().chain(std::iter::once(len + 0.45)))
+            .map(|(a, b)| (a + 0.75, b - 0.75))
+            .filter(|(a, b)| b - a >= 1.5)
+            .collect();
+        let mut added = Vec::new();
+        for (a, b) in spans {
+            let cols = ((b - a) / 3.4).ceil().max(1.0) as usize;
+            let step = (b - a) / cols as f32;
+            for c in 0..cols {
+                let s = a + step * (c as f32 + 0.5);
+                let ww = (step - 0.3).clamp(1.2, 3.4);
+                let p = ea + u * s;
+                let inner = p + into * (OUTER_WALL_M + 0.5);
+                if !self.it.rooms.iter().any(|rm| rm.level as usize == li && rm.kind == RoomKind::Public && inside(inner, &rm.outline)) {
+                    continue;
+                }
+                let outside = p - into * 0.35;
+                if map.buildings.iter().any(|o| o.footprint != self.b.footprint && [-0.5, 0.0, 0.5].iter().any(|t| inside(outside + u * (ww * t), &o.footprint))) {
+                    continue;
+                }
+                added.push(Window { level: li as u8, a: p - u * (ww * 0.5), b: p + u * (ww * 0.5), sill_z: sill, top_z: top });
             }
+        }
+        if !added.is_empty() {
+            self.it.windows.retain(|w| !(w.level as usize == li && sim::map::dist_seg(w.a, ea, eb) < 0.08 && sim::map::dist_seg(w.b, ea, eb) < 0.08));
+            self.it.windows.extend(added);
         }
     }
 

@@ -281,13 +281,13 @@ pub fn build_with(pipe: &place::Pipeline, settings: &Settings) -> Result<Built, 
 
 pub fn run(mut settings: Settings) -> ExitCode {
     if settings.dev_level.as_deref() != Some("garden") {
-        eprintln!("urban_life: --dev-level: the only dev level is 'garden'");
+        eprintln!("hidden_neighborhood: --dev-level: the only dev level is 'garden'");
         return ExitCode::FAILURE;
     }
     let built = match build(&settings) {
         Ok(b) => b,
         Err(e) => {
-            eprintln!("urban_life: dev level: {e}");
+            eprintln!("hidden_neighborhood: dev level: {e}");
             return ExitCode::FAILURE;
         }
     };

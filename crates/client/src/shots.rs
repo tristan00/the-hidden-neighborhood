@@ -31,33 +31,35 @@ pub struct ManifestState {
     pub specs: Vec<ShotSpec>,
     pub idx: usize,
     pub settle: u8,
+    pub pipe_wait: f32,
     pub waiting: Option<(PathBuf, u64)>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn manifest_shots(
     mut settings: ResMut<Settings>,
     time: Res<Time>,
     shown: Res<crate::screen::Shown>,
     grove: Option<Res<crate::flora::Grove>>,
     leaf_mats: Res<Assets<crate::flora::leaves::LeafMaterial>>,
+    people_ready: Option<Res<crate::people::PeopleReady>>,
+    pipelines_ready: Option<Res<crate::surface::PipelinesReady>>,
     mut pinned: Option<ResMut<crate::lighting::PinnedHour>>,
     mut state: Local<Option<ManifestState>>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(path) = settings.shot_manifest.clone() else { return };
-    if !shown.ready() || time.elapsed_secs() < 2.0 {
-        return;
-    }
     let st = state.get_or_insert_with(|| {
         let specs = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str::<Vec<ShotSpec>>(&s).ok()).unwrap_or_default();
-        ManifestState { specs, idx: 0, settle: 0, waiting: None }
+        ManifestState { specs, idx: 0, settle: 0, pipe_wait: 0.0, waiting: None }
     });
     if let Some((out, last_len)) = &mut st.waiting {
         if written(out, last_len) {
             st.waiting = None;
             st.idx += 1;
             st.settle = 0;
+            st.pipe_wait = 0.0;
         }
         return;
     }
@@ -79,9 +81,18 @@ pub(crate) fn manifest_shots(
         }
         let _ = std::fs::remove_file(&spec.out);
     }
+    let pipes_ok = pipelines_ready.as_ref().is_none_or(|p| p.ready()) || st.pipe_wait >= 15.0;
+    if !shown.ready() || !pipes_ok {
+        if shown.ready() {
+            st.pipe_wait += time.delta_secs();
+        }
+        st.settle = 1;
+        return;
+    }
     st.settle = st.settle.saturating_add(1);
     let flora_ready = grove.as_ref().is_none_or(|g| g.settled(&leaf_mats));
-    if st.settle >= 10 && (flora_ready || st.settle >= 90) {
+    let people_ok = people_ready.as_ref().is_none_or(|p| p.0);
+    if st.settle >= 12 && ((flora_ready && people_ok) || st.settle >= 90) {
         capture(&mut commands, spec.out.clone());
         st.waiting = Some((spec.out.clone(), 0));
     }

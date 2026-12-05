@@ -63,11 +63,15 @@ impl Geo {
 
     pub fn drape_from(&mut self, start: usize, map: &sim::map::MapData) {
         let Some(t) = &map.terrain else { return };
+        if start >= self.pos.len() {
+            return;
+        }
         type V = ([f32; 3], [f32; 4], [f32; 2]);
-        fn clip(v: &[V], distance: impl Fn([f32; 3]) -> f32) -> Vec<V> {
-            let mut out = Vec::new();
-            for i in 0..v.len() {
-                let (a, b) = (v[i], v[(i + 1) % v.len()]);
+        fn clip_into(v: &[V], out: &mut Vec<V>, distance: impl Fn([f32; 3]) -> f32) {
+            out.clear();
+            let n = v.len();
+            for i in 0..n {
+                let (a, b) = (v[i], v[(i + 1) % n]);
                 let (da, db) = (distance(a.0), distance(b.0));
                 if da >= -1e-5 { out.push(a); }
                 if (da >= 0.0) != (db >= 0.0) {
@@ -75,7 +79,6 @@ impl Geo {
                     out.push((std::array::from_fn(|k| a.0[k] + f * (b.0[k] - a.0[k])), std::array::from_fn(|k| a.1[k] + f * (b.1[k] - a.1[k])), std::array::from_fn(|k| a.2[k] + f * (b.2[k] - a.2[k]))));
                 }
             }
-            out
         }
         let first = self.idx.iter().rposition(|&i| (i as usize) < start).map_or(0, |i| i + 1);
         let triangles: Vec<[V; 3]> = self.idx[first..].as_chunks::<3>().0.iter().map(|t| {
@@ -86,36 +89,74 @@ impl Geo {
         self.col.truncate(start);
         self.uv.truncate(start);
         self.idx.truncate(first);
-        let cell = |v: f32, origin: f32, n: u32| (((v - origin) / t.spacing_m).floor() as i32).clamp(-1, n as i32 - 1);
+        let (tw, th) = (t.width as i32 - 1, t.height as i32 - 1);
+        let inv_s = 1.0 / t.spacing_m;
+        let cell = |v: f32, origin: f32, hi: i32| (((v - origin) * inv_s).floor() as i32).clamp(-1, hi);
+        let (mut buf_a, mut buf_b, mut part) = (Vec::with_capacity(8), Vec::with_capacity(8), Vec::with_capacity(8));
         for v in triangles {
-            let (minx, maxx) = (v.iter().map(|v| v.0[0]).fold(f32::INFINITY, f32::min), v.iter().map(|v| v.0[0]).fold(f32::NEG_INFINITY, f32::max));
-            let (miny, maxy) = (v.iter().map(|v| -v.0[2]).fold(f32::INFINITY, f32::min), v.iter().map(|v| -v.0[2]).fold(f32::NEG_INFINITY, f32::max));
-            for y in cell(miny, t.origin.y, t.height)..=cell(maxy, t.origin.y, t.height) {
-                for x in cell(minx, t.origin.x, t.width)..=cell(maxx, t.origin.x, t.width) {
+            let (minx, maxx) = (v[0].0[0].min(v[1].0[0]).min(v[2].0[0]), v[0].0[0].max(v[1].0[0]).max(v[2].0[0]));
+            let (miny, maxy) = ((-v[0].0[2]).min(-v[1].0[2]).min(-v[2].0[2]), (-v[0].0[2]).max(-v[1].0[2]).max(-v[2].0[2]));
+            let (cx0, cx1) = (cell(minx, t.origin.x, tw), cell(maxx, t.origin.x, tw));
+            let (cy0, cy1) = (cell(miny, t.origin.y, th), cell(maxy, t.origin.y, th));
+            if cx0 == cx1 && cy0 == cy1 {
+                if cx0 < 0 || cy0 < 0 || cx0 >= tw || cy0 >= th {
+                    self.emit_draped_fan(map, &v);
+                    continue;
+                }
+                let (x0, y0) = (t.origin.x + cx0 as f32 * t.spacing_m, t.origin.y + cy0 as f32 * t.spacing_m);
+                let d = v.map(|(p, _, _)| t.spacing_m - (p[0] - x0) - (-p[2] - y0));
+                if (d[0] >= 0.0 && d[1] >= 0.0 && d[2] >= 0.0) || (d[0] <= 0.0 && d[1] <= 0.0 && d[2] <= 0.0) {
+                    self.emit_draped_fan(map, &v);
+                    continue;
+                }
+                for sign in [1.0_f32, -1.0] {
+                    clip_into(&v, &mut part, |p| sign * (t.spacing_m - (p[0] - x0) - (-p[2] - y0)));
+                    self.emit_draped_fan(map, &part);
+                }
+                continue;
+            }
+            for y in cy0..=cy1 {
+                let y0 = if y < 0 { miny } else { t.origin.y + y as f32 * t.spacing_m };
+                let y1 = if y >= th { maxy } else { t.origin.y + (y + 1) as f32 * t.spacing_m };
+                for x in cx0..=cx1 {
                     let x0 = if x < 0 { minx } else { t.origin.x + x as f32 * t.spacing_m };
-                    let y0 = if y < 0 { miny } else { t.origin.y + y as f32 * t.spacing_m };
-                    let x1 = if x >= t.width as i32 - 1 { maxx } else { t.origin.x + (x + 1) as f32 * t.spacing_m };
-                    let y1 = if y >= t.height as i32 - 1 { maxy } else { t.origin.y + (y + 1) as f32 * t.spacing_m };
-                    let q = clip(&clip(&clip(&clip(&v, |p| p[0] - x0), |p| x1 - p[0]), |p| -p[2] - y0), |p| y1 + p[2]);
+                    let x1 = if x >= tw { maxx } else { t.origin.x + (x + 1) as f32 * t.spacing_m };
+                    clip_into(&v, &mut buf_a, |p| p[0] - x0);
+                    if buf_a.len() < 3 { continue }
+                    clip_into(&buf_a, &mut buf_b, |p| x1 - p[0]);
+                    if buf_b.len() < 3 { continue }
+                    clip_into(&buf_b, &mut buf_a, |p| -p[2] - y0);
+                    if buf_a.len() < 3 { continue }
+                    clip_into(&buf_a, &mut buf_b, |p| y1 + p[2]);
+                    if buf_b.len() < 3 { continue }
+                    if x < 0 || y < 0 || x >= tw || y >= th {
+                        self.emit_draped_fan(map, &buf_b);
+                        continue;
+                    }
                     for sign in [1.0_f32, -1.0] {
-                        let part = if x < 0 || y < 0 || x >= t.width as i32 - 1 || y >= t.height as i32 - 1 {
-                            if sign < 0.0 { continue } q.clone()
-                        } else { clip(&q, |p| sign * (t.spacing_m - (p[0] - x0) - (-p[2] - y0))) };
-                        for i in 1..part.len().saturating_sub(1) {
-                            let vertices = [part[0], part[i], part[i + 1]];
-                            let p = vertices.map(|(p, _, _)| Vec3::new(p[0], p[1] + map.ground_height(MapVec2::new(p[0], -p[2])), p[2]));
-                            let n = (p[1] - p[0]).cross(p[2] - p[0]);
-                            if n.length_squared() < 1e-14 { continue }
-                            let n = n.normalize().to_array();
-                            let base = self.pos.len() as u32;
-                            for j in 0..3 {
-                                self.pos.push(p[j].to_array()); self.norm.push(n); self.col.push(vertices[j].1); self.uv.push(vertices[j].2);
-                            }
-                            self.idx.extend([base, base + 1, base + 2]);
-                        }
+                        clip_into(&buf_b, &mut part, |p| sign * (t.spacing_m - (p[0] - x0) - (-p[2] - y0)));
+                        self.emit_draped_fan(map, &part);
                     }
                 }
             }
+        }
+    }
+
+    fn emit_draped_fan(&mut self, map: &sim::map::MapData, poly: &[([f32; 3], [f32; 4], [f32; 2])]) {
+        for i in 1..poly.len().saturating_sub(1) {
+            let vertices = [poly[0], poly[i], poly[i + 1]];
+            let p = vertices.map(|(p, _, _)| Vec3::new(p[0], p[1] + map.ground_height(MapVec2::new(p[0], -p[2])), p[2]));
+            let n = (p[1] - p[0]).cross(p[2] - p[0]);
+            if n.length_squared() < 1e-14 { continue }
+            let n = n.normalize().to_array();
+            let base = self.pos.len() as u32;
+            for j in 0..3 {
+                self.pos.push(p[j].to_array());
+                self.norm.push(n);
+                self.col.push(vertices[j].1);
+                self.uv.push(vertices[j].2);
+            }
+            self.idx.extend([base, base + 1, base + 2]);
         }
     }
 
@@ -131,6 +172,18 @@ impl Geo {
         self.idx.len() / 3
     }
 
+    pub fn append(&mut self, other: &Geo) {
+        if other.idx.is_empty() {
+            return;
+        }
+        let base = self.pos.len() as u32;
+        self.pos.extend_from_slice(&other.pos);
+        self.norm.extend_from_slice(&other.norm);
+        self.col.extend_from_slice(&other.col);
+        self.uv.extend_from_slice(&other.uv);
+        self.idx.extend(other.idx.iter().map(|i| i + base));
+    }
+
     pub fn append_transformed(&mut self, other: &Geo, t: &Transform) {
         let base = self.pos.len() as u32;
         for (p, n) in other.pos.iter().zip(&other.norm) {
@@ -144,8 +197,159 @@ impl Geo {
 
     pub fn colour(&mut self, c: Color) -> &mut Self {
         self.cur = c.to_linear().to_f32_array();
-        self.cur_uv = [0.0; 2];
+        self.cur_uv = [crate::surface::Surface::Paint as u8 as f32, 0.72];
         self
+    }
+
+    pub fn bake_eave_ao(&mut self, start: usize, eave_h: f32, damp: f32, traffic: f32, age: f32) {
+        let glass = crate::surface::Surface::Glass as u8 as f32;
+        let enamel = crate::surface::Surface::Enamel as u8 as f32;
+        for i in start..self.pos.len() {
+            let kind = self.uv[i][0];
+            if kind == glass || kind == enamel {
+                continue;
+            }
+            let (p, n) = (self.pos[i], self.norm[i]);
+            let mut ao = 1.0_f32;
+            if n[1] < -0.35 {
+                ao *= 0.56;
+            } else if n[1].abs() < 0.35 {
+                let under = 1.0 - smooth(0.0, 1.35, (eave_h - p[1]).max(0.0));
+                ao *= 1.0 - 0.36 * under;
+                ao *= 0.80 + 0.20 * smooth(0.0, 0.55, p[1].max(0.0));
+                let low = 1.0 - smooth(0.0, 1.15, p[1].max(0.0));
+                let k = (low * (0.06 + 0.14 * damp + 0.10 * traffic + 0.08 * age)).min(0.26);
+                let c = &mut self.col[i];
+                c[0] *= 1.0 - k * 1.05;
+                c[1] *= 1.0 - k * (0.95 - 0.15 * damp);
+                c[2] *= 1.0 - k * (1.02 + 0.08 * damp);
+            }
+            self.col[i][3] = (self.col[i][3] * ao).clamp(0.28, 1.0);
+        }
+    }
+
+    pub fn bake_sky_ao(&mut self, occ: &SkyOccluders) {
+        let n = self.pos.len();
+        if n == 0 || occ.entries.is_empty() {
+            return;
+        }
+        let glass = crate::surface::Surface::Glass as u8 as f32;
+        let enamel = crate::surface::Surface::Enamel as u8 as f32;
+        let run = |pos: &[[f32; 3]], norm: &[[f32; 3]], uv: &[[f32; 2]], col: &mut [[f32; 4]]| {
+            for i in 0..pos.len() {
+                let kind = uv[i][0];
+                if kind == glass || kind == enamel {
+                    continue;
+                }
+                let vis = occ.occlusion(Vec3::from(pos[i]), Vec3::from(norm[i]));
+                col[i][3] = (col[i][3] * vis).clamp(0.28, 1.0);
+            }
+        };
+        let threads = std::thread::available_parallelism().map_or(1, |v| v.get());
+        if n < 2048 || threads <= 1 {
+            run(&self.pos, &self.norm, &self.uv, &mut self.col);
+            return;
+        }
+        let chunk = n.div_ceil(threads).max(1024);
+        std::thread::scope(|s| {
+            for (((pos, norm), uv), col) in self.pos.chunks(chunk).zip(self.norm.chunks(chunk)).zip(self.uv.chunks(chunk)).zip(self.col.chunks_mut(chunk)) {
+                s.spawn(move || run(pos, norm, uv, col));
+            }
+        });
+    }
+
+    pub fn stamp_road_wear(&mut self, map: &sim::map::MapData) {
+        let n = self.pos.len();
+        if n == 0 || (map.roads.is_empty() && map.alleys.is_empty()) {
+            return;
+        }
+        let asphalt = crate::surface::Surface::Asphalt as u8 as f32;
+        let road_w: Vec<f32> = map.roads.iter().map(crate::surface::road_wear).collect();
+        let alley_w: Vec<f32> = map.alleys.iter().map(crate::surface::road_wear).collect();
+        const REACH: f32 = 18.0;
+        const INV_CELL: f32 = 1.0 / REACH;
+        let mut road_bb: Vec<[f32; 4]> = Vec::with_capacity(map.roads.len());
+        let (mut min_cx, mut max_cx, mut min_cy, mut max_cy) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
+        for w in &map.roads {
+            let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+            for p in &w.points {
+                x0 = x0.min(p.x);
+                y0 = y0.min(p.y);
+                x1 = x1.max(p.x);
+                y1 = y1.max(p.y);
+            }
+            road_bb.push([x0, y0, x1, y1]);
+            if x0 <= x1 {
+                min_cx = min_cx.min(((x0 - REACH) * INV_CELL).floor() as i32);
+                max_cx = max_cx.max(((x1 + REACH) * INV_CELL).floor() as i32);
+                min_cy = min_cy.min(((y0 - REACH) * INV_CELL).floor() as i32);
+                max_cy = max_cy.max(((y1 + REACH) * INV_CELL).floor() as i32);
+            }
+        }
+        let (nx, ny) = if min_cx <= max_cx { ((max_cx - min_cx + 1) as usize, (max_cy - min_cy + 1) as usize) } else { (0, 0) };
+        let mut grid: Vec<Vec<u32>> = vec![Vec::new(); nx * ny];
+        for (idx, bb) in road_bb.iter().enumerate() {
+            if bb[0] > bb[2] { continue }
+            let gx0 = (((bb[0] - REACH) * INV_CELL).floor() as i32 - min_cx) as usize;
+            let gx1 = (((bb[2] + REACH) * INV_CELL).floor() as i32 - min_cx) as usize;
+            let gy0 = (((bb[1] - REACH) * INV_CELL).floor() as i32 - min_cy) as usize;
+            let gy1 = (((bb[3] + REACH) * INV_CELL).floor() as i32 - min_cy) as usize;
+            for gy in gy0..=gy1 {
+                for gx in gx0..=gx1 {
+                    grid[gy * nx + gx].push(idx as u32);
+                }
+            }
+        }
+        let run = |pos: &[[f32; 3]], norm: &[[f32; 3]], uv: &mut [[f32; 2]]| {
+            for i in 0..pos.len() {
+                if uv[i][0] != asphalt || norm[i][1] < 0.5 {
+                    continue;
+                }
+                let at = MapVec2::new(pos[i][0], -pos[i][2]);
+                let g = map.footing(at);
+                let wear = match g.cover {
+                    sim::map::Cover::Street => road_w.get(g.of as usize).copied(),
+                    sim::map::Cover::Alley => alley_w.get(g.of as usize).copied(),
+                    _ if nx > 0 => {
+                        let (cx, cy) = ((at.x * INV_CELL).floor() as i32 - min_cx, (at.y * INV_CELL).floor() as i32 - min_cy);
+                        if cx >= 0 && cy >= 0 && (cx as usize) < nx && (cy as usize) < ny {
+                            let mut best_d = REACH;
+                            let mut best = None;
+                            for &idx in &grid[cy as usize * nx + cx as usize] {
+                                let idx = idx as usize;
+                                let bb = road_bb[idx];
+                                if at.x < bb[0] - best_d || at.x > bb[2] + best_d || at.y < bb[1] - best_d || at.y > bb[3] + best_d {
+                                    continue;
+                                }
+                                let d = sim::map::dist_to_way(at, &map.roads[idx]);
+                                if d < best_d {
+                                    best_d = d;
+                                    best = Some(road_w[idx]);
+                                }
+                            }
+                            best
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(w) = wear {
+                    uv[i][1] = w;
+                }
+            }
+        };
+        let threads = std::thread::available_parallelism().map_or(1, |v| v.get());
+        if n < 2048 || threads <= 1 {
+            run(&self.pos, &self.norm, &mut self.uv);
+            return;
+        }
+        let chunk = n.div_ceil(threads).max(1024);
+        std::thread::scope(|s| {
+            for ((pos, norm), uv) in self.pos.chunks(chunk).zip(self.norm.chunks(chunk)).zip(self.uv.chunks_mut(chunk)) {
+                s.spawn(move || run(pos, norm, uv));
+            }
+        });
     }
 
     pub fn paint(&mut self, c: Color, s: crate::surface::Surface, variant: f32) -> &mut Self {
@@ -533,6 +737,116 @@ impl Geo {
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.col)
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
             .with_inserted_indices(Indices::U32(self.idx))
+    }
+}
+
+pub struct SkyOccluders {
+    min_cx: i32,
+    min_cz: i32,
+    nx: usize,
+    nz: usize,
+    inv_cell: f32,
+    offsets: Vec<u32>,
+    entries: Vec<[f32; 4]>,
+}
+
+impl SkyOccluders {
+    const SCALE: f32 = 1.5 / std::f32::consts::PI;
+
+    pub fn new(map: &sim::map::MapData) -> Self {
+        let mut raw: Vec<[f32; 4]> = Vec::with_capacity(map.buildings.len());
+        let mut max_rad = 0.0_f32;
+        for b in &map.buildings {
+            if b.footprint.len() < 3 || b.height < 1.5 {
+                continue;
+            }
+            let c = sim::map::centroid(&b.footprint);
+            let rad = b.footprint.iter().map(|p| p.dist(c)).fold(0.0_f32, f32::max).clamp(1.5, 40.0);
+            max_rad = max_rad.max(rad);
+            raw.push([c.x, -c.y, rad, b.base_m + b.height]);
+        }
+        if raw.is_empty() {
+            return Self { min_cx: 0, min_cz: 0, nx: 0, nz: 0, inv_cell: 1.0, offsets: Vec::new(), entries: Vec::new() };
+        }
+        let inv_cell = 1.0 / (max_rad + 26.0);
+        let (mut min_cx, mut max_cx, mut min_cz, mut max_cz) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
+        for b in &raw {
+            let (gx, gz) = ((b[0] * inv_cell).floor() as i32, (b[1] * inv_cell).floor() as i32);
+            min_cx = min_cx.min(gx);
+            max_cx = max_cx.max(gx);
+            min_cz = min_cz.min(gz);
+            max_cz = max_cz.max(gz);
+        }
+        let (nx, nz) = ((max_cx - min_cx + 1) as usize, (max_cz - min_cz + 1) as usize);
+        let mut counts = vec![0u32; nx * nz];
+        for b in &raw {
+            let cell = ((b[1] * inv_cell).floor() as i32 - min_cz) as usize * nx + ((b[0] * inv_cell).floor() as i32 - min_cx) as usize;
+            counts[cell] += 1;
+        }
+        let mut offsets = Vec::with_capacity(nx * nz + 1);
+        let mut total = 0u32;
+        for c in counts {
+            offsets.push(total);
+            total += c;
+        }
+        offsets.push(total);
+        let mut cursor = offsets[..nx * nz].to_vec();
+        let mut entries = vec![[0.0; 4]; total as usize];
+        for b in raw {
+            let cell = ((b[1] * inv_cell).floor() as i32 - min_cz) as usize * nx + ((b[0] * inv_cell).floor() as i32 - min_cx) as usize;
+            entries[cursor[cell] as usize] = b;
+            cursor[cell] += 1;
+        }
+        Self { min_cx, min_cz, nx, nz, inv_cell, offsets, entries }
+    }
+
+    pub fn occlusion(&self, p: Vec3, n: Vec3) -> f32 {
+        if self.entries.is_empty() {
+            return 1.0;
+        }
+        let (cx, cz) = ((p.x * self.inv_cell).floor() as i32, (p.z * self.inv_cell).floor() as i32);
+        let (gx0, gx1) = ((cx - 1).max(self.min_cx), (cx + 1).min(self.min_cx + self.nx as i32 - 1));
+        let (gz0, gz1) = ((cz - 1).max(self.min_cz), (cz + 1).min(self.min_cz + self.nz as i32 - 1));
+        if gx0 > gx1 || gz0 > gz1 {
+            return 1.0;
+        }
+        let (rx0, rx1) = ((gx0 - self.min_cx) as usize, (gx1 - self.min_cx) as usize);
+        let wall = n.y.abs() < 0.5;
+        let mut blocked = 0.0_f32;
+        'outer: for gz in gz0..=gz1 {
+            let row = (gz - self.min_cz) as usize * self.nx;
+            let start = self.offsets[row + rx0] as usize;
+            let end = self.offsets[row + rx1 + 1] as usize;
+            for &b in &self.entries[start..end] {
+                let dh = b[3] - p.y;
+                if dh <= 0.4 {
+                    continue;
+                }
+                let (dx, dz) = (b[0] - p.x, b[1] - p.z);
+                let d2 = dx * dx + dz * dz;
+                let lo = b[2] + 0.15;
+                let hi = b[2] + 26.0;
+                if d2 < lo * lo || d2 > hi * hi {
+                    continue;
+                }
+                if wall {
+                    let dot = dx * n.x + dz * n.z;
+                    if dot < 0.0 && dot * dot > 0.0225 * d2 {
+                        continue;
+                    }
+                }
+                let dist = d2.sqrt();
+                let d_edge = (dist - b[2]).max(0.5);
+                let dh2 = dh * dh;
+                let sin2 = dh2 / (d_edge * d_edge + dh2);
+                let span = (b[2] / dist).atan();
+                blocked += sin2 * span * Self::SCALE;
+                if blocked >= 0.85 {
+                    break 'outer;
+                }
+            }
+        }
+        (1.0 - blocked.min(0.85) * 0.68).clamp(0.32, 1.0)
     }
 }
 

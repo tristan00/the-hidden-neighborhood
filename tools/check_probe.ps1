@@ -1,4 +1,4 @@
-param([string]$Exe = "target/release/urban_life.exe", [string]$Fixture = "fixtures/city", [int]$Budget = 90)
+param([string]$Exe = "target/release/hidden_neighborhood.exe", [string]$Fixture = "fixtures/city", [int]$Budget = 90)
 $ErrorActionPreference = "Stop"
 $Exe = (Resolve-Path $Exe).Path
 $fail = 0
@@ -35,7 +35,7 @@ if ($r.Text -match 'probe finished: .*PASS' -and $r.Code -eq 0) { Pass "probe ve
 
 foreach ($a in @(@("Pip", @("transition ground -> fence", "-> tree", "transition roof", "gait run -> sneak")),
                  @("Biscuit", @("refused squeeze", "transition ground -> fence")))) {
-    $r = Run-Sandbox @("--sandbox", "--map", "london-hackney", "--cache-dir", (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "cache"), "--animal", $a[0], "--script", "course", "--no-vsync") "course_$($a[0])"
+    $r = Run-Sandbox @("--sandbox", "--map", "london-hackney", "--cache-dir", (Join-Path $(if ($env:HIDDEN_NEIGHBORHOOD_DATA) { $env:HIDDEN_NEIGHBORHOOD_DATA } elseif ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "hidden_neighborhood" }) "cache"), "--animal", $a[0], "--script", "course", "--no-vsync") "course_$($a[0])"
     $c = Inside $r.Text
     if ($c -and $c[0] -eq 0) { Pass "$($a[0]): 0 of $($c[1]) frames with the camera inside a building" } else { Fail "$($a[0]): camera audit $($c -join ',')" }
     foreach ($want in $a[1]) { if ($r.Text.Contains($want)) { Pass "$($a[0]): logged '$want'" } else { Fail "$($a[0]): no '$want' in the log" } }

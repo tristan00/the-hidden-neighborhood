@@ -171,6 +171,7 @@ pub enum Eaves {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Facade {
+    pub era: Era,
     pub storey_h: f32,
     pub sill0: f32,
     pub bay_w: f32,
@@ -194,7 +195,7 @@ pub struct Facade {
 
 impl Facade {
     pub fn plain(frame: Color) -> Facade {
-        Facade { storey_h: 3.0, sill0: 0.95, bay_w: 2.6, win_w: 1.0, win_h: 1.5, panes: (1, 2), frame, lintel: None, sill: None, string_course: None, cornice: None, reveal: 0.1, shutters: false, bay_storeys: 0, hood: Hood::None, entry: Entry::Plain, eaves: Eaves::Plain, quoins: None, rustic: false }
+        Facade { era: Era::Interwar, storey_h: 3.0, sill0: 0.95, bay_w: 2.6, win_w: 1.0, win_h: 1.5, panes: (1, 2), frame, lintel: None, sill: None, string_course: None, cornice: None, reveal: 0.14, shutters: false, bay_storeys: 0, hood: Hood::None, entry: Entry::Plain, eaves: Eaves::Plain, quoins: None, rustic: false }
     }
 }
 
@@ -246,34 +247,76 @@ fn pitched_roof_less(b: &Building) -> bool {
     sim::map::pitched_roof(b).is_none() && (b.roof_faces.is_empty() || b.roof.shape == sim::map::RoofShape::Flat)
 }
 
+fn frame_colour(e: Era, wall: WallKind, style: Option<area::HouseStyle>, seed: u32) -> Color {
+    let bronze = srgb(58, 48, 40);
+    let charcoal = srgb(46, 50, 54);
+    let stained = srgb(112, 78, 50);
+    let walnut = srgb(84, 58, 40);
+    let sage = srgb(94, 108, 96);
+    let slate = srgb(76, 88, 98);
+    let cream = srgb(214, 208, 194);
+    let putty = srgb(186, 180, 168);
+    let s = seed >> 1;
+    if style == Some(area::HouseStyle::Contemporary) || matches!(wall, WallKind::Glass | WallKind::Metal) {
+        return pick(&[charcoal, bronze, slate, srgb(62, 66, 70)], s);
+    }
+    match (e, wall) {
+        (Era::Historic, WallKind::Brick | WallKind::Stone) => pick(&[bronze, stained, cream, sage, charcoal, walnut], s),
+        (Era::Historic, WallKind::Plaster) => pick(&[stained, sage, slate, cream, bronze], s),
+        (Era::Historic, WallKind::Wood) => pick(&[cream, sage, walnut, slate, bronze], s),
+        (Era::Historic, _) => pick(&[bronze, charcoal, slate, cream], s),
+        (Era::Interwar, WallKind::Wood) => pick(&[cream, stained, sage, bronze, putty], s),
+        (Era::Interwar, _) => pick(&[bronze, charcoal, cream, stained, slate], s),
+        (Era::Postwar, WallKind::Concrete | WallKind::Plaster) => pick(&[charcoal, bronze, putty, slate, stained], s),
+        (Era::Postwar, _) => pick(&[bronze, putty, charcoal, stained, cream], s),
+        (Era::Recent, WallKind::Wood) => pick(&[charcoal, bronze, cream, sage, stained], s),
+        (Era::Recent, _) => pick(&[charcoal, bronze, slate, putty], s),
+    }
+}
+
+fn reveal_depth(e: Era, wall: WallKind, seed: u32) -> f32 {
+    let jitter = (seed % 3) as f32 * 0.015;
+    match (wall, e) {
+        (WallKind::Brick | WallKind::Stone, Era::Historic) => (0.19 + jitter).min(0.22),
+        (WallKind::Brick | WallKind::Stone, Era::Interwar) => 0.17 + jitter * 0.5,
+        (WallKind::Brick | WallKind::Stone, _) => 0.16 + jitter * 0.5,
+        (WallKind::Plaster, Era::Historic) => 0.18 + jitter,
+        (WallKind::Plaster, Era::Interwar) => 0.16,
+        (WallKind::Concrete, Era::Historic | Era::Interwar) => 0.16,
+        (WallKind::Wood, Era::Historic | Era::Interwar) => 0.14,
+        (WallKind::Wood | WallKind::Glass | WallKind::Metal, _) => 0.12 + jitter * 0.5,
+        _ => 0.14,
+    }
+}
+
 pub fn facade(b: &Building, map: &MapData, wall_c: Color, seed: u32) -> Facade {
     let style = sim::map::style(b, map, seed);
     let e = style.era;
-    let (white, stone, dark_frame) = (srgb(232, 230, 222), srgb(206, 198, 180), srgb(38, 36, 34));
-    let mut f = Facade { sill: Some(stone), storey_h: style.storey_h, bay_w: style.bay_w, bay_storeys: style.bay_storeys, ..Facade::plain(white) };
+    let stone = srgb(206, 198, 180);
+    let frame = frame_colour(e, b.wall, b.style, seed);
+    let mut f = Facade { era: e, sill: Some(stone), storey_h: style.storey_h, bay_w: style.bay_w, bay_storeys: style.bay_storeys, reveal: reveal_depth(e, b.wall, seed), ..Facade::plain(frame) };
     match e {
         Era::Historic => {
             let r = &DATA.historic;
-            (f.win_w, f.win_h, f.panes, f.reveal) = (r.win_w, r.win_h, r.panes, r.reveal);
+            (f.win_w, f.win_h, f.panes) = (r.win_w, r.win_h, r.panes);
+            f.reveal = f.reveal.max(r.reveal);
             if !r.frames.is_empty() { f.frame = rgb(pick(&r.frames, seed)); }
             if let Some(l) = r.lintel { f.lintel = Some(rgb(l)); }
             if let Some(s) = r.sill { f.sill = Some(rgb(s)); }
             if !r.cornice.is_empty() { f.cornice = Some(rgb(pick(&r.cornice, seed >> 3))); }
         }
         Era::Interwar => {
-            (f.win_w, f.win_h, f.panes, f.reveal) = (1.3, 1.4, (2, 2), 0.08);
+            (f.win_w, f.win_h, f.panes) = (1.3, 1.4, (2, 2));
             f.lintel = (b.wall == WallKind::Brick).then_some(crate::paint::shade(wall_c, 0.85));
             f.shutters = b.wall == WallKind::Wood && seed >> 5 & 1 == 0;
         }
         Era::Postwar => {
-            (f.win_w, f.win_h, f.panes, f.reveal) = (1.8, 1.35, (2, 1), 0.05);
-            f.frame = pick(&[white, srgb(150, 150, 148), srgb(90, 70, 52)], seed);
+            (f.win_w, f.win_h, f.panes) = (1.8, 1.35, (2, 1));
             f.sill = Some(srgb(150, 150, 146));
         }
         Era::Recent => {
             let home = matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) && !pitched_roof_less(b);
-            (f.win_w, f.win_h, f.panes, f.reveal) = (1.8, 1.9, if home { (2, 1) } else { (1, 1) }, 0.04);
-            f.frame = if home { pick(&[white, white, srgb(58, 60, 62)], seed) } else { srgb(58, 60, 62) };
+            (f.win_w, f.win_h, f.panes) = (1.8, 1.9, if home { (2, 1) } else { (1, 1) });
             f.sill = home.then_some(stone);
         }
     }
@@ -288,7 +331,7 @@ pub fn facade(b: &Building, map: &MapData, wall_c: Color, seed: u32) -> Facade {
         match hs {
             H::Contemporary => {
                 (f.win_w, f.win_h, f.panes) = (f.win_w.max(1.8), f.win_h.max(1.7), (1, 1));
-                (f.frame, f.shutters, f.hood, f.entry, f.eaves) = (dark_frame, false, Hood::None, Entry::Slab, Eaves::Plain);
+                (f.shutters, f.hood, f.entry, f.eaves) = (false, Hood::None, Entry::Slab, Eaves::Plain);
             }
             H::Ranch | H::RaisedRanch | H::SplitLevel => {
                 (f.win_w, f.panes, f.entry) = ((f.win_w * 1.25).min(2.1), (2, 1), Entry::Gable);
@@ -305,4 +348,37 @@ pub fn facade(b: &Building, map: &MapData, wall_c: Color, seed: u32) -> Facade {
     f.sill0 = (f.storey_h - f.win_h) * 0.55;
     fit(&mut f, b);
     f
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim::map::{test_map, Vec2};
+
+    #[test]
+    fn facade_reveals_and_frames_vary_by_era_and_wall() {
+        let map = test_map();
+        let poly = vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 8.0), Vec2::new(0.0, 8.0)];
+        let wall_c = srgb(180, 140, 120);
+        let mut frames = Vec::new();
+        for (year, wall, lo, hi) in [
+            (1890, WallKind::Brick, 0.16, 0.22),
+            (1900, WallKind::Stone, 0.16, 0.22),
+            (1930, WallKind::Wood, 0.12, 0.15),
+            (2015, WallKind::Glass, 0.12, 0.15),
+            (2010, WallKind::Metal, 0.12, 0.15),
+        ] {
+            let mut b = Building::new(BuildingKind::Apartments, poly.clone(), 9.0);
+            b.year = Some(year);
+            b.wall = wall;
+            for seed in 0..8 {
+                let fa = facade(&b, &map, wall_c, seed * 7 + 3);
+                assert!(fa.reveal >= lo && fa.reveal <= hi, "reveal {} out of [{}, {}] for ({year}, {wall:?})", fa.reveal, lo, hi);
+                frames.push(fa.frame.to_srgba().to_u8_array());
+            }
+        }
+        frames.sort();
+        frames.dedup();
+        assert!(frames.len() >= 4);
+    }
 }

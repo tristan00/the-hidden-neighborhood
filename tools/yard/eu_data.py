@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import cv2
@@ -6,7 +7,7 @@ import numpy as np
 
 from targets import A, AREAS, LINES, POINTS
 
-PROP_DIR = Path(r"D:\urban_life_data\property\places")
+PROP_DIR = Path(os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA") or r"D:\hidden_neighborhood_data") / "property" / "places"
 EU_TRAIN = ("houten_nl", "uster_ch", "hiltrup_de", "tournefeuille_fr")
 EU_TEST = ("zeist_nl", "winterthur_ch", "paderborn_de", "balma_fr")
 VALID_YARD = {

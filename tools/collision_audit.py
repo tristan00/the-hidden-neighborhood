@@ -22,11 +22,11 @@ def main():
     p.add_argument("places", type=Path)
     p.add_argument("out", type=Path)
     p.add_argument("--only", nargs="*")
-    p.add_argument("--exe", type=Path, default=ROOT / "target" / "release" / "urban_life.exe")
-    p.add_argument("--data", type=Path, default=os.environ.get("URBAN_LIFE_DATA"))
+    p.add_argument("--exe", type=Path, default=ROOT / "target" / "release" / "hidden_neighborhood.exe")
+    p.add_argument("--data", type=Path, default=os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA"))
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, URBAN_LIFE_DATA=str(a.data))
+    env = dict(os.environ, HIDDEN_NEIGHBORHOOD_DATA=str(a.data))
     total, speed, head = defaultdict(lambda: None), [], None
     for place in json.loads(a.places.read_text(encoding="utf-8")):
         key, (lat, lon) = place["key"], place["centre"]

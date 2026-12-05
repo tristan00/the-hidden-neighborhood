@@ -31,7 +31,11 @@ pub fn colour(value: &str) -> Option<[u8; 3]> {
             _ => None,
         };
     }
-    tag_maps().colours.get(v.as_str()).copied()
+    let map = &tag_maps().colours;
+    map.get(v.as_str())
+        .or_else(|| map.get(v.replace([' ', '-'], "_").as_str()))
+        .or_else(|| map.get(v.replace([' ', '-', '_'], "").as_str()))
+        .copied()
 }
 
 pub fn genus(value: &str) -> Option<TreeGenus> {
@@ -112,7 +116,7 @@ fn parking(t: &Tags, side: &str) -> Option<ParkingKind> {
 }
 
 pub fn road_tags(w: &mut Way, t: &Tags) {
-    w.bridge = tag(t, "bridge").is_some_and(|v| !matches!(v, "no" | "false" | "0"));
+    w.bridge = tag(t, "bridge").is_some_and(|v| !matches!(v, "no" | "false" | "0")) || tag(t, "man_made") == Some("bridge");
     w.foot_access = match tag(t, "foot").or_else(|| tag(t, "access")) {
         Some("yes" | "designated" | "official") => Some(area::FootAccess::Public),
         Some("permissive") => Some(area::FootAccess::Permissive),
@@ -132,11 +136,11 @@ pub fn road_tags(w: &mut Way, t: &Tags) {
         Some("bad" | "very_bad" | "horrible" | "very_horrible" | "impassable") => Some(Smoothness::Bad),
         _ => None,
     };
-    w.speed_limit_kph = tag(t, "maxspeed").and_then(speed);
+    w.speed_limit_kph = tag(t, "maxspeed").or_else(|| tag(t, "zone:maxspeed")).and_then(speed);
     w.oneway = match tag(t, "oneway") { Some("yes" | "1" | "true" | "-1") => Some(true), Some("no" | "0" | "false") => Some(false), _ => None };
     w.lanes = tag(t, "lanes").and_then(|v| v.parse::<u8>().ok()).filter(|v| *v > 0 && *v <= 20);
     w.center_marking = match tag(t, "centreline").or_else(|| tag(t, "centerline")) { Some("no") => Some(false), Some("yes") => Some(true), _ if tag(t, "lane_markings") == Some("no") => Some(false), _ => None };
-    let lane = |side: &str| tag(t, &format!("cycleway:{side}")).or_else(|| tag(t, "cycleway:both")).or_else(|| tag(t, "cycleway")).is_some_and(|s| matches!(s, "lane" | "opposite_lane"));
+    let lane = |side: &str| tag(t, &format!("cycleway:{side}")).or_else(|| tag(t, "cycleway:both")).or_else(|| tag(t, "cycleway")).is_some_and(|s| matches!(s, "lane" | "opposite_lane" | "track" | "opposite_track" | "shared_lane"));
     w.cycle_lane_sides = match (lane("left"), lane("right")) { (true, true) => Some(Sides::Both), (true, false) => Some(Sides::Left), (false, true) => Some(Sides::Right), _ => None };
     w.parking_left = parking(t, "left");
     w.parking_right = parking(t, "right");
@@ -168,7 +172,7 @@ pub fn speed_sign(t: &Tags) -> Option<(area::FixtureKind, u16)> {
     let sign = tag(t, "traffic_sign")?;
     let zone = sign.split(';').any(|s| s == "FR:B30" || s.starts_with("DE:274.1"));
     if !zone && !sign.split(';').any(|s| s == "maxspeed" || s.starts_with("FR:B14[") || s.starts_with("DE:274[")) { return None; }
-    let value = tag(t, "maxspeed").or_else(|| sign.split_once('[').and_then(|s| s.1.split_once(']').map(|s| s.0)));
+    let value = tag(t, "maxspeed").or_else(|| tag(t, "zone:maxspeed")).or_else(|| sign.split_once('[').and_then(|s| s.1.split_once(']').map(|s| s.0)));
     let speed = match value {
         Some(v) => {
             let n = v.split_whitespace().next()?.parse::<f32>().ok()?;

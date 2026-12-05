@@ -335,8 +335,34 @@ fn building_height(t: &Tags, kind: BuildingKind) -> f32 {
     kind.default_height()
 }
 
+fn cardinal_deg(v: &str) -> Option<f64> {
+    if let Ok(d) = v.trim().parse::<f64>() {
+        return d.is_finite().then_some(d);
+    }
+    Some(match v.trim().to_ascii_uppercase().as_str() {
+        "N" => 0.0,
+        "NNE" => 22.5,
+        "NE" => 45.0,
+        "ENE" => 67.5,
+        "E" => 90.0,
+        "ESE" => 112.5,
+        "SE" => 135.0,
+        "SSE" => 157.5,
+        "S" => 180.0,
+        "SSW" => 202.5,
+        "SW" => 225.0,
+        "WSW" => 247.5,
+        "W" => 270.0,
+        "WNW" => 292.5,
+        "NW" => 315.0,
+        "NNW" => 337.5,
+        _ => return None,
+    })
+}
+
 pub fn osm_roof(t: &Tags, b: &mut Building) {
     b.roof.colour = tag(t, "roof:colour").or_else(|| tag(t, "roof:color")).and_then(crate::observations::colour);
+    b.roof.levels = tag(t, "roof:levels").and_then(|v| v.parse::<f32>().ok()).filter(|l| l.is_finite() && *l >= 0.0 && *l <= 10.0);
     if let Some(l) = tag(t, "building:levels").and_then(|v| v.parse::<f64>().ok()).filter(|l| *l >= 1.0) {
         b.storeys = l.round().clamp(1.0, 60.0) as u8;
         b.observed_storeys = Claim::known(b.source, l as f32);
@@ -356,30 +382,54 @@ pub fn osm_roof(t: &Tags, b: &mut Building) {
     if let Some(m) = mat {
         b.roof.material = Claim::known(b.source, m);
     }
-    let shape = match tag(t, "roof:shape") {
-        Some("flat") => RoofShape::Flat,
-        Some("gabled" | "saltbox") => RoofShape::Gabled,
-        Some("gambrel") => RoofShape::Gambrel,
-        Some("half-hipped" | "half_hipped" | "side_hipped") => RoofShape::HalfHip,
-        Some("pyramidal") => RoofShape::Pyramid,
-        Some("mansard") => RoofShape::Mansard,
-        Some("hipped") => RoofShape::Hipped,
-        Some("many" | "complex" | "dome" | "onion") => RoofShape::Complex,
-        Some("skillion" | "lean_to") => RoofShape::Skillion,
-        _ => return,
-    };
-    b.roof.shape = shape;
-    b.roof.source = b.source;
-    let rise = tag(t, "roof:height").and_then(metres).or_else(|| tag(t, "roof:levels").and_then(|v| v.parse::<f64>().ok()).map(|l| l * 2.5));
-    if let Some(r) = rise.filter(|r| *r > 0.2 && *r < 15.0) {
-        b.roof.rise_m = r as f32;
-        if tag(t, "height").and_then(metres).is_some() {
-            b.height = (b.height - r as f32).max(2.0);
-        }
-    }
-    if let Some(d) = tag(t, "roof:direction").and_then(|v| v.parse::<f64>().ok()) {
+    if let Some(d) = tag(t, "roof:direction").and_then(cardinal_deg) {
         let a = (90.0 - d).to_radians();
         b.roof.ridge_dir = Vec2::new(-(a.sin() as f32), a.cos() as f32);
+    } else if let Some(ori) = tag(t, "roof:orientation") {
+        if b.footprint.len() >= 3 {
+            let (_, u, v, du, dv) = area::geom::obb_axes(&b.footprint);
+            let (long, short) = if du >= dv { (u, v) } else { (v, u) };
+            match ori {
+                "along" => b.roof.ridge_dir = long,
+                "across" => b.roof.ridge_dir = short,
+                _ => {}
+            }
+        }
+    }
+    let shape = match tag(t, "roof:shape") {
+        Some("flat") => Some(RoofShape::Flat),
+        Some("gabled" | "saltbox" | "pitched") => Some(RoofShape::Gabled),
+        Some("gambrel") => Some(RoofShape::Gambrel),
+        Some("half-hipped" | "half_hipped" | "side_hipped") => Some(RoofShape::HalfHip),
+        Some("pyramidal") => Some(RoofShape::Pyramid),
+        Some("mansard") => Some(RoofShape::Mansard),
+        Some("hipped") => Some(RoofShape::Hipped),
+        Some("many" | "complex" | "dome" | "onion") => Some(RoofShape::Complex),
+        Some("skillion" | "lean_to") => Some(RoofShape::Skillion),
+        _ => None,
+    };
+    if let Some(shape) = shape {
+        b.roof.shape = shape;
+        b.roof.source = b.source;
+    }
+    let angle_rise = || {
+        let deg = tag(t, "roof:angle")?.trim().trim_end_matches('°').trim().parse::<f64>().ok().filter(|a| *a > 2.0 && *a < 80.0)?;
+        if b.footprint.len() < 3 { return None; }
+        let (_, _, _, du, dv) = area::geom::obb_axes(&b.footprint);
+        let run = du.min(dv) as f64 * if b.roof.shape == RoofShape::Skillion { 1.0 } else { 0.5 };
+        Some(run * deg.to_radians().tan())
+    };
+    let rise = tag(t, "roof:height")
+        .and_then(metres)
+        .or_else(angle_rise)
+        .or_else(|| b.roof.levels.filter(|l| *l > 0.0).map(|l| l as f64 * 2.5));
+    if let Some(r) = rise.filter(|r| *r > 0.2 && *r < 15.0) {
+        if b.roof.shape != RoofShape::Flat {
+            b.roof.rise_m = r as f32;
+            if tag(t, "height").and_then(metres).is_some() {
+                b.height = (b.height - r as f32).max(2.0);
+            }
+        }
     }
 }
 
@@ -387,7 +437,7 @@ pub fn classify_barrier(t: &Tags) -> Option<(FenceMaterial, f32)> {
     let h = tag(t, "height").and_then(metres).map_or(0.0, |v| v.clamp(0.3, 6.0) as f32);
     let stone = is(t, "material", &["stone", "rock", "concrete"]) || is(t, "wall", &["dry_stone", "stone"]);
     let brick = is(t, "material", &["brick"]);
-    Some(match tag(t, "barrier")? {
+    Some(match tag(t, "barrier").or_else(|| tag(t, "wall").map(|_| "wall"))? {
         "fence" => match tag(t, "fence_type").or_else(|| tag(t, "material")).unwrap_or("") {
             "chain_link" | "wire" | "mesh" | "electric" | "barbed_wire" => (FenceMaterial::ChainLink, h),
             "metal" | "railing" | "bars" | "metal_bars" | "pipe" => (FenceMaterial::Metal, h),
@@ -401,16 +451,19 @@ pub fn classify_barrier(t: &Tags) -> Option<(FenceMaterial, f32)> {
         "wall" => (FenceMaterial::Wall, h),
         "city_wall" => (FenceMaterial::Stone, h),
         "retaining_wall" => (FenceMaterial::Retaining, h),
-        "jersey_barrier" => (FenceMaterial::Wall, h),
+        "jersey_barrier" | "concrete_barrier" | "traffic_barrier" => (FenceMaterial::TrafficBarrier, h),
         "handrail" => (FenceMaterial::Metal, h),
         "hedge" => (FenceMaterial::Hedge, h),
-        "guard_rail" => (FenceMaterial::GuardRail, h),
+        "guard_rail" | "cable_barrier" | "wire_rope" => (FenceMaterial::GuardRail, h),
         _ => return None,
     })
 }
 
 fn is_pool(t: &Tags) -> bool {
-    is(t, "leisure", &["swimming_pool"]) && !is(t, "indoor", &["yes"]) && !is(t, "location", &["indoor", "roof", "underground"]) && !t.contains_key("building")
+    (is(t, "leisure", &["swimming_pool"]) || is(t, "amenity", &["swimming_pool"]))
+        && !is(t, "indoor", &["yes"])
+        && !is(t, "location", &["indoor", "roof", "underground"])
+        && !t.contains_key("building")
 }
 
 fn along_line(line: &[Pt], step: f64) -> Vec<Pt> {
@@ -578,7 +631,7 @@ fn street_class(t: &Tags) -> Option<area::StreetClass> {
         Some("bridleway") => Bridleway,
         Some(_) => return None,
         None => match tag(t, "railway")? {
-            "tram" => Tram,
+            "tram" | "light_rail" => Tram,
             _ => Railway,
         },
     })
@@ -640,7 +693,7 @@ fn year(v: &str) -> Option<u16> {
 
 fn purpose(t: &Tags) -> Option<String> {
     let building = tag(t, "building").filter(|v| !matches!(*v, "yes" | "house" | "detached" | "semidetached_house" | "terrace" | "apartments" | "residential" | "garage" | "garages" | "shed" | "bungalow" | "roof"));
-    ["amenity", "tourism", "leisure", "office", "healthcare", "emergency", "religion"].iter().find_map(|k| tag(t, k)).or(building).filter(|v| *v != "yes").map(str::to_string)
+    ["building:use", "amenity", "tourism", "leisure", "office", "healthcare", "emergency", "religion"].iter().find_map(|k| tag(t, k)).or(building).filter(|v| *v != "yes").map(str::to_string)
 }
 
 pub fn tagged_wall(t: &Tags) -> Option<WallKind> {
@@ -772,7 +825,7 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
     for ((t, ring), holes) in polys.iter().zip(&holes) {
         let holes: Vec<Vec<Vec2>> = holes.iter().filter_map(|h| crate::found::clip_ring(h, proj.size)).collect();
         let (is_building, ground) = (
-            t.contains_key("building") && !is(t, "building", &["no"]) && !is(t, "location", &["underground"]),
+            t.contains_key("building") && !is(t, "building", &["no", "roof"]) && !is(t, "location", &["underground"]),
             classify_ground(t),
         );
         if is_building {
@@ -811,11 +864,27 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
                 let overture_ml = b.source == SourceKind::Overture || tag(t, "overture:height_source").is_some_and(|s| !s.contains("OpenStreetMap"));
                 let hsrc = if overture_ml { SourceKind::Overture } else { b.source };
                 b.ridge = Claim::known(hsrc, top);
-                if b.roof.shape == RoofShape::Flat || tag(t, "roof:height").and_then(metres).is_some_and(|rise| rise > 0.2 && rise < top as f64) {
+                if b.roof.shape == RoofShape::Flat || b.roof.rise_m > 0.2 && b.roof.rise_m < top {
                     b.eave = Claim::known(hsrc, b.height);
                 }
                 if overture_ml && b.roof.shape != RoofShape::Auto {
                     b.roof.source = SourceKind::Overture;
+                }
+            }
+            let min_h = tag(t, "min_height").and_then(metres).map(|h| h as f32)
+                .or_else(|| tag(t, "building:min_level").and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0).map(|v| v * 3.0));
+            if let Some(base_m) = min_h.filter(|v| *v > 0.1) {
+                let top_m = b.ridge.value.unwrap_or(b.height);
+                if top_m > base_m + 0.5 {
+                    b.parts.push(area::BuildingPart {
+                        outline: b.footprint.clone(),
+                        storeys: b.observed_storeys.value,
+                        base_m: Some(base_m),
+                        top_m: Some(top_m),
+                        roof: crate::export::roof(&b).0,
+                        wall: b.wall.value,
+                        wall_colour: b.wall_colour,
+                    });
                 }
             }
             m.buildings.push(b);
@@ -933,6 +1002,7 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
             (_, l, r) if l.is_some() || r.is_some() => Some((l.unwrap_or(false), r.unwrap_or(false))),
             _ => None,
         };
+        let mut extra_trams: Vec<Way> = Vec::new();
         for p in pieces {
             let mut way = Way::new(p.iter().map(|&q| v2(q)).collect(), width as f32);
             crate::observations::road_tags(&mut way, t);
@@ -968,7 +1038,23 @@ pub fn build_scene(osm: &Osm, proj: &Projection, region: &str, attribution: &str
             if tag(t, "oneway") == Some("-1") {
                 crate::observations::reverse(&mut way);
             }
+            if !matches!(lin, Linear::Railway(_)) && is(t, "railway", &["tram", "light_rail"]) {
+                let mut rail = Way::new(way.points.clone(), 3.0);
+                rail.class = Some(area::StreetClass::Tram);
+                rail.bridge = way.bridge;
+                extra_trams.push(rail);
+            }
             target.push(way);
+        }
+        m.railways.extend(extra_trams);
+    }
+
+    let bridge_polys: Vec<&Vec<Pt>> = polys.iter().filter(|(t, _)| is(t, "man_made", &["bridge"])).map(|(_, r)| r).collect();
+    if !bridge_polys.is_empty() {
+        for w in m.roads.iter_mut().chain(&mut m.paths).chain(&mut m.railways) {
+            if !w.bridge && w.points.iter().any(|p| bridge_polys.iter().any(|r| point_in_poly((p.x as f64, p.y as f64), r))) {
+                w.bridge = true;
+            }
         }
     }
 
@@ -1006,5 +1092,48 @@ mod tests {
         let main = clip_polygon(&u_shape, 10.0);
         assert!((area_m2(&main) - 12.0).abs() < 1e-6);
         assert!(main.len() == 4);
+    }
+
+    #[test]
+    fn osm_roof_barriers_colours_and_streetscape_tags_are_parsed() {
+        assert!(crate::observations::colour("terracotta").is_some());
+        assert!(crate::observations::colour("off-white").is_some());
+        assert!(crate::observations::colour("light grey").is_some());
+        assert!(crate::observations::colour("charcoal").is_some());
+        let mut t = Tags::new();
+        t.insert("roof:shape".into(), "gabled".into());
+        t.insert("roof:levels".into(), "1.5".into());
+        t.insert("roof:orientation".into(), "along".into());
+        t.insert("roof:angle".into(), "35".into());
+        t.insert("building:use".into(), "retail".into());
+        let fp = vec![Vec2::new(0.0, 0.0), Vec2::new(12.0, 0.0), Vec2::new(12.0, 8.0), Vec2::new(0.0, 8.0)];
+        let mut b = Building::new(BuildingKind::Shop, fp, 6.0);
+        osm_roof(&t, &mut b);
+        assert_eq!(b.roof.levels, Some(1.5));
+        assert!(b.roof.rise_m > 2.5 && b.roof.rise_m < 3.2);
+        assert!(b.roof.ridge_dir.x.abs() > 0.9);
+        assert_eq!(purpose(&t).as_deref(), Some("retail"));
+
+        let mut jb = Tags::new();
+        jb.insert("barrier".into(), "jersey_barrier".into());
+        assert_eq!(classify_barrier(&jb).map(|x| x.0), Some(FenceMaterial::TrafficBarrier));
+
+        let mut cb = Tags::new();
+        cb.insert("barrier".into(), "cable_barrier".into());
+        assert_eq!(classify_barrier(&cb).map(|x| x.0), Some(FenceMaterial::GuardRail));
+
+        let mut ds = Tags::new();
+        ds.insert("wall".into(), "dry_stone".into());
+        assert_eq!(classify_barrier(&ds).map(|x| x.0), Some(FenceMaterial::Stone));
+
+        let mut pool = Tags::new();
+        pool.insert("amenity".into(), "swimming_pool".into());
+        assert!(is_pool(&pool));
+
+        assert!(crate::brands::is_store_tag("office=lawyer"));
+        assert!(crate::brands::is_store_tag("healthcare=clinic"));
+        assert!(crate::brands::is_store_tag("tourism=hotel"));
+        assert!(crate::brands::is_store_tag("craft=plumber"));
+        assert!(crate::brands::is_store_tag("amenity=dentist"));
     }
 }

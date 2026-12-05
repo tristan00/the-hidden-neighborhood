@@ -47,6 +47,8 @@ fn row(j: &Value) -> Option<Row> {
             endpoint: Endpoint::ArcGis { url: Cow::Owned(s("url")), filter: Cow::Borrowed("1=1"), fields: Cow::Owned(ask) },
             storeys: (!fields[4].is_empty()).then(|| fields[4].clone()),
             year: (!fields[3].is_empty()).then(|| fields[3].clone()),
+            style: None,
+            units: None,
             use_field: None,
             residential: ResidentialRule::Any,
         },

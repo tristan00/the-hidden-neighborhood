@@ -1,4 +1,4 @@
-param([string]$Exe = "target/release/urban_life.exe", [string]$Out = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "docs/sandbox/bugs"), [string]$Tag = "after")
+param([string]$Exe = "target/release/hidden_neighborhood.exe", [string]$Out = (Join-Path $(if ($env:HIDDEN_NEIGHBORHOOD_DATA) { $env:HIDDEN_NEIGHBORHOOD_DATA } elseif ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "hidden_neighborhood" }) "docs/sandbox/bugs"), [string]$Tag = "after")
 $repros = @(
     @{ name = "bug1-kerb-across-junction"; args = "--map london-hackney --size 300 --species fox --at 152,25.5 --heading 80 --cam-distance 1.2" },
     @{ name = "bug2-sunk-in-road";         args = "--map london-hackney --size 300 --species rat --at 150,24 --heading 80 --cam-distance 0.5" },

@@ -8,7 +8,9 @@ use crate::geom::{lerp2 as lerp, to_bevy, unit, Geo};
 use crate::paint::{self, candy, grass, mix, shade, tone};
 use crate::surface::{self, Surface};
 use crate::vernacular;
-use crate::world_mesh::{foliage, Chunks, CHUNK};
+use crate::world_mesh::{foliage, Chunks};
+
+const SHEET_CHUNK: f32 = 50.0;
 
 const CELL: f32 = 2.0;
 const FINE: f32 = 0.0625;
@@ -38,8 +40,15 @@ struct Sheet<'a> {
     streets: vernacular::Streets,
     open: (Color, Surface),
     arid: bool,
+    road_surf: Vec<(Surface, Color)>,
+    alley_surf: Vec<(Surface, Color)>,
+    sidewalk_surf: Vec<(Surface, Color)>,
+    path_surf: Vec<(Surface, Color)>,
+    paving_table: [Option<(Surface, Color)>; 13],
+    nature_areas: Vec<(usize, MapVec2, MapVec2)>,
 }
 
+#[derive(Clone, Copy)]
 struct Corner {
     p: MapVec2,
     k: Key,
@@ -101,10 +110,9 @@ fn corners(line: &[MapVec2], top: &[f32]) -> Vec<usize> {
 impl Sheet<'_> {
     fn key(&self, p: MapVec2) -> Key {
         let g = self.map.footing(p);
-        let plain = |w: &sim::map::Way| vernacular::road(w, self.map).0 == Surface::Asphalt;
         match g.cover {
-            Cover::Street if plain(&self.map.roads[g.of as usize]) => (Cover::Street, u32::MAX),
-            Cover::Alley if plain(&self.map.alleys[g.of as usize]) => (Cover::Street, u32::MAX),
+            Cover::Street if self.road_surf[g.of as usize].0 == Surface::Asphalt => (Cover::Street, u32::MAX),
+            Cover::Alley if self.alley_surf[g.of as usize].0 == Surface::Asphalt => (Cover::Street, u32::MAX),
             Cover::Sidewalk if self.streets.pavement.0 == Surface::Asphalt && self.map.roads[g.of as usize].sidewalk_surface.is_none() => (Cover::Sidewalk, u32::MAX),
             Cover::Carriageway | Cover::Bay | Cover::Cycleway | Cover::Hump | Cover::Footway => (g.cover, self.map.areas[g.of as usize].surface.map_or(u32::MAX, |s| s as u32)),
             Cover::Park | Cover::Field | Cover::Wood | Cover::Wetland | Cover::Grass | Cover::Planting | Cover::Bank | Cover::Paved | Cover::Open => (g.cover, u32::MAX),
@@ -130,7 +138,7 @@ impl Sheet<'_> {
         let t = |salt: u32| (vary(of as f32 * 7.7, of as f32 * 3.1, salt) % 18) as f32 / 300.0;
         let recorded = |fallback: (Surface, Color)| {
             let way = map.roads.iter().min_by(|a, b| sim::map::dist_to_way(at, a).total_cmp(&sim::map::dist_to_way(at, b)));
-            let (s, c) = SURFACES.iter().find(|s| **s as u32 == of).and_then(|s| vernacular::paving(*s)).unwrap_or(fallback);
+            let (s, c) = SURFACES.iter().position(|s| *s as u32 == of).and_then(|i| self.paving_table[i]).unwrap_or(fallback);
             (c, s, way.map_or(0.0, |w| along(&w.points)))
         };
         match cover {
@@ -148,26 +156,22 @@ impl Sheet<'_> {
             Cover::Street | Cover::Alley if of == u32::MAX => (self.streets.road.1, Surface::Asphalt, 0.0),
             Cover::Street | Cover::Alley => {
                 let w = &map.ways(if cover == Cover::Alley { WayKind::Alley } else { WayKind::Road })[of as usize];
-                let (s, c) = vernacular::road(w, map);
+                let (s, c) = if cover == Cover::Alley { self.alley_surf[of as usize] } else { self.road_surf[of as usize] };
                 (c, s, along(&w.points))
             }
             Cover::Sidewalk => {
-                let (s, c) = if of == u32::MAX {
-                    self.streets.pavement
-                } else {
-                    map.roads[of as usize].sidewalk_surface.and_then(vernacular::paving).unwrap_or(self.streets.pavement)
-                };
+                let (s, c) = if of == u32::MAX { self.streets.pavement } else { self.sidewalk_surf[of as usize] };
                 (c, s, if of == u32::MAX { 0.0 } else { along(&map.roads[of as usize].points) })
             }
             Cover::Path | Cover::Stair => {
                 let w = &map.paths[of as usize];
-                let in_nature = map.areas.iter().any(|a| matches!(a.kind, AreaKind::Park | AreaKind::Field | AreaKind::Wetland | AreaKind::Wood) && point_in_polygon(at, &a.polygon));
+                let in_nature = self.nature_areas.iter().any(|&(idx, lo, hi)| at.x >= lo.x && at.x <= hi.x && at.y >= lo.y && at.y <= hi.y && point_in_polygon(at, &map.areas[idx].polygon));
                 let (s, c) = match w.surface {
                     Some(StreetSurface::Concrete) => self.streets.pavement,
                     None if w.unpaved && in_nature => (Surface::Soil, candy(132, 114, 92)),
                     None if !w.unpaved && in_nature => (Surface::Asphalt, candy(104, 103, 101)),
                     None if !w.unpaved => self.streets.pavement,
-                    _ => vernacular::road(w, map),
+                    _ => self.path_surf[of as usize],
                 };
                 (c, s, along(&w.points))
             }
@@ -381,6 +385,7 @@ impl Sheet<'_> {
     }
 
     fn cell(&self, g: &mut Part, mut c: [Corner; 4], size: f32) {
+        let orig = c;
         let o = c[0].p;
         if size <= FINE * 4.0 || size <= 1.0 && c.iter().any(|c| !c.k.0.soft()) {
             c.iter_mut().filter(|c| c.k.0.soft()).for_each(|c| c.k = self.bridged(c.p).unwrap_or(c.k));
@@ -407,15 +412,17 @@ impl Sheet<'_> {
         }
         let h = size * 0.5;
         let at = |x: f32, y: f32| self.corner(MapVec2::new(o.x + x, o.y + y));
-        for (x, y) in [(0.0, 0.0), (h, 0.0), (h, h), (0.0, h)] {
-            self.cell(g, [at(x, y), at(x + h, y), at(x + h, y + h), at(x, y + h)], h);
-        }
+        let (m01, m12, m23, m30, ctr) = (at(h, 0.0), at(size, h), at(h, size), at(0.0, h), at(h, h));
+        self.cell(g, [orig[0], m01, ctr, m30], h);
+        self.cell(g, [m01, orig[1], m12, ctr], h);
+        self.cell(g, [ctr, m12, orig[2], m23], h);
+        self.cell(g, [m30, ctr, m23, orig[3]], h);
     }
 
     fn chunk(&self, (cx, cy): (i32, i32)) -> Part {
         let mut g = Part::default();
-        let (x0, y0) = (cx as f32 * CHUNK, cy as f32 * CHUNK);
-        let (x1, y1) = ((x0 + CHUNK).min(self.map.width), (y0 + CHUNK).min(self.map.height));
+        let (x0, y0) = (cx as f32 * SHEET_CHUNK, cy as f32 * SHEET_CHUNK);
+        let (x1, y1) = ((x0 + SHEET_CHUNK).min(self.map.width), (y0 + SHEET_CHUNK).min(self.map.height));
         let mut y = y0;
         while y < y1 {
             let mut x = x0;
@@ -457,23 +464,39 @@ pub fn build(c: &mut Chunks, ground: &mut Geo, stands: &mut Vec<Stand>, map: &Ma
     let open = if arid { (candy(182, 158, 124), Surface::Soil) } else if urban_paved { (streets.paved_core.1, streets.paved_core.0) } else { (grass(0.80), Surface::Grass) };
     crate::backdrop::build(map, ground, stands, open.0, open.1);
     ground.paint(tone(&look::ROAD, 0.9), Surface::Soil, 0.0);
-    let (nx, ny) = ((map.width / CELL).ceil() as i32, (map.height / CELL).ceil() as i32);
-    let at = |x: i32, y: i32| MapVec2::new((x as f32 * CELL).min(map.width), (y as f32 * CELL).min(map.height));
-    let under = |x: i32, y: i32| {
-        let p = at(x, y);
-        let low = (-2..=2).flat_map(|i| (-2..=2).map(move |j| (i, j))).map(|(i, j)| map.terrain_height(MapVec2::new(p.x + i as f32, p.y + j as f32))).fold(f32::MAX, f32::min);
-        to_bevy(p, low - 0.25)
-    };
-    for (x, y) in (0..nx).flat_map(|x| (0..ny).map(move |y| (x, y))) { ground.quad(under(x, y), under(x + 1, y), under(x + 1, y + 1), under(x, y + 1), Vec3::Y); }
-    let sheet = Sheet { map, streets, open, arid };
-    let keys: Vec<(i32, i32)> = (0..(map.width / CHUNK).ceil() as i32).flat_map(|x| (0..(map.height / CHUNK).ceil() as i32).map(move |y| (x, y))).collect();
-    let parts: Vec<Part> = std::thread::scope(|s| {
-        let jobs: Vec<_> = keys.iter().map(|&k| { let sheet = &sheet; s.spawn(move || sheet.chunk(k)) }).collect();
-        jobs.into_iter().map(|j| j.join().unwrap()).collect()
-    });
+    let (nx, ny) = ((map.width / CELL).ceil() as usize, (map.height / CELL).ceil() as usize);
+    let has_terrain = map.terrain.is_some();
+    let under_verts: Vec<Vec3> = (0..=nx)
+        .flat_map(|x| {
+            (0..=ny).map(move |y| {
+                let p = MapVec2::new((x as f32 * CELL).min(map.width), (y as f32 * CELL).min(map.height));
+                let low = if has_terrain {
+                    (-2..=2).flat_map(|i| (-2..=2).map(move |j| (i, j))).map(|(i, j)| map.terrain_height(MapVec2::new(p.x + i as f32, p.y + j as f32))).fold(f32::MAX, f32::min)
+                } else {
+                    0.0
+                };
+                to_bevy(p, low - 0.25)
+            })
+        })
+        .collect();
+    let stride = ny + 1;
+    for x in 0..nx {
+        for y in 0..ny {
+            ground.quad(under_verts[x * stride + y], under_verts[(x + 1) * stride + y], under_verts[(x + 1) * stride + y + 1], under_verts[x * stride + y + 1], Vec3::Y);
+        }
+    }
+    let road_surf: Vec<(Surface, Color)> = map.roads.iter().map(|w| vernacular::road(w, map)).collect();
+    let alley_surf: Vec<(Surface, Color)> = map.alleys.iter().map(|w| vernacular::road(w, map)).collect();
+    let sidewalk_surf: Vec<(Surface, Color)> = map.roads.iter().map(|w| w.sidewalk_surface.and_then(vernacular::paving).unwrap_or(streets.pavement)).collect();
+    let path_surf: Vec<(Surface, Color)> = map.paths.iter().map(|w| vernacular::road(w, map)).collect();
+    let paving_table = SURFACES.map(vernacular::paving);
+    let nature_areas = map.areas.iter().enumerate().filter(|(_, a)| matches!(a.kind, AreaKind::Park | AreaKind::Field | AreaKind::Wetland | AreaKind::Wood)).map(|(i, a)| { let (lo, hi) = sim::map::bbox(&a.polygon); (i, lo, hi) }).collect();
+    let sheet = Sheet { map, streets, open, arid, road_surf, alley_surf, sidewalk_surf, path_surf, paving_table, nature_areas };
+    let keys: Vec<(i32, i32)> = (0..(map.width / SHEET_CHUNK).ceil() as i32).flat_map(|x| (0..(map.height / SHEET_CHUNK).ceil() as i32).map(move |y| (x, y))).collect();
+    let parts = sim::par::map(&keys, |&k| sheet.chunk(k));
     let mut kerbs = Vec::new();
     for (&(x, y), part) in keys.iter().zip(parts) {
-        c.at(MapVec2::new(x as f32 * CHUNK, y as f32 * CHUNK)).flat.append_transformed(&part.0, &Transform::IDENTITY);
+        c.at(MapVec2::new(x as f32 * SHEET_CHUNK, y as f32 * SHEET_CHUNK)).flat.append(&part.0);
         kerbs.extend(part.1);
     }
     for line in chains(kerbs) { sheet.kerb(c, &line); }
@@ -490,15 +513,15 @@ pub fn build(c: &mut Chunks, ground: &mut Geo, stands: &mut Vec<Stand>, map: &Ma
     for a in &map.areas { area_lines(c, a); }
     for p in map.props.iter().filter(|p| p.kind.fixture() == Some(area::FixtureKind::MiniRoundabout)) {
         let g = &mut c.at(p.pos).flat;
-        g.colour(tone(&look::PAVEMENT, 1.0));
+        road_paint(g, candy(224, 222, 214), streets.road.1, 0.35);
         let ring: Vec<MapVec2> = (0..=16).map(|i| { let a = i as f32 * std::f32::consts::TAU / 16.0; MapVec2::new(p.pos.x + 1.3 * a.cos(), p.pos.y + 1.3 * a.sin()) }).collect();
         g.polygon(&ring[..16], PAINT_Y);
     }
-    for w in &map.railways { track(c, w); }
+    for w in map.railways.iter().filter(|w| !w.is_bridge()) { track(c, map, w); }
     stop_lines(c, map);
     for k in &map.marks {
         let g = &mut c.at(mid(k.a, k.b)).flat;
-        g.colour(tone(&look::PAVEMENT, 1.0));
+        road_paint(g, candy(224, 222, 214), streets.road.1, 0.35);
         g.strip(&[k.a, k.b], k.width, PAINT_Y);
     }
     c.finish(&marks, map, None);
@@ -607,24 +630,46 @@ fn area_lines(c: &mut Chunks, a: &sim::map::Area) {
     }
 }
 
-fn track(c: &mut Chunks, w: &sim::map::Way) {
+fn road_paint(g: &mut Geo, col: Color, road_col: Color, wear: f32) {
+    let w = wear.clamp(0.05, 0.95);
+    g.paint(mix(col, road_col, 0.1 + 0.16 * w), Surface::Asphalt, w);
+}
+
+fn track(c: &mut Chunks, map: &MapData, w: &sim::map::Way) {
     let total = w.along_to(w.points.len() - 1);
+    if total < 0.2 {
+        return;
+    }
     let tram = w.class == Some(StreetClass::Tram);
     let side = |s: f32, d: f32| { let (p, u) = w.at(s); MapVec2::new(p.x - u.y * d, p.y + u.x * d) };
-    for i in 0..(total / SLEEPER_M) as usize {
-        let (s0, s1) = (i as f32 * SLEEPER_M, (i + 1) as f32 * SLEEPER_M);
+    let steps = (total / SLEEPER_M).ceil().max(1.0) as usize;
+    for i in 0..steps {
+        let (s0, s1) = (i as f32 * SLEEPER_M, ((i + 1) as f32 * SLEEPER_M).min(total));
+        let seg = s1 - s0;
+        if seg < 0.02 {
+            continue;
+        }
         let (p, u) = w.at(s0);
+        let embedded = tram && map.footing(p).cover != Cover::Rail && map.roads.iter().any(|r| sim::map::dist_to_way(p, r) < r.width * 0.5 + 0.8);
         let g = c.at(p);
-        if tram {
-            g.flat.colour(tone(&look::ROAD, 0.35));
-            for d in [-0.72, 0.72] { g.flat.strip(&[side(s0, d), side(s1, d)], 0.07, PAINT_Y); }
+        if embedded {
+            g.flat.paint(candy(24, 25, 27), Surface::Asphalt, 0.4);
+            for d in [-0.675, 0.675] { g.flat.strip(&[side(s0, d), side(s1, d)], 0.045, PAINT_Y); }
+            g.flat.paint(candy(166, 170, 174), Surface::Metal, 0.2);
+            for d in [-0.725, 0.725] { g.flat.strip(&[side(s0, d), side(s1, d)], 0.06, PAINT_Y + 0.006); }
             continue;
         }
         let yaw = u.y.atan2(u.x);
         g.solid.paint(tone(&look::CONCRETE, 0.8), Surface::Concrete, 0.0);
-        g.solid.cuboid(to_bevy(p, 0.03), Vec3::new(0.26, 0.14, 2.5), yaw);
-        g.solid.paint(tone(&look::ROAD, 0.55), Surface::Metal, 0.0);
-        for d in [-0.72, 0.72] { g.solid.cuboid(to_bevy(side(s0 + SLEEPER_M * 0.5, d), 0.17), Vec3::new(SLEEPER_M + 0.01, 0.15, 0.07), yaw); }
+        g.solid.cuboid(to_bevy(p, 0.03), Vec3::new(0.24, 0.12, 2.45), yaw);
+        let sm = s0 + seg * 0.5;
+        for d in [-0.72, 0.72] {
+            let r = side(sm, d);
+            g.solid.paint(candy(88, 78, 70), Surface::Metal, 0.3);
+            g.solid.cuboid(to_bevy(r, 0.13), Vec3::new(seg + 0.01, 0.09, 0.044), yaw);
+            g.solid.paint(candy(168, 172, 176), Surface::Metal, 0.15);
+            g.solid.cuboid(to_bevy(r, 0.19), Vec3::new(seg + 0.01, 0.045, 0.07), yaw);
+        }
     }
 }
 
@@ -647,12 +692,14 @@ fn stop_lines(c: &mut Chunks, map: &MapData) {
             let controlled = map.props.iter().any(|s| matches!(s.kind, PropKind::StopSign | PropKind::TrafficLight) && apart(s.pos, q) < 9.0);
             let n = MapVec2::new(-heading.y * k, heading.x * k);
             let (lo, hi) = if w.oneway == Some(true) { (-w.width * 0.5, w.width * 0.5) } else { (0.0, w.width * 0.5) };
+            let road_col = vernacular::road(w, map).1;
+            let wear = surface::road_wear(w);
             let mut line = |row: f32, dash: f32, gap: f32, wide: f32| {
                 let mut s = lo + 0.15;
                 while s + dash <= hi - 0.1 {
                     let m = MapVec2::new(q.x + n.x * (s + dash * 0.5) - heading.x * row, q.y + n.y * (s + dash * 0.5) - heading.y * row);
-                    c.at(m).flat.colour(tone(&look::PAVEMENT, 1.0));
-                    stripe(c, m, n, dash, wide);
+                    road_paint(&mut c.at(m).flat, candy(226, 224, 218), road_col, wear);
+                    stripe(c, m, n, dash, wide, PAINT_Y);
                     s += dash + gap;
                 }
             };
@@ -665,9 +712,9 @@ fn stop_lines(c: &mut Chunks, map: &MapData) {
     }
 }
 
-fn stripe(c: &mut Chunks, m: MapVec2, dir: MapVec2, len: f32, wid: f32) {
+fn stripe(c: &mut Chunks, m: MapVec2, dir: MapVec2, len: f32, wid: f32, lift: f32) {
     let at = |s: f32, t: f32| MapVec2::new(m.x + dir.x * s - dir.y * t, m.y + dir.y * s + dir.x * t);
-    c.at(m).flat.polygon(&[at(-len * 0.5, -wid * 0.5), at(len * 0.5, -wid * 0.5), at(len * 0.5, wid * 0.5), at(-len * 0.5, wid * 0.5)], PAINT_Y);
+    c.at(m).flat.polygon(&[at(-len * 0.5, -wid * 0.5), at(len * 0.5, -wid * 0.5), at(len * 0.5, wid * 0.5), at(-len * 0.5, wid * 0.5)], lift);
 }
 
 fn cycle_symbol(g: &mut Geo, pos: MapVec2, dir: MapVec2) {
@@ -679,23 +726,32 @@ fn cycle_symbol(g: &mut Geo, pos: MapVec2, dir: MapVec2) {
         }).collect();
         g.strip(&ring, 0.07, PAINT_Y);
     }
-    for points in [vec![at(-0.55, 0.0), at(-0.2, 0.35), at(0.2, 0.35), at(-0.1, 0.0), at(-0.55, 0.0)], vec![at(-0.2, 0.35), at(-0.1, 0.0)], vec![at(0.55, 0.0), at(0.2, 0.5), at(0.4, 0.5)]] {
+    for points in [
+        vec![at(-0.55, 0.0), at(-0.2, 0.35), at(0.2, 0.35), at(-0.1, 0.0), at(-0.55, 0.0)],
+        vec![at(-0.2, 0.35), at(-0.1, 0.0)],
+        vec![at(0.55, 0.0), at(0.2, 0.5), at(0.4, 0.5)],
+        vec![at(1.25, -0.35), at(1.65, 0.0), at(1.25, 0.35)],
+    ] {
         g.strip(&points, 0.07, PAINT_Y);
     }
 }
 
 fn markings(c: &mut Chunks, map: &MapData, w: &sim::map::Way) {
-    if !matches!(vernacular::road(w, map).0, Surface::Asphalt | Surface::Concrete) { return }
+    let (road_surf, road_col) = vernacular::road(w, map);
+    if !matches!(road_surf, Surface::Asphalt | Surface::Concrete) { return }
+    let wear = surface::road_wear(w);
     let total = w.along_to(w.points.len() - 1);
     let white = candy(228, 226, 220);
     let yellow = candy(224, 182, 58);
+    let bike_tint = mix(road_col, candy(54, 118, 82), 0.36);
     let (right, left) = w.travel_bounds();
     let clear = |p: MapVec2| !map.roads.iter().chain(&map.alleys).any(|o| !std::ptr::eq(o, w) && !o.service && sim::map::dist_to_way(p, o) < o.width * 0.5 + 1.0)
-        && !map.crossings.iter().any(|x| x.marks.is_some() && { let d = MapVec2::new(p.x - x.at.x, p.y - x.at.y); (d.x * x.along.x + d.y * x.along.y).abs() < 2.8 && (d.x * x.along.y - d.y * x.along.x).abs() < x.width * 0.5 });
+        && !map.crossings.iter().any(|x| (x.marks.is_some() || x.signals) && { let d = MapVec2::new(p.x - x.at.x, p.y - x.at.y); (d.x * x.along.x + d.y * x.along.y).abs() < 2.8 && (d.x * x.along.y - d.y * x.along.x).abs() < x.width * 0.5 });
     let mut lines: Vec<(f32, f32, f32, f32, Color)> = Vec::new();
     let major = matches!(w.class, Some(StreetClass::Motorway | StreetClass::Arterial | StreetClass::Collector));
     let lanes = w.lanes.unwrap_or(if w.oneway == Some(true) { 1 } else if w.width >= 10.5 { 4 } else { 2 }).clamp(1, 8);
-    if w.center_marking == Some(true) && w.oneway != Some(true) {
+    let has_center = w.oneway != Some(true) && (w.center_marking == Some(true) || (w.center_marking.is_none() && (major || (!w.service && lanes >= 2 && w.width >= 6.8))));
+    if has_center {
         let centre = (left + right) * 0.5;
         if major && w.width >= 8.0 {
             lines.extend([(centre - 0.12, 1.0, 1.0, 0.12, yellow), (centre + 0.12, 1.0, 1.0, 0.12, yellow)]);
@@ -721,18 +777,32 @@ fn markings(c: &mut Chunks, map: &MapData, w: &sim::map::Way) {
         let cycle = w.cycle_width(side > 0.0);
         let depth = parking.map_or(0.0, parking_depth);
         let edge = w.width * 0.5 - depth;
-        if cycle > 0.0 { lines.push((side * (edge - cycle), 1.0, 1.0, 0.12, white)); }
+        if cycle > 0.0 {
+            let lane_mid = side * (edge - cycle * 0.5);
+            let lane_w = (cycle - 0.16).max(0.6);
+            let mut s = 0.0;
+            while s + 1.5 <= total {
+                let (p, u) = w.at(s + 0.75);
+                let q = MapVec2::new(p.x - u.y * lane_mid, p.y + u.x * lane_mid);
+                if clear(q) {
+                    c.at(q).flat.paint(bike_tint, Surface::Asphalt, wear);
+                    stripe(c, q, u, 1.52, lane_w, PAINT_Y * 0.6);
+                }
+                s += 1.5;
+            }
+            lines.push((side * (edge - cycle), 1.0, 1.0, 0.14, white));
+        }
         if depth > 0.0 && cycle > 0.0 { lines.push((side * edge, 1.0, 1.0, 0.08, white)); }
         let mut s = 10.0;
         while cycle > 0.0 && s < total {
             let (p, u) = w.at(s);
             let q = MapVec2::new(p.x - u.y * side * (edge - cycle * 0.5), p.y + u.x * side * (edge - cycle * 0.5));
-            if [-1.0, 0.0, 1.0].iter().all(|d| clear(MapVec2::new(q.x + u.x * d, q.y + u.y * d))) {
+            if [-1.0, 0.0, 1.0, 1.8].iter().all(|d| clear(MapVec2::new(q.x + u.x * d, q.y + u.y * d))) {
                 let g = &mut c.at(q).flat;
-                g.colour(white);
+                road_paint(g, white, bike_tint, wear);
                 cycle_symbol(g, q, u);
             }
-            s += 20.0;
+            s += 18.0;
         }
     }
     for (off, dash, period, wid, colour) in lines {
@@ -741,8 +811,8 @@ fn markings(c: &mut Chunks, map: &MapData, w: &sim::map::Way) {
             let (p, u) = w.at(s + dash * 0.5);
             let q = MapVec2::new(p.x - u.y * off, p.y + u.x * off);
             if clear(q) {
-                c.at(q).flat.colour(colour);
-                stripe(c, q, u, dash, wid);
+                road_paint(&mut c.at(q).flat, colour, road_col, wear);
+                stripe(c, q, u, dash, wid, PAINT_Y);
             }
             s += period;
         }
@@ -750,10 +820,14 @@ fn markings(c: &mut Chunks, map: &MapData, w: &sim::map::Way) {
 }
 
 fn crossings(c: &mut Chunks, map: &MapData) {
-    let white = tone(&look::PAVEMENT, 1.0);
+    let white = candy(228, 226, 220);
     let usual = CrossingMarkings::Zebra;
+    let default_road = vernacular::streets(map).road.1;
     for x in &map.crossings {
         let n = MapVec2::new(-x.along.y, x.along.x);
+        let (road_col, wear) = map.roads.iter()
+            .min_by(|a, b| sim::map::dist_to_way(x.at, a).total_cmp(&sim::map::dist_to_way(x.at, b)))
+            .map_or((default_road, 0.35), |w| (vernacular::road(w, map).1, surface::road_wear(w)));
         if x.island {
             let g = &mut c.at(x.at).solid;
             let yaw = x.along.y.atan2(x.along.x);
@@ -764,19 +838,19 @@ fn crossings(c: &mut Chunks, map: &MapData) {
             let tactile_col = candy(198, 174, 140);
             for side in [-1.0f32, 1.0] {
                 let m = MapVec2::new(x.at.x + n.x * side * (x.width * 0.5 + 0.35), x.at.y + n.y * side * (x.width * 0.5 + 0.35));
-                c.at(m).flat.colour(tactile_col);
-                stripe(c, m, x.along, 1.8, 0.55);
+                c.at(m).flat.paint(tactile_col, Surface::Tiles, 0.0);
+                stripe(c, m, x.along, 1.8, 0.55, PAINT_Y);
             }
         }
-        let Some(marks) = x.marks else { continue };
+        let Some(marks) = x.marks.or_else(|| x.signals.then_some(CrossingMarkings::Lines)) else { continue };
         let marks = if marks == CrossingMarkings::Marked { usual } else { marks };
         let mut paint = |s: f32, off: f32, len: f32, wid: f32| {
             let m = MapVec2::new(x.at.x + x.along.x * s + n.x * off, x.at.y + x.along.y * s + n.y * off);
-            c.at(m).flat.colour(white);
-            stripe(c, m, x.along, len, wid);
+            road_paint(&mut c.at(m).flat, white, road_col, wear);
+            stripe(c, m, x.along, len, wid, PAINT_Y);
         };
-        let half = x.width * 0.5 - 0.5;
-        if matches!(marks, CrossingMarkings::Lines | CrossingMarkings::Ladder) { for s in [-1.5f32, 1.5] { paint(s, 0.0, 0.25, half * 2.0); } }
+        let half = (x.width * 0.5 - 0.35).max(0.6);
+        if matches!(marks, CrossingMarkings::Lines | CrossingMarkings::Ladder) { for s in [-1.5f32, 1.5] { paint(s, 0.0, 0.3, half * 2.0); } }
         let (bar, period, long) = match marks { CrossingMarkings::Zebra => (0.5, 1.0, 2.6), CrossingMarkings::Ladder => (0.35, 0.9, 2.6), CrossingMarkings::Dots => (0.12, 0.5, 0.12), _ => continue };
         let mut off = -half + bar * 0.5;
         while off <= half - bar * 0.5 {
@@ -918,9 +992,37 @@ fn ground_cover(c: &mut Chunks, map: &MapData) {
 }
 
 fn bridge_deck(chunks: &mut Chunks, w: &sim::map::Way, map: &MapData) {
+    let total = w.along_to(w.points.len() - 1);
+    if total < 0.2 {
+        return;
+    }
     let half = w.width * 0.5;
+    let rail = matches!(w.class, Some(StreetClass::Railway | StreetClass::Tram));
+    let major = matches!(w.class, Some(StreetClass::Motorway | StreetClass::Arterial | StreetClass::Collector));
+    let has_center = !rail && w.oneway != Some(true) && (w.center_marking == Some(true) || (w.center_marking.is_none() && (major || (!w.service && w.width >= 6.8))));
+    let road_bridge = !rail && w.width >= 4.2;
+    let thick = (0.55 + w.width * 0.03).clamp(0.55, 0.95);
+    let (surface, colour) = if rail { (Surface::Gravel, candy(128, 122, 114)) } else { vernacular::road(w, map) };
+    let wear = surface::road_wear(w);
     let mut along = 0.0;
-    let mut next_pier = 6.0;
+    let mut next_pier = 8.0;
+    for end_s in [0.0f32, total] {
+        let (p, u) = w.at(end_s);
+        let h = map.bridge_height(w, end_s);
+        let base = map.ground_height(p);
+        if h - base > 0.25 {
+            let yaw = u.y.atan2(u.x);
+            let l = chunks.at(p);
+            let h_wall = (h - thick + 0.12) - (base - 1.5);
+            l.solid.paint(tone(&look::CONCRETE, 0.78), Surface::Concrete, 0.0);
+            l.solid.cuboid(to_bevy(p, (base - 1.5) + h_wall * 0.5), Vec3::new(1.5, h_wall, w.width + 0.9), yaw);
+            let wing_dir = if end_s < 0.1 { -1.0 } else { 1.0 };
+            for sgn in [-1.0f32, 1.0] {
+                let wp = MapVec2::new(p.x + u.x * wing_dir * 0.9 - u.y * sgn * (half + 0.35), p.y + u.y * wing_dir * 0.9 + u.x * sgn * (half + 0.35));
+                l.solid.cuboid(to_bevy(wp, (base - 1.5) + h_wall * 0.45), Vec3::new(1.2, h_wall * 0.9, 0.36), yaw);
+            }
+        }
+    }
     for seg in w.points.windows(2) {
         let (a, b) = (seg[0], seg[1]);
         let len = (b.x - a.x).hypot(b.y - a.y);
@@ -928,46 +1030,78 @@ fn bridge_deck(chunks: &mut Chunks, w: &sim::map::Way, map: &MapData) {
             continue;
         }
         let (ux, uy) = ((b.x - a.x) / len, (b.y - a.y) / len);
+        let yaw = uy.atan2(ux);
         let (nx, ny) = (-uy * half, ux * half);
         let k = (len / 1.0).ceil().max(1.0) as usize;
         for i in 0..k {
             let (s0, s1) = (len * i as f32 / k as f32, len * (i + 1) as f32 / k as f32);
             let (p0, p1) = (MapVec2::new(a.x + ux * s0, a.y + uy * s0), MapVec2::new(a.x + ux * s1, a.y + uy * s1));
             let (h0, h1) = (map.bridge_height(w, along + s0), map.bridge_height(w, along + s1));
-            let l = chunks.at(lerp(p0, p1, 0.5));
+            let pm = lerp(p0, p1, 0.5);
+            let hm = (h0 + h1) * 0.5;
+            let seg_len = s1 - s0;
+            let l = chunks.at(pm);
             let side = |p: MapVec2, sgn: f32| MapVec2::new(p.x + nx * sgn, p.y + ny * sgn);
-            let (surface, colour) = vernacular::road(w, map);
-            let thick = 0.45;
             l.solid.paint(colour, surface, surface::along(ux, uy));
             l.solid.quad(to_bevy(side(p0, 1.0), h0), to_bevy(side(p1, 1.0), h1), to_bevy(side(p1, -1.0), h1), to_bevy(side(p0, -1.0), h0), Vec3::Y);
-            if w.center_marking == Some(true) && (along + s0).rem_euclid(6.0) < 3.0 {
+            if has_center && (along + s0).rem_euclid(6.0) < 3.0 {
                 let lw = 0.08;
                 let ln = MapVec2::new(-uy * lw, ux * lw);
-                l.solid.paint(candy(228, 226, 220), Surface::Plain, 0.0);
-                l.solid.quad(to_bevy(p0 + ln, h0 + 0.025), to_bevy(p1 + ln, h1 + 0.025), to_bevy(p1 - ln, h1 + 0.025), to_bevy(p0 - ln, h0 + 0.025), Vec3::Y);
+                road_paint(&mut l.solid, candy(228, 226, 220), colour, wear);
+                l.solid.quad(to_bevy(p0 + ln, h0 + 0.018), to_bevy(p1 + ln, h1 + 0.018), to_bevy(p1 - ln, h1 + 0.018), to_bevy(p0 - ln, h0 + 0.018), Vec3::Y);
+            }
+            if rail {
+                l.solid.paint(tone(&look::CONCRETE, 0.8), Surface::Concrete, 0.0);
+                l.solid.cuboid(to_bevy(pm, hm + 0.05), Vec3::new(0.24, 0.1, 2.45), yaw);
+                for d in [-0.72f32, 0.72] {
+                    let r = MapVec2::new(pm.x - uy * d, pm.y + ux * d);
+                    l.solid.paint(candy(168, 172, 176), Surface::Metal, 0.15);
+                    l.solid.cuboid(to_bevy(r, hm + 0.15), Vec3::new(seg_len + 0.02, 0.12, 0.07), yaw);
+                }
             }
             l.solid.paint(tone(&look::CONCRETE, 0.72), Surface::Concrete, 0.0);
             l.solid.quad(to_bevy(side(p0, -1.0), h0 - thick), to_bevy(side(p1, -1.0), h1 - thick), to_bevy(side(p1, 1.0), h1 - thick), to_bevy(side(p0, 1.0), h0 - thick), Vec3::NEG_Y);
-            l.solid.colour(tone(&look::PAVEMENT, 0.6));
             for sgn in [1.0f32, -1.0] {
                 let out = Vec3::new(nx * sgn, 0.0, -ny * sgn);
-                l.solid.quad(to_bevy(side(p0, sgn), h0 - thick), to_bevy(side(p1, sgn), h1 - thick), to_bevy(side(p1, sgn), h1 + 0.06), to_bevy(side(p0, sgn), h0 + 0.06), out);
-                l.solid.quad(to_bevy(side(p0, sgn), h0 + 0.06), to_bevy(side(p1, sgn), h1 + 0.06), to_bevy(side(p1, sgn), h1 - thick), to_bevy(side(p0, sgn), h0 - thick), -out);
-                for y in [0.55, 1.1] {
-                    let from = to_bevy(side(p0, sgn), h0 + y);
-                    let delta = to_bevy(side(p1, sgn), h1 + y) - from;
-                    l.solid.taper(from, delta.normalize(), delta.length(), 0.035, 0.035, 6);
+                l.solid.paint(tone(&look::CONCRETE, 0.84), Surface::Concrete, 0.0);
+                l.solid.quad(to_bevy(side(p0, sgn), h0 - thick), to_bevy(side(p1, sgn), h1 - thick), to_bevy(side(p1, sgn), h1 + 0.14), to_bevy(side(p0, sgn), h0 + 0.14), out);
+                let kerb_p = MapVec2::new(pm.x - uy * sgn * (half - 0.14), pm.y + ux * sgn * (half - 0.14));
+                l.solid.cuboid(to_bevy(kerb_p, hm + 0.1), Vec3::new(seg_len + 0.02, 0.2, 0.3), yaw);
+                if road_bridge {
+                    let par_p = MapVec2::new(pm.x - uy * sgn * (half + 0.02), pm.y + ux * sgn * (half + 0.02));
+                    l.solid.paint(tone(&look::CONCRETE, 0.88), Surface::Concrete, 0.0);
+                    l.solid.cuboid(to_bevy(par_p, hm + 0.44), Vec3::new(seg_len + 0.02, 0.88, 0.24), yaw);
+                    l.solid.paint(tone(&look::CONCRETE, 0.96), Surface::Concrete, 0.0);
+                    l.solid.cuboid(to_bevy(par_p, hm + 0.9), Vec3::new(seg_len + 0.02, 0.08, 0.3), yaw);
+                } else {
+                    l.solid.paint(candy(146, 152, 156), Surface::Galvanised, 0.0);
+                    for y in [0.55, 1.05] {
+                        let from = to_bevy(side(p0, sgn), h0 + y);
+                        let delta = to_bevy(side(p1, sgn), h1 + y) - from;
+                        l.solid.taper(from, delta.normalize_or_zero(), delta.length(), 0.035, 0.035, 6);
+                    }
+                    l.solid.cuboid(to_bevy(side(p0, sgn), h0 + 0.55), Vec3::new(0.06, 1.1, 0.06), yaw);
                 }
-                l.solid.cuboid(to_bevy(side(p0, sgn), h0 + 0.55), Vec3::new(0.06, 1.1, 0.06), 0.0);
             }
             while along + s1 >= next_pier {
                 let t = next_pier - along;
                 let c = MapVec2::new(a.x + ux * t, a.y + uy * t);
                 let h = map.bridge_height(w, next_pier);
                 let base = map.ground_height(c);
-                if h - base > 1.0 && !map.underpass_footprint(c) {
-                    let sq = [MapVec2::new(c.x - 0.35, c.y - 0.35), MapVec2::new(c.x + 0.35, c.y - 0.35), MapVec2::new(c.x + 0.35, c.y + 0.35), MapVec2::new(c.x - 0.35, c.y + 0.35)];
-                    l.solid.walls(&sq, base - 1.5, h - thick + 0.05);
+                if h - base > 0.8 && !map.underpass_footprint(c) {
+                    let cap_y = h - thick;
+                    let col_h = (cap_y + 0.05) - (base - 1.5);
+                    l.solid.paint(tone(&look::CONCRETE, 0.74), Surface::Concrete, 0.0);
+                    if w.width >= 5.0 {
+                        let span = (w.width * 0.72).max(2.4);
+                        l.solid.cuboid(to_bevy(c, cap_y - 0.32), Vec3::new(0.9, 0.7, span + 0.6), yaw);
+                        for sgn in [-1.0f32, 1.0] {
+                            let cp = MapVec2::new(c.x - uy * sgn * span * 0.38, c.y + ux * sgn * span * 0.38);
+                            l.solid.cuboid(to_bevy(cp, (base - 1.5) + col_h * 0.5), Vec3::new(0.75, col_h, 0.75), yaw);
+                        }
+                    } else {
+                        l.solid.cuboid(to_bevy(c, (base - 1.5) + col_h * 0.5), Vec3::new(0.75, col_h, 0.75), yaw);
+                    }
                 }
                 next_pier += 12.0;
             }

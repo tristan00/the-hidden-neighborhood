@@ -35,6 +35,8 @@ struct Lamp {
 @group(3) @binding(107) var details: texture_2d_array<f32>;
 @group(3) @binding(108) var<uniform> drain_cut: vec4<f32>;
 @group(3) @binding(109) var<uniform> drain_wells: array<array<vec4<f32>, 2>, 16>;
+@group(3) @binding(110) var<uniform> site: vec4<f32>;
+@group(3) @binding(111) var<uniform> env: vec4<f32>;
 
 fn side(a: vec2<f32>, b: vec2<f32>, p: vec2<f32>) -> f32 {
     return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
@@ -93,6 +95,10 @@ fn fragment(in: VertexOutput) {
 fn fragment(in: VertexOutput) -> FragmentOutput {
 @if(VISIBILITY_RANGE_DITHER)
     visibility_range_dither(in.position, in.visibility_range_dither);
+    var s: Slope;
+    let sharp = exp2(view.mip_bias);
+    s.x = dpdx(in.world_position.xyz) * sharp;
+    s.y = dpdy(in.world_position.xyz) * sharp;
     if (dug(in.world_position.xyz) || drain_clipped(in.world_position.xyz) || drain_dug(in.world_position.xyz)) {
         discard;
     }
@@ -102,8 +108,18 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     }
 }
     var out: FragmentOutput;
-@if(NORMAL_PREPASS)
-    out.normal = vec4<f32>(normalize(in.world_normal) * 0.5 + 0.5, 1.0);
+@if(NORMAL_PREPASS) {
+    var n_out = normalize(in.world_normal);
+@if(VERTEX_UVS_A) {
+    let kind = u32(round(in.uv.x));
+    let variant = in.uv.y;
+    if (!smooth_kind(kind) && kind != 28u && kind != 29u) {
+        let tap = surface(kind, variant, in.world_position.xyz, n_out, s);
+        n_out = normalize(n_out + tap.bend);
+    }
+}
+    out.normal = vec4<f32>(n_out * 0.5 + 0.5, 1.0);
+}
 @if(MOTION_VECTOR_PREPASS) {
     let now = view.unjittered_clip_from_world * in.world_position;
     let was = previous_view_uniforms.unjittered_clip_from_world * in.previous_world_position;
@@ -114,7 +130,7 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
 
 @if(!PREPASS_PIPELINE)
 fn mirrored(r: vec3<f32>, w: vec3<f32>, rough: f32) -> vec3<f32> {
-    let h = fog.base_color.rgb * 1.7;
+    let h = fog.base_color.rgb * 1.7 * max(env.x, 1.0);
     let a = atan2(r.z, r.x);
     let place = floor(w.x / 40.0) * 3.1 + floor(w.z / 40.0) * 7.7;
     let top = 0.05 + 0.2 * vnoise(vec2<f32>(a * 4.0 + place, place)) + 0.06 * vnoise(vec2<f32>(a * 22.0, place)) ;
@@ -127,7 +143,7 @@ fn mirrored(r: vec3<f32>, w: vec3<f32>, rough: f32) -> vec3<f32> {
 
 @if(!PREPASS_PIPELINE)
 fn skyline(r: vec3<f32>, w: vec3<f32>) -> vec3<f32> {
-    let h = fog.base_color.rgb * 1.7;
+    let h = fog.base_color.rgb * 1.7 * max(env.x, 1.0);
     let reach = max(length(r.xz), 0.05);
     let p = w.xz + r.xz / reach * 13.0;
     let high = 0.7 + r.y / reach * 13.0;
@@ -142,14 +158,101 @@ fn skyline(r: vec3<f32>, w: vec3<f32>) -> vec3<f32> {
 }
 
 @if(!PREPASS_PIPELINE)
-fn indoors(base: vec3<f32>, rough: f32, n: vec3<f32>, w: vec3<f32>, rooms: vec2<f32>, glow: f32) -> vec3<f32> {
+fn interior_map(w: vec3<f32>, n: vec3<f32>, v: vec3<f32>, tint: vec3<f32>) -> vec3<f32> {
+    let t = normalize(vec3<f32>(-n.z, 0.0, n.x));
+    let inward = -n;
+    let cw = 2.6;
+    let ch = 2.85;
+    let cd = 3.2;
+    let u_coord = dot(w, t);
+    let v_coord = w.y - env.z;
+    let wall_id = floor(dot(w.xz, n.xz) * 0.45);
+    let cell = vec2<f32>(floor(u_coord / cw), floor(v_coord / ch));
+    let lu = fract(u_coord / cw);
+    let lv = fract(v_coord / ch);
+    let r1 = hash2(cell + vec2<f32>(wall_id * 13.7, 3.1));
+    let r2 = hash2(cell + vec2<f32>(wall_id * 7.3 + 41.0, 19.7));
+    let r3 = hash2(cell + vec2<f32>(wall_id * 23.1 + 11.0, 53.3));
+    let ray_w = -v;
+    let rdx = dot(ray_w, t) / cw;
+    let rdy = ray_w.y / ch;
+    let rdz = max(dot(ray_w, inward), 0.06) / cd;
+    let tx = select(-lu / min(rdx, -1e-4), (1.0 - lu) / max(rdx, 1e-4), rdx >= 0.0);
+    let ty = select(-lv / min(rdy, -1e-4), (1.0 - lv) / max(rdy, 1e-4), rdy >= 0.0);
+    let tz = 1.0 / rdz;
+    let tmin = min(min(tx, ty), tz);
+    let hp = vec3<f32>(lu + rdx * tmin, lv + rdy * tmin, rdz * tmin);
+    let wall_col = mix(vec3<f32>(0.54, 0.50, 0.44), vec3<f32>(0.40, 0.44, 0.48), r2);
+    let floor_col = mix(vec3<f32>(0.24, 0.17, 0.11), vec3<f32>(0.20, 0.19, 0.18), r3);
+    let ceil_col = vec3<f32>(0.64, 0.62, 0.58);
+    let lit_room = step(0.62, r1);
+    var surf = wall_col;
+    var lamp_glow = vec3<f32>(0.0);
+    if (tmin == ty) {
+        if (rdy > 0.0) {
+            surf = ceil_col;
+            let ld = length(hp.xz - vec2<f32>(0.5, 0.45));
+            lamp_glow = vec3<f32>(1.0, 0.84, 0.56) * smoothstep(0.24, 0.05, ld) * lit_room * 0.9;
+        } else {
+            let plank = 0.90 + 0.10 * sin(hp.x * 36.0 + r3 * 6.0);
+            surf = floor_col * plank;
+        }
+    } else if (tmin == tx) {
+        let trim_band = select(1.0, 0.82, hp.y < 0.06 || hp.y > 0.93);
+        let door_like = select(1.0, 0.65, hp.z > 0.32 && hp.z < 0.62 && hp.y < 0.72 && r3 > 0.55);
+        surf = wall_col * 0.88 * trim_band * door_like;
+    } else {
+        let base_trim = select(1.0, 0.78, hp.y < 0.06);
+        let frame_hit = abs(hp.x - 0.5) < 0.22 && hp.y > 0.36 && hp.y < 0.72 && r2 > 0.35;
+        let shelf_hit = abs(hp.x - 0.74) < 0.16 && hp.y < 0.68 && r3 > 0.5;
+        let back_tone = select(wall_col, wall_col * vec3<f32>(0.62, 0.58, 0.54), frame_hit || shelf_hit);
+        let v_grad = 0.76 + 0.24 * smoothstep(0.05, 0.95, hp.y);
+        surf = back_tone * base_trim * v_grad;
+    }
+    let depth_fade = mix(1.0, 0.26, smoothstep(0.0, 1.0, hp.z));
+    let edge = min(min(hp.x, 1.0 - hp.x), min(hp.y, 1.0 - hp.y));
+    let corner_ao = 0.62 + 0.38 * smoothstep(0.0, 0.15, edge);
+    let ambient_room = mix(vec3<f32>(0.16, 0.18, 0.21), fog.base_color.rgb * 0.95, 0.55);
+    let warm_fill = vec3<f32>(0.85, 0.66, 0.40) * (0.14 + 0.44 * lit_room);
+    var rad = (surf * (ambient_room + warm_fill) * depth_fade * corner_ao + lamp_glow) * max(env.x, 1.0);
+    if (r3 < 0.48) {
+        let tz_c = 0.07 / rdz;
+        let cu = clamp(lu + rdx * tz_c, 0.0, 1.0);
+        let cv = clamp(lv + rdy * tz_c, 0.0, 1.0);
+        let side_w = 0.18 + 0.10 * r2;
+        let in_curtain = cu < side_w || cu > 1.0 - side_w;
+        let in_blind = r3 < 0.18 && cv > 0.62;
+        if (in_curtain || in_blind) {
+            let fold = 0.82 + 0.18 * sin((cu * 42.0 + cv * 18.0 * f32(in_blind)));
+            let cloth = mix(vec3<f32>(0.58, 0.55, 0.50), vec3<f32>(0.42, 0.45, 0.48), r1) * fold;
+            let cloth_rad = cloth * (ambient_room * 0.9 + warm_fill * 0.45) * max(env.x, 1.0);
+            rad = mix(rad, cloth_rad, select(0.72, 0.84, in_blind));
+        }
+    }
+    let tint_sum = max(tint.r + tint.g + tint.b, 0.05);
+    let glass_hue = mix(vec3<f32>(0.90, 0.95, 0.96), clamp(tint / tint_sum * 3.0, vec3<f32>(0.4), vec3<f32>(1.4)) * 0.92, 0.10);
+    return rad * glass_hue;
+}
+
+@if(!PREPASS_PIPELINE)
+fn indoors(base: vec3<f32>, rough: f32, metallic: f32, reflectance: f32, ao: f32, n: vec3<f32>, w: vec3<f32>, rooms: vec2<f32>, glow: f32) -> vec3<f32> {
     let v = normalize(view.world_position - w);
+    let ndv = clamp(dot(n, v), 0.001, 1.0);
+    let r_clamped = clamp(rough, 0.08, 0.98);
+    let f0 = mix(vec3<f32>(0.16 * reflectance * reflectance), base, metallic);
+    let albedo = base * (1.0 - metallic);
     let sky = lights.ambient_color.rgb * (1.0 - weather.y) * mix(1.3, 10.0, weather.w);
     let grey = dot(sky, vec3<f32>(0.3, 0.6, 0.1));
-    var diffuse = mix(sky, vec3<f32>(grey * 1.04, grey, grey * 0.94), 0.7) * (0.82 + 0.18 * n.y);
-    var shine = vec3<f32>(0.0);
+    let hemi = mix(sky, vec3<f32>(grey * 1.04, grey, grey * 0.94), 0.7) * (0.76 + 0.24 * n.y);
+    var diffuse = hemi * ao;
+    let fresnel_v = f0 + (max(vec3<f32>(1.0 - r_clamped), f0) - f0) * pow(1.0 - ndv, 5.0);
+    let refl = reflect(-v, n);
+    let env_bounce = mix(hemi * 0.62, hemi * 1.38, smoothstep(-0.35, 0.75, refl.y));
+    var shine = env_bounce * fresnel_v * mix(0.28, 1.0, ao) * (1.0 - r_clamped * 0.65);
     var on = 0.0;
-    let gloss = 2.0 / max(pow(rough, 4.0), 0.002) - 2.0;
+    let a = max(r_clamped * r_clamped, 0.02);
+    let a2 = a * a;
+    let direct_ao = mix(0.62, 1.0, ao);
     for (var i = 0; i < i32(weather.z); i++) {
         let mine = within(rooms, lamps[i].room.x);
         if (mine) {
@@ -161,26 +264,46 @@ fn indoors(base: vec3<f32>, rough: f32, n: vec3<f32>, w: vec3<f32>, rooms: vec2<
         if (d2 >= r2) {
             continue;
         }
-        var seen = mine;
-        for (var k = 0; k < 3; k++) {
-            if (!seen && within(rooms, lamps[i].beyond[k])) {
-                let a = lamps[i].doors[k].xy;
-                let b = lamps[i].doors[k].zw;
-                let dp = side(a, b, w.xz);
-                let dq = side(a, b, lamps[i].at.xz);
-                seen = dp * dq < 0.0 && side(w.xz, lamps[i].at.xz, a) * side(w.xz, lamps[i].at.xz, b) < 0.0 && mix(w.y, lamps[i].at.y, dp / (dp - dq)) < lamps[i].room.z;
+        var vis = select(0.0, 1.0, mine);
+        if (vis < 1.0) {
+            for (var k = 0; k < 3; k++) {
+                if (within(rooms, lamps[i].beyond[k])) {
+                    let pa = lamps[i].doors[k].xy;
+                    let pb = lamps[i].doors[k].zw;
+                    let ab = pb - pa;
+                    let ab_len = max(length(ab), 1e-4);
+                    let dp = side(pa, pb, w.xz) / ab_len;
+                    let dq = side(pa, pb, lamps[i].at.xz) / ab_len;
+                    if (dp * dq < 0.0 && abs(dp - dq) > 1e-4) {
+                        let t_hit = dp / (dp - dq);
+                        let hit = mix(w.xz, lamps[i].at.xz, t_hit);
+                        let s_along = dot(hit - pa, ab / ab_len);
+                        let margin_h = min(s_along, ab_len - s_along);
+                        let margin_v = lamps[i].room.z - mix(w.y, lamps[i].at.y, t_hit);
+                        let pass_vis = smoothstep(-0.15, 0.15, margin_h) * smoothstep(-0.15, 0.15, margin_v);
+                        vis = max(vis, pass_vis);
+                    }
+                }
             }
         }
-        if (!seen) {
+        if (vis <= 0.001) {
             continue;
         }
-        let l = to * inverseSqrt(d2);
+        let l = to * inverseSqrt(max(d2, 1e-6));
+        let ndl = max(dot(n, l), 0.0);
         let reach = saturate(1.0 - d2 * d2 / (r2 * r2));
-        let c = lamps[i].colour.rgb * (max(dot(n, l), 0.0) * reach * reach / max(d2, 0.04));
-        diffuse += c / PI;
-        shine += c * pow(max(dot(n, normalize(l + v)), 0.0), gloss) * (gloss + 2.0) * 0.005;
+        let c = lamps[i].colour.rgb * (ndl * reach * reach / max(d2, 0.04) * vis);
+        let lv = l + v;
+        let h = select(n, normalize(lv), dot(lv, lv) > 1e-6);
+        let ndh = max(dot(n, h), 0.0);
+        let hdv = clamp(dot(h, v), 0.0, 1.0);
+        let denom = ndh * ndh * (a2 - 1.0) + 1.0;
+        let d_ggx = a2 / (PI * denom * denom);
+        let f = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - hdv, 5.0);
+        diffuse += c * (vec3<f32>(1.0) - f) * (direct_ao / PI);
+        shine += c * f * min(d_ggx * 0.12 / max(ndv + ndl, 0.25), 5.0) * direct_ao;
     }
-    return (base * diffuse + shine) * view.exposure + base * glow * on;
+    return ((albedo * diffuse + shine) * view.exposure + base * glow * on) * max(env.x, 1.0);
 }
 
 fn hash2(p: vec2<f32>) -> f32 {
@@ -226,7 +349,7 @@ fn blend(a: Tap, b: Tap, k: f32) -> Tap {
 }
 
 fn smooth_kind(kind: u32) -> bool {
-    return kind == 31u || kind == 32u || kind == 35u || kind == 41u || kind == 42u || kind == 43u;
+    return kind == 32u || kind == 35u || kind == 41u || kind == 42u || kind == 43u;
 }
 
 fn take(layer: u32, p: vec2<f32>, size: vec2<f32>, t: vec3<f32>, b: vec3<f32>, s: Slope) -> Tap {
@@ -245,12 +368,21 @@ fn take(layer: u32, p: vec2<f32>, size: vec2<f32>, t: vec3<f32>, b: vec3<f32>, s
 }
 
 fn mottled(layer: u32, p: vec2<f32>, size: vec2<f32>, t: vec3<f32>, b: vec3<f32>, s: Slope) -> Tap {
-    let a = take(layer, p, size, t, b, s);
+    let warp = (vec2<f32>(vnoise(p * 0.17 + 4.1), vnoise(p * 0.17 + 19.3)) - 0.5) * 0.22 * size;
+    let a = take(layer, p + warp, size, t, b, s);
     let c = 0.79863551;
     let z = 0.60181502;
-    let q = vec2<f32>(p.x * c + p.y * z, p.y * c - p.x * z) + vec2<f32>(0.37, 0.71);
-    let e = take(layer, q, size * 1.37, t * c + b * z, b * c - t * z, s);
-    return blend(a, e, smoothstep(0.3, 0.7, vnoise(p * 0.45) * 0.6 + vnoise(p * 1.7 + 9.0) * 0.4));
+    let q = vec2<f32>(p.x * c + p.y * z, p.y * c - p.x * z) + vec2<f32>(0.37, 0.71) * size - warp * 0.8;
+    let e = take(layer, q, size * 1.41, t * c + b * z, b * c - t * z, s);
+    let w = smoothstep(0.26, 0.74, vnoise(p * 0.23 + 3.0) * 0.58 + vnoise(p * 1.15 + 11.0) * 0.42);
+    return blend(a, e, w);
+}
+
+fn coursed(layer: u32, p: vec2<f32>, size: vec2<f32>, shift: vec2<f32>, t: vec3<f32>, b: vec3<f32>, s: Slope) -> Tap {
+    let a = take(layer, p, size, t, b, s);
+    let e = take(layer, p + shift, size, t, b, s);
+    let w = smoothstep(0.30, 0.70, vnoise(p * 0.24 + 5.0) * 0.62 + vnoise(p * 0.85 + 17.0) * 0.38);
+    return blend(a, e, w);
 }
 
 fn around(layer: u32, w: vec3<f32>, n: vec3<f32>, size: vec2<f32>, s: Slope) -> Tap {
@@ -305,6 +437,15 @@ fn surface(kind: u32, variant: f32, w: vec3<f32>, n: vec3<f32>, s: Slope) -> Tap
     if (wrap == 3u) {
         return mottled(layer, p, size, t, b, s);
     }
+    if (kind == 1u) {
+        return coursed(layer, p, size, vec2<f32>(0.5 * size.x, size.y / 6.0), t, b, s);
+    }
+    if (kind == 3u) {
+        return coursed(layer, p, size, vec2<f32>(0.43 * size.x, size.y * 0.375), t, b, s);
+    }
+    if (kind == 4u) {
+        return coursed(layer, p, size, vec2<f32>(0.5 * size.x, select(0.0, size.y / 3.0, variant >= 0.5)), t, b, s);
+    }
     return take(layer, p, size, t, b, s);
 }
 
@@ -326,6 +467,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var rooms = vec2<f32>(0.0);
     var coat = 0.0;
     var alpha = 1.0;
+    var indoor_ao = 1.0;
+    var parallax = false;
 
 @if(VERTEX_UVS_B) {
     rooms = in.uv_b;
@@ -337,8 +480,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let w = in.world_position.xyz;
     let n = normalize(in.world_normal);
     let base = pbr_input.material.base_color.rgb;
+    let sky_ao = select(clamp(pbr_input.material.base_color.a, 0.25, 1.0), 1.0, kind == 41u || kind == 43u);
+    indoor_ao = sky_ao;
     var col = base;
     pbr_input.N = n;
+    pbr_input.material.reflectance = vec3<f32>(kinds[kind][1].w);
     if (smooth_kind(kind)) {
         pbr_input.material.perceptual_roughness = variant;
         pbr_input.material.metallic = kinds[kind][1].y;
@@ -353,10 +499,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             gloss = vec2<f32>(0.09, 1.0 - 0.9 * dust);
             coat = 1.0;
         } else if (kind == 41u) {
-            pbr_input.material.reflectance = vec3<f32>(0.75);
             alpha = pbr_input.material.base_color.a;
             coat = f32(alpha < 0.99);
-            gloss = vec2<f32>(0.14, 1.0 - variant);
+            pbr_input.material.reflectance = vec3<f32>(0.50);
+            gloss = vec2<f32>(0.04, 1.0 - variant);
+            parallax = weather.y == 0.0 && alpha >= 0.99 && abs(n.y) < 0.55 && variant < 0.09;
         } else if (variant <= 0.35) {
             gloss = vec2<f32>(select(0.075, 0.6, kind == 32u), 1.0 - variant);
         }
@@ -364,31 +511,21 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         glow = variant * 4.0;
     } else if (kind == 29u) {
         col = base * (0.08 + 0.92 * weather.w);
-        pbr_input.material.emissive = vec4<f32>(base * weather.w * 1.4, 0.0);
+        pbr_input.material.emissive = vec4<f32>(base * weather.w * 1.4 * max(env.x, 1.0), 0.0);
     } else {
         let tap = surface(kind, variant, w, n, s);
         var tone = tap.tone;
+        var rough = tap.rough;
         if (kinds[kind][1].x > 2.5) {
             let g = w.xz + w.y;
             let broad = vnoise(g * 0.11) * 0.6 + vnoise(g * 0.43 + 5.0) * 0.4;
-            tone = tone * (0.86 + 0.28 * broad);
+            tone = tone * (0.88 + 0.24 * broad);
             if (kind == 18u) {
                 tone = tone * mix(0.72, 1.0, smoothstep(18.0, 52.0, distance(w, view.world_position)));
                 let mottle = vnoise(g * 0.08 + 19.0) * 0.65 + vnoise(g * 0.27 + 31.0) * 0.35;
                 tone = tone * mix(vec3<f32>(0.82, 0.90, 0.76), vec3<f32>(1.06, 0.98, 0.80), mottle);
                 let dry = smoothstep(0.52, 0.82, vnoise(g * 0.14 + 77.0) * 0.65 + vnoise(g * 0.75 + 13.0) * 0.35);
                 tone = tone * mix(vec3<f32>(1.0), vec3<f32>(1.18, 0.96, 0.68), 0.65 * dry);
-            }
-        } else if (abs(n.y) < 0.3) {
-            let streak = vnoise(vec2<f32>(dot(w.xz, vec2<f32>(-n.z, n.x)) * 1.3, w.y * 0.14));
-            tone = tone * (0.93 + 0.1 * streak + 0.05 * vnoise(w.xz * 0.31 + w.y * 0.4));
-            if (kind == 5u) {
-                let u_ax = dot(w.xz, vec2<f32>(-n.z, n.x));
-                let px = fract(u_ax / 2.4);
-                let py = fract(w.y / 3.0);
-                let seam = max(1.0 - smoothstep(0.004, 0.014, min(px, 1.0 - px)), 1.0 - smoothstep(0.004, 0.014, min(py, 1.0 - py)));
-                let panel_id = hash2(vec2<f32>(floor(u_ax / 2.4), floor(w.y / 3.0)));
-                tone = tone * (0.92 + 0.16 * panel_id) * (1.0 - 0.32 * seam);
             }
         }
         col = base * tone;
@@ -399,30 +536,67 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             joint = mix(vec3<f32>(0.72, 0.70, 0.66), vec3<f32>(0.30, 0.28, 0.26), smoothstep(0.28, 0.52, lum));
         }
         col = mix(col, joint, tap.joint * 0.92);
-        if (kind == 12u || kind == 13u || kind == 14u || kind == 24u || (kind == 5u && n.y > 0.7)) {
-            col = col * 0.66;
+        if (kind == 31u) {
+            let edge_wear = smoothstep(0.64, 0.88, vnoise(w.xz * 2.3 + w.y * 1.9 + 19.0) * 0.6 + vnoise(w.xz * 9.5 - w.y * 7.1) * 0.4) * (0.25 + 0.75 * site.z);
+            col = mix(col, col * vec3<f32>(1.04, 1.02, 0.98) + vec3<f32>(0.015), edge_wear * 0.2);
+            rough = clamp(variant + (tap.rough - 0.5) * 0.26 + edge_wear * 0.12, 0.14, 0.96);
+            if (variant <= 0.35) {
+                gloss = vec2<f32>(0.075, 1.0 - variant);
+            }
+        }
+        if (abs(n.y) < 0.35 && weather.y == 0.0) {
+            let u_wall = dot(w.xz, vec2<f32>(-n.z, n.x));
+            let h_rel = max(w.y - env.z, 0.0);
+            let streak = vnoise(vec2<f32>(u_wall * 1.3, w.y * 0.14));
+            col = col * (0.93 + 0.10 * streak + 0.05 * vnoise(w.xz * 0.31 + w.y * 0.4));
+            let drip_n = smoothstep(0.42, 0.84, vnoise(vec2<f32>(u_wall * 2.1 + 3.0, floor(h_rel / 3.1) * 7.3)) * 0.55 + vnoise(vec2<f32>(u_wall * 6.8, h_rel * 0.28)) * 0.45);
+            let under_ledge = smoothstep(0.58, 0.98, fract(h_rel / 3.1));
+            let drip = drip_n * (0.28 + 0.72 * under_ledge) * (0.25 + 0.75 * site.x) * (0.35 + 0.65 * site.z);
+            col = mix(col, col * vec3<f32>(0.76, 0.77, 0.74), clamp(drip * 0.24, 0.0, 0.22));
+            let low = 1.0 - smoothstep(0.05, 1.45 + 0.6 * site.x, h_rel);
+            let damp_pat = smoothstep(0.25, 0.82, vnoise(vec2<f32>(u_wall * 0.85, h_rel * 1.4)) * 0.6 + vnoise(vec2<f32>(u_wall * 3.2 + 11.0, h_rel * 4.5)) * 0.4);
+            let rise = low * (0.35 + 0.65 * damp_pat) * saturate(0.25 + site.x * 0.55 + site.w * 0.40 + site.z * 0.30);
+            let stain_hue = mix(vec3<f32>(0.72, 0.70, 0.67), vec3<f32>(0.64, 0.72, 0.60), site.x * (1.0 - 0.5 * site.w));
+            col = mix(col, col * stain_hue, clamp(rise * 0.45, 0.0, 0.42));
+            let frost_chalk = smoothstep(0.64, 0.90, vnoise(vec2<f32>(u_wall * 1.4, w.y * 1.1) + 73.0)) * site.y * (0.3 + 0.7 * site.z) * f32(kind == 1u || kind == 2u || kind == 4u || kind == 5u);
+            col = mix(col, col * 1.06 + vec3<f32>(0.05, 0.048, 0.044), frost_chalk * 0.22);
+            rough = clamp(rough + (drip * 0.10 - rise * 0.08 * site.x), 0.10, 0.98);
+        }
+        if (weather.y == 0.0 && (kind == 12u || kind == 13u || kind == 14u || kind == 24u || (kind == 5u && n.y > 0.7))) {
+            col = col * 0.85;
         }
         if (kind >= 11u && kind <= 17u && n.y > 0.6) {
             let p = w.xz;
             let near = 1.0 - smoothstep(14.0, 45.0, distance(w, view.world_position));
-            col = col * (1.0 - 0.22 * smoothstep(0.66, 0.84, vnoise(p * 0.8 + 9.0) * 0.6 + vnoise(p * 2.9) * 0.4));
+            col = col * (1.0 - 0.18 * smoothstep(0.66, 0.84, vnoise(p * 0.8 + 9.0) * 0.6 + vnoise(p * 2.9) * 0.4));
             if (kind == 11u) {
+                let wear = select(variant, env.y, variant < 0.01);
+                let crack_drive = saturate(wear * 0.8 + site.y * 0.35);
                 let warp = vec2<f32>(vnoise(p * 1.3), vnoise(p * 1.3 + 17.0));
                 let ridge = abs(vnoise(p * 0.3 + warp * 0.3) * 0.7 + vnoise(p * 1.1 + warp) * 0.3 - 0.5);
-                let worn = smoothstep(0.6, 0.72, vnoise(p * 0.08 + 40.0));
-                col = col * (1.0 - 0.4 * smoothstep(0.006, 0.002, ridge) * worn * near);
+                let worn = smoothstep(0.76 - 0.44 * crack_drive, 0.88 - 0.34 * crack_drive, vnoise(p * 0.08 + 40.0));
+                let crack_w = mix(0.004, 0.011, crack_drive);
+                col = col * (1.0 - mix(0.22, 0.52, crack_drive) * smoothstep(crack_w, 0.0015, ridge) * worn * near);
                 let cell = p / vec2<f32>(3.7, 2.6) + vnoise(p * 0.05) * 2.0;
                 let rim = min(min(fract(cell.x), 1.0 - fract(cell.x)), min(fract(cell.y), 1.0 - fract(cell.y)));
-                let mend = step(0.95, hash2(cell)) * smoothstep(0.1, 0.12, rim);
-                col = col * (1.0 - 0.24 * mend) * (1.0 - 0.45 * step(0.95, hash2(cell)) * smoothstep(0.035, 0.015, abs(rim - 0.11)) * near);
+                let patch_cut = mix(0.97, 0.86, wear);
+                let mend = step(patch_cut, hash2(cell)) * smoothstep(0.1, 0.12, rim);
+                col = col * (1.0 - 0.24 * mend) * (1.0 - 0.45 * step(patch_cut, hash2(cell)) * smoothstep(0.035, 0.015, abs(rim - 0.11)) * near);
+                rough = clamp(rough - 0.08 * wear + 0.08 * worn, 0.15, 0.98);
             }
         }
-        pbr_input.material.perceptual_roughness = tap.rough;
+        let rvar = (vnoise(w.xz * 0.27 + w.y * 0.31 + 13.0) * 0.6 + vnoise(w.xz * 1.15 - w.y * 0.85 + 29.0) * 0.4 - 0.5) * 0.30;
+        pbr_input.material.perceptual_roughness = clamp(rough + rvar, 0.08, 0.98);
         pbr_input.material.metallic = kinds[kind][1].y;
-        pbr_input.N = normalize(n + tap.bend);
-        pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * tap.ao;
-        pbr_input.specular_occlusion = pbr_input.specular_occlusion * tap.ao;
+        let bend_scale = select(1.0, 0.20, weather.y > 0.0 && (kind == 2u || kind == 33u));
+        let t_ao = select(tap.ao, mix(1.0, tap.ao, 0.25), weather.y > 0.0 && (kind == 2u || kind == 33u));
+        pbr_input.N = normalize(n + tap.bend * bend_scale);
+        pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * t_ao;
+        pbr_input.specular_occlusion = pbr_input.specular_occlusion * t_ao;
+        indoor_ao = sky_ao * t_ao;
     }
+    pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * sky_ao;
+    pbr_input.specular_occlusion = pbr_input.specular_occlusion * sky_ao;
     if (weather.y == 0.0 && weather.w > 0.0) {
         let open = smoothstep(0.2, 0.9, n.y) * weather.w;
         let soak = weather.w * mix(0.25, 1.0, smoothstep(0.0, 0.6, n.y));
@@ -450,8 +624,27 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     var out: FragmentOutput;
     if (weather.y > 0.0) {
-        let lit = indoors(pbr_input.material.base_color.rgb, pbr_input.material.perceptual_roughness, pbr_input.N, in.world_position.xyz, rooms, glow);
+        let lit = indoors(
+            pbr_input.material.base_color.rgb,
+            pbr_input.material.perceptual_roughness,
+            pbr_input.material.metallic,
+            pbr_input.material.reflectance.x,
+            indoor_ao,
+            pbr_input.N,
+            in.world_position.xyz,
+            rooms,
+            glow
+        );
         out.color = vec4<f32>(lit + pbr_input.material.emissive.rgb, 1.0);
+    } else if (parallax) {
+        let ripple = vec3<f32>(vnoise(in.world_position.xy * 1.7 + in.world_position.z), vnoise(in.world_position.yz * 1.7 + 5.0 + in.world_position.x), 0.5) - 0.5;
+        let n_ref = normalize(pbr_input.N + ripple * 0.012);
+        let r = reflect(-pbr_input.V, n_ref);
+        let grazing = pow(1.0 - saturate(dot(n_ref, pbr_input.V)), 5.0);
+        let shine = (0.04 + 0.96 * grazing) * gloss.y * gloss.y;
+        let room_col = interior_map(in.world_position.xyz, pbr_input.N, pbr_input.V, pbr_input.material.base_color.rgb);
+        let around = mirrored(r, in.world_position.xyz, pbr_input.material.perceptual_roughness);
+        out.color = vec4<f32>(mix(room_col, around, shine), 1.0);
     } else {
         pbr_input.specular_occlusion = pbr_input.specular_occlusion * (1.0 - gloss.y);
         out.color = apply_pbr_lighting(pbr_input);
@@ -464,7 +657,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let hue = select(vec3<f32>(1.0), pbr_input.material.base_color.rgb, gloss.x > 0.4);
             let rough = pbr_input.material.perceptual_roughness;
             let flake = mirrored(r, in.world_position.xyz, 0.5) * pbr_input.material.base_color.rgb * pbr_input.material.metallic * coat;
-            let around = select(mirrored(r, in.world_position.xyz, rough), skyline(r, in.world_position.xyz) * 2.1, coat > 0.5);
+            var around: vec3<f32>;
+            if (coat > 0.5) {
+                around = skyline(r, in.world_position.xyz) * 2.1;
+            } else {
+                around = mirrored(r, in.world_position.xyz, rough);
+            }
             out.color = vec4<f32>(out.color.rgb * (1.0 - shine * 0.7) + flake + around * hue * shine, mix(out.color.a, 1.0, shine));
         }
     }

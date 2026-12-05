@@ -1,12 +1,39 @@
 
-use super::{dist_seg, dist_to_boundary, point_in_polygon, roof_height, Building, Vec2};
+use super::surface::auto_roof_form;
+use super::{dist_seg, dist_to_boundary, longest_edge_dir, pitched_outline, point_in_polygon, roof_height, signed_area, Building, BuildingKind, RoofShape, Vec2, SHED_VOID_M};
 
 pub const OUTER_WALL_M: f32 = 0.25;
 pub const INNER_WALL_HALF_M: f32 = 0.06;
 pub const SLAB_M: f32 = 0.25;
 pub const ROOF_THICK_M: f32 = 0.15;
 pub const STOREY_CLEAR_M: f32 = 2.5;
+const SLAB_GROUND_M: f32 = 0.14;
+const MIN_STOREY_CLEAR_M: f32 = 2.1;
+const STAIR_MIN_INNER_M: f32 = 2.2;
+const PART_MIN_AREA_M2: f32 = 12.0;
 const EPS: f32 = 1e-3;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LevelBand {
+    pub floor_z: f32,
+    pub ceiling_z: f32,
+    pub in_roof: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LevelPlan {
+    pub eave_m: f32,
+    pub ridge_m: Option<f32>,
+    pub ground_z: f32,
+    pub storeys: Vec<LevelBand>,
+    pub attic: Option<LevelBand>,
+}
+
+impl LevelPlan {
+    pub fn storey_count(&self) -> u8 {
+        self.storeys.len().clamp(1, 60) as u8
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LevelKind {
@@ -362,6 +389,16 @@ pub struct Window {
     pub top_z: f32,
 }
 
+impl Window {
+    pub fn width(&self) -> f32 {
+        self.a.dist(self.b)
+    }
+
+    pub fn is_storefront(&self, floor_z: f32) -> bool {
+        self.sill_z - floor_z <= 0.45 && self.width() >= 2.0 && self.top_z - self.sill_z >= 1.6
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Interior {
     pub building: u32,
@@ -382,6 +419,129 @@ pub enum Spot {
 }
 
 impl Building {
+    pub fn level_plan(&self) -> LevelPlan {
+        let g = if self.kind == BuildingKind::Shed && self.height >= 1.8 && self.basement != Some(true) {
+            SHED_VOID_M
+        } else if self.basement == Some(true) {
+            0.55
+        } else {
+            SLAB_GROUND_M
+        };
+        self.level_plan_with_ground(g)
+    }
+
+    pub fn level_plan_with_ground(&self, raw_ground: f32) -> LevelPlan {
+        let mut part_eave = 0.0f32;
+        let mut part_storeys = 0usize;
+        for p in &self.parts {
+            if signed_area(&p.outline).abs() < PART_MIN_AREA_M2 {
+                continue;
+            }
+            part_eave = part_eave.max(p.top_m);
+            let ps = if p.storeys > 0.0 {
+                p.storeys.floor().clamp(1.0, 60.0) as usize
+            } else {
+                ((p.top_m - 0.4) / 2.9).round().clamp(1.0, 60.0) as usize
+            };
+            part_storeys = part_storeys.max(ps);
+        }
+        let eave = self.height.max(part_eave);
+        let fp_area = if self.footprint.len() >= 3 {
+            (signed_area(&self.footprint).abs() - self.holes.iter().map(|h| signed_area(h).abs()).sum::<f32>()).max(0.0)
+        } else {
+            0.0
+        };
+        let narrow_or_wedge = if self.footprint.len() >= 3 {
+            let u = longest_edge_dir(&self.footprint);
+            let v = u.perp();
+            let (mut s0, mut s1, mut t0, mut t1) = (f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY);
+            for &q in &self.footprint {
+                let (s, t) = (q.dot(u), q.dot(v));
+                (s0, s1, t0, t1) = (s0.min(s), s1.max(s), t0.min(t), t1.max(t));
+            }
+            let (iw, id) = ((s1 - s0 - 2.0 * OUTER_WALL_M).max(0.0), (t1 - t0 - 2.0 * OUTER_WALL_M).max(0.0));
+            iw.min(id) < STAIR_MIN_INNER_M || (self.footprint.len() < 6 && fp_area < 0.75 * iw * id)
+        } else {
+            false
+        };
+        let single_only = matches!(self.kind, BuildingKind::Garage | BuildingKind::Shed | BuildingKind::Greenhouse) || narrow_or_wedge;
+        let base_want = if self.storeys > 0.0 {
+            self.storeys.floor().clamp(1.0, 60.0) as usize
+        } else {
+            ((self.height - 0.4) / 2.9).round().clamp(1.0, 60.0) as usize
+        };
+        let want = if single_only { 1 } else { base_want.max(part_storeys).clamp(1, 60) };
+        let auto_form = auto_roof_form(self, want, fp_area);
+        let mut ridge_m = if !self.roof_faces.is_empty() {
+            let top = self.roof_faces.iter().flat_map(|f| &f.vertices).map(|v| v[2]).filter(|z| z.is_finite()).fold(f32::NEG_INFINITY, f32::max);
+            (top > self.height + 0.05).then_some(top)
+        } else {
+            pitched_outline(&self.footprint, &self.roof, self.base_m, self.height, auto_form).map(|r| r.ridge - self.base_m)
+        };
+        if self.roof.shape != RoofShape::Flat && self.roof.rise_m > 0.0 {
+            ridge_m = Some(ridge_m.unwrap_or(self.height).max(self.height + self.roof.rise_m));
+        }
+        let rise_m = ridge_m.map_or(0.0, |r| (r - eave).max(0.0));
+        let commercial = matches!(self.kind, BuildingKind::Shop | BuildingKind::Restaurant | BuildingKind::School | BuildingKind::Other);
+        let base_clear = if commercial { 3.6 } else { STOREY_CLEAR_M };
+        let max_eave_fit = ((eave - ROOF_THICK_M - SLAB_GROUND_M + SLAB_M) / (MIN_STOREY_CLEAR_M + SLAB_M)).floor().max(1.0) as usize;
+        let eave_cap = ((eave - ROOF_THICK_M) / 2.25).floor().max(1.0) as usize;
+        let n_eave = want.min(max_eave_fit);
+        let roof_levels = self.roof.levels.unwrap_or(0.0);
+        let frac_roof = self.storeys > 0.0 && (self.storeys - self.storeys.floor()) >= 0.45;
+        let want_roof = !single_only
+            && ridge_m.is_some_and(|r| r - eave >= 1.5)
+            && (roof_levels >= 0.5
+                || (frac_roof && rise_m >= 1.8)
+                || (rise_m >= 1.8 && want > n_eave && (want == n_eave + 1 || want == eave_cap + 1)));
+        let eave_cap_g = if n_eave >= 2 {
+            eave - ROOF_THICK_M - n_eave as f32 * MIN_STOREY_CLEAR_M - (n_eave as f32 - 1.0) * SLAB_M
+        } else if want_roof {
+            eave - ROOF_THICK_M - MIN_STOREY_CLEAR_M
+        } else {
+            eave - ROOF_THICK_M - 1.4
+        };
+        let roof_cap_g = if want_roof {
+            ridge_m.map_or(f32::INFINITY, |r| r - ROOF_THICK_M - 1.6 - n_eave as f32 * (MIN_STOREY_CLEAR_M + SLAB_M))
+        } else {
+            f32::INFINITY
+        };
+        let ground_z = raw_ground.clamp(SLAB_GROUND_M, eave_cap_g.min(roof_cap_g).max(SLAB_GROUND_M));
+        if eave - ground_z < 1.4 {
+            return LevelPlan { eave_m: eave, ridge_m, ground_z, storeys: Vec::new(), attic: None };
+        }
+        let clear = if n_eave >= 2 {
+            ((eave - ROOF_THICK_M - ground_z - (n_eave as f32 - 1.0) * SLAB_M) / n_eave as f32).min(base_clear)
+        } else if want_roof {
+            (eave - ROOF_THICK_M - ground_z).clamp(MIN_STOREY_CLEAR_M.min(eave - ROOF_THICK_M - ground_z), base_clear)
+        } else {
+            (eave - ROOF_THICK_M - ground_z).clamp(1.2, base_clear.max(eave - ROOF_THICK_M - ground_z).min(6.0))
+        };
+        let mut storeys = Vec::with_capacity(n_eave + usize::from(want_roof));
+        for k in 0..n_eave {
+            let fz = ground_z + k as f32 * (clear + SLAB_M);
+            storeys.push(LevelBand { floor_z: fz, ceiling_z: fz + clear, in_roof: false });
+        }
+        let mut top = storeys.last().unwrap().ceiling_z;
+        if want_roof {
+            if let Some(ridge) = ridge_m {
+                let rf_floor = top + SLAB_M;
+                let rf_peak = ridge - ROOF_THICK_M;
+                if rf_peak - rf_floor >= 1.6 {
+                    let rf_ceil = rf_peak.min(rf_floor + base_clear);
+                    storeys.push(LevelBand { floor_z: rf_floor, ceiling_z: rf_ceil, in_roof: true });
+                    top = rf_ceil;
+                }
+            }
+        }
+        let attic = ridge_m.and_then(|ridge| {
+            let af = top + SLAB_M;
+            (!storeys.last().is_some_and(|s| s.in_roof) && ridge - af > 0.9)
+                .then_some(LevelBand { floor_z: af, ceiling_z: ridge - ROOF_THICK_M, in_roof: true })
+        });
+        LevelPlan { eave_m: eave, ridge_m, ground_z, storeys, attic }
+    }
+
     pub fn part_covers_level(&self, pt: &super::BuildingPart, fz: f32, cz: f32) -> bool {
         pt.base_m <= fz + 0.15 && pt.top_m >= cz - 0.45
     }
@@ -396,7 +556,17 @@ impl Building {
                 && dist_to_boundary(&pt.outline, p) >= inset
         });
         if kind == LevelKind::Storey && fz + 1.4 > self.height {
-            return in_part;
+            if in_part {
+                return true;
+            }
+            if self.parts.iter().any(|pt| self.part_covers_level(pt, fz, cz)) {
+                return false;
+            }
+            if !point_in_polygon(p, &self.footprint) || dist_to_boundary(&self.footprint, p) < inset {
+                return false;
+            }
+            let rh = roof_height(self, p) - self.base_m;
+            return rh > self.height + 0.15 && rh - ROOF_THICK_M >= fz + 0.9;
         }
         if in_part {
             return true;
@@ -420,7 +590,13 @@ impl Interior {
     }
 
     pub fn ceiling(&self, b: &Building, l: &Level, p: Vec2) -> f32 {
-        if l.kind == LevelKind::Attic {
+        let fz = l.floor_z - b.base_m;
+        let cz = l.ceiling_z - b.base_m;
+        if l.kind == LevelKind::Attic
+            || (l.kind == LevelKind::Storey
+                && cz > b.height - ROOF_THICK_M + 0.05
+                && !b.parts.iter().any(|pt| b.part_covers_level(pt, fz, cz) && point_in_polygon(p, &pt.outline)))
+        {
             l.ceiling_z.min(roof_height(b, p) - ROOF_THICK_M)
         } else {
             l.ceiling_z
@@ -507,5 +683,59 @@ impl Interior {
 
     pub fn entries(&self) -> impl Iterator<Item = (usize, &Passage)> {
         self.passages.iter().enumerate().filter(|(_, p)| p.kind.is_entry())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::map::{BuildingPart, Roof};
+
+    fn rect(w: f32, d: f32) -> Vec<Vec2> {
+        vec![Vec2::new(0.0, 0.0), Vec2::new(w, 0.0), Vec2::new(w, d), Vec2::new(0.0, d)]
+    }
+
+    #[test]
+    fn level_plan_handles_habitable_roof_plinth_parts_and_outbuildings() {
+        let mut roof_lvl = Building::new(BuildingKind::House, rect(10.0, 8.0), 6.0);
+        roof_lvl.storeys = 2.0;
+        roof_lvl.roof = Roof { shape: RoofShape::Gabled, rise_m: 2.6, levels: Some(1.0), ..Default::default() };
+        let p = roof_lvl.level_plan();
+        assert_eq!(p.storeys.len(), 3);
+        assert!(p.storeys[2].in_roof);
+        assert!(p.attic.is_none());
+        assert_eq!(roof_lvl.storey_count(), 3);
+
+        let mut steep = Building::new(BuildingKind::House, rect(10.0, 8.0), 3.6);
+        steep.storeys = 2.0;
+        steep.roof = Roof { shape: RoofShape::Gabled, rise_m: 2.4, ..Default::default() };
+        let ps = steep.level_plan();
+        assert_eq!(ps.storeys.len(), 2);
+        assert!(!ps.storeys[0].in_roof && ps.storeys[1].in_roof);
+        assert!(ps.attic.is_none());
+
+        let mut tight = Building::new(BuildingKind::House, rect(10.0, 8.0), 5.0);
+        tight.storeys = 2.0;
+        tight.basement = Some(true);
+        let pt = tight.level_plan_with_ground(0.8);
+        assert_eq!(pt.storeys.len(), 2);
+        for band in &pt.storeys {
+            assert!(band.ceiling_z - band.floor_z >= MIN_STOREY_CLEAR_M - 1e-3);
+        }
+
+        let mut stepped = Building::new(BuildingKind::House, rect(14.0, 10.0), 3.2);
+        stepped.storeys = 1.0;
+        stepped.roof.shape = RoofShape::Flat;
+        stepped.parts.push(BuildingPart { outline: rect(6.0, 10.0), storeys: 2.0, base_m: 0.0, top_m: 6.4, roof: Roof::default(), wall: None, wall_colour: None });
+        stepped.parts.push(BuildingPart { outline: rect(2.0, 2.0), storeys: 4.0, base_m: 0.0, top_m: 12.0, roof: Roof::default(), wall: None, wall_colour: None });
+        assert_eq!(stepped.storey_count(), 2);
+        assert_eq!(stepped.level_plan().storeys.len(), 2);
+
+        for kind in [BuildingKind::Garage, BuildingKind::Shed] {
+            let mut out = Building::new(kind, rect(6.0, 6.0), 6.0);
+            out.storeys = 2.0;
+            assert_eq!(out.storey_count(), 1);
+            assert_eq!(out.level_plan().storeys.len(), 1);
+        }
     }
 }

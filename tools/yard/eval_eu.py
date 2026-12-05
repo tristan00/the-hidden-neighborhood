@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -28,7 +29,7 @@ def infer_crop(model, x, win=1024, ov=128):
             cnt[:, r + top:r + win, c + left:c + win] += 1
     return (out / cnt).argmax(0).cpu().numpy()
 
-PROP_DIR = Path(r"D:\urban_life_data\property\places")
+PROP_DIR = Path(os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA") or r"D:\hidden_neighborhood_data") / "property" / "places"
 PAVED_IDS = [AREAS.index(c) for c in ("street", "driveway", "parking", "walk", "patio", "deck", "court")]
 GREEN_IDS = [AREAS.index(c) for c in ("lawn", "shrub", "canopy", "grassland", "wetland")]
 BLD_IDS = [AREAS.index(c) for c in ("house", "shed", "garage", "carport", "greenhouse")]

@@ -74,7 +74,7 @@ def eval_doc(doc, X):
 
 
 def get_json(url, headers=None, tries=3, timeout=30, delay=0.5):
-    hdr = {"User-Agent": "urban-life-ml/1.0"}
+    hdr = {"User-Agent": "hidden-neighborhood-ml/1.0"}
     if headers:
         hdr.update(headers)
     for attempt in range(tries):

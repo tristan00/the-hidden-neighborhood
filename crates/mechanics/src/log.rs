@@ -7,7 +7,7 @@ use crate::{Play, SimError};
 use sim::species::Species;
 
 pub const LOG_VERSION: u32 = 3;
-const MAGIC: &str = "urban-life-log";
+const MAGIC: &str = "hidden-neighborhood-log";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActionLog {

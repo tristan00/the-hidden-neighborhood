@@ -1,5 +1,6 @@
 import json
 import math
+import os
 import pickle
 import sys
 from collections import Counter
@@ -21,8 +22,9 @@ from ml_common import eval_doc, export_gbdt
 from yardnet import shift_photo
 
 MODELS = ROOT / "crates" / "area_describer" / "models"
-EXP_DIR = Path(r"D:\urban_life_data\expanded")
-PROP_DIR = Path(r"D:\urban_life_data\property\places")
+DATA_DIR = Path(os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA") or r"D:\hidden_neighborhood_data")
+EXP_DIR = DATA_DIR / "expanded"
+PROP_DIR = DATA_DIR / "property" / "places"
 METRICS_OUT = ROOT / "tmp" / "metrics_surface.json"
 
 PROP_TRAIN = {

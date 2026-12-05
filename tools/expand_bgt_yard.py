@@ -1,5 +1,6 @@
 import io
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from shapely.geometry import LineString, Polygon, shape
 sys.path.insert(0, str(Path(__file__).parent / "yard"))
 from targets import A, AREAS, LINES, POINTS
 
-OUT = Path(r"D:\urban_life_data\expanded\bgt_yard")
+OUT = Path(os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA") or r"D:\hidden_neighborhood_data") / "expanded" / "bgt_yard"
 OUT.mkdir(parents=True, exist_ok=True)
 
 BGT_TILES = [

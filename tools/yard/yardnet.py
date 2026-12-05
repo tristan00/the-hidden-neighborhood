@@ -238,7 +238,7 @@ class Data:
                     nir=float(z["nir"]),
                     known=torch.tensor([float(c in kn and c in ACTIVE_MARKS) for c in MARKS]),
                 ))
-            bgt_root = Path(r"D:\urban_life_data\expanded\bgt_yard")
+            bgt_root = ROOT.parent / "expanded" / "bgt_yard"
             if bgt_root.exists():
                 for d in sorted(bgt_root.iterdir()):
                     pf, mf = d / "yard_pack_sharp.npy", d / "yard_pack_sharp_meta.npz"

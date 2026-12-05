@@ -272,17 +272,20 @@ pub fn pitched_outline(poly: &[Vec2], roof: &super::Roof, base: f32, height: f32
     Some(PitchedRoof { corners, eave: base + height - ROOF_EAVE_DROP, ridge: base + height + rise, form })
 }
 
-pub fn pitched_roof(b: &Building) -> Option<PitchedRoof> {
-    if !b.roof_faces.is_empty() { return None }
-    let area = signed_area(&b.footprint).abs();
-    let auto_form = match b.kind {
+pub(super) fn auto_roof_form(b: &Building, storeys: usize, area: f32) -> Option<RoofForm> {
+    match b.kind {
         BuildingKind::House | BuildingKind::Terrace | BuildingKind::Garage | BuildingKind::Shed | BuildingKind::Restaurant => {
             Some(if is_rectangle(&b.footprint) || b.kind == BuildingKind::Terrace { RoofForm::Gable } else { RoofForm::Hip })
         }
-        BuildingKind::Apartments if b.storey_count() <= 3 && area < 380.0 => Some(RoofForm::Hip),
-        BuildingKind::Shop | BuildingKind::School if b.storey_count() <= 2 && area < 350.0 => Some(RoofForm::Gable),
+        BuildingKind::Apartments if storeys <= 3 && area < 380.0 => Some(RoofForm::Hip),
+        BuildingKind::Shop | BuildingKind::School if storeys <= 2 && area < 350.0 => Some(RoofForm::Gable),
         _ => None,
-    };
+    }
+}
+
+pub fn pitched_roof(b: &Building) -> Option<PitchedRoof> {
+    if !b.roof_faces.is_empty() { return None }
+    let auto_form = auto_roof_form(b, b.storey_count() as usize, signed_area(&b.footprint).abs());
     pitched_outline(&b.footprint, &b.roof, b.base_m, b.height, auto_form)
 }
 
@@ -386,7 +389,7 @@ impl MapData {
     }
 
     pub fn walking_snapshot(&self) -> Self {
-        let mut map = Self {
+        Self {
             width: self.width, height: self.height, terrain: self.terrain.clone(), roads: self.roads.clone(), alleys: self.alleys.clone(), paths: self.paths.clone(), railways: self.railways.clone(),
             yard_objects: self.yard_objects.iter().filter(|y| matches!(y.kind, YardKind::Patio | YardKind::Driveway | YardKind::Deck | YardKind::Porch | YardKind::Steps)).cloned().chain((0..self.buildings.len()).flat_map(|bi| super::porch_floors(self, bi))).collect(),
             buildings: self.buildings.iter().map(|b| {
@@ -401,9 +404,7 @@ impl MapData {
             areas: self.areas.iter().filter(|a| a.kind.street() || matches!(a.kind, super::AreaKind::Paved | super::AreaKind::CarPark | super::AreaKind::Playground)).cloned().collect(),
             kerb_m: self.kerb_m,
             ..Self::default()
-        };
-        map.build_index();
-        map
+        }
     }
 
     fn stand(&self, p: Vec2) -> (Surface, Ground) {
@@ -420,6 +421,11 @@ impl MapData {
     }
 
     pub fn walking_surface(&self, p: Vec2) -> (Surface, u32) {
+        if let Some(sg) = self.index.surface_grid(self) {
+            if sg.grid.cells[sg.grid.bounds.slot(p)].is_empty() {
+                return (Surface { height: self.terrain_height(p) + GRASS_TOP, kind: SurfaceKind::Ground }, 0);
+            }
+        }
         let (mut best, g) = self.stand(p);
         let mut support = if best.kind == SurfaceKind::Ground { 0 } else { 1 + g.of * 32 + g.cover as u32 };
         self.each_feature(p, &mut |ft| {

@@ -1,4 +1,4 @@
-# urban_life
+# Hidden Neighborhood
 
 A Rust workspace. Each component is its own program with its own document.
 
@@ -29,8 +29,8 @@ Each component is checked on its own task, with a command (exit code 1 on a hard
 
 `crates/place` joins the first two steps for the client and mechanics.
 
-Downloaded and derived data never goes in the repository. It lives in `URBAN_LIFE_DATA`, else
-`%LOCALAPPDATA%\urban_life` (Windows) or `~/.local/share/urban_life`.
+Downloaded and derived data never goes in the repository. It lives in `HIDDEN_NEIGHBORHOOD_DATA`, else
+`%LOCALAPPDATA%\hidden_neighborhood` (Windows) or `~/.local/share/hidden_neighborhood`.
 
 ```powershell
 cargo run --release -p area_describer -- 42.444 -71.228 800 lexington.json
@@ -41,5 +41,5 @@ cargo run --release -p mapgen -- lexington.json --png lexington.png
 ```
 
 ```powershell
-cargo run --release -p urban_life -- --place latlon:42.444,-71.228 --species raccoon
+cargo run --release -p hidden_neighborhood -- --place latlon:42.444,-71.228 --species raccoon
 ```

@@ -171,24 +171,30 @@ fn compass(sheet: &mut Sheet, c: Vec2) {
 pub fn sheet_png(m: &MapData, homes: &[usize]) -> Vec<u8> {
     let its: Vec<&Interior> = homes.iter().filter_map(|i| m.interiors.iter().find(|it| it.building as usize == *i)).collect();
     let storeys = |it: &Interior| (0..it.levels.len()).filter(|li| it.levels[*li].kind == LevelKind::Storey).collect::<Vec<_>>();
+    let grid = |n: usize| {
+        let cols = (n.max(1) as f32).sqrt().ceil().max(1.0) as usize;
+        (cols, n.max(1).div_ceil(cols))
+    };
     let raw_dims = |it: &Interior, px: f32| {
         let (lo, hi) = bbox(&m.buildings[it.building as usize].footprint);
         ((hi.x - lo.x) * px + 2.0 * PAD, (hi.y - lo.y) * px + 2.0 * PAD)
     };
-    let raw_w = its.iter().map(|it| raw_dims(it, PX).0 * storeys(it).len() as f32).fold(120.0, f32::max) + 120.0;
-    let raw_h = its.iter().map(|it| raw_dims(it, PX).1).sum::<f32>().max(140.0);
+    let raw_w = its.iter().map(|it| raw_dims(it, PX).0 * grid(storeys(it).len()).0 as f32).fold(120.0, f32::max) + 120.0;
+    let raw_h = its.iter().map(|it| raw_dims(it, PX).1 * grid(storeys(it).len()).1 as f32).sum::<f32>().max(140.0);
     let max_dim = raw_w.max(raw_h);
     let px = if max_dim > 3200.0 { (PX * (3200.0 / max_dim)).max(4.0) } else { PX };
-    let w = its.iter().map(|it| raw_dims(it, px).0 * storeys(it).len() as f32).fold(120.0, f32::max).max(160.0) as usize + 120;
-    let h = its.iter().map(|it| raw_dims(it, px).1).sum::<f32>().max(140.0) as usize;
+    let w = its.iter().map(|it| raw_dims(it, px).0 * grid(storeys(it).len()).0 as f32).fold(120.0, f32::max).max(160.0) as usize + 120;
+    let h = its.iter().map(|it| raw_dims(it, px).1 * grid(storeys(it).len()).1 as f32).sum::<f32>().max(140.0) as usize;
     let mut sheet = Sheet { w, h, px: vec![110; w * h * 3] };
     let mut y = 0.0;
     for it in its {
         let (pw, ph) = raw_dims(it, px);
-        for (k, li) in storeys(it).into_iter().enumerate() {
-            panel(&mut sheet, m, it, li, Vec2::new(PAD + k as f32 * pw, y + PAD), px);
+        let sts = storeys(it);
+        let (cols, rows) = grid(sts.len());
+        for (k, li) in sts.into_iter().enumerate() {
+            panel(&mut sheet, m, it, li, Vec2::new(PAD + (k % cols) as f32 * pw, y + PAD + (k / cols) as f32 * ph), px);
         }
-        y += ph;
+        y += ph * rows as f32;
     }
     compass(&mut sheet, Vec2::new(w as f32 - 60.0, 62.0));
     crate::png::encode_png_rgb(w, h, &sheet.px)

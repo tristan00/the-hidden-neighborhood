@@ -1,6 +1,7 @@
 import concurrent.futures
 import json
 import math
+import os
 import sys
 from pathlib import Path
 from urllib.parse import quote
@@ -27,7 +28,7 @@ from ml_common import (
     local_proj,
 )
 
-EXP_DIR = Path(r"D:\urban_life_data\expanded")
+EXP_DIR = Path(os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA") or r"D:\hidden_neighborhood_data") / "expanded"
 MODELS = ROOT / "crates" / "area_describer" / "models"
 DEMO_CACHE = EXP_DIR / "demographics_ground_truth.json"
 METRICS_OUT = ROOT / "tmp" / "metrics_demographics_fallback.json"

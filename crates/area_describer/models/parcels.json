@@ -14,6 +14,7 @@
     "title": "Fulton County tax parcels (Georgia; Atlanta and its north and south suburbs)",
     "covers": [33.50, -84.86, 34.19, -84.09],
     "endpoint": { "kind": "arc_gis", "url": "https://gismaps.fultoncountyga.gov/arcgispub/rest/services/OpenData/Tax_Parcels/MapServer/0", "fields": "LUCode,LivUnits" },
+    "units": "LivUnits",
     "use_field": "LUCode",
     "residential": { "op": "prefix", "values": ["1"], "exclude": ["100"] }
   },
@@ -24,6 +25,8 @@
     "endpoint": { "kind": "arc_gis", "url": "https://services1.arcgis.com/hGdibHYSPO59RG1h/arcgis/rest/services/Massachusetts_Property_Tax_Parcels/FeatureServer/0", "fields": "STORIES,YEAR_BUILT,USE_CODE,STYLE,UNITS" },
     "storeys": "STORIES",
     "year": "YEAR_BUILT",
+    "style": "STYLE",
+    "units": "UNITS",
     "use_field": "USE_CODE",
     "residential": { "op": "prefix", "values": ["1", "01"] }
   },

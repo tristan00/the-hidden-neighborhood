@@ -11,28 +11,30 @@ mod roof;
 pub use terrain::Terrain;
 pub use geom::Vec2;
 
-pub const SCHEMA: &str = "urban_life.area/1";
+pub const SCHEMA: &str = "hidden_neighborhood.area/1";
 pub const DESCRIBER_VERSION: u32 = 2;
 pub const MIN_SIZE_M: f64 = 200.0;
 pub const MAX_SIZE_M: f64 = 800.0;
 pub const DEFAULT_SIZE_M: f64 = 600.0;
 
 pub fn data_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("URBAN_LIFE_DATA").filter(|d| !d.is_empty()) {
-        return PathBuf::from(d);
+    for var in ["HIDDEN_NEIGHBORHOOD_DATA", "URBAN_LIFE_DATA"] {
+        if let Some(d) = std::env::var_os(var).filter(|d| !d.is_empty()) {
+            return PathBuf::from(d);
+        }
     }
     if cfg!(windows) {
         if let Some(d) = std::env::var_os("LOCALAPPDATA") {
-            return PathBuf::from(d).join("urban_life");
+            return PathBuf::from(d).join("hidden_neighborhood");
         }
     }
     if let Some(d) = std::env::var_os("XDG_DATA_HOME") {
-        return PathBuf::from(d).join("urban_life");
+        return PathBuf::from(d).join("hidden_neighborhood");
     }
     if let Some(h) = std::env::var_os("HOME") {
-        return PathBuf::from(h).join(".local").join("share").join("urban_life");
+        return PathBuf::from(h).join(".local").join("share").join("hidden_neighborhood");
     }
-    std::env::temp_dir().join("urban_life")
+    std::env::temp_dir().join("hidden_neighborhood")
 }
 
 pub fn areas_dir() -> PathBuf {
@@ -639,6 +641,10 @@ pub struct BuildingPart {
     pub base_m: Option<f32>,
     pub top_m: Option<f32>,
     pub roof: Roof,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wall: Option<Wall>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wall_colour: Option<[u8; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -682,6 +688,8 @@ pub struct Roof {
     pub material: Option<RoofMaterial>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colour: Option<[u8; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub levels: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -827,6 +835,7 @@ pub enum BarrierKind {
     Wall,
     RetainingWall,
     GuardRail,
+    TrafficBarrier,
     Hedge,
 }
 
@@ -1087,6 +1096,7 @@ pub enum FixtureKind {
     FitnessEquipment,
     Toilets,
     Pole,
+    Billboard,
 }
 
 impl FixtureKind {
@@ -1187,7 +1197,7 @@ impl Area {
 
     pub fn from_json(text: &str) -> Result<Area, String> {
         let a: Area = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        if a.schema != SCHEMA {
+        if !matches!(a.schema.as_str(), SCHEMA | "urban_life.area/1") {
             return Err(format!("schema {} is not {SCHEMA}", a.schema));
         }
         Ok(a)

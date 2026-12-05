@@ -439,7 +439,7 @@ def fuse(p, scene, lotrun, surf="surf_v2", withhold=False):
                      "objects": [_ojson(o, f"{pid}/y{i + 1}") for i, o in enumerate(by_lot_o[j])]},
         })
     doc = {
-        "schema": "urban_life.property/0.3",
+        "schema": "hidden_neighborhood.property/0.3",
         "place": {"id": p.id, "origin": [round(p.ll(0, 0)[0], 7), round(p.ll(0, 0)[1], 7)], "size_m": SIZE,
                   "made": datetime.date.today().isoformat(), "models": {"scene": scene, "lot": lotrun},
                   "inputs": {**INPUTS[p.kind], "footprints": "registers + Overture", "osm": "Overpass 2026-11"}},

@@ -65,7 +65,6 @@ fn models(feature: &Value, scale: [f64; 3], translate: [f64; 3], proj: &Projecti
         if !seen.insert(id.clone()) { continue; }
         let attributes = parent.get("attributes").unwrap_or(&Value::Null);
         let insufficient = yes(attributes, "b3_pw_onvoldoende");
-        eprintln!("area_describer: 3DBAG {id}: source={} epoch={:?} selection={} extrusion={} insufficient={insufficient} quality={:?} rmse22={:?} estimated_floors={:?}", string(attributes, "b3_pw_bron"), number(attributes, "b3_pw_datum"), string(attributes, "b3_pw_selectie_reden"), string(attributes, "b3_extrusie"), attributes.get("b3_kwaliteitsindicator"), number(attributes, "b3_rmse_lod22"), number(attributes, "b3_bouwlagen"));
         let Some(base) = number(attributes, "b3_h_maaiveld").map(|v| v as f32) else { continue };
         let parts: Vec<_> = std::iter::once(parent).chain(array(parent, "children").iter().filter_map(|v| feature.get("CityObjects")?.get(v.as_str()?))).collect();
         let mut made = false;
@@ -116,6 +115,10 @@ fn building(outline: Vec<Vec2>, faces: Vec<area::RoofFace>, attributes: &Value, 
     }
     b.ground_elevation_m = Some(base);
     b.year_built = Claim::from_opt(SourceKind::Register, number(attributes, "oorspronkelijkbouwjaar").filter(|v| (1000.0..=2100.0).contains(v) && v.fract() == 0.0).map(|v| v as u16));
+    if let Some(floors) = number(attributes, "b3_bouwlagen").filter(|v| (1.0..=60.0).contains(v)) {
+        b.storeys = floors.round() as u8;
+        b.observed_storeys = Claim::known(SourceKind::Register, floors as f32);
+    }
     b.source = SourceKind::Register;
     b.roof.source = if faces.is_empty() { SourceKind::Default } else { SourceKind::Register };
     b.roof.shape = if faces.is_empty() { RoofShape::Auto } else if ridge - eave < 0.3 { RoofShape::Flat } else { RoofShape::Complex };

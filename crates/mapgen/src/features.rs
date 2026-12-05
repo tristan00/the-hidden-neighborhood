@@ -245,6 +245,7 @@ impl Maker<'_> {
                     cut(self, w, h);
                 }
             }
+            FenceMaterial::GuardRail | FenceMaterial::TrafficBarrier => {}
         }
         made
     }
@@ -381,8 +382,8 @@ impl Maker<'_> {
 }
 
 pub fn ensure_entrances(map: &mut MapData) {
-    map.build_index();
     crate::boundaries::clear_doors(map);
+    map.build_index();
     crate::access::open_doors(map);
     crate::enclosure::path_gates(map);
     map.build_index();

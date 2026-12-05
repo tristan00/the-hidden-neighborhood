@@ -54,7 +54,7 @@ fn parse(text: &str, proj: &Projection, affine: &Affine) -> Result<Vec<Parcel>, 
         let clipped = crate::build::clip_polygon(&local, proj.size);
         let planar: Vec<_> = clipped.iter().map(|p| area::Vec2::new(p.0 as f32, p.1 as f32)).collect();
         if planar.len() < 3 || area::geom::signed_area(&planar).abs() < 20.0 { continue; }
-        out.push(Parcel { ring: xy.iter().map(|p| { let (x, y) = affine.to_map(p.0, p.1); proj.unproject(x, y) }).collect(), storeys: None, year_built: None, residential: false, surveyed: false, source: source.clone() });
+        out.push(Parcel { ring: xy.iter().map(|p| { let (x, y) = affine.to_map(p.0, p.1); proj.unproject(x, y) }).collect(), storeys: None, year_built: None, style: None, units: None, residential: false, surveyed: false, source: source.clone() });
     }
     if holes > 0 { eprintln!("area_describer: HMLR index omitted {holes} intersecting polygons with unsupported interior holes"); }
     Ok(out)

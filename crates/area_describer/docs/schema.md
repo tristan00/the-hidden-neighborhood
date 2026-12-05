@@ -1,4 +1,4 @@
-# The area schema (`urban_life.area/1`)
+# The area schema (`hidden_neighborhood.area/1`)
 
 An `Area` describes a real square of the world as far as the world's data shows it. `area_describer` writes one
 from a location and a size; `mapgen` makes a game map from one. It is plain JSON: store it, diff it, score it against
@@ -27,7 +27,7 @@ other data, or hand-edit it before gamifying. The types are in `crates/area/src/
 
 ```json
 {
-  "schema": "urban_life.area/1",
+  "schema": "hidden_neighborhood.area/1",
   "place": {"lat": 42.444, "lon": -71.228, "size_m": 800.0, "region": "na_east", "country": "US", "attribution": "..."},
   "known": {"lot_lines": true, "yards": true, "elevation": "dense_cloud", "fixtures": []},
   "streets": [{"kind": "road", "line": [[659.7, 44.4], ...], "width_m": 13.5, "verge_m": 0.0, "sidewalk_m": 0.0,

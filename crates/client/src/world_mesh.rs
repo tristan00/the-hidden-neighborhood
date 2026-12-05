@@ -38,6 +38,71 @@ pub struct Layers {
     pub cars: Vec<crate::car::Parked>,
 }
 
+impl Layers {
+    fn append(&mut self, other: Layers) {
+        self.solid.append(&other.solid);
+        self.flat.append(&other.flat);
+        self.lit.append(&other.lit);
+        self.glow.append(&other.glow);
+        self.water.append(&other.water);
+        self.glass.append(&other.glass);
+        if !other.leaf.is_empty() {
+            self.leaf.append(&other.leaf, &Transform::IDENTITY);
+        }
+        self.signs.extend(other.signs);
+        self.stands.extend(other.stands);
+        self.cars.extend(other.cars);
+    }
+
+    fn mark(&self) -> LayerMark {
+        LayerMark(
+            [self.solid.mark(), self.flat.mark(), self.lit.mark(), self.glow.mark(), self.water.mark(), self.glass.mark()],
+            self.signs.len(),
+            self.leaf.mark(),
+            self.stands.len(),
+        )
+    }
+
+    fn finish(&mut self, m: LayerMark, map: &MapData, height: Option<f32>) {
+        if map.terrain.is_none() {
+            return;
+        }
+        let LayerMark(starts, signs, leaf, stands) = m;
+        for (i, g) in [&mut self.solid, &mut self.flat, &mut self.lit, &mut self.glow, &mut self.water, &mut self.glass].into_iter().enumerate() {
+            if let Some(h) = height {
+                g.translate_from(starts[i], h);
+            } else if i < 4 {
+                g.drape_from(starts[i], map);
+            }
+        }
+        self.leaf.shift_from(leaf, |p| height.unwrap_or_else(|| map.ground_height(MapVec2::new(p.x, -p.z))));
+        for s in &mut self.stands[stands..] {
+            s.at.y += height.unwrap_or_else(|| map.ground_height(MapVec2::new(s.at.x, -s.at.z)));
+        }
+        for sign in &mut self.signs[signs..] {
+            let h = height.unwrap_or_else(|| map.ground_height(MapVec2::new(sign.corners[0].x, -sign.corners[0].z)));
+            for p in &mut sign.corners {
+                p.y += h;
+            }
+        }
+    }
+
+    fn translate(&mut self, height: f32) {
+        for g in [&mut self.solid, &mut self.flat, &mut self.lit, &mut self.glow, &mut self.water, &mut self.glass] {
+            g.translate_from(0, height);
+        }
+        self.leaf.shift_from(0, |_| height);
+        for s in &mut self.stands {
+            s.at.y += height;
+        }
+        for sign in &mut self.signs {
+            for p in &mut sign.corners {
+                p.y += height;
+            }
+        }
+    }
+}
+
 pub struct StaticWorld {
     pub ground: Geo,
     pub chunks: BTreeMap<(i32, i32), Layers>,
@@ -97,9 +162,16 @@ pub(crate) fn window_spill(g: &mut Geo, base: Vec3, out: Vec3, along: Vec3, col:
     g.quad_graded(a, near, b, near, c, far, d, far);
 }
 
+fn chunk_key(p: MapVec2) -> (i32, i32) {
+    ((p.x / CHUNK).floor() as i32, (p.y / CHUNK).floor() as i32)
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct LayerMark([usize; 6], usize, usize, usize);
+
 pub(crate) struct Chunks(pub(crate) BTreeMap<(i32, i32), Layers>);
 
-pub(crate) type ChunkMarks = BTreeMap<(i32, i32), ([usize; 6], usize, usize, usize)>;
+pub(crate) type ChunkMarks = BTreeMap<(i32, i32), LayerMark>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Owner {
@@ -116,51 +188,82 @@ pub enum Owner {
     Person(usize),
 }
 
-pub struct Drawn<'a> {
-    chunks: &'a Chunks,
-    marks: &'a ChunkMarks,
+enum DrawnRef<'a> {
+    Chunks(&'a Chunks, &'a ChunkMarks),
+    Layer(&'a Layers, LayerMark),
+}
+
+pub struct Drawn<'a>(DrawnRef<'a>);
+
+fn layer_tris(l: &Layers, m: LayerMark) -> impl Iterator<Item = ([Vec3; 3], u8)> + '_ {
+    [(&l.solid, 0), (&l.flat, 1), (&l.lit, 2), (&l.glass, 5)]
+        .into_iter()
+        .flat_map(move |(g, i)| g.tris_since(m.0[i]))
+        .chain(l.leaf.tris_since(m.2, true).map(|t| (t, Surface::Metal as u8)))
 }
 
 impl Drawn<'_> {
     pub fn tris(&self) -> Vec<([Vec3; 3], u8)> {
-        self.chunks.0.iter().flat_map(|(key, l)| {
-            let (starts, _, leaf, _) = self.marks.get(key).copied().unwrap_or_default();
-            [(&l.solid, 0), (&l.flat, 1), (&l.lit, 2), (&l.glass, 5)].into_iter().flat_map(move |(g, i)| g.tris_since(starts[i])).chain(l.leaf.tris_since(leaf, true).map(|t| (t, Surface::Metal as u8)))
-        }).collect()
+        match self.0 {
+            DrawnRef::Chunks(chunks, marks) => chunks.0.iter().flat_map(|(key, l)| layer_tris(l, marks.get(key).copied().unwrap_or_default())).collect(),
+            DrawnRef::Layer(l, m) => layer_tris(l, m).collect(),
+        }
     }
 
     pub fn stands(&self) -> impl Iterator<Item = &Stand> {
-        self.chunks.0.iter().flat_map(|(key, l)| &l.stands[self.marks.get(key).map_or(0, |m| m.3)..])
+        let iter: Box<dyn Iterator<Item = &Stand> + '_> = match self.0 {
+            DrawnRef::Chunks(chunks, marks) => Box::new(chunks.0.iter().flat_map(|(key, l)| &l.stands[marks.get(key).map_or(0, |m| m.3)..])),
+            DrawnRef::Layer(l, m) => Box::new(l.stands[m.3..].iter()),
+        };
+        iter
     }
 }
 
 
 impl Chunks {
     pub(crate) fn at(&mut self, p: MapVec2) -> &mut Layers {
-        let key = ((p.x / CHUNK).floor() as i32, (p.y / CHUNK).floor() as i32);
-        self.0.entry(key).or_default()
+        self.0.entry(chunk_key(p)).or_default()
     }
 
     pub(crate) fn mark(&self) -> ChunkMarks {
-        self.0.iter().map(|(key, l)| (*key, ([l.solid.mark(), l.flat.mark(), l.lit.mark(), l.glow.mark(), l.water.mark(), l.glass.mark()], l.signs.len(), l.leaf.mark(), l.stands.len()))).collect()
+        self.0.iter().map(|(key, l)| (*key, l.mark())).collect()
     }
 
     pub(crate) fn finish(&mut self, marks: &ChunkMarks, map: &MapData, height: Option<f32>) {
-        if map.terrain.is_none() { return; }
+        if map.terrain.is_none() {
+            return;
+        }
         for (key, l) in &mut self.0 {
-            let (starts, signs, leaf, stands) = marks.get(key).copied().unwrap_or_default();
-            for (i, g) in [&mut l.solid, &mut l.flat, &mut l.lit, &mut l.glow, &mut l.water, &mut l.glass].into_iter().enumerate() {
-                if let Some(h) = height { g.translate_from(starts[i], h); }
-                else if i < 4 { g.drape_from(starts[i], map); }
-            }
-            l.leaf.shift_from(leaf, |p| height.unwrap_or_else(|| map.ground_height(MapVec2::new(p.x, -p.z))));
-            for s in &mut l.stands[stands..] {
-                s.at.y += height.unwrap_or_else(|| map.ground_height(MapVec2::new(s.at.x, -s.at.z)));
-            }
-            for sign in &mut l.signs[signs..] {
-                let h = height.unwrap_or_else(|| map.ground_height(MapVec2::new(sign.corners[0].x, -sign.corners[0].z)));
-                for p in &mut sign.corners { p.y += h; }
-            }
+            l.finish(marks.get(key).copied().unwrap_or_default(), map, height);
+        }
+    }
+
+    fn merge_grouped(&mut self, grouped: BTreeMap<(i32, i32), Vec<Layers>>) {
+        let work: Vec<_> = grouped.into_iter().map(|(k, parts)| (k, self.0.remove(&k).unwrap_or_default(), parts)).collect();
+        if work.is_empty() {
+            return;
+        }
+        let threads = std::thread::available_parallelism().map_or(1, |v| v.get()).min(work.len());
+        let queue = std::sync::Mutex::new(work.into_iter());
+        let merged: Vec<((i32, i32), Layers)> = std::thread::scope(|s| {
+            let jobs: Vec<_> = (0..threads)
+                .map(|_| {
+                    s.spawn(|| {
+                        let mut out = Vec::new();
+                        while let Some((k, mut dst, parts)) = queue.lock().unwrap().next() {
+                            for p in parts {
+                                dst.append(p);
+                            }
+                            out.push((k, dst));
+                        }
+                        out
+                    })
+                })
+                .collect();
+            jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+        });
+        for (k, dst) in merged {
+            self.0.insert(k, dst);
         }
     }
 }
@@ -193,7 +296,7 @@ fn overhead_wires(c: &mut Chunks, map: &MapData) {
             let len = (b.x - a.x).hypot(b.y - a.y);
             if len < 0.5 { continue }
             let l = c.at(lerp2(a, b, 0.5));
-            l.solid.colour(wire);
+            l.solid.paint(wire, Surface::Rubber, 0.0);
             let side = MapVec2::new(-(b.y - a.y) / len, (b.x - a.x) / len);
             let (za, zb) = (map.ground_height(a) + w.point_height(i), map.ground_height(b) + w.point_height(i + 1));
             if !w.service_drop {
@@ -202,7 +305,7 @@ fn overhead_wires(c: &mut Chunks, map: &MapData) {
                     if !has_pole {
                         let base = map.ground_height(pt);
                         l.solid.paint(candy(116, 96, 78), Surface::Timber, 0.1).taper(to_bevy(pt, base - 0.5), Vec3::Y, zh + 0.6, 0.14, 0.1, 8);
-                        l.solid.colour(wire);
+                        l.solid.paint(wire, Surface::Rubber, 0.0);
                     }
                 }
             }
@@ -259,242 +362,8 @@ pub(crate) fn building_seed(cen: MapVec2, idx: usize) -> u32 {
     vary(cen.x, cen.y, 17 + idx as u32)
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct ShopLook {
-    blade_signs: bool,
-    traditional: bool,
-    wall_h: f32,
-    restaurant: bool,
-}
-
-pub(crate) fn shop_look(map: &MapData, b: &Building) -> ShopLook {
-    let traditional = sim::map::era(b, map) == sim::map::Era::Historic;
-    ShopLook {
-        blade_signs: traditional,
-        traditional,
-        wall_h: b.height,
-        restaurant: b.kind == BuildingKind::Restaurant,
-    }
-}
-
-fn luma(c: [u8; 3]) -> f32 {
-    0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32
-}
-
-fn muted_brand(c: [u8; 3]) -> [u8; 3] {
-    let avg = (c[0] as f32 + c[1] as f32 + c[2] as f32) / 3.0;
-    c.map(|v| (v as f32 * 0.78 + avg * 0.22).round().clamp(0.0, 235.0) as u8)
-}
-
-fn fascia_paint(st: Option<&sim::map::Store>, look: ShopLook, fallback_key: &str) -> ([u8; 3], [u8; 3], [u8; 3]) {
-    match st {
-        Some(s) if s.brand_colour.is_some() => {
-            let bg = muted_brand(s.brand_colour.expect("checked"));
-            let sec = s.secondary_colour.map(muted_brand);
-            let fg = sec
-                .filter(|&c| {
-                    let (a, b) = (luma(bg) + 12.0, luma(c) + 12.0);
-                    a.max(b) / a.min(b) >= 2.8
-                })
-                .unwrap_or_else(|| crate::signs::ink_for(bg));
-            (bg, fg, sec.unwrap_or(fg))
-        }
-        Some(s) => {
-            let key = if s.brand.is_empty() { &s.name } else { &s.brand };
-            let (bg, fg, acc) = crate::signs::store_palette(s.category, key);
-            (bg, fg, s.secondary_colour.map(muted_brand).unwrap_or(acc))
-        }
-        None => {
-            let cat = if look.restaurant { sim::map::StoreCategory::Restaurant } else { sim::map::StoreCategory::Other };
-            crate::signs::store_palette(cat, fallback_key)
-        }
-    }
-}
-
-fn sign_text(st: Option<&sim::map::Store>, look: ShopLook, seed: u32) -> String {
-    let raw = st.map_or(String::new(), |s| {
-        if !s.brand.trim().is_empty() {
-            s.brand.trim().to_string()
-        } else if !s.name.trim().is_empty() {
-            s.name.trim().to_string()
-        } else {
-            s.cuisine.clone().unwrap_or_default()
-        }
-    });
-    if !raw.is_empty() {
-        raw
-    } else {
-        crate::signs::local_shop_name(look.restaurant, seed).to_string()
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn sign_face(c: MapVec2, n: MapVec2, y: f32, w: f32, h: f32, text: &str, bg: [u8; 3], fg: [u8; 3], serif: bool, caps: bool) -> crate::signs::SignFace {
-    let right = MapVec2::new(-n.y, n.x);
-    let p = |k: f32, dy: f32| to_bevy(MapVec2::new(c.x + right.x * k * w * 0.5, c.y + right.y * k * w * 0.5), y + dy * h * 0.5);
-    crate::signs::SignFace {
-        corners: [p(-1.0, -1.0), p(1.0, -1.0), p(1.0, 1.0), p(-1.0, 1.0)],
-        normal: Vec3::new(n.x, 0.0, -n.y),
-        text: text.to_string(),
-        bg,
-        fg,
-        serif,
-        caps,
-    }
-}
-
 pub(crate) fn rgb3(c: [u8; 3]) -> Color {
     candy(c[0], c[1], c[2])
-}
-
-pub(crate) fn shop_unit(l: &mut Layers, slot: &sim::map::ShopSlot, look: ShopLook, seed: u32, opens: &[MapVec2]) {
-    let (st, &sim::map::ShopSlot { centre, along, out, width, sign_y, anchor, .. }) = (slot.store.as_ref(), slot);
-    use sim::map::StoreCategory as C;
-    let yaw = along.y.atan2(along.x);
-    let at = |d: f32, o: f32| MapVec2::new(centre.x + along.x * d + out.x * o, centre.y + along.y * d + out.y * o);
-    let p3 = |d: f32, o: f32, y: f32| to_bevy(at(d, o), y);
-    let box_at = |g: &mut Geo, col: Color, d: f32, o: f32, y: f32, sz: [f32; 3]| { g.colour(col).cuboid(p3(d, o, y), Vec3::from(sz), yaw); };
-    let text = sign_text(st, look, seed);
-    let (bg, fg, acc_rgb) = fascia_paint(st, look, &text);
-    let accent = rgb3(acc_rgb);
-    let cat = st.map_or(if look.restaurant { C::Restaurant } else { C::Other }, |s| s.category);
-    let serif = look.traditional && !matches!(cat, C::Supermarket | C::Pharmacy | C::FastFood | C::Fuel | C::Electronics | C::Department | C::Bank) && st.is_none_or(|s| s.brand_colour.is_none());
-    let caps = st.is_some_and(|s| s.brand_colour.is_some()) || !serif;
-    let face = |l: &mut Layers, d: f32, o: f32, y: f32, w: f32, h: f32| {
-        if !text.is_empty() { l.signs.push(sign_face(at(d, o), out, y, w, h, &text, bg, fg, serif, caps)); }
-    };
-    if cat == C::Fuel {
-        let (cw, cd, cy) = (width.clamp(6.0, 12.0), 5.6f32, (sign_y + 1.1).max(4.2));
-        let off = 2.0 + cd * 0.5;
-        box_at(&mut l.solid, rgb3(bg), 0.0, off, cy, [cw, 0.72, cd]);
-        box_at(&mut l.solid, accent, 0.0, off, cy - 0.24, [cw + 0.08, 0.16, cd + 0.08]);
-        face(l, 0.0, off + cd * 0.5 + 0.06, cy + 0.04, cw * 0.75, 0.48);
-        box_at(&mut l.lit, paint::raw(252, 248, 235), 0.0, off, cy - 0.38, [cw - 1.2, 0.04, cd - 1.4]);
-        for sx in [-1.0f32, 1.0] {
-            for sz in [-1.0f32, 1.0] {
-                box_at(&mut l.solid, candy(218, 220, 224), sx * (cw * 0.36), off + sz * (cd * 0.32), (cy - 0.36) * 0.5, [0.28, cy - 0.36, 0.28]);
-            }
-            box_at(&mut l.solid, candy(60, 62, 66), sx * (cw * 0.22), off, 0.75, [0.75, 1.5, 0.5]);
-            box_at(&mut l.solid, rgb3(bg), sx * (cw * 0.22), off, 1.55, [0.8, 0.25, 0.55]);
-        }
-    }
-    if anchor {
-        let (pw, pd) = (10.0f32.min(width * 0.5), 3.0f32);
-        l.solid.paint(tone(&look::CONCRETE, 1.08), Surface::Concrete, 0.0).cuboid(p3(0.0, pd * 0.5, (sign_y + 0.6) * 0.5), Vec3::new(pw, sign_y + 0.6, pd), yaw);
-        box_at(&mut l.solid, rgb3(bg), 0.0, pd * 0.5, sign_y + 0.6, [pw + 0.1, 1.4, pd + 0.1]);
-        if st.is_some_and(|s| s.secondary_colour.is_some()) {
-            box_at(&mut l.solid, accent, 0.0, pd * 0.5, sign_y - 0.14, [pw + 0.16, 0.14, pd + 0.16]);
-        }
-        face(l, 0.0, pd + 0.16, sign_y + 0.6, pw * 0.92, 1.15);
-        let wide = (width * 0.8).min(26.0);
-        if wide > pw + 4.0 {
-            box_at(&mut l.solid, rgb3(bg), 0.0, 0.12, sign_y + 2.0, [wide, 1.3, 0.2]);
-            face(l, 0.0, 0.23, sign_y + 2.0, wide * 0.6, 1.05);
-        }
-        box_at(&mut l.lit, paint::raw(255, 216, 146), 0.0, pd + 0.02, 1.5, [pw * 0.7, 3.0, 0.08]);
-        for c in 0..4 {
-            box_at(&mut l.solid, tone(&look::ROAD, 0.9), pw * 0.5 + 2.0 + c as f32 * 0.8, 2.2, 0.5, [0.05, 1.0, 2.4]);
-        }
-        for sgn in [-1.0f32, 1.0] {
-            let w = ((width - pw) * 0.5 - 1.0).clamp(0.0, 14.0);
-            if w > 1.0 {
-                box_at(&mut l.lit, paint::raw(255, 216, 146), sgn * (pw * 0.5 + 0.5 + w * 0.5), 0.04, 1.6, [w, 2.6, 0.06]);
-                let m = (w / 1.5).floor() as i32;
-                for j in 1..m {
-                    box_at(&mut l.solid, sw(&look::INK), sgn * (pw * 0.5 + 0.5) + sgn * w * j as f32 / m as f32, 0.07, 1.6, [0.06, 2.6, 0.05]);
-                }
-            }
-        }
-        return;
-    }
-
-    let w = width.max(2.0);
-    let max_fascia_top = (look.wall_h - 0.14).max(2.4);
-    let fascia_h = (if look.traditional { 0.68f32 } else { 0.78f32 }).min((max_fascia_top - 2.0).max(0.45));
-    let fascia_y = sign_y.min(max_fascia_top - fascia_h * 0.5);
-    let top_of_window = fascia_y - fascia_h * 0.5 - 0.08;
-    let frame = if look.traditional && luma(bg) < 120.0 {
-        rgb3(bg)
-    } else if look.traditional {
-        pick(&[candy(44, 48, 52), candy(58, 50, 44), candy(38, 52, 46), candy(64, 58, 52)], seed >> 4)
-    } else {
-        pick(&[candy(48, 50, 54), candy(62, 64, 68), candy(54, 50, 48), candy(74, 72, 68)], seed >> 4)
-    };
-    let frame_dark = shade(frame, 0.78);
-    for sgn in [-1.0f32, 1.0] {
-        box_at(&mut l.solid, frame, sgn * (w * 0.5 - 0.16), 0.07, (fascia_y + fascia_h * 0.5) * 0.5, [0.32, fascia_y + fascia_h * 0.5, 0.14]);
-        if look.traditional {
-            box_at(&mut l.solid, frame_dark, sgn * (w * 0.5 - 0.16), 0.2, fascia_y, [0.36, fascia_h + 0.1, 0.24]);
-        }
-    }
-    box_at(&mut l.solid, rgb3(bg), 0.0, 0.12, fascia_y, [w - 0.04, fascia_h, 0.2]);
-    face(l, 0.0, 0.225, fascia_y, w - 0.5, fascia_h - 0.12);
-    box_at(&mut l.solid, frame_dark, 0.0, 0.16, fascia_y + fascia_h * 0.5 + 0.06, [w + 0.12, 0.12, 0.34]);
-    let (door_w, door_side, riser) = (1.05, if seed >> 7 & 1 == 0 { -1.0f32 } else { 1.0 }, if look.traditional { 0.55 } else { 0.34 });
-    let glass_h = (top_of_window - riser).max(0.5);
-    let glass_tint = pick(&[candy(42, 48, 54), candy(48, 46, 44), candy(38, 46, 52)], seed >> 9);
-    for (win_lo, win_hi) in [(-w * 0.5 + 0.32, -door_w * 0.5 - 0.1), (door_w * 0.5 + 0.1, w * 0.5 - 0.32)] {
-        let (win_w, win_c) = (win_hi - win_lo, (win_lo + win_hi) * 0.5);
-        if win_w < 0.3 { continue; }
-        box_at(&mut l.solid, frame_dark, win_c, 0.08, riser * 0.5, [win_w, riser, 0.16]);
-        l.solid.paint(glass_tint, Surface::Glass, 0.05).cuboid(p3(win_c, 0.025, riser + glass_h * 0.5), Vec3::new(win_w, glass_h, 0.03), yaw);
-        box_at(&mut l.lit, paint::raw(235, 198, 138), win_c, 0.008, riser + glass_h * 0.5, [win_w - 0.06, glass_h - 0.06, 0.012]);
-        let bars = (win_w / if look.traditional { 1.1 } else { 2.2 }).round().max(1.0) as i32;
-        for j in 0..=bars {
-            box_at(&mut l.solid, frame, win_lo + win_w * j as f32 / bars as f32, 0.07, riser + glass_h * 0.5, [0.07, glass_h, 0.07]);
-        }
-        if look.traditional {
-            box_at(&mut l.solid, frame, win_c, 0.07, top_of_window - 0.45, [win_w, 0.07, 0.07]);
-        }
-        box_at(&mut l.solid, frame, win_c, 0.1, riser + 0.02, [win_w + 0.06, 0.05, 0.14]);
-    }
-    box_at(&mut l.lit, paint::raw(235, 196, 134), 0.0, 0.095, top_of_window - 0.14, [door_w - 0.16, 0.2, 0.03]);
-    if !opens.iter().any(|p| p.dist(centre) < 1.0) {
-        box_at(&mut l.lit, paint::raw(235, 196, 134), 0.0, 0.095, 1.25, [door_w - 0.28, 1.4, 0.03]);
-        box_at(&mut l.solid, frame, 0.0, 0.06, top_of_window * 0.5, [door_w + 0.12, top_of_window, 0.06]);
-    }
-    if cat.serves_food() || st.is_some_and(|s| s.outdoor_seating) || (matches!(cat, C::Clothing | C::Books | C::Pharmacy | C::Other) && (seed >> 10 & 1 == 0)) {
-        let (aw, y0, y1, reach) = (w - 0.3, top_of_window + 0.05, top_of_window - 0.55, 1.5);
-        let canvas = if luma(bg) > 170.0 { frame } else { shade(rgb3(bg), 0.88) };
-        let stripe_alt = if matches!(cat, C::Bakery | C::Cafe | C::IceCream) && seed >> 11 & 3 == 0 { mix(canvas, candy(238, 232, 218), 0.72) } else { shade(canvas, 0.94) };
-        let (a0, a1, b1, b0) = (p3(-aw * 0.5, 0.3, y0), p3(aw * 0.5, 0.3, y0), p3(aw * 0.5, reach, y1), p3(-aw * 0.5, reach, y1));
-        let stripes = (aw / 0.45).round().max(2.0) as i32;
-        for j in 0..stripes {
-            let (f0, f1) = (j as f32 / stripes as f32, (j + 1) as f32 / stripes as f32);
-            let (q0, q1, q2, q3) = (a0.lerp(a1, f0), a0.lerp(a1, f1), b0.lerp(b1, f1), b0.lerp(b1, f0));
-            l.solid.colour(if j % 2 == 0 { canvas } else { stripe_alt });
-            l.solid.quad(q0, q1, q2, q3, Vec3::Y);
-            l.solid.quad(q0, q1, q2, q3, -Vec3::Y);
-            l.solid.cuboid((q2 + q3) * 0.5 - Vec3::Y * 0.12, Vec3::new(aw / stripes as f32, 0.24, 0.02), yaw);
-        }
-    }
-    if (look.blade_signs || look.traditional) && !text.is_empty() && look.wall_h >= fascia_y + fascia_h * 0.5 + 1.15 {
-        let (bx, y) = (door_side * (w * 0.5 - 0.1), (fascia_y + fascia_h * 0.5 + 0.85).min(look.wall_h - 0.55));
-        box_at(&mut l.solid, candy(30, 30, 32), bx, 0.45, y + 0.42, [0.04, 0.04, 0.9]);
-        box_at(&mut l.solid, rgb3(bg), bx, 0.55, y, [0.06, 0.62, 0.78]);
-        for sgn in [-1.0f32, 1.0] {
-            l.signs.push(sign_face(at(bx + sgn * 0.035, 0.55), MapVec2::new(along.x * sgn, along.y * sgn), y, 0.74, 0.54, &text, bg, fg, serif, caps));
-        }
-    }
-    if st.is_some_and(|s| s.outdoor_seating) && w >= 4.0 {
-        let count = ((w - 2.0) / 2.2).floor().clamp(1.0, 3.0) as i32;
-        for k in 0..count {
-            let dx = if count == 1 { 1.6 * door_side } else { -w * 0.35 + w * 0.7 * k as f32 / (count - 1) as f32 };
-            if dx.abs() < 1.1 { continue; }
-            box_at(&mut l.solid, candy(54, 52, 50), dx, 2.05, 0.38, [0.08, 0.76, 0.08]);
-            box_at(&mut l.solid, candy(214, 198, 174), dx, 2.05, 0.78, [0.85, 0.06, 0.85]);
-            for cs in [-0.62f32, 0.62] { box_at(&mut l.solid, candy(68, 62, 58), dx + cs, 2.05, 0.24, [0.38, 0.48, 0.38]); }
-            box_at(&mut l.solid, candy(80, 78, 76), dx, 2.05, 1.55, [0.05, 1.5, 0.05]);
-            box_at(&mut l.solid, rgb3(bg), dx, 2.05, 2.28, [1.5, 0.14, 1.5]);
-        }
-    }
-    if st.is_some_and(|s| s.drive_through) {
-        let dx = door_side * (w * 0.5 - 1.2).max(1.4);
-        box_at(&mut l.solid, rgb3(bg), dx, 1.45, top_of_window + 0.18, [2.6, 0.22, 2.7]);
-        box_at(&mut l.solid, accent, dx, 1.45, top_of_window + 0.05, [2.64, 0.08, 2.74]);
-        box_at(&mut l.solid, candy(44, 46, 50), dx + door_side * 1.6, 2.2, 1.15, [0.18, 1.7, 1.3]);
-        box_at(&mut l.lit, paint::raw(245, 240, 215), dx + door_side * 1.5, 2.2, 1.25, [0.04, 1.2, 1.05]);
-    }
 }
 
 pub const PASSABLE_MIN_CM: f32 = 7.0;
@@ -503,11 +372,10 @@ pub fn passable(o: &Opening) -> bool {
     o.width_cm() >= PASSABLE_MIN_CM && o.height_cm() >= PASSABLE_MIN_CM
 }
 
-fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
+fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize, opens: &[&Opening]) {
     let f = &map.fences[fi];
     let run = Run::new(f, fi);
     let body = f.height - sim::map::FENCE_CAP;
-    let opens: Vec<&Opening> = map.openings.iter().filter(|o| o.fence as usize == fi).collect();
     let mut s_base = 0.0_f32;
     for seg in f.points.windows(2) {
         let (a, b) = (seg[0], seg[1]);
@@ -584,7 +452,7 @@ fn fence(c: &mut Chunks, pools: &mut Geo, map: &MapData, fi: usize) {
     }
 }
 
-fn drainpipe(c: &mut Chunks, map: &MapData, d: &Drainpipe) {
+fn drainpipe(c: &mut Chunks, map: &MapData, d: &Drainpipe, height: f32) -> ((i32, i32), LayerMark) {
     let b = &map.buildings[d.building as usize];
     let poly = &b.footprint;
     let s = if signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
@@ -602,19 +470,24 @@ fn drainpipe(c: &mut Chunks, map: &MapData, d: &Drainpipe) {
     }
     let r = d.diameter_cm / 200.0;
     let p = MapVec2::new(d.pos.x + best.1.x * (r + 0.02), d.pos.y + best.1.y * (r + 0.02));
-    let col = match d.material {
-        PipeMaterial::Pvc => mix(ink(), tone(&look::ROAD, 0.5), 0.55),
-        PipeMaterial::CastIron => mix(ink(), tone(&look::ROAD, 0.5), 0.25),
+    let (col, surf) = match d.material {
+        PipeMaterial::Pvc => (mix(ink(), tone(&look::ROAD, 0.5), 0.55), Surface::Paint),
+        PipeMaterial::CastIron => (mix(ink(), tone(&look::ROAD, 0.5), 0.25), Surface::Metal),
     };
-    let g = &mut c.at(p).solid;
-    g.colour(col).lathe(to_bevy(p, 0.0), &[(r, 0.0), (r, d.top_m)], 8);
-    g.colour(sw(&look::PAVEMENT));
+    let key = chunk_key(p);
+    let l = c.0.entry(key).or_default();
+    let mark = l.mark();
+    let g = &mut l.solid;
+    g.paint(col, surf, 0.45).lathe(to_bevy(p, 0.0), &[(r, 0.0), (r, d.top_m)], 8);
+    g.paint(sw(&look::PAVEMENT), Surface::Metal, 0.35);
     let mut y = 0.6;
     while y < d.top_m - 0.2 {
         g.lathe(to_bevy(p, y), &[(r + 0.02, 0.0), (r + 0.02, 0.06)], 8);
         y += 1.2;
     }
     g.cuboid(to_bevy(p, d.top_m - 0.15), Vec3::new(0.26, 0.3, 0.26), best.2);
+    l.finish(mark, map, Some(height));
+    (key, mark)
 }
 
 pub(crate) fn greenhouse(l: &mut Layers, o: &[MapVec2], height: f32) {
@@ -684,16 +557,11 @@ pub(crate) fn greenhouse(l: &mut Layers, o: &[MapVec2], height: f32) {
     }
 }
 
-fn yard_object(c: &mut Chunks, pools: &mut Geo, y: &sim::map::YardObject, i: u32, map: &MapData) {
+fn yard_object(l: &mut Layers, pools: &mut Geo, y: &sim::map::YardObject, i: u32, map: &MapData, cen: MapVec2) {
     use sim::map::YardKind;
     let o = &y.outline;
-    if o.len() < 3 {
-        return;
-    }
-    let cen = centroid(o);
     let seed = vary(cen.x, cen.y, i);
     let soil = mix(tone(&look::FENCE_WOOD, 0.55), ink(), 0.25);
-    let l = c.at(cen);
     match y.kind {
         YardKind::Pool if y.height_m > 0.5 => {
             l.solid.paint(candy(96, 132, 158), Surface::Metal, 0.0);
@@ -824,6 +692,17 @@ fn yard_object(c: &mut Chunks, pools: &mut Geo, y: &sim::map::YardObject, i: u32
             }
         }
         YardKind::Shrub => {
+            let front_squeezed = map.buildings.iter().any(|b| {
+                !matches!(b.kind, BuildingKind::Shed | BuildingKind::Garage | BuildingKind::Greenhouse)
+                    && sim::map::dist_to_boundary(&b.footprint, cen) < 2.5
+                    && map.roads.iter().any(|w| {
+                        let setback = b.footprint.iter().map(|p| dist_to_way(*p, w)).fold(f32::MAX, f32::min) - w.outer_half();
+                        setback < 2.5 && dist_to_way(cen, w) - w.outer_half() < 2.8
+                    })
+            });
+            if front_squeezed {
+                return;
+            }
             let r = (signed_area(o).abs() / std::f32::consts::PI).sqrt().max(0.2);
             let h = y.height_m.max(0.3);
             let slim = h > r * 2.6;
@@ -857,18 +736,32 @@ fn yard_object(c: &mut Chunks, pools: &mut Geo, y: &sim::map::YardObject, i: u32
         YardKind::Greenhouse => greenhouse(l, o, y.height_m),
         YardKind::Canopy => {
             let (_, u, len, wid) = yard_axes(o);
-            let top = y.height_m.max(2.2);
-            let (hx, hz) = ((0.5 * len - 0.12).max(0.1), (0.5 * wid - 0.12).max(0.1));
-            l.solid.paint(candy(76, 80, 84), Surface::Metal, 0.2);
-            for x in [-hx, hx] {
-                for z in [-hz, hz] {
+            let yaw = u.y.atan2(u.x);
+            let top = y.height_m.max(2.4);
+            let timber = y.surface == Some(sim::map::StreetSurface::Wood);
+            let (col_c, col_s, col_v) = if timber { (candy(126, 94, 62), Surface::Timber, 0.1) } else { (candy(132, 138, 142), Surface::Galvanised, 0.0) };
+            let (hx, hz) = ((0.5 * len - 0.25).max(0.1), (0.5 * wid - 0.25).max(0.1));
+            let nx = ((len / 5.5).ceil() as usize).clamp(1, 5);
+            let nz = ((wid / 5.5).ceil() as usize).clamp(1, 3);
+            for ix in 0..=nx {
+                for iz in 0..=nz {
+                    if ix > 0 && ix < nx && iz > 0 && iz < nz {
+                        continue;
+                    }
+                    let x = -hx + 2.0 * hx * ix as f32 / nx as f32;
+                    let z = -hz + 2.0 * hz * iz as f32 / nz as f32;
                     let p = MapVec2::new(cen.x + u.x * x - u.y * z, cen.y + u.y * x + u.x * z);
-                    l.solid.taper(to_bevy(p, -1.2), Vec3::Y, top + 1.2, 0.07, 0.07, 8);
+                    l.solid.paint(col_c, col_s, col_v);
+                    l.solid.taper(to_bevy(p, -0.6), Vec3::Y, top + 0.44, 0.075, 0.075, 8);
+                    l.solid.paint(candy(96, 100, 104), Surface::Concrete, 0.0);
+                    l.solid.cuboid(to_bevy(p, 0.04), Vec3::new(0.24, 0.08, 0.24), yaw);
                 }
             }
             let roof_col = y.colour.map(rgb3).unwrap_or_else(|| candy(144, 148, 152));
+            l.solid.paint(shade(roof_col, 0.72), Surface::Metal, 0.2);
+            l.solid.prism(&outset(o, 0.04), top - 0.22, top - 0.1);
             l.solid.paint(roof_col, Surface::Metal, 0.3);
-            l.solid.prism(o, top - 0.14, top);
+            l.solid.prism(o, top - 0.12, top);
         }
         YardKind::Pond => {
             let rim = outset(o, 0.24);
@@ -894,11 +787,7 @@ fn yard_object(c: &mut Chunks, pools: &mut Geo, y: &sim::map::YardObject, i: u32
             let (_, u, len, wid) = yard_axes(o);
             yard::trellis(&mut Kit::new(&mut l.solid, to_bevy(cen, 0.0), u.y.atan2(u.x)), len, wid, y.height_m);
         }
-        YardKind::Balcony => {
-            let (_, u, len, wid) = yard_axes(o);
-            let pu = sim::map::outward_u(map, cen, u);
-            yard::balcony(&mut Kit::new(&mut l.solid, to_bevy(cen, 0.0), pu.y.atan2(pu.x)), len, wid, y.height_m);
-        }
+        YardKind::Balcony => {}
         YardKind::FireEscape => {
             let (_, u, len, wid) = yard_axes(o);
             let pu = sim::map::outward_u(map, cen, u);
@@ -946,7 +835,7 @@ pub(crate) fn foliage() -> (f32, f32) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn tree(c: &mut Chunks, pos: MapVec2, h: f32, trunk: f32, crown: f32, low: f32, look: TreeLook, leaves: (f32, f32)) {
+fn tree(l: &mut Layers, pos: MapVec2, h: f32, trunk: f32, crown: f32, low: f32, look: TreeLook, leaves: (f32, f32)) {
     let seed = vary(pos.x, pos.y, 5);
     let at = |y: f32| to_bevy(pos, y);
     let canopy = sim::motion::world::CANOPY_FRACTION * h;
@@ -954,7 +843,6 @@ fn tree(c: &mut Chunks, pos: MapVec2, h: f32, trunk: f32, crown: f32, low: f32, 
     let crown = if spire { crown } else { crown.max(h * 0.28) }.clamp(0.15, 30.0);
     let low = low.min(canopy - h * 0.03).max(h * 0.08);
     let tr = sim::map::tree_stem(h, trunk);
-    let l = c.at(pos);
     if look.palm() {
         let key = Key::new(look, crown * 1.6, crown, (1.0, 0.0), seed);
         l.stands.push(Stand { key, at: at(canopy), yaw: unit(seed >> 4) * 6.28, scale: Vec3::splat(crown / key.dims().1), foot: Vec2::new(tr, canopy), far: false });
@@ -976,10 +864,9 @@ fn tree(c: &mut Chunks, pos: MapVec2, h: f32, trunk: f32, crown: f32, low: f32, 
     l.stands.push(Stand { key, at: at(fork), yaw: unit(seed >> 4) * 6.28, scale: Vec3::new(crown / rad, (h - fork) / tall, crown / rad), foot: Vec2::new(tr, fork), far: false });
 }
 
-fn street_sign(c: &mut Chunks, map: &MapData, pos: MapVec2) {
+fn street_sign(l: &mut Layers, map: &MapData, pos: MapVec2) {
     let plates = sign_plates(map, pos);
     let (bg, fg) = ([30, 58, 138], [250, 250, 246]);
-    let l = c.at(pos);
     l.solid.paint(candy(162, 166, 170), Surface::Galvanised, 0.0).lathe(to_bevy(pos, 0.0), &[(0.042, 0.0), (0.042, 3.05)], 8);
     let mut lamps = Vec::new();
     let mut marks = props::Marks { glow: &mut l.glow, water: &mut l.water, glass: &mut l.glass, leaf: &mut l.leaf, lamps: &mut lamps, signs: &mut l.signs };
@@ -989,22 +876,25 @@ fn street_sign(c: &mut Chunks, map: &MapData, pos: MapVec2) {
     }
 }
 
-fn prop(c: &mut Chunks, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, lamps: &mut Vec<Vec3>, map: &MapData, detail: Option<&sim::map::FixtureDetail>) {
+fn prop(l: &mut Layers, kind: PropKind, pos: MapVec2, facing: Option<MapVec2>, lamps: &mut Vec<Vec3>, map: &MapData, detail: Option<&sim::map::FixtureDetail>) {
     use area::FixtureKind as F;
     let axial = matches!(kind, PropKind::UtilityPole | PropKind::Fixture(F::UtilityPole | F::TrafficCalming));
     let facing = facing.or_else(|| axial.then(|| map.nearest_road_segment(pos).map(|(_, _, _, dir)| dir)).flatten());
     let yaw = facing.map_or_else(|| prop_yaw(pos), |f| f.x.atan2(-f.y));
     let median = map.roads.iter().filter(|w| { let d = dist_to_way(pos, w); d > w.width * 0.5 && d < w.width * 0.5 + 3.0 }).count() >= 2;
-    let l = c.at(pos);
     let mut marks = props::Marks { glow: &mut l.glow, water: &mut l.water, glass: &mut l.glass, leaf: &mut l.leaf, lamps, signs: &mut l.signs };
     props::prop(&mut Kit::new(&mut l.solid, to_bevy(pos, 0.0), yaw), &mut marks, kind, &props::Street { map, detail, pos, median, seed: vary(pos.x, pos.y, 5) });
 }
 
 pub fn build(map: &MapData) -> StaticWorld {
-    build_observed(map, &mut |_, _| {})
+    build_inner(map, None)
 }
 
 pub fn build_observed(map: &MapData, seen: &mut dyn FnMut(Owner, Drawn)) -> StaticWorld {
+    build_inner(map, Some(seen))
+}
+
+fn build_inner(map: &MapData, mut seen: Option<&mut dyn FnMut(Owner, Drawn)>) -> StaticWorld {
     let indexed;
     let map = if map.index_ready() {
         map
@@ -1014,6 +904,11 @@ pub fn build_observed(map: &MapData, seen: &mut dyn FnMut(Owner, Drawn)) -> Stat
         indexed = m;
         &indexed
     };
+    crate::surface::set_site(map);
+    let site_w = crate::surface::site_weather();
+    let has_terrain = map.terrain.is_some();
+    let empty_marks = BTreeMap::new();
+    let empty_layer = Layers::default();
     let mut chunks = Chunks(BTreeMap::new());
     let mut ground = Geo::default();
     let mut lamps = Vec::new();
@@ -1022,59 +917,117 @@ pub fn build_observed(map: &MapData, seen: &mut dyn FnMut(Owner, Drawn)) -> Stat
 
     let mut stands = Vec::new();
     crate::ground::build(&mut chunks, &mut ground, &mut stands, map);
-    seen(Owner::Ways, Drawn { chunks: &chunks, marks: &BTreeMap::new() });
-    let marks = chunks.mark();
+    ground.stamp_road_wear(map);
+    for l in chunks.0.values_mut() {
+        l.flat.stamp_road_wear(map);
+    }
+    if let Some(obs) = seen.as_deref_mut() {
+        obs(Owner::Ways, Drawn(DrawnRef::Chunks(&chunks, &empty_marks)));
+    }
+    let marks = seen.is_some().then(|| chunks.mark());
     crate::ground::bridges(&mut chunks, map);
-    seen(Owner::Bridges, Drawn { chunks: &chunks, marks: &marks });
-    let marks = chunks.mark();
+    if let (Some(obs), Some(marks)) = (seen.as_deref_mut(), marks.as_ref()) {
+        obs(Owner::Bridges, Drawn(DrawnRef::Chunks(&chunks, marks)));
+    }
+    let marks = seen.is_some().then(|| chunks.mark());
     crate::drainage::build(&mut chunks, map);
-    seen(Owner::Drains, Drawn { chunks: &chunks, marks: &marks });
+    if let (Some(obs), Some(marks)) = (seen.as_deref_mut(), marks.as_ref()) {
+        obs(Owner::Drains, Drawn(DrawnRef::Chunks(&chunks, marks)));
+    }
     for (i, y) in map.yard_objects.iter().enumerate() {
-        let marks = chunks.mark();
-        yard_object(&mut chunks, &mut pools, y, i as u32, map);
-        if y.kind != YardKind::Steps {
-            let host_base = matches!(y.kind, YardKind::Balcony | YardKind::FireEscape | YardKind::ExteriorStairs | YardKind::LoadingDock | YardKind::Porch).then(|| {
-                let c = centroid(&y.outline);
-                map.buildings.iter().filter(|b| sim::map::dist_to_boundary(&b.footprint, c) < 4.5).min_by(|a, b| sim::map::dist_to_boundary(&a.footprint, c).total_cmp(&sim::map::dist_to_boundary(&b.footprint, c))).map(|b| b.base_m)
+        if y.outline.len() < 3 {
+            if let Some(obs) = seen.as_deref_mut() {
+                obs(Owner::Yard(i), Drawn(DrawnRef::Layer(&empty_layer, LayerMark::default())));
+            }
+            continue;
+        }
+        let cen = centroid(&y.outline);
+        let l = chunks.at(cen);
+        let mark = l.mark();
+        yard_object(l, &mut pools, y, i as u32, map, cen);
+        if !matches!(y.kind, YardKind::Steps | YardKind::Balcony) && has_terrain {
+            let host_base = matches!(y.kind, YardKind::FireEscape | YardKind::ExteriorStairs | YardKind::LoadingDock | YardKind::Porch).then(|| {
+                map.buildings.iter().filter(|b| sim::map::dist_to_boundary(&b.footprint, cen) < 4.5).min_by(|a, b| sim::map::dist_to_boundary(&a.footprint, cen).total_cmp(&sim::map::dist_to_boundary(&b.footprint, cen))).map(|b| b.base_m)
             }).flatten();
             let height = host_base.or_else(|| (!matches!(y.kind, YardKind::Patio | YardKind::Driveway | YardKind::GardenBed)).then(|| map.yard_base(&y.outline)));
-            chunks.finish(&marks, map, height);
+            l.finish(mark, map, height);
         }
-        seen(Owner::Yard(i), Drawn { chunks: &chunks, marks: &marks });
+        if let Some(obs) = seen.as_deref_mut() {
+            obs(Owner::Yard(i), Drawn(DrawnRef::Layer(l, mark)));
+        }
     }
     for (i, t) in map.things.iter().enumerate() {
-        let marks = chunks.mark();
         let plant = if t.growing == sim::humans::Growing::Nothing { 0.0 } else { 1.0 };
         let (mesh, leaf) = crate::furnishings::mesh(t, t.seeds, plant, false);
         let pose = crate::furnishings::transform(t, map, false);
         let l = chunks.at(t.pos);
+        let mark = seen.is_some().then(|| l.mark());
         l.solid.append_transformed(&mesh, &pose);
         l.leaf.append(&leaf, &pose);
-        seen(Owner::Thing(i), Drawn { chunks: &chunks, marks: &marks });
+        if let (Some(obs), Some(mark)) = (seen.as_deref_mut(), mark) {
+            obs(Owner::Thing(i), Drawn(DrawnRef::Layer(l, mark)));
+        }
     }
-    for (i, b) in map.buildings.iter().enumerate() {
-        let marks = chunks.mark();
-        let pool_start = pools.mark();
+    let b_ids: Vec<usize> = (0..map.buildings.len()).collect();
+    let built = sim::par::map(&b_ids, |&i| {
+        let b = &map.buildings[i];
         let mut relative = b.clone();
         relative.base_m = 0.0;
-        buildings::building(chunks.at(centroid(&b.footprint)), &mut pools, &mut glazed, &relative, i, map);
-        chunks.finish(&marks, map, Some(b.base_m));
-        seen(Owner::Building(i), Drawn { chunks: &chunks, marks: &marks });
-        pools.translate_from(pool_start, b.base_m);
+        let cen = centroid(&b.footprint);
+        let mut layers = Layers::default();
+        let mut b_pools = Geo::default();
+        let mut b_glazed = BTreeSet::new();
+        buildings::building(&mut layers, &mut b_pools, &mut b_glazed, &relative, i, map);
+        let age = b.year.map_or(site_w.z, |y| ((2020.0 - y as f32) / 90.0).clamp(0.0, 1.0));
+        layers.solid.bake_eave_ao(0, b.height, site_w.x, site_w.w, age);
+        if has_terrain {
+            layers.translate(b.base_m);
+        }
+        b_pools.translate_from(0, b.base_m);
+        (chunk_key(cen), layers, b_pools, b_glazed)
+    });
+    let mut bld_grouped: BTreeMap<(i32, i32), Vec<Layers>> = BTreeMap::new();
+    for (i, (key, layers, b_pools, b_glazed)) in built.into_iter().enumerate() {
+        if let Some(obs) = seen.as_deref_mut() {
+            obs(Owner::Building(i), Drawn(DrawnRef::Layer(&layers, LayerMark::default())));
+        }
+        bld_grouped.entry(key).or_default().push(layers);
+        glazed.extend(b_glazed);
+        pools.append(&b_pools);
     }
-    for fi in 0..map.fences.len() {
-        let marks = chunks.mark();
-        let pool_start = pools.mark();
-        fence(&mut chunks, &mut pools, map, fi);
-        chunks.finish(&marks, map, None);
-        seen(Owner::Fence(fi), Drawn { chunks: &chunks, marks: &marks });
-        pools.drape_from(pool_start, map);
+    chunks.merge_grouped(bld_grouped);
+    let mut fence_opens: Vec<Vec<&Opening>> = vec![Vec::new(); map.fences.len()];
+    for o in &map.openings {
+        if let Some(slot) = fence_opens.get_mut(o.fence as usize) {
+            slot.push(o);
+        }
     }
+    let f_ids: Vec<usize> = (0..map.fences.len()).collect();
+    let built_fences = sim::par::map(&f_ids, |&fi| {
+        let mut fc = Chunks(BTreeMap::new());
+        let mut fp = Geo::default();
+        fence(&mut fc, &mut fp, map, fi, &fence_opens[fi]);
+        fc.finish(&empty_marks, map, None);
+        fp.drape_from(0, map);
+        (fc, fp)
+    });
+    let mut fence_grouped: BTreeMap<(i32, i32), Vec<Layers>> = BTreeMap::new();
+    for (fi, (fc, fp)) in built_fences.into_iter().enumerate() {
+        if let Some(obs) = seen.as_deref_mut() {
+            obs(Owner::Fence(fi), Drawn(DrawnRef::Chunks(&fc, &empty_marks)));
+        }
+        for (k, l) in fc.0 {
+            fence_grouped.entry(k).or_default().push(l);
+        }
+        pools.append(&fp);
+    }
+    chunks.merge_grouped(fence_grouped);
     for (i, d) in map.drainpipes.iter().enumerate() {
-        let marks = chunks.mark();
-        drainpipe(&mut chunks, map, d);
-        chunks.finish(&marks, map, Some(map.buildings.get(d.building as usize).map_or_else(|| map.ground_height(d.pos), |b| b.base_m)));
-        seen(Owner::Pipe(i), Drawn { chunks: &chunks, marks: &marks });
+        let height = map.buildings.get(d.building as usize).map_or_else(|| map.ground_height(d.pos), |b| b.base_m);
+        let (key, mark) = drainpipe(&mut chunks, map, d, height);
+        if let Some(obs) = seen.as_deref_mut() {
+            obs(Owner::Pipe(i), Drawn(DrawnRef::Layer(&chunks.0[&key], mark)));
+        }
     }
     let mut record: Vec<Option<&sim::map::Tree>> = vec![None; map.props.len()];
     for t in &map.trees {
@@ -1083,7 +1036,14 @@ pub fn build_observed(map: &MapData, seen: &mut dyn FnMut(Owner, Drawn)) -> Stat
         }
     }
     for (pi, p) in map.props.iter().enumerate() {
-        let marks = chunks.mark();
+        if p.kind == PropKind::Hedge {
+            if let Some(obs) = seen.as_deref_mut() {
+                obs(Owner::Prop(pi), Drawn(DrawnRef::Layer(&empty_layer, LayerMark::default())));
+            }
+            continue;
+        }
+        let l = chunks.at(p.pos);
+        let mark = l.mark();
         let lamp_start = lamps.len();
         if p.kind == PropKind::Tree {
             let (h, trunk, crown, low) = match record[pi] {
@@ -1092,19 +1052,27 @@ pub fn build_observed(map: &MapData, seen: &mut dyn FnMut(Owner, Drawn)) -> Stat
             };
             let look = flora::tree::tree_look(record[pi], flora::tree::home(map), vary(p.pos.x, p.pos.y, 5) >> 3);
             let leaves = if flora::tree::evergreen(record[pi], look) { (1.0, 0.0) } else { foliage() };
-            tree(&mut chunks, p.pos, h, trunk, crown, low, look, leaves);
+            tree(l, p.pos, h, trunk, crown, low, look, leaves);
         } else if p.kind == PropKind::StreetSign {
-            street_sign(&mut chunks, map, p.pos);
-        } else if p.kind != PropKind::Hedge {
-            prop(&mut chunks, p.kind, p.pos, map.facing_of(p.pos), &mut lamps, map, map.fixture_details.iter().find(|d| d.prop == pi as u32));
+            street_sign(l, map, p.pos);
+        } else {
+            prop(l, p.kind, p.pos, map.facing_of(p.pos), &mut lamps, map, map.fixture_details.iter().find(|d| d.prop == pi as u32));
         }
         let base = map.ground_height(p.pos);
-        chunks.finish(&marks, map, Some(base));
-        seen(Owner::Prop(pi), Drawn { chunks: &chunks, marks: &marks });
+        l.finish(mark, map, Some(base));
+        if let Some(obs) = seen.as_deref_mut() {
+            obs(Owner::Prop(pi), Drawn(DrawnRef::Layer(l, mark)));
+        }
         for lamp in &mut lamps[lamp_start..] { lamp.y += base; }
     }
     overhead_wires(&mut chunks, map);
     step_handrails(&mut chunks, map);
+    let occ = crate::geom::SkyOccluders::new(map);
+    ground.bake_sky_ao(&occ);
+    for l in chunks.0.values_mut() {
+        l.solid.bake_sky_ao(&occ);
+        l.flat.bake_sky_ao(&occ);
+    }
     for &bulb in &lamps {
         pool_disc(&mut pools, Vec3::new(bulb.x, 0.07 + map.ground_height(MapVec2::new(bulb.x, -bulb.z)), bulb.z), 7.5, (255, 168, 80), 0.55);
     }

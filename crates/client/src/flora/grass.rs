@@ -18,6 +18,8 @@ use crate::tex::canvas::Rng;
 use crate::world_mesh::StaticWorld;
 
 const N: usize = 4096;
+const BLOCK: usize = 64;
+const BN: usize = N / BLOCK;
 const TILE: f32 = 4.0;
 const HUES: usize = 64;
 const RINGS: [Ring; 3] = [Ring { from: 0.0, to: 11.0, tile: 4, blades: 25000, rows: 3 }, Ring { from: 5.0, to: 26.0, tile: 8, blades: 20000, rows: 2 }, Ring { from: 15.0, to: 80.0, tile: 24, blades: 26000, rows: 1 }];
@@ -96,65 +98,138 @@ struct Cover {
     len: u8,
 }
 
-struct Field<'a> {
-    map: &'a MapData,
-    k: f32,
-    px: Vec<Cover>,
-    hues: Vec<Vec4>,
+#[derive(Clone, Copy)]
+struct Tri {
+    a: Vec2,
+    b: Vec2,
+    d: Vec2,
+    py: [f32; 3],
+    inv_area: f32,
+    thresh: f32,
+    x0: usize,
+    x1: usize,
+    y0: usize,
+    y1: usize,
+    hue: u8,
+    len: u8,
 }
 
-impl Field<'_> {
-    fn each(&mut self, lo: Vec2, hi: Vec2, mut f: impl FnMut(MapVec2, &mut Cover)) {
+fn add_hue(hues: &mut Vec<Vec4>, c: [f32; 4]) -> u8 {
+    let c = Vec4::from_array(c);
+    if let Some(i) = hues.iter().position(|h| h.distance(c) < 0.004) {
+        return i as u8;
+    }
+    if hues.len() < HUES {
+        hues.push(c);
+        return hues.len() as u8 - 1;
+    }
+    (0..HUES).min_by(|&a, &b| hues[a].distance(c).total_cmp(&hues[b].distance(c))).unwrap_or(0) as u8
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_geo(
+    g: &Geo,
+    solid: bool,
+    map: &MapData,
+    k: f32,
+    block_min: &[f32],
+    block_max: &[f32],
+    band_rows: usize,
+    num_bands: usize,
+) -> (Vec<Vec4>, Vec<Vec<Tri>>) {
+    let mut hues = Vec::new();
+    let mut bands: Vec<Vec<Tri>> = (0..num_bands).map(|_| Vec::new()).collect();
+    let clip = |v: f32| (v * k).clamp(0.0, (N - 1) as f32) as usize;
+    let grass_kind = Surface::Grass as u8 as f32;
+    let pad = if solid { 0.04 } else { 0.0 };
+    let thresh = -0.001 - pad;
+    let margin_k = 2.0 * (0.001 + pad);
+    let has_terrain = !block_min.is_empty();
+    for (p, c, kind) in g.faces() {
+        let [a, b, d] = p.map(|v| Vec2::new(v.x, -v.z));
+        let area = (b - a).perp_dot(d - a);
+        if area.abs() < 1e-7 {
+            continue;
+        }
+        let lo = a.min(b).min(d) - pad;
+        let hi = a.max(b).max(d) + pad;
+        if hi.x < 0.0 || hi.y < 0.0 || lo.x > map.width || lo.y > map.height {
+            continue;
+        }
+        let (x0, x1) = (clip(lo.x), clip(hi.x));
+        let (y0, y1) = (clip(lo.y), clip(hi.y));
+        let tri_min_y = p[0].y.min(p[1].y).min(p[2].y);
+        let tri_max_y = p[0].y.max(p[1].y).max(p[2].y);
+        let y_margin = (tri_max_y - tri_min_y) * margin_k;
+        let (terr_min, terr_max) = if has_terrain {
+            let (bx0, bx1, by0, by1) = (x0 / BLOCK, x1 / BLOCK, y0 / BLOCK, y1 / BLOCK);
+            if bx0 == bx1 && by0 == by1 {
+                let bi = by0 * BN + bx0;
+                (block_min[bi], block_max[bi])
+            } else {
+                let (mut lo_h, mut hi_h) = (f32::INFINITY, f32::NEG_INFINITY);
+                for by in by0..=by1 {
+                    let row = by * BN;
+                    for bx in bx0..=bx1 {
+                        lo_h = lo_h.min(block_min[row + bx]);
+                        hi_h = hi_h.max(block_max[row + bx]);
+                    }
+                }
+                (lo_h, hi_h)
+            }
+        } else {
+            (0.0, 0.0)
+        };
+        if tri_max_y + y_margin < terr_min - 0.25 || tri_min_y - y_margin >= terr_max + 0.4 {
+            continue;
+        }
+        let (hue, len) = if kind == grass_kind { (add_hue(&mut hues, c), 48) } else { (0, 0) };
+        let tri = Tri { a, b, d, py: [p[0].y, p[1].y, p[2].y], inv_area: 1.0 / area, thresh, x0, x1, y0, y1, hue, len };
+        for band in (y0 / band_rows)..=(y1 / band_rows) {
+            bands[band].push(tri);
+        }
+    }
+    (hues, bands)
+}
+
+struct Band<'a> {
+    map: &'a MapData,
+    k: f32,
+    inv_k: f32,
+    row0: usize,
+    row1: usize,
+    px: Vec<Cover>,
+}
+
+impl Band<'_> {
+    fn overlaps_y(&self, lo_y: f32, hi_y: f32) -> bool {
+        if hi_y < 0.0 || lo_y > self.map.height {
+            return false;
+        }
         let clip = |v: f32| (v * self.k).clamp(0.0, (N - 1) as f32) as usize;
+        clip(hi_y) >= self.row0 && clip(lo_y) < self.row1
+    }
+
+    fn each(&mut self, lo: Vec2, hi: Vec2, mut f: impl FnMut(MapVec2, &mut Cover)) {
         if hi.x < 0.0 || hi.y < 0.0 || lo.x > self.map.width || lo.y > self.map.height {
             return;
         }
-        for y in clip(lo.y)..=clip(hi.y) {
-            for x in clip(lo.x)..=clip(hi.x) {
-                f(MapVec2::new((x as f32 + 0.5) / self.k, (y as f32 + 0.5) / self.k), &mut self.px[y * N + x]);
+        let clip = |v: f32| (v * self.k).clamp(0.0, (N - 1) as f32) as usize;
+        let (y0, y1) = (clip(lo.y), clip(hi.y));
+        if y1 < self.row0 || y0 >= self.row1 {
+            return;
+        }
+        let (x0, x1) = (clip(lo.x), clip(hi.x));
+        for y in y0.max(self.row0)..=y1.min(self.row1 - 1) {
+            let qy = (y as f32 + 0.5) * self.inv_k;
+            let row = (y - self.row0) * N;
+            for x in x0..=x1 {
+                f(MapVec2::new((x as f32 + 0.5) * self.inv_k, qy), &mut self.px[row + x]);
             }
         }
     }
 
-    fn hue(&mut self, c: [f32; 4]) -> u8 {
-        let c = Vec4::from_array(c);
-        if let Some(i) = self.hues.iter().position(|h| h.distance(c) < 0.004) {
-            return i as u8;
-        }
-        if self.hues.len() < HUES {
-            self.hues.push(c);
-            return self.hues.len() as u8 - 1;
-        }
-        (0..HUES).min_by(|&a, &b| self.hues[a].distance(c).total_cmp(&self.hues[b].distance(c))).unwrap_or(0) as u8
-    }
-
-    fn lay(&mut self, g: &Geo, solid: bool) {
-        let map = self.map;
-        for (p, c, kind) in g.faces() {
-            let [a, b, d] = p.map(|v| Vec2::new(v.x, -v.z));
-            let area = (b - a).perp_dot(d - a);
-            if area.abs() < 1e-7 {
-                continue;
-            }
-            let hue = if kind == Surface::Grass as u8 as f32 { Some(self.hue(c)) } else { None };
-            let pad = if solid { 0.04 } else { 0.0 };
-            self.each(a.min(b).min(d) - pad, a.max(b).max(d) + pad, |q, cover| {
-                let q2 = Vec2::new(q.x, q.y);
-                let w = [(d - b).perp_dot(q2 - b) / area, (a - d).perp_dot(q2 - d) / area, (b - a).perp_dot(q2 - a) / area];
-                if w.iter().any(|w| *w < -0.001 - pad) {
-                    return;
-                }
-                let y = p[0].y * w[0] + p[1].y * w[1] + p[2].y * w[2];
-                let off = y - map.terrain_height(q);
-                if (-0.25..0.4).contains(&off) && y >= cover.y - 0.0005 {
-                    *cover = Cover { y, hue: hue.unwrap_or(0), len: if hue.is_some() { 48 } else { 0 } };
-                }
-            });
-        }
-    }
-
-    fn clear(&mut self, poly: &[MapVec2], pad: f32) {
-        let (lo, hi) = sim::map::bbox(poly);
+    fn clear(&mut self, poly: &[MapVec2], lo: MapVec2, hi: MapVec2, pad: f32) {
         self.each(Vec2::new(lo.x - pad, lo.y - pad), Vec2::new(hi.x + pad, hi.y + pad), |q, c| {
             if c.len > 0 && (sim::map::point_in_polygon(q, poly) || sim::map::dist_to_boundary(poly, q) < pad) {
                 c.len = 0;
@@ -164,11 +239,13 @@ impl Field<'_> {
 
     fn ring(&mut self, p: MapVec2, clear: f32, reach: f32, len: u8) {
         let r = clear.max(reach);
+        let (clear2, reach2) = (clear * clear, reach * reach);
         self.each(Vec2::new(p.x - r, p.y - r), Vec2::new(p.x + r, p.y + r), |q, c| {
-            let d = (q.x - p.x).hypot(q.y - p.y);
-            if d < clear {
+            let (dx, dy) = (q.x - p.x, q.y - p.y);
+            let d2 = dx * dx + dy * dy;
+            if d2 < clear2 {
                 c.len = 0;
-            } else if c.len > 0 && d < reach {
+            } else if c.len > 0 && d2 < reach2 {
                 c.len = c.len.max(len);
             }
         });
@@ -184,6 +261,106 @@ impl Field<'_> {
             }
         });
     }
+}
+
+fn raster_band(px: &mut [Cover], terr: &[f32], tris: &[Tri], remap: &[u8; HUES], row0: usize, row1: usize, inv_k: f32) {
+    let has_terr = !terr.is_empty();
+    for tri in tris {
+        let hue = if tri.len > 0 { remap[tri.hue as usize] } else { 0 };
+        let (e0, e1, e2) = (tri.d - tri.b, tri.a - tri.d, tri.b - tri.a);
+        let (dw0, dw1, dw2) = (-e0.y * inv_k * tri.inv_area, -e1.y * inv_k * tri.inv_area, -e2.y * inv_k * tri.inv_area);
+        let qx0 = (tri.x0 as f32 + 0.5) * inv_k;
+        let span = tri.x1 - tri.x0;
+        let py0 = tri.y0.max(row0);
+        let py1 = tri.y1.min(row1 - 1);
+        for py in py0..=py1 {
+            let qy = (py as f32 + 0.5) * inv_k;
+            let w0_0 = (e0.x * (qy - tri.b.y) - e0.y * (qx0 - tri.b.x)) * tri.inv_area;
+            let w1_0 = (e1.x * (qy - tri.d.y) - e1.y * (qx0 - tri.d.x)) * tri.inv_area;
+            let w2_0 = (e2.x * (qy - tri.a.y) - e2.y * (qx0 - tri.a.x)) * tri.inv_area;
+            let (mut t_lo, mut t_hi, mut empty) = (0.0_f32, span as f32, false);
+            for (base, slope) in [(w0_0, dw0), (w1_0, dw1), (w2_0, dw2)] {
+                if slope > 1e-12 {
+                    t_lo = t_lo.max((tri.thresh - base) / slope);
+                } else if slope < -1e-12 {
+                    t_hi = t_hi.min((tri.thresh - base) / slope);
+                } else if base < tri.thresh {
+                    empty = true;
+                    break;
+                }
+            }
+            if empty || t_lo > t_hi {
+                continue;
+            }
+            let ix0 = (t_lo.floor().max(0.0) as usize).min(span);
+            let ix1 = (t_hi.ceil().max(0.0) as usize).min(span);
+            let row_off = (py - row0) * N + tri.x0;
+            for dx in ix0..=ix1 {
+                let df = dx as f32;
+                let w0 = w0_0 + df * dw0;
+                let w1 = w1_0 + df * dw1;
+                let w2 = w2_0 + df * dw2;
+                if w0 < tri.thresh || w1 < tri.thresh || w2 < tri.thresh {
+                    continue;
+                }
+                let y = tri.py[0] * w0 + tri.py[1] * w1 + tri.py[2] * w2;
+                let idx = row_off + dx;
+                let th = if has_terr { terr[idx] } else { 0.0 };
+                let off = y - th;
+                if (-0.25..0.4).contains(&off) && y >= px[idx].y - 0.0005 {
+                    px[idx] = Cover { y, hue, len: tri.len };
+                }
+            }
+        }
+    }
+}
+
+fn terrain_grid(map: &MapData, inv_k: f32) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+    if map.terrain.is_none() {
+        return (Vec::new(), Vec::new(), Vec::new());
+    }
+    let mut terr = vec![0.0_f32; N * N];
+    let mut bmin = vec![f32::INFINITY; BN * BN];
+    let mut bmax = vec![f32::NEG_INFINITY; BN * BN];
+    let threads = std::thread::available_parallelism().map_or(1, |v| v.get()).min(BN);
+    let band_blocks = BN.div_ceil(threads);
+    std::thread::scope(|s| {
+        for (bi, ((t_chunk, lo_chunk), hi_chunk)) in terr
+            .chunks_mut(band_blocks * BLOCK * N)
+            .zip(bmin.chunks_mut(band_blocks * BN))
+            .zip(bmax.chunks_mut(band_blocks * BN))
+            .enumerate()
+        {
+            let by0 = bi * band_blocks;
+            s.spawn(move || {
+                let nb = lo_chunk.len() / BN;
+                for lby in 0..nb {
+                    let by = by0 + lby;
+                    for dy in 0..BLOCK {
+                        let py = by * BLOCK + dy;
+                        let qy = (py as f32 + 0.5) * inv_k;
+                        let row = (lby * BLOCK + dy) * N;
+                        for bx in 0..BN {
+                            let mut lo = f32::INFINITY;
+                            let mut hi = f32::NEG_INFINITY;
+                            let x0 = bx * BLOCK;
+                            for dx in 0..BLOCK {
+                                let x = x0 + dx;
+                                let h = map.terrain_height(MapVec2::new((x as f32 + 0.5) * inv_k, qy));
+                                t_chunk[row + x] = h;
+                                lo = lo.min(h);
+                                hi = hi.max(h);
+                            }
+                            let bi = lby * BN + bx;
+                            lo_chunk[bi] = lo_chunk[bi].min(lo);
+                            hi_chunk[bi] = hi_chunk[bi].max(hi);
+                        }
+                    }
+                }
+            });
+        }
+    });
+    (terr, bmin, bmax)
 }
 
 fn blades(ring: usize) -> Mesh {
@@ -261,87 +438,208 @@ pub fn sow(map: &MapData, world: &StaticWorld) -> Option<Sown> {
         return None;
     }
     let k = N as f32 / map.width.max(map.height);
-    let mut f = Field { map, k, px: vec![Cover { y: f32::MIN, hue: 0, len: 0 }; N * N], hues: Vec::new() };
-    f.lay(&world.ground, false);
-    for l in world.chunks.values() {
-        f.lay(&l.flat, false);
+    let inv_k = 1.0 / k;
+    let (terr, block_min, block_max) = terrain_grid(map, inv_k);
+    let threads = std::thread::available_parallelism().map_or(1, |v| v.get()).min(BN);
+    let band_rows = N.div_ceil(threads);
+    let num_bands = N.div_ceil(band_rows);
+    let mut sources: Vec<(&Geo, bool)> = Vec::with_capacity(1 + world.chunks.len() * 3);
+    if !world.ground.is_empty() {
+        sources.push((&world.ground, false));
     }
     for l in world.chunks.values() {
-        f.lay(&l.water, true);
-        f.lay(&l.solid, true);
+        if !l.flat.is_empty() {
+            sources.push((&l.flat, false));
+        }
     }
-    for a in map.areas.iter().filter(|a| a.kind == AreaKind::Field) {
+    for l in world.chunks.values() {
+        if !l.water.is_empty() {
+            sources.push((&l.water, true));
+        }
+        if !l.solid.is_empty() {
+            sources.push((&l.solid, true));
+        }
+    }
+    let mut order: Vec<usize> = (0..sources.len()).collect();
+    order.sort_by(|&a, &b| sources[b].0.triangles().cmp(&sources[a].0.triangles()));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let workers = threads.min(sources.len().max(1));
+    let mut collected: Vec<(usize, Vec<Vec4>, Vec<Vec<Tri>>)> = std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..workers)
+            .map(|_| {
+                let (sources, order, block_min, block_max, next) = (&sources, &order, &block_min, &block_max, &next);
+                s.spawn(move || {
+                    let mut mine = Vec::new();
+                    while let Some(&si) = order.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                        let (g, solid) = sources[si];
+                        let (lh, lb) = collect_geo(g, solid, map, k, block_min, block_max, band_rows, num_bands);
+                        mine.push((si, lh, lb));
+                    }
+                    mine
+                })
+            })
+            .collect();
+        jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+    });
+    collected.sort_by_key(|p| p.0);
+    let mut hue_list = Vec::new();
+    let mut remaps: Vec<[u8; HUES]> = Vec::with_capacity(collected.len());
+    let mut tri_parts: Vec<Vec<Vec<Tri>>> = Vec::with_capacity(collected.len());
+    for (_, lh, lb) in collected {
+        let mut r = [0u8; HUES];
+        for (i, c) in lh.into_iter().enumerate() {
+            r[i] = add_hue(&mut hue_list, c.to_array());
+        }
+        remaps.push(r);
+        tri_parts.push(lb);
+    }
+    let fields: Vec<(&[MapVec2], MapVec2, MapVec2)> = map.areas.iter().filter(|a| a.kind == AreaKind::Field).map(|a| {
         let (lo, hi) = sim::map::bbox(&a.polygon);
-        f.each(Vec2::new(lo.x, lo.y), Vec2::new(hi.x, hi.y), |q, c| {
-            if c.len > 0 && sim::map::point_in_polygon(q, &a.polygon) {
-                c.len = 130;
-            }
-        });
-    }
-    for lot in &map.lots {
+        (a.polygon.as_slice(), lo, hi)
+    }).collect();
+    let lots: Vec<(&[MapVec2], MapVec2, MapVec2, u8)> = map.lots.iter().map(|lot| {
         let (lo, hi) = sim::map::bbox(&lot.outline);
         let len = 38 + (sim::map::vary(lo.x, hi.y, 77) % 5) as u8 * 11;
-        f.each(Vec2::new(lo.x, lo.y), Vec2::new(hi.x, hi.y), |q, c| {
-            if c.len > 0 && c.len < 100 && sim::map::point_in_polygon(q, &lot.outline) {
-                c.len = len;
-            }
-        });
-    }
-    for b in &map.buildings {
-        f.clear(&b.footprint, 0.06);
-        for i in 0..b.footprint.len() {
-            f.line(b.footprint[i], b.footprint[(i + 1) % b.footprint.len()], 0.06, 0.2, 105);
-        }
-    }
-    for y in map.yard_objects.iter().filter(|y| !matches!(y.kind, YardKind::Trampoline | YardKind::PlaySet | YardKind::Shrub | YardKind::Patio | YardKind::Driveway | YardKind::GardenBed)) {
-        f.clear(&y.outline, 0.02);
-    }
-    for fence in &map.fences {
-        let hedge = fence.material == sim::map::FenceMaterial::Hedge;
-        for s in fence.points.windows(2) {
-            f.line(s[0], s[1], if hedge { 0.2 } else { 0.03 }, 0.16, 110);
-        }
-    }
-    for t in &map.trees {
-        let (p, r) = (map.props[t.prop as usize].pos, t.crown_radius_m * 0.55);
-        f.each(Vec2::new(p.x - r, p.y - r), Vec2::new(p.x + r, p.y + r), |q, c| {
-            if (30..100).contains(&c.len) && (q.x - p.x).hypot(q.y - p.y) < r {
-                c.len = 30;
-            }
-        });
-    }
-    for p in &map.props {
-        match p.kind {
-            PropKind::Tree => f.ring(p.pos, 0.2, 0.55, 100),
-            PropKind::Hedge => {}
-            _ => f.ring(p.pos, 0.05, 0.3, 100),
-        }
-    }
-    for n in &map.drain_nodes {
-        if let Some((c, u, hl, hw, _)) = n.excavation_box(map) {
-            let r = u.perp();
-            let rect = [c - u * hl - r * hw, c + u * hl - r * hw, c + u * hl + r * hw, c - u * hl + r * hw];
-            f.clear(&rect, 0.08);
-        }
-    }
-    for u in &map.underpasses {
+        (lot.outline.as_slice(), lo, hi, len)
+    }).collect();
+    let buildings: Vec<(&[MapVec2], MapVec2, MapVec2)> = map.buildings.iter().map(|b| {
+        let (lo, hi) = sim::map::bbox(&b.footprint);
+        (b.footprint.as_slice(), lo, hi)
+    }).collect();
+    let yards: Vec<(&[MapVec2], MapVec2, MapVec2)> = map.yard_objects.iter()
+        .filter(|y| !matches!(y.kind, YardKind::Trampoline | YardKind::PlaySet | YardKind::Shrub | YardKind::Patio | YardKind::Driveway | YardKind::GardenBed))
+        .map(|y| {
+            let (lo, hi) = sim::map::bbox(&y.outline);
+            (y.outline.as_slice(), lo, hi)
+        })
+        .collect();
+    let fences: Vec<(&[MapVec2], f32, f32, bool)> = map.fences.iter().map(|f| {
+        let (lo, hi) = sim::map::bbox(&f.points);
+        (f.points.as_slice(), lo.y, hi.y, f.material == sim::map::FenceMaterial::Hedge)
+    }).collect();
+    let drains: Vec<([MapVec2; 4], MapVec2, MapVec2)> = map.drain_nodes.iter().filter_map(|n| {
+        let (c, u, hl, hw, _) = n.excavation_box(map)?;
+        let r = u.perp();
+        let rect = [c - u * hl - r * hw, c + u * hl - r * hw, c + u * hl + r * hw, c - u * hl + r * hw];
+        let (lo, hi) = sim::map::bbox(&rect);
+        Some((rect, lo, hi))
+    }).collect();
+    let underpasses: Vec<([MapVec2; 4], MapVec2, MapVec2)> = map.underpasses.iter().map(|u| {
         let (dir, _) = u.frame();
         let perp = dir.perp();
         let hw = u.half_width_m + 0.72;
         let rect = [u.a - perp * hw, u.b - perp * hw, u.b + perp * hw, u.a + perp * hw];
-        f.clear(&rect, 0.05);
-    }
-    let mut data = Vec::with_capacity(N * N * 4);
+        let (lo, hi) = sim::map::bbox(&rect);
+        (rect, lo, hi)
+    }).collect();
+    let has_terr = !terr.is_empty();
+    let mut data = vec![0u8; N * N * 4];
     let wide = (map.width / TILE).ceil() as usize + 1;
     let tall = (map.height / TILE).ceil() as usize + 1;
     let mut grown = vec![false; wide * tall];
-    for (i, c) in f.px.iter().enumerate() {
-        let q = MapVec2::new(((i % N) as f32 + 0.5) / k, ((i / N) as f32 + 0.5) / k);
-        if c.len > 0 {
-            grown[(q.y / TILE) as usize * wide + (q.x / TILE) as usize] = true;
+    let inv_tile = 1.0 / TILE;
+    let local_grown: Vec<Vec<bool>> = std::thread::scope(|s| {
+        let jobs: Vec<_> = data
+            .chunks_mut(band_rows * N * 4)
+            .enumerate()
+            .map(|(bi, out_band)| {
+                let row0 = bi * band_rows;
+                let row1 = (row0 + band_rows).min(N);
+                let terr_band: &[f32] = if has_terr { &terr[row0 * N..row1 * N] } else { &[] };
+                let (tri_parts, remaps) = (&tri_parts, &remaps);
+                let (fields, lots, buildings, yards, fences, drains, underpasses) = (&fields, &lots, &buildings, &yards, &fences, &drains, &underpasses);
+                s.spawn(move || {
+                    let mut band = Band { map, k, inv_k, row0, row1, px: vec![Cover { y: f32::MIN, hue: 0, len: 0 }; (row1 - row0) * N] };
+                    for (part, remap) in tri_parts.iter().zip(remaps) {
+                        if !part[bi].is_empty() {
+                            raster_band(&mut band.px, terr_band, &part[bi], remap, row0, row1, inv_k);
+                        }
+                    }
+                    for &(poly, lo, hi) in fields {
+                        band.each(Vec2::new(lo.x, lo.y), Vec2::new(hi.x, hi.y), |q, c| {
+                            if c.len > 0 && sim::map::point_in_polygon(q, poly) {
+                                c.len = 130;
+                            }
+                        });
+                    }
+                    for &(poly, lo, hi, len) in lots {
+                        band.each(Vec2::new(lo.x, lo.y), Vec2::new(hi.x, hi.y), |q, c| {
+                            if c.len > 0 && c.len < 100 && sim::map::point_in_polygon(q, poly) {
+                                c.len = len;
+                            }
+                        });
+                    }
+                    for &(poly, lo, hi) in buildings {
+                        if band.overlaps_y(lo.y - 0.2, hi.y + 0.2) {
+                            band.clear(poly, lo, hi, 0.06);
+                            for i in 0..poly.len() {
+                                band.line(poly[i], poly[(i + 1) % poly.len()], 0.06, 0.2, 105);
+                            }
+                        }
+                    }
+                    for &(poly, lo, hi) in yards {
+                        band.clear(poly, lo, hi, 0.02);
+                    }
+                    for &(pts, lo_y, hi_y, hedge) in fences {
+                        if band.overlaps_y(lo_y - 0.16, hi_y + 0.16) {
+                            for seg in pts.windows(2) {
+                                band.line(seg[0], seg[1], if hedge { 0.2 } else { 0.03 }, 0.16, 110);
+                            }
+                        }
+                    }
+                    for t in &map.trees {
+                        let (p, r) = (map.props[t.prop as usize].pos, t.crown_radius_m * 0.55);
+                        let r2 = r * r;
+                        band.each(Vec2::new(p.x - r, p.y - r), Vec2::new(p.x + r, p.y + r), |q, c| {
+                            let (dx, dy) = (q.x - p.x, q.y - p.y);
+                            if (30..100).contains(&c.len) && dx * dx + dy * dy < r2 {
+                                c.len = 30;
+                            }
+                        });
+                    }
+                    for p in &map.props {
+                        match p.kind {
+                            PropKind::Tree => band.ring(p.pos, 0.2, 0.55, 100),
+                            PropKind::Hedge => {}
+                            _ => band.ring(p.pos, 0.05, 0.3, 100),
+                        }
+                    }
+                    for &(ref rect, lo, hi) in drains {
+                        band.clear(rect, lo, hi, 0.08);
+                    }
+                    for &(ref rect, lo, hi) in underpasses {
+                        band.clear(rect, lo, hi, 0.05);
+                    }
+                    let mut lg = vec![false; wide * tall];
+                    for (local_row, (px_row, out_row)) in band.px.chunks(N).zip(out_band.chunks_mut(N * 4)).enumerate() {
+                        let py = row0 + local_row;
+                        let ty = (((py as f32 + 0.5) * inv_k) * inv_tile) as usize;
+                        let t_off = local_row * N;
+                        for x in 0..N {
+                            let c = px_row[x];
+                            let o = x * 4;
+                            let off = if c.len > 0 {
+                                let tx = (((x as f32 + 0.5) * inv_k) * inv_tile) as usize;
+                                lg[ty * wide + tx] = true;
+                                let th = if has_terr { terr_band[t_off + x] } else { 0.0 };
+                                ((c.y - th).clamp(0.0, 0.5) * 510.0) as u8
+                            } else {
+                                0
+                            };
+                            out_row[o..o + 4].copy_from_slice(&[c.hue, c.len, off, 255]);
+                        }
+                    }
+                    lg
+                })
+            })
+            .collect();
+        jobs.into_iter().map(|j| j.join().unwrap()).collect()
+    });
+    drop(tri_parts);
+    for lg in local_grown {
+        for (dst, src) in grown.iter_mut().zip(lg) {
+            *dst |= src;
         }
-        let off = if c.len > 0 { c.y - map.terrain_height(q) } else { 0.0 };
-        data.extend([c.hue, c.len, (off.clamp(0.0, 0.5) * 510.0) as u8, 255]);
     }
     let (ground, spacing, origin, w, h) = match &map.terrain {
         Some(t) => ((0..(t.width * t.height) as usize).map(|i| map.terrain_height(MapVec2::new(t.origin.x + (i % t.width as usize) as f32 * t.spacing_m, t.origin.y + (i / t.width as usize) as f32 * t.spacing_m))).collect(), t.spacing_m, t.origin, t.width as usize, t.height as usize),
@@ -349,7 +647,7 @@ pub fn sow(map: &MapData, world: &StaticWorld) -> Option<Sown> {
     };
     let heights = picture(w, h, ground.iter().flat_map(|v: &f32| v.to_le_bytes()).collect(), TextureFormat::R32Float);
     let mut hues = [Vec4::ZERO; HUES];
-    hues[..f.hues.len()].copy_from_slice(&f.hues);
+    hues[..hue_list.len()].copy_from_slice(&hue_list);
     let extension = GrassExt {
         place: Vec4::new(k, map.width, map.height, (season.leaves - season.autumn - season.dormant).clamp(0.0, 1.0)),
         ground: Vec4::new(origin.x, origin.y, spacing, 0.0),
@@ -360,7 +658,7 @@ pub fn sow(map: &MapData, world: &StaticWorld) -> Option<Sown> {
         drain_cut: Vec4::ZERO,
     };
     let centres = (0..wide * tall).map(|i| map.terrain_height(MapVec2::new(((i % wide) as f32 + 0.5) * TILE, ((i / wide) as f32 + 0.5) * TILE))).collect();
-    println!("grass: {} tiles of {} grown, {} tints", grown.iter().filter(|g| **g).count(), grown.len(), f.hues.len());
+    println!("grass: {} tiles of {} grown, {} tints", grown.iter().filter(|g| **g).count(), grown.len(), hue_list.len());
     Some(Sown { extension, lawn: picture(N, N, data, TextureFormat::Rgba8Unorm), height: heights, grown, wide, ground: centres })
 }
 

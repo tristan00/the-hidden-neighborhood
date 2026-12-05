@@ -10,7 +10,9 @@ use serde_json::Value;
 pub struct FrBuilding {
     pub ring: Vec<LatLon>,
     pub usage: String,
+    pub usage_2: String,
     pub storeys: Option<u8>,
+    pub height_m: Option<f32>,
     pub wall: Option<WallKind>,
     pub roof: Option<area::RoofMaterial>,
     pub year: Option<u16>,
@@ -37,8 +39,9 @@ pub fn fetch(http: &HttpClient, bbox: (f64, f64, f64, f64)) -> Result<Vec<FrBuil
         let s = |k: &str| p.and_then(|p| p.get(k)).and_then(Value::as_str).unwrap_or("").to_string();
         let wall = first_digit(&s("materiaux_des_murs")).and_then(|d| match d {
             1 | 2 => Some(WallKind::Stone),
-            3 | 5 => Some(WallKind::Plaster),
+            3 => Some(WallKind::Concrete),
             4 => Some(WallKind::Brick),
+            5 => Some(WallKind::Plaster),
             6 => Some(WallKind::Wood),
             _ => None,
         });
@@ -52,9 +55,21 @@ pub fn fetch(http: &HttpClient, bbox: (f64, f64, f64, f64)) -> Result<Vec<FrBuil
         let year = s("date_d_apparition").get(..4).and_then(|y| y.parse().ok()).filter(|y| (1000..=2100).contains(y));
         let light = p.and_then(|p| p.get("construction_legere")) == Some(&Value::Bool(true));
         let storeys = p.and_then(|p| p.get("nombre_d_etages")).and_then(Value::as_f64).filter(|v| *v >= 1.0).map(|v| v.min(60.0) as u8);
-        out.push(FrBuilding { ring, dwellings: p.and_then(|p| p.get("nombre_de_logements")).and_then(Value::as_f64).unwrap_or(0.0), usage: s("usage_1"), storeys, wall, roof, year, light });
+        let height_m = p.and_then(|p| p.get("hauteur")).and_then(Value::as_f64).filter(|v| (1.5..=200.0).contains(v)).map(|v| v as f32);
+        out.push(FrBuilding { ring, dwellings: p.and_then(|p| p.get("nombre_de_logements")).and_then(Value::as_f64).unwrap_or(0.0), usage: s("usage_1"), usage_2: s("usage_2"), storeys, height_m, wall, roof, year, light });
     }
     Ok(out)
+}
+
+fn fr_purpose(u: &str) -> Option<&'static str> {
+    Some(match u {
+        "Industriel" => "industrial",
+        "Commercial et services" => "commercial",
+        "Agricole" => "agricultural",
+        "Religieux" => "church",
+        "Sportif" => "sports",
+        _ => return None,
+    })
 }
 
 pub fn apply(m: &mut Scene, fr: &[FrBuilding], proj: &Projection, lots_from: usize) {
@@ -83,6 +98,17 @@ pub fn apply(m: &mut Scene, fr: &[FrBuilding], proj: &Projection, lots_from: usi
         if !b.year_built.is_known() {
             b.year_built = crate::authority::Claim::from_opt(crate::authority::SourceKind::Register, f.year);
         }
+        if f.dwellings >= 1.0 && f.dwellings <= 500.0 {
+            b.units.set(crate::authority::Attr::BuildingUnits, crate::authority::SourceKind::Register, f.dwellings.round() as u16);
+        }
+        if let Some(h) = f.height_m {
+            if !b.eave.is_known() {
+                b.set_eave(crate::authority::SourceKind::Overture, h);
+            }
+        }
+        if let Some(p) = fr_purpose(&f.usage).or_else(|| fr_purpose(&f.usage_2)) {
+            b.purpose.set(crate::authority::Attr::BuildingPurpose, crate::authority::SourceKind::Register, p.to_string());
+        }
         let m2 = signed_area(&b.footprint).abs();
         if f.light && matches!(b.kind, BuildingKind::House | BuildingKind::Other) && m2 < 40.0 {
             b.retype(BuildingKind::Shed);
@@ -95,7 +121,7 @@ pub fn apply(m: &mut Scene, fr: &[FrBuilding], proj: &Projection, lots_from: usi
             b.storeys = st;
             b.observed_storeys = crate::authority::Claim::known(crate::authority::SourceKind::Register, st as f32);
         }
-        if matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) && matches!(f.usage.as_str(), "Industriel" | "Commercial et services" | "Agricole" | "Religieux" | "Sportif") {
+        if matches!(b.kind, BuildingKind::House | BuildingKind::Terrace) && fr_purpose(&f.usage).is_some() {
             b.retype(BuildingKind::Other);
         }
     }

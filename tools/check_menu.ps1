@@ -1,4 +1,4 @@
-param([string]$Exe = "target/debug/urban_life.exe", [string]$Fixture = "fixtures/city", [int]$Budget = 90)
+param([string]$Exe = "target/debug/hidden_neighborhood.exe", [string]$Fixture = "fixtures/city", [int]$Budget = 90)
 $ErrorActionPreference = "Stop"
 $Exe = (Resolve-Path $Exe).Path
 $fail = 0
@@ -13,8 +13,8 @@ function Run-Menu([string]$script, [string]$name) {
         -ArgumentList @("--menu-script", "`"$script`"", "--quit-after", "6", "--cache-dir", $Fixture)
     while (-not $p.HasExited -and $sw.Elapsed.TotalSeconds -lt $Budget) { Start-Sleep -Milliseconds 300 }
     if (-not $p.HasExited) { $p.Kill() }
-    while ($sw.Elapsed.TotalSeconds -lt $Budget -and (Get-Process -Name "urban_life" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe })) { Start-Sleep -Milliseconds 300 }
-    Get-Process -Name "urban_life" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force
+    while ($sw.Elapsed.TotalSeconds -lt $Budget -and (Get-Process -Name "hidden_neighborhood" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe })) { Start-Sleep -Milliseconds 300 }
+    Get-Process -Name "hidden_neighborhood" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force
     [pscustomobject]@{ Text = (Get-Content $out -Raw); Seconds = $sw.Elapsed.TotalSeconds; Out = $out }
 }
 

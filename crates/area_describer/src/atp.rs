@@ -255,6 +255,7 @@ pub struct Feature {
     pub geom_type: u32,
     pub props: Vec<(String, Value)>,
     pub points: Vec<(i64, i64)>,
+    pub lines: Vec<Vec<(i64, i64)>>,
     pub rings: Vec<Vec<(i64, i64)>>,
 }
 
@@ -362,9 +363,9 @@ fn decode_points(cmds: &[u64]) -> Vec<(i64, i64)> {
     out
 }
 
-fn decode_rings(cmds: &[u64]) -> Vec<Vec<(i64, i64)>> {
+fn decode_paths(cmds: &[u64], min_len: usize) -> Vec<Vec<(i64, i64)>> {
     let (mut x, mut y) = (0i64, 0i64);
-    let mut rings = Vec::new();
+    let mut paths = Vec::new();
     let mut cur: Vec<(i64, i64)> = Vec::new();
     let mut i = 0;
     while i < cmds.len() {
@@ -373,19 +374,23 @@ fn decode_rings(cmds: &[u64]) -> Vec<Vec<(i64, i64)>> {
         match id {
             1 | 2 => {
                 for _ in 0..count {
-                    let (Some(&dx), Some(&dy)) = (cmds.get(i), cmds.get(i + 1)) else { return rings };
+                    let (Some(&dx), Some(&dy)) = (cmds.get(i), cmds.get(i + 1)) else { return paths };
                     x += zigzag(dx);
                     y += zigzag(dy);
                     if id == 1 && !cur.is_empty() {
-                        rings.push(std::mem::take(&mut cur));
+                        if cur.len() >= min_len {
+                            paths.push(std::mem::take(&mut cur));
+                        } else {
+                            cur.clear();
+                        }
                     }
                     cur.push((x, y));
                     i += 2;
                 }
             }
             7 => {
-                if cur.len() >= 3 {
-                    rings.push(std::mem::take(&mut cur));
+                if cur.len() >= min_len {
+                    paths.push(std::mem::take(&mut cur));
                 } else {
                     cur.clear();
                 }
@@ -393,10 +398,10 @@ fn decode_rings(cmds: &[u64]) -> Vec<Vec<(i64, i64)>> {
             _ => break,
         }
     }
-    if cur.len() >= 3 {
-        rings.push(cur);
+    if cur.len() >= min_len {
+        paths.push(cur);
     }
-    rings
+    paths
 }
 
 pub fn decode_mvt(b: &[u8]) -> Result<Vec<Layer>, String> {
@@ -440,8 +445,9 @@ pub fn decode_mvt(b: &[u8]) -> Result<Vec<Layer>, String> {
                 props.push((k.clone(), v.clone()));
             }
             let points = if geom_type == 1 { decode_points(&geom) } else { Vec::new() };
-            let rings = if geom_type == 3 { decode_rings(&geom) } else { Vec::new() };
-            features.push(Feature { id, geom_type, props, points, rings });
+            let lines = if geom_type == 2 { decode_paths(&geom, 2) } else { Vec::new() };
+            let rings = if geom_type == 3 { decode_paths(&geom, 3) } else { Vec::new() };
+            features.push(Feature { id, geom_type, props, points, lines, rings });
         }
         layers.push(Layer { name, extent, features });
     }

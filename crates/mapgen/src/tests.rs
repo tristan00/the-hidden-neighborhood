@@ -124,7 +124,7 @@ fn unified_templates_garages_and_complex_footprints_pass_full_interior_audit() {
     stepped.eaves_m = Some(3.2);
     stepped.ridge_m = Some(3.2);
     stepped.roof.shape = Some(area::RoofShape::Flat);
-    stepped.parts.push(area::BuildingPart { outline: rect(116.0, 32.0, 8.0, 10.0), storeys: Some(2.0), base_m: Some(0.0), top_m: Some(6.4), roof: Default::default() });
+    stepped.parts.push(area::BuildingPart { outline: rect(116.0, 32.0, 8.0, 10.0), storeys: Some(2.0), base_m: Some(0.0), top_m: Some(6.4), roof: Default::default(), wall: None, wall_colour: None });
     a.buildings.push(stepped);
 
     a.properties.push(area::Property {
@@ -310,7 +310,7 @@ fn non_house_interiors_have_reachable_basements_and_zero_overlaps() {
     a.buildings.push(hole_apt);
     let mut hole_shop = mk("hole_shop", area::BuildingKind::Shop, 140.0, 105.0, 18.0, 16.0, 2.0);
     hole_shop.holes = vec![rect(147.0, 111.0, 4.0, 4.0)];
-    hole_shop.parts.push(area::BuildingPart { outline: rect(140.0, 105.0, 8.0, 6.0), storeys: Some(3.0), base_m: Some(0.0), top_m: Some(11.6), roof: Default::default() });
+    hole_shop.parts.push(area::BuildingPart { outline: rect(140.0, 105.0, 8.0, 6.0), storeys: Some(3.0), base_m: Some(0.0), top_m: Some(11.6), roof: Default::default(), wall: None, wall_colour: None });
     a.buildings.push(hole_shop);
     for (i, cat) in [area::Category::Bakery, area::Category::Books, area::Category::Pharmacy].into_iter().enumerate() {
         a.businesses.push(area::Business {
@@ -382,7 +382,7 @@ fn import_validates_malformed_inputs_and_preserves_barrier_kinds_and_country() {
         kind: area::BuildingKind::House,
         footprint: rect(20.0, 15.0, 12.0, 10.0),
         eaves_m: Some(-3.0),
-        parts: vec![area::BuildingPart { outline: rect(21.0, 16.0, 4.0, 4.0), storeys: Some(1.0), base_m: Some(5.0), top_m: Some(3.0), roof: Default::default() }],
+        parts: vec![area::BuildingPart { outline: rect(21.0, 16.0, 4.0, 4.0), storeys: Some(1.0), base_m: Some(5.0), top_m: Some(3.0), roof: Default::default(), wall: None, wall_colour: None }],
         entrances: vec![area::Entrance { position: Vec2::new(26.0, 25.0), main: false }],
         ..Default::default()
     };
@@ -418,7 +418,7 @@ fn add_interiors_and_audit_are_invariant_at_positive_and_negative_base_m() {
         b2.storeys = 1.0;
         b2.entrance = Some(0);
         b2.roof = Roof { shape: RoofShape::Flat, ..Default::default() };
-        b2.parts.push(BuildingPart { outline: rect(40.0, 22.0, 8.0, 12.0), storeys: 2.0, base_m: 0.0, top_m: 6.8, roof: Roof::default() });
+        b2.parts.push(BuildingPart { outline: rect(40.0, 22.0, 8.0, 12.0), storeys: 2.0, base_m: 0.0, top_m: 6.8, roof: Roof::default(), wall: None, wall_colour: None });
         m.buildings = vec![b1, b2];
         m
     };
@@ -493,4 +493,150 @@ fn import_rejects_non_finite_feature_and_store_entrance() {
     let imported = crate::import::import(&a, false);
     assert!(imported.map.yard_objects.is_empty());
     assert!(imported.map.stores[0].entrance.is_none());
+}
+
+#[test]
+fn level_plan_roof_storeys_reconciliation_and_mixed_use_apartments_pass_audit() {
+    let mut a = empty();
+    a.place.size_m = 180.0;
+    a.streets.push(area::Street {
+        kind: area::StreetKind::Road,
+        line: vec![Vec2::new(5.0, 20.0), Vec2::new(175.0, 20.0)],
+        width_m: Some(8.0),
+        paved: true,
+        ..Default::default()
+    });
+    a.buildings.push(area::Building {
+        id: "roof_house".into(),
+        kind: area::BuildingKind::House,
+        footprint: rect(12.0, 30.0, 12.0, 9.0),
+        eaves_m: Some(3.6),
+        ridge_m: Some(6.2),
+        storeys: Some(2.0),
+        basement: Some(false),
+        roof: area::Roof { shape: Some(area::RoofShape::Gable), ..Default::default() },
+        ..Default::default()
+    });
+    a.buildings.push(area::Building {
+        id: "roof_lvl".into(),
+        kind: area::BuildingKind::House,
+        footprint: rect(30.0, 30.0, 12.0, 9.0),
+        eaves_m: Some(6.0),
+        ridge_m: Some(8.8),
+        storeys: Some(2.0),
+        basement: Some(false),
+        roof: area::Roof { shape: Some(area::RoofShape::Gable), levels: Some(1.0), ..Default::default() },
+        ..Default::default()
+    });
+    a.buildings.push(area::Building {
+        id: "tight_base".into(),
+        kind: area::BuildingKind::House,
+        footprint: rect(48.0, 30.0, 11.0, 9.0),
+        eaves_m: Some(5.0),
+        ridge_m: Some(7.0),
+        storeys: Some(2.0),
+        basement: Some(true),
+        roof: area::Roof { shape: Some(area::RoofShape::Gable), ..Default::default() },
+        ..Default::default()
+    });
+    a.buildings.push(area::Building {
+        id: "over_osm".into(),
+        kind: area::BuildingKind::House,
+        footprint: rect(66.0, 30.0, 10.0, 8.0),
+        eaves_m: Some(3.2),
+        ridge_m: Some(4.0),
+        storeys: Some(4.0),
+        basement: Some(false),
+        roof: area::Roof { shape: Some(area::RoofShape::Gable), ..Default::default() },
+        ..Default::default()
+    });
+    a.buildings.push(area::Building {
+        id: "under_apt".into(),
+        kind: area::BuildingKind::Apartments,
+        footprint: rect(82.0, 30.0, 18.0, 14.0),
+        eaves_m: Some(12.0),
+        ridge_m: Some(12.0),
+        storeys: Some(1.0),
+        basement: Some(false),
+        roof: area::Roof { shape: Some(area::RoofShape::Flat), ..Default::default() },
+        ..Default::default()
+    });
+    a.buildings.push(area::Building {
+        id: "mixed_apt".into(),
+        kind: area::BuildingKind::Apartments,
+        footprint: rect(108.0, 30.0, 20.0, 16.0),
+        eaves_m: Some(18.0),
+        ridge_m: Some(18.0),
+        storeys: Some(6.0),
+        basement: Some(true),
+        roof: area::Roof { shape: Some(area::RoofShape::Flat), ..Default::default() },
+        ..Default::default()
+    });
+    a.businesses.push(area::Business {
+        building: "mixed_apt".into(),
+        name: "Corner Cafe".into(),
+        brand: String::new(),
+        brand_wikidata: String::new(),
+        category: area::Category::Cafe,
+        hours: None,
+        brand_colour: None,
+        secondary_colour: None,
+        cuisine: None,
+        entrance: None,
+        outdoor_seating: false,
+        drive_through: false,
+        takeaway: false,
+    });
+    a.buildings.push(area::Building {
+        id: "tall_gar".into(),
+        kind: area::BuildingKind::Garage,
+        footprint: rect(136.0, 30.0, 6.0, 6.0),
+        eaves_m: Some(5.5),
+        ridge_m: Some(6.5),
+        storeys: Some(2.0),
+        roof: area::Roof { shape: Some(area::RoofShape::Gable), ..Default::default() },
+        ..Default::default()
+    });
+    a.features.push(area::Feature { kind: area::FeatureKind::Driveway, outline: rect(136.5, 24.0, 5.0, 6.2), height_m: None, colour: None, surface: None });
+
+    let m = crate::gamify_area(&a, 23).unwrap();
+    let mut checks = Vec::new();
+    crate::audit::interiors::interiors(&m, &mut checks);
+    for c in &checks {
+        assert!(c.pass, "{}: {}", c.name, c.value);
+    }
+    for it in &m.interiors {
+        let b = &m.buildings[it.building as usize];
+        let int_storeys = it.levels.iter().filter(|l| l.kind == sim::map::LevelKind::Storey).count();
+        assert_eq!(b.storey_count() as usize, int_storeys, "storey mismatch on {:?}", b.kind);
+    }
+    let find_at = |x: f32, y: f32| {
+        m.buildings.iter().position(|b| (sim::map::centroid(&b.footprint).x - x).abs() < 3.0 && (sim::map::centroid(&b.footprint).y - y).abs() < 3.0).unwrap()
+    };
+    assert_eq!(m.buildings[find_at(18.0, 34.5)].storey_count(), 2);
+    assert_eq!(m.buildings[find_at(36.0, 34.5)].storey_count(), 3);
+    assert_eq!(m.buildings[find_at(53.5, 34.5)].storey_count(), 2);
+    assert_eq!(m.buildings[find_at(71.0, 34.0)].storey_count(), 1);
+    assert_eq!(m.buildings[find_at(91.0, 37.0)].storey_count(), 4);
+    assert_eq!(m.buildings[find_at(139.0, 33.0)].storey_count(), 1);
+
+    let mix_bi = find_at(118.0, 38.0);
+    let mix_it = m.interior_of(mix_bi).unwrap();
+    assert_eq!(m.buildings[mix_bi].storey_count(), 6);
+    let g_li = mix_it.levels.iter().position(|l| l.kind == sim::map::LevelKind::Storey).unwrap();
+    let g_floor = mix_it.levels[g_li].floor_z;
+    assert!(mix_it.rooms.iter().any(|r| r.level as usize == g_li && r.kind == sim::map::RoomKind::Public));
+    assert!(mix_it.windows.iter().any(|w| w.level as usize == g_li && w.is_storefront(g_floor)));
+    let u_li = g_li + 1;
+    let upper_rooms: Vec<sim::map::RoomKind> = mix_it.rooms.iter().filter(|r| r.level as usize == u_li).map(|r| r.kind).collect();
+    assert!(upper_rooms.contains(&sim::map::RoomKind::Hall));
+    assert!(upper_rooms.contains(&sim::map::RoomKind::Living));
+    assert!(upper_rooms.contains(&sim::map::RoomKind::Kitchen));
+    assert!(upper_rooms.contains(&sim::map::RoomKind::Bedroom));
+    assert!(upper_rooms.contains(&sim::map::RoomKind::Bathroom));
+
+    let png = crate::floorplan::sheet_png(&m, &[mix_bi]);
+    let w = u32::from_be_bytes(png[16..20].try_into().unwrap());
+    let h = u32::from_be_bytes(png[20..24].try_into().unwrap());
+    assert!(w < h * 3, "6-storey floorplan should be a compact grid, got {w}x{h}");
 }

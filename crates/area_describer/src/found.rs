@@ -44,6 +44,8 @@ impl Found {
 #[derive(Clone, Debug, Default)]
 pub struct BuildingFact {
     pub at: Vec<Vec2>,
+    pub kind: Option<area::BuildingKind>,
+    pub height_m: Option<f32>,
     pub storeys: Option<f32>,
     pub year: Option<u16>,
     pub wall: Option<area::Wall>,
@@ -66,6 +68,12 @@ pub struct StreetFact {
     pub speed_limit_kph: Option<u16>,
     pub name: Option<String>,
     pub aadt: Option<u32>,
+    pub surface: Option<area::StreetSurface>,
+    pub bridge: Option<bool>,
+    pub cycle_lane_sides: Option<area::Sides>,
+    pub oneway: Option<bool>,
+    pub rail: bool,
+    pub tram: bool,
 }
 
 fn is(t: &Tags, k: &str, vals: &[&str]) -> bool {
@@ -163,12 +171,15 @@ fn fixture(t: &Tags) -> Option<(FixtureKind, Option<String>)> {
         _ if is(t, "power", &["pole"]) => (UtilityPole, None),
         _ if is(t, "power", &["tower"]) => (Mast, None),
         _ if is(t, "power", &["transformer", "substation"]) => (Transformer, None),
+        _ if is(t, "power", &["cabinet"]) => (Cabinet, Some("power".into())),
+        _ if tag(t, "advertising").is_some_and(|v| !matches!(v, "no" | "none")) => (Billboard, own("advertising")),
         _ if is(t, "emergency", &["fire_hydrant"]) => (Hydrant, own("fire_hydrant:type")),
         _ if is(t, "emergency", &["defibrillator"]) => (Defibrillator, None),
         _ => match tag(t, "man_made")? {
             "flagpole" => (Flagpole, None),
             "mast" | "antenna" => (Mast, own("tower:type")),
-            "street_cabinet" => (Cabinet, None),
+            "street_cabinet" => (Cabinet, own("street_cabinet")),
+            "utility_box" => (Cabinet, Some("utility_box".into())),
             "surveillance" => (Camera, None),
             "charge_point" => (ChargingPoint, None),
             "utility_pole" => (UtilityPole, None),
@@ -195,11 +206,11 @@ fn fixture_at(t: &Tags, p: Vec2) -> Option<Fixture> {
     } else if let Some((kind, model)) = fixture(t) {
         f.kind = kind;
         f.model = if kind == FixtureKind::TurningCircle { tag(t, "diameter").map(str::to_string) } else { model };
-        f.text = tag(t, "name").filter(|_| matches!(kind, FixtureKind::BusStop | FixtureKind::TramStop | FixtureKind::Memorial | FixtureKind::Artwork)).map(str::to_string);
-    } else if let Some(code) = tag(t, "traffic_sign").filter(|v| !matches!(*v, "yes" | "city_limit")) {
+        f.text = tag(t, "name").filter(|_| matches!(kind, FixtureKind::BusStop | FixtureKind::TramStop | FixtureKind::Memorial | FixtureKind::Artwork | FixtureKind::Billboard)).map(str::to_string);
+    } else if let Some(code) = tag(t, "traffic_sign").filter(|v| !matches!(*v, "no" | "none" | "city_limit")) {
         f.kind = FixtureKind::TrafficSign;
-        f.text = Some(code.to_string());
-    } else if is(t, "barrier", &["kerb"]) && matches!(kerb_kind(t), Some(KerbKind::Lowered | KerbKind::Flush)) {
+        f.text = (code != "yes").then(|| code.to_string());
+    } else if (is(t, "barrier", &["kerb"]) || t.contains_key("kerb")) && matches!(kerb_kind(t), Some(KerbKind::Lowered | KerbKind::Flush)) {
         f.kind = FixtureKind::KerbRamp;
     } else {
         return None;
@@ -249,8 +260,19 @@ pub fn osm(osm: &Osm, proj: &Projection) -> Found {
             continue;
         }
         out.fixtures.extend(fixture_at(&n.tags, p));
+        if is(&n.tags, "highway", &["bus_stop"]) || is(&n.tags, "railway", &["tram_stop"]) {
+            if is(&n.tags, "shelter", &["yes"]) {
+                out.fixtures.push(Fixture::at(FixtureKind::Shelter, p));
+            }
+            if is(&n.tags, "bench", &["yes"]) {
+                out.fixtures.push(Fixture::at(FixtureKind::Bench, p));
+            }
+            if is(&n.tags, "bin", &["yes"]) {
+                out.fixtures.push(Fixture::at(FixtureKind::WasteBin, p));
+            }
+        }
         if let Some(kind) = tag(&n.tags, "entrance").filter(|k| !matches!(*k, "no" | "emergency" | "exit")) {
-            out.entrances.push(Entrance { position: p, main: kind == "main" });
+            out.entrances.push(Entrance { position: p, main: matches!(kind, "main" | "shop") });
         }
         solar(&n.tags, &[p], &mut out);
     }
@@ -266,6 +288,16 @@ pub fn osm(osm: &Osm, proj: &Projection) -> Found {
             out.watercourses.extend(clip_path(&line, proj.size).into_iter().map(|line| Watercourse { kind, line, culvert, width_m, name: name.clone() }));
         } else if let Some(kind) = overhead(t) {
             out.wires.extend(clip_path(&line, proj.size).into_iter().map(|line| Wire { kind, line }));
+        } else if is(t, "footway", &["crossing"]) || is(t, "cycleway", &["crossing"]) {
+            for piece in clip_path(&line, proj.size) {
+                let p = area::geom::polyline_at(&piece, area::geom::line_length(&piece) * 0.5);
+                if inside(&p) {
+                    let (kind, c) = crossing(t);
+                    let mut f = Fixture::at(kind, p);
+                    f.crossing = Some(c);
+                    out.fixtures.push(f);
+                }
+            }
         } else if !t.contains_key("highway") && !t.contains_key("building") && (ring.is_none() || crate::build::classify_ground(t).is_none()) {
             let middle = match &ring {
                 Some(r) => Some(area::geom::centroid(r)),
@@ -274,6 +306,16 @@ pub fn osm(osm: &Osm, proj: &Projection) -> Found {
             out.fixtures.extend(middle.filter(|p| inside(p)).and_then(|p| fixture_at(t, p)));
         }
         if let Some(r) = &ring {
+            canopy(t, r, &mut out);
+            if is(t, "amenity", &["parking"])
+                && !is(t, "parking", &["underground", "multi-storey", "rooftop"])
+                && is(t, "lit", &["yes", "24/7", "automatic", "limited", "sunset-sunrise"])
+            {
+                let c = area::geom::centroid(r);
+                if inside(&c) {
+                    out.fixtures.push(Fixture::at(FixtureKind::StreetLight, c));
+                }
+            }
             solar(t, r, &mut out);
             part(t, r, &mut out);
         }
@@ -282,11 +324,26 @@ pub fn osm(osm: &Osm, proj: &Projection) -> Found {
         for ring in assemble_rings(&r.outers) {
             let ring: Vec<_> = ring.iter().map(|&p| proj.project(p)).collect();
             if let Some(ring) = clip_ring(&ring, proj.size) {
+                canopy(&r.tags, &ring, &mut out);
                 part(&r.tags, &ring, &mut out);
             }
         }
     }
     out
+}
+
+fn canopy(t: &Tags, ring: &[Vec2], out: &mut Found) {
+    let is_canopy = is(t, "building", &["roof"])
+        || (is(t, "covered", &["yes"]) && !t.contains_key("building") && !t.contains_key("highway") && !t.contains_key("waterway"));
+    if is_canopy {
+        out.features.push(area::Feature {
+            kind: area::FeatureKind::Canopy,
+            outline: ring.to_vec(),
+            height_m: tag(t, "height").and_then(metres).filter(|h| *h < 40.0).map(|h| h as f32),
+            colour: tag(t, "roof:colour").or_else(|| tag(t, "colour")).and_then(crate::observations::colour),
+            surface: None,
+        });
+    }
 }
 
 fn solar(t: &Tags, at: &[Vec2], out: &mut Found) {
@@ -296,7 +353,7 @@ fn solar(t: &Tags, at: &[Vec2], out: &mut Found) {
 }
 
 fn part(t: &Tags, ring: &[Vec2], out: &mut Found) {
-    if t.contains_key("building") {
+    if t.contains_key("building") && !is(t, "building", &["no", "roof"]) {
         let number = |k: &str| tag(t, k).and_then(|v| v.parse::<f32>().ok());
         let units = number("building:flats").filter(|n| *n >= 1.0).map(|n| n as u16);
         let basement = number("building:levels:underground").map(|n| n > 0.0);
@@ -311,7 +368,10 @@ fn part(t: &Tags, ring: &[Vec2], out: &mut Found) {
     let mut b = crate::scene::Building::new(crate::scene::BuildingKind::Other, ring.to_vec(), 0.0);
     crate::build::osm_roof(t, &mut b);
     let number = |k: &str| tag(t, k).and_then(metres).map(|v| v as f32);
-    let part = area::BuildingPart { outline: ring.to_vec(), storeys: b.observed_storeys.value, base_m: number("min_height"), top_m: number("height"), roof: crate::export::roof(&b).0 };
+    let base_m = number("min_height").or_else(|| tag(t, "building:min_level").and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0).map(|v| v * 3.0));
+    let wall = crate::build::tagged_wall(t);
+    let wall_colour = tag(t, "building:colour").or_else(|| tag(t, "building:color")).and_then(crate::observations::colour);
+    let part = area::BuildingPart { outline: ring.to_vec(), storeys: b.observed_storeys.value, base_m, top_m: number("height"), roof: crate::export::roof(&b).0, wall, wall_colour };
     out.buildings.push(BuildingFact { at: ring.to_vec(), part: Some(part), ..Default::default() });
 }
 

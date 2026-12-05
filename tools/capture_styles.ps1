@@ -1,9 +1,9 @@
 param(
     [string[]]$Styles = @("place"),
     [string[]]$Views = @("street", "garden", "rooftop"),
-    [string]$Out = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "docs/sandbox/styles"),
+    [string]$Out = (Join-Path $(if ($env:HIDDEN_NEIGHBORHOOD_DATA) { $env:HIDDEN_NEIGHBORHOOD_DATA } elseif ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "hidden_neighborhood" }) "docs/sandbox/styles"),
     [string]$Map = "london-hackney",
-    [string]$Exe = "target/release/urban_life.exe"
+    [string]$Exe = "target/release/hidden_neighborhood.exe"
 )
 $view = @{
     street  = @("--at", "394,402", "--heading", "80");

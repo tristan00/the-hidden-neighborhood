@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use sha2::{Digest, Sha256};
 
-pub const USER_AGENT: &str = "urban-life-mapgen/0.1";
+pub const USER_AGENT: &str = "hidden-neighborhood-mapgen/0.1";
 const CACHE_VERSION: &str = "http_v2";
 const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -35,12 +35,12 @@ pub struct NetPolicy {
 
 impl Default for NetPolicy {
     fn default() -> Self {
-        let cache = match std::env::var("URBAN_LIFE_CACHE").ok().as_deref() {
+        let cache = match std::env::var("HIDDEN_NEIGHBORHOOD_CACHE").ok().as_deref() {
             Some("0" | "off" | "false" | "disabled") => CacheMode::Disabled,
             Some("ro" | "readonly") => CacheMode::ReadOnly,
             _ => CacheMode::ReadWrite,
         };
-        let default_concurrency = std::env::var("URBAN_LIFE_NET_CONCURRENCY")
+        let default_concurrency = std::env::var("HIDDEN_NEIGHBORHOOD_NET_CONCURRENCY")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(8usize)

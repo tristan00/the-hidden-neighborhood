@@ -1,6 +1,7 @@
 import concurrent.futures
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from env_cache import ClimateStore, ECOLOGY_CACHE, WILDLIFE_KEYS, fetch_gbif_eco
 from holdout_guard import haversine_km, is_train_clean
 from ml_common import eval_doc, export_gbdt
 
-EXP_DIR = Path(r"D:\urban_life_data\expanded")
+EXP_DIR = Path(os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA") or r"D:\hidden_neighborhood_data") / "expanded"
 MODELS = ROOT / "crates" / "area_describer" / "models"
 METRICS_OUT = ROOT / "tmp" / "metrics_ecology_fallback.json"
 

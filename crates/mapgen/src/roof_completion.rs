@@ -23,34 +23,52 @@ fn triangles(poly: &[Vec2]) -> Vec<Vec<Vec2>> {
     out
 }
 
-fn subtract(poly: &[Vec2], mask: &[Vec2]) -> Vec<Vec<Vec2>> {
-    let mut inside = poly.to_vec();
-    let mut out = Vec::new();
-    let sign = signed_area(mask).signum();
+fn subtract_into(poly: Vec<Vec2>, mask: &[Vec2], m_lo: Vec2, m_hi: Vec2, sign: f32, dst: &mut Vec<Vec<Vec2>>) {
+    let (p_lo, p_hi) = sim::map::bbox(&poly);
+    if p_hi.x <= m_lo.x || m_hi.x <= p_lo.x || p_hi.y <= m_lo.y || m_hi.y <= p_lo.y {
+        dst.push(poly);
+        return;
+    }
+    let mut inside = poly.clone();
+    let start = dst.len();
     for i in 0..mask.len() {
         let (a, b) = (mask[i], mask[(i + 1) % mask.len()]);
         let n = (b - a).perp() * sign;
         let outside = area::geom::clip_half_plane(&inside, a, -n);
-        if signed_area(&outside).abs() > 0.001 { out.push(outside); }
+        if signed_area(&outside).abs() > 0.001 { dst.push(outside); }
         inside = area::geom::clip_half_plane(&inside, a, n);
-        if inside.len() < 3 { break; }
+        if inside.len() < 3 {
+            dst.truncate(start);
+            dst.push(poly);
+            return;
+        }
     }
-    out
+    if signed_area(&inside).abs() <= 1e-4 && dst.len() > start {
+        dst.truncate(start);
+        dst.push(poly);
+    }
 }
 
 fn projection(face: &RoofFace) -> Vec<Vec2> { face.vertices.iter().map(|p| Vec2::new(p[0], p[1])).collect() }
 
-fn uncovered(footprint: &[Vec2], holes: &[Vec<Vec2>], faces: impl Iterator<Item = RoofFace>) -> Vec<Vec<Vec2>> {
-    let mut pieces = triangles(footprint);
-    for hole in holes {
-        for mask in triangles(hole) {
-            pieces = pieces.iter().flat_map(|p| subtract(p, &mask)).collect();
-        }
+fn subtract_mask(pieces: &mut Vec<Vec<Vec2>>, next: &mut Vec<Vec<Vec2>>, mask: &[Vec2]) {
+    let area_m = signed_area(mask);
+    if area_m.abs() <= 1e-6 { return; }
+    let (m_lo, m_hi) = sim::map::bbox(mask);
+    let sign = area_m.signum();
+    next.clear();
+    for p in pieces.drain(..) {
+        subtract_into(p, mask, m_lo, m_hi, sign, next);
     }
-    for face in faces {
-        for mask in triangles(&projection(&face)) {
-            pieces = pieces.iter().flat_map(|p| subtract(p, &mask)).collect();
-        }
+    std::mem::swap(pieces, next);
+}
+
+fn uncovered(footprint: &[Vec2], holes: &[Vec<Vec2>], faces: &[RoofFace]) -> Vec<Vec<Vec2>> {
+    let mut pieces = triangles(footprint);
+    let mut next = Vec::new();
+    for mask in holes.iter().flat_map(|h| triangles(h)).chain(faces.iter().flat_map(|f| triangles(&projection(f)))) {
+        if pieces.is_empty() { return pieces; }
+        subtract_mask(&mut pieces, &mut next, &mask);
     }
     pieces
 }
@@ -62,7 +80,7 @@ fn boundary_height(faces: &[RoofFace], p: Vec2) -> Option<f32> {
 pub fn complete(map: &mut MapData) {
     for b in map.buildings.iter_mut().filter(|b| !b.roof_faces.is_empty()) {
         b.roof_completion.clear();
-        let holes = uncovered(&b.footprint, &b.holes, b.roof_faces.iter().cloned());
+        let holes = uncovered(&b.footprint, &b.holes, &b.roof_faces);
         if holes.is_empty() { continue; }
         let mut reference = b.clone();
         reference.roof_faces.clear();

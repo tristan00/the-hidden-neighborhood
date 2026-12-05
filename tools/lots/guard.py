@@ -2,7 +2,7 @@ import json
 import math
 from pathlib import Path
 
-HELD = Path(r"D:\urban_life\target\n10\all_places.json")
+HELD = Path(__file__).resolve().parents[2] / "target" / "n10" / "all_places.json"
 KM = 5.0
 
 

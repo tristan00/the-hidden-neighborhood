@@ -254,7 +254,7 @@ impl FromWorld for LeafMat {
             images.add(im)
         };
         let extension = LeafExt { wind: Vec4::new(0.8, 0.6, 1.0, 0.0), tone: add(sprig::N, tone, TextureFormat::Rgba8UnormSrgb), detail: add(sprig::N / 2, detail, TextureFormat::Rgba8Unorm), reach: Vec4::ZERO };
-        let base = StandardMaterial { alpha_mode: AlphaMode::Mask(0.5), cull_mode: None, double_sided: true, reflectance: 0.35, diffuse_transmission: 0.32, ..default() };
+        let base = StandardMaterial { alpha_mode: AlphaMode::Mask(0.5), cull_mode: None, double_sided: true, reflectance: 0.35, diffuse_transmission: 0.24, ..default() };
         LeafMat(world.resource_mut::<Assets<LeafMaterial>>().add(ExtendedMaterial { base, extension }))
     }
 }

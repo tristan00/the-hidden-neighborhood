@@ -7,7 +7,7 @@ const DIGEST: &str = "53dde209e4a4609738f1a9c14b47bc28c761b486cc00bf59497bd18c8a
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn scratch_dir() -> Result<PathBuf, String> {
-    let dir = std::env::temp_dir().join(format!("urban-life-ecw-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+    let dir = std::env::temp_dir().join(format!("hidden-neighborhood-ecw-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
 }

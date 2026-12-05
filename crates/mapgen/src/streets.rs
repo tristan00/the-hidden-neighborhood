@@ -11,7 +11,7 @@ const FLANK_M: f32 = 8.0;
 const VERGE_TREES: usize = 3;
 const FENCED_M: usize = 10;
 const ISLAND_REACH_M: f32 = 12.0;
-const ISLAND_CELL_M: f32 = 0.25;
+const ISLAND_CELL_M: f32 = 0.5;
 const ISLAND_M2: f32 = 7.0;
 const OLD_YEAR: f32 = 1945.0;
 const TRUNK_M: f32 = 0.7;
@@ -100,7 +100,8 @@ fn join(mut ways: Vec<Way>) -> Vec<Way> {
                 let mut b = ways[j].clone();
                 if !same(end, first) { reverse(&mut b); }
                 let len = |w: &Way| w.along_to(w.points.len() - 1);
-                let mut out = if len(&ways[i]) >= len(&b) { ways[i].clone() } else { b.clone() };
+                let (la, lb) = (len(&ways[i]).max(1e-3), len(&b).max(1e-3));
+                let mut out = if la >= lb { ways[i].clone() } else { b.clone() };
                 out.points = ways[i].points.iter().chain(&b.points[1..]).copied().collect();
                 out.name = out.name.or_else(|| ways[i].name.clone()).or(b.name);
                 let obs_a = ways[i].width > 0.0 && !ways[i].width_modelled;
@@ -108,6 +109,7 @@ fn join(mut ways: Vec<Way>) -> Vec<Way> {
                 out.width = match (obs_a, obs_b) {
                     (true, false) => ways[i].width,
                     (false, true) => b.width,
+                    _ if ways[i].width > 0.0 && b.width > 0.0 => (ways[i].width * la + b.width * lb) / (la + lb),
                     _ => ways[i].width.max(b.width),
                 };
                 out.width_modelled = out.width > 0.0 && !(obs_a || obs_b);
@@ -117,7 +119,10 @@ fn join(mut ways: Vec<Way>) -> Vec<Way> {
                 out.speed_limit_kph = out.speed_limit_kph.or(b.speed_limit_kph);
                 out.smoothness = out.smoothness.or(b.smoothness);
                 out.handrail = ways[i].handrail || b.handrail;
-                out.aadt = match (ways[i].aadt, b.aadt) { (Some(a), Some(b)) => Some(a.max(b)), (a, b) => a.or(b) };
+                out.aadt = match (ways[i].aadt, b.aadt) {
+                    (Some(a), Some(b)) => Some(((a as f32 * la + b as f32 * lb) / (la + lb)).round() as u32),
+                    (a, b) => a.or(b),
+                };
                 out.edges = [0, 1].map(|k| ways[i].edges[k].max(b.edges[k]));
                 ways[i] = out;
                 ways.remove(j);
@@ -178,7 +183,7 @@ pub fn kit(w: &Way, left: bool) -> f32 {
     w.width * 0.5 + if e.walk_m <= 0.0 { 0.75 } else if e.verge_m >= 0.8 { e.verge_m * 0.5 } else if e.walk_m >= 1.6 { 0.35 } else { e.reach() + 0.35 }
 }
 
-fn over(w: &Way, p: Vec2, slack: f32) -> bool {
+pub(crate) fn over(w: &Way, p: Vec2, slack: f32) -> bool {
     let reach = w.width * 0.5 + slack;
     if dist_to_way(p, w) > reach.max(w.turn_start_m).max(w.turn_end_m) { return false }
     let (first, last) = (w.points[0], w.points[w.points.len() - 1]);
@@ -362,7 +367,6 @@ fn carriageway(m: &MapData, i: usize, surveyed: usize, trees: &[Vec2], density: 
 }
 
 pub fn islands(m: &mut MapData) {
-    m.build_index();
     let nodes: Vec<Vec2> = {
         let mut seen: Vec<Vec2> = Vec::new();
         for (i, w) in m.roads.iter().enumerate().filter(|(_, w)| w.drawn && !w.is_bridge()) {
@@ -372,25 +376,100 @@ pub fn islands(m: &mut MapData) {
         }
         seen
     };
+    if nodes.is_empty() { return }
+    let ways: Vec<(Vec2, Vec2, &Way)> = m.roads.iter().chain(&m.alleys)
+        .filter(|w| w.drawn && !w.is_bridge() && w.points.len() >= 2)
+        .map(|w| {
+            let (lo, hi) = sim::map::bbox(&w.points);
+            let r = (w.width * 0.5).max(w.turn_start_m).max(w.turn_end_m);
+            (lo - Vec2::new(r, r), hi + Vec2::new(r, r), w)
+        }).collect();
+    let areas: Vec<(Vec2, Vec2, &sim::map::Area)> = m.areas.iter()
+        .filter(|a| a.kind.carriage())
+        .map(|a| { let (lo, hi) = sim::map::bbox(&a.polygon); (lo, hi, a) })
+        .collect();
     let n = (2.0 * ISLAND_REACH_M / ISLAND_CELL_M) as usize;
+    let span = 2.0 * ISLAND_REACH_M;
     let found: Vec<Vec<Vec<Vec2>>> = sim::par::map(&nodes, |c| {
-        let at = |x: usize, y: usize| Vec2::new(c.x - ISLAND_REACH_M + (x as f32 + 0.5) * ISLAND_CELL_M, c.y - ISLAND_REACH_M + (y as f32 + 0.5) * ISLAND_CELL_M);
-        let open: Vec<bool> = (0..n * n).map(|i| !m.footing(at(i % n, i / n)).cover.carriageway()).collect();
-        let mut done = vec![false; open.len()];
+        let ox = c.x - ISLAND_REACH_M;
+        let oy = c.y - ISLAND_REACH_M;
+        let (xhi, yhi) = (ox + span, oy + span);
+        let at = |x: usize, y: usize| Vec2::new(ox + (x as f32 + 0.5) * ISLAND_CELL_M, oy + (y as f32 + 0.5) * ISLAND_CELL_M);
+        let mut open = vec![true; n * n];
+        let range = |lo: f32, hi: f32, o: f32| -> Option<(usize, usize)> {
+            if hi < o || lo > o + span { return None }
+            let a = (((lo - o) / ISLAND_CELL_M).floor().max(0.0) as usize).min(n - 1);
+            let b = (((hi - o) / ISLAND_CELL_M).floor().max(0.0) as usize).min(n - 1);
+            Some((a, b))
+        };
+        for &(lo, hi, w) in &ways {
+            if hi.x < ox || lo.x > xhi || hi.y < oy || lo.y > yhi { continue }
+            let half = w.width * 0.5;
+            let segs = w.points.len() - 1;
+            for (si, s) in w.points.windows(2).enumerate() {
+                let (a, b) = (s[0], s[1]);
+                let d = b - a;
+                let len = d.len();
+                let u = if len > 1e-4 { d / len } else { Vec2::ZERO };
+                let (Some((x0, x1)), Some((y0, y1))) = (range(a.x.min(b.x) - half, a.x.max(b.x) + half, ox), range(a.y.min(b.y) - half, a.y.max(b.y) + half, oy)) else { continue };
+                for y in y0..=y1 {
+                    let row = y * n;
+                    for x in x0..=x1 {
+                        if !open[row + x] { continue }
+                        let p = at(x, y);
+                        if sim::map::dist_seg(p, a, b) <= half {
+                            let proj = (p - a).dot(u);
+                            if (si > 0 || proj >= -0.02) && (si + 1 < segs || proj <= len + 0.02) {
+                                open[row + x] = false;
+                            }
+                        }
+                    }
+                }
+            }
+            for (pt, r) in [(w.points[0], w.turn_start_m), (w.points[segs], w.turn_end_m)] {
+                if r <= 0.0 { continue }
+                let (Some((x0, x1)), Some((y0, y1))) = (range(pt.x - r, pt.x + r, ox), range(pt.y - r, pt.y + r, oy)) else { continue };
+                let r2 = r * r;
+                for y in y0..=y1 {
+                    let row = y * n;
+                    for x in x0..=x1 {
+                        if open[row + x] && (at(x, y) - pt).len_sq() <= r2 { open[row + x] = false; }
+                    }
+                }
+            }
+        }
+        for &(lo, hi, a) in &areas {
+            if hi.x < ox || lo.x > xhi || hi.y < oy || lo.y > yhi { continue }
+            let (Some((x0, x1)), Some((y0, y1))) = (range(lo.x, hi.x, ox), range(lo.y, hi.y, oy)) else { continue };
+            for y in y0..=y1 {
+                let row = y * n;
+                for x in x0..=x1 {
+                    if open[row + x] && a.contains(at(x, y)) { open[row + x] = false; }
+                }
+            }
+        }
+        let mut done = vec![false; n * n];
+        let mut stack = Vec::new();
+        let mut cells = Vec::new();
         let mut out = Vec::new();
+        let expand = ISLAND_CELL_M * 0.75;
         for start in 0..n * n {
             if !open[start] || done[start] { continue }
-            let fill = area::geom::flood_fill(n, n, |x, y| open[y * n + x] && !done[y * n + x], (start % n, start / n));
-            let (mut cells, mut closed) = (Vec::new(), true);
-            for (i, &hit) in fill.iter().enumerate() {
-                if !hit { continue }
-                done[i] = true;
+            done[start] = true;
+            stack.push(start);
+            cells.clear();
+            let mut closed = true;
+            while let Some(i) = stack.pop() {
                 let (x, y) = (i % n, i / n);
                 cells.push(at(x, y));
                 closed &= x > 0 && y > 0 && x + 1 < n && y + 1 < n;
+                if x > 0 && open[i - 1] && !done[i - 1] { done[i - 1] = true; stack.push(i - 1); }
+                if x + 1 < n && open[i + 1] && !done[i + 1] { done[i + 1] = true; stack.push(i + 1); }
+                if y > 0 && open[i - n] && !done[i - n] { done[i - n] = true; stack.push(i - n); }
+                if y + 1 < n && open[i + n] && !done[i + n] { done[i + n] = true; stack.push(i + n); }
             }
             if closed && cells.len() as f32 * ISLAND_CELL_M * ISLAND_CELL_M < ISLAND_M2 {
-                let corners: Vec<Vec2> = cells.iter().flat_map(|p| [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(a, b)| *p + Vec2::new(a, b) * ISLAND_CELL_M)).collect();
+                let corners: Vec<Vec2> = cells.iter().flat_map(|p| [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(a, b)| *p + Vec2::new(a, b) * expand)).collect();
                 out.push(area::geom::convex_hull(&corners));
             }
         }

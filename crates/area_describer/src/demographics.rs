@@ -339,13 +339,14 @@ fn fr_insee_bdnb(http: &HttpClient, lat: f64, lon: f64, proj: &Projection) -> Re
         if let Some(arr) = rows.as_array() {
             for r in arr {
                 let year = num(r, "annee_construction").filter(|y| (1600.0..=2026.0).contains(y)).map(|y| y as u16);
+                let storeys = num(r, "ffo_bat_nb_niveau").filter(|s| (1.0..=60.0).contains(s)).map(|s| s as f32);
                 let units = num(r, "nb_log").filter(|u| *u >= 1.0 && *u <= 500.0).map(|u| u as u16);
                 let wall = r.get("mat_mur_txt").and_then(Value::as_str).and_then(fr_wall);
                 let roof = r.get("mat_toit_txt").and_then(Value::as_str).and_then(fr_roof);
                 if let Some(y) = year { years.push(y); }
-                if year.is_some() || units.is_some() || wall.is_some() || roof.is_some() {
+                if year.is_some() || storeys.is_some() || units.is_some() || wall.is_some() || roof.is_some() {
                     if let Some(ring) = r.get("geom_groupe").and_then(|g| bdnb_ring(g, &aff)) {
-                        facts.push(BuildingFact { at: ring, year, units, wall, roof, ..Default::default() });
+                        facts.push(BuildingFact { at: ring, storeys, year, units, wall, roof, ..Default::default() });
                     }
                 }
             }

@@ -766,3 +766,104 @@ pub fn retaining_walls(g: &Grids, buildings: &[&[Vec2]]) -> Vec<(Vec<Vec2>, f32)
     }
     out
 }
+
+pub fn poles(cloud: &Cloud, g: &Grids, buildings: &[&[Vec2]]) -> Vec<(Vec2, f32)> {
+    if cloud.raster || g.density < 2.0 {
+        return Vec::new();
+    }
+    let excl = building_excl(g, buildings, 2, 1);
+    let (w, h) = (g.w, g.h);
+    let mut cell_pts: Vec<Vec<(Vec2, f32)>> = vec![Vec::new(); w * h];
+    for (k, p) in cloud.points.iter().enumerate() {
+        let hag = g.hag[k];
+        if !(1.0..=15.0).contains(&hag)
+            || class::is_noise(p.class)
+            || matches!(p.class, class::GROUND | class::BUILDING | class::LOW_VEG | class::MED_VEG | class::HIGH_VEG)
+            || p.nret > 1
+        {
+            continue;
+        }
+        let Some(c) = g.cell_of(p.x, p.y) else { continue };
+        if excl[c] || g.veg[c] {
+            continue;
+        }
+        cell_pts[c].push((Vec2::new(p.x, p.y), hag));
+    }
+    let size = w as f32 * g.cell - 2.0 * BUFFER_M as f32;
+    let mut seen = vec![false; w * h];
+    let mut out = Vec::new();
+    for s in 0..w * h {
+        if cell_pts[s].is_empty() || seen[s] {
+            continue;
+        }
+        let mut stack = vec![s];
+        let mut cells = Vec::new();
+        seen[s] = true;
+        while let Some(c) = stack.pop() {
+            cells.push(c);
+            let (i, j) = (c % w, c / w);
+            for dj in -1isize..=1 {
+                for di in -1isize..=1 {
+                    let (ni, nj) = (i as isize + di, j as isize + dj);
+                    if ni < 0 || nj < 0 || ni as usize >= w || nj as usize >= h {
+                        continue;
+                    }
+                    let nb = nj as usize * w + ni as usize;
+                    if !cell_pts[nb].is_empty() && !seen[nb] {
+                        seen[nb] = true;
+                        stack.push(nb);
+                    }
+                }
+            }
+        }
+        if cells.len() > 9 {
+            continue;
+        }
+        let (mut min_x, mut max_x, mut min_y, mut max_y) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+        let (mut min_z, mut max_z) = (f32::MAX, f32::MIN);
+        let (mut sx, mut sy, mut count) = (0.0f32, 0.0f32, 0usize);
+        for &c in &cells {
+            for &(pt, z) in &cell_pts[c] {
+                min_x = min_x.min(pt.x);
+                max_x = max_x.max(pt.x);
+                min_y = min_y.min(pt.y);
+                max_y = max_y.max(pt.y);
+                min_z = min_z.min(z);
+                max_z = max_z.max(z);
+                sx += pt.x;
+                sy += pt.y;
+                count += 1;
+            }
+        }
+        if count < 6 || !(3.5..=14.0).contains(&max_z) || max_z - min_z < 2.0 || (max_x - min_x).max(max_y - min_y) > 1.6 {
+            continue;
+        }
+        let pos = Vec2::new(sx / count as f32, sy / count as f32);
+        if pos.x < 0.0 || pos.y < 0.0 || pos.x >= size || pos.y >= size {
+            continue;
+        }
+        let (mut ring_sum, mut ring_n) = (0.0f32, 0usize);
+        let r_cells = (2.5 / g.cell).ceil() as isize;
+        let (ci, cj) = (((pos.x - g.ox) / g.cell) as isize, ((pos.y - g.oy) / g.cell) as isize);
+        for dj in -r_cells..=r_cells {
+            for di in -r_cells..=r_cells {
+                let (ni, nj) = (ci + di, cj + dj);
+                if ni < 0 || nj < 0 || ni as usize >= w || nj as usize >= h {
+                    continue;
+                }
+                let d = (di as f32 * g.cell).hypot(dj as f32 * g.cell);
+                if (1.5..=2.5).contains(&d) {
+                    let nb = nj as usize * w + ni as usize;
+                    ring_sum += g.ndsm[nb].max(0.0);
+                    ring_n += 1;
+                }
+            }
+        }
+        if ring_n > 0 && ring_sum / ring_n as f32 >= 0.5 * max_z {
+            continue;
+        }
+        out.push((pos, max_z));
+    }
+    out.sort_by(|a, b| a.0.x.total_cmp(&b.0.x).then(a.0.y.total_cmp(&b.0.y)));
+    out
+}

@@ -37,7 +37,7 @@ pub struct StorePolicy {
 impl Default for StorePolicy {
     fn default() -> Self {
         let enabled = !matches!(
-            std::env::var("URBAN_LIFE_CACHE").ok().as_deref(),
+            std::env::var("HIDDEN_NEIGHBORHOOD_CACHE").ok().as_deref(),
             Some("0" | "off" | "false" | "disabled")
         );
         Self { enabled, min_version: DESCRIBER_VERSION }
@@ -143,7 +143,7 @@ mod tests {
         let k1 = Key::new(42.4440001, -71.2280004, 400.2);
         let k2 = Key::new(42.4439999, -71.2279996, 399.8);
         assert_eq!(k1, k2);
-        let dir = std::env::temp_dir().join(format!("urban_life_store_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("hidden_neighborhood_store_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let store = Store::at(&dir);
         let mut a = Area::default();

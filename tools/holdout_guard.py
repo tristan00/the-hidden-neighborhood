@@ -24,7 +24,7 @@ def _load_presets():
 
 
 def _load_saved_areas():
-    base = Path(os.environ.get("URBAN_LIFE_DATA") or r"D:\urban_life_data") / "areas"
+    base = Path(os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA") or r"D:\hidden_neighborhood_data") / "areas"
     if not base.exists():
         return []
     pat = re.compile(r"^(-?\d+(?:\.\d+)?)_(-?\d+(?:\.\d+)?)_\d+\.json$")

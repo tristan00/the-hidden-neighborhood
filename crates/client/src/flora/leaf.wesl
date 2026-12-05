@@ -76,7 +76,7 @@ fn gone(mode: u32, d: f32) -> bool {
     let rim = brink(reach.x);
     let brow = brink(reach.y);
     let close = (mode == 1u || mode == 4u) && d > rim.y + 4.0;
-    let middling = mode == 2u && ((d < rim.x - 4.0 && !ortho()) || d > brow.y + 4.0);
+    let middling = mode == 2u && (d < rim.x - 4.0 || d > brow.y + 4.0);
     return close || middling || (mode == 3u && d < brow.x - 4.0);
 }
 
@@ -239,11 +239,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.diffuse_transmission = 0.0;
     if (leafy) {
         let glow = pow(saturate(dot(-eye, sun)), 2.0);
-        pbr_input.material.diffuse_transmission = 0.46 + 0.12 * glow;
+        pbr_input.material.diffuse_transmission = 0.24 + 0.08 * glow;
         pbr_input.material.base_color = vec4<f32>(colour * mix(vec3<f32>(1.0), vec3<f32>(1.1, 1.06, 0.76), (0.1 + 0.9 * glow) * (1.0 - petal)), 1.0);
         pbr_input.material.reflectance = vec3<f32>(select(0.16, 0.04, in.uv_b.y > 0.0) * (1.0 - glow));
         pbr_input.material.perceptual_roughness = select(0.72, 0.45, layer == 14u || layer == 24u || layer == 27u || layer == 32u);
-        pbr_input.world_position = vec4<f32>(w + sun * 0.7, 1.0);
+        pbr_input.world_position = vec4<f32>(w + sun * 0.15, 1.0);
     }
     pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * shade;
     pbr_input.specular_occlusion = pbr_input.specular_occlusion * shade * 0.5;

@@ -123,7 +123,7 @@ fn file() -> PathBuf {
 fn write_prefs(prefs: &Prefs) {
     let saved = std::fs::create_dir_all(area::data_dir()).and_then(|()| std::fs::write(file(), prefs.to_text()));
     if let Err(e) = saved {
-        eprintln!("urban_life: settings: {e}");
+        eprintln!("hidden_neighborhood: settings: {e}");
     }
 }
 

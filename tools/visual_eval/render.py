@@ -94,9 +94,9 @@ def _project_xy(lat0: float, lon0: float, size_m: float, lat: float, lon: float)
     return x, y
 
 
-def ensure_area(site: dict[str, Any], work_dir: Path) -> Path:
+def ensure_area(site: dict[str, Any], work_dir: Path, rebuild: bool = False) -> Path:
     area_path = work_dir / site["id"] / "area.json"
-    if area_path.exists() and area_path.stat().st_size > 1000:
+    if not rebuild and area_path.exists() and area_path.stat().st_size > 1000:
         return area_path
     area_path.parent.mkdir(parents=True, exist_ok=True)
     desc = _exe("area_describer")
@@ -187,8 +187,9 @@ def render_site(
     aerial_photo: PhotoRecord | None,
     work_dir: Path,
     max_interior_rooms: int = 2,
+    render_dir: Path | None = None,
 ) -> dict[str, Any]:
-    sdir = work_dir / site["id"]
+    sdir = (render_dir or work_dir) / site["id"]
     sdir.mkdir(parents=True, exist_ok=True)
     timing: dict[str, float] = {}
     t0 = time.perf_counter()
@@ -198,11 +199,10 @@ def render_site(
     (sdir / "provenance.json").write_text(json.dumps(prov, indent=2), encoding="utf-8")
 
     mapgen = _exe("mapgen")
-    client = _exe("urban_life")
+    client = _exe("hidden_neighborhood")
 
     interiors_json = sdir / "interiors.json"
     coherence_json = sdir / "coherence.json"
-    floorplan_png = sdir / "floorplans.png"
     interiors_err = ""
     t0 = time.perf_counter()
     if max_interior_rooms > 0 and (not interiors_json.exists() or not coherence_json.exists()):
@@ -215,13 +215,18 @@ def render_site(
 
     coherence_data: dict[str, Any] = json.loads(coherence_json.read_text(encoding="utf-8")) if coherence_json.exists() else {}
     raw_rooms: list[dict[str, Any]] = json.loads(interiors_json.read_text(encoding="utf-8")) if interiors_json.exists() else []
+    priority = {"living room": 0, "kitchen": 1, "bedroom": 2, "bathroom": 3, "dining room": 4, "front room": 5, "hall": 6}
+    excluded_kinds = {"attic", "basement", "crawlspace"}
+    ordered = sorted(
+        [
+            r
+            for r in raw_rooms
+            if float(r.get("area_m2", 0.0)) >= 6.0 and str(r.get("kind", "")).lower() not in excluded_kinds
+        ],
+        key=lambda x: (priority.get(str(x.get("kind", "")).lower(), 9), -float(x.get("area_m2", 0.0))),
+    )
     rooms: list[dict[str, Any]] = []
-    if max_interior_rooms > 0 and raw_rooms:
-        priority = {"living room": 0, "kitchen": 1, "bedroom": 2, "bathroom": 3, "dining room": 4, "hallway": 5}
-        ordered = sorted(
-            [r for r in raw_rooms if float(r.get("area_m2", 0.0)) >= 6.0],
-            key=lambda x: (priority.get(str(x.get("kind", "")).lower(), 9), -float(x.get("area_m2", 0.0))),
-        )
+    if max_interior_rooms > 0 and ordered:
         seen_kinds: set[str] = set()
         for r in ordered:
             k = str(r.get("kind", "")).lower()
@@ -236,6 +241,19 @@ def render_site(
                     rooms.append(r)
                 if len(rooms) >= max_interior_rooms:
                     break
+
+    def _interior_shot(rm: dict[str, Any], out: Path) -> dict[str, Any]:
+        return {
+            "out": str(out),
+            "x": float(rm["x"]),
+            "y": float(rm["y"]),
+            "eye": float(rm["z"]),
+            "heading": float(rm["heading"]),
+            "pitch": 5.0,
+            "fov": 72.0,
+            "abs_z": True,
+            "hour": 13.0,
+        }
 
     base_meta = {
         "site_id": site["id"],
@@ -323,32 +341,12 @@ def render_site(
         safe_kind = str(r["kind"]).replace(" ", "_")
         out_in = sdir / "interior_render" / f"b{r['building']}_r{r['room']}_{safe_kind}.png"
         if not out_in.exists():
-            shots_by_doy.setdefault(None, []).append(
-                {
-                    "out": str(out_in),
-                    "x": float(r["x"]),
-                    "y": float(r["y"]),
-                    "eye": float(r["z"]),
-                    "heading": float(r["heading"]),
-                    "pitch": 5.0,
-                    "fov": 72.0,
-                    "abs_z": True,
-                    "hour": 13.0,
-                }
-            )
+            shots_by_doy.setdefault(None, []).append(_interior_shot(r, out_in))
         interior_singles.append(
             {
                 "id": f"{site['id']}__int_{i}_{r['kind']}",
                 "path": str(out_in),
                 "meta": {**base_meta, "mode": "interior", "room_type": r["kind"], "area_m2": r["area_m2"]},
-            }
-        )
-    if max_interior_rooms > 0 and floorplan_png.exists():
-        interior_singles.append(
-            {
-                "id": f"{site['id']}__floorplans",
-                "path": str(floorplan_png),
-                "meta": {**base_meta, "mode": "floorplan", "room_type": "floorplan"},
             }
         )
 
@@ -372,28 +370,13 @@ def render_site(
                     "hour": 13.0,
                 }
             )
-        b_rooms = sorted(
-            [r for r in raw_rooms if int(r["building"]) == bi and float(r.get("area_m2", 0.0)) >= 6.0],
-            key=lambda x: -float(x.get("area_m2", 0.0)),
-        )[:2]
+        b_rooms = [r for r in ordered if int(r["building"]) == bi][:2]
         room_pngs: list[Path] = []
         for rm in b_rooms:
             safe_k = str(rm["kind"]).replace(" ", "_")
             rp = sdir / "interior_render" / f"b{rm['building']}_r{rm['room']}_{safe_k}.png"
             if not rp.exists() and not any(s["out"] == str(rp) for bs in shots_by_doy.values() for s in bs):
-                shots_by_doy.setdefault(None, []).append(
-                    {
-                        "out": str(rp),
-                        "x": float(rm["x"]),
-                        "y": float(rm["y"]),
-                        "eye": float(rm["z"]),
-                        "heading": float(rm["heading"]),
-                        "pitch": 5.0,
-                        "fov": 72.0,
-                        "abs_z": True,
-                        "hour": 13.0,
-                    }
-                )
+                shots_by_doy.setdefault(None, []).append(_interior_shot(rm, rp))
             room_pngs.append(rp)
         if plan_png.exists() and room_pngs:
             coherence_bundles.append(
@@ -404,7 +387,14 @@ def render_site(
                 }
             )
 
+    dated = [k for k in shots_by_doy if k is not None and shots_by_doy[k]]
+    if None in shots_by_doy and dated:
+        primary = max(dated, key=lambda k: len(shots_by_doy[k]))
+        shots_by_doy[primary].extend(shots_by_doy.pop(None))
+
     env = dict(os.environ)
+    if "HIDDEN_NEIGHBORHOOD_DATA" not in env and "URBAN_LIFE_DATA" in env:
+        env["HIDDEN_NEIGHBORHOOD_DATA"] = env["URBAN_LIFE_DATA"]
     t0 = time.perf_counter()
     total_shots = sum(len(v) for v in shots_by_doy.values())
     for bi, (doy_bucket, batch_shots) in enumerate(shots_by_doy.items()):
@@ -428,7 +418,7 @@ def render_site(
         if doy_bucket is not None:
             cmd.extend(["--day-of-year", str(doy_bucket)])
         subprocess.run(cmd, check=True, env=env, timeout=180)
-    timing["urban_life_s"] = round(time.perf_counter() - t0, 3)
+    timing["hidden_neighborhood_s"] = round(time.perf_counter() - t0, 3)
     timing["shots_rendered"] = total_shots
 
     prov["interiors_error"] = interiors_err

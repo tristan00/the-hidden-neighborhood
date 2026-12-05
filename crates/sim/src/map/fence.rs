@@ -23,6 +23,8 @@ pub enum FenceMaterial {
     Brick,
     Stone,
     Hedge,
+    GuardRail,
+    TrafficBarrier,
 }
 
 impl FenceMaterial {
@@ -33,6 +35,8 @@ impl FenceMaterial {
             FenceMaterial::Metal => 3.0,
             FenceMaterial::ChainLink => 5.5,
             FenceMaterial::Hedge => 16.0,
+            FenceMaterial::GuardRail => 8.0,
+            FenceMaterial::TrafficBarrier => 24.0,
         }
     }
 

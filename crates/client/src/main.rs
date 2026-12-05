@@ -290,7 +290,7 @@ fn report_frame_times(mut exits: MessageReader<AppExit>, stats: Res<FrameStats>)
 }
 
 fn main() -> ExitCode {
-    let settings = match parse_args(std::env::args().skip(1)) { Ok(s) => s, Err(e) => { eprintln!("urban_life: {e}"); return ExitCode::FAILURE; } };
+    let settings = match parse_args(std::env::args().skip(1)) { Ok(s) => s, Err(e) => { eprintln!("hidden_neighborhood: {e}"); return ExitCode::FAILURE; } };
     lighting::set_day_of_year(settings.day_of_year);
     season::set_weather(settings.snow, settings.clouds);
     if !settings.headless && settings.gaitlab.is_none() && settings.crowd.is_none() && settings.collision.is_none() {

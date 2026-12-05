@@ -1,13 +1,14 @@
 import concurrent.futures
 import json
 import math
+import os
 from pathlib import Path
 
 import numpy as np
 
 from ml_common import get_json
 
-EXP_DIR = Path(r"D:\urban_life_data\expanded")
+EXP_DIR = Path(os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA") or r"D:\hidden_neighborhood_data") / "expanded"
 CLIMATE_CACHE = EXP_DIR / "climate_power_cache.json"
 ECOLOGY_CACHE = EXP_DIR / "ecology_gbif_cache.json"
 

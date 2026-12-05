@@ -1,10 +1,10 @@
-use super::{bbox, centroid, dist_seg, dist_to_way, door_of, point_in_polygon, roof_height, signed_area, vary, Building, BuildingKind, MapData, Store, StoreCategory, Vec2, WallKind, YardKind, YardObject};
+use super::{bbox, centroid, dist_seg, dist_to_way, door_of, point_in_polygon, roof_height, signed_area, vary, Building, BuildingKind, Door, MapData, Store, StoreCategory, StreetClass, Vec2, WallKind, YardKind, YardObject};
 
 pub const PORCH_DEEP: f32 = 2.1;
 pub const PORCH_FLOOR: f32 = 0.45;
 pub const BAY: [(f32, f32); 4] = [(-1.1, 0.0), (-0.75, 0.65), (0.75, 0.65), (1.1, 0.0)];
 const DENSE_SHARE: f32 = 0.24;
-const SHOP_UNIT_M: f32 = 8.0;
+const SHOP_UNIT_M: f32 = 5.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Era {
@@ -194,7 +194,7 @@ pub fn front_of(map: &MapData, bi: usize) -> Vec<Front> {
     let entry = door_of(b, &map.roads);
     let shed = matches!(b.kind, BuildingKind::Shed | BuildingKind::Garage);
     let home = is_home_front(b);
-    let shop = matches!(b.kind, BuildingKind::Shop | BuildingKind::Restaurant) || !map.stores_in(bi).is_empty();
+    let shop = is_shop_front(map, bi, entry);
     let cen = centroid(poly);
     let seed = vary(cen.x, cen.y, 17 + bi as u32);
     let look = style(b, map, seed >> 2);
@@ -299,9 +299,71 @@ pub struct ShopSlot {
     pub anchor: bool,
 }
 
+fn commercial_purpose(p: &str) -> bool {
+    let lo = p.to_ascii_lowercase();
+    ["commercial", "retail", "shop", "office", "mixed", "hotel", "bank", "cafe", "restaurant", "market", "mall", "store", "salon", "clinic", "pharmacy"]
+        .iter()
+        .any(|k| lo.contains(k))
+}
+
+fn non_retail_purpose(p: &str) -> bool {
+    let lo = p.to_ascii_lowercase();
+    ["industrial", "warehouse", "manufactur", "storage", "hangar", "factory", "church", "cathedral", "chapel", "mosque", "temple", "synagogue", "parking", "garage", "substation", "silo", "barn", "farm", "school", "university", "hospital"]
+        .iter()
+        .any(|k| lo.contains(k))
+}
+
+fn is_shop_front(map: &MapData, bi: usize, door: Option<Door>) -> bool {
+    let b = &map.buildings[bi];
+    if matches!(b.kind, BuildingKind::Shop | BuildingKind::Restaurant) || !map.stores_in(bi).is_empty() {
+        return true;
+    }
+    if !matches!(b.kind, BuildingKind::Apartments | BuildingKind::Terrace | BuildingKind::Other) {
+        return false;
+    }
+    if b.kind == BuildingKind::Other && (b.wall == WallKind::Metal || b.purpose.as_deref().is_some_and(non_retail_purpose)) {
+        return false;
+    }
+    if b.purpose.as_deref().is_some_and(commercial_purpose) {
+        return true;
+    }
+    let Some(d) = door else { return false };
+    let Some(road) = map
+        .roads
+        .iter()
+        .filter(|w| !w.service)
+        .min_by(|a, b| dist_to_way(d.at, a).total_cmp(&dist_to_way(d.at, b)))
+    else {
+        return false;
+    };
+    if dist_to_way(d.at, road) > road.outer_half() + 6.5 {
+        return false;
+    }
+    let cen = centroid(&b.footprint);
+    let near_commercial = map
+        .buildings
+        .iter()
+        .enumerate()
+        .filter(|&(j, o)| {
+            j != bi
+                && (matches!(o.kind, BuildingKind::Shop | BuildingKind::Restaurant)
+                    || !map.stores_in(j).is_empty()
+                    || o.purpose.as_deref().is_some_and(commercial_purpose))
+                && centroid(&o.footprint).dist(cen) <= 55.0
+        })
+        .count();
+    let corridor = matches!(road.class, Some(StreetClass::Arterial | StreetClass::Collector)) && road.walked();
+    near_commercial >= 2 || (corridor && (near_commercial >= 1 || dense_core(map)))
+}
+
 pub fn shop_slots(map: &MapData, bi: usize) -> Vec<ShopSlot> {
     use StoreCategory as C;
     let b = &map.buildings[bi];
+    let door = door_of(b, &map.roads);
+    if !is_shop_front(map, bi, door) {
+        return Vec::new();
+    }
+    let Some(door) = door else { return Vec::new() };
     let mut stores = map.stores_in(bi).to_vec();
     let rank = |c: C| match c {
         C::Supermarket | C::Department | C::Hardware | C::Furniture | C::Electronics | C::Sports => 0,
@@ -310,7 +372,6 @@ pub fn shop_slots(map: &MapData, bi: usize) -> Vec<ShopSlot> {
         _ => 2,
     };
     stores.sort_by_key(|s| (rank(s.category), s.brand_colour.is_none()));
-    let Some(door) = door_of(b, &map.roads).filter(|_| !stores.is_empty() || matches!(b.kind, BuildingKind::Shop | BuildingKind::Restaurant)) else { return Vec::new() };
     let (poly, n) = (&b.footprint, b.footprint.len());
     let s = if signed_area(poly) > 0.0 { 1.0 } else { -1.0 };
     let wall = |e: usize| {
@@ -326,38 +387,112 @@ pub fn shop_slots(map: &MapData, bi: usize) -> Vec<ShopSlot> {
         let (a, along, out, _) = wall(e);
         ShopSlot { store: None, edge: e, centre: a + along * t, along, out, width, sign_y: if anchor { (b.height - 0.9).clamp(2.8, (b.height - 0.7).max(2.8)).max(2.6) } else { small_y }, anchor }
     };
-    if stores.is_empty() {
-        let count = ((len - 1.0) / SHOP_UNIT_M).floor().clamp(1.0, 6.0) as usize;
-        if count <= 1 {
-            return vec![slot(door.edge, at, (len * 0.85).min(6.0), false)];
-        }
-        let w = (len - 1.0) / count as f32;
-        return (0..count).map(|i| slot(door.edge, 0.5 + w * (i as f32 + 0.5), w - 0.15, false)).collect();
-    }
-    let big = len >= 24.0 && rank(stores[0].category) == 0;
-    let (mut slots, mut spans) = (Vec::new(), Vec::new());
+    let clear = |e: usize| {
+        let (a, u, o, len) = wall(e);
+        let m = a + u * (len * 0.5) + o * 3.0;
+        !map.buildings.iter().enumerate().any(|(j, x)| j != bi && point_in_polygon(m, &x.footprint))
+    };
+    let street_facing = |e: usize| {
+        let (a, u, o, len) = wall(e);
+        let m = a + u * (len * 0.5) + o * 2.5;
+        map.roads.iter().any(|w| !w.service && dist_to_way(m, w) <= w.outer_half() + 8.0)
+    };
+    let big = len >= 24.0 && stores.first().is_some_and(|st| rank(st.category) == 0);
+    let (mut slots, mut primary, mut extra) = (Vec::new(), Vec::new(), Vec::new());
     if big {
         let aw = (len * 0.45).clamp(16.0, 40.0).min(len - 1.0);
         let c = at.clamp(aw * 0.5 + 0.5, len - aw * 0.5 - 0.5);
         slots.push(slot(door.edge, c, aw, true));
-        spans.extend([(door.edge, 0.5, c - aw * 0.5 - 0.5, c), (door.edge, c + aw * 0.5 + 0.5, len - 0.5, c)]);
+        primary.extend([(door.edge, 0.5, c - aw * 0.5 - 0.5, c), (door.edge, c + aw * 0.5 + 0.5, len - 0.5, c)]);
     } else {
-        spans.push((door.edge, 0.5, len - 0.5, at));
+        primary.push((door.edge, 0.5, len - 0.5, at));
     }
-    let clear = |e: usize| {
-        let (a, u, o, len) = wall(e);
-        let m = Vec2::new(a.x + u.x * len * 0.5 + o.x * 3.0, a.y + u.y * len * 0.5 + o.y * 3.0);
-        !map.buildings.iter().enumerate().any(|(j, x)| j != bi && point_in_polygon(m, &x.footprint))
-    };
-    let mut others: Vec<usize> = (0..n).filter(|&e| e != door.edge && wall(e).3 >= 7.0 && clear(e)).collect();
+    let mut others: Vec<usize> = (0..n).filter(|&e| e != door.edge && wall(e).3 >= 5.0 && clear(e)).collect();
     others.sort_by(|&x, &y| wall(y).3.total_cmp(&wall(x).3));
-    spans.extend(others.into_iter().map(|e| (e, 0.5, wall(e).3 - 0.5, wall(e).3 * 0.5)));
-    for (e, lo, hi, centre) in spans {
-        let k = ((hi - lo) / SHOP_UNIT_M).floor() as usize;
-        let w = (hi - lo) / k.max(1) as f32;
-        let mut here: Vec<f32> = (0..k).map(|i| lo + w * (i as f32 + 0.5)).collect();
-        here.sort_by(|x, y| (x - centre).abs().total_cmp(&(y - centre).abs()));
-        slots.extend(here.into_iter().map(|t| slot(e, t, w, false)));
+    for e in others {
+        let elen = wall(e).3;
+        if street_facing(e) {
+            primary.push((e, 0.5, elen - 0.5, elen * 0.5));
+        } else if elen >= 7.0 {
+            extra.push((e, 0.5, elen - 0.5, elen * 0.5));
+        }
     }
-    stores.into_iter().zip(slots).map(|(s, slot)| ShopSlot { store: Some(s), ..slot }).collect()
+    let fill = |spans: Vec<(usize, f32, f32, f32)>, slots: &mut Vec<ShopSlot>| {
+        for (e, lo, hi, centre) in spans {
+            let avail = hi - lo;
+            if avail < 2.2 {
+                continue;
+            }
+            let k = (avail / SHOP_UNIT_M).floor().max(1.0) as usize;
+            let step = avail / k as f32;
+            let w = if k == 1 { (avail * 0.95).min(SHOP_UNIT_M) } else { (step - 0.15).max(2.0) };
+            let mut here: Vec<f32> = (0..k).map(|i| lo + step * (i as f32 + 0.5)).collect();
+            here.sort_by(|x, y| (x - centre).abs().total_cmp(&(y - centre).abs()));
+            slots.extend(here.into_iter().map(|t| slot(e, t, w, false)));
+        }
+    };
+    fill(primary, &mut slots);
+    let primary_count = slots.len();
+    if slots.len() < stores.len() {
+        fill(extra, &mut slots);
+        slots.truncate(stores.len().max(primary_count));
+    }
+    for (sl, st) in slots.iter_mut().zip(stores) {
+        sl.store = Some(st);
+    }
+    slots
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::map::{Hours, Source, Way};
+
+    fn rect(x: f32, y: f32, w: f32, d: f32) -> Vec<Vec2> {
+        vec![Vec2::new(x, y), Vec2::new(x + w, y), Vec2::new(x + w, y + d), Vec2::new(x, y + d)]
+    }
+
+    #[test]
+    fn shop_slots_use_5m_bays_do_not_truncate_and_enable_corridor_fronts() {
+        let mut m = MapData { width: 140.0, height: 100.0, ..Default::default() };
+        let mut road = Way::new(vec![Vec2::new(5.0, 20.0), Vec2::new(135.0, 20.0)], 8.0);
+        road.class = Some(StreetClass::Arterial);
+        m.roads.push(road);
+
+        let shop = Building::new(BuildingKind::Shop, rect(10.0, 27.0, 25.0, 12.0), 5.0);
+        let apt = Building::new(BuildingKind::Apartments, rect(40.0, 27.0, 18.0, 14.0), 15.0);
+        let terrace = Building::new(BuildingKind::Terrace, rect(62.0, 27.0, 12.0, 10.0), 9.0);
+        let mut office = Building::new(BuildingKind::Other, rect(78.0, 27.0, 14.0, 12.0), 10.0);
+        office.purpose = Some("commercial".into());
+        let mut warehouse = Building::new(BuildingKind::Other, rect(96.0, 27.0, 16.0, 12.0), 8.0);
+        warehouse.wall = WallKind::Metal;
+        warehouse.purpose = Some("warehouse".into());
+        m.buildings = vec![shop, apt, terrace, office, warehouse];
+
+        m.stores.push(Store {
+            building: 0,
+            name: "Bakery".into(),
+            brand: String::new(),
+            brand_wikidata: String::new(),
+            category: StoreCategory::Bakery,
+            hours: Hours { days: [(480, 1080); 7] },
+            hours_known: false,
+            source: Source::Places,
+            brand_colour: None,
+            secondary_colour: None,
+            cuisine: None,
+            entrance: None,
+            drive_through: false,
+            outdoor_seating: false,
+            takeaway: false,
+        });
+
+        let s0 = shop_slots(&m, 0);
+        assert!(s0.len() >= 4, "expected >= 4 bays on 25 m shopfront, got {}", s0.len());
+        assert_eq!(s0.iter().filter(|s| s.store.is_some()).count(), 1);
+        assert!(!shop_slots(&m, 1).is_empty());
+        assert!(!shop_slots(&m, 2).is_empty());
+        assert!(!shop_slots(&m, 3).is_empty());
+        assert!(shop_slots(&m, 4).is_empty());
+    }
 }

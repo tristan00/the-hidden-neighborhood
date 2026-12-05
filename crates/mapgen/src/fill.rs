@@ -422,34 +422,56 @@ pub fn open_driveways(m: &mut MapData) -> usize {
 }
 
 pub fn cut_fences_in_buildings(m: &mut MapData) -> usize {
-    let boxes: Vec<(Vec2, Vec2)> = m.buildings.iter().map(|b| bbox(&b.footprint)).collect();
+    let mut grid = area::grid::SpatialGrid::from_size(m.width.max(1.0), m.height.max(1.0), 8.0);
+    let boxes: Vec<(Vec2, Vec2)> = m.buildings.iter().enumerate().map(|(i, b)| {
+        let (lo, hi) = bbox(&b.footprint);
+        grid.insert_rect(lo - Vec2::new(0.1, 0.1), hi + Vec2::new(0.1, 0.1), i);
+        (lo, hi)
+    }).collect();
     crate::boundaries::cut_fences(m, |m, p, _| {
-        boxes.iter().zip(&m.buildings).any(|((lo, hi), b)| {
+        grid.cells[grid.bounds.slot(p)].iter().any(|&i| {
+            let (lo, hi) = boxes[i];
             p.x >= lo.x - 0.1 && p.y >= lo.y - 0.1 && p.x <= hi.x + 0.1 && p.y <= hi.y + 0.1
-                && (point_in_polygon(p, &b.footprint) || dist_to_boundary(&b.footprint, p) < 0.08)
+                && (point_in_polygon(p, &m.buildings[i].footprint) || dist_to_boundary(&m.buildings[i].footprint, p) < 0.08)
         })
     }, 1, 0.6, false)
 }
 
 pub fn cut_fences_on_streets(m: &mut MapData) -> usize {
     m.build_index();
+    let mut road_grid = area::grid::SpatialGrid::from_size(m.width.max(1.0), m.height.max(1.0), 8.0);
+    for (i, w) in m.roads.iter().enumerate().filter(|(_, w)| w.walked()) {
+        let pad = w.outer_half() + 0.5;
+        for s in w.points.windows(2) { road_grid.insert_segment(s[0], s[1], pad, i); }
+    }
+    let mut water_grid = area::grid::SpatialGrid::from_size(m.width.max(1.0), m.height.max(1.0), 8.0);
+    for (i, a) in m.areas.iter().enumerate().filter(|(_, a)| a.kind == AreaKind::Water) {
+        let (lo, hi) = bbox(&a.polygon);
+        water_grid.insert_rect(lo, hi, i);
+    }
     crate::boundaries::cut_fences(m, |m, p, _| {
         let cover = m.footing(p).cover;
         (cover.carriageway() && m.kerb_edge(p) < -0.15
-            || cover == sim::map::Cover::Sidewalk && m.roads.iter().any(|w| crate::streets::in_walk(w, p))
-            || m.areas.iter().any(|a| a.kind == AreaKind::Water && a.contains(p) && a.edge_distance(p) > 0.3))
+            || cover == sim::map::Cover::Sidewalk && road_grid.cells[road_grid.bounds.slot(p)].iter().any(|&i| crate::streets::in_walk(&m.roads[i], p))
+            || water_grid.cells[water_grid.bounds.slot(p)].iter().any(|&i| m.areas[i].contains(p) && m.areas[i].edge_distance(p) > 0.3))
             && !m.on_bridge(p)
     }, 1, 0.6, false)
 }
 
 pub fn cut_fences_along_walls(m: &mut MapData) -> usize {
-    let boxes: Vec<(Vec2, Vec2)> = m.buildings.iter().map(|b| bbox(&b.footprint)).collect();
+    let mut grid = area::grid::SpatialGrid::from_size(m.width.max(1.0), m.height.max(1.0), 8.0);
+    let boxes: Vec<(Vec2, Vec2)> = m.buildings.iter().enumerate().map(|(i, b)| {
+        let (lo, hi) = bbox(&b.footprint);
+        grid.insert_rect(lo - Vec2::new(0.5, 0.5), hi + Vec2::new(0.5, 0.5), i);
+        (lo, hi)
+    }).collect();
     crate::boundaries::cut_fences(m, |m, p, dir| {
-        boxes.iter().zip(&m.buildings).any(|((lo, hi), b)| {
+        grid.cells[grid.bounds.slot(p)].iter().any(|&i| {
+            let (lo, hi) = boxes[i];
             if !(p.x >= lo.x - 0.5 && p.x <= hi.x + 0.5 && p.y >= lo.y - 0.5 && p.y <= hi.y + 0.5) { return false }
-            let fp = &b.footprint;
-            (0..fp.len()).any(|i| {
-                let (a, b) = (fp[i], fp[(i + 1) % fp.len()]);
+            let fp = &m.buildings[i].footprint;
+            (0..fp.len()).any(|k| {
+                let (a, b) = (fp[k], fp[(k + 1) % fp.len()]);
                 (b - a).norm().dot(dir).abs() > 0.85 && dist_seg(p, a, b) < 0.48
             })
         })
@@ -463,13 +485,24 @@ fn open_driveways_only(m: &mut MapData) -> usize {
         .map(|(mid, u, out, w)| (mid, u, out, w * 0.5 + 0.35)).collect();
     if drives.is_empty() && aprons.is_empty() { return 0; }
     const NEAR: f32 = 0.8;
+    let mut drive_grid = area::grid::SpatialGrid::from_size(m.width.max(1.0), m.height.max(1.0), 8.0);
+    for (i, (lo, hi, _, _)) in drives.iter().enumerate() {
+        drive_grid.insert_rect(*lo - Vec2::new(NEAR, NEAR), *hi + Vec2::new(NEAR, NEAR), i);
+    }
+    let mut apron_grid = area::grid::SpatialGrid::from_size(m.width.max(1.0), m.height.max(1.0), 8.0);
+    for (i, &(c, _, _, half)) in aprons.iter().enumerate() {
+        let r = half + 2.4;
+        apron_grid.insert_rect(c - Vec2::new(r, r), c + Vec2::new(r, r), i);
+    }
     crate::boundaries::cut_fences(m, |_, p, dir| {
-        drives.iter().any(|(lo, hi, o, ax)| {
+        drive_grid.cells[drive_grid.bounds.slot(p)].iter().any(|&i| {
+            let (lo, hi, ref o, ax) = drives[i];
             p.x >= lo.x - NEAR && p.x <= hi.x + NEAR && p.y >= lo.y - NEAR && p.y <= hi.y + NEAR && {
-                let across = dir.dot(*ax).abs() < 0.7;
+                let across = dir.dot(ax).abs() < 0.7;
                 (point_in_polygon(p, o) && (across || dist_to_boundary(o, p) > 0.45)) || (across && dist_to_boundary(o, p) < NEAR)
             }
-        }) || aprons.iter().any(|&(c, u, out, half)| {
+        }) || apron_grid.cells[apron_grid.bounds.slot(p)].iter().any(|&i| {
+            let (c, u, out, half) = aprons[i];
             let d = p - c;
             d.dot(u).abs() <= half && (-0.2..=2.2).contains(&d.dot(out))
         })

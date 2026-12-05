@@ -20,7 +20,7 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = Path(os.environ.get("URBAN_LIFE_DATA", r"D:\urban_life_data"))
+DATA = Path(os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA") or r"D:\hidden_neighborhood_data")
 EVAL_WORK = ROOT / "target" / "eval"
 PACKS = EVAL_WORK / "packs"
 OUT_DIR = EVAL_WORK / "out"

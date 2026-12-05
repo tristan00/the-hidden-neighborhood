@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import requests
 
-ROOT = Path(os.environ.get("URBAN_LIFE_DATA") or Path(os.environ.get("LOCALAPPDATA", ".")) / "urban_life")
+ROOT = Path(os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA") or Path(os.environ.get("LOCALAPPDATA", ".")) / "hidden_neighborhood")
 DATA = ROOT / "lots"
 PROPERTY = ROOT / "property"
 RES = 0.5

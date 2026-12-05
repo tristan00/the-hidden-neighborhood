@@ -127,12 +127,67 @@ fn hydrant(k: &mut Kit) {
 }
 
 fn sign_post(k: &mut Kit, m: &mut Marks, st: &Street, kind: F) {
-    let (text, model, walk) = (st.text(), st.model(), kind == F::Crossing);
+    let (text, model) = (st.text(), st.model());
+    let (tm, tt) = (model.to_ascii_lowercase(), text.to_ascii_lowercase());
+    let has = |needle: &str| tm.contains(needle) || tt.contains(needle);
+    let walk = kind == F::Crossing || has("crossing") || has("pedestrian");
     post(k, 2.6);
     let back = |k: &mut Kit, pts: &[(f32, f32)], y: f32| {
-        k.paint(candy(140, 144, 144), S::Paint, 0.45).plate(v(0.0, y, 0.037), pts, 0.006);
+        k.paint(candy(140, 144, 144), S::Galvanised, 0.0).plate(v(0.0, y, 0.037), pts, 0.006);
     };
-    let warn = walk || model.starts_with('W') || (text.is_empty() && st.seed & 1 == 0);
+    if has("oneway") || has("one_way") || has("one way") {
+        let shape = rounded(0.92, 0.34, 0.03);
+        back(k, &shape, 2.25);
+        k.paint(col(BLUE), S::Paint, 0.4).plate(v(0.0, 2.25, 0.048), &shape, 0.01)
+            .paint(col(WHITE), S::Paint, 0.4)
+            .boxed(v(-0.08, 2.25, 0.056), v(0.54, 0.1, 0.006))
+            .plate(v(0.24, 2.25, 0.056), &polygon(3, 0.13, 0.0), 0.006);
+        say_caps(k, m, v(-0.06, 2.25, 0.062), FRONT, (0.5, 0.11), "ONE WAY", WHITE, INK, true);
+        return;
+    }
+    if has("no_entry") || has("do_not_enter") {
+        back(k, &polygon(28, 0.32, 0.0), 2.25);
+        disc(k, 2.25, 0.046, 0.32, col(RED), 28, 0.0);
+        k.paint(col(WHITE), S::Paint, 0.42).boxed(v(0.0, 2.25, 0.058), v(0.46, 0.11, 0.008));
+        return;
+    }
+    if has("no_parking") {
+        back(k, &polygon(28, 0.31, 0.0), 2.25);
+        disc(k, 2.25, 0.046, 0.31, col(RED), 28, 0.0);
+        disc(k, 2.25, 0.052, 0.23, col(BLUE), 28, 0.0);
+        k.paint(col(RED), S::Paint, 0.42).turned(v(0.0, 2.25, 0.061), v(0.48, 0.058, 0.008), Quat::from_rotation_z(-FRAC_PI_4));
+        return;
+    }
+    if has("parking") {
+        let shape = rounded(0.56, 0.56, 0.04);
+        back(k, &shape, 2.25);
+        k.paint(col(BLUE), S::Paint, 0.42).plate(v(0.0, 2.25, 0.048), &shape, 0.01);
+        say_caps(k, m, v(0.0, 2.25, 0.056), FRONT, (0.44, 0.44), "P", BLUE, WHITE, true);
+        return;
+    }
+    if has("priority") {
+        let outer = polygon(4, 0.38, 0.0);
+        back(k, &outer, 2.25);
+        k.paint(col(WHITE), S::Paint, 0.42).plate(v(0.0, 2.25, 0.047), &outer, 0.01)
+            .paint(col(INK), S::Paint, 0.42).plate(v(0.0, 2.25, 0.053), &polygon(4, 0.31, 0.0), 0.006)
+            .paint(col(YELLOW), S::Paint, 0.42).plate(v(0.0, 2.25, 0.058), &polygon(4, 0.28, 0.0), 0.006);
+        return;
+    }
+    if has("cycle") || has("bike") {
+        back(k, &polygon(28, 0.3, 0.0), 2.25);
+        disc(k, 2.25, 0.046, 0.3, col(WHITE), 28, 0.0);
+        disc(k, 2.25, 0.052, 0.275, col(BLUE), 28, 0.0);
+        k.paint(col(WHITE), S::Paint, 0.42)
+            .ring(v(-0.12, 2.19, 0.06), 0.075, 0.014, Vec3::Z)
+            .ring(v(0.12, 2.19, 0.06), 0.075, 0.014, Vec3::Z)
+            .rod(v(-0.12, 2.19, 0.06), v(-0.02, 2.29, 0.06), 0.014)
+            .rod(v(-0.02, 2.29, 0.06), v(0.09, 2.29, 0.06), 0.014)
+            .rod(v(0.12, 2.19, 0.06), v(0.06, 2.33, 0.06), 0.014)
+            .rod(v(-0.12, 2.19, 0.06), v(0.01, 2.19, 0.06), 0.014)
+            .rod(v(0.01, 2.19, 0.06), v(0.08, 2.29, 0.06), 0.014);
+        return;
+    }
+    let warn = !walk && (model.starts_with('W') || has("warn") || has("caution") || has("school") || (text.is_empty() && st.seed & 1 == 0));
     if walk {
         back(k, &rounded(0.62, 0.62, 0.05), 2.2);
         k.paint(col(BLUE), S::Paint, 0.45).plate(v(0.0, 2.2, 0.048), &rounded(0.62, 0.62, 0.05), 0.01);
@@ -154,7 +209,7 @@ fn sign_post(k: &mut Kit, m: &mut Marks, st: &Street, kind: F) {
             k.paint(col(RED), S::Paint, 0.45).turned(v(0.0, 2.25, 0.061), v(0.46, 0.055, 0.006), Quat::from_rotation_z(-FRAC_PI_4));
         }
         if !text.is_empty() {
-            board(k, m, v(0.0, 1.78, 0.05), (0.5, 0.2), text, WHITE, INK);
+            board(k, m, v(0.0, 1.78, 0.05), (0.56, 0.22), text, WHITE, INK);
         }
     }
 }
@@ -201,7 +256,7 @@ fn kerb_ramp(k: &mut Kit) {
 fn calming(k: &mut Kit, st: &Street) {
     let w = st.map.roads.iter().map(|r| (sim::map::dist_to_way(st.pos, r), r.width)).filter(|r| r.0 < 6.0).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(5.5, |r| r.1);
     let arrows = |k: &mut Kit, z: f32, y: f32, t: f32| {
-        k.paint(candy(232, 232, 226), S::Plain, 0.0);
+        k.paint(candy(224, 222, 214), S::Asphalt, 0.3);
         for (x, s) in [(-0.25f32, 1.0f32), (-0.25, -1.0), (0.25, 1.0), (0.25, -1.0)] {
             k.within(v(x * w, y + 0.004, s * z), Quat::from_rotation_x(s * t - FRAC_PI_2), |k| {
                 k.plate(Vec3::ZERO, &[(-w * 0.1, -s * 0.55), (w * 0.1, -s * 0.55), (0.0, s * 0.55)], 0.006);
@@ -211,7 +266,7 @@ fn calming(k: &mut Kit, st: &Street) {
     match st.model() {
         "cushion" => for x in [-0.25f32, 0.25] {
             k.paint(candy(140, 62, 50), S::BrickPaving, 0.0).frustum(Vec3::X * x * w, &[(0.85, 1.2, 0.0), (0.55, 0.75, 0.075)])
-                .paint(candy(236, 236, 230), S::Plain, 0.0);
+                .paint(candy(226, 224, 218), S::Asphalt, 0.3);
             for s in [-1.0f32, 1.0] {
                 k.slope(v(x * w, 0.042, s * 0.98), v(0.3, 0.006, 0.36), Quat::from_rotation_x(s * 0.165));
             }
@@ -298,17 +353,33 @@ fn cycle_barrier(k: &mut Kit) {
     }
 }
 
+fn near_shelter(st: &Street) -> bool {
+    st.map.props.iter().any(|p| p.kind.fixture() == Some(F::Shelter) && p.pos.dist(st.pos) < 0.8)
+}
+
 fn stop_post(k: &mut Kit, m: &mut Marks, st: &Street, tram: bool) {
     let name = st.text();
-    post(k, 2.8);
-    board(k, m, v(0.0, 2.5, 0.05), (0.46, 0.46), if tram { "TRAM" } else { "BUS" }, BLUE, WHITE);
-    if !name.is_empty() {
-        board(k, m, v(0.0, 2.16, 0.05), (0.62, 0.16), name, WHITE, INK);
+    let has_shelter = near_shelter(st);
+    let draw_pole = |k: &mut Kit, m: &mut Marks| {
+        post(k, 2.85);
+        let badge = if tram { [30, 96, 74] } else { BLUE };
+        board(k, m, v(0.0, 2.54, 0.05), (0.48, 0.48), if tram { "TRAM" } else { "BUS" }, badge, WHITE);
+        if !name.is_empty() {
+            board(k, m, v(0.0, 2.18, 0.05), (0.68, 0.17), name, WHITE, INK);
+        }
+        k.paint(candy(60, 64, 66), S::Paint, 0.4).boxed(v(0.0, 1.4, 0.06), v(0.34, 0.5, 0.05))
+            .paint(col(WHITE), S::Paint, 0.35).boxed(v(0.0, 1.4, 0.087), v(0.29, 0.44, 0.006))
+            .paint(candy(120, 120, 120), S::Paint, 0.4)
+            .slat_run(v(0.0, 1.57, 0.091), Vec3::Y * -0.04, 9, v(0.24, 0.012, 0.002), 0.0, FRONT, |_, _| {});
+    };
+    if has_shelter {
+        k.within(v(2.08, 0.0, 0.3), FRONT, |k| draw_pole(k, m));
+    } else if st.model().eq_ignore_ascii_case("shelter") {
+        shelter(k, m, st);
+        k.within(v(2.08, 0.0, 0.3), FRONT, |k| draw_pole(k, m));
+    } else {
+        draw_pole(k, m);
     }
-    k.paint(candy(60, 64, 66), S::Paint, 0.4).boxed(v(0.0, 1.4, 0.06), v(0.34, 0.5, 0.05))
-        .paint(col(WHITE), S::Paint, 0.35).boxed(v(0.0, 1.4, 0.087), v(0.29, 0.44, 0.006))
-        .paint(candy(120, 120, 120), S::Paint, 0.4)
-        .slat_run(v(0.0, 1.57, 0.091), Vec3::Y * -0.04, 9, v(0.24, 0.012, 0.002), 0.0, FRONT, |_, _| {});
 }
 
 fn shelter(k: &mut Kit, m: &mut Marks, st: &Street) {
@@ -361,10 +432,13 @@ fn waste_bin(k: &mut Kit, m: &mut Marks, st: &Street) {
     if st.model() == "container" {
         return underground(k, m, "WASTE", [84, 90, 92]);
     }
-    k.paint(candy(54, 60, 62), S::Paint, 0.4).round(v(0.0, 0.62, 0.0), v(0.46, 1.16, 0.46), 0.05, FRONT)
-        .paint(STEEL, S::Chrome, 0.4).round(v(0.0, 1.22, 0.0), v(0.48, 0.06, 0.48), 0.02, FRONT)
-        .paint(Color::BLACK, S::Plain, 0.0).plate(v(0.0, 0.95, 0.232), &rounded(0.3, 0.16, 0.07), 0.012)
-        .paint(DARK, S::Paint, 0.5).boxed(v(0.0, 0.03, 0.0), v(0.4, 0.06, 0.4));
+    let off = if near_shelter(st) { v(-2.08, 0.0, 0.28) } else { Vec3::ZERO };
+    k.within(off, FRONT, |k| {
+        k.paint(candy(54, 60, 62), S::Paint, 0.4).round(v(0.0, 0.62, 0.0), v(0.46, 1.16, 0.46), 0.05, FRONT)
+            .paint(STEEL, S::Chrome, 0.4).round(v(0.0, 1.22, 0.0), v(0.48, 0.06, 0.48), 0.02, FRONT)
+            .paint(DARK, S::Metal, 0.2).plate(v(0.0, 0.95, 0.232), &rounded(0.3, 0.16, 0.07), 0.012)
+            .paint(DARK, S::Paint, 0.5).boxed(v(0.0, 0.03, 0.0), v(0.4, 0.06, 0.4));
+    });
 }
 
 fn underground(k: &mut Kit, m: &mut Marks, word: &str, bg: Rgb) {
@@ -497,7 +571,7 @@ fn ticket(k: &mut Kit, m: &mut Marks, st: &Street) {
     for i in 0..9 {
         k.boxed(v((i % 3) as f32 * 0.05 - 0.09, 1.16 - (i / 3) as f32 * 0.05, 0.143), v(0.036, 0.036, 0.01));
     }
-    k.boxed(v(0.1, 1.12, 0.143), v(0.02, 0.07, 0.008)).paint(DARK, S::Plain, 0.0).boxed(v(0.0, 0.84, 0.142), v(0.18, 0.1, 0.01));
+    k.boxed(v(0.1, 1.12, 0.143), v(0.02, 0.07, 0.008)).paint(DARK, S::Metal, 0.2).boxed(v(0.0, 0.84, 0.142), v(0.18, 0.1, 0.01));
     say(k, m, v(0.0, 0.6, 0.143), FRONT, (0.24, 0.09), "PAY HERE", WHITE, INK);
 }
 
@@ -675,6 +749,59 @@ fn info_board(k: &mut Kit, m: &mut Marks, st: &Street) {
     say(k, m, v(0.0, 1.76, 0.042), FRONT, (0.9, 0.09), "MAP", sheet, INK);
 }
 
+fn billboard(k: &mut Kit, m: &mut Marks, st: &Street) {
+    let w = st.detail.and_then(|d| d.size).map_or(3.8, |s| s.x.clamp(2.4, 7.6));
+    let top = st.height(3.6).clamp(2.8, 7.2);
+    let bh = (top * 0.56).clamp(1.6, 2.9);
+    let y0 = (top - bh).max(1.0);
+    let cy = y0 + bh * 0.5;
+    let col_x = w * 0.34;
+    k.paint(candy(142, 140, 134), S::Concrete, 0.0)
+        .pair_x(col_x, 0.06, 0.0, v(0.36, 0.12, 0.36))
+        .paint(STEEL, S::Galvanised, 0.0)
+        .pair_x(col_x, top * 0.5 - 0.04, -0.02, v(0.13, top - 0.08, 0.13))
+        .boxes(&[
+            (v(0.0, y0 + 0.12, -0.09), v(w * 0.92, 0.08, 0.07)),
+            (v(0.0, top - 0.12, -0.09), v(w * 0.92, 0.08, 0.07)),
+            (v(0.0, cy, -0.09), v(w * 0.92, 0.06, 0.06)),
+        ])
+        .rod(v(-col_x, y0 + 0.12, -0.09), v(0.0, top - 0.12, -0.09), 0.022)
+        .rod(v(col_x, y0 + 0.12, -0.09), v(0.0, top - 0.12, -0.09), 0.022);
+    k.paint(candy(38, 42, 46), S::Metal, 0.25)
+        .boxes(&[
+            (v(0.0, top + 0.04, 0.04), v(w + 0.16, 0.1, 0.18)),
+            (v(0.0, y0 - 0.04, 0.04), v(w + 0.16, 0.1, 0.18)),
+        ])
+        .pair_x(w * 0.5 + 0.04, cy, 0.04, v(0.1, bh + 0.16, 0.18));
+    let lamps = if w > 4.6 { 3 } else { 2 };
+    for i in 0..lamps {
+        let lx = if lamps == 2 { (i as f32 * 2.0 - 1.0) * w * 0.26 } else { (i as f32 - 1.0) * w * 0.32 };
+        k.paint(STEEL, S::Galvanised, 0.0).rod(v(lx, top + 0.05, 0.05), v(lx, top + 0.16, 0.52), 0.018)
+            .paint(DARK, S::Metal, 0.3).boxed(v(lx, top + 0.13, 0.54), v(0.22, 0.07, 0.12));
+    }
+    let palettes: &[(Rgb, Rgb, Rgb)] = &[
+        ([34, 58, 94], [222, 168, 52], WHITE),
+        ([146, 44, 48], [238, 224, 194], WHITE),
+        ([40, 92, 68], [232, 198, 84], WHITE),
+        ([236, 232, 222], [186, 56, 48], INK),
+        ([48, 52, 60], [72, 152, 174], WHITE),
+    ];
+    let (bg, acc, fg) = pick(palettes, st.seed);
+    let label = if !st.text().is_empty() {
+        st.text()
+    } else {
+        pick(&["CITY ARTS", "MARKET", "METRO", "GALLERY", "COFFEE", "STUDIO"], st.seed >> 5)
+    };
+    k.paint(candy(148, 152, 156), S::Galvanised, 0.0).boxed(v(0.0, cy, -0.02), v(w, bh, 0.04))
+        .paint(col(bg), S::Paint, 0.34).boxed(v(0.0, cy, 0.05), v(w, bh, 0.03))
+        .paint(col(acc), S::Paint, 0.34)
+        .boxes(&[
+            (v(-w * 0.33, cy, 0.068), v(w * 0.26, bh * 0.82, 0.012)),
+            (v(w * 0.14, y0 + bh * 0.18, 0.068), v(w * 0.62, bh * 0.14, 0.012)),
+        ]);
+    say_caps(k, m, v(w * 0.14, cy + bh * 0.08, 0.072), FRONT, (w * 0.62, bh * 0.42), label, bg, fg, true);
+}
+
 fn hazard(k: &mut Kit, c: Vec3, r: f32) {
     k.paint(candy(246, 200, 30), S::Paint, 0.4).plate(c, &polygon(3, r, FRAC_PI_2), 0.006)
         .paint(DARK, S::Paint, 0.4).turned(c + Vec3::Z * 0.005, v(r * 0.16, r * 0.8, 0.004), Quat::from_rotation_z(0.3));
@@ -754,7 +881,7 @@ fn manhole(k: &mut Kit) {
             k.boxed(v(x, 0.014, z), v(0.042, 0.007, 0.042));
         }
     }
-    k.paint(Color::BLACK, S::Plain, 0.0).ring(Vec3::Y * 0.012, 0.09, 0.006, Vec3::Y)
+    k.paint(DARK, S::Metal, 0.2).ring(Vec3::Y * 0.012, 0.09, 0.006, Vec3::Y)
         .pair_x(0.31, 0.012, 0.0, v(0.03, 0.004, 0.05));
 }
 
@@ -787,22 +914,46 @@ fn toilets(k: &mut Kit, m: &mut Marks) {
     board(k, m, v(0.0, 2.48, d * 0.5 + 0.02), (1.3, 0.3), "WC", BLUE, WHITE);
 }
 
-fn signals(k: &mut Kit, m: &mut Marks) {
-    let case = candy(24, 26, 28);
-    let top = 3.5;
-    k.paint(candy(110, 114, 116), S::Paint, 0.45)
-        .turn(Vec3::ZERO, Vec3::Y, &[(0.16, 0.0), (0.16, 0.1), (0.1, 0.16), (0.06, 0.4), (0.055, top), (0.0, top + 0.03)], 16);
-    let c = v(0.0, 2.75, 0.2);
-    k.paint(case, S::Paint, 0.45).round(c + Vec3::Z * 0.02, v(0.34, 1.02, 0.2), 0.04, FRONT);
-    for (j, lens) in [candy(255, 48, 40), candy(58, 40, 14), candy(8, 34, 20)].into_iter().enumerate() {
+fn signal_head(k: &mut Kit, m: &mut Marks, c: Vec3, green: bool) {
+    let case = candy(26, 28, 30);
+    k.paint(candy(18, 20, 22), S::Paint, 0.45).boxed(c - Vec3::Z * 0.08, v(0.46, 1.14, 0.025))
+        .paint(case, S::Paint, 0.45).round(c + Vec3::Z * 0.02, v(0.34, 1.02, 0.2), 0.04, FRONT);
+    let lenses = if green {
+        [candy(56, 16, 14), candy(58, 40, 14), candy(36, 232, 92)]
+    } else {
+        [candy(255, 48, 40), candy(58, 40, 14), candy(8, 34, 20)]
+    };
+    let lit = if green { 2 } else { 0 };
+    for (j, lens) in lenses.into_iter().enumerate() {
         let o = c + v(0.0, 0.32 - j as f32 * 0.32, 0.12);
         let vis: Vec<Vec3> = (0..=10).map(|i| { let a = PI * i as f32 / 10.0; o + v(a.cos() * 0.122, a.sin() * 0.122, 0.1) }).collect();
         k.paint(candy(16, 17, 18), S::Paint, 0.5).turn(o - Vec3::Z * 0.02, Vec3::Z, &[(0.125, 0.0), (0.125, 0.09), (0.11, 0.09), (0.11, 0.02)], 20)
             .tube(&vis, 0.014, 5).paint(lens, S::Glass, 0.15).turn(o, Vec3::Z, &[(0.112, 0.0), (0.075, 0.025), (0.0, 0.035)], 20);
-        if j == 0 {
-            m.glow.colour(candy(255, 60, 50));
+        if j == lit {
+            m.glow.colour(if green { candy(52, 244, 112) } else { candy(255, 60, 50) });
             m.glow.cuboid(k.p(o + Vec3::Z * 0.03), v(0.11, 0.11, 0.012), k.yaw());
         }
+    }
+}
+
+fn signals(k: &mut Kit, m: &mut Marks, st: &Street) {
+    let green = st.seed & 1 == 1;
+    let road = st.map.nearest_road_segment(st.pos).map(|(ri, _, _, _)| &st.map.roads[ri]);
+    let mast_arm = road.is_some_and(|w| w.width >= 8.5 || matches!(w.class, Some(sim::map::StreetClass::Arterial | sim::map::StreetClass::Collector)));
+    let top = if mast_arm { 5.65 } else { 3.6 };
+    k.paint(STEEL, S::Galvanised, 0.0)
+        .turn(Vec3::ZERO, Vec3::Y, &[(0.17, 0.0), (0.17, 0.1), (0.11, 0.16), (0.075, 0.45), (0.06, top), (0.0, top + 0.03)], 16);
+    signal_head(k, m, v(0.0, 2.75, 0.2), green);
+    if mast_arm {
+        let side = st.map.nearest_road_segment(st.pos).map_or(1.0f32, |(_, _, q, _)| {
+            let d = q - st.pos;
+            let local = k.q.inverse() * Vec3::new(d.x, 0.0, -d.y);
+            if local.x < 0.0 { -1.0 } else { 1.0 }
+        });
+        let reach = road.map_or(3.0, |w| (w.width * 0.36).clamp(2.4, 3.8));
+        k.paint(STEEL, S::Galvanised, 0.0)
+            .taper(v(0.0, 5.25, 0.0), v(side * reach, 5.45, 0.0), 0.065, 0.04, 10);
+        signal_head(k, m, v(side * (reach - 0.35), 4.75, 0.14), green);
     }
     k.paint(col(INK), S::Paint, 0.5).round(v(-0.2, 2.2, 0.0), v(0.18, 0.5, 0.2), 0.03, FRONT);
     for (y, c) in [(2.32, candy(230, 40, 36)), (2.1, candy(24, 90, 50))] {
@@ -813,7 +964,7 @@ fn signals(k: &mut Kit, m: &mut Marks) {
 }
 
 fn mini_roundabout(k: &mut Kit, hand: f32) {
-    k.paint(candy(234, 234, 228), S::Plain, 0.0).turn(Vec3::ZERO, Vec3::Y, &[(1.3, 0.0), (1.3, 0.008), (1.0, 0.05), (0.5, 0.085), (0.0, 0.095)], 40);
+    k.paint(candy(224, 222, 214), S::Asphalt, 0.3).turn(Vec3::ZERO, Vec3::Y, &[(1.3, 0.0), (1.3, 0.008), (1.0, 0.05), (0.5, 0.085), (0.0, 0.095)], 40);
     for a in 0..3 {
         let q = Quat::from_rotation_y(a as f32 * TAU / 3.0);
         let on = |t: f32| q * v(t.cos() * 1.85, 0.008, t.sin() * 1.85);
@@ -838,7 +989,7 @@ pub fn fixture(k: &mut Kit, m: &mut Marks, kind: F, st: &Street) {
         F::StopSign => props::stop_sign(k, m),
         F::GiveWay => props::give_way(k),
         F::SpeedLimit | F::SpeedZone => props::speed_sign(k, m, st, kind == F::SpeedZone),
-        F::TrafficSignals => signals(k, m),
+        F::TrafficSignals => signals(k, m, st),
         F::UtilityPole => props::pole(k, st),
         F::Crossing | F::TrafficSign => sign_post(k, m, st, kind),
         F::UnmarkedCrossing => tactile(k, 1.6, 0.8, 0.012),
@@ -853,7 +1004,7 @@ pub fn fixture(k: &mut Kit, m: &mut Marks, kind: F, st: &Street) {
         F::CycleBarrier => cycle_barrier(k),
         F::BusStop | F::TramStop => stop_post(k, m, st, kind == F::TramStop),
         F::Shelter => shelter(k, m, st),
-        F::Bench => bench(k),
+        F::Bench => if !near_shelter(st) { bench(k); },
         F::PicnicTable => picnic(k),
         F::WasteBin => waste_bin(k, m, st),
         F::Recycling => recycling(k, m),
@@ -871,6 +1022,7 @@ pub fn fixture(k: &mut Kit, m: &mut Marks, kind: F, st: &Street) {
         F::Memorial => memorial(k, m, st),
         F::Flagpole => flagpole(k, st),
         F::InformationBoard => info_board(k, m, st),
+        F::Billboard => billboard(k, m, st),
         F::Cabinet => cabinet(k),
         F::Transformer => transformer(k),
         F::Mast => mast(k, st),

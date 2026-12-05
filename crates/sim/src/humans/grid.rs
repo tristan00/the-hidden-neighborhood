@@ -23,6 +23,27 @@ pub struct WalkGrid {
     pub component_domains: Vec<usize>,
 }
 
+fn even_ends(a: &(Surface, u32), b: &(Surface, u32), d: f32) -> bool {
+    a.1 == b.1 && a.0.kind == b.0.kind && a.0.kind != SurfaceKind::Step && (a.0.height - b.0.height).abs() < MAX_WALK_GRADE * d * 0.5
+}
+
+fn height_clear_pair(map: &MapData, a: Vec2, sa: (Surface, u32), b: Vec2, sb: (Surface, u32), d: f32, mid_s: Option<(Surface, u32)>) -> bool {
+    let even = |p: &(Surface, u32), q: &(Surface, u32)| p.1 == q.1 && p.0.kind == q.0.kind && p.0.kind != SurfaceKind::Step && (p.0.height - q.0.height).abs() < MAX_WALK_GRADE * d * 0.25;
+    if even_ends(&sa, &sb, d) {
+        let middle = mid_s.unwrap_or_else(|| map.walking_surface(a.lerp(b, 0.5)));
+        if even(&sa, &middle) && even(&middle, &sb) { return true; }
+    }
+    let n = (d / 0.08).ceil().max(1.0) as u32;
+    let mut before = sa;
+    for i in 1..=n {
+        let here = if i == n { sb } else { map.walking_surface(a.lerp(b, i as f32 / n as f32)) };
+        let dz = (here.0.height - before.0.height).abs();
+        if dz > MAX_WALK_RISER_M + 0.001 || (here.1 == before.1 && here.0.kind == before.0.kind && here.0.kind != SurfaceKind::Step && dz > MAX_WALK_GRADE * d / n as f32 + 0.001) { return false; }
+        before = here;
+    }
+    true
+}
+
 impl WalkGrid {
     pub fn open(width: f32, height: f32) -> WalkGrid {
         let (w, h) = ((width / CELL_M).ceil().max(1.0) as u32, (height / CELL_M).ceil().max(1.0) as u32);
@@ -35,48 +56,101 @@ impl WalkGrid {
         (nx >= 0 && ny >= 0 && nx < self.w as i32 && ny < self.h as i32).then_some((nx as u32, ny as u32))
     }
 
-    pub fn set_surface(&mut self, map: &MapData) {
-        self.surface = Some(Arc::new(map.walking_snapshot()));
+    pub fn set_surface(&mut self, mut snapshot: MapData) {
+        let flat = snapshot.terrain.is_none()
+            && snapshot.buildings.iter().all(|b| b.base_m.abs() < 0.001)
+            && snapshot.yard_objects.iter().all(|y| y.height_m <= MAX_WALK_RISER_M || !matches!(y.kind, crate::map::YardKind::Deck | crate::map::YardKind::Porch | crate::map::YardKind::Steps))
+            && !snapshot.paths.iter().chain(&snapshot.roads).chain(&snapshot.alleys).chain(&snapshot.railways).any(|w| w.is_bridge());
+        snapshot.build_index();
+        self.surface = Some(Arc::new(snapshot));
         self.transitions.fill(0);
-        if map.terrain.is_none() && map.buildings.iter().all(|b| b.base_m.abs() < 0.001) && map.yard_objects.iter().all(|y| y.height_m <= MAX_WALK_RISER_M || !matches!(y.kind, crate::map::YardKind::Deck | crate::map::YardKind::Porch | crate::map::YardKind::Steps))
-            && !map.paths.iter().chain(&map.roads).chain(&map.alleys).any(|w| w.is_bridge()) { return; }
-        let this = &*self;
-        let shut = |y: u32| (0..this.w).map(|x| [0usize, 2, 4, 5].map(|bit| {
-            this.step_from((x, y), DIRECTIONS[bit]).is_some_and(|n| !this.height_clear(this.centre((x, y)), this.centre(n)))
-        })).collect::<Vec<_>>();
-        let bands: Vec<u32> = (0..=BANDS).map(|k| this.h * k / BANDS).collect();
-        let rows: Vec<Vec<[bool; 4]>> = std::thread::scope(|s| {
-            let jobs: Vec<_> = bands.windows(2).map(|r| { let (r0, r1, shut) = (r[0], r[1], &shut); s.spawn(move || (r0..r1).map(shut).collect::<Vec<_>>()) }).collect();
+        if flat { return; }
+        let map = self.surface.as_ref().unwrap().as_ref();
+        let (w, h) = (self.w, self.h);
+        let bands: Vec<u32> = (0..=BANDS).map(|k| h * k / BANDS).collect();
+        let cells: Vec<Option<(Surface, u32)>> = std::thread::scope(|s| {
+            let jobs: Vec<_> = bands.windows(2).map(|r| {
+                let (r0, r1) = (r[0], r[1]);
+                s.spawn(move || {
+                    let mut out = Vec::with_capacity(((r1 - r0) * w) as usize);
+                    for y in r0..r1 {
+                        for x in 0..w {
+                            let p = Vec2::new((x as f32 + 0.5) * CELL_M, (y as f32 + 0.5) * CELL_M);
+                            out.push((!map.is_blocked(p)).then(|| map.walking_surface(p)));
+                        }
+                    }
+                    out
+                })
+            }).collect();
             jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
         });
-        for (y, row) in rows.into_iter().enumerate() { for (x, cell) in row.into_iter().enumerate() {
-            for (bit, back) in [(0usize, 1), (2, 3), (4, 7), (5, 6)].into_iter().zip(cell).filter(|(_, shut)| *shut).map(|(b, _)| b) {
-                let (dx, dy) = DIRECTIONS[bit];
-                let (i, j) = (self.idx((x as u32, y as u32)), self.idx(((x as i32 + dx) as u32, (y as i32 + dy) as u32)));
-                self.transitions[i] |= 1 << bit;
-                self.transitions[j] |= 1 << back;
+        let cells_ref = &cells;
+        let diag_d = CELL_M * std::f32::consts::SQRT_2;
+        let rows: Vec<Vec<[bool; 4]>> = std::thread::scope(|s| {
+            let jobs: Vec<_> = bands.windows(2).map(|r| {
+                let (r0, r1) = (r[0], r[1]);
+                s.spawn(move || (r0..r1).map(|y| {
+                    (0..w).map(|x| {
+                        let c00 = cells_ref[(y * w + x) as usize];
+                        let p00 = Vec2::new((x as f32 + 0.5) * CELL_M, (y as f32 + 0.5) * CELL_M);
+                        let e = x + 1 < w && c00.zip(cells_ref[(y * w + x + 1) as usize]).is_some_and(|(sa, sb)| {
+                            !height_clear_pair(map, p00, sa, Vec2::new((x as f32 + 1.5) * CELL_M, p00.y), sb, CELL_M, None)
+                        });
+                        let so = y + 1 < h && c00.zip(cells_ref[((y + 1) * w + x) as usize]).is_some_and(|(sa, sb)| {
+                            !height_clear_pair(map, p00, sa, Vec2::new(p00.x, (y as f32 + 1.5) * CELL_M), sb, CELL_M, None)
+                        });
+                        let (mut se, mut ne_below) = (false, false);
+                        if x + 1 < w && y + 1 < h {
+                            let c11 = cells_ref[((y + 1) * w + x + 1) as usize];
+                            let c01 = cells_ref[((y + 1) * w + x) as usize];
+                            let c10 = cells_ref[(y * w + x + 1) as usize];
+                            let mut corner: Option<(Surface, u32)> = None;
+                            let mut mid_at = || *corner.get_or_insert_with(|| map.walking_surface(Vec2::new((x + 1) as f32 * CELL_M, (y + 1) as f32 * CELL_M)));
+                            if let Some((sa, sb)) = c00.zip(c11) {
+                                let m = even_ends(&sa, &sb, diag_d).then(&mut mid_at);
+                                se = !height_clear_pair(map, p00, sa, Vec2::new((x as f32 + 1.5) * CELL_M, (y as f32 + 1.5) * CELL_M), sb, diag_d, m);
+                            }
+                            if let Some((sa, sb)) = c01.zip(c10) {
+                                let m = even_ends(&sa, &sb, diag_d).then(&mut mid_at);
+                                ne_below = !height_clear_pair(map, Vec2::new(p00.x, (y as f32 + 1.5) * CELL_M), sa, Vec2::new((x as f32 + 1.5) * CELL_M, p00.y), sb, diag_d, m);
+                            }
+                        }
+                        [e, so, se, ne_below]
+                    }).collect::<Vec<_>>()
+                }).collect::<Vec<_>>())
+            }).collect();
+            jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+        });
+        let wu = w as usize;
+        for (y, row) in rows.into_iter().enumerate() {
+            let base = y * wu;
+            for (x, [e, so, se, ne_below]) in row.into_iter().enumerate() {
+                let i = base + x;
+                if e {
+                    self.transitions[i] |= 1 << 0;
+                    self.transitions[i + 1] |= 1 << 1;
+                }
+                if so {
+                    self.transitions[i] |= 1 << 2;
+                    self.transitions[i + wu] |= 1 << 3;
+                }
+                if se {
+                    self.transitions[i] |= 1 << 4;
+                    self.transitions[i + wu + 1] |= 1 << 7;
+                }
+                if ne_below {
+                    self.transitions[i + wu] |= 1 << 5;
+                    self.transitions[i + 1] |= 1 << 6;
+                }
             }
-        } }
+        }
     }
 
     pub fn height_at(&self, p: Vec2) -> f32 { self.surface.as_ref().map_or(0.0, |m| m.walking_height(p)) }
 
     pub fn height_clear(&self, a: Vec2, b: Vec2) -> bool {
         let Some(map) = &self.surface else { return true; };
-        let d = a.dist(b);
-        let at = |t: f32| map.walking_surface(a.lerp(b, t));
-        let mut before = at(0.0);
-        let even = |p: &(Surface, u32), q: &(Surface, u32)| p.1 == q.1 && p.0.kind == q.0.kind && p.0.kind != SurfaceKind::Step && (p.0.height - q.0.height).abs() < MAX_WALK_GRADE * d * 0.25;
-        let middle = at(0.5);
-        if even(&before, &middle) && even(&middle, &at(1.0)) { return true }
-        let n = (d / 0.08).ceil().max(1.0) as u32;
-        for i in 1..=n {
-            let here = at(i as f32 / n as f32);
-            let dz = (here.0.height - before.0.height).abs();
-            if dz > MAX_WALK_RISER_M + 0.001 || (here.1 == before.1 && here.0.kind == before.0.kind && here.0.kind != SurfaceKind::Step && dz > MAX_WALK_GRADE * d / n as f32 + 0.001) { return false; }
-            before = here;
-        }
-        true
+        height_clear_pair(map, a, map.walking_surface(a), b, map.walking_surface(b), a.dist(b), None)
     }
 
     pub fn level_step(&self, a: (u32, u32), b: (u32, u32)) -> bool {

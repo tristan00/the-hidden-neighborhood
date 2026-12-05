@@ -3,7 +3,7 @@ use super::{
     centroid, inside, pitched_roof, roof_height, signed_area, BuildingKind, Found, Furniture, FurnitureKind, Habits, InnerWall, MapData, Passage,
     PassageKind, Rect, RoomKind, Stash, StashKind, Window, B, DOOR_W, OUTER_WALL_M, R, ROOF_THICK_M, SLAB_M,
 };
-use sim::map::{dist_to_boundary, Vec2};
+use sim::map::{dist_to_boundary, dist_to_way, Vec2, WallKind};
 
 impl<'a> B<'a> {
     fn emit_open_level(&mut self, li: usize, kind: RoomKind) -> Vec<Rect> {
@@ -119,8 +119,14 @@ impl<'a> B<'a> {
         }
         let service = matches!(room, Some(RoomKind::Bathroom | RoomKind::Utility));
         let ww = (if service { 0.7 } else { width }).min(span - 0.3).max(0.45);
-        let outside = p - into * 0.35;
-        if map.buildings.iter().any(|b| b.footprint != self.b.footprint && [-0.5, 0.0, 0.5].iter().any(|t| inside(outside + u * (ww * t), &b.footprint))) {
+        if map.buildings.iter().any(|b| {
+            b.footprint != self.b.footprint
+                && b.base_m + b.height > floor + 0.5
+                && [0.35f32, 1.0, 1.6].into_iter().any(|d| {
+                    let outside = p - into * d;
+                    [-0.5, 0.0, 0.5].iter().any(|t| inside(outside + u * (ww * t), &b.footprint))
+                })
+        }) {
             return None;
         }
         let wh = if service { 0.65 } else { height.min(self.level(li).ceiling_z - floor - 0.65) };
@@ -139,8 +145,38 @@ impl<'a> B<'a> {
         let edges = self.edges();
         let historic = year > 0 && year < 1919;
         let (bay, width, height): (f32, f32, f32) = if historic {
-            (2.2, 1.0, 1.75)
-        } else if year >= 1986 { (3.0, 1.8, 1.9) } else if year >= 1946 { (3.0, 2.0, 1.3) } else { (2.6, 1.3, 1.4) };
+            (2.6, 1.0, 1.7)
+        } else if year >= 1986 {
+            (3.5, 1.75, 1.85)
+        } else if year >= 1946 {
+            (3.4, 1.9, 1.3)
+        } else {
+            (3.0, 1.25, 1.4)
+        };
+        let industrial = self.b.kind == BuildingKind::Other
+            && (self.b.wall == WallKind::Metal
+                || self.b.purpose.as_deref().is_some_and(|p| {
+                    let lo = p.to_ascii_lowercase();
+                    ["industrial", "warehouse", "manufactur", "storage", "hangar", "factory", "parking", "garage"]
+                        .iter()
+                        .any(|k| lo.contains(k))
+                }));
+        let commercial = matches!(self.b.kind, BuildingKind::Shop | BuildingKind::Restaurant);
+        let wall_spacing = |k: usize, len: f32, street_face: bool, side: bool| -> Option<f32> {
+            if industrial {
+                return (street_face && (k > 0 || len >= 5.0)).then_some(bay * 2.5);
+            }
+            if commercial {
+                return (!(side || (k == 0 && !street_face))).then_some(bay * if street_face { 1.0 } else { 2.5 });
+            }
+            match self.b.kind {
+                BuildingKind::Terrace if side => None,
+                BuildingKind::Other | BuildingKind::Apartments if side => (len >= 8.0).then_some(bay * 3.0),
+                _ if side => Some(bay * 2.4),
+                BuildingKind::Other => Some(bay * if street_face { 1.25 } else { 2.2 }),
+                _ => Some(bay * if street_face { 1.0 } else { 1.45 }),
+            }
+        };
         let front = door_at.map(|p| self.edge_of(p).0);
         let back = if matches!(self.b.kind, BuildingKind::Shed | BuildingKind::Garage) {
             None
@@ -169,13 +205,19 @@ impl<'a> B<'a> {
                 if len < 2.4 {
                     continue;
                 }
-                let side = front_normal.is_some_and(|f| f.dot(-self.on_edge(e, 0.0, 0.0).2).abs() < 0.35);
-                let spacing = bay * if side { 1.5 } else { 1.0 };
+                let (mid, _, into_e) = self.on_edge(e, len * 0.5, 0.0);
+                let out = -into_e;
+                let street_face = front == Some(e) || map.roads.iter().any(|w| !w.service && dist_to_way(mid + out * 3.0, w) < w.outer_half() + 5.0);
+                let side = !street_face && front_normal.is_some_and(|f| f.dot(out).abs() < 0.35);
+                let Some(spacing) = wall_spacing(k, len, street_face, side) else {
+                    continue;
+                };
                 let mut cuts: Vec<f32> = doors.iter().filter(|(de, _)| k == 0 && *de == e).map(|(_, s)| *s).collect();
                 cuts.sort_by(f32::total_cmp);
                 let spans: Vec<(f32, f32)> = std::iter::once(0.35 - 0.75).chain(cuts.iter().copied()).zip(cuts.iter().copied().chain(std::iter::once(len - 0.35 + 0.75))).map(|(a, b)| (a + 0.75, b - 0.75)).collect();
                 let slots: Vec<_> = spans.into_iter().filter(|(a, b)| b - a >= 0.8).flat_map(|(a, b)| {
-                    let cols = ((b - a) / spacing).floor().max(1.0) as usize;
+                    let raw = ((b - a) / spacing).floor() as usize;
+                    let cols = if raw > 0 { raw } else if !side || b - a >= spacing * 0.55 { 1 } else { 0 };
                     (0..cols).map(move |c| (a + (b - a) * (c as f32 + 0.5) / cols as f32, (b - a) / cols as f32))
                 }).collect();
                 for (s, span) in slots {
@@ -253,8 +295,13 @@ impl<'a> B<'a> {
                                 if rlen < 1.6 {
                                     continue;
                                 }
-                                let side = front_normal.is_some_and(|f| f.dot(out).abs() < 0.35);
-                                let spacing = bay * if side { 1.5 } else { 1.0 };
+                                let mid = wa.lerp(wb, 0.5);
+                                let street_face = map.roads.iter().any(|w| !w.service && dist_to_way(mid + out * 3.0, w) < w.outer_half() + 5.0);
+                                let side = !street_face && front_normal.is_some_and(|f| f.dot(out).abs() < 0.35);
+                                if industrial && !street_face {
+                                    continue;
+                                }
+                                let spacing = bay * if side { 2.4 } else if street_face { 1.0 } else { 1.45 };
                                 let (a_s, b_s) = (s0 + 0.45, s1 - 0.45);
                                 if b_s - a_s < 0.8 {
                                     continue;
@@ -533,5 +580,39 @@ impl<'a> B<'a> {
                 self.it.passages.push(Passage { kind: PassageKind::Hatch, a: c - self.f.v * 0.15, b: c + self.f.v * 0.15, half_width_m: 0.3, bottom_z: top_f, rise_m: 0.0, headroom_m: hh, gap_w_cm: 60.0, gap_h_cm: 60.0 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sim::map::{Building, BuildingKind, MapData, Vec2, WallKind, Way};
+
+    fn box_fp(x: f32, y: f32, w: f32, d: f32) -> Vec<Vec2> {
+        vec![Vec2::new(x, y), Vec2::new(x + w, y), Vec2::new(x + w, y + d), Vec2::new(x, y + d)]
+    }
+
+    #[test]
+    fn thins_side_party_and_industrial_windows_while_keeping_street_fronts() {
+        let mut m = MapData { width: 120.0, height: 100.0, ..Default::default() };
+        m.roads.push(Way::new(vec![Vec2::new(5.0, 20.0), Vec2::new(115.0, 20.0)], 8.0));
+        let mut t1 = Building::new(BuildingKind::Terrace, box_fp(15.0, 30.0, 8.0, 12.0), 6.4);
+        t1.storeys = 2.0;
+        let mut t2 = Building::new(BuildingKind::Terrace, box_fp(24.0, 30.0, 8.0, 12.0), 6.4);
+        t2.storeys = 2.0;
+        let mut ind = Building::new(BuildingKind::Other, box_fp(50.0, 30.0, 18.0, 14.0), 6.4);
+        ind.storeys = 2.0;
+        ind.wall = WallKind::Metal;
+        ind.purpose = Some("warehouse".into());
+        m.buildings = vec![t1, t2, ind];
+        m.build_index();
+
+        crate::interior::add_interiors(&mut m, 11);
+
+        let it0 = m.interior_of(0).unwrap();
+        assert!(!it0.windows.iter().any(|w| (w.a.x - 15.0).abs() < 0.1 || (w.a.x - 23.0).abs() < 0.1));
+        assert!(it0.windows.iter().any(|w| (w.a.y - 30.0).abs() < 0.1));
+
+        let it_ind = m.interior_of(2).unwrap();
+        assert!(!it_ind.windows.iter().any(|w| (w.a.y - 44.0).abs() < 0.1 || (w.a.x - 50.0).abs() < 0.1 || (w.a.x - 68.0).abs() < 0.1));
     }
 }

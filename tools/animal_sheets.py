@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw
 SHOTS = ["side", "threequarter", "front", "rear", "face", "profile", "play", "play34", "walk", "walk2", "run", "run2", "crouch", "jump", "climb", "wingtop", "wingside", "wingbelow"]
 
 a = argparse.ArgumentParser()
-a.add_argument("--exe", default=str(Path("target/release/urban_life.exe").resolve()))
+a.add_argument("--exe", default=str(Path("target/release/hidden_neighborhood.exe").resolve()))
 a.add_argument("--out", default="review")
 a.add_argument("--animal")
 a.add_argument("--hour", default="14.5")

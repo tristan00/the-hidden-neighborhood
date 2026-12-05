@@ -153,7 +153,7 @@ pub(crate) fn build_world(pipe: &place::Pipeline, mut settings: Settings, on_pre
 pub fn run(settings: Settings) -> ExitCode {
     if let Some(minutes) = settings.crowd {
         let Ok(spec) = settings.bbox.ok_or("--crowd needs --bbox".into()).and_then(place::box_square) else {
-            eprintln!("urban_life: --crowd needs a valid --bbox");
+            eprintln!("hidden_neighborhood: --crowd needs a valid --bbox");
             return ExitCode::FAILURE;
         };
         println!("crowd: {}", crate::collision::crowd(mechanics::game::GameSpec { place: place::PlaceSpec::LatLon { lat: spec.lat, lon: spec.lon }, size_m: spec.size_m, seed: settings.seed, species: settings.species, residents: None }, minutes));
@@ -163,13 +163,13 @@ pub fn run(settings: Settings) -> ExitCode {
     match build_world(&place::Pipeline::default(), settings, &mut |_| {}) {
         Ok(b) if collision.is_some() => crate::collision::run(collision.as_ref().unwrap(), b.map, b.town),
         Ok(b) => run_app(b.settings.clone(), Some(b)),
-        Err(e) => { eprintln!("urban_life: sandbox map: {e}"); ExitCode::FAILURE }
+        Err(e) => { eprintln!("hidden_neighborhood: sandbox map: {e}"); ExitCode::FAILURE }
     }
 }
 
 pub fn run_app(settings: Settings, initial: Option<BuiltWorld>) -> ExitCode {
     let phase = if initial.is_some() { AppPhase::World } else { AppPhase::Menu };
-    let title = if settings.dev_level.is_some() { "Urban Life - dev level" } else if initial.is_some() && !settings.game { "Urban Life - sandbox" } else { "Urban Life" };
+    let title = if settings.dev_level.is_some() { "Hidden Neighborhood - dev level" } else if initial.is_some() && !settings.game { "Hidden Neighborhood - sandbox" } else { "Hidden Neighborhood" };
     let mut app = App::new();
     app.add_plugins(crate::screen::plugins(title, &settings)).insert_state(phase).insert_resource(settings.clone()).insert_resource(PendingWorld(initial));
     if let Some(fps) = settings.fps { app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(1.0 / fps))); }
@@ -347,7 +347,7 @@ pub(crate) fn spawn_world(
     let built = preset.as_mut().and_then(|p| p.0.take()).map(Ok);
     let mut driver = match built.unwrap_or_else(|| Driver::new(&map.0, start, settings.animal.as_deref(), settings.species.data_id())) {
         Ok(d) => d,
-        Err(e) => { eprintln!("urban_life: sandbox: {e}"); commands.write_message(AppExit::Error(std::num::NonZeroU8::new(1).unwrap())); return; }
+        Err(e) => { eprintln!("hidden_neighborhood: sandbox: {e}"); commands.write_message(AppExit::Error(std::num::NonZeroU8::new(1).unwrap())); return; }
     };
     if let Some(t) = &town { driver.around = std::sync::Arc::new(crate::drive::standing_town(&map.0, &t.0, false)); }
     driver.face_to(if routing { let to = settings.route.get(1).map_or(start, |r| r.at); (to.y - start.y).atan2(to.x - start.x) } else if scripted.is_some() { 0.0 } else { let deg = settings.heading.to_radians(); deg.cos().atan2(deg.sin()) });
@@ -355,7 +355,7 @@ pub(crate) fn spawn_world(
     view.eye = follow_eye(size);
     if settings.cam_distance.is_none() && !settings.overhead { view.distance = follow_distance(size); }
     if spawn_animal(&mut commands, &registry, &driver).is_none() {
-        eprintln!("urban_life: no model for species '{}'", driver.me().who.species);
+        eprintln!("hidden_neighborhood: no model for species '{}'", driver.me().who.species);
         commands.write_message(AppExit::Error(std::num::NonZeroU8::new(1).unwrap()));
         return;
     }
@@ -375,7 +375,7 @@ pub(crate) fn spawn_world(
     if probing {
         match crate::probe::Probe::new(settings.spots.clone(), view.yaw) {
             Ok(probe) => { commands.insert_resource(ProbeRun { probe, finished_at: None }); println!("sandbox: probe run over {} spot(s)", settings.spots.len()); }
-            Err(e) => { eprintln!("urban_life: {e}"); commands.write_message(AppExit::Error(std::num::NonZeroU8::new(1).unwrap())); return; }
+            Err(e) => { eprintln!("hidden_neighborhood: {e}"); commands.write_message(AppExit::Error(std::num::NonZeroU8::new(1).unwrap())); return; }
         }
     }
     commands.insert_resource(crate::reach_view::ReachFrom(start));
@@ -459,7 +459,7 @@ fn swap_model(mut commands: Commands, driver: Res<Driver>, registry: Res<ModelRe
     let Ok((e, p)) = player.single() else { return };
     if p.who == driver.who { return; }
     commands.entity(e).despawn();
-    if spawn_animal(&mut commands, &registry, &driver).is_none() { eprintln!("urban_life: no model for species '{}'", driver.me().who.species); }
+    if spawn_animal(&mut commands, &registry, &driver).is_none() { eprintln!("hidden_neighborhood: no model for species '{}'", driver.me().who.species); }
     let size = driver.me().traits.length_m();
     view.eye = follow_eye(size);
     if settings.cam_distance.is_none() && !settings.overhead { view.distance = follow_distance(size); }
@@ -477,7 +477,7 @@ fn check_feet(driver: Res<Driver>, mut below: ResMut<BelowSurface>, q: Query<(&T
     let surface = driver.world.stand_height(driver.traits(), p.pos, t.translation.y);
     if t.translation.y < surface - 0.02 {
         below.frames += 1;
-        if below.frames <= 5 { eprintln!("urban_life: warning: feet below surface at {:.2}, {:.2}: feet {:.3} m, surface {:.3} m", p.pos.x, p.pos.y, t.translation.y, surface); }
+        if below.frames <= 5 { eprintln!("hidden_neighborhood: warning: feet below surface at {:.2}, {:.2}: feet {:.3} m, surface {:.3} m", p.pos.x, p.pos.y, t.translation.y, surface); }
     }
 }
 

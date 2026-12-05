@@ -25,7 +25,7 @@ area_describer sources LAT LON [SIZE]                    one line per source: ki
 | `add_brands(area, cache_dir)` | refreshes `place.country` from the coordinates, then gives each business without a `brand_wikidata` a brand where its name is a known chain (`nsi.rs`, below) |
 | `add_brand_colours(area, cache_dir)` | each business's `brand_colour` from its brand's Commons logo |
 | `gather::gather(.., report)` | plan the sources that cover the square, then fetch each; `report(name, Status)` hears every source as waiting, then loading, then loaded (a request went out), cached, unavailable or skipped (an earlier source gave the same) |
-| `data_dir()` | `URBAN_LIFE_DATA` if set, else `%LOCALAPPDATA%\urban_life`, `$XDG_DATA_HOME/urban_life` or `~/.local/share/urban_life` |
+| `data_dir()` | `HIDDEN_NEIGHBORHOOD_DATA` if set, else `%LOCALAPPDATA%\hidden_neighborhood`, `$XDG_DATA_HOME/hidden_neighborhood` or `~/.local/share/hidden_neighborhood` |
 | `cache_dir()`, `areas_dir()` | `<data_dir>/cache`, `<data_dir>/areas` |
 | `square_bbox`, `bbox_square`; `presets`, `geocode`, `tiles`, `region` | square <-> degree box; named places, address search (Nominatim, US Census), menu tiles, region codes |
 
@@ -401,7 +401,7 @@ lot scores as PyTorch within 0.006. How the models score is in [docs/evaluation.
   (`BTreeMap`, no `HashMap`).
 - **Caching**: every download goes through `net::cached` or a source's own cache file and is never fetched twice.
   ATP's run id and Overture's release are cached for a day.
-- **HTTP**: the system `curl` (`net.rs`), User-Agent `urban-life-mapgen/0.1`, one at a time and one a second per host, `Retry-After` honoured, no retry on
+- **HTTP**: the system `curl` (`net.rs`), User-Agent `hidden-neighborhood-mapgen/0.1`, one at a time and one a second per host, `Retry-After` honoured, no retry on
   a 4xx. Only
   coordinates and boxes are sent.
 - **Dependencies**: pure Rust and few: `jpeg-decoder`, `jpeg-encoder`, `laz`, `miniz_oxide`, `tiff`, and `area`. No

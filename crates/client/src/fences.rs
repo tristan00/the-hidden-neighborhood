@@ -70,7 +70,13 @@ impl<'a> Run<'a> {
     }
 
     fn form(&self) -> FenceMaterial {
-        if self.f.resolved_form() == BarrierForm::ChainLink { FenceMaterial::ChainLink } else { self.f.material }
+        if matches!(self.f.material, FenceMaterial::GuardRail | FenceMaterial::TrafficBarrier) {
+            self.f.material
+        } else if self.f.resolved_form() == BarrierForm::ChainLink {
+            FenceMaterial::ChainLink
+        } else {
+            self.f.material
+        }
     }
 
     fn masonry(&self) -> bool {
@@ -100,6 +106,57 @@ impl<'a> Run<'a> {
     pub fn panel(&self, l: &mut Layers, mut s: Span) {
         let (f, len) = (self.f, s.len());
         if len < 1e-3 || s.y1 - s.y0 < 1e-3 {
+            return;
+        }
+        if f.material == FenceMaterial::GuardRail {
+            let top = f.height.clamp(0.65, 1.1);
+            let yc = (top - 0.16).max(0.46);
+            let steel = f.colour.map(rgb3).unwrap_or(candy(166, 172, 176));
+            let mut k = s.kit(&mut l.solid);
+            k.paint(shade(steel, 0.8), S::Galvanised, 0.0)
+                .boxed(Vec3::new(0.0, yc, 0.0), Vec3::new(len, 0.09, 0.044));
+            k.paint(steel, S::Galvanised, 0.0);
+            for dy in [-0.082f32, 0.082] {
+                let y = yc + dy;
+                k.extrude(&[
+                    (-0.044, y - 0.044), (0.044, y - 0.044),
+                    (0.068, y - 0.016), (0.068, y + 0.016),
+                    (0.044, y + 0.044), (-0.044, y + 0.044),
+                    (-0.068, y + 0.016), (-0.068, y - 0.016),
+                ], -len * 0.5, len * 0.5);
+            }
+            k.paint(shade(steel, 0.9), S::Galvanised, 0.0);
+            for dy in [-0.142f32, 0.142] {
+                k.boxed(Vec3::new(0.0, yc + dy, 0.0), Vec3::new(len, 0.026, 0.062));
+            }
+            let splices = (len / 3.8).floor() as i32;
+            k.paint(shade(steel, 0.86), S::Metal, 0.2);
+            for j in 1..splices {
+                let x = -len * 0.5 + j as f32 * 3.8;
+                k.boxed(Vec3::new(x, yc, 0.0), Vec3::new(0.11, 0.3, 0.142));
+            }
+            return;
+        }
+        if f.material == FenceMaterial::TrafficBarrier {
+            let h = f.height.clamp(0.75, 1.2);
+            let base_col = f.colour.map(rgb3).unwrap_or_else(|| tone(&look::CONCRETE, 0.96));
+            let segs = (len / 3.0).round().max(1.0) as i32;
+            let sl = len / segs as f32;
+            let gap = if segs > 1 { 0.014 } else { 0.0 };
+            let mut k = s.kit(&mut l.solid);
+            for j in 0..segs {
+                let x0 = -len * 0.5 + j as f32 * sl + gap;
+                let x1 = -len * 0.5 + (j + 1) as f32 * sl - gap;
+                if x1 - x0 < 0.05 {
+                    continue;
+                }
+                let tv = 0.93 + 0.14 * unit(vary(s.p.x + x0, s.p.y + j as f32, self.seed));
+                k.paint(shade(base_col, tv), S::Concrete, 0.0)
+                    .extrude(&[(-0.29, 0.0), (0.29, 0.0), (0.29, 0.08), (0.145, 0.34), (-0.145, 0.34), (-0.29, 0.08)], x0, x1)
+                    .extrude(&[(-0.145, 0.335), (0.145, 0.335), (0.09, h), (-0.09, h)], x0, x1)
+                    .paint(candy(238, 188, 36), S::Paint, 0.22)
+                    .boxed(Vec3::new((x0 + x1) * 0.5, h + 0.028, 0.0), Vec3::new(0.08, 0.056, 0.036));
+            }
             return;
         }
         if let Some(base) = f.base {
@@ -179,7 +236,7 @@ impl<'a> Run<'a> {
         let (len, y) = (s.len(), self.f.height - CAP * 0.5);
         let mut k = s.kit(&mut l.solid);
         match self.form() {
-            FenceMaterial::Hedge => {}
+            FenceMaterial::Hedge | FenceMaterial::GuardRail | FenceMaterial::TrafficBarrier => {}
             FenceMaterial::ChainLink => { k.paint(STEEL, S::Galvanised, 0.0).rod(Vec3::new(-len * 0.5, y, 0.0), Vec3::new(len * 0.5, y, 0.0), 0.021); }
             FenceMaterial::Metal => { k.paint(self.skin.iron, S::Paint, 0.45).boxed(Vec3::Y * (y - 0.02), Vec3::new(len, 0.025, 0.04)); }
             FenceMaterial::Brick | FenceMaterial::Stone => { k.paint(self.skin.coping, S::Concrete, 0.0).extrude(&[(-0.16, y - 0.03), (0.16, y - 0.03), (0.16, y + 0.005), (0.0, y + 0.02), (-0.16, y + 0.005)], -len * 0.5, len * 0.5); }
@@ -192,7 +249,23 @@ impl<'a> Run<'a> {
         let h = self.f.height;
         let mut k = Kit::new(&mut l.solid, to_bevy(at, 0.0), yaw);
         match self.form() {
-            FenceMaterial::Hedge => {}
+            FenceMaterial::Hedge | FenceMaterial::TrafficBarrier => {}
+            FenceMaterial::GuardRail => {
+                let top = h.clamp(0.65, 1.1);
+                let yc = (top - 0.16).max(0.46);
+                k.paint(candy(148, 154, 158), S::Galvanised, 0.0)
+                    .boxes(&[
+                        (Vec3::new(0.0, (top - 0.04) * 0.5, 0.0), Vec3::new(0.024, top + 0.08, 0.11)),
+                        (Vec3::new(0.0, (top - 0.04) * 0.5, 0.052), Vec3::new(0.095, top + 0.08, 0.016)),
+                        (Vec3::new(0.0, (top - 0.04) * 0.5, -0.052), Vec3::new(0.095, top + 0.08, 0.016)),
+                        (Vec3::new(0.0, yc, 0.0), Vec3::new(0.085, 0.28, 0.12)),
+                        (Vec3::new(0.0, top + 0.055, 0.0), Vec3::new(0.032, 0.08, 0.072)),
+                    ])
+                    .paint(candy(244, 242, 234), S::Paint, 0.18)
+                    .boxed(Vec3::new(0.0, top + 0.064, 0.038), Vec3::new(0.026, 0.052, 0.008))
+                    .paint(candy(242, 182, 32), S::Paint, 0.18)
+                    .boxed(Vec3::new(0.0, top + 0.064, -0.038), Vec3::new(0.026, 0.052, 0.008));
+            }
             FenceMaterial::ChainLink => { k.paint(STEEL, S::Galvanised, 0.0).turn(Vec3::Y * -0.05, Vec3::Y, &[(0.03, 0.0), (0.03, h + 0.05), (0.034, h + 0.055), (0.026, h + 0.085), (0.0, h + 0.095)], 12); }
             FenceMaterial::Metal => {
                 let foot = self.f.base.map_or(0.0, |b| b.height_m);

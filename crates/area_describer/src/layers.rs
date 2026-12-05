@@ -884,8 +884,36 @@ fn modiv(text: &str) -> (Option<f32>, Option<area::Wall>, Option<GarageRecord>) 
     (storeys, wall, garage)
 }
 
+fn nsi_occupancy(occ: &str) -> (Option<area::BuildingKind>, Option<&'static str>) {
+    use area::BuildingKind::*;
+    let base = occ.split('-').next().unwrap_or(occ);
+    match base {
+        "RES1" | "RES2" => (Some(House), None),
+        "RES3A" | "RES3B" | "RES3C" | "RES3D" | "RES3E" | "RES3F" => (Some(Apartments), Some("residential")),
+        "RES4" => (None, Some("hotel")),
+        "RES5" => (Some(Apartments), Some("dormitory")),
+        "RES6" => (None, Some("nursing_home")),
+        "COM1" => (Some(Shop), Some("retail")),
+        "COM2" => (None, Some("warehouse")),
+        "COM3" => (Some(Shop), Some("commercial")),
+        "COM4" => (None, Some("office")),
+        "COM5" => (Some(Shop), Some("bank")),
+        "COM6" => (None, Some("hospital")),
+        "COM7" => (None, Some("clinic")),
+        "COM8" => (Some(Restaurant), Some("restaurant")),
+        "COM9" => (None, Some("theatre")),
+        "COM10" => (None, Some("parking")),
+        "IND1" | "IND2" | "IND3" | "IND4" | "IND5" | "IND6" => (None, Some("industrial")),
+        "AGR1" => (None, Some("agricultural")),
+        "REL1" => (None, Some("church")),
+        "GOV1" | "GOV2" => (None, Some("civic")),
+        "EDU1" | "EDU2" => (Some(School), Some("school")),
+        _ => (None, None),
+    }
+}
+
 fn nsi(i: &Item, o: &mut Found) {
-    if i.str("source") != "P" {
+    if !matches!(i.str("source"), "P" | "B") {
         return;
     }
     let occupancy = i.str("occtype");
@@ -897,13 +925,24 @@ fn nsi(i: &Item, o: &mut Found) {
         "H" => Some(area::Frame::Manufactured),
         _ => None,
     };
-    let basement = occupancy.starts_with("RES1-").then(|| occupancy.ends_with("WB"));
+    let basement = match i.str("found_type") {
+        "B" => Some(true),
+        "S" | "C" | "P" | "I" | "F" | "W" => Some(false),
+        _ => occupancy.starts_with("RES1-").then(|| occupancy.ends_with("WB")),
+    };
+    let (kind, purpose) = nsi_occupancy(occupancy);
+    let height_m = i.positive("bldheight").filter(|h| (1.8..=200.0).contains(h));
+    let year = i.year("med_yr_blt");
     o.buildings.extend(i.points().map(|p| BuildingFact {
         at: vec![p],
+        kind,
+        height_m,
         storeys: i.positive("num_story"),
+        year,
         units: i.num("resunits").filter(|u| *u >= 1.0).map(|u| u as u16),
         basement,
         frame,
+        purpose: purpose.map(str::to_string),
         ..Default::default()
     }));
 }

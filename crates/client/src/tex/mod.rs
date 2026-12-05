@@ -36,14 +36,16 @@ pub struct Look {
     wrap: Wrap,
     metal: f32,
     joint: f32,
+    reflectance: f32,
 }
 
 const fn look(layers: &'static [Paint], size: [f32; 2], wrap: Wrap) -> Look {
-    Look { layers, size, wrap, metal: 0.0, joint: 0.45 }
+    Look { layers, size, wrap, metal: 0.0, joint: 0.45, reflectance: 0.20 }
 }
 
 const fn metal(mut l: Look, m: f32) -> Look {
     l.metal = m;
+    l.reflectance = 0.48;
     l
 }
 
@@ -52,60 +54,65 @@ const fn mortar(mut l: Look, j: f32) -> Look {
     l
 }
 
+const fn reflect(mut l: Look, r: f32) -> Look {
+    l.reflectance = r;
+    l
+}
+
 pub const KINDS: usize = 44;
 
 const LOOKS: [Look; KINDS] = [
-    look(&[At(l::plain)], [2.0, 2.0], Wrap::Tri),
+    reflect(look(&[At(l::plain)], [2.0, 2.0], Wrap::Mottled), 0.24),
     mortar(look(&[At(l::brick), At(l::flemish)], [1.8, 1.8], Wrap::Face), -1.0),
-    look(&[At(l::render)], [2.4, 2.4], Wrap::Face),
-    look(&[At(l::weatherboard)], [3.6, 1.06], Wrap::Face),
+    look(&[At(l::render)], [2.4, 2.4], Wrap::Mottled),
+    reflect(look(&[At(l::weatherboard)], [3.6, 1.06], Wrap::Face), 0.48),
     mortar(look(&[At(l::rubble), At(l::ashlar)], [2.4, 1.8], Wrap::Face), -1.0),
     look(&[At(l::concrete)], [2.6, 2.6], Wrap::Mottled),
     look(&[At(l::shingle)], [1.98, 1.96], Wrap::Face),
-    look(&[At(l::slate)], [2.0, 2.0], Wrap::Face),
-    look(&[At(l::pantile)], [1.76, 1.98], Wrap::Face),
+    reflect(look(&[At(l::slate)], [2.0, 2.0], Wrap::Face), 0.44),
+    reflect(look(&[At(l::pantile)], [1.76, 1.98], Wrap::Face), 0.24),
     metal(look(&[At(l::seamed)], [1.84, 3.0], Wrap::Face), 0.35),
-    look(&[At(l::membrane)], [2.0, 2.0], Wrap::Face),
+    reflect(look(&[At(l::membrane)], [2.0, 2.0], Wrap::Face), 0.22),
     look(&[At(l::asphalt)], [1.6, 1.6], Wrap::Mottled),
     look(&[At(l::flags)], [2.7, 2.4], Wrap::Ground),
     look(&[At(l::sidewalk)], [3.0, 3.0], Wrap::Ground),
-    look(&[At(l::pavers)], [2.4, 2.4], Wrap::Ground),
-    look(&[At(l::setts)], [1.8, 1.76], Wrap::Ground),
-    look(&[At(l::mosaic)], [1.6, 1.6], Wrap::Ground),
+    reflect(look(&[At(l::pavers)], [2.4, 2.4], Wrap::Ground), 0.24),
+    reflect(look(&[At(l::setts)], [1.8, 1.76], Wrap::Ground), 0.22),
+    reflect(look(&[At(l::mosaic)], [1.6, 1.6], Wrap::Ground), 0.24),
     look(&[At(l::herringbone)], [1.6, 1.6], Wrap::Ground),
-    look(&[Draw(l::grass)], [1.6, 1.6], Wrap::Mottled),
-    look(&[At(l::soil)], [2.0, 2.0], Wrap::Mottled),
-    look(&[At(l::boards)], [1.2, 1.8], Wrap::Face),
+    reflect(look(&[Draw(l::grass)], [1.6, 1.6], Wrap::Mottled), 0.18),
+    reflect(look(&[At(l::soil)], [2.0, 2.0], Wrap::Mottled), 0.18),
+    reflect(look(&[At(l::boards)], [1.2, 1.8], Wrap::Face), 0.48),
     look(&[At(l::gravel)], [1.6, 1.6], Wrap::Mottled),
-    look(&[At(l::foliage)], [1.4, 1.4], Wrap::Tri),
+    reflect(look(&[At(l::foliage)], [1.4, 1.4], Wrap::Tri), 0.18),
     look(&[At(l::bark_ridged), At(l::bark_smooth), At(l::bark_plated), At(l::bark_birch), At(l::bark_plane)], [0.62, 0.8], Wrap::Tri),
-    look(&[At(l::granite)], [1.8, 1.8], Wrap::Ground),
-    look(&[At(l::floorboards)], [1.54, 1.9], Wrap::Ground),
-    look(&[At(l::carpet)], [1.2, 1.2], Wrap::Mottled),
-    look(&[At(l::ceramic)], [1.2, 1.2], Wrap::Face),
-    look(&[], [2.0, 2.0], Wrap::Tri),
-    look(&[], [2.0, 2.0], Wrap::Tri),
-    look(&[At(l::timber)], [0.5, 1.6], Wrap::Face),
-    look(&[], [2.0, 2.0], Wrap::Tri),
+    reflect(look(&[At(l::granite)], [1.8, 1.8], Wrap::Ground), 0.22),
+    reflect(look(&[At(l::floorboards)], [1.54, 1.9], Wrap::Ground), 0.48),
+    reflect(look(&[At(l::carpet)], [1.2, 1.2], Wrap::Mottled), 0.18),
+    reflect(look(&[At(l::ceramic)], [1.2, 1.2], Wrap::Face), 0.48),
+    reflect(look(&[], [2.0, 2.0], Wrap::Tri), 0.40),
+    reflect(look(&[], [2.0, 2.0], Wrap::Tri), 0.40),
+    reflect(look(&[At(l::timber)], [0.5, 1.6], Wrap::Face), 0.48),
+    reflect(look(&[At(l::paint)], [1.4, 1.4], Wrap::Mottled), 0.48),
     metal(look(&[], [2.0, 2.0], Wrap::Tri), 1.0),
     metal(look(&[At(l::galvanised)], [0.6, 0.6], Wrap::Tri), 0.75),
-    look(&[At(l::rubber)], [0.6, 0.6], Wrap::Tri),
-    look(&[], [2.0, 2.0], Wrap::Tri),
-    look(&[At(l::fabric)], [0.5, 0.5], Wrap::Tri),
-    look(&[Draw(l::chips)], [1.4, 1.4], Wrap::Mottled),
+    reflect(look(&[At(l::rubber)], [0.6, 0.6], Wrap::Tri), 0.36),
+    reflect(look(&[], [2.0, 2.0], Wrap::Tri), 0.48),
+    reflect(look(&[At(l::fabric)], [0.5, 0.5], Wrap::Tri), 0.18),
+    reflect(look(&[Draw(l::chips)], [1.4, 1.4], Wrap::Mottled), 0.18),
     look(&[At(l::sand)], [2.0, 2.0], Wrap::Mottled),
-    look(&[At(l::rubber)], [0.9, 0.9], Wrap::Mottled),
-    look(&[Draw(l::litter)], [2.2, 2.2], Wrap::Mottled),
-    look(&[], [2.0, 2.0], Wrap::Tri),
-    look(&[], [2.0, 2.0], Wrap::Tri),
-    look(&[], [2.0, 2.0], Wrap::Tri),
+    reflect(look(&[At(l::rubber)], [0.9, 0.9], Wrap::Mottled), 0.34),
+    reflect(look(&[Draw(l::litter)], [2.2, 2.2], Wrap::Mottled), 0.18),
+    reflect(look(&[], [2.0, 2.0], Wrap::Tri), 0.75),
+    reflect(look(&[], [2.0, 2.0], Wrap::Tri), 0.28),
+    reflect(look(&[], [2.0, 2.0], Wrap::Tri), 0.48),
 ];
 
 pub fn rows() -> [[Vec4; 2]; KINDS] {
     let mut next = 0;
     std::array::from_fn(|i| {
         let k = &LOOKS[i];
-        let row = [Vec4::new(if k.layers.is_empty() { 0.0 } else { next as f32 }, k.layers.len().max(1) as f32, k.size[0], k.size[1]), Vec4::new(k.wrap as u8 as f32, k.metal, k.joint, 0.0)];
+        let row = [Vec4::new(if k.layers.is_empty() { 0.0 } else { next as f32 }, k.layers.len().max(1) as f32, k.size[0], k.size[1]), Vec4::new(k.wrap as u8 as f32, k.metal, k.joint, k.reflectance)];
         next += k.layers.len();
         row
     })
@@ -141,15 +148,61 @@ pub fn levels(mut level: Vec<[f32; 4]>, mut n: usize, put: impl Fn([f32; 4]) -> 
     }
 }
 
+#[derive(Clone, Copy)]
+struct DetailSample {
+    n: Vec3,
+    r: f32,
+    ao: f32,
+}
+
+fn detail_levels(mut level: Vec<DetailSample>, mut n: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        out.extend(level.iter().flat_map(|p| {
+            let len = p.n.length().clamp(1e-4, 1.0);
+            let dir = p.n / len;
+            let alpha = p.r * p.r;
+            let var = ((1.0 - len) / len.max(0.25)).min(1.0);
+            let rough = (alpha * alpha + var).min(1.0).powf(0.25).clamp(0.04, 1.0);
+            [byte(0.5 + dir.x * 0.5), byte(0.5 + dir.y * 0.5), byte(rough), byte(p.ao)]
+        }));
+        if n == 1 {
+            return out;
+        }
+        let m = n / 2;
+        level = (0..m * m).map(|i| {
+            let (x, y) = (i % m * 2, i / m * 2);
+            let p = [level[y * n + x], level[y * n + x + 1], level[(y + 1) * n + x], level[(y + 1) * n + x + 1]];
+            DetailSample {
+                n: (p[0].n + p[1].n + p[2].n + p[3].n) * 0.25,
+                r: (p[0].r + p[1].r + p[2].r + p[3].r) * 0.25,
+                ao: (p[0].ao + p[1].ao + p[2].ao + p[3].ao) * 0.25,
+            }
+        }).collect();
+        n = m;
+    }
+}
+
 fn hollows(h: &[f32], radius: usize) -> Vec<f32> {
-    let pass = |src: &[f32], dx: usize, dy: usize| -> Vec<f32> {
-        (0..N * N).map(|i| {
-            let (x, y) = (i % N, i / N);
-            (0..=2 * radius).map(|k| src[(y + (N + k - radius) * dy) % N * N + (x + (N + k - radius) * dx) % N]).sum::<f32>() / (2 * radius + 1) as f32
-        }).collect()
-    };
-    let soft = pass(&pass(h, 1, 0), 0, 1);
-    h.iter().zip(soft).map(|(a, b)| a - b).collect()
+    let w = (2 * radius + 1) as f64;
+    let mut tmp = vec![0.0_f32; N * N];
+    for y in 0..N {
+        let row = &h[y * N..(y + 1) * N];
+        let mut sum = (0..=2 * radius).map(|k| row[(N + k - radius) % N] as f64).sum::<f64>();
+        for x in 0..N {
+            tmp[y * N + x] = (sum / w) as f32;
+            sum += row[(x + radius + 1) % N] as f64 - row[(x + N - radius) % N] as f64;
+        }
+    }
+    let mut out = vec![0.0_f32; N * N];
+    for x in 0..N {
+        let mut sum = (0..=2 * radius).map(|k| tmp[(N + k - radius) % N * N + x] as f64).sum::<f64>();
+        for y in 0..N {
+            out[y * N + x] = h[y * N + x] - (sum / w) as f32;
+            sum += tmp[(y + radius + 1) % N * N + x] as f64 - tmp[(y + N - radius) % N * N + x] as f64;
+        }
+    }
+    out
 }
 
 fn layer(paint: Paint, size: [f32; 2]) -> (Vec<u8>, Vec<u8>) {
@@ -159,7 +212,8 @@ fn layer(paint: Paint, size: [f32; 2]) -> (Vec<u8>, Vec<u8>) {
         Draw(f) => f(&mut c),
     }
     let h: Vec<f32> = c.px.iter().map(|p| p.h).collect();
-    let deep = hollows(&h, 9);
+    let micro = hollows(&h, 4);
+    let coarse = hollows(&h, 24);
     let at = |x: usize, y: usize| h[y % N * N + x % N];
     let (dx, dy) = (size[0] / N as f32 * 2.0, size[1] / N as f32 * 2.0);
     let mean = c.px.iter().map(|p| (p.c[0] + p.c[1] + p.c[2]) / 3.0).sum::<f32>() / (N * N) as f32;
@@ -168,9 +222,10 @@ fn layer(paint: Paint, size: [f32; 2]) -> (Vec<u8>, Vec<u8>) {
         let (x, y) = (i % N, i / N);
         let (gx, gy) = ((at(x + 1, y) - at(x + N - 1, y)) / dx, (at(x, y + 1) - at(x, y + N - 1)) / dy);
         let k = 1.0 / (gx * gx + gy * gy + 1.0).sqrt();
-        [0.5 - gx * k * 0.5, 0.5 - gy * k * 0.5, c.px[i].r, (1.0 + deep[i] * 90.0).clamp(0.25, 1.0)]
+        let ao = ((1.0 + micro[i] * 48.0).clamp(0.32, 1.0) * (1.0 + coarse[i] * 36.0).clamp(0.46, 1.0)).clamp(0.22, 1.0);
+        DetailSample { n: Vec3::new(-gx * k, -gy * k, k), r: c.px[i].r, ao }
     }).collect();
-    (levels(tone, N, |p| [srgb(p[0] * 0.5), srgb(p[1] * 0.5), srgb(p[2] * 0.5), byte(p[3])]), levels(detail, N, |p| p.map(byte)))
+    (levels(tone, N, |p| [srgb(p[0] * 0.5), srgb(p[1] * 0.5), srgb(p[2] * 0.5), byte(p[3])]), detail_levels(detail, N))
 }
 
 pub fn painted() -> &'static (Vec<u8>, Vec<u8>) {

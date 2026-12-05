@@ -112,10 +112,30 @@ pub(crate) fn parse(text: &str, proj: &Projection, zone: u32) -> Result<Vec<Buil
     let mut models = Vec::new();
     for member in text.split("cityObjectMember>").skip(1).step_by(2) {
         if member.contains("<bldg:BuildingPart") {
-            for part in member.split("<bldg:BuildingPart").skip(1) {
-                if let Some(m) = model(part, proj, &affine) { models.push(m); }
+            let parent_head = member.split("<bldg:consistsOfBuildingPart").next().unwrap_or("");
+            let mut sub: Vec<Building> = member.split("<bldg:BuildingPart").skip(1).filter_map(|p| model(p, proj, &affine)).collect();
+            let main = model(parent_head, proj, &affine).or_else(|| {
+                let best = (0..sub.len()).max_by(|&a, &b| signed_area(&sub[a].footprint).abs().total_cmp(&signed_area(&sub[b].footprint).abs()))?;
+                Some(sub.remove(best))
+            });
+            if let Some(mut parent) = main {
+                for p in sub {
+                    let (roof, eaves, ridge) = crate::export::roof(&p);
+                    parent.parts.push(area::BuildingPart {
+                        outline: p.footprint,
+                        storeys: p.observed_storeys.value,
+                        base_m: Some(0.0),
+                        top_m: ridge.or(eaves).or(Some(p.height)),
+                        roof,
+                        wall: p.wall.value,
+                        wall_colour: p.wall_colour,
+                    });
+                }
+                models.push(parent);
             }
-        } else if let Some(m) = model(member, proj, &affine) { models.push(m); }
+        } else if let Some(m) = model(member, proj, &affine) {
+            models.push(m);
+        }
     }
     Ok(models)
 }
@@ -157,6 +177,7 @@ pub fn apply(m: &mut Scene, models: &[Building]) {
             b.roof.material = old.roof.material;
             b.purpose = old.purpose.clone();
             if b.holes.is_empty() { b.holes = old.holes.clone(); }
+            if b.parts.is_empty() { b.parts = old.parts.clone(); }
         }
         incoming.push(b);
     }

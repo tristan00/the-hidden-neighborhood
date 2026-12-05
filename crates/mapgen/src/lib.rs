@@ -238,10 +238,23 @@ pub(crate) fn open_ground_spawn(m: &MapData) -> Vec2 {
     }
     if best_n == 0 { return m.spawn }
     let mid = Vec2::new(m.width * 0.5, m.height * 0.5);
-    let cells = || (0..w * h).filter(|&i| best_comp[i]).map(|i| centre(i % w, i / w));
-    cells()
-        .filter(|&p| m.buildings.iter().all(|b| sim::map::dist_to_boundary(&b.footprint, p) > 1.0))
-        .min_by(|a, b| (a.dist(mid)).total_cmp(&b.dist(mid)))
-        .or_else(|| cells().min_by(|a, b| (a.dist(mid)).total_cmp(&b.dist(mid))))
-        .unwrap_or(m.spawn)
+    let mut best_clear: Option<(f32, Vec2)> = None;
+    let mut best_any: Option<(f32, Vec2)> = None;
+    for i in 0..w * h {
+        if !best_comp[i] { continue; }
+        let p = centre(i % w, i / w);
+        let d = p.dist(mid);
+        if best_any.is_none_or(|(bd, _)| d < bd) {
+            best_any = Some((d, p));
+        }
+        if best_clear.is_some_and(|(bd, _)| d >= bd) { continue; }
+        let mut ok = true;
+        m.buildings_near(p, &mut |bi| {
+            if ok && sim::map::dist_to_boundary(&m.buildings[bi].footprint, p) <= 1.0 { ok = false; }
+        });
+        if ok {
+            best_clear = Some((d, p));
+        }
+    }
+    best_clear.or(best_any).map_or(m.spawn, |(_, p)| p)
 }

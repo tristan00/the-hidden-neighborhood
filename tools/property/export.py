@@ -256,7 +256,7 @@ def export(p, scene, lotrun):
     for j, b in enumerate(unassigned["buildings"]):
         b["id"] = f"{p.id}/u/b{j + 1}"
     doc = {
-        "schema": "urban_life.property/0.1",
+        "schema": "hidden_neighborhood.property/0.1",
         "place": {"id": p.id, "origin": [round(p.ll(0, 0)[0], 7), round(p.ll(0, 0)[1], 7)], "size_m": SIZE,
                   "made": datetime.date.today().isoformat(),
                   "inputs": {**INPUTS[p.id], "footprints": "Overture " + pickle.load(open(p.dir / "overture.pkl", "rb"))["release"], "osm": "Overpass, 2026-11"},

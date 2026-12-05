@@ -8,7 +8,7 @@ reads (`tools/property/compare.py`).
 Scores the stored descriptions of the novel places (`common.EVAL`: Lexington US, Zeist NL, Winterthur CH, Paderborn
 DE, Balma FR) inside the central 700 m against registers the describer does not read. A missing description is made
 with `target/release/area_describer.exe LAT LON 800 <data_dir>/areas/<place>_800.json`. The property pipeline
-(`fuse.py --withhold`) is scored beside it. Results: `%LOCALAPPDATA%\urban_life\property\compare\results.json`.
+(`fuse.py --withhold`) is scored beside it. Results: `%LOCALAPPDATA%\hidden_neighborhood\property\compare\results.json`.
 
 Truth per attribute: roof shape from swissBUILDINGS3D faces, NRW LoD2 codes and 3D BAG flat/sloped (CH, DE, NL);
 storeys from GWR (CH); ridge height from LoD2, swissBUILDINGS3D and 3D BAG (CH, DE, NL); yard surface per 0.2 m

@@ -1,6 +1,7 @@
 import io
 import json
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -13,7 +14,7 @@ import requests
 from PIL import Image
 from shapely.geometry import Polygon, shape
 
-OUT = Path(r"D:\urban_life_data\expanded")
+OUT = Path(os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA") or r"D:\hidden_neighborhood_data") / "expanded"
 OUT.mkdir(parents=True, exist_ok=True)
 
 BGT_CITIES = [
@@ -279,7 +280,7 @@ def fetch_us_cama_extra():
             print(f"cook_il: {len(rows)} rows", flush=True)
     except Exception as e:
         print(f"cook_il err: {e}", flush=True)
-    counties = json.loads(Path(r"d:\urban_life\crates\area_describer\models\counties.json").read_text())
+    counties = json.loads((Path(__file__).resolve().parents[1] / "crates/area_describer/models/counties.json").read_text())
     targets = [c for c in counties if (c.get("wall") or c.get("roof")) and c["id"] != "ca_city_of_sunnyvale"]
     for c in targets:
         cid = c["id"]

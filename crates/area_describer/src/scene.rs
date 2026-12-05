@@ -18,15 +18,19 @@ pub struct Building {
     pub wall: Claim<WallKind>,
     pub wall_colour: Option<[u8; 3]>,
     pub roof_faces: Vec<area::RoofFace>,
+    pub parts: Vec<area::BuildingPart>,
     pub roof: Roof,
     pub storeys: u8,
     pub observed_storeys: Claim<f32>,
+    pub units: Claim<u16>,
+    pub basement: Claim<bool>,
+    pub style: Claim<area::HouseStyle>,
     pub source: SourceKind,
 }
 
 impl Building {
     pub fn new(kind: BuildingKind, footprint: Vec<Vec2>, height: f32) -> Building {
-        Building { kind, untyped: false, footprint, holes: Vec::new(), purpose: Claim::default(), height, eave: Claim::default(), ridge: Claim::default(), ground_elevation_m: None, year_built: Claim::default(), wall: Claim::default(), wall_colour: None, roof_faces: Vec::new(), roof: Roof::default(), storeys: 0, observed_storeys: Claim::default(), source: SourceKind::Osm }
+        Building { kind, untyped: false, footprint, holes: Vec::new(), purpose: Claim::default(), height, eave: Claim::default(), ridge: Claim::default(), ground_elevation_m: None, year_built: Claim::default(), wall: Claim::default(), wall_colour: None, roof_faces: Vec::new(), parts: Vec::new(), roof: Roof::default(), storeys: 0, observed_storeys: Claim::default(), units: Claim::default(), basement: Claim::default(), style: Claim::default(), source: SourceKind::Osm }
     }
 
     pub fn retype(&mut self, kind: BuildingKind) {
@@ -87,11 +91,12 @@ pub struct Roof {
     pub source: SourceKind,
     pub material: Claim<area::RoofMaterial>,
     pub colour: Option<[u8; 3]>,
+    pub levels: Option<f32>,
 }
 
 impl Default for Roof {
     fn default() -> Roof {
-        Roof { shape: RoofShape::Auto, rise_m: 0.0, ridge_dir: Vec2::new(0.0, 0.0), source: SourceKind::Default, material: Claim::default(), colour: None }
+        Roof { shape: RoofShape::Auto, rise_m: 0.0, ridge_dir: Vec2::new(0.0, 0.0), source: SourceKind::Default, material: Claim::default(), colour: None, levels: None }
     }
 }
 
@@ -237,6 +242,7 @@ pub enum FenceMaterial {
     Wall,
     Retaining,
     GuardRail,
+    TrafficBarrier,
     Unknown,
 }
 
@@ -369,6 +375,7 @@ pub struct Scene {
     pub fences: Vec<Fence>,
     pub props: Vec<Prop>,
     pub observed_trees: Vec<area::Tree>,
+    pub lidar_fixtures: Vec<area::Fixture>,
     pub lots: Vec<Lot>,
     pub yard_objects: Vec<YardObject>,
     pub stores: Vec<Store>,

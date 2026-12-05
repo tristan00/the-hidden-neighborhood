@@ -1,11 +1,11 @@
 [package]
-name = "urban_life"
+name = "hidden_neighborhood"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "urban_life"
+name = "hidden_neighborhood"
 path = "src/main.rs"
 
 [dependencies]

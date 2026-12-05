@@ -46,7 +46,7 @@ fn spawn_title(root: &mut Kids, menu: &Menu) {
             });
         }
     });
-    root.spawn((Node { margin: UiRect::bottom(Val::Px(16.0)), ..default() }, Text::new("URBAN LIFE"), text(92.0, INK)));
+    root.spawn((Node { margin: UiRect::bottom(Val::Px(16.0)), ..default() }, Text::new("HIDDEN NEIGHBORHOOD"), text(92.0, INK)));
     let newest = menu.saves.newest();
     root.spawn(Node { width: Val::Px(260.0), margin: UiRect::bottom(Val::Px(180.0)), ..column(10.0) }).with_children(|c| {
         button(c, "Continue", Action::Load(newest.unwrap_or(0)), newest.is_some(), newest.is_some(), 0.0);

@@ -1,4 +1,4 @@
-param([string]$Out = (Join-Path $(if ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "urban_life" }) "docs/sandbox/roofs/after"), [string]$Hour = "13", [string]$Exe = "target/release/urban_life.exe")
+param([string]$Out = (Join-Path $(if ($env:HIDDEN_NEIGHBORHOOD_DATA) { $env:HIDDEN_NEIGHBORHOOD_DATA } elseif ($env:URBAN_LIFE_DATA) { $env:URBAN_LIFE_DATA } else { Join-Path $env:LOCALAPPDATA "hidden_neighborhood" }) "docs/sandbox/roofs/after"), [string]$Hour = "13", [string]$Exe = "target/release/hidden_neighborhood.exe")
 $maps = @("london-hackney", "newyork-parkslope"); $views = @("roofgap", "street", "garden")
 New-Item -ItemType Directory -Force $Out | Out-Null
 $lines = @("map`tview`tseconds`tresult")

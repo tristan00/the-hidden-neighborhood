@@ -34,9 +34,9 @@ pub const DEFAULT_TREE: (f32, f32, f32, f32) = (9.0, 0.15, 3.15, 2.0);
 pub fn fence_grip(material: FenceMaterial) -> Grip {
     match material {
         FenceMaterial::Wood => Grip::Rails,
-        FenceMaterial::Metal => Grip::Smooth,
+        FenceMaterial::Metal | FenceMaterial::GuardRail => Grip::Smooth,
         FenceMaterial::ChainLink | FenceMaterial::Hedge => Grip::Mesh,
-        FenceMaterial::Brick | FenceMaterial::Stone => Grip::Rough,
+        FenceMaterial::Brick | FenceMaterial::Stone | FenceMaterial::TrafficBarrier => Grip::Rough,
     }
 }
 

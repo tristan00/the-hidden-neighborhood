@@ -1,6 +1,7 @@
 import concurrent.futures
 import json
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -14,7 +15,7 @@ from shapely import wkb
 from shapely.geometry import LineString, Point, Polygon, shape
 from shapely.strtree import STRtree
 
-OUT = Path(r"D:\urban_life_data\expanded")
+OUT = Path(os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA") or r"D:\hidden_neighborhood_data") / "expanded"
 OUT.mkdir(parents=True, exist_ok=True)
 OVERTURE_REL = "2026-11-18.0"
 
@@ -418,7 +419,7 @@ def fetch_osm_global():
             data = None
             for ep in endpoints:
                 try:
-                    r = requests.post(ep, data={"data": q}, timeout=45, headers={"User-Agent": "urban_life_research/1.0"})
+                    r = requests.post(ep, data={"data": q}, timeout=45, headers={"User-Agent": "hidden_neighborhood_research/1.0"})
                     if r.status_code == 200 and r.text.lstrip().startswith("{"):
                         data = r.json()
                         cache.write_text(r.text, encoding="utf-8")

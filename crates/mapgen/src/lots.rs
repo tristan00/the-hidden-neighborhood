@@ -204,14 +204,14 @@ fn clamp_to_map(m: &MapData, drives: &mut [sim::map::YardObject]) {
 
 pub fn garage_drives(m: &mut MapData) {
     const WIDTH: f32 = 2.6;
-    let need: Vec<usize> = (0..m.buildings.len())
-        .filter(|&gi| {
-            let b = &m.buildings[gi];
-            b.kind == BuildingKind::Garage
-                && sim::map::signed_area(&b.footprint).abs() >= MIN_GARAGE_M2
-                && garage_door_of(m, b).is_none()
-        })
+    let cands: Vec<usize> = (0..m.buildings.len())
+        .filter(|&gi| m.buildings[gi].kind == BuildingKind::Garage && sim::map::signed_area(&m.buildings[gi].footprint).abs() >= MIN_GARAGE_M2)
         .collect();
+    if cands.is_empty() {
+        return;
+    }
+    let drives = joined_drives(m);
+    let need: Vec<usize> = cands.into_iter().filter(|&gi| garage_door_with(m, &m.buildings[gi], &drives).is_none()).collect();
     if need.is_empty() {
         return;
     }
@@ -348,10 +348,36 @@ pub fn attached_garages(m: &mut MapData, sites: &[crate::plots::Site]) {
 }
 
 pub fn joined(m: &MapData, drives: &[&Vec<Vec2>]) -> Vec<bool> {
-    let touch = |a: &[Vec2], b: &[Vec2]| a.iter().any(|p| point_in_polygon(*p, b) || sim::map::dist_to_boundary(b, *p) < 0.8) || b.iter().any(|p| point_in_polygon(*p, a) || sim::map::dist_to_boundary(a, *p) < 0.8);
-    let mut joined: Vec<bool> = drives.iter().map(|o| o.iter().any(|p| crate::streets::on_carriage(m, *p, 0.4)) || m.roads.iter().chain(&m.alleys).any(|w| w.points.iter().any(|p| point_in_polygon(*p, o)))).collect();
-    while let Some(i) = (0..drives.len()).find(|&i| !joined[i] && (0..drives.len()).any(|j| joined[j] && touch(drives[i], drives[j]))) { joined[i] = true; }
+    let boxes: Vec<(Vec2, Vec2)> = drives.iter().map(|o| sim::map::bbox(o)).collect();
+    let touch = |i: usize, j: usize| {
+        let ((la, ha), (lb, hb)) = (boxes[i], boxes[j]);
+        la.x <= hb.x + 0.8 && ha.x >= lb.x - 0.8 && la.y <= hb.y + 0.8 && ha.y >= lb.y - 0.8 && {
+            let (a, b) = (drives[i], drives[j]);
+            a.iter().any(|p| point_in_polygon(*p, b) || sim::map::dist_to_boundary(b, *p) < 0.8)
+                || b.iter().any(|p| point_in_polygon(*p, a) || sim::map::dist_to_boundary(a, *p) < 0.8)
+        }
+    };
+    let mut joined: Vec<bool> = drives.iter().enumerate().map(|(i, o)| {
+        let (lo, hi) = boxes[i];
+        o.iter().any(|p| crate::streets::on_carriage(m, *p, 0.4))
+            || m.roads.iter().chain(&m.alleys).any(|w| w.points.iter().any(|p| p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y && point_in_polygon(*p, o)))
+    }).collect();
+    let mut stack: Vec<usize> = (0..drives.len()).filter(|&i| joined[i]).collect();
+    while let Some(j) = stack.pop() {
+        for i in 0..drives.len() {
+            if !joined[i] && touch(i, j) {
+                joined[i] = true;
+                stack.push(i);
+            }
+        }
+    }
     joined
+}
+
+pub fn joined_drives(m: &MapData) -> Vec<(Vec2, Vec2, &[Vec2])> {
+    let all_drives: Vec<&Vec<Vec2>> = m.yard_objects.iter().filter(|y| y.kind == sim::map::YardKind::Driveway).map(|y| &y.outline).collect();
+    let ok = if m.roads.is_empty() && m.alleys.is_empty() { vec![true; all_drives.len()] } else { joined(m, &all_drives) };
+    all_drives.into_iter().zip(ok).filter(|&(_, j)| j).map(|(o, _)| { let (lo, hi) = sim::map::bbox(o); (lo, hi, o.as_slice()) }).collect()
 }
 
 pub fn drop_stranded(m: &mut MapData) {
@@ -367,8 +393,14 @@ pub fn drop_stranded(m: &mut MapData) {
 }
 
 pub fn doorless_garages(m: &mut MapData) {
-    let shut: Vec<usize> = (0..m.buildings.len()).filter(|&i| m.buildings[i].kind == BuildingKind::Garage && sim::map::signed_area(&m.buildings[i].footprint).abs() >= MIN_GARAGE_M2)
-        .filter(|&i| garage_door_of(m, &m.buildings[i]).is_none() || !m.interiors.iter().any(|it| it.building as usize == i && it.passages.iter().any(|p| p.kind == sim::map::PassageKind::GarageDoorGap))).collect();
+    let cands: Vec<usize> = (0..m.buildings.len())
+        .filter(|&i| m.buildings[i].kind == BuildingKind::Garage && sim::map::signed_area(&m.buildings[i].footprint).abs() >= MIN_GARAGE_M2)
+        .collect();
+    if cands.is_empty() { return }
+    let drives = joined_drives(m);
+    let shut: Vec<usize> = cands.into_iter()
+        .filter(|&i| garage_door_with(m, &m.buildings[i], &drives).is_none() || !m.interiors.iter().any(|it| it.building as usize == i && it.passages.iter().any(|p| p.kind == sim::map::PassageKind::GarageDoorGap)))
+        .collect();
     for i in shut {
         if m.buildings[i].kind_source != sim::map::Source::Observed {
             m.buildings[i].kind = if m.buildings[i].height >= 4.0 { BuildingKind::Other } else { BuildingKind::Shed };
@@ -376,7 +408,7 @@ pub fn doorless_garages(m: &mut MapData) {
     }
 }
 
-pub fn garage_door_of(m: &MapData, b: &sim::map::Building) -> Option<sim::map::Door> {
+pub fn garage_door_with(m: &MapData, b: &sim::map::Building, all_drives: &[(Vec2, Vec2, &[Vec2])]) -> Option<sim::map::Door> {
     let fp = &b.footprint;
     let n = fp.len();
     if n < 3 {
@@ -384,17 +416,10 @@ pub fn garage_door_of(m: &MapData, b: &sim::map::Building) -> Option<sim::map::D
     }
     let sgn = if sim::map::signed_area(fp) >= 0.0 { 1.0 } else { -1.0 };
     let (flo, fhi) = sim::map::bbox(fp);
-    let all_drives: Vec<&Vec<Vec2>> = m.yard_objects.iter().filter(|y| y.kind == sim::map::YardKind::Driveway).map(|y| &y.outline).collect();
-    let ok = if m.roads.is_empty() && m.alleys.is_empty() { vec![true; all_drives.len()] } else { joined(m, &all_drives) };
-    let drives: Vec<&Vec<Vec2>> = all_drives
-        .into_iter()
-        .zip(ok)
-        .filter(|&(_, j)| j)
-        .map(|(o, _)| o)
-        .filter(|o| {
-            let (lo, hi) = sim::map::bbox(o);
-            lo.x <= fhi.x + 2.0 && hi.x >= flo.x - 2.0 && lo.y <= fhi.y + 2.0 && hi.y >= flo.y - 2.0
-        })
+    let drives: Vec<&[Vec2]> = all_drives
+        .iter()
+        .filter(|&&(lo, hi, _)| lo.x <= fhi.x + 2.0 && hi.x >= flo.x - 2.0 && lo.y <= fhi.y + 2.0 && hi.y >= flo.y - 2.0)
+        .map(|&(_, _, o)| o)
         .collect();
     let mut best: Option<(f32, usize, f32)> = None;
     for i in 0..n {

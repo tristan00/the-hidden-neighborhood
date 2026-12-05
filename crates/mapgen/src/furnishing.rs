@@ -3,9 +3,9 @@ use sim::core::rng::Rng;
 use sim::humans::{Growing, Thing, ThingKind};
 use sim::map::{point_in_polygon, MapData, Vec2, YardKind};
 
-fn section_targets(map: &MapData, h: &homes::Home, grid: &sim::humans::WalkGrid, reach: &std::collections::HashSet<(u32, u32)>) -> Vec<(String, Vec2)> {
-    let mut out = vec![("FrontDoor".into(), h.prop.front_door)];
-    out.extend(h.prop.back_door.map(|p| ("BackDoor".into(), p)));
+fn section_targets(map: &MapData, h: &homes::Home, grid: &sim::humans::WalkGrid, reach: &std::collections::HashSet<(u32, u32)>, shed_doors: &area::grid::SpatialGrid<Vec2>) -> Vec<Vec2> {
+    let mut out = vec![h.prop.front_door];
+    out.extend(h.prop.back_door);
     for y in h.prop.yard_objects.iter().map(|i| &map.yard_objects[*i as usize]).filter(|y| !matches!(y.kind, YardKind::Car | YardKind::Shrub | YardKind::Bay | YardKind::Driveway)) {
         let centre = homes::centroid(&y.outline);
         let walkable = matches!(y.kind, YardKind::Patio | YardKind::Deck | YardKind::Porch | YardKind::Steps);
@@ -17,31 +17,166 @@ fn section_targets(map: &MapData, h: &homes::Home, grid: &sim::humans::WalkGrid,
             candidates.push(a.lerp(b, 0.5) - ((b - a) / a.dist(b).max(0.01)).perp() * (sign * k));
         }
         let score = |p: Vec2| (!grid.cell_of(p).is_some_and(|c| reach.contains(&c)), p.dist(h.prop.front_door));
-        if let Some(p) = candidates.into_iter().filter(|p| grid.walkable(*p) && point_in_polygon(*p, &h.prop.outline)).min_by(|a, b| score(*a).partial_cmp(&score(*b)).unwrap()) { out.push((format!("{:?}:{:?}", y.kind, y.source), p)); }
+        if let Some(p) = candidates.into_iter().filter(|p| grid.walkable(*p) && point_in_polygon(*p, &h.prop.outline)).min_by(|a, b| score(*a).partial_cmp(&score(*b)).unwrap()) { out.push(p); }
     }
-    for it in map.interiors.iter().filter(|i| h.prop.outline.len() >= 3 && matches!(map.buildings[i.building as usize].kind, sim::map::BuildingKind::Shed | sim::map::BuildingKind::Garage)) {
-        for p in &it.passages {
-            for at in [p.a, p.b] { if grid.walkable(at) && point_in_polygon(at, &h.prop.outline) { out.push((format!("{:?}Door", map.buildings[it.building as usize].kind), at)); } }
-        }
+    if h.prop.outline.len() >= 3 {
+        let (lo, hi) = sim::map::bbox(&h.prop.outline);
+        shed_doors.query_rect(lo, hi, |at| {
+            if point_in_polygon(at, &h.prop.outline) { out.push(at); }
+        });
     }
     out
 }
 
-fn corridors(map: &MapData, h: &homes::Home, grid: &sim::humans::WalkGrid) -> Vec<(Vec2, Vec2)> {
-    let roots: Vec<_> = std::iter::once(h.prop.front_door).chain(h.prop.back_door).collect();
-    let reach = &h.reachable;
-    let mut out: Vec<_> = roots.iter().filter_map(|p| grid.nearest_walkable(*p, 1.5).map(|q| (*p, q))).collect();
-    for target in section_targets(map, h, grid, reach).into_iter().map(|(_, p)| p).chain(std::iter::once(h.prop.kerb)) {
-        out.push((target, target));
-        let mut starts = roots.clone();
-        starts.sort_by(|a, b| a.dist(target).total_cmp(&b.dist(target)));
-        for start in starts {
-            let Some(start) = grid.nearest_walkable(start, 1.5) else { continue; };
-            if start.dist(target) < 0.5 { continue; }
-            if let Some(path) = grid.find_path(start, target, 30.0, 30_000) {
-                let mut previous = start;
-                for p in path { out.push((previous, p)); previous = p; }
-                break;
+fn route_batch(grid: &sim::humans::WalkGrid, start: Vec2, start_cell: (u32, u32), root_dom: usize, targets: &[(usize, Vec2, (u32, u32))]) -> Vec<(usize, Vec<Vec2>)> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    const DIRS: [(i32, i32, u32); 8] = [(1, 0, 10), (-1, 0, 10), (0, 1, 10), (0, -1, 10), (1, 1, 14), (1, -1, 14), (-1, 1, 14), (-1, -1, 14)];
+    let pad = (20.0 / sim::humans::CELL_M).ceil() as i64;
+    let (mut x0, mut y0, mut x1, mut y1) = (start_cell.0 as i64, start_cell.1 as i64, start_cell.0 as i64, start_cell.1 as i64);
+    for &(_, _, tc) in targets {
+        x0 = x0.min(tc.0 as i64);
+        y0 = y0.min(tc.1 as i64);
+        x1 = x1.max(tc.0 as i64);
+        y1 = y1.max(tc.1 as i64);
+    }
+    let (x0, y0) = ((x0 - pad).max(0), (y0 - pad).max(0));
+    let (x1, y1) = ((x1 + pad).min(grid.w as i64 - 1), (y1 + pad).min(grid.h as i64 - 1));
+    let (bw, bh) = ((x1 - x0 + 1) as usize, (y1 - y0 + 1) as usize);
+    let li = |x: i64, y: i64| (y - y0) as usize * bw + (x - x0) as usize;
+    let mut g = vec![u32::MAX; bw * bh];
+    let mut from = vec![u32::MAX; bw * bh];
+    let mut goal_rem = vec![0u16; bw * bh];
+    let mut rem = 0usize;
+    for &(_, _, tc) in targets {
+        let gi = li(tc.0 as i64, tc.1 as i64);
+        if goal_rem[gi] == 0 { rem += 1; }
+        goal_rem[gi] = goal_rem[gi].saturating_add(1);
+    }
+    let s = li(start_cell.0 as i64, start_cell.1 as i64);
+    let mut heap = BinaryHeap::new();
+    g[s] = 0;
+    heap.push(Reverse((0u32, s as u32)));
+    let mut pops = 0usize;
+    while let Some(Reverse((d, iu))) = heap.pop() {
+        let i = iu as usize;
+        if d > g[i] { continue; }
+        if goal_rem[i] > 0 {
+            goal_rem[i] = 0;
+            rem -= 1;
+            if rem == 0 { break; }
+        }
+        pops += 1;
+        if pops > 24_000 { break; }
+        let (x, y) = ((i % bw) as i64 + x0, (i / bw) as i64 + y0);
+        for (dx, dy, cost) in DIRS {
+            let (nx, ny) = (x + dx as i64, y + dy as i64);
+            if nx < x0 || ny < y0 || nx > x1 || ny > y1 { continue; }
+            let n = (nx as u32, ny as u32);
+            let dom = grid.domains[(n.1 * grid.w + n.0) as usize];
+            if dom != 0 && dom != root_dom { continue; }
+            if !grid.can_step((x as u32, y as u32), n) { continue; }
+            let ni = li(nx, ny);
+            let nd = d.saturating_add(cost);
+            if nd < g[ni] {
+                g[ni] = nd;
+                from[ni] = iu;
+                heap.push(Reverse((nd, ni as u32)));
+            }
+        }
+    }
+    let mut res = Vec::new();
+    for &(ti, tb, tc) in targets {
+        let gi = li(tc.0 as i64, tc.1 as i64);
+        if g[gi] == u32::MAX { continue; }
+        let mut pts = Vec::new();
+        let mut cur = gi;
+        while cur != s {
+            pts.push(grid.centre((((cur % bw) as i64 + x0) as u32, ((cur / bw) as i64 + y0) as u32)));
+            cur = from[cur] as usize;
+        }
+        pts.reverse();
+        if pts.first().is_none_or(|p| p.dist(start) > 0.05) { pts.insert(0, grid.centre(start_cell)); }
+        pts.push(tb);
+        res.push((ti, pts));
+    }
+    res
+}
+
+fn corridors(map: &MapData, h: &homes::Home, grid: &sim::humans::WalkGrid, shed_doors: &area::grid::SpatialGrid<Vec2>) -> Vec<(Vec2, Vec2)> {
+    let raw_roots: Vec<Vec2> = std::iter::once(h.prop.front_door).chain(h.prop.back_door).collect();
+    let roots: Vec<(Vec2, (u32, u32), usize)> = raw_roots.iter().filter_map(|p| {
+        let q = grid.nearest_walkable(*p, 1.5)?;
+        let c = grid.cell_of(q)?;
+        Some((q, c, grid.domain_at(q)))
+    }).collect();
+    let mut out: Vec<(Vec2, Vec2)> = raw_roots.iter().filter_map(|p| grid.nearest_walkable(*p, 1.5).map(|q| (*p, q))).collect();
+    let mut targets: Vec<Vec2> = Vec::new();
+    for t in section_targets(map, h, grid, &h.reachable, shed_doors).into_iter().chain(std::iter::once(h.prop.kerb)) {
+        out.push((t, t));
+        if !targets.iter().any(|u| u.dist(t) < 0.3) {
+            targets.push(t);
+        }
+    }
+    if roots.is_empty() { return out; }
+    let mut per_root: Vec<Vec<(usize, Vec2, (u32, u32))>> = vec![Vec::new(); roots.len()];
+    let mut target_info: Vec<(Vec2, (u32, u32), usize)> = Vec::new();
+    for target in targets {
+        let mut order: Vec<usize> = (0..roots.len()).filter(|&ri| roots[ri].0.dist(target) >= 0.5).collect();
+        if order.is_empty() { continue; }
+        order.sort_by(|&a, &b| roots[a].0.dist(target).total_cmp(&roots[b].0.dist(target)));
+        let best_r = order[0];
+        if grid.clear_walk(roots[best_r].0, target) {
+            out.push((roots[best_r].0, target));
+            continue;
+        }
+        let Some(tb) = grid.nearest_walkable(target, 3.0) else { continue; };
+        let Some(tc) = grid.cell_of(tb) else { continue; };
+        let td = grid.domain_at(tb);
+        if h.reachable.len() < 12_000 && (td == 0 || roots.iter().any(|r| r.2 == td)) && !h.reachable.contains(&tc) {
+            continue;
+        }
+        if td != 0 && td != roots[best_r].2 {
+            for ri in order {
+                if let Some(path) = grid.find_path(roots[ri].0, target, 30.0, 30_000) {
+                    let mut prev = roots[ri].0;
+                    for p in path { out.push((prev, p)); prev = p; }
+                    break;
+                }
+            }
+            continue;
+        }
+        let ti = target_info.len();
+        target_info.push((tb, tc, best_r));
+        per_root[best_r].push((ti, tb, tc));
+    }
+    let mut solved = vec![false; target_info.len()];
+    for ri in 0..roots.len() {
+        if per_root[ri].is_empty() { continue; }
+        let (start, sc, dom) = roots[ri];
+        for (ti, path) in route_batch(grid, start, sc, dom, &per_root[ri]) {
+            solved[ti] = true;
+            let mut prev = start;
+            for p in path { out.push((prev, p)); prev = p; }
+        }
+    }
+    if roots.len() > 1 {
+        let mut fallback: Vec<Vec<(usize, Vec2, (u32, u32))>> = vec![Vec::new(); roots.len()];
+        for (ti, &(tb, tc, best_r)) in target_info.iter().enumerate() {
+            if solved[ti] { continue; }
+            let other = 1 - best_r;
+            if roots[other].0.dist(tb) < 0.5 { continue; }
+            let td = grid.domain_at(tb);
+            if td == 0 || td == roots[other].2 {
+                fallback[other].push((ti, tb, tc));
+            }
+        }
+        for ri in 0..roots.len() {
+            if fallback[ri].is_empty() { continue; }
+            let (start, sc, dom) = roots[ri];
+            for (_, path) in route_batch(grid, start, sc, dom, &fallback[ri]) {
+                let mut prev = start;
+                for p in path { out.push((prev, p)); prev = p; }
             }
         }
     }
@@ -52,9 +187,17 @@ pub(crate) struct Corridors(area::grid::SpatialGrid<(Vec2, Vec2)>);
 
 impl Corridors {
     pub(crate) fn new(map: &MapData, homes: &[homes::Home], grid: &sim::humans::WalkGrid) -> Self {
+        let mut shed_doors = area::grid::SpatialGrid::from_size(map.width.max(1.0), map.height.max(1.0), 8.0);
+        for it in map.interiors.iter().filter(|i| matches!(map.buildings[i.building as usize].kind, sim::map::BuildingKind::Shed | sim::map::BuildingKind::Garage)) {
+            for p in &it.passages {
+                for at in [p.a, p.b] {
+                    if grid.walkable(at) { shed_doors.insert_point(at, at); }
+                }
+            }
+        }
         let mut bins = area::grid::SpatialGrid::from_size(map.width.max(1.0), map.height.max(1.0), 8.0);
         let walks = map.paths.iter().flat_map(|w| w.points.windows(2).map(|s| (s[0], s[1])));
-        for (a, b) in sim::par::map(homes, |h| corridors(map, h, grid)).into_iter().flatten().chain(walks) {
+        for (a, b) in sim::par::map(homes, |h| corridors(map, h, grid, &shed_doors)).into_iter().flatten().chain(walks) {
             bins.insert_segment(a, b, 0.0, (a, b));
         }
         Self(bins)
@@ -202,16 +345,22 @@ pub fn furnish(map: &mut MapData, seed: u64, surveyed_lots: usize) {
         }
     }
     let mut final_grid = grid.clone();
-    grids::add_things(&mut final_grid, &things);
-    let owners: Vec<_> = things.iter().map(|t| homes.iter().filter(|h| point_in_polygon(t.pos, &h.prop.outline)).min_by(|a, b| a.centre.dist(t.pos).total_cmp(&b.centre.dist(t.pos))).map(|h| h.prop.home)).collect();
-    let mut keep = vec![true; things.len()];
-    for h in &homes {
-        let roots: Vec<_> = std::iter::once(h.prop.front_door).chain(h.prop.back_door).collect();
-        let after = homes::reach_from(&final_grid, &roots, 12_000);
-        for ((idx, t), owner) in things.iter().enumerate().zip(&owners) {
-            if *owner == Some(h.prop.home) && !thing_reachable(t, &final_grid, &after) { keep[idx] = false; }
+    grids::add_things_raw(&mut final_grid, &things);
+    let mut by_home: Vec<Vec<usize>> = vec![Vec::new(); homes.len()];
+    for (idx, t) in things.iter().enumerate() {
+        if let Some((hi, _)) = homes.iter().enumerate().filter(|(_, h)| point_in_polygon(t.pos, &h.prop.outline)).min_by(|(_, a), (_, b)| a.centre.dist(t.pos).total_cmp(&b.centre.dist(t.pos))) {
+            by_home[hi].push(idx);
         }
     }
+    let active: Vec<usize> = (0..homes.len()).filter(|&hi| !by_home[hi].is_empty()).collect();
+    let dropped: Vec<usize> = sim::par::map(&active, |&hi| {
+        let h = &homes[hi];
+        let roots: Vec<_> = std::iter::once(h.prop.front_door).chain(h.prop.back_door).collect();
+        let after = homes::reach_from(&final_grid, &roots, 12_000);
+        by_home[hi].iter().copied().filter(|&idx| !thing_reachable(&things[idx], &final_grid, &after)).collect::<Vec<_>>()
+    }).into_iter().flatten().collect();
+    let mut keep = vec![true; things.len()];
+    for idx in dropped { keep[idx] = false; }
     let mut it = keep.into_iter();
     things.retain(|_| it.next().unwrap_or(false));
     map.things = things;

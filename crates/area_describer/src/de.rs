@@ -222,14 +222,71 @@ fn land_tags(nutzart: &str, bez: &str) -> Option<(&'static str, &'static str)> {
 
 use area::geom::{ll_area_m2, ll_centroid, ll_inside};
 
+fn alkis_storeys(f: &Feature) -> Option<f64> {
+    ["aog", "anzahl_oberirdischer_geschosse", "geschosse", "geschosszahl"]
+        .iter()
+        .find_map(|k| f.field(k).parse::<f64>().ok())
+        .filter(|v| (1.0..=60.0).contains(v))
+}
+
+fn alkis_roof(f: &Feature) -> Option<&'static str> {
+    let raw = ["dachform", "daf"].iter().map(|k| f.field(k)).find(|v| !v.is_empty())?;
+    let low = raw.to_lowercase();
+    Some(if low.contains("1000") || low.contains("flach") {
+        "flat"
+    } else if low.contains("2100") || low.contains("pult") {
+        "skillion"
+    } else if low.contains("3100") || low.contains("sattel") {
+        "gabled"
+    } else if low.contains("3200") || low.contains("walm") && !low.contains("krüppel") {
+        "hipped"
+    } else if low.contains("3300") || low.contains("krüppel") {
+        "half-hipped"
+    } else if low.contains("3400") || low.contains("mansard") {
+        "mansard"
+    } else if low.contains("3500") || low.contains("zelt") || low.contains("pyram") {
+        "pyramidal"
+    } else {
+        return None;
+    })
+}
+
+fn alkis_purpose(funktion: &str) -> Option<&'static str> {
+    let f = funktion.to_lowercase();
+    Some(if f.contains("wohn") && (f.contains("gewerbe") || f.contains("geschäft") || f.contains("büro") || f.contains("handel")) {
+        "mixed_use"
+    } else if f.contains("handel") || f.contains("verkauf") || f.contains("einkauf") {
+        "retail"
+    } else if f.contains("büro") || f.contains("verwaltung") {
+        "office"
+    } else if f.contains("industrie") || f.contains("fabrik") || f.contains("lager") || f.contains("werkstatt") || f.contains("gewerbe") {
+        "industrial"
+    } else if f.contains("schule") {
+        "school"
+    } else if f.contains("kirche") {
+        "church"
+    } else {
+        return None;
+    })
+}
+
 pub fn apply_to_osm(osm: &mut crate::osm::Osm, r: &Registers) {
     for w in osm.ways.iter_mut().filter(|w| w.geom.len() >= 3) {
         let Some(tag) = w.tags.get("building").cloned() else { continue };
+        let c = ll_centroid(&w.geom);
+        let Some(b) = r.buildings.iter().find(|b| ll_inside(c.0, c.1, &b.ring)) else { continue };
+        if let Some(st) = alkis_storeys(b) {
+            w.tags.entry("building:levels".into()).or_insert_with(|| format!("{st}"));
+        }
+        if let Some(rf) = alkis_roof(b) {
+            w.tags.entry("roof:shape".into()).or_insert_with(|| rf.into());
+        }
+        if let Some(p) = alkis_purpose(b.field("funktion")) {
+            w.tags.entry("building:use".into()).or_insert_with(|| p.into());
+        }
         if !matches!(tag.as_str(), "yes" | "house" | "residential" | "detached" | "apartments" | "garage" | "shed" | "hut" | "roof" | "commercial" | "industrial") {
             continue;
         }
-        let c = ll_centroid(&w.geom);
-        let Some(b) = r.buildings.iter().find(|b| ll_inside(c.0, c.1, &b.ring)) else { continue };
         let Some(want) = osm_class(b.field("funktion"), ll_area_m2(&b.ring)) else { continue };
         let fits = match want {
             "house" => matches!(tag.as_str(), "house" | "detached" | "semidetached_house" | "terrace" | "apartments" | "residential"),
@@ -271,6 +328,9 @@ pub fn footprints(r: &Registers) -> Vec<crate::overture::Footprint> {
             ring: b.ring.clone(),
             class: osm_class(b.field("funktion"), ll_area_m2(&b.ring)).unwrap_or("yes").to_string(),
             source: "ALKIS".into(),
+            floors: alkis_storeys(b),
+            roof_shape: alkis_roof(b).unwrap_or("").into(),
+            purpose: alkis_purpose(b.field("funktion")).unwrap_or("").into(),
             ..Default::default()
         })
         .collect()
@@ -280,6 +340,6 @@ pub fn parcels(r: &Registers) -> Vec<crate::parcels::Parcel> {
     let homes: Vec<LatLon> = r.buildings.iter().filter(|b| matches!(osm_class(b.field("funktion"), ll_area_m2(&b.ring)), Some("house" | "apartments" | "residential"))).map(|b| ll_centroid(&b.ring)).collect();
     r.parcels
         .iter()
-        .map(|p| crate::parcels::Parcel { ring: p.ring.clone(), storeys: None, year_built: None, residential: homes.iter().any(|h| ll_inside(h.0, h.1, &p.ring)), surveyed: true, source: r.title.into() })
+        .map(|p| crate::parcels::Parcel { ring: p.ring.clone(), storeys: None, year_built: None, style: None, units: None, residential: homes.iter().any(|h| ll_inside(h.0, h.1, &p.ring)), surveyed: true, source: r.title.into() })
         .collect()
 }

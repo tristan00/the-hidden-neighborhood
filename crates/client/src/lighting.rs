@@ -67,9 +67,9 @@ pub fn sky(hour: f32) -> Sky {
     let height = smooth(0.0, 0.5, elevation.sin());
     let sun_colour = mix(Color::srgb(1.0, 0.6, 0.3), Color::srgb(1.0, 0.93, 0.83), height);
     let dusk = 4.0 * d * (1.0 - d) + d * (1.0 - smooth(0.0, 0.25, elevation.sin())) * 0.6;
-    let grey = Color::srgb(0.66, 0.69, 0.72);
-    let zenith = mix(mix(Color::srgb(0.17, 0.38, 0.75), Color::srgb(0.24, 0.34, 0.6), dusk), grey, overcast * 0.9);
-    let horizon = mix(mix(Color::srgb(0.68, 0.79, 0.92), Color::srgb(0.98, 0.70, 0.46), dusk * 0.8), grey, overcast * 0.85);
+    let grey = Color::srgb(0.64, 0.68, 0.73);
+    let zenith = mix(mix(Color::srgb(0.11, 0.30, 0.72), Color::srgb(0.18, 0.28, 0.56), dusk), grey, overcast * 0.9);
+    let horizon = mix(mix(Color::srgb(0.64, 0.78, 0.93), Color::srgb(0.98, 0.64, 0.38), dusk * 0.85), grey, overcast * 0.85);
     let night = Color::srgb(0.030, 0.040, 0.095);
     let gloom = 1.0 - 0.3 * overcast;
     Sky {
@@ -78,9 +78,9 @@ pub fn sky(hour: f32) -> Sky {
         sun_dir: sun.normalize(),
         moon_dir: moon.normalize(),
         light_colour: mix(Color::srgb(0.62, 0.72, 1.0), mix(sun_colour, Color::srgb(0.92, 0.94, 0.98), overcast), d),
-        illuminance: 1500.0 + (3400.0 + 11600.0 * height - 1500.0) * d * (1.0 - 0.8 * overcast),
-        ambient_colour: mix(Color::srgb(0.50, 0.62, 1.0), mix(Color::srgb(0.78, 0.88, 1.0), Color::srgb(1.0, 0.86, 0.72), (1.0 - height) * 0.45 * (1.0 - overcast)), d),
-        ambient: 420.0 + (110.0 - 420.0) * d,
+        illuminance: 1500.0 + (14_000.0 + 54_000.0 * height - 1500.0) * d * (1.0 - 0.80 * overcast),
+        ambient_colour: mix(Color::srgb(0.50, 0.62, 1.0), mix(Color::srgb(0.76, 0.87, 1.0), Color::srgb(1.0, 0.85, 0.70), (1.0 - height) * 0.45 * (1.0 - overcast)), d),
+        ambient: 420.0 + (220.0 - 420.0) * d,
         clear: mix(night, crate::paint::shade(horizon, gloom), d),
         zenith: mix(night, crate::paint::shade(zenith, gloom), d),
         cloud,
@@ -89,6 +89,16 @@ pub fn sky(hour: f32) -> Sky {
         lamp_glow: 0.35 + (3.2 - 0.35) * (1.0 - d),
         lamp_intensity: 950_000.0 * smooth(0.0, 0.7, 1.0 - d),
     }
+}
+
+const DAY_EV_SHIFT: f32 = 1.75;
+
+fn day_ev_shift(s: &Sky) -> f32 {
+    DAY_EV_SHIFT * s.daylight * (1.0 - 0.25 * smooth(0.7, 1.0, s.cloud))
+}
+
+pub fn day_exposure_scale(s: &Sky) -> f32 {
+    2.0_f32.powf(day_ev_shift(s))
 }
 
 #[derive(Component)]
@@ -124,11 +134,11 @@ pub struct PinnedHour(pub Option<f32>);
 fn spawn_lights(mut commands: Commands) {
     commands.spawn((
         Sun,
-        DirectionalLight { shadow_maps_enabled: true, contact_shadows_enabled: false, ..default() },
+        DirectionalLight { shadow_maps_enabled: true, contact_shadows_enabled: true, ..default() },
         CascadeShadowConfigBuilder {
-            num_cascades: 3,
-            first_cascade_far_bound: 7.0,
-            maximum_distance: 80.0,
+            num_cascades: 4,
+            first_cascade_far_bound: 9.0,
+            maximum_distance: 160.0,
             ..default()
         }
         .build(),
@@ -197,7 +207,7 @@ fn spawn_sky(
 ) {
     let dome = skies.add(SkyMaterial::default());
     let mut g = Geo::default();
-    g.lathe(Vec3::ZERO, &(0..=12).map(|i| { let a = -0.3 + i as f32 / 12.0 * (std::f32::consts::FRAC_PI_2 + 0.3); (DOME_RADIUS * a.cos(), DOME_RADIUS * a.sin()) }).collect::<Vec<_>>(), 32);
+    g.lathe(Vec3::ZERO, &(0..=12).map(|i| { let a = -0.8 + i as f32 / 12.0 * (std::f32::consts::FRAC_PI_2 + 0.8); (DOME_RADIUS * a.cos(), DOME_RADIUS * a.sin()) }).collect::<Vec<_>>(), 32);
     let mut dome_mesh = g.into_mesh();
     if let Some(bevy::mesh::Indices::U32(ix)) = dome_mesh.indices_mut() {
         ix.chunks_mut(3).for_each(|t| t.swap(1, 2));
@@ -241,28 +251,29 @@ fn update_sky(
         t.translation = at;
         *v = if s.daylight < 0.6 { Visibility::Inherited } else { Visibility::Hidden };
     }
+    let exp = day_exposure_scale(&s);
     if let Some(mut m) = assets.get_mut(&h.stars) {
-        let k = (1.0 - s.daylight * 1.6).clamp(0.0, 1.0) * 2.5 * (1.0 - s.cloud);
+        let k = (1.0 - s.daylight * 1.6).clamp(0.0, 1.0) * 2.5 * (1.0 - s.cloud) * exp;
         m.base_color = Color::linear_rgb(k, k, k);
     }
     if let Some(mut m) = skies.get_mut(&h.dome) {
         let v = |c: Color, k: f32| { let l = c.to_linear(); Vec4::new(l.red * k, l.green * k, l.blue * k, 1.0) };
         let lit = s.light_colour.to_linear();
-        let k = SKY_GAIN * (0.25 + 0.75 * s.daylight);
+        let k = SKY_GAIN * exp * (0.25 + 0.75 * s.daylight);
         m.params = SkyParams {
-            zenith: v(s.zenith, SKY_GAIN),
-            horizon: v(s.clear, SKY_GAIN),
+            zenith: v(s.zenith, SKY_GAIN * exp),
+            horizon: v(s.clear, SKY_GAIN * exp),
             sun: s.sun_dir.extend(s.daylight * (1.0 - 0.7 * smooth(0.6, 1.0, s.cloud))),
-            sun_colour: Vec4::new(lit.red, lit.green, lit.blue, 1.0) * 2.0,
+            sun_colour: Vec4::new(lit.red, lit.green, lit.blue, 1.0) * 2.6 * exp,
             cloud: Vec4::new(s.cloud, tod.hour * 60.0, (day_of_year() * 3.7) % 40.0, (crate::season::latitude() * 1.3) % 40.0),
-            cloud_colour: v(mix(Color::srgb(0.97, 0.97, 0.98), s.light_colour, 0.25), k * 1.25),
+            cloud_colour: v(mix(Color::srgb(0.97, 0.97, 0.99), s.light_colour, 0.32), k * 1.32),
         };
     }
     if let (Ok((mut t, mut v)), Some(mut m)) = (moon.single_mut(), assets.get_mut(&h.moon)) {
         t.translation = at + s.moon_dir * (DOME_RADIUS * 0.9);
         t.scale = Vec3::splat(26.0);
         *v = if s.daylight < 0.6 && s.cloud < 0.7 { Visibility::Inherited } else { Visibility::Hidden };
-        let k = (1.0 - s.daylight).max(0.0) * 2.2;
+        let k = (1.0 - s.daylight).max(0.0) * 2.2 * exp;
         m.base_color = Color::linear_rgb(0.85 * k, 0.92 * k, 1.0 * k);
     }
 }
@@ -281,12 +292,14 @@ fn apply_sky(
     tod: Res<TimeOfDay>,
     mats: Option<Res<SceneMats>>,
     mut assets: ResMut<Assets<StandardMaterial>>,
+    surfs: Option<ResMut<Assets<crate::surface::SurfaceMaterial>>>,
     mut sun: Query<(&mut DirectionalLight, &mut Transform), With<Sun>>,
     mut ambient: ResMut<GlobalAmbientLight>,
     mut clear: ResMut<ClearColor>,
     mut cam: Query<(&mut DistanceFog, &mut bevy::render::view::ColorGrading), With<FollowCamera>>,
 ) {
     let s = sky(tod.hour);
+    let exp = day_exposure_scale(&s);
     if let Ok((mut light, mut t)) = sun.single_mut() {
         light.color = s.light_colour;
         light.illuminance = s.illuminance;
@@ -296,9 +309,17 @@ fn apply_sky(
     ambient.brightness = s.ambient;
     clear.0 = s.clear;
     if let Ok((mut f, mut grade)) = cam.single_mut() {
-        grade.global.exposure = 0.5 - 1.16 * s.daylight;
+        grade.global.exposure = 0.5 - 1.16 * s.daylight - day_ev_shift(&s);
         f.color = mix(Color::srgb(0.075, 0.10, 0.20), s.clear, s.daylight);
         f.falloff = FogFalloff::from_visibility_squared(s.fog_visibility);
+    }
+    if let Some(mut surfs) = surfs {
+        let dirty: Vec<_> = surfs.iter().filter(|(_, m)| (m.extension.env.x - exp).abs() > 1e-4).map(|(id, _)| id).collect();
+        for id in dirty {
+            if let Some(mut m) = surfs.get_mut(id) {
+                m.extension.env.x = exp;
+            }
+        }
     }
     if let Some(m) = mats {
         if let Some(mut mat) = assets.get_mut(&m.lit) {
@@ -306,7 +327,7 @@ fn apply_sky(
             let glass = crate::engine::look::WINDOW_GLASS.colour().to_linear();
             let day = |g: f32, a: f32| (g / a.max(1e-3)).min(4.0);
             let (d, g) = (s.daylight, s.window_glow);
-            let mix = |day: f32| day * d + g * (1.0 - d);
+            let mix = |day: f32| (day * d + g * (1.0 - d)) * exp;
             mat.base_color = Color::linear_rgb(
                 mix(day(glass.red, amber.red)),
                 mix(day(glass.green, amber.green)),
@@ -318,7 +339,8 @@ fn apply_sky(
             mat.base_color = Color::linear_rgba(1.0, 1.0, 1.0, k);
         }
         if let Some(mut mat) = assets.get_mut(&m.glow) {
-            mat.base_color = Color::linear_rgb(s.lamp_glow, s.lamp_glow, s.lamp_glow);
+            let g = s.lamp_glow * exp;
+            mat.base_color = Color::linear_rgb(g, g, g);
         }
     }
 }

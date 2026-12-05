@@ -219,6 +219,8 @@ pub fn barrier_height(m: FenceMaterial) -> f32 {
     match m {
         FenceMaterial::Hedge => 1.4,
         FenceMaterial::ChainLink | FenceMaterial::Metal => 1.2,
+        FenceMaterial::GuardRail => 0.78,
+        FenceMaterial::TrafficBarrier => 0.85,
         _ => 1.5,
     }
 }

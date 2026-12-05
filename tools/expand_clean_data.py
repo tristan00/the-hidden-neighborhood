@@ -1,5 +1,6 @@
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from shapely.geometry import Polygon, shape
 from shapely.strtree import STRtree
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = Path(r"D:\urban_life_data\expanded\v2")
+OUT = Path(os.environ.get("HIDDEN_NEIGHBORHOOD_DATA") or os.environ.get("URBAN_LIFE_DATA") or r"D:\hidden_neighborhood_data") / "expanded" / "v2"
 sys.path.insert(0, str(ROOT / "tools"))
 from pick_test_places import TEST_PLACES
 

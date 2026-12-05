@@ -565,10 +565,10 @@ fn climb_targets(c: &Scene, b: &Body, down: bool) -> Vec<ClimbTarget> {
             continue;
         }
         let (factor, half) = match f.material {
-            FenceMaterial::Wood | FenceMaterial::Metal => (0.4, 0.04),
+            FenceMaterial::Wood | FenceMaterial::Metal | FenceMaterial::GuardRail => (0.4, 0.04),
             FenceMaterial::ChainLink => (0.3, 0.02),
             FenceMaterial::Hedge => (0.3, crate::map::hedge_half(f.height)),
-            FenceMaterial::Brick | FenceMaterial::Stone => (0.4, 0.12),
+            FenceMaterial::Brick | FenceMaterial::Stone | FenceMaterial::TrafficBarrier => (0.4, 0.12),
         };
         let link = LinkKind::Climb { grip: fence_grip(f.material) };
         let verdict = w.fence_climb(t, f, z - w.map().ground_height(q)).worst(judge(t, &LinkKind::FenceTop { width_cm: f.walkable_top_cm() }));

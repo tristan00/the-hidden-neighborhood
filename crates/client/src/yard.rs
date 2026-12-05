@@ -255,32 +255,6 @@ pub fn trellis(k: &mut Kit, len: f32, wid: f32, h: f32) {
     }
 }
 
-pub fn balcony(k: &mut Kit, len: f32, wid: f32, h: f32) {
-    let y = h.max(sim::map::BALCONY_MIN_H_M);
-    k.paint(candy(168, 166, 160), S::Concrete, 0.0)
-        .boxed(v(0.0, y - 0.08, 0.0), v(len, 0.16, wid));
-    k.paint(candy(62, 66, 72), S::Metal, 0.25);
-    for sx in [-0.36f32, 0.36] {
-        k.rod(v(sx * len, y - 0.55, -wid * 0.45), v(sx * len, y - 0.14, wid * 0.38), 0.035);
-    }
-    let rail_h = 0.98;
-    let posts = ((len / 0.18).floor() as i32).clamp(4, 24);
-    for i in 0..=posts {
-        let x = (i as f32 / posts as f32 - 0.5) * (len - 0.08);
-        k.boxed(v(x, y + rail_h * 0.5, wid * 0.46), v(0.022, rail_h, 0.022));
-    }
-    let side_p = ((wid / 0.18).floor() as i32).clamp(2, 10);
-    for sx in [-1.0f32, 1.0] {
-        for j in 0..=side_p {
-            let z = (j as f32 / side_p as f32 - 0.5) * (wid - 0.08);
-            k.boxed(v(sx * (len * 0.5 - 0.04), y + rail_h * 0.5, z), v(0.022, rail_h, 0.022));
-        }
-        k.boxed(v(sx * (len * 0.5 - 0.04), y + rail_h, 0.0), v(0.045, 0.045, wid));
-    }
-    k.boxed(v(0.0, y + rail_h, wid * 0.46), v(len, 0.045, 0.045))
-        .boxed(v(0.0, y + 0.06, wid * 0.46), v(len, 0.03, 0.03));
-}
-
 pub fn fire_escape(k: &mut Kit, len: f32, wid: f32, h: f32) {
     let s = sim::map::fire_escape_spec(wid, h);
     let iron = candy(40, 44, 48);

@@ -166,9 +166,16 @@ fn plan<'a>(http: &'a HttpClient, lat: f64, lon: f64, proj: &'a build::Projectio
     let mut plan = Plan(Vec::new());
     plan.add(Kind::Map, "OpenStreetMap", move |g| {
         let text = fetch::fetch(http, lat, lon, size)?;
-        let pois = brands::pois(&crate::osm::parse(&text)?);
+        let osm = crate::osm::parse(&text)?;
+        let pois = brands::pois(&osm);
         g.note(Kind::Places, "OSM shops and amenities", Ok(format!("{} places", pois.len())));
         g.places = Some(pois);
+        if let Ok(wd) = crate::brand_colour::fetch_building_facts(http, &osm, proj) {
+            if !wd.buildings.is_empty() {
+                g.note(Kind::Map, "Wikidata buildings", Ok(wd.counts()));
+                g.layers.push(wd);
+            }
+        }
         g.overpass = text;
         Ok(osm_counts(&g.overpass))
     });
@@ -200,6 +207,18 @@ fn plan<'a>(http: &'a HttpClient, lat: f64, lon: f64, proj: &'a build::Projectio
         let v = g.buildings.insert(overture::fetch_buildings(http, sq)?);
         let ml = v.iter().filter(|f| !f.source.contains("OpenStreetMap")).count();
         Ok(format!("{} footprints ({ml} not from OSM)", v.len()))
+    });
+    plan.add(Kind::Map, "Overture transportation", move |g| {
+        let f = overture::fetch_transportation(http, sq, proj)?;
+        let counts = f.counts();
+        g.layers.push(f);
+        Ok(counts)
+    });
+    plan.add(Kind::Map, "Overture base infrastructure", move |g| {
+        let f = overture::fetch_base(http, sq, proj)?;
+        let counts = f.counts();
+        g.layers.push(f);
+        Ok(counts)
     });
     if in_us {
         plan.add(Kind::Map, "FEMA USA Structures", move |g| {

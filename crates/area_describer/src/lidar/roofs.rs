@@ -1,7 +1,7 @@
 use super::grid::{dilate, fit_plane, median, pct, Grids};
 use super::{class, mix, Cloud};
 use crate::scene::Vec2;
-use area::geom::{bbox, centroid, dist_to_boundary, point_in_polygon, signed_area};
+use area::geom::{bbox, centroid, convex_hull, dist_to_boundary, point_in_polygon, signed_area};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RoofShape {
@@ -26,6 +26,7 @@ pub struct RoofFit {
     pub shape: RoofShape,
     pub wing_eave_m: Option<f32>,
     pub wing_share: f32,
+    pub wing_outline: Option<Vec<Vec2>>,
     pub eave_m: f32,
     pub ridge_m: f32,
     pub pitch_deg: f32,
@@ -436,6 +437,7 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
     };
     let mut wing_eave = None;
     let mut wing_share = 0.0f32;
+    let mut wing_outline = None;
     if shape != RoofShape::Flat && envelope.is_none() {
         let mut inner: Vec<f32> = pts
             .iter()
@@ -450,8 +452,22 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
         let roof_band = high.len() >= 20 && pct(&high, 0.90) - pct(&high, 0.10) <= 3.0 && pct(&high, 0.90) <= eave + 7.0;
         let two_parts = low_flat && roof_band && high.len() as f32 >= 0.3 * hs.len() as f32;
         if two_parts {
-            wing_eave = Some(pct(&high, 0.10));
+            let hi_eave = pct(&high, 0.10);
+            wing_eave = Some(hi_eave);
             wing_share = high.len() as f32 / hs.len().max(1) as f32;
+            let low_pts: Vec<Vec2> = pts
+                .iter()
+                .filter(|p| (p.2 as f32) < hi_eave - 0.5)
+                .map(|p| Vec2::new(ctr.x - shift.x + p.0 as f32, ctr.y - shift.y + p.1 as f32))
+                .collect();
+            if low_pts.len() >= 10 {
+                let hull = convex_hull(&low_pts);
+                let ha = signed_area(&hull).abs();
+                let fa = signed_area(&fp).abs();
+                if hull.len() >= 3 && ha >= 8.0 && ha <= 0.7 * fa {
+                    wing_outline = Some(hull);
+                }
+            }
         }
         if roof_band && high.len() as f32 >= 0.6 * hs.len() as f32 {
             eave = pct(&high, 0.10);
@@ -510,6 +526,7 @@ pub fn roof_of(cloud: &Cloud, g: &Grids, footprint: &[Vec2]) -> Option<RoofFit> 
         ground_observed,
         wing_eave_m: wing_eave,
         wing_share,
+        wing_outline,
         shape,
         eave_m: eave,
         ridge_m: ridge,

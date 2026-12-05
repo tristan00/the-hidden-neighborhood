@@ -51,6 +51,10 @@ pub struct Provider {
     #[serde(default)]
     pub year: Option<String>,
     #[serde(default)]
+    pub style: Option<String>,
+    #[serde(default)]
+    pub units: Option<String>,
+    #[serde(default)]
     pub use_field: Option<String>,
     #[serde(default)]
     pub residential: ResidentialRule,
@@ -66,6 +70,8 @@ pub struct Parcel {
     pub ring: Vec<LatLon>,
     pub storeys: Option<f32>,
     pub year_built: Option<u16>,
+    pub style: Option<area::HouseStyle>,
+    pub units: Option<u16>,
     pub residential: bool,
     pub surveyed: bool,
     pub source: String,
@@ -107,6 +113,11 @@ pub fn parse(p: &Provider, j: &Value) -> Vec<Parcel> {
             .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().get(..4)).and_then(|s| s.parse().ok())))
             .filter(|y| (1600.0..=2100.0).contains(y))
             .map(|y| y as u16);
+        let style = field(p.style.as_deref()).and_then(Value::as_str).and_then(layers::house_style);
+        let units = field(p.units.as_deref())
+            .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
+            .filter(|u| (1.0..=500.0).contains(u))
+            .map(|u| u.round() as u16);
         let residential = match p.use_field.as_deref() {
             Some(k) => {
                 let code = field(Some(k)).and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_f64().map(|n| format!("{n}")))).unwrap_or_default();
@@ -114,7 +125,7 @@ pub fn parse(p: &Provider, j: &Value) -> Vec<Parcel> {
             }
             None => true,
         };
-        let parcel = Parcel { ring, storeys, year_built, residential, surveyed: true, source: p.title.clone() };
+        let parcel = Parcel { ring, storeys, year_built, style, units, residential, surveyed: true, source: p.title.clone() };
         if let Some(same) = out.iter_mut().find(|q| q.ring == parcel.ring) {
             same.storeys = match (same.storeys, parcel.storeys) {
                 (Some(a), Some(b)) => Some(a.max(b)),
@@ -122,6 +133,11 @@ pub fn parse(p: &Provider, j: &Value) -> Vec<Parcel> {
             };
             same.year_built = match (same.year_built, parcel.year_built) {
                 (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            same.style = same.style.or(parcel.style);
+            same.units = match (same.units, parcel.units) {
+                (Some(a), Some(b)) => Some(a.max(b)),
                 (a, b) => a.or(b),
             };
             same.residential |= parcel.residential;

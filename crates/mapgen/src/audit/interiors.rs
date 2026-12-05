@@ -407,15 +407,7 @@ pub fn interiors(m: &MapData, out: &mut Vec<Check>) {
             inner_doors += 1;
             blocked += it.furniture.iter().any(|f| !f.kind.open_under() && (it.levels[f.level as usize].floor_z - p.bottom_z).abs() < 0.3 && crate::interior::door_hits_furniture(p, f)) as usize;
         }
-        let (short, long) = extent(&b.footprint);
-        let (eave, want, wedge) = crate::interior::storey_budget(b, short, long);
-        let g_floor = it.levels.iter().find(|l| l.kind == LevelKind::Storey).map_or(0.8, |l| l.floor_z - b.base_m);
-        let max_fit = ((eave - 0.2 - g_floor + 0.25) / 2.35).floor().max(1.0) as usize;
-        let expected_storeys = if wedge || short - 2.0 * OUTER_WALL_M < 2.6 || matches!(b.kind, BuildingKind::Shed | BuildingKind::Garage) {
-            1
-        } else {
-            want.min(max_fit)
-        };
+        let expected_storeys = b.level_plan().storeys.len();
         if expected_storeys >= 2 {
             multi_total += 1;
             let storey_ids: Vec<usize> = (0..it.levels.len()).filter(|&li| it.levels[li].kind == LevelKind::Storey).collect();

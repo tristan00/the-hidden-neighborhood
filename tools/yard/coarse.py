@@ -205,7 +205,7 @@ class DataC:
             for name in EU_TRAIN:
                 x, z = pack_eu_coarse(name)
                 self.items.append(dict(id=name, group="eu", x=x, fg=z["fg"], values=torch.from_numpy(z["values"]).to(dev), nir=float(z["nir"])))
-            bgt_root = Path(r"D:\urban_life_data\expanded\bgt_yard")
+            bgt_root = ROOT.parent / "expanded" / "bgt_yard"
             if bgt_root.exists():
                 for d in sorted(bgt_root.iterdir()):
                     pf, mf = d / "yard_pack_sharp.npy", d / "yard_pack_sharp_meta.npz"
