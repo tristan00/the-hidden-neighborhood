@@ -94,9 +94,9 @@ def _project_xy(lat0: float, lon0: float, size_m: float, lat: float, lon: float)
     return x, y
 
 
-def ensure_area(site: dict[str, Any], work_dir: Path, rebuild: bool = False) -> Path:
+def ensure_area(site: dict[str, Any], work_dir: Path) -> Path:
     area_path = work_dir / site["id"] / "area.json"
-    if not rebuild and area_path.exists() and area_path.stat().st_size > 1000:
+    if area_path.exists() and area_path.stat().st_size > 1000:
         return area_path
     area_path.parent.mkdir(parents=True, exist_ok=True)
     desc = _exe("area_describer")

@@ -321,6 +321,8 @@ def _prepare_run(args: argparse.Namespace, work: Path, run_dir: Path) -> dict[st
         sites = sites[: args.limit]
 
     work.mkdir(parents=True, exist_ok=True)
+    render_root = run_dir / "renders"
+    area_root = (work / "sites") if args.reuse_areas else render_root
     snapped_path = work / "snapped_sites.json"
     snapped_cache: dict[str, dict[str, Any]] = json.loads(snapped_path.read_text(encoding="utf-8")) if snapped_path.exists() else {}
 
@@ -348,7 +350,7 @@ def _prepare_run(args: argparse.Namespace, work: Path, run_dir: Path) -> dict[st
         t0 = time.perf_counter()
         err = ""
         try:
-            render_mod.ensure_area(site, work / "sites", rebuild=args.rebuild_areas)
+            render_mod.ensure_area(site, area_root)
         except Exception as exc:
             err = str(exc)[:300]
         ft["area_describer_s"] = round(time.perf_counter() - t0, 3)
@@ -377,7 +379,6 @@ def _prepare_run(args: argparse.Namespace, work: Path, run_dir: Path) -> dict[st
     skipped: list[dict[str, str]] = []
     per_site_timing: dict[str, Any] = {}
 
-    render_root = run_dir / "renders"
     t_ren0 = time.perf_counter()
     for i, raw_site in enumerate(sites, 1):
         site, st_photos, ae_photo, err, ft = fetched[raw_site["id"]]
@@ -390,7 +391,7 @@ def _prepare_run(args: argparse.Namespace, work: Path, run_dir: Path) -> dict[st
                 site,
                 st_photos,
                 ae_photo,
-                work / "sites",
+                area_root,
                 max_interior_rooms=args.max_interiors,
                 render_dir=render_root,
             )
@@ -559,7 +560,7 @@ def main() -> None:
     p_r.add_argument("--no-vlm", action="store_true")
     p_r.add_argument("--with-ref-vlm", action="store_true")
     p_r.add_argument("--no-build", action="store_true")
-    p_r.add_argument("--rebuild-areas", action="store_true")
+    p_r.add_argument("--reuse-areas", action="store_true")
     p_r.add_argument("--baseline")
     p_r.add_argument("--interior-ref-dir")
     p_r.add_argument("--max-street", type=int, default=6)
