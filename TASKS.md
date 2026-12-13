@@ -473,12 +473,12 @@ class values could see them before); `until` stops a rebuild after the last conc
 12-39 s per place (was 23-48 s); a holdout's `source` is a pattern (`parcels_*` withholds every parcel source:
 Saint-Denis has the cadastre twice).
 
-Numbers (2026-12-13; map / baseline):
+Numbers (2026-12-13, after rebasing on main 265f1b7; map / baseline):
 - Roof shape, OSM: Oakley 3/3 exact (always flat 0.67); Montpellier 0.60 exact (always gabled 0.80), sloped/flat
   0.90 (0.90), all 10 measured in the lidar.
 - Storeys: Oakley OSM 240, exact 0.675 (always 2: 0.821), within one 1.00; class default 26 at 0.15, counted from the
-  wall height 210 at 0.74. Montpellier BD TOPO 439, exact 0.494 (always 4: 0.282), within one 0.918 (0.665).
-  Saint-Denis BD TOPO 199, 0.568 (always 2: 0.246), within one 0.854 (0.608).
+  wall height 210 at 0.74. Montpellier BD TOPO 439, exact 0.497 (always 4: 0.282), within one 0.918 (0.665).
+  Saint-Denis BD TOPO 199, 0.558 (always 2: 0.246), within one 0.854 (0.608).
 - Height: Montpellier OSM total 484, median abs error 0.68 m (always the median: 3.0 m); BD TOPO eave 544, 1.51 m
   (3.1 m), bias -1.1 m; lidar-measured 84 at 1.52 m, class-default 16 at 8.5 m. Saint-Denis BD TOPO eave 260, 1.61 m
   (3.3 m).
