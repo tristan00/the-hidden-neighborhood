@@ -38,6 +38,12 @@ struct Params {
     low_min: f64,
     /// the `mid` band counts returns between these heights over the ground (metres)
     mid: [f64; 2],
+    /// the `prof` bands count returns between successive edges (metres over the ground)
+    #[serde(default)]
+    profile: Vec<f64>,
+    /// classification codes of vegetation returns (ASPRS LAS 1.4: 3, 4, 5 low, medium, high vegetation)
+    #[serde(default)]
+    vegetation: Vec<u8>,
     /// datasets with fewer returns per square metre than this are not used
     min_density: f64,
     script: String,
@@ -259,6 +265,8 @@ pub(super) struct Grid<'a> {
     pub above: f64,
     pub low_min: f64,
     pub mid: [f64; 2],
+    pub profile: &'a [f64],
+    pub vegetation: &'a [u8],
     pub script: &'a str,
     pub python: &'a str,
     pub packages: &'a [(String, String)],
@@ -269,7 +277,7 @@ pub(super) struct Grid<'a> {
 
 impl Params {
     fn grid(&self) -> Grid<'_> {
-        Grid { cell: self.cell, fill: self.fill, ground: &self.ground, noise: &self.noise, above: self.above, low_min: self.low_min, mid: self.mid, script: &self.script, python: &self.python, packages: &self.packages, bands: &self.bands, proj_dir: None }
+        Grid { cell: self.cell, fill: self.fill, ground: &self.ground, noise: &self.noise, above: self.above, low_min: self.low_min, mid: self.mid, profile: &self.profile, vegetation: &self.vegetation, script: &self.script, python: &self.python, packages: &self.packages, bands: &self.bands, proj_dir: None }
     }
 }
 
@@ -283,7 +291,7 @@ pub(super) fn rasterize(m: &Manifest, g: &Grid, proj: &Proj, (s, w, n, e): (f64,
     let cm = g.cell / proj.lat0.to_radians().cos();
     let (rw, rh) = (((me - mw) / cm).ceil() as usize, ((mn - ms) / cm).ceil() as usize);
     let merc_box = [mw, ms, mw + rw as f64 * cm, ms + rh as f64 * cm];
-    let params = serde_json::json!({"merc": merc_box, "wkt": wkt, "width": rw, "height": rh, "ground": g.ground, "noise": g.noise, "above": g.above, "low_min": g.low_min, "mid": g.mid, "fill_cells": (g.fill / g.cell).round() as i64, "proj_dir": g.proj_dir});
+    let params = serde_json::json!({"merc": merc_box, "wkt": wkt, "width": rw, "height": rh, "ground": g.ground, "noise": g.noise, "above": g.above, "low_min": g.low_min, "mid": g.mid, "profile": g.profile, "vegetation": g.vegetation, "bands": g.bands, "fill_cells": (g.fill / g.cell).round() as i64, "proj_dir": g.proj_dir});
     // the script's own text is part of the key: a changed script makes a new raster
     let script_text = std::fs::read(crate::core::defs::root().join(g.script)).with_context(|| format!("reading {}", g.script))?;
     let h = net::hash8(&format!("{} {} {}", serde_json::to_string(&params)?, lines.join(","), net::hash_bytes(&script_text)));

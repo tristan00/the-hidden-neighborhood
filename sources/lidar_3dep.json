@@ -45,6 +45,21 @@
    0.8,
    2.5
   ],
+  "vegetation": [
+   3,
+   4,
+   5
+  ],
+  "profile": [
+   0.25,
+   0.55,
+   0.85,
+   1.15,
+   1.45,
+   1.75,
+   2.05,
+   2.5
+  ],
   "min_density": 2.0,
   "script": "tools/ept_raster.py",
   "python": "python",
@@ -79,7 +94,16 @@
    "count",
    "density",
    "low",
-   "mid"
+   "mid",
+   "ground",
+   "mid_veg",
+   "prof0",
+   "prof1",
+   "prof2",
+   "prof3",
+   "prof4",
+   "prof5",
+   "prof6"
   ]
  }
 }

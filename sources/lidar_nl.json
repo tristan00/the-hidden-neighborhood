@@ -6,7 +6,8 @@
   "AHN6 (flown 2025-2026) is published as 1 x 1 km LAZ tiles in RD New + NAP (EPSG:7415); the tile index (the AHN 'bladwijzer', https://www.ahn.nl/dataroom) is served as OGC API Features by Ellipsis Drive, one footprint per tile with its download link in 'Puntenwolk' and the tile's RD corner in 'AHN'.",
   "Where AHN6 is not flown yet the index answers nothing (AHN5 is published only as 5 x 6.25 km sheets of several GB, too large to fetch for one place).",
   "Classes (AHN): 1 unclassified, 2 ground, 6 building, 9 water, 14 high-voltage wire, 26 civil structure.",
-  "Raster parameters as sources/lidar_fr.json: 0.5 m cells; ground and noise are ASPRS LAS 1.4 classes (2 ground; 7 low noise, 18 high noise), which the publisher's classification follows (see below)."
+  "Raster parameters as sources/lidar_fr.json: 0.5 m cells; ground and noise are ASPRS LAS 1.4 classes (2 ground; 7 low noise, 18 high noise), which the publisher's classification follows (see below).",
+  "Barrier bands as sources/lidar_fr.json (ground count, vertical profile); AHN has no vegetation class (above), so no vegetation share: hedges come from imagery."
  ],
  "role": "raster",
  "adapter": "las_tiles",
@@ -46,6 +47,17 @@
    0.8,
    2.5
   ],
+  "vegetation": [],
+  "profile": [
+   0.25,
+   0.55,
+   0.85,
+   1.15,
+   1.45,
+   1.75,
+   2.05,
+   2.5
+  ],
   "script": "tools/ept_raster.py",
   "python": "python",
   "packages": [
@@ -79,7 +91,16 @@
    "count",
    "density",
    "low",
-   "mid"
+   "mid",
+   "ground",
+   "mid_veg",
+   "prof0",
+   "prof1",
+   "prof2",
+   "prof3",
+   "prof4",
+   "prof5",
+   "prof6"
   ]
  }
 }
