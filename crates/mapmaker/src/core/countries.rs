@@ -16,6 +16,9 @@ struct Def {
     url: String,
     /// property holding the country's code
     code_field: String,
+    /// a point in no outline takes the country whose outline is nearest within this (m): the
+    /// outlines are generalised and leave harbours and river mouths of coastal cities outside
+    near_m: f64,
 }
 
 static D: OnceLock<Def> = OnceLock::new();
@@ -56,8 +59,45 @@ fn world() -> Result<&'static Vec<(String, MultiPolygon<f64>)>> {
     Ok(WORLD.get().expect("set above"))
 }
 
-/// the code of the country holding the point, or None at sea or off the outlines
+/// distance (m) from a point to a segment, on a local equirectangular plane (metres per degree
+/// of latitude from the WGS84 mean radius; short distances only)
+fn seg_m(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    const M_PER_DEG: f64 = 6_371_008.8 * std::f64::consts::PI / 180.0;
+    let k = p.1.to_radians().cos();
+    let (ax, ay, bx, by, px, py) = (a.0 * k, a.1, b.0 * k, b.1, p.0 * k, p.1);
+    let (dx, dy) = (bx - ax, by - ay);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 > 0.0 { (((px - ax) * dx + (py - ay) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+    ((px - ax - t * dx).hypot(py - ay - t * dy)) * M_PER_DEG
+}
+
+/// the code of the country holding the point; a point in no outline (a harbour the generalised
+/// coast leaves out) takes the nearest outline within `near_m`; None at sea
 pub fn at(lat: f64, lon: f64) -> Result<Option<String>> {
     let p = Point::new(lon, lat);
-    Ok(world()?.iter().find(|(_, m)| m.contains(&p)).map(|(c, _)| c.clone()))
+    let w = world()?;
+    if let Some((c, _)) = w.iter().find(|(_, m)| m.contains(&p)) {
+        return Ok(Some(c.clone()));
+    }
+    let near = defs::once(&D, "countries").near_m;
+    // only outlines whose box reaches within near_m are measured
+    let deg = near / 111_000.0 / lat.to_radians().cos().max(0.01);
+    let mut best: Option<(f64, &String)> = None;
+    for (c, m) in w {
+        let Some(bb) = geo::BoundingRect::bounding_rect(m) else { continue };
+        if lon < bb.min().x - deg || lon > bb.max().x + deg || lat < bb.min().y - deg || lat > bb.max().y + deg {
+            continue;
+        }
+        for poly in &m.0 {
+            for ring in std::iter::once(poly.exterior()).chain(poly.interiors()) {
+                for l in ring.lines() {
+                    let d = seg_m((lon, lat), (l.start.x, l.start.y), (l.end.x, l.end.y));
+                    if d <= near && best.is_none_or(|(b, _)| d < b) {
+                        best = Some((d, c));
+                    }
+                }
+            }
+        }
+    }
+    Ok(best.map(|(_, c)| c.clone()))
 }
