@@ -18,6 +18,8 @@ struct WallFit {
     sample: f64,
     /// mapped barrier types that stand on the property line as walls do (not gates or kerbs)
     barriers: String,
+    /// the type of a mapped barrier whose source states none
+    untyped: String,
     /// walls are looked for this far beyond the street's widest guess
     reach: f64,
 }
@@ -48,7 +50,7 @@ pub fn run(w: &mut World) -> Result<()> {
         .facts
         .get("barrier")
         .iter()
-        .filter(|c| crate::core::claims::matches(Some(&c.s("type").unwrap_or("fence").to_lowercase()), &d.wall.barriers))
+        .filter(|c| crate::core::claims::matches(Some(&c.s("type").unwrap_or(&d.wall.untyped).to_lowercase()), &d.wall.barriers))
         .filter_map(|c| c.line().cloned())
         .collect();
     let walls = {

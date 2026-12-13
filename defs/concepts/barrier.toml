@@ -1,8 +1,145 @@
 types = "fence|wall|hedge|retaining_wall|city_wall|guard_rail|jersey_barrier|chain"
+# the kind of a mapped barrier line whose source does not say what it is (no type, no default:
+# the lidar or the imagery may still tell, else it stays this and is counted)
+untyped = "barrier"
 height_valid = [0.3, 6.0]
 # types that may stand across a carriageway; other mapped barriers are cut where they run into one
 on_road = "jersey_barrier|chain"
 clip_min = 1.0
+# what a barrier is made of, or how it is built, when nothing states it
+unknown = "unknown"
+# a barrier on a lot line belongs to the lot this far (m) to its left at its middle, else to its right
+lot_probe = 0.5
+
+# Forms: how a barrier is built. Stated forms come from a source's words (below); the lidar tells
+# only hedge, solid (closed: boards, panels, masonry) or open (see-through: mesh, bars, pickets),
+# and a plinth under an open upper part.
+#   picket     vertical boards with gaps (OSM fence_type=picket|paling)
+#   panel      closed boards or panels (fence_type=panel|board|close_boarded)
+#   chain_link woven steel wire mesh between posts (fence_type=chain_link|mesh|wire)
+#   railing    metal bars between rails (fence_type=railing|bars|metal_bars, palisade)
+#   rail       horizontal rails between posts (fence_type=post_and_rail|split_rail|roundpole)
+#   wall       masonry or concrete, solid
+#   hedge      planted shrubs in a row
+#   guard_rail a steel beam on posts beside a road
+#   jersey     a precast concrete road barrier
+#   chain      a chain hung between posts
+#   solid, open: closed or see-through, construction unknown (lidar only)
+# The words below are matched in the source text lower-cased with every run of non-letters made
+# "_" (so "CHAIN LINK FENCE" reads chain_link_fence), first form whose word occurs wins. Words from
+# the OSM wiki pages Key:fence_type, Key:wall and Key:material, and from city planimetric layer
+# descriptions (Hamilton County CAGIS, Columbus planimetrics).
+form_words = [
+  ["guard_rail", ["guard_rail", "guardrail", "crash_barrier", "w_beam"]],
+  ["jersey", ["jersey", "concrete_barrier", "traffic_barrier"]],
+  ["chain_link", ["chain_link", "chainlink", "chain_wire", "cyclone", "mesh", "wire", "grating"]],
+  ["railing", ["railing", "metal_bars", "bars", "palisade", "wrought_iron", "ornamental", "pipe"]],
+  ["picket", ["picket", "paling", "pale"]],
+  ["rail", ["post_and_rail", "split_rail", "roundpole", "rail", "ranch"]],
+  ["panel", ["panel", "board", "close_boarded", "privacy", "stockade", "slat", "solid"]],
+  ["hedge", ["hedge", "hedgerow", "shrub"]],
+  ["wall", ["wall", "masonry", "dry_stone", "stone", "brick", "concrete", "block"]],
+]
+# source attributes read for the form, in order (OSM fence_type, a city layer's form or type text)
+form_attrs = ["fence_type", "form", "type_text"]
+# materials, same matching; OSM Key:material and Key:wall values
+material_words = [
+  ["wood", ["wood", "timber", "cedar", "log", "split_rail", "roundpole", "stockade"]],
+  ["metal", ["metal", "steel", "iron", "alumin", "chain_link", "chainlink", "wire", "mesh", "bars", "galvan"]],
+  ["vinyl", ["vinyl", "pvc", "plastic", "composite"]],
+  ["brick", ["brick"]],
+  ["stone", ["stone", "flint", "granite", "limestone", "rubble", "gabion"]],
+  ["concrete", ["concrete", "cement", "block", "cinder", "precast", "breeze"]],
+  ["glass", ["glass"]],
+  ["plant", ["hedge", "shrub"]],
+]
+material_attrs = ["material", "wall", "fence_type", "form", "type_text"]
+# a form that fixes the material by what it is (chain-link fabric is steel wire: ASTM A392; a
+# W-beam guard rail is steel: AASHTO M180; a jersey barrier is precast concrete; a hedge is plants)
+form_material = { chain_link = "metal", guard_rail = "metal", jersey = "concrete", hedge = "plant" }
+# a mapped kind that fixes the form by what it is
+kind_form = { hedge = "hedge", wall = "wall", retaining_wall = "wall", city_wall = "wall", guard_rail = "guard_rail", jersey_barrier = "jersey", chain = "chain" }
+# the kind of an untyped barrier (or one the lidar found) given by its form
+form_kind = { hedge = "hedge", open = "fence", chain_link = "fence", picket = "fence", panel = "fence", railing = "fence", rail = "fence", wall = "wall", guard_rail = "guard_rail", jersey = "jersey_barrier" }
+# a wall-kind barrier whose source also states an open form stands that form on a plinth (OSM
+# barrier=wall with fence_type=railing: railings on a low wall); its height from the lidar profile,
+# else `plinth_height`: no source states a plinth's height and no standard fixes it, so this is a
+# drawing value and the plinth's height is counted as inferred
+wall_kinds = "wall|retaining_wall|city_wall"
+open_forms = "railing|picket|chain_link|rail"
+plinth_height = 0.6
+
+# heights of barriers whose source has none and the lidar did not see: the place's tagged median
+# (inferred), else the default (inferred)
+[kind]
+fence = { height = { measure = "median", kind = "barrier", attr = "height", where = { type = "fence" }, valid = [0.5, 3.0], min_samples = 10, default = 1.5 } }
+wall = { height = { measure = "median", kind = "barrier", attr = "height", where = { type = "wall" }, valid = [0.3, 4.0], min_samples = 10, default = 1.2 } }
+retaining_wall = { height = 1.0 }
+hedge = { height = { measure = "median", kind = "barrier", attr = "height", where = { type = "hedge" }, valid = [0.5, 4.0], min_samples = 10, default = 1.8 } }
+# AASHTO Roadside Design Guide: W-beam rail top 27-31 in (0.69-0.79 m)
+guard_rail = { height = 0.8 }
+# New Jersey shape barrier: 32 in (0.81 m)
+jersey_barrier = { height = 0.8 }
+chain = { height = 0.6 }
+city_wall = { height = 3.0 }
+barrier = { height = { measure = "median", kind = "barrier", attr = "height", valid = [0.3, 4.0], min_samples = 10, default = 1.5 } }
+
+# each barrier's own lidar: the cells along its line, sampled every `sample` m; at each sample the
+# cells across the line within `reach` (a mapped line lies within a cell or two of what it maps)
+[own_lidar]
+raster = "lidar"
+height_band = "height"
+ground_band = "ground"
+mid_band = "mid"
+veg_band = "mid_veg"
+# the vertical profile bands and their edges (m over the ground; the `profile` of
+# sources/lidar_*.json, which writes one band per pair of edges)
+profile = ["prof0", "prof1", "prof2", "prof3", "prof4", "prof5", "prof6"]
+profile_edges = [0.25, 0.55, 0.85, 1.15, 1.45, 1.75, 2.05, 2.5]
+sample = 0.5
+reach = 1.0
+# a cell stands when its surface is this high over the ground (m): lower is lawn and kerb (the
+# lidar's vertical accuracy is 0.1 m RMSE, 3DEP QL2 and IGN LiDAR HD)
+stand = 0.5
+# ... and at most this high: the top of the fences the lidar detectors look for ([lidar] height);
+# a taller cell over the line is a crown or a roof hiding the barrier
+top = 3.0
+# the barrier is seen when this share of its samples stand
+min_seen = 0.5
+# the open ground beside the barrier, for how much of the ground the barrier lets through, is
+# this far to either side (m)
+side = 1.5
+# hedge: this share of the returns at fence height are classified vegetation (surveys that classify
+# it: IGN LiDAR HD does, the Ohio 3DEP surveys do not). ORIGIN lidar/features.rs judged a hedge at
+# a 0.5 vegetation-class share along the line. The share of returns splitting their pulse (ORIGIN's
+# test where no class exists) does not tell here: at 37-68 returns/m2 the edges of walls split
+# them as much as foliage (Montpellier mapped walls 0.57, canopy hedges 0.76, measured)
+veg_min = 0.5
+# open or solid: the share of the ground returns found beside the barrier that its own cells get.
+# From the geometry of 0.5 m cells: a closed barrier blocks its top (a wall of 0.2 m and more: 40 %
+# of the cell and more) and, for the oblique pulses (scan angles to 20 degrees off nadir), a strip
+# as wide as its height times tan 20 degrees beside it; mesh or bars block 10-20 % of the view.
+# Measured on the mapped barriers here the shares overlap widely (Montpellier walls 0.26-0.60,
+# railings 0.45-0.52, Oakley fences 0.50-0.83): only the clear ends are told, between them the
+# form stays unknown
+open_min = 0.8
+solid_max = 0.35
+# a plinth: the densest profile band lies under the barrier's top by at least `plinth_gap` (m),
+# and the bands above it hold between `upper` shares of the barrier's returns (something stands
+# on it, but sparse: bars, not a wall)
+plinth_gap = 0.5
+# ... and its top is no higher than this (m): a plinth under railings is a low wall, knee to waist
+# high; a dense band higher up is the top of a fence or wall with branches over it
+plinth_max = 1.15
+upper = [0.1, 0.5]
+# a hedge or wall wider than this across (m) is a blob (a shrub bed, a parked car), not a line
+max_thickness = 3.0
+
+# imagery: the share of a barrier's samples on vegetation in the aerial cover; a barrier the lidar
+# did not see with this share is a hedge
+[imagery]
+classes = ["vegetation"]
+hedge_min = 0.7
 
 [hedge]
 canopy = "canopy"
@@ -13,16 +150,6 @@ reach = 1.0
 clear = 3.0
 sample = 1.0
 min_len = 4.0
-
-[kind]
-fence = { height = { measure = "median", kind = "barrier", attr = "height", where = { type = "fence" }, valid = [0.5, 3.0], min_samples = 10, default = 1.5 }, material = { measure = "mode", kind = "barrier", attr = "material", where = { type = "fence" }, min_samples = 10, default = "wood" } }
-wall = { height = { measure = "median", kind = "barrier", attr = "height", where = { type = "wall" }, valid = [0.3, 4.0], min_samples = 10, default = 1.2 }, material = "brick" }
-retaining_wall = { height = 1.0, material = "stone" }
-hedge = { height = { measure = "median", kind = "barrier", attr = "height", where = { type = "hedge" }, valid = [0.5, 4.0], min_samples = 10, default = 1.8 }, material = "hedge" }
-guard_rail = { height = 0.8, material = "metal" }
-jersey_barrier = { height = 0.8, material = "concrete" }
-chain = { height = 0.6, material = "metal" }
-city_wall = { height = 3.0, material = "stone" }
 
 [lidar]
 raster = "lidar"
@@ -39,7 +166,6 @@ max_width = 1.0
 building_gap = 1.0
 mapped_gap = 1.5
 simplify = 0.5
-kind = "fence"
 
 # fences along lot lines: returns at fence height along a lot line more often than in the yards
 [lot_lidar]
@@ -58,4 +184,5 @@ sample = 0.5
 z = 3.0
 min_len = 4.0
 building_gap = 1.0
-kind = "fence"
+# a sample is a hit when the `mid` band counts at least this many returns at fence height
+min_hits = 1.0

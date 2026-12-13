@@ -168,7 +168,9 @@ pub struct Gate {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Barrier {
+    /// fence, wall, hedge, ...; "barrier" when no source states what it is
     pub kind: String,
+    /// "unknown" when no source states it
     pub material: String,
     pub line: Vec<Pt>,
     pub height: f64,
@@ -176,6 +178,28 @@ pub struct Barrier {
     pub lot: Option<usize>,
     pub inferred: bool,
     pub source: String,
+    /// how it is built (defs/concepts/barrier.toml forms): picket, panel, chain_link, railing, rail,
+    /// wall, hedge, ...; solid or open when only the lidar saw it; "unknown" when nothing says
+    #[serde(default)]
+    pub form: String,
+    /// a solid plinth under the barrier (a low wall under railings)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<BarrierBase>,
+    /// measured across the line in the lidar (m)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thickness: Option<f64>,
+    /// share of the ground's lidar returns that come through the barrier (0 solid, 1 open)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub see_through: Option<f64>,
+    /// attribute -> the source that gave it (a fact source, a raster, "place_median", "default")
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub attr_src: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct BarrierBase {
+    pub height: f64,
+    pub material: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

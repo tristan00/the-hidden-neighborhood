@@ -320,7 +320,9 @@
    "geom": "line",
    "attrs": {
     "type": "barrier",
-    "material": "fence_type|material|wall",
+    "fence_type": "fence_type",
+    "material": "material",
+    "wall": "wall",
     "height": "height"
    }
   },
