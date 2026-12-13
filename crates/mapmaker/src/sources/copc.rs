@@ -66,6 +66,7 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         python: &p.python,
         packages: &p.packages,
         bands: &p.bands,
+        proj_dir: None,
     };
     let b = box_in(&g, &p.crs, (s, w, n, e), &cache)?;
     // whole tiles are downloaded once: reading a box by range requests takes thousands of requests,

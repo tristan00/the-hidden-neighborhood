@@ -1,0 +1,85 @@
+{
+ "id": "lidar_ch",
+ "name": "Switzerland lidar: swisstopo swissSURFACE3D classified point clouds, 1 km zipped LAS tiles (STAC)",
+ "license": "swisstopo Open Government Data (free use, attribution: swisstopo)",
+ "notes": [
+  "The STAC collection ch.swisstopo.swisssurface3d (data.geo.admin.ch) holds one item per 1 km tile and survey year (id swisssurface3d_<year>_<east km>-<north km>), with the LAS 1.4 points zipped (asset .las.zip). The newest year of each tile is read.",
+  "Points in LV95 (EPSG:2056) with LN02 heights (metres).",
+  "Classes (swisstopo swissSURFACE3D product description): 1 unclassified, 2 ground, 3 vegetation, 6 building, 7 low point (noise), 9 water, 17 bridge.",
+  "Raster parameters as sources/lidar_fr.json: 0.5 m cells; ground and noise are ASPRS LAS 1.4 classes (2 ground; 7 low noise, 18 high noise), which the publisher's classification follows (see below)."
+ ],
+ "role": "raster",
+ "adapter": "las_tiles",
+ "priority": 0,
+ "coverage": [
+  [
+   45.8,
+   5.9,
+   47.85,
+   10.5
+  ]
+ ],
+ "provides": "lidar",
+ "tile_zoom": 0,
+ "params": {
+  "tiles": {
+   "kind": "features",
+   "url": "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swisssurface3d/items?bbox={w},{s},{e},{n}&limit=100",
+   "max_pages": 5,
+   "key": "{id|after:_}",
+   "edition": "{datetime}",
+   "asset_suffix": ".las.zip"
+  },
+  "crs": "EPSG:2056",
+  "cell": 0.5,
+  "fill": 1.0,
+  "ground": [
+   2
+  ],
+  "noise": [
+   7,
+   18
+  ],
+  "above": 2.0,
+  "low_min": 0.5,
+  "mid": [
+   0.8,
+   2.5
+  ],
+  "script": "tools/ept_raster.py",
+  "python": "python",
+  "packages": [
+   [
+    "laspy",
+    "laspy"
+   ],
+   [
+    "lazrs",
+    "lazrs"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ],
+   [
+    "scipy",
+    "scipy"
+   ],
+   [
+    "pyproj",
+    "pyproj"
+   ]
+  ],
+  "bands": [
+   "dtm",
+   "dsm",
+   "height",
+   "multi",
+   "first",
+   "count",
+   "density",
+   "low",
+   "mid"
+  ]
+ }
+}

@@ -2,11 +2,15 @@
 # usage: ept_raster.py <list of laz paths> <out> <params json>
 #        a list line "copc<TAB>path<TAB>xmin ymin xmax ymax" reads only that box (in the points' own
 #        coordinates) of a cloud-optimised point cloud (COPC) file
-#        ept_raster.py --box <json {wkt, lonlat [w,s,e,n]}>: prints {"box": the lon/lat box in the
+#        a list line "las<TAB>path<TAB>member<TAB>xmin ymin xmax ymax" reads the points in that box of
+#        a whole LAS/LAZ tile, a chunk at a time; a zipped tile is read from its member (empty: every
+#        .las/.laz member); a zipped LAZ member is unpacked once next to the zip (LAZ needs seeking)
+#        ept_raster.py --box <json {wkt, lonlat [w,s,e,n], proj_dir}>: prints {"box": the lon/lat box in the
 #        WKT's coordinates [w,s,e,n], "unit_m": metres in one of its horizontal units}
 # params: merc [w,s,e,n], wkt (the points' coordinate system, null for Web Mercator; heights are in
 #   its vertical unit, else its horizontal one), width, height, ground [classes], noise [classes], above (m), low_min (m), mid [lo, hi] (m),
-#   fill_cells: a cell no return fell in takes the nearest cell's values within this many cells (dsm, multi, first, low)
+#   fill_cells: a cell no return fell in takes the nearest cell's values within this many cells (dsm, multi, first, low),
+#   proj_dir (also in --box): a folder of PROJ grid files the transformation needs (null: none)
 # out: float32 bands in this order, each width*height, row 0 north:
 #   dtm     mean ground elevation (holes filled from the nearest ground cell)
 #   dsm     highest return (holes from the dtm)
@@ -17,12 +21,21 @@
 #   density all returns per cell
 #   low     lowest return above `low_min` over the ground (0 where none): under a crown, its base
 #   mid     returns between `mid` [lo, hi] metres over the ground (fences and walls, even under crowns)
-import sys, json
+import sys, json, os, shutil, zipfile
 import numpy as np
+
+
+def proj_grids(d):
+    """PROJ looks for grid files in `d` too (a transformation without its grid is metres off)"""
+    if d:
+        import pyproj
+        pyproj.datadir.append_data_dir(d)
+
 
 if sys.argv[1] == "--box":
     from pyproj import CRS, Transformer
     a = json.loads(sys.argv[2])
+    proj_grids(a.get("proj_dir"))
     crs = CRS.from_user_input(a["wkt"])
     horiz = crs.sub_crs_list[0] if crs.is_compound else crs
     t = Transformer.from_crs(4326, horiz, always_xy=True)
@@ -51,30 +64,72 @@ low_min = p["low_min"]
 to_merc, zscale = None, 1.0
 if p.get("wkt"):
     from pyproj import CRS, Transformer
+    proj_grids(p.get("proj_dir"))
     crs = CRS.from_user_input(p["wkt"])
     horiz = crs.sub_crs_list[0] if crs.is_compound else crs
     to_merc = Transformer.from_crs(horiz, 3857, always_xy=True)
     vert = crs.sub_crs_list[1] if crs.is_compound else horiz
     zscale = vert.axis_info[-1].unit_conversion_factor
-xs, ys, zs, cl, rn, nr = [], [], [], [], [], []
-def read(f):
-    if f.startswith("copc\t"):
-        _, url, b = f.split("\t")
-        x0, y0, x1, y1 = map(float, b.split())
-        with laspy.CopcReader.open(url) as r:
-            return r.query(bounds=laspy.copc.Bounds(mins=np.array([x0, y0]), maxs=np.array([x1, y1])))
-    return laspy.read(f)
 
+# points read at a time from a whole tile: bounds memory, does not change the result
+CHUNK = 2_000_000
+
+
+def las_sources(path, member):
+    """the LAS/LAZ streams of a tile file: the file itself, or members of a zip"""
+    if not zipfile.is_zipfile(path):
+        yield open(path, "rb")
+        return
+    with zipfile.ZipFile(path) as z:
+        names = [member] if member else [i for i in z.namelist() if i.lower().endswith((".las", ".laz"))]
+        if not names:
+            sys.exit(f"{path}: the zip holds no .las/.laz member")
+        for name in names:
+            if name.lower().endswith(".laz"):
+                unpacked = f"{path}.{os.path.basename(name)}"
+                if not os.path.exists(unpacked):
+                    with z.open(name) as src, open(unpacked + ".part", "wb") as dst:
+                        shutil.copyfileobj(src, dst, 1 << 24)
+                    os.replace(unpacked + ".part", unpacked)
+                yield open(unpacked, "rb")
+            else:
+                yield z.open(name)
+
+
+def records(f):
+    """the point records of one list line, in parts"""
+    parts = f.split("\t")
+    if parts[0] == "copc":
+        x0, y0, x1, y1 = map(float, parts[2].split())
+        with laspy.CopcReader.open(parts[1]) as r:
+            yield r.query(bounds=laspy.copc.Bounds(mins=np.array([x0, y0]), maxs=np.array([x1, y1])))
+    elif parts[0] == "las":
+        x0, y0, x1, y1 = map(float, parts[3].split())
+        for src in las_sources(parts[1], parts[2]):
+            with src, laspy.open(src) as r:
+                h = r.header
+                if h.maxs[0] < x0 or h.mins[0] > x1 or h.maxs[1] < y0 or h.mins[1] > y1:
+                    continue
+                for c in r.chunk_iterator(CHUNK):
+                    cx, cy = np.asarray(c.x), np.asarray(c.y)
+                    k = (cx >= x0) & (cx <= x1) & (cy >= y0) & (cy <= y1)
+                    if k.any():
+                        yield c[k]
+    else:
+        yield laspy.read(f)
+
+
+xs, ys, zs, cl, rn, nr = [], [], [], [], [], []
 for f in paths:
-    las = read(f)
-    x, y = np.asarray(las.x), np.asarray(las.y)
-    if to_merc is not None:
-        x, y = to_merc.transform(x, y)
-    k = (x >= w) & (x < e) & (y >= s) & (y < n)
-    if not k.any():
-        continue
-    xs.append(x[k]); ys.append(y[k]); zs.append(np.asarray(las.z)[k] * zscale)
-    cl.append(np.asarray(las.classification)[k]); rn.append(np.asarray(las.return_number)[k]); nr.append(np.asarray(las.number_of_returns)[k])
+    for las in records(f):
+        x, y = np.asarray(las.x), np.asarray(las.y)
+        if to_merc is not None:
+            x, y = to_merc.transform(x, y)
+        k = (x >= w) & (x < e) & (y >= s) & (y < n)
+        if not k.any():
+            continue
+        xs.append(x[k]); ys.append(y[k]); zs.append(np.asarray(las.z)[k] * zscale)
+        cl.append(np.asarray(las.classification)[k]); rn.append(np.asarray(las.return_number)[k]); nr.append(np.asarray(las.number_of_returns)[k])
 if not xs:
     sys.exit("no points in the box")
 x = np.concatenate(xs); y = np.concatenate(ys); z = np.concatenate(zs)
