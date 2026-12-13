@@ -104,6 +104,9 @@ struct Def {
     spacing: f64,
     /// most photos one service compares per run; more are thinned by an even stride
     max_photos: usize,
+    /// seconds a run spends starting image downloads; photos not yet fetched then wait for the next
+    /// run (images are cached, so each run adds to what the last fetched)
+    fetch_budget_s: f64,
     /// photos taken with the sun lower than this (degrees above the horizon) are left out
     min_sun_elev_deg: f64,
     pano_deg: f64,
@@ -531,14 +534,25 @@ fn range(r: [f64; 3]) -> Vec<f64> {
 pub fn run(map_dir: &Path, fitted: bool) -> Result<()> {
     let d: Def = defs::load("photos")?;
     let map: Map = serde_json::from_slice(&std::fs::read(map_dir.join("map.json")).context("map.json")?)?;
-    for path in &d.services {
-        let svc: Service = serde_json::from_slice(&std::fs::read(defs::root().join(path)).with_context(|| path.clone())?)?;
-        match run_service(map_dir, fitted, &d, &svc, &map)? {
-            Some(line) => println!("{line}"),
-            None => println!("{}: no daylight photos with a heading inside this square", svc.id),
+    let svcs: Vec<Service> = d.services.iter().map(|path| Ok(serde_json::from_slice(&std::fs::read(defs::root().join(path)).with_context(|| path.clone())?)?)).collect::<Result<_>>()?;
+    // the services are independent: each is checked at the same time as the others, so a slow one
+    // does not hold the rest back
+    let results: Vec<Result<Option<String>>> = std::thread::scope(|sc| {
+        let hs: Vec<_> = svcs.iter().map(|svc| sc.spawn(|| run_service(map_dir, fitted, &d, svc, &map))).collect();
+        hs.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(anyhow::anyhow!("photo service thread panicked")))).collect()
+    });
+    let mut first_err = None;
+    for (svc, r) in svcs.iter().zip(results) {
+        match r {
+            Ok(Some(line)) => println!("{line}"),
+            Ok(None) => println!("{}: no daylight photos with a heading inside this square fetched in this run", svc.id),
+            Err(e) => {
+                println!("{}: {e:#}", svc.id);
+                first_err.get_or_insert(e);
+            }
         }
     }
-    Ok(())
+    first_err.map_or(Ok(()), Err)
 }
 
 fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) -> Result<Option<String>> {
@@ -625,16 +639,27 @@ fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) 
     }
     let at_spacing = chosen.len();
     let cap = svc.max_photos.unwrap_or(d.max_photos);
+    let at_kept = at_spacing.min(cap);
     if chosen.len() > cap {
         let stride = chosen.len() as f64 / cap as f64;
         chosen = (0..cap).map(|i| chosen[(i as f64 * stride) as usize].clone()).collect();
         eprintln!("{}: {} photos at spacing, every {:.2}th kept ({})", svc.id, at_spacing, stride, cap);
     }
-    // images: one the service lists but does not deliver is left out, and reported
-    let got: Vec<std::result::Result<PathBuf, String>> = chosen
+    // images: one the service lists but does not deliver is left out, and reported; one not started
+    // within the fetch budget waits for the next run
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(d.fetch_budget_s);
+    let deferred = std::sync::atomic::AtomicUsize::new(0);
+    // the service's own pool, as many threads as requests one host takes at once: none waits for a
+    // slot past the budget, and a slow service does not hold the threads of another
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(net::def().per_host).build()?;
+    let got: Vec<std::result::Result<PathBuf, String>> = pool.install(|| chosen
         .par_iter()
         .map(|(p, _)| {
             let path = cache.join("img").join(format!("{}.jpg", p.id));
+            if !path.exists() && std::time::Instant::now() > deadline {
+                deferred.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return Err(String::new());
+            }
             let got = net::cached_bytes(&path, || net::get(&p.url)).map(|_| path.clone()).map_err(|e| format!("{}: {:#}", p.id, e))?;
             // a panorama is cut to the view along the photo's heading (its centre column looks
             // along the stated azimuth)
@@ -652,8 +677,15 @@ fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) 
                 _ => Ok(got),
             }
         })
-        .collect();
-    let not_served: Vec<String> = got.iter().filter_map(|g| g.as_ref().err().cloned()).collect();
+        .collect());
+    let deferred = deferred.into_inner();
+    let not_served: Vec<String> = got.iter().filter_map(|g| g.as_ref().err().filter(|e| !e.is_empty()).cloned()).collect();
+    if deferred > 0 {
+        eprintln!("{}: {} photos not fetched within the {} s budget: run again to add them", svc.id, deferred, d.fetch_budget_s);
+    }
+    if got.iter().all(|g| g.is_err()) && deferred > 0 && not_served.is_empty() {
+        return Ok(None);
+    }
     let (chosen, img_paths): (Vec<(Photo, [f64; 2])>, Vec<PathBuf>) = chosen.into_iter().zip(got).filter_map(|(c, g)| g.ok().map(|p| (c, p))).unzip();
     if chosen.is_empty() {
         bail!("{} served none of the photos inside this map square: {}", svc.id, not_served.join("; "));
@@ -1038,7 +1070,7 @@ fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) 
             "median": quantile(&stated_off, 0.5), "p90": quantile(&stated_off, 0.9),
             "within_heading_agree": stated_off.iter().filter(|o| **o <= d.heading_agree).count(),
         },
-        "photos_inside_at_spacing": at_spacing, "photos_kept": chosen.len(), "without_heading": no_heading, "headings_taken_from_travel": from_travel, "not_served": not_served,
+        "photos_inside_at_spacing": at_spacing, "photos_kept": at_kept, "photos_deferred_to_next_run": deferred, "without_heading": no_heading, "headings_taken_from_travel": from_travel, "not_served": not_served,
         "compared": per_photo.len(),
         "drives": drive_fit, "groups": summary,
         "photo_classes_the_map_has_no_counterpart_for_px": only, "photo_only_px_total": total,

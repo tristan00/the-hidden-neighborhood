@@ -7,6 +7,9 @@ spacing = 15.0
 # photo from the services, 6 at once per host), and 200 photos already give share estimates good
 # to a few points; the report states how many were at spacing and how many kept
 max_photos = 200
+# seconds a run spends starting image downloads (KartaView's CDN takes 17-60 s a photo): the rest
+# wait for the next run, which finds the fetched ones cached; the report counts them
+fetch_budget_s = 60.0
 # daylight: the sun no lower than civil twilight (6 degrees below the horizon) at the photo's UTC
 # time and position (defs/sun.toml)
 min_sun_elev_deg = -6.0
