@@ -54,7 +54,13 @@ pub fn build_with(place: Place, ledger: Ledger, adjust: impl FnOnce(&mut sources
 }
 
 /// Fuse what the sources delivered and run every concept in pipeline order.
-pub fn assemble(place: Place, fetched: sources::Fetched, mut ledger: Ledger) -> Result<World> {
+pub fn assemble(place: Place, fetched: sources::Fetched, ledger: Ledger) -> Result<World> {
+    assemble_until(place, fetched, ledger, None)
+}
+
+/// As `assemble`, stopping after the concept `until` (held-out checks of what earlier concepts make
+/// need not run the rest).
+pub fn assemble_until(place: Place, fetched: sources::Fetched, mut ledger: Ledger, until: Option<&str>) -> Result<World> {
     let t = Instant::now();
     let facts = fuse::fuse(fetched.facts, &mut ledger);
     ledger.stage("fusion", t);
@@ -74,10 +80,16 @@ pub fn assemble(place: Place, fetched: sources::Fetched, mut ledger: Ledger) -> 
         }
     }
     let p: Pipeline = defs::load("pipeline")?;
+    if let Some(u) = until.filter(|u| !p.build.iter().any(|n| n == u)) {
+        bail!("no concept {u} in defs/pipeline.toml");
+    }
     for name in &p.build {
         let t = Instant::now();
         concepts::run(name, &mut w)?;
         w.ledger.stage(name, t);
+        if until == Some(name.as_str()) {
+            break;
+        }
     }
     finish(&mut w);
     Ok(w)

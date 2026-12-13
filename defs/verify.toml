@@ -1,7 +1,13 @@
 # held-out verification (`mapmaker verify`): each holdout withholds one source's claims of one kind,
 # rebuilds, and compares the map with what was withheld. Reach is how far (m) a map object may be
-# from a withheld one and still count as the same thing.
+# from a withheld one and still count as the same thing. `until` stops a rebuild after that concept
+# when no later concept changes what is compared (buildings' attributes are final after `lot`, which
+# may reclass a building by its parcel; street widths after `street_zone`; aerial cover after
+# `aerial_cover`), so the whole verify stays near a minute per place.
 sample = 1.0
+# a map building covering more than half a withheld footprint stands on it (more than half: at most
+# one map building can)
+building_match = 0.5
 
 [[holdout]]
 name = "city tree inventory"
@@ -16,6 +22,7 @@ name = "county building footprints"
 source = "buildings_arcgis"
 kind = "building"
 compare = "buildings"
+until = "lot"
 
 [[holdout]]
 name = "OSM building heights"
@@ -23,6 +30,7 @@ source = "osm"
 kind = "building"
 compare = "heights"
 attrs = "height|levels"
+until = "lot"
 
 [[holdout]]
 name = "city fences"
@@ -55,6 +63,7 @@ source = "osm"
 kind = "shop"
 compare = "businesses"
 reach = 2.0
+until = "lot"
 
 [[holdout]]
 name = "OSM roof shapes"
@@ -62,5 +71,121 @@ source = "osm"
 kind = "building"
 compare = "roofs"
 attrs = "roof_shape"
+until = "lot"
 # sloped shapes (the rest are flat)
 kinds = "gabled|hipped|pyramidal|half-hipped|gambrel|mansard|skillion|saltbox|round|dome|onion|cone"
+
+# register storeys and eave heights (BD TOPO: hauteur is the eave height, sources/buildings_fr.json)
+[[holdout]]
+name = "BD TOPO heights and storeys"
+source = "buildings_fr"
+kind = "building"
+compare = "heights"
+attrs = "eave_height|levels"
+until = "lot"
+
+# materials: each compared on its own, with always-the-commonest-material beside it
+[[holdout]]
+name = "OSM wall materials"
+source = "osm"
+kind = "building"
+compare = "materials"
+attrs = "wall_material"
+until = "lot"
+
+[[holdout]]
+name = "OSM roof materials"
+source = "osm"
+kind = "building"
+compare = "materials"
+attrs = "roof_material"
+until = "lot"
+
+[[holdout]]
+name = "BD TOPO wall materials"
+source = "buildings_fr"
+kind = "building"
+compare = "materials"
+attrs = "wall_material"
+until = "lot"
+
+[[holdout]]
+name = "BD TOPO roof materials"
+source = "buildings_fr"
+kind = "building"
+compare = "materials"
+attrs = "roof_material"
+until = "lot"
+
+# land cover: mapped cover areas against the aerial cover per cell (the aerial cover reads imagery,
+# lidar and footprints, never these areas). A mapped area is the ground cover it states; a paved one
+# only where its surface is stated. Classes whose agreeing map class does not exist (water) show
+# what the map reads there.
+[[holdout]]
+name = "OSM land cover"
+source = "osm"
+kind = "wood|scrub|landuse|parking|water|pool|leisure_area|paved_area|road_area"
+compare = "cover"
+until = "aerial_cover"
+[[holdout.truth]]
+class = "wood"
+kind = "wood"
+agrees = "tree"
+[[holdout.truth]]
+class = "scrub"
+kind = "scrub"
+agrees = "tree|vegetation"
+[[holdout.truth]]
+class = "grass"
+kind = "landuse"
+where = { use = "grass|meadow|village_green|grassland" }
+agrees = "vegetation"
+[[holdout.truth]]
+class = "grass"
+kind = "leisure_area"
+where = { surface = "grass" }
+agrees = "vegetation"
+[[holdout.truth]]
+class = "bare"
+kind = "landuse"
+where = { use = "sand|beach|bare_rock" }
+agrees = "bare"
+[[holdout.truth]]
+class = "paved"
+kind = "parking|paved_area|road_area|leisure_area"
+where = { surface = "asphalt|concrete|concrete:*|paved|paving_stones|sett|cobblestone|unhewn_cobblestone|bricks" }
+agrees = "paved|concrete"
+[[holdout.truth]]
+class = "water"
+kind = "water|pool"
+agrees = "water"
+
+# lots: withheld parcels against the map's lots, beside each block as one lot. Panoptic quality
+# matches at IoU above 0.5 (its definition, Kirillov et al. 2019); boundary tolerance 1 m, the
+# 30 m edge and the 30-15000 m2 lot sizes are the earlier evaluation's (tools/lots/score.py TOL,
+# tools/eval_describer.py score_property_site)
+# every parcel source is withheld (two sources can carry the same cadastre)
+[[holdout]]
+name = "parcels"
+source = "parcels_*"
+kind = "parcel"
+compare = "lots"
+until = "lot"
+match_iou = 0.5
+tolerance = 1.0
+edge = 30.0
+area = [30.0, 15000.0]
+
+# street widths: the map street drawn from the same road lies on it; parallel within about 25
+# degrees (cos 0.9) keeps cross streets out at junctions; roads of at least 25 m inside the square,
+# as the earlier street evaluation (tools/eval_describer.py score_streets_g)
+[[holdout]]
+name = "OSM road widths"
+source = "osm"
+kind = "road"
+compare = "widths"
+attrs = "width"
+until = "street_zone"
+reach = 2.0
+parallel = 0.9
+min_length = 25.0
