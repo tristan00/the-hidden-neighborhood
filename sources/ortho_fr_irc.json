@@ -1,0 +1,34 @@
+{
+ "id": "ortho_fr_irc",
+ "name": "IGN BD ORTHO IRC (France, colour infrared), Géoplateforme WMTS",
+ "license": "Licence Ouverte Etalab 2.0 (IGN)",
+ "notes": [
+  "Layer ORTHOIMAGERY.ORTHOPHOTOS.IRC in the PM matrix set: the same BD ORTHO flights as the colour layer, false colour with near infrared in the red channel, red in green and green in blue (IGN BD ORTHO IRC product description).",
+  "Zoom 19 as the colour layer (about 0.22 m/px at 43N)."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "nir_ortho",
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS.IRC&STYLE=normal&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/jpeg",
+  "zoom": 19,
+  "tile_px": 256,
+  "bands": [
+   "nir",
+   "red",
+   "green"
+  ],
+  "max_tiles": 600
+ },
+ "radius_m": 260.0
+}

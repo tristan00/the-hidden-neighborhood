@@ -1,5 +1,5 @@
 # rasters shifted onto a reference by the offset that best correlates them; pairs run in order,
-# and a reference read later includes its own shift (the canopy follows NAIP onto the orthophoto)
+# and a reference read later includes its own shift (the canopy follows the near-infrared image onto the orthophoto)
 max_shift_m = 10.0
 step_m = 0.5
 min_gain = 0.02
@@ -7,13 +7,15 @@ coarse_sample_m = 3.0
 refine_steps = 3
 
 [[pairs]]
-moving = "naip"
-moving_expr = "luma"
+moving = "nir_ortho"
+# red: the one band every near-infrared image (NAIP 4-band, colour-infrared flights) shares with an
+# RGB orthophoto
+moving_expr = "red"
 reference = "ortho"
-reference_expr = "luma"
+reference_expr = "red"
 
 [[pairs]]
 moving = "meta_canopy"
 moving_expr = "height"
-reference = "naip"
+reference = "nir_ortho"
 reference_expr = "ndvi"

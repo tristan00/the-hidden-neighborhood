@@ -1,5 +1,5 @@
 # Land cover per cell from imagery and models. First class whose conditions all hold wins: the
-# fine orthophoto model decides roofs and pavement (its brightness, concrete from asphalt); canopy height decides crowns; NAIP vegetation
+# fine orthophoto model decides roofs and pavement (its brightness, concrete from asphalt); canopy height decides crowns; near-infrared vegetation
 # index decides vegetation over what is left; without a near-infrared image the model's vegetation
 # classes, and without the model greenness from colour.
 cell = 0.25
@@ -8,7 +8,7 @@ unknown = "unknown"
 
 [[layer]]
 name = "ndvi"
-raster = "naip"
+raster = "nir_ortho"
 expr = "ndvi"
 [[layer]]
 name = "chm"
@@ -18,15 +18,15 @@ expr = "height"
 name = "luma"
 raster = "ortho"
 expr = "luma"
-# greenness from plain colour (excess green), where no near-infrared image exists (NAIP is
-# US-only; most national orthophotos are RGB)
+# greenness from plain colour (excess green), where no near-infrared image exists (most national orthophotos
+# are RGB only)
 [[layer]]
 name = "exg"
 raster = "ortho"
 expr = "exg"
 [[layer]]
 name = "nluma"
-raster = "naip"
+raster = "nir_ortho"
 expr = "luma"
 [[layer]]
 name = "height"
@@ -136,7 +136,9 @@ range = { ndvi = ["-inf", "otsu"], footprint = ["-inf", 0.5] }
 [[class]]
 name = "vegetation"
 range = { ndvi = ["otsu", "inf"] }
+# low growth the near infrared shows is not green: dry grass or bare soil. The model's "clutter"
+# (whatever is none of its classes) stays unknown: not being green does not make it ground.
 [[class]]
 name = "bare"
 range = { ndvi = ["-inf", "otsu"] }
-is = { seg = "low_vegetation|clutter" }
+is = { seg = "low_vegetation" }

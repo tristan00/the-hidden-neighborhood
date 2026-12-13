@@ -10,7 +10,7 @@ open_cells = 1
 # lidar returns from young street trees too
 sees_small_trees = true
 # dense evergreen crowns and palms return single pulses: green in the near infrared counts too
-green = { raster = "naip", nir = "nir", red = "red", roofs = "building", min_cells = 1000 }
+green = { raster = "nir_ortho", nir = "nir", red = "red", roofs = "building", min_cells = 1000 }
 
 [[from]]
 raster = "meta_canopy"

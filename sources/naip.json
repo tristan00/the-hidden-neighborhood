@@ -3,6 +3,7 @@
  "name": "USDA NAIP imagery (USGS National Map)",
  "license": "public domain",
  "role": "raster",
+ "provides": "nir_ortho",
  "adapter": "arcgis_image",
  "priority": 0,
  "coverage": [
@@ -29,5 +30,8 @@
   "max_px": 4000,
   "nodata": 0.0,
   "max_nodata_share": 0.5
- }
+ },
+ "notes": [
+  "Provides \"nir_ortho\": an orthophoto with a near-infrared band (any country's colour-infrared flight serves under the same name)."
+ ]
 }
