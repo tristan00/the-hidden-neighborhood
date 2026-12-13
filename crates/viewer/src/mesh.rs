@@ -5,6 +5,8 @@
 use crate::cfg::{lin, pick, Cfg, Palette, RoofForm};
 use crate::map::{polygons, signed_area, Building, Door, Map, Pt, Terrain};
 
+mod fence;
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct V {
@@ -314,36 +316,8 @@ pub fn build(map: &Map, cfg: &Cfg, pal: &Palette) -> Mesh {
         }
     }
     m.rigid = None;
-    // barriers, gate spans in the gate colour
-    for b in &map.barriers {
-        let col = lin(*pal.barrier.get(&b.kind).unwrap_or(&pal.barrier_default));
-        let gate = lin(pal.gate);
-        let wid = *pick(&cfg.barrier.thickness, &b.kind);
-        let mut along = 0.0;
-        for s in b.line.windows(2) {
-            let (a, e) = (s[0], s[1]);
-            let len = ((e[0] - a[0]).powi(2) + (e[1] - a[1]).powi(2)).sqrt();
-            if len <= 0.0 {
-                continue;
-            }
-            let mut cuts = vec![0.0, len];
-            for g in &b.gates {
-                for x in [g.from - along, g.to - along] {
-                    if x > 0.0 && x < len {
-                        cuts.push(x);
-                    }
-                }
-            }
-            cuts.sort_by(|x, y| x.total_cmp(y));
-            for w in cuts.windows(2) {
-                let mid = along + (w[0] + w[1]) / 2.0;
-                let in_gate = b.gates.iter().any(|g| mid >= g.from && mid <= g.to);
-                let p = |u: f64| [a[0] + (e[0] - a[0]) * u / len, a[1] + (e[1] - a[1]) * u / len];
-                m.bar(p(w[0]), p(w[1]), wid, 0.0, b.height, if in_gate { gate } else { col });
-            }
-            along += len;
-        }
-    }
+    // barriers by form, gate spans in the gate colour
+    fence::draw(&mut m, map, cfg, pal);
     // trees: a trunk to the crown's middle, the crown a solid of revolution with its form's outline
     // (defs/viewer.toml [tree.form]); a palm: a trunk to its top and a rosette of leaves
     let t = &cfg.tree;

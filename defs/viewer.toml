@@ -1,5 +1,6 @@
-# Native viewer (crates/viewer, `mapview`). Ground-surface, barrier, shrub, tree and marking colours
-# come from render.toml (one palette for the plan and the 3D view); these are the 3D-only settings.
+# Native viewer (crates/viewer, `mapview`). Ground-surface, shrub, tree and marking colours come
+# from render.toml (one palette for the plan and the 3D view); these are the 3D-only settings.
+# Barriers are coloured by material here ([barrier.material]); the plan colours them by kind.
 
 size = [1280, 800]
 # vertical field of view (degrees)
@@ -199,7 +200,8 @@ width = 0.18
 blade = [[0.0, 0.0, 0.0], [0.35, 0.1, 0.8], [0.7, -0.15, 1.0], [1.0, -0.5, 0.3]]
 
 
-# barrier thickness (m) by kind; others get default
+# barrier thickness (m) by kind, for a barrier whose form is unknown (drawn as a plain bar); others
+# get default
 [barrier.thickness]
 fence = 0.06
 wall = 0.3
@@ -209,6 +211,106 @@ hedge = 0.9
 guard_rail = 0.1
 railing = 0.06
 default = 0.15
+
+# barrier colour by material (map barrier.material); default: a material no source states, drawn
+# in a neutral grey
+[barrier.material]
+wood = [150, 115, 80]
+metal = [62, 64, 66]
+vinyl = [232, 232, 226]
+brick = [150, 85, 65]
+stone = [165, 158, 145]
+concrete = [182, 182, 176]
+glass = [175, 200, 210]
+plant = [40, 95, 40]
+default = [150, 148, 142]
+
+# barrier forms (map barrier.form): the parts drawn, in metres (crates/viewer/src/cfg.rs Form)
+# a masonry garden wall: one brick thick (215 mm, BS EN 771-1 brick length) under a coping
+[barrier.form.wall]
+slab = 0.215
+coping = [0.03, 0.06]
+# closed, construction unknown (seen in the lidar): a plain slab
+[barrier.form.solid]
+slab = 0.1
+# close boards between posts: 1.83 m panels (6 ft, BS 1722-5 close-boarded) on 100 mm posts
+[barrier.form.panel]
+slab = 0.03
+post = 0.1
+spacing = 1.83
+# picket: 90 mm pickets (3.5 in) with 60 mm gaps on two rails, posts 2.44 m (8 ft) apart
+[barrier.form.picket]
+post = 0.1
+spacing = 2.44
+rails = [0.2, 0.75]
+rail = 0.09
+rail_depth = 0.04
+bar = 0.09
+bar_depth = 0.02
+gap = 0.06
+point = 0.06
+# chain link: line posts at most 3.05 m (10 ft, ASTM F567) apart, a top rail, 50 mm fabric drawn
+# as a 0.3 m diamond mesh
+[barrier.form.chain_link]
+post = 0.06
+spacing = 3.05
+rails = [1.0]
+rail = 0.04
+rail_depth = 0.04
+mesh = 0.3
+wire = 0.012
+# railing: 20 mm bars with gaps under 100 mm (the 100 mm sphere rule, UK Approved Document K and
+# IBC 1015.4 for guards), a top and a bottom rail, posts 2 m apart
+[barrier.form.railing]
+post = 0.05
+spacing = 2.0
+rails = [0.06, 0.97]
+rail = 0.04
+rail_depth = 0.03
+bar = 0.02
+gap = 0.1
+# post and rail: three rails on posts 2.44 m (8 ft) apart
+[barrier.form.rail]
+post = 0.12
+spacing = 2.44
+rails = [0.25, 0.55, 0.85]
+rail = 0.1
+rail_depth = 0.06
+# see-through, construction unknown (seen in the lidar): posts with a top and a bottom rail and
+# sparse uprights
+[barrier.form.open]
+post = 0.06
+spacing = 2.5
+rails = [0.08, 0.97]
+rail = 0.04
+rail_depth = 0.03
+bar = 0.015
+gap = 0.25
+# a hedge: as thick as measured, else this, its top corners rounded
+[barrier.form.hedge]
+slab = 0.9
+round = 0.25
+# W-beam guard rail: a 310 mm beam (AASHTO M180) at the top on posts 1.905 m (6 ft 3 in) apart
+[barrier.form.guard_rail]
+post = 0.15
+spacing = 1.905
+rails = [0.8]
+rail = 0.31
+rail_depth = 0.08
+# New Jersey shape concrete barrier: 610 mm base, 150 mm top, 810 mm tall (FHWA)
+[barrier.form.jersey]
+profile = [[-0.305, 0.0], [0.305, 0.0], [0.255, 0.1], [0.075, 0.4], [0.075, 1.0], [-0.075, 1.0], [-0.075, 0.4], [-0.255, 0.1]]
+# a chain between posts
+[barrier.form.chain]
+post = 0.08
+spacing = 2.0
+rails = [0.9]
+rail = 0.03
+rail_depth = 0.03
+# a plinth under a barrier (map barrier.base): one brick thick under a coping
+[barrier.form.plinth]
+slab = 0.215
+coping = [0.03, 0.05]
 
 [wire]
 width = 0.03
