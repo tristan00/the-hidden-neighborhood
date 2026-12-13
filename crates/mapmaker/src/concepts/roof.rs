@@ -159,7 +159,7 @@ pub fn run(w: &mut World) -> Result<()> {
         w.ledger.gap("roof materials and colours", format!("{unknown} roofs: no source states the material nearby and no orthophoto gives the colour"));
     }
     if !colour_unread.is_empty() {
-        w.ledger.gap("roof colours stated in a form not read (defs/colours.toml)", format!("{} roofs: {:?}", colour_unread.len(), colour_unread.iter().take(10).collect::<Vec<_>>()));
+        w.ledger.gap("roof colours stated in a form not read (defs/colours.toml)", format!("{} roofs: {:?}", colour_unread.len(), crate::core::ledger::examples(colour_unread.iter())));
     }
     w.ledger.observe("roof colours from the orthophoto", coloured);
     Ok(())

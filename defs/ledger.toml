@@ -1,0 +1,5 @@
+# The ledger (out/<id>/ledger.json): how its lines are written.
+
+# A gap or conflict line gives its full count, then lists at most this many of the keys it counts as
+# examples. A reading aid only (the count is always complete); ten keeps one line readable.
+examples = 10

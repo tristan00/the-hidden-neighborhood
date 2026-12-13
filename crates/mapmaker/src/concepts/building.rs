@@ -199,12 +199,12 @@ pub fn run(w: &mut World) -> Result<()> {
         let key = format!("{attr}_unread");
         let codes: Vec<String> = out.iter().filter_map(|b| b.claim.attrs.get(&key).map(|v| v.to_string())).collect();
         if !codes.is_empty() {
-            w.ledger.gap(&format!("building {attr} codes no code table names"), format!("{} buildings: {:?}", codes.len(), codes.iter().take(10).collect::<Vec<_>>()));
+            w.ledger.gap(&format!("building {attr} codes no code table names"), format!("{} buildings: {:?}", codes.len(), crate::core::ledger::examples(codes.iter())));
         }
     }
     let unread: Vec<String> = out.iter().filter(|b| b.b.wall_colour.is_empty()).filter_map(|b| b.claim.s("colour").map(String::from)).collect();
     if !unread.is_empty() {
-        w.ledger.gap("building wall colours stated in a form not read (defs/colours.toml)", format!("{} buildings: {:?}", unread.len(), unread.iter().take(10).collect::<Vec<_>>()));
+        w.ledger.gap("building wall colours stated in a form not read (defs/colours.toml)", format!("{} buildings: {:?}", unread.len(), crate::core::ledger::examples(unread.iter())));
     }
     w.ledger.infer("building wall materials", out.iter().filter(|b| b.b.inferred.iter().any(|x| x == "wall_material")).count());
     w.ledger.observe("buildings with a stated year built", out.iter().filter(|b| b.b.year.is_some()).count());
@@ -214,7 +214,7 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("buildings with stated storeys in the roof", out.iter().filter(|b| b.b.roof_levels.is_some()).count());
     let unread: Vec<String> = out.iter().filter(|b| b.b.year.is_none()).filter_map(|b| b.claim.s("start_date").map(String::from)).collect();
     if !unread.is_empty() {
-        w.ledger.gap("building start dates stated in a form not read as a year", format!("{} buildings: {:?}", unread.len(), unread.iter().take(10).collect::<Vec<_>>()));
+        w.ledger.gap("building start dates stated in a form not read as a year", format!("{} buildings: {:?}", unread.len(), crate::core::ledger::examples(unread.iter())));
     }
     w.ledger.observe("buildings", out.len());
     w.bld = out;
