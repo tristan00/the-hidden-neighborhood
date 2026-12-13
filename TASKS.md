@@ -473,6 +473,9 @@ Ported from ORIGIN `crates/client/src/fences.rs` (form builders: posts, rails, b
 | F8 | Most lidar-only lines stay form unknown (see-through between 0.35 and 0.8): needs a better see-through measure (per-return, not per-cell) | todo |
 | F9 | Plinth candidates in surveys without a vegetation class may be shrubs under a fence (Oakley 3) | todo: check against photos |
 | F10 | Photo check (defs/photos.toml [scene.barrier]) maps by kind; kind `barrier` (untyped, unknown form) is ignored there; hedges by form are mapped as kind hedge | todo: map by form |
+| F11 | The barrier bands for the `las_tiles` manifests too (after the rebase onto the national-lidar adapter): the same script and band list; vegetation classes as each publisher documents them (swissSURFACE3D 3; EA and Scotland ASPRS 3-5; AHN and NRW have no vegetation class, so hedges there come from imagery) | done in the manifests; not built on a place there |
+
+After the rebase onto main (265f1b7), rebuilt from the same cache: Clintonville 196 barriers: unknown 107, hedge 44, solid 26, open 16, chain_link 2, wall 1; Montpellier 136: unknown 53, wall 42, hedge 15, solid 12, open 9, railing 4, open on a plinth 1. The totals and the canopy hedges (Clintonville 26 -> 4) changed with main itself (main alone: 196 and 136 barriers, 4 canopy hedges); the forms of the lines both have are as in the table above. `mapmaker check` identical to main alone on both.
 
 Numbers (before = this branch's baseline commit 3b531ed, after = this section's commits; same cache):
 
