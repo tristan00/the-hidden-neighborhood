@@ -193,7 +193,7 @@ pub fn fetch_all(dir: &Path, proj: &Proj, half: f64, ledger: &mut Ledger) -> Res
     });
     f.rasters = rp.into_iter().map(|(_, r)| r).collect();
     if f.rasters.len() < before {
-        ledger.gap("rasters given by more than one source (the finest kept)", dropped.join("; "));
+        ledger.gap("rasters given by more than one source (the higher priority, then the finest, kept)", dropped.join("; "));
     }
     for m in models {
         let t = Instant::now();

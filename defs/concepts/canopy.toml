@@ -12,14 +12,6 @@ sees_small_trees = true
 # dense evergreen crowns and palms return single pulses: green in the near infrared counts too
 green = { raster = "nir_ortho", nir = "nir", red = "red", roofs = "building", min_cells = 1000 }
 
-# a published vegetation height model: a national lidar surface minus terrain with buildings taken
-# out by the publisher (sources/trees_gb_ea_vom.json, the EA Vegetation Object Model, 1 m); lidar
-# sees young street trees, as above
-[[from]]
-raster = "vegetation_height"
-band = "height"
-sees_small_trees = true
-
 [[from]]
 raster = "meta_canopy"
 band = "height"

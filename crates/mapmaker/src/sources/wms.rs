@@ -37,6 +37,48 @@ struct Params {
     nodata: Option<f64>,
     /// more no-data (tiff) or pure white/black (rgb) than this share: no coverage here
     max_nodata_share: f64,
+    /// bands whose no-data pixels take the value of the nearest pixel with data (tiff): a terrain
+    /// model has no ground under buildings and water, which the lidar rasters fill from the nearest
+    /// ground cell too (tools/ept_raster.py); an input band is filled before `difference`, the
+    /// difference's own band after it. The count filled is in the ledger note.
+    #[serde(default)]
+    fill_nearest: Vec<String>,
+    /// ... only within this distance (m) of a pixel with data: holes under buildings and water
+    /// are filled, a service's edge inside the square is not extended
+    #[serde(default)]
+    fill_max_m: f64,
+}
+
+/// no-data (NaN) pixels of a w x h band within `max` pixels of a pixel with data take the value of
+/// the nearest one (breadth first over the 8 neighbours, so distance in pixels by the chessboard
+/// metric); the count filled
+fn fill_nearest(v: &mut [f32], w: usize, h: usize, max: usize) -> usize {
+    let mut dist = vec![0usize; v.len()];
+    let mut q: std::collections::VecDeque<usize> = (0..v.len()).filter(|&i| v[i].is_finite()).collect();
+    if q.is_empty() {
+        return 0;
+    }
+    let mut n = 0;
+    while let Some(i) = q.pop_front() {
+        if dist[i] >= max {
+            continue;
+        }
+        let (x, y) = ((i % w) as i64, (i / w) as i64);
+        for (dx, dy) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+            let (nx, ny) = (x + dx, y + dy);
+            if nx < 0 || ny < 0 || nx >= w as i64 || ny >= h as i64 {
+                continue;
+            }
+            let j = ny as usize * w + nx as usize;
+            if !v[j].is_finite() {
+                v[j] = v[i];
+                dist[j] = dist[i] + 1;
+                n += 1;
+                q.push_back(j);
+            }
+        }
+    }
+    n
 }
 
 pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
@@ -111,23 +153,58 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
         }
     }
     let mut names = if p.format == "rgb" { vec!["red".to_string(), "green".into(), "blue".into()] } else { p.bands.clone() };
+    // no-data share as the service answered it, before any fill
+    let empty = (0..pw * ph)
+        .filter(|&i| match p.format.as_str() {
+            "rgb" => (0..3).all(|b| data[b][i] >= 254.0) || (0..3).all(|b| data[b][i] <= 1.0),
+            _ => !data[0][i].is_finite(),
+        })
+        .count();
+    if !p.fill_nearest.is_empty() && p.fill_max_m <= 0.0 {
+        bail!("{}: fill_nearest needs fill_max_m", m.id);
+    }
+    let mut filled: Vec<String> = vec![];
+    for f in &p.fill_nearest {
+        if let Some(i) = names.iter().position(|x| x == f) {
+            let n = fill_nearest(&mut data[i], pw, ph, (p.fill_max_m / p.pixel_m) as usize);
+            filled.push(format!("{f}: {n} px"));
+        } else if p.difference.as_ref().is_none_or(|d| &d[0] != f) {
+            bail!("{}: fill_nearest names band {f}, which it does not have", m.id);
+        }
+    }
     if let Some([name, a, b]) = &p.difference {
         let ia = names.iter().position(|x| x == a).with_context(|| format!("{}: no band {a}", m.id))?;
         let ib = names.iter().position(|x| x == b).with_context(|| format!("{}: no band {b}", m.id))?;
         let d: Vec<f32> = data[ia].iter().zip(&data[ib]).map(|(x, y)| x - y).collect();
         data.push(d);
         names.push(name.clone());
+        if p.fill_nearest.contains(name) {
+            let n = fill_nearest(data.last_mut().expect("pushed above"), pw, ph, (p.fill_max_m / p.pixel_m) as usize);
+            filled.push(format!("{name}: {n} px"));
+        }
     }
-    let empty = (0..pw * ph)
-        .filter(|&i| match (p.format.as_str(), p.nodata) {
-            ("rgb", _) => (0..3).all(|b| data[b][i] >= 254.0) || (0..3).all(|b| data[b][i] <= 1.0),
-            _ => !data[0][i].is_finite(),
-        })
-        .count();
     if empty as f64 > p.max_nodata_share * (pw * ph) as f64 {
         return Ok(Got::Nothing(format!("{empty} of {} pixels have no data", pw * ph)));
     }
     let band_data: Vec<Band> = if p.format == "rgb" { data.into_iter().map(|v| Band::U8(v.into_iter().map(|x| x as u8).collect())).collect() } else { data.into_iter().map(Band::F32).collect() };
     let (rw, rh) = (pw, ph);
-    Ok(Got::Raster(Raster { source: m.raster_name(), bands: names, w: rw, h: rh, data: band_data, merc: [mw, mn - ph as f64 * res, mw + pw as f64 * res, mn], proj: *proj, shift: P { x: 0.0, y: 0.0 } }, hit, format!("{cols}x{rows} piece(s)")))
+    Ok(Got::Raster(Raster { source: m.raster_name(), bands: names, w: rw, h: rh, data: band_data, merc: [mw, mn - ph as f64 * res, mw + pw as f64 * res, mn], proj: *proj, shift: P { x: 0.0, y: 0.0 } }, hit, format!("{cols}x{rows} piece(s){}", if filled.is_empty() { String::new() } else { format!("; no-data filled from the nearest pixel with data: {}", filled.join(", ")) })))
+}
+
+#[cfg(test)]
+mod tests {
+    /// holes take the nearest value; a band with no data at all stays empty
+    #[test]
+    fn holes_take_the_nearest_value() {
+        let n = f32::NAN;
+        let mut v = vec![1.0, n, n, n, n, 5.0];
+        assert_eq!(super::fill_nearest(&mut v, 3, 2, 9), 4);
+        assert_eq!(v, vec![1.0, 1.0, 5.0, 1.0, 1.0, 5.0]);
+        let mut e = vec![n; 4];
+        assert_eq!(super::fill_nearest(&mut e, 2, 2, 9), 0);
+        // only within the distance: one pixel from the data
+        let mut r = vec![1.0, n, n, n];
+        assert_eq!(super::fill_nearest(&mut r, 4, 1, 1), 1);
+        assert!(r[1] == 1.0 && r[2].is_nan());
+    }
 }
