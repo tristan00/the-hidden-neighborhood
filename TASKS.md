@@ -628,9 +628,9 @@ Left out (not in sources/), with the reason:
   trees_au_adelaide, trees_au_perth, trees_nz_thames_coromandel; Antwerpen trees_be_antwerpen,
   furniture_be_antwerpen_{parken,verkeerslichten,zitmeubilair} (terms read 2026-12-13: the tree layer states only
   "use as reference", the city's other layers "Copyright Stad Antwerpen" with a Word terms file, no open licence);
-  Rotterdam trees/signs/street lights/fences (services state nothing, terms not found); 52 Canadian Appendix E layers
+  Rotterdam trees/signs/street lights/fences (services state nothing, terms not found); 58 Canadian layers (Appendix E and extras)
   whose drafts say "the layer states no licence" (Halifax, Fredericton, Oakville, Sarnia bus stops; PEI guard rails;
-  Greater Vernon, North Cowichan, Victoria hydrants; 11 manhole, 15 storm-inlet, 8 street-light layers; 4 retaining-wall
+  Greater Vernon, North Cowichan, Victoria hydrants; 9 manhole, 13 storm-inlet, 8 street-light layers; 4 retaining-wall
   layers; Woolwich sidewalks; Abbotsford, Kitchener, London-sample signs; Edmonton cabinets; 9 tree layers; Vancouver
   benches; Lake Country ortho); Oxford University buildings and parking, Edinburgh University shuttle stops.
 - Fails at a normal place inside its coverage: dem_gb_england and trees_gb_ea_vom (environment.data.gov.uk WCS answers
