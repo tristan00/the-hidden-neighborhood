@@ -22,6 +22,7 @@ pub struct Map {
     pub markings: Vec<Marking>,
     pub bridges: Vec<Bridge>,
     pub wires: Vec<Wire>,
+    pub rails: Vec<Rail>,
     /// the ground's height; none where the map is flat
     pub terrain: Option<Terrain>,
 }
@@ -84,6 +85,15 @@ pub struct Street {
 pub struct Surface {
     pub kind: String,
     pub rings: Rings,
+    /// height above the ground (a sidewalk behind a raised curb)
+    pub lift: f64,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Rail {
+    pub line: Vec<Pt>,
+    pub gauge: f64,
 }
 
 #[derive(Deserialize, Default)]
