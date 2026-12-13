@@ -5,6 +5,7 @@ pub mod arcgis;
 pub mod copc;
 pub mod ept;
 pub mod features;
+pub mod gbif;
 mod wms;
 mod xyz;
 pub mod geocode;
@@ -59,6 +60,7 @@ fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]) -> Result
         "ept" => ept::fetch(m, proj, half),
         "copc_index" => copc::fetch(m, proj, half),
         "features" => features::fetch(m, proj, half),
+        "gbif_facets" => gbif::fetch(m, proj, half),
         "xyz" => xyz::fetch(m, proj, half),
         "wms" => wms::fetch(m, proj, half),
         "pmtiles" => pmtiles::fetch(m, proj, half),

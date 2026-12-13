@@ -344,7 +344,10 @@
    "kind": "tree",
    "geom": "point",
    "attrs": {
-    "species": "species|genus|taxon|species:en",
+    "species": "species|taxon",
+    "genus": "genus",
+    "common": "species:en|species:fr|species:de|species:es|species:it|species:nl|taxon:en|taxon:fr|genus:en|genus:fr",
+    "cultivar": "taxon:cultivar|cultivar",
     "leaf_type": "leaf_type",
     "leaf_cycle": "leaf_cycle",
     "height": "height",

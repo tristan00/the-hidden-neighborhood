@@ -22,3 +22,10 @@ seen_radius = 2.0
 small_min = 1.5
 trunk_slack = 0.5
 wall_clear = 0.1
+# named trees (the place's and the evidence square's) sharing an unnamed tree's observed leaf cycle
+# and type needed before their commonest form fills it (as min_samples elsewhere: 30, the usual
+# sample size for a stable mode/proportion)
+form_min_named = 30
+# stated trunk circumference (m; OSM Key:circumference is in metres at breast height). 15 m is a
+# 4.8 m trunk, beyond street and park trees; larger values are centimetres written as metres
+circumference_valid = [0.05, 15.0]

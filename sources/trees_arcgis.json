@@ -43,16 +43,35 @@
   ],
   "fields": {
    "species": [
+    "SCIENTIFIC",
+    "SCIENTIFIC_NAME",
+    "SCIENTIFICNAME",
+    "BOTANICAL",
+    "BOTANICAL_NAME",
+    "BOTANICALNAME",
+    "LATIN_NAME",
+    "SPECIES_LAT",
+    "SPECIES_LATIN",
+    "SPP_BOT",
+    "SPECIES",
+    "SPP"
+   ],
+   "genus": [
+    "GENUS"
+   ],
+   "common": [
     "COMMON_NAME",
     "COMMONNAME",
     "SPECIES_COMMON",
     "COMMON",
     "SPP_COM",
-    "SPECIES",
-    "SPP",
-    "BOTANICAL",
-    "SCIENTIFIC",
-    "GENUS"
+    "SP_CODE",
+    "SPECIES_CODE",
+    "SPP_CODE"
+   ],
+   "cultivar": [
+    "CULTIVAR",
+    "VARIETY"
    ],
    "status": [
     "STATUS",
@@ -83,11 +102,32 @@
   ],
   "not_personal": [
    "COMMON_NAME",
-   "COMMONNAME"
+   "COMMONNAME",
+   "SCIENTIFIC_NAME",
+   "SCIENTIFICNAME",
+   "BOTANICAL_NAME",
+   "BOTANICALNAME",
+   "LATIN_NAME"
   ],
-  "attrs_from_others": false,
+  "attrs_from_others": true,
   "exclude": {
    "species": [
+    "VACANT",
+    "STUMP",
+    "PLANTING",
+    "EMPTY",
+    "NONE",
+    "UNKNOWN"
+   ],
+   "genus": [
+    "VACANT",
+    "STUMP",
+    "PLANTING",
+    "EMPTY",
+    "NONE",
+    "UNKNOWN"
+   ],
+   "common": [
     "VACANT",
     "STUMP",
     "PLANTING",
@@ -101,6 +141,7 @@
     "STUMP",
     "VACANT"
    ]
-  }
+  },
+  "domains": true
  }
 }
