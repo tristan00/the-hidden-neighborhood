@@ -54,6 +54,10 @@ struct Service {
     /// the rest are counted as left out
     #[serde(default)]
     max_drives: usize,
+    /// kartaview: photos fetched each side of a drive's nearest photo (pages are in drive order):
+    /// enough to cross the square, instead of the whole drive
+    #[serde(default)]
+    window: i64,
     /// kartaview: field of a photo record holding the image url; panoramax: the asset key
     image: String,
     /// kartaview: fields of the position, best first (the phone's own: never one matched to a road line)
@@ -347,7 +351,8 @@ fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<String, Vec<P
     let path = cache.join(format!("list_{}_{:.4}_{:.4}_{}.json", net::hash8(&format!("{:?}{}", svc.position, svc.image)), m.lat, m.lon, m.half_size));
     let (v, _) = net::cached_json(&path, || {
         let radius = m.half_size * std::f64::consts::SQRT_2;
-        let mut seqs: Vec<String> = vec![];
+        // each drive once, with the index of its photo nearest the place
+        let mut seqs: Vec<(String, i64)> = vec![];
         for page in 1..=svc.max_pages {
             if seqs.len() >= svc.max_drives {
                 break;
@@ -358,8 +363,8 @@ fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<String, Vec<P
                 break;
             }
             for p in d.iter().filter_map(|p| rec(p, svc)) {
-                if !seqs.contains(&p.seq) {
-                    seqs.push(p.seq);
+                if !seqs.iter().any(|(q, _)| q == &p.seq) {
+                    seqs.push((p.seq, p.idx));
                 }
             }
         }
@@ -371,14 +376,16 @@ fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<String, Vec<P
         // drives fetched in parallel (the per-host gate in net keeps the service's load polite)
         let got: Vec<(String, Vec<Value>)> = seqs
             .into_par_iter()
-            .map(|s| -> Result<(String, Vec<Value>)> {
+            .map(|(s, idx)| -> Result<(String, Vec<Value>)> {
                 let mut all = vec![];
-                for page in 1..=svc.max_pages {
+                let per = svc.per_page as i64;
+                let (first, last) = ((idx - svc.window).max(0) / per + 1, (idx + svc.window) / per + 1);
+                for page in first..=last {
                     let u = svc.sequence.replace("{id}", &s).replace("{per_page}", &svc.per_page.to_string()).replace("{page}", &page.to_string());
                     let d = data(&net::get_json(&u)?)?;
                     let n = d.len();
                     all.extend(d.iter().filter_map(|p| rec(p, svc)).map(|p| serde_json::to_value(p).unwrap()));
-                    if n < svc.per_page {
+                    if (n as i64) < per {
                         break;
                     }
                 }
@@ -538,6 +545,7 @@ fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) 
         "panoramax" => list_panoramax(svc, map, &cache)?,
         k => bail!("{}: kind must be kartaview or panoramax, not {k}", svc.id),
     };
+    eprintln!("{}: {} drives listed ({:.1}s)", svc.id, drives.len(), t0.elapsed().as_secs_f64());
     let proj = Proj::new(map.meta.lat, map.meta.lon);
     let half = map.meta.half_size;
     // photos inside the square with a stated heading, at least `spacing` apart along each drive
@@ -643,7 +651,9 @@ fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) 
     let seg_dir = cache.join(format!("seg_{}", net::hash8(&d.model.params.to_string())));
     std::fs::create_dir_all(&seg_dir)?;
     let pairs: Vec<(PathBuf, PathBuf)> = chosen.iter().zip(&img_paths).map(|((p, _), i)| (i.clone(), seg_dir.join(format!("{}.seg", i.file_stem().and_then(|x| x.to_str()).unwrap_or(&p.id))))).collect();
+    eprintln!("{}: {} photos served ({:.1}s)", svc.id, pairs.len(), t0.elapsed().as_secs_f64());
     let names = segment(&d, &pairs, &seg_dir)?;
+    eprintln!("{}: segmented ({:.1}s)", svc.id, t0.elapsed().as_secs_f64());
     // groups: the map's, then the photo's
     let mut groups: Vec<String> = vec![];
     let scene = Scene::new(&map, &d.scene, &mut groups)?;
@@ -764,6 +774,7 @@ fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) 
         per = new;
     }
     let mut cams: Vec<Option<(Cam, f64, f64)>> = vec![None; shots.len()];
+    eprintln!("{}: poses fitted ({:.1}s)", svc.id, t0.elapsed().as_secs_f64());
     let mut drive_fit = serde_json::Map::new();
     for (seq, ids) in &by_seq {
         let (v, p, f) = drive_cam[seq];
