@@ -10,6 +10,7 @@ mod wms;
 mod xyz;
 pub mod geocode;
 pub mod geojsonl;
+pub mod gml;
 pub mod image;
 pub mod las_tiles;
 pub mod model;
@@ -67,6 +68,7 @@ fn fetch_one(m: &Manifest, proj: &Proj, half: f64, rasters: &[Raster]) -> Result
         "wms" => wms::fetch(m, proj, half),
         "pmtiles" => pmtiles::fetch(m, proj, half),
         "terrarium" => terrarium::fetch(m, proj, half),
+        "gml_wfs" => gml::fetch(m, proj, half),
         a => bail!("{}: unknown adapter {a}", m.id),
     }
 }

@@ -1,0 +1,427 @@
+{
+ "id": "buildings_es_catastro",
+ "name": "Spain Catastro INSPIRE buildings (bu-ext2d:Building)",
+ "license": "Catastro open data, free reuse with attribution (Dirección General del Catastro)",
+ "notes": [
+  "Catastro (Dirección General del Catastro) INSPIRE WFS 2.0, GML 3.2 only (no JSON output), encoding ISO-8859-1. Answers in the srsname asked; EPSG:25830 (ETRS89 / UTM 30N) is asked everywhere in the peninsula and the Balearics (outside zone 30 the projection is extended, which PROJ reverses exactly). The Canaries (REGCAN95), Navarra and the Basque Country (their own cadastres) are outside the coverage box or answer nothing.",
+  "The service drops the connection for a User-Agent that is not a browser's (tried 2026-12-13: 'mapmaker' gets no answer, 'Mozilla/5.0' gets the GML).",
+  "The service is slow (2026-12-13: a 500 m square of central Madrid took 48 s for buildings, longer than the client's 30 s silence limit), refuses boxes over its area limit ('Area of extension out of limits') and drops connections beyond two at once: so the whole square is asked at once with up to 150 s to answer, and the three Catastro sources share two connections (asked tile by tile at zoom 17, a place took 80 s per source). Parcels answer as a WFS 2.0 collection with numberMatched (the adapter fails if fewer came back); buildings answer as a GML featureMember collection without a count.",
+  "Fields (INSPIRE Buildings extended 2D, Catastro profile; read from answers 2026-12-13): dateOfConstruction.DateOfEvent.beginning = year of construction (as YYYY-01-01); currentUse = INSPIRE CurrentUseValue code (1_residential, 2_agriculture, 3_industrial, 4_1_office, 4_2_retail, 4_3_publicServices); numberOfDwellings = dwellings; numberOfBuildingUnits; numberOfFloorsAboveGround is nil on buildings (storeys are on the parts: buildings_es_catastro_parts); conditionOfConstruction = functional, declined, ruin, underConstruction... (ruins are not read); officialArea = gross floor area.",
+  "Type from use and dwellings as sources/buildings_fr.json does: a residential building with one dwelling is a house, with more an apartment building; offices, retail and industrial keep their class; agricultural buildings are farm_auxiliary (OSM building=farm_auxiliary: a farm building that is not a dwelling); public services stay a generic building (the code joins schools, hospitals, churches)."
+ ],
+ "role": "facts",
+ "adapter": "gml_wfs",
+ "priority": 55,
+ "coverage": [
+  [
+   35.9,
+   -9.5,
+   43.8,
+   4.4
+  ]
+ ],
+ "countries": [
+  "ESP"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://ovc.catastro.meh.es/INSPIRE/wfsBU.aspx?service=wfs&version=2.0.0&request=GetFeature&typenames=bu:Building&srsname=EPSG::25830&bbox={minx},{miny},{maxx},{maxy}",
+  "crs": 25830,
+  "axis": "xy",
+  "max_pages": 1,
+  "headers": {
+   "User-Agent": "Mozilla/5.0"
+  },
+  "parallel": 2,
+  "answer_s": 150,
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ },
+ "rules": [
+  {
+   "match": {
+    "conditionOfConstruction": "*!ruin",
+    "currentUse": "1_residential",
+    "numberOfDwellings": "1"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "start_date": "dateOfConstruction.DateOfEvent.beginning|dateOfConstruction.DateOfEvent.end",
+    "units": "numberOfDwellings",
+    "levels": "numberOfFloorsAboveGround",
+    "register_id": "inspireId.Identifier.localId",
+    "use": "currentUse"
+   },
+   "codes": {
+    "use": [
+     [
+      "1_residential",
+      "residential"
+     ],
+     [
+      "2_agriculture",
+      "agriculture"
+     ],
+     [
+      "3_industrial",
+      "industrial"
+     ],
+     [
+      "4_1_office",
+      "office"
+     ],
+     [
+      "4_2_retail",
+      "retail"
+     ],
+     [
+      "4_3_publicServices",
+      "public services"
+     ]
+    ]
+   },
+   "set": {
+    "type": "house"
+   }
+  },
+  {
+   "match": {
+    "conditionOfConstruction": "*!ruin",
+    "currentUse": "1_residential",
+    "numberOfDwellings": "*!0"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "start_date": "dateOfConstruction.DateOfEvent.beginning|dateOfConstruction.DateOfEvent.end",
+    "units": "numberOfDwellings",
+    "levels": "numberOfFloorsAboveGround",
+    "register_id": "inspireId.Identifier.localId",
+    "use": "currentUse"
+   },
+   "codes": {
+    "use": [
+     [
+      "1_residential",
+      "residential"
+     ],
+     [
+      "2_agriculture",
+      "agriculture"
+     ],
+     [
+      "3_industrial",
+      "industrial"
+     ],
+     [
+      "4_1_office",
+      "office"
+     ],
+     [
+      "4_2_retail",
+      "retail"
+     ],
+     [
+      "4_3_publicServices",
+      "public services"
+     ]
+    ]
+   },
+   "set": {
+    "type": "apartments"
+   }
+  },
+  {
+   "match": {
+    "conditionOfConstruction": "*!ruin",
+    "currentUse": "1_residential"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "start_date": "dateOfConstruction.DateOfEvent.beginning|dateOfConstruction.DateOfEvent.end",
+    "units": "numberOfDwellings",
+    "levels": "numberOfFloorsAboveGround",
+    "register_id": "inspireId.Identifier.localId",
+    "use": "currentUse"
+   },
+   "codes": {
+    "use": [
+     [
+      "1_residential",
+      "residential"
+     ],
+     [
+      "2_agriculture",
+      "agriculture"
+     ],
+     [
+      "3_industrial",
+      "industrial"
+     ],
+     [
+      "4_1_office",
+      "office"
+     ],
+     [
+      "4_2_retail",
+      "retail"
+     ],
+     [
+      "4_3_publicServices",
+      "public services"
+     ]
+    ]
+   },
+   "set": {
+    "type": "residential"
+   }
+  },
+  {
+   "match": {
+    "conditionOfConstruction": "*!ruin",
+    "currentUse": "4_1_office"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "start_date": "dateOfConstruction.DateOfEvent.beginning|dateOfConstruction.DateOfEvent.end",
+    "units": "numberOfDwellings",
+    "levels": "numberOfFloorsAboveGround",
+    "register_id": "inspireId.Identifier.localId",
+    "use": "currentUse"
+   },
+   "codes": {
+    "use": [
+     [
+      "1_residential",
+      "residential"
+     ],
+     [
+      "2_agriculture",
+      "agriculture"
+     ],
+     [
+      "3_industrial",
+      "industrial"
+     ],
+     [
+      "4_1_office",
+      "office"
+     ],
+     [
+      "4_2_retail",
+      "retail"
+     ],
+     [
+      "4_3_publicServices",
+      "public services"
+     ]
+    ]
+   },
+   "set": {
+    "type": "office"
+   }
+  },
+  {
+   "match": {
+    "conditionOfConstruction": "*!ruin",
+    "currentUse": "4_2_retail"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "start_date": "dateOfConstruction.DateOfEvent.beginning|dateOfConstruction.DateOfEvent.end",
+    "units": "numberOfDwellings",
+    "levels": "numberOfFloorsAboveGround",
+    "register_id": "inspireId.Identifier.localId",
+    "use": "currentUse"
+   },
+   "codes": {
+    "use": [
+     [
+      "1_residential",
+      "residential"
+     ],
+     [
+      "2_agriculture",
+      "agriculture"
+     ],
+     [
+      "3_industrial",
+      "industrial"
+     ],
+     [
+      "4_1_office",
+      "office"
+     ],
+     [
+      "4_2_retail",
+      "retail"
+     ],
+     [
+      "4_3_publicServices",
+      "public services"
+     ]
+    ]
+   },
+   "set": {
+    "type": "retail"
+   }
+  },
+  {
+   "match": {
+    "conditionOfConstruction": "*!ruin",
+    "currentUse": "3_industrial"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "start_date": "dateOfConstruction.DateOfEvent.beginning|dateOfConstruction.DateOfEvent.end",
+    "units": "numberOfDwellings",
+    "levels": "numberOfFloorsAboveGround",
+    "register_id": "inspireId.Identifier.localId",
+    "use": "currentUse"
+   },
+   "codes": {
+    "use": [
+     [
+      "1_residential",
+      "residential"
+     ],
+     [
+      "2_agriculture",
+      "agriculture"
+     ],
+     [
+      "3_industrial",
+      "industrial"
+     ],
+     [
+      "4_1_office",
+      "office"
+     ],
+     [
+      "4_2_retail",
+      "retail"
+     ],
+     [
+      "4_3_publicServices",
+      "public services"
+     ]
+    ]
+   },
+   "set": {
+    "type": "industrial"
+   }
+  },
+  {
+   "match": {
+    "conditionOfConstruction": "*!ruin",
+    "currentUse": "2_agriculture"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "start_date": "dateOfConstruction.DateOfEvent.beginning|dateOfConstruction.DateOfEvent.end",
+    "units": "numberOfDwellings",
+    "levels": "numberOfFloorsAboveGround",
+    "register_id": "inspireId.Identifier.localId",
+    "use": "currentUse"
+   },
+   "codes": {
+    "use": [
+     [
+      "1_residential",
+      "residential"
+     ],
+     [
+      "2_agriculture",
+      "agriculture"
+     ],
+     [
+      "3_industrial",
+      "industrial"
+     ],
+     [
+      "4_1_office",
+      "office"
+     ],
+     [
+      "4_2_retail",
+      "retail"
+     ],
+     [
+      "4_3_publicServices",
+      "public services"
+     ]
+    ]
+   },
+   "set": {
+    "type": "farm_auxiliary"
+   }
+  },
+  {
+   "match": {
+    "conditionOfConstruction": "*!ruin"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "start_date": "dateOfConstruction.DateOfEvent.beginning|dateOfConstruction.DateOfEvent.end",
+    "units": "numberOfDwellings",
+    "levels": "numberOfFloorsAboveGround",
+    "register_id": "inspireId.Identifier.localId",
+    "use": "currentUse"
+   },
+   "codes": {
+    "use": [
+     [
+      "1_residential",
+      "residential"
+     ],
+     [
+      "2_agriculture",
+      "agriculture"
+     ],
+     [
+      "3_industrial",
+      "industrial"
+     ],
+     [
+      "4_1_office",
+      "office"
+     ],
+     [
+      "4_2_retail",
+      "retail"
+     ],
+     [
+      "4_3_publicServices",
+      "public services"
+     ]
+    ]
+   },
+   "set": {
+    "type": "yes"
+   }
+  }
+ ]
+}

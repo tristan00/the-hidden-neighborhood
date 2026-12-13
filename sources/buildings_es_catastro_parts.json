@@ -1,0 +1,60 @@
+{
+ "id": "buildings_es_catastro_parts",
+ "name": "Spain Catastro INSPIRE building parts (bu-ext2d:BuildingPart): storeys",
+ "license": "Catastro open data, free reuse with attribution (Dirección General del Catastro)",
+ "notes": [
+  "Catastro (Dirección General del Catastro) INSPIRE WFS 2.0, GML 3.2 only (no JSON output), encoding ISO-8859-1. Answers in the srsname asked; EPSG:25830 (ETRS89 / UTM 30N) is asked everywhere in the peninsula and the Balearics (outside zone 30 the projection is extended, which PROJ reverses exactly). The Canaries (REGCAN95), Navarra and the Basque Country (their own cadastres) are outside the coverage box or answer nothing.",
+  "The service drops the connection for a User-Agent that is not a browser's (tried 2026-12-13: 'mapmaker' gets no answer, 'Mozilla/5.0' gets the GML).",
+  "The service is slow (2026-12-13: a 500 m square of central Madrid took 48 s for buildings, longer than the client's 30 s silence limit), refuses boxes over its area limit ('Area of extension out of limits') and drops connections beyond two at once: so the whole square is asked at once with up to 150 s to answer, and the three Catastro sources share two connections (asked tile by tile at zoom 17, a place took 80 s per source). Parcels answer as a WFS 2.0 collection with numberMatched (the adapter fails if fewer came back); buildings answer as a GML featureMember collection without a count.",
+  "BuildingPart (same service, typenames bu:BuildingPart): each building's volumes of equal storey count, id <building reference>_partN. numberOfFloorsAboveGround = storeys above ground, numberOfFloorsBelowGround = storeys below, heightBelowGround (m). A part with 0 storeys above ground is wholly underground (a basement beyond the walls, under a courtyard) and is not read as a part."
+ ],
+ "role": "facts",
+ "adapter": "gml_wfs",
+ "priority": 55,
+ "coverage": [
+  [
+   35.9,
+   -9.5,
+   43.8,
+   4.4
+  ]
+ ],
+ "countries": [
+  "ESP"
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://ovc.catastro.meh.es/INSPIRE/wfsBU.aspx?service=wfs&version=2.0.0&request=GetFeature&typenames=bu:BuildingPart&srsname=EPSG::25830&bbox={minx},{miny},{maxx},{maxy}",
+  "crs": 25830,
+  "axis": "xy",
+  "max_pages": 1,
+  "headers": {
+   "User-Agent": "Mozilla/5.0"
+  },
+  "parallel": 2,
+  "answer_s": 150,
+  "reproject": {
+   "script": "tools/reproject.py",
+   "python": "python",
+   "packages": [
+    [
+     "pyproj",
+     "pyproj"
+    ]
+   ]
+  }
+ },
+ "rules": [
+  {
+   "match": {
+    "numberOfFloorsAboveGround": "*!0"
+   },
+   "kind": "building_part",
+   "geom": "area",
+   "attrs": {
+    "levels": "numberOfFloorsAboveGround",
+    "levels_underground": "numberOfFloorsBelowGround"
+   }
+  }
+ ]
+}
