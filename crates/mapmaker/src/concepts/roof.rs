@@ -1,7 +1,9 @@
 //! Roofs: shape, ridge direction, material and height. Stated tags first (roof shape, levels,
 //! height, direction, material); otherwise the shape most common for the building's class around
-//! the place, its ridge along the footprint's long axis, its height from a measured pitch. A stated
-//! total height is the ridge: the walls end below the roof.
+//! the place, its ridge along the footprint's long axis, its height from a measured pitch over the
+//! width of the footprint's wings (half of it: the distance from the ridge to the nearest wall, so a
+//! courtyard building's roof rises over its wings, not over the whole outline). A stated total
+//! height is the ridge: the walls end below the roof.
 
 use crate::core::claims::matches;
 use crate::core::gx;
@@ -28,8 +30,13 @@ pub struct Def {
     pub pitch: f64,
     /// a roof level is this tall
     pub level_height: f64,
-    /// footprints wider than this (m, short side) get a flat roof unless stated: a pitched roof that wide is rare
+    /// footprints whose wings are wider than this (m) get a flat roof unless stated: a pitched roof that wide is rare
     max_pitched_width: f64,
+    /// the wings' width is read on a grid this fine (m), coarsened to at most `width_cells` cells
+    width_step: f64,
+    width_cells: usize,
+    /// shapes not learnt as a class's most common (drawn only from measured faces)
+    not_learnt: String,
     flat: String,
     /// the image roof colours are read from, and how far inside the footprint
     colour_image: String,
@@ -47,7 +54,7 @@ pub fn run(w: &mut World) -> Result<()> {
     // the shapes this place's roofs are stated or measured to have, by class
     let mut seen: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
     for b in &w.bld {
-        if let Some(s) = b.claim.s("roof_shape") {
+        if let Some(s) = b.claim.s("roof_shape").filter(|s| !matches(Some(s), &d.not_learnt)) {
             *seen.entry(b.b.class.clone()).or_default().entry(s.to_lowercase()).or_default() += 1;
         }
     }
@@ -66,6 +73,9 @@ pub fn run(w: &mut World) -> Result<()> {
         let c = &b.claim;
         let k = d.class.get(&b.b.class).unwrap_or(&d.default);
         let (_, axis, _, half_short) = gx::obb(&b.poly).unwrap_or((gx::P { x: 0.0, y: 0.0 }, gx::P { x: 1.0, y: 0.0 }, 0.0, 0.0));
+        // read only where a guess needs it
+        let wing = std::cell::OnceCell::new();
+        let half_wing = || *wing.get_or_init(|| wing_half_width(&b.poly, half_short, d.width_step, d.width_cells));
         let shape = match c.s("roof_shape") {
             Some(s) => {
                 stated += 1;
@@ -74,7 +84,7 @@ pub fn run(w: &mut World) -> Result<()> {
             None => {
                 guessed += 1;
                 b.b.inferred.push("roof".into());
-                if 2.0 * half_short > d.max_pitched_width { d.flat.clone() } else { learnt.get(&b.b.class).unwrap_or(&k.shape).clone() }
+                if 2.0 * half_wing() > d.max_pitched_width { d.flat.clone() } else { learnt.get(&b.b.class).unwrap_or(&k.shape).clone() }
             }
         };
         b.b.roof_material = match c.s("roof_material") {
@@ -100,8 +110,9 @@ pub fn run(w: &mut World) -> Result<()> {
             l * d.level_height
         } else {
             b.b.inferred.push("roof_height".into());
-            half_short * d.pitch.to_radians().tan()
+            half_wing() * d.pitch.to_radians().tan()
         };
+        b.b.parapet = if shape == d.flat { c.f("roof_parapet").unwrap_or(0.0) } else { 0.0 };
         if c.f("height").is_some() {
             // a stated height is the top of the roof
             b.b.ridge = b.b.eave;
@@ -163,4 +174,74 @@ pub fn run(w: &mut World) -> Result<()> {
     }
     w.ledger.observe("roof colours from the orthophoto", coloured);
     Ok(())
+}
+
+/// half the width of a footprint's wings: the median distance to the nearest wall over its ridge
+/// cells (cells inside no nearer a wall than any of their eight neighbours: the middle line of
+/// each wing). A rectangle gives half its short side; a courtyard building half its wings' width;
+/// an L half its arms' (its corner, a little wider, is one cell among many).
+fn wing_half_width(poly: &geo::MultiPolygon, half_short: f64, step: f64, max_cells: usize) -> f64 {
+    let Some(r) = geo::BoundingRect::bounding_rect(poly) else { return half_short };
+    let (wd, ht) = (r.width(), r.height());
+    // fine enough that the narrowest wing holds cells across, coarse enough to stay cheap
+    let s = step.min(half_short / 2.0).max((wd * ht / max_cells as f64).sqrt());
+    if s <= 0.0 {
+        return half_short;
+    }
+    let (nx, ny) = ((wd / s).ceil() as usize + 1, (ht / s).ceil() as usize + 1);
+    let segs: Vec<(gx::P, gx::P)> = poly
+        .0
+        .iter()
+        .flat_map(|p| std::iter::once(p.exterior()).chain(p.interiors()))
+        .flat_map(|l| l.0.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>())
+        .collect();
+    let mut dist = vec![0f64; nx * ny];
+    for j in 0..ny {
+        for i in 0..nx {
+            let p = gx::P { x: r.min().x + i as f64 * s, y: r.min().y + j as f64 * s };
+            if geo::Contains::contains(poly, &geo::Point(p)) {
+                dist[j * nx + i] = segs.iter().map(|(a, b)| gx::seg_dist(p, *a, *b)).fold(f64::INFINITY, f64::min);
+            }
+        }
+    }
+    let mut ridge: Vec<f64> = vec![];
+    for j in 0..ny {
+        for i in 0..nx {
+            let v = dist[j * nx + i];
+            if v <= 0.0 {
+                continue;
+            }
+            let top = (-1i64..=1).flat_map(|dj| (-1i64..=1).map(move |di| (di, dj))).all(|(di, dj)| {
+                let (a, b) = (i as i64 + di, j as i64 + dj);
+                a < 0 || b < 0 || a as usize >= nx || b as usize >= ny || dist[b as usize * nx + a as usize] <= v
+            });
+            if top {
+                ridge.push(v);
+            }
+        }
+    }
+    if ridge.is_empty() {
+        return half_short;
+    }
+    ridge.sort_by(|a, b| a.total_cmp(b));
+    ridge[ridge.len() / 2]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wings_not_outline() {
+        let sq = |x0: f64, y0: f64, x1: f64, y1: f64| gx::rect_poly(x0, y0, x1, y1);
+        // a 20 x 8 m rectangle: half its short side
+        let r = geo::MultiPolygon(vec![sq(0.0, 0.0, 20.0, 8.0)]);
+        assert!((wing_half_width(&r, 4.0, 0.5, 4000) - 4.0).abs() < 0.3);
+        // a 40 m square block round a 24 m courtyard: wings 8 m wide
+        let outer = sq(0.0, 0.0, 40.0, 40.0);
+        let hole = sq(8.0, 8.0, 32.0, 32.0);
+        let ring = geo::MultiPolygon(vec![geo::Polygon::new(outer.exterior().clone(), vec![hole.exterior().clone()])]);
+        let h = wing_half_width(&ring, 20.0, 0.5, 4000);
+        assert!((h - 4.0).abs() < 0.5, "courtyard wing half width {h}");
+    }
 }

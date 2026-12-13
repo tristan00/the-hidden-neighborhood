@@ -106,6 +106,14 @@ pub struct Building {
     pub roof_material: String,
     /// the roof's stated colour, else its mean colour in the orthophoto (empty when neither)
     pub roof_colour: Vec<u8>,
+    /// the roof as measured faces where no single form fits it (roof "complex"): each a polygon
+    /// (outline counter-clockwise, holes clockwise) on its plane, height z = plane[0] + plane[1] x
+    /// + plane[2] y in the frame of eave and ridge
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roof_faces: Vec<RoofFace>,
+    /// a measured parapet round a flat roof: its top this far (m) above the eave (0: none measured)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub parapet: f64,
     pub wall_material: String,
     /// the walls' stated colour (empty when no source states one)
     #[serde(default)]
@@ -155,6 +163,16 @@ pub struct Part {
     /// the part's claim, or "outline" for the building's outline left uncovered by its mapped parts
     pub source: String,
     pub inferred: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct RoofFace {
+    pub rings: Rings,
+    pub plane: [f64; 3],
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

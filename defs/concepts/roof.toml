@@ -1,7 +1,14 @@
-sloped = "gabled|hipped|pyramidal|half-hipped|gambrel|mansard|skillion|saltbox|round|dome|onion|cone"
+# "complex": a roof measured as faces (roof_lidar.rs) that no single form fits
+sloped = "gabled|hipped|pyramidal|half-hipped|gambrel|mansard|skillion|saltbox|round|dome|onion|cone|complex"
+# a complex roof is drawn from its own measured faces: it is never the shape given to roofs nobody measured
+not_learnt = "complex"
 pitch = { measure = "median", kind = "building", attr = "roof_angle", valid = [10.0, 60.0], min_samples = 10, default = 30.0 }
 level_height = 2.5
 max_pitched_width = 20.0
+# the wings' width (half of it: ridge to nearest wall) is read on a grid of the lidar's cell
+# (sources/lidar_*.json cell = 0.5), coarsened past this many cells (a 30 m square at 0.5 m)
+width_step = 0.5
+width_cells = 4000
 flat = "flat"
 colour_image = "ortho"
 colour_inset = 0.5

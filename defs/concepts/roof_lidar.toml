@@ -1,13 +1,108 @@
-# roof shapes read from the slopes of the lidar heights inside each footprint (where no source states one)
+# roof shapes measured in the lidar heights inside each footprint (where no source states one):
+# the heights are split into planes and the form read from the planes (crates/mapmaker/src/concepts/roof_lidar.rs)
 raster = "lidar"
 height_band = "height"
 veg_band = "multi"
+# as building_height.toml: a cell with this share of multi-return pulses is a crown
 veg_min = 0.3
-inset = 0.75
+# as building_height.toml: lower samples are ground (yards, courtyards, footprint-to-lidar offsets)
+min_height = 2.0
+# samples this far (m) inside the walls: one raster cell, so a cell straddling a wall (half roof,
+# half ground) is left out
+inset = 0.5
+# the lidar raster's cell (sources/lidar_fr.json, sources/lidar_3dep.json: cell = 0.5)
 sample = 0.5
-slope_reach = 0.5
+# 7.5 m² of roof: below that a plane fit says little
 min_samples = 30
-pitch = [10.0, 60.0]
-decide_share = 0.6
-# a hipped roof on a footprint twice as long as wide has a quarter of its slopes facing the ends
-gable_share = 0.15
+
+[plane]
+# a sample lies on a plane within this (m): the lidar's vertical accuracy (USGS 3DEP QL2 10 cm
+# RMSEz, IGN LiDAR HD under 10 cm) plus the spread of the highest return within a 0.5 m cell
+inlier = 0.15
+# draws of three samples per plane (the earlier version's lidar/roofs.rs: 250); a draw is scored
+# on at most score_max samples taken evenly (its 4000), the plane then refitted to all
+tries = 250
+score_max = 3000
+# a roof of more planes than this is not split further (the earlier version: 6; two more for
+# dormers and small wings)
+max_planes = 8
+# a plane holds at least this share of the samples and this many (3 m² at 0.5 m cells: a dormer's
+# cheek); the earlier version: 8 % and 25 points
+min_share = 0.03
+min_count = 12
+# planes steeper than this (degrees) are walls and the edges of roofs over lower ones, not roofs
+# (normal z >= 0.3 in the earlier version: 72 degrees)
+max_slope = 72.0
+# two planes whose slopes (rise over run, as vectors) differ by less than this and that stand
+# within merge_drop m of each other are one (the earlier version's V13 merge: 0.14 and 0.25 m)
+merge_tilt = 0.12
+merge_drop = 0.2
+
+[form]
+# a plane flatter than this (degrees) is level (the earlier version's 6; membrane roofs fall
+# 1-2 % for drainage, the shallowest tiled pitch is about 12 degrees)
+flat_slope = 6.0
+# sloped planes facing within this (degrees) are one side of the roof; two sides facing at least
+# `opposite` apart face away from each other (the earlier version: 35 and 145)
+facing_tol = 35.0
+opposite = 145.0
+# no form is stated unless the planes hold this share of the samples (the rest: chimneys,
+# dormers too small to be planes, crowns the veg band missed); the earlier version's envelope
+# needs 0.8 of the samples on its major planes
+cover = 0.7
+# a form stands when its planes, the lowest of them at each point, are within `fit` m of the
+# measured heights at fit_quantile of the samples (the earlier version's envelope: 0.35 m at 90 %)
+fit = 0.35
+fit_quantile = 0.9
+# with sloped planes, level ones may hold at most this share (the earlier version: 0.25); more is
+# a mix (a terrace beside a pitched roof): complex, unless the level part tops a mansard
+flat_mix = 0.25
+# level planes this far (m) apart in height are separate roofs (a storey is about 3 m; a parapet
+# or step under 1 m is one roof)
+step = 1.0
+# two pitches on one side are a break (gambrel, mansard) when the lower is at least this steep,
+# the upper flatter, and they differ by pitch_split degrees (the earlier version: across 45,
+# at least 15 apart)
+steep = 45.0
+pitch_split = 15.0
+# four sides meet at a point (pyramidal) when the ridge between the long sides is shorter than
+# this share of the footprint's length: about one 0.5 m cell on a 10 m roof, the planes' own
+# uncertainty where they meet
+apex_share = 0.08
+# the end slopes of a hipped roof start this share of the rise above its eaves or higher: a
+# half-hip (jerkinhead clips the gable's top third to half; a hip whose ends are pulled in by the
+# inset starts within a tenth)
+half_hip = 0.3
+# a gable whose ridge stands within this share of the width from one wall is a saltbox (0.5 is
+# the middle; 0.4 is a metre off on a 10 m house, twice the cell and beyond the footprint-to-lidar
+# offsets of a few decimetres)
+saltbox = 0.4
+# the eave is this quantile of the roof's height along the walls (most of a wall's length is at
+# the eave on every form; the ends of a gable and the high side of a skillion are not)
+eave_quantile = 0.1
+
+[parapet]
+# a rim this high (m) over a flat roof along its free walls is a parapet: from twice the plane
+# tolerance (0.3 m) to a storey's height less a slab (above that it is a raised part, not a rim)
+range = [0.3, 2.0]
+# the rim is the highest sample within this distance (m) either side of the wall (the wall top
+# is narrower than a cell; footprints and lidar are offset by up to a metre)
+reach = 1.0
+# a wall is free (no neighbour against it) where the height just outside is this far (m) below
+# the roof: a storey
+free_drop = 3.0
+# samples needed along free walls (5 m of wall at 0.5 m steps)
+min_samples = 10
+
+[face]
+# a complex roof's faces: patches smaller than this (m²) go to their neighbours (a dormer cheek
+# is about 1.5 x 2 m)
+min_area = 2.0
+# a face corner moves onto the line (or point) where its planes meet when that is within this
+# (m): one cell
+snap = 0.5
+# majority passes over the cells before outlining
+smooth = 2
+# outline corners off the straight line through their neighbours by less than this (m) are
+# dropped: a tenth of a cell
+straight = 0.05

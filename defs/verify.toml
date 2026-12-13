@@ -63,4 +63,4 @@ kind = "building"
 compare = "roofs"
 attrs = "roof_shape"
 # sloped shapes (the rest are flat)
-kinds = "gabled|hipped|pyramidal|half-hipped|gambrel|mansard|skillion|saltbox|round|dome|onion|cone"
+kinds = "gabled|hipped|pyramidal|half-hipped|gambrel|mansard|skillion|saltbox|round|dome|onion|cone|complex"
