@@ -3,7 +3,7 @@
 //! triangle carries its own face normal.
 
 use crate::cfg::{lin, pick, Cfg, Palette, RoofForm};
-use crate::map::{polygons, signed_area, Building, Map, Pt, Terrain};
+use crate::map::{polygons, signed_area, Building, Door, Map, Pt, Terrain};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -260,8 +260,11 @@ pub fn build(map: &Map, cfg: &Cfg, pal: &Palette) -> Mesh {
     let boxes: Vec<[f64; 4]> = map.buildings.iter().map(|b| bbox(&b.rings)).collect();
     // sloped roof forms the viewer has no drawing for (drawn as its default form): say which
     let mut unknown = std::collections::BTreeMap::<&str, usize>::new();
-    for b in map.buildings.iter().filter(|b| b.ridge > b.eave && !cfg.building.roof_form.contains_key(&b.roof)) {
+    for b in map.buildings.iter().filter(|b| b.parts.is_empty() && b.ridge > b.eave && !cfg.building.roof_form.contains_key(&b.roof)) {
         *unknown.entry(b.roof.as_str()).or_default() += 1;
+    }
+    for p in map.buildings.iter().flat_map(|b| &b.parts).filter(|p| p.ridge > p.eave && !cfg.building.roof_form.contains_key(&p.roof)) {
+        *unknown.entry(p.roof.as_str()).or_default() += 1;
     }
     if !unknown.is_empty() {
         eprintln!("roof forms not in defs/viewer.toml [building.roof_form], drawn as its default: {unknown:?}");
@@ -273,10 +276,16 @@ pub fn build(map: &Map, cfg: &Cfg, pal: &Palette) -> Mesh {
         let mean = (!gs.is_empty()).then(|| gs.iter().sum::<f64>() / gs.len() as f64);
         m.rigid = mean;
         let foot = mean.map_or(0.0, |g| gs.iter().cloned().fold(f64::INFINITY, f64::min) - g);
-        building(&mut m, b, cfg, foot);
-        // a point on another building's floor (or another part of this one: just outside one of
-        // its own walls the point is on its floor only where a second part stands against it)
-        windows(&mut m, b, cfg, &|p| map.buildings.iter().zip(&boxes).any(|(o, bx)| p[0] >= bx[0] && p[0] <= bx[2] && p[1] >= bx[1] && p[1] <= bx[3] && crate::map::inside(&o.rings, p)));
+        // a point on another building's floor (or another polygon of this one: just outside one of
+        // its own walls the point is on its floor only where a second polygon stands against it)
+        let on_floor = |p: Pt, me: bool| map.buildings.iter().zip(&boxes).any(|(o, bx)| (me || !std::ptr::eq(o, b)) && p[0] >= bx[0] && p[0] <= bx[2] && p[1] >= bx[1] && p[1] <= bx[3] && crate::map::inside(&o.rings, p));
+        if b.parts.is_empty() {
+            building(&mut m, b, cfg, foot);
+            windows(&mut m, b, cfg, &|p, _| on_floor(p, true));
+        } else {
+            // its own outline is not drawn: only other buildings and its parts stand against a part
+            parts(&mut m, b, cfg, foot, &|p| on_floor(p, false));
+        }
     }
     m.rigid = None;
     // barriers, gate spans in the gate colour
@@ -786,9 +795,10 @@ fn bbox(rings: &[Vec<Pt>]) -> [f64; 4] {
 /// windows on every facade (a run of wall turning gently) of every ring, outlines and courtyards
 /// alike, each facing away from the building's floor: each storey a row, the run cut into equal
 /// bays no narrower than `bay`, a window centred in each; none on a wall another building (or
-/// another part of this one) stands against (tested just outside it), none where a door is. The
+/// another part of this one) stands against at the window's height (tested just outside it, at the
+/// window's head), none where a door is. The
 /// ground storey of a run holding a shop door is shop windows along its length instead.
-fn windows(m: &mut Mesh, b: &Building, cfg: &Cfg, other: &dyn Fn(Pt) -> bool) {
+fn windows(m: &mut Mesh, b: &Building, cfg: &Cfg, other: &dyn Fn(Pt, f64) -> bool) {
     let w = &cfg.building.window;
     let sh = &cfg.building.shop;
     let levels = b.levels.round().max(1.0);
@@ -848,9 +858,7 @@ fn windows(m: &mut Mesh, b: &Building, cfg: &Cfg, other: &dyn Fn(Pt) -> bool) {
                     let width = width(bay);
                     for q in 0..n_bays as usize {
                         let (p, ax, out) = point((q as f64 + 0.5) * bay);
-                        if other([p[0] + out[0] * w.party_test, p[1] + out[1] * w.party_test]) {
-                            continue;
-                        }
+                        let party = [p[0] + out[0] * w.party_test, p[1] + out[1] * w.party_test];
                         // a door on the wall here: near the window's line, overlapping its span (a
                         // shop door with the shop windows drawn beside it)
                         let door_here = |d: &crate::map::Door| {
@@ -865,7 +873,7 @@ fn windows(m: &mut Mesh, b: &Building, cfg: &Cfg, other: &dyn Fn(Pt) -> bool) {
                             }
                             let floor = b.base + l as f64 * storey;
                             let (z0, z1) = (floor + sill.min(storey * w.max_share), floor + head.min(storey * (1.0 - (1.0 - w.max_share) / 2.0)));
-                            if z1 <= z0 {
+                            if z1 <= z0 || other(party, z1) {
                                 continue;
                             }
                             let c = [p[0] + out[0] * (w.out + w.depth / 2.0), p[1] + out[1] * (w.out + w.depth / 2.0)];
@@ -889,4 +897,40 @@ fn seg_dist(p: Pt, a: Pt, c: Pt) -> f64 {
     let l2 = d[0] * d[0] + d[1] * d[1];
     let u = if l2 > 0.0 { (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0) } else { 0.0 };
     ((p[0] - a[0] - d[0] * u).powi(2) + (p[1] - a[1] - d[1] * u).powi(2)).sqrt()
+}
+
+/// a building drawn as its mapped parts (its own outline is not drawn): each part through the same
+/// wall, roof-form and window routines as a building, its walls reaching the lowest ground only when
+/// it stands on the ground; each door on the ground-standing part whose wall is nearest it; no window
+/// where another part stands against the wall at its height
+fn parts(m: &mut Mesh, b: &Building, cfg: &Cfg, foot: f64, other: &dyn Fn(Pt) -> bool) {
+    let ring_dist = |p: Pt, rings: &[Vec<Pt>]| rings.iter().flat_map(|r| r.windows(2)).map(|s| seg_dist(p, s[0], s[1])).fold(f64::INFINITY, f64::min);
+    let grounded = |k: usize| b.parts[k].base <= b.base;
+    let door_of: Vec<Option<usize>> = b.doors.iter().map(|d| (0..b.parts.len()).filter(|&k| grounded(k)).min_by(|&x, &y| ring_dist(d.p, &b.parts[x].rings).total_cmp(&ring_dist(d.p, &b.parts[y].rings)))).collect();
+    for (k, pt) in b.parts.iter().enumerate() {
+        let doors: Vec<Door> = b.doors.iter().zip(&door_of).filter(|(_, o)| **o == Some(k)).map(|(d, _)| Door { p: d.p, dir: d.dir, width: d.width, height: d.height, kind: d.kind.clone() }).collect();
+        let pb = Building {
+            rings: pt.rings.clone(),
+            base: pt.base,
+            eave: pt.eave,
+            ridge: pt.ridge,
+            levels: pt.levels,
+            roof: pt.roof.clone(),
+            roof_dir: pt.roof_dir,
+            roof_material: pt.roof_material.clone(),
+            roof_colour: pt.roof_colour.clone(),
+            wall_material: pt.wall_material.clone(),
+            wall_colour: pt.wall_colour.clone(),
+            shop: b.shop && !doors.is_empty(),
+            doors,
+            parts: vec![],
+        };
+        building(m, &pb, cfg, if grounded(k) { foot } else { 0.0 });
+        // another part against this one's wall at a window's height (its floor below the window's
+        // head, its eave above the storey's floor), or another polygon of this part
+        let beside = |p: Pt, z: f64| {
+            crate::map::inside(&pt.rings, p) || b.parts.iter().enumerate().any(|(j, o)| j != k && o.base < z && o.eave > z - cfg.building.window.head && crate::map::inside(&o.rings, p))
+        };
+        windows(m, &pb, cfg, &|p, z| other(p) || beside(p, z));
+    }
 }

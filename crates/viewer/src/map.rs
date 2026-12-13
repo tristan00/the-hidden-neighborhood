@@ -134,6 +134,25 @@ pub struct Building {
     pub doors: Vec<Door>,
     /// a shop occupies the building (its front is where its shop doors are)
     pub shop: bool,
+    /// mapped parts (towers, wings, spires): when present they are the building's volume
+    pub parts: Vec<Part>,
+}
+
+/// a part of a building, with its own heights and roof (see the builder's map.rs)
+#[derive(Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct Part {
+    pub rings: Rings,
+    pub base: f64,
+    pub eave: f64,
+    pub ridge: f64,
+    pub levels: f64,
+    pub roof: String,
+    pub roof_dir: Pt,
+    pub roof_material: String,
+    pub roof_colour: Vec<u8>,
+    pub wall_material: String,
+    pub wall_colour: Vec<u8>,
 }
 
 #[derive(Deserialize, Default)]
