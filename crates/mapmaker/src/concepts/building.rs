@@ -49,6 +49,28 @@ pub struct Def {
     pub height_valid: [f64; 2],
     /// shop and office points inside a building give it a shop front
     pub shop_kinds: String,
+    /// a stated start date's year: its first four-digit number, when inside this range
+    pub year_valid: [i32; 2],
+}
+
+/// the year in a start date ("1905", "1900-01-01Z", "~1890", "1890..1900": the first four-digit
+/// number), when it lies in the valid range
+pub fn year_of(v: &str, valid: [i32; 2]) -> Option<i32> {
+    let b = v.as_bytes();
+    (0..b.len().saturating_sub(3))
+        .find(|&i| b[i..i + 4].iter().all(u8::is_ascii_digit) && (i == 0 || !b[i - 1].is_ascii_digit()) && b.get(i + 4).is_none_or(|c| !c.is_ascii_digit()))
+        .and_then(|i| v[i..i + 4].parse().ok())
+        .filter(|y| *y >= valid[0] && *y <= valid[1])
+}
+
+/// what the building's sources state about it beyond its shape: year built, use, dwellings,
+/// storeys below ground and in the roof
+fn record(b: &mut Building, c: &Claim, d: &Def) {
+    b.year = c.s("start_date").and_then(|v| year_of(v, d.year_valid));
+    b.use_ = c.s("use").map(|s| s.to_lowercase()).unwrap_or_default();
+    b.units = c.f("units").filter(|u| *u >= 0.0 && u.fract() == 0.0).map(|u| u as u32);
+    b.levels_underground = c.f("levels_underground").filter(|l| *l >= 0.0);
+    b.roof_levels = c.f("roof_levels").filter(|l| *l >= 0.0);
 }
 
 fn zone_of(w: &World, b: &geo::MultiPolygon) -> Option<String> {
@@ -124,6 +146,7 @@ pub fn make(w: &World, d: &Def, c: Claim) -> Option<Bld> {
         claim: c,
     };
     apply_class(&mut b, d, &class, "");
+    record(&mut b.b, &b.claim, d);
     Some(b)
 }
 
@@ -184,7 +207,31 @@ pub fn run(w: &mut World) -> Result<()> {
         w.ledger.gap("building wall colours stated in a form not read (defs/colours.toml)", format!("{} buildings: {:?}", unread.len(), unread.iter().take(10).collect::<Vec<_>>()));
     }
     w.ledger.infer("building wall materials", out.iter().filter(|b| b.b.inferred.iter().any(|x| x == "wall_material")).count());
+    w.ledger.observe("buildings with a stated year built", out.iter().filter(|b| b.b.year.is_some()).count());
+    w.ledger.observe("buildings with a stated use", out.iter().filter(|b| !b.b.use_.is_empty()).count());
+    w.ledger.observe("buildings with a stated dwelling count", out.iter().filter(|b| b.b.units.is_some()).count());
+    w.ledger.observe("buildings with stated storeys below ground", out.iter().filter(|b| b.b.levels_underground.is_some()).count());
+    w.ledger.observe("buildings with stated storeys in the roof", out.iter().filter(|b| b.b.roof_levels.is_some()).count());
+    let unread: Vec<String> = out.iter().filter(|b| b.b.year.is_none()).filter_map(|b| b.claim.s("start_date").map(String::from)).collect();
+    if !unread.is_empty() {
+        w.ledger.gap("building start dates stated in a form not read as a year", format!("{} buildings: {:?}", unread.len(), unread.iter().take(10).collect::<Vec<_>>()));
+    }
     w.ledger.observe("buildings", out.len());
     w.bld = out;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn start_dates_read_as_years() {
+        let v = [1000, 2100];
+        assert_eq!(super::year_of("1905", v), Some(1905));
+        assert_eq!(super::year_of("1900-01-01Z", v), Some(1900));
+        assert_eq!(super::year_of("~1890", v), Some(1890));
+        assert_eq!(super::year_of("1890..1900", v), Some(1890));
+        assert_eq!(super::year_of("C19", v), None);
+        assert_eq!(super::year_of("12345", v), None);
+        assert_eq!(super::year_of("0950", v), None);
+    }
 }

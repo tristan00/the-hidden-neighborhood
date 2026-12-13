@@ -6,6 +6,7 @@ pub mod barrier;
 pub mod block;
 pub mod bridge;
 pub mod building;
+pub mod building_part;
 pub mod canopy;
 pub mod lot;
 pub mod mapped_area;
@@ -49,6 +50,7 @@ pub fn run(name: &str, w: &mut World) -> Result<()> {
         "shrub" => shrub::run(w),
         "bridge" => bridge::run(w),
         "building" => building::run(w),
+        "building_part" => building_part::run(w),
         "block" => block::run(w),
         "lot" => lot::run(w),
         "mapped_area" => mapped_area::run(w),

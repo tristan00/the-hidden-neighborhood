@@ -19,15 +19,15 @@ struct ClassRoof {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Def {
+pub struct Def {
     class: BTreeMap<String, ClassRoof>,
     default: ClassRoof,
     /// shapes with a sloped roof (the others are flat)
-    sloped: String,
+    pub sloped: String,
     /// roof pitch, degrees
-    pitch: f64,
+    pub pitch: f64,
     /// a roof level is this tall
-    level_height: f64,
+    pub level_height: f64,
     /// footprints wider than this (m, short side) get a flat roof unless stated: a pitched roof that wide is rare
     max_pitched_width: f64,
     flat: String,

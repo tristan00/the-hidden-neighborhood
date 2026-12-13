@@ -1,7 +1,10 @@
 //! Storeys: a building with no stated storey count and a measured (or stated) height gets the
 //! count its walls hold: the wall height above the plinth over its class's storey height. The storey
 //! height is learnt per class from this place's buildings that state a storey count and have a
-//! measured wall height, when there are enough of them; otherwise the class's default holds.
+//! measured wall height, when there are enough of them; otherwise the class's default holds. Where
+//! enough of them also state the year they were built, the storey height is learnt per class and
+//! construction period too (storeys were taller before the wars than after), and a building of a known
+//! year takes its period's.
 
 use crate::concepts::building::Def as BDef;
 use crate::core::world::World;
@@ -16,6 +19,22 @@ struct Def {
     /// a class's storey height is learnt from at least this many buildings, within this range (m)
     learn_min: usize,
     floor_valid: [f64; 2],
+    /// construction periods: a period starts at each of these years
+    era_starts: Vec<i32>,
+}
+
+/// the construction period of a year: the index of the last period start at or before it
+fn era(y: i32, starts: &[i32]) -> usize {
+    starts.iter().take_while(|s| **s <= y).count()
+}
+
+fn era_name(e: usize, starts: &[i32]) -> String {
+    match (e.checked_sub(1).map(|i| starts[i]), starts.get(e)) {
+        (None, Some(hi)) => format!("before_{hi}"),
+        (Some(lo), Some(hi)) => format!("{lo}_{}", hi - 1),
+        (Some(lo), None) => format!("from_{lo}"),
+        (None, None) => "all".into(),
+    }
 }
 
 pub fn run(w: &mut World) -> Result<()> {
@@ -23,6 +42,7 @@ pub fn run(w: &mut World) -> Result<()> {
     let bd: BDef = w.def("building")?;
     // storey heights of this place's buildings with a stated count and a measured wall height
     let mut seen: std::collections::BTreeMap<String, Vec<f64>> = Default::default();
+    let mut seen_era: std::collections::BTreeMap<(String, usize), Vec<f64>> = Default::default();
     for b in &w.bld {
         let guessed = |n: &str| b.b.inferred.iter().any(|x| x == n);
         if guessed("levels") || guessed("height") || b.b.levels < 1.0 {
@@ -32,6 +52,9 @@ pub fn run(w: &mut World) -> Result<()> {
         let fh = (b.b.eave - b.b.base - k.plinth) / b.b.levels;
         if fh >= d.floor_valid[0] && fh <= d.floor_valid[1] {
             seen.entry(b.b.class.clone()).or_default().push(fh);
+            if let Some(y) = b.b.year {
+                seen_era.entry((b.b.class.clone(), era(y, &d.era_starts))).or_default().push(fh);
+            }
         }
     }
     let mut learnt: std::collections::BTreeMap<String, f64> = Default::default();
@@ -41,7 +64,14 @@ pub fn run(w: &mut World) -> Result<()> {
         w.ledger.param(&format!("storeys.class.{class}.floor_height"), serde_json::json!(m), true, v.len());
         learnt.insert(class.clone(), m);
     }
-    let mut counted = 0;
+    let mut learnt_era: std::collections::BTreeMap<(String, usize), f64> = Default::default();
+    for ((class, e), v) in seen_era.iter_mut().filter(|(_, v)| v.len() >= d.learn_min) {
+        v.sort_by(|a, b| a.total_cmp(b));
+        let m = v[v.len() / 2];
+        w.ledger.param(&format!("storeys.class.{class}.era.{}.floor_height", era_name(*e, &d.era_starts)), serde_json::json!(m), true, v.len());
+        learnt_era.insert((class.clone(), *e), m);
+    }
+    let (mut counted, mut by_era) = (0, 0);
     for b in w.bld.iter_mut() {
         let guessed = |n: &str| b.b.inferred.iter().any(|x| x == n);
         if !guessed("levels") || guessed("height") {
@@ -49,10 +79,14 @@ pub fn run(w: &mut World) -> Result<()> {
         }
         let k = bd.class.get(&b.b.class).unwrap_or(&bd.class["other"]);
         let walls = b.b.eave - b.b.base - k.plinth;
-        b.b.levels = (walls / learnt.get(&b.b.class).copied().unwrap_or(k.floor_height)).round().clamp(d.min_storeys.max(bd.levels_valid[0]), bd.levels_valid[1]);
+        let of_era = b.b.year.and_then(|y| learnt_era.get(&(b.b.class.clone(), era(y, &d.era_starts)))).copied();
+        by_era += of_era.is_some() as usize;
+        let fh = of_era.or_else(|| learnt.get(&b.b.class).copied()).unwrap_or(k.floor_height);
+        b.b.levels = (walls / fh).round().clamp(d.min_storeys.max(bd.levels_valid[0]), bd.levels_valid[1]);
         b.b.inferred.retain(|x| x != "levels");
         counted += 1;
     }
     w.ledger.infer("storeys counted from the measured wall height", counted);
+    w.ledger.infer("storeys counted with the storey height of the building's construction period", by_era);
     Ok(())
 }

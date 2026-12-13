@@ -283,8 +283,11 @@
     "colour": "building:colour",
     "housenumber": "addr:housenumber",
     "street": "addr:street",
-    "start_date": "start_date",
-    "roof_angle": "roof:angle"
+    "start_date": "start_date|construction_date",
+    "roof_angle": "roof:angle",
+    "use": "building:use",
+    "units": "building:flats",
+    "levels_underground": "building:levels:underground"
    }
   },
   {
@@ -296,9 +299,17 @@
    "attrs": {
     "type": "building:part",
     "levels": "building:levels",
+    "min_level": "building:min_level",
     "height": "height",
     "min_height": "min_height",
-    "roof_shape": "roof:shape"
+    "roof_shape": "roof:shape",
+    "roof_levels": "roof:levels",
+    "roof_height": "roof:height",
+    "roof_material": "roof:material",
+    "roof_colour": "roof:colour",
+    "roof_direction": "roof:direction",
+    "wall_material": "building:material",
+    "colour": "building:colour"
    }
   },
   {

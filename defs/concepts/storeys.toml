@@ -2,3 +2,9 @@
 min_storeys = 1.0
 learn_min = 10
 floor_valid = [2.2, 5.0]
+# construction periods a storey height is learnt for (where enough buildings state their year): the
+# period bands of the INSEE housing census ("période d'achèvement": before 1919, 1919-1945, 1946-1970,
+# 1971-1990, 1991-2005, from 2006), whose first two breaks are also the English Housing Survey's
+# dwelling-age bands (pre-1919, 1919-44) and the earlier versions' eras (sim fronts.rs:41-47). Only the
+# breaks are taken; each period's storey height is measured here.
+era_starts = [1919, 1946, 1971, 1991, 2006]

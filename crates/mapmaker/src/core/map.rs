@@ -116,6 +116,45 @@ pub struct Building {
     #[serde(default)]
     pub business: Vec<Business>,
     pub inferred: Vec<String>,
+    /// year built (a source's start date or construction year), when one states it
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<i32>,
+    /// what the building is used for, as its source states it (OSM building:use, BD TOPO usage_1)
+    #[serde(default, rename = "use", skip_serializing_if = "String::is_empty")]
+    pub use_: String,
+    /// dwellings in the building, when a source states the count
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub units: Option<u32>,
+    /// storeys below ground (a basement when above zero), when stated
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub levels_underground: Option<f64>,
+    /// storeys inside the roof, when stated
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roof_levels: Option<f64>,
+    /// the building's mapped parts (towers, wings, spires, setbacks), each with its own heights and
+    /// roof; when present they are the building's volume, its own outline is not (OSM Simple 3D
+    /// Buildings)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Part>,
+}
+
+/// a part of a building: heights over the ground like the building's
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Part {
+    pub rings: Rings,
+    pub base: f64,
+    pub eave: f64,
+    pub ridge: f64,
+    pub levels: f64,
+    pub roof: String,
+    pub roof_dir: Pt,
+    pub roof_material: String,
+    pub roof_colour: Vec<u8>,
+    pub wall_material: String,
+    pub wall_colour: Vec<u8>,
+    /// the part's claim, or "outline" for the building's outline left uncovered by its mapped parts
+    pub source: String,
+    pub inferred: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

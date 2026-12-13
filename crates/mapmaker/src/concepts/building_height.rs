@@ -11,11 +11,11 @@ use serde_json::json;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Def {
-    raster: String,
-    height_band: String,
+pub struct Def {
+    pub raster: String,
+    pub height_band: String,
     /// share of returns from multi-return pulses: crowns have many, a roof few
-    veg_band: String,
+    pub veg_band: String,
     veg_min: f64,
     /// samples this far (m) inside the walls
     inset: f64,
@@ -28,7 +28,7 @@ struct Def {
     min_height: f64,
     standing_share: f64,
     /// a stated height this far (m) from the measured one is logged
-    conflict_m: f64,
+    pub conflict_m: f64,
 }
 
 pub fn run(w: &mut World) -> Result<()> {
@@ -43,30 +43,7 @@ pub fn run(w: &mut World) -> Result<()> {
     };
     let (mut measured, mut conflicts) = (0, 0);
     for b in w.bld.iter_mut() {
-        let inner = geo::Buffer::buffer(&b.poly, -d.inset);
-        let Some(bb) = geo::BoundingRect::bounding_rect(&inner) else { continue };
-        let mut hs: Vec<f64> = vec![];
-        let mut y = bb.min().y + d.sample / 2.0;
-        while y < bb.max().y {
-            let mut x = bb.min().x + d.sample / 2.0;
-            while x < bb.max().x {
-                let p = P { x, y };
-                if geo::Contains::contains(&inner, &geo::Point(p)) {
-                    if let (Some(h), Some(v)) = (r.at(hb, p), r.at(vb, p)) {
-                        if (v as f64) < d.veg_min {
-                            hs.push(h as f64);
-                        }
-                    }
-                }
-                x += d.sample;
-            }
-            y += d.sample;
-        }
-        if hs.len() < d.min_samples || (hs.iter().filter(|h| **h >= d.min_height).count() as f64) < d.standing_share * hs.len() as f64 {
-            continue;
-        }
-        hs.sort_by(|a, b| a.total_cmp(b));
-        let top = hs[((hs.len() - 1) as f64 * d.quantile).round() as usize];
+        let Some(top) = top_in(&r, hb, vb, &b.poly, &d) else { continue };
         if let Some(stated) = b.claim.f("height") {
             if (stated - top).abs() > d.conflict_m {
                 w.ledger.conflicts.push(format!("building {}: height {:.1} m stated, {:.1} m measured in the lidar (measured kept)", b.claim.key(), stated, top));
@@ -82,4 +59,33 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.observe("building heights measured in the lidar", measured);
     w.ledger.observe("stated building heights the lidar disagrees with", conflicts);
     Ok(())
+}
+
+/// the top of an outline in the height raster (bands `hb` height, `vb` multi-return share): a high
+/// quantile of the roof samples inside it, crown cells left out; none when too few samples stand
+pub fn top_in(r: &crate::core::raster::Raster, hb: usize, vb: usize, poly: &geo::MultiPolygon, d: &Def) -> Option<f64> {
+    let inner = geo::Buffer::buffer(poly, -d.inset);
+    let bb = geo::BoundingRect::bounding_rect(&inner)?;
+    let mut hs: Vec<f64> = vec![];
+    let mut y = bb.min().y + d.sample / 2.0;
+    while y < bb.max().y {
+        let mut x = bb.min().x + d.sample / 2.0;
+        while x < bb.max().x {
+            let p = P { x, y };
+            if geo::Contains::contains(&inner, &geo::Point(p)) {
+                if let (Some(h), Some(v)) = (r.at(hb, p), r.at(vb, p)) {
+                    if (v as f64) < d.veg_min {
+                        hs.push(h as f64);
+                    }
+                }
+            }
+            x += d.sample;
+        }
+        y += d.sample;
+    }
+    if hs.len() < d.min_samples || (hs.iter().filter(|h| **h >= d.min_height).count() as f64) < d.standing_share * hs.len() as f64 {
+        return None;
+    }
+    hs.sort_by(|a, b| a.total_cmp(b));
+    Some(hs[((hs.len() - 1) as f64 * d.quantile).round() as usize])
 }

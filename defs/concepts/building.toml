@@ -3,6 +3,11 @@ min_area = 4.0
 levels_valid = [1.0, 120.0]
 height_valid = [2.0, 500.0]
 shop_kinds = "shop"
+# a start date's year (OSM start_date, BD TOPO date_d_apparition): outside this range the number is
+# not a year (a house number, a typo). The earlier versions' parser kept the same range
+# (area_describer build.rs:689-692, bag3d.rs:117); the oldest standing buildings in the site list are
+# medieval, and no source dates a building past the end of this century.
+year_valid = [1000, 2100]
 
 [[rule]]
 when = { type = "house|detached|semidetached_house|bungalow|terrace|cabin|farm" }
