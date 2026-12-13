@@ -1,0 +1,59 @@
+{
+ "id": "seg_ortho",
+ "name": "SegFormer-B3 trained on ISPRS Potsdam (geospaitial-lab), run on the orthophoto",
+ "license": "model weights from the Hugging Face hub; outputs derived from the orthophoto",
+ "role": "raster",
+ "adapter": "model",
+ "priority": 0,
+ "coverage": "global",
+ "tile_zoom": 0,
+ "params": {
+  "input": "ortho",
+  "input_bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "script": "tools/segformer.py",
+  "model": {
+   "hub_id": "geospaitial-lab/segformer-b3-potsdam-512-512",
+   "native_m": 0.05,
+   "tile": 512,
+   "overlap": 64,
+   "mean": [
+    0.485,
+    0.456,
+    0.406
+   ],
+   "std": [
+    0.229,
+    0.224,
+    0.225
+   ],
+   "batch": 16
+  },
+  "packages": [
+   [
+    "torch",
+    "torch"
+   ],
+   [
+    "transformers",
+    "transformers"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ]
+  ],
+  "classes": [
+   "impervious",
+   "building",
+   "low_vegetation",
+   "tree",
+   "car",
+   "clutter"
+  ],
+  "python": "python"
+ }
+}

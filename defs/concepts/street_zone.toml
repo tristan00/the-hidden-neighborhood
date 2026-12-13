@@ -1,0 +1,12 @@
+# street zones: walls narrow guessed cross-sections; curb corners at joints
+curb_ratio = 1.4
+curb_height = 0.15
+joint_reach = 2.5
+turning_circle_radius = 10.0
+node_snap = 0.05
+
+[wall]
+sample = 2.0
+# mapped barriers that stand on the property line as building walls do
+barriers = "wall|retaining_wall|fence|city_wall|hedge|guard_rail|railing"
+reach = 3.0

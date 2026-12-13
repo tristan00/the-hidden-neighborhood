@@ -1,0 +1,3 @@
+rail_half_width = 3.0
+rail_types = "rail|light_rail|narrow_gauge|subway|monorail"
+water = "water|riverbank|reservoir|pond|lake|river|basin"

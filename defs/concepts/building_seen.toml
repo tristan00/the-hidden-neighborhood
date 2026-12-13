@@ -1,0 +1,7 @@
+# buildings the imagery shows (roof cells, standing where lidar covers) that no source maps
+roof = "roof"
+footprint_gap = 1.0
+open_m = 1.5
+min_area = 15.0
+simplify = 0.5
+source = "imagery"

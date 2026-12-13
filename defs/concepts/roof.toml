@@ -1,0 +1,20 @@
+sloped = "gabled|hipped|pyramidal|half-hipped|gambrel|mansard|skillion|saltbox|round|dome|onion|cone"
+pitch = { measure = "median", kind = "building", attr = "roof_angle", valid = [10.0, 60.0], min_samples = 10, default = 30.0 }
+level_height = 2.5
+max_pitched_width = 20.0
+flat = "flat"
+colour_image = "ortho"
+colour_inset = 0.5
+learn_min = 10
+default = { shape = "flat", material = "asphalt" }
+
+[class]
+# pitched-roof classes take the material most of this area's homes state (a region roofs alike:
+# clay tile around the Mediterranean, slate in Brittany, asphalt shingle in US suburbs); the
+# default holds only where no source states roof materials nearby
+house = { shape = { measure = "mode", kind = "building", attr = "roof_shape", where = { type = "house|detached" }, min_samples = 10, default = "gabled" }, material = { measure = "mode", kind = "building", attr = "roof_material", where = { type = "house|detached|semidetached_house|terrace|residential|apartments" }, min_samples = 10, default = "unknown" } }
+outbuilding = { shape = "gabled", material = { measure = "mode", kind = "building", attr = "roof_material", where = { type = "house|detached|semidetached_house|terrace|residential|apartments" }, min_samples = 10, default = "unknown" } }
+apartments = { shape = { measure = "mode", kind = "building", attr = "roof_shape", where = { type = "apartments" }, min_samples = 10, default = "flat" }, material = { measure = "mode", kind = "building", attr = "roof_material", where = { type = "house|detached|semidetached_house|terrace|residential|apartments" }, min_samples = 10, default = "unknown" } }
+commercial = { shape = "flat", material = "asphalt" }
+industrial = { shape = "flat", material = "metal" }
+civic = { shape = "flat", material = "asphalt" }

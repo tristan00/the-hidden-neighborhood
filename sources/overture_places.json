@@ -1,0 +1,67 @@
+{
+ "id": "overture_places",
+ "name": "Overture Maps places",
+ "license": "CDLA Permissive 2.0 / ODbL (sources per feature), \u00a9 Overture Maps Foundation",
+ "role": "facts",
+ "adapter": "pmtiles",
+ "priority": 40,
+ "coverage": "global",
+ "tile_zoom": 14,
+ "params": {
+  "catalog": "https://stac.overturemaps.org/catalog.json",
+  "latest_key": "latest",
+  "url": "https://tiles.overturemaps.org/{release}/places.pmtiles",
+  "layer": "place",
+  "zoom": 14,
+  "drop_fields": [
+   "emails",
+   "phones",
+   "socials",
+   "websites",
+   "addresses"
+  ],
+  "at_least": {
+   "confidence": 0.5
+  },
+  "head_bytes": 16384,
+  "json_fields": [
+   "taxonomy",
+   "brand",
+   "names"
+  ]
+ },
+ "rules": [
+  {
+   "match": {
+    "operating_status": "!permanently_closed|temporarily_closed",
+    "taxonomy.hierarchy.0": "cultural_and_historic|community_and_government|education",
+    "basic_category": "!historic_site"
+   },
+   "kind": "civic_place",
+   "geom": "point",
+   "attrs": {
+    "type": "basic_category",
+    "name": "names.primary|@name",
+    "group": "taxonomy.hierarchy.0",
+    "brand": "brand.names.primary"
+   },
+   "group": "place"
+  },
+  {
+   "match": {
+    "operating_status": "!permanently_closed|temporarily_closed",
+    "taxonomy.hierarchy.0": "food_and_drink|shopping|lifestyle_services|health_care|services_and_business|arts_and_entertainment|travel_and_transportation|sports_and_recreation|lodging",
+    "basic_category": "!park|playground|atm"
+   },
+   "kind": "shop",
+   "geom": "point",
+   "attrs": {
+    "type": "basic_category",
+    "name": "names.primary|@name",
+    "group": "taxonomy.hierarchy.0",
+    "brand": "brand.names.primary"
+   },
+   "group": "place"
+  }
+ ]
+}

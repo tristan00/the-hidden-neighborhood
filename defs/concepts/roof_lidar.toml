@@ -1,0 +1,13 @@
+# roof shapes read from the slopes of the lidar heights inside each footprint (where no source states one)
+raster = "lidar"
+height_band = "height"
+veg_band = "multi"
+veg_min = 0.3
+inset = 0.75
+sample = 0.5
+slope_reach = 0.5
+min_samples = 30
+pitch = [10.0, 60.0]
+decide_share = 0.6
+# a hipped roof on a footprint twice as long as wide has a quarter of its slopes facing the ends
+gable_share = 0.15

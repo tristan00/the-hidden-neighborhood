@@ -1,0 +1,24 @@
+{
+ "id": "ms_buildings",
+ "name": "Microsoft Global ML Building Footprints",
+ "license": "ODbL",
+ "role": "facts",
+ "adapter": "geojsonl_quadkey",
+ "priority": 30,
+ "coverage": "global",
+ "tile_zoom": 9,
+ "params": {
+  "index_url": "https://minedbuildings.z5.web.core.windows.net/global-buildings/dataset-links.csv",
+  "quadkey_column": "QuadKey",
+  "url_column": "Url",
+  "kind": "building",
+  "set": {
+   "ml": true
+  },
+  "fields": {
+   "height": "height",
+   "confidence": "confidence"
+  },
+  "unknown_below": 0.0
+ }
+}

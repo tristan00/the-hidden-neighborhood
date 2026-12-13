@@ -1,0 +1,127 @@
+{
+ "id": "parcels_arcgis",
+ "name": "Parcels (county or city GIS)",
+ "license": "publisher's open data terms (found by catalogue search)",
+ "role": "facts",
+ "adapter": "arcgis_discover",
+ "priority": 40,
+ "coverage": "global",
+ "tile_zoom": 16,
+ "params": {
+  "kind": "parcel",
+  "geometry": "polygon",
+  "search": {
+   "url": "https://www.arcgis.com/sharing/rest/search",
+   "terms": [
+    "parcels",
+    "tax parcels",
+    "cadastral"
+   ],
+   "types": [
+    "Feature Service",
+    "Map Service"
+   ],
+   "page": 100,
+   "pages": 1,
+   "box_deg": 0.05,
+   "max_extent_deg2": 30.0
+  },
+  "layer_words": [
+   "parcel",
+   "tax lot",
+   "taxlot",
+   "cadastr",
+   "property"
+  ],
+  "fields": {
+   "use": [
+    "LU_SPECIF",
+    "LU_GENERAL",
+    "LANDUSE",
+    "LAND_USE",
+    "LANDUSE_DESC",
+    "LUC_DESC",
+    "LUCDESC",
+    "USE_DESC",
+    "USEDESC",
+    "USE_CODE_DESC",
+    "CLASSDSCRP",
+    "CLASS_DESC",
+    "PROPCLASS_DESC",
+    "PROP_CLASS",
+    "PROPCLASS",
+    "CLASSCD",
+    "CLASS",
+    "LUC",
+    "USECODE",
+    "USE_CODE",
+    "LUCODE",
+    "DESCRIPTION",
+    "BILLCLASS",
+    "TYPE_USE_DECODE",
+    "LAND_CLASS_DECODE",
+    "TYPE_USE",
+    "PROPTYPE",
+    "PROP_TYPE"
+   ],
+   "year_built": [
+    "YEARBUILT",
+    "YEAR_BUILT",
+    "YRBLT",
+    "YR_BUILT",
+    "YEARBLT"
+   ],
+   "stories": [
+    "STORIES",
+    "NUM_STORIES",
+    "STORY"
+   ],
+   "units": [
+    "TOTUNITS",
+    "UNITS",
+    "NUM_UNITS",
+    "DWELLING_UNITS"
+   ]
+  },
+  "field_share": 0.3,
+  "size": [
+   100.0,
+   60000.0
+  ],
+  "min_features": 20,
+  "page_size": 1000,
+  "max_split_depth": 6,
+  "personal_words": [
+   "OWN",
+   "MAIL",
+   "NME",
+   "NAME",
+   "TAXPAYER",
+   "GRANT",
+   "PHONE",
+   "EMAIL",
+   "DEED",
+   "BOOK",
+   "PAGE"
+  ],
+  "attrs_from_others": true,
+  "field_words": {
+   "use": [
+    "RESID",
+    "DWELL",
+    "DWLG",
+    "FAMILY",
+    "COMMER",
+    "VACANT",
+    "EXEMPT",
+    "INDUST",
+    "SINGLE",
+    "CONDO",
+    "APART",
+    "OFFICE",
+    "RETAIL",
+    "AGRIC"
+   ]
+  }
+ }
+}

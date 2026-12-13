@@ -1,0 +1,213 @@
+{
+ "id": "signs_arcgis",
+ "name": "Traffic signs (city GIS)",
+ "license": "publisher's open data terms (found by catalogue search)",
+ "role": "facts",
+ "adapter": "arcgis_discover",
+ "priority": 60,
+ "coverage": "global",
+ "tile_zoom": 16,
+ "params": {
+  "kind": "sign",
+  "geometry": "point",
+  "search": {
+   "url": "https://www.arcgis.com/sharing/rest/search",
+   "terms": [
+    "traffic signs",
+    "street signs",
+    "sign inventory",
+    "signs",
+    "traffic control signs",
+    "regulatory signs",
+    "MUTCD"
+   ],
+   "types": [
+    "Feature Service",
+    "Map Service"
+   ],
+   "page": 100,
+   "pages": 1,
+   "box_deg": 0.05,
+   "max_extent_deg2": 30.0
+  },
+  "layer_words": [
+   "sign"
+  ],
+  "fields": {
+   "type": [
+    "MUTCD",
+    "MUTCD_CODE",
+    "SIGN_TYPE",
+    "SIGNTYPE",
+    "SIGN_CODE",
+    "SIGNCODE",
+    "TYPE",
+    "DESCRIPTION",
+    "LEGEND",
+    "SIGN_FACE1",
+    "OBJECT_VALUE",
+    "TYPEOFSIGN"
+   ],
+   "direction": [
+    "FACING",
+    "DIRECTION",
+    "FACE_DIR"
+   ],
+   "status": [
+    "STATUS",
+    "LIFECYCLE"
+   ]
+  },
+  "field_share": 0.3,
+  "size": [
+   2.0,
+   150.0
+  ],
+  "min_features": 5,
+  "page_size": 1000,
+  "max_split_depth": 6,
+  "personal_words": [
+   "OWN",
+   "MAIL",
+   "NME",
+   "NAME",
+   "TAXPAYER",
+   "GRANT",
+   "PHONE",
+   "EMAIL",
+   "DEED",
+   "BOOK",
+   "PAGE"
+  ],
+  "attrs_from_others": false,
+  "exclude": {
+   "status": [
+    "REMOVED",
+    "INACTIVE",
+    "RETIRED",
+    "PROPOSED"
+   ]
+  },
+  "layer_not_words": [
+   "retired",
+   "removed",
+   "proposed",
+   "planned",
+   "abandoned",
+   "billboard",
+   "outdoor advertising"
+  ],
+  "values": {
+   "type": [
+    [
+     "parking",
+     [
+      "R7-",
+      "R8-",
+      "PARKING",
+      "NO-STOPPING",
+      "NO STOPPING",
+      "R26",
+      "R28"
+     ]
+    ],
+    [
+     "stop",
+     [
+      "R1-1",
+      "STOP",
+      "R1-30",
+      "R1-36"
+     ]
+    ],
+    [
+     "give_way",
+     [
+      "R1-2",
+      "YIELD"
+     ]
+    ],
+    [
+     "street_name",
+     [
+      "D3-",
+      "STREET NAME",
+      "STREET-NAME"
+     ]
+    ],
+    [
+     "speed_limit",
+     [
+      "R2-1",
+      "SPEED LIMIT",
+      "SPEED-LIMIT"
+     ]
+    ],
+    [
+     "no_entry",
+     [
+      "R5-1",
+      "DO NOT ENTER",
+      "NO-ENTRY"
+     ]
+    ],
+    [
+     "one_way",
+     [
+      "R6-1",
+      "R6-2",
+      "ONE WAY",
+      "ONE-WAY"
+     ]
+    ],
+    [
+     "school",
+     [
+      "S1-",
+      "S3-",
+      "S4-",
+      "S5-",
+      "SCHOOL"
+     ]
+    ],
+    [
+     "pedestrian_crossing",
+     [
+      "W11-2",
+      "CROSSWALK",
+      "PEDESTRIAN"
+     ]
+    ],
+    [
+     "warning",
+     [
+      "W1-",
+      "W2-",
+      "W3-",
+      "W4-",
+      "W5-",
+      "W6-",
+      "W7-",
+      "W8-",
+      "W9-",
+      "W10-",
+      "W11-",
+      "W12-",
+      "W13-",
+      "W14-",
+      "W15-",
+      "W16-",
+      "W17-",
+      "WARNING"
+     ]
+    ],
+    [
+     "sign",
+     [
+      ""
+     ]
+    ]
+   ]
+  }
+ }
+}

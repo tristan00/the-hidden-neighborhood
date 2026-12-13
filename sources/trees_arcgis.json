@@ -1,0 +1,106 @@
+{
+ "id": "trees_arcgis",
+ "name": "Tree inventory (city GIS)",
+ "license": "publisher's open data terms (found by catalogue search)",
+ "role": "facts",
+ "adapter": "arcgis_discover",
+ "priority": 60,
+ "coverage": "global",
+ "tile_zoom": 16,
+ "params": {
+  "kind": "tree",
+  "geometry": "point",
+  "search": {
+   "url": "https://www.arcgis.com/sharing/rest/search",
+   "terms": [
+    "street trees",
+    "tree inventory",
+    "trees"
+   ],
+   "types": [
+    "Feature Service",
+    "Map Service"
+   ],
+   "page": 100,
+   "pages": 1,
+   "box_deg": 0.05,
+   "max_extent_deg2": 30.0
+  },
+  "layer_words": [
+   "tree"
+  ],
+  "layer_not_words": [
+   "planting",
+   "placement",
+   "priorit",
+   "potential",
+   "proposed",
+   "suitab",
+   "opportunit",
+   "vacant",
+   "removal",
+   "stump"
+  ],
+  "fields": {
+   "species": [
+    "COMMON_NAME",
+    "COMMONNAME",
+    "SPECIES_COMMON",
+    "COMMON",
+    "SPP_COM",
+    "SPECIES",
+    "SPP",
+    "BOTANICAL",
+    "SCIENTIFIC",
+    "GENUS"
+   ],
+   "status": [
+    "STATUS",
+    "CONDITION",
+    "COND"
+   ]
+  },
+  "field_share": 0.3,
+  "size": [
+   2.0,
+   150.0
+  ],
+  "min_features": 5,
+  "page_size": 1000,
+  "max_split_depth": 6,
+  "personal_words": [
+   "OWN",
+   "MAIL",
+   "NME",
+   "NAME",
+   "TAXPAYER",
+   "GRANT",
+   "PHONE",
+   "EMAIL",
+   "DEED",
+   "BOOK",
+   "PAGE"
+  ],
+  "not_personal": [
+   "COMMON_NAME",
+   "COMMONNAME"
+  ],
+  "attrs_from_others": false,
+  "exclude": {
+   "species": [
+    "VACANT",
+    "STUMP",
+    "PLANTING",
+    "EMPTY",
+    "NONE",
+    "UNKNOWN"
+   ],
+   "status": [
+    "REMOVED",
+    "DEAD",
+    "STUMP",
+    "VACANT"
+   ]
+  }
+ }
+}

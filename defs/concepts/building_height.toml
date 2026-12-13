@@ -1,0 +1,12 @@
+# building tops measured in the lidar
+raster = "lidar"
+height_band = "height"
+veg_band = "multi"
+veg_min = 0.3
+inset = 0.5
+sample = 0.5
+quantile = 0.9
+min_samples = 8
+min_height = 2.0
+standing_share = 0.5
+conflict_m = 2.0

@@ -1,0 +1,96 @@
+{
+ "id": "drainage_arcgis",
+ "name": "Storm drain inlets (stormwater utility GIS)",
+ "license": "publisher's open data terms (found by catalogue search)",
+ "role": "facts",
+ "adapter": "arcgis_discover",
+ "priority": 60,
+ "coverage": "global",
+ "tile_zoom": 16,
+ "params": {
+  "kind": "storm_inlet",
+  "geometry": "point",
+  "search": {
+   "url": "https://www.arcgis.com/sharing/rest/search",
+   "terms": [
+    "storm inlets",
+    "catch basins",
+    "storm drain inlets",
+    "stormwater inlets",
+    "stormwater structures",
+    "storm sewer",
+    "stormwater",
+    "storm drains"
+   ],
+   "types": [
+    "Feature Service",
+    "Map Service"
+   ],
+   "page": 100,
+   "pages": 1,
+   "box_deg": 0.05,
+   "max_extent_deg2": 30.0
+  },
+  "layer_words": [
+   "inlet",
+   "catch basin",
+   "catchbasin",
+   "catch_basin"
+  ],
+  "fields": {
+   "type": [
+    "INLET_TYPE",
+    "STRUCTTYPE",
+    "STRUCTURE_TYPE",
+    "STRUCT_TYPE",
+    "TYPE",
+    "FEATURETYPE",
+    "SUBTYPE"
+   ],
+   "status": [
+    "STATUS",
+    "LIFECYCLE",
+    "ACTIVE",
+    "OPERSTATUS"
+   ]
+  },
+  "field_share": 0.3,
+  "size": [
+   2.0,
+   150.0
+  ],
+  "min_features": 5,
+  "page_size": 1000,
+  "max_split_depth": 6,
+  "personal_words": [
+   "OWN",
+   "MAIL",
+   "NME",
+   "NAME",
+   "TAXPAYER",
+   "GRANT",
+   "PHONE",
+   "EMAIL",
+   "DEED",
+   "BOOK",
+   "PAGE"
+  ],
+  "attrs_from_others": false,
+  "exclude": {
+   "status": [
+    "REMOVED",
+    "ABANDONED",
+    "INACTIVE",
+    "RETIRED",
+    "PROPOSED"
+   ]
+  },
+  "layer_not_words": [
+   "proposed",
+   "retired",
+   "abandoned",
+   "removed",
+   "planned"
+  ]
+ }
+}

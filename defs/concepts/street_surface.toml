@@ -1,0 +1,23 @@
+# the carriageway's surface where its street states none
+carriage = "asphalt"
+# a street's stated surface (OSM surface=*) -> the carriageway surface drawn; the first matching
+# pattern wins; a stated surface no pattern names keeps `carriage` and is reported
+carriage_by_surface = [
+  ["asphalt|chipseal", "asphalt"],
+  ["sett|cobblestone|unhewn_cobblestone|cobblestone:flattened|stone", "sett"],
+  ["paving_stones|paving_stones:*|bricks|brick|pavers|interlock", "paving"],
+  ["concrete|concrete:*", "concrete"],
+  ["gravel|fine_gravel|compacted|pebblestone", "gravel"],
+  ["unpaved|dirt|ground|earth|mud|sand", "bare"],
+  ["grass|grass_paver", "grass"],
+]
+verge = "grass"
+# a verge mostly paved in the imagery (downtown: sidewalk to the curb, tree wells)
+verge_paved = "concrete"
+paved_cover = "paved|concrete"
+open_cover = "vegetation|bare"
+sidewalk = "concrete"
+min_curb = 0.5
+curb_reach = 30.0
+cut_reach = 0.3
+

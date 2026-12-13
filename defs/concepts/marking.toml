@@ -1,0 +1,39 @@
+image = "ortho"
+step = 1.0
+end_skip = 1.0
+junction_margin = 1.0
+continue_turn = 30.0
+across = 0.05
+run_width = [0.08, 0.45]
+yellow_step = 10.0
+white_step = 45.0
+white_spread = 40.0
+# a mapped centreline runs within a few degrees of the road it follows (0.05 m per m is 3 degrees)
+drift = 0.05
+# longer than a broken line's gap (9 m in the US 3:1 pattern of 3 m lines; shorter elsewhere)
+max_gap = 10.0
+min_share = 0.25
+min_stations = 8
+solid_share = 0.7
+edge_reach = 1.2
+# a centre line runs on the carriageway's middle; lane lines lie a lane (about 3 m or more) from it, so
+# 1 m takes in a mapped centreline that is off the true middle without taking a lane line
+centre_reach = 1.0
+min_cycles = 3
+max_cv = 0.35
+
+[crossing]
+kind = "crossing"
+line_kind = "crossing_line"
+marked = { crossing = "marked|zebra|traffic_signals|uncontrolled", markings = "*" }
+unmarked = { crossing = "unmarked|no", markings = "no" }
+stripes = { crossing = "zebra", markings = "zebra|ladder*|surface" }
+width = 3.0
+stripe = [0.6, 0.6]
+line_width = 0.3
+merge = 4.0
+paint_share = 0.25
+beside_quantile = 0.9
+# stripes 0.5-0.6 m wide with equal gaps (zebra, ladder): a two-lane street (6-7 m) crosses about
+# 5 stripes, 10 changes; two edge lines give 2 at most at the middle. 4 needs two stripes seen.
+stripe_changes = 4

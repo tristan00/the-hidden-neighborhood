@@ -1,0 +1,224 @@
+# Native viewer (crates/viewer, `mapview`). Ground-surface, barrier, shrub, tree and marking colours
+# come from render.toml (one palette for the plan and the 3D view); these are the 3D-only settings.
+
+size = [1280, 800]
+# vertical field of view (degrees)
+fov = 70.0
+near = 0.1
+msaa = 4
+# colours are sRGB 0-255
+sky = [170, 200, 230]
+fog_start = 200.0
+fog_end = 1200.0
+# direction toward the sun (x east, y north, z up)
+sun = [-0.45, -0.55, 0.70]
+ambient = 0.45
+diffuse = 0.65
+# one shadow map over the whole map, seen from the sun (texels across), and how far (texels)
+# surfaces are pushed along their normal before the test, against self-shadowing
+shadow_map = 4096
+shadow_offset = 1.5
+
+# movement (m, m/s, degrees per pixel)
+eye = 1.6
+walk_speed = 1.5
+run_speed = 6.0
+fly_speed = 12.0
+fly_run = 45.0
+look = 0.15
+max_pitch = 89.0
+# seconds between two clicks of a double-click
+double_click = 0.3
+# top view: metres across, camera height
+top_span = 220.0
+top_height = 600.0
+
+# ground beyond the map square, so the horizon is not empty
+outside = [150, 160, 135]
+outside_reach = 2000.0
+# vertical step between ground-surface layers (m), in surface_order
+layer_step = 0.004
+
+[curb]
+width = 0.15
+lowered_height = 0.03
+colour = [205, 205, 200]
+
+[marking]
+lift = 0.002
+
+[building]
+door = [70, 50, 40]
+door_depth = 0.06
+door_out = 0.02
+# roof shapes drawn sloping in from the ends as well (the rest of the sloped ones are gables)
+hipped = ["hipped", "pyramidal"]
+# a pitched roof's eaves reach past its walls (m)
+overhang = 0.4
+[building.shop]
+window = [60, 80, 95]
+window_width = 1.8
+sill = 0.5
+head = 2.4
+sign = [175, 45, 40]
+sign_height = 0.6
+sign_gap = 0.2
+sign_depth = 0.12
+# windows: no source maps them; each storey of each outer wall gets a row, one per bay
+[building.window]
+colour = [55, 65, 75]
+bay = 3.0
+run_turn = 30.0
+width = 1.0
+sill = 0.9
+head = 2.1
+max_share = 0.6
+depth = 0.06
+out = 0.01
+party_test = 0.5
+door_clear = 0.3
+# wall and roof colours by material, where the imagery gave no roof colour
+[building.wall]
+brick = [150, 85, 65]
+siding = [215, 210, 195]
+wood = [175, 140, 100]
+plaster = [225, 215, 190]
+stone = [160, 155, 145]
+concrete = [180, 180, 175]
+glass = [120, 150, 170]
+metal = [170, 175, 180]
+default = [200, 195, 185]
+[building.roof]
+asphalt = [80, 80, 85]
+metal = [140, 145, 150]
+tile = [170, 90, 60]
+slate = [70, 75, 85]
+concrete = [170, 170, 165]
+gravel = [150, 145, 140]
+default = [110, 110, 115]
+
+[tree]
+trunk = [95, 75, 55]
+# trunk radius: this share of the crown diameter, at least trunk_min (m)
+trunk_ratio = 0.03
+trunk_min = 0.12
+trunk_sides = 6
+crown_segments = 10
+crown_rings = 6
+# needle-leaved crowns are cones, others ellipsoids; their colour from render.toml, needle darkened
+needle_dim = 0.75
+
+# barrier thickness (m) by kind; others get default
+[barrier.thickness]
+fence = 0.06
+wall = 0.3
+retaining_wall = 0.35
+city_wall = 0.6
+hedge = 0.9
+guard_rail = 0.1
+railing = 0.06
+default = 0.15
+
+[wire]
+width = 0.03
+colour = [40, 40, 40]
+
+# bridges carry an outline only (no deck height): drawn as a deck on the ground layers
+[bridge]
+colour = [160, 160, 155]
+
+# props: shape is "pole" (cylinder of radius), "box" (size = length, width), or "sign" (a pole
+# of radius with a plate = width, height on top, as thick as the pole, facing along yaw)
+[prop.default]
+shape = "pole"
+radius = 0.1
+colour = [120, 120, 120]
+[prop.pole]
+shape = "pole"
+radius = 0.14
+colour = [110, 95, 80]
+[prop.street_lamp]
+# arm over the way it faces; head size (along, across) and depth (plate[1])
+shape = "lamp"
+radius = 0.1
+arm = 1.8
+size = [0.6, 0.3]
+plate = [0.0, 0.2]
+colour = [90, 95, 100]
+[prop.bollard]
+shape = "pole"
+radius = 0.1
+colour = [90, 90, 90]
+[prop.stop_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.75, 0.75]
+colour = [190, 30, 30]
+[prop.bus_stop]
+shape = "sign"
+radius = 0.04
+plate = [0.45, 0.6]
+colour = [40, 90, 170]
+[prop.traffic_signal]
+shape = "sign"
+radius = 0.12
+plate = [0.35, 1.0]
+colour = [40, 40, 35]
+[prop.storm_inlet]
+shape = "box"
+size = [0.9, 0.6]
+colour = [45, 45, 48]
+[prop.street_name_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.9, 0.2]
+colour = [20, 110, 60]
+[prop.speed_limit_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.6, 0.75]
+colour = [235, 235, 235]
+[prop.no_entry_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.75, 0.75]
+colour = [190, 30, 30]
+[prop.one_way_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.9, 0.3]
+colour = [25, 25, 25]
+[prop.parking_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.3, 0.45]
+colour = [235, 235, 235]
+[prop.school_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.75, 0.75]
+colour = [200, 220, 40]
+[prop.crossing_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.75, 0.75]
+colour = [230, 200, 30]
+[prop.warning_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.75, 0.75]
+colour = [230, 200, 30]
+[prop.yield_sign]
+shape = "sign"
+radius = 0.035
+plate = [0.75, 0.65]
+colour = [230, 230, 230]
+[prop.sign]
+shape = "sign"
+radius = 0.035
+plate = [0.6, 0.6]
+colour = [200, 200, 200]
+[prop.furniture]
+shape = "box"
+size = [1.6, 0.5]
+colour = [120, 95, 70]

@@ -1,0 +1,8 @@
+# Sun elevation from a UTC time and a position: NOAA Global Monitoring Laboratory, "General Solar
+# Position Calculations" (https://gml.noaa.gov/grad/solcalc/solareqns.PDF).
+# fractional year g (radians) = 2 pi / days in the year * (day of year - 1 + (hour - 12) / 24)
+# equation of time (minutes) = eqtime_scale * (e0 + e1 cos g + e2 sin g + e3 cos 2g + e4 sin 2g)
+eqtime_scale = 229.18
+eqtime = [0.000075, 0.001868, -0.032077, -0.014615, -0.040849]
+# declination (radians) = d0 + d1 cos g + d2 sin g + d3 cos 2g + d4 sin 2g + d5 cos 3g + d6 sin 3g
+decl = [0.006918, -0.399912, 0.070257, -0.006758, 0.000907, -0.002697, 0.00148]

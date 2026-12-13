@@ -1,0 +1,859 @@
+//! Street-level check: open street photos inside the map square (service in `verify/*.json`,
+//! settings in `defs/photos.toml`) are segmented by a street-scene model, and the map is ray cast
+//! from each photo's position. The builder never reads the photos.
+//!
+//! Photo positions are the phone's own (never the service's position matched to a road line: those
+//! lines are the map's own street input), and the camera's direction is its stated heading, or the
+//! direction of travel along the drive where the stated one disagrees. Photos taken with the sun
+//! below `min_sun_elev_deg` (from their UTC time and position) are left out and counted. Every
+//! photo with a pose is compared; none is dropped for disagreeing with the map.
+//!
+//! What the photo's own data leave open, a pitch and a field of view per drive, is fitted on the
+//! pose groups (road and buildings), which are therefore reported as "used for pose". With
+//! `--fitted` the old per-photo fit (a yaw refinement and a sideways shift chosen by agreement with
+//! the map) is run instead and written to `photos_fitted/`, labelled, for comparison only: it moves
+//! each camera toward the map and so is not evidence about it. Every group is compared pixel by
+//! pixel, as a confusion between what the map shows and what the photo shows, and per-group shares;
+//! no score is made of them.
+
+use super::view::{self, Cam, Pano, Scene, SceneDef, UNKNOWN};
+use crate::core::claims::matches;
+use crate::core::defs;
+use crate::core::map::Map;
+use crate::core::net;
+use crate::core::proj::Proj;
+use anyhow::{bail, Context, Result};
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Service {
+    id: String,
+    /// photos near a point (one per drive), paged: {lat} {lon} {radius} {page}
+    near: String,
+    /// every photo of a drive, paged: {id} {per_page} {page}
+    sequence: String,
+    per_page: usize,
+    max_pages: usize,
+    /// field of a photo record holding the image url
+    image: String,
+    /// fields of the position, best first (the phone's own: never one matched to a road line)
+    position: Vec<[String; 2]>,
+    attribution: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Model {
+    script: String,
+    python: String,
+    packages: Vec<(String, String)>,
+    params: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Def {
+    service: String,
+    model: Model,
+    /// photos kept along a drive are at least this far apart, metres
+    spacing: f64,
+    /// photos taken with the sun lower than this (degrees above the horizon) are left out
+    min_sun_elev_deg: f64,
+    camera_height: f64,
+    pano_deg: f64,
+    pano_elev: [f64; 2],
+    fit_size: [usize; 2],
+    out_size: [usize; 2],
+    /// sideways shifts of the stated position tried per photo: lo, hi, step (metres; GPS error)
+    lateral: [f64; 3],
+    /// rounds of (per-drive pitch and field of view, then per-photo yaw and shift)
+    fit_rounds: usize,
+    /// pitch: lo, hi, step (degrees)
+    pitch: [f64; 3],
+    /// horizontal field of view: lo, hi, step (degrees)
+    hfov: [f64; 3],
+    /// thin groups and the tolerance (degrees across) within which the other side must show them
+    thin: Vec<(String, f64)>,
+    /// a stated heading further than this from the direction of travel (degrees) is replaced by it
+    heading_agree: f64,
+    /// the direction of travel, from the drive's own positions
+    track: Track,
+    /// per-photo yaw around the stated heading: +- range, step (degrees)
+    yaw_refine: [f64; 2],
+    /// the parts the pose is fitted on (the mean of their agreements), each a set of groups taken
+    /// as one (paint lies on the road)
+    pose_groups: Vec<Vec<String>>,
+    /// photo classes (patterns over the model's class names) -> group; "ignore" = never compared
+    /// (cars, people: they hide what is behind them); a class matching nothing is "photo only"
+    photo: Vec<(String, String)>,
+    scene: SceneDef,
+    ground: Ground,
+    colour: BTreeMap<String, [u8; 3]>,
+}
+
+/// the direction of travel at a photo: the main axis of the drive's positions around it
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Track {
+    /// photos taken on each side of the photo, at most
+    photos: usize,
+    /// and no farther from it than this (m)
+    radius: f64,
+    /// a bend: the spread across the axis is more than this share of the spread along it
+    bend: f64,
+    /// the photos taken must span at least this along the axis (m)
+    min_span: f64,
+}
+
+/// compass direction of travel at photo `i` of a drive (positions in drive order), or None where
+/// the drive bends there or barely moves
+fn travel_axis(pos: &[[f64; 2]], i: usize, t: &Track) -> Option<f64> {
+    let near: Vec<[f64; 2]> = (i.saturating_sub(t.photos)..(i + t.photos + 1).min(pos.len()))
+        .map(|j| pos[j])
+        .filter(|q| (q[0] - pos[i][0]).hypot(q[1] - pos[i][1]) <= t.radius)
+        .collect();
+    let n = near.len() as f64;
+    let m = near.iter().fold([0.0, 0.0], |a, q| [a[0] + q[0] / n, a[1] + q[1] / n]);
+    let (mut sxx, mut syy, mut sxy) = (0.0, 0.0, 0.0);
+    for q in &near {
+        let (dx, dy) = (q[0] - m[0], q[1] - m[1]);
+        sxx += dx * dx;
+        syy += dy * dy;
+        sxy += dx * dy;
+    }
+    // principal axis of the 2x2 scatter, and its two eigenvalues
+    let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+    let (tr, det) = (sxx + syy, sxx * syy - sxy * sxy);
+    let disc = (tr * tr / 4.0 - det).max(0.0).sqrt();
+    let (l1, l2) = (tr / 2.0 + disc, (tr / 2.0 - disc).max(0.0));
+    if l1 <= 0.0 || (l2 / l1).sqrt() > t.bend {
+        return None;
+    }
+    let axis = [theta.cos(), theta.sin()];
+    let along: Vec<f64> = near.iter().map(|q| (q[0] - m[0]) * axis[0] + (q[1] - m[1]) * axis[1]).collect();
+    let span = along.iter().cloned().fold(f64::NEG_INFINITY, f64::max) - along.iter().cloned().fold(f64::INFINITY, f64::min);
+    if span < t.min_span {
+        return None;
+    }
+    // the drive's order says which way along the axis it went
+    let sign = (along.last()? - along.first()?).signum();
+    Some((sign * axis[0]).atan2(sign * axis[1]).to_degrees().rem_euclid(360.0))
+}
+
+/// the ground seen in the photos, projected onto the plan
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ground {
+    /// groups that lie on the ground
+    groups: Vec<String>,
+    cell: f64,
+    /// farther than this from the camera a pixel covers too much ground to place
+    reach: f64,
+    /// a cell is drawn when this many pixels saw it and this share of them agree
+    min_obs: usize,
+    majority: f64,
+    px_per_m: f64,
+    /// the plan under the drawing is darkened to this share
+    dim: f64,
+    /// standing groups whose bases are placed on the plan, and how near the map's own must be (m)
+    standing: Vec<(String, f64)>,
+    /// a base cell counts when this many photo pixels put a base there
+    min_base_px: u32,
+    /// bases are placed only this close to the camera
+    base_reach: f64,
+    /// how far off the fitted pitch may be (degrees), for the tolerance of far bases
+    pitch_error: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct Photo {
+    id: String,
+    seq: String,
+    idx: i64,
+    lat: f64,
+    lon: f64,
+    time: String,
+    url: String,
+    /// the camera's compass direction as the service states it
+    heading: Option<f64>,
+}
+
+fn rec(v: &Value, svc: &Service) -> Option<Photo> {
+    let s = |k: &str| v.get(k).and_then(|x| x.as_str().map(String::from).or_else(|| x.as_i64().map(|n| n.to_string())));
+    let f = |k: &str| s(k).and_then(|x| x.parse::<f64>().ok()).filter(|x| x.is_finite() && *x != 0.0);
+    let (lat, lon) = svc.position.iter().find_map(|[a, b]| Some((f(a)?, f(b)?)))?;
+    let image = svc.image.as_str();
+    Some(Photo {
+        id: s("id")?,
+        seq: s("sequenceId")?,
+        idx: s("sequenceIndex")?.parse().ok()?,
+        lat,
+        lon,
+        time: s("shotDate").unwrap_or_default(),
+        url: s(image)?,
+        heading: s("heading").and_then(|h| h.parse().ok()),
+    })
+}
+
+fn data(v: &Value) -> Result<Vec<Value>> {
+    v.pointer("/result/data").and_then(|d| d.as_array()).cloned().with_context(|| format!("photo service answered without result.data: {}", net::excerpt(v.to_string().as_bytes())))
+}
+
+/// every drive near the map and all of each drive's photos
+fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<String, Vec<Photo>>> {
+    let m = &map.meta;
+    let path = cache.join(format!("list_{}_{:.4}_{:.4}_{}.json", net::hash8(&format!("{:?}{}", svc.position, svc.image)), m.lat, m.lon, m.half_size));
+    let (v, _) = net::cached_json(&path, || {
+        let radius = m.half_size * std::f64::consts::SQRT_2;
+        let mut seqs: Vec<String> = vec![];
+        for page in 1..=svc.max_pages {
+            let u = svc.near.replace("{lat}", &m.lat.to_string()).replace("{lon}", &m.lon.to_string()).replace("{radius}", &format!("{radius:.0}")).replace("{page}", &page.to_string());
+            let d = data(&net::get_json(&u)?)?;
+            if d.is_empty() {
+                break;
+            }
+            for p in d.iter().filter_map(|p| rec(p, svc)) {
+                if !seqs.contains(&p.seq) {
+                    seqs.push(p.seq);
+                }
+            }
+        }
+        let mut out = serde_json::Map::new();
+        for s in seqs {
+            let mut all = vec![];
+            for page in 1..=svc.max_pages {
+                let u = svc.sequence.replace("{id}", &s).replace("{per_page}", &svc.per_page.to_string()).replace("{page}", &page.to_string());
+                let d = data(&net::get_json(&u)?)?;
+                let n = d.len();
+                all.extend(d.iter().filter_map(|p| rec(p, svc)).map(|p| serde_json::to_value(p).unwrap()));
+                if n < svc.per_page {
+                    break;
+                }
+            }
+            out.insert(s, Value::Array(all));
+        }
+        Ok(Value::Object(out))
+    })?;
+    let mut res = BTreeMap::new();
+    for (s, ps) in v.as_object().context("photo list cache")? {
+        let mut ps: Vec<Photo> = ps
+            .as_array()
+            .context("photo list cache")?
+            .iter()
+            .map(|p| Photo {
+                id: p["id"].as_str().unwrap_or("").into(),
+                seq: s.clone(),
+                idx: p["idx"].as_i64().unwrap_or(0),
+                lat: p["lat"].as_f64().unwrap_or(f64::NAN),
+                lon: p["lon"].as_f64().unwrap_or(f64::NAN),
+                time: p["time"].as_str().unwrap_or("").into(),
+                url: p["url"].as_str().unwrap_or("").into(),
+                heading: p["heading"].as_f64(),
+            })
+            .collect();
+        ps.sort_by_key(|p| p.idx);
+        res.insert(s.clone(), ps);
+    }
+    Ok(res)
+}
+
+
+/// segment the photos that have no cached result; returns the model's class names
+fn segment(d: &Def, imgs: &[(PathBuf, PathBuf)], dir: &Path) -> Result<Vec<String>> {
+    let names_path = dir.join("names.json");
+    let todo: Vec<&(PathBuf, PathBuf)> = imgs.iter().filter(|(_, o)| !o.exists()).collect();
+    if todo.is_empty() && names_path.exists() {
+        return Ok(serde_json::from_slice(&std::fs::read(&names_path)?)?);
+    }
+    crate::sources::model::ensure(&d.model.python, &d.model.packages)?;
+    let list: Vec<[String; 2]> = todo.iter().map(|(i, o)| [i.display().to_string(), o.display().to_string()]).collect();
+    let lp = dir.join("todo.json");
+    net::write_atomic(&lp, serde_json::to_string(&list)?.as_bytes())?;
+    let script = defs::root().join(&d.model.script);
+    let o = Command::new(&d.model.python)
+        .arg(&script)
+        .arg(&lp)
+        .arg(d.model.params.to_string())
+        .env("HF_HOME", net::cache_root().join("hub"))
+        .output()
+        .with_context(|| format!("running {}", script.display()))?;
+    if !o.status.success() {
+        bail!("{} failed: {}", d.model.script, String::from_utf8_lossy(&o.stderr).lines().rev().take(5).collect::<Vec<_>>().join(" | "));
+    }
+    let out = String::from_utf8_lossy(&o.stdout);
+    let names: Vec<String> = serde_json::from_str(out.lines().last().context("street model printed no class names")?)?;
+    net::write_atomic(&names_path, serde_json::to_string(&names)?.as_bytes())?;
+    Ok(names)
+}
+
+/// nearest-neighbour resize of a label image
+fn resize(v: &[u8], w: usize, h: usize, nw: usize, nh: usize) -> Vec<u8> {
+    (0..nw * nh).map(|i| v[((i / nw) * h / nh) * w + (i % nw) * w / nw]).collect()
+}
+
+struct Shot {
+    p: Photo,
+    eye: [f64; 3],
+    heading: f64,
+    /// views from the stated position shifted sideways
+    panos: Vec<(f64, Pano)>,
+    /// photo groups at the fit size and at the output size
+    fit: Vec<u8>,
+    full: Vec<u8>,
+    rgb: image::RgbImage,
+    seg: PathBuf,
+}
+
+/// agreement on the pose groups: per group, intersection and union over pixels both sides can speak for
+fn iou_parts(map: &[u8], photo: &[u8], gs: &[Vec<u8>], ignore: &[bool]) -> Vec<(u64, u64)> {
+    let mut out = vec![(0u64, 0u64); gs.len()];
+    for (&m, &p) in map.iter().zip(photo) {
+        if m == UNKNOWN || ignore[p as usize] {
+            continue;
+        }
+        for (k, g) in gs.iter().enumerate() {
+            let (a, b) = (g.contains(&m), g.contains(&p));
+            out[k].0 += (a && b) as u64;
+            out[k].1 += (a || b) as u64;
+        }
+    }
+    out
+}
+
+/// mean agreement over the pose groups present
+fn mean_iou(parts: &[(u64, u64)]) -> f64 {
+    let v: Vec<f64> = parts.iter().filter(|(_, u)| *u > 0).map(|(i, u)| *i as f64 / *u as f64).collect();
+    if v.is_empty() { 0.0 } else { v.iter().sum::<f64>() / v.len() as f64 }
+}
+
+fn add_parts(a: &mut [(u64, u64)], b: &[(u64, u64)]) {
+    for (x, y) in a.iter_mut().zip(b) {
+        x.0 += y.0;
+        x.1 += y.1;
+    }
+}
+
+/// the eye of a photo's `li`-th sideways-shifted view, the camera's height over the ground there
+fn pano_eye(s: &Shot, li: usize, d: &Def, sc: &Scene) -> [f64; 3] {
+    let l = s.panos[li].0;
+    let h = s.heading.to_radians();
+    let p = [s.eye[0] + h.cos() * l, s.eye[1] - h.sin() * l];
+    [p[0], p[1], sc.ground_at(p) + d.camera_height]
+}
+
+/// the q-quantile (nearest rank), None when empty
+fn quantile(v: &[f64], q: f64) -> Option<f64> {
+    let mut v = v.to_vec();
+    v.sort_by(f64::total_cmp);
+    (!v.is_empty()).then(|| v[((v.len() - 1) as f64 * q).round() as usize])
+}
+
+fn range(r: [f64; 3]) -> Vec<f64> {
+    let n = ((r[1] - r[0]) / r[2]).round() as i64;
+    (0..=n).map(|k| r[0] + k as f64 * r[2]).collect()
+}
+
+/// `fitted`: run the per-photo pose fit against the map (for comparison with the stated pose)
+pub fn run(map_dir: &Path, fitted: bool) -> Result<()> {
+    let t0 = std::time::Instant::now();
+    let d: Def = defs::load("photos")?;
+    let svc: Service = serde_json::from_slice(&std::fs::read(defs::root().join(&d.service)).with_context(|| d.service.clone())?)?;
+    let map: Map = serde_json::from_slice(&std::fs::read(map_dir.join("map.json")).context("map.json")?)?;
+    let cache = net::cache_root().join("photos").join(&svc.id);
+    std::fs::create_dir_all(cache.join("img"))?;
+    let drives = list(&svc, &map, &cache)?;
+    let proj = Proj::new(map.meta.lat, map.meta.lon);
+    let half = map.meta.half_size;
+    // photos inside the square with a stated heading, at least `spacing` apart along each drive
+    let mut chosen: Vec<(Photo, [f64; 2])> = vec![];
+    let mut no_heading = 0;
+    let mut from_travel = 0;
+    let (mut night, mut no_time) = (0usize, 0usize);
+    // how far stated headings sit from the drive's direction of travel (degrees), with no map involved
+    let mut stated_off: Vec<f64> = vec![];
+    let mut no_track = 0usize;
+    // a drive that gives every photo the same heading (KartaView writes 0 where the phone gave none) states none
+    let mut constant_heading_drives = 0usize;
+    for ps in drives.values() {
+        let constant = ps.len() > 1 && ps.iter().all(|p| p.heading == ps[0].heading);
+        constant_heading_drives += constant as usize;
+        let mut last: Option<[f64; 2]> = None;
+        let pos: Vec<[f64; 2]> = ps.iter().map(|p| { let c = proj.fwd(p.lat, p.lon); [c.x, c.y] }).collect();
+        for (i, p) in ps.iter().enumerate() {
+            let q = pos[i];
+            // the direction of travel along the drive; a stated heading far from it (a missing one
+            // is often given as 0) is replaced
+            let travel = travel_axis(&pos, i, &d.track);
+            let mut p = p.clone();
+            if constant {
+                p.heading = None;
+            }
+            let mut replaced = false;
+            let inside = q[0].abs() <= half && q[1].abs() <= half;
+            if inside {
+                match (travel, p.heading) {
+                    (Some(t), Some(h)) => stated_off.push(((h - t + 540.0).rem_euclid(360.0) - 180.0).abs()),
+                    (None, _) => no_track += 1,
+                    _ => {}
+                }
+            }
+            if let Some(t) = travel {
+                let off = p.heading.map(|h| ((h - t + 540.0).rem_euclid(360.0) - 180.0).abs());
+                if off.is_none_or(|o| o > d.heading_agree) {
+                    p.heading = Some(t);
+                    replaced = true;
+                }
+            }
+            let p = &p;
+            if q[0].abs() > half || q[1].abs() > half || p.url.is_empty() {
+                continue;
+            }
+            match crate::core::sun::elevation(&p.time, p.lat, p.lon) {
+                None => {
+                    no_time += 1;
+                    continue;
+                }
+                Some(e) if e < d.min_sun_elev_deg => {
+                    night += 1;
+                    continue;
+                }
+                Some(_) => {}
+            }
+            if last.is_some_and(|l| (l[0] - q[0]).hypot(l[1] - q[1]) < d.spacing) {
+                continue;
+            }
+            if p.heading.is_none() {
+                no_heading += 1;
+                continue;
+            }
+            from_travel += replaced as usize;
+            chosen.push((p.clone(), q));
+            last = Some(q);
+        }
+    }
+    if chosen.is_empty() {
+        bail!("{} has no photos inside this map square ({} drives near it)", svc.id, drives.len());
+    }
+    // images: one the service lists but does not deliver is left out, and reported
+    let got: Vec<std::result::Result<PathBuf, String>> = chosen
+        .par_iter()
+        .map(|(p, _)| {
+            let path = cache.join("img").join(format!("{}.jpg", p.id));
+            net::cached_bytes(&path, || net::get(&p.url)).map(|_| path).map_err(|e| format!("{}: {:#}", p.id, e))
+        })
+        .collect();
+    let not_served: Vec<String> = got.iter().filter_map(|g| g.as_ref().err().cloned()).collect();
+    let (chosen, img_paths): (Vec<(Photo, [f64; 2])>, Vec<PathBuf>) = chosen.into_iter().zip(got).filter_map(|(c, g)| g.ok().map(|p| (c, p))).unzip();
+    if chosen.is_empty() {
+        bail!("{} served none of the photos inside this map square: {}", svc.id, not_served.join("; "));
+    }
+    let seg_dir = cache.join(format!("seg_{}", net::hash8(&d.model.params.to_string())));
+    std::fs::create_dir_all(&seg_dir)?;
+    let pairs: Vec<(PathBuf, PathBuf)> = chosen.iter().zip(&img_paths).map(|((p, _), i)| (i.clone(), seg_dir.join(format!("{}.seg", p.id)))).collect();
+    let names = segment(&d, &pairs, &seg_dir)?;
+    // groups: the map's, then the photo's
+    let mut groups: Vec<String> = vec![];
+    let scene = Scene::new(&map, &d.scene, &mut groups)?;
+    let mut class_group: Vec<u8> = vec![];
+    let ignore_g = "ignore";
+    for n in &names {
+        let g = d.photo.iter().find(|(pat, _)| matches(Some(n), pat)).map(|(_, g)| g.as_str()).unwrap_or("photo only");
+        let id = match groups.iter().position(|x| x == g) {
+            Some(i) => i,
+            None => {
+                groups.push(g.into());
+                groups.len() - 1
+            }
+        } as u8;
+        class_group.push(id);
+    }
+    let gi = |g: &str| groups.iter().position(|x| x == g).map(|i| i as u8);
+    let mut ignore = vec![false; 256];
+    for g in [ignore_g, "photo only"] {
+        if let Some(i) = gi(g) {
+            ignore[i as usize] = true;
+        }
+    }
+    let pose_g: Vec<Vec<u8>> = d.pose_groups.iter().map(|part| part.iter().map(|g| gi(g).with_context(|| format!("pose group {g} is in neither the map nor the photo classes"))).collect::<Result<Vec<u8>>>()).collect::<Result<_>>()?;
+    let [fw, fh] = d.fit_size;
+    let [ow, oh] = d.out_size;
+    let laterals = if fitted { range(d.lateral) } else { vec![0.0] };
+    let yaw_range = if fitted { d.yaw_refine[0] } else { 0.0 };
+    let shots: Vec<Shot> = chosen
+        .iter()
+        .zip(&pairs)
+        .filter_map(|((p, q), (img, seg))| {
+            let rgb = image::open(img).ok()?.to_rgb8();
+            let (w, h) = (rgb.width() as usize, rgb.height() as usize);
+            let raw = std::fs::read(seg).ok()?;
+            if raw.len() != w * h {
+                return None;
+            }
+            let g: Vec<u8> = raw.iter().map(|&c| *class_group.get(c as usize).unwrap_or(&UNKNOWN)).collect();
+            let eye = [q[0], q[1], d.camera_height];
+            let heading = p.heading?;
+            // the window of directions any fitted camera can see
+            let span = d.hfov[1] + 2.0 * yaw_range;
+            let right = [heading.to_radians().cos(), -heading.to_radians().sin()];
+            let panos = laterals
+                .iter()
+                .copied()
+                .map(|l| {
+                    let p = [eye[0] + right[0] * l, eye[1] + right[1] * l];
+                    (l, Pano::new(&scene, [p[0], p[1], scene.ground_at(p) + d.camera_height], d.pano_deg, heading - span / 2.0, span, d.pano_elev[0], d.pano_elev[1]))
+                })
+                .collect();
+            Some(Shot {
+                p: p.clone(),
+                eye,
+                heading,
+                panos,
+                fit: resize(&g, w, h, fw, fh),
+                full: resize(&g, w, h, ow, oh),
+                rgb: image::imageops::resize(&rgb, ow as u32, oh as u32, image::imageops::FilterType::Triangle),
+                seg: seg.clone(),
+            })
+        })
+        .collect();
+    if shots.len() != chosen.len() {
+        bail!("{} photos could not be read or their segmentation does not match their size", chosen.len() - shots.len());
+    }
+    // per drive: pitch and field of view; per photo: yaw around the stated heading and a sideways shift
+    let mut by_seq: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (i, s) in shots.iter().enumerate() {
+        by_seq.entry(s.p.seq.clone()).or_default().push(i);
+    }
+    let view_of = |s: &Shot, li: usize, dyaw: f64, pitch: f64, hfov: f64| -> Vec<(u64, u64)> {
+        let (_, pano) = &s.panos[li];
+        let cam = Cam { eye: pano_eye(s, li, &d, &scene), yaw: (s.heading + dyaw).to_radians(), pitch: pitch.to_radians(), hfov: hfov.to_radians() };
+        iou_parts(&pano.view(&cam, fw, fh), &s.fit, &pose_g, &ignore)
+    };
+    let zero_l = shots.first().map(|s| s.panos.iter().enumerate().min_by(|a, b| a.1 .0.abs().total_cmp(&b.1 .0.abs())).map(|x| x.0).unwrap_or(0)).unwrap_or(0);
+    // per photo: (lateral index, yaw offset)
+    let mut per: Vec<(usize, f64)> = vec![(zero_l, 0.0); shots.len()];
+    let mut drive_cam: BTreeMap<String, (f64, f64, f64)> = BTreeMap::new();
+    let mid = ((d.pitch[0] + d.pitch[1]) / 2.0, (d.hfov[0] + d.hfov[1]) / 2.0);
+    let yaws = if fitted { range([-d.yaw_refine[0], d.yaw_refine[0], d.yaw_refine[1]]) } else { vec![0.0] };
+    for _round in 0..if fitted { d.fit_rounds } else { 1 } {
+        for (seq, ids) in &by_seq {
+            let combos: Vec<(f64, f64)> = range(d.pitch).into_iter().flat_map(|p| range(d.hfov).into_iter().map(move |f| (p, f))).collect();
+            let best = combos
+                .par_iter()
+                .map(|&(p, f)| {
+                    let mut acc = vec![(0, 0); pose_g.len()];
+                    for &k in ids {
+                        add_parts(&mut acc, &view_of(&shots[k], per[k].0, per[k].1, p, f));
+                    }
+                    (mean_iou(&acc), p, f)
+                })
+                .reduce(|| (f64::NEG_INFINITY, mid.0, mid.1), |a, b| if b.0 > a.0 { b } else { a });
+            drive_cam.insert(seq.clone(), best);
+        }
+        let new: Vec<(usize, f64)> = (0..shots.len())
+            .into_par_iter()
+            .map(|k| {
+                let (_, p, f) = drive_cam[&shots[k].p.seq];
+                let mut b = (f64::NEG_INFINITY, per[k]);
+                for li in 0..shots[k].panos.len() {
+                    for &dy in &yaws {
+                        let v = mean_iou(&view_of(&shots[k], li, dy, p, f));
+                        if v > b.0 {
+                            b = (v, (li, dy));
+                        }
+                    }
+                }
+                b.1
+            })
+            .collect();
+        per = new;
+    }
+    let mut cams: Vec<Option<(Cam, f64, f64)>> = vec![None; shots.len()];
+    let mut drive_fit = serde_json::Map::new();
+    for (seq, ids) in &by_seq {
+        let (v, p, f) = drive_cam[seq];
+        drive_fit.insert(seq.clone(), json!({"photos": ids.len(), "pitch_deg": p, "hfov_deg": f, "pose_agreement": v}));
+        for &k in ids {
+            let s = &shots[k];
+            let (li, dy) = per[k];
+            let v = mean_iou(&view_of(s, li, dy, p, f));
+            let cam = Cam { eye: pano_eye(s, li, &d, &scene), yaw: (s.heading + dy).to_radians(), pitch: p.to_radians(), hfov: f.to_radians() };
+            cams[k] = Some((cam, v, s.panos[li].0));
+        }
+    }
+    // compare at the output size
+    let out = map_dir.join(if fitted { "photos_fitted" } else { "photos" });
+    std::fs::create_dir_all(&out)?;
+    let ng = groups.len();
+    let mut conf = vec![vec![0u64; ng]; ng];
+    let mut photo_only = vec![0u64; names.len()];
+    let mut per_photo = vec![];
+    let mut thin: BTreeMap<String, [u64; 4]> = BTreeMap::new();
+    // ground cells seen in photos: (photo label counts, map label counts)
+    let ground_g: Vec<bool> = (0..256).map(|g| g < ng && d.ground.groups.contains(&groups[g])).collect();
+    let mut seen: BTreeMap<(i64, i64), (Vec<u32>, Vec<u32>)> = BTreeMap::new();
+    let stand_g: Vec<bool> = (0..256).map(|g| g < ng && d.ground.standing.iter().any(|(x, _)| x == &groups[g])).collect();
+    // per standing group, per cell: pixels placing a base there, and the farthest camera distance
+    let mut bases: BTreeMap<u8, BTreeMap<(i64, i64), (u32, f64)>> = BTreeMap::new();
+    let colour = |g: u8| -> [u8; 3] {
+        if g == UNKNOWN {
+            return [0, 0, 0];
+        }
+        *d.colour.get(&groups[g as usize]).unwrap_or(&[255, 0, 255])
+    };
+    for (k, s) in shots.iter().enumerate() {
+        let Some((cam, fit, shift)) = cams[k] else { continue };
+        let mv = view::render(&scene, &cam, ow, oh);
+        let mut pc = vec![vec![0u64; ng]; ng];
+        let seg = std::fs::read(&s.seg)?;
+        for (i, (&m, &p)) in mv.iter().zip(&s.full).enumerate() {
+            if m == UNKNOWN || p == UNKNOWN || ignore[p as usize] {
+                continue;
+            }
+            pc[m as usize][p as usize] += 1;
+            conf[m as usize][p as usize] += 1;
+            // where on the ground the map shows ground: the photo's label there
+            if ground_g[m as usize] && ground_g[p as usize] {
+                let (az, el) = view::ray(&cam, ow, oh, (i % ow) as f64 + 0.5, (i / ow) as f64 + 0.5);
+                if let Some(q) = scene.ground_hit(cam.eye, az, el) {
+                    if (q[0] - cam.eye[0]).hypot(q[1] - cam.eye[1]) <= d.ground.reach {
+                        let key = (((q[0] + half) / d.ground.cell) as i64, ((q[1] + half) / d.ground.cell) as i64);
+                        let e = seen.entry(key).or_insert_with(|| (vec![0u32; ng], vec![0u32; ng]));
+                        e.0[p as usize] += 1;
+                        e.1[m as usize] += 1;
+                    }
+                }
+            }
+        }
+        // where standing things meet the ground in the photo: the lowest pixel of each run of a
+        // standing group in a column, just above ground
+        for u in 0..ow {
+            for v in (1..oh).rev() {
+                let (below, here) = (s.full[v * ow + u], s.full[(v - 1) * ow + u]);
+                if below == UNKNOWN || here == UNKNOWN || !ground_g[below as usize] || !stand_g[here as usize] {
+                    continue;
+                }
+                let (az, el) = view::ray(&cam, ow, oh, u as f64 + 0.5, v as f64);
+                let Some(q) = scene.ground_hit(cam.eye, az, el) else { continue };
+                let dist = (q[0] - cam.eye[0]).hypot(q[1] - cam.eye[1]);
+                if dist > d.ground.base_reach {
+                    continue;
+                }
+                let key = (((q[0] + half) / d.ground.cell) as i64, ((q[1] + half) / d.ground.cell) as i64);
+                let e = bases.entry(here).or_default().entry(key).or_insert((0, 0.0));
+                e.0 += 1;
+                e.1 = e.1.max(dist);
+            }
+        }
+        // thin things (poles, signs): found when the other side shows the same group within a few
+        // degrees along the same row, since a 30 cm pole a pose error of half a metre misses
+        for (tg, tol) in &d.thin {
+            let Some(g) = groups.iter().position(|x| x == tg) else { continue };
+            let tp = (tol.to_radians() / cam.hfov * ow as f64).ceil() as usize;
+            let st = thin.entry(tg.clone()).or_insert([0u64; 4]);
+            for v in 0..oh {
+                let row = v * ow;
+                let known = |i: usize| mv[i] != UNKNOWN && s.full[i] != UNKNOWN && !ignore[s.full[i] as usize];
+                let mut pm = vec![0usize; ow + 1];
+                let mut pp = vec![0usize; ow + 1];
+                for u in 0..ow {
+                    pm[u + 1] = pm[u] + (mv[row + u] as usize == g) as usize;
+                    pp[u + 1] = pp[u] + (s.full[row + u] as usize == g) as usize;
+                }
+                for u in 0..ow {
+                    let i = row + u;
+                    if !known(i) {
+                        continue;
+                    }
+                    let (a, b) = (u.saturating_sub(tp), (u + tp + 1).min(ow));
+                    if s.full[i] as usize == g {
+                        st[0] += 1;
+                        st[1] += (pm[b] > pm[a]) as u64;
+                    }
+                    if mv[i] as usize == g {
+                        st[2] += 1;
+                        st[3] += (pp[b] > pp[a]) as u64;
+                    }
+                }
+            }
+        }
+        for &c in &seg {
+            if (c as usize) < names.len() && groups[class_group[c as usize] as usize] == "photo only" {
+                photo_only[c as usize] += 1;
+            }
+        }
+        // three panels: photo, what the photo shows, what the map shows
+        let mut img = image::RgbImage::new(ow as u32, 3 * oh as u32);
+        image::imageops::replace(&mut img, &s.rgb, 0, 0);
+        for i in 0..ow * oh {
+            let (x, y) = ((i % ow) as u32, (i / ow) as u32);
+            img.put_pixel(x, y + oh as u32, image::Rgb(colour(s.full[i])));
+            img.put_pixel(x, y + 2 * oh as u32, image::Rgb(colour(mv[i])));
+        }
+        img.save(out.join(format!("{}.png", s.p.id)))?;
+        let mut shares = serde_json::Map::new();
+        for g in 0..ng {
+            let (mp, ph, both) = ((0..ng).map(|j| pc[g][j]).sum::<u64>(), (0..ng).map(|j| pc[j][g]).sum::<u64>(), pc[g][g]);
+            if mp + ph > 0 {
+                shares.insert(groups[g].clone(), json!({"map_px": mp, "photo_px": ph, "both": both}));
+            }
+        }
+        per_photo.push(json!({"id": s.p.id, "drive": s.p.seq, "time": s.p.time, "x": s.eye[0], "y": s.eye[1], "stated_heading_deg": s.heading, "yaw_deg": cam.yaw.to_degrees().rem_euclid(360.0), "sideways_shift_m": shift, "pitch_deg": cam.pitch.to_degrees(), "hfov_deg": cam.hfov.to_degrees(), "sun_elevation_deg": crate::core::sun::elevation(&s.p.time, s.p.lat, s.p.lon), "pose_agreement": fit, "groups": shares}));
+    }
+    let thin_report: serde_json::Map<String, Value> = thin
+        .iter()
+        .map(|(g, st)| {
+            let tol = d.thin.iter().find(|(x, _)| x == g).map(|x| x.1).unwrap_or(0.0);
+            (g.clone(), json!({"within_deg": tol, "photo_px": st[0], "share_of_photo_the_map_shows_nearby": if st[0] > 0 { st[1] as f64 / st[0] as f64 } else { f64::NAN }, "map_px": st[2], "share_of_map_the_photo_shows_nearby": if st[2] > 0 { st[3] as f64 / st[2] as f64 } else { f64::NAN }}))
+        })
+        .collect();
+    let mut summary = serde_json::Map::new();
+    for g in 0..ng {
+        let (mp, ph, both) = ((0..ng).map(|j| conf[g][j]).sum::<u64>(), (0..ng).map(|j| conf[j][g]).sum::<u64>(), conf[g][g]);
+        if mp + ph == 0 {
+            continue;
+        }
+        let shown_as: BTreeMap<String, u64> = (0..ng).filter(|&j| conf[j][g] > 0).map(|j| (groups[j].clone(), conf[j][g])).collect();
+        summary.insert(
+            groups[g].clone(),
+            json!({
+                "used_for_pose": pose_g.iter().any(|part| part.contains(&(g as u8))),
+                "photo_px": ph, "map_px": mp, "both": both,
+                "share_of_photo_the_map_also_shows": if ph > 0 { both as f64 / ph as f64 } else { f64::NAN },
+                "share_of_map_the_photo_also_shows": if mp > 0 { both as f64 / mp as f64 } else { f64::NAN },
+                "where_the_photo_shows_it_the_map_has": shown_as,
+            }),
+        );
+    }
+    // the ground as the photos saw it, drawn over the plan where it differs from the map
+    let base = out.join("ground_base.png");
+    crate::render::plan::render(&map, &base, None, Some(d.ground.px_per_m))?;
+    let mut plan = image::open(&base)?.to_rgb8();
+    std::fs::remove_file(&base)?;
+    for px in plan.pixels_mut() {
+        for c in px.0.iter_mut() {
+            *c = (*c as f64 * d.ground.dim) as u8;
+        }
+    }
+    let k = d.ground.px_per_m;
+    let mut differ: BTreeMap<String, BTreeMap<String, u64>> = BTreeMap::new();
+    let mut differ_cells = vec![];
+    for ((i, j), (ph, mp)) in &seen {
+        let n: u32 = ph.iter().sum();
+        if (n as usize) < d.ground.min_obs {
+            continue;
+        }
+        let (pg, pn) = ph.iter().enumerate().max_by_key(|x| x.1).unwrap();
+        let (mg, _) = mp.iter().enumerate().max_by_key(|x| x.1).unwrap();
+        if pg == mg || (*pn as f64) < d.ground.majority * n as f64 {
+            continue;
+        }
+        *differ.entry(groups[mg].clone()).or_default().entry(groups[pg].clone()).or_default() += 1;
+        differ_cells.push(json!([(*i as f64 + 0.5) * d.ground.cell - half, (*j as f64 + 0.5) * d.ground.cell - half, groups[mg], groups[pg]]));
+        let c = colour(pg as u8);
+        let (x0, y0) = (*i as f64 * d.ground.cell * k, (2.0 * half - (*j + 1) as f64 * d.ground.cell) * k);
+        let sz = (d.ground.cell * k).ceil() as u32;
+        for dy in 0..sz {
+            for dx in 0..sz {
+                let (x, y) = (x0 as u32 + dx, y0 as u32 + dy);
+                if x < plan.width() && y < plan.height() {
+                    plan.put_pixel(x, y, image::Rgb(c));
+                }
+            }
+        }
+    }
+    // bases seen in the photos against the map's things of the same group
+    let mut base_report = serde_json::Map::new();
+    for (g, cells) in &bases {
+        let gname = groups[*g as usize].clone();
+        let tol = d.ground.standing.iter().find(|(x, _)| *x == gname).map(|x| x.1).unwrap_or(0.0);
+        let lines: Vec<Vec<[f64; 2]>> = match gname.as_str() {
+            "building" => map.buildings.iter().flat_map(|b| b.rings.clone()).collect(),
+            _ => map.barriers.iter().filter(|b| d.scene.barrier.get(&b.kind) == Some(&gname)).map(|b| b.line.clone()).collect(),
+        };
+        // a base placed from far away is placed loosely: a pitch error moves it by about
+        // pitch_error * distance^2 / camera height
+        let near = |q: [f64; 2], dist: f64| -> bool {
+            let t = tol + d.ground.pitch_error.to_radians() * dist * dist / d.camera_height;
+            lines.iter().any(|l| l.windows(2).any(|sg| crate::core::gx::seg_dist(crate::core::gx::P { x: q[0], y: q[1] }, crate::core::gx::P { x: sg[0][0], y: sg[0][1] }, crate::core::gx::P { x: sg[1][0], y: sg[1][1] }) <= t))
+        };
+        let (mut n, mut hit) = (0usize, 0usize);
+        let mut listed = vec![];
+        let c = colour(*g);
+        for ((i, j), (cnt, dist)) in cells {
+            if *cnt < d.ground.min_base_px {
+                continue;
+            }
+            let q = [(*i as f64 + 0.5) * d.ground.cell - half, (*j as f64 + 0.5) * d.ground.cell - half];
+            n += 1;
+            let ok = near(q, *dist);
+            hit += ok as usize;
+            listed.push(json!([q[0], q[1], *dist, ok]));
+            // drawn as a ring when the map has it, a filled square when it does not
+            let (x0, y0) = ((*i as f64 * d.ground.cell * k) as i64, ((2.0 * half - (*j + 1) as f64 * d.ground.cell) * k) as i64);
+            let sz = (d.ground.cell * k).ceil() as i64 + 2;
+            for dy in -1..sz {
+                for dx in -1..sz {
+                    let edge = dx == -1 || dy == -1 || dx == sz - 1 || dy == sz - 1;
+                    if ok && !edge {
+                        continue;
+                    }
+                    let (x, y) = (x0 + dx, y0 + dy);
+                    if x >= 0 && y >= 0 && (x as u32) < plan.width() && (y as u32) < plan.height() {
+                        plan.put_pixel(x as u32, y as u32, image::Rgb(c));
+                    }
+                }
+            }
+        }
+        base_report.insert(gname, json!({"cells_seen": n, "with_the_map_within_m": tol, "share_the_map_has": if n > 0 { hit as f64 / n as f64 } else { f64::NAN }, "cells_x_y_dist_has": listed}));
+    }
+    plan.save(out.join("ground_seen.png"))?;
+    let total: u64 = photo_only.iter().sum();
+    let only: BTreeMap<String, u64> = photo_only.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, n)| (names[i].clone(), *n)).collect();
+    let report = json!({
+        "service": svc.id, "attribution": svc.attribution,
+        "pose": if fitted { "per photo: yaw and sideways shift fitted to the map (comparison only, not evidence); per drive: pitch and field of view fitted" } else { "per photo: the phone's position and stated heading (travel direction where they disagree); per drive: pitch and field of view fitted" },
+        "drives_near": drives.len(), "night_by_sun_elevation": night, "without_a_readable_time": no_time, "min_sun_elev_deg": d.min_sun_elev_deg,
+        "stated_heading_vs_travel_deg": {
+            "photos_inside": stated_off.len(), "drive_bends_or_stands_there": no_track, "drives_stating_one_heading_for_all_photos": constant_heading_drives,
+            "median": quantile(&stated_off, 0.5), "p90": quantile(&stated_off, 0.9),
+            "within_heading_agree": stated_off.iter().filter(|o| **o <= d.heading_agree).count(),
+        },
+        "photos_inside_at_spacing": chosen.len(), "without_heading": no_heading, "headings_taken_from_travel": from_travel, "not_served": not_served,
+        "compared": per_photo.len(),
+        "drives": drive_fit, "groups": summary,
+        "photo_classes_the_map_has_no_counterpart_for_px": only, "photo_only_px_total": total,
+        "ground_cells_where_photos_differ_from_the_map": differ, "differing_cells_x_y_map_photo": differ_cells, "thin_groups": thin_report, "standing_things_seen_at_their_base": base_report, "ground_cell_m": d.ground.cell,
+        "photos": per_photo, "seconds": t0.elapsed().as_secs_f64(),
+    });
+    std::fs::write(out.join("report.json"), serde_json::to_string_pretty(&report)?)?;
+    println!("photos ({} pose): {} night by sun elevation, {} without a time, {} inside and served ({} not served), {} compared in {:.1}s -> {}", if fitted { "fitted" } else { "stated" }, night, no_time, chosen.len(), not_served.len(), report["compared"], t0.elapsed().as_secs_f64(), out.display());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn travel_axis_follows_the_drive() {
+        let t = Track { photos: 12, radius: 30.0, bend: 0.2, min_span: 10.0 };
+        // driving south along x = 5, one photo every 3 m
+        let south: Vec<[f64; 2]> = (0..20).map(|k| [5.0, 40.0 - 3.0 * k as f64]).collect();
+        let h = travel_axis(&south, 10, &t).unwrap();
+        assert!((h - 180.0).abs() < 1e-6, "{h}");
+        // driving east
+        let east: Vec<[f64; 2]> = (0..20).map(|k| [3.0 * k as f64, 0.0]).collect();
+        assert!((travel_axis(&east, 3, &t).unwrap() - 90.0).abs() < 1e-6);
+        // a right-angle corner is a bend; standing still spans nothing
+        let corner: Vec<[f64; 2]> = (0..10).map(|k| [3.0 * k as f64, 0.0]).chain((1..10).map(|k| [27.0, -3.0 * k as f64])).collect();
+        assert!(travel_axis(&corner, 9, &t).is_none());
+        let still: Vec<[f64; 2]> = (0..20).map(|k| [0.1 * k as f64, 0.0]).collect();
+        assert!(travel_axis(&still, 10, &t).is_none());
+    }
+}

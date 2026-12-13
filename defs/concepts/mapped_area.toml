@@ -1,0 +1,58 @@
+# kind + tag patterns -> surface; earlier rules draw first and win overlaps
+[[rule]]
+kind = "pool"
+surface = "water"
+[[rule]]
+kind = "water"
+surface = "water"
+[[rule]]
+kind = "leisure_area"
+when = { type = "pitch|track", surface = "artificial_turf" }
+surface = "turf"
+[[rule]]
+kind = "leisure_area"
+when = { type = "track" }
+surface = "track"
+[[rule]]
+kind = "leisure_area"
+when = { type = "pitch", surface = "asphalt|concrete|paved" }
+surface = "asphalt"
+[[rule]]
+kind = "leisure_area"
+when = { type = "pitch", surface = "clay|dirt|sand|fine_gravel" }
+surface = "bare"
+[[rule]]
+kind = "leisure_area"
+when = { type = "pitch" }
+surface = "grass"
+[[rule]]
+kind = "leisure_area"
+when = { type = "playground", surface = "woodchips|bark_mulch|mulch" }
+surface = "mulch"
+[[rule]]
+kind = "parking"
+when = { parking = "!underground|multi-storey|rooftop" }
+surface = "asphalt"
+[[rule]]
+kind = "road_area"
+surface = "asphalt"
+[[rule]]
+kind = "paved_area"
+surface = "concrete"
+
+# mapped lines drawn as strips, after every area and off the carriageways; a culverted or
+# tunnelled stretch is not seen. When no width is stated (drawn as inferred): OSM maps as a stream
+# a channel a person can jump across, a ditch or drain as a channel of about that; a river or canal
+# is wider, taken at the width of a narrow one
+[[line]]
+kind = "waterway"
+when = { type = "stream|ditch|drain", tunnel = "!culvert|yes|flooded" }
+surface = "water"
+width_attr = "width"
+width = 2.0
+[[line]]
+kind = "waterway"
+when = { type = "river|canal", tunnel = "!culvert|yes|flooded" }
+surface = "water"
+width_attr = "width"
+width = 10.0

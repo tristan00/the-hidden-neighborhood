@@ -1,0 +1,19 @@
+# Lots from parcels; derived lots only around houses no parcel covers.
+# Parcel land-use values are matched by word (codes differ by publisher): non-house words win.
+residential_use = "RESIDEN|DWELL|DWLG|FAMILY|FAM |SINGLE|DUPLEX|TRIPLEX|CONDO|TOWNHOUSE|MOBILE HOME|R-1|R1 "
+non_house_use = "COMMERC|INDUSTR|EXEMPT|VACANT|RESTAURANT|OFFICE|RETAIL|CHURCH|SCHOOL|PARK|UTILIT|RAILROAD|AGRIC|APARTMENT|GOVERN|PARKING|WAREHOUSE"
+house_class = "house"
+accessory_class = "outbuilding"
+public_use = "park|school|recreation_ground|cemetery|playground|pitch|religious|hospital|university|college|railway"
+edge_tol = 0.5
+
+[parcel]
+min_area = 10.0
+stacked_share = 0.8
+unit_max_area = 400.0
+unit_on_building = 0.5
+
+[derived]
+cell = 1.0
+max_dist = 40.0
+min_area = 60.0

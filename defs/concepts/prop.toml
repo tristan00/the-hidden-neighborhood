@@ -1,0 +1,182 @@
+setback = 0.6
+face_reach = 30.0
+# a mapped prop this close (m) inside a footprint's wall is on the wall; deeper, it is indoors
+wall_reach = 2.0
+merge = 2.0
+wire_kind = "power_line"
+wire_default = 8.0
+height_valid = [0.3, 40.0]
+wire_height = { line = 15.0, minor_line = 9.0, cable = 7.0 }
+
+# claim kind + attribute patterns -> map prop kind and its default height (m); first match wins
+[[rule]]
+kind = "street_lamp"
+prop = "street_lamp"
+height = 9.0
+[[rule]]
+kind = "traffic_signals"
+prop = "traffic_signal"
+height = 5.5
+[[rule]]
+kind = "sign"
+when = { type = "stop" }
+prop = "stop_sign"
+height = 2.2
+[[rule]]
+kind = "sign"
+when = { type = "give_way" }
+prop = "yield_sign"
+height = 2.2
+[[rule]]
+kind = "sign"
+when = { type = "street_name" }
+prop = "street_name_sign"
+height = 2.7
+[[rule]]
+kind = "sign"
+when = { type = "speed_limit" }
+prop = "speed_limit_sign"
+height = 2.2
+[[rule]]
+kind = "sign"
+when = { type = "no_entry" }
+prop = "no_entry_sign"
+height = 2.2
+[[rule]]
+kind = "sign"
+when = { type = "one_way" }
+prop = "one_way_sign"
+height = 2.4
+[[rule]]
+kind = "sign"
+when = { type = "parking" }
+prop = "parking_sign"
+height = 2.2
+[[rule]]
+kind = "sign"
+when = { type = "school" }
+prop = "school_sign"
+height = 2.2
+[[rule]]
+kind = "sign"
+when = { type = "pedestrian_crossing" }
+prop = "crossing_sign"
+height = 2.2
+[[rule]]
+kind = "sign"
+when = { type = "warning" }
+prop = "warning_sign"
+height = 2.2
+[[rule]]
+kind = "sign"
+prop = "sign"
+height = 2.2
+[[rule]]
+kind = "power_pole"
+when = { type = "tower" }
+prop = "power_tower"
+height = 30.0
+[[rule]]
+kind = "power_pole"
+prop = "utility_pole"
+height = 11.0
+[[rule]]
+kind = "furniture"
+when = { type = "kerb|manhole" }
+prop = ""
+height = 0.0
+[[rule]]
+kind = "furniture"
+when = { type = "utility_pole" }
+prop = "utility_pole"
+height = 11.0
+[[rule]]
+kind = "furniture"
+when = { type = "fire_hydrant" }
+prop = "fire_hydrant"
+height = 0.8
+[[rule]]
+kind = "furniture"
+when = { type = "bench" }
+prop = "bench"
+height = 0.9
+[[rule]]
+kind = "furniture"
+when = { type = "waste_basket" }
+prop = "trash_can"
+height = 1.0
+[[rule]]
+kind = "furniture"
+when = { type = "post_box|letter_box" }
+prop = "mailbox"
+height = 1.2
+[[rule]]
+kind = "furniture"
+when = { type = "bus_stop" }
+prop = "bus_stop"
+height = 2.5
+[[rule]]
+kind = "furniture"
+when = { type = "bollard" }
+prop = "bollard"
+height = 1.0
+[[rule]]
+kind = "furniture"
+when = { type = "bicycle_parking" }
+prop = "bicycle_parking"
+height = 0.9
+[[rule]]
+kind = "furniture"
+when = { type = "advertising|billboard" }
+prop = "billboard"
+height = 6.0
+[[rule]]
+kind = "furniture"
+when = { type = "street_cabinet" }
+prop = "cabinet"
+height = 1.4
+[[rule]]
+kind = "furniture"
+prop = "furniture"
+height = 1.0
+[[rule]]
+kind = "hydrant"
+prop = "fire_hydrant"
+height = 0.8
+# a storm inlet is a grate in the gutter and an opening in the curb face
+[[rule]]
+kind = "storm_inlet"
+prop = "storm_inlet"
+height = 0.05
+
+[poles]
+raster = "lidar"
+height_band = "height"
+low_band = "low"
+min_height = 5.0
+min_span = 3.0
+around = 1.5
+tall = 2.0
+max_cells = 4
+top_radius = 6.0
+top_margin = 3.0
+ground_max = 1.0
+arm_reach = 4.0
+apart = 2.0
+kinds = ["utility_pole", "street_lamp", "traffic_signal", "power_tower"]
+kind = "pole"
+
+# overhead wires between poles (mapped or lidar), seen in the lidar along the span
+[wires]
+raster = "lidar"
+height_band = "height"
+low_band = "low"
+thin = 1.0
+span = [10.0, 70.0]
+min_height = 4.0
+top_margin = 1.0
+end_clear = 2.0
+# along spans clear of buildings 91% of pole pairs show 0.2 or less (Clintonville); a wire stands well above
+share = 0.4
+via = 2.0
+kind = "line"

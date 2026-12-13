@@ -1,0 +1,10 @@
+hidden_surface = "grass"
+min_area = 2.0
+smooth = 0.35
+default = "grass"
+
+[surface]
+vegetation = "grass"
+bare = "bare"
+paved = "paving"
+concrete = "concrete"

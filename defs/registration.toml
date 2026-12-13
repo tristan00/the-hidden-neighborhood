@@ -1,0 +1,19 @@
+# rasters shifted onto a reference by the offset that best correlates them; pairs run in order,
+# and a reference read later includes its own shift (the canopy follows NAIP onto the orthophoto)
+max_shift_m = 10.0
+step_m = 0.5
+min_gain = 0.02
+coarse_sample_m = 3.0
+refine_steps = 3
+
+[[pairs]]
+moving = "naip"
+moving_expr = "luma"
+reference = "ortho"
+reference_expr = "luma"
+
+[[pairs]]
+moving = "meta_canopy"
+moving_expr = "height"
+reference = "naip"
+reference_expr = "ndvi"

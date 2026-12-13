@@ -1,0 +1,249 @@
+//! The map file: everything the viewer and the game read. Coordinates are metres, x east, y north,
+//! around the place's centre.
+
+use crate::core::gx::Rings;
+use serde::{Deserialize, Serialize};
+
+pub type Pt = [f64; 2];
+
+#[derive(Serialize, Deserialize, Default, Clone, Debug)]
+pub struct Meta {
+    pub lat: f64,
+    pub lon: f64,
+    pub half_size: f64,
+    pub label: String,
+    pub curb_height: f64,
+    pub generated_by: String,
+    pub attribution: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Street {
+    pub id: usize,
+    pub name: String,
+    pub class: String,
+    pub line: Vec<Pt>,
+    /// carriageway half-widths, left and right of the line's direction
+    pub half: [f64; 2],
+    pub lanes: u32,
+    pub oneway: bool,
+    pub verge: [f64; 2],
+    pub sidewalk: [f64; 2],
+    pub surface: String,
+    pub bridge: bool,
+    /// cycleway tags: without a side, left, right (empty when not stated)
+    #[serde(default)]
+    pub cycleway: Vec<String>,
+    /// attributes that no source stated
+    pub inferred: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Surface {
+    pub kind: String,
+    pub rings: Rings,
+    pub lot: Option<usize>,
+    pub inferred: bool,
+    pub source: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Curb {
+    pub line: Vec<Pt>,
+    pub height: f64,
+    /// a lowered curb (driveway cut, crossing ramp)
+    pub lowered: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Lot {
+    pub id: usize,
+    pub rings: Rings,
+    #[serde(rename = "use")]
+    pub land_use: String,
+    pub house: Option<usize>,
+    pub buildings: Vec<usize>,
+    pub street: Option<usize>,
+    pub frontage: Vec<Vec<Pt>>,
+    pub driveway: bool,
+    pub source: String,
+    pub flags: Vec<String>,
+    pub barriers: Vec<usize>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Door {
+    pub p: Pt,
+    /// outward unit normal
+    pub dir: Pt,
+    pub width: f64,
+    pub height: f64,
+    pub kind: String,
+    pub inferred: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Business {
+    pub name: String,
+    pub category: String,
+    pub source: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Building {
+    pub id: usize,
+    pub fid: String,
+    pub kind: String,
+    pub class: String,
+    pub rings: Rings,
+    pub base: f64,
+    pub eave: f64,
+    pub ridge: f64,
+    pub levels: f64,
+    pub roof: String,
+    /// ridge direction (unit vector)
+    pub roof_dir: Pt,
+    pub roof_material: String,
+    /// the roof's stated colour, else its mean colour in the orthophoto (empty when neither)
+    pub roof_colour: Vec<u8>,
+    pub wall_material: String,
+    /// the walls' stated colour (empty when no source states one)
+    #[serde(default)]
+    pub wall_colour: Vec<u8>,
+    pub doors: Vec<Door>,
+    pub shop: bool,
+    /// businesses mapped inside the building
+    #[serde(default)]
+    pub business: Vec<Business>,
+    pub inferred: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Gate {
+    /// distances along the barrier line
+    pub from: f64,
+    pub to: f64,
+    pub vehicle: bool,
+    pub inferred: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Barrier {
+    pub kind: String,
+    pub material: String,
+    pub line: Vec<Pt>,
+    pub height: f64,
+    pub gates: Vec<Gate>,
+    pub lot: Option<usize>,
+    pub inferred: bool,
+    pub source: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Tree {
+    pub p: Pt,
+    pub height: f64,
+    pub crown: f64,
+    /// height of the crown's lowest branches
+    pub crown_base: f64,
+    pub leaf: String,
+    pub species: String,
+    pub source: String,
+    pub inferred: bool,
+}
+
+/// a body of low woody vegetation (bushes, shrub beds), its median height over the ground
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Shrub {
+    pub rings: Rings,
+    pub height: f64,
+    pub source: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Prop {
+    pub kind: String,
+    pub p: Pt,
+    pub yaw: f64,
+    pub height: f64,
+    pub text: String,
+    pub source: String,
+    pub inferred: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Marking {
+    pub kind: String,
+    pub line: Vec<Pt>,
+    pub width: f64,
+    pub dash: [f64; 2],
+    pub color: String,
+    pub inferred: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Bridge {
+    pub kind: String,
+    pub rings: Rings,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Wire {
+    pub kind: String,
+    pub line: Vec<Pt>,
+    pub height: f64,
+    pub source: String,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, Debug)]
+pub struct Map {
+    pub meta: Meta,
+    pub streets: Vec<Street>,
+    pub surfaces: Vec<Surface>,
+    pub curbs: Vec<Curb>,
+    pub lots: Vec<Lot>,
+    pub buildings: Vec<Building>,
+    pub barriers: Vec<Barrier>,
+    pub trees: Vec<Tree>,
+    #[serde(default)]
+    pub shrubs: Vec<Shrub>,
+    pub props: Vec<Prop>,
+    pub markings: Vec<Marking>,
+    pub bridges: Vec<Bridge>,
+    pub wires: Vec<Wire>,
+    /// the ground's elevation; absent where no source measures it (the map is then flat)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terrain: Option<Terrain>,
+}
+
+/// ground elevation (m) at the nodes of a square grid, relative to `datum` (m above the source's
+/// vertical datum); between nodes the ground is flat on the two triangles of each cell, split from
+/// its south-west to its north-east corner
+#[derive(Serialize, Deserialize, Default, Clone, Debug)]
+pub struct Terrain {
+    pub cell: f64,
+    /// the south-west node
+    pub x0: f64,
+    pub y0: f64,
+    /// nodes along x and y; z runs along x first, south row first
+    pub nx: usize,
+    pub ny: usize,
+    pub datum: f64,
+    pub z: Vec<f32>,
+}
+
+impl Terrain {
+    /// the ground's height at a point (the nearest edge's beyond the grid)
+    pub fn at(&self, p: Pt) -> f64 {
+        let fx = ((p[0] - self.x0) / self.cell).clamp(0.0, (self.nx - 1) as f64);
+        let fy = ((p[1] - self.y0) / self.cell).clamp(0.0, (self.ny - 1) as f64);
+        let (i, j) = ((fx as usize).min(self.nx - 2), (fy as usize).min(self.ny - 2));
+        let (u, v) = (fx - i as f64, fy - j as f64);
+        let z = |a: usize, b: usize| self.z[b * self.nx + a] as f64;
+        if u >= v {
+            z(i, j) + u * (z(i + 1, j) - z(i, j)) + v * (z(i + 1, j + 1) - z(i + 1, j))
+        } else {
+            z(i, j) + v * (z(i, j + 1) - z(i, j)) + u * (z(i + 1, j + 1) - z(i, j + 1))
+        }
+    }
+}

@@ -1,0 +1,14 @@
+roof = "roof"
+open = ["paved", "concrete", "vegetation", "bare"]
+max_roof = 0.15
+min_open = 0.7
+min_cells = 40
+
+
+# a measured height outranks a classified roof colour
+[height]
+raster = "lidar"
+band = "height"
+min = 2.0
+share = 0.5
+sample = 1.0

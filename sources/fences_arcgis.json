@@ -1,0 +1,122 @@
+{
+ "id": "fences_arcgis",
+ "name": "Fences and walls (planimetric lines)",
+ "license": "publisher's open data terms (found by catalogue search)",
+ "role": "facts",
+ "adapter": "arcgis_discover",
+ "priority": 60,
+ "coverage": "global",
+ "tile_zoom": 16,
+ "params": {
+  "kind": "barrier",
+  "geometry": "line",
+  "search": {
+   "url": "https://www.arcgis.com/sharing/rest/search",
+   "terms": [
+    "fences",
+    "fence",
+    "planimetric lines",
+    "walls"
+   ],
+   "types": [
+    "Feature Service",
+    "Map Service"
+   ],
+   "page": 100,
+   "pages": 1,
+   "box_deg": 0.05,
+   "max_extent_deg2": 30.0
+  },
+  "layer_words": [
+   "fence",
+   "wall",
+   "planimetric",
+   "misc"
+  ],
+  "fields": {
+   "type": [
+    "DESCRIPTION",
+    "TYPE",
+    "FEAT_TYPE",
+    "FEATURE",
+    "FEATURETYPE",
+    "FEAT_DESC",
+    "FCODE",
+    "FCODE_DESC",
+    "SUBTYPE",
+    "LINETYPE",
+    "CLASS",
+    "FENCE_TYPE",
+    "FEATURE_TY",
+    "LAYER",
+    "NAME"
+   ],
+   "material": [
+    "MATERIAL",
+    "FENCE_MAT",
+    "FENCEMAT",
+    "FENCE_MATERIAL"
+   ]
+  },
+  "field_share": 0.3,
+  "size": [
+   2.0,
+   300.0
+  ],
+  "min_features": 5,
+  "page_size": 1000,
+  "max_split_depth": 6,
+  "personal_words": [
+   "OWN",
+   "MAIL",
+   "NME",
+   "NAME",
+   "TAXPAYER",
+   "GRANT",
+   "PHONE",
+   "EMAIL",
+   "DEED",
+   "BOOK",
+   "PAGE"
+  ],
+  "attrs_from_others": false,
+  "field_words": {
+   "type": [
+    "FENCE",
+    "WALL"
+   ]
+  },
+  "values": {
+   "type": [
+    [
+     "retaining_wall",
+     [
+      "RETAIN",
+      "WALL_RET"
+     ]
+    ],
+    [
+     "fence",
+     [
+      "FENCE"
+     ]
+    ],
+    [
+     "wall",
+     [
+      "WALL"
+     ]
+    ],
+    [
+     "hedge",
+     [
+      "HEDGE"
+     ]
+    ]
+   ]
+  },
+  "set": {
+   "type": "fence"
+  }
+ }
+}

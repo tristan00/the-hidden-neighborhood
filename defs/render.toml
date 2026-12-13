@@ -1,0 +1,52 @@
+# Top-down plan colours (RGB)
+px_per_m = 2.0
+background = [196, 214, 160]
+surface_order = ["water", "grass", "lawn", "vegetation", "mulch", "bare", "gravel", "turf", "track", "concrete", "asphalt", "sett", "paving", "driveway", "walk", "patio", "deck"]
+building_default = [150, 150, 150]
+lot_outline = [120, 140, 100]
+curb = [240, 240, 240]
+barrier_default = [90, 60, 30]
+barrier_px = 2.0
+shrub = [70, 125, 45]
+tree = [40, 110, 40]
+tree_outline = [20, 70, 20]
+prop = [230, 40, 40]
+prop_px = 2.0
+marking = { white = [250, 250, 250], yellow = [240, 200, 40] }
+marking_default = [250, 250, 250]
+gate = [250, 200, 0]
+inferred_dim = 0.85
+
+[surface]
+water = [90, 140, 200]
+grass = [150, 190, 110]
+lawn = [140, 185, 100]
+vegetation = [120, 160, 90]
+bare = [185, 165, 130]
+gravel = [175, 170, 160]
+concrete = [205, 205, 200]
+asphalt = [90, 90, 95]
+paving = [190, 170, 150]
+# granite setts and cobbles (grey stone blocks)
+sett = [130, 125, 120]
+driveway = [170, 170, 165]
+walk = [215, 210, 200]
+patio = [200, 180, 160]
+deck = [160, 120, 80]
+turf = [70, 150, 70]
+track = [170, 80, 60]
+mulch = [120, 90, 60]
+
+[building]
+house = [200, 120, 100]
+apartments = [180, 100, 110]
+outbuilding = [170, 150, 120]
+commercial = [110, 120, 170]
+industrial = [140, 140, 160]
+civic = [170, 130, 170]
+
+[barrier]
+fence = [110, 70, 30]
+wall = [120, 110, 100]
+retaining_wall = [130, 120, 110]
+hedge = [30, 90, 30]

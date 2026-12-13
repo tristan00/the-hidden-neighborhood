@@ -1,0 +1,35 @@
+{
+ "id": "ortho_nl",
+ "name": "PDOK Luchtfoto RGB (Netherlands), actual high resolution",
+ "license": "CC BY 4.0 (Beeldmateriaal Nederland)",
+ "notes": [
+  "Layer Actueel_orthoHR: the latest national summer flight at 8 cm. Asked at 0.15 m, the finest the concepts use (ortho.json target_m).",
+  "The service limits GetMap to 4000 px a side; pieces of 2048."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   50.7,
+   3.3,
+   53.6,
+   7.3
+  ]
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Actueel_orthoHR&STYLES=&CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=image/jpeg",
+  "format": "rgb",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.15,
+  "max_px": 2048,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

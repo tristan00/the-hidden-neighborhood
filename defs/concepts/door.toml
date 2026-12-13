@@ -1,0 +1,11 @@
+snap = 1.5
+touch = 1.0
+max_garage = 6.0
+shop_reach = 40.0
+# a business in a building of these classes is run from home: no shop front
+home_classes = "house|outbuilding"
+
+[size]
+door = { width = 0.95, height = 2.1 }
+garage = { width = 2.4, height = 2.2 }
+shop = { width = 1.8, height = 2.4 }

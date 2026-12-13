@@ -1,0 +1,4 @@
+# storeys from the measured wall height (class storey height and plinth come from building.toml)
+min_storeys = 1.0
+learn_min = 10
+floor_valid = [2.2, 5.0]

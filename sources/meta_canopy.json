@@ -1,0 +1,17 @@
+{
+ "id": "meta_canopy",
+ "name": "Meta / WRI 1 m Global Canopy Height",
+ "license": "CC BY 4.0",
+ "role": "raster",
+ "adapter": "tiff_strips",
+ "priority": 0,
+ "coverage": "global",
+ "tile_zoom": 9,
+ "params": {
+  "url_template": "https://dataforgood-fb-data.s3.amazonaws.com/forests/v1/alsgedi_global_v6_float/chm/{quadkey}.tif",
+  "band": "height",
+  "head_bytes": 65536,
+  "epsg": 3857,
+  "nodata_from": 255.0
+ }
+}

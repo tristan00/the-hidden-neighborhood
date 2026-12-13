@@ -1,0 +1,114 @@
+# The test places: every command (`--place ID`), every report and PLAN.md's table come from this
+# list (`mapmaker places` prints the table; `cargo test plan_lists_the_test_places` keeps PLAN.md equal).
+# Names are the reverse geocoder's (Nominatim) for the centre. `photos` lists the street-photo
+# services with photos in the square, as counted when the place was added.
+
+[[place]]
+id = "clintonville"
+name = "Whetstone, Clintonville"
+city = "Columbus, Ohio"
+country = "United States"
+kind = "older inner suburb: detached houses on deep lots, street trees, a wooded ravine"
+lat = 40.049
+lon = -83.018
+photos = ["kartaview"]
+chosen = "the first test place"
+
+[[place]]
+id = "victorian_village"
+name = "Victorian Village"
+city = "Columbus, Ohio"
+country = "United States"
+kind = "dense 19th-century grid: narrow houses close to the street, rear alleys, brick"
+lat = 39.979
+lon = -83.0095
+photos = ["kartaview"]
+chosen = "added in the session before 2026-12-13 without a recorded reason; kept as Columbus's dense counterpart to Clintonville"
+
+[[place]]
+id = "millbrook"
+name = "Sussex Place, Millbrook"
+city = "Raleigh, North Carolina"
+country = "United States"
+kind = "post-war suburb: houses set in woods, a school, a divided arterial"
+lat = 35.8648
+lon = -78.6071
+photos = ["kartaview"]
+chosen = "a second US region (south-east), with many street photos"
+
+[[place]]
+id = "oakley"
+name = "Oakley"
+city = "Cincinnati, Ohio"
+country = "United States"
+kind = "inner-ring residential with a business strip, on hills"
+lat = 39.1512
+lon = -84.4332
+photos = []
+chosen = "city tree, fence and street-light sources to hold out (TASKS N29)"
+
+[[place]]
+id = "east_sacramento"
+name = "East Sacramento"
+city = "Sacramento, California"
+country = "United States"
+kind = "grid residential under heavy tree canopy, no orthophoto"
+lat = 38.5694
+lon = -121.4489
+photos = []
+chosen = "city tree and street-light sources to hold out; a place without an orthophoto (TASKS N29)"
+
+[[place]]
+id = "livermore"
+name = "Downtown"
+city = "Livermore, California"
+country = "United States"
+kind = "small-city downtown"
+lat = 37.6821
+lon = -121.7681
+photos = []
+chosen = "the city's name given to the geocoder, as a user would (TASKS N68)"
+
+[[place]]
+id = "campbell"
+name = "Downtown"
+city = "Campbell, California"
+country = "United States"
+kind = "small-city downtown with strip malls"
+lat = 37.2871
+lon = -121.9449
+photos = ["kartaview"]
+chosen = "the city's name given to the geocoder, as a user would (TASKS N68)"
+
+[[place]]
+id = "san_jose"
+name = "Saint James Square, Japantown"
+city = "San Jose, California"
+country = "United States"
+kind = "big-city downtown edge: towers, parking, a park square"
+lat = 37.3362
+lon = -121.8906
+photos = ["kartaview"]
+chosen = "the city's name given to the geocoder, as a user would (TASKS N68)"
+
+[[place]]
+id = "saint_denis"
+name = "Grand Centre Ville"
+city = "Saint-Denis, Seine-Saint-Denis"
+country = "France"
+kind = "Paris inner suburb town centre: dense mid-rise blocks, a market square, tram"
+lat = 48.92965
+lon = 2.35658
+photos = ["panoramax"]
+chosen = "asked for Pierrefitte-sur-Seine or a nearby Paris suburb with photos; Pierrefitte has at most 64 Panoramax photos (one drive) in any 500 m square, Saint-Denis's town centre, next to it, 361 from 8 drives"
+
+[[place]]
+id = "montpellier"
+name = "Gambetta, Centre"
+city = "Montpellier, Hérault"
+country = "France"
+kind = "southern French city centre: 19th-century faubourg, narrow streets, stone and render, few trees"
+lat = 43.60472
+lon = 3.8738
+photos = ["panoramax"]
+chosen = "asked for Montpellier; among the 500 m squares near the centre with the most Panoramax photos (3245, 60 drives), the one in a lived-in district rather than the historic core"

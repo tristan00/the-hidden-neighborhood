@@ -1,0 +1,4 @@
+# WGS84 metres per degree as series in latitude (standard expansion), and the Web Mercator sphere
+lat = [111132.92, -559.82, 1.175]
+lon = [111412.84, -93.5, 0.118]
+mercator_radius = 6378137.0

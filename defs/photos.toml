@@ -1,0 +1,147 @@
+# Street-level check (mapmaker photos <map dir>). The builder never reads any of this.
+service = "verify/kartaview.json"
+spacing = 15.0
+# daylight: the sun no lower than civil twilight (6 degrees below the horizon) at the photo's UTC
+# time and position (defs/sun.toml)
+min_sun_elev_deg = -6.0
+camera_height = 1.4
+pano_deg = 0.5
+pano_elev = [-60.0, 40.0]
+fit_size = [160, 90]
+out_size = [640, 360]
+# --fitted only: sideways shifts tried per photo (metres)
+lateral = [-12.0, 12.0, 1.5]
+fit_rounds = 2
+pitch = [-14.0, 10.0, 2.0]
+# a phone camera filming 16:9 video sees 50-85 degrees across
+hfov = [50.0, 85.0, 5.0]
+yaw_refine = [15.0, 1.0]
+heading_agree = 45.0
+thin = [["pole", 2.0], ["sign", 2.0], ["marking", 2.0]]
+# each part is one or more groups taken together: road markings are paint on the road
+pose_groups = [["road", "marking"], ["building"]]
+
+# photo classes (Mapillary Vistas names) -> group; first match wins
+photo = [
+  ["Lane Marking*", "marking"],
+  ["Road|Crosswalk*|Service Lane|Bike Lane|Manhole|Pothole|Catch Basin|Parking", "road"],
+  ["Sidewalk|Curb|Curb Cut|Pedestrian Area", "sidewalk"],
+  ["Terrain|Sand|Snow", "terrain"],
+  ["Vegetation", "vegetation"],
+  ["Building|Tunnel|Bridge", "building"],
+  ["Fence", "fence"],
+  ["Wall", "wall"],
+  ["Sky", "sky"],
+  ["Utility Pole|Pole|Street Light|Traffic Sign Frame|Traffic Light", "pole"],
+  ["Traffic Sign*|Signage", "sign"],
+  ["Bench|Bike Rack|Billboard|Fire Hydrant|Junction Box|Mailbox|Phone Booth|Trash Can|Banner|CCTV Camera", "furniture"],
+  ["Car|Truck|Bus|Caravan|Trailer|Motorcycle|Bicycle|Other Vehicle|Wheeled Slow|On Rails|Boat|Person|*Rider|Ego Vehicle|Car Mount|Bird|Ground Animal", "ignore"],
+]
+
+# direction of travel: the main axis of up to `photos` positions on each side within `radius`;
+# v13 tools/visual_eval/sources.py used 12 photos, 30 m, a bend at 0.2 and a 10 m span (to be re-measured)
+[track]
+photos = 12
+radius = 30.0
+bend = 0.2
+min_span = 10.0
+
+[model]
+script = "tools/street_seg.py"
+python = "python"
+packages = [["torch", "torch"], ["transformers", "transformers"], ["PIL", "pillow"]]
+params = { hub_id = "facebook/mask2former-swin-large-mapillary-vistas-semantic", batch = 8 }
+
+[scene]
+cell = 0.25
+reach = 250.0
+building = "building"
+tree = "vegetation"
+shrub = "vegetation"
+marking = "marking"
+sky = "sky"
+trunk_radius = 0.2
+hipped = "hipped|pyramidal|half-hipped"
+barrier_width = { hedge = 1.0 }
+[scene.surface]
+asphalt = "road"
+concrete = "sidewalk"
+walk = "sidewalk"
+patio = "sidewalk"
+paving = "paved other"
+driveway = "driveway"
+grass = "terrain"
+lawn = "terrain"
+bare = "terrain"
+mulch = "terrain"
+turf = "terrain"
+track = "ignore"
+water = "ignore"
+gravel = "terrain"
+deck = "ignore"
+[scene.prop]
+utility_pole = ["pole", 0.15]
+pole = ["pole", 0.15]
+power_tower = ["pole", 1.0]
+street_lamp = ["pole", 0.12]
+traffic_signal = ["pole", 0.15]
+stop_sign = ["sign", 0.3]
+street_name_sign = ["sign", 0.3]
+speed_limit_sign = ["sign", 0.3]
+no_entry_sign = ["sign", 0.3]
+one_way_sign = ["sign", 0.3]
+parking_sign = ["sign", 0.3]
+school_sign = ["sign", 0.3]
+crossing_sign = ["sign", 0.3]
+warning_sign = ["sign", 0.3]
+storm_inlet = ["ignore", 0.0]
+yield_sign = ["sign", 0.3]
+sign = ["sign", 0.3]
+fire_hydrant = ["furniture", 0.15]
+bench = ["furniture", 0.8]
+trash_can = ["furniture", 0.3]
+mailbox = ["furniture", 0.25]
+bus_stop = ["sign", 0.15]
+bollard = ["furniture", 0.1]
+bicycle_parking = ["furniture", 0.5]
+billboard = ["furniture", 1.5]
+cabinet = ["furniture", 0.4]
+furniture = ["furniture", 0.3]
+
+[scene.barrier]
+fence = "fence"
+wall = "wall"
+retaining_wall = "wall"
+city_wall = "wall"
+hedge = "vegetation"
+
+[colour]
+road = [128, 64, 128]
+sidewalk = [244, 35, 232]
+terrain = [152, 251, 152]
+vegetation = [107, 142, 35]
+building = [70, 70, 70]
+fence = [190, 153, 153]
+wall = [102, 102, 156]
+sky = [70, 130, 180]
+driveway = [200, 120, 60]
+"paved other" = [180, 180, 120]
+ignore = [0, 0, 142]
+"photo only" = [250, 170, 30]
+pole = [153, 153, 153]
+sign = [220, 220, 0]
+marking = [255, 255, 255]
+furniture = [0, 220, 220]
+
+[ground]
+groups = ["road", "sidewalk", "terrain", "driveway", "paved other"]
+cell = 0.5
+reach = 25.0
+min_obs = 20
+majority = 0.6
+px_per_m = 4.0
+dim = 0.45
+standing = [["fence", 1.5], ["wall", 1.5], ["building", 1.5]]
+min_base_px = 3
+base_reach = 15.0
+pitch_error = 1.0

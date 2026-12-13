@@ -1,0 +1,20 @@
+# surface kinds a carriageway is drawn with
+carriageway_surfaces = "asphalt|concrete|paving|gravel|unpaved|sett|cobblestone|brick"
+# spacing of samples along lines (m)
+sample = 1.0
+# a centreline may leave its carriageway surface for this long (m): junction corners, the map edge
+max_gap = 4.0
+# a lot must come this close to a street's property line (m)
+lot_reach = 2.0
+# cell of the walk from the carriageway to lots behind others (m)
+flood_cell = 0.5
+drive_through = "driveway|asphalt|gravel"
+drivable_surfaces = "asphalt|concrete|paving|driveway|gravel"
+drive_reach = 0.5
+overlap_area = 0.5
+overlap_len = 0.5
+props_on_carriageway = "!*"
+marking_slack = 0.3
+stand_slack = 0.5
+edge_m = 1.0
+examples = 4

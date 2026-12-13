@@ -1,0 +1,21 @@
+paved = ["paved", "concrete"]
+# a sidewalk against the curb is brighter than the carriageway by at least this (orthophoto luma, 0-255)
+brightness = "luma"
+min_step = 20.0
+# or the cover's own split: asphalt giving way to a sidewalk-wide band of concrete
+carriage_class = "paved"
+walk_class = "concrete"
+open = ["vegetation", "bare"]
+hiding = ["tree"]
+step = 3.0
+end_skip = 10.0
+max_out = 25.0
+half_valid = [1.5, 15.0]
+walk_valid = [0.9, 3.5]
+absent_reach = 6.0
+min_stations = 4
+decide_share = 0.7
+conflict_m = 1.5
+join_m = 1.0
+max_extra = 4.0
+

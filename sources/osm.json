@@ -1,0 +1,705 @@
+{
+ "id": "osm",
+ "name": "OpenStreetMap",
+ "license": "ODbL, \u00a9 OpenStreetMap contributors",
+ "role": "facts",
+ "adapter": "osm",
+ "priority": 50,
+ "coverage": "global",
+ "tile_zoom": 16,
+ "params": {
+  "overpass": [
+   "https://overpass-api.de/api/interpreter",
+   "https://overpass.private.coffee/api/interpreter",
+   "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+   "https://overpass.kumi.systems/api/interpreter"
+  ],
+  "api": "https://api.openstreetmap.org/api/0.6/map.json",
+  "api_split_depth": 3,
+  "timeout_s": 45
+ },
+ "rules": [
+  {
+   "match": {
+    "highway": "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|road|busway|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link",
+    "area": "!yes"
+   },
+   "kind": "road",
+   "geom": "line",
+   "attrs": {
+    "class": "highway",
+    "name": "name",
+    "lanes": "lanes",
+    "width": "width|est_width",
+    "oneway": "oneway",
+    "junction": "junction",
+    "surface": "surface",
+    "bridge": "bridge",
+    "tunnel": "tunnel",
+    "layer": "layer",
+    "service": "service",
+    "access": "access",
+    "sidewalk": "sidewalk",
+    "sidewalk_both": "sidewalk:both",
+    "sidewalk_left": "sidewalk:left",
+    "sidewalk_right": "sidewalk:right",
+    "sidewalk_width": "sidewalk:width|sidewalk:both:width",
+    "sidewalk_left_width": "sidewalk:left:width",
+    "sidewalk_right_width": "sidewalk:right:width",
+    "parking_both": "parking:both|parking:lane:both",
+    "parking_left": "parking:left|parking:lane:left",
+    "parking_right": "parking:right|parking:lane:right",
+    "lit": "lit",
+    "maxspeed": "maxspeed",
+    "lane_markings": "lane_markings",
+    "turn_lanes": "turn:lanes",
+    "cycleway": "cycleway|cycleway:both",
+    "cycleway_left": "cycleway:left",
+    "cycleway_right": "cycleway:right",
+    "kerb": "kerb"
+   }
+  },
+  {
+   "match": {
+    "highway": "footway|path|cycleway|pedestrian",
+    "footway": "sidewalk"
+   },
+   "kind": "sidewalk",
+   "geom": "line",
+   "attrs": {
+    "width": "width",
+    "surface": "surface"
+   },
+   "group": "walk"
+  },
+  {
+   "match": {
+    "highway": "footway|path|cycleway",
+    "footway": "crossing"
+   },
+   "kind": "crossing_line",
+   "geom": "line",
+   "attrs": {
+    "crossing": "crossing",
+    "markings": "crossing:markings|crossing_ref"
+   },
+   "group": "walk"
+  },
+  {
+   "match": {
+    "highway": "footway|path|cycleway|pedestrian|steps|bridleway|track",
+    "area": "!yes"
+   },
+   "kind": "path",
+   "geom": "line",
+   "attrs": {
+    "class": "highway",
+    "width": "width",
+    "surface": "surface",
+    "footway": "footway",
+    "access": "access"
+   },
+   "group": "walk"
+  },
+  {
+   "match": {
+    "highway": "crossing"
+   },
+   "kind": "crossing",
+   "geom": "point",
+   "attrs": {
+    "crossing": "crossing",
+    "markings": "crossing:markings|crossing_ref",
+    "signals": "crossing:signals"
+   },
+   "group": "hwnode"
+  },
+  {
+   "match": {
+    "highway": "turning_circle|turning_loop"
+   },
+   "kind": "turning_circle",
+   "geom": "point",
+   "attrs": {
+    "diameter": "diameter"
+   },
+   "group": "hwnode"
+  },
+  {
+   "match": {
+    "highway": "street_lamp"
+   },
+   "kind": "street_lamp",
+   "geom": "point",
+   "attrs": {
+    "height": "height",
+    "lamp_mount": "lamp_mount",
+    "support": "support"
+   },
+   "group": "hwnode"
+  },
+  {
+   "match": {
+    "highway": "traffic_signals"
+   },
+   "kind": "traffic_signals",
+   "geom": "point",
+   "attrs": {
+    "direction": "traffic_signals:direction|direction"
+   },
+   "group": "hwnode"
+  },
+  {
+   "match": {
+    "highway": "stop|give_way"
+   },
+   "kind": "sign",
+   "geom": "point",
+   "attrs": {
+    "type": "highway",
+    "direction": "direction"
+   },
+   "group": "hwnode"
+  },
+  {
+   "match": {
+    "highway": "bus_stop"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {
+    "type": "highway",
+    "shelter": "shelter",
+    "bench": "bench"
+   },
+   "group": "hwnode"
+  },
+  {
+   "match": {
+    "highway": "speed_camera|milestone|elevator"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {
+    "type": "highway"
+   },
+   "group": "hwnode"
+  },
+  {
+   "match": {
+    "traffic_sign": "*"
+   },
+   "kind": "sign",
+   "geom": "point",
+   "attrs": {
+    "type": "traffic_sign",
+    "direction": "direction"
+   }
+  },
+  {
+   "match": {
+    "railway": "rail|light_rail|tram|subway|narrow_gauge|monorail"
+   },
+   "kind": "rail",
+   "geom": "line",
+   "attrs": {
+    "type": "railway",
+    "bridge": "bridge",
+    "tunnel": "tunnel",
+    "layer": "layer",
+    "service": "service"
+   }
+  },
+  {
+   "match": {
+    "natural": "water"
+   },
+   "kind": "water",
+   "geom": "area",
+   "attrs": {
+    "type": "water",
+    "name": "name"
+   },
+   "set": {
+    "type": "water"
+   },
+   "group": "water"
+  },
+  {
+   "match": {
+    "waterway": "riverbank|dock"
+   },
+   "kind": "water",
+   "geom": "area",
+   "set": {
+    "type": "water"
+   },
+   "group": "water"
+  },
+  {
+   "match": {
+    "leisure": "swimming_pool"
+   },
+   "kind": "pool",
+   "geom": "area",
+   "attrs": {
+    "access": "access"
+   },
+   "group": "water"
+  },
+  {
+   "match": {
+    "waterway": "river|stream|canal|ditch|drain"
+   },
+   "kind": "waterway",
+   "geom": "line",
+   "attrs": {
+    "type": "waterway",
+    "width": "width",
+    "tunnel": "tunnel",
+    "intermittent": "intermittent"
+   }
+  },
+  {
+   "match": {
+    "building": "*!no"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "type": "building",
+    "levels": "building:levels",
+    "height": "height",
+    "min_height": "min_height",
+    "min_level": "building:min_level",
+    "roof_shape": "roof:shape",
+    "roof_levels": "roof:levels",
+    "roof_height": "roof:height",
+    "roof_material": "roof:material",
+    "roof_colour": "roof:colour",
+    "roof_direction": "roof:direction",
+    "roof_orientation": "roof:orientation",
+    "wall_material": "building:material",
+    "colour": "building:colour",
+    "housenumber": "addr:housenumber",
+    "street": "addr:street",
+    "start_date": "start_date",
+    "roof_angle": "roof:angle"
+   }
+  },
+  {
+   "match": {
+    "building:part": "*!no"
+   },
+   "kind": "building_part",
+   "geom": "area",
+   "attrs": {
+    "type": "building:part",
+    "levels": "building:levels",
+    "height": "height",
+    "min_height": "min_height",
+    "roof_shape": "roof:shape"
+   }
+  },
+  {
+   "match": {
+    "barrier": "fence|wall|hedge|retaining_wall|guard_rail|city_wall|handrail|jersey_barrier|kerb|chain"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "attrs": {
+    "type": "barrier",
+    "material": "fence_type|material|wall",
+    "height": "height"
+   }
+  },
+  {
+   "match": {
+    "barrier": "gate|lift_gate|swing_gate|sliding_gate|kissing_gate|wicket_gate|entrance"
+   },
+   "kind": "gate",
+   "geom": "point",
+   "attrs": {
+    "type": "barrier",
+    "width": "width",
+    "access": "access"
+   },
+   "group": "barrier_node"
+  },
+  {
+   "match": {
+    "barrier": "bollard|block|planter|cycle_barrier|kerb"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {
+    "type": "barrier"
+   },
+   "group": "barrier_node"
+  },
+  {
+   "match": {
+    "natural": "tree"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "species|genus|taxon|species:en",
+    "leaf_type": "leaf_type",
+    "leaf_cycle": "leaf_cycle",
+    "height": "height",
+    "crown": "diameter_crown",
+    "circumference": "circumference"
+   }
+  },
+  {
+   "match": {
+    "natural": "tree_row"
+   },
+   "kind": "tree_row",
+   "geom": "line",
+   "attrs": {
+    "species": "species|genus",
+    "leaf_type": "leaf_type",
+    "height": "height"
+   }
+  },
+  {
+   "match": {
+    "natural": "wood"
+   },
+   "kind": "wood",
+   "geom": "area",
+   "attrs": {
+    "leaf_type": "leaf_type"
+   },
+   "group": "cover"
+  },
+  {
+   "match": {
+    "landuse": "forest"
+   },
+   "kind": "wood",
+   "geom": "area",
+   "attrs": {
+    "leaf_type": "leaf_type"
+   },
+   "group": "cover"
+  },
+  {
+   "match": {
+    "natural": "scrub|heath"
+   },
+   "kind": "scrub",
+   "geom": "area",
+   "group": "cover"
+  },
+  {
+   "match": {
+    "landuse": "*"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "attrs": {
+    "use": "landuse",
+    "name": "name"
+   },
+   "group": "use"
+  },
+  {
+   "match": {
+    "leisure": "park|playground|pitch|garden|recreation_ground|golf_course|sports_centre|dog_park|track|common|nature_reserve"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "attrs": {
+    "use": "leisure",
+    "name": "name",
+    "surface": "surface"
+   },
+   "group": "use"
+  },
+  {
+   "match": {
+    "amenity": "school|college|university|kindergarten|hospital|place_of_worship|grave_yard|parking|fuel|library|fire_station|police|townhall|community_centre"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "attrs": {
+    "use": "amenity",
+    "name": "name",
+    "parking": "parking"
+   },
+   "group": "use"
+  },
+  {
+   "match": {
+    "natural": "grassland|bare_rock|sand|beach|wetland"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "attrs": {
+    "use": "natural"
+   },
+   "group": "use"
+  },
+  {
+   "match": {
+    "amenity": "parking"
+   },
+   "kind": "parking",
+   "geom": "area",
+   "attrs": {
+    "parking": "parking",
+    "surface": "surface",
+    "access": "access"
+   },
+   "group": "parking"
+  },
+  {
+   "match": {
+    "area:highway": "*"
+   },
+   "kind": "road_area",
+   "geom": "area",
+   "attrs": {
+    "type": "area:highway",
+    "surface": "surface"
+   }
+  },
+  {
+   "match": {
+    "man_made": "bridge"
+   },
+   "kind": "bridge_area",
+   "geom": "area"
+  },
+  {
+   "match": {
+    "power": "line|minor_line|cable"
+   },
+   "kind": "power_line",
+   "geom": "line",
+   "attrs": {
+    "type": "power",
+    "voltage": "voltage",
+    "cables": "cables",
+    "location": "location"
+   }
+  },
+  {
+   "match": {
+    "power": "pole|tower|portal"
+   },
+   "kind": "power_pole",
+   "geom": "point",
+   "attrs": {
+    "type": "power",
+    "height": "height",
+    "material": "material",
+    "transformer": "transformer"
+   }
+  },
+  {
+   "match": {
+    "man_made": "utility_pole|street_cabinet|manhole|flagpole|surveillance|mast"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {
+    "type": "man_made",
+    "utility": "utility",
+    "height": "height"
+   },
+   "group": "mm"
+  },
+  {
+   "match": {
+    "amenity": "bench|waste_basket|post_box|bicycle_parking|telephone|drinking_water|recycling|vending_machine|charging_station|parcel_locker|letter_box|shelter|fountain|clock|atm|parking_entrance"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {
+    "type": "amenity",
+    "direction": "direction"
+   },
+   "group": "am"
+  },
+  {
+   "match": {
+    "emergency": "fire_hydrant|siren|phone"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {
+    "type": "emergency",
+    "colour": "colour",
+    "hydrant_type": "fire_hydrant:type"
+   }
+  },
+  {
+   "match": {
+    "leisure": "picnic_table|playground|swimming_pool|outdoor_seating"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {
+    "type": "leisure"
+   },
+   "group": "leis"
+  },
+  {
+   "match": {
+    "advertising": "*"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {
+    "type": "advertising"
+   }
+  },
+  {
+   "match": {
+    "entrance": "*"
+   },
+   "kind": "entrance",
+   "geom": "point",
+   "attrs": {
+    "type": "entrance",
+    "door": "door",
+    "width": "width"
+   },
+   "group": "door"
+  },
+  {
+   "match": {
+    "door": "*"
+   },
+   "kind": "entrance",
+   "geom": "point",
+   "attrs": {
+    "type": "door",
+    "width": "width"
+   },
+   "group": "door"
+  },
+  {
+   "match": {
+    "addr:housenumber": "*",
+    "building": "!*"
+   },
+   "kind": "address",
+   "geom": "point",
+   "attrs": {
+    "housenumber": "addr:housenumber",
+    "street": "addr:street",
+    "unit": "addr:unit"
+   }
+  },
+  {
+   "match": {
+    "shop": "*"
+   },
+   "kind": "shop",
+   "geom": "point",
+   "attrs": {
+    "type": "shop",
+    "name": "name"
+   },
+   "group": "biz"
+  },
+  {
+   "match": {
+    "office": "*"
+   },
+   "kind": "shop",
+   "geom": "point",
+   "attrs": {
+    "type": "office",
+    "name": "name"
+   },
+   "group": "biz"
+  },
+  {
+   "match": {
+    "craft": "*"
+   },
+   "kind": "shop",
+   "geom": "point",
+   "attrs": {
+    "type": "craft",
+    "name": "name"
+   },
+   "group": "biz"
+  },
+  {
+   "match": {
+    "amenity": "restaurant|cafe|bar|pub|fast_food|bank|pharmacy|dentist|doctors|clinic|ice_cream|post_office|veterinary|car_wash|car_rental"
+   },
+   "kind": "shop",
+   "geom": "point",
+   "attrs": {
+    "type": "amenity",
+    "name": "name"
+   },
+   "group": "biz"
+  },
+  {
+   "match": {
+    "amenity": "parking_space"
+   },
+   "kind": "parking_space",
+   "geom": "area",
+   "attrs": {
+    "capacity": "capacity"
+   }
+  },
+  {
+   "match": {
+    "leisure": "swimming_pool|pitch|playground",
+    "area": "!no"
+   },
+   "kind": "leisure_area",
+   "geom": "area",
+   "attrs": {
+    "type": "leisure",
+    "surface": "surface",
+    "sport": "sport"
+   },
+   "group": "leis"
+  },
+  {
+   "match": {
+    "surface": "*",
+    "area": "yes",
+    "highway": "footway|pedestrian|service"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "attrs": {
+    "surface": "surface",
+    "class": "highway"
+   }
+  },
+  {
+   "match": {
+    "natural": "shrub|bush"
+   },
+   "kind": "shrub",
+   "geom": "point",
+   "attrs": {
+    "height": "height"
+   }
+  },
+  {
+   "match": {
+    "natural": "hedge"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "hedge"
+   }
+  }
+ ]
+}

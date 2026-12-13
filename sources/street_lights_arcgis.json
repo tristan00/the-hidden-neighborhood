@@ -1,0 +1,80 @@
+{
+ "id": "street_lights_arcgis",
+ "name": "Street lights (city GIS)",
+ "license": "publisher's open data terms (found by catalogue search)",
+ "role": "facts",
+ "adapter": "arcgis_discover",
+ "priority": 60,
+ "coverage": "global",
+ "tile_zoom": 16,
+ "params": {
+  "kind": "street_lamp",
+  "geometry": "point",
+  "search": {
+   "url": "https://www.arcgis.com/sharing/rest/search",
+   "terms": [
+    "street lights",
+    "streetlights",
+    "street light poles"
+   ],
+   "types": [
+    "Feature Service",
+    "Map Service"
+   ],
+   "page": 100,
+   "pages": 1,
+   "box_deg": 0.05,
+   "max_extent_deg2": 30.0
+  },
+  "layer_words": [
+   "light",
+   "lamp",
+   "luminaire"
+  ],
+  "fields": {
+   "height": [
+    "HEIGHT",
+    "POLE_HEIGHT",
+    "POLEHEIGHT",
+    "MOUNT_HEIGHT",
+    "MOUNTING_HEIGHT"
+   ],
+   "status": [
+    "STATUS",
+    "LIFECYCLE",
+    "ACTIVE"
+   ]
+  },
+  "field_share": 0.3,
+  "size": [
+   2.0,
+   150.0
+  ],
+  "min_features": 5,
+  "page_size": 1000,
+  "max_split_depth": 6,
+  "personal_words": [
+   "OWN",
+   "MAIL",
+   "NME",
+   "NAME",
+   "TAXPAYER",
+   "GRANT",
+   "PHONE",
+   "EMAIL",
+   "DEED",
+   "BOOK",
+   "PAGE"
+  ],
+  "attrs_from_others": false,
+  "exclude": {
+   "status": [
+    "REMOVED",
+    "ABANDONED",
+    "INACTIVE",
+    "RETIRED",
+    "PROPOSED"
+   ]
+  }
+ }
+}

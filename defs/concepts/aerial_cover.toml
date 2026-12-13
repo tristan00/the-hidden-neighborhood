@@ -1,0 +1,142 @@
+# Land cover per cell from imagery and models. First class whose conditions all hold wins: the
+# fine orthophoto model decides roofs and pavement (its brightness, concrete from asphalt); canopy height decides crowns; NAIP vegetation
+# index decides vegetation over what is left; without a near-infrared image the model's vegetation
+# classes, and without the model greenness from colour.
+cell = 0.25
+otsu_bins = 128
+unknown = "unknown"
+
+[[layer]]
+name = "ndvi"
+raster = "naip"
+expr = "ndvi"
+[[layer]]
+name = "chm"
+raster = "canopy"
+expr = "height"
+[[layer]]
+name = "luma"
+raster = "ortho"
+expr = "luma"
+# greenness from plain colour (excess green), where no near-infrared image exists (NAIP is
+# US-only; most national orthophotos are RGB)
+[[layer]]
+name = "exg"
+raster = "ortho"
+expr = "exg"
+[[layer]]
+name = "nluma"
+raster = "naip"
+expr = "luma"
+[[layer]]
+name = "height"
+raster = "lidar"
+expr = "height"
+[[layer]]
+name = "footprint"
+facts = "building"
+[[layer]]
+name = "seg"
+raster = "seg_ortho"
+expr = "class"
+classes = ["impervious", "building", "low_vegetation", "tree", "car", "clutter"]
+
+# a roof stands: where lidar measures height, the model's "building" needs it (a plaza is not a roof)
+[[class]]
+name = "roof"
+is = { seg = "building" }
+range = { height = [2.0, "inf"] }
+[[class]]
+name = "roof"
+is = { seg = "building" }
+absent = ["height"]
+# what the model calls building but the lidar shows on the ground is pavement, split by brightness
+[[class]]
+name = "concrete"
+is = { seg = "building" }
+range = { height = ["-inf", 2.0], luma = ["otsu_within", "inf"] }
+[[class]]
+name = "paved"
+is = { seg = "building" }
+range = { height = ["-inf", 2.0] }
+# pavement: concrete is brighter than asphalt; split at the place's own brightness histogram of
+# pavement (cars are left with the darker class: they stand on carriageways and drives)
+[[class]]
+name = "concrete"
+is = { seg = "impervious" }
+range = { luma = ["otsu_within", "inf"] }
+[[class]]
+name = "paved"
+is = { seg = "impervious|car" }
+[[class]]
+name = "tree"
+range = { chm = [2.5, "inf"] }
+# no near-infrared image: the model's vegetation classes are vegetation
+[[class]]
+name = "vegetation"
+absent = ["ndvi"]
+is = { seg = "low_vegetation|tree" }
+# no near-infrared image and no model: greenness from colour stands in for the vegetation index
+[[class]]
+name = "roof"
+absent = ["seg", "ndvi"]
+range = { exg = ["-inf", "otsu"], height = [2.0, "inf"] }
+[[class]]
+name = "concrete"
+absent = ["seg", "ndvi"]
+range = { exg = ["-inf", "otsu"], height = ["-inf", 2.0], luma = ["otsu", "inf"] }
+[[class]]
+name = "paved"
+absent = ["seg", "ndvi"]
+range = { exg = ["-inf", "otsu"], height = ["-inf", 2.0] }
+[[class]]
+name = "roof"
+absent = ["seg", "ndvi", "height"]
+range = { exg = ["-inf", "otsu"], footprint = [0.5, "inf"] }
+[[class]]
+name = "concrete"
+absent = ["seg", "ndvi", "height"]
+range = { exg = ["-inf", "otsu"], footprint = ["-inf", 0.5], luma = ["otsu", "inf"] }
+[[class]]
+name = "paved"
+absent = ["seg", "ndvi", "height"]
+range = { exg = ["-inf", "otsu"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "vegetation"
+absent = ["seg", "ndvi"]
+range = { exg = ["otsu", "inf"] }
+# with no segmentation model: what is not green is a roof where the lidar stands it up, else
+# pavement, concrete brighter than asphalt by the place's own brightness split
+[[class]]
+name = "roof"
+absent = ["seg"]
+range = { ndvi = ["-inf", "otsu"], height = [2.0, "inf"] }
+[[class]]
+name = "concrete"
+absent = ["seg"]
+range = { ndvi = ["-inf", "otsu"], height = ["-inf", 2.0], nluma = ["otsu", "inf"] }
+[[class]]
+name = "paved"
+absent = ["seg"]
+range = { ndvi = ["-inf", "otsu"], height = ["-inf", 2.0] }
+# with neither the model nor lidar: mapped footprints tell roofs from pavement (a building no
+# source maps is left with the pavement)
+[[class]]
+name = "roof"
+absent = ["seg", "height"]
+range = { ndvi = ["-inf", "otsu"], footprint = [0.5, "inf"] }
+[[class]]
+name = "concrete"
+absent = ["seg", "height"]
+range = { ndvi = ["-inf", "otsu"], footprint = ["-inf", 0.5], nluma = ["otsu", "inf"] }
+[[class]]
+name = "paved"
+absent = ["seg", "height"]
+range = { ndvi = ["-inf", "otsu"], footprint = ["-inf", 0.5] }
+[[class]]
+name = "vegetation"
+range = { ndvi = ["otsu", "inf"] }
+[[class]]
+name = "bare"
+range = { ndvi = ["-inf", "otsu"] }
+is = { seg = "low_vegetation|clutter" }

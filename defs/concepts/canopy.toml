@@ -1,0 +1,19 @@
+out = "canopy"
+
+# first available wins
+[[from]]
+raster = "lidar"
+band = "height"
+veg_band = "multi"
+veg_min = 0.3
+open_cells = 1
+# lidar returns from young street trees too
+sees_small_trees = true
+# dense evergreen crowns and palms return single pulses: green in the near infrared counts too
+green = { raster = "naip", nir = "nir", red = "red", roofs = "building", min_cells = 1000 }
+
+[[from]]
+raster = "meta_canopy"
+band = "height"
+# a model of satellite imagery: young trees under a few metres do not show
+sees_small_trees = false

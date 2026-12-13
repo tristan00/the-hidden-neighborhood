@@ -1,0 +1,62 @@
+{
+ "id": "ortho",
+ "name": "Local orthophotos (found by catalogue search)",
+ "license": "publisher's open data terms (found by catalogue search)",
+ "role": "raster",
+ "adapter": "arcgis_tiles_discover",
+ "priority": 0,
+ "coverage": "global",
+ "tile_zoom": 0,
+ "params": {
+  "search": {
+   "url": "https://www.arcgis.com/sharing/rest/search",
+   "terms": [
+    "orthoimagery",
+    "orthophoto",
+    "aerial imagery",
+    "imagery"
+   ],
+   "types": [
+    "Map Service",
+    "Image Service"
+   ],
+   "page": 100,
+   "pages": 1,
+   "box_deg": 0.05,
+   "max_extent_deg2": 30.0
+  },
+  "target_m": 0.15,
+  "detail_gain_min": 0.25,
+  "probe_spread": 2,
+  "tile_px": 256,
+  "origin": [
+   -20037508.342787,
+   20037508.342787
+  ],
+  "wkids": [
+   3857,
+   102100
+  ],
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 500,
+  "max_zoom": 23,
+  "origin_tol": 1.0,
+  "years": [
+   1990,
+   2100
+  ],
+  "not_hosts": [
+   "utility.arcgis.com",
+   "services.arcgisonline.com",
+   "server.arcgisonline.com",
+   "ibasemaps-api.arcgis.com"
+  ],
+  "export_max_px": 2048,
+  "coarser_steps": 1
+ },
+ "radius_m": 260.0
+}

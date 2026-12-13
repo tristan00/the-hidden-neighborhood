@@ -1,0 +1,17 @@
+# the development loop (tools/dev.py): working set, quick check, time limits
+
+# no run may take longer than this without the user's approval (seconds): the user's rule
+# "never run tests more than a few minutes without my explicit approval"
+budget_s = 180
+# sites built at once (this machine: 8+ cores; each build is itself parallel in its sources)
+parallel = 4
+# working-set size: 3-5 varied sites, as agreed with the user
+working_set = 4
+# a quick check of a kept change draws this many sites outside the working set
+sample = 8
+# the working set is replaced when this many kept changes in a row brought no gain on it
+plateau_changes = 3
+# steps run per site, in order; a step is skipped when the previous failed
+steps = ["build", "check", "photos", "verify"]
+# a score moved by less than this (absolute) is reported as unchanged
+noise = 0.005

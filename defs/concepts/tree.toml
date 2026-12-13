@@ -1,0 +1,24 @@
+canopy = "canopy"
+canopy_band = "height"
+min_height = 3.0
+crown_share = 0.2
+min_spacing = 3.0
+max_crown = 24.0
+smooth = 1.0
+spacing_per_height = 0.3
+crown_per_height = 0.6
+default_height = { measure = "median", kind = "tree", attr = "height", valid = [2.0, 45.0], min_samples = 10, default = 10.0 }
+leafoff_image = "ortho"
+green_exg = 0.08
+leafoff_share = 0.3
+min_crowns_for_season = 30
+base = ["lidar", "low"]
+crown_base_share = 0.25
+crown_base_min = 2.0
+
+min_crown = 1.5
+min_crowns = 30
+seen_radius = 2.0
+small_min = 1.5
+trunk_slack = 0.5
+wall_clear = 0.1

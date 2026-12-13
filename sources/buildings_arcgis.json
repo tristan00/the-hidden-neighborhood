@@ -1,0 +1,66 @@
+{
+ "id": "buildings_arcgis",
+ "name": "Building footprints (county or city GIS)",
+ "license": "publisher's open data terms (found by catalogue search)",
+ "role": "facts",
+ "adapter": "arcgis_discover",
+ "priority": 60,
+ "coverage": "global",
+ "tile_zoom": 16,
+ "params": {
+  "kind": "building",
+  "geometry": "polygon",
+  "search": {
+   "url": "https://www.arcgis.com/sharing/rest/search",
+   "terms": [
+    "building footprints",
+    "buildings",
+    "structures"
+   ],
+   "types": [
+    "Feature Service",
+    "Map Service"
+   ],
+   "page": 100,
+   "pages": 1,
+   "box_deg": 0.05,
+   "max_extent_deg2": 30.0
+  },
+  "layer_words": [
+   "building",
+   "footprint",
+   "structure"
+  ],
+  "fields": {
+   "levels": [
+    "STORIES",
+    "NUM_STORIES",
+    "NO_STORIES",
+    "FLOORS",
+    "STORIES_ABOVE"
+   ]
+  },
+  "field_share": 0.3,
+  "size": [
+   30.0,
+   5000.0
+  ],
+  "min_features": 20,
+  "page_size": 1000,
+  "max_split_depth": 6,
+  "personal_words": [
+   "OWN",
+   "MAIL",
+   "NME",
+   "NAME",
+   "TAXPAYER",
+   "GRANT",
+   "PHONE",
+   "EMAIL",
+   "DEED",
+   "BOOK",
+   "PAGE"
+  ],
+  "attrs_from_others": false
+ }
+}

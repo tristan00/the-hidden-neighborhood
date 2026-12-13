@@ -1,0 +1,71 @@
+//! The ledger: what every source delivered, every value measured or defaulted, everything inferred,
+//! every conflict, and where the time went. Written with every map.
+
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Fetched,
+    Cached,
+    Empty,
+    Failed,
+    OutOfCoverage,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct SourceRec {
+    pub status: Status,
+    pub claims: usize,
+    pub seconds: f64,
+    pub note: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Param {
+    pub value: serde_json::Value,
+    pub how: &'static str,
+    pub samples: usize,
+}
+
+#[derive(Serialize, Default, Clone, Debug)]
+pub struct Ledger {
+    pub sources: BTreeMap<String, SourceRec>,
+    pub params: BTreeMap<String, Param>,
+    /// objects or attributes made by inference, by what was inferred
+    pub inferred: BTreeMap<String, usize>,
+    /// counts of observed things used, by what
+    pub observed: BTreeMap<String, usize>,
+    pub conflicts: Vec<String>,
+    /// things no source covered here, with where the builder looked
+    pub gaps: BTreeMap<String, String>,
+    pub stages: Vec<(String, f64)>,
+}
+
+impl Ledger {
+    /// a source's outcome and how long fetching it took
+    pub fn source(&mut self, id: &str, status: Status, claims: usize, took: std::time::Duration, note: impl Into<String>) {
+        self.sources.insert(id.into(), SourceRec { status, claims, seconds: took.as_secs_f64(), note: note.into() });
+    }
+    pub fn param(&mut self, path: &str, value: serde_json::Value, measured: bool, samples: usize) {
+        self.params.insert(path.into(), Param { value, how: if measured { "measured" } else { "default" }, samples });
+    }
+    pub fn infer(&mut self, what: &str, n: usize) {
+        if n > 0 {
+            *self.inferred.entry(what.into()).or_default() += n;
+        }
+    }
+    pub fn observe(&mut self, what: &str, n: usize) {
+        if n > 0 {
+            *self.observed.entry(what.into()).or_default() += n;
+        }
+    }
+    pub fn gap(&mut self, what: &str, looked: impl Into<String>) {
+        self.gaps.insert(what.into(), looked.into());
+    }
+    pub fn stage(&mut self, name: &str, t: Instant) {
+        self.stages.push((name.into(), t.elapsed().as_secs_f64()));
+    }
+}

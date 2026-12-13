@@ -1,0 +1,66 @@
+# held-out verification (`mapmaker verify`): each holdout withholds one source's claims of one kind,
+# rebuilds, and compares the map with what was withheld. Reach is how far (m) a map object may be
+# from a withheld one and still count as the same thing.
+sample = 1.0
+
+[[holdout]]
+name = "city tree inventory"
+source = "trees_arcgis"
+kind = "tree"
+compare = "points"
+layer = "trees"
+reach = 3.0
+
+[[holdout]]
+name = "county building footprints"
+source = "buildings_arcgis"
+kind = "building"
+compare = "buildings"
+
+[[holdout]]
+name = "OSM building heights"
+source = "osm"
+kind = "building"
+compare = "heights"
+attrs = "height|levels"
+
+[[holdout]]
+name = "city fences"
+source = "fences_arcgis"
+kind = "barrier"
+compare = "lines"
+layer = "barriers"
+reach = 1.5
+
+[[holdout]]
+name = "city street lights"
+source = "street_lights_arcgis"
+kind = "street_lamp"
+compare = "points"
+layer = "props"
+kinds = "street_lamp|pole"
+reach = 3.0
+
+[[holdout]]
+name = "OSM sidewalks"
+source = "osm"
+kind = "sidewalk"
+compare = "lines_on"
+layer = "concrete|walk|paving"
+reach = 0.5
+
+[[holdout]]
+name = "OSM shops"
+source = "osm"
+kind = "shop"
+compare = "businesses"
+reach = 2.0
+
+[[holdout]]
+name = "OSM roof shapes"
+source = "osm"
+kind = "building"
+compare = "roofs"
+attrs = "roof_shape"
+# sloped shapes (the rest are flat)
+kinds = "gabled|hipped|pyramidal|half-hipped|gambrel|mansard|skillion|saltbox|round|dome|onion|cone"

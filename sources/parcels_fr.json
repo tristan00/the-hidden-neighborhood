@@ -1,0 +1,40 @@
+{
+ "id": "parcels_fr",
+ "name": "IGN Parcellaire Express (PCI), France",
+ "license": "Licence Ouverte Etalab 2.0 (IGN, DGFiP)",
+ "notes": [
+  "Layer CADASTRALPARCELS.PARCELLAIRE_EXPRESS:parcelle: every cadastral parcel of France from the DGFiP cadastre (PCI vecteur), refreshed quarterly. idu = national parcel id; contenance = recorded area (m2). The cadastre states no land use."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=CADASTRALPARCELS.PARCELLAIRE_EXPRESS:parcelle&outputFormat=application/json&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "idu": "*"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "idu",
+    "recorded_area": "contenance"
+   }
+  }
+ ]
+}

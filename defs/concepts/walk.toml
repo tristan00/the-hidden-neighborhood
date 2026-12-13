@@ -1,0 +1,9 @@
+paved = ["paved", "concrete"]
+min_area = 1.5
+touch = 1.0
+open = 0.25
+smooth = 0.3
+path_classes = "footway|path|steps|pedestrian"
+path_width = { measure = "median", kind = "path", attr = "width", where = { class = "footway" }, valid = [0.6, 4.0], min_samples = 5, default = 1.2 }
+walk_surface = "walk"
+patio_surface = "patio"

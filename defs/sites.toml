@@ -1,0 +1,696 @@
+# Development-site sampler settings (tools/sample_sites.py writes defs/site_list.toml).
+# Every value the sampler uses is here, each with where it comes from.
+
+[run]
+# Fixed seed of every draw; any integer works, this one is the date the list was first drawn (2026-12-13).
+seed = 20261213
+# One invocation stops after this many seconds and resumes on the next (user rule: no command over ~3 min).
+budget_s = 165
+cache_dir = "out/cache/sites"
+output = "defs/site_list.toml"
+rejections = "verify/sites_rejections.md"
+# Approved: 1,000 development sites, each a 500 m square.
+total_sites = 1000
+square_m = 500
+# Site ids are <unit>_<number>, the number zero-padded to this many digits (e.g. us_s_0042).
+id_digits = 4
+
+[http]
+user_agent = "urban_life-site-sampler"
+connect_s = 20
+read_s = 120
+# Streamed downloads are written in pieces of this size, so an interrupted download resumes (HTTP Range).
+chunk_bytes = 1_048_576
+# User rule: never start a bulk download larger than ~2 GB.
+max_bulk_bytes = 2_000_000_000
+# Polite pause between two requests to the same community service (Overpass usage policy asks for one at a time).
+pause_s = 1.0
+# Bulk files downloaded at once, one connection each (the JRC server gives one connection a few hundred kB/s,
+# measured 2026-12-13); two keeps the load modest (the server stopped answering for ~15 min while four ran).
+parallel_files = 2
+# Attempts per URL before the fetch is an error (a failed fetch stops the run; nothing is substituted).
+attempts = 3
+retry_wait_s = 10
+
+# ---------------------------------------------------------------------------------------------
+# Data sources (all keyless). Fetched by code from these URLs; a failed fetch is an error.
+# ---------------------------------------------------------------------------------------------
+[sources.ghsl]
+# JRC Global Human Settlement Layer, release R2023A, World Mollweide (ESRI:54009), 1 km grid.
+# Degree of urbanisation (GHS-SMOD) 2020, V2.0.
+smod = "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_SMOD_GLOBE_R2023A/GHS_SMOD_E2020_GLOBE_R2023A_54009_1000/V2-0/GHS_SMOD_E2020_GLOBE_R2023A_54009_1000_V2_0.zip"
+# Resident population 2020 (persons per cell).
+pop = "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_POP_GLOBE_R2023A/GHS_POP_E2020_GLOBE_R2023A_54009_1000/V1-0/GHS_POP_E2020_GLOBE_R2023A_54009_1000_V1_0.zip"
+# Built-up surface (m2 per cell): total 2020, 1975 and 1980 epochs, and the non-residential part of 2020.
+built_2020 = "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_BUILT_S_GLOBE_R2023A/GHS_BUILT_S_E2020_GLOBE_R2023A_54009_1000/V1-0/GHS_BUILT_S_E2020_GLOBE_R2023A_54009_1000_V1_0.zip"
+built_1975 = "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_BUILT_S_GLOBE_R2023A/GHS_BUILT_S_E1975_GLOBE_R2023A_54009_1000/V1-0/GHS_BUILT_S_E1975_GLOBE_R2023A_54009_1000_V1_0.zip"
+built_1980 = "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_BUILT_S_GLOBE_R2023A/GHS_BUILT_S_E1980_GLOBE_R2023A_54009_1000/V1-0/GHS_BUILT_S_E1980_GLOBE_R2023A_54009_1000_V1_0.zip"
+built_nres_2020 = "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_BUILT_S_GLOBE_R2023A/GHS_BUILT_S_NRES_E2020_GLOBE_R2023A_54009_1000/V1-0/GHS_BUILT_S_NRES_E2020_GLOBE_R2023A_54009_1000_V1_0.zip"
+# Built-up volume (m3 per cell), total and non-residential, 2020: volume / surface = mean building height.
+volume_2020 = "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_BUILT_V_GLOBE_R2023A/GHS_BUILT_V_E2020_GLOBE_R2023A_54009_1000/V1-0/GHS_BUILT_V_E2020_GLOBE_R2023A_54009_1000_V1_0.zip"
+volume_nres_2020 = "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_BUILT_V_GLOBE_R2023A/GHS_BUILT_V_NRES_E2020_GLOBE_R2023A_54009_1000/V1-0/GHS_BUILT_V_NRES_E2020_GLOBE_R2023A_54009_1000_V1_0.zip"
+# Grid cell side in metres (the product's stated resolution, "_1000" in the file names).
+cell_m = 1000
+# SMOD nodata and water codes (GHSL Data Package 2023, SMOD L2 legend: 10 = water grid cell, -200 = nodata).
+smod_water = 10
+smod_nodata = -200
+
+[sources.natural_earth]
+# Natural Earth 1:10m, public domain. Admin-0 for countries, admin-1 for states / provinces / nations.
+admin0 = "https://naciscdn.org/naturalearth/10m/cultural/ne_10m_admin_0_countries.zip"
+admin1 = "https://naciscdn.org/naturalearth/10m/cultural/ne_10m_admin_1_states_provinces.zip"
+# Ocean coastline, for the distance-to-coast trait (lake shores are not coast).
+coastline = "https://naciscdn.org/naturalearth/10m/physical/ne_10m_coastline.zip"
+
+[sources.koppen]
+# Kottek et al. (2006) World map of the Koppen-Geiger climate classification, 1951-2000, 0.5 degree, ASCII
+# (Vienna University of Veterinary Medicine). Coarse, but small and keyless.
+url = "https://koeppen-geiger.vu-wien.ac.at/data/Koeppen-Geiger-ASCII.zip"
+# Grid step of that file in degrees (stated by the authors).
+step_deg = 0.5
+# A site whose own 0.5 degree cell is sea in that grid takes the nearest land cell within this many degrees.
+search_deg = 1.0
+
+[sources.worldcover]
+# ESA WorldCover 10 m 2021 v200, Cloud-Optimised GeoTIFFs on the public AWS bucket (keyless). Used only for the
+# square-level checks "mostly water" and "no buildings". Read block by block from the first overview (20 m);
+# each block is cached, so draws in the same area reuse it.
+url = "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_{tile}_Map.tif"
+# Tiles are 3 x 3 degrees named by their south-west corner (product user manual).
+tile_deg = 3
+# 0 = first overview (2x: 20 m pixels). 20 m keeps single houses (one to a few pixels) while reading a quarter of the bytes.
+overview_level = 0
+# Legend (product user manual): 50 = built-up, 80 = permanent water bodies (sea included), 0 = no data (open sea outside tiles).
+built_classes = [50]
+water_classes = [80]
+nodata_classes = [0]
+
+[sources.overpass]
+# OpenStreetMap through the Overpass API (keyless). Mirrors of the same service, tried in this order; the one that
+# answered is recorded in the cache. One request at a time, every answer cached. Order: on 2026-12-13 only the
+# mail.ru mirror answered from here (overpass-api.de refused connections, the other two had no database loaded).
+endpoints = [
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+]
+timeout_s = 90
+# A mirror that refuses connections is skipped for the rest of the run after this many connection failures.
+skip_after_failures = 2
+
+[sources.terrarium]
+# Mapzen/Tilezen Terrarium elevation tiles on AWS open data (keyless). Elevation = R*256 + G + B/256 - 32768 (m).
+url = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+# Zoom 12: about 38 m per pixel at the equator (25 m at 50 N), so a 500 m square spans 13-20 pixels.
+zoom = 12
+tile_px = 256
+offset_m = 32768
+
+# Field names of the Natural Earth 1:10m shapefiles (version 5.1).
+[natural_earth_fields]
+admin0_code = "ADM0_A3"
+admin1_country = "adm0_a3"
+admin1_name = "name"
+
+# ---------------------------------------------------------------------------------------------
+# Approved distribution (all 1,000 are development sites)
+# ---------------------------------------------------------------------------------------------
+[grid]
+# Country parts closer than this are read as one window of the 1 km grid (keeps urban centres that cross an
+# admin-1 line whole; far islands such as Hawaii get their own window).
+window_gap_m = 200_000
+# Extra cells around a window, so neighbourhood sums and local peaks at the edge see their neighbours.
+window_pad_cells = 2
+# Neighbourhood for the "population around" weight: 3 x 3 cells (the cell and its 8 neighbours, about 1.5 km radius).
+nbhd_cells = 3
+# A town centre is the cell of largest population in its 3 x 3 neighbourhood (a local population peak).
+peak_cells = 3
+# SMOD L2 code of an urban centre (GHSL Data Package 2023).
+smod_urban_centre = 30
+
+[draw]
+# Snap positions: squares centred on the drawn cell's centre offset by -1, 0, +1 steps east and north. 250 m steps
+# keep every 500 m square inside the 1 km cell (approved: "snap within the candidate cell").
+snap_step_m = 250
+snap_steps = 1
+# Approved rejection reason "overlaps an already chosen site within 1 km": centres closer than this are rejected.
+min_spacing_m = 1000
+# Approved reason "mostly water": more than half of the square is water (WorldCover class 80, or no data = open sea).
+water_max_square = 0.5
+# Approved reason "no buildings": less than this share of the square is built-up (WorldCover class 50). 0.02 of
+# 25 ha = 5,000 m2, about 12 pixels of 20 m: a handful of buildings with their yards and lanes. Rural uses its own.
+built_min_square = 0.02
+# After this many rejected draws in a row for one site, the unit x type cell is declared unfillable and its
+# remaining quota redistributed (judgment: bounds the Overpass load per site; a pool whose acceptance is under
+# about 1 in 15 is not a pool of that type).
+max_rejections_per_site = 15
+
+[traits]
+# Hilly: elevation range in the 500 m square of at least 30 m (100 ft), the lowest local-relief class boundary of
+# Hammond's (1964) landform classification ("flat or nearly flat" below it).
+hilly_relief_m = 30
+# Coastal: within 10 km of the sea, the distance used by Eurostat's definition of coastal areas (local units with
+# at least half their area within 10 km of the coastline).
+coastal_km = 10
+# Coast search boxes (degrees around the site), tried in order until a coastline is found.
+coast_search_deg = [0.5, 2.0, 8.0, 30.0]
+
+# ---------------------------------------------------------------------------------------------
+# Countries (keys are Natural Earth ADM0_A3 codes). region_field: admin-1 field written as the site's region.
+# lonlat_box [w, s, e, n]: only that part of the country is sampled (European territory, as the approved
+# distribution puts these countries in Western Europe; overseas departments and the Caribbean islands are left out).
+# ---------------------------------------------------------------------------------------------
+[country.USA]
+name = "United States"
+[country.CAN]
+name = "Canada"
+[country.GBR]
+name = "United Kingdom"
+region_field = "geonunit"
+[country.FRA]
+name = "France"
+lonlat_box = [-5.5, 41.0, 10.0, 51.5]
+[country.DEU]
+name = "Germany"
+[country.ESP]
+name = "Spain"
+[country.ITA]
+name = "Italy"
+[country.NLD]
+name = "Netherlands"
+lonlat_box = [3.0, 50.5, 7.5, 54.0]
+[country.BEL]
+name = "Belgium"
+[country.CHE]
+name = "Switzerland"
+[country.AUT]
+name = "Austria"
+[country.IRL]
+name = "Ireland"
+[country.PRT]
+name = "Portugal"
+[country.DNK]
+name = "Denmark"
+[country.SWE]
+name = "Sweden"
+[country.NOR]
+name = "Norway"
+[country.FIN]
+name = "Finland"
+[country.JPN]
+name = "Japan"
+[country.AUS]
+name = "Australia"
+[country.KOR]
+name = "South Korea"
+[country.NZL]
+name = "New Zealand"
+[country.POL]
+name = "Poland"
+[country.CZE]
+name = "Czechia"
+[country.EST]
+name = "Estonia"
+[country.ISR]
+name = "Israel"
+[country.SGP]
+name = "Singapore"
+[country.TWN]
+name = "Taiwan"
+
+# ---------------------------------------------------------------------------------------------
+# Sampling units (approved counts). A unit with admin1_field takes the admin-1 features whose field has one of
+# admin1_values; admin1_rest takes every other feature of its country.
+# ---------------------------------------------------------------------------------------------
+[[unit]]
+id = "us_ne"
+name = "Northeast"
+country = "USA"
+macro = "north_america"
+count = 70
+admin1_field = "region"
+admin1_values = ["Northeast"]
+[[unit]]
+id = "us_mw"
+name = "Midwest"
+country = "USA"
+macro = "north_america"
+count = 85
+admin1_field = "region"
+admin1_values = ["Midwest"]
+[[unit]]
+id = "us_s"
+name = "South"
+country = "USA"
+macro = "north_america"
+count = 135
+admin1_field = "region"
+admin1_values = ["South"]
+[[unit]]
+id = "us_w"
+name = "West"
+country = "USA"
+macro = "north_america"
+count = 90
+admin1_field = "region"
+admin1_values = ["West"]
+[[unit]]
+id = "ca_on"
+name = "Ontario"
+country = "CAN"
+macro = "north_america"
+count = 25
+admin1_field = "name"
+admin1_values = ["Ontario"]
+[[unit]]
+id = "ca_qc"
+name = "Quebec"
+country = "CAN"
+macro = "north_america"
+count = 18
+admin1_field = "name"
+admin1_values = ["Québec", "Quebec"]
+[[unit]]
+id = "ca_bc"
+name = "British Columbia"
+country = "CAN"
+macro = "north_america"
+count = 12
+admin1_field = "name"
+admin1_values = ["British Columbia"]
+[[unit]]
+id = "ca_ab"
+name = "Alberta"
+country = "CAN"
+macro = "north_america"
+count = 8
+admin1_field = "name"
+admin1_values = ["Alberta"]
+[[unit]]
+id = "ca_ot"
+name = "Other provinces"
+country = "CAN"
+macro = "north_america"
+count = 7
+admin1_rest = true
+[[unit]]
+id = "uk_en"
+name = "England"
+country = "GBR"
+macro = "western_europe"
+count = 55
+admin1_field = "geonunit"
+admin1_values = ["England"]
+[[unit]]
+id = "uk_sc"
+name = "Scotland"
+country = "GBR"
+macro = "western_europe"
+count = 8
+admin1_field = "geonunit"
+admin1_values = ["Scotland"]
+[[unit]]
+id = "uk_wa"
+name = "Wales"
+country = "GBR"
+macro = "western_europe"
+count = 5
+admin1_field = "geonunit"
+admin1_values = ["Wales"]
+[[unit]]
+id = "uk_ni"
+name = "Northern Ireland"
+country = "GBR"
+macro = "western_europe"
+count = 2
+admin1_field = "geonunit"
+admin1_values = ["Northern Ireland"]
+[[unit]]
+id = "fr"
+name = "France"
+country = "FRA"
+macro = "western_europe"
+count = 65
+[[unit]]
+id = "de"
+name = "Germany"
+country = "DEU"
+macro = "western_europe"
+count = 65
+[[unit]]
+id = "es"
+name = "Spain"
+country = "ESP"
+macro = "western_europe"
+count = 35
+[[unit]]
+id = "it"
+name = "Italy"
+country = "ITA"
+macro = "western_europe"
+count = 30
+[[unit]]
+id = "nl"
+name = "Netherlands"
+country = "NLD"
+macro = "western_europe"
+count = 30
+[[unit]]
+id = "be"
+name = "Belgium"
+country = "BEL"
+macro = "western_europe"
+count = 20
+[[unit]]
+id = "ch"
+name = "Switzerland"
+country = "CHE"
+macro = "western_europe"
+count = 20
+[[unit]]
+id = "at"
+name = "Austria"
+country = "AUT"
+macro = "western_europe"
+count = 15
+[[unit]]
+id = "ie"
+name = "Ireland"
+country = "IRL"
+macro = "western_europe"
+count = 10
+[[unit]]
+id = "pt"
+name = "Portugal"
+country = "PRT"
+macro = "western_europe"
+count = 10
+[[unit]]
+id = "dk"
+name = "Denmark"
+country = "DNK"
+macro = "western_europe"
+count = 8
+[[unit]]
+id = "se"
+name = "Sweden"
+country = "SWE"
+macro = "western_europe"
+count = 8
+[[unit]]
+id = "no"
+name = "Norway"
+country = "NOR"
+macro = "western_europe"
+count = 7
+[[unit]]
+id = "fi"
+name = "Finland"
+country = "FIN"
+macro = "western_europe"
+count = 7
+[[unit]]
+id = "jp"
+name = "Japan"
+country = "JPN"
+macro = "other"
+count = 40
+[[unit]]
+id = "au"
+name = "Australia"
+country = "AUS"
+macro = "other"
+count = 40
+[[unit]]
+id = "kr"
+name = "South Korea"
+country = "KOR"
+macro = "other"
+count = 15
+[[unit]]
+id = "nz"
+name = "New Zealand"
+country = "NZL"
+macro = "other"
+count = 12
+[[unit]]
+id = "pl"
+name = "Poland"
+country = "POL"
+macro = "other"
+count = 12
+[[unit]]
+id = "cz"
+name = "Czechia"
+country = "CZE"
+macro = "other"
+count = 10
+[[unit]]
+id = "ee"
+name = "Estonia"
+country = "EST"
+macro = "other"
+count = 5
+[[unit]]
+id = "il"
+name = "Israel"
+country = "ISR"
+macro = "other"
+count = 6
+[[unit]]
+id = "sg"
+name = "Singapore"
+country = "SGP"
+macro = "other"
+count = 5
+[[unit]]
+id = "tw"
+name = "Taiwan"
+country = "TWN"
+macro = "other"
+count = 5
+
+# Approved area-type counts per macro region (North America = US + Canada; Western Europe = UK .. Finland;
+# Other = the rest).
+[macro.north_america.types]
+dense_core = 35
+inner_pre1940 = 55
+postwar_detached = 100
+recent_subdivision = 85
+town_centre = 40
+rural = 35
+commercial_strip = 40
+industrial = 20
+housing_estate = 15
+campus_park = 15
+historic_old_town = 10
+[macro.western_europe.types]
+dense_core = 40
+inner_pre1940 = 75
+postwar_detached = 45
+recent_subdivision = 30
+town_centre = 50
+rural = 30
+commercial_strip = 20
+industrial = 20
+housing_estate = 35
+campus_park = 15
+historic_old_town = 40
+[macro.other.types]
+dense_core = 20
+inner_pre1940 = 25
+postwar_detached = 25
+recent_subdivision = 20
+town_centre = 15
+rural = 10
+commercial_strip = 8
+industrial = 7
+housing_estate = 12
+campus_park = 3
+historic_old_town = 5
+
+# ---------------------------------------------------------------------------------------------
+# Area types. A candidate 1 km cell must pass every filter (GHSL values of the cell; "any" = at least one of the
+# listed groups of filters). Variables: smod (SMOD L2 class), pop (persons in the cell), pop_nbhd (persons in the
+# 3 x 3 neighbourhood), built20 / built75 / built80 (share of the cell built up in 2020 / 1975 / 1980),
+# old75 / old80 (share of the 2020 built-up surface already built in 1975 / 1980), new80 = 1 - old80, nres
+# (non-residential share of the 2020 built-up surface), height / height_res (mean height of all / of residential
+# buildings, m = volume / surface), height_rank_uc (rank 0..1 of height among the unit's urban-centre cells),
+# inner (distance to the urban centre's cell of largest built volume over the radius of a disc of the centre's
+# area; only in urban centres), peak (1 if the cell has the largest population of its 3 x 3 neighbourhood).
+# weight: the variable a cell is drawn in proportion to (population; "pop_nbhd" where residents are few by nature
+# of the type, so the people living around it weight it). osm: the OSM rule checked on the 500 m square (any of
+# the listed groups reaching its minimum); the snap position with the best ratio metric / minimum is kept.
+# SMOD classes (GHSL Data Package 2023): 30 urban centre, 23 dense urban cluster, 22 semi-dense urban cluster,
+# 21 suburban or peri-urban, 13 rural cluster, 12 low density rural, 11 very low density rural.
+# ---------------------------------------------------------------------------------------------
+[types.dense_core]
+short = "core"
+label = "Dense core / downtown"
+weight = "pop_nbhd"
+filters = [
+  { var = "smod", in = [30] },
+  # downtowns are where buildings are tallest: the top 5% of the unit's urban-centre cells by mean building height
+  # (judgment: central business districts are a few per cent of an urban centre's area)
+  { var = "height_rank_uc", min = 0.95 },
+  # and densely built: at least 25% of the cell covered by buildings (above the urban-centre median in GHSL 2020)
+  { var = "built20", min = 0.25 },
+]
+
+[types.inner_pre1940]
+short = "inner"
+label = "Inner-city residential, pre-1940"
+weight = "pop"
+filters = [
+  { var = "smod", in = [30] },
+  # not downtown (complement of the dense-core height rank)
+  { var = "height_rank_uc", below = 0.95 },
+  # in the inner half (by radius) of its urban centre: pre-war fabric surrounds the historic centre
+  { var = "inner", max = 0.5 },
+  # fully built before the first GHSL epoch: at least 90% of today's built-up surface existed in 1975
+  { var = "old75", min = 0.9 },
+  # dense fabric (terraces, row houses, blocks): at least 25% of the cell covered already in 1975; post-war
+  # detached suburbs stay below this (see postwar_detached)
+  { var = "built75", min = 0.25 },
+  # residential: at most half of the built-up surface is non-residential
+  { var = "nres", max = 0.5 },
+]
+
+[types.postwar_detached]
+short = "postw"
+label = "Post-war suburb, detached (1945-80)"
+weight = "pop"
+filters = [
+  { var = "smod", in = [21, 22, 23, 30] },
+  # built by 1980: at least 80% of today's built-up surface existed in the 1980 epoch
+  { var = "old80", min = 0.8 },
+  # detached houses with gardens: 8-25% of the cell covered by buildings (denser fabric is inner-city or estates)
+  { var = "built20", min = 0.08, max = 0.25 },
+  # low-rise: residential buildings at most 7.5 m on average (two storeys of 3 m plus a roof)
+  { var = "height_res", max = 7.5 },
+  { var = "nres", max = 0.4 },
+]
+
+[types.recent_subdivision]
+short = "recent"
+label = "Recent subdivision (1980+)"
+weight = "pop"
+filters = [
+  { var = "smod", in = [21, 22, 23, 30] },
+  # mostly built after 1980: at least half of today's built-up surface is newer than the 1980 epoch
+  { var = "new80", min = 0.5 },
+  # a built neighbourhood, not a field with a few new houses: at least 5% of the cell covered
+  { var = "built20", min = 0.05 },
+  { var = "nres", max = 0.4 },
+]
+
+[types.town_centre]
+short = "town"
+label = "Small-town or village centre"
+weight = "pop"
+filters = [
+  # towns and villages: dense / semi-dense urban clusters and rural clusters, not urban centres (cities)
+  { var = "smod", in = [13, 22, 23] },
+  # the centre: the cell with the most people in its 3 x 3 neighbourhood
+  { var = "peak", min = 1 },
+]
+
+[types.rural]
+short = "rural"
+label = "Rural / scattered settlement"
+weight = "pop"
+# scattered houses: 0.5% of the square built-up (1,250 m2, about 3 pixels of 20 m) is enough
+built_min_square = 0.005
+filters = [
+  { var = "smod", in = [11, 12] },
+  { var = "built20", above = 0.0 },
+]
+
+[types.commercial_strip]
+short = "comm"
+label = "Commercial strip / retail park"
+weight = "pop_nbhd"
+filters = [
+  { var = "smod", in = [21, 22, 23, 30] },
+  # mainly non-residential buildings: at least 40% of the built-up surface
+  { var = "nres", min = 0.4 },
+  # low-rise boxes, not downtown: mean building height at most 10 m (about three storeys)
+  { var = "height", max = 10.0 },
+]
+osm = { any = [ { group = "retail", min = 0.25 } ] }
+
+[types.industrial]
+short = "indus"
+label = "Industrial / logistics / port"
+weight = "pop_nbhd"
+filters = [
+  { var = "smod", in = [12, 13, 21, 22, 23, 30] },
+  # mainly non-residential buildings: at least half of the built-up surface
+  { var = "nres", min = 0.5 },
+]
+osm = { any = [ { group = "industrial", min = 0.4 } ] }
+
+[types.housing_estate]
+short = "estate"
+label = "Large housing estates / apartment complexes"
+weight = "pop"
+filters = [
+  { var = "smod", in = [21, 22, 23, 30] },
+  # residential buildings of four storeys or more on average (4 x 3 m)
+  { var = "height_res", min = 12.0 },
+  { var = "nres", max = 0.5 },
+  { var = "height_rank_uc", below = 0.95 },
+]
+osm = { any = [ { group = "apartments", min = 0.08 }, { group = "apartments_landuse", min = 0.5 } ] }
+
+[types.campus_park]
+short = "campus"
+label = "Campus / hospital / large park"
+weight = "pop_nbhd"
+filters = [
+  { var = "smod", in = [21, 22, 23, 30] },
+  # institutions (mainly non-residential buildings) or open land inside a city (little built in an urban centre)
+  { any = [ [ { var = "nres", min = 0.45 } ], [ { var = "smod", in = [30] }, { var = "built20", max = 0.15 } ] ] },
+]
+osm = { any = [ { group = "campus", min = 0.4 } ] }
+
+[types.historic_old_town]
+short = "hist"
+label = "Historic old town"
+weight = "pop_nbhd"
+filters = [
+  { var = "smod", in = [13, 22, 23, 30] },
+  { var = "old75", min = 0.9 },
+  { var = "built75", min = 0.2 },
+  # at the centre of its city (inner 35% of the urban centre's radius) or of its town (local population peak)
+  { any = [ [ { var = "smod", in = [30] }, { var = "inner", max = 0.35 } ], [ { var = "peak", min = 1 } ] ] },
+]
+osm = { any = [ { group = "historic", min = 10 }, { group = "historic_district", min = 0.5 } ] }
+
+# ---------------------------------------------------------------------------------------------
+# OSM groups used by the rules: Overpass selectors (inside the square's box); geom "area" = share of the square
+# covered by the union of their polygons, "count" = number of objects in the square.
+# ---------------------------------------------------------------------------------------------
+[osm.groups.retail]
+geom = "area"
+selectors = ['nwr["landuse"~"^(retail|commercial)$"]', 'nwr["shop"="mall"]']
+[osm.groups.industrial]
+geom = "area"
+selectors = ['nwr["landuse"~"^(industrial|port)$"]', 'nwr["man_made"="works"]']
+[osm.groups.apartments]
+geom = "area"
+selectors = ['way["building"="apartments"]', 'relation["building"="apartments"]']
+[osm.groups.apartments_landuse]
+geom = "area"
+selectors = ['nwr["landuse"="residential"]["residential"="apartments"]']
+[osm.groups.campus]
+geom = "area"
+selectors = ['nwr["amenity"~"^(university|college|hospital)$"]', 'nwr["healthcare"="hospital"]', 'nwr["landuse"="education"]', 'nwr["leisure"="park"]']
+[osm.groups.historic]
+geom = "count"
+# historic features and heritage-listed objects; small commemorative items found in every suburb are left out
+selectors = ['nwr["historic"]["historic"!~"^(memorial|wayside_cross|wayside_shrine|boundary_stone|milestone|marker|tomb|grave|stone|district|yes)$"]', 'nwr["heritage"]']
+[osm.groups.historic_district]
+geom = "area"
+selectors = ['nwr["historic"="district"]', 'nwr["boundary"="protected_area"]["protect_class"="22"]']

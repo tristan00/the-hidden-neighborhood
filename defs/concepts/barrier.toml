@@ -1,0 +1,61 @@
+types = "fence|wall|hedge|retaining_wall|city_wall|guard_rail|jersey_barrier|chain"
+height_valid = [0.3, 6.0]
+# types that may stand across a carriageway; other mapped barriers are cut where they run into one
+on_road = "jersey_barrier|chain"
+clip_min = 1.0
+
+[hedge]
+canopy = "canopy"
+band = "height"
+vegetation_class = "vegetation"
+height = [1.0, 3.0]
+reach = 1.0
+clear = 3.0
+sample = 1.0
+min_len = 4.0
+
+[kind]
+fence = { height = { measure = "median", kind = "barrier", attr = "height", where = { type = "fence" }, valid = [0.5, 3.0], min_samples = 10, default = 1.5 }, material = { measure = "mode", kind = "barrier", attr = "material", where = { type = "fence" }, min_samples = 10, default = "wood" } }
+wall = { height = { measure = "median", kind = "barrier", attr = "height", where = { type = "wall" }, valid = [0.3, 4.0], min_samples = 10, default = 1.2 }, material = "brick" }
+retaining_wall = { height = 1.0, material = "stone" }
+hedge = { height = { measure = "median", kind = "barrier", attr = "height", where = { type = "hedge" }, valid = [0.5, 4.0], min_samples = 10, default = 1.8 }, material = "hedge" }
+guard_rail = { height = 0.8, material = "metal" }
+jersey_barrier = { height = 0.8, material = "concrete" }
+chain = { height = 0.6, material = "metal" }
+city_wall = { height = 3.0, material = "stone" }
+
+[lidar]
+raster = "lidar"
+band = "height"
+mid_band = "mid"
+mid_min = 2.0
+veg_band = "multi"
+veg_min = 0.3
+roof_height = 2.5
+roof_gap = 1.0
+height = [0.8, 3.0]
+min_len = 5.0
+max_width = 1.0
+building_gap = 1.0
+mapped_gap = 1.5
+simplify = 0.5
+kind = "fence"
+
+# fences along lot lines: returns at fence height along a lot line more often than in the yards
+[lot_lidar]
+raster = "lidar"
+mid_band = "mid"
+veg_band = "multi"
+veg_min = 0.3
+height_band = "height"
+height = [0.8, 3.0]
+# a parcel line is drawn within this of the fence it bounds (m, each side)
+reach = 1.0
+# the yards' rate is measured this far to either side of the lot line (m)
+probe = 3.0
+sample = 0.5
+# a run is a fence when its hits beat the yards' rate by this many standard deviations
+z = 3.0
+min_len = 4.0
+building_gap = 1.0
+kind = "fence"

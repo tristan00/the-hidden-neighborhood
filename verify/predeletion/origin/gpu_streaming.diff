@@ -1,0 +1,591 @@
+diff --git a/crates/client/src/devlevel/view.rs b/crates/client/src/devlevel/view.rs
+index 7f202b2..8320b25 100644
+--- a/crates/client/src/devlevel/view.rs
++++ b/crates/client/src/devlevel/view.rs
+@@ -238,7 +238,7 @@ fn spawn_town(
+         g.cuboid(Vec3::ZERO, Vec3::ONE, 0.0);
+         commands.spawn((Mesh3d(meshes.add(g.into_mesh())), MeshMaterial3d(lit.clone()), Transform::default(), DoorView(i), Name::new(format!("garage door {i}"))));
+     }
+-    crate::furnishings::spawn(&mut commands, &mut meshes, &made, &leaf, w.sim());
++    crate::furnishings::spawn(&mut commands, &made, &leaf, w.sim());
+ }
+ 
+ fn spawn_panel(mut commands: Commands, mut ending: ResMut<Ending>) {
+diff --git a/crates/client/src/furnishings.rs b/crates/client/src/furnishings.rs
+index 31c7994..5087ba3 100644
+--- a/crates/client/src/furnishings.rs
++++ b/crates/client/src/furnishings.rs
+@@ -9,7 +9,7 @@ use crate::props;
+ use crate::surface::Surface;
+ 
+ #[derive(Component)]
+-pub(crate) struct ThingView { i: usize, leaves: Entity, shown: (u8, u8, bool, bool) }
++pub(crate) struct ThingView { i: usize, leaves: Entity, tier: Option<usize>, shown: (u8, u8, bool, bool) }
+ 
+ pub fn transform(t: &sim::humans::Thing, map: &sim::map::MapData, knocked: bool) -> Transform {
+     let mut pose = Transform::from_translation(crate::geom::to_bevy(t.pos, map.thing_base(t))).with_rotation(Quat::from_rotation_y(t.facing.x.atan2(-t.facing.y)));
+@@ -20,37 +20,37 @@ pub fn transform(t: &sim::humans::Thing, map: &sim::map::MapData, knocked: bool)
+     pose
+ }
+ 
+-pub fn spawn(commands: &mut Commands, meshes: &mut Assets<Mesh>, world: &crate::scene::IndoorMat, leaf: &crate::flora::leaves::LeafMat, play: &mechanics::Play) {
++fn look(state: &sim::humans::ThingState) -> (u8, u8, bool, bool) {
++    (state.seeds, (state.plant * 4.0).ceil() as u8, state.knocked, state.open)
++}
++
++pub fn spawn(commands: &mut Commands, world: &crate::scene::IndoorMat, leaf: &crate::flora::leaves::LeafMat, play: &mechanics::Play) {
+     let h = &play.world().modules.humans;
+     for (i, t) in h.plan.things.iter().enumerate() {
+-        let state = &h.things[i];
+-        let (shape, growth) = mesh(t, state.seeds, state.plant, state.open);
+         let leaves = commands.spawn((MeshMaterial3d(leaf.0.clone()), Transform::default(), Visibility::default())).id();
+-        if !growth.is_empty() {
+-            commands.entity(leaves).insert(Mesh3d(meshes.add(growth.into_mesh())));
+-        }
+-        commands.spawn((Mesh3d(meshes.add(shape.into_mesh())), MeshMaterial3d(world.world.clone()), transform(t, play.map(), state.knocked), ThingView { i, leaves, shown: (state.seeds, (state.plant * 4.0).ceil() as u8, state.knocked, state.open) })).add_child(leaves);
++        commands.spawn((MeshMaterial3d(world.world.clone()), transform(t, play.map(), h.things[i].knocked), Visibility::default(), ThingView { i, leaves, tier: None, shown: look(&h.things[i]) })).add_child(leaves);
+     }
+ }
+ 
+-pub fn sync(mut commands: Commands, dev: Option<Res<crate::devlevel::DevWorld>>, mut meshes: ResMut<Assets<Mesh>>, mut query: Query<(&mut ThingView, &Mesh3d, &mut Transform)>) {
+-    let Some(play) = dev.as_ref().map(|d| d.sim()) else { return; };
++pub fn sync(mut commands: Commands, dev: Option<Res<crate::devlevel::DevWorld>>, mut meshes: ResMut<Assets<Mesh>>, cam: Query<&GlobalTransform, With<crate::camera::FollowCamera>>, mut query: Query<(Entity, &mut ThingView, &mut Transform)>) {
++    let (Some(play), Ok(cam)) = (dev.as_ref().map(|d| d.sim()), cam.single()) else { return; };
+     let h = &play.world().modules.humans;
+-    for (mut view, handle, mut pose) in &mut query {
++    for (e, mut view, mut pose) in &mut query {
+         let (thing, state) = (&h.plan.things[view.i], &h.things[view.i]);
+-        let next = (state.seeds, (state.plant * 4.0).ceil() as u8, state.knocked, state.open);
+-        if next == view.shown { continue; }
+-        if next.0 != view.shown.0 || next.1 != view.shown.1 || next.3 != view.shown.3 {
++        let (next, want) = (look(state), crate::scene::tier(pose.translation.distance(cam.translation()), view.tier).or(view.tier));
++        if (want, next) == (view.tier, view.shown) { continue; }
++        if want != view.tier || (next.0, next.1, next.3) != (view.shown.0, view.shown.1, view.shown.3) {
+             let (shape, growth) = mesh(thing, state.seeds, state.plant, state.open);
+-            let _ = meshes.insert(handle.0.id(), shape.into_mesh());
+-            if growth.is_empty() {
+-                commands.entity(view.leaves).remove::<Mesh3d>();
+-            } else {
+-                commands.entity(view.leaves).insert(Mesh3d(meshes.add(growth.into_mesh())));
+-            }
++            let shape = shape.coarse(crate::scene::detail(want.unwrap_or(0)), false);
++            let mut put = |target: Entity, m: Option<Mesh>| match m {
++                Some(m) => { commands.entity(target).insert(Mesh3d(meshes.add(m))); }
++                None => { commands.entity(target).remove::<Mesh3d>(); }
++            };
++            put(e, (!shape.is_empty()).then(|| shape.into_packed_mesh()));
++            put(view.leaves, (!growth.is_empty()).then(|| growth.into_mesh()));
+         }
+-        if next.2 != view.shown.2 { *pose = transform(thing, play.map(), next.2); }
+-        view.shown = next;
++        if next.2 != view.shown.2 { *pose = transform(thing, play.map(), state.knocked); }
++        (view.tier, view.shown) = (want, next);
+     }
+ }
+ 
+diff --git a/crates/client/src/geom.rs b/crates/client/src/geom.rs
+index 80676da..d9500e0 100644
+--- a/crates/client/src/geom.rs
++++ b/crates/client/src/geom.rs
+@@ -1,6 +1,6 @@
+ 
+ use bevy::asset::RenderAssetUsages;
+-use bevy::mesh::{Indices, PrimitiveTopology};
++use bevy::mesh::{AttributeQuantization, Indices, MeshAttributeCompressionFlags, MeshCompressionArgs, PrimitiveTopology};
+ use bevy::prelude::*;
+ use sim::map::Vec2 as MapVec2;
+ 
+@@ -12,6 +12,7 @@ pub fn rgb(r: u8, g: u8, b: u8) -> Color {
+     Color::srgb_u8(r, g, b)
+ }
+ 
++#[derive(Clone)]
+ pub struct Geo {
+     pos: Vec<[f32; 3]>,
+     norm: Vec<[f32; 3]>,
+@@ -172,6 +173,55 @@ impl Geo {
+         self.idx.len() / 3
+     }
+ 
++    pub fn bounds(&self) -> (Vec3, Vec3) {
++        self.pos.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(Vec3::from(*p)), hi.max(Vec3::from(*p))))
++    }
++
++    pub fn coarse(&self, cell: f32, flat: bool) -> Geo {
++        if cell <= 0.0 {
++            return self.clone();
++        }
++        let step = Vec3::new(cell, if flat { cell / 8.0 } else { cell }, cell);
++        let mut out = Geo::default();
++        let mut seen = std::collections::HashMap::new();
++        let moved: Vec<u32> = (0..self.pos.len()).map(|i| {
++            let q = (Vec3::from(self.pos[i]) / step).round();
++            let n = (Vec3::from(self.norm[i]) * 4.0).round().as_ivec3();
++            let c = self.col[i].map(|v| (v.max(0.0).sqrt() * 64.0) as i32);
++            let key = [q.x as i32, q.y as i32, q.z as i32, n.x, n.y, n.z, c[0], c[1], c[2], c[3], self.uv[i][0] as i32, (self.uv[i][1] * 16.0) as i32];
++            *seen.entry(key).or_insert_with(|| {
++                out.pos.push((q * step).to_array());
++                out.norm.push(self.norm[i]);
++                out.col.push(self.col[i]);
++                out.uv.push(self.uv[i]);
++                out.pos.len() as u32 - 1
++            })
++        }).collect();
++        for t in self.idx.chunks_exact(3) {
++            let [a, b, c] = [0, 1, 2].map(|k| moved[t[k] as usize]);
++            if a != b && b != c && a != c {
++                out.idx.extend([a, b, c]);
++            }
++        }
++        out
++    }
++
++    pub fn split<K: Ord>(&self, key: impl Fn(Vec3) -> K) -> std::collections::BTreeMap<K, Geo> {
++        let mut out = std::collections::BTreeMap::<K, Geo>::new();
++        for t in self.idx.chunks_exact(3) {
++            let g = out.entry(key(t.iter().map(|&i| Vec3::from(self.pos[i as usize])).sum::<Vec3>() / 3.0)).or_default();
++            for &i in t {
++                let i = i as usize;
++                g.idx.push(g.pos.len() as u32);
++                g.pos.push(self.pos[i]);
++                g.norm.push(self.norm[i]);
++                g.col.push(self.col[i]);
++                g.uv.push(self.uv[i]);
++            }
++        }
++        out
++    }
++
+     pub fn append(&mut self, other: &Geo) {
+         if other.idx.is_empty() {
+             return;
+@@ -738,6 +788,14 @@ impl Geo {
+             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
+             .with_inserted_indices(Indices::U32(self.idx))
+     }
++
++    pub fn into_packed_mesh(self) -> Mesh {
++        let mut mesh = self.into_mesh();
++        mesh.asset_usage = RenderAssetUsages::RENDER_WORLD;
++        let tight = MeshAttributeCompressionFlags::COMPRESS_NORMAL | MeshAttributeCompressionFlags::COMPRESS_UV0;
++        mesh.compress_mesh(&MeshCompressionArgs { compress_indices: true, quantize_attributes: vec![(Mesh::ATTRIBUTE_COLOR.id, AttributeQuantization::Float16)].into(), compress_attributes: tight }).expect("a static mesh");
++        mesh
++    }
+ }
+ 
+ pub struct SkyOccluders {
+diff --git a/crates/client/src/sandbox/mod.rs b/crates/client/src/sandbox/mod.rs
+index 03b44ce..fbd459d 100644
+--- a/crates/client/src/sandbox/mod.rs
++++ b/crates/client/src/sandbox/mod.rs
+@@ -174,6 +174,8 @@ pub fn run_app(settings: Settings, initial: Option<BuiltWorld>) -> ExitCode {
+     app.add_plugins(crate::screen::plugins(title, &settings)).insert_state(phase).insert_resource(settings.clone()).insert_resource(PendingWorld(initial));
+     if let Some(fps) = settings.fps { app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f32(1.0 / fps))); }
+     if settings.trace.is_some() { app.add_plugins(crate::trace::TracePlugin); }
++    let slabs = bevy::render::slab_allocator::SlabAllocatorSettings { max_slab_size: 64 << 20, large_threshold: 8 << 20, ..default() };
++    app.sub_app_mut(bevy::render::RenderApp).insert_resource(bevy::render::mesh::allocator::MeshAllocatorSettings { slab_allocator_settings: slabs, ..default() });
+     app.add_plugins((
+         crate::screen::ScreenPlugin, crate::ui::settings::SettingsPlugin, crate::audio::AudioPlugin, engine::EnginePlugin,
+         crate::lighting::LightingPlugin, crate::pointer::PointerPlugin, crate::minimap::MinimapPlugin, crate::reach_view::ReachViewPlugin,
+@@ -181,7 +183,7 @@ pub fn run_app(settings: Settings, initial: Option<BuiltWorld>) -> ExitCode {
+     ))
+     .init_resource::<crate::FrameStats>()
+     .add_systems(Update, (crate::quit_after_timer, crate::shots::timed_shots))
+-    .add_systems(Update, (crate::record_frame_time, crate::scene::report_budget.run_if(resource_exists::<crate::scene::BudgetReported>)).run_if(in_state(AppPhase::World)))
++    .add_systems(Update, (crate::record_frame_time, crate::scene::report_budget.run_if(resource_exists::<crate::scene::BudgetReported>), crate::scene::stream.run_if(resource_exists::<crate::scene::Blocks>).run_if(any_with_component::<SandboxPlayer>).after(cam::camera)).run_if(in_state(AppPhase::World)))
+     .add_systems(Last, crate::report_frame_times);
+     match app.run() { AppExit::Success => ExitCode::SUCCESS, AppExit::Error(c) => ExitCode::from(c.get()) }
+ }
+@@ -268,6 +270,7 @@ fn exit_world(world: &mut World) {
+     world.remove_resource::<crate::scene::Lamps>();
+     world.remove_resource::<crate::scene::IndoorMat>();
+     world.remove_resource::<crate::scene::SceneStats>();
++    world.remove_resource::<crate::scene::Blocks>();
+     world.remove_resource::<crate::scene::BudgetReported>();
+     world.remove_resource::<crate::car::Fleet>();
+     world.remove_resource::<crate::minimap::Fog>();
+diff --git a/crates/client/src/scene.rs b/crates/client/src/scene.rs
+index 09c00fd..28a529b 100644
+--- a/crates/client/src/scene.rs
++++ b/crates/client/src/scene.rs
+@@ -4,15 +4,23 @@ use bevy::prelude::*;
+ use sim::map::MapData;
+ use sim::progress::Phase;
+ 
++use crate::camera::FollowCamera;
+ use crate::engine::style::make_material;
+ use crate::engine::{MatRole, StyleRole};
+-use crate::world_mesh;
++use crate::world_mesh::{self, Layers};
++
++const RINGS_M: [f32; 9] = [40.0, 60.0, 90.0, 135.0, 200.0, 300.0, 450.0, 675.0, 1000.0];
++const PIXEL: f32 = 0.0008;
++const LEAD_M: f32 = 30.0;
++const KEEP_M: f32 = 10.0;
++const FRAME_BUDGET: std::time::Duration = std::time::Duration::from_millis(4);
+ 
+ #[derive(Resource)]
+ pub struct SceneMats {
+     pub lit: Handle<StandardMaterial>,
+     pub glow: Handle<StandardMaterial>,
+     pub pools: Handle<StandardMaterial>,
++    water: Handle<crate::surface::WaterMaterial>,
+ }
+ 
+ #[derive(Resource)]
+@@ -37,6 +45,20 @@ pub struct SceneStats {
+ #[derive(Component)]
+ pub struct StaticMap;
+ 
++pub struct Block {
++    lo: Vec3,
++    hi: Vec3,
++    pub full: Layers,
++    shown: Option<(usize, Entity)>,
++}
++
++#[derive(Resource)]
++pub struct Blocks {
++    pub blocks: Vec<Block>,
++    at: Vec3,
++    pub settled: bool,
++}
++
+ pub struct Prepared {
+     world: world_mesh::StaticWorld,
+     planted: crate::flora::Planted,
+@@ -68,7 +90,7 @@ pub fn spawn_map(
+     surf: &mut Assets<crate::surface::SurfaceMaterial>,
+     images: &mut Assets<Image>,
+     (textures, leaf): (&crate::tex::Textures, &crate::flora::leaves::LeafMat),
+-    Prepared { world, planted, sown, cars }: Prepared,
++    Prepared { mut world, planted, sown, cars }: Prepared,
+     (grass, waters): (&mut Assets<crate::flora::grass::GrassMaterial>, &mut Assets<crate::surface::WaterMaterial>),
+ ) {
+     if let Some(sown) = sown {
+@@ -76,41 +98,27 @@ pub fn spawn_map(
+     }
+     let surface = surf.add(crate::surface::world_material(textures));
+     let ground_surface = surf.add(crate::surface::world_material(textures));
+-    let stats = SceneStats { draw_calls: world.mesh_count(), triangles: world.triangles() };
++    let mut chunks = std::mem::take(&mut world.chunks);
++    let (lo, hi) = chunks.keys().fold(((i32::MAX, i32::MAX), (i32::MIN, i32::MIN)), |(lo, hi), k| ((lo.0.min(k.0), lo.1.min(k.1)), (hi.0.max(k.0), hi.1.max(k.1))));
++    let key = |p: Vec3| Some(world_mesh::chunk_of(p)).filter(|k| (lo.0..=hi.0).contains(&k.0) && (lo.1..=hi.1).contains(&k.1)).unwrap_or((i32::MIN, i32::MIN));
++    for (k, g) in world.ground.split(key) {
++        chunks.entry(k).or_default().flat.append(&g);
++    }
++    for (k, g) in world.pools.split(key) {
++        chunks.entry(k).or_default().pools.append(&g);
++    }
++    let blocks: Vec<Block> = chunks.into_values().map(|full| {
++        let (lo, hi) = full.bounds();
++        Block { lo, hi, full, shown: None }
++    }).collect();
++    let stats = SceneStats { draw_calls: blocks.iter().map(|b| b.full.meshes()).sum(), triangles: blocks.iter().map(|b| b.full.triangles()).sum() };
+ 
+     let lit = mats.add(make_material(MatRole::Lit));
+     let glow = mats.add(make_material(MatRole::Glow));
+     let water = waters.add(crate::surface::WaterMaterial { base: StandardMaterial::default(), extension: default() });
+     let pools = mats.add(make_material(MatRole::Pools));
+     let glass = mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.12, reflectance: 0.2, alpha_mode: AlphaMode::Blend, cull_mode: None, ..default() });
+-    if !world.pools.is_empty() {
+-        commands.spawn((StaticMap, StyleRole(MatRole::Pools), NotShadowCaster, Mesh3d(meshes.add(world.pools.into_mesh())), MeshMaterial3d(pools.clone())));
+-    }
+-    commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(world.ground.into_mesh())), MeshMaterial3d(ground_surface.clone())));
+-    for layers in world.chunks.into_values() {
+-        if !layers.leaf.is_empty() {
+-            commands.spawn((StaticMap, Mesh3d(meshes.add(layers.leaf.into_mesh())), MeshMaterial3d(leaf.0.clone())));
+-        }
+-        if !layers.glass.is_empty() {
+-            commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(layers.glass.into_mesh())), MeshMaterial3d(glass.clone())));
+-        }
+-        for (geo, casts, mat_h) in [(layers.solid, true, &surface), (layers.flat, false, &ground_surface)] {
+-            if !geo.is_empty() {
+-                let mut e = commands.spawn((StaticMap, Mesh3d(meshes.add(geo.into_mesh())), MeshMaterial3d(mat_h.clone())));
+-                if !casts {
+-                    e.insert(NotShadowCaster);
+-                }
+-            }
+-        }
+-        if !layers.water.is_empty() {
+-            commands.spawn((StaticMap, NotShadowCaster, Mesh3d(meshes.add(layers.water.into_mesh())), MeshMaterial3d(water.clone())));
+-        }
+-        for (geo, mat, role) in [(layers.lit, &lit, MatRole::Lit), (layers.glow, &glow, MatRole::Glow)] {
+-            if !geo.is_empty() {
+-                commands.spawn((StaticMap, NotShadowCaster, StyleRole(role), Mesh3d(meshes.add(geo.into_mesh())), MeshMaterial3d(mat.clone())));
+-            }
+-        }
+-    }
++    commands.insert_resource(Blocks { blocks, at: Vec3::MAX, settled: false });
+     let mut fleet = crate::car::Fleet::new(cars, meshes, mats, surf, textures);
+     for p in &world.cars {
+         fleet.spawn(commands, meshes, p);
+@@ -119,12 +127,83 @@ pub fn spawn_map(
+     crate::flora::spawn(commands, meshes, &leaf.0, planted);
+     commands.insert_resource(IndoorMat { indoor: surf.add(crate::surface::indoor_material(textures)), world: surface, ground: ground_surface, drain: surf.add(crate::surface::world_material(textures)), glass, glazed: world.glazed });
+     crate::signs::spawn(commands, meshes, mats, images, &world.signs);
+-    commands.insert_resource(SceneMats { lit, glow, pools });
++    commands.insert_resource(SceneMats { lit, glow, pools, water });
+     commands.insert_resource(Lamps(world.lamps));
+     println!("scene: {} draw calls (static meshes), {} triangles", stats.draw_calls, stats.triangles);
+     commands.insert_resource(stats);
+ }
+ 
++fn show(commands: &mut Commands, meshes: &mut Assets<Mesh>, l: Layers, (scene, indoor, leaf): (&SceneMats, &IndoorMat, &crate::flora::leaves::LeafMat)) -> Entity {
++    let mut add = |m: Mesh| Mesh3d(meshes.add(m));
++    commands.spawn((Transform::default(), Visibility::default())).with_children(|c| {
++        if !l.leaf.is_empty() {
++            c.spawn((StaticMap, add(l.leaf.into_mesh()), MeshMaterial3d(leaf.0.clone())));
++        }
++        if !l.solid.is_empty() {
++            c.spawn((StaticMap, add(l.solid.into_packed_mesh()), MeshMaterial3d(indoor.world.clone())));
++        }
++        if !l.flat.is_empty() {
++            c.spawn((StaticMap, NotShadowCaster, add(l.flat.into_packed_mesh()), MeshMaterial3d(indoor.ground.clone())));
++        }
++        if !l.glass.is_empty() {
++            c.spawn((StaticMap, NotShadowCaster, add(l.glass.into_packed_mesh()), MeshMaterial3d(indoor.glass.clone())));
++        }
++        if !l.water.is_empty() {
++            c.spawn((StaticMap, NotShadowCaster, add(l.water.into_packed_mesh()), MeshMaterial3d(scene.water.clone())));
++        }
++        if !l.pools.is_empty() {
++            c.spawn((StaticMap, NotShadowCaster, StyleRole(MatRole::Pools), add(l.pools.into_packed_mesh()), MeshMaterial3d(scene.pools.clone())));
++        }
++        for (geo, mat, role) in [(l.lit, &scene.lit, MatRole::Lit), (l.glow, &scene.glow, MatRole::Glow)] {
++            if !geo.is_empty() {
++                c.spawn((StaticMap, NotShadowCaster, StyleRole(role), add(geo.into_packed_mesh()), MeshMaterial3d(mat.clone())));
++            }
++        }
++    }).id()
++}
++
++pub(crate) fn stream(
++    mut commands: Commands,
++    mut meshes: ResMut<Assets<Mesh>>,
++    mut blocks: ResMut<Blocks>,
++    mats: (Res<SceneMats>, Res<IndoorMat>, Res<crate::flora::leaves::LeafMat>),
++    cam: Query<&Transform, With<FollowCamera>>,
++) {
++    let Ok(cam) = cam.single() else { return };
++    let p = cam.translation;
++    if blocks.settled && blocks.at.distance(p) < 1.0 {
++        return;
++    }
++    let Blocks { blocks, at, settled } = &mut *blocks;
++    (*at, *settled) = (p, true);
++    let mut order: Vec<(f32, &mut Block)> = blocks.iter_mut().map(|b| (p.distance(p.clamp(b.lo, b.hi)), b)).collect();
++    order.sort_by(|a, b| a.0.total_cmp(&b.0));
++    let began = std::time::Instant::now();
++    for (d, b) in order {
++        let Some(want) = tier(d, b.shown.map(|s| s.0)) else { continue };
++        if b.shown.is_some() && began.elapsed() > FRAME_BUDGET {
++            *settled = false;
++            continue;
++        }
++        if let Some((_, e)) = b.shown.take() {
++            commands.entity(e).despawn();
++        }
++        b.shown = Some((want, show(&mut commands, &mut meshes, b.full.coarse(detail(want)), (&mats.0, &mats.1, &mats.2))));
++    }
++}
++
++pub fn tier(d: f32, now: Option<usize>) -> Option<usize> {
++    let ring = |m: f32| RINGS_M.iter().filter(|r| d > **r + LEAD_M + m).count();
++    match now {
++        Some(t) if (ring(KEEP_M)..=ring(-KEEP_M)).contains(&t) => None,
++        _ => Some(ring(0.0)),
++    }
++}
++
++pub fn detail(tier: usize) -> f32 {
++    tier.checked_sub(1).map_or(0.0, |k| RINGS_M[k] * PIXEL)
++}
++
+ #[derive(Resource, Default)]
+ pub(crate) struct BudgetReported(pub bool);
+ 
+diff --git a/crates/client/src/screen.rs b/crates/client/src/screen.rs
+index 36946e9..63d9c46 100644
+--- a/crates/client/src/screen.rs
++++ b/crates/client/src/screen.rs
+@@ -20,11 +20,11 @@ pub struct Persistent;
+ 
+ pub fn plugins(title: &str, s: &Settings) -> impl PluginGroup {
+     let scripted = s.scripted();
+-    let mut render = bevy::render::RenderPlugin::default();
++    let mut wgpu = bevy::render::settings::WgpuSettings { memory_hints: bevy::render::settings::MemoryHints::MemoryUsage, ..default() };
+     if s.trace.is_some() && s.shots.is_empty() {
+-        render.render_creation = bevy::render::settings::WgpuSettings { backends: None, ..default() }.into();
++        wgpu.backends = None;
+     }
+-    DefaultPlugins.set(render).set(bevy::window::WindowPlugin {
++    DefaultPlugins.set(bevy::render::RenderPlugin { render_creation: wgpu.into(), ..default() }).set(bevy::window::WindowPlugin {
+         primary_window: Some(Window {
+             title: title.into(),
+             resolution: if scripted {
+diff --git a/crates/client/src/shots.rs b/crates/client/src/shots.rs
+index e2d571e..e7a8e2b 100644
+--- a/crates/client/src/shots.rs
++++ b/crates/client/src/shots.rs
+@@ -40,7 +40,7 @@ pub(crate) fn manifest_shots(
+     mut settings: ResMut<Settings>,
+     time: Res<Time>,
+     shown: Res<crate::screen::Shown>,
+-    grove: Option<Res<crate::flora::Grove>>,
++    (grove, blocks): (Option<Res<crate::flora::Grove>>, Option<Res<crate::scene::Blocks>>),
+     leaf_mats: Res<Assets<crate::flora::leaves::LeafMaterial>>,
+     people_ready: Option<Res<crate::people::PeopleReady>>,
+     pipelines_ready: Option<Res<crate::surface::PipelinesReady>>,
+@@ -90,7 +90,7 @@ pub(crate) fn manifest_shots(
+         return;
+     }
+     st.settle = st.settle.saturating_add(1);
+-    let flora_ready = grove.as_ref().is_none_or(|g| g.settled(&leaf_mats));
++    let flora_ready = grove.as_ref().is_none_or(|g| g.settled(&leaf_mats)) && blocks.is_none_or(|b| b.settled);
+     let people_ok = people_ready.as_ref().is_none_or(|p| p.0);
+     if st.settle >= 12 && ((flora_ready && people_ok) || st.settle >= 90) {
+         capture(&mut commands, spec.out.clone());
+diff --git a/crates/client/src/trace.rs b/crates/client/src/trace.rs
+index bfe0f8a..d63b574 100644
+--- a/crates/client/src/trace.rs
++++ b/crates/client/src/trace.rs
+@@ -1,7 +1,6 @@
+ use std::collections::HashMap;
+ use std::io::Write;
+ 
+-use bevy::mesh::{Indices, VertexAttributeValues};
+ use bevy::prelude::*;
+ use bevy::transform::TransformSystems;
+ 
+@@ -9,10 +8,10 @@ use crate::camera::FollowCamera;
+ use crate::drive::Driver;
+ use crate::engine::gait::Gait;
+ use crate::creature::quad;
+-use crate::engine::{LocoIntent, LocoState, StyleRole};
++use crate::engine::{LocoIntent, LocoState};
+ use crate::models::Rig;
+ use crate::sandbox::SandboxPlayer;
+-use crate::scene::StaticMap;
++use crate::scene::Blocks;
+ use crate::Settings;
+ 
+ const CELL_M: f32 = 1.0;
+@@ -34,10 +33,8 @@ fn cell(v: f32) -> i32 {
+ }
+ 
+ impl Ground {
+-    fn add(&mut self, mesh: &Mesh, at: Vec3) {
+-        let (Some(VertexAttributeValues::Float32x3(pos)), Some(Indices::U32(idx))) = (mesh.attribute(Mesh::ATTRIBUTE_POSITION), mesh.indices()) else { return };
+-        for t in idx.as_chunks::<3>().0 {
+-            let v = t.map(|i| Vec3::from(pos[i as usize]));
++    fn add(&mut self, tris: impl Iterator<Item = [Vec3; 3]>, at: Vec3) {
++        for v in tris {
+             let n = (v[1] - v[0]).cross(v[2] - v[0]).normalize_or_zero();
+             let (lo, hi) = (v[0].min(v[1]).min(v[2]), v[0].max(v[1]).max(v[2]));
+             if n.y < 0.35 || lo.xz().distance(at.xz()) > RANGE_M && hi.xz().distance(at.xz()) > RANGE_M {
+@@ -76,8 +73,7 @@ fn record(
+     settings: Res<Settings>,
+     time: Res<Time>,
+     driver: Option<Res<Driver>>,
+-    meshes: Res<Assets<Mesh>>,
+-    fixed: Query<&Mesh3d, (With<StaticMap>, Without<StyleRole>)>,
++    blocks: Option<Res<Blocks>>,
+     animals: Query<(Entity, &Rig, &Gait, &LocoIntent, &GlobalTransform, Has<SandboxPlayer>)>,
+     parts: Query<&GlobalTransform>,
+     cam: Query<(&GlobalTransform, &Projection), With<FollowCamera>>,
+@@ -87,10 +83,8 @@ fn record(
+     let (Some(path), Some(driver), Ok((cam, Projection::Perspective(lens)))) = (&settings.trace, driver, cam.single()) else { return };
+     if out.is_none() {
+         let Some((.., at, _)) = animals.iter().find(|a| a.5) else { return };
+-        for m in &fixed {
+-            if let Some(m) = meshes.get(&m.0) {
+-                ground.add(m, at.translation());
+-            }
++        for l in blocks.iter().flat_map(|b| &b.blocks).map(|b| &b.full) {
++            ground.add([&l.solid, &l.flat, &l.water, &l.glass].into_iter().flat_map(|g| g.faces().map(|f| f.0)), at.translation());
+         }
+         let mut f = std::io::BufWriter::new(std::fs::File::create(path).expect("--trace file"));
+         let feet: Vec<String> = ["lf", "rf", "lh", "rh"].iter().flat_map(|l| ["x", "y", "z", "plant", "ground"].map(|c| format!("{l}_{c}"))).collect();
+diff --git a/crates/client/src/world_mesh.rs b/crates/client/src/world_mesh.rs
+index 2285473..e10499e 100644
+--- a/crates/client/src/world_mesh.rs
++++ b/crates/client/src/world_mesh.rs
+@@ -32,6 +32,7 @@ pub struct Layers {
+     pub glow: Geo,
+     pub water: Geo,
+     pub glass: Geo,
++    pub pools: Geo,
+     pub leaf: LeafGeo,
+     pub signs: Vec<crate::signs::SignFace>,
+     pub stands: Vec<Stand>,
+@@ -46,6 +47,7 @@ impl Layers {
+         self.glow.append(&other.glow);
+         self.water.append(&other.water);
+         self.glass.append(&other.glass);
++        self.pools.append(&other.pools);
+         if !other.leaf.is_empty() {
+             self.leaf.append(&other.leaf, &Transform::IDENTITY);
+         }
+@@ -114,24 +116,35 @@ pub struct StaticWorld {
+     pub cars: Vec<crate::car::Parked>,
+ }
+ 
+-impl StaticWorld {
+-    pub fn mesh_count(&self) -> usize {
+-        1 + usize::from(!self.pools.is_empty())
+-            + self
+-            .chunks
+-            .values()
+-            .map(|l| [&l.solid, &l.flat, &l.lit, &l.glow, &l.water, &l.glass].iter().filter(|g| !g.is_empty()).count() + usize::from(!l.leaf.is_empty()))
+-            .sum::<usize>()
++impl Layers {
++    fn geos(&self) -> [&Geo; 7] {
++        [&self.solid, &self.flat, &self.lit, &self.glow, &self.water, &self.glass, &self.pools]
++    }
++
++    pub fn meshes(&self) -> usize {
++        self.geos().iter().filter(|g| !g.is_empty()).count() + usize::from(!self.leaf.is_empty())
+     }
+ 
+     pub fn triangles(&self) -> usize {
+-        self.ground.triangles()
+-            + self.pools.triangles()
+-            + self
+-                .chunks
+-                .values()
+-                .map(|l| l.solid.triangles() + l.flat.triangles() + l.lit.triangles() + l.glow.triangles() + l.water.triangles() + l.glass.triangles() + l.leaf.triangles())
+-                .sum::<usize>()
++        self.geos().iter().map(|g| g.triangles()).sum::<usize>() + self.leaf.triangles()
++    }
++
++    pub fn bounds(&self) -> (Vec3, Vec3) {
++        self.geos().iter().map(|g| g.bounds()).fold((Vec3::MAX, Vec3::MIN), |(lo, hi), (a, b)| (lo.min(a), hi.max(b)))
++    }
++
++    pub fn coarse(&self, cell: f32) -> Layers {
++        Layers {
++            solid: self.solid.coarse(cell, false),
++            flat: self.flat.coarse(cell, true),
++            lit: self.lit.coarse(cell, false),
++            glow: self.glow.coarse(cell, false),
++            water: self.water.coarse(cell, true),
++            glass: self.glass.coarse(cell, false),
++            pools: self.pools.coarse(cell, true),
++            leaf: self.leaf.clone(),
++            ..default()
++        }
+     }
+ }
+ 
+@@ -166,6 +179,10 @@ fn chunk_key(p: MapVec2) -> (i32, i32) {
+     ((p.x / CHUNK).floor() as i32, (p.y / CHUNK).floor() as i32)
+ }
+ 
++pub fn chunk_of(p: Vec3) -> (i32, i32) {
++    chunk_key(MapVec2::new(p.x, -p.z))
++}
++
+ #[derive(Clone, Copy, Default)]
+ pub(crate) struct LayerMark([usize; 6], usize, usize, usize);
+ 

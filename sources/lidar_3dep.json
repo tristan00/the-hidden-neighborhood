@@ -1,0 +1,85 @@
+{
+ "id": "lidar_us",
+ "name": "US lidar: USGS 3D Elevation Program and NOAA Digital Coast (Entwine Point Tiles, AWS open data)",
+ "license": "public domain (USGS, NOAA)",
+ "role": "raster",
+ "adapter": "ept",
+ "priority": 0,
+ "coverage": [
+  [
+   17.0,
+   -180.0,
+   72.0,
+   -60.0
+  ]
+ ],
+ "provides": "lidar",
+ "tile_zoom": 0,
+ "params": {
+  "index": [
+   {
+    "kind": "geojson",
+    "url": "https://raw.githubusercontent.com/hobuinc/usgs-lidar/master/boundaries/resources.geojson"
+   },
+   {
+    "kind": "arcgis",
+    "url": "https://coast.noaa.gov/arcgis/rest/services/DAV/DAV_footprints/FeatureServer/0",
+    "where": "data_type = 'Lidar'",
+    "id_field": "id",
+    "ept": "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/entwine/geoid18/{id}/ept.json",
+    "name": "NOAA_{id}"
+   }
+  ],
+  "cell": 0.5,
+  "fill": 1.0,
+  "ground": [
+   2
+  ],
+  "noise": [
+   7,
+   18
+  ],
+  "above": 2.0,
+  "low_min": 0.5,
+  "mid": [
+   0.8,
+   2.5
+  ],
+  "min_density": 2.0,
+  "script": "tools/ept_raster.py",
+  "python": "python",
+  "packages": [
+   [
+    "laspy",
+    "laspy"
+   ],
+   [
+    "lazrs",
+    "lazrs"
+   ],
+   [
+    "numpy",
+    "numpy"
+   ],
+   [
+    "scipy",
+    "scipy"
+   ],
+   [
+    "pyproj",
+    "pyproj"
+   ]
+  ],
+  "bands": [
+   "dtm",
+   "dsm",
+   "height",
+   "multi",
+   "first",
+   "count",
+   "density",
+   "low",
+   "mid"
+  ]
+ }
+}

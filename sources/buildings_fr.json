@@ -1,0 +1,947 @@
+{
+ "id": "buildings_fr",
+ "name": "IGN BD TOPO bâtiments (France)",
+ "license": "Licence Ouverte Etalab 2.0 (IGN BD TOPO)",
+ "notes": [
+  "Fields: BD TOPO V3 batiment (IGN, Descriptif de contenu BD TOPO 3.x, table BATIMENT). hauteur = lowest roof altitude minus lowest ground altitude, i.e. the eave height; nombre_d_etages = storeys; nombre_de_logements = dwellings; date_d_apparition = first known date.",
+  "Wall codes (materiaux_des_murs) are MAJIC dmatgm codes from the Fichiers fonciers: two characters, the main material first, '0x' meaning x alone: 0 undetermined, 1 stone, 2 millstone grit (meulière, a stone), 3 concrete, 4 brick, 5 concrete block (aggloméré), 6 wood, 9 other.",
+  "Roof codes (materiaux_de_la_toiture) are MAJIC dmatto codes: 0 undetermined, 1 tiles, 2 slate, 3 zinc or aluminium, 4 concrete, 9 other. Undetermined and other state nothing (null).",
+  "usage_1 values: Résidentiel, Annexe, Commercial et services, Industriel, Agricole, Religieux, Sportif, Indifférencié; a residence with one dwelling is a house, with more an apartment building."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   41.3,
+   -5.2,
+   51.1,
+   9.6
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeName=BDTOPO_V3:batiment&outputFormat=application/json&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "construction_legere": "true",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "nombre_d_etages",
+    "eave_height": "hauteur",
+    "start_date": "date_d_apparition",
+    "units": "nombre_de_logements",
+    "wall_material": "materiaux_des_murs",
+    "roof_material": "materiaux_de_la_toiture",
+    "register_id": "cleabs"
+   },
+   "set": {
+    "type": "shed"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "stone"
+     ],
+     [
+      "2*|02",
+      "stone"
+     ],
+     [
+      "3*|03",
+      "concrete"
+     ],
+     [
+      "4*|04",
+      "brick"
+     ],
+     [
+      "5*|05",
+      "concrete"
+     ],
+     [
+      "6*|06",
+      "wood"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ],
+    "roof_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "tile"
+     ],
+     [
+      "2*|02",
+      "slate"
+     ],
+     [
+      "3*|03",
+      "metal"
+     ],
+     [
+      "4*|04",
+      "concrete"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "usage_1": "Résidentiel",
+    "nombre_de_logements": "1",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "nombre_d_etages",
+    "eave_height": "hauteur",
+    "start_date": "date_d_apparition",
+    "units": "nombre_de_logements",
+    "wall_material": "materiaux_des_murs",
+    "roof_material": "materiaux_de_la_toiture",
+    "register_id": "cleabs"
+   },
+   "set": {
+    "type": "house"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "stone"
+     ],
+     [
+      "2*|02",
+      "stone"
+     ],
+     [
+      "3*|03",
+      "concrete"
+     ],
+     [
+      "4*|04",
+      "brick"
+     ],
+     [
+      "5*|05",
+      "concrete"
+     ],
+     [
+      "6*|06",
+      "wood"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ],
+    "roof_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "tile"
+     ],
+     [
+      "2*|02",
+      "slate"
+     ],
+     [
+      "3*|03",
+      "metal"
+     ],
+     [
+      "4*|04",
+      "concrete"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "usage_1": "Résidentiel",
+    "nombre_de_logements": "*!0",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "nombre_d_etages",
+    "eave_height": "hauteur",
+    "start_date": "date_d_apparition",
+    "units": "nombre_de_logements",
+    "wall_material": "materiaux_des_murs",
+    "roof_material": "materiaux_de_la_toiture",
+    "register_id": "cleabs"
+   },
+   "set": {
+    "type": "apartments"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "stone"
+     ],
+     [
+      "2*|02",
+      "stone"
+     ],
+     [
+      "3*|03",
+      "concrete"
+     ],
+     [
+      "4*|04",
+      "brick"
+     ],
+     [
+      "5*|05",
+      "concrete"
+     ],
+     [
+      "6*|06",
+      "wood"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ],
+    "roof_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "tile"
+     ],
+     [
+      "2*|02",
+      "slate"
+     ],
+     [
+      "3*|03",
+      "metal"
+     ],
+     [
+      "4*|04",
+      "concrete"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "usage_1": "Résidentiel",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "nombre_d_etages",
+    "eave_height": "hauteur",
+    "start_date": "date_d_apparition",
+    "units": "nombre_de_logements",
+    "wall_material": "materiaux_des_murs",
+    "roof_material": "materiaux_de_la_toiture",
+    "register_id": "cleabs"
+   },
+   "set": {
+    "type": "residential"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "stone"
+     ],
+     [
+      "2*|02",
+      "stone"
+     ],
+     [
+      "3*|03",
+      "concrete"
+     ],
+     [
+      "4*|04",
+      "brick"
+     ],
+     [
+      "5*|05",
+      "concrete"
+     ],
+     [
+      "6*|06",
+      "wood"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ],
+    "roof_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "tile"
+     ],
+     [
+      "2*|02",
+      "slate"
+     ],
+     [
+      "3*|03",
+      "metal"
+     ],
+     [
+      "4*|04",
+      "concrete"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "usage_1": "Annexe",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "nombre_d_etages",
+    "eave_height": "hauteur",
+    "start_date": "date_d_apparition",
+    "units": "nombre_de_logements",
+    "wall_material": "materiaux_des_murs",
+    "roof_material": "materiaux_de_la_toiture",
+    "register_id": "cleabs"
+   },
+   "set": {
+    "type": "outbuilding"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "stone"
+     ],
+     [
+      "2*|02",
+      "stone"
+     ],
+     [
+      "3*|03",
+      "concrete"
+     ],
+     [
+      "4*|04",
+      "brick"
+     ],
+     [
+      "5*|05",
+      "concrete"
+     ],
+     [
+      "6*|06",
+      "wood"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ],
+    "roof_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "tile"
+     ],
+     [
+      "2*|02",
+      "slate"
+     ],
+     [
+      "3*|03",
+      "metal"
+     ],
+     [
+      "4*|04",
+      "concrete"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "usage_1": "Commercial et services",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "nombre_d_etages",
+    "eave_height": "hauteur",
+    "start_date": "date_d_apparition",
+    "units": "nombre_de_logements",
+    "wall_material": "materiaux_des_murs",
+    "roof_material": "materiaux_de_la_toiture",
+    "register_id": "cleabs"
+   },
+   "set": {
+    "type": "commercial"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "stone"
+     ],
+     [
+      "2*|02",
+      "stone"
+     ],
+     [
+      "3*|03",
+      "concrete"
+     ],
+     [
+      "4*|04",
+      "brick"
+     ],
+     [
+      "5*|05",
+      "concrete"
+     ],
+     [
+      "6*|06",
+      "wood"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ],
+    "roof_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "tile"
+     ],
+     [
+      "2*|02",
+      "slate"
+     ],
+     [
+      "3*|03",
+      "metal"
+     ],
+     [
+      "4*|04",
+      "concrete"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "usage_1": "Industriel",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "nombre_d_etages",
+    "eave_height": "hauteur",
+    "start_date": "date_d_apparition",
+    "units": "nombre_de_logements",
+    "wall_material": "materiaux_des_murs",
+    "roof_material": "materiaux_de_la_toiture",
+    "register_id": "cleabs"
+   },
+   "set": {
+    "type": "industrial"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "stone"
+     ],
+     [
+      "2*|02",
+      "stone"
+     ],
+     [
+      "3*|03",
+      "concrete"
+     ],
+     [
+      "4*|04",
+      "brick"
+     ],
+     [
+      "5*|05",
+      "concrete"
+     ],
+     [
+      "6*|06",
+      "wood"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ],
+    "roof_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "tile"
+     ],
+     [
+      "2*|02",
+      "slate"
+     ],
+     [
+      "3*|03",
+      "metal"
+     ],
+     [
+      "4*|04",
+      "concrete"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "usage_1": "Agricole",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "nombre_d_etages",
+    "eave_height": "hauteur",
+    "start_date": "date_d_apparition",
+    "units": "nombre_de_logements",
+    "wall_material": "materiaux_des_murs",
+    "roof_material": "materiaux_de_la_toiture",
+    "register_id": "cleabs"
+   },
+   "set": {
+    "type": "barn"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "stone"
+     ],
+     [
+      "2*|02",
+      "stone"
+     ],
+     [
+      "3*|03",
+      "concrete"
+     ],
+     [
+      "4*|04",
+      "brick"
+     ],
+     [
+      "5*|05",
+      "concrete"
+     ],
+     [
+      "6*|06",
+      "wood"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ],
+    "roof_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "tile"
+     ],
+     [
+      "2*|02",
+      "slate"
+     ],
+     [
+      "3*|03",
+      "metal"
+     ],
+     [
+      "4*|04",
+      "concrete"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "usage_1": "Religieux",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "nombre_d_etages",
+    "eave_height": "hauteur",
+    "start_date": "date_d_apparition",
+    "units": "nombre_de_logements",
+    "wall_material": "materiaux_des_murs",
+    "roof_material": "materiaux_de_la_toiture",
+    "register_id": "cleabs"
+   },
+   "set": {
+    "type": "church"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "stone"
+     ],
+     [
+      "2*|02",
+      "stone"
+     ],
+     [
+      "3*|03",
+      "concrete"
+     ],
+     [
+      "4*|04",
+      "brick"
+     ],
+     [
+      "5*|05",
+      "concrete"
+     ],
+     [
+      "6*|06",
+      "wood"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ],
+    "roof_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "tile"
+     ],
+     [
+      "2*|02",
+      "slate"
+     ],
+     [
+      "3*|03",
+      "metal"
+     ],
+     [
+      "4*|04",
+      "concrete"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "usage_1": "Sportif",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "nombre_d_etages",
+    "eave_height": "hauteur",
+    "start_date": "date_d_apparition",
+    "units": "nombre_de_logements",
+    "wall_material": "materiaux_des_murs",
+    "roof_material": "materiaux_de_la_toiture",
+    "register_id": "cleabs"
+   },
+   "set": {
+    "type": "civic"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "stone"
+     ],
+     [
+      "2*|02",
+      "stone"
+     ],
+     [
+      "3*|03",
+      "concrete"
+     ],
+     [
+      "4*|04",
+      "brick"
+     ],
+     [
+      "5*|05",
+      "concrete"
+     ],
+     [
+      "6*|06",
+      "wood"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ],
+    "roof_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "tile"
+     ],
+     [
+      "2*|02",
+      "slate"
+     ],
+     [
+      "3*|03",
+      "metal"
+     ],
+     [
+      "4*|04",
+      "concrete"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "usage_1": "*",
+    "etat_de_l_objet": "En service"
+   },
+   "kind": "building",
+   "geom": "area",
+   "group": "building",
+   "attrs": {
+    "levels": "nombre_d_etages",
+    "eave_height": "hauteur",
+    "start_date": "date_d_apparition",
+    "units": "nombre_de_logements",
+    "wall_material": "materiaux_des_murs",
+    "roof_material": "materiaux_de_la_toiture",
+    "register_id": "cleabs"
+   },
+   "set": {
+    "type": "yes"
+   },
+   "codes": {
+    "wall_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "stone"
+     ],
+     [
+      "2*|02",
+      "stone"
+     ],
+     [
+      "3*|03",
+      "concrete"
+     ],
+     [
+      "4*|04",
+      "brick"
+     ],
+     [
+      "5*|05",
+      "concrete"
+     ],
+     [
+      "6*|06",
+      "wood"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ],
+    "roof_material": [
+     [
+      "00",
+      null
+     ],
+     [
+      "1*|01",
+      "tile"
+     ],
+     [
+      "2*|02",
+      "slate"
+     ],
+     [
+      "3*|03",
+      "metal"
+     ],
+     [
+      "4*|04",
+      "concrete"
+     ],
+     [
+      "9*|09",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

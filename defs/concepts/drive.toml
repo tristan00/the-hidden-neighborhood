@@ -1,0 +1,15 @@
+paved = ["paved", "concrete"]
+min_width = 2.4
+min_area = 12.0
+touch = 1.0
+line_when = { class = "service", service = "driveway" }
+line_width = { measure = "median", kind = "road", attr = "width", where = { class = "service", service = "driveway" }, valid = [2.0, 8.0], min_samples = 5, default = 3.0 }
+smooth = 0.35
+apron_share = 0.5
+pad_surface = "paving"
+house_surface = "driveway"
+other_surface = "asphalt"
+max_reach = 20.0
+hidden = ["tree"]
+max_hidden = 8.0
+bend_deg = 30.0

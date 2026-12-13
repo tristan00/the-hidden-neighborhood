@@ -1,0 +1,14 @@
+# HTTP behaviour of every fetch
+user_agent = "mapmaker"
+connect_s = 10
+silence_s = 30
+request_s = 50
+# whole lidar tiles run to a few hundred MB
+download_s = 1800
+max_body_bytes = 400_000_000
+# the IGN Géoplateforme stalls about one request in a few hundred for 30 s+ and answers on asking again
+named_silent_rounds = 2
+rounds = 2
+pause_s = 1
+error_excerpt = 200
+cache_dir = "out/cache"

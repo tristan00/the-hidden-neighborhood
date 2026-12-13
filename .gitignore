@@ -1,0 +1,6 @@
+target/
+out/
+sources_draft/
+verify/predeletion/full/
+__pycache__/
+*.pyc

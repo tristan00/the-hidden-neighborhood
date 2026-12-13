@@ -1,0 +1,3 @@
+url = "https://nominatim.openstreetmap.org/search"
+reverse_url = "https://nominatim.openstreetmap.org/reverse"
+place_parts = ["city", "town", "village", "municipality", "county", "state"]

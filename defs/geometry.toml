@@ -1,0 +1,4 @@
+eps_len = 0.001
+sliver_area = 0.05
+decimals = 2
+index_cell = 20.0
