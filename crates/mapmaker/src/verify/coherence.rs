@@ -85,8 +85,11 @@ fn check(map: &Map, d: &Def) -> Vec<Check> {
     let inside = |p: P| p.x.abs() <= half && p.y.abs() <= half;
     // a thing crossing the map's edge may be reached from beyond it
     let whole = |m: &MultiPolygon| m.0.iter().all(|p| p.exterior().0.iter().all(|q| q.x.abs() < half - d.edge_m && q.y.abs() < half - d.edge_m));
+    // every street's ground (lots reach it; buildings stay off it), and the carriageways of streets
+    // with traffic lanes (a pedestrian street is walking surface: things may stand on it)
     let ground: Vec<MultiPolygon> = map.streets.iter().filter(|s| !s.bridge).map(|s| gx::strip(&pts(&s.line), s.half[0], s.half[1])).collect();
-    let carriage = gx::union_all(&ground);
+    let street_ground = gx::union_all(&ground);
+    let carriage = gx::union_all(&map.streets.iter().filter(|s| !s.bridge && s.lanes > 0).map(|s| gx::strip(&pts(&s.line), s.half[0], s.half[1])).collect::<Vec<_>>());
     let outer = gx::union_all(&map.streets.iter().map(|s| gx::strip(&pts(&s.line), s.half[0] + s.verge[0] + s.sidewalk[0], s.half[1] + s.verge[1] + s.sidewalk[1])).collect::<Vec<_>>());
     let road_surf = gx::union_all(&map.surfaces.iter().filter(|s| matches(Some(&s.kind), &d.carriageway_surfaces)).map(|s| gx::poly_of(&s.rings)).collect::<Vec<_>>());
     let decks = gx::union_all(&map.bridges.iter().map(|b| gx::poly_of(&b.rings)).collect::<Vec<_>>());
@@ -164,7 +167,7 @@ fn check(map: &Map, d: &Def) -> Vec<Check> {
         });
     }
     let mut road = vec![false; n * n];
-    let carriage_rings = gx::rings_of(&carriage);
+    let carriage_rings = gx::rings_of(&street_ground);
     crate::render::scan_fill(&rings_px(&carriage_rings), ni, ni, |x, y| road[y as usize * n + x as usize] = true);
     let mut open = vec![false; n * n];
     let mut stack: Vec<usize> = (0..n * n).filter(|&i| road[i] && owner[i] != BLD).collect();
@@ -286,7 +289,7 @@ fn check(map: &Map, d: &Def) -> Vec<Check> {
     out.push(c);
 
     // a thing standing right at the kerb is within the error of both positions: only one deeper in fails
-    let deep = gx::union_all(&ground.iter().map(|g| geo::Buffer::buffer(g, -d.stand_slack)).collect::<Vec<_>>());
+    let deep = gx::union_all(&map.streets.iter().filter(|s| !s.bridge && s.lanes > 0).map(|s| geo::Buffer::buffer(&gx::strip(&pts(&s.line), s.half[0], s.half[1]), -d.stand_slack)).collect::<Vec<_>>());
     // barriers off carriageways, gates and bridge decks aside
     let mut c = Check { name: "barriers off carriageways", tested: 0, failed: vec![] };
     for (i, b) in map.barriers.iter().enumerate() {

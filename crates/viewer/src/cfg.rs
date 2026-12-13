@@ -39,6 +39,7 @@ pub struct Cfg {
     pub layer_step: f64,
     pub curb: Curb,
     pub marking: Marking,
+    pub rail: RailCfg,
     pub building: Building,
     pub tree: Tree,
     pub barrier: Barrier,
@@ -59,6 +60,14 @@ pub struct Curb {
 #[serde(deny_unknown_fields)]
 pub struct Marking {
     pub lift: f64,
+}
+
+/// rails: head width (m), drawn just above the street's surface
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RailCfg {
+    pub width: f64,
+    pub colour: Rgb,
 }
 
 /// a shop front around a shop door: windows either side, a sign board above

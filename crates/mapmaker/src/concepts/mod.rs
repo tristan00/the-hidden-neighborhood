@@ -24,6 +24,7 @@ pub mod storeys;
 pub mod street;
 pub mod prop;
 pub mod cycle_lane;
+pub mod rail;
 pub mod roof;
 pub mod roof_lidar;
 pub mod shrub;
@@ -64,6 +65,7 @@ pub fn run(name: &str, w: &mut World) -> Result<()> {
         "door" => door::run(w),
         "roof" => roof::run(w),
         "cycle_lane" => cycle_lane::run(w),
+        "rail" => rail::run(w),
         "roof_lidar" => roof_lidar::run(w),
         "canopy" => canopy::run(w),
         "prop" => prop::run(w),

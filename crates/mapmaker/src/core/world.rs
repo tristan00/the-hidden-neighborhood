@@ -42,15 +42,21 @@ pub struct Edge {
     pub walk: [f64; 2],
     pub bridge: bool,
     pub width_inferred: bool,
+    /// the width is stated by a tag or observed in mapped kerbs
+    pub width_stated: bool,
+    /// the carriageway's edge on each side is a mapped kerb (or carriageway area): walls never move it
+    pub kerb_seen: [bool; 2],
     /// a raised curb lines the carriageway
     pub curbed: bool,
+    /// the street has no traffic lanes: its whole width is walking surface
+    pub shared: bool,
     /// offset of a separately mapped sidewalk line on each side, if any
     pub walk_line: [Option<f64>; 2],
 }
 
 impl Default for Net {
     fn default() -> Self {
-        Net { edges: vec![], carriage: gx::empty(), kerbside: gx::empty(), outer: gx::empty() }
+        Net { edges: vec![], carriage: gx::empty(), shared: gx::empty(), kerbside: gx::empty(), outer: gx::empty() }
     }
 }
 
@@ -64,7 +70,11 @@ impl Edge {
 #[derive(Clone)]
 pub struct Net {
     pub edges: Vec<Edge>,
+    /// carriageways of streets with traffic lanes
     pub carriage: MultiPolygon,
+    /// the whole width of streets with no traffic lanes (pedestrian streets, shared living streets):
+    /// walking surface, not carriageway
+    pub shared: MultiPolygon,
     pub kerbside: MultiPolygon,
     pub outer: MultiPolygon,
 }
@@ -182,6 +192,6 @@ impl World {
         if m.0.is_empty() {
             return;
         }
-        self.map.surfaces.push(Surface { kind: kind.into(), rings: gx::rings_of(&m), lot, inferred, source: source.into() });
+        self.map.surfaces.push(Surface { kind: kind.into(), rings: gx::rings_of(&m), lot, inferred, source: source.into(), lift: 0.0 });
     }
 }

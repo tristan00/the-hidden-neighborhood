@@ -45,6 +45,11 @@ width = 0.15
 lowered_height = 0.03
 colour = [205, 205, 200]
 
+# a rail's head is about 70 mm wide (UIC 60 and tram grooved rail 59R2 heads: 72 and 56 mm)
+[rail]
+width = 0.07
+colour = [150, 150, 155]
+
 [marking]
 lift = 0.002
 

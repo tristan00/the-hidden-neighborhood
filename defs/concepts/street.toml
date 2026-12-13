@@ -1,13 +1,24 @@
 # Streets: classes, cross-sections, sidewalk merging, zones.
-drivable = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|alley|road|busway|link"
+# street classes: the network (a pedestrian street is a street with no traffic lanes)
+drivable = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|pedestrian|service|alley|road|busway|link"
 yes = "yes|both|separate|left|right"
 no = "no|none"
 # classes one-way without a tag (each carriageway is mapped on its own)
 oneway_classes = "motorway"
 # oneway tag values meaning one-way (-1: against the way's drawing direction)
 oneway_yes = "yes|true|1|-1"
+# oneway values meaning the traffic runs against the way's drawing direction (OSM wiki Key:oneway):
+# the way is turned round, its left/right tags with it
+oneway_reverse = "-1|reverse"
 sidewalk_width = { measure = "median", kind = "road", attr = "sidewalk:width|sidewalk_width", valid = [0.8, 6.0], min_samples = 5, default = 1.5 }
 lane_width = { measure = "median", kind = "road", attr = "width", divide_by = "lanes", valid = [2.4, 4.6], min_samples = 5, default = 3.3 }
+# a separately mapped sidewalk line's own width tag is read within the sidewalk_width bounds
+walk_width_valid = [0.8, 6.0]
+# a street of no traffic lanes is at least wide enough for two people to pass: 1.8 m (DfT Inclusive
+# Mobility 2021 4.2: 2.0 m preferred, 1.5 m minimum; ADA 2010 403.5.3 passing space 1.525 m)
+shared_min_width = 1.8
+# a pedestrian street has no traffic lanes; a lanes tag on one counts service or tram tracks
+no_lane_classes = "pedestrian"
 lane_width_valid = [2.4, 4.6]
 width_valid = [2.5, 60.0]
 presence_share = 0.5
@@ -55,7 +66,10 @@ curbed = true
 
 [class]
 residential = { lanes = 2.0, width = { measure = "median", kind = "road", attr = "width", where = { class = "residential" }, valid = [4.0, 20.0], min_samples = 5, default = 9.0 }, sidewalk_share = { measure = "share", kind = "road", attr = "sidewalk|sidewalk_both", where = { class = "residential" }, yes = "both|left|right|separate|yes", min_samples = 10, default = 0.5 }, verge = 1.8, curbed = true }
-living_street = { lanes = 1.0, width = { measure = "median", kind = "road", attr = "width", where = { class = "living_street" }, valid = [3.0, 12.0], min_samples = 5, default = 6.0 }, sidewalk_share = { measure = "share", kind = "road", attr = "sidewalk|sidewalk_both", where = { class = "living_street" }, yes = "both|left|right|separate|yes", min_samples = 10, default = 0.0 }, verge = 0.0, curbed = false }
+# pedestrian and living streets: no traffic lanes (a living street is a shared surface, OSM wiki
+# Tag:highway=living_street) unless the way states lanes; their whole width is walking surface
+living_street = { lanes = 0.0, width = { measure = "median", kind = "road", attr = "width", where = { class = "living_street" }, valid = [3.0, 12.0], min_samples = 5, default = 6.0 }, sidewalk_share = { measure = "share", kind = "road", attr = "sidewalk|sidewalk_both", where = { class = "living_street" }, yes = "both|left|right|separate|yes", min_samples = 10, default = 0.0 }, verge = 0.0, curbed = false }
+pedestrian = { lanes = 0.0, width = { measure = "median", kind = "road", attr = "width", where = { class = "pedestrian" }, valid = [2.0, 40.0], min_samples = 5, default = 8.0 }, sidewalk_share = 0.0, verge = 0.0, curbed = false }
 unclassified = { lanes = 2.0, width = { measure = "median", kind = "road", attr = "width", where = { class = "unclassified" }, valid = [4.0, 20.0], min_samples = 5, default = 7.0 }, sidewalk_share = { measure = "share", kind = "road", attr = "sidewalk|sidewalk_both", where = { class = "unclassified" }, yes = "both|left|right|separate|yes", min_samples = 10, default = 0.2 }, verge = 1.5, curbed = false }
 tertiary = { lanes = 2.0, width = { measure = "median", kind = "road", attr = "width", where = { class = "tertiary" }, valid = [5.0, 25.0], min_samples = 5, default = 11.0 }, sidewalk_share = { measure = "share", kind = "road", attr = "sidewalk|sidewalk_both", where = { class = "tertiary" }, yes = "both|left|right|separate|yes", min_samples = 10, default = 0.7 }, verge = 1.5, curbed = true }
 secondary = { lanes = 2.0, width = { measure = "median", kind = "road", attr = "width", where = { class = "secondary" }, valid = [6.0, 30.0], min_samples = 5, default = 13.0 }, sidewalk_share = { measure = "share", kind = "road", attr = "sidewalk|sidewalk_both", where = { class = "secondary" }, yes = "both|left|right|separate|yes", min_samples = 10, default = 0.8 }, verge = 1.5, curbed = true }
@@ -67,3 +81,18 @@ service = { lanes = 1.0, width = { measure = "median", kind = "road", attr = "wi
 alley = { lanes = 1.0, width = { measure = "median", kind = "road", attr = "width", where = { class = "service", service = "alley" }, valid = [2.5, 10.0], min_samples = 5, default = 4.5 }, sidewalk_share = { measure = "share", kind = "road", attr = "sidewalk|sidewalk_both", where = { class = "service", service = "alley" }, yes = "both|left|right|separate|yes", min_samples = 10, default = 0.0 }, verge = 0.0, curbed = false }
 road = { lanes = 2.0, width = { measure = "median", kind = "road", attr = "width", where = { class = "road" }, valid = [3.0, 20.0], min_samples = 5, default = 8.0 }, sidewalk_share = { measure = "share", kind = "road", attr = "sidewalk|sidewalk_both", where = { class = "road" }, yes = "both|left|right|separate|yes", min_samples = 10, default = 0.0 }, verge = 1.0, curbed = false }
 busway = { lanes = 1.0, width = { measure = "median", kind = "road", attr = "width", where = { class = "busway" }, valid = [3.0, 12.0], min_samples = 5, default = 4.0 }, sidewalk_share = { measure = "share", kind = "road", attr = "sidewalk|sidewalk_both", where = { class = "busway" }, yes = "both|left|right|separate|yes", min_samples = 10, default = 0.0 }, verge = 0.0, curbed = true }
+
+# kerbside parking from OSM parking:<side>[:orientation] (current scheme) and parking:lane:<side>
+# (older scheme, whose values are orientations on the carriageway), OSM wiki Key:parking
+[parking]
+positions = "lane|street_side|on_kerb|half_on_kerb|shoulder|separate|yes"
+orientations = "parallel|diagonal|perpendicular"
+old_position = "lane"
+none = "no|none|no_parking|no_stopping|fire_lane"
+in_carriageway = "lane|yes"
+default_orientation = "parallel"
+# row depth across the kerb (m): a parallel row is one car wide plus clearance (2.0 m: Cerema
+# "Places de stationnement" 2.0 m x 5.0 m; AASHTO Green Book 2.1-2.7 m); angled rows are the depth
+# of a 60-degree stall (4.8 m, ITE Parking Generation / Cerema) and a 90-degree stall (5.0 m, the
+# common European and US stall length)
+depth = { parallel = 2.0, diagonal = 4.8, perpendicular = 5.0 }

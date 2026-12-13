@@ -21,7 +21,7 @@
  "rules": [
   {
    "match": {
-    "highway": "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|road|busway|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link",
+    "highway": "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|pedestrian|service|road|busway|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link",
     "area": "!yes"
    },
    "kind": "road",
@@ -49,13 +49,20 @@
     "parking_both": "parking:both|parking:lane:both",
     "parking_left": "parking:left|parking:lane:left",
     "parking_right": "parking:right|parking:lane:right",
+    "parking_both_orientation": "parking:both:orientation",
+    "parking_left_orientation": "parking:left:orientation",
+    "parking_right_orientation": "parking:right:orientation",
     "lit": "lit",
     "maxspeed": "maxspeed",
     "lane_markings": "lane_markings",
     "turn_lanes": "turn:lanes",
-    "cycleway": "cycleway|cycleway:both",
+    "cycleway": "cycleway",
+    "cycleway_both": "cycleway:both",
     "cycleway_left": "cycleway:left",
     "cycleway_right": "cycleway:right",
+    "cycleway_both_width": "cycleway:both:width|cycleway:width",
+    "cycleway_left_width": "cycleway:left:width",
+    "cycleway_right_width": "cycleway:right:width",
     "kerb": "kerb"
    }
   },
@@ -81,7 +88,9 @@
    "geom": "line",
    "attrs": {
     "crossing": "crossing",
-    "markings": "crossing:markings|crossing_ref"
+    "markings": "crossing:markings|crossing_ref",
+    "island": "crossing:island",
+    "kerb": "kerb"
    },
    "group": "walk"
   },
@@ -110,7 +119,10 @@
    "attrs": {
     "crossing": "crossing",
     "markings": "crossing:markings|crossing_ref",
-    "signals": "crossing:signals"
+    "signals": "crossing:signals",
+    "island": "crossing:island",
+    "kerb": "kerb",
+    "kerb_height": "kerb:height"
    },
    "group": "hwnode"
   },
@@ -204,6 +216,8 @@
    "geom": "line",
    "attrs": {
     "type": "railway",
+    "gauge": "gauge",
+    "embedded": "embedded",
     "bridge": "bridge",
     "tunnel": "tunnel",
     "layer": "layer",
@@ -323,7 +337,9 @@
     "fence_type": "fence_type",
     "material": "material",
     "wall": "wall",
-    "height": "height"
+    "height": "height",
+    "kerb": "kerb",
+    "kerb_height": "kerb:height"
    }
   },
   {
@@ -346,7 +362,9 @@
    "kind": "furniture",
    "geom": "point",
    "attrs": {
-    "type": "barrier"
+    "type": "barrier",
+    "kerb": "kerb",
+    "kerb_height": "kerb:height"
    },
    "group": "barrier_node"
   },

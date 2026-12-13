@@ -19,3 +19,19 @@ conflict_m = 1.5
 join_m = 1.0
 max_extra = 4.0
 
+
+# mapped kerbs and street areas, read before the imagery
+[kerb]
+lines = "kerb"
+area_kind = "road_area"
+# area:highway values (OSM wiki Key:area:highway) that are a carriageway, and that are a sidewalk
+carriage_types = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|road|busway|*_link"
+walk_types = "footway|sidewalk|pedestrian"
+# 0.75: within about 40 degrees, a kerb rounding a corner still counts near its tangent
+parallel_cos = 0.75
+# a reading agrees with the side's median within 8 % of it or 0.6 m (a kerb traced from imagery
+# of 0.2-0.5 m pixels, a cell or two either way)
+agree_share = 0.08
+agree_min = 0.6
+# a sidewalk area beside the kerb starts within this (m): a verge of planting strip width
+walk_gap = 3.0

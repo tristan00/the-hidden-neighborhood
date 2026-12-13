@@ -1,8 +1,15 @@
 # street zones: walls narrow guessed cross-sections; curb corners at joints
 curb_ratio = 1.4
-curb_height = 0.15
+# a raised curb's height: the median kerb:height of the kerbs mapped around the place; raised
+# curbs stand 0.10-0.23 m (AASHTO Green Book 2018 4.7: vertical curbs 0.10-0.20 m; Cerema/NF P98-340
+# bordure T2 0.15 m), so values below 0.08 m are lowered kerbs and not counted; 0.15 m (6 in, the
+# AASHTO and NF P98-340 standard face) where too few are mapped
+curb_height = { measure = "median", kind = "furniture", attr = "kerb_height", where = { type = "kerb" }, valid = [0.08, 0.30], min_samples = 5, default = 0.15 }
 joint_reach = 2.5
 turning_circle_radius = 10.0
+# the zones are unions of strips rounded to 1 mm and offset curves: slivers under 0.1 m wide between
+# a pedestrian street and a carriageway, and zero-width cracks into a union, are its rounding
+sliver = 0.05
 node_snap = 0.05
 
 [wall]

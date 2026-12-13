@@ -28,7 +28,7 @@ pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("cycle_lane")?;
     let (mut drawn, mut sideless) = (0, 0);
     let mut out = vec![];
-    for e in &w.net.edges {
+    for e in w.net.edges.iter().filter(|e| !e.shared) {
         let st = &w.map.streets[e.street];
         let lane = |v: Option<&str>| matches(v, &d.lane);
         let both = lane(st.cycleway.get(0).map(|s| s.as_str()));

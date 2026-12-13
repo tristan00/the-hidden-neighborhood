@@ -239,7 +239,13 @@ pub fn build(map: &Map, cfg: &Cfg, pal: &Palette) -> Mesh {
         let col = lin(*pal.surface.get(&s.kind).unwrap_or(&pal.background));
         let z = layer(&s.kind);
         for poly in polygons(&s.rings) {
-            m.cap(&poly, &|_| z, col);
+            m.cap(&poly, &|_| z + s.lift, col);
+            // a raised surface (sidewalk behind a curb) shows its edge down to the ground
+            if s.lift > 0.0 {
+                for ring in &poly {
+                    m.walls(open_ring(ring), 0.0, &|_| z + s.lift, col);
+                }
+            }
         }
     }
     for b in &map.bridges {
@@ -250,7 +256,8 @@ pub fn build(map: &Map, cfg: &Cfg, pal: &Palette) -> Mesh {
     // curbs
     let curb = lin(cfg.curb.colour);
     for c in &map.curbs {
-        let h = if c.lowered { cfg.curb.lowered_height } else if c.height > 0.0 { c.height } else { map.meta.curb_height };
+        // a lowered curb keeps its own upstand where the map gives one
+        let h = if c.lowered { if c.height > 0.0 { c.height } else { cfg.curb.lowered_height } } else if c.height > 0.0 { c.height } else { map.meta.curb_height };
         for s in c.line.windows(2) {
             m.bar(s[0], s[1], cfg.curb.width, 0.0, h, curb);
         }
@@ -283,6 +290,24 @@ pub fn build(map: &Map, cfg: &Cfg, pal: &Palette) -> Mesh {
                 }
             }
             along += len;
+        }
+    }
+    // rails: two heads a gauge apart (inner faces), just above the street's surface
+    let rail_col = lin(cfg.rail.colour);
+    for r in &map.rails {
+        let z = top + 2.0 * cfg.marking.lift;
+        let off = r.gauge / 2.0 + cfg.rail.width / 2.0;
+        for s in r.line.windows(2) {
+            let (a, b) = (s[0], s[1]);
+            let len = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+            if len <= 0.0 {
+                continue;
+            }
+            let n = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
+            for k in [-1.0, 1.0] {
+                let o = [n[0] * off * k, n[1] * off * k];
+                m.ribbon([a[0] + o[0], a[1] + o[1]], [b[0] + o[0], b[1] + o[1]], cfg.rail.width, z, rail_col);
+            }
         }
     }
     let boxes: Vec<[f64; 4]> = map.buildings.iter().map(|b| bbox(&b.rings)).collect();

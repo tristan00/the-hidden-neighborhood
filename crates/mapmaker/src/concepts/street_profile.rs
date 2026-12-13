@@ -1,4 +1,13 @@
-//! Street cross-sections measured in the imagery. Across each street edge, at stations along it,
+//! Street cross-sections observed in mapped kerbs, then measured in the imagery.
+//!
+//! Mapped kerbs come first: a kerb line (`barrier=kerb`) or the outline of a mapped carriageway
+//! area (`area:highway` of a road class) running beside an edge is its carriageway's edge; across
+//! the edge at stations, the nearest such line on each side, where enough stations agree, is the
+//! observed half-width (stated: imagery and walls do not change it). A mapped sidewalk area
+//! (`area:highway=footway`) beside the kerb gives the sidewalk's width and the verge before it.
+//!
+//! Then the imagery. A street with no traffic lanes (pedestrian, shared) is paved to its edge: its
+//! half-width on each side is the paved run from its line. Across each other street edge, at stations along it,
 //! the aerial cover is read outward on each side: carriageway pavement from the centre is the
 //! carriageway, unless the run's brightness steps up near its outer end: a brighter band of sidewalk
 //! width there is a sidewalk against the curb (concrete beside asphalt); otherwise open ground is the
@@ -47,6 +56,184 @@ struct Def {
     /// ends of edges this close (m) are joined: an unmeasured edge takes the measured profile of
     /// the nearest edge of the same street (name and class) it continues into
     join_m: f64,
+    kerb: Kerb,
+}
+
+/// mapped kerbs and street areas
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Kerb {
+    /// barrier lines that are kerbs
+    lines: String,
+    /// claim kind of mapped street areas, and their types that are carriageway or sidewalk
+    area_kind: String,
+    carriage_types: String,
+    walk_types: String,
+    /// a kerb runs within this cosine of parallel to the edge
+    parallel_cos: f64,
+    /// a station's reading counts when within this share of the side's median (or `agree_min` m)
+    agree_share: f64,
+    agree_min: f64,
+    /// a mapped sidewalk area starts at most this far (m) beyond the kerb
+    walk_gap: f64,
+}
+
+/// distance along the ray p + t·n to the first segment crossing it that runs within `cos` of
+/// parallel to `t`, and the segment's tag; segments entering and leaving areas both count
+fn first_cross(p: gx::P, n: gx::P, t: gx::P, max: f64, cos: f64, segs: &[(gx::P, gx::P, usize)], from: f64) -> Option<(f64, usize)> {
+    let q = gx::add(p, gx::mul(n, max));
+    segs.iter()
+        .filter(|(a, b, _)| gx::dot(gx::norm(gx::sub(*b, *a)), t).abs() >= cos)
+        .filter_map(|(a, b, tag)| gx::seg_cross(p, q, *a, *b).map(|(u, _)| (u * max, *tag)))
+        .filter(|x| x.0 > from)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// the median of readings when enough of them agree with it
+fn agreed(v: &mut Vec<f64>, d: &Def) -> Option<f64> {
+    if v.len() < d.min_stations {
+        return None;
+    }
+    let m = median(v);
+    let ok = v.iter().filter(|x| (**x - m).abs() <= (m * d.kerb.agree_share).max(d.kerb.agree_min)).count();
+    (ok as f64 >= d.decide_share * v.len() as f64).then_some(m)
+}
+
+/// mapped kerb lines and street areas: observed half-widths, and sidewalks from sidewalk areas.
+/// Returns per edge and side whether the width (and the sidewalk) was observed.
+fn from_kerbs(w: &mut World, d: &Def) -> (Vec<[bool; 2]>, Vec<[bool; 2]>) {
+    use crate::core::claims::matches;
+    let ne = w.net.edges.len();
+    let (mut got_w, mut got_p) = (vec![[false; 2]; ne], vec![[false; 2]; ne]);
+    // carriageway edges: kerb lines and carriageway area outlines (tag 0); sidewalk area outlines (tag 1)
+    let mut segs: Vec<(gx::P, gx::P, usize)> = vec![];
+    let mut walk_areas: Vec<geo::MultiPolygon> = vec![];
+    let push_ring = |segs: &mut Vec<(gx::P, gx::P, usize)>, r: &geo::LineString, tag: usize| {
+        for s in r.0.windows(2) {
+            segs.push((s[0], s[1], tag));
+        }
+    };
+    let (mut kerb_lines, mut carriage_areas) = (0, 0);
+    for c in w.facts.get("barrier") {
+        if matches(c.s("type"), &d.kerb.lines) {
+            if let Some(l) = c.line() {
+                kerb_lines += 1;
+                for s in l.windows(2) {
+                    segs.push((s[0], s[1], 0));
+                }
+            }
+        }
+    }
+    for c in w.facts.get(&d.kerb.area_kind) {
+        let Some(a) = c.area() else { continue };
+        let carriage = matches(c.s("type"), &d.kerb.carriage_types);
+        let walk = matches(c.s("type"), &d.kerb.walk_types);
+        if !carriage && !walk {
+            continue;
+        }
+        carriage_areas += carriage as usize;
+        if walk {
+            walk_areas.push(a.clone());
+        }
+        for p in &a.0 {
+            for r in std::iter::once(p.exterior()).chain(p.interiors()) {
+                push_ring(&mut segs, r, if carriage { 0 } else { 1 });
+            }
+        }
+    }
+    w.ledger.observe("kerb lines mapped", kerb_lines);
+    w.ledger.observe("carriageway areas mapped (area:highway)", carriage_areas);
+    w.ledger.observe("sidewalk areas mapped (area:highway)", walk_areas.len());
+    if segs.is_empty() {
+        return (got_w, got_p);
+    }
+    let walks = gx::union_all(&walk_areas);
+    let (mut widths, mut walks_n, mut conflicts) = (0, 0, 0);
+    for ei in 0..ne {
+        let e = &w.net.edges[ei];
+        let total = gx::length(&e.pts);
+        if total < 2.0 * d.end_skip + d.step {
+            continue;
+        }
+        let reach = d.half_valid[1];
+        let (lo, hi) = e.pts.iter().fold((gx::P { x: f64::MAX, y: f64::MAX }, gx::P { x: f64::MIN, y: f64::MIN }), |(lo, hi), p| {
+            (gx::P { x: lo.x.min(p.x), y: lo.y.min(p.y) }, gx::P { x: hi.x.max(p.x), y: hi.y.max(p.y) })
+        });
+        let far = reach + d.max_out;
+        let mine: Vec<(gx::P, gx::P, usize)> = segs
+            .iter()
+            .filter(|(a, b, _)| a.x.max(b.x) >= lo.x - far && a.x.min(b.x) <= hi.x + far && a.y.max(b.y) >= lo.y - far && a.y.min(b.y) <= hi.y + far)
+            .copied()
+            .collect();
+        if !mine.iter().any(|s| s.2 == 0) {
+            continue;
+        }
+        let kerbs: Vec<_> = mine.iter().filter(|s| s.2 == 0).copied().collect();
+        let walk_segs: Vec<_> = mine.iter().filter(|s| s.2 == 1).copied().collect();
+        let mut half: [Vec<f64>; 2] = [vec![], vec![]];
+        let mut walk: [Vec<(f64, f64)>; 2] = [vec![], vec![]];
+        let mut s = d.end_skip;
+        while s <= total - d.end_skip {
+            let (p, t) = gx::along(&e.pts, s);
+            s += d.step;
+            for k in 0..2 {
+                let n = if k == 0 { gx::perp(t) } else { gx::mul(gx::perp(t), -1.0) };
+                let Some((h, _)) = first_cross(p, n, t, reach, d.kerb.parallel_cos, &kerbs, 0.0) else { continue };
+                half[k].push(h);
+                // a sidewalk area beside the kerb: where the ray enters it and where it leaves
+                if let Some((a, _)) = first_cross(p, n, t, h + d.kerb.walk_gap, d.kerb.parallel_cos, &walk_segs, h - d.kerb.walk_gap) {
+                    let inside = geo::Contains::contains(&walks, &geo::Point(gx::add(p, gx::mul(n, a + gx::gd().eps_len.sqrt()))));
+                    if inside {
+                        if let Some((b, _)) = first_cross(p, n, t, a + d.walk_valid[1] + d.step, d.kerb.parallel_cos, &walk_segs, a + gx::gd().eps_len.sqrt()) {
+                            walk[k].push(((a - h).max(0.0), b - a));
+                        }
+                    }
+                }
+            }
+        }
+        let st = &mut w.map.streets[e.street];
+        let e = &mut w.net.edges[ei];
+        for k in 0..2 {
+            let name = if k == 0 { "left" } else { "right" };
+            if let Some(h) = agreed(&mut half[k], d).filter(|h| *h >= d.half_valid[0] && *h <= d.half_valid[1]) {
+                if !e.width_inferred && (e.hw[k] - h).abs() > d.conflict_m {
+                    w.ledger.conflicts.push(format!("street {} ({}) {name}: stated half-width {:.1} m, mapped kerb {:.1} m; the kerb is kept", st.id, st.name, e.hw[k], h));
+                    conflicts += 1;
+                }
+                e.hw[k] = h;
+                e.kerb_seen[k] = true;
+                got_w[ei][k] = true;
+                widths += 1;
+                if let Some(x) = st.inferred.iter().position(|x| x == "width") {
+                    if got_w[ei][1 - k] || !e.width_inferred {
+                        st.inferred.remove(x);
+                    }
+                }
+            }
+            let mut ws: Vec<f64> = walk[k].iter().map(|x| x.1).collect();
+            if let Some(wk) = agreed(&mut ws, d).filter(|x| *x >= d.walk_valid[0] && *x <= d.walk_valid[1]) {
+                let mut vs: Vec<f64> = walk[k].iter().map(|x| x.0).collect();
+                e.walk[k] = wk;
+                e.verge[k] = median(&mut vs);
+                st.inferred.retain(|x| *x != format!("sidewalk_{name}") && *x != format!("verge_{name}"));
+                got_p[ei][k] = true;
+                walks_n += 1;
+            }
+        }
+        if got_w[ei][0] && got_w[ei][1] {
+            e.width_inferred = false;
+        }
+        if got_w[ei][0] || got_w[ei][1] {
+            e.width_stated = !e.width_inferred;
+        }
+        st.half = e.hw;
+        st.verge = e.verge;
+        st.sidewalk = e.walk;
+    }
+    w.ledger.observe("street sides whose carriageway edge is a mapped kerb or carriageway area", widths);
+    w.ledger.observe("street sides whose sidewalk is a mapped sidewalk area", walks_n);
+    w.ledger.observe("stated street widths a mapped kerb disagrees with (the kerb kept)", conflicts);
+    (got_w, got_p)
 }
 
 #[derive(Default)]
@@ -108,6 +295,8 @@ fn median(v: &mut [f64]) -> f64 {
 
 pub fn run(w: &mut World) -> Result<()> {
     let d: Def = w.def("street_profile")?;
+    // mapped kerbs first: what they show is observed and the imagery does not change it
+    let (kerb_w, kerb_p) = from_kerbs(w, &d);
     let Some(cov) = w.cover.clone() else {
         w.ledger.gap("street cross-sections from imagery", "no aerial cover here");
         return Ok(());
@@ -117,8 +306,8 @@ pub fn run(w: &mut World) -> Result<()> {
     let (mut widths, mut walks, mut nones, mut conflicts, mut capped, mut rejected, mut moved) = (0, 0, 0, 0, 0, 0, 0);
     // per edge and side: carriageway width measured here, sidewalk and verge decided here
     let ne = w.net.edges.len();
-    let mut got_w = vec![[false; 2]; ne];
-    let mut got_p = vec![[false; 2]; ne];
+    let mut got_w = kerb_w.clone();
+    let mut got_p = kerb_p.clone();
     for ei in 0..w.net.edges.len() {
         let e = &w.net.edges[ei];
         let total = gx::length(&e.pts);
@@ -136,6 +325,19 @@ pub fn run(w: &mut World) -> Result<()> {
             for (k, side) in sides.iter_mut().enumerate() {
                 let n = if k == 0 { gx::perp(t) } else { gx::mul(gx::perp(t), -1.0) };
                 let at = |x: f64| gx::add(p, gx::mul(n, x));
+                // a street with no traffic lanes is paved to its edge, often wall to wall: its half
+                // is the paved run from its line, whatever ends it
+                if e.shared {
+                    let mut x = 0.0;
+                    while x < d.max_out && is(at(x), &d.paved) {
+                        x += dr;
+                    }
+                    if x < d.max_out {
+                        side.read += 1;
+                        side.half.push(x);
+                    }
+                    continue;
+                }
                 let mut x = 0.0;
                 let mut lum = vec![];
                 let (mut wc, mut cc) = (vec![], vec![]);
@@ -216,13 +418,14 @@ pub fn run(w: &mut World) -> Result<()> {
             meas[k] = Some(half);
         }
         // a stated width the imagery measures across both sides: it stands where the imagery puts it
-        let placed = !e.width_inferred && matches!(meas, [Some(a), Some(b)] if ((a + b) - (e.hw[0] + e.hw[1])).abs() <= d.conflict_m);
+        let placed = !e.width_inferred && !kerb_w[ei][0] && !kerb_w[ei][1] && matches!(meas, [Some(a), Some(b)] if ((a + b) - (e.hw[0] + e.hw[1])).abs() <= d.conflict_m);
         for (k, side) in sides.iter_mut().enumerate() {
             let name = if k == 0 { "left" } else { "right" };
             if side.read < d.min_stations {
                 continue;
             }
-            let Some(half) = meas[k] else { continue };
+            // a side whose kerb is mapped keeps it (a sidewalk area mapped beside it is no longer a guess)
+            let Some(half) = meas[k].filter(|_| !kerb_w[ei][k]) else { continue };
             if e.width_inferred || placed {
                 if placed && (e.hw[k] - half).abs() > d.conflict_m {
                     moved += 1;
