@@ -5,7 +5,8 @@
   "Phone photos (dashboard mounts): the camera about 1.4 m above the road (a car's dashboard height; was defs/photos.toml camera_height).",
   "position: the phone's own GPS fields only (matchLat/matchLng are positions snapped to a road line, which would leak the map's road network into the check).",
   "max_drives 120: each drive is fetched whole (to read its track); a dense European centre has over a thousand drives passing within the radius, which at about 1 s per request and 6 in flight would take minutes. The nearest 120 keep the photo check within the minute-scale budget of the development loop.",
-  "window 400 photos each side of the drive's photo nearest the place, read in pages of 200 (pages run in drive order): phones shoot every 2-10 m, so 400 photos cover 800 m or more each way, past the square's corners from anywhere inside it. A drive that leaves and comes back through the square later is seen only on its nearest pass. Fetching whole drives (some hold over 10,000 photos, 11 MB a page) took minutes."
+  "window 400 photos each side of the drive's photo nearest the place, read in pages of 200 (pages run in drive order): phones shoot every 2-10 m, so 400 photos cover 800 m or more each way, past the square's corners from anywhere inside it. A drive that leaves and comes back through the square later is seen only on its nearest pass. Fetching whole drives (some hold over 10,000 photos, 11 MB a page) took minutes.",
+  "max_photos 60: images come only through cdn.kartaview.org, which resizes each on request and took 17-21 s a photo (Saint-Denis, 2026-12-13; the storage1.openstreetcam.org originals it names did not answer); 60 photos at 6 at once is about 3 minutes on a site's first check, and nothing after (images are cached)"
  ],
  "camera_height": 1.4,
  "near": "https://api.kartaview.org/2.0/photo/?lat={lat}&lng={lon}&radius={radius}&page={page}",
@@ -21,5 +22,6 @@
   ]
  ],
  "max_drives": 120,
- "window": 400
+ "window": 400,
+ "max_photos": 60
 }

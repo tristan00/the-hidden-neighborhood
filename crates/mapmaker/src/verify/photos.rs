@@ -58,6 +58,9 @@ struct Service {
     /// enough to cross the square, instead of the whole drive
     #[serde(default)]
     window: i64,
+    /// most photos this service compares per run, where its images are slower than the defs' cap allows
+    #[serde(default)]
+    max_photos: Option<usize>,
     /// kartaview: field of a photo record holding the image url; panoramax: the asset key
     image: String,
     /// kartaview: fields of the position, best first (the phone's own: never one matched to a road line)
@@ -99,6 +102,8 @@ struct Def {
     model: Model,
     /// photos kept along a drive are at least this far apart, metres
     spacing: f64,
+    /// most photos one service compares per run; more are thinned by an even stride
+    max_photos: usize,
     /// photos taken with the sun lower than this (degrees above the horizon) are left out
     min_sun_elev_deg: f64,
     pano_deg: f64,
@@ -348,7 +353,7 @@ fn data(v: &Value) -> Result<Vec<Value>> {
 /// every drive near the map and all of each drive's photos
 fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<String, Vec<Photo>>> {
     let m = &map.meta;
-    let path = cache.join(format!("list_{}_{:.4}_{:.4}_{}.json", net::hash8(&format!("{:?}{}", svc.position, svc.image)), m.lat, m.lon, m.half_size));
+    let path = cache.join(format!("list_{}_{:.4}_{:.4}_{}.json", net::hash8(&format!("{:?}{}{}{}", svc.position, svc.image, svc.window, svc.max_drives)), m.lat, m.lon, m.half_size));
     let (v, _) = net::cached_json(&path, || {
         let radius = m.half_size * std::f64::consts::SQRT_2;
         // each drive once, with the index of its photo nearest the place
@@ -617,6 +622,13 @@ fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) 
     }
     if chosen.is_empty() {
         return Ok(None);
+    }
+    let at_spacing = chosen.len();
+    let cap = svc.max_photos.unwrap_or(d.max_photos);
+    if chosen.len() > cap {
+        let stride = chosen.len() as f64 / cap as f64;
+        chosen = (0..cap).map(|i| chosen[(i as f64 * stride) as usize].clone()).collect();
+        eprintln!("{}: {} photos at spacing, every {:.2}th kept ({})", svc.id, at_spacing, stride, cap);
     }
     // images: one the service lists but does not deliver is left out, and reported
     let got: Vec<std::result::Result<PathBuf, String>> = chosen
@@ -1026,7 +1038,7 @@ fn run_service(map_dir: &Path, fitted: bool, d: &Def, svc: &Service, map: &Map) 
             "median": quantile(&stated_off, 0.5), "p90": quantile(&stated_off, 0.9),
             "within_heading_agree": stated_off.iter().filter(|o| **o <= d.heading_agree).count(),
         },
-        "photos_inside_at_spacing": chosen.len(), "without_heading": no_heading, "headings_taken_from_travel": from_travel, "not_served": not_served,
+        "photos_inside_at_spacing": at_spacing, "photos_kept": chosen.len(), "without_heading": no_heading, "headings_taken_from_travel": from_travel, "not_served": not_served,
         "compared": per_photo.len(),
         "drives": drive_fit, "groups": summary,
         "photo_classes_the_map_has_no_counterpart_for_px": only, "photo_only_px_total": total,
