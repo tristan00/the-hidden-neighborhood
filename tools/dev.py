@@ -24,10 +24,18 @@ def sites():
     return {s["id"]: s for s in tomllib.loads((ROOT / "defs/site_list.toml").read_text(encoding="utf-8"))["site"]}
 
 
+def macros():
+    """(country name, unit name) -> macro region, from the approved distribution in defs/sites.toml (the site list
+    names a site's country and sampling unit by their names)"""
+    d = tomllib.loads((ROOT / "defs/sites.toml").read_text(encoding="utf-8"))
+    return {(d["country"][u["country"]]["name"], u["name"]): u["macro"] for u in d["unit"]}
+
+
+MACROS = macros()
+
+
 def macro(s):
-    na = {"United States", "Canada"}
-    other = {"Japan", "Australia", "South Korea", "New Zealand", "Poland", "Czechia", "Estonia", "Israel", "Singapore", "Taiwan"}
-    return "north_america" if s["country"] in na else "other" if s["country"] in other else "western_europe"
+    return MACROS[(s["country"], s["unit"])]
 
 
 def varied_draw(pool, n, rng):
