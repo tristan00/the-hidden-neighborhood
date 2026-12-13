@@ -1,0 +1,42 @@
+{
+ "id": "buildings_de_dresden",
+ "name": "Dresden buildings with height and storeys (Gebaeude als Schallhindernis, OGC API L1512)",
+ "license": "Datenlizenz Deutschland Namensnennung 2.0 (Landeshauptstadt Dresden)",
+ "notes": [
+  "Collection L1512 'Gebaeude als Schallhindernis' of the Dresden OGC API https://kommisdd.dresden.de/net4/public/ogcapi (collection description read 2026-12-13): the city's noise-mapping building model, footprints from ALKIS (objekt_id = ALKIS object id) with h_buildg = building height in metres above ground, meas_h_asl = roof height above sea level, h_dgm = ground height, gesch_zahl = storeys (2022 state, deskn1).",
+  "h_buildg is read as the building height. dachf_zusf (letters F, M, S, W) has no published code table here and is not read.",
+  "The API gives no next link: limit=5000 a request (answers up to 5000 checked); a z16 tile holds far fewer buildings."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   50.97,
+   13.57,
+   51.18,
+   13.97
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "ogc_api",
+  "url": "https://kommisdd.dresden.de/net4/public/ogcapi/collections/L1512/items?bbox={w},{s},{e},{n}&limit=5000&f=json",
+  "max_pages": 2,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "desk2": "Gebaeude"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "height": "h_buildg",
+    "levels": "gesch_zahl",
+    "register_id": "objekt_id"
+   }
+  }
+ ]
+}

@@ -1,0 +1,42 @@
+{
+ "id": "trees_at_vienna",
+ "name": "Wien Baumkataster (city trees)",
+ "license": "CC BY 4.0 (Stadt Wien, data.wien.gv.at)",
+ "notes": [
+  "Layer ogdwien:BAUMKATOGD of https://data.wien.gv.at/daten/geo (read 2026-12-13): trees managed by the city (streets, parks). GATTUNG_ART = genus and species (botanical, German name in brackets), PFLANZJAHR = planting year, STAMMUMFANG = trunk girth in cm (at 1 m).",
+  "BAUMHOEHE and KRONENDURCHMESSER are class numbers whose ranges are given in BAUMHOEHE_TXT / KRONENDURCHMESSER_TXT (e.g. class 5 = '21-25 m', crown class 3 = '7-9 m'): they are ranges, not values, and are not read as heights."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   48.11,
+   16.18,
+   48.33,
+   16.58
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.wien.gv.at/daten/geo?service=WFS&version=2.0.0&request=GetFeature&typeNames=ogdwien:BAUMKATOGD&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "BAUM_ID": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "GATTUNG_ART",
+    "circumference": "STAMMUMFANG",
+    "start_date": "PFLANZJAHR"
+   }
+  }
+ ]
+}

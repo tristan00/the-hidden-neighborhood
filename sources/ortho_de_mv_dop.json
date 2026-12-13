@@ -1,0 +1,34 @@
+{
+ "id": "ortho_de_mv_dop",
+ "name": "Mecklenburg-Vorpommern DOP (LAiV MV WMS), RGB",
+ "license": "CC BY 4.0 (GeoBasis-DE/MV)",
+ "notes": [
+  "Layer mv_dop of https://www.geodaten-mv.de/dienste/adv_dop (GetCapabilities and a GetMap at the state's main city checked 2026-12-13). Colour orthophotos, asked at 0.20 m. MaxWidth 4192; the state's DOP are 20 cm (LAiV product DOP20); pieces of 4000."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   53.1,
+   10.55,
+   54.7,
+   14.45
+  ]
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://www.geodaten-mv.de/dienste/adv_dop?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=mv_dop&STYLES=&CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=image/jpeg",
+  "format": "rgb",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.2,
+  "max_px": 4000,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

@@ -1,0 +1,396 @@
+{
+ "id": "roads_at_vienna_surfaces",
+ "name": "Wien Strasseninformationssystem: street surface areas (SIS Belagsflaechen)",
+ "license": "CC BY 4.0 (Stadt Wien, data.wien.gv.at)",
+ "notes": [
+  "Layer ogdwien:SISBELAGOGD 'SIS - Belagsflaechen' of https://data.wien.gv.at/daten/geo (MA 28; read 2026-12-13; not in the catalogue): every surfaced area of the public streets with TYPE/TYPE_TXT = what it is and BELAG/BELAG_TXT = its surface. Code meanings are the service's own *_TXT fields (read over three districts; https://www.wien.gv.at/verkehr/strassen/einrichtungen/belag.html).",
+  "TYPE: GG Gehsteig and FW Fussweg -> paved_area class footway, FZ Fussgaengerzone -> paved_area class pedestrian, RW Radweg (baulich) -> paved_area class cycleway, EE Einfahrt -> paved_area class driveway, IS Insel -> paved_area class traffic_island, FF Fahrbahn and NN Nebenfahrbahn -> road_area, PA Parkflaeche Fahrbahn / PH Parkflaeche Gehsteig -> parking. Not read: HH Eingang, BL Blindenleitsystem (parts of a sidewalk), UN Unbefestigtes, TS/TR/BB track beds, ST Stiegen, M1/M2 Mauer, AS Abstandsstreifen, OG offenes Gerinne.",
+  "BELAG: GA Gussasphalt Gehsteig, RA Hartgussasphalt gesplittert, HA Hartgussasphalt geriffelt, AB Asphaltbeton, BT bituminoese Tragschicht -> asphalt; GP Granitplatten, NP Natursteinplatten, HS Spezial- u. Hartbetonsteine -> paving_stones; GM/GO Grosssteinpflaster mit/ohne Fugenverguss, KL Kleinsteinpflaster -> sett; ZB Zementbeton -> concrete; ZP Zementbetonplatten -> concrete:plates; MO wassergebundener Makadam -> compacted; KB kein Belag -> unpaved; WI Wiese -> grass; ST Straeucher, BL Blumen, SB Sonderbelag state no surface."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   48.11,
+   16.18,
+   48.33,
+   16.58
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.wien.gv.at/daten/geo?service=WFS&version=2.0.0&request=GetFeature&typeNames=ogdwien:SISBELAGOGD&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "TYPE": "GG|FW"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "attrs": {
+    "surface": "BELAG"
+   },
+   "set": {
+    "class": "footway"
+   },
+   "codes": {
+    "surface": [
+     [
+      "GA|RA|HA|AB|BT",
+      "asphalt"
+     ],
+     [
+      "GP|NP|HS",
+      "paving_stones"
+     ],
+     [
+      "GM|GO|KL",
+      "sett"
+     ],
+     [
+      "ZB",
+      "concrete"
+     ],
+     [
+      "ZP",
+      "concrete:plates"
+     ],
+     [
+      "MO",
+      "compacted"
+     ],
+     [
+      "KB",
+      "unpaved"
+     ],
+     [
+      "WI",
+      "grass"
+     ],
+     [
+      "ST|BL|SB",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "TYPE": "FZ"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "attrs": {
+    "surface": "BELAG"
+   },
+   "set": {
+    "class": "pedestrian"
+   },
+   "codes": {
+    "surface": [
+     [
+      "GA|RA|HA|AB|BT",
+      "asphalt"
+     ],
+     [
+      "GP|NP|HS",
+      "paving_stones"
+     ],
+     [
+      "GM|GO|KL",
+      "sett"
+     ],
+     [
+      "ZB",
+      "concrete"
+     ],
+     [
+      "ZP",
+      "concrete:plates"
+     ],
+     [
+      "MO",
+      "compacted"
+     ],
+     [
+      "KB",
+      "unpaved"
+     ],
+     [
+      "WI",
+      "grass"
+     ],
+     [
+      "ST|BL|SB",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "TYPE": "RW"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "attrs": {
+    "surface": "BELAG"
+   },
+   "set": {
+    "class": "cycleway"
+   },
+   "codes": {
+    "surface": [
+     [
+      "GA|RA|HA|AB|BT",
+      "asphalt"
+     ],
+     [
+      "GP|NP|HS",
+      "paving_stones"
+     ],
+     [
+      "GM|GO|KL",
+      "sett"
+     ],
+     [
+      "ZB",
+      "concrete"
+     ],
+     [
+      "ZP",
+      "concrete:plates"
+     ],
+     [
+      "MO",
+      "compacted"
+     ],
+     [
+      "KB",
+      "unpaved"
+     ],
+     [
+      "WI",
+      "grass"
+     ],
+     [
+      "ST|BL|SB",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "TYPE": "EE"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "attrs": {
+    "surface": "BELAG"
+   },
+   "set": {
+    "class": "driveway"
+   },
+   "codes": {
+    "surface": [
+     [
+      "GA|RA|HA|AB|BT",
+      "asphalt"
+     ],
+     [
+      "GP|NP|HS",
+      "paving_stones"
+     ],
+     [
+      "GM|GO|KL",
+      "sett"
+     ],
+     [
+      "ZB",
+      "concrete"
+     ],
+     [
+      "ZP",
+      "concrete:plates"
+     ],
+     [
+      "MO",
+      "compacted"
+     ],
+     [
+      "KB",
+      "unpaved"
+     ],
+     [
+      "WI",
+      "grass"
+     ],
+     [
+      "ST|BL|SB",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "TYPE": "IS"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "attrs": {
+    "surface": "BELAG"
+   },
+   "set": {
+    "class": "traffic_island"
+   },
+   "codes": {
+    "surface": [
+     [
+      "GA|RA|HA|AB|BT",
+      "asphalt"
+     ],
+     [
+      "GP|NP|HS",
+      "paving_stones"
+     ],
+     [
+      "GM|GO|KL",
+      "sett"
+     ],
+     [
+      "ZB",
+      "concrete"
+     ],
+     [
+      "ZP",
+      "concrete:plates"
+     ],
+     [
+      "MO",
+      "compacted"
+     ],
+     [
+      "KB",
+      "unpaved"
+     ],
+     [
+      "WI",
+      "grass"
+     ],
+     [
+      "ST|BL|SB",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "TYPE": "FF|NN"
+   },
+   "kind": "road_area",
+   "geom": "area",
+   "attrs": {
+    "surface": "BELAG"
+   },
+   "codes": {
+    "surface": [
+     [
+      "GA|RA|HA|AB|BT",
+      "asphalt"
+     ],
+     [
+      "GP|NP|HS",
+      "paving_stones"
+     ],
+     [
+      "GM|GO|KL",
+      "sett"
+     ],
+     [
+      "ZB",
+      "concrete"
+     ],
+     [
+      "ZP",
+      "concrete:plates"
+     ],
+     [
+      "MO",
+      "compacted"
+     ],
+     [
+      "KB",
+      "unpaved"
+     ],
+     [
+      "WI",
+      "grass"
+     ],
+     [
+      "ST|BL|SB",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "TYPE": "PA|PH"
+   },
+   "kind": "parking",
+   "geom": "area",
+   "attrs": {
+    "surface": "BELAG"
+   },
+   "codes": {
+    "surface": [
+     [
+      "GA|RA|HA|AB|BT",
+      "asphalt"
+     ],
+     [
+      "GP|NP|HS",
+      "paving_stones"
+     ],
+     [
+      "GM|GO|KL",
+      "sett"
+     ],
+     [
+      "ZB",
+      "concrete"
+     ],
+     [
+      "ZP",
+      "concrete:plates"
+     ],
+     [
+      "MO",
+      "compacted"
+     ],
+     [
+      "KB",
+      "unpaved"
+     ],
+     [
+      "WI",
+      "grass"
+     ],
+     [
+      "ST|BL|SB",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

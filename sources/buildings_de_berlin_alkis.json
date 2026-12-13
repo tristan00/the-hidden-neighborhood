@@ -1,0 +1,253 @@
+{
+ "id": "buildings_de_berlin_alkis",
+ "name": "Berlin ALKIS Gebaeude (footprints, storeys, function)",
+ "license": "Datenlizenz Deutschland Zero 2.0 (Geoportal Berlin / ALKIS Berlin)",
+ "notes": [
+  "Fields (Berlin ALKIS Gebaeude WFS, https://gdi.berlin.de/services/wfs/alkis_gebaeude, one layer holding AX_Gebaeude and AX_Bauteil records, told apart by bezeich): aog = Anzahl der oberirdischen Geschosse (storeys above ground), aug = storeys below ground, gfk/bezgfk = building function code/text, ofl = Lage zur Erdoberflaeche (1200 Unter der Erdoberflaeche, 1400 Aufgestaendert), bat/bezbat = Bauart of a Bauteil (1100 Geringergeschossiger Gebaeudeteil, 1200 Hoehergeschossiger Gebaeudeteil, 1300 Hochhausgebaeudeteil, 2000 Keller, 2300 Loggia, 2500 Auskragender Geschossteil, 2610 Durchfahrt), nam = name, namlag/hnr = street/house number. No year built and no height in this service.",
+  "Building function codes (gebaeudefunktion) are the AdV ALKIS code list AX_Gebaeudefunktion (GeoInfoDok, ALKIS Objektartenkatalog, object type AX_Gebaeude 31001); their meanings were read from the services' own text fields (Berlin bezgfk, NRW funktion) over Berlin and six NRW towns on 2026-12-13, e.g. 1010 Wohnhaus, 1120 Wohngebaeude mit Handel und Dienstleistungen, 2020 Buerogebaeude, 2143 Lagerhalle, 2463 Garage, 2465 Tiefgarage, 3021 Allgemein bildende Schule, 3065 Kindertagesstaette. Mapped to OSM building values: 1000-1010 residential (a dwelling house, house or block not stated), 1020s dormitory, 11xx mixed use with dwellings residential, 12xx farm, 1311/1312 cabin, 1313 shed, 2020-2040 office, 2051-2056 retail, 2055 kiosk, 207x hotel, other 20xx commercial, 2140-2150 warehouse, other 21xx/22xx industrial, 2310 commercial, 2320 industrial, 2412 (Wartehalle) roof, 2460/2463/2464 garage, 2461/2462 parking, other 24xx-26xx service (2612 toilets), 2721 barn, 2723 shed, 2724-2727 stable, 274x greenhouse, other 27xx farm_auxiliary, 301x government, 3021/3022 school, 3023 university, 3037 library, 304x religious (3041 church, 3042 synagogue, 3043 chapel, 3046 mosque, 3047 temple, 3048 monastery), 3051/3052 hospital, 3065 kindergarten, 3072 fire_station, 3091 train_station, other 309x transportation, 3210/3211 sports_hall, other 3xxx public. 1310 (Gebaeude zur Freizeitgestaltung: holiday, weekend or garden house), 2465 (Tiefgarage) and 9998 (nicht zu spezifizieren) state nothing.",
+  "Underground records (ofl 1200: Tiefgaragen, cellars) are left out. Bauteile of bauart 1100/1200/1300 (parts with their own storey count) become building parts; other Bauteile (overhangs, loggias, passages, cellars) are not read.",
+  "WFS answers GeoJSON in lon,lat order for srsName urn:ogc:def:crs:EPSG::4326 (checked with probe)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   52.33,
+   13.08,
+   52.68,
+   13.77
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gdi.berlin.de/services/wfs/alkis_gebaeude?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=alkis_gebaeude:gebaeude&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "bezeich": "AX_Gebaeude",
+    "ofl": "!1200"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "type": "gfk",
+    "levels": "aog",
+    "name": "nam",
+    "address": "namlag",
+    "housenumber": "hnr",
+    "register_id": "uuid"
+   },
+   "group": "building",
+   "codes": {
+    "type": [
+     [
+      "1000|1010",
+      "residential"
+     ],
+     [
+      "102*",
+      "dormitory"
+     ],
+     [
+      "11*",
+      "residential"
+     ],
+     [
+      "12*",
+      "farm"
+     ],
+     [
+      "1310",
+      null
+     ],
+     [
+      "1311|1312",
+      "cabin"
+     ],
+     [
+      "1313",
+      "shed"
+     ],
+     [
+      "2020|2030|2040",
+      "office"
+     ],
+     [
+      "2051|2052|2053|2054|2056",
+      "retail"
+     ],
+     [
+      "2055",
+      "kiosk"
+     ],
+     [
+      "207*",
+      "hotel"
+     ],
+     [
+      "20*",
+      "commercial"
+     ],
+     [
+      "2140|2141|2142|2143|2150",
+      "warehouse"
+     ],
+     [
+      "21*|22*",
+      "industrial"
+     ],
+     [
+      "2310",
+      "commercial"
+     ],
+     [
+      "2320",
+      "industrial"
+     ],
+     [
+      "2412",
+      "roof"
+     ],
+     [
+      "2460|2463|2464",
+      "garage"
+     ],
+     [
+      "2461|2462",
+      "parking"
+     ],
+     [
+      "2465",
+      null
+     ],
+     [
+      "24*",
+      "service"
+     ],
+     [
+      "2612",
+      "toilets"
+     ],
+     [
+      "25*|26*",
+      "service"
+     ],
+     [
+      "2721",
+      "barn"
+     ],
+     [
+      "2723",
+      "shed"
+     ],
+     [
+      "2724|2726|2727",
+      "stable"
+     ],
+     [
+      "274*",
+      "greenhouse"
+     ],
+     [
+      "27*",
+      "farm_auxiliary"
+     ],
+     [
+      "301*",
+      "government"
+     ],
+     [
+      "3021|3022",
+      "school"
+     ],
+     [
+      "3023",
+      "university"
+     ],
+     [
+      "3037",
+      "library"
+     ],
+     [
+      "3041",
+      "church"
+     ],
+     [
+      "3042",
+      "synagogue"
+     ],
+     [
+      "3043",
+      "chapel"
+     ],
+     [
+      "3046",
+      "mosque"
+     ],
+     [
+      "3047",
+      "temple"
+     ],
+     [
+      "3048",
+      "monastery"
+     ],
+     [
+      "304*",
+      "religious"
+     ],
+     [
+      "3051|3052",
+      "hospital"
+     ],
+     [
+      "3065",
+      "kindergarten"
+     ],
+     [
+      "3072",
+      "fire_station"
+     ],
+     [
+      "3091",
+      "train_station"
+     ],
+     [
+      "309*",
+      "transportation"
+     ],
+     [
+      "3210|3211",
+      "sports_hall"
+     ],
+     [
+      "3*",
+      "public"
+     ],
+     [
+      "9998",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "bezeich": "AX_Bauteil",
+    "bat": "1100|1200|1300"
+   },
+   "kind": "building_part",
+   "geom": "area",
+   "attrs": {
+    "levels": "aog",
+    "register_id": "uuid"
+   }
+  }
+ ]
+}

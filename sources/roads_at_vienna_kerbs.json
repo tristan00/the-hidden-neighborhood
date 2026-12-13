@@ -1,0 +1,56 @@
+{
+ "id": "roads_at_vienna_kerbs",
+ "name": "Wien Strasseninformationssystem: kerbs (SIS Bordsteine) and kerb lowerings",
+ "license": "CC BY 4.0 (Stadt Wien, data.wien.gv.at)",
+ "notes": [
+  "Layers ogdwien:SISBORDSTOGD (kerb lines; TYPE/TYPE_TXT = kerb kind and material, e.g. BST4 'Granitbordstein gestockt (32cm)') and ogdwien:SISGEHSTEIGABSOGD (points of kerb lowerings; ABSENKUNG_TXT e.g. 'bis 3 cm abgesenkt', 'nicht abgesenkt') of https://data.wien.gv.at/daten/geo (MA 28 street information system; read 2026-12-13). Two manifests' worth of layers in one: this one reads the kerb lines; see roads_at_vienna_kerb_ramps for the points.",
+  "Kerb lines -> barrier type kerb; TYPE_TXT starting 'Granit' -> material granite, 'Beton' -> concrete (the text names the stone); other texts keep material unread."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   48.11,
+   16.18,
+   48.33,
+   16.58
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.wien.gv.at/daten/geo?service=WFS&version=2.0.0&request=GetFeature&typeNames=ogdwien:SISBORDSTOGD&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "TYPE": "*"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "attrs": {
+    "material": "TYPE_TXT",
+    "kerb_type": "TYPE_TXT"
+   },
+   "set": {
+    "type": "kerb"
+   },
+   "codes": {
+    "material": [
+     [
+      "Granit*",
+      "granite"
+     ],
+     [
+      "Beton*",
+      "concrete"
+     ]
+    ]
+   }
+  }
+ ]
+}

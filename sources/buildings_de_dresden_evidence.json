@@ -1,0 +1,28 @@
+{
+ "id": "buildings_de_dresden_evidence",
+ "name": "Dresden buildings (noise model), around the place, for measured values",
+ "license": "Datenlizenz Deutschland Namensnennung 2.0 (Landeshauptstadt Dresden)",
+ "notes": [
+  "The same records as buildings_de_dresden over a wider box, read only to measure values (storeys, heights, use) for buildings no source describes."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   50.97,
+   13.57,
+   51.18,
+   13.97
+  ]
+ ],
+ "tile_zoom": 16,
+ "radius_m": 1000.0,
+ "rules_from": "buildings_de_dresden",
+ "params": {
+  "protocol": "ogc_api",
+  "url": "https://kommisdd.dresden.de/net4/public/ogcapi/collections/L1512/items?bbox={w},{s},{e},{n}&limit=5000&f=json",
+  "max_pages": 2,
+  "axis": "lonlat"
+ }
+}

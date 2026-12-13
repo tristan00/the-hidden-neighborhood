@@ -1,0 +1,70 @@
+{
+ "id": "buildings_at_vienna",
+ "name": "Wien Baukoerpermodell (FMZK building parts with eave and terrain altitudes)",
+ "license": "CC BY 4.0 (Stadt Wien, data.wien.gv.at)",
+ "notes": [
+  "Layer ogdwien:FMZKBKMOGD 'Baukoerpermodell' of https://data.wien.gv.at/daten/geo (WFS 2.0, GeoJSON; read 2026-12-13): every building of Vienna split into parts (Baukoerper) of one eave height, footprints from the FMZK, heights measured by aerial photogrammetry (MA 41).",
+  "FMZK attributes and codes: Stadt Wien MA 41, 'Flaechen-Mehrzweckkarte (FMZK) - Attribute und Wertebereiche' (6.2.2024, https://www.wien.gv.at/pdf/ma41/fmzk-attribute-wertebereiche.pdf): F_KLASSE 11 Gebaeude, 12 Ueberbauung/Verbindungsgang, 13 Flugdach, 14 Glashaus, 19 Sonstige Gebaeudeflaeche (Nebengebaeude), 21 Fahrbahn, 22 Verkehrsinsel, 23 Gehsteig, 24 Fussgaengerzone, 25 Flaeche fuer Fussgaenger und Radverkehr auf Privatgrund, 26 Verkehrsflaeche auf Privatgrund, 33 Ruhender Verkehr, 42 Schwimmbecken, 59 Befestigte Flaeche, 71 Mauer, 73 Sockelzaun, 74 Stiege, 86 Portal; O_KOTE = absolute height of the eave (Dachtraufe), U_KOTE = absolute lower height of an overbuilding, HOEHE_DGM = absolute terrain height, T_KOTE = lowest terrain point on the part's edges, BW_GEB_ID = address code joining a building's parts; H_KLASSE = class of O_KOTE minus HOEHE_DGM (1 <1.5 m, 2 1.5-4.5, 3 4.5-7.5, 4 7.5-9, 5 9-12, 6 12-16, 7 16-21, 8 21-26, 9 >=26 m).",
+  "The eave height above ground is O_KOTE minus HOEHE_DGM, a difference the rules cannot compute: the two altitudes are kept as eave_altitude and ground_altitude (metres in the city's height system) for a builder step that subtracts them. H_KLASSE gives only a range and is not turned into a value.",
+  "Types: 11 -> yes (a building, use not stated), 12 -> bridge (a passage between buildings, its underside at U_KOTE), 13 -> roof, 14 -> greenhouse, 19 -> outbuilding. 86 Portal and other classes are not buildings and are not read."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   48.11,
+   16.18,
+   48.33,
+   16.58
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.wien.gv.at/daten/geo?service=WFS&version=2.0.0&request=GetFeature&typeNames=ogdwien:FMZKBKMOGD&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "F_KLASSE": "11|12|13|14|19"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "type": "F_KLASSE",
+    "eave_altitude": "O_KOTE",
+    "ground_altitude": "HOEHE_DGM",
+    "underside_altitude": "U_KOTE",
+    "register_id": "BW_GEB_ID"
+   },
+   "codes": {
+    "type": [
+     [
+      "11",
+      "yes"
+     ],
+     [
+      "12",
+      "bridge"
+     ],
+     [
+      "13",
+      "roof"
+     ],
+     [
+      "14",
+      "greenhouse"
+     ],
+     [
+      "19",
+      "outbuilding"
+     ]
+    ]
+   }
+  }
+ ]
+}

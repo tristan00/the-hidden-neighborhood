@@ -1,0 +1,40 @@
+{
+ "id": "parcels_de_berlin_alkis",
+ "name": "Berlin ALKIS Flurstuecke (parcels)",
+ "license": "Datenlizenz Deutschland Zero 2.0 (Geoportal Berlin / ALKIS Berlin)",
+ "notes": [
+  "Layer alkis_flurstuecke:flurstuecke of https://gdi.berlin.de/services/wfs/alkis_flurstuecke (read 2026-12-13): fsko = Flurstueckskennzeichen (national parcel id), afl = amtliche Flaeche (recorded area, m2), namgmk = Gemarkung, fln = Flur, zae = Zaehler. The cadastre states no land use here."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   52.33,
+   13.08,
+   52.68,
+   13.77
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gdi.berlin.de/services/wfs/alkis_flurstuecke?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=alkis_flurstuecke:flurstuecke&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "fsko": "*"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "fsko",
+    "recorded_area": "afl"
+   }
+  }
+ ]
+}

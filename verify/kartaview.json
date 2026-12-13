@@ -3,7 +3,8 @@
  "kind": "kartaview",
  "notes": [
   "Phone photos (dashboard mounts): the camera about 1.4 m above the road (a car's dashboard height; was defs/photos.toml camera_height).",
-  "position: the phone's own GPS fields only (matchLat/matchLng are positions snapped to a road line, which would leak the map's road network into the check)."
+  "position: the phone's own GPS fields only (matchLat/matchLng are positions snapped to a road line, which would leak the map's road network into the check).",
+  "max_drives 120: each drive is fetched whole (to read its track); a dense European centre has over a thousand drives passing within the radius, which at about 1 s per request and 6 in flight would take minutes. The nearest 120 keep the photo check within the minute-scale budget of the development loop."
  ],
  "camera_height": 1.4,
  "near": "https://api.kartaview.org/2.0/photo/?lat={lat}&lng={lon}&radius={radius}&page={page}",
@@ -17,5 +18,6 @@
    "lat",
    "lng"
   ]
- ]
+ ],
+ "max_drives": 120
 }

@@ -50,6 +50,10 @@ struct Service {
     #[serde(default)]
     per_page: usize,
     max_pages: usize,
+    /// kartaview: drives fetched whole, nearest first (the near endpoint orders by distance);
+    /// the rest are counted as left out
+    #[serde(default)]
+    max_drives: usize,
     /// kartaview: field of a photo record holding the image url; panoramax: the asset key
     image: String,
     /// kartaview: fields of the position, best first (the phone's own: never one matched to a road line)
@@ -345,6 +349,9 @@ fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<String, Vec<P
         let radius = m.half_size * std::f64::consts::SQRT_2;
         let mut seqs: Vec<String> = vec![];
         for page in 1..=svc.max_pages {
+            if seqs.len() >= svc.max_drives {
+                break;
+            }
             let u = svc.near.replace("{lat}", &m.lat.to_string()).replace("{lon}", &m.lon.to_string()).replace("{radius}", &format!("{radius:.0}")).replace("{page}", &page.to_string());
             let d = data(&net::get_json(&u)?)?;
             if d.is_empty() {
@@ -356,18 +363,30 @@ fn list(svc: &Service, map: &Map, cache: &Path) -> Result<BTreeMap<String, Vec<P
                 }
             }
         }
-        let mut out = serde_json::Map::new();
-        for s in seqs {
-            let mut all = vec![];
-            for page in 1..=svc.max_pages {
-                let u = svc.sequence.replace("{id}", &s).replace("{per_page}", &svc.per_page.to_string()).replace("{page}", &page.to_string());
-                let d = data(&net::get_json(&u)?)?;
-                let n = d.len();
-                all.extend(d.iter().filter_map(|p| rec(p, svc)).map(|p| serde_json::to_value(p).unwrap()));
-                if n < svc.per_page {
-                    break;
+        let left_out = seqs.len().saturating_sub(svc.max_drives);
+        seqs.truncate(svc.max_drives);
+        if left_out > 0 {
+            eprintln!("{}: {} drives near the square beyond the nearest {} left out", svc.id, left_out, svc.max_drives);
+        }
+        // drives fetched in parallel (the per-host gate in net keeps the service's load polite)
+        let got: Vec<(String, Vec<Value>)> = seqs
+            .into_par_iter()
+            .map(|s| -> Result<(String, Vec<Value>)> {
+                let mut all = vec![];
+                for page in 1..=svc.max_pages {
+                    let u = svc.sequence.replace("{id}", &s).replace("{per_page}", &svc.per_page.to_string()).replace("{page}", &page.to_string());
+                    let d = data(&net::get_json(&u)?)?;
+                    let n = d.len();
+                    all.extend(d.iter().filter_map(|p| rec(p, svc)).map(|p| serde_json::to_value(p).unwrap()));
+                    if n < svc.per_page {
+                        break;
+                    }
                 }
-            }
+                Ok((s, all))
+            })
+            .collect::<Result<_>>()?;
+        let mut out = serde_json::Map::new();
+        for (s, all) in got {
             out.insert(s, Value::Array(all));
         }
         Ok(Value::Object(out))

@@ -1,0 +1,92 @@
+{
+ "id": "buildings_ch_av_lcsf",
+ "name": "Swiss cadastral survey (AV) land cover LCSF: buildings, sidewalks, roads, paved and planted ground",
+ "license": "AV data: open use per canton (geodienste.ch terms; attribution to the cantonal survey offices)",
+ "notes": [
+  "Layer ms:LCSF (Bodenbedeckung, areas) of the AV WFS. Amtliche Vermessung (AV) data model DM.01-AV-CH, published for all cantons by geodienste.ch (https://wfs.geodienste.ch/av_0/deu, WFS 2.0, outputFormat 'application/json; subtype=geojson', read 2026-12-13). A few cantons restrict their AV data; elsewhere the layer answers keyless. Art values are the DM.01 enumerations (Bodenbedeckung: Gebaeude, befestigt: Strasse_Weg, Trottoir, Verkehrsinsel, Bahn, Flugplatz, Wasserbecken, uebrige_befestigte; humusiert: Acker_Wiese_Weide, Reben, uebrige_Intensivkultur, Gartenanlage, Hoch_Flachmoor, uebrige_humusierte; Gewaesser; bestockt: geschlossener_Wald, uebrige_bestockte; vegetationslos ...); GWR_EGID = federal building id (join to the GWR).",
+  "Gebaeude -> building (type not stated by LCSF; the GWR holds it, see REPORT). Trottoir -> paved_area class footway (sidewalk), Verkehrsinsel -> paved_area class traffic_island, uebrige_befestigte -> paved_area (other sealed ground, incl. driveways and yards), Strasse_Weg -> road_area, Wasserbecken -> pool, Gartenanlage -> landuse use garden. The AV states no surface material.",
+  "The same layer serves the catalogue row roads_ch_av_lcsf."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   45.8,
+   5.9,
+   47.85,
+   10.5
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://wfs.geodienste.ch/av_0/deu?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=ms:LCSF&outputFormat=application/json;%20subtype=geojson&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "Art": "Gebaeude"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "register_id": "GWR_EGID"
+   }
+  },
+  {
+   "match": {
+    "Art": "Trottoir"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "set": {
+    "class": "footway"
+   }
+  },
+  {
+   "match": {
+    "Art": "Verkehrsinsel"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "set": {
+    "class": "traffic_island"
+   }
+  },
+  {
+   "match": {
+    "Art": "uebrige_befestigte"
+   },
+   "kind": "paved_area",
+   "geom": "area"
+  },
+  {
+   "match": {
+    "Art": "Strasse_Weg"
+   },
+   "kind": "road_area",
+   "geom": "area"
+  },
+  {
+   "match": {
+    "Art": "Wasserbecken"
+   },
+   "kind": "pool",
+   "geom": "area"
+  },
+  {
+   "match": {
+    "Art": "Gartenanlage"
+   },
+   "kind": "landuse",
+   "geom": "area",
+   "set": {
+    "use": "garden"
+   }
+  }
+ ]
+}

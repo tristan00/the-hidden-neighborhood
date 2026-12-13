@@ -1,0 +1,54 @@
+{
+ "id": "other_de_zensus2022",
+ "name": "Zensus 2022 100 m grid (Esri Deutschland mirror, ArcGIS FeatureServer)",
+ "license": "Datenlizenz Deutschland Namensnennung 2.0 (Statistische Aemter des Bundes und der Laender, Zensus 2022)",
+ "notes": [
+  "Layer Zensus2022_grid_final/FeatureServer/0 on services2.arcgis.com (Esri Deutschland mirror of the Zensus 2022 100 m grid results; read 2026-12-13): Einwohner, DurchschnHHGroesse, durchschnMieteQM (net rent EUR/m2), Leerstandsquote, Eigentuemerquote, building counts by construction era (Vor1919, a1919bis1948 ... a2020undspaeter, Insgesamt_Gebaeude), heating types.",
+  "Kind census_cell: no concept reads it yet; kept for typical-value priors (era mix of buildings). Values are the published cell counts as they stand."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   47.27,
+   5.87,
+   55.06,
+   15.04
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://services2.arcgis.com/jUpNdisbWqRpMo35/arcgis/rest/services/Zensus2022_grid_final/FeatureServer/0/query?where=1%3D1&geometry={w},{s},{e},{n}&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson&resultOffset={start}&resultRecordCount={count}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "GITTER_ID_100m": "*"
+   },
+   "kind": "census_cell",
+   "geom": "area",
+   "attrs": {
+    "cell_id": "GITTER_ID_100m",
+    "population": "Einwohner",
+    "household_size": "DurchschnHHGroesse",
+    "rent_m2": "durchschnMieteQM",
+    "vacancy_pct": "Leerstandsquote",
+    "owner_pct": "Eigentuemerquote",
+    "buildings": "Insgesamt_Gebaeude",
+    "built_before_1919": "Vor1919",
+    "built_1919_1948": "a1919bis1948",
+    "built_1949_1978": "a1949bis1978",
+    "built_1979_1990": "a1979bis1990",
+    "built_1991_2000": "a1991bis2000",
+    "built_2001_2010": "a2001bis2010",
+    "built_2011_2019": "a2011bis2019",
+    "built_2020_later": "a2020undspaeter"
+   }
+  }
+ ]
+}

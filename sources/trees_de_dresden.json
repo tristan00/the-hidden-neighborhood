@@ -1,0 +1,41 @@
+{
+ "id": "trees_de_dresden",
+ "name": "Dresden Stadtbaeume (OGC API L1261)",
+ "license": "Datenlizenz Deutschland Namensnennung 2.0 (Landeshauptstadt Dresden)",
+ "notes": [
+  "Collection L1261 'Stadtbaeume' of https://kommisdd.dresden.de/net4/public/ogcapi (read 2026-12-13): art_botanisch = species, baumhoehe_akt = current height (m), kronendurchmesser_akt = crown diameter (m), stammdurchmesser_akt = trunk diameter (cm, not girth: not read as circumference), jalter = age (years).",
+  "No next link: limit=5000 a request (checked: answers 5000)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   50.97,
+   13.57,
+   51.18,
+   13.97
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "ogc_api",
+  "url": "https://kommisdd.dresden.de/net4/public/ogcapi/collections/L1261/items?bbox={w},{s},{e},{n}&limit=5000&f=json",
+  "max_pages": 2,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "art_botanisch": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "art_botanisch",
+    "height": "baumhoehe_akt",
+    "crown": "kronendurchmesser_akt"
+   }
+  }
+ ]
+}

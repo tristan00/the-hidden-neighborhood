@@ -1,0 +1,312 @@
+{
+ "id": "roads_de_berlin_strassenbefahrung",
+ "name": "Berlin Strassenbefahrung 2014: sidewalks, carriageways, driveway aprons, kerbs (with surface material)",
+ "license": "Datenlizenz Deutschland Zero 2.0 (Geoportal Berlin / SenUMVK)",
+ "notes": [
+  "Berlin Strassenbefahrung 2014 (mobile-mapping survey of all public streets), WFS https://gdi.berlin.de/services/wfs/strassenbefahrung, several layers asked at once as typeNames=(a)(b) (GeoServer; paging with startIndex runs across them, checked 2026-12-13). Codes: 'Datenformatbeschreibung Strassenbefahrung 2014' (https://gdi.berlin.de/data/strassenbefahrung/docs/Datenformatbeschreibung_Stra%C3%9Fenbefahrung_2014.pdf).",
+  "MATERIAL codes (all area classes): 1 Beton -> concrete, 2 Asphalt -> asphalt, 3 Mosaikpflaster (ca. 50/50 mm), 4 Kleinsteinpflaster (ca. 90/90 mm), 5 Grosssteinpflaster -> sett, 6 Betonpflaster -> paving_stones, 7 Gehwegplatten Beton (350/350 mm), 8 Gehwegplatten Naturstein, 9 Granitplatte Grossformat -> paving_stones, 10 Betonplatte Grossformat (>350/350 mm) -> concrete:plates, 11 Asphaltueberzug auf Pflaster, 12 Asphaltueberzug auf Beton -> asphalt, 13 wassergebundene Decke -> compacted, 14 unversiegelt (Sand etc.) -> unpaved, 15 Gruen -> grass, 16 befestigte Mischflaeche and 17 sonstiges Material state nothing. The service writes them with a leading zero ('04').",
+  "cl_gehweg (Gehweg) -> paved_area class footway; cm_fahrbahn (Fahrbahn, kerb to kerb) -> road_area; by_gehwegueberfahrt (Gehwegueberfahrt, driveway apron across the footway) -> paved_area class driveway; bd_bordstein (Bordstein) -> barrier type kerb with kerb = BOR (1 Hochbord >3 cm -> raised, 2 Tiefbord =3 cm -> lowered, 3 abgesenkt/bodengleich 0 cm -> flush)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   52.33,
+   13.08,
+   52.68,
+   13.77
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gdi.berlin.de/services/wfs/strassenbefahrung?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=(strassenbefahrung:cl_gehweg)(strassenbefahrung:cm_fahrbahn)(strassenbefahrung:by_gehwegueberfahrt)(strassenbefahrung:bd_bordstein)&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "bezeichnun": "Gehweg"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "attrs": {
+    "surface": "material"
+   },
+   "set": {
+    "class": "footway"
+   },
+   "codes": {
+    "surface": [
+     [
+      "01|1",
+      "concrete"
+     ],
+     [
+      "02|2",
+      "asphalt"
+     ],
+     [
+      "03|3",
+      "sett"
+     ],
+     [
+      "04|4",
+      "sett"
+     ],
+     [
+      "05|5",
+      "sett"
+     ],
+     [
+      "06|6",
+      "paving_stones"
+     ],
+     [
+      "07|7",
+      "paving_stones"
+     ],
+     [
+      "08|8",
+      "paving_stones"
+     ],
+     [
+      "09|9",
+      "paving_stones"
+     ],
+     [
+      "10",
+      "concrete:plates"
+     ],
+     [
+      "11",
+      "asphalt"
+     ],
+     [
+      "12",
+      "asphalt"
+     ],
+     [
+      "13",
+      "compacted"
+     ],
+     [
+      "14",
+      "unpaved"
+     ],
+     [
+      "15",
+      "grass"
+     ],
+     [
+      "16",
+      null
+     ],
+     [
+      "17",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "bezeichnun": "Fahrbahn"
+   },
+   "kind": "road_area",
+   "geom": "area",
+   "attrs": {
+    "surface": "material"
+   },
+   "codes": {
+    "surface": [
+     [
+      "01|1",
+      "concrete"
+     ],
+     [
+      "02|2",
+      "asphalt"
+     ],
+     [
+      "03|3",
+      "sett"
+     ],
+     [
+      "04|4",
+      "sett"
+     ],
+     [
+      "05|5",
+      "sett"
+     ],
+     [
+      "06|6",
+      "paving_stones"
+     ],
+     [
+      "07|7",
+      "paving_stones"
+     ],
+     [
+      "08|8",
+      "paving_stones"
+     ],
+     [
+      "09|9",
+      "paving_stones"
+     ],
+     [
+      "10",
+      "concrete:plates"
+     ],
+     [
+      "11",
+      "asphalt"
+     ],
+     [
+      "12",
+      "asphalt"
+     ],
+     [
+      "13",
+      "compacted"
+     ],
+     [
+      "14",
+      "unpaved"
+     ],
+     [
+      "15",
+      "grass"
+     ],
+     [
+      "16",
+      null
+     ],
+     [
+      "17",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "bezeichnun": "Gehwegueberfahrt"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "attrs": {
+    "surface": "material"
+   },
+   "set": {
+    "class": "driveway"
+   },
+   "codes": {
+    "surface": [
+     [
+      "01|1",
+      "concrete"
+     ],
+     [
+      "02|2",
+      "asphalt"
+     ],
+     [
+      "03|3",
+      "sett"
+     ],
+     [
+      "04|4",
+      "sett"
+     ],
+     [
+      "05|5",
+      "sett"
+     ],
+     [
+      "06|6",
+      "paving_stones"
+     ],
+     [
+      "07|7",
+      "paving_stones"
+     ],
+     [
+      "08|8",
+      "paving_stones"
+     ],
+     [
+      "09|9",
+      "paving_stones"
+     ],
+     [
+      "10",
+      "concrete:plates"
+     ],
+     [
+      "11",
+      "asphalt"
+     ],
+     [
+      "12",
+      "asphalt"
+     ],
+     [
+      "13",
+      "compacted"
+     ],
+     [
+      "14",
+      "unpaved"
+     ],
+     [
+      "15",
+      "grass"
+     ],
+     [
+      "16",
+      null
+     ],
+     [
+      "17",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "bezeichnun": "Bordstein"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "attrs": {
+    "kerb": "bor"
+   },
+   "set": {
+    "type": "kerb"
+   },
+   "codes": {
+    "kerb": [
+     [
+      "1",
+      "raised"
+     ],
+     [
+      "2",
+      "lowered"
+     ],
+     [
+      "3",
+      "flush"
+     ]
+    ]
+   }
+  }
+ ]
+}

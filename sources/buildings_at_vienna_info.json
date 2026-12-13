@@ -1,0 +1,69 @@
+{
+ "id": "buildings_at_vienna_info",
+ "name": "Wien Gebaeudeinformationen Allgemein (building points: storeys, year, use)",
+ "license": "CC BY 4.0 (Stadt Wien, data.wien.gv.at)",
+ "notes": [
+  "Layer ogdwien:GEBAEUDEINFOOGD 'Gebaeudeinformationen Allgemein' of https://data.wien.gv.at/daten/geo (read 2026-12-13): one point per address building with GESCH_ANZ = number of storeys, BAUJAHR = year built, L_BAUJ = construction period text, L_NUTZUNG = use (Wohnnutzung, betriebliche Nutzung, oeffentliche Einrichtung, Sonstige), L_BAUTYP = building typology, ARCHITEKT, STRNAML/VONN = street/house number.",
+  "These are POINTS: the builder reads building claims only from areas, so these attributes reach no footprint until point-in-footprint joining exists (see REPORT). Use: Wohnnutzung -> residential, betriebliche Nutzung -> commercial, oeffentliche Einrichtung -> public, Sonstige states nothing."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   48.11,
+   16.18,
+   48.33,
+   16.58
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.wien.gv.at/daten/geo?service=WFS&version=2.0.0&request=GetFeature&typeNames=ogdwien:GEBAEUDEINFOOGD&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "building",
+   "geom": "point",
+   "attrs": {
+    "levels": "GESCH_ANZ",
+    "start_date": "BAUJAHR",
+    "type": "L_NUTZUNG",
+    "street": "STRNAML",
+    "housenumber": "VONN",
+    "name": "HA_NAME"
+   },
+   "codes": {
+    "type": [
+     [
+      "Wohnnutzung",
+      "residential"
+     ],
+     [
+      "betriebliche Nutzung",
+      "commercial"
+     ],
+     [
+      "öffentliche Einrichtung",
+      "public"
+     ],
+     [
+      "Sonstige",
+      null
+     ],
+     [
+      "keine Angabe",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

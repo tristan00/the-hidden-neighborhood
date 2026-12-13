@@ -1,0 +1,34 @@
+{
+ "id": "ortho_at_basemap",
+ "name": "basemap.at Orthofoto (Austria), WMTS google3857",
+ "license": "CC BY 4.0 (basemap.at)",
+ "notes": [
+  "Layer bmaporthofoto30cm of https://mapsneu.wien.gv.at/basemap/1.0.0/WMTSCapabilities.xml, TileMatrixSet google3857 (zoom 0-20, read 2026-12-13): the Austrian orthophoto mosaic of the Laender, nominal 30 cm or better.",
+  "Read at zoom 19, about 0.20 m/px at 47-48 N: the first level at least as fine as the 30 cm product (zoom 18 is 0.40 m); zoom 20 (0.10 m) would only upsample it. Tile URL order is {z}/{y}/{x} (TileRow before TileCol)."
+ ],
+ "role": "raster",
+ "adapter": "xyz",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   46.37,
+   9.53,
+   49.02,
+   17.16
+  ]
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://mapsneu.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/{z}/{y}/{x}.jpeg",
+  "zoom": 19,
+  "tile_px": 256,
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "max_tiles": 600
+ },
+ "radius_m": 260.0
+}

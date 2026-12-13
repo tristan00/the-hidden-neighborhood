@@ -1,0 +1,44 @@
+{
+ "id": "dem_de_nrw",
+ "name": "Nordrhein-Westfalen DOM1 + DGM1 (Geobasis NRW WCS), 1 m",
+ "license": "Datenlizenz Deutschland Zero 2.0 (Geobasis NRW)",
+ "notes": [
+  "Coverages nw_dom (bDOM, surface incl. buildings and vegetation) of https://www.wcs.nrw.de/geobasis/wcs_nw_dom and nw_dgm (DGM1, bare earth) of https://www.wcs.nrw.de/geobasis/wcs_nw_dgm, WCS 2.0.1 (GetCapabilities read 2026-12-13): both list EPSG:3857 among their CRSs and answer image/tiff in float32 metres (DHHN2016 heights).",
+  "1 m grids, asked at 1.0 m. height = dsm - dtm (surface above ground). Pieces of 2000 px.",
+  "Only where no point-cloud source covers NRW (the NRW 3D-Messdaten LAZ tiles need an adapter for tiles without a WFS index).",
+  "Provides \"dem\" (not \"lidar\"): it has surface and ground models only, no return counts; NRW point clouds come from lidar_de_nw. Terrain reads dem/dtm after lidar/dtm."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 0,
+ "provides": "dem",
+ "coverage": [
+  [
+   50.32,
+   5.86,
+   52.53,
+   9.46
+  ]
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "urls": [
+   "https://www.wcs.nrw.de/geobasis/wcs_nw_dom?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=nw_dom&FORMAT=image/tiff&SUBSETTINGCRS=http://www.opengis.net/def/crs/EPSG/0/3857&OUTPUTCRS=http://www.opengis.net/def/crs/EPSG/0/3857&SUBSET=x({minx},{maxx})&SUBSET=y({miny},{maxy})&SCALESIZE=x({width}),y({height})",
+   "https://www.wcs.nrw.de/geobasis/wcs_nw_dgm?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=nw_dgm&FORMAT=image/tiff&SUBSETTINGCRS=http://www.opengis.net/def/crs/EPSG/0/3857&OUTPUTCRS=http://www.opengis.net/def/crs/EPSG/0/3857&SUBSET=x({minx},{maxx})&SUBSET=y({miny},{maxy})&SCALESIZE=x({width}),y({height})"
+  ],
+  "difference": [
+   "height",
+   "dsm",
+   "dtm"
+  ],
+  "format": "tiff",
+  "bands": [
+   "dsm",
+   "dtm"
+  ],
+  "pixel_m": 1.0,
+  "max_px": 2000,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

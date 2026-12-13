@@ -1,0 +1,275 @@
+{
+ "id": "buildings_de_rp_alkis",
+ "name": "Rheinland-Pfalz ALKIS vereinfacht GebaeudeBauwerk (buildings with function and storeys)",
+ "license": "Datenlizenz Deutschland Namensnennung 2.0 (GeoBasis-DE/LVermGeoRP)",
+ "notes": [
+  "WFS 2.0 https://geo5.service24.rlp.de/wfs/alkis_rp.fcgi 'WFS RP ALKIS Vereinfacht', types ave:GebaeudeBauwerk and ave:Flurstueck, output application/json; subtype=geojson (GetCapabilities and GetFeature read 2026-12-13; lon,lat order for urn EPSG::4326). Building fields: gebnutzbez = record class (Gebaeude, Bauteil, Turm, Sonstiges Bauwerk ...), gfkzshh = object type and function code ('31001_1010' = AX_Gebaeude, Gebaeudefunktion 1010), funktion = its text, anzahlgs = number of storeys above ground (anzahlDerOberirdischenGeschosse), name, lagebeztxt = address text, rellage = relative position ('Unter der Erdoberflaeche' records are underground and not read).",
+  "Building function codes (gebaeudefunktion) are the AdV ALKIS code list AX_Gebaeudefunktion (GeoInfoDok, ALKIS Objektartenkatalog, object type AX_Gebaeude 31001); their meanings were read from the services' own text fields (Berlin bezgfk, NRW funktion) over Berlin and six NRW towns on 2026-12-13, e.g. 1010 Wohnhaus, 1120 Wohngebaeude mit Handel und Dienstleistungen, 2020 Buerogebaeude, 2143 Lagerhalle, 2463 Garage, 2465 Tiefgarage, 3021 Allgemein bildende Schule, 3065 Kindertagesstaette. Mapped to OSM building values: 1000-1010 residential (a dwelling house, house or block not stated), 1020s dormitory, 11xx mixed use with dwellings residential, 12xx farm, 1311/1312 cabin, 1313 shed, 2020-2040 office, 2051-2056 retail, 2055 kiosk, 207x hotel, other 20xx commercial, 2140-2150 warehouse, other 21xx/22xx industrial, 2310 commercial, 2320 industrial, 2412 (Wartehalle) roof, 2460/2463/2464 garage, 2461/2462 parking, other 24xx-26xx service (2612 toilets), 2721 barn, 2723 shed, 2724-2727 stable, 274x greenhouse, other 27xx farm_auxiliary, 301x government, 3021/3022 school, 3023 university, 3037 library, 304x religious (3041 church, 3042 synagogue, 3043 chapel, 3046 mosque, 3047 temple, 3048 monastery), 3051/3052 hospital, 3065 kindergarten, 3072 fire_station, 3091 train_station, other 309x transportation, 3210/3211 sports_hall, other 3xxx public. 1310 (Gebaeude zur Freizeitgestaltung: holiday, weekend or garden house), 2465 (Tiefgarage) and 9998 (nicht zu spezifizieren) state nothing.",
+  "Also mapped: 51009_1610 Ueberdachung -> roof, 51009_1611 Carport -> carport. Towers, masts and Bauteile are not read. Empty strings count as absent for attributes."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 55,
+ "coverage": [
+  [
+   48.96,
+   6.1,
+   50.95,
+   8.52
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geo5.service24.rlp.de/wfs/alkis_rp.fcgi?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=ave:GebaeudeBauwerk&outputFormat=application/json;%20subtype=geojson&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "gebnutzbez": "Gebäude",
+    "rellage": "!Unter*",
+    "gfkzshh": "31001_*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "type": "gfkzshh",
+    "levels": "anzahlgs",
+    "name": "name",
+    "address": "lagebeztxt"
+   },
+   "group": "building",
+   "codes": {
+    "type": [
+     [
+      "31001_1000|31001_1010",
+      "residential"
+     ],
+     [
+      "31001_102*",
+      "dormitory"
+     ],
+     [
+      "31001_11*",
+      "residential"
+     ],
+     [
+      "31001_12*",
+      "farm"
+     ],
+     [
+      "31001_1310",
+      null
+     ],
+     [
+      "31001_1311|31001_1312",
+      "cabin"
+     ],
+     [
+      "31001_1313",
+      "shed"
+     ],
+     [
+      "31001_2020|31001_2030|31001_2040",
+      "office"
+     ],
+     [
+      "31001_2051|31001_2052|31001_2053|31001_2054|31001_2056",
+      "retail"
+     ],
+     [
+      "31001_2055",
+      "kiosk"
+     ],
+     [
+      "31001_207*",
+      "hotel"
+     ],
+     [
+      "31001_20*",
+      "commercial"
+     ],
+     [
+      "31001_2140|31001_2141|31001_2142|31001_2143|31001_2150",
+      "warehouse"
+     ],
+     [
+      "31001_21*|31001_22*",
+      "industrial"
+     ],
+     [
+      "31001_2310",
+      "commercial"
+     ],
+     [
+      "31001_2320",
+      "industrial"
+     ],
+     [
+      "31001_2412",
+      "roof"
+     ],
+     [
+      "31001_2460|31001_2463|31001_2464",
+      "garage"
+     ],
+     [
+      "31001_2461|31001_2462",
+      "parking"
+     ],
+     [
+      "31001_2465",
+      null
+     ],
+     [
+      "31001_24*",
+      "service"
+     ],
+     [
+      "31001_2612",
+      "toilets"
+     ],
+     [
+      "31001_25*|31001_26*",
+      "service"
+     ],
+     [
+      "31001_2721",
+      "barn"
+     ],
+     [
+      "31001_2723",
+      "shed"
+     ],
+     [
+      "31001_2724|31001_2726|31001_2727",
+      "stable"
+     ],
+     [
+      "31001_274*",
+      "greenhouse"
+     ],
+     [
+      "31001_27*",
+      "farm_auxiliary"
+     ],
+     [
+      "31001_301*",
+      "government"
+     ],
+     [
+      "31001_3021|31001_3022",
+      "school"
+     ],
+     [
+      "31001_3023",
+      "university"
+     ],
+     [
+      "31001_3037",
+      "library"
+     ],
+     [
+      "31001_3041",
+      "church"
+     ],
+     [
+      "31001_3042",
+      "synagogue"
+     ],
+     [
+      "31001_3043",
+      "chapel"
+     ],
+     [
+      "31001_3046",
+      "mosque"
+     ],
+     [
+      "31001_3047",
+      "temple"
+     ],
+     [
+      "31001_3048",
+      "monastery"
+     ],
+     [
+      "31001_304*",
+      "religious"
+     ],
+     [
+      "31001_3051|31001_3052",
+      "hospital"
+     ],
+     [
+      "31001_3065",
+      "kindergarten"
+     ],
+     [
+      "31001_3072",
+      "fire_station"
+     ],
+     [
+      "31001_3091",
+      "train_station"
+     ],
+     [
+      "31001_309*",
+      "transportation"
+     ],
+     [
+      "31001_3210|31001_3211",
+      "sports_hall"
+     ],
+     [
+      "31001_3*",
+      "public"
+     ],
+     [
+      "31001_9998",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "gebnutzbez": "Gebäude",
+    "rellage": "!Unter*"
+   },
+   "kind": "building",
+   "geom": "area",
+   "attrs": {
+    "levels": "anzahlgs",
+    "name": "name",
+    "address": "lagebeztxt"
+   },
+   "group": "building"
+  },
+  {
+   "match": {
+    "gfkzshh": "51009_1610"
+   },
+   "kind": "building",
+   "geom": "area",
+   "set": {
+    "type": "roof"
+   },
+   "group": "building"
+  },
+  {
+   "match": {
+    "gfkzshh": "51009_1611"
+   },
+   "kind": "building",
+   "geom": "area",
+   "set": {
+    "type": "carport"
+   },
+   "group": "building"
+  }
+ ]
+}

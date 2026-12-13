@@ -1,0 +1,319 @@
+{
+ "id": "roads_de_hamburg_feinkartierung",
+ "name": "Hamburg Feinkartierung Strasse: street surfaces (sidewalks, cycle paths, carriageways, parking) with material",
+ "license": "Datenlizenz Deutschland Namensnennung 2.0 (Freie und Hansestadt Hamburg, LGV)",
+ "notes": [
+  "Hamburg 'Feinkartierung Strasse' (detailed mapping of the public street space by the LGV/districts), WFS https://geodienste.hamburg.de/HH_WFS_Feinkartierung_Strasse, layers de.hh.up:linien, :punkte, :strassenflaechen (application/geo+json, lat,lon order; read 2026-12-13; not in the catalogue). inhalt_nr/inhalt = object class code and its text, nutzung_nr/nutzung = use of an area; the code meanings are the service's own text fields, read over three districts.",
+  "Areas by nutzung_nr: g Gehweg, gr gemeinsamer Geh- und Radweg, grf Gehweg Radverkehr frei -> paved_area class footway; fu Fussgaengerzone -> class pedestrian; r Radweg, rfs Radfahrstreifen, pbl Protected Bike Lane -> class cycleway; ue (Ueberfahrt, driveway crossing) -> class driveway; str Fahrbahn, bb Busbuchten, bs Bussonderstreifen -> road_area; p Parkplaetze Kfz -> parking. Other uses (green, stairs, shelters, private, mixed) are not read.",
+  "Surface by inhalt_nr: 2110 wassergebunden (Grandflaeche) and 2151 durchgewachsene Grandflaeche -> compacted, 2122 Natursteinpflaster -> sett, 2123 Betonwabenstein, 2124 Betonsteinpflaster 10x20, 2125 Betonsteinpflaster 25x25, 2126 Betonstein sonstige, 2131 Platten 50x50, 2132 Platten 50x75, 2139 Platten sonstige, 2154 Kunststein -> paving_stones, 2141 Asphalt -> asphalt, 2142 Beton -> concrete, 2150 unbefestigt -> unpaved, 2152 Rasengittersteine, 2153 Rasenwaben -> grass_paver; 2121 Mischmaterial states nothing."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   53.39,
+   9.73,
+   53.74,
+   10.33
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geodienste.hamburg.de/HH_WFS_Feinkartierung_Strasse?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=de.hh.up:strassenflaechen&outputFormat=application/geo%2Bjson&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "latlon"
+ },
+ "rules": [
+  {
+   "match": {
+    "nutzung_nr": "g|gr|grf"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "attrs": {
+    "surface": "inhalt_nr"
+   },
+   "set": {
+    "class": "footway"
+   },
+   "codes": {
+    "surface": [
+     [
+      "2110|2151",
+      "compacted"
+     ],
+     [
+      "2122",
+      "sett"
+     ],
+     [
+      "2123|2124|2125|2126|2131|2132|2139|2154",
+      "paving_stones"
+     ],
+     [
+      "2141",
+      "asphalt"
+     ],
+     [
+      "2142",
+      "concrete"
+     ],
+     [
+      "2150",
+      "unpaved"
+     ],
+     [
+      "2152|2153",
+      "grass_paver"
+     ],
+     [
+      "2121",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "nutzung_nr": "fu"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "attrs": {
+    "surface": "inhalt_nr"
+   },
+   "set": {
+    "class": "pedestrian"
+   },
+   "codes": {
+    "surface": [
+     [
+      "2110|2151",
+      "compacted"
+     ],
+     [
+      "2122",
+      "sett"
+     ],
+     [
+      "2123|2124|2125|2126|2131|2132|2139|2154",
+      "paving_stones"
+     ],
+     [
+      "2141",
+      "asphalt"
+     ],
+     [
+      "2142",
+      "concrete"
+     ],
+     [
+      "2150",
+      "unpaved"
+     ],
+     [
+      "2152|2153",
+      "grass_paver"
+     ],
+     [
+      "2121",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "nutzung_nr": "r|rfs|pbl"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "attrs": {
+    "surface": "inhalt_nr"
+   },
+   "set": {
+    "class": "cycleway"
+   },
+   "codes": {
+    "surface": [
+     [
+      "2110|2151",
+      "compacted"
+     ],
+     [
+      "2122",
+      "sett"
+     ],
+     [
+      "2123|2124|2125|2126|2131|2132|2139|2154",
+      "paving_stones"
+     ],
+     [
+      "2141",
+      "asphalt"
+     ],
+     [
+      "2142",
+      "concrete"
+     ],
+     [
+      "2150",
+      "unpaved"
+     ],
+     [
+      "2152|2153",
+      "grass_paver"
+     ],
+     [
+      "2121",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "nutzung_nr": "ü"
+   },
+   "kind": "paved_area",
+   "geom": "area",
+   "attrs": {
+    "surface": "inhalt_nr"
+   },
+   "set": {
+    "class": "driveway"
+   },
+   "codes": {
+    "surface": [
+     [
+      "2110|2151",
+      "compacted"
+     ],
+     [
+      "2122",
+      "sett"
+     ],
+     [
+      "2123|2124|2125|2126|2131|2132|2139|2154",
+      "paving_stones"
+     ],
+     [
+      "2141",
+      "asphalt"
+     ],
+     [
+      "2142",
+      "concrete"
+     ],
+     [
+      "2150",
+      "unpaved"
+     ],
+     [
+      "2152|2153",
+      "grass_paver"
+     ],
+     [
+      "2121",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "nutzung_nr": "str|bb|bs"
+   },
+   "kind": "road_area",
+   "geom": "area",
+   "attrs": {
+    "surface": "inhalt_nr"
+   },
+   "codes": {
+    "surface": [
+     [
+      "2110|2151",
+      "compacted"
+     ],
+     [
+      "2122",
+      "sett"
+     ],
+     [
+      "2123|2124|2125|2126|2131|2132|2139|2154",
+      "paving_stones"
+     ],
+     [
+      "2141",
+      "asphalt"
+     ],
+     [
+      "2142",
+      "concrete"
+     ],
+     [
+      "2150",
+      "unpaved"
+     ],
+     [
+      "2152|2153",
+      "grass_paver"
+     ],
+     [
+      "2121",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "nutzung_nr": "p"
+   },
+   "kind": "parking",
+   "geom": "area",
+   "attrs": {
+    "surface": "inhalt_nr"
+   },
+   "codes": {
+    "surface": [
+     [
+      "2110|2151",
+      "compacted"
+     ],
+     [
+      "2122",
+      "sett"
+     ],
+     [
+      "2123|2124|2125|2126|2131|2132|2139|2154",
+      "paving_stones"
+     ],
+     [
+      "2141",
+      "asphalt"
+     ],
+     [
+      "2142",
+      "concrete"
+     ],
+     [
+      "2150",
+      "unpaved"
+     ],
+     [
+      "2152|2153",
+      "grass_paver"
+     ],
+     [
+      "2121",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,59 @@
+{
+ "id": "roads_at_vienna_kerb_ramps",
+ "name": "Wien Strasseninformationssystem: kerb lowerings (SIS Gehsteigabsenkungen)",
+ "license": "CC BY 4.0 (Stadt Wien, data.wien.gv.at)",
+ "notes": [
+  "Layer ogdwien:SISGEHSTEIGABSOGD of https://data.wien.gv.at/daten/geo (read 2026-12-13): points where the kerb is (or is not) lowered at crossings, ABSENKUNG_TXT = 'bis 3 cm abgesenkt', '0 cm abgesenkt', 'bis 5 cm abgesenkt', 'nicht abgesenkt' ...",
+  "-> furniture type kerb with kerb: 0 cm -> flush, bis 3 cm / bis 5 cm -> lowered, nicht abgesenkt -> raised (OSM kerb values)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   48.11,
+   16.18,
+   48.33,
+   16.58
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.wien.gv.at/daten/geo?service=WFS&version=2.0.0&request=GetFeature&typeNames=ogdwien:SISGEHSTEIGABSOGD&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "SIS_ID": "*"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {
+    "kerb": "ABSENKUNG_TXT"
+   },
+   "set": {
+    "type": "kerb"
+   },
+   "codes": {
+    "kerb": [
+     [
+      "0 cm*",
+      "flush"
+     ],
+     [
+      "bis*",
+      "lowered"
+     ],
+     [
+      "nicht*",
+      "raised"
+     ]
+    ]
+   }
+  }
+ ]
+}

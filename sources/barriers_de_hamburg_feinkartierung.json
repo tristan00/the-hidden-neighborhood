@@ -1,0 +1,92 @@
+{
+ "id": "barriers_de_hamburg_feinkartierung",
+ "name": "Hamburg Feinkartierung Strasse: kerbs, fences, railings, walls (lines)",
+ "license": "Datenlizenz Deutschland Namensnennung 2.0 (Freie und Hansestadt Hamburg, LGV)",
+ "notes": [
+  "Hamburg 'Feinkartierung Strasse' (detailed mapping of the public street space by the LGV/districts), WFS https://geodienste.hamburg.de/HH_WFS_Feinkartierung_Strasse, layers de.hh.up:linien, :punkte, :strassenflaechen (application/geo+json, lat,lon order; read 2026-12-13; not in the catalogue). inhalt_nr/inhalt = object class code and its text, nutzung_nr/nutzung = use of an area; the code meanings are the service's own text fields, read over three districts.",
+  "Lines by inhalt_nr: 2000 Bordstein -> barrier kerb, 2001 Hochbord -> kerb raised, 2002 Tiefbord -> kerb lowered, 4400 Zaun -> fence, 4440 Gelaender -> handrail, 4110 Mauer -> wall. 4150 Rinne (gutter) is not read."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   53.39,
+   9.73,
+   53.74,
+   10.33
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geodienste.hamburg.de/HH_WFS_Feinkartierung_Strasse?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=de.hh.up:linien&outputFormat=application/geo%2Bjson&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "latlon"
+ },
+ "rules": [
+  {
+   "match": {
+    "inhalt_nr": "2000"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "kerb"
+   }
+  },
+  {
+   "match": {
+    "inhalt_nr": "2001"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "kerb",
+    "kerb": "raised"
+   }
+  },
+  {
+   "match": {
+    "inhalt_nr": "2002"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "kerb",
+    "kerb": "lowered"
+   }
+  },
+  {
+   "match": {
+    "inhalt_nr": "4400"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "fence"
+   }
+  },
+  {
+   "match": {
+    "inhalt_nr": "4440"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "handrail"
+   }
+  },
+  {
+   "match": {
+    "inhalt_nr": "4110"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "wall"
+   }
+  }
+ ]
+}

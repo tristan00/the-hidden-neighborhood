@@ -1,0 +1,151 @@
+{
+ "id": "furniture_de_hamburg_feinkartierung",
+ "name": "Hamburg Feinkartierung Strasse: street furniture points (lamps, bollards, bike stands, benches, signals, cabinets)",
+ "license": "Datenlizenz Deutschland Namensnennung 2.0 (Freie und Hansestadt Hamburg, LGV)",
+ "notes": [
+  "Hamburg 'Feinkartierung Strasse' (detailed mapping of the public street space by the LGV/districts), WFS https://geodienste.hamburg.de/HH_WFS_Feinkartierung_Strasse, layers de.hh.up:linien, :punkte, :strassenflaechen (application/geo+json, lat,lon order; read 2026-12-13; not in the catalogue). inhalt_nr/inhalt = object class code and its text, nutzung_nr/nutzung = use of an area; the code meanings are the service's own text fields, read over three districts.",
+  "Points by inhalt_nr: 4520 Lampe, 4521 Haengelampe -> street_lamp; 5800 Verkehrsampel -> traffic_signals; 5600 Strassenschild -> sign (kind not stated); 5381 Poller, Pfosten, Wegesperre -> furniture bollard; 5340 Fahrradbuegel -> bicycle_parking; 5396 Bank -> bench; 4530 Kabelkasten, Kabelschrank -> street_cabinet; 5320 Tisch -> table; 1600 Pflanzkuebel -> planter; 5410 Kunst im oeffentlichen Raum -> artwork; 5520 Brunnen -> fountain; 5901 Buegel (barrier hoops) -> hoop; 5902 Findling -> boulder. Not read: 4522 Mast fuer Haengelampe, 4540 Kabelschacht, 5601 Fussgaengerleitsystem."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   53.39,
+   9.73,
+   53.74,
+   10.33
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geodienste.hamburg.de/HH_WFS_Feinkartierung_Strasse?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=de.hh.up:punkte&outputFormat=application/geo%2Bjson&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "latlon"
+ },
+ "rules": [
+  {
+   "match": {
+    "inhalt_nr": "4520|4521"
+   },
+   "kind": "street_lamp",
+   "geom": "point"
+  },
+  {
+   "match": {
+    "inhalt_nr": "5800"
+   },
+   "kind": "traffic_signals",
+   "geom": "point"
+  },
+  {
+   "match": {
+    "inhalt_nr": "5600"
+   },
+   "kind": "sign",
+   "geom": "point"
+  },
+  {
+   "match": {
+    "inhalt_nr": "5381"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "bollard"
+   }
+  },
+  {
+   "match": {
+    "inhalt_nr": "5340"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "bicycle_parking"
+   }
+  },
+  {
+   "match": {
+    "inhalt_nr": "5396"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "bench"
+   }
+  },
+  {
+   "match": {
+    "inhalt_nr": "4530"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "street_cabinet"
+   }
+  },
+  {
+   "match": {
+    "inhalt_nr": "5320"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "table"
+   }
+  },
+  {
+   "match": {
+    "inhalt_nr": "1600"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "planter"
+   }
+  },
+  {
+   "match": {
+    "inhalt_nr": "5410"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "artwork"
+   }
+  },
+  {
+   "match": {
+    "inhalt_nr": "5520"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "fountain"
+   }
+  },
+  {
+   "match": {
+    "inhalt_nr": "5901"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "hoop"
+   }
+  },
+  {
+   "match": {
+    "inhalt_nr": "5902"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "boulder"
+   }
+  }
+ ]
+}

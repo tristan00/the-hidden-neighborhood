@@ -1,0 +1,29 @@
+{
+ "id": "buildings_de_berlin_alkis_evidence",
+ "name": "Berlin ALKIS Gebaeude, around the place, for measured values",
+ "license": "Datenlizenz Deutschland Zero 2.0 (Geoportal Berlin / ALKIS Berlin)",
+ "notes": [
+  "The same records as buildings_de_berlin_alkis over a wider box, read only to measure values (storeys, heights, use) for buildings no source describes."
+ ],
+ "role": "evidence",
+ "adapter": "features",
+ "priority": 0,
+ "coverage": [
+  [
+   52.33,
+   13.08,
+   52.68,
+   13.77
+  ]
+ ],
+ "tile_zoom": 16,
+ "radius_m": 1000.0,
+ "rules_from": "buildings_de_berlin_alkis",
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gdi.berlin.de/services/wfs/alkis_gebaeude?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=alkis_gebaeude:gebaeude&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ }
+}

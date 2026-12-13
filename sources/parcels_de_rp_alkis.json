@@ -1,0 +1,41 @@
+{
+ "id": "parcels_de_rp_alkis",
+ "name": "Rheinland-Pfalz ALKIS vereinfacht Flurstueck (parcels)",
+ "license": "Datenlizenz Deutschland Namensnennung 2.0 (GeoBasis-DE/LVermGeoRP)",
+ "notes": [
+  "WFS 2.0 https://geo5.service24.rlp.de/wfs/alkis_rp.fcgi 'WFS RP ALKIS Vereinfacht', types ave:GebaeudeBauwerk and ave:Flurstueck, output application/json; subtype=geojson (GetCapabilities and GetFeature read 2026-12-13; lon,lat order for urn EPSG::4326). Parcel fields: idflurst = ALKIS object id of the parcel, flstkennz = Flurstueckskennzeichen, flaeche = amtliche Flaeche (m2), lagebeztxt = address, tntxt = land-use parts with their areas (not read: a parcel may hold several)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   48.96,
+   6.1,
+   50.95,
+   8.52
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geo5.service24.rlp.de/wfs/alkis_rp.fcgi?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=ave:Flurstueck&outputFormat=application/json;%20subtype=geojson&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "idflurst": "*"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "flstkennz|idflurst",
+    "recorded_area": "flaeche",
+    "address": "lagebeztxt"
+   }
+  }
+ ]
+}

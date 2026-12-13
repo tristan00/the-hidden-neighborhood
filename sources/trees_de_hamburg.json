@@ -1,0 +1,43 @@
+{
+ "id": "trees_de_hamburg",
+ "name": "Hamburg Strassenbaumkataster (street trees)",
+ "license": "Datenlizenz Deutschland Namensnennung 2.0 (Freie und Hansestadt Hamburg, BUKEA)",
+ "notes": [
+  "Layer de.hh.up:strassenbaumkataster of https://geodienste.hamburg.de/HH_WFS_Strassenbaumkataster (WFS 2.0, application/geo+json; read 2026-12-13; the catalogue's api.hamburg.de OGC API answered HTTP 500 that day): art_latein = botanical species, sorte_latein = cultivar, gattung_latein = genus, pflanzjahr = planting year, kronendurchmesser = crown diameter (m, the _z text field says 'x m'), stammumfang = trunk girth (cm, 'x cm').",
+  "The answer gives positions as lat,lon for srsName urn:ogc:def:crs:EPSG::4326 (axis latlon; checked with probe)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   53.39,
+   9.73,
+   53.74,
+   10.33
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://geodienste.hamburg.de/HH_WFS_Strassenbaumkataster?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=de.hh.up:strassenbaumkataster&outputFormat=application/geo%2Bjson&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "latlon"
+ },
+ "rules": [
+  {
+   "match": {
+    "baumid": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "sorte_latein|art_latein|gattung_latein",
+    "crown": "kronendurchmesser",
+    "circumference": "stammumfang",
+    "start_date": "pflanzjahr"
+   }
+  }
+ ]
+}

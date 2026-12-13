@@ -1,0 +1,112 @@
+{
+ "id": "furniture_de_berlin_strassenbefahrung",
+ "name": "Berlin Strassenbefahrung 2014: hydrants, bollards, bins, post boxes, signal masts, advertising columns, cabinets",
+ "license": "Datenlizenz Deutschland Zero 2.0 (Geoportal Berlin / SenUMVK)",
+ "notes": [
+  "Berlin Strassenbefahrung 2014 (mobile-mapping survey of all public streets), WFS https://gdi.berlin.de/services/wfs/strassenbefahrung, several layers asked at once as typeNames=(a)(b) (GeoServer; paging with startIndex runs across them, checked 2026-12-13). Codes: 'Datenformatbeschreibung Strassenbefahrung 2014' (https://gdi.berlin.de/data/strassenbefahrung/docs/Datenformatbeschreibung_Stra%C3%9Fenbefahrung_2014.pdf).",
+  "Point layers: aq_hydrant (HDT Hydrantenart 1 Ueberflurhydrant -> pillar, 2 Unterflurhydrant -> underground) -> furniture fire_hydrant; av_poller -> bollard; ah_abfallbehaelter_muellbox -> waste_basket; ak_briefkasten -> post_box; ag_werbesaeule -> advertising; ar1_kabelkasten (Kabelkasten/Schaltkasten) -> street_cabinet; at_mast_lsa (masts of traffic lights) -> traffic_signals. Benches (bj_sitzbank) are lines and bicycle stands (bq_fahrradstaender) areas: the prop concept reads points, so they are not read."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   52.33,
+   13.08,
+   52.68,
+   13.77
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gdi.berlin.de/services/wfs/strassenbefahrung?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=(strassenbefahrung:aq_hydrant)(strassenbefahrung:av_poller)(strassenbefahrung:ah_abfallbehaelter_muellbox)(strassenbefahrung:ak_briefkasten)(strassenbefahrung:ag_werbesaeule)(strassenbefahrung:ar1_kabelkasten)(strassenbefahrung:at_mast_lsa)&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "bezeichnun": "Hydrant"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "attrs": {
+    "hydrant_type": "hdt"
+   },
+   "set": {
+    "type": "fire_hydrant"
+   },
+   "codes": {
+    "hydrant_type": [
+     [
+      "1",
+      "pillar"
+     ],
+     [
+      "2",
+      "underground"
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "bezeichnun": "Poller"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "bollard"
+   }
+  },
+  {
+   "match": {
+    "bezeichnun": "Abfallbehaelter_Muellbox"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "waste_basket"
+   }
+  },
+  {
+   "match": {
+    "bezeichnun": "Briefkasten"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "post_box"
+   }
+  },
+  {
+   "match": {
+    "bezeichnun": "Werbesaeule"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "advertising"
+   }
+  },
+  {
+   "match": {
+    "bezeichnun": "Kabelkasten_Schaltkasten"
+   },
+   "kind": "furniture",
+   "geom": "point",
+   "set": {
+    "type": "street_cabinet"
+   }
+  },
+  {
+   "match": {
+    "bezeichnun": "Mast_LSA"
+   },
+   "kind": "traffic_signals",
+   "geom": "point"
+  }
+ ]
+}

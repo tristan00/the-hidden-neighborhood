@@ -1,0 +1,35 @@
+{
+ "id": "ortho_de_nrw_dop10",
+ "name": "Nordrhein-Westfalen DOP10 (Geobasis NRW WMS), RGB",
+ "license": "Datenlizenz Deutschland Zero 2.0 (Geobasis NRW)",
+ "notes": [
+  "Layer nw_dop_rgb of https://www.wms.nrw.de/geobasis/wms_nw_dop (GetCapabilities read 2026-12-13): the latest 10 cm colour orthophotos of NRW. Asked at 0.15 m, the finest the concepts use (as ortho_nl).",
+  "GetCapabilities MaxWidth 5000; pieces of 4000. Flight date per tile: GetFeatureInfo on layer nw_dop_utm_info, field Bildflugdatum (not read here). CIR is layer nw_dop_cir, not read."
+ ],
+ "role": "raster",
+ "adapter": "wms",
+ "priority": 0,
+ "provides": "ortho",
+ "coverage": [
+  [
+   50.32,
+   5.86,
+   52.53,
+   9.46
+  ]
+ ],
+ "tile_zoom": 0,
+ "params": {
+  "url": "https://www.wms.nrw.de/geobasis/wms_nw_dop?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=nw_dop_rgb&STYLES=&CRS=EPSG:3857&BBOX={minx},{miny},{maxx},{maxy}&WIDTH={width}&HEIGHT={height}&FORMAT=image/jpeg",
+  "format": "rgb",
+  "bands": [
+   "red",
+   "green",
+   "blue"
+  ],
+  "pixel_m": 0.15,
+  "max_px": 4000,
+  "max_nodata_share": 0.5
+ },
+ "radius_m": 260.0
+}

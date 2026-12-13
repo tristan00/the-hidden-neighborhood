@@ -1,0 +1,40 @@
+{
+ "id": "parcels_de_nrw_alkis",
+ "name": "Nordrhein-Westfalen ALKIS vereinfacht Flurstueck (OGC API lika)",
+ "license": "Datenlizenz Deutschland Zero 2.0 (Geobasis NRW)",
+ "notes": [
+  "Collection flurstueck of https://ogc-api.nrw.de/lika/v1 (ALKIS vereinfacht; read 2026-12-13): flurstid = ALKIS object id of the parcel, flaeche = amtliche Flaeche (m2), gemarkung/flur/flstnrzae/flstnrnen = the parts of the Flurstueckskennzeichen, lagebeztxt = address, tntxt = land-use parts with their areas (not read: a parcel may hold several)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 45,
+ "coverage": [
+  [
+   50.32,
+   5.86,
+   52.53,
+   9.46
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "ogc_api",
+  "url": "https://ogc-api.nrw.de/lika/v1/collections/flurstueck/items?bbox={w},{s},{e},{n}&limit=1000&f=json",
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "flurstid": "*"
+   },
+   "kind": "parcel",
+   "geom": "area",
+   "attrs": {
+    "parcel_id": "flurstid",
+    "recorded_area": "flaeche",
+    "address": "lagebeztxt"
+   }
+  }
+ ]
+}

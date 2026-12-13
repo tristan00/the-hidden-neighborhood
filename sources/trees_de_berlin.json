@@ -1,0 +1,61 @@
+{
+ "id": "trees_de_berlin",
+ "name": "Berlin Baumbestand: street trees (strassenbaeume)",
+ "license": "Datenlizenz Deutschland Zero 2.0 (Geoportal Berlin / Strassen- und Gruenflaechenaemter)",
+ "notes": [
+  "Fields (Berlin Baumbestand WFS https://gdi.berlin.de/services/wfs/baumbestand, read 2026-12-13): art_bot = botanical species, gattung = genus, art_gruppe = Laubbaeume (broadleaved) / Nadelbaeume (needleleaved) / other groups, baumhoehe = height (m), kronedurch = crown diameter (m), stammumfg = trunk girth (cm), pflanzjahr = planting year. art_gruppe Laubbaeume -> leaf_type broadleaved, Nadelbaeume -> needleleaved; other groups (Obstbaeume, Grosstraeucher) state no leaf type.",
+  "Layer baumbestand:strassenbaeume: street trees of the districts' tree registers."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   52.33,
+   13.08,
+   52.68,
+   13.77
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gdi.berlin.de/services/wfs/baumbestand?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=baumbestand:strassenbaeume&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "gisid": "*"
+   },
+   "kind": "tree",
+   "geom": "point",
+   "attrs": {
+    "species": "art_bot|gattung",
+    "height": "baumhoehe",
+    "crown": "kronedurch",
+    "circumference": "stammumfg",
+    "start_date": "pflanzjahr",
+    "leaf_type": "art_gruppe"
+   },
+   "codes": {
+    "leaf_type": [
+     [
+      "Laubbäume",
+      "broadleaved"
+     ],
+     [
+      "Nadelbäume",
+      "needleleaved"
+     ],
+     [
+      "*",
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

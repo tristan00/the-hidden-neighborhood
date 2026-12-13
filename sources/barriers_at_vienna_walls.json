@@ -1,0 +1,59 @@
+{
+ "id": "barriers_at_vienna_walls",
+ "name": "Wien Bauwerkskataster: walls (Mauer ohne ASFINAG und WL)",
+ "license": "CC BY 4.0 (Stadt Wien, data.wien.gv.at)",
+ "notes": [
+  "Layer ogdwien:MAUEROGD 'Mauer ohne ASFINAG und WL' of https://data.wien.gv.at/daten/geo (read 2026-12-13): wall lines of the city's engineering-structures register (MA 29), KONSTRUKTION = Mauern or Wannenbauwerke (trough walls of road underpasses, which hold back earth), BAUJAHR = year built, OBJEKT = name.",
+  "KONSTRUKTION Mauern -> wall, Wannenbauwerke -> retaining_wall; records with no KONSTRUKTION are walls of the register with the kind not stated (type wall: the layer holds only walls).",
+  "The FMZK wall polygons (ogdwien:FMZKMAUOGD, F_KLASSE 71 Mauer / 73 Sockelzaun) are areas; the barrier concept reads lines only, so they are not read (see REPORT)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   48.11,
+   16.18,
+   48.33,
+   16.58
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://data.wien.gv.at/daten/geo?service=WFS&version=2.0.0&request=GetFeature&typeNames=ogdwien:MAUEROGD&outputFormat=application/json&srsName=EPSG:4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "KONSTRUKTION": "Wannenbauwerke"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "attrs": {
+    "start_date": "BAUJAHR"
+   },
+   "set": {
+    "type": "retaining_wall"
+   },
+   "group": "b"
+  },
+  {
+   "match": {
+    "OBJECTID": "*"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "attrs": {
+    "start_date": "BAUJAHR"
+   },
+   "set": {
+    "type": "wall"
+   },
+   "group": "b"
+  }
+ ]
+}

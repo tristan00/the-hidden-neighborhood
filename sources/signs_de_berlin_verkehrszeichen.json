@@ -1,0 +1,73 @@
+{
+ "id": "signs_de_berlin_verkehrszeichen",
+ "name": "Berlin Verkehrszeichen (traffic signs, Strassenbefahrung layer aa_verkehrszeichen)",
+ "license": "Datenlizenz Deutschland Zero 2.0 (Geoportal Berlin / SenUMVK)",
+ "notes": [
+  "Layer strassenbefahrung:aa_verkehrszeichen of https://gdi.berlin.de/services/wfs/strassenbefahrung (read 2026-12-13): one point per sign post, vkz_zeiche = the StVO sign numbers on it, main sign first (Verkehrszeichenkatalog VzKat / StVO Anlagen 1-3), auf = mounting (Rohrpfosten ...), mast_id.",
+  "Main sign number -> sign type: 206 Halt. Vorfahrt gewaehren! -> stop, 205 Vorfahrt gewaehren! -> give_way, 274 Zulaessige Hoechstgeschwindigkeit -> speed_limit, 267 Verbot der Einfahrt -> no_entry, 220 Einbahnstrasse -> one_way, 314 Parken -> parking, 136 Kinder -> school. Other signs keep type unread (the posts still stand)."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   52.33,
+   13.08,
+   52.68,
+   13.77
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gdi.berlin.de/services/wfs/strassenbefahrung?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=strassenbefahrung:aa_verkehrszeichen&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 20,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "vkz_zeiche": "*"
+   },
+   "kind": "sign",
+   "geom": "point",
+   "attrs": {
+    "type": "vkz_zeiche",
+    "signs": "vkz_zeiche"
+   },
+   "codes": {
+    "type": [
+     [
+      "206|206,*|206-*",
+      "stop"
+     ],
+     [
+      "205|205,*|205-*",
+      "give_way"
+     ],
+     [
+      "274|274,*|274-*",
+      "speed_limit"
+     ],
+     [
+      "267|267,*|267-*",
+      "no_entry"
+     ],
+     [
+      "220|220,*|220-*",
+      "one_way"
+     ],
+     [
+      "314|314,*|314-*",
+      "parking"
+     ],
+     [
+      "136|136,*|136-*",
+      "school"
+     ]
+    ]
+   }
+  }
+ ]
+}

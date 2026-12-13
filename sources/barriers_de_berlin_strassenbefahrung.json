@@ -1,0 +1,83 @@
+{
+ "id": "barriers_de_berlin_strassenbefahrung",
+ "name": "Berlin Strassenbefahrung 2014: walls, railings, guard rails, pedestrian guard railings",
+ "license": "Datenlizenz Deutschland Zero 2.0 (Geoportal Berlin / SenUMVK)",
+ "notes": [
+  "Berlin Strassenbefahrung 2014 (mobile-mapping survey of all public streets), WFS https://gdi.berlin.de/services/wfs/strassenbefahrung, several layers asked at once as typeNames=(a)(b) (GeoServer; paging with startIndex runs across them, checked 2026-12-13). Codes: 'Datenformatbeschreibung Strassenbefahrung 2014' (https://gdi.berlin.de/data/strassenbefahrung/docs/Datenformatbeschreibung_Stra%C3%9Fenbefahrung_2014.pdf).",
+  "bh_mauer (Mauer): HMS 'Hoehe in m ab Gelaendeoberkante' 1 = >1,50 m (Mauer), 2 = <1,50 m (Stuetzmauer) -> 1 wall, 2 retaining_wall. bf_gelaender (Handlaeufe und Absturzsicherungen) -> handrail. bg_leitplanke (passive Schutzeinrichtung) -> guard_rail. bb_verkehrsschutzgitter (pedestrian guard railings along kerbs) -> fence.",
+  "In the Mitte pilot district some attributes are missing (document); the layers themselves cover all districts."
+ ],
+ "role": "facts",
+ "adapter": "features",
+ "priority": 60,
+ "coverage": [
+  [
+   52.33,
+   13.08,
+   52.68,
+   13.77
+  ]
+ ],
+ "tile_zoom": 16,
+ "params": {
+  "protocol": "wfs",
+  "url": "https://gdi.berlin.de/services/wfs/strassenbefahrung?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&typeNames=(strassenbefahrung:bh_mauer)(strassenbefahrung:bf_gelaender)(strassenbefahrung:bg_leitplanke)(strassenbefahrung:bb_verkehrsschutzgitter)&outputFormat=application/json&srsName=urn:ogc:def:crs:EPSG::4326&bbox={s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326&count={count}&startIndex={start}",
+  "page": 1000,
+  "max_pages": 10,
+  "axis": "lonlat"
+ },
+ "rules": [
+  {
+   "match": {
+    "bezeichnun": "Mauer"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "attrs": {
+    "type": "hms"
+   },
+   "codes": {
+    "type": [
+     [
+      "1",
+      "wall"
+     ],
+     [
+      "2",
+      "retaining_wall"
+     ]
+    ]
+   }
+  },
+  {
+   "match": {
+    "bezeichnun": "Gelaender"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "handrail"
+   }
+  },
+  {
+   "match": {
+    "bezeichnun": "Leitplanke"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "guard_rail"
+   }
+  },
+  {
+   "match": {
+    "bezeichnun": "Verkehrsschutzgitter"
+   },
+   "kind": "barrier",
+   "geom": "line",
+   "set": {
+    "type": "fence"
+   }
+  }
+ ]
+}
