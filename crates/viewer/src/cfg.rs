@@ -178,8 +178,27 @@ pub struct Tree {
     pub trunk_min: f64,
     pub trunk_sides: usize,
     pub crown_segments: usize,
-    pub crown_rings: usize,
     pub needle_dim: f64,
+    /// leaf type (or default) -> form drawn for a crown with no form
+    pub unknown_form: BTreeMap<String, String>,
+    pub form: BTreeMap<String, Form>,
+    pub palm: Palm,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Form {
+    /// [height up the crown 0..1, radius share 0..1]
+    pub outline: Vec<[f64; 2]>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Palm {
+    pub fronds: usize,
+    pub width: f64,
+    /// a leaf's midrib: [share of the crown radius out, height over its base in crown radii, width share]
+    pub blade: Vec<[f64; 3]>,
 }
 
 #[derive(Deserialize)]
@@ -236,6 +255,14 @@ pub fn load(defs: &Path) -> Result<(Cfg, Palette)> {
     let read = |n: &str| std::fs::read_to_string(defs.join(n)).with_context(|| format!("reading {}", defs.join(n).display()));
     let cfg: Cfg = toml::from_str(&read("viewer.toml")?).context("defs/viewer.toml")?;
     let pal: Palette = toml::from_str(&read("render.toml")?).context("defs/render.toml")?;
+    anyhow::ensure!(cfg.tree.unknown_form.contains_key("default"), "defs/viewer.toml: [tree] unknown_form needs a default entry");
+    for f in cfg.tree.unknown_form.values() {
+        anyhow::ensure!(cfg.tree.form.contains_key(f), "defs/viewer.toml: unknown_form names {f}, which has no [tree.form.{f}]");
+    }
+    for (name, f) in &cfg.tree.form {
+        anyhow::ensure!(cfg.tree.palm.blade.len() >= 2, "defs/viewer.toml: [tree.palm] blade needs two points or more");
+        anyhow::ensure!(name == "palm" || (f.outline.len() >= 2 && f.outline.windows(2).all(|w| w[1][0] > w[0][0])), "defs/viewer.toml: [tree.form.{name}] outline needs points of rising t");
+    }
     for (name, has) in [("building.wall", cfg.building.wall.contains_key("default")), ("building.roof", cfg.building.roof.contains_key("default")), ("barrier.thickness", cfg.barrier.thickness.contains_key("default")), ("prop", cfg.prop.contains_key("default"))] {
         anyhow::ensure!(has, "defs/viewer.toml: [{name}] needs a default entry");
     }

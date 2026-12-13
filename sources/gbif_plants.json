@@ -1,0 +1,22 @@
+{
+ "id": "gbif_plants",
+ "name": "GBIF occurrence records of tree genera (around the place, for measured values)",
+ "license": "GBIF.org occurrence data, CC0 / CC BY per dataset",
+ "notes": [
+  "keyless GBIF API v1 (https://techdocs.gbif.org/en/openapi/): species/match (verbose: with its alternatives, for names several kingdoms share) turns each genus of defs/flora.toml into its key; occurrence/search with facet=genusKey counts records of those genera in the square",
+  "radius_m 5000: a 10 km square, the scale of a city district; the earlier versions read +-0.15 deg (about 17 km) for plants",
+  "facetLimit 300 is above the number of genera in defs/flora.toml, so no genus is cut off",
+  "min_confidence 90: GBIF's match confidence for an exact genus name is 94-99"
+ ],
+ "role": "evidence",
+ "adapter": "gbif_facets",
+ "priority": 0,
+ "coverage": "global",
+ "tile_zoom": 0,
+ "radius_m": 5000.0,
+ "params": {
+  "match_url": "https://api.gbif.org/v1/species/match?name={name}&rank=GENUS&kingdom=Plantae&strict=true&verbose=true",
+  "count_url": "https://api.gbif.org/v1/occurrence/search?decimalLatitude={s},{n}&decimalLongitude={w},{e}&{taxa}&occurrenceStatus=PRESENT&limit=0&facet=genusKey&facetLimit=300",
+  "min_confidence": 90
+ }
+}

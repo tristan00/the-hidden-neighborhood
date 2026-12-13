@@ -179,6 +179,10 @@ pub struct Tree {
     pub crown: f64,
     pub crown_base: f64,
     pub leaf: String,
+    /// crown form class (empty: unknown)
+    pub form: String,
+    /// stated trunk diameter (m), 0 when not stated
+    pub trunk: f64,
 }
 
 #[derive(Deserialize, Default)]

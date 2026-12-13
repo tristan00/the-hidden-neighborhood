@@ -143,30 +143,56 @@ impl Mesh {
             self.tri([ring[0][0], ring[0][1], z1], [ring[k][0], ring[k][1], z1], [ring[k + 1][0], ring[k + 1][1], z1], col);
         }
     }
-    fn ellipsoid(&mut self, c: P3, rx: f64, rz: f64, seg: usize, rings: usize, col: [f32; 3]) {
-        let at = |i: usize, j: usize| -> P3 {
-            let th = std::f64::consts::PI * j as f64 / rings as f64;
-            let ph = std::f64::consts::TAU * i as f64 / seg as f64;
-            [c[0] + rx * th.sin() * ph.cos(), c[1] + rx * th.sin() * ph.sin(), c[2] + rz * th.cos()]
+    /// a solid of revolution about the vertical through c from z0 to z1: outline points [t, share]
+    /// give the radius r * share at height z0 + t (z1 - z0); open ends are closed flat
+    fn revolve(&mut self, c: Pt, r: f64, z0: f64, z1: f64, outline: &[[f64; 2]], seg: usize, col: [f32; 3]) {
+        let at = |k: usize, i: usize| -> P3 {
+            let a = std::f64::consts::TAU * i as f64 / seg as f64;
+            let [t, s] = outline[k];
+            [c[0] + r * s * a.cos(), c[1] + r * s * a.sin(), z0 + t * (z1 - z0)]
         };
-        for j in 0..rings {
+        for k in 0..outline.len() - 1 {
             for i in 0..seg {
-                let (a, b, cc, d) = (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
-                if j > 0 {
-                    self.tri(a, d, b, col);
+                let (a, b, cc, d) = (at(k, i), at(k, i + 1), at(k + 1, i + 1), at(k + 1, i));
+                if outline[k][1] > 0.0 {
+                    self.tri(a, b, cc, col);
                 }
-                if j + 1 < rings {
-                    self.tri(b, d, cc, col);
+                if outline[k + 1][1] > 0.0 {
+                    self.tri(a, cc, d, col);
+                }
+            }
+        }
+        // flat ends where the outline does not close
+        for (k, up) in [(0, false), (outline.len() - 1, true)] {
+            if outline[k][1] <= 0.0 {
+                continue;
+            }
+            let z = z0 + outline[k][0] * (z1 - z0);
+            for i in 0..seg {
+                let (p, q) = (at(k, i), at(k, i + 1));
+                if up {
+                    self.tri(p, q, [c[0], c[1], z], col);
+                } else {
+                    self.tri(q, p, [c[0], c[1], z], col);
                 }
             }
         }
     }
-    fn cone(&mut self, c: Pt, r: f64, z0: f64, z1: f64, seg: usize, col: [f32; 3]) {
-        for i in 0..seg {
-            let (a0, a1) = (std::f64::consts::TAU * i as f64 / seg as f64, std::f64::consts::TAU * (i + 1) as f64 / seg as f64);
-            let (p, q) = ([c[0] + r * a0.cos(), c[1] + r * a0.sin(), z0], [c[0] + r * a1.cos(), c[1] + r * a1.sin(), z0]);
-            self.tri(p, q, [c[0], c[1], z1], col);
-            self.tri(q, p, [c[0], c[1], z0], col);
+    /// a palm's leaves: blades from the top outward to the crown radius, their tips hanging
+    fn palm(&mut self, top: P3, r: f64, p: &crate::cfg::Palm, col: [f32; 3]) {
+        for i in 0..p.fronds {
+            let a = std::f64::consts::TAU * i as f64 / p.fronds as f64;
+            let (dx, dy) = (a.cos(), a.sin());
+            let w = r * p.width / 2.0;
+            let path: Vec<(f64, f64, f64)> = p.blade.iter().map(|b| (b[0], b[1], b[2])).collect();
+            let pt = |(f, z, _): (f64, f64, f64), side: f64, wd: f64| -> P3 { [top[0] + dx * r * f - dy * wd * side, top[1] + dy * r * f + dx * wd * side, top[2] + z * r] };
+            for k in 0..path.len() - 1 {
+                let (a0, a1) = (path[k], path[k + 1]);
+                let (l0, r0, l1, r1) = (pt(a0, -1.0, w * a0.2), pt(a0, 1.0, w * a0.2), pt(a1, -1.0, w * a1.2), pt(a1, 1.0, w * a1.2));
+                // both faces (a leaf is seen from above and below)
+                self.quad(l0, r0, r1, l1, col);
+                self.quad(l0, l1, r1, r0, col);
+            }
         }
     }
 }
@@ -318,22 +344,25 @@ pub fn build(map: &Map, cfg: &Cfg, pal: &Palette) -> Mesh {
             along += len;
         }
     }
-    // trees: trunk to the crown's middle, crown an ellipsoid or (needle-leaved) a cone
+    // trees: a trunk to the crown's middle, the crown a solid of revolution with its form's outline
+    // (defs/viewer.toml [tree.form]); a palm: a trunk to its top and a rosette of leaves
     let t = &cfg.tree;
     for tr in &map.trees {
         m.rigid = m.terrain.as_ref().map(|g| g.at(tr.p));
-        let r = (tr.crown * t.trunk_ratio).max(t.trunk_min);
+        let r = if tr.trunk > 0.0 { tr.trunk / 2.0 } else { (tr.crown * t.trunk_ratio).max(t.trunk_min) };
+        let form = if tr.form.is_empty() || !t.form.contains_key(&tr.form) { pick(&t.unknown_form, &tr.leaf).as_str() } else { tr.form.as_str() };
+        let col = if tr.leaf == "needleleaved" { lin(pal.tree.map(|v| (v as f64 * t.needle_dim) as u8)) } else { lin(pal.tree) };
+        if form == "palm" {
+            m.cylinder(tr.p, r, 0.0, tr.height, t.trunk_sides, lin(t.trunk));
+            m.palm([tr.p[0], tr.p[1], tr.height], tr.crown / 2.0, &t.palm, col);
+            continue;
+        }
         let mid = (tr.crown_base + tr.height) / 2.0;
         m.cylinder(tr.p, r, 0.0, mid, t.trunk_sides, lin(t.trunk));
         if tr.height <= tr.crown_base {
             continue;
         }
-        if tr.leaf == "needleleaved" {
-            let c = pal.tree.map(|v| (v as f64 * t.needle_dim) as u8);
-            m.cone(tr.p, tr.crown / 2.0, tr.crown_base, tr.height, t.crown_segments, lin(c));
-        } else {
-            m.ellipsoid([tr.p[0], tr.p[1], mid], tr.crown / 2.0, (tr.height - tr.crown_base) / 2.0, t.crown_segments, t.crown_rings, lin(pal.tree));
-        }
+        m.revolve(tr.p, tr.crown / 2.0, tr.crown_base, tr.height, &t.form[form].outline, t.crown_segments, col);
     }
     m.rigid = None;
     for s in &map.shrubs {

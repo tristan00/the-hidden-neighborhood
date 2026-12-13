@@ -1,0 +1,357 @@
+# Tree botany: what a tree's botanical name says about it, keyed by genus (never by region).
+# Read by the tree concept (crates/mapmaker/src/concepts/tree.rs, tree_name.rs). A tree's genus comes
+# from its source (OSM genus/species/taxon tags, a city inventory's botanical or common name); the
+# tables below then give its leaf type, leaf cycle and crown form. Stated tags (leaf_type,
+# leaf_cycle) always win over these tables.
+#
+# leaf / cycle: the genus's botanical character, in the values of the OSM keys leaf_type
+# (broadleaved, needleleaved) and leaf_cycle (deciduous, evergreen), as the OSM wiki pages
+# Key:leaf_type and Key:leaf_cycle define them. A genus whose species differ (Quercus, Magnolia,
+# Prunus, Ilex) has no cycle here; its species entries give it.
+#
+# form: the crown shape class of the genus's planted species, as the crown-shape entries of the
+# USDA Forest Service / University of Florida IFAS tree fact sheets (Gilman & Watson 1993-94, ENH
+# and ST series) name them: round (round or oval: widest near the middle), conical (pyramidal:
+# widest near the base, narrowing to a leader), columnar (narrow, upright, sides near parallel),
+# vase (narrow at the base, widening upward), spreading (wider above the middle, flat-topped),
+# weeping (branches hanging), palm. Where a sheet lists two shapes the first is taken. The crown's
+# size is never taken from here: height, width and crown base are measured (lidar) or stated.
+# NOTE: this table was written from those sheets' classes, not re-read line by line during the
+# port (the EDIS site refused automated reading); check a row against its sheet when editing it.
+forms = ["round", "conical", "columnar", "vase", "spreading", "weeping", "palm"]
+
+# words in a cultivar or species name that name the crown form of that cultivar, whatever its genus
+# (the horticultural Latin epithets: fastigiata, columnaris, pyramidalis, stricta, erecta, italica
+# for upright cultivars; pendula and tristis for weeping ones, as cultivar names use them)
+[cultivar]
+columnar = ["fastigiat", "columnar", "pyramidal", "stricta", "erecta", "italica", "upright"]
+weeping = ["pendul", "weeping", "tristis", "pleureur"]
+
+[genus]
+# conifers
+Abies = { leaf = "needleleaved", cycle = "evergreen", form = "conical" }        # Abies concolor
+Calocedrus = { leaf = "needleleaved", cycle = "evergreen", form = "columnar" }  # Calocedrus decurrens
+Cedrus = { leaf = "needleleaved", cycle = "evergreen", form = "conical" }       # Cedrus deodara
+Chamaecyparis = { leaf = "needleleaved", cycle = "evergreen", form = "conical" } # Chamaecyparis lawsoniana
+Cryptomeria = { leaf = "needleleaved", cycle = "evergreen", form = "conical" }  # Cryptomeria japonica
+Cupressus = { leaf = "needleleaved", cycle = "evergreen", form = "columnar" }   # Cupressus sempervirens
+Cupressocyparis = { leaf = "needleleaved", cycle = "evergreen", form = "conical" } # x Cupressocyparis leylandii
+Juniperus = { leaf = "needleleaved", cycle = "evergreen", form = "conical" }    # Juniperus virginiana
+Larix = { leaf = "needleleaved", cycle = "deciduous", form = "conical" }        # Larix decidua
+Metasequoia = { leaf = "needleleaved", cycle = "deciduous", form = "conical" }  # Metasequoia glyptostroboides
+Picea = { leaf = "needleleaved", cycle = "evergreen", form = "conical" }        # Picea abies, P. pungens
+Pinus = { leaf = "needleleaved", cycle = "evergreen", form = "conical" }        # Pinus strobus, P. nigra
+Pseudotsuga = { leaf = "needleleaved", cycle = "evergreen", form = "conical" }  # Pseudotsuga menziesii
+Sequoia = { leaf = "needleleaved", cycle = "evergreen", form = "conical" }      # Sequoia sempervirens
+Sequoiadendron = { leaf = "needleleaved", cycle = "evergreen", form = "conical" } # Sequoiadendron giganteum
+Taxodium = { leaf = "needleleaved", cycle = "deciduous", form = "conical" }     # Taxodium distichum
+Taxus = { leaf = "needleleaved", cycle = "evergreen", form = "round" }          # Taxus baccata
+Thuja = { leaf = "needleleaved", cycle = "evergreen", form = "conical" }        # Thuja occidentalis
+Tsuga = { leaf = "needleleaved", cycle = "evergreen", form = "conical" }        # Tsuga canadensis
+# Ginkgo: a fan-leaved gymnosperm, broadleaved in OSM's leaf_type (Key:leaf_type)
+Ginkgo = { leaf = "broadleaved", cycle = "deciduous", form = "conical" }        # Ginkgo biloba
+# broadleaved, deciduous
+Acer = { leaf = "broadleaved", cycle = "deciduous", form = "round" }            # Acer rubrum, A. platanoides
+Aesculus = { leaf = "broadleaved", cycle = "deciduous", form = "round" }        # Aesculus hippocastanum
+Ailanthus = { leaf = "broadleaved", cycle = "deciduous", form = "round" }       # Ailanthus altissima
+Albizia = { leaf = "broadleaved", cycle = "deciduous", form = "vase" }          # Albizia julibrissin
+Alnus = { leaf = "broadleaved", cycle = "deciduous", form = "conical" }         # Alnus glutinosa
+Amelanchier = { leaf = "broadleaved", cycle = "deciduous", form = "round" }     # Amelanchier arborea
+Betula = { leaf = "broadleaved", cycle = "deciduous", form = "round" }          # Betula nigra
+Carpinus = { leaf = "broadleaved", cycle = "deciduous", form = "round" }        # Carpinus betulus
+Carya = { leaf = "broadleaved", cycle = "deciduous", form = "round" }           # Carya illinoinensis
+Castanea = { leaf = "broadleaved", cycle = "deciduous", form = "round" }        # Castanea sativa
+Catalpa = { leaf = "broadleaved", cycle = "deciduous", form = "round" }         # Catalpa speciosa
+Celtis = { leaf = "broadleaved", cycle = "deciduous", form = "round" }          # Celtis occidentalis, C. australis
+Cercidiphyllum = { leaf = "broadleaved", cycle = "deciduous", form = "conical" } # Cercidiphyllum japonicum
+Cercis = { leaf = "broadleaved", cycle = "deciduous", form = "round" }          # Cercis canadensis
+Cladrastis = { leaf = "broadleaved", cycle = "deciduous", form = "round" }      # Cladrastis kentukea
+Cornus = { leaf = "broadleaved", cycle = "deciduous", form = "round" }          # Cornus florida
+Corylus = { leaf = "broadleaved", cycle = "deciduous", form = "conical" }       # Corylus colurna
+Crataegus = { leaf = "broadleaved", cycle = "deciduous", form = "round" }       # Crataegus phaenopyrum
+Diospyros = { leaf = "broadleaved", cycle = "deciduous", form = "round" }       # Diospyros virginiana
+Fagus = { leaf = "broadleaved", cycle = "deciduous", form = "round" }           # Fagus sylvatica
+Fraxinus = { leaf = "broadleaved", cycle = "deciduous", form = "round" }        # Fraxinus pennsylvanica
+Gleditsia = { leaf = "broadleaved", cycle = "deciduous", form = "vase" }        # Gleditsia triacanthos inermis
+Gymnocladus = { leaf = "broadleaved", cycle = "deciduous", form = "round" }     # Gymnocladus dioicus
+Juglans = { leaf = "broadleaved", cycle = "deciduous", form = "round" }         # Juglans nigra
+Koelreuteria = { leaf = "broadleaved", cycle = "deciduous", form = "round" }    # Koelreuteria paniculata
+Lagerstroemia = { leaf = "broadleaved", cycle = "deciduous", form = "vase" }    # Lagerstroemia indica
+Liquidambar = { leaf = "broadleaved", cycle = "deciduous", form = "conical" }   # Liquidambar styraciflua
+Liriodendron = { leaf = "broadleaved", cycle = "deciduous", form = "conical" }  # Liriodendron tulipifera
+Maclura = { leaf = "broadleaved", cycle = "deciduous", form = "round" }         # Maclura pomifera
+Malus = { leaf = "broadleaved", cycle = "deciduous", form = "round" }           # Malus (crabapples)
+Melia = { leaf = "broadleaved", cycle = "deciduous", form = "round" }           # Melia azedarach
+Morus = { leaf = "broadleaved", cycle = "deciduous", form = "round" }           # Morus alba
+Nyssa = { leaf = "broadleaved", cycle = "deciduous", form = "conical" }         # Nyssa sylvatica
+Ostrya = { leaf = "broadleaved", cycle = "deciduous", form = "round" }          # Ostrya virginiana
+Parrotia = { leaf = "broadleaved", cycle = "deciduous", form = "round" }        # Parrotia persica
+Paulownia = { leaf = "broadleaved", cycle = "deciduous", form = "round" }       # Paulownia tomentosa
+Platanus = { leaf = "broadleaved", cycle = "deciduous", form = "round" }        # Platanus x acerifolia
+Populus = { leaf = "broadleaved", cycle = "deciduous", form = "round" }         # Populus deltoides
+Pyrus = { leaf = "broadleaved", cycle = "deciduous", form = "round" }           # Pyrus calleryana
+Robinia = { leaf = "broadleaved", cycle = "deciduous", form = "round" }         # Robinia pseudoacacia
+Salix = { leaf = "broadleaved", cycle = "deciduous", form = "round" }           # Salix alba
+Sassafras = { leaf = "broadleaved", cycle = "deciduous", form = "round" }       # Sassafras albidum
+Sophora = { leaf = "broadleaved", cycle = "deciduous", form = "round" }         # Sophora japonica (now Styphnolobium)
+Sorbus = { leaf = "broadleaved", cycle = "deciduous", form = "round" }          # Sorbus aucuparia
+Styphnolobium = { leaf = "broadleaved", cycle = "deciduous", form = "round" }   # Styphnolobium japonicum
+Syringa = { leaf = "broadleaved", cycle = "deciduous", form = "round" }         # Syringa reticulata
+Tilia = { leaf = "broadleaved", cycle = "deciduous", form = "conical" }         # Tilia cordata
+Ulmus = { leaf = "broadleaved", cycle = "deciduous", form = "vase" }            # Ulmus americana
+Zelkova = { leaf = "broadleaved", cycle = "deciduous", form = "vase" }          # Zelkova serrata
+# broadleaved, species differ in cycle (given per species below)
+Ilex = { leaf = "broadleaved", form = "conical" }                                # Ilex opaca
+Magnolia = { leaf = "broadleaved", form = "round" }                              # Magnolia x soulangeana
+Prunus = { leaf = "broadleaved", form = "round" }                                # Prunus serrulata, P. cerasifera
+Quercus = { leaf = "broadleaved", form = "round" }                               # Quercus rubra, Q. robur
+# broadleaved, evergreen
+Acacia = { leaf = "broadleaved", cycle = "evergreen", form = "spreading" }      # Acacia dealbata
+Arbutus = { leaf = "broadleaved", cycle = "evergreen", form = "round" }         # Arbutus unedo
+Ceratonia = { leaf = "broadleaved", cycle = "evergreen", form = "round" }       # Ceratonia siliqua
+Eucalyptus = { leaf = "broadleaved", cycle = "evergreen", form = "round" }      # Eucalyptus camaldulensis
+Ficus = { leaf = "broadleaved", cycle = "evergreen", form = "spreading" }       # Ficus microcarpa
+Laurus = { leaf = "broadleaved", cycle = "evergreen", form = "round" }          # Laurus nobilis
+Ligustrum = { leaf = "broadleaved", cycle = "evergreen", form = "round" }       # Ligustrum lucidum
+Olea = { leaf = "broadleaved", cycle = "evergreen", form = "round" }            # Olea europaea
+Photinia = { leaf = "broadleaved", cycle = "evergreen", form = "round" }        # Photinia x fraseri
+Pittosporum = { leaf = "broadleaved", cycle = "evergreen", form = "round" }     # Pittosporum tobira
+Schinus = { leaf = "broadleaved", cycle = "evergreen", form = "weeping" }       # Schinus molle
+# palms (monocots: broadleaved in OSM's leaf_type, evergreen)
+Butia = { leaf = "broadleaved", cycle = "evergreen", form = "palm" }
+Chamaerops = { leaf = "broadleaved", cycle = "evergreen", form = "palm" }
+Phoenix = { leaf = "broadleaved", cycle = "evergreen", form = "palm" }
+Sabal = { leaf = "broadleaved", cycle = "evergreen", form = "palm" }
+Syagrus = { leaf = "broadleaved", cycle = "evergreen", form = "palm" }
+Trachycarpus = { leaf = "broadleaved", cycle = "evergreen", form = "palm" }
+Washingtonia = { leaf = "broadleaved", cycle = "evergreen", form = "palm" }
+
+# species that differ from their genus (keys: "Genus epithet" as written in botanical names)
+[species]
+"Magnolia grandiflora" = { cycle = "evergreen", form = "conical" }
+"Magnolia x soulangeana" = { cycle = "deciduous" }
+"Magnolia kobus" = { cycle = "deciduous" }
+"Pinus pinea" = { form = "spreading" }
+"Pinus halepensis" = { form = "round" }
+"Pinus sylvestris" = { form = "round" }
+"Populus nigra" = { form = "columnar" }
+"Prunus laurocerasus" = { cycle = "evergreen" }
+"Prunus lusitanica" = { cycle = "evergreen" }
+"Quercus agrifolia" = { cycle = "evergreen", form = "spreading" }
+"Quercus ilex" = { cycle = "evergreen" }
+"Quercus palustris" = { cycle = "deciduous", form = "conical" }
+"Quercus suber" = { cycle = "evergreen", form = "spreading" }
+"Quercus virginiana" = { cycle = "evergreen", form = "spreading" }
+"Quercus rubra" = { cycle = "deciduous" }
+"Quercus robur" = { cycle = "deciduous" }
+"Quercus alba" = { cycle = "deciduous" }
+"Quercus macrocarpa" = { cycle = "deciduous" }
+"Quercus bicolor" = { cycle = "deciduous" }
+"Quercus imbricaria" = { cycle = "deciduous" }
+"Quercus phellos" = { cycle = "deciduous" }
+"Quercus coccinea" = { cycle = "deciduous" }
+"Quercus shumardii" = { cycle = "deciduous" }
+"Quercus petraea" = { cycle = "deciduous" }
+"Quercus pubescens" = { cycle = "deciduous" }
+"Quercus cerris" = { cycle = "deciduous" }
+"Prunus serrulata" = { cycle = "deciduous" }
+"Prunus cerasifera" = { cycle = "deciduous" }
+"Prunus avium" = { cycle = "deciduous" }
+"Prunus padus" = { cycle = "deciduous" }
+"Prunus virginiana" = { cycle = "deciduous" }
+"Prunus subhirtella" = { cycle = "deciduous", form = "weeping" }
+"Ilex opaca" = { cycle = "evergreen" }
+"Ilex aquifolium" = { cycle = "evergreen" }
+"Salix babylonica" = { form = "weeping" }
+"Salix x sepulcralis" = { form = "weeping" }
+"Betula pendula" = { form = "weeping" }
+
+# vernacular names, for sources that give only a common name: a word or phrase (lower case, whole
+# words) -> the botanical name it denotes (genus, or "Genus epithet"). The longest phrase found in a
+# name wins; a name "Head, Modifier" is also read as "Modifier Head" (inventory style "Maple, Red").
+# Names whose meaning differs between places (English "sycamore", "gum") are left out: a tree with
+# only such a name has no genus. Sources: the common names of the USDA PLANTS database (English) and
+# of the Tela Botanica / INPN Baseflor names (French) for these genera.
+[common.en]
+"fir" = "Abies"
+"douglas fir" = "Pseudotsuga"
+"maple" = "Acer"
+"boxelder" = "Acer"
+"buckeye" = "Aesculus"
+"horsechestnut" = "Aesculus"
+"horse chestnut" = "Aesculus"
+"ailanthus" = "Ailanthus"
+"tree of heaven" = "Ailanthus"
+"mimosa" = "Albizia"
+"silk tree" = "Albizia"
+"alder" = "Alnus"
+"serviceberry" = "Amelanchier"
+"birch" = "Betula"
+"hornbeam" = "Carpinus"
+"hophornbeam" = "Ostrya"
+"ironwood" = "Ostrya"
+"hickory" = "Carya"
+"pecan" = "Carya"
+"chestnut" = "Castanea"
+"catalpa" = "Catalpa"
+"cedar" = "Cedrus"
+"hackberry" = "Celtis"
+"katsura" = "Cercidiphyllum"
+"redbud" = "Cercis"
+"yellowwood" = "Cladrastis"
+"dogwood" = "Cornus"
+"filbert" = "Corylus"
+"hazel" = "Corylus"
+"hawthorn" = "Crataegus"
+"cypress" = "Cupressus"
+"leyland cypress" = "Cupressocyparis"
+"baldcypress" = "Taxodium"
+"bald cypress" = "Taxodium"
+"persimmon" = "Diospyros"
+"eucalyptus" = "Eucalyptus"
+"beech" = "Fagus"
+"fig" = "Ficus"
+"ash" = "Fraxinus"
+"mountain ash" = "Sorbus"
+"mountainash" = "Sorbus"
+"ginkgo" = "Ginkgo"
+"honeylocust" = "Gleditsia"
+"honey locust" = "Gleditsia"
+"coffeetree" = "Gymnocladus"
+"coffee tree" = "Gymnocladus"
+"holly" = "Ilex"
+"walnut" = "Juglans"
+"butternut" = "Juglans"
+"juniper" = "Juniperus"
+"redcedar" = "Juniperus virginiana"
+"red cedar" = "Juniperus virginiana"
+"goldenraintree" = "Koelreuteria"
+"goldenrain tree" = "Koelreuteria"
+"golden rain tree" = "Koelreuteria"
+"crapemyrtle" = "Lagerstroemia"
+"crape myrtle" = "Lagerstroemia"
+"crepe myrtle" = "Lagerstroemia"
+"larch" = "Larix"
+"sweetgum" = "Liquidambar"
+"sweet gum" = "Liquidambar"
+"tuliptree" = "Liriodendron"
+"tulip tree" = "Liriodendron"
+"tulip poplar" = "Liriodendron"
+"yellow poplar" = "Liriodendron"
+"osage orange" = "Maclura"
+"osage-orange" = "Maclura"
+"magnolia" = "Magnolia"
+"apple" = "Malus"
+"crabapple" = "Malus"
+"crab apple" = "Malus"
+"dawn redwood" = "Metasequoia"
+"mulberry" = "Morus"
+"blackgum" = "Nyssa"
+"black gum" = "Nyssa"
+"tupelo" = "Nyssa"
+"olive" = "Olea"
+"spruce" = "Picea"
+"pine" = "Pinus"
+"plane" = "Platanus"
+"planetree" = "Platanus"
+"plane tree" = "Platanus"
+"american sycamore" = "Platanus occidentalis"
+"cottonwood" = "Populus"
+"aspen" = "Populus"
+"poplar" = "Populus"
+"cherry" = "Prunus"
+"plum" = "Prunus"
+"pear" = "Pyrus"
+"oak" = "Quercus"
+"live oak" = "Quercus virginiana"
+"pin oak" = "Quercus palustris"
+"locust" = "Robinia"
+"black locust" = "Robinia"
+"willow" = "Salix"
+"weeping willow" = "Salix babylonica"
+"sassafras" = "Sassafras"
+"pagodatree" = "Styphnolobium"
+"pagoda tree" = "Styphnolobium"
+"lilac" = "Syringa"
+"yew" = "Taxus"
+"arborvitae" = "Thuja"
+"white cedar" = "Thuja"
+"whitecedar" = "Thuja"
+"linden" = "Tilia"
+"basswood" = "Tilia"
+"hemlock" = "Tsuga"
+"elm" = "Ulmus"
+"zelkova" = "Zelkova"
+"date palm" = "Phoenix"
+"fan palm" = "Washingtonia"
+"windmill palm" = "Trachycarpus"
+
+[common.fr]
+"sapin" = "Abies"
+"érable" = "Acer"
+"marronnier" = "Aesculus"
+"ailante" = "Ailanthus"
+"albizia" = "Albizia"
+"arbre à soie" = "Albizia"
+"aulne" = "Alnus"
+"amélanchier" = "Amelanchier"
+"bouleau" = "Betula"
+"charme" = "Carpinus"
+"châtaignier" = "Castanea"
+"cèdre" = "Cedrus"
+"micocoulier" = "Celtis"
+"arbre de judée" = "Cercis"
+"caroubier" = "Ceratonia"
+"cornouiller" = "Cornus"
+"noisetier" = "Corylus"
+"aubépine" = "Crataegus"
+"cyprès" = "Cupressus"
+"eucalyptus" = "Eucalyptus"
+"hêtre" = "Fagus"
+"figuier" = "Ficus"
+"frêne" = "Fraxinus"
+"ginkgo" = "Ginkgo"
+"arbre aux quarante écus" = "Ginkgo"
+"févier" = "Gleditsia"
+"houx" = "Ilex"
+"noyer" = "Juglans"
+"genévrier" = "Juniperus"
+"savonnier" = "Koelreuteria"
+"lilas des indes" = "Lagerstroemia"
+"laurier sauce" = "Laurus"
+"mélèze" = "Larix"
+"troène" = "Ligustrum"
+"copalme" = "Liquidambar"
+"liquidambar" = "Liquidambar"
+"tulipier" = "Liriodendron"
+"magnolia" = "Magnolia"
+"pommier" = "Malus"
+"mûrier" = "Morus"
+"olivier" = "Olea"
+"épicéa" = "Picea"
+"pin" = "Pinus"
+"pin parasol" = "Pinus pinea"
+"pin pignon" = "Pinus pinea"
+"pin d'alep" = "Pinus halepensis"
+"platane" = "Platanus"
+"peuplier" = "Populus"
+"cerisier" = "Prunus"
+"prunier" = "Prunus"
+"poirier" = "Pyrus"
+"chêne" = "Quercus"
+"chêne vert" = "Quercus ilex"
+"chêne liège" = "Quercus suber"
+"robinier" = "Robinia"
+"saule" = "Salix"
+"saule pleureur" = "Salix babylonica"
+"sorbier" = "Sorbus"
+"sophora" = "Styphnolobium"
+"if" = "Taxus"
+"thuya" = "Thuja"
+"tilleul" = "Tilia"
+"orme" = "Ulmus"
+"zelkova" = "Zelkova"
+"palmier dattier" = "Phoenix"
+"palmier des canaries" = "Phoenix canariensis"
+"palmier de chine" = "Trachycarpus"
+"palmier chanvre" = "Trachycarpus"

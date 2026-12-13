@@ -32,6 +32,7 @@ pub mod street_surface;
 pub mod street_zone;
 pub mod terrain;
 pub mod tree;
+pub mod tree_name;
 
 use crate::core::world::World;
 use anyhow::{bail, Result};

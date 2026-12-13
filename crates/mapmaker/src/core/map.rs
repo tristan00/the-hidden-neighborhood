@@ -187,6 +187,22 @@ pub struct Tree {
     pub crown_base: f64,
     pub leaf: String,
     pub species: String,
+    /// botanical genus (defs/flora.toml), empty when the tree's name is not known
+    #[serde(default)]
+    pub genus: String,
+    /// deciduous or evergreen, stated or from the genus/species; empty when unknown
+    #[serde(default)]
+    pub leaf_cycle: String,
+    /// trunk diameter at breast height (m), stated; 0 when unknown
+    #[serde(default)]
+    pub trunk: f64,
+    /// crown form class (defs/flora.toml forms), empty when unknown
+    #[serde(default)]
+    pub form: String,
+    /// where the form came from: species, cultivar, genus (the tree's name) or lidar (the crown's
+    /// measured profile)
+    #[serde(default)]
+    pub form_from: String,
     pub source: String,
     pub inferred: bool,
 }

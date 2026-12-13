@@ -71,6 +71,30 @@ struct Params {
     personal_words: Vec<String>,
     /// other plausible layers add attributes to this layer's objects
     attrs_from_others: bool,
+    /// a field with a coded-value domain gives the code's name from the layer's own definition
+    /// (species codes whose names the layer holds)
+    #[serde(default)]
+    domains: bool,
+}
+
+type Domains = BTreeMap<String, BTreeMap<String, String>>;
+
+/// the coded-value domains of a layer's fields: field -> code -> name
+fn coded_domains(l: &Layer, key: &str) -> Result<Domains> {
+    let path = net::cache_root().join("discover").join(key).join("domains").join(format!("{}.json", net::hash8(&l.url)));
+    let (v, _) = net::cached_json(&path, || {
+        let v = get_json(&format!("{}?f=json", l.url)).with_context(|| format!("reading the domains of {}", l.url))?;
+        let mut out = serde_json::Map::new();
+        for f in v["fields"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
+            let Some(codes) = f["domain"]["codedValues"].as_array() else { continue };
+            let m: serde_json::Map<String, Value> = codes.iter().filter_map(|c| Some((c["code"].to_string().trim_matches('"').to_string(), Value::String(c["name"].as_str()?.to_string())))).collect();
+            if let Some(n) = f["name"].as_str() {
+                out.insert(n.to_string(), Value::Object(m));
+            }
+        }
+        Ok(Value::Object(out))
+    })?;
+    Ok(serde_json::from_value(v)?)
 }
 
 #[derive(Clone, Debug, serde::Serialize, Deserialize)]
@@ -398,13 +422,15 @@ fn choose_fields(p: &Params, l: &Layer, feats: &[(String, Value, Value)]) -> BTr
     out
 }
 
-fn claims_of(m: &Manifest, p: &Params, l: &Layer, feats: &[(String, Value, Value)], proj: &Proj, attrs_only: bool) -> Vec<Claim> {
+fn claims_of(m: &Manifest, p: &Params, l: &Layer, feats: &[(String, Value, Value)], proj: &Proj, attrs_only: bool, dom: &Domains) -> Vec<Claim> {
     let fmap = choose_fields(p, l, feats);
     let mut out = vec![];
     'f: for (id, attrs, geom) in feats {
         let mut a: BTreeMap<String, Value> = p.set.clone();
         for (attr, field) in &fmap {
             if let Some(v) = attrs.get(field).filter(|v| !v.is_null()) {
+                let named = dom.get(field).and_then(|d| d.get(v.to_string().trim_matches('"'))).map(|n| Value::String(n.clone()));
+                let v = named.as_ref().unwrap_or(v);
                 let v = match v {
                     Value::String(s) if s.trim().is_empty() => continue,
                     Value::String(s) => Value::String(s.trim().to_string()),
@@ -517,7 +543,8 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
             }
             Err(e) => return Err(e),
         };
-        let cs = claims_of(m, &p, l, &feats, proj, false);
+        let dom = if p.domains { coded_domains(l, &m.id)? } else { Domains::new() };
+        let cs = claims_of(m, &p, l, &feats, proj, false, &dom);
         let size = median_size(&p, &cs);
         if cs.len() >= p.min_features && size >= p.size[0] && size <= p.size[1] {
             chosen = Some((l.clone(), feats, cs, hit));
@@ -544,7 +571,8 @@ pub fn fetch(m: &Manifest, proj: &Proj, half: f64) -> Result<Got> {
                 }
                 Err(e) => return Err(e),
             };
-            let cs = claims_of(m, &p, l, &feats, proj, true);
+            let dom = if p.domains { coded_domains(l, &m.id)? } else { Domains::new() };
+            let cs = claims_of(m, &p, l, &feats, proj, true, &dom);
             claims.extend(cs.into_iter().filter(|c| c.attrs.keys().any(|k| !p.set.contains_key(k))));
         }
     }
