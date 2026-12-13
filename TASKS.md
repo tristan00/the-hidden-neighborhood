@@ -456,3 +456,14 @@ Numbers (trees; form counts; where forms came from), before -> after:
 - montpellier 946: after round 946 (genus 44 Platanus, local 902). Ortho not leaf-off, so no cycle is observed and the named pool's mode (round deciduous, 1311 of 2972) fills all.
 - saint_denis 860: after round 734, columnar 126 (evergreen crowns: the pair columnar+needle is the plurality of named evergreens around, 22 of 74 - weak). No named trees in the square.
 - check: unchanged at all four places (only the tree count tested at clintonville). cargo test: 13 mapmaker (2 new), 1 viewer pass.
+
+## G. Port: the no-geography / no-magic-number test (remote_gap #36)
+
+Idea from ORIGIN `crates/mapgen/tests/no_geo_logic.rs` (forbidden tokens, `m.country` fields, `"US" | "CA"` match arms), widened to the user's rules. Scanner `crates/mapmaker/tests/geo_scan/mod.rs` (comments, doc comments, Python docstrings and `#[cfg(test)]` modules are not read; defs/ and sources/ are data and never scanned). Geographic words come from defs: `defs/sites.toml` countries (names, ADM0_A3) and admin-1 values, `defs/places.toml` place ids and cities, plus ISO alpha-2 codes and US state names listed in the scanner.
+
+| # | Task | Status |
+|---|---|---|
+| G1 | `cargo test --release -p mapmaker --test no_geo_logic`: in crates/mapmaker/src and tools/*.py, fails on a country/state/region/test-place name in a string or identifier, a country-code literal or `in_us`-style identifier, a country/region/state field compared with a literal (`==`, `match`, Python `in`), a lat/lon-shaped literal (3+ decimals, 1-180); in crates/mapmaker/src/concepts also any numeric literal other than 0, 1, 2, 3, 4, 0.0, 0.5, 1.0, 2.0 unless in the commented allowlist (stale entries fail too). A second test checks that the scanner catches each kind and ignores comments/docs | done |
+| G2 | `cargo test --release -p viewer --test no_geo_logic`: same scanner on crates/viewer/src with numbers on; allowlist: degrees, 8-bit 255, sRGB curve (IEC 61966-2-1), look-at guard 0.99, hydraulic width 4 x area / perimeter | done |
+| G3 | Fixes: tools/dev.py macro region from defs/sites.toml units (was two country lists in code); ledger example counts via `core::ledger::examples` + `defs/ledger.toml` (was `take(10)` in building, roof, building_part); crossing street-beside offset 1.5 -> `defs/concepts/marking.toml beside_offset` | done: clintonville ledger (inferred, observed, gaps, params) identical before/after, check unchanged (1 of 10 fails, as before) |
+| G4 | Left (allowlisted as NOT FIXED, tree.rs is edited elsewhere): tree.rs `ordered()` `* 1000.0` (use f64::total_cmp), tree.rs `take(12)` in a ledger gap (use ledger::examples). Outside concepts (not enforced): verify/heldout.rs `e < 1.5` storeys-within-one threshold, verify/photos.rs `fov >= 359.0` panorama test and `[255, 0, 255]` colour fallback, photos.rs `take(5)` stderr lines | todo |
