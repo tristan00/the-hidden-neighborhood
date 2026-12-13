@@ -249,7 +249,7 @@ pub fn run(w: &mut World) -> Result<()> {
     w.ledger.infer("building part roof shapes", roof_guess);
     w.ledger.infer("building outline left uncovered by its parts, drawn with the building's heights", rest);
     if !orphans.is_empty() {
-        w.ledger.gap("building parts outside every building outline (not drawn)", format!("{} parts: {:?}", orphans.len(), orphans.iter().take(10).collect::<Vec<_>>()));
+        w.ledger.gap("building parts outside every building outline (not drawn)", format!("{} parts: {:?}", orphans.len(), crate::core::ledger::examples(orphans.iter())));
     }
     Ok(())
 }

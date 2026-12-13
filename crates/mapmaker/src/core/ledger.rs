@@ -1,9 +1,24 @@
 //! The ledger: what every source delivered, every value measured or defaulted, everything inferred,
 //! every conflict, and where the time went. Written with every map.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 use std::time::Instant;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Def {
+    /// keys listed as examples after a gap's count
+    examples: usize,
+}
+
+static D: OnceLock<Def> = OnceLock::new();
+
+/// the first few of the things a ledger line counts, as examples (how many: defs/ledger.toml)
+pub fn examples<I: IntoIterator>(items: I) -> Vec<I::Item> {
+    items.into_iter().take(crate::core::defs::once(&D, "ledger").examples).collect()
+}
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "snake_case")]
