@@ -8,10 +8,16 @@
 //! (share of withheld line length lying on map surfaces of given kinds), `buildings` (footprint
 //! area found, and how much of the map buildings on withheld footprints lies on them), `heights`
 //! (a holdout of attributes: the claims stay, their stated heights are withheld and compared with
-//! the map building on each footprint).
+//! the map building on each footprint). The building attribute, land cover, lot and street width
+//! comparisons are in `scores`; each gives counts, a confusion where the values are classes, the
+//! split by how the map got its value, and a trivial baseline beside it.
+//!
+//! An attribute holdout withholds the attributes from the evidence inside the square too (measured
+//! values such as a class's most common roof shape are read from evidence around the place). A
+//! holdout may stop the rebuild after the concept `until` when nothing later changes what it compares.
 
 use crate::core::build;
-use crate::core::world::Place;
+use crate::core::world::{Place, World};
 use crate::core::claims::{matches, Claim};
 use crate::core::gx::{self, P};
 use crate::core::ledger::Ledger;
@@ -24,30 +30,50 @@ use serde_json::{json, Value};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Def {
+pub(crate) struct Def {
     holdout: Vec<Holdout>,
     /// spacing (m) of samples along withheld lines
-    sample: f64,
+    pub(crate) sample: f64,
+    /// a map building covering more than this share of a withheld footprint stands on it
+    pub(crate) building_match: f64,
 }
 
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
-struct Holdout {
-    name: String,
+pub(crate) struct Holdout {
+    pub(crate) name: String,
+    /// the source withheld (a pattern: `parcels_*` withholds every parcel source)
     source: String,
     kind: String,
     compare: String,
+    /// the last concept the rebuild runs (empty: all)
+    #[serde(default)]
+    until: String,
+    /// lots: a map lot and a withheld parcel are the same lot above this intersection over union
+    pub(crate) match_iou: Option<f64>,
+    /// lots: boundaries within this distance (m) agree
+    pub(crate) tolerance: Option<f64>,
+    /// lots: only lots inside the square shrunk by this (m) are compared; their area range (m2)
+    pub(crate) edge: Option<f64>,
+    pub(crate) area: Option<[f64; 2]>,
+    /// widths: a map street is the withheld road when their directions' |cos| is at least this
+    pub(crate) parallel: Option<f64>,
+    /// widths: withheld roads with less length than this (m) inside the square are not compared
+    pub(crate) min_length: Option<f64>,
+    /// cover: what each withheld area is, and the map cover classes that agree with it
+    #[serde(default)]
+    pub(crate) truth: Vec<crate::verify::scores::Truth>,
     /// for points / lines: the map layer ("trees", "props", "barriers"); for lines_on: surface kinds
     #[serde(default)]
     layer: String,
-    /// props kinds compared (points on the props layer)
+    /// props kinds compared (points on the props layer); for roofs, the sloped shapes
     #[serde(default)]
-    kinds: String,
+    pub(crate) kinds: String,
     #[serde(default)]
-    reach: f64,
+    pub(crate) reach: f64,
     /// attribute names withheld (the claims themselves stay); empty withholds whole claims
     #[serde(default)]
-    attrs: String,
+    pub(crate) attrs: String,
 }
 
 pub fn run(place: Place, out: &std::path::Path) -> Result<()> {
@@ -59,24 +85,30 @@ pub fn run(place: Place, out: &std::path::Path) -> Result<()> {
     let proj = crate::core::proj::Proj::new(place.lat, place.lon);
     let fetched = crate::sources::fetch_all(&crate::core::defs::root().join("sources"), &proj, half + bd.margin, &mut Ledger::default())?;
     use rayon::prelude::*;
-    // the map with every source, for the same comparisons: what each one gives when nothing is
-    // withheld (a comparison that scores low even then measures the comparison, not the builder)
-    let given = build::assemble(place.clone(), fetched.clone(), Ledger::default())?.map;
-    let compare = |h: &Holdout, withheld: &[Claim], map: &Map| -> Result<Value> {
+    let compare = |h: &Holdout, withheld: &[Claim], w: &World| -> Result<Value> {
+        let map = &w.map;
+        use crate::verify::scores;
         Ok(match h.compare.as_str() {
             "points" => points(h, withheld, map, &inside),
             "lines" => lines(h, withheld, map, d.sample),
             "lines_on" => lines_on(h, withheld, map, d.sample),
             "buildings" => buildings(withheld, map, half),
-            "heights" => heights(withheld, map),
-            "roofs" => roofs(h, withheld, map),
+            "heights" => scores::heights(&d, withheld, w)?,
+            "roofs" => scores::roofs(&d, h, withheld, w)?,
+            "materials" => scores::materials(&d, h, withheld, w)?,
+            "cover" => scores::cover(h, withheld, w)?,
+            "lots" => scores::lots(h, withheld, w)?,
+            "widths" => scores::widths(&d, h, withheld, w)?,
             "businesses" => businesses(h, withheld, map, &inside),
             other => anyhow::bail!("defs/verify.toml: holdout {} has unknown compare {other}", h.name),
         })
     };
-    let results: Vec<Value> = d.holdout.par_iter().map(|h| -> Result<Value> {
+    // the map with every source, for the same comparisons: what each one gives when nothing is
+    // withheld (a comparison that scores low even then measures the comparison, not the builder);
+    // built beside the holdouts' rebuilds
+    let (given, held) = rayon::join(|| build::assemble(place.clone(), fetched.clone(), Ledger::default()), || d.holdout.par_iter().map(|h| -> Result<(Value, Vec<Claim>)> {
         let t = std::time::Instant::now();
-        let take = |c: &Claim| c.source == h.source && matches(Some(&c.kind), &h.kind);
+        let take = |c: &Claim| matches(Some(&c.source), &h.source) && matches(Some(&c.kind), &h.kind);
         let stated = |c: &Claim| h.attrs.is_empty() || c.attrs.keys().any(|k| matches(Some(k), &h.attrs));
         let withheld: Vec<Claim> = fetched.facts.iter().filter(|c| take(c) && stated(c) && claim_inside(c, half)).cloned().collect();
         let r = if withheld.is_empty() {
@@ -91,12 +123,18 @@ pub fn run(place: Place, out: &std::path::Path) -> Result<()> {
                 for c in f.facts.iter_mut().filter(|c| take(c)) {
                     c.attrs.retain(|k, _| !matches(Some(k), &h.attrs));
                 }
+                // nor are the withheld attributes measured from evidence inside the square
+                for c in f.evidence.iter_mut().filter(|c| matches(Some(&c.kind), &h.kind) && claim_inside(c, half)) {
+                    c.attrs.retain(|k, _| !matches(Some(k), &h.attrs));
+                }
             }
-            let map = build::assemble(place.clone(), f, Ledger::default())?.map;
+            let until = (!h.until.is_empty()).then_some(h.until.as_str());
+            let built = build::assemble_until(place.clone(), f, Ledger::default(), until)?;
+            let map = &built.map;
             // each holdout's map is kept beside the result, to look at what was missed
             let dir = out.join("verify");
             std::fs::create_dir_all(&dir)?;
-            std::fs::write(dir.join(format!("{}.json", h.name.replace(' ', "_"))), serde_json::to_vec(&map)?)?;
+            std::fs::write(dir.join(format!("{}.json", h.name.replace(' ', "_"))), serde_json::to_vec(map)?)?;
             // and what was withheld, as local geometry
             let wg: Vec<Value> = withheld
                 .iter()
@@ -107,26 +145,33 @@ pub fn run(place: Place, out: &std::path::Path) -> Result<()> {
                 })
                 .collect();
             std::fs::write(dir.join(format!("{}.withheld.json", h.name.replace(' ', "_"))), serde_json::to_vec(&wg)?)?;
-            let mut r = compare(h, &withheld, &map)?;
-            r["when_given"] = compare(h, &withheld, &given)?;
-            if let Some(o) = r["when_given"].as_object_mut() {
-                o.remove("compare");
-            }
+            let mut r = compare(h, &withheld, &built)?;
             r["holdout"] = json!(h.name);
             r["withheld"] = json!(withheld.len());
             r
         };
         let mut r = r;
         r["seconds"] = json!((t.elapsed().as_secs_f64() * 10.0).round() / 10.0);
+        Ok((r, withheld))
+    }).collect::<Result<Vec<_>>>());
+    let given = given?;
+    let mut results: Vec<Value> = vec![];
+    for (h, (mut r, withheld)) in d.holdout.iter().zip(held?) {
+        if !withheld.is_empty() {
+            r["when_given"] = compare(h, &withheld, &given)?;
+            if let Some(o) = r["when_given"].as_object_mut() {
+                o.remove("compare");
+            }
+        }
         eprintln!("{}", r);
-        Ok(r)
-    }).collect::<Result<Vec<_>>>()?;
+        results.push(r);
+    }
     std::fs::write(out.join("verify.json"), serde_json::to_vec_pretty(&results)?)?;
     eprintln!("-> {}", out.join("verify.json").display());
     Ok(())
 }
 
-fn claim_inside(c: &Claim, half: f64) -> bool {
+pub(crate) fn claim_inside(c: &Claim, half: f64) -> bool {
     let sq = gx::mp(gx::poly(vec![P { x: -half, y: -half }, P { x: half, y: -half }, P { x: half, y: half }, P { x: -half, y: half }, P { x: -half, y: -half }]));
     if let Some(p) = c.point() {
         return p.x.abs() <= half && p.y.abs() <= half;
@@ -140,7 +185,7 @@ fn claim_inside(c: &Claim, half: f64) -> bool {
     false
 }
 
-fn round(v: f64) -> f64 {
+pub(crate) fn round(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
 }
 
@@ -183,7 +228,7 @@ fn businesses(h: &Holdout, withheld: &[Claim], map: &Map, inside: &dyn Fn(P) -> 
 
 /// samples every `step` m along withheld lines (clipped to nothing: lines leaving the square count
 /// only their samples inside it)
-fn samples(withheld: &[Claim], step: f64, half: f64) -> Vec<P> {
+pub(crate) fn samples(withheld: &[Claim], step: f64, half: f64) -> Vec<P> {
     let mut out = vec![];
     for c in withheld {
         let Some(l) = c.line() else { continue };
@@ -270,66 +315,5 @@ fn buildings(withheld: &[Claim], map: &Map, half: f64) -> Value {
         "precise": round(on_all.intersection(&their_all).unsigned_area() / on_all.unsigned_area().max(f64::MIN_POSITIVE)),
         "map_buildings": ours.len(),
         "map_buildings_on_withheld": on.len(),
-    })
-}
-
-/// each stated roof shape against the roof of the map building covering most of its footprint:
-/// the same shape, and the same kind (sloped or flat, `kinds` naming the sloped shapes)
-fn roofs(h: &Holdout, withheld: &[Claim], map: &Map) -> Value {
-    let ours: Vec<(MultiPolygon, &str)> = map.buildings.iter().map(|b| (gx::poly_of(&b.rings), b.roof.as_str())).collect();
-    let (mut n, mut exact, mut kind) = (0usize, 0usize, 0usize);
-    let mut confusion: BTreeMap<String, usize> = BTreeMap::new();
-    for c in withheld {
-        let (Some(a), Some(stated)) = (c.area(), c.s("roof_shape")) else { continue };
-        let best = ours.iter().map(|(o, r)| (a.intersection(o).unsigned_area(), *r)).max_by(|x, y| x.0.total_cmp(&y.0));
-        let Some((_, ours)) = best.filter(|b| b.0 > 0.5 * a.unsigned_area()) else { continue };
-        n += 1;
-        exact += (ours == stated) as usize;
-        kind += (matches(Some(ours), &h.kinds) == matches(Some(stated), &h.kinds)) as usize;
-        *confusion.entry(format!("{stated} -> {ours}")).or_default() += 1;
-    }
-    json!({
-        "compare": "stated roof shape against the map roof on the same footprint: same shape (exact), same sloped/flat (kind)",
-        "compared": n,
-        "exact": round(exact as f64 / n.max(1) as f64),
-        "kind": round(kind as f64 / n.max(1) as f64),
-        "stated_to_map": confusion,
-    })
-}
-
-fn heights(withheld: &[Claim], map: &Map) -> Value {
-    let ours: Vec<(MultiPolygon, f64, f64)> = map.buildings.iter().map(|b| (gx::poly_of(&b.rings), b.ridge - b.base, b.levels)).collect();
-    // each stated height (and storeys) against the map building covering most of its footprint
-    let mut errs: Vec<f64> = vec![];
-    let mut signed: Vec<f64> = vec![];
-    let mut storeys: Vec<f64> = vec![];
-    let mut storey_diff: BTreeMap<String, usize> = BTreeMap::new();
-    for c in withheld {
-        let Some(a) = c.area() else { continue };
-        let best = ours.iter().map(|(o, top, lv)| (a.intersection(o).unsigned_area(), *top, *lv)).max_by(|x, y| x.0.total_cmp(&y.0));
-        let Some((ov, top, lv)) = best.filter(|b| b.0 > 0.5 * a.unsigned_area()) else { continue };
-        let _ = ov;
-        if let Some(h) = c.f("height") {
-            errs.push((top - h).abs());
-            signed.push(top - h);
-        }
-        if let Some(l) = c.f("levels") {
-            storeys.push((lv - l).abs());
-            *storey_diff.entry(format!("{:+}", (lv - l).round() as i64)).or_default() += 1;
-        }
-    }
-    errs.sort_by(|a, b| a.total_cmp(b));
-    signed.sort_by(|a, b| a.total_cmp(b));
-    let q = |v: &[f64], f: f64| v.get(((v.len() as f64 - 1.0) * f).round() as usize).map(|e| round(*e));
-    json!({
-        "compare": "stated height against the map building top (ridge above base) on the same footprint",
-        "compared": errs.len(),
-        "median_abs_error_m": q(&errs, 0.5),
-        "p90_abs_error_m": q(&errs, 0.9),
-        "median_signed_error_m": q(&signed, 0.5),
-        "storeys_compared": storeys.len(),
-        "storeys_exact": round(storeys.iter().filter(|e| **e < 0.5).count() as f64 / storeys.len().max(1) as f64),
-        "storeys_within_one": round(storeys.iter().filter(|e| **e < 1.5).count() as f64 / storeys.len().max(1) as f64),
-        "storeys_map_minus_stated": storey_diff,
     })
 }

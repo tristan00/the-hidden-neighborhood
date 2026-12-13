@@ -456,3 +456,46 @@ Numbers (trees; form counts; where forms came from), before -> after:
 - montpellier 946: after round 946 (genus 44 Platanus, local 902). Ortho not leaf-off, so no cycle is observed and the named pool's mode (round deciduous, 1311 of 2972) fills all.
 - saint_denis 860: after round 734, columnar 126 (evergreen crowns: the pair columnar+needle is the plurality of named evergreens around, 22 of 74 - weak). No named trees in the square.
 - check: unchanged at all four places (only the tree count tested at clintonville). cargo test: 13 mapmaker (2 new), 1 viewer pass.
+
+## Z-HO. Held-out checks ported from the earlier versions (remote_gap.md top-40 #37, #6's baseline, section 12)
+
+Ported the ideas of ORIGIN `tools/eval_describer.py` (roof, storeys, height, material scores; lots PQ; street width),
+`tools/lots/score.py` (panoptic quality, boundary F1 at 1 m, homes' lots) and `surface.py`/`compare.py` (per-class
+cover agreement, majority baseline) into `crates/mapmaker/src/verify/scores.rs`, configured in `defs/verify.toml`.
+Every new comparison reports counts, a confusion where categorical, the split by how the map got its value (stated by
+another source / measured in the lidar / counted from the wall height / imagery / the class's value measured around the
+place / the class's value in defs), and a trivial baseline beside it (always the commonest withheld class; always the
+median withheld value; for lots each block as one lot). No combined score; nothing reads these numbers.
+
+Framework changes: attribute holdouts now also strip the withheld attributes from evidence inside the square (measured
+class values could see them before); `until` stops a rebuild after the last concept that changes what is compared
+(`build::assemble_until`); the map with every source is built beside the holdouts (rayon::join), so verify takes
+12-39 s per place (was 23-48 s); a holdout's `source` is a pattern (`parcels_*` withholds every parcel source:
+Saint-Denis has the cadastre twice).
+
+Numbers (2026-12-13, after rebasing on main 265f1b7; map / baseline):
+- Roof shape, OSM: Oakley 3/3 exact (always flat 0.67); Montpellier 0.60 exact (always gabled 0.80), sloped/flat
+  0.90 (0.90), all 10 measured in the lidar.
+- Storeys: Oakley OSM 240, exact 0.675 (always 2: 0.821), within one 1.00; class default 26 at 0.15, counted from the
+  wall height 210 at 0.74. Montpellier BD TOPO 439, exact 0.497 (always 4: 0.282), within one 0.918 (0.665).
+  Saint-Denis BD TOPO 199, 0.558 (always 2: 0.246), within one 0.854 (0.608).
+- Height: Montpellier OSM total 484, median abs error 0.68 m (always the median: 3.0 m); BD TOPO eave 544, 1.51 m
+  (3.1 m), bias -1.1 m; lidar-measured 84 at 1.52 m, class-default 16 at 8.5 m. Saint-Denis BD TOPO eave 260, 1.61 m
+  (3.3 m).
+- Wall material, BD TOPO: Montpellier 0.913 (always stone 0.917); Saint-Denis 0.452 (always stone 0.541): the
+  class's measured mode is no better than the majority. OSM wall materials: 1-2 buildings only.
+- Roof material, BD TOPO: Montpellier 0.947 (always tile 0.947); Saint-Denis 0.797 (0.824).
+- Land cover (OSM areas vs aerial_cover, outside footprints): Clintonville 0.766 (always wood 0.517; paved 0.92, wood
+  0.63); Oakley 0.868 (0.698; grass 0.84, paved 0.88); Montpellier 0.376 (always grass 0.544; grass 0.05: read as
+  tree, concrete, paved, roof); Saint-Denis 0.393 (0.314; grass 0.37, scrub 0.52, wood 0.32, water 0.00: the cover
+  has no water class, 14,700 m2 of 19,400 read unknown).
+- Lots (all parcels withheld; PQ / boundary F1 at 1 m; blocks as lots): Clintonville 0.307 / 0.289 (0.033 / 0.142),
+  Oakley 0.323 / 0.313 (0.000 / 0.111), Montpellier 0.052 / 0.112 (0.014 / 0.241), Saint-Denis 0.059 / 0.141
+  (0.007 / 0.124). With parcels given: PQ 0.90-0.97 (the comparison's own ceiling).
+- Street width, OSM: only Montpellier states widths here (4 roads): median abs error 1.2 m, equal to both baselines.
+
+Left: no assessor/CAMA wall source for the US test places (Franklin and Hamilton counties are not in ORIGIN
+counties.json; item #6 first step, adding CAMA fields to parcels, not done), so US material holdouts have 0-2
+buildings; no land-cover raster source (CoSIA, C-CAP) yet, OSM areas only; sidewalk presence/width holdout not added.
+Found on the way: `lot` reclassing a building (apply_class) after `roof`/`storeys` resets its levels and height to
+class values and drops its roof height (ridge = eave).
