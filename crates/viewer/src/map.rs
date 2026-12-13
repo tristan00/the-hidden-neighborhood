@@ -132,6 +132,8 @@ pub struct Building {
     /// the walls' stated colour; empty when no source states one
     pub wall_colour: Vec<u8>,
     pub doors: Vec<Door>,
+    /// a shop occupies the building (its front is where its shop doors are)
+    pub shop: bool,
 }
 
 #[derive(Deserialize, Default)]
