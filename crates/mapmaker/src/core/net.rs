@@ -31,6 +31,39 @@ pub struct NetDef {
     pub pause_s: u64,
     pub error_excerpt: usize,
     pub cache_dir: String,
+    /// requests in flight to one host at a time (sources fetch in parallel; a national service
+    /// answers 429 when one map asks it dozens of things at once)
+    pub per_host: usize,
+}
+
+/// a slot for one request to the url's host, held until dropped
+struct Slot(String);
+static GATES: OnceLock<(std::sync::Mutex<std::collections::HashMap<String, usize>>, std::sync::Condvar)> = OnceLock::new();
+fn gates() -> &'static (std::sync::Mutex<std::collections::HashMap<String, usize>>, std::sync::Condvar) {
+    GATES.get_or_init(|| (std::sync::Mutex::new(std::collections::HashMap::new()), std::sync::Condvar::new()))
+}
+fn host_of(url: &str) -> String {
+    url.split("://").nth(1).unwrap_or(url).split(['/', '?']).next().unwrap_or("").to_lowercase()
+}
+fn slot(url: &str) -> Slot {
+    let host = host_of(url);
+    let (m, cv) = gates();
+    let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
+    while g.get(&host).copied().unwrap_or(0) >= def().per_host {
+        g = cv.wait(g).unwrap_or_else(|e| e.into_inner());
+    }
+    *g.entry(host.clone()).or_default() += 1;
+    Slot(host)
+}
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let (m, cv) = gates();
+        let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = g.get_mut(&self.0) {
+            *n = n.saturating_sub(1);
+        }
+        cv.notify_all();
+    }
 }
 
 static D: OnceLock<NetDef> = OnceLock::new();
@@ -85,6 +118,7 @@ pub fn download(url: &str, path: &Path) -> Result<bool> {
         if round > 0 {
             std::thread::sleep(Duration::from_secs(d.pause_s));
         }
+        let _slot = slot(url);
         match downloader().get(url).call() {
             Ok(mut r) => {
                 let mut f = std::fs::File::create(&part)?;
@@ -141,7 +175,11 @@ fn get_opt_with(url: &str, silent_rounds: usize) -> Result<Option<Vec<u8>>> {
         if round > 0 {
             std::thread::sleep(Duration::from_secs(d.pause_s));
         }
-        match agent().get(url).call().and_then(|r| Ok(read_body(r))) {
+        let got = {
+            let _slot = slot(url);
+            agent().get(url).call().and_then(|r| Ok(read_body(r)))
+        };
+        match got {
             Ok(Ok(b)) => return Ok(Some(b)),
             // the body stalled part way
             Ok(Err(e)) => {
@@ -192,6 +230,7 @@ pub fn get_range(url: &str, start: u64, len: u64) -> Result<Vec<u8>> {
     if offline() {
         bail!("offline and not cached: {url} [{start}+{len}]");
     }
+    let _slot = slot(url);
     let r = agent()
         .get(url)
         .header("Range", format!("bytes={}-{}", start, start + len - 1))

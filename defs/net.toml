@@ -12,3 +12,6 @@ rounds = 2
 pause_s = 1
 error_excerpt = 200
 cache_dir = "out/cache"
+# requests in flight to one host at once: browsers keep 6 connections per host (the HTTP/1.1
+# convention RFC 7230 left to clients); IGN answered 429 to a map's dozens of parallel range reads
+per_host = 6
