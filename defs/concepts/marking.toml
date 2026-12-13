@@ -34,6 +34,10 @@ line_width = 0.3
 merge = 4.0
 paint_share = 0.25
 beside_quantile = 0.9
+# the street beside a crossing is read in a band as wide as the crossing, centred this many crossing widths
+# from the crossing's middle on each side: 1.5 leaves half a crossing width of road between the band and the
+# crossing's edge (judgment: keeps the crossing's own edge lines and stop lines out of the street sample)
+beside_offset = 1.5
 # stripes 0.5-0.6 m wide with equal gaps (zebra, ladder): a two-lane street (6-7 m) crosses about
 # 5 stripes, 10 changes; two edge lines give 2 at most at the middle. 4 needs two stripes seen.
 stripe_changes = 4

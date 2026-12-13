@@ -96,6 +96,8 @@ struct Crossing {
     /// paint seen when this share of the crossing is brighter than this quantile of the street beside it
     paint_share: f64,
     beside_quantile: f64,
+    /// the street beside a crossing is sampled in a band of the crossing's width centred this many widths from its middle
+    beside_offset: f64,
     /// a crossing whose middle turns from paint to road this often (across the street) is striped
     stripe_changes: usize,
 }
@@ -365,8 +367,8 @@ pub fn run(w: &mut World) -> Result<()> {
             }
             v
         };
-        let mut beside = sample(d.crossing.width * 1.5);
-        beside.extend(sample(-d.crossing.width * 1.5));
+        let mut beside = sample(d.crossing.width * d.crossing.beside_offset);
+        beside.extend(sample(-d.crossing.width * d.crossing.beside_offset));
         beside.sort_by(|x, y| x.total_cmp(y));
         let inside = sample(0.0);
         let seen = !beside.is_empty() && !inside.is_empty() && {
