@@ -559,3 +559,16 @@ Ported from ORIGIN area_describer/src/curbs.rs (carriageway edge from kerb lines
 Check failures before -> after: Saint-Denis 4 -> 4, Montpellier 3 -> 3, Clintonville 1 -> 1, San Jose 3 -> 3 (no listed failure added). Holdout "OSM sidewalks" found: Saint-Denis 0.743 -> 0.718 (missed on cycle_track 24 m, sett 24 m), Montpellier 0.889 -> 0.862 (the pedestrian streets now carry the withheld footways as asphalt shared surface), Clintonville 0.719 -> 0.718, San Jose 0.543 -> 0.56. Other holdouts unchanged or within 0.01.
 
 Left: M29 continuous footways (footway=sidewalk crossing a side street at sidewalk level); inferred lane count on one-way streets (Montpellier Rue Saint-Denis: 2 lanes inferred on a one-way street put three bicycle stands on its carriageway); 9 Montpellier centrelines through BD TOPO footprints (source conflict, not width); parking aisles; per-curb sidewalk lift where kerb:height varies along a block; islands on one-way edges; city curb and sidewalk datasets as observations.
+
+## R. Rotation findings (main, after the merges)
+
+- R1 (done) Lot reclassing no longer resets measured values: `building::reclass` re-guesses only
+  what was still guessed from the old class (levels, eave, wall and roof material, roof shape) and
+  keeps a roof's height above the walls. Before, `apply_class` ran after `building_height`, `roof`
+  and `storeys` and set eave = ridge with class levels (found by the holdout section Z-HO).
+  Oakley storeys exact 0.675 -> 0.671 (4 buildings reclassed there; the change matters where many are).
+- R2 (open, a convention, not tuned) Oakley: 44 of 207 houses count 1 storey from measured walls of
+  4.1-4.9 m under steep measured roofs (hipped 4.2 m walls, 10.8 m ridge), where OSM states 2. These
+  are houses whose upper floor is partly in the roof; OSM `building:levels` excludes roof levels by
+  definition, US mappers often count them. Count roof storeys from the measured roof volume
+  (roof:levels) instead of moving the storey height toward the holdout.

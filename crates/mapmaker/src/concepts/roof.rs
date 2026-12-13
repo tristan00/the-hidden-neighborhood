@@ -39,19 +39,16 @@ pub struct Def {
     learn_min: usize,
 }
 
-pub fn run(w: &mut World) -> Result<()> {
-    let d: Def = w.def("roof")?;
-    let (mut stated, mut guessed, mut coloured) = (0, 0, 0);
-    let (mut colour_stated, mut colour_unread) = (0usize, Vec::<String>::new());
-    let img = w.rasters.iter().find(|r| r.source == d.colour_image).cloned();
-    // the shapes this place's roofs are stated or measured to have, by class
+/// the shape most common among this place's stated or measured roofs of each class (with at least
+/// `learn_min` of them), and how many roofs of each class were seen
+pub fn learnt_shapes(bld: &[crate::core::world::Bld], d: &Def) -> (BTreeMap<String, String>, BTreeMap<String, usize>) {
     let mut seen: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
-    for b in &w.bld {
+    for b in bld {
         if let Some(s) = b.claim.s("roof_shape") {
             *seen.entry(b.b.class.clone()).or_default().entry(s.to_lowercase()).or_default() += 1;
         }
     }
-    let learnt: BTreeMap<String, String> = seen
+    let learnt = seen
         .iter()
         .filter_map(|(class, by)| {
             let n: usize = by.values().sum();
@@ -59,8 +56,33 @@ pub fn run(w: &mut World) -> Result<()> {
             (n >= d.learn_min).then(|| (class.clone(), shape.clone()))
         })
         .collect();
+    (learnt, seen.into_iter().map(|(c, by)| (c, by.values().sum())).collect())
+}
+
+/// an untold roof's shape: flat when too wide to pitch, else the class's learnt or default shape
+pub fn guess_shape(d: &Def, learnt: &BTreeMap<String, String>, class: &str, half_short: f64) -> String {
+    let k = d.class.get(class).unwrap_or(&d.default);
+    if 2.0 * half_short > d.max_pitched_width { d.flat.clone() } else { learnt.get(class).unwrap_or(&k.shape).clone() }
+}
+
+/// an untold sloped roof's height: across the half short side at the measured pitch
+pub fn guess_height(d: &Def, half_short: f64) -> f64 {
+    half_short * d.pitch.to_radians().tan()
+}
+
+/// an untold roof's material for a class
+pub fn class_material(d: &Def, class: &str) -> String {
+    d.class.get(class).unwrap_or(&d.default).material.clone()
+}
+
+pub fn run(w: &mut World) -> Result<()> {
+    let d: Def = w.def("roof")?;
+    let (mut stated, mut guessed, mut coloured) = (0, 0, 0);
+    let (mut colour_stated, mut colour_unread) = (0usize, Vec::<String>::new());
+    let img = w.rasters.iter().find(|r| r.source == d.colour_image).cloned();
+    let (learnt, seen) = learnt_shapes(&w.bld, &d);
     for (class, shape) in &learnt {
-        w.ledger.param(&format!("roof.class.{class}.shape"), serde_json::json!(shape), true, seen[class].values().sum());
+        w.ledger.param(&format!("roof.class.{class}.shape"), serde_json::json!(shape), true, seen[class]);
     }
     for b in w.bld.iter_mut() {
         let c = &b.claim;
@@ -74,7 +96,7 @@ pub fn run(w: &mut World) -> Result<()> {
             None => {
                 guessed += 1;
                 b.b.inferred.push("roof".into());
-                if 2.0 * half_short > d.max_pitched_width { d.flat.clone() } else { learnt.get(&b.b.class).unwrap_or(&k.shape).clone() }
+                guess_shape(&d, &learnt, &b.b.class, half_short)
             }
         };
         b.b.roof_material = match c.s("roof_material") {
@@ -100,7 +122,7 @@ pub fn run(w: &mut World) -> Result<()> {
             l * d.level_height
         } else {
             b.b.inferred.push("roof_height".into());
-            half_short * d.pitch.to_radians().tan()
+            guess_height(&d, half_short)
         };
         if c.f("height").is_some() {
             // a stated height is the top of the roof

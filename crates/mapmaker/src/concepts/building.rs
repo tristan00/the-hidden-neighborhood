@@ -116,6 +116,41 @@ pub fn apply_class(b: &mut Bld, d: &Def, class: &str, why: &str) {
     }
 }
 
+/// a later change of class (after heights, roofs and storeys are set): only the values still guessed
+/// from the old class are guessed again from the new one; stated and measured ones are kept, and a
+/// roof keeps its height above the walls
+pub fn reclass(b: &mut Bld, d: &Def, rd: &super::roof::Def, learnt: &std::collections::BTreeMap<String, String>, class: &str, why: &str) {
+    let k = d.class.get(class).cloned().unwrap_or_else(|| d.class["other"].clone());
+    let guessed = |b: &Bld, n: &str| b.b.inferred.iter().any(|x| x == n);
+    b.b.class = class.to_string();
+    if guessed(b, "levels") {
+        b.b.levels = k.levels;
+    }
+    if guessed(b, "height") {
+        let roof_h = b.b.ridge - b.b.eave;
+        b.b.eave = b.b.base + k.plinth + b.b.levels * k.floor_height;
+        b.b.ridge = b.b.eave + roof_h;
+    }
+    if guessed(b, "wall_material") {
+        b.b.wall_material = k.wall_material.clone();
+    }
+    if guessed(b, "roof") {
+        let half_short = gx::obb(&b.poly).map(|(.., h)| h).unwrap_or(0.0);
+        b.b.roof = super::roof::guess_shape(rd, learnt, class, half_short);
+        if guessed(b, "roof_height") || b.b.ridge == b.b.eave {
+            let roof_h = if matches(Some(&b.b.roof), &rd.sloped) { super::roof::guess_height(rd, half_short) } else { 0.0 };
+            if !guessed(b, "roof_height") && roof_h > 0.0 {
+                b.b.inferred.push("roof_height".into());
+            }
+            b.b.ridge = b.b.eave + roof_h;
+        }
+    }
+    if guessed(b, "roof_material") {
+        b.b.roof_material = super::roof::class_material(rd, class);
+    }
+    b.b.inferred.push(format!("class: {why}"));
+}
+
 /// a building from a claim with an area: classed by its own type, the land use under it, its size
 pub fn make(w: &World, d: &Def, c: Claim) -> Option<Bld> {
     let a = gx::clean(c.area()?.clone());

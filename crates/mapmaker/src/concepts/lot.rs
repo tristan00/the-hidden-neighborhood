@@ -123,6 +123,8 @@ pub fn run(w: &mut World) -> Result<()> {
         owner[bi] = lots.iter().position(|l| l.poly.contains(&p));
     }
     // dwelling decisions and main buildings
+    let rd: super::roof::Def = w.def("roof")?;
+    let (learnt, _) = super::roof::learnt_shapes(&w.bld, &rd);
     let mut reclassed = 0;
     for (li, lot) in lots.iter_mut().enumerate() {
         let mut mine: Vec<usize> = (0..w.bld.len()).filter(|&b| owner[b] == Some(li)).collect();
@@ -132,7 +134,7 @@ pub fn run(w: &mut World) -> Result<()> {
         let main = mine.iter().copied().find(|&b| bd.class.get(&w.bld[b].b.class).is_some_and(|k| k.main));
         if let Some(m) = main {
             if dw == Some(true) && w.bld[m].b.class != d.house_class && w.bld[m].claim.s("type").is_none_or(|t| t == "yes") {
-                building::apply_class(&mut w.bld[m], &bd, &d.house_class, "parcel land use is a dwelling");
+                building::reclass(&mut w.bld[m], &bd, &rd, &learnt, &d.house_class, "parcel land use is a dwelling");
                 reclassed += 1;
             }
             lot.house = (w.bld[m].b.class == d.house_class).then_some(m);
@@ -140,7 +142,7 @@ pub fn run(w: &mut World) -> Result<()> {
             if lot.house.is_some() {
                 for &b in mine.iter().filter(|&&b| b != m) {
                     if w.bld[b].b.class == d.house_class {
-                        building::apply_class(&mut w.bld[b], &bd, &d.accessory_class, "smaller house-class building on a dwelling's lot");
+                        building::reclass(&mut w.bld[b], &bd, &rd, &learnt, &d.accessory_class, "smaller house-class building on a dwelling's lot");
                         reclassed += 1;
                     }
                 }
